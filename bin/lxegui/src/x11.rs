@@ -1023,6 +1023,11 @@ impl Display {
             self.open()?;
             if activate {
                 Self::set_focus(&self.tree, &mut self.focus, &self.xi, self.pointer, fd, xid, 1)?;
+                // A client requests the initial state in the property before
+                // it maps the window. Messages only change mapped windows.
+                if let Some((atom, axes, updated)) = self.state.initial_maximized(xid) {
+                    self.set_maximized(fd, xid, atom, axes, updated)?;
+                }
             }
         }
         for child in self.tree.descendants(xid) {
@@ -1145,19 +1150,39 @@ impl Display {
         if axes[2] {
             return Ok(true);
         }
+        self.set_maximized(fd, xid, atom, axes, updated)?;
+        Ok(true)
+    }
+
+    /// Fill the work area on the selected axes and restore the others.
+    fn set_maximized(
+        &mut self, fd: u32, xid: u32, atom: u32, axes: [bool; 3], updated: Vec<u8>,
+    ) -> Result<()> {
+        let Some(view) = self.views.get_mut(&xid) else { return Ok(()) };
+        let s = self.tree.get(xid)?;
         let (left, top, width, height) = self.desktop.area;
         let (cx, cy) = view.canvas.get_abs_position();
         let dx = dpi::edge(cx, self.desktop.scale).max(0) as u32;
         let dy = dpi::edge(cy, self.desktop.scale).max(0) as u32;
+        // The compositor draws its title bar inside the same work area.
+        let title = if self.state.borderless(xid) { 0 } else {
+            dpi::scale_size(28, self.desktop.scale)
+        };
         let area = [((left + dx) as i32, width.saturating_sub(dx)),
-                    ((top + dy) as i32, height.saturating_sub(dy))];
+                    ((top + dy) as i32, height.saturating_sub(dy + title))];
         let mut geometry = [(s.x, s.w as u32), (s.y, s.h as u32)];
         let mut restore = view.restore;
         let events = s.events;
         let old_size = (s.w as u32, s.h as u32);
         for i in 0..2 {
             if axes[i] {
-                restore[i].get_or_insert(geometry[i]);
+                // A window that never had a usable size gets one to return to.
+                let (at, size) = geometry[i];
+                restore[i].get_or_insert(if size < 64 {
+                    (area[i].0 + area[i].1 as i32 / 8, area[i].1 * 3 / 4)
+                } else {
+                    (at, size)
+                });
                 geometry[i] = area[i];
             } else if let Some(old) = restore[i].take() {
                 geometry[i] = old;
@@ -1165,7 +1190,7 @@ impl Display {
         }
         let [(x, w), (y, h)] = geometry;
         if old_size != (w, h) && self.tree.resize(xid, w, h).is_err() {
-            return Ok(true);
+            return Ok(());
         }
         view.restore = restore;
         self.state.publish_state(xid, atom, updated);
@@ -1181,8 +1206,7 @@ impl Display {
         (s.x, s.y) = (x, y);
         self.resize_window(xid, w, h)?;
         self.configure_notify(fd, xid)?;
-        self.expose(fd, xid)?;
-        Ok(true)
+        self.expose(fd, xid)
     }
 
     /// Window events may target another X11 connection. Deliver the event
@@ -1566,7 +1590,7 @@ impl Display {
             }
             4 if b.len() == 8 => {
                 let xid = id(b, 4);
-                if xid == ROOT { return Ok(()); }
+                if xid == ROOT || xid == protocol::WM_WINDOW { return Ok(()); }
                 // Resolve grabs before removal changes tree.top and drops children.
                 if self.tree.get(xid).is_ok_and(|s| s.parent != 0) {
                     self.release_grabs(xid);
@@ -2248,6 +2272,7 @@ impl Connection {
             display: Display {
                 base,
                 local,
+                tree: Drawables::managed(),
                 ..Display::default()
             },
             ready: false,

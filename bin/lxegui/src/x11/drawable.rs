@@ -611,6 +611,29 @@ pub(super) struct Drawables {
     pub top: u32,
 }
 impl Drawables {
+    /// A display whose window manager window exists, but stays unlisted.
+    pub fn managed() -> Self {
+        let mut tree = Self::default();
+        tree.surfaces.insert(super::protocol::WM_WINDOW, Surface {
+            children: Vec::new(),
+            parent: 1,
+            depth: 24,
+            w: 1,
+            h: 1,
+            x: -1,
+            y: -1,
+            pixels: vec![0; 1],
+            bg: 0,
+            tile: None,
+            parent_relative: false,
+            events: 0,
+            mapped: false,
+            override_redirect: true,
+            colormap: super::protocol::DEFAULT_COLORMAP,
+        });
+        tree
+    }
+
     // A client can pipeline CreatePixmap and CreateGC. If the pixmap was
     // rejected, report BadDrawable on this request without closing the display.
     pub fn create_gc(&self, seq: u16, b: &[u8]) -> core::result::Result<GraphicsContext, [u8; 32]> {

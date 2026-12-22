@@ -1198,6 +1198,57 @@ fn desktop_reports_work_area_separately_from_geometry() {
 }
 
 #[test]
+fn window_manager_identifies_itself_to_toolkits() {
+    let mut state = State::default();
+    state.set_desktop((1024, 768), (0, 25, 1024, 661));
+    let check = intern(&mut state, b"_NET_SUPPORTING_WM_CHECK", true);
+    let name = intern(&mut state, b"_NET_WM_NAME", true);
+    let utf8 = intern(&mut state, b"UTF8_STRING", true);
+    let supported = intern(&mut state, b"_NET_SUPPORTED", true);
+    let normal = intern(&mut state, b"_NET_WM_WINDOW_TYPE_NORMAL", true);
+    let mut get = |win, atom| {
+        let mut b = req(20, 0, 24);
+        put32(&mut b, 4, win);
+        put32(&mut b, 8, atom);
+        put32(&mut b, 20, 32);
+        reply(&mut state, &b)
+    };
+    // The root and the window itself name the same existing window.
+    let r = get(1, check);
+    let win = id(&r, 32);
+    assert_eq!((r[1], id(&r, 8), win), (32, 33, protocol::WM_WINDOW));
+    assert_eq!(id(&get(win, check), 32), win);
+    let r = get(win, name);
+    assert_eq!((id(&r, 8), &r[32..37]), (utf8, b"anyOS".as_slice()));
+    // LibreOffice ignores a window manager without normal windows.
+    let r = get(1, supported);
+    assert!(r[32..].chunks_exact(4).any(|p| id(p, 0) == normal));
+    let tree = Drawables::managed();
+    assert_eq!(tree.get(win).unwrap().parent, 1);
+    assert!(tree.children(1).is_empty());
+    assert_eq!(tree.top, 0);
+}
+
+#[test]
+fn maximized_state_set_before_mapping_is_an_initial_request() {
+    let mut state = State::default();
+    state.set_desktop((1024, 768), (0, 25, 1024, 661));
+    let wm = intern(&mut state, b"_NET_WM_STATE", true);
+    let h = intern(&mut state, b"_NET_WM_STATE_MAXIMIZED_HORZ", true);
+    let v = intern(&mut state, b"_NET_WM_STATE_MAXIMIZED_VERT", true);
+    let fs = intern(&mut state, b"_NET_WM_STATE_FULLSCREEN", true);
+    assert!(state.initial_maximized(42).is_none());
+    let bytes = |atoms: &[u32]| atoms.iter().flat_map(|a| a.to_le_bytes()).collect::<Vec<u8>>();
+    state.publish_state(42, wm, bytes(&[v, h]));
+    assert_eq!(state.initial_maximized(42), Some((wm, [true, true, false], bytes(&[v, h]))));
+    state.publish_state(42, wm, bytes(&[v]));
+    assert_eq!(state.initial_maximized(42).unwrap().1, [false, true, false]);
+    // Fullscreen covers the whole screen and takes precedence.
+    state.publish_state(42, wm, bytes(&[v, h, fs]));
+    assert!(state.initial_maximized(42).is_none());
+}
+
+#[test]
 fn setup_offers_argb_in_addition_to_rgb_and_bitmap_formats() {
     let b = protocol::setup_success(0x20_0000, (1920, 1080), 96);
     assert_eq!(8 + 4 * word(&b, 6) as usize, b.len());

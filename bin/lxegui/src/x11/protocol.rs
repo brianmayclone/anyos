@@ -25,6 +25,8 @@ use alloc::{
 pub(super) const RESOURCE_MASK: u32 = 0x1f_ffff;
 pub(super) const DEFAULT_COLORMAP: u32 = 2;
 pub(super) const ARGB_VISUAL: u32 = 0x23;
+/// EWMH window that identifies the running window manager.
+pub(super) const WM_WINDOW: u32 = 0x30;
 
 pub(super) fn visual(depth: u8) -> u32 {
     if depth == 32 { ARGB_VISUAL } else { super::VISUAL }
@@ -1115,6 +1117,7 @@ impl State {
     pub(super) fn set_desktop(&mut self, screen: (u32, u32), area: (u32, u32, u32, u32)) {
         const CARDINAL: u32 = 6;
         const ATOM: u32 = 4;
+        const WINDOW: u32 = 33;
         let (w, h) = screen;
         let (x, y, aw, ah) = area;
         let work = if aw > 0 && ah > 0 && x < w && y < h {
@@ -1123,9 +1126,10 @@ impl State {
             [0, 0, w, h]
         };
         let window_type = self.intern(b"_NET_WM_WINDOW_TYPE");
+        let normal = self.intern(b"_NET_WM_WINDOW_TYPE_NORMAL");
         let splash = self.intern(b"_NET_WM_WINDOW_TYPE_SPLASH");
         let dialog = self.intern(b"_NET_WM_WINDOW_TYPE_DIALOG");
-        self.intern(b"UTF8_STRING");
+        let utf8 = self.intern(b"UTF8_STRING");
         let title = self.intern(b"_NET_WM_NAME");
         let state = self.intern(b"_NET_WM_STATE");
         let fullscreen = self.intern(b"_NET_WM_STATE_FULLSCREEN");
@@ -1152,6 +1156,7 @@ impl State {
             vertical,
             moveresize,
             window_type,
+            normal,
             splash,
             dialog,
             set(b"_NET_NUMBER_OF_DESKTOPS", CARDINAL, &[1]),
@@ -1159,8 +1164,17 @@ impl State {
             set(b"_NET_DESKTOP_VIEWPORT", CARDINAL, &[0, 0]),
             set(b"_NET_DESKTOP_GEOMETRY", CARDINAL, &[w, h]),
             set(b"_NET_WORKAREA", CARDINAL, &work),
+            set(b"_NET_SUPPORTING_WM_CHECK", WINDOW, &[WM_WINDOW]),
         ];
         set(b"_NET_SUPPORTED", ATOM, &supported);
+        // Toolkits ignore the list above unless this window confirms it.
+        let check = self.intern(b"_NET_SUPPORTING_WM_CHECK");
+        for (atom, kind, format, bytes) in [
+            (check, WINDOW, 32, WM_WINDOW.to_le_bytes().to_vec()),
+            (title, utf8, 8, b"anyOS".to_vec()),
+        ] {
+            self.properties.insert((WM_WINDOW, atom), Property { kind, format, bytes });
+        }
     }
 
     /// Prepare a state change without publishing it until the drawable fits.
@@ -1198,6 +1212,20 @@ impl State {
         }
         let updated = values.iter().flat_map(|v| v.to_le_bytes()).collect();
         Some((state, axes.map(|a| values.contains(&a)), updated))
+    }
+
+    /// The maximized axes a client set before mapping its window.
+    pub(super) fn initial_maximized(&self, xid: u32) -> Option<(u32, [bool; 3], Vec<u8>)> {
+        let state = self.atom(b"_NET_WM_STATE")?;
+        let p = self.properties.get(&(xid, state)).filter(|p| p.kind == 4 && p.format == 32)?;
+        let has = |name| self.atom(name)
+            .is_some_and(|atom| p.bytes.chunks_exact(4).any(|v| id(v, 0) == atom));
+        let axes = [
+            has(b"_NET_WM_STATE_MAXIMIZED_HORZ".as_slice()),
+            has(b"_NET_WM_STATE_MAXIMIZED_VERT"),
+            has(b"_NET_WM_STATE_FULLSCREEN"),
+        ];
+        ((axes[0] || axes[1]) && !axes[2]).then(|| (state, axes, p.bytes.clone()))
     }
 
     pub(super) fn fullscreen(&self, xid: u32) -> bool {
