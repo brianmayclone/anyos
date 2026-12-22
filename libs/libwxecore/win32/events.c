@@ -292,6 +292,22 @@ uintptr_t WIN(RegisterEventSourceW, 8) RegisterEventSourceW(const u16 *server, c
     return 0;
 }
 
+DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+uintptr_t WIN(RegisterEventSourceA, 8) RegisterEventSourceA(const char *server, const char *name) {
+    if (server && *server) {
+        SetLastError(50);
+        return 0;
+    }
+    u16 wide[256];
+    unsigned n = 0;
+    while (name && n < 3 * 255 && name[n]) ++n;
+    if (!n || name[n] || !MultiByteToWideChar(0, 0, name, n + 1, wide, 256)) {
+        SetLastError(87);
+        return 0;
+    }
+    return RegisterEventSourceW(NULL, wide);
+}
+
 int WIN(DeregisterEventSource, 4) DeregisterEventSource(uintptr_t h) {
     unsigned i = h & 31;
     enter();
@@ -307,9 +323,8 @@ int WIN(DeregisterEventSource, 4) DeregisterEventSource(uintptr_t h) {
     return valid;
 }
 
-int WIN(ReportEventW, 36) ReportEventW(uintptr_t h, u16 type, u16 category, u32 id,
-        const void *sid, u16 count, u32 size, const u16 *const *strings, const void *data) {
-    (void)type; (void)category; (void)id; (void)sid;
+// With no endpoint, validate the envelope without touching any payload.
+static int report_event(uintptr_t h, u16 count, u32 size, const void *strings, const void *data) {
     enter();
     int valid = h && sources[h & 31].handle == h;
     leave();
@@ -320,4 +335,16 @@ int WIN(ReportEventW, 36) ReportEventW(uintptr_t h, u16 type, u16 category, u32 
     else
         SetLastError(1717); // RPC_S_UNKNOWN_IF: no local Event Log endpoint.
     return 0;
+}
+
+int WIN(ReportEventW, 36) ReportEventW(uintptr_t h, u16 type, u16 category, u32 id,
+        const void *sid, u16 count, u32 size, const u16 *const *strings, const void *data) {
+    (void)type; (void)category; (void)id; (void)sid;
+    return report_event(h, count, size, strings, data);
+}
+
+int WIN(ReportEventA, 36) ReportEventA(uintptr_t h, u16 type, u16 category, u32 id,
+        const void *sid, u16 count, u32 size, const char *const *strings, const void *data) {
+    (void)type; (void)category; (void)id; (void)sid;
+    return report_event(h, count, size, strings, data);
 }
