@@ -37,6 +37,11 @@ pub fn device_count() -> usize {
 /// Touchpad that the firmware describes, and whether a worker serves it
 static FOUND: Spinlock<Option<pad_aml::Device>> = Spinlock::new(None);
 static WORKING: AtomicBool = AtomicBool::new(false);
+/// The touchpad has worked since the last look
+static SERVED: AtomicBool = AtomicBool::new(false);
+/// Fresh starts in a row for a touchpad that fails right away again
+const RESTARTS: u32 = 5;
+const STABLE_S: u32 = 10;
 
 /// A driver from Windows now serves an I2C controller. Look for the touchpad
 /// there if the built-in driver could not reach it.
@@ -54,8 +59,25 @@ extern "C" fn again() {
     crate::task::scheduler::exit_current(0);
 }
 fn serve(t: pad_aml::Device) {
-    let _ = run(t);
-    ONLINE.store(false, Ordering::Release);
+    let mut short = 0;
+    loop {
+        let start = pit::get_ticks();
+        SERVED.store(false, Ordering::Release);
+        let _ = run(t.clone());
+        ONLINE.store(false, Ordering::Release);
+        // One failed transfer must not cost the touchpad. Start it again as
+        // long as it works in between.
+        if !SERVED.load(Ordering::Acquire) {
+            break;
+        }
+        let stable = pit::TICK_HZ * STABLE_S;
+        short = if pit::get_ticks().wrapping_sub(start) >= stable { 0 } else { short + 1 };
+        if short > RESTARTS {
+            break;
+        }
+        crate::serial_println!("I2C-HID: touchpad stopped, starting it again");
+        sleep(100 << short);
+    }
     crate::serial_verbose_println!("I2C-HID: input path inactive");
 }
 /// The controller belongs to a driver from Windows, which may still start.
@@ -524,6 +546,7 @@ fn run_device(
         None
     };
     ONLINE.store(true, Ordering::Release);
+    SERVED.store(true, Ordering::Release);
     if let Some(pci) = pci_device {
         hal::register_pci_binding(Box::new(HidBusDriver), pci.clone());
     }

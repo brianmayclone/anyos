@@ -45,6 +45,7 @@ class Pad:
         self.precision = self.awake = False
         self.x = self.y = 2000
         self.down = self.button = False
+        self.fail = 0
 
     @property
     def attention(self):
@@ -104,6 +105,9 @@ class Pad:
                 self.finger()
         elif name in ("press", "release"):
             self.button = name == "press"
+            self.finger()
+        elif name == "fail":  # so many transfers get no answer
+            self.fail = numbers[0]
             self.finger()
         elif name == "lift":
             self.down = False
@@ -175,6 +179,11 @@ class Controller:
     def push(self, value):
         if self.registers.get(0x04, 0) & 0x3FF != self.pad.ADDRESS:
             self.raw |= 0x240  # nobody answers: abort and stop
+            self.source = 1
+            return
+        if self.pad.fail:
+            self.pad.fail -= 1
+            self.raw |= 0x240
             self.source = 1
             return
         self.raw |= 0x500
