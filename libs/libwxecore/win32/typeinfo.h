@@ -33,7 +33,7 @@ static u32 API tl_query(LocalTypeLib *lib, const Guid *iid, void **out) {
     if (!out) return BAD_PTR;
     *out = NULL;
     if (!iid || (!equal_id(iid, &local_unknown) &&
-        !equal_id(iid, lib->vt == tl_methods ? &tl_iid : &ti_iid))) return LOCAL_NO_IID;
+        !equal_id(iid, lib->vt == ti_methods ? &ti_iid : &tl_iid))) return LOCAL_NO_IID;
     tl_add(lib);
     *out = lib;
     return 0;
@@ -203,3 +203,5 @@ u32 wxe_load_type_library(const void *id, u16 major, u16 minor, void **out) {
     *out = lib;
     return 0;
 }
+
+#include "msft_registration.h"
