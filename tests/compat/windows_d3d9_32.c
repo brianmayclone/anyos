@@ -57,11 +57,11 @@ void mainCRTStartup(void) {
         METHOD(f, 9, U, U, U, U, U)(f, 0, 1, 22, 22, 1) ||
         METHOD(f, 10, U, U, U, U, U, U)(f, 0, 1, 22, 1, 1, 22) ||
         METHOD(f, 11, U, U, U, U, U, U *)(f, 0, 1, 22, 1, 0, &quality) || quality != 1 ||
-        METHOD(f, 12, U, U, U, U, U)(f, 0, 1, 22, 22, 77) != UNAVAILABLE)
+        METHOD(f, 12, U, U, U, U, U)(f, 0, 1, 22, 22, 79) != UNAVAILABLE)
         ExitProcess(6);
     U pp[14] = {[6] = 1, [8] = 1, [11] = 1};
     if (METHOD(f, 16, U, U, U, U, U *, Object **)(f, 0, 1, window, 64, pp, &d) != UNAVAILABLE ||
-        d || METHOD(f, 16, U, U, U, U, U *, Object **)(f, 0, 1, window, 32, pp, &d) || !d ||
+        d || METHOD(f, 16, U, U, U, U, U *, Object **)(f, 0, 1, window, 36, pp, &d) || !d ||
         pp[0] != 320 || pp[1] != 240 || pp[2] != 22 || pp[3] != 1)
         ExitProcess(7);
     if (METHOD(d, 6, Object **)(d, &other) || other != f || DROP(other) != 2 || DROP(f) != 1)
@@ -99,7 +99,7 @@ void mainCRTStartup(void) {
     if (!dc || GetPixel(dc, 160, 120) != 0x64da32 || GetPixel(dc, 0, 0) != 0x563412 ||
         !ReleaseDC(window, dc))
         ExitProcess(13);
-    U full[14] = {800, 600, 22, 1, [6] = 1, [12] = 60};
+    U full[14] = {800, 600, 22, 1, [6] = 1, [12] = 75, [13] = 1};
     U count = METHOD(f, 6, U, U)(f, 0, 22), found = 0;
     for (U i = 0; i < count; ++i) {
         if (METHOD(f, 7, U, U, U, U *)(f, 0, 22, i, mode)) ExitProcess(15);
@@ -112,8 +112,9 @@ void mainCRTStartup(void) {
     dc = GetDC(window);
     if (!dc || GetPixel(dc, 0, 0) != 0x563412 || !ReleaseDC(window, dc)) ExitProcess(17);
     full[0] = 799;
+    pp[0] = pp[1] = 0;
     if (METHOD(d, 16, U *)(d, full) != INVALID) ExitProcess(18);
-    if (METHOD(d, 16, U *)(d, pp) || METHOD(d, 18, U, U, U, Object **)(d, 0, 0, 0, &s) ||
+    if (METHOD(d, 16, U *)(d, pp) || pp[0] != 320 || pp[1] != 240 || METHOD(d, 18, U, U, U, Object **)(d, 0, 0, 0, &s) ||
         DROP(d) != 1 || METHOD(s, 3, Object **)(s, &other) || other != d || DROP(other) != 1 ||
         DROP(s) || !DestroyWindow(window))
         ExitProcess(14);

@@ -29,24 +29,50 @@ typedef struct {
     u32 x, y, w, h;
     float near_z, far_z;
 } View;
+typedef struct Device Device;
 typedef struct {
     void *const *vt;
     u32 refs;
+    Device *owner; // implicit surface only
 } Object;
 typedef struct {
+    u32 bound, enabled, write, compare;
+    u32 stencil, fail, zfail, pass, func, ref, mask, write_mask;
+} DepthState;
+struct Device {
     Object base;
     Object *parent;
     u32 creation[4];
     Params pp;
-    Rect saved;
-    u32 expanded;
+    Rect saved, saved_client;
+    u32 expanded, last_present;
+    u32 guard[6]; // PE32 CRITICAL_SECTION
     u32 *pixels;
     View view;
     u32 scene, fvf, cull, locked;
-    Object back;
-} Device;
+    Object back, depth;
+    DepthState z;
+    void *depth_data;
+};
 _Static_assert(sizeof(Params) == 56, "D3DPRESENT_PARAMETERS");
 static void *const factory_vt[17], *const device_vt[119], *const surface_vt[17];
+
+void CALL InitializeCriticalSection(void *);
+void CALL DeleteCriticalSection(void *);
+void CALL EnterCriticalSection(void *);
+void CALL LeaveCriticalSection(void *);
+
+// All mutable state and implicit surfaces share the device lock. Keep
+// recursion possible for USER32 callbacks during a resize.
+static Device *enter_device(Device *d) {
+    if (d->creation[3] & 4) EnterCriticalSection(d->guard);
+    return d;
+}
+static void leave_device(Device **slot) {
+    Device *d = *slot;
+    if (d->creation[3] & 4) LeaveCriticalSection(d->guard);
+}
+#define GUARD(d) Device *held __attribute__((cleanup(leave_device))) = enter_device(d)
 
 static void restore_window(Device *d) {
     if (d->expanded) {
@@ -56,9 +82,9 @@ static void restore_window(Device *d) {
     }
 }
 
-static Device *owner(Object *s) { return (Device *)((u8 *)s - offsetof(Device, back)); }
+static Device *owner(Object *s) { return s->owner; }
 
-// External back-buffer references keep the device alive. The device itself
+// External surface references keep the device alive. The device itself
 // owns the embedded surface even when the external reference count is zero.
 static u32 CALL retain(Object *o) {
     if (o->vt == surface_vt)
@@ -74,6 +100,7 @@ static u32 CALL release(Object *o) {
         if (o->vt == device_vt) {
             Device *d = (Device *)o;
             restore_window(d);
+            DeleteCriticalSection(d->guard);
             free(d->pixels);
             release(d->parent);
         }
@@ -172,8 +199,17 @@ static u32 CALL check(Object *o, u32 adapter, u32 type, u32 mode, u32 color, u32
                ? 0
                : UNAVAILABLE;
 }
+enum { D24S8 = 75, D24X8 = 77, D16 = 80 };
+static int depth_format(u32 fmt) { return fmt == D16 || fmt == D24X8 || fmt == D24S8; }
+static u32 CALL depth_match(Object *o, u32 adapter, u32 type, u32 mode, u32 color, u32 depth) {
+    if (!color || !depth_format(depth))
+        return UNAVAILABLE;
+    return check(o, adapter, type, mode, color, 1);
+}
 static u32 CALL format(Object *o, u32 adapter, u32 type, u32 mode, u32 usage, u32 resource,
                        u32 color) {
+    if (resource == 1 && usage == 2) // D3DRTYPE_SURFACE, D3DUSAGE_DEPTHSTENCIL
+        return depth_match(o, adapter, type, mode, mode, color);
     if (resource != 1 || !color || usage != 1)
         return UNAVAILABLE;
     return check(o, adapter, type, mode, color, 1);
@@ -182,7 +218,7 @@ static u32 CALL samples(Object *o, u32 adapter, u32 type, u32 color, u32 windowe
                         u32 *quality) {
     if (sample || !color)
         return UNAVAILABLE;
-    u32 hr = check(o, adapter, type, 22, color, windowed);
+    u32 hr = check(o, adapter, type, 22, depth_format(color) ? 22 : color, windowed);
     if (!hr && quality)
         *quality = 1;
     return hr;
@@ -195,8 +231,11 @@ static u32 CALL caps(Object *o, u32 adapter, u32 type, u32 *out) {
         return UNAVAILABLE;
     __builtin_memset(out, 0, 304);
     out[0] = type;
-    out[5] = 0x80000000; // immediate presentation
+    out[5] = 0x80000001; // immediate or paced presentation
     out[8] = 0x70;       // all cull modes
+    out[9] = 0x10;       // D3DPRASTERCAPS_ZTEST
+    out[10] = 0xff;      // all eight depth comparisons
+    out[34] = 0xff;      // all single-sided stencil operations
     out[14] = 8;         // Gouraud RGB
     out[45] = 65535;     // MaxPrimitiveCount
     out[47] = 1;
@@ -222,16 +261,34 @@ static u32 give(Object *o, Object **out) {
 static u32 CALL parent(Device *d, Object **out) { return give(d->parent, out); }
 static u32 CALL get_device(Object *s, Object **out) { return give(&owner(s)->base, out); }
 static u32 CALL target(Device *d, u32 index, Object **out) {
+    GUARD(d);
     return index ? INVALID : give(&d->back, out);
 }
 static u32 CALL back(Device *d, u32 chain, u32 index, u32 type, Object **out) {
     return chain || type ? INVALID : target(d, index, out);
 }
+static u32 CALL get_depth(Device *d, Object **out) {
+    GUARD(d);
+    if (!out)
+        return INVALID;
+    *out = NULL;
+    return d->z.bound ? give(&d->depth, out) : 0x88760866u; // D3DERR_NOTFOUND
+}
+static u32 CALL set_depth(Device *d, Object *s) {
+    GUARD(d);
+    if (s && (s != &d->depth || !d->depth_data))
+        return INVALID;
+    d->z.bound = s != NULL;
+    return 0;
+}
 static u32 CALL desc(Object *s, u32 *out) {
+    GUARD(owner(s));
     if (!out)
         return INVALID;
     Params *p = &owner(s)->pp;
-    u32 info[8] = {p->format, 1, 1, 0, 0, 0, p->width, p->height};
+    int depth = s == &owner(s)->depth;
+    u32 info[8] = {
+        depth ? p->depth_format : p->format, 1, depth ? 2 : 1, 0, 0, 0, p->width, p->height};
     __builtin_memcpy(out, info, sizeof info);
     return 0;
 }
@@ -240,8 +297,9 @@ typedef struct {
     u32 *bits;
 } Locked;
 static u32 CALL lock_rect(Object *s, Locked *out, const Rect *rect, u32 flags) {
+    GUARD(owner(s));
     Device *d = owner(s);
-    if (!out || !(d->pp.flags & 1) || d->locked || flags & ~0x10u)
+    if (s != &d->back || !out || !(d->pp.flags & 1) || d->locked || flags & ~0x10u)
         return INVALID;
     u32 offset = 0;
     if (rect) {
@@ -255,14 +313,17 @@ static u32 CALL lock_rect(Object *s, Locked *out, const Rect *rect, u32 flags) {
     return 0;
 }
 static u32 CALL unlock_rect(Object *s) {
+    GUARD(owner(s));
     Device *d = owner(s);
-    if (!d->locked)
+    if (s != &d->back || !d->locked)
         return INVALID;
     d->locked = 0;
     return 0;
 }
 static u32 CALL reset(Device *d, Params *params) {
-    if (!params || d->back.refs || d->scene || d->locked)
+    GUARD(d);
+    if (!params || __atomic_load_n(&d->back.refs, __ATOMIC_ACQUIRE) ||
+        __atomic_load_n(&d->depth.refs, __ATOMIC_ACQUIRE) || d->scene || d->locked)
         return INVALID;
     Params p = *params;
     if (!p.window)
@@ -274,8 +335,9 @@ static u32 CALL reset(Device *d, Params *params) {
     if (!p.windowed) {
         u32 count = mode_list(list), i = 0;
         while (i < count && (list[i][0] != p.width || list[i][1] != p.height)) i++;
-        if (i == count || (p.refresh && p.refresh != 60)) return INVALID;
+        if (i == count || (p.refresh && p.refresh != 60 && p.refresh != 75)) return INVALID;
     }
+    if (p.windowed && p.window == d->expanded) r = d->saved_client;
     if (!p.width)
         p.width = r.r;
     if (!p.height)
@@ -283,26 +345,31 @@ static u32 CALL reset(Device *d, Params *params) {
     if (!p.width || !p.height || p.width > 8192 || p.height > 8192 ||
         p.width * p.height > 16777216 || p.count > 1 || (p.windowed && p.refresh) || p.quality)
         return INVALID;
-    if (check(d->parent, 0, 1, 22, p.format, p.windowed) || p.samples || p.depth ||
-        (p.swap != 1 && p.swap != 3) || p.flags & ~1u || (p.interval && p.interval != 0x80000000))
+    if (check(d->parent, 0, 1, 22, p.format, p.windowed) || p.samples ||
+        (p.depth && !depth_format(p.depth_format)) || (p.swap != 1 && p.swap != 3) ||
+        p.flags & ~3u || (p.interval > 1 && p.interval != 0x80000000))
         return UNAVAILABLE;
     p.count = 1;
     if (!p.format)
         p.format = 22;
     size_t size = 4 * p.width * p.height;
-    u32 *pixels = malloc(size);
+    // Keep both buffers in one allocation. Failure leaves the previous
+    // device intact, and releasing the color allocation releases both.
+    size_t depth_size = p.depth ? (p.depth_format == D16 ? size / 2 : size) : 0;
+    u32 *pixels = malloc(size + depth_size);
     if (!pixels)
         return OOM;
     __builtin_memset(pixels, 0, size);
     if (!p.windowed && d->expanded != p.window) {
         Rect original;
         if (!GetWindowRect(p.window, &original) ||
-            !SetWindowPos(p.window, 0, 0, 0, list[0][0], list[0][1], 0x14)) {
+            !SetWindowPos(p.window, 0, 0, 0, list[0][0], list[0][1], 0x80000014u)) {
             free(pixels);
             return LOST;
         }
         restore_window(d);
         d->saved = original;
+        d->saved_client = r;
         d->expanded = p.window;
     } else if (p.windowed) {
         restore_window(d);
@@ -310,6 +377,23 @@ static u32 CALL reset(Device *d, Params *params) {
     if (d->pixels)
         free(d->pixels);
     d->pixels = pixels;
+    d->depth_data = p.depth ? pixels + p.width * p.height : NULL;
+    d->z = (DepthState){.bound = !!p.depth,
+                        .enabled = !!p.depth,
+                        .write = 1,
+                        .compare = 4,
+                        .fail = 1,
+                        .zfail = 1,
+                        .pass = 1,
+                        .func = 8,
+                        .mask = ~0u,
+                        .write_mask = ~0u};
+    if (p.depth_format == D24S8 && p.depth) {
+        for (u32 i = 0; i < p.width * p.height; ++i)
+            ((u32 *)d->depth_data)[i] = 0xffffff;
+    } else if (p.depth) {
+        __builtin_memset(d->depth_data, 0xff, depth_size);
+    }
     d->pp = *params = p;
     d->view = (View){0, 0, p.width, p.height, 0, 1};
     d->fvf = 0;
@@ -324,17 +408,20 @@ static u32 CALL create(Object *o, u32 adapter, u32 type, u32 focus, u32 flags, P
     if (adapter || !p)
         return INVALID;
     // Software vertex processing, optionally preserving the caller's FPU state.
-    if (type != 1 || (flags & ~2u) != 0x20)
+    if (type != 1 || (flags & ~6u) != 0x20)
         return UNAVAILABLE;
     Device *d = malloc(sizeof *d);
     if (!d)
         return OOM;
-    *d = (Device){.base = {device_vt, 1},
+    *d = (Device){.base = {device_vt, 1, NULL},
                   .parent = o,
                   .creation = {adapter, type, focus, flags},
-                  .back = {surface_vt, 0}};
+                  .back = {surface_vt, 0, d},
+                  .depth = {surface_vt, 0, d}};
+    InitializeCriticalSection(d->guard);
     u32 hr = reset(d, p);
     if (hr) {
+        DeleteCriticalSection(d->guard);
         free(d);
         return hr;
     }
@@ -343,15 +430,23 @@ static u32 CALL create(Object *o, u32 adapter, u32 type, u32 focus, u32 flags, P
     return 0;
 }
 static u32 CALL cooperative(Device *d) {
+    GUARD(d);
     Rect r;
     return GetClientRect(d->pp.window, &r) ? 0 : LOST;
 }
 static u32 CALL present(Device *d, const Rect *src, const Rect *dst, u32 window,
                         const void *dirty) {
+    GUARD(d);
     if (d->scene || d->locked)
         return INVALID;
     if (src || dst || dirty)
         return UNAVAILABLE;
+    if (d->pp.interval == 1) {
+        u32 period = d->pp.refresh == 75 ? 13 : 17;
+        u32 elapsed = GetTickCount() - d->last_present;
+        if (elapsed < period) Sleep(period - elapsed);
+        d->last_present = GetTickCount();
+    }
     if (!window)
         window = d->pp.window;
     u32 dc = GetDC(window);
@@ -376,18 +471,21 @@ static u32 CALL present(Device *d, const Rect *src, const Rect *dst, u32 window,
     return ReleaseDC(window, dc) && valid ? 0 : LOST;
 }
 static u32 CALL begin(Device *d) {
+    GUARD(d);
     if (d->scene || d->locked)
         return INVALID;
     d->scene = 1;
     return 0;
 }
 static u32 CALL end(Device *d) {
+    GUARD(d);
     if (!d->scene)
         return INVALID;
     d->scene = 0;
     return 0;
 }
 static u32 CALL set_view(Device *d, const View *v) {
+    GUARD(d);
     if (!v || !v->w || !v->h || v->x >= d->pp.width || v->y >= d->pp.height ||
         v->w > d->pp.width - v->x || v->h > d->pp.height - v->y ||
         !(v->near_z >= 0 && v->near_z <= v->far_z && v->far_z <= 1))
@@ -396,37 +494,78 @@ static u32 CALL set_view(Device *d, const View *v) {
     return 0;
 }
 static u32 CALL get_view(Device *d, View *v) {
+    GUARD(d);
     if (!v)
         return INVALID;
     *v = d->view;
     return 0;
 }
 static u32 CALL set_fvf(Device *d, u32 fvf) {
+    GUARD(d);
     if (fvf != 0x44)
         return UNAVAILABLE;
     d->fvf = fvf;
     return 0;
 }
 static u32 CALL get_fvf(Device *d, u32 *out) {
+    GUARD(d);
     if (!out)
         return INVALID;
     *out = d->fvf;
     return 0;
 }
+static u32 *render_state(Device *d, u32 state) {
+    switch (state) {
+    case 7:
+        return &d->z.enabled;
+    case 14:
+        return &d->z.write;
+    case 22:
+        return &d->cull;
+    case 23:
+        return &d->z.compare;
+    case 52:
+        return &d->z.stencil;
+    case 53:
+        return &d->z.fail;
+    case 54:
+        return &d->z.zfail;
+    case 55:
+        return &d->z.pass;
+    case 56:
+        return &d->z.func;
+    case 57:
+        return &d->z.ref;
+    case 58:
+        return &d->z.mask;
+    case 59:
+        return &d->z.write_mask;
+    default:
+        return NULL;
+    }
+}
 static u32 CALL set_state(Device *d, u32 state, u32 value) {
-    if (state != 22)
+    GUARD(d);
+    u32 *slot = render_state(d, state);
+    if (!slot)
         return UNAVAILABLE;
-    if (!value || value > 3)
+    if ((state == 7 || state == 14 || state == 52) && value > 1)
         return INVALID;
-    d->cull = value;
+    if (state == 22 && (!value || value > 3))
+        return INVALID;
+    if ((state == 23 || (state >= 53 && state <= 56)) && (!value || value > 8))
+        return INVALID;
+    *slot = value;
     return 0;
 }
 static u32 CALL get_state(Device *d, u32 state, u32 *out) {
+    GUARD(d);
     if (!out)
         return INVALID;
-    if (state != 22)
+    u32 *slot = render_state(d, state);
+    if (!slot)
         return UNAVAILABLE;
-    *out = d->cull;
+    *out = *slot;
     return 0;
 }
 static int low(int a, int b) { return a < b ? a : b; }
@@ -435,18 +574,105 @@ static Rect bounds(Device *d) {
     View v = d->view;
     return (Rect){v.x, v.y, v.x + v.w, v.y + v.h};
 }
+// Non-lockable D16 uses two bytes per pixel. Pack D24S8 with stencil
+// in the high byte so depth-only and stencil-only changes are independent.
+static u32 quantize(const Device *d, double value) {
+    u32 maximum = d->pp.depth_format == D16 ? 0xffff : 0xffffff;
+    if (value >= 1)
+        return maximum;
+    if (value <= 0)
+        return 0;
+    return (u32)(int)(value * maximum + .5);
+}
+static u32 read_depth(Device *d, u32 i) {
+    return d->pp.depth_format == D16 ? ((u16 *)d->depth_data)[i] : ((u32 *)d->depth_data)[i];
+}
+static void write_depth(Device *d, u32 i, u32 word) {
+    if (d->pp.depth_format == D16)
+        ((u16 *)d->depth_data)[i] = (u16)word;
+    else
+        ((u32 *)d->depth_data)[i] = word;
+}
+static int compare(u32 fn, u32 a, u32 b) {
+    switch (fn) {
+    case 1:
+        return 0;
+    case 2:
+        return a < b;
+    case 3:
+        return a == b;
+    case 4:
+        return a <= b;
+    case 5:
+        return a > b;
+    case 6:
+        return a != b;
+    case 7:
+        return a >= b;
+    default:
+        return 1;
+    }
+}
+static u32 stencil_op(u32 op, u32 old, u32 ref) {
+    switch (op) {
+    case 2:
+        return 0;
+    case 3:
+        return ref;
+    case 4:
+        return old == 255 ? old : old + 1;
+    case 5:
+        return old ? old - 1 : old;
+    case 6:
+        return ~old;
+    case 7:
+        return old + 1;
+    case 8:
+        return old - 1;
+    default:
+        return old;
+    }
+}
+static int depth_test(Device *d, u32 i, double value) {
+    const DepthState *z = &d->z;
+    u32 old = read_depth(d, i);
+    u32 incoming = quantize(d, value);
+    int pass = !z->enabled || compare(z->compare, incoming, old & 0xffffff);
+    u32 next = old;
+    if (z->stencil) {
+        u32 stencil = old >> 24, mask = z->mask & 255;
+        int ok = compare(z->func, z->ref & mask, stencil & mask);
+        u32 op = !ok ? z->fail : pass ? z->pass : z->zfail;
+        u32 update = stencil_op(op, stencil, z->ref);
+        next ^= ((update ^ stencil) & z->write_mask) << 24;
+        pass = pass && ok;
+    }
+    if (pass && z->enabled && z->write)
+        next = (next & 0xff000000) | incoming;
+    if (old != next)
+        write_depth(d, i, next);
+    return pass;
+}
 static u32 CALL clear(Device *d, u32 count, const Rect *rects, u32 flags, u32 color, float z,
                       u32 stencil) {
-    (void)z;
-    (void)stencil;
-    if (d->locked || flags != 1 || (!!rects != !!count))
+    GUARD(d);
+    if (d->locked || !flags || flags & ~7u || (!!rects != !!count) ||
+        ((flags & 6) && !d->z.bound) || ((flags & 4) && d->pp.depth_format != D24S8) ||
+        ((flags & 2) && !(z >= 0 && z <= 1)))
         return INVALID;
+    u32 bits = (flags & 2 ? quantize(d, z) : 0) | (flags & 4 ? stencil << 24 : 0);
+    u32 keep = (flags & 2 ? 0 : 0xffffff) | (flags & 4 ? 0 : 0xff000000);
     Rect v = bounds(d);
     for (u32 i = 0; i < (count ? count : 1); i++) {
         Rect r = rects ? rects[i] : v;
         for (int y = high(v.t, r.t); y < low(v.b, r.b); y++)
-            for (int x = high(v.l, r.l); x < low(v.r, r.r); x++)
-                d->pixels[y * d->pp.width + x] = color;
+            for (int x = high(v.l, r.l); x < low(v.r, r.r); x++) {
+                u32 at = y * d->pp.width + x;
+                if (flags & 1)
+                    d->pixels[at] = color;
+                if (flags & 6)
+                    write_depth(d, at, (read_depth(d, at) & keep) | bits);
+            }
     }
     return 0;
 }
@@ -481,6 +707,16 @@ static void triangle(Device *d, const Vertex *a, const Vertex *b, const Vertex *
             float wa = edge(b, c, x, y), wb = edge(c, a, x, y), wc = edge(a, b, x, y);
             if (!inside(wa, b, c) || !inside(wb, c, a) || !inside(wc, a, b))
                 continue;
+            u32 at = y * d->pp.width + x;
+            if (d->z.bound && (d->z.enabled || d->z.stencil)) {
+                // XYZRHW already contains screen-space depth. Interpolate
+                // affinely and preserve exactly equal vertex depths.
+                double z = a->z + ((double)wb * ((double)b->z - a->z) +
+                                   (double)wc * ((double)c->z - a->z)) /
+                                      area;
+                if (!depth_test(d, at, z))
+                    continue;
+            }
             u32 color = 0;
             for (u32 k = 0; k < 32; k += 8) {
                 float f = (wa * ((a->color >> k) & 255) + wb * ((b->color >> k) & 255) +
@@ -488,12 +724,15 @@ static void triangle(Device *d, const Vertex *a, const Vertex *b, const Vertex *
                           area;
                 color |= (u32)(f >= 255 ? 255 : (int)(f + .5f)) << k;
             }
-            d->pixels[y * d->pp.width + x] = color;
+            d->pixels[at] = color;
         }
 }
 static u32 CALL draw(Device *d, u32 type, u32 count, const u8 *data, u32 stride) {
+    GUARD(d);
     if (!d->scene || d->locked || !d->fvf || !data || !count || count > 65535 ||
         stride < sizeof(Vertex) || stride > 2048 || stride % 4)
+        return INVALID;
+    if (d->z.stencil && (!d->z.bound || d->pp.depth_format != D24S8))
         return INVALID;
     if (type != 4)
         return UNAVAILABLE;
@@ -530,9 +769,9 @@ static u32 CALL no9(ARG, ARG, ARG, ARG, ARG, ARG, ARG, ARG, ARG) { return UNAVAI
 static u32 CALL no10(ARG, ARG, ARG, ARG, ARG, ARG, ARG, ARG, ARG, ARG) { return UNAVAILABLE; }
 #pragma clang diagnostic pop
 #undef ARG
-static void *const factory_vt[17] = {query, retain,    release, no2,     one,    identifier,
-                                     modes, enumerate, display, check,   format, samples,
-                                     no6,   no5,       caps,    monitor, create};
+static void *const factory_vt[17] = {query,       retain,    release, no2,     one,    identifier,
+                                     modes,       enumerate, display, check,   format, samples,
+                                     depth_match, no5,       caps,    monitor, create};
 static void *const surface_vt[17] = {query, retain,    release,     get_device, no5, no4,
                                      no2,   zero2,     zero1,       no1,        one, no3,
                                      desc,  lock_rect, unlock_rect, no2,        no2};
@@ -541,8 +780,8 @@ static void *const device_vt[119]={
     /*   0 */ query,retain,release,cooperative,zero1,no1,parent,device_caps,display,creation,
     /*  10 */ no4,no4,zero2,no3,no3,one,reset,present,back,no3,
     /*  20 */ no2,no4,no3,no9,no10,no8,no7,no7,no9,no9,
-    /*  30 */ no5,no3,no3,no3,no6,no4,no7,no3,target,no2,
-    /*  40 */ no2,begin,end,clear,no3,no3,no3,set_view,get_view,no2,
+    /*  30 */ no5,no3,no3,no3,no6,no4,no7,no3,target,set_depth,
+    /*  40 */ get_depth,begin,end,clear,no3,no3,no3,set_view,get_view,no2,
     /*  50 */ no2,no3,no3,no3,no3,no3,no3,set_state,get_state,no3,
     /*  60 */ no1,no2,no2,no2,no3,no3,no4,no4,no4,no4,
     /*  70 */ no2,no3,no3,no2,no2,no2,no2,no2,one,no2,
@@ -558,6 +797,6 @@ Object *WIN(Direct3DCreate9, 4) Direct3DCreate9(u32 sdk) {
         return NULL;
     Object *o = malloc(sizeof *o);
     if (o)
-        *o = (Object){factory_vt, 1};
+        *o = (Object){factory_vt, 1, NULL};
     return o;
 }
