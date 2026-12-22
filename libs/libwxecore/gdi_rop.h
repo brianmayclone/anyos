@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: MIT
+// Ternary raster operations. Bits 16 to 23 of the code are the truth table
+// over pattern, source and destination, so no operation needs its own loop.
+static Color rop3(unsigned table, Color p, Color s, Color d) {
+  Color out = 0;
+  if (table & 1) out |= ~(p | s | d);
+  if (table & 2) out |= ~(p | s) & d;
+  if (table & 4) out |= ~(p | d) & s;
+  if (table & 8) out |= ~p & s & d;
+  if (table & 16) out |= p & ~(s | d);
+  if (table & 32) out |= p & ~s & d;
+  if (table & 64) out |= p & s & ~d;
+  if (table & 128) out |= p & s & d;
+  return out & 0xffffff;
+}
+// One axis in device units. A negative extent mirrors around the origin.
+static int raster_axis(int *at, int *extent, float world, int window, int viewport) {
+  int n = *extent < 0 ? -*extent : *extent, back = *extent < 0;
+  if (!n || !limited(n) || !map_length(&n, world, window, viewport) || !limited(n) || n <= 0) return 0;
+  if (back) *at -= n;
+  *extent = n;
+  return back ? 2 : 1;
+}
+static int raster(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx, int sy, int sw, int sh, unsigned op) {
+  if (!(op & 0xffff)) return 0; // every documented code has a nonzero low word
+  unsigned table = (op >> 16) & 255;
+  int needs_source = ((table >> 2) & 0x33) != (table & 0x33), needs_brush = (table >> 4) != (table & 15);
+  Context *d = context(id), *s = needs_source ? context(src) : NULL;
+  Image *target = image(d), *source = s ? image(s) : NULL, temp = {0}, pattern = {0};
+  Object *brush = d ? d->selected[BRUSH] : NULL;
+  if (!target || (needs_source && !source) || (needs_brush && !brush) || !limited(dx) || !limited(dy)) return 0;
+  if (!dw || !dh || (needs_source && (!sw || !sh))) return 1; // nothing to draw
+  if (!map_xy(d, &dx, &dy, 0)) return 0;
+  int mx = raster_axis(&dx, &dw, d->world.xx, d->window_ext.x, d->viewport_ext.x);
+  int my = raster_axis(&dy, &dh, d->world.yy, d->window_ext.y, d->viewport_ext.y);
+  if (!mx || !my || !limited(dx) || !limited(dy)) return 0;
+  if (needs_source) {
+    if (!limited(sx) || !limited(sy) || !map_xy(s, &sx, &sy, 0)) return 0;
+    int ax = raster_axis(&sx, &sw, s->world.xx, s->window_ext.x, s->viewport_ext.x);
+    int ay = raster_axis(&sy, &sh, s->world.yy, s->window_ext.y, s->viewport_ext.y);
+    if (!ax || !ay || !limited(sx) || !limited(sy)) return 0;
+    mx = ax != mx, my = ay != my; // equal signs cancel out
+  }
+  if (needs_brush && brush->style == 5) return 1; // a hollow brush leaves the target alone
+  Rect clip = restrict_bounds((Rect){dx, dy, dx + dw, dy + dh}, dc_bounds(d, image_bounds(target)));
+  if (clip.left >= clip.right || clip.top >= clip.bottom) return 1;
+  if (source == target) {
+    if (!allocate(&temp, source->w, source->h, source->bottom_up)) return 0;
+    for (int i = 0; i < source->w * source->h; ++i) temp.bits[i] = source->bits[i];
+    source = &temp;
+  }
+  int tiled = needs_brush && brush->pattern_source;
+  if (tiled) {
+    // Let the brush paint its own copy, so hatches and origins agree with FillRect.
+    if (!allocate(&pattern, target->w, target->h, target->bottom_up)) {
+      release(&temp);
+      return 0;
+    }
+    for (int y = clip.top; y < clip.bottom; ++y)
+      for (int x = clip.left; x < clip.right; ++x) row(&pattern, y)[x] = row(target, y)[x];
+    brush_fill(d, &pattern, brush, clip, clip.left, clip.top, clip.right, clip.bottom);
+  }
+  Color solid = needs_brush && !tiled ? dc_color(d, brush) : 0;
+  int src_mono = s && s->selected[BITMAP]->monochrome, dst_mono = d->selected[BITMAP]->monochrome;
+  for (int y = clip.top; y < clip.bottom; ++y) {
+    int v = 0;
+    if (needs_source) {
+      v = (int)((int64_t)(y - dy) * sh / dh);
+      v = sy + (my ? sh - 1 - v : v);
+      if ((unsigned)v >= (unsigned)source->h) continue;
+    }
+    Color *to = row(target, y), *from = needs_source ? row(source, v) : NULL, *paint = tiled ? row(&pattern, y) : NULL;
+    for (int x = clip.left; x < clip.right; ++x) {
+      Color sample = 0;
+      if (needs_source) {
+        int u = (int)((int64_t)(x - dx) * sw / dw);
+        u = sx + (mx ? sw - 1 - u : u);
+        if ((unsigned)u >= (unsigned)source->w) continue;
+        sample = from[u];
+        if (src_mono && !dst_mono) sample = sample ? d->background : d->text;
+        if (!src_mono && dst_mono) sample = (sample & 0xffffff) == s->background ? 0xffffff : 0;
+      }
+      // The reserved byte of the target survives, as in brush_fill.
+      Color value = rop3(table, paint ? paint[x] : solid, sample, to[x]);
+      to[x] = (to[x] & 0xff000000u) | value;
+    }
+  }
+  release(&temp);
+  release(&pattern);
+  changed(d);
+  return 1;
+}
+EXPORT int PatBlt(Handle id, int x, int y, int w, int h, unsigned op) {
+  unsigned table = (op >> 16) & 255;
+  if (((table >> 2) & 0x33) != (table & 0x33)) return 0; // needs a source
+  return raster(id, x, y, w, h, 0, 0, 0, 0, 0, op);
+}

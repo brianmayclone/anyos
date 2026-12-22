@@ -146,6 +146,12 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/raw_input.h");
     println!("cargo:rerun-if-changed=win32/mdi64.h");
     println!("cargo:rerun-if-changed=win32/date_text.h");
+    println!("cargo:rerun-if-changed=win32/menu_info64.h");
+    println!("cargo:rerun-if-changed=win32/user_helpers64.h");
+    println!("cargo:rerun-if-changed=win32/shlwapi_urls.h");
+    println!("cargo:rerun-if-changed=gdi_extra.h");
+    println!("cargo:rerun-if-changed=gdi_rop.h");
+    println!("cargo:rerun-if-changed=shell_drop64.h");
     println!("cargo:rerun-if-changed=win32/locale_regions.h");
     println!("cargo:rerun-if-changed=win32/safearray.h");
     println!("cargo:rerun-if-changed=win32/create_error.h");
@@ -219,7 +225,7 @@ fn build_graphics() {
             "kernel32",
             "DuplicateHandle VirtualAlloc VirtualFree PostQueuedCompletionStatus WaitForMultipleObjectsEx GetLogicalDrives GetACP GetOEMCP GetModuleHandleExA GetModuleHandleW GetFileInformationByHandle VirtualQuery WxeFindResource GetModuleFileNameA GetModuleFileNameW GetCurrentProcess GetCurrentProcessId GetProcessId GetSystemInfo MultiByteToWideChar WideCharToMultiByte SetFilePointer SetFilePointerEx SetEndOfFile FlushFileBuffers GetStdHandle ExitProcess WxeExitProcess WriteFile CreateDirectoryW MoveFileExW DeleteFileW RemoveDirectoryW GetTempFileNameW GetTempPathW GetCurrentDirectoryW GetFullPathNameW HeapAlloc HeapFree HeapReAlloc MapViewOfFile UnmapViewOfFile GetProcessHeap WxeHeapSize WxeRawAlloc WxeRawFree WxeRawSize WxeRawRealloc WxeRpc WxeService WxeGlobalAtom WxeRestartList GetComputerNameW GetFileAttributesA GetFileAttributesW GetFileAttributesExW SetFileAttributesW FindFirstFileW FindNextFileW FindClose GetFileSizeEx CreateFileW ReadFile CloseHandle SetLastError GetLastError GetCurrentThreadId EnterCriticalSection LeaveCriticalSection WxeKeyboardLayout WxeCurrentPrincipal WxeActivation InitializeCriticalSectionEx DeleteCriticalSection WxeNamedPrincipal WxeCurrentProcessQuery WxeNativeProcessId WxeNativeDuplicate WxeSendSection WxeExpandProfileEnvironment WxeRandomStrong WxeCpuAffinity WxeMemoryStats WxePlayback WxeLocalHostName WxeLocalUserName FlsAlloc FlsGetValue FlsSetValue FlsFree QueryPerformanceCounter GetSystemTimeAsFileTime CreateThread CreateEventW SetEvent ResetEvent WxeLicenseStart WxeHttpStart WxeNetworkInfo ExpandEnvironmentStringsW WxeSpawnChild WxeLoadLibraryA WxeLoadLibraryW WxeFreeLibrary WxePollIdle WxePollChild WxeTerminateChild WxeMsiStart WxePipe WxeNamedPipe WxeDescriptor WxePeek WxeReadFile WxeWriteFile GetFileType WxeCloseHandle WxeWaitForSingleObject WxeWaitAll WxeLookupAddress WxeInetCall GetCommandLineA GetCommandLineW LoadLibraryA LoadLibraryW FreeLibrary GetProcAddress Sleep GetEnvironmentVariableW OutputDebugStringA",
         ),
-        ("user32", "GetSysColor GetForegroundWindow GetCursorPos WxeNativeCursorPos WxeSetWindowPos WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW WxeGetParent WxeGetKeyState GetNextDlgTabItem WxeGetFocus WxeSetFocus GetDlgItem WxeClipboardSequenceNumber WxeEnableWindow WxeShowWindow WxeDeviceChange WxeIsWindowEnabled WxeSendMessageA WxeSendMessageW WxeControlFont TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets WxeClientFrame IsProcessDPIAware SetProcessDpiAwarenessContext GetDpiForSystem GetSystemMetrics GetSystemMetricsForDpi WxeGetSurface ClientToScreen ScreenToClient GetClientRect GetWindowRect IsWindowVisible RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeUpdateRegion WxeValidateRect WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeLookupClassW WxeGpuFill WxeWindowRegion WxeChildLayer WxeChildSprites WxeSvgRender WxeWindowIcon WxeWindowProgress WxeControlPixels WxeReparentChild WxeTranslateResourceAcceleratorW InvalidateRect WxeNotifyIcon"),
+        ("user32", "GetWindow MapVirtualKeyW LoadStringW GetClipboardFormatNameW LoadAcceleratorsW GetSysColor GetForegroundWindow GetCursorPos WxeNativeCursorPos WxeSetWindowPos WxeRaiseWindow WxeCreateWindowExA WxeCreateWindowExW WxeGetParent WxeGetKeyState GetNextDlgTabItem WxeGetFocus WxeSetFocus GetDlgItem WxeClipboardSequenceNumber WxeEnableWindow WxeShowWindow WxeDeviceChange WxeIsWindowEnabled WxeSendMessageA WxeSendMessageW WxeControlFont TranslateMessage DispatchMessageA DispatchMessageW WxePrimaryInsets WxeClientFrame IsProcessDPIAware SetProcessDpiAwarenessContext GetDpiForSystem GetSystemMetrics GetSystemMetricsForDpi WxeGetSurface ClientToScreen ScreenToClient GetClientRect GetWindowRect IsWindowVisible RegisterWindowMessageW WxeDestroyWindow WxeWindowOwner WxeUpdateRegion WxeValidateRect WxeTryMessage WxePostQuit WxeSetCursorVisible WxeRegisterClassA WxeRegisterClassW WxeWindowClassAtom WxeLookupClassW WxeGpuFill WxeWindowRegion WxeChildLayer WxeChildSprites WxeSvgRender WxeWindowIcon WxeWindowProgress WxeControlPixels WxeReparentChild WxeTranslateResourceAcceleratorW InvalidateRect WxeNotifyIcon"),
         ("ntdll", "RtlGetVersion RtlGetCurrentPeb WxeNtClose WxeNtCreateFile"),
         ("comdlg32", "GetOpenFileNameW GetSaveFileNameW CommDlgExtendedError"),
         ("advapi32", "RegOpenKeyExW RegQueryValueExW RegCloseKey RegCreateKeyExW RegSetValueExW RegDeleteValueW"),
@@ -371,6 +377,7 @@ fn build_graphics() {
         "xmllite",
         "xml_dom",
         "automation64",
+        "shlwapi64",
         "automation",
         "secur32",
         "locale",

@@ -2245,5 +2245,6 @@ u32 WIN(GetGuiResources, 8) GetGuiResources(uintptr_t process, u32 flags) {
 #ifdef _M_X64
 #include "focus64.h"
 #include "window_info64.h"
+#include "user_helpers64.h"
 #include "mdi64.h"
 #endif

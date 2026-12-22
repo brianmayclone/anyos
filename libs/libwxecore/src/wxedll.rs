@@ -1132,6 +1132,8 @@ fn build_export_section(
         for (idx, export) in exports.iter().enumerate() {
             slots[idx] = match export.name.as_str() {
                 "SHCreateMemStream" => 12,
+                "ConnectToConnectionPoint" => 168,
+                "IUnknown_QueryService" => 176,
                 "QISearch" => 219,
                 "IsOS" => 437,
                 _ => 4096 + idx,

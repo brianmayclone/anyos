@@ -1218,13 +1218,16 @@ static int copy(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx,
   changed(d);
   return 1;
 }
+static int raster(Handle id, int dx, int dy, int dw, int dh, Handle src, int sx, int sy, int sw, int sh, unsigned op);
 EXPORT int BitBlt(Handle d, int x, int y, int w, int h, Handle s, int sx,
                   int sy, unsigned op) {
-  return op == SRCCOPY && copy(d, x, y, w, h, s, sx, sy, w, h, -1, 0);
+  if (op == SRCCOPY) return copy(d, x, y, w, h, s, sx, sy, w, h, -1, 0);
+  return raster(d, x, y, w, h, s, sx, sy, w, h, op);
 }
 EXPORT int StretchBlt(Handle d, int x, int y, int w, int h, Handle s, int sx,
                       int sy, int sw, int sh, unsigned op) {
-  return op == SRCCOPY && copy(d, x, y, w, h, s, sx, sy, sw, sh, -1, 0);
+  if (op == SRCCOPY && w > 0 && h > 0 && sw > 0 && sh > 0) return copy(d, x, y, w, h, s, sx, sy, sw, sh, -1, 0);
+  return raster(d, x, y, w, h, s, sx, sy, sw, sh, op);
 }
 EXPORT int AlphaBlend(Handle d, int x, int y, int w, int h, Handle s, int sx,
                       int sy, int sw, int sh, unsigned flags) {
@@ -1355,6 +1358,7 @@ static void brush_fill(Context *d, Image *im, Object *brush, Rect clip, int l, i
       v = 0;
   }
 }
+#include "gdi_rop.h"
 
 // USER32 icons carry straight ARGB pixels. Clip in device coordinates
 // without shifting the original sampling origin, as for StretchBlt.
@@ -2884,3 +2888,4 @@ unsigned wxe_gdi_count(void) {
     n += __atomic_load_n(&context_used[i], __ATOMIC_ACQUIRE) != 0;
   return n;
 }
+#include "gdi_extra.h"

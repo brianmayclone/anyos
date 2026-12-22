@@ -13,6 +13,7 @@ typedef struct Entry {
     const u16 *text;
     u32 id, type, state, submenu;
     int allocated;
+    uintptr_t data, bitmap;
 } Entry;
 
 static const u32 commands[] = {0xf120, 0xf010, 0xf000, 0xf020, 0xf030, 0, 0xf060};
@@ -354,9 +355,9 @@ int WIN(GetMenuItemInfoW, 16) GetMenuItemInfoW(uintptr_t h, u32 item, int by_pos
     if (mask & 4) info->submenu = e->submenu;
     if (mask & 8) { info->checked = e->checked; info->unchecked = e->unchecked; }
     if (mask & 0x110) info->type = e->type;
-    if (mask & 0x20) info->data = 0;
+    if (mask & 0x20) info->data = e->data;
     if (mask & 0x50) info->length = copy_label(e, info->text, info->length);
-    if ((mask & 0x80) && info->size == sizeof *info) info->bitmap = 0;
+    if ((mask & 0x80) && info->size == sizeof *info) info->bitmap = e->bitmap;
     leave_tree();
     return 1;
 }
@@ -376,6 +377,7 @@ int WIN(DrawMenuBar, 4) DrawMenuBar(uintptr_t h) {
 }
 
 #ifdef _M_X64
+#include "menu_info64.h"
 u32 wxe_menu_count(void) {
     u32 count = 0;
     for (unsigned i = 0; i < 256; ++i)
