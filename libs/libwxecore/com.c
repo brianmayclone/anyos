@@ -603,6 +603,10 @@ static u32 local_class(const Guid *id, const Guid *iid, void **out, u32 apt, u32
 }
 #endif
 
+#ifdef _M_IX86
+static u32 inproc_class(const Guid *, const Guid *, void **, u32);
+#endif
+
 uint32_t WIN(CoGetClassObject, 20)
 CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid, void **out) {
     if (!out)
@@ -686,6 +690,10 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &acc_props))
         return wxe_acc_factory(iid->bytes, out);
 #ifdef _M_IX86
+    if (!match && hr == (u32)CLASS_NOT_REG && (context & INPROC_SERVER) && !(context & ~0x17u)) {
+        hr = inproc_class(id, iid, out, apt);
+        if (hr != (u32)CLASS_NOT_REG) return hr;
+    }
     // CLSCTX_SERVER and CLSCTX_ALL allow local activation too. Prefer in-process
     // classes and preserve denials, apartment errors and unsupported modifiers.
     // Try a same-user factory, then a registered local service via SCM.
@@ -873,6 +881,62 @@ static int progid_char(uint16_t c, unsigned at) {
 int API StringFromGUID2(const uint8_t *, uint16_t *, int);
 #ifdef _M_IX86
 #include "win32/com_service.h"
+
+void *API GetProcAddress(u32, const char *);
+
+static int model_is(const uint16_t *value, const char *lower) {
+    while (*value && *lower) {
+        unsigned c = *value++;
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        if (c != (unsigned)*lower++) return 0;
+    }
+    return !*value && !*lower;
+}
+
+// Keep one loader reference per successful server. Returned factories and
+// their objects may outlive this call. Never hold the COM lock over DLL code.
+static u32 inproc_class(const Guid *id, const Guid *iid, void **out, u32 apt) {
+    static uintptr_t pinned[128];
+    uint16_t key[64] = L"CLSID\\", path[512], model[32];
+    if (StringFromGUID2(id->bytes, key + 6, 39) != 39) return INVALID_ARG;
+    __builtin_memcpy(key + 44, L"\\InprocServer32", sizeof L"\\InprocServer32");
+    long err = class_string(key, NULL, path, 512);
+    if (err == 2 || err == 3) return CLASS_NOT_REG;
+    if (err) return activation_error(err);
+    if (!((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) ||
+        path[1] != ':' || (path[2] != '\\' && path[2] != '/') || !path[3])
+        return 0x800401f8; // CO_E_DLLNOTFOUND
+    err = class_string(key, L"ThreadingModel", model, 32);
+    if (err && err != 2 && err != 3) return activation_error(err);
+    if (err || !model[0]) {
+        int type, qualifier;
+        if (CoGetApartmentType(&type, &qualifier) || type != 3) return WRONG_THREAD;
+    } else if (model_is(model, "apartment")) {
+        if (!apt) return WRONG_THREAD;
+    } else if (model_is(model, "free")) {
+        if (apt) return WRONG_THREAD;
+    } else if (!model_is(model, "both")) return NOT_IMPL;
+
+    uintptr_t module = LoadLibraryW(path);
+    if (!module) return 0x800401f8;
+    typedef u32 (API *Factory)(const Guid *, const Guid *, void **);
+    Factory factory = (Factory)GetProcAddress(module, "DllGetClassObject");
+    if (!factory) { FreeLibrary(module); return 0x800401f9; }
+    void *result = NULL;
+    u32 hr = factory(id, iid, &result);
+    if (hr || !result) { FreeLibrary(module); return hr ? hr : 0x80004002u; }
+    enter();
+    unsigned i = 0;
+    while (i < 128 && pinned[i] && pinned[i] != module) ++i;
+    int retain = i < 128 && !pinned[i];
+    if (retain) pinned[i] = module;
+    leave();
+    if (i == 128) ((Object *)result)->vt->release(result);
+    if (!retain) FreeLibrary(module);
+    if (i == 128) return 0x8007000eu;
+    *out = result;
+    return 0;
+}
 #endif
 uint32_t API SHStrDupW(const uint16_t *, uint16_t **);
 
