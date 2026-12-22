@@ -216,6 +216,15 @@ extern "C" fn waker() {
 
 pub(crate) struct Set(Vec<&'static Ops>);
 
+/// The second graphics chip of a notebook, for example: nobody drives it, the
+/// picture was never on it, and a driver brings back the card that shows it.
+/// Firmware lets every device write to memory, so that says nothing here.
+fn spare_display(at: (u8, u8, u8), bound: &[(u8, u8, u8)]) -> bool {
+    let Some(owner) = super::framebuffer::info().and_then(|f| f.gop_owner) else { return false };
+    let idle = owner != at && !bound.contains(&at) && !module::power::touched(at);
+    idle && (bound.contains(&owner) || module::power::covers(owner))
+}
+
 impl Set {
     /// Everything in use, or the name of the device that stands in the way
     pub(crate) fn collect() -> Result<Self, String> {
@@ -240,7 +249,11 @@ impl Set {
             }
             // A device that may write to memory belongs to somebody. A display
             // that only the firmware has set up would stay dark.
-            let used = d.class_code == 3 || pci::pci_config_read16(at.0, at.1, at.2, 4) & 4 != 0;
+            let used = if d.class_code == 3 {
+                !spare_display(at, &bound)
+            } else {
+                pci::pci_config_read16(at.0, at.1, at.2, 4) & 4 != 0
+            };
             if module::power::covers(at) {
                 wanted.push(MODULES);
             } else if used && !bound.contains(&at) {

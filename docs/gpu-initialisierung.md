@@ -273,6 +273,10 @@ sie, auch wenn der Schlaf nicht zustande kam. Für Linux-Treiber ruft die Schich
 deren eigene Schritte auf (`dev_pm_ops`). Ohne Anmeldung bleibt der Rechner im
 leichteren Schlaf.
 
+Eine zweite Grafikkarte, die kein Treiber und kein Modul benutzt, verhindert S3
+nicht, solange das Startbild auf einer anderen Karte liegt, die ihr Treiber
+zurückholt. Geprüft mit der Nachbildung und einer zweiten Karte von QEMU.
+
 ```bash
 python3 tests/drivers/intel_gpu.py --socket /tmp/gpu.sock --panel --picture build/gpu.png &
 python3 tests/drivers/module_boot.py --module build/amdgpu/i915.mod --memory 3072 \

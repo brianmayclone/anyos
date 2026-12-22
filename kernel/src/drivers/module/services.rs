@@ -367,6 +367,7 @@ unsafe extern "C" fn ak_pci_at(index: u32, out: *mut Pci) -> i32 {
 /// Unlike `pci::bar` this measures windows above 256 MiB.
 unsafe extern "C" fn ak_pci_bars(p: *mut Pci) {
     let p = &mut *p;
+    power::touch((p.bus, p.slot, p.function));
     let Some(command) = p.access(4, 2, None) else { return };
     p.access(4, 2, Some(command & !7));
     let mut i = 0;
@@ -409,6 +410,7 @@ unsafe extern "C" fn ak_pci_read(p: *const Pci, offset: u32, width: u32, out: *m
 }
 unsafe extern "C" fn ak_pci_write(p: *const Pci, offset: u32, width: u32, value: u32) -> i32 {
     let p = &*p;
+    power::touch((p.bus, p.slot, p.function));
     if offset < 256 {
         return p.access(offset as u8, width as u8, Some(value)).is_some().into();
     }
@@ -556,6 +558,18 @@ pub(crate) mod power {
             cards.push(Card { at, suspend, resume, context: context as usize });
         }
         1
+    }
+
+    /// Functions that a module has set up, whether it can bring them back or not
+    static TOUCHED: Spinlock<Vec<(u8, u8, u8)>> = Spinlock::new(Vec::new());
+    pub(super) fn touch(at: (u8, u8, u8)) {
+        let mut touched = TOUCHED.lock();
+        if !touched.contains(&at) {
+            touched.push(at);
+        }
+    }
+    pub(crate) fn touched(at: (u8, u8, u8)) -> bool {
+        TOUCHED.lock().contains(&at)
     }
 
     pub(crate) fn covers(at: (u8, u8, u8)) -> bool {
