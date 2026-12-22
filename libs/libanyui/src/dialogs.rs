@@ -893,7 +893,10 @@ fn build_new_folder(window: ControlId) {
     let row = child(window, ControlKind::View, DockStyle::Top, 46, &[]);
     crate::anyui_set_color(row, tc.toolbar_bg);
     crate::anyui_set_padding(row, 16, 4, 16, 10);
-    let label = child(row, ControlKind::Label, DockStyle::Left, 90, tr("New Folder"));
+    // As wide as the text needs, translations differ in length.
+    let caption = tr("New Folder");
+    let width = browser::measure(core::str::from_utf8(caption).unwrap_or(""), 13) + 14;
+    let label = child(row, ControlKind::Label, DockStyle::Left, width.max(90), caption);
     crate::anyui_set_padding(label, 0, 8, 0, 0);
     crate::anyui_set_text_color(label, tc.text_secondary);
     let create = child(row, ControlKind::Button, DockStyle::Right, 94, tr("Create"));

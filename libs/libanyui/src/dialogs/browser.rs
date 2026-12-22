@@ -385,7 +385,7 @@ impl Browser {
     }
 }
 
-fn measure(text: &str, size: u16) -> u32 {
+pub(super) fn measure(text: &str, size: u16) -> u32 {
     let (width, _) = crate::draw::text_size_at(text.as_bytes(), size);
     width as u32
 }
