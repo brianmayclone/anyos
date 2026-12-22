@@ -402,23 +402,7 @@ pub(in crate::js) fn attach(vm: &mut Vm, url: &str) {
 }
 
 fn accepts(mime: &str) -> bool {
-    // Do not advertise encrypted or non-standard capability queries.
-    let lower = mime.to_ascii_lowercase();
-    let mut parts = lower.split(';').map(str::trim);
-    let ty = parts.next().unwrap_or("");
-    let Some(codecs) = parts.next().and_then(|p| p.strip_prefix("codecs=")) else {
-        return false;
-    };
-    if parts.next().is_some() {
-        return false;
-    }
-    let codecs = codecs.trim_matches('"');
-    match ty {
-        "video/webm" | "video/mp4" => !super::support(mime).is_empty(),
-        "audio/webm" => codecs == "opus",
-        "audio/mp4" => codecs == "mp4a.40.2",
-        _ => false,
-    }
+    super::formats::supported(mime, true)
 }
 
 /// Report the same clear video formats as the playback path. The current
@@ -440,9 +424,10 @@ pub(in crate::js) fn decoding_supported(vm: &mut Vm, config: &JsValue) -> bool {
     let fps = video.get_property("framerate").to_number();
     if !mime.trim().to_ascii_lowercase().starts_with("video/")
         || !accepts(&mime)
-        || !(w >= 1. && h >= 1. && w * h <= 4096. * 2304.)
+        || !(w >= 1. && w <= 4096. && h >= 1. && h <= 4096. && w * h <= 4096. * 2304.)
         || !fps.is_finite()
         || fps <= 0.
+        || fps > 240.
     {
         return false;
     }
@@ -451,7 +436,12 @@ pub(in crate::js) fn decoding_supported(vm: &mut Vm, config: &JsValue) -> bool {
         return true;
     }
     let mime = audio.get_property("contentType").to_js_string();
-    mime.trim().to_ascii_lowercase().starts_with("audio/") && accepts(&mime)
+    let channels = audio.get_property("channels");
+    let rate = audio.get_property("samplerate");
+    mime.trim().to_ascii_lowercase().starts_with("audio/")
+        && accepts(&mime)
+        && (channels.is_undefined() || matches!(channels.to_js_string().parse::<u8>(), Ok(1..=8)))
+        && (rate.is_undefined() || (8000.0..=192000.0).contains(&rate.to_number()))
 }
 
 fn supported(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -1107,6 +1097,16 @@ fn decoding_info_checks_actual_video_and_audio_capabilities() {
             config.video.width = 100000;
             c.decodingInfo(config).then(v => console.log(v.supported));
             config.video.width = 480;
+            config.video.framerate = 9999;
+            c.decodingInfo(config).then(v => console.log(v.supported));
+            config.video.framerate = 30;
+            config.audio.channels = "99";
+            c.decodingInfo(config).then(v => console.log(v.supported));
+            config.audio.channels = "2";
+            config.audio.samplerate = 500000;
+            c.decodingInfo(config).then(v => console.log(v.supported));
+            config.audio.samplerate = 48000;
+            c.decodingInfo(config).then(v => console.log(v.supported));
             config.keySystemConfiguration = {};
             c.decodingInfo(config).then(v => console.log(v.supported));
             delete config.keySystemConfiguration;
@@ -1117,7 +1117,7 @@ fn decoding_info_checks_actual_video_and_audio_capabilities() {
         let result = page.js_console().join(" ");
         assert_eq!(
             result,
-            alloc::format!("{enabled} false false false false false")
+            alloc::format!("{enabled} false false false false false false {enabled} false false")
         );
     }
 }
@@ -1310,4 +1310,36 @@ mod indexed_tests {
         assert_eq!(page.take_video_seek(id), None);
         assert!(page.js_console().join(" ").ends_with("false"));
     }
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn media_source_checks_codec_fields_and_accepts_bounded_stream_hints() {
+    let mut page = WebView::new_headless(300, 240);
+    page.set_html_no_js("<video></video>");
+    page.enable_video_playback(true);
+    page.execute_js(&[r#"
+        const m=new MediaSource(), v=document.querySelector('video');
+        const types=[
+            'video/webm; codecs="vp09.00.51.08.01.01.01.01.00"; width=640; height=360; framerate=30; bitrate=300000',
+            'audio/webm; channels=2; codecs="opus"',
+            'video/webm; codecs="vp09.02.51.10.01.09.16.09.00"',
+            'video/webm; codecs="vp09.02.51.10.01.09.99.99.00"',
+            'video/webm; codecs="vp09.00.10.08.01"',
+            'video/webm; codecs="vp09.00.51.10"',
+            'video/webm; codecs="vp9"; width=99999',
+            'audio/webm; channels=99; codecs="opus"',
+            'video/webm; codecs="vp9"; framerate=9999',
+            'video/webm; codecs="vp9"; codecs="vp8"',
+            'video/webm; codecs="vp9"; cryptoblockformat=subsample',
+            'video/mp4; codecs="av01.0.04M.08"',
+        ];
+        console.log(types.map(t=>Number(MediaSource.isTypeSupported(t))).join(''));
+        m.onsourceopen=()=>{
+            m.addSourceBuffer(types[0]);m.addSourceBuffer(types[1]);
+            console.log(m.sourceBuffers.length);
+        };
+        v.src=URL.createObjectURL(m);
+    "#.into()]);
+    assert_eq!(page.js_console().join(" "), "111000000000 2");
 }

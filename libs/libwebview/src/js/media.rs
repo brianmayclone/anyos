@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Commands move from the page to the native media player at a script
 //! checkpoint. Replies and callbacks return on the JS worker.
+mod formats;
 pub mod source;
 pub(super) mod fullscreen;
 pub(super) mod tracks;
@@ -329,34 +330,7 @@ pub(super) fn can_play_type(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn support(mime: &str) -> &'static str {
-    let lower = mime.to_ascii_lowercase();
-    let mut parts = lower.split(';').map(str::trim);
-    let media = parts.next().unwrap_or("");
-    if !matches!(media, "video/mp4" | "video/webm") {
-        return "";
-    }
-    let Some(codecs) = parts.find_map(|part| {
-        let (key, value) = part.split_once('=')?;
-        (key.trim() == "codecs").then(|| value.trim().trim_matches('"'))
-    }) else {
-        return "maybe";
-    };
-    let mut video = false;
-    for codec in codecs.split(',') {
-        let family = codec.trim().split('.').next().unwrap_or("");
-        match (media, family) {
-            ("video/webm", "vp8" | "vp9" | "vp08" | "vp09")
-            | ("video/mp4", "avc1" | "avc3" | "hvc1" | "hev1") => video = true,
-            ("video/webm", "opus") => (),
-            ("video/mp4", "mp4a") if codec.trim().starts_with("mp4a.40.") => (),
-            _ => return "",
-        }
-    }
-    if video {
-        "maybe"
-    } else {
-        ""
-    }
+    if formats::supported(mime, false) { "maybe" } else { "" }
 }
 
 pub(super) fn register_blob(vm: &mut Vm, blob: &JsValue, url: &str) -> bool {
