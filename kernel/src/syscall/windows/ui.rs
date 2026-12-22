@@ -1658,7 +1658,7 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
                 });
                 break (WM_SIZE, 0, l);
             }
-            if matches!(message, WM_KEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
+            if matches!(message, WM_KEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
                 record_input(pd);
             }
             if matches!(message, WM_KEYDOWN | WM_KEYUP) && hwnd != 0 {
@@ -1696,7 +1696,14 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
             if message == WM_KEYUP {
                 break (message, w, keys::message(w) | 0xc0000000);
             }
-            if matches!(message, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP) {
+            if message == WM_MOUSEWHEEL {
+                let origin = s.client_origin(surface);
+                let x = (l as i16 as i32).wrapping_add(origin as i32);
+                let y = ((l >> 16) as i16 as i32).wrapping_add((origin >> 32) as i32);
+                break (message, w, x as u16 as u32 | (y as u32) << 16);
+            }
+            if matches!(message, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP
+                | WM_MBUTTONDOWN | WM_MBUTTONUP) {
                 state(pd, s.shm, |s| {
                     s.pointer = Some((l, w));
                     s.modifiers = w & (4 | 8);

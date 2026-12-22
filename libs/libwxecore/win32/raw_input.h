@@ -186,7 +186,8 @@ static void raw_removed(uintptr_t token) {
 }
 static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l) {
     int key = msg == 0x100 || msg == 0x101;
-    if (!key && (msg < 0x200 || msg > 0x205 || msg == 0x203))
+    int wheel = msg == 0x20a;
+    if (!key && !wheel && (msg < 0x200 || msg > 0x208 || msg == 0x203 || msg == 0x206))
         return;
     RawDevice reg = registration[key];
     if (!reg.usage || count + reserved + 2 > LIMIT)
@@ -204,10 +205,12 @@ static void raw_event(uintptr_t h, u32 msg, u32 w, u32 l) {
         input.key.message = msg;
         input.key.flags = (msg == 0x101) | (((l >> 24) & 1) << 1);
     } else {
-        static const u32 button[] = {0, 1, 2, 0, 4, 8};
-        input.mouse.buttons = button[msg - 0x200];
+        static const u32 button[] = {0, 1, 2, 0, 4, 8, 0, 16, 32};
+        // RI_MOUSE_WHEEL carries the signed delta in the high word.
+        input.mouse.buttons = wheel ? 0x400 | (w & 0xffff0000) : button[msg - 0x200];
         RawPointer *free_slot = NULL;
-        for (unsigned i = 0; i < WINDOWS; ++i) {
+        // Wheel positions use screen coordinates and carry no motion.
+        for (unsigned i = 0; i < WINDOWS && !wheel; ++i) {
             RawPointer *p = raw_pointers + i;
             if (p->h == h) {
                 input.mouse.x = (int16_t)l - (int16_t)p->position;

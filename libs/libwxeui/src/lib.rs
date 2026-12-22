@@ -162,6 +162,10 @@ pub const WM_LBUTTONDOWN: u32 = 0x201;
 pub const WM_LBUTTONUP: u32 = 0x202;
 pub const WM_RBUTTONDOWN: u32 = 0x204;
 pub const WM_RBUTTONUP: u32 = 0x205;
+pub const WM_MBUTTONDOWN: u32 = 0x207;
+pub const WM_MBUTTONUP: u32 = 0x208;
+/// The host sends client coordinates. The kernel converts them to screen.
+pub const WM_MOUSEWHEEL: u32 = 0x20a;
 pub const WM_COMMAND: u32 = 0x111;
 pub const WM_SIZE: u32 = 5;
 /// Native client-area resize. Consume inside the Windows service before

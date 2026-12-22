@@ -1622,8 +1622,20 @@ static int poll_native(uintptr_t painting) {
         queue[i].data.y = point[1];
     }
     leave();
+#ifdef _M_IX86
+    extern void wxe_input_event(u32, u32, u32, int, int);
+    wxe_input_event(msg, event[2], event[3], point[0], point[1]);
+#endif
     return msg == 0x12 ? POLL_IDLE : POLL_STAGED;
 }
+
+#ifdef _M_IX86
+// DirectInput polling must see new events behind unread messages. Leave
+// half of the queue to applications that never remove window messages.
+void wxe_stage_input(void) {
+    while (__atomic_load_n(&count, __ATOMIC_RELAXED) < LIMIT / 2 && poll_native(0) == POLL_STAGED) {}
+}
+#endif
 
 static void remove_event(u32 i) {
     --count;

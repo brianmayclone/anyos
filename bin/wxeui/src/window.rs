@@ -10,6 +10,14 @@ use libwxeui::*;
 mod caption;
 use caption::caption_buttons;
 
+// anyUI numbers its buttons 1 to 3. Win32 uses VK codes and MK flags.
+fn virtual_button(button: u32) -> u32 {
+    if button == 3 { 4 } else { button }
+}
+fn button_flag(button: u32) -> u32 {
+    if button == 3 { 0x10 } else { button }
+}
+
 pub fn run(args: &str) {
     let mut fields = args.splitn(4, ' ');
     let mut number = || fields.next()?.parse::<u32>().ok();
@@ -139,22 +147,31 @@ pub fn run(args: &str) {
     // EVENT_MOUSE_MOVE covers both paths. The native canvas has already
     // cleared its button by the time the matching mouse-up callback runs.
     static BUTTON: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+    // anyUI follows a wheel event with an emulated press of button 2 or 3.
+    // Win32 programs receive WM_MOUSEWHEEL and must never see that press.
+    let emulated = Rc::new(core::cell::Cell::new(false));
+    let wheel = emulated.clone();
     canvas.on_mouse_down(move |x, y, button| {
+        if emulated.take() {
+            return;
+        }
         let message = match button {
             1 => WM_LBUTTONDOWN,
             2 => WM_RBUTTONDOWN,
+            3 => WM_MBUTTONDOWN,
             _ => return,
         };
-        surface.keys.update(button, true);
+        surface.keys.update(virtual_button(button), true);
         BUTTON.store(button, Ordering::Relaxed);
-        surface.push(message, button, down(x, y));
+        surface.push(message, button_flag(button), down(x, y));
     });
     canvas.on_mouse_up(move |x, y, _| {
         let button = BUTTON.swap(0, Ordering::Relaxed);
-        surface.keys.update(button, false);
+        surface.keys.update(virtual_button(button), false);
         let message = match button {
             1 => WM_LBUTTONUP,
             2 => WM_RBUTTONUP,
+            3 => WM_MBUTTONUP,
             _ => return,
         };
         surface.push(message, 0, up(x, y));
@@ -168,7 +185,16 @@ pub fn run(args: &str) {
     let motion = pointer.clone();
     canvas.on_mouse_move(move |x, y| {
         motion.set(Some(xy(x, y)));
-        surface.push(WM_MOUSEMOVE, BUTTON.load(Ordering::Relaxed), xy(x, y))
+        surface.push(WM_MOUSEMOVE, button_flag(BUTTON.load(Ordering::Relaxed)), xy(x, y))
+    });
+    let position = pointer.clone();
+    canvas.on_wheel(move |notches| {
+        wheel.set(true);
+        let delta = notches.saturating_mul(120).clamp(-32640, 32640);
+        if delta != 0 {
+            let state = button_flag(BUTTON.load(Ordering::Relaxed));
+            surface.push(WM_MOUSEWHEEL, (delta as u32) << 16 | state, position.get().unwrap_or(0));
+        }
     });
     let key_event = move |k: &ui::KeyEvent, down: bool, target: u32| {
         surface.keys.update(0x10, k.shift());

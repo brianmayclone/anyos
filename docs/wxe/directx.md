@@ -15,8 +15,8 @@ including its connection to WXE. A native building block can exist independently
 | DXGI | Missing | Factory, adapters, surfaces, windowed single-buffer discard and sequential swap chains | CPU copy to GDI and WXE window presentation | Output enumeration, refresh timing, multi-buffer ownership and display synchronization | windows_dxgi_surface.h and windows_swap.h |
 | Direct2D | Missing | Partial DC, window, WIC and BGRA DXGI targets | Guest rasterizer and native surface presentation | RGBA surface targets and wider effect support | windows_d2d.h |
 | Shader compilation and execution | Missing | Missing | libgpu exposes driver shader and draw hooks | No HLSL compiler, DXBC/DXIL translator or binding of shader stages to D3D resource views in WXE | Need bytecode validation and rendered reference pixels |
-| DirectInput and XInput | Missing | Missing | Window keyboard and pointer events, Raw Input subset on both architectures | Need controller discovery, per-device axes, buttons, hotplug and vibration transport | windows_raw_input.h covers adjacent USER APIs only |
-| DirectSound and XAudio2 | Missing | Missing | Win64 WinMM waveOut streams PCM into the kernel mixer | Need sound buffers, voices, routing and timing callbacks | tests/audio/winmm.c covers the underlying path only |
+| DirectInput and XInput | DirectInput 8 keyboard and mouse | Missing | Window keyboard and pointer events, Raw Input subset on both architectures | Need controller discovery, per-device axes, buttons, hotplug and vibration transport | windows_dinput32.c, windows_dinput32.py |
+| DirectSound and XAudio2 | DirectSound 8 playback | Missing | Kernel mixer queue, also used by Win64 WinMM waveOut | Win64 DirectSound, capture, effects and XAudio2 voices | windows_dsound32.c |
 
 ## Direct3D 9 fixed-function rendering
 
@@ -116,6 +116,26 @@ the mixing position, about 40 ms ahead of the speakers.
 
 `tests/compat/build-pe-dsound32.sh` builds the probe. It plays 440 Hz left
 with 880 Hz right, the same tones at double rate, then 1000 Hz on the right.
+
+## DirectInput (PE32)
+
+`dinput8.dll` offers the ANSI and Unicode `IDirectInput8` interfaces with the
+system keyboard and the system mouse. Devices see the native events of the
+process's own windows. A state or data request on the window's thread also
+reads pending native events, so a program does not have to run its message
+loop first.
+
+- Immediate and buffered data, event notification, custom data formats, axis
+  mode, object enumeration and names.
+- Foreground access is lost when the program becomes inactive. Background
+  access does not deliver input that belongs to other programs.
+- The exclusive mouse hides the pointer. Motion comes from the desktop
+  pointer and ends at the screen edge.
+- Game controllers, force feedback and action maps are not available.
+
+Build the probe with `tests/compat/build-pe-dinput32.sh` and run it with
+`tests/compat/windows_dinput32.py`, which injects keys, motion, a right click
+and one wheel step.
 
 ## Optional Win64 Direct3D 11 provider
 

@@ -125,6 +125,7 @@ fn system(dll: &str) -> bool {
             | "d3d9.dll"
             | "ddraw.dll"
             | "dsound.dll"
+            | "dinput8.dll"
             | "powrprof.dll"
             | "sppc.dll"
             | "slc.dll"
