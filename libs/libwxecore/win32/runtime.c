@@ -718,6 +718,15 @@ u32 WIN(VirtualQuery, 12) VirtualQuery(const void *p, u32 *out, u32 bytes) {
     return 28;
 }
 
+// Check the current mapping without fetching or executing guest code.
+int WIN(IsBadCodePtr, 4) IsBadCodePtr(const void *p) {
+    u32 info[7];
+    if (!p || !VirtualQuery(p, info, sizeof info) || info[4] != 0x1000 || (info[5] & 0x100))
+        return 1;
+    u32 prot = info[5] & 0xff;
+    return prot != 0x10 && prot != 0x20 && prot != 0x40 && prot != 0x80;
+}
+
 extern const u8 __ImageBase;
 static int equals(const char *a, const char *b) {
     while (*a && *a == *b) {

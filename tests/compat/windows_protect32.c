@@ -3,6 +3,9 @@
 #include <stdint.h>
 typedef uint32_t U;
 #define API __declspec(dllimport) __stdcall
+API int IsBadCodePtr(const void *);
+API void *VirtualAlloc(void *, U, U, U);
+API int VirtualFree(void *, U, U);
 API int IsBadReadPtr(const void *, U);
 API int IsBadWritePtr(void *, U);
 API int VirtualProtect(void *, U, U, U *);
@@ -15,6 +18,11 @@ API __declspec(noreturn) void ExitProcess(U);
 __declspec(align(4096)) static unsigned char page[4096] = {1};
 void mainCRTStartup(void) {
     U old = 0, info[7];
+    if (!IsBadCodePtr(0) || !IsBadCodePtr(page) || IsBadCodePtr((const void *)mainCRTStartup))
+        ExitProcess(7);
+    void *data = VirtualAlloc(0, 4096, 0x3000, 4);
+    if (!data || !IsBadCodePtr(data) || !VirtualFree(data, 0, 0x8000) || !IsBadCodePtr(data))
+        ExitProcess(8);
     if (!VirtualProtect(page + 1, 7, 2, &old) || old != 4 ||
         VirtualQuery(page, info, sizeof info) != 28 || info[5] != 2)
         ExitProcess(1);
