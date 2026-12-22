@@ -31,7 +31,7 @@ void wxe_rpc_free(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
 
 enum {
     DENIED = 5, NOMEM = 14, INVALID = 87, PENDING = 997,
-    INVALID_STRING = 1700, BAD_HANDLE = 1702, BAD_PROTOCOL = 1703, BAD_ENDPOINT = 1706,
+    INVALID_STRING = 1700, BAD_HANDLE = 1702, BAD_PROTOCOL = 1703, INVALID_UUID = 1705, BAD_ENDPOINT = 1706,
     BAD_ADDRESS = 1707, ALREADY_REGISTERED = 1711, LISTENING = 1713, NOT_LISTENING = 1715,
     NO_INTERFACE = 1717, NO_ENDPOINT = 1719, BUSY = 1723, FAILED = 1726, BAD_SYNTAX = 1730,
     BAD_AUTH = 1747, UNSUPPORTED = 1764, BAD_STUB_DATA = 1783,
@@ -106,6 +106,39 @@ u32 WIN(UuidCreate, 4) UuidCreate(void *out) {
     if (!out)
         return INVALID;
     return CoCreateGuid(out) ? 1739 : 0;
+}
+// The local COM parser checks all hex digits and separators and applies
+// GUID field byte order. RPC accepts only the unbraced canonical form.
+typedef struct { uint8_t bytes[16]; } RpcGuid;
+u32 __stdcall IIDFromString(const u16 *, RpcGuid *);
+static u32 parse_rpc_uuid(const uint8_t *ansi, const u16 *wide, void *out) {
+    if (!out)
+        return INVALID;
+    RpcGuid guid = {{0}};
+    if (ansi || wide) {
+        u16 text[39];
+        text[0] = '{';
+        for (u32 i = 0; i < 36; ++i) {
+            u16 c = ansi ? ansi[i] : wide[i];
+            if (!c)
+                return INVALID_UUID;
+            text[i + 1] = c;
+        }
+        if (ansi ? ansi[36] : wide[36])
+            return INVALID_UUID;
+        text[37] = '}';
+        text[38] = 0;
+        if (IIDFromString(text, &guid))
+            return INVALID_UUID;
+    }
+    __builtin_memcpy(out, guid.bytes, sizeof(guid.bytes));
+    return 0;
+}
+u32 WIN(UuidFromStringA, 8) UuidFromStringA(const uint8_t *text, void *out) {
+    return parse_rpc_uuid(text, NULL, out);
+}
+u32 WIN(UuidFromStringW, 8) UuidFromStringW(const u16 *text, void *out) {
+    return parse_rpc_uuid(NULL, text, out);
 }
 u32 WIN(UuidToStringW, 8) UuidToStringW(const uint8_t *uuid, u16 **out) {
     static const uint8_t nil[16];
