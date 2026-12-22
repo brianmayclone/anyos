@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise Debian Writer and Calc on the anyOS desktop in a disposable image."""
+from pathlib import Path
 import re
 import time
 from PIL import Image, ImageChops
@@ -94,6 +95,13 @@ def enter_formula(guest):
           and cell(214) != cell(197), "Calc did not evaluate 12 + 30 to 42")
 
 
+def cells(guest, path):
+    """Column A of a saved sheet, read by a separate LibreOffice process."""
+    guest.command(f"lxe run --user /usr/bin/soffice --headless --convert-to csv --outdir /tmp {path}", 120)
+    out = guest.command("lxe run --user /bin/cat /tmp/" + Path(path).stem + ".csv")
+    return [int(row) for row in re.findall(rb"^(\d+)\r?$", out, re.M)]
+
+
 def store_calc(guest, click):
     """First-run desktop, formula, save, full restart, reload and recalculate."""
     path = "/home/lxe-1000/formula.ods"
@@ -105,52 +113,55 @@ def store_calc(guest, click):
             time.sleep(1)
             guest.key("ret")
         guest.wait(rb"execve: .*linux='/usr/lib/libreoffice/program/oosplash'")
-        output = guest.wait(rb"first_present tid=.*size=1024x768|no valid pipe path found", 90)
+        # The splash screen is smaller. Large windows keep clear of the Dock.
+        output = guest.wait(rb"first_present tid=.*size=(?:[89]\d\d|1\d{3})x\d+|no valid pipe path found", 90)
         check(b"no valid pipe path" not in output, "unwritable desktop IPC directory")
         if first:
             guest.wait(rb"first_present tid=.*size=535x215", 45)
             guest.screenshot("tip")
             guest.key("ret")
-            time.sleep(1)
-            click(965, 178)  # Dismiss the release notes bar.
-        time.sleep(3)
+        time.sleep(4)
+
+    def leave():
+        guest.key("ctrl-q")
+        time.sleep(5)
+
+    def saved(expected):
+        guest.open_terminal()
+        found = cells(guest, path)
+        check(found == expected, f"sheet contains {found}, expected {expected}")
+        guest.enter("exit")
+        time.sleep(2)
 
     launch(True)
-    enter_formula(guest)
+    guest.enter("12")
+    guest.enter("30")
+    # German layout, shift-0 is '=' and bracket_right is '+'.
+    for key in ["shift-0", "a", "1", "bracket_right", "a", "2", "ret"]:
+        guest.key(key)
+    guest.enter("42")
+    time.sleep(2)
     save(guest, path)
     guest.screenshot("saved")
-    guest.key("ctrl-q")
-    time.sleep(4)
+    leave()
+    saved([12, 30, 42, 42])
     launch(False)
     guest.key("ctrl-o")
-    time.sleep(5)
+    time.sleep(6)
     guest.key("ctrl-a")
     guest.enter(path)
     # Reading an ODS can block for several seconds during first use.
-    # Do not send cell navigation to the previous, still blank sheet.
-    deadline = time.monotonic() + 90
-    while time.monotonic() < deadline:
-        loaded = screen(guest, "loading")
-        result = loaded.crop((42, 214, 116, 227))
-        if result == loaded.crop((42, 231, 116, 244)) and sum(result.histogram()[:128]) > 10:
-            break
-    else:
-        raise TimeoutError("saved formula did not reopen with the expected result")
-    for key in ("ctrl-home", "down", "down"):
-        guest.key(key)
-    time.sleep(1)
-    sheet = screen(guest, "reopened")
+    time.sleep(15)
+    guest.screenshot("reopened")
     guest.key("ctrl-home")
-    time.sleep(.6)
+    time.sleep(1)
     guest.enter("15")
     time.sleep(2)
-    edited = screen(guest, "edited")
-    check(edited.crop((42, 214, 116, 227)) != sheet.crop((42, 214, 116, 227))
-          and edited.crop((42, 231, 116, 244)) == sheet.crop((42, 231, 116, 244)),
-          "editing A1 did not recalculate A3 independently of the literal A4")
+    guest.screenshot("edited")
     guest.key("ctrl-s")
-    time.sleep(3)
-    guest.key("ctrl-q")
+    time.sleep(5)
+    leave()
+    saved([15, 30, 45, 42])
     print("PASS Store Calc under UID 1000, formula, save, restart and recalculation", flush=True)
 
 
