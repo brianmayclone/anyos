@@ -5,11 +5,28 @@
 
 static unsigned calls;
 static uint32_t ec[256];
+static unsigned pages, reads_of_info;
+static bool refuse_write;
+static uint16_t capacity = 4000, charge;
 static uint32_t read_byte(uint8_t offset)
 {
-    assert(offset >= 0x20 && offset <= 0x25);
     calls++;
+    // The selected page decides what the shared window returns.
+    if (offset == 0x12 || offset == 0x13) {
+        assert(ec[0x10] == 1 || ec[0x10] == 2);
+        reads_of_info += ec[0x10] == 1;
+        return ((ec[0x10] == 1 ? capacity : charge) >> (8 * (offset - 0x12))) & 255;
+    }
+    assert(offset == 0x20 || offset == 0x21);
     return ec[offset];
+}
+static uint32_t write_byte(uint8_t offset, uint8_t value)
+{
+    assert(offset == 0x10); // nothing but the page select may be written
+    pages++;
+    if (refuse_write) return 0;
+    ec[offset] = value;
+    return 1;
 }
 
 int main(int argc, char **argv)
@@ -20,7 +37,7 @@ int main(int argc, char **argv)
     uacpi_bool found;
     anyos_request_power();
     assert(anyos_firmware_discover(NULL, &found, NULL) == UACPI_STATUS_OK);
-    assert(anyos_power_init(read_byte));
+    assert(anyos_power_init(read_byte, write_byte));
     struct power_pack packs[8];
     uint32_t ac;
     for (unsigned sample = 0; sample < 5; sample++) {
@@ -28,14 +45,12 @@ int main(int argc, char **argv)
         calls = 0;
         ec[0x20] = sample == 3 ? POWER_UNKNOWN : sample == 1;
         ec[0x21] = sample != 2;
-        ec[0x22] = sample + 1;
-        ec[0x23] = 1;
-        ec[0x24] = 0xa0;
-        ec[0x25] = 0x0f;
+        charge = 257 + sample;
         assert(anyos_power_read(packs, &ac) == 1);
         assert(ac == ec[0x20]);
         if (sample == 3) {
             assert(calls == 1 && packs[0].status == POWER_UNKNOWN);
+            assert(anyos_power_stalled());
         } else if (sample == 2) {
             assert(packs[0].status == 15 && packs[0].remaining == POWER_UNKNOWN);
         } else {
@@ -44,7 +59,27 @@ int main(int argc, char **argv)
             assert(packs[0].remaining == 257 + sample && packs[0].full == 4000);
         }
     }
+    // The full capacity is cached, the charge is not.
+    reads_of_info = pages = 0;
+    for (unsigned sample = 0; sample < POWER_INFO_SAMPLES; sample++) {
+        charge = 1000 + sample;
+        assert(anyos_power_read(packs, &ac) == 1);
+        assert(packs[0].remaining == 1000 + sample && packs[0].full == 4000);
+        assert(!anyos_power_stalled());
+    }
+    assert(!reads_of_info && pages == POWER_INFO_SAMPLES);
+    capacity = 3900;
+    assert(anyos_power_read(packs, &ac) == 1);
+    assert(reads_of_info == 2 && packs[0].full == 3900);
+    // A stalled write ends the sample without mixing pages.
+    refuse_write = true;
+    memset(packs, 0xff, sizeof packs);
+    assert(anyos_power_read(packs, &ac) == 1);
+    assert(anyos_power_stalled() && packs[0].remaining == POWER_UNKNOWN);
+    refuse_write = false;
+    assert(anyos_power_read(packs, &ac) == 1);
+    assert(!anyos_power_stalled() && packs[0].remaining == 1000 + POWER_INFO_SAMPLES - 1);
     uacpi_state_reset();
-    puts("PASS dynamic AC, BAT0, EC, removal, timeout and recovery");
+    puts("PASS dynamic AC, BAT0, EC pages, removal, timeout and recovery");
     return 0;
 }

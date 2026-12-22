@@ -14,7 +14,12 @@ static struct {
     unsigned batteries, adapters;
     uacpi_bool requested, retained, ambiguous_ec, ec_failed;
     uacpi_u32 (*read)(uacpi_u8);
+    uacpi_u32 (*write)(uacpi_u8, uacpi_u8);
+    /* Unit and full capacity change rarely, but reading them can take
+     * dozens of controller transactions and firmware sleeps. */
+    struct { uacpi_u32 unit, full; unsigned samples; } info[8];
 } power_bus;
+#define POWER_INFO_SAMPLES 12
 
 void anyos_request_power(void)
 {
@@ -76,11 +81,22 @@ static uacpi_status power_ec_region(uacpi_region_op op, uacpi_handle data)
 {
     if (op == UACPI_REGION_OP_ATTACH || op == UACPI_REGION_OP_DETACH)
         return UACPI_STATUS_OK;
-    if (op != UACPI_REGION_OP_READ || power_bus.ec_failed)
+    if ((op != UACPI_REGION_OP_READ && op != UACPI_REGION_OP_WRITE) || power_bus.ec_failed)
         return UACPI_STATUS_DENIED;
     uacpi_region_rw_data *rw = data;
     if (!rw->byte_width || rw->byte_width > 8 || rw->address > 256u - rw->byte_width)
         return UACPI_STATUS_DENIED;
+    /* Firmware methods select pages with writes. Refusing them makes the
+     * whole method fail or return the page left by an earlier caller. */
+    if (op == UACPI_REGION_OP_WRITE) {
+        for (unsigned i = 0; i < rw->byte_width; ++i) {
+            if (!power_bus.write(rw->address + i, (uacpi_u8)(rw->value >> (8 * i)))) {
+                power_bus.ec_failed = UACPI_TRUE;
+                return UACPI_STATUS_TIMEOUT;
+            }
+        }
+        return UACPI_STATUS_OK;
+    }
     rw->value = 0;
     for (unsigned i = 0; i < rw->byte_width; ++i) {
         uacpi_u32 value = power_bus.read(rw->address + i);
@@ -93,7 +109,12 @@ static uacpi_status power_ec_region(uacpi_region_op op, uacpi_handle data)
     return UACPI_STATUS_OK;
 }
 
-uacpi_u32 anyos_power_init(uacpi_u32 (*read)(uacpi_u8))
+uacpi_u32 anyos_power_stalled(void)
+{
+    return power_bus.ec_failed;
+}
+
+uacpi_u32 anyos_power_init(uacpi_u32 (*read)(uacpi_u8), uacpi_u32 (*write)(uacpi_u8, uacpi_u8))
 {
     if (!power_bus.retained) return 0;
     if (uacpi_namespace_for_each_child(uacpi_namespace_root(), power_device, UACPI_NULL,
@@ -104,6 +125,7 @@ uacpi_u32 anyos_power_init(uacpi_u32 (*read)(uacpi_u8))
         return 0;
     }
     power_bus.read = read;
+    power_bus.write = write;
     if (power_bus.ec && !power_bus.ambiguous_ec && power_ec_ports(power_bus.ec) &&
         uacpi_install_address_space_handler(power_bus.ec, UACPI_ADDRESS_SPACE_EMBEDDED_CONTROLLER,
             power_ec_region, UACPI_NULL) == UACPI_STATUS_OK)
@@ -159,10 +181,27 @@ uacpi_u32 anyos_power_read(struct power_pack packs[8], uacpi_u32 *online)
         uacpi_status st = uacpi_eval_simple_integer(node, "_STA", &sta);
         if (st == UACPI_STATUS_NOT_FOUND) p->status = 0x1f;
         else if (st == UACPI_STATUS_OK && sta < POWER_UNKNOWN) p->status = sta;
-        else continue;
-        if ((p->status & 17) != 17) continue;
-        if (!power_pair(node, "_BIX", 20, 1, &p->unit, &p->full))
-            power_pair(node, "_BIF", 13, 0, &p->unit, &p->full);
+        else {
+            power_bus.info[i].samples = 0;
+            continue;
+        }
+        if ((p->status & 17) != 17) {
+            power_bus.info[i].samples = 0;
+            continue;
+        }
+        if (!power_bus.info[i].samples) {
+            uacpi_u32 unit = POWER_UNKNOWN, full = POWER_UNKNOWN;
+            if (!power_pair(node, "_BIX", 20, 1, &unit, &full))
+                power_pair(node, "_BIF", 13, 0, &unit, &full);
+            power_bus.info[i].unit = unit;
+            power_bus.info[i].full = full;
+            if (unit != POWER_UNKNOWN && full != POWER_UNKNOWN && !power_bus.ec_failed)
+                power_bus.info[i].samples = POWER_INFO_SAMPLES;
+        } else {
+            --power_bus.info[i].samples;
+        }
+        p->unit = power_bus.info[i].unit;
+        p->full = power_bus.info[i].full;
         power_pair(node, "_BST", 4, 0, &p->state, &p->remaining);
     }
     return power_bus.batteries;

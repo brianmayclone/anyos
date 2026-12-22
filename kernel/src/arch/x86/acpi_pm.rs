@@ -978,25 +978,38 @@ fn inspect_aml_table(data: &[u8]) {
     SUPPLIES.lock().discover(data);
 }
 
-/// RD_EC (ACPI 6.6 section 12.3). No EC registers are written. Only
-/// controllers declaring an unshared legacy port pair can reach this path.
-fn read_ec(offset: u8) -> Option<u8> {
-    use crate::arch::x86::port::{inb, outb};
-    fn wait(mask: u8, value: u8) -> Option<()> {
-        for _ in 0..1024 {
-            let status = unsafe { inb(0x66) };
-            if status == 0xff { return None; }
-            if status & mask == value { return Some(()); }
-            core::hint::spin_loop();
-        }
-        None
+#[path = "../../../../drivers/platform/acpi_ec.rs"]
+mod acpi_ec;
+
+/// Only controllers declaring an unshared legacy port pair reach this path,
+/// and only the power worker owns it. It may sleep between two samples.
+struct EcPorts;
+impl acpi_ec::Ports for EcPorts {
+    fn status(&mut self) -> u8 {
+        unsafe { crate::arch::x86::port::inb(0x66) }
     }
-    wait(3, 0)?;
-    unsafe { outb(0x66, 0x80); }
-    wait(2, 0)?;
-    unsafe { outb(0x62, offset); }
-    wait(1, 1)?;
-    Some(unsafe { inb(0x62) })
+    fn command(&mut self, value: u8) {
+        unsafe { crate::arch::x86::port::outb(0x66, value) }
+    }
+    fn data(&mut self) -> u8 {
+        unsafe { crate::arch::x86::port::inb(0x62) }
+    }
+    fn write(&mut self, value: u8) {
+        unsafe { crate::arch::x86::port::outb(0x62, value) }
+    }
+    fn now_us(&self) -> u64 {
+        super::pit::elapsed_100ns() / 10
+    }
+    fn relax(&mut self, waited_us: u64) {
+        if waited_us < 100 {
+            core::hint::spin_loop();
+        } else {
+            crate::task::scheduler::sleep_until(super::pit::get_ticks().wrapping_add(1));
+        }
+    }
+}
+fn read_ec(offset: u8) -> Option<u8> {
+    acpi_ec::read(&mut EcPorts, offset)
 }
 
 /// Static Type-C port records. No firmware access while sampling.
@@ -1011,7 +1024,11 @@ pub fn fans(out: &mut [u32; 16]) -> usize {
 }
 
 extern "C" {
-    fn anyos_power_init(read: extern "C" fn(u8) -> u32) -> u32;
+    fn anyos_power_init(
+        read: extern "C" fn(u8) -> u32,
+        write: extern "C" fn(u8, u8) -> u32,
+    ) -> u32;
+    fn anyos_power_stalled() -> u32;
     fn anyos_power_read(packs: *mut [u32; 5], online: *mut u32) -> u32;
 }
 
@@ -1019,21 +1036,31 @@ extern "C" fn read_ec_byte(offset: u8) -> u32 {
     read_ec(offset).map(u32::from).unwrap_or(u32::MAX)
 }
 
+/// WR_EC on behalf of a firmware method, such as the page select register
+/// that battery methods set before reading. The kernel itself never writes.
+extern "C" fn write_ec_byte(offset: u8, value: u8) -> u32 {
+    u32::from(acpi_ec::write(&mut EcPorts, offset, value).is_some())
+}
+
 /// The interpreter and EC are owned by this thread after boot discovery.
 /// No locks are held while reading hardware, running AML or sleeping.
 pub(crate) extern "C" fn power_worker() {
-    let dynamic = unsafe { anyos_power_init(read_ec_byte) } != 0;
+    const POLL_MS: u32 = 5000;
+    let dynamic = unsafe { anyos_power_init(read_ec_byte, write_ec_byte) } != 0;
     let fallback = SUPPLIES.lock().static_power();
     // Only a permanently empty inventory can terminate this worker. A
     // missing runtime sample expires the snapshot, never the polling loop.
     if !dynamic && fallback.sample(|_| None).is_none() {
         return crate::task::scheduler::exit_current(0);
     }
+    let mut pause = POLL_MS;
     loop {
+        let mut stalled = false;
         let status = if dynamic {
             let mut packs = [[u32::MAX; 5]; 8];
             let mut online = u32::MAX;
             let count = unsafe { anyos_power_read(packs.as_mut_ptr(), &mut online) };
+            stalled = unsafe { anyos_power_stalled() } != 0;
             battery::Sources::firmware_sample(&packs[..(count as usize).min(8)], online)
         } else {
             let mut cache = [None; 256];
@@ -1048,11 +1075,13 @@ pub(crate) extern "C" fn power_worker() {
                 *entry
             })
         };
+        // Leave a controller that missed its deadline alone for longer.
+        pause = if stalled { (pause * 2).min(60_000) } else { POLL_MS };
         if let Some(data) = status {
             let now = super::pit::real_ms_since_boot();
             *POWER.lock() = Some((now, data));
         }
-        crate::task::scheduler::sleep_until(super::pit::get_ticks().wrapping_add(5000));
+        crate::task::scheduler::sleep_until(super::pit::get_ticks().wrapping_add(pause));
     }
 }
 

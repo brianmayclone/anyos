@@ -51,6 +51,8 @@ Run from the repository root with Rust, a C compiler and ACPICA iasl.
 mkdir -p build/power
 rustc --edition 2021 --test tests/power/acpi.rs -o build/power/acpi
 ANYOS_TEST_SSDT=build/power/static.aml build/power/acpi >build/power/acpi.log 2>&1
+rustc --edition 2021 --test tests/power/ec.rs -o build/power/ec
+build/power/ec >build/power/ec.log 2>&1
 rustc --edition 2021 --test tests/power/alerts.rs -o build/power/alerts
 build/power/alerts >build/power/alerts.log 2>&1
 iasl -p build/power/control tests/power/control.asl
@@ -60,8 +62,10 @@ build/power/firmware build/power/control.aml >build/power/firmware.log 2>&1
 iasl -p build/power/desktop tests/power/desktop.asl
 ```
 
-The host control test emulates a changing EC and injects one expected
-timeout. Check the final PASS line for recovery. No host ports are accessed.
+The controller test runs slow, silent and absent controllers against a
+model clock. The host control test emulates a changing EC whose battery
+methods select a page with a write, and injects one read and one write
+timeout. Unit and full capacity are read again after twelve samples. Check the final PASS line for recovery. No host ports are accessed.
 
 For a desktop check add `-acpitable file=build/power/desktop.aml` to a
 private QEMU snapshot with matching kernel and inputmon. Log in promptly

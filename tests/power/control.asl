@@ -9,7 +9,8 @@ DefinitionBlock ("", "DSDT", 2, "ANYOS", "PWRTEST", 1) {
             })
             OperationRegion (ERAM, EmbeddedControl, 0, 0x100)
             Field (ERAM, ByteAcc, NoLock, Preserve) {
-                Offset (0x20), ACIN, 8, PACK, 8, LEFT, 16, FULL, 16
+                Offset (0x10), PAGE, 8, Offset (0x12), PDAT, 16,
+                Offset (0x20), ACIN, 8, PACK, 8
             }
             Device (AC) {
                 Name (_HID, "ACPI0003")
@@ -26,13 +27,19 @@ DefinitionBlock ("", "DSDT", 2, "ANYOS", "PWRTEST", 1) {
                         Zero, 5000, Zero, One, 11200, 300, 100, 1, 1,
                         "Test", "000", "LION", "anyOS"
                     }
-                    Local0[2] = FULL
+                    Local0[2] = GPAG (1)
                     Return (Local0)
+                }
+                // Capacity and charge share two bytes behind a page select.
+                Method (GPAG, 1, Serialized) {
+                    PAGE = Arg0
+                    Sleep (1)
+                    Return (PDAT)
                 }
                 Method (_BST, 0, Serialized) {
                     Local0 = Package (4) { One, 200, Zero, 11000 }
                     If (ACIN) { Local0[0] = 2 }
-                    Local0[2] = LEFT
+                    Local0[2] = GPAG (2)
                     Return (Local0)
                 }
             }

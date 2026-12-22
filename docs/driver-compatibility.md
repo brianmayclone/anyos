@@ -956,11 +956,11 @@ Host events, capability reporting and absolute pointer input.
 <a id="driver-power-battery"></a>
 ### ACPI battery
 
-Battery discovery and status decoding. Readings depend on the firmware methods supported by the AML interpreter.
+Battery discovery, status, charge and capacity through firmware methods. Embedded controller reads and writes with completed transactions. Checked with a paged controller model and a synthetic battery in a VM, no confirmed notebook.
 
-- **Models** `PNP0C0A`
+- **Models** `PNP0C0A`, `PNP0C09`
 - **Source** [kernel/src/arch/x86/acpi_pm/battery.rs](../kernel/src/arch/x86/acpi_pm/battery.rs)
-- **Evidence** [tests/drivers/platform.rs](../tests/drivers/platform.rs)
+- **Evidence** [tests/drivers/platform.rs](../tests/drivers/platform.rs), [tests/power/control.c](../tests/power/control.c), [tests/power/ec.rs](../tests/power/ec.rs)
 
 <a id="driver-power-fan"></a>
 ### ACPI fan
