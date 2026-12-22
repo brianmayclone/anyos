@@ -278,6 +278,8 @@ pub fn build() {
                 "/export:MsiViewExecute=_MsiViewExecute@8,@159",
                 "/export:MsiViewFetch=_MsiViewFetch@8,@160",
                 "/export:MsiDatabaseOpenViewA=_MsiDatabaseOpenViewA@12,@31",
+                "/export:MsiDoActionA=_MsiDoActionA@8,@33",
+                "/export:MsiDoActionW=_MsiDoActionW@8,@34",
                 "/export:MsiOpenDatabaseA=_MsiOpenDatabaseA@12,@91",
                 "/export:MsiOpenPackageA=_MsiOpenPackageA@8,@93",
                 "/export:MsiRecordGetStringA=_MsiRecordGetStringA@16,@117",

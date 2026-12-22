@@ -6,18 +6,14 @@ struct Override {
     unsigned units;
     Unit text[];
 };
-#ifdef _M_X64
 IMPORT int FreeLibrary(uintptr_t);
 struct ActionModule {
     struct ActionModule *next;
     uintptr_t module;
     Unit source[128];
 };
-#endif
 struct Session {
-#ifdef _M_X64
     struct ActionModule *modules;
-#endif
     struct Stream properties;
     struct Override *changes;
     unsigned storage, revision, script_mode, invoked;
@@ -25,14 +21,12 @@ struct Session {
 static void release_session(struct Session *session) {
     if (!session)
         return;
-#ifdef _M_X64
     while (session->modules) {
         struct ActionModule *module = session->modules;
         session->modules = module->next;
         FreeLibrary(module->module);
         discard(module);
     }
-#endif
     while (session->changes) {
         struct Override *node = session->changes;
         session->changes = node->next;
@@ -146,7 +140,6 @@ static int same_property(const Unit *a, const Unit *b) {
     return *a == *b;
 }
 
-#ifdef _M_X64
 #include "folder_paths.h"
 
 // Match the logical directories used by MSI costing, without creating
@@ -170,7 +163,7 @@ static const Unit *standard_property(const Unit *name, Unit *dir) {
     for (unsigned i = 0; i < sizeof directories / sizeof directories[0]; ++i) {
         if (!same_property(name, directories[i].name))
             continue;
-        const Unit *path = folder_path(directories[i].folder);
+        const Unit *path = native_folder_path(directories[i].folder);
         unsigned n = 0;
         while (path && path[n] && n < 258) {
             dir[n] = path[n];
@@ -184,7 +177,6 @@ static const Unit *standard_property(const Unit *name, Unit *dir) {
     }
     return NULL;
 }
-#endif
 
 // Keep identity-derived MSI properties consistent with sequence::privileged.
 // Missing principal data must never grant administrative status.
@@ -224,22 +216,14 @@ unsigned API MsiGetPropertyW(unsigned handle, const Unit *name, Unit *out, unsig
     struct Override *change = *find_change(session, name);
     const Unit *value = L"";
     Unit *buffer = NULL;
-#ifdef _M_X64
     Unit directory[260];
     const Unit *standard = change ? NULL : standard_property(name, directory);
-#endif
     if (change) {
         value = change->text;
         while (*value++)
             ;
-#ifdef _M_X64
     } else if (standard) {
         value = standard;
-#else
-    } else if (same_property(name, L"WindowsFolder")) {
-        // Keep the standard directory in sync with WXE costing and AppSearch.
-        value = L"C:\\Windows\\";
-#endif
     } else {
         struct Database *db = s->db;
         struct Stream table = session->properties;

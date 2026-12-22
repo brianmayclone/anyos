@@ -2,16 +2,7 @@
 #pragma once
 // CSIDL paths match the WXE drive and process profile. WXE has no
 // redirection policy so current and default destinations coincide.
-static const uint16_t *folder_path(uint32_t kind) {
-#ifdef _M_IX86
-    // Resolve the process view to its explicit x86 counterpart first.
-    if (kind == 37)
-        kind = 41;
-    else if (kind == 38)
-        kind = 42;
-    else if (kind == 43)
-        kind = 44;
-#endif
+static const uint16_t *native_folder_path(uint32_t kind) {
     switch (kind) {
     case 0:
     case 16:
@@ -57,4 +48,17 @@ static const uint16_t *folder_path(uint32_t kind) {
     default:
         return NULL;
     }
+}
+
+static inline const uint16_t *folder_path(uint32_t kind) {
+#ifdef _M_IX86
+    // Resolve the process view to its explicit x86 counterpart first.
+    if (kind == 37)
+        kind = 41;
+    else if (kind == 38)
+        kind = 42;
+    else if (kind == 43)
+        kind = 44;
+#endif
+    return native_folder_path(kind);
 }

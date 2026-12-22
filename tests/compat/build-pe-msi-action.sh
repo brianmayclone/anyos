@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Output the PE64 probe and its own MSI in a caller-supplied directory.
+# Output the PE64 probe, matching PE32 probe for x86 actions, and a test MSI.
 set -euo pipefail
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
@@ -13,6 +13,18 @@ arch=${2:-x64}
 case $arch in
     x64) target=x86_64; machine=i386:x86-64; options=(); suffix=''; get='' ;;
     x86) target=i686; machine=i386; suffix=@12; get=@16
+         printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess@4 >kernel32.def
+         printf '%s\n' 'LIBRARY msi.dll' EXPORTS 'MsiCloseHandle@4 @8 NONAME' \
+             'MsiDoActionA@8 @33 NONAME' 'MsiDoActionW@8 @34 NONAME' \
+             'MsiGetPropertyW@16 @74 NONAME' 'MsiOpenPackageW@8 @94 NONAME' \
+             'MsiSetPropertyW@12 @145 NONAME' >client.def
+         for lib in kernel32 client; do
+             llvm-dlltool -m i386 -k -d "$lib.def" -l "$lib.lib"
+         done
+         clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-stack-protector \
+             -Wall -Wextra -Werror -c "$src/windows_msi_action.c" -o client.obj
+         lld-link /machine:x86 /nodefaultlib /entry:mainCRTStartup /subsystem:console \
+             /out:"$out/action32.exe" client.obj kernel32.lib client.lib
          options=('/export:SetFlag=_SetFlag@4' '/export:CancelAction=_CancelAction@4' '/export:RequireFlag=_RequireFlag@4') ;;
     *) exit 2 ;;
 esac

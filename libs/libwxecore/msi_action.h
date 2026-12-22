@@ -3,7 +3,14 @@
 // Never pass a DLL path, entry point or executable to the native MSI worker.
 IMPORT uintptr_t LoadLibraryW(const Unit *);
 IMPORT void *GetProcAddress(uintptr_t, const char *);
+#ifdef _M_IX86
+static unsigned WxeRandomStrong(void *dest, unsigned size) {
+    return wxe_call(0x2af, (uintptr_t)dest, size, 0, 0);
+}
+static unsigned dispatch_action(unsigned, const Unit *, unsigned);
+#else
 IMPORT unsigned WxeRandomStrong(void *, unsigned);
+#endif
 IMPORT int FlushFileBuffers(uintptr_t);
 IMPORT int DeleteFileW(const Unit *);
 
@@ -70,6 +77,7 @@ static uintptr_t stage_action(const Unit *path, const Byte *image, unsigned size
     return UINTPTR_MAX;
 }
 
+#ifdef _M_X64
 static unsigned run_host32(unsigned session, const char *entry, const Byte *image, unsigned size) {
     Unit directory[64], host[80], dll[80];
     unsigned n = action_path(directory);
@@ -100,6 +108,8 @@ static unsigned run_host32(unsigned session, const char *entry, const Byte *imag
     return result;
 }
 
+#endif
+
 static unsigned load_action(struct ActionModule *out, const Byte *image, unsigned size,
                             unsigned session, const char *entry, int *hosted) {
     if (size < 64 || u16(image) != 0x5a4d)
@@ -107,6 +117,13 @@ static unsigned load_action(struct ActionModule *out, const Byte *image, unsigne
     unsigned pe = u32(image + 60);
     if (pe > size - 26 || u32(image + pe) != 0x4550 || !(u16(image + pe + 22) & 0x2000))
         return OPEN_FAILED;
+#ifdef _M_IX86
+    (void)session;
+    (void)entry;
+    (void)hosted;
+    if (u16(image + pe + 4) != 0x14c || u16(image + pe + 24) != 0x10b)
+        return BAD_PLATFORM;
+#else
     if (u16(image + pe + 4) == 0x14c && u16(image + pe + 24) == 0x10b) {
         // The PE32 helper has no restricted deferred-session protocol.
         lock_slots();
@@ -119,6 +136,7 @@ static unsigned load_action(struct ActionModule *out, const Byte *image, unsigne
     }
     if (u16(image + pe + 4) != 0x8664 || u16(image + pe + 24) != 0x20b)
         return BAD_PLATFORM;
+#endif
     Unit path[64];
     unsigned n = action_path(path);
     if (!n)
@@ -243,6 +261,7 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
     slot->action_running = 1;
     struct Session *state = slot->session;
     finish(0);
+#ifdef _M_X64
     if (!kind && same_property(name, L"AppSearch")) {
         unsigned status = session_search(session);
         MsiCloseHandle(db);
@@ -250,6 +269,7 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
         slot->action_running = 0;
         return finish(status);
     }
+#endif
     unsigned row = 0;
     unsigned result = action_row(db, L"SELECT * FROM `CustomAction` WHERE `Action`=?", name, &row);
     if (result == NO_MORE)
@@ -263,6 +283,9 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
     } else if (!result) {
         switch (MsiRecordGetInteger(row, 2)) {
         case 1:
+        // FirstSequence changes scheduling between UI and execute sequences.
+        // An explicit immediate invocation still calls the DLL synchronously.
+        case 1 | 0x100:
             result = run_dll_action(session, state, db, row);
             break;
         case 51:
@@ -278,3 +301,16 @@ static unsigned dispatch_action(unsigned session, const Unit *name, unsigned kin
     slot->action_running = 0;
     return finish(result);
 }
+
+#ifdef _M_IX86
+unsigned API MsiDoActionA(unsigned session, const char *name) {
+    if (!name || !*name)
+        return NOT_SUPPORTED;
+    Unit *wide = NULL;
+    unsigned status = install_text(name, 255, INVALID, &wide);
+    if (!status)
+        status = MsiDoActionW(session, wide);
+    discard(wide);
+    return status;
+}
+#endif

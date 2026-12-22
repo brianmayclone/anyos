@@ -2,9 +2,12 @@
 // Opt-in probe only. Use a disposable guest and a trusted C:\probe.msi.
 #include <stdint.h>
 typedef uint16_t Unit;
-#define IMPORT __declspec(dllimport)
+#define IMPORT __declspec(dllimport) __stdcall
 IMPORT unsigned MsiOpenPackageW(const Unit *, unsigned *);
 IMPORT unsigned MsiDoActionW(unsigned, const Unit *);
+#ifdef _M_IX86
+IMPORT unsigned MsiDoActionA(unsigned, const char *);
+#endif
 IMPORT unsigned MsiCloseHandle(unsigned);
 IMPORT unsigned MsiSetPropertyW(unsigned, const Unit *, const Unit *);
 IMPORT unsigned MsiGetPropertyW(unsigned, const Unit *, Unit *, unsigned *);
@@ -39,7 +42,11 @@ void mainCRTStartup(void) {
 #endif
     if (MsiSetPropertyW(package, L"Seed", L"3"))
         ExitProcess(16);
+#if defined(_M_IX86) && defined(VERIFY_FLAG)
+    status = MsiDoActionA(package, "SetFlag");
+#else
     status = MsiDoActionW(package, ACTION);
+#endif
     if (status)
         ExitProcess(status);
 #ifdef VERIFY_FLAG

@@ -252,6 +252,8 @@ fn link(
                     8 => exports.get("MsiCloseHandle"),
                     17 => exports.get("MsiCreateRecord"),
                     31 => exports.get("MsiDatabaseOpenViewA"),
+                    33 => exports.get("MsiDoActionA"),
+                    34 => exports.get("MsiDoActionW"),
                     37 => exports.get("MsiEnumClientsW"),
                     39 => exports.get("MsiEnumComponentQualifiersW"),
                     45 => exports.get("MsiEnumProductsW"),

@@ -126,6 +126,17 @@ void mainCRTStartup(void) {
         ExitProcess(status);
     messages(package);
     W text[256];
+    const W *folders[] = {L"SystemFolder", L"System64Folder", L"ProgramFiles64Folder",
+                          L"CommonFiles64Folder"};
+    const W *paths[] = {L"C:\\Windows\\SysWOW64\\", L"C:\\Windows\\System32\\",
+                        L"C:\\Program Files\\", L"C:\\Program Files\\Common Files\\"};
+    for (unsigned i = 0; i < 4; ++i) {
+        unsigned size = 256;
+        if (MsiGetPropertyW(package, folders[i], text, &size) || size >= 256)
+            ExitProcess(92);
+        for (unsigned j = 0; j <= size; ++j)
+            if (text[j] != paths[i][j]) ExitProcess(93 + i);
+    }
     const W *identity[] = {L"AdminUser", L"Privileged"};
     for (unsigned i = 0; i < 2; ++i) {
         unsigned size = 256;
