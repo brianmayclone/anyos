@@ -73,6 +73,21 @@ fn single_frame_is_held_before_restart() {
 }
 
 #[test]
+fn short_ui_jitter_can_catch_up_without_skipping_a_picture() {
+    let mut p = Playback::new(30_000, 200);
+    let mut times = [0, 33, 67, 100, 133, 167].into_iter();
+    for (tick, expected) in [(0, 0), (72, 33), (84, 67), (100, 100)] {
+        assert_eq!(p.tick(tick, |_| Ok(times.next())), Ok(Present));
+        assert_eq!(p.position, tick as u64);
+        assert_eq!(p.pts, Some(expected));
+    }
+    assert_eq!(p.dropped, 0);
+    assert_eq!(p.tick(198, |_| Ok(times.next())), Ok(Present));
+    assert_eq!(p.pts, Some(167));
+    assert_eq!(p.dropped, 1);
+}
+
+#[test]
 fn stalled_ui_still_displays_last_frame_and_counts_drops() {
     let mut p = Playback::new(25_000, 160);
     let mut times = [0, 40, 80, 120].into_iter();
@@ -164,7 +179,13 @@ fn scaled_image_is_centered_and_leaves_borders_intact() {
         clock::scale(&src, sw, &mut dst, w, &cols, rh);
         assert_eq!(dst.iter().filter(|&&p| p != 0).count(), rw * rh);
         let start = (h - rh) / 2 * w + (w - rw) / 2;
-        assert_eq!(dst[start], src[sh / (rh * 2) * sw + sw / (rw * 2)]);
+        for row in 0..rh {
+            let sy = (2 * row + 1) * sh / (2 * rh);
+            for col in 0..rw {
+                let sx = (2 * col + 1) * sw / (2 * rw);
+                assert_eq!(dst[start + row * w + col], src[sy * sw + sx]);
+            }
+        }
         if (sw, sh) == (w, h) {
             assert_eq!(src, dst);
         }

@@ -136,7 +136,19 @@ impl Playback {
             self.pts = Some(pts);
             self.front = 1 - self.front;
             changed = true;
-            if pts >= self.position || (!self.priming && self.position - pts < self.period) {
+            // After a single late UI callback (e.g. resizing the video),
+            // allow one short catch-up interval instead of discarding a frame
+            // just as its successor becomes due. Never slow the media clock,
+            // extend preroll, or accumulate this allowance across slow ticks.
+            let gap = self.position.saturating_sub(self.last_present);
+            let grace = if gap >= self.period + self.period / 2 {
+                (self.period / 2).min(12)
+            } else {
+                0
+            };
+            if pts >= self.position
+                || (!self.priming && self.position - pts < self.period + grace)
+            {
                 break;
             }
         }
@@ -202,10 +214,19 @@ pub fn scale(src: &[u32], sw: usize, dst: &mut [u32], w: usize, cols: &[usize], 
     let sh = src.len() / sw;
     let x = (w - cols.len()) / 2;
     let y = (dst.len() / w - rh) / 2;
+    let mut previous = None;
     for row in 0..rh {
         let sy = (2 * row + 1) * sh / (2 * rh);
+        let start = (y + row) * w + x;
+        // Upscaling often repeats an entire scanline. Reuse its contiguous
+        // pixels instead of sampling every source column again.
+        if previous == Some(sy) && cols.len() != sw {
+            dst.copy_within(start - w..start - w + cols.len(), start);
+            continue;
+        }
+        previous = Some(sy);
         let input = &src[sy * sw..][..sw];
-        let output = &mut dst[(y + row) * w + x..][..cols.len()];
+        let output = &mut dst[start..][..cols.len()];
         if cols.len() == sw {
             output.copy_from_slice(input);
         } else {
