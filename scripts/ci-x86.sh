@@ -43,6 +43,7 @@ cc -O2 -Wl,-z,noexecstack tests/compat/windows_crt.c build/ci-tests/msvcrt.o -o 
 build/ci-tests/windows_crt
 cargo test --locked --target x86_64-unknown-linux-gnu -p libavm -p avm --lib
 cargo test --locked --target x86_64-unknown-linux-gnu -p libvolume --lib -- --include-ignored
+cargo test --locked --target x86_64-unknown-linux-gnu -p libami --features host --lib
 # Keep public media minimal until the matching source bundle is published.
 cmake -S . -B build -G Ninja -DANYOS_ISO_LXE_BASE=OFF -DRUSTUP_EXECUTABLE=OFF -DANYOS_VERSION="$version" -DANYOS_USERS_CONF="$PWD/config/release-users.conf"
 cmake --build build --parallel "${ANYOS_JOBS:-4}" --target iso image bios-image

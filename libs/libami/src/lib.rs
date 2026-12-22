@@ -337,7 +337,7 @@ fn parse_set_or_del_ok(
 }
 
 fn parse_value_line(line: &str) -> Result<AmiItem, AmiError> {
-    let mut parts = line.splitn(7, ' ');
+    let mut parts = line.splitn(4, ' ');
     if parts.next() != Some("VALUE") {
         return Err(AmiError::Protocol(String::from("expected VALUE")));
     }
@@ -345,7 +345,7 @@ fn parse_value_line(line: &str) -> Result<AmiItem, AmiError> {
 }
 
 fn parse_item_line(line: &str) -> Result<AmiItem, AmiError> {
-    let mut parts = line.splitn(7, ' ');
+    let mut parts = line.splitn(4, ' ');
     if parts.next() != Some("ITEM") {
         return Err(AmiError::Protocol(String::from("expected ITEM")));
     }
@@ -364,21 +364,7 @@ where
     let ty = parts
         .next()
         .ok_or_else(|| AmiError::Protocol(String::from("missing type")))?;
-    let raw = parts
-        .next()
-        .ok_or_else(|| AmiError::Protocol(String::from("missing value")))?;
-    let version = parse_u64(
-        parts
-            .next()
-            .ok_or_else(|| AmiError::Protocol(String::from("missing version")))?,
-    )
-    .ok_or_else(|| AmiError::Protocol(String::from("invalid version")))?;
-    let updated_at = parse_u64(
-        parts
-            .next()
-            .ok_or_else(|| AmiError::Protocol(String::from("missing updated_at")))?,
-    )
-    .ok_or_else(|| AmiError::Protocol(String::from("invalid updated_at")))?;
+    let (raw, version, updated_at) = parse_value_tail(parts.next().unwrap_or(""))?;
     let value = decode_value(ty, raw)?;
     Ok(AmiItem {
         key,
@@ -386,6 +372,24 @@ where
         version,
         updated_at,
     })
+}
+
+/// Split `value version updated_at`. The value is free text and may contain
+/// spaces, so the two numbers are taken from the end of the line.
+fn parse_value_tail(tail: &str) -> Result<(&str, u64, u64), AmiError> {
+    let mut parts = tail.rsplitn(3, ' ');
+    let updated_at = parts
+        .next()
+        .and_then(parse_u64)
+        .ok_or_else(|| AmiError::Protocol(String::from("invalid updated_at")))?;
+    let version = parts
+        .next()
+        .and_then(parse_u64)
+        .ok_or_else(|| AmiError::Protocol(String::from("invalid version")))?;
+    let raw = parts
+        .next()
+        .ok_or_else(|| AmiError::Protocol(String::from("missing value")))?;
+    Ok((raw, version, updated_at))
 }
 
 fn parse_list_response(resp: &str) -> Result<Vec<AmiItem>, AmiError> {
@@ -439,7 +443,7 @@ fn parse_unwatch_ok(line: &str, expected_watch_id: u32) -> Result<(), AmiError> 
 }
 
 fn parse_event_line(line: &str) -> Result<AmiEvent, AmiError> {
-    let mut parts = line.splitn(8, ' ');
+    let mut parts = line.splitn(6, ' ');
     if parts.next() != Some("EVENT") {
         return Err(AmiError::Protocol(String::from("expected EVENT")));
     }
@@ -465,21 +469,7 @@ fn parse_event_line(line: &str) -> Result<AmiEvent, AmiError> {
     let ty = parts
         .next()
         .ok_or_else(|| AmiError::Protocol(String::from("missing type")))?;
-    let raw = parts
-        .next()
-        .ok_or_else(|| AmiError::Protocol(String::from("missing value")))?;
-    let version = parse_u64(
-        parts
-            .next()
-            .ok_or_else(|| AmiError::Protocol(String::from("missing version")))?,
-    )
-    .ok_or_else(|| AmiError::Protocol(String::from("invalid version")))?;
-    let updated_at = parse_u64(
-        parts
-            .next()
-            .ok_or_else(|| AmiError::Protocol(String::from("missing updated_at")))?,
-    )
-    .ok_or_else(|| AmiError::Protocol(String::from("invalid updated_at")))?;
+    let (raw, version, updated_at) = parse_value_tail(parts.next().unwrap_or(""))?;
     let value = if kind == AmiEventKind::Delete {
         None
     } else {
@@ -693,4 +683,35 @@ fn pipe_write(pipe_id: u32, data: &[u8]) -> u32 {
 #[cfg(not(feature = "host"))]
 fn pipe_close(pipe_id: u32) -> u32 {
     libsyscall::syscall1(libsyscall::SYS_PIPE_CLOSE, pipe_id as u64) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(value: &str) -> AmiValue {
+        AmiValue::String(String::from(value))
+    }
+
+    #[test]
+    fn list_values_may_contain_spaces_or_be_empty() {
+        let items = parse_list_response(
+            "ITEM gpu.name string QEMU Standard VGA 3 900\nITEM a.b string  1 2\nITEM n int 7 4 5\nEND\n",
+        )
+        .unwrap();
+        assert_eq!(items[0].value, text("QEMU Standard VGA"));
+        assert_eq!((items[0].version, items[0].updated_at), (3, 900));
+        assert_eq!(items[1].value, text(""));
+        assert_eq!(items[2].value, AmiValue::Int(7));
+        assert!(parse_list_response("ITEM a string x\nEND\n").is_err());
+    }
+
+    #[test]
+    fn events_keep_spaces_in_values() {
+        let event = parse_event_line("EVENT 4 set net.name string Home WLAN 8 12").unwrap();
+        assert_eq!(event.value, Some(text("Home WLAN")));
+        assert_eq!((event.watch_id, event.version, event.updated_at), (4, 8, 12));
+        let gone = parse_event_line("EVENT 4 delete net.name string - 9 13").unwrap();
+        assert_eq!(gone.value, None);
+    }
 }
