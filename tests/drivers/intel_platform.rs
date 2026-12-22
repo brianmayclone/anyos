@@ -325,3 +325,16 @@ fn processor_above_four_gib_rechecks_upper_bar_and_command() {
     });
     assert_eq!(read_word(&*driver), Err(DriverError::IoError));
 }
+
+#[test]
+fn stale_functions_are_rejected_before_mapping() {
+    let _serial = SERIAL.lock().unwrap();
+    for id in [0x02a4, 0x51a4, 0xa71d] {
+        for (index, mask) in [(0, 1), (0, 1 << 16), (2, 1 << 8), (3, 1 << 16)] {
+            let pci = setup(id);
+            model(|m| m.config[index] ^= mask);
+            assert!(comet::probe(&pci).is_none());
+            model(|m| assert!(m.mappings.is_empty()));
+        }
+    }
+}

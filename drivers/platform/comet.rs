@@ -87,7 +87,7 @@ mod native {
             (base >= 0x100000 && base & (alignment - 1) == 0).then_some(base)
         }
 
-        fn sample(&self) -> Option<u32> {
+        fn validate_identity(&self) -> Option<()> {
             let class = u32::from(self.pci.class_code) << 24
                 | u32::from(self.pci.subclass) << 16
                 | u32::from(self.pci.prog_if) << 8;
@@ -97,6 +97,11 @@ mod native {
             {
                 return None;
             }
+            Some(())
+        }
+
+        fn sample(&self) -> Option<u32> {
+            self.validate_identity()?;
             match self.pci.device_id {
                 0x02e0 | 0x51e0 => return firmware_status(self.config(0x40)),
                 0x1903 => return thermal::read_package_dts().map(|v| v as u32),
@@ -205,6 +210,8 @@ mod native {
             map: None,
         };
         if matches!(p.device_id, 0x02f9 | 0x02a4 | 0x51a4 | 0xa71d) {
+            // Enumeration may be stale. Check the live function before mapping it.
+            r.validate_identity()?;
             let offset = if p.device_id == 0xa71d {
                 PROCESSOR_PAGE
             } else {
