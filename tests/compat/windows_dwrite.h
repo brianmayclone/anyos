@@ -4,8 +4,8 @@
 typedef struct { int n, stop, valid; } FamilyProbe;
 static int inspect_family(const uint8_t *font, const uint8_t *metrics, unsigned type, FamilyProbe *p) {
     p->n++;
-    if (type != 4 || font[28] != 'S' || font[38] != 'o' || font[40] ||
-        font[92] != 'S' || font[220] != 'R' || !font[284] ||
+    if (type != 4 || font[28] != 'I' || font[36] != 'r' || font[38] ||
+        font[92] != 'I' || font[220] != 'R' || !font[284] ||
         font[23] != metrics[56] || *(const uint16_t *)(metrics + 46) < 0x20ac ||
         *(const unsigned *)(metrics + 64) != 2048 || !(metrics[92] & 1))
         p->valid = 0;
@@ -19,7 +19,7 @@ static int test_font_families(uintptr_t dc, uintptr_t dll) {
     FamilyProbe p = {0,0,1};
     query[23] = 1;
     if (!enumerate || enumerate(dc,query,inspect_family,&p,0) != 7 || p.n != 1) return 0;
-    const uint16_t lower[] = {'s','f',' ','p','r','o',0};
+    const uint16_t lower[] = {'i','n','t','e','r',0};
     __builtin_memcpy(query+28,lower,sizeof lower);
     p.stop = 1;
     if (enumerate(dc,query,inspect_family,&p,0) || p.n != 2) return 0;
@@ -203,10 +203,10 @@ static int test_dwrite_services(D2Object *f) {
         index || !exists ||
         D2_FN(fonts,4,unsigned,unsigned,D2Object **)(fonts,index,&family) || !family ||
         D2_FN(family,6,unsigned,D2Object **)(family,&names) || !names ||
-        D2_FN(names,7,unsigned,unsigned,unsigned *)(names,0,&len) || len != 6 ||
-        D2_FN(names,8,unsigned,unsigned,void *,unsigned)(names,0,name,6) != 0x8007007a ||
-        D2_FN(names,8,unsigned,unsigned,void *,unsigned)(names,0,name,7) ||
-        name[0] != 'S' || name[5] != 'o' || name[6] ||
+        D2_FN(names,7,unsigned,unsigned,unsigned *)(names,0,&len) || len != 5 ||
+        D2_FN(names,8,unsigned,unsigned,void *,unsigned)(names,0,name,5) != 0x8007007a ||
+        D2_FN(names,8,unsigned,unsigned,void *,unsigned)(names,0,name,6) ||
+        name[0] != 'I' || name[4] != 'r' || name[5] ||
         D2_FN(fonts,5,unsigned,const void *,unsigned *,int *)(fonts,L"Missing",&index,&exists) ||
         exists || index != UINT32_MAX) return 0;
     D2Object *font, *info;

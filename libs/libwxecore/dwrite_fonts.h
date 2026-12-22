@@ -85,7 +85,7 @@ static Hr dw_locale_size(Object *obj, unsigned i, unsigned *len) {
 }
 static Hr dw_name_size(Object *obj, unsigned i, unsigned *len) {
     if (i || !len) return BAD_ARG;
-    *len = obj == &dw_styles ? 7 : 6;
+    *len = obj == &dw_styles ? 7 : 5; // "Regular", "Inter"
     return 0;
 }
 static Hr dw_get_locale_name(Object *obj, unsigned i, uint16_t *out, unsigned cap) {
