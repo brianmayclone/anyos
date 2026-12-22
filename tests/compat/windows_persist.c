@@ -194,6 +194,7 @@ IMPORT SHGetFolderLocation(void *, U, void *, U, uint16_t **);
 IMPORT SHGetSpecialFolderLocation(void *, U, uint16_t **);
 IMPORT SHParseDisplayName(const uint16_t *, void *, uint16_t **, U, U *);
 IMPORT SHGetPathFromIDListEx(const uint16_t *, uint16_t *, U, U);
+IMPORT SHGetPathFromIDListA(const uint16_t *, char *);
 IMPORT SHGetPathFromIDListW(const uint16_t *, uint16_t *);
 __declspec(dllimport) uint16_t *API ILCreateFromPathW(const uint16_t *);
 __declspec(dllimport) void API ILFree(void *);
@@ -501,6 +502,12 @@ static U test_items(void) {
         return 87;
     for (U i = 0; i < sizeof L"C:\\Windows" / 2; ++i)
         if (text[i] != L"C:\\Windows"[i]) return 88;
+    char ansi[261];
+    ansi[260] = '!';
+    if (!SHGetPathFromIDListA(list, ansi) || ansi[260] != '!' ||
+        SHGetPathFromIDListA(list, NULL)) return 113;
+    for (U i = 0; i < sizeof "C:\\Windows"; ++i)
+        if (ansi[i] != "C:\\Windows"[i]) return 114;
     CoTaskMemFree(list);
     U attrs;
     if (SHParseDisplayName(path, NULL, &list, 0x60000000, &attrs) || !list ||
@@ -514,6 +521,7 @@ static U test_items(void) {
         !SHGetPathFromIDListEx(list, text, cap, 0) || text[cap-1]) return 112;
     list[0] = 3;
     if (SHGetPathFromIDListW(list, text) || *text) return 20;
+    if (SHGetPathFromIDListA(list, ansi) || *ansi || ansi[260] != '!') return 115;
     CoTaskMemFree(list);
     list = ILCreateFromPathW(path);
     if (!list || !SHGetPathFromIDListW(list, text)) return 21;

@@ -171,6 +171,27 @@ SHGetPathFromIDListW(const uint16_t *list, uint16_t *path) {
     return SHGetPathFromIDListEx(list, path, ITEM_LIMIT, 0);
 }
 
+#ifndef _M_IX86
+__declspec(dllimport)
+#endif
+int API WideCharToMultiByte(uint32_t, uint32_t, const uint16_t *, int, char *, int,
+                            const char *, int *);
+
+int WIN(SHGetPathFromIDListA, 8)
+SHGetPathFromIDListA(const uint16_t *list, char *path) {
+    if (!path) return 0;
+    uint16_t wide[ITEM_LIMIT];
+    char encoded[ITEM_LIMIT];
+    int bytes = SHGetPathFromIDListW(list, wide)
+        ? WideCharToMultiByte(0, 0, wide, -1, encoded, ITEM_LIMIT, NULL, NULL) : 0;
+    if (bytes <= 0 || bytes > ITEM_LIMIT || encoded[bytes - 1]) {
+        path[0] = 0;
+        return 0;
+    }
+    for (int i = 0; i < bytes; ++i) path[i] = encoded[i];
+    return 1;
+}
+
 uint32_t API SHGetFolderPathW(uintptr_t, uint32_t, uintptr_t, uint32_t, uint16_t *);
 #ifndef _M_IX86
 uint32_t WIN(SHGetKnownFolderIDList, 16)

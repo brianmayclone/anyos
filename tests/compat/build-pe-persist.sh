@@ -19,7 +19,7 @@ make_imports() {
 build_persist() {
     local out=$1 target=$2 machine=$3 arch=$4
     make_imports kernel32 GetModuleHandleA@4 GetProcAddress@8 ExitProcess@4 CreateThread@24 WaitForSingleObject@8 GetExitCodeThread@8 CloseHandle@4
-    make_imports shell32 GetCurrentProcessExplicitAppUserModelID@4 SetCurrentProcessExplicitAppUserModelID@4 SHGetFolderLocation@20 SHGetSpecialFolderLocation@12 SHGetDesktopFolder@4 SHBindToParent@16 SHCreateItemFromIDList@12 SHCreateItemFromParsingName@16 SHParseDisplayName@20 SHGetPathFromIDListEx@16 SHGetPathFromIDListW@8 ILFindLastID@4 ILRemoveLastID@4 ILCloneFirst@4 ILClone@4 ILCombine@8 ILCreateFromPathW@4 ILFree@4
+    make_imports shell32 GetCurrentProcessExplicitAppUserModelID@4 SetCurrentProcessExplicitAppUserModelID@4 SHGetFolderLocation@20 SHGetSpecialFolderLocation@12 SHGetDesktopFolder@4 SHBindToParent@16 SHCreateItemFromIDList@12 SHCreateItemFromParsingName@16 SHParseDisplayName@20 SHGetPathFromIDListEx@16 SHGetPathFromIDListA@8 SHGetPathFromIDListW@8 ILFindLastID@4 ILRemoveLastID@4 ILCloneFirst@4 ILClone@4 ILCombine@8 ILCreateFromPathW@4 ILFree@4
     make_imports urlmon MkParseDisplayNameEx@16
     make_imports ole32 CoIncrementMTAUsage@4 CoDecrementMTAUsage@4 CoGetApartmentType@8 \
         CoInitializeEx@8 CoUninitialize@0 CoCreateInstance@20 CoRegisterClassObject@20 CoRevokeClassObject@4 \

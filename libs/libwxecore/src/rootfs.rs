@@ -1349,6 +1349,7 @@ shell32.dll!SHBindToParent=forward:wxegdi.dll!SHBindToParent
 shell32.dll!SHGetDesktopFolder=forward:wxegdi.dll!SHGetDesktopFolder
 shell32.dll!SHParseDisplayName=forward:wxegdi.dll!SHParseDisplayName
 shell32.dll!SHGetPathFromIDListEx=forward:wxegdi.dll!SHGetPathFromIDListEx
+shell32.dll!SHGetPathFromIDListA=forward:wxegdi.dll!SHGetPathFromIDListA
 shell32.dll!SHGetPathFromIDListW=forward:wxegdi.dll!SHGetPathFromIDListW
 shell32.dll!ILGetSize=forward:wxegdi.dll!ILGetSize
 shell32.dll!ILGetNext=forward:wxegdi.dll!ILGetNext
