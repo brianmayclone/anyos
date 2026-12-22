@@ -1734,12 +1734,19 @@ pub fn apply_declaration(
                                 ty = ty.saturating_add(scaled(px, sy));
                                 ty_pct = ty_pct.saturating_add(scaled(pct, sy));
                             }
-                            "translate" => {
+                            "translate" | "translate3d" => {
                                 let parts: Vec<&str> = if args.contains(',') {
                                     args.split(',').collect()
                                 } else {
                                     args.split_whitespace().collect()
                                 };
+                                // The zero-depth form is an ordinary 2D
+                                // translation, often used by carousels.
+                                if fname == "translate3d" && (parts.len() != 3 ||
+                                    !matches!(parts[2].trim(), "0" | "0px" | "0.0" | "0.0px"))
+                                {
+                                    continue;
+                                }
                                 if !parts.is_empty() {
                                     let (px, pct) = parse_transform_translate_component(
                                         parts[0].trim(),
