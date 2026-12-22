@@ -3,20 +3,37 @@
 use alloc::{vec, vec::Vec};
 const PACKET: usize = 48 * 4;
 const CONFIG: &[u8] = &[
-    9, 2, 100, 0, 2, 1, 0, 0x80, 50,
-    // AudioControl, USB streaming input terminal and speaker output.
-    9, 4, 0, 0, 0, 1, 1, 0, 0, 9, 0x24, 1, 0, 1, 30, 0, 1, 1, 12, 0x24, 2, 1, 1, 1, 0, 2, 3, 0, 0,
-    0, 9, 0x24, 3, 2, 1, 3, 0, 1, 0, // AudioStreaming idle and active alternate settings.
+    9, 2, 110, 0, 2, 1, 0, 0x80, 50,
+    // AudioControl: input terminal 1 -> master mute/volume 3 -> speaker 2.
+    9, 4, 0, 0, 0, 1, 1, 0, 0, 9, 0x24, 1, 0, 1, 40, 0, 1, 1,
+    12, 0x24, 2, 1, 1, 1, 0, 2, 3, 0, 0, 0,
+    10, 0x24, 6, 3, 1, 1, 3, 0, 0, 0,
+    9, 0x24, 3, 2, 1, 3, 0, 3, 0, // AudioStreaming idle and active alternate settings.
     9, 4, 1, 0, 0, 1, 2, 0, 0, 9, 4, 1, 1, 1, 1, 2, 0, 0, 7, 0x24, 1, 1, 1, 1, 0, 11, 0x24, 2, 1,
     2, 2, 16, 1, 0x80, 0xbb, 0, // Adaptive isochronous OUT, fixed rate.
     9, 5, 1, 9, 192, 0, 1, 0, 0, 7, 0x25, 1, 0, 0, 0, 0,
 ];
+
+// UAC1 master controls. Volume ranges from -60 to 0 dB in 1 dB steps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Feature {
+    MuteData,
+    VolumeData,
+    Mute(bool),
+    Volume(i16),
+}
+const MIN_VOLUME: i16 = -60 * 256;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Speaker {
     pub addr: u8,
     configured: bool,
     active: bool,
     pending: Option<(u8, u8)>,
+    feature: Option<Feature>,
+    mute: bool,
+    volume: i16,
+    mixed: Vec<u8>,
     reply: Vec<u8>,
     pcm: Vec<u8>,
     playing: bool,
@@ -24,14 +41,33 @@ pub(super) struct Speaker {
 }
 impl Speaker {
     fn setup(&mut self, b: &[u8]) -> Option<()> {
+        self.pending = None;
+        self.feature = None;
+        self.reply.clear();
         if b.len() != 8 {
             return None;
         }
-        self.pending = None;
         let v = u16::from_le_bytes([b[2], b[3]]);
         let index = u16::from_le_bytes([b[4], b[5]]);
         let n = u16::from_le_bytes([b[6], b[7]]) as usize;
         self.reply = match (b[0], b[1], v, index) {
+            (0xa1, 0x81, 0x100, 0x300) if self.configured && n == 1 => vec![self.mute as u8],
+            (0xa1, req @ 0x81..=0x84, 0x200, 0x300) if self.configured && n == 2 => {
+                match req {
+                    0x81 => self.volume,
+                    0x82 => MIN_VOLUME,
+                    0x83 => 0,
+                    _ => 256,
+                }.to_le_bytes().to_vec()
+            }
+            (0x21, 1, selector, 0x300) if self.configured => {
+                self.feature = Some(match (selector, n) {
+                    (0x100, 1) => Feature::MuteData,
+                    (0x200, 2) => Feature::VolumeData,
+                    _ => return None,
+                });
+                vec![]
+            }
             (0x80, 6, 0x100, 0) => vec![
                 18, 1, 0x10, 1, 0, 0, 0, 64, 255, 254, 4, 0, 0, 1, 0, 1, 0, 1,
             ],
@@ -68,8 +104,26 @@ impl Speaker {
                 self.setup(buf).ok_or(true)?;
                 Ok(8)
             }
+            (0xe1, 0) if self.feature.is_some() => {
+                self.feature = Some(match (self.feature.take(), &*buf) {
+                    (Some(Feature::MuteData), [m]) if *m <= 1 => Feature::Mute(*m == 1),
+                    (Some(Feature::VolumeData), [lo, hi]) => {
+                        let db = i16::from_le_bytes([*lo, *hi]).clamp(MIN_VOLUME, 0);
+                        Feature::Volume(((db - 128) / 256) * 256)
+                    }
+                    _ => return Err(true),
+                });
+                Ok(buf.len())
+            }
             (0xe1, 0) if buf.is_empty() => Ok(0),
             (0x69, 0) => {
+                // Commit SET_CUR only on the zero-length status packet.
+                match self.feature.take() {
+                    Some(Feature::Mute(value)) if buf.is_empty() => self.mute = value,
+                    Some(Feature::Volume(db)) if buf.is_empty() => self.volume = db,
+                    Some(_) => return Err(true),
+                    None => {}
+                }
                 match self.pending.take() {
                     Some((5, v)) => self.addr = v,
                     Some((9, v)) => {
@@ -120,7 +174,27 @@ impl Speaker {
         if !drain && self.pcm.len() < min * PACKET {
             return;
         }
-        let n = write(&self.pcm);
+        // Keep queued guest PCM unchanged across partial mixer writes.
+        // Muting consumes frames normally, so unmuting never replays them.
+        let n = if !self.mute && self.volume == 0 {
+            write(&self.pcm)
+        } else {
+            self.mixed.resize(self.pcm.len(), 0);
+            if self.mute {
+                self.mixed.fill(0);
+            } else {
+                // -1 dB amplitude ratio 10^(-1/20), Q16 for no_std.
+                let mut gain = 65536i64;
+                for _ in 0..(-self.volume / 256) {
+                    gain = (gain * 58409 + 32768) >> 16;
+                }
+                for (src, dst) in self.pcm.chunks_exact(2).zip(self.mixed.chunks_exact_mut(2)) {
+                    let sample = i16::from_le_bytes([src[0], src[1]]) as i64;
+                    dst.copy_from_slice(&((sample * gain / 65536) as i16).to_le_bytes());
+                }
+            }
+            write(&self.mixed)
+        };
         if n > 0 && n <= self.pcm.len() && n % 4 == 0 {
             self.pcm.drain(..n);
             self.playing = !drain;
@@ -133,6 +207,61 @@ mod driver;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn set(dev: &mut Speaker, control: u8, data: &mut [u8]) {
+        dev.transact(0x2d, 0, &mut [0x21, 1, 0, control, 0, 3, data.len() as u8, 0]).unwrap();
+        dev.transact(0xe1, 0, data).unwrap();
+        dev.transact(0x69, 0, &mut []).unwrap();
+    }
+
+    #[test]
+    fn volume_and_mute_are_private_even_across_partial_writes() {
+        let mut dev = Speaker { configured: true, active: true, ..Speaker::default() };
+        let mut other = dev.clone();
+        set(&mut dev, 2, &mut (-6i16 * 256).to_le_bytes());
+        let frame = [0xff, 0x7f, 0, 0x80];
+        for speaker in [&mut dev, &mut other] {
+            speaker.transact(0xe1, 1, &mut frame.repeat(3)).unwrap();
+            speaker.idle = 12;
+        }
+        let mut sample = vec![];
+        dev.flush(1, |buf| {
+            sample.extend_from_slice(&buf[..4]);
+            assert!((16420..=16425).contains(&i16::from_le_bytes([buf[0], buf[1]])));
+            assert!((-16426..=-16420).contains(&i16::from_le_bytes([buf[2], buf[3]])));
+            4
+        });
+        dev.flush(1, |buf| { assert_eq!(buf, sample.repeat(2)); 4 });
+        set(&mut dev, 1, &mut [1]);
+        dev.flush(1, |buf| { assert_eq!(buf, &[0; 4]); 4 });
+        assert!(dev.pcm.is_empty());
+        other.flush(1, |buf| { assert_eq!(buf, frame.repeat(3)); buf.len() });
+        set(&mut dev, 1, &mut [0]);
+        assert!(!dev.mute && dev.pcm.is_empty());
+    }
+
+    #[test]
+    fn feature_ranges_and_interrupted_control_writes() {
+        let mut dev = Speaker { configured: true, ..Speaker::default() };
+        for (request, value) in [(0x81, 0), (0x82, MIN_VOLUME), (0x83, 0), (0x84, 256)] {
+            dev.transact(0x2d, 0, &mut [0xa1, request, 0, 2, 0, 3, 2, 0]).unwrap();
+            let mut reply = [0; 2];
+            assert_eq!(dev.transact(0x69, 0, &mut reply), Ok(2));
+            assert_eq!(i16::from_le_bytes(reply), value);
+        }
+        dev.transact(0x2d, 0, &mut [0x21, 1, 0, 1, 0, 3, 1, 0]).unwrap();
+        dev.transact(0xe1, 0, &mut [1]).unwrap();
+        dev.transact(0x2d, 0, &mut [0xa1, 0x81, 0, 1, 0, 3, 1, 0]).unwrap();
+        let mut reply = [42];
+        dev.transact(0x69, 0, &mut reply).unwrap();
+        assert_eq!(reply, [0]);
+        assert_eq!(dev.transact(0x2d, 0, &mut [0x21, 1, 1, 1, 0, 3, 1, 0]), Err(true));
+        set(&mut dev, 2, &mut i16::MIN.to_le_bytes());
+        assert_eq!(dev.volume, MIN_VOLUME);
+        set(&mut dev, 2, &mut i16::MAX.to_le_bytes());
+        assert_eq!(dev.volume, 0);
+    }
+
     #[test]
     fn native_driver_sees_only_fixed_stereo_playback() {
         assert_eq!(CONFIG.len(), CONFIG[2] as usize);
