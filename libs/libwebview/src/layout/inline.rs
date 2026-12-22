@@ -2264,6 +2264,7 @@ fn emit_input_fragment(
     out: &mut Vec<InlineFragment>,
     available_width: i32,
 ) {
+    let first = out.len();
     let input_type = dom.attr(node_id, "type").unwrap_or("text");
     let mut lower_buf = [0u8; 16];
     let lower = ascii_lower_str(input_type, &mut lower_buf);
@@ -2688,6 +2689,19 @@ fn emit_input_fragment(
                 breaks_after: false,
             });
         }
+    }
+    // A control's border box is the hit target. The line advances by
+    // its margin box, which can be narrower when controls overlap.
+    if let (Some(style), Some(frag)) = (style, out.get_mut(first)) {
+        let (top, right, bottom, left) = resolve_margins(style, available_width);
+        let bx = &mut frag.layout_box;
+        bx.margin = super::edges_from(top, right, bottom, left);
+        bx.width = frag.width;
+        bx.height = frag.height;
+        bx.x += left;
+        bx.y += top;
+        frag.width = frag.width.saturating_add(left).saturating_add(right);
+        frag.height = frag.height.saturating_add(top).saturating_add(bottom);
     }
 }
 

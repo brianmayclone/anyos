@@ -2148,3 +2148,19 @@ fn stretched_toolbar_buttons_center_the_icon_in_the_final_height() {
     assert_eq!(rect(&view, "button"), (0, 0, 64, 40));
     assert_eq!(rect(&view, "icon"), (20, 8, 24, 24));
 }
+
+#[test]
+fn inline_input_advances_by_its_margin_box_and_keeps_border_geometry() {
+    let mut view = WebView::new_headless(900, 500);
+    view.set_html_no_js(r#"<style>
+        body { margin:0 }
+        form { width:570px; line-height:20px; }
+        input { display:inline-block; box-sizing:border-box; width:454px; height:44px;
+                vertical-align:top; margin:1px 6px 1px -15px }
+        i { display:inline-block; width:40px; height:40px; margin:3px 4px 3px 3px; vertical-align:top }
+        b { display:inline-block; width:76px; height:40px; vertical-align:top }
+    </style><body><form id="form"><i></i><input id="q"><b id="icon"></b></form>"#);
+    assert_eq!(rect(&view, "q"), (32, 1, 454, 44));
+    assert_eq!(rect(&view, "icon"), (492, 0, 76, 40));
+    assert_eq!(rect(&view, "form"), (0, 0, 570, 46));
+}
