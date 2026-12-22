@@ -801,6 +801,7 @@ static const char *msi_export(u32 ordinal) {
     case 79: return "MsiGetTargetPathA";
     case 80: return "MsiGetTargetPathW";
     case 87: return "MsiInstallProductA";
+    case 88: return "MsiInstallProductW";
     case 91: return "MsiOpenDatabaseA";
     case 93: return "MsiOpenPackageA";
     case 94: return "MsiOpenPackageW";

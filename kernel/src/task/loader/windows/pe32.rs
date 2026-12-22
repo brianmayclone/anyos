@@ -275,6 +275,7 @@ fn link(
                     79 => exports.get("MsiGetTargetPathA"),
                     80 => exports.get("MsiGetTargetPathW"),
                     87 => exports.get("MsiInstallProductA"),
+                    88 => exports.get("MsiInstallProductW"),
                     91 => exports.get("MsiOpenDatabaseA"),
                     93 => exports.get("MsiOpenPackageA"),
                     94 => exports.get("MsiOpenPackageW"),
