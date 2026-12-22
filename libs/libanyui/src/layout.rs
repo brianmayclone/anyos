@@ -28,7 +28,13 @@ fn header_offset(parent: &dyn Control) -> u32 {
 /// to their dock style within the parent's client area.
 fn dock_layout(controls: &mut Vec<Box<dyn Control>>, parent_idx: usize, children: &[ControlId]) {
     let pad = controls[parent_idx].base().padding;
-    let pw = controls[parent_idx].base().w;
+    // A scrollbar takes its strip from the content, not from the right edge
+    // of docked children. Otherwise they would need a horizontal one as well.
+    let pw = if controls[parent_idx].kind() == ControlKind::ScrollView {
+        crate::controls::scroll_view::viewport_size(controls, controls[parent_idx].id()).0
+    } else {
+        controls[parent_idx].base().w
+    };
     // Expander child coordinates already start below the header in paint,
     // accessibility and hit testing. Reserve that height exactly once here.
     let ph = controls[parent_idx].base().h.saturating_sub(header_offset(&*controls[parent_idx]));
@@ -76,7 +82,7 @@ fn dock_layout(controls: &mut Vec<Box<dyn Control>>, parent_idx: usize, children
                 area_bottom -= ch as i32 + margin.top + margin.bottom;
             }
             DockStyle::Left => {
-                let cw = controls[ci].base().w;
+                let cw = caption_width(&controls[ci]);
                 let x = area_left + margin.left;
                 let y = area_top + margin.top;
                 let h = (area_bottom - area_top - margin.top - margin.bottom).max(0) as u32;
@@ -85,7 +91,7 @@ fn dock_layout(controls: &mut Vec<Box<dyn Control>>, parent_idx: usize, children
                 area_left += cw as i32 + margin.left + margin.right;
             }
             DockStyle::Right => {
-                let cw = controls[ci].base().w;
+                let cw = caption_width(&controls[ci]);
                 let x = area_right - cw as i32 - margin.right;
                 let y = area_top + margin.top;
                 let h = (area_bottom - area_top - margin.top - margin.bottom).max(0) as u32;
@@ -139,6 +145,21 @@ fn auto_size_height(controls: &mut Vec<Box<dyn Control>>, idx: usize, children: 
 
 /// Perform layout for a control and all its descendants.
 pub fn perform_layout(controls: &mut Vec<Box<dyn Control>>, id: ControlId) {
+    layout_once(controls, id);
+    // Narrower text can wrap onto more lines and make a scrollbar necessary
+    // after all. Three passes settle this case without oscillating forever.
+    for _ in 0..2 {
+        let Some(idx) = find_idx(controls, id) else { return };
+        if controls[idx].kind() != ControlKind::ScrollView
+            || !crate::controls::scroll_view::remeasure(controls, idx)
+        {
+            return;
+        }
+        layout_once(controls, id);
+    }
+}
+
+fn layout_once(controls: &mut Vec<Box<dyn Control>>, id: ControlId) {
     let idx = match find_idx(controls, id) {
         Some(i) => i,
         None => return,
@@ -221,4 +242,19 @@ pub fn perform_layout(controls: &mut Vec<Box<dyn Control>>, id: ControlId) {
     if should_auto_size {
         auto_size_height(controls, idx, &children);
     }
+}
+
+/// Width of a control docked to a side. A button grows with its caption, so a
+/// longer translation is not cut off; its neighbours take the remaining space.
+fn caption_width(control: &alloc::boxed::Box<dyn Control>) -> u32 {
+    let width = control.base().w;
+    if control.kind() != ControlKind::Button || width == 0 {
+        return width;
+    }
+    let Some(text) = control.text_base().filter(|t| !t.text.is_empty()) else {
+        return width;
+    };
+    let style = text.text_style;
+    let (needed, _) = crate::draw::measure_text_ex(&text.text, style.font_id, style.font_size);
+    width.max(needed as u32 + 20)
 }

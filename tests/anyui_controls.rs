@@ -59,6 +59,9 @@ mod theme;
 mod toggle;
 fn mark_needs_repaint() {}
 mod syscall {
+    pub fn uptime_ms() -> u32 {
+        0
+    }
     pub fn open(_: &str, _: u32) -> u32 {
         u32::MAX
     }
@@ -67,18 +70,12 @@ mod syscall {
         0
     }
 }
+#[path = "../libs/libanyui/src/controls/scroll_view.rs"]
+mod scroll_view;
 mod controls {
     pub use crate::{chrome, textfield};
     pub use crate::{expander,groupbox};
-    pub mod scroll_view {
-        use crate::control::Control;
-        pub fn viewport_size(_: &[Box<dyn Control>], _: u32) -> (u32, u32) {
-            unreachable!()
-        }
-        pub fn scroll_offsets(_: &[Box<dyn Control>], _: u32) -> (i32, i32) {
-            unreachable!()
-        }
-    }
+    pub(crate) use crate::scroll_view;
 }
 mod compositor {
     thread_local! {
@@ -503,5 +500,34 @@ fn hit_testing_never_measures_partial_utf8() {
     let text = "ö界🙂a".as_bytes();
     for (x, expected) in [(0, 0), (3, 0), (4, 2), (11, 2), (12, 5), (20, 9), (33, 10)] {
         assert_eq!(draw::text_hit_test(text, x, 13), expected);
+    }
+}
+
+#[test]
+fn docked_content_never_needs_a_horizontal_scrollbar() {
+    use controls::scroll_view::{remeasure, update_scroll_bounds, viewport_size, ScrollView};
+    for (height, bar) in [(300, false), (301, true), (2000, true)] {
+        let mut scroll = ControlBase::new(1, 0, 0, 0, 208, 300);
+        scroll.children.push(2);
+        let mut content = ControlBase::new(2, 1, 0, 0, 208, height);
+        content.dock = control::DockStyle::Top;
+        content.color = 0xff123456;
+        content.color_set = true;
+        let mut all: Vec<Box<dyn Control>> = vec![
+            Box::new(ScrollView::new(scroll)),
+            Box::new(groupbox::GroupBox::new(TextControlBase::new(content))),
+        ];
+        // Bars must appear, vanish and settle in a single layout.
+        for pass in 0..3 {
+            all[1].base_mut().h = if pass == 1 { 100 } else { height };
+            layout::perform_layout(&mut all, 1);
+            update_scroll_bounds(&mut all);
+            let (w, h) = viewport_size(&all, 1);
+            let bar = bar && pass != 1;
+            assert_eq!((w, h), (if bar { 208 - 12 } else { 208 }, 300));
+            assert_eq!(all[1].base().w, w);
+            assert!(!remeasure(&mut all, 0));
+        }
+        assert_eq!(controls::scroll_view::background(&all, 0), Some(0xff123456));
     }
 }

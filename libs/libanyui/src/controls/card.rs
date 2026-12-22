@@ -33,7 +33,6 @@ impl Control for Card {
             ctx.w,
             ctx.h,
             corner,
-            ctx.hovered,
         );
     }
 }

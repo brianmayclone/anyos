@@ -1064,34 +1064,30 @@ impl Control for TextEditor {
             );
         }
 
-        // Border
-        let border_color = if self.focused {
-            tc.input_focus
-        } else {
-            tc.input_border
-        };
-        crate::draw::draw_border(surface, x, y, w, h, border_color);
+        // The caret and the marked line show the focus. A coloured frame
+        // around a whole document would only distract.
+        crate::draw::draw_border(surface, x, y, w, h, tc.card_border);
 
         // Vertical scrollbar
         let s_content_h = crate::theme::scale_i32(self.content_height());
         let visible_h = h as i32 - 2;
-        if s_content_h > visible_h && visible_h > 0 {
+        if b.hovered && s_content_h > visible_h && visible_h > 0 {
             let bar_w = crate::theme::scale(8);
             let track_x = x + w as i32 - bar_w as i32 - 1;
             let track_h = h.saturating_sub(2);
-            crate::draw::fill_rect(surface, track_x, y + 1, bar_w, track_h, tc.scrollbar_track);
             let max_scroll = (s_content_h - visible_h).max(1) as u32;
             let min_thumb = crate::theme::scale(20);
             let thumb_h = ((visible_h as u32 * track_h) / s_content_h as u32).max(min_thumb);
             let thumb_y =
                 y + 1 + (s_scroll_y as u32 * (track_h.saturating_sub(thumb_h)) / max_scroll) as i32;
             let inner_bar = if bar_w > 2 { bar_w - 2 } else { bar_w };
-            crate::draw::fill_rect(
+            crate::draw::fill_rounded_rect(
                 surface,
                 track_x + 1,
                 thumb_y,
                 inner_bar,
                 thumb_h,
+                inner_bar / 2,
                 tc.scrollbar,
             );
         }

@@ -624,6 +624,9 @@ pub fn run_once() -> u32 {
                             }
                         }
                         st.hovered = new_hover;
+                        if crate::controls::scroll_view::track_pointer(&mut st.controls, new_hover) {
+                            st.needs_repaint = true;
+                        }
 
                         // --- Tooltip management ---
                         dismiss_tooltip(st);
@@ -2554,11 +2557,15 @@ pub fn run_once() -> u32 {
     if st.needs_repaint || due {
         let mut active = false;
         for ctrl in &mut st.controls {
-            if !ctrl.visible() || (!due && !ctrl.base().dirty) {
+            let (pending, _) = crate::controls::scroll_view::bar_state(ctrl);
+            if !ctrl.visible() || (!due && !ctrl.base().dirty && !pending) {
                 continue;
             }
             let step = ctrl.advance_motion(now);
             active |= step.active;
+            if crate::controls::scroll_view::bar_state(ctrl).1 {
+                st.needs_repaint = true;
+            }
             if step.changed {
                 ctrl.base_mut().dirty = true;
                 st.needs_repaint = true;
@@ -2683,7 +2690,9 @@ pub fn run_once() -> u32 {
                     if let Some((dx, dy, dw, dh)) = scale_and_clamp_rect(*rect, sw, sh) {
                         clear_back_buffer_rect(back_buf, sw, sh, dx, dy, dw, dh);
                         let surf = full_surf.with_clip(dx, dy, dw, dh);
-                        render_scrollview_chrome(&st.controls, scroll_damage, &surf);
+                        // The strip shows the window behind the thumb. Paint
+                        // everything that covers it, not only the scrollbar.
+                        render_tree(&st.controls, win_id, &surf, 0, 0, Some(*rect));
                         scroll_present_rect =
                             merge_pending_present_rect(scroll_present_rect, Some((dx, dy, dw, dh)));
                     }
@@ -3868,6 +3877,13 @@ fn find_scroll_blit_damage_walk(
         return;
     }
 
+    if crate::controls::scroll_view::bar_state(&controls[idx]).1 {
+        // Another view's scrollbar is fading. The fast path paints only the
+        // strips of the scrolled view.
+        *rejected = true;
+        return;
+    }
+
     let (child_abs_x, child_abs_y) = match controls[idx].kind() {
         ControlKind::ScrollView => {
             let (sx, sy) =
@@ -4008,17 +4024,6 @@ fn blit_back_buffer_scroll(back_buf: *mut u32, stride: u32, height: u32, d: Scro
     }
 }
 
-fn render_scrollview_chrome(
-    controls: &[Box<dyn Control>],
-    d: ScrollBlitDamage,
-    surface: &crate::draw::Surface,
-) {
-    let Some(idx) = control::find_idx(controls, d.id) else {
-        return;
-    };
-    controls[idx].render(surface, d.parent_abs_x, d.parent_abs_y);
-}
-
 fn sync_rendered_scroll_offsets(controls: &mut [Box<dyn Control>], id: ControlId) {
     let Some(idx) = control::find_idx(controls, id) else {
         return;
@@ -4093,6 +4098,23 @@ fn collect_dirty_rects(
                 b.prev_w,
                 b.prev_h,
             ));
+        }
+    }
+
+    if !b.dirty {
+        if let Some(sv) = control::cast_ref::<crate::controls::scroll_view::ScrollView>(
+            &controls[idx],
+            ControlKind::ScrollView,
+        )
+        .filter(|sv| sv.bars_changed)
+        {
+            for (x, y, w, h) in [sv.vertical_bar_rect(), sv.horizontal_bar_rect()]
+                .into_iter()
+                .flatten()
+            {
+                cw.dirty = true;
+                cw.dirty_rect = Some(union_rect(cw.dirty_rect, abs_x + x, abs_y + y, w, h));
+            }
         }
     }
 
@@ -4200,6 +4222,11 @@ fn render_tree(
     // so it isn't painted over by content.
     if controls[idx].kind() != ControlKind::ScrollView {
         controls[idx].render(surface, parent_abs_x, parent_abs_y);
+    } else if let Some(color) = crate::controls::scroll_view::background(controls, idx) {
+        if color >> 24 != 0 {
+            let p = crate::draw::scale_bounds(parent_abs_x, parent_abs_y, cx, cy, cw, ch);
+            crate::draw::fill_rect(surface, p.x, p.y, p.w, p.h, color);
+        }
     }
 
     let child_abs_x = abs_x;

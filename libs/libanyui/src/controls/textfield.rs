@@ -82,9 +82,19 @@ impl TextField {
         self.selection_range()
     }
 
+    /// Extra insets of a field with its own shape, such as a rounded capsule.
+    fn insets(&self) -> (i32, i32) {
+        let b = &self.text_base.base;
+        if b.style.radius == 0 {
+            (0, 0)
+        } else {
+            (b.padding.left, b.padding.right)
+        }
+    }
+
     /// Left edge of the text area (after prefix).
     fn text_area_left(&self) -> i32 {
-        if self.prefix_icon.is_some() {
+        self.insets().0 + if self.prefix_icon.is_some() {
             self.prefix_width as i32
         } else {
             8
@@ -97,7 +107,7 @@ impl TextField {
         if self.postfix_icon.is_some() {
             w - self.postfix_width as i32
         } else {
-            w - 8
+            w - 8 - self.insets().1
         }
     }
 
@@ -107,12 +117,12 @@ impl TextField {
     }
 
     // Public editing positions are byte offsets. A masked field renders
-    // one ASCII cell per Unicode scalar, regardless of its UTF-8 length.
+    // one dot per Unicode scalar, regardless of its UTF-8 length.
     fn display_offset(&self, pos: usize) -> usize {
         let text = &self.text_base.text;
         let pos = floor_boundary(text, pos);
         if self.password_mode {
-            text[..pos].iter().filter(|&&b| b & 0xc0 != 0x80).count()
+            text[..pos].iter().filter(|&&b| b & 0xc0 != 0x80).count() * MASK.len()
         } else {
             pos
         }
@@ -120,7 +130,7 @@ impl TextField {
 
     fn display_text(&self) -> Vec<u8> {
         if self.password_mode {
-            alloc::vec![b'*'; self.display_offset(self.text_base.text.len())]
+            MASK.repeat(self.display_offset(self.text_base.text.len()) / MASK.len())
         } else {
             self.text_base.text.clone()
         }
@@ -249,7 +259,7 @@ impl TextField {
         let text = &self.text_base.text;
         if self.password_mode {
             text.iter().enumerate().filter(|(_, b)| **b & 0xc0 != 0x80)
-                .nth(hit).map_or(text.len(), |(pos, _)| pos)
+                .nth(hit / MASK.len()).map_or(text.len(), |(pos, _)| pos)
         } else {
             floor_boundary(text, hit)
         }
@@ -292,6 +302,9 @@ impl TextField {
         i
     }
 }
+
+/// Shown for every character of a password.
+const MASK: &[u8] = "•".as_bytes();
 
 fn floor_boundary(bytes: &[u8], pos: usize) -> usize {
     let mut i = pos.min(bytes.len());
@@ -355,7 +368,14 @@ impl Control for TextField {
         }
         // An explicitly transparent field is embedded in a surface drawn
         // by its parent. The caret and selection still indicate focus.
-        if !b.color_set || custom >> 24 != 0 {
+        if b.style.radius != 0 {
+            // Translucent capsule: fill and edge must not add up, or the
+            // surface behind it turns milky.
+            let radius = crate::theme::scale(b.style.radius).min(w.min(h) / 2);
+            let edge = if self.focused && !ctx.disabled { palette.focus_ring } else { palette.border };
+            crate::draw::fill_rounded_rect(surface, x, y, w, h, radius, custom);
+            crate::draw::draw_rounded_border(surface, x, y, w, h, radius, edge);
+        } else if !b.color_set || custom >> 24 != 0 {
             if self.focused && !ctx.disabled {
                 crate::controls::chrome::draw_focus(surface, x, y, w, h, corner, palette);
             }
@@ -468,7 +488,7 @@ impl Control for TextField {
                 &clipped,
                 x + text_left,
                 text_y,
-                tc.text_secondary,
+                if b.style.inactive_text != 0 { b.style.inactive_text } else { tc.text_secondary },
                 &self.placeholder,
                 font_size,
             );

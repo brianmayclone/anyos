@@ -1639,7 +1639,7 @@ impl Control for RichTextEditor {
 
         // Scrollbar.
         let content_h = layout.content_h;
-        if content_h > view_h && view_h > 8 {
+        if b.hovered && content_h > view_h && view_h > 8 {
             let bar_w = crate::theme::scale(6);
             let bar_x = x + w as i32 - bar_w as i32 - s(2);
             let track_y = y + s(2);
@@ -1648,14 +1648,8 @@ impl Control for RichTextEditor {
                 .max(s(20) as i64) as i32;
             let max_scroll = (content_h - view_h).max(1);
             let thumb_y = track_y + ((sc as i64 * (track_h - thumb_h) as i64) / max_scroll as i64) as i32;
-            crate::controls::chrome::draw_surface(
-                &clipped,
-                bar_x,
-                thumb_y,
-                bar_w,
-                thumb_h as u32,
-                bar_w / 2,
-                crate::controls::chrome::neutral_palette(true, false, false),
+            crate::draw::fill_rounded_rect(
+                &clipped, bar_x, thumb_y, bar_w, thumb_h as u32, bar_w / 2, tc.scrollbar,
             );
         }
     }

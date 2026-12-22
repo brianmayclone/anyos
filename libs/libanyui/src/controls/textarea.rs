@@ -463,25 +463,11 @@ impl Control for TextArea {
         // Scrollbar
         let content_h = crate::theme::scale_i32(self.content_height());
         let view_h = h as i32 - crate::theme::scale_i32(4);
-        if content_h > view_h && view_h > 4 && (!self.aligned() || self.max_scroll() > 0) {
+        if b.hovered && content_h > view_h && view_h > 4 && (!self.aligned() || self.max_scroll() > 0) {
             let bar_w = crate::theme::scale(6);
             let bar_x = x + w as i32 - bar_w as i32 - crate::theme::scale_i32(2);
             let track_y = y + crate::theme::scale_i32(2);
             let track_h = view_h;
-            crate::controls::chrome::draw_surface(
-                &clipped,
-                bar_x,
-                track_y,
-                bar_w,
-                track_h as u32,
-                bar_w / 2,
-                crate::controls::chrome::flat_field_palette(
-                    tc.scrollbar_track,
-                    false,
-                    false,
-                    false,
-                ),
-            );
             let thumb_h = ((view_h as i64 * track_h as i64) / content_h as i64)
                 .max(crate::theme::scale_i32(20) as i64) as i32;
             let max_scroll = crate::theme::scale_i32(self.max_scroll());
@@ -492,14 +478,8 @@ impl Control for TextArea {
             };
             let thumb_y = track_y + scroll_frac.max(0).min(track_h - thumb_h);
             let thumb_r = crate::theme::scale(3);
-            crate::controls::chrome::draw_surface(
-                &clipped,
-                bar_x,
-                thumb_y,
-                bar_w,
-                thumb_h as u32,
-                thumb_r,
-                crate::controls::chrome::neutral_palette(true, false, false),
+            crate::draw::fill_rounded_rect(
+                &clipped, bar_x, thumb_y, bar_w, thumb_h as u32, thumb_r, tc.scrollbar,
             );
         }
     }

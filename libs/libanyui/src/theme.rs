@@ -545,7 +545,7 @@ pub fn radio_size() -> u32 {
 }
 #[inline(always)]
 pub fn card_corner() -> u32 {
-    scale(12)
+    scale(10)
 }
 #[inline(always)]
 pub fn tooltip_corner() -> u32 {

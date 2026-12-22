@@ -9,8 +9,9 @@ const SCROLLBAR_W: u32 = 10;
 const SCROLLBAR_PAD: i32 = 2;
 /// Minimum thumb height in pixels.
 const MIN_THUMB: i32 = 20;
-/// Corner radius for the rounded scrollbar thumb.
-const THUMB_RADIUS: u32 = 4;
+/// The visible thumb is a slim capsule centred in the pointer target.
+const THUMB_W: u32 = 6;
+const THUMB_INSET: i32 = (SCROLLBAR_W - THUMB_W) as i32 / 2;
 /// Logical space reserved by a visible scrollbar, including its edge padding.
 const SCROLLBAR_EXTENT: u32 = SCROLLBAR_W + (SCROLLBAR_PAD as u32 * 2);
 
@@ -1043,16 +1044,16 @@ impl Control for DataGrid {
                         data_view_w.saturating_sub(2 * inset), rh_u.saturating_sub(4),
                         crate::theme::scale(9), color,
                     );
-                } else if selected {
-                    crate::draw::fill_rect(&data_clip, x, row_y, data_view_w, rh_u, tc.selection);
-                } else if Some(vis_row) == self.hovered_row {
-                    crate::draw::fill_rect(
+                } else if selected || Some(vis_row) == self.hovered_row {
+                    let inset = crate::theme::scale(4);
+                    crate::draw::fill_rounded_rect(
                         &data_clip,
-                        x,
+                        x + inset as i32,
                         row_y,
-                        data_view_w,
-                        rh_u,
-                        tc.control_hover,
+                        data_view_w.saturating_sub(2 * inset),
+                        rh_u.saturating_sub(1),
+                        crate::theme::scale(6).min(rh_u / 3),
+                        if selected { tc.selection } else { tc.control_hover },
                     );
                 } else if !summary && !plain && vis_row % 2 == 1 {
                     crate::draw::fill_rect(&data_clip, x, row_y, data_view_w, rh_u, tc.alt_row_bg);
@@ -1308,21 +1309,21 @@ impl Control for DataGrid {
                 }
 
                 if plain { continue; }
-                // Row separator
-                let inset = if summary { crate::theme::scale(16) } else { 0 };
+                // Row separator. The alternating fill already guides the eye.
+                let inset = crate::theme::scale(if summary { 16 } else { 8 });
                 crate::draw::fill_rect(
                     &data_clip,
                     x + inset as i32,
                     row_y + rh_s - 1,
                     data_view_w.saturating_sub(inset * 2),
                     1,
-                    tc.separator,
+                    crate::theme::with_alpha(tc.separator, if summary { 170 } else { 70 }),
                 );
             }
         }
 
         // ── Header (drawn over data, doesn't scroll vertically) ──
-        crate::draw::fill_rect(&clipped, x, y, w, hdr_h, tc.control_bg);
+        crate::draw::fill_rect(&clipped, x, y, w, hdr_h, tc.card_bg);
 
         let hdr_fs = crate::draw::scale_font(13);
         let text_y = crate::draw::caption_y(y, hdr_h, 0, hdr_fs);
@@ -1340,7 +1341,7 @@ impl Control for DataGrid {
                 &hdr_clip,
                 col_x + cell_pad,
                 text_y,
-                tc.text,
+                tc.text_secondary,
                 &col.header,
                 hdr_fs,
             );
@@ -1358,22 +1359,23 @@ impl Control for DataGrid {
 
             col_x += col_w_s as i32;
             if plain { continue; }
-            // Column separator line
-            let sep_h = (hdr_h + self.row_count as u32 * crate::theme::scale(self.row_height))
-                .min(hdr_h + data_view_h);
+            // Only the header shows where a column can be resized.
+            let inset = (hdr_h / 4) as i32;
+            let sep_h = hdr_h - 2 * inset as u32;
             crate::draw::fill_rect(
-                &clipped.with_clip(x, y, data_view_w, sep_h),
+                &clipped.with_clip(x, y, data_view_w, hdr_h),
                 col_x - 1,
-                y,
+                y + inset,
                 1,
                 sep_h,
-                tc.separator,
+                crate::theme::with_alpha(tc.separator, 170),
             );
         }
 
         // Header bottom border
         if hdr_h > 0 {
-            crate::draw::fill_rect(&clipped, x, y + hdr_h as i32 - 1, w, 1, tc.separator);
+            let color = crate::theme::with_alpha(tc.separator, 170);
+            crate::draw::fill_rect(&clipped, x, y + hdr_h as i32 - 1, w, 1, color);
         }
 
         // ── Reorder visual feedback ──
@@ -1400,14 +1402,6 @@ impl Control for DataGrid {
             let bar_x = x + data_view_w as i32 + crate::theme::scale_i32(SCROLLBAR_PAD);
             let track_y = y + hdr_h as i32 + crate::theme::scale_i32(SCROLLBAR_PAD);
             let track_h = (view_h_s as i32 - crate::theme::scale_i32(SCROLLBAR_PAD * 2)).max(1);
-            crate::draw::fill_rect(
-                &clipped,
-                bar_x,
-                track_y,
-                bar_w,
-                track_h as u32,
-                tc.scrollbar_track,
-            );
 
             let has_minimap = !self.minimap_colors.is_empty();
             if has_minimap && self.row_count > 0 && track_h > 0 {
@@ -1436,35 +1430,29 @@ impl Control for DataGrid {
                 0
             };
             let thumb_y = track_y + scroll_frac.max(0).min(track_h - thumb_h);
-            let thumb_r = crate::theme::scale(THUMB_RADIUS);
-            crate::draw::fill_rounded_rect(
-                &clipped,
-                bar_x,
-                thumb_y,
-                bar_w,
-                thumb_h as u32,
-                thumb_r,
-                tc.scrollbar,
-            );
+            let across = crate::theme::scale(THUMB_W);
+            let inset = crate::theme::scale_i32(THUMB_INSET);
+            if b.hovered || self.dragging_scrollbar {
+                crate::draw::fill_rounded_rect(
+                    &clipped,
+                    bar_x + inset,
+                    thumb_y,
+                    across,
+                    thumb_h as u32,
+                    across / 2,
+                    tc.scrollbar,
+                );
+            }
         }
 
         // ── Horizontal scrollbar ──
         let content_w_s = crate::theme::scale(self.total_content_width());
         let view_w_s = data_view_w;
         if content_w_s > view_w_s && view_w_s > 4 {
-            let bar_h = crate::theme::scale(SCROLLBAR_W);
             let bar_y =
                 y + hdr_h as i32 + data_view_h as i32 + crate::theme::scale_i32(SCROLLBAR_PAD);
             let track_x = x + crate::theme::scale_i32(SCROLLBAR_PAD);
             let track_w = (view_w_s as i32 - crate::theme::scale_i32(SCROLLBAR_PAD * 2)).max(1);
-            crate::draw::fill_rect(
-                &clipped,
-                track_x,
-                bar_y,
-                track_w as u32,
-                bar_h,
-                tc.scrollbar_track,
-            );
 
             let thumb_w = ((view_w_s as u64 * track_w as u64) / content_w_s as u64)
                 .max(MIN_THUMB as u64) as i32;
@@ -1475,16 +1463,19 @@ impl Control for DataGrid {
                 0
             };
             let thumb_x = track_x + scroll_frac.max(0).min(track_w - thumb_w);
-            let thumb_r = crate::theme::scale(THUMB_RADIUS);
-            crate::draw::fill_rounded_rect(
-                &clipped,
-                thumb_x,
-                bar_y,
-                thumb_w as u32,
-                bar_h,
-                thumb_r,
-                tc.scrollbar,
-            );
+            let across = crate::theme::scale(THUMB_W);
+            let inset = crate::theme::scale_i32(THUMB_INSET);
+            if b.hovered || self.dragging_h_scrollbar {
+                crate::draw::fill_rounded_rect(
+                    &clipped,
+                    thumb_x,
+                    bar_y + inset,
+                    thumb_w as u32,
+                    across,
+                    across / 2,
+                    tc.scrollbar,
+                );
+            }
         }
 
         // ── Connector lines (drawn over a column) ──

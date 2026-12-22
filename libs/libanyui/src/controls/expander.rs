@@ -58,7 +58,7 @@ impl Control for Expander {
         if expanded && h > hdr_h {
             let body_y = y + hdr_h as i32;
             let body_h = h - hdr_h;
-            crate::controls::chrome::draw_card(surface, x, body_y, w, body_h, corner, false);
+            crate::controls::chrome::draw_card(surface, x, body_y, w, body_h, corner);
         }
 
         let arrow = if expanded { super::chrome::Symbol::Down } else { super::chrome::Symbol::Right };

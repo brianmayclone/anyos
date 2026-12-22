@@ -25,7 +25,12 @@ impl Control for View {
         if self.base.color != 0 {
             let b = self.base();
             let p = crate::draw::scale_bounds(ax, ay, b.x, b.y, b.w, b.h);
-            crate::draw::fill_rect(surface, p.x, p.y, p.w, p.h, b.color);
+            let radius = crate::theme::scale(b.style.radius).min(p.w.min(p.h) / 2);
+            if radius == 0 {
+                crate::draw::fill_rect(surface, p.x, p.y, p.w, p.h, b.color);
+            } else {
+                crate::draw::fill_rounded_rect(surface, p.x, p.y, p.w, p.h, radius, b.color);
+            }
         }
         if self.base.drop_hover {
             draw_drop_hover_border(surface, ax, ay, self.base());

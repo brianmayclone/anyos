@@ -2,11 +2,9 @@ use crate::control::{Control, ControlBase, ControlKind, EventResponse};
 
 #[path = "scroll_metrics.rs"]
 mod metrics;
-use metrics::{BAR_W, BAR_PAD, BAR_EXTENT};
+use metrics::{BAR_W, BAR_PAD, BAR_EXTENT, THUMB_W};
 /// Minimum thumb height in pixels.
 const MIN_THUMB: i32 = 20;
-/// Corner radius for the rounded thumb.
-const THUMB_RADIUS: u32 = 4;
 const WHEEL_STEP_PX: i32 = 44;
 const KINETIC_FP: i32 = 256;
 const KINETIC_WHEEL_IMPULSE_FP: i32 = 1300 * KINETIC_FP;
@@ -35,6 +33,13 @@ pub struct ScrollView {
     dragging_h_thumb: bool,
     /// Mouse-Y offset from thumb top when drag started.
     drag_anchor: i32,
+    /// The pointer is somewhere over this view or its content.
+    pointer_inside: bool,
+    /// Scrollbars stay out of sight until the pointer enters the view.
+    reveal: crate::motion::Tween,
+    reveal_pending: bool,
+    /// Only the scrollbar strips need painting, not the content.
+    pub(crate) bars_changed: bool,
     kinetic_velocity_y_fp: i32,
     kinetic_remainder_y_fp: i32,
     kinetic_last_ms: u32,
@@ -54,6 +59,10 @@ impl ScrollView {
             dragging_v_thumb: false,
             dragging_h_thumb: false,
             drag_anchor: 0,
+            pointer_inside: false,
+            reveal: crate::motion::Tween::default(),
+            reveal_pending: true,
+            bars_changed: false,
             kinetic_velocity_y_fp: 0,
             kinetic_remainder_y_fp: 0,
             kinetic_last_ms: 0,
@@ -104,6 +113,7 @@ impl ScrollView {
 
     pub(crate) fn sync_rendered_scroll_offsets(&mut self) {
         self.content_changed = false;
+        self.bars_changed = false;
         self.rendered_scroll_x = self.scroll_x;
         self.rendered_scroll_y = self.scroll_y;
     }
@@ -356,81 +366,52 @@ impl Control for ScrollView {
         let p = crate::draw::scale_bounds(ax, ay, b.x, b.y, b.w, b.h);
         let (x, y) = (p.x, p.y);
 
+        // No track: the area behind the thumb belongs to the content. The
+        // event loop has already painted its background.
+        let tc = crate::theme::colors();
+        let across = crate::theme::scale(THUMB_W);
+        let inset = BAR_PAD + (BAR_W - THUMB_W) as i32 / 2;
+        let shown = self.reveal.value(self.pointer_inside);
+        if shown == 0 {
+            return;
+        }
+        let thumb = |active| {
+            let color = if active { tc.text_secondary } else { tc.scrollbar };
+            crate::theme::with_alpha(color, shown)
+        };
+        let (view_w, view_h) = self.viewport_size();
         if let Some((track_h, thumb_h, max_scroll)) = self.scrollbar_metrics() {
-            let tc = crate::theme::colors();
-            let bar_w = crate::theme::scale(BAR_W);
-            let bar_pad = crate::theme::scale_i32(BAR_PAD);
-            let thumb_r = crate::theme::scale(THUMB_RADIUS);
-            let (view_w, _) = self.viewport_size();
-            let phys_view_w = crate::theme::scale(view_w);
-            let bar_x = x + phys_view_w as i32 + bar_pad;
-
-            // Track
-            let phys_view_h = crate::theme::scale(self.viewport_size().1);
-            let track_pad_h = if phys_view_h > (bar_pad as u32 * 2) {
-                phys_view_h - bar_pad as u32 * 2
-            } else {
-                1
-            };
-            crate::draw::fill_rect(
-                surface,
-                bar_x,
-                y + bar_pad,
-                bar_w,
-                track_pad_h,
-                tc.scrollbar_track,
-            );
-
-            // Thumb — metrics are still in logical space so scale the thumb height for rendering
-            let ty = self.thumb_y(track_h, thumb_h, max_scroll);
-            let phys_ty = crate::theme::scale_i32(ty);
-            let phys_thumb_h = crate::theme::scale(thumb_h as u32);
             crate::draw::fill_rounded_rect(
                 surface,
-                bar_x,
-                y + phys_ty,
-                bar_w,
-                phys_thumb_h,
-                thumb_r,
-                tc.scrollbar,
+                x + crate::theme::scale_i32(view_w as i32 + inset),
+                y + crate::theme::scale_i32(self.thumb_y(track_h, thumb_h, max_scroll)),
+                across,
+                crate::theme::scale(thumb_h as u32),
+                across / 2,
+                thumb(self.dragging_v_thumb),
             );
         }
         if let Some((track_w, thumb_w, max_scroll)) = self.h_scrollbar_metrics() {
-            let tc = crate::theme::colors();
-            let bar_h = crate::theme::scale(BAR_W);
-            let bar_pad = crate::theme::scale_i32(BAR_PAD);
-            let thumb_r = crate::theme::scale(THUMB_RADIUS);
-            let (_, view_h) = self.viewport_size();
-            let phys_view_h = crate::theme::scale(view_h);
-            let bar_y = y + phys_view_h as i32 + bar_pad;
-            let phys_view_w = crate::theme::scale(self.viewport_size().0);
-            let track_pad_w = if phys_view_w > (bar_pad as u32 * 2) {
-                phys_view_w - bar_pad as u32 * 2
-            } else {
-                1
-            };
-            crate::draw::fill_rect(
-                surface,
-                x + bar_pad,
-                bar_y,
-                track_pad_w,
-                bar_h,
-                tc.scrollbar_track,
-            );
-
-            let tx = self.thumb_x(track_w, thumb_w, max_scroll);
-            let phys_tx = crate::theme::scale_i32(tx);
-            let phys_thumb_w = crate::theme::scale(thumb_w as u32);
             crate::draw::fill_rounded_rect(
                 surface,
-                x + phys_tx,
-                bar_y,
-                phys_thumb_w,
-                bar_h,
-                thumb_r,
-                tc.scrollbar,
+                x + crate::theme::scale_i32(self.thumb_x(track_w, thumb_w, max_scroll)),
+                y + crate::theme::scale_i32(view_h as i32 + inset),
+                crate::theme::scale(thumb_w as u32),
+                across,
+                across / 2,
+                thumb(self.dragging_h_thumb),
             );
         }
+    }
+
+    fn advance_motion(&mut self, now: u32) -> crate::motion::Step {
+        let show = self.pointer_inside || self.dragging_v_thumb || self.dragging_h_thumb;
+        let step = self.reveal.advance(now, show, if show { 120 } else { 260 });
+        self.reveal_pending = false;
+        let has_bar = self.scrollbar_metrics().is_some() || self.h_scrollbar_metrics().is_some();
+        self.bars_changed |= step.changed && has_bar;
+        // The strips are painted on their own; the content stays valid.
+        crate::motion::Step { changed: false, active: step.active }
     }
 
     fn is_interactive(&self) -> bool {
@@ -522,6 +503,8 @@ impl Control for ScrollView {
         if self.dragging_v_thumb || self.dragging_h_thumb {
             self.dragging_v_thumb = false;
             self.dragging_h_thumb = false;
+            self.reveal_pending = true;
+            self.base.mark_dirty();
             return EventResponse::CONSUMED;
         }
         EventResponse::IGNORED
@@ -597,35 +580,64 @@ pub fn viewport_size(controls: &[alloc::boxed::Box<dyn Control>], id: u32) -> (u
     sv.viewport_size()
 }
 
+/// Extent of the visible children, measured from the top left corner.
+fn measure(controls: &[alloc::boxed::Box<dyn Control>], idx: usize) -> (u32, u32) {
+    let (mut right, mut bottom) = (0i32, 0i32);
+    for &child in &controls[idx].base().children {
+        if let Some(i) = crate::control::find_idx(controls, child) {
+            let b = controls[i].base();
+            if b.visible {
+                right = right.max(b.x + b.w as i32);
+                bottom = bottom.max(b.y + b.h as i32);
+            }
+        }
+    }
+    (right as u32, bottom as u32)
+}
+
+/// Record the content size right after layout. Returns true if a vertical
+/// scrollbar appeared or vanished: docked children then need another width.
+pub fn remeasure(controls: &mut [alloc::boxed::Box<dyn Control>], idx: usize) -> bool {
+    let (w, h) = measure(controls, idx);
+    let Some(sv) =
+        crate::control::cast_mut::<ScrollView>(&mut controls[idx], ControlKind::ScrollView)
+    else {
+        return false;
+    };
+    let before = sv.viewport_size().0;
+    sv.content_width = w;
+    sv.content_height = h;
+    before != sv.viewport_size().0
+}
+
+/// Colour of the strip next to the viewport, so that a scrollbar looks like
+/// part of its content. An explicit colour wins over the docked content.
+pub fn background(controls: &[alloc::boxed::Box<dyn Control>], idx: usize) -> Option<u32> {
+    let own = controls[idx].base();
+    if own.color_set {
+        return Some(own.color);
+    }
+    own.children
+        .iter()
+        .filter_map(|&id| crate::control::find_idx(controls, id))
+        .map(|i| controls[i].base())
+        .find(|b| b.visible && b.dock != crate::control::DockStyle::None)
+        .filter(|b| b.color_set)
+        .map(|b| b.color)
+}
+
 /// Update content_height for all ScrollViews (called from event_loop after layout).
 pub fn update_scroll_bounds(controls: &mut [alloc::boxed::Box<dyn Control>]) {
     for i in 0..controls.len() {
         if controls[i].kind() == ControlKind::ScrollView {
-            let children: alloc::vec::Vec<u32> = controls[i].base().children.to_vec();
-            let mut max_bottom = 0i32;
-            let mut max_right = 0i32;
-            for &child_id in &children {
-                if let Some(idx) = crate::control::find_idx(controls, child_id) {
-                    let b = controls[idx].base();
-                    if b.visible {
-                        let right = b.x + b.w as i32;
-                        let bottom = b.y + b.h as i32;
-                        if right > max_right {
-                            max_right = right;
-                        }
-                        if bottom > max_bottom {
-                            max_bottom = bottom;
-                        }
-                    }
-                }
-            }
+            let (content_width, content_height) = measure(controls, i);
             let Some(sv) =
                 crate::control::cast_mut::<ScrollView>(&mut controls[i], ControlKind::ScrollView)
             else {
                 continue;
             };
-            sv.content_width = max_right.max(0) as u32;
-            sv.content_height = max_bottom.max(0) as u32;
+            sv.content_width = content_width;
+            sv.content_height = content_height;
             let (view_w, view_h) = sv.viewport_size();
             let max_scroll_x = if sv.content_width > view_w {
                 (sv.content_width - view_w) as i32
@@ -645,4 +657,38 @@ pub fn update_scroll_bounds(controls: &mut [alloc::boxed::Box<dyn Control>]) {
             sv.base.state = sv.scroll_y as u32;
         }
     }
+}
+
+/// Tell every scroll view whether the pointer is over it. `hovered` is the
+/// deepest control below the pointer. Returns true if any view changed.
+pub fn track_pointer(
+    controls: &mut [alloc::boxed::Box<dyn Control>],
+    hovered: Option<u32>,
+) -> bool {
+    let mut inside = alloc::vec::Vec::new();
+    let mut next = hovered;
+    while let Some(i) = next.and_then(|id| crate::control::find_idx(controls, id)) {
+        if controls[i].kind() == ControlKind::ScrollView {
+            inside.push(controls[i].id());
+        }
+        next = Some(controls[i].parent_id()).filter(|&id| id != 0);
+    }
+    let mut changed = false;
+    for control in controls.iter_mut() {
+        if let Some(sv) = crate::control::cast_mut::<ScrollView>(control, ControlKind::ScrollView) {
+            let now_inside = inside.contains(&sv.base.id);
+            if sv.pointer_inside != now_inside {
+                sv.pointer_inside = now_inside;
+                sv.reveal_pending = true;
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// (needs a motion step, needs its strips painted)
+pub fn bar_state(control: &alloc::boxed::Box<dyn Control>) -> (bool, bool) {
+    crate::control::cast_ref::<ScrollView>(control, ControlKind::ScrollView)
+        .map_or((false, false), |sv| (sv.reveal_pending, sv.bars_changed))
 }

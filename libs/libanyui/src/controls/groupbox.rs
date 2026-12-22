@@ -42,15 +42,7 @@ impl Control for GroupBox {
         let (x, y, w, h) = (ctx.x, ctx.y, ctx.w, ctx.h);
         let tc = crate::theme::colors();
         let corner = crate::theme::card_corner();
-        crate::controls::chrome::draw_surface(
-            surface,
-            x,
-            y,
-            w,
-            h,
-            corner,
-            crate::controls::chrome::card_palette(ctx.hovered),
-        );
+        crate::controls::chrome::draw_card(surface, x, y, w, h, corner);
 
         // Keep the title inside the continuous panel. Painting a window-colored
         // patch over the border produces a visible rectangle on nested cards.

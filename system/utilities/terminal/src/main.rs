@@ -43,7 +43,6 @@ const COLOR_SEARCH_CURRENT_BG: u32 = 0xFFFF9900;
 
 // Scrollbar
 const SCROLLBAR_WIDTH: u32 = 10;
-const SCROLLBAR_TRACK_COLOR: u32 = 0xFF2A2A2A;
 const SCROLLBAR_THUMB_COLOR: u32 = 0xFF606060;
 const SCROLLBAR_THUMB_HOVER_COLOR: u32 = 0xFF808080;
 const SCROLLBAR_MIN_THUMB_H: u32 = 20;
@@ -5701,19 +5700,28 @@ fn find_url_at(line: &[Cell], col: usize) -> Option<(usize, usize)> {
     None
 }
 
+static POINTER_INSIDE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Show or hide the scrollbars when the pointer enters or leaves.
+fn set_pointer_inside(inside: bool) {
+    if POINTER_INSIDE.swap(inside, core::sync::atomic::Ordering::Relaxed) != inside {
+        redraw();
+    }
+}
+
 /// Render a scrollbar on the right edge of a pane.
-fn render_scrollbar(canvas: &TerminalSurface, buf: &TerminalBuffer, rect: Rect) {
+fn render_scrollbar(canvas: &TerminalSurface, buf: &TerminalBuffer, rect: Rect, background: u32) {
     let total_lines = buf.lines.len();
     if total_lines <= buf.visible_rows {
         // No scrollbar needed — all content fits
-        // Just draw a thin track background
+        // The strip still belongs to the terminal surface
         let track_x = (rect.x + rect.w).saturating_sub(SCROLLBAR_WIDTH as u16);
         canvas.fill(
             track_x as i32,
             rect.y as i32,
             SCROLLBAR_WIDTH as u16,
             rect.h,
-            SCROLLBAR_TRACK_COLOR,
+            background,
         );
         return;
     }
@@ -5727,7 +5735,7 @@ fn render_scrollbar(canvas: &TerminalSurface, buf: &TerminalBuffer, rect: Rect) 
         rect.y as i32,
         SCROLLBAR_WIDTH as u16,
         rect.h,
-        SCROLLBAR_TRACK_COLOR,
+        background,
     );
 
     // Calculate thumb size and position
@@ -5741,17 +5749,25 @@ fn render_scrollbar(canvas: &TerminalSurface, buf: &TerminalBuffer, rect: Rect) 
         0
     };
 
+    // The thumb only shows while the pointer is over the terminal
+    if !POINTER_INSIDE.load(core::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+
     // Draw thumb with rounded appearance (2px margin on sides)
     let thumb_x = track_x as i32 + 2;
     let thumb_w = (SCROLLBAR_WIDTH as u16).saturating_sub(4);
     let thumb_py = rect.y as i32 + thumb_y as i32;
-    canvas.fill(
-        thumb_x,
-        thumb_py,
-        thumb_w,
-        thumb_h as u16,
-        SCROLLBAR_THUMB_COLOR,
-    );
+    // Rounded ends of a six pixel capsule
+    for (inset, trim) in [(0, 2u16), (1, 1), (2, 0)] {
+        canvas.fill(
+            thumb_x + inset,
+            thumb_py + trim as i32,
+            thumb_w.saturating_sub(inset as u16 * 2),
+            (thumb_h as u16).saturating_sub(trim * 2),
+            SCROLLBAR_THUMB_COLOR,
+        );
+    }
 }
 
 /// Compute scrollbar geometry for hit-testing: returns (track_x, track_y, track_h, thumb_y, thumb_h).
@@ -6069,7 +6085,7 @@ fn render_pane_to_canvas(
     }
 
     // Draw scrollbar on right edge
-    render_scrollbar(canvas, buf, rect);
+    render_scrollbar(canvas, buf, rect, prof.color_bg);
 }
 
 /// Render pane borders for splits into the canvas.
@@ -8605,6 +8621,9 @@ fn main() {
             redraw();
         }
     });
+
+    canvas.on_mouse_enter(|_| set_pointer_inside(true));
+    canvas.on_mouse_leave(|_| set_pointer_inside(false));
 
     canvas.on_mouse_move(|x, y| {
         let a = app();

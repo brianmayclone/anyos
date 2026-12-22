@@ -63,7 +63,7 @@ impl Control for Alert {
             card_w,
             card_h,
             corner,
-            crate::controls::chrome::card_palette(false),
+            crate::controls::chrome::card_palette(),
         );
 
         if !self.text_base.text.is_empty() {

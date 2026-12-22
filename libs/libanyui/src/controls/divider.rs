@@ -25,40 +25,12 @@ impl Control for Divider {
         let b = self.base();
         let ctx = prepare_render(b, ax, ay);
         let tc = crate::theme::colors();
+        // One soft line. A dark and a light one together look engraved.
+        let color = crate::theme::with_alpha(tc.separator, if crate::theme::is_light() { 110 } else { 170 });
         if b.h <= 1 {
-            crate::draw::fill_rect(
-                surface,
-                ctx.x,
-                ctx.y,
-                ctx.w,
-                1,
-                crate::theme::darken(tc.separator, 10),
-            );
-            crate::draw::fill_rect(
-                surface,
-                ctx.x,
-                ctx.y + 1,
-                ctx.w,
-                1,
-                crate::theme::with_alpha(0xFFFFFFFF, 18),
-            );
+            crate::draw::fill_rect(surface, ctx.x, ctx.y, ctx.w, 1, color);
         } else {
-            crate::draw::fill_rect(
-                surface,
-                ctx.x,
-                ctx.y,
-                1,
-                ctx.h,
-                crate::theme::darken(tc.separator, 10),
-            );
-            crate::draw::fill_rect(
-                surface,
-                ctx.x + 1,
-                ctx.y,
-                1,
-                ctx.h,
-                crate::theme::with_alpha(0xFFFFFFFF, 18),
-            );
+            crate::draw::fill_rect(surface, ctx.x, ctx.y, 1, ctx.h, color);
         }
     }
 }

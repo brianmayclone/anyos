@@ -956,9 +956,12 @@ Styled container with card/panel appearance.
 Card::new() -> Self
 ```
 
+Cards and groups are flat: one quiet fill and a faint edge, without a shadow,
+a second border or a hover effect. Separate rows inside with a `Divider`.
+
 ### GroupBox
 
-Container with labeled border.
+Titled container with the same flat surface as a `Card`.
 
 ```rust
 GroupBox::new(title: &str) -> Self
@@ -986,6 +989,11 @@ Scrollable container.
 ScrollView::new() -> Self
 fn on_scroll(&self, f: impl FnMut(&ScrollChangedEvent) + 'static)
 ```
+
+The scrollbar has no track. It fades in while the pointer is over the view and
+out when it leaves; its gutter always shows the content colour. Lists, trees,
+grids and text areas follow the same rule. Keep titles and search fields
+outside the `ScrollView`, so they stay in place while the content moves.
 
 ### Sidebar
 

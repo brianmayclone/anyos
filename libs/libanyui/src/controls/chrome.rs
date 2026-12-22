@@ -219,20 +219,12 @@ pub fn flat_field_palette(custom: u32, hovered: bool, focused: bool, disabled: b
     }
 }
 
-pub fn card_palette(hovered: bool) -> Palette {
+/// Border and fill of a floating panel such as an alert.
+pub fn card_palette() -> Palette {
     let tc = crate::theme::colors();
-    let fill = if hovered {
-        blend(tc.card_bg, tc.control_hover, 48)
-    } else {
-        tc.card_bg
-    };
     Palette {
-        border: blend(
-            tc.card_border,
-            crate::theme::lighten(tc.card_border, 10),
-            48,
-        ),
-        fill,
+        border: tc.card_border,
+        fill: tc.card_bg,
         focus_ring: tc.accent,
         focus_glow: crate::theme::with_alpha(tc.accent_hover, 90),
     }
@@ -317,32 +309,15 @@ fn surface_layers(
     );
 }
 
-pub fn draw_card(surface: &Surface, x: i32, y: i32, w: u32, h: u32, corner: u32, hovered: bool) {
-    let palette = card_palette(hovered);
-    crate::draw::draw_shadow_rounded_rect(
-        surface,
-        x,
-        y,
-        w,
-        h,
-        corner as i32,
-        0,
-        crate::theme::scale_i32(2),
-        crate::theme::scale_i32(6),
-        36,
-    );
+/// A group is a quiet surface, told apart by its fill alone. The faint edge
+/// only keeps a card visible that lies on another card.
+pub fn draw_card(surface: &Surface, x: i32, y: i32, w: u32, h: u32, corner: u32) {
+    let tc = crate::theme::colors();
+    let palette = Palette {
+        border: blend(tc.card_bg, tc.text, if crate::theme::is_light() { 14 } else { 8 }),
+        ..card_palette()
+    };
     draw_surface(surface, x, y, w, h, corner, palette);
-    if w > 6 && h > 6 {
-        crate::draw::draw_rounded_border(
-            surface,
-            x + 1,
-            y + 1,
-            w.saturating_sub(2),
-            h.saturating_sub(2),
-            corner.saturating_sub(1),
-            crate::theme::with_alpha(0xFFFFFFFF, if crate::theme::is_light() { 36 } else { 22 }),
-        );
-    }
 }
 
 pub fn fit_choice_caption(text: &mut crate::control::TextControlBase) {

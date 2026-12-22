@@ -337,9 +337,6 @@ impl Control for TreeView {
         // Background
         crate::draw::fill_rect(&clipped, x, y, w, h, tc.card_bg);
 
-        // Border
-        crate::draw::draw_border(&clipped, x, y, w, h, tc.card_border);
-
         if self.nodes.is_empty() {
             return;
         }
@@ -372,8 +369,9 @@ impl Control for TreeView {
             let is_hovered = self.hovered_node == Some(node_idx);
 
             if is_selected || is_hovered {
-                let r = crate::theme::scale(b.style.radius);
-                let inset = r.max(1);
+                let radius = if b.style.radius == 0 { 6 } else { b.style.radius };
+                let r = crate::theme::scale(radius).min(s_row_h / 2);
+                let inset = crate::theme::scale(b.style.radius.max(4));
                 let color = match (is_selected, b.style.active_bg, b.style.hover_bg) {
                     (true, 0, _) => tc.selection,
                     (true, bg, _) => bg,
@@ -441,22 +439,12 @@ impl Control for TreeView {
         // ── Scrollbar ──
         let content_h = crate::theme::scale(logical_height);
         let view_h = h.saturating_sub(2);
-        if content_h > view_h && view_h > 4 {
+        if b.hovered && content_h > view_h && view_h > 4 {
             let bar_w = crate::theme::scale(6);
             let bar_pad = crate::theme::scale_i32(2);
             let bar_x = x + w as i32 - bar_w as i32 - bar_pad;
             let track_y = y + bar_pad;
             let track_h = (view_h as i32 - bar_pad * 2).max(1);
-
-            // Track
-            crate::draw::fill_rect(
-                &clipped,
-                bar_x,
-                track_y,
-                bar_w,
-                track_h as u32,
-                tc.scrollbar_track,
-            );
 
             // Thumb
             let min_thumb = crate::theme::scale(20);
@@ -483,7 +471,7 @@ impl Control for TreeView {
 
         // Focus ring
         if self.focused {
-            crate::draw::draw_border(&clipped, x, y, w, h, tc.accent);
+            crate::draw::draw_border(&clipped, x, y, w, h, crate::theme::with_alpha(tc.accent, 110));
         }
     }
 
