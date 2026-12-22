@@ -129,6 +129,7 @@ fn system(dll: &str) -> bool {
             | "shcore.dll"
             | "api-ms-win-shcore-scaling-l1-1-1.dll"
             | "advapi32.dll"
+            | "advpack.dll"
             | "ole32.dll"
             | "oleaut32.dll"
             | "oleacc.dll"
