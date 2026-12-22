@@ -585,7 +585,9 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
             }
             FdKind::UnixPty { end } => ptmx::stat(end.master, end.id, stat_ptr, false),
             FdKind::Tty | FdKind::PtySlave { .. } => {
-                write_linux_stat(stat_ptr, 0, 2, 2, 0, 0, 0, 0o666, 0);
+                // Plain byte streams are pipes, see linux_fd_is_tty.
+                let kind = if linux_fd_is_tty(fd) { 2 } else { 4 };
+                write_linux_stat(stat_ptr, 0, 2, kind, 0, 0, 0, 0o666, 0);
                 0
             }
             FdKind::LinuxEvent { id } => {
@@ -710,7 +712,9 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
             }
             FdKind::UnixPty { end } => ptmx::stat(end.master, end.id, statx_ptr, true),
             FdKind::Tty | FdKind::PtySlave { .. } => {
-                write_linux_statx(statx_ptr, 0, 2, 2, 0, 0, 0, 0o666, 0);
+                // Plain byte streams are pipes, see linux_fd_is_tty.
+                let kind = if linux_fd_is_tty(fd) { 2 } else { 4 };
+                write_linux_statx(statx_ptr, 0, 2, kind, 0, 0, 0, 0o666, 0);
                 0
             }
             FdKind::LinuxEvent { id } => {

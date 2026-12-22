@@ -1468,6 +1468,18 @@ pub(super) fn fd_readiness(kind: crate::fs::fd_table::FdKind, events: i16) -> (i
             }
             revents
         }
+        crate::fs::fd_table::FdKind::Tty if stream_input().is_some() => {
+            let input = stream_input().unwrap_or(0);
+            let ended = crate::ipc::pipe::is_eof_drained(input);
+            let mut revents = events & POLLOUT;
+            if ended || crate::ipc::pipe::bytes_available(input) != 0 {
+                revents |= events & POLLIN;
+            }
+            if ended {
+                revents |= POLLHUP;
+            }
+            revents
+        }
         crate::fs::fd_table::FdKind::File { .. }
         | crate::fs::fd_table::FdKind::Tty
         | crate::fs::fd_table::FdKind::LinuxProc { .. }
@@ -1861,10 +1873,19 @@ fn linux_tioclinux(fd: u32, arg: u64) -> u64 {
 
 pub(super) fn linux_fd_is_tty(fd: u32) -> bool {
     use crate::fs::fd_table::FdKind;
-    matches!(
-        crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind),
-        Some(FdKind::Tty | FdKind::PtySlave { .. } | FdKind::UnixPty { .. })
-    )
+    match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
+        Some(FdKind::PtySlave { .. } | FdKind::UnixPty { .. }) => true,
+        Some(FdKind::Tty) => stream_input().is_none(),
+        _ => false,
+    }
+}
+
+/// The input pipe of a process started with plain byte streams.
+fn stream_input() -> Option<u32> {
+    use crate::task::scheduler as s;
+    let input = s::current_thread_stdin_pipe();
+    (input != 0 && s::current_thread_stdout_pipe() != 0 && s::current_thread_pty_id() == 0)
+        .then_some(input)
 }
 
 fn linux_fd_pty_id(fd: u32) -> Option<u32> {

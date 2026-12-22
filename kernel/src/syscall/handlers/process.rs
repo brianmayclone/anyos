@@ -1108,7 +1108,10 @@ pub fn sys_lxe_spawn(path_ptr: u64, args_ptr: u64) -> u32 {
 
     let stdout_pipe = crate::task::scheduler::current_thread_stdout_pipe();
     let stdin_pipe = crate::task::scheduler::current_thread_stdin_pipe();
-    let (stdio, created_pty) = create_spawn_stdio(stdout_pipe, stdin_pipe, true);
+    // A caller with both pipes but no terminal talks a protocol over them
+    // (SYS_SPAWN_STREAMS). Its child needs the same untouched bytes.
+    let pty_id = crate::task::scheduler::current_thread_pty_id();
+    let stdio = crate::task::loader::SpawnStdio { stdout_pipe, stdin_pipe, pty_id };
 
     match crate::task::loader::load_and_run_linux_with_args_stdio(path, name, args, stdio) {
         Ok(tid) => {
@@ -1116,7 +1119,6 @@ pub fn sys_lxe_spawn(path_ptr: u64, args_ptr: u64) -> u32 {
             tid
         }
         Err(e) => {
-            destroy_created_spawn_stdio(stdio, created_pty);
             crate::serial_verbose_println!("sys_lxe_spawn: FAILED path='{}': {}", path, e);
             u32::MAX
         }
