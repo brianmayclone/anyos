@@ -6,7 +6,7 @@ trap 'rm -rf "$work"' EXIT
 build_profile() {
     local out=$1 target=$2 machine=$3 arch=$4
     local names=(GetTempFileNameW@16 CreateFileW@28 WriteFile@20 CloseHandle@4 DeleteFileW@4
-                 ExitProcess@4 ReadFile@20 WritePrivateProfileStringW@16)
+                 ExitProcess@4 ReadFile@20 WritePrivateProfileStringW@16 GetPrivateProfileIntA@16 GetPrivateProfileIntW@16)
     if [[ $machine == x64 ]]; then names=("${names[@]%@*}"); fi
     printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS "${names[@]}" >"$work/kernel32.def"
     llvm-dlltool -m "$arch" -k -d "$work/kernel32.def" -l "$work/kernel32.lib"

@@ -165,3 +165,44 @@ int WIN(WritePrivateProfileSectionA, 12)
 WritePrivateProfileSectionA(const char *section, const char *lines, const char *path) {
     return ini_write_a(section, NULL, NULL, path, lines);
 }
+
+u32 WIN(GetPrivateProfileIntA, 16)
+GetPrivateProfileIntA(const char *section, const char *key, u32 fallback, const char *path) {
+    char text[64];
+    if (!section || !key || !ini_read(section, key, NULL, text, sizeof text, path, 0))
+        return fallback;
+    const char *p = text;
+    while (ini_space(*p)) ++p;
+    int negative = *p == '-';
+    if (negative || *p == '+') ++p;
+    u32 base = 10, value = 0;
+    if (*p == '0' && (p[1] == 'x' || p[1] == 'X')) {
+        base = 16;
+        p += 2;
+    }
+    for (; *p; ++p) {
+        char c = *p | 32;
+        u32 digit;
+        if (*p >= '0' && *p <= '9') digit = *p - '0';
+        else if (c >= 'a' && c <= 'f') digit = c - 'a' + 10;
+        else break;
+        if (digit >= base) break;
+        value = value * base + digit;
+    }
+    return negative ? 0u - value : value;
+}
+
+u32 WIN(GetPrivateProfileIntW, 16)
+GetPrivateProfileIntW(const u16 *section, const u16 *key, u32 fallback, const u16 *path) {
+    if (!section || !key || !path) return fallback;
+    uintptr_t heap = GetProcessHeap();
+    char *buf = HeapAlloc(heap, 0, 3 * PATH_CAP);
+    if (!buf) return fallback;
+    char *k = buf + PATH_CAP, *file = k + PATH_CAP;
+    if (WideCharToMultiByte(0, 0, section, -1, buf, PATH_CAP, NULL, NULL) &&
+        WideCharToMultiByte(0, 0, key, -1, k, PATH_CAP, NULL, NULL) &&
+        WideCharToMultiByte(0, 0, path, -1, file, PATH_CAP, NULL, NULL))
+        fallback = GetPrivateProfileIntA(buf, k, fallback, file);
+    HeapFree(heap, 0, buf);
+    return fallback;
+}

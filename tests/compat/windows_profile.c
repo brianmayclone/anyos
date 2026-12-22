@@ -9,6 +9,8 @@ API int WriteFile(H, const void *, U, U *, void *);
 API int ReadFile(H, void *, U, U *, void *);
 API int CloseHandle(H);
 API int DeleteFileW(const uint16_t *);
+API U GetPrivateProfileIntA(const char *, const char *, U, const char *);
+API U GetPrivateProfileIntW(const uint16_t *, const uint16_t *, U, const uint16_t *);
 API int WritePrivateProfileStringW(const uint16_t *, const uint16_t *, const uint16_t *, const uint16_t *);
 API __declspec(noreturn) void ExitProcess(U);
 
@@ -39,6 +41,17 @@ void mainCRTStartup(void) {
         !WritePrivateProfileStringW(L"Other", 0, 0, path))
         ExitProcess(6);
     check("[App]\r\nextra=1\r\n", 7);
+    char file[260];
+    for (U i = 0; i < sizeof file; ++i)
+        if (!(file[i] = (char)path[i])) break;
+    if (GetPrivateProfileIntA("app", "EXTRA", 42, file) != 1 ||
+        GetPrivateProfileIntW(L"App", L"missing", 42, path) != 42)
+        ExitProcess(9);
+    if (!WritePrivateProfileStringW(L"App", L"extra", L"0xAf", path) ||
+        GetPrivateProfileIntW(L"App", L"extra", 0, path) != 175 ||
+        !WritePrivateProfileStringW(L"App", L"extra", L"-12", path) ||
+        GetPrivateProfileIntA("App", "extra", 0, file) != (U)-12)
+        ExitProcess(10);
     if (!DeleteFileW(path)) ExitProcess(8);
     ExitProcess(0);
 }
