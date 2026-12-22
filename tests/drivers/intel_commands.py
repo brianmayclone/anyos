@@ -58,6 +58,8 @@ class Engine:
             if shift == 21 and table & 0x80:
                 break
         low = (1 << shift) - 1
+        if (address & 4095) + size > 4096:
+            raise Fault(f"{size} bytes at {address:x} cross a page")
         view = self.device.memory((table & 0x7FFFFFF000 & ~low) + (address & low), size)
         if view is None:
             raise Fault(f"address {address:x} leads to {table:x}")
@@ -67,7 +69,10 @@ class Engine:
         return struct.unpack("<I", self.global_view(address, 4))[0]
 
     def store(self, context, address, data, everywhere):
-        self.view(context, address, len(data), everywhere)[:] = data
+        while data:  # neighbouring pages may lie anywhere
+            part = min(len(data), 4096 - address % 4096)
+            self.view(context, address, part, everywhere)[:] = data[:part]
+            address, data = address + part, data[part:]
 
     # Events
 
