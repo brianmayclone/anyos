@@ -121,6 +121,7 @@ fn system(dll: &str) -> bool {
             | "msvcrt.dll"
             | "vcruntime140.dll"
             | "shell32.dll"
+            | "shfolder.dll"
             | "powrprof.dll"
             | "sppc.dll"
             | "slc.dll"
