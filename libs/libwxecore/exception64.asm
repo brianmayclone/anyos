@@ -52,14 +52,29 @@ RtlCaptureContext:
 global %1
 %1:
     pushfq
+.pushed:
     sub rsp, 1264
+.framed:
     mov [rsp], rcx
     lea rcx, [rsp + 32]
     save_context 1264
     mov rax, [rsp]
     mov [rcx + 128], rax
+%if %2 != 2
+    ; The exception happens in RaiseException itself, not in its caller, as
+    ; address and context tell. A handler that continues returns from here.
+    lea rax, [rcx - 32]
+    mov [rcx + 152], rax
+    lea rax, [.resume]
+    mov [rcx + 248], rax
+%endif
     mov edx, %2
     jmp dispatch
+.resume:
+    add rsp, 1264
+    popfq
+    ret
+.end:
 %endmacro
 
 entry RaiseException, 0
@@ -80,6 +95,7 @@ global wxe_consolidate
 global wxe_consolidate_return
 wxe_consolidate:
     sub rsp, 40
+.framed:
     mov [r8], rsp
     mov rax, rcx
     mov rcx, rdx
@@ -87,15 +103,19 @@ wxe_consolidate:
 wxe_consolidate_return:
     add rsp, 40
     ret
+consolidate_end:
 
 ; The kernel enters here after a processor exception. Every general register
 ; still belongs to the interrupted code. RSP is aligned and points to RIP,
 ; RFLAGS and RSP of that code, followed by the exception code, the parameter
 ; count and two parameters.
 extern wxe_dispatch_fault
+; CONTEXT, then a copy of the interrupted state in the layout of a processor
+; interrupt frame, which the unwind data below refers to.
+FAULT equ 1232 + 48
 global KiUserExceptionDispatcher
 KiUserExceptionDispatcher:
-    sub rsp, 1232
+    sub rsp, FAULT
     mov [rsp + 120], rax
     mov [rsp + 128], rcx
     mov [rsp + 136], rdx
@@ -111,12 +131,19 @@ KiUserExceptionDispatcher:
     mov [rsp + 224], r13
     mov [rsp + 232], r14
     mov [rsp + 240], r15
-    mov rax, [rsp + 1232]
+    mov rax, [rsp + FAULT]
     mov [rsp + 248], rax
-    mov eax, [rsp + 1240]
+    mov [rsp + 1232], rax
+    mov eax, [rsp + FAULT + 8]
     mov [rsp + 68], eax
-    mov rax, [rsp + 1248]
+    mov [rsp + 1232 + 16], rax
+    mov rax, [rsp + FAULT + 16]
     mov [rsp + 152], rax
+    mov [rsp + 1232 + 24], rax
+    mov eax, cs
+    mov [rsp + 1232 + 8], rax
+    mov eax, ss
+    mov [rsp + 1232 + 32], rax
     mov dword [rsp + 48], 0x10000f
     stmxcsr [rsp + 52]
     mov [rsp + 56], cs
@@ -130,6 +157,7 @@ KiUserExceptionDispatcher:
     fninit
     ldmxcsr [masked]
     mov rbp, rsp
+fault_body:
     ; CONTEXT holds the legacy state only. Keep the upper halves of the
     ; vector registers here for a handler that continues execution.
     xor r12d, r12d
@@ -160,7 +188,7 @@ KiUserExceptionDispatcher:
 .dispatch:
     sub rsp, 32
     mov rcx, rbp
-    lea rdx, [rbp + 1232]
+    lea rdx, [rbp + FAULT]
     call wxe_dispatch_fault
     test r12d, r12d
     jz .resume
@@ -170,6 +198,7 @@ KiUserExceptionDispatcher:
 .resume:
     mov r11, rbp
     jmp restore
+fault_end:
 align 4
 masked: dd 0x1f80
 
@@ -228,3 +257,60 @@ restore_integer:
     mov r15, [r11 + 240]
     mov r11, [r11 + 208]
     iretq
+
+; Stack walks pass these routines on their way from a handler to the code
+; that raised the exception, so they need unwind data like compiled ones.
+%macro function 3
+    dd %1 wrt ..imagebase, %2 wrt ..imagebase, %3 wrt ..imagebase
+%endmacro
+%macro raise_info 1
+align 4
+%1_info:
+    db 1, %1.framed - %1, 3, 0
+    db %1.framed - %1, 0x01 ; UWOP_ALLOC_LARGE
+    dw 1264 / 8
+    db %1.pushed - %1, 0x02 ; UWOP_ALLOC_SMALL 8
+    dw 0
+%endmacro
+%macro saved 2 ; register, offset in CONTEXT
+    db 0, %1 << 4 | 4 ; UWOP_SAVE_NONVOL
+    dw %2 / 8
+%endmacro
+
+section .xdata rdata align=8
+raise_info RaiseException
+raise_info _CxxThrowException
+raise_info RtlRaiseException
+align 4
+dispatch_info:
+    db 1, 0, 3, 0
+    db 0, 0x01
+    dw 1264 / 8
+    db 0, 0x02
+    dw 0
+align 4
+consolidate_info:
+    db 1, wxe_consolidate.framed - wxe_consolidate, 1, 0
+    db wxe_consolidate.framed - wxe_consolidate, 0x42 ; UWOP_ALLOC_SMALL 40
+    dw 0
+align 4
+fault_info:
+    db 1, 0, 14, 5 ; frame register RBP
+    db 0, 0x03 ; UWOP_SET_FPREG
+    saved 3, 144
+    saved 5, 160
+    saved 7, 176
+    saved 12, 216
+    saved 13, 224
+    db 0, 0x01
+    dw 1232 / 8
+    db 0, 0x0a ; UWOP_PUSH_MACHFRAME
+
+; Sorted by address.
+section .pdata rdata align=4
+    function RaiseException, RaiseException.end, RaiseException_info
+    function _CxxThrowException, _CxxThrowException.end, _CxxThrowException_info
+    function RtlRaiseException, RtlRaiseException.end, RtlRaiseException_info
+    function wxe_consolidate, consolidate_end, consolidate_info
+    function fault_body, fault_end, fault_info
+    function dispatch, restore, dispatch_info

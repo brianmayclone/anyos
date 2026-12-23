@@ -279,9 +279,11 @@ typedef struct {
     Context saved;
     Image image;
     Function *function;
+    const Context *caller; // valid only while the search asks this frame
     Landing land;
     int catching, stop_state, borrowed;
     U32 scope; // first scope a collided unwind still has to visit
+    void *routine; // handler named by a collided unwind, in any image
     const void *catch_info, *catch_block;
     void *catch_dest;
     U32 catch_size;
@@ -461,6 +463,11 @@ static int executable(const Image *img, U64 pc) {
 
 static Routine language_handler(Frame *frame) {
     const Image *img = &frame->image;
+    if (frame->routine) {
+        Image owner;
+        return image_at((U64)frame->routine, &owner) && executable(&owner, (U64)frame->routine)
+                   ? (Routine)frame->routine : NULL;
+    }
     U64 offset = (U64)frame->land.handler - (U64)img->base;
     Byte *code = span(img, offset, 6);
     if (!code || !executable(img, (U64)code))
@@ -478,7 +485,7 @@ static Routine language_handler(Frame *frame) {
     return NULL;
 }
 
-enum { TRANSFERRED = 4 };
+enum { COLLIDED = 3, TRANSFERRED = 4 };
 static __declspec(noinline) int call_handler(Routine handler, Dispatch *d, Pointers *info) {
     Context resume;
     if (d->first) {
@@ -488,9 +495,9 @@ static __declspec(noinline) int call_handler(Routine handler, Dispatch *d, Point
             return TRANSFERRED;
     }
     int result = handler(info->record, d->establisher, info->context, d);
-    // Nested or collided unwinds need separate recovery state. They must
-    // not be mistaken for successful handling or a completed transfer.
-    return result == 0 || result == 1 ? result : -1;
+    // Other dispositions must not be mistaken for successful handling or a
+    // completed transfer.
+    return result == 0 || result == 1 || result == COLLIDED ? result : -1;
 }
 
 static int invoke(ThreadState *thread, Frame *f, Pointers *info, U64 target,
@@ -505,7 +512,10 @@ static int invoke(ThreadState *thread, Frame *f, Pointers *info, U64 target,
     d.entry = f->function;
     d.establisher = f->land.frame;
     d.target = target;
-    d.context = &f->saved;
+    // The search has already unwound this frame when it asks the handler,
+    // which so gets the registers of the caller. The second pass unwinds the
+    // frame afterwards and passes the registers of the frame itself.
+    d.context = accepted && f->caller ? (Context *)f->caller : &f->saved;
     d.handler = f->land.handler;
     d.data = f->land.data;
     d.frame = f;
@@ -521,9 +531,32 @@ static int invoke(ThreadState *thread, Frame *f, Pointers *info, U64 target,
     thread->active = old;
     if (result == TRANSFERRED && crossed && d.propagate)
         *crossed = d.propagate;
+    if (result == COLLIDED) {
+        // The handler has replaced the frame: go on with its registers.
+        if (!d.context || !d.handler) return -1;
+        duplicate(&f->saved, d.context, sizeof f->saved);
+        f->saved.rip = d.control_pc;
+        f->routine = d.handler;
+        f->scope = d.scope;
+    }
     if (accepted)
         *accepted = d.accepted;
     return d.invalid ? -1 : result;
+}
+
+// Unwind the frame that a handler has put in place of its own.
+static int adopt_frame(Frame *f, Context *cursor) {
+    duplicate(cursor, &f->saved, sizeof *cursor);
+    if (!unwind_image(cursor->rip, &f->image)) return 0;
+    f->function = lookup(&f->image, cursor->rip);
+    void *routine = f->routine;
+    if (!unwind(&f->image, cursor->rip, f->function, cursor, &f->land, NULL) ||
+        cursor->reg[4] <= f->saved.reg[4])
+        return 0;
+    if (f->land.handler == routine) f->routine = NULL;
+    else f->land.handler = routine;
+    f->land.flags |= 3;
+    return 1;
 }
 
 static void unwind_frames(ThreadState *thread, Frame *first, Frame *last, Pointers *info, U64 target, int has_target) {
@@ -685,7 +718,15 @@ static __declspec(noreturn) void unwind_stack(ThreadState *thread, Context *curs
         if (f->land.flags & 2) {
             record->flags |= last ? 0x22 : 2; // EXCEPTION_UNWINDING, EXCEPTION_TARGET_UNWIND
             duplicate(ctx, &f->saved, sizeof *ctx);
-            if (invoke(thread, f, &info, target, NULL, NULL, NULL) != 1)
+            int result = invoke(thread, f, &info, target, NULL, NULL, NULL);
+            for (unsigned turn = 0; result == COLLIDED && turn < FRAME_LIMIT; ++turn) {
+                if (!adopt_frame(f, cursor) || f->land.frame > frame) fatal(BAD_STACK);
+                last = f->land.frame == frame;
+                if (last) record->flags |= 0x20;
+                duplicate(ctx, &f->saved, sizeof *ctx);
+                result = invoke(thread, f, &info, target, NULL, NULL, NULL);
+            }
+            if (result != 1)
                 fatal_record(record->code, record, "cleanup");
         }
         if (last) break;
@@ -789,6 +830,8 @@ static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, D
         Frame *f = &frames[i];
         f->catching = 0;
         f->scope = 0;
+        f->routine = NULL;
+        f->caller = &cursor;
         f->borrowed = boundary != NULL;
         f->catch_dest = NULL;
         f->catch_ref = NULL;
@@ -818,6 +861,11 @@ static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, D
         U64 target = 0;
         *stage = "handler";
         int result = invoke(thread, f, info, 0, &target, frames + first, crossed);
+        for (unsigned turn = 0; result == COLLIDED; ++turn) {
+            if (turn == FRAME_LIMIT || !adopt_frame(f, &cursor)) return 0;
+            result = invoke(thread, f, info, 0, &target, frames + first, crossed);
+        }
+        f->caller = NULL;
         if (result == TRANSFERRED)
             return 2;
         if (result < 0)
@@ -849,6 +897,8 @@ static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, D
 
 static void make_record(Record *record, Context *ctx, int kind) {
     clear(record, sizeof(*record));
+    // Inside RaiseException, not the caller. Runtimes tell from it that no
+    // instruction of their own has failed.
     record->address = (void *)ctx->rip;
     if (kind == 1) {
         record->code = CXX;
@@ -873,10 +923,13 @@ static void make_record(Record *record, Context *ctx, int kind) {
 
 IMPORT U32 WxeStackGuard(U32 op, U64 value);
 
+enum { ENTRY_FRAME = 1264 + 16 }; // locals, flags and return address
+
 // kind: 0 RaiseException, 1 C++ throw, 2 RtlRaiseException, 3 a processor
 // exception whose record the caller has prepared
 static void dispatch_exception(Context *ctx, int kind, Record *prepared) {
-    prune(thread_state(), ctx->reg[4]);
+    // Kinds 0 and 1 describe the frame of the entry routine itself.
+    prune(thread_state(), ctx->reg[4] + (kind < 2 ? ENTRY_FRAME : 0));
     int rethrow = kind == 1 && !ctx->reg[1] && !ctx->reg[2];
     CatchTransfer *boundary = NULL;
     if (rethrow) {
