@@ -15,4 +15,5 @@
 #include <Foundation/NSFiles.h>
 #include <Foundation/NSQueries.h>
 #include <Foundation/NSCoder.h>
+#include <Foundation/NSFormats.h>
 #endif
