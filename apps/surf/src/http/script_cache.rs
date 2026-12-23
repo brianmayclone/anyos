@@ -12,9 +12,14 @@ const MAX_SECS: u32 = 300;
 // A news page loads several hundred script files. They have to survive the
 // next page view, or every module of the graph costs a round trip again.
 const CLASSIC_ENTRIES: usize = 1024;
-const CLASSIC_BYTES: usize = 32 * 1024 * 1024;
-const CLASSIC_BODY: usize = 4 * 1024 * 1024;
+const CLASSIC_BYTES: usize = 64 * 1024 * 1024;
+// The main script of YouTube alone has ten megabytes.
+const CLASSIC_BODY: usize = 16 * 1024 * 1024;
 const CLASSIC_SECS: u32 = 24 * 60 * 60;
+/// Partition of scripts from elsewhere that the page may run but not read.
+pub(super) const NO_CORS: &str = "no-cors";
+/// How many invalidated addresses are remembered.
+const MAX_CHANGED: usize = 64;
 
 pub(super) struct Entry {
     key: Box<str>,
@@ -91,7 +96,8 @@ impl Entry {
         if !matches!(
             mime?.to_ascii_lowercase().as_str(),
             "text/javascript" | "application/javascript" | "application/x-javascript"
-        ) || (!origin.is_empty() && allow_origin? != "*" && allow_origin? != origin)
+        ) || (!origin.is_empty() && origin != NO_CORS
+            && allow_origin.is_none_or(|allowed| allowed != "*" && allowed != origin))
         {
             return None;
         }
@@ -118,6 +124,10 @@ impl Entry {
 pub(super) struct Cache {
     entries: Vec<Entry>,
     epoch: u64,
+    /// Addresses invalidated last, with the epoch from then on.
+    changed: Vec<(Box<str>, u64)>,
+    /// Requests from before this epoch may have missed an invalidation.
+    known_since: u64,
     bytes: usize,
 }
 
@@ -126,6 +136,8 @@ impl Cache {
         Self {
             entries: Vec::new(),
             epoch: 0,
+            changed: Vec::new(),
+            known_since: 0,
             bytes: 0,
         }
     }
@@ -166,19 +178,26 @@ impl Cache {
     }
 
     // A POST or explicit reload must invalidate even an outstanding
-    // miss. A concurrent invalidation for another URL costs just a miss.
+    // miss. Other addresses keep theirs: pages post all the time.
     pub(super) fn epoch(&self) -> u64 {
         self.epoch
     }
 
     pub(super) fn put_if_current(&mut self, epoch: u64, entry: Entry) {
-        if self.epoch == epoch {
+        if epoch >= self.known_since
+            && !self.changed.iter().any(|(key, since)| *key == entry.key && *since > epoch)
+        {
             self.put(entry);
         }
     }
 
     pub(super) fn invalidate(&mut self, key: &str) {
-        self.epoch = self.epoch.wrapping_add(1);
+        self.epoch += 1;
+        self.changed.retain(|(known, _)| **known != *key);
+        if self.changed.len() == MAX_CHANGED {
+            self.known_since = self.changed.remove(0).1;
+        }
+        self.changed.push((key.into(), self.epoch));
         self.remove_key(key);
     }
 

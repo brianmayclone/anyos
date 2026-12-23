@@ -890,7 +890,7 @@ fn script_load(
         && (request.cross_origin && !request.no_cors) == request.origin.is_some()
         && matches!(request.headers.as_slice(), [(name, value)]
             if name.eq_ignore_ascii_case("accept") && value == "text/javascript, application/javascript");
-    let origin = request.origin.as_deref().unwrap_or(if request.cross_origin { "no-cors" } else { "" });
+    let origin = request.origin.as_deref().unwrap_or(if request.cross_origin { script_cache::NO_CORS } else { "" });
     let key = script_key(&url);
     let mut epoch = 0;
     if classic {

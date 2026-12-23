@@ -145,3 +145,30 @@ fn classic_scripts_recheck_origin_headers_wire_length_and_expiry() {
         assert!(entry(&invalid, 21).is_none(), "{invalid}");
     }
 }
+
+#[test]
+fn large_scripts_from_elsewhere_survive_unrelated_changes() {
+    let url = "https://cdn.test/app.js";
+    let body = vec![b'x'; 10 * 1024 * 1024];
+    let headers = format!("HTTP/1.1 200 OK\r\nDate: {DATE}\r\nContent-Type: text/javascript\r\nCache-Control: max-age=60\r\nContent-Length: 21\r\n");
+    let entry = |origin: &str| Entry::classic(url, origin, &body, &headers, 21, NOW, 1000, 40);
+    // Without a CORS permission the page may run the script, not read it.
+    assert!(entry("https://example.test").is_none());
+    let mut c = Cache::new();
+    let miss = c.epoch();
+    c.invalidate("https://example.test/log");
+    c.put_if_current(miss, entry("no-cors").unwrap());
+    assert!(c.get_classic(url, "https://example.test", NOW, 1000).is_none());
+    assert!(c.get_classic(url, "no-cors", NOW, 1000).is_some());
+    // An address that is no longer remembered counts as changed.
+    let mut c = Cache::new();
+    let miss = c.epoch();
+    c.invalidate(url);
+    for n in 0..64 {
+        c.invalidate(&n.to_string());
+    }
+    c.put_if_current(miss, entry("no-cors").unwrap());
+    assert!(c.get_classic(url, "no-cors", NOW, 1000).is_none());
+    c.put_if_current(c.epoch(), entry("no-cors").unwrap());
+    assert!(c.get_classic(url, "no-cors", NOW, 1000).is_some());
+}
