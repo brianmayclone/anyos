@@ -822,13 +822,14 @@ fn resolve_styles_prepared_impl(
     if let (Some(plan), Some(old)) = (plan, reuse) {
         old.viewport = (viewport_width, viewport_height);
         old.state = *selector_state;
-        old.hosts = rule_scopes.iter().filter_map(|scope| match *scope {
+        old.hosts = prepared.runs.iter().filter_map(|run| match *rule_scopes.get(run.start)? {
             RuleScope::Shadow(root) => Some((root, dom.nodes[root].parent?)),
             _ => None,
         }).collect();
         old.scopes = rule_scopes;
         old.replaced = plan.usable.then_some(replaced);
         old.prints = plan.prints;
+        old.near = plan.near;
         old.flags = set_flags_by_node;
         old.custom = custom_props;
         old.uses = uses;
@@ -920,6 +921,21 @@ fn apply_author_rules(
         _ => return (0, true),
     };
     selector_state.candidates(dom, node_id, rule_index, rule_scopes, candidates);
+    // The reference pass has no `shared`. It also proves the index itself.
+    #[cfg(feature = "host")]
+    if shared.is_none() && node_id % 16 == 0 {
+        let mut found = candidates.clone();
+        found.sort_unstable();
+        for (key, item) in rule_index.selectors.iter().enumerate() {
+            let selector = &all_rules[item.rule].0.selectors[item.branch];
+            if found.binary_search(&key).is_err()
+                && selector_state.matches_scoped(selector, dom, node_id, rule_scopes[item.rule], false)
+            {
+                std::eprintln!("[style] index misses a selector of rule {} for node {node_id}", item.rule);
+                assert!(!cfg!(test), "the rule index misses a selector");
+            }
+        }
+    }
     let mut phases = 0;
     let mut defining = Vec::new();
 

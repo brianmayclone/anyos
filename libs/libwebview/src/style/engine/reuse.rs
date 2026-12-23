@@ -17,6 +17,8 @@ pub struct StyleReuse {
     /// Shadow roots with style sheets and their hosts.
     hosts: BTreeMap<NodeId, NodeId>,
     prints: Vec<Fingerprint>,
+    /// Nodes without anything the `distant_index` asks for.
+    near: Vec<bool>,
     styles: alloc::sync::Arc<Vec<ComputedStyle>>,
     flags: Vec<u32>,
     custom: Vec<Variables>,
@@ -55,6 +57,7 @@ struct ReusePlan {
     /// Custom properties that changed for the subtree.
     variables: Vec<u64>,
     prints: Vec<Fingerprint>,
+    near: Vec<bool>,
 }
 
 fn mix(hash: u64, value: u64) -> u64 {
@@ -205,6 +208,31 @@ struct SheetDelta<'a> {
     removed_hosts: BTreeSet<NodeId>,
 }
 
+/// The rules of several sheets with an index for elements and one for their
+/// generated parts.
+#[derive(Default)]
+struct SheetGroup<'a> {
+    indexes: [RuleIndex; 2],
+    rules: Vec<(&'a Rule, usize)>,
+    scopes: Vec<RuleScope>,
+}
+
+impl<'a> SheetGroup<'a> {
+    fn push(&mut self, sheets: &'a PreparedStylesheets, run: &SheetRun, scopes: &[RuleScope]) {
+        let Some(&scope) = scopes.get(run.start).filter(|scope| **scope != RuleScope::Inactive) else { return };
+        let first = self.rules.len();
+        self.indexes[0].append(&run.parts.main, first);
+        self.indexes[1].append(&run.parts.pseudo, first);
+        let range = run.start..run.start + run.parts.rules.len();
+        self.rules.extend(range.map(|at| (&sheets.rules[at].0, at)));
+        self.scopes.resize(self.rules.len(), scope);
+    }
+
+    fn finish(&mut self) {
+        self.indexes.iter_mut().for_each(RuleIndex::finish);
+    }
+}
+
 impl<'a> SheetDelta<'a> {
     /// None if the sheets differ in a way that concerns every element.
     fn new(
@@ -220,58 +248,52 @@ impl<'a> SheetDelta<'a> {
         {
             return None;
         }
-        // The old sheets are still alive, so equal addresses mean one rule.
-        let key = |rule: &Rule| {
-            (rule.selectors.as_ptr() as usize, rule.declarations.as_ptr() as usize)
-        };
-        let mut positions: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        let same_layers = old.layer_order == new.layer_order;
+        let mut added = SheetGroup::default();
+        let mut removed = SheetGroup::default();
+        // The old sheets are still alive, so equal addresses mean one sheet.
+        let key = |run: &SheetRun| (run.owner, alloc::sync::Arc::as_ptr(&run.parts) as usize);
+        let mut positions = BTreeMap::new();
         if !core::ptr::eq(old, new) {
-            positions.extend(old.rules.iter().enumerate().map(|(at, (rule, _))| (key(rule), at)));
+            positions.extend(old.runs.iter().enumerate().map(|(at, run)| (key(run), at)));
         }
-        let (mut added_rules, mut added_scopes) = (Vec::new(), Vec::new());
-        let mut removed_rules: Vec<(&Rule, usize)> = Vec::new();
-        let mut removed_scopes = Vec::new();
         let mut cursor = 0;
-        let mut remove = |range: core::ops::Range<usize>| {
-            for at in range {
-                if old_scopes[at] != RuleScope::Inactive {
-                    removed_rules.push((&old.rules[at].0, at));
-                    removed_scopes.push(old_scopes[at]);
-                }
-            }
-        };
-        for (at, (rule, _)) in new.rules.iter().enumerate() {
-            let previous = if old.rules.get(cursor).is_some_and(|(old, _)| key(old) == key(rule)) {
+        for run in &new.runs {
+            let previous = if old.runs.get(cursor).is_some_and(|old| key(old) == key(run)) {
                 Some(cursor)
             } else {
-                positions.get(&key(rule)).copied().filter(|&previous| previous >= cursor)
+                positions.get(&key(run)).copied().filter(|&previous| previous >= cursor)
             };
             if let Some(previous) = previous {
-                remove(cursor..previous);
+                for run in &old.runs[cursor..previous] {
+                    removed.push(old, run, old_scopes);
+                }
                 cursor = previous + 1;
-                if old_scopes[previous] == new_scopes[at]
-                    && old.rules[previous].0.layer_index == rule.layer_index
+                let before = &old.runs[previous];
+                if old_scopes.get(before.start) == new_scopes.get(run.start)
+                    && (same_layers || run.parts.rules.iter().all(|rule| rule.layer_name.is_none()))
                 {
                     continue;
                 }
-                remove(previous..previous + 1);
+                removed.push(old, before, old_scopes);
             }
-            if new_scopes[at] != RuleScope::Inactive {
-                added_rules.push((rule, at));
-                added_scopes.push(new_scopes[at]);
-            }
+            added.push(new, run, new_scopes);
         }
-        remove(cursor..old.rules.len());
+        for run in &old.runs[cursor..] {
+            removed.push(old, run, old_scopes);
+        }
+        added.finish();
+        removed.finish();
         Some(Self {
-            added: [RuleIndex::build(&added_rules, false), RuleIndex::build(&added_rules, true)],
-            added_rules,
-            added_scopes,
-            removed: [RuleIndex::build(&removed_rules, false), RuleIndex::build(&removed_rules, true)],
-            removed_hosts: removed_scopes.iter().filter_map(|scope| match scope {
+            added: added.indexes,
+            added_rules: added.rules,
+            added_scopes: added.scopes,
+            removed: removed.indexes,
+            removed_hosts: removed.scopes.iter().filter_map(|scope| match scope {
                 RuleScope::Shadow(root) => old_hosts.get(root).copied(),
                 _ => None,
             }).collect(),
-            removed_scopes,
+            removed_scopes: removed.scopes,
         })
     }
 
@@ -379,9 +401,22 @@ impl StyleReuse {
         let mut prints: Vec<_> = (0..count).map(|id| fingerprint(dom, id, features)).collect();
         for id in 0..count {
             place_children(dom, id, features, &mut prints);
-            if !prepared.distant_index.selectors.is_empty() {
-                prints[id].distant =
-                    distant_matches(dom, id, prepared, scopes, context, &mut candidates);
+        }
+        let mut near = vec![true; count];
+        let distant = &prepared.distant_index;
+        if !distant.selectors.is_empty() {
+            let same_sheets = self.prepared.as_deref().is_some_and(|old| core::ptr::eq(old, prepared))
+                && self.near.len() == self.prints.len();
+            let general = !distant.wildcard.is_empty() || !distant.outside.is_empty();
+            for id in 0..count {
+                let known = same_sheets && self.near.get(id) == Some(&true) && self.prints[id].own == prints[id].own;
+                if known && !general {
+                    continue;
+                }
+                near[id] = known || !distant.concerns(dom, id, &mut candidates);
+                if !near[id] || general {
+                    prints[id].distant = distant_matches(dom, id, prepared, scopes, context, &mut candidates);
+                }
             }
         }
         let mut plan = ReusePlan {
@@ -391,6 +426,7 @@ impl StyleReuse {
             subtree: vec![false; count],
             variables: vec![0; count],
             prints,
+            near,
         };
         let known = self.styles.len();
         let usable = self.viewport == viewport

@@ -247,7 +247,7 @@ fn definition(decl: &Declaration) -> Option<(u64, u64)> {
     Some((variable_bit(name), references(&decl.value))).filter(|(_, bits)| *bits != 0)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum RuleOwner {
     UserAgent,
     Author(Option<usize>),
@@ -261,6 +261,14 @@ enum RuleScope {
     Inactive,
 }
 
+/// The rules one sheet contributes, from `start` on.
+#[derive(Clone)]
+struct SheetRun {
+    start: usize,
+    owner: RuleOwner,
+    parts: alloc::sync::Arc<SheetParts>,
+}
+
 #[derive(Clone)]
 pub struct PreparedStylesheets {
     has_utility_css: bool,
@@ -270,6 +278,10 @@ pub struct PreparedStylesheets {
     pub(crate) sheet_owners: Vec<usize>,
     rules: Vec<(Rule, usize)>,
     rule_owners: Vec<RuleOwner>,
+    /// The applied sheets in the order of their rules.
+    runs: Vec<SheetRun>,
+    /// Names of the cascade layers, lowest first.
+    layer_order: Vec<String>,
     /// The custom properties each rule refers to.
     rule_references: Vec<u64>,
     /// Names of custom properties with those that their values refer to.
@@ -429,6 +441,8 @@ impl PreparedStylesheets {
             }).collect(),
             rules: Vec::new(),
             rule_owners: Vec::new(),
+            runs: Vec::with_capacity(stylesheets.len()),
+            layer_order: Vec::new(),
             rule_references: Vec::new(),
             definitions: Vec::new(),
             rule_index: RuleIndex::default(),
@@ -467,6 +481,7 @@ impl PreparedStylesheets {
             prepared.rule_references.extend_from_slice(&parts.references);
             let owner = if sheet.user_agent { RuleOwner::UserAgent } else { RuleOwner::Author(sheet.owner()) };
             prepared.rule_owners.resize(start + parts.rules.len(), owner);
+            prepared.runs.push(SheetRun { start, owner, parts: alloc::sync::Arc::clone(&parts) });
             prepared.rules.extend(parts.rules.iter().enumerate().map(|(at, rule)| {
                 let mut rule = rule.clone();
                 rule.layer_index = rule.layer_name.as_ref()
@@ -489,6 +504,7 @@ impl PreparedStylesheets {
             pseudo_index.finish();
             alloc::boxed::Box::new(pseudo_index)
         });
+        prepared.layer_order = global_layer_order;
         prepared
     }
 
@@ -578,7 +594,12 @@ impl PreparedStylesheets {
 
     fn rule_scopes(&self, dom: &Dom, map_root: impl Fn(usize) -> Option<usize>) -> Vec<RuleScope> {
         let mut owners = BTreeMap::new();
-        (0..self.rules.len()).map(|rule| self.rule_scope(rule, dom, &mut owners, &map_root)).collect()
+        let mut scopes = Vec::with_capacity(self.rules.len());
+        for run in self.runs.iter().filter(|run| !run.parts.rules.is_empty()) {
+            let scope = self.rule_scope(run.start, dom, &mut owners, &map_root);
+            scopes.resize(run.start + run.parts.rules.len(), scope);
+        }
+        scopes
     }
 
     /// The tree a rule applies to. `owners` remembers those of style elements.
@@ -723,6 +744,13 @@ impl RuleIndex {
             append(mix_folded(BY_ATTRIBUTE, &attr.name));
             append(mix_folded(mix_folded(BY_VALUE, &attr.name), &attr.value));
         }
+    }
+
+    /// Whether a node has what some selector requires.
+    fn concerns(&self, dom: &Dom, id: NodeId, buf: &mut Vec<usize>) -> bool {
+        let NodeType::Element { tag, attrs } = &dom.nodes[id].node_type else { return false };
+        self.keyed_candidates(*tag, attrs, buf);
+        !buf.is_empty()
     }
 
     fn candidates(&self, tag: Tag, attrs: &[crate::dom::Attr], buf: &mut Vec<usize>) {
