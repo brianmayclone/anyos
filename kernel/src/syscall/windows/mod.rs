@@ -1082,6 +1082,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         threads::RESUME => return threads::resume(a1),
         #[cfg(target_arch = "x86_64")]
+        threads::SUSPEND => return threads::suspend(a1, a2),
+        #[cfg(target_arch = "x86_64")]
         threads::EXIT_CODE => return threads::exit_code(a1, a2),
         #[cfg(target_arch = "x86_64")]
         threads::GET_INFORMATION | threads::SET_INFORMATION => {

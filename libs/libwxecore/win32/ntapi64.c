@@ -146,6 +146,34 @@ NTAPI u32 NtOpenThreadToken(Handle thread, u32 access, uint8_t self, Handle *out
     return NtOpenThreadTokenEx(thread, access, self, 0, out);
 }
 
+// ---- Suspension
+OS u32 WxeSuspend(Handle, u32);
+OS u32 ResumeThread(Handle);
+uintptr_t wxe_child_process(uintptr_t, u32, int);
+OS int CloseHandle(Handle);
+NTAPI u32 SuspendThread(Handle thread) { return WxeSuspend(thread, 0); }
+NTAPI u32 NtSuspendThread(Handle thread, u32 *previous) {
+    u32 count = WxeSuspend(thread, 0);
+    if (count == UINT32_MAX) return GetLastError() == 156 ? 0xc000004au : last_status();
+    if (previous) *previous = count;
+    return 0;
+}
+NTAPI u32 NtResumeThread(Handle thread, u32 *previous) {
+    u32 count = ResumeThread(thread);
+    if (count == UINT32_MAX) return last_status();
+    if (previous) *previous = count;
+    return 0;
+}
+static u32 process_suspension(Handle process, u32 mode) {
+    // Handles from CreateProcess stand for a record of this process.
+    Handle own = wxe_child_process(process, 0x0800, 0);
+    u32 status = WxeSuspend(own ? own : process, mode) ? 0 : last_status();
+    if (own) CloseHandle(own);
+    return status;
+}
+NTAPI u32 NtSuspendProcess(Handle process) { return process_suspension(process, 1); }
+NTAPI u32 NtResumeProcess(Handle process) { return process_suspension(process, 2); }
+
 // ---- Memory
 NTAPI u32 NtQueryVirtualMemory(Handle process, const void *at, u32 class, void *out, uintptr_t size, uintptr_t *used) {
     enum { MEMORY_BASIC, BASIC_BYTES = 48 };

@@ -299,13 +299,13 @@ pub(crate) fn windows_worker_publication(ctx: &mut TestContext) {
     ctx.expect_true(sched.threads[held].state == ThreadState::Blocked, "CREATE_SUSPENDED waits for ResumeThread");
     sched.finish_worker(c, false);
     ctx.expect_true(
-        sched.resume_worker(c).is_some_and(|(count, _)| count == 1)
-            && sched.resume_worker(c).is_some_and(|(count, _)| count == 0)
+        sched.suspend(frost::Scope::Thread(c), false).0 == Some(1)
+            && sched.suspend(frost::Scope::Thread(c), false).0 == Some(0)
             && kunit_count_tid_in_runqueues(&sched, c) == 1,
         "ResumeThread wakes a published worker only once",
     );
     ctx.expect_true(
-        sched.resume_worker(d).is_some_and(|(count, _)| count == 1)
+        sched.suspend(frost::Scope::Thread(d), false).0 == Some(1)
             && sched.threads[early].state == ThreadState::Blocked,
         "early resume cannot expose unfinished TLS or handles",
     );
@@ -315,6 +315,24 @@ pub(crate) fn windows_worker_publication(ctx: &mut TestContext) {
     ctx.expect_true(
         sched.threads[cancelled].retirement_requested() && sched.threads[cancelled].state == ThreadState::Ready,
         "failed setup retires via the trampoline",
+    );
+    use frost::Scope;
+    ctx.expect_true(
+        sched.suspend(Scope::Thread(c), true).0 == Some(0)
+            && sched.suspend(Scope::Process(pd), true).0.is_some()
+            && sched.threads[resumed].suspends == 2
+            && sched.threads[held].suspends == 1
+            && frost::suspended(&sched.threads[leader]),
+        "suspend counts per thread and for the whole process",
+    );
+    ctx.expect_true(
+        sched.suspend(Scope::Process(pd), false).0.is_some()
+            && sched.suspend(Scope::Thread(c), false).0 == Some(1)
+            && sched.suspend(Scope::Thread(c), false).0 == Some(0)
+            && !frost::suspended(&sched.threads[leader])
+            && sched.threads[held].worker_start == WorkerStart::Suspended
+            && kunit_count_tid_in_runqueues(&sched, c) == 1,
+        "resume undoes each suspension and keeps CREATE_SUSPENDED workers",
     );
     sched.request_windows_exit(leader, 73);
     let leader_tid = sched.threads[leader].tid;

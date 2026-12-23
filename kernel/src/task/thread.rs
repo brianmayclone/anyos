@@ -110,6 +110,10 @@ impl WorkerStart {
     pub(crate) fn preparing(self) -> bool {
         matches!(self, Self::Preparing | Self::PreparingSuspended)
     }
+    /// Created suspended and not resumed yet
+    pub(crate) fn waits(self) -> bool {
+        matches!(self, Self::PreparingSuspended | Self::Suspended)
+    }
 }
 
 /// Execution state of a thread in the scheduler.
@@ -255,6 +259,8 @@ pub struct Thread {
     pub is_user: bool,
     /// Stopped in its own code because the computer sleeps
     pub frozen: bool,
+    /// How often a debugger or its own process suspended this thread
+    pub(crate) suspends: u32,
     /// Per-process page directory (None for kernel threads that share the kernel PD).
     pub page_directory: Option<PhysAddr>,
     /// Non-owning reference for the reaper until a remote CPU has switched away.
@@ -578,6 +584,7 @@ impl Thread {
             retain_exit_status: false,
             is_user: false,
             frozen: false,
+            suspends: 0,
             page_directory: None,
             retiring_pd: None,
             cleanup: Default::default(),

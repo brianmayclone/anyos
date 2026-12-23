@@ -501,3 +501,13 @@ between GUID, LUID and index, and `GetIfEntry2` describes the adapter without
 traffic counters. `tests/compat/build-pe-netlist.sh OUT32 OUT64` builds the
 test, exit code 0. It needs a guest with a gateway and a name server; QEMU user
 networking with `restrict=on` hands out neither.
+
+## Suspending threads and processes
+
+`SuspendThread`, `ResumeThread`, `NtSuspendProcess` and `NtResumeProcess` (PE32+)
+use a count per thread in the scheduler (`kernel/src/task/scheduler/frost.rs`). A
+suspended thread stops at its next return to user mode. A system call in progress
+finishes first, because it may hold a kernel lock. Exiting threads run on, so a
+suspended process can be terminated. `CREATE_SUSPENDED` counts once. PE32 has no
+`SuspendThread` yet, and `CreateProcess` does not accept `CREATE_SUSPENDED`.
+Test: `tests/compat/windows_suspend.c`.

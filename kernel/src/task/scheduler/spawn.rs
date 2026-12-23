@@ -148,26 +148,23 @@ impl super::Scheduler {
         self.wake_thread_inner(tid)
     }
 
-    pub(super) fn resume_worker(&mut self, tid: u32) -> Option<(u32, Option<usize>)> {
-        let caller = self.current_idx(get_cpu_id())?;
-        let pd = self.threads[caller].page_directory?;
-        let idx = self.find_idx(tid)?;
+    /// Let a worker run that was created suspended. Returns a CPU to notify.
+    pub(super) fn start_suspended(&mut self, idx: usize) -> Option<usize> {
         let t = &mut self.threads[idx];
-        if t.page_directory != Some(pd) || t.retirement_requested() {
+        if t.retirement_requested() {
             return None;
         }
         match t.worker_start {
-            WorkerStart::PreparingSuspended => {
-                // A handle can become visible shortly before final publication.
-                t.worker_start = WorkerStart::Preparing;
-                Some((1, None))
-            }
+            // A handle can become visible shortly before final publication.
+            WorkerStart::PreparingSuspended => t.worker_start = WorkerStart::Preparing,
             WorkerStart::Suspended => {
                 t.worker_start = WorkerStart::Normal;
-                Some((1, self.wake_thread_inner(tid)))
+                let tid = t.tid;
+                return self.wake_thread_inner(tid);
             }
-            _ => Some((0, None)),
+            _ => {}
         }
+        None
     }
 }
 
@@ -184,14 +181,6 @@ pub(crate) fn publish_worker(tid: u32) {
 
 pub(crate) fn abort_worker(tid: u32) {
     finish_worker(tid, true);
-}
-
-pub(crate) fn resume_windows_worker(tid: u32) -> u32 {
-    let result = SCHEDULER.lock().as_mut().and_then(|sched| sched.resume_worker(tid));
-    if let Some((_, Some(cpu))) = result {
-        super::lifecycle::kick_resched_cpu(cpu);
-    }
-    result.map_or(0, |(count, _)| count)
 }
 
 /// Create a new thread within the same address space as the currently running thread.

@@ -537,9 +537,36 @@ pub(super) fn set_affinity(handle: u64, mask: u64) -> u64 {
 
 pub(super) fn resume(handle: u64) -> u64 {
     match resolve(handle, SUSPEND_RESUME) {
-        Ok((tid, Some(_))) => scheduler::resume_windows_worker(tid) as u64,
-        Ok(_) => 0,
+        Ok((tid, _)) => count(tid, false),
         Err(code) => fail(code, u32::MAX as u64),
+    }
+}
+
+pub(super) const SUSPEND: u32 = 0x0318;
+
+/// Previous suspend count, or -1 for a thread that has ended.
+fn count(tid: u32, on: bool) -> u64 {
+    match scheduler::frost::suspend(scheduler::frost::Scope::Thread(tid), on) {
+        Some(previous) => u64::from(previous),
+        None if on => fail(156, u32::MAX as u64), // ERROR_SIGNAL_REFUSED
+        None => 0,
+    }
+}
+
+/// Mode 0 suspends a thread, 1 a process and 2 resumes a process.
+pub(super) fn suspend(handle: u64, mode: u64) -> u64 {
+    if mode == 0 {
+        return match resolve(handle, SUSPEND_RESUME) {
+            Ok((tid, _)) => count(tid, true),
+            Err(code) => fail(code, u32::MAX as u64),
+        };
+    }
+    match handles::process_space(handle, 0x0800) {
+        Ok(pd) => {
+            let scope = scheduler::frost::Scope::Process(crate::memory::address::PhysAddr::new(pd));
+            scheduler::frost::suspend(scope, mode == 1).is_some() as u64
+        }
+        Err(code) => fail(code, 0),
     }
 }
 

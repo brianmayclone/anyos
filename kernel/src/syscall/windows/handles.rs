@@ -296,6 +296,20 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
     if handle == 0 { fail(4) } else { handle }
 }
 
+/// Address space of a live process if the handle grants `required`.
+pub(super) fn process_space(handle: u64, required: u32) -> Result<u64, u32> {
+    if handle == NT_CURRENT_PROCESS {
+        return Ok(super::current_process_pd().ok_or(6u32)?);
+    }
+    let Some(Object::Process { access, status, .. }) = lookup(handle) else { return Err(6) };
+    if access & required != required {
+        return Err(5);
+    }
+    // The status object identifies the process, even if its number is reused.
+    let table = WXE_PROCESSES.lock();
+    table.iter().find(|p| Arc::ptr_eq(&p.handles.status, &status)).map(|p| p.pd).ok_or(5)
+}
+
 pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
     if handle == NT_CURRENT_PROCESS && mode == 0 {
         return current_identity().map_or_else(|| fail(6), |(pid, _)| u64::from(pid));

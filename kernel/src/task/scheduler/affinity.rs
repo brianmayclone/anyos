@@ -8,8 +8,9 @@ pub(crate) fn online() -> u64 {
     u64::MAX >> (64 - crate::arch::hal::cpu_count().clamp(1, MAX_CPUS))
 }
 
-pub(super) fn publish(cpu: usize, mask: u64) {
-    HANDOFF[cpu].store(mask & (1 << cpu) == 0, Ordering::Release);
+pub(super) fn publish(cpu: usize, thread: Option<&Thread>) {
+    let leave = thread.is_some_and(|t| t.cpu_mask & (1 << cpu) == 0 || frost::suspended(t));
+    HANDOFF[cpu].store(leave, Ordering::Release);
 }
 
 /// Request a load check at the next completed syscall or userspace IRQ.
@@ -148,7 +149,7 @@ pub(crate) fn access(target: Target, set: Option<u64>) -> Result<u64, Error> {
     }
     for cpu in 0..s.num_cpus() {
         if let Some(i) = s.current_idx(cpu) {
-            publish(cpu, s.threads[i].cpu_mask);
+            publish(cpu, Some(&s.threads[i]));
         }
     }
     drop(guard);
