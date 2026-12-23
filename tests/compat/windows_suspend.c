@@ -9,6 +9,9 @@ typedef unsigned u32;
 I void ExitProcess(u32);
 I W *GetCommandLineW(void);
 I int CloseHandle(P);
+I P CreateFileW(const W *, u32, u32, void *, u32, u32, P);
+I P CreateEventW(void *, int, int, const W *);
+I P CreateNamedPipeW(const W *, u32, u32, u32, u32, u32, u32, void *);
 I u32 GetModuleFileNameW(void *, W *, u32);
 I int CreateProcessW(const W *, W *, void *, void *, int, u32, void *, const W *, void *, void *);
 I int TerminateProcess(P, u32);
@@ -51,8 +54,31 @@ static int is(P object, const W *name) {
     while (name[n] && text[n] == name[n]) ++n;
     return !name[n] && *(W *)info == 2 * n;
 }
+// Mojo only takes a transport whose sender kept no second handle to it.
+static u32 basic(P object, u32 *access) {
+    u32 info[14] = {0};
+    if (NtQueryObject(object, 0, info, sizeof info, 0)) return 0;
+    if (access) *access = info[1];
+    return info[2];
+}
+static int counted(void) {
+    u32 access = 0;
+    P pipe = CreateNamedPipeW(L"\\\\.\\pipe\\wxe-count", 3, 0, 1, 4096, 4096, 0, 0), twin = 0, event = CreateEventW(0, 1, 0, 0);
+    if (pipe == (P)-1 || basic(pipe, &access) != 1 || access != 0x12019f) return 0;
+    if (!DuplicateHandle(~0ull, pipe, ~0ull, &twin, 0, 0, 2) || basic(pipe, 0) != 2 || basic(twin, 0) != 2) return 0;
+    if (!CloseHandle(pipe) || basic(twin, 0) != 1 || !CloseHandle(twin) || basic(twin, 0)) return 0;
+    // The rights of a file decide whether it may travel as read-only.
+    W self[260];
+    if (!GetModuleFileNameW(0, self, 260)) return 0;
+    P file = CreateFileW(self, 0x80000000u, 1, 0, 3, 0, 0);
+    if (file == (P)-1 || basic(file, &access) != 1 || access != 0x120089 || !is(file, L"File")) return 0;
+    if (!DuplicateHandle(~0ull, file, ~0ull, &twin, 0, 0, 2) || basic(twin, &access) != 2 || access != 0x120089) return 0;
+    if (!CloseHandle(file) || basic(twin, 0) != 1 || !CloseHandle(twin)) return 0;
+    return basic(event, 0) == 1 && CloseHandle(event);
+}
 void mainCRTStartup(void) {
     u32 step = 0, code = 0;
+    CHECK(counted());
     P map = CreateFileMappingW((P)-1, 0, 4, 0, 4096, L"wxe-suspend-test");
     volatile u32 *shared = MapViewOfFile(map, 6, 0, 0, 4096);
     CHECK(map && shared);

@@ -213,6 +213,11 @@ from `OpenProcess`. `TerminateProcess` needs `PROCESS_TERMINATE`. The
 [process test](../../tests/compat/windows_suspend.c) covers running, ended and
 immediately ending children.
 
+`NtQueryObject` reports the granted rights and the number of handles in all
+processes for kernel objects, pipes and files. Chromium only accepts a pipe
+from another process if no second handle to it exists, and only passes on a
+file as read-only if its handle has no right to write.
+
 SetupDi and CfgMgr report empty device sets. The event log functions of
 `wevtapi.dll` report no channels.
 

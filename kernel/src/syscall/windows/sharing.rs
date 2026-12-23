@@ -99,6 +99,8 @@ const ALL: u32 = READ | WRITE | DELETE;
 pub(super) struct Open {
     path: String,
     access: u32,
+    // The rights of the handle as NtQueryObject reports them.
+    granted: u32,
     write_attributes: bool,
     delete_pending: bool,
     share: u32,
@@ -152,6 +154,7 @@ impl Reservation {
         let mut entry = Open {
             path: path.to_string(),
             access,
+            granted: granted(desired as u32),
             // FILE_WRITE_ATTRIBUTES is independent of permission to write data.
             write_attributes: desired & (GENERIC_WRITE | 0x1000_0000 | 0x100) != 0,
             delete_pending: false,
@@ -334,6 +337,7 @@ pub(super) fn send_file(
         let mut entry = Open {
             path: src.path.clone(),
             access: src.access,
+            granted: src.granted,
             write_attributes: src.write_attributes,
             delete_pending: false,
             share: src.share,
@@ -401,6 +405,29 @@ fn with_open<T>(fd: u32, f: impl FnOnce(&mut Open) -> Result<T, u32>) -> Result<
             .find(|f| f.fd == Some(fd) || f.aliases.contains(&fd)))
         .ok_or(6u32)?;
     f(file)
+}
+
+/// Specific file rights for the generic ones. Opening a file always adds
+/// SYNCHRONIZE and FILE_READ_ATTRIBUTES.
+fn granted(desired: u32) -> u32 {
+    const FILE_ALL: u32 = 0x1f_01ff;
+    let generic = [(1 << 31, 0x12_0089), (1 << 30, 0x12_0116), (1 << 29, 0x12_00a0), (1 << 28, FILE_ALL)];
+    generic.iter().filter(|(bit, _)| desired & bit != 0)
+        .fold(desired & FILE_ALL | 0x10_0080, |all, (_, rights)| all | rights)
+}
+
+/// The granted rights of an open file, or the number of handles to it in all
+/// Windows processes.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn object_info(fd: u32, count: bool) -> Result<u32, u32> {
+    if !count {
+        return with_open(fd, |file| Ok(file.granted));
+    }
+    let io = io(fd).ok_or(6u32)?;
+    let handles = WXE_PROCESSES.lock().iter().flat_map(|p| p.open_files.iter().flatten())
+        .filter(|f| f.fd.is_some() && f.io.as_ref().is_some_and(|s| Arc::ptr_eq(&s.position, &io.position)))
+        .map(|f| 1 + f.aliases.len() as u32).sum();
+    Ok(handles)
 }
 
 /// Whether any Windows process holds a file or directory below this one.

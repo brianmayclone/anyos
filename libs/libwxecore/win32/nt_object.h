@@ -96,7 +96,8 @@ unsigned NT_API(NtQueryObject, 20) NtQueryObject(Handle h, unsigned kind, void *
         if (kind == OBJECT_TYPE) return text_result(out, capacity, needed, TYPE_BYTES, names[type - 1]);
         unsigned access = h >> 24 == 0x5100000000 >> 24 ? 0x1fffff : WxeObjectInfo(h, 5);
         if (kind == OBJECT_BASIC && access) {
-            unsigned info[14] = {[1] = access, [2] = 1, [3] = 1, [10] = TYPE_BYTES + 8};
+            unsigned handles = h >> 24 == 0x5100000000 >> 24 ? 1 : WxeObjectInfo(h, 6);
+            unsigned info[14] = {[1] = access, [2] = handles, [3] = handles, [10] = TYPE_BYTES + 8};
             if (needed) *needed = sizeof info;
             if (capacity != sizeof info) return 0xc0000004;
             copy(out, info, sizeof info);

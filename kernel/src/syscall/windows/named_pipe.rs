@@ -392,6 +392,10 @@ impl Drop for End {
 }
 
 impl End {
+    /// FILE_GENERIC_READ and FILE_GENERIC_WRITE, by the direction of this end.
+    pub(super) fn access(&self) -> u32 {
+        (if self.direction & 1 != 0 { 0x12_0089 } else { 0 }) | (if self.direction & 2 != 0 { 0x12_0116 } else { 0 })
+    }
     /// Transfer on a synchronous handle, waiting for data or for room.
     pub(super) fn wait_transfer(self: &Arc<Self>, buffer: u64, len: u32, write: bool) -> Result<(u32, bool), u32> {
         self.waiting.fetch_add(u32::from(!write), Ordering::AcqRel);

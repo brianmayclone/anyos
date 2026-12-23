@@ -109,7 +109,22 @@ impl Object {
         match self {
             Self::Process { access, .. } | Self::Thread { access, .. } | Self::Section(_, access)
             | Self::Mutex { access, .. } | Self::Semaphore { access, .. } | Self::Event { access, .. } => Some(*access),
+            Self::Pipe(end) => Some(end.access()),
             _ => None,
+        }
+    }
+
+    /// Whether both handles refer to one kernel object.
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Pipe(a), Self::Pipe(b)) => Arc::ptr_eq(a, b),
+            (Self::Section(a, _), Self::Section(b, _)) => Arc::ptr_eq(a, b),
+            (Self::Thread { tid: a, .. }, Self::Thread { tid: b, .. }) => a == b,
+            (Self::Process { status: a, .. }, Self::Process { status: b, .. }) => Arc::ptr_eq(a, b),
+            (Self::Mutex { state: a, .. }, Self::Mutex { state: b, .. }) => Arc::ptr_eq(a, b),
+            (Self::Semaphore { count: a, .. }, Self::Semaphore { count: b, .. }) => Arc::ptr_eq(a, b),
+            (Self::Event { signal: a, .. }, Self::Event { signal: b, .. }) => Arc::ptr_eq(a, b),
+            _ => false,
         }
     }
 }
@@ -512,7 +527,7 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
 /// Identity queries on thread and process handles: 0 the thread, 1 its
 /// process, 2 the number of open handles of a process, 3 + 256 * n the base
 /// of the module n of this process. For any object 4 is its type, in the order
-/// of `Object::kind`, and 5 the granted access.
+/// of `Object::kind`, 5 the granted access and 6 the number of handles to it.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn object_info(handle: u64, op: u64) -> u64 {
     const THREAD_QUERY: u32 = 0x0040 | 0x0800;
@@ -538,6 +553,9 @@ pub(super) fn object_info(handle: u64, op: u64) -> u64 {
         (5, NT_CURRENT_PROCESS | NT_CURRENT_THREAD, _) => Ok(PROCESS_ALL),
         (4, _, Some(object)) => object.kind().ok_or(50),
         (5, _, Some(object)) => object.access().ok_or(50),
+        (6, _, Some(object)) => Ok(WXE_PROCESSES.lock().iter()
+            .flat_map(|p| p.handles.slots.iter().flatten())
+            .filter(|slot| slot.object.same(&object)).count() as u32),
         (0, NT_CURRENT_THREAD, _) => Ok(crate::task::scheduler::current_tid()),
         (1, NT_CURRENT_THREAD, _) => own().ok_or(6),
         // Thread handles only refer to threads of the calling process.
@@ -548,6 +566,9 @@ pub(super) fn object_info(handle: u64, op: u64) -> u64 {
         (2, _, Some(Object::Process { access, status, .. })) if access & (QUERY | LIMITED_QUERY) != 0 =>
             count_handles(Some(&status)),
         (2, _, Some(Object::Process { .. })) => Err(5),
+        (4..=6, _, None) => map_fd_handle(handle).ok_or(6)
+            .and_then(|fd| sharing::object_info(fd, op == 6))
+            .map(|value| if op == 4 { 7 } else { value }),
         _ => Err(6),
     };
     result.map_or_else(fail, u64::from)
