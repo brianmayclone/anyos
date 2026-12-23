@@ -280,13 +280,16 @@ typedef struct { Object base; void *id; } StringObject;
 u32 __stdcall WindowsDuplicateString(void *, void **);
 u32 __stdcall WindowsDeleteString(void *);
 static void *const *methods(u32 kind);
+static u32 __stdcall release(Object *o);
+static u32 __stdcall retain(Object *o);
+static u32 __stdcall query(Object *o, const void *which, void **out);
+static u32 __stdcall interfaces(Object *o, u32 *count, Guid **out);
+static u32 __stdcall classname(Object *o, void **out);
+static u32 __stdcall trust(Object *o, u32 *out);
 #include "property_value.h"
 static u32 make(u32 kind, Object *snapshot, Match *item, void **out);
 #include "app_settings.h"
 #include "app_folders.h"
-static u32 __stdcall release(Object *o);
-static u32 __stdcall retain(Object *o);
-static u32 __stdcall query(Object *o, const void *which, void **out);
 u32 wxe_network_state(u32 values[3], u16 *name);
 #include "view_settings.h"
 typedef struct { Object base; u32 thread; } Compositor;
@@ -427,6 +430,10 @@ static u32 __stdcall query(Object *o, const void *which, void **out) {
         return make(APP_DATA2, o, NULL, out);
     if (o->kind == STORAGE_FOLDER && same_guid(which, STORAGE_ITEM))
         return make(STORAGE_ITEM, o, NULL, out);
+    if (o->kind == BOXED_VALUE && (*out = boxed_as((Box *)o, which))) {
+        retain(o);
+        return 0;
+    }
     if (!supports(o->kind, which))
         return NO_INTERFACE;
     retain(o);

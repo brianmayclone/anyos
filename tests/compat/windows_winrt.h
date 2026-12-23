@@ -509,9 +509,18 @@ static __declspec(noinline) int test_winrt(void) {
         (*(Status **)box)[6](box, &result) || result != 5 ||
         (*(IsNumeric **)box)[7](box, &numeric) || numeric != 1 ||
         (*(Status **)box)[12](box, &result) || result != 0x81234567 ||
-        (*(Property **)box)[19](box, &name) != 0x80028ca0 ||
-        (*(Release **)box)[2](box))
+        (*(Property **)box)[19](box, &name) != 0x80028ca0)
         return 247;
+    // IReference<UInt32> has a table of its own and the identity of the box; IReference<Int32> is not there.
+    static const unsigned reference_id[] = {0x513ef3af, 0x5325e784, 0xc2971ea9, 0xf31c11b8},
+                          other_id[] = {0x548cefbd, 0x5fa0bc8a, 0x7495f28d, 0xf48bfc40}, base_id[] = {0, 0, 0xc0, 0x46000000};
+    void *reference, *identity;
+    if ((*(Query **)box)[0](box, reference_id, &reference) || !reference || reference == box ||
+        (*(Status **)reference)[6](reference, &result) || result != 0x81234567 ||
+        (*(Query **)reference)[0](reference, base_id, &identity) || identity != box ||
+        (*(Release **)identity)[2](identity) != 2 || (*(Release **)reference)[2](reference) != 1 ||
+        !(*(Query **)box)[0](box, other_id, &reference) || (*(Release **)box)[2](box))
+        return 246;
     static const unsigned agile_id[] = {0x94ea2b94, 0x49e0e9cc, 0x64eeffc0, 0x905b8fca};
     AgileProbe probe = {NULL, RoInitialize, RoUninitialize};
     if ((*(Query **)factory)[0](factory, agile_id, &probe.factory) || probe.factory != factory)
