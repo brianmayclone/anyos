@@ -51,7 +51,7 @@ impl ActivityBar {
         let panel = ui::View::new();
         panel.set_dock(ui::DOCK_LEFT);
         panel.set_size(BAR_WIDTH, 600);
-        panel.set_color(tc.sidebar_bg);
+        panel.set_color(tc.window_bg);
 
         let t = anyos_std::i18n::t;
 
