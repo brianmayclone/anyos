@@ -44,6 +44,16 @@ int WIN(IsCharAlphaA, 4) IsCharAlphaA(char c) { return ansi_type(c, 0x100); }
 int WIN(IsCharAlphaNumericA, 4) IsCharAlphaNumericA(char c) { return ansi_type(c, 0x104); }
 int WIN(IsCharUpperA, 4) IsCharUpperA(char c) { return ansi_type(c, 1); }
 
+static int wide_type(u16 c, u16 mask) {
+    u16 type;
+    return GetStringTypeW(1, &c, 1, &type) && (type & mask);
+}
+int WIN(IsCharAlphaW, 4) IsCharAlphaW(u16 c) { return wide_type(c, 0x100); }
+int WIN(IsCharAlphaNumericW, 4) IsCharAlphaNumericW(u16 c) { return wide_type(c, 0x104); }
+int WIN(IsCharUpperW, 4) IsCharUpperW(u16 c) { return wide_type(c, 1); }
+int WIN(IsCharLowerW, 4) IsCharLowerW(u16 c) { return wide_type(c, 2); }
+int WIN(IsCharLowerA, 4) IsCharLowerA(char c) { return ansi_type(c, 2); }
+
 // The OEM code page is 437 or 850, the conversion passes through UTF-16.
 static int recode(u32 from, u32 to, const char *in, char *out, u32 n) {
     if (!in || !out) return 0;
@@ -251,6 +261,36 @@ int WIN(GetKeyNameTextW, 12) GetKeyNameTextW(int data, u16 *out, int cap) {
     out[n] = 0;
     return (int)n;
 }
+int WIN(GetKeyNameTextA, 12) GetKeyNameTextA(int data, char *out, int cap) {
+    u16 wide[32];
+    if (!out || cap < 1) return fail(87);
+    int n = GetKeyNameTextW(data, wide, 32);
+    n = n ? WideCharToMultiByte(0, 0, wide, n < cap ? n : cap - 1, out, cap - 1, NULL, NULL) : 0;
+    out[n] = 0;
+    return n;
+}
+// The session has one layout, every handle maps keys through it.
+u32 WIN(MapVirtualKeyExW, 12) MapVirtualKeyExW(u32 code, u32 type, uintptr_t layout) {
+    (void)layout;
+    return MapVirtualKeyW(code, type);
+}
+u32 WIN(MapVirtualKeyExA, 12) MapVirtualKeyExA(u32 code, u32 type, uintptr_t layout) {
+    return MapVirtualKeyExW(code, type, layout);
+}
+int WIN(GetKeyboardLayoutNameW, 4) GetKeyboardLayoutNameW(u16 *out) {
+    if (!out) return fail(87);
+    u32 id = (u32)GetKeyboardLayout(0) & 0xffff;
+    for (int i = 7; i >= 0; --i, id >>= 4) out[i] = L"0123456789ABCDEF"[id & 15];
+    out[8] = 0;
+    return 1;
+}
+int WIN(GetKeyboardLayoutNameA, 4) GetKeyboardLayoutNameA(char *out) {
+    u16 wide[9];
+    if (!out) return fail(87);
+    GetKeyboardLayoutNameW(wide);
+    for (int i = 0; i < 9; ++i) out[i] = (char)wide[i];
+    return 1;
+}
 int WIN(ToAsciiEx, 24) ToAsciiEx(u32 key, u32 scan, const u8 *state, u16 *out, u32 flags, uintptr_t layout) {
     u16 wide[4];
     char bytes[2] = {0};
@@ -268,6 +308,68 @@ uintptr_t WIN(ActivateKeyboardLayout, 8) ActivateKeyboardLayout(uintptr_t layout
     (void)flags;
     uintptr_t current = GetKeyboardLayout(0);
     return layout <= 1 || layout == current ? current : fail(87);
+}
+
+// ---- Threads and input
+// A thread becomes a GUI thread with its message queue.
+int WIN(IsGUIThread, 4) IsGUIThread(int convert) {
+    if (convert) return ensure_queue();
+    enter();
+    int found = queue_slot(me()) < THREADS;
+    leave();
+    return found;
+}
+// Only input to this process is known. Without any, the start counts.
+u32 GetTickCount(void);
+int WIN(GetLastInputInfo, 4) GetLastInputInfo(u32 *info) {
+    static u32 start;
+    if (!info || info[0] != 8) return fail(87);
+    enter();
+    if (!start) start = GetTickCount();
+    info[1] = last_input_ticks ? last_input_ticks : start;
+    leave();
+    return 1;
+}
+
+// ---- Popup placement
+typedef struct { int x, y; } PopupPoint;
+uintptr_t MonitorFromPoint(PopupPoint, u32);
+int GetMonitorInfoW(uintptr_t, void *);
+static int popup_overlaps(const UserRect *a, const UserRect *b) {
+    return a->left < b->right && b->left < a->right && a->top < b->bottom && b->top < a->bottom;
+}
+static int popup_clamp(int at, int size, int low, int high) {
+    if (at + size > high) at = high - size;
+    return at < low ? low : at;
+}
+int WIN(CalculatePopupWindowPosition, 20)
+CalculatePopupWindowPosition(const PopupPoint *anchor, const int *size, u32 flags, const UserRect *exclude,
+                             UserRect *out) {
+    struct { u32 size; UserRect full, work; u32 flags; } monitor = {.size = 40};
+    if (!anchor || !size || !out) return fail(87);
+    if (!GetMonitorInfoW(MonitorFromPoint(*anchor, 2), &monitor)) return 0;
+    UserRect area = flags & 0x10000 ? monitor.work : monitor.full; // TPM_WORKAREA
+    int w = size[0], h = size[1];
+    int x = anchor->x - (flags & 4 ? w / 2 : flags & 8 ? w : 0);
+    int y = anchor->y - (flags & 0x10 ? h / 2 : flags & 0x20 ? h : 0);
+    x = popup_clamp(x, w, area.left, area.right);
+    y = popup_clamp(y, h, area.top, area.bottom);
+    UserRect r = {x, y, x + w, y + h};
+    if (exclude && popup_overlaps(&r, exclude)) {
+        // TPM_VERTICAL keeps the column and moves above or below first.
+        int below = exclude->bottom + h <= area.bottom, above = exclude->top - h >= area.top;
+        int right = exclude->right + w <= area.right, left = exclude->left - w >= area.left;
+        int moved_y = flags & 0x20 ? (above ? exclude->top - h : exclude->bottom)
+                                   : (below ? exclude->bottom : exclude->top - h);
+        int moved_x = flags & 8 ? (left ? exclude->left - w : exclude->right)
+                                : (right ? exclude->right : exclude->left - w);
+        int vertical = flags & 0x40 ? above || below : !(left || right) && (above || below);
+        if (vertical) y = moved_y;
+        else if (left || right) x = moved_x;
+        r = (UserRect){x, y, x + w, y + h};
+    }
+    *out = r;
+    return 1;
 }
 
 // ---- DDE packing: WM_DDE_ACK, ADVISE, DATA and POKE carry two values

@@ -30,6 +30,11 @@ API U GetPixel(H, int, int), SetPixel(H, int, int, U);
 API U CharUpperBuffW(W *, U), CharLowerBuffW(W *, U), CharUpperBuffA(char *, U);
 API int SubtractRect(Rect *, const Rect *, const Rect *), GetKeyNameTextW(int, W *, int), IsCharAlphaA(char), IsCharUpperA(char);
 API int UnpackDDElParam(U, intptr_t, H *, H *), FreeDDElParam(U, intptr_t);
+API int IsCharAlphaW(W), IsCharAlphaNumericW(W), IsCharUpperW(W), IsCharLowerW(W), IsCharLowerA(char), IsGUIThread(int);
+API int GetKeyNameTextA(int, char *, int), GetKeyboardLayoutNameW(W *), GetKeyboardLayoutNameA(char *), GetLastInputInfo(U *);
+API int CalculatePopupWindowPosition(const Point *, const Point *, U, const Rect *, Rect *);
+API U MapVirtualKeyExW(U, U, H), MapVirtualKeyW(U, U), GetTickCount(void);
+API H GetKeyboardLayout(U);
 API intptr_t PackDDElParam(U, H, H);
 API W *StrChrW(const W *, W), *StrStrW(const W *, const W *), *StrStrIW(const W *, const W *), *StrDupW(const W *);
 API int StrToIntW(const W *), StrToIntExA(const char *, U, int *), PathIsFileSpecW(const W *), PathCompactPathExW(W *, const W *, U, U);
@@ -219,7 +224,41 @@ static void shell(void) {
     DragFinish(drop);
 }
 
+static void input(void) {
+    W name[9];
+    char ansi[16];
+    U info[2] = {8, 0}, layout = 0;
+    CHECK(!IsGUIThread(0) && IsGUIThread(1) && IsGUIThread(0));
+    CHECK(IsCharAlphaW(0xe4) && !IsCharAlphaW('1') && IsCharAlphaNumericW('1') && !IsCharAlphaNumericW('-'));
+    CHECK(IsCharUpperW(0xc4) && !IsCharUpperW(0xe4) && IsCharLowerW(0xe4) && IsCharLowerA('a') && !IsCharLowerA('A'));
+    CHECK(GetKeyboardLayoutNameW(name) && !name[8] && GetKeyboardLayoutNameA(ansi) && !ansi[8]);
+    for (int i = 0; i < 8; ++i) {
+        CHECK(ansi[i] == (char)name[i]);
+        layout = layout << 4 | (U)(name[i] <= '9' ? name[i] - '0' : name[i] - 'A' + 10);
+    }
+    CHECK(layout == (GetKeyboardLayout(0) & 0xffff));
+    CHECK(GetKeyNameTextA(0x000f0000, ansi, 16) == 3 && same_a(ansi, "Tab"));
+    CHECK(GetKeyNameTextA(0x000f0000, ansi, 3) == 2 && same_a(ansi, "Ta"));
+    CHECK(MapVirtualKeyExW('A', 0, GetKeyboardLayout(0)) == MapVirtualKeyW('A', 0));
+    CHECK(GetLastInputInfo(info) && GetTickCount() - info[1] < 600000);
+    info[0] = 4;
+    CHECK(!GetLastInputInfo(info) && GetLastError() == 87);
+}
+static void popups(void) {
+    Point at = {100, 100}, size = {50, 40}, corner = {-5000, -5000};
+    Rect r, none = {90, 90, 200, 120};
+    CHECK(CalculatePopupWindowPosition(&at, &size, 0, NULL, &r) && r.l == 100 && r.t == 100 && r.r == 150 && r.b == 140);
+    CHECK(CalculatePopupWindowPosition(&at, &size, 0x28, NULL, &r) && r.l == 50 && r.t == 60);
+    CHECK(CalculatePopupWindowPosition(&at, &size, 0x14, NULL, &r) && r.l == 75 && r.t == 80);
+    CHECK(CalculatePopupWindowPosition(&at, &size, 0x40, &none, &r) && r.l == 100 && r.t == 120);
+    CHECK(CalculatePopupWindowPosition(&at, &size, 0, &none, &r) && r.l == 200 && r.t == 100);
+    CHECK(CalculatePopupWindowPosition(&corner, &size, 0, NULL, &r) && r.l == 0 && r.t == 0);
+    CHECK(!CalculatePopupWindowPosition(NULL, &size, 0, NULL, &r) && GetLastError() == 87);
+}
+
 void start(void) {
+    input();
+    popups();
     menus();
     drawing();
     strings();

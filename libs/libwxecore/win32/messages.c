@@ -24,6 +24,9 @@ typedef struct {
 } Message;
 static u32 threads[THREADS], count, lock, reserved;
 static Message queue[LIMIT];
+#ifdef _M_X64
+static u32 last_input_ticks;
+#endif
 static u32 last_message_time[THREADS], last_device[THREADS];
 static u32 last_position[THREADS], native_position[THREADS];
 static unsigned queue_slot(u32 tid);
@@ -1626,6 +1629,9 @@ static int poll_native(uintptr_t painting) {
     queue[count++] = (Message){.tid = me(), .category = category,
                                .data = {.h = event[0], .msg = msg, .w = event[2], .l = event[3],
                                         .ticks = GetTickCount()}};
+#ifdef _M_X64
+    if (category < 8) last_input_ticks = queue[count - 1].data.ticks;
+#endif
     // WM_INPUT and the matching legacy event describe the same sample.
     for (u32 i = start; i < count; ++i) {
         queue[i].data.x = point[0];

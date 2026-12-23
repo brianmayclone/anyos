@@ -10,11 +10,12 @@ library() {
     printf '%s\n' "LIBRARY $dll.dll" EXPORTS "$@" >"$work/$dll.def"
     lld-link /lib /machine:x64 "/def:$work/$dll.def" "/out:$work/$dll.lib"
 }
-library kernel32 ExitProcess GetLastError GlobalAlloc GlobalLock GlobalUnlock LocalFree
+library kernel32 ExitProcess GetLastError GlobalAlloc GlobalLock GlobalUnlock LocalFree GetTickCount
 library user32 CreatePopupMenu GetSubMenu GetDC DestroyMenu GetMenuItemCount InsertMenuItemW InsertMenuItemA \
     SetMenuItemInfoW GetMenuItemInfoW GetMenuItemInfoA GetMenuStringA SetMenuDefaultItem GetMenuDefaultItem \
     GetMenuItemID ScrollDC CharUpperBuffW CharLowerBuffW CharUpperBuffA SubtractRect GetKeyNameTextW \
-    IsCharAlphaA IsCharUpperA PackDDElParam UnpackDDElParam FreeDDElParam
+    IsCharAlphaA IsCharUpperA PackDDElParam UnpackDDElParam FreeDDElParam \
+    MapVirtualKeyW GetKeyboardLayout IsCharAlphaW IsCharAlphaNumericW IsCharUpperW IsCharLowerW IsCharLowerA GetKeyNameTextA MapVirtualKeyExW GetKeyboardLayoutNameW GetKeyboardLayoutNameA IsGUIThread GetLastInputInfo CalculatePopupWindowPosition
 library gdi32 CreateRectRgn CreateCompatibleDC CreateCompatibleBitmap SelectObject CreatePolygonRgn \
     CreateRoundRectRgn CreateFontA DeleteObject GetRgnBox PtInRegion GetClipBox ExcludeClipRect InvertRgn \
     DeleteDC PatBlt BitBlt StretchBlt CreateSolidBrush GetPixel SetPixel
