@@ -192,7 +192,12 @@ int ak_power(const struct ak_pci *, int (*suspend)(void *), void (*resume)(void 
  * write-combining mapping of all of it, 32 bits per pixel, and what is written
  * there shows up without another call. The memory has to stay as long as the
  * module. name is a constant of the module. 1 when the desktop takes it. That is
- * so only once, and only if the start menu asked for this module's picture. */
+ * so only once, and only if the start menu asked for this module's picture.
+ *
+ * ak_display_begin comes first, before the module changes the screen: 1 when the
+ * desktop waits for the picture, 0 when nobody asked for one, -1 when it is too
+ * late. The desktop then draws on the screen as it is, so leave that alone. */
+int ak_display_begin(void);
 struct ak_display {
 	const char *name;
 	void *picture;

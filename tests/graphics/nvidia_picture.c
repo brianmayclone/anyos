@@ -11,7 +11,8 @@
 
 struct gpu *gpus;
 static NvU32 vram[2048 * 1200];
-static int trials, commits, offered, refuse, screens, take;
+static int trials, commits, offered, refuse, screens, take, late;
+int ak_display_begin(void) { return late ? -1 : take; }
 static char said[4000];
 
 void say(const char *f, ...)
@@ -171,7 +172,11 @@ int main(void)
 	assert(commits == 1 && offered == 1 && !strstr(said, "shows the desktop"));
 	run(6, 1, 1);
 	assert(trials == 1 && !commits && !offered && strstr(said, "refused"));
+	late = 1;
+	run(6, 0, 1);
+	assert(trials == 1 && !commits && !offered && strstr(said, "too late"));
+	late = 0;
 	run(1 << 5, 0, 1);
 	assert(!trials && !offered && strstr(said, "no screen"));
-	puts("nvidia picture: 6 cases passed");
+	puts("nvidia picture: 7 cases passed");
 }

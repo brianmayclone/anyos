@@ -57,7 +57,9 @@ pub fn start(params: &str) {
     if let Some(name) = chosen.filter(|name| !names.iter().any(|n| n == name)) {
         names.push(name.into());
     }
-    services::DISPLAY_WANTED.store(chosen.is_some(), Ordering::SeqCst);
+    if chosen.is_some() {
+        services::display::STATE.store(services::display::WANTED, Ordering::SeqCst);
+    }
     let own = own::any();
     if names.is_empty() && !own {
         return;
@@ -79,7 +81,7 @@ pub fn start(params: &str) {
     if let Some(name) = chosen {
         live::wait_started(name);
         // From here on the desktop uses the picture there is.
-        if services::DISPLAY_WANTED.swap(false, Ordering::SeqCst) {
+        if services::display::STATE.swap(services::display::CLOSED, Ordering::SeqCst) != services::display::CLOSED {
             crate::serial_println!("Module {}: no picture for the desktop", name);
         }
     }

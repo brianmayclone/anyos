@@ -122,15 +122,18 @@ def run(args, work, image, name, expect, model=(), stop=None):
     print(f"{result:8} {name}, {time.monotonic() - start:.0f} s", flush=True)
     if result != "PASS":
         print("\n".join(log.read_text(errors="replace").splitlines()[-25:]))
-    if result == "PASS" and name in ("module", "module-monitor", "module-lit"):
+    if result == "PASS" and name in ("module", "module-monitor", "module-lit", "module-hang"):
         told = (args.output / f"{name}-model.log").read_text()
         seen = re.search(r"picture: .* (\d+) colours", told)
         light = re.search(r"backlight: (\d+)%", told)
         print("        ", seen[0] if seen else "no picture", "", light[0] if light else "no backlight")
         # A display that was off gets a level one can see, else that of the firmware stays.
-        level = {"module": "80", "module-lit": "40"}.get(name)
+        level = {"module": "80", "module-lit": "40", "module-hang": "40"}.get(name)
         # The test pattern has a few hundred colours.
         return bool(seen) and int(seen[1]) > 1000 and (level is None or bool(light) and light[1] == level)
+    if result == "PASS" and name in ("module-gone", "module-slow"):  # the screen was left alone
+        told = (args.output / f"{name}-model.log").read_text()
+        return "of the firmware" in told and "switched off 0 times" in told
     if result == "PASS" and name == "pointer":
         shown = [l for l in (args.output / "pointer-model.log").read_text().splitlines() if l.startswith("pointer:")]
         print("        ", *shown)
@@ -174,10 +177,17 @@ def main():
                   ("without", "tiled or compressed" + ran, ["--firmware", "84000400"], None)]
     if args.desktop and args.module:
         shown = r"gpu=i915[\s\S]*Desktop on Intel graphics driver[\s\S]*Userspace started"
+        shown_later = r"[\s\S]*Desktop on Intel graphics driver[\s\S]*Userspace started"
+        without = r"no picture for the desktop[\s\S]*Userspace started"
         state = str(args.output / "state.json")
         checks = [("module", shown, ["--panel", "--reserved", "--save", state], None),
                   ("module-lit", shown, ["--panel", "--lit", state], None),  # the screen is on before the driver
-                  ("module-monitor", shown, [], None)]
+                  ("module-monitor", shown, [], None),
+                  # The engines hang, the card is gone, or it is ready after the desktop.
+                  ("module-hang", r"wedged on init" + shown_later, ["--panel", "--lit", state, "--fault", "hang"], None),
+                  ("module-gone", without, ["--panel", "--lit", state, "--fault", "gone"], None),
+                  ("module-slow", without + r"[\s\S]*too late, the desktop uses the screen|too late, the desktop"
+                   r" uses the screen[\s\S]*Userspace started", ["--panel", "--lit", state, "--fault", "slow"], None)]
         if args.module.stat().st_size == 0:
             checks = [("module-broken", r"Module i915: [\s\S]*no picture for the desktop[\s\S]*Userspace started", [], None)]
     good = True

@@ -40,7 +40,7 @@ exports! {
     ak_device_new ak_device_free ak_fd_new ak_fd_file ak_fd_close ak_area_page ak_area_revoke
     ak_interrupted ak_privileged ak_process ak_user_present
     ak_file ak_random ak_user_hold ak_user_release ak_user_same ak_from_user ak_to_user ak_memory ak_acpi ak_backlight ak_power ak_program_32bit
-    ak_display
+    ak_display ak_display_begin
 }
 
 pub fn lookup(name: &str) -> Option<u64> {
@@ -773,12 +773,31 @@ struct Display {
     pitch: u32,
     card: *const Pci,
 }
-/// Set while the start of the system waits for a picture.
-pub(super) static DISPLAY_WANTED: AtomicBool = AtomicBool::new(false);
+/// Whether the desktop takes a picture. The start of the system waits for it.
+pub(super) mod display {
+    pub const NOT_ASKED: u8 = 0;
+    pub const WANTED: u8 = 1;
+    /// A module is about to change the screen.
+    pub const COMING: u8 = 2;
+    /// It has one, or no longer waits.
+    pub const CLOSED: u8 = 3;
+    pub static STATE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(NOT_ASKED);
+}
+
+/// Before a module changes the screen: 1 the desktop will take the picture, 0
+/// nobody asked for one, -1 the desktop already uses the screen as it is.
+extern "C" fn ak_display_begin() -> i32 {
+    use display::*;
+    match STATE.compare_exchange(WANTED, COMING, Ordering::SeqCst, Ordering::SeqCst) {
+        Ok(_) => 1,
+        Err(NOT_ASKED) => 0,
+        Err(_) => -1,
+    }
+}
 
 unsafe extern "C" fn ak_display(display: *const Display) -> i32 {
     let d = &*display;
-    if !DISPLAY_WANTED.swap(false, Ordering::SeqCst) {
+    if display::STATE.compare_exchange(display::COMING, display::CLOSED, Ordering::SeqCst, Ordering::SeqCst).is_err() {
         return 0;
     }
     let name = CStr::from_ptr(d.name).to_string_lossy().into_owned();

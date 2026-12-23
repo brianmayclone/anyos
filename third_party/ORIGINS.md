@@ -41,8 +41,11 @@ exception, `include/drm/drm_device.h`, was split from `include/drm/drmP.h`, whic
 carries the MIT text in Linux 4.12. The notices of all files are written to
 `i915.licences.txt` and have to accompany the module, also in an image. In
 `amdgpu` one file is open: AMD's register list `dcn_4_1_0_sh_mask.h` for the display of
-RDNA 4 names no licence, also in Linux itself. The file with the matching addresses is under
-the MIT licence. Until that is settled, `amdgpu` stays out of the image. AMD's firmware has its own licence and is not downloaded.
+RDNA 4 names no licence, also in Linux itself (checked on 24 December 2026, none of its four
+commits says anything about one). All other register lists of AMD there are under the MIT licence,
+also the one with the matching addresses, so this looks like an oversight. Linux's rules put a
+file without a notice under the licence of the whole, GPL-2.0. Until AMD has settled that, or
+the display of RDNA 4 is left out, `amdgpu` stays out of the image. AMD's firmware has its own licence and is not downloaded.
 
 ## Fonts
 

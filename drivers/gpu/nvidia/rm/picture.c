@@ -143,6 +143,10 @@ static void show_on(struct gpu *g, struct NvKmsKapiDevice *device, struct work *
 		say("picture: %ux%u is refused", width, height);
 		return;
 	}
+	if (ak_display_begin() < 0) {
+		say("picture: too late, the desktop uses the screen as it is");
+		return;
+	}
 	NvBool shown = kms.applyModeSetConfig(device, &w->config, &w->reply, NV_TRUE);
 	say("picture: %ux%u, %u mHz wanted, %s", width, height, w->best.timings.refreshRate,
 	    shown ? "shown" : "failed");

@@ -136,6 +136,10 @@ void drm_client_setup(struct drm_device *dev, const struct drm_format_info *form
 		printf("picture: no screen (%d)\n", error);
 		return;
 	}
+	if (ak_display_begin() < 0) {
+		printf("picture: too late, the desktop uses the screen as it is\n");
+		return;
+	}
 	error = drm_client_modeset_commit(client);
 	/* Only a picture that is on a screen */
 	for (int i = 0; error == 0 && i < p->screens; i++)

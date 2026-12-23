@@ -207,8 +207,11 @@ fn init(module: usize) {
 /// Until the module has started or failed. The start of the system waits here,
 /// before it runs threads itself, so other processors have to do the work.
 pub(super) fn wait_started(name: &str) {
-    let until = services::ak_time_ns() + 30_000_000_000;
-    while services::ak_time_ns() < until
+    const SECOND: u64 = 1_000_000_000;
+    let start = services::ak_time_ns();
+    // Once the module changes the screen, it is better to see that through.
+    let coming = || services::display::STATE.load(core::sync::atomic::Ordering::SeqCst) == services::display::COMING;
+    while services::ak_time_ns() - start < if coming() { 45 * SECOND } else { 30 * SECOND }
         && LOADED.lock().iter().any(|m| m.name == name && m.state() == State::Starting)
     {
         services::ak_spin_us(1000);

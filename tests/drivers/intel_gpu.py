@@ -106,7 +106,7 @@ class Registers:
         self.reads = collections.Counter()
         self.monitor, self.port = Monitor(panel), 0x64010 if panel else 0x64110
         self.started, self.frames, self.flips = {}, {}, set()
-        self.engines, self.dark = {}, 0
+        self.engines, self.dark, self.fault, self.waited = {}, 0, None, 0
 
     def pending(self):
         """Causes for the main interrupt register"""
@@ -161,6 +161,8 @@ class Registers:
 
     def read(self, at):
         self.reads[at] += 1
+        if self.fault == "gone":
+            return 0xFFFFFFFF
         v = self.values
         pipe = at & ~0xFFF
         if pipe in self.started and at - pipe in (0, 0x40):
@@ -246,7 +248,10 @@ class Registers:
         if not value >> 31:
             v[at] = v.get(at, 0) & ~(value & 0x72000000) & 0xFFF00000 | value & 0xFFFFF
             return
-        if at != self.port:  # no monitor
+        if self.fault == "slow" and self.waited < 25:
+            self.waited += 1
+            time.sleep(1.6)
+        if at != self.port or self.fault == "deaf":  # no monitor
             v[at] = value & 0x7FFFFFFF & ~(1 << 25) | 3 << 28 & ~(1 << 29) | 1 << 30
             return
         size = value >> 20 & 31
@@ -296,6 +301,7 @@ class Graphics:
         """The firmware's picture lies in memory that only the card knows"""
         if self.reserved:  # the last 4 MiB belong to the power management
             self.registers.values[0x1082C0] = RESERVED + RESERVED_BYTES - 4 * MIB | 2 << 7 | 1
+        self.registers.fault = self.fault
         if self.lit:
             self.registers.light(self.lit)
             for page in range(16 * MIB // 4096):
@@ -435,7 +441,9 @@ class Graphics:
                 f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
                         + chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b""))
             colours = len(set(struct.unpack(f"<{len(data) // 4}I", data)))
-            return print(f"picture: {width}x{height}, {colours} colours")
+            entry = struct.unpack_from("<Q", self.table, REGISTERS + 8 * (start >> 12))[0] & 0x7FFFFFF000
+            whose = ", of the firmware" if self.reserved and RESERVED <= entry < RESERVED + RESERVED_BYTES else ""
+            return print(f"picture: {width}x{height}, {colours} colours{whose}")
         print("picture: no screen is on")
 
     def pointer(self, pipe, data, stride, width, height):
@@ -522,7 +530,9 @@ def main():
     p.add_argument("--reserved", action="store_true", help="64 MiB set aside by the firmware, as on real machines")
     p.add_argument("--save", help="write the registers to this file at the end")
     p.add_argument("--lit", help="the screen is on from the start, with the registers of such a file")
-    p.add_argument("--fault", choices=("hang", "lose"), help="the copy engine never finishes, or stops after 50 jobs")
+    p.add_argument("--fault", choices=("hang", "lose", "gone", "deaf", "slow"),
+                   help="the copy engine never finishes, or stops after 50 jobs; all registers read as ones;"
+                        " the display does not answer; its first answers take 40 s")
     p.add_argument("--trace", type=argparse.FileType("w"))
     args = p.parse_args()
     if os.path.exists(args.socket):
