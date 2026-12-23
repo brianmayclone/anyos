@@ -4589,6 +4589,12 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
         .is_ok_and(|bytes| bytes.as_slice() == MANAGED_HOST) {
         return false;
     }
+    for path in DISM_PATHS {
+        if !fs::read_to_vec(&join(&config.drive_c, path))
+            .is_ok_and(|bytes| bytes.as_slice() == DISM) {
+            return false;
+        }
+    }
     if !fs::read_to_vec(&join(&config.system32(), "schtasks.exe"))
         .is_ok_and(|bytes| bytes.as_slice() == SCHTASKS) {
         return false;
@@ -4777,6 +4783,9 @@ pub fn expected_dlls() -> &'static [&'static str] {
 const MSI_SERVICE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxeinst.exe"));
 const SERVICES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/services.exe"));
 const MANAGED_HOST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxemanaged.exe"));
+const DISM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dism.exe"));
+/// 32-bit setups find the same program through their own system directory.
+const DISM_PATHS: [&str; 2] = ["Windows/System32/dism.exe", "Windows/SysWOW64/dism.exe"];
 const SCHTASKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/schtasks.exe"));
 const LOCALE_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/locale.dll"));
 const ATL_DLL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/atl.dll"));
@@ -4848,6 +4857,9 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     ok &= fs::write_bytes(&join(&config.system32(), "services.exe"), SERVICES).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "wxemanaged.exe"), MANAGED_HOST).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "schtasks.exe"), SCHTASKS).is_ok();
+    for path in DISM_PATHS {
+        ok &= fs::write_bytes(&join(&config.drive_c, path), DISM).is_ok();
+    }
     let mut seed = 1u32;
 
     // DLLs cmd.exe imports from: each export carries real implementation code

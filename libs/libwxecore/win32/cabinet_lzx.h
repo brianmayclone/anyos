@@ -222,21 +222,20 @@ static int lzx_frame(Lzx *s, const u8 *data, u32 packed, u8 *out, u32 pos, u32 s
     return !b.bad && b.next == b.end;
 }
 
-static void lzx_translate(u8 *out, u32 size, u32 intel) {
-    if (!intel)
+// Undo the call translation of one frame. pos is its place in the folder.
+// Only the first 32768 frames of a folder are ever translated.
+static void lzx_translate_frame(u8 *out, u32 size, u32 pos, u32 intel) {
+    if (!intel || pos >= 1u << 30)
         return;
-    for (u32 start = 0; start < size; start += 32768) {
-        u32 end = size - start > 32768 ? start + 32768 : size;
-        for (u32 pos = start; pos + 10 < end; ++pos) {
-            if (out[pos] != 0xe8)
-                continue;
-            int32_t absolute = (int32_t)le32(out + pos + 1);
-            if (absolute >= -(int32_t)pos && absolute < (int32_t)intel) {
-                u32 rel = absolute >= 0 ? (u32)absolute - pos : intel + (u32)absolute;
-                for (u32 i = 0; i < 4; ++i)
-                    out[pos + 1 + i] = rel >> (8 * i);
-            }
-            pos += 4;
+    for (u32 i = 0; i + 10 < size; ++i) {
+        if (out[i] != 0xe8)
+            continue;
+        int32_t absolute = (int32_t)le32(out + i + 1), here = (int32_t)(pos + i);
+        if (absolute >= -here && absolute < (int32_t)intel) {
+            u32 rel = absolute >= 0 ? (u32)absolute - here : intel + (u32)absolute;
+            for (u32 n = 0; n < 4; ++n)
+                out[i + 1 + n] = rel >> (8 * n);
         }
+        i += 4;
     }
 }

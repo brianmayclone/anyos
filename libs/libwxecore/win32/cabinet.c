@@ -40,7 +40,7 @@ typedef struct {
     Error *error;
     int busy;
 } Context;
-enum { MAX_ARCHIVE = 128 * 1024 * 1024, MAX_FILES = 16384, BLOCK = 32768 };
+enum { MAX_TABLES = 32 * 1024 * 1024, BLOCK = 32768, WHOLE_FOLDER = 8 * 1024 * 1024 };
 static int fail(Error *e, int code) {
     if (e)
         *e = (Error){code, 0, code != 0};
@@ -196,71 +196,156 @@ static int mszip(Context *ctx, const u8 *src, u32 packed, u8 *out, u32 used, u32
 
 typedef struct {
     const u8 *data, *folders;
-    u32 size, files, folder_count, folder_step, reserved;
+    u32 size, tables, files, folder_count, folder_step, reserved;
 } Cabinet;
 
 #include "cabinet_lzx.h"
 
-static int decode_folder(Context *ctx, const Cabinet *cab, const u8 *f, Lzx *lzx,
-                         u8 **result, u32 *size) {
-    u32 at = le32(f), blocks = le16(f + 4), method = le16(f + 6);
-    if (!blocks || blocks > MAX_ARCHIVE / BLOCK)
+// Decodes one folder block by block. Only the history that later blocks can
+// refer to stays in memory, so archives may be larger than free memory.
+typedef struct {
+    Context *ctx;
+    const Cabinet *cab;
+    intptr_t fd;
+    Lzx *lzx;
+    u8 *buffer, *input, *plain, *whole;
+    u32 capacity, history, used; // used counts the bytes in buffer.
+    u32 at, blocks, method;
+    const u8 *block; // Current block, its place in the folder and its size.
+    u32 pos, count;
+} Folder;
+
+static void folder_close(Folder *f) {
+    if (f->lzx)
+        f->ctx->release(f->lzx);
+    if (f->buffer)
+        f->ctx->release(f->buffer);
+    if (f->input)
+        f->ctx->release(f->input);
+    if (f->plain)
+        f->ctx->release(f->plain);
+    if (f->whole)
+        f->ctx->release(f->whole);
+    *f = (Folder){0};
+}
+
+static int folder_open(Folder *f, Context *ctx, const Cabinet *cab, intptr_t fd, u32 index) {
+    const u8 *record = cab->folders + index * cab->folder_step;
+    folder_close(f);
+    f->ctx = ctx;
+    f->cab = cab;
+    f->fd = fd;
+    f->at = le32(record);
+    f->blocks = le16(record + 4);
+    f->method = le16(record + 6);
+    if (!f->blocks || f->at > cab->size)
         return 4;
-    u8 *dst = ctx->alloc(blocks * BLOCK);
-    if (!dst)
+    if (f->method == 1) {
+        f->history = BLOCK;
+    } else if (f->method) {
+        unsigned bits = f->method >> 8;
+        if ((f->method & 255) != 3 || bits < 15 || bits > 21)
+            return 6;
+        f->history = 1u << bits;
+        f->lzx = ctx->alloc(sizeof *f->lzx);
+        f->plain = ctx->alloc(BLOCK);
+        if (!f->lzx || !f->plain)
+            return 5;
+        lzx_init(f->lzx, bits);
+    }
+    // Room for several blocks keeps the history from being moved each time.
+    f->capacity = f->history + (f->history ? 8 : 1) * BLOCK;
+    f->buffer = ctx->alloc(f->capacity);
+    f->input = ctx->alloc(8 + 255 + 65535);
+    if (!f->buffer || !f->input)
         return 5;
-    *result = dst;
-    u32 used = 0;
-    for (u32 i = 0; i < blocks; i++) {
-        if (at > cab->size || cab->size - at < 8 + cab->reserved)
-            return 4;
-        const u8 *block = cab->data + at;
-        u32 packed = le16(block + 4), n = le16(block + 6), sum = le32(block);
-        at += 8 + cab->reserved;
-        if (!n || n > BLOCK || packed > cab->size - at)
-            return 4;
-        if (sum && sum != checksum(block + 4, 4 + cab->reserved + packed))
-            return 4;
-        const u8 *src = cab->data + at;
-        if (lzx) {
-            if ((i + 1 < blocks && n != BLOCK) || !lzx_frame(lzx, src, packed, dst, used, n))
-                return 4;
-        } else if (method == 1) {
-            if (!mszip(ctx, src, packed, dst, used, n))
-                return 4;
-        } else {
-            if (packed != n)
-                return 4;
-            for (u32 j = 0; j < n; j++)
-                dst[used + j] = src[j];
-        }
-        used += n;
-        at += packed;
+    return ctx->seek(fd, (int)f->at, 0) < 0 ? 4 : 0;
+}
+
+static int folder_next(Folder *f) {
+    u32 head = 8 + f->cab->reserved;
+    if (!f->blocks || f->at > f->cab->size || f->cab->size - f->at < head ||
+        !read_exact(f->ctx, f->fd, f->input, head))
+        return 4;
+    u32 sum = le32(f->input), packed = le16(f->input + 4), n = le16(f->input + 6);
+    f->at += head;
+    if (!n || n > BLOCK || packed > f->cab->size - f->at || !read_exact(f->ctx, f->fd, f->input + head, packed))
+        return 4;
+    if (sum && sum != checksum(f->input + 4, head - 4 + packed))
+        return 4;
+    f->at += packed;
+    --f->blocks;
+    f->pos += f->count;
+    f->count = n;
+    const u8 *src = f->input + head;
+    if (!f->method) {
+        f->block = src;
+        return packed == n ? 0 : 4;
     }
-    if (lzx) {
-        if (lzx->remaining)
-            return 4;
-        lzx_translate(dst, used, lzx->intel);
+    if (f->capacity - f->used < BLOCK) {
+        u32 drop = f->used - f->history;
+        for (u32 i = 0; i < f->history; ++i)
+            f->buffer[i] = f->buffer[drop + i];
+        f->used = f->history;
     }
-    *size = used;
+    if (f->lzx) {
+        if ((f->blocks && n != BLOCK) || !lzx_frame(f->lzx, src, packed, f->buffer, f->used, n) ||
+            (!f->blocks && f->lzx->remaining))
+            return 4;
+    } else if (!mszip(f->ctx, src, packed, f->buffer, f->used, n)) {
+        return 4;
+    }
+    f->block = f->buffer + f->used;
+    f->used += n;
+    if (f->lzx && f->lzx->intel) {
+        // Later matches refer to the untranslated bytes.
+        for (u32 i = 0; i < n; ++i)
+            f->plain[i] = f->block[i];
+        lzx_translate_frame(f->plain, n, f->pos, f->lzx->intel);
+        f->block = f->plain;
+    }
     return 0;
 }
 
-static int folder(Context *ctx, const Cabinet *cab, u16 index, u8 **result, u32 *size) {
-    const u8 *f = cab->folders + index * cab->folder_step;
-    u32 method = le16(f + 6);
-    if (method <= 1)
-        return decode_folder(ctx, cab, f, NULL, result, size);
-    unsigned bits = method >> 8;
-    if ((method & 255) != 3 || bits < 15 || bits > 21)
-        return 6;
-    Lzx *state = ctx->alloc(sizeof *state);
-    if (!state)
+// Decode a small folder completely before the client hears of its files, so
+// that a damaged one delivers nothing. Larger folders are read as a stream.
+static int folder_preload(Folder *f) {
+    u8 *whole = f->ctx->alloc(f->blocks * BLOCK);
+    if (!whole)
         return 5;
-    lzx_init(state, bits);
-    int status = decode_folder(ctx, cab, f, state, result, size);
-    ctx->release(state);
-    return status;
+    f->whole = whole;
+    u32 size = 0;
+    while (f->blocks) {
+        int error = folder_next(f);
+        if (error)
+            return error;
+        for (u32 i = 0; i < f->count; ++i)
+            whole[size + i] = f->block[i];
+        size += f->count;
+    }
+    f->block = whole;
+    f->pos = 0;
+    f->count = size;
+    return 0;
+}
+
+// Write size bytes of the open folder, starting at offset.
+static int folder_copy(Folder *f, u32 offset, u32 size, intptr_t target) {
+    while (size) {
+        while (offset - f->pos >= f->count) {
+            int error = folder_next(f);
+            if (error)
+                return error;
+        }
+        u32 skip = offset - f->pos, take = f->count - skip;
+        if (take > size)
+            take = size;
+        if (f->ctx->write(target, f->block + skip, take) != take)
+            return 8;
+        offset += take;
+        size -= take;
+    }
+    return 0;
 }
 
 static int safe_name(const char *p) {
@@ -281,28 +366,10 @@ static int safe_name(const char *p) {
     }
 }
 
-static int extract(Context *ctx, const u8 *data, u32 len, Notify notify, void *user) {
-    if (len < 36 || le32(data) != 0x4643534d)
-        return 2;
-    if (data[24] != 3 || data[25] != 1)
-        return 3;
-    u32 count = le16(data + 28), flags = le16(data + 30), n = le16(data + 26);
-    if (flags & ~4u)
-        return 6; // multi-volume
-    Cabinet cab = {data, NULL, le32(data + 8), le32(data + 16), n, 8, 0};
-    if (cab.size > len || !n || count > MAX_FILES || cab.files > cab.size)
-        return 4;
-    u32 at = 36;
-    if (flags & 4) {
-        if (cab.size < 40)
-            return 4;
-        at = 40 + le16(data + 36);
-        cab.folder_step += data[38];
-        cab.reserved = data[39];
-    }
-    if (at + n * cab.folder_step > cab.files)
-        return 4;
-    cab.folders = data + at;
+// data holds the headers and both tables. File contents are read from fd.
+static int extract(Context *ctx, intptr_t fd, const Cabinet *cab, Notify notify, void *user) {
+    const u8 *data = cab->data;
+    u32 count = le16(data + 28), n = cab->folder_count;
     Notification note = {0};
     note.user = user;
     note.set = le16(data + 32);
@@ -310,12 +377,11 @@ static int extract(Context *ctx, const u8 *data, u32 len, Notify notify, void *u
     note.name = note.disk = note.path = "";
     if (notify(0, &note) == -1)
         return 11;
-    at = cab.files;
-    u32 current = UINT32_MAX, available = 0;
-    u8 *output = NULL;
+    u32 at = cab->files, current = UINT32_MAX, last = 0;
+    Folder folder = {0};
     int error = 0;
     for (u32 i = 0; i < count; i++) {
-        if (cab.size - at < 17) {
+        if (cab->tables - at < 17) {
             error = 4;
             break;
         }
@@ -324,25 +390,26 @@ static int extract(Context *ctx, const u8 *data, u32 len, Notify notify, void *u
         u16 index = le16(f + 8);
         at += 16;
         const char *name = (const char *)(data + at);
-        while (at < cab.size && data[at])
+        while (at < cab->tables && data[at])
             at++;
-        if (at == cab.size || index >= n || (current != UINT32_MAX && index < current) || !safe_name(name)) {
+        if (at == cab->tables || index >= n || index < last || !safe_name(name)) {
             error = 4;
             break;
         }
         at++;
-        if (current != index) {
-            if (output)
-                ctx->release(output);
-            output = NULL;
-            error = folder(ctx, &cab, index, &output, &available);
+        last = index;
+        u32 available = le16(cab->folders + index * cab->folder_step + 4) * BLOCK;
+        if (offset > available || size > available - offset || size > INT32_MAX) {
+            error = 4;
+            break;
+        }
+        if (current != index && available <= WHOLE_FOLDER) {
+            error = folder_open(&folder, ctx, cab, fd, index);
+            if (!error)
+                error = folder_preload(&folder);
             if (error)
                 break;
             current = index;
-        }
-        if (offset > available || size > available - offset) {
-            error = 4;
-            break;
         }
         note.name = name;
         note.user = user;
@@ -359,19 +426,18 @@ static int extract(Context *ctx, const u8 *data, u32 len, Notify notify, void *u
         }
         if (!target)
             continue;
-        for (u32 sent = 0; sent < size;) {
-            u32 take = size - sent;
-            if (take > BLOCK)
-                take = BLOCK;
-            if (ctx->write(target, output + offset + sent, take) != take) {
-                ctx->close(target);
-                error = 8;
-                break;
-            }
-            sent += take;
+        // Files usually follow each other. Start over for one that lies before
+        // the current block.
+        if (current != index || offset < folder.pos) {
+            error = folder_open(&folder, ctx, cab, fd, index);
+            current = index;
         }
-        if (error)
+        if (!error)
+            error = folder_copy(&folder, offset, size, target);
+        if (error) {
+            ctx->close(target);
             break;
+        }
         note.file = target;
         intptr_t closed = notify(3, &note); // fdintCLOSE_FILE_INFO owns the close
         if (closed <= 0) {
@@ -379,41 +445,68 @@ static int extract(Context *ctx, const u8 *data, u32 len, Notify notify, void *u
             break;
         }
     }
-    if (output)
-        ctx->release(output);
+    folder_close(&folder);
     return error;
 }
 
-static int read_cabinet(Context *ctx, intptr_t fd, Notify notify, void *user) {
-    int error;
-    u8 header[36];
-    error = 2;
-    if (ctx->read(fd, header, sizeof header) == sizeof header && le32(header) == 0x4643534d) {
-        u32 length = le32(header + 8);
-        error = 4;
-        if (length >= 36 && length <= MAX_ARCHIVE) {
-            u8 *data = ctx->alloc(length);
-            if (!data)
-                error = 5;
-            else {
-                for (unsigned i = 0; i < 36; i++)
-                    data[i] = header[i];
-                u32 done = 36;
-                while (done < length) {
-                    u32 want = length - done;
-                    if (want > BLOCK)
-                        want = BLOCK;
-                    u32 got = ctx->read(fd, data + done, want);
-                    if (!got || got > want)
-                        break;
-                    done += got;
-                }
-                if (done == length)
-                    error = extract(ctx, data, length, notify, user);
-                ctx->release(data);
-            }
-        }
+static int read_tables(Context *ctx, intptr_t fd, u8 *head, Cabinet *cab, u8 **memory) {
+    if (!read_exact(ctx, fd, head, 36) || le32(head) != 0x4643534d)
+        return 2;
+    if (head[24] != 3 || head[25] != 1)
+        return 3;
+    u32 flags = le16(head + 30), size = le32(head + 8), files = le32(head + 16), n = le16(head + 26);
+    if (flags & ~4u)
+        return 6; // multi-volume
+    if (size < 40 || size > INT32_MAX || !n || files < 36 || files > size || files > MAX_TABLES)
+        return 4;
+    // The folder records come first and tell where the contents begin.
+    u8 *data = ctx->alloc(files);
+    if (!data)
+        return 5;
+    *memory = data;
+    for (u32 i = 0; i < 36; i++)
+        data[i] = head[i];
+    if (!read_exact(ctx, fd, data + 36, files - 36))
+        return 4;
+    u32 at = 36, step = 8, reserved = 0;
+    if (flags & 4) {
+        if (files < 40)
+            return 4;
+        at = 40 + le16(data + 36);
+        step += data[38];
+        reserved = data[39];
     }
+    if (at + n * step > files)
+        return 4;
+    u32 end = size;
+    for (u32 i = 0; i < n; i++) {
+        u32 start = le32(data + at + i * step);
+        if (start >= files && start < end)
+            end = start;
+    }
+    if (end > MAX_TABLES)
+        end = MAX_TABLES;
+    u8 *all = ctx->alloc(end);
+    if (!all)
+        return 5;
+    for (u32 i = 0; i < files; i++)
+        all[i] = data[i];
+    ctx->release(data);
+    *memory = all;
+    if (!read_exact(ctx, fd, all + files, end - files))
+        return 4;
+    *cab = (Cabinet){all, all + at, size, end, files, n, step, reserved};
+    return 0;
+}
+
+static int read_cabinet(Context *ctx, intptr_t fd, Notify notify, void *user) {
+    u8 head[36], *memory = NULL;
+    Cabinet cab;
+    int error = read_tables(ctx, fd, head, &cab, &memory);
+    if (!error)
+        error = extract(ctx, fd, &cab, notify, user);
+    if (memory)
+        ctx->release(memory);
     return error;
 }
 
@@ -480,6 +573,7 @@ DISPATCH_IMPORT u32 __stdcall GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
 DISPATCH_IMPORT uintptr_t __stdcall CreateFileW(const u16 *, u32, u32, const void *, u32, u32, uintptr_t);
 DISPATCH_IMPORT int __stdcall ReadFile(uintptr_t, void *, u32, u32 *, void *);
 DISPATCH_IMPORT int __stdcall WriteFile(uintptr_t, const void *, u32, u32 *, void *);
+DISPATCH_IMPORT u32 __stdcall SetFilePointer(uintptr_t, int, int *, u32);
 DISPATCH_IMPORT int __stdcall CloseHandle(uintptr_t);
 DISPATCH_IMPORT int __stdcall DeleteFileW(const u16 *);
 DISPATCH_IMPORT int __stdcall MoveFileExW(const u16 *, const u16 *, u32);
@@ -501,6 +595,9 @@ static u32 setup_write(intptr_t fd, const void *data, u32 n) {
         sent += written;
     }
     return sent;
+}
+static int setup_seek(intptr_t fd, int offset, int origin) {
+    return (int)SetFilePointer(fd, offset, NULL, origin);
 }
 static int setup_close(intptr_t fd) { return CloseHandle(fd) ? 0 : -1; }
 
@@ -579,7 +676,7 @@ static u32 iterate_cabinet(SetupState *s, const u16 *path) {
     if (input == UINTPTR_MAX)
         return GetLastError() ? GetLastError() : 2;
     Context ctx = {.alloc = setup_alloc, .release = free, .read = setup_read,
-                   .write = setup_write, .close = setup_close};
+                   .write = setup_write, .close = setup_close, .seek = setup_seek};
     int error = read_cabinet(&ctx, input, setup_notify, s);
     CloseHandle(input);
     if (s->temporary[0])

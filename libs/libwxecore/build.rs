@@ -577,6 +577,7 @@ fn build_graphics() {
     }
     build_msi_service(&dir);
     build_service_starter(&dir);
+    build_dism(&dir);
     // Export-only DLL. Forwarding to WS2_32 keeps one startup count and
     // socket table when an application mixes both generations of Winsock.
     println!("cargo:rerun-if-changed=win32/winsock32.h");
@@ -694,6 +695,39 @@ fn build_msi_service(dir: &std::path::Path) {
                "/timestamp:0", "/out:wxeinst.exe", "msi_service.obj",
                "service-msi.lib", "service-advapi32.lib", "kernel32.lib"])
         .status().expect("linking Installer service").success());
+}
+
+fn build_dism(dir: &std::path::Path) {
+    println!("cargo:rerun-if-changed=win32/dism.c");
+    println!("cargo:rerun-if-changed=win32/cbs_xml.h");
+    let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
+    let mut args = vec![String::from("dism.obj")];
+    for (dll, names) in [
+        ("kernel32", "GetCommandLineW GetStdHandle WriteFile ReadFile CreateFileW CloseHandle GetFileSizeEx SetFilePointer MoveFileExW CopyFileW DeleteFileW CreateDirectoryW RemoveDirectoryW GetFileAttributesW SetFileAttributesW GetWindowsDirectoryW GetCurrentProcessId GetLastError VirtualAlloc MultiByteToWideChar WideCharToMultiByte ExitProcess"),
+        ("advapi32", "RegCreateKeyExW RegOpenKeyExW RegSetValueExW RegQueryValueExW RegDeleteValueW RegDeleteKeyExW RegCloseKey"),
+        ("setupapi", "SetupIterateCabinetW"),
+        ("wintrust", "WinVerifyTrust"),
+        ("bcrypt", "BCryptOpenAlgorithmProvider BCryptCreateHash BCryptHashData BCryptFinishHash BCryptDestroyHash"),
+        ("ntdll", "RtlGetVersion"),
+    ] {
+        let def = format!("dism-{dll}.def");
+        std::fs::write(dir.join(&def), format!("LIBRARY {dll}.dll\nEXPORTS\n{}\n", names.replace(' ', "\n"))).unwrap();
+        assert!(Command::new(&linker).current_dir(dir)
+            .args(["/lib", "/machine:x64", &format!("/def:{def}"), &format!("/out:dism-{dll}.lib")])
+            .status().expect("linking package installer imports").success());
+        args.push(format!("dism-{dll}.lib"));
+    }
+    assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+        .args(["--target=x86_64-pc-windows-msvc", "-Os", "-ffreestanding", "-fshort-wchar",
+               "-fno-builtin", "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
+               "-c", "win32/dism.c", "-o"])
+        .arg(dir.join("dism.obj"))
+        .status().expect("compiling package installer").success());
+    assert!(Command::new(&linker).current_dir(dir)
+        .args(["/machine:x64", "/nodefaultlib", "/entry:mainCRTStartup", "/subsystem:console",
+               "/timestamp:0", "/out:dism.exe"])
+        .args(&args)
+        .status().expect("linking package installer").success());
 }
 
 fn build_service_starter(dir: &std::path::Path) {

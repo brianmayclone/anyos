@@ -22,7 +22,10 @@ int wxe_msi_lzx_frame(void *state, u32 bits, const u8 *data, u32 packed, u8 *out
     if (final) {
         if (s->remaining)
             return 0;
-        lzx_translate(out, pos + size, s->intel);
+        for (u32 at = 0; at < pos + size; at += 32768) {
+            u32 left = pos + size - at;
+            lzx_translate_frame(out + at, left < 32768 ? left : 32768, at, s->intel);
+        }
     }
     return 1;
 }
