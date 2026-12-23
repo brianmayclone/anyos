@@ -41,6 +41,10 @@ fn valid_path(name: &str) -> Option<&str> {
     Some(rel)
 }
 
+fn settings(name: &str) -> bool {
+    name.starts_with("./etc/") && !name.split('/').any(|p| p == "..")
+}
+
 /// Consume exactly the entry size in the callback. These reviewed payloads
 /// contain directories and regular files only, plus GNU long-name records.
 pub(crate) fn visit(
@@ -95,20 +99,21 @@ pub(crate) fn visit_data(
                 *record = Some(String::from_utf8(name).ok()?);
             }
             b'5' if size == 0 && file.name == "./" && long_name.is_none() => {}
-            // Never install updater scripts. The CLI link is created and
-            // verified independently from the pinned package metadata.
-            b'5' if vendor && size == 0
-                && long_name.is_none()
-                && matches!(file.name.as_str(), "./etc/" | "./etc/cron.daily/") => {}
+            // Never install updater scripts or settings of the machine. The
+            // CLI link is created and verified independently from the pinned
+            // package metadata.
+            b'5' if vendor && size == 0 && long_name.is_none() && settings(&file.name) => {}
             b'0' | 0
-                if vendor && long_name.is_none()
-                    && file.name == "./etc/cron.daily/slack"
-                    && size <= 65536 =>
+                if vendor && long_name.is_none() && settings(&file.name) && size <= 65536 =>
             {
                 let mut skip = alloc::vec![0; size];
                 input.read_exact(&mut skip)?;
             }
-            b'2' if vendor && size == 0 && long_name.is_none() && file.name == "./usr/bin/slack" => {}
+            b'2' if vendor
+                && size == 0
+                && long_name.is_none()
+                && long_link.is_none()
+                && file.name.starts_with("./usr/bin/") => {}
             b'2' if !vendor && size == 0 => {
                 if let Some(target) = long_link.take() {
                     file.link_name = target;
@@ -155,6 +160,18 @@ mod tests {
     #[ignore = "requires a reviewed slack-desktop.deb in LXE_VENDOR_DIR"]
     fn read_slack_blocks() {
         read_blocks("slack-desktop", 40);
+    }
+
+    #[test]
+    #[ignore = "requires a reviewed claude-desktop.deb in LXE_VENDOR_DIR"]
+    fn read_claude_blocks() {
+        read_blocks("claude-desktop", 100);
+    }
+
+    #[test]
+    #[ignore = "requires a reviewed chatgpt.deb in LXE_VENDOR_DIR"]
+    fn read_chatgpt_blocks() {
+        read_blocks("chatgpt", 3000);
     }
 
     fn read_blocks(id: &str, minimum: usize) {

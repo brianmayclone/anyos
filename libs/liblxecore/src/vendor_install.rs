@@ -1,6 +1,6 @@
 //! Install reviewed, large desktop packages without keeping their tarball,
 //! decompressed contents and additional copies in the native process heap.
-use super::{apt_install, daemon, ensure_rootfs_layout, run_linux_process};
+use super::{apt_install, daemon, ensure_rootfs_layout};
 use crate::{
     config::LxeConfig,
     desktop,
@@ -27,20 +27,18 @@ impl Drop for Staged {
     }
 }
 
-// Only retain compressed bytes when the reviewed archive supports
-// block-wise extraction. They are exactly the bytes whose digest we check.
-fn verify(app: &Package, path: &str) -> Result<Option<alloc::vec::Vec<u8>>> {
+// Keep the compressed bytes. They are exactly the ones whose digest we check.
+fn verify(app: &Package, path: &str) -> Result<alloc::vec::Vec<u8>> {
     let bad = "unexpected package size or SHA-256 digest";
     if file_size(path) != app.size {
         return Err(bad);
     }
     let mut input = fs::File::open(path).map_err(|_| "could not open package")?;
     let mut block = alloc::vec![0;128*1024];
-    let mut payload = app.block_xz.then(alloc::vec::Vec::new);
-    if let Some(data) = &mut payload {
-        data.try_reserve_exact(app.size as usize)
-            .map_err(|_| "insufficient memory for the compressed archive")?;
-    }
+    let mut payload = alloc::vec::Vec::new();
+    payload
+        .try_reserve_exact(app.size as usize)
+        .map_err(|_| "insufficient memory for the compressed archive")?;
     let mut digest = Sha256::new();
     let mut total = 0u64;
     loop {
@@ -55,9 +53,7 @@ fn verify(app: &Package, path: &str) -> Result<Option<alloc::vec::Vec<u8>>> {
             return Err(bad);
         }
         digest.update(&block[..n]);
-        if let Some(data) = &mut payload {
-            data.extend_from_slice(&block[..n]);
-        }
+        payload.extend_from_slice(&block[..n]);
     }
     if !app.verify(total, &digest.finalize()) {
         return Err(bad);
@@ -184,22 +180,9 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
     if path_exists_no_follow(&link) && !symlink_points_to(&link, &target) {
         return Err("desktop command is already occupied");
     }
-    if let Some(data) = payload {
-        extract(config, &data)?;
-    } else {
-        // dpkg-deb streams the vendor archive to tar. Extract only its payload,
-        // leaving vendor maintainer scripts and APT source setup untouched.
-        let unpack = linux_path_in_rootfs(&config.rootfs, "/usr/bin/dpkg-deb");
-        if run_linux_process(
-            config,
-            "lxe desktop-install",
-            &unpack,
-            &format!("-x {guest} /"),
-        ) != Some(0)
-        {
-            return Err("dpkg-deb extraction failed");
-        }
-    }
+    // The approval covers this program, not the Linux tools it could start.
+    // Maintainer scripts and the APT source setup of the vendor are not used.
+    extract(config, &payload)?;
     drop(staged);
     let mut manifest = String::new();
     let payload = app.payload();

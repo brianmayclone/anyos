@@ -18,7 +18,7 @@ lxe desktop-install claude-desktop
 lxe desktop-install chatgpt
 ```
 
-LXE fetches the pinned amd64 package over HTTPS, verifies its exact length and SHA-256, and installs Debian dependencies. For VS Code, LXE reads the verified payload one XZ block at a time under the approved installation request. Claude and ChatGPT use Debian archive tools. All three installations skip vendor maintainer scripts and leave the configured APT sources alone. No vendor binaries ship with anyOS. A version change requires a new reviewed pin.
+LXE fetches the pinned amd64 package over HTTPS, verifies its exact length and SHA-256, and installs Debian dependencies. LXE itself unpacks the verified payload one XZ block at a time, so one approval covers the whole installation and other Linux programs get no access to the shared files. The installations skip vendor maintainer scripts and leave the configured APT sources alone. No vendor binaries ship with anyOS. A version change requires a new reviewed pin.
 
 The resulting applications appear in Finder under **Applications** alongside native apps. The launcher uses the Linux desktop entry and starts as a non-root Linux user. No sandbox-disabling flags are added.
 
