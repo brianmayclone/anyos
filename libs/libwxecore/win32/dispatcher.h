@@ -45,6 +45,8 @@ u32 GetTickCount(void);
 DISPATCH_IMPORT u32 __stdcall dispatch_wait(DispatchHandle, u32);
 DISPATCH_IMPORT int __stdcall dispatch_close(DispatchHandle);
 int close_token(DispatchHandle);
+int wxe_duplicate_token(uintptr_t source, uintptr_t handle, uintptr_t target, uintptr_t *out, uint32_t access,
+                        int inherit, uint32_t flags);
 int close_port(DispatchHandle);
 int close_timer(DispatchHandle);
 u32 wait_timer(DispatchHandle, u32);

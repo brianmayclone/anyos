@@ -28,6 +28,11 @@ I int OpenProcessToken(P, u32, P *);
 I int DuplicateTokenEx(P, u32, void *, u32, u32, P *);
 I int CreateRestrictedToken(P, u32, u32, const void *, u32, const void *, u32, const void *, P *);
 I int GetTokenInformation(P, u32, void *, u32, u32 *);
+I int InitializeAcl(void *, u32, u32);
+I int IsValidAcl(void *);
+I int AddMandatoryAce(void *, u32, u32, u32, const void *);
+I void BuildTrusteeWithSidW(void *, const void *);
+I int DuplicateHandle(P, P, P, P *, u32, int, u32);
 I int SetTokenInformation(P, u32, const void *, u32);
 I int IsTokenRestricted(P);
 I int SetThreadToken(const P *, P);
@@ -140,6 +145,46 @@ void mainCRTStartup(void) {
     struct { u32 length; void *descriptor; int inherit; } share = {24, 0, 1};
     CHECK((inherited = CreateEventW(&share, 1, 0, 0)) && (named = CreateEventW(0, 1, 0, name)));
     CHECK(OpenProcessToken((P)-1, 0xf01ff, &own) && !IsTokenRestricted(own));
+
+    // The parts of the token a sandbox reads
+    u32 part[64], size;
+    CHECK(GetTokenInformation(own, 10, part, sizeof part, &size) && size == 56 && part[6] == 1);
+    CHECK(GetTokenInformation(own, 6, part, sizeof part, &size) && size == 64 && *(u32 **)part == part + 2);
+    CHECK(part[5] == 0x10000000);
+    part[5] = 0x80000000u; // read only for the user
+    CHECK(SetTokenInformation(own, 6, part, 8));
+    CHECK(GetTokenInformation(own, 6, part, sizeof part, &size) && part[5] == 0x80000000u);
+    CHECK(GetTokenInformation(own, 30, part, sizeof part, &size) && !part[0]);
+    CHECK(GetTokenInformation(own, 31, part, sizeof part, &size) && !*(P *)part);
+    if (GetTokenInformation(own, 28, part, sizeof part, &size)) {
+        int member = 0;
+        CHECK(part[0] == 1 && size == 44 && part[4] == 0xc0000007u && CheckTokenMembership(0, *(void **)(part + 2), &member) && member);
+    } else {
+        CHECK(GetLastError() == 1168);
+    }
+
+    // Lists a sandbox builds itself
+    CHECK(InitializeAcl(part, 64, 2) && IsValidAcl(part) && !IsValidAcl(0) && GetLastError() == 1336);
+    CHECK(AddMandatoryAce(part, 2, 0, 1, &low) && IsValidAcl(part) && part[1] == 1);
+    CHECK(part[2] == (0x11u | 20u << 16) && part[3] == 1 && part[6] == 0x1000);
+    CHECK(!AddMandatoryAce(part, 2, 0, 1, &nobody) && GetLastError() == 87);
+    part[2] = 0x11u | 12u << 16; // too short for its SID
+    CHECK(!IsValidAcl(part) && GetLastError() == 1336);
+    P trustee[4] = {1, 1, 1, 1};
+    BuildTrusteeWithSidW(trustee, &low);
+    CHECK(!trustee[0] && !trustee[1] && !(u32)trustee[2] && trustee[3] == (P)&low);
+
+    // A second handle stands for the same token and never gains a right
+    P query, same;
+    CHECK(DuplicateHandle((P)-1, own, (P)-1, &query, 8, 0, 0) && query != own);
+    CHECK(GetTokenInformation(query, 8, part, sizeof part, &size) && part[0] == 1);
+    CHECK(!SetTokenInformation(query, 25, &(Entry){&low, 0x20}, sizeof(Entry)) && GetLastError() == 5);
+    CHECK(!DuplicateHandle((P)-1, query, (P)-1, &same, 0xf01ff, 0, 0) && GetLastError() == 5);
+    CHECK(CreateRestrictedToken(own, 0, 0, 0, 0, 0, 0, 0, &token));
+    CHECK(DuplicateHandle((P)-1, token, (P)-1, &same, 0, 0, 2));
+    CHECK(SetTokenInformation(same, 25, &(Entry){&low, 0x20}, sizeof(Entry)) && level(token) == 0x1000);
+    CHECK(DuplicateHandle((P)-1, token, (P)-1, &same, 0xf01ff, 0, 1) && !CloseHandle(token) && level(same) == 0x1000);
+    CHECK(CloseHandle(query) && CloseHandle(same));
 
     // Every identity of the user is disabled and none that it has remains.
     u32 storage[128], user[32], length;

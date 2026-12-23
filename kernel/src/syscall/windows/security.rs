@@ -3,7 +3,7 @@
 
 use super::{read_user_u16, read_user_u32, read_user_u64};
 use crate::syscall::handlers::helpers::copy_user_bytes;
-use crate::task::restriction::{Restriction, ADMINISTRATORS, AUTHENTICATED, EVERYONE, GROUP, MEDIUM, USER};
+use crate::task::restriction::{Restriction, ADMINISTRATORS, AUTHENTICATED, EVERYONE, GROUP, LOGON, MEDIUM, USER};
 use alloc::vec::Vec;
 
 const INVALID_ACL: u32 = 1336;
@@ -156,6 +156,7 @@ enum Trustee {
     Administrators,
     User(u32),
     Group(u32),
+    Logon(u32),
     Other,
 }
 
@@ -178,6 +179,8 @@ impl Trustee {
             [0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0] => Self::Administrators,
             [0, 0, 0, 0, 0, 22, 1, 0, 0, 0, r @ ..] if r.len() == 4 => Self::User(rid(r)),
             [0, 0, 0, 0, 0, 22, 2, 0, 0, 0, r @ ..] if r.len() == 4 => Self::Group(rid(r)),
+            // S-1-5-5-0-session, see TokenLogonSid in win32/token.c
+            [0, 0, 0, 0, 0, 5, 5, 0, 0, 0, 0, 0, 0, 0, r @ ..] if r.len() == 4 => Self::Logon(rid(r)),
             _ => Self::Other,
         })
     }
@@ -191,6 +194,7 @@ impl Trustee {
             Self::Administrators => (uid == 0, ADMINISTRATORS),
             Self::User(id) => (*id == u32::from(uid), USER),
             Self::Group(id) => (*id == u32::from(gid), GROUP),
+            Self::Logon(id) => (logged_in && *id == crate::syscall::handlers::sys_desktop_session(0), LOGON),
             Self::Other => (false, 0),
         };
         applies.then_some(identity)

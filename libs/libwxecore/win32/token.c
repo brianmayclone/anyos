@@ -66,6 +66,8 @@ typedef struct {
     u32 principal, rights, type, level, session;
     u32 live; // stands for the token of this process, not for a copy
     uint64_t limits;
+    uintptr_t object; // shared by the handles DuplicateHandle made of one token
+    u32 *acl; // set as default access list, never freed while a copy may read it
 } Token;
 
 enum { MAX_TOKENS = 32 };
@@ -138,6 +140,8 @@ static int allocate(u32 identity, u32 rights, u32 type, u32 level, u32 session, 
         tokens[idx].session = session;
         tokens[idx].live = 0;
         tokens[idx].limits = 0x4000ull << 32; // none
+        tokens[idx].acl = NULL;
+        tokens[idx].object = handle;
         tokens[idx].handle = handle;
         leave();
         *out = handle;
@@ -183,6 +187,7 @@ static int duplicate(const Token *token, u32 rights, u32 type, u32 level, uintpt
     if (!allocate(token->principal, rights, type, level, token->session, out)) return 0;
 #ifndef _M_IX86
     set_limits(*out, token->limits, 0);
+    set_acl(*out, token->acl);
 #endif
     return 1;
 }
@@ -212,6 +217,32 @@ int close_token(uintptr_t handle) {
         tokens[idx].handle = 0;
     leave();
     return valid ? 1 : error(6);
+}
+
+// DuplicateHandle for a token. The new handle stands for the same token and
+// has at most the rights of the source. Token handles exist only in their
+// own process, so they can neither go to another one nor be inherited.
+int wxe_duplicate_token(uintptr_t source, uintptr_t handle, uintptr_t target, uintptr_t *out, u32 access, int inherit,
+                        u32 flags) {
+    enum { CLOSE_SOURCE = 1, SAME_ACCESS = 2 };
+    if (!out || (flags & ~(u32)(CLOSE_SOURCE | SAME_ACCESS))) return error(87);
+    if (source != UINTPTR_MAX || target != UINTPTR_MAX || inherit) return error(50);
+    Token token;
+    if (!lookup(handle, &token)) return error(6);
+    if (flags & CLOSE_SOURCE) close_token(handle);
+    access = flags & SAME_ACCESS ? token.rights : requested(access, token.rights);
+    if (access & ~token.rights) return error(5);
+    if (!allocate(token.principal, access, token.type, token.level, token.session, out)) return 0;
+    enter();
+    Token *copy = &tokens[*out % MAX_TOKENS];
+    if (copy->handle == *out) {
+        copy->live = token.live;
+        copy->limits = token.limits;
+        copy->acl = token.acl;
+        copy->object = token.object;
+    }
+    leave();
+    return 1;
 }
 
 // Do not attribute the current desktop to a different RPC identity.
@@ -275,71 +306,153 @@ void WIN(RtlFreeUnicodeString, 4) RtlFreeUnicodeString(TokenString *path) {
     *path = (TokenString){0};
 }
 
-static u32 count_bits(u32 set) {
-    u32 n = 0;
-    for (; set; set &= set - 1) ++n;
-    return n;
+// Identities in the order of a token, as in restricted.h
+enum { TOKEN_USER_ID = 1, TOKEN_GROUP_ID = 2, TOKEN_ADMINS = 4, TOKEN_MEMBERS = 8, TOKEN_EVERYONE = 16, TOKEN_LOGON = 32 };
+
+static u32 identity_size(u32 bit) {
+    return bit == TOKEN_LOGON ? 20 : bit == TOKEN_MEMBERS || bit == TOKEN_EVERYONE ? 12 : 16;
 }
+static void identity_sid(u32 *out, u32 bit, u32 principal, u32 session) {
+    if (bit == TOKEN_USER_ID || bit == TOKEN_GROUP_ID)
+        sid(out, 22, bit, bit == TOKEN_USER_ID ? principal & 65535 : principal >> 16);
+    else if (bit == TOKEN_ADMINS)
+        sid(out, 5, 32, 544);
+    else if (bit == TOKEN_LOGON) { // S-1-5-5-0-session
+        sid(out, 5, 5, 0);
+        out[0] = 0x301;
+        out[4] = session;
+    } else {
+        out[0] = 0x101;
+        out[1] = (bit == TOKEN_MEMBERS ? 5u : 1u) << 24;
+        out[2] = bit == TOKEN_MEMBERS ? 11 : 0;
+    }
+}
+static u32 list_size(u32 set) {
+    u32 size = sizeof(uintptr_t);
+    for (u32 bit = 1; bit < 64; bit <<= 1)
+        if (set & bit) size += sizeof(SidAttributes) + identity_size(bit);
+    return size;
+}
+// TOKEN_GROUPS: the count, the records, then their SIDs
+static void list_identities(u32 *out, u32 set, u32 disabled, u32 principal, u32 session) {
+    static const u8 order[] = {TOKEN_USER_ID, TOKEN_GROUP_ID, TOKEN_ADMINS, TOKEN_LOGON, TOKEN_MEMBERS, TOKEN_EVERYONE};
+    SidAttributes *records = (SidAttributes *)((uintptr_t *)out + 1);
+    u32 count = 0;
+    for (u32 bit = 1; bit < 64; bit <<= 1) count += !!(set & bit);
+    out[0] = count;
+    u32 *id = (u32 *)(records + count);
+    for (u32 i = 0; i < sizeof order; ++i) {
+        u32 bit = order[i];
+        if (!(set & bit)) continue;
+        // SE_GROUP_USE_FOR_DENY_ONLY, or enabled, also as SE_GROUP_LOGON_ID
+        *records++ = (SidAttributes){id, (disabled & bit ? 0x10 : 7) | (bit == TOKEN_LOGON ? 0xc0000000u : 0)};
+        identity_sid(id, bit, principal, session);
+        id += identity_size(bit) / 4;
+    }
+}
+#ifndef _M_IX86
+// Access to a new object without a descriptor: user and administrators
+static u32 standard_acl(u32 *out, u32 principal) {
+    out[0] = 2 | (8 + 2 * 24) << 16;
+    out[1] = 2;
+    for (u32 i = 0; i < 2; ++i) {
+        u32 *ace = out + 2 + 6 * i;
+        ace[0] = 24 << 16;
+        ace[1] = 0x10000000; // GENERIC_ALL
+        identity_sid(ace + 2, i ? TOKEN_ADMINS : TOKEN_USER_ID, principal, 0);
+    }
+    return 8 + 2 * 24;
+}
+#endif
 
 int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 *out, u32 cap, u32 *length) {
     if (!length)
         return error(87);
-    u32 value, type, level = 1, session = own_session();
-    uint64_t limits = 0x4000ull << 32;
-    if ((h == (uintptr_t)-5 || h == (uintptr_t)-6) && thread_identity(&value, &level, &session)) {
-        type = 2;
+    Token token = {0};
+    token.level = 1;
+    token.type = 1;
+    token.session = own_session();
+    token.limits = 0x4000ull << 32;
+    if ((h == (uintptr_t)-5 || h == (uintptr_t)-6) && thread_identity(&token.principal, &token.level, &token.session)) {
+        token.type = 2;
+#ifndef _M_IX86
+        token.limits = WxeRestrict(LIMITS_THREAD, UINTPTR_MAX, 0) & ~VALID;
+#endif
     } else if (h == (uintptr_t)-5) {
         return error(1008);
     } else if (h == (uintptr_t)-4 || h == (uintptr_t)-6) {
         // Process and effective-token pseudo-handles are query-only.
-        if (!WxeCurrentPrincipal(&value))
+        if (!WxeCurrentPrincipal(&token.principal))
             return error(5);
-        type = 1;
 #ifndef _M_IX86
-        limits = WxeRestrict(h == (uintptr_t)-4 ? LIMITS_PROCESS : LIMITS_THREAD, UINTPTR_MAX, 0) & ~VALID;
+        token.limits = WxeRestrict(LIMITS_PROCESS, UINTPTR_MAX, 0) & ~VALID;
 #endif
     } else {
-        Token token;
         if (!lookup(h, &token))
             return error(6);
         if (!(token.rights & 8))
             return error(5);
-        value = token.principal;
-        type = token.type;
-        level = token.level;
-        session = token.session;
-        limits = token.limits;
     }
-    u32 only = limits & 1 << 16 ? limits >> 8 & 255 : 0;
-    u32 uid = value & 65535, gid = value >> 16;
-    int authenticated = kind == 2 && desktop_member(value);
-    u32 groups = (uid == 0 ? 3 : 2) + authenticated;
+    u32 value = token.principal, disabled = token.limits & 255;
+    u32 only = token.limits & 1 << 16 ? token.limits >> 8 & 255 : 0;
+    u32 uid = value & 65535, gid = value >> 16, set = 0;
+#ifndef _M_IX86
+    u32 acl[14];
+#endif
+    if (kind == 2 || kind == 28) {
+        set = TOKEN_GROUP_ID | TOKEN_EVERYONE | (uid ? 0 : TOKEN_ADMINS);
+        if (desktop_member(value)) {
+            set |= TOKEN_MEMBERS;
+#ifndef _M_IX86
+            if (token.session) set |= TOKEN_LOGON;
+#endif
+        }
+        if (kind == 28) set &= TOKEN_LOGON;
+        if (!set) return error(1168); // ERROR_NOT_FOUND, not part of a logon session
+    }
     switch (kind) {
     case 1:
         *length = sizeof(SidAttributes) + 16;
         break; // TOKEN_USER
     case 2:
-        // Group count aligned to the first pointer, then SID_AND_ATTRIBUTES
-        // records, then 16 bytes per SID except Everyone and AU (12 each).
-        *length = sizeof(uintptr_t) + groups * (sizeof(SidAttributes) + 16) - 4 * (1 + authenticated);
+    case 28: // TokenLogonSid
+        *length = list_size(set);
         break;
     case 4:
     case 5:
         *length = sizeof(uintptr_t) + 16;
         break;
     case 11: // TokenRestrictedSids
-        *length = sizeof(uintptr_t) + count_bits(only) * (sizeof(SidAttributes) + 16);
+        *length = list_size(only);
         break;
-    case 28: // TokenLogonSid, this token has none
-        return error(1168);
     case 25: // TokenIntegrityLevel, label followed by S-1-16-RID
         *length = sizeof(SidAttributes) + 12;
         break;
     case 9:
-        if (type != 2)
+        if (token.type != 2)
             return error(87);
         *length = 4;
         break;
+#ifndef _M_IX86
+    case 6: // TokenDefaultDacl
+        *length = sizeof(uintptr_t) + (token.acl ? token.acl[0] >> 16 : standard_acl(acl, value));
+        break;
+    case 10: // TokenStatistics
+        *length = 56;
+        break;
+    case 19: // TokenLinkedToken, there is no second token of a split logon
+        return error(1312);
+    case 30: // TokenCapabilities
+    case 31: // TokenAppContainerSid
+        *length = sizeof(uintptr_t);
+        break;
+    case 15: // TokenSandBoxInert
+    case 21: // TokenHasRestrictions
+    case 23: // TokenVirtualizationAllowed
+    case 24: // TokenVirtualizationEnabled
+    case 26: // TokenUIAccess
+    case 27: // TokenMandatoryPolicy
+#endif
     case 3:
     case 8:
     case 12: // TokenSessionId
@@ -361,33 +474,16 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
     switch (kind) {
     case 1:
         entry->sid = single;
-        entry->attributes = limits & 1 ? 0x10 : 0; // SE_GROUP_USE_FOR_DENY_ONLY
-        sid(single, 22, 1, uid);
+        entry->attributes = disabled & TOKEN_USER_ID ? 0x10 : 0;
+        identity_sid(single, TOKEN_USER_ID, value, 0);
         break;
-    case 2: {
-        out[0] = groups;
-        SidAttributes *records = (SidAttributes *)((uintptr_t *)out + 1);
-        u32 *ids = (u32 *)(records + groups);
-        records[0] = (SidAttributes){ids, limits & 2 ? 0x10 : 7};
-        sid(ids, 22, 2, gid);
-        if (!uid) {
-            records[1] = (SidAttributes){ids + 4, limits & 4 ? 0x10 : 7};
-            sid(ids + 4, 5, 32, 544);
-        }
-        u32 *everyone = ids + 4 * (groups - 1 - authenticated);
-        if (authenticated) {
-            records[groups - 2] = (SidAttributes){everyone, limits & 8 ? 0x10 : 7};
-            everyone[0] = 0x101;
-            everyone[1] = 5u << 24;
-            everyone[2] = 11;
-            everyone += 3;
-        }
-        records[groups - 1] = (SidAttributes){everyone, limits & 16 ? 0x10 : 7};
-        everyone[0] = 0x101;
-        everyone[1] = 1u << 24;
-        everyone[2] = 0;
+    case 2:
+    case 28:
+        list_identities(out, set, disabled, value, token.session);
         break;
-    }
+    case 11:
+        list_identities(out, only, 0, value, token.session);
+        break;
     case 4:
     case 5: {
         u32 *id = (u32 *)((uintptr_t *)out + 1);
@@ -395,14 +491,34 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         sid(id, 22, kind == 4 ? 1 : 2, kind == 4 ? uid : gid);
         break;
     }
+#ifndef _M_IX86
+    case 6: {
+        const u32 *from = token.acl ? token.acl : acl;
+        u32 *to = (u32 *)((uintptr_t *)out + 1);
+        *(uintptr_t *)out = (uintptr_t)to;
+        for (u32 i = 0; i < from[0] >> 18; ++i) to[i] = from[i];
+        break;
+    }
+#endif
     case 8:
-        out[0] = type;
+        out[0] = token.type;
         break;
     case 9:
-        out[0] = level;
+        out[0] = token.level;
+        break;
+    case 10:
+        // Identifiers, then no expiration, type, level and the two counts.
+        // A changed token has a new handle, so the handle names its state.
+        out[0] = out[12] = (u32)h;
+        out[2] = token.session;
+        out[4] = ~0u;
+        out[5] = 0x7fffffff;
+        out[6] = token.type;
+        out[7] = token.type == 2 ? token.level : 0;
+        out[10] = 2 + !uid + (desktop_member(value) ? 1 + !!token.session : 0);
         break;
     case 12:
-        out[0] = session;
+        out[0] = token.session;
         break;
     case 18:
         out[0] = 1;
@@ -415,32 +531,20 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         single[0] = 0x101;
         single[1] = 16u << 24;
         single[2] = uid == 0 ? 0x3000 : 0x2000;
-        if (single[2] > limits >> 32) single[2] = limits >> 32;
+        if (single[2] > token.limits >> 32) single[2] = token.limits >> 32;
         break;
-    case 11: {
-        SidAttributes *records = (SidAttributes *)((uintptr_t *)out + 1);
-        u32 *ids = (u32 *)(records + count_bits(only)), n = 0;
-        for (u32 bit = 0; bit < 5; ++bit) {
-            if (!(only >> bit & 1)) continue;
-            records[n++] = (SidAttributes){ids, 7};
-            if (bit < 2) sid(ids, 22, bit + 1, bit ? gid : uid);
-            else if (bit == 2) sid(ids, 5, 32, 544);
-            else {
-                ids[0] = 0x101;
-                ids[1] = (bit == 3 ? 5u : 1u) << 24;
-                ids[2] = bit == 3 ? 11 : 0;
-            }
-            ids += 4;
-        }
-        out[0] = n;
-        break;
-    }
     case 20:
-        out[0] = uid == 0 && !(limits & 4);
+        out[0] = uid == 0 && !(disabled & TOKEN_ADMINS);
+        break;
+    case 21:
+        out[0] = token.limits != 0x4000ull << 32;
+        break;
+    case 27:
+        out[0] = 1; // TOKEN_MANDATORY_POLICY_NO_WRITE_UP
         break;
     default:
         out[0] = 0;
-        break; // no NT privileges or AppContainer
+        break; // no NT privileges, capabilities or AppContainer
     }
     return 1;
 }
@@ -614,7 +718,8 @@ int WIN(CheckTokenMembership, 12) CheckTokenMembership(uintptr_t h, const u8 *gr
     if (EqualSid(group, (const u8 *)tmp))
         *member = 1;
 #ifndef _M_IX86
-    u32 bit = identity_of(group, identity);
+    u32 bit = identity_of(group, identity, own_session());
+    if (bit == ID_LOGON && desktop_member(identity)) *member = 1;
     if (limits & bit || (limits & HAS_ONLY && !(limits >> 8 & bit))) *member = 0;
 #else
     (void)limits;
@@ -854,6 +959,67 @@ AddAccessAllowedAce(WxeAcl *acl, u32 revision, u32 mask, const u8 *sid) {
     ++acl->count;
     return 1;
 }
+int WIN(IsValidAcl, 4) IsValidAcl(WxeAcl *acl) {
+    if (!acl_position(acl, acl ? acl->count : 0)) return error(1336);
+    // Entries of these types hold a mask and a SID, see AddAce and AddMandatoryAce.
+    for (u32 i = 0; i < acl->count; ++i) {
+        const u8 *ace = acl_position(acl, i);
+        u32 length = ace[2] | ((u32)ace[3] << 8);
+        if ((ace[0] <= 3 || ace[0] == 0x11) &&
+            (length < 16 || !IsValidSid(ace + 8) || length < 8 + GetLengthSid(ace + 8))) return error(1336);
+    }
+    return 1;
+}
+// The integrity level of an object, S-1-16-level, for its system list
+int WIN(AddMandatoryAce, 20) AddMandatoryAce(WxeAcl *acl, u32 revision, u32 flags, u32 policy, const u8 *label) {
+    enum { SYSTEM_MANDATORY_LABEL_ACE_TYPE = 0x11, NO_WRITE_UP = 1, NO_READ_UP = 2, NO_EXECUTE_UP = 4 };
+    if (!IsValidSid(label)) return error(1337);
+    if (label[1] != 1 || label[7] != 16 || (policy & ~(u32)(NO_WRITE_UP | NO_READ_UP | NO_EXECUTE_UP)) || flags > 0x1f)
+        return error(87);
+    if (!acl_position(acl, acl ? acl->count : 0)) return error(1336);
+    u8 *ace = acl_position(acl, acl->count);
+    if (!AddAccessAllowedAce(acl, revision, policy, label)) return 0;
+    ace[0] = SYSTEM_MANDATORY_LABEL_ACE_TYPE;
+    ace[1] = (u8)flags;
+    return 1;
+}
+typedef struct {
+    void *multiple;
+    u32 operation, form, type;
+    const void *name;
+} Trustee;
+void WIN(BuildTrusteeWithSidW, 8) BuildTrusteeWithSidW(Trustee *trustee, const void *id) {
+    // No multiple trustee, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN
+    if (trustee) *trustee = (Trustee){0, 0, 0, 0, id};
+}
+#ifndef _M_IX86
+// anyOS stores no access list with an object and evaluates no conditions.
+// Say so, the caller must not believe that its rule is in force.
+int WIN(AddConditionalAce, 32) AddConditionalAce(WxeAcl *acl, u32 revision, u32 flags, u32 type, u32 mask, const u8 *id, const u16 *condition,
+                      u32 *length) {
+    (void)acl, (void)revision, (void)flags, (void)type, (void)mask, (void)id, (void)condition, (void)length;
+    return error(50);
+}
+u32 WIN(SetSecurityInfo, 28) SetSecurityInfo(uintptr_t object, u32 type, u32 info, const void *owner, const void *group, const void *dacl,
+                    const void *sacl) {
+    (void)type, (void)info, (void)owner, (void)group, (void)dacl, (void)sacl;
+    return object ? 50 : 6;
+}
+u32 WIN(SetNamedSecurityInfoW, 28) SetNamedSecurityInfoW(const u16 *name, u32 type, u32 info, const void *owner, const void *group, const void *dacl,
+                          const void *sacl) {
+    (void)type, (void)info, (void)owner, (void)group, (void)dacl, (void)sacl;
+    return name ? 50 : 87;
+}
+// HKEY_CURRENT_USER is resolved again for every call, nothing is cached.
+u32 WIN(RegDisablePredefinedCache, 0) RegDisablePredefinedCache(void) { return 0; }
+// There is no dump writer. Crash reporters expect an HRESULT as the error.
+int WIN(MiniDumpWriteDump, 28) MiniDumpWriteDump(uintptr_t process, u32 id, uintptr_t file, u32 type, const void *exception, const void *streams,
+                      const void *callback) {
+    (void)process, (void)id, (void)file, (void)type, (void)exception, (void)streams, (void)callback;
+    return error(0x80070032u);
+}
+#endif
+
 typedef struct {
     u32 permissions, mode, inheritance;
     void *multiple;

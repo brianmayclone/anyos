@@ -5,8 +5,7 @@
 DISPATCH_IMPORT uint64_t WxeRestrict(u32 op, uintptr_t handle, uint64_t bits);
 DISPATCH_IMPORT u32 GetLastError(void);
 enum { LIMITS_PROCESS, LIMITS_THREAD, RUN_THREAD, RUN_AS_PROCESS, TIGHTEN_PROCESS, RUN_FIRST_THREAD };
-enum { ID_USER = 1, ID_GROUP = 2, ID_ADMINISTRATORS = 4, ID_AUTHENTICATED = 8, ID_EVERYONE = 16, ID_ALL = 31 };
-enum { USE_FOR_DENY_ONLY = 0x10, GROUP_ENABLED = 7 };
+enum { ID_USER = 1, ID_GROUP = 2, ID_ADMINISTRATORS = 4, ID_AUTHENTICATED = 8, ID_EVERYONE = 16, ID_LOGON = 32 };
 static const uint64_t HAS_ONLY = 1 << 16, VALID = 1ull << 63;
 int wxe_is_child(uintptr_t);
 uintptr_t wxe_child_process(uintptr_t, u32, int);
@@ -16,7 +15,6 @@ static u32 limits_level(uint64_t limits, u32 principal) {
     u32 level = limits >> 32 & 0xffff, own = principal & 65535 ? 0x2000 : 0x3000;
     return level < own ? level : own;
 }
-static u32 denied(uint64_t limits) { return limits & ID_ALL; }
 static uint64_t both(uint64_t a, uint64_t b) {
     uint64_t only = a & b & HAS_ONLY ? a & b & 0xff00 : (a & HAS_ONLY ? a : b) & 0xff00;
     uint64_t level = a >> 32 < b >> 32 ? a >> 32 : b >> 32;
@@ -24,11 +22,12 @@ static uint64_t both(uint64_t a, uint64_t b) {
 }
 
 // The bit of a SID that this principal has, 0 for any other SID.
-static u32 identity_of(const u8 *s, u32 principal) {
+static u32 identity_of(const u8 *s, u32 principal, u32 session) {
     if (!s || s[0] != 1 || s[2] | s[3] | s[4] | s[5] | s[6]) return 0;
     const u32 *sub = (const u32 *)(s + 8);
     if (s[1] == 1 && s[7] == 1 && sub[0] == 0) return ID_EVERYONE;
     if (s[1] == 1 && s[7] == 5 && sub[0] == 11) return ID_AUTHENTICATED;
+    if (s[1] == 3 && s[7] == 5 && sub[0] == 5 && !sub[1] && session && sub[2] == session) return ID_LOGON;
     if (s[1] != 2) return 0;
     if (s[7] == 5 && sub[0] == 32 && sub[1] == 544 && !(principal & 65535)) return ID_ADMINISTRATORS;
     if (s[7] == 22 && sub[0] == 1 && sub[1] == (principal & 65535)) return ID_USER;
@@ -47,9 +46,19 @@ static void set_limits(uintptr_t handle, uint64_t limits, u32 live) {
     enter();
     Token *token = &tokens[handle % MAX_TOKENS];
     if (token->handle == handle) {
-        token->limits = limits;
         token->live = live;
+        for (u32 i = 0; i < MAX_TOKENS; ++i)
+            if (tokens[i].handle && tokens[i].object == token->object) tokens[i].limits = limits;
     }
+    leave();
+}
+
+static void set_acl(uintptr_t handle, u32 *acl) {
+    enter();
+    Token *token = &tokens[handle % MAX_TOKENS];
+    if (token->handle == handle)
+        for (u32 i = 0; i < MAX_TOKENS; ++i)
+            if (tokens[i].handle && tokens[i].object == token->object) tokens[i].acl = acl;
     leave();
 }
 
@@ -64,14 +73,15 @@ int WIN(CreateRestrictedToken, 36) CreateRestrictedToken(uintptr_t handle, u32 f
     // WRITE_RESTRICTED would check reads only once. The kernel has no such mode.
     if (flags & ~(u32)(DISABLE_MAX_PRIVILEGE | SANDBOX_INERT | LUA_TOKEN)) return error(50);
     uint64_t limits = 0x4000ull << 32;
-    for (u32 i = 0; i < disabled; ++i) limits |= identity_of((const u8 *)sids[i].sid, token.principal);
+    for (u32 i = 0; i < disabled; ++i) limits |= identity_of((const u8 *)sids[i].sid, token.principal, token.session);
     if (restricted) limits |= HAS_ONLY;
     for (u32 i = 0; i < restricted; ++i)
-        limits |= (uint64_t)identity_of((const u8 *)restricting[i].sid, token.principal) << 8;
+        limits |= (uint64_t)identity_of((const u8 *)restricting[i].sid, token.principal, token.session) << 8;
     if (flags & LUA_TOKEN) limits = both(limits, 0x2000ull << 32 | ID_ADMINISTRATORS);
     // WXE tokens hold no privileges, so there are none to delete.
     if (!allocate(token.principal, token.rights, token.type, token.level, token.session, out)) return 0;
     set_limits(*out, both(token.limits, limits), 0);
+    set_acl(*out, token.acl);
     return 1;
 }
 
@@ -87,6 +97,17 @@ int WIN(SetTokenInformation, 16) SetTokenInformation(uintptr_t handle, u32 kind,
     Token token;
     if (!lookup(handle, &token)) return error(6);
     if (!(token.rights & ADJUST_DEFAULT)) return error(5);
+    if (kind == DEFAULT_DACL) {
+        // Kept with the token and returned again. New objects do not use it,
+        // they get the standard access of user and administrators.
+        const u32 *acl = info && length >= sizeof(uintptr_t) ? *(const u32 *const *)info : NULL;
+        if (!acl || (acl[0] & 0xffff) - 2 > 2 || acl[0] >> 16 < 8 || acl[0] >> 16 & 3) return error(1336);
+        u32 *copy = sid_alloc(acl[0] >> 16);
+        if (!copy) return error(8);
+        for (u32 i = 0; i < acl[0] >> 18; ++i) copy[i] = acl[i];
+        set_acl(handle, copy);
+        return 1;
+    }
     if (kind != INTEGRITY_LEVEL) return error(50);
     if (!info || length < sizeof(SidAttributes)) return error(24);
     const u8 *label = (const u8 *)((const SidAttributes *)info)->sid;

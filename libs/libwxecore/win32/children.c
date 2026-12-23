@@ -101,6 +101,8 @@ uintptr_t wxe_child_owner(uintptr_t thread, u32 access) { return child_handle(th
 __declspec(dllexport) int WxeDispatchDuplicate(uintptr_t src, uintptr_t object, uintptr_t dst,
                                               uintptr_t *out, u32 access, int inherit, u32 flags) {
     enum { DUP_HANDLE = 0x40, ALL_ACCESS = 0x1fffff, CLOSE_SOURCE = 1, SAME_ACCESS = 2 };
+    if ((object & ~DISPATCH_ID_MASK) == DISPATCH_TOKEN && src == UINTPTR_MAX)
+        return wxe_duplicate_token(src, object, dst, out, access, inherit, flags);
     if (is_child(src) || is_child(dst)) {
         uintptr_t from = is_child(src) ? wxe_child_process(src, DUP_HANDLE, 0) : src;
         uintptr_t to = from && is_child(dst) ? wxe_child_process(dst, DUP_HANDLE, 0) : dst;

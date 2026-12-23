@@ -600,7 +600,16 @@ The limits cover files, folders, processes, named objects, pipes, RPC ports and
 services. A process that keeps no access for everyone also loses network, sound,
 screen, printing and starting programs. Inherited handles keep working.
 
-Not implemented: `WRITE_RESTRICTED`, privileges (WXE tokens have none), the default
-access list of a token, and limits for windows, messages and the clipboard. PE32
+A token of a desktop session names that session (`TokenLogonSid`, S-1-5-5-0-session)
+and lists it as a group. `DuplicateHandle` gives a second handle to the same token with
+the same or fewer rights, within its process.
+
+`SetTokenInformation(TokenDefaultDacl)` keeps the list and returns it. New objects still
+get the standard access of user and administrators. A program can therefore not rely on a
+stricter default list.
+
+Not implemented: `WRITE_RESTRICTED`, privileges (WXE tokens have none), and limits for
+windows, messages and the clipboard. `SetSecurityInfo`, `SetNamedSecurityInfoW` and
+`AddConditionalAce` report `ERROR_NOT_SUPPORTED`, `MiniDumpWriteDump` writes no dump. PE32
 programs are limited too, but cannot create such tokens.
 Test: `tests/compat/windows_restricted_token.c`.

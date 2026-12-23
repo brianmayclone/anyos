@@ -13,7 +13,9 @@ pub const GROUP: u32 = 2;
 pub const ADMINISTRATORS: u32 = 4;
 pub const AUTHENTICATED: u32 = 8;
 pub const EVERYONE: u32 = 16;
-pub const ALL: u32 = 31;
+/// This logon session
+pub const LOGON: u32 = 32;
+pub const ALL: u32 = 63;
 
 /// Integrity levels as in Windows. Objects without a label are `MEDIUM`.
 pub const UNTRUSTED: u32 = 0;

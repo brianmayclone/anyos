@@ -456,8 +456,8 @@ static void test_tokens(void) {
     uintptr_t token, duplicate;
     unsigned needed;
     union {
-        uintptr_t pointers[16];
-        unsigned dwords[32];
+        uintptr_t pointers[32];
+        unsigned dwords[64];
     } info;
     unsigned *d = info.dwords;
     uintptr_t (*open_process)(unsigned, int, unsigned) =
@@ -490,8 +490,13 @@ static void test_tokens(void) {
         info.pointers[0] != (uintptr_t)(d + 4) || d[2] != 0x60 ||
         GetLengthSid(d + 4) != 12 || d[5] != 16u << 24 || d[6] != (uid ? 0x2000u : 0x3000u))
         ExitProcess(205);
+    // A token of a logon session also names that session, S-1-5-5-0-id
+    unsigned logon = GetTokenInformation(token, 28, &info, sizeof info, &needed);
+    if (logon ? d[0] != 1 || needed != 44 || d[4] != 0xc0000007u || d[6] != 0x301 || d[7] != 5u << 24 || d[8] != 5
+              : GetLastError() != 1168)
+        ExitProcess(206);
     if (!GetTokenInformation(token, 2, &info, sizeof info, &needed) ||
-        d[0] != (uid ? 3u : 4u) || needed != d[0] * 32 ||
+        d[0] != (uid ? 3u : 4u) + logon || needed != d[0] * 32 + 4 * logon ||
         d[needed / 4 - 6] != 0x101 || d[needed / 4 - 5] != 5u << 24 ||
         d[needed / 4 - 4] != 11 ||
         info.pointers[1] != (uintptr_t)(d + 2 + 4 * d[0]) ||

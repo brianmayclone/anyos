@@ -10,10 +10,10 @@ library() {
     printf '%s\n' "LIBRARY $dll.dll" EXPORTS "$@" >"$work/$dll.def"
     llvm-dlltool -m i386:x86-64 -k -d "$work/$dll.def" -l "$work/$dll.lib"
 }
-library kernel32 ExitProcess GetCommandLineW CloseHandle GetModuleFileNameW CreateProcessW WaitForSingleObject \
+library kernel32 ExitProcess GetCommandLineW CloseHandle DuplicateHandle GetModuleFileNameW CreateProcessW WaitForSingleObject \
     GetExitCodeProcess ResumeThread GetLastError OpenProcess GetCurrentProcessId CreateFileW DeleteFileW \
     CreateEventW OpenEventW SetEvent CreateThread
-library advapi32 OpenProcessToken DuplicateTokenEx CreateRestrictedToken GetTokenInformation SetTokenInformation \
+library advapi32 InitializeAcl IsValidAcl AddMandatoryAce BuildTrusteeWithSidW OpenProcessToken DuplicateTokenEx CreateRestrictedToken GetTokenInformation SetTokenInformation \
     IsTokenRestricted SetThreadToken RevertToSelf CheckTokenMembership CreateProcessAsUserW
 clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -mno-stack-arg-probe -Wall -Wextra -Werror \
     -Wno-unused-parameter -c "$(dirname "$0")/windows_restricted_token.c" -o "$work/test.obj"
