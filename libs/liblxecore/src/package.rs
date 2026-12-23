@@ -1784,15 +1784,17 @@ fn extract_data_package(
         }
     }
     let mut staged = Vec::new();
+    let mut links = Vec::new();
     let mut files = 0;
     crate::vendor_archive::visit_data(data, false, |rel, file, input| {
         let directory = file.typeflag == b'5';
+        let link = file.typeflag == b'2';
         let path = alloc::format!("{rootfs}/{rel}");
         // The temporary suffix belongs to the staging area. Never allow
         // another entry in the same archive to claim a staging path.
         if path.len() > 245
             || file.size > u32::MAX as u64
-            || staged.len() >= 65536
+            || staged.len() + links.len() >= 65536
             || rel
                 .split('/')
                 .any(|part| part.to_ascii_lowercase().ends_with(".lxe-tmp"))
@@ -1803,7 +1805,7 @@ fn extract_data_package(
         for part in rel.split('/') {
             parent.push('/');
             parent.push_str(part);
-            if path_is_symlink(&parent) {
+            if path_is_symlink(&parent) && !(link && parent == path) {
                 return None;
             }
             if (directory || parent != path)
@@ -1812,6 +1814,15 @@ fn extract_data_package(
             {
                 return None;
             }
+        }
+        if link {
+            // Created last, so that no entry can be written through one.
+            if file.link_name.is_empty() {
+                return None;
+            }
+            links.push((path, file.link_name.clone()));
+            files += 1;
+            return Some(());
         }
         let pending = if directory {
             None
@@ -1846,7 +1857,8 @@ fn extract_data_package(
         return None;
     }
     let mut manifest = String::new();
-    progress.package_total = staged.len() as u32;
+    let entries = staged.len() as u32;
+    progress.package_total = entries + links.len() as u32;
     let mut written = 0;
     for (i, (path, pending, mode, uid, gid)) in staged.into_iter().enumerate() {
         if let Some(temp) = pending {
@@ -1861,6 +1873,17 @@ fn extract_data_package(
             let _ = fs::chown(&path, uid, gid);
         }
         progress.package_file(i as u32 + 1, written);
+    }
+    for (i, (path, target)) in links.into_iter().enumerate() {
+        if !symlink_points_to(&path, &target) {
+            let _ = fs::unlink(&path);
+            if fs::symlink(&target, &path) != 0 {
+                return None;
+            }
+        }
+        append_manifest_path(&mut manifest, &path[rootfs.len() + 1..]);
+        written += 1;
+        progress.package_file(entries + i as u32 + 1, written);
     }
     Some((files, manifest))
 }

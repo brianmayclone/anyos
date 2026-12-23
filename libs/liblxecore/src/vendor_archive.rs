@@ -57,11 +57,12 @@ pub(crate) fn visit_data(
 ) -> Option<()> {
     let mut input = XzReader::new(ar_entry(deb, "data.tar.xz")?, 64 * 1024 * 1024)?;
     let mut long_name = None::<String>;
+    let mut long_link = None::<String>;
     let mut header = [0; 512];
     loop {
         input.read_exact(&mut header)?;
         if header.iter().all(|&b| b == 0) {
-            if long_name.is_some() {
+            if long_name.is_some() || long_link.is_some() {
                 return None;
             }
             input.read_exact(&mut header)?;
@@ -78,16 +79,20 @@ pub(crate) fn visit_data(
                 }
             }
         }
-        let file = TarEntry::from_header(&header, 0)?;
+        let mut file = TarEntry::from_header(&header, 0)?;
         let size = usize::try_from(file.size).ok()?;
         match file.typeflag {
-            b'L' if long_name.is_none() && (1..=4096).contains(&size) => {
+            b'L' | b'K' if (1..=4096).contains(&size) && (file.typeflag == b'L' || !vendor) => {
                 let mut name = alloc::vec![0; size];
                 input.read_exact(&mut name)?;
                 if name.pop() != Some(0) {
                     return None;
                 }
-                long_name = Some(String::from_utf8(name).ok()?);
+                let record = if file.typeflag == b'L' { &mut long_name } else { &mut long_link };
+                if record.is_some() {
+                    return None;
+                }
+                *record = Some(String::from_utf8(name).ok()?);
             }
             b'5' if size == 0 && file.name == "./" && long_name.is_none() => {}
             // Never install updater scripts. The CLI link is created and
@@ -104,7 +109,14 @@ pub(crate) fn visit_data(
                 input.read_exact(&mut skip)?;
             }
             b'2' if vendor && size == 0 && long_name.is_none() && file.name == "./usr/bin/slack" => {}
-            b'0' | 0 | b'5' if file.typeflag != b'5' || size == 0 => {
+            b'2' if !vendor && size == 0 => {
+                if let Some(target) = long_link.take() {
+                    file.link_name = target;
+                }
+                let name = long_name.take().unwrap_or_else(|| file.name.clone());
+                entry(valid_path(&name)?, &file, &mut input)?;
+            }
+            b'0' | 0 | b'5' if (file.typeflag != b'5' || size == 0) && long_link.is_none() => {
                 let name = long_name.take().unwrap_or_else(|| file.name.clone());
                 entry(valid_path(&name)?, &file, &mut input)?;
             }
