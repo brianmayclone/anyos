@@ -247,6 +247,52 @@ pub fn detect() {
     assert!(f.sse2, "CPU lacks SSE2 support (mandatory for x86_64)");
 }
 
+/// Features in the words of Linux, for programs that read /proc/cpuinfo.
+/// Vector extensions only count once the kernel saves their registers.
+pub fn linux_flags(out: &mut impl core::fmt::Write) {
+    const LEAF1_EDX: [&str; 32] = [
+        "fpu", "vme", "de", "pse", "tsc", "msr", "pae", "mce", "cx8", "apic", "", "sep", "mtrr", "pge", "mca", "cmov",
+        "pat", "pse36", "pn", "clflush", "", "dts", "acpi", "mmx", "fxsr", "sse", "sse2", "ss", "ht", "tm", "ia64", "pbe",
+    ];
+    const LEAF1_ECX: [&str; 32] = [
+        "pni", "pclmulqdq", "dtes64", "monitor", "ds_cpl", "vmx", "smx", "est", "tm2", "ssse3", "cid", "sdbg", "fma",
+        "cx16", "xtpr", "pdcm", "", "pcid", "dca", "sse4_1", "sse4_2", "x2apic", "movbe", "popcnt",
+        "tsc_deadline_timer", "aes", "xsave", "", "avx", "f16c", "rdrand", "hypervisor",
+    ];
+    const LEAF7_EBX: [&str; 32] = [
+        "fsgsbase", "tsc_adjust", "", "bmi1", "hle", "avx2", "", "smep", "bmi2", "erms", "invpcid", "rtm", "", "", "",
+        "", "", "", "rdseed", "adx", "smap", "", "", "clflushopt", "clwb", "", "", "", "", "sha_ni", "", "",
+    ];
+    let (_, _, ecx, edx) = cpuid(1, 0);
+    let ebx7 = if cpuid(0, 0).0 >= 7 { cpuid(7, 0).1 } else { 0 };
+    let (ext_ecx, ext_edx) = if cpuid(0x8000_0000, 0).0 >= 0x8000_0001 {
+        let (_, _, c, d) = cpuid(0x8000_0001, 0);
+        (c, d)
+    } else {
+        (0, 0)
+    };
+    // OSXSAVE is set and XCR0 covers the upper halves of the registers.
+    let avx = ecx & (1 << 27) != 0 && unsafe { core::arch::x86_64::_xgetbv(0) } & 6 == 6;
+    for (names, bits) in [(&LEAF1_EDX, edx), (&LEAF1_ECX, ecx), (&LEAF7_EBX, ebx7)] {
+        for (i, name) in names.iter().enumerate() {
+            let vector = matches!(*name, "avx" | "avx2" | "fma" | "f16c");
+            if bits & (1 << i) != 0 && !name.is_empty() && (avx || !vector) {
+                let _ = write!(out, " {}", name);
+            }
+        }
+    }
+    for (name, set) in [
+        ("syscall", ext_edx & (1 << 11) != 0), ("nx", ext_edx & (1 << 20) != 0),
+        ("rdtscp", ext_edx & (1 << 27) != 0), ("lm", ext_edx & (1 << 29) != 0),
+        ("lahf_lm", ext_ecx & 1 != 0), ("svm", ext_ecx & (1 << 2) != 0),
+        ("abm", ext_ecx & (1 << 5) != 0), ("sse4a", ext_ecx & (1 << 6) != 0),
+    ] {
+        if set {
+            let _ = write!(out, " {}", name);
+        }
+    }
+}
+
 /// Get the detected CPU features. Panics if `detect()` has not been called.
 pub fn features() -> CpuFeatures {
     assert!(DETECTED.load(Ordering::Acquire), "CPUID not yet detected");

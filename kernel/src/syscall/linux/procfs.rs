@@ -1930,6 +1930,12 @@ fn linux_proc_cpuinfo() -> String {
         }
         let _ = writeln!(out, "cpu cores\t: {}", cores);
         let _ = writeln!(out, "siblings\t: {}", siblings);
+        #[cfg(target_arch = "x86_64")]
+        {
+            let _ = write!(out, "flags\t\t:");
+            crate::arch::x86::cpuid::linux_flags(&mut out);
+            let _ = writeln!(out);
+        }
         let _ = writeln!(out);
     }
     out

@@ -208,6 +208,15 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
         return linux_err(EBADF);
     }
 
+    // JavaScript engines reserve memory privately from an empty memfd, for its
+    // name in /proc, and expect MADV_DONTNEED to work. Private pages of a
+    // blank file are plain anonymous memory.
+    #[cfg(target_arch = "x86_64")]
+    let anonymous = anonymous || (private && offset % 4096 == 0
+        && matches!(crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind),
+            Some(crate::fs::fd_table::FdKind::File { global_id })
+                if crate::fs::vfs::shm::get(global_id)
+                    .is_some_and(|(file, mode)| mode.read && file.data.lock().object.blank(offset, len))));
     #[cfg(target_arch = "x86_64")]
     let source = if private && !anonymous && len >= FILE_MAP_COPY_CHUNK as u64
         && prot & 7 != 0 && offset & 4095 == 0

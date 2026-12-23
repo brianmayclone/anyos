@@ -238,6 +238,20 @@ impl Object {
         Ok(object)
     }
 
+    /// Whether a range inside the file holds nothing but zeros.
+    pub(crate) fn blank(&self, offset: u64, len: u64) -> bool {
+        let Some(end) = offset.checked_add(len).filter(|&end| end <= self.size.next_multiple_of(PAGE as u64)) else {
+            return false;
+        };
+        let (start, end) = (offset as usize / PAGE, (end as usize).div_ceil(PAGE).min(self.frames.len()));
+        self.frames.get(start..end).unwrap_or(&[]).iter().all(|&frame| {
+            physmap::phys_to_virt(frame).is_some_and(|ptr| {
+                // SAFETY: the object owns the frame, the caller holds its lock.
+                unsafe { core::slice::from_raw_parts(ptr as *const u64, PAGE / 8) }.iter().all(|&word| word == 0)
+            })
+        })
+    }
+
     pub(crate) fn frames(&self) -> &[PhysAddr] {
         &self.frames
     }
