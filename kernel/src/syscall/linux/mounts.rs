@@ -69,6 +69,14 @@ pub(super) fn proc_alias(mount: u32, path: String) -> Option<String> {
         .then_some(name)
 }
 
+/// The mount of a synthetic descriptor has left the tree, as after
+/// pivot_root and a lazy unmount. A mount that is only covered has not.
+pub(super) fn proc_detached(mount: u32) -> bool {
+    let Some(ns) = current() else { return false };
+    let table = ns.bindings.lock();
+    pivoted(&table) && !table.iter().any(|b| b.mount_id == mount && !b.target.starts_with(STACK))
+}
+
 pub(super) fn current() -> Option<Arc<MountNamespace>> {
     if !MountNamespace::active() {
         return None;

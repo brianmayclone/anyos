@@ -45,6 +45,9 @@ pub(super) fn linux_openat(dirfd: i32, path_ptr: u64, linux_flags: u64, mode: u6
     if dirfd == LINUX_AT_FDCWD || raw_path.starts_with('/') {
         return linux_open_linux_path(raw_path, linux_flags, mode);
     }
+    if let Some(result) = procfs::open_detached(dirfd, raw_path, linux_flags) {
+        return result;
+    }
     if let Some(result) = linux_proc_at_path(dirfd, &raw_path) {
         return match result {
             Ok(abs) if linux_path_under_rootfs("/proc", &abs)

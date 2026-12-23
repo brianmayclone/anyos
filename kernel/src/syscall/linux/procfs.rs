@@ -742,6 +742,29 @@ pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<St
     Some(linux_lookup_path(&path))
 }
 
+/// Open a file below a directory of a proc mount that is no longer part of
+/// the tree. The descriptor keeps that mount alive. Only plain entries can be
+/// reached, so no link or directory leads into the current tree.
+pub(super) fn open_detached(dirfd: i32, raw_path: &str, linux_flags: u64) -> Option<u64> {
+    let crate::fs::fd_table::FdKind::LinuxProc { file, pid, mount, .. } =
+        crate::task::scheduler::current_fd_get(dirfd as u32)?.kind
+    else {
+        return None;
+    };
+    if file != LINUX_PROC_ROOT_DIR || !mounts::proc_detached(mount)
+        || raw_path.split('/').any(|part| part == "..")
+    {
+        return None;
+    }
+    let path = crate::fs::path::normalize(&format!("{}/{raw_path}", linux_proc_fd_path(file, pid)?));
+    let (file, pid) = visible_proc_node(&path)?;
+    // Write protection of sysctls is a property of the visible mount.
+    if linux_proc_is_dir(file) || proc_is_link(file) || matches!(file, PING_RANGE | IP_FORWARD) {
+        return None;
+    }
+    Some(linux_open_proc_file(&path, file, pid, linux_flags))
+}
+
 /// Keep access probes consistent with procfs open and stat. In particular
 /// /proc/sys is a non-writable directory, including for namespace root.
 pub(super) fn proc_access(path: &str, file: u16, mode: u64) -> u64 {
