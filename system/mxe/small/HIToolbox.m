@@ -3,10 +3,36 @@
 UInt32 GetCurrentKeyModifiers(void) { NSEventModifierFlags f = [NSEvent modifierFlags]; return (f & NSEventModifierFlagCommand ? 0x100 : 0) | (f & NSEventModifierFlagShift ? 0x200 : 0) | (f & NSEventModifierFlagCapsLock ? 0x400 : 0) | (f & NSEventModifierFlagOption ? 0x800 : 0) | (f & NSEventModifierFlagControl ? 0x1000 : 0); }
 UInt32 GetCurrentEventKeyModifiers(void) { return GetCurrentKeyModifiers(); }
 
-// The keyboard belongs to the desktop. Programs see one layout.
+// The keyboard belongs to the desktop. Programs see the layout that is in use.
 const CFStringRef kTISPropertyInputSourceID = CFSTR("TISPropertyInputSourceID"), kTISPropertyLocalizedName = CFSTR("TISPropertyLocalizedName"), kTISPropertyInputSourceLanguages = CFSTR("TISPropertyInputSourceLanguages"),
     kTISPropertyUnicodeKeyLayoutData = CFSTR("TISPropertyUnicodeKeyLayoutData"), kTISNotifySelectedKeyboardInputSourceChanged = CFSTR("AppleSelectedInputSourcesChangedNotification");
-static CFTypeRef layout(void) { static NSDictionary *d; @synchronized([NSApplication class]) { if (!d) d = [[NSDictionary alloc] initWithObjectsAndKeys:@"org.anyos.keylayout.current", (id)kTISPropertyInputSourceID, @"anyOS", (id)kTISPropertyLocalizedName, [NSArray array], (id)kTISPropertyInputSourceLanguages, nil]; } return CFRetain((CFTypeRef)d); }
+typedef struct { uint32_t number; uint16_t layer[4][128]; } Keys; extern Keys MXEKeys; // of AppKit
+// The layout as `UCKeyboardLayout`: which table belongs to the modifiers, then
+// the characters of each table by the number of the key.
+static NSData *layout_data(void) {
+  enum { TABLES = 7, KEYS = 128 }; static const struct { uint8_t key; UniChar c; } fixed[] = {{36, 13}, {48, 9}, {51, 8}, {53, 27}, {76, 3}, {114, 5}, {115, 1}, {116, 11}, {117, 127}, {119, 4}, {121, 12}, {123, 28}, {124, 29}, {125, 31}, {126, 30}, {65, '.'}, {67, '*'}, {69, '+'}, {71, 27}, {75, '/'}, {78, '-'}, {81, '='}, {82, '0'}, {83, '1'}, {84, '2'}, {85, '3'}, {86, '4'}, {87, '5'}, {88, '6'}, {89, '7'}, {91, '8'}, {92, '9'}};
+  struct { uint16_t format, version; uint32_t features, types, first, last, modifiers, characters, states, terminators, sequences;
+    struct { uint16_t format, normal; uint32_t count; uint8_t table[256]; } mods; struct { uint16_t format, size; uint32_t count, at[TABLES]; } index; UniChar table[TABLES][KEYS]; struct { uint16_t format, count; } none; } d = {.format = 0x1002, .version = 0x100, .types = 1, .last = 0xffffffff};
+#define AT(field) (uint32_t)((char *)&d.field - (char *)&d)
+  d.modifiers = AT(mods); d.characters = AT(index); d.states = AT(none); d.none.format = 0x5001; d.mods.format = 0x3001; d.mods.count = 256; d.index.format = 0x4001; d.index.size = KEYS; d.index.count = TABLES;
+  // Plain, Shift, caps lock, Option, Shift and Option, Control, Command.
+  for (int m = 0; m < 256; m++) { BOOL shift = m & 0x22, option = m & 0x48; d.mods.table[m] = m & 0x90 ? 5 : option ? shift ? 4 : 3 : m & 1 ? 6 : shift ? 1 : m & 4 ? 2 : 0; }
+  for (int t = 0; t < TABLES; t++) { d.index.at[t] = AT(table[t]); for (int k = 0; k < KEYS; k++) {
+    UniChar low = MXEKeys.layer[0][k], high = MXEKeys.layer[1][k], c = t == 1 ? high : t == 3 ? MXEKeys.layer[2][k] : t == 4 ? MXEKeys.layer[3][k] : low;
+    if (t == 2 && high && [[NSString stringWithCharacters:&high length:1] isEqual:[[NSString stringWithCharacters:&low length:1] uppercaseString]]) c = high;
+    if (!c) c = low; for (size_t i = 0; !c && i < sizeof fixed / sizeof *fixed; i++) if (fixed[i].key == k) c = fixed[i].c;
+    if (t == 5 && c >= '@' && c < 0x7f) c &= 31; d.table[t][k] = c ? c : 0xffff; } }
+  return [NSData dataWithBytes:&d length:sizeof d];
+}
+static CFTypeRef layout(void) {
+  static const struct { NSString *code, *name; } known[] = {{@"en-US", @"U.S."}, {@"de-DE", @"German"}, {@"de-CH", @"Swiss German"}, {@"fr-FR", @"French"}, {@"pl-PL", @"Polish"}};
+  static NSDictionary *d; static uint32_t number; CFTypeRef r;
+  @synchronized([NSApplication class]) {
+    if (!d || number != MXEKeys.number) { [d release]; number = MXEKeys.number; uint32_t n = number < sizeof known / sizeof *known ? number : 0; d = [[NSDictionary alloc] initWithObjectsAndKeys:[@"org.anyos.keylayout." stringByAppendingString:known[n].code], (id)kTISPropertyInputSourceID, known[n].name, (id)kTISPropertyLocalizedName, [NSArray arrayWithObject:[known[n].code substringToIndex:2]], (id)kTISPropertyInputSourceLanguages, layout_data(), (id)kTISPropertyUnicodeKeyLayoutData, nil]; }
+    r = CFRetain((CFTypeRef)d);
+  }
+  return r;
+}
 CFTypeRef TISCopyCurrentKeyboardInputSource(void) { return layout(); }
 CFTypeRef TISCopyCurrentASCIICapableKeyboardInputSource(void) { return layout(); }
 CFTypeRef TISCopyCurrentKeyboardLayoutInputSource(void) { return layout(); }

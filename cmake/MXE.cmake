@@ -15,18 +15,23 @@ if(ANYOS_MXE_RUNTIME AND ANYOS_ARCH STREQUAL "x86_64")
       set(MXE_READY ON)
     endif()
   endif()
-  if(NOT MXE_READY)
+  # The allocator of the runtime is C.
+  find_program(MXE_CLANG clang)
+  if(NOT MXE_CLANG)
+    set(MXE_READY OFF)
+    message(STATUS "MXE: no macOS runtime, missing: clang")
+  elseif(NOT MXE_READY)
     message(STATUS "MXE: no macOS runtime, missing: rustup target add --toolchain stable ${MXE_TARGET}")
   endif()
 endif()
 if(MXE_READY)
   file(GLOB_RECURSE MXE_FILES CONFIGURE_DEPENDS
        "${MXE_SOURCE}/src/*" "${CMAKE_SOURCE_DIR}/libs/libmacho/src/*.rs"
-       "${CMAKE_SOURCE_DIR}/libs/libimage/src/*.rs")
+       "${CMAKE_SOURCE_DIR}/libs/libimage/src/*.rs" "${CMAKE_SOURCE_DIR}/third_party/mimalloc/*.[ch]")
   add_custom_command(
     OUTPUT "${MXE_HOST}"
     # Paths of the builder do not belong into the image.
-    COMMAND ${CMAKE_COMMAND} -E env
+    COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}"
             "RUSTFLAGS=--remap-path-prefix=${CMAKE_SOURCE_DIR}=/src --remap-path-prefix=$ENV{HOME}=/home"
             "${MXE_RUSTUP}" run stable cargo build --release --locked --target ${MXE_TARGET}
             --config profile.release.strip=true
@@ -34,7 +39,7 @@ if(MXE_READY)
     COMMAND ${CMAKE_COMMAND} -E make_directory "${SYSROOT_DIR}/System/mxe/bin"
     COMMAND ${CMAKE_COMMAND} -E copy
             "${CMAKE_BINARY_DIR}/mxe-host/${MXE_TARGET}/release/mxe-host" "${MXE_HOST}"
-    DEPENDS ${MXE_FILES} "${MXE_SOURCE}/Cargo.toml" "${MXE_SOURCE}/Cargo.lock"
+    DEPENDS ${MXE_FILES} "${MXE_SOURCE}/build.rs" "${MXE_SOURCE}/Cargo.toml" "${MXE_SOURCE}/Cargo.lock"
             "${MXE_SOURCE}/.cargo/config.toml" "${CMAKE_SOURCE_DIR}/libs/libmacho/Cargo.toml"
     WORKING_DIRECTORY "${MXE_SOURCE}"
     COMMENT "Building the MXE runtime for macOS programs"
@@ -45,7 +50,6 @@ if(MXE_READY)
 
   # Libraries that macOS programs load. They are Mach-O files.
   find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
-  find_program(MXE_CLANG clang)
   find_program(MXE_LINKER ld64.lld)
   find_program(MXE_NM llvm-nm)
   set(MXE_ROOT "${SYSROOT_DIR}/System/mxe/root")
@@ -53,11 +57,11 @@ if(MXE_READY)
                     "${MXE_ROOT}/usr/lib/libobjc.A.dylib" "${MXE_ROOT}/usr/lib/system/libunwind.dylib"
                     "${MXE_ROOT}/usr/lib/system/libsystem_blocks.dylib" "${MXE_ROOT}/usr/lib/system/libdispatch.dylib"
                     "${MXE_ROOT}/usr/lib/libicucore.A.dylib"
-                    "${MXE_ROOT}/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
-                    "${MXE_ROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
-                    "${MXE_ROOT}/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics"
-                    "${MXE_ROOT}/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText"
-                    "${MXE_ROOT}/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit")
+                    "${MXE_ROOT}/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
+                    "${MXE_ROOT}/System/Library/Frameworks/Foundation.framework/Foundation"
+                    "${MXE_ROOT}/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
+                    "${MXE_ROOT}/System/Library/Frameworks/CoreText.framework/CoreText"
+                    "${MXE_ROOT}/System/Library/Frameworks/AppKit.framework/AppKit")
   if(MXE_CLANG AND MXE_LINKER AND MXE_NM)
     set(MXE_LLVM "${CMAKE_SOURCE_DIR}/third_party/llvm-runtimes")
     file(GLOB_RECURSE MXE_LIBRARY_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/system/mxe/include/*.h"

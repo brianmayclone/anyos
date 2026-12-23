@@ -1,6 +1,7 @@
 //! Maps Mach-O images, resolves their libraries and applies fixups.
 use crate::{debug, symbols, sys};
 use libmacho::{Bind, DylibKind, Entry, Error, ExportKind, Fixup, Image, Ordinal, Section};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::os::fd::AsRawFd;
@@ -91,6 +92,12 @@ pub fn library_root() -> String {
         let dir = exe.parent().and_then(|d| d.parent()).unwrap_or(std::path::Path::new("/"));
         dir.join("root").to_string_lossy().into_owned()
     })
+}
+
+/// The frameworks of MXE have their files at the top and not in `Versions/A`.
+pub fn unversioned(path: &str) -> Cow<'_, str> {
+    let version = path.split_once(".framework/Versions/").and_then(|(at, rest)| Some((at, rest.split_once('/')?.1)));
+    version.map_or(Cow::Borrowed(path), |(at, rest)| Cow::Owned(format!("{at}.framework/{rest}")))
 }
 
 fn dirname(path: &str) -> &str {
@@ -215,7 +222,7 @@ impl Dyld {
             candidates.extend(self.rpaths.iter().rev().map(|r| format!("{r}{rest}")));
         } else if name.starts_with("/usr/lib/") || name.starts_with("/System/") {
             // anyOS has its own /System. Only libraries of MXE apply here.
-            candidates.push(format!("{}{name}", library_root()));
+            candidates.push(format!("{}{}", library_root(), unversioned(name)));
         } else {
             candidates.push(self.expand(name, dir));
         }

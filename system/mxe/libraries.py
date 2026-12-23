@@ -9,6 +9,7 @@ Clang and ld64.lld are enough. The headers in `include` are our own, so no
 SDK is needed."""
 import lzma
 import os
+import plistlib
 import struct
 import subprocess
 import sys
@@ -74,6 +75,8 @@ CF = """-x objective-c -std=gnu11 -fconstant-cfstrings -fdollars-in-identifiers 
 -DDEPLOYMENT_RUNTIME_OBJC=1 -DDEPLOYMENT_RUNTIME_SWIFT=0 -DHAVE_STRUCT_TIMESPEC -DINCLUDE_OBJC=1
 -DDEPLOYMENT_ENABLE_LIBDISPATCH""".split()
 CF_CLASSES = "object string format collections value extra place zone loop index calendar stream notify settings attributed resource".split()
+# On macOS the files are below `Versions`, with links to them. Here they have the
+# places of the links, and the loader knows both.
 FRAMEWORKS = "/System/Library/Frameworks"
 UMBRELLAS = {
     "Cocoa": ["AppKit", "Foundation", "CoreFoundation"],
@@ -152,6 +155,12 @@ class Builder:
         run("ld64.lld", "-dylib", "-arch", ARCH, "-platform_version", "macos", "11.0", "11.0", "-fixup_chains",
             "-install_name", install_name, "-compatibility_version", "1.0", "-current_version", "1.0",
             *objects, *arguments, "-o", out)
+        if ".framework/" in install_name:
+            # Programs look for frameworks by these identifiers.
+            entries = {"CFBundleIdentifier": f"com.apple.{out.name}", "CFBundleName": out.name, "CFBundleExecutable": out.name,
+                       "CFBundlePackageType": "FMWK", "CFBundleInfoDictionaryVersion": "6.0", "CFBundleVersion": "1"}
+            (out.parent / "Resources").mkdir(exist_ok=True)
+            (out.parent / "Resources/Info.plist").write_bytes(plistlib.dumps(entries))
         return out
 
     def icu_data(self):
@@ -261,30 +270,30 @@ class Builder:
         self.link("/usr/lib/system/libsystem_blocks.dylib", blocks, system)
         objc = self.link("/usr/lib/libobjc.A.dylib", objc, "-syslibroot", self.root, cxx, system)
         dispatch = self.link("/usr/lib/system/libdispatch.dylib", dispatch, "-syslibroot", self.root, objc, cxx, system)
-        core = self.link(f"{FRAMEWORKS}/CoreFoundation.framework/Versions/A/CoreFoundation", foundation, "-ObjC",
+        core = self.link(f"{FRAMEWORKS}/CoreFoundation.framework/CoreFoundation", foundation, "-ObjC",
                          "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
-        graphics = self.link(f"{FRAMEWORKS}/CoreGraphics.framework/Versions/A/CoreGraphics", graphics, core, "-syslibroot", self.root, objc, icu, cxx, system)
-        imageio = self.link(f"{FRAMEWORKS}/ImageIO.framework/Versions/A/ImageIO", imageio, zlib, graphics, core, "-syslibroot", self.root, objc, icu, cxx, system)
-        kit = self.link(f"{FRAMEWORKS}/Foundation.framework/Versions/C/Foundation", kit, "-ObjC", "-reexport_library", core,
+        graphics = self.link(f"{FRAMEWORKS}/CoreGraphics.framework/CoreGraphics", graphics, core, "-syslibroot", self.root, objc, icu, cxx, system)
+        imageio = self.link(f"{FRAMEWORKS}/ImageIO.framework/ImageIO", imageio, zlib, graphics, core, "-syslibroot", self.root, objc, icu, cxx, system)
+        kit = self.link(f"{FRAMEWORKS}/Foundation.framework/Foundation", kit, "-ObjC", "-reexport_library", core,
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
         lower = [graphics, kit, core, "-syslibroot", self.root, objc, dispatch, icu, cxx, system]
-        surface = self.link(f"{FRAMEWORKS}/IOSurface.framework/Versions/A/IOSurface", quartz["IOSurface"], "-ObjC", *lower)
-        layers = self.link(f"{FRAMEWORKS}/QuartzCore.framework/Versions/A/QuartzCore", quartz["QuartzCore"], "-ObjC", surface, *lower)
-        text = self.link(f"{FRAMEWORKS}/CoreText.framework/Versions/A/CoreText", text, "-ObjC", graphics, kit, core,
+        surface = self.link(f"{FRAMEWORKS}/IOSurface.framework/IOSurface", quartz["IOSurface"], "-ObjC", *lower)
+        layers = self.link(f"{FRAMEWORKS}/QuartzCore.framework/QuartzCore", quartz["QuartzCore"], "-ObjC", surface, *lower)
+        text = self.link(f"{FRAMEWORKS}/CoreText.framework/CoreText", text, "-ObjC", graphics, kit, core,
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
-        appkit = self.link(f"{FRAMEWORKS}/AppKit.framework/Versions/C/AppKit", appkit, "-ObjC", "-reexport_library", text, layers, surface, imageio, graphics, kit, core,
+        appkit = self.link(f"{FRAMEWORKS}/AppKit.framework/AppKit", appkit, "-ObjC", "-reexport_library", text, layers, surface, imageio, graphics, kit, core,
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
         # Small frameworks of one file each, then those that only pass on others.
         below = [appkit, layers, surface, graphics, kit, core, "-syslibroot", self.root, objc, dispatch, icu, cxx, system]
         made = {"AppKit": appkit, "Foundation": kit, "CoreFoundation": core, "CoreGraphics": graphics, "CoreText": text, "ImageIO": imageio,
                 "QuartzCore": layers, "IOSurface": surface}
         for name, objects in small.items():
-            made[name] = self.link(f"{FRAMEWORKS}/{name}.framework/Versions/A/{name}", objects, "-ObjC", *below)
+            made[name] = self.link(f"{FRAMEWORKS}/{name}.framework/{name}", objects, "-ObjC", *below)
         write(self.work / "empty.c", "")
         empty = self.objects("small", [self.work / "empty.c"], [])
         for name, parts in UMBRELLAS.items():
             passed = [a for p in parts for a in ("-reexport_library", made[p])]
-            made[name] = self.link(f"{FRAMEWORKS}/{name}.framework/Versions/A/{name}", empty, *passed, *below)
+            made[name] = self.link(f"{FRAMEWORKS}/{name}.framework/{name}", empty, *passed, *below)
 
         # Programs that others start.
         dash = party / "dash"
@@ -318,24 +327,24 @@ class Builder:
         parts = self.objects("test", [source / "dispatch.mm"], [*flags, *arc])
         system = self.libsystem(parts, [cxx, abi, objc])
         run("ld64.lld", *common, *parts, objc, cxx, system, "-o", out / "dispatch")
-        core = self.root / f"{FRAMEWORKS}/Foundation.framework/Versions/C/Foundation".lstrip("/")
+        core = self.root / f"{FRAMEWORKS}/Foundation.framework/Foundation".lstrip("/")
         parts = self.objects("test", [source / "foundation.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / "foundation")
-        graphics = self.root / f"{FRAMEWORKS}/CoreGraphics.framework/Versions/A/CoreGraphics".lstrip("/")
+        graphics = self.root / f"{FRAMEWORKS}/CoreGraphics.framework/CoreGraphics".lstrip("/")
         parts = self.objects("test", [source / "graphics.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics]), "-o", out / "graphics")
-        text = self.root / f"{FRAMEWORKS}/CoreText.framework/Versions/A/CoreText".lstrip("/")
+        text = self.root / f"{FRAMEWORKS}/CoreText.framework/CoreText".lstrip("/")
         parts = self.objects("test", [source / "text.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, text, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text]), "-o", out / "text")
         parts = self.objects("test", [source / "window.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, text, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text]), "-o", out / "window")
-        appkit = self.root / f"{FRAMEWORKS}/AppKit.framework/Versions/C/AppKit".lstrip("/")
-        imageio = self.root / f"{FRAMEWORKS}/ImageIO.framework/Versions/A/ImageIO".lstrip("/")
-        layers, surface = (self.root / f"{FRAMEWORKS}/{n}.framework/Versions/A/{n}".lstrip("/") for n in ("QuartzCore", "IOSurface"))
+        appkit = self.root / f"{FRAMEWORKS}/AppKit.framework/AppKit".lstrip("/")
+        imageio = self.root / f"{FRAMEWORKS}/ImageIO.framework/ImageIO".lstrip("/")
+        layers, surface = (self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("QuartzCore", "IOSurface"))
         for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "layers"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, appkit, layers, surface, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, layers, surface, appkit]), "-o", out / name)
-        sound = [self.root / f"{FRAMEWORKS}/{n}.framework/Versions/A/{n}".lstrip("/") for n in ("CoreAudio", "AudioToolbox")]
+        sound = [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("CoreAudio", "AudioToolbox")]
         parts = self.objects("test", [source / "sound.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, *sound, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *sound]), "-o", out / "sound")
         for name in ("network", "remote"):

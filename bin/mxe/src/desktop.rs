@@ -38,6 +38,8 @@ mod event {
     /// A control was used: what happened, its state.
     pub const CONTROL: i32 = 11;
     pub const PICKED: i32 = 12;
+    /// Number of the keyboard layout, its characters as text.
+    pub const LAYOUT: i32 = 13;
 }
 /// What `SET` and `TEXT` change.
 mod property {
@@ -152,6 +154,8 @@ struct State {
     /// The one that is open.
     picking: u32,
     gone: bool,
+    /// Keyboard layout that the program knows.
+    layout: Option<u32>,
 }
 anyos_std::global_app_state!(State);
 
@@ -191,7 +195,19 @@ fn key(id: u32, down: i32, key: &ui::KeyEvent) {
     if down == 1 {
         offer_clipboard();
     }
+    offer_layout();
     send(event::KEY, id, [down, key.keycode as i32, key.char_code as i32, key.modifiers as i32, sys::uptime_ms() as i32, 0]);
+}
+
+/// The layout can change at any time, for example in the menu bar.
+fn offer_layout() {
+    let now = crate::keys::current();
+    if app().layout != Some(now) {
+        app().layout = Some(now);
+        let table = crate::keys::table(now);
+        send(event::LAYOUT, 0, [now as i32, crate::keys::KEYS as i32, 0, 0, 0, table.len() as i32]);
+        app().output.extend_from_slice(table.as_bytes());
+    }
 }
 
 /// Text copied elsewhere becomes available to the program that has the focus.
@@ -813,10 +829,12 @@ fn connect(stream: LxeStream) -> bool {
             pick: None,
             picking: 0,
             gone: false,
+            layout: None,
         });
     }
     // Two events: the screen, and the part of it that windows may use.
     send(event::HELLO, 0, [1, app().scale as i32, w as i32, h as i32, (ui::get_theme() == 0) as i32, 0]);
+    offer_layout();
     send(event::HELLO, 0, [2, x as i32, y as i32, aw as i32, ah as i32, 0]);
     true
 }

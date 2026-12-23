@@ -23,6 +23,7 @@ tracked in issue #2224.
 | ImageIO (PNG, JPEG, GIF, BMP, WebP, ICO, icns, read only) and asset catalogs (`Assets.car`, pictures only) | the image test passes in the guest; catalogs: no vector pictures, colours or dark variants |
 | AppKit (application, windows, interface files, bindings, tables and trees, also with the views of a program as cells, tabs, steppers, segments, views, events, menus, clipboard, images (also in buttons, segments and table cells), text views, scroll views, toolbars, context menus, layout rules, file dialogs, buttons, text fields, sliders, pop-up buttons, progress, boxes, messages, colours, paths, text) | a test program is used by mouse and keyboard in the guest; text views show one font and one colour; file dialogs show no views that a program adds; no drag and drop; of interface files only the compact format (`NIBArchive`) |
 | Sound output (CoreAudio device and I/O procedures, output units, queues, conversion of PCM) | the sound test passes in the guest, the sound card records the right tones; no recording, no compressed formats, no effect units |
+| Keyboard layout (Carbon) | programs see the layout of anyOS in the documented format and get the right characters; no dead keys, no global hot keys |
 | Memory of a program | [mimalloc](../../third_party/mimalloc); as on macOS, a freed block is filled with zeros |
 | Metal and OpenGL | missing; Qt programs draw in software, without what they give to the graphics card directly |
 | Rest of Foundation (network) and other frameworks | missing |

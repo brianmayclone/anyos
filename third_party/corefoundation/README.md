@@ -11,6 +11,7 @@ replace each other. These files were changed; most changes are marked with
 `MXE`:
 
 - `CFArray.c`, `CFData.c`, `CFNumber.c`, `CFString.c`, `CFRuntime.c`: classes and messages
+- `CFBundle.c`: finds the bundles of loaded frameworks
 - `CFTimeZone.c`: zones from the data of ICU
 - `CFLocaleKeys.c`: older names of constants
 - `CFKnownLocations.c`: preferences in the home folder

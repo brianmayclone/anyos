@@ -1744,6 +1744,24 @@ CFBundleRef _CFBundleGetBundleWithIdentifierAndLibraryName(CFStringRef bundleID,
     return _CFBundleGetFromTables(bundleID);
 }
 
+#if defined(__APPLE__) && !defined(BINARY_SUPPORT_DYLD) // MXE
+extern uint32_t _dyld_image_count(void);
+extern const char *_dyld_get_image_name(uint32_t);
+static CFArrayRef _MXECopyLoadedImagePathsIfChanged(void) {
+    // The first image is the program. The others stay, so only new ones count.
+    static uint32_t seen = 1;
+    uint32_t count = _dyld_image_count(), from = __atomic_exchange_n(&seen, count, __ATOMIC_ACQ_REL);
+    if (from >= count) return NULL;
+    CFMutableArrayRef result = CFArrayCreateMutable(kCFAllocatorSystemDefault, 0, &kCFTypeArrayCallBacks);
+    for (uint32_t i = from; i < count; i++) {
+        const char *name = _dyld_get_image_name(i);
+        CFStringRef path = name && strstr(name, ".framework/") ? CFStringCreateWithFileSystemRepresentation(kCFAllocatorSystemDefault, name) : NULL;
+        if (path) { CFArrayAppendValue(result, path); CFRelease(path); }
+    }
+    return result;
+}
+#endif
+
 static void _CFBundleEnsureAllBundlesUpToDate(void) {
     // This method returns all the statically linked bundles.  This includes the main bundle as well as any frameworks that the process was linked against at launch time.  It does not include frameworks or other bundles that were loaded dynamically.
     CFArrayRef imagePaths = NULL;
@@ -1756,6 +1774,8 @@ static void _CFBundleEnsureAllBundlesUpToDate(void) {
 
 #if defined(BINARY_SUPPORT_DYLD)
     imagePaths = _CFBundleDYLDCopyLoadedImagePathsIfChanged();
+#elif defined(__APPLE__) // MXE: the loader of images is there, only its old functions are not
+    imagePaths = _MXECopyLoadedImagePathsIfChanged();
 #endif /* BINARY_SUPPORT_DYLD */
     if (imagePaths) {
         _CFBundleEnsureBundlesExistForImagePaths(imagePaths);

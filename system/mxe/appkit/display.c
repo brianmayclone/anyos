@@ -46,13 +46,26 @@ static void described(uint32_t kind, uint32_t window, const int32_t *v, size_t c
 void display_add(uint32_t control, uint32_t parent, int kind, int x, int y, int w, int h, const char *text) { described(MESSAGE_ADD, control, (int32_t[]){(int32_t)parent, kind, x, y, w, h}, 6, text); }
 void display_text(uint32_t control, int what, const char *text) { described(MESSAGE_TEXT, control, (int32_t[]){what}, 1, text); }
 
+// Key numbers of macOS by the scan codes of PC keyboards.
+const uint8_t mac_code[87] = {255, 53, 18, 19, 20, 21, 23, 22, 26, 28, 25, 29, 27, 24, 51, 48, 12, 13, 14, 15, 17, 16, 32, 34, 31, 35, 33, 30, 36, 59, 0, 1, 2, 3, 5, 4, 38, 40, 37, 41, 39, 50, 56, 42, 6, 7, 8, 9, 11, 45, 46, 43, 47, 44, 60, 67, 58, 49, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 10};
+__attribute__((visibility("default"))) Keys MXEKeys;
+// The text has as many characters for each layer as the desktop says.
+static void layout(uint32_t number, size_t each, const char *text) {
+  Keys k = {number, {{0}}}; size_t at = 0; const uint8_t *s = (const uint8_t *)text;
+  while (*s && each && at < each * 4) { uint32_t c = *s++; int more = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : c >= 0xc0 ? 1 : 0; if (more) c &= 0x3f >> more; while (more-- && (*s & 0xc0) == 0x80) c = c << 6 | (*s++ & 0x3f); size_t key = at % each; if (key < sizeof mac_code && mac_code[key] < 128 && c > ' ' && c < 0x10000) k.layer[at / each][mac_code[key]] = (uint16_t)c; at++; }
+  k.layer[0][49] = k.layer[1][49] = ' '; MXEKeys = k;
+}
+// Without a desktop: the American layout.
+__attribute__((constructor)) static void american(void) {
+  layout(0, 58, "  1234567890-=  qwertyuiop[]  asdfghjkl;'` \\zxcvbnm,./    " "  !@#$%^&*()_+  QWERTYUIOP{}  ASDFGHJKL:\"~ |ZXCVBNM<>?    ");
+}
 void MXESetDisplay(int w, int h, int scale); // CoreGraphics
 static void greeting(const Event *e) { const int32_t *v = e->v; if (v[0] == 1) { display.scale = v[1] >= 50 && v[1] <= 400 ? v[1] : 100; display.width = v[2]; display.height = v[3]; display.dark = v[4]; MXESetDisplay(display.width, display.height, display.scale); } else { display.x = v[1]; display.y = v[2]; display.w = v[3]; display.h = v[4]; } }
 bool display_read(void) {
   if (!display.online) return false;
   for (;;) { if (room - have < 4096) { uint8_t *more = realloc(input, room + 65536); if (!more) break; input = more; room += 65536; } ssize_t r = recv(fd, input + have, room - have, MSG_DONTWAIT); if (r > 0) { have += (size_t)r; continue; } if (r < 0 && errno == EINTR) continue; if (r == 0 || errno != EAGAIN) gone(); break; }
   // A handler can start a loop of its own that comes back to here.
-  while (have >= sizeof(Event)) { Event e; memcpy(&e, input, sizeof e); size_t text = (uint32_t)e.v[5], n = sizeof e + text; if (text > 1 << 20) { gone(); have = 0; break; } if (have < n) break; char *s = text ? strndup((char *)input + sizeof e, text) : NULL; memmove(input, input + n, have - n); have -= n; if (e.kind == EVENT_HELLO) greeting(&e); else if (handle) handle(&e, s ? s : ""); free(s); }
+  while (have >= sizeof(Event)) { Event e; memcpy(&e, input, sizeof e); size_t text = (uint32_t)e.v[5], n = sizeof e + text; if (text > 1 << 20) { gone(); have = 0; break; } if (have < n) break; char *s = text ? strndup((char *)input + sizeof e, text) : NULL; memmove(input, input + n, have - n); have -= n; if (e.kind == EVENT_HELLO) greeting(&e); else if (e.kind == EVENT_LAYOUT) layout((uint32_t)e.v[0], (size_t)e.v[1], s ? s : ""); else if (handle) handle(&e, s ? s : ""); free(s); }
   return display.online;
 }
 bool display_open(void (*handler)(const Event *, const char *)) {

@@ -11,6 +11,7 @@ use anyos_std::{env, format, fs, println, process, String, Vec};
 mod desktop;
 mod dock;
 mod install;
+mod keys;
 mod window;
 
 anyos_std::entry!(main);

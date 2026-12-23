@@ -1,6 +1,7 @@
 // AppKit. Without arguments: checks that need no desktop. With "window": a
 // small application, used by tests/compat/mxe_appkit.py.
 #import <AppKit/AppKit.h>
+#include <dlfcn.h>
 #include <stdio.h>
 static int checks, failures;
 #define CHECK(c) do { checks++; if (!(c)) { failures++; printf("FAILED line %d: %s\n", __LINE__, #c); } } while (0)
@@ -88,7 +89,20 @@ static void rest(void) {
 - (void)applicationWillTerminate:(NSNotification *)n { SAY("goodbye"); }
 @end
 
+// Programs with toolkits of their own ask Carbon which character a key has.
+static void keyboard(void) {
+  void *c = dlopen("/System/Library/Frameworks/Carbon.framework/Carbon", RTLD_NOW); CHECK(c != NULL); if (!c) return;
+  CFTypeRef (*current)(void) = dlsym(c, "TISCopyCurrentKeyboardLayoutInputSource"); void *(*get)(CFTypeRef, CFStringRef) = dlsym(c, "TISGetInputSourceProperty"); CFStringRef *data = dlsym(c, "kTISPropertyUnicodeKeyLayoutData"), *name = dlsym(c, "kTISPropertyLocalizedName");
+  OSStatus (*translate)(const void *, UInt16, UInt16, UInt32, UInt32, UInt32, UInt32 *, unsigned long, unsigned long *, UniChar *) = dlsym(c, "UCKeyTranslate"); CHECK(current && get && data && name && translate); if (!current || !get || !data || !name || !translate) return;
+  CFTypeRef s = current(); CFDataRef d = get(s, *data); NSString *n = (__bridge NSString *)get(s, *name); CHECK(d != NULL); if (!d) return; const void *l = CFDataGetBytePtr(d);
+  static UniChar out[4]; static unsigned long count; unichar (^key)(UInt16, UInt32) = ^unichar(UInt16 k, UInt32 m) { UInt32 dead = 0; count = 9; return translate(l, k, 0, m, 40, 1, &dead, 4, &count, out) == 0 && count == 1 && !dead ? out[0] : 0; };
+  CHECK(key(0, 0) == 'a' || [n isEqual:@"French"]); CHECK(key(1, 2) == 'S'); CHECK(key(1, 4) == 'S'); CHECK(key(1, 0x10) == ('s' & 31)); CHECK(key(49, 0) == ' '); CHECK(key(36, 0) == 13); CHECK(key(123, 0) == 28); CHECK(key(83, 0) == '1');
+  if ([n isEqual:@"German"]) { CHECK(key(16, 0) == 'z' && key(6, 2) == 'Y'); CHECK(key(12, 8) == '@'); CHECK(key(33, 2) == 0xDC); CHECK(key(10, 0) == '<'); } else { CHECK([n length] > 0); CHECK(key(18, 0) == '1' || [n isEqual:@"French"]); CHECK(key(43, 0) == ',' || [n isEqual:@"French"]); CHECK(key(127, 0) == 0 && count == 0); }
+  CFBundleRef b = CFBundleGetBundleWithIdentifier(CFSTR("com.apple.Carbon")); CHECK(b != NULL); if (b) { CHECK(CFBundleGetFunctionPointerForName(b, CFSTR("TISGetInputSourceProperty")) == (void *)get); CHECK(CFBundleGetDataPointerForName(b, CFSTR("kTISPropertyUnicodeKeyLayoutData")) == (void *)data); }
+  CHECK(translate(l, 0, 0, 0, 40, 0, NULL, 0, &count, NULL) != 0); CHECK(translate(NULL, 0, 0, 0, 40, 0, NULL, 4, &count, out) != 0); CFRelease(s);
+}
+
 int main(int argc, const char **argv) { @autoreleasepool {
   if (argc > 1 && !strcmp(argv[1], "window")) { static Demo *d; d = [Demo new]; [NSApplication sharedApplication].delegate = d; [NSApp run]; return 0; }
-  [NSApplication sharedApplication]; geometry(); drawing(); rest(); printf("%d checks, %d failures\n", checks, failures); return failures != 0;
+  [NSApplication sharedApplication]; geometry(); drawing(); rest(); keyboard(); printf("%d checks, %d failures\n", checks, failures); return failures != 0;
 } }

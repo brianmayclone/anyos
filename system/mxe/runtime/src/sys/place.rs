@@ -11,8 +11,21 @@ fn exists(path: &CStr) -> bool {
     unsafe { libc::access(path.as_ptr(), libc::F_OK) == 0 }
 }
 
+/// anyOS has no frameworks at this place.
+fn framework(path: &CStr) -> Cow<'_, CStr> {
+    let Ok(name) = path.to_str() else { return Cow::Borrowed(path) };
+    let errno = unsafe { *libc::__errno_location() };
+    let root = crate::dyld::library_root();
+    let found = CString::new(format!("{root}{}", crate::dyld::unversioned(name))).ok().filter(|p| exists(p));
+    unsafe { *libc::__errno_location() = errno };
+    found.map_or(Cow::Borrowed(path), Cow::Owned)
+}
+
 pub fn find(path: &CStr) -> Cow<'_, CStr> {
     let name = path.to_bytes();
+    if name.starts_with(b"/System/Library/") {
+        return framework(path);
+    }
     let Some(folder) = FOLDERS.iter().find(|f| name.starts_with(f)) else {
         // The folders themselves, which anyOS does not have.
         if !FOLDERS.iter().any(|f| &f[..f.len() - 1] == name) || exists(path) {

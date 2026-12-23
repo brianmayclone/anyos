@@ -25,7 +25,7 @@ static NSPoint pointer; static NSUInteger buttons;
 @end
 
 // Key numbers of macOS by the scan codes of PC keyboards.
-static const uint8_t mac_code[] = {255, 53, 18, 19, 20, 21, 23, 22, 26, 28, 25, 29, 27, 24, 51, 48, 12, 13, 14, 15, 17, 16, 32, 34, 31, 35, 33, 30, 36, 59, 0, 1, 2, 3, 5, 4, 38, 40, 37, 41, 39, 50, 56, 42, 6, 7, 8, 9, 11, 45, 46, 43, 47, 44, 60, 67, 58, 49};
+extern const uint8_t mac_code[87]; // display.c
 static const struct { uint16_t key; uint8_t code; unichar c; } special[] = {{0x100, 36, '\r'}, {0x101, 51, 0x7f}, {0x102, 48, '\t'}, {0x103, 53, 27}, {0x104, 49, ' '}, {0x105, 126, NSUpArrowFunctionKey}, {0x106, 125, NSDownArrowFunctionKey}, {0x107, 123, NSLeftArrowFunctionKey}, {0x108, 124, NSRightArrowFunctionKey}, {0x120, 117, NSDeleteFunctionKey}, {0x121, 115, NSHomeFunctionKey}, {0x122, 119, NSEndFunctionKey}, {0x123, 116, NSPageUpFunctionKey}, {0x124, 121, NSPageDownFunctionKey}, {0x140, 122, NSF1FunctionKey}, {0x141, 120, NSF1FunctionKey + 1}, {0x142, 99, NSF1FunctionKey + 2}, {0x143, 118, NSF1FunctionKey + 3}, {0x144, 96, NSF1FunctionKey + 4}, {0x145, 97, NSF1FunctionKey + 5}, {0x146, 98, NSF1FunctionKey + 6}, {0x147, 100, NSF1FunctionKey + 7}, {0x148, 101, NSF1FunctionKey + 8}, {0x149, 109, NSF1FunctionKey + 9}, {0x14a, 103, NSF1FunctionKey + 10}, {0x14b, 111, NSF1FunctionKey + 11}};
 static NSString *letter(uint32_t c) { if (!c) return @""; if (c < 0x10000) { unichar u = (unichar)c; return [NSString stringWithCharacters:&u length:1]; } unichar u[2] = {(unichar)(0xD7C0 + (c >> 10)), (unichar)(0xDC00 + (c & 1023))}; return [NSString stringWithCharacters:u length:2]; }
 static NSEvent *key_event(const Event *e, NSWindow *w) {
