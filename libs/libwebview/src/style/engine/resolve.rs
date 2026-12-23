@@ -317,6 +317,9 @@ fn resolve_styles_prepared_impl(
             if set_flags & SET_WRITING_MODE == 0 {
                 style.writing_mode = parent.writing_mode;
             }
+            if set_flags & SET_COLOR_SCHEME == 0 {
+                style.color_scheme = parent.color_scheme;
+            }
             if set_flags & SET_DIRECTION == 0 {
                 style.direction = parent.direction;
             }

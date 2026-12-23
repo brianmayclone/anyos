@@ -8159,6 +8159,26 @@ mod tests {
     }
 
     #[test]
+    fn light_dark_follows_the_scheme_of_the_element() {
+        let mut view = WebView::new_headless(640, 480);
+        view.set_html_no_js("<style>:root{color-scheme:light;--c:light-dark(rgb(1, 2, 3), var(--d));--d:#040506}\
+            p{background:light-dark(#111111,#222222);border:1px solid light-dark(#333333,#444444);color:var(--c)}\
+            #i{color-scheme:dark}#x{background-color:light-dark(red)}</style>\
+            <main><p id=p>a</p><p id=i><b id=b style='background-color:LIGHT-DARK(#111111, #222222)'>b</b></p><u id=x>c</u></main>");
+        let look = |view: &WebView, id| {
+            let style = view.resolved_style_ref(find_node_by_id(view.dom().unwrap(), id)).unwrap();
+            (style.background_color & 0xFFFFFF, style.color & 0xFFFFFF)
+        };
+        assert_eq!(look(&view, "p"), (0x111111, 0x010203));
+        assert_eq!(look(&view, "i"), (0x222222, 0x040506));
+        assert_eq!(look(&view, "b").0, 0x222222);
+        assert_eq!(view.resolved_style_ref(find_node_by_id(view.dom().unwrap(), "x")).unwrap().background_color, 0);
+        view.execute_js(&[String::from("document.documentElement.style.colorScheme = 'dark'")]);
+        view.relayout();
+        assert_eq!(look(&view, "p"), (0x222222, 0x040506));
+    }
+
+    #[test]
     fn the_page_background_comes_from_html_then_body_then_the_embedder() {
         let color = |html: &str| {
             let dom = html::parse(html);

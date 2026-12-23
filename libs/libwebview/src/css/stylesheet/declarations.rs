@@ -38,7 +38,7 @@ fn append_declaration(decls: &mut Vec<Declaration>, name: &str, raw: &str, impor
         }
         return;
     }
-    if is_font && lower.contains("var(") {
+    if is_font && is_deferred(&lower) {
         push(Property::Font, raw);
         push(Property::FontDetails, raw);
         return;
@@ -57,8 +57,7 @@ fn append_declaration(decls: &mut Vec<Declaration>, name: &str, raw: &str, impor
             });
             return;
         }
-        // Values with variables are only known on the element.
-        if wide || lower.contains("var(") {
+        if wide || is_deferred(&lower) {
             push(property, if wide { &lower } else { raw });
             return;
         }
@@ -72,8 +71,14 @@ fn append_declaration(decls: &mut Vec<Declaration>, name: &str, raw: &str, impor
     decls.extend(expanded);
 }
 
+/// Values with variables or a colour for each scheme are only known on the
+/// element. `lower` is in lower case.
+pub(crate) fn is_deferred(lower: &str) -> bool {
+    lower.contains("var(") || lower.contains("light-dark(")
+}
+
 fn parse_property_value_ast(property: &Property, value_str: &str) -> CssValue {
-    if value_str.as_bytes().windows(4).any(|s| s.eq_ignore_ascii_case(b"var(")) {
+    if value_str.contains('(') && is_deferred(&to_ascii_lower(value_str)) {
         return CssValue::Keyword(String::from(value_str.trim()));
     }
     let value_ast = parse_value_ast(value_str);

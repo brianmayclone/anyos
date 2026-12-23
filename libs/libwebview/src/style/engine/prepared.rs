@@ -12,9 +12,10 @@ const CUSTOM_IMPORTANT: u8 = 8;
 const BASIS_NORMAL: u8 = 16;
 const BASIS_IMPORTANT: u8 = 32;
 
-/// Relative lengths need the final font size, logical sizes the final axes.
+/// Relative lengths need the final font size, logical sizes the final axes
+/// and light-dark() the final color scheme.
 fn is_basis(property: &Property) -> bool {
-    matches!(property, Property::FontSize | Property::WritingMode | Property::Font)
+    matches!(property, Property::FontSize | Property::WritingMode | Property::ColorScheme | Property::Font)
 }
 
 /// A selector list can match different targets with different specificities.
@@ -1185,6 +1186,39 @@ fn resolve_pseudo_matches(
     Some(alloc::sync::Arc::new(ps))
 }
 
+/// Replace each light-dark() by the colour for the scheme of the element,
+/// https://www.w3.org/TR/css-color-5/#light-dark
+fn pick_scheme(mut text: String, dark: bool) -> String {
+    const NAME: &str = "light-dark(";
+    // Every round removes one, so nested ones end as well.
+    while text.contains('(') {
+        let Some(start) = text.to_ascii_lowercase().find(NAME) else { break };
+        let inner = start + NAME.len();
+        let (mut open, mut comma, mut end) = (1, None, text.len());
+        for (at, byte) in text.bytes().enumerate().skip(inner) {
+            match byte {
+                b'(' => open += 1,
+                b')' => open -= 1,
+                b',' if open == 1 && comma.is_none() => comma = Some(at),
+                _ => {}
+            }
+            if open == 0 {
+                end = at;
+                break;
+            }
+        }
+        // Without a second colour the declaration has no valid value.
+        let picked = match comma {
+            Some(comma) if dark => text[comma + 1..end].trim(),
+            Some(comma) => text[inner..comma].trim(),
+            None => "",
+        };
+        let rest = text.get(end + 1..).unwrap_or("");
+        text = alloc::format!("{}{}{}", &text[..start], picked, rest);
+    }
+    text
+}
+
 fn apply_decl_with_vars(
     style: &mut ComputedStyle,
     decl: &Declaration,
@@ -1200,12 +1234,13 @@ fn apply_decl_with_vars(
     // https://www.w3.org/TR/css-variables-1/#substitute-a-var
     let text = match &decl.value {
         CssValue::Var(..) => custom_property_value_to_string(&decl.value),
-        CssValue::Keyword(text) if text.contains("var(") => Some(text.clone()),
+        CssValue::Keyword(text) if text.contains('(') && crate::css::is_deferred(&text.to_ascii_lowercase()) => Some(text.clone()),
         _ => None,
     };
     let resolved;
     let decl = if let Some(text) = text {
-        let text = resolve_nested_vars(&text, dom, node_id, node_cp, ancestors_cp);
+        let text = resolve_nested_vars(&text, dom, node_id, node_cp, ancestors_cp)
+            .map(|text| pick_scheme(text, style.color_scheme == ColorSchemeVal::Dark));
         let wide = text.as_deref().is_none_or(custom_property_is_wide_keyword);
         if let Some(parts) = text.as_deref().filter(|_| !wide)
             .and_then(|text| crate::css::expand_resolved(&decl.property, text))
