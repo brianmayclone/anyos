@@ -3979,7 +3979,9 @@ pub(crate) fn try_read_user(
     }
     let state = vfs.as_mut()?;
     let file = state.open_files.get(slot as usize)?.as_ref()?;
-    if file.fs_id != 3 || state.pending_for(&file.path).next().is_some() {
+    if file.fs_id != 3 || state.pending_for(&file.path).next().is_some()
+        || file_pages::stored(&file.path)
+    {
         return None;
     }
     let pos = offset.unwrap_or(file.position);

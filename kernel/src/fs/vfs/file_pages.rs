@@ -9,6 +9,8 @@ use core::sync::atomic::{AtomicU64, AtomicUsize};
 
 const PAGE: u64 = 4096;
 static LIVE: AtomicUsize = AtomicUsize::new(0);
+/// How many of them have `stores` set. Only then do reads have to look.
+static STORING: AtomicUsize = AtomicUsize::new(0);
 static FILES: Mutex<Vec<Weak<FilePages>>> = Mutex::new(Vec::new());
 
 pub(crate) struct FilePages {
@@ -27,6 +29,9 @@ impl Drop for FilePages {
         for frame in core::mem::take(&mut *self.frames.lock()).into_values() {
             virtual_mem::release_shared_frame(frame);
         }
+        if *self.stores.get_mut() {
+            STORING.fetch_sub(1, Ordering::Release);
+        }
         LIVE.fetch_sub(1, Ordering::Release);
     }
 }
@@ -41,7 +46,9 @@ impl FilePages {
     }
 
     pub fn note_stores(&self) {
-        self.stores.store(true, Ordering::Release);
+        if !self.stores.swap(true, Ordering::AcqRel) {
+            STORING.fetch_add(1, Ordering::Release);
+        }
     }
 
     /// Exchange the pages of a new mapping for those of the file, and
@@ -151,9 +158,15 @@ pub(super) fn written(slot: FileDescriptor, offset: Option<u64>, data: &[u8]) {
     });
 }
 
+/// Whether reads of this file have to go through `read`.
+pub(super) fn stored(path: &str) -> bool {
+    STORING.load(Ordering::Acquire) != 0
+        && find(path).is_some_and(|f| f.stores.load(Ordering::Acquire))
+}
+
 /// `data` has just been read. Stores into a mapping are newer than the disk.
 pub(super) fn read(slot: FileDescriptor, offset: Option<u64>, data: &mut [u8]) {
-    if !any() || data.is_empty() {
+    if STORING.load(Ordering::Acquire) == 0 || data.is_empty() {
         return;
     }
     let Some((path, position)) = source(slot) else { return };
