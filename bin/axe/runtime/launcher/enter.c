@@ -308,7 +308,13 @@ int main(int argc, char** argv) {
     snprintf(path, sizeof path, "/app/part%d.apk", i);
     code |= code_for(path);
   }
+  // An app made for both processors runs its ARM64 code if that was asked for.
   int arm = code == 1;
+  for (int i = 0; i < n; i++)
+    if (!strcmp(env[i], "AXE_ARM64=1")) {
+      if (code & 1) arm = 1;
+      else env[i] = "AXE_ARM64=0";
+    }
   char* args[14];
   args[a++] = "/apex/com.android.runtime/bin/linker64";
   args[a++] = "/system/bin/app_process64";

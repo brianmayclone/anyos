@@ -116,11 +116,12 @@ final class Packages {
     private static void libraries(File code, File apk) throws Exception {
         String root = "/data/app/" + app.packageName + "/lib";
         try (NativeLibraryHelper.Handle handle = NativeLibraryHelper.Handle.create(code)) {
-            int abi = NativeLibraryHelper.findSupportedAbi(handle, Build.SUPPORTED_ABIS);
-            app.primaryCpuAbi = abi >= 0 ? Build.SUPPORTED_ABIS[abi] : null;
+            String[] abis = "1".equals(System.getenv("AXE_ARM64")) ? new String[] {"arm64-v8a"} : Build.SUPPORTED_ABIS;
+            int abi = NativeLibraryHelper.findSupportedAbi(handle, abis);
+            app.primaryCpuAbi = abi >= 0 ? abis[abi] : null;
             app.nativeLibraryRootDir = root;
             app.nativeLibraryRootRequiresIsa = true;
-            String isa = abi >= 0 && Build.SUPPORTED_ABIS[abi].startsWith("arm64") ? "arm64" : "x86_64";
+            String isa = abi >= 0 && abis[abi].startsWith("arm64") ? "arm64" : "x86_64";
             app.nativeLibraryDir = root + "/" + isa;
             if (abi < 0) return;
             File dir = new File(app.nativeLibraryDir), stamp = new File(dir, ".source");
@@ -129,7 +130,7 @@ final class Packages {
             boolean extract = (app.flags & ApplicationInfo.FLAG_EXTRACT_NATIVE_LIBS) != 0;
             dir.mkdirs();
             if (!extract || (stamp.exists() && identity.equals(android.os.FileUtils.readTextFile(stamp, 0, null)))) return;
-            int status = NativeLibraryHelper.copyNativeBinaries(handle, dir, Build.SUPPORTED_ABIS[abi]);
+            int status = NativeLibraryHelper.copyNativeBinaries(handle, dir, abis[abi]);
             if (status != PackageManager.INSTALL_SUCCEEDED) throw new IllegalStateException("native libraries " + status);
             android.os.FileUtils.stringToFile(stamp, identity);
         }

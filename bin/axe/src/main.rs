@@ -11,6 +11,7 @@ mod session;
 mod signature;
 mod store;
 use anyos_std::{println, process};
+use core::sync::atomic::Ordering;
 
 fn run(path: &str, args: &str) -> ! {
     let tid = process::axe_spawn(path, args);
@@ -149,7 +150,9 @@ fn main() {
             }
         },
         // A package below the runtime's own folder, for tests.
-        ["window", name] => {
+        // "arm64" runs that code of an app which also has some for this processor.
+        ["window", name, arm64 @ ..] if arm64.is_empty() || *arm64 == ["arm64"] => {
+            session::ARM64.store(!arm64.is_empty(), Ordering::Relaxed);
             if let Err(message) = session::run(name, "Android app", &anyos_std::format!("/opt/axe/apps/{name}.apk"), None, None) {
                 println!("AXE_FAILED {}", message);
                 installer::stopped(name, &message);

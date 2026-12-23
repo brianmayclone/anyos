@@ -3,8 +3,10 @@
 //! sends is untrusted: sizes are checked, texts are only shown.
 use anyos_std::net::{LxeBuffer, LxeStream, LXE_MAX_FDS};
 use anyos_std::{format, fs, println, process, sys, vec, String, Vec};
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicBool, Ordering};
 use libanyui_client::{self as ui, dpi, Widget};
+
+pub static ARM64: AtomicBool = AtomicBool::new(false);
 
 pub const ROOTFS: &str = "/System/var/lxe/rootfs";
 pub const BASE: &str = "/opt/axe";
@@ -672,14 +674,15 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Opti
     let data = format!("/home/axe-{}", process::getuid());
     let mut online = network();
     let args = format!(
-        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} AXE_WIDE={}x{} AXE_NETWORK={}{}",
+        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} AXE_WIDE={}x{} AXE_NETWORK={}{}{}",
         dpi::scale_size(w, scale),
         dpi::scale_size(h, scale),
         160 * scale / 100,
         dpi::scale_size(wide.0, scale),
         dpi::scale_size(wide.1, scale),
         online,
-        if document.is_some() { " AXE_OPEN=1" } else { "" }
+        if document.is_some() { " AXE_OPEN=1" } else { "" },
+        if ARM64.load(Ordering::Relaxed) { " AXE_ARM64=1" } else { "" }
     );
     let tid = process::lxe_spawn(&format!("{ROOTFS}{BASE}/enter"), &args);
     if tid == 0 || tid == u32::MAX {
