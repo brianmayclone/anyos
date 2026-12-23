@@ -14,7 +14,12 @@ fn main() {
         anyos_std::println!("open - Open file or application\n\nUsage: open FILE|APP");
         return;
     }
-    let path = raw.trim();
+    // The shell passes quotes on. Names with spaces also work without them.
+    let words = anyos_std::args::tokenize(raw);
+    let path = match words.as_slice() {
+        [name] => name.as_str(),
+        _ => raw.trim(),
+    };
 
     if path.is_empty() {
         anyos_std::println!("Usage: open <file or application>");

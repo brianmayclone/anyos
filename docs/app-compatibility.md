@@ -72,7 +72,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [MATE Calculator 1.26.0-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Calculated 7 × 6 and displayed 42. |
 | [MATE Terminal 1.26.0-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Displayed 42 and a new prompt. Exit codes matched Debian Linux, 255 in factory mode and 0 with `--disable-factory`. |
 | [Meld 3.22.0-2](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Merged a changed line and saved a file with the expected hash. |
-| [Microsoft Teams Web](../apps/store/catalog.tsv) | Linux · LXE | ✓ | ✗ | The Firefox shortcut installs. The page stayed blank or closed before sign-in. |
+| [Microsoft Teams Web](../apps/store/catalog.tsv) | Linux · LXE | ✓ | ? | The Firefox shortcut opened the start page with sign-in. Account access and calls untested. |
 | [Minecraft Launcher](lxe/minecraft.md) | Linux · LXE | ✓ | ? | Updated and reached sign-in. Gameplay remains unverified. |
 | [Minetest 5.6.1](https://github.com/brianmayclone/anyos/issues/1986) | Linux · LXE | ✓ | ✓ | Entered a world and moved the camera with AMD VirGL. |
 | [Mosaic Studio](../examples/compat/mosaic/) | Linux · LXE | ? | ✓ | Edited and saved a pixel-art scene in the sample app. |
@@ -90,7 +90,7 @@ The [Linux](lxe/everyday-apps.md) and [Windows](wxe/everyday-apps.md) test recor
 | [rxvt-unicode 9.30-2+b4](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Ran `echo 42` in urxvt and returned to the prompt. |
 | [Sakura 3.8.6-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Ran `echo 42`, returned to the prompt and exited cleanly. |
 | [SciTE 5.3.3-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Saved four bytes and checked the reopened text. |
-| [Slack](../apps/store/catalog.tsv) | Linux · LXE | ✓ | ✗ | The official Linux package installs. Slack exits before sign-in. |
+| [Slack](../apps/store/catalog.tsv) | Linux · LXE | ✓ | ? | Installed and started from a standard account. Sign-in page verified. Account access untested. |
 | [SpeedCrunch 0.12.0-6](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Calculated 7 × 6 and displayed 42. |
 | [Steam](https://github.com/brianmayclone/anyos/issues/81) | Linux · LXE | ? | ✗ | Reached the animated loading screen. The helper timed out before sign-in. |
 | [sxiv 26-1](lxe/everyday-apps.md) | Linux · LXE | ✓ | ✓ | Switched between images using N and P. |

@@ -27,5 +27,5 @@ limited	claude-desktop	Claude	office	Anthropic desktop app. Welcome screen verif
 limited	claude-code	Claude Code	dev	Coding assistant by Anthropic. Runs in the Terminal. Sign-in and questions tested. Work on projects is unverified.	claude-cli,anthropic-claude-code
 limited	podman	Podman	dev	Debian container CLI. VFS image pulls work. Local containers fail during startup.	libpod
 limited	docker.io	Docker Engine	dev	Debian Docker CLI. The daemon requires a newer Linux ABI. Local pulls and runs fail.	docker,dockerd
-limited	slack-desktop	Slack	office	Team chat and channels. Official Linux package installs. Slack exits before sign-in.	slack,Slack Desktop
-limited	teams-web	Microsoft Teams (Web)	office	Team chat and meetings. Firefox ESR shortcut. The page can stay blank or close before sign-in. Reduced browser protection.	teams,microsoft-teams,Microsoft Teams
+limited	slack-desktop	Slack	office	Team chat and channels. Official Linux package. Sign-in page verified. Account access untested.	slack,Slack Desktop
+limited	teams-web	Microsoft Teams (Web)	office	Team chat and meetings. Firefox ESR shortcut. Start page with sign-in verified. Account access and calls untested. Reduced browser protection.	teams,microsoft-teams,Microsoft Teams
