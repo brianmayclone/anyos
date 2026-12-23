@@ -1,4 +1,4 @@
-//! Intel I219-LM/V (6–11), single-queue polled Ethernet.
+//! Intel I217, I218 and I219, single-queue polled Ethernet.
 mod controller;
 mod pch;
 use super::{dma::Ring, NetworkDriver};
@@ -24,6 +24,7 @@ static BOUND: Spinlock<Option<(Bdf, u16)>> = Spinlock::new(None);
 
 struct Mmio {
     name: &'static str,
+    family: pch::Family,
     regs: DeviceMapping,
     bdf: Bdf,
     original: u16,
@@ -45,6 +46,9 @@ impl Drop for Mmio {
     }
 }
 impl Bus for Mmio {
+    fn family(&self) -> pch::Family {
+        self.family
+    }
     fn read(&self, reg: u32) -> u32 {
         unsafe { self.ptr(reg).read_volatile() }
     }
@@ -139,6 +143,7 @@ fn attach(p: &PciDevice, acpi: Option<&AcpiInfo>) -> pch::Result<()> {
     }
     let bus = Mmio {
         name: pch::name(p.device_id).ok_or("unrecognized PCH")?,
+        family: pch::family(p.device_id).ok_or("unrecognized PCH")?,
         regs,
         bdf,
         original,

@@ -44,6 +44,9 @@ struct Model {
     master_transitions: Vec<bool>,
     words: Vec<u32>,
     phy: [u16; 32],
+    upper: std::collections::HashMap<(u16, usize), u16>,
+    page: u16,
+    family: Family,
     wait: Cell<u64>,
     fault: Option<u32>,
     ignore: Option<u32>,
@@ -58,6 +61,9 @@ impl Model {
             master_transitions: Vec::new(),
             words: vec![0; 0x6000 / 4],
             phy: [0; 32],
+            upper: Default::default(),
+            page: 0,
+            family: Family::Cannon,
             wait: Cell::new(0),
             fault: None,
             ignore: None,
@@ -73,6 +79,9 @@ impl Model {
     }
 }
 impl Bus for Model {
+    fn family(&self) -> Family {
+        self.family
+    }
     fn read(&self, reg: u32) -> u32 {
         self.words[(reg / 4) as usize]
     }
@@ -101,11 +110,20 @@ impl Bus for Model {
         }
         let addr = (value >> 21) & 31;
         let r = ((value >> 16) & 31) as usize;
-        assert_eq!(addr, if r == 31 { 1 } else { 2 });
-        if value & (1 << 26) != 0 {
-            self.phy[r] = value as u16
+        assert_eq!(addr, if r == 31 || r > 15 && self.page >= 768 { 1 } else { 2 });
+        if r == 31 {
+            self.page = value as u16 >> 5;
         }
-        self.words[(reg / 4) as usize] = value | 1 << 28 | u32::from(self.phy[r]);
+        let page = self.page;
+        let slot = match (r, page) {
+            (0..=15 | 31, _) | (_, 0) => &mut self.phy[r],
+            _ => self.upper.entry((page, r)).or_default(),
+        };
+        if value & (1 << 26) != 0 {
+            *slot = value as u16
+        }
+        let result = u32::from(*slot);
+        self.words[(reg / 4) as usize] = value | 1 << 28 | result;
     }
     fn set_bus_master(&mut self, enable: bool) -> bool {
         if self.master_fail == Some(enable) {
@@ -142,9 +160,9 @@ fn pci_preflight_is_specific_and_bounded() {
     assert_eq!(pci_base(|o| config[o as usize / 4]), Some(0xf0000000));
     for (i, v) in [
         (0, 0x0d4f1002),
-        (0, 0x0d538086),
-        (0, 0x0d558086),
-        (0, 0x15e38086),
+        (0, 0x15338086),
+        (0, 0x125b8086),
+        (0, 0x15f38086),
         (1, u32::MAX),
         (0, 0x100e8086),
         (2, 0x02800000),
@@ -370,21 +388,17 @@ fn failed_resume_or_doorbell_stops_both_engines() {
 
 #[test]
 fn cnp_family_copper_tx_rx() {
-    for (variant, lm, v) in [
-        (6, 0x15bd, 0x15be),
-        (7, 0x15bb, 0x15bc),
-        (8, 0x15df, 0x15e0),
-        (9, 0x15e1, 0x15e2),
-        (10, 0x0d4e, 0x0d4f),
-        (11, 0x0d4c, 0x0d4d),
+    for (lm, v) in [
+        (0x15bd, 0x15be),
+        (0x15bb, 0x15bc),
+        (0x15df, 0x15e0),
+        (0x15e1, 0x15e2),
+        (0x0d4e, 0x0d4f),
+        (0x0d4c, 0x0d4d),
     ] {
-        for (id, kind) in [(lm, "LM"), (v, "V")] {
+        for id in [lm, v] {
             let config = config(id);
             assert_eq!(pci_base(|o| config[o as usize / 4]), Some(0xf0000000));
-            assert_eq!(
-                name(id).unwrap(),
-                format!("Intel Ethernet Connection ({variant}) I219-{kind}")
-            );
             let mut nic = running();
             let mut packet = [0u8; 64];
             packet[0..6].copy_from_slice(&nic.mac);
@@ -490,4 +504,80 @@ fn stays_off_while_firmware_holds_the_phy_after_waking() {
         nic.resume().unwrap();
         assert!(nic.enabled);
     }
+}
+
+#[test]
+fn every_generation_is_known_once() {
+    use Family::*;
+    for (family, count) in [(Lynx, 8), (Sunrise, 11), (Cannon, 28), (Meteor, 16)] {
+        let ids = (0..=u16::MAX).filter(|&id| crate::family(id) == Some(family));
+        assert_eq!(ids.count(), count, "{family:?}");
+    }
+    assert_eq!(name(0x153a), Some("Intel Ethernet Connection I217"));
+    assert_eq!(name(0x15a1), Some("Intel Ethernet Connection I218"));
+    assert_eq!(name(0x57ba), Some("Intel Ethernet Connection I219"));
+    assert_eq!(name(0x15f3), None); // I225
+}
+#[test]
+fn sunrise_sends_with_two_open_requests() {
+    for (family, corrupted, requests) in [
+        (Family::Lynx, 0, 3),
+        (Family::Sunrise, 1 << 16, 2),
+        (Family::Cannon, 0, 3),
+        (Family::Meteor, 0, 3),
+    ] {
+        let mut m = Model::new();
+        m.family = family;
+        m.write(TX + 0x40, 3 << 28);
+        let nic = setup(m).unwrap();
+        assert_eq!(nic.bus.read(0xf28), corrupted);
+        assert_eq!(nic.bus.read(TX + 0x40), 0x0d80_0000 | requests << 28);
+    }
+}
+#[test]
+fn timing_follows_the_link_speed() {
+    // Status, gap between frames, latency, clock gate, FIFO distance
+    for (status, gap, latency, clock, distance) in [
+        (0x02, 0xff, 0, 0x3e8, 0xc023),
+        (0x43, 0x0c, 1, 0x3e8, 0xc023),
+        (0x83, 0x08, 1, 0xfa, 0x18 << 2),
+    ] {
+        let mut nic = setup(Model::new()).unwrap();
+        nic.start().unwrap();
+        nic.poll(&mut Vec::new());
+        assert!(nic.bus.upper.is_empty());
+        nic.bus.write(STATUS, status);
+        nic.poll(&mut Vec::new());
+        assert_eq!(nic.bus.read(TIPG) & 0x3ff, gap);
+        assert_eq!((nic.bus.phy[16], nic.bus.phy[17]), (0xb20c, latency));
+        assert_eq!(nic.bus.upper[&(772, 28)], clock);
+        assert_eq!(nic.bus.upper[&(776, 20)], distance);
+        assert_eq!(nic.bus.upper.get(&(770, 17)).copied(), (status & 0x80 != 0).then_some(0x200));
+        assert_eq!(nic.bus.read(EXTCNF) & 32, 0);
+        // Once for each change of the link
+        let commands = nic.bus.commands.len();
+        nic.poll(&mut Vec::new());
+        assert_eq!(nic.bus.commands.len(), commands);
+    }
+}
+#[test]
+fn timing_waits_for_the_firmware() {
+    let mut nic = running();
+    nic.bus.write(EXTCNF, 0x20);
+    let commands = nic.bus.commands.len();
+    nic.poll(&mut Vec::new());
+    assert_eq!(nic.bus.commands.len(), commands);
+    nic.bus.write(EXTCNF, 0);
+    nic.poll(&mut Vec::new());
+    assert!(nic.bus.commands.len() > commands);
+}
+#[test]
+fn core_ultra_sleeps_less_deeply() {
+    let mut m = Model::new();
+    m.family = Family::Meteor;
+    m.upper.insert((770, 21), 0x1fc1);
+    m.write(0x5bc0, 0x00c0_0001);
+    let nic = setup(m).unwrap();
+    assert_eq!(nic.bus.read(0x5bc0), 0x0080_0001);
+    assert_eq!(nic.bus.upper[&(770, 21)], 0x1f01);
 }

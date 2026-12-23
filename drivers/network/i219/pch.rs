@@ -1,24 +1,41 @@
-//! Cannon, Ice and Comet Lake PCH-LAN. Register definitions cross-checked against the Intel
-//! e1000e CNP board in Linux v6.8 (ich8lan.c, phy.c, regs.h and defines.h).
+//! Network controllers inside Intel chipsets, from 8 Series (I217) to today
+//! (I219). Register definitions cross-checked against Intel's e1000e in Linux
+//! v6.8 and its BSD licensed counterpart in FreeBSD (e1000_ich8lan.c).
 //! Only take over D0, firmware-initialized copper devices. A global reset
 //! would also affect the shared PHY and require the PCH descriptor flush.
-/// PCI IDs selected by e1000e's board_pch_cnp (v6.8 netdev.c, hw.h).
-/// The adjacent Comet Lake (12) IDs use board_pch_spt, a different path.
+
+/// Generations that need different settings, oldest first.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub enum Family {
+    /// 8 and 9 Series: I217 and I218
+    Lynx,
+    /// 100 and 200 Series, and some 400 Series boards
+    Sunrise,
+    /// 300 to 700 Series
+    Cannon,
+    /// Core Ultra
+    Meteor,
+}
+
+pub fn family(id: u16) -> Option<Family> {
+    Some(match id {
+        0x153a | 0x153b | 0x155a | 0x1559 | 0x15a0..=0x15a3 => Family::Lynx,
+        0x156f | 0x1570 | 0x15b7..=0x15b9 | 0x15d6..=0x15d8 | 0x15e3 | 0x0d53 | 0x0d55 => {
+            Family::Sunrise
+        }
+        0x15bb..=0x15be | 0x15df..=0x15e2 | 0x0d4c..=0x0d4f => Family::Cannon,
+        0x15f4 | 0x15f5 | 0x15f9..=0x15fc => Family::Cannon,
+        0x1a1c..=0x1a1f | 0x550c | 0x550d | 0x0dc5..=0x0dc8 => Family::Cannon,
+        0x550a | 0x550b | 0x550e..=0x5511 | 0x57a0 | 0x57a1 | 0x57b3..=0x57ba => Family::Meteor,
+        _ => return None,
+    })
+}
+
 pub fn name(id: u16) -> Option<&'static str> {
     Some(match id {
-        0x15bd => "Intel Ethernet Connection (6) I219-LM",
-        0x15be => "Intel Ethernet Connection (6) I219-V",
-        0x15bb => "Intel Ethernet Connection (7) I219-LM",
-        0x15bc => "Intel Ethernet Connection (7) I219-V",
-        0x15df => "Intel Ethernet Connection (8) I219-LM",
-        0x15e0 => "Intel Ethernet Connection (8) I219-V",
-        0x15e1 => "Intel Ethernet Connection (9) I219-LM",
-        0x15e2 => "Intel Ethernet Connection (9) I219-V",
-        0x0d4e => "Intel Ethernet Connection (10) I219-LM",
-        0x0d4f => "Intel Ethernet Connection (10) I219-V",
-        0x0d4c => "Intel Ethernet Connection (11) I219-LM",
-        0x0d4d => "Intel Ethernet Connection (11) I219-V",
-        _ => return None,
+        0x153a | 0x153b => "Intel Ethernet Connection I217",
+        0x155a | 0x1559 | 0x15a0..=0x15a3 => "Intel Ethernet Connection I218",
+        _ => family(id).map(|_| "Intel Ethernet Connection I219")?,
     })
 }
 
@@ -100,6 +117,7 @@ pub fn pci_base(read: impl Fn(u8) -> u32) -> Option<u64> {
 }
 
 pub trait Bus {
+    fn family(&self) -> Family;
     fn read(&self, reg: u32) -> u32;
     fn write(&mut self, reg: u32, value: u32);
     fn set_bus_master(&mut self, enable: bool) -> bool;
@@ -200,20 +218,108 @@ pub fn prepare(bus: &mut impl Bus) -> Result<[u8; 6]> {
         let ownership = bus.read(EXTCNF);
         if ownership & SWFLAG == 0 {
             bus.write(EXTCNF, ownership | SWFLAG);
-            let result = copper(bus);
-            let held = bus.read(EXTCNF);
-            if held == u32::MAX || held & SWFLAG == 0 {
-                return Err("PHY arbitration lost");
-            }
-            bus.write(EXTCNF, held & !SWFLAG);
-            if bus.read(EXTCNF) & SWFLAG != 0 {
-                return Err("PHY release failed");
-            }
+            let result = copper(bus).and_then(|_| power_states(bus));
+            release(bus)?;
             return result.map(|_| mac);
         }
         bus.wait_us(1000);
     }
     Err("firmware owns PHY")
+}
+
+fn release(bus: &mut impl Bus) -> Result<()> {
+    let held = bus.read(EXTCNF);
+    if held == u32::MAX || held & SWFLAG == 0 {
+        return Err("PHY arbitration lost");
+    }
+    bus.write(EXTCNF, held & !SWFLAG);
+    if bus.read(EXTCNF) & SWFLAG != 0 {
+        return Err("PHY release failed");
+    }
+    Ok(())
+}
+
+/// Registers above 15 are paged. The upper pages belong to PHY 1.
+fn paged(bus: &mut impl Bus, page: u32, reg: u32, change: impl Fn(u16) -> u16) -> Result<()> {
+    let addr = if page >= 768 { 1 } else { 2 };
+    mdio(bus, 1, 31, Some((page << 5) as u16))?;
+    let old = mdio(bus, addr, reg, None)?;
+    if old == u16::MAX {
+        return Err("invalid PHY register");
+    }
+    let new = change(old);
+    if new != old {
+        mdio(bus, addr, reg, Some(new))?;
+    }
+    Ok(())
+}
+
+const FEXTNVM12: u32 = 0x5bc0;
+
+/// The clocks of MAC and PHY lose each other on Core Ultra unless the PHY
+/// sleeps less deeply and gets more time to wake.
+fn power_states(bus: &mut impl Bus) -> Result<()> {
+    if bus.family() < Family::Meteor {
+        return Ok(());
+    }
+    bus.update(FEXTNVM12, 0x00c0_0000, 0x0080_0000);
+    bus.wait_us(1000);
+    paged(bus, 770, 21, |v| v & !0x0fc0 | 0x0f00)
+}
+
+pub const TIPG: u32 = 0x410;
+/// Link up, full duplex and speed
+pub const LINK: u32 = 0xc3;
+
+/// Timing that depends on the negotiated speed. Without it frames get lost.
+/// Returns false while the firmware uses the PHY.
+pub fn tune(bus: &mut impl Bus, link: u32) -> Result<bool> {
+    let held = bus.read(EXTCNF);
+    if management_busy(bus) || held & SWFLAG != 0 {
+        return Ok(false);
+    }
+    bus.write(EXTCNF, held | SWFLAG);
+    if bus.read(EXTCNF) & SWFLAG == 0 {
+        return Ok(false);
+    }
+    let result = tune_owned(bus, link);
+    release(bus)?;
+    result.map(|_| true)
+}
+
+fn tune_owned(bus: &mut impl Bus, link: u32) -> Result<()> {
+    let family = bus.family();
+    let full = link & 1 != 0;
+    let gigabit = link & 0x80 != 0;
+    let slowest = link & 0xc0 == 0;
+    let (gap, latency) = match (full, gigabit) {
+        (false, false) if slowest => (0xff, 0),
+        (true, false) if family >= Family::Sunrise => (0xc, 1),
+        _ => (8, 1),
+    };
+    bus.update(TIPG, 0x3ff, gap);
+    // Receive latency, an extended register behind an address and data pair.
+    mdio(bus, 1, 31, Some(0))?;
+    mdio(bus, 2, 16, Some(0xb20c))?;
+    mdio(bus, 2, 17, Some(latency))?;
+    let clock = match (gigabit, family) {
+        (false, _) => 0x3e8,
+        (true, Family::Meteor) => 0x1d5,
+        (true, _) => 0xfa,
+    };
+    paged(bus, 772, 28, |v| v & !0x7ff | clock)?;
+    if gigabit {
+        paged(bus, 770, 17, |v| v | 0x200)?;
+    }
+    if family >= Family::Sunrise {
+        paged(bus, 776, 20, |v| match gigabit {
+            true if v >> 2 & 0x3ff < 0x18 => v & !0xffc | 0x18 << 2,
+            true => v,
+            false => 0xc023,
+        })?;
+    }
+    bus.update(0x24, 0, 7); // Beacon duration of 8 us
+    Ok(())
 }
 
 /// Give up rings of ours that a sleep left in place, and give an adapter that
@@ -346,14 +452,19 @@ pub fn configure(bus: &mut impl Bus, rx: u64, tx: u64, len: u32) -> Result<()> {
         return Err("PCH receive filtering mode not latched");
     }
 
-    // CNP arbitration and descriptor-count quirks, including the idle sibling.
+    // Arbitration and descriptor-count quirks, including the idle sibling.
     for q in [TX, TX + 0x100] {
         bus.update(q + 0x28, 0x003f003f, 0x0141001f);
     }
     bus.update(TX + 0x40, 0, 0x0d800000);
+    if bus.family() == Family::Sunrise {
+        // These chips corrupt or hang the sender with three open requests.
+        bus.update(0xf28, 0, 1 << 16);
+        bus.update(TX + 0x40, 3 << 28, 2 << 28);
+    }
     let mulr = bus.read(TCTL) & (1 << 28);
     bus.update(TX + 0x140, 1 << 28, 0x45000000 | ((1 << 28) ^ mulr));
-    bus.write(0x410, 8 | (8 << 10) | (6 << 20));
+    bus.write(TIPG, 8 | (8 << 10) | (6 << 20));
     bus.write(TCTL, mulr | 1 << 24 | 63 << 12 | 15 << 4 | 8);
     // Strip CRC, accept broadcast, 2048-byte buffers.
     let rx_mode = (1 << 26) | (1 << 15);

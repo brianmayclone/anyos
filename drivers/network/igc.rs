@@ -111,11 +111,10 @@ struct IgcState {
     tx_next: usize,
 }
 
-// Keep existing I210/I211 and chipset probes, but never probe an unknown
+// Chipset LAN belongs to the i219 driver. Never probe an unknown
 // Intel NIC by vendor alone. Exclude blank-NVM provisioning IDs.
 pub(crate) const PCI_IDS: &[u16] = &[
     0x1533, 0x1539, 0x15f6, // I210 and I211
-    0x15b7, 0x15b8, 0x15f4, 0x15f5, 0x15f9, 0x15fa, 0x15fb, 0x15fc, // chipset LAN
     0x15f2, 0x15f3, 0x15f8, 0x3100, 0x3101, 0x5502, 0x0d9f, // I225
     0x125b, 0x125c, 0x125d, 0x3102, 0x5503, // I226
     0x15f7, 0x125e, // I220 and I221

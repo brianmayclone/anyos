@@ -28,6 +28,8 @@ pub struct Controller<B: Bus> {
     sent: usize,
     completed: usize,
     fragment: bool,
+    /// Link the timing was set for, and failed attempts
+    tuned: (u32, u8),
 }
 
 /// Fresh rings on a quiet adapter. The engines stay off.
@@ -47,6 +49,7 @@ fn arm<B: Bus>(bus: &mut B, rx: &Queue, tx: &Queue) -> Result<()> {
 
 impl<B: Bus> Controller<B> {
     pub fn new(mut bus: B, rx: Queue, tx: Queue) -> Result<Self> {
+        connect(&mut bus)?;
         let mac = prepare(&mut bus)?;
         quiesce(&mut bus)?;
         if let Err(error) = arm(&mut bus, &rx, &tx) {
@@ -71,6 +74,7 @@ impl<B: Bus> Controller<B> {
             sent: 0,
             completed: 0,
             fragment: false,
+            tuned: (0, 0),
         })
     }
 
@@ -103,6 +107,7 @@ impl<B: Bus> Controller<B> {
         quiesce(&mut self.bus)?;
         arm(&mut self.bus, &self.rx, &self.tx)?;
         (self.received, self.sent, self.completed, self.fragment) = (0, 0, 0, false);
+        self.tuned = (0, 0);
         self.start()
     }
     pub fn enable(&mut self, on: bool) {
@@ -185,10 +190,27 @@ impl<B: Bus> Controller<B> {
         true
     }
 
+    fn follow_link(&mut self) {
+        let status = self.bus.read(STATUS);
+        if status == u32::MAX || status & 2 == 0 {
+            self.tuned = (0, 0);
+            return;
+        }
+        let (link, failed) = self.tuned;
+        if link == status & LINK || failed == u8::MAX {
+            return;
+        }
+        self.tuned = match tune(&mut self.bus, status) {
+            Ok(true) => (status & LINK, 0),
+            _ => (link, failed + 1),
+        };
+    }
+
     pub fn poll(&mut self, out: &mut Vec<Vec<u8>>) {
         if !self.enabled {
             return;
         }
+        self.follow_link();
         self.reap();
         let mut tail = None;
         for _ in 0..N {
