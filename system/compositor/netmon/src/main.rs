@@ -416,7 +416,9 @@ fn main() {
         // handler before poll() sees it. Compare the actual link every turn.
         let icon = panel::icon_state(&menu);
         if old_icon != Some(icon) {
-            let pixels = status::render(icon.0, icon.1);
+            let mut pixels = [0; 48 * 48];
+            tray::Surface::icon(&mut pixels)
+                .shape(8, 8, 8, icon.1 | 0xff00_0000, |x, y| status::inside(icon.0, x, y));
             if client.try_set_icon(ICON_ID, &pixels) {
                 old_icon = Some(icon);
             }

@@ -299,19 +299,18 @@ impl MenuBar {
         owner_tid: u32,
         icon_id: u32,
         pixel_data: &[u32],
+        side: u32,
         screen_width: u32,
     ) -> bool {
-        if pixel_data.len() < 256 {
-            return false;
-        }
         // Upsert: if icon already exists, update its pixels in-place
         if let Some(existing) = self
             .status_icons
             .iter_mut()
             .find(|i| i.owner_tid == owner_tid && i.icon_id == icon_id)
         {
-            if existing.pixels != pixel_data[..256] {
-                existing.pixels.copy_from_slice(&pixel_data[..256]);
+            if existing.pixels != pixel_data {
+                existing.pixels = pixel_data.to_vec();
+                existing.side = side;
                 existing.scaled.clear();
                 existing.refresh_raster();
             }
@@ -321,13 +320,11 @@ impl MenuBar {
             return false;
         }
 
-        let mut pixels = [0u32; 256];
-        pixels.copy_from_slice(&pixel_data[..256]);
-
         self.status_icons.push(StatusIcon {
             owner_tid,
             icon_id,
-            pixels,
+            pixels: pixel_data.to_vec(),
+            side,
             scaled: Vec::new(),
         });
         self.recompute_status_positions(screen_width);

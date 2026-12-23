@@ -49,7 +49,7 @@ const INPUTMON_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
 const INPUTMON_SCHEMA: ServiceSchema<'static> = ServiceSchema::new("inputmon", &INPUTMON_MANIFEST);
 
 fn draw_layout_icon(
-    pixels: &mut [u32; 256],
+    pixels: &mut tray::Icon,
     layouts: &[anyos_std::kbd::LayoutInfo],
     current_id: u32,
 ) {
@@ -222,7 +222,7 @@ fn main() {
     let layout_count = anyos_std::kbd::list_layouts(&mut layouts) as usize;
     let mut current_id = anyos_std::kbd::get_layout();
 
-    let mut icon_pixels = [0u32; 256];
+    let mut icon_pixels = [0u32; 48 * 48];
     draw_layout_icon(&mut icon_pixels, &layouts[..layout_count], current_id);
     client.set_icon(ICON_ID, &icon_pixels);
 

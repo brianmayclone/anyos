@@ -135,6 +135,12 @@ pub struct LibcompositorExports {
 
     // Appended in v1, entry 30. Check num_exports before use.
     pub try_add_status_icon: Option<extern "C" fn(u32, u32, *const u32) -> u32>,
+
+    pub set_clipboard_html: usize,
+    pub get_clipboard_html: usize,
+
+    // Entry 33. Check num_exports before use.
+    pub add_sized_status_icon: Option<extern "C" fn(u32, u32, *const u32, u32) -> u32>,
 }
 
 /// Get a reference to the libcompositor export table.

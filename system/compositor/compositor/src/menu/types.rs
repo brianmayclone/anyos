@@ -205,34 +205,40 @@ pub struct OpenDropdown {
 pub struct StatusIcon {
     pub owner_tid: u32,
     pub icon_id: u32,
-    pub pixels: [u32; 256],
+    pub pixels: Vec<u32>,
+    /// Pixels per side: 16, or more for icons that stay sharp when scaled.
+    pub side: u32,
     pub(super) scaled: Vec<u32>,
 }
 
 impl StatusIcon {
-    /// Clients always send a 16x16 icon. Retain the source across DPI
-    /// changes and reuse the scaled raster on unrelated menu redraws.
+    /// Retain the source across DPI changes and reuse the scaled raster on
+    /// unrelated menu redraws.
     pub(super) fn refresh_raster(&mut self) {
-        let size = status_icon_size() as u32;
-        let count = (size * size) as usize;
-        if self.scaled.len() == count { return; }
-        self.scaled.resize(count, 0);
-        let (w,h) = super::layout::artwork_size(&self.pixels, size);
-        if w == 0 { return; }
-        if !libimage_client::trim_and_scale(&self.pixels, 16, 16, &mut self.scaled, w, h) {
-            self.scaled.clear();
+        let slot = status_icon_size() as u32;
+        if self.scaled.len() == (slot * slot) as usize {
             return;
         }
-        // Expand tightly packed rows in reverse, retaining transparent margins.
-        let (dx,dy) = ((size-w)/2,(size-h)/2);
-        for y in (0..h).rev() {
-            let from = (y*w) as usize;
-            let to = ((y+dy)*size+dx) as usize;
-            self.scaled.copy_within(from..from+w as usize,to);
-            self.scaled[to-dx as usize..to].fill(0);
-            self.scaled[to+w as usize..((y+dy+1)*size) as usize].fill(0);
+        self.scaled = alloc::vec![0; (slot * slot) as usize];
+        let (x, y, w, h) = super::layout::artwork(&self.pixels, self.side);
+        let (dw, dh) = super::layout::fit_artwork(w, h, slot);
+        if dw == 0 {
+            return;
         }
-        self.scaled[..(dy*size) as usize].fill(0);
+        let raster = if w >= dw && h >= dh {
+            super::layout::shrink(&self.pixels, self.side, (x, y, w, h), (dw, dh))
+        } else {
+            let mut raster = alloc::vec![0; (dw * dh) as usize];
+            if !libimage_client::trim_and_scale(&self.pixels, self.side, self.side, &mut raster, dw, dh) {
+                return;
+            }
+            raster
+        };
+        let (left, top) = ((slot - dw) / 2, (slot - dh) / 2);
+        for (row, line) in raster.chunks_exact(dw as usize).enumerate() {
+            let to = ((row as u32 + top) * slot + left) as usize;
+            self.scaled[to..to + line.len()].copy_from_slice(line);
+        }
     }
 }
 

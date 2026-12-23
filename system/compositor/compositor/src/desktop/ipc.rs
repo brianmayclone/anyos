@@ -333,13 +333,21 @@ impl Desktop {
                 let shm_id = cmd[3];
                 let target = self.get_ipc_target_for_tid(app_tid);
                 let reply = |accepted: bool| {
-                    (cmd[4] == 1).then_some((
+                    (cmd[4] & 1 != 0).then_some((
                         target,
                         [proto::RESP_STATUS_ICON, app_tid, icon_id, shm_id, accepted as u32],
                     ))
                 };
                 if shm_id == 0 {
                     anyos_std::println!("[ipc] ADD_STATUS_ICON rejected: shm_id=0 tid={}", app_tid);
+                    return reply(false);
+                }
+                // Bits 8 to 15 hold the pixels per side. Without them it is 16.
+                let side = match cmd[4] >> 8 & 0xFF {
+                    0 => 16,
+                    side => side,
+                };
+                if !(16..=64).contains(&side) || anyos_std::ipc::shm_size(shm_id) < side * side * 4 {
                     return reply(false);
                 }
                 let shm_addr = anyos_std::ipc::shm_map(shm_id);
@@ -351,10 +359,10 @@ impl Desktop {
                     return reply(false);
                 }
                 let pixel_data =
-                    unsafe { core::slice::from_raw_parts(shm_addr as *const u32, 256) };
+                    unsafe { core::slice::from_raw_parts(shm_addr as *const u32, (side * side) as usize) };
                 let accepted = self
                     .menu_bar
-                    .add_status_icon(app_tid, icon_id, pixel_data, self.screen_width);
+                    .add_status_icon(app_tid, icon_id, pixel_data, side, self.screen_width);
                 if accepted {
                     self.draw_menubar();
                     self.compositor.add_damage(Rect::new(

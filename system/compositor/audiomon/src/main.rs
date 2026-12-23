@@ -13,7 +13,7 @@ use libcompositor_client::{
     TrayClient, EVT_FOCUS_LOST, EVT_KEY_DOWN, EVT_MOUSE_DOWN, EVT_MOUSE_MOVE, EVT_MOUSE_UP,
     EVT_STATUS_ICON_CLICK, EVT_WINDOW_CLOSE,
 };
-use tray::Popup;
+use tray::{Popup, Surface};
 
 const ICON: u32 = 1;
 const WIDTH: u32 = 290;
@@ -21,48 +21,41 @@ const ROW: i32 = 62;
 const LEFT: i32 = 60;
 const RIGHT: i32 = WIDTH as i32 - 24;
 
-// Four samples per axis keep the speaker and concentric waves legible
-// in the small 16 px status slot. The same glyph serves as the mute button.
-fn speaker(x: i32, y: i32, level: u8) -> bool {
-    let dy = (y - 32).abs();
-    if (5..18).contains(&x) && dy <= 10 || (17..32).contains(&x) && dy <= x - 7 {
+// The coordinates of the audio symbols are quarters of a logical pixel in the
+// 16 px status slot. The same symbols serve as the mute buttons.
+fn speaker(x: f32, y: f32, level: u8) -> bool {
+    let dy = (y - 32.0).abs();
+    if (5.0..18.0).contains(&x) && dy <= 10.0 || (17.0..32.0).contains(&x) && dy <= x - 7.0 {
         return true;
     }
     if level == 0 {
-        return (38..60).contains(&x) && (dy - (x - 49).abs()).abs() <= 3;
+        return (38.0..60.0).contains(&x) && (dy - (x - 49.0).abs()).abs() <= 3.0;
     }
-    let r = (x - 25) * (x - 25) + dy * dy;
-    dy * 5 <= (x - 25) * 4
-        && ((196..=361).contains(&r)
-            || level > 33 && (529..=784).contains(&r)
-            || level > 66 && (1024..=1369).contains(&r))
+    let r = (x - 25.0) * (x - 25.0) + dy * dy;
+    dy * 5.0 <= (x - 25.0) * 4.0
+        && ((196.0..=361.0).contains(&r)
+            || level > 33 && (529.0..=784.0).contains(&r)
+            || level > 66 && (1024.0..=1369.0).contains(&r))
 }
 
-fn glyph(input: bool, level: u8, color: u32) -> [u32; 256] {
-    let mut px = [0; 256];
-    for y in 0..64i32 {
-        for x in 0..64i32 {
-            let dx = x - 32;
-            let r = dx * dx + (y - 29) * (y - 29);
-            let ink = if !input {
-                speaker(x, y, level)
-            } else {
-                dx * dx + (y - y.clamp(14, 29)).pow(2) <= 100
-                    || (y >= 29 && (256..=441).contains(&r))
-                    || (y >= 23 && y < 29 && (16..=21).contains(&dx.abs()))
-                    || (y >= 47 && y <= 58 && dx.abs() < 3)
-                    || ((56..=60).contains(&y) && dx.abs() <= 12)
-                    || (level == 0 && (6..58).contains(&x) && (x - y).abs() < 4)
-            };
-            if ink {
-                px[(y / 4 * 16 + x / 4) as usize] += 1;
-            }
-        }
-    }
-    for p in &mut px {
-        *p = ((*p * 255 / 16) << 24) | (color & 0xffffff);
-    }
-    px
+fn microphone(x: f32, y: f32, level: u8) -> bool {
+    let dx = x - 32.0;
+    let r = dx * dx + (y - 29.0) * (y - 29.0);
+    let dy = y - y.clamp(14.0, 29.0);
+    dx * dx + dy * dy <= 100.0
+        || (y >= 29.0 && (256.0..=441.0).contains(&r))
+        || ((23.0..29.0).contains(&y) && (16.0..=21.0).contains(&dx.abs()))
+        || ((47.0..=58.0).contains(&y) && dx.abs() < 3.0)
+        || ((56.0..=60.0).contains(&y) && dx.abs() <= 12.0)
+        || (level == 0 && (6.0..58.0).contains(&x) && (x - y).abs() < 4.0)
+}
+
+/// Draw a symbol of 16 logical pixels around a point.
+fn glyph(s: &mut Surface, x: i32, y: i32, input: bool, level: u8, color: u32) {
+    s.shape(x, y, 8, color, |x, y| {
+        let (x, y) = (x as f32 / 4.0 + 32.0, y as f32 / 4.0 + 32.0);
+        if input { microphone(x, y, level) } else { speaker(x, y, level) }
+    });
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -174,25 +167,8 @@ fn draw(win: &Popup, levels: Levels, light: bool) {
         let v = levels.value(row);
         let center = y + ROW / 2;
         s.fill_circle_aa(31, center, 16, if v == 0 { 0xffca404e } else { button });
-        let icon = glyph(!levels.has_audio || row != 0, v, if v == 0 { 0xffffffff } else { fg });
-        for (i, p) in icon.iter().enumerate() {
-            let alpha = p >> 24;
-            if alpha == 0 {
-                continue;
-            }
-            let base = if v == 0 { 0xffca404eu32 } else { button };
-            let channel = |shift: u32| {
-                ((((p >> shift) & 255) * alpha + ((base >> shift) & 255) * (255 - alpha)) / 255)
-                    << shift
-            };
-            s.fill_rect(
-                23 + (i % 16) as i32,
-                center - 8 + (i / 16) as i32,
-                1,
-                1,
-                0xff000000 | channel(0) | channel(8) | channel(16),
-            );
-        }
+        let ink = if v == 0 { 0xffffffff } else { fg };
+        glyph(&mut s, 31, center, !levels.has_audio || row != 0, v, ink);
         let number = anyos_std::format!("{} %", v);
         let right = WIDTH as i32 - 17 - s.text_width(0, 12, &number) as i32;
         s.text(LEFT, y + 19 - s.line_height(0, 14) / 2, fg, 0, 14, label);
@@ -226,18 +202,12 @@ fn indicator(r: audio::CaptureRequest) -> u32 {
     }
 }
 
-fn camera_icon(color: u32) -> [u32; 256] {
-    let mut px = [0; 256];
-    for y in 4..13i32 {
-        for x in 0..16i32 {
-            let dx = x - x.clamp(3, 8);
-            let dy = y - y.clamp(6, 10);
-            if dx * dx + dy * dy <= 5 || ((12..15).contains(&x) && (y - 8).abs() <= x - 11) {
-                px[(y * 16 + x) as usize] = color;
-            }
-        }
-    }
-    px
+fn camera(s: &mut Surface, color: u32) {
+    s.shape(8, 8, 8, color, |x, y| {
+        let (x, y) = (x as f32 / 16.0 + 8.0, y as f32 / 16.0 + 8.5);
+        let (dx, dy) = (x - x.clamp(3.5, 8.5), y - y.clamp(6.5, 10.5));
+        dx * dx + dy * dy <= 5.8 || (12.0..15.0).contains(&x) && (y - 8.5).abs() <= x - 11.0
+    });
 }
 
 fn main() {
@@ -276,23 +246,19 @@ fn main() {
                 levels = next;
                 if let Some(v) = levels {
                     let ink = if light { 0xff1d1d1f } else { 0xfff1f1f4 };
-                    let mut px = if v.capture.is_some_and(|r| r.camera) {
-                        camera_icon(ink)
+                    let mut px = [0; 48 * 48];
+                    let mut icon = Surface::icon(&mut px);
+                    if v.capture.is_some_and(|r| r.camera) {
+                        camera(&mut icon, ink);
                     } else {
-                        glyph(!v.has_audio, v.value(0), ink)
-                    };
+                        glyph(&mut icon, 8, 8, !v.has_audio, v.value(0), ink);
+                    }
                     if let Some(r) = v.capture {
                         if changed && !r.active {
                             popup = Popup::open(&client, WIDTH, v.height(), 1);
                             prompt_time = anyos_std::sys::uptime_ms();
                         }
-                        for y in 0..6i32 {
-                            for x in 10..16i32 {
-                                if (2 * x - 25).pow(2) + (2 * y - 5).pow(2) <= 32 {
-                                    px[(y * 16 + x) as usize] = indicator(r);
-                                }
-                            }
-                        }
+                        icon.shape(13, 3, 3, indicator(r), |x, y| x * x + y * y <= 45 * 45);
                     }
                     if let Some(r) = v.capture.filter(|r| r.active) {
                         if !client.try_set_icon(ICON, &px) || !audio::capture_indicator_visible(r.id)

@@ -186,6 +186,12 @@ Set the window's menu bar. Menu data is a binary `MenuBarDef` format built with 
 
 Register a 16x16 ARGB8888 icon in the system menu bar tray area.
 
+### `add_sized_status_icon(channel_id, icon_id, pixels, side) -> u32`
+
+The same for a square of 16 to 64 pixels per side. 48 are enough to stay sharp
+at every display scale. The menu bar crops transparent margins and reduces the
+icon to its slot. Returns 1 once the compositor has taken the icon.
+
 ### `remove_status_icon(channel_id, icon_id)`
 
 Remove a previously registered status icon.
@@ -407,8 +413,8 @@ Created/destroyed via `CompositorClient`:
 
 For windowless tray-icon applications:
 - `init() -> Option<Self>` — Connect as tray client
-- `add_icon(id, pixels)` — Register 16x16 tray icon
-- `set_icon(id, pixels)` — Update existing icon
+- `set_icon(id, pixels)` — Register or update a square tray icon of 16 to 64 pixels per side; prefer 48
+- `try_set_icon(id, pixels) -> bool` — The same, and tells whether the compositor took it
 - `remove_icon(id)` — Remove tray icon
 - `create_window(x, y, w, h, flags)` — Create popup window
 - `destroy_window(handle)` — Destroy popup window

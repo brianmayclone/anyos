@@ -43,7 +43,7 @@ const RESP_CLIPBOARD_DATA: u32 = 0x2010;
 const RESP_FULLSCREEN_ENTERED: u32 = 0x2020;
 const RESP_FULLSCREEN_EXITED: u32 = 0x2021;
 
-const NUM_EXPORTS: u32 = 30;
+const NUM_EXPORTS: u32 = 33;
 const PENDING_EVENT_CAP: usize = 64;
 
 static mut PENDING_EVENTS: [[u32; 5]; PENDING_EVENT_CAP] = [[0; 5]; PENDING_EVENT_CAP];
@@ -332,6 +332,11 @@ pub struct LibcompositorExports {
     /// Get the HTML companion. Returns its full length (0 = none); at most
     /// `out_cap` bytes are written.
     pub get_clipboard_html: extern "C" fn(channel_id: u32, sub_id: u32, out_ptr: *mut u8, out_cap: u32) -> u32,
+
+    /// Like `try_add_status_icon` for a square of 16 to 64 pixels, so that the
+    /// icon stays sharp on scaled displays.
+    pub add_sized_status_icon:
+        extern "C" fn(channel_id: u32, icon_id: u32, pixels: *const u32, side: u32) -> u32,
 }
 
 #[link_section = ".exports"]
@@ -374,6 +379,7 @@ pub static LIBCOMPOSITOR_EXPORTS: LibcompositorExports = LibcompositorExports {
     try_add_status_icon: export_try_add_status_icon,
     set_clipboard_html: export_set_clipboard_html,
     get_clipboard_html: export_get_clipboard_html,
+    add_sized_status_icon: export_add_sized_status_icon,
 };
 
 // ── Export Implementations ───────────────────────────────────────────────────
@@ -673,12 +679,20 @@ extern "C" fn export_add_status_icon(channel_id: u32, icon_id: u32, pixels: *con
 }
 
 extern "C" fn export_try_add_status_icon(channel_id: u32, icon_id: u32, pixels: *const u32) -> u32 {
-    if pixels.is_null() {
+    export_add_sized_status_icon(channel_id, icon_id, pixels, 16)
+}
+
+extern "C" fn export_add_sized_status_icon(
+    channel_id: u32,
+    icon_id: u32,
+    pixels: *const u32,
+    side: u32,
+) -> u32 {
+    if pixels.is_null() || !(16..=64).contains(&side) {
         return 0;
     }
 
-    // Create temp SHM for 16x16 ARGB (256 pixels = 1024 bytes)
-    let shm_id = syscall::shm_create(1024);
+    let shm_id = syscall::shm_create(side * side * 4);
     if shm_id == 0 {
         return 0;
     }
@@ -691,7 +705,7 @@ extern "C" fn export_try_add_status_icon(channel_id: u32, icon_id: u32, pixels: 
     // Copy pixel data into SHM
     let dst = shm_addr as *mut u32;
     unsafe {
-        core::ptr::copy_nonoverlapping(pixels, dst, 256);
+        core::ptr::copy_nonoverlapping(pixels, dst, (side * side) as usize);
     }
 
     // Startup can delay the compositor by several frames. Keep the mapping
@@ -699,7 +713,7 @@ extern "C" fn export_try_add_status_icon(channel_id: u32, icon_id: u32, pixels: 
     // are preserved by poll_response. Bound the wait if the server exits.
     let tid = syscall::get_tid();
     let sub_id = unsafe { REPLY_SUB_ID };
-    let cmd: [u32; 5] = [CMD_ADD_STATUS_ICON, tid, icon_id, shm_id, 1];
+    let cmd: [u32; 5] = [CMD_ADD_STATUS_ICON, tid, icon_id, shm_id, 1 | side << 8];
     syscall::evt_chan_emit(channel_id, &cmd);
     let mut response = [0; 5];
     let mut accepted = 0;

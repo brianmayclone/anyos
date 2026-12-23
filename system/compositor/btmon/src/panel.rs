@@ -36,39 +36,27 @@ fn palette(light: bool) -> Palette {
     }
 }
 
-// Coverage-sampled Bluetooth mark. The same geometry is used in the menu
-// bar and on the colored disc in the panel. Coordinates are in 1/8 pixels.
-fn mark(color: u32) -> [u32; 256] {
-    let path = [(32, 33), (95, 91), (61, 115), (61, 13), (95, 37), (32, 95)];
-    let mut pixels = [0; 256];
-    for y in 0..16 {
-        for x in 0..16 {
-            let mut coverage = 0;
-            for dy in [1, 3, 5, 7] {
-                for dx in [1, 3, 5, 7] {
-                    let px = x * 8 + dx;
-                    let py = y * 8 + dy;
-                    let inside = path.windows(2).any(|line| {
-                        let (ax, ay) = line[0];
-                        let vx = line[1].0 - ax;
-                        let vy = line[1].1 - ay;
-                        let norm = vx * vx + vy * vy;
-                        let dot = ((px - ax) * vx + (py - ay) * vy).clamp(0, norm);
-                        let ex = px - ax - vx * dot / norm;
-                        let ey = py - ay - vy * dot / norm;
-                        ex * ex + ey * ey <= 42
-                    });
-                    coverage += inside as u32;
-                }
-            }
-            pixels[(y * 16 + x) as usize] =
-                (color & 0xFFFFFF) | (((color >> 24) * coverage / 16) << 24);
-        }
-    }
-    pixels
+/// Draw the Bluetooth mark of 16 logical pixels around a point, for the menu
+/// bar and for the disc in the panel.
+fn mark(s: &mut Surface, x: i32, y: i32, color: u32) {
+    // In eighths of a logical pixel from the upper left corner
+    let path = [(32, 33), (95, 91), (61, 115), (61, 13), (95, 37), (32, 95)]
+        .map(|(x, y)| (2 * x - 128, 2 * y - 128));
+    s.shape(x, y, 8, color, |px, py| {
+        path.windows(2).any(|line| {
+            let (ax, ay) = line[0];
+            let vx = line[1].0 - ax;
+            let vy = line[1].1 - ay;
+            let norm = vx * vx + vy * vy;
+            let dot = ((px - ax) * vx + (py - ay) * vy).clamp(0, norm);
+            let ex = px - ax - vx * dot / norm;
+            let ey = py - ay - vy * dot / norm;
+            ex * ex + ey * ey <= 168
+        })
+    });
 }
 
-pub(super) fn icon(model: &Monitor) -> [u32; 256] {
+pub(super) fn icon(model: &Monitor) -> crate::tray::Icon {
     let colors = palette(model.light);
     let color = match model.status {
         Some(State::Inquiring | State::StartingInquiry) => colors.accent,
@@ -76,7 +64,9 @@ pub(super) fn icon(model: &Monitor) -> [u32; 256] {
         _ if model.available() => colors.text,
         _ => colors.dim,
     };
-    mark(color)
+    let mut pixels = [0; 48 * 48];
+    mark(&mut Surface::icon(&mut pixels), 8, 8, color);
+    pixels
 }
 
 fn label(s: &Surface, x: i32, center: i32, color: u32, bold: bool, size: u16, text: &str) {
@@ -148,11 +138,7 @@ fn symbol(s: &mut Surface, x: i32, y: i32, kind: &str, color: u32, base: u32) {
             s.fill_circle_aa(x, y - 5, 1, color);
         }
         _ => {
-            for (i, pixel) in mark(color).into_iter().enumerate() {
-                if pixel >> 24 != 0 {
-                    s.put_pixel(x - 8 + (i % 16) as i32, y - 8 + (i / 16) as i32, pixel)
-                }
-            }
+            mark(s, x, y, color);
         }
     }
 }
@@ -224,12 +210,8 @@ pub(super) fn draw(win: &Popup, model: &Monitor) {
         18,
         if model.available() { c.accent } else { c.edge },
     );
-    let rune = mark(if model.available() { 0xFFFFFFFF } else { c.dim });
-    for (i, pixel) in rune.into_iter().enumerate() {
-        if pixel >> 24 != 0 {
-            s.put_pixel(26 + (i % 16) as i32, 25 + (i / 16) as i32, pixel);
-        }
-    }
+    let rune = if model.available() { 0xFFFFFFFF } else { c.dim };
+    mark(&mut s, 34, 33, rune);
     label(&s, 64, 24, c.text, true, 16, "Bluetooth");
     label(&s, 64, 44, c.dim, false, 12, status(model));
     if let Some(action) = model.action() {

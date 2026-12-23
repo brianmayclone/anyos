@@ -512,17 +512,21 @@ impl TrayClient {
         self.sub_id
     }
 
-    /// Register or update a 16x16 ARGB tray icon (upsert).
-    pub fn set_icon(&self, icon_id: u32, pixels: &[u32; 256]) {
-        (raw::exports().add_status_icon)(self.channel_id, icon_id, pixels.as_ptr());
+    /// Register or update a square ARGB tray icon with 16 to 64 pixels per
+    /// side. 48 keep it sharp at every display scale.
+    pub fn set_icon(&self, icon_id: u32, pixels: &[u32]) {
+        self.try_set_icon(icon_id, pixels);
     }
 
     /// Register or update a tray icon, requiring a positive acknowledgement.
     /// Older libraries cannot confirm the transfer.
-    pub fn try_set_icon(&self, icon_id: u32, pixels: &[u32; 256]) -> bool {
+    pub fn try_set_icon(&self, icon_id: u32, pixels: &[u32]) -> bool {
+        let Some(side) = (16..=64u32).find(|n| (n * n) as usize == pixels.len()) else {
+            return false;
+        };
         let api = raw::exports();
-        api.num_exports >= 30 && api.try_add_status_icon
-            .is_some_and(|set| set(self.channel_id, icon_id, pixels.as_ptr()) != 0)
+        api.num_exports >= 33 && api.add_sized_status_icon
+            .is_some_and(|set| set(self.channel_id, icon_id, pixels.as_ptr(), side) != 0)
     }
 
     /// Remove a tray icon.

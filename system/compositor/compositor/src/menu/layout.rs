@@ -17,27 +17,72 @@ pub(super) fn title_limit(widths: &[u32], budget: u32) -> u32 {
     lo
 }
 
-/// Fit the visible artwork into a common slot. The IPC bitmap can have
-/// asymmetric transparent margins. Never stretch a narrow glyph to a square.
-pub(super) fn artwork_size(pixels: &[u32; 256], slot: u32) -> (u32, u32) {
-    let (mut left, mut top, mut right, mut bottom) = (16, 16, 0, 0);
+/// The visible part of a square icon: left, top, width and height. Icons can
+/// have asymmetric transparent margins.
+pub(super) fn artwork(pixels: &[u32], side: u32) -> (u32, u32, u32, u32) {
+    let (mut left, mut top, mut right, mut bottom) = (side, side, 0, 0);
     for (i, p) in pixels.iter().enumerate() {
         if p >> 24 == 0 {
             continue;
         }
-        let (x, y) = (i as u32 % 16, i as u32 / 16);
+        let (x, y) = (i as u32 % side, i as u32 / side);
         left = left.min(x);
         top = top.min(y);
         right = right.max(x + 1);
         bottom = bottom.max(y + 1);
     }
-    if right == 0 || slot == 0 {
+    if right == 0 { (0, 0, 0, 0) } else { (left, top, right - left, bottom - top) }
+}
+
+/// Fit the visible artwork into a common slot. Never stretch a narrow glyph to
+/// a square.
+pub(super) fn fit_artwork(w: u32, h: u32, slot: u32) -> (u32, u32) {
+    let extent = w.max(h);
+    if extent == 0 || slot == 0 {
         return (0, 0);
     }
-    let (w, h) = (right - left, bottom - top);
-    let extent = w.max(h);
     let fit = |v: u32| ((v * slot + extent / 2) / extent).max(1);
     (fit(w), fit(h))
+}
+
+/// Reduce a part of a square icon. Each new pixel is the average of the area
+/// that it covers, so thin lines keep their weight at every scale.
+pub(super) fn shrink(
+    pixels: &[u32],
+    side: u32,
+    (left, top, w, h): (u32, u32, u32, u32),
+    (dw, dh): (u32, u32),
+) -> alloc::vec::Vec<u32> {
+    // In units of 1/dw and 1/dh of a source pixel, all edges are integers.
+    let covered = |i: u32, from: u32, to: u32, n: u32| ((i + 1) * n).min(to) - (i * n).max(from);
+    let mut out = alloc::vec::Vec::with_capacity((dw * dh) as usize);
+    for y in 0..dh {
+        let (y0, y1) = (y * h, (y + 1) * h);
+        for x in 0..dw {
+            let (x0, x1) = (x * w, (x + 1) * w);
+            let mut sum = [0u64; 4];
+            for sy in y0 / dh..y1.div_ceil(dh) {
+                for sx in x0 / dw..x1.div_ceil(dw) {
+                    let p = pixels[((top + sy) * side + left + sx) as usize];
+                    let area = covered(sx, x0, x1, dw) as u64 * covered(sy, y0, y1, dh) as u64;
+                    let alpha = (p >> 24) as u64 * area;
+                    sum[0] += alpha;
+                    for (i, shift) in [(1, 16), (2, 8), (3, 0)] {
+                        sum[i] += (p >> shift & 0xFF) as u64 * alpha;
+                    }
+                }
+            }
+            let all = w as u64 * h as u64;
+            let channel = |i: usize| ((sum[i] + sum[0] / 2) / sum[0]) as u32;
+            let alpha = ((sum[0] + all / 2) / all) as u32;
+            out.push(if alpha == 0 {
+                0
+            } else {
+                alpha << 24 | channel(1) << 16 | channel(2) << 8 | channel(3)
+            });
+        }
+    }
+    out
 }
 
 /// Level of a menu item below the title: 0 for the menu itself, 1 for the items

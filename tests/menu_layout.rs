@@ -51,18 +51,40 @@ fn rounded_panel_has_symmetric_coverage_and_no_dark_fringe() {
 
 #[test]
 fn status_icon_padding_does_not_change_visual_scale() {
-    assert_eq!(layout::artwork_size(&[0; 256], 16), (0, 0));
-    for size in [16, 20, 24, 32, 48] {
-        for (x, y, w, h) in [(0, 0, 16, 8), (3, 7, 12, 6), (0, 0, 6, 12), (4, 5, 8, 8)] {
-            let mut pixels = [0; 256];
-            for row in y..y + h {
-                pixels[row * 16 + x..row * 16 + x + w].fill(0xff000000);
+    assert_eq!(layout::artwork(&[0; 256], 16), (0, 0, 0, 0));
+    assert_eq!(layout::fit_artwork(0, 0, 16), (0, 0));
+    for (side, scale) in [(16, 1), (48, 3)] {
+        for size in [16, 20, 24, 32, 48] {
+            for (x, y, w, h) in [(0, 0, 16, 8), (3, 7, 12, 6), (0, 0, 6, 12), (4, 5, 8, 8)] {
+                let (x, y, w, h) = (x * scale, y * scale, w * scale, h * scale);
+                let mut pixels = vec![0; (side * side) as usize];
+                for row in y..y + h {
+                    pixels[(row * side + x) as usize..(row * side + x + w) as usize].fill(0xff000000);
+                }
+                assert_eq!(layout::artwork(&pixels, side), (x, y, w, h));
+                let (dw, dh) = layout::fit_artwork(w, h, size);
+                assert_eq!(dw.max(dh), size);
+                assert_eq!(dw * h, dh * w);
             }
-            let (dw, dh) = layout::artwork_size(&pixels, size);
-            assert_eq!(dw.max(dh), size);
-            assert_eq!(dw * h as u32, dh * w as u32);
         }
     }
+}
+
+#[test]
+fn smaller_status_icons_keep_the_weight_of_their_lines() {
+    // Columns of red and nothing: every size keeps half of the ink, and the
+    // transparent half does not darken the colour.
+    let pixels: Vec<u32> = (0..48 * 48).map(|i| if i % 2 == 0 { 0xffff0000 } else { 0 }).collect();
+    for size in [16, 20, 24, 28, 32, 40, 48] {
+        let out = layout::shrink(&pixels, 48, (0, 0, 48, 48), (size, size));
+        assert_eq!(out.len(), (size * size) as usize);
+        assert!(out.iter().all(|p| p >> 24 == 0 || p & 0xffffff == 0xff0000));
+        let ink: u64 = out.iter().map(|p| (p >> 24) as u64).sum();
+        let mean = ink / (size * size) as u64;
+        assert!((126..=129).contains(&mean), "{size}: {mean}");
+    }
+    let one = layout::shrink(&pixels, 48, (0, 0, 48, 48), (48, 48));
+    assert_eq!(one, pixels);
 }
 
 #[test]

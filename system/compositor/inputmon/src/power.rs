@@ -1,6 +1,6 @@
 //! The login tray owns keyboard and power status across the whole session.
 use super::power_policy::{fill_width, level, tray_sample, Alerts, Level};
-use super::tray::{Popup, Surface};
+use super::tray::{small_icon, Popup, Surface};
 use anyos_std::{
     format,
     i18n::t,
@@ -22,8 +22,24 @@ fn color(p: PowerSources, ink: u32) -> u32 {
     }
 }
 
-fn icon(p: PowerSources, light: bool) -> [u32; 256] {
-    let mut pixels = [0; 256];
+/// A bolt around the centre of the icon, wider by `edge` on all sides. The unit
+/// is a sixteenth of a logical pixel. Each half is the inside of three lines.
+fn bolt(x: i32, y: i32, edge: i32) -> bool {
+    let half = |x: i32, y: i32| {
+        [(16, -80, -56, 12), (-56, 12, 16, 12), (16, 12, 16, -80)]
+            .iter()
+            .all(|&(ax, ay, bx, by)| {
+                let (dx, dy) = ((bx - ax) as i64, (by - ay) as i64);
+                let side = dx * (y - ay) as i64 - dy * (x - ax) as i64;
+                // Outside by at most `edge`
+                side <= 0 || side * side <= (edge * edge) as i64 * (dx * dx + dy * dy)
+            })
+    };
+    half(x, y) || half(-x, -y)
+}
+
+fn icon(p: PowerSources, light: bool) -> super::tray::Icon {
+    let mut pixels = [0; 48 * 48];
     let mut canvas = Surface::icon(&mut pixels);
     let ink = if light { 0xff25252d } else { 0xfff7f7fc };
     let tint = color(p, ink);
@@ -39,24 +55,8 @@ fn icon(p: PowerSources, light: bool) -> [u32; 256] {
     }
     if p.plugged_in == Some(true) || p.state.is_some_and(|s| s & 2 != 0) {
         // Contrast against both the charge fill and the translucent menu bar.
-        for (y, (x, width)) in [
-            (8, 1),
-            (7, 2),
-            (6, 2),
-            (5, 3),
-            (4, 6),
-            (4, 6),
-            (6, 3),
-            (6, 2),
-            (5, 2),
-            (5, 1),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            canvas.fill_rect(x - 1, y as i32 + 3, width + 2, 1, 0xff222328);
-            canvas.fill_rect(x, y as i32 + 3, width, 1, 0xffffffff);
-        }
+        canvas.shape(8, 8, 8, 0xff222328, |x, y| bolt(x, y, 16));
+        canvas.shape(8, 8, 8, 0xffffffff, |x, y| bolt(x, y, 0));
     }
     pixels
 }
@@ -199,7 +199,7 @@ impl Monitor {
                 .percent
                 .map(|n| format!("{}% · {}", n, hint))
                 .unwrap_or_else(|| hint.into());
-            client.show_notification(t(title), &text, Some(&pixels), 8000);
+            client.show_notification(t(title), &text, Some(&small_icon(&pixels)), 8000);
         }
     }
 }

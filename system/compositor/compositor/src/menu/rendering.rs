@@ -56,11 +56,10 @@ impl MenuBar {
                 None => continue,
             };
             let size = status_icon_size();
-            let (raster, size): (&[u32], i32) = if icon.scaled.len() == (size * size) as usize {
-                (&icon.scaled, size)
-            } else {
-                (&icon.pixels, 16)
-            };
+            let raster = &icon.scaled;
+            if raster.len() != (size * size) as usize {
+                continue;
+            }
             let iy = ((menubar_height() as i32 - size) / 2).max(0);
             for row in 0..size {
                 let py = iy + row;

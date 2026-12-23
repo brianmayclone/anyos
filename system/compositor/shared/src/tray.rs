@@ -12,6 +12,32 @@ use librender_client::Surface as Raster;
 #[path = "../../../../libs/libanyui/src/dpi.rs"]
 mod dpi;
 
+/// Status icons are drawn for a slot of 16 logical pixels, but with three times
+/// the resolution. The menu bar reduces them to the scale of the display.
+pub const ICON_SCALE: u32 = 300;
+pub type Icon = [u32; 48 * 48];
+
+/// The 16 pixel version of a status icon, for notifications.
+#[allow(dead_code)]
+pub fn small_icon(icon: &Icon) -> [u32; 256] {
+    core::array::from_fn(|i| {
+        let (x, y) = (i % 16 * 3, i / 16 * 3);
+        let mut sum = [0u32; 4];
+        for p in (0..9).map(|n| icon[(y + n / 3) * 48 + x + n % 3]) {
+            let alpha = p >> 24;
+            for (part, shift) in sum.iter_mut().zip([16, 8, 0]) {
+                *part += (p >> shift & 255) * alpha;
+            }
+            sum[3] += alpha;
+        }
+        if sum[3] == 0 {
+            return 0;
+        }
+        let [r, g, b] = [sum[0], sum[1], sum[2]].map(|c| c / sum[3]);
+        sum[3] / 9 << 24 | r << 16 | g << 8 | b
+    })
+}
+
 pub struct Popup {
     window: WindowHandle,
     scale: u32,
@@ -75,10 +101,10 @@ pub struct Surface<'a> {
 // Each panel uses a different subset of the drawing primitives.
 #[allow(dead_code)]
 impl<'a> Surface<'a> {
-    pub fn icon(data: &'a mut [u32; 256]) -> Self {
+    pub fn icon(data: &'a mut Icon) -> Self {
         Self {
-            pixels: unsafe { Raster::from_raw(data.as_mut_ptr(), 16, 16) },
-            scale: 100,
+            pixels: unsafe { Raster::from_raw(data.as_mut_ptr(), 48, 48) },
+            scale: ICON_SCALE,
             owner: PhantomData,
         }
     }
