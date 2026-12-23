@@ -198,3 +198,52 @@ fn a_nullish_base_ends_the_whole_optional_chain() {
             var r=String({source}); hits ? 'evaluated '+hits : r"), expected);
     }
 }
+
+#[test]
+fn class_fields_define_own_properties() {
+    for (source, expected) in [
+        ("class A{static name='q'} A.name", "q"),
+        ("class A{static length=5} A.length", "5"),
+        ("class A{static name;} String(A.name)+Object.hasOwn(A,'name')", "undefinedtrue"),
+        ("class A{} class B extends A{static name=f()} function f(){return 'late'} B.name", "late"),
+        ("class A{static name(){return 1}} A.name()", "1"),
+        ("class A{static ['na'+'me']='c'} A.name", "c"),
+        ("class A{static #p=3; static q=A.#p+1} A.q", "4"),
+        ("var hit=0; class A{set x(v){hit++}} class B extends A{x=1} var b=new B; hit+','+b.x+','+Object.hasOwn(b,'x')", "0,1,true"),
+        ("class A{} Object.defineProperty(A.prototype,'x',{value:1}); class B extends A{x=2} var b=new B; b.x=3; b.x", "3"),
+        ("class A{constructor(){Object.preventExtensions(this)}} class B extends A{x=1} try{new B}catch(e){e.name}", "TypeError"),
+        ("class A{constructor(){Object.defineProperty(this,'x',{value:1})}} class B extends A{x=2} try{new B}catch(e){e.name}", "TypeError"),
+        ("var log=''; class A{constructor(){return new Proxy(this,{defineProperty(t,k,d){log+=k;return Reflect.defineProperty(t,k,d)}})}} class B extends A{x=1} new B().x+log", "1x"),
+        ("class A{1='one'; 'two words'=2; f=()=>this.g; g=7} var a=new A; a[1]+a['two words']+a.f()", "one27"),
+        ("class A{x=1; y=this.x+1} Object.keys(new A).join()", "x,y"),
+        ("class A{x=1; x=2} new A().x", "2"),
+    ] {
+        check(source, expected);
+    }
+}
+
+#[test]
+fn big_integer_arrays_hold_64_bit_elements() {
+    for (source, expected) in [
+        ("var a=new BigInt64Array(2); a[0]=-5n; a[1]=2n**63n; a.join()+typeof a[0]", "-5,-9223372036854775808bigint"),
+        ("var a=new BigUint64Array([1n,-1n]); a[1]", "18446744073709551615"),
+        ("new BigUint64Array(new BigInt64Array([-1n]))[0]", "18446744073709551615"),
+        ("var b=new ArrayBuffer(16); new Uint8Array(b)[8]=7; new BigInt64Array(b,8)[0]", "7"),
+        ("[BigInt64Array.BYTES_PER_ELEMENT,new BigUint64Array(3).byteLength,BigInt64Array.name].join()", "8,24,BigInt64Array"),
+        ("Object.prototype.toString.call(new BigInt64Array)", "[object BigInt64Array]"),
+        ("try{new BigInt64Array([1])}catch(e){e.name}", "TypeError"),
+        ("try{new BigInt64Array(new Uint8Array(1))}catch(e){e.name}", "TypeError"),
+        ("try{new Uint8Array(1).set(new BigInt64Array(1))}catch(e){e.name}", "TypeError"),
+        ("new BigInt64Array([3n,-1n,2n]).sort().join()", "-1,2,3"),
+        ("new BigInt64Array([3n,-1n,2n]).sort((a,b)=>a<b?1:-1).join()", "3,2,-1"),
+        ("new BigInt64Array(3).fill(4n,1).join()", "0,4,4"),
+        ("new BigInt64Array([1n,2n]).with(0,9n).join()", "9,2"),
+        ("var a=new BigInt64Array([1n,2n,3n]); [a.indexOf(2n),a.indexOf(2),a.includes(3n),[...a.subarray(1)].join('')].join()", "1,-1,true,23"),
+        ("var s=0n; new BigInt64Array([1n,2n]).forEach(v=>s+=v); s", "3"),
+        ("BigInt64Array.from([1n,2n],v=>v*2n).map(v=>v+1n).filter(v=>v>3n).join()", "5"),
+        ("var a=new Uint8Array(3); a.set([1,'2',{valueOf(){return 3}}]); a.fill(300,2).join()", "1,2,44"),
+        ("new Float32Array(new Int16Array([-2])).join()", "-2"),
+    ] {
+        check(source, expected);
+    }
+}

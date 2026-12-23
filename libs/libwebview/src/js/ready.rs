@@ -47,6 +47,8 @@ fn show(document: &JsValue, state: &str) {
 pub(super) fn run_now(vm: &mut Vm, callback: &JsValue, event: &str, on_window: bool, capture: bool) -> bool {
     if !matches!(event, "DOMContentLoaded" | "load" | "readystatechange")
         || event == "readystatechange" && on_window
+        // The document only sees the load of the elements in it.
+        || event == "load" && !on_window
         || stage(&vm.get_global("document")) != 0.
     {
         return false;

@@ -17,7 +17,7 @@ use super::native_fn;
 use libjs::vm::accessor_fn;
 
 mod digest;
-mod modules;
+pub(in crate::js) mod modules;
 #[cfg(all(test, feature = "host"))]
 mod tests;
 

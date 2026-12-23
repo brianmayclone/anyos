@@ -4499,6 +4499,22 @@ impl Vm {
                         );
                     }
                 }
+                Op::DefineField => {
+                    let val = self.stack.pop().unwrap_or(JsValue::Undefined);
+                    let key = self.stack.pop().unwrap_or(JsValue::Undefined);
+                    let obj = self.stack.pop().unwrap_or(JsValue::Undefined);
+                    let done = match self.coerce_property_key(key) {
+                        Some(key) => self.define_field(&obj, key, val.clone()),
+                        None => false,
+                    };
+                    val.push_to(&mut self.stack);
+                    if !done {
+                        let error = self.pending_exception.take().unwrap_or(JsValue::Undefined);
+                        if !self.handle_exception(error) {
+                            return JsValue::Undefined;
+                        }
+                    }
+                }
                 Op::DefineMethod(name_idx) => {
                     // Like SetPropNamed but non-enumerable (for class methods per ES2023 §14.5.14).
                     let name = self.get_const_string(frame_idx, name_idx);
@@ -5171,6 +5187,33 @@ impl Vm {
 
         obj.set_property(String::from(key), value);
         true
+    }
+
+    /// A class field becomes an own property. Setters and read-only values of
+    /// the prototypes do not matter. False leaves an exception pending.
+    fn define_field(&mut self, obj: &JsValue, key: JsStr, value: JsValue) -> bool {
+        if let JsValue::Object(object) = obj {
+            let mut object = object.borrow_mut();
+            if object.internal_tag.is_none()
+                && object.primitive_value.is_none()
+                && !object.properties.contains_key(&key)
+                && !object.properties.contains_key("__non_extensible__")
+            {
+                object.properties.insert(key.into(), crate::value::Property::data(value));
+                return true;
+            }
+            if object.internal_tag.as_deref() == Some(native_proxy::PROXY_TAG) {
+                drop(object);
+                return self.create_data_property_or_throw(obj, &key, value);
+            }
+        }
+        let descriptor = JsValue::new_object();
+        descriptor.set_property("value".into(), value);
+        for name in ["writable", "enumerable", "configurable"] {
+            descriptor.set_property(name.into(), JsValue::Bool(true));
+        }
+        native_object::object_define_property(self, &[obj.clone(), JsValue::String(key), descriptor]);
+        self.pending_exception.is_none()
     }
 
     /// Implements the `CreateDataPropertyOrThrow(O, P, V)` abstract operation.

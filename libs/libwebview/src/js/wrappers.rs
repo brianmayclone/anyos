@@ -18,6 +18,8 @@ pub(crate) struct Wrappers {
     len: usize,
     /// The first element of each tag, see `element_from_template`.
     templates: BTreeMap<String, JsObject>,
+    /// Scripts that can still start and have not been in the document yet.
+    pub waiting_scripts: Vec<i64>,
 }
 
 /// Larger IDs do not come from a DOM arena.

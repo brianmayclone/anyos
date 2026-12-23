@@ -41,6 +41,28 @@ fn load(vm: &mut Vm, address: &str) -> Option<JsValue> {
     if complete(vm, address) {
         return None;
     }
+    let loader = tool(vm, "__loadModule")?;
+    Some(vm.call_value(&loader, &[JsValue::String(address.into())], JsValue::Undefined))
+}
+
+/// Run a module script the page has inserted. An inline module brings its text.
+pub(in crate::js) fn start(vm: &mut Vm, script: &JsValue, address: &str, text: Option<String>) {
+    let inline = JsValue::Bool(text.is_some());
+    if let Some(text) = text {
+        vm.module_sources.insert(address.into(), Rc::new(text));
+    }
+    let Some(runner) = tool(vm, "__runModule") else { return fail(vm, script) };
+    vm.call_value(&runner, &[JsValue::String(address.into()), script.clone(), inline], JsValue::Undefined);
+}
+
+/// Report a script that cannot be loaded, after the current task.
+pub(in crate::js) fn fail(vm: &mut Vm, script: &JsValue) {
+    if let Some(runner) = tool(vm, "__runModule") {
+        vm.call_value(&runner, &[JsValue::Null, script.clone()], JsValue::Undefined);
+    }
+}
+
+fn tool(vm: &mut Vm, name: &str) -> Option<JsValue> {
     let window = vm.get_global("window");
     if window.get_property("__loadModule").is_undefined() {
         let tools = JsValue::new_object();
@@ -50,14 +72,18 @@ fn load(vm: &mut Vm, address: &str) -> Option<JsValue> {
             let source = arg_string(vm, args, 0);
             modules::evaluate(vm, &source)
         }));
+        tools.set_property("done".into(), native_fn("done", |vm, args| {
+            let [script, event] = args else { return JsValue::Undefined };
+            super::super::element::script_done(vm, script.clone(), &event.to_js_string());
+            JsValue::Undefined
+        }));
         window.set_hidden_property("__moduleTools".into(), tools);
         if let Err(error) = libjs::vm::builtins::run_inserted_script(vm, include_str!("modules.js")) {
             vm.log_engine(&alloc::format!("[modules] {error}"));
             return None;
         }
     }
-    let loader = window.get_property("__loadModule");
-    Some(vm.call_value(&loader, &[JsValue::String(address.into())], JsValue::Undefined))
+    Some(window.get_property(name)).filter(JsValue::is_function)
 }
 
 /// `register(address, text, finalAddress)` stores a module. The result lists

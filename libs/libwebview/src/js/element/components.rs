@@ -64,6 +64,7 @@ fn copy_tree(vm: &mut Vm, source: i64, deep: bool, inert: bool) -> JsValue {
     let mut visited = BTreeSet::new();
     let mut root = None;
     let mut custom = Vec::new();
+    let mut scripts = Vec::new();
     while let Some((original, parent, content, inert)) = pending.pop() {
         if original == -9999 || !visited.insert(original) {
             continue;
@@ -92,6 +93,12 @@ fn copy_tree(vm: &mut Vm, source: i64, deep: bool, inert: bool) -> JsValue {
         if tag.contains('-') {
             custom.push((id, tag.clone(), inert));
         }
+        // A copy can start only if its original has not (HTML §4.12.1).
+        if tag.eq_ignore_ascii_case("script")
+            && bridge.element_wrappers.get(&original).is_some_and(|node| node.get_property("__freshScript").to_boolean())
+        {
+            scripts.push(id);
+        }
         bridge.virtual_nodes.push(VirtualNode {
             id, tag, attrs, text_content: text, child_ids: Vec::new(), parent_id: parent,
         });
@@ -118,6 +125,10 @@ fn copy_tree(vm: &mut Vm, source: i64, deep: bool, inert: bool) -> JsValue {
         }
     }
     attach_template_contents(vm, templates);
+    for id in scripts {
+        let script = make_element(vm, id);
+        super::mark_fresh_script(vm, &script);
+    }
     for (id, tag, inert) in custom {
         let handle = make_element(vm, id);
         if !inert {
@@ -143,6 +154,7 @@ fn attach_template_contents(vm: &mut Vm, templates: Vec<(i64, Vec<i64>)>) {
             let handle = make_element(vm, child);
             super::js_append_child(vm, &fragment, handle);
         }
+        super::mark_template_scripts(vm, &fragment);
         make_element(vm, id).set_property("content".into(), fragment);
     }
 }

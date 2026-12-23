@@ -355,6 +355,11 @@ pub enum Op {
     /// Stack after:  [..., method_fn]
     DefineMethod(u16), // name constant index
 
+    /// Define a class field: CreateDataPropertyOrThrow.
+    /// Stack before: [..., object, key, value]
+    /// Stack after:  [..., value]
+    DefineField,
+
     /// Replace local slot `slot` with a fresh `Rc<CapturedCell>` cell containing
     /// the same value.  Used for per-iteration `let` binding in `for` loops so that
     /// closures created in each iteration capture their own cell.

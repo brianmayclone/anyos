@@ -1824,7 +1824,7 @@ impl JsValue {
                         let _ = crate::vm::native_typed_array::typed_array_set_index(
                             &borrowed,
                             idx,
-                            value.to_number(),
+                            &value,
                         );
                         return;
                     }

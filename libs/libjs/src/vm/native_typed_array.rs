@@ -3,7 +3,8 @@
 //! ArrayBuffer, DataView, and TypedArray implementations.
 //!
 //! Provides: ArrayBuffer, DataView, Int8Array, Uint8Array, Uint8ClampedArray,
-//! Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array.
+//! Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array,
+//! BigInt64Array, BigUint64Array.
 
 use alloc::format;
 use alloc::rc::Rc;
@@ -38,15 +39,24 @@ pub enum TypedArrayKind {
     Uint32,
     Float32,
     Float64,
+    BigInt64,
+    BigUint64,
 }
 
 impl TypedArrayKind {
+    /// The numbers `from_u8` knows.
+    pub(super) const ALL: core::ops::RangeInclusive<u8> = 0..=10;
+
+    /// Whether the elements are BigInts and not numbers.
+    fn is_bigint(self) -> bool {
+        matches!(self, Self::BigInt64 | Self::BigUint64)
+    }
     pub fn bytes_per_element(self) -> usize {
         match self {
             Self::Int8 | Self::Uint8 | Self::Uint8Clamped => 1,
             Self::Int16 | Self::Uint16 => 2,
             Self::Int32 | Self::Uint32 | Self::Float32 => 4,
-            Self::Float64 => 8,
+            Self::Float64 | Self::BigInt64 | Self::BigUint64 => 8,
         }
     }
     pub fn name(self) -> &'static str {
@@ -60,6 +70,8 @@ impl TypedArrayKind {
             Self::Uint32 => "Uint32Array",
             Self::Float32 => "Float32Array",
             Self::Float64 => "Float64Array",
+            Self::BigInt64 => "BigInt64Array",
+            Self::BigUint64 => "BigUint64Array",
         }
     }
     fn to_u8(self) -> u8 {
@@ -73,6 +85,8 @@ impl TypedArrayKind {
             Self::Uint32 => 6,
             Self::Float32 => 7,
             Self::Float64 => 8,
+            Self::BigInt64 => 9,
+            Self::BigUint64 => 10,
         }
     }
     pub(super) fn from_u8(v: u8) -> Self {
@@ -85,6 +99,8 @@ impl TypedArrayKind {
             5 => Self::Int32,
             6 => Self::Uint32,
             7 => Self::Float32,
+            9 => Self::BigInt64,
+            10 => Self::BigUint64,
             _ => Self::Float64,
         }
     }
@@ -170,7 +186,47 @@ fn read_element(buf: &[u8], offset: usize, kind: TypedArrayKind) -> f64 {
         TypedArrayKind::Float64 => {
             f64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]])
         }
+        TypedArrayKind::BigInt64 => word(b) as i64 as f64,
+        TypedArrayKind::BigUint64 => word(b) as f64,
     }
+}
+
+fn word(bytes: &[u8]) -> u64 {
+    let mut word = [0; 8];
+    word.copy_from_slice(&bytes[..8]);
+    u64::from_le_bytes(word)
+}
+
+/// The element as scripts see it.
+fn load_element(buf: &[u8], offset: usize, kind: TypedArrayKind) -> JsValue {
+    match kind {
+        TypedArrayKind::BigInt64 => {
+            let value = word(&buf[offset..]) as i64;
+            bigint(value < 0, value.unsigned_abs())
+        }
+        TypedArrayKind::BigUint64 => bigint(false, word(&buf[offset..])),
+        _ => JsValue::Number(read_element(buf, offset, kind)),
+    }
+}
+
+/// Convert a value for the element type and store it. False leaves an
+/// exception pending. The conversion may run code of the page, so the buffer
+/// is only borrowed afterwards.
+fn store_element(vm: &mut Vm, buf: &RefCell<Vec<u8>>, offset: usize, kind: TypedArrayKind, value: &JsValue) -> bool {
+    let number = match value {
+        JsValue::Number(number) if !kind.is_bigint() => *number,
+        _ if kind.is_bigint() => {
+            let Some(value) = super::native_bigint::to_bigint(vm, value) else { return false };
+            buf.borrow_mut()[offset..offset + 8].copy_from_slice(&low_word(&value).to_le_bytes());
+            return true;
+        }
+        _ => super::native_array::to_number_vm(vm, value),
+    };
+    if vm.pending_exception.is_some() {
+        return false;
+    }
+    write_element(&mut buf.borrow_mut(), offset, kind, number);
+    true
 }
 
 fn to_integer_or_zero(val: f64) -> f64 {
@@ -271,6 +327,8 @@ fn write_element(buf: &mut [u8], offset: usize, kind: TypedArrayKind, val: f64) 
             let bytes = val.to_le_bytes();
             b[..8].copy_from_slice(&bytes);
         }
+        // Numbers never reach these arrays, see `store_element`.
+        TypedArrayKind::BigInt64 | TypedArrayKind::BigUint64 => {}
     }
 }
 
@@ -321,6 +379,9 @@ pub fn create_typed_array(vm: &mut Vm, kind: TypedArrayKind, args: &[JsValue]) -
             let Some((source, start, bytes, ty)) = get_typed_array_info(src) else {
                 return JsValue::Undefined;
             };
+            if kind.is_bigint() != ty.is_bigint() {
+                return mixed_content(vm);
+            }
             let len = bytes / ty.bytes_per_element();
             let Some(size) = len.checked_mul(elem_size) else {
                 return invalid_view(vm);
@@ -342,9 +403,10 @@ pub fn create_typed_array(vm: &mut Vm, kind: TypedArrayKind, args: &[JsValue]) -
             let len = dense.len();
             let buf = create_arraybuffer(vm, len * elem_size);
             if let Some(buf_rc) = get_buffer(&buf) {
-                let mut b = buf_rc.borrow_mut();
                 for (i, el) in dense.iter().enumerate() {
-                    write_element(&mut b, i * elem_size, kind, el.to_number());
+                    if !store_element(vm, &buf_rc, i * elem_size, kind, el) {
+                        return JsValue::Undefined;
+                    }
                 }
             }
             (buf, 0, len)
@@ -413,6 +475,8 @@ fn make_ctor(kind: TypedArrayKind) -> fn(&mut Vm, &[JsValue]) -> JsValue {
         TypedArrayKind::Uint32 => ctor_uint32array,
         TypedArrayKind::Float32 => ctor_float32array,
         TypedArrayKind::Float64 => ctor_float64array,
+        TypedArrayKind::BigInt64 => ctor_bigint64array,
+        TypedArrayKind::BigUint64 => ctor_biguint64array,
     }
 }
 
@@ -450,6 +514,13 @@ pub fn ctor_float32array(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 pub fn ctor_float64array(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     create_typed_array(vm, TypedArrayKind::Float64, args)
+}
+
+pub fn ctor_bigint64array(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    create_typed_array(vm, TypedArrayKind::BigInt64, args)
+}
+pub fn ctor_biguint64array(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    create_typed_array(vm, TypedArrayKind::BigUint64, args)
 }
 
 pub fn ctor_dataview(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -501,10 +572,15 @@ fn invalid_view(vm: &mut Vm) -> JsValue {
     JsValue::Undefined
 }
 
+fn mixed_content(vm: &mut Vm) -> JsValue {
+    vm.throw_native(vm.make_type_error("Cannot mix BigInt and other types, use explicit conversions"));
+    JsValue::Undefined
+}
+
 /// Copy equal kinds verbatim (including NaN payloads), otherwise convert
 /// the values one by one according to the destination element type.
 fn copy_elements(dst: &mut [u8], kind: TypedArrayKind, src: &[u8], source_kind: TypedArrayKind) {
-    if kind == source_kind {
+    if kind == source_kind || kind.is_bigint() && source_kind.is_bigint() {
         dst[..src.len()].copy_from_slice(src);
     } else {
         for (i, element) in src
@@ -534,6 +610,9 @@ pub fn typed_array_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let remaining = capacity - offset as usize;
     let pos = start + offset as usize * stride;
     if let Some((src, off, len, ty)) = args.first().and_then(get_typed_array_info) {
+        if kind.is_bigint() != ty.is_bigint() {
+            return mixed_content(vm);
+        }
         if len / ty.bytes_per_element() > remaining {
             return invalid_view(vm);
         }
@@ -557,9 +636,10 @@ pub fn typed_array_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         if dense.len() > remaining {
             return invalid_view(vm);
         }
-        let mut b = buf.borrow_mut();
         for (i, el) in dense.iter().enumerate() {
-            write_element(&mut b, pos + i * stride, kind, el.to_number());
+            if !store_element(vm, &buf, pos + i * stride, kind, el) {
+                break;
+            }
         }
     }
     JsValue::Undefined
@@ -569,7 +649,7 @@ pub fn typed_array_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// Array.from's iterator handling and map each input before coercion.
 pub(super) fn typed_array_from(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let receiver = vm.current_this.clone();
-    let kind = (0..=8).map(TypedArrayKind::from_u8)
+    let kind = TypedArrayKind::ALL.map(TypedArrayKind::from_u8)
         .find(|kind| vm.get_global(kind.name()).strict_eq(&receiver));
     let Some(kind) = kind else {
         vm.throw_native(vm.make_type_error("TypedArray.from called on incompatible receiver"));
@@ -615,12 +695,26 @@ pub(super) fn typed_array_sort(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let stride = kind.bytes_per_element();
     let mut values: Vec<_> = {
         let data = buffer.borrow();
-        (0..bytes / stride).map(|i| JsValue::Number(read_element(&data, start+i*stride, kind))).collect()
+        (0..bytes / stride).map(|i| load_element(&data, start+i*stride, kind)).collect()
     };
     match args.first() {
         Some(cmp) if cmp.is_function() => {
             super::native_array::sort_values_with_compare(vm, &mut values, cmp);
             if vm.pending_exception.is_some() {return JsValue::Undefined;}
+        }
+        Some(JsValue::Undefined) | None if kind.is_bigint() => {
+            let mut data = buffer.borrow_mut();
+            let view = &mut data[start..start + bytes];
+            let mut words: Vec<u64> = view.chunks_exact(8).map(word).collect();
+            match kind {
+                TypedArrayKind::BigInt64 => words.sort_unstable_by_key(|&word| word as i64),
+                _ => words.sort_unstable(),
+            }
+            for (slot, word) in view.chunks_exact_mut(8).zip(words) {
+                slot.copy_from_slice(&word.to_le_bytes());
+            }
+            drop(data);
+            return target;
         }
         Some(JsValue::Undefined) | None => values.sort_by(|a,b| {
             let (a,b) = (a.to_number(), b.to_number());
@@ -634,9 +728,8 @@ pub(super) fn typed_array_sort(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             return JsValue::Undefined;
         }
     }
-    let mut data = buffer.borrow_mut();
     for (i, value) in values.iter().enumerate() {
-        write_element(&mut data, start+i*stride, kind, value.to_number());
+        store_element(vm, &buffer, start + i * stride, kind, value);
     }
     target
 }
@@ -786,13 +879,20 @@ pub fn typed_array_fill(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some((this, data, offset, bytes, kind)) = receiver(vm) else { return JsValue::Undefined };
     let size = kind.bytes_per_element();
     let length = bytes / size;
-    let value = super::native_array::to_number_vm(vm, args.first().unwrap_or(&JsValue::Undefined));
+    // One converted element is the pattern for all others.
+    let pattern = RefCell::new(alloc::vec![0; size]);
+    if !store_element(vm, &pattern, 0, kind, args.first().unwrap_or(&JsValue::Undefined)) {
+        return JsValue::Undefined;
+    }
     let start = position(vm, args, 1, length, 0);
     let end = position(vm, args, 2, length, length);
     if vm.pending_exception.is_some() { return JsValue::Undefined; }
-    let mut data = data.borrow_mut();
-    for i in start..end {
-        write_element(&mut data, offset + i * size, kind, value);
+    if start < end {
+        let mut data = data.borrow_mut();
+        let pattern = pattern.borrow();
+        for element in data[offset + start * size..offset + end * size].chunks_exact_mut(size) {
+            element.copy_from_slice(&pattern);
+        }
     }
     this
 }
@@ -846,14 +946,15 @@ pub(super) fn typed_array_with(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let size = kind.bytes_per_element();
     let index = to_integer_or_zero(super::native_array::to_number_vm(vm, args.first().unwrap_or(&JsValue::Undefined)));
     let index = if index < 0.0 { (bytes / size) as f64 + index } else { index };
-    let value = super::native_array::to_number_vm(vm, args.get(1).unwrap_or(&JsValue::Undefined));
-    if vm.pending_exception.is_some() { return JsValue::Undefined; }
+    let element = RefCell::new(alloc::vec![0; size]);
+    if !store_element(vm, &element, 0, kind, args.get(1).unwrap_or(&JsValue::Undefined)) { return JsValue::Undefined; }
     if index < 0.0 || index >= (bytes / size) as f64 {
         return invalid_view(vm);
     }
     let copy = create_typed_array(vm, kind, &[this]);
     if let Some((data, start, _, _)) = get_typed_array_info(&copy) {
-        write_element(&mut data.borrow_mut(), start + index as usize * size, kind, value);
+        let at = start + index as usize * size;
+        data.borrow_mut()[at..at + size].copy_from_slice(&element.borrow());
     }
     copy
 }
@@ -867,13 +968,12 @@ pub fn typed_array_index_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
     let elem_size = kind.bytes_per_element();
     let length = byte_len / elem_size;
-    let search = args.first().map(|v| v.to_number()).unwrap_or(f64::NAN);
+    let Some(search) = args.first() else { return JsValue::Number(-1.0) };
     let from = args.get(1).map(|v| v.to_number() as usize).unwrap_or(0);
 
     let b = buf.borrow();
     for i in from..length {
-        let v = read_element(&b, byte_off + i * elem_size, kind);
-        if v == search {
+        if load_element(&b, byte_off + i * elem_size, kind).strict_eq(search) {
             return JsValue::Number(i as f64);
         }
     }
@@ -894,11 +994,11 @@ pub fn typed_array_for_each(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     for i in 0..length {
         let v = {
             let b = buf.borrow();
-            read_element(&b, byte_off + i * elem_size, kind)
+            load_element(&b, byte_off + i * elem_size, kind)
         };
         vm.call_value(
             &callback,
-            &[JsValue::Number(v), JsValue::Number(i as f64), this.clone()],
+            &[v, JsValue::Number(i as f64), this.clone()],
             args.get(1).cloned().unwrap_or(JsValue::Undefined),
         );
         if vm.pending_exception.is_some() {
@@ -1075,9 +1175,14 @@ fn view_get_u64(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn view_set_u64(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let value = args.get(1).unwrap_or(&JsValue::Undefined);
     let Some(value) = super::native_bigint::to_bigint(vm, value) else { return JsValue::Undefined };
-    let word = |at: usize| value.digits.get(at).copied().unwrap_or(0) as u64;
-    let bits = word(0) | word(1) << 32;
-    view_write(vm, args, if value.negative { bits.wrapping_neg() } else { bits }.to_le_bytes())
+    view_write(vm, args, low_word(&value).to_le_bytes())
+}
+
+/// The value modulo 2^64, in two's complement.
+fn low_word(value: &JsBigInt) -> u64 {
+    let digit = |at: usize| value.digits.get(at).copied().unwrap_or(0) as u64;
+    let bits = digit(0) | digit(1) << 32;
+    if value.negative { bits.wrapping_neg() } else { bits }
 }
 
 fn power_of_two(exponent: i64) -> f64 {
@@ -1216,14 +1321,14 @@ pub fn typed_array_get_index(obj: &JsObject, index: usize) -> Option<JsValue> {
     if index < obj.get(BYTE_LEN_KEY).to_number() as usize / elem_size
         && pos.checked_add(elem_size)? <= buf.len()
     {
-        Some(JsValue::Number(read_element(&buf, pos, kind)))
+        Some(load_element(&buf, pos, kind))
     } else {
         None
     }
 }
 
 /// Handle numeric index write on TypedArrays.
-pub fn typed_array_set_index(obj: &JsObject, index: usize, val: f64) -> bool {
+pub fn typed_array_set_index(obj: &JsObject, index: usize, val: &JsValue) -> bool {
     if obj.internal_tag.as_deref() != Some(TYPED_ARRAY_TAG) {
         return false;
     }
@@ -1247,7 +1352,12 @@ pub fn typed_array_set_index(obj: &JsObject, index: usize, val: f64) -> bool {
                 .checked_add(elem_size)
                 .is_some_and(|end| end <= buf.len())
             {
-                write_element(&mut buf, pos, kind, val);
+                match val {
+                    JsValue::BigInt(value) if kind.is_bigint() => {
+                        buf[pos..pos + 8].copy_from_slice(&low_word(value).to_le_bytes());
+                    }
+                    _ => write_element(&mut buf, pos, kind, val.to_number()),
+                }
             }
         }
     }

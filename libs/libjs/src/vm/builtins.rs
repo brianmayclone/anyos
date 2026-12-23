@@ -1175,6 +1175,14 @@ impl Vm {
             "Float64Array",
             native_ctor_fn("Float64Array", native_typed_array::ctor_float64array),
         );
+        self.set_global(
+            "BigInt64Array",
+            native_ctor_fn("BigInt64Array", native_typed_array::ctor_bigint64array),
+        );
+        self.set_global(
+            "BigUint64Array",
+            native_ctor_fn("BigUint64Array", native_typed_array::ctor_biguint64array),
+        );
 
         // All typed array constructors share the intrinsic %TypedArray%.
         // A separate prototype for each width preserves instanceof checks.
@@ -1187,7 +1195,7 @@ impl Vm {
             base.prototype = Some(self.typed_array_proto.clone());
             base.own_props.insert("prototype".into(), JsValue::Object(self.typed_array_proto.clone()));
         }
-        for id in 0..=8 {
+        for id in native_typed_array::TypedArrayKind::ALL {
             let kind = native_typed_array::TypedArrayKind::from_u8(id);
             let constructor = self.get_global(kind.name());
             if let JsValue::Function(f) = &constructor {

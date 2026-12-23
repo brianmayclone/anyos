@@ -226,7 +226,10 @@ pub(super) fn range_constructor(vm: &Vm) -> JsValue {
             };
             // Ordinary HTML contexts share the template parser and its
             // detached node identities. Keep parsing separate from insertion.
-            element::components::parse_template(vm, &source.to_js_string())
+            let fragment = element::components::parse_template(vm, &source.to_js_string());
+            // Unlike innerHTML, its scripts run once they are inserted.
+            element::mark_template_scripts(vm, &fragment);
+            fragment
         }),
     );
     r.set_property(

@@ -3208,58 +3208,22 @@ impl Compiler {
 
     /// `this.<key> = <value>` for a class field.
     fn field_initializer(key: &PropKey, computed: Option<&String>, value: Expr) -> Stmt {
-        let rhs = Box::new(value);
-        let init_expr = match key {
-            PropKey::Ident(s) | PropKey::String(s) => {
-                if s.starts_with('#') {
-                    let hidden = Self::mangle_private_name(s);
-                    Expr::Assign {
-                        op: AssignOp::Assign,
-                        left: Box::new(Expr::Index {
-                            object: Box::new(Expr::This),
-                            index: Box::new(Expr::String(hidden)),
-                        }),
-                        right: rhs,
-                    }
-                } else {
-                    // Generate: this.<key> = <value>;
-                    Expr::Assign {
-                        op: AssignOp::Assign,
-                        left: Box::new(Expr::Member {
-                            object: Box::new(Expr::This),
-                            property: s.clone(),
-                            computed: false,
-                        }),
-                        right: rhs,
-                    }
-                }
+        let (op, index) = match key {
+            PropKey::Ident(name) | PropKey::String(name) if name.starts_with('#') => {
+                (AssignOp::Assign, Expr::String(Self::mangle_private_name(name)))
             }
-            PropKey::Number(n) => {
-                // Generate: this[<number>] = <value>;
-                Expr::Assign {
-                    op: AssignOp::Assign,
-                    left: Box::new(Expr::Index {
-                        object: Box::new(Expr::This),
-                        index: Box::new(Expr::Number(*n)),
-                    }),
-                    right: rhs,
-                }
-            }
+            PropKey::Ident(name) | PropKey::String(name) => (AssignOp::Define, Expr::String(name.clone())),
+            PropKey::Number(number) => (AssignOp::Define, Expr::Number(*number)),
             PropKey::Computed(_) => {
-                // Generate: this[<precomputed-key>] = <value>;
-                Expr::Assign {
-                    op: AssignOp::Assign,
-                    left: Box::new(Expr::Index {
-                        object: Box::new(Expr::This),
-                        index: Box::new(Expr::Ident(
-                            computed.cloned().unwrap_or_else(|| String::from("__missing_class_key__")),
-                        )),
-                    }),
-                    right: rhs,
-                }
+                let slot = computed.cloned().unwrap_or_else(|| String::from("__missing_class_key__"));
+                (AssignOp::Define, Expr::Ident(slot))
             }
         };
-        Stmt::Expr(init_expr)
+        Stmt::Expr(Expr::Assign {
+            op,
+            left: Box::new(Expr::Index { object: Box::new(Expr::This), index: Box::new(index) }),
+            right: Box::new(value),
+        })
     }
 
     fn compile_class(
@@ -3509,18 +3473,12 @@ impl Compiler {
                                 .clone()
                                 .expect("computed class key missing");
                             self.compile_expr(&Expr::Ident(slot_name));
-                        }
-                        if let Some(v) = value {
-                            self.compile_expr(v);
                         } else {
-                            self.emit(Op::LoadUndefined);
+                            self.compile_expr(&Expr::String(fn_name.clone()));
                         }
-                        if is_computed {
-                            self.emit(Op::SetProp);
-                        } else {
-                            let ki = self.add_const(Constant::String(fn_name.clone().into()));
-                            self.emit(Op::SetPropNamed(ki));
-                        }
+                        self.compile_expr(value.as_ref().unwrap_or(&Expr::Undefined));
+                        let private = matches!(&member.key, PropKey::Ident(s) | PropKey::String(s) if s.starts_with('#'));
+                        self.emit(if private { Op::SetProp } else { Op::DefineField });
                         self.emit(Op::Pop);
                     }
                     ClassMemberKind::Getter { body } => {
@@ -4528,6 +4486,12 @@ impl Compiler {
 
     fn compile_assignment(&mut self, op: &AssignOp, left: &Expr, right: &Expr) {
         match left {
+            Expr::Index { object, index } if *op == AssignOp::Define => {
+                self.compile_expr(object);
+                self.compile_expr(index);
+                self.compile_expr(right);
+                self.emit(Op::DefineField);
+            }
             Expr::Ident(name) => {
                 let name = name.clone();
                 if self.is_strict && Self::is_strict_poisoned_ident(&name) {

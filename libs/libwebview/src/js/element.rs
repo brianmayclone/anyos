@@ -1561,6 +1561,7 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsVa
         if tag.eq_ignore_ascii_case("template") {
             let fragment = components::parse_template(vm, &value.to_js_string());
             fragment.set_hidden_property(components::INERT.into(), JsValue::Bool(true));
+            mark_template_scripts(vm, &fragment);
             vm.current_this.set_property("content".into(), fragment);
             return JsValue::Undefined;
         }
@@ -1689,6 +1690,7 @@ fn make_template_content(vm: &mut Vm, template: i64) -> JsValue {
             let handle = make_element(vm, child);
             js_append_child(vm, &fragment, handle);
         }
+        mark_template_scripts(vm, &fragment);
     }
     fragment
 }
@@ -5488,7 +5490,54 @@ pub(super) fn js_insert_before(vm: &mut Vm, parent: &JsValue, child: JsValue, re
     splice_child(parent, &nodes, index, Some(&child), false);
     if let JsValue::Object(obj) = &child {
         if obj.borrow().properties.contains_key("__freshScript") {
-            prepare_classic_script(vm, parent, &child);
+            prepare_script(vm, parent, &child);
+            return;
+        }
+    }
+    start_waiting_scripts(vm);
+}
+
+/// Let a script start as soon as it is in the document.
+pub(super) fn mark_fresh_script(vm: &mut Vm, script: &JsValue) {
+    script.set_hidden_property("__freshScript".into(), JsValue::Bool(true));
+    script.set_hidden_property("__forceAsync".into(), JsValue::Bool(true));
+    let id = extract_node_id(script);
+    if let Some(bridge) = get_bridge(vm) {
+        let waiting = &mut bridge.element_wrappers.waiting_scripts;
+        if waiting.len() >= MAX_WAITING_SCRIPTS {
+            waiting.remove(0);
+        }
+        waiting.push(id);
+    }
+}
+
+/// Pages can create scripts and never insert them.
+const MAX_WAITING_SCRIPTS: usize = 256;
+
+/// Scripts of a template have not started, so their copies run on insertion.
+pub(super) fn mark_template_scripts(vm: &mut Vm, fragment: &JsValue) {
+    let mut pending: Vec<i64> = fragment_children(fragment).unwrap_or_default().iter().rev().map(extract_node_id).collect();
+    while let Some(id) = pending.pop() {
+        if read_tag_name(vm, id).eq_ignore_ascii_case("script") {
+            let script = make_element(vm, id);
+            mark_fresh_script(vm, &script);
+        } else {
+            pending.extend(read_all_child_ids(vm, id).into_iter().rev());
+        }
+    }
+}
+
+/// Start the scripts that came into the document inside a larger tree.
+fn start_waiting_scripts(vm: &mut Vm) {
+    let Some(bridge) = get_bridge(vm) else { return };
+    if bridge.element_wrappers.waiting_scripts.is_empty() {
+        return;
+    }
+    for id in bridge.element_wrappers.waiting_scripts.clone() {
+        let Some(script) = get_bridge(vm).and_then(|b| b.element_wrappers.get(&id).cloned()) else { continue };
+        let parent = live_parent(vm, &script);
+        if parent.is_object() {
+            prepare_script(vm, &parent, &script);
         }
     }
 }
@@ -5499,14 +5548,15 @@ fn prepare_connected_script(vm: &mut Vm) {
     let script = vm.current_this.clone();
     if script.get_property("__freshScript").to_boolean() {
         let parent = script.get_property("parentNode");
-        prepare_classic_script(vm, &parent, &script);
+        prepare_script(vm, &parent, &script);
     }
 }
 
+/// Start a script if it is in the document (HTML §4.12.1.1).
 /// A connected classic inline script runs before appendChild/insertBefore
 /// returns. Its currentScript and exception scope are distinct from those
 /// of the script making the insertion.
-fn prepare_classic_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
+fn prepare_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
     if !script.get_property("__freshScript").to_boolean() {
         return;
     }
@@ -5535,12 +5585,15 @@ fn prepare_classic_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
             }
             break;
         }
-        ancestor = ancestor.get_property("parentNode");
+        ancestor = live_parent(vm, &ancestor);
     }
     if !connected {
         return;
     }
     let id = extract_node_id(script);
+    if let Some(bridge) = get_bridge(vm) {
+        bridge.element_wrappers.waiting_scripts.retain(|&waiting| waiting != id);
+    }
     // A connected node can have pending mutations not yet reflected in
     // the committed DOM. Include them when checking the script's policy.
     let attrs = node_attributes(vm, id);
@@ -5549,14 +5602,15 @@ fn prepare_classic_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
             .map(|(_, v)| JsValue::String(v.clone().into()))
             .unwrap_or(JsValue::Null)
     };
-    if !attr("nomodule").is_null() || script.get_property("noModule").to_boolean() {
-        return;
-    }
     let mut kind = script.get_property("__dom_prop_type");
     if kind.is_undefined() {
         kind = attr("type");
     }
-    if let JsValue::String(mime) = kind {
+    let module = kind.to_js_string().trim_ascii().eq_ignore_ascii_case("module");
+    if !module && (!attr("nomodule").is_null() || script.get_property("noModule").to_boolean()) {
+        return;
+    }
+    if let (false, JsValue::String(mime)) = (module, kind) {
         let mime = mime.trim_ascii();
         if !mime.is_empty() && !super::javascript_mime_essence(mime) {
             return;
@@ -5576,6 +5630,16 @@ fn prepare_classic_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
             || attr("crossorigin").to_js_string()
                 .eq_ignore_ascii_case("use-credentials");
         script.delete_property("__freshScript");
+        if module {
+            let url = url.trim();
+            if requires_integrity || url.is_empty() {
+                super::webapi::modules::fail(vm, script);
+            } else {
+                let address = super::http::resolve_request_url(vm, url);
+                super::webapi::modules::start(vm, script, &address, None);
+            }
+            return;
+        }
         let mut args = if requires_integrity || credentials || url.trim().is_empty() {
             Vec::new()
         } else {
@@ -5624,11 +5688,9 @@ fn prepare_classic_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
         }
     }
     if text.is_empty() {
-        if let JsValue::Array(nodes) = script.get_property("childNodes") {
-            for node in nodes.borrow().elements.values() {
-                if node.get_property("nodeType").to_number() == 3.0 {
-                    text.push_str(&read_text_content(vm, extract_node_id(node)));
-                }
+        for node in read_all_child_ids(vm, id) {
+            if read_tag_name(vm, node) == "#text" {
+                text.push_str(&read_text_content(vm, node));
             }
         }
     }
@@ -5636,6 +5698,13 @@ fn prepare_classic_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
         return;
     }
     script.delete_property("__freshScript");
+    if module {
+        let base = super::http::resolve_request_url(vm, "");
+        // Every inline module is one of its own, even with the same text.
+        let address = alloc::format!("{base}#inline{id}");
+        super::webapi::modules::start(vm, script, &address, Some(text));
+        return;
+    }
     execute_classic_script(vm, script, &text);
 }
 
@@ -5697,12 +5766,19 @@ pub(super) fn complete_external_script(vm: &mut Vm, script: JsValue, reply: Opti
     } else {
         "error"
     };
+    vm.current_this = saved;
+    script_done(vm, script, event);
+    JsValue::Undefined
+}
+
+/// Tell the page that a script has run or could not be loaded.
+pub(super) fn script_done(vm: &mut Vm, script: JsValue, event: &str) {
+    let saved = vm.current_this.clone();
     let id = super::event_listener_node_key(extract_node_id(&script));
     let evt = super::build_event_object(vm, event, &super::EventData::None, script.clone(), false, false);
     vm.current_this = script;
     dispatch_synthetic_event(vm, id, event, Some(evt));
     vm.current_this = saved;
-    JsValue::Undefined
 }
 
 fn js_replace_children(vm: &mut Vm, parent: &JsValue, new_children: &[JsValue]) {
@@ -6099,6 +6175,85 @@ mod external_script_tests {
         assert_eq!(runtime.eval_with_dom("window.log", &dom).to_js_string(), "A");
         runtime.tick_with_budget(&dom, 1, 10);
         assert_eq!(runtime.eval_with_dom("window.log", &dom).to_js_string(), "ABLEE");
+    }
+
+    #[test]
+    fn scripts_run_inside_inserted_trees_and_copies_of_templates() {
+        let mut dom = html::parse(r#"<body><template id=t><p><script>log += 'T'</script></p></template>
+            <script id=old type=none>log += 'x'</script></body>"#);
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            window.log = '';
+            const inline = text => { const s = document.createElement('script'); s.text = text; return s };
+            const box = document.createElement('div');
+            box.append(inline("log += 'A'"), inline("log += document.currentScript.parentNode === box ? 'B' : '?'"));
+            log += '-';
+            document.body.append(box);
+            document.body.append(box);
+            log += '|';
+            const t = document.getElementById('t');
+            document.body.append(document.importNode(t.content, true));
+            document.body.append(t.content.cloneNode(true));
+            document.body.append(t.content.querySelector('script').cloneNode(true));
+            log += '|';
+            const made = document.createElement('template');
+            made.innerHTML = "<div><script>log += 'M'<\/script></div>";
+            document.body.append(document.importNode(made.content, true));
+            document.body.append(document.createRange().createContextualFragment("<script>log += 'R'<\/script>"));
+            log += '|';
+            const inert = document.createElement('div');
+            inert.innerHTML = "<script>log += '?'<\/script>";
+            document.body.append(inert, inert.firstChild.cloneNode(true));
+            document.body.append(box.firstChild.cloneNode(true));
+        "#)]);
+        runtime.apply_mutations(&mut dom);
+        assert_eq!(runtime.eval_with_dom("log", &dom).to_js_string(), "-AB|TTT|MR|");
+    }
+
+    #[test]
+    fn inserted_module_scripts_load_their_imports_and_report_the_result() {
+        let mut dom = html::parse("<html><head></head><body><b></b></body></html>");
+        let mut runtime = JsRuntime::new();
+        let url = "https://example.test/dir/page";
+        runtime.set_script_transport(url, |req| {
+            let body = match req.url.rsplit('/').next()? {
+                "main.js" => "import { part } from './part.js'; log.push('main' + part + (document.currentScript === null))",
+                "part.js" => "export const part = 7;",
+                "throws.js" => "log.push('throws'); throw new Error('on purpose')",
+                "html.js" => "",
+                _ => return Some(ScriptResponse { status: 404, ..Default::default() }),
+            };
+            let mime = if req.url.ends_with("html.js") { "text/html" } else { "text/javascript" };
+            Some(ScriptResponse {
+                status: 200,
+                headers: vec![("content-type".into(), mime.into())],
+                body: body.into(),
+                ..Default::default()
+            })
+        });
+        runtime.execute_script_sources(&dom, url, &[String::from(r#"
+            window.log = [];
+            document.addEventListener('load', e => e.target.id && log.push('capture ' + e.target.id), true);
+            const module = (name, src) => {
+                const s = document.createElement('script');
+                s.type = 'module'; s.id = name;
+                if (src) s.src = src; else s.textContent = "import { part } from './part.js'; log.push('inline' + part)";
+                s.onload = () => log.push('load ' + name);
+                s.onerror = () => log.push('error ' + name);
+                return s;
+            };
+            document.head.appendChild(module('main', 'main.js'));
+            document.body.firstChild.replaceWith(module('again', '/dir/main.js'));
+            document.head.append(module('gone', '/missing.js'), module('mime', '/html.js'), module('throws', '/throws.js'), module('inline'));
+            log.push('sync');
+        "#)]);
+        runtime.apply_mutations(&mut dom);
+        for _ in 0..12 {
+            runtime.tick_with_budget(&dom, 16, 10);
+        }
+        assert_eq!(runtime.eval_with_dom("log[0]", &dom).to_js_string(), "sync");
+        assert_eq!(runtime.eval_with_dom("log.sort().join()", &dom).to_js_string(),
+            "capture again,capture main,capture throws,error gone,error mime,inline7,load again,load main,load throws,main7true,sync,throws");
     }
 
     #[test]

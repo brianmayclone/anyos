@@ -558,6 +558,8 @@ pub enum LogicalOp {
 /// Assignment operators.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssignOp {
+    /// A class field: a new own property, whatever the prototypes hold.
+    Define,
     Assign,        // =
     AddAssign,     // +=
     SubAssign,     // -=

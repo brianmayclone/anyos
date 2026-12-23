@@ -158,7 +158,7 @@ fn describe(proto: &mut JsObject, name: &str) {
 
 fn finish_typed_arrays(vm: &mut Vm) {
     let mut base = None;
-    for id in 0..=8 {
+    for id in TypedArrayKind::ALL {
         let kind = TypedArrayKind::from_u8(id);
         let JsValue::Function(constructor) = vm.get_global(kind.name()) else { continue };
         let constructor = constructor.borrow();

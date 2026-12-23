@@ -33,7 +33,7 @@ opcodes! {
     LoadArgumentsObject, CallSpread, CallMethodSpread, LoadSelf, GeneratorStart, Debugger,
     Await, AsyncIteration, Yield, YieldDelegate, GetForInIterator, ForInNext, EnterWith, LeaveWith,
     DeleteName, DeclareGlobal, Nop, ObjectRest, NewRegExp, DefineGetter, DefineGetterComputed,
-    DefineSetter, DefineSetterComputed, DefineMethod, CloneLocal, ResetLocal, NewTarget, ToText,
+    DefineSetter, DefineSetterComputed, DefineMethod, DefineField, CloneLocal, ResetLocal, NewTarget, ToText,
     SuperCall, SuperCallSpread, SetSuperClass, RequireObjectCoercible,
 }
 
