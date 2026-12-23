@@ -206,7 +206,8 @@ class Builder:
         # CoreText has the classes of AppKit for fonts and paragraphs in it.
         plain = [*(f for f in flags if f != "-include" and not str(f).endswith(("MXEPrefix.h", "CoreFoundation_Prefix.h"))), "-DDEPLOYMENT_RUNTIME_SWIFT=0"]
         text = self.objects("text", sorted(s for e in ("c", "m") for s in (HERE / "text").glob(f"*.{e}")), plain)
-        system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + text)
+        appkit = self.objects("appkit", sorted(s for e in ("c", "m") for s in (HERE / "appkit").glob(f"*.{e}")), plain)
+        system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + text + appkit)
         self.link("/usr/lib/system/libunwind.dylib", unwind, system)
         abi = self.link("/usr/lib/libc++abi.dylib", abi, system)
         cxx = self.link("/usr/lib/libc++.1.dylib", cxx, "-reexport_library", abi, system)
@@ -219,7 +220,9 @@ class Builder:
         graphics = self.link(f"{FRAMEWORKS}/CoreGraphics.framework/Versions/A/CoreGraphics", graphics, core, "-syslibroot", self.root, objc, icu, cxx, system)
         kit = self.link(f"{FRAMEWORKS}/Foundation.framework/Versions/C/Foundation", kit, "-ObjC", "-reexport_library", core,
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
-        self.link(f"{FRAMEWORKS}/CoreText.framework/Versions/A/CoreText", text, "-ObjC", graphics, kit, core,
+        text = self.link(f"{FRAMEWORKS}/CoreText.framework/Versions/A/CoreText", text, "-ObjC", graphics, kit, core,
+                  "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
+        self.link(f"{FRAMEWORKS}/AppKit.framework/Versions/C/AppKit", appkit, "-ObjC", "-reexport_library", text, graphics, kit, core,
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
 
     def test(self, source, out):
@@ -253,6 +256,9 @@ class Builder:
         run("ld64.lld", *common, *parts, text, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text]), "-o", out / "text")
         parts = self.objects("test", [source / "window.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, text, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text]), "-o", out / "window")
+        appkit = self.root / f"{FRAMEWORKS}/AppKit.framework/Versions/C/AppKit".lstrip("/")
+        parts = self.objects("test", [source / "appkit.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
+        run("ld64.lld", *common, *parts, appkit, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, appkit]), "-o", out / "appkit")
         parts = self.objects("test", [source / "signals.c"], self.system)
         run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / "signals")
 

@@ -313,3 +313,6 @@ CFDictionaryRef CTFrameGetFrameAttributes(CTFrameRef f) { return (CFDictionaryRe
 CFArrayRef CTFrameGetLines(CTFrameRef f) { return (CFArrayRef)FR(f)->lines; }
 void CTFrameGetLineOrigins(CTFrameRef f, CFRange r, CGPoint *out) { CFIndex n = (CFIndex)[FR(f)->lines count]; if (r.location < 0 || r.location >= n) return; if (!r.length || r.length > n - r.location) r.length = n - r.location; memcpy(out, FR(f)->origins + r.location, (size_t)r.length * sizeof *out); }
 void CTFrameDraw(CTFrameRef cf, CGContextRef c) { if (!cf || !c) return; MXEFrame *f = FR(cf); CGRect b = CGPathGetPathBoundingBox(f->path); NSUInteger i = 0; for (id l in f->lines) { CGContextSetTextPosition(c, b.origin.x + f->origins[i].x, b.origin.y + f->origins[i].y); i++; CTLineDraw((CTLineRef)l, c); } }
+
+// For the setters of NSMutableParagraphStyle in AppKit.
+void _MXEParagraphSet(CTParagraphStyleRef p, CTParagraphStyleSpecifier s, const void *v) { size_t n; void *f = field((id)p, s, &n); if (f && s != kCTParagraphStyleSpecifierTabStops) memcpy(f, v, n); }

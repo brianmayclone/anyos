@@ -49,6 +49,7 @@ mod property {
     pub const ALIGNMENT: u32 = 10;
     pub const FRONT: u32 = 11;
     pub const SELECTION: u32 = 12;
+    pub const FONT: u32 = 13;
     pub const TEXT: u32 = 1;
     pub const PLACEHOLDER: u32 = 2;
     pub const ITEMS: u32 = 3;
@@ -78,6 +79,7 @@ mod message {
     pub const PLACE: u32 = 14;
     pub const SET: u32 = 15;
     pub const TEXT: u32 = 16;
+    pub const MODAL: u32 = 17;
 }
 
 struct Pane {
@@ -306,6 +308,7 @@ fn set(p: &Part, what: u32, value: u32) {
         property::COLOR => c.set_color(value),
         property::TEXT_COLOR => c.set_text_color(value),
         property::FONT_SIZE => c.set_font_size(value.clamp(6, 200)),
+        property::FONT => c.set_font(value.min(4)),
         property::FOCUS => c.focus(),
         property::FRONT => c.bring_to_front(),
         property::READ_ONLY if field => c.set_textfield_read_only(value != 0),
@@ -365,9 +368,6 @@ fn frame(id: u32, data: &[u8]) -> Option<()> {
             *pixel = source.load(Ordering::Relaxed);
         }
     }
-    if p.frame == 0 {
-        println!("MXE_PICTURE {} {}x{}", id, w, h);
-    }
     p.frame = p.frame.wrapping_add(1).max(1);
     p.canvas.set_state(p.frame);
     send(event::SHOWN, id, [0; 6]);
@@ -426,6 +426,13 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
         }
         message::MOVE => p.window.move_to(word(data, 0)? as i32, word(data, 1)? as i32),
         message::VISIBLE => p.window.set_visible(word(data, 0)? != 0),
+        message::MODAL => {
+            // The owner gets no input until this window is gone.
+            let owner = word(data, 0)?;
+            if owner != id {
+                p.window.set_modal(&pane(owner)?.window);
+            }
+        }
         message::LIMITS => {
             let (w, h) = size()?;
             p.window.set_min_size(w, h);

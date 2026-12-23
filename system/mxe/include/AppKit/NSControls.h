@@ -1,0 +1,96 @@
+/* Part of the macOS interface that MXE provides. Written from the public
+   documentation. */
+#pragma once
+#import <AppKit/NSViews.h>
+NS_ASSUME_NONNULL_BEGIN
+@interface NSControl : NSView
+@property (assign, nullable) id target;
+@property (nullable) SEL action;
+@property NSInteger tag;
+@property (getter=isEnabled) BOOL enabled;
+@property (getter=isContinuous) BOOL continuous;
+@property (copy, nullable) NSString *stringValue;
+@property (copy, nullable) NSAttributedString *attributedStringValue;
+@property (strong, nullable) id objectValue;
+@property int intValue;
+@property NSInteger integerValue;
+@property float floatValue;
+@property double doubleValue;
+@property (strong, nullable) NSFont *font;
+@property NSTextAlignment alignment;
+- (BOOL)sendAction:(nullable SEL)a to:(nullable id)t; - (void)performClick:(nullable id)s; - (void)sizeToFit;
+- (void)takeStringValueFrom:(nullable id)s; - (void)takeIntValueFrom:(nullable id)s; - (void)takeDoubleValueFrom:(nullable id)s;
+@end
+APPKIT_EXTERN NSNotificationName const NSControlTextDidBeginEditingNotification, NSControlTextDidChangeNotification, NSControlTextDidEndEditingNotification;
+
+typedef NS_ENUM(NSUInteger, NSButtonType) { NSButtonTypeMomentaryLight, NSButtonTypePushOnPushOff, NSButtonTypeToggle, NSButtonTypeSwitch, NSButtonTypeRadio, NSButtonTypeMomentaryChange, NSButtonTypeOnOff, NSButtonTypeMomentaryPushIn };
+@interface NSButton : NSControl
++ (instancetype)buttonWithTitle:(NSString *)t target:(nullable id)o action:(nullable SEL)a;
++ (instancetype)checkboxWithTitle:(NSString *)t target:(nullable id)o action:(nullable SEL)a;
++ (instancetype)radioButtonWithTitle:(NSString *)t target:(nullable id)o action:(nullable SEL)a;
+@property (copy) NSString *title, *alternateTitle, *keyEquivalent;
+@property NSEventModifierFlags keyEquivalentModifierMask;
+@property NSControlStateValue state;
+@property BOOL allowsMixedState;
+@property (getter=isBordered) BOOL bordered;
+@property NSUInteger bezelStyle;
+- (void)setButtonType:(NSButtonType)t; - (void)setNextState;
+@end
+@interface NSSwitch : NSControl
+@property NSControlStateValue state;
+@end
+@interface NSTextField : NSControl
++ (instancetype)labelWithString:(NSString *)s; + (instancetype)wrappingLabelWithString:(NSString *)s; + (instancetype)textFieldWithString:(NSString *)s;
+@property (copy, nullable) NSString *placeholderString;
+@property (copy, nullable) NSColor *textColor, *backgroundColor;
+@property (getter=isEditable) BOOL editable;
+@property (getter=isSelectable) BOOL selectable;
+@property (getter=isBordered) BOOL bordered;
+@property (getter=isBezeled) BOOL bezeled;
+@property BOOL drawsBackground;
+@property (assign, nullable) id delegate;
+- (void)selectText:(nullable id)s;
+@end
+@interface NSSecureTextField : NSTextField
+@end
+@interface NSSearchField : NSTextField
+@end
+@interface NSSlider : NSControl
++ (instancetype)sliderWithValue:(double)v minValue:(double)a maxValue:(double)b target:(nullable id)t action:(nullable SEL)s;
+@property double minValue, maxValue;
+@end
+@interface NSProgressIndicator : NSView
+@property double minValue, maxValue, doubleValue;
+@property (getter=isIndeterminate) BOOL indeterminate;
+@property (getter=isDisplayedWhenStopped) BOOL displayedWhenStopped;
+@property NSUInteger style;
+- (void)startAnimation:(nullable id)s; - (void)stopAnimation:(nullable id)s; - (void)incrementBy:(double)d;
+@end
+@interface NSPopUpButton : NSButton
+- (instancetype)initWithFrame:(NSRect)r pullsDown:(BOOL)p;
+@property (strong, nullable) NSMenu *menu;
+@property (readonly) NSInteger numberOfItems, indexOfSelectedItem;
+@property (readonly, copy) NSArray<NSString *> *itemTitles;
+@property (readonly, copy) NSArray<NSMenuItem *> *itemArray;
+@property (readonly, nullable) NSMenuItem *selectedItem;
+@property (readonly, copy, nullable) NSString *titleOfSelectedItem;
+- (void)addItemWithTitle:(NSString *)t; - (void)addItemsWithTitles:(NSArray<NSString *> *)t; - (void)removeAllItems; - (void)removeItemAtIndex:(NSInteger)i; - (nullable NSMenuItem *)itemAtIndex:(NSInteger)i; - (nullable NSMenuItem *)lastItem;
+- (void)selectItemAtIndex:(NSInteger)i; - (void)selectItemWithTitle:(NSString *)t; - (BOOL)selectItemWithTag:(NSInteger)t; - (void)selectItem:(nullable NSMenuItem *)i;
+@end
+@interface NSBox : NSView
+@property (copy) NSString *title;
+@property (strong, nullable) NSView *contentView;
+@property NSUInteger boxType, titlePosition;
+@end
+typedef NS_ENUM(NSUInteger, NSAlertStyle) { NSAlertStyleWarning, NSAlertStyleInformational, NSAlertStyleCritical };
+enum { NSAlertFirstButtonReturn = 1000, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn };
+@interface NSAlert : NSObject
+@property (copy) NSString *messageText, *informativeText;
+@property NSAlertStyle alertStyle;
+@property (strong, nullable) NSView *accessoryView;
+@property (readonly, copy) NSArray<NSButton *> *buttons;
+@property (readonly, strong) NSWindow *window;
+- (NSButton *)addButtonWithTitle:(NSString *)t; - (NSModalResponse)runModal;
+- (void)beginSheetModalForWindow:(NSWindow *)w completionHandler:(void (^_Nullable)(NSModalResponse r))h;
+@end
+NS_ASSUME_NONNULL_END

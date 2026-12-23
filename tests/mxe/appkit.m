@@ -1,0 +1,94 @@
+// AppKit. Without arguments: checks that need no desktop. With "window": a
+// small application, used by tests/compat/mxe_appkit.py.
+#import <AppKit/AppKit.h>
+#include <stdio.h>
+static int checks, failures;
+#define CHECK(c) do { checks++; if (!(c)) { failures++; printf("FAILED line %d: %s\n", __LINE__, #c); } } while (0)
+#define NEAR(a, b) CHECK(fabs((double)(a) - (double)(b)) < .01)
+
+@interface Flipped : NSView
+@end
+@implementation Flipped
+- (BOOL)isFlipped { return YES; }
+@end
+@interface Target : NSObject
+@property int count; @property (strong) id last;
+@end
+@implementation Target
+- (void)hit:(id)s { self.count++; self.last = s; }
+- (BOOL)validateMenuItem:(NSMenuItem *)i { return i.tag != 99; }
+@end
+@interface Area : NSView
+@property NSPoint at; @property int downs, drags, ups;
+@end
+@implementation Area
+- (void)drawRect:(NSRect)r { [[NSColor colorWithSRGBRed:.1 green:.4 blue:.9 alpha:1] setFill]; [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:12 yRadius:12] fill]; [[NSColor whiteColor] setFill]; [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(self.at.x - 8, self.at.y - 8, 16, 16)] fill]; [@"Drawn by the program" drawAtPoint:NSMakePoint(14, 10) withAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:14], NSForegroundColorAttributeName: [NSColor whiteColor]}]; }
+- (void)mouseDown:(NSEvent *)e { self.downs++; self.at = [self convertPoint:e.locationInWindow fromView:nil]; self.needsDisplay = YES; printf("area down %.0f %.0f clicks %ld\n", self.at.x, self.at.y, (long)e.clickCount); fflush(stdout); }
+@end
+
+static uint32_t pixel(const uint8_t *p, int x, int y) { uint32_t v; memcpy(&v, p + (y * 40 + x) * 4, 4); return v; }
+static void geometry(void) {
+  NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)]; Flipped *f = [[Flipped alloc] initWithFrame:NSMakeRect(10, 20, 100, 60)]; NSView *in = [[NSView alloc] initWithFrame:NSMakeRect(5, 7, 30, 10)]; [root addSubview:f]; [f addSubview:in];
+  NSPoint p = [in convertPoint:NSMakePoint(0, 0) toView:root]; NEAR(p.x, 15); NEAR(p.y, 20 + 60 - 7 - 10); p = [in convertPoint:p fromView:root]; NEAR(p.x, 0); NEAR(p.y, 0);
+  NSRect r = [f convertRect:NSMakeRect(0, 0, 10, 10) toView:root]; NEAR(r.origin.x, 10); NEAR(r.origin.y, 70); NEAR(r.size.height, 10);
+  CHECK([root hitTest:NSMakePoint(16, 65)] == in); CHECK([root hitTest:NSMakePoint(100, 30)] == f); CHECK([root hitTest:NSMakePoint(190, 90)] == root); CHECK([root hitTest:NSMakePoint(300, 90)] == nil); f.hidden = YES; CHECK([root hitTest:NSMakePoint(16, 65)] == root); CHECK(in.hiddenOrHasHiddenAncestor); f.hidden = NO;
+  f.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin; [root setFrameSize:NSMakeSize(300, 150)]; NEAR(f.frame.size.width, 200); NEAR(f.frame.origin.x, 10); NEAR(f.frame.origin.y, 70); NEAR(f.frame.size.height, 60);
+  NSView *c = [[NSView alloc] initWithFrame:NSMakeRect(100, 0, 100, 20)]; c.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin; [root addSubview:c]; [root setFrameSize:NSMakeSize(500, 150)]; NEAR(c.frame.origin.x, 200); NEAR(c.frame.size.width, 100);
+  CHECK(in.superview == f && f.nextResponder == root); [in removeFromSuperview]; CHECK(in.superview == nil && f.subviews.count == 0); BOOL raised = NO; [f addSubview:in]; @try { [in addSubview:root]; } @catch (NSException *x) { raised = YES; } CHECK(raised);
+  [root setBoundsOrigin:NSMakePoint(50, 0)]; p = [root convertPoint:NSMakePoint(50, 0) toView:nil]; NEAR(p.x, 0);
+}
+static void drawing(void) {
+  uint8_t *b = calloc(40 * 40, 4); CGColorSpaceRef s = CGColorSpaceCreateDeviceRGB(); CGContextRef c = CGBitmapContextCreate(b, 40, 40, 8, 160, s, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little); CGColorSpaceRelease(s); [NSGraphicsContext saveGraphicsState]; NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:c flipped:NO];
+  [[NSColor redColor] set]; NSRectFill(NSMakeRect(0, 0, 40, 10)); CHECK(pixel(b, 5, 35) == 0xffff0000); CHECK(pixel(b, 5, 5) == 0); [[NSColor greenColor] setFill]; NSBezierPath *p = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(10, 15, 20, 20)]; [p fill]; CHECK(pixel(b, 20, 15) == 0xff00ff00); CHECK(pixel(b, 10, 5) == 0); CHECK([p containsPoint:NSMakePoint(20, 25)]); CHECK(![p containsPoint:NSMakePoint(11, 16)]);
+  [NSGraphicsContext saveGraphicsState]; NSRectClip(NSMakeRect(0, 0, 5, 5)); [[NSColor blueColor] setFill]; NSRectFill(NSMakeRect(0, 0, 40, 40)); [NSGraphicsContext restoreGraphicsState]; CHECK(pixel(b, 2, 38) == 0xff0000ff); CHECK(pixel(b, 8, 38) == 0xffff0000);
+  NSGradient *g = [[NSGradient alloc] initWithStartingColor:[NSColor blackColor] endingColor:[NSColor whiteColor]]; [g drawInRect:NSMakeRect(0, 0, 40, 40) angle:0]; CHECK((pixel(b, 1, 20) & 255) < 20 && (pixel(b, 38, 20) & 255) > 235);
+  memset(b, 0, 6400); [@"M" drawAtPoint:NSMakePoint(2, 2) withAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:30], NSForegroundColorAttributeName: [NSColor redColor]}]; int red = 0, low = 40, high = 0; for (int y = 0; y < 40; y++) for (int x = 0; x < 40; x++) if (pixel(b, x, y) == 0xffff0000) { red++; if (y < low) low = y; if (y > high) high = y; } CHECK(red > 60); CHECK(high - low > 15 && high < 38);
+  [NSGraphicsContext restoreGraphicsState]; CHECK(NSGraphicsContext.currentContext == nil); CGContextRelease(c); free(b);
+  NSSize one = [@"Text" sizeWithAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:13]}], two = [@"Text\nText" sizeWithAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:13]}]; CHECK(one.width > 20 && one.width < 40); CHECK(two.height > one.height * 1.8 && two.width == one.width);
+  NSColor *k = [NSColor colorWithCalibratedHue:1 / 3. saturation:1 brightness:1 alpha:1]; NEAR(k.greenComponent, 1); NEAR(k.redComponent, 0); NEAR(k.hueComponent, 1 / 3.); NEAR([[NSColor blackColor] blendedColorWithFraction:.25 ofColor:[NSColor whiteColor]].redComponent, .25); CHECK([[NSColor labelColor] isEqual:[NSColor labelColor]]); NSData *d = [NSKeyedArchiver archivedDataWithRootObject:k requiringSecureCoding:NO error:NULL]; CHECK(d && [[NSKeyedUnarchiver unarchivedObjectOfClass:[NSColor class] fromData:d error:NULL] greenComponent] > .99);
+  NSMutableParagraphStyle *m = [[NSMutableParagraphStyle alloc] init]; m.alignment = NSTextAlignmentRight; m.lineSpacing = 4; m.lineBreakMode = NSLineBreakByTruncatingTail; CHECK(m.alignment == NSTextAlignmentRight && m.lineBreakMode == NSLineBreakByTruncatingTail); NEAR(m.lineSpacing, 4); CHECK([NSParagraphStyle defaultParagraphStyle].lineSpacing == 0); CHECK([[NSFont boldSystemFontOfSize:12].familyName isEqual:@"Inter"]); CHECK([NSFont userFixedPitchFontOfSize:12].fixedPitch);
+}
+static NSEvent *key(NSString *k, NSEventModifierFlags f) { return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:f timestamp:0 windowNumber:0 context:nil characters:k charactersIgnoringModifiers:k isARepeat:NO keyCode:0]; }
+static void rest(void) {
+  Target *t = [Target new]; NSMenu *bar = [[NSMenu alloc] initWithTitle:@""], *file = [[NSMenu alloc] initWithTitle:@"File"]; NSMenuItem *top = [bar addItemWithTitle:@"File" action:NULL keyEquivalent:@""]; top.submenu = file; NSMenuItem *o = [file addItemWithTitle:@"Open" action:@selector(hit:) keyEquivalent:@"o"], *n = [file addItemWithTitle:@"No" action:@selector(hit:) keyEquivalent:@"n"], *S = [file addItemWithTitle:@"Save as" action:@selector(hit:) keyEquivalent:@"S"]; o.target = n.target = S.target = t; n.tag = 99; [file addItem:[NSMenuItem separatorItem]];
+  CHECK(file.numberOfItems == 4 && file.supermenu == bar); CHECK(o.enabled && !n.enabled); CHECK([bar performKeyEquivalent:key(@"o", NSEventModifierFlagCommand)] && t.count == 1 && t.last == o); CHECK(![bar performKeyEquivalent:key(@"n", NSEventModifierFlagCommand)]); CHECK(![bar performKeyEquivalent:key(@"o", 0)]); CHECK([bar performKeyEquivalent:key(@"s", NSEventModifierFlagCommand | NSEventModifierFlagShift)] && t.last == S);
+  NSView *v = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)]; NSButton *a = [NSButton radioButtonWithTitle:@"A" target:t action:@selector(hit:)], *b = [NSButton radioButtonWithTitle:@"B" target:t action:@selector(hit:)]; [v addSubview:a]; [v addSubview:b]; [a performClick:nil]; CHECK(a.state == 1); [b performClick:nil]; CHECK(a.state == 0 && b.state == 1 && t.last == b); NSButton *x = [NSButton checkboxWithTitle:@"X" target:t action:@selector(hit:)]; [x performClick:nil]; CHECK(x.state == 1); [x performClick:nil]; CHECK(x.state == 0); int before = t.count; x.enabled = NO; [x performClick:nil]; CHECK(t.count == before);
+  NSTextField *f = [NSTextField textFieldWithString:@"12.5"]; NEAR(f.doubleValue, 12.5); f.integerValue = 7; CHECK([f.stringValue isEqual:@"7"]); CHECK(f.editable && !([NSTextField labelWithString:@"x"].editable)); NSSlider *s = [NSSlider sliderWithValue:20 minValue:0 maxValue:10 target:nil action:NULL]; NEAR(s.doubleValue, 10);
+  NSPopUpButton *p = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 100, 30) pullsDown:NO]; [p addItemsWithTitles:@[@"One", @"Two", @"Three"]]; CHECK(p.indexOfSelectedItem == 0); [p selectItemWithTitle:@"Three"]; CHECK([p.titleOfSelectedItem isEqual:@"Three"]); [p removeItemAtIndex:2]; CHECK(p.indexOfSelectedItem == 1);
+  NSPasteboard *q = [NSPasteboard pasteboardWithName:@"test"]; NSInteger c = [q clearContents]; [q setString:@"häß" forType:NSPasteboardTypeString]; CHECK([[q stringForType:NSPasteboardTypeString] isEqual:@"häß"]); CHECK([q clearContents] > c && ![q stringForType:NSPasteboardTypeString]);
+}
+
+@interface Demo : NSObject <NSApplicationDelegate, NSWindowDelegate>
+@property (strong) NSWindow *window; @property (strong) NSTextField *field, *label; @property (strong) Area *area;
+@end
+@implementation Demo
+#define SAY(...) do { printf(__VA_ARGS__); putchar('\n'); fflush(stdout); } while (0)
+- (void)applicationDidFinishLaunching:(NSNotification *)n {
+  NSMenu *bar = [NSMenu new], *app = [[NSMenu alloc] initWithTitle:@"Demo"], *edit = [[NSMenu alloc] initWithTitle:@"Edit"]; [bar addItemWithTitle:@"Demo" action:NULL keyEquivalent:@""].submenu = app; [bar addItemWithTitle:@"Edit" action:NULL keyEquivalent:@""].submenu = edit; [app addItemWithTitle:@"Ask" action:@selector(ask:) keyEquivalent:@"k"].target = self; [app addItem:[NSMenuItem separatorItem]]; [app addItemWithTitle:@"Quit" action:@selector(terminate:) keyEquivalent:@"q"]; [edit addItemWithTitle:@"Mark" action:@selector(mark:) keyEquivalent:@"m"].target = self; NSApp.mainMenu = bar;
+  self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 460, 300) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO]; NSWindow *w = self.window; w.title = @"AppKit on anyOS"; w.delegate = self; w.releasedWhenClosed = NO; NSView *v = w.contentView;
+  self.area = [[Area alloc] initWithFrame:NSMakeRect(20, 180, 420, 100)]; self.area.at = NSMakePoint(200, 60); self.area.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable; [v addSubview:self.area];
+  self.field = [NSTextField textFieldWithString:@""]; self.field.placeholderString = @"Name"; self.field.frame = NSMakeRect(20, 130, 200, 30); self.field.delegate = self; self.field.target = self; self.field.action = @selector(entered:); [v addSubview:self.field];
+  NSButton *b = [NSButton checkboxWithTitle:@"Check" target:self action:@selector(check:)]; b.frame = NSMakeRect(240, 134, 100, 22); [v addSubview:b]; NSPopUpButton *p = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(340, 130, 100, 30) pullsDown:NO]; [p addItemsWithTitles:@[@"One", @"Two", @"Three"]]; p.target = self; p.action = @selector(pick:); [v addSubview:p];
+  NSSlider *s = [NSSlider sliderWithValue:2 minValue:0 maxValue:10 target:self action:@selector(slide:)]; s.frame = NSMakeRect(20, 90, 200, 24); [v addSubview:s]; self.label = [NSTextField labelWithString:@"Nothing yet"]; self.label.frame = NSMakeRect(240, 92, 200, 20); [v addSubview:self.label];
+  NSButton *g = [NSButton buttonWithTitle:@"Greet" target:self action:@selector(greet:)]; g.frame = NSMakeRect(340, 20, 100, 30); g.autoresizingMask = NSViewMinXMargin; [v addSubview:g]; NSButton *k = [NSButton buttonWithTitle:@"Ask" target:self action:@selector(ask:)]; k.frame = NSMakeRect(230, 20, 100, 30); k.autoresizingMask = NSViewMinXMargin; [v addSubview:k];
+  [w center]; [w makeKeyAndOrderFront:nil]; SAY("demo ready");
+}
+- (void)greet:(id)s { self.label.stringValue = [NSString stringWithFormat:@"Hello %@", self.field.stringValue]; SAY("greet %s", self.label.stringValue.UTF8String); }
+- (void)check:(NSButton *)s { SAY("check %ld", (long)s.state); }
+- (void)pick:(NSPopUpButton *)s { SAY("pick %s", s.titleOfSelectedItem.UTF8String); }
+- (void)slide:(NSSlider *)s { SAY("slide %.1f", s.doubleValue); }
+- (void)entered:(id)s { SAY("entered %s", self.field.stringValue.UTF8String); }
+- (void)mark:(id)s { SAY("mark"); }
+- (void)controlTextDidChange:(NSNotification *)n { SAY("text %s", self.field.stringValue.UTF8String); }
+- (void)ask:(id)s { NSAlert *a = [NSAlert new]; a.messageText = @"Keep the changes?"; a.informativeText = @"This text is long enough that it has to be broken into two lines of the message."; [a addButtonWithTitle:@"Keep"]; [a addButtonWithTitle:@"Cancel"]; SAY("answer %ld", (long)[a runModal]); }
+- (void)windowDidResize:(NSNotification *)n { SAY("size %.0f %.0f area %.0f", self.window.frame.size.width, self.window.frame.size.height, self.area.frame.size.width); }
+- (void)windowDidBecomeKey:(NSNotification *)n { SAY("key"); }
+- (BOOL)windowShouldClose:(NSWindow *)w { SAY("should close"); return YES; }
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(id)a { return YES; }
+- (void)applicationWillTerminate:(NSNotification *)n { SAY("goodbye"); }
+@end
+
+int main(int argc, const char **argv) { @autoreleasepool {
+  if (argc > 1 && !strcmp(argv[1], "window")) { static Demo *d; d = [Demo new]; [NSApplication sharedApplication].delegate = d; [NSApp run]; return 0; }
+  [NSApplication sharedApplication]; geometry(); drawing(); rest(); printf("%d checks, %d failures\n", checks, failures); return failures != 0;
+} }

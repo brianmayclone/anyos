@@ -49,7 +49,13 @@ pub unsafe extern "C" fn socket(family: c_int, kind: c_int, protocol: c_int) -> 
     libc::socket(family_to_linux(family), kind, protocol)
 }
 pub unsafe extern "C" fn socketpair(family: c_int, kind: c_int, protocol: c_int, out: *mut c_int) -> c_int {
-    libc::socketpair(family_to_linux(family), kind, protocol, out)
+    let r = libc::socketpair(family_to_linux(family), kind, protocol, out);
+    // The kernel of anyOS has no local pairs for datagrams. Packets keep the
+    // limits of messages as well.
+    if r != 0 && family == libc::AF_UNIX && kind == libc::SOCK_DGRAM {
+        return libc::socketpair(family, libc::SOCK_SEQPACKET, protocol, out);
+    }
+    r
 }
 pub unsafe extern "C" fn bind(fd: c_int, a: *const u8, len: u32) -> c_int {
     let mut a = Address::from_mac(a, len);

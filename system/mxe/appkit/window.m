@@ -1,0 +1,102 @@
+// Windows. The desktop draws the frame and the title, AppKit fills the inside.
+#import "view.h"
+
+NAMED(NSWindowWillCloseNotification, "NSWindowWillCloseNotification") NAMED(NSWindowDidResizeNotification, "NSWindowDidResizeNotification") NAMED(NSWindowDidMoveNotification, "NSWindowDidMoveNotification") NAMED(NSWindowDidBecomeKeyNotification, "NSWindowDidBecomeKeyNotification") NAMED(NSWindowDidResignKeyNotification, "NSWindowDidResignKeyNotification") NAMED(NSWindowDidBecomeMainNotification, "NSWindowDidBecomeMainNotification") NAMED(NSWindowDidResignMainNotification, "NSWindowDidResignMainNotification")
+#define BAR 28 // height of the title
+NSMutableArray *open_windows(void) { static NSMutableArray *a; if (!a) a = (id)CFArrayCreateMutable(NULL, 0, NULL); return a; }
+static NSWindow *key_window;
+
+@implementation NSScreen
++ (NSScreen *)mainScreen { static NSScreen *s; if (!s) s = [[NSScreen alloc] init]; return s; }
++ (NSArray *)screens { return [NSArray arrayWithObject:[self mainScreen]]; }
++ (NSScreen *)deepestScreen { return [self mainScreen]; }
+- (NSRect)frame { return NSMakeRect(0, 0, display.width, display.height); }
+- (NSRect)visibleFrame { return NSMakeRect(display.x, display.height - display.y - display.h, display.w, display.h); }
+- (CGFloat)backingScaleFactor { return display.scale / 100.; }
+@end
+
+@implementation NSWindow
+static CGFloat bar(NSWindowStyleMask m) { return m & NSWindowStyleMaskTitled ? BAR : 0; }
++ (NSRect)frameRectForContentRect:(NSRect)r styleMask:(NSWindowStyleMask)m { r.size.height += bar(m); return r; }
++ (NSRect)contentRectForFrameRect:(NSRect)r styleMask:(NSWindowStyleMask)m { r.size.height = fmax(0, r.size.height - bar(m)); return r; }
+- (NSRect)frameRectForContentRect:(NSRect)r { return [NSWindow frameRectForContentRect:r styleMask:_style]; }
+- (NSRect)contentRectForFrameRect:(NSRect)r { return [NSWindow contentRectForFrameRect:r styleMask:_style]; }
+- (id)init { return [self initWithContentRect:NSMakeRect(0, 0, 400, 300) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES]; }
+- (id)initWithContentRect:(NSRect)r styleMask:(NSWindowStyleMask)m backing:(NSBackingStoreType)b defer:(BOOL)d {
+  if (!(self = [super init])) return nil; [NSApplication sharedApplication]; r.size.width = fmax(1, r.size.width); r.size.height = fmax(1, r.size.height); _style = m; _frame = [NSWindow frameRectForContentRect:r styleMask:m]; _title = @""; _alpha = 1; _releases = _shadow = _opaque = YES; _moved = r.origin.x != 0 || r.origin.y != 0; _number = next_number(); _most = NSMakeSize(1e6, 1e6); [open_windows() addObject:self]; NSView *v = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, r.size.width, r.size.height)]; [self setContentView:v]; [v release]; return self;
+}
+- (id)initWithContentRect:(NSRect)r styleMask:(NSWindowStyleMask)m backing:(NSBackingStoreType)b defer:(BOOL)d screen:(NSScreen *)s { return [self initWithContentRect:r styleMask:m backing:b defer:d]; }
+- (void)dealloc { [self _gone]; [open_windows() removeObjectIdenticalTo:self]; if (key_window == self) key_window = nil; if (_content) { _content->_next = nil; [_content _moveTo:nil]; [_content release]; } [_title release]; [_background release]; [super dealloc]; }
+- (void)_gone { if (!_exists) return; [_content _forget]; display_send(MESSAGE_DESTROY, (uint32_t)_number, NULL, 0); _exists = NO; }
+
+- (NSString *)title { return _title; } - (void)setTitle:(NSString *)t { if (t != _title) { [_title release]; _title = [t copy]; } if (_exists) display_send(MESSAGE_TITLE, (uint32_t)_number, [_title UTF8String], strlen([_title UTF8String])); }
+- (NSView *)contentView { return _content; }
+- (void)setContentView:(NSView *)v { if (v == _content) return; [v retain]; if (_content) { [_content _forget]; _content->_next = nil; [_content _moveTo:nil]; [_content release]; } _content = v; if (!v) return; if (v->_superview) [v removeFromSuperview]; NSRect r = [self contentRectForFrameRect:_frame]; v->_next = self; [v setFrame:NSMakeRect(0, 0, r.size.width, r.size.height)]; [v _moveTo:self]; }
+- (id)delegate { return _delegate; } - (void)setDelegate:(id)d { static NSString *const names[] = {@"windowWillClose:", @"windowDidResize:", @"windowDidMove:", @"windowDidBecomeKey:", @"windowDidResignKey:", @"windowDidBecomeMain:", @"windowDidResignMain:"}; NSString *notes[] = {NSWindowWillCloseNotification, NSWindowDidResizeNotification, NSWindowDidMoveNotification, NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification, NSWindowDidBecomeMainNotification, NSWindowDidResignMainNotification}; NSNotificationCenter *c = [NSNotificationCenter defaultCenter]; for (int i = 0; i < 7; i++) { if (_delegate) [c removeObserver:_delegate name:notes[i] object:self]; SEL s = NSSelectorFromString(names[i]); if ([d respondsToSelector:s]) [c addObserver:d selector:s name:notes[i] object:self]; } _delegate = d; }
+- (NSRect)frame { return _frame; } - (NSInteger)windowNumber { return _number; } - (NSScreen *)screen { return [NSScreen mainScreen]; } - (CGFloat)backingScaleFactor { return display.scale / 100.; }
+- (NSWindowStyleMask)styleMask { return _style; } - (void)setStyleMask:(NSWindowStyleMask)m { _style = m; }
+#define SIMPLE(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { field = v; }
+SIMPLE(NSInteger, level, setLevel, _level) SIMPLE(NSSize, maxSize, setMaxSize, _most) SIMPLE(CGFloat, alphaValue, setAlphaValue, _alpha) SIMPLE(BOOL, hasShadow, setHasShadow, _shadow) SIMPLE(BOOL, documentEdited, setDocumentEdited, _edited) SIMPLE(BOOL, hidesOnDeactivate, setHidesOnDeactivate, _hides) SIMPLE(BOOL, opaque, setOpaque, _opaque) SIMPLE(NSView *, initialFirstResponder, setInitialFirstResponder, _initial)
+- (BOOL)isOpaque { return _opaque; } - (BOOL)isDocumentEdited { return _edited; } - (BOOL)releasedWhenClosed { return _releases; } - (BOOL)isReleasedWhenClosed { return _releases; } - (void)setReleasedWhenClosed:(BOOL)y { _releases = y; }
+- (BOOL)acceptsMouseMovedEvents { return YES; } - (void)setAcceptsMouseMovedEvents:(BOOL)y { }
+- (NSSize)minSize { return _least; } - (void)setMinSize:(NSSize)s { _least = s; [self _limits]; }
+- (NSSize)contentMinSize { return NSMakeSize(_least.width, fmax(0, _least.height - bar(_style))); } - (void)setContentMinSize:(NSSize)s { [self setMinSize:NSMakeSize(s.width, s.height + bar(_style))]; }
+- (NSSize)contentMaxSize { return NSMakeSize(_most.width, _most.height - bar(_style)); } - (void)setContentMaxSize:(NSSize)s { _most = NSMakeSize(s.width, s.height + bar(_style)); }
+- (void)_limits { if (_exists && _least.width >= 1 && _least.height > bar(_style)) display_words(MESSAGE_LIMITS, (uint32_t)_number, 2, (int)_least.width, (int)(_least.height - bar(_style))); }
+- (NSColor *)backgroundColor { return _background ? _background : [NSColor windowBackgroundColor]; } - (void)setBackgroundColor:(NSColor *)c { [_background autorelease]; _background = [c copy]; if (_content && c) control_set(_content, SET_COLOR, argb(c)); }
+
+- (BOOL)isVisible { return _visible; } - (BOOL)isKeyWindow { return key_window == self; } - (BOOL)isMainWindow { return key_window == self && [self canBecomeMainWindow]; } - (BOOL)canBecomeKeyWindow { return (_style & (NSWindowStyleMaskTitled | NSWindowStyleMaskResizable)) != 0; } - (BOOL)canBecomeMainWindow { return [self canBecomeKeyWindow]; } - (BOOL)isMiniaturized { return NO; }
+- (NSResponder *)firstResponder { return _first ? _first : self; }
+- (BOOL)makeFirstResponder:(NSResponder *)r { if (!r) r = self; NSResponder *old = [self firstResponder]; if (r == old) return YES; if (![old resignFirstResponder]) return NO; if (r != self && (![r acceptsFirstResponder] || ![r becomeFirstResponder])) { _first = self; return NO; } _first = r; if ([r isKindOfClass:[NSView class]]) control_set((NSView *)r, SET_FOCUS, 1); return YES; }
+
+// ---- On the desktop
+- (void)_open {
+  if (_exists) return; NSRect r = [self contentRectForFrameRect:_frame]; uint32_t f = 0; if (!(_style & NSWindowStyleMaskTitled)) f |= PANE_BORDERLESS | (_shadow ? PANE_SHADOW : 0); if (!(_style & NSWindowStyleMaskResizable)) f |= PANE_FIXED | PANE_NO_MAXIMIZE; if (!(_style & NSWindowStyleMaskClosable)) f |= PANE_NO_CLOSE; if (!(_style & NSWindowStyleMaskMiniaturizable)) f |= PANE_NO_MINIMIZE; if (_level > 0) f |= PANE_ON_TOP; if ([self isKindOfClass:[NSPanel class]]) f |= PANE_HELPER; if (![self canBecomeKeyWindow]) f |= PANE_NO_ACTIVATE;
+  int x = -1, y = -1; if (_moved) { x = (int)fmax(0, _frame.origin.x); y = (int)fmax(display.y, display.height - NSMaxY(_frame)); } display_create((uint32_t)_number, x, y, (int)r.size.width, (int)r.size.height, f, [_title UTF8String]); _exists = YES; [self _limits]; [_content _moveTo:self]; if (_background) control_set(_content, SET_COLOR, argb(_background)); menu_changed();
+}
+- (void)_key:(BOOL)on {
+  NSNotificationCenter *c = [NSNotificationCenter defaultCenter]; if (!on) { if (key_window != self) return; key_window = nil; [c postNotificationName:NSWindowDidResignKeyNotification object:self]; [c postNotificationName:NSWindowDidResignMainNotification object:self]; return; }
+  if (key_window == self || ![self canBecomeKeyWindow]) return; [key_window _key:NO]; key_window = self; if (!_first && _initial) [self makeFirstResponder:_initial]; [c postNotificationName:NSWindowDidBecomeKeyNotification object:self]; if ([self canBecomeMainWindow]) [c postNotificationName:NSWindowDidBecomeMainNotification object:self]; menu_changed();
+}
+- (void)orderFrontRegardless { [[self retain] autorelease]; NSMutableArray *a = open_windows(); [a removeObjectIdenticalTo:self]; [a insertObject:self atIndex:0]; BOOL had = _exists; [self _open]; if (had && !_visible) display_words(MESSAGE_VISIBLE, (uint32_t)_number, 1, 1); _visible = YES; [_content displayIfNeeded]; }
+- (void)orderFront:(id)s { [self orderFrontRegardless]; } - (void)orderBack:(id)s { [self orderFrontRegardless]; }
+- (void)orderWindow:(NSInteger)p relativeTo:(NSInteger)n { p ? [self orderFrontRegardless] : [self orderOut:nil]; }
+- (void)orderOut:(id)s { if (!_visible) return; _visible = NO; if (_exists) display_words(MESSAGE_VISIBLE, (uint32_t)_number, 1, 0); [self _key:NO]; }
+- (void)makeKeyWindow { [self _key:YES]; } - (void)makeMainWindow { } - (void)makeKeyAndOrderFront:(id)s { [self orderFrontRegardless]; [self _key:YES]; }
+- (void)becomeKeyWindow { } - (void)resignKeyWindow { }
+- (void)close {
+  if (_closing) return; _closing = YES; [self retain]; [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillCloseNotification object:self]; BOOL was = _visible; _visible = NO; [self _key:NO]; [self _gone]; _closing = NO; if (_releases) [self autorelease]; [self release]; if (!was) return;
+  for (NSWindow *w in open_windows()) if (w->_visible && ![w isKindOfClass:[NSPanel class]]) return; id d = [NSApp delegate]; if ([d respondsToSelector:@selector(applicationShouldTerminateAfterLastWindowClosed:)] && [d applicationShouldTerminateAfterLastWindowClosed:NSApp]) [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0];
+}
+- (void)performClose:(id)s { if ([_delegate respondsToSelector:@selector(windowShouldClose:)]) { if (![_delegate windowShouldClose:self]) return; } else if ([self respondsToSelector:@selector(windowShouldClose:)] && ![(id)self windowShouldClose:self]) return; [self close]; }
+- (void)center { NSRect v = [[NSScreen mainScreen] visibleFrame]; [self setFrameOrigin:NSMakePoint(round(NSMidX(v) - _frame.size.width / 2), round(v.origin.y + (v.size.height - _frame.size.height) * .6))]; }
+- (void)setFrameOrigin:(NSPoint)p { _moved = YES; if (NSEqualPoints(p, _frame.origin)) return; _frame.origin = p; if (_exists) display_words(MESSAGE_MOVE, (uint32_t)_number, 2, (int)p.x, (int)fmax(display.y, display.height - NSMaxY(_frame))); [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidMoveNotification object:self]; }
+- (void)setFrameTopLeftPoint:(NSPoint)p { [self setFrameOrigin:NSMakePoint(p.x, p.y - _frame.size.height)]; }
+- (NSPoint)cascadeTopLeftFromPoint:(NSPoint)p { if (p.x || p.y) [self setFrameTopLeftPoint:p]; return NSMakePoint(_frame.origin.x + 24, NSMaxY(_frame) - 24); }
+- (void)_size:(NSSize)s { if (NSEqualSizes(s, _frame.size)) return; _frame.size = s; NSRect r = [self contentRectForFrameRect:_frame]; if (_exists && !_resizing) display_words(MESSAGE_SIZE, (uint32_t)_number, 2, (int)fmax(1, r.size.width), (int)fmax(1, r.size.height)); [_content setFrameSize:r.size]; [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidResizeNotification object:self]; }
+- (void)setFrame:(NSRect)r display:(BOOL)d { [self _size:r.size]; [self setFrameOrigin:r.origin]; } - (void)setFrame:(NSRect)r display:(BOOL)d animate:(BOOL)a { [self setFrame:r display:d]; }
+- (void)setContentSize:(NSSize)s { CGFloat top = NSMaxY(_frame); s.height += bar(_style); [self _size:s]; _frame.origin.y = top - s.height; }
+- (void)display { [_content display]; } - (void)displayIfNeeded { [_content displayIfNeeded]; }
+- (NSRect)convertRectToScreen:(NSRect)r { return NSOffsetRect(r, _frame.origin.x, _frame.origin.y); } - (NSRect)convertRectFromScreen:(NSRect)r { return NSOffsetRect(r, -_frame.origin.x, -_frame.origin.y); }
+- (NSPoint)mouseLocationOutsideOfEventStream { NSPoint p = [NSEvent mouseLocation]; return NSMakePoint(p.x - _frame.origin.x, p.y - _frame.origin.y); }
+
+- (void)_event:(const Event *)e {
+  if (e->kind == EVENT_FOCUS) [self _key:e->v[0] != 0]; else if (e->kind == EVENT_CLOSE) [self performClose:nil];
+  else if (e->kind == EVENT_RESIZED) { NSSize s = NSMakeSize(e->v[0], e->v[1] + bar(_style)); CGFloat top = NSMaxY(_frame); if ([_delegate respondsToSelector:@selector(windowWillResize:toSize:)]) { NSSize t = [_delegate windowWillResize:self toSize:s]; if (!NSEqualSizes(s, t)) { _frame.size = s; [self _size:t]; return; } } _resizing = YES; [self _size:s]; _resizing = NO; _frame.origin.y = top - s.height; [_content displayIfNeeded]; }
+}
+- (void)sendEvent:(NSEvent *)e {
+  NSEventType t = [e type]; if (t == NSEventTypeKeyDown || t == NSEventTypeKeyUp) { NSResponder *r = [self firstResponder]; if (t == NSEventTypeKeyUp) [r == self ? (NSResponder *)_content : r keyUp:e]; else if (r != self) [r keyDown:e]; else [self keyDown:e]; return; }
+  // The view that got the button keeps the mouse until it is released.
+  NSView *v = e->_view; switch (t) {
+    case NSEventTypeLeftMouseDown: case NSEventTypeRightMouseDown: case NSEventTypeOtherMouseDown: { NSView *h = [_content hitTest:e->_at]; if (h) v = h; _tracked = v; if (t == NSEventTypeLeftMouseDown && v != [self firstResponder] && [v acceptsFirstResponder]) [self makeFirstResponder:v]; t == NSEventTypeLeftMouseDown ? [v mouseDown:e] : t == NSEventTypeRightMouseDown ? [v rightMouseDown:e] : [v otherMouseDown:e]; break; }
+    case NSEventTypeLeftMouseUp: case NSEventTypeRightMouseUp: case NSEventTypeOtherMouseUp: { NSView *w = _tracked ? _tracked : v; _tracked = nil; t == NSEventTypeLeftMouseUp ? [w mouseUp:e] : t == NSEventTypeRightMouseUp ? [w rightMouseUp:e] : [w otherMouseUp:e]; break; }
+    case NSEventTypeLeftMouseDragged: [_tracked ? _tracked : v mouseDragged:e]; break; case NSEventTypeRightMouseDragged: [_tracked ? _tracked : v rightMouseDragged:e]; break; case NSEventTypeOtherMouseDragged: [_tracked ? _tracked : v otherMouseDragged:e]; break;
+    case NSEventTypeMouseMoved: [v mouseMoved:e]; break; case NSEventTypeScrollWheel: { NSView *h = [_content hitTest:e->_at]; [h ? h : v scrollWheel:e]; break; } default: break;
+  }
+}
+// The end of the chain: nothing beeps for the mouse.
+- (void)mouseDown:(NSEvent *)e { } - (void)mouseUp:(NSEvent *)e { } - (void)mouseDragged:(NSEvent *)e { } - (void)mouseMoved:(NSEvent *)e { } - (void)scrollWheel:(NSEvent *)e { } - (void)rightMouseDown:(NSEvent *)e { } - (void)rightMouseUp:(NSEvent *)e { } - (void)keyUp:(NSEvent *)e { }
+- (BOOL)tryToPerform:(SEL)s with:(id)o { if ([super tryToPerform:s with:o]) return YES; if ([_delegate respondsToSelector:s]) { [_delegate performSelector:s withObject:o]; return YES; } return NO; }
+@end
+@implementation NSPanel
+@end
