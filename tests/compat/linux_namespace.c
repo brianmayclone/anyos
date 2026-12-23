@@ -1756,21 +1756,23 @@ static int edge_notifications(void) {
             CHECK(epoll_wait(ep, &event, 1, 0) == 0);
             CHECK(read(fds[0], &readback, 1) == 1 && readback == c);
         }
-        // Fill the 4 KiB LXE queue, leaving one byte already occupied.
+        // Fill the LXE queue, leaving one byte already occupied. Packet
+        // sockets hold 16 KiB, pipes and streams 4 KiB.
         // Pipes and packets are atomic, streams must use the free space.
-        char block[4096] = {0};
+        char block[16384] = {0};
+        size_t full = kind == 2 ? sizeof(block) : 4096;
         event.events = EPOLLOUT | EPOLLET;
         CHECK(epoll_ctl(ep, EPOLL_CTL_DEL, fds[0], NULL) == 0);
         CHECK(epoll_ctl(ep, EPOLL_CTL_ADD, fds[1], &event) == 0);
         CHECK(epoll_wait(ep, &event, 1, 0) == 1 && event.events == EPOLLOUT);
         CHECK(write(fds[1], "x", 1) == 1);
-        ssize_t n = write(fds[1], block, sizeof(block));
+        ssize_t n = write(fds[1], block, full);
         if (kind == 1) {
             CHECK(n == 4095);
-            CHECK(read(fds[0], block, sizeof(block)) == 4096 && block[0] == 'x');
+            CHECK(read(fds[0], block, full) == 4096 && block[0] == 'x');
             CHECK(epoll_wait(ep, &event, 1, 100) == 1 && event.events == EPOLLOUT);
             CHECK(epoll_wait(ep, &event, 1, 0) == 0);
-            CHECK(write(fds[1], block + n, sizeof(block) - n) == 1);
+            CHECK(write(fds[1], block + n, full - n) == 1);
         } else {
             CHECK(n == -1 && errno == EAGAIN);
             CHECK(read(fds[0], block, sizeof(block)) == 1 && block[0] == 'x');

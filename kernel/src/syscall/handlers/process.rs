@@ -1393,9 +1393,7 @@ pub(crate) fn sys_fork_scoped(
     scheduler::set_thread_abi(child_tid, snap.abi);
     if snap.abi.is_linux() {
         scheduler::set_thread_linux_fs_base(child_tid, child_tls.unwrap_or(snap.linux_fs_base));
-        if snap.abi == crate::task::abi::AbiPersonality::LinuxI386 {
-            scheduler::set_thread_user_gs_base(child_tid, snap.user_gs_base);
-        }
+        scheduler::set_thread_user_gs_base(child_tid, snap.user_gs_base);
         scheduler::set_thread_linux_clear_child_tid(child_tid, clear_child_tidptr);
         let mut child_identity = identity.unwrap_or_else(|| snap.linux_identity.forked());
         if let Some(ns) = child_identity.child_pids.take() {

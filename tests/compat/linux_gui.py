@@ -57,7 +57,7 @@ def _build_disk(root, disk, args, prepare, shared=False):
                           ("linux_nosignal", "checknosignal"), ("linux_adopt", "checkadopt"),
                           ("linux_opath", "opath"), ("linux_proc_maps", "maptest"),
                           ("linux_proc_exe", "exetest"), ("linux_execveat", "execat"),
-                          ("linux_seccomp_tsync", "tsync"), ("linux_devices", "devtest")]:
+                          ("linux_seccomp_tsync", "tsync"), ("linux_runtime_abi", "checkabi"), ("linux_devices", "devtest")]:
         subprocess.run(["cc", "-static", "-O2", "-pthread", *(["-DLXE_LIMIT_TEST"] if name == "linux_seqpacket" else []),
                         HERE / f"{name}.c", "-o", opt / program],
                        check=True)
@@ -440,7 +440,8 @@ def main():
         if not args.image:
             check(b"LXE_OPEN_FILES_OK" in guest.command("lxe run --user /opt/checkfiles", 60),
                   "concurrent global VFS slots failed")
-        for path, marker in [("checkmmap", b"LXE_MMAP_OK"), ("notify", b"LXE_INOTIFY_OK")]:
+        for path, marker in [("checkmmap", b"LXE_MMAP_OK"), ("notify", b"LXE_INOTIFY_OK"),
+                             ("checkabi", b"LXE_RUNTIME_ABI_OK")]:
             check(marker in guest.command("lxe run /opt/" + path), f"{path} failed")
         if args.sqlite_test:
             check(b"LXE_SQLITE_OK" in guest.command("lxe run /opt/sqltest"), "SQLite test failed")

@@ -492,18 +492,6 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
 
     crate::task::scheduler::set_last_linux_syscall(crate::arch::hal::cpu_id(), nr as u32);
 
-    if is_noncanonical(rbp_before) && looks_like_inline_ascii(rbp_before) {
-        crate::serial_verbose_println!(
-            "lxe linux regs: suspicious RBP before syscall tid={} sys={}({}) rip={:#x} rsp={:#x} rbp={:#x}",
-            crate::task::scheduler::current_tid(),
-            nr,
-            syscall_name(nr as u32),
-            regs.rip,
-            regs.rsp,
-            rbp_before
-        );
-    }
-
     if crate::task::linux_identity::FsRoot::any_sealed()
         && crate::task::scheduler::current_linux_identity().sealed()
     {
@@ -841,7 +829,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_SYMLINKAT => linux_symlinkat(a1, linux_i32_arg(a2), a3),
         LINUX_SYS_READLINKAT => linux_readlinkat(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_FCHMODAT => linux_fchmodat(linux_i32_arg(a1), a2, a3, a4),
-        LINUX_SYS_FACCESSAT => linux_faccessat(linux_i32_arg(a1), a2, a3, a4),
+        LINUX_SYS_FACCESSAT => linux_faccessat(linux_i32_arg(a1), a2, a3),
         LINUX_SYS_FACCESSAT2 => linux_faccessat2(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_SET_ROBUST_LIST => robust::set(a1, a2),
         LINUX_SYS_GET_ROBUST_LIST => robust::get(a1 as u32, a2, a3),
@@ -877,21 +865,6 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
     }
 
     result
-}
-
-fn is_noncanonical(value: u64) -> bool {
-    let sign = (value >> 47) & 1;
-    let high = value >> 48;
-    (sign == 0 && high != 0) || (sign == 1 && high != 0xffff)
-}
-
-fn looks_like_inline_ascii(value: u64) -> bool {
-    let bytes = value.to_le_bytes();
-    bytes
-        .iter()
-        .filter(|&&b| b == b'\n' || b == b'\r' || b == b'\t' || (0x20..=0x7e).contains(&b))
-        .count()
-        >= 6
 }
 
 pub(crate) fn syscall_name(num: u32) -> &'static str {

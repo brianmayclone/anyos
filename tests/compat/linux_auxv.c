@@ -110,12 +110,13 @@ static int inspect(const char *path, const char *execfn) {
     for (unsigned i = 0; i < words; i += 2) {
         unsigned long key = pairs[i], value = pairs[i + 1];
         if (!key)
-            return !value && i + 2 == words && seen == 15 ? 0 : 5;
+            return !value && i + 2 == words && seen == 31 ? 0 : 5;
         if (value != getauxval(key))
             return 6;
         if (key == 3 && value) seen |= 1;   // AT_PHDR
         if (key == 6 && value == 4096) seen |= 2;
         if (key == 9 && value) seen |= 4;   // AT_ENTRY
+        if (key == 17 && value == 100) seen |= 16; // AT_CLKTCK
         if (key == 31 && value && !strcmp((const char *)value, execfn)) seen |= 8;
     }
     return 7;

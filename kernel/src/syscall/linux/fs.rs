@@ -456,6 +456,26 @@ pub(super) fn linux_log_library_open(
     }
 }
 
+/// Native device files carry no number. Report the one Linux programs
+/// compare, for example to check that /dev/null has not been replaced.
+fn put_device_number(ptr: u64, extended: bool, path: &str) {
+    let (major, minor) = match path {
+        "/dev/null" => (1u32, 3u32),
+        "/dev/zero" => (1, 5),
+        "/dev/console" => (5, 1),
+        _ => return,
+    };
+    // Callers verify the complete stat64 or statx output buffer first.
+    unsafe {
+        if extended {
+            write_u32(ptr, 128, major);
+            write_u32(ptr, 132, minor);
+        } else {
+            write_u64(ptr, if compat32() { 32 } else { 40 }, (major << 8 | minor) as u64);
+        }
+    }
+}
+
 /// Preserve both the tmpfs inode and its character device number, including
 /// when stat is requested through an open or O_PATH descriptor after unlink.
 pub(super) fn tmpfs_stat(node: &crate::fs::vfs::tmpfs::Node, ptr: u64, extended: bool) -> bool {
@@ -542,6 +562,7 @@ pub(super) fn linux_stat_translated(path: &str, stat_ptr: u64, nofollow: bool) -
             if let Some((_, names)) = crate::fs::vfs::links::info(&path) {
                 write_link_count(stat_ptr, names, false);
             }
+            put_device_number(stat_ptr, false, &path);
             0
         }
         Err(crate::fs::vfs::FsError::NotFound) => linux_err(ENOENT),
@@ -576,6 +597,11 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
                     );
                     if let Some((_, names)) = crate::fs::vfs::links::fd_info(global_id) {
                         write_link_count(stat_ptr, names, false);
+                    }
+                    if anyos_file_type(file_type) == 2 {
+                        if let Ok(path) = crate::fs::vfs::get_fd_path(global_id) {
+                            put_device_number(stat_ptr, false, &path);
+                        }
                     }
                     0
                 }
@@ -703,6 +729,11 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
                     if let Some((_, names)) = crate::fs::vfs::links::fd_info(global_id) {
                         write_link_count(statx_ptr, names, true);
                     }
+                    if anyos_file_type(file_type) == 2 {
+                        if let Ok(path) = crate::fs::vfs::get_fd_path(global_id) {
+                            put_device_number(statx_ptr, true, &path);
+                        }
+                    }
                     0
                 }
                 Err(_) => linux_err(EBADF),
@@ -790,6 +821,7 @@ pub(super) fn linux_statx_translated(path: &str, statx_ptr: u64, nofollow: bool)
             if let Some((_, names)) = crate::fs::vfs::links::info(&path) {
                 write_link_count(statx_ptr, names, true);
             }
+            put_device_number(statx_ptr, true, &path);
             0
         }
         Err(crate::fs::vfs::FsError::NotFound) => linux_err(ENOENT),
@@ -1719,8 +1751,9 @@ pub(super) fn linux_chown_translated(path: &str, uid: u32, gid: u32) -> u64 {
     }
 }
 
-pub(super) fn linux_faccessat(dirfd: i32, path_ptr: u64, mode: u64, flags: u64) -> u64 {
-    linux_faccessat_impl(dirfd, path_ptr, mode, flags)
+/// The old call has three arguments. The fourth register holds anything.
+pub(super) fn linux_faccessat(dirfd: i32, path_ptr: u64, mode: u64) -> u64 {
+    linux_faccessat_impl(dirfd, path_ptr, mode, 0)
 }
 
 pub(super) fn linux_faccessat2(dirfd: i32, path_ptr: u64, mode: u64, flags: u64) -> u64 {

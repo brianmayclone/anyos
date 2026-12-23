@@ -440,7 +440,8 @@ unsafe fn fork_return_to_user(regs: *const ForkChildRegs) -> ! {
     crate::arch::x86::syscall_msr::debug_assert_gs_is_kernel();
     // The scheduler already installed this child's per-CPU i386 descriptor.
     // Load it only after saving the kernel GS base for the next SWAPGS.
-    let gs = if (*regs).cs == 0x1b && crate::task::scheduler::current_thread_user_gs_base() != 0 {
+    let gs_base = crate::task::scheduler::current_thread_user_gs_base();
+    let gs = if (*regs).cs == 0x1b && gs_base != 0 {
         (crate::arch::x86::gdt::TLS_INDEX << 3 | 3) as u16
     } else {
         0x23
@@ -467,6 +468,12 @@ unsafe fn fork_return_to_user(regs: *const ForkChildRegs) -> ! {
         // Preserve PERCPU invariant across ring 3 transition.
         crate::prepare_gs_for_ring3_asm!(),
         "mov gs, r14w",
+        // Loading the selector cleared the base a 64-bit program chose.
+        "mov ecx, 0xC0000101",
+        "mov eax, r13d",
+        "mov rdx, r13",
+        "shr rdx, 32",
+        "wrmsr",
         // Linux TLS lives behind FS.base. Loading the FS selector above may
         // reset the hidden base on some CPUs, so restore the inherited value
         // explicitly before returning to userspace.
@@ -493,6 +500,7 @@ unsafe fn fork_return_to_user(regs: *const ForkChildRegs) -> ! {
         "mov r15, [r15 + 104]",
         "xor eax, eax",             // RAX = 0 (fork child return value)
         "iretq",
+        in("r13") gs_base,
         in("r14") gs,
         in("r15") regs,
         options(noreturn)
