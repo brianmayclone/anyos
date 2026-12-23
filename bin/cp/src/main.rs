@@ -40,16 +40,32 @@ fn main() {
         return;
     }
 
-    // Copy in chunks
-    let mut buf = [0u8; 512];
-    loop {
-        let n = anyos_std::fs::read(src_fd, &mut buf);
-        if n == 0 || n == u32::MAX {
-            break;
+    // Large blocks. A system call for every sector would dominate the copy.
+    let mut buf = anyos_std::vec![0u8; 256 * 1024];
+    let failed = loop {
+        let n = anyos_std::fs::read(src_fd, &mut buf) as usize;
+        if n == 0 {
+            break None;
         }
-        anyos_std::fs::write(dst_fd, &buf[..n as usize]);
-    }
+        // Errors are far larger than any block
+        let Some(mut data) = buf.get(..n) else { break Some("read") };
+        while !data.is_empty() {
+            let n = anyos_std::fs::write(dst_fd, data) as usize;
+            if n == 0 || n > data.len() {
+                break;
+            }
+            data = &data[n..];
+        }
+        if !data.is_empty() {
+            break Some("write");
+        }
+    };
 
     anyos_std::fs::close(src_fd);
-    anyos_std::fs::close(dst_fd);
+    let closed = anyos_std::fs::close(dst_fd) == 0;
+    if let Some(action) = failed.or((!closed).then_some("write")) {
+        let path = if action == "read" { src } else { dst };
+        anyos_std::println!("cp: cannot {} '{}'", action, path);
+        anyos_std::process::exit(1);
+    }
 }
