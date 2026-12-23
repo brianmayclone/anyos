@@ -47,6 +47,7 @@ enum {
     LOCAL_SERVER = 4,
     MULTIPLEUSE = 1,
     MULTI_SEPARATE = 2,
+    SUSPENDED = 4,
     AUTH_DEFAULT = 0,
     AUTH_NONE = 1,
     AUTH_CONNECT = 2,
@@ -144,6 +145,8 @@ typedef struct {
 #ifdef _M_IX86
     uint32_t ticket, local;
     Object *instance;
+#else
+    uint32_t context, mode, claimed;
 #endif
 } Registration;
 static Registration classes[MAX_CLASSES];
@@ -425,8 +428,17 @@ CoRegisterClassObject(const Guid *id, Object *object, uint32_t context, uint32_t
         return 0;
     }
 #endif
+#ifdef _M_IX86
     if (context != INPROC_SERVER || (mode != MULTIPLEUSE && mode != MULTI_SEPARATE))
         return NOT_IMPL;
+#else
+    // A class for other processes serves its own one, too. Nothing carries
+    // the calls of another process yet: there, activation reports that the
+    // class is not registered.
+    if (!(context & (INPROC_SERVER | LOCAL_SERVER)) || (context & ~0x15u)) return INVALID_ARG;
+    if ((mode & ~SUSPENDED) > MULTI_SEPARATE) return NOT_IMPL;
+    if ((mode & ~SUSPENDED) == MULTIPLEUSE) context |= INPROC_SERVER;
+#endif
     uint32_t apt, owner, hr = caller(&apt, &owner);
     if (hr)
         return hr;
@@ -443,6 +455,11 @@ CoRegisterClassObject(const Guid *id, Object *object, uint32_t context, uint32_t
         r->apartment = apt;
         r->owner = owner;
         r->id = *id;
+#ifndef _M_IX86
+        r->context = context;
+        r->mode = mode;
+        r->claimed = 0;
+#endif
         r->cookie = ++sequence;
         *cookie = r->cookie;
         hr = 0;
@@ -505,6 +522,33 @@ uint32_t WIN(CoRevokeClassObject, 4) CoRevokeClassObject(uint32_t cookie) {
         object->vt->release(object);
     return hr;
 }
+
+#ifndef _M_IX86
+// A server registers its classes suspended, and resumes all of them at once.
+static uint32_t suspend_classes(uint32_t suspended) {
+    uint32_t apt, owner, hr = caller(&apt, &owner);
+    if (hr) return hr;
+    enter();
+    for (Registration *r = classes; r != classes + MAX_CLASSES; ++r)
+        if (r->cookie && r->owner == owner && (r->context & LOCAL_SERVER))
+            r->mode = (r->mode & ~SUSPENDED) | suspended;
+    leave();
+    return 0;
+}
+__declspec(dllexport) uint32_t CoSuspendClassObjects(void) { return suspend_classes(SUSPENDED); }
+__declspec(dllexport) uint32_t CoResumeClassObjects(void) { return suspend_classes(0); }
+
+// The objects and locks of a server. Without any, it takes no new clients.
+static uint32_t server_references;
+__declspec(dllexport) uint32_t CoAddRefServerProcess(void) {
+    return __atomic_add_fetch(&server_references, 1, __ATOMIC_RELAXED);
+}
+__declspec(dllexport) uint32_t CoReleaseServerProcess(void) {
+    uint32_t left = __atomic_sub_fetch(&server_references, 1, __ATOMIC_ACQ_REL);
+    if (!left) suspend_classes(SUSPENDED);
+    return left;
+}
+#endif
 
 #ifdef _M_IX86
 static void marshal_leave(unsigned apartment);
@@ -636,11 +680,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     *out = NULL;
     if (!id || !iid || !context)
         return INVALID_ARG;
-    if (server || (!(context & INPROC_SERVER)
-#ifdef _M_IX86
-                   && context != LOCAL_SERVER && context != (LOCAL_SERVER | 0x10)
-#endif
-                   ))
+    if (server || (!(context & INPROC_SERVER) &&
+                   context != LOCAL_SERVER && context != (LOCAL_SERVER | 0x10)))
         return NOT_IMPL;
     uint32_t apt, owner, hr = caller(&apt, &owner);
     if (hr)
@@ -673,6 +714,9 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         Registration *r = classes + i;
 #ifdef _M_IX86
         if (r->local) continue;
+#else
+        if (r->claimed || (r->mode & SUSPENDED) || !(r->context & context & (INPROC_SERVER | LOCAL_SERVER)))
+            continue;
 #endif
         if (!r->cookie || !equal_id(&r->id, id))
             continue;
@@ -683,9 +727,20 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         else if (!match || r->cookie > match->cookie)
             match = r;
     }
-    if (match)
+    if (match) {
         ++match->readers;
+#ifndef _M_IX86
+        // REGCLS_SINGLEUSE. The cookie stays valid until it is revoked.
+        match->claimed = !(match->mode & (MULTIPLEUSE | MULTI_SEPARATE));
+#endif
+    }
     leave();
+#ifndef _M_IX86
+    if (!match && !(context & INPROC_SERVER)) {
+        if (hr == (uint32_t)CLASS_NOT_REG) missing_class(id);
+        return hr;
+    }
+#endif
     if (!match && hr == (uint32_t)CLASS_NOT_REG &&
         (equal_id(id, &dom_document) || equal_id(id, &dom_document30) ||
          equal_id(id, &dom_document60) || equal_id(id, &free_document60)))
@@ -768,6 +823,34 @@ CoCreateInstance(const Guid *id, void *outer, uint32_t context, const Guid *iid,
     hr = object->vt->create(object, outer, iid, out);
     object->vt->release(object);
     return hr;
+}
+
+typedef struct { const Guid *iid; void *object; uint32_t hr; } InterfaceQuery; // MULTI_QI
+uint32_t WIN(CoCreateInstanceEx, 24)
+CoCreateInstanceEx(const Guid *id, void *outer, uint32_t context, void *server, uint32_t count,
+                   InterfaceQuery *queries) {
+    static const Guid unknown = {{[8] = 0xc0, [15] = 0x46}};
+    if (!count || !queries) return INVALID_ARG;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!queries[i].iid || queries[i].object) return INVALID_ARG;
+        queries[i].hr = 0x80004002u;
+    }
+    if (server) return NOT_IMPL; // another computer or identity
+    // An aggregated object hands out nothing but its own IUnknown first.
+    void *made = NULL;
+    uint32_t hr = CoCreateInstance(id, outer, context, &unknown, &made), found = 0;
+    if (hr >> 31) {
+        for (uint32_t i = 0; i < count; ++i) queries[i].hr = hr;
+        return hr;
+    }
+    Object *object = made;
+    for (uint32_t i = 0; i < count; ++i) {
+        queries[i].hr = object->vt->query(object, queries[i].iid, &queries[i].object);
+        if (queries[i].hr >> 31) queries[i].object = NULL;
+        else ++found;
+    }
+    object->vt->release(object);
+    return found == count ? 0 : found ? 0x00080012u : 0x80004002u; // CO_S_NOTALLINTERFACES
 }
 
 // The class ID occupies exactly 16 bytes at the current stream position.

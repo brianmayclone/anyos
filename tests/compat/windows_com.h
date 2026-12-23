@@ -105,8 +105,8 @@ static int test_com(void) {
     void *obj = &f;
     refs = 1;
     if (CoCreateInstance(test_class, NULL, 1, test_iid, &obj) != 0x80040154 || obj ||
-        CoRegisterClassObject(test_class, &f, 4, 1, &active_class) != 0x80004001 ||
-        active_class || CoRegisterClassObject(test_class, &f, 1, 2, &active_class) ||
+        CoRegisterClassObject(test_class, &f, 4, 1, &active_class) || !active_class ||
+        CoRevokeClassObject(active_class) || refs != 1 || CoRegisterClassObject(test_class, &f, 1, 2, &active_class) ||
         !active_class || refs != 2)
         return 123;
     if (CoGetClassObject(test_class, 1, &f, test_iid, &obj) != 0x80004001 || obj ||

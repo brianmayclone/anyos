@@ -617,13 +617,12 @@ static long open_nt(Handle h, const Unit *name, unsigned access, int create, Han
                              : NtOpenKeyEx(out, access, &a, 0);
     return key_error(status);
 }
-// A named read of HKCR must also find classes published by MSI. Return a
-// handle in the actual backing hive to preserve relative opens, account
-// isolation and WOW64 view. Mutating opens stay in their explicit hive.
+// A name below HKCR stands for the classes of the user, then for those of the
+// machine, whatever the access. Creating a key opens the one that is there.
+// Return a handle in the actual backing hive to preserve relative opens,
+// account isolation and WOW64 view. New keys stay in the hive of HKCR.
 static int open_key(Handle h, const Unit *name, unsigned access, int create, Handle *out, unsigned *disp) {
-    if (root_id(h) != 0x80000000u || create || !name || !*name ||
-        !(access & (ACCESS_QUERY | ACCESS_ENUMERATE)) ||
-        (access & ~(0x20019u | VIEW_32 | VIEW_64)))
+    if (root_id(h) != 0x80000000u || !name || !*name)
         return open_nt(h, name, access, create, out, disp);
     Unit path[MAX_PATH_UNITS] = L"Software\\Classes\\";
     unsigned n = sizeof(L"Software\\Classes\\") / sizeof(Unit) - 1;
@@ -638,6 +637,10 @@ static int open_key(Handle h, const Unit *name, unsigned access, int create, Han
         err = open_nt(h, name, access, 0, out, NULL);
     if (err == MISSING || err == PATH_NOT_FOUND)
         err = open_nt(MACHINE, path, access, 0, out, NULL);
+    if (create && (err == MISSING || err == PATH_NOT_FOUND))
+        return open_nt(h, name, access, create, out, disp);
+    if (create && !err && disp)
+        *disp = 2; // REG_OPENED_EXISTING_KEY
     return err;
 }
 

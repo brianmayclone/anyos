@@ -925,3 +925,21 @@ low bits, as Windows does. The App-V layer of Click-to-Run clears these bits
 and remembers the name of a key under the result. With consecutive numbers it
 mixed up `Office` and `Office\Common`, and the programs did not find the
 installed language.
+
+## Class registrations a program checks at its start
+
+Excel reads the server path below `HKEY_CLASSES_ROOT` with read and write
+access, and then registers seven class objects for other processes. If either
+fails, it reports a damaged installation or that object linking is unavailable.
+
+- `HKEY_CLASSES_ROOT` shows the classes of the user, then those of the machine,
+  for every kind of access. Creating a key opens the one that is already there.
+  New keys still stay in a hive of their own instead of
+  `HKLM\Software\Classes`.
+- `CoRegisterClassObject` of 64-bit programs takes local and remote contexts,
+  single, multiple and separate use, and suspended classes. The registering
+  process finds its own classes. **Another process cannot activate them yet**;
+  it gets `REGDB_E_CLASSNOTREG`
+  ([#1997](https://github.com/brianmayclone/anyos/issues/1997)).
+
+Test: `tests/compat/windows_class_objects.c`.
