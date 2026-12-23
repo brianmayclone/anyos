@@ -56,6 +56,12 @@ void a64_set(a64_cpu *cpu, int reg, uint64_t value);
 void a64_get_vector(const a64_cpu *cpu, int reg, uint64_t value[2]);
 void a64_set_vector(a64_cpu *cpu, int reg, const uint64_t value[2]);
 
+/* The registers themselves, for owners that cross often: X0 to X30, SP and PC
+ * by their numbers, and 32 vectors. The addresses stay the same for the life
+ * of the cpu. The same rule applies. */
+uint64_t *a64_registers(a64_cpu *cpu);
+uint64_t (*a64_vectors(a64_cpu *cpu))[2];
+
 /* Drop translations of a range after code there was changed or unmapped.
  * Allowed from any thread. */
 void a64_discard(a64_cpu *cpu, uint64_t address, size_t length);

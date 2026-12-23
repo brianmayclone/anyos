@@ -162,6 +162,10 @@ void a64_get_vector(const a64_cpu* cpu, int reg, uint64_t value[2]) {
 
 void a64_set_vector(a64_cpu* cpu, int reg, const uint64_t value[2]) { cpu->jit->SetVector(reg & 31, {value[0], value[1]}); }
 
+uint64_t* a64_registers(a64_cpu* cpu) { return cpu->jit->RegisterFile(); }
+
+uint64_t (*a64_vectors(a64_cpu* cpu))[2] { return reinterpret_cast<uint64_t(*)[2]>(cpu->jit->VectorFile()); }
+
 void a64_discard(a64_cpu* cpu, uint64_t address, size_t length) {
     if (length) {
         cpu->jit->InvalidateCacheRange(address, length);

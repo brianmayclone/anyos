@@ -584,7 +584,9 @@ void host_send(JNIEnv *e, jclass, jint type, jbyteArray data) {
 }
 }  // namespace
 
+void keep_log();
 extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, void *) {
+  keep_log();
   vm = v;
   JNIEnv *e;
   if (v->GetEnv((void **)&e, JNI_VERSION_1_6)) return -1;

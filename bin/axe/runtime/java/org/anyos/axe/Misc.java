@@ -41,8 +41,22 @@ final class Misc {
         Services.add("com.android.internal.app.IBatteryStats", new Object());
         Services.add("android.app.ILocaleManager", new Locales());
         Services.add("android.webkit.IWebViewUpdateService", new WebViews());
+        Services.add("android.os.IDeviceIdentifiersPolicyService", new Identifiers());
+        Services.add("android.content.IRestrictionsManager", new Restrictions());
         Services.add("android.app.IWallpaperManager", new Object());
         Services.add("android.app.trust.ITrustManager", new Object());
+    }
+
+    static final class Identifiers {
+        // What Android tells apps without a special right.
+        String getSerial() { return Build.UNKNOWN; }
+        String getSerialForPackage(String name, String feature) { return Build.UNKNOWN; }
+    }
+
+    static final class Restrictions {
+        Bundle getApplicationRestrictions(String name) { return new Bundle(); }
+        List<Bundle> getApplicationRestrictionsPerAdminForUser(int user, String name) { return new ArrayList<>(); }
+        boolean hasRestrictionsProvider() { return false; }
     }
 
     static final class InputMethods {

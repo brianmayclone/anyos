@@ -120,20 +120,22 @@ final class Packages {
         }
     }
 
-    static boolean hasFeature(String name) {
-        switch (name) {
-            case "android.hardware.touchscreen": case "android.hardware.touchscreen.multitouch":
-            case "android.hardware.touchscreen.multitouch.distinct": case "android.hardware.faketouch":
-            case "android.hardware.screen.portrait": case "android.hardware.screen.landscape":
-            case "android.hardware.wifi": case "android.hardware.ethernet": case "android.hardware.audio.output":
-            case "android.hardware.ram.normal": case "android.hardware.type.pc":
-            case "android.software.webview": case "android.software.input_methods":
-            case "android.software.activities_on_secondary_displays": case "android.software.freeform_window_management":
-                return true;
-            default:
-                return false;
-        }
+    /** What this device has, with the version where one is defined. */
+    private static final java.util.Map<String, Integer> features = new java.util.TreeMap<>();
+    static {
+        for (String n : new String[] {"android.hardware.touchscreen", "android.hardware.touchscreen.multitouch",
+                "android.hardware.touchscreen.multitouch.distinct", "android.hardware.faketouch",
+                "android.hardware.screen.portrait", "android.hardware.screen.landscape", "android.hardware.wifi",
+                "android.hardware.ethernet", "android.hardware.audio.output", "android.hardware.ram.normal",
+                "android.hardware.type.pc", "android.software.webview", "android.software.input_methods",
+                "android.software.activities_on_secondary_displays", "android.software.freeform_window_management"})
+            features.put(n, 0);
+        features.put("android.hardware.vulkan.version", 0x403000);
+        features.put("android.hardware.vulkan.level", 1);
+        features.put("android.hardware.vulkan.compute", 0);
     }
+
+    static boolean hasFeature(String name) { return features.containsKey(name); }
 
     static boolean mine(String name) { return app.packageName.equals(name); }
 
@@ -251,7 +253,7 @@ final class Packages {
             a.setCodePath(apk.getPath());
             a.setBaseCodePath(apk.getPath());
             a.dataDir = a.credentialProtectedDataDir = a.deviceProtectedDataDir = app.dataDir;
-            a.primaryCpuAbi = Build.SUPPORTED_64_BIT_ABIS[0];
+            a.primaryCpuAbi = "x86_64";
             a.nativeLibraryDir = apk.getParent() + "/lib/x86_64";
             a.processName = a.packageName;
             for (PackageParser.Service s : p.services) { s.info.applicationInfo = a; s.info.metaData = s.metaData; }
@@ -272,17 +274,17 @@ final class Packages {
         boolean isPackageAvailable(String name, int user) { return mine(name) || "android".equals(name); }
         boolean isInstantApp(String name, int user) { return false; }
         boolean canRequestPackageInstalls(String name, int user) { return false; }
-        boolean hasSystemFeature(String name, int version) { return hasFeature(name); }
+        boolean hasSystemFeature(String name, int version) { return features.getOrDefault(name, -1) >= version; }
         ParceledListSlice getSystemAvailableFeatures() {
             ArrayList<FeatureInfo> out = new ArrayList<>();
-            for (String n : new String[] {"android.hardware.touchscreen", "android.hardware.faketouch",
-                    "android.hardware.wifi", "android.hardware.audio.output"}) {
+            features.forEach((name, version) -> {
                 FeatureInfo f = new FeatureInfo();
-                f.name = n;
+                f.name = name;
+                f.version = version;
                 out.add(f);
-            }
+            });
             FeatureInfo gl = new FeatureInfo();
-            gl.reqGlEsVersion = 0x20000;
+            gl.reqGlEsVersion = 0x30001;
             out.add(gl);
             return new ParceledListSlice<>(out);
         }
@@ -414,6 +416,9 @@ final class Packages {
         }
         int getApplicationEnabledSetting(String name, int user) { return 0; }
         String getInstallerPackageName(String name) { return null; }
+        InstallSourceInfo getInstallSourceInfo(String name, int user) {
+            return mine(name) ? new InstallSourceInfo(null, null, null, null) : null;
+        }
         int getInstallLocation() { return 1; }
         String getPermissionControllerPackageName() { return "org.anyos.axe.permissions"; }
         String getServicesSystemSharedLibraryPackageName() { return "android.ext.services"; }

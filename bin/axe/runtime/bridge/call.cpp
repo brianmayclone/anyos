@@ -105,6 +105,7 @@ struct Method {
 
 std::shared_mutex special_lock;
 std::unordered_map<u64, Special> specials;
+u32 specials_state = 0;  // counts changes
 
 pthread_key_t thread_key;
 thread_local Thread* current;
@@ -130,27 +131,42 @@ void system_call(void*, a64_cpu*, u32) {
   special(self());
 }
 
+Special known_special(Thread& t, u64 address) {
+  if (const u32 state = __atomic_load_n(&specials_state, __ATOMIC_ACQUIRE); state != t.known_state) {
+    for (auto& k : t.known) k = {};
+    t.known_state = state;
+  }
+  auto& k = t.known[(address >> 4 ^ address >> 12) & 255];
+  if (k.address != address) k = {address, find_special(address)};
+  return k.special;
+}
+
 void run(Thread& t, u64 pc) {
-  a64_set(t.cpu, A64_PC, pc);
+  t.x(A64_PC, pc);
   for (;;) {
-    __atomic_store_n(&t.running, true, __ATOMIC_SEQ_CST);
+    // Only signal handlers of this very thread look at these two.
+    t.running = true;
+    __atomic_signal_fence(__ATOMIC_SEQ_CST);
     const int why = a64_run(t.cpu);
-    __atomic_store_n(&t.running, false, __ATOMIC_SEQ_CST);
-    while (const u64 pending = __atomic_exchange_n(&t.pending, 0, __ATOMIC_SEQ_CST)) {
+    __atomic_signal_fence(__ATOMIC_SEQ_CST);
+    t.running = false;
+    __atomic_signal_fence(__ATOMIC_SEQ_CST);
+    while (__atomic_load_n(&t.pending, __ATOMIC_RELAXED)) {
+      const u64 pending = __atomic_exchange_n(&t.pending, 0, __ATOMIC_SEQ_CST);
       for (int s = 1; s < 64; s++) if (pending >> s & 1) deliver_signal(t, s, nullptr);
     }
-    pc = a64_get(t.cpu, A64_PC);
+    pc = t.x(A64_PC);
     if (why == A64_NO_CODE) {
       if (pc == guest_return) return;
       const u64 back = t.x(30);
-      if (const Special special = find_special(pc)) {
-        a64_set(t.cpu, A64_PC, back);
+      if (const Special special = known_special(t, pc)) {
+        t.x(A64_PC, back);
         t.called = pc;
         special(t);
       } else {
         if (pc < 4096) die("jump to %#llx from %#llx", (long long)pc, (long long)back);
         call_native(t, reinterpret_cast<void*>(pc));
-        a64_set(t.cpu, A64_PC, back);
+        t.x(A64_PC, back);
       }
     } else if (why == A64_BREAKPOINT || why == A64_UNDEFINED) {
       u32 word;
@@ -163,7 +179,7 @@ void run(Thread& t, u64 pc) {
 extern "C" [[gnu::used, gnu::visibility("hidden")]] void axe_guest_entry(Registers* r, const u64* stack, u64 function, const Method* method) {
   Thread& t = self();
   const u64 sp = t.x(A64_SP), lr = t.x(30), pc = t.x(A64_PC);
-  u64 v[2], args[kStackWords + 8];
+  u64 args[kStackWords + 8];
   int spilled = 0;
   if (!method) {
     // The first two words on the stack may be arguments seven and eight.
@@ -188,19 +204,14 @@ extern "C" [[gnu::used, gnu::visibility("hidden")]] void axe_guest_entry(Registe
   }
   const u64 low = (sp - 8 * ((spilled + 1) & ~1)) & ~u64{15};
   memcpy(reinterpret_cast<void*>(low), args, spilled * 8);
-  for (int i = 0; i < 8; i++) {
-    t.x(i, r->x[i]);
-    a64_set_vector(t.cpu, i, r->v[i]);
-  }
+  memcpy(t.registers, r->x, sizeof r->x);
+  memcpy(t.vectors, r->v, sizeof r->v);
   t.x(A64_SP, low);
   t.x(30, guest_return);
   run(t, function);
   r->x[0] = t.x(0);
   r->x[1] = t.x(1);
-  a64_get_vector(t.cpu, 0, v);
-  memcpy(r->v[0], v, 16);
-  a64_get_vector(t.cpu, 1, v);
-  memcpy(r->v[1], v, 16);
+  memcpy(r->v, t.vectors, 32);
   t.x(A64_SP, sp);
   t.x(30, lr);
   t.x(A64_PC, pc);
@@ -236,9 +247,11 @@ Thread& start_thread_state(char* stack, size_t size) {
     return 1;
   };
   c.code_changed = [](void*, a64_cpu*, u64 address, size_t length) { discard_code(address, length); };
-  c.cache_size = 32 << 20;
+  c.cache_size = 256 << 20;  // only reserved, large engines fill 32 MiB many times
   t->cpu = a64_create(&c);
   if (!t->cpu) die("no memory for translated code");
+  t->registers = a64_registers(t->cpu);
+  t->vectors = a64_vectors(t->cpu);
   // The stack protector reads its value from slot 5.
   t->slots[5] = 0x5bd1e995a7c3f100;
   a64_set(t->cpu, A64_TPIDR, reinterpret_cast<u64>(t->slots));
@@ -253,10 +266,8 @@ Thread& self() { return current ? *current : start_thread_state(nullptr, 0); }
 
 void call_native(Thread& t, void* function) {
   Registers r;
-  for (int i = 0; i < 8; i++) {
-    r.x[i] = t.x(i);
-    a64_get_vector(t.cpu, i, r.v[i]);
-  }
+  memcpy(r.x, t.registers, sizeof r.x);
+  memcpy(r.v, t.vectors, sizeof r.v);
   const u64 sp = t.x(A64_SP), end = reinterpret_cast<u64>(t.stack) + t.stack_size;
   u64 copy[kStackWords] = {};
   const u64* stack = reinterpret_cast<const u64*>(sp);
@@ -267,8 +278,7 @@ void call_native(Thread& t, void* function) {
   axe_call_native(function, &r, stack);
   t.x(0, r.x[0]);
   t.x(1, r.x[1]);
-  a64_set_vector(t.cpu, 0, r.v[0]);
-  a64_set_vector(t.cpu, 1, r.v[1]);
+  memcpy(t.vectors, r.v, 32);
 }
 
 u64 call_guest(u64 function, const u64* args, int count) {
@@ -349,6 +359,7 @@ void report_fault(void* address) {
 void add_special(void* address, Special special) {
   std::unique_lock guard(special_lock);
   specials[reinterpret_cast<u64>(address)] = special;
+  __atomic_add_fetch(&specials_state, 1, __ATOMIC_RELEASE);
 }
 
 Special find_special(u64 address) {

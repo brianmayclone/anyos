@@ -27,8 +27,21 @@ struct Thread {
   bool running = false;    // inside translated code
   uint64_t pending = 0;    // signals to hand over between two blocks
 
-  u64 x(int i) const { return a64_get(cpu, i); }
-  void x(int i, u64 v) { a64_set(cpu, i, v); }
+  // The first are general registers, A64_SP and A64_PC.
+  u64* registers = nullptr;
+  u64 (*vectors)[2] = nullptr;
+  u64 x(int i) const { return i <= A64_PC ? registers[i] : a64_get(cpu, i); }
+  void x(int i, u64 v) {
+    if (i <= A64_PC) registers[i] = v;
+    else a64_set(cpu, i, v);
+  }
+
+  // What find_special said about a native function.
+  struct Known {
+    u64 address = 0;
+    void (*special)(Thread&) = nullptr;
+  } known[256];
+  u32 known_state = 0;
 };
 
 Thread& self();
