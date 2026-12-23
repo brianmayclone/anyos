@@ -802,7 +802,7 @@ pub(super) fn zero_private_page(virt: VirtAddr) -> bool {
         // Unlike a write fault, decommit is valid on a read-only or
         // PROT_NONE page. Do not copy the discarded data or grant writes.
         // Defer releasing our old reference until remote TLBs have flushed.
-        let flags = pte & !(ADDR_MASK | PTE_COW | PTE_COW_READONLY | PTE_FILE_COW);
+        let flags = pte & !(ADDR_MASK | PTE_COW | PTE_COW_READONLY | PTE_FILE_COW | PTE_COW_SETTLING);
         let writable = pte & PTE_COW_READONLY == 0 && pte & PAGE_USER != 0;
         let flags = if writable { flags | PAGE_WRITABLE } else { flags & !PAGE_WRITABLE };
         physical::alloc_frame_with(physical::FrameAllocPolicy::Any).is_some_and(|new_frame| {
@@ -1720,6 +1720,13 @@ pub(crate) mod foreign;
 /// account it like writable data but never grant it write access on a fault.
 const PTE_COW_READONLY: u64 = 1 << 11;
 
+/// A new private copy that other CPUs may not know yet: they can still read
+/// the old frame through their TLBs. A write must wait until they have
+/// dropped it, or a thread could miss what another one has just written.
+/// Used with PTE_COW and one reference. Whoever faults here flushes as well,
+/// since the thread that made the copy can be killed before it finishes.
+const PTE_COW_SETTLING: u64 = 1 << 58;
+
 /// Software bit 52 in a 4 KiB leaf. A shared Linux mapping remains
 /// writable across fork. Combined with BORROWED it identifies SHM whose
 /// lifetime is managed by the IPC registry, independently of page refs.
@@ -2094,25 +2101,54 @@ pub fn handle_cow_fault(cr2: u64, may_enable_irqs: bool) -> bool {
         return false;
     }
     let virt = VirtAddr::new(cr2 & !(FRAME_SIZE as u64 - 1));
-    let saved = lock_page_table_mutation();
     let defer = !may_enable_irqs && crate::arch::x86::smp::cpu_count() > 1;
-    let result = handle_cow_fault_locked(virt, defer);
+    let saved = lock_page_table_mutation();
+    let pte = read_pte(virt);
+    let settling = PAGE_PRESENT | PAGE_USER | PTE_COW | PTE_COW_SETTLING;
+    let result = if !defer && pte & (settling | PAGE_WRITABLE) == settling {
+        Some(0)
+    } else {
+        handle_cow_fault_locked(virt, defer)
+    };
+    let copy = read_pte(virt);
     unlock_page_table_mutation(saved);
 
     let Some(old_pte) = result else { return false };
-    if old_pte != 0 {
-        // A read-only TLB entry still permits reads of the old frame.
-        // Invalidate it before dropping the pin held by this fault. Never
-        // synchronously wait for an IPI under PAGE_TABLE_LOCK or with IF=0.
-        let pcid = current_pcid();
-        if may_enable_irqs {
-            crate::arch::hal::enable_interrupts();
-            crate::arch::x86::smp::tlb_shootdown_pcid(pcid);
-            crate::arch::hal::disable_interrupts();
+    if copy & (settling | PAGE_WRITABLE) != settling {
+        if old_pte != 0 {
+            flush_after_cow(may_enable_irqs);
+            release_user_frame(old_pte);
         }
+        return true;
+    }
+    // Invalidate the read-only entries of the old frame before dropping the
+    // pin held by this fault, and before anyone can write to the new one.
+    flush_after_cow(may_enable_irqs);
+    if old_pte != 0 {
         release_user_frame(old_pte);
     }
+    let saved = lock_page_table_mutation();
+    let pte = read_pte(virt);
+    if pte & (settling | PAGE_WRITABLE) == settling && pte & ADDR_MASK == copy & ADDR_MASK {
+        let exclusive = pte & PTE_COW_READONLY == 0
+            && cow_slot(pte & ADDR_MASK).is_some_and(|count| count.load(Ordering::Acquire) == 1);
+        if !exclusive || !claim_exclusive_cow_locked(virt, pte) {
+            // Shared again by a fork: the next fault makes another copy.
+            write_leaf_pte(virt, pte & !PTE_COW_SETTLING);
+        }
+    }
+    unlock_page_table_mutation(saved);
     true
+}
+
+/// Never synchronously wait for an IPI under PAGE_TABLE_LOCK or with IF=0.
+fn flush_after_cow(may_enable_irqs: bool) {
+    if may_enable_irqs {
+        let pcid = current_pcid();
+        crate::arch::hal::enable_interrupts();
+        crate::arch::x86::smp::tlb_shootdown_pcid(pcid);
+        crate::arch::hal::disable_interrupts();
+    }
 }
 
 /// Return an anonymous CoW page to its original writable state for swap
@@ -2141,7 +2177,7 @@ fn claim_exclusive_cow_locked(virt: VirtAddr, pte: u64) -> bool {
     if pte & PTE_FILE_COW != 0 {
         file_cow::forget(pte & ADDR_MASK);
     }
-    if !write_leaf_pte(virt, (pte | PAGE_WRITABLE) & !(PTE_COW | PTE_FILE_COW)) {
+    if !write_leaf_pte(virt, (pte | PAGE_WRITABLE) & !(PTE_COW | PTE_FILE_COW | PTE_COW_SETTLING)) {
         return false;
     }
     cow_refcount_release(pte & ADDR_MASK)
@@ -2165,7 +2201,7 @@ fn handle_cow_fault_locked(virt: VirtAddr, defer: bool) -> Option<u64> {
     }
 
     let old_phys = pte & ADDR_MASK;
-    let flags = (pte & !(ADDR_MASK | PTE_COW | PTE_FILE_COW)) | PAGE_WRITABLE;
+    let flags = (pte & !(ADDR_MASK | PTE_COW | PTE_FILE_COW | PTE_COW_SETTLING)) | PAGE_WRITABLE;
     match cow_slot(old_phys)?.load(Ordering::Acquire) {
         0 => None,
         1 => claim_exclusive_cow_locked(virt, pte).then_some(0),
@@ -2177,6 +2213,13 @@ fn handle_cow_fault_locked(virt: VirtAddr, defer: bool) -> Option<u64> {
             // replacement. A simultaneous exit can drop every OTHER share.
             // Allocation failure leaves the old PTE and count untouched.
             let new_frame = copy_private_frame(old_phys)?;
+            let mut flags = flags;
+            if !defer {
+                if let Some(count) = cow_slot(new_frame.as_u64()) {
+                    count.store(1, Ordering::Release);
+                    flags = flags & !PAGE_WRITABLE | PTE_COW | PTE_COW_SETTLING;
+                }
+            }
             install_private_frame_locked(virt, pte, new_frame, flags, defer)
         }
     }
@@ -2795,13 +2838,14 @@ fn fork_page_table(
                 entry.fetch_or(added, Ordering::AcqRel);
                 entry.fetch_and(!PAGE_WRITABLE, Ordering::AcqRel);
             }
-            (pte & !PAGE_WRITABLE) | added
+            // Nobody has seen the pages of the child yet.
+            (pte & !(PAGE_WRITABLE | PTE_COW_SETTLING)) | added
         } else {
             // Saturation and unavailable refcounts fall back to a
             // privately owned copy of private pages only. A copy of
             // an existing CoW mapping must not inherit its ownership bits.
             let frame = copy_private_frame(phys)?;
-            let mut flags = pte & !(ADDR_MASK | PTE_COW | PTE_COW_READONLY | PTE_FILE_COW | PTE_GUEST_RAM);
+            let mut flags = pte & !(ADDR_MASK | PTE_COW | PTE_COW_READONLY | PTE_FILE_COW | PTE_GUEST_RAM | PTE_COW_SETTLING);
             if pte & (PTE_COW | PTE_COW_READONLY) == PTE_COW {
                 flags |= PAGE_WRITABLE;
             }

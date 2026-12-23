@@ -71,7 +71,7 @@ pub(super) fn separate_child(virt: VirtAddr, frame: u64) -> Option<bool> {
         return None;
     }
     let Some(copy) = copy_private_frame(frame) else { return Some(false) };
-    let flags = pte & !(ADDR_MASK | PTE_COW | PTE_FILE_COW) | PAGE_WRITABLE;
+    let flags = pte & !(ADDR_MASK | PTE_COW | PTE_FILE_COW | PTE_COW_SETTLING) | PAGE_WRITABLE;
     unsafe { slot.write_volatile(copy.as_u64() | flags) };
     cow_refcount_release(frame);
     Some(true)

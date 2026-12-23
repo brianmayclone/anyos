@@ -47,7 +47,7 @@ fn access_locked(page: VirtAddr, offset: usize, data: &mut [u8], write: bool) ->
     }
     if write && pte & PAGE_WRITABLE == 0 {
         if pte & PTE_COW != 0 {
-            let mut flags = pte & !(ADDR_MASK | PTE_COW | PTE_COW_READONLY | PTE_FILE_COW);
+            let mut flags = pte & !(ADDR_MASK | PTE_COW | PTE_COW_READONLY | PTE_FILE_COW | PTE_COW_SETTLING);
             if pte & PTE_COW_READONLY == 0 {
                 flags |= PAGE_WRITABLE;
             }
