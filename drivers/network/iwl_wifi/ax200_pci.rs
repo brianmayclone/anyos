@@ -192,30 +192,38 @@ pub(super) fn run(
     execute(prepare(radio, &domain, sections, extra, ax200::Mode::Boot)?)
 }
 
+/// Boot queues discovery only after storage initialization. No worker calls
+/// into the AML interpreter once the namespace has been released.
+pub(super) fn request_board(radio: &Radio) {
+    if let Some((path, depth)) = acpi_path(radio) {
+        unsafe { anyos_quz_request(path.as_ptr(), depth) };
+        super::REQUEST_BOARD.store(true, core::sync::atomic::Ordering::Release);
+    }
+}
 pub(super) fn start_scan(
     radio: &Radio,
     acpi: Option<&AcpiInfo>,
+    domain: Option<Remappers<'static>>,
     sections: &Sections<'_>,
     extra: Option<(&[u8], &[u8])>,
     client: bool,
 ) -> Result<()> {
+    let late = domain.is_some();
     if !radio.candidate.station() || crate::net::wifi::available() {
         return Err("Intel WLAN radio unavailable");
     }
-    let domain = Remappers::new(acpi)
-        .ok_or("Intel WLAN DMA topology unavailable")?
-        .into_owned();
+    let domain = match domain {
+        Some(known) => known,
+        None => Remappers::new(acpi).ok_or("Intel WLAN DMA topology unavailable")?.into_owned(),
+    };
     let mode = if client { ax200::Mode::Client } else { ax200::Mode::Scan };
     let work = prepare(radio, &domain, sections, extra, mode)?;
     let mut slot = WORK.lock();
     if slot.is_some() {
         return Err("Intel WLAN worker queued");
     }
-    // Boot queues discovery only after storage initialization. No worker
-    // calls into the AML interpreter once the namespace has been released.
-    if let Some((path, depth)) = acpi_path(radio) {
-        unsafe { anyos_quz_request(path.as_ptr(), depth) };
-        super::REQUEST_BOARD.store(true, core::sync::atomic::Ordering::Release);
+    if !late {
+        request_board(radio);
     }
     *slot = Some((work, domain));
     drop(slot);
@@ -227,10 +235,17 @@ pub(super) fn start_scan(
     Ok(())
 }
 
+pub(super) fn queued() -> bool {
+    WORK.lock().is_some()
+}
 extern "C" fn worker() {
-    let work = WORK.lock().take();
+    let work = {
+        // Never neither queued nor working for an observer
+        let mut slot = WORK.lock();
+        super::WORKING.store(slot.is_some(), core::sync::atomic::Ordering::Release);
+        slot.take()
+    };
     if let Some((work, domain)) = work {
-        super::WORKING.store(true, core::sync::atomic::Ordering::Release);
         if let Err(why) = sessions(work, &domain) {
             super::failure(why);
             crate::serial_println!("Intel WLAN: worker stopped: {}", why);

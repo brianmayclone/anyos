@@ -12,6 +12,7 @@ use crate::drivers::{
     firmware::File,
     pci::{self, PciDevice},
 };
+use super::dma_domain::Remappers;
 use crate::memory::{address::PhysAddr, virtual_mem};
 use crate::sync::spinlock::Spinlock;
 use alloc::{boxed::Box, vec::Vec};
@@ -190,6 +191,7 @@ fn check_image(
     station: bool,
     client: bool,
     acpi: Option<&crate::arch::x86::acpi::AcpiInfo>,
+    domain: Option<Remappers<'static>>,
 ) -> preflight::Result<()> {
     let family = radio.family;
     let name = family.file().0;
@@ -213,7 +215,7 @@ fn check_image(
             None => None,
         };
         if station {
-            if let Err(why) = ax200_pci::start_scan(radio, acpi, sections, extra, client) {
+            if let Err(why) = ax200_pci::start_scan(radio, acpi, domain, sections, extra, client) {
                 failure(why);
                 crate::serial_println!("Intel WLAN: scan worker unavailable: {}", why);
             }
@@ -292,6 +294,34 @@ pub(crate) fn uses(p: &PciDevice) -> bool {
     let at = (p.bus, p.device, p.function);
     RADIOS.lock().iter().any(|r| r.location == at && r.phase != 0)
 }
+/// The Windows package of this adapter ended with an error. Serve the adapter
+/// as a client. The device was reset and has no memory access.
+pub(crate) fn resume(p: &PciDevice, units: Option<Remappers<'static>>) -> bool {
+    let at = (p.bus, p.device, p.function);
+    let found = RADIOS.lock().iter().find(|r| r.location == at).copied();
+    let Some(radio) = found.filter(|r| r.candidate.station()) else { return false };
+    let Some(units) = units else { return false };
+    phase(at, 1);
+    match check_image(&radio, true, true, None, Some(units)) {
+        Ok(()) if working_or_queued() => {
+            if let Some(r) = RADIOS.lock().iter_mut().find(|r| r.location == at) {
+                r.checked = true;
+            }
+            true
+        }
+        result => {
+            if let Err(why) = result {
+                failure(why);
+                crate::serial_println!("Intel WLAN: takeover refused: {}", why);
+            }
+            phase(at, 0);
+            false
+        }
+    }
+}
+fn working_or_queued() -> bool {
+    working() || ax200_pci::queued()
+}
 /// Run once after mounting the root filesystem. No lock over I/O or hashing.
 pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>, params: &str) {
     let client = preflight::client_requested(params);
@@ -302,6 +332,10 @@ pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>,
         // A Windows driver package the user chose for this device
         let own = |p: &&PciDevice| (p.bus, p.device, p.function) == radio.location;
         if pci::devices().iter().find(own).is_some_and(crate::drivers::nt::claims) {
+            // Needed if the package fails and this driver takes over
+            if radio.candidate.station() {
+                ax200_pci::request_board(radio);
+            }
             continue;
         }
         let family = radio.family;
@@ -310,7 +344,7 @@ pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>,
         if scan {
             phase(radio.location, 1);
         }
-        match check_image(radio, scan, client, acpi) {
+        match check_image(radio, scan, client, acpi, None) {
             Ok(()) => RADIOS.lock()[i].checked = true,
             Err(why) => {
                 if radio.candidate.station() {

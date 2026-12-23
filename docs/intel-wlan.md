@@ -97,6 +97,11 @@ image. Structure sizes were compared with the Linux v6.8 iwlwifi headers.
 The boot menu entries are a temporary test switch. Issue #23 stays open
 until the radio starts during a normal boot without any menu selection.
 
+If a Windows driver package was installed for the adapter and ends with an
+error, the built-in driver starts as a client without a menu selection. The
+ACPI limits for transmission are read during startup for this case too. This
+takeover has not been seen on a physical adapter.
+
 ## Default boot sequence
 
 1. Check the PCI network function, subsystem, revision, conventional

@@ -301,6 +301,11 @@ pub(crate) fn intercept(rip: &mut u64, rsp: &mut u64, vector: u64, error: u64) -
         crate::serial_println!("NT driver: jump to {:#x} from {:#x}", *rip, caller);
     }
     crate::serial_println!("NT driver: exception {} (error {:#x}) at {:#x}", vector, error, *rip);
+    if !wild {
+        // Which instruction failed tells an empty pointer from a missing feature.
+        let code: [u8; 8] = unsafe { (*rip as *const [u8; 8]).read_unaligned() };
+        crate::serial_println!("NT driver:   instruction {:02x?}", code);
+    }
     show_calls(*rsp);
     *rip = crashed as *const () as u64;
     // As after a call: the return address slot is misaligned by eight.

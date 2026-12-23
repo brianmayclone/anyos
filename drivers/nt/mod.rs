@@ -227,7 +227,7 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     }
     let units = Remappers::new(acpi);
     let idle = units.as_ref().is_some_and(|u| u.idle());
-    let mut units = units.map(Remappers::into_owned);
+    let units = units.map(Remappers::into_owned);
     let devices = hardware_list();
     let wanted: Vec<_> = devices.iter().filter_map(|p| Some((p, choose(p)?))).collect();
     if !idle || (!wanted.is_empty() && !safe_to_start()) {
@@ -240,7 +240,12 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
             report(p, why.into());
         }
         if let Some((p, _)) = wanted.iter().find(|(p, k)| k.replace && p.class_code == 2) {
-            crate::drivers::network::wlan::resume(p, units.take());
+            crate::drivers::network::wlan::resume(p, units.clone());
+        }
+        for (p, _) in &wanted {
+            if crate::drivers::network::iwl_wifi::resume(p, units.clone()) {
+                break;
+            }
         }
         return;
     }
@@ -571,7 +576,8 @@ fn release() {
         }
         hal::unregister_pci_binding(&device);
         let units = UNITS.lock().clone();
-        if crate::drivers::network::wlan::resume(&device, units) {
+        use crate::drivers::network::{iwl_wifi, wlan};
+        if wlan::resume(&device, units.clone()) || iwl_wifi::resume(&device, units) {
             crate::serial_println!("NT driver: the built-in Wi-Fi driver takes the device");
         }
         if replaced {

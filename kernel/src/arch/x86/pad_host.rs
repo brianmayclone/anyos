@@ -158,6 +158,27 @@ fn firmware_type(start: u64, end: u64) -> Option<(u32, u32)> {
         .map(|e| (e.entry_type, e.acpi_extended))
 }
 
+/// Whether firmware tables may lie here. Some boards keep them in memory that
+/// is only marked as reserved, or across two neighbouring entries. Never
+/// device registers and never memory the kernel hands out.
+fn table_memory(start: u64, end: u64) -> bool {
+    let list = FIRMWARE.lock();
+    let mut at = start;
+    while at < end {
+        let next = list.iter().find_map(|e| {
+            let limit = e.base_addr.checked_add(e.length)?;
+            let fits = matches!(e.entry_type, E820_TYPE_RESERVED | E820_TYPE_ACPI_RECLAIMABLE | 4)
+                && e.acpi_extended != UEFI_MMIO;
+            (fits && e.base_addr <= at && at < limit).then_some(limit)
+        });
+        match next {
+            Some(limit) => at = limit,
+            None => return false,
+        }
+    }
+    true
+}
+
 // uACPI may retain and modify table data. Take a snapshot so neither
 // DataTableRegion nor a BIOS table in ROM requires writable firmware.
 #[no_mangle]
@@ -172,11 +193,12 @@ unsafe extern "C" fn uacpi_kernel_map(phys: u64, len: usize) -> *mut u8 {
     let rsdp = super::acpi_pm::rsdp_phys().is_some_and(|p| phys >= p && end <= p + 36);
     if !rsdp
         && !(phys >= 0xe0000 && end <= 0x100000)
-        && !matches!(
-            firmware_type(phys, end),
-            Some((E820_TYPE_ACPI_RECLAIMABLE | 4, _))
-        )
+        && !table_memory(phys, end)
     {
+        crate::serial_println!(
+            "[ACPI] table at {:#x} ({} bytes) outside firmware memory: {:?}",
+            phys, len, firmware_type(phys, phys + 1)
+        );
         return failed;
     }
     let Some(src) = map_range(phys, len, 1) else {

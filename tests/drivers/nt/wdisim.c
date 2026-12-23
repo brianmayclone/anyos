@@ -280,7 +280,23 @@ static u32 connect_path(void *a, void *handle, u8 *functions, void **context, u8
 	AT(void *, handlers, 4 + 22 * 8) = configure_peer;
 	return 0;
 }
-static u32 start(void *a) { CHECK(stage == 2 && path); stage = 3; return 0; }
+// A timer gets the context it was created with, unless setting it names another.
+IN u32 NdisAllocateTimerObject(void *, void *, void **);
+IN u8 NdisSetTimerObject(void *, long long, u32, void *);
+static void *timer;
+static u32 rounds;
+static void tick(void *a, void *context, void *b, void *c) {
+	CHECK(context == (rounds ? (void *)&timer : (void *)&rounds));
+	if (!rounds++) NdisSetTimerObject(timer, -20000, 0, &timer);
+}
+static u32 start(void *a) {
+	CHECK(stage == 2 && path); stage = 3;
+	static struct { u8 type, revision; u16 size; u32 tag; void *run, *context; } about = {0x97, 1, 24, 0x74736574, 0, &rounds};
+	about.run = tick;
+	CHECK(NdisAllocateTimerObject(miniport, &about, &timer) == 0);
+	NdisSetTimerObject(timer, -20000, 0, 0);
+	return 0;
+}
 u32 DriverEntry(void *driver, void *registry) {
 	static u8 mini[0x98], wifi[0x70];
 	static void *handle;

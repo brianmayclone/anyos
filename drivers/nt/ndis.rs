@@ -386,8 +386,8 @@ unsafe extern "win64" fn cancel_timer(key: u64, out: *mut u8) {
 /// NDIS_OBJECT_HEADER, function, tag and context of a timer object
 unsafe extern "win64" fn new_timer(h: u64, data: *const u8, out: *mut u64) -> u32 {
     let Some(p) = heap(16) else { return NO_MEMORY };
-    set(p, 0, field::<u64>(data, 0x18));
-    init_timer(p as u64, h, field(data, 0x08), field(data, 0x18));
+    set(p, 0, field::<u64>(data, 0x10));
+    init_timer(p as u64, h, field(data, 0x08), field(data, 0x10));
     out.write(p as u64);
     0
 }

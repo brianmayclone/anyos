@@ -298,6 +298,9 @@ hardware that offers an open network and returns every frame. It checks call
 order, messages and frame layout, and stops with a bug check on a violation.
 Scan, connect, traffic and a second connection passed. It shows that both sides
 fit together as anyOS understands the interface, not that a real card works.
+It also checks the context that a timer object passes to its function: a wrong
+offset there stopped Intel's `NETwtw10.sys` on a physical AX201 (8086:02F0)
+shortly after it had started. The corrected version has not run on that card yet.
 
 Microsoft publishes KMDF and
 [NetAdapterCx](https://github.com/microsoft/Network-Adapter-Class-Extension)
