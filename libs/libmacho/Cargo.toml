@@ -1,0 +1,17 @@
+[package]
+name = "libmacho"
+version = "0.1.0"
+edition = "2021"
+description = "Bounds-checked reader for Mach-O images"
+
+[workspace]
+
+[lib]
+crate-type = ["rlib"]
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"
