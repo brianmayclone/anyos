@@ -12,7 +12,6 @@
 #include <linux/android/binder.h>
 #include <pthread.h>
 #include <signal.h>
-#include <spawn.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -782,19 +781,16 @@ int axe_binder_spawn(const char *name) {
   for (auto &a : command) args.push_back(a.data());
   env.push_back(nullptr);
   args.push_back(nullptr);
-  posix_spawn_file_actions_t actions;
-  posix_spawn_file_actions_init(&actions);
-  posix_spawn_file_actions_adddup2(&actions, pair[1], THERE);
-  posix_spawnattr_t attributes;
-  posix_spawnattr_init(&attributes);
-  sigset_t none;
-  sigemptyset(&none);
-  posix_spawnattr_setsigmask(&attributes, &none);
-  posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK);
-  pid_t pid = -1;
-  const int e = posix_spawn(&pid, args[0], &actions, &attributes, args.data(), env.data());
-  posix_spawn_file_actions_destroy(&actions);
-  posix_spawnattr_destroy(&attributes);
+  // Not posix_spawn: it asks for the action of SIGKILL, which LXE refuses.
+  const pid_t pid = fork();
+  if (!pid) {
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, nullptr);
+    if (dup2(pair[1], THERE) == THERE) execve(args[0], args.data(), env.data());
+    syscall(__NR_exit_group, 127);
+  }
+  const int e = pid < 0 ? errno : 0;
   close(pair[1]);
   if (e) { WARN("%s does not start: %s", name, strerror(e)); close(pair[0]); return -1; }
   attach(number, pair[0], pid);
