@@ -450,6 +450,7 @@ fn build_graphics() {
         "atl",
         "accprop",
         "departing",
+        "decimal64",
         "clr_runtime",
         "processors",
         "winrt_iid",
@@ -488,7 +489,7 @@ fn build_graphics() {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
             "completion" | "stdio" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "cabinet" | "setup_inf" | "calendar" | "version"
             | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "netlist" | "urls" | "winrt" | "winrt_iid" | "packages" | "format"
-            | "departing"
+            | "departing" | "decimal64"
             | "crypt" | "authenticode" | "wintrust" | "schannel" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl"
             | "xml_parser" | "xmllite" | "web_services" | "codepages" | "ntapi64" | "remote64" | "dnsquery" | "platform64" | "urlmon64" | "processor64" | "console64" | "directory64" | "nls_search64" | "async64" | "math_hyperbolic" | "mlang" | "webbrowser64" | "ole_embed64" | "credentials" | "protected_memory" | "xml_dom" | "automation" | "automation64" | "window_class" | "accprop" | "clr_runtime" | "processors" | "crt64" | "system64" | "ribbon64" | "taskdialog64" | "winspool64" | "popup_menu64" | "wbem" => {
