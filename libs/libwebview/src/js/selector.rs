@@ -15,6 +15,8 @@ use crate::dom::{Dom, NodeType, Tag};
 use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec::Vec;
+use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
 use core::cell::RefCell;
 
 /// Combinator between two compound selectors.
@@ -83,25 +85,75 @@ pub(super) fn tree_order(
 pub(super) struct Query {
     scope: i64,
     focus: Option<i64>,
-    /// Nodes were inserted, moved or removed since the last commit.
-    moved: bool,
     positions: RefCell<Vec<[u32; 2]>>,
-    attributes: alloc::collections::BTreeMap<usize, Vec<crate::dom::Attr>>,
+    pub(super) pending: Rc<Pending>,
+}
+
+/// What the script changed since the last commit, as queries need it. Long
+/// tasks query and change in turns, so the bridge extends one of these
+/// instead of going through all changes for each query.
+#[derive(Clone, Default)]
+pub(super) struct Pending {
+    seen: usize,
+    /// Nodes were inserted, moved or removed.
+    moved: bool,
+    /// All attributes of the committed nodes with a changed one.
+    attributes: BTreeMap<usize, Vec<crate::dom::Attr>>,
+    /// The last parent of moved nodes and the change that set it.
+    pub(super) parents: BTreeMap<i64, (Option<i64>, usize)>,
+    /// Nodes that got new contents, and the change that did it.
+    pub(super) cleared: BTreeMap<i64, usize>,
 }
 
 impl Query {
     pub(super) fn live(bridge: &super::DomBridge, scope: i64) -> Self {
-        let mut query = Self { scope, focus: bridge.focus, ..Self::default() };
-        for change in &bridge.mutations {
-            query.observe(bridge, change);
+        let mut shared = bridge.pending.borrow_mut();
+        // The changes of a turn are only ever added to.
+        if shared.seen != bridge.mutations.len() {
+            let pending = Rc::make_mut(&mut shared);
+            for index in pending.seen..bridge.mutations.len() {
+                pending.observe(bridge, &bridge.mutations[index], index);
+            }
+            pending.seen = bridge.mutations.len();
         }
-        query
+        Self { scope, focus: bridge.focus, pending: shared.clone(), ..Self::default() }
+    }
+}
+
+impl Pending {
+    /// The attributes of a committed node as the script sees them.
+    pub(super) fn attr<'a>(&'a self, dom: &'a Dom, node: usize, name: &str) -> Option<&'a str> {
+        match self.attributes.get(&node) {
+            Some(attrs) => attrs.iter().find(|a| a.name.eq_ignore_ascii_case(name)).map(|a| a.value.as_str()),
+            None => dom.attr(node, name),
+        }
     }
 
-    // Apply edits in script order once per query. Only changed, committed
-    // nodes need an overlay. Virtual nodes already have live attributes.
-    pub(super) fn observe(&mut self, bridge: &super::DomBridge, change: &super::DomMutation) {
+    pub(super) fn is_empty(&self) -> bool {
+        self.attributes.is_empty() && self.parents.is_empty() && self.cleared.is_empty()
+    }
+
+    // Edits apply in script order. Only changed, committed nodes need an
+    // overlay. Virtual nodes already have live attributes.
+    fn observe(&mut self, bridge: &super::DomBridge, change: &super::DomMutation, index: usize) {
         use super::DomMutation::*;
+        match change {
+            AppendChild { parent_id, child_id }
+            | InsertBefore { parent_id, new_child_id: child_id, .. } => {
+                self.parents.insert(*child_id, (Some(*parent_id), index));
+            }
+            ReplaceChild { parent_id, new_child_id, old_child_id } => {
+                self.parents.insert(*old_child_id, (None, index));
+                self.parents.insert(*new_child_id, (Some(*parent_id), index));
+            }
+            RemoveNode { node_id } | RemoveChild { child_id: node_id, .. } | SetOuterHTML { node_id, .. } => {
+                self.parents.insert(*node_id, (None, index));
+            }
+            SetTextContent { node_id, .. } | SetInnerHTML { node_id, .. } => {
+                self.cleared.insert(*node_id, index);
+            }
+            _ => {}
+        }
         let (id, name, value) = match change {
             SetAttribute { node_id, name, value } => (*node_id, name, Some(value)),
             RemoveAttribute { node_id, name } => (*node_id, name, None),
@@ -162,7 +214,7 @@ impl<'t> Tree<'t> {
     fn any_attr(&self, id: i64, mut test: impl FnMut(&str, &str) -> bool) -> bool {
         let mut visible = |name: &str, value: &str| !name.starts_with('\0') && test(name, value);
         match self.real(id) {
-            Some(real) => match self.query.attributes.get(&real) {
+            Some(real) => match self.query.pending.attributes.get(&real) {
                 Some(attrs) => attrs.iter().any(|a| visible(&a.name, &a.value)),
                 None => matches!(&self.dom.nodes[real].node_type, NodeType::Element { attrs, .. }
                     if attrs.iter().any(|a| visible(&a.name, &a.value))),
@@ -173,7 +225,7 @@ impl<'t> Tree<'t> {
 
     fn attr(&self, id: i64, name: &str) -> Option<&'t str> {
         match self.real(id) {
-            Some(real) => match self.query.attributes.get(&real) {
+            Some(real) => match self.query.pending.attributes.get(&real) {
                 Some(attrs) => attrs.iter().find(|a| a.name.eq_ignore_ascii_case(name)).map(|a| a.value.as_str()),
                 None => self.dom.attr(real, name),
             },
@@ -713,7 +765,7 @@ impl<'a> Selector<'a> {
 
     /// Match a node in its live position, committed or still detached.
     pub(super) fn matches_live(&self, bridge: &super::DomBridge, id: i64, query: &Query) -> bool {
-        let live = query.moved || bridge.resolve_node_id(id).is_none();
+        let live = query.pending.moved || bridge.resolve_node_id(id).is_none();
         let tree = Tree { dom: bridge.dom(), bridge: Some(bridge), query, live };
         tree.is_element(id) && self.matches_in(&tree, id, query.scope)
     }

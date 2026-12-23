@@ -182,6 +182,25 @@ fn apply(dom: &mut Dom, change: &DomMutation, resolve: impl Fn(&i64) -> Option<u
     Some(())
 }
 
+/// Whether `apply` would leave the document as it is. Libraries often set
+/// the same size again before they measure.
+fn is_idle(dom: &Dom, change: &DomMutation, resolve: impl Fn(&i64) -> Option<usize>) -> bool {
+    use DomMutation::*;
+    match change {
+        SetAttribute { node_id, name, value } => {
+            resolve(node_id).is_some_and(|id| dom.attr(id, name) == Some(value.as_str()))
+        }
+        RemoveAttribute { node_id, name } => {
+            resolve(node_id).is_some_and(|id| dom.tag(id).is_some() && dom.attr(id, name).is_none())
+        }
+        SetStyleProperty { node_id, property, value } => resolve(node_id).is_some_and(|id| {
+            let style = dom.attr(id, "style").unwrap_or("");
+            crate::css::update_inline_style(style, property, value) == style
+        }),
+        other => !affects_layout(other),
+    }
+}
+
 impl DomBridge {
     /// The number a node has in `geometry`.
     pub(super) fn geometry_id(&self, id: i64) -> Option<usize> {
@@ -308,13 +327,21 @@ impl DomBridge {
         view.anim_overrides.clone_from(&page.anim_overrides);
         let mut dom = view.dom_val.take().unwrap_or_else(Dom::new);
         dom.viewport = (page.viewport.0, page.viewport.1 as i32);
+        // The last pass of this turn, or the page itself, already measured
+        // everything before the queued changes.
+        let known = self.forced.synced || !self.forced.stale;
         if !self.forced.synced {
             synchronize(&mut dom, self.dom());
             self.forced.synced = true;
             self.forced.ids.clear();
         }
-        self.apply_queued(&mut dom);
+        let changed = self.apply_queued(&mut dom);
         copy.commit = (self.forced.applied == 0).then_some(self.forced.commit);
+        if known && !changed {
+            view.dom_val = Some(dom);
+            *self.forced.slot.borrow_mut() = Some(copy);
+            return;
+        }
 
         view.inline_style_cache.clear();
         view.inline_sheets_dirty = true;
@@ -363,7 +390,9 @@ impl DomBridge {
         }
     }
 
-    fn apply_queued(&mut self, dom: &mut Dom) {
+    /// Whether the queued changes made a difference.
+    fn apply_queued(&mut self, dom: &mut Dom) -> bool {
+        let mut changed = false;
         let queued: &[DomMutation] = &self.mutations[self.forced.applied..];
         for change in queued {
             let (id, node) = match change {
@@ -379,8 +408,13 @@ impl DomBridge {
         for change in queued {
             // Numbers such as -9999 stand for a missing node.
             let count = dom.nodes.len();
-            let _ = apply(dom, change, |&id| self.geometry_id(id).filter(|&id| id < count));
+            let resolve = |&id: &i64| self.geometry_id(id).filter(|&id| id < count);
+            if !is_idle(dom, change, resolve) {
+                changed = true;
+                let _ = apply(dom, change, resolve);
+            }
         }
         self.forced.applied = self.mutations.len();
+        changed
     }
 }

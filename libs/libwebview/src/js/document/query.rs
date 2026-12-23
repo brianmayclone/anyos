@@ -1,7 +1,6 @@
 //! Tree-order lookup against committed DOM nodes and pending script edits.
 use super::super::lists::{self, List};
-use super::{element, get_bridge, selector, Dom, DomMutation, JsValue, Tag, Vec, Vm};
-use alloc::collections::BTreeMap;
+use super::{element, get_bridge, selector, Dom, JsValue, Tag, Vec, Vm};
 
 pub(super) enum Query<'a> {
     Id(&'a str),
@@ -115,6 +114,38 @@ impl<'a> Query<'a> {
         }
     }
 
+    /// The one element that can have this ID, or none. The outer None asks
+    /// for a walk through the tree.
+    fn only_id(bridge: &super::super::DomBridge, pending: &selector::Pending, id: &str) -> Option<Option<i64>> {
+        let dom = bridge.dom();
+        if id.is_empty() {
+            return Some(None);
+        }
+        let committed = (0..dom.nodes.len())
+            .filter(|&node| pending.attr(dom, node, "id") == Some(id))
+            .map(|node| node as i64);
+        // The committed node of a virtual one is among those above.
+        let created = bridge.virtual_nodes.iter()
+            .filter(|node| bridge.resolve_node_id(node.id).is_none())
+            .filter(|node| node.attrs.iter().any(|(name, value)| name.eq_ignore_ascii_case("id") && value == id))
+            .map(|node| node.id);
+        let mut found = committed.chain(created);
+        let Some(first) = found.next() else { return Some(None) };
+        if found.next().is_some() || !pending.is_empty() {
+            return None;
+        }
+        // Without changes the committed tree is the whole truth.
+        let mut at = usize::try_from(first).ok()?;
+        while at != 0 {
+            let Some(parent) = dom.nodes.get(at)?.parent else { return Some(None) };
+            if dom.tag(parent) == Some(Tag::Template) || dom.is_shadow_root(at) {
+                return Some(None);
+            }
+            at = parent;
+        }
+        Some(Some(first))
+    }
+
     /// The JS thread does not own the layout DOM. Its live child collections
     /// already reflect inserts and moves. Overlay pending attribute writes and
     /// parent links, without cloning untouched subtrees or creating wrappers.
@@ -126,58 +157,18 @@ impl<'a> Query<'a> {
     ) {
         let dom = bridge.dom();
         let scratch = selector::Query::live(bridge, 0);
-        let mut matches = BTreeMap::new();
-        let mut parents = BTreeMap::new();
-        let mut cleared = BTreeMap::new();
+        let pending = scratch.pending.clone();
+        let (parents, cleared) = (&pending.parents, &pending.cleared);
         let attr = self.attribute();
-        for (index, change) in bridge.mutations.iter().enumerate() {
-            match change {
-                DomMutation::SetAttribute {
-                    node_id,
-                    name,
-                    value,
-                } if attr.is_some_and(|a| name.eq_ignore_ascii_case(a)) => {
-                    matches.insert(*node_id, self.matches_value(value));
+        if let (Self::Id(id), None) = (self, &roots) {
+            if let Some(found) = Self::only_id(bridge, &pending, id) {
+                if let Some(node) = found {
+                    emit(node);
                 }
-                DomMutation::RemoveAttribute { node_id, name }
-                    if attr.is_some_and(|a| name.eq_ignore_ascii_case(a)) =>
-                {
-                    matches.insert(*node_id, false);
-                }
-                DomMutation::AppendChild {
-                    parent_id,
-                    child_id,
-                }
-                | DomMutation::InsertBefore {
-                    parent_id,
-                    new_child_id: child_id,
-                    ..
-                } => {
-                    parents.insert(*child_id, (Some(*parent_id), index));
-                }
-                DomMutation::ReplaceChild {
-                    parent_id,
-                    new_child_id,
-                    old_child_id,
-                } => {
-                    parents.insert(*old_child_id, (None, index));
-                    parents.insert(*new_child_id, (Some(*parent_id), index));
-                }
-                DomMutation::RemoveNode { node_id }
-                | DomMutation::RemoveChild {
-                    child_id: node_id, ..
-                }
-                | DomMutation::SetOuterHTML { node_id, .. } => {
-                    parents.insert(*node_id, (None, index));
-                }
-                DomMutation::SetTextContent { node_id, .. }
-                | DomMutation::SetInnerHTML { node_id, .. } => {
-                    cleared.insert(*node_id, index);
-                }
-                _ => {}
+                return;
             }
         }
-        if roots.is_none() && matches.is_empty() && parents.is_empty() && cleared.is_empty() {
+        if roots.is_none() && pending.is_empty() {
             for node in selector::document_order(dom) {
                 if self.matches(dom, node, &scratch) && !emit(node as i64) {
                     break;
@@ -211,7 +202,10 @@ impl<'a> Query<'a> {
                 (
                     match self {
                         Self::Css(css) => css.matches_live(bridge, node, &scratch),
-                        _ => self.matches(dom, real, &scratch),
+                        _ => match attr {
+                            Some(name) => pending.attr(dom, real, name).is_some_and(|value| self.matches_value(value)),
+                            None => self.matches(dom, real, &scratch),
+                        },
                     },
                     dom.tag(real) == Some(Tag::Template),
                 )
@@ -239,7 +233,7 @@ impl<'a> Query<'a> {
             // Text nodes created during this turn need not have entries in
             // the virtual arena. Count only actual element visits.
             budget -= 1;
-            if matches.get(&node).copied().unwrap_or(current) && !emit(node) {
+            if current && !emit(node) {
                 return;
             }
             if template {
