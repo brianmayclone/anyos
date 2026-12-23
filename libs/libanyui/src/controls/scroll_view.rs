@@ -1,4 +1,5 @@
 use crate::control::{Control, ControlBase, ControlKind, EventResponse};
+use crate::glide::Glide;
 
 #[path = "scroll_metrics.rs"]
 mod metrics;
@@ -6,12 +7,6 @@ use metrics::{BAR_W, BAR_PAD, BAR_EXTENT, THUMB_W};
 /// Minimum thumb height in pixels.
 const MIN_THUMB: i32 = 20;
 const WHEEL_STEP_PX: i32 = 44;
-const KINETIC_FP: i32 = 256;
-const KINETIC_WHEEL_IMPULSE_FP: i32 = 1300 * KINETIC_FP;
-const KINETIC_MAX_VELOCITY_FP: i32 = 9000 * KINETIC_FP;
-const KINETIC_STOP_VELOCITY_FP: i32 = 28 * KINETIC_FP;
-const KINETIC_FRICTION_NUM: i32 = 86;
-const KINETIC_FRICTION_DEN: i32 = 100;
 
 pub struct ScrollView {
     pub(crate) base: ControlBase,
@@ -40,9 +35,7 @@ pub struct ScrollView {
     reveal_pending: bool,
     /// Only the scrollbar strips need painting, not the content.
     pub(crate) bars_changed: bool,
-    kinetic_velocity_y_fp: i32,
-    kinetic_remainder_y_fp: i32,
-    kinetic_last_ms: u32,
+    glide: Glide,
 }
 
 impl ScrollView {
@@ -63,9 +56,7 @@ impl ScrollView {
             reveal: crate::motion::Tween::default(),
             reveal_pending: true,
             bars_changed: false,
-            kinetic_velocity_y_fp: 0,
-            kinetic_remainder_y_fp: 0,
-            kinetic_last_ms: 0,
+            glide: Glide::default(),
         }
     }
 
@@ -283,70 +274,19 @@ impl ScrollView {
     }
 
     fn stop_kinetic_scroll(&mut self) {
-        self.kinetic_velocity_y_fp = 0;
-        self.kinetic_remainder_y_fp = 0;
-        self.kinetic_last_ms = 0;
-    }
-
-    fn start_kinetic_scroll(&mut self, impulse_fp: i32) {
-        let now = crate::syscall::uptime_ms();
-        self.kinetic_velocity_y_fp = self
-            .kinetic_velocity_y_fp
-            .saturating_add(impulse_fp)
-            .max(-KINETIC_MAX_VELOCITY_FP)
-            .min(KINETIC_MAX_VELOCITY_FP);
-        self.kinetic_last_ms = now;
-    }
-
-    fn has_kinetic_scroll(&self) -> bool {
-        self.kinetic_velocity_y_fp != 0 || self.kinetic_remainder_y_fp != 0
+        self.glide = Glide::default();
     }
 
     fn advance_kinetic_scroll(&mut self, now_ms: u32) -> bool {
-        if self.kinetic_velocity_y_fp == 0 {
+        let dy = self.glide.advance(now_ms);
+        if dy == 0 {
             return false;
         }
-
-        let elapsed = now_ms.wrapping_sub(self.kinetic_last_ms);
-        let dt = elapsed.max(1).min(50);
-        self.kinetic_last_ms = now_ms;
-
-        let delta_fp = ((self.kinetic_velocity_y_fp as i64 * dt as i64) / 1000) as i32;
-        self.kinetic_remainder_y_fp = self.kinetic_remainder_y_fp.saturating_add(delta_fp);
-        let dy = self.kinetic_remainder_y_fp / KINETIC_FP;
-        self.kinetic_remainder_y_fp -= dy * KINETIC_FP;
-
-        let moved = if dy != 0 {
-            self.apply_scroll_delta(dy)
-        } else {
-            false
-        };
-        if dy != 0 && !moved {
-            self.stop_kinetic_scroll();
-            return false;
-        }
-
-        let steps = ((dt + 15) / 16).max(1).min(4);
-        for _ in 0..steps {
-            self.kinetic_velocity_y_fp =
-                self.kinetic_velocity_y_fp * KINETIC_FRICTION_NUM / KINETIC_FRICTION_DEN;
-        }
-
-        if abs_i32(self.kinetic_velocity_y_fp) < KINETIC_STOP_VELOCITY_FP
-            && abs_i32(self.kinetic_remainder_y_fp) < KINETIC_FP
-        {
+        let moved = self.apply_scroll_delta(dy);
+        if !moved {
             self.stop_kinetic_scroll();
         }
-
         moved
-    }
-}
-
-fn abs_i32(v: i32) -> i32 {
-    if v < 0 {
-        v.saturating_neg()
-    } else {
-        v
     }
 }
 
@@ -516,7 +456,7 @@ impl Control for ScrollView {
             self.stop_kinetic_scroll();
             return EventResponse::CONSUMED;
         }
-        self.start_kinetic_scroll(-delta * KINETIC_WHEEL_IMPULSE_FP);
+        self.glide.push(-delta, crate::syscall::uptime_ms());
         EventResponse::CHANGED
     }
 }
@@ -538,7 +478,7 @@ pub fn has_active_kinetic_scrolls(controls: &[alloc::boxed::Box<dyn Control>]) -
             return false;
         }
         crate::control::cast_ref::<ScrollView>(control, ControlKind::ScrollView)
-            .map(|sv| sv.has_kinetic_scroll())
+            .map(|sv| sv.glide.active())
             .unwrap_or(false)
     })
 }
@@ -557,7 +497,7 @@ pub fn advance_kinetic_scrolls(
         else {
             continue;
         };
-        if !sv.has_kinetic_scroll() {
+        if !sv.glide.active() {
             continue;
         }
         any_active = true;

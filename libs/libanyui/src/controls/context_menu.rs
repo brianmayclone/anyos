@@ -94,6 +94,12 @@ pub struct ContextMenu {
     hovered_item: u32,
     /// Snapshot of the toolbar owner and original control IDs, one per row.
     pub(crate) toolbar: Option<(u32, alloc::vec::Vec<super::toolbar::Target>)>,
+    /// Height of all items. The control is lower if they do not fit on screen.
+    content: i32,
+    /// Hidden part above.
+    scroll: i32,
+    /// Last place of the pointer, as scrolling moves the rows below it.
+    pointer_y: Option<i32>,
     /// Whether any item has an icon (detected on recompute_size).
     has_icons: bool,
     /// Cached icon pixels: Vec of (pixels, w, h) per item. Empty vec = no icon.
@@ -106,6 +112,9 @@ impl ContextMenu {
             text_base,
             hovered_item: u32::MAX,
             toolbar: None,
+            content: 0,
+            scroll: 0,
+            pointer_y: None,
             has_icons: false,
             icon_cache: alloc::vec::Vec::new(),
         };
@@ -178,7 +187,42 @@ impl ContextMenu {
         };
         self.text_base.base.w =
             (crate::theme::unscale_u32(max_w) + icon_extra + 2 * TEXT_PAD as u32).max(148);
-        self.text_base.base.h = total_h.max(MENU_PAD * 2) as u32;
+        self.content = total_h.max(MENU_PAD * 2);
+        self.scroll = 0;
+        self.text_base.base.h = self.content as u32;
+    }
+
+    pub(crate) fn content_height(&self) -> u32 {
+        self.content as u32
+    }
+
+    /// Limit the height before the menu opens and show the current item.
+    pub(crate) fn fit(&mut self, height: u32) {
+        self.text_base.base.h = height.min(self.content as u32);
+        self.scroll = 0;
+        self.pointer_y = None;
+        self.hovered_item = u32::MAX;
+        self.reveal(self.text_base.base.state);
+    }
+
+    fn reveal(&mut self, item: u32) {
+        let heights = self.items().map(|t| if is_divider(t) { DIVIDER_H } else { ITEM_H });
+        let (mut top, mut height) = (0, None);
+        for (i, h) in heights.enumerate() {
+            if i as u32 == item {
+                height = Some(h);
+                break;
+            }
+            top += h;
+        }
+        let Some(h) = height else { return };
+        self.scroll = crate::popup_layout::reveal(
+            self.scroll,
+            self.text_base.base.h as i32,
+            self.content,
+            top,
+            top + h + 2 * MENU_PAD,
+        );
     }
 
     fn items(&self) -> impl Iterator<Item = &[u8]> {
@@ -219,8 +263,11 @@ impl ContextMenu {
 
     /// Map a local Y coordinate to an item index, returning None for dividers or out-of-bounds.
     fn item_at_y(&self, ly: i32) -> Option<u32> {
+        if ly < 0 || ly >= self.text_base.base.h as i32 {
+            return None;
+        }
         let items = self.items();
-        let mut cur_y = MENU_PAD;
+        let mut cur_y = MENU_PAD - self.scroll;
         for (i, item) in items.enumerate() {
             let h = if is_divider(item) { DIVIDER_H } else { ITEM_H };
             if ly >= cur_y && ly < cur_y + h {
@@ -297,7 +344,11 @@ impl Control for ContextMenu {
         let text_pad_y = crate::draw::caption_y(0, item_h as u32, 0, fs);
         let divider_pad_x = crate::theme::scale_i32(8);
         let highlight_corner = crate::theme::scale(6);
-        let mut iy = y + menu_pad;
+        // Only the rows between the rounded edges, as a long list scrolls.
+        let whole = surface;
+        let clipped = surface.with_clip(x, y + 1, w, h.saturating_sub(2));
+        let surface = &clipped;
+        let mut iy = y + menu_pad - crate::theme::scale_i32(self.scroll);
         for (i, item_text) in items.enumerate() {
             if is_divider(item_text) {
                 // Draw a thin horizontal line as divider
@@ -321,11 +372,9 @@ impl Control for ContextMenu {
                 // Highlight hovered or keyboard-selected item
                 let highlighted = !disabled && i as u32 == self.active_item();
                 if highlighted {
-                    let hl_w = if w > (item_pad_x as u32 * 2) {
-                        w - item_pad_x as u32 * 2
-                    } else {
-                        1
-                    };
+                    // Beside the scroll thumb, if there is one
+                    let bar = if self.content > b.h as i32 { crate::theme::scale(5) } else { 0 };
+                    let hl_w = w.saturating_sub(item_pad_x as u32 * 2 + bar).max(1);
                     crate::draw::fill_rounded_rect(
                         surface,
                         x + item_pad_x,
@@ -379,6 +428,36 @@ impl Control for ContextMenu {
                 iy += item_h;
             }
         }
+
+        let view = b.h as i32;
+        if self.content > view {
+            let track = view - 2 * MENU_PAD;
+            let thumb = (track * view / self.content).max(24).min(track);
+            let top = MENU_PAD + (track - thumb) * self.scroll / (self.content - view);
+            let bar = crate::theme::scale(4);
+            crate::draw::fill_rounded_rect(
+                whole,
+                x + w as i32 - crate::theme::scale_i32(3) - bar as i32,
+                y + crate::theme::scale_i32(top),
+                bar,
+                crate::theme::scale(thumb as u32),
+                bar / 2,
+                tc.scrollbar,
+            );
+        }
+    }
+
+    fn handle_scroll(&mut self, delta: i32) -> EventResponse {
+        let hidden = (self.content - self.text_base.base.h as i32).max(0);
+        let scroll = (self.scroll - delta * 2 * ITEM_H).clamp(0, hidden);
+        if scroll != self.scroll {
+            self.scroll = scroll;
+            if let Some(y) = self.pointer_y {
+                self.hovered_item = self.item_at_y(y).unwrap_or(u32::MAX);
+            }
+            self.text_base.base.mark_dirty();
+        }
+        EventResponse::CONSUMED
     }
 
     fn is_interactive(&self) -> bool {
@@ -386,6 +465,7 @@ impl Control for ContextMenu {
     }
 
     fn handle_mouse_move(&mut self, _lx: i32, ly: i32) -> EventResponse {
+        self.pointer_y = Some(ly);
         let new_hover = self.item_at_y(ly).unwrap_or(u32::MAX);
         if new_hover != self.hovered_item {
             self.hovered_item = new_hover;
@@ -395,6 +475,7 @@ impl Control for ContextMenu {
     }
 
     fn handle_mouse_leave(&mut self) {
+        self.pointer_y = None;
         if self.hovered_item != u32::MAX {
             self.hovered_item = u32::MAX;
             self.text_base.base.mark_dirty();
@@ -460,6 +541,7 @@ impl Control for ContextMenu {
         if let Some(next) = next {
             self.text_base.base.state = next;
             self.hovered_item = u32::MAX;
+            self.reveal(next);
             self.text_base.base.mark_dirty();
         }
         EventResponse::CONSUMED

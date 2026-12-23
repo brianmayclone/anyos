@@ -1112,6 +1112,10 @@ Down keys skip disabled entries and separators. Home and End select the
 first and last available commands. Enter or Space activates the highlighted
 command, and Escape closes the popup.
 
+A menu and the list of a drop-down, combo box or text field stay between the
+menu bar and the Dock. What does not fit scrolls by wheel and keyboard. Lists
+open at the current choice.
+
 The popup is measured before queued callbacks run. To change the items for the
 place that was clicked, call `set_text` when the button goes down, for example in
 `Canvas::on_mouse_down`. `on_context_menu` is too late for this.

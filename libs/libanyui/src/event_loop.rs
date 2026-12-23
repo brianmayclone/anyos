@@ -17,7 +17,7 @@
 //! 6. **WINDOW_CLOSE**: Fire close callback, queue window for removal.
 //! 7. **WINDOW_RESIZE**: Update window size, fire resize callback.
 
-use crate::compositor;
+use crate::{compositor, popup, popup_layout};
 use crate::control::{self, Callback, Control, ControlId, ControlKind};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -335,6 +335,17 @@ pub fn run_once() -> u32 {
                                     if click_resp.fire_click {
                                         accept_popup(st, idx, false, &mut pending_cbs);
                                     }
+                                }
+                            }
+                        }
+                        compositor::EVT_MOUSE_SCROLL => {
+                            let menu_id = st.popup.as_ref().map(|p| p.menu_id);
+                            if let Some(idx) =
+                                menu_id.and_then(|id| control::find_idx(&st.controls, id))
+                            {
+                                st.controls[idx].handle_scroll(ev[2] as i32);
+                                if let Some(ref mut p) = st.popup {
+                                    p.dirty = true;
                                 }
                             }
                         }
@@ -967,98 +978,9 @@ pub fn run_once() -> u32 {
                                         if let Some(menu_id) =
                                             row_menu.or(st.controls[idx2].base().context_menu)
                                         {
-                                            if let Some(mi) =
-                                                control::find_idx(&st.controls, menu_id)
-                                            {
-                                                // Dismiss any existing popup first
-                                                dismiss_popup(st);
-
-                                                // Get menu dimensions (logical)
-                                                let menu_w = st.controls[mi].base().w;
-                                                let menu_h = st.controls[mi].base().h;
-
-                                                // Shadow margin (logical pixels)
-                                                let margin: i32 = 16;
-                                                let popup_w = menu_w + (margin as u32) * 2;
-                                                let popup_h = menu_h + (margin as u32) * 2;
-
-                                                // Physical popup dimensions for SHM surface
-                                                let phys_popup_w = crate::theme::scale(popup_w);
-                                                let phys_popup_h = crate::theme::scale(popup_h);
-
-                                                // Get parent window's content-area screen position (physical)
-                                                let (content_x, content_y) =
-                                                    compositor::get_window_position(
-                                                        st.channel_id,
-                                                        st.sub_id,
-                                                        comp_window_id,
-                                                    );
-
-                                                // Calculate popup screen position (physical coords).
-                                                // mx/my are logical — scale to physical for screen placement.
-                                                let phys_mx = crate::theme::scale_i32(mx);
-                                                let phys_my = crate::theme::scale_i32(my);
-                                                let phys_margin = crate::theme::scale_i32(margin);
-                                                let mut popup_x = content_x + phys_mx - phys_margin;
-                                                let mut popup_y = content_y + phys_my - phys_margin;
-
-                                                // Clamp to screen bounds (physical)
-                                                let (scr_w, scr_h) = compositor::screen_size();
-                                                if popup_x + phys_popup_w as i32 > scr_w as i32 {
-                                                    popup_x = scr_w as i32 - phys_popup_w as i32;
-                                                }
-                                                if popup_y + phys_popup_h as i32 > scr_h as i32 {
-                                                    popup_y = scr_h as i32 - phys_popup_h as i32;
-                                                }
-                                                if popup_x < 0 {
-                                                    popup_x = 0;
-                                                }
-                                                if popup_y < 0 {
-                                                    popup_y = 0;
-                                                }
-
-                                                // Create popup compositor window (borderless, always-on-top, immovable)
-                                                // Flags: BORDERLESS=0x01 | NOT_RESIZABLE=0x02 | ALWAYS_ON_TOP=0x04 | NO_MOVE=0x100
-                                                let popup_flags: u32 = 0x01 | 0x02 | 0x04 | 0x100;
-                                                if let Some((popup_win_id, shm_id, surface)) =
-                                                    compositor::create_window(
-                                                        st.channel_id,
-                                                        st.sub_id,
-                                                        popup_x,
-                                                        popup_y,
-                                                        phys_popup_w,
-                                                        phys_popup_h,
-                                                        popup_flags,
-                                                    )
-                                                {
-                                                    // Position menu at origin for clean popup rendering
-                                                    st.controls[mi].set_position(0, 0);
-                                                    // Menu stays invisible in parent (rendered directly in popup)
-                                                    st.controls[mi].base_mut().visible = false;
-
-                                                    // Back buffer at physical dimensions.
-                                                    let back_buffer = alloc::vec![0u32; (phys_popup_w * phys_popup_h) as usize];
-                                                    st.popup = Some(crate::PopupInfo {
-                                                        window_id: popup_win_id,
-                                                        shm_id,
-                                                        surface,
-                                                        width: phys_popup_w,
-                                                        height: phys_popup_h,
-                                                        back_buffer,
-                                                        menu_id,
-                                                        owner_win_idx: wi,
-                                                        margin, // logical — used for hit-testing and render offset
-                                                        dirty: true,
-                                                        owner_dropdown: None,
-                                                        owner_combobox: None,
-                                                        owner_autocomplete: None,
-                                                        owner_text_edit: dyn_text_target,
-                                                    });
-                                                    // Popup keeps focus from create_window so it
-                                                    // receives keyboard navigation; clicking outside
-                                                    // dismisses via line ~409 / EVT_FOCUS_LOST.
-                                                }
-                                            }
+                                            dismiss_popup(st);
+                                            let owner = dyn_text_target.map_or(popup::Owner::Menu, popup::Owner::TextEdit);
+                                            popup::open(st, wi, menu_id, (mx, my, 0, 0), popup_layout::Kind::Pointer, owner);
                                         }
                                     }
 
@@ -1110,135 +1032,12 @@ pub fn run_once() -> u32 {
                                             if dd.open {
                                                 dd.open = false; // clear immediately; popup takes over
 
-                                                // Gather items text and DropDown dimensions
-                                                let items_text: alloc::vec::Vec<u8> =
-                                                    dd.text_base.text.clone();
-                                                let dd_w = dd.text_base.base.w;
-                                                let dd_h = dd.text_base.base.h;
-                                                let selected = dd.text_base.base.state;
-                                                let dd_abs =
-                                                    control::abs_position(&st.controls, target_id);
-
-                                                // Dismiss any existing popup
+                                                let items = dd.text_base.text.clone();
+                                                // Open on the current choice; arrow keys start there.
+                                                let selected = Some(dd.text_base.base.state);
                                                 dismiss_popup(st);
-
-                                                // Create a temporary ContextMenu control
-                                                let menu_id = st.next_id;
-                                                st.next_id += 1;
-                                                let menu_ctrl = crate::controls::create_control(
-                                                    ControlKind::ContextMenu,
-                                                    menu_id,
-                                                    0,
-                                                    0,
-                                                    0,
-                                                    0,
-                                                    0,
-                                                    &items_text,
-                                                );
-                                                st.controls.push(menu_ctrl);
-
-                                                // Force menu width to match DropDown width (min)
-                                                if let Some(mi) =
-                                                    control::find_idx(&st.controls, menu_id)
-                                                {
-                                                    let menu_w = st.controls[mi].base().w.max(dd_w);
-                                                    st.controls[mi].base_mut().w = menu_w;
-                                                    // Open on the current choice; arrow keys start there.
-                                                    st.controls[mi].base_mut().state = selected;
-                                                    let menu_h = st.controls[mi].base().h;
-
-                                                    // Shadow margin (logical pixels)
-                                                    let margin: i32 = 16;
-                                                    let popup_w = menu_w + (margin as u32) * 2;
-                                                    let popup_h = menu_h + (margin as u32) * 2;
-
-                                                    // Physical popup dimensions for SHM surface
-                                                    let phys_popup_w = crate::theme::scale(popup_w);
-                                                    let phys_popup_h = crate::theme::scale(popup_h);
-
-                                                    // Position popup below the DropDown (physical coords).
-                                                    // dd_abs is logical — scale for compositor screen placement.
-                                                    let (content_x, content_y) =
-                                                        compositor::get_window_position(
-                                                            st.channel_id,
-                                                            st.sub_id,
-                                                            comp_window_id,
-                                                        );
-                                                    let phys_dd_x =
-                                                        crate::theme::scale_i32(dd_abs.0);
-                                                    let phys_dd_y =
-                                                        crate::theme::scale_i32(dd_abs.1);
-                                                    let phys_dd_h = crate::theme::scale(dd_h);
-                                                    let phys_margin =
-                                                        crate::theme::scale_i32(margin);
-                                                    let phys_menu_h = crate::theme::scale(menu_h);
-                                                    let mut popup_x =
-                                                        content_x + phys_dd_x - phys_margin;
-                                                    let mut popup_y =
-                                                        content_y + phys_dd_y + phys_dd_h as i32
-                                                            - phys_margin;
-
-                                                    // Clamp to screen bounds (physical)
-                                                    let (scr_w, scr_h) = compositor::screen_size();
-                                                    if popup_x + phys_popup_w as i32 > scr_w as i32
-                                                    {
-                                                        popup_x =
-                                                            scr_w as i32 - phys_popup_w as i32;
-                                                    }
-                                                    if popup_y + phys_popup_h as i32 > scr_h as i32
-                                                    {
-                                                        // Open upward if no room below
-                                                        popup_y = content_y + phys_dd_y
-                                                            - phys_menu_h as i32
-                                                            - phys_margin;
-                                                    }
-                                                    if popup_x < 0 {
-                                                        popup_x = 0;
-                                                    }
-                                                    if popup_y < 0 {
-                                                        popup_y = 0;
-                                                    }
-
-                                                    // Create popup compositor window (physical dimensions)
-                                                    let popup_flags: u32 =
-                                                        0x01 | 0x02 | 0x04 | 0x100;
-                                                    if let Some((popup_win_id, shm_id, surface)) =
-                                                        compositor::create_window(
-                                                            st.channel_id,
-                                                            st.sub_id,
-                                                            popup_x,
-                                                            popup_y,
-                                                            phys_popup_w,
-                                                            phys_popup_h,
-                                                            popup_flags,
-                                                        )
-                                                    {
-                                                        st.controls[mi].set_position(0, 0);
-                                                        st.controls[mi].base_mut().visible = false;
-
-                                                        // Back buffer at physical dimensions.
-                                                        let back_buffer = alloc::vec![0u32; (phys_popup_w * phys_popup_h) as usize];
-                                                        st.popup = Some(crate::PopupInfo {
-                                                            window_id: popup_win_id,
-                                                            shm_id,
-                                                            surface,
-                                                            width: phys_popup_w,
-                                                            height: phys_popup_h,
-                                                            back_buffer,
-                                                            menu_id,
-                                                            owner_win_idx: wi,
-                                                            margin, // logical — used for hit-testing and render offset
-                                                            dirty: true,
-                                                            owner_dropdown: Some(target_id),
-                                                            owner_combobox: None,
-                                                            owner_autocomplete: None,
-                                                            owner_text_edit: None,
-                                                        });
-                                                        // Popup keeps focus from create_window so it
-                                                        // receives clicks/keys; clicking the main
-                                                        // window dismisses via EVT_FOCUS_LOST.
-                                                    }
-                                                }
+                                                let owner = popup::Owner::DropDown(target_id);
+                                                popup::open_list(st, wi, target_id, &items, selected, owner);
                                             }
                                         }
 
@@ -1271,118 +1070,9 @@ pub fn run_once() -> u32 {
                                                 dismiss_popup(st);
 
                                                 if !items_text.is_empty() {
-                                                    let menu_id = st.next_id;
-                                                    st.next_id += 1;
-                                                    let menu_ctrl = crate::controls::create_control(
-                                                        ControlKind::ContextMenu,
-                                                        menu_id,
-                                                        0,
-                                                        0,
-                                                        0,
-                                                        0,
-                                                        0,
-                                                        &items_text,
-                                                    );
-                                                    st.controls.push(menu_ctrl);
-
-                                                    if let Some(mi) =
-                                                        control::find_idx(&st.controls, menu_id)
-                                                    {
-                                                        let menu_w =
-                                                            st.controls[mi].base().w.max(cb_w);
-                                                        st.controls[mi].base_mut().w = menu_w;
-                                                        let menu_h = st.controls[mi].base().h;
-                                                        let margin: i32 = 16;
-                                                        let popup_w = menu_w + (margin as u32) * 2;
-                                                        let popup_h = menu_h + (margin as u32) * 2;
-                                                        let phys_popup_w =
-                                                            crate::theme::scale(popup_w);
-                                                        let phys_popup_h =
-                                                            crate::theme::scale(popup_h);
-                                                        let (content_x, content_y) =
-                                                            compositor::get_window_position(
-                                                                st.channel_id,
-                                                                st.sub_id,
-                                                                comp_window_id,
-                                                            );
-                                                        let phys_cb_x =
-                                                            crate::theme::scale_i32(cb_abs.0);
-                                                        let phys_cb_y =
-                                                            crate::theme::scale_i32(cb_abs.1);
-                                                        let phys_cb_h = crate::theme::scale(cb_h);
-                                                        let phys_margin =
-                                                            crate::theme::scale_i32(margin);
-                                                        let phys_menu_h =
-                                                            crate::theme::scale(menu_h);
-                                                        let mut popup_x =
-                                                            content_x + phys_cb_x - phys_margin;
-                                                        let mut popup_y = content_y
-                                                            + phys_cb_y
-                                                            + phys_cb_h as i32
-                                                            - phys_margin;
-                                                        let (scr_w, scr_h) =
-                                                            compositor::screen_size();
-                                                        if popup_x + phys_popup_w as i32
-                                                            > scr_w as i32
-                                                        {
-                                                            popup_x =
-                                                                scr_w as i32 - phys_popup_w as i32;
-                                                        }
-                                                        if popup_y + phys_popup_h as i32
-                                                            > scr_h as i32
-                                                        {
-                                                            popup_y = content_y + phys_cb_y
-                                                                - phys_menu_h as i32
-                                                                - phys_margin;
-                                                        }
-                                                        if popup_x < 0 {
-                                                            popup_x = 0;
-                                                        }
-                                                        if popup_y < 0 {
-                                                            popup_y = 0;
-                                                        }
-                                                        let popup_flags: u32 =
-                                                            0x01 | 0x02 | 0x04 | 0x100;
-                                                        if let Some((
-                                                            popup_win_id,
-                                                            shm_id,
-                                                            surface,
-                                                        )) = compositor::create_window(
-                                                            st.channel_id,
-                                                            st.sub_id,
-                                                            popup_x,
-                                                            popup_y,
-                                                            phys_popup_w,
-                                                            phys_popup_h,
-                                                            popup_flags,
-                                                        ) {
-                                                            st.controls[mi].set_position(0, 0);
-                                                            st.controls[mi].base_mut().visible =
-                                                                false;
-                                                            let back_buffer = alloc::vec![
-                                                                0u32;
-                                                                (phys_popup_w * phys_popup_h) as usize
-                                                            ];
-                                                            st.popup = Some(crate::PopupInfo {
-                                                                window_id: popup_win_id,
-                                                                shm_id,
-                                                                surface,
-                                                                width: phys_popup_w,
-                                                                height: phys_popup_h,
-                                                                back_buffer,
-                                                                menu_id,
-                                                                owner_win_idx: wi,
-                                                                margin,
-                                                                dirty: true,
-                                                                owner_dropdown: None,
-                                                                owner_combobox: Some(target_id),
-                                                                owner_autocomplete: None,
-                                                                owner_text_edit: None,
-                                                            });
-                                                            // Popup keeps focus from create_window;
-                                                            // EVT_FOCUS_LOST dismisses on outside click.
-                                                        }
-                                                    }
+                                                    let row = combo_row(st, target_id, &items_text);
+                                                    let owner = popup::Owner::ComboBox(target_id);
+                                                    popup::open_list(st, wi, target_id, &items_text, row, owner);
                                                 }
                                             }
                                         }
@@ -1653,95 +1343,10 @@ pub fn run_once() -> u32 {
 
                             if triggered_popup {
                                 if !matches.is_empty() {
-                                    let cb_abs = control::abs_position(&st.controls, focus_id);
                                     dismiss_popup(st);
-                                    let menu_id = st.next_id;
-                                    st.next_id += 1;
-                                    let menu_ctrl = crate::controls::create_control(
-                                        ControlKind::ContextMenu,
-                                        menu_id,
-                                        0,
-                                        0,
-                                        0,
-                                        0,
-                                        0,
-                                        &matches,
-                                    );
-                                    st.controls.push(menu_ctrl);
-
-                                    if let Some(mi) = control::find_idx(&st.controls, menu_id) {
-                                        let menu_w = st.controls[mi].base().w.max(cb_w);
-                                        st.controls[mi].base_mut().w = menu_w;
-                                        let menu_h = st.controls[mi].base().h;
-                                        let margin: i32 = 16;
-                                        let popup_w = menu_w + (margin as u32) * 2;
-                                        let popup_h = menu_h + (margin as u32) * 2;
-                                        let phys_popup_w = crate::theme::scale(popup_w);
-                                        let phys_popup_h = crate::theme::scale(popup_h);
-                                        let (content_x, content_y) =
-                                            compositor::get_window_position(
-                                                st.channel_id,
-                                                st.sub_id,
-                                                comp_window_id,
-                                            );
-                                        let phys_cb_x = crate::theme::scale_i32(cb_abs.0);
-                                        let phys_cb_y = crate::theme::scale_i32(cb_abs.1);
-                                        let phys_cb_h = crate::theme::scale(cb_h);
-                                        let phys_margin = crate::theme::scale_i32(margin);
-                                        let mut popup_x = content_x + phys_cb_x - phys_margin;
-                                        let mut popup_y =
-                                            content_y + phys_cb_y + phys_cb_h as i32 - phys_margin;
-                                        let (scr_w, scr_h) = compositor::screen_size();
-                                        if popup_x + phys_popup_w as i32 > scr_w as i32 {
-                                            popup_x = scr_w as i32 - phys_popup_w as i32;
-                                        }
-                                        if popup_y + phys_popup_h as i32 > scr_h as i32 {
-                                            let phys_menu_h = crate::theme::scale(menu_h);
-                                            popup_y = content_y + phys_cb_y
-                                                - phys_menu_h as i32
-                                                - phys_margin;
-                                        }
-                                        if popup_x < 0 {
-                                            popup_x = 0;
-                                        }
-                                        if popup_y < 0 {
-                                            popup_y = 0;
-                                        }
-                                        let popup_flags: u32 = 0x01 | 0x02 | 0x04 | 0x100;
-                                        if let Some((popup_win_id, shm_id, surface)) =
-                                            compositor::create_window(
-                                                st.channel_id,
-                                                st.sub_id,
-                                                popup_x,
-                                                popup_y,
-                                                phys_popup_w,
-                                                phys_popup_h,
-                                                popup_flags,
-                                            )
-                                        {
-                                            st.controls[mi].set_position(0, 0);
-                                            st.controls[mi].base_mut().visible = false;
-                                            let back_buffer = alloc::vec![0u32; (phys_popup_w * phys_popup_h) as usize];
-                                            st.popup = Some(crate::PopupInfo {
-                                                window_id: popup_win_id,
-                                                shm_id,
-                                                surface,
-                                                width: phys_popup_w,
-                                                height: phys_popup_h,
-                                                back_buffer,
-                                                menu_id,
-                                                owner_win_idx: wi,
-                                                margin,
-                                                dirty: true,
-                                                owner_dropdown: None,
-                                                owner_combobox: Some(focus_id),
-                                                owner_autocomplete: None,
-                                                owner_text_edit: None,
-                                            });
-                                            // Popup keeps focus from create_window;
-                                            // EVT_FOCUS_LOST dismisses on outside click.
-                                        }
-                                    }
+                                    let row = combo_row(st, focus_id, &matches);
+                                    let owner = popup::Owner::ComboBox(focus_id);
+                                    popup::open_list(st, wi, focus_id, &matches, row, owner);
                                 } else if st
                                     .popup
                                     .as_ref()
@@ -1801,100 +1406,11 @@ pub fn run_once() -> u32 {
 
                             if triggered_suggest {
                                 if !matches.is_empty() {
-                                    let ac_abs = control::abs_position(&st.controls, focus_id);
-
                                     dismiss_popup(st);
-
-                                    let menu_id = st.next_id;
-                                    st.next_id += 1;
-                                    let menu_ctrl = crate::controls::create_control(
-                                        ControlKind::ContextMenu,
-                                        menu_id,
-                                        0,
-                                        0,
-                                        0,
-                                        0,
-                                        0,
-                                        &matches,
-                                    );
-                                    st.controls.push(menu_ctrl);
-
-                                    if let Some(mi) = control::find_idx(&st.controls, menu_id) {
-                                        let menu_w = st.controls[mi].base().w.max(ac_w);
-                                        st.controls[mi].base_mut().w = menu_w;
-                                        let menu_h = st.controls[mi].base().h;
-
-                                        let margin: i32 = 16;
-                                        let popup_w = menu_w + (margin as u32) * 2;
-                                        let popup_h = menu_h + (margin as u32) * 2;
-                                        let phys_popup_w = crate::theme::scale(popup_w);
-                                        let phys_popup_h = crate::theme::scale(popup_h);
-
-                                        let (content_x, content_y) =
-                                            compositor::get_window_position(
-                                                st.channel_id,
-                                                st.sub_id,
-                                                comp_window_id,
-                                            );
-                                        let phys_ac_x = crate::theme::scale_i32(ac_abs.0);
-                                        let phys_ac_y = crate::theme::scale_i32(ac_abs.1);
-                                        let phys_ac_h = crate::theme::scale(ac_h);
-                                        let phys_margin = crate::theme::scale_i32(margin);
-                                        let mut popup_x = content_x + phys_ac_x - phys_margin;
-                                        let mut popup_y =
-                                            content_y + phys_ac_y + phys_ac_h as i32 - phys_margin;
-
-                                        let (scr_w, scr_h) = compositor::screen_size();
-                                        if popup_x + phys_popup_w as i32 > scr_w as i32 {
-                                            popup_x = scr_w as i32 - phys_popup_w as i32;
-                                        }
-                                        if popup_y + phys_popup_h as i32 > scr_h as i32 {
-                                            let phys_menu_h = crate::theme::scale(menu_h);
-                                            popup_y = content_y + phys_ac_y
-                                                - phys_menu_h as i32
-                                                - phys_margin;
-                                        }
-                                        if popup_x < 0 {
-                                            popup_x = 0;
-                                        }
-                                        if popup_y < 0 {
-                                            popup_y = 0;
-                                        }
-
-                                        let popup_flags: u32 = 0x01 | 0x02 | 0x04 | 0x100;
-                                        if let Some((popup_win_id, shm_id, surface)) =
-                                            compositor::create_window(
-                                                st.channel_id,
-                                                st.sub_id,
-                                                popup_x,
-                                                popup_y,
-                                                phys_popup_w,
-                                                phys_popup_h,
-                                                popup_flags,
-                                            )
-                                        {
-                                            st.controls[mi].set_position(0, 0);
-                                            st.controls[mi].base_mut().visible = false;
-                                            let back_buffer = alloc::vec![0u32; (phys_popup_w * phys_popup_h) as usize];
-                                            st.popup = Some(crate::PopupInfo {
-                                                window_id: popup_win_id,
-                                                shm_id,
-                                                surface,
-                                                width: phys_popup_w,
-                                                height: phys_popup_h,
-                                                back_buffer,
-                                                menu_id,
-                                                owner_win_idx: wi,
-                                                margin,
-                                                dirty: true,
-                                                owner_dropdown: None,
-                                                owner_combobox: None,
-                                                owner_autocomplete: Some(focus_id),
-                                                owner_text_edit: None,
-                                            });
-                                            let tid = libsyscall::get_tid();
-                                            compositor::focus_by_tid(st.channel_id, tid);
-                                        }
+                                    let owner = popup::Owner::AutoComplete(focus_id);
+                                    if popup::open_list(st, wi, focus_id, &matches, None, owner) {
+                                        let tid = libsyscall::get_tid();
+                                        compositor::focus_by_tid(st.channel_id, tid);
                                     }
                                 } else if st
                                     .popup
@@ -3694,6 +3210,23 @@ fn accept_popup(
         dismiss_popup(st);
         fire_event_callback(&st.controls, menu_id, control::EVENT_CLICK, pending);
     }
+}
+
+/// The row of the current choice in the list of a combo box. Its rows start
+/// with the index of their item, as an editable box shows only the matches.
+fn combo_row(st: &crate::AnyuiState, id: ControlId, items: &[u8]) -> Option<u32> {
+    let i = control::find_idx(&st.controls, id)?;
+    let selected = st.controls[i].base().state;
+    items
+        .split(|&b| b == b'|')
+        .position(|row| {
+            row.split(|&b| b == 0x1F)
+                .next()
+                .and_then(|n| core::str::from_utf8(n).ok())
+                .and_then(|n| n.parse().ok())
+                == Some(selected)
+        })
+        .map(|row| row as u32)
 }
 
 /// Editable combo boxes and autocompletion keep keyboard focus in the owner.

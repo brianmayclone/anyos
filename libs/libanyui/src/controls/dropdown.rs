@@ -123,12 +123,18 @@ impl Control for DropDown {
                 h,
             );
             let ty = crate::draw::caption_y(y, h, 0, font_size);
+            let label = core::str::from_utf8(label).unwrap_or("");
+            let label = crate::dialogs::layout::shorten(
+                label,
+                w.saturating_sub(crate::theme::scale(35)),
+                |s| crate::draw::measure_text_ex(s.as_bytes(), 0, font_size).0,
+            );
             crate::draw::draw_text_sized(
                 &content,
                 x + crate::theme::scale_i32(10),
                 ty,
                 text_color,
-                label,
+                label.as_bytes(),
                 font_size,
             );
         }

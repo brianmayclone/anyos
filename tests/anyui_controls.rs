@@ -4,6 +4,8 @@
 #![allow(dead_code)]
 extern crate alloc;
 extern crate self as anyos_std;
+#[path = "../libs/libanyui/src/glide.rs"]
+mod glide;
 #[path = "../libs/stdlib/src/json.rs"]
 mod json;
 mod process {

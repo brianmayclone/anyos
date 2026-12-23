@@ -79,6 +79,9 @@ pub mod icons;
 mod layout;
 mod marshal;
 mod motion;
+mod glide;
+mod popup;
+mod popup_layout;
 mod transition;
 pub mod syscall;
 pub mod theme;
@@ -3858,18 +3861,6 @@ fn open_popup(
     } else {
         abs_x
     };
-    let popup_anchor_y = abs_y + ctrl_h as i32;
-    let (popup_anchor_x, popup_anchor_y) = place.unwrap_or((popup_anchor_x, popup_anchor_y));
-
-    // Get menu dimensions.
-    let menu_w = st.controls[mi].base().w;
-    let menu_h = st.controls[mi].base().h;
-    let margin: i32 = 16;
-    let popup_w = menu_w + (margin as u32) * 2;
-    let popup_h = menu_h + (margin as u32) * 2;
-    let phys_popup_w = crate::theme::scale(popup_w);
-    let phys_popup_h = crate::theme::scale(popup_h);
-
     // Find the owning window for this control.
     let win_ctrl_id: ControlId;
     let mut walk = ctrl_idx;
@@ -3891,70 +3882,14 @@ fn open_popup(
         Some(i) => i,
         None => return,
     };
-    let comp_window_id = if wi < st.comp_windows.len() {
-        st.comp_windows[wi].window_id
-    } else {
-        return;
+    let (anchor, kind) = match place {
+        Some((x, y)) => ((x, y, 0, 0), popup_layout::Kind::Pointer),
+        None => (
+            (popup_anchor_x, abs_y, st.controls[ctrl_idx].base().w, ctrl_h),
+            popup_layout::Kind::List,
+        ),
     };
-
-    // Get parent window's screen position (physical).
-    let (content_x, content_y) =
-        compositor::get_window_position(st.channel_id, st.sub_id, comp_window_id);
-
-    // Calculate popup screen position.
-    let phys_margin = crate::theme::scale_i32(margin);
-    let mut popup_x = content_x + crate::theme::scale_i32(popup_anchor_x) - phys_margin;
-    let mut popup_y = content_y + crate::theme::scale_i32(popup_anchor_y) - phys_margin;
-
-    // Clamp to screen bounds.
-    let (scr_w, scr_h) = compositor::screen_size();
-    if popup_x + phys_popup_w as i32 > scr_w as i32 {
-        popup_x = scr_w as i32 - phys_popup_w as i32;
-    }
-    if popup_y + phys_popup_h as i32 > scr_h as i32 {
-        popup_y = scr_h as i32 - phys_popup_h as i32;
-    }
-    if popup_x < 0 {
-        popup_x = 0;
-    }
-    if popup_y < 0 {
-        popup_y = 0;
-    }
-
-    // Create popup compositor window.
-    let popup_flags: u32 = 0x01 | 0x02 | 0x04 | 0x100;
-    if let Some((popup_win_id, shm_id, surface)) = compositor::create_window(
-        st.channel_id,
-        st.sub_id,
-        popup_x,
-        popup_y,
-        phys_popup_w,
-        phys_popup_h,
-        popup_flags,
-    ) {
-        st.controls[mi].set_position(0, 0);
-        st.controls[mi].base_mut().visible = false;
-
-        let back_buffer = alloc::vec![0u32; (phys_popup_w * phys_popup_h) as usize];
-        st.popup = Some(PopupInfo {
-            window_id: popup_win_id,
-            shm_id,
-            surface,
-            width: phys_popup_w,
-            height: phys_popup_h,
-            back_buffer,
-            menu_id,
-            owner_win_idx: wi,
-            margin,
-            dirty: true,
-            owner_dropdown: None,
-            owner_combobox: None,
-            owner_autocomplete: None,
-            owner_text_edit: None,
-        });
-        // The popup already owns focus after create_window. Focusing the
-        // main window here would immediately dismiss it via EVT_FOCUS_LOST.
-    }
+    popup::open(st, wi, menu_id, anchor, kind, popup::Owner::Menu);
 }
 
 /// Set tooltip text for a control. Pass empty text (len=0) to remove.
