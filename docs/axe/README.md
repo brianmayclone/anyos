@@ -26,6 +26,9 @@ a Google account or an Android virtual machine.
 | Shattered Pixel Dungeon 4.0.3 | Tested the F-Droid introduction, warrior selection, movement and picking up a book. |
 | Local APK | Open a signed APK in Finder to inspect and install it for your account. Apps that consist of several APKs come as one `.apks`, `.apkm` or `.xapk` file: AXE checks that all parts have the same publisher and version and installs those for this processor. Encrypted packages and separate data files (OBB) are not supported. The separate `axe inspect FILE.apk` command reads metadata only. |
 | Sound | Apps and games play sound through the anyOS mixer. Recording is not available. |
+| Network | Apps use the network connection of anyOS and are told when it changes. |
+| Several processes | Apps can start services in processes of their own, as Firefox does. Isolated processes have no separate rights yet. |
+| Restart | An app that restarts itself continues in the same window. |
 | [Modern apps and games](apps.md) | Which current releases start, and what was tried with them. |
 | Other Android apps | The Store can list and install verified packages. Opening an app requires a supported launch profile. Google Play services are unavailable. |
 
@@ -55,7 +58,7 @@ red book to walk over and collect it.
 **Closing the window discards the game and settings for all three games.** Even an in-game
 save lasts only for this session. AXE runs the Android app locally with
 a single software-rendered GLES 2 surface. Multiplayer and online
-downloads are unavailable. Longer games have not been tested.
+downloads have not been tested. Longer games have not been tested.
 
 ## F-Droid downloads
 

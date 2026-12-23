@@ -32,6 +32,10 @@ pinned sources, for Linux or for Android. `dynarmic.patch` holds our changes:
 - `yield` no longer raises an exception.
 - Unknown instructions stop at once. Before, the translator read on behind
   them, even past the end of the code.
+- A thread needs little memory before it runs code: 8 KB of translations
+  instead of 3.9 MB, and its jump table of 16 MB only takes up the pages in
+  use. Firefox with one page went from 6.8 to 2.8 GB on Linux.
+- Translating keeps the `errno` of the app.
 - No signal handler of its own. Faults belong to the process.
 
 An exclusive store compares the value, not whether the address was written

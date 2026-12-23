@@ -8,10 +8,10 @@ and recently updated games. It is not a random sample.
 
 | | Tried | Start on the Linux host |
 |---|---:|---:|
-| All | 142 | 137 |
+| All | 142 | 139 |
 | Games | 65 | 63 |
-| Apps | 77 | 74 |
-| Only with ARM64 code, translated | 28 | 24 |
+| Apps | 77 | 76 |
+| Only with ARM64 code, translated | 28 | 25 |
 
 ## What the columns mean
 
@@ -20,15 +20,18 @@ anyOS: the app drew its window and was still running after a tap and a change
 of the window size. It does not say that every function works.
 
 **In anyOS** is a test by hand in a virtual machine as an ordinary user, with
-software graphics and without a network. **✓** means that the app was used for
+software graphics. Most apps were tested without a network, those that loaded
+something from the Internet with one. **✓** means that the app was used for
 its purpose. **?** means that it opened and reacted, but its main task was not
 tried. **✗** means that it did not get that far. An empty field means that the
-app was not tried there. 25 apps were.
+app was not tried there. 28 apps were.
 
 ## Known limits
 
-- Apps that need several processes, such as Firefox, do not run.
-- An app that ends itself to restart must be opened again by hand.
+- Apps can use several processes. Processes that an app wants isolated run
+  with the same rights as the app itself, so that extra protection is missing.
+  Firefox uses it for web pages.
+- Firefox needs about 3 GB of memory for one page.
 - ARM64 programs that an app runs as a separate process do not run. ARM64
   libraries do.
 - Google Play services are unavailable. Encrypted packages and separate data
@@ -72,7 +75,7 @@ app was not tried there. 25 apps were.
 | Idle Fantasy | 2.3.6 | x86-64 | ✓ |  |
 | Infra Arcana | 24.0.0.2 | x86-64 | ✓ | **?** Started a new journey and reached the choice of background. |
 | J2ME Loader | 1.9.1 | x86-64 | ✓ |  |
-| Lichess | 0.32.4 | ARM64 | ✓ | **?** Flutter. Opened the puzzles page. The test had no network. |
+| Lichess | 0.32.4 | ARM64 | ✓ | **?** Flutter. Loaded the start page with current tournaments and opened the puzzles page. No game was played. |
 | Luanti | 5.18.1 | x86-64 | ✓ | **?** 3D. Switched tabs in the main menu. Games must be downloaded first. |
 | Ludo | 1.0.5 | x86-64 | ✓ |  |
 | MA Word Maker | v2.6.13 | ARM64 | ✓ |  |
@@ -115,7 +118,7 @@ app was not tried there. 25 apps were.
 | AnkiDroid: Flashcards | 2.25.3 | x86-64 | ✓ |  |
 | AntennaPod - Podcast Player | 3.13.0 | x86-64 | ✓ | **?** Opened the start page. No podcast was added. |
 | App Manager | 4.1.1 | x86-64 | ✓ |  |
-| Aurora Store | 4.8.6 | x86-64 | ✗ Starts, then ends itself to restart after its setup. AXE does not start it again |  |
+| Aurora Store | 4.8.6 | x86-64 | ✓ | **?** Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
 | Baby Dots | 1.10.0 | none | ✓ | **?** Showed the moving shapes. |
 | Breezy Weather | 6.2.3_freenet | x86-64 | ✓ |  |
 | Briar | 1.5.24 | x86-64 | ✓ |  |
@@ -127,7 +130,7 @@ app was not tried there. 25 apps were.
 | Element X - Secure Chat & Call | 26.12.0 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
 | F-Droid | 2.1.0-alpha1 | x86-64 | ✓ |  |
 | FairEmail | 1.2344 | x86-64 | ✓ |  |
-| Fennec F-Droid | 162.0.0 | ARM64 | ✗ Ends, because Firefox needs several processes |  |
+| Fennec F-Droid | 162.0.0 | ARM64 | ✓ | **✓** Went through the introduction, entered an address and loaded wikipedia.org. The first page takes about 20 seconds. |
 | Fossify Calendar | 1.12.2 | x86-64 | ✓ | **?** Opened a day from the month view. |
 | Fossify Gallery | 1.14.3 | x86-64 | ✓ |  |
 | GitNex for Forgejo and Gitea | 15.1.0 | x86-64 | ✓ |  |
@@ -148,7 +151,7 @@ app was not tried there. 25 apps were.
 | LibreOffice Viewer | 26.2.7.3 | ARM64 | ✓ |  |
 | Librera Reader | 10.3.0-fdroid | x86-64 | ✓ |  |
 | LibreTorrent | 4.1.1 | x86-64 | ✓ |  |
-| LibreTube | 32.1 | none | ✓ | **?** Started and reported the missing connection. |
+| LibreTube | 32.1 | none | ✓ | **?** Opened the pages for subscriptions. No video was played. |
 | LocalSend | 1.19.1 | ARM64 | ✓ |  |
 | Markor | 2026.10.0 | none | ✓ |  |
 | Mastodon | 2.13.8 | none | ✓ |  |
@@ -157,7 +160,7 @@ app was not tried there. 25 apps were.
 | Mullvad VPN: privacy is a universal right | 2026.14 | x86-64 | ✓ |  |
 | MuPDF viewer | 1.28.5a | ARM64 | ✗ Closes at once, because it expects a document from another app |  |
 | Neo Store | 1.3.3 | x86-64 | ✓ |  |
-| NewPipe | 0.29.3 | x86-64 | ✓ | **?** Started and reported the missing connection. |
+| NewPipe | 0.29.3 | x86-64 | ✓ | **?** Loaded the current live videos with their pictures and opened one. The video itself did not show. |
 | Nextcloud | 35.1.1 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
 | Nextcloud Notes | 35.1.0 | x86-64 | ✓ |  |
 | NotallyX - Quick Notes/Tasks | 7.11.4 | x86-64 | ✓ |  |
@@ -184,5 +187,5 @@ app was not tried there. 25 apps were.
 | Tuta Mail | 373.261126.0 | x86-64 | ✓ |  |
 | VLC | 3.7.2 | x86-64 | ✓ | **?** Finished the introduction and opened the library. No file was played. |
 | WiFiAnalyzer | 3.3.1 | none | ✓ |  |
-| Wikipedia | r/50625-r-2026-12-14 | x86-64 | ✓ |  |
+| Wikipedia | r/50625-r-2026-12-14 | x86-64 | ✓ | **?** Went through the first pages of the introduction. No article was opened. |
 | Xtra | 2.61.1 | x86-64 | ✓ |  |

@@ -186,6 +186,9 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Square Chess 1.9.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ✓ | ✓ | ARM64. Installed from an APK on a system set up from the ISO, then opened. Started a game with evaluation and played a move. The ARM64 chess engine answered. |
 | [Shattered Pixel Dungeon 4.0.3](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Selected the warrior, moved and picked up a book. |
 | [Unciv 5.0.6](../tests/compat/store_unciv.py) | Android · AXE | ✓ | ✓ | Selected [Quickstart](../assets/screenshots/anyos-unciv-axe.png), generated a world and reached the tutorial. |
+| [Fennec F-Droid 162.0.0](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Went through the introduction, entered an address and loaded wikipedia.org. The first page takes about 20 seconds. |
+| [Aurora Store 4.8.6](axe/apps.md) | Android · AXE | ? | ? | Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
+| [Wikipedia r/50625-r-2026-12-14](axe/apps.md) | Android · AXE | ? | ? | Went through the first pages of the introduction. No article was opened. |
 | [SuperTuxKart 1.4](axe/apps.md) | Android · AXE | ? | ✓ | 3D. Clicked through the menus and drove in the tutorial race with music. |
 | [BlockDrop: Block Puzzle 1.0.82](axe/apps.md) | Android · AXE | ? | ✓ | Placed blocks in a running game. |
 | [Runny: Pixel Endless Runner 1.0.0](axe/apps.md) | Android · AXE | ? | ✓ | Played a run with music, score and coins. |
@@ -196,7 +199,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Luanti 5.18.1](axe/apps.md) | Android · AXE | ? | ? | 3D. Switched tabs in the main menu. Games must be downloaded first. |
 | [OpenSGolf 0.9.20](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. Nothing was played. |
 | [Baby Dots 1.10.0](axe/apps.md) | Android · AXE | ? | ? | Showed the moving shapes. |
-| [Lichess 0.32.4](axe/apps.md) | Android · AXE | ? | ? | ARM64. Flutter. Opened the puzzles page. The test had no network. |
+| [Lichess 0.32.4](axe/apps.md) | Android · AXE | ? | ? | ARM64. Flutter. Loaded the start page with current tournaments and opened the puzzles page. No game was played. |
 | [Matewave: Offline Chess & AI 2.0.0](axe/apps.md) | Android · AXE | ? | ? | Went through the introduction to the profile page. |
 | [PySolFC 3.7.0](axe/apps.md) | Android · AXE | ? | ✗ | ARM64. Python 3.14. Still unpacking its help files after more than 35 seconds. No game was reached. |
 | [Termux 0.119.0-beta.3](axe/apps.md) | Android · AXE | ? | ✗ | The setup stops because two of its files differ only in letter case. |
@@ -204,8 +207,8 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Element X - Secure Chat & Call 26.12.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in. |
 | [VLC 3.7.2](axe/apps.md) | Android · AXE | ? | ? | Finished the introduction and opened the library. No file was played. |
 | [Organic Maps・Offline Map & GPS 2026.12.02-5-FDroid](axe/apps.md) | Android · AXE | ? | ? | Started and reported the missing connection. No map was loaded. |
-| [LibreTube 32.1](axe/apps.md) | Android · AXE | ? | ? | Started and reported the missing connection. |
-| [NewPipe 0.29.3](axe/apps.md) | Android · AXE | ? | ? | Started and reported the missing connection. |
+| [LibreTube 32.1](axe/apps.md) | Android · AXE | ? | ? | Opened the pages for subscriptions. No video was played. |
+| [NewPipe 0.29.3](axe/apps.md) | Android · AXE | ? | ? | Loaded the current live videos with their pictures and opened one. The video itself did not show. |
 | [Fossify Calendar 1.12.2](axe/apps.md) | Android · AXE | ? | ? | Opened a day from the month view. |
 | [AntennaPod - Podcast Player 3.13.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No podcast was added. |
 | [Nextcloud 35.1.1](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in. |
