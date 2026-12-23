@@ -184,6 +184,7 @@ pub(super) fn default_style() -> ComputedStyle {
         transform_origin_y_is_percent: true,
         filter: FilterVal::none(),
         aspect_ratio: 0,
+        aspect_ratio_auto: false,
         text_decoration_color: 0,
         text_decoration_style: TextDecorationStyle::Solid,
         text_decoration_thickness: 0,

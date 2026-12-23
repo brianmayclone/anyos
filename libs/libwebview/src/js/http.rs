@@ -372,7 +372,7 @@ fn preflight(
         headers,
         body: Vec::new(),
         origin: Some(source.into()),
-        origin_referrer: request.origin_referrer,
+        referrer: request.referrer.clone(),
         first_party: None,
         cross_origin: true,
         no_cors: false,
@@ -442,7 +442,6 @@ fn follow(request: &mut ScriptRequest, response: &ScriptResponse, source: &mut S
         // After a second foreign server the origin is no longer disclosed.
         if request.cross_origin {
             *source = "null".into();
-            request.origin_referrer = false;
         }
         request.cross_origin = true;
     }
@@ -564,7 +563,7 @@ pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Optio
     }
     let request = ScriptRequest {
         first_party,
-        origin_referrer: false,
+        referrer: super::referrer::of_document(vm, &handler),
         origin: ((cross_origin && !no_cors) || has_body(&method)).then(|| source.clone()),
         body: body.bytes,
         method,

@@ -15,6 +15,7 @@ pub(crate) mod flat;
 pub mod flex;
 pub mod form;
 pub mod grid;
+pub(crate) mod replaced;
 mod tracks;
 pub mod inline;
 pub mod table;
@@ -1173,13 +1174,28 @@ pub(super) fn svg_intrinsic_dimensions(
     (width.unwrap_or(100).max(1), height.unwrap_or(100).max(1))
 }
 
-pub(super) fn image_dimensions(
+/// Size and ratio a replaced element brings along. The attributes of an
+/// image are hints of the cascade and only give the ratio until it is loaded;
+/// without data it takes no space (HTML, 15.4.3).
+pub(super) fn natural_size(
     dom: &Dom,
     node_id: NodeId,
-    max_width: i32,
     images: &ImageCache,
     replacement: Option<&str>,
-) -> (i32, i32) {
+) -> replaced::Natural {
+    let attributes = || {
+        let size = |name| dom.attr(node_id, name).and_then(parse_attr_int);
+        (size("width"), size("height"))
+    };
+    let tag = dom.tag(node_id);
+    if replacement.is_none() && matches!(tag, Some(Tag::Canvas | Tag::Video | Tag::Iframe)) {
+        let (width, height) = attributes();
+        let ratio = (width.unwrap_or(300), height.unwrap_or(150));
+        return replaced::Natural {
+            size: if tag == Some(Tag::Canvas) { ratio } else { (300, 150) },
+            ratio: Some(ratio).filter(|_| tag != Some(Tag::Iframe)),
+        };
+    }
     let natural = match replacement {
         Some(src) => images.peek(src).map(|image| (image.width as i32, image.height as i32)),
         None => dom.image_source(node_id).and_then(|src| {
@@ -1187,23 +1203,20 @@ pub(super) fn image_dimensions(
             Some((src.css_px(image.width), src.css_px(image.height)))
         }),
     };
-    let attr_w = dom.attr(node_id, "width").and_then(parse_attr_int);
-    let attr_h = dom.attr(node_id, "height").and_then(parse_attr_int);
-    let (w, h) = match (attr_w, attr_h, natural) {
-        (Some(w), Some(h), _) => (w, h),
-        (Some(w), None, Some((nw, nh))) => (w, scaled_image_dimension(w, nh, nw)),
-        (None, Some(h), Some((nw, nh))) => (scaled_image_dimension(h, nw, nh), h),
-        (None, None, Some(size)) => size,
-        _ => (attr_w.unwrap_or(300), attr_h.unwrap_or(150)),
-    };
+    let ratio = natural.or_else(|| {
+        let (width, height) = attributes();
+        width.zip(height)
+    });
+    replaced::Natural { size: natural.unwrap_or((0, 0)), ratio }
+}
 
-    // Scale down proportionally if wider than container.
-    if w > max_width && max_width > 0 && w > 0 {
-        let scaled_h = (h as i64 * max_width as i64 / w as i64) as i32;
-        (max_width, scaled_h.max(1))
-    } else {
-        (w, h)
-    }
+/// Outer width of a replaced element while its parent measures itself.
+pub(super) fn replaced_max_content(dom: &Dom, node_id: NodeId, style: &ComputedStyle, images: &ImageCache) -> i32 {
+    let across = inline_edges(style);
+    let down = style.padding_top + style.padding_bottom + style.border_top.width + style.border_bottom.width;
+    let around = replaced::Surroundings { width: None, height: 0, edges: (across, down) };
+    let natural = natural_size(dom, node_id, images, style.content_url.as_deref());
+    replaced::used_size(style, natural, around).0.saturating_add(across)
 }
 
 fn scaled_image_dimension(size: i32, numerator: i32, divisor: i32) -> i32 {
@@ -2080,9 +2093,10 @@ fn resolve_absolute_alignment_rec(
                     // A flex item can acquire its cross size after laying out
                     // its out-of-flow children. Once opposing insets have a
                     // definite basis, give descendants the final content size.
-                    if height != child.height && top.is_some() && bottom.is_some()
-                        && style.height.is_none() && style.height_pct.is_none()
-                        && style.height_calc.is_none() && !child.children.is_empty()
+                    // The same holds for a percentage or a minimum of it.
+                    let percentage = style.height_pct.is_some() || style.height_calc.is_some();
+                    if height != child.height && !child.children.is_empty()
+                        && (percentage || top.is_some() && bottom.is_some() && style.height.is_none())
                     {
                         if let Some(id) = child.node_id {
                             let relaid = block::build_block_internal(
@@ -3416,6 +3430,12 @@ fn inline_edges(style: &ComputedStyle) -> i32 {
     style.padding_left + style.padding_right + style.border_left.width + style.border_right.width
 }
 
+/// The content of a size container does not decide its width (CSS Containment 3,
+/// section 3.2). Otherwise a query could change its own answer.
+fn contains_inline_size(style: &ComputedStyle) -> bool {
+    style.container_type != crate::style::ContainerTypeVal::Normal && style.display != Display::Inline
+}
+
 fn measure_min_content(
     dom: &Dom,
     styles: &[ComputedStyle],
@@ -3486,6 +3506,9 @@ fn min_content_width(
     }
 
     let pad_border = inline_edges(st);
+    if contains_inline_size(st) {
+        return pad_border;
+    }
 
     if let NodeType::Text(ref text) = dom.nodes[node_id].node_type {
         if is_inside_svg(dom, node_id) {
@@ -3694,8 +3717,7 @@ fn measure_abs_auto_width(
 
     // An image may be known by its attributes before it has loaded.
     if dom.tag(node_id) == Some(Tag::Img) || style.content_url.is_some() {
-        return image_dimensions(dom, node_id, max_width, images, style.content_url.as_deref())
-            .0.saturating_add(pad_border).min(max_width).max(1);
+        return replaced_max_content(dom, node_id, style, images).min(max_width).max(1);
     }
     let content = flex::max_content_width(dom, styles, pseudo, node_id, images, viewport_w);
     // build_block takes an available width and deducts the item's own

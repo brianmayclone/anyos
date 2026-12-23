@@ -243,7 +243,7 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         ),
         Property::Filter => copy!(filter),
         Property::BackdropFilter => copy!(backdrop_filter),
-        Property::AspectRatio => copy!(aspect_ratio),
+        Property::AspectRatio => copy!(aspect_ratio, aspect_ratio_auto),
         Property::ClipPath => copy!(clip_path),
         Property::Clip => copy!(clip_rect),
         Property::TabSize => copy!(tab_size),

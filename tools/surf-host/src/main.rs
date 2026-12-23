@@ -648,6 +648,7 @@ fn load_page_inner(
         wv.js_runtime().set_cookies(&cookie_hdr);
     }
     wv.set_html_no_js(&html);
+    remember_referrer(wv);
     if redirect_depth < 3 {
         if let Some(refresh_url) = wv.immediate_meta_refresh_url() {
             let abs = resolve_url(&base_url, &refresh_url);
@@ -1123,6 +1124,7 @@ fn render_iframe_snapshot(
         frame.js_runtime().set_cookies(&cookie_hdr);
     }
     frame.set_html_dom_only(&html);
+    let _embedding = EmbeddingPage::enter(&mut frame);
     load_resources(&mut frame, &base_url, image_backend, load_web_fonts);
     if js_enabled {
         if run_javascript(
@@ -3082,6 +3084,45 @@ fn read_cached(path: &std::path::Path) -> Option<Vec<u8>> {
     std::fs::read(path).ok().filter(|data| !data.is_empty())
 }
 
+/// The page whose resources are being fetched, and the addresses of
+/// elements with a policy of their own.
+static REFERRER: std::sync::Mutex<Option<(libwebview::js::Referrer, HashMap<String, libwebview::js::Referrer>)>> =
+    std::sync::Mutex::new(None);
+
+thread_local! {
+    /// Response header of the page fetched last.
+    static PAGE_POLICY: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Set where requests for resources of this page come from.
+fn remember_referrer(wv: &mut libwebview::WebView) {
+    PAGE_POLICY.with_borrow(|policy| wv.set_referrer_policy(policy));
+    *REFERRER.lock().unwrap() = Some((wv.referrer(None), HashMap::new()));
+}
+
+/// Gives the resources that follow back to the embedding page.
+struct EmbeddingPage(Option<(libwebview::js::Referrer, HashMap<String, libwebview::js::Referrer>)>);
+
+impl EmbeddingPage {
+    fn enter(frame: &mut libwebview::WebView) -> Self {
+        let outer = REFERRER.lock().unwrap().take();
+        remember_referrer(frame);
+        Self(outer)
+    }
+}
+
+impl Drop for EmbeddingPage {
+    fn drop(&mut self) {
+        *REFERRER.lock().unwrap() = self.0.take();
+    }
+}
+
+fn referrer_header(url: &str) -> Option<String> {
+    let known = REFERRER.lock().unwrap();
+    let (page, own) = known.as_ref()?;
+    own.get(url).unwrap_or(page).header(url)
+}
+
 fn fetch_page(url: &str, cookies: &mut HostCookieJar) -> (String, String) {
     if url == "about:blank" {
         (
@@ -3124,6 +3165,8 @@ fn fetch_page(url: &str, cookies: &mut HostCookieJar) -> (String, String) {
         match request.call() {
             Ok(response) => {
                 let final_url = response.get_url().to_string();
+                let policy = response.all("referrer-policy").join(",");
+                PAGE_POLICY.with_borrow_mut(|known| *known = format!("Referrer-Policy: {policy}"));
                 let content_type = response.header("Content-Type").map(str::to_string);
                 if let Some(parts) = parse_host_url(&final_url) {
                     for set_cookie in response.all("set-cookie") {
@@ -3371,7 +3414,11 @@ fn fetch_resource(url: &str) -> Option<Vec<u8>> {
     }
 
     // Network fetch
-    match ureq::get(url)
+    let mut request = ureq::get(url);
+    if let Some(referrer) = referrer_header(url) {
+        request = request.set("Referer", &referrer);
+    }
+    match request
         .set("User-Agent", SURF_HOST_USER_AGENT)
         .set("Accept", "*/*")
         .timeout(std::time::Duration::from_secs(8))
@@ -4739,6 +4786,14 @@ fn start_image_loading(
     if img_infos.is_empty() {
         return PendingImages::empty();
     }
+    if let Some((page, own)) = REFERRER.lock().unwrap().as_mut() {
+        for (address, source, ..) in &img_infos {
+            let referrer = wv.referrer(Some(source));
+            if referrer != *page && referrer.document == page.document {
+                own.insert(address.clone(), referrer);
+            }
+        }
+    }
 
     // Long news pages may have hundreds of images. Limit the number of
     // concurrent connections, decoder scratch buffers and native stacks.
@@ -4850,6 +4905,9 @@ fn script_request(
         .timeout(Duration::from_secs(8));
     if let Some(origin) = &request.origin {
         send = send.set("Origin", origin);
+    }
+    if let Some(referrer) = request.referrer.header(&request.url) {
+        send = send.set("Referer", &referrer);
     }
     for (name, value) in &request.headers {
         send = send.set(name, value);

@@ -224,6 +224,8 @@ pub struct ConnPool {
     entries: Vec<PoolEntry>,
     /// Per-pool DNS cache — avoids repeated syscalls for the same hostname.
     dns_cache: Vec<DnsCacheEntry>,
+    /// The document the current request belongs to.
+    pub(crate) referrer: libwebview::js::Referrer,
 }
 
 impl ConnPool {
@@ -231,6 +233,7 @@ impl ConnPool {
         ConnPool {
             entries: Vec::new(),
             dns_cache: Vec::new(),
+            referrer: Default::default(),
         }
     }
 
@@ -997,6 +1000,7 @@ fn fetch_inner(
         let body = script.filter(|_| !matches!(method, "GET" | "HEAD" | "OPTIONS")).map(|s| s.body.as_slice());
         let request = build_request_with_method(
             &current, method, body, cookies, destination, script, retry_body,
+            script.map_or(&pool.referrer, |script| &script.referrer),
         );
         let send_start = anyos_std::sys::uptime_ms();
         let mut send_ok = send_data(sock, tls_handle, &request);
@@ -1713,7 +1717,7 @@ fn parse_content_length(headers: &str) -> Option<u32> {
 }
 
 fn build_request(url: &Url, cookies: &CookieJar, destination: FetchDestination) -> Vec<u8> {
-    build_request_with_method(url, "GET", None, cookies, destination, None, false)
+    build_request_with_method(url, "GET", None, cookies, destination, None, false, &Default::default())
 }
 
 fn build_post_request(url: &Url, body: &str, cookies: &CookieJar) -> Vec<u8> {
@@ -1725,6 +1729,7 @@ fn build_post_request(url: &Url, body: &str, cookies: &CookieJar) -> Vec<u8> {
         FetchDestination::Document,
         None,
         false,
+        &Default::default(),
     )
 }
 
@@ -1736,7 +1741,9 @@ fn build_request_with_method(
     destination: FetchDestination,
     script: Option<&libwebview::js::ScriptRequest>,
     identity: bool,
+    referrer: &libwebview::js::Referrer,
 ) -> Vec<u8> {
+    let target = crate::ui::format_url(url);
     let mut req = String::new();
     req.push_str(method);
     req.push(' ');
@@ -1785,11 +1792,6 @@ fn build_request_with_method(
         if let Some(origin) = &script.origin {
             req.push_str("\r\nOrigin: ");
             req.push_str(origin);
-            if script.origin_referrer && !script.no_cors {
-                req.push_str("\r\nReferer: ");
-                req.push_str(origin);
-                req.push('/');
-            }
         }
         for (name, value) in &script.headers {
             req.push_str("\r\n");
@@ -1799,7 +1801,12 @@ fn build_request_with_method(
         }
     } else {
         req.push_str(destination.sec_fetch_mode());
-        req.push_str("\r\nSec-Fetch-Site: none");
+        req.push_str("\r\nSec-Fetch-Site: ");
+        req.push_str(referrer.relation(&target));
+    }
+    if let Some(value) = referrer.header(&target) {
+        req.push_str("\r\nReferer: ");
+        req.push_str(&value);
     }
     if destination == FetchDestination::Document {
         req.push_str("\r\nSec-Fetch-User: ?1");

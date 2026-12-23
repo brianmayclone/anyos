@@ -6,6 +6,7 @@ extern crate self as anyos_std;
 extern crate self as libwebview;
 #[path = "../../libs/libwebview/src/js/transport.rs"]
 mod js;
+pub const USER_AGENT: &str = "Surf";
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -341,7 +342,7 @@ fn repeated_gets_and_cache_bypasses() {
     assert_eq!(count() - initial, 5);
     let mut request = js::ScriptRequest {
         first_party: None,
-        origin_referrer: false,
+        referrer: Default::default(),
         method: "POST".into(),
         url: format!("{base}/binary"),
         headers: vec![("content-type".into(), "text/plain".into())],
@@ -358,11 +359,11 @@ fn repeated_gets_and_cache_bypasses() {
         .headers
         .iter()
         .any(|(k, v)| { k == "access-control-allow-origin" && v == "https://example.test" }));
-    request.origin_referrer = true;
+    request.referrer.document = "http://127.0.0.1:8081/".into();
     request.origin = Some("http://127.0.0.1:8081".into());
     request.url = format!("{base}/origin");
     assert_eq!(http::script_request(&request).unwrap().status, 200);
-    request.origin_referrer = false;
+    request.referrer = Default::default();
     request.origin = Some("https://example.test".into());
     request.url = format!("{base}/short");
     let before = count();
@@ -370,7 +371,9 @@ fn repeated_gets_and_cache_bypasses() {
     assert_eq!(count() - before, 1, "never replay POST on a short read");
     request.url = format!("{base}/redirect");
     let before = count();
-    assert!(http::script_request(&request).is_none());
+    // The engine decides about the next hop, the transport never follows.
+    let hop = http::script_request(&request).unwrap();
+    assert!((300..400).contains(&hop.status));
     assert_eq!(count() - before, 1);
     request.url = format!("{base}/range");
     request.method = "GET".into();

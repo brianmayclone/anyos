@@ -62,7 +62,7 @@ use crate::css::{Declaration, KeyframeSet};
 use crate::dom::{Dom, NodeId, NodeType, Tag};
 use crate::style::{apply_timing, TimingFunction, TransitionDef};
 
-pub use transport::{FirstPartyCookies, ScriptRequest, ScriptResponse};
+pub use transport::{FirstPartyCookies, Referrer, ReferrerPolicy, ScriptRequest, ScriptResponse};
 
 /// Optional progressive Fetch transport. The callback receives the
 /// response head and an immutable, cumulative prefix of the decoded body.
@@ -73,7 +73,8 @@ pub type StreamTransport = fn(&ScriptRequest, &mut dyn FnMut(ScriptResponse, &[u
 #[derive(Clone)]
 struct HttpTransport {
     first_party: Option<Arc<dyn FirstPartyCookies>>,
-    origin_referrer: bool,
+    /// From the response of the document. Its meta elements come on top.
+    referrer_policy: transport::ReferrerPolicy,
     xhr: Option<xhr_async::Queue>,
     document_url: String,
     load: Option<fn(&str) -> Option<(u16, Vec<u8>)>>,
@@ -3308,7 +3309,7 @@ forced: self.forced_turn(),
     pub fn set_same_origin_get(&mut self, document_url: &str, load: fn(&str) -> Option<(u16, Vec<u8>)>) {
         self.http_get = Some(HttpTransport {
             first_party: None,
-            origin_referrer: false,
+            referrer_policy: Default::default(),
             streaming: None,
             xhr: None,
             document_url: String::from(document_url),
@@ -3336,7 +3337,7 @@ forced: self.forced_turn(),
     ) {
         if let Some(handler) = self.http_get.as_mut() {
             if handler.document_url == document_url {
-                handler.origin_referrer = false;
+                handler.referrer_policy = Default::default();
                 handler.first_party = None;
                 handler.request = Some(request);
                 handler.streaming = None;
@@ -3345,7 +3346,7 @@ forced: self.forced_turn(),
         }
         self.http_get = Some(HttpTransport {
             first_party: None,
-            origin_referrer: false,
+            referrer_policy: Default::default(),
             streaming: None,
             xhr: None,
             document_url: String::from(document_url),

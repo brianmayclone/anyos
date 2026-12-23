@@ -132,6 +132,7 @@ struct QueuedFetchRequest {
     req: FetchRequest,
     request_id: u32,
     submitted_ms: u32,
+    referrer: libwebview::js::Referrer,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -576,6 +577,7 @@ pub(crate) fn submit(req: FetchRequest) {
     let from_xhr = matches!(&req, FetchRequest::Xhr { .. });
     let request_id = record_started(&req);
     let class = request_worker_class(&req);
+    let referrer = request_referrer(&req);
     let lock = request_lock(class);
     acquire(lock);
     unsafe {
@@ -591,6 +593,7 @@ pub(crate) fn submit(req: FetchRequest) {
                 req,
                 request_id,
                 submitted_ms,
+                referrer,
             });
         }
     }
@@ -602,6 +605,25 @@ pub(crate) fn submit(req: FetchRequest) {
     } else {
         ensure_worker(class);
     }
+}
+
+/// The document a resource belongs to (UI thread). Scripts bring their own,
+/// and a navigation starts from the address bar.
+fn request_referrer(req: &FetchRequest) -> libwebview::js::Referrer {
+    let (tab_index, source) = match req {
+        FetchRequest::Xhr { .. } | FetchRequest::Navigate { .. } | FetchRequest::NavigatePost { .. } => {
+            return Default::default();
+        }
+        FetchRequest::Css { tab_index, href, .. } => (tab_index, Some(href)),
+        FetchRequest::Image { tab_index, src, .. }
+        | FetchRequest::Video { tab_index, src, .. }
+        | FetchRequest::IframeSnapshot { tab_index, src, .. }
+        | FetchRequest::Script { tab_index, src, .. } => (tab_index, Some(src)),
+        FetchRequest::Font { tab_index, .. } | FetchRequest::ModuleScript { tab_index, .. } => (tab_index, None),
+    };
+    crate::state().tabs.get(*tab_index)
+        .map(|tab| tab.webview.referrer(source.map(|text| text.as_str())))
+        .unwrap_or_default()
 }
 
 /// Record a started request in the DevTools network panel (UI thread).
@@ -1857,6 +1879,7 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
     let current_gen = GENERATION.load(Ordering::Relaxed);
     let request_id = queued.request_id;
     let submitted_ms = queued.submitted_ms;
+    pool.referrer = queued.referrer;
     let req = queued.req;
 
     match req {

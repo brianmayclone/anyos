@@ -1903,36 +1903,33 @@ pub fn apply_declaration(
         }
         // Aspect ratio
         Property::AspectRatio => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                if kw == "auto" {
-                    style.aspect_ratio = 0;
-                } else if let Some(pos) = kw.find('/') {
-                    // "16 / 9" or "auto 16/9" or "16/9 auto" format
-                    // Strip optional "auto" keyword (CSS Sizing §5.1.2).
-                    let w_str = kw[..pos]
-                        .trim()
-                        .trim_start_matches("auto")
-                        .trim_end_matches("auto")
-                        .trim();
-                    let h_str = kw[pos + 1..]
-                        .trim()
-                        .trim_start_matches("auto")
-                        .trim_end_matches("auto")
-                        .trim();
-                    if let (Some(w), Some(h)) =
-                        (try_parse_simple_float(w_str), try_parse_simple_float(h_str))
-                    {
-                        if h > 0 {
-                            style.aspect_ratio = w * 100 / h;
-                        }
-                    }
-                } else if let Some(v) =
-                    try_parse_simple_float(kw.trim().trim_start_matches("auto").trim())
-                {
-                    style.aspect_ratio = v;
+            let text = match &decl.value {
+                CssValue::Keyword(text) => text.trim(),
+                CssValue::Number(value) => {
+                    style.aspect_ratio = value.saturating_mul(100).max(0);
+                    style.aspect_ratio_auto = false;
+                    return;
                 }
-            } else if let CssValue::Number(v) = decl.value {
-                style.aspect_ratio = v;
+                _ => return,
+            };
+            let auto = text.starts_with("auto") || text.ends_with("auto");
+            let ratio = text.trim_start_matches("auto").trim_end_matches("auto").trim();
+            let (w, h) = ratio.split_once('/').unwrap_or((ratio, "1"));
+            match (try_parse_simple_float(w), try_parse_simple_float(h)) {
+                // A zero on either side makes the ratio degenerate.
+                (Some(w), Some(h)) => {
+                    style.aspect_ratio = if w > 0 && h > 0 {
+                        (w as i64 * crate::layout::replaced::RATIO / h as i64).clamp(1, i32::MAX as i64) as i32
+                    } else {
+                        0
+                    };
+                    style.aspect_ratio_auto = auto;
+                }
+                _ if auto && ratio.is_empty() => {
+                    style.aspect_ratio = 0;
+                    style.aspect_ratio_auto = true;
+                }
+                _ => {}
             }
         }
         // Text decoration sub-properties

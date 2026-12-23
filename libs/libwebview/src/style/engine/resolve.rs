@@ -410,6 +410,7 @@ fn resolve_styles_prepared_impl(
             // figure, figcaption, details, summary, dialog, search.
             // Maps to text-align (HTML spec §15.3.3).
             apply_table_attributes(&mut style, dom, id, *tag);
+            apply_embedded_attributes(&mut style, dom, id, *tag);
             if matches!(tag, Tag::Td | Tag::Th) && dom.attr(id, "nowrap").is_some() {
                 set_flags |= SET_WHITE_SPACE;
             }
@@ -1011,6 +1012,50 @@ fn tag_is_slot(dom: &Dom, id: NodeId) -> bool {
     dom.tag(id) == Some(Tag::Unknown) && dom.raw_tag_name(id) == Some("slot")
 }
 
+/// The number an attribute starts with.
+fn number_attribute(dom: &Dom, id: NodeId, name: &str) -> Option<i32> {
+    let text = dom.attr(id, name)?.trim();
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    text[..digits].parse().ok().filter(|&value| value < 1 << 20)
+}
+
+/// Presentational hints of embedded content,
+/// https://html.spec.whatwg.org/#attributes-for-embedded-content-and-images
+fn apply_embedded_attributes(style: &mut ComputedStyle, dom: &Dom, id: NodeId, tag: Tag) {
+    if !matches!(tag, Tag::Img | Tag::Iframe | Tag::Video | Tag::Embed | Tag::Object) {
+        return;
+    }
+    let percent = |name: &str| dom.attr(id, name).is_some_and(|text| text.trim().ends_with('%'));
+    if let Some(width) = number_attribute(dom, id, "width") {
+        if percent("width") { style.width_pct = Some(width * 100) } else { style.width = Some(width) }
+    }
+    if let Some(height) = number_attribute(dom, id, "height") {
+        if percent("height") { style.height_pct = Some(height * 100) } else { style.height = Some(height) }
+    }
+    if tag == Tag::Video {
+        return;
+    }
+    if let Some(space) = number_attribute(dom, id, "hspace") {
+        (style.margin_left, style.margin_right) = (space, space);
+    }
+    if let Some(space) = number_attribute(dom, id, "vspace") {
+        (style.margin_top, style.margin_bottom) = (space, space);
+    }
+    match dom.attr(id, "align").map(str::trim) {
+        Some(value) if value.eq_ignore_ascii_case("left") => style.float = FloatVal::Left,
+        Some(value) if value.eq_ignore_ascii_case("right") => style.float = FloatVal::Right,
+        Some(value) if value.eq_ignore_ascii_case("top") => style.vertical_align = VerticalAlign::Top,
+        Some(value) if value.eq_ignore_ascii_case("middle") => style.vertical_align = VerticalAlign::Middle,
+        _ => {}
+    }
+    if let Some(width) = number_attribute(dom, id, "border").filter(|&width| width > 0 && tag == Tag::Img) {
+        let side = BorderSide { width, style: BorderStyleVal::Solid, color: 0xFF000000 };
+        (style.border_width, style.border_color) = (side.width, side.color);
+        (style.border_top, style.border_right) = (side, side);
+        (style.border_bottom, style.border_left) = (side, side);
+    }
+}
+
 /// Presentational hints of table elements,
 /// https://html.spec.whatwg.org/#tables-2
 fn apply_table_attributes(style: &mut ComputedStyle, dom: &Dom, id: NodeId, tag: Tag) {
@@ -1019,11 +1064,7 @@ fn apply_table_attributes(style: &mut ComputedStyle, dom: &Dom, id: NodeId, tag:
     if !cell && !row && !matches!(tag, Tag::Table | Tag::Col | Tag::Colgroup) {
         return;
     }
-    let number = |node: NodeId, name: &str| -> Option<i32> {
-        let text = dom.attr(node, name)?.trim();
-        let digits = text.bytes().take_while(u8::is_ascii_digit).count();
-        text[..digits].parse().ok().filter(|&value| value < 1 << 20)
-    };
+    let number = |node: NodeId, name: &str| number_attribute(dom, node, name);
     let percent = |name: &str| dom.attr(id, name).is_some_and(|text| text.trim().ends_with('%'));
     if let Some(width) = number(id, "width").filter(|&width| width > 0 && !row) {
         if percent("width") {

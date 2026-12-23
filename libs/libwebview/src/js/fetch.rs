@@ -92,8 +92,7 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         },
     );
     if let Some(http::Prepared::Full { request, .. }) = &mut request {
-        request.origin_referrer = request.origin.is_some() && !request.no_cors
-            && referrer == "about:client" && super::referrer::allows(vm, &policy);
+        super::referrer::apply_options(vm, &mut request.referrer, &referrer, &policy);
     }
     if let Some(queue) = super::xhr_async::queue(vm) {
         let promise = native_promise::make_pending_promise(vm);

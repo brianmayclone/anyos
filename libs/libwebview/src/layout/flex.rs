@@ -464,13 +464,12 @@ pub(super) fn max_content_width(
 
     // CSS Sizing §5.1: If box has a definite size in block axis and an aspect
     // ratio, the inline size is computed from the block size × aspect ratio.
-    // aspect_ratio is stored as (w/h) * 100.
     if st.aspect_ratio > 0 {
         if let Some(h) = st.height {
             let pad_border = super::inline_edges(st);
             return clamp_intrinsic_outer_width(
                 st,
-                (h * st.aspect_ratio / 100).max(0) + pad_border,
+                super::replaced::ratio_width(st, h) + pad_border,
                 pad_border,
                 viewport_w,
             );
@@ -484,6 +483,10 @@ pub(super) fn max_content_width(
     }
 
     let pad_border = super::inline_edges(st);
+
+    if super::contains_inline_size(st) {
+        return clamp_intrinsic_outer_width(st, pad_border, pad_border, viewport_w);
+    }
 
     // Text node → measure text width.
     if let crate::dom::NodeType::Text(ref text) = dom.nodes[node_id].node_type {
@@ -517,28 +520,8 @@ pub(super) fn max_content_width(
         return tw;
     }
 
-    // Image → use image dimensions or CSS width.
-    if dom.tag(node_id) == Some(Tag::Img) || dom.has_tag_name(node_id, "a-img") {
-        if let Some(src) = dom.image_source(node_id) {
-            if let Some(info) = images.peek(src.url) {
-                let w = dom
-                    .attr(node_id, "width")
-                    .and_then(super::parse_attr_int)
-                    .or_else(|| {
-                        let h = dom
-                            .attr(node_id, "height")
-                            .and_then(super::parse_attr_int)?;
-                        Some(super::scaled_image_dimension(
-                            h,
-                            src.css_px(info.width),
-                            src.css_px(info.height),
-                        ))
-                    })
-                    .unwrap_or_else(|| src.css_px(info.width));
-                return clamp_intrinsic_outer_width(st, w + pad_border, pad_border, viewport_w);
-            }
-        }
-        return clamp_intrinsic_outer_width(st, pad_border, pad_border, viewport_w);
+    if matches!(dom.tag(node_id), Some(Tag::Img | Tag::Canvas | Tag::Iframe | Tag::Video)) || dom.has_tag_name(node_id, "a-img") {
+        return super::replaced_max_content(dom, node_id, st, images);
     }
 
     // Inline <svg> → use rasterised dimensions, but honor definite CSS sizing
@@ -569,11 +552,6 @@ pub(super) fn max_content_width(
             w
         };
         return clamp_intrinsic_outer_width(st, content_w + pad_border, pad_border, viewport_w);
-    }
-
-    if matches!(dom.tag(node_id), Some(Tag::Canvas | Tag::Iframe | Tag::Video)) {
-        let width = dom.attr(node_id, "width").and_then(super::parse_attr_int).unwrap_or(300);
-        return clamp_intrinsic_outer_width(st, width.saturating_add(pad_border), pad_border, viewport_w);
     }
 
     let children = pseudo.children(dom, node_id);

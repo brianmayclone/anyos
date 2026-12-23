@@ -11,7 +11,7 @@ use crate::style::{
 use crate::ImageCache;
 
 use super::{
-    apply_text_transform, ascii_lower_str, font_size_px, image_dimensions, inherited_link,
+    apply_text_transform, ascii_lower_str, font_size_px, inherited_link,
     is_ascii_ws, is_bold, is_italic, measure_text, BoxType, FormFieldKind, LayoutBox,
 };
 
@@ -1477,65 +1477,13 @@ fn collect_inline_fragments(
                     frame.padding.left + frame.padding.right + horizontal_border;
                 let vertical_non_content =
                     frame.padding.top + frame.padding.bottom + vertical_border;
-                let is_border_box = matches!(style.box_sizing, BoxSizing::BorderBox);
-                let resolve_specified_width = |w: i32| {
-                    if is_border_box {
-                        (w - horizontal_non_content).max(0)
-                    } else {
-                        w.max(0)
-                    }
+                let around = super::replaced::Surroundings {
+                    width: Some(available_width),
+                    height: parent_height,
+                    edges: (horizontal_non_content, vertical_non_content),
                 };
-                let resolve_specified_height = |h: i32| {
-                    if is_border_box {
-                        (h - vertical_non_content).max(0)
-                    } else {
-                        h.max(0)
-                    }
-                };
-                let content_w = style
-                    .width
-                    .map(resolve_specified_width)
-                    .or_else(|| {
-                        style.width_pct.map(|pct| {
-                            let border_box =
-                                (available_width.max(0) as i64 * pct as i64 / 10000) as i32;
-                            resolve_specified_width(border_box)
-                        })
-                    })
-                    .or_else(|| {
-                        style.width_calc.map(|(px100, pct100)| {
-                            let border_box = px100 / 100
-                                + (available_width.max(0) as i64 * pct100 as i64 / 10000) as i32;
-                            resolve_specified_width(border_box)
-                        })
-                    })
-                    .or_else(|| {
-                        dom.attr(node_id, "width")
-                            .and_then(|v| v.parse::<i32>().ok())
-                            .map(resolve_specified_width)
-                    })
-                    .unwrap_or(300)
-                    .max(1);
-                let content_h = style
-                    .height
-                    .map(resolve_specified_height)
-                    .or_else(|| {
-                        style.height_pct.and_then(|pct| {
-                            super::block::resolve_definite_block_calc((0, pct), parent_height)
-                        }).map(resolve_specified_height)
-                    })
-                    .or_else(|| {
-                        style.height_calc.and_then(|calc| {
-                            super::block::resolve_definite_block_calc(calc, parent_height)
-                        }).map(resolve_specified_height)
-                    })
-                    .or_else(|| {
-                        dom.attr(node_id, "height")
-                            .and_then(|v| v.parse::<i32>().ok())
-                            .map(resolve_specified_height)
-                    })
-                    .unwrap_or(150)
-                    .max(1);
+                let natural = super::natural_size(dom, node_id, images, None);
+                let (content_w, content_h) = super::replaced::used_size(style, natural, around);
                 frame.width = content_w + horizontal_non_content;
                 frame.height = content_h + vertical_non_content;
                 frame.image_src = Some(match *tag {
@@ -1557,7 +1505,6 @@ fn collect_inline_fragments(
 
             // Handle inline <img> — use available_width instead of hardcoded 300
             if *tag == Tag::Img || dom.has_tag_name(node_id, "a-img") || style.content_url.is_some() {
-                let (iw, ih) = image_dimensions(dom, node_id, available_width, images, style.content_url.as_deref());
                 let mut img = build_empty_inline_visual_box(node_id, style);
                 super::apply_transform_rotation(&mut img, style);
                 let (margin_top, margin_right, margin_bottom, margin_left) =
@@ -1571,105 +1518,16 @@ fn collect_inline_fragments(
                 img.y = img.margin.top;
                 let horizontal_border = img.border_left_width + img.border_right_width;
                 let vertical_border = img.border_top_width + img.border_bottom_width;
-                let horizontal_non_content =
-                    img.padding.left + img.padding.right + horizontal_border;
-                let vertical_non_content = img.padding.top + img.padding.bottom + vertical_border;
-                let is_border_box = matches!(style.box_sizing, BoxSizing::BorderBox);
-                let resolve_specified_width = |w: i32| {
-                    if is_border_box {
-                        (w - horizontal_non_content).max(0)
-                    } else {
-                        w.max(0)
-                    }
+                let around = super::replaced::Surroundings {
+                    width: Some(available_width),
+                    height: parent_height,
+                    edges: (
+                        img.padding.left + img.padding.right + horizontal_border,
+                        img.padding.top + img.padding.bottom + vertical_border,
+                    ),
                 };
-                let resolve_specified_height = |h: i32| {
-                    if is_border_box {
-                        (h - vertical_non_content).max(0)
-                    } else {
-                        h.max(0)
-                    }
-                };
-                let mut content_w = iw.max(1);
-                let mut content_h = ih.max(1);
-                let specified_w = style
-                    .width
-                    .map(resolve_specified_width)
-                    .or_else(|| {
-                        style.width_pct.map(|pct| {
-                            let border_box =
-                                (available_width.max(0) as i64 * pct as i64 / 10000) as i32;
-                            resolve_specified_width(border_box)
-                        })
-                    })
-                    .or_else(|| {
-                        style.width_calc.map(|(px100, pct100)| {
-                            let border_box = px100 / 100
-                                + (available_width.max(0) as i64 * pct100 as i64 / 10000) as i32;
-                            resolve_specified_width(border_box)
-                        })
-                    });
-                let specified_h = style.height.map(resolve_specified_height).or_else(|| {
-                    style
-                        .height_calc
-                        .map(|(px100, _)| resolve_specified_height(px100 / 100))
-                });
-                let resolved_max_h = style.max_height.map(resolve_specified_height).or_else(|| {
-                    style
-                        .max_height_calc
-                        .map(|(px100, _)| resolve_specified_height(px100 / 100))
-                });
-                let resolved_max_w = style
-                    .max_width
-                    .map(|value| {
-                        let border_box = if value < 0 {
-                            (available_width.max(0) as i64 * (-value) as i64 / 10000) as i32
-                        } else {
-                            value
-                        };
-                        resolve_specified_width(border_box)
-                    })
-                    .or_else(|| {
-                        style.max_width_calc.map(|(px100, pct100)| {
-                            let border_box = px100 / 100
-                                + (available_width.max(0) as i64 * pct100 as i64 / 10000) as i32;
-                            resolve_specified_width(border_box)
-                        })
-                    });
-                match (specified_w, specified_h) {
-                    (Some(w), Some(h)) => {
-                        content_w = w.max(1);
-                        content_h = h.max(1);
-                    }
-                    (Some(w), None) => {
-                        content_w = w.max(1);
-                        if iw > 0 {
-                            content_h = ((ih as i64 * content_w as i64) / iw as i64).max(1) as i32;
-                        }
-                    }
-                    (None, Some(h)) => {
-                        content_h = h.max(1);
-                        if ih > 0 {
-                            content_w = ((iw as i64 * content_h as i64) / ih as i64).max(1) as i32;
-                        }
-                    }
-                    (None, None) => {}
-                }
-                if let Some(max_h) = resolved_max_h {
-                    if content_h > max_h.max(0) {
-                        content_h = max_h.max(0);
-                        if ih > 0 {
-                            content_w = ((iw as i64 * content_h as i64) / ih as i64).max(1) as i32;
-                        }
-                    }
-                }
-                if let Some(max_w) = resolved_max_w {
-                    if content_w > max_w.max(0) {
-                        content_w = max_w.max(0);
-                        if iw > 0 {
-                            content_h = ((ih as i64 * content_w as i64) / iw as i64).max(1) as i32;
-                        }
-                    }
-                }
+                let natural = super::natural_size(dom, node_id, images, style.content_url.as_deref());
+                let (content_w, content_h) = super::replaced::used_size(style, natural, around);
                 img.image_src = style.content_url.clone().or_else(|| dom.image_url(node_id));
                 img.image_width = Some(content_w);
                 img.image_height = Some(content_h);

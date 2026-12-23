@@ -344,6 +344,7 @@ const STYLE_AFFECTING_ATTRS: &[&str] = &[
     "controls",
     "dir",
     "disabled",
+    "height",
     "hidden",
     "indeterminate",
     "lang",
@@ -357,6 +358,7 @@ const STYLE_AFFECTING_ATTRS: &[&str] = &[
     "selected",
     "type",
     "value",
+    "width",
     "data-collapse-target",
     "is-open",
 ];
@@ -642,6 +644,7 @@ pub struct WebView {
     js_runtime: js::JsRuntime,
     /// Current page URL — exposed as `window.location` inside JS.
     current_url: String,
+    referrer_policy: js::ReferrerPolicy,
     title_dirty: bool,
     waiting_frames: Vec<(usize, String, String, alloc::boxed::Box<WebView>)>,
     /// All @keyframes blocks from the last parsed stylesheets (for animation tick).
@@ -805,6 +808,7 @@ impl WebView {
             last_key: String::new(),
             js_runtime: js::JsRuntime::new(),
             current_url: String::new(),
+            referrer_policy: Default::default(),
             title_dirty: false,
             waiting_frames: Vec::new(),
             keyframes: Vec::new(),
@@ -890,6 +894,7 @@ impl WebView {
     /// values when scripts run.
     pub fn set_url(&mut self, url: &str) {
         self.current_url = String::from(url);
+        self.referrer_policy = Default::default();
     }
 
     /// Parse and cache an external CSS stylesheet.
@@ -1878,6 +1883,7 @@ impl WebView {
             return false;
         }
         self.current_url = String::from(url);
+        self.referrer_policy = Default::default();
         true
     }
 

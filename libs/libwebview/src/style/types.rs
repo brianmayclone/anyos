@@ -958,7 +958,10 @@ pub struct ComputedStyle {
     pub transform_origin_y: i32,
     pub transform_origin_y_is_percent: bool,
     pub filter: FilterVal,
+    /// Width / height, see `layout::replaced::RATIO`. 0 without one.
     pub aspect_ratio: i32,
+    /// `auto` given as well: the ratio of the content goes first.
+    pub aspect_ratio_auto: bool,
     pub text_decoration_color: u32,
     pub text_decoration_style: TextDecorationStyle,
     pub text_decoration_thickness: i32,
