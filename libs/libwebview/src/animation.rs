@@ -117,7 +117,6 @@ impl WebView {
             || self.inline_sheets_dirty || self.keyframes_dirty
             || !self.js_runtime.mutations.is_empty()
             || self.resolved_styles_cache.len() != dom.nodes.len()
-            || !frame.iter().any(|(_, declarations)| quiet(declarations))
         {
             return frame.to_vec();
         }
@@ -132,8 +131,13 @@ impl WebView {
             }
             false
         };
+        // These leave the layout alone, so without a box they do nothing.
+        let paints = |declarations: &[Declaration]| !declarations.is_empty()
+            && declarations.iter().all(|declaration| quiet(core::slice::from_ref(declaration))
+                || matches!(declaration.property, Property::Transform | Property::Translate | Property::Scale | Property::Rotate));
         let mut seen: Vec<_> = frame.iter()
             .filter(|(id, declarations)| !quiet(declarations) || !hidden(*id))
+            .filter(|(id, declarations)| !paints(declarations) || self.js_runtime.has_boxes(dom, *id))
             .cloned()
             .collect();
         if seen.iter().any(|(_, declarations)| quiet(declarations)) {
@@ -398,6 +402,24 @@ mod tests {
         // The end has to reach the page, wherever the element is.
         let mut view = page("<div style='height:3000px'></div><i style='animation:spin 100ms forwards'></i>");
         assert_eq!(layouts(&mut view, 20), 1);
+    }
+
+    #[test]
+    fn animations_without_a_box_cost_no_layout() {
+        let css = "@keyframes spin { to { transform: translateX(9px) } } b { animation: spin 1s linear infinite }";
+        for (body, shown) in [
+            ("<select><option><b>x</b></option></select><video><b>x</b></video>", false),
+            ("<b style='display:contents'><p>x</p></b>", true),
+        ] {
+            let mut view = WebView::new(240, 160);
+            view.set_html_no_js(&format!("<style>{css}</style>{body}"));
+            let dom = view.dom().unwrap();
+            let id = (0..dom.nodes.len()).find(|&id| dom.tag(id) == Some(crate::dom::Tag::B)).unwrap();
+            assert_eq!(view.js_runtime.has_boxes(dom, id), shown, "{body}");
+            if !shown {
+                assert_eq!(layouts(&mut view, 5), 0, "{body}");
+            }
+        }
     }
 
     #[test]

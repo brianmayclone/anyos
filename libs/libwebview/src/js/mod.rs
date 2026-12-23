@@ -2080,6 +2080,19 @@ impl JsRuntime {
         }
     }
 
+    /// Whether the last layout shows a node or something inside of it.
+    pub(crate) fn has_boxes(&self, dom: &Dom, node: usize) -> bool {
+        let mut open = alloc::vec![node];
+        while let Some(id) = open.pop() {
+            // What a slot shows belongs to another part of the tree.
+            if self.geometry.rects.get(id).is_none_or(Option::is_some) || dom.raw_tag_name(id) == Some("slot") {
+                return true;
+            }
+            open.extend_from_slice(&dom.nodes[id].children);
+        }
+        false
+    }
+
     /// Boxes moved without a layout, everything else is as before.
     pub(crate) fn move_geometry(&mut self, root: &crate::LayoutBox, dom: &Dom, styles: &[crate::style::ComputedStyle]) {
         self.intersections.borrow_mut().invalidate();
