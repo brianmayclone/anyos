@@ -16,7 +16,7 @@ pub struct Crash {
     pub null_pointer: bool,
     /// Not the system has crashed, but the program that tests the driver.
     pub program: bool,
-    /// Why the kernel gave up by itself.
+    /// Why the kernel or the test program gave up by itself.
     pub panic: Option<String>,
 }
 
@@ -32,7 +32,7 @@ pub fn parse(output: &str, driver: Option<&str>) -> Option<Crash> {
     if driver.is_some() && !output.contains(MESSAGE) {
         let stack = numbers(output.lines().rev().find_map(|l| l.strip_prefix("  Program stack:"))?);
         let returns = output.lines().rev().find_map(|l| l.strip_prefix("  Possible callers:")).map(numbers).unwrap_or_default();
-        return Some(Crash { stack, returns, sections: Vec::new(), null_pointer: false, program: true, panic: None });
+        return Some(Crash { stack, returns, sections: Vec::new(), null_pointer: false, program: true, panic: assertion(output) });
     }
     let report = match driver {
         Some(_) => &output[output.rfind(MESSAGE)?..],
@@ -51,6 +51,12 @@ pub fn parse(output: &str, driver: Option<&str>) -> Option<Crash> {
     let panic = lines.next().filter(|l| l.contains("panicked at ")).and_then(|_| lines.next());
     let null_pointer = report.contains("A null pointer was used");
     Some(Crash { stack, returns: Vec::new(), sections, null_pointer, program: false, panic: panic.map(|p| String::from(p.trim())) })
+}
+
+/// "demo-test: test/test.c:9: main: Assertion `a == b' failed."
+fn assertion(output: &str) -> Option<String> {
+    let line = output.lines().rev().find(|l| l.contains(": Assertion `") && l.trim_end().ends_with("' failed."))?;
+    Some(line[line.find(": Assertion `")? + 2..].trim_end().into())
 }
 
 /// The part of the call stack that belongs to the project, without what Rust
@@ -87,6 +93,9 @@ fn a_crash_report_is_read() {
 fn a_crash_of_the_test_program_is_read() {
     let text = "error: The test program ended by signal 11.\nThe driver was unloaded.\n  Program stack: 0x401010 0x401100\n  Possible callers: 0x401080\n";
     let crash = parse(text, Some("demo")).unwrap();
+    let aborted = alloc::format!("demo-test: test/test.c:9: main: Assertion `a == b' failed.\n{text}");
+    assert_eq!(parse(&aborted, Some("demo")).unwrap().panic.as_deref(), Some("Assertion `a == b' failed."));
+    assert_eq!(crash.panic, None);
     assert!(crash.program && crash.stack == [0x401010, 0x401100] && crash.returns == [0x401080]);
 }
 

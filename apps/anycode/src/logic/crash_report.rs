@@ -101,7 +101,7 @@ fn poll() {
     let inside = crash.places().next().is_some_and(|at| report.finder.places.contains_key(&at));
     let message = if crash.null_pointer {
         tf("A null pointer was used in {}", &[&at])
-    } else if let Some(why) = crash.panic.as_ref().filter(|_| kernel) {
+    } else if let Some(why) = &crash.panic {
         tf("{} (in {})", &[why, &short_name(&first.function)])
     } else if crash.program {
         tf("The test program crashed in {}", &[&at])

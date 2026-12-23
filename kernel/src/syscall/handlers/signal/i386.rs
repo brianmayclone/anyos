@@ -96,7 +96,7 @@ pub(super) fn import_i387(src: &[u8], fx: &mut [u8]) {
 }
 
 pub(crate) fn deliver_pending_signal_linux32(frame: &mut InterruptFrame, call: u32) {
-    let next = super::next_linux_handler();
+    let next = super::next_linux_handler(|_| false);
     let returned = matches!(call, 119 | 173); // sigreturn: EAX belongs to the program
     let always = frame.rax as u32 == -crate::syscall::linux::ERESTARTNOINTR as u32;
     if !returned && (always || frame.rax as u32 == -crate::syscall::linux::ERESTARTSYS as u32) {

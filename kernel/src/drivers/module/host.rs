@@ -158,13 +158,21 @@ pub fn space_released(space: u64) {
 /// The program has failed. True if it has to try again, because a debugger
 /// stops it before the same instruction. The second time it fails for good.
 pub fn program_fault(f: &InterruptFrame, signal: u32) -> bool {
+    f.cs & 3 != 0 && fails(f.rip, f.rbp, f.rsp, signal)
+}
+/// The same when it ends itself with a signal, as `abort` does. `call` is the
+/// address of the system call that it repeats.
+pub fn program_gives_up(call: u64, frame: u64, top: u64, signal: u32) -> bool {
+    fails(call, frame, top, signal)
+}
+fn fails(at: u64, frame: u64, top: u64, signal: u32) -> bool {
     let space = SPACE.load(Relaxed);
-    if space == 0 || f.cs & 3 == 0 || crate::memory::virtual_mem::current_cr3() & !0xfff != space {
+    if space == 0 || crate::memory::virtual_mem::current_cr3() & !0xfff != space {
         return false;
     }
-    let again = FAILED.swap(f.rip, Relaxed) != f.rip;
+    let again = FAILED.swap(at, Relaxed) != at;
     if again {
-        tell(&format!("trap {:x},{signal:x},{:x},{:x}", f.rip, f.rbp, f.rsp));
+        tell(&format!("trap {at:x},{signal:x},{frame:x},{top:x}"));
     }
     again
 }

@@ -379,7 +379,7 @@ pub(crate) fn deliver_linux_interrupted(frame: &mut crate::arch::x86::idt::Inter
         return;
     }
     crate::arch::hal::enable_interrupts();
-    if let Some((sig, action, active, blocked)) = next_linux_handler() {
+    if let Some((sig, action, active, blocked)) = next_linux_handler(|_| false) {
         let installed = if narrow {
             i386::install(frame, sig, action, active, blocked, None)
         } else {
@@ -400,8 +400,8 @@ type LinuxAction = (u64, u64, u64, u64);
 const SA_RESTART: u64 = 0x1000_0000;
 
 /// A stopped program halts in here, and sees the signals that came until then
-/// before it goes on.
-fn next_linux_handler() -> Option<(u32, LinuxAction, u64, u64)> {
+/// before it goes on. Before a signal ends it, `spare` may drop the signal.
+fn next_linux_handler(spare: impl Fn(u32) -> bool) -> Option<(u32, LinuxAction, u64, u64)> {
     use crate::ipc::signal::{SignalState, SIG_DFL, SIG_IGN};
 
     crate::task::scheduler::affinity::user_boundary();
@@ -413,6 +413,9 @@ fn next_linux_handler() -> Option<(u32, LinuxAction, u64, u64)> {
     if handler == SIG_DFL {
         if SignalState::default_is_terminate(sig) {
             use crate::task::scheduler;
+            if spare(sig) {
+                return None;
+            }
             let code = scheduler::linux_signal_exit(sig);
             scheduler::exit_linux_group(code);
             if let Some(pd) = scheduler::current_thread_page_directory() {
@@ -422,7 +425,7 @@ fn next_linux_handler() -> Option<(u32, LinuxAction, u64, u64)> {
         }
         if SignalState::default_is_stop(sig) {
             crate::task::scheduler::stop_current_thread(sig);
-            return next_linux_handler();
+            return next_linux_handler(spare);
         }
         return None;
     }
@@ -435,7 +438,18 @@ fn next_linux_handler() -> Option<(u32, LinuxAction, u64, u64)> {
 /// Deliver one pending Linux x86_64 signal using the same user-visible
 /// rt_sigframe as synchronous exceptions.
 pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, mut result: u64) -> u64 {
-    let next = next_linux_handler();
+    // A driver test whose program sends itself a deadly signal: a debugger stops
+    // before the call, which is then made again.
+    let sends = result == 0 && matches!(regs.rax, 62 | 200 | 234); // kill, tkill, tgkill
+    let spared = core::cell::Cell::new(false);
+    let next = next_linux_handler(|sig| {
+        spared.set(sends && crate::drivers::module::host::program_gives_up(regs.rip - 2, regs.rbp, regs.rsp, sig));
+        spared.get()
+    });
+    if spared.get() {
+        regs.rip -= 2; // SYSCALL
+        return regs.rax;
+    }
     // rt_sigreturn restores any value of an interrupted program in both.
     let always = result as i64 == -(crate::syscall::linux::ERESTARTNOINTR as i64);
     if (always || result as i64 == -(crate::syscall::linux::ERESTARTSYS as i64)) && regs.rax != result {

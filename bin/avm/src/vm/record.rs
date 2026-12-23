@@ -165,7 +165,7 @@ pub(super) fn position(vm: &VmInstance) -> Vec<u64> {
 /// the words between `top` and the next frame: an address behind a call.
 fn returns(top: u64, frame: u64, read: impl Fn(u64) -> Option<u64>) -> Vec<u64> {
     const FARTHEST: u64 = 4096;
-    const MOST: usize = 8;
+    const MOST: usize = 16;
     let end = if frame >= top { frame.min(top.saturating_add(FARTHEST)) } else { top.saturating_add(FARTHEST) };
     let behind_call = |at: &u64| {
         // Five bytes: 0xe8 and a distance.
