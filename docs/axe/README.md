@@ -117,3 +117,5 @@ a trusted test executable in that directory.
 [Track AXE development in #699](https://github.com/brianmayclone/anyos/issues/699).
 [Issue #846](https://github.com/brianmayclone/anyos/issues/846) tracks
 additional app coverage, Android service compatibility and storage tests.
+
+Translation of ARM64 app code: [arm64.md](arm64.md).

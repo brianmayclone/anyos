@@ -495,3 +495,10 @@ paths, quota reporting, range locks, shared writes through separate mappings,
 lifetime after unlink and rejection of executable mappings. AXE maps classic
 record locks onto open-description locks. These compete on independent opens
 within one process and last until that description closes.
+
+## ARM64 translators
+
+`arm64/compare.py` builds one benchmark for x86-64 and ARM64, compares the
+times and stops at a wrong result. `arm64/dynarmic_run.cpp` is a minimal
+program that runs a static ARM64 file with dynarmic. Set `EXCL=1` to let it
+access memory directly for exclusive instructions.
