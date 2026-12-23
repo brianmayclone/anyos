@@ -3437,6 +3437,14 @@ fn fetch_resource(url: &str) -> Option<Vec<u8>> {
         }
     }
 
+    // Images are looked for again after every script turn. An address that has
+    // just failed must not hold up the page each time.
+    static FAILED: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    if FAILED.lock().is_ok_and(|failed| failed.contains(url)) {
+        return None;
+    }
+
     // Network fetch
     let mut request = ureq::get(url);
     if let Some(referrer) = referrer_header(url) {
@@ -3458,6 +3466,9 @@ fn fetch_resource(url: &str) -> Option<Vec<u8>> {
         }
         Err(err) => {
             eprintln!("[surf-host] fetch_resource failed: {} ({})", url, err);
+            if let Ok(mut failed) = FAILED.lock() {
+                failed.insert(url.to_string());
+            }
             // Fall back to stale cache on network error
             read_cached(&data_path)
         }
