@@ -242,6 +242,24 @@ pub fn current_thread_uid() -> u16 {
     0
 }
 
+/// User, group and limits of the running thread, read at one moment.
+pub(crate) fn current_thread_credentials() -> (u16, u16, crate::task::restriction::Restriction) {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| &s.threads[i]))
+        .map_or((0, 0, crate::task::restriction::Restriction::NONE), |t| (t.uid, t.gid, t.restriction))
+}
+
+/// Tighten the limits of a thread that has not started yet, or of the caller.
+pub(crate) fn restrict_thread(tid: u32, more: crate::task::restriction::Restriction) {
+    let mut guard = SCHEDULER.lock();
+    if let Some(sched) = guard.as_mut() {
+        if let Some(i) = sched.find_idx(tid) {
+            let thread = &mut sched.threads[i];
+            thread.restriction = thread.restriction.with(more);
+        }
+    }
+}
+
 /// Get the group ID of the currently running thread.
 pub fn current_thread_gid() -> u16 {
     let guard = SCHEDULER.lock();

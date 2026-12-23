@@ -21,7 +21,7 @@ pub(crate) fn may_override(uid: u16, capability: u64) -> bool {
     if crate::task::scheduler::current_thread_abi().is_linux() {
         crate::task::scheduler::linux_capable(capability)
     } else {
-        uid == 0
+        uid == 0 && crate::task::scheduler::current_thread_credentials().2.is_none()
     }
 }
 
@@ -32,8 +32,12 @@ pub(crate) fn may_override(uid: u16, capability: u64) -> bool {
 ///
 /// Returns true if the operation is allowed.
 pub fn check_permission(file_uid: u16, file_gid: u16, mode: u16, needed: u16) -> bool {
-    let thread_uid = crate::task::scheduler::current_thread_uid();
-    let thread_gid = crate::task::scheduler::current_thread_gid();
+    let (thread_uid, thread_gid, restriction) = crate::task::scheduler::current_thread_credentials();
+    if !restriction.is_none() {
+        let member = thread_gid == file_gid || crate::task::users::is_member(thread_uid, file_gid);
+        let caller = crate::task::restriction::Caller { uid: thread_uid, member };
+        return restriction.permits_file(caller, file_uid, mode, needed);
+    }
 
     // Keep native root behavior. LXE root can drop DAC override.
     if may_override(thread_uid, crate::task::linux_identity::CAP_DAC_OVERRIDE) {

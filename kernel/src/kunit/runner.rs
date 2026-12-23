@@ -27,6 +27,7 @@ static UNIT_SUITES: &[&TestSuite] = &[
     &super::tests::crypto_tests::SUITE,
     &super::tests::datetime_tests::SUITE,
     &super::tests::capabilities_tests::SUITE,
+    &super::tests::restriction_tests::SUITE,
     &super::tests::syscall_safety_tests::SUITE,
     &super::tests::user_access_tests::SUITE,
     &super::tests::ipc_tests::SUITE,

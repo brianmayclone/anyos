@@ -2,6 +2,7 @@ pub mod alloc_tests;
 pub mod blockcache_tests;
 pub mod buddy_tests;
 pub mod capabilities_tests;
+pub mod restriction_tests;
 pub mod crypto_tests;
 pub mod datetime_tests;
 pub mod heap_stress_tests;

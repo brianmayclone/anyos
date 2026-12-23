@@ -6,6 +6,7 @@
 pub mod abi;
 pub mod app_config;
 pub mod capabilities;
+pub mod restriction;
 pub(crate) mod cleanup;
 pub mod context;
 pub mod cpu_monitor;

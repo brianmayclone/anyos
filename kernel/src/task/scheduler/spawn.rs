@@ -73,6 +73,8 @@ fn spawn_blocked_inner(entry: extern "C" fn(), priority: u8, name: &str, start: 
             // Count the blocked child immediately, even before the loader
             // finishes installing its ABI and the rest of the credentials.
             thread.linux_identity.devices = parent.linux_identity.devices.clone();
+            // No new thread or process may escape a sandbox.
+            thread.restriction = parent.restriction;
         }
         thread.worker_start = start;
         let new_tid = sched.add_thread_blocked(thread);
@@ -537,6 +539,8 @@ pub fn create_linux_clone_thread(
                 thread.linux_identity.no_new_privs |= parent.linux_identity.no_new_privs;
                 thread.task_group = parent.task_group.clone();
                 thread.linux_identity.devices = parent.linux_identity.devices.clone();
+            // No new thread or process may escape a sandbox.
+            thread.restriction = parent.restriction;
                 thread.parent_tid = parent.tid;
                 thread.batch = parent.batch;
                 thread.linux_job = parent.linux_job;
