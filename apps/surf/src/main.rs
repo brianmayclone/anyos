@@ -1227,11 +1227,18 @@ fn finish_js_timer_job(
 fn next_js_timer_tab(now: u32) -> Option<(usize, i64)> {
     let st = state();
     let mut best: Option<(usize, i64)> = None;
+    let mut scripts_ready = false;
     let network_idle = !net_worker::has_pending_activity() && !net_worker::result_mailboxes_pending();
     for (index, tab) in st.tabs.iter_mut().enumerate() {
         // The old DOM remains visible until the response arrives. Do not
         // hand it to a timer job tagged with the incoming page's generation.
         if tab.js_worker_busy || matches!(tab.load_state.phase, PageLoadPhase::FetchingDocument) {
+            continue;
+        }
+        // Timers of the page and busy frames in it must not hold up scripts
+        // of the document that could run now.
+        if script_ready(tab) {
+            scripts_ready = true;
             continue;
         }
         // The script worker owns the document during execution. Deliver
@@ -1253,7 +1260,16 @@ fn next_js_timer_tab(now: u32) -> Option<(usize, i64)> {
             best = Some((index, remaining));
         }
     }
+    if scripts_ready {
+        schedule_script_pump();
+    }
     best
+}
+
+/// Whether the next script of this document can run at once.
+fn script_ready(tab: &tab::TabState) -> bool {
+    (tab.ready_for_script_execution() && matches!(tab.next_script(), script_order::Next::Run(_)))
+        || (matches!(tab.load_state.phase, PageLoadPhase::Interactive) && next_async_script(tab).is_some())
 }
 
 fn submit_js_timer_tick(tab_index: usize, now: u32) -> bool {
