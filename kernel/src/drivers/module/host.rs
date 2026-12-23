@@ -5,6 +5,7 @@
 //! - `driver` and `driver-name` are one driver to start with the system.
 //! - `driver-program` is a Linux program that uses the driver. It starts when
 //!   the driver runs. When it ends, the test ends as well.
+//! - `driver-arguments` are words for this program.
 //! - `driver-port` is an I/O port, as two bytes. The kernel writes a line to it
 //!   for every loaded or unloaded driver, so that a debugger finds the code,
 //!   for a crash, and for the program: where its page tables are, before it
@@ -194,23 +195,28 @@ pub fn panicked() {
 /// driver's exit is known before the machine is switched off.
 pub(super) fn follow(name: String) {
     if PORT.load(Relaxed) != 0 {
-        let test: &'static Test = Box::leak(Box::new(Test { name, program: file("driver-program") }));
+        let test: &'static Test = Box::leak(Box::new(Test {
+            name,
+            program: file("driver-program"),
+            arguments: file("driver-arguments").and_then(|a| String::from_utf8(a).ok()).unwrap_or_default(),
+        }));
         services::thread(wait, test);
     }
 }
 struct Test {
     name: String,
     program: Option<Vec<u8>>,
+    arguments: String,
 }
 fn finish() -> bool {
     unsafe { inb(PORT.load(Relaxed)) == FINISH }
 }
 fn wait(test: usize) {
     // SAFETY: `follow` passes a test that is never freed.
-    let Test { name, program } = unsafe { &*(test as *const Test) };
+    let Test { name, program, arguments } = unsafe { &*(test as *const Test) };
     while live::alive(name) && !finish() {
         if let Some(program) = program.as_ref().filter(|_| READY.load(Relaxed) && live::running(name)) {
-            program::run(program, finish);
+            program::run(program, arguments, finish);
             break;
         }
         services::ak_sleep_us(50_000);

@@ -203,6 +203,11 @@ pub fn launch_test(program: &str, arguments: &str, folder: &str) {
     begin_session(Target::Launch { program, arguments, folder, stop_at_main: false });
 }
 
+/// Debugs a driver while its test program runs these tests.
+pub fn launch_driver_test(module: &str, tests: &str) {
+    begin_session(Target::Driver { module, stop_at_init: false, tests: Some(tests) });
+}
+
 /// Goes on after the build that `start` began.
 pub fn build_finished(good: bool) {
     if let Some(begin) = app().debug.after_build.take() {
@@ -367,7 +372,7 @@ fn run(program: &str, begin: Begin) {
         Target::Driver {
             module: program,
             stop_at_init: stop_at_main,
-            with_program: s.task_mgr.driver_program_chosen(),
+            tests: s.task_mgr.driver_program_chosen().then_some(""),
         }
     } else if project.app.is_some() {
         Target::Native { program, arguments: s.debug.arguments(program), stop_at_main }

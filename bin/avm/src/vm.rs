@@ -133,6 +133,8 @@ pub struct MachineOptions<'a> {
     pub driver: &'a str,
     /// Linux program that uses this driver, or empty.
     pub program: &'a str,
+    /// Words for this program.
+    pub arguments: &'a str,
     /// The disk holds an anyOS kernel under development, which reports its
     /// crashes to the debugger.
     pub kernel_test: bool,
@@ -431,7 +433,7 @@ fn start_with_plan(
                     .map_err(|_| VmError::InvalidState("cannot read the test program"))?,
             };
             driver_test = driver::DriverTest::new(true, (options.program, &program));
-            driver::DriverTest::files(options.driver, file, program)
+            driver::DriverTest::files(options.driver, file, program, options.arguments)
         };
         firmware::Firmware::new(cpus, memory_mb, video, extra)
     } else {

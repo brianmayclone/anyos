@@ -16,14 +16,14 @@ const LINE: usize = 1000;
 const RUNNING: u32 = u32::MAX - 1;
 
 /// Returns when the program has ended, or was ended because `stop` says so.
-pub(super) fn run(program: &[u8], stop: fn() -> bool) {
+pub(super) fn run(program: &[u8], arguments: &str, stop: fn() -> bool) {
     if let Err(error) = store(program) {
         crate::serial_println!("Program: cannot be stored, {:?}", error);
         return;
     }
     let output = pipe::create("driver-program");
     let stdio = SpawnStdio { stdout_pipe: output, ..SpawnStdio::NONE };
-    match loader::load_and_run_linux_with_args_stdio(FILE, "driver-program", "", stdio) {
+    match loader::load_and_run_linux_with_args_stdio(FILE, "driver-program", arguments, stdio) {
         Ok(id) => follow(id, output, stop),
         Err(why) => crate::serial_println!("Program: cannot be started, {}", why),
     }

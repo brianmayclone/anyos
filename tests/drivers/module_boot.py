@@ -66,13 +66,13 @@ def compile_template(work):
     source = subprocess.run([sys.executable, ROOT / "scripts/with_source.py"], check=True, capture_output=True,
                             text=True).stdout.strip()
     paths = {}
-    for name in ("SOURCE", "PROGRAM"):
-        paths[name] = work / f"{name.lower()}.c"
+    for name, file in (("SOURCE", "driver.c"), ("PROGRAM", "test.c"), ("TEST_HEADER", "test.h"), ("TEST_MAIN", "main.c")):
+        paths[name] = work / file
         paths[name].write_text(re.search(f'const {name}: &str = r#"(.*?)"#;', text, re.S)[1])
     subprocess.run(["clang", *FLAGS, "-I", ROOT / "drivers/module/include", '-DANYOS_MODULE="demo"',
                     f'-DANYOS_KERNEL="{source}"', "-c", paths["SOURCE"], "-o", work / "demo.mod"], check=True)
     subprocess.run(["gcc", "-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror", "-static", '-DDEVICE="/dev/demo"',
-                    paths["PROGRAM"], "-o", work / "demo-test"], check=True)
+                    paths["PROGRAM"], paths["TEST_MAIN"], "-o", work / "demo-test"], check=True)
     (work / "port").write_bytes(b"\xa0\x05")
     return [("driver-name", "string=demo"), ("driver", f"file={work / 'demo.mod'}"),
             ("driver-program", f"file={work / 'demo-test'}"), ("driver-port", f"file={work / 'port'}")]

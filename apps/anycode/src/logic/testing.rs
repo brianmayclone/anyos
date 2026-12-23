@@ -12,7 +12,7 @@ use super::lsp::{self, Position};
 use super::project::{Project, ProjectType};
 use super::tasks::{Task, TaskCategory};
 use super::test_list::{self, Case, Follower, Group, Kind, Package, Place, State, Tests};
-use super::{assist, commands, debugging, extensions, subsystem, workloads, workspace};
+use super::{assist, commands, debugging, driver_project, extensions, subsystem, workloads, workspace};
 use crate::app;
 use crate::ui::workloads_dialog;
 use crate::util::path;
@@ -97,6 +97,16 @@ fn cmake(project: &Project) -> bool {
     project.project_type == ProjectType::CMake && subsystem::managed(project)
 }
 
+/// A driver with a program that tests it.
+fn driver(project: &Project) -> bool {
+    project.driver_program && driver_project::can_test()
+}
+
+/// Programs in the test system of a driver cannot count.
+pub fn can_cover() -> bool {
+    app().current_project.as_ref().is_some_and(|p| !driver(p))
+}
+
 /// Looks through the sources again if somebody sees the result.
 pub fn changed() {
     app().testing.looked = false;
@@ -112,7 +122,7 @@ pub fn look_again() {
 }
 
 pub fn saved(file: &str) {
-    if matches!(path::extension(file), Some("rs" | "toml" | "txt" | "cmake")) {
+    if matches!(path::extension(file), Some("rs" | "toml" | "txt" | "cmake" | "c")) {
         changed();
     }
 }
@@ -133,10 +143,15 @@ pub fn look() {
     }
     let Some(project) = s.current_project.as_ref() else { return show() };
     let mut groups = Vec::new();
+    let list = |folder: &str| -> Vec<String> {
+        fs::read_dir(folder).map(|all| all.into_iter().map(|e| String::from(e.name.as_str())).filter(|n| n != "." && n != "..").collect()).unwrap_or_default()
+    };
+    if driver(project) {
+        let cases = test_list::driver_tests(&path::join(&project.root, "test"), &read, &list);
+        let title = project.driver.clone().unwrap_or_default();
+        groups.extend((!cases.is_empty()).then(|| Group { title, kind: Kind::Driver, cases }));
+    }
     if cargo(project) {
-        let list = |folder: &str| -> Vec<String> {
-            fs::read_dir(folder).map(|all| all.into_iter().map(|e| String::from(e.name.as_str())).filter(|n| n != "." && n != "..").collect()).unwrap_or_default()
-        };
         for package in packages(project) {
             groups.append(&mut test_list::rust_tests(&package, &read, &list));
         }
@@ -172,7 +187,7 @@ fn ctest(project: &Project) -> Option<Group> {
 /// Whether the tests of this project are ours to run.
 pub fn possible() -> bool {
     let s = app();
-    s.current_project.as_ref().is_some_and(|p| cargo(p) || cmake(p))
+    s.current_project.as_ref().is_some_and(|p| cargo(p) || cmake(p) || driver(p))
         || s.testing.tests.groups.iter().any(|g| matches!(g.kind, Kind::Extension(_)))
 }
 
@@ -197,6 +212,9 @@ pub fn run(chosen: Vec<Place>, how: How) {
         return status(t("Open a project before running tests"));
     };
     if commands::offer_missing_tools() {
+        return;
+    }
+    if how == How::Coverage && !can_cover() {
         return;
     }
     let everything = chosen.len() == s.testing.tests.places().count();
@@ -237,13 +255,17 @@ pub fn run(chosen: Vec<Place>, how: How) {
             }
             Kind::Cargo { .. } if !everything => cargo_steps(project, test_list::cargo_arguments(group, &cases), how, &mut steps),
             Kind::Cargo { .. } => {}
-            Kind::CTest if how == How::Debug => {
+            Kind::CTest | Kind::Driver if how == How::Debug => {
                 build_steps(&mut steps);
                 steps.push(Step::Debug((g, cases[0])));
             }
             Kind::CTest => {
                 let names = if cases.len() == group.cases.len() { Vec::new() } else { cases.iter().map(|c| group.cases[*c].name()).collect() };
                 ctest_steps(project, names, how, &mut steps);
+            }
+            Kind::Driver => {
+                build_steps(&mut steps);
+                steps.extend(driver_task(project, group, &cases).map(Step::Follow));
             }
         }
     }
@@ -335,6 +357,30 @@ fn ctest_steps(project: &Project, names: Vec<String>, how: How, steps: &mut Vec<
     );
     steps.extend(script_task(project, CMAKE_FOLDER, "test.sh", &script, "ctest").map(Step::Follow));
     steps.push(Step::Read(Kind::CTest));
+}
+
+/// The driver and its test program in a virtual machine.
+fn driver_task(project: &Project, group: &Group, chosen: &[usize]) -> Option<Task> {
+    /// The kernel takes 256 bytes, with the name of the command.
+    const MOST: usize = 235;
+    let name = project.driver.as_deref()?;
+    let start = format!("driver {} - ", driver_project::module(&project.root, name));
+    let options = test_list::driver_arguments(group, chosen);
+    let option = options.iter().find(|o| start.len() + o.len() <= MOST)?;
+    let mut task = Task::new("Test Driver", TaskCategory::Test, driver_project::TESTER, &format!("{start}{option}"), &project.root);
+    task.display_label = format!("avm driver ./build/{name}.mod {option}");
+    Some(task)
+}
+
+/// A crash of the test program or system, whose place was looked up later.
+pub fn crashed_at(file: &str, line: u32, message: &str) {
+    let testing = &mut app().testing;
+    let cases = testing.tests.groups.iter_mut().filter(|g| g.kind == Kind::Driver).flat_map(|g| &mut g.cases);
+    if let Some(case) = cases.filter(|c| c.state == State::Failed && c.failed_at.is_none()).last() {
+        case.failed_at = Some((file.into(), line));
+        case.message = message.into();
+        show();
+    }
 }
 
 /// Where these tests stand now. No names mean all.
@@ -497,6 +543,11 @@ fn debug(at: Place) {
             let folder = packages(project).into_iter().find(|p| p.name == *package).map_or(project.root.clone(), |p| p.root);
             let program = if program.starts_with('/') { native(program) } else { path::join(&project.root, program) };
             (program, format!("{ignored}--exact {} --nocapture --test-threads=1", case.name()), folder)
+        }
+        Kind::Driver => {
+            let module = driver_project::module(&project.root, project.driver.as_deref().unwrap_or_default());
+            let name = case.name();
+            return debugging::launch_driver_test(&module, &name);
         }
         _ => {
             let Some((program, arguments)) = case.command.split_first() else { return };

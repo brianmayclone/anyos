@@ -205,6 +205,7 @@ fn boot(input: &str) -> Result<()> {
         read_only: false,
         driver: profile.driver,
         program: "",
+        arguments: "",
         kernel_test: false,
     };
     let debugger = if profile.debug.is_empty() {
@@ -327,14 +328,16 @@ fn run() -> Result<()> {
         "boot"=>boot(input),
         "driver"=>{
             let mut tokens = anyos_std::args::tokenize(input);
-            let count = tokens.len();
-            tokens.retain(|t| t != "--test");
-            let test = tokens.len() != count;
+            // "--test" for all tests, "--test=a,b" for some
+            let chosen = |t: &str| t.strip_prefix("--test").filter(|t| t.is_empty() || t.starts_with('=')).map(|t| t.trim_start_matches('=').replace(',', " "));
+            let test = tokens.iter().find_map(|t| chosen(t));
+            tokens.retain(|t| chosen(t).is_none());
+            let test = test.as_deref();
             match &tokens[1..] {
                 [file] => driver_test::run(file, None, "", test),
                 [file, socket] => driver_test::run(file, Some(socket), "", test),
                 [file, none, recording] if none == "-" => driver_test::run(file, Some("-"), recording, test),
-                _ => Err("usage: avm driver FILE.mod [SOCKET | - [RECORDING]] [--test]"),
+                _ => Err("usage: avm driver FILE.mod [SOCKET | - [RECORDING]] [--test[=NAME,...]]"),
             }
         }
         "kernel"=>{

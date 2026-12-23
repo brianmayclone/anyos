@@ -646,7 +646,9 @@ fn poll_build_output() {
             s.output.append(&msg);
 
             // Parse diagnostics
-            if s.active_task_category == Some(tasks::TaskCategory::Run) {
+            let driver_test = s.active_task_category == Some(tasks::TaskCategory::Test)
+                && s.current_project.as_ref().is_some_and(|p| p.driver.is_some());
+            if driver_test || s.active_task_category == Some(tasks::TaskCategory::Run) {
                 s.diagnostics.parse_run(&s.build_output_buffer);
             } else {
                 s.diagnostics.parse_output(&s.build_output_buffer);
@@ -674,7 +676,7 @@ fn poll_build_output() {
             }
             logic::debugging::exited(exit_code);
             logic::profiling::ended();
-            if s.active_task_category == Some(tasks::TaskCategory::Run) {
+            if driver_test || s.active_task_category == Some(tasks::TaskCategory::Run) {
                 logic::crash_report::ended(&s.build_output_buffer);
             }
 

@@ -112,6 +112,7 @@ fn poll() {
     } else {
         tf("The system crashed after a call from {}", &[&at])
     };
+    super::testing::crashed_at(&first.file, first.line, &message);
     s.output.append("\n");
     s.output.append_line(t(match kernel {
         true => "Where the kernel was:",

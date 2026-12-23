@@ -30,6 +30,8 @@ pub enum Kind {
         choice: String,
     },
     CTest,
+    /// The program that tests a driver, in a virtual machine.
+    Driver,
     /// The number of a test controller of an extension.
     Extension(u32),
 }
@@ -557,6 +559,36 @@ fn cmake_command(text: &str) -> Option<(&str, Words<'_>, &str)> {
     }
 }
 
+// ── Drivers ────────────────────────────────────────────────────
+
+/// Every `TEST(name)` in the C files of a folder.
+pub fn driver_tests(folder: &str, read: &dyn Fn(&str) -> Option<String>, list: &dyn Fn(&str) -> Vec<String>) -> Vec<Case> {
+    let mut files: Vec<String> = list(folder).into_iter().filter(|f| f.ends_with(".c")).collect();
+    files.sort();
+    let mut cases = Vec::new();
+    for file in files.iter().map(|f| path::join(folder, f)) {
+        for (i, line) in read(&file).unwrap_or_default().lines().enumerate() {
+            let Some((name, _)) = line.strip_prefix("TEST(").and_then(|l| l.split_once(')')) else { continue };
+            let name = name.trim();
+            if cases.len() < MOST && !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                cases.push(Case::new(alloc::vec![name.into()], &file, i as u32 + 1));
+            }
+        }
+    }
+    cases
+}
+
+/// The option of `avm driver` for these tests, the shortest one last.
+pub fn driver_arguments(group: &Group, chosen: &[usize]) -> Vec<String> {
+    let names: Vec<String> = chosen.iter().filter_map(|c| group.cases.get(*c)).map(Case::name).collect();
+    let mut options = Vec::new();
+    if names.len() < group.cases.len() {
+        options.push(format!("--test={}", names.join(",")));
+    }
+    options.push("--test".into());
+    options
+}
+
 // ── Following a run ────────────────────────────────────────────
 
 /// Reads the output of a run line by line.
@@ -596,7 +628,7 @@ impl Follower {
     }
 
     fn take(&mut self, tests: &mut Tests, line: &str) {
-        if !self.cargo(tests, line) && !self.ctest(tests, line) {
+        if !self.cargo(tests, line) && !self.ctest(tests, line) && !self.driver(tests, line) {
             if let Some(case) = self.telling.and_then(|at| tests.case_mut(at)) {
                 // The place is shown on its own.
                 let place = panicked_at(line).filter(|_| case.failed_at.is_none());
@@ -750,6 +782,46 @@ impl Follower {
         true
     }
 
+    fn driver(&mut self, tests: &mut Tests, line: &str) -> bool {
+        let Some(group) = tests.groups.iter().position(|g| g.kind == Kind::Driver) else { return false };
+        if let Some(rest) = line.strip_prefix("test ") {
+            let (name, result) = rest.split_once(" ... ").map_or((rest, None), |(name, result)| (name, Some(result)));
+            if name.is_empty() || name.contains(' ') {
+                return false;
+            }
+            let at = tests.place(group, alloc::vec![name.into()]);
+            let case = &mut tests.groups[group].cases[at];
+            match result {
+                None => {
+                    case.result(State::Running);
+                    self.telling = Some((group, at));
+                }
+                Some(result) => {
+                    case.state = if result == "ok" { State::Passed } else { State::Failed };
+                    self.results += 1;
+                    self.telling = None;
+                }
+            }
+            return true;
+        }
+        let Some((place, what)) = line.split_once("error: ") else { return false };
+        let Some(case) = self.telling.and_then(|at| tests.case_mut(at)) else { return false };
+        if let Some((file, line)) = place.trim_end_matches([' ', ':']).rsplit_once(':').and_then(|(l, _)| l.rsplit_once(':')) {
+            if case.failed_at.is_none() {
+                case.failed_at = line.parse().ok().map(|line| (file.into(), line));
+            }
+            case.message.push_str(&format!("{what}\n"));
+        } else if place.is_empty() && (what.starts_with("The test program ") || what.starts_with("The test system crashed")) {
+            case.state = State::Failed;
+            case.message.push_str(&format!("{what}\n"));
+            self.results += 1;
+            self.telling = None;
+        } else {
+            return false;
+        }
+        true
+    }
+
     fn numbered(tests: &mut Tests, group: usize, id: u32, name: &str) -> usize {
         let cases = &mut tests.groups[group].cases;
         cases.iter().position(|c| c.id == id).unwrap_or_else(|| {
@@ -827,6 +899,28 @@ pub fn ctest_arguments(folder: &str, group: &Group, chosen: &[usize]) -> Vec<Str
 mod tests {
     use super::*;
     use alloc::collections::BTreeMap;
+
+    #[test]
+    fn tests_of_a_driver() {
+        let read = |f: &str| (f == "/p/test/a.c").then(|| String::from("#include \"test.h\"\nTEST(good)\n{\n}\nTEST(bad)\n// TEST(no)\nTEST(crash)\n"));
+        let list = |_: &str| alloc::vec![String::from("a.c"), "test.h".into()];
+        let cases = driver_tests("/p/test", &read, &list);
+        assert_eq!(cases.iter().map(|c| (c.name(), c.line)).collect::<Vec<_>>(), [("good".into(), 2), ("bad".into(), 5), ("crash".into(), 7)]);
+        let group = Group { title: "demo".into(), kind: Kind::Driver, cases };
+        assert_eq!(driver_arguments(&group, &[0, 2]), ["--test=good,crash", "--test"]);
+        assert_eq!(driver_arguments(&group, &[0, 1, 2]), ["--test"]);
+        let mut tests = Tests { groups: alloc::vec![group] };
+        let mut follower = Follower::default();
+        follower.text(&mut tests, "The driver is running.\ntest good\n5! = 120\ntest good ... ok\ntest bad\n\
+            test/a.c:6:1: error: x is not true\ntest bad ... FAILED\ntest crash\n\
+            error: The test program ended by signal 11.\nGoodbye\n");
+        follower.end(&mut tests);
+        let [good, bad, crash] = &tests.groups[0].cases[..] else { panic!() };
+        assert_eq!((good.state, good.message.as_str()), (State::Passed, "5! = 120"));
+        assert_eq!((bad.state, bad.message.as_str(), bad.failed_at.clone()), (State::Failed, "x is not true", Some(("test/a.c".into(), 6))));
+        assert_eq!((crash.state, crash.message.as_str()), (State::Failed, "The test program ended by signal 11."));
+        assert_eq!(follower.results, 3);
+    }
 
     fn rust(files: &[(&str, &str)]) -> Vec<Group> {
         let files: BTreeMap<String, String> = files.iter().map(|(n, t)| (format!("/p/{n}"), String::from(*t))).collect();

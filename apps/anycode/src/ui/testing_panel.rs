@@ -42,7 +42,8 @@ pub struct TestingPanel {
     run_one: ui::PlainButton,
     debug_one: ui::PlainButton,
     source: ui::PlainButton,
-    menus: [ui::ContextMenu; 2],
+    /// For groups and for tests, then the same without coverage.
+    menus: [ui::ContextMenu; 4],
     rows: Vec<Row>,
     /// What every row shows now.
     drawn: Vec<State>,
@@ -187,7 +188,8 @@ impl TestingPanel {
         detail.add(&message);
 
         let items = [t("Run"), t("Debug"), t("Run with Coverage"), t("Go to Source")];
-        let menus = [ui::ContextMenu::new(&[items[0], items[2]].join("|")), ui::ContextMenu::new(&items.join("|"))];
+        let menus = [ui::ContextMenu::new(&[items[0], items[2]].join("|")), ui::ContextMenu::new(&items.join("|")),
+            ui::ContextMenu::new(items[0]), ui::ContextMenu::new(&[items[0], items[1], items[3]].join("|"))];
         for menu in &menus {
             panel.add(menu);
         }
@@ -254,6 +256,12 @@ impl TestingPanel {
             2 => this().act(How::Coverage),
             _ => this().open(),
         });
+        self.menus[2].on_item_click(|_| this().act(How::Run));
+        self.menus[3].on_item_click(|e| match e.index {
+            0 => this().act(How::Run),
+            1 => this().act(How::Debug),
+            _ => this().open(),
+        });
     }
 
     fn chosen(&self) -> Option<Row> {
@@ -299,7 +307,7 @@ impl TestingPanel {
 
         self.run.set_enabled(possible && !running);
         self.again.set_enabled(failed > 0 && !running);
-        self.coverage.set_enabled(possible && !running);
+        self.coverage.set_enabled(possible && !running && testing::can_cover());
         self.stop.set_enabled(running);
         self.refresh.set_enabled(!running);
 
@@ -381,9 +389,10 @@ impl TestingPanel {
             Some(parent) => self.tree.add_child(parent, text),
             None => self.tree.add_root(text),
         };
+        let menus = if testing::can_cover() { &self.menus[..2] } else { &self.menus[2..] };
         match &row {
-            Row::Folder(_) => self.tree.set_node_menu(node, &self.menus[0]),
-            Row::Test(_) => self.tree.set_node_menu(node, &self.menus[1]),
+            Row::Folder(_) => self.tree.set_node_menu(node, &menus[0]),
+            Row::Test(_) => self.tree.set_node_menu(node, &menus[1]),
             _ => {}
         }
         if matches!(row, Row::Folder(_) | Row::Test(_)) {

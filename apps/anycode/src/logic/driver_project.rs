@@ -49,12 +49,14 @@ pub fn module_name(project: &str) -> String {
 }
 
 /// File names below the project folder and their content.
-pub fn files(name: &str) -> [(&'static str, String); 6] {
+pub fn files(name: &str) -> [(&'static str, String); 8] {
     [
         ("Makefile", MAKEFILE.replace("@NAME@", name)),
         ("src/driver.c", String::from(SOURCE)),
         ("compile_flags.txt", format!("{}\n-DANYOS_MODULE=\"{name}\"\n", FLAGS.replace(' ', "\n"))),
         ("test/test.c", String::from(PROGRAM)),
+        ("test/test.h", String::from(TEST_HEADER)),
+        ("test/main.c", String::from(TEST_MAIN)),
         // The editor takes the nearest of these files.
         ("test/compile_flags.txt", format!("-std=gnu11\n-Wall\n-Wextra\n-DDEVICE=\"/dev/{name}\"\n")),
         (".gitignore", String::from("/build/\n/sdk/\n")),
@@ -388,24 +390,20 @@ int anyos_module_exit(void)
 }
 "#;
 
-const PROGRAM: &str = r#"/* Uses the driver like any other Linux program. The test has succeeded when
- * main returns 0. "Run Test Program" starts both in a virtual machine. */
+const PROGRAM: &str = r#"/* Uses the driver like any other Linux program. "Run Test Program" runs all
+ * tests in a virtual machine, and the test view also runs single ones. */
 #include <errno.h>
 #include <fcntl.h>
-#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include "test.h"
 
-static int failures;
-
-/* A mistake appears in the list of problems and leads to this line. */
-#define CHECK(condition) \
-	do { \
-		if (!(condition)) { \
-			printf("%s:%d:1: error: %s is not true\n", __FILE__, __LINE__, #condition); \
-			failures++; \
-		} \
-	} while (0)
+static int open_device(void)
+{
+	int file = open(DEVICE, O_RDWR);
+	CHECK(file >= 0);
+	return file;
+}
 
 /* Writes a number and compares the answer. */
 static void check(int file, const char *number, const char *expected)
@@ -420,24 +418,106 @@ static void check(int file, const char *number, const char *expected)
 	CHECK(read(file, answer, sizeof answer) == 0);
 }
 
-int main(void)
+TEST(factorials)
 {
-	int file = open(DEVICE, O_RDWR);
-	if (file < 0) {
-		perror(DEVICE);
-		return 1;
-	}
+	int file = open_device();
+
 	check(file, "0", "1");
 	check(file, "5", "120");
 	check(file, "12", "479001600");
+	close(file);
+}
 
-	/* The driver has to refuse what it cannot do. */
+/* The driver has to refuse what it cannot do. */
+TEST(wrong_numbers)
+{
+	int file = open_device();
+
 	CHECK(write(file, "13", 2) == -1 && errno == EINVAL);
 	CHECK(write(file, "abc", 3) == -1 && errno == EINVAL);
+	close(file);
+}
+
+TEST(wrong_address)
+{
+	int file = open_device();
 	void *volatile nowhere = (void *)8;
+
 	CHECK(write(file, nowhere, 2) == -1 && errno == EFAULT);
 	close(file);
-	return failures != 0;
+}
+"#;
+
+const TEST_HEADER: &str = r#"/* TEST(name) { ... } makes a test, in any file of this folder. It has
+ * succeeded when no CHECK in it has failed. */
+#pragma once
+#include <stdio.h>
+
+struct test {
+	const char *name;
+	void (*run)(void);
+	struct test *next;
+};
+void add_test(struct test *test);
+extern int failures;
+
+#define TEST(NAME) \
+	static void test_##NAME(void); \
+	__attribute__((constructor)) static void add_##NAME(void) \
+	{ \
+		static struct test test = { #NAME, test_##NAME, NULL }; \
+		add_test(&test); \
+	} \
+	static void test_##NAME(void)
+
+/* A mistake appears in the list of problems and leads to this line. */
+#define CHECK(condition) \
+	do { \
+		if (!(condition)) { \
+			printf("%s:%d:1: error: %s is not true\n", __FILE__, __LINE__, #condition); \
+			failures++; \
+		} \
+	} while (0)
+"#;
+
+const TEST_MAIN: &str = r#"/* Runs the tests that the arguments name, or all of them. anyCode reads the
+ * lines that begin with "test". */
+#include <string.h>
+#include "test.h"
+
+int failures;
+static struct test *first, **last = &first;
+
+void add_test(struct test *test)
+{
+	*last = test;
+	last = &test->next;
+}
+
+static int chosen(const char *name, int count, char **names)
+{
+	for (int i = 0; i < count; i++)
+		if (strcmp(name, names[i]) == 0)
+			return 1;
+	return count == 0;
+}
+
+int main(int count, char **names)
+{
+	int failed = 0;
+
+	/* Nothing is lost when a test crashes. */
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	for (struct test *test = first; test; test = test->next) {
+		if (!chosen(test->name, count - 1, names + 1))
+			continue;
+		failures = 0;
+		printf("test %s\n", test->name);
+		test->run();
+		printf("test %s ... %s\n", test->name, failures ? "FAILED" : "ok");
+		failed |= failures != 0;
+	}
+	return failed;
 }
 "#;
 
