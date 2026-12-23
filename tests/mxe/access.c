@@ -105,7 +105,11 @@ static void attack(void) {
   CHECK(raw(165, 0, 0, 0) == -38);                     /* mount */
   CHECK(raw(161, (long)"/tmp", 0, 0) == -38);          /* chroot */
   CHECK(raw(101, 0, 0, 0) == -38);                     /* ptrace */
-  CHECK(raw(0x41595043, 0, 0, 0) == -38);
+  /* Sound: output only, from memory of the program, in small parts. */
+  CHECK(raw(0x41595043, 3, 0, 0) == -38 && raw(0x41595043, -1, 0, 0) == -38);
+  CHECK(raw(0x41595043, 1, 0xffffffff80000000, 64) < 0);
+  CHECK(raw(0x41595043, 1, (long)in, 4097) < 0);
+  CHECK(raw(0x41594750, 0, 0, 0) == -38 && raw(0x4159564e, 0, 0, 0) == -38); /* graphics card */
   CHECK(raw(56, 0x10000000, 0, 0) == -38);             /* new user namespace */
   char *args[] = {"ls", 0};
   CHECK(raw(59, (long)"/System/bin/ls", (long)args, (long)environ) == -13);
