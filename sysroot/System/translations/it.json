@@ -1917,5 +1917,7 @@
   "It was built for another version of anyOS": "È stato compilato per un’altra versione di anyOS",
   "Build and install it again": "Compilalo e installalo di nuovo",
   "Its file was changed or is missing": "Il suo file è stato modificato o manca",
-  "Install it again": "Installalo di nuovo"
+  "Install it again": "Installalo di nuovo",
+  "Show Output": "Mostra output",
+  "This driver has not printed anything since the computer started.": "Questo driver non ha mostrato nulla dall’avvio del computer."
 }

@@ -457,6 +457,7 @@ The 40-byte buffer holds the lengths of name, file and reply room (u32 each),
 | `0x0717` | Installs a driver for the next start. 0, or an error with a sentence in the reply |
 | `0x0718` | Removes a driver. A running one stays until the next start |
 | `0x0719` | Length of the list: name, state, reason and `awake` if it prevents sleep, separated by tabs. For everybody |
+| `0x071A` | Length of the last lines that a driver printed: milliseconds and text, separated by a tab. For everybody |
 
 The first two need root or the approval `Action::OwnDrivers` of an
 administrator. `/System/bin/driverctl install FILE.mod`, `remove NAME` and

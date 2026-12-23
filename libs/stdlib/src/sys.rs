@@ -1257,6 +1257,14 @@ pub fn own_drivers() -> Result<alloc::string::String, i32> {
     let text = text.get(..usize::try_from(n).map_err(|_| n)?).unwrap_or(&[]);
     Ok(alloc::string::String::from_utf8_lossy(text).into_owned())
 }
+/// The last lines that a driver of the owner printed: milliseconds since the
+/// start of the system, a tab and the text.
+pub fn own_driver_log(name: &str) -> alloc::string::String {
+    let mut text = alloc::vec![0u8; 64 * 1024];
+    let n = own_driver(0x071a, name, &[], &mut text);
+    let text = usize::try_from(n).ok().and_then(|n| text.get(..n)).unwrap_or(&[]);
+    alloc::string::String::from_utf8_lossy(text).into_owned()
+}
 
 /// Start the Windows driver package that was installed for a PCI function.
 /// Requires UID 0 and CAP_DEVICE. Zero: started. -95: the device keeps its

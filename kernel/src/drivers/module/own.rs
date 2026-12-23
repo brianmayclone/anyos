@@ -9,10 +9,10 @@ use super::{live, services};
 use crate::{
     crypto::sha256::sha256_hex,
     fs::{file::{FileFlags, FileType}, vfs},
-    sync::mutex::Mutex,
+    sync::{mutex::Mutex, spinlock::Spinlock},
 };
 use alloc::{format, string::String, vec::Vec};
-use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use live::{EINVAL, EIO, ENOENT};
 
 #[path = "../../../../drivers/module/trial.rs"]
@@ -232,6 +232,74 @@ pub fn leaving() {
     if let Some(Some(drivers)) = DRIVERS.try_lock().as_deref_mut() {
         finish(drivers, true);
     }
+}
+
+// ---- what own drivers print ----
+
+const LOG: usize = 64 << 10;
+/// "NAME, tab, milliseconds, tab, text" in every line. The kernel log is short
+/// and also holds everything else.
+struct Log {
+    bytes: [u8; LOG],
+    /// Since the start of the system, the end wraps around.
+    written: usize,
+}
+static PRINTED: Spinlock<Log> = Spinlock::new(Log { bytes: [0; LOG], written: 0 });
+/// Own drivers are loaded last, so they lie behind this address.
+static BEHIND: AtomicU64 = AtomicU64::new(u64::MAX);
+
+pub(super) fn loaded_at(base: u64) {
+    BEHIND.fetch_min(base, Relaxed);
+}
+/// `name` is the text in the driver itself. Also runs in interrupts.
+pub(super) fn record(name: &str, text: &str) {
+    if (name.as_ptr() as u64) < BEHIND.load(Relaxed) {
+        return;
+    }
+    let mut line = Line(PRINTED.lock());
+    let _ = core::fmt::write(&mut line, format_args!("{}\t{}\t", name, now()));
+    for part in text.trim_end().split('\n') {
+        let _ = core::fmt::write(&mut line, format_args!("{} ", part));
+    }
+    let _ = core::fmt::write(&mut line, format_args!("\n"));
+}
+struct Line<'a>(crate::sync::spinlock::SpinlockGuard<'a, Log>);
+impl core::fmt::Write for Line<'_> {
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+        for &byte in text.as_bytes() {
+            let at = self.0.written % LOG;
+            self.0.bytes[at] = byte;
+            self.0.written = self.0.written.wrapping_add(1);
+        }
+        Ok(())
+    }
+}
+/// The last lines of one driver that fit: milliseconds, tab, text.
+pub fn printed(name: &str, room: usize) -> String {
+    let mut bytes = alloc::vec![0u8; LOG];
+    let written = {
+        let log = PRINTED.lock();
+        bytes.copy_from_slice(&log.bytes);
+        log.written
+    };
+    if written > LOG {
+        bytes.rotate_left(written % LOG);
+    } else {
+        bytes.truncate(written);
+    }
+    let all = String::from_utf8_lossy(&bytes);
+    let own = |line: &str| line.split_once('\t').filter(|(n, _)| *n == name).map(|(_, rest)| format!("{}\n", rest.trim_end()));
+    let mut lines: Vec<String> = Vec::new();
+    let mut size = 0;
+    for line in all.lines().rev().filter_map(own) {
+        size += line.len();
+        if size > room {
+            break;
+        }
+        lines.push(line);
+    }
+    lines.reverse();
+    lines.concat()
 }
 
 // ---- requests of the administrator ----

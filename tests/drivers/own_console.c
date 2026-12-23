@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 enum { WRITE = 2, READ, OPEN, CLOSE, SLEEP = 8, DEVIOCTL = 21, SPAWN = 710, AUTHENTICATE = 223, CHMOD, SHUTDOWN = 282,
-       VERBOSE = 283, INSTALL = 0x717, REMOVE, LIST };
+       VERBOSE = 283, INSTALL = 0x717, REMOVE, LIST, PRINTED };
 
 static long call(long n, long a, long b, long c)
 {
@@ -73,6 +73,7 @@ static void run(char *word)
 		break;
 	case 'r': say(own(REMOVE, name, 0) ? "missing" : "removed", name); break;
 	case 'l': own(LIST, "", 0); say("list", reply); break;
+	case 'p': own(PRINTED, name, 0); say("printed", reply); break;
 	case 'a': say(call(AUTHENTICATE, (long)"root", (long)"", 0) ? "stranger" : "signed-in", ""); break;
 	case 'o': call(CHMOD, (long)"/System/Drivers/dev/list", 0xfff, 0); say("opened", ""); break;
 	case 's':
@@ -80,7 +81,11 @@ static void run(char *word)
 			code = code * 10 + *name - '0';
 		call(SLEEP, code * 1000, 0, 0);
 		break;
-	case 'b': say("restart", ""); call(SHUTDOWN, 1, 0, 0);
+	case 'b':
+		say("restart", "");
+		/* The log goes out in the background, a restart does not wait for it. */
+		call(SLEEP, 500, 0, 0);
+		call(SHUTDOWN, 1, 0, 0);
 	}
 }
 

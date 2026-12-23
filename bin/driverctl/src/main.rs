@@ -13,6 +13,7 @@ const USAGE: &str = "driverctl - Install and load drivers under development
 Usage: driverctl install FILE.mod   Use it from the next start of this computer
        driverctl remove NAME        No longer start it
        driverctl list               Show the installed drivers
+       driverctl log NAME           Show what a driver printed
 
 If the computer crashes with a new driver, the next start leaves it out.
 Text mode in the start menu starts without installed drivers.
@@ -35,6 +36,14 @@ fn main() {
         ["list"] => list(),
         // The same for programs.
         ["states"] => sys::own_drivers().map(|list| anyos_std::print!("{}", list)).is_ok(),
+        ["log", name] => {
+            for line in sys::own_driver_log(name).lines() {
+                let (ms, text) = line.split_once('\t').unwrap_or(("0", line));
+                let ms = ms.parse::<u32>().unwrap_or(0);
+                println!("{:>6}.{:03}  {}", ms / 1000, ms % 1000, text);
+            }
+            true
+        }
         ["load", file] => load(file),
         ["unload", name] => unload(name),
         ["status", name] => {

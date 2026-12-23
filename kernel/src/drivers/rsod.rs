@@ -378,6 +378,11 @@ pub fn show_exception(frame: &InterruptFrame, exception_name: &str) {
 
     w.begin_report("anyOS stopped  /  CPU exception");
     let _ = writeln!(w, "Error: {} (vector {})", exception_name, frame.int_no);
+    #[cfg(target_arch = "x86_64")]
+    if let Some((name, at)) = crate::drivers::module::live::module_at(frame.rip) {
+        let _ = writeln!(w, "In the driver: {} + {:#x}", name, at);
+        crate::serial_println!("  In the driver: {} + {:#x}", name, at);
+    }
     w.blank_line();
 
     w.large = false;

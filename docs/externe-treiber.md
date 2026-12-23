@@ -61,6 +61,7 @@ Computer …“ oder im Terminal:
 ```
 driverctl install build/meintreiber.mod
 driverctl list
+driverctl log meintreiber
 driverctl remove meintreiber
 ```
 
@@ -77,10 +78,15 @@ Der Treiber startet ab dem nächsten Systemstart, nach allen Treibern von anyOS.
   Ausschalten. Stürzt der Computer vorher ab oder geht der Strom weg, startet
   er beim nächsten Mal ohne die Treiber auf Probe. Sie bleiben gesperrt, bis
   sie erneut installiert werden.
+- Der Absturzbildschirm und das Kernelprotokoll nennen den Treiber und die
+  Stelle darin, wenn der Fehler in seinem Code auftrat.
 - Meldet er beim Start einen Fehler, wird er ebenfalls gesperrt. `driverctl
   list` und anyCode nennen den Grund.
 - Im Textmodus des Startmenüs und bei der Installation von anyOS wird kein
   selbst entwickelter Treiber geladen.
+- Was er mit `ak_log` ausgibt, zeigen `driverctl log` und die Liste in anyCode,
+  solange der Computer läuft. Aufgehoben werden die letzten 64 KiB aller
+  selbst entwickelten Treiber zusammen.
 - Ohne `ak_power` verhindert er, dass der Computer schläft. Die Liste zeigt das.
 
 Die Dateien liegen in `/System/Drivers/dev`, nur der Kernel schreibt dort.

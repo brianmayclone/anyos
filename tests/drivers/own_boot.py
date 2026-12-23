@@ -2,7 +2,7 @@
 """Install own drivers in small anyOS guests and start them again and again.
 
 Every case has its own disk and a plan with one line for each start: iNAME
-installs /mods/NAME.mod, rNAME removes, l lists, a signs in, o makes the list
+installs /mods/NAME.mod, rNAME removes, l lists, pNAME shows what it printed, a signs in, o makes the list
 writable for everyone, sN waits N seconds and b restarts in an orderly way. An
 expectation is a list of texts that the kernel log of a start has to contain,
 in this order. "!TEXT" must not appear. The power is cut when the last text
@@ -30,12 +30,12 @@ CASES = {
     "restart": [
         ("igood itaken iforeign l b", ["installed-good", "refused-A_driver_of_anyOS", "refused-It_was_built_for_another",
                                        "list-good_waiting", "restart"]),
-        ("s2 l b", [STARTS, "sees only its device", "list-good_running", "restart"]),
+        ("s2 l pgood b", [STARTS, "sees only its device", "list-good_running", r"printed-\d+_sees_only_its_device", "restart"]),
         ("s2 l rgood l b", [STARTS, "list-good_running", "removed-good", "list-'", "restart"]),
         ("l", ["!" + STARTS, "list-'", "DONE"])],
     "crash": [
         ("igood icrashes b", ["installed-crashes", "restart"]),
-        (None, [STARTS, r"KERNEL PANIC|EXCEPTION"]),
+        (None, [STARTS, r"In the driver: crashes \+ 0x", "EXCEPTION"]),
         ("l b", ["!" + STARTS, "list-good_blocked_" + CRASHED + ".*crashes_blocked_" + CRASHED, "restart"]),
         ("igood l b", ["!" + STARTS, "installed-good", "list-crashes_blocked.*good_waiting", "restart"]),
         ("s2 l", [STARTS, "list-crashes_blocked.*good_running", "DONE"])],

@@ -70,6 +70,7 @@ unsafe extern "C" fn ak_log(line: *const c_char) {
 }
 unsafe extern "C" fn ak_log_from(module: *const c_char, line: *const c_char) {
     crate::serial_println!("[module {}] {}", text(module), text(line));
+    super::own::record(text(module), text(line));
 }
 
 const HEADER: usize = 16;

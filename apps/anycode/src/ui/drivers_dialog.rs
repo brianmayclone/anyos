@@ -23,6 +23,7 @@ enum Job {
     List,
     Install,
     Remove,
+    Output,
 }
 
 /// The running tool and the pipe with its output.
@@ -161,6 +162,7 @@ fn begin(job: Job, argument: &str) {
         Job::List => String::from("states"),
         Job::Install => format!("install {argument}"),
         Job::Remove => format!("remove {argument}"),
+        Job::Output => format!("log {argument}"),
     };
     d.output.clear();
     let pipe = ipc::pipe_create("anycode:drivers");
@@ -172,7 +174,7 @@ fn begin(job: Job, argument: &str) {
     }
     if d.tool.is_none() {
         say(t("The drivers of this computer cannot be changed."), true);
-    } else if job != Job::List {
+    } else if matches!(job, Job::Install | Job::Remove) {
         say(t("Waiting for permission..."), false);
     }
     enable();
@@ -205,6 +207,20 @@ fn poll() {
     if job == Job::List {
         fill(&output);
         return enable();
+    }
+    if job == Job::Output {
+        if output.trim().is_empty() {
+            say(t("This driver has not printed anything since the computer started."), false);
+            return enable();
+        }
+        ui::Window::from_id(d.window).destroy();
+        closed();
+        let panel = &mut crate::app().output;
+        panel.show_output();
+        for line in output.lines() {
+            panel.append_line(line);
+        }
+        return;
     }
     let error = output.lines().find_map(|l| l.strip_prefix("error: "));
     let sleep = output.contains("cannot sleep");
@@ -272,7 +288,7 @@ fn fill(output: &str) {
         }
         let row = ui::View::new();
         row.set_dock(ui::DOCK_TOP);
-        let room = INNER - 46 - 48;
+        let room = INNER - 46 - 84;
         let lines = wrap(&text, room, 12, 2);
         row.set_size(INNER, 38 + lines.len() as u32 * 17);
         row.set_color(tc.editor_bg);
@@ -295,13 +311,17 @@ fn fill(output: &str) {
         for (i, line) in lines.iter().enumerate() {
             label(line, 29 + i as i32 * 17, 12, tc.text_secondary);
         }
-        let remove = ui::PlainButton::new("");
-        remove.set_position(INNER as i32 - 44, 13);
-        remove.set_size(30, 30);
-        remove.set_system_icon("trash", ui::IconType::Outline, tc.text_secondary, 18);
-        remove.set_tooltip(&tf("Remove {}", &[&name]));
-        let name = String::from(name);
-        remove.on_click(move |_| begin(Job::Remove, &name));
-        row.add(&remove);
+        let button = |right: i32, icon: &str, tip: &str, job: Job| {
+            let button = ui::PlainButton::new("");
+            button.set_position(INNER as i32 - right, 13);
+            button.set_size(30, 30);
+            button.set_system_icon(icon, ui::IconType::Outline, tc.text_secondary, 18);
+            button.set_tooltip(tip);
+            let name = String::from(name);
+            button.on_click(move |_| begin(job, &name));
+            row.add(&button);
+        };
+        button(80, "file-text", t("Show Output"), Job::Output);
+        button(44, "trash", &tf("Remove {}", &[&name]), Job::Remove);
     }
 }

@@ -3922,5 +3922,7 @@
   "It was built for another version of anyOS": "Er wurde für eine andere Version von anyOS erstellt",
   "Build and install it again": "Erstelle und installiere ihn neu",
   "Its file was changed or is missing": "Seine Datei wurde geändert oder fehlt",
-  "Install it again": "Installiere ihn neu"
+  "Install it again": "Installiere ihn neu",
+  "Show Output": "Ausgabe anzeigen",
+  "This driver has not printed anything since the computer started.": "Dieser Treiber hat seit dem Start des Computers nichts ausgegeben."
 }

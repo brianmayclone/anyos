@@ -1917,5 +1917,7 @@
   "It was built for another version of anyOS": "Er isch für en anderi Version vo anyOS erstellt worde",
   "Build and install it again": "Erstell und installier en neu",
   "Its file was changed or is missing": "Sini Datei isch gänderet worde oder fählt",
-  "Install it again": "Installier en neu"
+  "Install it again": "Installier en neu",
+  "Show Output": "Uusgab aazeige",
+  "This driver has not printed anything since the computer started.": "De Triiber het sit em Start vom Computer nüt usgää."
 }

@@ -176,6 +176,9 @@ pub(super) fn start(name: &str, image: Image, own: bool) {
         before,
         own,
     }));
+    if own {
+        super::own::loaded_at(module.image.base);
+    }
     PAST.lock().retain(|p| p.0 != name);
     LOADED.lock().push(module);
     host::loaded(name, &module.image.sections);
@@ -265,6 +268,16 @@ pub fn enabled() -> bool {
 
 fn find(name: &str) -> Option<&'static Loaded> {
     LOADED.lock().iter().copied().find(|m| m.name == name)
+}
+/// The module at an address and the offset in it. For the report of a crash,
+/// so it never waits.
+pub fn module_at(address: u64) -> Option<(&'static str, u64)> {
+    let loaded = LOADED.try_lock()?;
+    let inside = |m: &&&'static Loaded| {
+        m.range().contains(&address)
+    };
+    let module: &'static Loaded = loaded.iter().find(inside)?;
+    Some((&module.name, address - module.image.base))
 }
 fn past(name: &str, state: &str, detail: &str) {
     let mut past = PAST.lock();

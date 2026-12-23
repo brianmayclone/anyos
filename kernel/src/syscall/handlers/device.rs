@@ -139,11 +139,12 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
                     }
                 }
             }
-            // Own drivers: install one from memory, remove it, list all. The
+            // Own drivers: install one from memory, remove it, list all,
+            // read what one printed. The
             // reply is text. A negative result comes with a reason.
-            0x0717..=0x0719 => {
+            0x0717..=0x071a => {
                 use crate::{drivers::module::own, syscall::handlers::authorization};
-                if cmd != 0x0719 && !authorization::allowed(authorization::OWN_DRIVERS) { return (-13i32) as u32; }
+                if cmd < 0x0719 && !authorization::allowed(authorization::OWN_DRIVERS) { return (-13i32) as u32; }
                 let Some(req) = copy_user_bytes(arg, 40, 40) else { return (-14i32) as u32; };
                 let word = |at: usize| u32::from_le_bytes(req[at..at + 4].try_into().unwrap()) as usize;
                 let pointer = |at: usize| u64::from_le_bytes(req[at..at + 8].try_into().unwrap());
@@ -157,6 +158,10 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
                 }
                 let Some(name) = copy_user_bytes(pointer(16), word(0), 64) else { return (-22i32) as u32; };
                 let Ok(name) = core::str::from_utf8(&name) else { return (-22i32) as u32; };
+                if cmd == 0x071a {
+                    let text = own::printed(name, word(8).min(64 << 10));
+                    return if reply(&text) { text.len() as u32 } else { (-14i32) as u32 };
+                }
                 if cmd == 0x0718 {
                     return own::remove(name) as u32;
                 }

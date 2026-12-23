@@ -1917,5 +1917,7 @@
   "It was built for another version of anyOS": "Il a été compilé pour une autre version d’anyOS",
   "Build and install it again": "Compilez-le et réinstallez-le",
   "Its file was changed or is missing": "Son fichier a été modifié ou est manquant",
-  "Install it again": "Réinstallez-le"
+  "Install it again": "Réinstallez-le",
+  "Show Output": "Afficher la sortie",
+  "This driver has not printed anything since the computer started.": "Ce pilote n’a rien affiché depuis le démarrage de l’ordinateur."
 }
