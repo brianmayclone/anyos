@@ -31,6 +31,11 @@ API(void *) MapViewOfFileEx(H, U, U, U, H, void *);
 API(void *) MapViewOfFileFromApp(H, U, uint64_t, H);
 API(int) UnmapViewOfFile(const void *);
 API(void *) VirtualAlloc(void *, H, U, U);
+API(H) CreateFileW(const W *, U, U, void *, U, U, H);
+API(U) GetFileSize(H, U *);
+API(int) ReadFile(H, void *, U, U *, void *);
+API(U) SetFilePointer(H, int, int *, U);
+API(int) DeleteFileW(const W *);
 API(long) PathCchRemoveFileSpec(W *, H);
 API(long) PathCchRemoveBackslash(W *, H);
 API(int) SetEnvironmentVariableA(const char *, const char *);
@@ -118,6 +123,23 @@ static void views(void) {
     CHECK(26, UnmapViewOfFile((void *)a) && UnmapViewOfFile((void *)b) && CloseHandle(section));
 }
 
+// A writable section larger than its file extends the file with zeros.
+static void growth(void) {
+    static const W name[] = L"C:\\Windows\\Temp\\wxe-grow.bin";
+    H file = CreateFileW(name, 0xc0000000, 0, NULL, 2, 0x80, 0);
+    CHECK(60, file != (H)-1 && !CreateFileMappingW(file, NULL, 4, 0, 0, NULL) && GetLastError() == 1006);
+    CHECK(61, !CreateFileMappingW(file, NULL, 2, 0, 0x3000, NULL) && GetLastError() == 8 && !GetFileSize(file, NULL));
+    H section = CreateFileMappingW(file, NULL, 4, 0, 0x3004, NULL);
+    CHECK(62, section && GetFileSize(file, NULL) == 0x3004);
+    U *view = MapViewOfFileEx(section, 2, 0, 0, 0, NULL), value = 1, got = 0;
+    CHECK(63, view && !view[0] && !view[0xc00]);
+    view[0xc00] = 0x12345678;
+    CHECK(64, UnmapViewOfFile(view) && CloseHandle(section));
+    CHECK(65, SetFilePointer(file, 0x3000, NULL, 0) == 0x3000 && ReadFile(file, &value, 4, &got, NULL) && got == 4 &&
+              value == 0x12345678);
+    CHECK(66, CloseHandle(file) && DeleteFileW(name));
+}
+
 static void paths(void) {
     W a[] = L"C:\\dir\\file.txt", b[] = L"C:\\file", c[] = L"C:\\dir\\", root[] = L"C:\\", value[8];
     CHECK(30, !PathCchRemoveFileSpec(a, 16) && same(a, L"C:\\dir"));
@@ -154,6 +176,7 @@ void mainCRTStartup(void) {
     numbers();
     paths();
     views();
+    growth();
     functions();
     pool();
     ExitProcess(0);

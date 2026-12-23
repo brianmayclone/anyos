@@ -271,9 +271,18 @@ fn file_section(
     if !flags.read || (writable && !flags.write) {
         return Err(5);
     }
-    let (kind, len, _, _) = vfs::fstat(id).map_err(|_| 6u32)?;
-    if kind != crate::fs::file::FileType::Regular || limit > len {
+    let (kind, mut len, _, _) = vfs::fstat(id).map_err(|_| 6u32)?;
+    if kind != crate::fs::file::FileType::Regular {
         return Err(87);
+    }
+    if limit > len {
+        // A writable section extends the file with zeros. Other sections
+        // cannot be larger than the file: ERROR_NOT_ENOUGH_MEMORY.
+        if !writable || limit > vfs::shm::MAX_SHM_BYTES {
+            return Err(8);
+        }
+        vfs::ftruncate_to(id, limit).map_err(files::file_error)?;
+        len = limit;
     }
     if len == 0 {
         return Err(1006);

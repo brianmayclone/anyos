@@ -1138,7 +1138,7 @@ pub(super) fn temp_file(dir: u64, prefix: u64, unique: u32, out: u64) -> Result<
     Err(80)
 }
 
-fn file_error(error: crate::fs::vfs::FsError) -> u32 {
+pub(super) fn file_error(error: crate::fs::vfs::FsError) -> u32 {
     use crate::fs::vfs::FsError;
     match error {
         FsError::NotFound => 2,
