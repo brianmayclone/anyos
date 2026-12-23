@@ -127,6 +127,11 @@ impl TextArea {
     }
 
     /// Auto-scroll to bottom (for output append use case).
+    /// The area may have grown since `scroll_y` was set.
+    fn scroll(&self) -> i32 {
+        self.scroll_y.min(self.max_scroll())
+    }
+
     pub fn scroll_to_bottom(&mut self) {
         self.scroll_y = self.max_scroll();
     }
@@ -224,7 +229,7 @@ impl TextArea {
         } else {
             crate::theme::scale_i32(6)
         };
-        let rel_y = (ly - pad_y + crate::theme::scale_i32(self.scroll_y)).max(0);
+        let rel_y = (ly - pad_y + crate::theme::scale_i32(self.scroll())).max(0);
         let line = (rel_y / lh).max(0) as usize;
         let line = line.min(self.line_count().saturating_sub(1));
         let (start, end) = self.line_bounds(line);
@@ -365,11 +370,7 @@ impl Control for TextArea {
         } else {
             crate::theme::scale_i32(6)
         };
-        let scaled_scroll_y = crate::theme::scale_i32(if self.aligned() {
-            self.scroll_y.min(self.max_scroll())
-        } else {
-            self.scroll_y
-        });
+        let scaled_scroll_y = crate::theme::scale_i32(self.scroll());
         let text = &self.text_base.text;
 
         let selection = if self.has_selection() {

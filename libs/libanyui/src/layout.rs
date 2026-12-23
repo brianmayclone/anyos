@@ -226,7 +226,18 @@ fn layout_once(controls: &mut Vec<Box<dyn Control>>, id: ControlId) {
                 .unwrap_or(false)
         });
         if has_auto_size_child {
+            let size = |controls: &Vec<Box<dyn Control>>, cid| {
+                find_idx(controls, cid).map(|ci| (controls[ci].base().w, controls[ci].base().h))
+            };
+            let before: Vec<_> = children.iter().map(|&cid| size(controls, cid)).collect();
             dock_layout(controls, idx, &children);
+            // The real heights leave a sibling more or less room. Its content
+            // was arranged for the old size.
+            for (&cid, old) in children.iter().zip(before) {
+                if size(controls, cid) != old {
+                    perform_layout(controls, cid);
+                }
+            }
         }
     }
 
