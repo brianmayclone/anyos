@@ -111,7 +111,7 @@ Expected lxe behavior:
 
 ```text
 sysname = Linux
-release = 3.2.0-lxe
+release = 6.1.0-lxe
 machine = x86_64
 ```
 

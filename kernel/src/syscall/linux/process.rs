@@ -1314,6 +1314,10 @@ pub(super) fn linux_times(tms_ptr: u64) -> u64 {
     crate::arch::hal::timer_current_ticks() as u64
 }
 
+/// The kernel of Debian bookworm, whose programs LXE runs. Chromium for example
+/// only uses getrandom from 3.17 on, and its sandbox denies the alternative.
+pub(super) const RELEASE: &str = "6.1.0-lxe";
+
 pub(super) fn linux_uname(buf_ptr: u64) -> u64 {
     if buf_ptr == 0 || !handlers::helpers::is_user_range_writable(buf_ptr, 65 * 6) {
         return linux_err(EFAULT);
@@ -1324,7 +1328,7 @@ pub(super) fn linux_uname(buf_ptr: u64) -> u64 {
     write_linux_uts_field(buf_ptr, 0, b"Linux");
     let names = objects::names();
     write_linux_uts_field(buf_ptr, 1, &names[0]);
-    write_linux_uts_field(buf_ptr, 2, b"3.2.0-lxe");
+    write_linux_uts_field(buf_ptr, 2, RELEASE.as_bytes());
     write_linux_uts_field(buf_ptr, 3, b"#1 anyOS lxe Linux ABI");
     write_linux_uts_field(buf_ptr, 4, b"x86_64");
     write_linux_uts_field(buf_ptr, 5, &names[1]);

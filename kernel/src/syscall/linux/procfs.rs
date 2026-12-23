@@ -985,7 +985,7 @@ fuseblk\n"
         LINUX_PROC_MEMINFO => linux_proc_meminfo().into_bytes(),
         LINUX_PROC_CPUINFO => linux_proc_cpuinfo().into_bytes(),
         LINUX_PROC_LOADAVG => linux_proc_loadavg().into_bytes(),
-        LINUX_PROC_VERSION => b"Linux version 6.1.0-anyos (lxe)\n".to_vec(),
+        LINUX_PROC_VERSION => alloc::format!("Linux version {} (anyOS)\n", super::process::RELEASE).into_bytes(),
         LINUX_PROC_MAPS => linux_proc_maps(pid),
         LINUX_PROC_AUXV => linux_proc_auxv(pid),
         LINUX_PROC_PID_STATM => linux_proc_pid_statm(pid).into_bytes(),
