@@ -108,7 +108,8 @@ APPS = [
 ]
 # These show a splash screen first. Wait for another window after it.
 SPLASH = {"GIMP", "Krita", "Audacity", "Kdenlive", "LibreOffice Writer", "LibreOffice Calc",
-          "LibreOffice Impress", "LibreOffice Draw", "Scribus", "FreeCAD", "QGIS"}
+          "LibreOffice Impress", "LibreOffice Draw", "Scribus", "FreeCAD", "QGIS",
+          "Hydrogen", "Stellarium"}
 # Crashes that the same Debian package also shows on Linux. The plug-in helper of
 # Audacity 3.2.4 faults while it ends; the editor itself must not crash.
 UPSTREAM_CRASHES = {"Audacity": 1}
@@ -165,9 +166,20 @@ def install(guest, group):
     return status == 0
 
 
+def mostly_black(guest):
+    """Whether an application has drawn nothing yet into a large window."""
+    path = guest.log.with_name("black.ppm")
+    guest.send(f'screendump "{path}"')
+    pixels = path.read_bytes().partition(b"\n255\n")[2]
+    path.unlink()
+    points = [pixels[at:at + 3] for at in range(0, len(pixels), 3 * 97)]
+    return points.count(bytes(3)) > len(points) / 2
+
+
 def try_app(guest, app, settle, timeout):
     name, _, command = app
     result = dict(name=name, window=None, crashes=0, exit=None, note="")
+    black = False
     began = time.monotonic()
     start = launch(guest, "lxe gui --user " + command)
     while time.monotonic() - began < timeout:
@@ -184,6 +196,9 @@ def try_app(guest, app, settle, timeout):
         result["window"] = windows[-1].decode()
         result["seconds"] = round(time.monotonic() - began)
         time.sleep(settle)
+        while mostly_black(guest) and time.monotonic() - began < timeout:
+            time.sleep(1)
+        black = mostly_black(guest)
     slug = re.sub(r"\W+", "-", name.lower()).strip("-")
     guest.screenshot(slug)
     result["exit"] = finished(guest, start)
@@ -204,9 +219,11 @@ def try_app(guest, app, settle, timeout):
             guest.open_terminal()
             guest.enter("killall lxegui")  # An open application blocks APT.
             time.sleep(4)
+    if black:
+        result["note"] += ", window stayed black"
     result["crashes"] = tail(guest, start).count(CRASH)
-    result["ok"] = (bool(result["window"]) and result["crashes"] <= UPSTREAM_CRASHES.get(name, 0)
-                    and result["note"] != "ended by itself")
+    result["ok"] = (bool(result["window"]) and not black and result["crashes"] <= UPSTREAM_CRASHES.get(name, 0)
+                    and not result["note"].startswith("ended by itself"))
     time.sleep(1)
     return result
 
