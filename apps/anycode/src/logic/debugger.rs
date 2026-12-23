@@ -1,8 +1,10 @@
-//! A debug session: the program under `dbgserver`, and GDB in LXE.
-use alloc::{format, string::String, vec::Vec};
+//! A debug session: the program under `dbgserver`, and GDB in LXE. Or the
+//! debugger of an extension, which starts the program itself.
+use alloc::{boxed::Box, format, string::String, vec::Vec};
 use anyos_std::process;
 
 use super::{app_project, driver_project, kernel_project};
+use super::debug_engine::{Engine, Remote};
 use super::gdb::{Breakpoint, Event, Gdb};
 use super::language_server::RUST;
 use super::linux_tool::LinuxTool;
@@ -16,10 +18,15 @@ const WAITING: &str = "Waiting for the debugger";
 const GDB: &str = "/usr/bin/gdb";
 
 pub struct Debugger {
-    pub gdb: Gdb,
-    tool: LinuxTool,
+    pub engine: Box<dyn Engine>,
+    /// GDB. The host of the extensions runs anyway.
+    tool: Option<LinuxTool>,
     /// Shown name of the program.
     pub name: String,
+    /// The program goes on without the debugger.
+    pub attached: bool,
+    /// It only runs, nothing stops it.
+    pub plain: bool,
     waiting: bool,
 }
 
@@ -211,11 +218,38 @@ impl Debugger {
             Target::Attach { .. } => gdb = gdb.attached(),
             _ => {}
         }
+        let attached = matches!(target, Target::Attach { .. });
         let printers = format!("{RUST}/lib/rustlib/etc");
         if path::exists(&format!("{}{printers}/gdb_lookup.py", workspace::LINUX)) {
             gdb.rust_printers(&printers);
         }
-        Some((Self { gdb, tool, name: String::from(name), waiting: false }, arguments))
+        let (engine, tool) = (Box::new(gdb), Some(tool));
+        Some((Self { engine, tool, name: String::from(name), attached, plain: false, waiting: false }, arguments))
+    }
+
+    pub fn of_extension(run: u32, name: &str, plain: bool) -> Self {
+        Self {
+            engine: Box::new(Remote::new(run, workspace::LINUX)),
+            tool: None,
+            name: String::from(name),
+            attached: false,
+            plain,
+            waiting: true,
+        }
+    }
+
+    /// Whether anyCode itself has started a server for the program.
+    pub fn has_server(&self) -> bool {
+        self.tool.is_some()
+    }
+
+    fn send(&mut self) {
+        if let Some(tool) = &mut self.tool {
+            tool.write(self.engine.outgoing());
+        }
+        if let Some(remote) = self.engine.remote() {
+            super::extensions::send(core::mem::take(&mut remote.messages));
+        }
     }
 
     /// Looks for the server's own line in the output and takes it out.
@@ -227,22 +261,26 @@ impl Debugger {
             let end = text[at..].find('\n').map_or(text.len(), |n| at + n + 1);
             text.replace_range(at..end, "");
             self.waiting = true;
-            self.gdb.program_waits();
-            self.tool.write(&mut self.gdb.outgoing);
+            if let Some(gdb) = self.engine.machine_mut() {
+                gdb.program_waits();
+            }
+            self.send();
         }
     }
 
     /// Moves bytes both ways. Second, whether GDB is gone.
     pub fn poll(&mut self) -> (Vec<Event>, bool) {
-        let data = self.tool.read();
-        let events = self.gdb.feed(&data);
-        self.tool.write(&mut self.gdb.outgoing);
-        (events, data.is_empty() && self.tool.ended())
+        let data = self.tool.as_mut().map(|tool| tool.read()).unwrap_or_default();
+        let events = self.engine.feed(&data);
+        self.send();
+        (events, data.is_empty() && self.tool.as_mut().is_some_and(|tool| tool.ended()))
     }
 
     pub fn close(mut self) {
-        self.gdb.finish();
-        self.tool.write(&mut self.gdb.outgoing);
-        self.tool.kill();
+        self.engine.finish();
+        self.send();
+        if let Some(tool) = self.tool {
+            tool.kill();
+        }
     }
 }

@@ -4,7 +4,8 @@ use anyos_std::i18n::{t, tf};
 use libanyui_client as ui;
 
 use super::debugger::{self, Debugger, Target};
-use super::gdb::{Breakpoint, Event, Gdb, Outcome, State};
+use super::debug_engine::Engine;
+use super::gdb::{Breakpoint, Event, Outcome, State};
 use super::{assist, build, commands, lsp, tasks::TaskCategory, workloads};
 use crate::app;
 use crate::ui::{choice_dialog, debug_target_dialog, input_dialog, workloads_dialog};
@@ -26,6 +27,10 @@ pub struct Debugging {
     pub reason: String,
     /// Programs and the arguments they get, the last one at the end.
     arguments: Vec<(String, String)>,
+    /// Counts the starts of debuggers that extensions bring.
+    runs: u32,
+    /// The profile of the last start, in projects without programs of their own.
+    profile: String,
     /// Start when the build is done. True stops at the first line.
     after_build: Option<Begin>,
     timer: u32,
@@ -45,7 +50,7 @@ impl Debugging {
     }
 
     pub fn state(&self) -> Option<State> {
-        self.session.as_ref().map(|s| s.gdb.state)
+        self.session.as_ref().map(|s| s.engine.view().state)
     }
 
     pub fn stopped(&self) -> bool {
@@ -54,7 +59,7 @@ impl Debugging {
 
     pub fn outcome(&self, breakpoint: &Breakpoint) -> Outcome {
         match &self.session {
-            Some(session) if session.gdb.state != State::Starting => session.gdb.outcome(breakpoint),
+            Some(session) if session.engine.view().state != State::Starting => session.engine.outcome(breakpoint),
             // Nothing is wrong with it before the program runs.
             _ => Outcome::Set(breakpoint.line),
         }
@@ -125,6 +130,8 @@ pub enum Begin {
     Debug,
     StopAtMain,
     Record,
+    /// Only run it, with the debugger of an extension.
+    Plain,
 }
 
 pub fn start(begin: Begin) {
@@ -142,6 +149,10 @@ pub fn start(begin: Begin) {
         status(t("Open a project before debugging"));
         return;
     };
+    if !debugger::supports(project) && begin != Begin::Record && !s.extensions.debuggers.is_empty() {
+        choose_profile(begin, false);
+        return;
+    }
     if !debugger::supports(project) {
         status(t("Debugging is not available for this project yet"));
         return;
@@ -206,6 +217,90 @@ fn launch(begin: Begin) {
     }
 }
 
+// ── Debuggers of extensions ────────────────────────────────────
+
+/// Whether something in this window can be debugged.
+pub fn possible() -> bool {
+    let s = app();
+    s.current_project.as_ref().is_some_and(|p| debugger::supports(p) || !s.extensions.debuggers.is_empty())
+}
+
+/// Starts a profile of an extension. Asks if there are several, and if `ask`
+/// is set even when one was used before.
+pub fn choose_profile(begin: Begin, ask: bool) {
+    let s = app();
+    if s.debug.active() || s.build_process.is_some() {
+        status(t("Something else is still running"));
+        return;
+    }
+    let all = s.extensions.debuggers.clone();
+    let last = all.iter().find(|p| p.name == s.debug.profile);
+    match (&all[..], last) {
+        ([], _) => status(t("No extension can debug the open file")),
+        ([only], _) => run_profile(&only.name, begin),
+        (_, Some(last)) if !ask => run_profile(&last.name, begin),
+        _ => {
+            let names: Vec<String> = all.iter().map(|p| match p.detail.as_str() {
+                "" => p.name.clone(),
+                detail => format!("{}  ({detail})", p.name),
+            }).collect();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            choice_dialog::show(t("Debug with Extension"), t("Profile"), &names, t("Debug"), move |index| {
+                if let Some(profile) = all.get(index).filter(|_| !app().debug.active()) {
+                    run_profile(&profile.name, begin);
+                }
+            });
+        }
+    }
+}
+
+fn run_profile(name: &str, begin: Begin) {
+    // The debugger reads the files from the disk.
+    commands::save_all();
+    let s = app();
+    s.debug.profile = String::from(name);
+    let run = begin_remote(name, matches!(begin, Begin::Plain));
+    super::extensions::debug(run, name, begin, &s.debug.breakpoints, &s.debug.watches);
+}
+
+/// Opens a session whose state the extension host will send.
+pub fn begin_remote(name: &str, plain: bool) -> u32 {
+    let s = app();
+    s.debug.runs += 1;
+    s.output.clear_debug_console();
+    s.debug.session = Some(Debugger::of_extension(s.debug.runs, name, plain));
+    s.debug.timer = ui::set_timer(TICK, poll);
+    s.output.show_debug_console();
+    commands::switch_sidebar_view(3);
+    status(t("Starting the program"));
+    refresh();
+    s.debug.runs
+}
+
+/// A message of the extension host about a session.
+pub fn told(method: &str, params: &anyos_std::json::Value) {
+    let Some(session) = &mut app().debug.session else { return };
+    let Some(remote) = session.engine.remote().filter(|r| params["run"].as_i64() == Some(r.run.into())) else {
+        return;
+    };
+    if method == "anycode/debugBegan" {
+        session.name = String::from(params["name"].as_str().unwrap_or(""));
+        session.attached = params["attached"].as_bool() == Some(true);
+        let text = if session.plain { "Running {}" } else { "Debugging {}" };
+        note(&tf(text, &[&session.name]));
+    } else {
+        remote.told(method, params);
+    }
+}
+
+/// The extension host is gone, and its debugger with it.
+pub fn host_ended() {
+    if app().debug.session.as_ref().is_some_and(|s| !s.has_server()) {
+        end();
+        status(t("The debugger ended unexpectedly"));
+    }
+}
+
 /// Asks for program and arguments. Starts it when `start` is given.
 pub fn choose_target(start: Option<Begin>) {
     let s = app();
@@ -213,6 +308,10 @@ pub fn choose_target(start: Option<Begin>) {
         status(t("Open a project before debugging"));
         return;
     };
+    if !debugger::supports(project) && !s.extensions.debuggers.is_empty() {
+        choose_profile(start.unwrap_or(Begin::Debug), true);
+        return;
+    }
     let programs = debugger::programs(project);
     if programs.is_empty() {
         status(t("Build the project first"));
@@ -323,9 +422,11 @@ fn begin_session(target: Target) {
     note(&tf("Debugging {}", &[&session.name]));
     s.debug.session = Some(session);
     if let Some(session) = &mut s.debug.session {
-        session.gdb.low_level = s.output.shows_machine();
+        if let Some(gdb) = session.engine.machine_mut() {
+            gdb.low_level = s.output.shows_machine();
+        }
         for watch in &s.debug.watches {
-            session.gdb.watch(watch);
+            session.engine.watch(watch);
         }
     }
     s.debug.timer = ui::set_timer(TICK, poll);
@@ -359,7 +460,7 @@ pub fn end() {
 
 /// The program and its server are gone, maybe before GDB has said so.
 pub fn exited(code: u32) {
-    if app().debug.active() {
+    if app().debug.session.as_ref().is_some_and(|s| s.has_server()) {
         end();
         let text = tf("The program ended with code {}", &[&code]);
         note(&text);
@@ -376,8 +477,8 @@ pub fn restart() {
 
 // ── Running ────────────────────────────────────────────────────
 
-fn with(action: impl FnOnce(&mut Gdb) -> bool) -> bool {
-    app().debug.session.as_mut().is_some_and(|s| action(&mut s.gdb))
+fn with(action: impl FnOnce(&mut dyn Engine) -> bool) -> bool {
+    app().debug.session.as_mut().is_some_and(|s| action(&mut *s.engine))
 }
 
 /// Asks for the value under the pointer. `assist::show_value` gets it.
@@ -387,16 +488,16 @@ pub fn peek(line: &str, column: u32) -> bool {
 }
 
 pub fn resume() {
-    with(Gdb::resume);
+    with(|e| e.resume());
 }
 
 pub fn pause() {
-    with(Gdb::pause);
+    with(|e| e.pause());
 }
 
 pub fn step_over() {
     if app().debug.active() {
-        with(Gdb::step_over);
+        with(|e| e.step_over());
     } else {
         start(Begin::StopAtMain);
     }
@@ -404,14 +505,14 @@ pub fn step_over() {
 
 pub fn step_into() {
     if app().debug.active() {
-        with(Gdb::step_into);
+        with(|e| e.step_into());
     } else {
         start(Begin::StopAtMain);
     }
 }
 
 pub fn step_out() {
-    if app().debug.stopped() && !with(Gdb::step_out) {
+    if app().debug.stopped() && !with(|e| e.step_out()) {
         status(t("This is the outermost function"));
     }
 }
@@ -472,7 +573,7 @@ fn poll() {
         status(&text);
         // The server ends by itself after the program. Its last output is
         // still to come, only a failed session has to be ended here.
-        let running = session.gdb.state != State::Ended || gone;
+        let running = session.has_server() && (session.engine.view().state != State::Ended || gone);
         end();
         if running {
             commands::stop();
@@ -482,7 +583,7 @@ fn poll() {
     if show && s.debug.stale.is_none() {
         s.debug.stale = Some(0);
     }
-    let busy = s.debug.stopped() && s.debug.session.as_ref().is_some_and(|d| d.gdb.busy());
+    let busy = s.debug.stopped() && s.debug.session.as_ref().is_some_and(|d| d.engine.busy());
     match &mut s.debug.stale {
         Some(ticks) if busy && *ticks < PATIENCE => *ticks += 1,
         Some(_) => {
@@ -505,11 +606,12 @@ fn arrive() {
     let s = app();
     let Some(session) = &mut s.debug.session else { return };
     let known = |f: &&super::gdb::Frame| !f.file_path.is_empty() && path::exists(&f.file_path);
-    let frames = &session.gdb.frames;
-    let cause = frames.iter().filter(|f| session.gdb.aborted && !f.handles_failure()).find(known);
-    if let Some(frame) = cause.or_else(|| frames.iter().find(known)).cloned() {
-        if frame.level != session.gdb.frame {
-            session.gdb.select_frame(frame.level);
+    let view = session.engine.view();
+    let cause = view.frames.iter().filter(|f| view.aborted && !f.handles_failure()).find(known);
+    let here = || view.current_frame().filter(known);
+    if let Some(frame) = cause.or_else(here).or_else(|| view.frames.iter().find(known)).cloned() {
+        if frame.level != view.frame {
+            session.engine.select_frame(frame.level);
         }
         open(&frame.file_path, frame.line);
     }
@@ -522,8 +624,8 @@ fn open(file: &str, line: u32) {
 pub fn show_frame(level: u32) {
     let s = app();
     let Some(session) = &mut s.debug.session else { return };
-    session.gdb.select_frame(level);
-    if let Some(frame) = session.gdb.current_frame().cloned() {
+    session.engine.select_frame(level);
+    if let Some(frame) = session.engine.view().current_frame().cloned() {
         if path::exists(&frame.file_path) {
             open(&frame.file_path, frame.line);
         } else {
@@ -536,7 +638,7 @@ pub fn show_frame(level: u32) {
 pub fn show_thread(id: u32) {
     let s = app();
     if let Some(session) = &mut s.debug.session {
-        session.gdb.select_thread(id);
+        session.engine.select_thread(id);
         s.debug.arrived = true;
         s.debug.stale = Some(0);
     }
@@ -551,7 +653,7 @@ pub fn show_breakpoint(index: usize) {
 pub fn refresh() {
     let s = app();
     s.run_panel.update_debug(&s.debug);
-    s.machine_panel.update(s.debug.session.as_ref().map(|d| &d.gdb));
+    s.machine_panel.update(s.debug.session.as_ref().and_then(|d| d.engine.machine()));
     refresh_marks();
     commands::update_action_state();
 }
@@ -580,8 +682,8 @@ fn marks(debug: &Debugging, file: &str) -> Vec<(u32, u32)> {
         }
         marks.push((b.line, kind));
     }
-    if let Some(gdb) = debug.session.as_ref().map(|s| &s.gdb).filter(|g| g.is_stopped()) {
-        if let Some(frame) = gdb.current_frame().filter(|f| f.file_path == file) {
+    if let Some(view) = debug.session.as_ref().map(|s| s.engine.view()).filter(|v| v.is_stopped()) {
+        if let Some(frame) = view.current_frame().filter(|f| f.file_path == file) {
             let kind = if frame.level == 0 { ui::MARK_HERE } else { ui::MARK_CALLER };
             marks.push((frame.line, kind));
         }
@@ -594,7 +696,7 @@ fn marks(debug: &Debugging, file: &str) -> Vec<(u32, u32)> {
 fn breakpoints_changed() {
     let s = app();
     if let Some(session) = &mut s.debug.session {
-        session.gdb.set_breakpoints(&s.debug.breakpoints);
+        session.engine.set_breakpoints(&s.debug.breakpoints);
     }
     remember();
     refresh();
@@ -769,23 +871,38 @@ pub fn add_watch(expression: &str) {
     }
     s.debug.watches.push(String::from(expression));
     if let Some(session) = &mut s.debug.session {
-        session.gdb.watch(expression);
+        session.engine.watch(expression);
     }
     refresh();
+}
+
+/// Watches a variable of the list under the name that the program uses.
+pub fn watch_variable(path: &str) {
+    fn find<'a>(list: &'a [super::gdb::Variable], path: &str) -> Option<&'a super::gdb::Variable> {
+        list.iter().find_map(|v| if v.path == path { Some(v) } else { find(&v.children, path) })
+    }
+    let known = app().debug.session.as_ref().and_then(|s| {
+        let view = s.engine.view();
+        find(&view.locals, path).or_else(|| find(&view.watches, path)).map(|v| v.expression.clone())
+    });
+    match known.filter(|e| !e.is_empty()) {
+        Some(expression) => add_watch(&expression),
+        None => add_watch(&path.replace('/', ".")),
+    }
 }
 
 pub fn remove_watch(expression: &str) {
     let s = app();
     s.debug.watches.retain(|w| w != expression);
     if let Some(session) = &mut s.debug.session {
-        session.gdb.unwatch(expression);
+        session.engine.unwatch(expression);
     }
     refresh();
 }
 
 pub fn set_open(path: &str, open: bool) {
     if let Some(session) = &mut app().debug.session {
-        session.gdb.set_open(path, open);
+        session.engine.set_open(path, open);
     }
 }
 
@@ -813,7 +930,7 @@ pub fn command(text: &str) {
     }
     note(&format!("> {text}"));
     match &mut app().debug.session {
-        Some(session) => session.gdb.command(text),
+        Some(session) => session.engine.command(text),
         None => note(t("No program is being debugged.")),
     }
 }
@@ -821,15 +938,15 @@ pub fn command(text: &str) {
 pub fn show_machine(visible: bool) {
     let s = app();
     if let Some(session) = &mut s.debug.session {
-        if session.gdb.low_level != visible {
-            session.gdb.low_level = visible;
-            session.gdb.look_closer();
+        if let Some(gdb) = session.engine.machine_mut().filter(|g| g.low_level != visible) {
+            gdb.low_level = visible;
+            gdb.look_closer();
         }
     }
 }
 
 pub fn show_memory(at: &str) {
-    if let Some(session) = &mut app().debug.session {
-        session.gdb.show_memory(at);
+    if let Some(gdb) = app().debug.session.as_mut().and_then(|s| s.engine.machine_mut()) {
+        gdb.show_memory(at);
     }
 }

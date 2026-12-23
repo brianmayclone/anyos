@@ -415,7 +415,7 @@ impl RunPanel {
         for i in 0..debug.breakpoints.len() {
             breakpoint_row(&self.breakpoints, u32::MAX, debug, i);
         }
-        let Some(gdb) = debug.session.as_ref().map(|s| &s.gdb) else {
+        let Some(gdb) = debug.session.as_ref().map(|s| s.engine.view()) else {
             self.nodes.clear();
             return;
         };
@@ -535,6 +535,9 @@ impl RunPanel {
         let t = anyos_std::i18n::t;
         let label = if variable.missing {
             format!("{}  {}", variable.name, t("not available"))
+        } else if variable.value.is_empty() && variable.parts {
+            // A group of variables.
+            variable.name.clone()
         } else {
             format!("{} = {}", variable.name, variable.value)
         };

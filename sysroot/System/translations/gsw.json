@@ -1583,6 +1583,7 @@
   "The debugger cannot start. The path or the arguments may be too long.": "De Debugger cha nöd starte. De Pfad oder d Argumänt sind villicht z lang.",
   "The debugger cannot start": "De Debugger cha nöd starte",
   "Debugging {}": "{} wird debuggt",
+  "Running {}": "{} lauft",
   "Starting the program": "Programm wird gstartet",
   "The program runs": "S Programm lauft",
   "This is the outermost function": "Das isch die üsserscht Funktion",
@@ -1782,5 +1783,9 @@
   "Quit All": "Alli beände",
   "Group instances": "Instanze gruppiere",
   "From three open instances on, a program uses one icon. Click it to choose a window.": "Ab drü offene Instanze bruucht es Programm eis Symbol. Klick druf zum es Fänschter uswähle.",
-  "Open windows": "Offeni Fänschter"
+  "Open windows": "Offeni Fänschter",
+  "Expression or debugger command": "Usdruck oder Befähl für de Debugger",
+  "Debug with Extension": "Mit Erwiterig debugge",
+  "Debug with Extension...": "Mit Erwiterig debugge...",
+  "No extension can debug the open file": "Kei Erwiterig cha di offeni Datei debugge"
 }

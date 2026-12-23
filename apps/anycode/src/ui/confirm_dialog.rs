@@ -44,13 +44,20 @@ fn open(window: &str, title: &str, detail: &str, accept: &str, color: u32, done:
     let cancel = button(t("Cancel"), 190, tc.control_bg);
     let accept = button(accept, 304, color);
     cancel.on_click(move |_| ui::Window::from_id(id).destroy());
-    win.on_key_down(move |e| {
-        if e.keycode == ui::KEY_ESCAPE {
-            ui::Window::from_id(id).destroy();
-        }
-    });
-    accept.on_click(move |_| {
+    let confirm = alloc::rc::Rc::new(move || {
         ui::Window::from_id(id).destroy();
         done();
     });
+    // What cannot be undone needs a click.
+    let enter = (color != tc.destructive).then(|| confirm.clone());
+    win.on_key_down(move |e| match e.keycode {
+        ui::KEY_ESCAPE => ui::Window::from_id(id).destroy(),
+        ui::KEY_ENTER => {
+            if let Some(confirm) = &enter {
+                confirm();
+            }
+        }
+        _ => {}
+    });
+    accept.on_click(move |_| confirm());
 }

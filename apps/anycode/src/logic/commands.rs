@@ -416,6 +416,10 @@ pub fn run() {
         execute_task_direct(&with_arguments(task_clone));
         return;
     }
+    if !s.extensions.debuggers.is_empty() {
+        debugging::choose_profile(debugging::Begin::Plain, false);
+        return;
+    }
     if offer_missing_tools() {
         return;
     }
@@ -553,7 +557,7 @@ pub fn stop() {
         return;
     }
     let had_debug = s.debug.active();
-    let attached = s.debug.session.as_ref().is_some_and(|d| d.gdb.attached);
+    let attached = s.debug.session.as_ref().is_some_and(|d| d.attached);
     let had_build = s.build_process.is_some();
     let had_live_check = s.live_check_process.is_some();
     debugging::cancel();
@@ -3587,6 +3591,7 @@ pub fn update_action_state() {
         has_project && (s.task_mgr.selected_build().is_some() || s.task_mgr.hint.is_some() || can_use_legacy_build_fallback(s));
     let has_run = has_project
         && (s.task_mgr.selected_run().is_some()
+            || !s.extensions.debuggers.is_empty()
             || (s.task_mgr.tasks.is_empty() && can_use_legacy_build_fallback(s)));
     let has_tests = has_project
         && s.task_mgr
@@ -3612,7 +3617,7 @@ pub fn update_action_state() {
         .debug_profile
         .set_enabled(has_project && !process_running);
     s.toolbar.btn_run.set_enabled(has_run && !process_running);
-    let supported = s.current_project.as_ref().is_some_and(super::debugger::supports);
+    let supported = debugging::possible();
     s.run_panel.btn_debug.set_visible(supported);
     s.run_panel.btn_target.set_visible(supported);
     s.toolbar.btn_debug.set_enabled(!process_running);
@@ -3634,7 +3639,7 @@ pub fn update_action_state() {
         .btn_test
         .set_enabled(has_tests && !process_running);
     s.run_panel.btn_debug.set_enabled(!process_running);
-    s.run_panel.btn_stop.set_enabled(process_running);
+    s.run_panel.btn_stop.set_enabled(process_running || debugging);
 }
 
 fn is_valid_project_name(name: &str) -> bool {

@@ -210,6 +210,7 @@ impl CommandPalette {
             (201, "Extensions: Settings", "Extensions", ""),
             (202, "Extensions: Show Output...", "Extensions", ""),
             (203, "Extensions: Install from File...", "Extensions", ""),
+            (206, "Debug with Extension...", "Debug", ""),
             (205, "Extensions: Colour Theme...", "Extensions", ""),
             (204, "Extensions: Restart", "Extensions", ""),
             (199, "About anyOS Code", "Help", ""),

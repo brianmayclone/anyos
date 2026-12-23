@@ -21,6 +21,7 @@ const languages = require('./languages.js');
 const { Settings, parse } = require('./settings.js');
 const { installed } = require('./catalog.js');
 const { Colors } = require('./colors.js');
+const { Debug } = require('./debug.js');
 
 const { Providers, readable, range, location, textEdit, workspaceEdit } = languages;
 
@@ -50,6 +51,7 @@ class Host {
     );
     this.providers = new Providers(this);
     this.colors = new Colors(this);
+    this.debug = new Debug(this);
     this.settings = new Settings(path.join(home, 'settings.json'), null);
     this.extensions = [];
     this.serve();
@@ -91,6 +93,7 @@ class Host {
     for (const e of this.extensions) this.settings.override(e.manifest.contributes?.configurationDefaults);
     this.tellCommands();
     this.colors.start();
+    this.debug.tellChoices();
   }
 
   add(id, folder, raw) {
@@ -467,6 +470,7 @@ class Host {
     document.isDirty = false;
     this.events.save.fire(document);
     this.fileEvent('changed', document.uri);
+    this.debug.tellChoices();
     const file = document.uri.fsPath;
     if (file === this.settings.files.user || file === this.settings.files.project) this.settingsChanged(this.settings.load());
   }
@@ -487,6 +491,7 @@ class Host {
       this.editor = document ? new TextEditor(this, document) : undefined;
       this.events.visible.fire(this.editor ? [this.editor] : []);
       this.events.editor.fire(this.editor);
+      this.debug.tellChoices();
     }
     if (this.editor && selection) {
       const { start, end } = selection;
@@ -535,6 +540,7 @@ class Host {
       this.trusted = true;
       this.projectSettings();
       this.events.trust.fire();
+      this.debug.tellChoices();
       for (const document of this.documents.values()) this.activate(`onLanguage:${document.languageId}`);
       this.activate('*');
       this.wakeForFiles();
@@ -638,6 +644,7 @@ class Host {
   }
 
   async stop() {
+    await this.debug.root?.stop();
     const stop = async (e) => {
       try {
         await (e.code?.deactivate ?? e.code?.default?.deactivate)?.();
@@ -819,4 +826,6 @@ process.on('unhandledRejection', (error) => {
 process.stdin.on('end', () => process.exit(0));
 
 const [, , home, root] = process.argv;
+// Programs that extensions start should be as new as the one that runs this.
+process.env.PATH = [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(':');
 host = new Host(home, root);

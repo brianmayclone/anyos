@@ -190,7 +190,7 @@ impl AppToolbar {
         self.btn_build.set_visible(project);
         self.btn_run.set_visible(project);
         let s = crate::app();
-        let supported = s.current_project.as_ref().is_some_and(crate::logic::debugger::supports);
+        let supported = crate::logic::debugging::possible();
         self.btn_debug.set_visible(project && supported && !running);
         self.run_config
             .set_visible(dotnet || (project && width >= if running { 874 } else { 734 }));

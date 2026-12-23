@@ -448,27 +448,30 @@ function create(host, extension) {
 
   const none = () => new t.Disposable();
   const never = () => new t.EventEmitter().event;
+  const sessions = host.debug;
   const debug = complete(host, 'debug', {
-    activeDebugSession: undefined,
+    get activeDebugSession() {
+      return sessions.active?.api;
+    },
     activeStackItem: undefined,
-    activeDebugConsole: { append() {}, appendLine() {} },
-    breakpoints: [],
-    registerDebugConfigurationProvider: none,
-    registerDebugAdapterDescriptorFactory: none,
-    registerDebugAdapterTrackerFactory: none,
-    onDidStartDebugSession: never(),
-    onDidTerminateDebugSession: never(),
-    onDidChangeActiveDebugSession: never(),
-    onDidReceiveDebugSessionCustomEvent: never(),
-    onDidChangeBreakpoints: never(),
+    activeDebugConsole: { append: (text) => sessions.write(String(text)), appendLine: (text) => sessions.write(`${text}\n`) },
+    get breakpoints() {
+      return sessions.wanted.map((b) =>
+        new t.SourceBreakpoint(new t.Location(t.Uri.file(b.path), new t.Position(b.line, 0)), b.enabled, b.condition || undefined));
+    },
+    registerDebugConfigurationProvider: (type, provider) => sessions.register(sessions.providers, type, provider),
+    registerDebugAdapterDescriptorFactory: (type, factory) => sessions.register(sessions.factories, type, factory),
+    registerDebugAdapterTrackerFactory: (type, factory) => sessions.register(sessions.trackers, type, factory),
+    onDidStartDebugSession: sessions.events.started.event,
+    onDidTerminateDebugSession: sessions.events.ended.event,
+    onDidChangeActiveDebugSession: sessions.events.active.event,
+    onDidReceiveDebugSessionCustomEvent: sessions.events.custom.event,
+    onDidChangeBreakpoints: sessions.events.breakpoints.event,
     onDidChangeActiveStackItem: never(),
     addBreakpoints() {},
     removeBreakpoints() {},
-    stopDebugging: async () => {},
-    startDebugging: async () => {
-      message(2)(`${extension.name} wants to debug. anyCode cannot use debuggers of extensions yet.`);
-      return false;
-    },
+    stopDebugging: async (session) => (sessions.sessions.find((x) => x.api === session) ?? sessions.root)?.stop(),
+    startDebugging: (folder, configuration, options) => sessions.request(configuration, options),
   });
 
   const l10n = {

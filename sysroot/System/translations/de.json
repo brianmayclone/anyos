@@ -3604,6 +3604,7 @@
   "The debugger cannot start. The path or the arguments may be too long.": "Der Debugger kann nicht starten. Pfad oder Argumente sind eventuell zu lang.",
   "The debugger cannot start": "Der Debugger kann nicht starten",
   "Debugging {}": "{} wird debuggt",
+  "Running {}": "{} läuft",
   "Starting the program": "Programm wird gestartet",
   "The program runs": "Das Programm läuft",
   "This is the outermost function": "Das ist die äußerste Funktion",
@@ -3793,5 +3794,9 @@
   "Quit All": "Alle beenden",
   "Group instances": "Instanzen gruppieren",
   "From three open instances on, a program uses one icon. Click it to choose a window.": "Ab drei offenen Instanzen nutzt ein Programm ein Symbol. Klick darauf, um ein Fenster zu wählen.",
-  "Open windows": "Offene Fenster"
+  "Open windows": "Offene Fenster",
+  "Expression or debugger command": "Ausdruck oder Befehl für den Debugger",
+  "Debug with Extension": "Mit Erweiterung debuggen",
+  "Debug with Extension...": "Mit Erweiterung debuggen...",
+  "No extension can debug the open file": "Keine Erweiterung kann die offene Datei debuggen"
 }

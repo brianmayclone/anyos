@@ -6,6 +6,7 @@ pub mod config;
 pub mod conflicts;
 pub mod connected_services;
 pub mod crates;
+pub mod debug_engine;
 pub mod debugger;
 pub mod debugging;
 pub mod gdb;

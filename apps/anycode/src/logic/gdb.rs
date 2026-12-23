@@ -2,6 +2,8 @@
 //! into text and answers into state, the caller moves the bytes.
 use alloc::{format, string::String, vec::Vec};
 
+use super::debug_engine::{Engine, View};
+
 const MAX_FRAMES: u32 = 200;
 const MAX_CHILDREN: u32 = 200;
 
@@ -260,6 +262,8 @@ pub struct Variable {
     pub object: String,
     /// Stays the same between stops.
     pub path: String,
+    /// How the program itself names it, if that is known.
+    pub expression: String,
 }
 
 #[derive(Clone, Debug)]
@@ -338,13 +342,7 @@ pub fn expression_at(line: &str, column: usize) -> Option<&str> {
 
 pub struct Gdb {
     pub outgoing: Vec<u8>,
-    pub state: State,
-    pub threads: Vec<Thread>,
-    pub thread: u32,
-    pub frames: Vec<Frame>,
-    pub frame: u32,
-    pub locals: Vec<Variable>,
-    pub watches: Vec<Variable>,
+    pub view: View,
     pub registers: Vec<(String, String)>,
     pub code: Vec<Instruction>,
     /// Start address and bytes.
@@ -372,8 +370,6 @@ pub struct Gdb {
     stop_at_main: bool,
     /// The first function, with options for its breakpoint.
     entry: &'static str,
-    /// The program ended itself after a failure, as a panic does.
-    pub aborted: bool,
     /// Symbols of a kernel, which the machine provides before it waits.
     kernel: Option<String>,
     socket: String,
@@ -398,6 +394,19 @@ fn readable(name: &str) -> String {
     }
     out.push_str(rest);
     out.replace("anyos_kernel::", "")
+}
+
+impl core::ops::Deref for Gdb {
+    type Target = View;
+    fn deref(&self) -> &View {
+        &self.view
+    }
+}
+
+impl core::ops::DerefMut for Gdb {
+    fn deref_mut(&mut self) -> &mut View {
+        &mut self.view
+    }
 }
 
 impl Gdb {
@@ -433,13 +442,7 @@ impl Gdb {
     fn prepared(mount: &str, socket: &str, breakpoints: &[Breakpoint]) -> Self {
         let mut gdb = Self {
             outgoing: Vec::new(),
-            state: State::Starting,
-            threads: Vec::new(),
-            thread: 0,
-            frames: Vec::new(),
-            frame: 0,
-            locals: Vec::new(),
-            watches: Vec::new(),
+            view: View::default(),
             registers: Vec::new(),
             code: Vec::new(),
             memory: None,
@@ -461,7 +464,6 @@ impl Gdb {
             attached: false,
             stop_at_main: false,
             entry: "main",
-            aborted: false,
             kernel: None,
             socket: String::from(socket),
             symbols: false,
@@ -534,15 +536,6 @@ impl Gdb {
         self.send(Ask::Connect, &command);
     }
 
-    pub fn is_stopped(&self) -> bool {
-        self.state == State::Stopped
-    }
-
-    /// Whether answers are still to come.
-    pub fn busy(&self) -> bool {
-        !self.pending.is_empty()
-    }
-
     // ── Running ────────────────────────────────────────────────
 
     fn run(&mut self, command: &str) -> bool {
@@ -555,74 +548,12 @@ impl Gdb {
         true
     }
 
-    pub fn resume(&mut self) -> bool {
-        self.run("-exec-continue")
-    }
-
-    pub fn step_over(&mut self) -> bool {
-        self.run(if self.has_lines() { "-exec-next" } else { "-exec-next-instruction" })
-    }
-
-    pub fn step_into(&mut self) -> bool {
-        self.run(if self.has_lines() { "-exec-step" } else { "-exec-step-instruction" })
-    }
-
     /// Steps work on instructions where the source is unknown.
     fn has_lines(&self) -> bool {
         self.frames.first().is_some_and(|f| !f.file_path.is_empty())
     }
 
-    pub fn step_out(&mut self) -> bool {
-        if self.frames.len() < 2 {
-            return false;
-        }
-        self.run("-exec-finish")
-    }
-
-    pub fn run_to(&mut self, path: &str, line: u32) -> bool {
-        let Some(place) = self.place(path, line).filter(|_| self.is_stopped()) else {
-            return false;
-        };
-        self.send(Ask::Ignore, &format!("-break-insert -t {place}"));
-        self.resume()
-    }
-
-    pub fn pause(&mut self) -> bool {
-        if self.state != State::Running {
-            return false;
-        }
-        self.silent = false;
-        self.send(Ask::Ignore, "-exec-interrupt --all");
-        true
-    }
-
-    /// Ends the session. An attached program goes on without the debugger.
-    pub fn finish(&mut self) {
-        if self.state == State::Stopped {
-            // There is no machine command to end a program.
-            let command = match self.attached {
-                true => "-target-detach",
-                false => "-interpreter-exec console \"kill\"",
-            };
-            self.send(Ask::Ignore, command);
-        }
-        self.send(Ask::Ignore, "-gdb-exit");
-    }
-
     // ── Breakpoints ────────────────────────────────────────────
-
-    pub fn set_breakpoints(&mut self, wanted: &[Breakpoint]) {
-        self.wanted = wanted.to_vec();
-        match self.state {
-            State::Stopped => self.place_breakpoints(),
-            // The program has to stand still for the change.
-            State::Running if self.differs() && !self.silent => {
-                self.silent = true;
-                self.send(Ask::Ignore, "-exec-interrupt --all");
-            }
-            _ => {}
-        }
-    }
 
     fn differs(&self) -> bool {
         self.wanted.len() != self.placed.len()
@@ -669,13 +600,6 @@ impl Gdb {
         }
     }
 
-    pub fn outcome(&self, breakpoint: &Breakpoint) -> Outcome {
-        self.placed
-            .iter()
-            .find(|p| p.wanted == *breakpoint)
-            .map_or(Outcome::Waiting, |p| p.outcome.clone())
-    }
-
     fn placed_at(&mut self, answer: &Item) {
         let Some(info) = answer.get("bkpt") else { return };
         let number = info.number("number");
@@ -685,27 +609,6 @@ impl Gdb {
     }
 
     // ── Looking at the program ─────────────────────────────────
-
-    pub fn select_thread(&mut self, id: u32) {
-        if self.is_stopped() && self.threads.iter().any(|t| t.id == id) {
-            self.remember();
-            self.thread = id;
-            self.frame = 0;
-            self.look();
-        }
-    }
-
-    pub fn select_frame(&mut self, level: u32) {
-        if self.is_stopped() && self.frames.iter().any(|f| f.level == level) {
-            self.remember();
-            self.frame = level;
-            self.look();
-        }
-    }
-
-    pub fn current_frame(&self) -> Option<&Frame> {
-        self.frames.iter().find(|f| f.level == self.frame)
-    }
 
     fn here(&self) -> String {
         format!("--thread {} --frame {}", self.thread, self.frame)
@@ -774,26 +677,7 @@ impl Gdb {
         self.send(Ask::Memory(self.memory_at.clone()), &command);
     }
 
-    /// Runs a command as typed at the debugger's own prompt.
-    pub fn command(&mut self, text: &str) {
-        let command = if self.thread != 0 && self.is_stopped() {
-            format!("-interpreter-exec {} console {}", self.here(), quote(text))
-        } else {
-            format!("-interpreter-exec console {}", quote(text))
-        };
-        self.send(Ask::Console, &command);
-    }
-
     // ── Variables ──────────────────────────────────────────────
-
-    /// Asks for the value of an expression from `expression_at`.
-    pub fn peek(&mut self, expression: &str) -> bool {
-        self.is_stopped() && self.thread != 0 && {
-            let command = format!("-data-evaluate-expression {} {}", self.here(), quote(expression));
-            self.send(Ask::Peek(String::from(expression)), &command);
-            true
-        }
-    }
 
     fn create(&mut self, path: String, expression: &str) {
         self.objects += 1;
@@ -806,81 +690,9 @@ impl Gdb {
         self.send(Ask::Create { path }, &command);
     }
 
-    pub fn watch(&mut self, expression: &str) {
-        let expression = expression.trim();
-        if expression.is_empty() || self.watches.iter().any(|w| w.name == expression) {
-            return;
-        }
-        self.watches.push(Variable {
-            name: String::from(expression),
-            path: watch_path(expression),
-            ..Default::default()
-        });
-        if self.is_stopped() {
-            self.create(watch_path(expression), expression);
-        }
-    }
-
-    pub fn unwatch(&mut self, expression: &str) {
-        if let Some(i) = self.watches.iter().position(|w| w.name == expression) {
-            let object = self.watches.remove(i).object;
-            if !object.is_empty() && self.is_stopped() {
-                self.send(Ask::Ignore, &format!("-var-delete {object}"));
-            }
-        }
-    }
-
-    pub fn set_open(&mut self, path: &str, open: bool) {
-        self.open.retain(|p| p != path);
-        if open {
-            self.open.push(String::from(path));
-        }
-        let stopped = self.is_stopped();
-        let Some(variable) = self.variable(|v| v.path == path) else {
-            return;
-        };
-        variable.open = open;
-        if open && stopped && variable.children.is_empty() && !variable.object.is_empty() {
-            let object = variable.object.clone();
-            self.children(object);
-        }
-    }
-
-    pub fn assign(&mut self, path: &str, value: &str) -> bool {
-        let object = match self.variable(|v| v.path == path) {
-            Some(v) if !v.object.is_empty() => v.object.clone(),
-            _ => return false,
-        };
-        self.is_stopped() && {
-            self.send(Ask::Assign, &format!("-var-assign {object} {}", quote(value)));
-            true
-        }
-    }
-
     fn children(&mut self, object: String) {
         let command = format!("-var-list-children --all-values {object} 0 {MAX_CHILDREN}");
         self.send(Ask::Children { object }, &command);
-    }
-
-    fn variable(&mut self, test: impl Fn(&Variable) -> bool) -> Option<&mut Variable> {
-        fn find<'a>(
-            list: &'a mut [Variable],
-            test: &dyn Fn(&Variable) -> bool,
-        ) -> Option<&'a mut Variable> {
-            for variable in list {
-                if test(variable) {
-                    return Some(variable);
-                }
-                if let Some(found) = find(&mut variable.children, test) {
-                    return Some(found);
-                }
-            }
-            None
-        }
-        match find(&mut self.locals, &test) {
-            Some(found) => Some(found),
-            None => find(&mut self.watches, &test),
-        }
     }
 
     /// Keeps the values to mark what the next step changes.
@@ -920,23 +732,11 @@ impl Gdb {
             missing: false,
             path,
             value,
+            expression: String::new(),
         }
     }
 
     // ── Answers ────────────────────────────────────────────────
-
-    pub fn feed(&mut self, data: &[u8]) -> Vec<Event> {
-        self.input.extend_from_slice(data);
-        let mut events = Vec::new();
-        while let Some(end) = self.input.iter().position(|&b| b == b'\n') {
-            let line: Vec<u8> = self.input.drain(..=end).collect();
-            let line = line.trim_ascii();
-            if !line.is_empty() {
-                self.line(line, &mut events);
-            }
-        }
-        events
-    }
 
     fn line(&mut self, line: &[u8], events: &mut Vec<Event>) {
         let digits = line.iter().take_while(|b| b.is_ascii_digit()).count();
@@ -1244,6 +1044,197 @@ impl Gdb {
         };
         self.look();
         events.push(Event::Stopped(text));
+    }
+}
+
+impl Engine for Gdb {
+    fn view(&self) -> &View {
+        &self.view
+    }
+
+    fn busy(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    fn outgoing(&mut self) -> &mut Vec<u8> {
+        &mut self.outgoing
+    }
+
+    fn machine(&self) -> Option<&Gdb> {
+        Some(self)
+    }
+
+    fn machine_mut(&mut self) -> Option<&mut Gdb> {
+        Some(self)
+    }
+
+    fn resume(&mut self) -> bool {
+        self.run("-exec-continue")
+    }
+
+    fn pause(&mut self) -> bool {
+        if self.state != State::Running {
+            return false;
+        }
+        self.silent = false;
+        self.send(Ask::Ignore, "-exec-interrupt --all");
+        true
+    }
+
+    fn step_over(&mut self) -> bool {
+        self.run(if self.has_lines() { "-exec-next" } else { "-exec-next-instruction" })
+    }
+
+    fn step_into(&mut self) -> bool {
+        self.run(if self.has_lines() { "-exec-step" } else { "-exec-step-instruction" })
+    }
+
+    fn step_out(&mut self) -> bool {
+        if self.frames.len() < 2 {
+            return false;
+        }
+        self.run("-exec-finish")
+    }
+
+    fn run_to(&mut self, path: &str, line: u32) -> bool {
+        let Some(place) = self.place(path, line).filter(|_| self.is_stopped()) else {
+            return false;
+        };
+        self.send(Ask::Ignore, &format!("-break-insert -t {place}"));
+        self.resume()
+    }
+
+    fn select_thread(&mut self, id: u32) {
+        if self.is_stopped() && self.threads.iter().any(|t| t.id == id) {
+            self.remember();
+            self.thread = id;
+            self.frame = 0;
+            self.look();
+        }
+    }
+
+    fn select_frame(&mut self, level: u32) {
+        if self.is_stopped() && self.frames.iter().any(|f| f.level == level) {
+            self.remember();
+            self.frame = level;
+            self.look();
+        }
+    }
+
+    fn watch(&mut self, expression: &str) {
+        let expression = expression.trim();
+        if expression.is_empty() || self.watches.iter().any(|w| w.name == expression) {
+            return;
+        }
+        self.watches.push(Variable {
+            name: String::from(expression),
+            path: watch_path(expression),
+            ..Default::default()
+        });
+        if self.is_stopped() {
+            self.create(watch_path(expression), expression);
+        }
+    }
+
+    fn unwatch(&mut self, expression: &str) {
+        if let Some(i) = self.watches.iter().position(|w| w.name == expression) {
+            let object = self.watches.remove(i).object;
+            if !object.is_empty() && self.is_stopped() {
+                self.send(Ask::Ignore, &format!("-var-delete {object}"));
+            }
+        }
+    }
+
+    fn set_open(&mut self, path: &str, open: bool) {
+        self.open.retain(|p| p != path);
+        if open {
+            self.open.push(String::from(path));
+        }
+        let stopped = self.is_stopped();
+        let Some(variable) = self.variable(|v| v.path == path) else {
+            return;
+        };
+        variable.open = open;
+        if open && stopped && variable.children.is_empty() && !variable.object.is_empty() {
+            let object = variable.object.clone();
+            self.children(object);
+        }
+    }
+
+    fn assign(&mut self, path: &str, value: &str) -> bool {
+        let object = match self.variable(|v| v.path == path) {
+            Some(v) if !v.object.is_empty() => v.object.clone(),
+            _ => return false,
+        };
+        self.is_stopped() && {
+            self.send(Ask::Assign, &format!("-var-assign {object} {}", quote(value)));
+            true
+        }
+    }
+
+    /// Asks for the value of an expression from `expression_at`.
+    fn peek(&mut self, expression: &str) -> bool {
+        self.is_stopped() && self.thread != 0 && {
+            let command = format!("-data-evaluate-expression {} {}", self.here(), quote(expression));
+            self.send(Ask::Peek(String::from(expression)), &command);
+            true
+        }
+    }
+
+    /// Runs a command as typed at the debugger's own prompt.
+    fn command(&mut self, text: &str) {
+        let command = if self.thread != 0 && self.is_stopped() {
+            format!("-interpreter-exec {} console {}", self.here(), quote(text))
+        } else {
+            format!("-interpreter-exec console {}", quote(text))
+        };
+        self.send(Ask::Console, &command);
+    }
+
+    /// Ends the session. An attached program goes on without the debugger.
+    fn finish(&mut self) {
+        if self.state == State::Stopped {
+            // There is no machine command to end a program.
+            let command = match self.attached {
+                true => "-target-detach",
+                false => "-interpreter-exec console \"kill\"",
+            };
+            self.send(Ask::Ignore, command);
+        }
+        self.send(Ask::Ignore, "-gdb-exit");
+    }
+
+    fn feed(&mut self, data: &[u8]) -> Vec<Event> {
+        self.input.extend_from_slice(data);
+        let mut events = Vec::new();
+        while let Some(end) = self.input.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = self.input.drain(..=end).collect();
+            let line = line.trim_ascii();
+            if !line.is_empty() {
+                self.line(line, &mut events);
+            }
+        }
+        events
+    }
+
+    fn outcome(&self, breakpoint: &Breakpoint) -> Outcome {
+        self.placed
+            .iter()
+            .find(|p| p.wanted == *breakpoint)
+            .map_or(Outcome::Waiting, |p| p.outcome.clone())
+    }
+
+    fn set_breakpoints(&mut self, wanted: &[Breakpoint]) {
+        self.wanted = wanted.to_vec();
+        match self.state {
+            State::Stopped => self.place_breakpoints(),
+            // The program has to stand still for the change.
+            State::Running if self.differs() && !self.silent => {
+                self.silent = true;
+                self.send(Ask::Ignore, "-exec-interrupt --all");
+            }
+            _ => {}
+        }
     }
 }
 

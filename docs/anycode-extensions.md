@@ -20,6 +20,11 @@ once. Then search, install and remove there. Extensions come from
   the editor; the rest of the window keeps the look of the system. A grammar for
   a language colours its files more exactly, for example "JavaScript Language
   Basics".
+- A debugger of an extension starts with F5, **Run** starts without it. It uses
+  the open file, or a profile of `.vscode/launch.json` in a trusted project.
+  With several profiles anyCode asks once; **Debug with Extension** in the
+  command palette asks again. C, C++, Rust, drivers and the kernel keep the
+  built-in debugger.
 - Administrators can forbid new extensions with `config/allow_user_plugins` in
   the system settings of `apps/anycode`.
 
@@ -41,12 +46,19 @@ problems, suggestions and edits of extensions stand beside the built-in ones.
 | `api.js`, `types.js` | the `vscode` module |
 | `languages.js`, `documents.js` | providers and open texts |
 | `colors.js` | colour themes and grammars |
+| `debug.js` | debuggers of extensions |
 | `settings.js` | settings and their defaults |
 | `catalog.js` | searches, installs and removes |
 
 Files are in `~/.anycode` of the Linux user: `extensions/`, `settings.json` and
 the pictures of the catalogue. An edit is refused if the text has changed since
 the extension saw it.
+
+Debuggers speak the Debug Adapter Protocol with `debug.js`. It resolves the
+profile, starts the adapter and its child sessions, and sends anyCode only what
+the debug view shows. In anyCode, `logic/debug_engine.rs` is what the window
+needs from a debugger; GDB and the extensions are its two implementations. Each
+start has a number, so that a late message never reaches the next session.
 
 Grammars run in `vscode-textmate` and `vscode-oniguruma` (MIT licence). They are
 loaded with the first extension that needs them, checked against a fixed
@@ -55,7 +67,9 @@ colouring.
 
 ## Missing
 
-Italic and bold text of themes, icon themes, semantic colours, debug adapters, side views, terminals, test
-controllers and web views. An extension that only offers these installs but
+Italic and bold text of themes, icon themes, semantic colours, side views,
+terminals, test controllers and web views. In debuggers: input for the program,
+function and data breakpoints, log points, and the choice at which errors to
+stop. An extension that only offers these installs but
 shows nothing. Progress is recorded in
 [issue 2219](https://github.com/brianmayclone/anyos/issues/2219).

@@ -164,8 +164,7 @@ pub fn wire_keyboard(win: &anyui::Window) {
 
         // Debug or go on: F5. Run without the debugger: Ctrl+F5
         if !e.shift() && e.keycode == anyui::KEY_F5 {
-            let project = s.current_project.as_ref();
-            if e.ctrl() || !project.is_some_and(crate::logic::debugger::supports) {
+            if e.ctrl() || !(debugging::possible() || s.debug.active()) {
                 commands::run();
             } else {
                 debugging::start(debugging::Begin::Debug);
@@ -771,7 +770,7 @@ fn variable_menu(entry: u32, node: Node) {
         (1, Node::Variable { value, .. } | Node::Watch { value, .. }) => {
             anyui::clipboard_set(&value);
         }
-        (2, Node::Variable { path, .. }) => debugging::add_watch(&path.replace('/', ".")),
+        (2, Node::Variable { path, .. }) => debugging::watch_variable(&path),
         (2, Node::Watch { name, .. }) => debugging::remove_watch(&name),
         _ => {}
     }
@@ -1205,6 +1204,7 @@ fn execute_palette_command(cmd_id: u32) {
         203 => extensions::install_file(),
         204 => assist::restart_extensions(),
         205 => extensions::choose_theme(),
+        206 => debugging::choose_profile(debugging::Begin::Debug, true),
         100 => commands::new_file(),
         99 => commands::new_text_file(),
         101 => commands::open_folder(),

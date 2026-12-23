@@ -33,15 +33,19 @@ pub fn show(title: &str, label: &str, items: &[&str], accept_label: &str, accept
     let cancel = button(anyos_std::i18n::t("Cancel"), 154, tc.control_bg);
     let ok = button(accept_label, 262, tc.accent);
     let list = list.id();
-    ok.on_click(move |_| {
+    let submit = alloc::rc::Rc::new(move || {
         let index = ui::Control::from_id(list).get_state() as usize;
         ui::Window::from_id(id).destroy();
         accept(index);
     });
+    let enter = submit.clone();
+    ok.on_click(move |_| submit());
     cancel.on_click(move |_| ui::Window::from_id(id).destroy());
     win.on_key_down(move |e| {
-        if e.keycode == ui::KEY_ESCAPE {
-            ui::Window::from_id(id).destroy();
+        match e.keycode {
+            ui::KEY_ESCAPE => ui::Window::from_id(id).destroy(),
+            ui::KEY_ENTER => enter(),
+            _ => {}
         }
     });
 }

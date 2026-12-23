@@ -7,11 +7,13 @@ use anyos_std::i18n::{t, tf};
 use anyos_std::json::Value;
 use libanyui_client as anyui;
 
+use super::debug_engine::Remote;
+use super::gdb::Breakpoint;
 use super::language_server::Kind;
 use super::linux_tool::LinuxTool;
 use super::lsp;
 use super::workspace::LINUX;
-use super::{assist, commands, installer};
+use super::{assist, commands, debugging, installer};
 use crate::app;
 use crate::ui::editor_view::Theme;
 use crate::ui::notice;
@@ -26,6 +28,7 @@ const HOST: &[(&str, &str)] = &[
     ("api.js", include_str!("../../extension-host/api.js")),
     ("catalog.js", include_str!("../../extension-host/catalog.js")),
     ("colors.js", include_str!("../../extension-host/colors.js")),
+    ("debug.js", include_str!("../../extension-host/debug.js")),
     ("documents.js", include_str!("../../extension-host/documents.js")),
     ("glob.js", include_str!("../../extension-host/glob.js")),
     ("host.js", include_str!("../../extension-host/host.js")),
@@ -46,6 +49,13 @@ pub struct Entry {
     pub downloads: u64,
     /// A picture as a native path.
     pub icon: String,
+}
+
+/// Something a debugger can start: the open file or an entry of the project.
+#[derive(Clone)]
+pub struct Profile {
+    pub name: String,
+    pub detail: String,
 }
 
 #[derive(Clone, PartialEq)]
@@ -80,6 +90,8 @@ pub struct Extensions {
     commands: Vec<String>,
     /// Extensions that wait until the user trusts the project.
     waiting: Vec<String>,
+    /// What debuggers of extensions can start now.
+    pub debuggers: Vec<Profile>,
     logs: Vec<(String, String)>,
     /// The one that the output view shows.
     pub shown: String,
@@ -484,6 +496,36 @@ pub fn ended() {
     s.command_palette.set_extension_commands(Vec::new());
     s.status.clear_items();
     notice::remove(TRUST);
+    s.extensions.debuggers.clear();
+    debugging::host_ended();
+}
+
+/// Messages for the host, which starts soon if it does not run yet.
+pub fn send(messages: Vec<(&'static str, Value)>) {
+    if messages.is_empty() {
+        return;
+    }
+    if let Some(host) = app().assist.servers.of(Kind::Extensions) {
+        for (method, params) in messages {
+            host.client.tell(method, params);
+        }
+        host.flush();
+        assist::hurry();
+    }
+}
+
+/// Starts a debugger. Its state comes with the number `run`.
+pub fn debug(run: u32, name: &str, begin: debugging::Begin, breakpoints: &[Breakpoint], watches: &[String]) {
+    let watches = watches.iter().map(|w| w.as_str().into()).collect();
+    let params = lsp::object(&[
+        ("run", run.into()),
+        ("name", name.into()),
+        ("stopAtStart", Value::Bool(begin == debugging::Begin::StopAtMain)),
+        ("plain", Value::Bool(begin == debugging::Begin::Plain)),
+        ("breakpoints", Remote::breakpoints(LINUX, breakpoints)),
+        ("watches", Value::Array(watches)),
+    ]);
+    send(alloc::vec![("anycode/debugStart", params)]);
 }
 
 fn text(value: &Value) -> &str {
@@ -508,6 +550,15 @@ pub fn told(method: &str, params: &Value) {
             text(&params["text"]),
             text(&params["tooltip"]),
         ),
+        "anycode/debugChoices" => {
+            let list = params["choices"].as_array().map_or(&[][..], |a| &a[..]);
+            s.extensions.debuggers = list
+                .iter()
+                .map(|c| Profile { name: String::from(text(&c["name"])), detail: String::from(text(&c["detail"])) })
+                .collect();
+            commands::update_action_state();
+        }
+        method if method.starts_with("anycode/debug") => debugging::told(method, params),
         "anycode/theme" => crate::ui::editor_view::set_theme(theme(params)),
         "anycode/note" => s.status.set_analysis_status(text(&params["text"])),
         "anycode/output" => output(params),
@@ -630,6 +681,20 @@ pub fn asked(id: Value, method: &str, params: &Value) {
                     answer(&id, result);
                 },
             );
+        }
+        // An extension starts a debugger by itself.
+        "anycode/debugWanted" => {
+            let result = if s.debug.active() || s.build_process.is_some() {
+                Value::Null
+            } else {
+                let run = debugging::begin_remote("", false);
+                lsp::object(&[
+                    ("run", run.into()),
+                    ("breakpoints", Remote::breakpoints(LINUX, &s.debug.breakpoints)),
+                    ("watches", Value::Array(s.debug.watches.iter().map(|w| w.as_str().into()).collect())),
+                ])
+            };
+            answer(&id, result);
         }
         "anycode/colors" => {
             let taken = color_lines(params);

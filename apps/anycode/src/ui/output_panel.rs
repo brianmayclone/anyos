@@ -182,7 +182,7 @@ impl OutputPanel {
         debug_input.set_font_size(config.terminal_font_size);
         debug_input.set_color(tc.tab_inactive_bg);
         debug_input.set_text_color(tc.text);
-        debug_input.set_placeholder(t("Debugger command, such as print value"));
+        debug_input.set_placeholder(t("Expression or debugger command"));
         debug_console_panel.add(&debug_input);
         debug_console_panel.add(&debug_console_area);
         machine.set_visible(false);

@@ -43,7 +43,7 @@ function installed(home) {
 async function get(url) {
   if (!url.startsWith('https://')) throw new Error('Only secure addresses are used');
   const answer = await fetch(url, { signal: AbortSignal.timeout(300000) });
-  if (answer.status === 404) throw new Error('This extension does not exist in the catalogue');
+  if (answer.status === 404) throw Object.assign(new Error('This extension does not exist in the catalogue'), { absent: true });
   if (!answer.ok) throw new Error(`The catalogue answered with ${answer.status}`);
   return answer;
 }
@@ -150,6 +150,7 @@ async function install(home, wanted) {
   const done = new Set(installed(home).map(({ manifest: m }) => `${m.publisher}.${m.name}`.toLowerCase()));
   const queue = [...wanted];
   const asked = new Set(wanted.map((n) => n.toLowerCase()));
+  const needed = new Set(asked);
   for (let i = 0; i < queue.length; i++) {
     const name = queue[i];
     let manifest;
@@ -158,7 +159,14 @@ async function install(home, wanted) {
     } else {
       if (!NAME.test(name)) throw new Error('This is not the name of an extension');
       const [publisher, ...rest] = name.split('.');
-      const about = await (await get(`${CATALOG}/api/${publisher}/${rest.join('.')}`)).json();
+      let about;
+      try {
+        about = await (await get(`${CATALOG}/api/${publisher}/${rest.join('.')}`)).json();
+      } catch (error) {
+        // A collection may name some that only exist elsewhere.
+        if (error.absent && !needed.has(name.toLowerCase())) continue;
+        throw error;
+      }
       const file = about.downloads?.[PLATFORM] ?? about.downloads?.universal ?? about.files?.download;
       if (!file) throw new Error(`${about.displayName ?? name} is not available for Linux`);
       const sum = file.replace(/\.vsix$/, '.sha256');
@@ -173,7 +181,9 @@ async function install(home, wanted) {
     if (manifest.contributes?.grammars || manifest.contributes?.themes) await engine(home);
     say({ installed: id, title: names(path.join(home, 'extensions', id.toLowerCase()), manifest)[0] });
     // Others that this one needs, or a collection brings along.
-    for (const other of [...(manifest.extensionDependencies ?? []), ...(manifest.extensionPack ?? [])]) {
+    const needs = manifest.extensionDependencies ?? [];
+    for (const other of needs) needed.add(other.toLowerCase());
+    for (const other of [...needs, ...(manifest.extensionPack ?? [])]) {
       const key = other.toLowerCase();
       if (key.startsWith('vscode.') || done.has(key) || asked.has(key) || !NAME.test(other)) continue;
       if (queue.length >= 40) break;

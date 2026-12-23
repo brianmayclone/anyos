@@ -155,7 +155,7 @@ impl AppState {
                 .as_ref()
                 .is_some_and(|p| p.project_type != crate::logic::project::ProjectType::Generic)
                 || !self.task_mgr.tasks.is_empty(),
-            self.build_process.is_some(),
+            self.build_process.is_some() || self.debug.active(),
             self.debug.active().then(|| self.debug.stopped()),
         );
         let inspect = self.config.inspector_visible;

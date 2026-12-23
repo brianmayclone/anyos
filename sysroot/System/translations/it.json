@@ -1583,6 +1583,7 @@
   "The debugger cannot start. The path or the arguments may be too long.": "Il debugger non può essere avviato. Il percorso o gli argomenti potrebbero essere troppo lunghi.",
   "The debugger cannot start": "Il debugger non può essere avviato",
   "Debugging {}": "Debug di {}",
+  "Running {}": "Esecuzione di {}",
   "Starting the program": "Avvio del programma",
   "The program runs": "Il programma è in esecuzione",
   "This is the outermost function": "Questa è la funzione più esterna",
@@ -1782,5 +1783,9 @@
   "Quit All": "Esci da tutte",
   "Group instances": "Raggruppa istanze",
   "From three open instances on, a program uses one icon. Click it to choose a window.": "Da tre istanze aperte, un programma usa una sola icona. Fai clic per scegliere una finestra.",
-  "Open windows": "Finestre aperte"
+  "Open windows": "Finestre aperte",
+  "Expression or debugger command": "Espressione o comando del debugger",
+  "Debug with Extension": "Debug con estensione",
+  "Debug with Extension...": "Debug con estensione...",
+  "No extension can debug the open file": "Nessuna estensione può eseguire il debug del file aperto"
 }
