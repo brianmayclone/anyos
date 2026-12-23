@@ -4,8 +4,6 @@ version = "0.1.0"
 edition = "2021"
 description = "Bounds-checked reader for Mach-O images"
 
-[workspace]
-
 [lib]
 crate-type = ["rlib"]
 

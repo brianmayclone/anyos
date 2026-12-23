@@ -13,12 +13,30 @@ tracked in issue #2224.
 | jq, ripgrep, fd, bat (x86-64) | run in an anyOS guest |
 | GitHub CLI (x86-64) | starts, network access needs CoreFoundation and Security |
 | C++ exceptions, Objective-C, frameworks, windows | missing |
-| Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS; not connected to anyOS yet |
-| Packages, ARM64 programs | missing |
+| Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
+| Installation from `.dmg` in a terminal | works; signatures are not checked yet |
+| Installer packages (`.pkg`), ARM64 programs | missing |
 
 MXE is not part of the system image yet. The guest test copies it to
 `/System/mxe/bin/mxe-host` and `/System/bin/mxe`. In a terminal,
 `mxe run PROGRAM [ARGUMENT...]` starts a program.
+
+## Installation
+
+`mxe info IMAGE.dmg` shows the applications of an image, `mxe install` copies
+them to `/Applications`. `mxe list`, `mxe open` and `mxe uninstall` work with
+installed ones. That an application can be installed does not mean that it
+runs: windowed programs do not start yet.
+
+The bundle keeps its macOS layout. MXE adds `Info.conf`, `Icon.ico` and
+`Launch` beside `Contents`. All checksums of the image are compared first. The
+bundle is then written to a hidden folder and renamed when it is complete, so
+an interrupted installation leaves no half application under its name.
+
+MXE refuses images with links that leave the bundle, names that differ only in
+case or contain characters that anyOS does not allow, too long paths, and
+applications without Intel code. An existing application is replaced only if it
+has the same identifier.
 
 ## Process type
 
@@ -46,9 +64,11 @@ a pending `SIGCHLD`. The interface test reports them as failures.
 
 - `libs/libmacho`: bounds-checked reader for Mach-O files, without unsafe code.
 - `libs/libdmg`: read-only disk images and property lists, without unsafe code.
+- `libs/libmxecore`: checks a bundle in an image and lists what to create;
+  converts its icon.
 - `system/mxe/runtime`: `mxe-host`, a static Linux ABI program that loads the
   macOS program into its own process.
-- `bin/mxe`: command that starts a program.
+- `bin/mxe`: command that starts, installs and removes programs.
 - `tests/mxe`: interface and access tests, built without an Apple SDK.
 
 ## Build and test
@@ -57,6 +77,7 @@ a pending `SIGCHLD`. The interface test reports them as failures.
 rustup target add x86_64-unknown-linux-musl
 (cd libs/libmacho && cargo +stable test)
 (cd libs/libdmg && cargo +stable test --features host)
+(cd libs/libmxecore && cargo +stable test --features host)
 (cd system/mxe/runtime && cargo +stable build --release)
 sh tests/mxe/build.sh OUTPUT
 ```
@@ -75,5 +96,8 @@ the Linux environment.
 
 `DMG_SAMPLES=FOLDER` makes the disk image test read local images as well: it
 checks their checksums and damages their metadata for 20 seconds each.
+
+`tests/compat/mxe_dmg.py` installs local images in a guest, compares the
+result with the bundle unpacked on the host, and removes it again.
 
 Programs under test are not part of the repository.

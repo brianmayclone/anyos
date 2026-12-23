@@ -38,6 +38,11 @@ pub struct Slice {
 
 /// Lists the architectures of a thin or universal file.
 pub fn slices(data: &[u8]) -> Result<alloc::vec::Vec<Slice>> {
+    slices_in(data, data.len() as u64)
+}
+
+/// The same for the beginning of a file of `len` bytes. 4 KiB are enough.
+pub fn slices_in(data: &[u8], len: u64) -> Result<alloc::vec::Vec<Slice>> {
     let mut out = alloc::vec::Vec::new();
     let magic = be32(data, 0)?;
     if magic != FAT_MAGIC && magic != FAT_MAGIC_64 {
@@ -48,7 +53,7 @@ pub fn slices(data: &[u8]) -> Result<alloc::vec::Vec<Slice>> {
             cpu: le32(data, 4)?,
             subtype: le32(data, 8)?,
             offset: 0,
-            size: data.len() as u64,
+            size: len,
         });
         return Ok(out);
     }
@@ -76,7 +81,7 @@ pub fn slices(data: &[u8]) -> Result<alloc::vec::Vec<Slice>> {
             }
         };
         let end = slice.offset.checked_add(slice.size).ok_or(Error::Range)?;
-        if end > data.len() as u64 {
+        if end > len {
             return Err(Error::Truncated);
         }
         out.push(slice);

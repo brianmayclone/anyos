@@ -3,12 +3,13 @@
  *   access prepare DIR     as root: creates secret, closed/file, shared and open
  *   (native chmod 0xF00 on secret and closed)
  *   access put|has|lacks FILE     for changes by other programs
+ *   access tree FOLDER            hash of an installed bundle
  *   access check DIR       as root: every attack runs as user 1000 */
 #include "abi.h"
 int setuid(uint32_t); int setgid(uint32_t); int setgroups(int, const uint32_t *); uint32_t getuid(void); uint32_t geteuid(void);
 int chmod(const char *, uint16_t); int chown(const char *, uint32_t, uint32_t); int link(const char *, const char *);
 int rename(const char *, const char *); int truncate(const char *, off_t); int utimes(const char *, const struct timeval *);
-int mkfifo(const char *, uint16_t);
+int mkfifo(const char *, uint16_t); ssize_t readlink(const char *, char *, size_t);
 
 static int failures, checks;
 static const char *dir;
@@ -110,10 +111,49 @@ static void attack(void) {
   CHECK(raw(59, (long)"/System/bin/ls", (long)args, (long)environ) == -13);
 }
 
+static uint64_t sum; static int entries;
+static uint64_t mix(uint64_t h, const void *data, size_t n) {
+  for (const uint8_t *p = data; n--; p++) h = (h ^ *p) * 0x100000001b3;
+  return h;
+}
+/* The order of a folder must not matter, so the hashes are added up. */
+static void tree(const char *path, size_t skip) {
+  static char data[65536];
+  void *d = opendir(path);
+  CHECK(d);
+  struct dirent *e;
+  while (d && (e = readdir(d))) {
+    char full[1024];
+    struct stat s;
+    if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+    if (!path[skip] && (!strcmp(e->d_name, "Info.conf") || !strcmp(e->d_name, "Launch") || !strcmp(e->d_name, "Icon.ico"))) continue;
+    snprintf(full, 1024, "%s/%s", path, e->d_name);
+    uint64_t h = mix(0xcbf29ce484222325, full + skip, strlen(full + skip));
+    CHECK(lstat(full, &s) == 0);
+    int kind = s.st_mode & 0170000;
+    h = mix(h, &kind, 4);
+    if (kind == 0120000) {
+      ssize_t n = readlink(full, data, sizeof data);
+      CHECK(n > 0);
+      h = mix(h, data, n > 0 ? n : 0);
+    } else if (kind == 0100000) {
+      int fd = open(full, 0);
+      ssize_t n;
+      while ((n = read(fd, data, sizeof data)) > 0) h = mix(h, data, n);
+      CHECK(n == 0);
+      close(fd);
+    } else tree(full, skip);
+    sum += h;
+    entries++;
+  }
+  closedir(d);
+}
+
 int main(int argc, char **argv) {
   if (argc != 3) return 2;
   dir = argv[2];
   if (!strcmp(argv[1], "put")) CHECK(put(dir, "new"));
+  else if (!strcmp(argv[1], "tree")) { tree(dir, strlen(dir)); printf("tree %d %llx\n", entries, (unsigned long long)sum); }
   else if (!strcmp(argv[1], "has")) CHECK(holds(dir, "new"));
   else if (!strcmp(argv[1], "lacks")) CHECK(open(dir, 0) == -1 && errno == 2);
   else

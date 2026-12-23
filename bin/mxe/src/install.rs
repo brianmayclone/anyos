@@ -1,0 +1,281 @@
+//! Applications from disk images.
+//!
+//! A bundle keeps its macOS layout below `/Applications/NAME.app`. Beside
+//! `Contents` it gets the three files that anyOS expects of an application:
+//! `Info.conf`, `Icon.ico` and `Launch`. It is prepared in a hidden folder
+//! and appears under its name only when it is complete.
+use anyos_std::{format, fs, println, process, Box, String, Vec};
+use libdmg::{udif, Error, Source, Volume};
+use libmxecore::{App, Entry};
+
+const APPLICATIONS: &str = "/Applications";
+const MARK: &str = "mxe_exec=";
+type Result<T> = core::result::Result<T, String>;
+
+struct Image {
+    fd: u32,
+    len: u64,
+}
+
+impl Image {
+    fn open(path: &str) -> Result<Box<dyn Source>> {
+        let fd = fs::open(path, 0);
+        if fd == u32::MAX {
+            return Err(format!("{}: cannot open the file", path));
+        }
+        let len = fs::lseek64(fd, 0, fs::SEEK_END).unwrap_or(0);
+        Ok(Box::new(Image { fd, len }))
+    }
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        fs::close(self.fd);
+    }
+}
+
+impl Source for Image {
+    fn len(&self) -> u64 {
+        self.len
+    }
+    fn read_at(&self, at: u64, buf: &mut [u8]) -> libdmg::Result<()> {
+        if at.checked_add(buf.len() as u64).is_none_or(|end| end > self.len) {
+            return Err(Error::Truncated);
+        }
+        if fs::lseek64(self.fd, at as i64, fs::SEEK_SET) != Some(at) {
+            return Err(Error::Io);
+        }
+        let mut done = 0;
+        while done < buf.len() {
+            match fs::read(self.fd, &mut buf[done..]) {
+                0 | u32::MAX => return Err(Error::Io),
+                n => done += n as usize,
+            }
+        }
+        Ok(())
+    }
+}
+
+fn text(error: Error) -> String {
+    format!("{}", error)
+}
+
+fn exists(path: &str) -> bool {
+    fs::lstat(path, &mut [0; 7]) == 0
+}
+
+/// Checks the image before anything of it is used.
+fn load(path: &str) -> Result<(Volume, Vec<App>)> {
+    if let udif::Opened::Image(image) = udif::Image::open(Image::open(path)?).map_err(text)? {
+        image.verify().map_err(text)?;
+    }
+    let volume = libdmg::open(Image::open(path)?).map_err(text)?;
+    let mut apps = Vec::new();
+    for node in libmxecore::apps(&volume) {
+        apps.push(libmxecore::inspect(&volume, node).map_err(|e| format!("{}: {}", volume.nodes[node].name, e))?);
+    }
+    if apps.is_empty() {
+        return Err(if libmxecore::packages(&volume) {
+            "the image contains an installer package, which MXE does not support yet".into()
+        } else {
+            "the image contains no application".into()
+        });
+    }
+    Ok((volume, apps))
+}
+
+fn describe(app: &App) {
+    println!("{} {}", app.name, app.version);
+    println!("  Identifier: {}", app.id);
+    println!("  Made for:   {}", match (app.intel, app.arm) {
+        (true, true) => "Intel and Apple Silicon",
+        (true, false) => "Intel",
+        (false, true) => "Apple Silicon only, cannot run yet",
+        _ => "an unknown processor, cannot run",
+    });
+    println!("  Size:       {} MB in {} files", app.size.div_ceil(1_000_000), app.files);
+}
+
+pub fn info(image: &str) -> Result<()> {
+    load(image)?.1.iter().for_each(describe);
+    Ok(())
+}
+
+pub fn install(image: &str) -> Result<()> {
+    let (volume, apps) = load(image)?;
+    for app in &apps {
+        describe(app);
+        if !app.intel {
+            return Err(format!("{} has no version for Intel processors", app.name));
+        }
+    }
+    for app in &apps {
+        let path = install_app(&volume, app)?;
+        println!("Installed {}", path);
+    }
+    fs::sync();
+    Ok(())
+}
+
+fn install_app(volume: &Volume, app: &App) -> Result<String> {
+    if app.name.is_empty() || app.name.starts_with('.') {
+        return Err("the application has no usable name".into());
+    }
+    let plan = libmxecore::plan(volume, app).map_err(|e| format!("{}: {}", app.name, e))?;
+    let free = fs::statfs(APPLICATIONS).map_or(u64::MAX, |s| s.free_bytes);
+    // Every file also needs a cluster and a directory entry.
+    if app.size + app.files as u64 * 8192 > free {
+        return Err(format!("not enough space for {}", app.name));
+    }
+    let path = format!("{}/{}.app", APPLICATIONS, app.name);
+    let replace = exists(&path);
+    if replace && value(&path, "mxe_id=").as_deref() != Some(app.id.as_str()) {
+        return Err(format!("{} exists and is a different application", path));
+    }
+    let stage = format!("{}/.mxe-{}", APPLICATIONS, process::getpid());
+    let old = format!("{}-old", stage);
+    if exists(&stage) || fs::mkdir(&stage) != 0 {
+        return Err(format!("no permission to write to {}", APPLICATIONS));
+    }
+    let result = fill(volume, app, &plan, &stage).and_then(|()| {
+        if replace && fs::rename(&path, &old) != 0 {
+            return Err(format!("cannot replace {}", path));
+        }
+        if fs::rename(&stage, &path) != 0 {
+            if replace {
+                fs::rename(&old, &path);
+            }
+            return Err(format!("cannot create {}", path));
+        }
+        Ok(())
+    });
+    if result.is_err() {
+        remove(&stage);
+    } else if replace && !remove(&old) {
+        println!("mxe: could not remove all files of the previous version in {}", old);
+    }
+    result.map(|()| path)
+}
+
+fn fill(volume: &Volume, app: &App, plan: &[Entry], stage: &str) -> Result<()> {
+    let failed = |path: &str| format!("cannot write {}", path);
+    let mut buf = anyos_std::vec![0u8; 1 << 20];
+    for entry in plan {
+        match entry {
+            Entry::Folder(path) => {
+                if fs::mkdir(&format!("{}/{}", stage, path)) != 0 {
+                    return Err(failed(path));
+                }
+            }
+            Entry::File(node, path) => {
+                let fd = fs::open(&format!("{}/{}", stage, path), fs::O_WRITE | fs::O_CREATE | fs::O_TRUNC);
+                if fd == u32::MAX {
+                    return Err(failed(path));
+                }
+                let result = copy(volume, *node, fd, &mut buf);
+                fs::close(fd);
+                result.map_err(|e| format!("{}: {}", path, e))?;
+            }
+            Entry::Link(path, target) => {
+                if fs::symlink(target, &format!("{}/{}", stage, path)) != 0 {
+                    return Err(failed(path));
+                }
+            }
+        }
+    }
+    let info = format!(
+        "id={}\nname={}\nexec=Launch\nversion={}\ncategory=macOS\n\
+         capabilities=filesystem,network,audio,display,dll,event,thread,pipe,shm,process\n\
+         mxe_id={}\n{}{}\n",
+        app.id, app.name, app.version, app.id, MARK, app.executable
+    );
+    let launch = fs::read_to_vec("/System/bin/mxe").map_err(|_| String::from("cannot read /System/bin/mxe"))?;
+    let mut files = Vec::from([("Info.conf", info.as_bytes()), ("Launch", &launch)]);
+    if let Some(icon) = &app.icon {
+        files.push(("Icon.ico", icon));
+    }
+    for (name, data) in files {
+        fs::write_bytes(&format!("{}/{}", stage, name), data).map_err(|_| failed(name))?;
+    }
+    Ok(())
+}
+
+fn copy(volume: &Volume, node: usize, fd: u32, buf: &mut [u8]) -> Result<()> {
+    let size = volume.nodes[node].size;
+    let mut at = 0;
+    while at < size {
+        let part = &mut buf[..(size - at).min(1 << 20) as usize];
+        volume.read(node, at, part).map_err(text)?;
+        let mut done = 0;
+        while done < part.len() {
+            match fs::write(fd, &part[done..]) {
+                0 | u32::MAX => return Err("write error".into()),
+                n => done += n as usize,
+            }
+        }
+        at += part.len() as u64;
+    }
+    Ok(())
+}
+
+/// Removes a folder. Links are removed, never followed.
+fn remove(path: &str) -> bool {
+    let mut stat = [0u32; 7];
+    if fs::lstat(path, &mut stat) != 0 {
+        return false;
+    }
+    let mut ok = true;
+    if stat[0] == 1 && stat[2] & 1 == 0 {
+        for item in fs::read_dir(path).into_iter().flatten() {
+            let path = format!("{}/{}", path, item.name);
+            ok &= if item.is_dir() && !item.is_symlink { remove(&path) } else { fs::unlink(&path) == 0 };
+        }
+    }
+    fs::unlink(path) == 0 && ok
+}
+
+fn value(bundle: &str, key: &str) -> Option<String> {
+    let info = fs::read_to_string(&format!("{}/Info.conf", bundle)).ok()?;
+    info.lines().find_map(|line| line.strip_prefix(key)).map(String::from)
+}
+
+/// Accepts a name or the path of a bundle that MXE has installed.
+fn bundle(app: &str) -> Result<String> {
+    let app = app.trim_end_matches('/');
+    let path = if app.starts_with('/') { app.into() } else { format!("{}/{}.app", APPLICATIONS, app.trim_end_matches(".app")) };
+    if !path.ends_with(".app") || path.split('/').any(|p| p == "..") || value(&path, MARK).is_none() {
+        return Err(format!("{} is not an application installed by MXE", app));
+    }
+    Ok(path)
+}
+
+pub fn program(app: &str) -> Result<String> {
+    let path = bundle(app)?;
+    let program = value(&path, MARK).unwrap_or_default();
+    Ok(format!("{}/{}", path, program))
+}
+
+pub fn uninstall(app: &str) -> Result<()> {
+    let path = bundle(app)?;
+    // Out of sight first: an interrupted removal leaves no broken application.
+    let stage = format!("{}/.mxe-{}", APPLICATIONS, process::getpid());
+    if fs::rename(&path, &stage) != 0 {
+        return Err(format!("no permission to remove {}", path));
+    }
+    if !remove(&stage) {
+        return Err(format!("some files could not be removed from {}", stage));
+    }
+    fs::sync();
+    println!("Removed {}", path);
+    Ok(())
+}
+
+pub fn list() -> Result<()> {
+    for item in fs::read_dir(APPLICATIONS).into_iter().flatten().filter(|i| i.name.ends_with(".app")) {
+        let path = format!("{}/{}", APPLICATIONS, item.name);
+        if value(&path, MARK).is_some() {
+            println!("{} {}", item.name.trim_end_matches(".app"), value(&path, "version=").unwrap_or_default());
+        }
+    }
+    Ok(())
+}

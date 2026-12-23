@@ -4,8 +4,6 @@ version = "0.1.0"
 edition = "2021"
 description = "Read-only access to macOS disk images: UDIF, HFS+ and APFS"
 
-[workspace]
-
 [features]
 # Tests and tools on the development machine.
 host = ["libzip/host"]

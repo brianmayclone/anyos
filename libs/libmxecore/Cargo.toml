@@ -1,0 +1,22 @@
+[package]
+name = "libmxecore"
+version = "0.1.0"
+edition = "2021"
+description = "macOS application bundles: contents, limits and icons"
+
+[features]
+# Tests on the development machine.
+host = ["libdmg/host"]
+
+[dependencies]
+libdmg = { path = "../libdmg" }
+libmacho = { path = "../libmacho" }
+
+[profile.dev]
+opt-level = 2
+[profile.release]
+panic = "abort"
+
+[[test]]
+name = "bundles"
+required-features = ["host"]
