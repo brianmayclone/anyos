@@ -782,6 +782,39 @@ mod tests {
     }
 
     #[test]
+    fn siblings_are_inserted_and_replaced_in_loose_fragments() {
+        let mut page = crate::WebView::new(300, 200);
+        page.set_html_no_js("<main><u></u></main>");
+        page.execute_js(&[String::from(r#"
+            const make = tag => document.createElement(tag);
+            const names = node => [...node.childNodes].map(child => child.nodeName).join();
+            const f = document.createDocumentFragment(), anchor = document.createTextNode("");
+            f.append(document.createComment(""), anchor);
+            const a = make("a");
+            anchor.before(a, "x");
+            console.log("before", names(f), a.parentNode === f, a.nextSibling.data);
+            anchor.after(make("b"));
+            f.firstChild.replaceWith(make("i"), document.querySelector("u"));
+            console.log("after", names(f), document.querySelector("u") === null);
+            const inner = document.createDocumentFragment();
+            inner.append(make("p"), make("q"));
+            a.before(inner);
+            a.remove();
+            console.log("nested", names(f), inner.childNodes.length);
+            document.querySelector("main").append(f);
+            console.log("moved", names(document.querySelector("main")), f.childNodes.length);
+        "#)]);
+        let output = page.js_console().join(" ");
+        for expected in [
+            "before #comment,A,#text,#text true x", "after I,U,A,#text,#text,B true",
+            "nested I,U,P,Q,#text,#text,B 0", "moved I,U,P,Q,#text,#text,B 0",
+        ] {
+            assert!(output.contains(expected), "{output}");
+        }
+        assert_eq!(page.dom().unwrap().text_content(0), "x");
+    }
+
+    #[test]
     fn text_content_replaces_live_children_before_fragment_transfer() {
         let mut page = crate::WebView::new(300, 200);
         page.set_html_no_js("<main></main>");

@@ -1193,6 +1193,13 @@ fn frag_insert(vm: &mut Vm, items: &[JsValue], before: &JsValue) {
             } else {
                 doc_create_text_node(vm, core::slice::from_ref(item))
             };
+            // The document loses a node that moves in here.
+            let old = element::live_parent(vm, &child);
+            if element::extract_node_id_pub(&old) != -9999 {
+                let outer = core::mem::replace(&mut vm.current_this, child.clone());
+                element::el_remove(vm, &[]);
+                vm.current_this = outer;
+            }
             element::js_insert_before(vm, &parent, child, before);
         }
     }
@@ -1206,6 +1213,18 @@ fn frag_append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn frag_append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     frag_insert(vm, &args[..args.len().min(1)], &JsValue::Null);
     args.first().cloned().unwrap_or(JsValue::Null)
+}
+
+/// Put `children` before `reference` in a loose fragment and take `old` out.
+pub(super) fn change_fragment(
+    vm: &mut Vm, fragment: &JsValue, children: &[JsValue], reference: &JsValue, old: Option<JsValue>,
+) {
+    let outer = core::mem::replace(&mut vm.current_this, fragment.clone());
+    frag_insert(vm, children, reference);
+    if let Some(old) = old {
+        frag_remove_child(vm, &[old]);
+    }
+    vm.current_this = outer;
 }
 
 fn frag_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {

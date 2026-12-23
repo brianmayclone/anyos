@@ -4517,10 +4517,14 @@ fn insert_siblings(vm: &mut Vm, args: &[JsValue], after: bool, replace: bool) ->
     let source = vm.current_this.clone();
     let parent = live_parent(vm, &source);
     let parent_id = extract_node_id(&parent);
-    if parent_id == -9999 {
+    // A loose fragment is no node of the document and has no number.
+    let loose = parent_id == -9999;
+    if loose && fragment_children(&parent).is_none() {
         return JsValue::Undefined;
     }
-    ensure_children(vm, &parent);
+    if !loose {
+        ensure_children(vm, &parent);
+    }
     let children: Vec<_> = args.iter().flat_map(|node| {
         fragment_children(node).unwrap_or_else(|| alloc::vec![node.clone()])
     }).collect();
@@ -4536,6 +4540,10 @@ fn insert_siblings(vm: &mut Vm, args: &[JsValue], after: bool, replace: bool) ->
             break;
         }
         reference = vm.get_property_invoking_getter(&reference, "nextSibling");
+    }
+    if loose {
+        super::document::change_fragment(vm, &parent, &children, &reference, (replace && !keep_source).then_some(source));
+        return JsValue::Undefined;
     }
     let ref_child_id = extract_node_id(&reference);
     for child in &children {
