@@ -2815,7 +2815,7 @@ impl Shell {
                 buf.capture = None;
 
                 // Check for pipeline: "cmd1 | cmd2 | cmd3"
-                if line.contains('|') {
+                if anyos_std::shell::has_pipe(&line) {
                     if let Some(fp) = self.execute_pipeline(&line, redirect, buf) {
                         return (true, Some(fp), None);
                     }

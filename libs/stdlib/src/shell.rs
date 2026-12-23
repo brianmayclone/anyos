@@ -21,20 +21,11 @@ use crate::String;
 use crate::Vec;
 use crate::{env, fs, icons, ipc, process};
 
+pub use crate::shell_line::{
+    parse_input_redirect, parse_redirects, tokenize, InputRedirect, Redirect,
+};
+
 // ─── Public types ─────────────────────────────────────────────────────────────
-
-/// Output redirect descriptor.
-#[derive(Clone)]
-pub struct Redirect {
-    pub target: String,
-    pub append: bool,
-}
-
-/// Input redirect descriptor.
-#[derive(Clone)]
-pub struct InputRedirect {
-    pub source: String,
-}
 
 /// Result of spawning a pipeline.
 pub struct PipelineResult {
@@ -46,69 +37,7 @@ pub struct PipelineResult {
     pub extra_pipes: Vec<u32>,
 }
 
-// ─── Tokenizer ────────────────────────────────────────────────────────────────
-
-/// Tokenize a shell command line respecting POSIX quoting rules.
-///
-/// - Single quotes `'...'`: literal content, no escaping.
-/// - Double quotes `"..."`: supports `\"` and `\\` inside.
-/// - Backslash outside quotes: escapes the next character.
-/// - Whitespace separates tokens.
-pub fn tokenize(input: &str) -> Vec<String> {
-    let mut tokens: Vec<String> = Vec::new();
-    let bytes = input.as_bytes();
-    let len = bytes.len();
-    let mut i = 0;
-
-    while i < len {
-        if bytes[i] == b' ' || bytes[i] == b'\t' {
-            i += 1;
-            continue;
-        }
-
-        let mut token = String::new();
-        while i < len && bytes[i] != b' ' && bytes[i] != b'\t' {
-            if bytes[i] == b'\'' {
-                i += 1;
-                while i < len && bytes[i] != b'\'' {
-                    token.push(bytes[i] as char);
-                    i += 1;
-                }
-                if i < len {
-                    i += 1;
-                }
-            } else if bytes[i] == b'"' {
-                i += 1;
-                while i < len && bytes[i] != b'"' {
-                    if bytes[i] == b'\\' && i + 1 < len {
-                        let next = bytes[i + 1];
-                        if next == b'"' || next == b'\\' {
-                            token.push(next as char);
-                            i += 2;
-                            continue;
-                        }
-                    }
-                    token.push(bytes[i] as char);
-                    i += 1;
-                }
-                if i < len {
-                    i += 1;
-                }
-            } else if bytes[i] == b'\\' && i + 1 < len {
-                i += 1;
-                token.push(bytes[i] as char);
-                i += 1;
-            } else {
-                token.push(bytes[i] as char);
-                i += 1;
-            }
-        }
-        if !token.is_empty() {
-            tokens.push(token);
-        }
-    }
-    tokens
-}
+// ─── Joining ────────────────────────────────────────────────────────────────
 
 /// Re-join tokens into a shell-safe string (quote tokens containing spaces).
 pub fn join(tokens: &[String]) -> String {
@@ -136,110 +65,7 @@ pub fn join(tokens: &[String]) -> String {
     parts.join(" ")
 }
 
-// ─── Redirect parsing ────────────────────────────────────────────────────────
-
-/// Strip output redirect operators from `line` and return (clean_cmd, redirect).
-///
-/// Handles: `>`, `>>`, `2>`, `2>>`, `1>`, `1>>`, `2>&1` (merged to stdout).
-/// Relative paths are resolved against `cwd`.
-pub fn parse_redirects(line: &str, cwd: &str) -> (String, Option<Redirect>) {
-    // Check longer patterns first to avoid partial matches
-    let patterns: &[(&str, bool)] = &[
-        ("2>>", true),
-        ("1>>", true),
-        ("2>&1", false), // merge stderr to stdout → /dev/null redirect
-        ("2>", false),
-        ("1>", false),
-        (">>", true),
-        (">", false),
-    ];
-
-    for &(pattern, is_append) in patterns {
-        if let Some(pos) = line.find(pattern) {
-            // Don't match inside a token that starts with a letter/digit differently
-            // (basic check: char before must be whitespace, start-of-line, or a digit)
-            let cmd_part = line[..pos].trim();
-            let after = line[pos + pattern.len()..].trim_start();
-
-            // 2>&1: redirect stderr to stdout — treat as /dev/null for display
-            if pattern == "2>&1" {
-                return (
-                    String::from(cmd_part),
-                    Some(Redirect {
-                        target: String::from("/dev/null"),
-                        append: false,
-                    }),
-                );
-            }
-
-            let target = after.split_whitespace().next().unwrap_or("");
-            if target.is_empty() {
-                continue;
-            }
-
-            let abs_target = resolve_redirect_path(target, cwd);
-            // Anything after "operator target" is part of cmd (shouldn't happen but handle it)
-            let rest = after[target.len()..].trim();
-            let clean = if rest.is_empty() {
-                String::from(cmd_part)
-            } else {
-                format!("{} {}", cmd_part, rest)
-            };
-            return (
-                clean,
-                Some(Redirect {
-                    target: abs_target,
-                    append: is_append,
-                }),
-            );
-        }
-    }
-    (String::from(line), None)
-}
-
-/// Strip input redirect `< file` from `line`. Returns (clean_cmd, redirect).
-pub fn parse_input_redirect(line: &str, cwd: &str) -> (String, Option<InputRedirect>) {
-    let bytes = line.as_bytes();
-    for i in 0..bytes.len() {
-        if bytes[i] != b'<' {
-            continue;
-        }
-        // Skip `<<` (here-doc) and `<(`
-        if i + 1 < bytes.len() && (bytes[i + 1] == b'<' || bytes[i + 1] == b'(') {
-            continue;
-        }
-        // Skip `2<` etc.
-        if i > 0 && bytes[i - 1] >= b'0' && bytes[i - 1] <= b'9' {
-            continue;
-        }
-
-        let cmd_part = line[..i].trim();
-        let target_part = line[i + 1..].trim();
-        let target = target_part.split_whitespace().next().unwrap_or("");
-        if target.is_empty() {
-            continue;
-        }
-        let abs = resolve_redirect_path(target, cwd);
-        let rest = target_part[target.len()..].trim();
-        let clean = if rest.is_empty() {
-            String::from(cmd_part)
-        } else {
-            format!("{} {}", cmd_part, rest)
-        };
-        return (clean, Some(InputRedirect { source: abs }));
-    }
-    (String::from(line), None)
-}
-
-fn resolve_redirect_path(target: &str, cwd: &str) -> String {
-    if target.starts_with('/') {
-        String::from(target)
-    } else if cwd == "/" {
-        format!("/{}", target)
-    } else {
-        format!("{}/{}", cwd, target)
-    }
-}
+// ─── Redirect output ────────────────────────────────────────────────────────
 
 /// Write data to a redirect target file. On first `>` call the file is
 /// truncated; subsequent calls (after `append` flips to true) append.
@@ -511,8 +337,9 @@ pub fn expand_vars(token: &str) -> String {
                 i += 1;
             }
         } else {
-            result.push(bytes[i] as char);
-            i += 1;
+            let c = token[i..].chars().next().unwrap_or(' ');
+            result.push(c);
+            i += c.len_utf8();
         }
     }
     result

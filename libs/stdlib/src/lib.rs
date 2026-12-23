@@ -117,6 +117,7 @@ pub mod power;
 
 #[cfg(not(feature = "host"))]
 pub mod prelude;
+mod shell_line;
 #[cfg(not(feature = "host"))]
 pub mod shell;
 #[cfg(not(feature = "host"))]
