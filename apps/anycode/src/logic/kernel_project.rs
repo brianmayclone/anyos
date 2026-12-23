@@ -30,7 +30,7 @@ pub fn disk(root: &str) -> String {
 
 /// File names below the project folder and their content.
 pub fn files() -> [(&'static str, &'static str); 3] {
-    [("Makefile", MAKEFILE), (".cargo/config.toml", CONFIG), (".gitignore", "/build/\n/anyos/\n/corefs/\n")]
+    [("Makefile", MAKEFILE), (".cargo/config.toml", CONFIG), (".gitignore", "/build/\n/.cache/\n/.anycode-workspace\n/anyos/\n/corefs/\n")]
 }
 
 const CONFIG: &str = r#"# The kernel has its own target and builds the Rust library for it.

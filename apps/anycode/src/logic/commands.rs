@@ -3735,6 +3735,8 @@ pub fn update_action_state() {
     let supported = debugging::possible();
     s.run_panel.btn_debug.set_visible(supported);
     s.run_panel.btn_target.set_visible(supported);
+    let cargo = s.current_project.as_ref().is_some_and(|p| p.project_type == project::ProjectType::Cargo);
+    s.run_panel.btn_configure.set_visible(cargo);
     s.toolbar.btn_debug.set_enabled(!process_running);
     for button in [
         &s.toolbar.btn_debug_continue,

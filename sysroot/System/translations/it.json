@@ -2068,5 +2068,6 @@
   "Replace in Files": "Sostituisci nei file",
   "Replace {} matches in {} files?": "Sostituire {} risultati in {} file?",
   "Files that are not open change for good.": "I file non aperti cambiano definitivamente.",
-  "{} results in {} files": "{} risultati in {} file"
+  "{} results in {} files": "{} risultati in {} file",
+  "This folder has no repository yet": "Questa cartella non ha ancora un repository"
 }

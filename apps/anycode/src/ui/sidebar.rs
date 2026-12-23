@@ -132,6 +132,7 @@ impl Sidebar {
         explorer_panel.add(&search);
 
         let tree = ui::TreeView::new(200, 400);
+        tree.set_color(tc.sidebar_bg);
         tree.set_dock(ui::DOCK_FILL);
         tree.set_indent_width(12);
         tree.set_row_height(26);

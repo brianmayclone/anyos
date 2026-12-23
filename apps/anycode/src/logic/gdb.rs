@@ -228,6 +228,15 @@ pub struct Frame {
     pub address: String,
 }
 
+/// The rest of a kernel stack belongs to the program that called the kernel.
+/// Its values are no callers.
+fn stack_depth(frames: &[Frame]) -> usize {
+    let address = |f: &Frame| u64::from_str_radix(f.address.trim_start_matches("0x"), 16).unwrap_or(0);
+    const KERNEL: u64 = 0xffff_8000_0000_0000;
+    let end = frames.windows(2).position(|f| address(&f[0]) >= KERNEL && address(&f[1]) < KERNEL && f[1].file_path.is_empty());
+    end.map_or(frames.len(), |i| i + 1)
+}
+
 impl Frame {
     /// Part of ending the program after a failure. Its cause is in a caller.
     pub fn handles_failure(&self) -> bool {
@@ -868,6 +877,8 @@ impl Gdb {
             Ask::Frames => {
                 self.frames = answer.list("stack").iter().map(|f| self.read_frame(f)).collect();
                 // The stack of a kernel thread begins with an empty entry.
+                let depth = stack_depth(&self.frames);
+                self.frames.truncate(depth);
                 if self.frames.len() > 1 && self.frames.last().is_some_and(|f| f.address.trim_start_matches("0x").trim_matches('0').is_empty()) {
                     self.frames.pop();
                 }
@@ -1315,6 +1326,18 @@ mod tests {
         for name in ["main", "drivers::usb::uhci::init_controller", "tasks::panic", "<Store as core::ops::Drop>::drop", ""] {
             assert!(!handles(name), "{name}");
         }
+    }
+
+    #[test]
+    fn kernel_stacks_end_at_the_program() {
+        let depth = |all: &[&str]| {
+            let frames: Vec<Frame> = all.iter().map(|a| Frame { address: (*a).into(), ..Default::default() }).collect();
+            stack_depth(&frames)
+        };
+        assert_eq!(depth(&["0xffffffff86c79aa4", "0xffffffff80100000", "0x0000000000000001", "0x47bda8"]), 2);
+        assert_eq!(depth(&["0x401000", "0x7f0000001000"]), 2);
+        assert_eq!(depth(&["0xffffffff80100000"]), 1);
+        assert_eq!(depth(&[]), 0);
     }
 
     #[test]

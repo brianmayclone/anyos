@@ -2068,5 +2068,6 @@
   "Replace in Files": "I Dateie ersetze",
   "Replace {} matches in {} files?": "{} Träffer i {} Dateie ersetze?",
   "Files that are not open change for good.": "Dateie, wo nid offe sy, ändere sech ändgültig.",
-  "{} results in {} files": "{} Träffer i {} Dateie"
+  "{} results in {} files": "{} Träffer i {} Dateie",
+  "This folder has no repository yet": "Hie gits no kes Repository"
 }

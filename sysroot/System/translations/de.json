@@ -4180,5 +4180,6 @@
   "the installation was cancelled": "Die Installation wurde abgebrochen",
   "the image is damaged": "Das Abbild ist beschädigt",
   "the image contains an installer package, which MXE does not support yet": "Das Abbild enthält ein Installationspaket, das MXE noch nicht unterstützt",
-  "the image contains no application": "Das Abbild enthält keine App"
+  "the image contains no application": "Das Abbild enthält keine App",
+  "This folder has no repository yet": "Hier gibt es noch kein Repository"
 }

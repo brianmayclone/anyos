@@ -38,7 +38,7 @@ pub fn files(name: &str, package: &str) -> [(&'static str, String); 6] {
         ("Makefile", fill(MAKEFILE)),
         ("Info.conf", fill(INFO)),
         ("src/main.rs", fill(MAIN)),
-        (".gitignore", String::from("/build/\n/sdk/\n/target/\n")),
+        (".gitignore", String::from("/build/\n/.cache/\n/.anycode-workspace\n/sdk/\n/target/\n")),
     ]
 }
 

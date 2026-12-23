@@ -59,7 +59,7 @@ pub fn files(name: &str) -> [(&'static str, String); 8] {
         ("test/main.c", String::from(TEST_MAIN)),
         // The editor takes the nearest of these files.
         ("test/compile_flags.txt", format!("-std=gnu11\n-Wall\n-Wextra\n-DDEVICE=\"/dev/{name}\"\n")),
-        (".gitignore", String::from("/build/\n/sdk/\n")),
+        (".gitignore", String::from("/build/\n/.cache/\n/.anycode-workspace\n/sdk/\n")),
     ]
 }
 

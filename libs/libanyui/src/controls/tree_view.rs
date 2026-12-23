@@ -370,7 +370,8 @@ impl Control for TreeView {
         let clipped = surface.with_clip(x, y, w, h);
 
         // Background
-        crate::draw::fill_rect(&clipped, x, y, w, h, tc.card_bg);
+        let background = if b.color != 0 { b.color } else { tc.card_bg };
+        crate::draw::fill_rect(&clipped, x, y, w, h, background);
 
         if self.nodes.is_empty() {
             return;

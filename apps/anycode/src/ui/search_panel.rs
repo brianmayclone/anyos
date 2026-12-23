@@ -86,6 +86,7 @@ impl SearchPanel {
         panel.add(&status_label);
 
         let results_tree = ui::TreeView::new(200, 300);
+        results_tree.set_color(tc.sidebar_bg);
         results_tree.set_dock(ui::DOCK_FILL);
         results_tree.set_indent_width(14);
         results_tree.set_row_height(24);

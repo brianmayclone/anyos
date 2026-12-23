@@ -102,7 +102,7 @@ impl GitPanel {
         btn_bar.add(&btn_commit);
 
         let btn_stage_all =
-            action_button("plus", t("Stage All"), tc.text, 92, t("Stage all changes"));
+            action_button("plus", t("Stage All"), tc.text, 132, t("Stage all changes"));
         btn_stage_all.set_tooltip(t("Stage all changes"));
         btn_bar.add(&btn_stage_all);
 
@@ -168,6 +168,7 @@ impl GitPanel {
         timeline_panel.add(&timeline_header);
 
         let timeline_tree = ui::TreeView::new(200, 140);
+        timeline_tree.set_color(tc.sidebar_bg);
         timeline_tree.set_dock(ui::DOCK_FILL);
         timeline_tree.set_indent_width(12);
         timeline_tree.set_row_height(20);
@@ -175,6 +176,7 @@ impl GitPanel {
 
         // Tree view for changed files
         let tree = ui::TreeView::new(200, 300);
+        tree.set_color(tc.sidebar_bg);
         tree.set_dock(ui::DOCK_FILL);
         tree.set_indent_width(16);
         tree.set_row_height(22);
@@ -364,7 +366,7 @@ impl GitPanel {
         self.rows.clear();
         let node = self
             .tree
-            .add_root(t("Initialize this folder or open a Git repository"));
+            .add_root(t("This folder has no repository yet"));
         self.tree.set_node_text_color(node, tc.text_secondary);
         self.rows.push(None);
         self.timeline_tree.clear();

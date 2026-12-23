@@ -77,6 +77,18 @@ pub enum Node {
     Text,
 }
 
+/// A line that takes no room without a text.
+fn note(label: &ui::Label, text: &str) {
+    label.set_text(text);
+    label.set_visible(!text.is_empty());
+}
+
+/// The command of a task without how it reaches the Linux environment.
+fn plain(command: &str) -> &str {
+    let command = command.strip_prefix("LXE · ").unwrap_or(command);
+    command.strip_prefix("env ").unwrap_or(command)
+}
+
 /// The compiler or interpreter of a task. A program that just runs has none.
 fn toolchain(task: &crate::logic::tasks::Task) -> String {
     if task.toolchain == crate::logic::tasks::ToolchainKind::Executable {
@@ -126,7 +138,7 @@ impl RunPanel {
         let run_command_label = ui::Label::new("");
         run_command_label.set_dock(ui::DOCK_TOP);
         run_command_label.set_size(200, 22);
-        run_command_label.set_font_size(10);
+        run_command_label.set_font_size(11);
         run_command_label.set_text_color(tc.text_secondary);
         run_command_label.set_margin(10, 0, 8, 2);
         panel.add(&run_command_label);
@@ -134,26 +146,22 @@ impl RunPanel {
         let toolchain_label = ui::Label::new(t("Toolchain: not configured"));
         toolchain_label.set_dock(ui::DOCK_TOP);
         toolchain_label.set_size(200, 18);
-        toolchain_label.set_font_size(10);
+        toolchain_label.set_font_size(11);
         toolchain_label.set_text_color(tc.text_secondary);
         toolchain_label.set_margin(10, 0, 8, 4);
         panel.add(&toolchain_label);
 
-        let configure_bar = ui::FlowPanel::new();
-        configure_bar.set_dock(ui::DOCK_TOP);
-        configure_bar.set_size(200, 54);
-        configure_bar.set_color(tc.sidebar_bg);
-        configure_bar.set_padding(6, 0, 6, 0);
-        panel.add(&configure_bar);
-
-        let btn_configure = ui::LinkLabel::new(t("Configure Toolchain..."));
-        btn_configure.set_size(168, 24);
-        btn_configure.set_font_size(11);
-        configure_bar.add(&btn_configure);
-        let btn_target = ui::LinkLabel::new(t("Program and Arguments..."));
-        btn_target.set_size(200, 24);
-        btn_target.set_font_size(11);
-        configure_bar.add(&btn_target);
+        let link = |text: &str| {
+            let link = ui::LinkLabel::new(text);
+            link.set_dock(ui::DOCK_TOP);
+            link.set_size(200, 22);
+            link.set_margin(10, 2, 8, 2);
+            link.set_font_size(12);
+            panel.add(&link);
+            link
+        };
+        let btn_configure = link(t("Run Configurations..."));
+        let btn_target = link(t("Program and Arguments..."));
 
         let action_heading = section_label(t("STARTUP ACTIONS"));
         panel.add(&action_heading);
@@ -169,12 +177,12 @@ impl RunPanel {
             "player-play",
             t("Run"),
             tc.success,
-            68,
+            82,
             t("Run selected target"),
         );
         btn_bar.add(&btn_run);
 
-        let btn_debug = action_button("bug", t("Debug"), tc.warning, 78, t("Start debugging"));
+        let btn_debug = action_button("bug", t("Debug"), tc.warning, 76, t("Start debugging"));
         btn_bar.add(&btn_debug);
 
         let btn_build = plain_icon_button("hammer", tc.accent, t("Build selected target"));
@@ -203,6 +211,7 @@ impl RunPanel {
         watch_input.set_placeholder(t("Add expression to watch"));
         session.add(&watch_input);
         let debug_tree = ui::TreeView::new(200, 320);
+        debug_tree.set_color(tc.sidebar_bg);
         debug_tree.set_dock(ui::DOCK_FILL);
         debug_tree.set_indent_width(14);
         debug_tree.set_row_height(22);
@@ -216,6 +225,7 @@ impl RunPanel {
         breakpoints_view.set_visible(false);
         breakpoints_view.add(&section_label(t("BREAKPOINTS")));
         let breakpoints = ui::TreeView::new(200, 100);
+        breakpoints.set_color(tc.sidebar_bg);
         breakpoints.set_dock(ui::DOCK_FILL);
         breakpoints.set_indent_width(8);
         breakpoints.set_row_height(22);
@@ -232,6 +242,7 @@ impl RunPanel {
 
         // Tasks tree
         let tree = ui::TreeView::new(200, 300);
+        tree.set_color(tc.sidebar_bg);
         tree.set_dock(ui::DOCK_FILL);
         tree.set_indent_width(16);
         tree.set_row_height(22);
@@ -278,28 +289,24 @@ impl RunPanel {
             self.tree.set_node_text_color(node, tc.text_secondary);
             self.task_indices.push(None);
             self.run_config_label.set_text(t("Select a run target"));
-            self.run_command_label
-                .set_text(t("Configure Build Tools in Settings."));
-            self.toolchain_label.set_text(t("Toolchain: missing"));
+            note(&self.run_command_label, t("Configure Build Tools in Settings."));
+            note(&self.toolchain_label, t("Toolchain: missing"));
             return;
         }
 
         // Update run config label
         if let Some(run_task) = task_mgr.selected_run() {
             self.run_config_label.set_text(t(&run_task.name));
-            self.run_command_label.set_text(&run_task.display_label);
-            self.toolchain_label.set_text(&toolchain(run_task));
+            note(&self.run_command_label, plain(&run_task.display_label));
+            note(&self.toolchain_label, &toolchain(run_task));
         } else {
             self.run_config_label.set_text(t("Select a run target"));
             if let Some(build_task) = task_mgr.selected_build() {
-                self.run_command_label
-                    .set_text(&anyos_std::i18n::tf("Build: {}", &[&(build_task.display_label)]));
-                self.toolchain_label.set_text(&toolchain(build_task));
+                note(&self.run_command_label, &anyos_std::i18n::tf("Build: {}", &[&plain(&build_task.display_label)]));
+                note(&self.toolchain_label, &toolchain(build_task));
             } else {
-                self.run_command_label
-                    .set_text(t("No runnable target detected."));
-                self.toolchain_label
-                    .set_text(t("Toolchain: not configured"));
+                note(&self.run_command_label, t("No runnable target detected."));
+                note(&self.toolchain_label, t("Toolchain: not configured"));
             }
         }
 
@@ -593,10 +600,8 @@ impl RunPanel {
         self.tree.set_node_text_color(node, tc.text_secondary);
         self.task_indices.push(None);
         self.run_config_label.set_text(t("Select a run target"));
-        self.run_command_label
-            .set_text(t("Open a workspace or configure build tools."));
-        self.toolchain_label
-            .set_text(t("Toolchain: not configured"));
+        note(&self.run_command_label, t("Open a workspace or configure build tools."));
+        note(&self.toolchain_label, t("Toolchain: not configured"));
     }
 }
 

@@ -55,7 +55,7 @@ pub fn files(language: Language, name: &str) -> Vec<(&'static str, String)> {
             ("src/average.h", C_HEADER.into()),
             ("src/average.c", C_SOURCE.into()),
             ("tests/average_test.c", C_TEST.into()),
-            (".gitignore", "/build/\n".into()),
+            (".gitignore", "/build/\n/.cache/\n/.anycode-workspace\n".into()),
         ],
         Language::Cpp => vec![
             ("CMakeLists.txt", cmake("CXX", "cpp", "17")),
@@ -63,12 +63,12 @@ pub fn files(language: Language, name: &str) -> Vec<(&'static str, String)> {
             ("src/average.h", CPP_HEADER.into()),
             ("src/average.cpp", CPP_SOURCE.into()),
             ("tests/average_test.cpp", CPP_TEST.into()),
-            (".gitignore", "/build/\n".into()),
+            (".gitignore", "/build/\n/.cache/\n/.anycode-workspace\n".into()),
         ],
         Language::Rust => vec![
             ("Cargo.toml", CARGO.replace("@NAME@", name)),
             ("src/main.rs", RUST_MAIN.into()),
-            (".gitignore", "/target/\n".into()),
+            (".gitignore", "/target/\n/.cache/\n/.anycode-workspace\n".into()),
         ],
     }
 }
