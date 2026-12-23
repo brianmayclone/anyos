@@ -34,6 +34,7 @@ from i2c_pad import CONFIG, DMA_MAP, INFO, IRQ, READ, REGION, RESET, SET_IRQS, V
 MIB = 1 << 20
 REGISTERS, GTT = 8 * MIB, 8 * MIB
 STOLEN = 0x70_0000_0000  # address of the memory behind the firmware's picture
+RESERVED, RESERVED_BYTES = 0xB000_0000, 64 << 20  # memory a real firmware sets aside, as the registers name it
 BARS = {0: REGISTERS + GTT, 2: 256 * MIB, 4: 64}
 FORCEWAKE = {0xA278: 0xD84, 0xA188: 0x130044, 0xA270: 0xD88}
 # Registers of an engine whose upper half selects the bits to change
@@ -105,7 +106,7 @@ class Registers:
         self.reads = collections.Counter()
         self.monitor, self.port = Monitor(panel), 0x64010 if panel else 0x64110
         self.started, self.frames, self.flips = {}, {}, set()
-        self.engines = {}
+        self.engines, self.dark = {}, 0
 
     def pending(self):
         """Causes for the main interrupt register"""
@@ -126,6 +127,19 @@ class Registers:
                         0x2209C: 0x200, 0xCC00: 0x3B,
                         0x7027C: 891 << 16, 0x70240: 1 << 31 | 60}  # the plane has the whole display buffer
         self.started[PIPES[0]], self.frames[PIPES[0]] = time.monotonic(), 0
+
+    def light(self, values):
+        """The screen is on, as a firmware leaves it: what the driver itself had
+        set up in an earlier run, without its pointer and interrupts."""
+        self.values |= {at: v for at, v in values.items()
+                        if (0x40000 <= at < 0x90000 or 0xC4000 <= at < 0xD0000) and not 0x44000 <= at < 0x44800
+                        and at & ~0xFFF not in self.engines}
+        self.values[0xC8258] = self.values.get(0xC8254, 0) * 2 // 5  # brightness: 40%
+        for pipe in PIPES:
+            self.values[pipe + 0x80] = 0
+            if self.values.get(pipe + 0x180, 0) >> 31:
+                self.values[pipe + 0x19C] = self.values[pipe + 0x1AC] = 0
+                self.started[pipe], self.frames[pipe] = time.monotonic(), 0
 
     def tick(self):
         """Start of a new frame on each screen that is on"""
@@ -212,7 +226,7 @@ class Registers:
             if value >> 31 and pipe not in self.started:
                 self.started[pipe], self.frames[pipe] = time.monotonic(), 0
             elif not value >> 31:
-                self.started.pop(pipe, None)
+                self.dark += self.started.pop(pipe, None) is not None
         elif at in (p + 0x19C for p in PIPES):
             v[at] = value
             self.flips.add(at - 0x19C)
@@ -245,11 +259,12 @@ class Registers:
 
 class Graphics:
     """The PCI function"""
-    def __init__(self, ident, trace, panel, firmware=None, fault=None):
+    def __init__(self, ident, trace, panel, firmware=None, fault=None, reserved=False, lit=None):
+        self.reserved, self.lit = mmap.mmap(-1, RESERVED_BYTES) if reserved or lit else None, lit
         self.firmware, self.fault, self.stolen = firmware, fault, None
         self.trace, self.panel, self.resets = trace, panel, 0
         self.registers = Registers(panel)
-        self.shared = {}
+        self.shared, self.through, self.lost = {}, 0, 0
         for bar, bytes_ in ((0, BARS[0]), (2, BARS[2])):
             fd = os.memfd_create(f"bar{bar}")
             os.ftruncate(fd, bytes_)
@@ -270,11 +285,21 @@ class Graphics:
         struct.pack_into("<H", c, 0x50, 3 << 6)  # 8 MiB of address table, no reserved memory
         c[0x40:0x4E] = struct.pack("<BBHIIH", 5, 0xD0, 0x80, 0, 0, 0)  # MSI, 64-bit address
         c[0xD0:0xD8] = struct.pack("<BBHHH", 1, 0, 3, 8, 0)  # power management
+        if self.reserved:
+            struct.pack_into("<H", c, 0x50, 3 << 6 | RESERVED_BYTES // (32 * MIB) << 8)
+            struct.pack_into("<I", c, 0x5C, RESERVED | 1)
+            self.ram.append((RESERVED, RESERVED_BYTES, self.reserved))
         self.config = c
         self.power_on()
 
     def power_on(self):
         """The firmware's picture lies in memory that only the card knows"""
+        if self.reserved:  # the last 4 MiB belong to the power management
+            self.registers.values[0x1082C0] = RESERVED + RESERVED_BYTES - 4 * MIB | 2 << 7 | 1
+        if self.lit:
+            self.registers.light(self.lit)
+            for page in range(16 * MIB // 4096):
+                struct.pack_into("<Q", self.table, REGISTERS + 8 * page, RESERVED + 4096 * page | 1)
         if self.firmware is None:
             return
         self.registers.firmware(self.firmware)
@@ -316,6 +341,9 @@ class Graphics:
             return bytes(self.config[at:at + size]).ljust(size, b"\0")
         if region == 0 and at >= REGISTERS:
             return self.table[at:at + size]
+        if region == 2 and self.reserved:
+            part = self.window(at, size)
+            return bytes(size) if part is None else bytes(part)
         if region != 0:
             return bytes(size)
         data = b"".join(self.registers.read(a).to_bytes(4, "little") for a in range(at & ~3, at + size, 4))
@@ -326,6 +354,10 @@ class Graphics:
     def region_write(self, region, at, data):
         if region == CONFIG:
             self.config_write(at, data)
+        elif region == 2 and self.reserved:
+            part = self.window(at, len(data))
+            if part is not None:
+                part[:] = data
         elif region == 0 and at >= REGISTERS:
             self.table[at:at + len(data)] = data
         elif region == 0:
@@ -353,6 +385,14 @@ class Graphics:
             if start <= address and address + size <= start + length:
                 return memoryview(view)[address - start:address - start + size]
         return None
+
+    def window(self, at, size):
+        """The large window shows what the address table names"""
+        entry = struct.unpack_from("<Q", self.table, REGISTERS + 8 * (at >> 12))[0]
+        self.through += 1
+        part = self.memory((entry & 0x7FFFFFF000) + (at & 0xFFF), size) if entry & 1 else None
+        self.lost += part is None
+        return part
 
     @staticmethod
     def clock():
@@ -479,6 +519,9 @@ def main():
     p.add_argument("--panel", action="store_true", help="built-in display instead of a monitor")
     p.add_argument("--firmware", type=lambda v: int(v, 16), metavar="CONTROL", nargs="?", const=0x84000000,
                    help="start with a picture, whose plane has this control word")
+    p.add_argument("--reserved", action="store_true", help="64 MiB set aside by the firmware, as on real machines")
+    p.add_argument("--save", help="write the registers to this file at the end")
+    p.add_argument("--lit", help="the screen is on from the start, with the registers of such a file")
     p.add_argument("--fault", choices=("hang", "lose"), help="the copy engine never finishes, or stops after 50 jobs")
     p.add_argument("--trace", type=argparse.FileType("w"))
     args = p.parse_args()
@@ -488,7 +531,8 @@ def main():
     listener.bind(args.socket)
     listener.listen(1)
     print("ready", flush=True)
-    device = Graphics(args.id, args.trace, args.panel, args.firmware, args.fault)
+    device = Graphics(args.id, args.trace, args.panel, args.firmware, args.fault, args.reserved,
+                      args.lit and {int(at): v for at, v in json.loads(open(args.lit).read()).items()})
     connection = listener.accept()[0]
     try:
         while True:
@@ -502,6 +546,13 @@ def main():
         args.trace.close()
     if args.picture:
         device.picture(args.picture)
+    if args.save:
+        with open(args.save, "w") as f:
+            json.dump(device.registers.values, f)
+    if device.lit:
+        print(f"screen: switched off {device.registers.dark} times")
+    if device.reserved:
+        print(f"window: {device.through} accesses, {device.lost} without memory")
     if device.resets:
         print(f"lost its state {device.resets} times")
     v = device.registers.values

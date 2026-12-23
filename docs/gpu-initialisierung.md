@@ -294,7 +294,8 @@ Zeichenbefehle überspringt die Nachbildung, über 3D sagt sie also nichts aus.
 Mit `--panel` ist statt des Monitors das eingebaute Display eines Notebooks
 angeschlossen (eDP). Das Modul übernimmt dann über `ak_backlight` die Helligkeit
 von der Energieverwaltung. In der VM stellt ein Programm 40 % ein, und genau
-dieser Wert steht danach in den Registern. Zusätzlich zu AMD braucht der Treiber gemeinsamen
+dieser Wert steht danach in den Registern. War das Display beim Start aus, findet
+der Treiber die Helligkeit 0 vor. Die Schicht stellt dann 80 % ein. Zusätzlich zu AMD braucht der Treiber gemeinsamen
 Speicher (`shmem`), den der Selbsttest der Schicht abdeckt, und den von der
 Firmware reservierten Speicherbereich, den `drivers/gpu/intel/linux/stolen.c`
 aus dem Konfigurationsraum liest.
@@ -326,7 +327,11 @@ python3 tests/drivers/intel_boot.py --build build --output build/intel \
 ```
 
 Der Test wählt den Menüpunkt und prüft an der Nachbildung den Anmeldebildschirm auf dem
-eingebauten Display und auf einem Monitor. Auf echter Hardware ist das nicht gelaufen.
+eingebauten Display und auf einem Monitor. Ein weiterer Start (`module-lit`) übergibt ein
+eingebautes Display, das schon leuchtet und dessen Bild im reservierten Speicher liegt,
+wie es ein Notebook tut. Der Treiber schaltet es dabei einmal aus und wieder ein, die Helligkeit
+der Firmware bleibt. Den Registerstand dafür hinterlässt der erste Start. Der
+Stand einer echten Firmware kann abweichen. Auf echter Hardware ist das nicht gelaufen.
 
 #### Schlaf
 

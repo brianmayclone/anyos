@@ -309,6 +309,10 @@ struct backlight_device *linux_backlight_device_register(const char *name, struc
 	sx_xunlock(&backlight_lock);
 	if (first) {
 		printf("brightness: %s, %u%%\n", name, get_level());
+		/* The driver keeps what it finds. A display that was off at the start
+		 * would come up dark, and nobody could see how to change that. */
+		if (get_level() == 0 && set_level(80))
+			printf("brightness: was off, now %u%%\n", get_level());
 		ak_backlight(get_level, set_level);
 	}
 	return b;
