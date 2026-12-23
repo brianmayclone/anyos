@@ -2460,11 +2460,15 @@ pub extern "C" fn irq_handler(frame: &mut InterruptFrame) {
         return;
     }
 
+    let cpu = crate::arch::x86::smp::current_cpu_id() as usize;
+    crate::task::scheduler::desktop_watch::enter(cpu, irq);
     // PCI MSI uses the CPU vector directly, not the legacy IRQ line number.
     if !crate::drivers::pci_msi::dispatch_msi(frame.int_no as u8) {
         // Dispatch to dynamically registered legacy/APIC IRQ handler.
         crate::arch::x86::irq::dispatch_irq(irq);
     }
+    // A switched thread may have come back on another CPU.
+    crate::task::scheduler::desktop_watch::leave(crate::arch::x86::smp::current_cpu_id() as usize);
     // A compute-bound pthread may never enter the kernel voluntarily. On
     // return from a userspace interrupt the EOI and handler are complete.
     // A kernel-mode interrupt must resume its interrupted continuation.

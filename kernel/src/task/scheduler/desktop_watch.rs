@@ -19,6 +19,25 @@ static MISSED: AtomicU32 = AtomicU32::new(0);
 static PRINTED: AtomicU32 = AtomicU32::new(0);
 static RECORD: Spinlock<Option<Record>> = Spinlock::new(None);
 
+/// Last timer interrupt of each processor, and the interrupt it handles now
+static TIMER: [AtomicU64; super::MAX_CPUS] = [const { AtomicU64::new(0) }; super::MAX_CPUS];
+static INSIDE: [AtomicU32; super::MAX_CPUS] = [const { AtomicU32::new(0) }; super::MAX_CPUS];
+const NONE: u32 = 0;
+
+/// Interrupts that can switch threads do not come back here, so they only
+/// leave the time of the timer.
+pub(crate) fn enter(cpu: usize, irq: u8) {
+    if irq == 16 {
+        TIMER[cpu].store(now(), Ordering::Relaxed);
+        INSIDE[cpu].store(NONE, Ordering::Relaxed);
+    } else if irq != 22 {
+        INSIDE[cpu].store(u32::from(irq) + 1, Ordering::Relaxed);
+    }
+}
+pub(crate) fn leave(cpu: usize) {
+    INSIDE[cpu].store(NONE, Ordering::Relaxed);
+}
+
 #[derive(Clone, Copy)]
 struct Seen {
     state: ThreadState,
@@ -26,6 +45,10 @@ struct Seen {
     /// Who has that processor, and with which priority
     runs: [u8; 24],
     priority: u8,
+    /// Milliseconds since its last timer interrupt, and what it handles
+    timer: u64,
+    inside: u32,
+    queued: bool,
     calls: [u32; 8],
 }
 #[derive(Clone, Copy)]
@@ -68,7 +91,16 @@ fn calls(low: u64, sp: u64, top: u64) -> [u32; 8] {
 fn look(s: &Scheduler, index: usize) -> Seen {
     let t = &s.threads[index];
     let cpu = t.last_cpu;
-    let mut seen = Seen { state: t.state.get(), cpu, runs: [0; 24], priority: 0, calls: [0; 8] };
+    let mut seen = Seen {
+        state: t.state.get(),
+        cpu,
+        runs: [0; 24],
+        priority: 0,
+        timer: now().saturating_sub(TIMER[cpu].load(Ordering::Relaxed)),
+        inside: INSIDE[cpu].load(Ordering::Relaxed),
+        queued: s.per_cpu[cpu].run_queue.contains(t.tid),
+        calls: [0; 8],
+    };
     if let Some(other) = s.current_idx(cpu) {
         let other = &s.threads[other];
         let name = other.name_str().as_bytes();
@@ -110,8 +142,32 @@ pub(crate) fn tick() {
     });
 }
 
+/// Say when work had to leave a processor that did not wake up.
+fn moved() {
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    if super::rescue::MOVED.load(Ordering::Relaxed) == 0 || SAID.load(Ordering::Relaxed) >= REPORTS {
+        return;
+    }
+    let count = super::rescue::MOVED.swap(0, Ordering::Relaxed);
+    let from = super::rescue::LEFT.swap(0, Ordering::Relaxed);
+    SAID.fetch_add(1, Ordering::Relaxed);
+    crate::serial_println!(
+        "[sched] {} threads left CPUs {:#x} that did not take them, longest wait {} ms, last thread {}",
+        count, from, super::rescue::LONGEST.swap(0, Ordering::Relaxed), super::rescue::WHO.load(Ordering::Relaxed)
+    );
+    for cpu in (0..32).filter(|c| from & 1 << c != 0) {
+        crate::serial_println!(
+            "[sched] CPU {}: looked {} times, found the scheduler busy {} times, last timer {} ms ago, interrupt {}",
+            cpu, super::rescue::LAST[cpu][0].load(Ordering::Relaxed), super::rescue::LAST[cpu][1].load(Ordering::Relaxed),
+            now().saturating_sub(TIMER[cpu].load(Ordering::Relaxed)),
+            INSIDE[cpu].load(Ordering::Relaxed) as i32 - 1
+        );
+    }
+}
+
 /// The desktop asks for input.
 pub(crate) fn polled() {
+    moved();
     let now = now();
     let before = POLLED.swap(now, Ordering::Relaxed);
     let known = THREAD.swap(super::current_tid(), Ordering::Relaxed) != 0;
@@ -134,10 +190,10 @@ pub(crate) fn polled() {
         let Some(seen) = seen else { continue };
         let end = seen.runs.iter().position(|b| *b == 0).unwrap_or(24);
         crate::serial_println!(
-            "[desktop] after {} ms {}: {:?}, CPU {} runs {} at {}, {:x?}",
-            record.after, name, seen.state, seen.cpu,
+            "[desktop] after {} ms {}: {:?}, queued {}, CPU {} runs {} at {}, timer {} ms ago, interrupt {}, {:x?}",
+            record.after, name, seen.state, seen.queued, seen.cpu,
             core::str::from_utf8(&seen.runs[..end]).unwrap_or("?"),
-            seen.priority, seen.calls
+            seen.priority, seen.timer, seen.inside as i32 - 1, seen.calls
         );
     }
 }

@@ -284,6 +284,10 @@ impl RunQueue {
         self.count
     }
 
+    pub(super) fn contains(&self, tid: u32) -> bool {
+        self.count != 0 && !self.absent(tid) && self.levels.iter().any(|l| l.contains(&tid))
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.bits[0] == 0 && self.bits[1] == 0
     }

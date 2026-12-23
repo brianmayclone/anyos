@@ -247,6 +247,9 @@ pub struct Thread {
     /// running task immediately when they wake from a blocking operation.
     pub(crate) batch: bool,
     pub(crate) wake_cpu_ticks: u32,
+    /// Gave up its CPU by itself, was woken at this tick and has not run
+    /// since. Such a thread may go on anywhere, even inside the kernel.
+    pub(crate) woken_at: Option<u32>,
     /// An expired or short polling timeout should not displace equal-priority work.
     pub(crate) short_timeout: bool,
     pub name: [u8; 32],
@@ -586,6 +589,7 @@ impl Thread {
             priority,
             batch: false,
             wake_cpu_ticks: 0,
+            woken_at: None,
             short_timeout: false,
             name: name_buf,
             exit_code: None,

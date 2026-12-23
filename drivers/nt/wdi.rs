@@ -29,6 +29,7 @@ const RADIO: u16 = 11;
 const EXEMPTIONS: u16 = 28;
 const ADD_KEYS: u16 = 29;
 const DELETE_KEYS: u16 = 30;
+const FILTER: u16 = 36;
 const DISASSOCIATED: u16 = 51;
 const SCAN_DONE: u16 = 60;
 const NETWORKS: u16 = 62;
@@ -355,9 +356,13 @@ pub(super) unsafe fn control(h: &'static Host) {
 unsafe fn setup(h: &'static Host) {
     let _ = cx::command(h, RADIO, true, &Body::default().add(0xa0, &[1]).0);
     // Handshake frames travel in the clear until their peer has a key.
-    let mut entry = 0x888eu16.to_le_bytes().to_vec();
+    // The type stands there as in the frame. A driver that finds no match
+    // drops the first message of the handshake.
+    let mut entry = EAPOL.to_vec();
     entry.extend(words(&[2, 1]));
-    let _ = cx::command(h, EXEMPTIONS, false, &Body::default().add(0x48, &entry).0);
+    if let Err(code) = cx::command(h, EXEMPTIONS, false, &Body::default().add(0x48, &entry).0) {
+        crate::serial_println!("NT driver: Wi-Fi exemption for the handshake refused ({:#x})", code);
+    }
 }
 
 unsafe fn sweep(h: &'static Host, id: u64) -> Result<(), u32> {
@@ -505,6 +510,14 @@ unsafe fn connect(h: &'static Host, join: Join) -> Result<(), &'static str> {
         q.keys_in.clear();
         q.keys_out.clear();
         q.peer = bss.bssid;
+    }
+    // Without a filter the driver keeps every packet to itself, the handshake
+    // included: packets for this station, for groups and for everyone.
+    if h.state().wdi.present() {
+        let filter = Body::default().add(0x47, &words(&[0x0d]));
+        if let Err(code) = cx::command(h, FILTER, false, &filter.0) {
+            crate::serial_println!("NT driver: Wi-Fi receive filter refused ({:#x})", code);
+        }
     }
     cx::command(h, CONNECT, false, &body.0).map_err(|_| "driver refused the connection")?;
     let mut associated = None;

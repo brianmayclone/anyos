@@ -31,6 +31,7 @@ pub(crate) mod cascade;
 mod debug_trace;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod desktop_watch;
+mod rescue;
 mod deferred;
 mod diagnostics;
 mod fd_table;
@@ -703,6 +704,29 @@ fn timer_scheduler_lock(
     for _ in 0..48 {
         if !SCHEDULER.is_locked() {
             return SCHEDULER.try_lock();
+        }
+        core::hint::spin_loop();
+    }
+    None
+}
+
+/// A CPU without work got the call to fetch some. The caller often still
+/// holds the scheduler, so wait for a moment. Giving up would leave the
+/// work lying until the next interrupt.
+fn wake_scheduler_lock(
+    cpu: usize,
+) -> Option<crate::sync::spinlock::SpinlockGuard<'static, Option<Scheduler>>> {
+    if let Some(guard) = SCHEDULER.try_lock() {
+        return Some(guard);
+    }
+    if PER_CPU_HAS_THREAD[cpu].load(Ordering::Relaxed) || SCHEDULER.is_held_by_cpu(cpu as u32) {
+        return None;
+    }
+    for _ in 0..2000 {
+        if !SCHEDULER.is_locked() {
+            if let Some(guard) = SCHEDULER.try_lock() {
+                return Some(guard);
+            }
         }
         core::hint::spin_loop();
     }
@@ -1534,6 +1558,7 @@ impl Scheduler {
         let interactive = self.interactive(idx);
         let t = &mut self.threads[idx];
         t.wake_cpu_ticks = t.cpu_ticks;
+        t.woken_at = Some(crate::arch::hal::timer_current_ticks());
         // A real event may interrupt even a short timeout.
         let eligible = interactive && (!timed || !t.short_timeout);
         self.per_cpu[cpu].run_queue.enqueue_wake(t.tid, t.priority, eligible);
@@ -3136,11 +3161,12 @@ fn schedule_inner(source: ScheduleSource) -> bool {
         let attempt = if from_timer {
             timer_scheduler_lock(cpu_id_early)
         } else {
-            SCHEDULER.try_lock()
+            wake_scheduler_lock(cpu_id_early)
         };
         match attempt {
             Some(s) => s,
             None => {
+                rescue::passed(cpu_id_early, true);
                 if from_timer {
                     if !PER_CPU_HAS_THREAD[cpu_id_early].load(Ordering::Relaxed) {
                         IDLE_SCHED_TICKS.fetch_add(1, Ordering::Relaxed);
@@ -3189,6 +3215,11 @@ fn schedule_inner(source: ScheduleSource) -> bool {
             }
         };
 
+        rescue::passed(cpu_id, false);
+        // Before this pass queues new work: that has not waited yet.
+        if from_timer && cpu_id == 0 {
+            sched.rescue();
+        }
         // Drain deferred wakes (IRQ handlers store TIDs here lock-free).
         // Fast path: skip the 256-slot scan when no wakes are pending.
         sched.drain_deferred_wakes();
@@ -3263,6 +3294,7 @@ fn schedule_inner(source: ScheduleSource) -> bool {
             sched.per_cpu[cpu_id].current_idx = Some(next_idx);
             sched.threads[next_idx].state.set(ThreadState::Running);
             sched.threads[next_idx].frozen = false;
+            sched.threads[next_idx].woken_at = None;
             sched.threads[next_idx].last_cpu = cpu_id;
             sched.adopt_affinity_if_movable(next_idx, cpu_id);
 

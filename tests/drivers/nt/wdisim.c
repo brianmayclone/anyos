@@ -109,20 +109,23 @@ static u32 capabilities(u8 *answer) {
 // As a driver builds it: replay counters, and an empty list of key identifiers
 static const u8 element[] = {48,22, 1,0, 0,15,172,4, 1,0, 0,15,172,4, 1,0, 0,15,172,2, 0x3c,0, 0,0};
 static int secure;
+static u32 filter; // what the system wants to receive
+static u16 exempt; // type of the frames that may arrive in the clear, as on air
 static void deliver(const u8 *frame, u32 n);
 static void exchange(void) {
-	u8 f[131];
+	// With a class of service, and the body aligned to four bytes
+	u8 f[135], *e = f + 28;
 	memset(f, 0, sizeof f);
-	f[0] = 8; f[1] = 2;
+	f[0] = 0x88; f[1] = 2;
 	memcpy(f + 4, own, 6);
 	memcpy(f + 10, ap, 6);
 	f[14] = 1;
 	memcpy(f + 16, f + 10, 6);
-	f[24] = f[25] = 0xaa; f[26] = 3; f[30] = 0x88; f[31] = 0x8e;
-	f[32] = 2; f[33] = 3; f[35] = 95; f[36] = 2; f[38] = 0x8a; f[40] = 16;
-	f[48] = 1;                     // replay counter
-	memset(f + 49, 0x5a, 32);      // number of the access point
-	deliver(f, sizeof f);
+	e[0] = e[1] = 0xaa; e[2] = 3; e[6] = 0x88; e[7] = 0x8e;
+	e[8] = 2; e[9] = 3; e[11] = 95; e[12] = 2; e[14] = 0x8a; e[16] = 16;
+	e[24] = 1;                     // replay counter
+	memset(e + 25, 0x5a, 32);      // number of the access point
+	if (exempt == AT(u16, e, 6)) deliver(f, sizeof f);
 }
 static void connected(void) {
 	u8 v[64];
@@ -199,7 +202,20 @@ static u32 request(void *adapter, u8 *r) {
 		report(21);
 		break;
 	}
-	case 11: case 28: case 30: break;
+	case 36: {
+		const u8 *t = find(f, n, 0x47, &k);
+		CHECK(t && k == 4);
+		filter = AT(u32, t, 0);
+		CHECK(!(filter & 0x20)); // nobody may listen to foreign traffic
+		break;
+	}
+	case 28: {
+		const u8 *t = find(f, n, 0x48, &k);
+		CHECK(t && k == 10 && AT(u32, t, 2) == 2 && AT(u32, t, 6) == 1);
+		exempt = AT(u16, t, 0);
+		break;
+	}
+	case 11: case 30: break;
 	default: CHECK(0);
 	}
 	AT(u32, b, 4) = 0;
@@ -248,6 +264,8 @@ static void deliver(const u8 *frame, u32 n) {
 	typedef void (*receive_t)(void *, u32, u16, u8, void *, u32 *);
 	u8 copy[160];
 	u32 status = 1;
+	if (!(filter & 1)) return; // as real cards do
+	CHECK((filter & 8) && (filter & 6));
 	// bounce() turns the direction round
 	memcpy(copy, frame, n);
 	memcpy(copy + 4, frame + 10, 6);

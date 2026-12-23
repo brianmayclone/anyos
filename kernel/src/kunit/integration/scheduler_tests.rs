@@ -109,6 +109,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: scheduler::scheduling_tests::contended_ipi,
         },
         TestCase {
+            name: "stranded_work",
+            run: scheduler::scheduling_tests::stranded_work,
+        },
+        TestCase {
             name: "early_wake",
             run: scheduler::scheduling_tests::early_wake,
         },

@@ -308,7 +308,13 @@ connecting the packet path creates. anyOS connects the path first since then,
 and the test driver checks it. This order has not run on that card yet.
 
 On a ThinkPad P15s Gen 1 the original driver of the Intel AX201 starts and finds
-networks. A connection has not succeeded there yet.
+networks. The association succeeded, but no handshake frame arrived. The
+driver starts with an empty receive filter and drops every data frame until
+message 36 (`WDI_SET_RECEIVE_PACKET_FILTER`) sets one. It also drops
+unencrypted frames unless message 28 exempts their type, with the bytes in the
+order of the frame. anyOS sent no filter and swapped the type. It does both
+right since then, and the test driver drops the same frames. The
+connection has not been repeated on that computer yet.
 
 Microsoft publishes KMDF and
 [NetAdapterCx](https://github.com/microsoft/Network-Adapter-Class-Extension)

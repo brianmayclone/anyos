@@ -603,3 +603,30 @@ pub(crate) fn busy_user_handoff(ctx: &mut TestContext) {
     sched.threads[running].cpu_mask = 2;
     ctx.expect_true(sched.user_handoff_target(0, running) == Some(1), "mandatory migration takes precedence");
 }
+
+/// Work beside a CPU that does not wake up goes on elsewhere, but never a
+/// thread that was interrupted inside the kernel.
+pub(crate) fn stranded_work(ctx: &mut TestContext) {
+    let mut sched = Scheduler::new();
+    let long_ago = Some(crate::arch::hal::timer_current_ticks().wrapping_sub(50));
+    let mut parked = kunit_make_pinned_user_thread(ThreadState::Ready, 1, 1);
+    parked.woken_at = long_ago;
+    let parked_tid = parked.tid;
+    let idx = insert(&mut sched, parked);
+    let interrupted = kunit_make_pinned_user_thread(ThreadState::Ready, 1, 1);
+    let interrupted_tid = interrupted.tid;
+    insert(&mut sched, interrupted);
+    let mut unsaved = kunit_make_pinned_user_thread(ThreadState::Ready, 1, 1);
+    unsaved.woken_at = long_ago;
+    unsaved.context.save_complete = 0;
+    let unsaved_tid = unsaved.tid;
+    insert(&mut sched, unsaved);
+    sched.evacuate(1);
+    rescue::MOVED.store(0, Ordering::Relaxed);
+    rescue::LEFT.store(0, Ordering::Relaxed);
+    ctx.expect_false(sched.per_cpu[1].run_queue.contains(parked_tid), "parked thread left");
+    ctx.expect_eq(kunit_count_tid_in_runqueues(&sched, parked_tid), 1usize, "queued once");
+    ctx.expect_true(sched.threads[idx].last_cpu != 1, "its new CPU owns it");
+    ctx.expect_true(sched.per_cpu[1].run_queue.contains(interrupted_tid), "interrupted kernel work stays");
+    ctx.expect_true(sched.per_cpu[1].run_queue.contains(unsaved_tid), "unsaved context stays");
+}

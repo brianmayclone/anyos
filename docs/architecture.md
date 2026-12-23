@@ -271,7 +271,16 @@ queues ignore saved turns.
 When a timer interrupt on a busy CPU encounters a scheduler lock held
 by another CPU, it polls the lock at most 48 times and retries acquisition
 once if the lock becomes free. A failed retry uses the usual missed-tick
-accounting. Idle CPUs and reschedule interrupts skip the retry.
+accounting. Idle CPUs skip the retry on their timer. A reschedule interrupt on
+an idle CPU waits briefly for the lock instead, because its sender often still
+holds it.
+
+The first CPU checks the others with every timer interrupt
+(`scheduler/rescue.rs`). If work waits beside an idle CPU, it repeats the
+reschedule interrupt from the second millisecond on. Every tenth time it moves
+threads to another CPU that were woken at least ten milliseconds ago and have
+not run since. Threads interrupted inside the kernel stay. The log names the
+CPU, its last timer interrupt and the interrupt it handles.
 
 The [latency probe](../tests/compat/sched_latency.c) pins a periodic
 task and its workers to one CPU. Run `sched_latency 1 4 8 16 8 4 1` to

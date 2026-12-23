@@ -721,9 +721,10 @@ unsafe fn receive(h: &Host, q: &mut Queue, context: &Context) -> bool {
         let (ignored, kind) = (field::<u8>(p, 11) & 1 != 0, field::<u8>(p, 9) & 15);
         if !ignored {
             // Without a kind the medium decides, and that is 802.11 here.
-            let frame = if kind == 2 || !h.state().cx.is_wifi() { Some(frame) } else { ethernet(&frame) };
-            if let Some(frame) = frame {
+            if kind == 2 || !h.state().cx.is_wifi() {
                 h.radio.received(frame);
+            } else {
+                ethernet(&frame, |frame| h.radio.received(frame));
             }
         }
         p.write_bytes(0, PACKET);
@@ -732,18 +733,39 @@ unsafe fn receive(h: &Host, q: &mut Queue, context: &Context) -> bool {
     q.seen[1] = index(&q.fragments, BEGIN);
     some
 }
-/// An 802.11 data frame from the access point as an Ethernet frame
-pub(super) fn ethernet(f: &[u8]) -> Option<Vec<u8>> {
+/// Unpack an 802.11 data frame from the access point into Ethernet frames.
+/// Says whether there was anything to unpack.
+pub(super) fn ethernet(f: &[u8], mut each: impl FnMut(Vec<u8>)) -> bool {
+    const SNAP: [u8; 6] = [0xaa, 0xaa, 3, 0, 0, 0];
     if f.len() < 32 || f[0] & 0x0c != 8 || f[0] & 0x40 != 0 || f[1] & 3 != 2 {
-        return None;
+        return false;
     }
-    let header = 24 + if f[0] & 0x80 != 0 { 2 + usize::from(f[1] >> 7) * 4 } else { 0 };
-    let body = f.get(header..)?;
-    let body = body.strip_prefix(&[0xaa, 0xaa, 3, 0, 0, 0])?;
-    let mut out = f[4..10].to_vec();
-    out.extend_from_slice(&f[16..22]);
-    out.extend_from_slice(body);
-    Some(out)
+    let quality = f[0] & 0x80 != 0;
+    let header = 24 + if quality { 2 + usize::from(f[1] >> 7) * 4 } else { 0 };
+    // Drivers may align the body by two bytes and may leave the packet number.
+    let body = |skip: usize| f.get(header + skip..).unwrap_or(&[]);
+    if let Some(body) = [0, 2, 8, 10].into_iter().find_map(|n| body(n).strip_prefix(&SNAP)) {
+        each([&f[4..10], &f[16..22], body].concat());
+        return true;
+    }
+    // Several packets in one frame, each behind its addresses and length
+    if !quality || f[24] & 0x80 == 0 {
+        return false;
+    }
+    for skip in [0, 2, 8, 10] {
+        let (mut rest, mut some) = (body(skip), false);
+        while rest.len() >= 20 && rest[14..20] == SNAP {
+            let n = usize::from(u16::from_be_bytes([rest[12], rest[13]]));
+            let Some(packet) = rest.get(20..14 + n) else { break };
+            each([&rest[..12], packet].concat());
+            some = true;
+            rest = rest.get((14 + n).next_multiple_of(4)..).unwrap_or(&[]);
+        }
+        if some {
+            return true;
+        }
+    }
+    false
 }
 /// Outside the gate: hand received packets to the network.
 pub(super) fn deliver(h: &'static Host) {

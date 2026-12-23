@@ -16,6 +16,7 @@ use super::{
     wdi,
 };
 use alloc::{collections::VecDeque, string::String, vec::Vec};
+use core::sync::atomic::{AtomicU32, Ordering};
 
 /// Message version of the Windows build that anyOS reports, 1.1.8
 const VERSION: u32 = 0x0001_0108;
@@ -419,8 +420,8 @@ unsafe extern "win64" fn received(
             let mut frame = alloc::vec![0u8; (field::<u64>(b, 0x18) as usize).min(16 * 1024)];
             let n = gather(b, 0, frame.as_mut_ptr(), frame.len());
             frame.truncate(n);
-            if let Some(frame) = cx::ethernet(&frame) {
-                h.radio.received(frame);
+            if !cx::ethernet(&frame, |frame| h.radio.received(frame)) {
+                unread(&frame);
             }
             b = field(b, 0);
         }
@@ -430,6 +431,18 @@ unsafe extern "win64" fn received(
         call!(back, path, first);
     }
     status.write(0);
+}
+/// Note the shape of the first frames nobody could read, without addresses.
+fn unread(f: &[u8]) {
+    static SEEN: AtomicU32 = AtomicU32::new(0);
+    // Data frames without a body only save power.
+    let empty = f.len() >= 2 && f[0] & 0x4c == 0x48;
+    if !empty && SEEN.fetch_add(1, Ordering::Relaxed) < 6 {
+        crate::serial_println!(
+            "NT driver: Wi-Fi frame of {} bytes not understood, type {:02x?}, body {:02x?}",
+            f.len(), f.get(..2).unwrap_or(&[]), f.get(24..28).unwrap_or(&[])
+        );
+    }
 }
 /// The address, behind a pointer, is that of the access point.
 unsafe extern "win64" fn peer_created(_: u64, port: u16, peer: u16, _address: u64) {
