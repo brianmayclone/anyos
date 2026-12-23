@@ -275,6 +275,10 @@ pub unsafe extern "C" fn utimes(path: *const c_char, t: *const u8) -> c_int {
     let t = timevals(t);
     libc::utimes(path, t.as_ref().map_or(std::ptr::null(), |t| t.as_ptr()))
 }
+/// Two times in seconds, the same on both systems.
+pub unsafe extern "C" fn utime(path: *const c_char, t: *const libc::utimbuf) -> c_int {
+    libc::utime(path, t)
+}
 pub unsafe extern "C" fn futimes(fd: c_int, t: *const u8) -> c_int {
     let t = timevals(t);
     libc::futimes(fd, t.as_ref().map_or(std::ptr::null(), |t| t.as_ptr()))

@@ -266,6 +266,7 @@ FOUNDATION_EXPORT void _MXEInvoke(Frame *f);
 }
 - (void)dealloc { Layout *l = _layout; if (l) { free(l->result.type); for (NSUInteger i = 0; i < l->count; i++) free(l->arguments[i].type); free(l); } free(_types); [super dealloc]; }
 - (Layout *)_layout { return _layout; }
+- (NSString *)_types { return [NSString stringWithUTF8String:_types]; }
 - (NSUInteger)numberOfArguments { return ((Layout *)_layout)->count; }
 - (const char *)getArgumentTypeAtIndex:(NSUInteger)i { Layout *l = _layout; if (i >= l->count) OUT_OF_RANGE(i, l->count); return l->arguments[i].type; }
 - (NSUInteger)frameLength { return ((Layout *)_layout)->stack + 224; }
@@ -368,16 +369,12 @@ FOUNDATION_EXPORT void _MXEInvoke(Frame *f);
 // The runtime comes here with a message that nobody has a method for.
 PRIVATE void _MXEForward(Frame *f, int memory) {
   id self = (id)f->integer[memory]; SEL s = (SEL)f->integer[memory + 1];
-  @autoreleasepool {
-    NSMethodSignature *m = class_respondsToSelector(object_getClass(self), @selector(methodSignatureForSelector:)) ? [self methodSignatureForSelector:s] : nil;
-    if (!m) { if (class_respondsToSelector(object_getClass(self), @selector(doesNotRecognizeSelector:))) [self doesNotRecognizeSelector:s]; abort(); }
-    NSInvocation *i = [[NSInvocation alloc] _initWithSignature:m frame:f];
-    // An autoreleased result has to outlive this pool.
-    @try { [self forwardInvocation:i]; [i _returnTo:f]; if (*skip_qualifiers([m methodReturnType]) == '@') [(id)f->rax retain]; }
-    @finally { [i release]; }
-    if (*skip_qualifiers([m methodReturnType]) != '@') return;
-  }
-  [(id)f->rax autorelease];
+  NSMethodSignature *m = class_respondsToSelector(object_getClass(self), @selector(methodSignatureForSelector:)) ? [self methodSignatureForSelector:s] : nil;
+  if (!m) { if (class_respondsToSelector(object_getClass(self), @selector(doesNotRecognizeSelector:))) [self doesNotRecognizeSelector:s]; abort(); }
+  // No pool here: results, also those that go out through pointers, belong to the pool of the caller.
+  NSInvocation *i = [[NSInvocation alloc] _initWithSignature:m frame:f];
+  @try { [self forwardInvocation:i]; [i _returnTo:f]; if (*skip_qualifiers([m methodReturnType]) == '@') [[(id)f->rax retain] autorelease]; }
+  @finally { [i release]; }
 }
 
 @implementation NSProxy

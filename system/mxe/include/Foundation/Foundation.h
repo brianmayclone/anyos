@@ -19,4 +19,5 @@
 #include <Foundation/NSAttributed.h>
 #include <Foundation/NSNetwork.h>
 #import <Foundation/NSScanner.h>
+#include <Foundation/NSConnection.h>
 #endif

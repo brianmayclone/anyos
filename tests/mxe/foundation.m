@@ -1,5 +1,7 @@
 // Checks Foundation and CoreFoundation of MXE from the side of a program.
 #import <Foundation/Foundation.h>
+#include <dlfcn.h>
+#include <math.h>
 #include <dispatch/dispatch.h>
 #include <pthread.h>
 #include <unistd.h>
@@ -388,5 +390,10 @@ int main(int argc, char **argv) {
   setvbuf(stdout, NULL, _IONBF, 0);
   @autoreleasepool { strings(); puts("strings"); collections(); puts("collections"); values(); puts("values"); objects(); puts("objects"); run_loop(); puts("run loop"); places(); puts("places"); loops(); puts("loops"); calendars(); puts("calendars"); streams(); puts("streams"); notes(); puts("notes"); keys(); puts("keys"); files(); puts("files"); queries(); puts("queries"); archives(); puts("archives"); formatters(); puts("formatters"); attributed(); puts("attributed"); operations(); puts("operations"); threads(); }
   { NSUUID *u = [NSUUID UUID], *v = [[NSUUID alloc] initWithUUIDString:u.UUIDString]; CHECK([u isEqual:v] && u.hash == v.hash && ![u isEqual:[NSUUID UUID]]); CHECK(![[NSUUID alloc] initWithUUIDString:@"nonsense"]); }
+  { NSAffineTransform *t = [NSAffineTransform transform]; [t translateXBy:10 yBy:20]; [t rotateByDegrees:90]; [t scaleXBy:2 yBy:3]; NSPoint p = [t transformPoint:NSMakePoint(1, 1)]; CHECK(fabs(p.x - 7) < 1e-9 && fabs(p.y - 22) < 1e-9); NSSize z = [t transformSize:NSMakeSize(1, 0)]; CHECK(fabs(z.width) < 1e-9 && fabs(z.height - 2) < 1e-9);
+    NSAffineTransform *i = [t copy]; [i invert]; p = [i transformPoint:p]; CHECK(fabs(p.x - 1) < 1e-9 && fabs(p.y - 1) < 1e-9); [i appendTransform:t]; CHECK(fabs(i.transformStruct.m11 - 1) < 1e-9 && fabs(i.transformStruct.tX) < 1e-9); BOOL threw = NO; [i scaleBy:0]; @try { [i invert]; } @catch (NSException *e) { threw = YES; } CHECK(threw); }
+  // What a terminal can do, in the older and the newer form of descriptions.
+  { void *l = dlopen("/usr/lib/libncurses.5.4.dylib", RTLD_NOW); CHECK(l); if (l) { int (*ent)(char *, const char *) = dlsym(l, "tgetent"), (*num)(const char *) = dlsym(l, "tgetnum"); char *(*str)(const char *, char **) = dlsym(l, "tgetstr"), *(*go)(const char *, int, int) = dlsym(l, "tgoto"); CHECK(ent(NULL, "xterm") == 1 && num("Co") == 256 && num("zz") == -1 && !str("zz", NULL)); char b[64], *at = b; char *c = str("cm", &at); CHECK(c == b && at == b + strlen(b) + 1);
+      CHECK(!strcmp(go(c, 4, 9), "\33[10;5H")); CHECK(!strcmp(go("\33[%i%p1%d;%p2%dH", 4, 9), "\33[10;5H")); CHECK(!strcmp(go("\33|%p1%d;%p2%dM", 4, 9), "\33|9;4M")); CHECK(!strcmp(go("%?%p1%{8}%<%t3%p1%d%e%p1%{16}%<%t9%p1%{8}%-%d%e38;5;%p1%d%;m", 0, 3), "33m")); CHECK(!strcmp(go("%?%p1%{8}%<%t3%p1%d%e%p1%{16}%<%t9%p1%{8}%-%d%e38;5;%p1%d%;m", 0, 12), "94m")); CHECK(!strcmp(go("%?%p1%{8}%<%t3%p1%d%e%p1%{16}%<%t9%p1%{8}%-%d%e38;5;%p1%d%;m", 0, 200), "38;5;200m")); } }
   printf("foundation: %d checks, %d failures\n", passed + failed, failed); return failed != 0;
 }

@@ -148,6 +148,34 @@ pub unsafe extern "C" fn strcat_chk(to: *mut c_char, from: *const c_char, room: 
     check(libc::strlen(to) + libc::strlen(from) + 1, room);
     libc::strcat(to, from)
 }
+pub unsafe extern "C" fn stpcpy_chk(to: *mut c_char, from: *const c_char, room: usize) -> *mut c_char {
+    check(libc::strlen(from) + 1, room);
+    libc::stpcpy(to, from)
+}
+pub unsafe extern "C" fn strncat_chk(to: *mut c_char, from: *const c_char, len: usize, room: usize) -> *mut c_char {
+    check(libc::strlen(to) + libc::strnlen(from, len) + 1, room);
+    libc::strncat(to, from, len)
+}
+/// Clears memory in a way that the compiler keeps.
+pub unsafe extern "C" fn memset_s(to: *mut libc::c_void, room: usize, value: c_int, len: usize) -> c_int {
+    if to.is_null() {
+        return 22;
+    }
+    libc::memset(to, value, len.min(room));
+    std::hint::black_box(to);
+    if len > room { 84 } else { 0 }
+}
+/// Files have no access lists here, which is a normal answer.
+pub unsafe extern "C" fn acl_get_file(_path: *const c_char, _kind: c_int) -> *mut libc::c_void {
+    super::errno::fail(libc::ENOENT);
+    std::ptr::null_mut()
+}
+pub unsafe extern "C" fn acl_set_file(_path: *const c_char, _kind: c_int, _acl: *mut libc::c_void) -> c_int {
+    super::errno::fail(libc::EOPNOTSUPP)
+}
+pub extern "C" fn acl_free(_acl: *mut libc::c_void) -> c_int {
+    0
+}
 pub unsafe extern "C" fn strncpy_chk(to: *mut c_char, from: *const c_char, len: usize, room: usize) -> *mut c_char {
     check(len, room);
     libc::strncpy(to, from, len)

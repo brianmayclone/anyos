@@ -14,3 +14,30 @@ static id type(CFStringRef n) { return [NSClassFromString(@"UTType") typeWithIde
 Boolean UTTypeConformsTo(CFStringRef a, CFStringRef b) { return UTTypeEqual(a, b) || [type(a) conformsToType:type(b)]; }
 CFStringRef UTTypeCreatePreferredIdentifierForTag(CFStringRef k, CFStringRef v, CFStringRef above) { Class c = NSClassFromString(@"UTType"); return (CFStringRef)[[(CFEqual(k, kUTTagClassMIMEType) ? [c typeWithMIMEType:(id)v] : [c typeWithFilenameExtension:(id)v]) identifier] copy]; }
 CFStringRef UTTypeCopyPreferredTagWithClass(CFStringRef n, CFStringRef k) { return (CFStringRef)[(CFEqual(k, kUTTagClassMIMEType) ? [type(n) preferredMIMEType] : [type(n) preferredFilenameExtension]) copy]; }
+
+// Streams of changes in folders. They never report one: the kernel does not
+// tell programs of this kind yet.
+#include <dispatch/dispatch.h>
+typedef struct { int references; CFArrayRef paths; } Stream;
+Stream *FSEventStreamCreate(CFAllocatorRef a, void *f, void *c, CFArrayRef paths, uint64_t since, double latency, uint32_t flags) { Stream *s = calloc(1, sizeof *s); s->references = 1; s->paths = paths ? CFRetain(paths) : NULL; return s; }
+void FSEventStreamRetain(Stream *s) { if (s) s->references++; } void FSEventStreamRelease(Stream *s) { if (s && !--s->references) { if (s->paths) CFRelease(s->paths); free(s); } }
+void FSEventStreamSetDispatchQueue(Stream *s, dispatch_queue_t q) {} void FSEventStreamScheduleWithRunLoop(Stream *s, CFRunLoopRef l, CFStringRef m) {}
+Boolean FSEventStreamStart(Stream *s) { return true; } void FSEventStreamStop(Stream *s) {} void FSEventStreamInvalidate(Stream *s) {}
+uint64_t FSEventsGetCurrentEventId(void) { return 1; }
+
+// Encodings of the Text Encoding Converter. Its numbers are those of
+// CFStringEncoding; variant 2 of Unicode means decomposed characters.
+typedef struct { UInt32 from, to; } Converter;
+UInt32 CreateTextEncoding(UInt32 base, UInt32 variant, UInt32 format) { return base | variant << 16 | format << 26; }
+static UInt32 plain(UInt32 e) { return (e & 0xffff) >= 0x100 && (e & 0xffff) < 0x200 ? e & 0xfc00ffff : e; }
+OSStatus TECCreateConverter(Converter **out, UInt32 from, UInt32 to) { if (!CFStringIsEncodingAvailable(plain(from)) || !CFStringIsEncodingAvailable(plain(to))) return -8748; *out = malloc(sizeof **out); **out = (Converter){from, to}; return 0; }
+OSStatus TECDisposeConverter(Converter *c) { free(c); return 0; }
+OSStatus TECConvertText(Converter *c, const UInt8 *in, unsigned long n, unsigned long *used, UInt8 *out, unsigned long room, unsigned long *made) {
+  if (used) *used = 0; if (made) *made = 0; CFStringRef s = CFStringCreateWithBytes(NULL, in, (CFIndex)n, plain(c->from), false); if (!s) return -8749; CFMutableStringRef m = CFStringCreateMutableCopy(NULL, 0, s); CFRelease(s); CFStringNormalize(m, c->to != plain(c->to) && (c->to >> 16 & 0x3ff) == 2 ? kCFStringNormalizationFormD : kCFStringNormalizationFormC);
+  CFIndex all = CFStringGetLength(m), size = 0, done = CFStringGetBytes(m, CFRangeMake(0, all), plain(c->to), '?', false, out, (CFIndex)room, &size); CFRelease(m); if (done < all) return -8785; if (used) *used = n; if (made) *made = (unsigned long)size; return 0;
+}
+// The parts are bits: 1 language, 4 region.
+OSStatus LocaleRefGetPartString(void *l, UInt32 parts, unsigned long room, char *out) {
+  CFLocaleRef now = CFLocaleCopyCurrent(); CFStringRef a = CFLocaleGetValue(now, kCFLocaleLanguageCode), b = CFLocaleGetValue(now, kCFLocaleCountryCode); NSMutableString *s = [NSMutableString string]; if (parts & 1 && a) [s appendString:(id)a]; if (parts & 4 && b) [s appendFormat:@"%@%@", [s length] ? @"_" : @"", (id)b]; CFRelease(now); return CFStringGetCString((CFStringRef)s, out, (CFIndex)room, kCFStringEncodingUTF8) ? 0 : -50;
+}
+OSStatus AESendMessage(const void *e, void *reply, SInt32 mode, long timeout) { return -600; } // no such process

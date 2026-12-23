@@ -149,12 +149,18 @@ CHANGED(double, minValue, setMinValue, _least) CHANGED(double, maxValue, setMaxV
 - (void)_used:(const Event *)e text:(NSString *)t { if (_down) { if (e->v[0] == ACTION_CLICK) [self performClick:nil]; return; } if (e->v[0] != ACTION_CHANGE || e->v[1] < 0 || e->v[1] >= [_menu numberOfItems]) return; NSMenuItem *i = [_menu itemAtIndex:e->v[1]]; if ([i isSeparatorItem]) { [self _show]; return; } _chosen = e->v[1]; [self _store]; if ([i action]) [NSApp sendAction:[i action] to:[i target] from:i]; else [self sendAction:_action to:_target]; }
 @end
 
-@implementation NSBox { NSString *_title; NSView *_inner; NSUInteger _type, _place; }
+// A box of the custom type is an area with a colour.
+@implementation NSBox { NSString *_title; NSView *_inner; NSUInteger _type, _place, _borderType; NSColor *_fill, *_border; CGFloat _radius, _width; NSSize _margins; BOOL _clear; }
+VALUE(CGFloat, cornerRadius, setCornerRadius, _radius) VALUE(CGFloat, borderWidth, setBorderWidth, _width) VALUE(NSUInteger, borderType, setBorderType, _borderType) VALUE(NSSize, contentViewMargins, setContentViewMargins, _margins)
+- (NSColor *)borderColor { return _border ? _border : [NSColor separatorColor]; } - (void)setBorderColor:(NSColor *)c { [_border autorelease]; _border = [c copy]; }
+- (NSColor *)fillColor { return _fill ? _fill : [NSColor clearColor]; } - (void)setFillColor:(NSColor *)c { [_fill autorelease]; _fill = [c copy]; [self _describe]; } - (BOOL)isTransparent { return _clear; } - (void)setTransparent:(BOOL)y { _clear = y; [self _describe]; }
+- (void)_describe { if (_type == 4) control_set(self, SET_COLOR, _clear ? 0 : argb([self fillColor])); }
+- (void)setBoxType:(NSUInteger)t { if (t == _type) return; BOOL there = _number != 0; if (there) [self _forget]; _type = t; if (_inner && t == 4) [_inner setFrame:NSMakeRect(0, 0, _frame.size.width, _frame.size.height)]; if (there) [self _realize]; } - (NSUInteger)boxType { return _type; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _type = (NSUInteger)[c decodeIntegerForKey:@"NSBoxType"]; _place = (NSUInteger)[c decodeIntegerForKey:@"NSTitlePosition"]; NSCell *t = [c decodeObjectForKey:@"NSTitleCell"]; [self setTitle:_place && [t isKindOfClass:[NSCell class]] ? [t stringValue] : @""]; NSView *v = [c decodeObjectForKey:@"NSContentView"]; if (v) { [_inner removeFromSuperview]; [_inner release]; _inner = [v retain]; } } return self; }
-- (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _title = @"Box"; NSView *v = [[[NSView alloc] init] autorelease]; [self setContentView:v]; } return self; } - (void)dealloc { [_title release]; [_inner release]; [super dealloc]; }
-- (NSString *)title { return _title; } - (void)setTitle:(NSString *)t { [_title autorelease]; _title = [t copy]; control_text(self, TEXT_TEXT, _place ? t : @""); } VALUE(NSUInteger, boxType, setBoxType, _type) - (NSUInteger)titlePosition { return _place; } - (void)setTitlePosition:(NSUInteger)p { _place = p; }
-- (NSView *)contentView { return _inner; } - (void)setContentView:(NSView *)v { if (v == _inner) return; [_inner removeFromSuperview]; [_inner release]; _inner = [v retain]; if (!v) return; [v setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable]; [v setFrame:NSInsetRect(NSMakeRect(0, 0, _frame.size.width, fmax(0, _frame.size.height - 16)), 8, 6)]; [self addSubview:v]; }
-- (int)_kind { return _type == 2 ? KIND_DIVIDER : KIND_GROUP; } - (NSString *)_startText { return _title; }
+- (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _title = @"Box"; NSView *v = [[[NSView alloc] init] autorelease]; [self setContentView:v]; } return self; } - (void)dealloc { [_title release]; [_inner release]; [_fill release]; [_border release]; [super dealloc]; }
+- (NSString *)title { return _title; } - (void)setTitle:(NSString *)t { [_title autorelease]; _title = [t copy]; control_text(self, TEXT_TEXT, _place ? t : @""); }  - (NSUInteger)titlePosition { return _place; } - (void)setTitlePosition:(NSUInteger)p { _place = p; }
+- (NSView *)contentView { return _inner; } - (void)setContentView:(NSView *)v { if (v == _inner) return; [_inner removeFromSuperview]; [_inner release]; _inner = [v retain]; if (!v) return; [v setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable]; [v setFrame:_type == 4 ? NSMakeRect(0, 0, _frame.size.width, _frame.size.height) : NSInsetRect(NSMakeRect(0, 0, _frame.size.width, fmax(0, _frame.size.height - 16)), 8, 6)]; [self addSubview:v]; }
+- (int)_kind { return _type == 2 ? KIND_DIVIDER : _type == 4 ? KIND_VIEW : KIND_GROUP; } - (NSString *)_startText { return _title; }
 @end
 
 // ---- Messages

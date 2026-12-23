@@ -65,6 +65,27 @@ extern "C" fn sincos_stret(x: f64) -> Pair {
     Pair(x.sin(), x.cos())
 }
 
+fn class_of(c: std::num::FpCategory) -> i32 {
+    use std::num::FpCategory::*;
+    match c {
+        Nan => 1,
+        Infinite => 2,
+        Zero => 3,
+        Normal => 4,
+        Subnormal => 5,
+    }
+}
+extern "C" fn fpclassifyd(x: f64) -> i32 {
+    class_of(x.classify())
+}
+extern "C" fn fpclassifyf(x: f32) -> i32 {
+    class_of(x.classify())
+}
+/// The system log of macOS has no counterpart; the arguments stay unread.
+extern "C" fn asl_log() -> i32 {
+    0
+}
+
 fn own(t: &mut Table) {
     functions! { t:
         // The compiler knows the signatures of these and checks them.
@@ -84,7 +105,7 @@ fn own(t: &mut Table) {
         "unlinkat" => fs::unlinkat, "linkat" => fs::linkat, "symlinkat" => fs::symlinkat,
         "readlinkat" => fs::readlinkat, "mkdirat" => fs::mkdirat, "renameat" => fs::renameat,
         "renameatx_np" => fs::renameatx_np, "renamex_np" => fs::renamex_np,
-        "utimensat" => fs::utimensat, "futimens" => fs::futimens, "utimes" => fs::utimes, "futimes" => fs::futimes,
+        "utimensat" => fs::utimensat, "futimens" => fs::futimens, "utimes" => fs::utimes, "utime" => fs::utime, "futimes" => fs::futimes,
         "realpath" => fs::realpath, "pathconf" => fs::pathconf, "fpathconf" => fs::fpathconf,
         "opendir" => fs::opendir, "fdopendir" => fs::fdopendir, "closedir" => fs::closedir, "dirfd" => fs::dirfd,
         "readdir" => fs::readdir, "readdir_r" => fs::readdir_r, "rewinddir" => fs::rewinddir,
@@ -173,7 +194,7 @@ fn own(t: &mut Table) {
         "kqueue" => kqueue::kqueue, "kevent" => kqueue::kevent,
 
         "socket" => net::socket, "socketpair" => net::socketpair, "bind" => net::bind, "connect" => net::connect,
-        "accept" => net::accept, "getsockname" => net::getsockname, "getpeername" => net::getpeername,
+        "accept" => net::accept, "getsockname" => net::getsockname, "getpeername" => net::getpeername, "getpeereid" => net::getpeereid,
         "send" => net::send, "recv" => net::recv, "sendto" => net::sendto, "recvfrom" => net::recvfrom,
         "sendmsg" => net::sendmsg, "recvmsg" => net::recvmsg,
         "setsockopt" => net::setsockopt, "getsockopt" => net::getsockopt,
@@ -295,6 +316,10 @@ fn own(t: &mut Table) {
         "setjmp" => musl::setjmp, "_setjmp" => musl::setjmp, "sigsetjmp" => musl::sigsetjmp,
         "longjmp" => musl::longjmp, "_longjmp" => musl::longjmp, "siglongjmp" => musl::longjmp,
         "posix_madvise" => musl::posix_madvise, "__exp10" => musl::exp10, "__exp10f" => musl::exp10f,
+        "memset_s" => misc::memset_s, "__stpcpy_chk" => misc::stpcpy_chk, "__strncat_chk" => misc::strncat_chk,
+        "acl_get_file" => misc::acl_get_file, "acl_set_file" => misc::acl_set_file, "acl_free" => misc::acl_free,
+        "querylocale" => locale::querylocale, "task_policy_set" => mach::success,
+        "asl_log" => asl_log, "__fpclassifyd" => fpclassifyd, "__fpclassifyf" => fpclassifyf,
         "__sincos" => musl::sincos, "__sincosf" => musl::sincosf, "__sincos_stret" => sincos_stret,
         "res_9_mkquery" => musl::__res_mkquery, "res_9_dn_expand" => musl::__dn_expand,
 

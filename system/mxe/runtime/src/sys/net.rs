@@ -78,6 +78,18 @@ macro_rules! returns_address {
     )* };
 }
 returns_address!(accept getsockname getpeername);
+pub unsafe extern "C" fn getpeereid(fd: c_int, user: *mut u32, group: *mut u32) -> c_int {
+    let mut peer = libc::ucred { pid: 0, uid: 0, gid: 0 };
+    let mut len = std::mem::size_of_val(&peer) as u32;
+    let r = libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut peer).cast(), &mut len);
+    // Linux answers for sockets that have no peer, with nobody.
+    if r != 0 || peer.uid == u32::MAX {
+        return if r != 0 { r } else { errno::fail(libc::ENOTCONN) };
+    }
+    *user = peer.uid;
+    *group = peer.gid;
+    0
+}
 
 fn message_flags(mac: c_int) -> c_int {
     super::bits(mac as u32, &[

@@ -42,6 +42,21 @@ static NSData *archive(void) {
   [all appendData:o]; [all appendData:k]; [all appendData:v]; [all appendData:c]; return all;
 }
 
+// The same objects as a keyed archive, the format for older systems.
+extern const struct __CFKeyedArchiverUID *_CFKeyedArchiverUIDCreate(CFAllocatorRef a, uint32_t n);
+static id uid(NSUInteger n) { return CFBridgingRelease((CFTypeRef)_CFKeyedArchiverUIDCreate(NULL, (uint32_t)n)); }
+static NSData *keyed(void) {
+  NSMutableArray *all = [NSMutableArray arrayWithObject:@"$null"], *classes = [NSMutableArray array]; NSDictionary *top = nil;
+  for (NSArray *x in objects) {
+    if ([x[0] isEqual:@"NSString"]) { [all addObject:[[NSString alloc] initWithData:x[2] encoding:NSUTF8StringEncoding]]; continue; }
+    NSMutableDictionary *d = [NSMutableDictionary dictionary]; NSMutableArray *members = [NSMutableArray array]; if ([x[0] hasSuffix:@"Array"]) d[@"NS.objects"] = members;
+    for (NSUInteger i = 1; i < x.count; i += 2) { id v = x[i + 1]; if ([v isKindOfClass:[Ref class]]) v = uid([v at] + 1); else if (v == NSNull.null) v = uid(0); if ([x[i] isEqual:@"UINibEncoderEmptyKey"]) [members addObject:v]; else d[x[i]] = v; }
+    if (!top) top = [d copy]; d[@"$class"] = uid(objects.count + 1 + place(classes, x[0])); [all addObject:d];
+  }
+  for (NSString *n in classes) [all addObject:@{@"$classname": n, @"$classes": @[n, @"NSObject"]}];
+  return [NSPropertyListSerialization dataWithPropertyList:@{@"$archiver": @"NSKeyedArchiver", @"$version": @100000, @"$top": top, @"$objects": all} format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+}
+
 // ---- The classes the file names
 
 @interface Panel : NSView
@@ -85,9 +100,8 @@ static NSData *file(void) {
   set(data, @"NSRoot", owner); set(data, @"NSConnections", list(@"NSArray", links)); set(data, @"NSObjectsKeys", list(@"NSArray", @[window, content, button])); set(data, @"NSObjectsValues", list(@"NSArray", @[owner, window, content])); return archive();
 }
 
-int main(void) { @autoreleasepool {
-  [NSApplication sharedApplication]; NSUserDefaults *d = NSUserDefaults.standardUserDefaults; [d setBool:NO forKey:@"MXENibCheck"];
-  NSData *f = file(); Controller *c = [Controller new]; NSArray *top = nil; CHECK([[[NSNib alloc] initWithNibData:f bundle:nil] instantiateWithOwner:c topLevelObjects:&top]);
+static int look(NSData *f) { @autoreleasepool {
+  NSUserDefaults *d = NSUserDefaults.standardUserDefaults; [d setBool:NO forKey:@"MXENibCheck"]; Controller *c = [Controller new]; NSArray *top = nil; CHECK([[[NSNib alloc] initWithNibData:f bundle:nil] instantiateWithOwner:c topLevelObjects:&top]);
   CHECK(c.awake == 1); CHECK(top.count == 1 && top[0] == c.window); CHECK([c.window.title isEqual:@"From a file"]); CHECK(NSEqualSizes([c.window.contentView frame].size, NSMakeSize(400, 300))); CHECK(!c.window.visible); CHECK(!c.window.releasedWhenClosed);
   NSArray *v = [c.window.contentView subviews]; CHECK(v.count == 10); if (v.count != 10) return 1;
   NSButton *button = v[0], *check = v[1]; CHECK([button.title isEqual:@"Press"]); [button performClick:nil]; CHECK(c.pressed == 1);
@@ -104,7 +118,12 @@ int main(void) { @autoreleasepool {
   NSString *n = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"mxe-%d", getpid()]], *path = [n stringByAppendingPathExtension:@"nib"]; CHECK([f writeToFile:path atomically:YES]);
   Controller *o = [Controller new]; NSWindowController *w = [[NSWindowController alloc] initWithWindowNibName:n owner:o]; CHECK(!w.windowLoaded && !o.window); (void)w.window; CHECK(w.windowLoaded && o.window); [NSFileManager.defaultManager removeItemAtPath:path error:NULL]; CHECK(![[NSNib alloc] initWithNibNamed:n bundle:nil]);
 
+  w = [[NSWindowController alloc] initWithWindow:c.window]; CHECK(c.window.windowController == w && w.window == c.window); w.window = nil; CHECK(!c.window.windowController);
+  [d removeObjectForKey:@"MXENibCheck"]; return 0;
+} }
+int main(void) { @autoreleasepool {
+  [NSApplication sharedApplication]; NSData *plain = file(), *old = keyed(); if (look(plain) || look(old)) return 1;
   // A file that was cut off is refused.
-  int taken = 0; fclose(stderr); for (NSUInteger i = 0; i < f.length; i++) @autoreleasepool { taken += [[[NSNib alloc] initWithNibData:[f subdataWithRange:NSMakeRange(0, i)] bundle:nil] instantiateWithOwner:nil topLevelObjects:NULL]; } CHECK(!taken);
-  [d removeObjectForKey:@"MXENibCheck"]; printf("%d checks, %d failures\n", checks, failures); return failures != 0;
+  int taken = 0; fclose(stderr); for (NSData *f in @[plain, old]) for (NSUInteger i = 0; i < f.length; i++) @autoreleasepool { taken += [[[NSNib alloc] initWithNibData:[f subdataWithRange:NSMakeRange(0, i)] bundle:nil] instantiateWithOwner:nil topLevelObjects:NULL]; } CHECK(!taken);
+  printf("%d checks, %d failures\n", checks, failures); return failures != 0;
 } }

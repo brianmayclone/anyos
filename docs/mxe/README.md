@@ -32,7 +32,8 @@ of anyOS. AppKit describes them over a local socket (`system/mxe/appkit/display.
 `bin/mxe/src/desktop.rs`), so a button of a macOS program is the button of
 libanyui. A view that draws by itself becomes a canvas with shared memory. Do not
 draw a control in AppKit that libanyui has. If it lacks something, extend libanyui.
-Command is the Ctrl key.
+Command is the Ctrl key. A combination that no menu of the program has arrives as
+Control, which editors and terminals need.
 
 The image build includes MXE if Rust has the target
 `x86_64-unknown-linux-musl` (see below), and says so if it is missing.

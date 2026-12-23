@@ -243,12 +243,14 @@ class Builder:
         curl = self.objects("curl", [HERE / "curl/mxe.c", HERE / "curl/version.c", *sorted(f for f in (party / "curl/lib").rglob("*.c") if f.name != "version.c")],
                             ["-fvisibility=hidden", "-DHAVE_CONFIG_H", "-I", HERE / "curl", "-I", party / "curl/include", "-I", party / "curl/lib",
                              "-I", party / "zlib", "-I", party / "bearssl/inc", *self.system])
+        terminal = self.objects("terminal", [HERE / "terminal/termcap.c"], self.system)
         small = {f.stem: self.objects("small", [f], plain) for f in sorted((HERE / "small").glob("*.m"))}
         system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + imageio + text + appkit
-                                + zlib + ssl + curl + [o for part in small.values() for o in part])
+                                + zlib + ssl + curl + terminal + [o for part in small.values() for o in part])
         self.link("/usr/lib/system/libunwind.dylib", unwind, system)
         zlib = self.link("/usr/lib/libz.1.dylib", zlib, system)
         self.link("/usr/lib/libcurl.4.dylib", [*curl, *ssl], "-exported_symbol", "_curl_*", "-dead_strip", zlib, system)
+        self.link("/usr/lib/libncurses.5.4.dylib", terminal, system)
         roots = self.root / "private/etc/ssl/cert.pem"
         write(roots, (HERE.parent.parent / "apps/anysonar/resources/ca-certificates.crt").read_text())
         abi = self.link("/usr/lib/libc++abi.dylib", abi, system)
@@ -314,8 +316,9 @@ class Builder:
         for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, appkit, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, appkit]), "-o", out / name)
-        parts = self.objects("test", [source / "network.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
-        run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / "network")
+        for name in ("network", "remote"):
+            parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
+            run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / name)
         party = HERE.parent.parent / "third_party"
         net = [self.root / "usr/lib/libcurl.4.dylib", self.root / "usr/lib/libz.1.dylib"]
         parts = self.objects("test", [source / "curl.c"], ["-I", party / "curl/include", "-I", party / "zlib", *self.system])

@@ -1,5 +1,6 @@
 // Interface files. The compact format has four tables: objects, names of
 // keys, values and names of classes. An object is a class and a run of values.
+// Files for older systems are keyed archives, which become the same tables.
 #import "view.h"
 
 typedef struct { uint32_t type, first, count; } Object;
@@ -13,7 +14,7 @@ enum { VALUE_INT8, VALUE_INT16, VALUE_INT32, VALUE_INT64, VALUE_NO, VALUE_YES, V
 - (void)setValue:(id)v forUndefinedKey:(NSString *)k { } - (id)valueForUndefinedKey:(NSString *)k { return nil; }
 @end
 
-@interface MXENib : NSCoder { @public NSData *_data; NSBundle *_bundle; NSString *_table; id _owner; Object *_objects; Value *_values; uint32_t _objectCount, _valueCount, _here; NSMutableDictionary *_keys; NSMutableArray *_classes, *_windows, *_made; id *_ready; uint8_t *_state; }
+@interface MXENib : NSCoder { @public NSData *_data; NSBundle *_bundle; NSString *_table; id _owner; Object *_objects; Value *_values; uint32_t _objectCount, _valueCount, _here; NSMutableDictionary *_keys; NSMutableArray *_classes, *_windows, *_made; id *_ready; uint8_t *_state; NSMutableArray *_kept; }
 @end
 @interface NSObject (MXENib)
 - (void)_connect;
@@ -24,15 +25,45 @@ static BOOL debugging(void) { static int d = -1; if (d < 0) d = getenv("MXE_DEBU
 
 @implementation MXENib
 - (id)initWithData:(NSData *)d { if ((self = [super init])) { _data = [d retain]; _keys = [[NSMutableDictionary alloc] init]; _classes = [[NSMutableArray alloc] init]; _windows = [[NSMutableArray alloc] init]; _made = [[NSMutableArray alloc] init]; if (![self _read]) { [self release]; return nil; } } return self; }
-- (void)dealloc { if (_ready) for (uint32_t i = 0; i < _objectCount; i++) [_ready[i] release]; free(_ready); free(_state); free(_objects); free(_values); [_data release]; [_keys release]; [_classes release]; [_windows release]; [_made release]; [_table release]; [_bundle release]; [super dealloc]; }
+- (void)dealloc { if (_ready) for (uint32_t i = 0; i < _objectCount; i++) [_ready[i] release]; free(_ready); free(_state); free(_objects); free(_values); [_data release]; [_keys release]; [_classes release]; [_windows release]; [_made release]; [_table release]; [_bundle release]; [_kept release]; [super dealloc]; }
 // Every number of the file is checked, files come from anywhere.
 - (BOOL)_read {
-  const uint8_t *b = [_data bytes]; size_t n = [_data length], p; if (n < 50 || memcmp(b, "NIBArchive", 10)) return NO; uint32_t h[8]; for (int i = 0; i < 8; i++) h[i] = word(b, 18 + (size_t)i * 4); for (int i = 0; i < 8; i += 2) if (h[i] > n || h[i + 1] > n) return NO;
+  const uint8_t *b = [_data bytes]; size_t n = [_data length], p; if (n > 8 && !memcmp(b, "bplist00", 8)) return [self _readArchive]; if (n < 50 || memcmp(b, "NIBArchive", 10)) return NO; uint32_t h[8]; for (int i = 0; i < 8; i++) h[i] = word(b, 18 + (size_t)i * 4); for (int i = 0; i < 8; i += 2) if (h[i] > n || h[i + 1] > n) return NO;
   _objects = calloc(h[0] + 1u, sizeof *_objects); _values = calloc(h[4] + 1u, sizeof *_values); _ready = calloc(h[0] + 1u, sizeof *_ready); _state = calloc(h[0] + 1u, 1); if (!_objects || !_values || !_ready || !_state) return NO; uint32_t v;
   p = h[3]; for (uint32_t i = 0; i < h[2]; i++) { if (!number_at(b, n, &p, &v) || v > n - p) return NO; NSString *s = [[NSString alloc] initWithBytes:b + p length:v encoding:NSUTF8StringEncoding]; if (!s) return NO; [_keys setObject:[NSNumber numberWithUnsignedInt:i] forKey:s]; [s release]; p += v; }
   p = h[7]; for (uint32_t i = 0; i < h[6]; i++) { uint32_t more; if (!number_at(b, n, &p, &v) || !number_at(b, n, &p, &more) || more > n || (size_t)more * 4 > n - p || v > n - p - (size_t)more * 4) return NO; p += (size_t)more * 4; NSString *s = [[NSString alloc] initWithBytes:b + p length:v && !b[p + v - 1] ? v - 1 : v encoding:NSUTF8StringEncoding]; if (!s) return NO; [_classes addObject:s]; [s release]; p += v; }
   static const uint8_t sizes[] = {1, 2, 4, 8, 0, 0, 4, 8, 0, 0, 4}; p = h[5]; for (uint32_t i = 0; i < h[4]; i++) { Value *w = _values + i; if (!number_at(b, n, &p, &w->key) || p >= n || (w->kind = b[p++]) > VALUE_OBJECT || sizes[w->kind] > n - p) return NO; const uint8_t *q = b + p; switch (w->kind) { case VALUE_INT8: w->v.n = (int8_t)*q; break; case VALUE_INT16: { int16_t x; memcpy(&x, q, 2); w->v.n = x; break; } case VALUE_INT32: { int32_t x; memcpy(&x, q, 4); w->v.n = x; break; } case VALUE_INT64: memcpy(&w->v.n, q, 8); break; case VALUE_YES: w->v.n = 1; break; case VALUE_FLOAT: { float x; memcpy(&x, q, 4); w->v.d = x; break; } case VALUE_DOUBLE: memcpy(&w->v.d, q, 8); break; case VALUE_OBJECT: w->v.n = word(q, 0); if (w->v.n >= h[0]) return NO; break; case VALUE_BYTES: if (!number_at(b, n, &p, &v) || v > n - p) return NO; w->v.bytes.at = b + p; w->v.bytes.size = v; p += v; break; } p += sizes[w->kind]; }
   p = h[1]; for (uint32_t i = 0; i < h[0]; i++) { Object *o = _objects + i; if (!number_at(b, n, &p, &o->type) || !number_at(b, n, &p, &o->first) || !number_at(b, n, &p, &o->count) || o->type >= h[6] || o->first > h[4] || o->count > h[4] - o->first) return NO; } _objectCount = h[0]; _valueCount = h[4]; return _objectCount > 0;
+}
+extern CFTypeID _CFKeyedArchiverUIDGetTypeID(void); extern uint32_t _CFKeyedArchiverUIDGetValue(const struct __CFKeyedArchiverUID *u);
+static BOOL is(id v, Class c) { return [v isKindOfClass:c]; }
+- (uint32_t)_index:(NSMutableDictionary *)d of:(NSString *)k { NSNumber *n = [d objectForKey:k]; if (!n) { n = [NSNumber numberWithUnsignedInt:(uint32_t)[d count]]; [d setObject:n forKey:k]; } return [n unsignedIntValue]; }
+- (uint32_t)_type:(NSString *)n in:(NSMutableDictionary *)d { NSUInteger c = [d count]; uint32_t i = [self _index:d of:n]; if ([d count] > c) [_classes addObject:n]; return i; }
+// The number of objects is checked here, so every reference is safe later.
+- (BOOL)_add:(id)v key:(NSString *)k room:(uint32_t *)room {
+  if (_valueCount == *room) { uint32_t more = *room ? *room * 2 : 256; Value *w = more > *room ? realloc(_values, (size_t)more * sizeof *w) : NULL; if (!w) return NO; _values = w; *room = more; }
+  Value *w = _values + _valueCount++; memset(w, 0, sizeof *w); w->key = [self _index:_keys of:k]; w->kind = VALUE_NIL; if (!v) return YES;
+  if (CFGetTypeID((CFTypeRef)v) == _CFKeyedArchiverUIDGetTypeID()) { uint32_t i = _CFKeyedArchiverUIDGetValue((const void *)v); if (i >= _objectCount) return NO; if (i) { w->kind = VALUE_OBJECT; w->v.n = i; } return YES; }
+  if (is(v, [NSString class])) { v = [v dataUsingEncoding:NSUTF8StringEncoding]; if (!v) return NO; [_kept addObject:v]; }
+  if (is(v, [NSData class])) { if ([v length] > UINT32_MAX) return NO; w->kind = VALUE_BYTES; w->v.bytes.at = [v bytes]; w->v.bytes.size = (uint32_t)[v length]; return YES; }
+  if (is(v, [NSNumber class])) { if (CFGetTypeID((CFTypeRef)v) == CFBooleanGetTypeID()) { w->kind = [v boolValue] ? VALUE_YES : VALUE_NO; w->v.n = [v boolValue]; } else if (CFNumberIsFloatType((CFNumberRef)v)) { w->kind = VALUE_DOUBLE; w->v.d = [v doubleValue]; } else { w->kind = VALUE_INT64; w->v.n = [v longLongValue]; } }
+  return YES;
+}
+- (BOOL)_readArchive {
+  NSDictionary *tree = [NSPropertyListSerialization propertyListWithData:_data options:0 format:NULL error:NULL]; if (!is(tree, [NSDictionary class])) return NO; NSArray *objects = [tree objectForKey:@"$objects"]; NSDictionary *top = [tree objectForKey:@"$top"]; if (!is(objects, [NSArray class]) || !is(top, [NSDictionary class]) || ![objects count] || [objects count] > UINT32_MAX / 2) return NO;
+  _kept = [[NSMutableArray alloc] initWithObjects:tree, nil]; uint32_t n = (uint32_t)[objects count], room = 0; _objects = calloc(n, sizeof *_objects); _ready = calloc(n, sizeof *_ready); _state = calloc(n, 1); if (!_objects || !_ready || !_state) return NO; _objectCount = n; NSMutableDictionary *types = [NSMutableDictionary dictionary]; NSString *member = @"UINibEncoderEmptyKey";
+  for (uint32_t i = 0; i < n; i++) { @autoreleasepool {
+    // The first object of an archive is nothing. It holds the names of the roots here.
+    id x = i ? [objects objectAtIndex:i] : top; Object *o = _objects + i; o->first = _valueCount; NSString *type = @"MXENothing"; BOOL good = YES;
+    if (!i) { for (NSString *k in x) good = good && [self _add:[x objectForKey:k] key:k room:&room]; _state[0] = 2; }
+    else if (is(x, [NSString class])) { type = @"NSString"; good = [self _add:x key:@"NS.bytes" room:&room]; } else if (is(x, [NSNumber class])) { type = @"NSNumber"; good = [self _add:x key:@"NS.number" room:&room]; } else if (is(x, [NSData class])) { type = @"NSData"; good = [self _add:x key:@"NS.bytes" room:&room]; }
+    else if (is(x, [NSDictionary class]) && [x objectForKey:@"$class"]) {
+      id u = [x objectForKey:@"$class"]; uint32_t c = CFGetTypeID((CFTypeRef)u) == _CFKeyedArchiverUIDGetTypeID() ? _CFKeyedArchiverUIDGetValue((const void *)u) : n; NSDictionary *info = c < n ? [objects objectAtIndex:c] : nil; type = is(info, [NSDictionary class]) ? [info objectForKey:@"$classname"] : nil; if (!is(type, [NSString class])) return NO;
+      NSArray *values = [x objectForKey:@"NS.objects"], *names = [x objectForKey:@"NS.keys"];
+      if (is(values, [NSArray class])) { BOOL pairs = is(names, [NSArray class]); if (pairs && [names count] != [values count]) return NO; for (NSUInteger m = 0; good && m < [values count]; m++) good = (!pairs || [self _add:[names objectAtIndex:m] key:member room:&room]) && [self _add:[values objectAtIndex:m] key:member room:&room]; }
+      else for (NSString *k in x) if (good && ![k isEqual:@"$class"]) good = [self _add:[x objectForKey:k] key:[k isEqual:@"NS.string"] || [k isEqual:@"NS.data"] ? @"NS.bytes" : k room:&room]; }
+    if (!good) return NO; o->type = [self _type:type in:types]; o->count = _valueCount - o->first; } }
+  return YES;
 }
 - (Value *)_value:(NSString *)k of:(uint32_t)o { NSNumber *i = [_keys objectForKey:k]; if (!i) return NULL; uint32_t key = [i unsignedIntValue]; Value *v = _values + _objects[o].first; for (uint32_t c = _objects[o].count; c--; v++) if (v->key == key) return v; return NULL; }
 - (NSString *)_text:(NSString *)k of:(uint32_t)o { Value *v = [self _value:k of:o]; id s = v && v->kind == VALUE_OBJECT ? [self _object:(uint32_t)v->v.n] : nil; return [s isKindOfClass:[NSString class]] ? s : nil; }
@@ -139,13 +170,19 @@ static int64_t whole(Value *v) { return !v || v->kind == VALUE_BYTES || v->kind 
 + (BOOL)loadNibNamed:(NSString *)n owner:(id)o { NSBundle *b = [NSBundle bundleForClass:[o class]]; NSNib *x = [[[NSNib alloc] initWithNibNamed:n bundle:b] autorelease]; if (!x) x = [[[NSNib alloc] initWithNibNamed:n bundle:nil] autorelease]; return [x instantiateWithOwner:o topLevelObjects:NULL]; }
 @end
 
+static char controller_key;
+@implementation NSWindow (NSWindowController)
+// The window does not keep its controller.
+- (NSWindowController *)windowController { return objc_getAssociatedObject(self, &controller_key); }
+- (void)setWindowController:(NSWindowController *)c { objc_setAssociatedObject(self, &controller_key, c, OBJC_ASSOCIATION_ASSIGN); }
+@end
 @implementation NSWindowController { NSWindow *_window; NSString *_nib; id _owner, _document; BOOL _loaded; }
-- (id)initWithWindow:(NSWindow *)w { if ((self = [super init])) { _window = [w retain]; _loaded = w != nil; _owner = self; } return self; } - (id)init { return [self initWithWindow:nil]; }
+- (id)initWithWindow:(NSWindow *)w { if ((self = [super init])) { _loaded = w != nil; _owner = self; if (w) [self setWindow:w]; } return self; } - (id)init { return [self initWithWindow:nil]; }
 - (id)initWithWindowNibName:(NSString *)n owner:(id)o { if ((self = [self initWithWindow:nil])) { _nib = [n copy]; _owner = o; } return self; } - (id)initWithWindowNibName:(NSString *)n { return [self initWithWindowNibName:n owner:self]; }
-- (void)dealloc { if ([_window nextResponder] == self) [_window setNextResponder:nil]; [_window release]; [_nib release]; [super dealloc]; }
+- (void)dealloc { if ([_window nextResponder] == self) [_window setNextResponder:nil]; if ([_window windowController] == self) [_window setWindowController:nil]; [_window release]; [_nib release]; [super dealloc]; }
 - (NSString *)windowNibName { return _nib; } - (id)document { return _document; } - (void)setDocument:(id)d { _document = d; } - (BOOL)isWindowLoaded { return _loaded; }
 - (void)windowWillLoad { } - (void)windowDidLoad { } - (void)loadWindow { _loaded = YES; NSNib *n = [[[NSNib alloc] initWithNibNamed:_nib bundle:[NSBundle bundleForClass:[_owner class]]] autorelease]; if (!n) n = [[[NSNib alloc] initWithNibNamed:_nib bundle:nil] autorelease]; [n instantiateWithOwner:_owner topLevelObjects:NULL]; }
-- (NSWindow *)window { if (!_loaded && [self windowNibName]) { [self windowWillLoad]; [self loadWindow]; [self windowDidLoad]; } return _window; } - (void)setWindow:(NSWindow *)w { [w retain]; [_window release]; _window = w; [w setNextResponder:self]; [w setReleasedWhenClosed:NO]; }
+- (NSWindow *)window { if (!_loaded && [self windowNibName]) { [self windowWillLoad]; [self loadWindow]; [self windowDidLoad]; } return _window; } - (void)setWindow:(NSWindow *)w { [w retain]; if (_window != w && [_window windowController] == self) [_window setWindowController:nil]; [_window release]; _window = w; [w setWindowController:self]; [w setNextResponder:self]; [w setReleasedWhenClosed:NO]; }
 - (void)showWindow:(id)s { [[self window] makeKeyAndOrderFront:s]; } - (void)close { [_window close]; }
 @end
 @implementation NSViewController { NSView *_view; NSString *_nib, *_title; NSBundle *_bundle; id _object; }

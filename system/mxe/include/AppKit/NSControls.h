@@ -96,7 +96,11 @@ typedef NS_ENUM(NSUInteger, NSCellImagePosition) { NSNoImage, NSImageOnly, NSIma
 @interface NSBox : NSView
 @property (copy) NSString *title;
 @property (strong, nullable) NSView *contentView;
-@property NSUInteger boxType, titlePosition;
+@property NSUInteger boxType, titlePosition, borderType;
+@property CGFloat cornerRadius, borderWidth;
+@property (copy) NSColor *fillColor, *borderColor;
+@property (getter=isTransparent) BOOL transparent;
+@property NSSize contentViewMargins;
 @end
 typedef NS_ENUM(NSUInteger, NSAlertStyle) { NSAlertStyleWarning, NSAlertStyleInformational, NSAlertStyleCritical };
 enum { NSAlertFirstButtonReturn = 1000, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn };

@@ -31,6 +31,9 @@ typedef NSString *NSNibName;
 @property (readonly, getter=isWindowLoaded) BOOL windowLoaded;
 - (void)showWindow:(nullable id)s; - (void)close; - (void)loadWindow; - (void)windowDidLoad; - (void)windowWillLoad;
 @end
+@interface NSWindow (NSWindowController)
+@property (nullable, assign) NSWindowController *windowController;
+@end
 @interface NSViewController : NSResponder
 - (instancetype)initWithNibName:(nullable NSNibName)n bundle:(nullable NSBundle *)b;
 @property (strong) NSView *view;

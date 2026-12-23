@@ -97,6 +97,13 @@ pub unsafe extern "C" fn newlocale(mask: c_int, name: *const c_char, base: *mut 
     libc::newlocale(mask as c_int, name, base.cast()).cast()
 }
 
+/// The name of the locale for the first category in `mask`.
+pub unsafe extern "C" fn querylocale(mask: c_int, _locale: *mut libc::c_void) -> *const c_char {
+    let names = [libc::LC_COLLATE, libc::LC_CTYPE, libc::LC_MESSAGES, libc::LC_MONETARY, libc::LC_NUMERIC, libc::LC_TIME];
+    let at = names.iter().enumerate().find(|(i, _)| mask & 1 << i != 0).map_or(libc::LC_CTYPE, |(_, c)| *c);
+    libc::setlocale(at, std::ptr::null())
+}
+
 type Locale = *mut libc::c_void;
 
 /// Selects a locale for one call. No locale stands for the C locale.
