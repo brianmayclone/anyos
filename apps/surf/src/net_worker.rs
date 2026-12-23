@@ -573,6 +573,7 @@ extern "C" fn ensure_xhr_workers(_userdata: u64) {
 /// Enqueue a validated request from the document worker.
 pub(crate) fn submit_xhr(job: libwebview::js::XhrJob) {
     if let Ok(url) = http::parse_url(job.url()) {
+        surf_net_log!("page request: {}{}", url.host, url.path.split('?').next().unwrap_or(""));
         submit(FetchRequest::Xhr { url, job });
     }
 }

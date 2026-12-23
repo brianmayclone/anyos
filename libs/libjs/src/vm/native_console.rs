@@ -69,6 +69,51 @@ fn push_console_output(vm: &mut Vm, msg: String) {
     vm.console_output.push(msg);
 }
 
+/// An error with what caused it, as browsers print it.
+fn append_error(out: &mut String, value: &JsValue) {
+    let mut value = value.clone();
+    for depth in 0..5 {
+        let JsValue::Object(object) = &value else {
+            out.push_str(&format_args_to_string(&[value]));
+            return;
+        };
+        let object = object.borrow();
+        let text = |name| match object.get(name) {
+            JsValue::String(text) if !text.is_empty() => Some(text),
+            _ => None,
+        };
+        let (name, message) = (text("name"), text("message"));
+        if name.is_none() && message.is_none() {
+            out.push_str("[object Object]");
+            return;
+        }
+        let mut title = String::from(name.as_ref().map_or("Error", |name| name.as_str()));
+        if let Some(message) = message {
+            title.push_str(": ");
+            title.push_str(&message);
+        }
+        // The stack of an error usually begins with this line.
+        let stack = text("stack").map(|stack| String::from(stack.as_str())).unwrap_or_default();
+        if !stack.starts_with(&title) {
+            out.push_str(&title);
+            if !stack.is_empty() {
+                out.push(' ');
+            }
+        }
+        out.push_str(&stack);
+        let cause = match object.get("cause") {
+            JsValue::Undefined => return,
+            // Frameworks put details of the origin next to the error.
+            JsValue::Array(list) => list.borrow().iter_entries().next().map(|(_, first)| first.clone()),
+            cause => Some(cause),
+        };
+        let Some(cause) = cause.filter(|_| depth < 4) else { return };
+        out.push_str(" Caused by: ");
+        drop(object);
+        value = cause;
+    }
+}
+
 fn format_args_to_string(args: &[JsValue]) -> String {
     let mut out = String::new();
     for (i, arg) in args.iter().enumerate() {
@@ -96,35 +141,7 @@ fn format_args_to_string(args: &[JsValue]) -> String {
                 }
                 out.push(']');
             }
-            JsValue::Object(obj) => {
-                let borrowed = obj.borrow();
-                let name = borrowed.get("name");
-                let message = borrowed.get("message");
-                let stack = borrowed.get("stack");
-                let name_s = match name {
-                    JsValue::String(ref s) if !s.is_empty() => Some(s.as_str()),
-                    _ => None,
-                };
-                let message_s = match message {
-                    JsValue::String(ref s) if !s.is_empty() => Some(s.as_str()),
-                    _ => None,
-                };
-                if name_s.is_some() || message_s.is_some() {
-                    out.push_str(name_s.unwrap_or("Error"));
-                    if let Some(message) = message_s {
-                        out.push_str(": ");
-                        out.push_str(message);
-                    }
-                    if let JsValue::String(ref stack_s) = stack {
-                        if !stack_s.is_empty() {
-                            out.push_str(" ");
-                            out.push_str(stack_s);
-                        }
-                    }
-                } else {
-                    out.push_str("[object Object]");
-                }
-            }
+            JsValue::Object(_) => append_error(&mut out, arg),
             JsValue::Function(f) => {
                 let func = f.borrow();
                 out.push_str("[Function");

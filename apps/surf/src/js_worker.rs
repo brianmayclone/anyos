@@ -380,6 +380,9 @@ fn worker_entry() {
         let prepared = req.state.prepare_child_snapshots();
         last_active = anyos_std::sys::uptime_ms();
         let exec_ms = script_end.wrapping_sub(start_ms);
+        if exec_ms >= 250 {
+            crate::surf_log!("[surf-perf] long script task: tab={} exec_ms={}", req.tab_index, exec_ms);
+        }
         if option_env!("SURF_TRACE_WORKERS").is_some() && prepared != 0 {
             crate::surf_log!(
                 "[surf-perf] JS worker prepared {} frames: tab={} render_ms={}",

@@ -350,6 +350,7 @@ impl WebView {
             return Some(element.clone());
         }
         let dom = self.dom_val.take()?;
+        self.js_runtime.prepare_window(&dom, &self.current_url);
         let element = self.js_runtime.run_with_dom(&dom, |engine| super::make_element(engine.vm(), id as i64));
         self.dom_val = Some(dom);
         matches!(element, JsValue::Object(_)).then_some(element)
@@ -1079,6 +1080,22 @@ mod tests {
         let id = selector::find_first(page.dom().unwrap(), "iframe").unwrap();
         assert!(!page.has_pending_js_work());
         (page, id)
+    }
+
+    #[test]
+    fn a_frame_that_loads_before_the_first_script_leaves_whole_elements() {
+        let mut page = WebView::new(520, 360);
+        page.set_url("https://site.test/a/");
+        page.set_html_no_js("<body><div id=app><iframe src=input.html></iframe></div></body>");
+        let id = selector::find_first(page.dom().unwrap(), "iframe").unwrap();
+        let url = "https://site.test/a/input.html";
+        assert!(page.complete_frame_navigation(id, "input.html", url, child(url)));
+        page.execute_js(&[String::from(r#"
+            const frame = document.querySelector('iframe'), app = document.querySelector('#app');
+            document.title = [app, frame, document.body].map(node =>
+                node.hasChildNodes() + ' ' + (node instanceof HTMLElement) + ' ' + node.hasOwnProperty('onclick')).join();
+        "#)]);
+        assert_eq!(page.get_title().as_deref(), Some("true true false,false true false,true true false"));
     }
 
     fn child(url: &str) -> Box<WebView> {

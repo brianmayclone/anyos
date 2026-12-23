@@ -2432,6 +2432,14 @@ impl JsRuntime {
         self.execute_indexed_sources(dom, url, scripts, limits, &[]);
     }
 
+    /// Set up the window before the first script. Element objects made
+    /// earlier would lack the DOM interfaces for the life of the page.
+    pub(crate) fn prepare_window(&mut self, dom: &Dom, url: &str) {
+        if !self.native_api_initialized || self.native_api_url != url {
+            self.execute_indexed_sources(dom, url, &[String::from(";")], ScriptExecutionLimits::default(), &[None]);
+        }
+    }
+
     /// Keep a link to the original script node when asynchronous fetches
     /// run out of order or a failed fetch was skipped by the host.
     pub(crate) fn execute_indexed_sources(
@@ -3320,6 +3328,8 @@ impl JsRuntime {
     /// (timers, event listeners, WebSocket connections, animations).
     pub fn reset(&mut self) {
         self.release_document_realm();
+        // A script of the previous page may still run on its own copy.
+        self.stand_in = None;
         self.engine = core::cell::LazyCell::new(new_engine);
         self.total_elapsed_ms = 0;
         self.console.clear();

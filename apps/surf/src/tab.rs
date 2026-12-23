@@ -9,6 +9,7 @@
 //! fetch requests to the background network worker and return immediately,
 //! keeping the UI thread responsive.
 
+use crate::script_order::{self, Next, Slot};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -367,8 +368,6 @@ pub(crate) struct PageLoadState {
     pub(crate) pending_script_count: usize,
     /// Number of external stylesheet fetches still outstanding.
     pub(crate) pending_stylesheet_count: usize,
-    /// Number of ES module chunk fetches still outstanding.
-    pub(crate) pending_module_count: usize,
     /// Number of async script fetches still outstanding. They delay load.
     pub(crate) pending_async_count: usize,
 }
@@ -414,7 +413,6 @@ impl PageLoadState {
             phase: PageLoadPhase::Idle,
             pending_script_count: 0,
             pending_stylesheet_count: 0,
-            pending_module_count: 0,
             pending_async_count: 0,
         }
     }
@@ -427,7 +425,6 @@ impl PageLoadState {
         self.phase = PageLoadPhase::FetchingDocument;
         self.pending_script_count = 0;
         self.pending_stylesheet_count = 0;
-        self.pending_module_count = 0;
         self.pending_async_count = 0;
     }
 
@@ -443,7 +440,6 @@ impl PageLoadState {
         };
         self.pending_stylesheet_count = stylesheets;
         self.pending_script_count = scripts;
-        self.pending_module_count = 0;
         self.pending_async_count = 0;
     }
 
@@ -466,23 +462,9 @@ impl PageLoadState {
         }
     }
 
-    pub(crate) fn on_module_added(&mut self, count: usize) {
-        self.pending_module_count += count;
-        if count > 0 {
-            self.phase = PageLoadPhase::LoadingSubresources;
-        }
-    }
-
-    pub(crate) fn on_module_finished(&mut self) {
-        if self.pending_module_count > 0 {
-            self.pending_module_count -= 1;
-        }
-    }
-
     pub(crate) fn mark_interactive(&mut self) {
         self.phase = PageLoadPhase::Interactive;
         self.pending_script_count = 0;
-        self.pending_module_count = 0;
         self.pending_async_count = 0;
     }
 
@@ -490,19 +472,45 @@ impl PageLoadState {
         self.phase = PageLoadPhase::Failed;
         self.pending_script_count = 0;
         self.pending_stylesheet_count = 0;
-        self.pending_module_count = 0;
         self.pending_async_count = 0;
     }
 
     pub(crate) fn generation_matches(&self, generation: u32) -> bool {
         self.generation == generation
     }
+}
+
+impl TabState {
+    /// The next script that is not async.
+    pub(crate) fn next_script(&self) -> Next {
+        use libwebview::js::ScriptMode;
+        let slots = self.pending_scripts.iter().enumerate().map(|(index, text)| {
+            let mode = self.pending_script_modes.get(index).unwrap_or(&ScriptMode::Blocking);
+            let slot = match mode {
+                ScriptMode::Async => Slot::Skip,
+                _ if self.awaited_scripts.get(index) == Some(&true) => Slot::Loading,
+                _ if text.is_none() => Slot::Skip,
+                ScriptMode::Module => Slot::Module(self.script_modules.get(index).map_or("", |name| name)),
+                _ => Slot::Classic,
+            };
+            (slot, matches!(mode, ScriptMode::Defer | ScriptMode::Module))
+        });
+        script_order::next(slots, &self.modules)
+    }
 
     pub(crate) fn ready_for_script_execution(&self) -> bool {
-        !matches!(self.phase, PageLoadPhase::FetchingDocument | PageLoadPhase::Failed)
-            && self.pending_script_count == 0
-            && self.pending_stylesheet_count == 0
-            && self.pending_module_count == 0
+        !matches!(self.load_state.phase, PageLoadPhase::FetchingDocument | PageLoadPhase::Failed)
+            && self.load_state.pending_stylesheet_count == 0
+            && self.next_script() != Next::Wait
+    }
+
+    pub(crate) fn clear_scripts(&mut self) {
+        self.pending_scripts.clear();
+        self.pending_script_modes.clear();
+        self.pending_script_labels.clear();
+        self.awaited_scripts.clear();
+        self.script_modules.clear();
+        self.modules.clear();
     }
 }
 
@@ -572,8 +580,11 @@ pub(crate) struct TabState {
     pub(crate) pending_script_modes: Vec<libwebview::js::ScriptMode>,
     /// Human-readable script label per slot for logging/debugging.
     pub(crate) pending_script_labels: Vec<String>,
-    /// Absolute module chunk URLs already queued for this navigation.
-    pub(crate) requested_module_urls: Vec<String>,
+    /// External scripts of the document that have not arrived.
+    pub(crate) awaited_scripts: Vec<bool>,
+    /// Address of each module script, empty for classic ones.
+    pub(crate) script_modules: Vec<String>,
+    pub(crate) modules: script_order::ModuleGraph,
     /// Cached Vike page id of the current document, keyed by load generation.
     /// Extracting it walks the whole DOM; module-heavy pages (40+ chunks)
     /// repeated that walk per finished module download.
@@ -642,7 +653,9 @@ impl TabState {
             pending_scripts: Vec::new(),
             pending_script_modes: Vec::new(),
             pending_script_labels: Vec::new(),
-            requested_module_urls: Vec::new(),
+            awaited_scripts: Vec::new(),
+            script_modules: Vec::new(),
+            modules: Default::default(),
             vike_page_id_cache: None,
             deferred_images: Vec::new(),
             requested_image_urls: Vec::new(),
@@ -929,10 +942,7 @@ fn navigate_file(path: &str, replace: bool) {
 
     // Clear all state from the previous page (DOM, layout, images, JS, CSS).
     st.tabs[tab_idx].webview.navigate_clear();
-    st.tabs[tab_idx].pending_scripts.clear();
-    st.tabs[tab_idx].pending_script_modes.clear();
-    st.tabs[tab_idx].pending_script_labels.clear();
-    st.tabs[tab_idx].requested_module_urls.clear();
+    st.tabs[tab_idx].clear_scripts();
     st.tabs[tab_idx].deferred_images.clear();
     st.tabs[tab_idx].requested_image_urls.clear();
     st.tabs[tab_idx].image_request_aliases.clear();
@@ -1087,7 +1097,7 @@ fn navigate_file(path: &str, replace: bool) {
     crate::ui::update_status();
     crate::ui::update_tab_labels();
 
-    if st.tabs[tab_idx].load_state.ready_for_script_execution() {
+    if st.tabs[tab_idx].ready_for_script_execution() {
         crate::execute_pending_scripts(tab_idx);
     }
     crate::ensure_anim_timer();

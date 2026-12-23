@@ -362,4 +362,19 @@ mod tests {
         page.execute_js(&[String::from("document.title = log.join()")]);
         assert_eq!(page.get_title().as_deref(), Some("7,sheet"));
     }
+
+    #[test]
+    fn a_page_opened_during_a_script_gets_its_modules() {
+        let mut page = open("<p>old</p>", false);
+        let running = page.take_js_execution_state().unwrap();
+        page.navigate_clear();
+        drop(running);
+        page.set_url("https://site.test/new/");
+        page.set_html_dom_only("<p>new</p>");
+        page.js_runtime().register_module_source("./part.js", "export const part = 7;");
+        let mut state = page.take_js_execution_state().unwrap();
+        state.execute_script_at(None, "import { part } from './part.js'; document.title = part;".into());
+        page.finish_js_execution_state(state);
+        assert_eq!(page.get_title().as_deref(), Some("7"));
+    }
 }

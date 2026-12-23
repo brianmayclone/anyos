@@ -77,6 +77,7 @@ mod net_worker;
 mod resources;
 mod svg_sprites;
 mod settings;
+mod script_order;
 mod stylesheet_loads;
 mod tab;
 mod media;
@@ -189,10 +190,10 @@ fn log_tab_load_state(tab_index: usize, reason: &str) {
         tab.is_loading,
         tab.load_state.pending_stylesheet_count,
         tab.load_state.pending_script_count,
-        tab.load_state.pending_module_count,
+        tab.modules.loading(),
         tab.deferred_images.len(),
         tab.deferred_images_inflight,
-        tab.load_state.ready_for_script_execution()
+        tab.ready_for_script_execution()
     );
 }
 
@@ -1485,44 +1486,32 @@ fn log_main_phase_elapsed(label: &str, start_ms: u32) {
     }
 }
 
+/// Whether scripts of this kind have not run yet. Those of the document count
+/// from the start, async ones when they have arrived.
 fn tab_has_pending_script_kind(tab_index: usize, async_scripts: bool) -> bool {
-    let st = state();
-    if tab_index >= st.tabs.len() {
-        return false;
+    let Some(tab) = state().tabs.get(tab_index) else { return false };
+    if async_scripts {
+        next_async_script(tab).is_some()
+    } else {
+        tab.next_script() != script_order::Next::Finished
     }
-    for slot in 0..st.tabs[tab_index].pending_scripts.len() {
-        if st.tabs[tab_index].pending_scripts[slot].is_none() {
-            continue;
-        }
-        let is_async = matches!(
-            st.tabs[tab_index].pending_script_modes.get(slot),
-            Some(libwebview::js::ScriptMode::Async)
-        );
-        if is_async == async_scripts {
-            return true;
-        }
-    }
-    false
+}
+
+fn next_async_script(tab: &tab::TabState) -> Option<usize> {
+    tab.pending_scripts.iter().zip(&tab.pending_script_modes)
+        .position(|(text, mode)| text.is_some() && matches!(mode, libwebview::js::ScriptMode::Async))
 }
 
 fn take_next_pending_script(tab_index: usize, async_scripts: bool) -> Option<(usize, String)> {
-    let st = state();
-    if tab_index >= st.tabs.len() {
-        return None;
-    }
-    for slot in 0..st.tabs[tab_index].pending_scripts.len() {
-        let is_async = matches!(
-            st.tabs[tab_index].pending_script_modes.get(slot),
-            Some(libwebview::js::ScriptMode::Async)
-        );
-        if is_async != async_scripts {
-            continue;
-        }
-        if let Some(text) = st.tabs[tab_index].pending_scripts[slot].take() {
-            return Some((slot, text));
-        }
-    }
-    None
+    let tab = state().tabs.get_mut(tab_index)?;
+    let slot = match async_scripts {
+        true => next_async_script(tab)?,
+        false => match tab.next_script() {
+            script_order::Next::Run(slot) => slot,
+            _ => return None,
+        },
+    };
+    Some((slot, tab.pending_scripts[slot].take()?))
 }
 
 fn script_work_pending_for_tab(tab_index: usize) -> bool {
@@ -1533,7 +1522,7 @@ fn script_work_pending_for_tab(tab_index: usize) -> bool {
     if st.tabs[tab_index].js_worker_busy {
         return false;
     }
-    if st.tabs[tab_index].load_state.ready_for_script_execution()
+    if st.tabs[tab_index].ready_for_script_execution()
         && tab_has_pending_script_kind(tab_index, false)
     {
         return true;
@@ -1605,7 +1594,7 @@ fn finish_blocking_scripts_for_tab(tab_index: usize) {
     }
     if st.config.js_enabled
         && !st.tabs[tab_index].pending_scripts.is_empty()
-        && st.tabs[tab_index].load_state.ready_for_script_execution()
+        && st.tabs[tab_index].ready_for_script_execution()
     {
         let complete = !tab_has_pending_script_kind(tab_index, true)
             && st.tabs[tab_index].load_state.pending_async_count == 0;
@@ -1667,7 +1656,7 @@ fn pump_script_tick() {
         let st = state();
         if tab_index >= st.tabs.len() {
             false
-        } else if st.tabs[tab_index].load_state.ready_for_script_execution()
+        } else if st.tabs[tab_index].ready_for_script_execution()
             && tab_has_pending_script_kind(tab_index, false)
         {
             flush_pending_render_before_scripts(tab_index);
@@ -1899,7 +1888,7 @@ fn start_net_poll_timer() {
 }
 
 fn tab_waiting_on_network(tab: &tab::TabState) -> bool {
-    tab.is_loading || !tab.load_state.ready_for_script_execution()
+    tab.is_loading || !tab.ready_for_script_execution()
 }
 
 fn network_work_pending() -> bool {
@@ -2591,10 +2580,9 @@ fn handle_nav_done(
 
     // Clear all state from the previous page (DOM, layout, images, JS, CSS).
     st.tabs[tab_idx].webview.navigate_clear();
-    st.tabs[tab_idx].pending_scripts.clear();
-    st.tabs[tab_idx].pending_script_modes.clear();
-    st.tabs[tab_idx].pending_script_labels.clear();
-    st.tabs[tab_idx].requested_module_urls.clear();
+    st.tabs[tab_idx].clear_scripts();
+    // The previous page logged on until its successor arrived.
+    st.tabs[tab_idx].js_console_logged_len = 0;
     st.tabs[tab_idx].deferred_images.clear();
     st.tabs[tab_idx].requested_image_urls.clear();
     st.tabs[tab_idx].image_request_aliases.clear();
@@ -2703,6 +2691,8 @@ fn handle_nav_done(
         let mut pending = Vec::with_capacity(entries.len());
         let mut modes = Vec::with_capacity(entries.len());
         let mut labels = Vec::with_capacity(entries.len());
+        let mut awaited = Vec::with_capacity(entries.len());
+        let mut modules = Vec::with_capacity(entries.len());
         let mut ext_count = 0usize;
         let mut inline_count = 0usize;
         let mut async_count = 0usize;
@@ -2717,12 +2707,17 @@ fn handle_nav_done(
                             .js_runtime()
                             .register_module_source(&specifier, text);
                         queue_module_dependencies(tab_idx, &base_url, text, generation);
+                        let imports = static_imports(tab_idx, &base_url, text);
+                        st.tabs[tab_idx].modules.arrived(&specifier, imports);
                         pending.push(Some(module_import_wrapper(&specifier)));
+                        modules.push(specifier);
                     } else {
+                        modules.push(String::new());
                         pending.push(Some(text.clone()));
                     }
                     modes.push(mode.clone());
                     labels.push(label);
+                    awaited.push(false);
                     inline_count += 1;
                     if matches!(mode, libwebview::js::ScriptMode::Async) {
                         async_count += 1;
@@ -2741,6 +2736,8 @@ fn handle_nav_done(
                     pending.push(None);
                     modes.push(mode.clone());
                     labels.push(src_url.clone());
+                    awaited.push(true);
+                    modules.push(String::new());
                     if matches!(mode, libwebview::js::ScriptMode::Async) {
                         async_count += 1;
                     }
@@ -2753,6 +2750,8 @@ fn handle_nav_done(
         st.tabs[tab_idx].pending_scripts = pending;
         st.tabs[tab_idx].pending_script_modes = modes;
         st.tabs[tab_idx].pending_script_labels = labels;
+        st.tabs[tab_idx].awaited_scripts = awaited;
+        st.tabs[tab_idx].script_modules = modules;
         crate::devtools::sources_updated(tab_idx);
         st.tabs[tab_idx]
             .load_state
@@ -2803,7 +2802,7 @@ fn handle_nav_done(
 
     // Run scripts only after the stylesheet chain has finished loading, and
     // flush any pending CSS layout before JS gets a chance to mutate the DOM.
-    if st.tabs[tab_idx].load_state.ready_for_script_execution() {
+    if st.tabs[tab_idx].ready_for_script_execution() {
         execute_pending_scripts(tab_idx);
     } else {
         flush_deferred_resize_if_ready();
@@ -2883,7 +2882,7 @@ fn handle_css_done(
             st.tabs[tab_index].css_background_scan_pending = true;
             request_render(tab_index, RenderWork::Layout, RenderSchedule::Debounced);
         }
-        if st.tabs[tab_index].load_state.ready_for_script_execution() {
+        if st.tabs[tab_index].ready_for_script_execution() {
             flush_pending_render_before_scripts(tab_index);
             execute_pending_scripts(tab_index);
         }
@@ -2955,7 +2954,7 @@ fn handle_css_done(
         request_render(tab_index, RenderWork::Layout, schedule);
     }
 
-    if st.tabs[tab_index].load_state.ready_for_script_execution() {
+    if st.tabs[tab_index].ready_for_script_execution() {
         flush_pending_render_before_scripts(tab_index);
         execute_pending_scripts(tab_index);
     }
@@ -3243,14 +3242,9 @@ fn queue_modulepreload_dependencies(
     for specifier in links {
         let url = http::resolve_url(page_url, &specifier);
         let key = module_url_key(&url);
-        if st.tabs[tab_index]
-            .requested_module_urls
-            .iter()
-            .any(|existing| existing == &key)
-        {
+        if !st.tabs[tab_index].modules.request(&key) {
             continue;
         }
-        st.tabs[tab_index].requested_module_urls.push(key);
         crate::surf_log!(
             "[surf] queuing modulepreload fetch: tab={} specifier={}",
             tab_index,
@@ -3266,10 +3260,20 @@ fn queue_modulepreload_dependencies(
     }
 
     if queued > 0 {
-        st.tabs[tab_index].load_state.on_module_added(queued);
         ensure_net_poll_timer();
     }
     queued
+}
+
+/// The addresses a module cannot run without.
+fn static_imports(tab_index: usize, referrer: &http::Url, source: &str) -> Vec<String> {
+    let st = state();
+    let tab = &mut st.tabs[tab_index];
+    let page = tab.current_url.as_ref().map(module_url_key).unwrap_or_default();
+    libwebview::js::extract_module_specifiers(source).iter().map(|specifier| {
+        let mapped = tab.webview.mapped_module(&page, specifier);
+        module_url_key(&http::resolve_url(referrer, mapped.as_deref().unwrap_or(specifier)))
+    }).collect()
 }
 
 fn queue_module_dependencies(
@@ -3304,14 +3308,9 @@ fn queue_module_dependencies(
         let mapped = st.tabs[tab_index].webview.mapped_module(&page_url, &specifier);
         let url = http::resolve_url(referrer_url, mapped.as_deref().unwrap_or(&specifier));
         let key = module_url_key(&url);
-        if st.tabs[tab_index]
-            .requested_module_urls
-            .iter()
-            .any(|existing| existing == &key)
-        {
+        if !st.tabs[tab_index].modules.request(&key) {
             continue;
         }
-        st.tabs[tab_index].requested_module_urls.push(key);
         crate::surf_log!(
             "[surf] queuing module fetch: tab={} specifier={} referrer={}://{}{}",
             tab_index,
@@ -3330,7 +3329,6 @@ fn queue_module_dependencies(
     }
 
     if queued > 0 {
-        st.tabs[tab_index].load_state.on_module_added(queued);
         ensure_net_poll_timer();
     }
     queued
@@ -3356,9 +3354,10 @@ fn handle_module_script_done(
         register_module_source_aliases(tab_index, &specifier, &url, &text);
         queue_module_dependencies(tab_index, &url, &text, generation);
     }
-    st.tabs[tab_index].load_state.on_module_finished();
+    let imports = static_imports(tab_index, &url, &text);
+    st.tabs[tab_index].modules.arrived(&module_url_key(&url), imports);
     log_tab_load_state(tab_index, "after_module_script_done");
-    if st.tabs[tab_index].load_state.ready_for_script_execution() {
+    if tab_has_pending_script_kind(tab_index, false) && st.tabs[tab_index].ready_for_script_execution() {
         execute_pending_scripts(tab_index);
     }
 }
@@ -3424,10 +3423,19 @@ fn handle_script_done(
         .cloned()
         .unwrap_or(libwebview::js::ScriptMode::Blocking);
     if matches!(mode, libwebview::js::ScriptMode::Module) {
-        st.tabs[tab_index].pending_scripts[slot] =
-            Some(module_import_wrapper(&module_url_key(&url)));
+        let address = module_url_key(&url);
+        let imports = static_imports(tab_index, &url, &text);
+        let tab = &mut st.tabs[tab_index];
+        tab.modules.arrived(&address, imports);
+        tab.pending_scripts[slot] = Some(module_import_wrapper(&address));
+        if let Some(name) = tab.script_modules.get_mut(slot) {
+            *name = address;
+        }
     } else {
         st.tabs[tab_index].pending_scripts[slot] = Some(text);
+    }
+    if let Some(awaited) = st.tabs[tab_index].awaited_scripts.get_mut(slot) {
+        *awaited = false;
     }
 
     let mode = st.tabs[tab_index]
@@ -3459,7 +3467,7 @@ fn handle_script_done(
     }
 
     // Execute when the blocking stylesheet/script gate is open.
-    if st.tabs[tab_index].load_state.ready_for_script_execution() {
+    if st.tabs[tab_index].ready_for_script_execution() {
         execute_pending_scripts(tab_index);
     }
 }
@@ -3475,7 +3483,7 @@ fn execute_pending_scripts(tab_index: usize) {
     if tab_index >= st.tabs.len() {
         return;
     }
-    if !st.tabs[tab_index].load_state.ready_for_script_execution() {
+    if !st.tabs[tab_index].ready_for_script_execution() {
         log_tab_load_state(tab_index, "execute_pending_scripts_blocked");
         return;
     }
