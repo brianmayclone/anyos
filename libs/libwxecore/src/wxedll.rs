@@ -1142,12 +1142,16 @@ fn virtual_alloc_stub() -> Vec<u8> {
     out.extend_from_slice(&[0x48, 0x8B, 0x44, 0x24, 0x40]); // return base
     out.extend_from_slice(&[0x48, 0x83, 0xC4, 0x58, 0xC3]);
     let fail_pos = out.len();
-    // ERROR_NOT_ENOUGH_MEMORY for STATUS_NO_MEMORY, else ERROR_INVALID_PARAMETER.
+    // ERROR_NOT_ENOUGH_MEMORY for STATUS_NO_MEMORY, ERROR_INVALID_ADDRESS for
+    // STATUS_CONFLICTING_ADDRESSES, else ERROR_INVALID_PARAMETER.
     out.extend_from_slice(&[0xB9, 87, 0, 0, 0]); // mov ecx, 87
     out.extend_from_slice(&[0xBA, 8, 0, 0, 0]); // mov edx, 8
     out.extend_from_slice(&[0x3D, 0x17, 0, 0, 0xC0]); // cmp eax, 0xc0000017
     out.extend_from_slice(&[0x0F, 0x44, 0xCA]); // cmove ecx, edx
     out.extend_from_slice(&CODE_BLOCKED);
+    out.extend_from_slice(&[0x0F, 0x44, 0xCA]); // cmove ecx, edx
+    out.extend_from_slice(&[0xBA, 0xE7, 1, 0, 0]); // mov edx, 487
+    out.extend_from_slice(&[0x3D, 0x18, 0, 0, 0xC0]); // cmp eax, 0xc0000018
     out.extend_from_slice(&[0x0F, 0x44, 0xCA]); // cmove ecx, edx
     out.extend_from_slice(&[0x65, 0x89, 0x0C, 0x25, 0x68, 0, 0, 0]); // LastErrorValue
     out.extend_from_slice(&[0x31, 0xC0]);

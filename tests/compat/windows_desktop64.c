@@ -37,6 +37,15 @@ static int near(double a, double b) { double d = a - b; return d < 1e-12 && d > 
 IMPORT H CreateFileW(const W *, U, U, void *, U, U, H);
 IMPORT int CloseHandle(H), GetFileInformationByHandle(H, U *);
 IMPORT U NtQueryVolumeInformationFile(H, uint64_t *, void *, U, U);
+IMPORT void *VirtualAlloc(void *, uint64_t, U, U);
+IMPORT int VirtualFree(void *, uint64_t, U);
+IMPORT U GetLastError(void);
+// A place that is taken is not a lack of memory.
+static U occupied(void) {
+    char *p = VirtualAlloc(NULL, 0x20000, 0x3000, 4);
+    if (!p || VirtualAlloc(p + 0x5000, 0x1000, 0x3000, 4) || GetLastError() != 487) return 70;
+    return VirtualFree(p, 0, 0x8000) && VirtualAlloc(p, 0x1000, 0x3000, 4) == p && VirtualFree(p, 0, 0x8000) ? 0 : 71;
+}
 static U volume(void) {
     U data[16] = {0}, info[13];
     uint64_t io[2];
@@ -216,6 +225,7 @@ static U menus(void) {
 void mainCRTStartup(void) {
     U bad = runtime();
     if (!bad) bad = volume();
+    if (!bad) bad = occupied();
     if (!bad) bad = management();
     if (!bad) bad = dialog();
     if (!bad) bad = menus();

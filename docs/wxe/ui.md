@@ -15,7 +15,11 @@ LLVM and runs both programs from the guest terminal.
   it. In the idle time after an input the program receives `WM_INITMENU` and
   `WM_INITMENUPOPUP`; the menu is sent again when something changed. A choice
   arrives as `WM_COMMAND`. Windows without a menu keep the menu of the desktop.
-  Owner-drawn items, bitmaps and `TrackPopupMenu` are not supported yet.
+  Owner-drawn items and bitmaps are not supported there yet.
+* `TrackPopupMenu` and `TrackPopupMenuEx` of a PE32+ program open real menus with
+  submenus, check and radio marks, keys, access keys and owner-drawn items.
+  Bitmaps, the area to keep free and `MNS_NOTIFYBYPOS` are not supported.
+  Test: `tests/compat/windows_popup_menu.c`.
 * `TaskDialog` and `TaskDialogIndirect` (PE32+) show icon, texts, custom and
   common buttons, command links, radio buttons, a check box and a progress
   bar. Links are shown as text.

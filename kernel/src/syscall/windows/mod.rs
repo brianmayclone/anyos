@@ -63,6 +63,7 @@ const STATUS_ACCESS_VIOLATION: u32 = 0xC000_0005;
 const STATUS_INVALID_HANDLE: u32 = 0xC000_0008;
 const STATUS_INVALID_PARAMETER: u32 = 0xC000_000D;
 const STATUS_NO_MEMORY: u32 = 0xC000_0017;
+const STATUS_CONFLICTING_ADDRESSES: u32 = 0xC000_0018;
 const STATUS_ACCESS_DENIED: u32 = 0xC000_0022;
 const STATUS_OBJECT_NAME_NOT_FOUND: u32 = 0xC000_0034;
 const STATUS_OBJECT_NAME_COLLISION: u32 = 0xC000_0035;
@@ -1529,7 +1530,9 @@ fn nt_allocate_virtual_memory(
             }
         }
         let Some(addr) = reservation::reserve(pd, preferred, aligned, protect, kind & 0x1000 != 0, narrow, top_down) else {
-            return STATUS_NO_MEMORY;
+            // Programs ask for a place near their code and then for any other.
+            let taken = preferred.is_some() && !reservation::over_limit(pd, start, start + aligned);
+            return if taken { STATUS_CONFLICTING_ADDRESSES } else { STATUS_NO_MEMORY };
         };
         addr
     } else if kind == 0x1000 && reservation::commit(pd, start, start + aligned, protect) {

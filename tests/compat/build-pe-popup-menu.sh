@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+out=${1:-popup64.exe}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+library() {
+    local dll=$1
+    shift
+    printf '%s\n' "LIBRARY $dll.dll" EXPORTS "$@" >"$work/$dll.def"
+    llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
+}
+library kernel32 ExitProcess GetLastError
+library user32 RegisterClassExW CreateWindowExW DefWindowProcW DestroyWindow PeekMessageW PostMessageW \
+    GetForegroundWindow SetTimer KillTimer CreatePopupMenu AppendMenuW DestroyMenu GetMenuState CheckMenuRadioItem \
+    TrackPopupMenu TrackPopupMenuEx EndMenu
+clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -fno-builtin -Wall -Wextra -Werror \
+    -c "$(dirname "$0")/windows_popup_menu.c" -o "$work/test.obj"
+lld-link /machine:x64 /nodefaultlib /entry:mainCRTStartup /subsystem:windows /out:"$out" "$work/test.obj" \
+    "$work/kernel32.lib" "$work/user32.lib"
