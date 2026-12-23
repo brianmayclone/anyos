@@ -36,6 +36,7 @@ pub static SUITE: TestSuite = TestSuite {
         TestCase { name: "trace_udp_probe_answers_match", run: test_trace_udp },
         TestCase { name: "trace_tcp_probe_answers_match", run: test_trace_tcp },
         TestCase { name: "tcp_connect_status_ignores_recycled_slot", run: test_tcp_slot_identity },
+        TestCase { name: "dns_waits_for_the_reply_to_its_query", run: test_dns_reply },
     ],
 };
 
@@ -278,4 +279,20 @@ fn test_tcp_slot_identity(ctx: &mut TestContext) {
     ctx.expect_true(own == ConnectStatus::Established, "own connection is reported");
     ctx.expect_true(foreign == ConnectStatus::Failed, "a recycled slot counts as failed");
     ctx.expect_true(untouched, "the other connection is not removed");
+}
+
+fn test_dns_reply(ctx: &mut TestContext) {
+    use crate::net::dns::{classify, Reply};
+    let reply = |id: u16, flags: [u8; 2]| {
+        let mut data = [0u8; 12];
+        data[..2].copy_from_slice(&id.to_be_bytes());
+        data[2..4].copy_from_slice(&flags);
+        data
+    };
+    ctx.expect_true(classify(&reply(0xAAB1, [0x81, 0x80]), 0xAAB1) == Reply::Final, "answer");
+    ctx.expect_true(classify(&reply(0xAAB1, [0x81, 0x83]), 0xAAB1) == Reply::Final, "unknown name");
+    ctx.expect_true(classify(&reply(0xAAB1, [0x81, 0x82]), 0xAAB1) == Reply::Busy, "server failure");
+    ctx.expect_true(classify(&reply(0xAAB0, [0x81, 0x80]), 0xAAB1) == Reply::Other, "reply to another query");
+    ctx.expect_true(classify(&reply(0xAAB1, [0x01, 0x00]), 0xAAB1) == Reply::Other, "a query");
+    ctx.expect_true(classify(&[0xAA, 0xB1], 0xAAB1) == Reply::Other, "too short");
 }

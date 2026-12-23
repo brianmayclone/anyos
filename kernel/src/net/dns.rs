@@ -1,5 +1,5 @@
 //! DNS resolver -- resolves hostnames to IPv4 addresses via UDP queries to port 53.
-//! Supports A record lookups with caching, 500ms timeout, and static hosts file.
+//! Supports A record lookups with caching, repeated queries, and static hosts file.
 //!
 //! Resolution order: hosts file → cache → DNS query.
 
@@ -174,6 +174,56 @@ fn bind_query_port() -> Option<u16> {
     None
 }
 
+/// How long to wait for a reply to each query, in ticks. UDP may lose either
+/// packet, and a server that has to ask others first can take a second.
+const WAITS: [u32; 3] = [500, 1000, 1500];
+
+/// What a datagram means for an open query.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Reply {
+    /// An answer, also if it says that the name does not exist.
+    Final,
+    /// The server could not answer this time.
+    Busy,
+    /// Not a reply to this query.
+    Other,
+}
+
+pub(crate) fn classify(data: &[u8], txid: u16) -> Reply {
+    if data.len() < 12 || data[..2] != txid.to_be_bytes() || data[2] & 0x80 == 0 {
+        return Reply::Other;
+    }
+    if data[3] & 0x0F == 2 { Reply::Busy } else { Reply::Final }
+}
+
+/// Send a query until a reply arrives.
+fn exchange(server: Ipv4Addr, query: &[u8], txid: u16) -> Result<Vec<u8>, &'static str> {
+    let src_port = bind_query_port().ok_or("DNS: no free UDP source port")?;
+    let mut result = Err("DNS timeout");
+    'queries: for wait in WAITS {
+        if !super::udp::send(server, src_port, DNS_PORT, query) {
+            result = Err("DNS send failed");
+            break;
+        }
+        let start = crate::arch::hal::timer_current_ticks();
+        loop {
+            let left = wait.saturating_sub(crate::arch::hal::timer_current_ticks().wrapping_sub(start));
+            let Some(dgram) = super::udp::recv_timeout(src_port, left) else { break };
+            match classify(&dgram.data, txid) {
+                Reply::Final => {
+                    result = Ok(dgram.data);
+                    break 'queries;
+                }
+                // The next query after the pause may succeed.
+                Reply::Busy => result = Err("DNS query failed"),
+                Reply::Other => {}
+            }
+        }
+    }
+    super::udp::unbind(src_port);
+    result
+}
+
 /// Resolve a hostname to an IPv4 address.
 ///
 /// Resolution order: hosts file → cache → DNS query.
@@ -205,21 +255,7 @@ pub fn resolve(hostname: &str) -> Result<Ipv4Addr, &'static str> {
     let txid = next_txid();
     let query = build_query(hostname, txid);
 
-    let src_port = bind_query_port().ok_or("DNS: no free UDP source port")?;
-
-    // Send query
-    if !super::udp::send(cfg.dns, src_port, DNS_PORT, &query) {
-        super::udp::unbind(src_port);
-        return Err("DNS send failed");
-    }
-
-    // Wait for response
-    let result = match super::udp::recv_timeout(src_port, 500) {
-        Some(dgram) => parse_response(&dgram.data, txid),
-        None => Err("DNS timeout"),
-    };
-
-    super::udp::unbind(src_port);
+    let result = exchange(cfg.dns, &query, txid).and_then(|reply| parse_response(&reply, txid));
 
     // Cache successful results.
     if let Ok(addr) = result {
@@ -260,20 +296,7 @@ pub fn resolve_v6(hostname: &str) -> Result<Ipv6Addr, &'static str> {
     let txid = next_txid();
     let query = build_query_aaaa(hostname, txid);
 
-    let src_port = bind_query_port().ok_or("DNS: no free UDP source port")?;
-
-    if !super::udp::send(dns_server, src_port, DNS_PORT, &query) {
-        super::udp::unbind(src_port);
-        return Err("DNS send failed");
-    }
-
-    let result = match super::udp::recv_timeout(src_port, 500) {
-        Some(dgram) => parse_response_v6(&dgram.data, txid),
-        None => Err("DNS timeout"),
-    };
-
-    super::udp::unbind(src_port);
-    result
+    exchange(dns_server, &query, txid).and_then(|reply| parse_response_v6(&reply, txid))
 }
 
 /// Build a DNS query for AAAA record (IPv6).
