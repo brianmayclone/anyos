@@ -5307,6 +5307,12 @@ impl Vm {
                 drop(o);
                 return self.find_getter(&proto_val, key);
             }
+            // Natives create plain objects without a link; data properties
+            // fall back to Object.prototype and accessors have to as well.
+            if !Rc::ptr_eq(obj, &self.object_proto) && !o.properties.contains_key("__null_proto__") {
+                drop(o);
+                return self.find_getter(&JsValue::Object(self.object_proto.clone()), key);
+            }
         }
         if let JsValue::Array(arr) = val {
             let a = arr.borrow();
@@ -5420,6 +5426,12 @@ impl Vm {
                 let proto_val = JsValue::Object(proto.clone());
                 drop(o);
                 return self.find_setter(&proto_val, key);
+            }
+            // Natives create plain objects without a link; data properties
+            // fall back to Object.prototype and accessors have to as well.
+            if !Rc::ptr_eq(obj, &self.object_proto) && !o.properties.contains_key("__null_proto__") {
+                drop(o);
+                return self.find_setter(&JsValue::Object(self.object_proto.clone()), key);
             }
         }
         if let JsValue::Array(arr) = val {
@@ -6298,6 +6310,19 @@ pub fn native_fn(name: &str, f: fn(&mut Vm, &[JsValue]) -> JsValue) -> JsValue {
         arity: None,
         super_class: None,
     })))
+}
+
+/// One getter or setter implementation that serves several properties. The
+/// function knows its own property, also when a script calls it directly
+/// after reading the descriptor.
+pub fn accessor_fn(property: &str, setter: bool, f: fn(&mut Vm, &[JsValue]) -> JsValue) -> JsValue {
+    let function = native_fn(&alloc::format!("{} {property}", if setter { "set" } else { "get" }), f);
+    if let JsValue::Function(function) = &function {
+        let mut function = function.borrow_mut();
+        function.params.push(String::from(property));
+        function.arity = Some(usize::from(setter));
+    }
+    function
 }
 
 /// Create a native function that may be used as a constructor via `new`.

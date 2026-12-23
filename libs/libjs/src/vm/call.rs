@@ -732,7 +732,9 @@ impl Vm {
                     let function = func_rc.borrow();
                     match &function.kind {
                         FnKind::Native(native)
-                            if function.bound_args.is_empty() && function.this_binding.is_none() =>
+                            if function.bound_args.is_empty()
+                                && function.this_binding.is_none()
+                                && function.params.is_empty() =>
                         {
                             Some(*native)
                         }
@@ -803,7 +805,13 @@ impl Vm {
 
                 match kind {
                     FnKind::Native(native_fn) => {
+                        // Shared accessors look up which property they serve.
+                        let property = func_rc.borrow().params.first().map(|name| JsStr::from(name.as_str()));
+                        let outer = property.map(|name| core::mem::replace(&mut self.current_property_name, name));
                         self.invoke_native(native_fn, args, effective_this);
+                        if let Some(outer) = outer {
+                            self.current_property_name = outer;
+                        }
                     }
                     FnKind::Bytecode(chunk) => {
                         // Native callbacks (including Array.sort comparators)

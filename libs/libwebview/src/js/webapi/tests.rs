@@ -213,3 +213,24 @@ fn text_nodes_split_and_ranges_move_content() {
     assert!(out.contains("D 123"), "{out}");
     assert!(out.contains(r#"E {"odd":[1,3],"even":[2]}"#), "{out}");
 }
+
+#[test]
+fn parsed_templates_keep_their_content_apart() {
+    let mut page = crate::WebView::new(400, 300);
+    page.set_url("https://site.test/");
+    page.set_html(r#"<body><template id=t>a<b class=q>b</b><template><i>n</i></template></template><script>
+        const t = document.getElementById('t'), content = t.content;
+        console.log('A', t.childNodes.length, content.childNodes.length, content.querySelector('.q').textContent, document.querySelectorAll('.q').length);
+        console.log('B', content.querySelector('template').content.firstChild.textContent, t.innerHTML);
+        document.body.append(content.cloneNode(true)); content.firstChild.remove();
+        console.log('C', t.content === content, t.cloneNode(true).innerHTML, document.querySelectorAll('.q').length);
+        const value = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+        const input = document.createElement('input'); value.set.call(input, 'k');
+        console.log('D', input.value, value.get.call(input));
+    </script>"#);
+    let out = page.js_console().join("\n");
+    assert!(out.contains("A 0 3 b 0"), "{out}");
+    assert!(out.contains(r#"B n a<b class="q">b</b><template><i>n</i></template>"#), "{out}");
+    assert!(out.contains(r#"C true <b class="q">b</b><template><i>n</i></template> 1"#), "{out}");
+    assert!(out.contains("D k k"), "{out}");
+}

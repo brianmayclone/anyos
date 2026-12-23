@@ -3281,7 +3281,10 @@ impl Compiler {
         // It is not yet usable in the heritage and in computed names.
         let class_name_slot = name.filter(|_| bind_class_name).map(|n| {
             self.begin_scope();
-            self.scope_mut().add_local_with_flags(n.clone(), false, true)
+            let slot = self.scope_mut().add_local_with_flags(n.clone(), false, true);
+            // An earlier block may have captured the same slot.
+            self.emit(Op::ResetLocal(slot));
+            slot
         });
         self.begin_scope();
         let mut class_bindings = Vec::new();
@@ -5243,6 +5246,20 @@ fn closures_in_blocks_see_later_declarations() {
         console.log(one(), two(), three(3), four(), early(), cells.map(c => c()).join(), d);
     })()"#);
     assert_eq!(engine.console_output(), ["1 2 3 4 ReferenceError 0,1,2 outer"]);
+}
+
+#[cfg(test)]
+#[test]
+fn class_names_do_not_reuse_captured_loop_variables() {
+    let mut engine = crate::JsEngine::new();
+    engine.eval(r#"(t => {
+        const get = {};
+        for (const t of [1, 2]) get[t] = () => t;
+        class A {}
+        class B extends A { self() { return B } }
+        console.log(get[1](), get[2](), new B().self() === B);
+    })()"#);
+    assert_eq!(engine.console_output(), ["1 2 true"]);
 }
 
 #[cfg(test)]

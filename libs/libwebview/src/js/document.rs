@@ -442,7 +442,7 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
     }
     for key in ["children", "childNodes"] {
         obj.properties.insert(key.into(), Property::accessor(
-            Some(native_fn("get document children", |vm, _| {
+            Some(libjs::vm::accessor_fn(key, false, |vm, _| {
                 let mut children = Vec::new();
                 if vm.current_property_name == "childNodes" {
                     let doctype = vm.current_this.get_property("doctype");

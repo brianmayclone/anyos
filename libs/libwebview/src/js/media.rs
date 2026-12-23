@@ -33,11 +33,11 @@ pub(super) fn install_states(window: &libjs::value::JsObject) {
 }
 
 pub(super) fn install_volume(element: &mut libjs::value::JsObject, muted: bool) {
-    use libjs::{value::Property, vm::native_fn};
+    use libjs::{value::Property, vm::accessor_fn};
     for (name, initial) in [("muted", JsValue::Bool(muted)), ("volume", JsValue::Number(1.))] {
         let mut prop = Property::accessor(
-            Some(native_fn("get media level", volume_get)),
-            Some(native_fn("set media level", volume_set)),
+            Some(accessor_fn(name, false, volume_get)),
+            Some(accessor_fn(name, true, volume_set)),
         );
         // Retain a data snapshot for native audio gain at the worker boundary.
         prop.value = initial;

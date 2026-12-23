@@ -352,6 +352,7 @@ pub fn make_window(
         JsValue::String(String::from("landscape-primary").into()),
     );
     orient.set_property(String::from("angle"), JsValue::Number(0.0));
+    unchanging(&orient);
     screen.set_property(String::from("orientation"), orient);
     obj.set(String::from("screen"), screen);
 
@@ -788,7 +789,7 @@ pub fn make_window(
     );
     obj.set(
         String::from("structuredClone"),
-        native_fn("structuredClone", win_structured_clone),
+        native_fn("structuredClone", libjs::vm::native_es2024::structured_clone),
     );
     obj.set(
         String::from("getCookie"),
@@ -907,8 +908,8 @@ pub fn make_window(
         }
         for name in ["part", "relList", "sandbox"] {
             proto_rc.borrow_mut().properties.insert(name.into(), Property::accessor(
-                Some(native_fn("get", super::classlist::attribute_list_get)),
-                Some(native_fn("set", super::classlist::attribute_list_set)),
+                Some(libjs::vm::accessor_fn(name, false, super::classlist::attribute_list_get)),
+                Some(libjs::vm::accessor_fn(name, true, super::classlist::attribute_list_set)),
             ));
         }
         proto_val.set_property("requestFullscreen".into(),
@@ -2074,8 +2075,16 @@ fn navigator_permissions_query(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         String::from("state"),
         JsValue::String(String::from("denied").into()),
     );
-    result.set_property(String::from("onchange"), JsValue::Null);
+    unchanging(&result);
     promise_resolve_value(vm, result)
+}
+
+/// Listeners on an object whose state never changes are never called.
+fn unchanging(target: &JsValue) {
+    target.set_property("onchange".into(), JsValue::Null);
+    for name in ["addEventListener", "removeEventListener", "dispatchEvent"] {
+        target.set_property(name.into(), native_fn(name, win_noop));
+    }
 }
 
 fn navigator_storage_estimate(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -2990,23 +2999,6 @@ fn win_queue_microtask(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
-fn win_structured_clone(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    // Simplified: JSON round-trip.
-    let json = vm.get_global("JSON");
-    let stringify = json.get_property("stringify");
-    let parse = json.get_property("parse");
-    if let (JsValue::Function(sf), JsValue::Function(pf)) = (&stringify, &parse) {
-        let sk = sf.borrow().kind.clone();
-        if let libjs::value::FnKind::Native(s_native) = sk {
-            let str_val = s_native(vm, args);
-            let pk = pf.borrow().kind.clone();
-            if let libjs::value::FnKind::Native(p_native) = pk {
-                return p_native(vm, &[str_val]);
-            }
-        }
-    }
-    args.first().cloned().unwrap_or(JsValue::Undefined)
-}
 
 fn win_dom_parser(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let parser = JsValue::new_object();

@@ -184,7 +184,12 @@ fn invoke_with_this(vm: &mut Vm, func: &JsValue, this_val: &JsValue, args: &[JsV
 
             match kind {
                 FnKind::Native(native) => {
+                    let property = func_rc.borrow().params.first().map(|name| name.as_str().into());
+                    let outer = property.map(|name| core::mem::replace(&mut vm.current_property_name, name));
                     let result = native(vm, args);
+                    if let Some(outer) = outer {
+                        vm.current_property_name = outer;
+                    }
                     vm.current_this = saved_current_this;
                     result
                 }

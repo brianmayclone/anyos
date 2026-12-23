@@ -14,6 +14,7 @@ use libjs::{JsValue, Vm};
 
 use super::element::{el_get_attribute, el_remove_attribute, el_set_attribute};
 use super::native_fn;
+use libjs::vm::accessor_fn;
 
 mod digest;
 mod modules;
@@ -21,6 +22,16 @@ mod modules;
 mod tests;
 
 const MAP: &str = "getOrInsert getOrInsertComputed";
+
+/// Members the engine keeps on a shared prototype, by their interface.
+const OWN: &[(&str, &str)] = &[
+    ("HTMLInputElement", "value type name src alt"), ("HTMLTextAreaElement", "value name"), ("HTMLSelectElement", "value name"),
+    ("HTMLButtonElement", "value type name"), ("HTMLAnchorElement", "target rel type"), ("HTMLImageElement", "alt name"),
+    ("HTMLScriptElement", "type"), ("HTMLLinkElement", "href rel type"), ("HTMLIFrameElement", "name"),
+    ("HTMLFormElement", "target name"), ("HTMLMetaElement", "name httpEquiv"),
+    ("HTMLElement", "innerText offsetWidth offsetHeight offsetLeft offsetTop offsetParent style dataset title dir lang click focus blur"),
+    ("SVGElement", "style dataset className focus blur"),
+];
 
 /// Script source, then the owners and names it defines.
 const MODULES: &[(&str, &[(&str, &str)])] = &[
@@ -86,7 +97,7 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
             indeterminate"),
         ("HTMLTextAreaElement.prototype", "textLength"),
         ("HTMLSelectElement.prototype", "value selectedIndex selectedOptions length item namedItem add"),
-        ("HTMLOptionElement.prototype", "value selected index form label"),
+        ("HTMLOptionElement.prototype", "value text selected index form label"),
         ("HTMLLabelElement.prototype", "control form"),
         ("HTMLTableElement.prototype", "rows tBodies tHead tFoot caption insertRow deleteRow createTHead createTBody \
             createTFoot createCaption deleteTHead deleteTFoot deleteCaption"),
@@ -255,13 +266,28 @@ pub(super) fn install(vm: &mut Vm, window: &JsValue) {
             Kind::Flag => (get_flag, set_flag),
             Kind::Number(_) => (get_number, set_text),
         };
-        let get = native_fn("get", get);
-        if let (Kind::Number(default), JsValue::Function(f)) = (kind, &get) {
-            f.borrow_mut().bound_args.push(JsValue::Number(default as f64));
-        }
-        let accessor = Property::accessor(Some(get), Some(native_fn("set", set)));
         for name in names.split_whitespace() {
-            proto.borrow_mut().properties.insert(name.into(), accessor.clone());
+            let get = accessor_fn(name, false, get);
+            if let (Kind::Number(default), JsValue::Function(f)) = (kind, &get) {
+                f.borrow_mut().bound_args.push(JsValue::Number(default as f64));
+            }
+            let accessor = Property::accessor(Some(get), Some(accessor_fn(name, true, set)));
+            proto.borrow_mut().properties.insert(name.into(), accessor);
+        }
+    }
+    for &(interface, names) in OWN {
+        let Some(proto) = owner(vm, window, &alloc::format!("{interface}.prototype")) else { continue };
+        for name in names.split_whitespace() {
+            // Scripts wrap these setters on the interface that defines them.
+            let mut at = proto.borrow().prototype.clone();
+            let mut found = None;
+            while let (None, Some(object)) = (&found, at) {
+                found = object.borrow().properties.get(name).cloned();
+                at = object.borrow().prototype.clone();
+            }
+            if let Some(property) = found.filter(|_| !proto.borrow().properties.contains_key(name)) {
+                proto.borrow_mut().properties.insert(name.into(), property);
+            }
         }
     }
     for (index, (_, owners)) in MODULES.iter().enumerate() {
@@ -312,7 +338,19 @@ fn define_missing(vm: &mut Vm, window: &JsValue, path: &str, name: &str, accesso
             }
             let mut object = object.borrow_mut();
             if !object.properties.contains_key(name) {
-                object.properties.insert(name.into(), accessor.clone());
+                // Scripts also call these through a saved descriptor, so
+                // each one knows its property.
+                let named = |function: &Option<JsValue>, setter, f| {
+                    let named = accessor_fn(name, setter, f);
+                    if let (JsValue::Function(named), Some(JsValue::Function(shared))) = (&named, function) {
+                        named.borrow_mut().bound_args = shared.borrow().bound_args.clone();
+                    }
+                    Some(named)
+                };
+                let mut own = Property::accessor(
+                    named(&accessor.getter, false, load_get), named(&accessor.setter, true, load_set));
+                own.enumerable = accessor.enumerable;
+                object.properties.insert(name.into(), own);
             }
         }
         JsValue::Function(function) => {

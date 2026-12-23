@@ -755,6 +755,7 @@ fn parse_object(vm: &mut Vm, bytes: &[u8], pos: &mut usize) -> Option<JsValue> {
     skip_ws(bytes, pos);
 
     let mut obj = JsObject::new();
+    obj.prototype = Some(vm.object_proto.clone());
 
     if *pos < bytes.len() && bytes[*pos] == b'}' {
         *pos += 1;

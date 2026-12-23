@@ -573,8 +573,8 @@ pub fn reflect_define_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let target = args.first().cloned().unwrap_or(JsValue::Undefined);
     match target {
         JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_) => {
-            super::native_object::object_define_property(vm, args);
-            JsValue::Bool(true)
+            super::native_object::define_own_property(vm, args)
+                .map_or(JsValue::Undefined, |done| JsValue::Bool(done.is_ok()))
         }
         _ => {
             let err = vm.make_type_error("Reflect.defineProperty called on non-object");

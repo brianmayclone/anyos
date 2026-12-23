@@ -28,8 +28,7 @@ pub(in crate::js) fn import_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 pub(in crate::js) fn fragment_clone(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let source = vm.current_this.clone();
-    let inert = source.get_property(INERT).to_boolean()
-        || !source.get_property("__templateNodeId").is_undefined();
+    let inert = source.get_property(INERT).to_boolean();
     copy_fragment(vm, &source, args.first().is_some_and(JsValue::to_boolean), inert)
 }
 
@@ -43,12 +42,7 @@ fn copy_fragment(vm: &mut Vm, source: &JsValue, deep: bool, inert: bool) -> JsVa
         result.set_hidden_property(INERT.into(), JsValue::Bool(true));
     }
     if deep {
-        let ids = if let JsValue::Number(n) = source.get_property("__templateNodeId") {
-            super::read_all_child_ids(vm, n as i64)
-        } else {
-            super::fragment_children(source).unwrap_or_default().iter().map(extract_node_id).collect()
-        };
-        for id in ids {
+        for id in super::fragment_children(source).unwrap_or_default().iter().map(extract_node_id) {
             let child = copy_tree(vm, id, true, inert);
             if child.is_object() {
                 super::js_append_child(vm, &result, child);
@@ -114,12 +108,7 @@ fn copy_tree(vm: &mut Vm, source: i64, deep: bool, inert: bool) -> JsValue {
         if deep && template {
             // A live template can contain nodes that are not regular DOM
             // children. Its copied fragment must remain detached and inert.
-            let children = bridge.element_wrappers.get(&original)
-                .map(|handle| handle.get_property("content"))
-                .filter(|fragment| fragment.get_property("__templateNodeId").is_undefined())
-                .and_then(|fragment| super::fragment_children(&fragment))
-                .map(|nodes| nodes.iter().map(extract_node_id).collect::<Vec<_>>())
-                .unwrap_or_else(|| read_all_child_ids(vm, original));
+            let children = content_ids(vm, original);
             let index = templates.len();
             templates.push((id, Vec::new()));
             pending.extend(children.into_iter().rev().map(|n| (n, None, Some(index), true)));
@@ -136,6 +125,12 @@ fn copy_tree(vm: &mut Vm, source: i64, deep: bool, inert: bool) -> JsValue {
         }
     }
     root.map(|id| make_element(vm, id)).unwrap_or(JsValue::Null)
+}
+
+/// The nodes in the content of a template.
+pub(super) fn content_ids(vm: &mut Vm, template: i64) -> Vec<i64> {
+    let content = make_element(vm, template).get_property("content");
+    super::fragment_children(&content).unwrap_or_default().iter().map(extract_node_id).collect()
 }
 
 // Build the deepest fragment first so access to a nested template always

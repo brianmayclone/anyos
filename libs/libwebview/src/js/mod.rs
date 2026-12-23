@@ -5168,6 +5168,9 @@ fn read_child_ids(vm: &mut Vm, node_id: i64) -> Vec<i64> {
     if let Some(bridge) = get_bridge(vm) {
         if let Some(nid) = bridge.resolve_node_id(node_id) {
             let dom = bridge.dom();
+            if nid < dom.nodes.len() && dom.tag(nid) == Some(crate::dom::Tag::Template) {
+                return Vec::new();
+            }
             if nid < dom.nodes.len() {
                 return dom
                     .get(nid)
@@ -5190,6 +5193,9 @@ fn read_all_child_node_ids(vm: &mut Vm, node_id: i64) -> Vec<i64> {
     if let Some(bridge) = get_bridge(vm) {
         if let Some(nid) = bridge.resolve_node_id(node_id) {
             let dom = bridge.dom();
+            if nid < dom.nodes.len() && dom.tag(nid) == Some(crate::dom::Tag::Template) {
+                return Vec::new();
+            }
             if nid < dom.nodes.len() {
                 return dom
                     .get(nid)

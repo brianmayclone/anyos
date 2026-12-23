@@ -730,90 +730,134 @@ pub fn object_create(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 pub fn object_define_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let target = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let key = match args.get(1) {
-        Some(v) => match to_property_key(vm, v) {
-            Some(k) => k,
-            None => return JsValue::Undefined,
-        },
-        None => String::new(),
-    };
-    let descriptor = args.get(2).cloned().unwrap_or(JsValue::Undefined);
-
-    if let JsValue::Object(desc_obj) = &descriptor {
-        let desc = desc_obj.borrow();
-        let has_get = desc.has_own("get");
-        let has_set = desc.has_own("set");
-        if key == "prototype" && target.is_function() {
-            vm.get_property_with_proto(&target, &key);
+    if !matches!(target, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)) {
+        let error = vm.make_type_error("Object.defineProperty called on non-object");
+        vm.throw_native(error);
+        return JsValue::Undefined;
+    }
+    match define_own_property(vm, args) {
+        Some(Ok(())) => target,
+        Some(Err(message)) => {
+            let error = vm.make_type_error(&message);
+            vm.throw_native(error);
+            JsValue::Undefined
         }
-        let existing = existing_property_for_define(&target, &key);
-        let prop = if has_get || has_set {
-            // Fields the descriptor leaves out keep their current state
-            // (ECMAScript ValidateAndApplyPropertyDescriptor).
-            let accessor = |name: &str, current: Option<JsValue>| {
-                if desc.has_own(name) {
-                    Some(desc.get(name)).filter(|value| value.is_function())
-                } else {
-                    current
-                }
-            };
-            let getter = accessor("get", existing.as_ref().and_then(|p| p.getter.clone()));
-            let setter = accessor("set", existing.as_ref().and_then(|p| p.setter.clone()));
-            let flag = |name: &str, current: Option<bool>| {
-                if desc.has_own(name) {
-                    desc.get(name).to_boolean()
-                } else {
-                    current.unwrap_or(false)
-                }
-            };
-            let enumerable = flag("enumerable", existing.as_ref().map(|p| p.enumerable));
-            let configurable = flag("configurable", existing.as_ref().map(|p| p.configurable));
-            let mut p = Property::accessor(getter, setter);
-            p.enumerable = enumerable;
-            p.configurable = configurable;
-            p
-        } else {
-            let value = if desc.has_own("value") {
-                desc.get("value")
-            } else {
-                existing
-                    .as_ref()
-                    .map(|p| p.value.clone())
-                    .unwrap_or(JsValue::Undefined)
-            };
-            let writable = if desc.has_own("writable") {
-                desc.get("writable").to_boolean()
-            } else if let Some(existing) = existing.as_ref() {
-                existing.writable
-            } else {
-                false
-            };
-            let enumerable = if desc.has_own("enumerable") {
-                desc.get("enumerable").to_boolean()
-            } else if let Some(existing) = existing.as_ref() {
-                existing.enumerable
-            } else {
-                false
-            };
-            let configurable = if desc.has_own("configurable") {
-                desc.get("configurable").to_boolean()
-            } else if let Some(existing) = existing.as_ref() {
-                existing.configurable
-            } else {
-                false
-            };
-            Property {
-                order: 0,
-                value,
-                writable,
-                enumerable,
-                configurable,
-                getter: None,
-                setter: None,
-            }
-        };
-        drop(desc);
+        None => JsValue::Undefined,
+    }
+}
 
+/// A field of a property descriptor, own or inherited.
+fn descriptor_field(vm: &mut Vm, descriptor: &JsValue, name: &str) -> Option<JsValue> {
+    let mut at = match descriptor {
+        JsValue::Object(object) => Some(object.clone()),
+        _ => None,
+    };
+    while let Some(object) = at {
+        let object = object.borrow();
+        if let Some(property) = object.properties.get(name) {
+            if !property.is_accessor() {
+                return Some(property.value.clone());
+            }
+            drop(object);
+            return Some(vm.get_property_invoking_getter(descriptor, name));
+        }
+        at = object.prototype.clone();
+    }
+    None
+}
+
+/// ECMAScript ValidateAndApplyPropertyDescriptor. `Err` tells why the object
+/// refuses the change, `None` that an exception is pending.
+pub(super) fn define_own_property(vm: &mut Vm, args: &[JsValue]) -> Option<Result<(), String>> {
+    let target = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let key = to_property_key(vm, args.get(1).unwrap_or(&JsValue::Undefined))?;
+    let descriptor = args.get(2).cloned().unwrap_or(JsValue::Undefined);
+    if !matches!(descriptor, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)) {
+        let error = vm.make_type_error(&alloc::format!(
+            "Property description must be an object: {}", descriptor.to_js_string()));
+        vm.throw_native(error);
+        return None;
+    }
+    let mut fields = [None, None, None, None, None, None];
+    for (field, name) in fields.iter_mut().zip(["enumerable", "configurable", "value", "writable", "get", "set"]) {
+        *field = descriptor_field(vm, &descriptor, name);
+        if vm.pending_exception.is_some() {
+            return None;
+        }
+    }
+    let [enumerable, configurable, value, writable, get, set] = fields;
+    let flag = |field: Option<JsValue>| field.map(|value| value.to_boolean());
+    let (enumerable, configurable, writable) = (flag(enumerable), flag(configurable), flag(writable));
+    for (name, function) in [("Getter", &get), ("Setter", &set)] {
+        if let Some(function) = function.as_ref().filter(|f| !f.is_function() && !matches!(f, JsValue::Undefined)) {
+            let error = vm.make_type_error(&alloc::format!("{name} must be a function: {}", function.to_js_string()));
+            vm.throw_native(error);
+            return None;
+        }
+    }
+    let (accessor, data) = (get.is_some() || set.is_some(), value.is_some() || writable.is_some());
+    if accessor && data {
+        let error = vm.make_type_error(
+            "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");
+        vm.throw_native(error);
+        return None;
+    }
+
+    if key == "prototype" && target.is_function() {
+        vm.get_property_with_proto(&target, &key);
+    }
+    let existing = existing_property_for_define(&target, &key);
+    match &existing {
+        None => {
+            let closed = match &target {
+                JsValue::Object(object) => object.borrow().properties.contains_key("__non_extensible__"),
+                JsValue::Array(array) => array.borrow().properties.contains_key("__non_extensible__"),
+                _ => false,
+            };
+            if closed {
+                return Some(Err(alloc::format!("Cannot define property {key}, object is not extensible")));
+            }
+        }
+        Some(old) if !old.configurable => {
+            let same = |new: &Option<JsValue>, old: &Option<JsValue>| {
+                new.as_ref().map_or(true, |new| same_value(new, old.as_ref().unwrap_or(&JsValue::Undefined)))
+            };
+            let refused = configurable == Some(true)
+                || enumerable.is_some_and(|new| new != old.enumerable)
+                || if old.is_accessor() {
+                    data || !same(&get, &old.getter) || !same(&set, &old.setter)
+                } else {
+                    accessor
+                        || !old.writable
+                            && (writable == Some(true) || value.as_ref().is_some_and(|new| !same_value(new, &old.value)))
+                };
+            if refused {
+                return Some(Err(alloc::format!("Cannot redefine property: {key}")));
+            }
+        }
+        _ => {}
+    }
+
+    // Fields the descriptor leaves out keep their current state.
+    let old = existing.as_ref();
+    let mut prop = if accessor || !data && old.is_some_and(|old| old.is_accessor()) {
+        let pick = |new: Option<JsValue>, old: Option<JsValue>| match new {
+            Some(new) => Some(new).filter(|value| value.is_function()),
+            None => old,
+        };
+        Property::accessor(
+            pick(get, old.and_then(|p| p.getter.clone())),
+            pick(set, old.and_then(|p| p.setter.clone())),
+        )
+    } else {
+        let old = old.filter(|old| !old.is_accessor());
+        let mut prop = Property::data(value.or_else(|| old.map(|p| p.value.clone())).unwrap_or(JsValue::Undefined));
+        prop.writable = writable.or(old.map(|p| p.writable)).unwrap_or(false);
+        prop
+    };
+    prop.enumerable = enumerable.or(old.map(|p| p.enumerable)).unwrap_or(false);
+    prop.configurable = configurable.or(old.map(|p| p.configurable)).unwrap_or(false);
+    {
         match &target {
             JsValue::Object(target_obj) => {
                 let mut target = target_obj.borrow_mut();
@@ -871,6 +915,7 @@ pub fn object_define_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                             }
                         }
                     }
+                    func.own_props.remove(&key);
                     func.own_props.insert(
                         function_desc_flag_key(&key, "enumerable"),
                         JsValue::Bool(prop.enumerable),
@@ -887,6 +932,9 @@ pub fn object_define_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                             JsValue::Object(proto) => func.prototype = Some(proto.clone()),
                             _ => func.prototype = None,
                         }
+                    }
+                    for prefix in ["__get_", "__set_"] {
+                        func.own_props.remove(&alloc::format!("{prefix}{key}"));
                     }
                     func.own_props.insert(key.clone(), prop.value);
                     func.own_props.insert(
@@ -906,7 +954,7 @@ pub fn object_define_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             _ => {}
         }
     }
-    target
+    Some(Ok(()))
 }
 
 pub fn object_get_prototype_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -958,20 +1006,21 @@ pub fn object_get_prototype_of(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // ═══════════════════════════════════════════════════════════
 
 /// `Object.fromEntries(iterable)` — create object from [key, value] pairs.
-pub fn object_from_entries(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let obj = JsValue::new_object();
-    if let Some(JsValue::Array(arr)) = args.first() {
-        let entries = arr.borrow();
-        for (_, entry) in entries.elements.iter() {
-            if let JsValue::Array(pair) = entry {
-                let p = pair.borrow();
-                let key = p.get(0).to_js_string();
-                let val = p.get(1);
-                obj.set_property(key, val);
-            }
-        }
+pub fn object_from_entries(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let source = args.first().cloned().unwrap_or(JsValue::Undefined);
+    if matches!(source, JsValue::Undefined | JsValue::Null) {
+        let error = vm.make_type_error(&alloc::format!("{} is not iterable", source.to_js_string()));
+        vm.throw_native(error);
+        return JsValue::Undefined;
     }
-    obj
+    let result = JsValue::new_object();
+    for entry in super::native_map::collect_iterable_entries(vm, &source) {
+        let key = vm.get_property_invoking_getter(&entry, "0");
+        let value = vm.get_property_invoking_getter(&entry, "1");
+        let Some(key) = to_property_key(vm, &key) else { return JsValue::Undefined };
+        result.set_property(key, value);
+    }
+    result
 }
 
 /// `Object.is(value1, value2)` — SameValue comparison.

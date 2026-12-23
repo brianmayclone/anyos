@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use libjs::value::{JsObject, Property};
-use libjs::vm::native_fn;
+use libjs::vm::{accessor_fn, native_fn};
 use libjs::JsValue;
 use libjs::Vm;
 
@@ -862,12 +862,11 @@ fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
     // prototypes. Copies on each node made large collections expensive.
     if !shared_methods {
         defer_children(&mut obj);
-        let link = native_fn("get tree link", el_tree_link);
         for name in [
             "parentNode", "parentElement", "previousSibling", "nextSibling",
             "previousElementSibling", "nextElementSibling",
         ] {
-            obj.properties.insert(name.into(), Property::accessor(Some(link.clone()), None));
+            obj.properties.insert(name.into(), Property::accessor(Some(accessor_fn(name, false, el_tree_link)), None));
         }
     }
     if matches!(
@@ -1174,10 +1173,9 @@ pub(super) mod inline_style;
 mod style_names;
 
 fn install_element_views(obj: &mut JsObject) {
-    let get = native_fn("get element view", el_view);
     inline_style::install(obj);
     for name in ["classList", "dataset"] {
-        obj.properties.insert(name.into(), Property::accessor(Some(get.clone()), None));
+        obj.properties.insert(name.into(), Property::accessor(Some(accessor_fn(name, false, el_view)), None));
     }
 }
 
@@ -1286,28 +1284,13 @@ pub fn install_reflected_accessors_value(value: &JsValue, names: &[&str]) {
 }
 
 fn install_reflected_accessors(obj: &mut JsObject, names: &[&str]) {
-    let get = native_fn("get reflected DOM property", el_reflected_property_get);
-    let set = native_fn("set reflected DOM property", el_reflected_property_set);
     for name in names {
-        // A saved descriptor can be called directly or under a different
-        // accessor. In both cases the VM's current property name is unrelated.
-        if *name == "textContent" {
-            obj.properties.insert(
-                String::from(*name),
-                Property::accessor(
-                    Some(native_fn("get textContent", |vm, _| {
-                        reflected_get(vm, "textContent".into())
-                    })),
-                    Some(native_fn("set textContent", |vm, args| {
-                        reflected_set(vm, args, "textContent".into())
-                    })),
-                ),
-            );
-            continue;
-        }
         obj.properties.insert(
             String::from(*name),
-            Property::accessor(Some(get.clone()), Some(set.clone())),
+            Property::accessor(
+                Some(accessor_fn(name, false, el_reflected_property_get)),
+                Some(accessor_fn(name, true, el_reflected_property_set)),
+            ),
         );
     }
 }
@@ -1447,6 +1430,20 @@ fn reflected_get(vm: &mut Vm, name: String) -> JsValue {
     match name.as_str() {
         "textContent" | "innerText" | "nodeValue" | "data" | "text" => {
             JsValue::String(read_text_content(vm, this_node_id(vm)).into())
+        }
+        // The raw value of a text area starts as its text (HTML 4.10.11).
+        "value" if super::read_tag_name(vm, this_node_id(vm)).eq_ignore_ascii_case("textarea") => {
+            match super::live_attribute(vm, this_node_id(vm), "value") {
+                JsValue::String(typed) => JsValue::String(typed),
+                _ => JsValue::String(read_text_content(vm, this_node_id(vm)).into()),
+            }
+        }
+        "type" if super::read_tag_name(vm, this_node_id(vm)).eq_ignore_ascii_case("button") => {
+            let kind = match super::live_attribute(vm, this_node_id(vm), "type") {
+                JsValue::String(kind) => kind.to_ascii_lowercase(),
+                _ => String::new(),
+            };
+            JsValue::String(if matches!(kind.as_str(), "button" | "reset") { kind } else { "submit".into() }.into())
         }
         "innerHTML" => JsValue::String(read_inner_html(vm, this_node_id(vm)).into()),
         "outerHTML" => JsValue::String(crate::js::read_outer_html(vm, this_node_id(vm)).into()),
@@ -1615,8 +1612,8 @@ fn install_event_handler_accessors(obj: &mut JsObject) {
         obj.properties.insert(
             String::from(*name),
             Property::accessor(
-                Some(native_fn("get event handler", el_event_handler_get)),
-                Some(native_fn("set event handler", el_event_handler_set)),
+                Some(accessor_fn(name, false, el_event_handler_get)),
+                Some(accessor_fn(name, true, el_event_handler_set)),
             ),
         );
     }
@@ -1672,71 +1669,28 @@ fn el_event_handler_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 ///
 /// The fragment exposes `children`, `childNodes`, `firstChild`, `lastChild`,
 /// `querySelector`, `querySelectorAll`, `getElementById`, and `cloneNode`.
-fn make_template_content(vm: &mut Vm, template_node_id: i64) -> JsValue {
-    let mut frag = JsObject::new();
-    frag.set(String::from("nodeType"), JsValue::Number(11.0)); // DOCUMENT_FRAGMENT_NODE
-    frag.set(
-        String::from("nodeName"),
-        JsValue::String(String::from("#document-fragment").into()),
-    );
-    frag.set(String::from("ownerDocument"), vm.get_global("document"));
-    frag.set(
-        String::from("__templateNodeId"),
-        JsValue::Number(template_node_id as f64),
-    );
-
-    // Build children array from the template's DOM children (elements only,
-    // matching `read_child_ids` semantics).
-    let child_ids = read_child_ids(vm, template_node_id);
-    let children: Vec<JsValue> = child_ids
-        .iter()
-        .map(|&id| make_element(vm, id))
-        .collect();
-    let child_count = children.len();
-
-    let first = children.first().cloned().unwrap_or(JsValue::Null);
-    let last = children.last().cloned().unwrap_or(JsValue::Null);
-
-    frag.set(String::from("children"), make_array(children.clone()));
-    frag.set(String::from("childNodes"), make_array(children));
-    frag.set(
-        String::from("childElementCount"),
-        JsValue::Number(child_count as f64),
-    );
-    frag.set(String::from("firstChild"), first.clone());
-    frag.set(String::from("lastChild"), last);
-    frag.set(String::from("firstElementChild"), first);
-
-    // Query methods delegate to the template node's subtree.
-    frag.set(
-        String::from("querySelector"),
-        native_fn("querySelector", el_query_selector),
-    );
-    frag.set(
-        String::from("querySelectorAll"),
-        native_fn("querySelectorAll", el_query_selector_all),
-    );
-    frag.set(
-        String::from("getElementById"),
-        native_fn("getElementById", super::document::frag_get_element_by_id),
-    );
-
-    // cloneNode(deep) — the critical method for template instantiation.
-    frag.set(
-        String::from("cloneNode"),
-        native_fn("cloneNode", components::fragment_clone),
-    );
-
-    // appendChild — so scripts can append to the fragment before inserting.
-    frag.set(
-        String::from("appendChild"),
-        native_fn("appendChild", el_append_child),
-    );
-
-    // Store the template node ID so cloneNode can find the children.
-    frag.set_hook_data = template_node_id as usize as *mut u8;
-
-    JsValue::Object(Rc::new(RefCell::new(frag)))
+/// The contents of a parsed template live in a fragment of their own
+/// (HTML, 4.12.3). They are no children of the template element.
+fn make_template_content(vm: &mut Vm, template: i64) -> JsValue {
+    let fragment = super::document::doc_create_document_fragment(vm, &[]);
+    fragment.set_hidden_property(components::INERT.into(), JsValue::Bool(true));
+    let Some(bridge) = get_bridge(vm) else { return fragment };
+    let dom = bridge.dom();
+    let Some(id) = bridge.resolve_node_id(template).filter(|&id| dom.tag(id) == Some(crate::dom::Tag::Template)) else {
+        return fragment;
+    };
+    let children: Vec<usize> = dom.nodes[id].children.iter().copied().filter(|&child| !dom.is_shadow_root(child)).collect();
+    if !children.is_empty() {
+        let dom: *const crate::dom::Dom = dom;
+        // SAFETY: the committed document outlives this call into the bridge,
+        // and building detached nodes only queues changes to it.
+        let dom = unsafe { &*dom };
+        for child in components::build(vm, dom, children, None, &mut Default::default(), false) {
+            let handle = make_element(vm, child);
+            js_append_child(vm, &fragment, handle);
+        }
+    }
+    fragment
 }
 
 /// Read ALL child node IDs of a real DOM node (elements + text nodes).
@@ -1754,6 +1708,9 @@ pub(super) fn read_all_child_ids(vm: &mut Vm, node_id: i64) -> Vec<i64> {
         if node_id >= 0 {
             let dom = bridge.dom();
             let nid = node_id as usize;
+            if dom.tag(nid) == Some(crate::dom::Tag::Template) {
+                return Vec::new();
+            }
             if nid < dom.nodes.len() {
                 return dom.nodes[nid]
                     .children
@@ -4203,9 +4160,8 @@ pub(super) fn install_node_defaults(obj: &mut JsObject) {
         Property::hidden(JsValue::String("http://www.w3.org/1999/xhtml".into())));
     // A cached wrapper outlives its first layout, so reads consult the
     // committed layout.
-    let dimension = native_fn("get dimension", el_dimension);
     for name in ["offsetWidth", "offsetHeight", "clientWidth", "clientHeight", "scrollWidth", "scrollHeight"] {
-        obj.properties.insert(name.into(), Property::accessor(Some(dimension.clone()), None));
+        obj.properties.insert(name.into(), Property::accessor(Some(accessor_fn(name, false, el_dimension)), None));
     }
     obj.invalidate_shape();
 }

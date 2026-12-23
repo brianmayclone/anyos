@@ -87,6 +87,15 @@ fn spelling(name: &str) -> String {
     crate::inline_svg::element_name(name).map_or_else(|| name.to_ascii_lowercase(), String::from)
 }
 
+/// Templates are written with their content.
+fn markup_children(vm: &mut Vm, id: i64, tag: &str) -> alloc::vec::Vec<i64> {
+    if tag.eq_ignore_ascii_case("template") {
+        super::components::content_ids(vm, id)
+    } else {
+        read_all_child_ids(vm, id)
+    }
+}
+
 /// innerHTML or outerHTML of a node that is not part of the committed
 /// document yet, or while changes to that document are still queued.
 pub(super) fn live_html(vm: &mut Vm, outer: bool) -> Option<String> {
@@ -100,7 +109,7 @@ pub(super) fn live_html(vm: &mut Vm, outer: bool) -> Option<String> {
         bridge.get_virtual(root)?;
     }
     let tag = read_tag_name(vm, root);
-    if !outer && matches!(tag.as_str(), "TEMPLATE" | "STYLE" | "SCRIPT" | "TITLE" | "TEXTAREA") {
+    if !outer && matches!(tag.as_str(), "STYLE" | "SCRIPT" | "TITLE" | "TEXTAREA") {
         return None;
     }
     let mut out = String::new();
@@ -108,7 +117,7 @@ pub(super) fn live_html(vm: &mut Vm, outer: bool) -> Option<String> {
     let mut stack: Vec<_> = if outer {
         alloc::vec![Item::Node(root, false)]
     } else {
-        read_all_child_ids(vm, root)
+        markup_children(vm, root, &tag)
             .into_iter()
             .rev()
             .map(|id| Item::Node(id, false))
@@ -161,9 +170,10 @@ pub(super) fn live_html(vm: &mut Vm, outer: bool) -> Option<String> {
         out.push('>');
         if !crate::dom::Tag::from_str(&name).is_void() {
             let raw = is_raw(&name);
+            let children = markup_children(vm, id, &name);
             stack.push(Item::End(name));
             stack.extend(
-                read_all_child_ids(vm, id)
+                children
                     .into_iter()
                     .rev()
                     .map(|id| Item::Node(id, raw)),

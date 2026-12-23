@@ -114,6 +114,7 @@
     var s = this.closest('select'); if (s && !s.multiple) { if (v) choose(s, this); else if (this.selected) { this.removeAttribute('selected'); chosen.delete(s); } } else this.toggleAttribute('selected', !!v);
   });
   property(option, 'value', function () { var v = this.getAttribute('value'); return v === null ? this.textContent.trim().replace(/\s+/g, ' ') : v; }, function (v) { this.setAttribute('value', v); });
+  property(option, 'text', function () { return this.textContent.trim().replace(/\s+/g, ' '); }, function (v) { this.textContent = v; });
   property(option, 'index', function () { var s = this.closest('select'); return s ? options(s).indexOf(this) : 0; });
   property(option, 'form', function () { return this.closest('form'); });
   property(option, 'label', function () { var l = this.getAttribute('label'); return l === null ? this.textContent.trim().replace(/\s+/g, ' ') : l; }, function (v) { this.setAttribute('label', v); });
