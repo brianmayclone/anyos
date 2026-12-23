@@ -411,6 +411,9 @@ pub(super) fn restricted(nr: u64, a: u64, b: u64, c: u64, d: u64) -> Option<u64>
         | LINUX_SYS_MREMAP
         | LINUX_SYS_MSYNC
         | LINUX_SYS_MINCORE
+        | LINUX_SYS_MLOCK
+        | LINUX_SYS_MLOCK2
+        | LINUX_SYS_MUNLOCK
         | LINUX_SYS_MADVISE
         | LINUX_SYS_FUTEX
         | LINUX_SYS_SIGALTSTACK

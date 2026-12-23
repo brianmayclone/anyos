@@ -26,6 +26,8 @@ impl Drop for Image {
 #[derive(Default, Clone)]
 pub(super) struct SwapMap {
     ranges: vma::Ranges,
+    /// Ranges of mlock, whose pages stay resident.
+    locked: vma::Ranges,
     pages: BTreeMap<u64, Arc<Image>>,
     cursor: u64,
 }
@@ -33,6 +35,7 @@ pub(super) struct SwapMap {
 impl SwapMap {
     pub(super) fn discard(&mut self, start: u64, end: u64) {
         self.ranges.remove(start, end);
+        self.locked.remove(start, end);
         while let Some((&page, _)) = self.pages.range(start..end).next() {
             self.pages.remove(&page);
         }
@@ -51,6 +54,26 @@ impl SwapMap {
     fn includes(&self, addr: u64) -> bool {
         self.ranges.contains(addr)
     }
+
+    fn evictable(&self, addr: u64) -> bool {
+        self.includes(addr) && !self.locked.contains(addr)
+    }
+
+    /// A child of fork does not inherit the locks of its parent.
+    pub(super) fn for_child(&self) -> Self {
+        Self { locked: Default::default(), ..self.clone() }
+    }
+}
+
+/// Keep the pages of a page-aligned range resident, or allow eviction again.
+/// Locks do not nest. False means the range could not be recorded.
+pub fn set_locked(start: u64, end: u64, lock: bool) -> bool {
+    scheduler::current_thread_page_directory()
+        .and_then(|pd| vma::with_swap(pd, |m| {
+            m.locked.remove(start, end);
+            !lock || m.locked.insert(start, end)
+        }))
+        .unwrap_or(false)
 }
 
 /// Number of swapped-out pages, without touching or restoring their images.
@@ -87,7 +110,7 @@ fn evict(pd: PhysAddr, addr: u64) -> Result<bool, swap::SwapError> {
     // until the backing store has accepted the whole page.
     swap::write_page(image.0, unsafe { &*(ptr as *const [u8; FRAME_SIZE]) })?;
     let removed = vma::with_swap(pd, |m| {
-        if !m.includes(addr) || vm::read_pte(va) != pte {
+        if !m.evictable(addr) || vm::read_pte(va) != pte {
             return false;
         }
         m.pages.insert(addr, image);
@@ -190,7 +213,7 @@ pub fn pageout(addr: u64, len: u64) -> Result<usize, swap::SwapError> {
         if !vma::contains_addr(pd, page) {
             return Err(swap::SwapError::NotFound);
         }
-        if vma::with_swap(pd, |m| m.includes(page)) == Some(true) && evict(pd, page)? {
+        if vma::with_swap(pd, |m| m.evictable(page)) == Some(true) && evict(pd, page)? {
             count += 1;
         }
     }
@@ -228,6 +251,9 @@ pub fn reclaim_if_low(fault: u64) {
             return;
         };
         for addr in (lo..hi).step_by(FRAME_SIZE) {
+            if vma::with_swap(pd, |m| m.evictable(addr)) != Some(true) {
+                continue;
+            }
             match evict(pd, addr) {
                 Ok(true) => reclaimed += 1,
                 Ok(false) => continue,

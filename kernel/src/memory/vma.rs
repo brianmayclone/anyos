@@ -435,7 +435,7 @@ pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
         swap: reg
             .iter()
             .find(|p| p.pd == src_pd)
-            .map(|p| p.swap.clone())
+            .map(|p| p.swap.for_child())
             .unwrap_or_default(),
     };
     reg.push(child);

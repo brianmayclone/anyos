@@ -814,6 +814,61 @@ pub(super) fn linux_mprotect(addr: u64, len: u64, prot: u64) -> u64 {
     0
 }
 
+/// mlock and mlock2: load the pages and keep them in memory.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn linux_mlock(addr: u64, len: u64, flags: u64) -> u64 {
+    const MLOCK_ONFAULT: u64 = 1;
+    if flags & !MLOCK_ONFAULT != 0 {
+        return linux_err(EINVAL);
+    }
+    let (start, end) = match locked_range(addr, len) {
+        Ok(range) => range,
+        Err(errno) => return linux_err(errno),
+    };
+    if start == end {
+        return 0;
+    }
+    // Lock first, so that no page is evicted while the later ones load.
+    if !crate::memory::pager::set_locked(start, end, true) {
+        return linux_err(ENOMEM);
+    }
+    if flags & MLOCK_ONFAULT == 0 && !handlers::helpers::is_user_range_accessible(start, end - start) {
+        crate::memory::pager::set_locked(start, end, false);
+        return linux_err(ENOMEM);
+    }
+    0
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(super) fn linux_munlock(addr: u64, len: u64) -> u64 {
+    match locked_range(addr, len) {
+        Ok((start, end)) if start < end && !crate::memory::pager::set_locked(start, end, false) => linux_err(ENOMEM),
+        Ok(_) => 0,
+        Err(errno) => linux_err(errno),
+    }
+}
+
+/// The whole pages of a range that is mapped without a gap.
+#[cfg(target_arch = "x86_64")]
+fn locked_range(addr: u64, len: u64) -> Result<(u64, u64), i32> {
+    const PAGE_SIZE: u64 = 4096;
+    let start = addr & !(PAGE_SIZE - 1);
+    let end = addr.checked_add(len).and_then(align_page_up).ok_or(EINVAL)?;
+    if len == 0 {
+        return Ok((start, start));
+    }
+    if !handlers::helpers::is_valid_user_ptr(start, end - start) {
+        return Err(ENOMEM);
+    }
+    let pd = crate::task::scheduler::current_thread_page_directory().ok_or(ENOMEM)?;
+    let mapped = |page| crate::memory::virtual_mem::is_page_mapped(crate::memory::address::VirtAddr::new(page))
+        || crate::memory::vma::contains_addr(pd, page);
+    if !(start..end).step_by(PAGE_SIZE as usize).all(mapped) {
+        return Err(ENOMEM);
+    }
+    Ok((start, end))
+}
+
 pub(super) fn linux_mincore(addr: u64, len: u64, vec_ptr: u64) -> u64 {
     use crate::memory::address::VirtAddr;
 

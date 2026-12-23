@@ -173,6 +173,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         146 => LINUX_SYS_WRITEV,
         147 => LINUX_SYS_GETSID,
         148 => LINUX_SYS_FDATASYNC,
+        150 => LINUX_SYS_MLOCK,
+        151 => LINUX_SYS_MUNLOCK,
         154 => LINUX_SYS_SCHED_SETPARAM,
         155 => LINUX_SYS_SCHED_GETPARAM,
         156 => LINUX_SYS_SCHED_SETSCHEDULER,
