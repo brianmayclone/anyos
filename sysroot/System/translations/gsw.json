@@ -1843,5 +1843,11 @@
   "The tests were stopped": "D Tests sind gstoppt worde",
   "There are no tests here yet. Extensions can add tests for more languages.": "Da gits no kei Tests. Erwiiterige chönd Tests für wiiteri Sprache ergänze.",
   "There are no tests to run": "Es git kei Tests zum Usfüere",
-  "There is no coverage to show.": "Es git kei Abdeckig zum Aazeige."
+  "There is no coverage to show.": "Es git kei Abdeckig zum Aazeige.",
+  "Open or close the app launcher": "App-Starter uftue oder zuetue",
+  "App launcher": "App-Starter",
+  "Show in Dock": "Im Dock aazeige",
+  "The Windows key always opens the launcher.": "D Windows-Taschte öffnet dr Starter immer.",
+  "Search apps": "Programm sueche",
+  "No apps found": "Kei Programm gfunde"
 }

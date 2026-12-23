@@ -6,9 +6,8 @@ use alloc::vec::Vec;
 use libanyui_client as anyui;
 use anyui::Widget;
 
-use crate::fan_layout::{arrange, step, Anchor, Edge, Layout, Rect};
-use crate::framebuffer::{Framebuffer, Panel};
-use crate::settings::{POS_BOTTOM, POS_LEFT};
+use crate::fan_layout::{arrange, margins, step, Anchor, Edge, Layout, Rect};
+use crate::framebuffer::{Framebuffer, Panel, Pointer};
 use crate::theme::*;
 use crate::types::Icon;
 use crate::window_previews::{Preview, Request};
@@ -23,7 +22,7 @@ const AFTER_MENU_MS: u32 = 150;
 const PICTURE: (u32, u32) = (144, 90);
 const LABEL_MAX: u32 = 220;
 /// Room for shadows and the frame of the selection.
-const MARGIN: i32 = 20;
+const MARGIN: i32 = 28;
 const RADIUS: i32 = 8;
 
 /// Waiting for the titles, as they decide about the layout.
@@ -36,6 +35,8 @@ pub struct Fan {
     canvas: anyui::Canvas,
     fb: Framebuffer,
     layout: Layout,
+    /// Centre of the icon along the Dock.
+    along: i32,
     cards: Vec<Card>,
     icon: Option<Icon>,
     selected: Option<usize>,
@@ -56,8 +57,14 @@ impl Fan {
         self.dirty || self.chosen.is_some() || self.progress != self.target || self.target == 0
     }
 
+    fn on_screen(&self, x: i32, y: i32) -> (i32, i32) {
+        let b = self.layout.bounds;
+        let (left, top) = margins(b, MARGIN);
+        (x + b.x - left, y + b.y - top)
+    }
+
     fn at(&self, x: i32, y: i32) -> Option<usize> {
-        let (x, y) = (x + self.layout.bounds.x - MARGIN, y + self.layout.bounds.y - MARGIN);
+        let (x, y) = self.on_screen(x, y);
         self.layout.slots.iter().position(|s| s.card.contains(x, y) || s.label.contains(x, y))
     }
 
@@ -134,7 +141,7 @@ pub fn forget(a: &mut DockApp, tid: u32) {
     }
 }
 
-fn shorten(text: &str, room: u32) -> String {
+pub fn shorten(text: &str, room: u32) -> String {
     let width = |t: &str| anyos_std::ui::window::font_measure(FONT_ID, FONT_SIZE, t).0;
     if width(text) <= room { return text.into(); }
     let mut kept = String::from(text);
@@ -160,11 +167,7 @@ fn show(a: &mut DockApp, pending: Pending, (previews, front): (Vec<Preview>, u32
     }).collect();
 
     let (along, inset) = crate::render::slot_centre(index, a.items.len(), a.screen_width, a.screen_height);
-    let edge = match geometry().position {
-        POS_BOTTOM => Edge::Bottom,
-        POS_LEFT => Edge::Left,
-        _ => Edge::Right,
-    };
+    let edge = crate::launcher::dock_edge();
     for card in &mut cards { card.title = shorten(&card.title, LABEL_MAX); }
     let widths: Vec<i32> = cards.iter().map(|c| {
         (anyos_std::ui::window::font_measure(FONT_ID, FONT_SIZE, &c.title).0 + 20) as i32
@@ -177,8 +180,9 @@ fn show(a: &mut DockApp, pending: Pending, (previews, front): (Vec<Preview>, u32
     }
 
     let b = layout.bounds;
-    let (w, h) = ((b.w + 2 * MARGIN) as u32, (b.h + 2 * MARGIN) as u32);
-    let win = anyui::Window::new_with_flags("Dock Windows", b.x - MARGIN, b.y - MARGIN, w, h,
+    let (left, top) = margins(b, MARGIN);
+    let (w, h) = ((left + b.w + MARGIN) as u32, (top + b.h + MARGIN) as u32);
+    let win = anyui::Window::new_with_flags("Dock Windows", b.x - left, b.y - top, w, h,
         anyui::WIN_FLAG_BORDERLESS | anyui::WIN_FLAG_NOT_RESIZABLE | anyui::WIN_FLAG_ALWAYS_ON_TOP
             | anyui::WIN_FLAG_SKIP_TASKBAR | anyui::WIN_FLAG_ALPHA_HIT_TEST);
     win.set_color(0);
@@ -189,7 +193,7 @@ fn show(a: &mut DockApp, pending: Pending, (previews, front): (Vec<Preview>, u32
     let fb = Framebuffer::new(&canvas, w, h);
     listen(&win, &canvas);
     a.fan = Some(Fan {
-        win, canvas, fb, layout, cards,
+        win, canvas, fb, layout, along, cards,
         icon: item.icon_hires.clone().or_else(|| item.icon.clone()),
         selected: pending.keyboard.then_some(0),
         pressed: None, chosen: None, front, give_back: false, dirty: true,
@@ -211,6 +215,9 @@ fn listen(win: &anyui::Window, canvas: &anyui::Canvas) {
     canvas.on_mouse_move(move |x, y| with(id, |f| { let card = f.at(x, y); f.select(card) }));
     canvas.on_mouse_leave(move |_| with(id, |f| f.select(None)));
     canvas.on_mouse_down(move |x, y, button| with(id, |f| {
+        // The shadow around the grid looks like outside.
+        let (px, py) = f.on_screen(x, y);
+        if f.layout.panel.is_some_and(|p| !p.contains(px, py)) { return f.cancel(); }
         if button == 1 {
             f.pressed = f.at(x, y);
             let card = f.pressed;
@@ -241,7 +248,7 @@ fn listen(win: &anyui::Window, canvas: &anyui::Canvas) {
     }));
 }
 
-fn focus(a: &DockApp, tid: u32) {
+pub fn focus(a: &DockApp, tid: u32) {
     anyos_std::ipc::evt_chan_emit(a.compositor_chan, &[0x100A, tid, 0, 0, 0]); // CMD_FOCUS_BY_TID
 }
 
@@ -284,12 +291,17 @@ pub fn tick(now: u32, hz: u32) {
 }
 
 fn draw(fan: &mut Fan) {
-    let Fan { fb, layout, cards, icon, selected, progress, .. } = fan;
+    let Fan { fb, layout, along, cards, icon, selected, progress, .. } = fan;
     fb.clear();
-    let (ox, oy) = (MARGIN - layout.bounds.x, MARGIN - layout.bounds.y);
+    let (left, top) = margins(layout.bounds, MARGIN);
+    let (ox, oy) = (left - layout.bounds.x, top - layout.bounds.y);
     let grid = layout.panel.is_some();
     if let Some(p) = layout.panel {
-        fb.panel(p.x + ox, p.y + oy, p.w as u32, p.h as u32, 18, &Panel { spread: 16, ..tooltip_panel() });
+        let edge = crate::launcher::dock_edge();
+        let (at, length) = if edge == Edge::Bottom { (*along - p.x, p.w) } else { (*along - p.y, p.h) };
+        // Not where it would meet a rounded corner.
+        let pointer = (46..=length - 46).contains(&at).then_some(Pointer { edge, at });
+        fb.panel(p.x + ox, p.y + oy, p.w as u32, p.h as u32, 18, &Panel { spread: 16, pointer, ..tooltip_panel() });
     }
     // A fan unfolds from its lowest card, a grid only fades in.
     let first = layout.slots[0].card;

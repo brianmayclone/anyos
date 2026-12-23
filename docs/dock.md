@@ -5,6 +5,26 @@ an icon to open, hide or quit a program, or to keep it in the Dock. Drag icons t
 change their order. **Settings → Dock** controls the screen edge, automatic hiding,
 grouping, icon size and magnification.
 
+## App launcher
+
+The first icon opens the launcher, a panel with the programs from
+`/Applications`. The Windows key opens and closes it too. The icon always stays
+in front of the pinned programs and cannot be dragged.
+
+Start typing to search. The search covers the translated name, the original name
+and the keywords of a program. Programs in a subfolder of `/Applications` form a
+section of their own below the others.
+
+| Input | Action |
+|---|---|
+| Arrow keys, Page Up, Page Down | Move between the programs |
+| Enter, or a click | Start the program, or bring its window forward |
+| Escape | Clear the search. With an empty search, close the launcher |
+| Windows key, or a click elsewhere | Close the launcher |
+
+To hide the icon, turn off **Settings → Dock → App launcher → Show in Dock**, or
+right-click it and choose **Remove from Dock**. The Windows key keeps working.
+
 ## Several windows of one program
 
 From three running instances on, a program uses a single icon. Three dots mark it,
@@ -48,19 +68,37 @@ The change takes effect immediately and applies to the signed-in user.
 
 | File | Responsibility |
 |---|---|
+| [`launcher.rs`](../system/compositor/dock/src/launcher.rs) | Window, input, animation and drawing of the launcher |
+| [`launcher_layout.rs`](../system/compositor/dock/src/launcher_layout.rs) | Places of the programs, arrow keys, search order. No drawing |
+| [`programs.rs`](../system/compositor/dock/src/programs.rs) | Reads programs and icons in a background thread |
 | [`grouping.rs`](../system/compositor/dock/src/grouping.rs) | When slots join and split, `GROUP_FROM` |
 | [`fan_layout.rs`](../system/compositor/dock/src/fan_layout.rs) | Places of the cards, arrow keys. No drawing |
 | [`fan.rs`](../system/compositor/dock/src/fan.rs) | Window, input, animation and drawing of the cards |
 | [`window_previews.rs`](../system/compositor/shared/src/window_previews.rs) | Exchange with the compositor, used by both sides |
 | [`settings.rs`](../system/compositor/dock/src/settings.rs) | Settings, shared with the Settings app |
 
+The launcher is a slot with the path `/System/compositor/launcher`. It is never
+saved with the pinned programs. `place_launcher()` puts it in front or takes it
+away, and `first_free()` is the first place where another icon may go.
+
+The compositor sends a tap of the Windows key straight to the window of the Dock
+as `EVENT_KEY_DOWN` with `KEY_LEFT_SUPER`. Combinations such as Super+L do not
+count as a tap.
+
+The list is read one second after the Dock starts and again on each opening.
+Icons that are already loaded stay in memory.
+
+The curved tip between a panel and its icon is part of the panel shape
+(`Panel::pointer`), so border and shadow follow it. `margins()` limits the space
+for the shadow at the screen edge. The desktop would otherwise move the window.
+
 A slot (`DockItem`) stores its first window owner in `tid` and further ones in
 `others`. Use `owners()` to reach all of them, as `tid` alone misses the rest of a
 group. `regroup()` runs whenever an instance starts or ends and when the setting
 changes.
 
-The preference is `config/group_instances` in the user schema
-`profile/dock_settings`, a boolean that defaults to `true`. After writing it, send
+The preferences are `config/launcher` and `config/group_instances` in the user
+schema `profile/dock_settings`, booleans that default to `true`. After writing one, send
 event `2` on the `dock` channel so that the Dock reads its settings again.
 
 The pictures and titles come from the compositor through
@@ -74,6 +112,6 @@ rustc --test -Awarnings --edition=2021 tests/desktop_components.rs -o /tmp/deskt
 ```
 
 The tests cover joining and splitting, the layout on five screen sizes and all
-three edges, arrow keys, picture scaling and a complete preview exchange. Input,
+three edges for the cards and the launcher, the search, the pointer, arrow keys, picture scaling and a complete preview exchange. Input,
 focus and drawing need a guest: start **Terminal** three times from Quick Search
-(**Alt+R**) and click its icon.
+(**Alt+R**) and click its icon. For the launcher, press the Windows key.

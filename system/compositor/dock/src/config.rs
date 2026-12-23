@@ -189,30 +189,44 @@ pub fn ensure_finder(items: &mut Vec<DockItem>) {
     }
 }
 
+/// No program. The icon opens the overlay of the Dock itself.
+const LAUNCHER_PATH: &str = "/System/compositor/launcher";
+
+pub fn is_launcher(item: &DockItem) -> bool {
+    item.bin_path == LAUNCHER_PATH
+}
+
+/// The launcher holds the first place, or is not there at all. It is never
+/// part of the saved items. True if something changed.
+pub fn place_launcher(items: &mut Vec<DockItem>, show: bool) -> bool {
+    let before = items.iter().position(is_launcher);
+    if before == show.then_some(0) {
+        return false;
+    }
+    let old = before.map(|i| items.remove(i));
+    if show {
+        items.insert(0, old.unwrap_or_else(|| DockItem {
+            name: String::from("Applications"),
+            bin_path: String::from(LAUNCHER_PATH),
+            icon: None,
+            icon_hires: None,
+            running: false,
+            tid: 0,
+            others: Vec::new(),
+            pinned: false,
+        }));
+    }
+    true
+}
+
+/// Places in front of this one are taken.
+pub fn first_free(items: &[DockItem]) -> usize {
+    items.first().is_some_and(is_launcher) as usize
+}
+
 /// Check if a dock item is the Finder (cannot be removed).
 pub fn is_finder(item: &DockItem) -> bool {
     item.bin_path == FINDER_PATH
-}
-
-/// Read raw icon file data from disk.
-fn read_icon_file(path: &str) -> Option<Vec<u8>> {
-    let fd = fs::open(path, 0);
-    if fd == u32::MAX {
-        return None;
-    }
-
-    let mut data = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        let n = fs::read(fd, &mut buf);
-        if n == 0 || n == u32::MAX {
-            break;
-        }
-        data.extend_from_slice(&buf[..n as usize]);
-    }
-    fs::close(fd);
-
-    if data.is_empty() { None } else { Some(data) }
 }
 
 /// Decode an icon from raw file data at the given target pixel size.
@@ -263,9 +277,13 @@ pub fn scale_icon(pixels: &[u32], src_w: u32, src_h: u32, target: u32) -> Option
 
 /// Load and decode an ICO icon at the given target size.
 pub fn load_ico_icon(path: &str, target_size: u32) -> Option<Icon> {
-    let data = read_icon_file(path)?;
     let scale = libanyui_client::theme::get_scale_factor();
-    decode_icon_at_size(&data, libanyui_client::dpi::scale_size(target_size, scale))
+    load_icon_at(path, libanyui_client::dpi::scale_size(target_size, scale))
+}
+
+/// The same for a size in device pixels. Works in every thread.
+pub fn load_icon_at(path: &str, size: u32) -> Option<Icon> {
+    decode_icon_at_size(&fs::read_to_vec(path).ok()?, size)
 }
 
 /// Load icons for all dock items at base icon_size.

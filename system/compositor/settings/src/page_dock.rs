@@ -114,6 +114,15 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     });
     hint_line(&card, t("Move the pointer to the screen edge to show the Dock."));
 
+    layout::section_title(&panel, t("App launcher"));
+    let card = layout::build_auto_card(&panel);
+    let row = layout::build_setting_row(&card, t("Show in Dock"), true);
+    let toggle = layout::add_toggle_to_row(&row, settings.launcher);
+    toggle.on_checked_changed(move |e| {
+        notify_dock(preferences::schema("settings").write_bool("config/launcher", e.checked).is_ok());
+    });
+    hint_line(&card, t("The Windows key always opens the launcher."));
+
     layout::section_title(&panel, t("Open windows"));
     let card = layout::build_auto_card(&panel);
     let row = layout::build_setting_row(&card, t("Group instances"), true);

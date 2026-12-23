@@ -1843,5 +1843,11 @@
   "The tests were stopped": "Les tests ont été arrêtés",
   "There are no tests here yet. Extensions can add tests for more languages.": "Il n'y a pas encore de tests ici. Des extensions peuvent en ajouter pour d'autres langages.",
   "There are no tests to run": "Il n'y a aucun test à exécuter",
-  "There is no coverage to show.": "Aucune couverture à afficher."
+  "There is no coverage to show.": "Aucune couverture à afficher.",
+  "Open or close the app launcher": "Ouvrir ou fermer le lanceur d’apps",
+  "App launcher": "Lanceur d’apps",
+  "Show in Dock": "Afficher dans le Dock",
+  "The Windows key always opens the launcher.": "La touche Windows ouvre toujours le lanceur.",
+  "Search apps": "Rechercher des apps",
+  "No apps found": "Aucune app trouvée"
 }

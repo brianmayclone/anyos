@@ -1316,19 +1316,15 @@ impl Desktop {
             if down {
                 self.super_key_solo = true;
             } else if self.super_key_solo {
-                // Super released without pressing any other key → toggle system menu
+                // Released without any other key: the app launcher of the Dock.
                 self.super_key_solo = false;
                 if self.menubar_effective_visible() {
                     if self.menu_bar.is_dropdown_open() {
                         self.menu_bar
                             .close_dropdown_with_compositor(&mut self.compositor);
-                    } else {
-                        self.menu_bar.open_system_menu(&mut self.compositor);
-                        // Set hover to first non-separator item for keyboard nav
-                        if let Some(ref mut dd) = self.menu_bar.open_dropdown {
-                            dd.hover_idx = Some(0);
-                        }
-                        self.menu_bar.render_dropdown(&mut self.compositor);
+                    }
+                    if let Some(dock_id) = self.find_dock_window() {
+                        self.push_event(dock_id, [EVENT_KEY_DOWN, KEY_LEFT_SUPER, 0, 0, 0]);
                     }
                     self.draw_menubar();
                     self.compositor.add_damage(Rect::new(

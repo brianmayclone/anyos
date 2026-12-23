@@ -10,6 +10,7 @@ use crate::theme::COLOR_TRANSPARENT;
 use crate::types::Icon;
 use crate::sampling::{sample, Span};
 use crate::raster::{alpha_blend, coverage};
+use crate::fan_layout::Edge;
 
 /// Colours of a floating surface. The shadow uses only its alpha.
 pub struct Panel {
@@ -18,7 +19,17 @@ pub struct Panel {
     pub outer: u32,
     pub shadow: u32,
     pub spread: i32,
+    /// Leads to what the surface belongs to.
+    pub pointer: Option<Pointer>,
 }
+
+/// A curved tip at the side that faces the Dock. `at` is the distance of its
+/// centre from the left or upper corner.
+#[derive(Clone, Copy)]
+pub struct Pointer { pub edge: Edge, pub at: i32 }
+
+pub const POINTER_REACH: i32 = 15;
+pub const POINTER_HALF: i32 = 24;
 
 /// How an icon reacts to the pointer.
 #[derive(Clone, Copy, PartialEq)]
@@ -61,6 +72,51 @@ impl Framebuffer {
         }
     }
 
+    /// A surface of the same resolution that clips what is drawn on it.
+    pub fn layer(&self, width: u32, height: u32) -> Self {
+        let (stride, rows) = (self.device(width), self.device(height));
+        Framebuffer { width, height, stride, rows, scale: self.scale, pixels: vec![COLOR_TRANSPARENT; (stride * rows) as usize] }
+    }
+
+    /// Lay a layer on top. Its first and last rows can fade out softly.
+    pub fn overlay(&mut self, layer: &Framebuffer, x: i32, y: i32, soft_top: i32, soft_end: i32) {
+        use crate::raster::weaken;
+        let (x, y) = (dpi::edge(x, self.scale), dpi::edge(y, self.scale));
+        let (top, end) = (dpi::edge(soft_top, self.scale), dpi::edge(soft_end, self.scale));
+        let columns = (-x).max(0)..(layer.stride as i32).min(self.stride as i32 - x);
+        if columns.is_empty() { return; }
+        for row in (-y).max(0)..(layer.rows as i32).min(self.rows as i32 - y) {
+            let part = |distance: i32, over: i32| if distance < over { distance * 16 / over } else { 16 };
+            let share = part(row, top).min(part(layer.rows as i32 - 1 - row, end));
+            let from = row as usize * layer.stride as usize;
+            let to = (y + row) as usize * self.stride as usize + (x + columns.start) as usize;
+            let source = &layer.pixels[from + columns.start as usize..from + columns.end as usize];
+            for (dst, src) in self.pixels[to..].iter_mut().zip(source) {
+                if *src >> 24 != 0 { *dst = alpha_blend(weaken(*src, share as u32), *dst); }
+            }
+        }
+    }
+
+    /// The finished image, displaced and faded. `share` counts in thousandths.
+    pub fn moved(&self, dx: i32, dy: i32, share: i32) -> Vec<u32> {
+        let (dx, dy) = (dpi::edge(dx, self.scale), dpi::edge(dy, self.scale));
+        let share = share.clamp(0, 1000) as u32 * 256 / 1000;
+        let (stride, rows) = (self.stride as i32, self.rows as i32);
+        let mut out = vec![COLOR_TRANSPARENT; self.pixels.len()];
+        let (first, last) = (dx.max(0), stride + dx.min(0));
+        if first >= last { return out; }
+        for y in dy.max(0)..rows + dy.min(0) {
+            let to = (y * stride) as usize;
+            let from = (y - dy) * stride - dx;
+            let range = first as usize..last as usize;
+            let source = &self.pixels[(from + first) as usize..][..range.len()];
+            for (dst, p) in out[to + range.start..to + range.end].iter_mut().zip(source) {
+                *dst = *p & 0xffffff | ((*p >> 24) * share >> 8) << 24;
+            }
+        }
+        out
+    }
+
     /// Clear the entire framebuffer to transparent (0x00000000).
     pub fn clear(&mut self) {
         // COLOR_TRANSPARENT is 0 — use write_bytes for fast memset
@@ -83,11 +139,32 @@ impl Framebuffer {
         let drop = dpi::edge(look.spread / 4, self.scale);
         // Beyond this inset neither the corner nor the lines are visible.
         let core = r.max(line / 16 + 1);
-        for py in (y - spread).max(0)..(y + h + spread + drop).min(self.rows as i32) {
+        let reach = dpi::edge(POINTER_REACH, self.scale);
+        let half = dpi::edge(POINTER_HALF, self.scale);
+        let distance = |lx: i32, ly: i32, w: i32, h: i32, r: i32| {
+            let d = distance(lx, ly, w, h, r);
+            let Some(p) = look.pointer else { return d };
+            let at = dpi::edge(p.at, self.scale);
+            let (along, beyond) = match p.edge {
+                Edge::Bottom => (lx - at, ly - h),
+                Edge::Left => (ly - at, -1 - lx),
+                Edge::Right => (ly - at, lx - w),
+            };
+            // Only next to its own side. Further inside the box decides.
+            if along.abs() >= half || beyond < -core { return d; }
+            d.min(crate::raster::pointer(along * 16 + 8, beyond * 16 + 8, half, reach))
+        };
+        let (left, right, low) = match look.pointer.map(|p| p.edge) {
+            Some(Edge::Bottom) => (0, 0, reach),
+            Some(Edge::Left) => (reach, 0, 0),
+            Some(Edge::Right) => (0, reach, 0),
+            None => (0, 0, 0),
+        };
+        for py in (y - spread).max(0)..(y + h + spread + drop + low).min(self.rows as i32) {
             let base = py as usize * self.stride as usize;
             let ly = py - y;
-            let mut px = (x - spread).max(0);
-            let end = (x + w + spread).min(self.stride as i32);
+            let mut px = (x - spread - left).max(0);
+            let end = (x + w + spread + right).min(self.stride as i32);
             while px < end {
                 let lx = px - x;
                 if lx == core && ly >= line / 16 + 1 && ly < h - line / 16 - 1 && w > 2 * core {
@@ -268,8 +345,12 @@ impl Framebuffer {
 
     /// Render text into the framebuffer via the system font renderer.
     pub fn draw_text(&mut self, x: i32, y: i32, text: &str, color: u32) {
+        self.draw_text_sized(x, y, text, crate::theme::FONT_SIZE, color);
+    }
+
+    pub fn draw_text_sized(&mut self, x: i32, y: i32, text: &str, size: u16, color: u32) {
         anyos_std::ui::window::font_render_buf(
-            crate::theme::FONT_ID, dpi::scale_size(crate::theme::FONT_SIZE as u32, self.scale) as u16,
+            crate::theme::FONT_ID, dpi::scale_size(size as u32, self.scale) as u16,
             &mut self.pixels, self.stride, self.rows, dpi::edge(x, self.scale), dpi::edge(y, self.scale), color, text,
         );
     }

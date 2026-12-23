@@ -18,6 +18,7 @@
 <linearGradient id="tileblue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
 <linearGradient id="tilegrey" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c4cbd5"/><stop offset="1" stop-color="#8792a2"/></linearGradient>
 <linearGradient id="tilesky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfe5ff"/></linearGradient>
+<linearGradient id="tileindigo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8f8bff"/><stop offset="1" stop-color="#4a3fd8"/></linearGradient>
 <linearGradient id="accent" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58adff"/><stop offset="1" stop-color="#1866de"/></linearGradient>
 <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6a7382"/><stop offset="1" stop-color="#343b46"/></linearGradient>
 <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.75"/><stop offset="0.35" stop-color="#ffffff" stop-opacity="0.08"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.22"/></linearGradient>

@@ -62,6 +62,20 @@ pub fn distance(x: i32, y: i32, w: i32, h: i32, r: i32) -> i32 {
     }
 }
 
+/// Distance to a pointer that grows out of a straight side: a bell that leaves
+/// the side without a corner and ends in a round tip. `along` runs from its
+/// centre, `beyond` away from the box, both in 1/16 pixels.
+pub fn pointer(along: i32, beyond: i32, half: i32, reach: i32) -> i32 {
+    let (half, reach) = (half.max(1) as i64 * 16, reach as i64 * 16);
+    let x = (along.unsigned_abs() as i64).min(half) * 1024 / half;
+    let height = reach * (1024 * 1024 * 1024 - x * x * (3 * 1024 - 2 * x)) / (1024 * 1024 * 1024);
+    let slope = reach * 6 * x * (1024 - x) / (1024 * half);
+    let mut length = 1024;
+    // The slope stays below two, so a few steps give the exact root.
+    for _ in 0..4 { length = (length + (1024 * 1024 + slope * slope) / length) / 2; }
+    ((beyond as i64 - height) * 1024 / length) as i32
+}
+
 /// Share (0..=16) of a pixel that lies inside a shape at this distance.
 pub fn inside(distance: i32) -> u32 {
     (8 - distance).clamp(0, 16) as u32
@@ -93,6 +107,17 @@ mod panel_tests {
             }
             assert_eq!(inside(distance(w / 2, 0, w, h, r)), 16);
             assert_eq!(inside(distance(w / 2, -1, w, h, r)), 0);
+        }
+        for (half, reach) in [(24, 15), (36, 23), (48, 30)] {
+            let at = |x: i32, y: i32| pointer(x * 16, y * 16 + 8, half, reach);
+            for x in 0..=half {
+                assert_eq!(at(x, 3), at(-x, 3));
+                for y in 0..reach { assert!(at(x, y) < at(x, y + 1) && (x == 0 || at(x - 1, y) <= at(x, y))); }
+            }
+            assert_eq!(inside(at(0, reach - 2)), 16);
+            assert_eq!(inside(at(0, reach)), 0);
+            // It leaves the side of the box without a step.
+            assert_eq!(at(half, 0), 8);
         }
         let mut last = shade(0, 18, 80);
         assert_eq!(last, 80);

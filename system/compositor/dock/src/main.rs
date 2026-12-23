@@ -24,7 +24,10 @@ mod fan_layout;
 mod framebuffer;
 mod grouping;
 mod identity;
+mod launcher;
+mod launcher_layout;
 mod motion;
+mod programs;
 mod progress;
 mod raster;
 #[path = "../../../../libs/librender/src/sampling.rs"]
@@ -36,7 +39,7 @@ mod tracking;
 mod types;
 
 use config::{
-    ensure_finder, is_finder, load_dock_config, load_ico_icon, load_icons, load_icons_hires,
+    ensure_finder, is_finder, is_launcher, place_launcher, load_dock_config, load_ico_icon, load_icons, load_icons_hires,
     save_dock_config,
 };
 use events::{should_hide_from_dock, unpack_event_name};
@@ -139,8 +142,11 @@ struct DockApp {
     last_menu_group: bool,
     fan: Option<fan::Fan>,
     fan_request: Option<fan::Pending>,
-    /// This press closed the fan of its own icon.
-    press_closed_fan: bool,
+    launcher: Option<launcher::Launcher>,
+    catalog: launcher::Catalog,
+    open_launcher_at: Option<u32>,
+    /// This press closed the fan or the launcher of its own icon.
+    press_closed: bool,
     // Drag-and-drop
     drag_mouse_down: bool,
     drag_start_x: i32,
@@ -254,6 +260,7 @@ fn desired_slide_target() -> i32 {
         || a.kb_focus
         || a.fan.is_some()
         || a.fan_request.is_some()
+        || a.launcher.is_some()
         || a.auto_hide_hot
         || a.trigger_hot
         || hold_open
@@ -408,6 +415,9 @@ fn needs_fast_timer() -> bool {
         || !a.launching.is_empty()
         || a.fan_request.is_some()
         || a.fan.as_ref().is_some_and(fan::Fan::busy)
+        || a.open_launcher_at.is_some()
+        || (a.launcher.is_some() && !a.catalog.complete())
+        || a.launcher.as_ref().is_some_and(launcher::Launcher::busy)
         || busy_visible(a)
         || a.mouse_in_dock
         || a.following
@@ -509,6 +519,7 @@ fn main() {
     // Load dock items from config + icons (Finder is always present)
     let mut items = load_dock_config();
     ensure_finder(&mut items);
+    place_launcher(&mut items, dock_settings.launcher);
     load_icons(&mut items, dock_settings.icon_size);
     if dock_settings.magnification {
         load_icons_hires(&mut items, dock_settings.mag_size);
@@ -540,7 +551,10 @@ fn main() {
             last_menu_group: false,
             fan: None,
             fan_request: None,
-            press_closed_fan: false,
+            launcher: None,
+            catalog: launcher::Catalog::default(),
+            open_launcher_at: None,
+            press_closed: false,
             drag_mouse_down: false,
             drag_start_x: 0,
             drag_start_y: 0,
@@ -652,7 +666,7 @@ fn main() {
                 &a.items, &a.settings, mouse_along, a.mag_progress,
             ) {
                 a.drag_mouse_down = true;
-                a.press_closed_fan = fan::belongs_to(a, idx);
+                a.press_closed = fan::belongs_to(a, idx) || launcher::belongs_to(a, idx);
                 a.needs_redraw = true;
                 a.screen_mouse_x = a.win_x + x;
                 a.screen_mouse_y = a.win_y + y;
@@ -681,8 +695,9 @@ fn main() {
             finalize_drag(x, y);
         } else if a.drag_mouse_down {
             // Window churn can change icon geometry between down and up.
-            if a.press_closed_fan {
+            if a.press_closed {
                 fan::close(a);
+                launcher::close(a);
             } else {
                 activate_dock_item(a.drag_idx);
             }
@@ -751,6 +766,7 @@ fn tick() {
 
     poll_launches(a);
     fan::tick(now, hz);
+    launcher::tick(now, hz);
     poll_compositor_cursor();
     update_auto_hide_hot_from_cursor();
 
@@ -773,6 +789,7 @@ fn tick() {
         && !a.drag_active
         && !a.kb_focus
         && a.fan.is_none()
+        && a.launcher.is_none()
         && a.auto_hide_hot;
 
     if in_zone != a.mouse_in_dock {
@@ -839,7 +856,7 @@ fn tick() {
     update_trigger_window();
 
     // Check drag activation (button held, moved > 5px along dock axis)
-    if a.drag_mouse_down && !a.drag_active {
+    if a.drag_mouse_down && !a.drag_active && !a.items.get(a.drag_idx).is_some_and(is_launcher) {
         let drag_dist = match geometry().position {
             POS_BOTTOM => (mx - a.drag_start_x).abs(),
             _ => (my - a.drag_start_y).abs(),
@@ -904,7 +921,7 @@ fn tick() {
         let rs = RenderState {
             window: &a.win,
             last_glass: &a.last_glass,
-            hover_idx: a.hovered_idx.filter(|_| a.fan.is_none()),
+            hover_idx: a.hovered_idx.filter(|_| a.fan.is_none() && a.launcher.is_none()),
             bounce_items: &a.bounce_items,
             progress: &a.progress,
             now,
@@ -942,6 +959,8 @@ fn update_context_menu() {
                     } else {
                         MENU_FINDER_STOPPED
                     }
+                } else if is_launcher(item) {
+                    MENU_PINNED_STOPPED
                 } else if item.pinned {
                     if item.running {
                         MENU_PINNED_RUNNING
@@ -977,6 +996,11 @@ fn update_context_menu() {
 /// Handle keyboard navigation in the dock.
 fn handle_dock_key(keycode: u32) {
     let a = app();
+    // The compositor reports a tap on the Windows key here.
+    if keycode == anyui::KEY_LEFT_SUPER {
+        launcher::toggle(a);
+        return;
+    }
     let count = a.items.len();
     if count == 0 { return; }
 
@@ -1045,6 +1069,10 @@ fn activate_dock_item(idx: usize) {
         fan::open(a, idx);
         return;
     }
+    if a.items.get(idx).is_some_and(is_launcher) {
+        launcher::open(a);
+        return;
+    }
     let item = match a.items.get_mut(idx) {
         Some(i) => i,
         None => return,
@@ -1068,13 +1096,18 @@ fn activate_dock_item(idx: usize) {
 
 /// Request the start; `poll_launches` picks up the answer.
 fn launch(idx: usize) {
+    if let Some(item) = app().items.get(idx) {
+        launch_path(item.bin_path.clone());
+    }
+}
+
+fn launch_path(path: String) {
     let a = app();
-    let Some(item) = a.items.get(idx) else { return };
-    if a.launching.iter().any(|(path, _)| *path == item.bin_path) {
+    if a.launching.iter().any(|(other, _)| *other == path) {
         return;
     }
-    if let Some(pending) = process::launch_app_async(&item.bin_path, "") {
-        a.launching.push((item.bin_path.clone(), pending));
+    if let Some(pending) = process::launch_app_async(&path, "") {
+        a.launching.push((path, pending));
         ensure_fast_timer();
     }
 }
@@ -1191,6 +1224,11 @@ fn action_quit(idx: usize) {
 }
 
 fn action_open(idx: usize) {
+    let a = app();
+    if a.items.get(idx).is_some_and(is_launcher) {
+        launcher::open_after_menu(a);
+        return;
+    }
     launch(idx);
 }
 
@@ -1207,6 +1245,11 @@ fn action_unpin(idx: usize) {
     let a = app();
     if let Some(item) = a.items.get(idx) {
         if is_finder(item) { return; } // Finder cannot be removed
+        if is_launcher(item) {
+            let _ = settings::schema("dock").write_bool("config/launcher", false);
+            reload_settings();
+            return;
+        }
     }
     if let Some(item) = a.items.get_mut(idx) {
         if item.running {
@@ -1540,7 +1583,9 @@ fn reload_dock_items() {
         a.needs_redraw = true;
     }
 
-    ensure_finder(&mut app().items);
+    let a = app();
+    ensure_finder(&mut a.items);
+    place_launcher(&mut a.items, a.settings.launcher);
 }
 
 /// Reload dock settings from config file and apply changes.
@@ -1555,6 +1600,17 @@ fn reload_settings() {
 
     a.settings = new_settings;
     fan::dismiss(a);
+    launcher::dismiss(a);
+    if place_launcher(&mut a.items, a.settings.launcher) {
+        // Every other place has moved.
+        a.bounce_items.clear();
+        (a.hovered_idx, a.ctx_menu_idx) = (None, None);
+        (a.kb_focus, a.drag_mouse_down, a.drag_active) = (false, false, false);
+        if let Some(item) = a.items.first_mut().filter(|i| is_launcher(i)) {
+            load_icons(core::slice::from_mut(item), a.settings.icon_size);
+            load_icons_hires(core::slice::from_mut(item), a.settings.mag_size);
+        }
+    }
     regroup(a);
 
     // Update geometry
@@ -1619,6 +1675,7 @@ fn refresh_display_geometry() {
         return;
     }
     fan::dismiss(a);
+    launcher::dismiss(a);
     a.screen_width = screen_w;
     a.screen_height = screen_h;
     if a.scale_factor != scale {

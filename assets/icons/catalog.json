@@ -302,6 +302,9 @@
   "apps/eventviewer": [
     "system/utilities/eventviewer/Icon.ico"
   ],
+  "apps/launcher": [
+    "sysroot/System/media/icons/apps/launcher.ico"
+  ],
   "apps/runner": [
     "system/utilities/runner/Icon.ico"
   ],

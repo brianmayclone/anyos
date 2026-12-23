@@ -27,6 +27,8 @@ mod tracking;
 mod grouping;
 #[path = "../system/compositor/dock/src/fan_layout.rs"]
 mod fan_layout;
+#[path = "../system/compositor/dock/src/launcher_layout.rs"]
+mod launcher_layout;
 #[path = "../system/compositor/shared/src/window_previews.rs"]
 mod window_previews;
 /// One shared region per number, mapped below 4 GiB like in the guest.

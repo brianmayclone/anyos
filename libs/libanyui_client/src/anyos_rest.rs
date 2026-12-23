@@ -2061,6 +2061,8 @@ pub const KEY_F9: u32 = 0x148;
 pub const KEY_F10: u32 = 0x149;
 pub const KEY_F11: u32 = 0x14A;
 pub const KEY_F12: u32 = 0x14B;
+/// The Dock alone receives this, for a tap without another key.
+pub const KEY_LEFT_SUPER: u32 = 0x170;
 
 // Modifier flags
 pub const MOD_SHIFT: u32 = 1;

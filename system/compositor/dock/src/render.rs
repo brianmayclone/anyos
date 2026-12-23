@@ -605,11 +605,11 @@ fn compute_drop_index_h(mouse_x: i32, screen_width: u32, items: &[DockItem], _so
     let dock_x = (screen_width as i32 - total_width as i32) / 2;
 
     let local_x = mouse_x - dock_x - h_padding as i32;
-    if local_x < 0 { return 0; }
+    if local_x < 0 { return crate::config::first_free(items); }
 
     let item_stride = (icon_size + spacing) as i32;
     let slot = (local_x + item_stride / 2) / item_stride;
-    (slot as usize).min(items.len())
+    (slot as usize).clamp(crate::config::first_free(items), items.len())
 }
 
 /// Public wrapper for computing drop index (used by main.rs).
@@ -624,10 +624,10 @@ pub fn drag_drop_index(mouse_x: i32, mouse_y: i32, screen_w: u32, screen_h: u32,
             let total_h = item_count * icon_size + (item_count - 1) * spacing + geom.h_padding * 2;
             let dock_y = (screen_h as i32 - total_h as i32) / 2;
             let local_y = mouse_y - dock_y - geom.h_padding as i32;
-            if local_y < 0 { return 0; }
+            if local_y < 0 { return crate::config::first_free(items); }
             let stride = (icon_size + spacing) as i32;
             let slot = (local_y + stride / 2) / stride;
-            (slot as usize).min(items.len())
+            (slot as usize).clamp(crate::config::first_free(items), items.len())
         }
         _ => {
             let item_count = items.len() as u32;

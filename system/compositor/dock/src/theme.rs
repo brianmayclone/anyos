@@ -97,12 +97,12 @@ pub fn dock_panel() -> Panel {
     } else {
         (0x30FFFFFF, 0x66000000, 0x60000000)
     };
-    Panel { fill: dock_bg(), inner, outer, shadow, spread: 18 }
+    Panel { fill: dock_bg(), inner, outer, shadow, spread: 18, pointer: None }
 }
 
 pub fn tooltip_panel() -> Panel {
     let (inner, outer) = if is_light() { (0x66FFFFFF, 0x24000000) } else { (0x24FFFFFF, 0x66000000) };
-    Panel { fill: tooltip_bg(), inner, outer, shadow: 0x34000000, spread: 6 }
+    Panel { fill: tooltip_bg(), inner, outer, shadow: 0x34000000, spread: 6, pointer: None }
 }
 
 pub const COLOR_TRANSPARENT: u32 = 0x00000000;

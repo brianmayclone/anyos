@@ -103,7 +103,7 @@ const SYSTEM_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Alt+Delete", "Exit fullscreen / System dialog"),
     ("Escape", "Close menu / Exit fullscreen"),
     ("F10", "Activate menu bar"),
-    ("Super (Win)", "Open system menu"),
+    ("Super (Win)", "Open or close the app launcher"),
     ("Tab (no focus)", "Focus dock"),
     ("Volume Up/Down", "Adjust system volume"),
 ];

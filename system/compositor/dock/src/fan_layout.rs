@@ -42,6 +42,15 @@ const LARGEST_FAN: usize = 8;
 const GAP: i32 = 14;
 const LABEL_H: i32 = 26;
 const EDGE: i32 = 12;
+/// Between a panel and the Dock, with room for the pointer to its icon.
+pub const DOCK_GAP: i32 = 17;
+
+/// Room for the shadow left of and above a surface. The desktop moves windows
+/// that reach beyond the screen or below the menu bar, which would shift the
+/// surface itself.
+pub fn margins(surface: Rect, wanted: i32) -> (i32, i32) {
+    (surface.x.clamp(0, wanted), (surface.y - 28).clamp(0, wanted))
+}
 const MENU_BAR: i32 = 28;
 const PAD: i32 = 16;
 
@@ -86,7 +95,7 @@ fn shift_inside(slots: &mut [Slot], screen: (i32, i32)) -> Rect {
 
 fn grid(n: usize, a: &Anchor, screen: (i32, i32)) -> Layout {
     let (mut room_w, mut room_h) = (screen.0 - 2 * (EDGE + PAD), screen.1 - MENU_BAR - 2 * (EDGE + PAD));
-    if a.edge == Edge::Bottom { room_h -= a.inset } else { room_w -= a.inset }
+    if a.edge == Edge::Bottom { room_h -= a.inset + DOCK_GAP - EDGE } else { room_w -= a.inset + DOCK_GAP - EDGE }
     let n = n as i32;
     let ceil = |a: i32, b: i32| (a + b - 1) / b;
     // The largest cards that fit. Prefer a grid wider than tall.
@@ -106,9 +115,9 @@ fn grid(n: usize, a: &Anchor, screen: (i32, i32)) -> Layout {
     let across = clamp(a.along - w / 2, EDGE, screen.0 - EDGE - w);
     let upright = clamp(a.along - h / 2, MENU_BAR + EDGE, screen.1 - EDGE - h);
     let (x, y) = match a.edge {
-        Edge::Bottom => (across, (screen.1 - a.inset - EDGE - h).max(MENU_BAR + EDGE)),
-        Edge::Left => (a.inset + EDGE, upright),
-        Edge::Right => (screen.0 - a.inset - EDGE - w, upright),
+        Edge::Bottom => (across, (screen.1 - a.inset - DOCK_GAP - h).max(MENU_BAR + EDGE)),
+        Edge::Left => (a.inset + DOCK_GAP, upright),
+        Edge::Right => (screen.0 - a.inset - DOCK_GAP - w, upright),
     };
     let slots = (0..n).map(|i| {
         let card = Rect::new(x + PAD + i % columns * (cw + GAP), y + PAD + i / columns * (ch + LABEL_H + GAP), cw, ch);

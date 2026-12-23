@@ -74,7 +74,8 @@ shape, a square with continuous corners, and hold a flat symbol instead of an
 object. Folders, file types, drives and devices stay free-standing objects.
 
 - The tile covers 53 of 64 units and has one of five backgrounds: `tilewhite`,
-  `tilegraphite`, `tileblue`, `tilegrey` or `tilesky`. Other colours appear only
+  `tilegraphite`, `tileblue`, `tilegrey` or `tilesky`. `tileindigo` is reserved
+  for the app launcher of the Dock, which is no program. Other colours appear only
   as an accent with a meaning, such as green for activity or amber for notices.
 - The symbol is built from a few filled shapes that may overlap and be
   translucent. It has no outline, bevel, reflection or shadow of its own.
