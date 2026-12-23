@@ -63,7 +63,7 @@ public final class Main {
             ActivityThread.main(new String[] {"seq=1"});
         } catch (Throwable t) {
             Log.e("AXE", "AXE_START_FAILED", t);
-            Host.send(Host.FAILED, String.valueOf(t));
+            Activities.failed(String.valueOf(t));
             Runtime.getRuntime().halt(70);
         }
     }

@@ -225,6 +225,14 @@ final class Activities {
         return out;
     }
 
+    /** This process cannot go on. The window ends only if nothing else is left. */
+    static void failed(String text) {
+        if (Processes.first()) { Host.send(Host.FAILED, text); return; }
+        Bundle b = new Bundle();
+        b.putString("text", text);
+        Processes.client("crash", null, b);
+    }
+
     static boolean transparent(ActivityInfo info) {
         android.content.res.TypedArray a = null;
         try {
@@ -619,11 +627,7 @@ final class Activities {
             Log.e("AXE", "AXE_CRASH " + c.exceptionClassName + ": " + c.exceptionMessage + " at "
                     + c.throwClassName + "." + c.throwMethodName);
             String text = c.exceptionClassName + ": " + c.exceptionMessage;
-            if (!Processes.first()) {
-                Bundle b = new Bundle();
-                b.putString("text", text);
-                Processes.client("crash", null, b);
-            } else Host.send(Host.FAILED, text);
+            failed(text);
             quit(71);
         }
         int checkPermission(String p, int pid, int uid) {

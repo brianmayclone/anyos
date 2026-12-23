@@ -188,6 +188,7 @@ final class Processes {
     static Bundle client(String what, IBinder activity, Bundle more) {
         Parcel p = parcel(name()), r = Parcel.obtain();
         try {
+            if (parent == null) return new Bundle();
             p.writeString(what);
             p.writeStrongBinder(activity);
             p.writeBundle(more);

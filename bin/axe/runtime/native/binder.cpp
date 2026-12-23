@@ -107,6 +107,7 @@ u64 next_call = 1, root_object, root_cookie;
 int ready, requested, started, most = 15;
 std::vector<std::string> command;
 pid_t main_process;
+int output[3] = {-1, -1, -1};  // The app may put its own in the place of 1 and 2.
 
 Thread &thread() {
   // Not destroyed, as other destructors of the thread may still use Binder.
@@ -750,6 +751,7 @@ void attach(u32 process, int fd, pid_t pid, bool isolated = false) {
 // The command line as it was, before the app gives itself a name.
 __attribute__((constructor)) void remember() {
   main_process = getpid();
+  for (int f : {1, 2}) output[f] = fcntl(f, F_DUPFD_CLOEXEC, 210);
   setenv("ANDROID_DNS_MODE", "local", 1);
   FILE *f = fopen("/proc/self/cmdline", "re");
   if (!f) return;
@@ -852,6 +854,7 @@ int axe_binder_spawn(const char *name, bool isolated, int screen, int width, int
     sigset_t none;
     sigemptyset(&none);
     sigprocmask(SIG_SETMASK, &none, nullptr);
+    for (int f : {1, 2}) if (output[f] >= 0) dup2(output[f], f);
     if (dup2(pair[1], THERE) != THERE || (screen >= 0 && dup2(screen, SCREEN) != SCREEN)) syscall(__NR_exit_group, 127);
     if (const char *problem = isolated ? axe_isolate(THERE) : nullptr) {
       // Rather no process than one with the rights of the app.
@@ -890,6 +893,7 @@ void restart() {
   sigemptyset(&none);
   sigprocmask(SIG_SETMASK, &none, nullptr);
   unsetenv("AXE_OPEN");  // the document was for the first start
+  for (int f : {1, 2}) if (output[f] >= 0) dup2(output[f], f);
   execve(args[0], args.data(), environ);
   WARN("no restart: %s", strerror(errno));
 }

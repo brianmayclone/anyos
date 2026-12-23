@@ -340,6 +340,9 @@ void present() {
     last.swap(frame);
   }
 }
+}  // namespace
+void axe_restart(bool wanted, int width, int height);  // binder.cpp
+namespace {
 void invalidate() { dirty = true; changed.notify_all(); }
 
 // Further processes of the app with activities. Each has a stream like the one
@@ -363,7 +366,12 @@ void relay(int process, int fd) {
       if (file >= 0) close(file);
       break;
     }
-    if (m.type == AXE_RESTART) kill(getpid(), SIGKILL);
+    if (m.type == AXE_RESTART) {
+      int w, h;
+      { std::lock_guard<std::mutex> g(mutex); w = width; h = height; }
+      axe_restart(true, w, h);  // Also if another activity started meanwhile.
+      kill(getpid(), SIGKILL);
+    }
     bool picture = m.type == AXE_FRAME || m.type == AXE_BUFFER;
     {
       std::lock_guard<std::mutex> out(out_mutex);
@@ -830,7 +838,6 @@ void axe_images(JNIEnv *e);  // images.cpp
 void axe_binder_root(uint64_t object, uint64_t cookie);
 int axe_binder_parent();
 int axe_binder_spawn(const char *name, bool isolated, int screen, int width, int height);
-void axe_restart(bool wanted, int width, int height);
 namespace {
 template <class F> F find(const char *library, const char *name) {
   void *h = dlopen(library, RTLD_NOW);
