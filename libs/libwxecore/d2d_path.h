@@ -405,7 +405,11 @@ static void draw_geometry(Target *t, Path *p, Brush *b, float width, void *style
 static void fill_geometry(Target *t, Path *p, Brush *brush, Brush *opacity) {
     LOCK(t->base.owner);
     if (!path_valid(t,p,brush)) return;
-    if (opacity) { fail(t,UNSUPPORTED); return; }
+    // Direct2D takes an opacity brush only together with a bitmap brush.
+    if (opacity && (!valid_brush(t,opacity) || !bitmap_brush(brush))) {
+        fail(t,valid_brush(t,opacity) ? 0x88990023 : WRONG_DOMAIN); // D2DERR_INCOMPATIBLE_BRUSH_TYPES
+        return;
+    }
     Box box;
     Hr hr = path_bounds(p,NULL,&box);
     if (hr) { fail(t,hr); return; }
@@ -415,10 +419,17 @@ static void fill_geometry(Target *t, Path *p, Brush *brush, Brush *opacity) {
     unsigned span = width * steps;
     int *cross = HeapAlloc(GetProcessHeap(),0,(span+width)*sizeof(int));
     if (!cross) { fail(t,NO_MEMORY); return; }
+    Paint paint, veil = {0};
+    if (!paint_begin(t,brush,&paint)) { HeapFree(GetProcessHeap(),0,cross); return; }
+    if (opacity && !paint_begin(t,opacity,&veil)) {
+        paint_end(t,&paint);
+        HeapFree(GetProcessHeap(),0,cross);
+        return;
+    }
     int *coverage = cross + span;
     Point dpi = drawing_dpi(t);
     Pixel colors[5];
-    for (unsigned i = 1; i <= steps*steps; ++i)
+    for (unsigned i = 1; i <= steps*steps && !paint.image; ++i)
         colors[i] = pack(brush->color,brush->props.opacity*i/(steps*steps),0);
     for (int y = r.t; y < r.b; ++y) {
         for (unsigned x = 0; x < width; ++x) coverage[x] = 0;
@@ -445,8 +456,15 @@ static void fill_geometry(Target *t, Path *p, Brush *brush, Brush *opacity) {
         }
         Pixel *row = t->pixels + y*t->pitch + r.l;
         for (unsigned x = 0; x < width; ++x)
-            if (coverage[x]) row[x] = over(colors[coverage[x]],row[x],t->format.alpha == IGNORE_ALPHA);
+            if (coverage[x]) {
+                float px = r.l + x + .5f, py = y + .5f, part = (float)coverage[x]/(steps*steps);
+                if (opacity) part *= (paint_at(&veil,px,py,1) >> 24) / 255.f;
+                row[x] = over(paint.image ? paint_at(&paint,px,py,part) : colors[coverage[x]],
+                              row[x],t->format.alpha == IGNORE_ALPHA);
+            }
     }
+    paint_end(t,&veil);
+    paint_end(t,&paint);
     HeapFree(GetProcessHeap(),0,cross);
 }
 

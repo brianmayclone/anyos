@@ -380,7 +380,7 @@ static void dw_draw_locked(Target *t, Point origin, DwFormat *l, Brush *b, unsig
     if (!l || l->base.methods != dw_layout || (flags & ~15u)) { fail(t, BAD_ARG); return; }
     if (!valid_brush(t, b)) {
         GFX_COUNT(GS_BAD_TEXT_BRUSH);
-        if (b && b->base.methods == brush_methods) {
+        if (b && (b->base.methods == brush_methods || b->base.methods == bitmap_brush_methods)) {
             GFX_COUNT(GS_FOREIGN_BRUSH);
             report_resource_domain(t, b->target);
         }
@@ -405,6 +405,8 @@ static void dw_draw_locked(Target *t, Point origin, DwFormat *l, Brush *b, unsig
     if (rows > h) rows = h;
     uint8_t *mask = HeapAlloc(GetProcessHeap(), 0, rows*w);
     if (!mask) { fail(t, NO_MEMORY); return; }
+    Paint paint;
+    if (!paint_begin(t, b, &paint)) { HeapFree(GetProcessHeap(), 0, mask); return; }
     DwRequest r = { .flags = 0x800 | (l->wrap == 1 ? 0x20 : 0x10) |
                             (l->align == 1 ? 2 : l->align == 2 ? 1 : 0),
                     .size = dw_size(l->size*l->scale), .width = w, .height = h,
@@ -447,13 +449,14 @@ static void dw_draw_locked(Target *t, Point origin, DwFormat *l, Brush *b, unsig
                     unsigned alpha = mask[((unsigned)sy-top)*w + (unsigned)sx];
                     if (alpha <= 1) continue;
                     if (aliased) alpha = alpha >= 128 ? 255 : 0;
-                    Pixel src = pack(b->color, b->props.opacity*alpha/255, 0);
+                    Pixel src = paint_at(&paint, x + .5f, y + .5f, alpha/255.f);
                     row[x] = over(src, row[x], t->format.alpha == IGNORE_ALPHA);
                 }
             }
         }
         if (top + count >= r.bottom) break;
     }
+    paint_end(t, &paint);
     HeapFree(GetProcessHeap(), 0, mask);
 }
 
@@ -636,12 +639,17 @@ static void dw_draw_outline(Target *t, Point origin, const DwGlyphRun *run, Brus
         path_release(&sink->base);
     }
     if (hr) fail(t, hr);
+    else if (!valid_brush(t, b)) fail(t, WRONG_DOMAIN);
     else {
-        Matrix keep = t->matrix;
+        // The run moves to its origin, the picture in the brush stays in place.
+        Matrix keep = t->matrix, still = b->props.transform;
+        b->props.transform.x -= origin.x;
+        b->props.transform.y -= origin.y;
         t->matrix.x += origin.x * keep.a + origin.y * keep.c;
         t->matrix.y += origin.x * keep.b + origin.y * keep.d;
         fill_geometry(t, path, b, NULL);
         t->matrix = keep;
+        b->props.transform = still;
     }
     path_release(&path->base);
 }

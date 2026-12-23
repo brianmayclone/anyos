@@ -563,6 +563,45 @@ static int test_compatible_target(D2Object *t, D2Object *brush) {
     return !D2_END(t,NULL,NULL) && !D2_DROP(bitmap);
 }
 
+// Tile a 2 x 2 bitmap: both extend modes, the brush transform, filtering,
+// opacity and a brush whose bitmap is taken away again.
+static int test_bitmap_brush(D2Object *t, uintptr_t dc, unsigned (*pixel)(uintptr_t,int,int), int o) {
+    static const unsigned brush1[] = {0x41343a53,0x49a2e41a,0x7921cd91,0xe562bb3b};
+    static const unsigned texels[] = {0xffff0000,0xff00ff00,0xff0000ff,0xffffffff};
+    struct { unsigned format, alpha; float x, y; } desc = {87,1,96,96};
+    unsigned sampling[] = {1,2,0}, wrong[] = {3,0,0};
+    float box[] = {0,0,8,8}, black[] = {0,0,0,1}, move[] = {1,0,0,1,1,0}, half[] = {1,0,0,1,.5f,0};
+    D2Object *image = NULL, *b = NULL, *copy = NULL;
+    unsigned (*make)(D2Object *,D2Object *,unsigned *,void *,D2Object **) =
+        D2_FN(t,7,unsigned,D2Object *,unsigned *,void *,D2Object **);
+    if (D2_FN(t,4,unsigned,D2Size,const void *,unsigned,void *,D2Object **)(t,(D2Size){2,2},texels,8,&desc,&image) ||
+        make(t,image,wrong,NULL,&copy) != 0x80070057 || copy || make(t,image,sampling,NULL,&b) || !b) return 1;
+    if (D2_QUERY(b,brush1,&copy) || copy != b || D2_DROP(copy) != 1 || D2_FN(b,12,unsigned)(b) != 1 ||
+        D2_FN(b,13,unsigned)(b) != 2 || D2_FN(b,14,unsigned)(b)) return 2;
+    D2_FN(b,15,void,D2Object **)(b,&copy);
+    if (copy != image || D2_DROP(copy) != 2) return 3;
+#define FILL() (D2_BEGIN(t), D2_FN(t,47,void,float *)(t,black), \
+                D2_FN(t,17,void,float *,D2Object *)(t,box,b), D2_END(t,NULL,NULL))
+    if (FILL() || pixel(dc,o+5,o+1) != 0xffffff || pixel(dc,o+4,o+2) != 0xff0000 ||
+        pixel(dc,o,o+4) != 0xff || pixel(dc,o+3,o+3) != 0xff00 || pixel(dc,o+8,o+1)) return 4;
+    D2_FN(b,5,void,float *)(b,move);
+    if (FILL() || pixel(dc,o+1,o) != 0xff || pixel(dc,o,o) != 0xff00) return 5;
+    D2_FN(b,5,void,float *)(b,half);
+    D2_FN(b,10,void,unsigned)(b,1);
+    if (FILL() || pixel(dc,o+1,o) != 0x8080) return 6;
+    D2_FN(b,5,void,float *)(b,move);
+    D2_FN(b,8,void,unsigned)(b,0);
+    D2_FN(b,9,void,unsigned)(b,0);
+    D2_FN(b,10,void,unsigned)(b,0);
+    if (FILL() || pixel(dc,o+7,o+7) != 0xffffff || pixel(dc,o,o) != 0xff) return 7;
+    D2_FN(b,4,void,float)(b,.5f);
+    if (FILL() || pixel(dc,o,o) != 0x80) return 8;
+    D2_FN(b,11,void,D2Object *)(b,NULL);
+    if (FILL() || pixel(dc,o,o) || D2_DROP(image) || D2_DROP(b)) return 9;
+#undef FILL
+    return 0;
+}
+
 int test_d2d(int visible) {
     int icons = test_icon_pixels();
     if (icons) return 2400 + icons;
@@ -762,6 +801,8 @@ int test_d2d(int visible) {
     if (copy != f || D2_DROP(copy) != 3) return 122;
     if (!test_compatible_target(t, b) || pixel(dc,visible ? 1 : 9,visible ? 1 : 9) != 0xff)
         return 2484;
+    int tiled = test_bitmap_brush(t, dc, pixel, visible ? 0 : 8);
+    if (tiled) return 2490 + tiled;
     if (visible && !test_dwrite_layout(t, b, dc, pixel)) return 233;
     if (D2_END(t, NULL, NULL) != 0x88990001) return 123;
     D2_BEGIN(t);

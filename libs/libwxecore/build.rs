@@ -86,6 +86,7 @@ fn main() {
     println!("cargo:rerun-if-changed=d2d_bitmap.h");
     println!("cargo:rerun-if-changed=d2d_svg.h");
     println!("cargo:rerun-if-changed=d2d_mesh.h");
+    println!("cargo:rerun-if-changed=d2d_brush.h");
     println!("cargo:rerun-if-changed=d2d_path.h");
     println!("cargo:rerun-if-changed=d2d_geometry.h");
     println!("cargo:rerun-if-changed=wic_stream.h");

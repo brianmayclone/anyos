@@ -116,6 +116,8 @@ static void fill_mesh(Target *t, Mesh *mesh, Brush *brush) {
     if (!mesh->closed || !t->aa) { fail(t,WRONG_STATE); return; }
     if (mesh->error) { fail(t,mesh->error); return; }
     GFX_COUNT(GS_MESH_FILL);
+    Paint paint;
+    if (!paint_begin(t,brush,&paint)) return;
     Pixel color = pack(brush->color,brush->props.opacity,0);
     Point dpi = drawing_dpi(t);
     for (unsigned i = 0; i < mesh->count; ++i) {
@@ -124,20 +126,22 @@ static void fill_mesh(Target *t, Mesh *mesh, Brush *brush) {
         Point b = mesh_point(t->matrix,dpi,p.b);
         Point c = mesh_point(t->matrix,dpi,p.c);
         double area = mesh_cross(a,b,c);
-        if (!__builtin_isfinite(area)) { fail(t,BAD_NUMBER); return; }
+        if (!__builtin_isfinite(area)) { fail(t,BAD_NUMBER); break; }
         if (!area) continue;
         if (area < 0) { Point swap = b; b = c; c = swap; }
         Box box = {lower(p.a.x,lower(p.b.x,p.c.x)),lower(p.a.y,lower(p.b.y,p.c.y)),
                    upper(p.a.x,upper(p.b.x,p.c.x)),upper(p.a.y,upper(p.b.y,p.c.y))};
         Rect r = bounds(t,box);
-        if (t->error) return;
+        if (t->error) break;
         for (int y = r.t; y < r.b; ++y) {
             Pixel *row = t->pixels + y * t->pitch;
             for (int x = r.l; x < r.r; ++x) {
                 Point q = {x + .5f,y + .5f};
                 if (mesh_inside(a,b,q) && mesh_inside(b,c,q) && mesh_inside(c,a,q))
-                    row[x] = over(color,row[x],t->format.alpha == IGNORE_ALPHA);
+                    row[x] = over(paint.image ? paint_at(&paint,q.x,q.y,1) : color,row[x],
+                                  t->format.alpha == IGNORE_ALPHA);
             }
         }
     }
+    paint_end(t,&paint);
 }

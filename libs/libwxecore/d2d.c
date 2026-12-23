@@ -72,7 +72,8 @@ static const Guid dc_target = {0x1c51bc64,0xde61,0x46fd,{0x98,0x99,0x63,0xa5,0xd
 #define RESOURCE_ID(n) {n,0x12e2,0x11dc,{0x9f,0xed,0,0x11,0x43,0xa0,0x55,0xf9}}
 static const Guid resource = RESOURCE_ID(0x2cd90691), render = RESOURCE_ID(0x2cd90694),
                   bitmap_target = RESOURCE_ID(0x2cd90695), hwnd_target = RESOURCE_ID(0x2cd90698), brush = RESOURCE_ID(0x2cd906a8),
-                  solid = RESOURCE_ID(0x2cd906a9);
+                  solid = RESOURCE_ID(0x2cd906a9), tiled = RESOURCE_ID(0x2cd906aa);
+static const Guid tiled1 = {0x41343a53,0xe41a,0x49a2,{0x91,0xcd,0x21,0x79,0x3b,0xbb,0x62,0xe5}};
 static const Matrix identity = {1,0,0,1,0,0};
 static int same(const Guid *a, const Guid *b) {
     return !__builtin_memcmp(a, b, sizeof *a);
@@ -148,12 +149,15 @@ typedef struct {
     Target *target;
     Color color;
     BrushProperties props;
+    Target *image; // bitmap brushes only
+    unsigned extend[2], mode;
 } Brush;
 
 static const void *const factory_methods[28], *const threading_methods[6];
 static const void *const compatible_methods[58];
 static const void *const surface_methods[57], *const wic_methods[57];
-static const void *const window_methods[60], *const dc_methods[58], *const brush_methods[10];
+static const void *const window_methods[60], *const dc_methods[58], *const brush_methods[10],
+                  *const bitmap_brush_methods[18];
 
 static void enter(Threading *m) {
     if (m->owner->multi) EnterCriticalSection(m->owner->lock);
@@ -241,8 +245,10 @@ static unsigned release(Object *o) {
     } else if (o->methods == svg_methods) {
         Pixel *pixels = ((SvgDocument *)o)->pixels;
         if (pixels) HeapFree(GetProcessHeap(), 0, pixels);
-    } else if (o->methods == brush_methods) {
-        release(&((Brush *)o)->target->base);
+    } else if (o->methods == brush_methods || o->methods == bitmap_brush_methods) {
+        Brush *b = (Brush *)o;
+        if (b->image) release(&b->image->base);
+        release(&b->target->base);
     } else if (o->methods == context_methods || o->methods == bitmap_methods) {
         Target *t = (Target *)o;
         if (t->wic) finish_wic(t);
@@ -296,6 +302,8 @@ static Hr query(Object *o, const Guid *iid, void **out) {
             ok |= same(iid, &bitmap_id) || same(iid, &bitmap1_id) || same(iid, &image_id);
         else if (o->methods == brush_methods)
             ok |= same(iid, &brush) || same(iid, &solid);
+        else if (o->methods == bitmap_brush_methods)
+            ok |= same(iid, &brush) || same(iid, &tiled) || same(iid, &tiled1);
         else
             ok |= same(iid, &render) ||
                   (o->methods == compatible_methods && same(iid, &bitmap_target)) ||
@@ -662,7 +670,7 @@ static void report_resource_domain(Target *t, Target *source) {
 #define report_resource_domain(t, source) ((void)0)
 #endif
 static int valid_brush(Target *t, Brush *b) {
-    return b && b->base.methods == brush_methods &&
+    return b && (b->base.methods == brush_methods || b->base.methods == bitmap_brush_methods) &&
            (b->target == t || shared_device(b->target->device, t->device));
 }
 static Hr create_brush(Target *t, const Color *color, const BrushProperties *p, Brush **out) {
@@ -852,6 +860,7 @@ static void clear(Target *t, const Color *c) {
     solid_fill(t, t->clip[t->depth], p);
 }
 
+#include "d2d_brush.h"
 enum Shape { RECTANGLE, ROUNDED, ELLIPSE, LINE };
 static int inside(Rounded shape, Point p, float expand) {
     Box b = shape.box;
@@ -893,7 +902,7 @@ static void raster(Target *t, Rounded shape, Brush *b, int stroke, float width, 
     Point dpi = drawing_dpi(t);
     // A fully covered, opaque rectangle needs no sampling or blending.
     // Avoid changing edge coverage for scaled or fractional geometry.
-    if (!stroke && kind == RECTANGLE && unit(b->color.a) == 1 && b->props.opacity == 1 &&
+    if (!stroke && kind == RECTANGLE && !bitmap_brush(b) && unit(b->color.a) == 1 && b->props.opacity == 1 &&
         dpi.x == 96 && dpi.y == 96 &&
         m.a == 1 && !m.b && !m.c && m.d == 1 && !m.x && !m.y &&
         box.l <= r.l && box.t <= r.t && box.r >= r.r && box.b >= r.b) {
@@ -903,8 +912,10 @@ static void raster(Target *t, Rounded shape, Brush *b, int stroke, float width, 
     // Convert physical sample positions to DIPs and then invert the full
     // affine transform. Supersample edges unless aliased mode was requested.
     unsigned steps = t->aa ? 1 : 2;
+    Paint paint;
+    if (r.l >= r.r || r.t >= r.b || !paint_begin(t, b, &paint)) return;
     Pixel source[5];
-    for (unsigned i = 1; i <= steps*steps; ++i)
+    for (unsigned i = 1; i <= steps*steps && !paint.image; ++i)
         source[i] = pack(b->color, b->props.opacity*i/(steps*steps), 0);
     for (int y = r.t; y < r.b; ++y) {
         Pixel *row = t->pixels + y*t->pitch;
@@ -919,9 +930,12 @@ static void raster(Target *t, Rounded shape, Brush *b, int stroke, float width, 
                                : inside(shape, p, half) && (!stroke || !inside(shape, p, -half));
                 }
             }
-            if (samples) row[x] = over(source[samples], row[x], t->format.alpha == IGNORE_ALPHA);
+            if (samples)
+                row[x] = over(paint.image ? paint_at(&paint, x + .5f, y + .5f, (float)samples/(steps*steps))
+                                          : source[samples], row[x], t->format.alpha == IGNORE_ALPHA);
         }
     }
+    paint_end(t, &paint);
 }
 static void line(Target *t, Point a, Point b, Brush *p, float width, void *style) {
     raster(t, (Rounded){{a.x,a.y,b.x,b.y},0,0}, p, 1, width, style, LINE);
@@ -982,7 +996,6 @@ static Hr absent4(void *self, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d
 #define FOUR(name, counter) COUNT_MISSING(name, counter, absent4, \
     (void *s, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d, void **out), s, a, b, c, d, out)
 THREE(no_stroke, GS_STROKE)
-THREE(no_bitmap_brush, GS_BRUSH_BITMAP)
 THREE(no_image_brush, GS_BRUSH_IMAGE)
 THREE(no_gradient, GS_GRADIENT)
 FOUR(no_stops, GS_GRADIENT)
@@ -1162,7 +1175,7 @@ static Hr compatible(Target *t, const Point *logical, const Size *pixels,
 #define TARGET_METHODS \
     query, retain, release, get_factory, \
     /* Resource creation (4..14). */ \
-    bitmap_from_memory, bitmap_from_wic, shared_bitmap, MISSING(no_bitmap_brush, absent3), create_brush, \
+    bitmap_from_memory, bitmap_from_wic, shared_bitmap, create_bitmap_brush, create_brush, \
     MISSING(no_stops, absent4), MISSING(no_gradient, absent3), MISSING(no_gradient, absent3), \
     compatible, MISSING(no_layer, absent1), mesh_create, \
     /* Drawing (15..29). */ \
@@ -1366,7 +1379,7 @@ static const void *const context_methods[] = {
     // Creation (57..67), queries (68..72).
     context_memory, context_wic, MISSING(no_color_space, absent3),
     MISSING(no_color_source, absent1), MISSING(no_color_source, absent1), context_bitmap, create_effect,
-    no_effect, MISSING(no_image_brush, absent3), MISSING(no_bitmap_brush, absent3),
+    no_effect, MISSING(no_image_brush, absent3), create_bitmap_brush,
     MISSING(no_command_list, absent), context_format, context_precision,
     local_image_bounds, world_image_bounds, no_effect,
     // Device, target and rendering state (73..81).

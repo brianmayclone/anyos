@@ -122,16 +122,6 @@ static Hr bitmap_upload(Target *image, const Rect *dest, const uint8_t *data, un
     return hr;
 }
 
-static Pixel bitmap_lerp(Pixel a, Pixel b, unsigned weight) {
-    if (!weight || a == b) return a;
-    Pixel result = 0;
-    for (unsigned shift = 0; shift < 32; shift += 8) {
-        unsigned u = a >> shift & 255, v = b >> shift & 255;
-        result |= ((u * (256 - weight) + v * weight + 128) >> 8) << shift;
-    }
-    return result;
-}
-
 static Pixel bitmap_sample(const MappedRect *map, Size size, float x, float y, unsigned linear) {
     x = upper(0, x - (linear ? .5f : 0));
     y = upper(0, y - (linear ? .5f : 0));
