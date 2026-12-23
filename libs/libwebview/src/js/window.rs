@@ -758,31 +758,12 @@ pub fn make_window(
         String::from("TextDecoder"),
         native_ctor_fn("TextDecoder", win_text_decoder),
     );
-    obj.set(
-        String::from("TextEncoderStream"),
-        native_ctor_fn("TextEncoderStream", win_text_encoder_stream),
-    );
-    obj.set(
-        String::from("TextDecoderStream"),
-        native_ctor_fn("TextDecoderStream", win_text_decoder_stream),
-    );
     abort::install(vm, &mut obj, event_target_proto.clone());
     obj.set(String::from("Blob"), native_ctor_fn("Blob", win_blob));
     obj.set("DOMTokenList".into(), super::classlist::token_list_constructor(vm));
     let dom_string_map_ctor = make_native_constructor(vm, "DOMStringMap", win_dom_ctor, None);
     obj.set(String::from("DOMStringMap"), dom_string_map_ctor);
-    obj.set(
-        String::from("ReadableStream"),
-        native_ctor_fn("ReadableStream", win_readable_stream),
-    );
-    obj.set(
-        String::from("WritableStream"),
-        native_ctor_fn("WritableStream", win_writable_stream),
-    );
-    obj.set(
-        String::from("TransformStream"),
-        native_ctor_fn("TransformStream", win_transform_stream),
-    );
+    readable::install(vm, &mut obj);
     obj.set(
         String::from("queueMicrotask"),
         native_fn("queueMicrotask", win_queue_microtask),
@@ -2727,81 +2708,7 @@ fn port_deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
-fn stream_resolved_undefined(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    promise_resolve_value(vm, JsValue::Undefined)
-}
-
 pub(super) mod readable;
-use readable::{make_readable_stream_object, win_readable_stream};
-
-fn make_writable_stream_object() -> JsValue {
-    let stream = JsValue::new_object();
-    stream.set_property(String::from("locked"), JsValue::Bool(false));
-    stream.set_property(
-        String::from("getWriter"),
-        native_fn("getWriter", |vm, _args| {
-            if vm.current_this.get_property("locked").to_boolean() {
-                vm.throw_native(vm.make_type_error("WritableStream already locked"));
-                return JsValue::Undefined;
-            }
-            let writer = JsValue::new_object();
-            writer.set_property(
-                String::from("closed"),
-                promise_resolve_value(vm, JsValue::Undefined),
-            );
-            writer.set_property(
-                String::from("ready"),
-                promise_resolve_value(vm, JsValue::Undefined),
-            );
-            writer.set_property(String::from("desiredSize"), JsValue::Number(1.0));
-            writer.set_property(
-                String::from("write"),
-                native_fn("write", stream_resolved_undefined),
-            );
-            writer.set_property(
-                String::from("close"),
-                native_fn("close", stream_resolved_undefined),
-            );
-            writer.set_property(
-                String::from("abort"),
-                native_fn("abort", stream_resolved_undefined),
-            );
-            writer.set_property(
-                String::from("releaseLock"),
-                native_fn("releaseLock", win_noop),
-            );
-            writer
-        }),
-    );
-    stream.set_property(
-        String::from("abort"),
-        native_fn("abort", stream_resolved_undefined),
-    );
-    stream.set_property(
-        String::from("close"),
-        native_fn("close", stream_resolved_undefined),
-    );
-    stream
-}
-
-fn win_writable_stream(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let stream = make_writable_stream_object();
-    let sink = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let start = sink.get_property("start");
-    if start.is_function() {
-        let controller = JsValue::new_object();
-        controller.set_property(String::from("error"), native_fn("error", win_noop));
-        vm.call_value(&start, &[controller], sink);
-    }
-    stream
-}
-
-fn win_transform_stream(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let transform = JsValue::new_object();
-    transform.set_property(String::from("readable"), make_readable_stream_object());
-    transform.set_property(String::from("writable"), make_writable_stream_object());
-    transform
-}
 
 fn win_url_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let input = args.first().cloned().unwrap_or(JsValue::Undefined);
@@ -2826,31 +2733,6 @@ pub(super) fn reflect_url(vm: &mut Vm, raw: &str) -> String {
 
 mod codec;
 use codec::{win_text_decoder, win_text_encoder};
-
-fn make_text_codec_stream(encoding: &str) -> JsValue {
-    let stream = JsValue::new_object();
-    stream.set_property(String::from("readable"), make_readable_stream_object());
-    stream.set_property(String::from("writable"), make_writable_stream_object());
-    stream.set_property(
-        String::from("encoding"),
-        JsValue::String(String::from(encoding).into()),
-    );
-    stream
-}
-
-fn win_text_encoder_stream(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    make_text_codec_stream("utf-8")
-}
-
-fn win_text_decoder_stream(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let stream = make_text_codec_stream("utf-8");
-    let decoder = win_text_decoder(vm, args);
-    for name in ["fatal", "ignoreBOM"] {
-        stream.set_property(name.into(), decoder.get_property(name));
-    }
-    stream.set_hidden_property("\0decoder".into(), decoder);
-    stream
-}
 
 pub(super) mod abort;
 
@@ -3788,7 +3670,10 @@ mod stream_tests {
             var reader = src.pipeThrough(codec).getReader();
             try { src.getReader(); } catch (e) { report += e.name; }
             try { codec.writable.getWriter(); } catch (e) { report += e.name; }
-            reader.cancel('stop').then(() => report += ':' + src.locked);
+            reader.cancel('stop').then(async () => {
+                for (var i = 0; i < 20; i++) await null;
+                report += ':' + src.locked;
+            });
         "#, "TypeErrorTypeErrorstop:false");
     }
 
@@ -3808,7 +3693,7 @@ mod stream_tests {
             var end = new ReadableStream().getReader();
             end.read().then(r=>report+=r.done);
             end.cancel();
-        "#, "error:779true");
+        "#, "error:true977");
     }
 }
 

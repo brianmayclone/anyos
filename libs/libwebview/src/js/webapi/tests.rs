@@ -234,3 +234,37 @@ fn parsed_templates_keep_their_content_apart() {
     assert!(out.contains(r#"C true <b class="q">b</b><template><i>n</i></template> 1"#), "{out}");
     assert!(out.contains("D k k"), "{out}");
 }
+
+#[test]
+fn streams_pipe_transform_and_feed_responses() {
+    let out = run(r#"
+        const by = s => new TextEncoder().encode(s), log = (n, p) => p.then(v => console.log(n, v), e => console.log(n, e.name));
+        const src = (...a) => new ReadableStream({ start(c) { a.forEach(x => c.enqueue(x)); c.close(); } });
+        const all = async s => { const o = []; for await (const x of s) o.push(x); return o.join('|'); };
+        const t = new TransformStream(), w = t.writable.getWriter();
+        console.log('A', Object.getPrototypeOf(t.readable) === ReadableStream.prototype, t.writable instanceof WritableStream, w.desiredSize);
+        const late = new Response(t.readable, { status: 202 });
+        console.log('B', late.body === t.readable, late.status, late.bodyUsed);
+        log('C', late.json().then(v => v.a));
+        w.write(by('{"a"')); w.write(by(':5}')); w.close();
+        log('D', all(src(1, 2).pipeThrough(new TransformStream({ transform(x, c) { c.enqueue(x * 2); }, flush(c) { c.enqueue('end'); } }))));
+        const r = new Response(src(by('ab'), by('c'))), q = r.clone();
+        log('E', Promise.all([r.text(), q.text()]).then(String));
+        log('F', src(1).pipeTo(new WritableStream({ write() { throw new RangeError(); } })));
+        log('G', new Response('{').json());
+        log('H', new Response(src('text')).text());
+        log('I', all(src(by('\u20ac').slice(0, 2), by('\u20ac').slice(2)).pipeThrough(new TextDecoderStream())));
+        log('J', Response.json({ a: [1] }).text());
+        const up = () => new Request('/up', { method: 'POST', body: src(by('up'), by('load')), duplex: 'half' });
+        const one = up(), two = one.clone();
+        log('L', Promise.all([one.text(), two.text(), new Request(up()).text()]).then(String));
+        try { new Request('/up', { method: 'POST', body: src() }); } catch (e) { console.log('M', e.name, up().headers.has('content-type')); }
+        let n = 0; const lazy = new ReadableStream({ pull(c) { c.enqueue(++n); } }, { highWaterMark: 2 });
+        log('K', (async () => { for (let i = 0; i < 9; i++) await null; return n; })());
+    "#);
+    for line in ["A true true 1", "B true 202 false", "C 5", "D 2|4|end", "E abc,abc", "F RangeError", "G SyntaxError",
+        "H TypeError", "I \u{20ac}", "J {\"a\":[1]}", "K 2",
+        "L upload,upload,upload", "M TypeError false"] {
+        assert!(out.lines().any(|l| l.ends_with(line)), "{line}: {out}");
+    }
+}

@@ -112,6 +112,13 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         ("", "__slotChange"), ("HTMLSlotElement.prototype", "assignedNodes assignedElements name"), ("Element.prototype", "assignedSlot"),
         ("HTMLElement.prototype", "isContentEditable contentEditable"),
     ]),
+    (include_str!("streams.js"), &[
+        ("", "WritableStream WritableStreamDefaultWriter WritableStreamDefaultController TransformStream \
+            TransformStreamDefaultController ByteLengthQueuingStrategy CountQueuingStrategy TextEncoderStream \
+            TextDecoderStream __streamDrain __streamTee"),
+        ("ReadableStream", "from"),
+        ("ReadableStream.prototype", "pipeTo pipeThrough tee values __symbol__0_Symbol.asyncIterator"),
+    ]),
     (include_str!("canvas.js"), &[("", "Path2D ImageData"), ("HTMLCanvasElement.prototype", "toBlob")]),
     (include_str!("crypto.js"), &[("", "SubtleCrypto CryptoKey"), ("crypto", "subtle")]),
 ];

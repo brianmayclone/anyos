@@ -55,6 +55,9 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let err = vm.make_type_error("GET or HEAD request cannot have a body");
         return native_promise::promise_reject(vm, &[err]);
     }
+    if let Some(stream) = live_body(&input, &raw) {
+        return fetch_stream(vm, stream, input, options);
+    }
     if !transfer_body(&input, &options, true) {
         let err = vm.make_type_error("Request body is locked or already used");
         return native_promise::promise_reject(vm, &[err]);
@@ -106,6 +109,41 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         Ok(value) => native_promise::promise_resolve(vm, &[value]),
         Err(err) => native_promise::promise_reject(vm, &[err]),
     }
+}
+
+/// The stream of the page that supplies a request's body.
+fn live_body(input: &JsValue, raw: &JsValue) -> Option<JsValue> {
+    if readable::is_stream(raw) {
+        return Some(raw.clone());
+    }
+    (raw.is_nullish() && input.get_property(LIVE).to_boolean()).then(|| input.get_property(STREAM))
+}
+
+/// The transport sends whole bodies, so collect the stream first.
+fn fetch_stream(vm: &mut Vm, stream: JsValue, input: JsValue, options: JsValue) -> JsValue {
+    if readable::locked(&stream) || readable::disturbed(&stream) {
+        let error = vm.make_type_error("Request body is locked or already used");
+        return native_promise::promise_reject(vm, &[error]);
+    }
+    // The page's options with another body.
+    let init = JsValue::new_object();
+    if let (JsValue::Object(init), JsValue::Object(options)) = (&init, options) {
+        init.borrow_mut().prototype = Some(options);
+    }
+    let send = native_fn("sendBody", |vm, args| {
+        let [input, init, bytes] = args else { return JsValue::Undefined };
+        init.set_property("body".into(), bytes.clone());
+        native_fetch(vm, &[input.clone(), init.clone()])
+    });
+    if let JsValue::Function(f) = &send {
+        f.borrow_mut().bound_args.extend([input, init]);
+    }
+    let drain = stream_helper(vm, "__streamDrain");
+    let data = vm.call_value(&drain, &[stream], JsValue::Undefined);
+    let receiver = core::mem::replace(&mut vm.current_this, data);
+    let result = native_promise::promise_then(vm, &[send]);
+    vm.current_this = receiver;
+    result
 }
 
 pub(super) fn complete(vm: &mut Vm, promise: JsValue, reply: Option<http::Reply>) -> JsValue {
@@ -196,7 +234,7 @@ fn transfer_body(input: &JsValue, init: &JsValue, consume: bool) -> bool {
     if stream.is_nullish() {
         return true;
     }
-    if stream.get_property("locked").to_boolean() || readable::disturbed(&stream) {
+    if readable::locked(&stream) || readable::disturbed(&stream) {
         return false;
     }
     if consume {
@@ -314,15 +352,23 @@ fn make_request(vm: &mut Vm, input: &JsValue, init: &JsValue, transfer: bool) ->
     }
     let headers = native_headers_ctor(vm, &[headers_init]);
     let raw = request_body_value(input, init);
-    if !raw.is_nullish() && (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("HEAD")) {
+    let live = live_body(input, &raw);
+    if (live.is_some() || !raw.is_nullish()) && (method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("HEAD")) {
         vm.throw_native(vm.make_type_error("GET or HEAD request cannot have a body"));
         return JsValue::Undefined;
     }
-    if !transfer_body(input, init, transfer) {
+    if readable::is_stream(&raw) {
+        let duplex = vm.get_property_invoking_getter(init, "duplex");
+        if duplex.to_js_string() != "half" || readable::locked(&raw) || readable::disturbed(&raw) {
+            vm.throw_native(vm.make_type_error("A stream as request body must be unused and needs duplex: 'half'"));
+            return JsValue::Undefined;
+        }
+    }
+    if !transfer_body(input, init, transfer && live.is_none()) {
         vm.throw_native(vm.make_type_error("Request body is locked or already used"));
         return JsValue::Undefined;
     }
-    let body = if raw.is_nullish() {
+    let body = if raw.is_nullish() || live.is_some() {
         JsValue::Null
     } else {
         let body = http::Body::from_js(&raw);
@@ -341,7 +387,10 @@ fn make_request(vm: &mut Vm, input: &JsValue, init: &JsValue, transfer: bool) ->
     let mut obj = JsObject::new();
     obj.set(String::from("method"), JsValue::String(method.into()));
     obj.set(String::from("url"), JsValue::String(base_url.into()));
-    let stream = if body.is_nullish() {
+    let stream = if let Some(stream) = live {
+        obj.set_hidden(LIVE.into(), JsValue::Bool(true));
+        if transfer { stream } else { split_body(vm, input, &stream) }
+    } else if body.is_nullish() {
         JsValue::Null
     } else {
         readable::response_stream(vm, &body)
@@ -402,12 +451,36 @@ fn request_clone(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     make_request(vm, &vm.current_this.clone(), &JsValue::Undefined, false)
 }
 
-fn consume_response(vm: &mut Vm) -> Result<(), JsValue> {
-    let stream = vm.current_this.get_property(STREAM);
+/// Set on a body that is a stream of the page.
+const LIVE: &str = "\0liveBody";
+
+/// Take the body for a method that needs all of it. Err is the finished
+/// result of that method: a rejection, or the promise of a stream's data.
+fn consume_response(vm: &mut Vm, convert: fn(&mut Vm, &[JsValue]) -> JsValue) -> Result<(), JsValue> {
+    let source = vm.current_this.clone();
+    let stream = source.get_property(STREAM);
     if !stream.is_nullish() {
-        if stream.get_property("locked").to_boolean() || readable::disturbed(&stream) {
+        if readable::locked(&stream) || readable::disturbed(&stream) {
             let err = vm.make_type_error("Response body is locked or already used");
             return Err(native_promise::promise_reject(vm, &[err]));
+        }
+        if source.get_property(LIVE).to_boolean() {
+            let drain = stream_helper(vm, "__streamDrain");
+            let data = vm.call_value(&drain, &[stream], JsValue::Undefined);
+            let step = native_fn("convertBody", |vm, args| {
+                let [convert, headers, bytes] = args else { return JsValue::Undefined };
+                let body = JsValue::new_object();
+                body.set_hidden_property("__body".into(), bytes.clone());
+                body.set_property("headers".into(), headers.clone());
+                vm.call_value(convert, &[], body)
+            });
+            if let JsValue::Function(f) = &step {
+                f.borrow_mut().bound_args.extend([native_fn("convert", convert), source.get_property("headers")]);
+            }
+            vm.current_this = data;
+            let result = native_promise::promise_then(vm, &[step]);
+            vm.current_this = source;
+            return Err(result);
         }
         readable::consume(&stream);
         if let Some(error) = readable::response_error(&stream) {
@@ -417,8 +490,25 @@ fn consume_response(vm: &mut Vm) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// A function of `webapi/streams.js`.
+fn stream_helper(vm: &mut Vm, name: &str) -> JsValue {
+    let window = vm.get_global("window");
+    vm.get_property_invoking_getter(&window, name)
+}
+
+/// Give `owner` one branch of its body and return the other.
+fn split_body(vm: &mut Vm, owner: &JsValue, stream: &JsValue) -> JsValue {
+    let tee = stream_helper(vm, "__streamTee");
+    let JsValue::Array(pair) = vm.call_value(&tee, &[stream.clone()], JsValue::Undefined) else {
+        return JsValue::Null;
+    };
+    let pair = pair.borrow();
+    owner.set_hidden_property(STREAM.into(), pair.get(0));
+    pair.get(1)
+}
+
 fn body_blob(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let Err(rejected) = consume_response(vm) {
+    if let Err(rejected) = consume_response(vm, body_blob) {
         return rejected;
     }
     if let Some(pending) = progress::wait(vm, |vm, args| progress::invoke(vm, args, body_blob)) {
@@ -435,7 +525,7 @@ fn body_blob(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn body_array_buffer(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let Err(rejected) = consume_response(vm) {
+    if let Err(rejected) = consume_response(vm, body_array_buffer) {
         return rejected;
     }
     if let Some(pending) = progress::wait(vm, |vm, args| progress::invoke(vm, args, body_array_buffer)) {
@@ -461,9 +551,19 @@ pub fn native_response_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         200.0
     };
     let status_text = request_property_string(&init, "statusText", "");
-    let snapshot = (!body.is_nullish()).then(|| http::Body::from_js(&body));
+    let live = readable::is_stream(&body);
+    if live && (readable::locked(&body) || readable::disturbed(&body)) {
+        _vm.throw_native(_vm.make_type_error("Response body is locked or already used"));
+        return JsValue::Undefined;
+    }
+    let snapshot = (!body.is_nullish() && !live).then(|| http::Body::from_js(&body));
     let bytes = snapshot.as_ref().map(|b| b.bytes.as_slice());
     let resp = make_response(_vm, status, &status_text, "", bytes.as_deref());
+    resp.set_property("type".into(), JsValue::String(String::from("default").into()));
+    if live {
+        resp.set_hidden_property(STREAM.into(), body);
+        resp.set_hidden_property(LIVE.into(), JsValue::Bool(true));
+    }
     let headers_init = if let JsValue::Object(_) = &init {
         init.get_property("headers")
     } else {
@@ -481,8 +581,25 @@ pub fn native_response_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn response_static_json(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let value = args.get(0).cloned().unwrap_or(JsValue::Null);
-    native_response_ctor(vm, &[JsValue::String(value.to_js_string().into())])
+    let value = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let stringify = vm.get_global("JSON").get_property("stringify");
+    let text = vm.call_value(&stringify, &[value], JsValue::Undefined);
+    if let Some(error) = vm.last_exception.take() {
+        vm.throw_native(error);
+        return JsValue::Undefined;
+    }
+    if text.is_undefined() {
+        vm.throw_native(vm.make_type_error("The value has no JSON form"));
+        return JsValue::Undefined;
+    }
+    let init = args.get(1).cloned().unwrap_or(JsValue::Undefined);
+    let typed = header_pairs(&init.get_property("headers")).iter().any(|(name, _)| name == "content-type");
+    let response = native_response_ctor(vm, &[text, init]);
+    if !typed {
+        let fields = response.get_property("headers").get_property("_headers");
+        fields.set_property("content-type".into(), JsValue::String(String::from("application/json").into()));
+    }
+    response
 }
 
 fn response_static_error(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -566,7 +683,7 @@ fn body_text(vm: &Vm) -> String {
 }
 
 fn resp_text(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let Err(rejected) = consume_response(vm) {
+    if let Err(rejected) = consume_response(vm, resp_text) {
         return rejected;
     }
     if let Some(pending) = progress::wait(vm, |vm, args| progress::invoke(vm, args, resp_text)) {
@@ -576,7 +693,7 @@ fn resp_text(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn resp_json(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let Err(rejected) = consume_response(vm) {
+    if let Err(rejected) = consume_response(vm, resp_json) {
         return rejected;
     }
     if let Some(pending) = progress::wait(vm, |vm, args| progress::invoke(vm, args, resp_json)) {
@@ -596,13 +713,16 @@ fn resp_json(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     } else {
         JsValue::Undefined
     };
+    if let Some(error) = vm.pending_exception.take() {
+        return native_promise::promise_reject(vm, &[error]);
+    }
     wrap_promise_resolve(vm, parsed)
 }
 
 fn resp_clone(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let source = vm.current_this.clone();
     let stream = source.get_property(STREAM);
-    if stream.get_property("locked").to_boolean() || readable::disturbed(&stream) {
+    if readable::locked(&stream) || readable::disturbed(&stream) {
         vm.throw_native(vm.make_type_error("Cannot clone a locked or used response"));
         return JsValue::Undefined;
     }
@@ -618,7 +738,11 @@ fn resp_clone(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     for key in ["type", "redirected"] {
         clone.set_property(key.into(), source.get_property(key));
     }
-    if let Some(delivery) = super::xhr_async::queue(vm).and_then(|q| q.delivery(&source)) {
+    if source.get_property(LIVE).to_boolean() {
+        let copy = split_body(vm, &source, &stream);
+        clone.set_hidden_property(STREAM.into(), copy);
+        clone.set_hidden_property(LIVE.into(), JsValue::Bool(true));
+    } else if let Some(delivery) = super::xhr_async::queue(vm).and_then(|q| q.delivery(&source)) {
         if !delivery.add_clone(vm, &source, &clone) {
             vm.throw_native(vm.make_type_error("Too many concurrent response clones"));
             return JsValue::Undefined;

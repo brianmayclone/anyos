@@ -559,22 +559,16 @@ pub fn synthetic_font_width_scale_percent(font_id: u32) -> i32 {
     }
 }
 
-fn resolve_root_background_color(dom: &dom::Dom, styles: &[style::ComputedStyle]) -> u32 {
-    let body_id = dom.find_body().unwrap_or(0);
-    let body_bg = styles.get(body_id).map(|s| s.background_color).unwrap_or(0);
-    if body_bg != 0 {
-        return body_bg;
-    }
-
-    if let Some(html_style) = dom.find_html().and_then(|id| styles.get(id)) {
-        if html_style.background_color != 0 {
-            return html_style.background_color;
-        }
-        if html_style.color_scheme == style::ColorSchemeVal::Dark {
-            return 0xFF1C1B22;
-        }
-    }
-    0xFFFFFFFF
+/// The colour behind the page: that of `html`, else of `body`, else `base`
+/// (CSS Backgrounds 3, 2.11.2).
+fn resolve_root_background_color(dom: &dom::Dom, styles: &[style::ComputedStyle], base: u32) -> u32 {
+    let html = dom.find_html().and_then(|id| styles.get(id));
+    let body = dom.find_body().and_then(|id| styles.get(id));
+    let color = [html, body].into_iter().flatten().map(|s| s.background_color).find(|c| *c != 0);
+    color.unwrap_or(match html {
+        Some(html) if html.color_scheme == style::ColorSchemeVal::Dark => 0xFF1C1B22,
+        _ => base,
+    })
 }
 
 fn normalize_document_height(content_height: i32, viewport_height: u32) -> i32 {
@@ -661,6 +655,7 @@ pub struct WebView {
     last_render_scroll_y: i32,
     /// Cached body background color for scroll re-renders.
     bg_color_cached: u32,
+    base_background: u32,
     /// True while the renderer still has buffered/offscreen tiles to fill in.
     pending_tiles: bool,
     /// True when the current layout tree only covers an initial viewport budget
@@ -824,6 +819,7 @@ impl WebView {
             last_render_scroll_y: 0,
             page_scroll_request: None,
             bg_color_cached: 0xFFFFFFFF,
+            base_background: 0xFFFFFFFF,
             selection_drag: None,
             last_press: (0, 0, 0, 0),
             pending_tiles: false,
@@ -896,6 +892,20 @@ impl WebView {
     pub fn set_submit_callback(&mut self, cb: ui::Callback, userdata: u64) {
         self.submit_cb = Some(cb);
         self.submit_cb_ud = userdata;
+    }
+
+    /// The colour shown where a page has no background of its own, also while
+    /// it loads. White unless the embedder sets another (ARGB).
+    pub fn set_base_background(&mut self, color: u32) {
+        self.base_background = color;
+        if self.dom_val.is_some() {
+            self.relayout();
+        } else {
+            self.bg_color_cached = color;
+            if !self.headless {
+                self.content_view.set_color(color);
+            }
+        }
     }
 
     /// Set the current page URL.  Must be called before `set_html()` so that
@@ -1095,7 +1105,7 @@ impl WebView {
         if !self.headless {
             self.content_view
                 .set_size(self.viewport_width as u32, self.viewport_height.max(1));
-            self.content_view.set_color(0xFFFFFFFF);
+            self.content_view.set_color(self.base_background);
         }
         // Clear all stylesheets (external + inline).
         self.external_sheets.clear();
@@ -2244,7 +2254,7 @@ impl WebView {
             self.relayout();
         } else if !self.headless {
             self.content_view.set_size(w, h.max(1));
-            self.content_view.set_color(0xFFFFFFFF);
+            self.content_view.set_color(self.base_background);
         }
     }
 
@@ -2416,7 +2426,7 @@ impl WebView {
         let bg_color = if self.bg_color_cached != 0 {
             self.bg_color_cached
         } else {
-            0xFFFFFFFF
+            self.base_background
         };
 
         self.pending_tiles = self.renderer.repaint(
@@ -2633,7 +2643,7 @@ impl WebView {
         if !self.headless {
             self.content_view
                 .set_size(self.viewport_width as u32, self.viewport_height.max(1));
-            self.content_view.set_color(0xFFFFFFFF);
+            self.content_view.set_color(self.base_background);
         }
     }
 
@@ -5872,7 +5882,7 @@ impl WebView {
         dom: &dom::Dom,
         styles: &[style::ComputedStyle],
     ) {
-        let bg_color = resolve_root_background_color(dom, styles);
+        let bg_color = resolve_root_background_color(dom, styles, self.base_background);
         if !self.headless {
             self.content_view.set_color(bg_color);
         }
@@ -6820,7 +6830,7 @@ impl WebView {
 
         if !paint {
             debug_assert!(self.headless);
-            self.bg_color_cached = resolve_root_background_color(d, &styles);
+            self.bg_color_cached = resolve_root_background_color(d, &styles, self.base_background);
             self.js_runtime.update_geometry(&root, d, &styles, self.style_reuse.variables(), self.prepared_stylesheets.clone());
             self.layout_root = Some(root);
             return;
@@ -6831,7 +6841,7 @@ impl WebView {
         self.renderer.clear();
 
         // Sync content view background to the propagated root/html background.
-        let bg_color = resolve_root_background_color(d, &styles);
+        let bg_color = resolve_root_background_color(d, &styles, self.base_background);
         if !self.headless {
             self.content_view.set_color(bg_color);
         }
@@ -8065,18 +8075,30 @@ mod tests {
     }
 
     #[test]
+    fn the_page_background_comes_from_html_then_body_then_the_embedder() {
+        let color = |html: &str| {
+            let dom = html::parse(html);
+            let (styles, _) = style::resolve_styles(&dom, &[], 640, 480, &mut Vec::new());
+            resolve_root_background_color(&dom, &styles, 0xFF181818)
+        };
+        assert_eq!(color("<html><body>x"), 0xFF181818);
+        assert_eq!(color("<html><body style='background:#123456'>x"), 0xFF123456);
+        assert_eq!(color("<html style='background:#abcdef'><body style='background:#123456'>x"), 0xFFABCDEF);
+    }
+
+    #[test]
     fn dark_canvas_defaults_preserve_author_colors() {
         let dom = html::parse(
             "<html style='color-scheme:dark'><body><p id='plain'>plain</p><p id='colored' style='color:#123456'>colored</p></body></html>",
         );
         let (styles, _) = style::resolve_styles(&dom, &[], 640, 480, &mut Vec::new());
-        assert_eq!(resolve_root_background_color(&dom, &styles), 0xFF1C1B22);
+        assert_eq!(resolve_root_background_color(&dom, &styles, 0xFFFFFFFF), 0xFF1C1B22);
         assert_eq!(styles[find_node_by_id(&dom, "plain")].color, 0xFFFFFFFF);
         assert_eq!(styles[find_node_by_id(&dom, "colored")].color, 0xFF123456);
 
         let dom = html::parse("<html style='color-scheme:dark;color:black;background:white'><body><p id='plain'>plain</p></body></html>");
         let (styles, _) = style::resolve_styles(&dom, &[], 640, 480, &mut Vec::new());
-        assert_eq!(resolve_root_background_color(&dom, &styles), 0xFFFFFFFF);
+        assert_eq!(resolve_root_background_color(&dom, &styles, 0xFFFFFFFF), 0xFFFFFFFF);
         assert_eq!(styles[find_node_by_id(&dom, "plain")].color, 0xFF000000);
     }
 
