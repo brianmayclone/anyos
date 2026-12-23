@@ -72,6 +72,8 @@ struct Window {
     header: ui::Label,
     capacity: ui::Label,
     summary: ui::Label,
+    overview: ui::Card,
+    controls: ui::Card,
     bar: ui::Canvas,
     grid: ui::DataGrid,
     selected: ui::Label,
@@ -123,19 +125,25 @@ fn label(
     });
     l
 }
+/// Fits a screen of 1024x768 at 150 %.
+const MIN_W: u32 = 620;
+const MIN_H: u32 = 370;
+
 fn main() {
     if !ui::init() {
         return;
     }
     anyos_std::i18n::init();
+    let (_, _, area_w, area_h) = ui::work_area();
     let w = ui::Window::new_with_flags(
         tr("Disk Utility"),
         -1,
         -1,
-        808,
-        548,
-        ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE,
+        area_w.saturating_sub(28).clamp(MIN_W, 808),
+        area_h.saturating_sub(40).clamp(MIN_H, 548),
+        0,
     );
+    w.set_min_size(MIN_W, MIN_H);
     w.set_color(ui::theme::colors().window_bg);
     let header = label(&w, tr("Storage"), 22, 17, 260, 22, true);
     let initialize = place(&w, ui::Button::new(tr("Erase disk…")), 168, 16, 124, 32);
@@ -180,6 +188,8 @@ fn main() {
             header,
             capacity,
             summary,
+            overview,
+            controls,
             bar,
             grid,
             selected,
@@ -201,6 +211,11 @@ fn main() {
     let a = app();
     w.on_close(|_| ui::quit());
     w.on_theme_changed(|_| app().show_disk());
+    w.on_resize(|_| {
+        let a = app();
+        a.layout();
+        a.paint_bar();
+    });
     a.disk_picker.on_selection_changed(|e| {
         let a = app();
         if a.busy() {
@@ -245,6 +260,7 @@ fn main() {
         );
         return;
     }
+    a.layout();
     a.reload(true);
     ui::run();
 }
@@ -323,6 +339,70 @@ impl Window {
         }
     }
 
+    fn bar_width(&self) -> u32 {
+        self.main.get_size().0.max(MIN_W) - 78
+    }
+    /// Lists and buttons follow the size of the window.
+    fn layout(&self) {
+        let (w, h) = self.main.get_size();
+        let (w, h) = (w.max(MIN_W), h.max(MIN_H));
+        let at = |id: u32, x: u32, y: u32, width: u32, height: u32| {
+            let c = ui::Control::from_id(id);
+            c.set_position(x as i32, y as i32);
+            c.set_size(width, height);
+        };
+        let card = w - 40;
+        // Less air on a small screen leaves room for the list.
+        let tight = h < 460;
+        let (top, foot) = if tight { (54, 40) } else { (62, 54) };
+        let (card_h, gap) = if tight { (74, 8) } else { (82, 14) };
+        let controls = h - foot - card_h - if tight { 4 } else { 18 };
+        at(self.disk_picker.id(), 302, 16, w - 434, 32);
+        at(self.refresh.id(), w - 122, 16, 100, 32);
+        at(self.overview.id(), 20, top, card, 102);
+        at(self.summary.id(), 220, 13, card - 240, 22);
+        at(self.bar.id(), 19, 42, self.bar_width(), 46);
+        at(self.grid.id(), 20, top + 102 + gap, card, controls - top - 102 - 2 * gap);
+        self.grid.set_column_width(4, (card - 510).max(70));
+        at(self.controls.id(), 20, controls, card, card_h);
+        at(self.selected.id(), 18, if tight { 10 } else { 14 }, card - 390, 25);
+        at(self.detail.id(), 18, if tight { 38 } else { 43 }, card - 390, 21);
+        at(self.manage.id(), card - 362, 24, 96, 34);
+        at(self.mount.id(), card - 134, 24, 116, 34);
+        ui::Control::from_id(self.status.id()).set_position(23, (h - foot + 8) as i32);
+        at(self.cancel.id(), w - 222, h - foot, 88, 34);
+        at(self.confirm.id(), w - 124, h - foot, 102, 34);
+        self.buttons();
+    }
+    /// The partitions of the disk side by side, and what the colours mean
+    fn paint_bar(&self) {
+        let t = ui::theme::colors();
+        self.bar.clear(t.card_bg);
+        let Some(d) = &self.disk else { return };
+        let width = self.bar_width() as u64;
+        let sectors = d.sectors.max(1);
+        self.bar.fill_rect(0, 0, width as u32, 16, t.separator);
+        for r in self.rows.iter().filter(|r| r.dev.is_some()) {
+            let x = (r.start.saturating_mul(width) / sectors).min(width - 1) as i32;
+            let part = (r.sectors.saturating_mul(width) / sectors).clamp(2, width) as u32;
+            self.bar.fill_rect(x, 0, part - 1, 16, volume_color(r.format));
+        }
+        for (x, name) in [
+            (0, "exFAT"),
+            (128, "CoreFS"),
+            (266, "Other"),
+            (402, "Unallocated"),
+        ] {
+            let color = if name == "Unallocated" {
+                t.separator
+            } else {
+                volume_color(name)
+            };
+            self.bar.fill_circle(x + 6, 35, 5, color);
+            self.bar
+                .draw_text(x + 20, 27, t.text_secondary, 0, 12, tr(name));
+        }
+    }
     fn show_disk(&mut self) {
         self.rows.clear();
         self.editable = false;
@@ -331,7 +411,6 @@ impl Window {
         self.setup = self.disk.as_ref().is_some_and(libvolume::guest::setup_target);
         let mut data = Vec::new();
         let t = ui::theme::colors();
-        self.bar.clear(t.card_bg);
         self.capacity.set_text("");
         self.summary.set_text("");
         self.header.set_text(tr("Storage"));
@@ -415,7 +494,6 @@ impl Window {
             } else {
                 tf("{}    ·    {} partitions    ·    {} allocated", &[&scheme, &volumes, &capacity(allocated)])
             });
-            self.bar.fill_rect(0, 0, 730, 16, t.separator);
             for r in &self.rows {
                 let (name, free, path) = if let Some(v) = &r.dev {
                     let label = clean(&v.label);
@@ -435,11 +513,6 @@ impl Window {
                         .and_then(|m| fs::statfs(m))
                         .map(|s| capacity(s.free_bytes / 512))
                         .unwrap_or_else(|| String::from("—"));
-                    let x = (r.start.saturating_mul(730) / d.sectors.max(1)).min(729) as i32;
-                    let width =
-                        (r.sectors.saturating_mul(730) / d.sectors.max(1)).clamp(2, 730) as u32;
-                    self.bar
-                        .fill_rect(x, 0, width - 1, 16, volume_color(r.format));
                     (name, free, path)
                 } else {
                     (
@@ -456,26 +529,12 @@ impl Window {
                     path,
                 ]);
             }
-            for (x, name) in [
-                (0, "exFAT"),
-                (128, "CoreFS"),
-                (266, "Other"),
-                (402, "Unallocated"),
-            ] {
-                let color = if name == "Unallocated" {
-                    t.separator
-                } else {
-                    volume_color(name)
-                };
-                self.bar.fill_circle(x + 6, 35, 5, color);
-                self.bar
-                    .draw_text(x + 20, 27, t.text_secondary, 0, 12, tr(name));
-            }
         }
         let refs: Vec<Vec<&str>> = data
             .iter()
             .map(|r| r.iter().map(String::as_str).collect())
             .collect();
+        self.paint_bar();
         self.grid.set_data(&refs);
         self.grid
             .set_selected_row(if refs.is_empty() { u32::MAX } else { 0 });
@@ -551,7 +610,8 @@ impl Window {
         self.manage.set_visible(manage);
         self.manage.set_enabled(manage);
         self.resize.set_visible(can_resize);
-        self.resize.set_position(if target { 512 } else { 638 }, 24);
+        let right = self.bar_width() as i32 + 38;
+        self.resize.set_position(right - if target { 256 } else { 130 }, 24);
         self.resize.set_enabled(can_resize);
         self.mount.set_visible(target);
         self.mount.set_enabled(
@@ -563,7 +623,7 @@ impl Window {
         self.confirm.set_visible(self.preview.is_some());
         self.cancel.set_visible(self.preview.is_some());
         self.status
-            .set_size(if self.preview.is_some() { 554 } else { 760 }, 26);
+            .set_size(self.bar_width() - if self.preview.is_some() { 176 } else { 0 }, 26);
     }
     fn close_dialog(&mut self) {
         if let Some(dialog) = self.dialog.take() {

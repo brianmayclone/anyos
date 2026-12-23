@@ -59,6 +59,8 @@ pub fn category_color(category: &str) -> u32 {
 }
 
 pub const SIDE: u32 = 192;
+/// The list of the sidebar starts here and scrolls when the window is low.
+const LIST_TOP: i32 = 54;
 const M: u32 = 26;
 const NAV: &[(&str, &str, &[&str])] = &[
     ("Discover", "compass", &[]),
@@ -123,6 +125,8 @@ fn glyph(name: &str, size: u32, color: u32) -> ui::ImageView {
 
 pub struct Sidebar {
     bar: ui::View,
+    scroll: ui::ScrollView,
+    list: ui::View,
     pub search: ui::SearchField,
     header: ui::Label,
     items: Vec<(ui::ImageView, ui::ImageView, ui::Label, ui::Label)>,
@@ -141,6 +145,11 @@ impl Sidebar {
         search.set_size(SIDE - 26, 30);
         search.set_placeholder(t("Search"));
         bar.add(&search);
+        let scroll = ui::ScrollView::new();
+        let list = ui::View::new();
+        list.set_color(tc.sidebar_bg);
+        scroll.add(&list);
+        bar.add(&scroll);
         let header = text(
             t("Categories"),
             22,
@@ -150,22 +159,22 @@ impl Sidebar {
             tc.text_secondary,
             true,
         );
-        bar.add(&header);
+        list.add(&header);
         let mut items = Vec::new();
         for (i, (title, name, _)) in NAV.iter().enumerate() {
             let bg = art::rounded(SIDE - 20, 32, 8, tc.control_hover);
-            bar.add(&bg);
+            list.add(&bg);
             let icon = glyph(name, 19, tc.accent);
-            bar.add(&icon);
+            list.add(&icon);
             let label = text(t(title), 46, 0, SIDE - 56, 14, tc.text, false);
             label.set_size(SIDE - 48, 26);
             label.on_click(move |_| crate::select(i));
-            bar.add(&label);
+            list.add(&label);
             // Extend the same click target across the glyph.
             let hit = text("", 10, 0, 36, 14, tc.text, false);
             hit.set_size(36, 32);
             hit.on_click(move |_| crate::select(i));
-            bar.add(&hit);
+            list.add(&hit);
             items.push((bg, icon, label, hit));
         }
         let refresh_icon = glyph("refresh", 16, tc.text_secondary);
@@ -175,6 +184,8 @@ impl Sidebar {
         bar.add(&refresh);
         Self {
             bar,
+            scroll,
+            list,
             search,
             header,
             items,
@@ -185,10 +196,13 @@ impl Sidebar {
     pub fn position(&self, h: u32, tab: usize) {
         let tc = ui::theme::colors();
         self.bar.set_size(SIDE, h);
-        let stride = ((h as i32 - 141) / NAV.len() as i32).clamp(29, 38);
-        self.header.set_position(22, 67 + stride * (crate::UPDATES as i32 + 1));
+        let stride = ((h as i32 - 141) / NAV.len() as i32).clamp(32, 38);
+        self.scroll.set_position(0, LIST_TOP);
+        self.scroll.set_size(SIDE, h - LIST_TOP as u32 - 48);
+        self.list.set_size(SIDE - 6, (stride * NAV.len() as i32 + 40) as u32);
+        self.header.set_position(22, 13 + stride * (crate::UPDATES as i32 + 1));
         for (i, (bg, icon, label, hit)) in self.items.iter().enumerate() {
-            let y = 60 + stride * i as i32 + if i > crate::UPDATES { 36 } else { 0 };
+            let y = 6 + stride * i as i32 + if i > crate::UPDATES { 36 } else { 0 };
             bg.set_position(10, y);
             bg.set_visible(i == tab);
             icon.set_position(20, y + 6);

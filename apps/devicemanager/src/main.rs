@@ -82,6 +82,10 @@ struct Manager {
     nodes: Vec<Node>,
 }
 
+/// Fits a screen of 1024x768 at 150 %.
+const MIN_W: u32 = 620;
+const MIN_H: u32 = 370;
+
 impl Manager {
     fn new(read_only: bool) -> Self {
         let (_, _, w, h) = ui::work_area();
@@ -93,10 +97,10 @@ impl Manager {
             },
             -1,
             -1,
-            w.saturating_sub(28).min(872),
-            h.saturating_sub(60).min(548),
+            w.saturating_sub(28).clamp(MIN_W, 872),
+            h.saturating_sub(60).clamp(MIN_H, 548),
         );
-        win.set_min_size(720, 456);
+        win.set_min_size(MIN_W, MIN_H);
         let search = ui::SearchField::new();
         search.set_placeholder(t(
             "Find a device or hardware ID",
@@ -189,8 +193,8 @@ impl Manager {
 
     fn layout(&self) {
         let (w, h) = self.win.get_size();
-        let (w, h) = (w.max(720), h.max(456));
-        let left = (w / 3).clamp(246, 420);
+        let (w, h) = (w.max(MIN_W), h.max(MIN_H));
+        let left = (w / 3).clamp(224, 420);
         let x = left + 36;
         let right = w - x - 20;
         place(&self.search, 14, 14, left - 40, 32);

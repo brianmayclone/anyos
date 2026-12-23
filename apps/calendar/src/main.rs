@@ -30,6 +30,18 @@ const SIDE: i32 = 222;
 const CORAL: u32 = 0xffe64a4f;
 const TOOLBAR_H: i32 = 66;
 const STATUS_H: i32 = 24;
+/// Below this width the date gets a row of its own above the buttons.
+const NARROW: i32 = 780;
+/// Below this height the list of calendars takes the place of the month.
+const MONTH_MIN_H: i32 = 372;
+/// Fits a screen of 1024x768 at 150 %.
+const MIN_W: u32 = 620;
+const MIN_H: u32 = 370;
+
+/// Top of the list of calendars in a sidebar of height `h`
+fn list_top(h: i32) -> i32 {
+    if h < MONTH_MIN_H { 16 } else { 62 + 6 * 26 + 18 }
+}
 const AUTO_SYNC_MS: u32 = 5 * 60 * 1000;
 
 pub struct App {
@@ -79,25 +91,28 @@ impl App {
         self.side.set_size(SIDE as u32, (h - 98).max(1) as u32);
 
         self.top.set_position(SIDE, 0);
-        self.top.set_size((w - SIDE) as u32, TOOLBAR_H as u32);
+        let narrow = w < NARROW;
+        let top_h = if narrow { TOOLBAR_H + 26 } else { TOOLBAR_H };
+        let row = if narrow { 52 } else { 18 };
+        self.top.set_size((w - SIDE) as u32, top_h as u32);
         let right = w - 16;
-        let seg_w = if w < 960 { 218 } else { 246 };
+        let seg_w = if narrow { (w - SIDE - 184).clamp(218, 246) as u32 } else if w < 960 { 218 } else { 246 };
         self.seg.set_size(seg_w, 30);
-        self.seg.set_position(right - seg_w as i32, 18);
-        let x = right - seg_w as i32 - 156;
-        self.prev.set_position(x, 18);
+        self.seg.set_position(right - seg_w as i32, row);
+        let x = if narrow { SIDE + 20 } else { right - seg_w as i32 - 156 };
+        self.prev.set_position(x, row);
         self.prev.set_size(28, 30);
-        self.today_btn.set_position(x + 32, 18);
+        self.today_btn.set_position(x + 32, row);
         self.today_btn.set_size(72, 30);
-        self.next.set_position(x + 108, 18);
+        self.next.set_position(x + 108, row);
         self.next.set_size(28, 30);
-        self.title.set_position(SIDE + 20, 17);
-        self.title_width = (x - SIDE - 25).max(1);
+        self.title.set_position(SIDE + 20, if narrow { 10 } else { 17 });
+        self.title_width = (if narrow { right - SIDE - 20 } else { x - SIDE - 25 }).max(1);
         self.title.set_size(self.title_width as u32, 34);
 
         let cw = (w - SIDE).max(100);
-        let ch = (h - TOOLBAR_H - STATUS_H).max(100);
-        self.canvas.set_position(SIDE, TOOLBAR_H);
+        let ch = (h - top_h - STATUS_H).max(100);
+        self.canvas.set_position(SIDE, top_h);
         self.canvas.set_size(cw as u32, ch as u32);
         self.status.set_position(SIDE + 12, h - STATUS_H + 3);
         self.status.set_size((cw - 24) as u32, 18);
@@ -141,59 +156,17 @@ impl App {
         c.fill_rect(w - 1, 0, 1, h as u32, tc.separator);
         self.upcoming.clear();
 
-        // Mini month.
-        let (y, m, _) = civil_from_days(self.mini_anchor);
-        c.draw_text(18, 8, tc.text, 1, 14, &format!("{} {}", month_name(m, de), y));
-        c.draw_text(w - 62, 6, tc.text_secondary, 1, 18, "‹");
-        c.draw_text(w - 34, 6, tc.text_secondary, 1, 18, "›");
-        let cell_w = (w - 20) / 7;
-        for wd in 0..7u32 {
-            let s: String = day_name(wd, de).chars().take(2).collect();
-            let tw = ui::measure_text(&s, 0, 10).0 as i32;
-            c.draw_text(10 + wd as i32 * cell_w + (cell_w - tw) / 2, 36, tc.text_secondary, 0, 10, &s);
-        }
-        let first = week_start(days_from_civil(y, m, 1));
-        let sel_start = match self.view.mode {
-            Mode::Week => week_start(self.view.anchor),
-            _ => self.view.anchor,
-        };
-        let sel_len = if self.view.mode == Mode::Week { 7 } else { 1 };
-        let mut busy = [None; 42];
-        for occ in self.data.occurrences(first, first + 42) {
-            let start = day_of(occ.start).max(first);
-            let end = day_of(occ.end - 1).min(first + 41);
-            for day in start..=end {
-                busy[(day-first) as usize].get_or_insert(self.data.color_of(self.data.events[occ.ev].cal));
-            }
-        }
-        for r in 0..6 {
-            for col in 0..7 {
-                let day = first + r * 7 + col;
-                let (_, dm, dn) = civil_from_days(day);
-                let cx = 10 + col as i32 * cell_w + cell_w / 2;
-                let cy = 62 + r as i32 * 26;
-                if day >= sel_start && day < sel_start + sel_len {
-                    c.fill_rect(10 + col as i32 * cell_w, cy - 11, cell_w as u32, 22, blend(tc.sidebar_bg, tc.accent, 40));
-                }
-                let mut col_txt = if dm == m { tc.text } else { tc.text_disabled };
-                if day == today {
-                    c.fill_circle(cx, cy, 11, CORAL);
-                    col_txt = 0xFFFFFFFF;
-                }
-                if let Some(color) = busy[(day-first) as usize] {
-                    c.fill_circle(cx, cy + 10, 2, color);
-                }
-                let s = format!("{}", dn);
-                let tw = ui::measure_text(&s, 0, 11).0 as i32;
-                c.draw_text(cx - tw / 2, cy - 7, col_txt, 0, 11, &s);
-            }
+        if h >= MONTH_MIN_H {
+            self.paint_month(today);
         }
 
         // Calendar list.
-        let y0 = 62 + 6 * 26 + 18;
+        let y0 = list_top(h);
         c.draw_text(18, y0, tc.text_secondary, 1, 12, if de { "Meine Kalender" } else { "My calendars" });
         c.draw_text(w - 34, y0 - 4, tc.text_secondary, 1, 20, "+");
-        c.fill_rect(16, y0 - 14, (w - 32) as u32, 1, tc.separator);
+        if h >= MONTH_MIN_H {
+            c.fill_rect(16, y0 - 14, (w - 32) as u32, 1, tc.separator);
+        }
         let mut bottom = y0 + 26;
         for (i, cal) in self.data.calendars.iter().enumerate() {
             let y = y0 + 26 + i as i32 * 28;
@@ -254,6 +227,60 @@ impl App {
         c.draw_text(18, h - 36, tc.text, 0, 13, if de { "Einstellungen" } else { "Settings" });
     }
 
+    /// The small month above the list of calendars
+    fn paint_month(&self, today: i64) {
+        let c = &self.side;
+        let tc = ui::theme::colors();
+        let w = SIDE;
+        let de = self.view.de;
+        let (y, m, _) = civil_from_days(self.mini_anchor);
+        c.draw_text(18, 8, tc.text, 1, 14, &format!("{} {}", month_name(m, de), y));
+        c.draw_text(w - 62, 6, tc.text_secondary, 1, 18, "‹");
+        c.draw_text(w - 34, 6, tc.text_secondary, 1, 18, "›");
+        let cell_w = (w - 20) / 7;
+        for wd in 0..7u32 {
+            let s: String = day_name(wd, de).chars().take(2).collect();
+            let tw = ui::measure_text(&s, 0, 10).0 as i32;
+            c.draw_text(10 + wd as i32 * cell_w + (cell_w - tw) / 2, 36, tc.text_secondary, 0, 10, &s);
+        }
+        let first = week_start(days_from_civil(y, m, 1));
+        let sel_start = match self.view.mode {
+            Mode::Week => week_start(self.view.anchor),
+            _ => self.view.anchor,
+        };
+        let sel_len = if self.view.mode == Mode::Week { 7 } else { 1 };
+        let mut busy = [None; 42];
+        for occ in self.data.occurrences(first, first + 42) {
+            let start = day_of(occ.start).max(first);
+            let end = day_of(occ.end - 1).min(first + 41);
+            for day in start..=end {
+                busy[(day-first) as usize].get_or_insert(self.data.color_of(self.data.events[occ.ev].cal));
+            }
+        }
+        for r in 0..6 {
+            for col in 0..7 {
+                let day = first + r * 7 + col;
+                let (_, dm, dn) = civil_from_days(day);
+                let cx = 10 + col as i32 * cell_w + cell_w / 2;
+                let cy = 62 + r as i32 * 26;
+                if day >= sel_start && day < sel_start + sel_len {
+                    c.fill_rect(10 + col as i32 * cell_w, cy - 11, cell_w as u32, 22, blend(tc.sidebar_bg, tc.accent, 40));
+                }
+                let mut col_txt = if dm == m { tc.text } else { tc.text_disabled };
+                if day == today {
+                    c.fill_circle(cx, cy, 11, CORAL);
+                    col_txt = 0xFFFFFFFF;
+                }
+                if let Some(color) = busy[(day-first) as usize] {
+                    c.fill_circle(cx, cy + 10, 2, color);
+                }
+                let s = format!("{}", dn);
+                let tw = ui::measure_text(&s, 0, 11).0 as i32;
+                c.draw_text(cx - tw / 2, cy - 7, col_txt, 0, 11, &s);
+            }
+        }
+    }
+
     fn side_click(&mut self, x: i32, y: i32) {
         let h = self.side.get_height() as i32;
         let w = SIDE;
@@ -264,7 +291,8 @@ impl App {
             }
         }
         // Mini-month navigation.
-        if y < 30 {
+        let month = h >= MONTH_MIN_H;
+        if month && y < 30 {
             if x > w - 70 && x < w - 44 {
                 self.mini_anchor = add_months(self.mini_anchor, -1);
             } else if x >= w - 44 {
@@ -274,7 +302,7 @@ impl App {
             return;
         }
         let cell_w = (w - 20) / 7;
-        if (50..50 + 6 * 26).contains(&y) && x >= 10 {
+        if month && (50..50 + 6 * 26).contains(&y) && x >= 10 {
             let (yy, mm, _) = civil_from_days(self.mini_anchor);
             let first = week_start(days_from_civil(yy, mm, 1));
             let col = ((x - 10) / cell_w).clamp(0, 6) as i64;
@@ -284,7 +312,7 @@ impl App {
             self.paint_side();
             return;
         }
-        let y0 = 62 + 6 * 26 + 18;
+        let y0 = list_top(h);
         if y >= y0 - 6 && y < y0 + 20 && x > w - 44 {
             AccountDlg::open(None);
             return;
@@ -513,10 +541,10 @@ fn main() {
     let de = anyos_std::i18n::lang() != "en";
 
     let (screen_w, screen_h) = ui::screen_size();
-    let width = screen_w.saturating_sub(48).clamp(800, 1200);
-    let height = screen_h.saturating_sub(158).clamp(488, 810);
+    let width = screen_w.saturating_sub(48).clamp(MIN_W, 1200);
+    let height = screen_h.saturating_sub(158).clamp(MIN_H, 810);
     let win = ui::Window::new(if de { "Kalender" } else { "Calendar" }, -1, -1, width, height);
-    win.set_min_size(800, 488);
+    win.set_min_size(MIN_W, MIN_H);
 
     let bar = ui::View::new();
     bar.set_color(tc.sidebar_bg);

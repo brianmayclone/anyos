@@ -306,8 +306,8 @@ impl AppState {
         self.rings.get_mut().clear();
         self.content.clear();
         let (w, h) = self.win.get_size();
-        let w = w.max(710);
-        let h = h.max(500);
+        let w = w.max(MIN_W);
+        let h = h.max(MIN_H);
         self.sidebar.position(h, self.tab);
         let inner = w - ui::SIDE;
         self.content.set_position(ui::SIDE as i32, 0);
@@ -476,7 +476,7 @@ fn show_progress(state: &mut AppState) {
         "Installing"
     };
     let (w, h) = state.win.get_size();
-    let width = w.max(710) - ui::SIDE - 48;
+    let width = w.max(MIN_W) - ui::SIDE - 48;
     let (offset, bar_width, fill, suffix) = match percent {
         Some(n) => (0, width, n, format!("  ·  {n}%")),
         None => {
@@ -498,7 +498,7 @@ fn show_progress(state: &mut AppState) {
     state.details.set_visible(true);
     state
         .progress
-        .set_position((ui::SIDE + 24 + offset) as i32, h.max(500) as i32 - 18);
+        .set_position((ui::SIDE + 24 + offset) as i32, h.max(MIN_H) as i32 - 18);
     state.progress.set_size(bar_width, 10);
     state.progress.set_state(fill);
     state.progress.set_visible(true);
@@ -738,14 +738,23 @@ fn select(tab: usize) {
     state.filter();
 }
 
+/// Fits a screen of 1024x768 at 150 %.
+const MIN_W: u32 = 620;
+const MIN_H: u32 = 370;
+
 fn main() {
     if !anyui::init() || !libhttp_client::init() {
         return;
     }
     anyos_std::i18n::init();
     let tc = anyui::theme::colors();
-    let win = anyui::Window::new(t("App Store"), -1, -1, 964, 644);
-    win.set_min_size(710, 500);
+    let (_, _, area_w, area_h) = anyui::work_area();
+    let win = anyui::Window::new(
+        t("App Store"), -1, -1,
+        area_w.saturating_sub(28).clamp(MIN_W, 964),
+        area_h.saturating_sub(48).clamp(MIN_H, 644),
+    );
+    win.set_min_size(MIN_W, MIN_H);
     let sidebar = ui::Sidebar::new(&win);
     let content = anyui::View::new();
     content.set_color(tc.window_bg);
