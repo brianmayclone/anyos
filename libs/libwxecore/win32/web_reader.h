@@ -10,7 +10,7 @@ struct Reader {
     const u8 *data;
     u8 *decoded, *owned;
     u32 size, pos, type;
-    int ready, root_seen, fragment;
+    int ready, root_seen, fragment, raw;
     u32 max_depth, max_attributes, max_namespaces, stream_limit;
     ReadProc source;
     void *source_state;
@@ -78,7 +78,7 @@ static void clear_input(Reader *r) {
     r->data = NULL;
     r->source = NULL;
     r->size = r->pos = r->depth = r->binding_count = r->count = r->text_pos = r->attribute = r->carried = 0;
-    r->ready = r->root_seen = 0;
+    r->ready = r->root_seen = r->raw = 0;
     r->type = 0;
 }
 __declspec(dllexport) void WsFreeReader(Reader *r) {
@@ -554,6 +554,13 @@ API WsReadBytes(Reader *r, void *buffer, u32 cap, u32 *done, WebError *e) {
     if (!r || !done || (cap && !buffer)) return bad_argument(e);
     u8 *out = buffer;
     *done = 0;
+    if (r->raw) {
+        TRY(load(r, e));
+        *done = cap < r->size - r->pos ? cap : r->size - r->pos;
+        copy(out, r->data + r->pos, *done);
+        r->pos += *done;
+        return 0;
+    }
     while (*done < cap) {
         if (r->carried) {
             out[(*done)++] = r->carry[0];

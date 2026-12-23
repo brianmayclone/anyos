@@ -276,4 +276,4 @@ API WsCreateXmlBuffer(WebHeap *h, const Property *props, u32 count, XmlBuffer **
 #include "web_reader.h"
 #include "web_writer.h"
 #include "web_types.h"
-static u32 read_fault(Reader *r, WebHeap *h, void *out, WebError *e) { return fail(e, WS_UNSUPPORTED, "Faults are not supported."); }
+#include "web_soap.h"

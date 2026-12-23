@@ -12,7 +12,7 @@ struct Writer {
     Declared *bindings;
     u32 count, binding_cap;
     WebHeap *names;
-    int ready, open, attribute, cdata, declaration, fragment, expand;
+    int ready, open, attribute, cdata, declaration, fragment, expand, raw;
     XmlBuffer *target;
     WriteProc sink;
     void *sink_state;
@@ -107,7 +107,7 @@ API WsCreateWriter(const Property *props, u32 count, Writer **out, WebError *e) 
 static void clear_output(Writer *w) {
     WsResetHeap(w->names, NULL);
     w->size = w->flushed = w->depth = w->count = w->carried = 0;
-    w->ready = w->open = w->attribute = w->cdata = 0;
+    w->ready = w->open = w->attribute = w->cdata = w->raw = 0;
     w->target = NULL;
     w->sink = NULL;
 }
@@ -323,6 +323,7 @@ API WsWriteChars(Writer *w, const u16 *p, u32 n, WebError *e) {
 }
 API WsWriteBytes(Writer *w, const void *bytes, u32 n, WebError *e) {
     if (!w || (n && !bytes)) return bad_argument(e);
+    if (w->raw && w->ready) return put(w, bytes, n, e);
     if (w->cdata) return fail(e, WS_OPERATION, "Bytes are not allowed in a CDATA section.");
     if (!w->carried) TRY(begin_content(w, e));
     for (const u8 *p = bytes; n; --n) {

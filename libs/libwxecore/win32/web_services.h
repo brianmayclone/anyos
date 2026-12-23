@@ -107,3 +107,6 @@ typedef struct { Name *local, *ns; u32 type; const void *description; } Element;
 typedef struct { Name local, ns; Utf8Text *value; } AnyAttribute;
 typedef struct { AnyAttribute *attributes; u32 count; } AnyAttributes;
 typedef struct { Wide url; XmlBuffer *headers, *extensions; void *identity; } Endpoint;
+typedef struct FaultCode { QName value; struct FaultCode *sub; } FaultCode;
+typedef struct { Wide text, language; } FaultReason;
+typedef struct Fault { FaultCode *code; FaultReason *reasons; u32 count; Wide actor, node; XmlBuffer *detail; } Fault;

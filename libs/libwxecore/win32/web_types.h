@@ -7,7 +7,7 @@ static u32 scalar_size(u32 type) {
         [T_GUID] = 16, [T_UNIQUE_ID] = sizeof(UniqueId), [T_STRING] = sizeof(Wide), [T_WSZ] = sizeof(void *),
         [T_BYTES] = sizeof(Bytes), [T_XML_STRING] = sizeof(Name), [T_QNAME] = sizeof(QName),
         [T_XML_BUFFER] = sizeof(void *), [T_DESCRIPTION] = sizeof(void *), [T_ENDPOINT] = sizeof(Endpoint),
-        [T_ENUM] = 4, [T_DURATION] = sizeof(Duration), [T_ANY_ATTRIBUTES] = sizeof(AnyAttributes)
+        [T_ENUM] = 4, [T_DURATION] = sizeof(Duration), [T_ANY_ATTRIBUTES] = sizeof(AnyAttributes), [T_FAULT] = sizeof(Fault)
     };
     return type < COUNT(sizes) ? sizes[type] : 0;
 }
@@ -521,7 +521,6 @@ static u32 read_type(Reader *r, u32 mapping, u32 type, const void *d, u32 option
         return WsReadEndElement(r, e);
     }
     u32 need = type_size(type, d);
-    if (type == T_FAULT) need = size && !pointer ? size : 64;
     if (!need || !out || size != (pointer ? sizeof(void *) : need)) return bad_argument(e);
     clear(out, size);
     if (element) {

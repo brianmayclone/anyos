@@ -26,6 +26,7 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/web_reader.h");
     println!("cargo:rerun-if-changed=win32/web_writer.h");
     println!("cargo:rerun-if-changed=win32/web_types.h");
+    println!("cargo:rerun-if-changed=win32/web_soap.h");
     println!("cargo:rerun-if-changed=win32/http_cookies.h");
     println!("cargo:rerun-if-changed=win32/http_internet.h");
     println!("cargo:rerun-if-changed=win32/session.h");

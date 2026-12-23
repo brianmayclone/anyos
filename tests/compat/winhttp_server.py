@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""HTTP peer for windows_winhttp.c and windows_internet.c. Run on the host: winhttp_server.py [PORT]"""
-import sys, time
+"""HTTP peer for windows_winhttp.c, windows_internet.c and windows_soap.c. Run on the host: winhttp_server.py [PORT]"""
+import re, sys, time
+from xml.etree import ElementTree
+from xml.sax.saxutils import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -21,11 +23,43 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
+    def soap(self, body):
+        """Echo of a string and a number; the text "fault" returns a fault."""
+        new = self.path == "/soap12"
+        ns = "http://www.w3.org/2003/05/soap-envelope" if new else "http://schemas.xmlsoap.org/soap/envelope/"
+        kind = self.headers.get("Content-Type", "")
+        action = re.search(r'action="([^"]*)"', kind) if new else re.search('"(.*)"', self.headers.get("SOAPAction", ""))
+        tree = ElementTree.fromstring(body)
+        call = tree.find(f"{{{ns}}}Body/{{urn:echo}}Echo")
+        text, number = call.findtext("{urn:echo}text"), int(call.findtext("{urn:echo}number"))
+        good = action and action[1] == "urn:echo/Echo" and kind.startswith("application/soap+xml" if new else "text/xml")
+        extra = tree.findtext(f"{{{ns}}}Header/{{urn:echo}}Token", "-")
+        address = "{http://www.w3.org/2005/08/addressing}"
+        if new:
+            good = good and tree.findtext(f"{{{ns}}}Header/{address}Action") == "urn:echo/Echo"
+            good = good and tree.findtext(f"{{{ns}}}Header/{address}MessageID", "").startswith("urn:uuid:")
+        status = 200
+        if not good:
+            text, status = "bad request", 400
+        if text == "fault":
+            status, detail = 500, "<e:Problem xmlns:e='urn:echo'><e:number>7</e:number></e:Problem>"
+            answer = (f"<s:Fault><s:Code><s:Value>s:Sender</s:Value><s:Subcode><s:Value xmlns:q='urn:q'>q:Deep</s:Value></s:Subcode></s:Code>"
+                      f"<s:Reason><s:Text xml:lang='de'>Nein</s:Text></s:Reason><s:Detail>{detail}</s:Detail></s:Fault>" if new else
+                      f"<s:Fault><faultcode>s:Client</faultcode><faultstring>Nein</faultstring><detail>{detail}</detail></s:Fault>")
+        else:
+            probe = self.headers.get("X-Probe", "-")
+            answer = (f"<EchoResponse xmlns='urn:echo'><text>{escape(f"{text}|{extra}|{probe}")}</text>"
+                      f"<number>{number + 1}</number></EchoResponse>")
+        self.answer(status, (f"<?xml version='1.0' encoding='utf-8'?><s:Envelope xmlns:s='{ns}'><s:Header><Seen xmlns='urn:echo'/></s:Header>"
+                             f"<s:Body>{answer}</s:Body></s:Envelope>").encode(), X_Answer="42")
+
     def handle_any(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         path = self.path
         echo = f"{self.command} {path} {self.headers.get('X-Probe', '-')} ".encode() + body
-        if path == "/moved":
+        if path in ("/soap", "/soap12"):
+            self.soap(body)
+        elif path == "/moved":
             self.answer(302, Location="/dir/page?x=1#part")
         elif path == "/dir/page?x=1":
             self.answer(301, Location="other")
