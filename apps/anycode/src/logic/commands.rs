@@ -2755,8 +2755,10 @@ fn close_confirmed(index: usize) {
     if index >= s.file_mgr.count() {
         return;
     }
+    let path = s.file_mgr.files[index].path.clone();
     s.editor_view.remove_editor(index);
     let new_active = s.file_mgr.remove(index);
+    super::webviews::tab_closed(&path);
     if s.file_mgr.count() > 0 {
         s.editor_view.set_active(new_active);
         s.editor_view
@@ -2767,6 +2769,11 @@ fn close_confirmed(index: usize) {
     }
     update_status();
     persist_session();
+}
+
+/// An extension closes the tab of its page.
+pub fn close_page_tab(index: usize) {
+    close_confirmed(index);
 }
 
 /// Reads the project folder again.
@@ -2873,6 +2880,9 @@ pub fn save_path(file: &str) -> bool {
 }
 
 fn save_index(s: &mut AppState, index: usize) {
+    if s.file_mgr.files.get(index).is_some_and(|f| super::webviews::title(&f.path).is_some()) {
+        return;
+    }
     if !s.editor_view.is_text_editor(index) {
         s.status
             .set_analysis_status("This viewer does not edit text content");
@@ -3570,7 +3580,14 @@ pub fn update_status() {
             }),
         );
     }
-    if let Some(f) = s.file_mgr.active_file() {
+    if let Some(title) = s.file_mgr.active_file().and_then(|f| super::webviews::title(&f.path)) {
+        s.status.set_filename(title);
+        s.status.set_page(true);
+        s.editor_view.set_breadcrumb(title);
+    } else if let Some(f) = s.file_mgr.active_file() {
+        s.status.set_page(false);
+        let (line, column) = s.editor_view.get_cursor(s.file_mgr.active);
+        s.status.set_cursor(line, column);
         let filename = path::basename(&f.path);
         s.status.set_filename(filename);
         let lang = language::language_for_filename(filename);
@@ -3961,6 +3978,7 @@ pub fn persist_session() {
     s.config.session_active_file = s
         .file_mgr
         .active_file()
+        .filter(|f| !f.is_untitled)
         .map(|f| f.path.clone())
         .unwrap_or_else(String::new);
     s.config.save_workspace();
@@ -3989,6 +4007,7 @@ fn reset_workspace_views() {
     s.status.set_analysis_status("");
     crate::stop_live_check_timer();
 
+    super::webviews::ended();
     while s.file_mgr.count() > 0 {
         s.editor_view.remove_editor(s.file_mgr.count() - 1);
         s.file_mgr.remove(s.file_mgr.count() - 1);

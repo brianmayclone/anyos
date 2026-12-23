@@ -151,7 +151,7 @@ class Colors {
 
   /** Colours for the editor itself and for files without a grammar. */
   palette() {
-    if (!this.theme) return { editor: null, kinds: null };
+    if (!this.theme) return { editor: null, kinds: null, colors: null };
     const { colors, rules, dark } = this.theme;
     const first = rules.find((r) => !r.scope && r.settings);
     const c = { ...colors };
@@ -171,7 +171,7 @@ class Colors {
     for (const [kind, scopes] of Object.entries(KINDS)) {
       kinds[kind] = scopes.map((s) => solid(this.color(rules, s), below)).find(Boolean) || editor.text;
     }
-    return { editor, kinds };
+    return { editor, kinds, colors: c, dark };
   }
 
   hex(color) {

@@ -282,11 +282,10 @@ function create(host, extension) {
       return new t.Disposable(() => view.detach());
     },
     createTreeView: (name, options) => host.views.register(extension, name, options.treeDataProvider).api(),
-    registerWebviewViewProvider: () => new t.Disposable(),
-    createWebviewPanel() {
-      message(2)(`${extension.name} wants to show a page of its own. anyCode cannot do that yet.`);
-      return withDispose(host, 'window.createWebviewPanel');
-    },
+    registerWebviewViewProvider: (name, provider) => host.webviews.provide(extension, name, provider),
+    createWebviewPanel: (type, title, place, options) => host.webviews.panel(extension, type, title, place, options),
+    // Pages are not opened again after a restart.
+    registerWebviewPanelSerializer: () => new t.Disposable(),
   });
 
   const workspace = complete(host, 'workspace', {

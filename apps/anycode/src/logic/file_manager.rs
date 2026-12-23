@@ -61,6 +61,18 @@ impl FileManager {
         (idx, p)
     }
 
+    /// Adds a tab that shows no file. Returns its index.
+    pub fn add_page(&mut self, name: &str) -> usize {
+        self.files.push(OpenFileData {
+            path: String::from(name),
+            stamp: None,
+            modified: false,
+            is_untitled: true,
+            version: 1,
+        });
+        self.files.len() - 1
+    }
+
     /// Set the active tab index.
     pub fn set_active(&mut self, index: usize) {
         if index < self.files.len() {

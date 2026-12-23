@@ -68,6 +68,8 @@ enum EditorTab {
     Designer { surface: DesignerSurface },
     Storyboard { surface: StoryboardSurface },
     Image { panel: ui::View },
+    /// A page of an extension. It belongs to `webviews`.
+    Page { panel: ui::View },
 }
 
 /// Manages the tab bar and TextEditor instances (UI layer).
@@ -250,6 +252,13 @@ impl EditorView {
         idx
     }
 
+    /// Adds a tab for a page of an extension.
+    pub fn add_page(&mut self, panel: &ui::View) {
+        panel.set_visible(false);
+        self.panel.add(panel);
+        self.editors.push(EditorTab::Page { panel: panel.clone() });
+    }
+
     fn create_image_viewer(&self, file_path: &str, content: Option<&[u8]>) -> ui::View {
         let tc = ui::theme::colors();
         let panel = ui::View::new();
@@ -322,8 +331,11 @@ impl EditorView {
         self.tab_bar.set_state(active as u32);
         for (i, label) in labels.split('|').filter(|l| !l.is_empty()).enumerate() {
             let name = label.trim_end_matches(" *");
-            let (glyph, tint) = super::sidebar::file_symbol(name)
-                .unwrap_or(("file-text", ui::theme::colors().text_secondary));
+            let tc = ui::theme::colors();
+            let (glyph, tint) = match self.editors.get(i) {
+                Some(EditorTab::Page { .. }) => ("browser", tc.accent),
+                _ => super::sidebar::file_symbol(name).unwrap_or(("file-text", tc.text_secondary)),
+            };
             if let Some(icon) = ui::Icon::system(glyph, ui::IconType::Outline, tint, 16) {
                 self.tab_bar
                     .set_tab_icon(i as u32, &icon.pixels, icon.width, icon.height);
@@ -416,7 +428,7 @@ impl EditorView {
                 EditorTab::Text { editor } => editor.get_text(buf),
                 EditorTab::Designer { .. } => 0,
                 EditorTab::Storyboard { .. } => 0,
-                EditorTab::Image { .. } => 0,
+                EditorTab::Image { .. } | EditorTab::Page { .. } => 0,
             }
         } else {
             0
@@ -430,7 +442,7 @@ impl EditorView {
                 EditorTab::Text { editor } => editor.cursor(),
                 EditorTab::Designer { .. } => (0, 0),
                 EditorTab::Storyboard { .. } => (0, 0),
-                EditorTab::Image { .. } => (0, 0),
+                EditorTab::Image { .. } | EditorTab::Page { .. } => (0, 0),
             }
         } else {
             (0, 0)
@@ -449,7 +461,7 @@ impl EditorView {
             EditorTab::Text { editor } => Some(editor),
             EditorTab::Designer { .. } => None,
             EditorTab::Storyboard { .. } => None,
-            EditorTab::Image { .. } => None,
+            EditorTab::Image { .. } | EditorTab::Page { .. } => None,
         })
     }
 
@@ -519,7 +531,7 @@ impl EditorTab {
             EditorTab::Text { editor } => editor.set_visible(visible),
             EditorTab::Designer { surface } => surface.set_visible(visible),
             EditorTab::Storyboard { surface } => surface.set_visible(visible),
-            EditorTab::Image { panel } => panel.set_visible(visible),
+            EditorTab::Image { panel } | EditorTab::Page { panel } => panel.set_visible(visible),
         }
     }
 
@@ -529,6 +541,7 @@ impl EditorTab {
             EditorTab::Designer { surface } => surface.remove(),
             EditorTab::Storyboard { surface } => surface.remove(),
             EditorTab::Image { panel } => panel.remove(),
+            EditorTab::Page { .. } => {}
         }
     }
 }

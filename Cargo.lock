@@ -185,9 +185,13 @@ dependencies = [
  "libai",
  "libanyui_client",
  "libconf_schema",
+ "libfont_client",
  "libhttp_client",
+ "libimage_client",
  "libkeyring",
+ "libsvg_client",
  "libterminal",
+ "libwebview",
 ]
 
 [[package]]

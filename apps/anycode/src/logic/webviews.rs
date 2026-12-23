@@ -1,0 +1,487 @@
+// Copyright (c) 2024-2026 Mike Strathmann
+// SPDX-License-Identifier: MIT
+//! Pages that extensions show, in tabs and in the side bar. The other end is
+//! `extension-host/webviews.js`.
+
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use anyos_std::i18n::t;
+use anyos_std::json::Value;
+use libanyui_client as ui;
+
+use super::{commands, extensions, lsp, page_worker};
+use crate::app;
+use crate::ui::web_page::{WebPage, Wish};
+
+/// Before the name in the path of a tab.
+const TAB: &str = "page:";
+const MOST: usize = 32;
+/// Name of the log for what pages report.
+const LOG: &str = "Pages";
+
+struct Entry {
+    number: u32,
+    page: Box<WebPage>,
+    /// View of the side bar. Empty for a tab.
+    view: String,
+    state: String,
+    shown: bool,
+}
+
+#[derive(Default)]
+pub struct WebViews {
+    all: Vec<Entry>,
+    timer: u32,
+    pace: u32,
+    ready: bool,
+    /// Colours of the theme that an extension brings.
+    theme: Vec<(String, String)>,
+    light: bool,
+}
+
+fn state() -> &'static mut WebViews {
+    &mut app().webviews
+}
+
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or("")
+}
+
+fn number(id: &str) -> Option<u32> {
+    id.strip_prefix("page")?.parse().ok()
+}
+
+pub fn by_number(number: u32) -> Option<&'static mut WebPage> {
+    state().all.iter_mut().find(|e| e.number == number).map(|e| &mut *e.page)
+}
+
+/// The page that a tab shows, from the path of the tab.
+fn of_tab(path: &str) -> Option<&str> {
+    path.strip_prefix(TAB)?.split_once('/').map(|x| x.0)
+}
+
+/// What stands in the tab of a page. None for files.
+pub fn title(path: &str) -> Option<&str> {
+    path.strip_prefix(TAB)?.split_once('/').map(|x| x.1)
+}
+
+fn tab_path(id: &str, title: &str) -> String {
+    // A bar would divide the tab.
+    let title = title.replace(['/', '|'], " ");
+    let title = if title.trim().is_empty() { t("Page") } else { title.trim() };
+    format!("{TAB}{id}/{title}")
+}
+
+fn tell(name: &'static str, id: &str, more: &[(&str, Value)]) {
+    let mut all = alloc::vec![("id", Value::from(id))];
+    all.extend(more.iter().cloned());
+    extensions::send(alloc::vec![(name, lsp::object(&all))]);
+}
+
+fn log(line: &str) {
+    extensions::told("anycode/output", &lsp::object(&[("channel", LOG.into()), ("text", format!("{line}\n").as_str().into())]));
+}
+
+pub fn told(method: &str, params: &Value) {
+    let id = text(&params["id"]);
+    let Some(number) = number(id) else { return };
+    if method == "anycode/pageOpen" {
+        return open(id, number, params);
+    }
+    let Some(at) = state().all.iter().position(|e| e.number == number) else { return };
+    match method {
+        "anycode/pageLoad" => {
+            let roots = params["roots"].as_array().map_or(&[][..], |a| &a[..]);
+            page_worker::open_folders(id, Some(roots.iter().map(|r| String::from(text(r))).collect()));
+            let colors = colors(!state().all[at].view.is_empty());
+            let entry = &mut state().all[at];
+            entry.page.load(text(&params["html"]), params["scripts"].as_bool() == Some(true), &colors, &entry.state);
+        }
+        "anycode/pagePost" => state().all[at].page.post(params["message"].to_json_string()),
+        "anycode/pageTitle" => {
+            if let Some(tab) = tab_of(id) {
+                let s = app();
+                s.file_mgr.files[tab].path = tab_path(id, text(&params["title"]));
+                s.editor_view.update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
+                commands::update_status();
+            }
+        }
+        "anycode/pageReveal" => match tab_of(id) {
+            Some(tab) => commands::activate_tab(tab),
+            None => app().views_panel.show_page(Some(&state().all[at].page.holder)),
+        },
+        "anycode/pageClose" => match tab_of(id) {
+            Some(tab) => {
+                forget(id);
+                commands::close_page_tab(tab);
+            }
+            None => forget(id),
+        },
+        _ => {}
+    }
+    hurry();
+}
+
+fn tab_of(id: &str) -> Option<usize> {
+    app().file_mgr.files.iter().position(|f| of_tab(&f.path) == Some(id))
+}
+
+fn open(id: &str, number: u32, params: &Value) {
+    let s = app();
+    if !state().ready {
+        state().ready = true;
+        state().light = ui::theme::is_light();
+        libsvg_client::init();
+    }
+    if state().all.len() >= MOST || by_number(number).is_some() {
+        return tell("anycode/pageClosed", id, &[]);
+    }
+    let page = WebPage::new(id, number);
+    let view = String::from(text(&params["view"]));
+    let holder = page.holder.clone();
+    state().all.push(Entry { number, page, view: view.clone(), state: String::new(), shown: true });
+    if view.is_empty() {
+        s.welcome.hide();
+        let before = s.file_mgr.active;
+        let had = s.file_mgr.count() > 0;
+        let index = s.file_mgr.add_page(&tab_path(id, text(&params["title"])));
+        s.editor_view.add_page(&holder);
+        s.editor_view.update_tab_labels(&s.file_mgr.tab_labels(), index);
+        let focus = params["focus"].as_bool() != Some(false) || !had;
+        commands::activate_tab(if focus { index } else { before });
+    } else {
+        s.views_panel.add_page(&holder);
+        s.views_panel.show_page((s.views_panel.shown == view).then_some(&holder));
+    }
+    hurry();
+}
+
+/// Drops a page. What the extension knows is not changed.
+fn forget(id: &str) {
+    if let Some(at) = state().all.iter().position(|e| e.page.id == id) {
+        let entry = state().all.remove(at);
+        if !entry.view.is_empty() && app().views_panel.shown == entry.view {
+            app().views_panel.show_page(None);
+        }
+    }
+}
+
+/// The user has closed a tab.
+pub fn tab_closed(path: &str) {
+    if let Some(id) = of_tab(path) {
+        if state().all.iter().any(|e| e.page.id == id) {
+            forget(id);
+            tell("anycode/pageClosed", id, &[]);
+        }
+    }
+}
+
+/// The view of the side bar that the user looks at, if it is a page.
+pub fn look_at(view: &str) {
+    let found = state().all.iter().find(|e| !e.view.is_empty() && e.view == view);
+    app().views_panel.show_page(found.map(|e| &e.page.holder));
+    hurry();
+}
+
+/// The extensions have ended, and with them whoever fills the pages.
+pub fn ended() {
+    while let Some(entry) = state().all.last() {
+        let id = entry.page.id.clone();
+        let tab = tab_of(&id);
+        forget(&id);
+        if let Some(tab) = tab {
+            commands::close_page_tab(tab);
+        }
+    }
+}
+
+// ── Colours ──
+
+fn css(color: u32) -> String {
+    match color >> 24 {
+        0xFF => format!("#{:06x}", color & 0xFF_FFFF),
+        alpha => format!("#{:06x}{alpha:02x}", color & 0xFF_FFFF),
+    }
+}
+
+/// The colours that pages know by name: ours, then those of the theme.
+fn colors(side: bool) -> Vec<(String, String)> {
+    let tc = ui::theme::colors();
+    let light = ui::theme::is_light();
+    let on_accent = 0xFFFF_FFFF;
+    let back = if side { tc.sidebar_bg } else { tc.editor_bg };
+    let list: &[(&str, u32)] = &[
+        ("foreground", tc.text),
+        ("disabledForeground", tc.text_disabled),
+        ("descriptionForeground", tc.text_secondary),
+        ("errorForeground", tc.destructive),
+        ("icon-foreground", tc.text_secondary),
+        ("focusBorder", tc.input_focus),
+        ("contrastBorder", 0),
+        ("widget-shadow", 0x4000_0000),
+        ("widget-border", tc.card_border),
+        ("selection-background", tc.selection),
+        ("textLink-foreground", tc.accent),
+        ("textLink-activeForeground", tc.accent_hover),
+        ("textBlockQuote-background", tc.card_bg),
+        ("textBlockQuote-border", tc.accent),
+        ("textCodeBlock-background", tc.card_bg),
+        ("textPreformat-foreground", tc.text),
+        ("textPreformat-background", tc.card_bg),
+        ("textSeparator-foreground", tc.separator),
+        ("button-background", tc.accent),
+        ("button-foreground", on_accent),
+        ("button-hoverBackground", tc.accent_hover),
+        ("button-border", 0),
+        ("button-secondaryBackground", tc.control_bg),
+        ("button-secondaryForeground", tc.text),
+        ("button-secondaryHoverBackground", tc.control_hover),
+        ("checkbox-background", tc.input_bg),
+        ("checkbox-foreground", tc.text),
+        ("checkbox-border", tc.input_border),
+        ("dropdown-background", tc.input_bg),
+        ("dropdown-listBackground", tc.input_bg),
+        ("dropdown-foreground", tc.text),
+        ("dropdown-border", tc.input_border),
+        ("input-background", tc.input_bg),
+        ("input-foreground", tc.text),
+        ("input-border", tc.input_border),
+        ("input-placeholderForeground", tc.text_disabled),
+        ("inputOption-activeBackground", tc.selection),
+        ("inputOption-activeBorder", tc.accent),
+        ("inputOption-activeForeground", tc.text),
+        ("inputValidation-errorBackground", tc.card_bg),
+        ("inputValidation-errorBorder", tc.destructive),
+        ("inputValidation-warningBackground", tc.card_bg),
+        ("inputValidation-warningBorder", tc.warning),
+        ("inputValidation-infoBackground", tc.card_bg),
+        ("inputValidation-infoBorder", tc.accent),
+        ("badge-background", tc.accent),
+        ("badge-foreground", on_accent),
+        ("progressBar-background", tc.accent),
+        ("scrollbar-shadow", 0),
+        ("scrollbarSlider-background", tc.scrollbar),
+        ("scrollbarSlider-hoverBackground", tc.scrollbar),
+        ("scrollbarSlider-activeBackground", tc.scrollbar),
+        ("editor-background", tc.editor_bg),
+        ("editor-foreground", tc.text),
+        ("editor-selectionBackground", tc.editor_selection),
+        ("editor-inactiveSelectionBackground", tc.editor_selection),
+        ("editor-lineHighlightBackground", tc.editor_line_hl),
+        ("editor-findMatchBackground", tc.selection),
+        ("editor-findMatchHighlightBackground", tc.selection),
+        ("editorCursor-foreground", tc.text),
+        ("editorLineNumber-foreground", tc.text_disabled),
+        ("editorLineNumber-activeForeground", tc.text_secondary),
+        ("editorWidget-background", tc.card_bg),
+        ("editorWidget-foreground", tc.text),
+        ("editorWidget-border", tc.card_border),
+        ("editorHoverWidget-background", tc.card_bg),
+        ("editorHoverWidget-foreground", tc.text),
+        ("editorHoverWidget-border", tc.card_border),
+        ("editorGroup-border", tc.separator),
+        ("editorGroupHeader-tabsBackground", tc.toolbar_bg),
+        ("editorError-foreground", tc.destructive),
+        ("editorWarning-foreground", tc.warning),
+        ("editorInfo-foreground", tc.accent),
+        ("sideBar-background", tc.sidebar_bg),
+        ("sideBar-foreground", tc.text),
+        ("sideBar-border", tc.separator),
+        ("sideBarTitle-foreground", tc.text_secondary),
+        ("sideBarSectionHeader-background", tc.sidebar_bg),
+        ("sideBarSectionHeader-foreground", tc.text),
+        ("sideBarSectionHeader-border", tc.separator),
+        ("panel-background", tc.editor_bg),
+        ("panel-border", tc.separator),
+        ("panelTitle-activeForeground", tc.text),
+        ("panelTitle-inactiveForeground", tc.text_secondary),
+        ("tab-activeBackground", tc.editor_bg),
+        ("tab-activeForeground", tc.text),
+        ("tab-inactiveBackground", tc.tab_inactive_bg),
+        ("tab-inactiveForeground", tc.text_secondary),
+        ("tab-border", tc.separator),
+        ("list-hoverBackground", tc.control_hover),
+        ("list-hoverForeground", tc.text),
+        ("list-activeSelectionBackground", tc.selection),
+        ("list-activeSelectionForeground", tc.text),
+        ("list-inactiveSelectionBackground", tc.control_bg),
+        ("list-inactiveSelectionForeground", tc.text),
+        ("list-focusBackground", tc.selection),
+        ("list-highlightForeground", tc.accent),
+        ("menu-background", tc.card_bg),
+        ("menu-foreground", tc.text),
+        ("menu-selectionBackground", tc.selection),
+        ("menu-selectionForeground", tc.text),
+        ("menu-border", tc.card_border),
+        ("quickInput-background", tc.card_bg),
+        ("quickInput-foreground", tc.text),
+        ("notifications-background", tc.card_bg),
+        ("notifications-foreground", tc.text),
+        ("statusBar-background", tc.toolbar_bg),
+        ("statusBar-foreground", tc.text_secondary),
+        ("titleBar-activeBackground", tc.toolbar_bg),
+        ("titleBar-activeForeground", tc.text),
+        ("toolbar-hoverBackground", tc.control_hover),
+        ("keybindingLabel-background", tc.control_bg),
+        ("keybindingLabel-foreground", tc.text),
+        ("keybindingLabel-border", tc.card_border),
+        ("charts-foreground", tc.text),
+        ("charts-lines", tc.text_disabled),
+        ("charts-red", tc.destructive),
+        ("charts-blue", tc.accent),
+        ("charts-yellow", tc.warning),
+        ("charts-orange", if light { 0xFFA8_5910 } else { 0xFFFF_B269 }),
+        ("charts-green", tc.success),
+        ("charts-purple", if light { 0xFF76_41AB } else { 0xFFBE_96F7 }),
+        ("gitDecoration-addedResourceForeground", tc.success),
+        ("gitDecoration-modifiedResourceForeground", tc.warning),
+        ("gitDecoration-deletedResourceForeground", tc.destructive),
+        ("gitDecoration-untrackedResourceForeground", tc.success),
+        ("diffEditor-insertedTextBackground", tc.success & 0xFF_FFFF | 0x3300_0000),
+        ("diffEditor-removedTextBackground", tc.destructive & 0xFF_FFFF | 0x3300_0000),
+    ];
+    let mut all: Vec<(String, String)> = list
+        .iter()
+        .filter(|(_, c)| *c != 0)
+        .map(|(name, c)| (format!("--vscode-{name}"), css(*c)))
+        .collect();
+    let size = format!("{}px", app().config.font_size);
+    for (name, value) in [
+        ("font-family", "sans-serif"),
+        ("font-size", "13px"),
+        ("font-weight", "normal"),
+        ("editor-font-family", "monospace"),
+        ("editor-font-size", size.as_str()),
+        ("editor-font-weight", "normal"),
+    ] {
+        all.push((format!("--vscode-{name}"), String::from(value)));
+    }
+    all.push((String::from("--anycode-page-background"), css(back)));
+    for (name, value) in &state().theme {
+        match all.iter_mut().find(|(n, _)| n == name) {
+            Some(known) => known.1.clone_from(value),
+            None => all.push((name.clone(), value.clone())),
+        }
+    }
+    let place = if side { "--vscode-sideBar-background" } else { "--vscode-editor-background" };
+    if let Some((_, value)) = state().theme.iter().find(|(n, _)| n == place) {
+        let value = value.clone();
+        all.iter_mut().filter(|(n, _)| n == "--anycode-page-background").for_each(|x| x.1.clone_from(&value));
+    }
+    all
+}
+
+/// Another theme was chosen.
+pub fn set_theme(params: &Value) {
+    let good = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.';
+    state().theme = params["colors"]
+        .as_object()
+        .into_iter()
+        .flat_map(|o| o.iter())
+        .filter(|(name, value)| {
+            let value = text(value);
+            name.chars().all(good) && value.starts_with('#') && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        })
+        .map(|(name, value)| (format!("--vscode-{}", name.replace('.', "-")), String::from(text(value))))
+        .collect();
+    dress();
+}
+
+fn dress() {
+    for i in 0..state().all.len() {
+        let colors = colors(!state().all[i].view.is_empty());
+        state().all[i].page.dress(&colors);
+    }
+    hurry();
+}
+
+// ── The clock ──
+
+extern "C" fn stop(timer: u64) {
+    ui::kill_timer(timer as u32);
+}
+
+extern "C" fn tick(_: u32, _: u32, _: u64) {
+    turn();
+}
+
+/// Something is due now.
+pub fn hurry() {
+    if !state().all.is_empty() {
+        pace(16);
+    }
+}
+
+fn pace(ms: u32) {
+    let s = state();
+    if s.timer != 0 && s.pace == ms {
+        return;
+    }
+    if s.timer != 0 {
+        // Not from inside its own call.
+        ui::marshal_dispatch(stop, s.timer as u64);
+        s.timer = 0;
+    }
+    s.pace = ms;
+    if ms != 0 {
+        s.timer = ui::set_timer_raw(ms, tick, 0);
+    }
+}
+
+pub fn turn() {
+    let s = app();
+    for (page, kind, body) in page_worker::letters() {
+        let Some(entry) = state().all.iter_mut().find(|e| e.page.id == page) else { continue };
+        match kind.as_str() {
+            "state" => entry.state = String::from_utf8(body).unwrap_or_default(),
+            "message" => {
+                if let Some(message) = core::str::from_utf8(&body).ok().and_then(|b| Value::parse(b).ok()) {
+                    tell("anycode/pageMessage", &page, &[("message", message)]);
+                }
+            }
+            _ => {}
+        }
+    }
+    let light = ui::theme::is_light();
+    if state().light != light && !state().all.is_empty() {
+        state().light = light;
+        dress();
+    }
+    let tab = s.file_mgr.active_file().and_then(|f| of_tab(&f.path)).map(String::from);
+    // Pages that are looked at can be resized and scrolled at any time.
+    let mut next = u32::MAX;
+    for i in 0..state().all.len() {
+        let Some(entry) = state().all.get_mut(i) else { break };
+        let shown = if entry.view.is_empty() {
+            tab.as_deref() == Some(entry.page.id.as_str())
+        } else {
+            s.sidebar_view == 7 && s.views_panel.shown == entry.view
+        };
+        if shown != entry.shown {
+            entry.shown = shown;
+            // Views of the side bar are told by the panel.
+            if entry.view.is_empty() {
+                let look = [("visible", Value::Bool(shown)), ("active", Value::Bool(shown))];
+                tell("anycode/pageLook", &entry.page.id.clone(), &look);
+            }
+        }
+        next = next.min(entry.page.turn(shown)).min(if shown { 50 } else { u32::MAX });
+        let id = entry.page.id.clone();
+        for wish in entry.page.wishes() {
+            match wish {
+                Wish::Link(address) => tell("anycode/pageLink", &id, &[("address", address.as_str().into())]),
+                Wish::Log(line) => log(&line),
+            }
+        }
+    }
+    page_worker::tidy();
+    pace(match next {
+        // A tab can be chosen in many ways, all are noticed here.
+        u32::MAX if state().all.is_empty() => 0,
+        0..=16 => 16,
+        17..=50 => 50,
+        _ => 250,
+    });
+}

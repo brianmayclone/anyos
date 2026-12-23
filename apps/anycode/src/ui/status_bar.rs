@@ -19,6 +19,7 @@ pub struct StatusBar {
     slots: [ui::PlainButton; SLOTS],
     items: RefCell<Vec<(String, String, String)>>,
     status_text: RefCell<String>,
+    page: Cell<bool>,
     last_position: Cell<Option<(u32, u32)>>,
 }
 
@@ -71,6 +72,7 @@ impl StatusBar {
             project: item("", 132, ui::DOCK_LEFT, tc.text_secondary),
             analysis: item("", 120, ui::DOCK_FILL, tc.text_secondary),
             panel,
+            page: Cell::new(false),
             last_position: Cell::new(None),
             status_text: RefCell::new(String::new()),
         }
@@ -97,7 +99,7 @@ impl StatusBar {
     }
 
     pub fn set_cursor(&self, line: u32, col: u32) {
-        if self.last_position.replace(Some((line, col))) != Some((line, col)) {
+        if !self.page.get() && self.last_position.replace(Some((line, col))) != Some((line, col)) {
             self.cursor.set_text(&format!(
                 "{} {}, {} {}",
                 t("Ln"),
@@ -105,6 +107,17 @@ impl StatusBar {
                 t("Col"),
                 col + 1
             ));
+        }
+    }
+
+    /// Pages have no text position and no encoding.
+    pub fn set_page(&self, page: bool) {
+        self.page.set(page);
+        self.encoding.set_text(if page { "" } else { "UTF-8" });
+        if page {
+            self.set_language("");
+            self.cursor.set_text("");
+            self.last_position.set(None);
         }
     }
 

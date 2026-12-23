@@ -25,6 +25,7 @@ const { Debug } = require('./debug.js');
 const { Terminals } = require('./terminals.js');
 const { Tests } = require('./tests.js');
 const { Views } = require('./views.js');
+const { WebViews } = require('./webviews.js');
 
 const { Providers, readable, range, location, textEdit, workspaceEdit } = languages;
 
@@ -58,6 +59,7 @@ class Host {
     this.views = new Views(this);
     this.terminals = new Terminals(this);
     this.tests = new Tests(this);
+    this.webviews = new WebViews(this);
     this.settings = new Settings(path.join(home, 'settings.json'), null);
     this.extensions = [];
     this.serve();
@@ -551,6 +553,7 @@ class Host {
     on('anycode/focus', this.focus);
     this.terminals.listen(on);
     this.tests.listen(on);
+    this.webviews.listen(on);
     on('anycode/trusted', () => {
       if (this.trusted) return;
       this.trusted = true;

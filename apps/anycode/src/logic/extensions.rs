@@ -486,6 +486,7 @@ pub fn ended() {
     s.status.clear_items();
     notice::remove(TRUST);
     s.extensions.debuggers.clear();
+    super::webviews::ended();
     s.views_panel.set_views(&Value::Null);
     s.activity_bar.offer_views(false);
     debugging::host_ended();
@@ -551,6 +552,7 @@ pub fn told(method: &str, params: &Value) {
             }
         }
         "anycode/viewRows" => s.views_panel.set_rows(params),
+        method if method.starts_with("anycode/page") => super::webviews::told(method, params),
         method if method.starts_with("anycode/test") => super::testing::told(method, params),
         method if method.starts_with("anycode/terminal") => s.terminals.told(method, params),
         "anycode/viewFocus" => {
@@ -568,7 +570,10 @@ pub fn told(method: &str, params: &Value) {
             commands::update_action_state();
         }
         method if method.starts_with("anycode/debug") => debugging::told(method, params),
-        "anycode/theme" => crate::ui::editor_view::set_theme(theme(params)),
+        "anycode/theme" => {
+            crate::ui::editor_view::set_theme(theme(params));
+            super::webviews::set_theme(params);
+        }
         "anycode/note" => s.status.set_analysis_status(text(&params["text"])),
         "anycode/output" => output(params),
         "anycode/text" => commands::show_text(text(&params["text"])),

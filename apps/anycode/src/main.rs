@@ -276,6 +276,7 @@ fn build_and_run(
             terminals,
             profiling: None,
             extensions: Default::default(),
+            webviews: Default::default(),
             ai_client: ai::AiClient::new(),
             build_process: None,
             run_after_build: None,

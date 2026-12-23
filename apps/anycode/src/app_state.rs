@@ -32,6 +32,7 @@ pub struct AppState {
     pub terminals: crate::ui::terminals::Terminals,
     pub profiling: Option<crate::logic::profiling::Profiling>,
     pub extensions: crate::logic::extensions::Extensions,
+    pub webviews: crate::logic::webviews::WebViews,
     pub ai_client: ai::AiClient,
 
     // Build

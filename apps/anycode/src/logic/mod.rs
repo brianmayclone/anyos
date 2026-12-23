@@ -49,3 +49,6 @@ pub mod workloads;
 pub mod workspace;
 pub mod subsystem;
 pub mod ansi;
+pub mod page_files;
+pub mod page_worker;
+pub mod webviews;

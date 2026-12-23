@@ -46,7 +46,7 @@ was not operated for this list.
 | Extensions | Side views | works | tested with Code Spell Checker. No tooltips, no drag and drop |
 | Extensions | Terminals | works | tested with an own extension and Python Debugger |
 | Extensions | Tests | works | tested with an own extension: list, runs, stopping, messages, coverage. Debugging through an extension and extensions of the catalogue are untested |
-| Extensions | Web views | missing | |
+| Extensions | Web views | works | tested with Git Graph, VS Code Pets and an own extension, as tabs and in the side bar. Pages have no access to the network. Custom editors are missing |
 | Terminal | Shells of anyOS and LXE | works | several at once, colours, history, copy and paste. Ctrl+C ends the running program, Ctrl+Z pauses it in Linux. Full-screen programs and the light theme are unchecked |
 | Tool setup | See which tools exist | works | |
 | Tool setup | Install tools from anyCode | partly | building or debugging offers what is missing. C and C++ as well as Rust installed as administrator, a download cancelled. A full disk, no network and a standard account are untested. On exFAT `libc6-dev` cannot be unpacked, so C and linking need the prebuilt Linux |

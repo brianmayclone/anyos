@@ -7,13 +7,15 @@ use ui::Widget;
 
 use super::notice::wrap;
 use super::{pick_dialog, sidebar};
-use crate::logic::{extensions, lsp};
+use crate::logic::{extensions, lsp, webviews};
 
 const TOOLS: usize = 4;
 const ICON: u32 = 16;
 
 struct Choice {
     id: String,
+    /// It shows a page instead of a tree.
+    page: bool,
     name: String,
     group: String,
 }
@@ -55,6 +57,8 @@ pub struct ViewsPanel {
     menus: Vec<Menu>,
     /// What stands above the tree or instead of it, to break it again.
     texts: (String, Vec<(String, String)>),
+    /// The page that stands in place of the tree.
+    page: Option<ui::View>,
     /// The tree is being filled, its events do not come from the user.
     filling: bool,
 }
@@ -133,6 +137,7 @@ impl ViewsPanel {
             rows: Vec::new(),
             menus: Vec::new(),
             texts: Default::default(),
+            page: None,
             filling: false,
         }
     }
@@ -225,6 +230,23 @@ impl ViewsPanel {
         self.tell("anycode/viewAct", node, ("command", command.into()));
     }
 
+    pub fn add_page(&self, page: &ui::View) {
+        page.set_visible(false);
+        self.panel.add(page);
+    }
+
+    /// Shows a page, or the tree again.
+    pub fn show_page(&mut self, page: Option<&ui::View>) {
+        if let Some(old) = self.page.take() {
+            old.set_visible(false);
+        }
+        self.tree.set_visible(page.is_none());
+        if let Some(page) = page {
+            page.set_visible(true);
+            self.page = Some(page.clone());
+        }
+    }
+
     /// Tells the extension whether somebody looks at its view.
     pub fn look(&self, visible: bool) {
         let id = if visible { self.shown.as_str() } else { "" };
@@ -237,6 +259,7 @@ impl ViewsPanel {
         if self.shown != id {
             self.shown = String::from(id);
             self.clear();
+            webviews::look_at(id);
         }
         self.list.set_state(index as u32);
         self.look(true);
@@ -260,6 +283,7 @@ impl ViewsPanel {
             .iter()
             .map(|v| Choice {
                 id: String::from(text(&v["id"])),
+                page: v["page"].as_bool() == Some(true),
                 name: String::from(text(&v["name"])),
                 group: String::from(text(&v["group"])),
             })
@@ -387,7 +411,8 @@ impl ViewsPanel {
             })
             .collect();
         let message = String::from(text(&params["message"]));
-        if self.rows.is_empty() && welcome.is_empty() && message.is_empty() && params["ready"].as_bool() == Some(true) {
+        let page = self.views.iter().any(|v| v.page && v.id == self.shown);
+        if !page && self.rows.is_empty() && welcome.is_empty() && message.is_empty() && params["ready"].as_bool() == Some(true) {
             welcome.push((String::from(t("Nothing to show")), String::new()));
         }
         if self.texts != (message.clone(), welcome.clone()) {

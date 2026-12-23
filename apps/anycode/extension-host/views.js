@@ -432,8 +432,7 @@ class Views {
     const titles = new Map(Object.values(viewsContainers).flat().map((c) => [c.id, c.title]));
     for (const [container, list] of Object.entries(views)) {
       for (const v of [list].flat()) {
-        if (v.type === 'webview') continue;
-        this.of(v.id).about = { name: v.name, group: titles.get(container) ?? v.contextualTitle ?? extension.name, container, extension, when: v.when };
+        this.of(v.id).about = { name: v.name, group: titles.get(container) ?? v.contextualTitle ?? extension.name, container, extension, when: v.when, page: v.type === 'webview' };
         extension.wakes?.add(`onView:${v.id}`);
       }
     }
@@ -539,7 +538,7 @@ class Views {
     this.menus = undefined;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
-      const views = [...this.all].filter(([, v]) => this.offered(v)).map(([id, v]) => ({ id, name: words(v.title ?? v.about.name), group: words(v.about.group) }));
+      const views = [...this.all].filter(([, v]) => this.offered(v)).map(([id, v]) => ({ id, name: words(v.title ?? v.about.name), group: words(v.about.group), page: v.about.page }));
       const told = JSON.stringify(views);
       if (told !== this.told) {
         this.told = told;
@@ -551,13 +550,19 @@ class Views {
 
   async show(id) {
     const before = this.all.get(this.shown);
-    if (this.shown !== id) before?.show(false);
+    const pages = this.host.webviews;
+    if (this.shown !== id) {
+      before?.show(false);
+      if (before?.about?.page) await pages.look(before.id, false);
+    }
     this.shown = id;
     const view = this.all.get(id);
     if (!view) return;
     view.show(true);
-    if (!view.provider) await this.host.activate(`onView:${id}`);
+    const { page } = view.about ?? {};
+    if (page ? !pages.providers.has(id) : !view.provider) await this.host.activate(`onView:${id}`);
     view.tell();
+    if (page && this.shown === id) await pages.look(id, true);
   }
 
   register(extension, id, provider) {

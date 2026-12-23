@@ -81,6 +81,17 @@ reach the extension as their topmost items. Coverage counts lines, taken from
 the statements that an extension reports; branches and functions are not shown.
 Continuous runs, tags and the settings of a run profile are missing.
 
+Pages (web views) are drawn by libwebview inside anyCode, as a tab or in the
+side bar. Each page has an address of its own, `https://page<n>.invalid/`, that
+no network can answer: `logic/page_files.rs` gives out files only from the
+folders the extension allowed. `ui/web_page.rs` loads styles, fonts and pictures
+and passes input on; `logic/page_worker.rs` runs the scripts of a page on a
+thread of their own, so that a slow page never stops the window.
+`ui/web_page.js` gives the page `acquireVsCodeApi`; what it posts travels to
+`webviews.js` in the host, and answers come back as `message` events. Bytes are
+packed as base64. The page knows the colours of the current theme as
+`--vscode-…`. Pages have no access to the network.
+
 Grammars run in `vscode-textmate` and `vscode-oniguruma` (MIT licence). They are
 loaded with the first extension that needs them, checked against a fixed
 SHA-256 and kept in `~/.anycode/engine`. Files over 20000 lines keep the simple
@@ -88,8 +99,8 @@ colouring.
 
 ## Missing
 
-Italic and bold text of themes, icon themes, semantic colours
-and web views. In terminals: links and shell integration. In debuggers: function and data breakpoints, log points, and the choice at which errors to
-stop. In side views: tooltips, badges, drag and drop, pictures from SVG files. An extension that only offers these installs but
+Italic and bold text of themes, icon themes, semantic colours and custom
+editors. In terminals: links and shell integration. In debuggers: function and
+data breakpoints, log points, and the choice at which errors to stop. In side views: tooltips, badges, drag and drop, pictures from SVG files. An extension that only offers these installs but
 shows nothing. Progress is recorded in
 [issue 2219](https://github.com/brianmayclone/anyos/issues/2219).
