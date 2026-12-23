@@ -47,8 +47,12 @@ pub fn start(params: &str) {
         return;
     }
     let mut names = shipped();
-    // The start menu asks for the full Intel driver, for this start only.
-    let chosen = params.split_whitespace().any(|p| p == "gpu=i915").then_some("i915");
+    // The start menu asks for the full driver of a card, for this start only.
+    let chosen = params.split_whitespace().find_map(|p| match p {
+        "gpu=i915" => Some("i915"),
+        "gpu=amdgpu" => Some("amdgpu"),
+        _ => None,
+    });
     if let Some(name) = chosen.filter(|name| !names.iter().any(|n| n == name)) {
         names.push(name.into());
     }

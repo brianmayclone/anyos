@@ -37,7 +37,8 @@ GPL_ONLY = """drivers/gpu/drm/drm_gem_ttm_helper.c drivers/gpu/drm/drm_panel_bac
 drivers/gpu/drm/drm_writeback.c drivers/gpu/drm/display/drm_hdcp_helper.c
 drivers/gpu/drm/amd/amdgpu/amdgpu_vkms.h drivers/gpu/drm/i915/intel_uncore_trace.c
 drivers/gpu/drm/amd/include/ivsrcid/vcn/irqsrcs_vcn_5_0.h
-include/drm/drm_format_helper.h include/drm/drm_gem_ttm_helper.h""".split()
+include/drm/drm_format_helper.h include/drm/drm_gem_ttm_helper.h
+include/drm/drm_gem_framebuffer_helper.h""".split()
 # Beside those: screens for a Linux console, a panic screen and a console client.
 LEFT_OUT = {Path(p).name for p in GPL_ONLY} | {
     "amdgpu_vkms.c", "drm_format_helper.c", "drm_panic.c", "drm_client_setup.c", "linux_fb.c", "vt_drmfb.c",

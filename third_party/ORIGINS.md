@@ -31,16 +31,18 @@ sources at a fixed commit and compiles parts of them into one module:
 | [FreeBSD drm-kmod](https://github.com/freebsd/drm-kmod), the graphics code of Linux 6.14 | `a6dd136bda189c218af82fb446a7f3f7b1ae32ab` | `amdgpu`, `i915`, DRM core, TTM (mostly MIT) |
 | [FreeBSD](https://github.com/freebsd/freebsd-src) | `d87a78f451fbcda85ba97cbf7622ac4568da8055` | linuxkpi, task queues, string functions (mostly BSD) |
 
-Nine files that are only available under the GPL are deleted after the
-download. `drivers/gpu/linux` and `drivers/gpu/amd/linux` replace what is
+Ten files that are only available under the GPL, or whose licence is
+open, are deleted after the download. `drivers/gpu/linux` and `drivers/gpu/amd/linux` replace what is
 needed of them. The script
 stops if a file under the GPL alone gets into the module, and lists files
 without a licence text in `build/amdgpu/without-licence.txt`. For `i915` they
 belong to FreeBSD, under its general BSD licence, or are generated. The one
 exception, `include/drm/drm_device.h`, was split from `include/drm/drmP.h`, which
 carries the MIT text in Linux 4.12. The notices of all files are written to
-`i915.licences.txt` and have to accompany the module, also in an image. For
-`amdgpu` this check is still open. AMD's firmware has its own licence and is not downloaded.
+`i915.licences.txt` and have to accompany the module, also in an image. In
+`amdgpu` one file is open: AMD's register list `dcn_4_1_0_sh_mask.h` for the display of
+RDNA 4 names no licence, also in Linux itself. The file with the matching addresses is under
+the MIT licence. Until that is settled, `amdgpu` stays out of the image. AMD's firmware has its own licence and is not downloaded.
 
 ## Fonts
 

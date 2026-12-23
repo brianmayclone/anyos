@@ -303,6 +303,11 @@ gibt das Modul nie zurück. Fehlt das Modul oder lässt es sich nicht laden, sta
 der Desktop auf dem Bild der Firmware. Scheitert es später, kann der Bildschirm
 dunkel bleiben. Gespeichert wird nichts, der nächste Start ist wieder normal.
 
+Für AMD gibt es denselben Weg mit `gpu=amdgpu`, ohne Eintrag im Startmenü. Er ist nur
+übersetzt und ohne Karte gestartet. AMDs Anzeigewerk kann ein stehendes Bild aus einem eigenen
+Zwischenspeicher zeigen. Das Modul lässt deshalb die Bildwechsel-Unterbrechung laufen,
+solange der Desktop darauf zeichnet.
+
 Ins Abbild kommt das Modul mit den Lizenztexten daneben nur auf Wunsch:
 
 ```bash

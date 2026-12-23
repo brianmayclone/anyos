@@ -66,7 +66,7 @@ static struct drm_client_buffer *paint(struct drm_client_dev *client, int w, int
 		drm_client_buffer_vunmap(buffer);
 	return buffer;
 }
-/* The mapping stays as long as the buffer. */
+/* The mapping stays as long as the buffer, in RAM or on the card. */
 static bool give_to_desktop(struct drm_client_dev *client, struct drm_client_buffer *buffer)
 {
 	static const char *const kinds[] = { "i915", "amdgpu" };
@@ -82,7 +82,7 @@ static bool give_to_desktop(struct drm_client_dev *client, struct drm_client_buf
 		.name = name, .picture = map.vaddr, .width = buffer->fb->width, .height = buffer->fb->height,
 		.pitch = buffer->fb->pitches[0], .card = pci_function(client->dev->dev->bsddev),
 	};
-	if (!map.is_iomem && display.card != NULL && ak_display(&display))
+	if (display.card != NULL && ak_display(&display))
 		return true;
 	drm_client_buffer_vunmap(buffer);
 	return false;
@@ -141,6 +141,10 @@ void drm_client_setup(struct drm_device *dev, const struct drm_format_info *form
 	for (int i = 0; error == 0 && i < p->screens; i++)
 		if (p->buffers[i]->fb == first->fb && give_to_desktop(client, p->buffers[i]))
 			p->desktop = p->buffers[i];
+	/* AMD's display engine shows a still picture from a cache of its own, unless
+	 * somebody waits for the next one. */
+	if (p->desktop != NULL && strcmp(dev->driver->name, "amdgpu") == 0 && drm_crtc_vblank_get(first->crtc) != 0)
+		printf("picture: the desktop may stand still\n");
 	if (p->desktop != NULL)
 		printf("picture: %s shows the desktop\n", first->connectors[0]->name);
 	drm_client_for_each_modeset(set, client) {
