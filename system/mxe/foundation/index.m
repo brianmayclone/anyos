@@ -1,6 +1,7 @@
 // NSIndexSet and the methods of arrays that use it. A set keeps sorted ranges
 // that neither overlap nor touch.
 #import "private.h"
+#include "coding.h"
 
 #define LIMIT ((NSUInteger)NSIntegerMax)
 #define CHECK_INDEXES(r) do { if ((r).location >= LIMIT || (r).length > LIMIT - (r).location) \
@@ -47,8 +48,22 @@ static void cut(NSIndexSet *s, NSRange r) {
 - (id)initWithIndex:(NSUInteger)i { return [self initWithIndexesInRange:NSMakeRange(i, 1)]; }
 - (id)initWithIndexesInRange:(NSRange)r { CHECK_INDEXES(r); if ((self = [super init])) add(self, r); return self; }
 - (id)initWithIndexSet:(NSIndexSet *)s { if ((self = [super init]) && s) splice(self, 0, 0, s->_ranges, s->_used); return self; }
-- (id)initWithCoder:(NSCoder *)c { return [self init]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+// Several ranges are pairs of numbers with seven bits in each byte.
+static BOOL number(const uint8_t **p, const uint8_t *end, NSUInteger *v) { *v = 0; for (int s = 0; *p < end && s < 64; s += 7) { uint8_t b = *(*p)++; *v |= (NSUInteger)(b & 127) << s; if (!(b & 128)) return YES; } return NO; }
+- (id)initWithCoder:(NSCoder *)c {
+  NSMutableIndexSet *s = [NSMutableIndexSet indexSet]; NSInteger n = [c decodeIntegerForKey:@"NSRangeCount"]; BOOL good = n >= 0; NSRange r;
+#define ADD if (r.location > NSNotFound - 1 || r.length > NSNotFound - r.location) good = NO; else [s addIndexesInRange:r]
+  if (n == 1) { r = NSMakeRange((NSUInteger)[c decodeIntegerForKey:@"NSLocation"], (NSUInteger)[c decodeIntegerForKey:@"NSLength"]); ADD; }
+  else if (n > 1) { NSUInteger size = 0; const uint8_t *p = [c decodeBytesForKey:@"NSRangeData" returnedLength:&size], *end = p + size; if (!p) { NSData *d = DECODE(c, NSData, @"NSRangeData"); p = [d bytes]; end = p + [d length]; } for (NSInteger i = 0; good && i < n; i++) { good = number(&p, end, &r.location) && number(&p, end, &r.length); if (good) { ADD; } } }
+#undef ADD
+  if (!good) [c failWithError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSCoderReadCorruptError userInfo:nil]];
+  return [self initWithIndexSet:s];
+}
+- (void)encodeWithCoder:(NSCoder *)c {
+  [c encodeInteger:(NSInteger)_used forKey:@"NSRangeCount"]; if (_used == 1) { [c encodeInteger:(NSInteger)_ranges[0].location forKey:@"NSLocation"]; [c encodeInteger:(NSInteger)_ranges[0].length forKey:@"NSLength"]; }
+  if (_used < 2) return;
+  NSMutableData *d = [NSMutableData data]; for (NSUInteger i = 0; i < _used * 2; i++) { NSUInteger v = i & 1 ? _ranges[i / 2].length : _ranges[i / 2].location; do { uint8_t b = (uint8_t)((v & 127) | (v > 127 ? 128 : 0)); [d appendBytes:&b length:1]; v >>= 7; } while (v); } [c encodeObject:d forKey:@"NSRangeData"];
+}
 - (void)dealloc { free(_ranges); [super dealloc]; }
 - (id)copyWithZone:(NSZone *)z { return [self isKindOfClass:[NSMutableIndexSet class]] ? [[NSIndexSet alloc] initWithIndexSet:self] : [self retain]; }
 - (id)mutableCopyWithZone:(NSZone *)z { return [[NSMutableIndexSet alloc] initWithIndexSet:self]; }

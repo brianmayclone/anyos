@@ -1,5 +1,6 @@
 // Values: numbers, data, dates and errors.
 #include "private.h"
+#include "coding.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -18,8 +19,26 @@ FOUNDATION_EXPORT CFNumberType _CFNumberGetType2(CFNumberRef);
 @implementation NSValue
 + (id)allocWithZone:(NSZone *)z { return self == [NSValue class] ? [MXEValue allocWithZone:z] : [super allocWithZone:z]; }
 + (BOOL)supportsSecureCoding { return YES; }
-- (id)initWithCoder:(NSCoder *)c { return [self init]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+- (id)initWithCoder:(NSCoder *)c {
+  // The numbers name a point, a size, a rectangle and a range.
+  switch ([c decodeIntegerForKey:@"NS.special"]) {
+    case 1: { NSPoint v = [c decodePointForKey:@"NS.pointval"]; return [self initWithBytes:&v objCType:@encode(NSPoint)]; }
+    case 2: { NSSize v = [c decodeSizeForKey:@"NS.sizeval"]; return [self initWithBytes:&v objCType:@encode(NSSize)]; }
+    case 3: { NSRect v = [c decodeRectForKey:@"NS.rectval"]; return [self initWithBytes:&v objCType:@encode(NSRect)]; }
+    case 4: { NSRange v = {(NSUInteger)[DECODE(c, NSNumber, @"NS.rangeval.location") integerValue], (NSUInteger)[DECODE(c, NSNumber, @"NS.rangeval.length") integerValue]}; return [self initWithBytes:&v objCType:@encode(NSRange)]; }
+  }
+  [c failWithError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSCoderReadCorruptError userInfo:nil]]; NOTHING;
+}
+- (void)encodeWithCoder:(NSCoder *)c {
+  const char *t = [self objCType]; NSUInteger n = 0; NSGetSizeAndAlignment(t, &n, NULL); union { NSPoint point; NSSize size; NSRect rect; NSRange range; } v;
+#define IS(type) (!strcmp(t, @encode(type)))
+  int k = IS(NSPoint) ? 1 : IS(NSSize) ? 2 : IS(NSRect) ? 3 : IS(NSRange) ? 4 : 0;
+#undef IS
+  if (!k) _MXERaise(NSInvalidArgumentException, @"-[NSValue encodeWithCoder:]: cannot encode a value of type '%s'", t);
+  [self getValue:&v size:n]; [c encodeInteger:k forKey:@"NS.special"];
+  if (k == 1) [c encodePoint:v.point forKey:@"NS.pointval"]; else if (k == 2) [c encodeSize:v.size forKey:@"NS.sizeval"]; else if (k == 3) [c encodeRect:v.rect forKey:@"NS.rectval"];
+  else { [c encodeObject:[NSNumber numberWithUnsignedInteger:v.range.location] forKey:@"NS.rangeval.location"]; [c encodeObject:[NSNumber numberWithUnsignedInteger:v.range.length] forKey:@"NS.rangeval.length"]; }
+}
 - (id)initWithBytes:(const void *)v objCType:(const char *)t { _MXEAbstract(self, _cmd); }
 - (void)getValue:(void *)to size:(NSUInteger)n { _MXEAbstract(self, _cmd); }
 - (const char *)objCType { _MXEAbstract(self, _cmd); }
@@ -229,8 +248,8 @@ static NSError *file_error(int e, BOOL writing, NSString *path) {
 PLACEHOLDER(NSData, NSMutableData, MXEPlaceholderData)
 + (BOOL)supportsSecureCoding { return YES; }
 - (id)init { return [super init]; }
-- (id)initWithCoder:(NSCoder *)c { return [self init]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+- (id)initWithCoder:(NSCoder *)c { id d = [c _plainForKey:@"NS.data"]; if (!d) d = [c _plainForKey:@"NS.bytes"]; return [self initWithData:[d isKindOfClass:[NSData class]] ? d : [NSData data]]; }
+- (void)encodeWithCoder:(NSCoder *)c { [c _plain:[NSData dataWithData:self] forKey:@"NS.data"]; }
 - (NSUInteger)length { _MXEAbstract(self, _cmd); }
 - (const void *)bytes { _MXEAbstract(self, _cmd); }
 - (CFTypeID)_cfTypeID { return CFDataGetTypeID(); }
@@ -265,6 +284,7 @@ CF_OBJECT
 - (void)setLength:(NSUInteger)n { MUTABLE_DATA; CFDataSetLength(B, (CFIndex)n); }
 - (void)appendBytes:(const void *)b length:(NSUInteger)n { MUTABLE_DATA; if (n) CFDataAppendBytes(B, b, (CFIndex)n); }
 - (void)replaceBytesInRange:(NSRange)r withBytes:(const void *)b length:(NSUInteger)n { MUTABLE_DATA; if (r.location > [self length]) CHECK_RANGE(r, [self length]); if (NSMaxRange(r) > [self length]) [self setLength:NSMaxRange(r)]; CFDataReplaceBytes(B, cf_range(r), b, (CFIndex)n); }
+- (Class)classForCoder { return _MXEDataIsMutable(B) ? [NSMutableData class] : [NSData class]; }
 - (id)copyWithZone:(NSZone *)z { return _MXEDataIsMutable(B) ? [super copyWithZone:z] : [self retain]; }
 @end
 @implementation NSData (NSExtendedData)
@@ -386,8 +406,8 @@ static NSString *path_of(NSURL *u) { return [(id)CFURLCopyScheme((CFURLRef)u) au
 @implementation NSDate
 + (id)allocWithZone:(NSZone *)z { static id p; if (self != [NSDate class]) return [super allocWithZone:z]; if (!p) p = class_createInstance([MXEPlaceholderDate class], 0); return p; }
 + (BOOL)supportsSecureCoding { return YES; }
-- (id)initWithCoder:(NSCoder *)c { return [self initWithTimeIntervalSinceReferenceDate:0]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+- (id)initWithCoder:(NSCoder *)c { return [self initWithTimeIntervalSinceReferenceDate:[c decodeDoubleForKey:@"NS.time"]]; }
+- (void)encodeWithCoder:(NSCoder *)c { [c encodeDouble:[self timeIntervalSinceReferenceDate] forKey:@"NS.time"]; }
 - (id)init { return [self initWithTimeIntervalSinceReferenceDate:CFAbsoluteTimeGetCurrent()]; }
 - (id)initWithTimeIntervalSinceReferenceDate:(NSTimeInterval)t { return [super init]; }
 - (NSTimeInterval)timeIntervalSinceReferenceDate { _MXEAbstract(self, _cmd); }
@@ -444,8 +464,8 @@ NSString *const NSMultipleUnderlyingErrorsKey = @"NSMultipleUnderlyingErrorsKey"
 + (BOOL)supportsSecureCoding { return YES; }
 + (id)errorWithDomain:(NSString *)d code:(NSInteger)c userInfo:(NSDictionary *)i { return [[[self alloc] initWithDomain:d code:c userInfo:i] autorelease]; }
 - (id)initWithDomain:(NSString *)d code:(NSInteger)c userInfo:(NSDictionary *)i { if ((self = [super init])) { _domain = [d copy]; _code = c; _userInfo = [i copy]; } return self; }
-- (id)initWithCoder:(NSCoder *)c { return [self initWithDomain:@"" code:0 userInfo:nil]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+- (id)initWithCoder:(NSCoder *)c { NSString *d = DECODE(c, NSString, @"NSDomain"); NSSet *known = [NSSet setWithObjects:[NSDictionary class], [NSArray class], [NSString class], [NSNumber class], [NSData class], [NSDate class], [NSURL class], [NSError class], nil]; return [self initWithDomain:d ? d : @"" code:[c decodeIntegerForKey:@"NSCode"] userInfo:[c decodeObjectOfClasses:known forKey:@"NSUserInfo"]]; }
+- (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:[self domain] forKey:@"NSDomain"]; [c encodeInteger:[self code] forKey:@"NSCode"]; NSMutableDictionary *i = [NSMutableDictionary dictionary]; for (id k in [self userInfo]) { id v = [[self userInfo] objectForKey:k]; if ([v conformsToProtocol:@protocol(NSCoding)]) [i setObject:v forKey:k]; } [c encodeObject:i forKey:@"NSUserInfo"]; }
 - (void)dealloc { [_domain release]; [_userInfo release]; [super dealloc]; }
 - (id)copyWithZone:(NSZone *)z { return [self retain]; }
 - (CFTypeID)_cfTypeID { return CFErrorGetTypeID(); }

@@ -1,5 +1,6 @@
 // NSURL, NSLocale and NSTimeZone. All three rest on the types of CoreFoundation.
 #import "private.h"
+#include "coding.h"
 #include <sys/stat.h>
 #include <unistd.h>
 #define AUTO(o) [(id)(o) autorelease]
@@ -30,8 +31,8 @@ static BOOL is_folder(NSString *path, NSURL *base) {
 - (CFURLRef)_cfurl { return _url; }
 - (void)dealloc { if (_url) CFRelease(_url); [super dealloc]; }
 - (id)init { return [self initWithString:@""]; }
-- (id)initWithCoder:(NSCoder *)c { return [self initWithString:@""]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+- (id)initWithCoder:(NSCoder *)c { NSURL *b = DECODE(c, NSURL, @"NS.base"); NSString *s = DECODE(c, NSString, @"NS.relative"); return [self initWithString:s ? s : @"" relativeToURL:b]; }
+- (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:[self baseURL] forKey:@"NS.base"]; [c encodeObject:[self relativeString] forKey:@"NS.relative"]; }
 - (id)copyWithZone:(NSZone *)z { return [self retain]; }
 - (CFTypeID)_cfTypeID { return CFURLGetTypeID(); }
 - (Class)classForCoder { return [NSURL class]; }
@@ -156,8 +157,8 @@ NSString *const NSCurrentLocaleDidChangeNotification = @"kCFLocaleCurrentLocaleD
 + (id)allocWithZone:(NSZone *)z { static id p; if (self != [NSLocale class]) return [super allocWithZone:z]; if (!p) p = class_createInstance([MXEPlaceholderLocale class], 0); return p; }
 + (BOOL)supportsSecureCoding { return YES; }
 - (id)initWithLocaleIdentifier:(NSString *)s { return [super init]; }
-- (id)initWithCoder:(NSCoder *)c { return [self initWithLocaleIdentifier:@""]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+- (id)initWithCoder:(NSCoder *)c { NSString *s = DECODE(c, NSString, @"NS.identifier"); return [self initWithLocaleIdentifier:s ? s : @""]; }
+- (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:[self localeIdentifier] forKey:@"NS.identifier"]; }
 - (id)copyWithZone:(NSZone *)z { return [self retain]; }
 - (CFTypeID)_cfTypeID { return CFLocaleGetTypeID(); }
 - (Class)classForCoder { return [NSLocale class]; }
@@ -219,8 +220,8 @@ static double at(NSDate *d) { return d ? [d timeIntervalSinceReferenceDate] : CF
 @implementation NSTimeZone
 + (id)allocWithZone:(NSZone *)z { static id p; if (self != [NSTimeZone class]) return [super allocWithZone:z]; if (!p) p = class_createInstance([MXEPlaceholderTimeZone class], 0); return p; }
 + (BOOL)supportsSecureCoding { return YES; }
-- (id)initWithCoder:(NSCoder *)c { return [self initWithName:@"GMT"]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+- (id)initWithCoder:(NSCoder *)c { NSString *s = DECODE(c, NSString, @"NS.name"); NSData *d = DECODE(c, NSData, @"NS.data"); return d ? [self initWithName:s ? s : @"GMT" data:d] : [self initWithName:s ? s : @"GMT"]; }
+- (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:[self name] forKey:@"NS.name"]; [c encodeObject:[self data] forKey:@"NS.data"]; }
 - (id)copyWithZone:(NSZone *)z { return [self retain]; }
 - (CFTypeID)_cfTypeID { return CFTimeZoneGetTypeID(); }
 - (Class)classForCoder { return [NSTimeZone class]; }

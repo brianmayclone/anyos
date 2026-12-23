@@ -1,5 +1,6 @@
 // NSPredicate, NSExpression and the language that describes them.
 #import "../private.h"
+#include "../coding.h"
 #import <Foundation/NSQueries.h>
 #include <ctype.h>
 #include <math.h>
@@ -62,8 +63,8 @@ static NSExpression *make(NSExpressionType t, id v, NSExpression *operand, NSArr
 + (NSExpression *)expressionForAggregate:(NSArray *)a { return make(NSAggregateExpressionType, nil, nil, a); }
 - (void)dealloc { [_value release]; [_operand release]; [_arguments release]; [super dealloc]; }
 + (BOOL)supportsSecureCoding { return YES; }
-- (id)initWithCoder:(NSCoder *)c { return [self init]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+- (id)initWithCoder:(NSCoder *)c { [c failWithError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSCoderReadCorruptError userInfo:nil]]; NOTHING; }
+- (void)encodeWithCoder:(NSCoder *)c { _MXERaise(NSInvalidArgumentException, @"%@ cannot be archived yet", [self class]); }
 - (id)copyWithZone:(NSZone *)z { return [self retain]; }
 - (NSExpressionType)expressionType { return _type; }
 - (id)constantValue { return _type == NSConstantValueExpressionType ? _value : nil; }
@@ -133,8 +134,8 @@ static NSPredicate *parse(NSString *f, va_list *v, NSArray *a);
 + (NSPredicate *)predicateWithValue:(BOOL)v { MXEConstantPredicate *p = [[[MXEConstantPredicate alloc] init] autorelease]; p->_value = v; return p; }
 + (NSPredicate *)predicateWithBlock:(BOOL (^)(id, NSDictionary *))b { MXEBlockPredicate *p = [[[MXEBlockPredicate alloc] init] autorelease]; p->_block = [b copy]; return p; }
 + (BOOL)supportsSecureCoding { return YES; }
-- (id)initWithCoder:(NSCoder *)c { return [self init]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+- (id)initWithCoder:(NSCoder *)c { [c failWithError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSCoderReadCorruptError userInfo:nil]]; NOTHING; }
+- (void)encodeWithCoder:(NSCoder *)c { _MXERaise(NSInvalidArgumentException, @"%@ cannot be archived yet", [self class]); }
 - (id)copyWithZone:(NSZone *)z { return [self retain]; }
 - (NSString *)predicateFormat { return @""; }
 - (NSString *)description { return [self predicateFormat]; }

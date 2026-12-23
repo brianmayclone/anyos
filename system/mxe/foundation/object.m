@@ -1,6 +1,7 @@
 // What all objects share: their description, the classes of CoreFoundation's
 // types, exceptions and messages to methods that do not exist.
 #include "private.h"
+#include "coding.h"
 #include <dlfcn.h>
 #include <objc/objc-exception.h>
 #include <unistd.h>
@@ -120,8 +121,8 @@ FOUNDATION_EXPORT int backtrace(void **, int);
 + (BOOL)supportsSecureCoding { return YES; }
 + (NSException *)exceptionWithName:(NSString *)n reason:(NSString *)r userInfo:(NSDictionary *)i { return [[[self alloc] initWithName:n reason:r userInfo:i] autorelease]; }
 - (id)initWithName:(NSString *)n reason:(NSString *)r userInfo:(NSDictionary *)i { if ((self = [super init])) { _name = [n copy]; _reason = [r copy]; _userInfo = [i copy]; } return self; }
-- (id)initWithCoder:(NSCoder *)c { return [self initWithName:nil reason:nil userInfo:nil]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+- (id)initWithCoder:(NSCoder *)c { return [self initWithName:DECODE(c, NSString, @"NS.name") reason:DECODE(c, NSString, @"NS.reason") userInfo:[c decodePropertyListForKey:@"NS.userinfo"]]; }
+- (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:_name forKey:@"NS.name"]; [c encodeObject:_reason forKey:@"NS.reason"]; [c encodeObject:_userInfo forKey:@"NS.userinfo"]; }
 - (void)dealloc { [_name release]; [_reason release]; [_userInfo release]; [_stack release]; [super dealloc]; }
 - (id)copyWithZone:(NSZone *)z { return [self retain]; }
 - (void)raise { objc_exception_throw(self); }

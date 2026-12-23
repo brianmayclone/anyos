@@ -1,5 +1,6 @@
 // NSArray, NSDictionary and NSSet on top of CoreFoundation's collections.
 #include "private.h"
+#include "coding.h"
 #include <CFBag.h>
 
 FOUNDATION_EXPORT Boolean _MXEArrayIsMutable(CFArrayRef);
@@ -72,8 +73,8 @@ static NSEnumerator *enumerate(NSArray *a, BOOL back) { MXEIndexEnumerator *e = 
 PLACEHOLDER(NSArray, NSMutableArray, MXEPlaceholderArray)
 + (BOOL)supportsSecureCoding { return YES; }
 - (id)init { return [super init]; }
-- (id)initWithCoder:(NSCoder *)c { return [self init]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+- (id)initWithCoder:(NSCoder *)c { NSArray *a = [c _decodeObjectsForKey:@"NS.objects"]; return [self initWithArray:a ? a : [NSArray array]]; }
+- (void)encodeWithCoder:(NSCoder *)c { [c _encodeObjects:self forKey:@"NS.objects"]; }
 - (id)initWithObjects:(const id *)o count:(NSUInteger)n { _MXEAbstract(self, _cmd); }
 - (NSUInteger)count { _MXEAbstract(self, _cmd); }
 - (id)objectAtIndex:(NSUInteger)i { _MXEAbstract(self, _cmd); }
@@ -108,6 +109,7 @@ CF_OBJECT
 - (id)objectAtIndexedSubscript:(NSUInteger)i { NSUInteger n = (NSUInteger)CFArrayGetCount((CFArrayRef)self); if (i >= n) OUT_OF_RANGE(i, n); return (id)CFArrayGetValueAtIndex((CFArrayRef)self, (CFIndex)i); }
 - (void)getObjects:(id *)o range:(NSRange)r { CHECK_RANGE(r, [self count]); CFArrayGetValues((CFArrayRef)self, cf_range(r), (const void **)o); }
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)s objects:(id *)b count:(NSUInteger)n { return _CFArrayFastEnumeration((CFArrayRef)self, s, b, n); }
+- (Class)classForCoder { return _MXEArrayIsMutable((CFArrayRef)self) ? [NSMutableArray class] : [NSArray class]; }
 - (id)copyWithZone:(NSZone *)z { return _MXEArrayIsMutable((CFArrayRef)self) ? [super copyWithZone:z] : [self retain]; }
 #define MUTABLE_ARRAY if (!_MXEArrayIsMutable((CFArrayRef)self)) _MXERaise(NSInvalidArgumentException, @"-[__NSCFArray %s]: mutating method sent to immutable object", sel_getName(_cmd))
 #define A ((CFMutableArrayRef)self)
@@ -281,8 +283,8 @@ static const CFDictionaryKeyCallBacks keys = {0, key_copy, object_release, CFCop
 PLACEHOLDER(NSDictionary, NSMutableDictionary, MXEPlaceholderDictionary)
 + (BOOL)supportsSecureCoding { return YES; }
 - (id)init { return [super init]; }
-- (id)initWithCoder:(NSCoder *)c { return [self init]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+- (id)initWithCoder:(NSCoder *)c { NSArray *k = [c _decodeObjectsForKey:@"NS.keys"], *v = [c _decodeObjectsForKey:@"NS.objects"]; if ([k count] != [v count]) { [c failWithError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSCoderReadCorruptError userInfo:nil]]; k = v = nil; } return [self initWithObjects:v ? v : [NSArray array] forKeys:k ? k : [NSArray array]]; }
+- (void)encodeWithCoder:(NSCoder *)c { NSArray *k = [self allKeys]; NSMutableArray *v = [NSMutableArray array]; for (id x in k) [v addObject:[self objectForKey:x]]; [c _encodeObjects:k forKey:@"NS.keys"]; [c _encodeObjects:v forKey:@"NS.objects"]; }
 - (id)initWithObjects:(const id *)o forKeys:(const id<NSCopying> *)k count:(NSUInteger)n { _MXEAbstract(self, _cmd); }
 - (NSUInteger)count { _MXEAbstract(self, _cmd); }
 - (id)objectForKey:(id)k { _MXEAbstract(self, _cmd); }
@@ -318,6 +320,7 @@ CF_OBJECT
 - (NSEnumerator *)keyEnumerator { return enumerate([self allKeys], NO); }
 - (void)getObjects:(id *)o andKeys:(id *)k { CFDictionaryGetKeysAndValues(D, (const void **)k, (const void **)o); }
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)s objects:(id *)b count:(NSUInteger)n { return _CFDictionaryFastEnumeration(D, s, b, n); }
+- (Class)classForCoder { return _CFDictionaryIsMutable(D) ? [NSMutableDictionary class] : [NSDictionary class]; }
 - (id)copyWithZone:(NSZone *)z { return _CFDictionaryIsMutable(D) ? [super copyWithZone:z] : [self retain]; }
 #define MUTABLE_DICTIONARY if (!_CFDictionaryIsMutable(D)) _MXERaise(NSInvalidArgumentException, @"-[__NSCFDictionary %s]: mutating method sent to immutable object", sel_getName(_cmd))
 - (void)setObject:(id)o forKey:(id)k { MUTABLE_DICTIONARY; CHECK_NIL(o); if (!k) _MXERaise(NSInvalidArgumentException, @"*** -[%@ setObject:forKey:]: key cannot be nil", [self class]); CFDictionarySetValue(D, k, o); }
@@ -417,8 +420,8 @@ static NSArray *half(NSDictionary *d, BOOL want_keys) { NSUInteger n = [d count]
 PLACEHOLDER(NSSet, NSMutableSet, MXEPlaceholderSet)
 + (BOOL)supportsSecureCoding { return YES; }
 - (id)init { return [super init]; }
-- (id)initWithCoder:(NSCoder *)c { return [self init]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+- (id)initWithCoder:(NSCoder *)c { NSArray *a = [c _decodeObjectsForKey:@"NS.objects"]; return [self initWithArray:a ? a : [NSArray array]]; }
+- (void)encodeWithCoder:(NSCoder *)c { [c _encodeObjects:[self allObjects] forKey:@"NS.objects"]; }
 - (id)initWithObjects:(const id *)o count:(NSUInteger)n { _MXEAbstract(self, _cmd); }
 - (NSUInteger)count { _MXEAbstract(self, _cmd); }
 - (id)member:(id)o { _MXEAbstract(self, _cmd); }
@@ -455,6 +458,7 @@ CF_OBJECT
 - (NSArray *)allObjects { NSUInteger n = [self count]; id *l = malloc((n + 1) * sizeof(id)); CFSetGetValues(S, (const void **)l); NSArray *a = [NSArray arrayWithObjects:l count:n]; free(l); return a; }
 - (NSEnumerator *)objectEnumerator { return enumerate([self allObjects], NO); }
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)s objects:(id *)b count:(NSUInteger)n { return _CFSetFastEnumeration(S, s, b, n); }
+- (Class)classForCoder { return _CFSetIsMutable(S) ? [NSMutableSet class] : [NSSet class]; }
 - (id)copyWithZone:(NSZone *)z { return _CFSetIsMutable(S) ? [super copyWithZone:z] : [self retain]; }
 #define MUTABLE_SET if (!_CFSetIsMutable(S)) _MXERaise(NSInvalidArgumentException, @"-[__NSCFSet %s]: mutating method sent to immutable object", sel_getName(_cmd))
 - (void)addObject:(id)o { MUTABLE_SET; CHECK_NIL(o); CFSetAddValue(S, o); }

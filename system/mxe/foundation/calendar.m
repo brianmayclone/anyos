@@ -1,5 +1,6 @@
 // NSCalendar and NSDateComponents.
 #import "private.h"
+#include "coding.h"
 #include <CFCalendarPriv.h>
 #include <CFDateComponents.h>
 #include <CFDateFormatter.h>
@@ -27,8 +28,10 @@ static const struct { NSCalendarUnit unit; NSString *name; } units[] = {{NSCalen
 - (id)init { return [self _initWithParts:CFDateComponentsCreate(DEFAULT)]; }
 - (id)_initWithParts:(CFDateComponentsRef)p { if ((self = [super init])) _parts = p; else CFRelease(p); return self; }
 - (CFDateComponentsRef)_parts { return PARTS; }
-- (id)initWithCoder:(NSCoder *)c { return [self init]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+static const struct { NSCalendarUnit unit; NSString *key; } keys[] = {{NSCalendarUnitEra, @"NS.era"}, {NSCalendarUnitYear, @"NS.year"}, {NSCalendarUnitMonth, @"NS.month"}, {NSCalendarUnitDay, @"NS.day"}, {NSCalendarUnitHour, @"NS.hour"}, {NSCalendarUnitMinute, @"NS.minute"}, {NSCalendarUnitSecond, @"NS.second"}, {NSCalendarUnitNanosecond, @"NS.nanosecond"},
+  {NSCalendarUnitQuarter, @"NS.quarter"}, {NSCalendarUnitYearForWeekOfYear, @"NS.yearForWOY"}, {NSCalendarUnitWeekOfYear, @"NS.weekOfYear"}, {NSCalendarUnitWeekOfMonth, @"NS.weekOfMonth"}, {NSCalendarUnitWeekday, @"NS.weekday"}, {NSCalendarUnitWeekdayOrdinal, @"NS.weekdayOrdinal"}};
+- (id)initWithCoder:(NSCoder *)c { if ((self = [self init])) { for (size_t i = 0; i < sizeof keys / sizeof *keys; i++) if ([c containsValueForKey:keys[i].key]) [self setValue:[c decodeIntegerForKey:keys[i].key] forComponent:keys[i].unit]; id v; if ((v = DECODE(c, NSCalendar, @"NS.calendar"))) [self setCalendar:v]; if ((v = DECODE(c, NSTimeZone, @"NS.timezone"))) [self setTimeZone:v]; if ([c decodeBoolForKey:@"NS.isLeapMonth"]) [self setLeapMonth:YES]; } return self; }
+- (void)encodeWithCoder:(NSCoder *)c { for (size_t i = 0; i < sizeof keys / sizeof *keys; i++) { NSInteger v = [self valueForComponent:keys[i].unit]; if (v != NSDateComponentUndefined) [c encodeInteger:v forKey:keys[i].key]; } if ([self calendar]) [c encodeObject:[self calendar] forKey:@"NS.calendar"]; if ([self timeZone]) [c encodeObject:[self timeZone] forKey:@"NS.timezone"]; if ([self isLeapMonth]) [c encodeBool:YES forKey:@"NS.isLeapMonth"]; }
 - (void)dealloc { CFRelease(_parts); [super dealloc]; }
 - (id)copyWithZone:(NSZone *)z { return [[[self class] alloc] _initWithParts:CFDateComponentsCreateCopy(DEFAULT, PARTS)]; }
 - (BOOL)isEqual:(id)o { return o == self || ([o isKindOfClass:[NSDateComponents class]] && CFEqual(PARTS, [o _parts])); }
@@ -73,8 +76,8 @@ PART(week, setWeek, NSCalendarUnitWeekOfYear)
 + (NSCalendar *)calendarWithIdentifier:(NSString *)s { return [[[self alloc] initWithCalendarIdentifier:s] autorelease]; }
 - (id)initWithCalendarIdentifier:(NSString *)s { return [super init]; }
 - (id)init { return [self initWithCalendarIdentifier:NSCalendarIdentifierGregorian]; }
-- (id)initWithCoder:(NSCoder *)c { return [self init]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+- (id)initWithCoder:(NSCoder *)c { NSString *n = DECODE(c, NSString, @"NS.identifier"); if ((self = [self initWithCalendarIdentifier:n ? n : NSCalendarIdentifierGregorian])) { id v; if ((v = DECODE(c, NSTimeZone, @"NS.timezone"))) [self setTimeZone:v]; if ((v = DECODE(c, NSLocale, @"NS.locale"))) [self setLocale:v]; if ([c containsValueForKey:@"NS.firstwkdy"]) [self setFirstWeekday:(NSUInteger)[c decodeIntegerForKey:@"NS.firstwkdy"]]; if ([c containsValueForKey:@"NS.mindays"]) [self setMinimumDaysInFirstWeek:(NSUInteger)[c decodeIntegerForKey:@"NS.mindays"]]; } return self; }
+- (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:[self calendarIdentifier] forKey:@"NS.identifier"]; [c encodeObject:[self timeZone] forKey:@"NS.timezone"]; [c encodeObject:[self locale] forKey:@"NS.locale"]; [c encodeInteger:(NSInteger)[self firstWeekday] forKey:@"NS.firstwkdy"]; [c encodeInteger:(NSInteger)[self minimumDaysInFirstWeek] forKey:@"NS.mindays"]; }
 - (id)copyWithZone:(NSZone *)z { return [self retain]; }
 - (CFTypeID)_cfTypeID { return CFCalendarGetTypeID(); }
 - (Class)classForCoder { return [NSCalendar class]; }

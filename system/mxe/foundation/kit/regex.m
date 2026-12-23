@@ -1,5 +1,6 @@
 // NSRegularExpression on the regular expressions of ICU.
 #import "../private.h"
+#include "../coding.h"
 #import <Foundation/NSQueries.h>
 #include <_foundation_unicode/uregex.h>
 
@@ -41,8 +42,8 @@
 - (void)dealloc { if (_compiled) uregex_close(_compiled); [_pattern release]; [super dealloc]; }
 - (void *)_mxeCompiled { return &_compiled; }
 + (BOOL)supportsSecureCoding { return YES; }
-- (id)initWithCoder:(NSCoder *)c { return [self init]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+- (id)initWithCoder:(NSCoder *)c { NSString *p = DECODE(c, NSString, @"NSPattern"); return [self initWithPattern:p ? p : @"" options:(NSUInteger)[c decodeIntegerForKey:@"NSOptions"] error:NULL]; }
+- (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:_pattern forKey:@"NSPattern"]; [c encodeInteger:(NSInteger)_options forKey:@"NSOptions"]; }
 - (id)copyWithZone:(NSZone *)z { return [self retain]; }
 - (BOOL)isEqual:(id)o { return o == self || ([o isKindOfClass:[NSRegularExpression class]] && [[o pattern] isEqual:_pattern] && [o options] == _options); }
 - (NSUInteger)hash { return [_pattern hash]; }

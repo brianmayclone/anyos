@@ -1,6 +1,7 @@
 // NSString on top of CFString. A string of another class only has to offer its
 // characters; for everything else it is copied into a CFString.
 #include "private.h"
+#include "coding.h"
 #include <CFUniChar.h>
 #include <unistd.h>
 #include <pwd.h>
@@ -37,8 +38,8 @@ static NSError *fail(NSInteger code, NSString *path) { return [NSError errorWith
 PLACEHOLDER(NSString, NSMutableString, MXEPlaceholderString)
 + (BOOL)supportsSecureCoding { return YES; }
 - (id)init { return [super init]; }
-- (id)initWithCoder:(NSCoder *)c { return [self init]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+- (id)initWithCoder:(NSCoder *)c { NSString *s = DECODE(c, NSString, @"NS.string"); if (!s) { NSUInteger n = 0; const uint8_t *b = [c decodeBytesForKey:@"NS.bytes" returnedLength:&n]; return b ? [self initWithBytes:b length:n encoding:NSUTF8StringEncoding] : [self initWithString:@""]; } return [self initWithString:s]; }
+- (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:[NSString stringWithString:self] forKey:@"NS.string"]; }
 - (NSUInteger)length { _MXEAbstract(self, _cmd); }
 - (unichar)characterAtIndex:(NSUInteger)i { _MXEAbstract(self, _cmd); }
 - (id)copyWithZone:(NSZone *)z { return (id)CFStringCreateCopy(DEFAULT, SELF); }
@@ -68,6 +69,7 @@ PLACEHOLDER_OBJECT
 
 @implementation __NSCFString
 CF_OBJECT
+- (Class)classForCoder { return _MXEStringIsMutable((CFStringRef)self) ? [NSMutableString class] : [NSString class]; }
 - (NSUInteger)hash { return _CFNonObjCHash((CFTypeRef)self); }
 - (BOOL)isEqual:(id)o { return o == self || (o && _CFNonObjCEqual((CFTypeRef)self, (CFTypeRef)o)); }
 - (id)copyWithZone:(NSZone *)z { return (id)CFStringCreateCopy(DEFAULT, (CFStringRef)self); }
@@ -518,8 +520,8 @@ URLSET(URLUserAllowedCharacterSet, "") URLSET(URLPasswordAllowedCharacterSet, ""
   return [self _finish:s];
 }
 + (BOOL)supportsSecureCoding { return YES; }
-- (id)initWithCoder:(NSCoder *)c { return [self init]; }
-- (void)encodeWithCoder:(NSCoder *)c {}
+- (id)initWithCoder:(NSCoder *)c { NSData *d = DECODE(c, NSData, @"NSBitmap"); CFCharacterSetRef s = CFCharacterSetCreateWithBitmapRepresentation(DEFAULT, (CFDataRef)(d ? d : [NSData data])); BOOL m = [self isKindOfClass:[NSMutableCharacterSet class]]; [self release]; if (!m) return (id)s; id r = (id)CFCharacterSetCreateMutableCopy(DEFAULT, s); CFRelease(s); return r; }
+- (void)encodeWithCoder:(NSCoder *)c { [c encodeObject:[self bitmapRepresentation] forKey:@"NSBitmap"]; }
 - (BOOL)characterIsMember:(unichar)c { return [self longCharacterIsMember:c]; }
 - (BOOL)longCharacterIsMember:(UTF32Char)c { return c < 65536 && [self methodForSelector:@selector(characterIsMember:)] != [NSCharacterSet instanceMethodForSelector:@selector(characterIsMember:)] && [self characterIsMember:(unichar)c]; }
 - (BOOL)hasMemberInPlane:(uint8_t)p { for (UTF32Char c = 0; c < 65536; c++) if ([self longCharacterIsMember:(UTF32Char)p << 16 | c]) return YES; return NO; }

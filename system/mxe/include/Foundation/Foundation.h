@@ -14,4 +14,5 @@
 #include <Foundation/NSKeys.h>
 #include <Foundation/NSFiles.h>
 #include <Foundation/NSQueries.h>
+#include <Foundation/NSCoder.h>
 #endif

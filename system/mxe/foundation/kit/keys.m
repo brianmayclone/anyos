@@ -1,5 +1,6 @@
 // Values by their names (key-value coding).
 #import "keys.h"
+#include "../coding.h"
 #include <ctype.h>
 
 NSString *const NSTargetObjectUserInfoKey = @"NSTargetObjectUserInfoKey", *const NSUnknownUserInfoKey = @"NSUnknownUserInfoKey";
@@ -261,8 +262,8 @@ static id each(id all, id into, NSString *k) { for (id o in all) { id v = [o val
 - (NSUInteger)hash { return [_key hash] + _ascending; }
 - (NSString *)description { return [NSString stringWithFormat:@"(%@, %@, %@)", _key, _ascending ? @"ascending" : @"descending", _comparator ? @"block" : NSStringFromSelector(_selector)]; }
 + (BOOL)supportsSecureCoding { return YES; }
-- (void)encodeWithCoder:(NSCoder *)c {}
-- (id)initWithCoder:(NSCoder *)c { [self release]; return nil; }
+- (void)encodeWithCoder:(NSCoder *)c { if (_comparator) _MXERaise(NSInvalidArgumentException, @"A sort descriptor with a block cannot be archived"); [c encodeObject:_key forKey:@"NSKey"]; [c encodeBool:_ascending forKey:@"NSAscending"]; [c encodeObject:NSStringFromSelector(_selector) forKey:@"NSSelector"]; }
+- (id)initWithCoder:(NSCoder *)c { NSString *s = DECODE(c, NSString, @"NSSelector"); return [self initWithKey:DECODE(c, NSString, @"NSKey") ascending:[c decodeBoolForKey:@"NSAscending"] selector:s ? NSSelectorFromString(s) : @selector(compare:)]; }
 @end
 static NSComparator by(NSArray *d) { return [[^NSComparisonResult(id a, id b) { for (NSSortDescriptor *s in d) { NSComparisonResult r = [s compareObject:a toObject:b]; if (r) return r; } return NSOrderedSame; } copy] autorelease]; }
 @implementation NSArray (NSSortDescriptorSorting)
