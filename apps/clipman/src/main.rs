@@ -944,6 +944,7 @@ fn main() {
 
     // ── DataGrid ──
     let grid = anyui::DataGrid::new(580, 340);
+    grid.set_empty_text(i18n::t("Copied texts appear here."));
     grid.set_dock(anyui::DOCK_FILL);
     grid.set_row_height(22);
     grid.set_header_height(24);

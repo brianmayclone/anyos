@@ -375,13 +375,14 @@ fn main() {
 
     // ── DataGrid ──
     let grid = anyui::DataGrid::new(680, 380);
+    grid.set_empty_text(i18n::t("No notifications"));
     grid.set_dock(anyui::DOCK_FILL);
     grid.set_row_height(22);
     grid.set_header_height(24);
     grid.set_columns(&[
         anyui::ColumnDef::new(i18n::t("Title")).width(180),
-        anyui::ColumnDef::new(i18n::t("Message")).width(360),
-        anyui::ColumnDef::new(i18n::t("Time")).width(140),
+        anyui::ColumnDef::new(i18n::t("Message")).width(340),
+        anyui::ColumnDef::new(i18n::t("Time")).width(160),
     ]);
 
     // Context menu

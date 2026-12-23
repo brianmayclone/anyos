@@ -803,6 +803,7 @@ fn set_data_raw(&self, data: &[u8])      // 0x1E=row sep, 0x1F=col sep
 fn set_cell(&self, row: u32, col: u32, text: &str)
 fn get_cell(&self, row: u32, col: u32, buf: &mut [u8]) -> u32
 fn set_row_count(&self, count: u32)
+fn set_empty_text(&self, text: &str)     // shown in the middle while there are no rows
 fn row_count(&self) -> u32
 
 // Cell styling (flat arrays: index = row * col_count + col)

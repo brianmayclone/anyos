@@ -146,6 +146,8 @@ pub struct DataGrid {
     columns: Vec<Column>,
     display_order: Vec<usize>,
     cell_data: Vec<Vec<u8>>,
+    /// Shown in the middle while there are no rows.
+    empty_text: Vec<u8>,
     cell_colors: Vec<u32>,
     cell_bg_colors: Vec<u32>,
     /// Per-character text colors. Flat array of u32 ARGB values.
@@ -215,6 +217,7 @@ impl DataGrid {
             columns: Vec::new(),
             display_order: Vec::new(),
             cell_data: Vec::new(),
+            empty_text: Vec::new(),
             cell_colors: Vec::new(),
             cell_bg_colors: Vec::new(),
             char_colors: Vec::new(),
@@ -1104,6 +1107,17 @@ impl Control for DataGrid {
         }
     }
 
+    fn text(&self) -> &[u8] {
+        &self.empty_text
+    }
+
+    fn set_text(&mut self, text: &[u8]) {
+        if self.empty_text != text {
+            self.empty_text = text.to_vec();
+            self.base.mark_dirty();
+        }
+    }
+
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
         let b = self.base();
         let ctx = crate::control::prepare_render(b, ax, ay);
@@ -1461,6 +1475,23 @@ impl Control for DataGrid {
                     crate::theme::with_alpha(tc.separator, if summary { 170 } else { 70 }),
                 );
             }
+        }
+
+        if self.row_count == 0 && !self.empty_text.is_empty() && viewport_h > fs as i32 {
+            let font = crate::draw::DEFAULT_FONT_ID;
+            let room = data_view_w.saturating_sub(2 * cell_pad as u32);
+            let mut text = self.empty_text.clone();
+            if let Some(keep) = shortened(&text, font, fs, room) {
+                text.truncate(keep);
+                text.extend_from_slice(DOTS);
+            }
+            let (width, height) = crate::draw::measure_text_ex(&text, font, fs);
+            crate::draw::draw_text_ex(
+                &data_clip,
+                x + (data_view_w as i32 - width as i32) / 2,
+                y + hdr_h as i32 + (viewport_h - height as i32) * 2 / 5,
+                tc.text_secondary, &text, font, fs,
+            );
         }
 
         // ── Header (drawn over data, doesn't scroll vertically) ──

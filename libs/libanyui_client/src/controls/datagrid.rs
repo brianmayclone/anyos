@@ -165,6 +165,11 @@ impl DataGrid {
         (lib().datagrid_set_cell_bg_colors)(self.ctrl.id, colors.as_ptr(), colors.len() as u32);
     }
 
+    /// Text in the middle of the list while it has no rows, e.g. "No messages".
+    pub fn set_empty_text(&self, text: &str) {
+        self.ctrl.set_text(text);
+    }
+
     /// Set the number of rows (adding empty rows or truncating).
     pub fn set_row_count(&self, count: u32) {
         (lib().datagrid_set_row_count)(self.ctrl.id, count);

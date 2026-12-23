@@ -371,6 +371,7 @@ fn main() {
 
     // ── DataGrid (fills remaining space) ──
     let grid = ui::DataGrid::new(WIN_W, WIN_H - TOOLBAR_H - DETAIL_H - 28 - 1);
+    grid.set_empty_text(i18n::t("No events"));
     grid.set_dock(ui::DOCK_FILL);
     grid.set_row_height(20);
     grid.set_header_height(24);

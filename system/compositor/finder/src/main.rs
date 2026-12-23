@@ -318,6 +318,7 @@ struct AppState {
     grid: ui::DataGrid,
     icon_scroll: ui::ScrollView,
     icon_flow: ui::FlowPanel,
+    icon_empty: ui::Label,
     icon_item_ids: Vec<u32>,  // track created items for cleanup
     icon_selected: Vec<bool>, // per-item selection state in icon view
     icon_anchor: usize,       // anchor index for Shift+Click range selection
@@ -2407,6 +2408,7 @@ fn set_view_mode(mode: u32) {
 
 fn refresh_view() {
     let s = app();
+    s.icon_empty.set_visible(s.view_mode == VIEW_ICONS && s.entries.is_empty());
     if s.view_mode != VIEW_ICONS {
         populate_grid();
     } else {
@@ -3095,6 +3097,7 @@ fn main() {
 
     // DataGrid (list view — visible by default)
     let grid = ui::DataGrid::new(0, 0);
+    grid.set_empty_text(i18n::t("This folder is empty"));
     grid.set_dock(ui::DOCK_FILL);
     grid.set_columns(&[
         ui::ColumnDef::new(i18n::t("Name")).width(380),
@@ -3120,6 +3123,17 @@ fn main() {
 
     content_panel.add(&grid);
     content_panel.add(&ctx_menu);
+
+    // The list shows this text itself, the icon view needs a line of its own.
+    let icon_empty = ui::Label::new(i18n::t("This folder is empty"));
+    icon_empty.set_dock(ui::DOCK_TOP);
+    icon_empty.set_size(400, 24);
+    icon_empty.set_margin(0, 150, 0, 0);
+    icon_empty.set_font_size(13);
+    icon_empty.set_text_color(tc.text_secondary);
+    icon_empty.set_text_align(ui::TEXT_ALIGN_CENTER);
+    icon_empty.set_visible(false);
+    content_panel.add(&icon_empty);
 
     // FlowPanel in ScrollView (icon view — hidden by default)
     let icon_scroll = ui::ScrollView::new();
@@ -3159,6 +3173,7 @@ fn main() {
             grid,
             icon_scroll,
             icon_flow,
+            icon_empty,
             icon_item_ids: Vec::new(),
             icon_selected: Vec::new(),
             icon_anchor: 0,

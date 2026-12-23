@@ -3395,7 +3395,7 @@ fn main() {
     edit_panel.set_color(tc.window_bg);
     edit_panel.set_visible(false);
 
-    let lbl_left = anyui::Label::new("Left:");
+    let lbl_left = anyui::Label::new(i18n::t("Left:"));
     lbl_left.set_position(8, 10);
     lbl_left.set_text_color(tc.text);
     lbl_left.set_font_size(13);
@@ -3406,7 +3406,7 @@ fn main() {
     edit_left_field.set_size(500, 26);
     edit_panel.add(&edit_left_field);
 
-    let lbl_right = anyui::Label::new("Right:");
+    let lbl_right = anyui::Label::new(i18n::t("Right:"));
     lbl_right.set_position(8, 42);
     lbl_right.set_text_color(tc.text);
     lbl_right.set_font_size(13);
@@ -3417,14 +3417,14 @@ fn main() {
     edit_right_field.set_size(500, 26);
     edit_panel.add(&edit_right_field);
 
-    let btn_apply = anyui::Button::new("Apply");
+    let btn_apply = anyui::Button::new(i18n::t("Apply"));
     btn_apply.set_position(570, 8);
-    btn_apply.set_size(70, 26);
+    btn_apply.set_size(96, 26);
     edit_panel.add(&btn_apply);
 
-    let btn_cancel = anyui::Button::new("Cancel");
+    let btn_cancel = anyui::Button::new(i18n::t("Cancel"));
     btn_cancel.set_position(570, 38);
-    btn_cancel.set_size(70, 26);
+    btn_cancel.set_size(96, 26);
     edit_panel.add(&btn_cancel);
 
     win.add(&edit_panel);
@@ -3436,7 +3436,7 @@ fn main() {
     search_panel.set_color(tc.card_bg);
     search_panel.set_visible(false);
 
-    let search_lbl = anyui::Label::new("Find:");
+    let search_lbl = anyui::Label::new(i18n::t("Find:"));
     search_lbl.set_position(8, 7);
     search_lbl.set_text_color(tc.text);
     search_lbl.set_font_size(13);
@@ -3449,21 +3449,21 @@ fn main() {
 
     let btn_search_prev = anyui::IconButton::new("");
     btn_search_prev.set_system_icon("chevron-up", anyui::IconType::Outline, tc.text, 16);
-    btn_search_prev.set_tooltip("Previous match");
+    btn_search_prev.set_tooltip(i18n::t("Previous match"));
     btn_search_prev.set_position(360, 3);
     btn_search_prev.set_size(28, 26);
     search_panel.add(&btn_search_prev);
 
     let btn_search_next = anyui::IconButton::new("");
     btn_search_next.set_system_icon("chevron-down", anyui::IconType::Outline, tc.text, 16);
-    btn_search_next.set_tooltip("Next match");
+    btn_search_next.set_tooltip(i18n::t("Next match"));
     btn_search_next.set_position(392, 3);
     btn_search_next.set_size(28, 26);
     search_panel.add(&btn_search_next);
 
     let btn_search_close = anyui::IconButton::new("");
     btn_search_close.set_system_icon("x", anyui::IconType::Outline, tc.text, 16);
-    btn_search_close.set_tooltip("Close");
+    btn_search_close.set_tooltip(i18n::t("Close"));
     btn_search_close.set_position(430, 3);
     btn_search_close.set_size(28, 26);
     search_panel.add(&btn_search_close);
@@ -3477,7 +3477,7 @@ fn main() {
     goto_panel.set_color(tc.card_bg);
     goto_panel.set_visible(false);
 
-    let goto_lbl = anyui::Label::new("Line:");
+    let goto_lbl = anyui::Label::new(i18n::t("Line:"));
     goto_lbl.set_position(8, 7);
     goto_lbl.set_text_color(tc.text);
     goto_lbl.set_font_size(13);
@@ -3488,15 +3488,15 @@ fn main() {
     goto_field.set_size(120, 26);
     goto_panel.add(&goto_field);
 
-    let btn_goto_go = anyui::Button::new("Go");
+    let btn_goto_go = anyui::Button::new(i18n::t("Go"));
     btn_goto_go.set_position(180, 3);
-    btn_goto_go.set_size(36, 26);
+    btn_goto_go.set_size(76, 26);
     goto_panel.add(&btn_goto_go);
 
     let btn_goto_close = anyui::IconButton::new("");
     btn_goto_close.set_system_icon("x", anyui::IconType::Outline, tc.text, 16);
-    btn_goto_close.set_tooltip("Close");
-    btn_goto_close.set_position(222, 3);
+    btn_goto_close.set_tooltip(i18n::t("Close"));
+    btn_goto_close.set_position(262, 3);
     btn_goto_close.set_size(28, 26);
     goto_panel.add(&btn_goto_close);
 
@@ -3504,6 +3504,7 @@ fn main() {
 
     // ── DataGrid (DOCK_FILL added last) ──
     let grid = anyui::DataGrid::new(780, 430);
+    grid.set_empty_text(i18n::t("Open two files to compare them."));
     grid.set_dock(anyui::DOCK_FILL);
     grid.set_row_height(20);
     grid.set_header_height(24);
