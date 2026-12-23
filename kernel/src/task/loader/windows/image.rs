@@ -5,14 +5,14 @@ use super::*;
 use crate::fs::{file::FileFlags, vfs};
 use crate::memory::{physical, physmap, FRAME_SIZE};
 
-struct File(u32);
+pub(super) struct File(pub(super) u32);
 impl Drop for File {
     fn drop(&mut self) {
         vfs::decref(self.0);
     }
 }
 
-fn read_exact(file: &File, mut offset: usize, bytes: &mut [u8]) -> Result<(), &'static str> {
+pub(super) fn read_exact(file: &File, mut offset: usize, bytes: &mut [u8]) -> Result<(), &'static str> {
     for chunk in bytes.chunks_mut(65536) {
         let mut rest = chunk;
         while !rest.is_empty() {
@@ -71,6 +71,41 @@ pub(super) struct DllImage(Storage);
 enum Storage {
     Heap(Vec<u8>),
     Frames { base: PhysAddr, len: usize },
+    Shared(alloc::sync::Arc<shared::Shared>),
+}
+
+impl DllImage {
+    pub(super) fn shared(&self) -> Option<&shared::Shared> {
+        match &self.0 {
+            Storage::Shared(image) => Some(image),
+            _ => None,
+        }
+    }
+}
+
+/// A PE32+ library with its layout. Unusual files, and PE32 ones, come as
+/// a private copy of the file.
+pub(super) fn dll64(path: &str) -> Result<(DllImage, PeImageInfo), &'static str> {
+    if let Some(image) = shared::open(path)? {
+        let info = image.info();
+        return Ok((DllImage(Storage::Shared(image)), info));
+    }
+    let data = dll(path)?;
+    let info = inspect_pe(&data, true)?;
+    Ok((data, info))
+}
+
+/// Map a library from dll64(). A process that uses the shared address for
+/// something else gets a copy elsewhere.
+pub(super) fn map64(data: &mut DllImage, path: &str, pd: PhysAddr, info: &mut PeImageInfo) -> Result<u32, &'static str> {
+    if let Some(image) = data.shared() {
+        if let Ok(pages) = image.map(pd) {
+            return Ok(pages);
+        }
+        *data = dll(path)?;
+        *info = inspect_pe64(data)?;
+    }
+    map_pe_module_into_pd(data, pd, info)
 }
 
 impl Drop for DllImage {
@@ -88,6 +123,7 @@ impl core::ops::Deref for DllImage {
     fn deref(&self) -> &[u8] {
         match &self.0 {
             Storage::Heap(v) => v,
+            Storage::Shared(image) => image.bytes(),
             Storage::Frames { base, len } => {
                 // All frames are initialized before the owner is returned.
                 unsafe { core::slice::from_raw_parts(physmap::phys_to_virt(*base).unwrap(), *len) }
@@ -100,6 +136,7 @@ impl core::ops::DerefMut for DllImage {
     fn deref_mut(&mut self) -> &mut [u8] {
         match &mut self.0 {
             Storage::Heap(v) => v,
+            Storage::Shared(_) => unreachable!("shared images are immutable"),
             Storage::Frames { base, len } => {
                 // Unique owner until relocations finish and the Arc is published.
                 unsafe {

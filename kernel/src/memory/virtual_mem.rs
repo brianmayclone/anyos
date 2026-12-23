@@ -1828,6 +1828,76 @@ pub(crate) fn retain_shared_frame(frame: PhysAddr) -> bool {
     cow_refcount_inc_for_fork(frame.as_u64())
 }
 
+/// Take a freshly allocated frame into shared ownership with one reference.
+pub(crate) fn adopt_image_frame(frame: PhysAddr) -> bool {
+    cow_slot(frame.as_u64())
+        .is_some_and(|n| n.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire).is_ok())
+}
+
+/// Undo adopt_image_frame() before anyone else has seen the frame.
+pub(crate) fn disown_image_frame(frame: PhysAddr) {
+    cow_refcount_release(frame.as_u64());
+}
+
+/// Map `count` adopted frames copy-on-write and not executable. Returns
+/// the number of pages mapped, short of `count` if memory runs out.
+pub(crate) fn map_image_frames(pd: PhysAddr, start: u64, frame: impl Fn(usize) -> PhysAddr, count: u64) -> u64 {
+    const BATCH: u64 = 256;
+    let mut done = 0;
+    while done < count {
+        let end = (done + BATCH).min(count);
+        let saved = crate::arch::hal::save_and_disable_interrupts();
+        // SAFETY: both address spaces share the kernel half and this CPU
+        // cannot be preempted before the old one is restored.
+        unsafe {
+            let old = current_cr3();
+            asm!("mov cr3, {}", in(reg) pd.as_u64());
+            while done < end {
+                let shared = frame(done as usize);
+                // With too many references the page gets its own frame.
+                let (frame, flags) = if cow_refcount_inc_for_fork(shared.as_u64()) {
+                    (shared, PTE_COW)
+                } else if let Some(copy) = copy_private_frame(shared.as_u64()) {
+                    (copy, PAGE_WRITABLE)
+                } else {
+                    break;
+                };
+                let flags = flags | PAGE_USER | page_nx_flag();
+                if !map_page(VirtAddr::new(start + done * FRAME_SIZE as u64), frame, flags) {
+                    release_user_frame(frame.as_u64() | flags | PAGE_PRESENT);
+                    break;
+                }
+                done += 1;
+            }
+            asm!("mov cr3, {}", in(reg) old);
+        }
+        crate::arch::hal::restore_interrupt_state(saved);
+        if done < end {
+            break;
+        }
+    }
+    done
+}
+
+/// Undo a partial map_image_frames(). The process never ran with it.
+pub(crate) fn unmap_image_frames(pd: PhysAddr, start: u64, count: u64) {
+    for i in 0..count {
+        let saved = crate::arch::hal::save_and_disable_interrupts();
+        // SAFETY: as in map_image_frames().
+        let pte = unsafe {
+            let old = current_cr3();
+            asm!("mov cr3, {}", in(reg) pd.as_u64());
+            let virt = VirtAddr::new(start + i * FRAME_SIZE as u64);
+            let pte = read_pte(virt);
+            write_leaf_pte(virt, 0);
+            asm!("mov cr3, {}", in(reg) old);
+            pte
+        };
+        crate::arch::hal::restore_interrupt_state(saved);
+        release_user_frame(pte);
+    }
+}
+
 /// Caller holds the backing object's mutation lock, excluding new maps.
 pub(crate) fn shared_frame_mapped(frame: PhysAddr) -> bool {
     cow_slot(frame.as_u64()).is_some_and(|count| count.load(Ordering::Acquire) > 1)
@@ -2914,6 +2984,14 @@ pub(crate) fn set_range_flags_in_pd(
             let ok = (first..end).all(|i| {
                 let virt = VirtAddr::new(start.as_u64() + i * FRAME_SIZE as u64);
                 let pte = read_pte(virt);
+                // A shared page stays shared. Its first write makes a copy.
+                let flags = if pte & PTE_COW == 0 {
+                    flags
+                } else if flags & PAGE_WRITABLE != 0 {
+                    (flags & !PAGE_WRITABLE) | (pte & PTE_FILE_COW) | PTE_COW
+                } else {
+                    flags | (pte & PTE_FILE_COW) | PTE_COW | PTE_COW_READONLY
+                };
                 pte & PAGE_PRESENT != 0
                     && write_leaf_pte(virt, (pte & ADDR_MASK) | flags | PAGE_PRESENT)
             });

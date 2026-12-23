@@ -71,6 +71,68 @@ const PHYSMAP_PML4_INDEX: usize = 384;
 /// 2 MiB huge-page size.
 const HUGE_PAGE_SIZE: u64 = 2 * 1024 * 1024;
 
+/// Window that joins 2 MiB blocks of RAM to one range of addresses.
+#[cfg(target_arch = "x86_64")]
+const JOIN_PML4_INDEX: usize = 400;
+#[cfg(target_arch = "x86_64")]
+const JOIN_BASE: u64 = 0xFFFF_C800_0000_0000;
+#[cfg(target_arch = "x86_64")]
+const JOIN_BYTES: u64 = 512 << 30;
+#[cfg(target_arch = "x86_64")]
+static JOIN_PDPT: AtomicU64 = AtomicU64::new(0);
+/// Bytes of the window already handed out.
+#[cfg(target_arch = "x86_64")]
+static JOIN_NEXT: crate::sync::spinlock::Spinlock<u64> = crate::sync::spinlock::Spinlock::new(0);
+
+/// Frames in each block passed to join().
+#[cfg(target_arch = "x86_64")]
+pub const JOIN_FRAMES: usize = (HUGE_PAGE_SIZE / 4096) as usize;
+
+/// Map naturally aligned 2 MiB blocks one after the other, for data larger
+/// than the frame allocator's largest run. Addresses are never handed out
+/// twice, so a mapping may outlive its blocks without a TLB shootdown. The
+/// caller must not use it after freeing them.
+#[cfg(target_arch = "x86_64")]
+pub fn join(blocks: &[PhysAddr]) -> Option<*mut u8> {
+    use crate::memory::physical;
+    let table = JOIN_PDPT.load(Ordering::Acquire);
+    let pdpt = phys_to_virt(PhysAddr::new(table))? as *mut u64;
+    if table == 0
+        || blocks.iter().any(|b| b.as_u64() % HUGE_PAGE_SIZE != 0 || b.as_u64() >= limit())
+    {
+        return None;
+    }
+    let mut next = JOIN_NEXT.lock();
+    let start = *next;
+    let end = start.checked_add(blocks.len() as u64 * HUGE_PAGE_SIZE)?;
+    if end > JOIN_BYTES {
+        return None;
+    }
+    for (i, block) in blocks.iter().enumerate() {
+        let index = start / HUGE_PAGE_SIZE + i as u64;
+        // SAFETY: the lock serializes changes to these tables, which are
+        // shared by all address spaces and stay allocated.
+        unsafe {
+            let slot = pdpt.add((index / 512) as usize);
+            if slot.read_volatile() & PAGE_PRESENT == 0 {
+                let pd = physical::alloc_frame_with(physical::FrameAllocPolicy::Any)?;
+                let Some(table) = phys_to_virt(pd) else {
+                    physical::free_frame(pd);
+                    return None;
+                };
+                core::ptr::write_bytes(table, 0, 4096);
+                slot.write_volatile(pd.as_u64() | PAGE_PRESENT | PAGE_WRITABLE);
+            }
+            let pd = phys_to_virt(PhysAddr::new(slot.read_volatile() & 0x000F_FFFF_FFFF_F000))? as *mut u64;
+            // Not global: another CPU sees at most an absent entry before.
+            pd.add((index % 512) as usize)
+                .write_volatile(block.as_u64() | PAGE_PRESENT | PAGE_WRITABLE | PAGE_HUGE);
+        }
+    }
+    *next = end;
+    Some((JOIN_BASE + start) as *mut u8)
+}
+
 /// Page-table entry flags. Defined locally so this module is
 /// self-contained — these match `virtual_mem.rs` exactly.
 const PAGE_PRESENT: u64 = 1 << 0;
@@ -274,6 +336,9 @@ pub fn init(boot_info: &BootInfo) {
         }
         huge_pages_left -= entries_in_this_pd;
     }
+
+    // Installed before the first process copies the kernel's PML4 entries.
+    JOIN_PDPT.store(unsafe { child_table(pml4, JOIN_PML4_INDEX) } as u64, Ordering::Release);
 
     // TLB flush is not strictly needed yet — nobody has touched
     // physmap addresses pre-init — but a CR3 reload is the cheapest

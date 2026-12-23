@@ -5,6 +5,8 @@ pub(crate) mod temp;
 #[cfg(target_arch = "x86_64")]
 mod image;
 #[cfg(target_arch = "x86_64")]
+pub(crate) mod shared;
+#[cfg(target_arch = "x86_64")]
 mod assembly;
 mod reloc;
 #[cfg(target_arch = "x86_64")]
@@ -106,7 +108,10 @@ struct PeImageInfo {
     export_size: u32,
     import_rva: u32,
     import_size: u32,
-    dynamic_data: bool,
+    position_independent: bool,
+    dynamic_base: bool,
+    /// The bytes are laid out by RVA, not as in the file.
+    flat: bool,
     reloc_rva: u32,
     reloc_size: u32,
     tls_rva: u32,
@@ -1168,7 +1173,7 @@ fn map_pe_module_into_pd(
         if info.i386 {
             return Err("wxe: PE32 address range occupied");
         }
-        if !info.dynamic_data && (info.reloc_rva == 0 || info.reloc_size == 0) {
+        if !info.position_independent && (info.reloc_rva == 0 || info.reloc_size == 0) {
             return Err("wxe: fixed DLL base is occupied");
         }
         let dir = rva_to_file_offset(data, info, info.reloc_rva, info.reloc_size as usize)
@@ -1182,7 +1187,7 @@ fn map_pe_module_into_pd(
             vma::free_region64(pd_phys, region, full);
             return Err("wxe: DLL mapping overlaps committed memory");
         }
-        let result = if info.dynamic_data { Ok(()) } else {
+        let result = if info.position_independent { Ok(()) } else {
             relocate_pe64(data, info, dir, image_start)
         };
         if let Err(error) = result {
@@ -1276,8 +1281,7 @@ pub(crate) fn load_plugin(
     {
         return Err("wxe: plugin permission denied");
     }
-    let mut data = image::dll(path)?;
-    let mut info = inspect_pe(&data, true)?;
+    let (mut data, mut info) = image::dll64(path)?;
     if info.i386 {
         return managed::load(pd, path, &data, info);
     }
@@ -1288,7 +1292,7 @@ pub(crate) fn load_plugin(
         *missing = Some(dependency);
         return Err("wxe: dependency requires a separate load");
     }
-    let pages = map_pe_module_into_pd(&mut data, pd, &mut info)?;
+    let pages = image::map64(&mut data, path, pd, &mut info)?;
     let base = info.image_base;
     let result = (|| {
         resolve_imports_for_image(pd, &data, &info, base, None, path)?;
@@ -1373,14 +1377,13 @@ fn load_system_leaf(pd: PhysAddr, dll: &str) -> Option<u64> {
     if !crate::fs::permissions::check_permission(uid, gid, mode, crate::fs::permissions::PERM_READ) {
         return None;
     }
-    let mut data = image::dll(&path).ok()?;
-    let mut info = inspect_pe64(&data).ok()?;
-    if !info.is_dll || info.entry_rva != 0 || info.tls_rva != 0 || info.tls_size != 0
+    let (mut data, mut info) = image::dll64(&path).ok()?;
+    if info.i386 || !info.is_dll || info.entry_rva != 0 || info.tls_rva != 0 || info.tls_size != 0
         || info.import_rva != 0 || info.import_size != 0 || info.image_base % PAGE_SIZE != 0
     {
         return None;
     }
-    let pages = map_pe_module_into_pd(&mut data, pd, &mut info).ok()?;
+    let pages = image::map64(&mut data, &path, pd, &mut info).ok()?;
     let base = info.image_base;
     let module = crate::syscall::windows::WxeProcessModuleInit {
         name: native_to_windows_image_path(&path),
@@ -1601,13 +1604,13 @@ fn ensure_wxe_module_loaded(
     let system_image = if local_provider {
         None
     } else {
-        match image::dll(&system) {
+        match image::dll64(&system) {
             Ok(data) => Some(data),
             Err("wxe: imported DLL missing") => None,
             Err(error) => return Err(error),
         }
     };
-    let (path, data) = if let Some(data) = system_image {
+    let (path, (mut data, mut info)) = if let Some(data) = system_image {
         (system, data)
     } else if let Some(host) = contract_host(&name) {
         return ensure_wxe_module_loaded(ctx, pd_phys, host);
@@ -1628,15 +1631,16 @@ fn ensure_wxe_module_loaded(
         ) {
             return Err("wxe: application DLL permission denied");
         }
-        let data = image::dll(&local)?;
+        let data = image::dll64(&local)?;
         (local, data)
     };
-    let mut data = data;
-    let mut info = inspect_pe64(&data)?;
+    if info.i386 {
+        return Err("wxe: PE machine and optional header mismatch");
+    }
     if !info.is_dll {
         return Err("wxe: expected IMAGE_FILE_DLL");
     }
-    let mapped_pages = map_pe_module_into_pd(&mut data, pd_phys, &mut info)?;
+    let mapped_pages = image::map64(&mut data, &path, pd_phys, &mut info)?;
     let data = alloc::sync::Arc::new(data);
     ctx.user_pages = ctx.user_pages.saturating_add(mapped_pages);
 
@@ -1910,6 +1914,9 @@ fn normalize_dll_name(name: &str) -> String {
 
 fn rva_to_file_offset(data: &[u8], info: &PeImageInfo, rva: u32, len: usize) -> Option<usize> {
     let rva_end = (rva as u64).checked_add(len as u64)?;
+    if info.flat {
+        return (rva_end <= info.size_of_image as u64 && rva_end as usize <= data.len()).then_some(rva as usize);
+    }
     if rva_end <= info.size_of_headers as u64 && (rva_end as usize) <= data.len() {
         return Some(rva as usize);
     }
@@ -2135,13 +2142,14 @@ fn inspect_pe_headers(
         export_size,
         import_rva,
         import_size,
-        // Pure data DLLs (e.g. ICU dictionaries) can be position
-        // independent and have no fixups despite supporting rebasing.
-        dynamic_data: read_u16(data, opt + 70)? & 0x40 != 0
+        // Without absolute addresses the linker writes no fixups. Such a
+        // DLL still moves freely unless its relocations were stripped.
+        // The TLS directory itself holds addresses and needs fixups.
+        position_independent: read_u16(data, opt + 70)? & 0x40 != 0
             && read_u16(data, coff + 18)? & 1 == 0
-            && read_u32(data, opt + 4)? == 0
-            && read_u32(data, opt + 16)? == 0
-            && import_rva == 0 && tls_rva == 0 && reloc_rva == 0 && reloc_size == 0,
+            && tls_rva == 0 && reloc_rva == 0 && reloc_size == 0,
+        dynamic_base: read_u16(data, opt + 70)? & 0x40 != 0,
+        flat: false,
         reloc_rva,
         reloc_size,
         tls_rva,

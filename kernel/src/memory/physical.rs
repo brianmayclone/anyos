@@ -619,7 +619,9 @@ mod backend {
         #[cfg(target_arch = "x86_64")]
         if NORMAL_FREE.load(Ordering::Relaxed) < 24 * 1024 {
             for _ in 0..count.div_ceil(16).min(8) {
-                if !crate::fs::blockcache::large_reads::reclaim() {
+                if !crate::fs::blockcache::large_reads::reclaim()
+                    && !crate::task::loader::reclaim_images()
+                {
                     break;
                 }
             }

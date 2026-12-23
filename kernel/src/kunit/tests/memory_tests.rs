@@ -53,6 +53,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "program_pages_shared",
             run: crate::memory::virtual_mem::file_cow::test_image,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "joined_blocks_shared",
+            run: test_joined_blocks_shared,
+        },
         TestCase {
             name: "heap_stats_nonzero",
             run: test_heap_stats_nonzero,
@@ -305,4 +310,60 @@ fn test_cow_fork_and_fault(ctx: &mut TestContext) {
         crate::memory::virtual_mem::kunit_cow_fork_and_fault(),
         "fork twice, isolate DLL data, preserve read-only text and reuse the sole remaining frame",
     );
+}
+
+/// Blocks that are apart in RAM appear in order, and address spaces that
+/// map them share every frame until the last one is gone.
+#[cfg(target_arch = "x86_64")]
+fn test_joined_blocks_shared(ctx: &mut TestContext) {
+    use crate::memory::{address::PhysAddr, physical, physmap, virtual_mem, FRAME_SIZE};
+    const VA: u64 = 0x3000_0000_0000;
+    const PAGES: usize = 2 * physmap::JOIN_FRAMES;
+    let any = physical::FrameAllocPolicy::Any;
+    let blocks = [(); 2].map(|_| physical::alloc_contiguous_with(physmap::JOIN_FRAMES, any));
+    let [Some(a), Some(b)] = blocks else {
+        ctx.expect_true(false, "blocks allocated");
+        return;
+    };
+    // Reversed, so that the order cannot be the one in RAM.
+    let order = if a < b { [b, a] } else { [a, b] };
+    let frame = |i: usize| {
+        PhysAddr::new(order[i / physmap::JOIN_FRAMES].as_u64() + (i % physmap::JOIN_FRAMES * FRAME_SIZE) as u64)
+    };
+    ctx.expect_true(physmap::join(&[PhysAddr::new(a.as_u64() + 4096)]).is_none(), "unaligned block refused");
+    match physmap::join(&order) {
+        Some(bytes) => {
+            let mut right = true;
+            for i in 0..PAGES {
+                // SAFETY: both blocks belong to this test and are mapped twice.
+                unsafe {
+                    (bytes.add(i * FRAME_SIZE) as *mut u64).write_volatile(i as u64 ^ 0x5a5a);
+                    let direct = physmap::phys_to_virt(frame(i)).unwrap() as *const u64;
+                    right &= direct.read_volatile() == i as u64 ^ 0x5a5a;
+                }
+            }
+            ctx.expect_true(right, "joined addresses follow the given order");
+        }
+        None => ctx.expect_true(false, "blocks joined"),
+    }
+    ctx.expect_true((0..PAGES).all(|i| virtual_mem::adopt_image_frame(frame(i))), "frames adopted");
+    let before = physical::free_frame_count();
+    let spaces = [(); 2].map(|_| virtual_mem::create_user_page_directory_no_low_identity());
+    for pd in spaces.iter().flatten() {
+        ctx.expect_true(virtual_mem::map_image_frames(*pd, VA, frame, PAGES as u64) == PAGES as u64, "image mapped");
+    }
+    ctx.expect_true(before - physical::free_frame_count() < 32, "only page tables are new");
+    ctx.expect_true(virtual_mem::shared_frame_mapped(order[0]), "frame counted as mapped");
+    if let Some(pd) = spaces[0] {
+        virtual_mem::unmap_image_frames(pd, VA, 100);
+    }
+    for pd in spaces.into_iter().flatten() {
+        virtual_mem::destroy_user_page_directory(pd);
+    }
+    ctx.expect_true(!virtual_mem::shared_frame_mapped(order[0]), "no process maps the image");
+    ctx.expect_true(physical::free_frame_count() == before, "page tables released, frames kept");
+    for i in 0..PAGES {
+        virtual_mem::release_shared_frame(frame(i));
+    }
+    ctx.expect_true(physical::free_frame_count() == before + PAGES, "last reference frees the frames");
 }
