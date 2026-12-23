@@ -136,8 +136,10 @@ at the first line of the project, not inside Rust's libraries.
 New driver projects bring `test/test.c`, a program that uses the driver's file
 below `/dev`. **Run Test Program** builds both and starts them in the test
 system. Failed checks appear under Problems with their line. Breakpoints in the
-driver stop while the program uses it. `module_boot.py --test program` runs the
-driver and program of the template on the real kernel.
+driver stop while the program uses it, and the program itself can be debugged in
+the same session. If it crashes without a debugger, the line appears under
+Problems, also when a library function failed. `module_boot.py --test program`
+runs the driver and program of the template on the real kernel.
 
 The anyCode part works in a QEMU guest: new project, sources, suggestions from
 `anyos_module.h`, build, load, load again after a change, unload. Testing and

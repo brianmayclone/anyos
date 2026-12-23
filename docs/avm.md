@@ -138,6 +138,13 @@ folder. It starts when the driver runs. When it ends, the driver is unloaded
 and the test is over. The exit code is only 0 if that of the program is 0, too.
 This also works with a debugger or a recording.
 
+GDB sees the test program as a library, so one session debugs both. The kernel
+of the test system tells `avm` where the page tables of the program are. Below
+the kernel, breakpoints only go into the memory of this program. A step over a
+system call does not enter the kernel, but breakpoints there still stop. When an
+instruction of the program fails, the kernel lets it try once more, so that GDB
+stops before it. The program has to be linked statically to a fixed address.
+
 `avm driver FILE.mod SOCKET` waits for GDB at a socket of the Linux environment.
 GDB learns where the driver is before its first instruction runs. When kernel
 code fails, the machine stops at the faulty instruction. The names of the
