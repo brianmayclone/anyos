@@ -39,8 +39,11 @@ fn page_align_up(v: u64) -> u64 {
 
 /// Register a MAP_SHARED file mapping for the current address space.
 pub(super) fn register_shared_file_mapping(addr: u64, len: u64, path: (String, u64), file_offset: u64,
-                                          readonly_prot: Option<u64>) -> bool {
-    current_pd().is_some_and(|pd| shared_files::register(pd, addr, page_align_up(len), path, file_offset, readonly_prot))
+                                          readonly_prot: Option<u64>,
+                                          #[cfg(target_arch = "x86_64")]
+                                          pages: Option<alloc::sync::Arc<crate::fs::vfs::file_pages::FilePages>>) -> bool {
+    current_pd().is_some_and(|pd| shared_files::register(pd, addr, page_align_up(len), path, file_offset, readonly_prot,
+        #[cfg(target_arch = "x86_64")] pages))
 }
 
 /// Clear the dirty bits the initial file fill produced. The mapping address
@@ -147,7 +150,9 @@ fn writeback_entry(
         truncate: false,
         sync: false,
     };
-    let global_id = crate::fs::vfs::open(entry.path(), flags).map_err(|_| EIO)?;
+    // Nobody can open a file that is gone. Its pages go with the mappings.
+    let Some(path) = entry.path() else { return Ok(()) };
+    let global_id = crate::fs::vfs::open(&path, flags).map_err(|_| EIO)?;
     let result = write_dirty_pages(entry, &dirty_pages, global_id, durable);
     let _ = crate::fs::vfs::close(global_id);
 
@@ -194,7 +199,7 @@ fn write_dirty_pages(
         crate::fs::vfs::lseek(global_id, file_off as i64, 0).map_err(|_| EIO)?;
         let mut written = 0usize;
         while written < n {
-            match crate::fs::vfs::write(global_id, &buf[written..n]) {
+            match crate::fs::vfs::write_back(global_id, &buf[written..n]) {
                 Ok(0) => return Err(EIO),
                 Ok(w) => written += w,
                 Err(_) => return Err(EIO),

@@ -173,6 +173,12 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
     } else {
         None
     };
+    #[cfg(target_arch = "x86_64")]
+    let pages = match crate::task::scheduler::current_fd_get(fd).map(|entry| entry.kind) {
+        Some(crate::fs::fd_table::FdKind::File { global_id })
+            if shared_file_path.is_some() && offset % 4096 == 0 => crate::fs::vfs::file_pages::of(global_id),
+        _ => None,
+    };
     if prot & LINUX_PROT_WRITE != 0 && matches!(shared_file_path, Some((_, _, false))) {
         return linux_err(EACCES);
     }
@@ -313,9 +319,10 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
 
     if !anonymous {
         #[cfg(target_arch = "x86_64")]
-        let loaded = match source {
-            Some(file) => file.load(mapped, len, offset, prot),
-            None => linux_fill_mapping_from_fd(fd, mapped, len, offset),
+        let loaded = match (source, &pages) {
+            (Some(file), _) => file.load(mapped, len, offset, prot),
+            (None, Some(pages)) => fill_shared(pages, fd, mapped, len, offset),
+            (None, None) => linux_fill_mapping_from_fd(fd, mapped, len, offset),
         };
         #[cfg(not(target_arch = "x86_64"))]
         let loaded = linux_fill_mapping_from_fd(fd, mapped, len, offset);
@@ -335,11 +342,16 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
         }
         if let Some((path, cookie, writable)) = shared_file_path {
             let restricted = (!writable).then_some(prot);
+            #[cfg(target_arch = "x86_64")]
+            if let Some(pages) = pages.as_ref().filter(|_| writable) {
+                pages.note_stores();
+            }
             if !restrict_readonly_mapping(mapped, len, restricted) {
                 let _ = linux_munmap(mapped, len);
                 return linux_err(EACCES);
             }
-            if !super::shared_mmap::register_shared_file_mapping(mapped, len, (path, cookie), offset, restricted) {
+            if !super::shared_mmap::register_shared_file_mapping(mapped, len, (path, cookie), offset, restricted,
+                #[cfg(target_arch = "x86_64")] pages.clone()) {
                 let _ = linux_munmap(mapped, len);
                 return linux_err(ENOMEM);
             }
@@ -643,6 +655,8 @@ pub(super) fn linux_mremap(
                 return linux_err(ENOMEM);
             };
             let tail = (new_aligned - old_aligned) as usize;
+            #[cfg(target_arch = "x86_64")]
+            let changes = mapping.pages().map(|p| p.changes());
             let mut chunk = alloc::vec![0u8; tail.min(FILE_MAP_COPY_CHUNK)];
             let result = read_global_at_buffered(global, target + old_aligned, tail,
                 mapping.file_offset.saturating_add(old_aligned), &mut chunk);
@@ -651,7 +665,16 @@ pub(super) fn linux_mremap(
                 let _ = linux_munmap(target, new_aligned);
                 return linux_err(errno);
             }
+            // A write in between leaves this process with its own tail.
+            #[cfg(target_arch = "x86_64")]
+            if let Some((pages, changes)) = mapping.pages().zip(changes) {
+                pages.join(target + old_aligned, tail as u64, mapping.file_offset + old_aligned, changes);
+            }
             super::shared_mmap::note_initial_fill_complete(target + old_aligned, tail as u64);
+        }
+        #[cfg(target_arch = "x86_64")]
+        if let Some(pages) = mapping.pages() {
+            pages.join(target, copy_len, mapping.file_offset, pages.changes());
         }
         if !restrict_readonly_mapping(target, new_aligned, mapping.readonly_prot()) {
             let _ = linux_munmap(target, new_aligned);
@@ -735,6 +758,23 @@ fn linux_mremap_shrink_in_place(
         return old_addr;
     }
     linux_err(EINVAL)
+}
+
+/// Read a file into a new shared mapping and unite it with the other shared
+/// mappings of the file.
+#[cfg(target_arch = "x86_64")]
+fn fill_shared(pages: &crate::fs::vfs::file_pages::FilePages, fd: u32, addr: u64, len: u64, offset: u64)
+    -> Result<(), i32>
+{
+    // Only a constant stream of writes can disturb every attempt.
+    for _ in 0..64 {
+        let changes = pages.changes();
+        linux_fill_mapping_from_fd(fd, addr, len, offset)?;
+        if pages.join(addr, len, offset, changes) {
+            return Ok(());
+        }
+    }
+    Err(EAGAIN)
 }
 
 fn restrict_readonly_mapping(addr: u64, len: u64, prot: Option<u64>) -> bool {

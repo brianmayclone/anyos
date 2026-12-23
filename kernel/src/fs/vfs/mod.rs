@@ -14,6 +14,8 @@ pub(crate) mod ofd;
 pub use esp::mount_uefi_boot;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod shm;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod file_pages;
 pub(crate) mod path;
 mod types;
 pub(crate) mod tmpfs;
@@ -508,6 +510,8 @@ fn sync_open_exfat_path(path: &str, durable: bool) -> Result<(), FsError> {
 }
 
 fn retarget_open_exfat_paths_after_rename(old_path: &str, new_path: &str) {
+    #[cfg(target_arch = "x86_64")]
+    file_pages::renamed(old_path, new_path);
     let mut vfs = vfs_lock();
     let Some(state) = vfs.as_mut() else {
         return;
@@ -1347,6 +1351,8 @@ fn execute_detached_open(
                         };
                         let (pc, _) = crate::fs::exfat::decode_inode(pr_inode);
                         exfat.truncate_file(pc, filename)?;
+                        #[cfg(target_arch = "x86_64")]
+                        file_pages::truncated(&plan.path, 0);
                         (0u32, file_type, 0u64, pc, FileTimes::default(), stored_mode)
                     } else {
                         let parent_cluster = if plan.flags.write {
@@ -4802,6 +4808,13 @@ fn maybe_flush_exfat_metadata_periodic() {
 /// Read bytes from an open file into `buf`. `slot_id` is the global open_files index.
 /// Returns the number of bytes read (0 at EOF).
 pub fn read(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsError> {
+    let n = read_disk(slot_id, buf)?;
+    #[cfg(target_arch = "x86_64")]
+    file_pages::read(slot_id, None, &mut buf[..n]);
+    Ok(n)
+}
+
+fn read_disk(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsError> {
     if let Some(file) = tmpfs::get(slot_id) { return file.read(None, buf); }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, None, buf.as_mut_ptr(), buf.len(), false) { return result; }
@@ -5023,6 +5036,13 @@ pub fn read(slot_id: FileDescriptor, buf: &mut [u8]) -> Result<usize, FsError> {
 
 /// Read bytes from an open file at a fixed offset without changing its seek position.
 pub fn read_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
+    let n = read_disk_at(slot_id, offset, buf)?;
+    #[cfg(target_arch = "x86_64")]
+    file_pages::read(slot_id, Some(offset), &mut buf[..n]);
+    Ok(n)
+}
+
+fn read_disk_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<usize, FsError> {
     if let Some(file) = tmpfs::get(slot_id) { return file.read(Some(offset), buf); }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, Some(offset), buf.as_mut_ptr(), buf.len(), false) { return result; }
@@ -5147,6 +5167,14 @@ pub(crate) fn write_mapped(slot: FileDescriptor, offset: u64, buf: &[u8]) -> Res
 }
 
 pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
+    let n = write_back(slot_id, buf)?;
+    #[cfg(target_arch = "x86_64")]
+    file_pages::written(slot_id, None, &buf[..n]);
+    Ok(n)
+}
+
+/// Write without telling shared mappings of the file, for what comes from one.
+pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
     if let Some(file) = tmpfs::get(slot_id) { return file.write(buf); }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, None, buf.as_ptr() as *mut u8, buf.len(), true) { return result; }
@@ -5942,6 +5970,8 @@ pub fn delete(path: &str) -> Result<(), FsError> {
         let exfat = matches!(&plan.backend, DetachedDeleteBackend::ExFat(_));
         execute_detached_delete(plan)?;
         if exfat {
+            #[cfg(target_arch = "x86_64")]
+            file_pages::removed(path);
             if let Some(state) = vfs_lock().as_mut() {
                 for file in state.open_files.iter_mut().flatten() {
                     if matches!(file.fs_id, 3 | 6) && file.path == path {
@@ -6893,6 +6923,13 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
 }
 
 fn truncate_backing(path: &str, new_size: u64) -> Result<(), FsError> {
+    resize_backing(path, new_size)?;
+    #[cfg(target_arch = "x86_64")]
+    file_pages::truncated(path, new_size);
+    Ok(())
+}
+
+fn resize_backing(path: &str, new_size: u64) -> Result<(), FsError> {
     // Flush every open writer's append buffer for this path BEFORE mutating the
     // directory entry / FAT chain — exactly as rename/stat/read_at already do.
     // Without this, a writer that still holds an unflushed append buffer (with a

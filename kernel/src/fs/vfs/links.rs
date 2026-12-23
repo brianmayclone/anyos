@@ -137,6 +137,8 @@ pub(crate) fn create(old: &str, new: &str) -> Result<(), FsError> {
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
         let (mut object, _) = volume(state, old).ok_or(FsError::IoError)?;
         object.push_str(&store::object_path(id));
+        #[cfg(target_arch = "x86_64")]
+        file_pages::renamed(old, &object);
         for file in state.open_files.iter_mut().flatten() {
             if matches!(file.fs_id, 3 | 6) && !file.path_retired && file.link.is_none()
                 && file.path.eq_ignore_ascii_case(old)

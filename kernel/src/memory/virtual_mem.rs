@@ -1826,6 +1826,41 @@ pub(crate) fn is_guest_page(addr: u64, frame: u64) -> bool {
     pte & (PAGE_PRESENT | PAGE_USER) == PAGE_PRESENT | PAGE_USER && pte & ADDR_MASK == frame
 }
 
+/// Let the current address space use another frame for a shared page, with the
+/// same rights. Returns the frame that was there. The caller releases it when
+/// no translation can refer to it any more.
+pub(crate) fn exchange_shared_page(virt: VirtAddr, frame: PhysAddr) -> Option<PhysAddr> {
+    let saved = lock_page_table_mutation();
+    let pte = read_pte(virt);
+    let old = PhysAddr::new(pte & ADDR_MASK);
+    let usable = own_shared_page(pte) && old != frame && retain_shared_frame(frame);
+    if usable {
+        // SAFETY: the page is present, so its table is mapped, and the lock is held.
+        unsafe {
+            let pt = recursive_pt_base(virt) as *mut u64;
+            pt.add(virt.pt_index()).write_volatile(pte & !ADDR_MASK | frame.as_u64());
+            asm!("invlpg [{}]", in(reg) virt.as_u64(), options(nostack, preserves_flags));
+        }
+    }
+    unlock_page_table_mutation(saved);
+    usable.then_some(old)
+}
+
+/// Take a reference to the frame of a shared page.
+pub(crate) fn retain_shared_page(virt: VirtAddr) -> Option<PhysAddr> {
+    let saved = lock_page_table_mutation();
+    let pte = read_pte(virt);
+    let frame = PhysAddr::new(pte & ADDR_MASK);
+    let retained = own_shared_page(pte) && retain_shared_frame(frame);
+    unlock_page_table_mutation(saved);
+    retained.then_some(frame)
+}
+
+fn own_shared_page(pte: u64) -> bool {
+    let required = PAGE_PRESENT | PAGE_USER | PTE_SHARED;
+    pte & (required | PTE_BORROWED | PTE_COW) == required
+}
+
 /// A shared memory object owns one reference independently of its VMAs.
 pub(crate) fn retain_shared_frame(frame: PhysAddr) -> bool {
     cow_refcount_inc_for_fork(frame.as_u64())

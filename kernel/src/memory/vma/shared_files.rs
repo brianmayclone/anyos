@@ -2,12 +2,16 @@
 //! exec and exit. I/O uses a snapshot, never the VMA registry lock.
 
 use super::{PhysAddr, VMA_REGISTRY};
+#[cfg(target_arch = "x86_64")]
+use crate::fs::vfs::file_pages::FilePages;
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 /// One reference per original mapping. Fork and split share the path.
 struct Backing {
     path: String,
+    #[cfg(target_arch = "x86_64")]
+    pages: Option<Arc<FilePages>>,
     cookie: u64,
     readonly_prot: Option<u64>,
 }
@@ -36,8 +40,18 @@ impl Mapping {
         self.backing.readonly_prot
     }
 
-    pub fn path(&self) -> &str {
-        &self.backing.path
+    /// Where to write back. None if the file is gone.
+    pub fn path(&self) -> Option<String> {
+        #[cfg(target_arch = "x86_64")]
+        if let Some(pages) = &self.backing.pages {
+            return pages.path();
+        }
+        Some(self.backing.path.clone())
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    pub fn pages(&self) -> Option<&Arc<FilePages>> {
+        self.backing.pages.as_ref()
     }
 }
 
@@ -46,9 +60,16 @@ pub(crate) fn any() -> bool {
 }
 
 pub(crate) fn register(pd: PhysAddr, addr: u64, len: u64, path: (String, u64), file_offset: u64,
-                       readonly_prot: Option<u64>) -> bool {
+                       readonly_prot: Option<u64>,
+                       #[cfg(target_arch = "x86_64")] pages: Option<Arc<FilePages>>) -> bool {
     ACTIVE.fetch_add(1, Ordering::Release);
-    let backing = Arc::new(Backing { path: path.0, cookie: path.1, readonly_prot });
+    let backing = Arc::new(Backing {
+        path: path.0,
+        #[cfg(target_arch = "x86_64")]
+        pages,
+        cookie: path.1,
+        readonly_prot,
+    });
     let mut reg = VMA_REGISTRY.lock();
     let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) else {
         return false;

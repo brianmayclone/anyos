@@ -302,7 +302,7 @@ fn test_shared_file_fork_and_hole(ctx: &mut TestContext) {
     vma::init_process(parent, 0x7000_0000);
     let start = vma::alloc_region64(parent, 3 * page).unwrap();
     ctx.expect_true(
-        shared_files::register(parent, start, 3 * page, ("/tmp/sample".into(), 1), 5 * page, Some(1)),
+        shared_files::register(parent, start, 3 * page, ("/tmp/sample".into(), 1), 5 * page, Some(1), None),
         "file metadata registered",
     );
     vma::clone_for_fork(parent, child);
