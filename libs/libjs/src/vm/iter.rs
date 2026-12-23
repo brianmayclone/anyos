@@ -16,21 +16,33 @@ use super::native_symbol::WELL_KNOWN_ITERATOR;
 use super::Vm;
 use crate::value::*;
 
+/// Whether nothing in this prototype chain is enumerable.
+fn inherits_no_keys(mut link: Option<Rc<RefCell<JsObject>>>) -> bool {
+    while let Some(object) = link {
+        let object = object.borrow();
+        if object.properties.values().any(|property| property.enumerable) {
+            return false;
+        }
+        link = object.prototype.clone();
+    }
+    true
+}
+
 impl Vm {
     fn collect_for_in_keys_from_object(
         &self,
         obj: &Rc<RefCell<JsObject>>,
-        seen: &mut BTreeSet<String>,
+        seen: &mut BTreeSet<JsStr>,
         out: &mut Vec<JsValue>,
     ) {
         let borrowed = obj.borrow();
         for key in borrowed.keys() {
-            if seen.insert(key.clone().into()) {
-                out.push(JsValue::String(key.into()));
+            if seen.insert(key.clone()) {
+                out.push(JsValue::String(key));
             }
         }
         // A property hides inherited ones of its name, enumerable or not.
-        seen.extend(borrowed.properties.iter().filter(|(_, p)| !p.enumerable).map(|(key, _)| String::from(key.as_str())));
+        seen.extend(borrowed.properties.iter().filter(|(_, p)| !p.enumerable).map(|(key, _)| key.clone()));
         if let Some(ref proto) = borrowed.prototype {
             let proto = proto.clone();
             drop(borrowed);
@@ -117,13 +129,10 @@ impl Vm {
         let mut out = Vec::new();
         match val {
             JsValue::Object(obj) => {
-                // Own keys are already unique. Most object literals have
-                // only a non-enumerable Object.prototype behind them.
+                // Own keys are already unique. Most objects inherit only
+                // methods that no loop visits, from classes too.
                 let o = obj.borrow();
-                if o.prototype.as_ref().is_none_or(|parent| {
-                    let p = parent.borrow();
-                    p.prototype.is_none() && p.properties.values().all(|v| !v.enumerable)
-                }) {
+                if inherits_no_keys(o.prototype.clone()) {
                     return o.keys().into_iter().map(JsValue::string).collect();
                 }
                 drop(o);
@@ -132,18 +141,20 @@ impl Vm {
             JsValue::Array(arr) => {
                 let a = arr.borrow();
                 for idx in a.elements.keys() {
-                    let key = idx.to_string();
+                    let key = JsStr::from(idx.to_string());
                     if seen.insert(key.clone()) {
-                        out.push(JsValue::String(key.into()));
+                        out.push(JsValue::String(key));
                     }
                 }
                 for (key, prop) in &a.properties {
-                    if prop.enumerable && seen.insert(key.clone().into()) {
+                    if prop.enumerable && seen.insert(key.clone()) {
                         out.push(JsValue::String(key.clone()));
                     }
                 }
                 if let JsValue::Object(proto) = super::native_array::array_effective_proto_value(self, &a) {
-                    self.collect_for_in_keys_from_object(&proto, &mut seen, &mut out);
+                    if !inherits_no_keys(Some(proto.clone())) {
+                        self.collect_for_in_keys_from_object(&proto, &mut seen, &mut out);
+                    }
                 }
             }
             JsValue::Function(func) => {
@@ -162,7 +173,7 @@ impl Vm {
                         Some(JsValue::Bool(v)) => *v,
                         _ => true,
                     };
-                    if enumerable && seen.insert(key.clone().into()) {
+                    if enumerable && seen.insert(key.clone()) {
                         out.push(JsValue::String(key.clone()));
                     }
                     let _ = val;
