@@ -471,6 +471,8 @@ pub struct WindowInfo {
     /// If this window is a modal child, the compositor window ID of its owner.
     /// 0 = no owner (normal window). Set via CMD_SET_MODAL_OWNER.
     pub modal_owner: u32,
+    /// Set while the window lives inside a window of another program.
+    pub(super) embedded: Option<super::embedding::Embedded>,
     /// Whether this window is currently in fullscreen mode.
     pub fullscreen: bool,
     /// Whether this window supports fullscreen (registered via CMD_SET_FULLSCREEN_CAP).
@@ -807,6 +809,7 @@ impl Desktop {
             shm_height: 0,
             needs_frame_ack: false,
             modal_owner: 0,
+            embedded: None,
             fullscreen: false,
             fullscreen_capable: false,
             keeps_escape: false,
@@ -1191,7 +1194,7 @@ impl Desktop {
             .windows
             .iter()
             .filter(|w| w.flags & WIN_FLAG_DESKTOP == 0)
-            .map(|w| (w.id, w.modal_owner))
+            .map(|w| (w.id, w.embedded.map_or(w.modal_owner, |e| e.parent)))
             .collect();
         for member in super::stacking::raise_order(&links, id) {
             if let Some(idx) = self.windows.iter().position(|w| w.id == member) {
@@ -2080,6 +2083,7 @@ impl Desktop {
             shm_height: content_h,
             needs_frame_ack: false,
             modal_owner: 0,
+            embedded: None,
             fullscreen: false,
             fullscreen_capable: false,
             keeps_escape: false,
@@ -2163,6 +2167,7 @@ impl Desktop {
             shm_height: content_h,
             needs_frame_ack: false,
             modal_owner: 0,
+            embedded: None,
             fullscreen: false,
             fullscreen_capable: false,
             keeps_escape: false,
@@ -2256,6 +2261,7 @@ impl Desktop {
             shm_height: content_h,
             needs_frame_ack: false,
             modal_owner: 0,
+            embedded: None,
             fullscreen: false,
             fullscreen_capable: false,
             keeps_escape: false,

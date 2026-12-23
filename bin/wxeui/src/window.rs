@@ -18,6 +18,12 @@ fn button_flag(button: u32) -> u32 {
     if button == 3 { 0x10 } else { button }
 }
 
+/// Tell the compositor whether this window follows a containing window.
+fn embed(inside: bool) {
+    ipc::evt_chan_emit(ui::get_compositor_channel(),
+        &[0x1046, anyos_std::process::getpid(), inside as u32, 0, 0]);
+}
+
 pub fn run(args: &str) {
     let mut fields = args.splitn(4, ' ');
     let mut number = || fields.next()?.parse::<u32>().ok();
@@ -81,7 +87,13 @@ pub fn run(args: &str) {
     } else if borderless_window(style, surface.window_ex_style.load(Ordering::Acquire)) {
         flags |= ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_ALPHA_HIT_TEST;
     }
-    let task_for = move |style| task_visible(
+    // Inside a window of another process there is no frame, task entry or
+    // activation of its own. The compositor follows the containing window.
+    let mut embedded = surface.embedded.load(Ordering::Acquire) != 0;
+    if embedded {
+        flags |= ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_ACTIVATE;
+    }
+    let task_for = move |style| surface.embedded.load(Ordering::Acquire) == 0 && task_visible(
         style,
         surface.window_ex_style.load(Ordering::Acquire),
         surface.window_owned.load(Ordering::Acquire) != 0,
@@ -105,6 +117,9 @@ pub fn run(args: &str) {
     );
     if !visible {
         win.minimize();
+    }
+    if embedded {
+        embed(true);
     }
     win.on_focus(move |_| {
         if surface.foreground.swap(1, Ordering::AcqRel) == 0 {
@@ -423,6 +438,16 @@ pub fn run(args: &str) {
         });
         let style = surface.window_style.load(Ordering::Acquire);
         let show = style & WS_VISIBLE != 0;
+        let inside = surface.embedded.load(Ordering::Acquire) != 0;
+        if inside != embedded {
+            let frame = if inside || flags & ui::WIN_FLAG_BORDERLESS != 0 { 2 } else { 1 };
+            ipc::evt_chan_emit(ui::get_compositor_channel(),
+                &[0x103d, anyos_std::process::getpid(), frame, 0, 0]);
+            embed(inside);
+            embedded = inside;
+            // Released windows return to their own place on the desktop.
+            moved_while_hidden |= !inside;
+        }
         let task = task_for(style);
         if task != listed {
             ui::set_task_visibility(anyos_std::process::getpid(), task);
@@ -496,7 +521,7 @@ pub fn run(args: &str) {
         }
         // A move queued while the PE was hidden refers to its old frame.
         // Never apply it over the compositor's monitor-sized placement.
-        if desktop_client {
+        if desktop_client || embedded {
             moved_while_hidden = false;
         } else if visible && !fullscreen {
             let current = win.get_position();

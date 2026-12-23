@@ -338,6 +338,11 @@ pub fn register_process(init: WxeProcessInit) {
     drop(previous);
 }
 
+/// Place of a window inside a window of another process, for the compositor.
+pub(crate) fn embedded_placement(host: u32, out: u64) -> bool {
+    ui::peers::placement(host, out)
+}
+
 pub fn cleanup_process(pd: u64) {
     rpc::cleanup(pd);
     activation::cleanup(pd);
@@ -349,6 +354,8 @@ pub fn cleanup_process(pd: u64) {
         table.iter().position(|proc| proc.pd == pd).map(|i| table.swap_remove(i))
     };
     drop(removed);
+    // After the removal nobody can address the windows of this process.
+    ui::peers::finish_process(pd);
 }
 
 // Keep the first requests and periodic samples for each hot service.
@@ -422,7 +429,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             | WXE_NT_QUERY_PERFORMANCE_COUNTER
             | WXE_NT_QUERY_SYSTEM_TIME
             | WXE_NT_DELAY_EXECUTION
-            | 0x02a0 | 0x02db | 0x02c1 // Child and local RPC polls can run once per millisecond.
+            | ui::peers::PEERS | 0x02a0 | 0x02db | 0x02c1 // Child and local RPC polls can run once per millisecond.
             | 0x02e4 // WinMM writes and drain polls run continuously during playback.
             | 0x02b2 | 0x02b3 // OutputDebugStringA/W already log their payload
             // Translation and procedure lookup run for each dispatched message.
@@ -535,6 +542,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return u32::MAX as u64;
         }
         0x02a5 => return super::handlers::sys_kbd_get_layout() as u64,
+        ui::peers::PEERS => return ui::peers::dispatch(a1, a2, a3, a4),
         secrets::KEY => return secrets::key(a1, a2 as u32).err().unwrap_or(0) as u64,
         #[cfg(target_arch = "x86_64")]
         0x0314 => return crate::arch::x86::smbios::copy_raw(a1, a2 as u32) as u64,

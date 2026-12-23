@@ -322,6 +322,7 @@ static void free_properties(struct WindowProperty *list);
 #ifdef _M_X64
 u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t, u32 *);
 #include "message_hooks64.h"
+#include "peers64.h"
 #include "window64.h"
 #include "dialog64.h"
 #include "controls64.h"
@@ -832,6 +833,18 @@ uintptr_t WIN(GetAncestor, 8) GetAncestor(uintptr_t hwnd, u32 kind) {
     if (kind < 1 || kind > 3)
         return fail(87);
     uintptr_t result = 0;
+#ifdef _M_X64
+    PeerInfo peer;
+    sync_container(hwnd);
+    enter();
+    int local = hwnd && raw_owner(hwnd);
+    leave();
+    for (unsigned depth = 0; !local && depth < WINDOWS && peer_info(hwnd, &peer); ++depth) {
+        if (kind == 1) return peer.child ? peer.parent : 1;
+        if (!peer.child && (kind == 2 || !peer.parent)) return hwnd;
+        hwnd = peer.parent;
+    }
+#endif
     enter();
     for (unsigned depth = 0; hwnd && depth < WINDOWS; ++depth) {
 #ifdef _M_IX86
@@ -1101,6 +1114,11 @@ u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t h, u32 *
     enter();
     u32 tid = raw_owner(h);
     leave();
+    PeerInfo peer;
+    if (!tid && peer_info(h, &peer)) {
+        if (pid) *pid = peer.pid;
+        return peer.tid;
+    }
 #endif
     if (!tid)
         return fail(1400);
@@ -1218,6 +1236,16 @@ int WIN(PostMessageW, 16) PostMessageW(uintptr_t h, u32 msg, uintptr_t w, uintpt
     if (!ensure_queue())
         return 0;
     u32 tid = h ? GetWindowThreadProcessId(h, NULL) : me();
+#ifdef _M_X64
+    enter();
+    int local = !tid || !h || raw_owner(h);
+    leave();
+    if (!local) {
+        if (points_into_sender(msg) || msg == 0x4a || msg == 0x0c || msg == 0x0d)
+            return fail(1159); // ERROR_MESSAGE_SYNC_ONLY
+        return peer_send((WinMessage){.h = h, .msg = msg, .w = w, .l = l}, 1, PEER_POSTED, 0, NULL) != 0;
+    }
+#endif
     return tid && enqueue(tid, h, msg, w, l, 0x108);
 }
 int WIN(PostMessageA, 16) PostMessageA(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) { return PostMessageW(h, msg, w, l); }

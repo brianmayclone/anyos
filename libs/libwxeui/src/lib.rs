@@ -413,6 +413,9 @@ pub struct Surface {
     // Queue position at which the program last chose the client size.
     // Zero in older hosts, where every native resize stays current.
     placed: AtomicU32,
+    /// Nonzero while the window lives inside a window of another process.
+    /// The kernel keeps the relation, the compositor asks it for the place.
+    pub embedded: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 pub const FRAME_ROOT: u32 = 1;
@@ -676,7 +679,15 @@ impl Surface {
 
     pub fn child_rect(&self, hwnd: u32) -> Option<[u32; 4]> {
         let slot = hwnd.wrapping_sub(self.control_base.load(Ordering::Acquire)) as usize;
-        let value = self.child_rects.get(slot)?.load(Ordering::Acquire);
+        Self::unpack_rect(self.child_rects.get(slot)?.load(Ordering::Acquire))
+    }
+
+    /// Place of a child rectangle for readers without a mapping.
+    pub fn child_rect_offset(index: u32) -> usize {
+        core::mem::offset_of!(Surface, child_rects) + (index % CONTROL_LIMIT) as usize * 8
+    }
+
+    pub fn unpack_rect(value: u64) -> Option<[u32; 4]> {
         (value >> 63 != 0).then_some([
             value as i16 as u32, (value >> 16) as i16 as u32,
             (value >> 32) as u16 as u32, (value >> 48) as u32 & 0x7fff,

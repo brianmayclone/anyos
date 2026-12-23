@@ -6,11 +6,14 @@ DISPATCH_IMPORT uintptr_t WxeGetParent(uintptr_t);
 DISPATCH_IMPORT int WxeReparentChild(uintptr_t, uintptr_t);
 
 uintptr_t WIN(GetParent, 4) GetParent(uintptr_t h) {
+    sync_container(h);
     enter();
     Window64 *b = h ? binding(h) : NULL;
     int managed = b && b->proc;
     uintptr_t parent = managed ? b->parent : 0;
     leave();
+    PeerInfo peer;
+    if (!b && peer_info(h, &peer)) return peer.parent;
     return managed ? parent : WxeGetParent(h);
 }
 
@@ -18,15 +21,46 @@ uintptr_t WIN(GetParent, 4) GetParent(uintptr_t h) {
 // the native change first, without holding the process queue lock.
 uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
     if (parent == 1) parent = 0;
+    sync_container(h);
     enter();
     Window64 *b = h ? binding(h) : NULL;
     if (!b) {
         leave();
-        return fail(1400);
+        // The window belongs to another process. It learns of its new parent
+        // through sync_container.
+        PeerInfo peer;
+        if (!peer_info(h, &peer) || (parent && !IsWindow(parent))) return fail(1400);
+        return h < 0x40000000 ? WxePeers(PEER_EMBED, h, parent, 0) : fail(50);
     }
     if (!b->proc && parent != b->parent) {
         leave();
         return fail(50);
+    }
+    // A top-level window can move into a window of another process and back.
+    int special = !parent || parent == UINTPTR_MAX - 2;
+    int foreign = !special && !binding(parent) && !raw_owner(parent);
+    int embedded = b->child_of && h < 0x40000000 && !raw_owner(b->child_of);
+    if (b->proc && (foreign || embedded)) {
+        uintptr_t before = b->child_of ? b->child_of : 1;
+        u32 serial = b->serial;
+        PeerInfo peer;
+        leave();
+        if (foreign && !peer_info(parent, &peer)) return fail(1400);
+        // Registered children share the native host of their own root.
+        if (h >= 0x40000000) return fail(50);
+        if (!WxePeers(PEER_EMBED, h, foreign ? parent : 0, 0)) return 0;
+        enter();
+        b = binding(h);
+        if (!b || b->serial != serial) {
+            leave();
+            return fail(1400);
+        }
+        b->parent = b->child_of = foreign ? parent : 0;
+        b->reparented = 1;
+        if (foreign || !parent) {
+            leave();
+            return before;
+        }
     }
     uintptr_t next = parent;
     for (unsigned depth = 0; next && next != 1 && next != UINTPTR_MAX - 2; ++depth) {

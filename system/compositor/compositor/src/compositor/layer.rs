@@ -41,6 +41,8 @@ pub struct Layer {
     pub shm_ptr: *mut u32,
     pub shm_id: u32,
     pub opaque: bool,
+    /// Visible part in desktop coordinates, for windows inside other windows.
+    pub(crate) clip: Option<Rect>,
     pub visible: bool,
     pub has_shadow: bool,
     /// The compositor masks all four corners of decorated windows.
@@ -144,8 +146,13 @@ impl Layer {
         self.bounds()
     }
 
+    /// Visible area of the surface. Pixels are still addressed from x and y.
     pub fn bounds(&self) -> Rect {
-        Rect::new(self.x, self.y, self.width, self.height)
+        let full = Rect::new(self.x, self.y, self.width, self.height);
+        match self.clip {
+            Some(clip) => full.intersect(&clip).unwrap_or(Rect::new(self.x, self.y, 0, 0)),
+            None => full,
+        }
     }
 
     /// Exclude the transparent ends of a row from backdrop effects. Search

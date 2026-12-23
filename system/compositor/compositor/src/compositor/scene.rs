@@ -90,8 +90,9 @@ impl Scene {
             if !self.transformed(layer.id) && area.intersect(&layer.damage_bounds()).is_none() {
                 continue;
             }
-            // Fades change every pixel of a texture. The CPU blends them.
-            if layer.opacity < 255 || layer.is_vram || !layer.shm_ptr.is_null() || layer.width == 0 || layer.height == 0 {
+            // Fades change every pixel of a texture, and a clipped layer shows
+            // only a part of it. The CPU blends them.
+            if layer.opacity < 255 || layer.clip.is_some() || layer.is_vram || !layer.shm_ptr.is_null() || layer.width == 0 || layer.height == 0 {
                 return false;
             }
             let n = layer.width as usize * layer.height as usize;

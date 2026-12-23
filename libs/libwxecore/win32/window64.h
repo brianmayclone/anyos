@@ -107,6 +107,22 @@ int WIN(EnumThreadWindows, 12) EnumThreadWindows(u32 tid, EnumProc64 fn, intptr_
     return enumerate_windows(0, tid ? tid : me(), fn, data);
 }
 
+// Another process can take one of our windows into its own, see peers.rs.
+// Call without the queue lock before a parent of a root window is used.
+static void sync_container(uintptr_t h) {
+    if (!h || h >= 0x40000000) return;
+    uintptr_t parent = WxePeers(PEER_CONTAINER, h, 0, 0);
+    enter();
+    Window64 *b = binding(h);
+    if (b && b->proc && parent && b->child_of != parent) {
+        b->parent = b->child_of = parent;
+        b->reparented = 1;
+    } else if (b && !parent && b->child_of && !raw_owner(b->child_of)) {
+        b->parent = b->child_of = 0; // released, or the container is gone
+    }
+    leave();
+}
+
 #include "subclass64.h"
 
 extern uintptr_t CreateMenu(void);
@@ -119,7 +135,8 @@ __declspec(dllexport) uintptr_t GetSystemMenu(uintptr_t h, int revert) {
     Window64 *b = h ? binding(h) : NULL;
     if (!b || !(b->style & 0x80000)) { // WS_SYSMENU
         leave();
-        return b ? 0 : fail(1400);
+        PeerInfo peer; // The menu of another process is not available here.
+        return b || peer_info(h, &peer) ? 0 : fail(1400);
     }
     if (revert) {
         if (b->system_menu)
@@ -272,7 +289,15 @@ static uintptr_t window_data(uintptr_t h, int index, u32 bytes, int write, uintp
     Window64 *b = h ? binding(h) : NULL;
     if (!b) {
         leave();
-        return fail(1400);
+        PeerInfo peer;
+        if (!peer_info(h, &peer)) return fail(1400);
+        if (write) return fail(5); // Only the owner changes window data.
+        switch (index) {
+        case -20: return peer.extended;
+        case -16: return (peer.style & ~0x10000000u) | (peer.visible ? 0x10000000u : 0);
+        case -8: return peer.parent;
+        }
+        return fail(5);
     }
     // cbWndExtra is byte-addressed. A LONG can occupy the last four
     // bytes of a region where a LONG_PTR no longer fits.
@@ -370,7 +395,8 @@ int WIN(IsWindow, 4) IsWindow(uintptr_t h) {
     enter();
     int valid = h && raw_owner(h) != 0;
     leave();
-    return valid;
+    PeerInfo peer;
+    return valid || peer_info(h, &peer);
 }
 
 // Process awareness is independent of per-thread overrides.

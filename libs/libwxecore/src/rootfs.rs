@@ -110,6 +110,8 @@ api-ms-win-core-heap-obsolete-l1-1-0.dll
 api-ms-win-core-timezone-l1-1-0.dll
 api-ms-win-core-sysinfo-l1-2-1.dll
 api-ms-win-core-profile-l1-1-0.dll
+api-ms-win-core-realtime-l1-1-0.dll
+api-ms-win-core-realtime-l1-1-1.dll
 api-ms-win-core-string-l1-1-0.dll
 api-ms-win-core-localization-l1-2-0.dll
 api-ms-win-core-registry-l1-1-0.dll
@@ -337,6 +339,11 @@ ole32.dll!OleLoadFromStream=forward:wxegdi.dll!OleLoadFromStream
 ole32.dll!CoLoadLibrary=forward:wxegdi.dll!CoLoadLibrary
 ole32.dll!CoFreeLibrary=forward:wxegdi.dll!CoFreeLibrary
 ole32.dll!CoCreateInstance=forward:wxegdi.dll!CoCreateInstance
+oleacc.dll!CreateStdAccessibleObject=forward:wxegdi.dll!CreateStdAccessibleObject
+oleacc.dll!AccessibleChildren=forward:wxegdi.dll!AccessibleChildren
+oleacc.dll!WindowFromAccessibleObject=forward:wxegdi.dll!WindowFromAccessibleObject
+oleacc.dll!LresultFromObject=forward:wxegdi.dll!LresultFromObject
+oleacc.dll!ObjectFromLresult=forward:wxegdi.dll!ObjectFromLresult
 oleacc.dll!AccessibleObjectFromWindow=forward:wxegdi.dll!AccessibleObjectFromWindow
 uiautomationcore.dll!UiaClientsAreListening=forward:wxegdi.dll!UiaClientsAreListening
 ole32.dll!CoCreateGuid=win32:guid:create
@@ -2547,6 +2554,17 @@ kernel32.dll!SystemTimeToTzSpecificLocalTime=forward:wxegdi.dll!SystemTimeToTzSp
 kernel32.dll!FileTimeToLocalFileTime=forward:wxegdi.dll!FileTimeToLocalFileTime
 kernel32.dll!LocalFileTimeToFileTime=forward:wxegdi.dll!LocalFileTimeToFileTime
 kernel32.dll!QueryUnbiasedInterruptTime=forward:wxegdi.dll!QueryUnbiasedInterruptTime
+kernel32.dll!QueryUnbiasedInterruptTimePrecise=forward:wxegdi.dll!QueryUnbiasedInterruptTimePrecise
+kernel32.dll!QueryInterruptTimePrecise=forward:wxegdi.dll!QueryInterruptTimePrecise
+kernel32.dll!QueryInterruptTime=forward:wxegdi.dll!QueryInterruptTime
+kernelbase.dll!QueryUnbiasedInterruptTimePrecise=forward:wxegdi.dll!QueryUnbiasedInterruptTimePrecise
+kernelbase.dll!QueryInterruptTimePrecise=forward:wxegdi.dll!QueryInterruptTimePrecise
+kernelbase.dll!QueryInterruptTime=forward:wxegdi.dll!QueryInterruptTime
+api-ms-win-core-realtime-l1-1-1.dll!QueryUnbiasedInterruptTimePrecise=forward:wxegdi.dll!QueryUnbiasedInterruptTimePrecise
+api-ms-win-core-realtime-l1-1-1.dll!QueryInterruptTimePrecise=forward:wxegdi.dll!QueryInterruptTimePrecise
+api-ms-win-core-realtime-l1-1-1.dll!QueryInterruptTime=forward:wxegdi.dll!QueryInterruptTime
+kernelbase.dll!QueryUnbiasedInterruptTime=forward:wxegdi.dll!QueryUnbiasedInterruptTime
+api-ms-win-core-realtime-l1-1-0.dll!QueryUnbiasedInterruptTime=forward:wxegdi.dll!QueryUnbiasedInterruptTime
 kernel32.dll!VirtualAlloc=forward:kernelbase.dll!VirtualAlloc
 kernel32.dll!SetThreadStackGuarantee=forward:kernelbase.dll!SetThreadStackGuarantee
 kernel32.dll!GetCurrentThreadStackLimits=forward:kernelbase.dll!GetCurrentThreadStackLimits
@@ -2626,6 +2644,7 @@ kernel32.dll!WxeActivation=win32:com:activation
 kernel32.dll!WxeSmbios=win32:system:smbios
 kernel32.dll!WxeToWide=win32:text:to-wide
 kernel32.dll!WxeFromWide=win32:text:from-wide
+kernel32.dll!WxePeers=win32:window:peers
 kernel32.dll!WxeUserKey=win32:system:user-key
 kernel32.dll!WxeMapViewAt=win32:file:map-at
 kernelbase.dll!MapViewOfFileEx=forward:wxegdi.dll!MapViewOfFileEx
@@ -4207,6 +4226,8 @@ const BASE_DLLS: &[&str] = &[
     "urlmon.dll",
     "xmllite.dll",
     "mlang.dll",
+    "api-ms-win-core-realtime-l1-1-0.dll",
+    "api-ms-win-core-realtime-l1-1-1.dll",
     "webservices.dll",
     "wininet.dll",
     "oleacc.dll",

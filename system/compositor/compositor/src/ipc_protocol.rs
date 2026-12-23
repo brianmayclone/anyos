@@ -316,6 +316,9 @@ pub const CMD_REFRESH_MOTION: u32 = 0x103E;
 pub const CMD_REFRESH_INPUT: u32 = 0x103F;
 /// Reload the language of the signed-in profile. No payload.
 pub const CMD_REFRESH_LANGUAGE: u32 = 0x1045;
+/// Single-window owner command: [cmd, tid, inside, 0, 0]. The window now lives
+/// inside a window of another process. The kernel supplies relation and place.
+pub const CMD_SET_EMBEDDED: u32 = 0x1046;
 
 // ── Compositor → App: Notification Events ────────────────────────────────
 

@@ -143,6 +143,11 @@ static int window_class_name(Handle hwnd, void *out, int capacity, int wide) {
         }
     }
     unlock();
+#ifndef _M_IX86
+    extern int wxe_peer_class(uintptr_t, u16 *);
+    if (!length && wxe_peer_class((uintptr_t)hwnd, name))
+        while (length < 255 && name[length]) ++length;
+#endif
     if (!length) {
         SetLastError(1400);
         return 0;

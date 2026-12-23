@@ -284,6 +284,18 @@ int WIN(QueryUnbiasedInterruptTime, 4) QueryUnbiasedInterruptTime(uint64_t *out)
     *out = GetTickCount64() * 10000;
     return 1;
 }
+// The performance counter runs at 10 MHz, the unit of interrupt time. The
+// guest is never suspended, so biased and unbiased time are the same.
+extern int __stdcall QueryPerformanceCounter(int64_t *);
+void WIN(QueryUnbiasedInterruptTimePrecise, 4) QueryUnbiasedInterruptTimePrecise(uint64_t *out) {
+    QueryPerformanceCounter((int64_t *)out);
+}
+void WIN(QueryInterruptTimePrecise, 4) QueryInterruptTimePrecise(uint64_t *out) {
+    QueryPerformanceCounter((int64_t *)out);
+}
+void WIN(QueryInterruptTime, 4) QueryInterruptTime(uint64_t *out) {
+    *out = GetTickCount64() * 10000;
+}
 
 // C locale, using the same UTC zone as GetTimeZoneInformation above.
 // Always reserve one UTF-16 code unit for the terminator.

@@ -543,3 +543,28 @@ GDI starts with a software-backed subset:
 
 Advanced GDI, DWM composition, hardware OpenGL, printer DCs and device-dependent
 bitmap formats are later milestones.
+
+## Windows of other processes
+
+A process can address the windows of every process of the same user and session
+(`kernel/src/syscall/windows/ui/peers.rs`, `win32/peers64.h`; PE32+ only).
+
+- **Queries** (`IsWindow`, `GetWindowRect`, `GetClassName`, `GetParent`,
+  `GetAncestor`, styles, thread and process) are answered by the kernel from the
+  window state and the shared header. No code of the owner runs.
+- **Messages** travel through a kernel mailbox. The owner's message loop takes
+  them, also while it waits inside a call of its own, so calls can nest in both
+  directions. `WM_COPYDATA`, `WM_SETTEXT` and `WM_GETTEXT` copy their buffers.
+  Other messages with pointers fail with 50 when sent and 1159 when posted. If
+  the owner ends, the sender's call returns 0.
+- **Containment**: `CreateWindowEx` with `WS_CHILD` and a foreign parent, and
+  `SetParent` from either side, put a window with its own native surface inside a
+  window of another process. The kernel stores the relation. The host process
+  announces it with `CMD_SET_EMBEDDED`, and the compositor asks the kernel for the
+  place (`SYS_DESKTOP_SESSION` operation 7, compositor only), follows the
+  containing window, clips to its area and keeps both together in the stack.
+
+Not implemented: helper and message-only windows of other processes, moving or
+sizing a foreign window, handing the active title bar to the containing window
+while an embedded one has the focus, and destroying embedded windows together
+with their container (they are hidden).

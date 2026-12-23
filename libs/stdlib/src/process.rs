@@ -715,6 +715,28 @@ pub fn publish_clipboard_change() {
     syscall1(SYS_DESKTOP_SESSION, 6);
 }
 
+/// Place of a window inside a window of another process.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct EmbeddedPlacement {
+    /// Host process of the containing window. Zero hides the embedded one.
+    pub parent_host: u32,
+    /// Containing area relative to that window's client area: x, y, width, height.
+    pub area: [i32; 4],
+    /// Percentage at which `area` is measured.
+    pub area_scale: u32,
+    /// Position inside the containing area, measured at `scale` percent.
+    pub at: [i32; 2],
+    pub scale: u32,
+}
+
+/// Where the window of a host process belongs, if it is inside a window of
+/// another process. Only the compositor gets an answer.
+pub fn embedded_placement(host: u32) -> Option<EmbeddedPlacement> {
+    let mut out = EmbeddedPlacement::default();
+    (syscall3(SYS_DESKTOP_SESSION, 7, host as u64, &mut out as *mut _ as u64) == 1).then_some(out)
+}
+
 /// Generation of the most recently composited frame. Wraps naturally.
 pub fn desktop_frame() -> u32 {
     syscall1(SYS_DESKTOP_SESSION, 3)

@@ -675,14 +675,13 @@ impl Compositor {
                 }
                 let lx = layer.x;
                 let ly = layer.y;
-                let lx2 = lx + layer.width as i32;
-                let ly2 = ly + layer.height as i32;
 
                 // Intersect layer with output rect (virtual coords).
-                let ix = lx.max(ox);
-                let iy = ly.max(oy);
-                let ix2 = lx2.min(ox2);
-                let iy2 = ly2.min(oy2);
+                let shown = layer.bounds();
+                let ix = shown.x.max(ox);
+                let iy = shown.y.max(oy);
+                let ix2 = shown.right().min(ox2);
+                let iy2 = shown.bottom().min(oy2);
                 if ix >= ix2 || iy >= iy2 {
                     continue;
                 }
@@ -812,6 +811,7 @@ impl Compositor {
         self.next_layer_id += 1;
         let pixels = vec![0u32; (w * h) as usize];
         self.layers.push(Layer {
+            clip: None,
             id,
             x,
             y,
@@ -852,6 +852,7 @@ impl Compositor {
         let id = self.next_layer_id;
         self.next_layer_id += 1;
         self.layers.push(Layer {
+            clip: None,
             id,
             x,
             y,
@@ -894,6 +895,7 @@ impl Compositor {
         let id = self.next_layer_id;
         self.next_layer_id += 1;
         self.layers.push(Layer {
+            clip: None,
             id,
             x,
             y,
@@ -949,6 +951,7 @@ impl Compositor {
         let id = self.next_layer_id;
         self.next_layer_id += 1;
         self.layers.push(Layer {
+            clip: None,
             id,
             x,
             y,
@@ -1038,6 +1041,17 @@ impl Compositor {
 
             self.damage_above(idx + 1, old_bounds);
             self.damage_above(idx + 1, new_bounds);
+        }
+    }
+
+    /// Show only the part of a layer inside `clip`. Damages both areas.
+    pub(crate) fn clip_layer(&mut self, id: u32, clip: Option<Rect>) {
+        if let Some(idx) = self.layer_index(id) {
+            let old = self.layers[idx].damage_bounds();
+            self.layers[idx].clip = clip;
+            let new = self.layers[idx].damage_bounds();
+            self.damage_above(idx + 1, old);
+            self.damage_above(idx + 1, new);
         }
     }
 

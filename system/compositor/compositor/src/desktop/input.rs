@@ -146,7 +146,7 @@ impl Desktop {
             if (ipc_only && win.owner_tid == 0) || !self.window_allowed(win.owner_tid) {
                 continue;
             }
-            if !predicate(win) {
+            if !predicate(win) || win.embedded.is_some_and(|e| !e.clip.contains(mx, my)) {
                 continue;
             }
             let hit = win.hit_test(mx, my);

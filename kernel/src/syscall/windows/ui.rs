@@ -15,6 +15,7 @@ mod formats;
 mod keys;
 mod palette;
 mod paint;
+pub(super) mod peers;
 mod tray;
 mod virgl_host;
 mod pointer_devices;
@@ -49,6 +50,8 @@ pub(super) struct WindowState {
     pointer: Option<(u32, u32)>,
     dialog_error: u32,
     region: Option<[u32; 4]>,
+    /// Window of another process that contains this one, see peers.rs.
+    embedded: u64,
 }
 
 // A process shares class registration and DPI policy. Every top-level HWND
@@ -79,7 +82,6 @@ pub(super) struct Desktop {
     manifest_checked: bool,
     // Explicit overrides are local to the UI thread, not to an HWND.
     thread_dpi: Vec<(u32, u32)>,
-    next_control: u32,
 }
 
 fn desktop<R>(pd: u64, f: impl FnOnce(&mut Desktop) -> R) -> Option<R> {
@@ -185,6 +187,7 @@ fn detach(pd: u64, owner: u32, target: Option<u32>) -> Option<WindowState> {
 pub(super) fn finish_thread() {
     let Some(pd) = current_process_pd() else { return };
     let tid = scheduler::current_tid();
+    peers::finish(tid);
     tray::finish(pd, tid);
     while let Some(s) = detach(pd, tid, None) {
         release_surface(s);
@@ -1336,7 +1339,8 @@ impl WindowState {
         let pos = surface.window_position.load(Ordering::Acquire);
         let x = (pos as u32).wrapping_add(self.frame.side);
         let y = ((pos >> 32) as u32).wrapping_add(self.frame.top);
-        x as u64 | ((y as u64) << 32)
+        let base = peers::client_origin(self.embedded);
+        x.wrapping_add(base.0 as u32) as u64 | ((y.wrapping_add(base.1 as u32) as u64) << 32)
     }
 
     fn metrics(&self, screen: (u32, u32)) -> DisplayMetrics {
@@ -1515,6 +1519,13 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
         write_user_u32(last_error_address(), 1158); // ERROR_NO_MORE_USER_HANDLES
         return None;
     }
+    // Only a child of another process's window gets here with WS_CHILD.
+    let embedded = if regs.r9 & 0x4000_0000 != 0 { creation[3] } else { 0 };
+    if embedded != 0 {
+        // Children often start empty and get their size later.
+        width = width.max(1);
+        height = height.max(1);
+    }
     let frame = Frame::overlapped(s.metrics((0, 0)), regs.r9 as u32, regs.r10 as u32, creation[2] != 0);
     let (width, height) = frame.client(width, height);
     let mut size = window_capacity(width, height)?;
@@ -1524,23 +1535,25 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     let extended = regs.r10 as u32;
     let standalone_popup = style & 0xc000_0000 == 0x8000_0000 && creation[3] == 0
         && extended & 0x80 == 0 && borderless_window(style, extended);
-    if standalone_popup || style & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0 {
+    if standalone_popup || embedded != 0 || style & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0 {
         if let Some((w, h)) = screen_size() {
             if let Some(full) = surface_size(w.min(4096), h.min(4096)) {
                 size = size.max(full);
             }
         }
     }
-    // Reserve disjoint HWND ranges even when two owners create their first
-    // controls simultaneously. Do not recycle stale child HWNDs on close.
-    let control_base = desktop(pd, |d| {
-        let base = d.next_control.max(0x4000_0000);
-        if base >= HELPER_BASE as u32 {
-            return None;
-        }
-        d.next_control = base + CONTROL_LIMIT;
-        Some(base)
-    })??;
+    // Child HWNDs are unique among all processes, because programs hand them
+    // to each other. Do not recycle a range before all others were used.
+    let control_base = {
+        static NEXT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+        const RANGES: u32 = (HELPER_BASE as u32 - 0x4000_0000) / CONTROL_LIMIT;
+        let table = WXE_PROCESSES.lock();
+        (0..RANGES).map(|_| {
+            0x4000_0000 + NEXT.fetch_add(1, Ordering::Relaxed) % RANGES * CONTROL_LIMIT
+        }).find(|base| {
+            !table.iter().any(|p| p.ui.windows.iter().any(|w| w.control_base == *base))
+        })?
+    };
     let title = if regs.r8 == 0 {
         String::from("Windows")
     } else {
@@ -1568,6 +1581,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
         surface.client_frame.store(1, Ordering::Release);
     }
     surface.window_ex_style.store(regs.r10 as u32, Ordering::Relaxed);
+    surface.embedded.store((embedded != 0) as u32, Ordering::Relaxed);
     surface.window_owned.store((creation[3] != 0) as u32, Ordering::Relaxed);
     let mode = desktop(pd, |d| d.display_mode).flatten().map_or(0, |(w, h)| w | (h << 16));
     surface.display_mode.store(mode, Ordering::Relaxed);
@@ -1588,7 +1602,7 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     };
     let mut window = WindowState {
         control_base, class_atom, procedure, creation, host, owner, shm: region,
-        address, width, height, frame, capacity: size, ..WindowState::default()
+        address, width, height, frame, capacity: size, embedded, ..WindowState::default()
     };
     let installed = desktop(pd, |d| {
         if d.captions.try_reserve(1).is_err() {
@@ -2231,6 +2245,11 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             }).unwrap_or(0)
         }).unwrap_or(0);
     }
+    if matches!(nr, GET_RECT | GET_WINDOW_RECT | IS_VISIBLE | CLIENT_TO_SCREEN | SCREEN_TO_CLIENT) {
+        if let Some(result) = peers::geometry(pd, nr, regs.r10, regs.rdx) {
+            return result;
+        }
+    }
     if nr == ALLOW_FOREGROUND {
         if let Err(code) = foreground(pd, Some(regs.r10 as u32)) {
             write_user_u32(last_error_address(), code);
@@ -2716,7 +2735,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                 let pos = surface.window_position.load(Ordering::Acquire);
                 let width = target.width + 2 * target.frame.side;
                 let height = target.height + target.frame.top + target.frame.bottom;
-                return copy_rect(regs.rdx, pos as u32, (pos >> 32) as u32, width, height);
+                let base = peers::client_origin(target.embedded);
+                return copy_rect(regs.rdx, (pos as u32).wrapping_add(base.0 as u32),
+                    ((pos >> 32) as u32).wrapping_add(base.1 as u32), width, height);
             }
             SET_POS => {
                 let Some(flags) = stack_arg(regs, 7) else { return 0 };
@@ -2731,7 +2752,11 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
     if matches!(nr, CREATE_A | CREATE_W) {
         let tooltip = regs.rdx > 0xffff && read_wxe_string(regs.rdx, nr == CREATE_W)
             .is_some_and(|name| name.eq_ignore_ascii_case("tooltips_class32"));
-        if regs.r9 & 0x40000000 == 0 && !tooltip {
+        // A child of another process's window needs a native host of its own.
+        let foreign = regs.r9 & 0x4000_0000 != 0
+            && scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386
+            && stack_arg(regs, 9).is_some_and(|parent| peers::is_foreign(pd, parent));
+        if (regs.r9 & 0x40000000 == 0 && !tooltip) || foreign {
             let previous = read_user_u32(last_error_address()).unwrap_or(0);
             write_user_u32(last_error_address(), 8);
             let Some(h) = create(pd, regs, nr == CREATE_W, s) else { return 0 };

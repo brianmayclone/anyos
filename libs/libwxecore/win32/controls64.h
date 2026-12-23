@@ -281,7 +281,11 @@ static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintpt
             }
             return 0;
         }
+        int local = b || raw_owner(h);
         leave();
+        PeerInfo peer;
+        if (!local && peer_info(h, &peer))
+            return peer_send((WinMessage){.h = h, .msg = m, .w = w, .l = l}, wide, 0, UINT32_MAX, NULL);
     }
     return wide ? WxeSendMessageW(h, m, w, l) : WxeSendMessageA(h, m, w, l);
 }
@@ -303,7 +307,11 @@ static int notify_window(uintptr_t h, intptr_t data) {
     Window64 *b = h ? binding(h) : NULL;
     u32 serial = b ? b->serial : 0, owner = b ? b->tid : 0;
     leave();
-    if (!owner) n->ok = fail(1400);
+    PeerInfo peer;
+    if (!owner && peer_info(h, &peer))
+        n->ok = peer_send((WinMessage){.h = h, .msg = n->msg, .w = n->w, .l = n->l},
+                          n->wide, PEER_POSTED | PEER_NOTIFY, 0, NULL) != 0;
+    else if (!owner) n->ok = fail(1400);
     else if (owner == me()) control_message(h, n->msg, n->w, n->l, n->wide);
     else if (!queue_send((WinMessage){.h = h, .msg = n->msg, .w = n->w, .l = n->l},
                          n->wide, serial, 1))

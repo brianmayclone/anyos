@@ -393,6 +393,40 @@ pub fn destroy(region_id: u32, _caller_tid: u32) -> bool {
     true
 }
 
+/// Copy a few bytes out of a region that another process has mapped.
+///
+/// Reads through the kernel's physical mapping, so the caller needs no
+/// mapping of its own. The writer may be active: only single aligned words
+/// are consistent.
+pub(crate) fn peek(region_id: u32, offset: usize, out: &mut [u8]) -> bool {
+    let Some(end) = offset.checked_add(out.len()) else { return false };
+    let regions = SHARED_REGIONS.lock();
+    let Some(region) = regions.iter().find(|r| r.id == region_id && end <= r.size) else {
+        return false;
+    };
+    for (i, byte) in out.iter_mut().enumerate() {
+        let at = offset + i;
+        let Some(frame) = region.physical_frames.0.get(at / FRAME_SIZE) else { return false };
+        let Some(base) = crate::memory::physmap::phys_to_virt(*frame) else { return false };
+        *byte = unsafe { base.add(at % FRAME_SIZE).read_volatile() };
+    }
+    true
+}
+
+/// Store one aligned word in a region that another process has mapped.
+pub(crate) fn poke(region_id: u32, offset: usize, value: u32) -> bool {
+    let regions = SHARED_REGIONS.lock();
+    let Some(region) = regions.iter().find(|r| r.id == region_id) else { return false };
+    if offset % 4 != 0 || offset.checked_add(4).map_or(true, |end| end > region.size) {
+        return false;
+    }
+    let Some(frame) = region.physical_frames.0.get(offset / FRAME_SIZE) else { return false };
+    let Some(base) = crate::memory::physmap::phys_to_virt(*frame) else { return false };
+    let word = unsafe { &*(base.add(offset % FRAME_SIZE) as *const core::sync::atomic::AtomicU32) };
+    word.store(value, core::sync::atomic::Ordering::Release);
+    true
+}
+
 /// Return the size of a shared memory region in bytes, or 0 if not found.
 pub fn region_size(region_id: u32) -> usize {
     let regions = SHARED_REGIONS.lock();

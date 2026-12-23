@@ -308,6 +308,12 @@ DISPATCH_IMPORT int GetWindowRect(uintptr_t, void *);
 DISPATCH_IMPORT int GetClientRect(uintptr_t, void *);
 DISPATCH_IMPORT int ClientToScreen(uintptr_t, void *);
 DISPATCH_IMPORT int WxeClientFrame(uintptr_t, int, uint64_t, u32);
+DISPATCH_IMPORT int SetWindowTextW(uintptr_t, const void *);
+DISPATCH_IMPORT int SetWindowTextA(uintptr_t, const void *);
+DISPATCH_IMPORT int GetWindowTextW(uintptr_t, void *, int);
+DISPATCH_IMPORT int GetWindowTextA(uintptr_t, void *, int);
+DISPATCH_IMPORT int GetWindowTextLengthW(uintptr_t);
+DISPATCH_IMPORT int GetWindowTextLengthA(uintptr_t);
 static int caption_hit(uintptr_t h, uintptr_t point);
 static void focus_activation(uintptr_t, uintptr_t);
 uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
@@ -323,6 +329,10 @@ uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t
         }
         return 0;
     }
+    // The text calls address the stored caption and never send a message.
+    if (msg == 0x0c) return SetWindowTextW(h, (const void *)l);
+    if (msg == 0x0d) return w && l ? GetWindowTextW(h, (void *)l, w > INT32_MAX ? INT32_MAX : (int)w) : 0;
+    if (msg == 0x0e) return GetWindowTextLengthW(h);
     if (msg == 0x47)
         child_placed(h, l);
     if (msg == 6)
@@ -341,6 +351,11 @@ uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t
     return 0;
 }
 uintptr_t WIN(DefWindowProcA, 16) DefWindowProcA(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
+    switch (msg) {
+    case 0x0c: return SetWindowTextA(h, (const void *)l);
+    case 0x0d: return w && l ? GetWindowTextA(h, (void *)l, w > INT32_MAX ? INT32_MAX : (int)w) : 0;
+    case 0x0e: return GetWindowTextLengthA(h);
+    }
     return DefWindowProcW(h, msg, w, l);
 }
 #endif

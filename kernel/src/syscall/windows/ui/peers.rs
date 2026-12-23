@@ -1,0 +1,552 @@
+//! Windows of other processes.
+//!
+//! Every process keeps its own windows and message queues. This module lets
+//! the programs of one user in one session see each other's windows and send
+//! messages to them. A message crosses as numbers plus at most one copied
+//! buffer. No pointer of one process is ever used in another.
+
+use super::*;
+use core::sync::atomic::{AtomicU32, AtomicU64};
+
+pub(in crate::syscall::windows) const PEERS: u32 = 0x0317;
+const QUERY: u32 = 0;
+const SEND: u32 = 1;
+const TAKE: u32 = 2;
+const REPLY: u32 = 3;
+const RESULT: u32 = 4;
+const CANCEL: u32 = 5;
+const EMBED: u32 = 6;
+const CONTAINER: u32 = 7;
+
+/// Messages waiting for one thread, as USER32 limits its posted messages.
+const THREAD_LIMIT: usize = 1024;
+/// Largest buffer that travels with WM_COPYDATA or a window text.
+const DATA_LIMIT: usize = 4 << 20;
+/// Bytes of all buffers in transit.
+const TOTAL_LIMIT: usize = 32 << 20;
+
+const POSTED: u32 = 1;
+
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    Waiting,
+    Running,
+    Done,
+}
+
+struct Mail {
+    ticket: u64,
+    /// Zero for a posted message and for a sender that stopped waiting.
+    sender: u32,
+    target: u32,
+    /// Address spaces of the sender and the receiver.
+    processes: [u64; 2],
+    header: Header,
+    data: Vec<u8>,
+    state: State,
+}
+
+/// Shared with `win32/peers64.h`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Header {
+    ticket: u64,
+    hwnd: u64,
+    w: u64,
+    l: u64,
+    result: u64,
+    message: u32,
+    wide: u32,
+    flags: u32,
+    size: u32,
+}
+const HEADER: usize = core::mem::size_of::<Header>();
+
+/// Shared with `win32/peers64.h`. Rectangles are x, y, width and height.
+#[repr(C)]
+struct Info {
+    parent: u64,
+    pid: u32,
+    tid: u32,
+    style: u32,
+    extended: u32,
+    window: [i32; 4],
+    client: [i32; 4],
+    visible: u32,
+    child: u32,
+    dpi_context: u64,
+    class: [u16; 256],
+}
+
+static MAIL: Spinlock<Vec<Mail>> = Spinlock::new(Vec::new());
+static NEXT: AtomicU64 = AtomicU64::new(1);
+/// Lets the message loop skip the lock while no mail is in transit.
+static IN_TRANSIT: AtomicU32 = AtomicU32::new(0);
+
+fn bytes_of<T>(value: &T) -> &[u8] {
+    // Both structures consist of integers without padding.
+    unsafe { core::slice::from_raw_parts(value as *const T as *const u8, core::mem::size_of::<T>()) }
+}
+
+/// The process that owns a window, if the caller may address it.
+fn owner<'a>(table: &'a [WxeProcessState], pd: u64, hwnd: u64) -> Option<&'a WxeProcessState> {
+    let caller = table.iter().find(|p| p.pd == pd)?;
+    let (_, uid) = caller.identity?;
+    table.iter().find(|p| {
+        p.pd != pd && p.session == caller.session && p.identity.is_some_and(|(_, user)| user == uid)
+            && root(&p.ui, hwnd).is_some()
+    })
+}
+
+/// True for a live window of another process of the same user and session.
+pub(super) fn is_foreign(pd: u64, hwnd: u64) -> bool {
+    hwnd != 0 && owner(&WXE_PROCESSES.lock(), pd, hwnd).is_some()
+}
+
+/// Live top-level window that is `hwnd` or contains it. Helper windows are
+/// numbered per process and cannot be addressed from outside.
+fn root(d: &Desktop, hwnd: u64) -> Option<&WindowState> {
+    d.windows.iter().find(|w| {
+        !w.close_sent && w.quit.is_none() && w.host != 0
+            && (w.shm as u64 == hwnd
+                || hwnd.wrapping_sub(w.control_base as u64) < CONTROL_LIMIT as u64)
+    })
+}
+
+fn peek<const N: usize>(shm: u32, offset: usize) -> Option<[u8; N]> {
+    let mut out = [0; N];
+    shm::peek(shm, offset, &mut out).then_some(out)
+}
+
+fn word(shm: u32, offset: usize) -> Option<u32> {
+    peek(shm, offset).map(u32::from_le_bytes)
+}
+
+fn child_info(process: &WxeProcessState, hwnd: u64) -> Option<ChildClass> {
+    process.ui.children.iter().find(|c| c.hwnd as u64 == hwnd).copied()
+}
+
+/// Rectangle of a child relative to the client area of its top-level window.
+fn child_rect(window: &WindowState, child: Option<&ChildClass>, hwnd: u64) -> Option<[i32; 4]> {
+    let index = (hwnd as u32).checked_sub(window.control_base)?;
+    let packed = peek(window.shm, Surface::child_rect_offset(index)).map(u64::from_le_bytes)?;
+    // An unpublished rectangle still has the size of a registered child.
+    Surface::unpack_rect(packed)
+        .or_else(|| child.map(|c| [0, 0, c.bounds[2] as u32, c.bounds[3] as u32]))
+        .map(|r| r.map(|v| v as i32))
+}
+
+fn position(window: &WindowState) -> Option<(i32, i32)> {
+    let value = peek(window.shm, core::mem::offset_of!(Surface, window_position)).map(u64::from_le_bytes)?;
+    Some(if window.fullscreen { (0, 0) } else { (value as i32, (value >> 32) as i32) })
+}
+
+/// Any live window by handle, for relations that were checked before.
+fn find(hwnd: u64) -> Option<(WindowState, Option<ChildClass>)> {
+    let table = WXE_PROCESSES.lock();
+    table.iter().find_map(|p| Some((*root(&p.ui, hwnd)?, child_info(p, hwnd))))
+}
+
+/// Screen position of a window's client area. Embedded windows add up.
+pub(super) fn client_origin(mut hwnd: u64) -> (i32, i32) {
+    let mut sum = (0i32, 0i32);
+    for _ in 0..NESTING {
+        if hwnd == 0 {
+            break;
+        }
+        let Some((window, child)) = find(hwnd) else { break };
+        let Some((x, y)) = position(&window) else { break };
+        let frame = if window.fullscreen { Frame::default() } else { window.frame };
+        sum.0 = sum.0.wrapping_add(x).wrapping_add(frame.side as i32);
+        sum.1 = sum.1.wrapping_add(y).wrapping_add(frame.top as i32);
+        if hwnd != window.shm as u64 {
+            if let Some([left, top, ..]) = child_rect(&window, child.as_ref(), hwnd) {
+                sum.0 = sum.0.wrapping_add(left);
+                sum.1 = sum.1.wrapping_add(top);
+            }
+        }
+        hwnd = window.embedded;
+    }
+    sum
+}
+
+/// Longest chain of windows of different processes inside each other.
+const NESTING: usize = 8;
+
+/// Place a top-level window inside a window of another process, or release it
+/// with a zero parent. Either side may ask: a program can also take in the
+/// window of a process it started. Returns the previous parent or the desktop.
+fn embed(pd: u64, hwnd: u64, parent: u64) -> Result<u64, u32> {
+    let tid = scheduler::current_tid();
+    let mut table = WXE_PROCESSES.lock();
+    // The process that holds a window, as far as the caller may address it.
+    let holder = |h: u64| {
+        let own = table.iter().find(|p| p.pd == pd && root(&p.ui, h).is_some());
+        own.or_else(|| owner(&table, pd, h)).map(|p| p.pd)
+    };
+    let target = holder(hwnd).ok_or(1400u32)?;
+    if parent != 0 {
+        if holder(parent).ok_or(1400u32)? == target {
+            return Err(50); // Relations inside a process stay with the process.
+        }
+        let mut above = parent;
+        for depth in 0.. {
+            let Some(window) = table.iter().find_map(|p| root(&p.ui, above)) else { break };
+            if window.shm as u64 == hwnd || depth == NESTING {
+                return Err(87);
+            }
+            above = window.embedded;
+        }
+    }
+    let process = table.iter_mut().find(|p| p.pd == target).ok_or(1400u32)?;
+    let window = process.ui.windows.iter_mut()
+        .find(|w| w.shm as u64 == hwnd && (target != pd || w.owner == tid) && !w.close_sent && w.quit.is_none())
+        .ok_or(1400u32)?;
+    let before = core::mem::replace(&mut window.embedded, parent);
+    if parent != 0 {
+        // A child has no system frame. Its client area fills the window.
+        window.frame = Frame::default();
+    }
+    drop(table);
+    shm::poke(hwnd as u32, core::mem::offset_of!(Surface, embedded), (parent != 0) as u32);
+    Ok(if before == 0 { 1 } else { before })
+}
+
+/// Containing window of one of the caller's own windows.
+fn container(pd: u64, hwnd: u64) -> u64 {
+    let table = WXE_PROCESSES.lock();
+    table.iter().find(|p| p.pd == pd)
+        .and_then(|p| p.ui.windows.iter().find(|w| w.shm as u64 == hwnd))
+        .map_or(0, |w| w.embedded)
+}
+
+/// What the compositor needs to place an embedded window.
+#[repr(C)]
+#[derive(Default)]
+struct Placement {
+    /// Native host of the containing window. Zero hides the embedded one.
+    parent_host: u32,
+    /// The containing area relative to that host's client area.
+    area: [i32; 4],
+    area_scale: u32,
+    /// Position inside the containing area.
+    at: [i32; 2],
+    scale: u32,
+}
+
+/// Only for the compositor. False if the host's window is not embedded.
+pub(crate) fn placement(host: u32, out: u64) -> bool {
+    let own = {
+        let table = WXE_PROCESSES.lock();
+        table.iter().find_map(|p| {
+            p.ui.windows.iter().find(|w| w.host == host && host != 0 && w.embedded != 0).copied()
+        })
+    };
+    let Some(own) = own else { return false };
+    let place = (|| {
+        let (window, child) = find(own.embedded)?;
+        let scale = |shm| word(shm, core::mem::offset_of!(Surface, coordinate_scale)).map(|v| v.max(100));
+        let shown = word(window.shm, core::mem::offset_of!(Surface, window_style))? & WS_VISIBLE != 0;
+        if !shown || word(window.shm, core::mem::offset_of!(Surface, closed))? != 0
+            || child.is_some_and(|c| !c.visible)
+        {
+            return None;
+        }
+        let area = if own.embedded == window.shm as u64 {
+            [0, 0, window.width as i32, window.height as i32]
+        } else {
+            child_rect(&window, child.as_ref(), own.embedded)?
+        };
+        let at = position(&own)?;
+        Some(Placement {
+            parent_host: window.host,
+            area,
+            area_scale: scale(window.shm)?,
+            at: [at.0, at.1],
+            scale: scale(own.shm)?,
+        })
+    })().unwrap_or_default();
+    helpers::copy_to_user_bytes(out, bytes_of(&place), core::mem::size_of::<Placement>())
+}
+
+fn inspect(pd: u64, hwnd: u64) -> Result<Info, u32> {
+    let mut class = [0u16; 256];
+    let (window, child, pid) = {
+        let table = WXE_PROCESSES.lock();
+        let process = owner(&table, pd, hwnd).ok_or(1400u32)?;
+        let window = *root(&process.ui, hwnd).ok_or(1400u32)?;
+        let child = child_info(process, hwnd);
+        let atom = child.map_or(window.class_atom, |c| c.atom);
+        let name = atom.checked_sub(0xc000)
+            .and_then(|i| process.classes.get(i as usize))
+            .map_or("Static", |c| c.name.as_str());
+        for (unit, value) in class[..255].iter_mut().zip(name.encode_utf16()) {
+            *unit = value;
+        }
+        (window, child, process.identity.map_or(0, |(pid, _)| pid))
+    };
+    let field = |offset| word(window.shm, offset).ok_or(1400u32);
+    if field(core::mem::offset_of!(Surface, closed))? != 0 {
+        return Err(1400);
+    }
+    let style = field(core::mem::offset_of!(Surface, window_style))?;
+    let frame = if window.fullscreen { Frame::default() } else { window.frame };
+    let origin = client_origin(window.shm as u64);
+    let shown = style & WS_VISIBLE != 0;
+    let mut info = Info {
+        parent: if window.embedded != 0 { window.embedded } else { window.creation[3] },
+        pid,
+        tid: window.owner,
+        style,
+        extended: field(core::mem::offset_of!(Surface, window_ex_style))?,
+        window: [origin.0.wrapping_sub(frame.side as i32), origin.1.wrapping_sub(frame.top as i32),
+            (window.width + 2 * frame.side) as i32,
+            (window.height + frame.top + frame.bottom) as i32],
+        client: [origin.0, origin.1, window.width as i32, window.height as i32],
+        visible: shown as u32,
+        child: (window.embedded != 0) as u32,
+        dpi_context: awareness_context(window.dpi_policy),
+        class,
+    };
+    if hwnd != window.shm as u64 {
+        let [left, top, w, h] = child_rect(&window, child.as_ref(), hwnd).ok_or(1400u32)?;
+        info.window = [origin.0.wrapping_add(left), origin.1.wrapping_add(top), w, h];
+        info.client = info.window;
+        info.child = 1;
+        match child {
+            Some(c) => {
+                info.parent = c.creation[3];
+                info.style = c.creation[6] as u32;
+                info.visible = (shown && c.visible) as u32;
+            }
+            None => {
+                info.parent = window.shm as u64;
+                info.style = 0x4000_0000 | (style & WS_VISIBLE);
+                info.extended = 0;
+            }
+        }
+    }
+    Ok(info)
+}
+
+fn query(pd: u64, hwnd: u64, out: u64) -> Result<(), u32> {
+    let info = inspect(pd, hwnd)?;
+    if helpers::copy_to_user_bytes(out, bytes_of(&info), core::mem::size_of::<Info>()) {
+        Ok(())
+    } else {
+        Err(998)
+    }
+}
+
+/// Geometry calls for a window of another process. None leaves the call to
+/// the regular path, which also reports invalid handles.
+pub(super) fn geometry(pd: u64, nr: u32, hwnd: u64, ptr: u64) -> Option<u64> {
+    if hwnd == 0 || hwnd >= HELPER_BASE
+        || scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386
+        || desktop(pd, |d| root(d, hwnd).is_some())?
+    {
+        return None;
+    }
+    let info = inspect(pd, hwnd).ok()?;
+    let [x, y, w, h] = info.window.map(|v| v as u32);
+    let origin = info.client[0] as u32 as u64 | (info.client[1] as u32 as u64) << 32;
+    Some(match nr {
+        GET_WINDOW_RECT => copy_rect(ptr, x, y, w, h),
+        GET_RECT => copy_rect(ptr, 0, 0, info.client[2] as u32, info.client[3] as u32),
+        IS_VISIBLE => info.visible as u64,
+        CLIENT_TO_SCREEN | SCREEN_TO_CLIENT => client_point(ptr, origin, nr == CLIENT_TO_SCREEN),
+        _ => return None,
+    })
+}
+
+fn read_header(ptr: u64) -> Result<Header, u32> {
+    let raw = helpers::copy_user_bytes(ptr, HEADER, HEADER).ok_or(998u32)?;
+    Ok(unsafe { core::ptr::read_unaligned(raw.as_ptr() as *const Header) })
+}
+
+fn send(pd: u64, ptr: u64, data: u64) -> Result<u64, u32> {
+    let mut header = read_header(ptr)?;
+    let size = header.size as usize;
+    if size > DATA_LIMIT {
+        return Err(8);
+    }
+    let data = if size == 0 {
+        Vec::new()
+    } else {
+        helpers::copy_user_bytes(data, size, DATA_LIMIT).ok_or(998u32)?
+    };
+    let (target, receiver) = {
+        let table = WXE_PROCESSES.lock();
+        let process = owner(&table, pd, header.hwnd).ok_or(1400u32)?;
+        (root(&process.ui, header.hwnd).ok_or(1400u32)?.owner, process.pd)
+    };
+    let ticket = NEXT.fetch_add(1, Ordering::Relaxed);
+    header.ticket = ticket;
+    header.result = 0;
+    let sender = if header.flags & POSTED != 0 { 0 } else { scheduler::current_tid() };
+    let mut mail = MAIL.lock();
+    if mail.iter().filter(|m| m.target == target).count() >= THREAD_LIMIT
+        || mail.iter().map(|m| m.data.len()).sum::<usize>() + data.len() > TOTAL_LIMIT
+    {
+        return Err(1816);
+    }
+    mail.try_reserve(1).map_err(|_| 8u32)?;
+    mail.push(Mail { ticket, sender, target, processes: [pd, receiver], header, data, state: State::Waiting });
+    IN_TRANSIT.store(mail.len() as u32, Ordering::Release);
+    Ok(ticket)
+}
+
+/// Oldest message for this thread. A buffer larger than `capacity` stays
+/// queued. The header then tells the size that is needed.
+fn take(ptr: u64, buffer: u64, capacity: usize) -> Result<u64, u32> {
+    if IN_TRANSIT.load(Ordering::Acquire) == 0 {
+        return Ok(0);
+    }
+    let tid = scheduler::current_tid();
+    let (header, data) = {
+        let mut mail = MAIL.lock();
+        let Some(i) = mail.iter().position(|m| m.target == tid && m.state == State::Waiting) else {
+            return Ok(0);
+        };
+        let header = mail[i].header;
+        if header.size as usize > capacity {
+            (header, None)
+        } else if mail[i].sender == 0 {
+            let data = mail.remove(i).data;
+            IN_TRANSIT.store(mail.len() as u32, Ordering::Release);
+            (header, Some(data))
+        } else {
+            mail[i].state = State::Running;
+            (header, Some(core::mem::take(&mut mail[i].data)))
+        }
+    };
+    if !helpers::copy_to_user_bytes(ptr, bytes_of(&header), HEADER) {
+        return Err(998);
+    }
+    match data {
+        None => Ok(2),
+        Some(data) if data.is_empty() || helpers::copy_to_user_bytes(buffer, &data, data.len()) => Ok(1),
+        Some(_) => Err(998),
+    }
+}
+
+fn reply(ptr: u64, data: u64) -> Result<u64, u32> {
+    let header = read_header(ptr)?;
+    let size = header.size as usize;
+    let data = if size == 0 {
+        Vec::new()
+    } else {
+        helpers::copy_user_bytes(data, size, DATA_LIMIT).ok_or(998u32)?
+    };
+    let tid = scheduler::current_tid();
+    let mut mail = MAIL.lock();
+    let Some(i) = mail.iter().position(|m| {
+        m.ticket == header.ticket && m.target == tid && m.state == State::Running
+    }) else {
+        return Ok(0);
+    };
+    if mail[i].sender == 0 {
+        mail.remove(i);
+        IN_TRANSIT.store(mail.len() as u32, Ordering::Release);
+        return Ok(0);
+    }
+    mail[i].state = State::Done;
+    mail[i].header.result = header.result;
+    mail[i].header.size = data.len() as u32;
+    mail[i].data = data;
+    Ok(1)
+}
+
+/// 0 while the receiver works, otherwise 1 with the result.
+fn result(ticket: u64, ptr: u64, buffer: u64, capacity: usize) -> Result<u64, u32> {
+    let tid = scheduler::current_tid();
+    let (header, data) = {
+        let mut mail = MAIL.lock();
+        let i = mail.iter().position(|m| m.ticket == ticket && m.sender == tid).ok_or(1400u32)?;
+        if mail[i].state != State::Done {
+            return Ok(0);
+        }
+        let done = mail.remove(i);
+        IN_TRANSIT.store(mail.len() as u32, Ordering::Release);
+        (done.header, done.data)
+    };
+    let n = data.len().min(capacity);
+    if !helpers::copy_to_user_bytes(ptr, bytes_of(&header), HEADER)
+        || (n != 0 && !helpers::copy_to_user_bytes(buffer, &data[..n], n))
+    {
+        return Err(998);
+    }
+    Ok(1)
+}
+
+/// The sender stops waiting. A running receiver finishes undisturbed.
+fn cancel(ticket: u64) {
+    let tid = scheduler::current_tid();
+    let mut mail = MAIL.lock();
+    if let Some(i) = mail.iter().position(|m| m.ticket == ticket && m.sender == tid) {
+        if mail[i].state == State::Running {
+            mail[i].sender = 0;
+        } else {
+            mail.remove(i);
+        }
+    }
+    IN_TRANSIT.store(mail.len() as u32, Ordering::Release);
+}
+
+/// Release a thread's mail. Senders that wait for it get a zero result.
+pub(super) fn finish(tid: u32) {
+    release(|m| m.sender == tid, |m| m.target == tid);
+}
+
+/// The same for all threads of a process, however it ended.
+pub(in crate::syscall::windows) fn finish_process(pd: u64) {
+    release(|m| m.sender != 0 && m.processes[0] == pd, |m| m.processes[1] == pd);
+}
+
+fn release(sent: impl Fn(&Mail) -> bool, received: impl Fn(&Mail) -> bool) {
+    if IN_TRANSIT.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    let mut mail = MAIL.lock();
+    mail.retain_mut(|m| {
+        let (sent, received) = (sent(m), received(m));
+        if received && !sent && m.sender != 0 {
+            if m.state != State::Done {
+                m.state = State::Done;
+                m.header.size = 0;
+                m.data = Vec::new();
+            }
+            return true;
+        }
+        if sent && !received && m.state == State::Running {
+            m.sender = 0; // the receiver finishes on its own
+            return true;
+        }
+        !sent && !received
+    });
+    IN_TRANSIT.store(mail.len() as u32, Ordering::Release);
+}
+
+/// Low word of `op` is the operation, the high part a buffer capacity.
+pub(in crate::syscall::windows) fn dispatch(op: u64, a2: u64, a3: u64, a4: u64) -> u64 {
+    let Some(pd) = current_process_pd() else { return 0 };
+    let capacity = ((op >> 32) as usize).min(DATA_LIMIT);
+    let done = match op as u32 {
+        QUERY => query(pd, a2, a3).map(|()| 1),
+        SEND => send(pd, a2, a3),
+        TAKE => take(a2, a3, capacity),
+        REPLY => reply(a2, a3),
+        RESULT => result(a2, a3, a4, capacity),
+        CANCEL => {
+            cancel(a2);
+            Ok(1)
+        }
+        EMBED => embed(pd, a2, a3),
+        CONTAINER => Ok(container(pd, a2)),
+        _ => Err(87),
+    };
+    done.unwrap_or_else(|error| {
+        write_user_u32(last_error_address(), error);
+        0
+    })
+}

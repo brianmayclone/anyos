@@ -3,6 +3,7 @@
 mod actions;
 mod lock;
 mod authorization;
+mod embedding;
 mod title_layout;
 pub mod cursors;
 pub mod drag;

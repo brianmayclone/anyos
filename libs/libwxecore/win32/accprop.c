@@ -62,7 +62,13 @@ typedef struct {
     const void *const *vt;
     u32 refs;
     Identity id;
+#ifdef _M_X64
+    const void *const *window;
+#endif
 } Object;
+#ifdef _M_X64
+static const void *const ole_window_vt[5];
+#endif
 static const void *const factory_vt[5], *const service_vt[18], *const accessible_vt[28];
 
 static u32 __stdcall add_ref(Object *o) { return __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED); }
@@ -82,6 +88,17 @@ static u32 __stdcall query(Object *o, const u8 *iid, void **out) {
     *out = NULL;
     if (!iid)
         return INVALID;
+#ifdef _M_X64
+    static const Guid dispatch = {0x00020400, 0, 0, {0xc0, [7] = 0x46}};
+    static const Guid window = {0x00000114, 0, 0, {0xc0, [7] = 0x46}};
+    if (o->vt == accessible_vt && same(iid, &window)) {
+        add_ref(o);
+        *out = &o->window; // IOleWindow, see WindowFromAccessibleObject
+        return 0;
+    }
+    if (o->vt == accessible_vt && same(iid, &dispatch))
+        iid = (const u8 *)&unknown; // IAccessible derives from IDispatch
+#endif
     const Guid *supported = o->vt == service_vt ? &service : o->vt == factory_vt ? &factory : &accessible;
     if (!same(iid, &unknown) && !same(iid, supported))
         return NO_INTERFACE;
@@ -96,7 +113,10 @@ static u32 make(const void *const *vt, Identity id, const u8 *iid, void **out) {
     Object *o = malloc(sizeof *o);
     if (!o)
         return OOM;
-    *o = (Object){vt, 1, id};
+    *o = (Object){.vt = vt, .refs = 1, .id = id};
+#ifdef _M_X64
+    o->window = ole_window_vt;
+#endif
     u32 hr = query(o, iid, out);
     release(o);
     return hr;
@@ -324,8 +344,12 @@ TEXT_GETTER(get_description, DESCRIPTION)
 TEXT_GETTER(get_help, HELP)
 TEXT_GETTER(get_shortcut, SHORTCUT)
 TEXT_GETTER(get_action, ACTION)
+#ifdef _M_IX86
 static u32 __stdcall get_role(Object *o, Variant child, Variant *out) { return read_value(o, child, ROLE, out); }
 static u32 __stdcall get_state(Object *o, Variant child, Variant *out) { return read_value(o, child, STATE, out); }
+#else
+#include "std_accessible64.h"
+#endif
 
 // Every unsupported PE32 slot must pop the exact stdcall footprint.
 // A by-value VARIANT or MSAAPROPID consumes four DWORDs.
@@ -349,9 +373,18 @@ static const void *const service_vt[] = {
     set_hwnd, set_text, no7, clear_hwnd, compose, decompose,
     no10, no7, no6, no4, no4, no4
 };
+#ifdef _M_X64
+static const void *const accessible_vt[] = {
+    query, add_ref, release, no1, no3, no5, no8,
+    get_parent, get_child_count, get_child, get_window_name, get_value, get_description, get_role, get_state,
+    get_help, no6, get_shortcut, get_focus, get_selection, get_action,
+    no5, get_location, no6, hit_test, no4, no5, no5
+};
+#else
 static const void *const accessible_vt[] = {
     query, add_ref, release, no1, no3, no5, no8,
     no1, no1, no5, get_name, get_value, get_description, get_role, get_state,
     get_help, no6, get_shortcut, no1, no1, get_action,
     no5, no8, no6, no3, no4, no5, no5
 };
+#endif

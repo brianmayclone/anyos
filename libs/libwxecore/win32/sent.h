@@ -38,6 +38,9 @@ static void release_sends(u32 tid) {
 // Dispatch in FIFO order before a filtered peek. A blocked sender pumps
 // incoming calls too, so callbacks may synchronously reply to another HWND.
 static int dispatch_sent(void) {
+#ifdef _M_X64
+    if (peer_dispatch()) return 1;
+#endif
     if (!__atomic_load_n(&pending_sends, __ATOMIC_ACQUIRE))
         return 0;
     u32 tid = me();
@@ -178,7 +181,14 @@ static uintptr_t message_timeout(WinMessage m, int wide, u32 flags, u32 ms, uint
     enter();
     SendBinding *b = m.h ? send_binding(m.h) : NULL;
     u32 tid = b ? b->tid : 0, serial = b ? b->serial : 0;
+    int local = tid || (m.h && raw_owner(m.h));
     leave();
+    PeerInfo peer;
+    if (!local && peer_info(m.h, &peer)) {
+        result = peer_send(m, wide, 0, ms, &done);
+        if (out) *out = done ? result : 0;
+        return done;
+    }
     if (!tid && !IsWindow(m.h)) return fail(1400);
     if (tid && tid != me()) result = queue_bounded(m, wide, serial, 0, SEND_MESSAGE, ms, &done);
     else result = control_message(m.h, m.msg, m.w, m.l, wide);
@@ -220,6 +230,8 @@ u32 WIN(InSendMessageEx, 4) InSendMessageEx(void *reserved) {
             result = s->sender ? 1 : 2;
         }
     }
+    for (unsigned i = 0; !result && i < THREADS; ++i)
+        if (threads[i] == tid && peer_calls[i]) result = 1;
     leave();
     return result;
 }

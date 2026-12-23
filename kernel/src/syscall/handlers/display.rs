@@ -89,6 +89,12 @@ pub fn sys_desktop_session(op: u32) -> u32 {
     }
 }
 
+/// Operation 7 of SYS_DESKTOP_SESSION: where the window of a native Windows
+/// host belongs inside a window of another process. Compositor only.
+pub fn sys_embedded_placement(host: u32, out: u64) -> u32 {
+    (is_compositor() && crate::syscall::windows::embedded_placement(host, out)) as u32
+}
+
 // =========================================================================
 // Screen info / Resolution
 // =========================================================================

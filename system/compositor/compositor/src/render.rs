@@ -160,6 +160,7 @@ pub fn render_thread_entry() {
                 }
                 desktop.compositor.glass.set_motion(desktop.frame_budget.controls_enabled());
                 let has_animations = desktop.tick_transition() | desktop.tick_animations();
+                desktop.follow_embedded();
                 desktop.raise_authorization();
                 desktop.update_clock();
                 // NOTE: process_deferred_wallpaper() is intentionally NOT called here.

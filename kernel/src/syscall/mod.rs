@@ -335,7 +335,10 @@ pub(crate) fn dispatch_inner(
         SYS_REGISTER_DISPLAY_OWNER => handlers::sys_register_display_owner(),
         SYS_DISPLAY_GET_ROTATION => handlers::sys_display_get_rotation(arg1 as u32),
         SYS_DISPLAY_MODES => handlers::sys_display_modes(arg1 as u32, arg2, arg3 as u32),
-        SYS_DESKTOP_SESSION => handlers::sys_desktop_session(arg1 as u32),
+        SYS_DESKTOP_SESSION => match arg1 as u32 {
+            7 => handlers::sys_embedded_placement(arg2 as u32, arg3),
+            op => handlers::sys_desktop_session(op),
+        },
         SYS_AUTHORIZE => handlers::authorization::dispatch(arg1 as u32, arg2 as u32, arg3),
 
         // Audio
