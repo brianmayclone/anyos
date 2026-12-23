@@ -669,7 +669,7 @@ impl DisplayList {
             // Only commands that may cross an edge need a scratch buffer.
             // In particular, text inside rounded windows stays on the fast path.
             rounded_clips: self.rounded_clip_stack.iter().copied().filter(|clip| {
-                if clip.inverse.is_some() {
+                if clip.exclude || clip.inverse.is_some() {
                     return true;
                 }
                 let (left, top, width, height) = clip.rect;

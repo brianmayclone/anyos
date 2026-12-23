@@ -495,6 +495,33 @@ fn apply_matched_paints(view: &WebView, root: usize, svg: String) -> String {
                 edits.push((slot + from, slot + to, String::from(value)));
             }
         }
+        // The layout of the page decides about the root itself.
+        if id <= start {
+            continue;
+        }
+        for (attr, value) in [("display", paints[2]), ("visibility", paints[3])] {
+            let value = match value {
+                Some(CssValue::None) => "none",
+                Some(CssValue::Keyword(word)) if attr == "display" && !word.contains("var(") => "inline",
+                Some(CssValue::Keyword(word)) if word == "hidden" || word == "collapse" => "hidden",
+                Some(CssValue::Keyword(word)) if word == "visible" => "visible",
+                _ => continue,
+            };
+            let present = dom.attr(id, attr);
+            if inline.iter().any(|d| d.property == if attr == "display" { Property::Display } else { Property::Visibility })
+                || present == Some(value) || (present.is_none() && matches!(value, "inline" | "visible"))
+            {
+                continue;
+            }
+            let Some(left) = remaining.checked_sub(attr.len() + value.len() + 4) else { return svg };
+            remaining = left;
+            let (slot, end) = slots[id - start];
+            if present.is_none() {
+                edits.push((slot, slot, alloc::format!(" {attr}=\"{value}\"")));
+            } else if let Some((from, to)) = attribute_value(&svg[slot..end], attr) {
+                edits.push((slot + from, slot + to, String::from(value)));
+            }
+        }
     }
     if edits.is_empty() {
         return svg;

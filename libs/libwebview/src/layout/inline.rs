@@ -42,10 +42,10 @@ fn generated_text_metrics(
     Some((width, height, font, left, right))
 }
 
-pub(super) fn generated_text_width(ps: &ComputedStyle, available: i32) -> i32 {
+pub(super) fn generated_text_width(ps: &ComputedStyle, available: i32, images: &ImageCache, viewport_w: i32) -> i32 {
     if super::block::is_inline_decoration(ps) {
         let (_, right, _, left) = resolve_margins(ps, available);
-        return ps.width.unwrap_or_default() + left + right;
+        return super::block::generated_outer_width(ps, available, images, viewport_w) + left + right;
     }
     if super::block::is_block_pseudo(ps) {
         return 0;
@@ -63,16 +63,28 @@ fn push_generated_fragment(
     out: &mut Vec<InlineFragment>,
 ) {
     if super::block::is_inline_decoration(ps) {
-        if let Some(mut icon) = super::block::build_pseudo_element_box(ps, available, images, viewport_w) {
-            icon.box_type = BoxType::InlineBlock;
-            icon.x = icon.margin.left;
-            out.push(InlineFragment {
-                width: icon.width + icon.margin.left + icon.margin.right,
-                height: icon.height,
-                layout_box: icon,
-                breaks_after: false,
-            });
+        let width = super::block::generated_outer_width(ps, available, images, viewport_w);
+        let mut icon = super::block::build_generated_item(ps, width, None, available, images, viewport_w);
+        icon.box_type = BoxType::InlineBlock;
+        // The text stands on a line, which gives the box its baseline.
+        if let Some(mut text) = icon.children.pop() {
+            let mut line = LayoutBox::new(None, BoxType::LineBox);
+            (line.x, line.y, line.width, line.height) = (text.x, text.y, text.width, text.height);
+            line.baseline = super::font_metrics(text.font_size, text.custom_font_id, text.bold, text.italic).1;
+            (text.x, text.y) = (0, 0);
+            line.children.push(text);
+            icon.children.push(line);
         }
+        let height = (icon.height + icon.margin.top + icon.margin.bottom).max(0);
+        icon.baseline_shift = match ps.vertical_align {
+            VerticalAlign::Middle => font_size_px(ps) / 4 - height / 2,
+            _ => inline_shift(ps, Some(ps)),
+        };
+        let width = icon.width + icon.margin.left + icon.margin.right;
+        icon.x = icon.margin.left;
+        icon.y = icon.margin.top;
+        super::apply_transform_translation(&mut icon, ps);
+        out.push(InlineFragment { width, height, layout_box: icon, breaks_after: false });
         return;
     }
     let Some((width, height, font, left, right)) =
@@ -136,7 +148,20 @@ struct PersistentMeasure {
 
 thread_slot!(static PERSISTENT_MEASURE: PersistentMeasure);
 
+/// The fragments of an inline element that paints a box of its own.
+struct InlineBox {
+    node_id: NodeId,
+    /// Range of fragments, including the edges at both ends.
+    start: usize,
+    end: usize,
+}
+
 struct TextMeasureCache {
+    /// Inline boxes of the current formatting context, outermost first.
+    boxes: Vec<InlineBox>,
+    /// Fragments that belong to the one after or before them.
+    leading: Vec<usize>,
+    trailing: Vec<usize>,
     buckets: Vec<Option<TextMeasureCacheEntry>>,
     scratch: Vec<InlineFragment>,
     generation: u64,
@@ -157,6 +182,9 @@ impl TextMeasureCache {
             _ => (Vec::new(), Vec::new()),
         };
         Self {
+            boxes: Vec::new(),
+            leading: Vec::new(),
+            trailing: Vec::new(),
             buckets,
             scratch,
             generation,
@@ -732,7 +760,15 @@ pub fn layout_inline_content_with_pseudo(
     {
         line.children.reserve_exact(fragments.len());
     }
-    for frag in fragments.drain(..) {
+    let boxes = core::mem::take(&mut text_measure_cache.boxes);
+    let leading = core::mem::take(&mut text_measure_cache.leading);
+    let trailing = core::mem::take(&mut text_measure_cache.trailing);
+    // Which fragment each child of a line came from.
+    let mut origins: Vec<Vec<usize>> = Vec::new();
+    let mut origin: Vec<usize> = Vec::new();
+    let mut starts: Vec<i32> = Vec::new();
+    let can_break = break_opportunities(&fragments, &leading, &trailing, styles);
+    for (frag_index, frag) in fragments.drain(..).enumerate() {
         let fw = frag.width;
         let fh = frag.height;
         let is_oof_block_like =
@@ -750,6 +786,8 @@ pub fn layout_inline_content_with_pseudo(
             frag.breaks_after && matches!(frag.layout_box.box_type, BoxType::InlineBlock);
         if (interrupts_flow || is_oof_block_like) && !line.children.is_empty() {
             finish_line(&mut line, &mut advances, line_h, &strut, styles);
+            origins.push(core::mem::take(&mut origin));
+            starts.clear();
             lines.push(line);
             line = LayoutBox::new(None, BoxType::LineBox);
             line.x = start_x;
@@ -767,6 +805,7 @@ pub fn layout_inline_content_with_pseudo(
             wrapper.height = fh;
             wrapper.children.push(frag.layout_box);
             lines.push(wrapper);
+            origins.push(Vec::new());
             line_x = 0;
             continue;
         }
@@ -781,20 +820,50 @@ pub fn layout_inline_content_with_pseudo(
             continue;
         }
 
-        // Check if we need to wrap.
+        // Check if we need to wrap. The line ends at the last opportunity
+        // before the overflow; without one it stays as long as it is.
         if line_x > 0
             && line_x + fw > available_width + INLINE_WRAP_EPSILON_PX
             && !line.children.is_empty()
             // A forced break ends the line it stands on, however long.
             && !(frag.breaks_after && fw == 0)
         {
-            finish_line(&mut line, &mut advances, line_h, &strut, styles);
-            lines.push(line);
-            line = LayoutBox::new(None, BoxType::LineBox);
-            line.x = start_x;
-            line.width = available_width;
-            line_x = 0; // No text-indent on subsequent lines
-            line_h = 0;
+            let keep = if can_break[frag_index] {
+                Some(origin.len())
+            } else {
+                (1..origin.len()).rev().find(|&at| can_break[origin[at]])
+            };
+            if let Some(keep) = keep {
+                let moved: Vec<LayoutBox> = line.children.drain(keep..).collect();
+                let moved_origin = origin.split_off(keep);
+                let moved_starts = starts.split_off(keep);
+                let mut moved_advances = advances.split_off(keep);
+                let height = |boxes: &[LayoutBox], advances: &[i32]| {
+                    boxes.iter().zip(advances)
+                        .filter(|(child, _)| child.text.as_deref() != Some(" ") && !child.is_out_of_flow)
+                        .map(|(_, &advance)| advance).max().unwrap_or(0)
+                };
+                if !moved.is_empty() {
+                    line_h = height(&line.children, &advances);
+                }
+                finish_line(&mut line, &mut advances, line_h, &strut, styles);
+                lines.push(line);
+                origins.push(core::mem::replace(&mut origin, moved_origin));
+                line = LayoutBox::new(None, BoxType::LineBox);
+                line.x = start_x;
+                line.width = available_width;
+                line_h = height(&moved, &moved_advances);
+                // No text-indent on subsequent lines
+                let shift = moved_starts.first().copied().unwrap_or(line_x);
+                line_x -= shift;
+                starts.clear();
+                starts.extend(moved_starts.iter().map(|x| x - shift));
+                advances.append(&mut moved_advances);
+                for mut child in moved {
+                    child.x -= shift;
+                    line.children.push(child);
+                }
+            }
         }
 
         // If the current fragment was the break opportunity itself, the wrap
@@ -821,6 +890,7 @@ pub fn layout_inline_content_with_pseudo(
             child.static_position_y = Some(child.y);
         }
 
+        starts.push(line_x);
         line_x += fw;
         // Trailing collapsed whitespace must not raise the line height.
         // Track the CSS advance here while the fragment still carries it.
@@ -829,6 +899,7 @@ pub fn layout_inline_content_with_pseudo(
         }
 
         line.children.push(child);
+        origin.push(frag_index);
         advances.push(fh);
 
         if frag.breaks_after {
@@ -838,6 +909,8 @@ pub fn layout_inline_content_with_pseudo(
             // give phantom height to every collapsed dropdown in the page.
             finish_line(&mut line, &mut advances, line_h, &strut, styles);
             lines.push(line);
+            origins.push(core::mem::take(&mut origin));
+            starts.clear();
             line = LayoutBox::new(None, BoxType::LineBox);
             line.x = start_x;
             line.width = available_width;
@@ -858,6 +931,24 @@ pub fn layout_inline_content_with_pseudo(
         // line box (e.g. a trailing whitespace-only text node inside an inline element).
         finish_line(&mut line, &mut advances, line_h, &strut, styles);
         lines.push(line);
+        origins.push(origin);
+    }
+
+    let ellipsis = child_ids.first()
+        .and_then(|&id| dom.get(id).parent)
+        .and_then(|id| styles.get(id))
+        .is_some_and(|style| style.text_overflow == crate::style::TextOverflowVal::Ellipsis
+            && !matches!(style.overflow_x, OverflowVal::Visible)
+            && matches!(style.display, Display::Block | Display::InlineBlock | Display::FlowRoot
+                | Display::ListItem | Display::TableCell));
+    if ellipsis {
+        for line in lines.iter_mut().filter(|line| matches!(line.box_type, BoxType::LineBox)) {
+            if line.children.iter().any(|child| !child.is_out_of_flow
+                && child.x + child.width > available_width + INLINE_WRAP_EPSILON_PX)
+            {
+                ellipsize_line(line, available_width, &mut text_measure_cache);
+            }
+        }
     }
 
     // Clamp before alignment and flex measurement, so hidden lines do not
@@ -928,14 +1019,151 @@ pub fn layout_inline_content_with_pseudo(
     }
 
     annotate_text_clip_gradient_runs(&mut lines);
+    if !boxes.is_empty() {
+        for (line, origin) in lines.iter_mut().zip(&origins) {
+            insert_inline_boxes(line, origin, &boxes, styles);
+        }
+    }
 
     lines
+}
+
+/// Backgrounds clipped to the text stay with the text.
+fn paints_inline_box(style: &ComputedStyle) -> bool {
+    style.background_clip != crate::style::BackgroundClipVal::Text
+        && (style.background_color != 0
+            || style.background_color_is_current
+            || style.has_images()
+            || !style.box_shadows.is_empty()
+            || (style.outline_width > 0 && style.outline_style != crate::style::BorderStyleVal::None)
+            || [&style.border_top, &style.border_right, &style.border_bottom, &style.border_left]
+                .iter().any(|side| side.width > 0))
+}
+
+/// Put the part of each inline box that lies on this line behind its content.
+/// Vertical padding and borders do not change the line (CSS 2.1, 10.6.1).
+fn insert_inline_boxes(line: &mut LayoutBox, origin: &[usize], boxes: &[InlineBox], styles: &[ComputedStyle]) {
+    let mut made: Vec<LayoutBox> = Vec::new();
+    for inline_box in boxes {
+        let style = &styles[inline_box.node_id];
+        let mut span: Option<(i32, i32)> = None;
+        // Top of the content area: from text of the element, or else from
+        // the text around it.
+        let (mut top, mut other) = (None, None);
+        let size = font_size_px(style);
+        let mut bx = build_empty_inline_visual_box(inline_box.node_id, style);
+        let (height, ascent) = super::font_metrics(size, bx.custom_font_id, bx.bold, bx.italic);
+        let (mut first, mut last) = (false, false);
+        for (child, &index) in line.children.iter().zip(origin) {
+            if child.is_out_of_flow {
+                continue;
+            }
+            let text = child.text.is_some() && child.form_field.is_none();
+            if text && other.is_none() {
+                other = Some(child.y + super::font_metrics(
+                    child.font_size, child.custom_font_id, child.bold, child.italic,
+                ).1 - ascent);
+            }
+            if !(inline_box.start..inline_box.end).contains(&index) {
+                continue;
+            }
+            first |= index == inline_box.start;
+            last |= index + 1 == inline_box.end;
+            let right = child.x + child.width + child.margin.right.max(0);
+            let left = if matches!(child.box_type, BoxType::InlineBlock) { child.x - child.margin.left } else { child.x };
+            span = Some(span.map_or((left, right), |(a, b)| (a.min(left), b.max(right))));
+            if text && child.font_size == size && top.is_none() {
+                top = Some(child.y);
+            }
+        }
+        let Some((left, right)) = span else { continue };
+        let top = top.or(other).unwrap_or(line.baseline - ascent);
+        if !first {
+            (bx.border_left_width, bx.padding.left) = (0, 0);
+            (bx.border_top_left_radius, bx.border_bottom_left_radius) = (0, 0);
+        }
+        if !last {
+            (bx.border_right_width, bx.padding.right) = (0, 0);
+            (bx.border_top_right_radius, bx.border_bottom_right_radius) = (0, 0);
+        }
+        bx.text_shadows.clear();
+        bx.x = left;
+        bx.width = (right - left).max(0);
+        bx.y = top - bx.padding.top - bx.border_top_width;
+        bx.height = height + bx.padding.top + bx.padding.bottom + bx.border_top_width + bx.border_bottom_width;
+        made.push(bx);
+    }
+    if !made.is_empty() {
+        line.children.splice(0..0, made);
+    }
+}
+
+/// Whether a line may end before each fragment (CSS Text 3, section 5).
+fn break_opportunities(
+    fragments: &[InlineFragment],
+    leading: &[usize],
+    trailing: &[usize],
+    styles: &[ComputedStyle],
+) -> Vec<bool> {
+    let wraps = |fragment: &InlineFragment| {
+        let bx = &fragment.layout_box;
+        bx.text_node.and_then(|id| styles.get(id)).is_none_or(|style|
+            !matches!(style.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre))
+    };
+    let ideograph = |c: char| (c as u32) >= 0x2e80;
+    let mut out = alloc::vec![false; fragments.len()];
+    let mut before: Option<&InlineFragment> = None;
+    // The edges at the start of an element belong to its content.
+    let mut edge = None;
+    for (index, fragment) in fragments.iter().enumerate() {
+        if trailing.binary_search(&index).is_ok() || fragment.layout_box.is_out_of_flow {
+            continue;
+        }
+        if leading.binary_search(&index).is_ok() {
+            edge.get_or_insert(index);
+            continue;
+        }
+        let allowed = before.is_some_and(|before| {
+            let (a, b) = (&before.layout_box, &fragment.layout_box);
+            match (a.text.as_deref(), b.text.as_deref()) {
+                (Some(left), Some(right)) => {
+                    let (Some(last), Some(first)) = (left.chars().next_back(), right.chars().next()) else {
+                        return true;
+                    };
+                    let space = |c: char| c.is_ascii_whitespace();
+                    if space(first) {
+                        wraps(fragment)
+                    } else if a.text_node == b.text_node || space(last) || last == '-' {
+                        wraps(before)
+                    } else {
+                        (ideograph(last) || ideograph(first)) && wraps(before) && wraps(fragment)
+                    }
+                }
+                // Next to a box the text around it decides.
+                (Some(_), None) => wraps(before),
+                (None, Some(_)) => wraps(fragment),
+                (None, None) => true,
+            }
+        });
+        out[edge.take().unwrap_or(index)] = allowed;
+        before = (!fragment.breaks_after).then_some(fragment);
+    }
+    out
 }
 
 fn ellipsize_line(line: &mut LayoutBox, width: i32, cache: &mut TextMeasureCache) {
     trim_trailing_collapsible_spaces(line);
     while let Some(run) = line.children.last_mut() {
-        let Some(text) = &mut run.text else { break };
+        let edge = run.node_id.is_none() && run.text.is_none() && run.children.is_empty();
+        let overflows = run.x + run.width > width;
+        let Some(text) = &mut run.text else {
+            // Edges of inline elements and boxes past the end disappear.
+            if edge || overflows {
+                line.children.pop();
+                continue;
+            }
+            break;
+        };
         let available = width.saturating_sub(run.x);
         let mut measure = |s: &str| cache.measure(s, run.font_size, run.custom_font_id,
             run.bold, run.italic).0;
@@ -2111,23 +2339,32 @@ fn collect_inline_fragments(
             let pr = style.padding_right.max(0);
 
             // Left margin + padding → insert spacer.
-            let left_space = ml + pl;
-            if left_space != 0 {
-                let spacer = LayoutBox::new(None, BoxType::Inline);
-                out.push(InlineFragment {
-                    width: left_space,
-                    height: 0,
-                    layout_box: spacer,
-                    breaks_after: false,
-                });
+            // The box of the element starts between its margin and its border.
+            let mut edge = |width: i32, start: bool, out: &mut Vec<InlineFragment>, cache: &mut TextMeasureCache| {
+                if width != 0 {
+                    (if start { &mut cache.leading } else { &mut cache.trailing }).push(out.len());
+                    out.push(InlineFragment {
+                        width,
+                        height: 0,
+                        layout_box: LayoutBox::new(None, BoxType::Inline),
+                        breaks_after: false,
+                    });
+                }
+            };
+            let own_box = paints_inline_box(style).then(|| text_measure_cache.boxes.len());
+            edge(ml, true, out, text_measure_cache);
+            if own_box.is_some() {
+                let start = out.len();
+                text_measure_cache.boxes.push(InlineBox { node_id, start, end: start });
             }
+            edge(style.border_left.width.max(0) + pl, true, out, text_measure_cache);
 
             if let Some(ps) = pseudo.before.get(node_id).and_then(|p| p.as_deref()) {
                 push_generated_fragment(ps, available_width, images, viewport_w, text_measure_cache, out);
             }
 
             let children = pseudo.children(dom, node_id);
-            let child_bg = if style.background_color != 0 {
+            let child_bg = if style.background_color != 0 && own_box.is_none() {
                 style.background_color
             } else {
                 inherited_bg
@@ -2222,16 +2459,20 @@ fn collect_inline_fragments(
             }
 
             // Right padding + margin → insert spacer.
-            let right_space = pr + mr;
-            if right_space != 0 {
-                let spacer = LayoutBox::new(None, BoxType::Inline);
-                out.push(InlineFragment {
-                    width: right_space,
-                    height: 0,
-                    layout_box: spacer,
-                    breaks_after: false,
-                });
+            edge(style.border_right.width.max(0) + pr, false, out, text_measure_cache);
+            if let Some(index) = own_box {
+                // An empty element still has its box.
+                if out.len() == text_measure_cache.boxes[index].start {
+                    out.push(InlineFragment {
+                        width: 0,
+                        height: 0,
+                        layout_box: LayoutBox::new(None, BoxType::Inline),
+                        breaks_after: false,
+                    });
+                }
+                text_measure_cache.boxes[index].end = out.len();
             }
+            edge(mr, false, out, text_measure_cache);
 
             let shift = inline_shift(style, node.parent.and_then(|id| styles.get(id)));
             if shift != 0 {

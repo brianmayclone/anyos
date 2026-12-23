@@ -1819,6 +1819,7 @@ pub(super) struct Geometry {
     displays: Vec<crate::style::Display>,
     table_parts: Vec<crate::style::TablePart>,
     controls: Vec<computed::QueryStyle>,
+    pub(super) variables: Vec<crate::style::Variables>,
     /// CSS pixel dimensions of unboxed nodes (e.g. behind display:none).
     /// These are computed values, never bounds for offset* or hit testing.
     unboxed_sizes: BTreeMap<usize, [Option<i32>; 2]>,
@@ -1958,7 +1959,7 @@ impl JsRuntime {
         }
     }
 
-    pub(crate) fn update_geometry(&mut self, root: &crate::LayoutBox, dom: &Dom, styles: &[crate::style::ComputedStyle], css: Option<Arc<crate::style::PreparedStylesheets>>) {
+    pub(crate) fn update_geometry(&mut self, root: &crate::LayoutBox, dom: &Dom, styles: &[crate::style::ComputedStyle], variables: &[crate::style::Variables], css: Option<Arc<crate::style::PreparedStylesheets>>) {
         self.measurement_css = css;
         self.intersections.borrow_mut().invalidate();
         let snapshot = Arc::make_mut(&mut self.geometry);
@@ -1966,6 +1967,8 @@ impl JsRuntime {
         snapshot.table_parts.clear();
         snapshot.table_parts.extend(styles.iter().map(|style| style.table_part));
         snapshot.displays.extend(styles.iter().map(|style| style.display));
+        snapshot.variables.clear();
+        snapshot.variables.extend_from_slice(variables);
         snapshot.controls.clear();
         snapshot.controls.extend(styles.iter().map(computed::QueryStyle::new));
         snapshot.measure(root, dom);

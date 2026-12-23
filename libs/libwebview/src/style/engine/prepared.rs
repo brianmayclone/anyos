@@ -302,7 +302,8 @@ impl PreparedStylesheets {
                 _ => None,
             }).collect(),
             has_svg_paint: rules.iter().any(|(rule, _)| {
-                rule.declarations.iter().any(|d| matches!(d.property, Property::SvgFill | Property::SvgStroke))
+                rule.declarations.iter().any(|d| matches!(d.property, Property::SvgFill | Property::SvgStroke
+                    | Property::Display | Property::Visibility))
             }),
             rules,
             rule_owners,
@@ -322,14 +323,14 @@ impl PreparedStylesheets {
 
     /// Reuse the active media rules, selector index and cascade priorities.
     /// HTML keeps SVG contents as raw markup instead of HTML layout nodes.
-    pub(crate) fn svg_paints(&self, dom: &Dom, source: &Dom, ancestors: &[usize], start: usize) -> Vec<[Option<&CssValue>; 2]> {
+    pub(crate) fn svg_paints(&self, dom: &Dom, source: &Dom, ancestors: &[usize], start: usize) -> Vec<[Option<&CssValue>; 4]> {
         let state = SelectorState::default();
         let context = SelectorContext::new(dom, &state, &self.attr_features, false);
         let rule_scopes = self.rule_scopes(source, |root| ancestors.iter().position(|id| *id == root));
         let mut candidates = Vec::new();
         let mut paints = Vec::new();
         for (id, node) in dom.nodes.iter().enumerate().skip(start) {
-            let mut winners = [None, None];
+            let mut winners = [None; 4];
             if let crate::dom::NodeType::Element { tag, attrs } = &node.node_type {
                 self.rule_index.candidates(*tag, attrs, &mut candidates);
                 for &index in &candidates {
@@ -342,6 +343,10 @@ impl PreparedStylesheets {
                         let winner = match d.property {
                             Property::SvgFill => &mut winners[0],
                             Property::SvgStroke => &mut winners[1],
+                            // The defaults of HTML do not concern SVG.
+                            _ if rule_scopes[item.rule] == RuleScope::UserAgent => continue,
+                            Property::Display => &mut winners[2],
+                            Property::Visibility => &mut winners[3],
                             _ => continue,
                         };
                         let key = (
@@ -575,7 +580,7 @@ fn sort_matches_for_phase(
 fn resolve_pseudo_matches(
     dom: &Dom,
     node_id: NodeId,
-    custom_props: &[Vec<(String, String)>],
+    custom_props: &[Variables],
     base: &ComputedStyle,
     matches: &mut Vec<RuleMatch>,
     all_rules: &[(&Rule, usize)],
@@ -595,16 +600,16 @@ fn resolve_pseudo_matches(
     let vars = if matches.iter().any(|&(_, idx)| {
         all_rules[idx].0.declarations.iter().any(|decl| matches!(decl.property, Property::CustomProperty(_)))
     }) {
-        local = custom_props[node_id].clone();
+        local = custom_props[node_id].to_vec();
         for important in [false, true] {
             sort_matches_for_phase(matches, all_rules, important, layer_count, rule_scopes, selector_context, node_id);
             for &(_, idx) in matches.iter() {
                 apply_custom_props_from_decls(&all_rules[idx].0.declarations, important, &mut local);
             }
         }
-        &local
+        &local[..]
     } else {
-        &custom_props[node_id]
+        &custom_props[node_id][..]
     };
     let mut flags = 0;
     for (basis, important) in [(true, false), (true, true), (false, false), (false, true)] {
@@ -630,7 +635,7 @@ fn apply_decl_with_vars(
     dom: &Dom,
     node_id: usize,
     node_cp: &[(String, String)],
-    ancestors_cp: &[Vec<(String, String)>],
+    ancestors_cp: &[Variables],
     parent_fs: i32,
     root_fs: i32,
     set_flags: &mut u32,
@@ -761,7 +766,7 @@ fn apply_decls(
     dom: &Dom,
     node_id: usize,
     node_cp: &[(String, String)],
-    ancestors_cp: &[Vec<(String, String)>],
+    ancestors_cp: &[Variables],
     parent_fs: i32,
     root_fs: i32,
     set_flags: &mut u32,

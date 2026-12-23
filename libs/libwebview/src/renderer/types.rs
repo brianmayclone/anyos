@@ -120,6 +120,8 @@ pub(super) struct MaskLayer {
 
 #[derive(Clone, Copy)]
 pub(super) struct RoundedClip {
+    /// Paint only outside the area, as shadows do.
+    pub(super) exclude: bool,
     /// Document pixels map into the local coordinates of the clipping ancestor.
     pub(super) inverse: Option<DrawRotation>,
     pub(super) rect: (i32, i32, i32, i32),

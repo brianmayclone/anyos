@@ -129,10 +129,12 @@ fn parse_fixed_point(s: &str) -> Option<i32> {
         let d2 = if i < bytes.len() && bytes[i].is_ascii_digit() {
             let d = (bytes[i] - b'0') as i32;
             i += 1;
+            // The third decimal rounds the second one.
+            let up = bytes.get(i).is_some_and(|digit| (b'5'..=b'9').contains(digit));
             while i < bytes.len() && bytes[i].is_ascii_digit() {
                 i += 1;
             }
-            d
+            d + i32::from(up)
         } else {
             0
         };

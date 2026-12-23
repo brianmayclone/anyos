@@ -467,6 +467,20 @@ impl DisplayList {
             break 'own;
         }
         // Box shadows (behind the background, outer shadows only).
+        // The shadow is only visible outside the box, however transparent
+        // the box may be (CSS Backgrounds 3, section 6.1.1).
+        let covered = (bx.bg_color >> 24) == 255
+            && bx.background_clip == BackgroundClipVal::BorderBox;
+        let outside = !covered && draw_w > 0 && draw_h > 0
+            && bx.box_shadows.iter().any(|shadow| !shadow.inset);
+        if outside {
+            self.rounded_clip_stack.push(RoundedClip {
+                exclude: true,
+                rect: (abs_x, abs_y, draw_w, draw_h),
+                radii,
+                inverse: self.rotation_stack.last().copied().map(DrawRotation::inverse),
+            });
+        }
         for shadow in &bx.box_shadows {
             if !shadow.inset {
                 let sx = abs_x + shadow.offset_x - shadow.spread;
@@ -507,6 +521,10 @@ impl DisplayList {
                     self.push(sx.saturating_sub(ext), sy.saturating_sub(ext), width, height, kind);
                 }
             }
+        }
+
+        if outside {
+            self.rounded_clip_stack.pop();
         }
 
         if bx.backdrop_filter_blur > 0 {
@@ -596,30 +614,7 @@ impl DisplayList {
         // Inset box shadows (inside the background).
         for shadow in &bx.box_shadows {
             if shadow.inset {
-                let s = shadow.spread.max(1);
-                let c = shadow.color;
-                self.push(abs_x, abs_y, draw_w, s, DrawKind::Rect { color: c });
-                self.push(
-                    abs_x,
-                    abs_y + draw_h - s,
-                    draw_w,
-                    s,
-                    DrawKind::Rect { color: c },
-                );
-                self.push(
-                    abs_x,
-                    abs_y + s,
-                    s,
-                    (draw_h - s * 2).max(0),
-                    DrawKind::Rect { color: c },
-                );
-                self.push(
-                    abs_x + draw_w - s,
-                    abs_y + s,
-                    s,
-                    (draw_h - s * 2).max(0),
-                    DrawKind::Rect { color: c },
-                );
+                self.emit_inset_shadow(abs_x, abs_y, draw_w, draw_h, bx, shadow, radii);
             }
         }
 
@@ -1036,12 +1031,17 @@ impl DisplayList {
                 dh,
                 DrawKind::Image {
                     src: src.clone(),
-                    radii: [
-                        bx.border_top_left_radius,
-                        bx.border_top_right_radius,
-                        bx.border_bottom_right_radius,
-                        bx.border_bottom_left_radius,
-                    ],
+                    radii: {
+                        // The corners belong to the border box; the content
+                        // has what the border and the padding leave of them.
+                        let edge = [
+                            bx.border_left_width + bx.padding.left,
+                            bx.border_top_width + bx.padding.top,
+                            bx.border_right_width + bx.padding.right,
+                            bx.border_bottom_width + bx.padding.bottom,
+                        ].into_iter().max().unwrap_or(0).max(0);
+                        radii.map(|radius| (radius - edge).max(0))
+                    },
                     intrinsic_scale: [1000; 2],
                     object_fit: bx.object_fit,
                     object_position_x: bx.object_position_x,
@@ -1109,6 +1109,13 @@ impl DisplayList {
             let oy = abs_y - ow - off;
             let ow_total = draw_w + (ow + off) * 2;
             let oh_total = draw_h + (ow + off) * 2;
+            if has_radius {
+                self.push(ox, oy, ow_total, oh_total, DrawKind::RoundedBorder {
+                    color: bx.outline_color,
+                    radii: radii.map(|r| if r == 0 { 0 } else { (r + ow + off).max(0) }),
+                    widths: [ow; 4],
+                });
+            } else {
             // Top
             self.push(
                 ox,
@@ -1150,6 +1157,7 @@ impl DisplayList {
                     color: bx.outline_color,
                 },
             );
+            }
         }
 
         }

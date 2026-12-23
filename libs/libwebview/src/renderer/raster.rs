@@ -742,7 +742,8 @@ fn composite_masked_scratch(
                 for clip in rounded_clips {
                     let (x, y, w, h) = clip.rect;
                     let (px, py) = clip.local_pixel(doc_x, doc_y);
-                    coverage = coverage.min(rounded_rect_coverage(px, py, x, y, w, h, clip.radii));
+                    let inside = rounded_rect_coverage(px, py, x, y, w, h, clip.radii);
+                    coverage = coverage.min(if clip.exclude { 4 - inside } else { inside });
                     if coverage == 0 { break; }
                 }
                 if coverage == 0 { continue; }
@@ -781,7 +782,7 @@ fn combined_mask_alpha(doc_x: i32, doc_y: i32, masks: &[LayerSampler]) -> u32 {
 
 fn rounded_clips_contain(doc_x: i32, doc_y: i32, clips: &[RoundedClip]) -> bool {
     for clip in clips {
-        if !rounded_clip_contains(*clip, doc_x, doc_y) {
+        if rounded_clip_contains(*clip, doc_x, doc_y) == clip.exclude {
             return false;
         }
     }

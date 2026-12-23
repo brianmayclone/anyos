@@ -729,7 +729,7 @@ pub fn apply_declaration(
             }
         }
         Property::BorderWidth => {
-            if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
+            if let Some(px) = resolve_line_width(&decl.value, parent_fs, root_fs) {
                 style.border_width = px;
                 style.border_top.width = px;
                 style.border_right.width = px;
@@ -1556,8 +1556,10 @@ pub fn apply_declaration(
             resolve_border_width(&decl.value, parent_fs, root_fs, &mut style.outline_width);
         }
         Property::OutlineColor => {
-            if let CssValue::Color(c) = decl.value {
-                style.outline_color = c;
+            match decl.value {
+                CssValue::Color(c) => style.outline_color = c,
+                CssValue::CurrentColor => style.outline_color = style.color,
+                _ => {}
             }
         }
         Property::OutlineStyle => {

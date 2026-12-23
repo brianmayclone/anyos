@@ -150,6 +150,27 @@ impl DomBridge {
         self.resolve_node_id(id).or_else(|| self.forced.ids.get(&id).copied())
     }
 
+    /// Computed value of a custom property.
+    pub(super) fn variable(&mut self, id: i64, name: &str) -> Option<alloc::string::String> {
+        if let Some(value) = self.new_style(id).and_then(|style| style.variable(name)) {
+            return Some(value);
+        }
+        if self.style_pending(id) {
+            return None;
+        }
+        // A new element inherits from the nearest one with a layout.
+        let mut node = id;
+        let id = loop {
+            match self.resolve_node_id(node) {
+                Some(known) if known < self.geometry.controls.len() => break known,
+                Some(known) => node = self.dom().nodes.get(known)?.parent? as i64,
+                None => node = self.snapshot_parent(node)?,
+            }
+        };
+        let dom = self.dom();
+        crate::style::custom_property_value(name, dom, id, &self.geometry.variables)
+    }
+
     /// The script changed the inline style and no layout has seen it.
     pub(super) fn style_pending(&self, id: i64) -> bool {
         let seen = if self.forced.owner.is_some() { self.forced.applied.min(self.mutations.len()) } else { 0 };

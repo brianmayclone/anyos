@@ -2,7 +2,7 @@ fn parse_declaration_list_ast(input: &str) -> Vec<CssDeclarationAst> {
     let mut decls = Vec::new();
     visit_declarations(input, |name, raw_value| {
         let (value, important) = strip_important(raw_value);
-        if !name.is_empty() && !value.is_empty() {
+        if !name.is_empty() && (!value.is_empty() || name.starts_with("--")) {
             decls.push(CssDeclarationAst {
                 name: String::from(name),
                 value: parse_value_ast(value),

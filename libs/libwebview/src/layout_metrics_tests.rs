@@ -717,8 +717,8 @@ fn viewport_math_in_custom_properties_tracks_resize_independently_of_parent_size
         #box{height:clamp(20px,10vh,60px);width:calc(10vmin + 10vmax)}</style>
         <body><main><div id="row"></div><div id="box"></div></main></body>"#,
     );
-    assert_eq!(rect(&view, "row"), (0, 0, 164, 266));
-    assert_eq!(rect(&view, "box"), (0, 266, 112, 48));
+    assert_eq!(rect(&view, "row"), (0, 0, 164, 267));
+    assert_eq!(rect(&view, "box"), (0, 267, 112, 48));
     view.resize(760, 300);
     assert_eq!(rect(&view, "row"), (0, 0, 176, 320));
     assert_eq!(rect(&view, "box"), (0, 320, 106, 30));

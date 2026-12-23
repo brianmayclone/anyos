@@ -12,42 +12,45 @@ pub(super) fn viewport() -> (i32, i32) {
     VIEWPORT.with_borrow(|size| size.unwrap_or((800, 600)))
 }
 
-pub(super) fn resolve_length(val: &CssValue, parent_fs: i32, root_fs: i32) -> Option<i32> {
-    match val {
-        CssValue::Length(v, Unit::Px) => Some(v / 100),
-        CssValue::Length(v, Unit::Em) => Some(v * parent_fs / 100),
-        CssValue::Length(v, Unit::Rem) => Some(v * root_fs / 100),
-        CssValue::Length(v, Unit::In) => Some(v * 96 / 100),
-        CssValue::Length(v, Unit::Cm) => Some(v * 9600 / 25400),
-        CssValue::Length(v, Unit::Mm) => Some(v * 960 / 2540),
-        CssValue::Length(v, Unit::Pt) => Some(v * 96 / 7200),
-        CssValue::Length(v, Unit::Pc) => Some(v * 16 / 100),
-        CssValue::Length(v, Unit::Q) => Some(v * 96 / 10160),
-        CssValue::Length(_, Unit::Percent) => Option::None,
-        CssValue::Length(_, Unit::Fr) => Option::None,
-        CssValue::Length(v, Unit::Vw) => {
-            let vw = viewport().0;
-            Some((*v as i64 * vw as i64 / 10000) as i32)
-        }
-        CssValue::Length(v, Unit::Vh) => {
-            let vh = viewport().1;
-            Some((*v as i64 * vh as i64 / 10000) as i32)
-        }
-        CssValue::Length(v, Unit::Vmin) => {
-            let (w, h) = viewport();
-            let dim = w.min(h);
-            Some((*v as i64 * dim as i64 / 10000) as i32)
-        }
-        CssValue::Length(v, Unit::Vmax) => {
-            let (w, h) = viewport();
-            let dim = w.max(h);
-            Some((*v as i64 * dim as i64 / 10000) as i32)
-        }
-        CssValue::Number(v) => Some(v / 100),
-        CssValue::Percentage(_) => Option::None,
-        CssValue::Calc(px, _pct) => Some(px / 100),
-        _ => Option::None,
-    }
+/// Length in whole pixels, to the nearest one. Authors write sixteenths of
+/// a rem for exact pixels, which two decimals only come close to.
+pub(super) fn resolve_length(val: &CssValue, font_size: i32, root_fs: i32) -> Option<i32> {
+    let (viewport_width, viewport_height) = viewport();
+    let (value, times, per) = match val {
+        CssValue::Length(v, unit) => match unit {
+            Unit::Px => (*v, 1, 100),
+            Unit::Em => (*v, font_size, 100),
+            Unit::Rem => (*v, root_fs, 100),
+            Unit::In => (*v, 96, 100),
+            Unit::Cm => (*v, 9600, 25400),
+            Unit::Mm => (*v, 960, 25400),
+            Unit::Pt => (*v, 96, 7200),
+            Unit::Pc => (*v, 16, 100),
+            Unit::Q => (*v, 96, 10160),
+            Unit::Vw => (*v, viewport_width, 10000),
+            Unit::Vh => (*v, viewport_height, 10000),
+            Unit::Vmin => (*v, viewport_width.min(viewport_height), 10000),
+            Unit::Vmax => (*v, viewport_width.max(viewport_height), 10000),
+            Unit::Percent | Unit::Fr => return None,
+        },
+        CssValue::Number(v) | CssValue::Calc(v, _) => (*v, 1, 100),
+        _ => return None,
+    };
+    let scaled = i64::from(value) * i64::from(times);
+    let half = if scaled < 0 { -per / 2 } else { per / 2 };
+    Some(((scaled + half) / per) as i32)
+}
+
+/// Borders are never wider than written, but always visible
+/// (CSS Values 4, section 6.2: snapping as a border width).
+pub(super) fn resolve_line_width(val: &CssValue, font_size: i32, root_fs: i32) -> Option<i32> {
+    // Allow for the two decimals of the stored value.
+    let fine = resolve_fine_length(val, font_size, root_fs)?;
+    Some(match fine {
+        ..=0 => 0,
+        1..100 => 1,
+        _ => (fine + 8) / 100,
+    })
 }
 
 /// Like `resolve_length`, in hundredths of a pixel.
@@ -99,63 +102,18 @@ pub fn resolve_margins(style: &ComputedStyle, containing_width: i32) -> (i32, i3
     (mt, mr, mb, ml)
 }
 
-pub(super) fn parse_transform_length(s: &str, parent_fs: i32) -> i32 {
-    let s = s.trim();
-    if s.ends_with("px") {
-        let num = &s[..s.len() - 2];
-        parse_simple_float(num)
-    } else if s.ends_with("em") {
-        let num = &s[..s.len() - 2];
-        let v = parse_simple_float(num);
-        v * parent_fs / 100
-    } else if s.ends_with("rem") {
-        let num = &s[..s.len() - 3];
-        let v = parse_simple_float(num);
-        v * 16 / 100
-    } else if s.ends_with('%') {
-        0
-    } else {
-        parse_simple_float(s)
+/// A translation as whole pixels and hundredths of a percent.
+pub(super) fn parse_transform_translate_component(s: &str, font_size: i32) -> (i32, i32) {
+    let mut value = crate::css::parse_value(&crate::css::Property::Width, s);
+    if let CssValue::ViewportMath(text) = &value {
+        let basis = crate::css::MathBasis { viewport: viewport(), font_size, root_font_size: 16 };
+        value = crate::css::resolve_math(text, basis);
     }
-}
-
-pub(super) fn parse_transform_translate_component(s: &str, parent_fs: i32) -> (i32, i32) {
-    let s = s.trim();
-    if let Some(num) = s.strip_suffix('%') {
-        (0, parse_simple_float_fixed100(num))
-    } else {
-        (parse_transform_length(s, parent_fs), 0)
-    }
-}
-
-fn parse_simple_float_fixed100(s: &str) -> i32 {
-    let s = s.trim();
-    let neg = s.starts_with('-');
-    let s = if neg { &s[1..] } else { s };
-    let mut int_part = 0i32;
-    let mut frac = 0i32;
-    let mut in_frac = false;
-    let mut frac_mul = 10;
-    for &b in s.as_bytes() {
-        if b == b'.' {
-            in_frac = true;
-        } else if b.is_ascii_digit() {
-            if in_frac {
-                if frac_mul <= 100 {
-                    frac += (b - b'0') as i32 * (100 / frac_mul);
-                    frac_mul *= 10;
-                }
-            } else {
-                int_part = int_part * 10 + (b - b'0') as i32;
-            }
-        }
-    }
-    let value = int_part * 100 + frac;
-    if neg {
-        -value
-    } else {
-        value
-    }
+    let percent = match value {
+        CssValue::Percentage(pct) | CssValue::Calc(_, pct) => pct,
+        _ => 0,
+    };
+    (resolve_length(&value, font_size, 16).unwrap_or(0), percent)
 }
 
 pub(super) fn parse_simple_float(s: &str) -> i32 {

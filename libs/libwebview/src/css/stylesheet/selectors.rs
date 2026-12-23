@@ -2,7 +2,7 @@ fn block_declarations(block: &CssBlockNode) -> Vec<Declaration> {
     let mut declarations = Vec::new();
     visit_declarations(&block.source, |name, raw| {
         let (value, important) = strip_important(raw);
-        if !name.is_empty() && !value.is_empty() {
+        if !name.is_empty() && (!value.is_empty() || name.starts_with("--")) {
             append_declaration(&mut declarations, name, value, important);
         }
     });

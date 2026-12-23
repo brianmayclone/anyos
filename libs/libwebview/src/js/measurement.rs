@@ -14,9 +14,26 @@ pub(super) struct PendingLayout {
     width: i32,
     height: i32,
     revision: usize,
-    passes: usize,
+    /// Nodes laid out for this script so far.
+    nodes: usize,
     sizes: BTreeMap<i64, [i32; 2]>,
     scroll_sizes: BTreeMap<i64, [i32; 4]>,
+    /// Computed styles of nodes no layout of the page has seen yet.
+    styles: BTreeMap<i64, NewStyle>,
+}
+
+#[derive(Clone)]
+pub(super) struct NewStyle {
+    pub(super) values: super::computed::QueryStyle,
+    pub(super) display: (Display, crate::style::TablePart),
+    /// All custom properties that apply, the nearest definition first.
+    variables: Vec<(alloc::string::String, alloc::string::String)>,
+}
+
+impl NewStyle {
+    pub(super) fn variable(&self, name: &str) -> Option<alloc::string::String> {
+        self.variables.iter().find(|(known, _)| known == name).map(|(_, value)| value.clone())
+    }
 }
 
 impl PendingLayout {
@@ -44,6 +61,17 @@ fn target(m: &DomMutation) -> Option<i64> {
 }
 
 impl DomBridge {
+    /// Computed style of an attached element that was inserted after the
+    /// last layout.
+    pub(super) fn new_style(&mut self, node: i64) -> Option<&NewStyle> {
+        let key = self.resolve_node_id(node).map_or(node, |id| id as i64);
+        if key >= 0 && self.geometry.controls.len() > key as usize {
+            return None;
+        }
+        self.pending_size(node);
+        self.measurement.styles.get(&key)
+    }
+
     pub(super) fn revealed_dimension(&mut self, node: i64, name: &str) -> Option<i32> {
         let size = self.revealed_size(node)?;
         let key = self.resolve_node_id(node).map_or(node, |id| id as i64);
@@ -81,10 +109,11 @@ impl DomBridge {
         } else {
             self.measurement.sizes.clear();
             self.measurement.scroll_sizes.clear();
+            self.measurement.styles.clear();
             self.measurement.revision = revision;
         }
         // Never allow a script to cause unbounded synchronous layout work.
-        if revision == 0 || revision > 4096 || self.measurement.passes >= 4 {
+        if revision == 0 || revision > 4096 || self.measurement.nodes >= 12_000 {
             return None;
         }
         if key < 0 {
@@ -138,7 +167,7 @@ impl DomBridge {
         })
     }
 
-    fn snapshot_parent(&self, id: i64) -> Option<i64> {
+    pub(super) fn snapshot_parent(&self, id: i64) -> Option<i64> {
         if let Some(real) = self.resolve_node_id(id) {
             return self.dom().nodes.get(real)?.parent.map(|i| i as i64);
         }
@@ -191,7 +220,6 @@ impl DomBridge {
         if root < 0 && parents.last() != Some(&0) {
             return None;
         }
-        self.measurement.passes += 1;
         let mut outer = None;
         for n in parents.into_iter().rev() {
             let copy = dom.add_node(self.snapshot_type(n)?, outer);
@@ -237,9 +265,11 @@ impl DomBridge {
                 _ => {}
             }
         }
+        self.measurement.nodes += map.len();
         let (w, h) = (self.measurement.width, self.measurement.height);
+        let mut reuse = crate::style::StyleReuse::default();
         let (styles, mut pseudo) =
-            crate::style::resolve_measurement_styles(&dom, self.dom(), &map, css, w, h);
+            crate::style::resolve_measurement_styles(&dom, self.dom(), &map, css, w, h, &mut reuse);
         let layout =
             crate::layout::layout(&dom, &styles, &mut pseudo, w, h, &crate::ImageCache::new());
         let mut geometry = super::Geometry::default();
@@ -247,6 +277,26 @@ impl DomBridge {
         let start = map[&root];
         for (original, copy) in map {
             if copy >= start {
+                if let Some(style) = styles.get(copy).filter(|_| matches!(dom.nodes[copy].node_type, NodeType::Element { .. })) {
+                    let all = reuse.variables();
+                    let mut variables = Vec::new();
+                    // Names of the document itself are in its last layout.
+                    let mut at = Some(copy);
+                    while let Some(id) = at.filter(|&id| id >= start) {
+                        for (name, _) in all.get(id).map_or(&[][..], |own| own) {
+                            if variables.iter().any(|(known, _)| known == name) { continue; }
+                            if let Some(value) = crate::style::custom_property_value(name, &dom, copy, all) {
+                                variables.push((name.clone(), value));
+                            }
+                        }
+                        at = dom.nodes[id].parent;
+                    }
+                    self.measurement.styles.insert(original, NewStyle {
+                        values: super::computed::QueryStyle::new(style),
+                        display: (style.display, style.table_part),
+                        variables,
+                    });
+                }
                 let [_, _, width, height] = geometry.rects[copy].unwrap_or_default();
                 self.measurement.sizes.insert(original, [width, height]);
                 if let Some(&size) = geometry.scroll_sizes.get(&copy) {

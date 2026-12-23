@@ -17,7 +17,7 @@ pub struct StyleReuse {
     prints: Vec<Fingerprint>,
     styles: alloc::sync::Arc<Vec<ComputedStyle>>,
     flags: Vec<u32>,
-    custom: Vec<Vec<(String, String)>>,
+    custom: Vec<Variables>,
     pseudo: Option<PseudoStyles>,
     root_font: i32,
     /// Number of the last pass, never zero after one.
@@ -292,6 +292,11 @@ impl StyleReuse {
         dom.nodes.get(node)?;
         let own = self.custom.get(node).map_or(&[][..], |own| own);
         resolve_nested_vars(text, dom, node, own, &self.custom)
+    }
+
+    /// Custom properties of each node after the last pass.
+    pub(crate) fn variables(&self) -> &[Variables] {
+        &self.custom
     }
 
     pub fn clear(&mut self) {

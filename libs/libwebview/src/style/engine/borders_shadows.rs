@@ -2,7 +2,7 @@
 // ---------------------------------------------------------------------------
 
 fn resolve_border_width(val: &CssValue, parent_fs: i32, root_fs: i32, out: &mut i32) {
-    if let Some(px) = resolve_length(val, parent_fs, root_fs) {
+    if let Some(px) = resolve_line_width(val, parent_fs, root_fs) {
         *out = px;
     }
     if let CssValue::Keyword(ref kw) = *val {

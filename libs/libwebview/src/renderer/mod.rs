@@ -73,6 +73,7 @@ fn inset_clip(bx: &LayoutBox, x: i32, y: i32, w: i32, h: i32) -> Option<RoundedC
     let height = h.saturating_sub(top).saturating_sub(bottom.resolve(h)).max(0);
     let radius = radius.resolve(width.min(height)).max(0).min(width.min(height) / 2);
     Some(RoundedClip {
+        exclude: false,
         inverse: None,
         rect: (x.saturating_add(left), y.saturating_add(top), width, height),
         radii: [radius; 4],
@@ -89,6 +90,7 @@ fn positioned_clip(bx: &LayoutBox, x: i32, y: i32, w: i32, h: i32) -> Option<Rou
     let right = if right == i32::MIN { w } else { right };
     let bottom = if bottom == i32::MIN { h } else { bottom };
     Some(RoundedClip {
+        exclude: false,
         inverse: None,
         rect: (
             x.saturating_add(left),

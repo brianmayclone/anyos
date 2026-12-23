@@ -17,7 +17,7 @@ use crate::style::{
 };
 use crate::ImageCache;
 
-use super::block::{build_block, build_block_with_forced_outer_height, build_pseudo_element_box};
+use super::block::{build_block, build_block_with_forced_outer_height, build_generated_item, generated_outer_width};
 use super::tracks::{length, size_tracks, total, Contribution, Space, Span};
 use super::LayoutBox;
 
@@ -480,7 +480,7 @@ impl<'a> Item<'a> {
                     Source::Text(run) =>
                         super::flex::text_max_content(cx.dom, cx.styles, cx.pseudo, run, cx.images, cx.viewport_w),
                     Source::Before | Source::After =>
-                        build_pseudo_element_box(self.style, basis.max(0), cx.images, cx.viewport_w).map_or(0, |bx| bx.width),
+                        generated_outer_width(self.style, basis.max(0), cx.images, cx.viewport_w),
                 };
                 if least { self.minimum = Some(width) } else { self.maximum = Some(width) }
                 width
@@ -799,7 +799,16 @@ fn lay_out_item(
         Source::Text(run) => Some(super::flex::anonymous_text(
             cx.dom, cx.styles, cx.pseudo, run, width.max(1), cx.images, container, cx.viewport_w,
         )),
-        Source::Before | Source::After => build_pseudo_element_box(item.style, width, cx.images, cx.viewport_w),
+        Source::Before | Source::After => {
+            let outer = if auto_width {
+                width - left - right
+            } else {
+                generated_outer_width(item.style, area, cx.images, cx.viewport_w)
+            };
+            Some(build_generated_item(
+                item.style, outer.max(0), forced_height, area, cx.images, cx.viewport_w,
+            ))
+        }
     }
 }
 

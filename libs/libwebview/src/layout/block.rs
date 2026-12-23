@@ -1305,18 +1305,7 @@ fn build_block_fresh(
             .unwrap_or(false);
 
     let content_h = if matches!(style.display, Display::Flex | Display::InlineFlex) {
-        // Flex containers: inject block pseudo-elements as first/last flex children.
-        if before_is_block {
-            if let Some(pb) = build_pseudo_element_box(
-                pseudo.before[node_id].as_ref().unwrap(),
-                inner_w,
-                images,
-                viewport_w,
-            ) {
-                bx.children.push(pb);
-            }
-        }
-        let fh = layout_flex(
+        layout_flex(
             dom,
             styles,
             pseudo,
@@ -1327,18 +1316,7 @@ fn build_block_fresh(
             images,
             viewport_w,
             definite_parent_content_h,
-        );
-        if after_is_block {
-            if let Some(pb) = build_pseudo_element_box(
-                pseudo.after[node_id].as_ref().unwrap(),
-                inner_w,
-                images,
-                viewport_w,
-            ) {
-                bx.children.push(pb);
-            }
-        }
-        fh
+        )
     } else if matches!(style.display, Display::Grid | Display::InlineGrid) {
         let min_height = style.min_height_calc.and_then(resolve_height_calc).unwrap_or(style.min_height);
         let min_height = if is_border_box { min_height - vertical_non_content } else { min_height };
@@ -1765,12 +1743,85 @@ pub(super) fn is_positioned_pseudo(ps: &ComputedStyle) -> bool {
 
 /// A sized in-flow icon is an atomic part of the surrounding line.
 pub(super) fn is_inline_decoration(ps: &ComputedStyle) -> bool {
-    ps.display == Display::InlineBlock
+    matches!(ps.display, Display::InlineBlock | Display::InlineFlex | Display::InlineGrid)
         && !is_positioned_pseudo(ps)
-        && ps.content.as_deref() == Some("")
+        && ps.content.is_some()
         && ps.content_url.is_none()
-        && ps.width.is_some_and(|w| w > 0)
-        && ps.height.is_some_and(|h| h > 0)
+}
+
+/// True if the style generates a box in the flow of its element.
+pub(super) fn generates_box(ps: &ComputedStyle) -> bool {
+    ps.display != Display::None
+        && !is_positioned_pseudo(ps)
+        && (ps.content.is_some() || ps.content_url.is_some())
+}
+
+/// Shrink-to-fit width of a generated border box.
+pub(super) fn generated_outer_width(
+    ps: &ComputedStyle,
+    available_w: i32,
+    images: &crate::ImageCache,
+    viewport_w: i32,
+) -> i32 {
+    if ps.content_url.is_some() {
+        return build_pseudo_element_box(ps, available_w, images, viewport_w).map_or(0, |bx| bx.width);
+    }
+    let padding = resolve_box_padding(ps, available_w.max(0));
+    let edges = padding.left + padding.right + ps.border_left.width + ps.border_right.width;
+    let outer = |w: i32| match ps.box_sizing {
+        BoxSizing::BorderBox => w.max(edges),
+        BoxSizing::ContentBox => w.saturating_add(edges),
+    };
+    let share = |pct: i32| (available_w as i64 * pct as i64 / 10000) as i32;
+    let limit = |raw: i32| if raw < 0 { share(-raw) } else { raw };
+    let calc = |(px, pct): (i32, i32)| px / 100 + share(pct);
+    let mut width = match (ps.width, ps.width_pct, ps.width_calc) {
+        (Some(w), _, _) => outer(w),
+        (_, Some(pct), _) => outer(share(pct)),
+        (_, _, Some(value)) => outer(calc(value)),
+        _ => {
+            let text = ps.content.as_deref().unwrap_or("");
+            let text = if text.is_empty() { 0 } else {
+                let italic = matches!(ps.font_style, FontStyleVal::Italic);
+                let font = ps.font_family.as_ref()
+                    .and_then(|family| crate::lookup_web_font_variant(family, ps.font_weight.0, italic))
+                    .unwrap_or(0);
+                super::measure_text(text, ps.font_size.max(1), font, ps.font_weight.is_bold(), italic).0
+                    + super::letter_spacing_extent(ps.letter_spacing, text)
+            };
+            text + edges
+        }
+    };
+    if let Some(max) = ps.max_width_calc.map(calc).or_else(|| ps.max_width.map(limit)) {
+        width = width.min(outer(max));
+    }
+    let min = ps.min_width_calc.map(calc).unwrap_or_else(|| limit(ps.min_width));
+    if min > 0 { width.max(outer(min)) } else { width }
+}
+
+/// A generated box that takes part in the layout of its container as an item
+/// of its own, such as in a line or a flex container.
+pub(super) fn build_generated_item(
+    ps: &ComputedStyle,
+    outer_width: i32,
+    outer_height: Option<i32>,
+    available_w: i32,
+    images: &crate::ImageCache,
+    viewport_w: i32,
+) -> LayoutBox {
+    let mut bx = build_generated_box(ps, available_w, Some(outer_width), images, viewport_w)
+        .unwrap_or_else(|| {
+            let mut bx = LayoutBox::new(None, BoxType::Block);
+            bx.width = outer_width;
+            bx
+        });
+    if let Some(height) = outer_height {
+        bx.height = height;
+    }
+    let (top, right, bottom, left) = resolve_margins(ps, available_w);
+    bx.margin = super::edges_from(top, right, bottom, left);
+    super::apply_transform_rotation(&mut bx, ps);
+    bx
 }
 
 /// Returns true if the pseudo-element's display property is block-level.
@@ -1806,9 +1857,21 @@ pub(super) fn build_pseudo_element_box(
     images: &crate::ImageCache,
     viewport_w: i32,
 ) -> Option<LayoutBox> {
+    build_generated_box(ps, available_w, None, images, viewport_w)
+}
+
+/// `outer_width` is the width of the border box if the container decides it.
+/// The box is then block-level, whatever its `display` says.
+fn build_generated_box(
+    ps: &ComputedStyle,
+    available_w: i32,
+    outer_width: Option<i32>,
+    images: &crate::ImageCache,
+    viewport_w: i32,
+) -> Option<LayoutBox> {
     let content_text = ps.content.as_deref().unwrap_or("");
     let has_text = !content_text.is_empty();
-    let is_block = is_block_pseudo(ps);
+    let is_block = outer_width.is_some() || is_block_pseudo(ps);
 
     // URL content: render as image box
     if let Some(ref url) = ps.content_url {
@@ -1891,8 +1954,13 @@ pub(super) fn build_pseudo_element_box(
         let pad_h =
             pb.padding.left + pb.padding.right + pb.border_left_width + pb.border_right_width;
         let inner_for_text = (available_w - pad_h).max(0);
-        if let Some(w) = ps.width {
+        if let Some(w) = outer_width {
             pb.width = w;
+        } else if let Some(w) = ps.width {
+            pb.width = match ps.box_sizing {
+                BoxSizing::BorderBox => w.max(pad_h),
+                BoxSizing::ContentBox => w.saturating_add(pad_h),
+            };
         } else if ps.width_pct.is_some() {
             let pct = ps.width_pct.unwrap_or(0);
             pb.width = (available_w as i64 * pct as i64 / 10000) as i32;
@@ -1957,6 +2025,8 @@ pub(super) fn build_pseudo_element_box(
             tb.width = if nowrap && is_positioned_pseudo(ps) && ps.width.is_none()
                 && ps.width_pct.is_none() && ps.width_calc.is_none()
             {
+                tw
+            } else if outer_width.is_some() {
                 tw
             } else {
                 tw.min(inner_for_text)

@@ -110,6 +110,7 @@ pub(crate) fn resolve_measurement_styles(
     prepared: &PreparedStylesheets,
     width: i32,
     height: i32,
+    reuse: &mut StyleReuse,
 ) -> (Vec<ComputedStyle>, PseudoStyles) {
     let scopes = prepared.rule_scopes(source, |id| map.get(&(id as i64)).copied());
     resolve_styles_prepared_impl(
@@ -121,7 +122,7 @@ pub(crate) fn resolve_measurement_styles(
         None,
         &SelectorState::default(),
         Some(scopes),
-        None,
+        Some(reuse),
     )
 }
 
@@ -191,7 +192,7 @@ fn resolve_styles_prepared_impl(
     // Start from the previous pass where it still applies.
     let mut styles = Vec::new();
     let mut set_flags_by_node = Vec::new();
-    let mut custom_props: Vec<Vec<(String, String)>> = Vec::new();
+    let mut custom_props: Vec<Variables> = Vec::new();
     let mut pseudo = PseudoStyles::empty(0);
     if let Some(old) = reuse.as_mut().filter(|_| plan.as_ref().is_some_and(|plan| plan.usable)) {
         // Usually nobody else holds the previous styles any more.
@@ -217,7 +218,7 @@ fn resolve_styles_prepared_impl(
     // var() references are resolved on-demand by walking the DOM parent chain,
     // eliminating the per-node clone that caused heap-stack collision on large
     // pages (~54 MiB for chip.de's 6228 nodes).
-    custom_props.resize(resolved_count, Vec::new());
+    custom_props.resize(resolved_count, Variables::default());
     let mut active_containers: Vec<ActiveContainer> = Vec::new();
     // A pass without `reuse` serves as the reference for the others.
     let mut shared = reuse.is_some().then(SharedRules::default);
@@ -549,7 +550,7 @@ fn resolve_styles_prepared_impl(
                     );
                 }
             }
-            custom_props[id] = own_props;
+            custom_props[id] = own_props.into();
         }
 
         // A later border-width must not revive a none/hidden border. Wait until
@@ -853,7 +854,7 @@ fn apply_author_rules(
     parent_fs: i32,
     root_fs: i32,
     node_cp: &mut Vec<(String, String)>,
-    ancestors_cp: &[Vec<(String, String)>],
+    ancestors_cp: &[Variables],
     selector_state: &SelectorContext,
     active_containers: &[ActiveContainer],
     inline: &[Declaration],
@@ -1087,7 +1088,7 @@ fn apply_table_attributes(style: &mut ComputedStyle, dom: &Dom, id: NodeId, tag:
 fn custom_property_environment(
     dom: &Dom,
     mut node: Option<NodeId>,
-    ancestors_cp: &[Vec<(String, String)>],
+    ancestors_cp: &[Variables],
 ) -> usize {
     while let Some(id) = node {
         if ancestors_cp.get(id).is_some_and(|own| !own.is_empty()) {
@@ -1440,6 +1441,43 @@ fn parse_fb_col_class(class_name: &str, prefix: &str) -> Option<i32> {
     }
 }
 
+/// The custom properties an element sets itself. Scripts and later passes
+/// share them.
+#[derive(Clone, Debug, Default)]
+pub struct Variables(Option<alloc::sync::Arc<[(String, String)]>>);
+
+impl From<Vec<(String, String)>> for Variables {
+    fn from(list: Vec<(String, String)>) -> Self {
+        Self((!list.is_empty()).then(|| list.into()))
+    }
+}
+
+impl core::ops::Deref for Variables {
+    type Target = [(String, String)];
+    fn deref(&self) -> &Self::Target {
+        self.0.as_deref().unwrap_or(&[])
+    }
+}
+
+impl PartialEq for Variables {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => alloc::sync::Arc::ptr_eq(a, b) || a == b,
+            (a, b) => a.is_none() && b.is_none(),
+        }
+    }
+}
+
+impl Eq for Variables {}
+
+/// Computed value of a custom property. None if it has none.
+pub(crate) fn custom_property_value(name: &str, dom: &Dom, node: NodeId, all: &[Variables]) -> Option<String> {
+    let own = all.get(node).map_or(&[][..], |own| own);
+    let value = lookup_custom_property(name, own, dom, node, all)
+        .filter(|value| !custom_property_is_wide_keyword(value))?;
+    resolve_nested_vars(value, dom, node, own, all).map(|value| String::from(value.trim()))
+}
+
 /// Store a custom property in a node's custom property list.
 fn store_custom_prop(cp: &mut Vec<(String, String)>, name: &str, val: &str) {
     // Themes redefine hundreds of names. Sort a long list as soon as it gets
@@ -1530,7 +1568,7 @@ fn lookup_custom_property<'a>(
     node_cp: &'a [(String, String)],
     dom: &Dom,
     node_id: NodeId,
-    ancestors_cp: &'a [Vec<(String, String)>],
+    ancestors_cp: &'a [Variables],
 ) -> Option<&'a str> {
     // Check this node's own custom properties first.
     if let Some((_, val)) = node_cp.iter().find(|(k, _)| k == name) {
@@ -1568,7 +1606,7 @@ fn resolve_nested_vars(
     dom: &Dom,
     node_id: NodeId,
     node_cp: &[(String, String)],
-    ancestors_cp: &[Vec<(String, String)>],
+    ancestors_cp: &[Variables],
 ) -> Option<String> {
     // Bound the expansion of cyclic or repeatedly nested references.
     resolve_nested_vars_inner(&mut 512, 0, value, dom, node_id, node_cp, ancestors_cp)
@@ -1581,7 +1619,7 @@ fn resolve_nested_vars_inner(
     dom: &Dom,
     node_id: NodeId,
     node_cp: &[(String, String)],
-    ancestors_cp: &[Vec<(String, String)>],
+    ancestors_cp: &[Variables],
 ) -> Option<String> {
     if *budget == 0 || depth > 24 {
         return None;

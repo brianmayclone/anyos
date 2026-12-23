@@ -719,8 +719,8 @@ mod layout_regression_tests {
             })
             .expect("icon node");
 
-        assert_eq!(styles[icon].width, Some(10));
-        assert_eq!(styles[icon].height, Some(10));
+        assert_eq!(styles[icon].width, Some(11));
+        assert_eq!(styles[icon].height, Some(11));
     }
 
     #[test]

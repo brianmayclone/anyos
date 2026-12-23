@@ -1681,7 +1681,7 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         let display = get_bridge(vm).and_then(|bridge| {
             let id = bridge.resolve_node_id(node_id)?;
             Some((bridge.geometry.displays.get(id).copied()?, bridge.geometry.table_parts.get(id).copied()?))
-        });
+        }).or_else(|| get_bridge(vm)?.new_style(node_id).map(|style| style.display));
         if let Some((display, part)) = display {
             use crate::style::Display;
             use crate::style::TablePart;
@@ -1717,7 +1717,7 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if let Some(style) = get_bridge(vm).and_then(|bridge| {
         let id = bridge.geometry_id(node_id)?;
         bridge.geometry.controls.get(id).copied()
-    }) {
+    }).or_else(|| get_bridge(vm)?.new_style(node_id).map(|style| style.values)) {
         // A page's layout runs after the script. Until then what the script
         // just wrote is newer than the cascade.
         let pending = get_bridge(vm).is_some_and(|bridge| bridge.style_pending(node_id));
@@ -1784,6 +1784,7 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     super::element::attach_style_prototype(vm, &mut obj, true);
+    obj.set_hidden(String::from(super::element::COMPUTED_NODE), JsValue::Number(node_id as f64));
 
     // Set default values for commonly queried CSS properties if not already set.
     let defaults: &[(&str, &str)] = &[

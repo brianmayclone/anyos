@@ -15,7 +15,9 @@ use super::block::{
 };
 use super::{BoxType, LayoutBox};
 
-struct FlexItem {
+struct FlexItem<'a> {
+    /// Style of an item made by `::before` or `::after`.
+    generated: Option<&'a ComputedStyle>,
     node_id: NodeId,
     /// The consecutive text nodes of an anonymous item.
     text: Vec<NodeId>,
@@ -41,7 +43,11 @@ struct FlexItem {
     needs_definite_main: bool,
 }
 
-impl FlexItem {
+impl<'a> FlexItem<'a> {
+    fn style(&self, styles: &'a [ComputedStyle]) -> &'a ComputedStyle {
+        self.generated.unwrap_or(&styles[self.node_id])
+    }
+
     fn clamp(&self, size: i32) -> i32 {
         size.min(self.maximum).max(self.minimum)
     }
@@ -572,7 +578,7 @@ fn max_content_width(
     let mixed = matches!(st.display, Display::Block | Display::InlineBlock | Display::FlowRoot | Display::TableCell);
     if !is_flex && has_inline_run(dom, styles, children, mixed) {
         let mut widest = 0i32;
-        let generated = |ps: &ComputedStyle| super::inline::generated_text_width(ps, viewport_w);
+        let generated = |ps: &ComputedStyle| super::inline::generated_text_width(ps, viewport_w, images, viewport_w);
         let mut total = pseudo.before.get(node_id).and_then(|p| p.as_deref())
             .map_or(0, generated);
         // The text measurement drops the spaces at either end of a
@@ -641,11 +647,17 @@ fn max_content_width(
         return clamp_intrinsic_outer_width(st, widest.max(total) + pad_border, pad_border, viewport_w);
     }
 
+    // Boxes of generated content that stand beside or above the children.
+    let generated = [&pseudo.before, &pseudo.after].map(|made| {
+        let ps = made.get(node_id)?.as_deref().filter(|ps| super::block::generates_box(ps))?;
+        Some(super::block::generated_outer_width(ps, viewport_w, images, viewport_w) + ps.margin_left + ps.margin_right)
+    });
+
     // Flex container → sum of children's max-content widths + gaps.
     if is_row {
         let gap = st.column_gap;
-        let mut total = 0i32;
-        let mut count = 0;
+        let mut count = generated.iter().flatten().count() as i32;
+        let mut total = generated.iter().flatten().sum::<i32>() + gap * (count - 1).max(0);
         for &cid in children {
             let cst = &styles[cid];
             if cst.display == Display::None {
@@ -655,7 +667,7 @@ fn max_content_width(
                 continue;
             }
             if matches!(&dom.get(cid).node_type, NodeType::Comment(_))
-                || matches!(&dom.get(cid).node_type, NodeType::Text(t) if t.trim().is_empty())
+                || matches!(&dom.get(cid).node_type, NodeType::Text(t) if t.bytes().all(super::is_ascii_ws))
                 || (dom.tag(cid) == Some(Tag::Input)
                     && dom.attr(cid, "type").is_some_and(|s| s.eq_ignore_ascii_case("hidden")))
             {
@@ -679,7 +691,7 @@ fn max_content_width(
     // shrinks to one menu item and stacks the whole navigation vertically.
     let mut floated_row_w = 0i32;
     // Block/column container → max of children's max-content widths.
-    let mut max_w = 0i32;
+    let mut max_w = generated.iter().flatten().copied().max().unwrap_or(0);
     for &cid in children {
         let cst = &styles[cid];
         if cst.display == Display::None {
@@ -726,7 +738,7 @@ fn has_inline_run(dom: &Dom, styles: &[ComputedStyle], children: &[NodeId], mixe
         }
         match &dom.get(cid).node_type {
             NodeType::Comment(_) => continue,
-            NodeType::Text(text) => saw_inline |= !text.trim().is_empty(),
+            NodeType::Text(text) => saw_inline |= !text.bytes().all(super::is_ascii_ws),
             NodeType::Element { .. } if inline_fragment(st.display) => saw_inline = true,
             NodeType::Element { .. } if !mixed => return false,
             _ => {}
@@ -835,7 +847,7 @@ pub fn layout_flex(
                 item.text.push(cid);
                 continue;
             }
-            if s.chars().all(|c| c.is_whitespace()) {
+            if s.bytes().all(super::is_ascii_ws) {
                 continue;
             }
         }
@@ -864,6 +876,7 @@ pub fn layout_flex(
             && has_percent_sized_table_descendant(dom, styles, pseudo, cid, is_row);
 
         items.push(FlexItem {
+            generated: None,
             node_id: cid,
             text: if text_run_open { alloc::vec![cid] } else { Vec::new() },
             grow: st.flex_grow,
@@ -878,6 +891,29 @@ pub fn layout_flex(
             layout: None,
             needs_definite_main,
         });
+    }
+
+    // Generated content takes part like a child at either end (section 4).
+    for (first, made) in [(true, &pseudo.before), (false, &pseudo.after)] {
+        let Some(ps) = parent.node_id.and_then(|id| made.get(id)?.as_deref())
+            .filter(|ps| super::block::generates_box(ps)) else { continue };
+        let item = FlexItem {
+            generated: Some(ps),
+            node_id: parent_style_idx,
+            text: Vec::new(),
+            grow: ps.flex_grow,
+            shrink: ps.flex_shrink,
+            order: ps.order,
+            main_base: 0,
+            minimum: 0,
+            maximum: i32::MAX,
+            minimum_pending: false,
+            edges: 0,
+            column_available: available_width,
+            layout: None,
+            needs_definite_main: false,
+        };
+        if first { items.insert(0, item) } else { items.push(item) }
     }
 
     // Sort by order.
@@ -903,13 +939,16 @@ pub fn layout_flex(
 
     for item in &mut items {
         // Handle text nodes as anonymous flex items (CSS Flexbox §4).
-        if let NodeType::Text(ref text) = dom.nodes[item.node_id].node_type {
+        let own_text = match &dom.nodes[item.node_id].node_type {
+            NodeType::Text(text) if item.generated.is_none() => Some(text),
+            _ => None,
+        };
+        if let Some(text) = own_text {
             if super::is_inside_svg(dom, item.node_id) {
                 item.main_base = 0;
                 continue;
             }
-            let trimmed = text.trim();
-            if trimmed.is_empty() {
+            if text.bytes().all(super::is_ascii_ws) {
                 item.main_base = 0;
                 continue;
             }
@@ -934,14 +973,17 @@ pub fn layout_flex(
             continue;
         }
 
-        let st = &styles[item.node_id];
+        let st = item.style(styles);
         // A non-stretched auto-width column child uses its fit-content
         // width for line layout too. Narrowing only the outer box after
         // layout leaves centered or right-aligned text offset twice.
         if !is_row && st.width.is_none() && st.width_pct.is_none()
             && st.width_calc.is_none() && !matches!(resolve_align(align, st), AlignItems::Stretch)
         {
-            let fit = measure_max_content(dom, styles, pseudo, item.node_id, images, viewport_w);
+            let fit = match item.generated {
+                Some(ps) => super::block::generated_outer_width(ps, available_width, images, viewport_w),
+                None => measure_max_content(dom, styles, pseudo, item.node_id, images, viewport_w),
+            };
             item.column_available = fit.saturating_add(st.margin_left)
                 .saturating_add(st.margin_right).clamp(0, available_width.max(0));
         }
@@ -976,24 +1018,31 @@ pub fn layout_flex(
                 // Measure the natural content width by recursively walking the
                 // DOM (not via build_block, which fills available_width for
                 // block children).
-                let mc_w =
-                    measure_max_content(dom, styles, pseudo, item.node_id, images, viewport_w);
+                let mc_w = match item.generated {
+                    Some(ps) => super::block::generated_outer_width(ps, available_width, images, viewport_w),
+                    None => measure_max_content(dom, styles, pseudo, item.node_id, images, viewport_w),
+                };
                 item.main_base = mc_w + st.margin_left + st.margin_right;
             }
         } else {
             if let Some(h) = st.height {
                 item.main_base = outer(h);
             } else {
-                let child_box = build_block(
-                    dom,
-                    styles,
-                    pseudo,
-                    item.node_id,
-                    item.column_available,
-                    images,
-                    viewport_w,
-                    definite_container_height.unwrap_or(0),
-                );
+                let child_box = if let Some(ps) = item.generated {
+                    let width = (item.column_available - st.margin_left - st.margin_right).max(0);
+                    super::block::build_generated_item(ps, width, None, available_width, images, viewport_w)
+                } else {
+                    build_block(
+                        dom,
+                        styles,
+                        pseudo,
+                        item.node_id,
+                        item.column_available,
+                        images,
+                        viewport_w,
+                        definite_container_height.unwrap_or(0),
+                    )
+                };
                 item.main_base = child_box.height + child_box.margin.top + child_box.margin.bottom;
                 item.layout = Some(child_box);
             }
@@ -1020,6 +1069,11 @@ pub fn layout_flex(
         }
         let visible = crate::style::OverflowVal::Visible;
         item.minimum_pending = min_auto && st.overflow_x == visible && st.overflow_y == visible;
+        if item.generated.is_some() && core::mem::take(&mut item.minimum_pending)
+            && st.content.as_deref().is_some_and(|text| !text.is_empty())
+        {
+            item.minimum = item.main_base.min(item.maximum);
+        }
         // An item may start below its content only with an explicit basis.
         if basis.is_some() && item.minimum_pending {
             automatic_minimum(
@@ -1157,7 +1211,7 @@ pub fn layout_flex(
         }
         for (idx, i) in (line.start..line.end).enumerate() {
             let item_main = main_sizes[idx];
-            let st = &styles[items[i].node_id];
+            let st = items[i].style(styles);
             // For row flex, child_avail is the resolved main size minus margins.
             let item_margins = if is_row {
                 st.margin_left + st.margin_right
@@ -1194,7 +1248,13 @@ pub fn layout_flex(
                             styles[child].height_pct.is_some() || styles[child].height_calc.is_some()
                         }))
             });
-            let mut child_box = if let Some(height) = stretch_height {
+            let mut child_box = if let Some(ps) = items[i].generated {
+                let width = forced_child_outer_width
+                    .unwrap_or((child_avail - st.margin_left - st.margin_right).max(0));
+                super::block::build_generated_item(
+                    ps, width, forced_child_outer_height, available_width, images, viewport_w,
+                )
+            } else if let Some(height) = stretch_height {
                 let outer = (height - st.margin_top - st.margin_bottom).max(0);
                 super::block::build_block_internal(
                     dom, styles, pseudo, items[i].node_id, child_avail, images, viewport_w,
@@ -1307,7 +1367,7 @@ pub fn layout_flex(
             // §8.1: Auto margins on flex items are treated as 0 during layout.
             // build_block may have set auto margins for block-centering — reset them.
             // The flex positioning code will distribute auto margins later.
-            let st = &styles[items[i].node_id];
+            let st = items[i].style(styles);
             if is_row {
                 // Cross axis = vertical for row flex.
                 // (vertical auto margins are rare, skip for now)
@@ -1324,7 +1384,9 @@ pub fn layout_flex(
             // Force the resolved width for items that grew or shrank.
             if is_row {
                 let target_w = (item_main - child_box.margin.left - child_box.margin.right).max(0);
-                if child_box.width != target_w {
+                if items[i].generated.is_some() {
+                    child_box.width = target_w;
+                } else if child_box.width != target_w {
                     child_box = build_block_with_forced_outer_width(
                         dom,
                         styles,
@@ -1357,15 +1419,16 @@ pub fn layout_flex(
             let mut max_baseline = 0;
             for i in line.start..line.end {
                 let item_node = items[i].node_id;
+                let item_style = items[i].style(styles);
                 if !matches!(
-                    resolve_align(align, &styles[item_node]),
+                    resolve_align(align, item_style),
                     AlignItems::Baseline
                 ) {
                     continue;
                 }
                 if let Some(child_box) = items[i].layout.as_ref() {
                     let baseline = child_box.margin.top
-                        + flex_item_baseline(&styles[item_node], child_box, true);
+                        + flex_item_baseline(item_style, child_box, true);
                     if baseline > max_baseline {
                         max_baseline = baseline;
                     }
@@ -1383,7 +1446,7 @@ pub fn layout_flex(
         let remaining = effective_main - used_main;
         let main_auto_margin_count: i32 = (line.start..line.end)
             .map(|i| {
-                let st = &styles[items[i].node_id];
+                let st = items[i].style(styles);
                 if is_row {
                     st.margin_left_auto as i32 + st.margin_right_auto as i32
                 } else {
@@ -1401,30 +1464,32 @@ pub fn layout_flex(
 
         for (idx, i) in (line.start..line.end).enumerate() {
             let item_node = items[i].node_id;
-            let item_align = resolve_align(align, &styles[item_node]);
-            let no_explicit_h = styles[item_node].height.is_none();
-            let no_explicit_w = styles[item_node].width.is_none();
+            let item_style = items[i].style(styles);
+            let item_align = resolve_align(align, item_style);
+            let no_explicit_h = item_style.height.is_none();
+            let no_explicit_w = item_style.width.is_none();
             let item_main = main_sizes[idx];
 
+            let is_generated = items[i].generated.is_some();
             let child_box = items[i].layout.as_mut().unwrap();
             let auto_before = if is_row {
-                if styles[item_node].margin_left_auto {
+                if item_style.margin_left_auto {
                     main_auto_margin
                 } else {
                     0
                 }
-            } else if styles[item_node].margin_top_auto {
+            } else if item_style.margin_top_auto {
                 main_auto_margin
             } else {
                 0
             };
             let auto_after = if is_row {
-                if styles[item_node].margin_right_auto {
+                if item_style.margin_right_auto {
                     main_auto_margin
                 } else {
                     0
                 }
-            } else if styles[item_node].margin_bottom_auto {
+            } else if item_style.margin_bottom_auto {
                 main_auto_margin
             } else {
                 0
@@ -1462,7 +1527,7 @@ pub fn layout_flex(
                         if no_explicit_h {
                             let stretched_h =
                                 cross_max - child_box.margin.top - child_box.margin.bottom;
-                            if styles[item_node].writing_mode.is_vertical() {
+                            if item_style.writing_mode.is_vertical() && !is_generated {
                                 let relaid = build_block_with_forced_outer_height(
                                     dom,
                                     styles,
@@ -1482,7 +1547,7 @@ pub fn layout_flex(
                     }
                     AlignItems::Baseline => {
                         let baseline = child_box.margin.top
-                            + flex_item_baseline(&styles[item_node], child_box, true);
+                            + flex_item_baseline(item_style, child_box, true);
                         (line_baseline - baseline).max(0)
                     }
                 };
@@ -1506,7 +1571,7 @@ pub fn layout_flex(
 
                 let item_w = child_box.width + child_box.margin.left + child_box.margin.right;
                 // §8.1: auto margins on cross axis take priority over align-self.
-                let st = &styles[item_node];
+                let st = item_style;
                 let has_auto_margin_lr = st.margin_left_auto || st.margin_right_auto;
                 let cross_offset = if has_auto_margin_lr {
                     let remaining = (available_width - item_w).max(0);
@@ -1643,7 +1708,7 @@ pub fn layout_flex(
                             let new_cross = lines[li].cross_size + extra_per_line;
                             for ii in lines[li].start..lines[li].end {
                                 let item_node = items[ii].node_id;
-                                let item_st = &styles[item_node];
+                                let item_st = items[ii].style(styles);
                                 // Skip items with definite height — they keep their size.
                                 if item_st.height.is_none() && child_idx < parent.children.len() {
                                     let child = &mut parent.children[child_idx];

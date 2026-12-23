@@ -4999,6 +4999,9 @@ fn style_set_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
+/// The element whose computed style an object shows.
+pub(super) const COMPUTED_NODE: &str = "\0node";
+
 /// getPropertyValue(name) — returns the current value of a CSS property.
 fn style_get_property_value(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !check_style_receiver(vm, false) {
@@ -5010,6 +5013,13 @@ fn style_get_property_value(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     } else {
         camel_case(&prop)
     };
+    if prop.starts_with("--") {
+        if let JsValue::Number(node) = vm.current_this.get_property(COMPUTED_NODE) {
+            if let Some(value) = super::get_bridge(vm).and_then(|bridge| bridge.variable(node as i64, &prop)) {
+                return JsValue::String(value.into());
+            }
+        }
+    }
     if let JsValue::Object(obj) = &vm.current_this {
         let obj = obj.borrow();
         for key in [&camel, &prop] {

@@ -5904,7 +5904,7 @@ impl WebView {
         };
 
         // A local subtree replacement may have moved following siblings.
-        self.js_runtime.update_geometry(root, dom, styles, self.prepared_stylesheets.clone());
+        self.js_runtime.update_geometry(root, dom, styles, self.style_reuse.variables(), self.prepared_stylesheets.clone());
 
         #[cfg(feature = "host")]
         if std::env::var_os("SURF_DEBUG_RENDER_REFRESH").is_some() {
@@ -6837,7 +6837,7 @@ impl WebView {
         if !paint {
             debug_assert!(self.headless);
             self.bg_color_cached = resolve_root_background_color(d, &styles);
-            self.js_runtime.update_geometry(&root, d, &styles, self.prepared_stylesheets.clone());
+            self.js_runtime.update_geometry(&root, d, &styles, self.style_reuse.variables(), self.prepared_stylesheets.clone());
             self.layout_root = Some(root);
             return;
         }
@@ -6924,7 +6924,7 @@ impl WebView {
             debug_heap_pos()
         );
 
-        self.js_runtime.update_geometry(&root, d, &styles, self.prepared_stylesheets.clone());
+        self.js_runtime.update_geometry(&root, d, &styles, self.style_reuse.variables(), self.prepared_stylesheets.clone());
         // Cache layout tree for scroll re-renders (no relayout needed on scroll).
         self.layout_root = Some(root);
     }
@@ -7851,6 +7851,107 @@ mod tests {
         ] {
             assert_eq!(painted(css, &points), colors, "{css}");
         }
+    }
+
+    #[test]
+    fn shadows_leave_out_the_box_and_follow_their_offset() {
+        let (red, white) = (0xff0000, 0xffffff);
+        for (css, points, colors) in [
+            ("width:40px;height:20px;box-shadow:0 4px red", [(10, 10), (10, 22), (45, 10)], [white, red, white]),
+            ("width:40px;height:20px;margin:4px;box-shadow:0 0 0 2px red", [(20, 10), (3, 10), (20, 25)], [white, red, red]),
+            ("box-shadow:inset 0 -3px red", [(10, 38), (10, 1), (1, 20)], [red, white, white]),
+            ("border:2px solid white;box-shadow:inset 3px 0 red", [(3, 20), (1, 20), (77, 20)], [red, white, white]),
+        ] {
+            assert_eq!(painted(css, &points), colors, "{css}");
+        }
+    }
+
+    #[test]
+    fn inline_elements_paint_one_box_per_line() {
+        let mut view = WebView::new_headless(200, 200);
+        view.set_html_no_js(
+            "<style>body{margin:0;font-size:16px}b{border:2px solid red;padding:3px 5px;margin:0 7px}</style>\
+             <p id=p style='width:90px;margin:0'>x <b id=b>eins zwei drei vier</b> y</p>",
+        );
+        let id = find_node_by_id(view.dom().unwrap(), "b");
+        let block = find_node_by_id(view.dom().unwrap(), "p");
+        let block = find_layout_box_by_node(view.layout_root_ref().unwrap(), block).unwrap();
+        let parts: Vec<_> = block.children.iter()
+            .flat_map(|line| line.children.iter().filter(|child| child.node_id == Some(id) && child.text.is_none()))
+            .collect();
+        assert!(parts.len() > 1);
+        let last = parts.len() - 1;
+        for (i, part) in parts.iter().enumerate() {
+            assert_eq!((part.border_left_width, part.border_right_width),
+                (if i == 0 { 2 } else { 0 }, if i == last { 2 } else { 0 }));
+            assert_eq!((part.border_top_width, part.padding.top), (2, 3));
+            assert!(part.width > 7);
+        }
+    }
+
+    #[test]
+    fn scripts_read_custom_properties_and_styles_of_new_elements() {
+        let mut view = WebView::new_headless(300, 100);
+        view.set_html_no_js("<style>:root{--w:#fff;--none:initial;--empty: ;--on:var(--empty) 7px;--off:var(--none) 8px}\
+            .m{--own: calc( 1px + 2px );color:rgb(1,2,3);display:flex}</style><p id=p></p>");
+        view.relayout();
+        view.execute_js(&[String::from("const g = (e, p) => '[' + getComputedStyle(e).getPropertyValue(p) + ']';\
+            const p = document.getElementById('p'), m = document.createElement('div'); m.className = 'm'; p.append(m);\
+            console.log(g(p, '--w'), g(p, '--none'), g(p, '--on'), g(p, '--off'), g(p, '--own'));\
+            console.log(g(m, '--own'), g(m, '--w'), g(m, 'color'), g(m, 'display'));")]);
+        assert_eq!(view.js_console().join(" "),
+            "[#fff] [] [7px] [] [] [calc( 1px + 2px )] [#fff] [rgb(1, 2, 3)] [flex]");
+    }
+
+    #[test]
+    fn sixteenths_of_a_rem_are_whole_pixels() {
+        for (css, width) in [
+            ("width:.0625rem", 1), ("width:.8125rem", 13), ("width:1.1875em", 19), ("width:2.3125rem", 37),
+            ("width:0;margin-left:-.3125rem;padding-left:.6875rem", 11),
+            ("width:0;border-left:.0625rem solid", 1), ("width:0;border-left:.2px solid", 1),
+            ("width:0;border-left:1.9px solid", 1), ("width:0;border-left:0 solid", 0),
+        ] {
+            let mut view = WebView::new_headless(300, 100);
+            view.set_html_no_js(&alloc::format!("<div id=a style='{css}'></div>"));
+            let id = find_node_by_id(view.dom().unwrap(), "a");
+            assert_eq!(find_layout_box_by_node(view.layout_root_ref().unwrap(), id).unwrap().width, width, "{css}");
+        }
+    }
+
+    #[test]
+    fn lines_only_end_at_opportunities_and_show_an_ellipsis() {
+        let lines = |css: &str, html: &str| {
+            let mut view = WebView::new_headless(300, 200);
+            view.set_html_no_js(&alloc::format!(
+                "<style>body{{margin:0;font-size:16px}}p{{margin:0;width:120px;{css}}}</style><p id=p>{html}</p>"));
+            let id = find_node_by_id(view.dom().unwrap(), "p");
+            let block = find_layout_box_by_node(view.layout_root_ref().unwrap(), id).unwrap();
+            block.children.iter().filter(|line| line.box_type == BoxType::LineBox).map(|line| {
+                line.children.iter().filter_map(|run| run.text.as_deref()).collect::<String>()
+            }).collect::<Vec<_>>()
+        };
+        // Elements do not separate words.
+        assert_eq!(lines("", "eins zwei<b>drei</b><i>vier</i>"), ["eins", "zweidreivier"]);
+        assert_eq!(lines("white-space:nowrap", "<a>eins zwei drei </a><b>vier fünf</b>").len(), 1);
+        let cut = lines("white-space:nowrap;overflow:hidden;text-overflow:ellipsis", "<a>eins zwei drei </a><b>vier fünf</b>");
+        assert!(cut.len() == 1 && cut[0].ends_with('…') && cut[0].starts_with("eins"), "{cut:?}");
+        assert_eq!(lines("overflow:hidden;text-overflow:ellipsis", "kurz"), ["kurz"]);
+    }
+
+    #[test]
+    fn generated_content_is_a_flex_item() {
+        let mut view = WebView::new_headless(300, 100);
+        view.set_html_no_js(
+            "<style>body{margin:0}div{display:flex;gap:10px;width:300px}i{width:50px;height:10px}\
+             .a::before{content:'';width:16px;height:16px;margin-right:4px}\
+             .b{justify-content:space-between}.b::before,.b::after{content:''}</style>\
+             <div class=a><i id=a></i></div><div class=b><i id=b></i></div>",
+        );
+        let x = |name| {
+            let id = find_node_by_id(view.dom().unwrap(), name);
+            find_layout_box_by_node(view.layout_root_ref().unwrap(), id).unwrap().x
+        };
+        assert_eq!((x("a"), x("b")), (30, 125));
     }
 
     #[test]
