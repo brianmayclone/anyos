@@ -270,20 +270,8 @@ impl Project {
         if let Some(targets) = &self.dotnet {
             return format!(".NET · {}", targets.selected().unwrap_or("Choose a target"));
         }
-        if self.project_type == ProjectType::RustFolder {
-            return format!(
-                "{} | {} projects | {}",
-                self.name,
-                self.cargo_projects.len(),
-                self.active_configuration.display_name()
-            );
-        }
-        format!(
-            "{} | {} | {}",
-            self.name,
-            self.project_type.display_name(),
-            self.active_configuration.display_name()
-        )
+        // Name and configuration are in the title and the tool bar.
+        String::from(self.project_type.label())
     }
 
     pub fn target_count(&self) -> usize {

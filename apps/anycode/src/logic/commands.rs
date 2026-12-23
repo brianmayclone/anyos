@@ -655,7 +655,7 @@ pub fn stop() {
     if let Some(ref mut proc) = s.build_process {
         proc.kill();
         if !attached {
-            s.output.append_line("\n[Process killed]");
+            s.output.append_line(&format!("\n[{}]", t("The program was ended")));
         }
     }
     if let Some(ref mut proc) = s.live_check_process {
@@ -864,7 +864,7 @@ pub fn ai_action(action: ai::CodeAction) {
     let project = s
         .current_project
         .as_ref()
-        .map(|p| p.display_context())
+        .map(|p| format!("{} ({})", p.name, p.display_context()))
         .unwrap_or_default();
 
     match s.ai_client.code_action_with_context(ai::AiCodeContext {
@@ -3989,8 +3989,6 @@ pub fn rebuild_symbol_index() {
     let s = app();
     s.status
         .set_analysis_status(&anyos_std::i18n::tf("{} symbols found", &[&count]));
-    s.output
-        .append_line(&format!("[IntelliSense] Indexed {} symbols", count));
 }
 
 pub fn open_workspace(folder: &str, should_restore_session: bool) {

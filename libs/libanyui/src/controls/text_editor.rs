@@ -2,8 +2,9 @@
 //! auto-indent, and smooth scrolling.
 
 use super::text_columns::{
-    byte_at, class, indentation, next_char, next_word, opening_row, previous_char, previous_word, screen_column,
+    block_end, byte_at, class, indentation, next_char, next_word, opening_row, opens_block, previous_char, previous_word, screen_column,
 };
+use super::chrome::Symbol;
 use super::text_find::{Place, Query, Search, Step};
 use crate::control::{Control, ControlBase, ControlKind, EventResponse};
 use alloc::vec;
@@ -519,6 +520,10 @@ impl TextEditor {
             self.cursor_row = state.cursor_row;
             self.cursor_col = state.cursor_col;
             self.selection = None;
+            if let Some(before) = self.redo_stack.last() {
+                let old = before.lines.clone();
+                self.move_folds_from(&old);
+            }
             self.update_gutter_width();
             self.ensure_cursor_visible();
             self.base.mark_dirty();
@@ -539,6 +544,10 @@ impl TextEditor {
             self.cursor_row = state.cursor_row;
             self.cursor_col = state.cursor_col;
             self.selection = None;
+            if let Some(before) = self.undo_stack.last() {
+                let old = before.lines.clone();
+                self.move_folds_from(&old);
+            }
             self.update_gutter_width();
             self.ensure_cursor_visible();
             self.base.mark_dirty();
@@ -724,6 +733,9 @@ impl TextEditor {
         self.lines[self.cursor_row].extend_from_slice(parts.next().unwrap_or(b""));
         let added: Vec<Vec<u8>> = parts.map(<[u8]>::to_vec).collect();
         let below = self.cursor_row + 1;
+        if !added.is_empty() {
+            self.move_folds(self.cursor_row, 0, added.len());
+        }
         self.cursor_row += added.len();
         self.lines.splice(below..below, added);
         self.cursor_col = self.lines[self.cursor_row].len();
@@ -741,6 +753,35 @@ impl TextEditor {
         let start = self
             .fold_start_for_row(self.cursor_row)
             .unwrap_or(self.cursor_row);
+        self.toggle_fold(start);
+        self.ensure_cursor_visible();
+    }
+
+    /// Lines came or went at `row`: folds below move along, those the change
+    /// touches open.
+    fn move_folds(&mut self, row: usize, removed: usize, added: usize) {
+        self.folded_ranges.retain_mut(|fold| {
+            if fold.start > row + removed {
+                fold.start = fold.start - removed + added;
+                fold.end = fold.end - removed + added;
+                return true;
+            }
+            fold.end < row
+        });
+    }
+
+    /// Moves the folds after all lines were replaced.
+    fn move_folds_from(&mut self, old: &[Vec<u8>]) {
+        if self.folded_ranges.is_empty() {
+            return;
+        }
+        let same = old.iter().zip(&self.lines).take_while(|(a, b)| a == b).count();
+        let rest = old.len().min(self.lines.len()) - same;
+        let after = old.iter().rev().zip(self.lines.iter().rev()).take(rest).take_while(|(a, b)| a == b).count();
+        self.move_folds(same, old.len() - same - after, self.lines.len() - same - after);
+    }
+
+    fn toggle_fold(&mut self, start: usize) {
         if let Some(pos) = self.folded_ranges.iter().position(|r| r.start == start) {
             self.folded_ranges.remove(pos);
             self.base.mark_dirty();
@@ -758,7 +799,8 @@ impl TextEditor {
             self.cursor_row = start;
             self.cursor_col = self.cursor_col.min(self.lines[start].len());
         }
-        self.ensure_cursor_visible();
+        let max_scroll = (self.content_height() - (self.base.h as i32 - 2)).max(0);
+        self.scroll_y = self.scroll_y.min(max_scroll);
         self.base.mark_dirty();
     }
 
@@ -1045,44 +1087,11 @@ impl TextEditor {
     }
 
     fn line_can_start_fold(&self, row: usize) -> bool {
-        self.lines
-            .get(row)
-            .map(|line| line.iter().any(|b| *b == b'{') || line_ends_with_colon(line))
-            .unwrap_or(false)
+        opens_block(&self.lines, row)
     }
 
     fn fold_end_for_start(&self, start: usize) -> Option<usize> {
-        let line = self.lines.get(start)?;
-        if line.iter().any(|b| *b == b'{') {
-            let mut depth = 0i32;
-            for row in start..self.lines.len() {
-                for b in &self.lines[row] {
-                    if *b == b'{' {
-                        depth += 1;
-                    } else if *b == b'}' {
-                        depth -= 1;
-                        if depth == 0 && row > start {
-                            return Some(row);
-                        }
-                    }
-                }
-            }
-        }
-
-        if line_ends_with_colon(line) {
-            let base_indent = leading_spaces(line);
-            for row in start + 1..self.lines.len() {
-                let current = &self.lines[row];
-                if current.iter().all(|b| *b == b' ' || *b == b'\t') {
-                    continue;
-                }
-                if leading_spaces(current) <= base_indent {
-                    return Some(row.saturating_sub(1));
-                }
-            }
-            return Some(self.lines.len().saturating_sub(1));
-        }
-        None
+        block_end(&self.lines, start)
     }
 
     /// Extract selected text as bytes. Returns None if no selection.
@@ -1166,6 +1175,9 @@ impl TextEditor {
                 self.lines[sr].truncate(start);
                 self.lines[sr].extend_from_slice(&tail);
             }
+        }
+        if er > sr {
+            self.move_folds(sr, er - sr, 0);
         }
         self.cursor_row = sr.min(self.lines.len().saturating_sub(1));
         self.cursor_col = sc.min(self.lines[self.cursor_row].len());
@@ -1363,19 +1375,13 @@ impl Control for TextEditor {
                 );
 
                 if self.line_can_start_fold(row) {
-                    let marker: &[u8] = if self.folded_range_at_start(row).is_some() {
-                        b"+"
-                    } else {
-                        b"-"
-                    };
-                    crate::draw::draw_text_ex(
+                    let folded = self.folded_range_at_start(row).is_some();
+                    super::chrome::draw_symbol(
                         &clipped,
-                        x + crate::theme::scale_i32(4 + self.mark_column() as i32),
-                        row_y + s_text_pad,
-                        tc.text_secondary,
-                        marker,
-                        self.font_id,
-                        s_font_size,
+                        x + crate::theme::scale_i32(8 + self.mark_column() as i32),
+                        row_y + s_line_h as i32 / 2,
+                        if folded { Symbol::Right } else { Symbol::Down },
+                        if folded { tc.text_secondary } else { tc.text_disabled },
                     );
                 }
             }
@@ -1411,7 +1417,7 @@ impl Control for TextEditor {
                         }
                     }
                 }
-                if let Some(range) = self.folded_range_at_start(row) {
+                if self.folded_range_at_start(row).is_some() {
                     let suffix = b"  ...";
                     let suffix_x = text_x_base
                         + self.screen_column(row, line.len()) as i32 * s_char_w as i32
@@ -1422,23 +1428,6 @@ impl Control for TextEditor {
                         row_y + s_text_pad,
                         tc.text_secondary,
                         suffix,
-                        self.font_id,
-                        s_font_size,
-                    );
-
-                    let folded_count = range.end.saturating_sub(range.start);
-                    let count_text: &[u8] = if folded_count < 10 {
-                        b" folded"
-                    } else {
-                        b" folded block"
-                    };
-                    let folded_x = suffix_x + (suffix.len() as i32) * s_char_w as i32;
-                    crate::draw::draw_text_ex(
-                        &inside,
-                        folded_x,
-                        row_y + s_text_pad,
-                        tc.text_disabled,
-                        count_text,
                         self.font_id,
                         s_font_size,
                     );
@@ -1547,6 +1536,15 @@ impl Control for TextEditor {
     fn handle_mouse_down(&mut self, lx: i32, ly: i32, button: u32) -> EventResponse {
         if button & 1 != 0 {
             // Left button: start selection
+            let fold = 4 + self.mark_column() as i32;
+            if lx < self.gutter_width as i32 && (fold - 3..fold + 11).contains(&lx) {
+                let row = self.pixel_to_cursor(lx, ly).0;
+                if self.line_can_start_fold(row) {
+                    self.selection = None;
+                    self.toggle_fold(row);
+                    return EventResponse::CONSUMED;
+                }
+            }
             if lx < self.gutter_width as i32 && self.marks.is_some() {
                 self.clicked_mark = Some(self.pixel_to_cursor(lx, ly).0);
                 self.selection = None;
@@ -1781,6 +1779,7 @@ impl Control for TextEditor {
                 next.extend_from_slice(&rest);
                 col
             };
+            self.move_folds(self.cursor_row, 0, 1);
             self.cursor_row += 1;
             self.lines.insert(self.cursor_row, next);
             self.update_gutter_width();
@@ -1827,21 +1826,6 @@ fn diagnostic_color(severity: u32) -> u32 {
         2 => 0xFF3794FF,
         _ => 0xFF75BEFF,
     }
-}
-
-fn leading_spaces(line: &[u8]) -> usize {
-    line.iter()
-        .take_while(|b| **b == b' ' || **b == b'\t')
-        .count()
-}
-
-fn line_ends_with_colon(line: &[u8]) -> bool {
-    let trimmed_end = line
-        .iter()
-        .rposition(|b| !(*b == b' ' || *b == b'\t' || *b == b'\r'))
-        .map(|idx| idx + 1)
-        .unwrap_or(0);
-    trimmed_end > 0 && line[trimmed_end - 1] == b':'
 }
 
 // ── Tokenizer ────────────────────────────────────────────────────────

@@ -649,8 +649,8 @@ fn poll_build_output() {
             } else {
                 exit_code
             };
-            let msg = format!("\n[Process exited with code {}]\n", exit_code);
-            s.output.append(&msg);
+            let msg = anyos_std::i18n::tf("The program ended with code {}", &[&exit_code]);
+            s.output.append(&format!("\n[{}]\n", msg));
 
             // Parse diagnostics
             let driver_test = s.active_task_category == Some(tasks::TaskCategory::Test)

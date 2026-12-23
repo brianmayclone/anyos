@@ -102,9 +102,64 @@ pub(crate) fn opening_row(lines: &[Vec<u8>], row: usize, close: u8) -> Option<us
     None
 }
 
+/// Braces that `line` opens and leaves open, given those open before it.
+fn open_braces(line: &[u8], before: usize) -> usize {
+    line.iter().fold(before, |depth, b| match b {
+        b'{' => depth + 1,
+        b'}' => depth.saturating_sub(1),
+        _ => depth,
+    })
+}
+
+fn blank(line: &[u8]) -> bool {
+    indentation(line) == line.len()
+}
+
+/// Whether the lines below `row` belong to it and can be folded away.
+pub(crate) fn opens_block(lines: &[Vec<u8>], row: usize) -> bool {
+    let Some(line) = lines.get(row) else { return false };
+    if open_braces(line, 0) > 0 {
+        return true;
+    }
+    line.trim_ascii_end().ends_with(b":")
+        && lines[row + 1..].iter().find(|l| !blank(l)).is_some_and(|l| indentation(l) > indentation(line))
+}
+
+/// The last row of the block that begins at `start`.
+pub(crate) fn block_end(lines: &[Vec<u8>], start: usize) -> Option<usize> {
+    if !opens_block(lines, start) {
+        return None;
+    }
+    let mut depth = open_braces(&lines[start], 0);
+    if depth == 0 {
+        let outside = |l: &Vec<u8>| !blank(l) && indentation(l) <= indentation(&lines[start]);
+        let end = lines[start + 1..].iter().position(outside).map_or(lines.len(), |n| start + 1 + n);
+        return (start..end).rev().find(|row| !blank(&lines[*row]));
+    }
+    for (row, line) in lines.iter().enumerate().skip(start + 1) {
+        for b in line {
+            depth = open_braces(&[*b], depth);
+            if depth == 0 {
+                return Some(row);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocks_end_where_they_are_closed() {
+        let rows = |text: &str| -> Vec<Vec<u8>> { text.lines().map(|l| l.as_bytes().to_vec()).collect() };
+        let c = rows("enum { A };\nif a {\n  { }\n} else {\n  { b }\n  { c }\n}\nend {");
+        let found: Vec<_> = (0..c.len()).map(|row| block_end(&c, row)).collect();
+        assert_eq!(found, [None, Some(3), None, Some(6), None, None, None, None]);
+        let python = rows("# note:\ndef a():\n  b\n\n  c\n\nd");
+        assert_eq!([0, 1, 2, 6].map(|row| block_end(&python, row)), [None, Some(4), None, None]);
+    }
 
     #[test]
     fn a_closing_bracket_finds_its_line() {
