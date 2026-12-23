@@ -80,7 +80,11 @@ fn text(s: &str, x: i32, y: i32, w: u32, size: u32, color: u32, bold: bool) -> u
 
 fn glyph(name: &str, size: u32, color: u32) -> ui::ImageView {
     let iv = ui::ImageView::new(size, size);
-    if let Some(icon) = ui::Icon::system(name, ui::IconType::Outline, color, size) {
+    let (name, kind) = match name.strip_suffix("-filled") {
+        Some(name) => (name, ui::IconType::Filled),
+        None => (name, ui::IconType::Outline),
+    };
+    if let Some(icon) = ui::Icon::system(name, kind, color, size) {
         iv.set_pixels(&icon.pixels, size, size);
     }
     iv
