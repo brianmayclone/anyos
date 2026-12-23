@@ -33,11 +33,12 @@ impl Pipes {
     }
 
     /// Link these queues behind the regular schedule before starting the HC.
-    pub(super) unsafe fn initialize(&self) {
+    /// `next` is what follows them.
+    pub(super) unsafe fn initialize(&self, next: u32) {
         self.stop();
         (*(self.qh as *mut UhciQh)).head_link = (self.qh + COMMAND_QH) as u32 | LP_QH;
         (*((self.qh + COMMAND_QH) as *mut UhciQh)).head_link = (self.qh + EVENT_QH) as u32 | LP_QH;
-        (*((self.qh + EVENT_QH) as *mut UhciQh)).head_link = LP_TERMINATE;
+        (*((self.qh + EVENT_QH) as *mut UhciQh)).head_link = next;
     }
 
     fn link(&self, offset: u64) -> *mut u32 {

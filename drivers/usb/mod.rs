@@ -431,7 +431,7 @@ pub fn hid_control_transfer(
 ) -> Result<Vec<u8>, &'static str> {
     match controller {
         ControllerType::Uhci => {
-            uhci::hid_control_transfer(addr, setup, data_in, data_len, max_packet)
+            uhci::hid_control_transfer(addr, speed, setup, data_in, data_len, max_packet)
         }
         ControllerType::Ohci => ohci::control(addr, speed, max_packet, setup, data_in, data_len),
         ControllerType::Ehci => {

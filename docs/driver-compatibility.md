@@ -9,7 +9,7 @@ Present means code exists for the described scope. Host tests use models or fixt
 
 **Basis** names the kind of driver: an anyOS driver runs natively, also when it is ported from a free source. A Windows driver runs unchanged in the Windows driver host. **Redistribution** says whether the license allows anyOS to hand the driver on. Unknown counts as not allowed. **In image** marks what the installation medium contains. Listed licenses were read in the named source. This is no legal advice.
 
-Hardware 1 · VM 29 · Host 68 · Unknown 149
+Hardware 1 · VM 30 · Host 68 · Unknown 148
 
 Update the JSON and run `python3 tests/compat/driver_catalog.py --write`. Use `--check` to validate references and detect a stale index.
 
@@ -2395,7 +2395,7 @@ Signed binary from virtio-win 0.1.302, unchanged. Reads and writes checked by di
 | [HID game controller](#driver-usb-gamepad) | anyOS | USB | Yes | Yes | Yes | host | Unknown |
 | [OHCI host controller](#driver-usb-ohci) | anyOS | PCI | Yes | Yes | Yes | unknown | Unknown |
 | [Synaptics fingerprint reader](#driver-usb-synaptics) | anyOS | USB | Yes | Yes | Yes | host | Unknown |
-| [UHCI host controller](#driver-usb-uhci) | anyOS | PCI | Yes | Yes | Yes | unknown | Unknown |
+| [UHCI host controller](#driver-usb-uhci) | anyOS | PCI | Yes | Yes | Yes | vm | Unknown |
 | [USB Attached SCSI](#driver-usb-uas) | anyOS | USB | Yes | Yes | Yes | unknown | Unknown |
 | [USB Audio Class](#driver-usb-audio) | anyOS | USB | Yes | Yes | Yes | unknown | Unknown |
 | [USB Audio microphone](#driver-usb-microphone) | anyOS | USB | Yes | Yes | Yes | host | Unknown |
@@ -2479,11 +2479,12 @@ GET_VERSION on the matching command interface only. Fingerprint capture and auth
 <a id="driver-usb-uhci"></a>
 ### UHCI host controller
 
-USB host controller probe and enumeration. Device functions require separate interface drivers. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
+USB host controller probe and enumeration. Device functions require separate interface drivers. Keyboard and mouse with repeated replugging in a VM. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.
 
 - **Class codes** `0C:03:00`
 - **License** MIT
 - **Source** [drivers/usb/uhci.rs](../drivers/usb/uhci.rs)
+- **Evidence** [tests/drivers/uhci_interrupt.rs](../tests/drivers/uhci_interrupt.rs)
 
 <a id="driver-usb-uas"></a>
 ### USB Attached SCSI

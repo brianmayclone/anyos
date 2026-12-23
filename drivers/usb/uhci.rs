@@ -5,6 +5,7 @@
 //! QH/TD structures in identity-mapped DMA memory.
 
 mod hci;
+mod interrupt;
 pub(crate) use hci::Pipes;
 
 use super::*;
@@ -45,6 +46,7 @@ const PORT_LSDA: u16 = 1 << 8; // Low-Speed Device Attached
 // TD ctrl_status bits
 const TD_ACTIVE: u32 = 1 << 23;
 const TD_IOC: u32 = 1 << 24;
+const TD_LOW_SPEED: u32 = 1 << 26;
 const TD_SPD: u32 = 1 << 29;
 const TD_ERR_MASK: u32 = 0x007E_0000; // error bits 22-17
 
@@ -83,6 +85,7 @@ struct UhciController {
     td_pool_phys: u64,
     data_buf_phys: u64,
     port_connected: [bool; 2],
+    interrupt: interrupt::Slots,
 }
 
 static UHCI_CTRL: crate::sync::spinlock::Spinlock<Option<UhciController>> =
@@ -133,6 +136,7 @@ fn make_token(pid: u8, dev_addr: u8, endpoint: u8, toggle: u8, max_len: u16) -> 
 fn control_transfer(
     ctrl: &UhciController,
     dev_addr: u8,
+    speed: UsbSpeed,
     setup: &SetupPacket,
     data_in: bool,
     data_len: u16,
@@ -149,6 +153,10 @@ fn control_transfer(
     {
         return Err("invalid UHCI control transfer size");
     }
+    let active = match speed {
+        UsbSpeed::Low => TD_ACTIVE | TD_LOW_SPEED,
+        _ => TD_ACTIVE,
+    };
     // TD 0 = Setup, TD 1..N = Data, TD N+1 = Status
 
     let setup_bytes: [u8; 8] = unsafe { core::mem::transmute_copy(setup) };
@@ -177,7 +185,7 @@ fn control_transfer(
     unsafe {
         let td = setup_td as *mut UhciTd;
         (*td).link_ptr = next_td_phys as u32 | LP_DEPTH;
-        (*td).ctrl_status = TD_ACTIVE | (3 << 27); // Active, 3 error retries
+        (*td).ctrl_status = active | (3 << 27); // Active, 3 error retries
         (*td).token = make_token(PID_SETUP, dev_addr, 0, 0, 8);
         (*td).buffer_ptr = setup_buf_phys as u32;
     }
@@ -201,7 +209,7 @@ fn control_transfer(
         unsafe {
             let td = this_td as *mut UhciTd;
             (*td).link_ptr = next as u32 | LP_DEPTH;
-            (*td).ctrl_status = TD_ACTIVE | (3 << 27);
+            (*td).ctrl_status = active | (3 << 27);
             if data_in {
                 (*td).ctrl_status |= TD_SPD;
             }
@@ -223,7 +231,7 @@ fn control_transfer(
     unsafe {
         let td = status_td as *mut UhciTd;
         (*td).link_ptr = LP_TERMINATE;
-        (*td).ctrl_status = TD_ACTIVE | TD_IOC | (3 << 27);
+        (*td).ctrl_status = active | TD_IOC | (3 << 27);
         (*td).token = make_token(status_pid, dev_addr, 0, 1, 0); // zero-length status
         (*td).buffer_ptr = 0;
     }
@@ -471,7 +479,7 @@ fn enumerate_device(ctrl: &UhciController, port: u8, speed: UsbSpeed) {
         w_length: 8,
     };
 
-    match control_transfer(ctrl, 0, &setup, true, 8, 8) {
+    match control_transfer(ctrl, 0, speed, &setup, true, 8, 8) {
         Ok(n) if n >= 8 => {}
         Ok(_) => {
             crate::serial_verbose_println!("  UHCI: port {} — short device descriptor", port);
@@ -505,7 +513,7 @@ fn enumerate_device(ctrl: &UhciController, port: u8, speed: UsbSpeed) {
         w_length: 0,
     };
 
-    if let Err(e) = control_transfer(ctrl, 0, &setup_addr, false, 0, max_packet) {
+    if let Err(e) = control_transfer(ctrl, 0, speed, &setup_addr, false, 0, max_packet) {
         crate::serial_verbose_println!("  UHCI: port {} — SET_ADDRESS failed: {}", port, e);
         return;
     }
@@ -520,7 +528,7 @@ fn enumerate_device(ctrl: &UhciController, port: u8, speed: UsbSpeed) {
         w_length: 18,
     };
 
-    match control_transfer(ctrl, new_addr, &setup_full, true, 18, max_packet) {
+    match control_transfer(ctrl, new_addr, speed, &setup_full, true, 18, max_packet) {
         Ok(n) if n >= 18 => {}
         Ok(n) => {
             crate::serial_verbose_println!(
@@ -553,7 +561,7 @@ fn enumerate_device(ctrl: &UhciController, port: u8, speed: UsbSpeed) {
         w_length: 9,
     };
 
-    let total_len = match control_transfer(ctrl, new_addr, &setup_cfg, true, 9, max_packet) {
+    let total_len = match control_transfer(ctrl, new_addr, speed, &setup_cfg, true, 9, max_packet) {
         Ok(n) if n >= 9 => {
             let mut hdr = [0u8; 9];
             read_transfer_data(ctrl, &mut hdr, 9);
@@ -582,6 +590,7 @@ fn enumerate_device(ctrl: &UhciController, port: u8, speed: UsbSpeed) {
     match control_transfer(
         ctrl,
         new_addr,
+        speed,
         &setup_cfg_full,
         true,
         config_len,
@@ -611,7 +620,7 @@ fn enumerate_device(ctrl: &UhciController, port: u8, speed: UsbSpeed) {
         w_length: 0,
     };
 
-    if let Err(e) = control_transfer(ctrl, new_addr, &setup_setcfg, false, 0, max_packet) {
+    if let Err(e) = control_transfer(ctrl, new_addr, speed, &setup_setcfg, false, 0, max_packet) {
         crate::serial_verbose_println!(
             "  UHCI: device {} — SET_CONFIGURATION failed: {}",
             new_addr,
@@ -816,6 +825,12 @@ pub fn init_controller(pci: &PciDevice) {
         }
     };
 
+    let Some(interrupt_page) = physical::alloc_contiguous(1) else {
+        crate::serial_verbose_println!("  UHCI: failed to allocate interrupt queues");
+        return;
+    };
+    let interrupt = unsafe { interrupt::Slots::new(interrupt_page.as_u64()) };
+
     // QH at start of page, TDs at +256
     let qh_phys = qh_page_phys;
     let td_pool_phys = qh_page_phys + 256;
@@ -824,7 +839,7 @@ pub fn init_controller(pci: &PciDevice) {
     unsafe {
         let qh = qh_phys as *mut UhciQh;
         (*qh).element_link = LP_TERMINATE;
-        Pipes::new(qh_phys, data_buf_phys).initialize();
+        Pipes::new(qh_phys, data_buf_phys).initialize(interrupt.link());
     }
 
     // Initialize frame list: all entries point to QH
@@ -871,6 +886,7 @@ pub fn init_controller(pci: &PciDevice) {
         td_pool_phys,
         data_buf_phys,
         port_connected: [false; 2],
+        interrupt,
     };
 
     // Store controller in UHCI_CTRL BEFORE scan_ports — hub::probe() called
@@ -951,13 +967,10 @@ pub fn poll_ports() {
 // ── NAK bit (not a real error — device has no data yet) ────────────
 const TD_NAK: u32 = 1 << 19;
 
-/// Perform a single interrupt IN transfer on a non-zero endpoint.
-/// Returns `Ok(n)` with number of bytes received, or `Ok(0)` if the device NAKed
-/// (no data available). The caller must track and provide the `data_toggle`.
-///
-/// UHCI TDs for interrupt and bulk are identical — the difference is only
-/// scheduling (frame list placement). Since our async QH is already in every
-/// frame list slot, a one-shot interrupt TD executes within 1ms.
+/// Look for data of an interrupt IN endpoint. Returns `Ok(n)` with the number
+/// of bytes received, or `Ok(0)` if the device had none since the last call.
+/// The endpoint stays queued in between, so this never waits.
+/// The caller must track and provide the `data_toggle`.
 pub fn interrupt_in_transfer(
     dev_addr: u8,
     speed: UsbSpeed,
@@ -966,112 +979,18 @@ pub fn interrupt_in_transfer(
     toggle: &mut u8,
     buf_out: &mut [u8],
 ) -> Result<usize, &'static str> {
-    let guard = UHCI_CTRL.lock();
-    let ctrl = guard.as_ref().ok_or("UHCI not initialized")?;
-
-    let td_phys = ctrl.td_pool_phys;
-    if !(1..=64).contains(&max_packet) {
-        return Err("invalid UHCI interrupt packet size");
-    }
-    let data_phys = ctrl.data_buf_phys + 128; // offset to avoid collision with control xfers
-
-    // Clear any stale data
-    unsafe {
-        core::ptr::write_bytes(data_phys as *mut u8, 0, max_packet as usize);
-    }
-
-    // Clear pending status
-    reg_write16(ctrl.io_base, REG_USBSTS, 0xFFFF);
-
-    // Build a single IN TD
-    let ep_num = endpoint & 0x0F;
-    let mut ctrl_status = TD_ACTIVE | TD_IOC | TD_SPD | (3 << 27); // active, IOC, SPD, 3 retries
-    if speed == UsbSpeed::Low {
-        ctrl_status |= 1 << 26; // Low-speed bit
-    }
-
-    unsafe {
-        let td = td_phys as *mut UhciTd;
-        (*td).link_ptr = LP_TERMINATE;
-        (*td).ctrl_status = ctrl_status;
-        (*td).token = make_token(PID_IN, dev_addr, ep_num, *toggle, max_packet);
-        (*td).buffer_ptr = data_phys as u32;
-    }
-
-    // Point QH to our TD
-    unsafe {
-        let qh = ctrl.qh_phys as *mut UhciQh;
-        (*qh).element_link = td_phys as u32;
-    }
-
-    // Wait for completion (short timeout — 10ms is plenty for HID)
-    let timeout = 10u32;
-    let start = crate::arch::x86::pit::get_ticks();
-
-    loop {
-        let status = unsafe {
-            let td = td_phys as *mut UhciTd;
-            core::ptr::read_volatile(&(*td).ctrl_status)
-        };
-
-        if status & TD_ACTIVE == 0 {
-            // Deactivate QH
-            unsafe {
-                let qh = ctrl.qh_phys as *mut UhciQh;
-                (*qh).element_link = LP_TERMINATE;
-            }
-
-            // NAK = no data available (normal for interrupt polling)
-            if status & TD_NAK != 0 {
-                return Ok(0);
-            }
-
-            // Check for real errors (exclude NAK bit from error mask)
-            if status & (TD_ERR_MASK & !TD_NAK) != 0 {
-                return Err("interrupt transfer error");
-            }
-
-            // Success — calculate actual length from ActLen field (bits 10:0)
-            let act_len_raw = status & 0x7FF;
-            let act_len = if act_len_raw == 0x7FF {
-                0
-            } else {
-                (act_len_raw + 1) as usize
-            };
-
-            // Toggle data toggle for next transfer
-            *toggle ^= 1;
-
-            // Copy received data
-            let copy_len = act_len.min(buf_out.len());
-            if copy_len > 0 {
-                unsafe {
-                    core::ptr::copy_nonoverlapping(
-                        data_phys as *const u8,
-                        buf_out.as_mut_ptr(),
-                        copy_len,
-                    );
-                }
-            }
-            return Ok(copy_len);
-        }
-
-        if crate::arch::x86::pit::get_ticks().wrapping_sub(start) > timeout {
-            unsafe {
-                let qh = ctrl.qh_phys as *mut UhciQh;
-                (*qh).element_link = LP_TERMINATE;
-            }
-            return Ok(0); // Timeout = no data (not an error for HID)
-        }
-
-        core::hint::spin_loop();
-    }
+    let mut guard = UHCI_CTRL.lock();
+    let ctrl = guard.as_mut().ok_or("UHCI not initialized")?;
+    let now = crate::arch::x86::pit::get_ticks();
+    let low = speed == UsbSpeed::Low;
+    ctrl.interrupt.poll(now, dev_addr, low, endpoint, max_packet, toggle, buf_out)
 }
 
 /// Public control transfer for HID polling. Locks UHCI_CTRL internally.
 /// Returns the data read from the device on success.
 pub fn hid_control_transfer(
     dev_addr: u8,
+    speed: UsbSpeed,
     setup: &SetupPacket,
     data_in: bool,
     data_len: u16,
@@ -1079,7 +998,7 @@ pub fn hid_control_transfer(
 ) -> Result<alloc::vec::Vec<u8>, &'static str> {
     let guard = UHCI_CTRL.lock();
     let ctrl = guard.as_ref().ok_or("UHCI not initialized")?;
-    let bytes = control_transfer(ctrl, dev_addr, setup, data_in, data_len, max_packet)?;
+    let bytes = control_transfer(ctrl, dev_addr, speed, setup, data_in, data_len, max_packet)?;
     if data_in && bytes > 0 {
         let mut buf = alloc::vec![0u8; bytes];
         read_transfer_data(ctrl, &mut buf, bytes);
