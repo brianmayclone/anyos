@@ -37,8 +37,12 @@ static BOOL own(NSView *v, SEL s, Class base) { return class_getMethodImplementa
 - (id)initWithFrame:(NSRect)r { if ((self = [super init])) { _frame = r; _bounds.size = r.size; _subviews = [[NSMutableArray alloc] init]; _autoresizes = _translates = _dirty = YES; _tag = -1; } return self; }
 - (void)encodeWithCoder:(NSCoder *)c { [super encodeWithCoder:c]; [c encodeRect:_frame forKey:@"NSFrame"]; [c encodeObject:_subviews forKey:@"NSSubviews"]; [c encodeInt:(int)(_mask | _autoresizes << 8 | (uint32_t)_hidden << 31) forKey:@"NSvFlags"]; }
 - (id)initWithCoder:(NSCoder *)c {
-  NSRect r = [c containsValueForKey:@"NSFrame"] ? [c decodeRectForKey:@"NSFrame"] : NSZeroRect; if ([c containsValueForKey:@"NSFrameSize"]) r.size = [c decodeSizeForKey:@"NSFrameSize"]; NSResponder *next = [c decodeObjectForKey:@"NSNextResponder"]; if (!(self = [self initWithFrame:r])) return nil; _next = next;
-  if ([c containsValueForKey:@"NSvFlags"]) { uint32_t f = (uint32_t)[c decodeIntForKey:@"NSvFlags"]; _mask = f & 63; _autoresizes = f >> 8 & 1; _hidden = f >> 31; } if ([c containsValueForKey:@"NSTag"]) _tag = [c decodeIntegerForKey:@"NSTag"]; for (NSView *v in [c decodeObjectForKey:@"NSSubviews"]) [self addSubview:v]; return self;
+  NSRect r = [c containsValueForKey:@"NSFrame"] ? [c decodeRectForKey:@"NSFrame"] : NSZeroRect; if ([c containsValueForKey:@"NSFrameSize"]) r.size = [c decodeSizeForKey:@"NSFrameSize"]; if ((self = [self initWithFrame:r])) [self _nib:c]; return self;
+}
+// The rest of what an interface file knows of a view.
+- (void)_nib:(NSCoder *)c {
+  if ([c containsValueForKey:@"NSvFlags"]) { uint32_t f = (uint32_t)[c decodeIntForKey:@"NSvFlags"]; _mask = f & 63; _autoresizes = f >> 8 & 1; _hidden = f >> 31; } if ([c containsValueForKey:@"NSTag"]) _tag = [c decodeIntegerForKey:@"NSTag"]; _translates = ![c decodeBoolForKey:@"NSDoNotTranslateAutoresizingMask"]; NSString *t = [c decodeObjectForKey:@"NSReuseIdentifierKey"]; if (t) [self setIdentifier:t]; t = [c decodeObjectForKey:@"NSToolTip"]; if ([t isKindOfClass:[NSString class]]) [self setToolTip:t];
+  for (NSView *v in [c decodeObjectForKey:@"NSSubviews"]) if ([v isKindOfClass:[NSView class]]) [self addSubview:v];
 }
 - (void)dealloc { [self _forget]; for (NSView *v in _subviews) { v->_superview = nil; if (v->_next == self) v->_next = nil; } [_subviews release]; [_toolTip release]; [_identifier release]; [super dealloc]; }
 

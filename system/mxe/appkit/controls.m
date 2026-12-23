@@ -5,11 +5,6 @@
 NAMED(NSControlTextDidBeginEditingNotification, "NSControlTextDidBeginEditingNotification") NAMED(NSControlTextDidChangeNotification, "NSControlTextDidChangeNotification") NAMED(NSControlTextDidEndEditingNotification, "NSControlTextDidEndEditingNotification")
 #define VALUE(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { field = v; }
 
-@interface NSControl () { @public id _target, _value; SEL _action; BOOL _disabled, _continuous; NSFont *_font; NSTextAlignment _alignment; }
-- (int)_part; // the control, unless the subclass draws by itself
-- (void)_type;
-- (void)_show;
-@end
 @implementation NSControl
 - (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _tag = 0; _alignment = NSTextAlignmentNatural; } return self; }
 - (void)dealloc { [_value release]; [_font release]; [super dealloc]; }
@@ -23,7 +18,7 @@ VALUE(id, target, setTarget, _target) VALUE(SEL, action, setAction, _action) VAL
 - (double)doubleValue { return [_value respondsToSelector:@selector(doubleValue)] ? [_value doubleValue] : [[self stringValue] doubleValue]; } - (void)setDoubleValue:(double)d { [self setObjectValue:[NSNumber numberWithDouble:d]]; }
 - (float)floatValue { return (float)[self doubleValue]; } - (void)setFloatValue:(float)f { [self setDoubleValue:f]; } - (NSInteger)integerValue { return (NSInteger)[self doubleValue]; } - (void)setIntegerValue:(NSInteger)n { [self setObjectValue:[NSNumber numberWithInteger:n]]; } - (int)intValue { return (int)[self integerValue]; } - (void)setIntValue:(int)n { [self setIntegerValue:n]; }
 - (void)takeStringValueFrom:(id)s { [self setStringValue:[s stringValue]]; } - (void)takeIntValueFrom:(id)s { [self setIntValue:[s intValue]]; } - (void)takeDoubleValueFrom:(id)s { [self setDoubleValue:[s doubleValue]]; }
-- (BOOL)sendAction:(SEL)a to:(id)t { return [NSApp sendAction:a to:t from:self]; } - (void)performClick:(id)s { if (!_disabled) [self sendAction:_action to:_target]; }
+- (BOOL)sendAction:(SEL)a to:(id)t { [self _store]; return [NSApp sendAction:a to:t from:self]; } - (void)performClick:(id)s { if (!_disabled) [self sendAction:_action to:_target]; }
 - (void)sizeToFit { NSSize s = [self intrinsicContentSize]; [self setFrameSize:NSMakeSize(s.width < 0 ? _frame.size.width : s.width, s.height < 0 ? _frame.size.height : s.height)]; }
 // libanyui has the system font in several cuts, and one for code.
 - (void)_type { if (!_font) return; CTFontSymbolicTraits t = CTFontGetSymbolicTraits((CTFontRef)_font); control_set(self, SET_FONT, t & kCTFontTraitMonoSpace ? 4 : t & kCTFontTraitBold ? 1 : t & kCTFontTraitItalic ? 3 : 0); control_set(self, SET_FONT_SIZE, lround([_font pointSize])); }
@@ -81,7 +76,7 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (void)_used:(const Event *)e text:(NSString *)t {
   switch (e->v[0]) { case ACTION_FOCUS: if (_window && [_window firstResponder] != self) _window->_first = self; break;
     case ACTION_CHANGE: { BOOL first = !_editing; _editing = YES; if (first) [self _note:NSControlTextDidBeginEditingNotification call:@selector(controlTextDidBeginEditing:)]; if (![t isEqual:[self stringValue]]) { [self setObjectValue:t]; [self _note:NSControlTextDidChangeNotification call:@selector(controlTextDidChange:)]; if (_continuous) [self sendAction:_action to:_target]; } break; }
-    case ACTION_SUBMIT: case ACTION_BLUR: if (_editing) { _editing = NO; [self _note:NSControlTextDidEndEditingNotification call:@selector(controlTextDidEndEditing:)]; } if (e->v[0] == ACTION_SUBMIT) [self sendAction:_action to:_target]; break; }
+    case ACTION_SUBMIT: case ACTION_BLUR: if (_editing) { _editing = NO; [self _note:NSControlTextDidEndEditingNotification call:@selector(controlTextDidEndEditing:)]; [self _store]; } if (e->v[0] == ACTION_SUBMIT) [self sendAction:_action to:_target]; break; }
 }
 @end
 @implementation NSSecureTextField
@@ -113,10 +108,11 @@ CHANGED(double, minValue, setMinValue, _least) CHANGED(double, maxValue, setMaxV
 - (void)selectItemAtIndex:(NSInteger)i { _chosen = i >= 0 && i < [_menu numberOfItems] ? i : -1; [self _show]; } - (void)selectItem:(NSMenuItem *)i { [self selectItemAtIndex:i ? [_menu indexOfItem:i] : -1]; } - (void)selectItemWithTitle:(NSString *)t { [self selectItem:[_menu itemWithTitle:t]]; } - (BOOL)selectItemWithTag:(NSInteger)t { NSMenuItem *i = [_menu itemWithTag:t]; if (i) [self selectItem:i]; return i != nil; }
 - (NSString *)_startText { NSMutableArray *a = [NSMutableArray array]; for (NSMenuItem *i in [_menu itemArray]) [a addObject:[i isSeparatorItem] ? @"\u2500" : [[i title] stringByReplacingOccurrencesOfString:@"|" withString:@"\u00a6"]]; return [a componentsJoinedByString:@"|"]; } - (void)_items { control_text(self, TEXT_ITEMS, [self _startText]); [self _show]; }
 - (int)_part { return KIND_DROPDOWN; } - (void)_show { if (_chosen >= 0) control_set(self, SET_STATE, _chosen); } - (NSSize)intrinsicContentSize { CGFloat w = 40; for (NSString *t in [self itemTitles]) w = fmax(w, [t sizeWithAttributes:[NSDictionary dictionaryWithObject:[self font] forKey:NSFontAttributeName]].width); return NSMakeSize(ceil(w) + 44, 30); }
-- (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] != ACTION_CHANGE || e->v[1] < 0 || e->v[1] >= [_menu numberOfItems]) return; NSMenuItem *i = [_menu itemAtIndex:e->v[1]]; if ([i isSeparatorItem]) { [self _show]; return; } _chosen = e->v[1]; if ([i action]) [NSApp sendAction:[i action] to:[i target] from:i]; else [self sendAction:_action to:_target]; }
+- (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] != ACTION_CHANGE || e->v[1] < 0 || e->v[1] >= [_menu numberOfItems]) return; NSMenuItem *i = [_menu itemAtIndex:e->v[1]]; if ([i isSeparatorItem]) { [self _show]; return; } _chosen = e->v[1]; [self _store]; if ([i action]) [NSApp sendAction:[i action] to:[i target] from:i]; else [self sendAction:_action to:_target]; }
 @end
 
 @implementation NSBox { NSString *_title; NSView *_inner; NSUInteger _type, _place; }
+- (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _type = (NSUInteger)[c decodeIntegerForKey:@"NSBoxType"]; _place = (NSUInteger)[c decodeIntegerForKey:@"NSTitlePosition"]; NSCell *t = [c decodeObjectForKey:@"NSTitleCell"]; [self setTitle:_place && [t isKindOfClass:[NSCell class]] ? [t stringValue] : @""]; NSView *v = [c decodeObjectForKey:@"NSContentView"]; if (v) { [_inner removeFromSuperview]; [_inner release]; _inner = [v retain]; } } return self; }
 - (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _title = @"Box"; NSView *v = [[[NSView alloc] init] autorelease]; [self setContentView:v]; } return self; } - (void)dealloc { [_title release]; [_inner release]; [super dealloc]; }
 - (NSString *)title { return _title; } - (void)setTitle:(NSString *)t { [_title autorelease]; _title = [t copy]; control_text(self, TEXT_TEXT, _place ? t : @""); } VALUE(NSUInteger, boxType, setBoxType, _type) - (NSUInteger)titlePosition { return _place; } - (void)setTitlePosition:(NSUInteger)p { _place = p; }
 - (NSView *)contentView { return _inner; } - (void)setContentView:(NSView *)v { if (v == _inner) return; [_inner removeFromSuperview]; [_inner release]; _inner = [v retain]; if (!v) return; [v setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable]; [v setFrame:NSInsetRect(NSMakeRect(0, 0, _frame.size.width, fmax(0, _frame.size.height - 16)), 8, 6)]; [self addSubview:v]; }

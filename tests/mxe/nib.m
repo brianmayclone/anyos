@@ -1,0 +1,110 @@
+// Interface files. The test writes one by itself, so that it needs no file of
+// another program.
+#import <AppKit/AppKit.h>
+#include <stdio.h>
+
+static int checks, failures;
+#define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
+
+// ---- Writer of the compact format
+
+@interface Ref : NSObject
+@property NSUInteger at;
+@end
+@implementation Ref
+@end
+static NSMutableArray *objects; // class, key, value, key, value, ...
+static Ref *ref(NSUInteger i) { Ref *r = [Ref new]; r.at = i; return r; }
+static Ref *add(NSArray *o) { [objects addObject:[o mutableCopy]]; return ref(objects.count - 1); }
+static Ref *text(NSString *s) { return add(@[@"NSString", @"NS.bytes", [s dataUsingEncoding:NSUTF8StringEncoding]]); }
+static Ref *list(NSString *type, NSArray *members) { NSMutableArray *o = [NSMutableArray arrayWithObject:type]; for (id m in members) { [o addObject:@"UINibEncoderEmptyKey"]; [o addObject:m]; } return add(o); }
+static void set(Ref *r, NSString *k, id v) { [objects[r.at] addObject:k]; [objects[r.at] addObject:v]; }
+static void word(NSMutableData *d, NSUInteger v) { uint32_t x = (uint32_t)v; [d appendBytes:&x length:4]; }
+static void number(NSMutableData *d, NSUInteger v) { do { uint8_t c = v & 127; v >>= 7; if (!v) c |= 128; [d appendBytes:&c length:1]; } while (v); }
+static NSUInteger place(NSMutableArray *names, NSString *n) { NSUInteger i = [names indexOfObject:n]; if (i == NSNotFound) { i = names.count; [names addObject:n]; } return i; }
+static NSData *archive(void) {
+  NSMutableArray *keys = [NSMutableArray array], *classes = [NSMutableArray array]; NSMutableData *o = [NSMutableData data], *k = [NSMutableData data], *v = [NSMutableData data], *c = [NSMutableData data]; NSUInteger values = 0;
+  for (NSArray *x in objects) {
+    number(o, place(classes, x[0])); number(o, values); number(o, x.count / 2); values += x.count / 2;
+    for (NSUInteger i = 1; i < x.count; i += 2) {
+      id w = x[i + 1]; number(v, place(keys, x[i])); uint8_t kind;
+      if ([w isKindOfClass:[Ref class]]) { kind = 10; [v appendBytes:&kind length:1]; word(v, [w at]); }
+      else if ([w isKindOfClass:[NSData class]]) { kind = 8; [v appendBytes:&kind length:1]; number(v, [w length]); [v appendData:w]; }
+      else if ([w isKindOfClass:[NSNull class]]) { kind = 9; [v appendBytes:&kind length:1]; }
+      else if (!strcmp([w objCType], "d")) { kind = 7; double n = [w doubleValue]; [v appendBytes:&kind length:1]; [v appendBytes:&n length:8]; }
+      else { kind = 2; [v appendBytes:&kind length:1]; word(v, (NSUInteger)[w longLongValue]); }
+    }
+  }
+  for (NSString *s in keys) { number(k, s.length); [k appendBytes:s.UTF8String length:s.length]; }
+  for (NSString *s in classes) { number(c, s.length + 1); number(c, 0); [c appendBytes:s.UTF8String length:s.length + 1]; }
+  NSMutableData *all = [NSMutableData dataWithBytes:"NIBArchive" length:10]; word(all, 1); word(all, 9); NSUInteger at = 50;
+  word(all, objects.count); word(all, at); at += o.length; word(all, keys.count); word(all, at); at += k.length; word(all, values); word(all, at); at += v.length; word(all, classes.count); word(all, at);
+  [all appendData:o]; [all appendData:k]; [all appendData:v]; [all appendData:c]; return all;
+}
+
+// ---- The classes the file names
+
+@interface Panel : NSView
+@end
+@implementation Panel
+@end
+@interface Controller : NSObject
+@property (strong) NSWindow *window;
+@property (assign) NSTextField *field;
+@property (assign) Panel *panel;
+@property int awake, pressed;
+@end
+@implementation Controller
+- (void)awakeFromNib { self.awake++; CHECK(self.window && self.field); }
+- (void)press:(id)s { self.pressed++; }
+@end
+
+static Ref *view(NSString *type, NSString *frame, Ref *cell) { Ref *r = add(@[type, @"NSFrame", text(frame), @"NSvFlags", @0x100]); if (cell) set(r, @"NSCell", cell); return r; }
+static NSData *file(void) {
+  objects = [NSMutableArray array]; Ref *root = add(@[@"NSObject"]), *data = add(@[@"NSIBObjectData"]), *owner = add(@[@"NSCustomObject", @"NSClassName", text(@"Controller")]); set(root, @"IB.objectdata", data);
+  Ref *button = view(@"NSButton", @"{{20, 20}, {90, 30}}", add(@[@"NSButtonCell", @"NSCellFlags", @0x04000000, @"NSButtonFlags", @0x00800000, @"NSAuxButtonType", @7, @"NSContents", text(@"Press")]));
+  Ref *check = view(@"NSButton", @"{{20, 60}, {90, 20}}", add(@[@"NSButtonCell", @"NSCellFlags", @((int32_t)0x80000000), @"NSAuxButtonType", @3, @"NSContents", text(@"Check")]));
+  Ref *field = view(@"NSTextField", @"{{20, 90}, {200, 24}}", add(@[@"NSTextFieldCell", @"NSCellFlags", @0x10600000, @"NSContents", text(@"Grüße"), @"NSPlaceholderString", text(@"Name")]));
+  Ref *off = view(@"NSTextField", @"{{20, 120}, {200, 24}}", add(@[@"NSTextFieldCell", @"NSCellFlags", @0x20000000, @"NSContents", text(@"Off")]));
+  Ref *menu = add(@[@"NSMenu", @"NSTitle", text(@"")]), *second = add(@[@"NSMenuItem", @"NSTitle", text(@"Second"), @"NSTag", @7]);
+  // An item can have a picture only, and then has no title.
+  set(menu, @"NSMenuItems", list(@"NSArray", @[add(@[@"NSMenuItem", @"NSTitle", text(@"First")]), second, add(@[@"NSMenuItem"])]));
+  Ref *popup = view(@"NSPopUpButton", @"{{120, 20}, {120, 30}}", add(@[@"NSPopUpButtonCell", @"NSMenu", menu, @"NSMenuItem", second]));
+  Ref *stepper = view(@"NSStepper", @"{{250, 20}, {20, 30}}", add(@[@"NSStepperCell", @"NSValue", @4.0, @"NSMinValue", @1.0, @"NSMaxValue", @9.0, @"NSIncrement", @2.0]));
+  Ref *parts = view(@"NSSegmentedControl", @"{{250, 60}, {120, 24}}", add(@[@"NSSegmentedCell", @"NSSelectedSegment", @1, @"NSSegmentImages", list(@"NSArray", @[add(@[@"NSSegmentItem", @"NSSegmentItemLabel", text(@"A")]), add(@[@"NSSegmentItem", @"NSSegmentItemLabel", text(@"B")])])]));
+  Ref *one = add(@[@"NSTabViewItem", @"NSLabel", text(@"One"), @"NSView", view(@"NSView", @"{{0, 0}, {10, 10}}", nil)]), *two = add(@[@"NSTabViewItem", @"NSLabel", text(@"Two"), @"NSView", view(@"NSView", @"{{0, 0}, {10, 10}}", nil)]);
+  Ref *tabs = view(@"NSTabView", @"{{20, 150}, {200, 100}}", nil); set(tabs, @"NSTabViewItems", list(@"NSMutableArray", @[one, two])); set(tabs, @"NSSelectedTabViewItem", two);
+  Ref *panel = add(@[@"NSCustomView", @"NSClassName", text(@"Panel"), @"NSFrame", text(@"{{250, 150}, {60, 50}}"), @"NSvFlags", @0x112]);
+  Ref *strange = view(@"NSNobodyKnowsThisView", @"{{320, 150}, {30, 30}}", nil);
+  Ref *content = view(@"NSView", @"{{0, 0}, {400, 300}}", nil); set(content, @"NSSubviews", list(@"NSArray", @[button, check, field, off, popup, stepper, parts, tabs, panel, strange]));
+  Ref *window = add(@[@"NSWindowTemplate", @"NSWindowClass", text(@"NSWindow"), @"NSWindowTitle", text(@"From a file"), @"NSWindowStyleMask", @15, @"NSWindowRect", text(@"{{100, 100}, {400, 300}}"), @"NSWTFlags", @0x40000000, @"NSWindowView", content]);
+  Ref *defaults = add(@[@"NSUserDefaultsController"]); NSMutableArray *links = [NSMutableArray array];
+  for (NSArray *l in @[@[@"window", window], @[@"field", field], @[@"panel", panel], @[@"noSuchOutlet", panel]]) [links addObject:add(@[@"NSNibOutletConnector", @"NSSource", owner, @"NSDestination", l[1], @"NSLabel", text(l[0])])];
+  [links addObject:add(@[@"NSNibControlConnector", @"NSSource", button, @"NSDestination", owner, @"NSLabel", text(@"press:")])];
+  [links addObject:add(@[@"NSNibBindingConnector", @"NSSource", check, @"NSDestination", defaults, @"NSBinding", text(@"value"), @"NSKeyPath", text(@"values.MXENibCheck")])];
+  set(data, @"NSRoot", owner); set(data, @"NSConnections", list(@"NSArray", links)); set(data, @"NSObjectsKeys", list(@"NSArray", @[window, content, button])); set(data, @"NSObjectsValues", list(@"NSArray", @[owner, window, content])); return archive();
+}
+
+int main(void) { @autoreleasepool {
+  [NSApplication sharedApplication]; NSUserDefaults *d = NSUserDefaults.standardUserDefaults; [d setBool:NO forKey:@"MXENibCheck"];
+  NSData *f = file(); Controller *c = [Controller new]; NSArray *top = nil; CHECK([[[NSNib alloc] initWithNibData:f bundle:nil] instantiateWithOwner:c topLevelObjects:&top]);
+  CHECK(c.awake == 1); CHECK(top.count == 1 && top[0] == c.window); CHECK([c.window.title isEqual:@"From a file"]); CHECK(NSEqualSizes([c.window.contentView frame].size, NSMakeSize(400, 300))); CHECK(!c.window.visible); CHECK(!c.window.releasedWhenClosed);
+  NSArray *v = [c.window.contentView subviews]; CHECK(v.count == 10); if (v.count != 10) return 1;
+  NSButton *button = v[0], *check = v[1]; CHECK([button.title isEqual:@"Press"]); [button performClick:nil]; CHECK(c.pressed == 1);
+  CHECK([check.title isEqual:@"Check"]); CHECK(check.state == NSControlStateValueOff); // the preference wins over the file
+  [d setBool:NO forKey:@"MXENibCheck"]; [check performClick:nil]; CHECK([d boolForKey:@"MXENibCheck"]); [[NSUserDefaultsController.sharedUserDefaultsController values] setValue:@NO forKey:@"MXENibCheck"]; CHECK(check.state == NSControlStateValueOff);
+  CHECK(v[2] == c.field); CHECK([c.field.stringValue isEqual:@"Grüße"]); CHECK([c.field.placeholderString isEqual:@"Name"]); CHECK(c.field.editable && c.field.enabled); CHECK(NSEqualRects(c.field.frame, NSMakeRect(20, 90, 200, 24))); CHECK(![v[3] isEnabled] && ![v[3] isEditable]);
+  NSPopUpButton *p = v[4]; CHECK(p.numberOfItems == 3); CHECK(p.indexOfSelectedItem == 1); CHECK([p.titleOfSelectedItem isEqual:@"Second"]); CHECK(p.selectedTag == 7); CHECK([[p itemAtIndex:2].title isEqual:@""]);
+  NSStepper *s = v[5]; CHECK(s.doubleValue == 4 && s.minValue == 1 && s.maxValue == 9 && s.increment == 2);
+  NSSegmentedControl *g = v[6]; CHECK(g.segmentCount == 2 && g.selectedSegment == 1); CHECK([[g labelForSegment:0] isEqual:@"A"]);
+  NSTabView *t = v[7]; CHECK(t.tabViewItems.count == 2); CHECK([t.selectedTabViewItem.label isEqual:@"Two"]); [t selectTabViewItemAtIndex:0]; CHECK([t.selectedTabViewItem.label isEqual:@"One"]); CHECK(t.tabViewItems[0].view.superview == t && !t.tabViewItems[1].view.superview);
+  CHECK([v[8] isKindOfClass:[Panel class]] && v[8] == c.panel); CHECK(c.panel.autoresizingMask == (NSViewWidthSizable | NSViewHeightSizable)); CHECK([v[9] isKindOfClass:[NSView class]]);
+
+  // A window controller loads its file when the window is needed.
+  NSString *n = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"mxe-%d", getpid()]], *path = [n stringByAppendingPathExtension:@"nib"]; CHECK([f writeToFile:path atomically:YES]);
+  Controller *o = [Controller new]; NSWindowController *w = [[NSWindowController alloc] initWithWindowNibName:n owner:o]; CHECK(!w.windowLoaded && !o.window); (void)w.window; CHECK(w.windowLoaded && o.window); [NSFileManager.defaultManager removeItemAtPath:path error:NULL]; CHECK(![[NSNib alloc] initWithNibNamed:n bundle:nil]);
+
+  // A file that was cut off is refused.
+  int taken = 0; fclose(stderr); for (NSUInteger i = 0; i < f.length; i++) @autoreleasepool { taken += [[[NSNib alloc] initWithNibData:[f subdataWithRange:NSMakeRange(0, i)] bundle:nil] instantiateWithOwner:nil topLevelObjects:NULL]; } CHECK(!taken);
+  [d removeObjectForKey:@"MXENibCheck"]; printf("%d checks, %d failures\n", checks, failures); return failures != 0;
+} }

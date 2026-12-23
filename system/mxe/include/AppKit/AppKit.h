@@ -8,3 +8,5 @@
 #import <AppKit/NSEvents.h>
 #import <AppKit/NSViews.h>
 #import <AppKit/NSControls.h>
+#import <AppKit/NSNibs.h>
+#import <AppKit/NSLayouts.h>

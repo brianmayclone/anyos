@@ -16,6 +16,7 @@
 }
 // The control of libanyui that shows this view, and the text to begin with.
 - (int)_kind;
+- (void)_nib:(NSCoder *)c;
 - (NSString *)_startText;
 // The control exists now: hand over its properties.
 - (void)_describe;
@@ -42,3 +43,15 @@ PRIVATE void menu_changed(void);
 PRIVATE NSEventModifierFlags modifiers(int m);
 PRIVATE void control_set(NSView *v, int what, int64_t value);
 PRIVATE void control_text(NSView *v, int what, NSString *t);
+@interface NSMenu (Nib)
+- (BOOL)_isMain;
+@end
+@interface NSControl () { @public id _target, _value; SEL _action; BOOL _disabled, _continuous; NSFont *_font; NSTextAlignment _alignment; }
+- (int)_part; // the control, unless the subclass draws by itself
+- (void)_type;
+- (void)_show;
+- (void)_adopt:(NSCell *)c;
+@end
+@interface NSControl (MXEBindings)
+- (void)_store; // to the values it is bound to
+@end

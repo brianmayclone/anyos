@@ -69,7 +69,7 @@ typedef NS_ENUM(NSUInteger, NSButtonType) { NSButtonTypeMomentaryLight, NSButton
 @interface NSPopUpButton : NSButton
 - (instancetype)initWithFrame:(NSRect)r pullsDown:(BOOL)p;
 @property (strong, nullable) NSMenu *menu;
-@property (readonly) NSInteger numberOfItems, indexOfSelectedItem;
+@property (readonly) NSInteger numberOfItems, indexOfSelectedItem, selectedTag;
 @property (readonly, copy) NSArray<NSString *> *itemTitles;
 @property (readonly, copy) NSArray<NSMenuItem *> *itemArray;
 @property (readonly, nullable) NSMenuItem *selectedItem;

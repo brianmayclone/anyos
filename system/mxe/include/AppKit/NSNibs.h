@@ -1,0 +1,98 @@
+/* Part of the macOS interface that MXE provides. Written from the public
+   documentation. */
+#pragma once
+#import <AppKit/NSControls.h>
+NS_ASSUME_NONNULL_BEGIN
+typedef NSString *NSNibName;
+@interface NSNib : NSObject <NSCoding>
+- (nullable instancetype)initWithNibNamed:(NSNibName)n bundle:(nullable NSBundle *)b;
+- (instancetype)initWithNibData:(NSData *)d bundle:(nullable NSBundle *)b;
+- (BOOL)instantiateWithOwner:(nullable id)o topLevelObjects:(NSArray *_Nullable *_Nullable)t;
+@end
+@interface NSBundle (NSNibLoading)
+- (BOOL)loadNibNamed:(NSNibName)n owner:(nullable id)o topLevelObjects:(NSArray *_Nullable *_Nullable)t;
++ (BOOL)loadNibNamed:(NSString *)n owner:(id)o;
+@end
+@interface NSObject (NSNibAwaking)
+- (void)awakeFromNib;
+@end
+
+@interface NSWindowController : NSResponder
+- (instancetype)initWithWindow:(nullable NSWindow *)w; - (instancetype)initWithWindowNibName:(NSNibName)n; - (instancetype)initWithWindowNibName:(NSNibName)n owner:(id)o;
+@property (strong, nullable) NSWindow *window;
+@property (assign, nullable) id document;
+@property (readonly, copy, nullable) NSNibName windowNibName;
+@property (readonly, getter=isWindowLoaded) BOOL windowLoaded;
+- (void)showWindow:(nullable id)s; - (void)close; - (void)loadWindow; - (void)windowDidLoad; - (void)windowWillLoad;
+@end
+@interface NSViewController : NSResponder
+- (instancetype)initWithNibName:(nullable NSNibName)n bundle:(nullable NSBundle *)b;
+@property (strong) NSView *view;
+@property (readonly, copy, nullable) NSNibName nibName;
+@property (readonly, strong, nullable) NSBundle *nibBundle;
+@property (copy, nullable) NSString *title;
+@property (strong, nullable) id representedObject;
+@property (readonly, getter=isViewLoaded) BOOL viewLoaded;
+- (void)loadView; - (void)viewDidLoad; - (void)viewWillAppear; - (void)viewDidAppear; - (void)viewWillDisappear; - (void)viewDidDisappear;
+@end
+
+/* A cell keeps the values of a control. Controls are drawn by the desktop, so
+   a cell of a control passes changes on to it. */
+@interface NSCell : NSObject <NSCoding, NSCopying>
+@property (assign, nullable) NSView *controlView;
+@property (strong, nullable) id objectValue, representedObject;
+@property (copy, nullable) NSString *title, *stringValue;
+@property (strong, nullable) NSFont *font;
+@property (strong, nullable) NSMenu *menu;
+@property (strong, nullable) id formatter;
+@property NSControlStateValue state;
+@property NSTextAlignment alignment;
+@property NSInteger tag;
+@property (assign, nullable) id target;
+@property (nullable) SEL action;
+@property (getter=isEnabled) BOOL enabled;
+@property (getter=isEditable) BOOL editable;
+@property (getter=isSelectable) BOOL selectable;
+@property (getter=isBordered) BOOL bordered;
+@property (getter=isBezeled) BOOL bezeled;
+@property (getter=isHighlighted) BOOL highlighted;
+- (instancetype)initTextCell:(NSString *)s;
+@end
+@interface NSActionCell : NSCell
+@end
+@interface NSTextFieldCell : NSActionCell
+@property (copy, nullable) NSColor *textColor, *backgroundColor;
+@property (copy, nullable) NSString *placeholderString;
+@property BOOL drawsBackground;
+@end
+@interface NSButtonCell : NSActionCell
+@property (copy, nullable) NSString *keyEquivalent;
+@end
+@interface NSPopUpButtonCell : NSButtonCell
+@end
+@interface NSControl (NSCells)
+@property (strong, nullable) NSCell *cell;
++ (nullable Class)cellClass;
+@end
+
+@interface NSStepper : NSControl
+@property double minValue, maxValue, increment;
+@property BOOL valueWraps, autorepeat;
+@end
+@interface NSSegmentedControl : NSControl
+@property NSInteger segmentCount, selectedSegment;
+- (void)setLabel:(NSString *)l forSegment:(NSInteger)i; - (nullable NSString *)labelForSegment:(NSInteger)i; - (void)setSelected:(BOOL)y forSegment:(NSInteger)i; - (BOOL)isSelectedForSegment:(NSInteger)i;
+@end
+@interface NSTabViewItem : NSObject <NSCoding>
+- (instancetype)initWithIdentifier:(nullable id)i;
+@property (strong, nullable) id identifier;
+@property (copy) NSString *label;
+@property (strong, nullable) NSView *view;
+@end
+@interface NSTabView : NSView
+@property (copy) NSArray<NSTabViewItem *> *tabViewItems;
+@property (readonly, nullable) NSTabViewItem *selectedTabViewItem;
+@property (assign, nullable) id delegate;
+- (void)addTabViewItem:(NSTabViewItem *)i; - (void)selectTabViewItem:(nullable NSTabViewItem *)i; - (void)selectTabViewItemAtIndex:(NSInteger)n;
+@end
+NS_ASSUME_NONNULL_END

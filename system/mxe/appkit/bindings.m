@@ -1,0 +1,48 @@
+// Bindings: a value of a control follows a value of the program, and back.
+#import "view.h"
+NAMED(NSValueBinding, "value") NAMED(NSEnabledBinding, "enabled") NAMED(NSHiddenBinding, "hidden") NAMED(NSSelectedTagBinding, "selectedTag") NAMED(NSSelectedIndexBinding, "selectedIndex") NAMED(NSTitleBinding, "title") NAMED(NSValueTransformerNameBindingOption, "NSValueTransformerName")
+
+@interface MXEDefaults : NSObject // the preferences as an object with values
+@end
+@implementation MXEDefaults
+- (id)valueForKey:(NSString *)k { return [[NSUserDefaults standardUserDefaults] objectForKey:k]; }
+- (void)setValue:(id)v forKey:(NSString *)k { [self willChangeValueForKey:k]; if (v) [[NSUserDefaults standardUserDefaults] setObject:v forKey:k]; else [[NSUserDefaults standardUserDefaults] removeObjectForKey:k]; [self didChangeValueForKey:k]; }
+@end
+@implementation NSUserDefaultsController { MXEDefaults *_values; }
++ (NSUserDefaultsController *)sharedUserDefaultsController { static NSUserDefaultsController *c; static dispatch_once_t o; dispatch_once(&o, ^{ c = [[NSUserDefaultsController alloc] init]; }); return c; }
+- (id)init { if ((self = [super init])) _values = [[MXEDefaults alloc] init]; return self; } - (void)dealloc { [_values release]; [super dealloc]; }
+- (id)initWithCoder:(NSCoder *)c { [self release]; return [[NSUserDefaultsController sharedUserDefaultsController] retain]; } - (void)encodeWithCoder:(NSCoder *)c { } - (NSUserDefaults *)defaults { return [NSUserDefaults standardUserDefaults]; } - (id)values { return _values; } - (void)save:(id)s { } - (BOOL)appliesImmediately { return YES; } - (void)setAppliesImmediately:(BOOL)y { }
+@end
+
+@interface MXEBinding : NSObject { @public id _owner, _object; NSString *_name, *_path; NSDictionary *_options; id _transformer; BOOL _busy; }
+@end
+@implementation MXEBinding
+- (void)dealloc { [_object removeObserver:self forKeyPath:_path]; [_object release]; [_name release]; [_path release]; [_options release]; [_transformer release]; [super dealloc]; }
+- (void)show {
+  if (_busy) return; _busy = YES; @try { id v = [_object valueForKeyPath:_path]; if (_transformer) v = [_transformer transformedValue:v];
+    if ([_name isEqual:NSValueBinding]) { if ([_owner isKindOfClass:[NSButton class]] && ![_owner isKindOfClass:[NSPopUpButton class]]) [_owner setState:[v integerValue]]; else [_owner setObjectValue:v]; }
+    else if ([_name isEqual:NSSelectedTagBinding] && [_owner respondsToSelector:@selector(selectItemWithTag:)]) [_owner selectItemWithTag:[v integerValue]]; else if ([_name isEqual:NSSelectedIndexBinding] && [_owner respondsToSelector:@selector(selectItemAtIndex:)]) [_owner selectItemAtIndex:[v integerValue]]; else if ([_name hasPrefix:NSEnabledBinding] || [_name isEqual:NSHiddenBinding]) [_owner setValue:[NSNumber numberWithBool:[v boolValue]] forKey:[_name hasPrefix:NSEnabledBinding] ? @"enabled" : @"hidden"]; else [_owner setValue:v forKey:_name];
+  } @catch (NSException *x) { if (getenv("MXE_DEBUG")) NSLog(@"binding %@: %@", _name, x); } @finally { _busy = NO; }
+}
+- (void)store { if (_busy) return; id v; if ([_name isEqual:NSValueBinding]) { v = [_owner objectValue]; if ([_owner isKindOfClass:[NSTextField class]] && [[_object valueForKeyPath:_path] isKindOfClass:[NSNumber class]]) v = [NSNumber numberWithDouble:[_owner doubleValue]]; } else if ([_name isEqual:NSSelectedTagBinding]) v = [NSNumber numberWithInteger:[(NSPopUpButton *)_owner selectedTag]]; else if ([_name isEqual:NSSelectedIndexBinding]) v = [NSNumber numberWithInteger:[(NSPopUpButton *)_owner indexOfSelectedItem]]; else return; if (_transformer) { if (![[_transformer class] allowsReverseTransformation]) return; v = [_transformer reverseTransformedValue:v]; } _busy = YES; @try { [_object setValue:v forKeyPath:_path]; } @finally { _busy = NO; } }
+- (void)observeValueForKeyPath:(NSString *)k ofObject:(id)o change:(NSDictionary *)c context:(void *)x { [self show]; }
+@end
+static char bindings_key;
+@implementation NSObject (NSKeyValueBindingCreation)
+- (void)bind:(NSString *)b toObject:(id)o withKeyPath:(NSString *)k options:(NSDictionary *)d {
+  if (!o || !k) return; [self unbind:b]; NSMutableDictionary *all = objc_getAssociatedObject(self, &bindings_key); if (!all) { all = [NSMutableDictionary dictionary]; objc_setAssociatedObject(self, &bindings_key, all, OBJC_ASSOCIATION_RETAIN); } MXEBinding *n = [[[MXEBinding alloc] init] autorelease]; n->_owner = self; n->_object = [o retain]; n->_name = [b copy]; n->_path = [k copy]; n->_options = [d copy];
+  NSString *t = [d objectForKey:NSValueTransformerNameBindingOption]; Class c = NSClassFromString(@"NSValueTransformer"); if (t && [c respondsToSelector:@selector(valueTransformerForName:)]) n->_transformer = [[c performSelector:@selector(valueTransformerForName:) withObject:t] retain]; [o addObserver:n forKeyPath:k options:0 context:NULL]; [all setObject:n forKey:b]; [n show];
+}
+- (void)unbind:(NSString *)b { [(NSMutableDictionary *)objc_getAssociatedObject(self, &bindings_key) removeObjectForKey:b]; }
+- (NSDictionary *)infoForBinding:(NSString *)b { MXEBinding *n = [(NSDictionary *)objc_getAssociatedObject(self, &bindings_key) objectForKey:b]; return n ? [NSDictionary dictionaryWithObjectsAndKeys:n->_object, @"NSObservedObject", n->_path, @"NSObservedKeyPath", n->_options, @"NSOptions", nil] : nil; }
+@end
+@implementation NSControl (MXEBindings)
+- (void)_store { for (MXEBinding *b in [(NSDictionary *)objc_getAssociatedObject(self, &bindings_key) allValues]) [b store]; }
+@end
+@interface NSNibBindingConnector : NSObject { id _source, _destination; NSString *_binding, *_path; NSDictionary *_options; }
+@end
+@implementation NSNibBindingConnector
+- (id)initWithCoder:(NSCoder *)c { if ((self = [super init])) { _source = [[c decodeObjectForKey:@"NSSource"] retain]; _destination = [[c decodeObjectForKey:@"NSDestination"] retain]; _binding = [[c decodeObjectForKey:@"NSBinding"] copy]; _path = [[c decodeObjectForKey:@"NSKeyPath"] copy]; _options = [[c decodeObjectForKey:@"NSOptions"] copy]; } return self; }
+- (void)dealloc { [_source release]; [_destination release]; [_binding release]; [_path release]; [_options release]; [super dealloc]; }
+- (void)_connect { [_source bind:_binding toObject:_destination withKeyPath:_path options:_options]; }
+@end
