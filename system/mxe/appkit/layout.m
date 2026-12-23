@@ -4,12 +4,19 @@
 @implementation NSScroller { CGFloat _part; NSInteger _style; }
 - (CGFloat)knobProportion { return _part; } - (void)setKnobProportion:(CGFloat)p { _part = p; } - (NSInteger)scrollerStyle { return _style; } - (void)setScrollerStyle:(NSInteger)s { _style = s; } + (NSInteger)preferredScrollerStyle { return 1; } + (CGFloat)scrollerWidthForControlSize:(NSInteger)s scrollerStyle:(NSInteger)t { return 12; }
 @end
-@implementation NSClipView { NSView *_document; }
+@implementation NSClipView { NSView *_document; BOOL _told, _behind; }
+// A document that does not scroll by itself lies in a scroll view of the desktop, which has its bars and moves it.
+- (int)_kind { return !_document || [_document _scrollsItself] ? KIND_VIEW : KIND_SCROLL; }
+- (BOOL)_slides:(NSRect *)all { if (!_number || [self _kind] != KIND_SCROLL) return NO; NSRect d = [_document frame]; if (![self isFlipped]) d.size.height = fmax(d.size.height, _bounds.size.height); *all = d; return YES; }
+- (void)_describe { _behind = YES; [self setNeedsLayout:YES]; }
+- (void)layout { [super layout]; NSRect d; if (!_behind || ![self _slides:&d]) return; _behind = NO; control_set(self, SET_SCROLL_X, (int)lround(fmax(0, _bounds.origin.x - d.origin.x))); control_set(self, SET_SCROLL_Y, (int)lround(fmax(0, [self isFlipped] ? _bounds.origin.y - d.origin.y : NSMaxY(d) - NSMaxY(_bounds)))); }
+- (void)setBoundsOrigin:(NSPoint)p { if (NSEqualPoints(p, _bounds.origin)) return; [super setBoundsOrigin:p]; if (!_told) { _behind = YES; [self setNeedsLayout:YES]; } [_document _scrolled]; }
+- (void)_used:(const Event *)e text:(NSString *)t { NSRect d; if (e->v[0] != ACTION_CHANGE || ![self _slides:&d]) return; _told = YES; [self setBoundsOrigin:NSMakePoint(d.origin.x + e->v[3], [self isFlipped] ? d.origin.y + e->v[4] : NSMaxY(d) - e->v[4] - _bounds.size.height)]; _told = NO; }
 // A table or text scrolls by itself, so it is as large as the part that is visible.
-- (void)_fit { if ([_document _scrollsItself]) [_document setFrame:NSMakeRect(0, 0, _frame.size.width, _frame.size.height)]; } - (void)setFrameSize:(NSSize)s { [super setFrameSize:s]; [self _fit]; }
+- (void)_fit { if ([_document _scrollsItself]) [_document setFrame:NSMakeRect(0, 0, _frame.size.width, _frame.size.height)]; } - (void)setFrameSize:(NSSize)s { [super setFrameSize:s]; [self _fit]; [_document _scrolled]; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _document = [c decodeObjectForKey:@"NSDocView"]; if ([c containsValueForKey:@"NSBounds"]) [self setBoundsOrigin:[c decodeRectForKey:@"NSBounds"].origin]; } return self; }
 // The clip follows the direction of its document.
-- (BOOL)isFlipped { return [_document isFlipped]; } - (NSView *)documentView { return _document; } - (void)setDocumentView:(NSView *)v { if (v == _document) return; [_document removeFromSuperview]; _document = v; if (v) [self addSubview:v]; [self _fit]; } - (void)willRemoveSubview:(NSView *)v { if (v == _document) _document = nil; } - (NSRect)documentVisibleRect { return _document ? [_document convertRect:_bounds fromView:self] : NSZeroRect; }
+- (BOOL)isFlipped { return [_document isFlipped]; } - (NSView *)documentView { return _document; } - (void)setDocumentView:(NSView *)v { if (v == _document) return; [_document removeFromSuperview]; int k = [self _kind]; _document = v; if (_number && k != [self _kind]) [self _remake]; if (v) [self addSubview:v]; [self _fit]; } - (void)willRemoveSubview:(NSView *)v { if (v == _document) _document = nil; } - (NSRect)documentVisibleRect { return _document ? [_document convertRect:_bounds fromView:self] : NSZeroRect; }
 - (void)scrollToPoint:(NSPoint)p { NSRect d = [_document frame]; p.x = fmax(d.origin.x, fmin(p.x, NSMaxX(d) - _bounds.size.width)); p.y = fmax(d.origin.y, fmin(p.y, NSMaxY(d) - _bounds.size.height)); [self setBoundsOrigin:p]; }
 - (void)scrollWheel:(NSEvent *)e { CGFloat d = [e scrollingDeltaY] * 20; [self scrollToPoint:NSMakePoint(_bounds.origin.x, _bounds.origin.y + ([self isFlipped] ? -d : d))]; }
 @end

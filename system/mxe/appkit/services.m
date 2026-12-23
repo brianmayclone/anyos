@@ -160,6 +160,13 @@ NAMED(NSColorPanelColorDidChangeNotification, "NSColorPanelColorDidChangeNotific
 static NSColorPanel *the_panel;
 @interface MXEColour : NSControl
 @end
+@implementation NSColorWell { NSColor *_colour; BOOL _bordered; }
++ (Class)cellClass { return Nil; }
+- (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _colour = [[NSColor blackColor] retain]; _bordered = YES; } return self; } - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { NSColor *k = [c decodeObjectForKey:@"NSColor"]; [_colour release]; _colour = [k ? k : [NSColor blackColor] retain]; _bordered = YES; } return self; } - (void)dealloc { [_colour release]; [super dealloc]; }
+- (NSColor *)color { return _colour; } - (void)setColor:(NSColor *)c { if (!c) return; [_colour autorelease]; _colour = [c copy]; [self _show]; } - (id)objectValue { return _colour; } - (void)setObjectValue:(id)v { if ([v isKindOfClass:[NSColor class]]) [self setColor:v]; } VALUE(BOOL, isBordered, setBordered, _bordered) - (NSInteger)colorWellStyle { return 0; } - (void)setColorWellStyle:(NSInteger)s { } - (BOOL)isActive { return NO; } - (void)activate:(BOOL)y { } - (void)deactivate { } - (void)takeColorFrom:(id)o { [self setColor:[o color]]; }
+- (int)_part { return KIND_COLOR; } - (void)_show { control_set(self, SET_STATE, argb(_colour)); } - (NSSize)intrinsicContentSize { return NSMakeSize(44, 28); }
+- (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] != ACTION_CHANGE) return; uint32_t c = (uint32_t)e->v[1]; [_colour autorelease]; _colour = [[NSColor colorWithSRGBRed:(c >> 16 & 255) / 255. green:(c >> 8 & 255) / 255. blue:(c & 255) / 255. alpha:1] retain]; [self _store]; [self sendAction:_action to:_target]; }
+@end
 @implementation MXEColour
 - (int)_part { return KIND_COLOR; } - (void)_show { control_set(self, SET_STATE, argb([the_panel color])); }
 - (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] != ACTION_CHANGE) return; uint32_t c = (uint32_t)e->v[1]; [the_panel _took:[NSColor colorWithSRGBRed:(c >> 16 & 255) / 255. green:(c >> 8 & 255) / 255. blue:(c & 255) / 255. alpha:1]]; }
@@ -179,4 +186,21 @@ VALUE(NSLevelIndicatorStyle, levelIndicatorStyle, setLevelIndicatorStyle, _style
 - (id)initWithCompoundTypes:(NSArray *)a { return [self initWithLeftExpressions:nil rightExpressions:nil modifier:0 operators:a options:0]; } - (id)initWithLeftExpressions:(NSArray *)a rightExpressions:(NSArray *)b modifier:(NSUInteger)m operators:(NSArray *)o options:(NSUInteger)p { if ((self = [super init])) { _left = [a copy]; _right = [b copy]; _ways = [o copy]; _modifier = m; _options = p; } return self; }
 - (id)initWithCoder:(NSCoder *)c { return [super init]; } - (id)copyWithZone:(NSZone *)z { return [[[self class] alloc] initWithLeftExpressions:_left rightExpressions:_right modifier:_modifier operators:_ways options:_options]; } - (void)dealloc { [_left release]; [_right release]; [_ways release]; [_now release]; [super dealloc]; }
 - (NSArray *)templateViews { return [NSArray array]; } - (double)matchForPredicate:(NSPredicate *)p { return 0; } - (void)setPredicate:(NSPredicate *)p { [p retain]; [_now release]; _now = p; } - (NSPredicate *)predicateWithSubpredicates:(NSArray *)a { return _now; }
+@end
+
+// Date and time, in the control of the desktop. Its value holds minutes to years in one number.
+@implementation NSDatePickerCell { @public NSDate *_least, *_most; NSUInteger _parts; }
+- (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _parts = (NSUInteger)[c decodeIntegerForKey:@"NSDatePickerElements"]; _least = [[c decodeObjectForKey:@"NSMinDate"] retain]; _most = [[c decodeObjectForKey:@"NSMaxDate"] retain]; } return self; } - (void)dealloc { [_least release]; [_most release]; [super dealloc]; }
+@end
+@implementation NSDatePicker { NSDate *_date, *_least, *_most; NSCalendar *_calendar; NSTimeZone *_zone; NSUInteger _parts, _style, _mode; id _delegate; }
++ (Class)cellClass { return [NSDatePickerCell class]; }
+- (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _date = [[NSDate date] retain]; _parts = NSDatePickerElementFlagYearMonthDay | NSDatePickerElementFlagHourMinute; } return self; } - (void)dealloc { [_date release]; [_least release]; [_most release]; [_calendar release]; [_zone release]; [super dealloc]; }
+- (void)_adopt:(NSCell *)c { [super _adopt:c]; if (![c isKindOfClass:[NSDatePickerCell class]]) return; NSDatePickerCell *d = (NSDatePickerCell *)c; if (d->_parts) _parts = d->_parts; [self setMinDate:d->_least]; [self setMaxDate:d->_most]; id v = [c objectValue]; if ([v isKindOfClass:[NSDate class]]) [self setDateValue:v]; }
+- (NSCalendar *)_gregorian { NSCalendar *g = [[[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian] autorelease]; if (_zone) [g setTimeZone:_zone]; return g; }
+- (NSDate *)dateValue { return _date; } - (void)setDateValue:(NSDate *)d { if (!d) return; if (_least && [d compare:_least] == NSOrderedAscending) d = _least; if (_most && [d compare:_most] == NSOrderedDescending) d = _most; [_date autorelease]; _date = [d copy]; [self _show]; } - (id)objectValue { return _date; } - (void)setObjectValue:(id)v { if ([v isKindOfClass:[NSDate class]]) [self setDateValue:v]; }
+- (NSDate *)minDate { return _least; } - (void)setMinDate:(NSDate *)d { [_least autorelease]; _least = [d copy]; } - (NSDate *)maxDate { return _most; } - (void)setMaxDate:(NSDate *)d { [_most autorelease]; _most = [d copy]; } - (NSCalendar *)calendar { return _calendar; } - (void)setCalendar:(NSCalendar *)c { [_calendar autorelease]; _calendar = [c copy]; } - (NSTimeZone *)timeZone { return _zone; } - (void)setTimeZone:(NSTimeZone *)z { [_zone autorelease]; _zone = [z copy]; [self _show]; }
+- (NSUInteger)datePickerElements { return _parts; } - (void)setDatePickerElements:(NSUInteger)p { _parts = p; control_text(self, TEXT_TEXT, [self _startText]); } VALUE(NSUInteger, datePickerStyle, setDatePickerStyle, _style) VALUE(NSUInteger, datePickerMode, setDatePickerMode, _mode) VALUE(id, delegate, setDelegate, _delegate)
+- (int)_part { return KIND_DATE; } - (NSString *)_startText { return !(_parts & 0xc0) ? @"time" : !(_parts & 0x0c) ? @"date" : @"datetime"; } - (NSSize)intrinsicContentSize { return NSMakeSize([[self _startText] isEqual:@"datetime"] ? 190 : 130, 30); }
+- (void)_show { NSDateComponents *c = [[self _gregorian] components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay | NSCalendarUnitHour | NSCalendarUnitMinute fromDate:_date]; control_set(self, SET_STATE, (uint32_t)([c minute] | [c hour] << 6 | [c day] << 11 | [c month] << 16 | ([c year] & 0xfff) << 20)); }
+- (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] != ACTION_CHANGE) return; uint32_t v = (uint32_t)e->v[1]; NSDateComponents *c = [[[NSDateComponents alloc] init] autorelease]; [c setMinute:v & 63]; [c setHour:v >> 6 & 31]; [c setDay:v >> 11 & 31]; [c setMonth:v >> 16 & 15]; [c setYear:v >> 20]; NSDate *d = [[self _gregorian] dateFromComponents:c]; if (!d) return; [self setDateValue:d]; [self _store]; [self sendAction:_action to:_target]; }
 @end

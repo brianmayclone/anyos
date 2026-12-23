@@ -133,6 +133,8 @@ static BOOL number(const uint8_t **p, const uint8_t *end, NSUInteger *v) { *v = 
 
 @implementation NSArray (MXEIndexes)
 - (NSArray *)objectsAtIndexes:(NSIndexSet *)s { CHECK_NIL(s); NSMutableArray *a = [NSMutableArray arrayWithCapacity:[s count]]; [s enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) { [a addObject:[self objectAtIndex:i]]; }]; return a; }
+- (NSUInteger)indexOfObjectAtIndexes:(NSIndexSet *)s options:(NSEnumerationOptions)o passingTest:(NS_NOESCAPE BOOL (^)(id o, NSUInteger i, BOOL *stop))b { __block NSUInteger at = NSNotFound; [self enumerateObjectsAtIndexes:s options:o usingBlock:^(id x, NSUInteger i, BOOL *stop) { if (b(x, i, stop)) { at = i; *stop = YES; } }]; return at; }
+- (NSIndexSet *)indexesOfObjectsAtIndexes:(NSIndexSet *)s options:(NSEnumerationOptions)o passingTest:(NS_NOESCAPE BOOL (^)(id o, NSUInteger i, BOOL *stop))b { NSMutableIndexSet *r = [NSMutableIndexSet indexSet]; [self enumerateObjectsAtIndexes:s options:o usingBlock:^(id x, NSUInteger i, BOOL *stop) { if (b(x, i, stop)) [r addIndex:i]; }]; return r; }
 - (NSIndexSet *)indexesOfObjectsPassingTest:(NS_NOESCAPE BOOL (^)(id o, NSUInteger i, BOOL *stop))b { return [self indexesOfObjectsWithOptions:0 passingTest:b]; }
 - (NSIndexSet *)indexesOfObjectsWithOptions:(NSEnumerationOptions)o passingTest:(NS_NOESCAPE BOOL (^)(id o, NSUInteger i, BOOL *stop))b {
   NSMutableIndexSet *s = [NSMutableIndexSet indexSet]; [self enumerateObjectsWithOptions:o & NSEnumerationReverse usingBlock:^(id x, NSUInteger i, BOOL *stop) { if (b(x, i, stop)) [s addIndex:i]; }]; return s;

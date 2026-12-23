@@ -65,7 +65,7 @@ typedef NS_ENUM(NSUInteger, NSBackingStoreType) { NSBackingStoreRetained, NSBack
 - (BOOL)makeFirstResponder:(nullable NSResponder *)r;
 - (void)makeKeyAndOrderFront:(nullable id)s; - (void)orderFront:(nullable id)s; - (void)orderFrontRegardless; - (void)orderBack:(nullable id)s; - (void)orderOut:(nullable id)s; - (void)makeKeyWindow; - (void)makeMainWindow;
 - (void)close; - (void)performClose:(nullable id)s; - (void)center; - (void)setFrame:(NSRect)r display:(BOOL)d; - (void)setFrame:(NSRect)r display:(BOOL)d animate:(BOOL)a; - (void)setContentSize:(NSSize)s; - (void)setFrameOrigin:(NSPoint)p; - (void)setFrameTopLeftPoint:(NSPoint)p;
-- (void)sendEvent:(NSEvent *)e; - (void)display; - (void)displayIfNeeded; - (NSPoint)mouseLocationOutsideOfEventStream; - (NSRect)convertRectToScreen:(NSRect)r; - (NSRect)convertRectFromScreen:(NSRect)r;
+- (void)sendEvent:(NSEvent *)e; - (void)display; - (void)displayIfNeeded; - (NSPoint)mouseLocationOutsideOfEventStream; - (NSRect)convertRectToScreen:(NSRect)r; - (NSRect)convertRectFromScreen:(NSRect)r; - (NSPoint)convertPointToScreen:(NSPoint)p; - (NSPoint)convertPointFromScreen:(NSPoint)p;
 @end
 @interface NSPanel : NSWindow
 @end

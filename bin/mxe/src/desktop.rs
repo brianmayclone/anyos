@@ -60,6 +60,8 @@ mod property {
     pub const EDITABLE: u32 = 17;
     pub const SHOW_ROW: u32 = 18;
     pub const FLAT: u32 = 19;
+    pub const SCROLL_X: u32 = 20;
+    pub const SCROLL_Y: u32 = 21;
     pub const TEXT: u32 = 1;
     pub const PLACEHOLDER: u32 = 2;
     pub const ITEMS: u32 = 3;
@@ -79,6 +81,8 @@ mod action {
     pub const SUBMIT: i32 = 3;
     pub const FOCUS: i32 = 4;
     pub const BLUR: i32 = 5;
+    /// The right button was released over a table.
+    pub const CONTEXT: i32 = 6;
 }
 mod message {
     pub const CREATE: u32 = 1;
@@ -105,11 +109,14 @@ mod message {
     pub const OPEN: u32 = 20;
     /// A notification: title and text.
     pub const NOTE: u32 = 21;
+    /// A menu at a place of a window: x, y, items as libanyui takes them.
+    pub const POPUP: u32 = 22;
 }
 
 struct Pane {
     id: u32,
     window: ui::Window,
+    popup: Option<ui::Control>,
 }
 
 /// A control in a window.
@@ -228,7 +235,7 @@ fn create(id: u32, data: &[u8]) -> Option<()> {
     });
     // The program decides, it may have an unsaved document.
     window.on_close_request(move |_| send(event::CLOSE, id, [0; 6]));
-    a.panes.push(Pane { id, window });
+    a.panes.push(Pane { id, window, popup: None });
     Some(())
 }
 
@@ -274,7 +281,7 @@ fn add(id: u32, data: &[u8]) -> Option<()> {
         | ui::KIND_CHECKBOX | ui::KIND_SLIDER | ui::KIND_RADIO_BUTTON | ui::KIND_PROGRESS_BAR | ui::KIND_STEPPER
         | ui::KIND_SEGMENTED | ui::KIND_SCROLL_VIEW | ui::KIND_TAB_BAR | ui::KIND_GROUP_BOX | ui::KIND_DIVIDER
         | ui::KIND_COLOR_WELL | ui::KIND_SEARCH_FIELD | ui::KIND_TEXT_AREA | ui::KIND_CANVAS | ui::KIND_DROP_DOWN
-        | ui::KIND_SPINNER | ui::KIND_COMBO_BOX | ui::KIND_DATA_GRID | ui::KIND_ICON_BUTTON);
+        | ui::KIND_SPINNER | ui::KIND_COMBO_BOX | ui::KIND_DATA_GRID | ui::KIND_ICON_BUTTON | ui::KIND_DATE_TIME_PICKER);
     if !known || id == 0 || w > 4 * MAX_EDGE || h > 1 << 20 || text.len() > MAX_TEXT
         || pane(id).is_some() || part(id).is_some() || app().parts.len() >= MAX_PARTS {
         return None;
@@ -309,6 +316,9 @@ fn add(id: u32, data: &[u8]) -> Option<()> {
             let (from, to) = if p.kind == ui::KIND_TEXT_AREA {
                 let area = ui::TextArea::from_id(p.control.id());
                 area.selection().unwrap_or((area.cursor(), area.cursor()))
+            } else if p.kind == ui::KIND_SCROLL_VIEW {
+                let (x, y) = ui::ScrollView::from_id(p.control.id()).scroll_offsets();
+                (x as u32, y as u32)
             } else {
                 (0, 0)
             };
@@ -335,6 +345,7 @@ fn add(id: u32, data: &[u8]) -> Option<()> {
             }
             if kind == ui::KIND_DATA_GRID {
                 control.on_event(ui::EVENT_CLICK, used(action::CLICK));
+                control.on_context_menu(used(action::CONTEXT));
                 // Only the program knows how to compare its values.
                 ui::DataGrid::from_id(control.id()).set_manual_sort(true);
             }
@@ -400,6 +411,12 @@ fn set(p: &Part, what: u32, value: u32) {
         property::EDITABLE if table => grid.set_editable_columns(value),
         // Scrolls there. The program sends its selection again afterwards.
         property::SHOW_ROW if table => grid.set_selected_row(value),
+        property::SCROLL_X | property::SCROLL_Y if p.kind == ui::KIND_SCROLL_VIEW => {
+            let view = ui::ScrollView::from_id(c.id());
+            let (x, y) = view.scroll_offsets();
+            let value = value.min(1 << 20) as i32;
+            if what == property::SCROLL_X { view.set_scroll_offsets(value, y) } else { view.set_scroll_offsets(x, value) }
+        }
         property::STATE => c.set_state(value),
         property::ENABLED => c.set_enabled(value != 0),
         property::VISIBLE => c.set_visible(value != 0),
@@ -627,6 +644,19 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
         }
         message::MENU if data.len() <= 65536 => {
             ui::MenuBar::set(p.window.id(), data).on_item(move |e| send(event::MENU, id, [e.item_id as i32, 0, 0, 0, 0, 0]));
+        }
+        message::POPUP if data.len() <= 65536 => {
+            let (x, y) = (word(data, 0)? as i32, word(data, 1)? as i32);
+            let menu = ui::ContextMenu::new(core::str::from_utf8(data.get(8..)?).ok()?);
+            menu.on_item_click(move |e| send(event::MENU, id, [e.index as i32 + 1, 1, 0, 0, 0, 0]));
+            let owner = ui::Control::from_id(p.window.id());
+            owner.set_context_menu(&menu);
+            owner.open_popup_at(x, y);
+            // The window must not show it by itself later.
+            owner.set_context_menu(&ui::Control::from_id(0));
+            if let Some(old) = p.popup.replace(ui::Control::from_id(menu.id())) {
+                old.remove();
+            }
         }
         _ => {}
     }

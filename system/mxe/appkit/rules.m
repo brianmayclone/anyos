@@ -106,7 +106,8 @@ ANCHORS Y(firstBaselineAnchor, FirstBaseline) Y(lastBaselineAnchor, LastBaseline
 - (void)removeConstraint:(NSLayoutConstraint *)c { if (!c || c->_holder != self) return; c->_holder = nil; c->_on = NO; alive--; [_rules removeObjectIdenticalTo:c]; [self _changed]; }
 - (void)addConstraints:(NSArray *)a { for (NSLayoutConstraint *c in a) if ([c isKindOfClass:[NSLayoutConstraint class]]) [self addConstraint:c]; } - (void)removeConstraints:(NSArray *)a { for (NSLayoutConstraint *c in [[a copy] autorelease]) [self removeConstraint:c]; }
 - (void)_leave { [self _changed]; if (!alive) return; for (NSView *p = _superview; p; p = p->_superview) for (NSLayoutConstraint *c in [p constraints]) if ([view_of(c->_a) isDescendantOf:self] || [view_of(c->_b) isDescendantOf:self]) [p removeConstraint:c]; }
-static NSView *top_of(NSView *v) { while (v->_superview) v = v->_superview; return v; }
+// Cells of a table are solved one by one, each is an island.
+static NSView *top_of(NSView *v) { while (v->_superview && !v->_island) v = v->_superview; return v; }
 - (void)_changed { if (!alive || settling) return; top_of(self)->_unsettled = YES; redraw_later(); } - (void)invalidateIntrinsicContentSize { if (!_translates) [self _changed]; }
 + (BOOL)requiresConstraintBasedLayout { return NO; } - (BOOL)needsUpdateConstraints { return _outdated; } - (void)setNeedsUpdateConstraints:(BOOL)y { if (!y) return; _outdated = YES; if (own(self, @selector(updateConstraints), [NSView class])) { top_of(self)->_unsettled = YES; redraw_later(); } } - (void)updateConstraints { }
 - (void)updateConstraintsForSubtreeIfNeeded { for (NSView *v in [self subviews]) [v updateConstraintsForSubtreeIfNeeded]; if (_outdated) { _outdated = NO; if (own(self, @selector(updateConstraints), [NSView class])) [self updateConstraints]; } }
@@ -140,7 +141,7 @@ static void constraint(Set *s, NSLayoutConstraint *c, int axis, const double *ot
 }
 static void stack(Set *s, NSStackView *v, int axis);
 static BOOL collect(NSView *v, NSMutableArray *views, NSMutableArray *rules) { // whether something in here is placed by rules
-  NSUInteger at = [views count]; v->_index = -1; [views addObject:v]; BOOL used = !v->_translates; if ([v->_rules count]) { used = YES; [rules addObjectsFromArray:v->_rules]; } for (NSView *w in v->_subviews) used |= collect(w, views, rules); if (!used) [views removeObjectsInRange:NSMakeRange(at, [views count] - at)]; return used;
+  NSUInteger at = [views count]; v->_index = -1; [views addObject:v]; BOOL used = !v->_translates; if ([v->_rules count]) { used = YES; [rules addObjectsFromArray:v->_rules]; } for (NSView *w in v->_subviews) if (!w->_island) used |= collect(w, views, rules); if (!used) [views removeObjectsInRange:NSMakeRange(at, [views count] - at)]; return used;
 }
 // How much of a change the beginning and the size take, as in `stretch`.
 static void shares(CGFloat a, CGFloat b, CGFloat all, BOOL low, BOOL inner, BOOL high, double *p, double *q) { CGFloat c = all - a - b, sum = (low ? a : 0) + (inner ? b : 0) + (high ? c : 0); int n = low + inner + high; *p = *q = 0; if (!n) return; if (low) *p = sum > 0 ? a / sum : 1. / n; if (inner) *q = sum > 0 ? b / sum : 1. / n; }
@@ -160,7 +161,7 @@ static NSSize settle(NSView *top, BOOL fit) {
 #define SIZE(z) (k ? (z).height : (z).width)
     for (NSLayoutConstraint *c in rules) constraint(&s, c, k, x[!k]); for (int i = 0; i < n; i++) term(add(&s, 1, REQUIRED, 0), i * 2 + 1, 1);
     for (NSView *v in views) {
-      int i = v->_index; if (v == top) { term(add(&s, 0, REQUIRED, 0), 0, 1); term(add(&s, 0, fit ? 50 : sheet || !v->_translates ? 500 : REQUIRED, fit ? 0 : -SIZE(now)), 1, 1); }
+      int i = v->_index; if (v == top) { term(add(&s, 0, REQUIRED, 0), 0, 1); term(add(&s, 0, fit ? 50 : top->_island ? REQUIRED : sheet || !v->_translates ? 500 : REQUIRED, fit ? 0 : -SIZE(now)), 1, 1); }
       else if (v->_translates) { int p = v->_superview->_index; NSRect f = old[i]; NSSize over = v->_superview->_frame.size; NSUInteger m = v->_superview->_autoresizes ? v->_mask : 0; BOOL turned = k && ![v->_superview isFlipped]; double a, b; shares(k ? f.origin.y : f.origin.x, SIZE(f.size), SIZE(over), m & (k ? turned ? NSViewMaxYMargin : NSViewMinYMargin : NSViewMinXMargin), (m & (k ? NSViewHeightSizable : NSViewWidthSizable)) != 0, (m & (k ? turned ? NSViewMinYMargin : NSViewMaxYMargin : NSViewMaxXMargin)) != 0, &a, &b);
         Rule *r = add(&s, 0, REQUIRED, a * SIZE(over) - (k ? f.origin.y : f.origin.x)); term(r, i * 2, 1); term(r, p * 2, -1); if (a) term(r, p * 2 + 1, -a); r = add(&s, 0, REQUIRED, b * SIZE(over) - SIZE(f.size)); term(r, i * 2 + 1, 1); if (b) term(r, p * 2 + 1, -b); }
       if (v->_translates && !(fit && v == top)) continue; CGFloat want = k ? [v _heightFor:x[0][i * 2 + 1]] : [v intrinsicContentSize].width; if (want >= 0) { term(add(&s, 1, [v contentCompressionResistancePriorityForOrientation:k], -want), i * 2 + 1, 1); term(add(&s, -1, [v contentHuggingPriorityForOrientation:k], -want), i * 2 + 1, 1); }
@@ -170,7 +171,7 @@ static NSSize settle(NSView *top, BOOL fit) {
   }
   if (wrong && getenv("MXE_DEBUG")) fprintf(stderr, "mxe: %d layout rules contradict others\n", wrong);
   NSSize size = NSMakeSize(round(x[0][1]), round(x[1][1])); if (!fit) {
-    if (sheet) { if (!NSEqualSizes(size, now) && size.width <= display.w && size.height <= display.h) [top->_window setContentSize:size]; } else if (!top->_translates) [top setFrameSize:size];
+    if (sheet) { if (!NSEqualSizes(size, now) && size.width <= display.w && size.height <= display.h) [top->_window setContentSize:size]; } else if (!top->_translates && !top->_island) [top setFrameSize:size];
     for (NSView *v in views) { if (v == top || v->_translates) continue; int i = v->_index, p = v->_superview->_index; double e[2][2], o[2]; for (int k = 0; k < 2; k++) { e[k][0] = round(x[k][i * 2]); e[k][1] = round(x[k][i * 2] + x[k][i * 2 + 1]) - e[k][0]; o[k] = round(x[k][p * 2]); } NSRect r = NSMakeRect(e[0][0] - o[0], e[1][0] - o[1], e[0][1], e[1][1]); if (![v->_superview isFlipped]) r.origin.y = v->_superview->_frame.size.height - NSMaxY(r); [v setFrame:r]; }
     for (NSLayoutGuide *g in guides) if (g->_index >= 0 && g->_owner->_index >= 0) { int i = g->_index, p = g->_owner->_index; NSRect r = NSMakeRect(x[0][i * 2] - x[0][p * 2], x[1][i * 2] - x[1][p * 2], x[0][i * 2 + 1], x[1][i * 2 + 1]); if (![g->_owner isFlipped]) r.origin.y = g->_owner->_frame.size.height - NSMaxY(r); g->_rect = r; }
   }

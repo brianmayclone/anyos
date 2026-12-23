@@ -26,6 +26,7 @@ enum { NSUpArrowFunctionKey = 0xF700, NSDownArrowFunctionKey, NSLeftArrowFunctio
 @property (class, readonly) NSPoint mouseLocation;
 @property (class, readonly) NSUInteger pressedMouseButtons;
 + (nullable NSEvent *)otherEventWithType:(NSEventType)t location:(NSPoint)p modifierFlags:(NSEventModifierFlags)f timestamp:(NSTimeInterval)s windowNumber:(NSInteger)w context:(nullable NSGraphicsContext *)c subtype:(short)u data1:(NSInteger)a data2:(NSInteger)b;
++ (nullable NSEvent *)mouseEventWithType:(NSEventType)t location:(NSPoint)p modifierFlags:(NSEventModifierFlags)f timestamp:(NSTimeInterval)s windowNumber:(NSInteger)w context:(nullable NSGraphicsContext *)c eventNumber:(NSInteger)n clickCount:(NSInteger)k pressure:(float)q;
 + (nullable NSEvent *)keyEventWithType:(NSEventType)t location:(NSPoint)p modifierFlags:(NSEventModifierFlags)f timestamp:(NSTimeInterval)s windowNumber:(NSInteger)w context:(nullable NSGraphicsContext *)c characters:(NSString *)k charactersIgnoringModifiers:(NSString *)i isARepeat:(BOOL)r keyCode:(unsigned short)n;
 @end
 
@@ -102,6 +103,8 @@ enum { NSControlStateValueMixed = -1, NSControlStateValueOff, NSControlStateValu
 - (nullable NSMenuItem *)itemAtIndex:(NSInteger)n; - (nullable NSMenuItem *)itemWithTag:(NSInteger)t; - (nullable NSMenuItem *)itemWithTitle:(NSString *)t; - (NSInteger)indexOfItem:(NSMenuItem *)i;
 - (void)setSubmenu:(nullable NSMenu *)m forItem:(NSMenuItem *)i;
 - (void)update; - (BOOL)performKeyEquivalent:(NSEvent *)e; - (void)performActionForItemAtIndex:(NSInteger)n;
++ (void)popUpContextMenu:(NSMenu *)m withEvent:(NSEvent *)e forView:(NSView *)v; + (void)popUpContextMenu:(NSMenu *)m withEvent:(NSEvent *)e forView:(NSView *)v withFont:(nullable NSFont *)f;
+- (BOOL)popUpMenuPositioningItem:(nullable NSMenuItem *)i atLocation:(NSPoint)p inView:(nullable NSView *)v;
 @end
 @interface NSMenuItem : NSObject <NSCoding, NSCopying>
 + (NSMenuItem *)separatorItem;

@@ -166,3 +166,6 @@ xmark x
 xmark.circle circle-x
 xmark.circle.fill circle-x*
 xmark.square square-x
+speedometer gauge
+pin pin
+pin.fill pin*

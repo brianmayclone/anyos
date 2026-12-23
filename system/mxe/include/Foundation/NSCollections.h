@@ -45,6 +45,9 @@ typedef NS_OPTIONS(NSUInteger, NSBinarySearchingOptions) { NSBinarySearchingFirs
 - (void)enumerateObjectsWithOptions:(NSEnumerationOptions)o usingBlock:(NS_NOESCAPE void (^)(Item o, NSUInteger i, BOOL *stop))b;
 - (NSUInteger)indexOfObjectPassingTest:(NS_NOESCAPE BOOL (^)(Item o, NSUInteger i, BOOL *stop))b;
 - (NSUInteger)indexOfObjectWithOptions:(NSEnumerationOptions)o passingTest:(NS_NOESCAPE BOOL (^)(Item o, NSUInteger i, BOOL *stop))b;
+- (NSUInteger)indexOfObjectAtIndexes:(NSIndexSet *)s options:(NSEnumerationOptions)o passingTest:(NS_NOESCAPE BOOL (^)(Item o, NSUInteger i, BOOL *stop))b;
+- (NSIndexSet *)indexesOfObjectsAtIndexes:(NSIndexSet *)s options:(NSEnumerationOptions)o passingTest:(NS_NOESCAPE BOOL (^)(Item o, NSUInteger i, BOOL *stop))b;
+- (void)enumerateObjectsAtIndexes:(NSIndexSet *)s options:(NSEnumerationOptions)o usingBlock:(NS_NOESCAPE void (^)(Item o, NSUInteger i, BOOL *stop))b;
 - (NSIndexSet *)indexesOfObjectsPassingTest:(NS_NOESCAPE BOOL (^)(Item o, NSUInteger i, BOOL *stop))b;
 - (NSUInteger)indexOfObject:(Item)o inSortedRange:(NSRange)r options:(NSBinarySearchingOptions)opts usingComparator:(NS_NOESCAPE NSComparator)c;
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)atomic;

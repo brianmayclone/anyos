@@ -12,7 +12,7 @@
 @interface NSView () {
 @public
   NSRect _frame, _bounds; NSView *_superview; NSWindow *_window; NSMutableArray *_subviews; NSString *_toolTip, *_identifier; NSInteger _tag; NSAutoresizingMaskOptions _mask; NSView *_nextKey;
-  BOOL _hidden, _autoresizes, _dirty, _needsLayout, _wantsLayer, _translates, _posts, _customBounds; uint32_t _number, _canvas; Surface _surface; NSMutableArray *_rules; float _hug[2], _resist[2]; int _index; BOOL _unsettled, _outdated; // `_number` is the control of the desktop, `_canvas` what the view draws
+  BOOL _hidden, _autoresizes, _dirty, _needsLayout, _wantsLayer, _translates, _posts, _customBounds; uint32_t _number, _canvas; Surface _surface; NSMutableArray *_rules; float _hug[2], _resist[2]; int _index; BOOL _unsettled, _outdated, _island; NSMenu *_context; // `_number` is the control of the desktop, `_canvas` what the view draws
 }
 // The control of libanyui that shows this view, and the text to begin with.
 - (int)_kind;
@@ -33,6 +33,11 @@
 - (CGFloat)_baseline:(BOOL)first share:(CGFloat *)k; // the distance from the top is share * height + the result
 - (void)_changed; // what decides the places of the views around it
 - (void)_settle; // gives all views in this tree their places
+- (void)_offer:(NSArray *)a as:(NSString *)what; // items of a menu button
+- (NSRect)_seen; // the frame without the empty edge that some controls have
+- (void)_pad:(BOOL)y;
+- (BOOL)_slides:(NSRect *)all; // the desktop moves the views inside, which lie in this rectangle
+- (void)_scrolled; // another part of a document is visible
 - (void)_leave; // rules above it do not know this view any more
 @end
 @interface NSLayoutConstraint () { @public id _a, _b; NSLayoutAttribute _p, _q; NSLayoutRelation _r; CGFloat _m, _k; NSLayoutPriority _priority; NSString *_name; BOOL _on, _space, _two; NSView *_holder; }
@@ -86,9 +91,16 @@ PRIVATE void control_picture(NSView *v, NSInteger column, NSInteger row, BOOL sy
   NSMutableArray *_columns, *_shown; id _source, _watcher; NSMutableIndexSet *_chosen; NSMutableDictionary *_nibs; NSArray *_sorts; NSTableHeaderView *_header; NSView *_corner; NSColor *_back, *_grid; NSString *_saved; SEL _double; CGFloat _height; NSSize _spacing;
   NSMutableDictionary *_pictures; NSImage *_picture; NSColor *_pictureTint; NSSize _pictureSize; // sent ones by row * 256 + column; what the cell just asked for shows
   NSInteger _count, _clickedRow, _clickedColumn, _light, _sizes, _look; NSTableViewColumnAutoresizingStyle _style; NSUInteger _lines; int _order;
+  BOOL _own; NSMutableDictionary *_rowViews, *_spare; NSMutableData *_tops; NSInteger _anchor; // rows made of views, see rows.m
   BOOL _stale, _newColumns, _header_used, _many, _emptyAllowed, _reorders, _resizes, _columnsChosen, _types, _stripes, _floats, _saves;
 }
 - (void)_columnsChanged;
+- (NSArray *)_visible;
+- (id)_valueOf:(NSTableColumn *)c row:(NSInteger)r;
+- (NSView *)_viewOf:(NSTableColumn *)c row:(NSInteger)r;
+- (void)_choose:(NSIndexSet *)s;
+- (BOOL)_may:(NSInteger)r;
+- (void)_mark:(NSView *)v column:(NSInteger)c row:(NSInteger)r;
 - (int)_pitch;
 - (NSInteger)_rows;
 - (void)_send;
@@ -98,4 +110,21 @@ PRIVATE void control_picture(NSView *v, NSInteger column, NSInteger row, BOOL sy
 - (void)_sorted:(NSArray *)old;
 - (void)_toggle:(NSInteger)r;
 - (BOOL)_edits:(NSTableColumn *)c;
+@end
+void popup_menu(NSMenu *m, int skip, NSWindow *w, int x, int y); // from the upper left corner of the window without its title, negative: at the pointer
+void popup_below(NSMenu *m, int skip, NSWindow *w, NSPoint p); // in coordinates of the window
+@interface NSTableView (Rows)
+- (void)_decide; // grid or views
+- (void)_fill;
+- (void)_dropRows;
+- (NSView *)_spareView:(NSString *)i;
+- (CGFloat)_edge:(NSInteger)r; // where a row begins
+- (NSInteger)_rowAt:(CGFloat)y;
+- (void)_showChosen;
+- (CGFloat)_heightOf:(NSInteger)r;
+- (BOOL)_grouped:(NSInteger)r;
+- (CGFloat)_indent:(NSInteger)r;
+- (int)_triangleOf:(NSInteger)r; // 0 none, 1 closed, 2 open
+- (NSTableRowView *)_rowViewFor:(NSInteger)r;
+- (NSView *)_cell:(NSInteger)c row:(NSInteger)r;
 @end

@@ -15,6 +15,7 @@
 // What a program changes in the cell of a control is for the control.
 - (void)_pass:(NSString *)k { if ([_view isKindOfClass:[NSControl class]] && [(NSControl *)_view cell] == self) @try { [_view setValue:[self valueForKey:k] forKey:k]; } @catch (NSException *x) { } }
 PLAIN(NSView *, controlView, setControlView, _view) KEEP(id, representedObject, setRepresentedObject, _object) KEEP(id, formatter, setFormatter, _formatter) KEEP(NSFont *, font, setFont, _font) KEEP(NSMenu *, menu, setMenu, _menu) PLAIN(NSInteger, tag, setTag, _tag) PLAIN(BOOL, isHighlighted, setHighlighted, _lit)
+- (NSAttributedString *)attributedStringValue { return [_value isKindOfClass:[NSAttributedString class]] ? _value : [[[NSAttributedString alloc] initWithString:[self stringValue] attributes:_font ? [NSDictionary dictionaryWithObject:_font forKey:NSFontAttributeName] : nil] autorelease]; } - (void)setAttributedStringValue:(NSAttributedString *)s { [self setObjectValue:s]; }
 - (id)objectValue { return _value; } - (void)setObjectValue:(id)v { [_value autorelease]; _value = [v retain]; [self _pass:@"objectValue"]; } - (NSString *)stringValue { return !_value ? @"" : [_value isKindOfClass:[NSString class]] ? _value : [_value description]; } - (void)setStringValue:(NSString *)s { [self setObjectValue:s]; } - (NSString *)title { return [self stringValue]; } - (void)setTitle:(NSString *)s { [_value autorelease]; _value = [s copy]; [self _pass:@"title"]; }
 #define PASSED(type, get, set, field, key) - (type)get { return field; } - (void)set:(type)v { field = v; [self _pass:@key]; }
 PASSED(NSControlStateValue, state, setState, _state, "state") PASSED(NSTextAlignment, alignment, setAlignment, _alignment, "alignment") PASSED(BOOL, isEditable, setEditable, _editable, "editable") PASSED(BOOL, isSelectable, setSelectable, _selectable, "selectable") PASSED(BOOL, isBordered, setBordered, _bordered, "bordered") PASSED(BOOL, isBezeled, setBezeled, _bezeled, "bezeled")
@@ -41,13 +42,13 @@ PASSED(NSControlStateValue, state, setState, _state, "state") PASSED(NSTextAlign
 @end
 @implementation NSTableHeaderCell
 @end
-@implementation NSButtonCell { @public NSString *_key; int _kind; NSImage *_image, *_second; NSCellImagePosition _position; }
+@implementation NSButtonCell { @public NSString *_key; int _kind; NSUInteger _bezel; NSImage *_image, *_second; NSCellImagePosition _position; }
 static NSImage *image_in(NSCoder *c, NSString *k) { id i = [c decodeObjectForKey:k]; return [i isKindOfClass:[NSImage class]] ? i : nil; }
-- (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _key = [[c decodeObjectForKey:@"NSKeyEquivalent"] copy]; _kind = [c decodeIntForKey:@"NSAuxButtonType"]; uint32_t f = (uint32_t)[c decodeIntForKey:@"NSButtonFlags"]; _bordered = f >> 23 & 1; _image = [image_in(c, @"NSNormalImage") retain]; _second = [image_in(c, @"NSAlternateImage") retain];
+- (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _key = [[c decodeObjectForKey:@"NSKeyEquivalent"] copy]; _kind = [c decodeIntForKey:@"NSAuxButtonType"]; _bezel = (NSUInteger)[c decodeIntegerForKey:@"NSBezelStyle"]; uint32_t f = (uint32_t)[c decodeIntForKey:@"NSButtonFlags"]; _bordered = f >> 23 & 1; _image = [image_in(c, @"NSNormalImage") retain]; _second = [image_in(c, @"NSAlternateImage") retain];
   BOOL start = f >> 20 & 1; _position = !(f >> 19 & 1) ? _image ? NSImageOnly : NSNoImage : f >> 22 & 1 ? NSImageOverlaps : f >> 21 & 1 ? start ? NSImageLeft : NSImageRight : start ? NSImageBelow : NSImageAbove; } return self; } - (void)dealloc { [_key release]; [_image release]; [_second release]; [super dealloc]; } KEEP(NSString *, keyEquivalent, setKeyEquivalent, _key) - (void)setHighlightsBy:(NSUInteger)m { } - (void)setShowsStateBy:(NSUInteger)m { }
 @end
-@implementation NSPopUpButtonCell { @public NSMenuItem *_chosen; }
-- (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) _chosen = [c decodeObjectForKey:@"NSMenuItem"]; return self; }
+@implementation NSPopUpButtonCell { @public NSMenuItem *_chosen; BOOL _down; }
+- (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) _chosen = [c decodeObjectForKey:@"NSMenuItem"], _down = [c decodeBoolForKey:@"NSPullDown"]; return self; }
 @end
 @interface NSImageCell : NSCell { @public NSInteger _scale, _place, _look; }
 @end
@@ -90,11 +91,11 @@ static char cell_key;
 @end
 @implementation NSButton (NSCells)
 + (Class)cellClass { return [NSButtonCell class]; }
-- (void)_adopt:(NSCell *)c { [super _adopt:c]; if (![c isKindOfClass:[NSButtonCell class]]) return; NSButtonCell *b = (NSButtonCell *)c; if (b->_kind >= 0) [self setButtonType:(NSButtonType)b->_kind]; [self setBordered:c->_bordered]; [self setTitle:[c stringValue]]; if (b->_image) { [self setImagePosition:b->_position]; [self setAlternateImage:b->_second]; [self setImage:b->_image]; } [self setState:c->_state]; if (b->_key) [self setKeyEquivalent:b->_key]; }
+- (void)_adopt:(NSCell *)c { [super _adopt:c]; if (![c isKindOfClass:[NSButtonCell class]]) return; NSButtonCell *b = (NSButtonCell *)c; if (b->_kind >= 0) [self setButtonType:(NSButtonType)b->_kind]; [self setBordered:c->_bordered]; [self setBezelStyle:b->_bezel]; [self _pad:c->_bordered && _frame.size.height == 32 && !b->_image && _frame.size.width > 40]; [self setTitle:[c stringValue]]; if (b->_image) { [self setImagePosition:b->_position]; [self setAlternateImage:b->_second]; [self setImage:b->_image]; } [self setState:c->_state]; if (b->_key) [self setKeyEquivalent:b->_key]; }
 @end
 @implementation NSPopUpButton (NSCells)
 + (Class)cellClass { return [NSPopUpButtonCell class]; }
-- (void)_adopt:(NSCell *)c { if (c->_font) [self setFont:c->_font]; if (c->_disabled) [self setEnabled:NO]; if (c->_action) [self setAction:c->_action]; if (c->_target) [self setTarget:c->_target]; if (c->_menu) [self setMenu:c->_menu]; if ([c isKindOfClass:[NSPopUpButtonCell class]] && ((NSPopUpButtonCell *)c)->_chosen) [self selectItem:((NSPopUpButtonCell *)c)->_chosen]; }
+- (void)_adopt:(NSCell *)c { if (c->_font) [self setFont:c->_font]; if (c->_disabled) [self setEnabled:NO]; if (c->_action) [self setAction:c->_action]; if (c->_target) [self setTarget:c->_target]; if ([c isKindOfClass:[NSPopUpButtonCell class]]) { [self setPullsDown:((NSPopUpButtonCell *)c)->_down]; [self setBordered:c->_bordered]; [self setBezelStyle:((NSButtonCell *)c)->_bezel]; } if (c->_menu) [self setMenu:c->_menu]; if ([c isKindOfClass:[NSPopUpButtonCell class]] && ((NSPopUpButtonCell *)c)->_chosen) [self selectItem:((NSPopUpButtonCell *)c)->_chosen]; }
 @end
 @implementation NSSlider (NSCells)
 - (id)initWithCoder:(NSCoder *)c { NSCell *k = [c decodeObjectForKey:@"NSCell"]; (void)k; if ((self = [super initWithCoder:c])) if (![self maxValue]) [self setMaxValue:100]; return self; }

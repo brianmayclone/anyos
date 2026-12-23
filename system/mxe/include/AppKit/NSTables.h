@@ -18,6 +18,13 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 @interface NSTableRowView : NSView
 @property (getter=isSelected) BOOL selected;
+@property (getter=isEmphasized) BOOL emphasized;
+@property (getter=isGroupRowStyle) BOOL groupRowStyle;
+@property NSInteger selectionHighlightStyle;
+@property (readonly) NSInteger interiorBackgroundStyle, numberOfColumns;
+@property (copy, nullable) NSColor *backgroundColor;
+- (void)drawBackgroundInRect:(NSRect)r; - (void)drawSelectionInRect:(NSRect)r; - (void)drawSeparatorInRect:(NSRect)r;
+- (nullable NSView *)viewAtColumn:(NSInteger)c;
 @end
 typedef NS_OPTIONS(NSUInteger, NSTableColumnResizingOptions) { NSTableColumnNoResizing, NSTableColumnAutoresizingMask, NSTableColumnUserResizingMask };
 @interface NSTableColumn : NSObject <NSCoding>
@@ -51,6 +58,7 @@ typedef NS_ENUM(NSUInteger, NSTableViewDropOperation) { NSTableViewDropOn, NSTab
 - (BOOL)tableView:(NSTableView *)t shouldSelectRow:(NSInteger)r;
 - (BOOL)tableView:(NSTableView *)t shouldEditTableColumn:(nullable NSTableColumn *)c row:(NSInteger)r;
 - (BOOL)selectionShouldChangeInTableView:(NSTableView *)t;
+- (CGFloat)tableView:(NSTableView *)t heightOfRow:(NSInteger)r; - (BOOL)tableView:(NSTableView *)t isGroupRow:(NSInteger)r; - (nullable NSTableRowView *)tableView:(NSTableView *)t rowViewForRow:(NSInteger)r;
 - (void)tableViewSelectionDidChange:(NSNotification *)n;
 @end
 @interface NSTableView : NSControl
@@ -95,6 +103,7 @@ APPKIT_EXTERN NSNotificationName const NSTableViewSelectionDidChangeNotification
 @end
 @protocol NSOutlineViewDelegate <NSObject>
 @optional
+- (CGFloat)outlineView:(NSOutlineView *)o heightOfRowByItem:(id)i; - (BOOL)outlineView:(NSOutlineView *)o isGroupItem:(id)i; - (nullable NSTableRowView *)outlineView:(NSOutlineView *)o rowViewForItem:(id)i;
 - (nullable NSView *)outlineView:(NSOutlineView *)o viewForTableColumn:(nullable NSTableColumn *)c item:(id)i;
 - (BOOL)outlineView:(NSOutlineView *)o shouldSelectItem:(id)i; - (BOOL)outlineView:(NSOutlineView *)o shouldExpandItem:(id)i; - (BOOL)outlineView:(NSOutlineView *)o shouldCollapseItem:(id)i; - (BOOL)outlineView:(NSOutlineView *)o shouldEditTableColumn:(nullable NSTableColumn *)c item:(id)i;
 - (void)outlineViewSelectionDidChange:(NSNotification *)n; - (void)outlineViewItemDidExpand:(NSNotification *)n; - (void)outlineViewItemDidCollapse:(NSNotification *)n;

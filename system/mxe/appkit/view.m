@@ -46,7 +46,7 @@ BOOL own(NSView *v, SEL s, Class base) { return class_getMethodImplementation(ob
   NSString *s = [c decodeObjectForKey:@"NSHuggingPriority"]; if ([s isKindOfClass:[NSString class]]) { NSSize p = NSSizeFromString(s); _hug[0] = p.width; _hug[1] = p.height; } s = [c decodeObjectForKey:@"NSAntiCompressionPriority"]; if ([s isKindOfClass:[NSString class]]) { NSSize p = NSSizeFromString(s); _resist[0] = p.width; _resist[1] = p.height; }
   NSArray *rules = [c decodeObjectForKey:@"NSViewConstraints"]; if ([rules isKindOfClass:[NSArray class]]) [self addConstraints:rules];
 }
-- (void)dealloc { [self _forget]; [self _forgetRules]; [_rules release]; for (NSView *v in _subviews) { v->_superview = nil; if (v->_next == self) v->_next = nil; } [_subviews release]; [_toolTip release]; [_identifier release]; [super dealloc]; }
+- (void)dealloc { [self _forget]; [self _forgetRules]; [_rules release]; for (NSView *v in _subviews) { v->_superview = nil; if (v->_next == self) v->_next = nil; } [_subviews release]; [_context release]; [_toolTip release]; [_identifier release]; [super dealloc]; }
 
 - (NSWindow *)window { return _window; } - (NSView *)superview { return _superview; } - (NSArray *)subviews { return [[_subviews copy] autorelease]; }
 - (NSView *)opaqueAncestor { return self; }
@@ -59,6 +59,8 @@ BOOL own(NSView *v, SEL s, Class base) { return class_getMethodImplementation(ob
 - (BOOL)wantsLayer { return _wantsLayer; } - (void)setWantsLayer:(BOOL)y { _wantsLayer = y; }
 - (BOOL)translatesAutoresizingMaskIntoConstraints { return _translates; } - (void)setTranslatesAutoresizingMaskIntoConstraints:(BOOL)y { if (_translates == y) return; _translates = y; [self _changed]; }
 - (BOOL)postsFrameChangedNotifications { return _posts; } - (void)setPostsFrameChangedNotifications:(BOOL)y { _posts = y; }
+- (NSMenu *)menu { return _context; } - (void)setMenu:(NSMenu *)m { [m retain]; [_context release]; _context = m; } - (NSMenu *)menuForEvent:(NSEvent *)e { return [self menu]; }
+- (void)rightMouseDown:(NSEvent *)e { NSMenu *m = [self menuForEvent:e]; if (m) [NSMenu popUpContextMenu:m withEvent:e forView:self]; else [super rightMouseDown:e]; }
 - (NSString *)toolTip { return _toolTip; } - (void)setToolTip:(NSString *)t { if (t != _toolTip) { [_toolTip release]; _toolTip = [t copy]; } control_text(self, TEXT_TOOLTIP, t); }
 - (NSString *)identifier { return _identifier; } - (void)setIdentifier:(NSString *)t { if (t != _identifier) { [_identifier release]; _identifier = [t copy]; } }
 - (NSView *)nextKeyView { return _nextKey; } - (void)setNextKeyView:(NSView *)v { _nextKey = v; }
@@ -96,7 +98,7 @@ static void stretch(CGFloat *at, CGFloat *size, CGFloat old, CGFloat now, BOOL l
 - (void)resizeWithOldSuperviewSize:(NSSize)s { if (!_mask || !_translates) return; NSRect r = _frame; NSSize now = _superview->_bounds.size; stretch(&r.origin.x, &r.size.width, s.width, now.width, _mask & NSViewMinXMargin, (_mask & NSViewWidthSizable) != 0, (_mask & NSViewMaxXMargin) != 0); stretch(&r.origin.y, &r.size.height, s.height, now.height, (_mask & NSViewMinYMargin) != 0, (_mask & NSViewHeightSizable) != 0, (_mask & NSViewMaxYMargin) != 0); [self setFrame:r]; }
 - (void)layout { } - (BOOL)needsLayout { return _needsLayout; } - (void)setNeedsLayout:(BOOL)y { _needsLayout = y; if (y) redraw_later(); }
 - (void)layoutSubtreeIfNeeded { [self _settle]; [self _layout]; [self _settle]; }
-- (void)_layout { if (_needsLayout) { _needsLayout = NO; [self layout]; } for (NSView *v in [self subviews]) [v _layout]; }
+- (void)_layout { if (_needsLayout) { _needsLayout = NO; [self layout]; } if (_island) [self _settle]; for (NSView *v in [self subviews]) [v _layout]; if (_island) [self _settle]; }
 static CGAffineTransform to_parent(NSView *v) { // from the coordinates of a view to those of the one above
   CGFloat kx = v->_bounds.size.width > 0 ? v->_frame.size.width / v->_bounds.size.width : 1, ky = v->_bounds.size.height > 0 ? v->_frame.size.height / v->_bounds.size.height : 1; BOOL up = v->_superview ? [v->_superview isFlipped] : NO; if ([v isFlipped] == up) return CGAffineTransformMake(kx, 0, 0, ky, v->_frame.origin.x - v->_bounds.origin.x * kx, v->_frame.origin.y - v->_bounds.origin.y * ky); return CGAffineTransformMake(kx, 0, 0, -ky, v->_frame.origin.x - v->_bounds.origin.x * kx, v->_frame.origin.y + v->_frame.size.height + v->_bounds.origin.y * ky);
 }
@@ -127,12 +129,13 @@ static CGAffineTransform between(NSView *a, NSView *b) { if (a == b) return CGAf
 
 // ---- The control on the desktop
 - (BOOL)_scrollsItself { return NO; } - (int)_kind { return KIND_VIEW; } - (NSString *)_startText { return @""; } - (void)_describe { } - (void)_used:(const Event *)e text:(NSString *)t { }
-static void placed(NSView *v, int out[4]) { NSRect f = v->_frame; NSView *p = v->_superview; CGFloat x = f.origin.x, y = f.origin.y; if (p) { x -= p->_bounds.origin.x; y = [p isFlipped] ? y - p->_bounds.origin.y : p->_bounds.size.height - (y - p->_bounds.origin.y) - f.size.height; } else if (v->_window) y = [NSWindow contentRectForFrameRect:v->_window->_frame styleMask:v->_window->_style].size.height - NSMaxY(f); out[0] = (int)lround(x); out[1] = (int)lround(y); out[2] = (int)lround(x + f.size.width) - out[0]; out[3] = (int)lround(y + f.size.height) - out[1]; }
+- (NSRect)_seen { return _frame; } - (BOOL)_slides:(NSRect *)all { return NO; } - (void)_scrolled { }
+static void placed(NSView *v, int out[4]) { NSRect f = [v _seen]; NSView *p = v->_superview; CGFloat x = f.origin.x, y = f.origin.y; NSRect all; if (p && [p _slides:&all]) { x -= all.origin.x; y = [p isFlipped] ? y - all.origin.y : NSMaxY(all) - NSMaxY(f); } else if (p) { x -= p->_bounds.origin.x; y = [p isFlipped] ? y - p->_bounds.origin.y : p->_bounds.size.height - (y - p->_bounds.origin.y) - f.size.height; } else if (v->_window) y = [NSWindow contentRectForFrameRect:v->_window->_frame styleMask:v->_window->_style].size.height - NSMaxY(f); out[0] = (int)lround(x); out[1] = (int)lround(y); out[2] = (int)lround(x + f.size.width) - out[0]; out[3] = (int)lround(y + f.size.height) - out[1]; }
 - (void)_place { if (!_number) return; int r[4]; placed(self, r); display_words(MESSAGE_PLACE, _number, 4, r[0], r[1], r[2], r[3]); if (_canvas && _canvas != _number) display_words(MESSAGE_PLACE, _canvas, 4, 0, 0, r[2], r[3]); }
 - (void)_realize {
   if (_number || !_window || !_window->_exists) return; uint32_t parent = _superview ? _superview->_number : (uint32_t)_window->_number; if (!parent) return; int r[4], kind = [self _kind]; placed(self, r); _number = next_number(); [parts() setObject:self forKey:[NSNumber numberWithUnsignedInt:_number]]; display_add(_number, parent, kind, r[0], r[1], r[2], r[3], [[self _startText] UTF8String]);
   // Mouse events come from a canvas as well, so views that want them get one too.
-  static const char *mouse[] = {"mouseDown:", "mouseUp:", "mouseDragged:", "mouseMoved:", "rightMouseDown:", "scrollWheel:"}; BOOL wants = kind == KIND_VIEW && [self _draws]; for (int i = 0; i < 6 && kind == KIND_VIEW && !wants; i++) wants = own(self, sel_registerName(mouse[i]), [NSView class]);
+  static const char *mouse[] = {"mouseDown:", "mouseUp:", "mouseDragged:", "mouseMoved:", "rightMouseDown:", "scrollWheel:"}; BOOL wants = kind == KIND_VIEW && ([self _draws] || _context || own(self, @selector(menuForEvent:), [NSView class])); for (int i = 0; i < 6 && kind == KIND_VIEW && !wants; i++) wants = own(self, sel_registerName(mouse[i]), [NSView class]);
   if (wants) { _canvas = next_number(); [parts() setObject:self forKey:[NSNumber numberWithUnsignedInt:_canvas]]; display_add(_canvas, _number, KIND_CANVAS, 0, 0, r[2], r[3], ""); _dirty = YES; redraw_later(); }
   if (_hidden) control_set(self, SET_VISIBLE, 0); if (_toolTip) control_text(self, TEXT_TOOLTIP, _toolTip); [self _describe];
 }

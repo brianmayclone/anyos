@@ -16,6 +16,7 @@ static NSWindow *key_window;
 @end
 
 @implementation NSWindow
+- (NSMenu *)menu { return [NSApp mainMenu]; } - (void)setMenu:(NSMenu *)m { }
 static CGFloat bar(NSWindowStyleMask m) { return m & NSWindowStyleMaskTitled ? BAR : 0; }
 + (NSRect)frameRectForContentRect:(NSRect)r styleMask:(NSWindowStyleMask)m { r.size.height += bar(m); return r; }
 + (NSRect)contentRectForFrameRect:(NSRect)r styleMask:(NSWindowStyleMask)m { r.size.height = fmax(0, r.size.height - bar(m)); return r; }
@@ -77,7 +78,7 @@ SIMPLE(NSInteger, level, setLevel, _level) SIMPLE(NSSize, maxSize, setMaxSize, _
 - (void)setFrame:(NSRect)r display:(BOOL)d { [self _size:r.size]; [self setFrameOrigin:r.origin]; } - (void)setFrame:(NSRect)r display:(BOOL)d animate:(BOOL)a { [self setFrame:r display:d]; }
 - (void)setContentSize:(NSSize)s { CGFloat top = NSMaxY(_frame); s.height += bar(_style) + _top; [self _size:s]; _frame.origin.y = top - s.height; }
 - (void)display { [_content display]; [_strip display]; } - (void)displayIfNeeded { [_content displayIfNeeded]; [_strip displayIfNeeded]; }
-- (NSRect)convertRectToScreen:(NSRect)r { return NSOffsetRect(r, _frame.origin.x, _frame.origin.y); } - (NSRect)convertRectFromScreen:(NSRect)r { return NSOffsetRect(r, -_frame.origin.x, -_frame.origin.y); }
+- (NSRect)convertRectToScreen:(NSRect)r { return NSOffsetRect(r, _frame.origin.x, _frame.origin.y); } - (NSPoint)convertPointToScreen:(NSPoint)p { return NSMakePoint(p.x + _frame.origin.x, p.y + _frame.origin.y); } - (NSPoint)convertPointFromScreen:(NSPoint)p { return NSMakePoint(p.x - _frame.origin.x, p.y - _frame.origin.y); } - (NSRect)convertRectFromScreen:(NSRect)r { return NSOffsetRect(r, -_frame.origin.x, -_frame.origin.y); }
 - (NSPoint)mouseLocationOutsideOfEventStream { NSPoint p = [NSEvent mouseLocation]; return NSMakePoint(p.x - _frame.origin.x, p.y - _frame.origin.y); }
 
 - (void)_event:(const Event *)e {
@@ -85,7 +86,7 @@ SIMPLE(NSInteger, level, setLevel, _level) SIMPLE(NSSize, maxSize, setMaxSize, _
   else if (e->kind == EVENT_RESIZED) { NSSize s = NSMakeSize(e->v[0], e->v[1] + bar(_style)); CGFloat top = NSMaxY(_frame); if ([_delegate respondsToSelector:@selector(windowWillResize:toSize:)]) { NSSize t = [_delegate windowWillResize:self toSize:s]; if (!NSEqualSizes(s, t)) { _frame.size = s; [self _size:t]; return; } } _resizing = YES; [self _size:s]; _resizing = NO; _frame.origin.y = top - s.height; [_content displayIfNeeded]; }
 }
 - (void)sendEvent:(NSEvent *)e {
-  NSEventType t = [e type]; if (t == NSEventTypeKeyDown || t == NSEventTypeKeyUp) { NSResponder *r = [self firstResponder]; if (t == NSEventTypeKeyUp) [r == self ? (NSResponder *)_content : r keyUp:e]; else if (r != self) [r keyDown:e]; else [self keyDown:e]; return; }
+  NSEventType t = [e type]; if (t == NSEventTypeFlagsChanged) { NSResponder *r = [self firstResponder]; [r && r != self ? r : (NSResponder *)_content flagsChanged:e]; return; } if (t == NSEventTypeKeyDown || t == NSEventTypeKeyUp) { NSResponder *r = [self firstResponder]; if (t == NSEventTypeKeyUp) [r == self ? (NSResponder *)_content : r keyUp:e]; else if (r != self) [r keyDown:e]; else [self keyDown:e]; return; }
   // The view that got the button keeps the mouse until it is released.
   NSView *v = e->_view; switch (t) {
     case NSEventTypeLeftMouseDown: case NSEventTypeRightMouseDown: case NSEventTypeOtherMouseDown: { NSView *h = [_content hitTest:e->_at]; if (h) v = h; _tracked = v; if (t == NSEventTypeLeftMouseDown && v != [self firstResponder] && [v acceptsFirstResponder]) [self makeFirstResponder:v]; t == NSEventTypeLeftMouseDown ? [v mouseDown:e] : t == NSEventTypeRightMouseDown ? [v rightMouseDown:e] : [v otherMouseDown:e]; break; }

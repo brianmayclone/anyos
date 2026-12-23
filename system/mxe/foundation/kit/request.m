@@ -80,3 +80,11 @@ static NSString *safe(NSString *s) {
 }
 - (NSString *)description { return [NSString stringWithFormat:@"%@ { URL: %@ } { Status Code: %ld, Headers %@ }", [super description], [self URL], (long)_status, _fields]; }
 @end
+
+// Hints for the network that change nothing here.
+@implementation NSURLRequest (NSNetworkServiceType)
+- (NSUInteger)networkServiceType { return 0; } - (BOOL)allowsCellularAccess { return YES; } - (BOOL)allowsExpensiveNetworkAccess { return YES; } - (BOOL)allowsConstrainedNetworkAccess { return YES; } - (BOOL)assumesHTTP3Capable { return NO; }
+@end
+@implementation NSMutableURLRequest (NSNetworkServiceType)
+- (void)setNetworkServiceType:(NSUInteger)t { } - (void)setAllowsCellularAccess:(BOOL)y { } - (void)setAllowsExpensiveNetworkAccess:(BOOL)y { } - (void)setAllowsConstrainedNetworkAccess:(BOOL)y { } - (void)setAssumesHTTP3Capable:(BOOL)y { }
+@end

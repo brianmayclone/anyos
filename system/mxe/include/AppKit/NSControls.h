@@ -82,12 +82,14 @@ typedef NS_ENUM(NSUInteger, NSCellImagePosition) { NSNoImage, NSImageOnly, NSIma
 @end
 @interface NSPopUpButton : NSButton
 - (instancetype)initWithFrame:(NSRect)r pullsDown:(BOOL)p;
+@property BOOL pullsDown;
 @property (strong, nullable) NSMenu *menu;
 @property (readonly) NSInteger numberOfItems, indexOfSelectedItem, selectedTag;
 @property (readonly, copy) NSArray<NSString *> *itemTitles;
 @property (readonly, copy) NSArray<NSMenuItem *> *itemArray;
 @property (readonly, nullable) NSMenuItem *selectedItem;
 @property (readonly, copy, nullable) NSString *titleOfSelectedItem;
+- (NSInteger)indexOfItemWithRepresentedObject:(nullable id)o;
 - (void)addItemWithTitle:(NSString *)t; - (void)addItemsWithTitles:(NSArray<NSString *> *)t; - (void)removeAllItems; - (void)removeItemAtIndex:(NSInteger)i; - (nullable NSMenuItem *)itemAtIndex:(NSInteger)i; - (nullable NSMenuItem *)lastItem;
 - (void)selectItemAtIndex:(NSInteger)i; - (void)selectItemWithTitle:(NSString *)t; - (BOOL)selectItemWithTag:(NSInteger)t; - (void)selectItem:(nullable NSMenuItem *)i;
 @end

@@ -22,6 +22,10 @@ typedef NS_OPTIONS(NSUInteger, NSTrackingAreaOptions) { NSTrackingMouseEnteredAn
 @property (readonly, assign, nullable) id owner;
 @property (readonly, copy, nullable) NSDictionary *userInfo;
 @end
+@interface NSView (NSMenus)
+@property (strong, nullable) NSMenu *menu;
+- (nullable NSMenu *)menuForEvent:(NSEvent *)e;
+@end
 @interface NSView (NSTracking)
 @property (readonly, copy) NSArray<NSTrackingArea *> *trackingAreas;
 - (void)addTrackingArea:(NSTrackingArea *)a; - (void)removeTrackingArea:(NSTrackingArea *)a;
@@ -174,6 +178,25 @@ APPKIT_EXTERN NSViewAnimationEffectName const NSViewAnimationFadeInEffect, NSVie
 - (void)setTarget:(nullable id)t; - (void)setAction:(nullable SEL)a;
 @end
 APPKIT_EXTERN NSNotificationName const NSColorPanelColorDidChangeNotification;
+@interface NSColorWell : NSControl
+@property (copy) NSColor *color;
+@property (getter=isBordered) BOOL bordered;
+@property (readonly) BOOL isActive;
+@property NSInteger colorWellStyle;
+- (void)activate:(BOOL)exclusive; - (void)deactivate; - (void)takeColorFrom:(nullable id)o;
+@end
+typedef NS_OPTIONS(NSUInteger, NSDatePickerElementFlags) { NSDatePickerElementFlagHourMinute = 0x0c, NSDatePickerElementFlagHourMinuteSecond = 0x0e, NSDatePickerElementFlagTimeZone = 0x10, NSDatePickerElementFlagYearMonth = 0xc0, NSDatePickerElementFlagYearMonthDay = 0xe0, NSDatePickerElementFlagEra = 0x100 };
+@interface NSDatePickerCell : NSActionCell
+@end
+@interface NSDatePicker : NSControl
+@property (copy) NSDate *dateValue;
+@property (copy, nullable) NSDate *minDate, *maxDate;
+@property (copy, nullable) NSCalendar *calendar;
+@property (copy, nullable) NSTimeZone *timeZone;
+@property NSDatePickerElementFlags datePickerElements;
+@property NSUInteger datePickerStyle, datePickerMode;
+@property (assign, nullable) id delegate;
+@end
 typedef NS_ENUM(NSUInteger, NSLevelIndicatorStyle) { NSLevelIndicatorStyleRelevancy, NSLevelIndicatorStyleContinuousCapacity, NSLevelIndicatorStyleDiscreteCapacity, NSLevelIndicatorStyleRating };
 @interface NSLevelIndicatorCell : NSActionCell
 - (instancetype)initWithLevelIndicatorStyle:(NSLevelIndicatorStyle)s;

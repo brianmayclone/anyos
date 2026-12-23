@@ -73,8 +73,37 @@ static void trees(void) {
   [o expandItem:f.roots[2]]; CHECK(![o isItemExpanded:f.roots[2]]);
 }
 
+// Cells with more than a text: the rows are views.
+@interface Cards : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+@property int made, pressed, changes, doubles; @property NSInteger count;
+@end
+@implementation Cards
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)t { return self.count; }
+- (CGFloat)tableView:(NSTableView *)t heightOfRow:(NSInteger)r { return r % 2 ? 40 : 30; }
+- (BOOL)tableView:(NSTableView *)t shouldSelectRow:(NSInteger)r { return r != 4; }
+- (NSView *)tableView:(NSTableView *)t viewForTableColumn:(NSTableColumn *)c row:(NSInteger)r {
+  NSTableCellView *v = [t makeViewWithIdentifier:@"card" owner:nil]; if (!v) { self.made++; v = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, 200, 30)]; v.identifier = @"card"; NSTextField *a = [NSTextField labelWithString:@""], *b = [NSTextField labelWithString:@"more"]; a.frame = NSMakeRect(0, 14, 100, 16); b.frame = NSMakeRect(0, 0, 100, 14); NSButton *k = [NSButton buttonWithTitle:@"Go" target:self action:@selector(press:)]; k.frame = NSMakeRect(120, 0, 60, 28); [v addSubview:a]; [v addSubview:b]; [v addSubview:k]; v.textField = a; }
+  v.textField.stringValue = [NSString stringWithFormat:@"Card %ld", (long)r]; return v;
+}
+- (void)press:(id)s { self.pressed++; } - (void)open:(id)s { self.doubles++; } - (void)tableViewSelectionDidChange:(NSNotification *)n { self.changes++; }
+@end
+static void press(NSWindow *w, NSPoint p, NSInteger clicks, NSEventModifierFlags f) { for (int up = 0; up < 2; up++) [w sendEvent:[NSEvent mouseEventWithType:up ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDown location:p modifierFlags:f timestamp:0 windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:clicks pressure:1]]; }
+static void cards(void) {
+  static Cards *d; d = [Cards new]; d.count = 1000; NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 220, 200) styleMask:1 backing:NSBackingStoreBuffered defer:NO]; NSScrollView *s = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 220, 200)]; [w.contentView addSubview:s];
+  NSTableView *t = [[NSTableView alloc] initWithFrame:s.bounds]; [t addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"c"]]; t.headerView = nil; t.intercellSpacing = NSMakeSize(0, 0); t.allowsMultipleSelection = YES; t.dataSource = d; t.delegate = d; t.target = d; t.doubleAction = @selector(open:); s.documentView = t; [t reloadData]; [w makeKeyAndOrderFront:nil]; [w.contentView layoutSubtreeIfNeeded];
+  CHECK(NSEqualRects([t rectOfRow:3], NSMakeRect(0, 100, t.frame.size.width, 40))); CHECK([t rowAtPoint:NSMakePoint(5, 69)] == 1 && [t rowAtPoint:NSMakePoint(5, 70)] == 2); CHECK(t.frame.size.height == 35000 && d.made < 40);
+  NSTableCellView *c = [t viewAtColumn:0 row:1 makeIfNecessary:NO]; CHECK([c.textField.stringValue isEqual:@"Card 1"] && [t rowForView:c.textField] == 1); CHECK([t viewAtColumn:0 row:900 makeIfNecessary:NO] == nil && [t rowViewAtRow:1 makeIfNecessary:NO] != nil);
+  NSPoint (^at)(NSInteger, CGFloat) = ^(NSInteger r, CGFloat x) { NSRect q = [t rectOfRow:r]; return [t convertPoint:NSMakePoint(x, NSMidY(q)) toView:nil]; };
+  press(w, at(1, 10), 1, 0); CHECK(t.selectedRow == 1 && d.changes == 1 && [t rowViewAtRow:1 makeIfNecessary:NO].selected); press(w, at(3, 10), 1, NSEventModifierFlagShift); CHECK(t.numberOfSelectedRows == 3); press(w, at(2, 10), 1, NSEventModifierFlagCommand); CHECK(t.numberOfSelectedRows == 2 && ![t isRowSelected:2]); press(w, at(4, 10), 1, 0); CHECK(t.numberOfSelectedRows == 2 && ![t isRowSelected:4]);
+  press(w, at(1, 10), 2, 0); CHECK(d.doubles == 1); int before = d.changes; press(w, at(0, 150), 1, 0); CHECK(d.pressed == 1 && d.changes == before);
+  int made = d.made; [t scrollRowToVisible:900]; [w.contentView layoutSubtreeIfNeeded]; c = [t viewAtColumn:0 row:900 makeIfNecessary:NO]; CHECK([c.textField.stringValue isEqual:@"Card 900"]); CHECK(NSContainsRect(s.documentVisibleRect, [t rectOfRow:900]));
+  c.needsDisplay = NO; [t reloadDataForRowIndexes:[NSIndexSet indexSetWithIndex:900] columnIndexes:[NSIndexSet indexSetWithIndex:0]]; [w.contentView layoutSubtreeIfNeeded]; CHECK([t viewAtColumn:0 row:900 makeIfNecessary:NO] == c && c.needsDisplay);
+  CHECK([t viewAtColumn:0 row:1 makeIfNecessary:NO] == nil && d.made <= made + 12);
+  d.count = 3; [t reloadData]; [w.contentView layoutSubtreeIfNeeded]; CHECK(t.numberOfRows == 3 && s.documentVisibleRect.origin.y == 0 && [t viewAtColumn:0 row:2 makeIfNecessary:NO] != nil && t.subviews.count == 3); [w close];
+}
+
 @interface Demo : NSObject <NSApplicationDelegate>
-@property (strong) NSWindow *window; @property (strong) People *people; @property (strong) Files *files;
+@property (strong) NSWindow *window; @property (strong) People *people; @property (strong) Files *files; @property (strong) Cards *cards;
 @end
 @implementation Demo
 - (NSScrollView *)scroll:(NSView *)v at:(NSRect)r { NSScrollView *s = [[NSScrollView alloc] initWithFrame:r]; s.documentView = v; [self.window.contentView addSubview:s]; return s; }
@@ -87,5 +116,5 @@ static void trees(void) {
 
 int main(int argc, char **argv) { @autoreleasepool {
   static Demo *d; [NSApplication sharedApplication]; if (argc > 1) { d = [Demo new]; NSApp.delegate = d; [NSApp run]; return 0; }
-  tables(); trees(); printf("%d checks, %d failures\n", checks, failures); return failures != 0;
+  tables(); trees(); cards(); printf("%d checks, %d failures\n", checks, failures); return failures != 0;
 } }
