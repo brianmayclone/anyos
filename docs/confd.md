@@ -48,6 +48,7 @@ The daemon currently supports:
 - `REGISTER`
 - `MKDIR`
 - `SET`
+- `SETALL`: several values of one hive, all or none, with one write to the disk
 - `GET`
 - `DEL`
 - `LIST`

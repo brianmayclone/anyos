@@ -3,6 +3,10 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use libdb_client::Database;
 
+#[path = "../../../../libs/libconf/src/text.rs"]
+mod text;
+use text::{escape_value, unescape_value};
+
 use crate::{identity, schema, ConfState, ConfValue, NodeKind, RegistryEntry, Scope};
 
 const MAX_PENDING_REQUEST_BYTES: usize = 256 * 1024;
@@ -14,10 +18,7 @@ pub fn handle_requests(db: &Database, state: &mut ConfState, pipe_id: u32, buf: 
         return false;
     }
 
-    let data = match core::str::from_utf8(&buf[..n as usize]) {
-        Ok(text) => text,
-        Err(_) => return true,
-    };
+    let data = &buf[..n as usize];
     if state.pending_request.len().saturating_add(data.len()) > MAX_PENDING_REQUEST_BYTES {
         anyos_std::println!(
             "confd: dropping oversized pending request buffer ({} + {} bytes)",
@@ -27,21 +28,19 @@ pub fn handle_requests(db: &Database, state: &mut ConfState, pipe_id: u32, buf: 
         state.pending_request.clear();
         return true;
     }
-    state.pending_request.push_str(data);
+    state.pending_request.extend_from_slice(data);
 
-    while let Some(pos) = state.pending_request.find('\n') {
-        let mut line = state.pending_request[..pos].to_string();
-        state.pending_request.drain(..=pos);
-        if line.len() > MAX_REQUEST_LINE_BYTES {
-            anyos_std::println!(
-                "confd: dropping oversized request line ({} bytes)",
-                line.len()
-            );
+    while let Some(pos) = state.pending_request.iter().position(|&b| b == b'\n') {
+        let line: Vec<u8> = state.pending_request.drain(..=pos).collect();
+        if pos > MAX_REQUEST_LINE_BYTES {
+            anyos_std::println!("confd: dropping oversized request line ({} bytes)", pos);
             continue;
         }
-        if line.ends_with('\r') {
-            line.pop();
-        }
+        // Only whole lines are text. A read can end within a letter.
+        let Ok(line) = core::str::from_utf8(&line[..pos]) else {
+            continue;
+        };
+        let line = String::from(line.trim_end_matches('\r'));
         if !line.is_empty() {
             handle_single_request(db, state, &line);
         }
@@ -86,6 +85,9 @@ fn dispatch(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name: &st
         }
         "SET" | "set" => {
             cmd_set(db, state, tid, reply_pipe_name, rest);
+        }
+        "SETALL" | "setall" => {
+            cmd_set_all(db, state, tid, reply_pipe_name, rest);
         }
         "GET" | "get" => {
             cmd_get(state, tid, reply_pipe_name, rest);
@@ -875,6 +877,99 @@ fn cmd_set(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name: &str
     );
     if changed {
         emit_change_events(state, &entry, "set");
+    }
+}
+
+/// Store several values of one hive with a single write to the disk. Either all
+/// of them are stored or none. `rest` is the scope and `path|type|value`
+/// fields, separated by semicolons.
+fn cmd_set_all(db: &Database, state: &mut ConfState, tid: u32, reply_pipe_name: &str, rest: &str) {
+    let (scope_raw, list) = split_first_word(rest);
+    let Some((scope, requested_owner_uid)) = parse_scope_spec(scope_raw) else {
+        send_line(reply_pipe_name, tid, "ERR invalid_scope");
+        return;
+    };
+    let mut values = Vec::new();
+    for item in list.split(';') {
+        let mut fields = item.splitn(3, '|');
+        let (Some(path), Some(kind), Some(raw)) = (fields.next(), fields.next(), fields.next()) else {
+            send_line(reply_pipe_name, tid, "ERR invalid_set");
+            return;
+        };
+        if path.is_empty() || !is_valid_logical_path(path) {
+            send_line(reply_pipe_name, tid, "ERR invalid_path");
+            return;
+        }
+        let Some(value) = decode_value(kind, raw) else {
+            send_line(reply_pipe_name, tid, "ERR invalid_value");
+            return;
+        };
+        values.push((path, value));
+    }
+
+    let Some(actor_uid) = registered_uid(state, tid, reply_pipe_name) else {
+        return;
+    };
+    let actor_name = String::from(state.client_name(tid, reply_pipe_name));
+    let owner_uid = owner_uid_for_scope(scope, actor_uid, requested_owner_uid);
+    if !can_write(scope, actor_uid, owner_uid) {
+        send_line(reply_pipe_name, tid, "ERR forbidden");
+        audit(
+            state, db, actor_uid, owner_uid, &actor_name, tid, "set", scope, values[0].0,
+            "forbidden", "", 0,
+        );
+        return;
+    }
+
+    let original_entries = state.entries.clone();
+    let first = values[0].0;
+    let mut changes = Vec::new();
+    for (path, value) in values {
+        let stored = ensure_parent_dirs(db, state, scope, owner_uid, actor_uid, path, &actor_name) && {
+            let canonical = canonical_path(scope, owner_uid, path);
+            let (entry, changed) = state.upsert_value(
+                scope, owner_uid, &canonical, path, value, actor_uid, &actor_name, now_ms(),
+            );
+            let stored = !changed || schema::persist_entry_deferred(db, &entry).is_ok();
+            if changed {
+                changes.push(entry);
+            }
+            stored
+        };
+        if !stored {
+            // Nothing has reached the disk. Restore the rows in memory, too.
+            state.entries = original_entries;
+            for entry in &changes {
+                let _ = match state.find_entry(&entry.canonical_path) {
+                    Some(old) => schema::persist_entry_deferred(db, old),
+                    None => schema::delete_entry_deferred(db, &entry.canonical_path),
+                };
+            }
+            send_line(reply_pipe_name, tid, "ERR persist_failed");
+            audit(
+                state, db, actor_uid, owner_uid, &actor_name, tid, "set", scope, first,
+                "persist_failed", "", 0,
+            );
+            return;
+        }
+    }
+    for entry in &changes {
+        audit_deferred(
+            state, db, actor_uid, owner_uid, &actor_name, tid, "set", scope, &entry.logical_path,
+            "ok", "", entry.version,
+        );
+    }
+    if !changes.is_empty() {
+        let _ = db.flush();
+    }
+
+    let mut resp = String::from("OK setall ");
+    resp.push_str(scope_name(scope));
+    resp.push(' ');
+    push_u32(&mut resp, changes.len() as u32);
+    send_line(reply_pipe_name, tid, &resp);
+    for entry in &changes {
+        emit_change_events(state, entry, "set");
     }
 }
 
@@ -1679,55 +1774,6 @@ fn decode_value(type_name: &str, raw_value: &str) -> Option<ConfValue> {
             _ => None,
         },
         "external_ref" | "EXTERNAL_REF" => Some(ConfValue::ExternalRef(unescape_value(raw_value))),
-        _ => None,
-    }
-}
-
-fn escape_value(value: &str) -> String {
-    if value.is_empty() {
-        return String::from("%empty");
-    }
-    let mut out = String::new();
-    for ch in value.chars() {
-        match ch {
-            ' ' => out.push_str("%20"),
-            '%' => out.push_str("%25"),
-            '\n' => out.push_str("%0A"),
-            '\r' => out.push_str("%0D"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-fn unescape_value(value: &str) -> String {
-    if value == "%empty" {
-        return String::new();
-    }
-    let bytes = value.as_bytes();
-    let mut out = String::new();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let hi = hex_nibble(bytes[i + 1]);
-            let lo = hex_nibble(bytes[i + 2]);
-            if let (Some(hi), Some(lo)) = (hi, lo) {
-                out.push((hi << 4 | lo) as char);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i] as char);
-        i += 1;
-    }
-    out
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(10 + (b - b'a')),
-        b'A'..=b'F' => Some(10 + (b - b'A')),
         _ => None,
     }
 }

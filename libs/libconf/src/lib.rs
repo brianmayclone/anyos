@@ -2,6 +2,9 @@
 
 extern crate alloc;
 
+mod text;
+use text::{escape_value, unescape_value};
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -218,6 +221,39 @@ impl ConfClient {
         value: ConfValue,
     ) -> Result<ConfItem, ConfError> {
         self.set_target(ConfTarget::Scope(scope), path, value)
+    }
+
+    /// Store several values with one write to the disk, either all or none.
+    /// Prefer this to a row of `set` calls, which are durable one by one.
+    /// Returns how many values were different before.
+    pub fn set_all(
+        &mut self,
+        scope: RegistryScope,
+        values: &[(String, ConfValue)],
+    ) -> Result<u32, ConfError> {
+        if values.is_empty() {
+            return Ok(0);
+        }
+        let mut cmd = String::from("SETALL ");
+        cmd.push_str(scope_name(scope));
+        for (i, (path, value)) in values.iter().enumerate() {
+            validate_path(path)?;
+            let (kind, text) = encode_value(value)?;
+            cmd.push(if i == 0 { ' ' } else { ';' });
+            cmd.push_str(&format!("{}|{}|{}", path, kind, text));
+        }
+        let line = self.request_single_line(&cmd)?;
+        let mut parts = line.split_whitespace();
+        if parts.next() != Some("OK")
+            || parts.next() != Some("setall")
+            || parts.next() != Some(scope_name(scope))
+        {
+            return Err(ConfError::Protocol(String::from("unexpected acknowledgement")));
+        }
+        parts
+            .next()
+            .and_then(parse_u32)
+            .ok_or_else(|| ConfError::Protocol(String::from("invalid count")))
     }
 
     pub fn set_for_user(
@@ -741,55 +777,6 @@ fn append_manifest_field(
     if let Some(value_text) = value_text {
         out.push('|');
         out.push_str(value_text);
-    }
-}
-
-fn escape_value(value: &str) -> String {
-    if value.is_empty() {
-        return String::from("%empty");
-    }
-    let mut out = String::new();
-    for ch in value.chars() {
-        match ch {
-            ' ' => out.push_str("%20"),
-            '%' => out.push_str("%25"),
-            '\n' => out.push_str("%0A"),
-            '\r' => out.push_str("%0D"),
-            ';' => out.push_str("%3B"),
-            '|' => out.push_str("%7C"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-fn unescape_value(value: &str) -> String {
-    if value == "%empty" {
-        return String::new();
-    }
-    let bytes = value.as_bytes();
-    let mut out = String::new();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2])) {
-                out.push((hi << 4 | lo) as char);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i] as char);
-        i += 1;
-    }
-    out
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(10 + (b - b'a')),
-        b'A'..=b'F' => Some(10 + (b - b'A')),
-        _ => None,
     }
 }
 

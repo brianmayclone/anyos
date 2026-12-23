@@ -81,7 +81,7 @@ pub(crate) struct ConfState {
     pub clients: Vec<ClientInfo>,
     pub next_watch_id: u32,
     pub next_audit_seq: u64,
-    pub pending_request: String,
+    pub pending_request: Vec<u8>,
 }
 
 impl ConfState {
@@ -92,7 +92,7 @@ impl ConfState {
             clients: Vec::new(),
             next_watch_id: 1,
             next_audit_seq,
-            pending_request: String::new(),
+            pending_request: Vec::new(),
         }
     }
 

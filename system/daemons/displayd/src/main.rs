@@ -276,8 +276,8 @@ impl Change {
         }
     }
 
-    /// Keep a single connection for the entire edit. The confd backend
-    /// makes each SET durable, so avoid rewriting unchanged values.
+    /// Store the whole edit with one write. The program that asked waits for
+    /// the answer, and a slow disk needs a noticeable time for each write.
     fn apply_and_save(&self, output: Option<u64>) -> u32 {
         let Ok(mut client) = ConfClient::connect("displayd") else {
             return u32::MAX;
@@ -298,19 +298,16 @@ impl Change {
         } else {
             folders.push(String::from("config/global/"));
         }
+        let mut values = Vec::new();
         for folder in folders {
-            let prefix = DISPLAYD_SCHEMA.full_path(folder.trim_end_matches('/'));
-            let current = client.list(scope, &prefix).unwrap_or_default();
             for (key, value) in &self.0 {
                 let field = key.rsplit('/').next().unwrap_or_default();
                 let path = DISPLAYD_SCHEMA.full_path(&alloc::format!("{}{}", folder, field));
-                if current.iter().any(|i| i.path == path && i.value.as_ref() == Some(value)) {
-                    continue;
-                }
-                if client.set(scope, &path, value.clone()).is_err() {
-                    return u32::MAX;
-                }
+                values.push((path, value.clone()));
             }
+        }
+        if client.set_all(scope, &values).is_err() {
+            return u32::MAX;
         }
         0
     }
