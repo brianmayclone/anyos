@@ -58,6 +58,7 @@ extern "C" {
     fn a64_destroy(cpu: *mut Cpu);
     fn a64_run(cpu: *mut Cpu) -> c_int;
     fn a64_stop(cpu: *mut Cpu);
+    fn a64_get(cpu: *mut Cpu, register: c_int) -> u64;
     fn a64_set(cpu: *mut Cpu, register: c_int, value: u64);
     fn a64_registers(cpu: *mut Cpu) -> *mut u64;
     fn a64_vectors(cpu: *mut Cpu) -> *mut [u64; 2];
@@ -74,6 +75,7 @@ mod none {
     pub unsafe fn a64_destroy(_: *mut Cpu) {}
     pub unsafe fn a64_run(_: *mut Cpu) -> c_int { 2 }
     pub unsafe fn a64_stop(_: *mut Cpu) {}
+    pub unsafe fn a64_get(_: *mut Cpu, _: c_int) -> u64 { 0 }
     pub unsafe fn a64_set(_: *mut Cpu, _: c_int, _: u64) {}
     pub unsafe fn a64_registers(_: *mut Cpu) -> *mut u64 { std::ptr::null_mut() }
     pub unsafe fn a64_vectors(_: *mut Cpu) -> *mut [u64; 2] { std::ptr::null_mut() }
@@ -86,6 +88,7 @@ const LINK: usize = 30;
 const SP: usize = 31;
 const PC: usize = 32;
 const TPIDRRO: c_int = 37;
+const STATE: [c_int; 3] = [33, 34, 35]; // NZCV, FPCR, FPSR
 const STOPPED: c_int = 0;
 const NO_CODE: c_int = 1;
 const BREAKPOINT: c_int = 3;
@@ -387,9 +390,9 @@ unsafe fn run(t: &Thread, function: u64) {
         }
         let why = a64_run(t.cpu);
         t.running.store(false, SeqCst);
-        let errno = *libc::__errno_location();
-        crate::sys::signal::deliver_waiting();
-        *libc::__errno_location() = errno;
+        if crate::sys::signal::waiting() {
+            interrupted(t);
+        }
         let pc = t.x(PC);
         match why {
             STOPPED => {}
@@ -416,6 +419,24 @@ unsafe fn run(t: &Thread, function: u64) {
                 libc::abort()
             }
         }
+    }
+}
+
+/// Runs the handlers of signals that arrived within translated code. That code
+/// expects no call there: all its registers, the flags and the 128 bytes below
+/// the stack pointer stay as they are.
+unsafe fn interrupted(t: &Thread) {
+    let x: [u64; PC + 1] = std::array::from_fn(|n| t.x(n));
+    let v = *(t.v as *const [[u64; 2]; 32]);
+    let state = STATE.map(|r| a64_get(t.cpu, r));
+    let errno = *libc::__errno_location();
+    t.set(SP, (x[SP] - 128) & !15);
+    crate::sys::signal::deliver_waiting();
+    *libc::__errno_location() = errno;
+    std::ptr::copy_nonoverlapping(x.as_ptr(), t.x, x.len());
+    *(t.v as *mut [[u64; 2]; 32]) = v;
+    for (r, value) in STATE.into_iter().zip(state) {
+        a64_set(t.cpu, r, value);
     }
 }
 

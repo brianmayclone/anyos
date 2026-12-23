@@ -19,6 +19,7 @@ static volatile int ready;
 static _Thread_local volatile long own;
 static pthread_key_t key;
 
+#if defined(__x86_64__)
 static unsigned long gs_self(void) { unsigned long v; __asm__("mov %%gs:0, %0" : "=r"(v)); return v; }
 static int has_avx(void) {
     unsigned a = 1, b, c = 0, d;
@@ -26,18 +27,29 @@ static int has_avx(void) {
     return (c >> 27 & 3) == 3;
 }
 static int avx;
+#define CLOBBER() do { if (avx) __asm__ volatile("vzeroall" ::: "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15"); } while (0)
+#else
+static const int avx = 0;
+#define CLOBBER() __asm__ volatile("movi v7.2d, #0\nmovi v16.2d, #0\nmovi v31.2d, #0\nmov x3, #0\nmov x9, #0\nmov x15, #0\nadds xzr, xzr, xzr" ::: "v7", "v16", "v31", "x3", "x9", "x15", "cc")
+#endif
 
+#if defined(__x86_64__)
+#define PAUSE() __asm__ volatile("pause")
+#else
+#define PAUSE() __asm__ volatile("yield")
+#endif
 static void on_tick(int n) {
     ticks++;
     /* Uses what the interrupted code uses. */
     if (own == 0 || pthread_getspecific(key) != (void *)own) wrong++;
     char text[64];
     snprintf(text, sizeof text, "%d %.3f", n, 1.5 * ticks);
-    if (avx) __asm__ volatile("vzeroall" ::: "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15");
+    CLOBBER();
     errno = 99;
 }
 
 /* Returns the number of rounds that went wrong. */
+#if defined(__x86_64__)
 static long compute(int rounds) {
     long bad = 0;
     for (int r = 0; r < rounds; r++) {
@@ -63,6 +75,28 @@ static long compute(int rounds) {
     }
     return bad;
 }
+#else
+static long compute(int rounds) {
+    long bad = 0;
+    for (int r = 0; r < rounds; r++) {
+        unsigned long a = 0x1122334455667788, n = 20000000, sum = 0, diff = 0;
+        double x = 1.5, y = 0;
+        __asm__ volatile(
+            "fmov d7, %[x]\nmovi v16.2d, #0\ndup v31.2d, %[a]\nmov x3, %[a]\nmov x9, %[a]\nmov x15, %[a]\n"
+            "stur %[a], [sp, #-8]\nstur %[a], [sp, #-128]\ncmp xzr, xzr\n"
+            /* The carry flag stays set through the whole loop. */
+            "1: fadd d16, d16, d7\nadd %[sum], %[sum], #1\nsub %[n], %[n], #1\ncbnz %[n], 1b\n"
+            "cset %[d], cc\n"
+            "eor x3, x3, %[a]\neor x9, x9, %[a]\neor x15, x15, %[a]\norr %[d], %[d], x3\norr %[d], %[d], x9\norr %[d], %[d], x15\n"
+            "ldur x3, [sp, #-8]\neor x3, x3, %[a]\norr %[d], %[d], x3\nldur x3, [sp, #-128]\neor x3, x3, %[a]\norr %[d], %[d], x3\n"
+            "mov x3, v31.d[1]\neor x3, x3, %[a]\norr %[d], %[d], x3\nfmov %[y], d16\n"
+            : [n] "+r"(n), [sum] "+r"(sum), [d] "+r"(diff), [y] "=r"(y)
+            : [a] "r"(a), [x] "r"(x) : "x3", "x9", "x15", "v7", "v16", "v31", "cc", "memory");
+        bad += diff != 0 || sum != 20000000 || y != 30000000.0 || pthread_getspecific(key) != (void *)own;
+    }
+    return bad;
+}
+#endif
 
 static void *thread(void *p) {
     own = (long)p;
@@ -78,7 +112,9 @@ static void on_stop(int n) { (void)n; stop = 1; }
 
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
+#if defined(__x86_64__)
     avx = has_avx();
+#endif
     pthread_key_create(&key, NULL);
     own = 1;
     pthread_setspecific(key, (void *)1);
@@ -113,12 +149,12 @@ int main(void) {
     /* A loop that only a signal can end. */
     signal(SIGALRM, on_stop);
     alarm(1);
-    while (!stop) __asm__ volatile("pause");
+    while (!stop) PAUSE();
     CHECK(stop);
 
     /* The default action ends a program that computes. */
     pid_t p = fork();
-    if (!p) { signal(SIGALRM, SIG_DFL); alarm(1); for (;;) __asm__ volatile("pause"); }
+    if (!p) { signal(SIGALRM, SIG_DFL); alarm(1); for (;;) PAUSE(); }
     int st = 0;
     CHECK(waitpid(p, &st, 0) == p && WIFSIGNALED(st) && WTERMSIG(st) == SIGALRM);
     printf("signals: %d ticks, avx %d\n", (int)ticks, avx);

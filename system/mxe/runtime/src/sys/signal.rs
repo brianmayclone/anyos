@@ -169,6 +169,9 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
 
 thread_local!(static WAITING: AtomicU32 = const { AtomicU32::new(0) });
 
+pub fn waiting() -> bool {
+    WAITING.with(|w| w.load(Relaxed) != 0)
+}
 /// Signals that arrived within translated code. Their handlers run between
 /// two pieces of it, when the registers belong to the program.
 pub unsafe fn deliver_waiting() {
