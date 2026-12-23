@@ -118,6 +118,12 @@ pub(crate) fn management_loop(
     // must move meanwhile, so it runs beside this loop, and the programs of
     // the desktop start one per pass.
     let mut session_due = false;
+    // ConfD can wait seconds for a slow disk. What it is asked for before the
+    // login screen and between login and session has threads of its own too.
+    let mut login_programs: Option<process::Thread> = None;
+    let mut login_due = false;
+    let mut signed_in: Option<u32> = None;
+    let mut last_login: Option<process::Thread> = None;
     let mut profile: Option<process::Thread> = None;
     let mut opening: alloc::collections::VecDeque<config::Program> = Default::default();
     const MAX_LOGIN_RETRIES: u32 = 10;
@@ -289,7 +295,7 @@ pub(crate) fn management_loop(
 
         let timeout = if resume_system || !opening.is_empty() {
             0
-        } else if session_due {
+        } else if session_due || login_due || signed_in.is_some() {
             ACTIVE_INPUT_WAIT_MS
         } else if *init_pending || *login_pending {
             BOOT_EVENT_WAIT_MS
@@ -319,10 +325,19 @@ pub(crate) fn management_loop(
             let code = super::bootstrap::init_exit_code();
             println!("compositor: init completed (exit={})", code);
             *init_pending = false;
+            login_due = true;
+            login_programs = start_login();
+        }
+
+        if login_due && login_programs.as_mut().is_none_or(|t| t.try_join().is_some()) {
+            login_due = false;
+            login_programs = None;
 
             // Now spawn the login screen
             println!("compositor: spawning login...");
-            let new_login = super::bootstrap::spawn_initial_login();
+            let new_login = super::bootstrap::spawn_initial_login(unsafe {
+                core::mem::take(&mut *(&raw mut LOGIN_PROGRAMS))
+            });
             if new_login != u32::MAX {
                 *login_tid = new_login;
                 *login_pending = true;
@@ -379,48 +394,52 @@ pub(crate) fn management_loop(
                     println!("compositor: authentication complete, uid={}", exit_uid);
 
                     // System-scoped state belongs to the login transition.
-                    // Read the previous value before switching user scope.
-                    let mut name_buf = [0u8; 32];
-                    let nlen = process::getusername(exit_uid as u16, &mut name_buf);
-                    let username = name_buf
-                        .get(..nlen as usize)
-                        .and_then(|b| core::str::from_utf8(b).ok())
-                        .filter(|s| !s.is_empty());
-                    if let Some(name) = username {
-                        persist_last_login_user(name);
+                    // Write it before switching user scope.
+                    signed_in = Some(exit_uid);
+                    SIGNED_IN_UID.store(exit_uid, Ordering::Release);
+                    last_login = process::Thread::spawn_with_stack(save_last_login, 256 * 1024, "compositor/last-login").ok();
+                    if last_login.is_none() {
+                        save_last_login();
                     }
+                }
+            }
+        }
 
-                    if exit_uid != 0 {
-                        process::set_identity(exit_uid as u16);
-                        println!("compositor: identity switched to uid={}", exit_uid);
-                    }
+        if signed_in.is_some() && last_login.as_mut().is_none_or(|t| t.try_join().is_some()) {
+            last_login = None;
+            if let Some(exit_uid) = signed_in.take() {
+                let mut name_buf = [0u8; 32];
+                let username = user_name(exit_uid, &mut name_buf);
+                if exit_uid != 0 {
+                    process::set_identity(exit_uid as u16);
+                    println!("compositor: identity switched to uid={}", exit_uid);
+                }
 
-                    let uid = process::getuid();
-                    if uid as u32 != exit_uid || username.is_none() {
-                        println!("compositor: refusing session after identity switch failed");
-                        login_failed = true;
-                        continue;
+                let uid = process::getuid();
+                if uid as u32 != exit_uid || username.is_none() {
+                    println!("compositor: refusing session after identity switch failed");
+                    login_failed = true;
+                    continue;
+                }
+                acquire_lock();
+                unsafe { desktop_ref() }.session = true;
+                release_lock();
+                if let Some(username) = username {
+                    anyos_std::env::set("USER", username);
+                    let mut buf = [0; 128];
+                    let len = process::gethomedir(uid, &mut buf) as usize;
+                    if let Some(home) =
+                        buf.get(..len).and_then(|b| core::str::from_utf8(b).ok())
+                    {
+                        anyos_std::env::set("HOME", home);
+                    } else {
+                        anyos_std::env::set("HOME", &alloc::format!("/Users/{}", username));
                     }
-                    acquire_lock();
-                    unsafe { desktop_ref() }.session = true;
-                    release_lock();
-                    if let Some(username) = username {
-                        anyos_std::env::set("USER", username);
-                        let mut buf = [0; 128];
-                        let len = process::gethomedir(uid, &mut buf) as usize;
-                        if let Some(home) =
-                            buf.get(..len).and_then(|b| core::str::from_utf8(b).ok())
-                        {
-                            anyos_std::env::set("HOME", home);
-                        } else {
-                            anyos_std::env::set("HOME", &alloc::format!("/Users/{}", username));
-                        }
-                    }
-                    session_due = true;
-                    profile = process::Thread::spawn_with_stack(read_session, 512 * 1024, "compositor/profile").ok();
-                    if profile.is_none() {
-                        read_session();
-                    }
+                }
+                session_due = true;
+                profile = process::Thread::spawn_with_stack(read_session, 512 * 1024, "compositor/profile").ok();
+                if profile.is_none() {
+                    read_session();
                 }
             }
         }
@@ -444,7 +463,7 @@ pub(crate) fn management_loop(
         if let Some(program) = opening.pop_front() {
             service_tids.extend(program.launch());
         }
-        if !*init_pending && !*login_pending && !session_due && !*dock_spawned && !login_failed
+        if !*init_pending && !*login_pending && !login_due && signed_in.is_none() && !session_due && !*dock_spawned && !login_failed
             && setup.finished(service_tids)
         {
             acquire_lock();
@@ -599,7 +618,7 @@ pub(crate) fn management_loop(
             acquire_lock();
             let desktop = unsafe { desktop_ref() };
             let wallpaper = desktop.wallpaper_to_save.take();
-            let logout = desktop.logout_requested && !session_due;
+            let logout = desktop.logout_requested && !session_due && signed_in.is_none();
             if logout {
                 desktop.logout_requested = false;
             }
@@ -616,8 +635,11 @@ pub(crate) fn management_loop(
 
             if logout {
                 opening.clear();
-                perform_logout(login_tid, login_pending, dock_spawned, service_tids);
+                perform_logout(dock_spawned, service_tids);
                 reset_sessionhost_tracking_after_logout();
+                // The programs of the login screen ended with the session.
+                login_due = true;
+                login_programs = start_login();
             }
         }
 
@@ -642,14 +664,47 @@ pub(crate) fn management_loop(
     }
 }
 
+/// The user whose login is being saved
+static SIGNED_IN_UID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// Written by `read_login_programs`, taken by the loop after that thread has ended
+static mut LOGIN_PROGRAMS: Vec<config::Program> = Vec::new();
+
+/// Read which programs belong to the login screen, on a thread if possible
+fn start_login() -> Option<process::Thread> {
+    let thread = process::Thread::spawn_with_stack(read_login_programs, 256 * 1024, "compositor/login").ok();
+    if thread.is_none() {
+        read_login_programs();
+    }
+    thread
+}
+
+fn read_login_programs() {
+    let programs = config::login_programs();
+    unsafe { *(&raw mut LOGIN_PROGRAMS) = programs };
+}
+
+fn user_name(uid: u32, buf: &mut [u8; 32]) -> Option<&str> {
+    let len = process::getusername(uid as u16, buf) as usize;
+    buf.get(..len).and_then(|b| core::str::from_utf8(b).ok()).filter(|s| !s.is_empty())
+}
+
+fn save_last_login() {
+    if let Some(name) = user_name(SIGNED_IN_UID.load(Ordering::Acquire), &mut [0u8; 32]) {
+        persist_last_login_user(name);
+    }
+}
+
 fn persist_last_login_user(username: &str) {
     const LAST_USER: &str = "system/login/state/last_user";
     if username.is_empty() {
         return;
     }
-    let Ok(mut client) = ConfClient::connect("compositor") else {
-        println!("compositor: ConfD unavailable for last login");
-        return;
+    let mut client = match ConfClient::connect("compositor") {
+        Ok(client) => client,
+        Err(err) => {
+            println!("compositor: ConfD unavailable for last login: {:?}", err);
+            return;
+        }
     };
     if let Err(err) = client.set(
         RegistryScope::System,

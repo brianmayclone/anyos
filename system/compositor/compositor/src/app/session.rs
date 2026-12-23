@@ -6,9 +6,8 @@ use anyos_std::Vec;
 
 use crate::render::{acquire_lock, desktop_ref, release_lock, signal_render};
 
+/// End the session. The caller opens the login screen again.
 pub(crate) fn perform_logout(
-    login_tid: &mut u32,
-    login_pending: &mut bool,
     dock_spawned: &mut bool,
     service_tids: &mut Vec<u32>,
 ) {
@@ -74,13 +73,6 @@ pub(crate) fn perform_logout(
     desktop.refresh_cursor_size();
     release_lock();
     super::ipc::apply_theme(crate::config::system_theme());
-    let new_tid = process::spawn("/System/login", "");
-    if new_tid != u32::MAX {
-        *login_tid = new_tid;
-        *login_pending = true;
-        *dock_spawned = false;
-        println!("compositor: logged out, login re-spawned (TID={})", new_tid);
-    } else {
-        println!("compositor: FATAL — cannot spawn login after logout");
-    }
+    *dock_spawned = false;
+    println!("compositor: logged out");
 }

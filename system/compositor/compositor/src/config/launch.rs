@@ -28,19 +28,13 @@ fn collect_program_lines<'a>(text: &'a str, section_name: &str) -> Vec<&'a str> 
     lines
 }
 
-pub fn launch_login_services() {
+/// The programs of the login screen. Asks ConfD, so do not call it from the
+/// thread that moves the pointer.
+pub fn login_programs() -> Vec<Program> {
     // Keep an explicitly empty list. Use the schema default if confd is unavailable.
     let text = read_string("login/programs_blob")
-        .unwrap_or_else(|| alloc::string::String::from(super::file::DEFAULT_LOGIN_PROGRAMS));
-
-    for line in collect_program_lines(&text, "[login]") {
-        let tid = process::spawn(line, "");
-        if tid != 0 && tid != u32::MAX {
-            println!("compositor: [login] launched '{}' (TID={})", line, tid);
-        } else {
-            println!("compositor: [login] FAILED to launch '{}'", line);
-        }
-    }
+        .unwrap_or_else(|| String::from(super::file::DEFAULT_LOGIN_PROGRAMS));
+    collect_program_lines(&text, "[login]").into_iter().map(|line| Program::new(line, "")).collect()
 }
 
 /// A program of the session

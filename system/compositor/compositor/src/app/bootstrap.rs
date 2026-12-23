@@ -117,8 +117,10 @@ pub fn init_exit_code() -> u32 {
     INIT_EXIT_CODE.load(Ordering::Acquire)
 }
 
-pub(super) fn spawn_initial_login() -> u32 {
-    config::launch_login_services();
+pub(super) fn spawn_initial_login(programs: anyos_std::Vec<config::Program>) -> u32 {
+    for program in programs {
+        program.launch();
+    }
     process::spawn("/System/login", "")
 }
 
@@ -366,7 +368,7 @@ pub fn run() {
     let mut login_tid = if setup_mode || init_pending {
         u32::MAX
     } else {
-        spawn_initial_login()
+        spawn_initial_login(config::login_programs())
     };
     let mut login_pending = login_tid != u32::MAX;
     let mut dock_spawned = setup_mode;
