@@ -160,6 +160,11 @@ fn system(dll: &str) -> bool {
             | "version.dll"
             | "winmm.dll"
             | "msacm32.dll"
+            | "xinput1_1.dll"
+            | "xinput1_2.dll"
+            | "xinput1_3.dll"
+            | "xinput1_4.dll"
+            | "xinput9_1_0.dll"
             | "pdh.dll"
             | "psapi.dll"
             | "wsock32.dll"
@@ -374,6 +379,18 @@ fn link(
                     20 => exports.get("FDICreate"),
                     22 => exports.get("FDICopy"),
                     23 => exports.get("FDIDestroy"),
+                    _ => None,
+                }
+                .copied()
+            } else if dll.starts_with("xinput1_") {
+                match raw & 0x7fff_ffff {
+                    2 => exports.get("XInputGetState"),
+                    3 => exports.get("XInputSetState"),
+                    4 => exports.get("XInputGetCapabilities"),
+                    5 => exports.get("XInputEnable"),
+                    6 => exports.get("XInputGetDSoundAudioDeviceGuids"),
+                    7 => exports.get("XInputGetBatteryInformation"),
+                    8 => exports.get("XInputGetKeystroke"),
                     _ => None,
                 }
                 .copied()

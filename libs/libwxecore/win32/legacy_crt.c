@@ -325,6 +325,13 @@ __attribute__((section(".text"))) const int _adjust_fdiv = 0;
     }
 X87_1(_CIsqrt, sqrt)
 X87_1(_CIexp, exp)
+X87_1(_CIsin, sin)
+X87_1(_CIcos, cos)
+X87_1(_CItan, tan)
+X87_1(_CIatan, atan)
+X87_2(_CIatan2, atan2)
+X87_1(_CIlog, log)
+X87_1(_CIlog10, log10)
 X87_1(_CIasin, asin)
 X87_1(_CIacos, acos)
 X87_1(_CIsinh, sinh)
@@ -385,6 +392,33 @@ CRT int __CxxFrameHandler(void *record, void *frame, void *context, void *dispat
     (void)record; (void)frame; (void)context; (void)dispatch;
     return 1; // ExceptionContinueSearch
 }
+
+// Handlers in other modules receive the exception. The parameters are the
+// ones every Microsoft runtime uses.
+extern void __stdcall RaiseException(u32, u32, u32, const u32 *);
+void __stdcall _CxxThrowException(void *object, const void *info) {
+    const u32 args[3] = {0x19930520, U(object), U(info)};
+    RaiseException(0xe06d7363, 1, 3, args);
+    abort();
+}
+// Unhandled exceptions go on to the process filter.
+CRT int _XcptFilter(u32 code, void *pointers) {
+    (void)code; (void)pointers;
+    return 0; // EXCEPTION_CONTINUE_SEARCH
+}
+CRT int64_t _filelengthi64(int fd) {
+    Stat64 s;
+    return _fstat64(fd, &s) ? -1 : s.size;
+}
+CRT int _filelength(int fd) {
+    int64_t n = _filelengthi64(fd);
+    if (n <= INT32_MAX) return (int)n;
+    ERRNO = 132; // EOVERFLOW
+    return -1;
+}
+// The name of a type_info belongs to the module that defines the type.
+__declspec(dllexport) void __thiscall type_info_dtor(void *self) __asm__("??1type_info@@UAE@XZ");
+void __thiscall type_info_dtor(void *self) { (void)self; }
 
 double exp(double);
 // Below one half the exponentials cancel, so use the odd series there.

@@ -945,6 +945,10 @@ static const char *automation_export(u32 ordinal) {
     }
 }
 
+static int xinput(const char *name) {
+    return equals(name, "xinput1_1.dll") || equals(name, "xinput1_2.dll") || equals(name, "xinput1_3.dll") ||
+           equals(name, "xinput1_4.dll") || equals(name, "xinput9_1_0.dll");
+}
 static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
     if (!raw)
         return image();
@@ -1014,7 +1018,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "shlwapi.dll") || equals(name, "shcore.dll") ||
          equals(name, "api-ms-win-shcore-scaling-l1-1-1.dll") ||
          equals(name, "gdi32.dll") || equals(name, "user32.dll") || equals(name, "shell32.dll") || equals(name, "shfolder.dll") ||
-         equals(name, "powrprof.dll") || equals(name, "msacm32.dll") || equals(name, "pdh.dll") || equals(name, "psapi.dll") || equals(name, "wsock32.dll") ||
+         equals(name, "powrprof.dll") || equals(name, "msacm32.dll") || xinput(name) || equals(name, "pdh.dll") || equals(name, "psapi.dll") || equals(name, "wsock32.dll") ||
          equals(name, "osppc.dll") || equals(name, "sppc.dll") || equals(name, "slc.dll") || equals(name, "userenv.dll") ||
          equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll"))) {
         if (equals(name, "dpnhpast.dll")) return U(&past_module);
