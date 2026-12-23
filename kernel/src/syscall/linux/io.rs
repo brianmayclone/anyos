@@ -200,6 +200,17 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
             duplicate(fd, DupTarget::AtLeast(arg as u32), cmd == 1030)
         }
         F_GETFL => linux_fcntl_getfl(fd),
+        1031 | 1032 => { // F_SETPIPE_SZ, F_GETPIPE_SZ
+            use crate::{fs::fd_table::FdKind, ipc::anon_pipe};
+            let Some(entry) = crate::task::scheduler::current_fd_get(fd) else { return linux_err(EBADF) };
+            let (FdKind::PipeRead { pipe_id } | FdKind::PipeWrite { pipe_id } | FdKind::PipeReadWrite { pipe_id }) = entry.kind
+                else { return linux_err(EBADF) };
+            if cmd == 1032 || anon_pipe::packet_mode(pipe_id) {
+                return anon_pipe::capacity(pipe_id).map_or_else(|| linux_err(EBADF), u64::from);
+            }
+            if arg as u32 > i32::MAX as u32 { return linux_err(EINVAL); }
+            anon_pipe::set_capacity(pipe_id, arg as u32 as usize).map_or_else(|| linux_err(16), u64::from) // EBUSY
+        }
         #[cfg(target_arch = "x86_64")]
         1033 | 1034 => {
             let id = match linux_file_global_id(fd) {
@@ -534,8 +545,8 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
         return namespace::write_map(file, pid, buf_ptr, len);
     }
     if let crate::fs::fd_table::FdKind::PipeWrite { pipe_id } | crate::fs::fd_table::FdKind::PipeReadWrite { pipe_id } = entry.kind {
-        let limit = crate::ipc::anon_pipe::PIPE_BUF_SIZE as u64;
-        if len > limit {
+        if len > crate::ipc::anon_pipe::PIPE_BUF_SIZE as u64 {
+            let limit = crate::ipc::anon_pipe::LINUX_CAPACITY as u64;
             if crate::ipc::anon_pipe::packet_mode(pipe_id) {
                 return packet_pipe::transfer(pipe_id, &[(buf_ptr, len)], true, entry.flags.nonblock);
             }

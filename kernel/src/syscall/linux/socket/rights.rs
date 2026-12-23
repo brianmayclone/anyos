@@ -84,9 +84,8 @@ impl Rights {
     }
 }
 
-fn vectors(msg: &Message, sending: bool, packet: bool) -> Result<Vec<(u64, usize)>, i32> {
+fn vectors(msg: &Message, sending: bool, packet: bool, mut left: usize) -> Result<Vec<(u64, usize)>, i32> {
     let mut result = Vec::new();
-    let mut left = if packet { anon_pipe::UNIX_PACKET_MAX } else { anon_pipe::PIPE_BUF_SIZE };
     for index in 0..msg.count {
         let (start, len) = msg.vector(index)?;
         let len = len as usize;
@@ -163,7 +162,8 @@ pub(super) fn send(
     packet: bool,
 ) -> Result<u64, i32> {
     let mut data = Vec::new();
-    for (p, n) in vectors(msg, true, packet)? {
+    let capacity = anon_pipe::capacity(tx).map_or(anon_pipe::PIPE_BUF_SIZE, |n| n as usize);
+    for (p, n) in vectors(msg, true, packet, capacity)? {
         let bytes = handlers::helpers::copy_user_bytes(p, n, n).ok_or(EFAULT)?;
         data.extend_from_slice(&bytes);
     }
@@ -192,7 +192,7 @@ pub(super) fn receive(
     if flags & 2 != 0 {
         return Err(EOPNOTSUPP);
     } // MSG_PEEK must not consume
-    let dest = vectors(msg, false, packet)?;
+    let dest = vectors(msg, false, packet, anon_pipe::read_limit(rx))?;
     let limit = dest.iter().map(|(_, n)| n).sum();
     let header = msg.header_len();
     let control = msg.control;

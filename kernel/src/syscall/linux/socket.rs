@@ -1333,11 +1333,7 @@ pub(super) fn pair_read(rx: u32, ptr: u64, len: u64, nonblock: bool) -> u64 {
 
 fn pair_read_info(rx: u32, ptr: u64, len: u64, nonblock: bool, info: &mut Option<anon_pipe::PacketInfo>) -> u64 {
     if len == 0 { return 0; }
-    let limit = if len > anon_pipe::PIPE_BUF_SIZE as u64 && anon_pipe::packet_mode(rx) {
-        anon_pipe::UNIX_PACKET_MAX
-    } else {
-        anon_pipe::PIPE_BUF_SIZE
-    };
+    let limit = if len > anon_pipe::PIPE_BUF_SIZE as u64 { anon_pipe::read_limit(rx) } else { anon_pipe::PIPE_BUF_SIZE };
     let n = len.min(limit as u64) as usize;
     pair_read_bounded(rx, ptr, n, nonblock, info)
 }

@@ -133,7 +133,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
             LINUX_SYS_IOCTL
         }
         // Locks use struct flock (5..=7) or struct flock64.
-        55 | 221 if matches!(b, 0..=7 | 1030 | 1033 | 1034) => LINUX_SYS_FCNTL,
+        55 | 221 if matches!(b, 0..=7 | 1030..=1034) => LINUX_SYS_FCNTL,
         221 if matches!(b, 12..=14 | 36..=38) => LINUX_SYS_FCNTL,
         57 => LINUX_SYS_SETPGID,
         60 => LINUX_SYS_UMASK,

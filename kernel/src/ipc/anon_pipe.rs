@@ -19,8 +19,14 @@ const MAX_PIPES: usize = 8192;
 /// Bound the ancillary graph walk independently of the pipe table.
 const MAX_RIGHTS_VISITS: usize = 64;
 
-/// Pipe buffer capacity in bytes.
+/// Largest write that a pipe takes whole, and the capacity of a native pipe.
 pub const PIPE_BUF_SIZE: usize = 4096;
+
+/// Capacity of a Linux pipe. With a single page both ends would switch
+/// contexts for every 4 KiB, which made unpacking an archive very slow.
+pub(crate) const LINUX_CAPACITY: usize = 64 * 1024;
+/// The limit of F_SETPIPE_SZ for users under Linux.
+const LINUX_CAPACITY_MAX: usize = 1024 * 1024;
 
 /// Local socket records carry an entire IPC request including launch arguments.
 /// Keep the queue bounded and each length representable in PacketInfo::len.
@@ -125,7 +131,7 @@ pub fn create() -> u32 {
 /// record, including any bytes beyond the reader's buffer. Reuse the
 /// bounded packet queue without enabling Unix socket ancillary data.
 pub(crate) fn create_linux_pipe(packet: bool, info: FifoInfo) -> u32 {
-    let capacity = if packet { 16 * PIPE_BUF_SIZE } else { PIPE_BUF_SIZE };
+    let capacity = LINUX_CAPACITY;
     allocate(packet, false, capacity, Some(Box::new(Endpoint::Anonymous(info))))
 }
 
@@ -136,13 +142,15 @@ pub(crate) fn packet_mode(id: u32) -> bool {
 /// Unix stream sockets accept short writes, whereas pipes must preserve
 /// atomic writes of up to PIPE_BUF_SIZE and seqpacket preserves boundaries.
 pub(crate) fn create_socket(packet: bool) -> u32 {
-    allocate(packet, !packet, if packet { UNIX_PACKET_MAX } else { PIPE_BUF_SIZE }, None)
+    allocate(packet, !packet, if packet { UNIX_PACKET_MAX } else { STREAM_CAPACITY }, None)
 }
 
-const SERVICE_CAPACITY: usize = 60 * 1024;
+/// A display server can send an entire row burst without a wakeup per
+/// page. Keep stream-rights byte offsets representable as u16.
+const STREAM_CAPACITY: usize = 60 * 1024;
 
-pub(crate) fn create_addressed_socket(address: Arc<[u8]>, packet: bool, service: bool) -> u32 {
-    let capacity = if packet { UNIX_PACKET_MAX } else if service { SERVICE_CAPACITY } else { PIPE_BUF_SIZE };
+pub(crate) fn create_addressed_socket(address: Arc<[u8]>, packet: bool) -> u32 {
+    let capacity = if packet { UNIX_PACKET_MAX } else { STREAM_CAPACITY };
     allocate(packet, !packet, capacity, Some(Box::new(Endpoint::Destination(address))))
 }
 
@@ -154,12 +162,6 @@ pub(crate) fn destination(id: u32) -> Option<Arc<[u8]>> {
     }
 }
 
-/// A display server can send an entire row burst without a wakeup per
-/// page. Keep stream-rights byte offsets representable as u16.
-pub(crate) fn create_service_stream() -> u32 {
-    allocate(false, true, SERVICE_CAPACITY, None)
-}
-
 fn allocate(packet: bool, stream: bool, capacity: usize, endpoint: Option<Box<Endpoint>>) -> u32 {
     // Allocate before taking PIPES. A failed reservation releases the
     // other buffers and follows the same error path as a full table.
@@ -167,7 +169,8 @@ fn allocate(packet: bool, stream: bool, capacity: usize, endpoint: Option<Box<En
     let mut packets = VecDeque::new();
     let mut readers = Vec::new();
     let mut writers = Vec::new();
-    if buffer.try_reserve_exact(capacity).is_err()
+    // Most pipes never hold much. The buffer grows when a write needs it.
+    if buffer.try_reserve_exact(capacity.min(PIPE_BUF_SIZE)).is_err()
         || (packet && packets.try_reserve_exact(MAX_PACKETS).is_err())
         || readers.try_reserve_exact(MAX_BLOCKED).is_err()
         || writers.try_reserve_exact(MAX_BLOCKED).is_err()
@@ -279,7 +282,7 @@ pub(crate) fn open_fifo(
         read_opens: u32::from(read),
         write_opens: u32::from(write),
     }));
-    let id = create();
+    let id = allocate(false, false, LINUX_CAPACITY, None);
     let mut guard = PIPES.lock();
     let pipe = find_pipe(&mut guard, id).ok_or(FifoError::Full)?;
     pipe.read_refs = u32::from(read);
@@ -649,6 +652,8 @@ fn can_queue_rights(pipes: &[Option<Box<AnonPipe>>], source: u32, info: &PacketI
 
 pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible: bool, mut info: PacketInfo, nosignal: bool) -> u32 {
     let mut written = 0usize;
+    let mut larger = VecDeque::new();
+    let mut no_memory = false;
 
     loop {
         let mut readers_to_wake: [u32; MAX_BLOCKED] = [0; MAX_BLOCKED];
@@ -673,8 +678,23 @@ pub fn write_with_info(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
                 return u32::MAX;
             }
 
+            // Allocate a larger buffer without the lock, then look again.
+            let wanted = (pipe.buffer.len() + data.len() - written).min(pipe.capacity);
+            if wanted > pipe.buffer.capacity() && !no_memory {
+                if larger.capacity() < wanted {
+                    let size = wanted.next_power_of_two().min(pipe.capacity);
+                    drop(guard);
+                    larger = VecDeque::new();
+                    no_memory = larger.try_reserve_exact(size).is_err();
+                    continue;
+                }
+                larger.extend(pipe.buffer.drain(..));
+                core::mem::swap(&mut larger, &mut pipe.buffer);
+            }
+
             // Write as much as we can fit — batch extend instead of byte-by-byte
-            let space = pipe.capacity.saturating_sub(pipe.buffer.len());
+            let limit = if no_memory { pipe.capacity.min(pipe.buffer.capacity()) } else { pipe.capacity };
+            let space = limit.saturating_sub(pipe.buffer.len());
             let room = if let Some(packets) = &pipe.packets {
                 // O_DIRECT pipes retain their own PIPE_BUF record limit.
                 let max_record = if matches!(pipe.endpoint.as_deref(), Some(Endpoint::Anonymous(_))) {
@@ -819,6 +839,24 @@ pub(crate) fn set_stream_passcred(pipe_id: u32, enabled: bool) -> bool {
 /// Maximum payload bytes in a single pipe or socket queue.
 pub(crate) fn capacity(pipe_id: u32) -> Option<u32> {
     find_pipe(&mut PIPES.lock(), pipe_id).map(|p| p.capacity as u32)
+}
+
+/// F_SETPIPE_SZ. Returns the new capacity, None if the data would not fit.
+pub(crate) fn set_capacity(pipe_id: u32, size: usize) -> Option<u32> {
+    let size = size.clamp(PIPE_BUF_SIZE, LINUX_CAPACITY_MAX).next_power_of_two();
+    let mut guard = PIPES.lock();
+    let pipe = find_pipe(&mut guard, pipe_id)?;
+    if pipe.buffer.len() > size { return None; }
+    pipe.capacity = size;
+    Some(size as u32)
+}
+
+/// How much one read should ask for. The caller allocates a buffer of this
+/// size, so follow the queued bytes and not the length the program passed.
+pub(crate) fn read_limit(pipe_id: u32) -> usize {
+    find_pipe(&mut PIPES.lock(), pipe_id).map_or(PIPE_BUF_SIZE, |pipe| {
+        if pipe.packets.is_some() { UNIX_PACKET_MAX } else { pipe.buffer.len().clamp(PIPE_BUF_SIZE, LINUX_CAPACITY) }
+    })
 }
 
 /// Data available (including empty packets), EOF, write generation.
