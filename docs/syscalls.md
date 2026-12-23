@@ -784,6 +784,7 @@ Text-mode console syscalls for headless / nogui mode. These bypass the composito
 | 293 | `con_get_size` | — | cols<<16 \| rows | Get console dimensions. High 16 bits = columns, low 16 bits = rows |
 | 294 | `con_set_mode` | flags | previous_flags | Set console mode flags. Bit 0 (0x01): hide cursor. Bit 1 (0x02): disable auto-scroll. Returns previous flags |
 | 295 | `con_resize` | cols<<16 \| rows | new_packed_size or 0 | Resize the text console. Recomputes cell width/height and repaints. Returns new packed size (same format as `con_get_size`), or 0 on error |
+| 297 | `pty_takes_interrupt` | input_pipe_id | 1 or 0 | 1 while a Linux program runs in the PTY with this input pipe. A terminal then writes Ctrl+C (0x03) into the pipe. Otherwise it ends the program itself |
 
 ## Platform / Thermal / ACPI / I2C
 

@@ -160,6 +160,12 @@ pub fn take_unread(input_pipe: u32, buf: &mut [u8]) -> u32 {
     pty.copy_ready(buf)
 }
 
+/// A Linux program runs in the terminal with this input.
+pub fn takes_interrupt(input_pipe: u32) -> bool {
+    let id = PTYS.lock().iter().find(|pty| input_pipe != 0 && pty.input_pipe == input_pipe).map(|pty| pty.id);
+    id.is_some_and(crate::task::scheduler::pty_has_linux)
+}
+
 pub fn foreground(id: u32) -> u32 {
     PTYS.lock().iter().find(|pty| pty.id == id).map_or(0, |pty| pty.foreground)
 }

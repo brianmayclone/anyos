@@ -84,6 +84,13 @@ pub fn pty_set_winsize(input_pipe: u32, cols: u16, rows: u16) -> bool {
     syscall2(SYS_PTY_SET_WINSIZE, input_pipe as u64, packed as u64) == packed
 }
 
+/// Whether Ctrl+C belongs into this input pipe: a Linux program runs in the
+/// PTY and gets a signal or reads the key. Otherwise the terminal ends the
+/// program itself.
+pub fn pty_takes_interrupt(input_pipe: u32) -> bool {
+    input_pipe != 0 && syscall1(SYS_PTY_TAKES_INTERRUPT, input_pipe as u64) == 1
+}
+
 // ─── Event Bus — System Events ────────────────────────────────────────
 
 /// Subscribe to system events. filter=0 means all events. Returns sub_id.

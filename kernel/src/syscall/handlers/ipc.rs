@@ -157,6 +157,14 @@ pub fn sys_pty_set_winsize(input_pipe: u32, packed: u32) -> u32 {
     }
 }
 
+/// Whether Ctrl+C belongs into the input of the PTY with this named pipe.
+///
+/// arg1=input_pipe_id. 1 while a Linux program runs there: it gets SIGINT or
+/// reads the key. Native programs do neither, so their terminal ends them.
+pub fn sys_pty_takes_interrupt(input_pipe: u32) -> u32 {
+    crate::ipc::pty::takes_interrupt(input_pipe) as u32
+}
+
 // =========================================================================
 // Event bus (SYS_EVT_*)
 // =========================================================================

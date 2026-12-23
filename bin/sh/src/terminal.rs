@@ -80,7 +80,7 @@ fn size_message(bytes: &[u8]) -> Option<(u32, u32, usize)> {
     Some((columns.parse().ok()?, rows.parse().ok()?, end + 5))
 }
 
-/// Passes keys on to the running program. Ctrl+C ends it.
+/// Passes keys on to the running program. Ctrl+C ends a native one.
 pub fn forward(tid: u32, stdin: u32) {
     if !active() {
         return;
@@ -92,7 +92,7 @@ pub fn forward(tid: u32, stdin: u32) {
     if resized {
         fit(stdin);
     }
-    if keys.contains(&3) {
+    if keys.contains(&3) && !ipc::pty_takes_interrupt(stdin) {
         write("^C\n");
         process::kill(tid);
     } else if stdin != 0 && !keys.is_empty() {

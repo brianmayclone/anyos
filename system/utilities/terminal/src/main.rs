@@ -5109,6 +5109,11 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
 
     // Ctrl+C: cancel foreground process, password prompt, or clear input
     if (mods & MOD_CTRL) != 0 && matches!(char_val, 0x43 | 0x63) {
+        // A Linux program decides itself what the key does.
+        if let Some(fp) = sess.fg_proc.as_ref().filter(|fp| ipc::pty_takes_interrupt(fp.stdin_pipe)) {
+            ipc::pipe_write(fp.stdin_pipe, &[3]);
+            return true;
+        }
         if let Some(fp) = sess.fg_proc.take() {
             if fp.stdin_pipe != 0 {
                 ipc::pipe_close(fp.stdin_pipe);

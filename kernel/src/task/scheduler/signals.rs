@@ -442,7 +442,6 @@ pub(crate) fn send_terminal_signal(pty_id: u32, group: u32, sig: u32) {
     }
 }
 
-/// Send a signal to every live thread attached to the given PTY.
 /// Whether a program with this terminal still runs.
 pub fn pty_in_use(pty_id: u32) -> bool {
     SCHEDULER.lock().as_ref().is_some_and(|sched| {
@@ -450,6 +449,16 @@ pub fn pty_in_use(pty_id: u32) -> bool {
     })
 }
 
+/// Whether a Linux program with this terminal runs.
+pub fn pty_has_linux(pty_id: u32) -> bool {
+    SCHEDULER.lock().as_ref().is_some_and(|sched| {
+        sched.threads.iter().any(|t| {
+            t.pty_id == pty_id && t.abi.is_linux() && t.state != ThreadState::Terminated
+        })
+    })
+}
+
+/// Send a signal to every live thread attached to the given PTY.
 pub fn send_signal_to_pty(pty_id: u32, sig: u32) -> u32 {
     if pty_id == 0 {
         return 0;
