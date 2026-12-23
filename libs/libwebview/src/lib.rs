@@ -6408,6 +6408,9 @@ impl WebView {
         match impact {
             MutationImpact::LayoutReuseStyles => {
                 if self.can_reuse_cached_styles_for_mutations(dom, &pending_mutations) {
+                    if self.paint_script_frame(dom, &pending_mutations) {
+                        return impact;
+                    }
                     self.do_layout_and_render_with_cached_styles(dom, Some(&pending_mutations));
                 } else {
                     self.do_layout_and_render(dom, Some(&pending_mutations));
@@ -6421,7 +6424,7 @@ impl WebView {
                 self.do_layout_and_render(dom, incremental.then_some(pending_mutations.as_slice()));
             }
             MutationImpact::Paint => {
-                if self.paint_script_frame(&pending_mutations) {
+                if self.paint_script_frame(dom, &pending_mutations) {
                     return impact;
                 }
                 if let Some(root) = self.layout_root.as_mut() {

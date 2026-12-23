@@ -1130,6 +1130,9 @@ pub(super) fn finish_position(bx: &mut LayoutBox, style: &ComputedStyle, availab
     // Apply CSS transform: translate offsets.
     apply_transform_translation(bx, style);
 
+    if style.transform_rotate != 0 || (style.transform_sx, style.transform_sy) != (1000, 1000) {
+        bx.shift.get_or_insert([0, 0]);
+    }
     // Apply CSS transform: scale.
     bx.transform_tx_pct = style.transform_tx_pct;
     bx.transform_ty_pct = style.transform_ty_pct;

@@ -10,6 +10,10 @@ use alloc::{collections::{BTreeMap, BTreeSet}, vec::Vec};
 struct Paint {
     opacity: Option<i32>,
     background: Option<u32>,
+    /// Style with the new transform or background position.
+    style: Option<alloc::boxed::Box<super::style::ComputedStyle>>,
+    transform: bool,
+    layers: bool,
     matched: bool,
     visibility_changed: bool,
 }
@@ -25,13 +29,28 @@ impl Paint {
         }
         true
     }
+
+    /// Like `set`, for values that need the other values of the style.
+    fn apply(&mut self, declaration: &Declaration, base: Option<&super::style::ComputedStyle>, root_font: i32) -> bool {
+        let (transform, layers) = match declaration.property {
+            Property::Transform | Property::Translate | Property::Scale | Property::Rotate => (true, false),
+            Property::BackgroundPosition | Property::BackgroundPositionX | Property::BackgroundPositionY => (false, true),
+            _ => return self.set(&declaration.property, &declaration.value),
+        };
+        let Some(base) = base else { return false };
+        self.transform |= transform;
+        self.layers |= layers;
+        let style = self.style.get_or_insert_with(|| alloc::boxed::Box::new(base.clone()));
+        super::style::apply_declaration(style, declaration, None, base.font_size, root_font);
+        true
+    }
 }
 
 impl WebView {
     // Style writes from requestAnimationFrame and Element.animate use the
     // same batched paint path as keyframes. Keep the underlying cascade
     // cache in sync so an unrelated resize cannot reset the last JS frame.
-    pub(super) fn paint_script_frame(&mut self, mutations: &[super::js::DomMutation]) -> bool {
+    pub(super) fn paint_script_frame(&mut self, dom: &super::dom::Dom, mutations: &[super::js::DomMutation]) -> bool {
         let mut updates = BTreeMap::<usize, Paint>::new();
         for mutation in mutations {
             let super::js::DomMutation::SetStyleProperty {
@@ -48,14 +67,18 @@ impl WebView {
             let property = match property.as_str() {
                 "opacity" => Property::Opacity,
                 "background-color" => Property::BackgroundColor,
+                // Removing the value brings back what the sheets say.
+                "transform" if !value.trim().is_empty() && super::js::is_transform(value) => Property::Transform,
                 _ => return false,
             };
             let value = super::css::parse_value(&property, value);
-            if !updates.entry(id).or_default().set(&property, &value) {
+            let declaration = Declaration { property, value, important: false };
+            let root_font = self.resolved_styles_cache.first().map_or(16, |style| style.font_size);
+            if !updates.entry(id).or_default().apply(&declaration, self.resolved_styles_cache.get(id), root_font) {
                 return false;
             }
         }
-        if !self.patch_frame(&mut updates) {
+        if !self.patch_frame(dom, &mut updates) {
             return false;
         }
         for (id, paint) in updates {
@@ -65,6 +88,13 @@ impl WebView {
                 }
                 if let Some(color) = paint.background {
                     style.background_color = color;
+                }
+                if let Some(new) = paint.style {
+                    *style = super::style::ComputedStyle {
+                        opacity: style.opacity,
+                        background_color: style.background_color,
+                        ..*new
+                    };
                 }
             }
         }
@@ -77,7 +107,8 @@ impl WebView {
     pub(super) fn seen_animations(&self, frame: &[(usize, Vec<Declaration>)]) -> Vec<(usize, Vec<Declaration>)> {
         let quiet = |declarations: &[Declaration]| !declarations.is_empty()
             && declarations.iter().all(|declaration| match (&declaration.property, &declaration.value) {
-                (Property::Opacity | Property::BackgroundColor | Property::Color | Property::BorderColor, _) => true,
+                (Property::Opacity | Property::BackgroundColor | Property::Color | Property::BorderColor
+                    | Property::BackgroundPosition | Property::BackgroundPositionX | Property::BackgroundPositionY, _) => true,
                 (Property::Transform, CssValue::Keyword(text)) => super::js::stays_in_place(text),
                 _ => false,
             });
@@ -145,28 +176,48 @@ impl WebView {
                 return false;
             }
             let update = updates.entry(*id).or_default();
+            // These still hold the previous frame, whose values this one replaces.
+            let styles = &self.animated_styles.styles;
+            let root_font = styles.first().map_or(16, |style| style.font_size);
             for decl in declarations {
-                if !update.set(&decl.property, &decl.value) {
+                if !update.apply(decl, styles.get(*id), root_font) {
                     return false;
                 }
             }
         }
-        self.patch_frame(&mut updates)
+        let Some(dom) = self.dom_val.take() else { return false };
+        let painted = self.patch_frame(&dom, &mut updates);
+        self.dom_val = Some(dom);
+        painted
     }
 
-    fn patch_frame(&mut self, updates: &mut BTreeMap<usize, Paint>) -> bool {
+    fn patch_frame(&mut self, dom: &super::dom::Dom, updates: &mut BTreeMap<usize, Paint>) -> bool {
         if self.inline_sheets_dirty || self.keyframes_dirty || !self.js_runtime.mutations.is_empty()
         {
             return false;
         }
+        let wanted_scroll = self.scroll_state_y();
         let Some(root) = self.layout_root.as_mut() else {
             return false;
         };
         // A single walk handles all animated nodes, including multiple
         // fragments of the same element. Use subtree bounds for opacity.
         let mut ranges = Vec::new();
-        if !apply(root, 0, false, updates, &mut ranges) || updates.values().any(|u| !u.matched) {
+        // The background of these may cover the canvas instead of their box.
+        if updates.iter().any(|(&id, paint)| {
+            paint.layers && matches!(dom.tag(id), Some(super::dom::Tag::Html | super::dom::Tag::Body))
+        }) {
             return false;
+        }
+        let Some(path) = find(root, updates) else { return false };
+        // Where the tiles show boxes that stay in place while the page scrolls.
+        let (shown, wanted) = (self.last_render_scroll_y, wanted_scroll);
+        let screen = (shown.min(wanted), shown.max(wanted).saturating_add(self.viewport_height as i32));
+        if !apply(root, &path, 0, false, false, screen, updates, &mut ranges) || updates.values().any(|u| !u.matched) {
+            return false;
+        }
+        if updates.values().any(|paint| paint.transform) {
+            self.js_runtime.move_geometry(root, dom, &self.resolved_styles_cache);
         }
         // Two animations at opposite ends must not invalidate every tile
         // in between. Merge overlaps before the renderer searches by row.
@@ -193,29 +244,65 @@ impl WebView {
     }
 }
 
+/// The children on the way to boxes with updates. Going through all lists
+/// for writing would copy those that a cache shares.
+struct Path(Vec<(usize, Path)>);
+
+fn find(bx: &LayoutBox, updates: &BTreeMap<usize, Paint>) -> Option<Path> {
+    let children: Vec<_> = bx.children.iter().enumerate()
+        .filter_map(|(at, child)| Some((at, find(child, updates)?)))
+        .collect();
+    (!children.is_empty() || bx.node_id.is_some_and(|id| updates.contains_key(&id))).then_some(Path(children))
+}
+
 fn apply(
     bx: &mut LayoutBox,
+    path: &Path,
     parent_y: i32,
     rotated_parent: bool,
+    fixed_parent: bool,
+    screen: (i32, i32),
     updates: &mut BTreeMap<usize, Paint>,
     ranges: &mut Vec<(i32, i32)>,
 ) -> bool {
-    let y = parent_y.saturating_add(bx.y);
+    let fixed = fixed_parent || bx.is_fixed || bx.is_sticky;
     if let Some(update) = bx.node_id.and_then(|id| updates.get_mut(&id)) {
         // Viewport-positioned descendants and scaled / rotated content
         // extend outside the ordinary document-space dirty band.
-        if bx.is_fixed
-            || bx.is_sticky
-            || bx.subtree_has_viewport_positioned
-            || rotated_parent
-            || bx.subtree_has_rotation
-            || bx.transform_sx != 1000
-            || bx.transform_sy != 1000
+        // Viewport-positioned descendants belong to a transformed box.
+        if rotated_parent
+            || update.transform && !fixed && bx.subtree_has_viewport_positioned
             || !bx.box_shadows.is_empty()
+            || update.transform && bx.holds_controls()
         {
             return false;
         }
         update.matched = true;
+        let extent = |bx: &LayoutBox| {
+            let y = parent_y.saturating_add(bx.y);
+            if fixed || bx.subtree_has_viewport_positioned {
+                screen
+            } else if bx.subtree_has_rotation || (bx.transform_sx, bx.transform_sy) != (1000, 1000) {
+                let reach = bx.reach();
+                (y.saturating_sub(reach), y.saturating_add(reach).saturating_add(1))
+            } else {
+                (y.saturating_add(bx.subtree_top.min(0)), y.saturating_add(bx.subtree_bottom.max(bx.height).max(1)))
+            }
+        };
+        if let Some(style) = &update.style {
+            let before = extent(bx);
+            let mut changed = update.layers && bx.move_background(style);
+            if update.transform {
+                let Some(moved) = bx.retransform(style) else { return false };
+                changed |= moved;
+                bx.subtree_has_rotation |= bx.transform_rotate != 0;
+                bx.creates_stacking_context = true;
+            }
+            if changed {
+                ranges.push(before);
+                ranges.push(extent(bx));
+            }
+        }
         let opacity = update.opacity.unwrap_or(bx.opacity);
         let background = update.background.unwrap_or(bx.bg_color);
         if bx.opacity != opacity || bx.bg_color != background {
@@ -224,16 +311,18 @@ fn apply(
             bx.bg_color = background;
             // Opacity animations create a stacking context for their duration.
             bx.creates_stacking_context |= update.opacity.is_some();
-            ranges.push((
-                y.saturating_add(bx.subtree_top.min(0)),
-                y.saturating_add(bx.subtree_bottom.max(bx.height).max(1)),
-            ));
+            ranges.push(extent(bx));
         }
     }
-    for child in &mut bx.children {
-        if !apply(child, y, rotated_parent || bx.transform_rotate != 0, updates, ranges) {
+    let y = parent_y.saturating_add(bx.y).saturating_sub(bx.scroll_top);
+    let known = ranges.len();
+    for (at, path) in &path.0 {
+        if !apply(&mut bx.children[*at], path, y, rotated_parent || bx.transform_rotate != 0, fixed, screen, updates, ranges) {
             return false;
         }
+    }
+    if ranges.len() != known {
+        bx.update_extent();
     }
     true
 }
@@ -298,13 +387,13 @@ mod tests {
         };
         assert_eq!(layouts(&mut page("<div style='display:none'><i></i></div>"), 5), 0);
         assert_eq!(layouts(&mut page("<div style='height:3000px'></div><i></i>"), 5), 0);
-        for body in [
-            "<i></i>",
-            "<div style='height:3000px'></div><i style='position:fixed;top:0'></i>",
-            "<div style='height:3000px'></div><i style='animation-name:grow'></i>",
-            "<div style='height:3000px'></div><i style='animation-name:slide'></i>",
+        for (body, passes) in [
+            ("<i></i>", 0),
+            ("<div style='height:3000px'></div><i style='position:fixed;top:0'></i>", 0),
+            ("<div style='height:3000px'></div><i style='animation-name:slide'></i>", 0),
+            ("<div style='height:3000px'></div><i style='animation-name:grow'></i>", 5),
         ] {
-            assert_eq!(layouts(&mut page(body), 5), 5, "{body}");
+            assert_eq!(layouts(&mut page(body), 5), passes, "{body}");
         }
         // The end has to reach the page, wherever the element is.
         let mut view = page("<div style='height:3000px'></div><i style='animation:spin 100ms forwards'></i>");
@@ -347,6 +436,52 @@ mod tests {
         // iteration must already use the reversed direction.
         view.tick_visual_only(500);
         assert_eq!(opacity(&view), 191);
+    }
+
+    fn picture(view: &mut WebView, y: i32) -> Vec<u32> {
+        let (width, height) = (240, 160);
+        let mut pixels = vec![0; width * height];
+        view.render_viewport_at(y);
+        view.snapshot_viewport_pixels(&mut pixels, width, height, y);
+        pixels
+    }
+
+    #[test]
+    fn moving_frames_equal_a_layout_without_doing_one() {
+        for (from, to) in [
+            ("transform:translateX(-30px)", "transform:translate(60px,20%)"),
+            ("transform:rotate(10deg)", "transform:rotate(350deg)"),
+            ("transform:translate(4px,4px) scale(1.5)", "transform:translate(50px,30px) scale(.5)"),
+            ("background-position:-200px 0", "background-position:200px 0"),
+        ] {
+            for (wrap, y) in [("", 0), ("position:fixed;top:0;left:0;width:200px", 0), ("position:fixed;top:0;left:0;width:200px", 700)] {
+                let html = format!("<style>body{{margin:0}} @keyframes go{{from{{{from}}}to{{{to}}}}}
+                    #box{{margin:30px;width:60px;height:40px;animation:go 1s linear infinite;
+                    background-image:linear-gradient(90deg,red,blue);background-size:200% 100%}}
+                    #box i{{display:block;width:20px;height:50px;background:green}}
+                    </style><div style='{wrap}'><p>before</p><div id=box><i></i></div><p>after</p></div>
+                    <div style='height:2000px'>text</div>");
+                let mut view = WebView::new(240, 160);
+                view.set_html_no_js(&html);
+                picture(&mut view, y);
+                let rect = "JSON.stringify(document.querySelector('i').getBoundingClientRect())";
+                // The first frame may need a layout.
+                for step in [100, 150, 200, 250] {
+                    view.tick_visual_only(step);
+                    let passes = view.layout_passes;
+                    view.tick_visual_only(70);
+                    assert_eq!(view.layout_passes, passes, "{from}: laid out");
+                    let patched = picture(&mut view, y);
+                    let rects = view.js_runtime.eval(rect).to_js_string();
+                    let (_, frame) = view.js_runtime.advance_animations(0, &view.keyframes);
+                    view.anim_overrides = frame;
+                    view.relayout();
+                    view.anim_overrides.clear();
+                    assert!(patched == picture(&mut view, y), "{from} {wrap} {y}: other pixels");
+                    assert_eq!(rects, view.js_runtime.eval(rect).to_js_string());
+                }
+            }
+        }
     }
 
     #[test]

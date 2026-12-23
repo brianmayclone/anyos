@@ -285,6 +285,8 @@ pub struct LayoutBox {
     /// Values are in px relative to the element's own top-left corner.
     pub clip_rect: Option<[i32; 4]>,
     /// CSS transform translation in percent of the box size (pct * 100).
+    /// How far a transform moved this box, None without any transform.
+    pub shift: Option<[i32; 2]>,
     pub transform_tx_pct: i32,
     pub transform_ty_pct: i32,
     /// CSS transform scale X (×1000 fixed-point, 1000 = 1.0).
@@ -696,6 +698,7 @@ impl LayoutBox {
             subtree_needs_alignment: false,
             subtree_has_rotation: false,
             clip_rect: None,
+            shift: None,
             transform_tx_pct: 0,
             transform_ty_pct: 0,
             transform_sx: 1000,
@@ -750,8 +753,80 @@ pub(super) fn apply_transform_translation(bx: &mut LayoutBox, style: &ComputedSt
     {
         return;
     }
-    bx.x += style.transform_tx + (bx.width as i64 * style.transform_tx_pct as i64 / 10000) as i32;
-    bx.y += style.transform_ty + (bx.height as i64 * style.transform_ty_pct as i64 / 10000) as i32;
+    let [x, y] = transform_shift(bx, style);
+    bx.x += x;
+    bx.y += y;
+    bx.shift = Some([x, y]);
+}
+
+fn transform_shift(bx: &LayoutBox, style: &ComputedStyle) -> [i32; 2] {
+    let part = |size: i32, percent: i32| (size as i64 * percent as i64 / 10000) as i32;
+    [
+        style.transform_tx + part(bx.width, style.transform_tx_pct),
+        style.transform_ty + part(bx.height, style.transform_ty_pct),
+    ]
+}
+
+impl LayoutBox {
+    /// Take over another transform. None if the box had none before, since
+    /// a transform also changes where positioned descendants belong.
+    pub(crate) fn retransform(&mut self, style: &ComputedStyle) -> Option<bool> {
+        let before = (self.shift, self.transform_rotate, self.transform_sx, self.transform_sy);
+        let [x, y] = transform_shift(self, style);
+        let after = (Some([x, y]), style.transform_rotate, style.transform_sx, style.transform_sy);
+        let Some([old_x, old_y]) = self.shift else {
+            return (after == (Some([0, 0]), 0, 1000, 1000)).then_some(false);
+        };
+        // A scale of zero hides the descendants as well.
+        if [self.transform_sx, self.transform_sy, style.transform_sx, style.transform_sy].contains(&0) {
+            return None;
+        }
+        self.x += x - old_x;
+        self.y += y - old_y;
+        self.shift = after.0;
+        self.transform_rotate = style.transform_rotate;
+        (self.transform_sx, self.transform_sy) = (style.transform_sx, style.transform_sy);
+        (self.transform_tx_pct, self.transform_ty_pct) = (style.transform_tx_pct, style.transform_ty_pct);
+        Some(before != after)
+    }
+
+    /// Take over other positions of the same background images.
+    pub(crate) fn move_background(&mut self, style: &ComputedStyle) -> bool {
+        let before: Vec<_> = self.background_layers().map(|layer| (layer.x, layer.y)).collect();
+        self.background_position_x = style.background_position_x;
+        self.background_position_x_is_percent = style.background_position_x_is_percent;
+        self.background_position_y = style.background_position_y;
+        self.background_position_y_is_percent = style.background_position_y_is_percent;
+        self.background_offset = style.background_offset;
+        self.background_rest = style.lower_background_layers();
+        !self.background_layers().map(|layer| (layer.x, layer.y)).eq(before)
+    }
+
+    /// No point of the subtree is further away from the corner of this box.
+    pub(crate) fn reach(&self) -> i32 {
+        let scale = self.transform_sx.abs().max(self.transform_sy.abs()).max(1000) as i64;
+        let own = (self.width.max(0) as i64 + self.height.max(0) as i64) * scale / 1000;
+        let turned = if self.transform_rotate != 0 { 3 } else { 1 };
+        let mut reach = own;
+        for child in &self.children {
+            reach = reach.max(child.x.unsigned_abs() as i64 + child.y.unsigned_abs() as i64 + child.reach() as i64);
+        }
+        (reach * turned).min(1 << 24) as i32
+    }
+
+    /// Whether the page shows native controls inside, which paint themselves.
+    pub(crate) fn holds_controls(&self) -> bool {
+        self.form_field.is_some() || self.children.iter().any(Self::holds_controls)
+    }
+
+    /// Bounds and marks that follow from the children.
+    pub(crate) fn update_extent(&mut self) {
+        self.subtree_top = self.children.iter().map(|child| child.y + child.subtree_top).min().unwrap_or(0).min(0);
+        self.subtree_bottom = self.children.iter().map(|child| child.y + child.subtree_bottom)
+            .max().unwrap_or(0).max(self.height);
+        self.subtree_has_rotation = self.transform_rotate != 0
+            || self.children.iter().any(|child| child.subtree_has_rotation);
+    }
 }
 
 pub(crate) fn resolve_font_id(custom_font_id: u32, bold: bool, italic: bool) -> u32 {

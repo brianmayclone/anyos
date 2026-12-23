@@ -2080,6 +2080,13 @@ impl JsRuntime {
         }
     }
 
+    /// Boxes moved without a layout, everything else is as before.
+    pub(crate) fn move_geometry(&mut self, root: &crate::LayoutBox, dom: &Dom, styles: &[crate::style::ComputedStyle]) {
+        self.intersections.borrow_mut().invalidate();
+        Arc::make_mut(&mut self.geometry)
+            .measure(root, dom, styles, (self.viewport_width as i32, self.viewport_height as i32));
+    }
+
     pub fn push_console_line(&mut self, msg: String) {
         push_console_message(&mut self.console, msg);
     }
@@ -9416,6 +9423,10 @@ fn interpolate_transform_value(from: &str, to: &str, t: i32) -> Option<String> {
 }
 
 /// Whether a transform leaves its element where it is.
+pub(crate) fn is_transform(text: &str) -> bool {
+    parse_transform_parts(text).is_some()
+}
+
 pub(crate) fn stays_in_place(transform: &str) -> bool {
     parse_transform_parts(transform).is_some_and(|parts| {
         (parts.tx, parts.ty, parts.tx_pct, parts.ty_pct) == (0, 0, 0, 0)
