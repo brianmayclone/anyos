@@ -12,9 +12,9 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 mod amd;
 #[cfg(feature = "kunit")]
-pub(crate) use amd::test_frequency as test_amd_frequency;
+pub(crate) use amd::{test_frequency as test_amd_frequency, test_request as test_amd_request};
 #[cfg(feature = "kunit")]
-pub(crate) use intel::test_levels as test_intel_levels;
+pub(crate) use intel::{test_levels as test_intel_levels, test_ratios as test_intel_ratios};
 mod intel;
 mod kvm;
 pub(crate) mod quiet;
@@ -312,7 +312,7 @@ pub fn apply_profile_on_current_cpu() -> bool {
         return applied;
     }
     if intel::legacy_available() {
-        intel::apply_legacy_profile(profile, MAX_FREQ_MHZ.load(Ordering::Relaxed));
+        intel::apply_legacy_profile(profile, BASE_FREQ_MHZ.load(Ordering::Relaxed));
         mark_current_cpu_profile_synced();
         return true;
     }

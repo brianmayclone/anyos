@@ -5,11 +5,13 @@
 use super::{
     rdmsr, set_active_control, set_driver_kind, set_frequency_limits, wrmsr, PowerProfile,
 };
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 const MSR_PLATFORM_INFO: u32 = 0xCE;
 const MSR_PERF_STATUS: u32 = 0x198;
 const MSR_PERF_CTL: u32 = 0x199;
+
+const MSR_TURBO_RATIO_LIMIT: u32 = 0x1AD;
 
 const MSR_PM_ENABLE: u32 = 0x770;
 const MSR_HWP_CAPABILITIES: u32 = 0x771;
@@ -19,6 +21,34 @@ const DRIVER_INTEL_HWP: u32 = 1;
 const DRIVER_INTEL_LEGACY: u32 = 2;
 
 static LEGACY_PSTATE_OK: AtomicBool = AtomicBool::new(false);
+/// Highest multiplier, with turbo where the processor states it
+static LEGACY_TOP_RATIO: AtomicU32 = AtomicU32::new(0);
+
+/// Which of the multiplier registers exist: (base, turbo). Reading a missing
+/// one is a fatal exception.
+fn ratio_registers(signature: u32) -> (bool, bool) {
+    let family = signature >> 8 & 15;
+    let model = signature >> 4 & 15 | signature >> 12 & 0xf0;
+    if family != 6 || model < 0x1A {
+        return (false, false);
+    }
+    match model {
+        // The first Atoms and the last Core 2
+        0x1C | 0x1D | 0x26 | 0x27 | 0x35 | 0x36 => (false, false),
+        // Later Atoms, Xeon Phi and large servers have a different layout.
+        0x2E | 0x2F | 0x37 | 0x4A | 0x4C | 0x4D | 0x57 | 0x5A | 0x75 | 0x85 => (true, false),
+        _ => (true, true),
+    }
+}
+
+/// A fixed multiplier. Nothing raises it under load, so only saving energy
+/// may choose one below the highest.
+fn legacy_ratio(base: u32, top: u32, profile: PowerProfile) -> u32 {
+    match profile {
+        PowerProfile::PowerSaver => (base / 2).max(1),
+        PowerProfile::Balanced | PowerProfile::Performance => top.max(base),
+    }
+}
 
 /// Performance levels of the current processor. Cores of one computer differ.
 #[derive(Clone, Copy)]
@@ -89,11 +119,18 @@ pub(super) fn apply_hwp_profile(profile: PowerProfile) {
 
 pub(super) fn init_legacy_pstate(hypervisor: bool) {
     unsafe {
-        let platform_info = rdmsr(MSR_PLATFORM_INFO);
+        let (base, turbo) = ratio_registers(crate::arch::x86::cpuid::cpuid(1, 0).0);
+        let platform_info = if base { rdmsr(MSR_PLATFORM_INFO) } else { 0 };
         let max_ratio = ((platform_info >> 8) & 0xFF) as u32;
+        let top_ratio = if turbo && super::has_turbo() {
+            (rdmsr(MSR_TURBO_RATIO_LIMIT) as u32 & 0xFF).max(max_ratio)
+        } else {
+            max_ratio
+        };
 
         if max_ratio > 0 {
-            set_frequency_limits(max_ratio * 100, max_ratio * 100);
+            LEGACY_TOP_RATIO.store(top_ratio, Ordering::Relaxed);
+            set_frequency_limits(top_ratio * 100, max_ratio * 100);
             LEGACY_PSTATE_OK.store(true, Ordering::Relaxed);
             set_active_control(true);
             if !hypervisor {
@@ -101,9 +138,9 @@ pub(super) fn init_legacy_pstate(hypervisor: bool) {
             }
 
             crate::serial_verbose_println!(
-                "  Legacy P-state: ratio={} -> max={}MHz",
+                "  Legacy P-state: ratio={} turbo={}",
                 max_ratio,
-                max_ratio * 100
+                top_ratio
             );
         } else {
             let tsc_mhz = (crate::arch::x86::pit::tsc_hz() / 1_000_000) as u32;
@@ -116,16 +153,11 @@ pub(super) fn init_legacy_pstate(hypervisor: bool) {
     }
 }
 
-pub(super) fn apply_legacy_profile(profile: PowerProfile, max_mhz: u32) {
-    let max_ratio = max_mhz / 100;
-    if max_ratio == 0 || !LEGACY_PSTATE_OK.load(Ordering::Relaxed) {
+pub(super) fn apply_legacy_profile(profile: PowerProfile, base_mhz: u32) {
+    if !LEGACY_PSTATE_OK.load(Ordering::Relaxed) {
         return;
     }
-    let ratio = match profile {
-        PowerProfile::PowerSaver => (max_ratio / 2).max(1),
-        PowerProfile::Balanced => ((max_ratio * 3) / 4).max(1),
-        PowerProfile::Performance => max_ratio,
-    };
+    let ratio = legacy_ratio(base_mhz / 100, LEGACY_TOP_RATIO.load(Ordering::Relaxed), profile);
     unsafe {
         wrmsr(MSR_PERF_CTL, (ratio as u64) << 8);
     }
@@ -140,6 +172,18 @@ pub(super) fn current_legacy_frequency_mhz(base_mhz: u32) -> u32 {
         }
     }
     base_mhz
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn test_ratios(ctx: &mut crate::kunit::TestContext) {
+    ctx.expect_eq(ratio_registers(0x000306A9), (true, true), "Ivy Bridge");
+    ctx.expect_eq(ratio_registers(0x000506E3), (true, true), "Skylake");
+    ctx.expect_eq(ratio_registers(0x00030678), (true, false), "Bay Trail");
+    ctx.expect_eq(ratio_registers(0x0001067A), (false, false), "Core 2");
+    ctx.expect_eq(ratio_registers(0x00000F41), (false, false), "Pentium 4");
+    ctx.expect_eq(legacy_ratio(34, 39, PowerProfile::PowerSaver), 17, "saving");
+    ctx.expect_eq(legacy_ratio(34, 39, PowerProfile::Balanced), 39, "balanced");
+    ctx.expect_eq(legacy_ratio(34, 0, PowerProfile::Performance), 34, "no turbo");
 }
 
 #[cfg(feature = "kunit")]

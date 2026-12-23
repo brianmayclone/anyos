@@ -24,6 +24,16 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "amd_performance_request",
+            run: crate::arch::x86::power::test_amd_request,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "intel_multiplier_registers",
+            run: crate::arch::x86::power::test_intel_ratios,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "stated_time_stamp_rate",
             run: crate::arch::x86::pit::test_stated_rate,
         },

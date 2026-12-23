@@ -162,9 +162,15 @@ Behavior:
 
 - Intel HWP writes `MSR_HWP_REQUEST` with min/max ratio and EPP-style profile
   hints.
-- Intel legacy writes `MSR_PERF_CTL` ratio limits when HWP is unavailable.
-- AMD writes `MSR_AMD_PSTATE_CTRL` when P-state MSRs are available and the system
-  is not a hypervisor guest.
+- Intel legacy writes a fixed ratio to `MSR_PERF_CTL` when HWP is unavailable:
+  the highest turbo ratio, or half the base ratio in the power saver profile.
+- AMD processors with CPPC (CPUID 8000_0008h EBX bit 27) get a minimum, a
+  maximum and a speed/energy preference and select their clock themselves.
+- Other AMD processors get a fixed state in `MSR_AMD_PSTATE_CTRL`: P0, which
+  permits the boost, or P2 in the power saver profile. Both only apply when the
+  system is not a hypervisor guest.
+- Without autonomous selection nothing raises the clock under load. Balanced
+  must therefore never choose a fixed state below the highest.
 - KVM/hypervisor mode records the host-facing CPU surface and reports frequency
   using TSC/APERF data, but does not perform unsafe host P-state writes unless a
   safe synthetic backend is added later.
