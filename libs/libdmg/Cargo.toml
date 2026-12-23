@@ -1,0 +1,29 @@
+[package]
+name = "libdmg"
+version = "0.1.0"
+edition = "2021"
+description = "Read-only access to macOS disk images: UDIF, HFS+ and APFS"
+
+[workspace]
+
+[features]
+# Tests and tools on the development machine.
+host = ["libzip/host"]
+
+[dependencies]
+libzip = { path = "../libzip", features = ["embedded"] }
+
+[profile.dev]
+opt-level = 2
+[profile.release]
+panic = "abort"
+
+[dev-dependencies]
+libzip = { path = "../libzip" }
+
+[[example]]
+name = "dmg"
+required-features = ["host"]
+[[test]]
+name = "images"
+required-features = ["host"]
