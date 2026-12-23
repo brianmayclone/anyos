@@ -175,8 +175,8 @@ pub(crate) fn linux_oom_adjustment(tid: u32, change: Option<i16>) -> Option<i16>
 
 /// One pass for /proc/net/tcp{,6}. Threads usually share the same table.
 /// No socket lock may be held across this scheduler snapshot.
-pub(crate) fn linux_visible_socket_ids() -> [bool; 256] {
-    let mut ids = [false; 256];
+pub(crate) fn linux_visible_socket_ids(slots: usize) -> alloc::vec::Vec<bool> {
+    let mut ids = alloc::vec![false; slots];
     let guard = SCHEDULER.lock();
     let Some(sched) = guard.as_ref() else { return ids };
     let Some(me) = sched.current_idx(get_cpu_id()) else { return ids };

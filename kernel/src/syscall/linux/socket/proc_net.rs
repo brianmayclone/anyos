@@ -102,16 +102,18 @@ pub(in crate::syscall::linux) fn tcp_table(ipv6: bool) -> Vec<u8> {
     // Take generation numbers before the access check and verify them again
     // afterwards. Do not nest the scheduler, Linux socket and TCP locks.
     let network = netns::current_id();
-    let mut candidates = Vec::with_capacity(MAX_LINUX_SOCKETS);
+    // Sockets opened after this are not part of the snapshot.
+    let slots = SOCKET_SLOTS.load(Ordering::Acquire);
+    let mut candidates = Vec::with_capacity(slots);
     {
         let sockets = LINUX_SOCKETS.lock();
-        for (index, socket) in sockets.iter().enumerate() {
+        for (index, socket) in sockets.iter().take(slots).enumerate() {
             if socket.in_use && socket.network == network && socket.kind == kind {
                 candidates.push((index, socket.stream_key));
             }
         }
     }
-    let visible = scheduler::linux_visible_socket_ids();
+    let visible = scheduler::linux_visible_socket_ids(slots);
     let mut text = String::from(if ipv6 {
         "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
     } else {

@@ -17,9 +17,11 @@ use crate::net::tcp::stream;
 use crate::net::types::{IpAddr, Ipv4Addr, Ipv6Addr};
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
-const MAX_LINUX_SOCKETS: usize = 256;
+/// Bound for all Linux programs together. The table grows in steps.
+const MAX_LINUX_SOCKETS: usize = 4096;
+const SOCKET_STEP: usize = 256;
 
 const AF_UNIX: u64 = 1;
 const AF_INET: u64 = 2;
@@ -182,8 +184,48 @@ impl LinuxSocketEntry {
     };
 }
 
-static LINUX_SOCKETS: Spinlock<[LinuxSocketEntry; MAX_LINUX_SOCKETS]> =
-    Spinlock::new([LinuxSocketEntry::EMPTY; MAX_LINUX_SOCKETS]);
+/// Never shrinks, so that an index below `SOCKET_SLOTS` stays valid.
+struct SocketTable {
+    entries: Vec<LinuxSocketEntry>,
+    /// Every entry before this one is in use.
+    free: usize,
+}
+
+impl core::ops::Deref for SocketTable {
+    type Target = [LinuxSocketEntry];
+    fn deref(&self) -> &Self::Target {
+        &self.entries
+    }
+}
+
+impl core::ops::DerefMut for SocketTable {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.entries
+    }
+}
+
+static LINUX_SOCKETS: Spinlock<SocketTable> =
+    Spinlock::new(SocketTable { entries: Vec::new(), free: 0 });
+static SOCKET_SLOTS: AtomicUsize = AtomicUsize::new(0);
+
+/// Add free entries to a table that had `len` of them and was full.
+fn grow_socket_table(len: usize) -> bool {
+    let size = (len + SOCKET_STEP).min(MAX_LINUX_SOCKETS);
+    // Allocate and release memory without the lock.
+    let mut entries = Vec::new();
+    if size <= len || entries.try_reserve_exact(size).is_err() {
+        return false;
+    }
+    let mut table = LINUX_SOCKETS.lock();
+    if table.len() == len {
+        entries.extend_from_slice(&table);
+        entries.resize(size, LinuxSocketEntry::EMPTY);
+        core::mem::swap(&mut table.entries, &mut entries);
+        SOCKET_SLOTS.store(size, Ordering::Release);
+    }
+    drop(table);
+    true
+}
 
 pub(super) fn linux_socket(domain: u64, type_: u64, protocol: u64) -> u64 {
     let sock_type = type_ & SOCK_TYPE_MASK;
@@ -1776,6 +1818,7 @@ pub(crate) fn socket_decref(socket_id: u32) {
         }
         let closing = (table[idx].state, table[idx].network);
         table[idx] = LinuxSocketEntry::EMPTY;
+        table.free = table.free.min(idx);
         closing
     };
     // A close after setns, or a close by a reaper, must never release a
@@ -1931,10 +1974,12 @@ fn socket_alloc(kind: LinuxSocketKind, protocol: u16) -> Option<u32> {
 fn socket_alloc_with_options(kind: LinuxSocketKind, protocol: u16, tcp_options: stream::Options) -> Option<u32> {
     let owner_uid = crate::task::scheduler::current_thread_linux_ids(true).3;
     let network = netns::pin_current();
-    let mut table = LINUX_SOCKETS.lock();
-    for (idx, entry) in table.iter_mut().enumerate() {
-        if !entry.in_use {
-            *entry = LinuxSocketEntry {
+    loop {
+        let mut table = LINUX_SOCKETS.lock();
+        let free = table.free;
+        if let Some(idx) = table[free..].iter().position(|entry| !entry.in_use).map(|i| free + i) {
+            table.free = idx + 1;
+            table[idx] = LinuxSocketEntry {
                 in_use: true,
                 refs: 1,
                 owner_uid,
@@ -1942,7 +1987,7 @@ fn socket_alloc_with_options(kind: LinuxSocketKind, protocol: u16, tcp_options: 
                 network,
                 passcred: false,
                 exclusive_address: false,
-        v6only: false,
+                v6only: false,
                 stream_key: NEXT_STREAM_KEY.fetch_add(1, Ordering::Relaxed),
                 tcp_options,
                 errors: ipv4_errors::Queue::EMPTY,
@@ -1972,8 +2017,13 @@ fn socket_alloc_with_options(kind: LinuxSocketKind, protocol: u16, tcp_options: 
             };
             return Some((idx + 1) as u32);
         }
+        let len = table.len();
+        table.free = len;
+        drop(table);
+        if !grow_socket_table(len) {
+            break;
+        }
     }
-    drop(table);
     netns::unpin(network);
     None
 }
@@ -2025,7 +2075,7 @@ fn socket_alloc_connected_tcp_v6(
 
 fn socket_index(socket_id: u32) -> Option<usize> {
     let idx = socket_id.checked_sub(1)? as usize;
-    if idx < MAX_LINUX_SOCKETS {
+    if idx < SOCKET_SLOTS.load(Ordering::Acquire) {
         Some(idx)
     } else {
         None

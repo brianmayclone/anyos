@@ -13,9 +13,9 @@ use crate::sync::spinlock::Spinlock;
 use alloc::{boxed::Box, collections::VecDeque, sync::Arc, vec::Vec};
 use core::sync::atomic::{AtomicU32, Ordering};
 
-/// One direction per endpoint of up to 128 Linux socket pairs, plus
-/// capacity for the original 64 native pipes. The two share a hard cap.
-const MAX_PIPES: usize = 256 + 64;
+/// Shared by native pipes, Linux pipes and Unix sockets. A connected socket
+/// pair needs two of them. Only live pipes own a buffer.
+const MAX_PIPES: usize = 8192;
 /// Bound the ancillary graph walk independently of the pipe table.
 const MAX_RIGHTS_VISITS: usize = 64;
 
@@ -112,10 +112,9 @@ struct AnonPipe {
     blocked_writer_count: usize,
 }
 
-/// Waiter storage and payloads exist only for live pipes. Keep the static
-/// table under 64 KiB, including its bounded per-slot queue metadata.
-const _: () = assert!(core::mem::size_of::<[Option<AnonPipe>; MAX_PIPES]>() <= 64 * 1024);
-static PIPES: Spinlock<[Option<AnonPipe>; MAX_PIPES]> = Spinlock::new([const { None }; MAX_PIPES]);
+/// Everything but a pointer exists only for live pipes.
+const _: () = assert!(core::mem::size_of::<[Option<Box<AnonPipe>>; MAX_PIPES]>() <= 64 * 1024);
+static PIPES: Spinlock<[Option<Box<AnonPipe>>; MAX_PIPES]> = Spinlock::new([const { None }; MAX_PIPES]);
 
 /// Create a new anonymous pipe. Returns the pipe_id (>0), or 0 on failure (table full).
 pub fn create() -> u32 {
@@ -177,39 +176,43 @@ fn allocate(packet: bool, stream: bool, capacity: usize, endpoint: Option<Box<En
     }
     readers.resize(MAX_BLOCKED, 0);
     writers.resize(MAX_BLOCKED, 0);
+    let mut pipe = Box::new(AnonPipe {
+        id: 0,
+        endpoint,
+        buffer,
+        capacity,
+        reads: 0,
+        writes: 0,
+        stream,
+        passcred: false,
+        packets: packet.then_some(packets),
+        stream_rights: VecDeque::new(),
+        shutdown: false,
+        read_refs: 1,
+        write_refs: 1,
+        blocked_readers: readers,
+        blocked_reader_count: 0,
+        blocked_writers: writers,
+        blocked_writer_count: 0,
+    });
     let mut guard = PIPES.lock();
     // ID encodes the slot, but the complete ID must still match. A stale
     // descriptor never addresses a later occupant of the same slot.
     // PIPES serializes allocation. Only publish the next generation on
-    // success, including when a full table would otherwise burn 320 IDs.
+    // success, including when a full table would otherwise burn IDs.
     let mut id = NEXT_PIPE_ID.load(Ordering::Relaxed);
     for _ in 0..MAX_PIPES {
         let slot = &mut guard[id as usize % MAX_PIPES];
         if slot.is_none() {
-            *slot = Some(AnonPipe {
-                id,
-                endpoint,
-                buffer,
-                capacity,
-                reads: 0,
-                writes: 0,
-                stream,
-                passcred: false,
-                packets: packet.then_some(packets),
-                stream_rights: VecDeque::new(),
-                shutdown: false,
-                read_refs: 1,
-                write_refs: 1,
-                blocked_readers: readers,
-                blocked_reader_count: 0,
-                blocked_writers: writers,
-                blocked_writer_count: 0,
-            });
+            pipe.id = id;
+            *slot = Some(pipe);
             NEXT_PIPE_ID.store(successor(id), Ordering::Relaxed);
             return id;
         }
         id = successor(id);
     }
+    // Release the buffers without the lock.
+    drop(guard);
     0
 }
 
@@ -609,7 +612,7 @@ pub fn write_with_mode(pipe_id: u32, data: &[u8], nonblock: bool, interruptible:
 /// The walk is iterative and bounded even for many duplicate descriptors.
 pub const RIGHTS_LIMIT: u32 = u32::MAX - 2;
 
-fn can_queue_rights(pipes: &[Option<AnonPipe>], source: u32, info: &PacketInfo) -> bool {
+fn can_queue_rights(pipes: &[Option<Box<AnonPipe>>], source: u32, info: &PacketInfo) -> bool {
     let Some(rights) = info.rights.as_ref() else { return true };
     if rights.dependencies().is_empty() { return true; }
     let mut pending = [0u32; MAX_RIGHTS_VISITS];
@@ -874,16 +877,16 @@ pub fn is_read_closed(pipe_id: u32) -> bool {
 // ---- Internal helpers ----
 
 fn find_pipe<'a>(
-    slots: &'a mut [Option<AnonPipe>; MAX_PIPES],
+    slots: &'a mut [Option<Box<AnonPipe>>; MAX_PIPES],
     id: u32,
 ) -> Option<&'a mut AnonPipe> {
-    slots[id as usize % MAX_PIPES].as_mut().filter(|p| p.id == id)
+    slots[id as usize % MAX_PIPES].as_deref_mut().filter(|p| p.id == id)
 }
 
 fn find_pipe_slot<'a>(
-    slots: &'a mut [Option<AnonPipe>; MAX_PIPES],
+    slots: &'a mut [Option<Box<AnonPipe>>; MAX_PIPES],
     id: u32,
-) -> Option<&'a mut Option<AnonPipe>> {
+) -> Option<&'a mut Option<Box<AnonPipe>>> {
     let slot = &mut slots[id as usize % MAX_PIPES];
     slot.as_ref().is_some_and(|p| p.id == id).then_some(slot)
 }
