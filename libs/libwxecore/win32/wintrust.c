@@ -333,10 +333,12 @@ finish:
 
 int WIN(CertVerifyCertificateChainPolicy, 16)
     CertVerifyCertificateChainPolicy(uintptr_t policy, const Chain *chain, const Policy *params, PolicyResult *out) {
-    if (policy == 4 && out && out->size == sizeof *out && !out->extra && chain && params &&
-        params->size == sizeof *params) return tls_policy(chain, params, out);
-    if (!out || out->size != sizeof *out || out->extra || !chain ||
-        (params && (params->size != sizeof *params || params->extra))) {
+    // Both sizes are minimums. The class library of .NET Framework declares
+    // the two indexes with 64 bits, which makes its result larger.
+    if (policy == 4 && out && out->size >= sizeof *out && !out->extra && chain && params &&
+        params->size >= sizeof *params) return tls_policy(chain, params, out);
+    if (!out || out->size < sizeof *out || out->extra || !chain ||
+        (params && (params->size < sizeof *params || params->extra))) {
         SetLastError(87);
         return 0;
     }
@@ -372,9 +374,9 @@ int WIN(CertVerifyCertificateChainPolicy, 16)
     // CHECK_APPLICATION_ROOT asks for Microsoft Root CA 2011 instead.
     // The function result signals whether the policy could be evaluated.
     if (policy == 7 && !!(flags & 0x20000u) != application_root)
-        *out = (PolicyResult){sizeof *out, AUTH_UNTRUSTED_ROOT, 0, 2, 0};
+        *out = (PolicyResult){out->size, AUTH_UNTRUSTED_ROOT, 0, 2, 0};
     else
-        *out = (PolicyResult){sizeof *out, 0, UINT32_MAX, UINT32_MAX, 0};
+        *out = (PolicyResult){out->size, 0, UINT32_MAX, UINT32_MAX, 0};
     return 1;
 }
 

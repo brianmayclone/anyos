@@ -159,6 +159,60 @@ static int tls_date(TlsChain *v, const WxeFileTime *at) {
     return 1;
 }
 
+// Whether a certificate may serve the purpose with this dotted name. One
+// without an extended key usage is not restricted.
+static int tls_allows(TlsCert c, const char *name) {
+    static const u8 eku[] = {85, 29, 37}, any[] = {85, 29, 37, 0};
+    u8 want[64];
+    u32 n = 0, arc = 0;
+    for (uint64_t value = 0;; ++name) {
+        if (*name >= '0' && *name <= '9') {
+            value = value * 10 + (u32)(*name - '0');
+            if (value > UINT32_MAX) return 0;
+            continue;
+        }
+        if (*name && *name != '.') return 0;
+        if (!arc++) want[0] = (u8)(value * 40);
+        else {
+            if (arc == 2) value += want[0];
+            u32 shift = 28;
+            while (shift && !(value >> shift)) shift -= 7;
+            for (;; shift -= 7) {
+                if (n == sizeof want) return 0;
+                want[n++] = (u8)((value >> shift & 127) | (shift ? 128 : 0));
+                if (!shift) break;
+            }
+        }
+        value = 0;
+        if (!*name) break;
+    }
+    AuthCertificate cert;
+    if (!wxe_certificate_metadata((Bytes){c->encoded, c->size}, &cert)) return 0;
+    Bytes fields = cert.extensions, item, id, body, list;
+    while (fields.n) {
+        if (!der(&fields, 0x30, &item, NULL) || !oid(&item, &id)) return 0;
+        if (!equals_oid(id, eku, sizeof eku)) continue;
+        if ((item.n && *item.p == 1 && !der(&item, 1, NULL, NULL)) || !der(&item, 4, &body, NULL) ||
+            !der(&body, 0x30, &list, NULL)) return 0;
+        while (list.n) {
+            if (!oid(&list, &id)) return 0;
+            if (equals_oid(id, want, n) || equals_oid(id, any, sizeof any)) return 1;
+        }
+        return 0;
+    }
+    return 1;
+}
+// The root is trusted as such, its extensions do not restrict the chain.
+static int tls_named_usage(TlsChain *v, const TlsUsage *usage, u32 either) {
+    for (u32 n = 0; n < usage->count; ++n) {
+        int good = 1;
+        for (u32 i = 0; i < v->count - !!v->root_kind; ++i) good &= tls_allows(v->certs[i], usage->oids[n]);
+        if (good && either) return 1;
+        if (!good && !either) return 0;
+    }
+    return !either;
+}
+
 int WIN(CertGetCertificateChain, 32)
 CertGetCertificateChain(uintptr_t engine, TlsCert leaf, const WxeFileTime *at, uintptr_t store,
                         const TlsParameters *params, u32 flags, void *reserved, const Chain **out) {
@@ -178,7 +232,7 @@ CertGetCertificateChain(uintptr_t engine, TlsCert leaf, const WxeFileTime *at, u
     const TlsUsage *usage = &params->requested.usage;
     // Purposes that a chain can be built for. All of the named ones must be
     // the same here, or any of them for USAGE_MATCH_TYPE_OR.
-    int purpose = 0;
+    int purpose = 0, named = 0;
     if (usage->count) {
         static const struct { const char *id; int last; } known[] = {
             {"1.3.6.1.5.5.7.3.1", 1}, {"1.3.6.1.5.5.7.3.3", CODE_USAGE}, {"1.3.6.1.5.5.7.3.8", TIME_USAGE}};
@@ -191,11 +245,15 @@ CertGetCertificateChain(uintptr_t engine, TlsCert leaf, const WxeFileTime *at, u
                 while (known[k].id[i] && usage->oids[n][i] == known[k].id[i]) ++i;
                 if (!known[k].id[i] && !usage->oids[n][i]) found = known[k].last;
             }
+            // Any other purpose is compared with the certificates below.
+            if (!found && !params->requested.match) { named = 1; continue; }
             if (found && !purpose) purpose = found;
             else if (!params->requested.match && found != purpose) return tls_error(50);
         }
-        if (!purpose) return tls_error(50);
-    } else if (chain_purpose(leaf, 1)) purpose = 1;
+        if (!purpose) named = 1;
+    }
+    if (purpose) {}
+    else if (chain_purpose(leaf, 1)) purpose = 1;
     else if (chain_purpose(leaf, CODE_USAGE)) purpose = CODE_USAGE;
     else if (chain_purpose(leaf, TIME_USAGE)) purpose = TIME_USAGE;
     else purpose = 1;
@@ -238,6 +296,7 @@ CertGetCertificateChain(uintptr_t engine, TlsCert leaf, const WxeFileTime *at, u
         status = flags & REVOCATION_CACHE_ONLY ? (u32)AUTH_OFFLINE : tls_revocation(v, budget);
     v->validation = status;
 built:
+    if (!v->validation && named && !tls_named_usage(v, usage, params->requested.match)) v->validation = 0x800b0110u;
     status = v->validation;
     u32 errors = !status ? 0 : status == (u32)AUTH_OFFLINE ? 0x01000040 : status == (u32)AUTH_REVOKED ? 4 :
                  status == 0x800b0101u ? 1 : status == 0x800b0110u ? 16 :
@@ -288,7 +347,7 @@ static int chain_policy(TlsChain *v, u32 policy, u32 flags, PolicyResult *out) {
     if (status == 0x800b0101u && (flags & 1)) status = 0;
     if (status == 0x800b0109u && (flags & 0x10) && policy != 7) status = 0;
     if (!status && policy == 7 && v->root_kind != (flags & 0x20000u ? 2 : 1)) status = AUTH_UNTRUSTED_ROOT;
-    *out = (PolicyResult){sizeof *out, status, status ? 0 : UINT32_MAX, status ? 0 : UINT32_MAX, NULL};
+    *out = (PolicyResult){out->size, status, status ? 0 : UINT32_MAX, status ? 0 : UINT32_MAX, NULL};
     tls_drop(v);
     return 1;
 }
@@ -311,6 +370,6 @@ static int tls_policy(const Chain *chain, const Policy *params, PolicyResult *ou
     if (v->root_kind) { tls_drop(v); return tls_error(50); }
     u32 result = v->validation ? v->validation : tls_check(v, host);
     tls_drop(v);
-    *out = (PolicyResult){sizeof *out, result, result ? 0 : UINT32_MAX, result ? 0 : UINT32_MAX, NULL};
+    *out = (PolicyResult){out->size, result, result ? 0 : UINT32_MAX, result ? 0 : UINT32_MAX, NULL};
     return 1;
 }

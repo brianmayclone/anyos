@@ -26,6 +26,7 @@ EXPORTS
     bind @2
     closesocket @3
     connect @4
+    WSAConnect
     getpeername @5
     getsockname @6
     getsockopt @7
