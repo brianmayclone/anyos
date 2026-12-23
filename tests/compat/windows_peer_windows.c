@@ -43,6 +43,9 @@ I int SendNotifyMessageW(P, u32, P, P);
 I P SendMessageTimeoutW(P, u32, P, P, u32, u32, P *);
 I int InSendMessage(void);
 I P GetParent(P);
+I int GetKeyboardState(unsigned char *);
+I int SetKeyboardState(const unsigned char *);
+I short GetKeyState(int);
 I P SetParent(P, P);
 I int SetWindowPos(P, P, int, int, int, int, u32);
 I int ShowWindow(P, int);
@@ -274,5 +277,12 @@ void mainCRTStartup(void) {
     CloseHandle(p.process); CloseHandle(p.thread);
     pump();
     DestroyWindow(me);
+    // The key state belongs to the queue: pressed in the high bit, toggled in the low one.
+    static unsigned char keys[256];
+    CHECK(GetKeyboardState(keys) && !(keys['Q'] & 0x80));
+    keys['Q'] = 0x80, keys[0x90] = 1;
+    CHECK(SetKeyboardState(keys) && GetKeyState('Q') < 0 && !(GetKeyState('Q') & 1) && GetKeyState(0x90) == 1);
+    keys['Q'] = keys[0x90] = 0;
+    CHECK(SetKeyboardState(keys) && !GetKeyState('Q') && !GetKeyState(0x90) && !SetKeyboardState(0));
     ExitProcess(0);
 }

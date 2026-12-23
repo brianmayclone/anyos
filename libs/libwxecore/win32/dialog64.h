@@ -196,9 +196,21 @@ short WIN(GetKeyState, 4) GetKeyState(int vk) {
         return WxeGetKeyState(vk);
     enter();
     unsigned slot = queue_slot(me());
-    int down = slot < THREADS && queue_keys[slot][vk];
+    unsigned state = slot < THREADS ? queue_keys[slot][vk] : 0;
     leave();
-    return down ? (short)0x8000 : 0;
+    return (short)((state & 0x80) << 8 | (state & 1));
+}
+
+// Replaces the key state of the calling thread's queue. Mouse buttons and
+// Caps Lock stay with the native host.
+int WIN(SetKeyboardState, 4) SetKeyboardState(const unsigned char *state) {
+    if (!state) return fail(87);
+    if (!ensure_queue()) return 0;
+    enter();
+    unsigned slot = queue_slot(me());
+    if (slot < THREADS) __builtin_memcpy(queue_keys[slot], state, 256);
+    leave();
+    return slot < THREADS ? 1 : fail(8);
 }
 
 int WIN(GetKeyboardState, 4) GetKeyboardState(unsigned char *state) {

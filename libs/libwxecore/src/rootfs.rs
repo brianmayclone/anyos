@@ -3644,6 +3644,7 @@ comctl32.dll!CreateStatusWindowW=anyui:window:status-w
 gdi32.dll!EnumFontFamiliesExW=forward:wxegdi.dll!EnumFontFamiliesExW
 user32.dll!wsprintfW=crt:leaf
 user32.dll!GetKeyboardState=forward:wxegdi.dll!GetKeyboardState
+user32.dll!SetKeyboardState=forward:wxegdi.dll!SetKeyboardState
 user32.dll!GetAutoRotationState=forward:wxegdi.dll!GetAutoRotationState
 user32.dll!MapWindowPoints=forward:wxegdi.dll!MapWindowPoints
 user32.dll!IsIconic=forward:wxegdi.dll!IsIconic

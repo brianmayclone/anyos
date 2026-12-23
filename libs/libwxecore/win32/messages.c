@@ -1471,6 +1471,33 @@ uintptr_t WIN(ChildWindowFromPoint, 12) ChildWindowFromPoint(uintptr_t h, uint64
     return ChildWindowFromPointEx(h, point, 0);
 }
 
+// The native host of a hidden window can show one of its children inside a
+// window of another process. Its client area then lies over the containing
+// one, and its mouse input belongs to that child.
+static void lent_mouse(uint64_t *event) {
+    if (event[1] < 0x200 || event[1] > 0x20e) return;
+    uintptr_t parent = 0;
+    enter();
+    for (unsigned i = 0; i < WINDOWS && !parent; ++i) {
+        Window64 *b = bindings + i;
+        if (b->h >= 0x40000000 && b->tid == me() && b->child_of && !raw_owner(b->child_of)) parent = b->child_of;
+    }
+    leave();
+    uintptr_t child = parent ? WxePeers(PEER_LENT, event[0], 0, 0) : 0;
+    if (!child) return;
+    enter();
+    Window64 *b = binding(child);
+    parent = b && b->tid == me() ? b->child_of : 0;
+    leave();
+    if (!parent) return;
+    if (event[1] != 0x20a && event[1] != 0x20e) {
+        u32 point[] = {(int16_t)event[3], (int16_t)(event[3] >> 16)};
+        MapWindowPoints(parent, child, point, 1);
+        event[3] = (point[0] & 0xffff) | (point[1] << 16);
+    }
+    event[0] = child;
+}
+
 // Redirect native events delivered to this thread. Wheel coordinates are
 // already in screen space. Posted messages deliberately bypass capture.
 static void capture_mouse(uint64_t *event) {
@@ -1581,6 +1608,7 @@ static int poll_native(uintptr_t painting) {
             }
             leave();
         }
+        lent_mouse(event);
         confine_mouse(event);
         capture_mouse(event);
     }

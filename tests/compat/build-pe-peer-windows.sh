@@ -15,7 +15,7 @@ library kernel32 ExitProcess GetCommandLineW GetModuleFileNameW CreateProcessW W
 library user32 RegisterClassExW CreateWindowExW DefWindowProcW PeekMessageW GetMessageW DispatchMessageW \
     DestroyWindow IsWindow IsWindowVisible GetWindowThreadProcessId GetClassNameW GetWindowRect GetClientRect \
     ClientToScreen GetAncestor GetWindowLongPtrW SetWindowLongPtrW PostMessageW SendMessageW SendNotifyMessageW \
-    SendMessageTimeoutW InSendMessage GetParent SetParent SetWindowPos ShowWindow BeginPaint EndPaint FillRect InvalidateRect
+    SendMessageTimeoutW InSendMessage GetParent GetKeyboardState SetKeyboardState GetKeyState SetParent SetWindowPos ShowWindow BeginPaint EndPaint FillRect InvalidateRect
 library gdi32 CreateSolidBrush DeleteObject
 clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
     -c "$(dirname "$0")/windows_peer_windows.c" -o "$work/test.obj"

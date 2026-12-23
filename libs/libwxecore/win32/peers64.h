@@ -17,7 +17,7 @@ typedef struct {
     u32 msg, wide, flags, size;
 } PeerMail;
 _Static_assert(sizeof(PeerMail) == 56, "peers.rs Header");
-enum { PEER_QUERY, PEER_SEND, PEER_TAKE, PEER_REPLY, PEER_RESULT, PEER_CANCEL, PEER_EMBED, PEER_CONTAINER };
+enum { PEER_QUERY, PEER_SEND, PEER_TAKE, PEER_REPLY, PEER_RESULT, PEER_CANCEL, PEER_EMBED, PEER_CONTAINER, PEER_LENT };
 enum { PEER_POSTED = 1, PEER_NOTIFY = 2, PEER_DATA_LIMIT = 4 << 20 };
 // Requests to the thread that owns a window. Programs cannot send these.
 enum { PLACE_WINDOW = 0x7fff0001, SHOW_WINDOW };

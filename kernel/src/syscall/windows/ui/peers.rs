@@ -17,6 +17,7 @@ const RESULT: u32 = 4;
 const CANCEL: u32 = 5;
 const EMBED: u32 = 6;
 const CONTAINER: u32 = 7;
+const LENT: u32 = 8;
 
 /// Messages waiting for one thread, as USER32 limits its posted messages.
 const THREAD_LIMIT: usize = 1024;
@@ -264,6 +265,14 @@ fn container(pd: u64, hwnd: u64) -> u64 {
     table.iter().find(|p| p.pd == pd)
         .and_then(|p| p.ui.windows.iter().find(|w| if w.lent != 0 { w.lent } else { w.shm as u64 } == hwnd))
         .map_or(0, |w| w.embedded)
+}
+
+/// The child that the caller's hidden top-level window shows elsewhere.
+fn lent(pd: u64, hwnd: u64) -> u64 {
+    let table = WXE_PROCESSES.lock();
+    table.iter().find(|p| p.pd == pd)
+        .and_then(|p| p.ui.windows.iter().find(|w| w.shm as u64 == hwnd))
+        .map_or(0, |w| w.lent)
 }
 
 /// What the compositor needs to place an embedded window.
@@ -609,6 +618,7 @@ pub(in crate::syscall::windows) fn dispatch(op: u64, a2: u64, a3: u64, a4: u64) 
         }
         EMBED => embed(pd, a2, a3),
         CONTAINER => Ok(container(pd, a2)),
+        LENT => Ok(lent(pd, a2)),
         _ => Err(87),
     };
     done.unwrap_or_else(|error| {
