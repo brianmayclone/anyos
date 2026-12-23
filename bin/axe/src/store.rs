@@ -340,9 +340,7 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
     if action == "remove" && crate::apps::find(id).is_some() {
         crate::apps::remove(id)?;
         // The list of the App Store may not exist yet.
-        if transaction_list(&dir).is_err() {
-            println!("AXE: app list not updated");
-        }
+        let _ = transaction_list(&dir);
         return Ok(());
     }
     let (entry, index) = snapshot(&dir, action == "catalog")?;

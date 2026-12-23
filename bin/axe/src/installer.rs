@@ -1,8 +1,14 @@
 //! Window that installs an APK opened in the Finder.
+extern crate alloc;
 use crate::apps::{self, Checked, Prepared};
+use alloc::rc::Rc;
 use anyos_std::{format, fs, process, String};
 use libanyui_client as ui;
+use core::cell::RefCell;
 use ui::Widget;
+
+/// The staged app. Closing the window in any way discards it.
+type Staged = Rc<RefCell<Option<Prepared>>>;
 
 const WIDTH: u32 = 460;
 const HEIGHT: u32 = 330;
@@ -88,7 +94,7 @@ fn megabytes(size: usize) -> String {
     format!("{}.{} MB", tenths / 10, tenths % 10)
 }
 
-fn confirm(v: &ui::View, app: Prepared) {
+fn confirm(v: &ui::View, app: Prepared, staged: Staged) {
     let c = ui::theme::colors();
     let title = String::from(app.title());
     let update = app.previous.is_some();
@@ -120,10 +126,10 @@ fn confirm(v: &ui::View, app: Prepared) {
         ui::quit();
     });
     let id = String::from(app.id());
-    let mut app = Some(app);
+    *staged.borrow_mut() = Some(app);
     let view = v.id();
     button(v, if update { "Update" } else { "Install" }, 0, true, move |_| {
-        let Some(app) = app.take() else { return };
+        let Some(app) = staged.borrow_mut().take() else { return };
         let v = ui::View::from_id(view);
         if let Err(reason) = apps::finish(app) {
             return failure(&v, &reason);
@@ -167,12 +173,14 @@ pub fn show(path: &str) {
     v.set_color(ui::theme::colors().window_bg);
     win.add(&v);
     page(&v, Art::Symbol("shield-check", ui::theme::colors().accent), "Checking the app", "This takes a moment.");
+    let staged = Staged::default();
+    let keep = staged.clone();
     let mut input = Some(String::from(path));
     // Draw the window before the check takes its time.
     let timer = ui::set_timer(100, move || {
         if let Some(path) = input.take() {
             match check(&path) {
-                Ok(app) => confirm(&v, app),
+                Ok(app) => confirm(&v, app, keep.clone()),
                 Err(message) => failure(&v, &message),
             }
         }
@@ -180,4 +188,5 @@ pub fn show(path: &str) {
     win.on_close(|_| ui::quit());
     ui::run();
     ui::kill_timer(timer);
+    staged.borrow_mut().take();
 }

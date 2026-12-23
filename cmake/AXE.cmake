@@ -42,3 +42,26 @@ elseif(EXISTS "${AXE_DEST}/SHA256SUMS")
   endforeach()
   file(REMOVE "${AXE_DEST}/SHA256SUMS")
 endif()
+
+# The general runtime: an Android tree that LXE runs in a private container.
+set(AXE_TREE "${SYSROOT_DIR}/System/var/lxe/rootfs/opt/axe")
+set(AXE_TREE_STAMP "${CMAKE_BINARY_DIR}/axe-tree.stamp")
+if(ANYOS_AXE_RUNTIME)
+  set(AXE_TREE_SCRIPT "${CMAKE_SOURCE_DIR}/scripts/build_axe_tree.py")
+  file(GLOB_RECURSE AXE_TREE_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/bin/axe/runtime/*")
+  add_custom_command(
+    OUTPUT "${AXE_TREE_STAMP}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${SYSROOT_DIR}/System/var/lxe/rootfs/opt"
+    COMMAND ${CMAKE_COMMAND} -E env
+            "PATH=${AXE_DEBUGFS_DIR}:$ENV{PATH}" PYTHONDONTWRITEBYTECODE=1
+            "${Python3_EXECUTABLE}" "${AXE_TREE_SCRIPT}" "${AXE_TREE}" --work "${CMAKE_BINARY_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E touch "${AXE_TREE_STAMP}"
+    DEPENDS "${AXE_TREE_SCRIPT}" "${AXE_BUILD_SCRIPT}" ${AXE_TREE_SOURCES}
+    COMMENT "Building the Android 14 tree for AXE"
+    VERBATIM
+  )
+  list(APPEND RUST_USER_BINS "${AXE_TREE_STAMP}")
+else()
+  file(REMOVE_RECURSE "${AXE_TREE}")
+  file(REMOVE "${AXE_TREE_STAMP}")
+endif()
