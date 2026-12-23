@@ -50,23 +50,148 @@ impl Class {
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut List) -> R) -> R {
-        let mut spins = 0u32;
-        while self.locked.load(Ordering::Relaxed)
-            || self
-                .locked
-                .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-                .is_err()
-        {
-            core::hint::spin_loop();
-            spins += 1;
-            if spins == 1024 {
-                spins = 0;
-                crate::process::yield_cpu();
-            }
-        }
+        lock(&self.locked);
         let result = f(unsafe { &mut *self.list.get() });
         self.locked.store(false, Ordering::Release);
         result
+    }
+}
+
+/// Mapped memory that is not in use. Asking the kernel for pages costs a
+/// system call, a fault per page and, on release, a TLB flush on every CPU
+/// that runs a thread of the program. Both stores are small and bounded.
+struct Reserve {
+    locked: AtomicBool,
+    stock: UnsafeCell<Stock>,
+}
+
+struct Stock {
+    slabs: [*mut u8; SPARE_SLABS],
+    slab_count: usize,
+    extents: [(*mut u8, usize); SPARE_EXTENTS],
+    extent_count: usize,
+    extent_bytes: usize,
+}
+
+const SPARE_SLABS: usize = 64;
+/// Slabs mapped at once.
+const SLAB_BATCH: usize = 8;
+const SPARE_EXTENTS: usize = 64;
+const MAX_EXTENT: usize = 1024 * 1024;
+const SPARE_BYTES: usize = 8 * 1024 * 1024;
+
+// The lock guards the stock. The memory in it belongs to nobody else.
+unsafe impl Sync for Reserve {}
+
+static RESERVE: Reserve = Reserve {
+    locked: AtomicBool::new(false),
+    stock: UnsafeCell::new(Stock {
+        slabs: [null_mut(); SPARE_SLABS],
+        slab_count: 0,
+        extents: [(null_mut(), 0); SPARE_EXTENTS],
+        extent_count: 0,
+        extent_bytes: 0,
+    }),
+};
+
+impl Reserve {
+    fn with<R>(&self, f: impl FnOnce(&mut Stock) -> R) -> R {
+        lock(&self.locked);
+        let result = f(unsafe { &mut *self.stock.get() });
+        self.locked.store(false, Ordering::Release);
+        result
+    }
+
+    unsafe fn take_slab(&self) -> *mut u8 {
+        let slab = self.with(|stock| stock.take_slab());
+        if !slab.is_null() {
+            return slab;
+        }
+        let batch = map_aligned(SLAB * SLAB_BATCH, SLAB);
+        if batch.is_null() {
+            return map_aligned(SLAB, SLAB);
+        }
+        for index in 1..SLAB_BATCH {
+            self.put_slab(batch.add(index * SLAB));
+        }
+        batch
+    }
+
+    unsafe fn put_slab(&self, slab: *mut u8) {
+        let kept = self.with(|stock| {
+            let free = stock.slab_count < SPARE_SLABS;
+            if free {
+                stock.slabs[stock.slab_count] = slab;
+                stock.slab_count += 1;
+            }
+            free
+        });
+        if !kept {
+            crate::process::munmap(slab, SLAB);
+        }
+    }
+
+    unsafe fn take_extent(&self, len: usize) -> *mut u8 {
+        self.with(|stock| stock.take_extent(len))
+    }
+
+    unsafe fn put_extent(&self, extent: *mut u8, len: usize) {
+        let kept = len <= MAX_EXTENT && self.with(|stock| {
+            let free = stock.extent_count < SPARE_EXTENTS && stock.extent_bytes + len <= SPARE_BYTES;
+            if free {
+                stock.extents[stock.extent_count] = (extent, len);
+                stock.extent_count += 1;
+                stock.extent_bytes += len;
+            }
+            free
+        });
+        if !kept {
+            crate::process::munmap(extent, len);
+        }
+    }
+}
+
+impl Stock {
+    fn take_slab(&mut self) -> *mut u8 {
+        if self.slab_count == 0 {
+            return null_mut();
+        }
+        self.slab_count -= 1;
+        self.slabs[self.slab_count]
+    }
+
+    /// The most recently released extent of exactly this length.
+    fn take_extent(&mut self, len: usize) -> *mut u8 {
+        let Some(index) = self.extents[..self.extent_count].iter().rposition(|e| e.1 == len) else {
+            return null_mut();
+        };
+        let extent = self.extents[index].0;
+        self.extent_count -= 1;
+        self.extents[index] = self.extents[self.extent_count];
+        self.extent_bytes -= len;
+        extent
+    }
+}
+
+/// The mapped length of a block without a slot. Eight steps per doubling
+/// let blocks of similar size reuse each other's pages.
+#[inline]
+fn extent(size: usize) -> usize {
+    let step = if size <= MAX_EXTENT { (size.next_power_of_two() / 16).max(PAGE) } else { PAGE };
+    size.max(1).next_multiple_of(step)
+}
+
+fn lock(locked: &AtomicBool) {
+    let mut spins = 0u32;
+    while locked.load(Ordering::Relaxed)
+        || locked.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err()
+    {
+        core::hint::spin_loop();
+        spins += 1;
+        if spins == 1024 {
+            spins = 0;
+            crate::process::yield_cpu();
+        }
     }
 }
 
@@ -191,14 +316,21 @@ pub fn init() {}
 unsafe impl GlobalAlloc for MmapHeap {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let Some((index, size)) = slot(layout) else {
-            return map_aligned(layout.size().max(1).next_multiple_of(PAGE), layout.align());
+            let len = extent(layout.size());
+            if layout.align() <= PAGE && len <= MAX_EXTENT {
+                let ptr = RESERVE.take_extent(len);
+                if !ptr.is_null() {
+                    return ptr;
+                }
+            }
+            return map_aligned(len, layout.align());
         };
         let bin = &BINS[index];
         let ptr = bin.with(|list| list.take(size));
         if !ptr.is_null() {
             return ptr;
         }
-        let slab = map_aligned(SLAB, SLAB).cast::<Slab>();
+        let slab = RESERVE.take_slab().cast::<Slab>();
         if slab.is_null() {
             // Another thread may have freed a slot while mmap was running.
             return bin.with(|list| list.take(size));
@@ -227,7 +359,7 @@ unsafe impl GlobalAlloc for MmapHeap {
         // same direct mapping. In that case the allocation already fits.
         let same = match (slot(layout), slot(next)) {
             (Some(old), Some(new)) => old == new,
-            (None, None) => layout.size().div_ceil(PAGE) == new_size.div_ceil(PAGE),
+            (None, None) => extent(layout.size()) == extent(new_size),
             _ => false,
         };
         if same {
@@ -243,12 +375,12 @@ unsafe impl GlobalAlloc for MmapHeap {
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         let Some((index, size)) = slot(layout) else {
-            crate::process::munmap(ptr, layout.size().max(1).next_multiple_of(PAGE));
+            RESERVE.put_extent(ptr, extent(layout.size()));
             return;
         };
         let release = BINS[index].with(|list| list.put(ptr, size));
         if !release.is_null() {
-            crate::process::munmap(release.cast(), SLAB);
+            RESERVE.put_slab(release.cast());
         }
     }
 }

@@ -92,7 +92,41 @@ fn parallel_reuse_alignment_and_reclamation() {
         }
     });
     let retained = MAPPED.load(Ordering::Relaxed);
-    assert!(retained <= 36 * 65536, "retained {retained} bytes");
+    assert!(retained <= KEPT, "retained {retained} bytes");
+}
+
+/// One empty slab per class, 64 slabs in reserve and 8 MiB of larger blocks.
+const KEPT: usize = (36 + 64) * 65536 + 8 * 1024 * 1024;
+
+#[test]
+fn large_blocks_reuse_their_pages_within_a_limit() {
+    let layout = Layout::from_size_align(300_000, 8).unwrap();
+    let similar = Layout::from_size_align(310_000, 8).unwrap();
+    unsafe {
+        let first = heap::MmapHeap.alloc(layout);
+        first.write_bytes(7, layout.size());
+        heap::MmapHeap.dealloc(first, layout);
+        let second = heap::MmapHeap.alloc(similar);
+        assert_eq!(first, second);
+        second.write_bytes(9, similar.size());
+        // Cleared memory stays cleared, even in used pages.
+        heap::MmapHeap.dealloc(second, similar);
+        let zeroed = heap::MmapHeap.alloc_zeroed(layout);
+        assert!(std::slice::from_raw_parts(zeroed, layout.size()).iter().all(|&b| b == 0));
+        heap::MmapHeap.dealloc(zeroed, layout);
+        let blocks: Vec<_> = (0..200).map(|_| heap::MmapHeap.alloc(layout)).collect();
+        let mut unique = blocks.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), blocks.len());
+        for block in blocks {
+            heap::MmapHeap.dealloc(block, layout);
+        }
+        let huge = Layout::from_size_align(5_000_000, 8).unwrap();
+        let block = heap::MmapHeap.alloc(huge);
+        block.write_bytes(1, huge.size());
+        heap::MmapHeap.dealloc(block, huge);
+    }
 }
 
 #[test]
