@@ -455,6 +455,9 @@ static void write_log(const struct __android_log_message *m) {
 void keep_log() {
   log_file = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 100);
   if (log_file >= 0) __android_log_set_logger(write_log);
+  // The runtime was started with the lowest level. Apps and the framework ask
+  // before they collect details, such as the time of each database command.
+  __android_log_set_minimum_priority(ANDROID_LOG_DEFAULT);
 }
 
 // Native services. Those an app needs run inside its own process and start with

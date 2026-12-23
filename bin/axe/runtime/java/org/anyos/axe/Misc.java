@@ -272,6 +272,7 @@ final class Misc {
     }
 
     static final class Storage {
+        boolean isUserKeyUnlocked(int u) { return true; }
         StorageVolume[] getVolumeList(int user, String pkg, int flags) {
             java.io.File root = new java.io.File("/data/media/0");
             return new StorageVolume[] {new StorageVolume("emulated;0", root, root, "Storage", true, false, true, false,

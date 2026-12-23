@@ -208,7 +208,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [VLC 3.7.2](axe/apps.md) | Android · AXE | ? | ? | Finished the introduction and opened the library. No file was played. |
 | [Organic Maps・Offline Map & GPS 2026.12.02-5-FDroid](axe/apps.md) | Android · AXE | ? | ? | Started and reported the missing connection. No map was loaded. |
 | [LibreTube 32.1](axe/apps.md) | Android · AXE | ? | ? | Opened the pages for subscriptions. No video was played. |
-| [NewPipe 0.29.3](axe/apps.md) | Android · AXE | ? | ? | Loaded the current live videos with their pictures and opened one. The video itself did not show. |
+| [NewPipe 0.29.3](axe/apps.md) | Android · AXE | ? | ✓ | Played a live video with picture and used its controls. |
 | [Fossify Calendar 1.12.2](axe/apps.md) | Android · AXE | ? | ? | Opened a day from the month view. |
 | [AntennaPod - Podcast Player 3.13.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No podcast was added. |
 | [Nextcloud 35.1.1](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in. |
