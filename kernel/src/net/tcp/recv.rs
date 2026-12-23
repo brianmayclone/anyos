@@ -406,6 +406,24 @@ pub fn recv(socket_id: u32, buf: &mut [u8], timeout_ticks: u32) -> u32 {
     }
 }
 
+/// Copy received data without consuming it. Same results as `recv` without a
+/// time limit.
+pub fn peek(socket_id: u32, buf: &mut [u8]) -> u32 {
+    let stack = &*namespace::current();
+    let conns = stack.tcp.lock();
+    let Some(tcb) = conns.as_ref().and_then(|t| t.get(socket_id as usize)).and_then(Option::as_ref) else {
+        return u32::MAX;
+    };
+    if tcb.reset_received {
+        return u32::MAX;
+    }
+    let n = tcb.recv_buf.len().min(buf.len());
+    for (to, from) in buf.iter_mut().zip(tcb.recv_buf.iter()) {
+        *to = *from;
+    }
+    if n == 0 && !tcb.fin_received && tcb.state != TcpState::CloseWait { u32::MAX } else { n as u32 }
+}
+
 /// Check bytes available to read on a TCP connection.
 /// Returns: >0 = bytes in recv_buf, 0 = no data yet, u32::MAX-1 = EOF/FIN, u32::MAX = error.
 pub fn recv_available(socket_id: u32) -> u32 {

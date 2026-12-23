@@ -304,8 +304,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         // TCP integer options share the same representation on both ABIs.
         365 if b == 6 => LINUX_SYS_GETSOCKOPT,
         366 if b == 6 => LINUX_SYS_SETSOCKOPT,
-        365 if b == 1 && matches!(c, 4 | 7 | 8 | 9 | 16 | 17) => LINUX_SYS_GETSOCKOPT,
-        366 if b == 1 && matches!(c, 9 | 16) => LINUX_SYS_SETSOCKOPT,
+        365 if b == 1 && matches!(c, 4 | 7 | 8 | 9 | 16 | 17 | 20 | 21 | 66 | 67) => LINUX_SYS_GETSOCKOPT,
+        366 if b == 1 && matches!(c, 9 | 16 | 20 | 21 | 66 | 67) => LINUX_SYS_SETSOCKOPT,
         365 | 366 => return linux_err(92), // ENOPROTOOPT
         367 => LINUX_SYS_GETSOCKNAME,
         368 => LINUX_SYS_GETPEERNAME,

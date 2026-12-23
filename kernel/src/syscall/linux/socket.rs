@@ -1,9 +1,11 @@
 use super::*;
 pub(super) mod unix;
+mod blocking;
 mod message;
 mod ipv4_errors;
 pub(super) mod proc_net;
 mod rights;
+use blocking::Side;
 use message::Message;
 mod route;
 mod uevent;
@@ -151,6 +153,8 @@ struct LinuxSocketEntry {
     stream_key: u64,
     tcp_options: stream::Options,
     errors: ipv4_errors::Queue,
+    /// SO_RCVTIMEO and SO_SNDTIMEO in milliseconds, 0 without a limit.
+    timeouts: [u32; 2],
     kind: LinuxSocketKind,
     protocol: u16,
     state: LinuxSocketState,
@@ -168,6 +172,7 @@ impl LinuxSocketEntry {
         stream_key: 0,
         tcp_options: stream::Options::DEFAULT,
         errors: ipv4_errors::Queue::EMPTY,
+        timeouts: [0; 2],
         kind: LinuxSocketKind::Empty,
         protocol: 0,
         state: LinuxSocketState::Empty,
@@ -652,17 +657,29 @@ pub(super) fn linux_accept4(fd: u32, addr_ptr: u64, addrlen_ptr: u64, flags: u64
         LinuxSocketState::TcpListener { listener_id, .. } => listener_id,
         _ => return linux_err(EINVAL),
     };
-    let timeout_ticks = if fd_nonblock(fd) {
-        0
-    } else {
-        30 * crate::arch::hal::timer_frequency_hz() as u32
-    };
-    if entry.kind == LinuxSocketKind::Inet6Stream {
-        let (tcp_id, remote_ip, remote_port) =
-            crate::net::tcp::accept_v6(listener_id, timeout_ticks);
-        if tcp_id == u32::MAX {
-            return linux_err(EAGAIN);
-        }
+    let v6 = entry.kind == LinuxSocketKind::Inet6Stream;
+    let nonblock = fd_nonblock(fd);
+    // Another thread may accept the connection first. Then wait for the next.
+    macro_rules! accept {
+        ($accept:path) => {
+            loop {
+                if let Err(errno) = blocking::wait(socket_id, &entry, Side::Receive, nonblock, || {
+                    crate::net::tcp::connect::listener_readiness(listener_id, v6).is_none_or(|(ready, _)| ready)
+                }) {
+                    return linux_err(errno);
+                }
+                let connection = $accept(listener_id, 0);
+                if connection.0 != u32::MAX {
+                    break connection;
+                }
+                if crate::net::tcp::connect::listener_readiness(listener_id, v6).is_none() {
+                    return linux_err(EINVAL);
+                }
+            }
+        };
+    }
+    if v6 {
+        let (tcp_id, remote_ip, remote_port) = accept!(crate::net::tcp::accept_v6);
         let accepted_id = match socket_alloc_connected_tcp_v6(tcp_id, remote_ip, remote_port, entry.tcp_options) {
             Some(id) => id,
             None => {
@@ -674,10 +691,7 @@ pub(super) fn linux_accept4(fd: u32, addr_ptr: u64, addrlen_ptr: u64, flags: u64
         return publish_accepted(accepted_id, flags, addr_ptr, addrlen_ptr, &addr);
     }
 
-    let (tcp_id, remote_ip, remote_port) = crate::net::tcp::accept(listener_id, timeout_ticks);
-    if tcp_id == u32::MAX {
-        return linux_err(EAGAIN);
-    }
+    let (tcp_id, remote_ip, remote_port) = accept!(crate::net::tcp::accept);
     let accepted_id = match socket_alloc_connected_tcp(tcp_id, remote_ip, remote_port, entry.tcp_options) {
         Some(id) => id,
         None => {
@@ -745,7 +759,13 @@ pub(super) fn linux_sendto(
         }
         LinuxSocketState::Route(_) if entry.protocol == uevent::PROTOCOL => linux_err(EOPNOTSUPP),
         LinuxSocketState::Route(_) => route::send(socket_id, buf_ptr, len, addr_ptr, addr_len),
-        LinuxSocketState::UnixPair { tx, packet, .. } => pair_send(tx, packet, buf_ptr, len, fd_nonblock(fd), flags),
+        LinuxSocketState::UnixPair { tx, packet, .. } => {
+            let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
+            match blocking::limit_pair(socket_id, &entry, Side::Send, nonblock, tx) {
+                Ok(()) => pair_send(tx, packet, buf_ptr, len, nonblock, flags),
+                Err(errno) => linux_err(errno),
+            }
+        }
         LinuxSocketState::TcpConnected { .. } | LinuxSocketState::TcpConnectedV6 { .. } => {
             socket_write_flags(fd, buf_ptr, len, flags)
         }
@@ -861,7 +881,13 @@ pub(super) fn linux_recvfrom(
             uevent::recv(socket_id, buf_ptr, len, flags, addr_ptr, addrlen_ptr, None)
         }
         LinuxSocketState::Route(_) => route::recv(fd, socket_id, buf_ptr, len, flags, addr_ptr, addrlen_ptr, None),
-        LinuxSocketState::UnixPair { rx, .. } => pair_read(rx, buf_ptr, len, fd_nonblock(fd) || flags & 0x40 != 0),
+        LinuxSocketState::UnixPair { rx, .. } => {
+            let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
+            match blocking::limit_pair(socket_id, &entry, Side::Receive, nonblock, rx) {
+                Ok(()) => pair_read(rx, buf_ptr, len, nonblock),
+                Err(errno) => linux_err(errno),
+            }
+        }
         LinuxSocketState::TcpConnected { .. } | LinuxSocketState::TcpConnectedV6 { .. } => {
             socket_read_flags(fd, buf_ptr, len, flags)
         }
@@ -870,15 +896,10 @@ pub(super) fn linux_recvfrom(
                 return linux_err(EFAULT);
             }
             // MSG_DONTWAIT is per receive and must not change O_NONBLOCK.
-            let dgram = if flags & MSG_DONTWAIT != 0 || fd_nonblock(fd) {
-                crate::net::poll();
-                crate::net::udp::recv(local_port)
-            } else {
-                let timeout = 3 * crate::arch::hal::timer_frequency_hz() as u32;
-                crate::net::udp::recv_timeout(local_port, timeout)
-            };
-            let Some(dgram) = dgram else {
-                return linux_err(EAGAIN);
+            let nonblock = flags & MSG_DONTWAIT != 0 || fd_nonblock(fd);
+            let dgram = match blocking::udp_receive(socket_id, &entry, local_port, flags, nonblock) {
+                Ok(dgram) => dgram,
+                Err(errno) => return linux_err(errno),
             };
             let copy_len = dgram.data.len().min(len as usize);
             if copy_len != 0
@@ -902,15 +923,11 @@ pub(super) fn linux_recvfrom(
             if buf_ptr == 0 || len > u32::MAX as u64 {
                 return linux_err(EFAULT);
             }
-            let dgram = if flags & MSG_DONTWAIT != 0 || fd_nonblock(fd) {
-                crate::net::poll();
-                crate::net::udp::recv(local_port)
-            } else {
-                let timeout = 3 * crate::arch::hal::timer_frequency_hz() as u32;
-                crate::net::udp::recv_timeout(local_port, timeout)
-            };
-            let Some(dgram) = dgram else {
-                return linux_err(EAGAIN);
+            // MSG_DONTWAIT is per receive and must not change O_NONBLOCK.
+            let nonblock = flags & MSG_DONTWAIT != 0 || fd_nonblock(fd);
+            let dgram = match blocking::udp_receive(socket_id, &entry, local_port, flags, nonblock) {
+                Ok(dgram) => dgram,
+                Err(errno) => return linux_err(errno),
             };
             let copy_len = dgram.data.len().min(len as usize);
             if copy_len != 0
@@ -1010,7 +1027,9 @@ pub(super) fn linux_recvmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
         return 0;
     }
     if let LinuxSocketState::UnixPair { rx, packet, .. } = entry.state {
-        return rights::receive(fd, rx, &msg, flags, entry.passcred, packet).unwrap_or_else(linux_err);
+        return blocking::limit_pair(id, &entry, Side::Receive, fd_nonblock(fd) || flags & 0x40 != 0, rx)
+            .and_then(|()| rights::receive(fd, rx, &msg, flags, entry.passcred, packet))
+            .unwrap_or_else(linux_err);
     }
     if matches!(entry.state, LinuxSocketState::Route(_)) && entry.protocol == 0 {
         return route::recv(fd, id, 0, 0, flags, msg.name, msg.namelen_ptr(), Some(&msg));
@@ -1030,7 +1049,7 @@ pub(super) fn linux_recvmsg(fd: u32, msg_ptr: u64, flags: u64) -> u64 {
         }
         // A short stream read may complete immediately. Don't wait for
         // another TCP segment to fill a subsequent iovec.
-        let read_flags = if total == 0 { flags } else { flags | 0x40 };
+        let read_flags = if total == 0 || flags & 0x100 != 0 { flags } else { flags | 0x40 };
         let ret = linux_recvfrom(fd, base, len, read_flags, msg.name, msg.namelen_ptr());
         if (ret as i64) < 0 {
             if total == 0 { return ret; }
@@ -1428,11 +1447,10 @@ pub(super) fn linux_setsockopt(
         table[i].passcred = enabled;
         return 0;
     }
-    if optval == 0 {
-        return 0;
-    }
-    if optname == SO_RCVTIMEO || optname == SO_SNDTIMEO {
-        return 0;
+    if level == SOL_SOCKET {
+        if let Some(result) = blocking::set_timeout(id, optname, optval, optlen) {
+            return result;
+        }
     }
     0
 }
@@ -1455,6 +1473,12 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
             return linux_err(ENOTCONN);
         };
         return peer.copy_out(optval, optlen, len as usize);
+    }
+    if level == SOL_SOCKET {
+        let Some(entry) = socket_entry(socket_id) else { return linux_err(EBADF) };
+        if let Some(result) = blocking::get_timeout(&entry, optname, optval, optlen, len as usize) {
+            return result;
+        }
     }
     let len = len.min(4) as u32;
     if len > 0 && !handlers::helpers::is_user_range_writable(optval, len as u64) {
@@ -1567,7 +1591,7 @@ fn socket_read_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
     };
     match entry.state {
         LinuxSocketState::Echo { .. } => linux_recvfrom(fd, buf_ptr, len, flags, 0, 0),
-        LinuxSocketState::UnixPair { rx, .. } => pair_read(rx, buf_ptr, len, fd_nonblock(fd)),
+        LinuxSocketState::UnixPair { .. } => linux_recvfrom(fd, buf_ptr, len, flags, 0, 0),
         LinuxSocketState::TcpConnected { tcp_id, .. }
         | LinuxSocketState::TcpConnectedV6 { tcp_id, .. } => {
             if len == 0 {
@@ -1577,44 +1601,18 @@ fn socket_read_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
                 return linux_err(EFAULT);
             }
             let recv_len = (len as usize).min(TCP_RECV_COPY_CHUNK);
-            if !handlers::helpers::is_user_range_accessible(buf_ptr, recv_len as u64) {
+            if !handlers::helpers::is_user_range_writable(buf_ptr, recv_len as u64) {
                 return linux_err(EFAULT);
             }
             let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
-            if nonblock {
-                match crate::net::tcp::recv_available(tcp_id) {
-                    u32::MAX if stream::timed_out(tcp_id, entry.stream_key, true) => {
-                        return linux_err(ETIMEDOUT);
-                    }
-                    u32::MAX => return linux_err(EAGAIN),
-                    n if n == u32::MAX - 1 => return 0,
-                    0 => return linux_err(EAGAIN),
-                    _ => {}
-                }
-            }
             let mut buf = [0u8; TCP_RECV_COPY_CHUNK];
-            let timeout = if nonblock {
-                0
-            } else {
-                3 * crate::arch::hal::timer_frequency_hz() as u32
-            };
-            match crate::net::tcp::recv(tcp_id, &mut buf[..recv_len], timeout) {
-                u32::MAX if stream::timed_out(tcp_id, entry.stream_key, true) => linux_err(ETIMEDOUT),
-                u32::MAX => linux_err(EAGAIN),
-                n => {
-                    if n != 0
-                        && !handlers::helpers::copy_to_user_bytes(
-                            buf_ptr,
-                            &buf[..n as usize],
-                            n as usize,
-                        )
-                    {
-                        return linux_err(EFAULT);
-                    }
-                    crate::task::scheduler::record_net_rx(n as u64);
-                    super::trace::trace_socket_io("net-rx", fd, socket_id, len, n as u64, buf_ptr);
-                    n as u64
+            match blocking::tcp_receive(socket_id, &entry, tcp_id, &mut buf, buf_ptr, len, flags, nonblock) {
+                Ok(n) => {
+                    crate::task::scheduler::record_net_rx(n);
+                    super::trace::trace_socket_io("net-rx", fd, socket_id, len, n, buf_ptr);
+                    n
                 }
+                Err(errno) => linux_err(errno),
             }
         }
         LinuxSocketState::Route(_) | LinuxSocketState::Udp { .. } | LinuxSocketState::UdpV6 { .. } => {
@@ -1645,7 +1643,13 @@ fn socket_write_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
     match entry.state {
         LinuxSocketState::Echo { .. } => linux_sendto(fd, buf_ptr, len, flags, 0, 0),
         LinuxSocketState::Route(_) => linux_sendto(fd, buf_ptr, len, flags, 0, 0),
-        LinuxSocketState::UnixPair { tx, packet, .. } => pair_send(tx, packet, buf_ptr, len, fd_nonblock(fd), flags),
+        LinuxSocketState::UnixPair { tx, packet, .. } => {
+            let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
+            match blocking::limit_pair(socket_id, &entry, Side::Send, nonblock, tx) {
+                Ok(()) => pair_send(tx, packet, buf_ptr, len, nonblock, flags),
+                Err(errno) => linux_err(errno),
+            }
+        }
         LinuxSocketState::TcpConnected { tcp_id, .. }
         | LinuxSocketState::TcpConnectedV6 { tcp_id, .. } => {
             let nonblock = fd_nonblock(fd) || flags & 0x40 != 0;
@@ -1666,9 +1670,19 @@ fn socket_write_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
                         }
                     }
                 };
-                let wait = if total > 0 || nonblock { 0 } else { 10_000 };
-                let sent = match stream::write(tcp_id, entry.stream_key, &data, wait) {
+                let sent = match stream::write(tcp_id, entry.stream_key, &data, 0) {
                     Ok(n) => n,
+                    Err(stream::SendError::WouldBlock) if !nonblock => {
+                        // A blocking call returns when all bytes are queued.
+                        let result = blocking::wait(socket_id, &entry, Side::Send, false, || {
+                            stream::writable(tcp_id, entry.stream_key) != Ok(false)
+                        });
+                        match result {
+                            Ok(()) => continue,
+                            Err(_) if total > 0 => break,
+                            Err(errno) => return linux_err(errno),
+                        }
+                    }
                     Err(_) if total > 0 => break,
                     Err(stream::SendError::WouldBlock) => return linux_err(EAGAIN),
                     Err(stream::SendError::Closed) if stream::timed_out(tcp_id, entry.stream_key, true) => {
@@ -1679,7 +1693,7 @@ fn socket_write_flags(fd: u32, buf_ptr: u64, len: u64, flags: u64) -> u64 {
                 };
                 crate::task::scheduler::record_net_tx(sent as u64);
                 total += sent;
-                if sent != chunk_len {
+                if nonblock && sent != chunk_len {
                     break;
                 }
             }
@@ -1890,6 +1904,7 @@ fn socket_alloc_with_options(kind: LinuxSocketKind, protocol: u16, tcp_options: 
                 stream_key: NEXT_STREAM_KEY.fetch_add(1, Ordering::Relaxed),
                 tcp_options,
                 errors: ipv4_errors::Queue::EMPTY,
+                timeouts: [0; 2],
                 kind,
                 protocol,
                 state: match kind {

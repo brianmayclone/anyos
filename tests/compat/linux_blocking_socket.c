@@ -1,0 +1,159 @@
+/* Blocking sockets wait as long as it takes, unless the program sets a limit.
+ *   lxe run /opt/linux_blocking_socket
+ */
+#define _GNU_SOURCE
+#include <arpa/inet.h>
+#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <time.h>
+#include <unistd.h>
+
+static int failures;
+static volatile sig_atomic_t caught;
+
+static void check(int ok, const char *name, const char *what) {
+    if (!ok) {
+        failures++;
+        printf("linux_blocking_socket: FAILED %s: %s (errno %d)\n", name, what, errno);
+    }
+}
+
+static long ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static void note(int sig) { (void)sig; caught++; }
+
+struct job { int fd; long delay; const char *data; pthread_t signal; };
+
+static void *later(void *arg) {
+    struct job *job = arg;
+    if (job->signal) {
+        usleep(200000);
+        pthread_kill(job->signal, SIGUSR1);
+    }
+    usleep(job->delay * 1000);
+    if (job->data) check(send(job->fd, job->data, strlen(job->data), 0) == (ssize_t)strlen(job->data), "helper", "send");
+    return 0;
+}
+
+static void limits(const char *name, int fd) {
+    struct timeval limit = {0, 300000}, got = {9, 9};
+    socklen_t size = sizeof got;
+    char byte;
+    check(setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit) == 0
+          && getsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &got, &size) == 0 && size == sizeof got
+          && got.tv_sec == 0 && got.tv_usec == 300000, name, "time limit reads back");
+    long start = ms();
+    check(recv(fd, &byte, 1, 0) == -1 && errno == EAGAIN, name, "time limit");
+    long took = ms() - start;
+    check(took >= 290 && took < 1500, name, "length of the time limit");
+    limit.tv_usec = 1000000;
+    check(setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit) == -1 && errno == EDOM, name, "invalid limit");
+    limit.tv_usec = 0;
+    check(setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit) == 0, name, "no limit");
+}
+
+static void receive(const char *name, int fd, int peer, int peek) {
+    char data[16] = {0};
+    pthread_t thread;
+    struct job slow = {peer, 4000, "late", 0};
+    limits(name, fd);
+    long start = ms();
+    pthread_create(&thread, 0, later, &slow);
+    check(recv(fd, data, sizeof data, 0) == 4 && !memcmp(data, "late", 4), name, "data after four seconds");
+    check(ms() - start >= 3900, name, "waiting time");
+    pthread_join(thread, 0);
+
+    if (peek) {
+        struct sigaction sa = {.sa_handler = note};
+        sigaction(SIGUSR1, &sa, 0);
+        struct job signal = {peer, 0, 0, pthread_self()};
+        caught = 0;
+        pthread_create(&thread, 0, later, &signal);
+        check(recv(fd, data, sizeof data, 0) == -1 && errno == EINTR && caught == 1, name, "signal");
+        pthread_join(thread, 0);
+        sa.sa_flags = SA_RESTART;
+        sigaction(SIGUSR1, &sa, 0);
+        signal.delay = 300, signal.data = "more", caught = 0;
+        pthread_create(&thread, 0, later, &signal);
+        check(recv(fd, data, sizeof data, 0) == 4 && caught == 1, name, "restart after a signal");
+        pthread_join(thread, 0);
+
+        check(send(peer, "peek", 4, 0) == 4 && recv(fd, data, 2, MSG_PEEK) == 2 && recv(fd, data, 16, MSG_PEEK) == 4
+              && recv(fd, data, 16, 0) == 4 && !memcmp(data, "peek", 4), name, "MSG_PEEK");
+        check(recv(fd, data, 16, MSG_DONTWAIT) == -1 && errno == EAGAIN, name, "MSG_DONTWAIT");
+    }
+}
+
+enum { MANY = 8 << 20 };
+
+static void *drain(void *arg) {
+    static char data[65536];
+    long got = 0;
+    ssize_t n;
+    usleep(500000);
+    while (got < MANY && (n = recv(*(int *)arg, data, sizeof data, 0)) > 0) got += n;
+    return (void *)got;
+}
+
+static void stream(int fd, int peer) {
+    char data[16];
+    pthread_t thread;
+    struct job rest = {peer, 300, "5678", 0};
+    check(send(peer, "1234", 4, 0) == 4, "TCP", "first half");
+    pthread_create(&thread, 0, later, &rest);
+    check(recv(fd, data, 8, MSG_WAITALL) == 8 && !memcmp(data, "12345678", 8), "TCP", "MSG_WAITALL");
+    pthread_join(thread, 0);
+
+    void *got;
+    char *many = calloc(1, MANY);
+    pthread_create(&thread, 0, drain, &peer);
+    check(send(fd, many, MANY, 0) == MANY, "TCP", "one call sends everything");
+    pthread_join(thread, &got);
+    check((long)got == MANY, "TCP", "all bytes arrive");
+
+    struct timeval limit = {0, 300000};
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
+    long start = ms();
+    ssize_t n = 1;
+    for (int i = 0; i < 64 && n > 0; i++) n = send(fd, many, MANY, 0);
+    check(n == -1 && errno == EAGAIN && ms() - start >= 290 && ms() - start < 5000, "TCP", "time limit for sending");
+    free(many);
+}
+
+int main(void) {
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t size = sizeof address;
+    int server = socket(AF_INET, SOCK_STREAM, 0), client = socket(AF_INET, SOCK_STREAM, 0), pair[2];
+    check(bind(server, (void *)&address, size) == 0 && listen(server, 1) == 0
+          && getsockname(server, (void *)&address, &size) == 0, "TCP", "listen");
+    struct timeval limit = {0, 300000}, none = {0, 0};
+    setsockopt(server, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    check(accept(server, 0, 0) == -1 && errno == EAGAIN, "TCP", "time limit for accept");
+    setsockopt(server, SOL_SOCKET, SO_RCVTIMEO, &none, sizeof none);
+    check(connect(client, (void *)&address, size) == 0, "TCP", "connect");
+    int peer = accept(server, 0, 0);
+    check(peer >= 0, "TCP", "accept");
+    setsockopt(peer, SOL_SOCKET, SO_RCVTIMEO, &none, sizeof none);
+    receive("TCP", client, peer, 1);
+    stream(client, peer);
+
+    int a = socket(AF_INET, SOCK_DGRAM, 0), b = socket(AF_INET, SOCK_DGRAM, 0);
+    address.sin_port = 0;
+    check(bind(a, (void *)&address, size) == 0 && getsockname(a, (void *)&address, &size) == 0
+          && connect(b, (void *)&address, size) == 0, "UDP", "connection");
+    receive("UDP", a, b, 1);
+    check(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "socket pair", "creation");
+    receive("socket pair", pair[0], pair[1], 0);
+    if (!failures) puts("linux_blocking_socket: PASS");
+    return failures != 0;
+}

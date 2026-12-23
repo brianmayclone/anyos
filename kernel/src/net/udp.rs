@@ -17,6 +17,7 @@ pub const SO_BROADCAST: u32 = 1;
 pub const SO_RCVTIMEO: u32 = 2;
 
 /// A received UDP datagram with source address/port and payload.
+#[derive(Clone)]
 pub struct UdpDatagram {
     pub interface: u32,
     pub src_ip: IpAddr,
@@ -241,6 +242,13 @@ pub fn recv(port: u16) -> Option<UdpDatagram> {
         }
     }
     None
+}
+
+/// The first queued datagram, which stays queued.
+pub fn peek(port: u16) -> Option<UdpDatagram> {
+    let stack = &*namespace::current();
+    let ports = stack.udp.lock();
+    ports.as_ref()?.get(&port)?.queue.front().cloned()
 }
 
 /// Whether a datagram is queued, even an empty one, and how many ever were.

@@ -1,0 +1,164 @@
+//! Waiting of blocking socket calls. They end only when they can proceed, for
+//! a signal, or after SO_RCVTIMEO or SO_SNDTIMEO.
+use super::*;
+use crate::{arch::hal::timer_current_ticks, task::scheduler};
+
+const ECONNRESET: i32 = 104;
+const MSG_PEEK: u64 = 2;
+const MSG_WAITALL: u64 = 0x100;
+/// SO_RCVTIMEO_NEW and SO_SNDTIMEO_NEW, with 64-bit times on both ABIs.
+const NEW_TIMEOUTS: u64 = 66;
+
+/// The index in `LinuxSocketEntry::timeouts`.
+#[derive(Clone, Copy)]
+pub(super) enum Side {
+    Receive,
+    Send,
+}
+
+pub(super) fn wait(
+    id: u32, entry: &LinuxSocketEntry, side: Side, nonblock: bool, mut ready: impl FnMut() -> bool,
+) -> Result<(), i32> {
+    let start = timer_current_ticks();
+    let limit = entry.timeouts[side as usize];
+    loop {
+        crate::net::poll();
+        if ready() {
+            return Ok(());
+        }
+        if nonblock {
+            return Err(EAGAIN);
+        }
+        if !socket_entry(id).is_some_and(|now| now.stream_key == entry.stream_key) {
+            return Err(EBADF);
+        }
+        if limit != 0 && timer_current_ticks().wrapping_sub(start) >= io::ms_to_ticks(limit as u64) {
+            return Err(EAGAIN);
+        }
+        // As on Linux, a call with a time limit is never restarted.
+        if scheduler::current_signal_interrupts_io() {
+            return Err(if limit == 0 { ERESTARTSYS } else { EINTR });
+        }
+        crate::net::wait_for_poll_progress();
+    }
+}
+
+/// Unix sockets block inside their channel. Only a time limit is new to it.
+pub(super) fn limit_pair(
+    id: u32, entry: &LinuxSocketEntry, side: Side, nonblock: bool, channel: u32,
+) -> Result<(), i32> {
+    if nonblock || entry.timeouts[side as usize] == 0 {
+        return Ok(());
+    }
+    wait(id, entry, side, false, || {
+        let (ready, ended, _) = match side {
+            Side::Receive => {
+                let (ready, ended, _) = anon_pipe::read_status(channel);
+                (ready, ended, 0)
+            }
+            Side::Send => anon_pipe::write_status(channel),
+        };
+        ready || ended
+    })
+}
+
+pub(super) fn tcp_receive(
+    id: u32, entry: &LinuxSocketEntry, tcp: u32, buf: &mut [u8], ptr: u64, len: u64, flags: u64, nonblock: bool,
+) -> Result<u64, i32> {
+    use crate::net::tcp;
+    let mut total = 0;
+    while total < len {
+        let n = ((len - total) as usize).min(buf.len());
+        let result = wait(id, entry, Side::Receive, nonblock, || tcp::recv_available(tcp) != 0);
+        if let Err(error) = result {
+            return if total > 0 { Ok(total) } else { Err(error) };
+        }
+        let got = if flags & MSG_PEEK != 0 {
+            tcp::recv::peek(tcp, &mut buf[..n])
+        } else {
+            tcp::recv(tcp, &mut buf[..n], 0)
+        };
+        if got == u32::MAX {
+            if tcp::recv_available(tcp) != u32::MAX {
+                continue; // another thread was faster
+            }
+            if total > 0 {
+                return Ok(total);
+            }
+            return Err(if stream::timed_out(tcp, entry.stream_key, true) { ETIMEDOUT } else { ECONNRESET });
+        }
+        if got == 0 {
+            break;
+        }
+        if !handlers::helpers::copy_to_user_bytes(ptr + total, &buf[..got as usize], n) {
+            return Err(EFAULT);
+        }
+        total += got as u64;
+        if flags & MSG_WAITALL == 0 || flags & MSG_PEEK != 0 || nonblock {
+            break;
+        }
+    }
+    Ok(total)
+}
+
+pub(super) fn udp_receive(
+    id: u32, entry: &LinuxSocketEntry, port: u16, flags: u64, nonblock: bool,
+) -> Result<crate::net::udp::UdpDatagram, i32> {
+    use crate::net::udp;
+    loop {
+        wait(id, entry, Side::Receive, nonblock, || udp::readiness(port).0)?;
+        let datagram = if flags & MSG_PEEK != 0 { udp::peek(port) } else { udp::recv(port) };
+        if let Some(datagram) = datagram {
+            return Ok(datagram);
+        }
+    }
+}
+
+fn timeout_option(name: u64) -> Option<(usize, bool)> {
+    match name {
+        SO_RCVTIMEO | SO_SNDTIMEO => Some(((name - SO_RCVTIMEO) as usize, compat32())),
+        _ if (NEW_TIMEOUTS..=NEW_TIMEOUTS + 1).contains(&name) => Some(((name - NEW_TIMEOUTS) as usize, false)),
+        _ => None,
+    }
+}
+
+pub(super) fn set_timeout(id: u32, name: u64, ptr: u64, len: u64) -> Option<u64> {
+    let (side, short) = timeout_option(name)?;
+    let size = if short { 8 } else { 16 };
+    if len < size as u64 {
+        return Some(linux_err(EINVAL));
+    }
+    let Some(bytes) = handlers::helpers::copy_user_bytes(ptr, size, 16) else { return Some(linux_err(EFAULT)) };
+    let word = |i: usize| if short {
+        i32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap()) as i64
+    } else {
+        i64::from_le_bytes(bytes[8 * i..8 * i + 8].try_into().unwrap())
+    };
+    let (seconds, micros) = (word(0), word(1));
+    if !(0..1_000_000).contains(&micros) {
+        return Some(linux_err(33)); // EDOM
+    }
+    // Zero means no limit. A negative time ends at once.
+    let ms = match seconds {
+        ..=-1 => 1,
+        _ => (seconds as u64).saturating_mul(1000).saturating_add((micros as u64).div_ceil(1000)),
+    };
+    let Some(index) = socket_index(id) else { return Some(linux_err(EBADF)) };
+    // Longer limits than the tick counter can express wait forever.
+    LINUX_SOCKETS.lock()[index].timeouts[side] = if ms > i32::MAX as u64 / 4 { 0 } else { ms as u32 };
+    Some(0)
+}
+
+pub(super) fn get_timeout(entry: &LinuxSocketEntry, name: u64, ptr: u64, len_ptr: u64, len: usize) -> Option<u64> {
+    let (side, short) = timeout_option(name)?;
+    let ms = entry.timeouts[side] as u64;
+    let (seconds, micros) = (ms / 1000, ms % 1000 * 1000);
+    let mut out = [0; 16];
+    let size = if short { 8 } else { 16 };
+    out[..size / 2].copy_from_slice(&seconds.to_le_bytes()[..size / 2]);
+    out[size / 2..size].copy_from_slice(&micros.to_le_bytes()[..size / 2]);
+    let n = len.min(size);
+    let copied = (n == 0 || handlers::helpers::copy_to_user_bytes(ptr, &out[..n], 16))
+        && handlers::helpers::copy_to_user_bytes(len_ptr, &(n as u32).to_le_bytes(), 4);
+    Some(if copied { 0 } else { linux_err(EFAULT) })
+}
