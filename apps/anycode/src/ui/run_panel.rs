@@ -279,7 +279,7 @@ impl RunPanel {
         // Update run config label
         if let Some(run_task) = task_mgr.selected_run() {
             self.run_config_label
-                .set_text(&anyos_std::i18n::tf("Run: {}", &[&(run_task.name)]));
+                .set_text(&anyos_std::i18n::tf("Run: {}", &[&t(&run_task.name)]));
             self.run_command_label.set_text(&run_task.display_label);
             self.toolchain_label.set_text(&anyos_std::i18n::tf("Toolchain: {} ({})", &[&(run_task.toolchain_label()), &(path::basename(&run_task.command))]));
         } else {
@@ -311,14 +311,14 @@ impl RunPanel {
                 .tasks
                 .iter()
                 .enumerate()
-                .filter(|(_, t)| t.category == *category)
+                .filter(|(_, task)| task.category == *category)
                 .collect();
 
             if tasks.is_empty() {
                 continue;
             }
 
-            let label = format!("{} ({})", category.label(), tasks.len());
+            let label = format!("{} ({})", t(category.label()), tasks.len());
             let cat_node = self.tree.add_root(&label);
             self.tree.set_node_style(cat_node, STYLE_BOLD);
             self.tree.set_node_text_color(cat_node, tc.text);
@@ -338,9 +338,13 @@ impl RunPanel {
                     _ => false,
                 };
 
-                let prefix = if is_selected { "\u{25B6} " } else { "  " };
-                let label = format!("{}{}", prefix, task.display_label);
-                let node = self.tree.add_child(cat_node, &label);
+                // The command only where the name leaves open what is meant.
+                let unique = tasks.iter().filter(|(_, other)| other.name == task.name).count() == 1;
+                let label = if unique { t(&task.name) } else { task.display_label.as_str() };
+                let node = self.tree.add_child(cat_node, label);
+                if is_selected {
+                    self.tree.set_node_style(node, STYLE_BOLD);
+                }
 
                 let color = match task.category {
                     TaskCategory::Run => tc.success,

@@ -275,8 +275,12 @@ impl Control for Timeline {
                 if let Some(name) = name {
                     // Long bars begin outside. Their name stays visible.
                     let (from, room) = (x.max(left) + scale_i32(5), (x + w as i32).min(left + width as i32));
-                    let inside = bars.with_clip(from, y0, (room - from - scale_i32(3)).max(0) as u32, height);
-                    draw::draw_text_sized(&inside, from, draw::caption_y(y0, height, 0, font), readable(color), name, font);
+                    let room = (room - from - scale_i32(3)).max(0) as u32;
+                    // A few letters of a name only confuse.
+                    if room >= scale(60) || draw::text_size_at(name, font).0 <= room {
+                        let inside = bars.with_clip(from, y0, room, height);
+                        draw::draw_text_sized(&inside, from, draw::caption_y(y0, height, 0, font), readable(color), name, font);
+                    }
                 }
             }
         }

@@ -871,7 +871,7 @@ impl TaskManager {
             }
         }
         if labels.is_empty() {
-            labels.push_str("No run target");
+            labels.push_str(anyos_std::i18n::t("No run target"));
         }
         labels
     }

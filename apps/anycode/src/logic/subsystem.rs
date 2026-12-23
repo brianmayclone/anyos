@@ -84,7 +84,7 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
         for (category, label) in [(Build, "Build"), (Run, "Run")] {
             if let Some(args) = dotnet_command(root, name, category == Run) {
                 let mut task = Task::new(
-                    &format!("{label} · WXE"),
+                    label,
                     category,
                     "/System/bin/wxe",
                     &args,
@@ -333,7 +333,7 @@ fn linux_task_named(root: &str, category: TaskCategory, label: &str, program: &s
         linux_command(root, program, arguments)
     };
     command.map(|args| {
-        let mut task = Task::new(&format!("{label} · LXE"), category, "/System/bin/lxe", &args, root);
+        let mut task = Task::new(label, category, "/System/bin/lxe", &args, root);
         task.display_label = format!("LXE · {program} {arguments}");
         task
     })

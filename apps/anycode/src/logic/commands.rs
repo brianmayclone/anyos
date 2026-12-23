@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use crate::app;
 use crate::app_state::DesignerHistoryEntry;
 use crate::logic::{
-    ai, app_project, assist, build, crates, debugging, designer, diagnostics, driver_project, file_manager, git, intellisense, kernel_project,
+    ai, app_project, assist, build, crates, debugging, designer, diagnostics, driver_project, file_manager, git, intellisense, kernel_project, program_project,
     language, language_service, live_analysis, lsp, suggest, node_packages, node_project, project, search,
     storyboard, subsystem, symbols, tasks,
 };
@@ -71,8 +71,9 @@ fn open_new_project(root: &str, file: &str) -> bool {
 
 /// Builds a new project, or offers the tools that are missing for it.
 fn first_build(workload: usize) {
-    if app().task_mgr.hint.is_some() {
-        crate::ui::workloads_dialog::offer(workload);
+    let s = app();
+    if let (Some(_), Some(project)) = (s.task_mgr.hint, &s.current_project) {
+        crate::ui::workloads_dialog::offer_for_new(workload, &project.root);
     } else {
         build();
     }
@@ -97,6 +98,24 @@ pub fn create_rust_ui_project_named(project_name: String, project_root: String) 
     }
     if open_new_project(project_root, "src/main.rs") {
         first_build(super::workloads::APPS);
+    }
+    true
+}
+
+/// A program for the Linux environment.
+pub fn create_program_project_named(language: program_project::Language, project_name: String, project_root: String) -> bool {
+    let project_root = project_root.trim();
+    let name = program_project::program_name(&to_crate_name(project_name.trim()));
+    if !new_linux_project(project_name.trim(), project_root)
+        || !write_project(project_root, program_project::folders(language), &program_project::files(language, &name))
+    {
+        return false;
+    }
+    if open_new_project(project_root, program_project::main_file(language)) {
+        first_build(match language {
+            program_project::Language::Rust => super::workloads::RUST_TOOLS,
+            _ => super::workloads::C_TOOLS,
+        });
     }
     true
 }

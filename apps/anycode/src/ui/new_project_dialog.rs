@@ -14,8 +14,13 @@ const DLG_H: u32 = 308;
 // Position in the list of templates
 const APP: u32 = 0;
 const NODE: u32 = 1;
-const DRIVER: u32 = 2;
-const KERNEL: u32 = 3;
+const C: u32 = 2;
+const CPP: u32 = 3;
+const RUST: u32 = 4;
+const DRIVER: u32 = 5;
+const KERNEL: u32 = 6;
+const TEMPLATES: [&str; 7] =
+    ["anyOS App", "Node.js UI App", "C Program", "C++ Program", "Rust Program", "anyOS Driver", "anyOS Kernel"];
 
 pub fn show() {
     let t = anyos_std::i18n::t;
@@ -88,7 +93,7 @@ pub fn show() {
     lbl_template.set_text_color(tc.text);
     content.add(&lbl_template);
 
-    let template_combo = ui::DropDown::new(t("anyOS App|Node.js UI App|anyOS Driver|anyOS Kernel"));
+    let template_combo = ui::DropDown::new(&TEMPLATES.map(t).join("|"));
     template_combo.set_position(150, 118);
     template_combo.set_size(360, 30);
     content.add(&template_combo);
@@ -152,10 +157,13 @@ pub fn show() {
     let create = move || {
         let name = read_string(name_id);
         let location = read_string(path_id);
-        use crate::logic::commands;
+        use crate::logic::{commands, program_project::Language};
         let created = match ui::Control::from_id(template_id).get_state() {
             DRIVER => commands::create_driver_project_named(name, location),
             KERNEL => commands::create_kernel_project_named(name, location),
+            C => commands::create_program_project_named(Language::C, name, location),
+            CPP => commands::create_program_project_named(Language::Cpp, name, location),
+            RUST => commands::create_program_project_named(Language::Rust, name, location),
             NODE => commands::create_node_ui_project_named(name, location),
             _ => commands::create_rust_ui_project_named(name, location),
         };
@@ -182,6 +190,7 @@ fn describe(template: u32) -> (&'static str, &'static str) {
     match template {
         DRIVER => ("Driver Project", "Start with a driver in C that can be loaded and unloaded."),
         KERNEL => ("Kernel Project", "Change the kernel of this anyOS and try it in a virtual machine."),
+        C | CPP | RUST => ("Program", "Start with a small program for the Linux environment and a test for it."),
         _ => ("App Project", "Start with a window and a form that you can design."),
     }
 }
@@ -190,6 +199,7 @@ fn next_default_name(template: u32) -> String {
     let base = match template {
         DRIVER => "MyDriver",
         KERNEL => "MyKernel",
+        C | CPP | RUST => "MyProgram",
         _ => "AnyCodeApp",
     };
     let mut idx = 1u32;
@@ -220,7 +230,7 @@ fn default_project_path(name: &str, template: u32) -> String {
     format!("{}/{}", base, name)
 }
 
-/// Apps, drivers and kernels are built in the Linux environment. Each user has a folder there
+/// Everything but Node.js is built in the Linux environment. Each user has a folder there
 /// after the first start of a Linux program.
 fn linux_home() -> String {
     let own = format!("{LINUX}/home/lxe-{}", anyos_std::process::getuid());

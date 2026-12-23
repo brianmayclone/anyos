@@ -36,6 +36,7 @@ pub mod names;
 pub mod profile;
 pub mod profiling;
 pub mod trace_rows;
+pub mod program_project;
 pub mod project;
 pub mod rust_backend;
 pub mod search;

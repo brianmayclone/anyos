@@ -24,7 +24,7 @@ pub fn show() {
     content.add(&actions);
     let entries = [
         ("file-plus", tc.accent, "Text File", "Ctrl + N"),
-        ("apps", 0xFF38AD84, "App Project", ""),
+        ("apps", 0xFF38AD84, "Project", ""),
         ("layout", tc.accent, "UI Form", ".Designer"),
         ("sitemap", 0xFFB084DE, "Storyboard", ".Storyboard"),
         ("plug", tc.success, "Connected Service", ""),

@@ -74,7 +74,7 @@ ANYOS_URL := https://github.com/brianmayclone/anyos.git
 COREFS_URL := https://github.com/corevm-team/corefs.git
 # Large libraries that only programs use stay away. More folders can be added
 # at any time: git -C anyos sparse-checkout add /apps/
-ANYOS_KERNEL_FOLDERS := /kernel/ /drivers/ /third_party/uacpi/ /third_party/rtw89/ \
+ANYOS_KERNEL_FOLDERS := /kernel/ /drivers/ /third_party/uacpi/ /third_party/rtw89/ /third_party/wpa_core/ \
 	/libs/ !/libs/libwx*/ /libs/libwxeui/ !/libs/libwebview/ !/libs/libjs/ !/libs/anyrc*/ \
 	!/libs/libanyui*/ !/libs/libgl*/ !/libs/libc*/ !/libs/libfont*/ \
 	/bin/sysupdate/src/ /bootloader/ /buildsystem/mkimage/ /tests/**/*.rs \

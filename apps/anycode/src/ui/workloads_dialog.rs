@@ -48,6 +48,8 @@ struct State {
     changed: bool,
     size: Option<Size>,
     timer: u32,
+    /// Folder of a new project that is built when its tools are there.
+    new_project: Option<String>,
 }
 
 static mut STATE: State = State {
@@ -57,6 +59,7 @@ static mut STATE: State = State {
     changed: false,
     size: None,
     timer: 0,
+    new_project: None,
 };
 
 fn state() -> &'static mut State {
@@ -71,6 +74,12 @@ pub fn offer(index: usize) {
     }
 }
 
+/// The same for a project that was just made. It is built afterwards.
+pub fn offer_for_new(index: usize, root: &str) {
+    offer(index);
+    state().new_project = Some(String::from(root));
+}
+
 /// Opens the dialog with the tools for the open project in view.
 pub fn show() {
     let project = crate::app().current_project.as_ref();
@@ -79,6 +88,7 @@ pub fn show() {
 
 fn open_with(index: usize) {
     let s = state();
+    s.new_project = None;
     if let Some(dialog) = &s.dialog {
         ui::Control::from_id(dialog.window).focus();
         unfold(index, false);
@@ -337,6 +347,19 @@ fn finished(message: &str, installed: bool) {
     }
     crate::app().status.set_analysis_status(message);
     refresh(message);
+    if installed {
+        let new = s.new_project.take();
+        let project = crate::app().current_project.as_ref();
+        let ready = project.is_some_and(|p| new.as_ref() == Some(&p.root) && crate::logic::subsystem::missing_for(p).is_none());
+        if ready {
+            // The output of the build is behind the dialog.
+            if let Some(dialog) = &s.dialog {
+                ui::Window::from_id(dialog.window).destroy();
+            }
+            closed();
+            crate::logic::commands::build();
+        }
+    }
 }
 
 fn size_text(size: Option<Size>) -> String {
