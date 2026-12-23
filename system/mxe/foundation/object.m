@@ -181,7 +181,8 @@ static const char *measure(const char *t, NSUInteger at, NSUInteger *size, NSUIn
   case 's': case 'S': s = a = 2; break;
   case 'i': case 'I': case 'l': case 'L': case 'f': s = a = 4; break;
   case 'q': case 'Q': case 'd': case '*': case '#': case ':': case '?': s = a = 8; break;
-  case 't': case 'T': case 'D': s = a = 16; break;
+  case 't': case 'T': s = a = 16; break;
+  case 'D': s = a = sizeof(long double); break;
   case 'v': break;
   case '@':
     s = a = 8;
@@ -219,6 +220,37 @@ const char *NSGetSizeAndAlignment(const char *t, NSUInteger *size, NSUInteger *a
   if (size) *size = s; if (align) *align = a; return t;
 }
 
+#if defined(__aarch64__)
+// How a value travels on ARM64. i: up to two general registers, f: one to four
+// numbers of the same kind in a vector register each, r: a pointer to it,
+// m: on the stack. A result of kind r goes where X8 points.
+typedef struct { NSUInteger size, align; char kind; int first, count, part; NSUInteger offset; char *type; } Place;
+typedef struct { NSUInteger count, stack, copies; Place result, arguments[]; } Layout;
+static Place classify(const char *t) {
+  __block Place p; memset(&p, 0, sizeof p); __block char same = 0; __block BOOL mixed = NO;
+  measure(t, 0, &p.size, &p.align, ^(char c, NSUInteger at, NSUInteger size) {
+    if (c == 'D') c = 'd'; if ((c != 'f' && c != 'd') || (same && c != same)) mixed = YES;
+    same = c; p.part = (int)size; p.count = (int)((at + size) / size);
+  });
+  if (!p.size) return p;
+  if (!mixed && p.count <= 4) p.kind = 'f'; else if (p.size <= 16) { p.kind = 'i'; p.count = (int)(p.size + 7) / 8; } else p.kind = 'r';
+  return p;
+}
+typedef struct { uint64_t integer[9], words; double sse[8][2]; uint64_t *stack; void *function; } Frame;
+#define ANSWER(f) (f)->integer[0]
+static void arrange(Layout *l, Place *p, int *integers, int *vectors) {
+  if (p->kind == 'f' && *vectors + p->count <= 8) { p->first = *vectors; *vectors += p->count; return; }
+  int words = p->kind == 'r' ? 1 : p->count;
+  if (p->kind == 'r') { p->offset = l->copies; l->copies += (p->size + 15) & ~15ul; }
+  if (p->kind != 'f' && *integers + words <= 8) { p->first = *integers; *integers += words; return; }
+  // Small values share a word on the stack.
+  NSUInteger size = p->kind == 'r' ? 8 : p->size, align = p->kind == 'r' ? 8 : MAX(p->align, 1ul);
+  if (p->kind == 'f') *vectors = 8; else { *integers = 8; char c = *skip_qualifiers(p->type); if (c == '{' || c == '(' || c == '[') { size = (size + 7) & ~7ul; align = MAX(align, 8ul); } }
+  l->stack = (l->stack + align - 1) / align * align;
+  p->first = -1; if (p->kind != 'r') p->kind = 'm', p->offset = l->stack; else p->count = (int)l->stack;
+  l->stack += size;
+}
+#else
 // How a value travels on x86-64: in up to two registers or in memory.
 typedef struct { NSUInteger size, align; char kind[2]; /* i: integer, f: SSE, x: x87, m: memory */ int first[2]; NSUInteger offset; char *type; } Place;
 typedef struct { NSUInteger count, stack; Place result, arguments[]; } Layout;
@@ -239,6 +271,15 @@ static Place classify(const char *t) {
   return p;
 }
 typedef struct { uint64_t integer[6]; double sse[8][2]; uint64_t vectors; uint64_t *stack; uint64_t words; uint64_t rax, rdx; double xmm[2][2]; long double x87; uint64_t wants_x87; void *function; } Frame;
+#define ANSWER(f) (f)->rax
+static void arrange(Layout *l, Place *p, int *integers, int *sse) {
+  int needs_i = (p->kind[0] == 'i') + (p->kind[1] == 'i'), needs_f = (p->kind[0] == 'f') + (p->kind[1] == 'f');
+  if (p->kind[0] == 'x' || p->kind[0] == 'm' || *integers + needs_i > 6 || *sse + needs_f > 8) {
+    p->kind[0] = 'm'; if (p->align > 8) l->stack = (l->stack + 15) & ~15ul;
+    p->offset = l->stack; l->stack += (MAX(p->size, 8ul) + 7) & ~7ul;
+  } else for (int k = 0; k < 2; k++) p->first[k] = p->kind[k] == 'i' ? (*integers)++ : p->kind[k] == 'f' ? (*sse)++ : 0;
+}
+#endif
 FOUNDATION_EXPORT void _MXEInvoke(Frame *f);
 
 @implementation NSMethodSignature
@@ -254,14 +295,15 @@ FOUNDATION_EXPORT void _MXEInvoke(Frame *f);
     const char *e = next; while (e > t && e[-1] >= '0' && e[-1] <= '9') e--;
     if (*skip_qualifiers(t) == 'b') e = next;
     p.type = strndup(t, (size_t)(e - t));
+#if defined(__aarch64__)
+    if (i == 0) { l->result = p; t = next; continue; }
+#else
     if (i == 0) { if (p.kind[0] == 'm') integers++; l->result = p; t = next; continue; }
-    int needs_i = (p.kind[0] == 'i') + (p.kind[1] == 'i'), needs_f = (p.kind[0] == 'f') + (p.kind[1] == 'f');
-    if (p.kind[0] == 'x' || p.kind[0] == 'm' || integers + needs_i > 6 || sse + needs_f > 8) {
-      p.kind[0] = 'm'; if (p.align > 8) l->stack = (l->stack + 15) & ~15ul;
-      p.offset = l->stack; l->stack += (MAX(p.size, 8ul) + 7) & ~7ul;
-    } else for (int k = 0; k < 2; k++) p.first[k] = p.kind[k] == 'i' ? integers++ : p.kind[k] == 'f' ? sse++ : 0;
+#endif
+    arrange(l, &p, &integers, &sse);
     l->arguments[i - 1] = p; t = next;
   }
+  l->stack = (l->stack + 7) & ~7ul;
   return s;
 }
 - (void)dealloc { Layout *l = _layout; if (l) { free(l->result.type); for (NSUInteger i = 0; i < l->count; i++) free(l->arguments[i].type); free(l); } free(_types); [super dealloc]; }
@@ -287,11 +329,18 @@ FOUNDATION_EXPORT void _MXEInvoke(Frame *f);
 - (id)_initWithSignature:(NSMethodSignature *)s frame:(Frame *)from {
   if (!(self = [super init])) return nil;
   _signature = [s retain]; Layout *l = [s _layout];
+#if defined(__aarch64__)
+  Frame *f = calloc(1, sizeof(Frame) + l->stack + 32 + l->result.size + l->copies); _frame = f;
+  uint64_t *stack = (uint64_t *)(f + 1); if (from) { *f = *from; memcpy(stack, from->stack, l->stack); }
+  f->stack = stack; f->words = l->stack / 8;
+  for (NSUInteger i = 0; i < l->count; i++) if (l->arguments[i].kind == 'r') { Place *p = &l->arguments[i]; void **at = [self _pointer:p], *copy = [self _copies] + p->offset; if (from) memcpy(copy, *at, p->size); *at = copy; }
+#else
   Frame *f = calloc(1, sizeof(Frame) + l->stack + 16 + l->result.size); _frame = f;
   uint64_t *stack = (uint64_t *)(f + 1);
   if (from) { *f = *from; memcpy(stack, from->stack, l->stack); }
   f->stack = stack; f->words = l->stack / 8; f->vectors = 8;
   if (l->result.kind[0] == 'x') f->wants_x87 = 1; else f->wants_x87 = 0;
+#endif
   return self;
 }
 - (void)dealloc {
@@ -300,6 +349,18 @@ FOUNDATION_EXPORT void _MXEInvoke(Frame *f);
 }
 - (NSMethodSignature *)methodSignature { return _signature; }
 - (char *)_result { Layout *l = [_signature _layout]; return (char *)((Frame *)_frame + 1) + ((l->stack + 15) & ~15ul); }
+#if defined(__aarch64__)
+// Copies of the large structures, and where the pointer to one travels.
+- (char *)_copies { Layout *l = [_signature _layout]; return [self _result] + ((l->result.size + 15) & ~15ul); }
+- (void **)_pointer:(Place *)p { Frame *f = _frame; return p->first < 0 ? (void **)((char *)f->stack + p->count) : (void **)&f->integer[p->first]; }
+- (void)_move:(void *)value place:(Place *)p out:(BOOL)out {
+  Frame *f = _frame; char *at = p->kind == 'm' ? (char *)f->stack + p->offset : p->kind == 'r' ? [self _copies] + p->offset : (char *)&f->integer[p->first];
+  if (p->kind == 'f') { for (int k = 0; k < p->count; k++) { char *v = (char *)value + k * p->part; void *r = &f->sse[p->first + k]; if (out) memcpy(v, r, (size_t)p->part); else { memset(r, 0, 16); memcpy(r, v, (size_t)p->part); } } return; }
+  if (out) { memcpy(value, at, p->size); return; }
+  if (p->kind == 'i') { memset(at, 0, (size_t)p->count * 8); char c = *skip_qualifiers(p->type); if (c == 'c') { *(int64_t *)at = *(signed char *)value; return; } if (c == 's') { *(int64_t *)at = *(short *)value; return; } }
+  memcpy(at, value, p->size);
+}
+#else
 - (void)_move:(void *)value place:(Place *)p out:(BOOL)out {
   Frame *f = _frame;
   if (p->kind[0] == 'm') { char *at = (char *)f->stack + p->offset; if (out) memcpy(value, at, p->size); else memcpy(at, value, p->size); return; }
@@ -311,6 +372,7 @@ FOUNDATION_EXPORT void _MXEInvoke(Frame *f);
     memcpy(at, &whole, 8);
   }
 }
+#endif
 - (void)getArgument:(void *)to atIndex:(NSInteger)i { Layout *l = [_signature _layout]; if ((NSUInteger)i >= l->count) OUT_OF_RANGE(i, l->count); [self _move:to place:&l->arguments[i] out:YES]; }
 - (void)setArgument:(void *)from atIndex:(NSInteger)i {
   Layout *l = [_signature _layout]; if ((NSUInteger)i >= l->count) OUT_OF_RANGE(i, l->count);
@@ -343,6 +405,12 @@ FOUNDATION_EXPORT void _MXEInvoke(Frame *f);
 - (void)invokeWithTarget:(id)t {
   [self setTarget:t]; Frame *f = _frame; Place *r = &((Layout *)[_signature _layout])->result; char *to = [self _result];
   if (!t) { memset(to, 0, r->size); [self _keepAnswer]; return; }
+#if defined(__aarch64__)
+  f->integer[8] = (uint64_t)to; f->function = (void *)class_getMethodImplementation(object_getClass(t), [self selector]);
+  Frame call = *f; _MXEInvoke(&call); // the arguments stay as they are
+  if (r->kind == 'f') for (int k = 0; k < r->count; k++) memcpy(to + k * r->part, &call.sse[k], (size_t)r->part);
+  else if (r->kind == 'i') memcpy(to, call.integer, r->size);
+#else
   BOOL memory = r->kind[0] == 'm';
   if (memory) f->integer[0] = (uint64_t)to;
   f->function = (void *)(memory ? class_getMethodImplementation_stret(object_getClass(t), [self selector]) : class_getMethodImplementation(object_getClass(t), [self selector]));
@@ -351,17 +419,24 @@ FOUNDATION_EXPORT void _MXEInvoke(Frame *f);
   if (r->kind[0] == 'x') { memcpy(to, &f->x87, r->size); return; }
   uint64_t integers[2] = {f->rax, f->rdx}; int ni = 0, nf = 0;
   for (int k = 0; k < 2 && r->size > (NSUInteger)k * 8; k++) memcpy(to + k * 8, r->kind[k] == 'f' ? (void *)&f->xmm[nf++] : (void *)&integers[ni++], MIN(r->size - (NSUInteger)k * 8, 8ul));
+#endif
   [self _keepAnswer];
 }
 // The answer to a message that was forwarded goes back into its registers.
 - (void)_returnTo:(Frame *)f {
   Place *r = &((Layout *)[_signature _layout])->result; char *from = [self _result];
+#if defined(__aarch64__)
+  if (r->kind == 'f') for (int k = 0; k < r->count; k++) { memset(&f->sse[k], 0, 16); memcpy(&f->sse[k], from + k * r->part, (size_t)r->part); }
+  else if (r->kind == 'r') memcpy((void *)f->integer[8], from, r->size);
+  else { f->integer[0] = f->integer[1] = 0; memcpy(f->integer, from, r->size); }
+#else
   f->wants_x87 = 0;
   if (r->kind[0] == 'm') { memcpy((void *)f->integer[0], from, r->size); f->rax = f->integer[0]; return; }
   if (r->kind[0] == 'x') { memcpy(&f->x87, from, r->size); f->wants_x87 = 1; return; }
   uint64_t integers[2] = {0, 0}; int ni = 0, nf = 0;
   for (int k = 0; k < 2 && r->size > (NSUInteger)k * 8; k++) memcpy(r->kind[k] == 'f' ? (void *)&f->xmm[nf++] : (void *)&integers[ni++], from + k * 8, MIN(r->size - (NSUInteger)k * 8, 8ul));
   f->rax = integers[0]; f->rdx = integers[1];
+#endif
 }
 - (NSString *)description { return [NSString stringWithFormat:@"<NSInvocation: %p> {%s}", self, sel_getName([self selector])]; }
 @end
@@ -373,7 +448,7 @@ PRIVATE void _MXEForward(Frame *f, int memory) {
   if (!m) { if (class_respondsToSelector(object_getClass(self), @selector(doesNotRecognizeSelector:))) [self doesNotRecognizeSelector:s]; abort(); }
   // No pool here: results, also those that go out through pointers, belong to the pool of the caller.
   NSInvocation *i = [[NSInvocation alloc] _initWithSignature:m frame:f];
-  @try { [self forwardInvocation:i]; [i _returnTo:f]; if (*skip_qualifiers([m methodReturnType]) == '@') [[(id)f->rax retain] autorelease]; }
+  @try { [self forwardInvocation:i]; [i _returnTo:f]; if (*skip_qualifiers([m methodReturnType]) == '@') [[(id)ANSWER(f) retain] autorelease]; }
   @finally { [i release]; }
 }
 
@@ -415,7 +490,12 @@ PRIVATE void _MXEForward(Frame *f, int memory) {
 - (NSZone *)zone { return NULL; }
 @end
 
-FOUNDATION_EXPORT void _MXEForwardEntry(void), _MXEForwardEntryStret(void);
+FOUNDATION_EXPORT void _MXEForwardEntry(void);
+#if defined(__aarch64__)
+#define _MXEForwardEntryStret _MXEForwardEntry
+#else
+FOUNDATION_EXPORT void _MXEForwardEntryStret(void);
+#endif
 static void changed(id c) { _MXERaise(NSGenericException, @"*** Collection <%s: %p> was mutated while being enumerated.", object_getClassName(c), c); }
 __attribute__((constructor(101))) static void start(void) {
   objc_setForwardHandler((void *)_MXEForwardEntry, (void *)_MXEForwardEntryStret);

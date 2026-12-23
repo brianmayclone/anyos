@@ -728,6 +728,13 @@ static void write_code(uint8_t *at, bool stret) {
   static const uint8_t jump[] = {0xff, 0x25}; std::memcpy(at + 10, jump, 2);
   int32_t to_invoke = -4096 + 8 - 16; std::memcpy(at + 12, &to_invoke, 4);
 }
+#elif defined(__aarch64__)
+static void write_code(uint8_t *at, bool) {
+  // mov x1, x0; ldr x0, block; ldr x16, invoke; br x16
+  auto load = [](int reg, int distance) { return 0x58000000u | (uint32_t(distance / 4) & 0x7ffff) << 5 | uint32_t(reg); };
+  const uint32_t code[] = {0xaa0003e1, load(0, -4096 - 4), load(16, -4096 + 8 - 8), 0xd61f0200};
+  std::memcpy(at, code, sizeof code); __builtin___clear_cache((char *)at, (char *)at + sizeof code);
+}
 #endif
 static Trampoline *trampoline(bool stret) {
   auto &all = forever<Trampolines>(); auto &list = stret ? all.indirect : all.normal;

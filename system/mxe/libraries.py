@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ARCH = "x86_64"
+ARCH = os.environ.get("MXE_ARCH", "x86_64")
 TARGET = f"{ARCH}-apple-macos11"
 
 UNWIND = "libunwind.cpp UnwindLevel1.c UnwindLevel1-gcc-ext.c UnwindRegistersRestore.S UnwindRegistersSave.S".split()
@@ -256,6 +256,9 @@ class Builder:
         terminal = self.objects("terminal", [HERE / "terminal/termcap.c"], self.system)
         small = {f.stem: self.objects("small", [f], plain) for f in sorted((HERE / "small").glob("*.m"))}
         quartz = {n: self.objects("quartz", [HERE / f"quartz/{f}.m" for f in files], plain) for n, files in QUARTZ.items()}
+        if ARCH == "arm64":
+            jump = self.objects("jump", [HERE / "system/jump-arm64.S"], [])
+            self.link("/usr/lib/system/libmxe_jump.dylib", jump, self.libsystem(jump))
         system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + imageio + text + appkit
                                 + zlib + ssl + curl + terminal + [o for group in (small, quartz) for part in group.values() for o in part])
         self.link("/usr/lib/system/libunwind.dylib", unwind, system)
