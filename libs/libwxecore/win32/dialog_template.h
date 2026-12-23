@@ -11,6 +11,8 @@ typedef struct {
     u32 style, extended, id;
 #ifdef _M_IX86
     u32 image_id;
+#else
+    const u16 *image; // resource name or identifier of a static image
 #endif
     int x, y, w, h;
 } Item;
@@ -85,12 +87,16 @@ static int parse(Reader r, Template *t) {
     t->face = NULL;
     if (f->style & 0x40) {
         t->font = word(&r);
-        if (ex)
-            skip(&r, 4); // weight, italic, charset
-        t->face = field(&r);
-        if (r.bad || (uintptr_t)t->face <= 65535) return 0;
+        if (t->font == 0x7fff) { // the font of message boxes, without further fields
+            t->font = 8;
+        } else {
+            if (ex)
+                skip(&r, 4); // weight, italic, charset
+            t->face = field(&r);
+            if (r.bad || (uintptr_t)t->face <= 65535) return 0;
+        }
     }
-    if (t->font < 1 || t->font > 96 || !f->w || !f->h)
+    if (t->font < 1 || t->font > 96)
         return 0;
     for (u32 j = 0; j < t->count; j++) {
         Item *i = &t->items[j];
@@ -115,6 +121,8 @@ static int parse(Reader r, Template *t) {
         i->title = field(&r);
 #ifdef _M_IX86
         i->image_id = 0;
+#else
+        i->image = NULL;
 #endif
         if ((uintptr_t)i->title <= 65535) {
 #ifdef _M_X64
@@ -123,12 +131,18 @@ static int parse(Reader r, Template *t) {
             // distinct and never treat an ordinal as a string pointer.
             static const u16 *const symbols[] = {L"\u2297", L"?", L"\u26a0", L"\u24be"};
             unsigned index = (unsigned)(uintptr_t)i->title - 0x7f01;
-            if ((i->style & 31) != 3 || index >= 4) return 0;
+            if (r.bad || !i->title) return 0;
             if (i->class_name[0] == 0) return 0;
             for (unsigned k = 0; k < 6; ++k)
                 if ((i->class_name[k] | 32) != (L"static"[k] | 32)) return 0;
             if (i->class_name[6]) return 0;
-            i->title = symbols[index];
+            if ((i->style & 31) == 3 && index < 4) {
+                i->title = symbols[index];
+            } else {
+                if ((i->style & 31) != 3 && (i->style & 31) != 14) return 0;
+                i->image = i->title;
+                i->title = L"";
+            }
 #else
             if (r.bad || !i->title) return 0;
             for (unsigned k = 0; k < 6; ++k)

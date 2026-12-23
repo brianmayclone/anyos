@@ -934,6 +934,7 @@ u32 WIN(VerLanguageNameW, 12) VerLanguageNameW(u32 language, u16 *out, u32 room)
     out[i] = 0;
     return n < room ? n : n + 1;
 }
+#include "number_format.h"
 #ifdef _M_X64
 #include "date_text.h"
 #endif

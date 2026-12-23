@@ -758,9 +758,7 @@ long WIN(PathCchCombineEx, 20) PathCchCombineEx(u16 *out, size_t cap, const u16 
 #endif
 
 #include "profile_write.h"
-#ifdef _M_IX86
 #include "profile_ansi.h"
-#endif
 
 #ifndef _M_IX86
 DISPATCH_IMPORT int *_errno(void);

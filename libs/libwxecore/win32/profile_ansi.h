@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// PE32 profile APIs share the UTF-8 file snapshot and atomic replace path.
-int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+// Profile APIs share the UTF-8 file snapshot and atomic replace path.
+DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 
 static int ini_space(char ch) { return ch == ' ' || ch == '\t'; }
 
@@ -167,6 +167,7 @@ WritePrivateProfileSectionA(const char *section, const char *lines, const char *
     return ini_write_a(section, NULL, NULL, path, lines);
 }
 
+#ifdef _M_IX86 // PE32+ has its own in profile.c
 u32 WIN(GetPrivateProfileIntA, 16)
 GetPrivateProfileIntA(const char *section, const char *key, u32 fallback, const char *path) {
     char text[64];
@@ -206,4 +207,57 @@ GetPrivateProfileIntW(const u16 *section, const u16 *key, u32 fallback, const u1
         fallback = GetPrivateProfileIntA(buf, k, fallback, file);
     HeapFree(heap, 0, buf);
     return fallback;
+}
+#endif
+
+// The Unicode readers convert the answer of the UTF-8 reader. A short answer
+// is cut the way Windows does it: one character for text, two for lists.
+static u32 ini_read_w(const u16 *section, const u16 *key, const u16 *fallback, u16 *out, u32 cap,
+                      const u16 *path, int entries) {
+    enum { BYTES = 3 * 65536 };
+    if (!out || !cap) return 0;
+    *out = 0;
+    uintptr_t heap = GetProcessHeap();
+    char *text = HeapAlloc(heap, 0, BYTES + 4 * INI_FIELD);
+    if (!text) return SetLastError(8), 0;
+    char *part[4] = {NULL};
+    const u16 *const source[4] = {section, key, fallback, path};
+    int list = !section || !key;
+    u32 used = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (!source[i]) continue;
+        part[i] = text + BYTES + i * INI_FIELD;
+        if (!WideCharToMultiByte(0, 0, source[i], -1, part[i], INI_FIELD, NULL, NULL)) goto done;
+    }
+    u32 bytes = ini_read(part[0], part[1], list ? NULL : part[2], text, BYTES, part[3], entries);
+    // Keep the text in one piece while it is measured.
+    int units = bytes ? MultiByteToWideChar(0, 0, text, (int)bytes, NULL, 0) : 0;
+    if (units > 0) {
+        u16 *wide = HeapAlloc(heap, 0, (uintptr_t)units * 2);
+        if (!wide) goto done;
+        MultiByteToWideChar(0, 0, text, (int)bytes, wide, units);
+        u32 room = cap - 1;
+        if (list) room = cap > 1 ? cap - 2 : 0;
+        int cut = (u32)units > (list ? cap - 1 : room);
+        used = cut ? room : (u32)units;
+        __builtin_memcpy(out, wide, (uintptr_t)used * 2);
+        HeapFree(heap, 0, wide);
+    }
+done:
+    out[used] = 0;
+    if (list && used + 1 < cap) out[used + 1] = 0;
+    HeapFree(heap, 0, text);
+    return used;
+}
+u32 WIN(GetPrivateProfileStringW, 24)
+GetPrivateProfileStringW(const u16 *section, const u16 *key, const u16 *fallback, u16 *out, u32 cap, const u16 *path) {
+    return ini_read_w(section, key, fallback, out, cap, path, 0);
+}
+u32 WIN(GetPrivateProfileSectionNamesW, 12)
+GetPrivateProfileSectionNamesW(u16 *out, u32 cap, const u16 *path) {
+    return ini_read_w(NULL, NULL, NULL, out, cap, path, 0);
+}
+u32 WIN(GetPrivateProfileSectionW, 16)
+GetPrivateProfileSectionW(const u16 *section, u16 *out, u32 cap, const u16 *path) {
+    return section ? ini_read_w(section, NULL, NULL, out, cap, path, 1) : 0;
 }

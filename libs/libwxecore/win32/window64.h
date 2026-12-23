@@ -5,6 +5,7 @@
 typedef uintptr_t (*WindowProc64)(uintptr_t, u32, uintptr_t, uintptr_t);
 extern uintptr_t wxe_class_info(uintptr_t, u32 *, uintptr_t *);
 extern void wxe_bind_icon(uintptr_t, uintptr_t);
+int DeleteObject(uintptr_t);
 extern void *malloc(size_t);
 extern void free(void *);
 // Win64 WINDOWPLACEMENT contains only 32-bit coordinates and flags.
@@ -40,6 +41,9 @@ typedef struct {
     Annotation *annotations;
     struct Subclass64 *subclasses;
     uintptr_t subclass_order, subclass_cursor, system_menu;
+    uintptr_t image;
+    int image_owned; // loaded from a dialog template
+    uintptr_t dialog_font;
 } Window64;
 static Window64 bindings[WINDOWS];
 static u32 pending_lists;
@@ -192,6 +196,10 @@ static void release_binding(Window64 *b) {
     if (clipboard_owner == b->h) clipboard_owner = 0;
     if (b->system_menu)
         DestroyMenu(b->system_menu);
+    if (b->dialog_font)
+        DeleteObject(b->dialog_font);
+    if (b->image_owned)
+        DeleteObject(b->image);
     while (b->subclasses)
         unlink_subclass(&b->subclasses);
     free_properties(b->properties);

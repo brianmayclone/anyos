@@ -254,6 +254,8 @@ static void print_edit(uintptr_t h, uintptr_t dc, u32 flags, u32 style, uintptr_
     RestoreDC(dc, level);
 }
 
+#include "static_image64.h"
+
 typedef Window64 SendBinding;
 static SendBinding *send_binding(uintptr_t h) { return binding(h); }
 #include "sent.h"
@@ -316,6 +318,16 @@ static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintpt
                 leave();
             }
             return 0;
+        }
+        if (b && !b->proc && m >= 0x170 && m <= 0x173) {
+            u32 style = b->style & 31;
+            uintptr_t image = b->image;
+            leave();
+            // STM_SETICON and STM_GETICON are the older pair for icons.
+            u32 kind = m < 0x172 ? 1 : (u32)w;
+            if (style != (kind == 0 ? 14u : 3u) || kind > 2) return 0;
+            if (m & 1) return image;
+            return set_static_image(h, m == 0x170 ? w : l, 0) ? image : 0;
         }
         int local = b || raw_owner(h);
         leave();

@@ -10,6 +10,7 @@ static uintptr_t WxeFindResource(uintptr_t module, uintptr_t kind, uintptr_t key
 }
 #else
 DISPATCH_IMPORT uintptr_t WxeFindResource(uintptr_t, uintptr_t, uintptr_t, u32 *);
+DISPATCH_IMPORT uintptr_t WxeFindResourceLanguage(uintptr_t, uintptr_t, uintptr_t, u32 *);
 #include "imagehlp.h"
 #endif
 
@@ -108,14 +109,15 @@ static ResourceHandle find_resource(uintptr_t module, const u16 *name, const u16
         return NULL;
     }
     uintptr_t address;
-#ifdef _M_IX86
     if (language) {
         u32 request[2] = {0, language};
+#ifdef _M_IX86
         address = wxe_call(0x30e, module, kind, key, U(request));
-        len = request[0];
-    } else
+#else
+        address = WxeFindResourceLanguage(module, kind, key, request);
 #endif
-    {
+        len = request[0];
+    } else {
         address = WxeFindResource(module, kind, key, &len);
     }
     if (!address || !len || address > UINTPTR_MAX - len) {
@@ -154,12 +156,10 @@ DISPATCH_IMPORT int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u
 ResourceHandle WIN(FindResourceW, 12) FindResourceW(uintptr_t module, const u16 *name, const u16 *type) {
     return find_resource(module, name, type, 0);
 }
-#ifdef _M_IX86
 ResourceHandle WIN(FindResourceExW, 16)
 FindResourceExW(uintptr_t module, const u16 *type, const u16 *name, u16 language) {
     return find_resource(module, name, type, language);
 }
-#endif
 #ifdef _M_IX86
 // ---- Languages of a resource, read from the directory in the mapped image
 typedef struct {
@@ -236,25 +236,18 @@ EnumResourceLanguagesA(uintptr_t module, const char *type, const char *name, Enu
                           name, call, data);
 }
 #endif
-ResourceHandle WIN(FindResourceA, 12) FindResourceA(uintptr_t module, const char *name, const char *type) {
+ResourceHandle WIN(FindResourceExA, 16)
+FindResourceExA(uintptr_t module, const char *type, const char *name, u16 language) {
     u16 label[256], kind[256];
     if (ID(name) > 65535 && !MultiByteToWideChar(0, 0, name, -1, label, 256))
         return NULL;
     if (ID(type) > 65535 && !MultiByteToWideChar(0, 0, type, -1, kind, 256))
         return NULL;
-    return FindResourceW(module, ID(name) > 65535 ? label : ADDR(name), ID(type) > 65535 ? kind : ADDR(type));
+    return find_resource(module, ID(name) > 65535 ? label : ADDR(name), ID(type) > 65535 ? kind : ADDR(type), language);
 }
-#ifdef _M_IX86
-ResourceHandle WIN(FindResourceExA, 16)
-FindResourceExA(uintptr_t module, const char *type, const char *name, u16 language) {
-    u16 label[256], kind[256];
-    if ((ID(name) > 65535 && !MultiByteToWideChar(0, 0, name, -1, label, 256)) ||
-        (ID(type) > 65535 && !MultiByteToWideChar(0, 0, type, -1, kind, 256)))
-        return NULL;
-    return find_resource(module, ID(name) > 65535 ? label : ADDR(name),
-                         ID(type) > 65535 ? kind : ADDR(type), language);
+ResourceHandle WIN(FindResourceA, 12) FindResourceA(uintptr_t module, const char *name, const char *type) {
+    return FindResourceExA(module, type, name, 0);
 }
-#endif
 u32 WIN(SizeofResource, 8) SizeofResource(uintptr_t module, Resource *r) {
     return resource(module, r) ? r->length : 0;
 }

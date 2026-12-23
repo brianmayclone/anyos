@@ -965,6 +965,12 @@ EXPORT Handle CreateDIBSection(Handle id, const Header *h, unsigned usage,
   }
   return result;
 }
+// Sections hold 32 bits per pixel here. Only smaller formats have a table.
+EXPORT unsigned GetDIBColorTable(Handle id, unsigned first, unsigned count, void *out) {
+  (void)first, (void)count;
+  if (!context(id) || !out) SetLastError(87);
+  return 0;
+}
 // RT_BITMAP contains a packed DIB (without a BITMAPFILEHEADER). A 32-bit
 // caller may consume alpha directly via the returned DIB section.
 Handle wxe_resource_bitmap(const uint8_t *data, size_t length, int w, int h,

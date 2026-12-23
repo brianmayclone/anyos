@@ -9,10 +9,18 @@ DISPATCH_IMPORT u32 GetDpiForSystem(void);
 DISPATCH_IMPORT int GetSystemMetrics(int);
 u16 WIN(RegisterClassExW, 4) RegisterClassExW(const void *);
 
+extern uintptr_t CreateFontIndirectW(const void *);
+static uintptr_t dialog_font(uintptr_t h) {
+    enter();
+    Window64 *b = binding(h);
+    uintptr_t font = b ? b->dialog_font : 0;
+    leave();
+    return font;
+}
 static uintptr_t modeless_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
     WindowProc64 proc = (WindowProc64)GetWindowLongPtrW(h, 8);
     if (!proc)
-        return DefWindowProcW(h, m, w, l);
+        return m == 0x31 ? dialog_font(h) : DefWindowProcW(h, m, w, l);
     SetWindowLongPtrW(h, 0, 0);
     uintptr_t result = proc(h, m, w, l);
     if (m == 0x110 || m == 0x37 || m == 0x39 || m == 0x2e || m == 0x2f ||
@@ -22,6 +30,8 @@ static uintptr_t modeless_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
         return 0;
     if (result)
         return GetWindowLongPtrW(h, 0);
+    if (m == 0x31)
+        return dialog_font(h);
     if (m == 0x10) {
         enter();
         Window64 *b = binding(h);
@@ -66,22 +76,47 @@ static int dialog_pixel(int value, int unit) {
     int64_t scaled = ((int64_t)value * unit + (value < 0 ? -4 : 4)) / 8;
     return scaled < INT32_MIN || scaled > INT32_MAX ? -1 : (int)scaled;
 }
-static uintptr_t create_dialog(uintptr_t instance, Reader data, uintptr_t parent,
-                                 WindowProc64 proc, uintptr_t param, int modal) {
-    if (!proc || !data.p)
-        return fail(87);
-    Template *t = malloc(sizeof *t);
-    if (!t)
-        return fail(8);
-    if (!parse(data, t)) {
-        free(t);
-        return fail(1812);
-    }
-    Item *f = &t->frame;
+static int font_unit(u32 points) {
     int dpi = GetDpiForSystem();
-    int unit = (t->font * 2 * (dpi ? dpi : 96) + 48) / 96;
+    return ((int)points * 2 * (dpi ? dpi : 96) + 48) / 96;
+}
+static Template *read_template(Reader data) {
+    if (!data.p) return fail(87), NULL;
+    Template *t = malloc(sizeof *t);
+    if (!t) return fail(8), NULL;
+    if (parse(data, t)) return t;
+    free(t);
+    return fail(1812), NULL;
+}
+static uintptr_t create_dialog_font(const Template *t) {
+    struct { int height, rest[3], weight; u8 kind[8]; u16 face[32]; } font = {
+        .height = -(font_unit(t->font) * 2 / 3), .weight = 400, .kind = {0, 0, 0, 1}};
+    static const u16 fallback[] = L"MS Shell Dlg";
+    const u16 *face = t->face && *t->face ? t->face : fallback;
+    for (unsigned i = 0; i < 31 && face[i]; ++i) font.face[i] = face[i];
+    return CreateFontIndirectW(&font);
+}
+// Native controls keep the size of the desktop font and only report the
+// font of the dialog. Classes of the program receive WM_SETFONT.
+static void share_dialog_font(uintptr_t child, uintptr_t font) {
+    enter();
+    Window64 *b = binding(child);
+    int native = b && !b->proc;
+    if (native) b->font = font;
+    leave();
+    if (!native) SendMessageW(child, 0x30, font, 0);
+}
+// Takes over the template.
+static uintptr_t build_dialog(uintptr_t instance, Template *t, uintptr_t parent,
+                              WindowProc64 proc, uintptr_t param, int modal) {
+    Item *f = &t->frame;
+    int unit = font_unit(t->font);
     int width = dialog_pixel(f->w, unit), height = dialog_pixel(f->h, unit);
-    if (width < 1 || height < 1 || width > 4096 || height > 4096) {
+    // Programs create empty child dialogs to measure dialog units.
+    int least = f->style & 0x40000000 ? 0 : 1;
+    if (width < least) width = least;
+    if (height < least) height = least;
+    if (width > 4096 || height > 4096) {
         free(t);
         return fail(87);
     }
@@ -104,7 +139,14 @@ static uintptr_t create_dialog(uintptr_t instance, Reader data, uintptr_t parent
             return fail(87);
         }
     }
-    uintptr_t focus = 0;
+    uintptr_t font = f->style & 0x40 ? create_dialog_font(t) : 0, focus = 0;
+    if (font) {
+        enter();
+        Window64 *frame = binding(h);
+        if (frame) frame->dialog_font = font;
+        leave();
+        if (!frame) DeleteObject(font), font = 0;
+    }
     for (u32 j = 0; j < t->count; ++j) {
         Item *i = t->items + j;
         int cw = dialog_pixel(i->w, unit), ch = dialog_pixel(i->h, unit);
@@ -120,6 +162,8 @@ static uintptr_t create_dialog(uintptr_t instance, Reader data, uintptr_t parent
             DestroyWindow(h);
             return 0;
         }
+        if (font) share_dialog_font(child, font);
+        if (i->image) load_static_image(child, instance, i->image, (i->style & 31) == 3);
         if (!focus && (i->style & 0x18010000) == 0x10010000)
             focus = child;
         if ((i->style & 15) == 1 && (i->class_name[0] == 'B' || i->class_name[0] == 'b'))
@@ -134,9 +178,16 @@ static uintptr_t create_dialog(uintptr_t instance, Reader data, uintptr_t parent
     }
     leave();
     SetWindowLongPtrW(h, 8, (uintptr_t)proc);
+    if (font && proc) SendMessageW(h, 0x30, font, 0);
     if (SendMessageW(h, 0x110, focus, param) && focus && IsWindow(focus))
         SetFocus(focus);
     return IsWindow(h) ? h : 0;
+}
+
+static uintptr_t create_dialog(uintptr_t instance, Reader data, uintptr_t parent,
+                               WindowProc64 proc, uintptr_t param, int modal) {
+    Template *t = read_template(data);
+    return t ? build_dialog(instance, t, parent, proc, param, modal) : 0;
 }
 
 uintptr_t WIN(CreateDialogParamW, 20)
@@ -148,15 +199,12 @@ CreateDialogParamW(uintptr_t instance, const u16 *key, uintptr_t parent, WindowP
     return create_dialog(instance, (Reader){ptr, size, 0}, parent, proc, param, 0);
 }
 
-static uintptr_t create_indirect(uintptr_t instance, const u8 *ptr, uintptr_t parent,
-                            WindowProc64 proc, uintptr_t param, int modal) {
+static Reader indirect_template(const u8 *ptr) {
     // The indirect API supplies no length. A private heap copy is bounded
     // by its allocation. A mapped image is bounded by the readable region.
-    if (!ptr)
-        return fail(87);
+    if (!ptr) return (Reader){0};
     size_t bytes = WxeHeapSize(ptr);
-    if (bytes && bytes <= 1024 * 1024)
-        return create_dialog(instance, (Reader){ptr, (u32)bytes, 0}, parent, proc, param, modal);
+    if (bytes && bytes <= 1024 * 1024) return (Reader){ptr, (u32)bytes, 0};
     struct {
         uintptr_t base, allocation;
         u32 initial, reserved;
@@ -166,11 +214,15 @@ static uintptr_t create_indirect(uintptr_t instance, const u8 *ptr, uintptr_t pa
     if (VirtualQuery(ptr, &region, sizeof region) != sizeof region ||
         region.state != 0x1000 || !(region.protect & 0xee) || (region.protect & 0x100) ||
         (uintptr_t)ptr - region.base >= region.length)
-        return fail(87);
+        return (Reader){0};
     bytes = region.length - ((uintptr_t)ptr - region.base);
     if (bytes > 1024 * 1024)
         bytes = 1024 * 1024;
-    return create_dialog(instance, (Reader){ptr, (u32)bytes, 0}, parent, proc, param, modal);
+    return (Reader){ptr, (u32)bytes, 0};
+}
+static uintptr_t create_indirect(uintptr_t instance, const u8 *ptr, uintptr_t parent,
+                                 WindowProc64 proc, uintptr_t param, int modal) {
+    return create_dialog(instance, indirect_template(ptr), parent, proc, param, modal);
 }
 
 uintptr_t WIN(CreateDialogIndirectParamW, 20)
@@ -201,15 +253,8 @@ int WIN(EndDialog, 8) EndDialog(uintptr_t h, uintptr_t result) {
     return live ? 1 : fail(1400);
 }
 
-static uintptr_t modal_dialog(uintptr_t instance, const u8 *ptr, u32 resource_size,
-                              uintptr_t parent, WindowProc64 proc, uintptr_t param) {
-    if (parent && !IsWindow(parent))
-        return fail(1400);
-    int restore = parent && IsWindowEnabled(parent);
-    if (restore) EnableWindow(parent, 0);
-    uintptr_t h = resource_size
-        ? create_dialog(instance, (Reader){ptr, resource_size, 0}, parent, proc, param, 1)
-        : create_indirect(instance, ptr, parent, proc, param, 1);
+// Shows a modal dialog until EndDialog and destroys it.
+static uintptr_t run_dialog(uintptr_t h) {
     uintptr_t result = UINTPTR_MAX;
     int shown = 0;
     while (h) {
@@ -242,6 +287,18 @@ static uintptr_t modal_dialog(uintptr_t instance, const u8 *ptr, u32 resource_si
             DispatchMessageW(&msg);
         }
     }
+    return result;
+}
+static uintptr_t modal_dialog(uintptr_t instance, const u8 *ptr, u32 resource_size,
+                              uintptr_t parent, WindowProc64 proc, uintptr_t param) {
+    if (parent && !IsWindow(parent))
+        return fail(1400);
+    int restore = parent && IsWindowEnabled(parent);
+    if (restore) EnableWindow(parent, 0);
+    uintptr_t h = resource_size
+        ? create_dialog(instance, (Reader){ptr, resource_size, 0}, parent, proc, param, 1)
+        : create_indirect(instance, ptr, parent, proc, param, 1);
+    uintptr_t result = run_dialog(h);
     if (restore && IsWindow(parent)) EnableWindow(parent, 1);
     return result;
 }

@@ -862,6 +862,17 @@ void wxe_bind_icon(uintptr_t window, uintptr_t icon) {
     if (icon && WxeWindowClassAtom(window, 0))
         display_icon(window, icon);
 }
+DISPATCH_IMPORT int WxeControlPixels(uintptr_t, u32, u32, const u32 *);
+// Static controls show a copy of the image. The size is reported for controls that adapt to it.
+int wxe_present_icon(uintptr_t child, uintptr_t handle, int *width, int *height) {
+    Icon *image = acquire(handle);
+    if (!image) return 0;
+    int ok = WxeControlPixels(child, image->width, image->height, image->pixels);
+    *width = (int)image->width;
+    *height = (int)image->height;
+    release(image);
+    return ok;
+}
 #else
 // Dialog icon resources are shared HICONs. Transfer a copy of the
 // decoded pixels while holding a reference to the source image.

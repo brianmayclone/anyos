@@ -2415,6 +2415,7 @@ u32 WIN(GetGuiResources, 8) GetGuiResources(uintptr_t process, u32 flags) {
 #include "window_info64.h"
 #include "user_helpers64.h"
 #include "mdi64.h"
+#include "property_sheet64.h"
 #else
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
