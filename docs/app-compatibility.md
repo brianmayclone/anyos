@@ -186,6 +186,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Square Chess 1.9.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ✓ | ✓ | ARM64. Installed from an APK on a system set up from the ISO, then opened. Started a game with evaluation and played a move. The ARM64 chess engine answered. |
 | [Shattered Pixel Dungeon 4.0.3](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Selected the warrior, moved and picked up a book. |
 | [Unciv 5.0.6](../tests/compat/store_unciv.py) | Android · AXE | ✓ | ✓ | Selected [Quickstart](../assets/screenshots/anyos-unciv-axe.png), generated a world and reached the tutorial. |
+| [OsmAnd~ 5.5.4](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the welcome page with a suggested map. No map was loaded. |
 | [Fennec F-Droid 162.0.0](axe/apps.md) | Android · AXE | ? | ✓ | ARM64. Went through the introduction, entered an address and loaded wikipedia.org. The first page takes about 20 seconds. |
 | [Aurora Store 4.8.6](axe/apps.md) | Android · AXE | ? | ? | Went through the setup, restarted itself in the same window and showed its sign-in page. No sign-in. |
 | [Wikipedia r/50625-r-2026-12-14](axe/apps.md) | Android · AXE | ? | ? | Went through the first pages of the introduction. No article was opened. |

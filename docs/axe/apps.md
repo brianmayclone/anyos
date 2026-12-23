@@ -24,7 +24,7 @@ software graphics. Most apps were tested without a network, those that loaded
 something from the Internet with one. **✓** means that the app was used for
 its purpose. **?** means that it opened and reacted, but its main task was not
 tried. **✗** means that it did not get that far. An empty field means that the
-app was not tried there. 28 apps were.
+app was not tried there. 29 apps were.
 
 ## Known limits
 
@@ -160,7 +160,7 @@ app was not tried there. 28 apps were.
 | Mullvad VPN: privacy is a universal right | 2026.14 | x86-64 | ✓ |  |
 | MuPDF viewer | 1.28.5a | ARM64 | ✗ Closes at once, because it expects a document from another app |  |
 | Neo Store | 1.3.3 | x86-64 | ✓ |  |
-| NewPipe | 0.29.3 | x86-64 | ✓ | **?** Loaded the current live videos with their pictures and opened one. The video itself did not show. |
+| NewPipe | 0.29.3 | x86-64 | ✓ | **✓** Played a live video with picture and used its controls. |
 | Nextcloud | 35.1.1 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
 | Nextcloud Notes | 35.1.0 | x86-64 | ✓ |  |
 | NotallyX - Quick Notes/Tasks | 7.11.4 | x86-64 | ✓ |  |
@@ -169,7 +169,7 @@ app was not tried there. 28 apps were.
 | openHAB | 3.21.1 | none | ✓ |  |
 | OpenKeychain: Easy PGP | 6.0.4 | none | ✓ |  |
 | Organic Maps・Offline Map & GPS | 2026.12.02-5-FDroid | x86-64 | ✓ | **?** Started and reported the missing connection. No map was loaded. |
-| OsmAnd~ | 5.5.4 | ARM64 | ✓ |  |
+| OsmAnd~ | 5.5.4 | ARM64 | ✓ | **?** Opened the welcome page with a suggested map. No map was loaded. |
 | OSS Document Scanner | 2.00.3.169 | ARM64 | ✓ |  |
 | Pachli for Mastodon | 3.11.0 | x86-64 | ✓ |  |
 | Proton VPN (non-reproducible builds) | 5.22.38.0 | x86-64 | ✓ |  |
