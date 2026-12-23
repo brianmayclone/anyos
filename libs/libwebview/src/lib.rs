@@ -71,6 +71,8 @@ mod animated_styles;
 mod animation;
 pub mod css;
 pub mod dom;
+mod fonts;
+mod hit_test;
 mod fragment;
 pub mod html;
 pub mod inline_svg;
@@ -672,6 +674,7 @@ pub struct WebView {
     deferred_budget_last_expand_ms: u64,
     /// Web font mapping: (family_name_lowercase, css_weight, italic, font_id from libfont).
     web_fonts: Arc<WebFonts>,
+    fonts: fonts::FontRequests,
     system_fonts: Arc<WebFonts>,
     /// Previous resolved styles — kept for CSS transition change detection.
     prev_styles: Arc<Vec<style::ComputedStyle>>,
@@ -825,6 +828,7 @@ impl WebView {
             deferred_style_node_budget: 0,
             deferred_budget_last_expand_ms: 0,
             web_fonts: Arc::new(Vec::new()),
+            fonts: Default::default(),
             system_fonts: Arc::new(Vec::new()),
             prev_styles: Arc::default(),
             style_reuse: Default::default(),
@@ -918,15 +922,6 @@ impl WebView {
     pub fn last_stylesheet_imports(&self) -> &[String] {
         if let Some(sheet) = self.external_sheets.last() {
             &sheet.imports
-        } else {
-            &[]
-        }
-    }
-
-    /// Return `@font-face` rules from the most recently added external stylesheet.
-    pub fn last_stylesheet_font_faces(&self) -> &[css::FontFaceRule] {
-        if let Some(sheet) = self.external_sheets.last() {
-            &sheet.font_faces
         } else {
             &[]
         }
@@ -1046,7 +1041,7 @@ impl WebView {
     }
 
     /// Return author font faces in document order.
-    pub fn all_font_faces(&self) -> Vec<&css::FontFaceRule> {
+    pub(crate) fn all_font_faces(&self) -> Vec<&css::FontFaceRule> {
         self.ordered_sheets(self.viewport_width, self.viewport_height as i32)
             .into_iter().skip(1).flat_map(|sheet| sheet.font_faces.iter()).collect()
     }
@@ -1114,6 +1109,7 @@ impl WebView {
         // persistent text-measure cache cannot reuse widths keyed on font ids
         // that the next page may reassign to different font data.
         self.web_fonts = Arc::new(Vec::new());
+        self.fonts = Default::default();
         bump_font_generation();
         // Reset JS runtime (fresh engine, no timers/listeners/websockets).
         self.js_runtime.reset();
@@ -4043,67 +4039,7 @@ impl WebView {
 
     fn hit_test_node_document(&self, doc_x: i32, doc_y: i32) -> Option<usize> {
         let root = self.layout_root.as_ref()?;
-        Self::hit_test_layout_box(root, 0, 0, doc_x, doc_y).map(|(node, _)| node)
-    }
-
-    // The second result identifies content in a visible fixed layer. Native
-    // controls sit above the document tiles and need this information too.
-    fn hit_test_layout_box(
-        bx: &LayoutBox,
-        offset_x: i32,
-        offset_y: i32,
-        doc_x: i32,
-        doc_y: i32,
-    ) -> Option<(usize, bool)> {
-        Self::hit_test_path(bx, offset_x, offset_y, doc_x, doc_y, None, false)
-    }
-
-    // Collect clipped ancestors on the winning paint path, inside out. Layout
-    // remains on the UI thread even while the worker has the entire DOM.
-    fn hit_test_path(
-        bx: &LayoutBox,
-        offset_x: i32,
-        offset_y: i32,
-        doc_x: i32,
-        doc_y: i32,
-        mut overflow: Option<&mut Vec<usize>>,
-        split: bool,
-    ) -> Option<(usize, bool)> {
-        // A hidden overlay must not intercept clicks on visible siblings.
-        // Opacity alone, unlike visibility, does not disable pointer events.
-        if bx.subtree_hidden {
-            return None;
-        }
-        let abs_x = if bx.is_fixed { bx.x } else { offset_x + bx.x };
-        let abs_y = if bx.is_fixed { bx.y } else { offset_y + bx.y };
-        if !renderer::clip_path_contains(bx, doc_x - abs_x, doc_y - abs_y) {
-            return None;
-        }
-        let inside = doc_x >= abs_x && doc_x < abs_x + bx.width
-            && doc_y >= abs_y && doc_y < abs_y + bx.height;
-        if !inside && bx.overflow_hidden && !bx.subtree_has_viewport_positioned {
-            return None;
-        }
-        let (cx, cy) = (abs_x - bx.scroll_left, abs_y - bx.scroll_top);
-        let child_hit = bx.paint_children(split).rev().find_map(|(child, dx, dy, nested)| {
-            if bx.overflow_hidden && !inside && !child.subtree_has_viewport_positioned {
-                return None;
-            }
-            Self::hit_test_path(child, cx + dx, cy + dy, doc_x, doc_y, overflow.as_deref_mut(), nested)
-        });
-        let (id, fixed) = if let Some(hit) = child_hit {
-            hit
-        } else if inside && !bx.pointer_events_none && !bx.visibility_hidden {
-            (bx.node_id?, false)
-        } else {
-            return None;
-        };
-        if bx.overflow_hidden {
-            if let (Some(path), Some(node)) = (overflow, bx.node_id) {
-                path.push(node);
-            }
-        }
-        Some((id, bx.opacity > 0 && (fixed || bx.is_fixed)))
+        hit_test::hit_test(root, doc_x, doc_y).map(|hit| hit.node)
     }
 
     /// Read the text content of a form control by its control_id.
@@ -4469,15 +4405,14 @@ impl WebView {
     /// the topmost element participates, so a dialog shields the page below.
     pub fn scroll_overflow_at(&mut self, x: i32, y: i32, pixels: i32) -> bool {
         let Some(root) = self.layout_root.as_ref() else { return false };
-        let mut path = Vec::new();
-        let Some((hit, _)) = Self::hit_test_path(root, 0, 0, x, y, Some(&mut path), false) else {
+        let Some(hit_test::Hit { node: hit, scrollers, .. }) = hit_test::hit_test(root, x, y) else {
             return false;
         };
         if self.dom_val.is_some() && self.dispatch_frame_scroll(hit, x, y, pixels) {
             return true;
         }
         let Some(root) = self.layout_root.as_ref() else { return false };
-        for id in path {
+        for id in scrollers {
             let scrollable = self.resolved_styles_cache.get(id).is_some_and(|s| {
                 matches!(s.overflow_y, style::OverflowVal::Auto | style::OverflowVal::Scroll)
             });

@@ -303,15 +303,6 @@ fn deferred_image_rank(
     score
 }
 
-fn should_defer_font_face(display: libwebview::css::FontDisplay) -> bool {
-    matches!(
-        display,
-        libwebview::css::FontDisplay::Swap
-            | libwebview::css::FontDisplay::Fallback
-            | libwebview::css::FontDisplay::Optional
-    )
-}
-
 // ═══════════════════════════════════════════════════════════
 // HTTP body decoding
 // ═══════════════════════════════════════════════════════════
@@ -580,124 +571,47 @@ fn submit_favicon_url(tab_index: usize, icon_url: crate::http::Url) -> bool {
 // @font-face discovery — submits web font fetches to network worker
 // ═══════════════════════════════════════════════════════════
 
-/// Queue font downloads for all @font-face rules found in inline <style> blocks.
-pub(crate) fn queue_font_faces(
-    webview: &libwebview::WebView,
-    base_url: &crate::http::Url,
-    tab_index: usize,
-) {
-    let generation = crate::net_worker::current_generation();
-    let font_faces: Vec<(String, String, u32, bool, libwebview::css::FontDisplay)> = webview
-        .all_font_faces()
-        .iter()
-        .map(|ff| {
-            (
-                ff.family.clone(),
-                ff.src_url.clone(),
-                ff.weight,
-                ff.italic,
-                ff.display,
-            )
-        })
-        .collect();
-    queue_font_face_batch(tab_index, generation, base_url, &font_faces);
-}
-
-pub(crate) fn queue_font_face_batch(
-    tab_index: usize,
-    generation: u32,
-    base_url: &crate::http::Url,
-    font_faces: &[(String, String, u32, bool, libwebview::css::FontDisplay)],
-) {
+/// Fetch the font files that the text on the page needs. To be called after
+/// a layout, which is when the engine knows them.
+pub(crate) fn queue_wanted_fonts(base_url: &crate::http::Url, tab_index: usize) {
     let st = crate::state();
-    if tab_index >= st.tabs.len() {
+    let Some(tab) = st.tabs.get_mut(tab_index) else { return };
+    // Until all rules are known the text may still change its fonts.
+    if tab.load_state.pending_stylesheet_count > 0 {
         return;
     }
-
-    let mut immediate = 0u32;
-    let mut deferred = 0u32;
-    let mut queued_faces: Vec<(String, u32, bool)> = Vec::new();
-
-    for (family, src_url, weight, italic, display) in font_faces {
-        if src_url.is_empty() {
-            continue;
-        }
-        if st.tabs[tab_index]
-            .webview
-            .has_web_font_style(family, *weight, *italic)
-        {
-            continue;
-        }
-        if queued_faces
-            .iter()
-            .any(|(f, w, i)| f == family && *w == *weight && *i == *italic)
-        {
-            continue;
-        }
-        queued_faces.push((family.clone(), *weight, *italic));
-        if src_url.starts_with("data:") {
-            if let Some(font_data) = decode_font_data_uri(src_url) {
-                if let Some(font_id) = load_valid_web_font_data(family, &font_data) {
-                    st.tabs[tab_index]
-                        .webview
-                        .register_web_font_with_style(family, *weight, *italic, font_id);
-                    immediate += 1;
-                    crate::surf_log!(
-                        "[surf] loaded inline data font '{}' -> id {} ({} bytes)",
-                        family,
-                        font_id,
-                        font_data.len()
-                    );
-                }
+    let wanted = tab.webview.wanted_fonts();
+    if wanted.is_empty() {
+        return;
+    }
+    let generation = crate::net_worker::current_generation();
+    let mut embedded = false;
+    for face in wanted {
+        if face.src_url.starts_with("data:") {
+            let font = decode_font_data_uri(&face.src_url)
+                .and_then(|data| load_valid_web_font_data(&face.family, &data));
+            match font {
+                Some(id) => tab.webview.register_web_font_with_style(&face.family, face.weight, face.italic, id),
+                None => tab.webview.font_failed(&face.family, face.weight, face.italic),
             }
+            embedded = true;
             continue;
         }
-
-        let resolved = crate::http::resolve_url(base_url, src_url);
-        let resolved_key = crate::ui::format_url(&resolved);
-        if st.tabs[tab_index]
-            .requested_font_urls
-            .iter()
-            .any(|url| url == &resolved_key)
-        {
-            continue;
-        }
-        st.tabs[tab_index].requested_font_urls.push(resolved_key);
-
-        if should_defer_font_face(*display) {
-            st.tabs[tab_index]
-                .deferred_fonts
-                .push(crate::tab::DeferredFontRequest {
-                    family: family.clone(),
-                    weight: *weight,
-                    italic: *italic,
-                    url: resolved,
-                    display: *display,
-                    generation,
-                });
-            deferred += 1;
-        } else {
-            crate::net_worker::submit(crate::net_worker::FetchRequest::Font {
-                tab_index,
-                family: family.clone(),
-                weight: *weight,
-                italic: *italic,
-                url: resolved,
-                display: *display,
-                generation,
-            });
-            immediate += 1;
-        }
+        crate::surf_log!("[surf] queued web font '{}' {}", face.family, face.weight);
+        crate::net_worker::submit(crate::net_worker::FetchRequest::Font {
+            tab_index,
+            url: crate::http::resolve_url(base_url, &face.src_url),
+            family: face.family,
+            weight: face.weight,
+            italic: face.italic,
+            display: face.display,
+            generation,
+        });
     }
-
-    if immediate > 0 || deferred > 0 {
-        crate::surf_log!(
-            "[surf] queued web fonts: immediate={} deferred={}",
-            immediate,
-            deferred
-        );
-        crate::ensure_net_poll_timer();
+    if embedded {
+        crate::request_layout_refresh(tab_index);
     }
+    crate::ensure_net_poll_timer();
 }
 
 pub(crate) fn load_valid_web_font_data(family: &str, data: &[u8]) -> Option<u32> {
@@ -1672,44 +1586,6 @@ fn submit_image_batch(tab_index: usize, max_batch: usize, visible_only: bool) ->
         tab.deferred_images.len(),
         tab.deferred_images_inflight,
         visible_only
-    );
-    crate::ensure_net_poll_timer();
-    count
-}
-
-pub(crate) fn submit_deferred_fonts(tab_index: usize, max_batch: usize) -> usize {
-    if max_batch == 0 {
-        return 0;
-    }
-    let st = crate::state();
-    if tab_index >= st.tabs.len() {
-        return 0;
-    }
-    let tab = &mut st.tabs[tab_index];
-    let count = core::cmp::min(max_batch, tab.deferred_fonts.len());
-    if count == 0 {
-        return 0;
-    }
-    let requests: Vec<crate::tab::DeferredFontRequest> =
-        tab.deferred_fonts.drain(0..count).collect();
-    tab.deferred_fonts_inflight += requests.len();
-    for req in requests {
-        crate::net_worker::submit(crate::net_worker::FetchRequest::Font {
-            tab_index,
-            family: req.family,
-            weight: req.weight,
-            italic: req.italic,
-            url: req.url,
-            display: req.display,
-            generation: req.generation,
-        });
-    }
-    crate::surf_log!(
-        "[surf] submitted {} deferred font(s) for tab {} (remaining={} inflight={})",
-        count,
-        tab_index,
-        tab.deferred_fonts.len(),
-        tab.deferred_fonts_inflight
     );
     crate::ensure_net_poll_timer();
     count

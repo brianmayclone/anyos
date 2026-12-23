@@ -35,7 +35,6 @@ use std::time::{Duration, Instant};
 mod live;
 
 const SURF_HOST_USER_AGENT: &str = libwebview::USER_AGENT;
-const HOST_SYNC_WEB_FONT_LIMIT: usize = 6;
 const HOST_VIEWPORT_RENDER_PASS_LIMIT: usize = 128;
 const HOST_SCREENSHOT_TIMER_CALLBACK_BUDGET: usize = 64;
 
@@ -2200,7 +2199,7 @@ fn main() {
                 }
                 // Scripts wait for the images they insert.
                 if live::enabled() && waited / 1500 != (waited + step) / 1500 {
-                    refresh_graphics(&mut wv, &current_url, args.image_backend, height as i32 + 768);
+                    refresh_graphics(&mut wv, &current_url, args.image_backend, args.load_web_fonts, height as i32 + 768);
                 }
                 // A timer can insert or navigate a frame. Attach it before
                 // the next callback so the document and its handlers are live.
@@ -2225,7 +2224,7 @@ fn main() {
             } else {
                 height as i32 + 768
             };
-            refresh_graphics(&mut wv, &current_url, args.image_backend, bottom);
+            refresh_graphics(&mut wv, &current_url, args.image_backend, args.load_web_fonts, bottom);
             if load_iframe_snapshots(
                 &mut wv,
                 &current_url,
@@ -4237,9 +4236,33 @@ fn debug_dump_named_styles(wv: &libwebview::WebView, dom: &libwebview::dom::Dom)
     }
 }
 
-/// Only a few fonts are fetched here, so begin with those most text uses.
-fn common_face_first((_, _, weight, italic): &(String, String, u32, bool)) -> (bool, u32) {
-    (*italic, if *weight == 700 { 50 } else { weight.abs_diff(400) })
+/// Fetch the font files that the text on the page needs, side by side.
+/// A file that does not work makes room for the next choice.
+fn load_wanted_fonts(wv: &mut libwebview::WebView, base_url: &str) {
+    for _ in 0..4 {
+        let wanted = wv.wanted_fonts();
+        if wanted.is_empty() {
+            return;
+        }
+        let files: Vec<Option<Vec<u8>>> = std::thread::scope(|scope| {
+            let running: Vec<_> = wanted.iter().map(|face| scope.spawn(|| {
+                if face.src_url.starts_with("data:") {
+                    return decode_font_data_uri(&face.src_url);
+                }
+                let url = resolve_url(base_url, &face.src_url);
+                eprintln!("[surf-host] fetching font: {} {} {url}", face.family, face.weight);
+                fetch_resource(&url)
+            })).collect();
+            running.into_iter().map(|thread| thread.join().ok().flatten()).collect()
+        });
+        for (face, data) in wanted.iter().zip(files) {
+            match data.and_then(|data| load_valid_web_font_data(&face.family, &data)) {
+                Some(id) => wv.register_web_font_with_style(&face.family, face.weight, face.italic, id),
+                None => wv.font_failed(&face.family, face.weight, face.italic),
+            }
+        }
+        wv.relayout();
+    }
 }
 
 /// Load all external resources by walking the parsed DOM tree.
@@ -4272,10 +4295,6 @@ fn load_resources(
         }
         links
     };
-    let mut fetched_font_urls: Vec<String> = Vec::new();
-    let mut fetched_font_keys: Vec<(String, u32, bool)> = Vec::new();
-    let mut sync_font_attempts = 0usize;
-    let mut sync_font_limit_logged = false;
 
     for (css_url, link) in &css_links {
         eprintln!("[surf-host] fetching CSS: {}", css_url);
@@ -4346,68 +4365,6 @@ fn load_resources(
                         }
                     }
                 }
-
-                if load_web_fonts {
-                    // @font-face rules from this stylesheet
-                    let mut font_faces: Vec<_> = wv
-                        .last_stylesheet_font_faces()
-                        .iter()
-                        .map(|ff| (ff.family.clone(), ff.src_url.clone(), ff.weight, ff.italic))
-                        .collect();
-                    font_faces.sort_by_key(common_face_first);
-                    for (family, src, weight, italic) in &font_faces {
-                        if src.is_empty() {
-                            continue;
-                        }
-                        if wv.has_web_font_style(family, *weight, *italic)
-                            || fetched_font_keys
-                                .iter()
-                                .any(|(f, w, i)| f == family && *w == *weight && *i == *italic)
-                        {
-                            continue;
-                        }
-                        if src.starts_with("data:") {
-                            if let Some(font_data) = decode_font_data_uri(src) {
-                                if let Some(font_id) = load_valid_web_font_data(&family, &font_data)
-                                {
-                                    eprintln!(
-                                        "[surf-host] loaded data font: {} ({} bytes)",
-                                        family,
-                                        font_data.len()
-                                    );
-                                    wv.register_web_font_with_style(
-                                        &family, *weight, *italic, font_id,
-                                    );
-                                    fetched_font_keys.push((family.clone(), *weight, *italic));
-                                }
-                            }
-                            continue;
-                        }
-                        if sync_font_attempts >= HOST_SYNC_WEB_FONT_LIMIT {
-                            if !sync_font_limit_logged {
-                                eprintln!(
-                                    "[surf-host] skipping remaining web fonts after {} synchronous fetches",
-                                    HOST_SYNC_WEB_FONT_LIMIT
-                                );
-                                sync_font_limit_logged = true;
-                            }
-                            continue;
-                        }
-                        let font_url = resolve_url(css_url, src);
-                        if fetched_font_urls.iter().any(|url| url == &font_url) {
-                            continue;
-                        }
-                        fetched_font_urls.push(font_url.clone());
-                        fetched_font_keys.push((family.clone(), *weight, *italic));
-                        sync_font_attempts += 1;
-                        eprintln!("[surf-host] fetching font: {}", font_url);
-                        if let Some(font_data) = fetch_resource(&font_url) {
-                            if let Some(font_id) = load_valid_web_font_data(&family, &font_data) {
-                                wv.register_web_font_with_style(&family, *weight, *italic, font_id);
-                            }
-                        }
-                    }
-                }
             }
         }
     }
@@ -4424,67 +4381,6 @@ fn load_resources(
         );
     }
 
-    // 2. @font-face from inline <style> blocks
-    if load_web_fonts {
-        let mut font_faces: Vec<_> = wv
-            .all_font_faces()
-            .iter()
-            .map(|ff| (ff.family.clone(), ff.src_url.clone(), ff.weight, ff.italic))
-            .collect();
-        font_faces.sort_by_key(common_face_first);
-        for (family, src, weight, italic) in &font_faces {
-            if src.is_empty() {
-                continue;
-            }
-            if wv.has_web_font_style(&family, *weight, *italic) {
-                continue;
-            } // already loaded
-            if fetched_font_keys
-                .iter()
-                .any(|(f, w, i)| f == family && *w == *weight && *i == *italic)
-            {
-                continue;
-            }
-            if src.starts_with("data:") {
-                if let Some(font_data) = decode_font_data_uri(src) {
-                    if let Some(font_id) = load_valid_web_font_data(&family, &font_data) {
-                        eprintln!(
-                            "[surf-host] loaded inline data font: {} ({} bytes)",
-                            family,
-                            font_data.len()
-                        );
-                        wv.register_web_font_with_style(&family, *weight, *italic, font_id);
-                        fetched_font_keys.push((family.clone(), *weight, *italic));
-                    }
-                }
-                continue;
-            }
-            if sync_font_attempts >= HOST_SYNC_WEB_FONT_LIMIT {
-                if !sync_font_limit_logged {
-                    eprintln!(
-                        "[surf-host] skipping remaining web fonts after {} synchronous fetches",
-                        HOST_SYNC_WEB_FONT_LIMIT
-                    );
-                    sync_font_limit_logged = true;
-                }
-                continue;
-            }
-            let font_url = resolve_url(base_url, src);
-            if fetched_font_urls.iter().any(|url| url == &font_url) {
-                continue;
-            }
-            fetched_font_urls.push(font_url.clone());
-            fetched_font_keys.push((family.clone(), *weight, *italic));
-            sync_font_attempts += 1;
-            eprintln!("[surf-host] fetching inline font: {}", font_url);
-            if let Some(font_data) = fetch_resource(&font_url) {
-                if let Some(font_id) = load_valid_web_font_data(&family, &font_data) {
-                    wv.register_web_font_with_style(&family, *weight, *italic, font_id);
-                }
-            }
-        }
-    }
-
     // 3. Images: loaded asynchronously via start_image_loading()
 
     // 4. Inline SVGs: <svg>...</svg> — rasterise via resvg and cache under __svg_N__
@@ -4492,6 +4388,9 @@ fn load_resources(
 
     // Re-layout with all resources loaded (images not yet available — placeholders used)
     wv.relayout();
+    if load_web_fonts {
+        load_wanted_fonts(wv, base_url);
+    }
     if std::env::var_os("SURF_DEBUG_LAYOUT_TEXT").is_some() {
         if let Some(root) = wv.layout_root_ref() {
             debug_dump_text_runs(root, 0);
@@ -4573,7 +4472,17 @@ thread_local! {
 }
 
 /// Load what scripts added or restyled after the page itself had loaded.
-fn refresh_graphics(wv: &mut libwebview::WebView, base_url: &str, image_backend: ImageBackend, bottom: i32) {
+/// Fonts, pictures and drawings that the page came to need meanwhile.
+fn refresh_graphics(
+    wv: &mut libwebview::WebView,
+    base_url: &str,
+    image_backend: ImageBackend,
+    load_web_fonts: bool,
+    bottom: i32,
+) {
+    if load_web_fonts {
+        load_wanted_fonts(wv, base_url);
+    }
     let mut changed = rasterize_inline_svgs(wv, base_url, image_backend);
     for image in start_image_loading(wv, base_url, image_backend).drain() {
         let y = wv.node_bounds(image.node_id).map_or(image.priority_y, |bounds| bounds.1);

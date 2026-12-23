@@ -136,9 +136,9 @@ impl Renderer {
             if fc.control_id == 0 || !fc.seen {
                 continue;
             }
-            let covered = locked && crate::WebView::hit_test_layout_box(
-                root, 0, 0, fc.doc_x + fc.doc_w / 2, fc.doc_y + fc.doc_h / 2,
-            ).is_some_and(|(node, fixed)| fixed && node != fc.node_id);
+            let covered = locked && crate::hit_test::hit_test(
+                root, fc.doc_x + fc.doc_w / 2, fc.doc_y + fc.doc_h / 2,
+            ).is_some_and(|hit| hit.fixed && hit.node != fc.node_id);
             if covered != fc.covered {
                 ui::Control::from_id(fc.control_id).set_visible(!covered && !fc.transparent);
                 fc.covered = covered;

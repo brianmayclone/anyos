@@ -5,6 +5,10 @@ impl DisplayList {
         Self {
             headless: false,
             cmds: Vec::new(),
+            places: Vec::new(),
+            place: PLAIN_CONTENT,
+            layers: 0,
+            clip_bases: (0, 0),
             tile_cmds: Vec::new(),
             max_h: 0,
             clip_stack: Vec::new(),
@@ -24,7 +28,9 @@ impl DisplayList {
     pub fn rebuild(&mut self, root: &LayoutBox, band: Option<(i32, i32)>) {
         self.clear();
         self.cull_y_range = band;
-        self.flatten(root, 0, 0, None, false);
+        self.flatten(root, 0, 0, None);
+        self.sort_layers(0);
+        self.places.clear();
         self.rebuild_tile_index();
         // A transition from a large document to a small view must not pin
         // the former page's entire command allocation.
@@ -35,6 +41,10 @@ impl DisplayList {
 
     pub fn clear(&mut self) {
         self.cmds.clear();
+        self.places.clear();
+        self.place = PLAIN_CONTENT;
+        self.layers = 0;
+        self.clip_bases = (0, 0);
         self.clip_stack.clear();
         self.mask_stack.clear();
         self.rounded_clip_stack.clear();
@@ -259,16 +269,63 @@ impl DisplayList {
         }
     }
 
-    /// Recursively flatten the layout tree into draw commands.
-    /// Children are processed in CSS2 Appendix E stacking order when the
-    /// parent creates a stacking context.
+    /// Flatten the layout tree into draw commands. The tree is walked in
+    /// document order. Every command carries the place of its layer, and each
+    /// stacking context sorts its commands once it is complete
+    /// (CSS 2, appendix E).
     fn flatten(
         &mut self,
         bx: &LayoutBox,
         offset_x: i32,
         offset_y: i32,
         sticky_ctx: Option<StickyContext>,
-        split: bool,
+    ) {
+        if !bx.is_layer() {
+            return self.flatten_box(bx, offset_x, offset_y, sticky_ctx);
+        }
+        self.layers += 1;
+        let context = bx.is_stacking_context();
+        let outer = self.place;
+        let own = (bx.layer_level(), self.layers);
+        let start = self.cmds.len();
+        // Clips between the box and its containing block do not apply.
+        let bases = self.clip_bases;
+        let base = if bx.is_fixed { bases.1 } else if bx.is_out_of_flow { bases.0 } else { usize::MAX };
+        let mut passed = None;
+        if base < self.clip_stack.len() {
+            let clips = self.clip_stack.split_off(base);
+            passed = Some((self.rounded_clip_stack.split_off(clips[0].1), clips));
+        }
+        self.place = if context { CONTEXT_BOX } else { own };
+        self.flatten_box(bx, offset_x, offset_y, sticky_ctx);
+        if context {
+            self.sort_layers(start);
+            self.places[start..].fill(own);
+        }
+        if let Some((rounded, clips)) = passed {
+            self.rounded_clip_stack.extend(rounded);
+            self.clip_stack.extend(clips);
+        }
+        self.clip_bases = bases;
+        self.place = outer;
+    }
+
+    fn sort_layers(&mut self, start: usize) {
+        let places = &self.places[start..];
+        if places.is_sorted() {
+            return;
+        }
+        let mut list: Vec<_> = places.iter().copied().zip(self.cmds.drain(start..)).collect();
+        list.sort_by_key(|(place, _)| *place);
+        self.cmds.extend(list.into_iter().map(|(_, cmd)| cmd));
+    }
+
+    fn flatten_box(
+        &mut self,
+        bx: &LayoutBox,
+        offset_x: i32,
+        offset_y: i32,
+        sticky_ctx: Option<StickyContext>,
     ) {
         #[cfg(feature = "host")]
         let debug_trace_node = debug_flatten_trace_node(bx.node_id);
@@ -422,6 +479,10 @@ impl DisplayList {
         }
         if let Some(clip) = path {
             self.push_clip(clip.rect, clip.radii);
+        }
+        if positioned.is_some() || path.is_some() {
+            // These two hold for every descendant.
+            self.clip_bases = (self.clip_stack.len(), self.clip_stack.len());
         }
 
         // Check if we have border-radius.
@@ -1215,21 +1276,25 @@ impl DisplayList {
             sticky_ctx
         };
 
-        // Process children in stacking order per CSS2 Appendix E.
-        // We always partition children that create stacking contexts, even if
-        // the current element does not itself create one.  Per spec, positioned
-        // children with explicit z-index participate in the nearest ancestor
-        // stacking context.  Always-partitioning propagates that through
-        // intermediate non-SC boxes (e.g. <body>), so top-level positioned
-        // elements are correctly sorted by z-index even when the root <html>
-        // element has no explicit stacking context properties.
+        let outer_bases = self.clip_bases;
+        let (absolute, fixed) = bx.contains_positioned();
+        if absolute {
+            self.clip_bases.0 = self.clip_stack.len();
+        }
+        if fixed {
+            self.clip_bases.1 = self.clip_stack.len();
+        }
+        if self.place == CONTEXT_BOX {
+            self.place = PLAIN_CONTENT;
+        }
         // Apply scroll offsets for overflow:auto/scroll containers.
         // Children are shifted by -scroll_top/-scroll_left so content scrolls.
         let (cx, cy) = (abs_x - bx.scroll_left, abs_y - bx.scroll_top);
 
-        for (child, dx, dy, nested) in bx.paint_children(split) {
-            self.flatten(child, cx + dx, cy + dy, next_sticky_ctx, nested);
+        for child in bx.children_in_order() {
+            self.flatten(child, cx, cy, next_sticky_ctx);
         }
+        self.clip_bases = outer_bases;
 
         if pushed_clip {
             self.pop_clip();

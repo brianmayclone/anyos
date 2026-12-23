@@ -426,6 +426,7 @@ impl DisplayList {
         }
         let clip = self.clip_stack.last().map(|entry| entry.0);
         let opacity = self.opacity_stack.last().copied().unwrap_or(255);
+        self.places.push(self.place);
         self.cmds.push(DrawCmd {
             x: draw_x,
             y: draw_y,

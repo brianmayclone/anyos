@@ -205,6 +205,13 @@ pub(crate) struct DisplayList {
     /// Headless snapshots have no native controls to supply editable text.
     pub(super) headless: bool,
     pub(super) cmds: Vec<DrawCmd>,
+    /// Layer of each command, only while flattening.
+    pub(super) places: Vec<crate::layout::LayerPlace>,
+    pub(super) place: crate::layout::LayerPlace,
+    pub(super) layers: u32,
+    /// Depth of `clip_stack` at the containing block of absolute and of fixed
+    /// boxes. Deeper clips do not apply to them.
+    pub(super) clip_bases: (usize, usize),
     /// Per-256px tile-row index into `cmds`.  Indices stay in paint order
     /// because they are appended while scanning `cmds` front-to-back.
     pub(super) tile_cmds: Vec<Vec<usize>>,

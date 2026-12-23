@@ -2799,3 +2799,27 @@ fn positioned_boxes_are_as_wide_as_their_content() {
     // The box, a space and the text share one line.
     assert!(width("d") > 13 + width("e"), "{} {}", width("d"), width("e"));
 }
+
+#[test]
+fn layers_of_different_wrappers_share_one_order() {
+    // The wrappers make no stacking context, so 2 lies above 1 although the
+    // wrapper of the latter comes last. Painting and hit testing agree.
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js("<style>body{margin:0}#r{position:relative;height:100px}\
+        #a{position:relative;z-index:2;width:80px;height:40px;background:#0a0}\
+        #o,#c{position:absolute;inset:0}#b{position:absolute;z-index:1;width:200px;height:50px;background:#fcc}\
+        #s{overflow:hidden;width:50px;height:30px}#e{position:absolute;left:0;top:60px;width:90px;height:20px}\
+        </style><div id=r><div><div id=a></div></div><div id=o><div id=c><b id=b></b></div></div>\
+        <div id=s><i id=e></i></div></div>");
+    let hit = |view: &WebView, x, y| {
+        let id = view.hit_test_node_viewport(x, y, 0).unwrap();
+        String::from(view.dom().unwrap().attr(id, "id").unwrap())
+    };
+    let mut pixels = vec![0; 400 * 300];
+    view.snapshot_viewport_pixels(&mut pixels, 400, 300, 0);
+    assert_eq!((pixels[10 * 400 + 10], pixels[10 * 400 + 150]), (0xff00aa00, 0xffffcccc));
+    assert_eq!(hit(&view, 10, 10), "a");
+    assert_eq!(hit(&view, 150, 10), "b");
+    // The clip lies between the box and its containing block.
+    assert_eq!(hit(&view, 70, 65), "e");
+}

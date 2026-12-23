@@ -58,6 +58,12 @@ pub enum InlineRole {
     Anchor,
 }
 
+/// Place of a layer in its stacking context: its level, then the order in the
+/// document. The box of the context comes first, its plain content is (0, 0).
+pub(crate) type LayerPlace = (i32, u32);
+pub(crate) const CONTEXT_BOX: LayerPlace = (i32::MIN, 0);
+pub(crate) const PLAIN_CONTENT: LayerPlace = (0, 0);
+
 #[derive(Clone, PartialEq)]
 pub struct LayoutBox {
     pub node_id: Option<NodeId>,
@@ -304,7 +310,7 @@ pub struct LayoutBox {
     /// Visible-band culling must stay conservative in that case.
     pub subtree_has_viewport_positioned: bool,
     /// Skip ordinary text and flow runs while collecting positioned layers.
-    subtree_has_positioned: bool,
+    pub(crate) subtree_has_positioned: bool,
     /// Boxes below still have to be placed by `resolve_absolute_alignment`.
     /// Known only while the children are settled.
     subtree_needs_alignment: bool,
@@ -474,7 +480,8 @@ impl LayoutBox {
         first.into_iter().chain(self.background_rest.iter().cloned())
     }
 
-    fn isolates_fixed_layers(&self) -> bool {
+    /// Nothing inside mixes with layers outside of this box.
+    pub(crate) fn is_stacking_context(&self) -> bool {
         self.creates_stacking_context
             || self.is_fixed
             || self.is_sticky
@@ -483,122 +490,42 @@ impl LayoutBox {
             || self.filter.invert != 0
             || self.filter.grayscale != 0
             || !matches!(self.mask_image, crate::style::BackgroundImageVal::None)
-            || (self.is_out_of_flow && self.clip_rect.is_some())
             || !matches!(self.clip_path, crate::style::ClipPathVal::None)
     }
 
-    // A fixed backdrop and later positioned content belong to the same
-    // paint phase. When gathering fixed layers across normal flow wrappers,
-    // also extract their positioned peers with their original offsets.
-    // Stop at clips, effect groups and positioned ancestors. The latter
-    // retain their own coordinate system and their positioned descendants.
-    fn splits_flow(&self) -> bool {
-        !self.isolates_fixed_layers() && !self.overflow_hidden && !self.is_positioned
-            && !self.is_out_of_flow && !self.subtree_hidden
+    /// The box is painted as a layer of the enclosing stacking context, not
+    /// with the content around it (CSS 2, appendix E).
+    pub(crate) fn is_layer(&self) -> bool {
+        self.is_positioned || self.is_out_of_flow || self.is_stacking_context()
     }
 
-    // Out-of-flow children are appended after layout. Recover their order
-    // before comparing same-level descendants from different parents.
-    fn layer_children(&self, gather: bool) -> impl Iterator<Item = &LayoutBox> {
+    /// Level of the layer. Layers without a number share the zero.
+    pub(crate) fn layer_level(&self) -> i32 {
+        // The extremes are the backgrounds and modal dialogs.
+        if self.z_index_auto { 0 } else { self.z_index.max(i32::MIN + 1) }
+    }
+
+    /// Whether the box contains absolute, and also fixed, descendants.
+    pub(crate) fn contains_positioned(&self) -> (bool, bool) {
+        let effect = self.transform_rotate != 0
+            || (self.transform_sx, self.transform_sy) != (1000, 1000)
+            || (self.transform_tx_pct, self.transform_ty_pct) != (0, 0)
+            || self.filter.invert != 0
+            || self.filter.grayscale != 0;
+        (effect || self.is_positioned || self.is_out_of_flow || self.is_fixed || self.is_sticky, effect)
+    }
+
+    /// Children in document order. Layout appends out-of-flow boxes last.
+    pub(crate) fn children_in_order(&self) -> impl Iterator<Item = &LayoutBox> {
         let children = &self.children;
-        let reordered = (gather && children.windows(2).any(|p| p[0].sibling_order > p[1].sibling_order))
+        let reordered = (self.subtree_has_positioned
+            && children.windows(2).any(|p| p[0].sibling_order > p[1].sibling_order))
             .then(|| {
                 let mut list: Vec<_> = children.iter().collect();
                 list.sort_by_key(|child| child.sibling_order);
                 list
             });
         (0..children.len()).map(move |i| reordered.as_ref().map_or_else(|| &children[i], |list| list[i]))
-    }
-
-    fn collect_layers<'a>(
-        &'a self,
-        list: &mut Vec<(&'a LayoutBox, i32, i32, bool)>,
-        x: i32,
-        y: i32,
-        split: bool,
-    ) {
-        if !self.subtree_has_positioned || self.subtree_hidden || self.isolates_fixed_layers()
-            || (!split && !self.subtree_has_viewport_positioned)
-        {
-            return;
-        }
-        let x = x + self.x - self.scroll_left;
-        let y = y + self.y - self.scroll_top;
-        for child in self.layer_children(true) {
-            if child.is_fixed || (split && (child.is_positioned || child.is_out_of_flow)) {
-                list.push((child, x, y, false));
-            }
-            child.collect_layers(list, x, y, split && child.splits_flow());
-        }
-    }
-
-    /// Share the renderer’s stacking order with hit testing. The layout tree
-    /// stays in document order, which the inline and flex layout passes need.
-    /// The extra flag omits peers already emitted at the stacking context.
-    pub(crate) fn paint_children(&self, split: bool)
-        -> impl DoubleEndedIterator<Item = (&LayoutBox, i32, i32, bool)>
-    {
-        fn phase(b: &LayoutBox) -> (u8, i32, u32) {
-            // A transparent wrapper without a stacking context must not trap
-            // its only positive layer behind a sibling backdrop. Keep the
-            // wrapper in the traversal for its coordinate system and clip.
-            let mut layer = b;
-            while !layer.isolates_fixed_layers() && layer.children.len() == 1
-                && layer.bg_color == 0 && layer.border_width == 0
-                && layer.text.is_none() && layer.image_src.is_none()
-                && !layer.children[0].is_fixed
-            {
-                layer = &layer.children[0];
-            }
-            if layer.creates_stacking_context && !layer.z_index_auto && layer.z_index > 0 {
-                (3, layer.z_index, b.sibling_order)
-            } else if (b.creates_stacking_context || b.is_fixed) && !b.z_index_auto && b.z_index != 0 {
-                (if b.z_index < 0 { 0 } else { 3 }, b.z_index, b.sibling_order)
-            } else if b.is_positioned || b.is_out_of_flow || b.is_fixed {
-                (2, 0, b.sibling_order)
-            } else {
-                (1, 0, 0)
-            }
-        }
-        let children = &self.children;
-        let viewport = self.subtree_has_viewport_positioned;
-        let context = viewport && self.isolates_fixed_layers();
-        // Keep ordinary text runs and already ordered subtrees allocation-free.
-        let gather = context && children.iter().any(|b| {
-            b.subtree_has_viewport_positioned && !b.isolates_fixed_layers()
-        });
-        let omit = (viewport && !context && children.iter().any(|b| b.is_fixed))
-            || (split && children.iter().any(|b| b.is_positioned || b.is_out_of_flow));
-        let reorder = children.len() > 1
-            && children.iter().any(|b| b.creates_stacking_context || b.is_fixed)
-            && children.windows(2).any(|p| phase(&p[0]) > phase(&p[1]));
-        let order = if gather || omit || reorder {
-            let mut list = Vec::with_capacity(children.len());
-            for child in self.layer_children(gather) {
-                if omit && (child.is_fixed || (split && (child.is_positioned || child.is_out_of_flow))) {
-                    continue;
-                }
-                let descend = (split || gather) && child.splits_flow();
-                list.push((child, 0, 0, descend));
-                if gather {
-                    child.collect_layers(&mut list, 0, 0, descend);
-                }
-            }
-            list.sort_by_key(|(b, ..)| {
-                let (stage, z, order) = phase(b);
-                // sibling_order is local to one parent. Nested layers use
-                // traversal order when they belong to the same phase.
-                (stage, z, if gather { 0 } else { order })
-            });
-            Some(list)
-        } else {
-            None
-        };
-        (0..order.as_ref().map_or(children.len(), Vec::len))
-            .map(move |i| order.as_ref().map_or_else(|| {
-                let child = &children[i];
-                (child, 0, 0, split && child.splits_flow())
-            }, |list| list[i]))
     }
 
     /// Keep the native editor for input, selection and the caret, but let

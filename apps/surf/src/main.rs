@@ -124,8 +124,6 @@ const VISIBLE_IMAGE_RESERVE: usize = 4;
 const DEFERRED_IMAGE_BATCH_SIZE: usize = 6;
 const VIEWPORT_DEFERRED_IMAGE_BATCH_SIZE: usize = 8;
 const IMAGE_RESULT_BACKLOG_DEFER_THRESHOLD: usize = 8;
-const MAX_DEFERRED_FONT_INFLIGHT: usize = 2;
-const DEFERRED_FONT_BATCH_SIZE: usize = 2;
 const MAX_BACKGROUND_RENDERS_PER_FLUSH: usize = 2;
 // A ready job runs on the JS worker. Yield to UI input between jobs,
 // but do not wait an entire frame for each script in a document.
@@ -184,7 +182,7 @@ fn log_tab_load_state(tab_index: usize, reason: &str) {
     }
     let tab = &st.tabs[tab_index];
     crate::surf_log!(
-        "[surf] state: tab={} reason={} phase={} loading={} pending_css={} pending_script={} pending_module={} deferred_fonts={} inflight_fonts={} deferred_images={} inflight_images={} ready_for_scripts={}",
+        "[surf] state: tab={} reason={} phase={} loading={} pending_css={} pending_script={} pending_module={} deferred_images={} inflight_images={} ready_for_scripts={}",
         tab_index,
         reason,
         phase_name(tab.load_state.phase),
@@ -192,8 +190,6 @@ fn log_tab_load_state(tab_index: usize, reason: &str) {
         tab.load_state.pending_stylesheet_count,
         tab.load_state.pending_script_count,
         tab.load_state.pending_module_count,
-        tab.deferred_fonts.len(),
-        tab.deferred_fonts_inflight,
         tab.deferred_images.len(),
         tab.deferred_images_inflight,
         tab.load_state.ready_for_script_execution()
@@ -678,25 +674,6 @@ fn promote_viewport_deferred_images_for_tab(tab_index: usize) -> usize {
     }
     let batch = core::cmp::min(allowance, VIEWPORT_DEFERRED_IMAGE_BATCH_SIZE);
     resources::submit_viewport_deferred_images(tab_index, batch)
-}
-
-pub(crate) fn pump_deferred_fonts_for_tab(tab_index: usize) {
-    let allowance = {
-        let st = state();
-        if tab_index >= st.tabs.len() {
-            return;
-        }
-        let tab = &st.tabs[tab_index];
-        if !matches!(tab.load_state.phase, PageLoadPhase::Interactive) {
-            return;
-        }
-        MAX_DEFERRED_FONT_INFLIGHT.saturating_sub(tab.deferred_fonts_inflight)
-    };
-    if allowance == 0 {
-        return;
-    }
-    let batch = core::cmp::min(allowance, DEFERRED_FONT_BATCH_SIZE);
-    let _ = resources::submit_deferred_fonts(tab_index, batch);
 }
 
 pub(crate) fn pump_deferred_images_for_active_tab() {
@@ -1600,7 +1577,6 @@ fn finish_blocking_scripts_for_tab(tab_index: usize) {
     ) {
         st.tabs[tab_index].load_state.mark_interactive();
         log_tab_load_state(tab_index, "mark_interactive_after_blocking_scripts");
-        pump_deferred_fonts_for_tab(tab_index);
         pump_deferred_images_for_tab(tab_index);
         flush_deferred_resize_if_ready();
     }
@@ -2420,6 +2396,9 @@ fn flush_relayout_for_tab(tab_idx: usize) {
             }
         }
     }
+    if let Some(base_url) = st.tabs[tab_idx].current_url.clone() {
+        resources::queue_wanted_fonts(&base_url, tab_idx);
+    }
     if work == RenderWork::Layout {
         if let Some(base_url) = st.tabs[tab_idx].current_url.clone() {
             let queued = resources::queue_iframe_snapshots(&base_url, tab_idx);
@@ -2586,9 +2565,6 @@ fn handle_nav_done(
     st.tabs[tab_idx].pending_script_modes.clear();
     st.tabs[tab_idx].pending_script_labels.clear();
     st.tabs[tab_idx].requested_module_urls.clear();
-    st.tabs[tab_idx].deferred_fonts.clear();
-    st.tabs[tab_idx].requested_font_urls.clear();
-    st.tabs[tab_idx].deferred_fonts_inflight = 0;
     st.tabs[tab_idx].deferred_images.clear();
     st.tabs[tab_idx].requested_image_urls.clear();
     st.tabs[tab_idx].image_request_aliases.clear();
@@ -2688,9 +2664,6 @@ fn handle_nav_done(
     {
         request_layout_refresh(tab_idx);
     }
-    // Queue @font-face downloads from inline <style> blocks.
-    resources::queue_font_faces(&st.tabs[tab_idx].webview, &base_url, tab_idx);
-
     // Collect script entries (inline + external) in document order.
     // External scripts are queued after stylesheets/fonts, but before images,
     // so app boot code is not delayed behind hundreds of media downloads.
@@ -2937,24 +2910,6 @@ fn handle_css_done(
             ensure_net_poll_timer();
             log_tab_load_state(tab_index, "after_css_imports_added");
         }
-
-        // Process @font-face rules — queue font downloads.
-        let font_faces: Vec<(String, String, u32, bool, libwebview::css::FontDisplay)> = st.tabs
-            [tab_index]
-            .webview
-            .last_stylesheet_font_faces()
-            .iter()
-            .map(|ff| {
-                (
-                    ff.family.clone(),
-                    ff.src_url.clone(),
-                    ff.weight,
-                    ff.italic,
-                    ff.display,
-                )
-            })
-            .collect();
-        resources::queue_font_face_batch(tab_index, generation, &base_url, &font_faces);
     }
 
     if st.tabs[tab_index].load_state.pending_stylesheet_count == 0 {
@@ -3005,48 +2960,18 @@ fn handle_font_done(
     );
 
     // Try loading the font data (supports TTF/sfnt and WOFF2 TrueType outlines).
+    let webview = &mut st.tabs[tab_index].webview;
     if let Some(font_id) = resources::load_valid_web_font_data(&family, &body) {
-        st.tabs[tab_index]
-            .webview
-            .register_web_font_with_style(&family, weight, italic, font_id);
-        if matches!(
-            display,
-            libwebview::css::FontDisplay::Swap
-                | libwebview::css::FontDisplay::Fallback
-                | libwebview::css::FontDisplay::Optional
-        ) && st.tabs[tab_index].deferred_fonts_inflight > 0
-        {
-            st.tabs[tab_index].deferred_fonts_inflight -= 1;
-        }
+        webview.register_web_font_with_style(&family, weight, italic, font_id);
         crate::surf_log!("[surf] loaded web font '{}' -> id {}", family, font_id);
         log_tab_load_state(tab_index, "after_font_loaded");
-        if matches!(
-            st.tabs[tab_index].load_state.phase,
-            PageLoadPhase::Interactive
-        ) {
-            pump_deferred_fonts_for_tab(tab_index);
-        }
-        true
     } else {
-        if matches!(
-            display,
-            libwebview::css::FontDisplay::Swap
-                | libwebview::css::FontDisplay::Fallback
-                | libwebview::css::FontDisplay::Optional
-        ) && st.tabs[tab_index].deferred_fonts_inflight > 0
-        {
-            st.tabs[tab_index].deferred_fonts_inflight -= 1;
-        }
+        // The layout that follows names the next choice.
+        webview.font_failed(&family, weight, italic);
         crate::surf_log!("[surf] failed to load web font '{}'", family);
         log_tab_load_state(tab_index, "after_font_failed");
-        if matches!(
-            st.tabs[tab_index].load_state.phase,
-            PageLoadPhase::Interactive
-        ) {
-            pump_deferred_fonts_for_tab(tab_index);
-        }
-        false
     }
+    true
 }
 
 /// Handle a completed image fetch: decode SVG or raster and add to cache.
@@ -3529,7 +3454,6 @@ fn execute_pending_scripts(tab_index: usize) {
         st.tabs[tab_index].load_state.mark_interactive();
         log_tab_load_state(tab_index, "mark_interactive_no_blocking_scripts");
         execute_buffered_async_scripts(tab_index);
-        pump_deferred_fonts_for_tab(tab_index);
         pump_deferred_images_for_tab(tab_index);
         flush_deferred_resize_if_ready();
         return;

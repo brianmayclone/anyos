@@ -394,16 +394,6 @@ pub(crate) struct ImageRequestAlias {
 }
 
 #[derive(Clone)]
-pub(crate) struct DeferredFontRequest {
-    pub(crate) family: String,
-    pub(crate) weight: u32,
-    pub(crate) italic: bool,
-    pub(crate) url: crate::http::Url,
-    pub(crate) display: libwebview::css::FontDisplay,
-    pub(crate) generation: u32,
-}
-
-#[derive(Clone)]
 pub(crate) struct InlineSvgCacheEntry {
     pub(crate) input: Option<libwebview::inline_svg::PaintKey>,
     pub(crate) content_hash: u64,
@@ -588,12 +578,6 @@ pub(crate) struct TabState {
     /// Extracting it walks the whole DOM; module-heavy pages (40+ chunks)
     /// repeated that walk per finished module download.
     pub(crate) vike_page_id_cache: Option<(u32, Option<String>)>,
-    /// Web fonts intentionally deferred until after first paint / interactive.
-    pub(crate) deferred_fonts: Vec<DeferredFontRequest>,
-    /// Absolute font URLs already queued for this navigation.
-    pub(crate) requested_font_urls: Vec<String>,
-    /// Number of deferred font fetches currently in flight.
-    pub(crate) deferred_fonts_inflight: usize,
     /// Deferred image requests that are intentionally not submitted yet.
     pub(crate) deferred_images: Vec<DeferredImageRequest>,
     /// Canonical image request keys already submitted or deferred during this navigation.
@@ -660,9 +644,6 @@ impl TabState {
             pending_script_labels: Vec::new(),
             requested_module_urls: Vec::new(),
             vike_page_id_cache: None,
-            deferred_fonts: Vec::new(),
-            requested_font_urls: Vec::new(),
-            deferred_fonts_inflight: 0,
             deferred_images: Vec::new(),
             requested_image_urls: Vec::new(),
             image_request_aliases: Vec::new(),
@@ -952,9 +933,6 @@ fn navigate_file(path: &str, replace: bool) {
     st.tabs[tab_idx].pending_script_modes.clear();
     st.tabs[tab_idx].pending_script_labels.clear();
     st.tabs[tab_idx].requested_module_urls.clear();
-    st.tabs[tab_idx].deferred_fonts.clear();
-    st.tabs[tab_idx].requested_font_urls.clear();
-    st.tabs[tab_idx].deferred_fonts_inflight = 0;
     st.tabs[tab_idx].deferred_images.clear();
     st.tabs[tab_idx].requested_image_urls.clear();
     st.tabs[tab_idx].image_request_aliases.clear();
