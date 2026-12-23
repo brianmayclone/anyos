@@ -462,6 +462,10 @@ pub(super) fn linux_flock(fd: u32, operation: u64) -> u64 {
     }
 }
 
+/// The native calls refuse more at once. Linux also has a limit and transfers
+/// a part then. Programs go on with the rest.
+const TRANSFER_LIMIT: u64 = 0x1000_0000;
+
 pub(super) fn linux_read(fd: u32, buf_ptr: u64, len: u64) -> u64 {
     if len > u32::MAX as u64 {
         return linux_err(EINVAL);
@@ -499,6 +503,7 @@ pub(super) fn linux_read(fd: u32, buf_ptr: u64, len: u64) -> u64 {
         }
         _ => {}
     }
+    let len = len.min(TRANSFER_LIMIT);
     let ret = anyos_u32_ret(handlers::read_from_entry(fd, buf_ptr, len as u32, Some(entry)));
     if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
         trace::trace_file_io("file-read", fd, global_id, len, ret, buf_ptr);
@@ -563,6 +568,7 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
     if let crate::fs::fd_table::FdKind::LinuxFramebuffer { position } = entry.kind {
         return linux_fb_write(fd, position, buf_ptr, len);
     }
+    let len = len.min(TRANSFER_LIMIT);
     let ret = anyos_u32_ret(handlers::sys_write(fd, buf_ptr, len as u32));
     if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
         inotify::modified(global_id, ret);
