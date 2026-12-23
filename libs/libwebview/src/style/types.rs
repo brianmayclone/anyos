@@ -845,6 +845,8 @@ pub struct ComputedStyle {
     pub min_height_calc: Option<(i32, i32)>,
     pub list_style: ListStyle,
     pub list_style_position: ListStylePosition,
+    /// Whether the caption of a table goes below it.
+    pub caption_below: bool,
     pub white_space: WhiteSpace,
     pub position: Position,
     pub inherit_position: bool,

@@ -153,6 +153,7 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::BorderBottomLeftRadius => copy!(border_bottom_left_radius),
         Property::ListStyleType => copy!(list_style),
         Property::ListStylePosition => copy!(list_style_position),
+        Property::CaptionSide => copy!(caption_below),
         Property::WhiteSpace => copy!(white_space),
         Property::Overflow => copy!(overflow_x, overflow_y),
         Property::OverflowX => copy!(overflow_x),

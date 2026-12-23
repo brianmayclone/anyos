@@ -409,8 +409,16 @@ fn inline_shift(style: &ComputedStyle, parent: Option<&ComputedStyle>) -> i32 {
     }
 }
 
+/// The baseline that table layout has found, which is that of the first row.
+fn table_baseline(bx: &LayoutBox) -> Option<i32> {
+    (bx.baseline > 0 && !matches!(bx.box_type, BoxType::LineBox)).then_some(bx.baseline)
+}
+
 /// Baseline of the first line in a block, from its top border edge.
 pub(super) fn first_baseline(bx: &LayoutBox) -> Option<i32> {
+    if let Some(baseline) = table_baseline(bx) {
+        return Some(baseline);
+    }
     bx.children.iter().filter(|child| !child.is_out_of_flow).find_map(|child| {
         if matches!(child.box_type, BoxType::LineBox) {
             return (child.height > 0).then_some(child.y + child.baseline);
@@ -421,6 +429,9 @@ pub(super) fn first_baseline(bx: &LayoutBox) -> Option<i32> {
 
 /// Baseline of the last line in a block, from its top border edge.
 fn last_baseline(bx: &LayoutBox) -> Option<i32> {
+    if let Some(baseline) = table_baseline(bx) {
+        return Some(baseline);
+    }
     bx.children.iter().rev().filter(|child| !child.is_out_of_flow).find_map(|child| {
         if matches!(child.box_type, BoxType::LineBox) {
             return (child.height > 0).then_some(child.y + child.baseline);
@@ -655,7 +666,7 @@ pub fn layout_inline_content_with_pseudo(
     let mut origins: Vec<Vec<usize>> = Vec::new();
     let mut origin: Vec<usize> = Vec::new();
     let mut starts: Vec<i32> = Vec::new();
-    let can_break = break_opportunities(&fragments, &leading, &trailing, styles);
+    let can_break = break_opportunities(dom, &fragments, &leading, &trailing, styles);
     for (frag_index, frag) in fragments.drain(..).enumerate() {
         let fw = frag.width;
         let fh = frag.height;
@@ -1110,6 +1121,7 @@ fn insert_inline_boxes(line: &mut LayoutBox, origin: &[usize], boxes: &[InlineBo
 
 /// Whether a line may end before each fragment (CSS Text 3, section 5).
 fn break_opportunities(
+    dom: &Dom,
     fragments: &[InlineFragment],
     leading: &[usize],
     trailing: &[usize],
@@ -1119,6 +1131,11 @@ fn break_opportunities(
         let bx = &fragment.layout_box;
         bx.text_node.and_then(|id| styles.get(id)).is_none_or(|style|
             !matches!(style.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre))
+    };
+    // Between two boxes, the element around them decides.
+    let wraps_around = |fragment: &InlineFragment| {
+        fragment.layout_box.node_id.and_then(|id| dom.nodes.get(id)?.parent).and_then(|id| styles.get(id))
+            .is_none_or(|style| !matches!(style.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre))
     };
     let ideograph = |c: char| (c as u32) >= 0x2e80;
     let mut out = alloc::vec![false; fragments.len()];
@@ -1152,7 +1169,7 @@ fn break_opportunities(
                 // Next to a box the text around it decides.
                 (Some(_), None) => wraps(before),
                 (None, Some(_)) => wraps(fragment),
-                (None, None) => true,
+                (None, None) => wraps_around(before) || wraps_around(fragment),
             }
         });
         out[edge.take().unwrap_or(index)] = allowed;

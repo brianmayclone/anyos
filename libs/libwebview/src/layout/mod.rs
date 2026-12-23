@@ -2482,7 +2482,9 @@ pub(super) fn layout_children_ex_with_budget(
         }
 
         // Handle `clear` property — advance cursor past cleared floats.
-        if style.clear != ClearVal::None {
+        // A float with it only moves itself, not what comes after it.
+        let floats = style.float != FloatVal::None && is_block_level(dom, cid, style);
+        if style.clear != ClearVal::None && !floats {
             let clear_to = float_ctx.clear_y(style.clear);
             if clear_to > cursor_y {
                 cursor_y = clear_to;
@@ -2532,12 +2534,13 @@ pub(super) fn layout_children_ex_with_budget(
                 let total_w = placed.width + placed.margin.left + placed.margin.right;
                 let total_h = placed.height + placed.margin.top + placed.margin.bottom;
                 let container = &styles[_parent_node];
+                let from_y = cursor_y.max(float_ctx.clear_y(style.clear));
                 let place_y = parent.children.last_mut()
                     .filter(|_| style.clear == ClearVal::None && container.text_indent == 0)
                     .and_then(|line| float_ctx.fit_on_line(
                         line, cursor_y, float_val, total_w, total_h, container.text_align,
                     ))
-                    .unwrap_or_else(|| float_ctx.find_y_for_float(float_val, total_w, total_h, cursor_y));
+                    .unwrap_or_else(|| float_ctx.find_y_for_float(float_val, total_w, total_h, from_y));
                 let relative_x = placed.x;
                 let relative_y = placed.y;
 
@@ -3420,7 +3423,8 @@ impl FloatContext {
     /// Find the Y position where a float of `width` can be placed.
     /// Only a float's lower edge can make more space available.
     fn find_y_for_float(&self, _side: FloatVal, width: i32, height: i32, start_y: i32) -> i32 {
-        let mut y = start_y;
+        // Nor may it start above an earlier float (CSS 2, 9.5.1, rule 5).
+        let mut y = self.floats.last().map_or(start_y, |float| start_y.max(float.y));
         loop {
             if self.available_width_at(y, height) >= width {
                 return y;
@@ -3638,8 +3642,16 @@ fn min_content_width(
         && st.flex_wrap == crate::style::FlexWrap::Nowrap;
     let mut width = 0i32;
     let mut first = true;
+    // Without line breaks, neighbours on a line count together.
+    let unbroken = st.white_space == crate::style::WhiteSpace::Nowrap
+        && !matches!(st.display, Display::Flex | Display::InlineFlex);
+    let mut line = 0i32;
     for &cid in pseudo.children(dom, node_id) {
         let child = &styles[cid];
+        if unbroken && line > 0 && matches!(&dom.nodes[cid].node_type, NodeType::Text(t) if !t.is_empty() && t.trim().is_empty()) {
+            line = line.saturating_add(flex::measure_max_content(dom, styles, pseudo, cid, images, viewport_w));
+            continue;
+        }
         if child.display == Display::None
             || matches!(child.position, Position::Absolute | Position::Fixed)
             || matches!(&dom.nodes[cid].node_type, NodeType::Text(t) if t.trim().is_empty())
@@ -3664,7 +3676,13 @@ fn min_content_width(
                 .saturating_add(child.margin_left)
                 .saturating_add(child.margin_right);
             first = false;
+        } else if unbroken && child.float == crate::style::FloatVal::None && dom.tag(cid) != Some(Tag::Br)
+            && matches!(child.display, Display::Inline | Display::InlineBlock | Display::InlineFlex | Display::InlineGrid)
+        {
+            line = line.saturating_add(cw).saturating_add(child.margin_left).saturating_add(child.margin_right);
+            width = width.max(line);
         } else {
+            line = 0;
             width = width.max(cw);
         }
     }

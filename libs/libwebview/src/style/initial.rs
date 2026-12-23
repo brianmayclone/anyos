@@ -60,6 +60,7 @@ pub(super) fn default_style() -> ComputedStyle {
         min_height_calc: None,
         list_style: ListStyle::None,
         list_style_position: ListStylePosition::Outside,
+        caption_below: false,
         white_space: WhiteSpace::Normal,
         position: Position::Static,
         inherit_position: false,

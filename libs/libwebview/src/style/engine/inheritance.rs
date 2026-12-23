@@ -51,6 +51,9 @@ fn inherit_unset(child: &mut ComputedStyle, parent: &ComputedStyle, set: u32) {
     if set & SET_LIST_STYLE == 0 {
         child.list_style = parent.list_style;
     }
+    if set & SET_CAPTION_SIDE == 0 {
+        child.caption_below = parent.caption_below;
+    }
     if set & SET_LIST_STYLE_POS == 0 {
         child.list_style_position = parent.list_style_position;
     }
@@ -127,6 +130,7 @@ fn decl_set_flag(prop: &Property) -> u32 {
         Property::WhiteSpace => SET_WHITE_SPACE,
         Property::ListStyleType => SET_LIST_STYLE,
         Property::ListStylePosition => SET_LIST_STYLE_POS,
+        Property::CaptionSide => SET_CAPTION_SIDE,
         Property::TextDecoration => SET_TEXT_DECO,
         Property::Visibility => SET_VISIBILITY,
         Property::TextTransform => SET_TEXT_TRANSFORM,

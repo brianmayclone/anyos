@@ -853,6 +853,11 @@ pub fn apply_declaration(
                 style.list_style = ListStyle::None;
             }
         }
+        Property::CaptionSide => match &decl.value {
+            CssValue::Keyword(side) if side == "bottom" => style.caption_below = true,
+            CssValue::Keyword(side) if side == "top" => style.caption_below = false,
+            _ => {}
+        },
         Property::ListStylePosition => {
             if let CssValue::Keyword(ref kw) = decl.value {
                 style.list_style_position = match kw.as_str() {

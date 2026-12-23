@@ -209,6 +209,7 @@ pub fn parse_property(name: &str) -> Option<Property> {
         "list-style-type" => Some(Property::ListStyleType),
         "list-style" => Some(Property::ListStyleType),
         "list-style-position" => Some(Property::ListStylePosition),
+        "caption-side" => Some(Property::CaptionSide),
         "white-space" => Some(Property::WhiteSpace),
         "overflow" => Some(Property::Overflow),
         "overflow-x" => Some(Property::OverflowX),

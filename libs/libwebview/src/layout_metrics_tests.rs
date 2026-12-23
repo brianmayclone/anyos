@@ -2725,6 +2725,36 @@ fn tables_follow_the_grid_of_their_visible_cells() {
 }
 
 #[test]
+fn tables_in_a_line_stand_on_their_first_row_and_unwrapped_boxes_stay_together() {
+    let mut view = WebView::new_headless(800, 600);
+    // The structure KaTeX uses for an exponent.
+    view.set_html_no_js(r#"<!doctype html><style>body{margin:0;font:20px/24px sans-serif}span{white-space:nowrap}i{display:inline-block}</style>
+        <span id=a style="display:inline-block;width:min-content"><i style="width:10px;height:20px"></i><i style="width:15px;margin-right:5px;height:9px"></i><i id=b style="width:20px;height:20px"></i></span>
+        <div style="height:10px"></div>
+        <div><i id=c style="width:5px;height:20px"></i><span style="display:inline-table;border-collapse:collapse"><span style="display:table-row"><span id=d
+            style="display:table-cell;padding:0;height:16px;vertical-align:bottom"><span id=e style="display:block;height:0;position:relative;top:-10px"><i style="width:8px;height:30px"></i></span></span></span></span></div>"#);
+    assert_eq!(rect(&view, "a").2, 50);
+    assert_eq!((rect(&view, "b").0, rect(&view, "b").1), (30, rect(&view, "a").1));
+    let (beside, cell) = (rect(&view, "c"), rect(&view, "d"));
+    assert_eq!((beside.1 + beside.3, cell.3), (cell.1 + cell.3, 16));
+    assert_eq!(rect(&view, "e").1, cell.1 + 16 - 10);
+}
+
+#[test]
+fn a_float_that_clears_others_leaves_the_text_and_captions_can_go_below() {
+    let mut view = WebView::new_headless(400, 400);
+    view.set_html_no_js(r#"<!doctype html><style>body{margin:0;font:20px/24px sans-serif}.f{float:right;clear:right;width:100px;height:80px}p{margin:0}i{display:block;height:30px}
+        .t{display:table;width:90px;border-spacing:0}.t u{display:table-caption;height:20px}</style>
+        <div id=a class=f></div><div id=b class=f></div><div id=c style="float:right;width:50px;height:10px"></div><p id=p>text</p>
+        <div class=t style="caption-side:bottom"><u id=d></u><i id=e></i></div><div class=t><u id=g></u><i id=h></i></div>"#);
+    assert_eq!((rect(&view, "a").1, rect(&view, "b").1, rect(&view, "p").1), (0, 80, 0));
+    // No float starts above an earlier one.
+    assert_eq!((rect(&view, "c").0, rect(&view, "c").1), (250, 80));
+    assert_eq!(rect(&view, "d").1 - rect(&view, "e").1, 30);
+    assert_eq!(rect(&view, "h").1 - rect(&view, "g").1, 20);
+}
+
+#[test]
 fn a_border_on_one_side_moves_the_content_on_that_side_only() {
     let mut view = WebView::new_headless(400, 300);
     view.set_html_no_js(r#"<!doctype html><style>body{margin:0}</style>

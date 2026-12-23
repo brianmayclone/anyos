@@ -805,7 +805,7 @@ impl Context<'_> {
                 // Percentages refer to the final height of the cell.
                 *made = self.cell_box(cell, cell_width(cell), Some(height));
             } else {
-                let content = content_height(made);
+                let content = content_height(made, styles, 0);
                 let shift = match aligns[index] {
                     VerticalAlign::Top => 0,
                     VerticalAlign::Middle => (height - content).max(0) / 2,
@@ -855,6 +855,18 @@ impl Context<'_> {
         }
         bx.height = (y + frame.padding.bottom + frame.borders[2]).max(wanted.unwrap_or(0));
 
+        // The first row gives a table its baseline. Without cells on a
+        // baseline that is the lowest end of their content (CSS 2, 17.5.3).
+        if let (Some(top), Some(height)) = (tops.first(), heights.first()) {
+            let first = |(index, cell): &(usize, &Cell)| cell.row == 0 && on_baseline(*index);
+            bx.baseline = top + if grid.cells.iter().enumerate().any(|cell| first(&cell)) {
+                row_baselines[0]
+            } else {
+                let below = |cell: &Cell| cell.node.map_or(0, |id| styles[id].padding_bottom) + cell.borders[2].width;
+                height - grid.cells.iter().filter(|cell| cell.row == 0).map(below).min().unwrap_or(0)
+            };
+        }
+
         if !anonymous {
             super::block::append_out_of_flow_children(dom, styles, pseudo, node, used, &mut bx, images, viewport_w);
         }
@@ -863,14 +875,16 @@ impl Context<'_> {
         if let Some(id) = grid.caption {
             let mut caption = build_block(dom, styles, pseudo, id, used, images, viewport_w, 0);
             caption.x += caption.margin.left;
-            caption.y += caption.margin.top;
+            let below = styles[id].caption_below;
+            caption.y += caption.margin.top + if below { bx.height } else { 0 };
             let height = caption.height + caption.margin.top + caption.margin.bottom;
             let mut wrapper = LayoutBox::new(None, BoxType::Block);
             wrapper.width = used;
             wrapper.height = height + bx.height;
             wrapper.color = style.color;
             wrapper.margin = core::mem::take(&mut bx.margin);
-            bx.y = height;
+            bx.y = if below { 0 } else { height };
+            wrapper.baseline = bx.y + bx.baseline;
             wrapper.children.push(caption);
             wrapper.children.push(bx);
             bx = wrapper;
@@ -950,10 +964,21 @@ fn clear_borders(bx: &mut LayoutBox) {
     (bx.border_bottom_width, bx.border_left_width) = (0, 0);
 }
 
-/// The height a cell needs for its content alone.
-fn content_height(bx: &LayoutBox) -> i32 {
+/// The height a cell needs for its content alone. Relative positions and
+/// transforms move content without changing the space it takes.
+fn content_height(bx: &LayoutBox, styles: &[ComputedStyle], row_height: i32) -> i32 {
+    let moved = |child: &LayoutBox| {
+        let Some(style) = child.node_id.and_then(|id| styles.get(id)) else { return 0 };
+        let shift = child.shift.map_or(0, |shift| shift[1]);
+        if style.position != Position::Relative {
+            return shift;
+        }
+        let mut probe = LayoutBox::new(None, BoxType::Block);
+        super::block::apply_relative_offset(&mut probe, style, bx.width, row_height);
+        shift + probe.y
+    };
     bx.children.iter().filter(|child| !child.is_out_of_flow)
-        .map(|child| child.y + child.height + child.margin.bottom).max()
+        .map(|child| child.y - moved(child) + child.height + child.margin.bottom).max()
         .map_or(bx.height, |bottom| (bottom + bx.padding.bottom + bx.border_bottom_width).min(bx.height))
 }
 
