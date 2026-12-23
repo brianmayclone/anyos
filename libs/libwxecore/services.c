@@ -222,6 +222,102 @@ int WIN(QueryServiceStatus, 8) QueryServiceStatus(Handle h, u32 *out) {
     return status(h, out, 28, &needed, 7);
 }
 
+// ENUM_SERVICE_STATUSW and ENUM_SERVICE_STATUS_PROCESSW share their start.
+// The strings follow the array, so a reply that does not fit in one call
+// continues at the index in `resume`.
+long __stdcall RegEnumKeyExW(Handle, u32, u16 *, u32 *, u32 *, u16 *, u32 *, void *);
+typedef struct {
+    u16 *name, *display;
+    u32 status[9];
+} EnumEntry;
+static int enumerate(Handle manager, u32 types, u32 states, unsigned char *out, u32 bytes, u32 *needed,
+                     u32 *returned, u32 *resume, u32 words, const u16 *group) {
+    enum { MORE = 234, NO_MORE = 259 };
+    if (!lookup(manager, MANAGER, 4, NULL))
+        return 0;
+    if (!needed || !returned || !(types & 0x33f) || !(states & 3) || (states & ~3u))
+        return fail(INVALID);
+    Handle root = 0;
+    ServicePath path;
+    unsigned n = 0;
+    for (; prefix[n + 1]; n++)
+        path[n] = prefix[n];
+    path[n] = 0;
+    long err = RegOpenKeyExW(0x80000002u, path, 0, 0x109, &root);
+    if (err && err != 2)
+        return fail((u32)err);
+    u32 stride = (2 * sizeof(u16 *) + words * 4 + sizeof(u16 *) - 1) & ~(u32)(sizeof(u16 *) - 1);
+    u32 first = resume ? *resume : 0, head = 0, tail = out ? bytes & ~1u : 0, missing = 0, next = first;
+    *returned = 0;
+    for (u32 i = first; !err; i++) {
+        u16 name[MAX_NAME + 1], display[MAX_NAME + 1], member[MAX_NAME + 1];
+        u32 count = MAX_NAME + 1, kind, type, live[9] = {0};
+        err = RegEnumKeyExW(root, i, name, &count, NULL, NULL, NULL, NULL);
+        if (err)
+            break;
+        Handle key;
+        if (!service_key(name, &key))
+            continue;
+        u32 size = sizeof display, member_size = sizeof member;
+        int known = number(key, L"Type", &type);
+        if (RegQueryValueExW(key, L"DisplayName", NULL, &kind, display, &size) || kind != 1 || size < 4 || (size & 1))
+            __builtin_memcpy(display, name, sizeof display);
+        else
+            display[size / 2 - 1] = 0;
+        if (RegQueryValueExW(key, L"Group", NULL, &kind, member, &member_size) || kind != 1 || member_size < 2)
+            member[0] = 0;
+        else
+            member[member_size / 2 - 1] = 0;
+        RegCloseKey(key);
+        if (!known || !(type & types) || (group && !equal(group, member)))
+            continue;
+        if (WxeService(SC_QUERY, (Handle)name, (Handle)live, 0)) {
+            live[0] = type;
+            live[1] = 1; // SERVICE_STOPPED
+        }
+        if (!(states & (live[1] == 1 ? 2 : 1)))
+            continue;
+        u32 a = 0, b = 0;
+        while (name[a++]) {}
+        while (display[b++]) {}
+        u32 text = 2 * (a + b);
+        if (missing || head + stride + text > tail) {
+            if (!missing)
+                next = i;
+            missing += stride + text;
+            continue;
+        }
+        EnumEntry *e = (EnumEntry *)(out + head);
+        tail -= text;
+        e->name = (u16 *)(out + tail);
+        e->display = e->name + a;
+        __builtin_memcpy(e->name, name, 2 * a);
+        __builtin_memcpy(e->display, display, 2 * b);
+        __builtin_memcpy(e->status, live, words * 4);
+        head += stride;
+        ++*returned;
+    }
+    if (root)
+        RegCloseKey(root);
+    *needed = missing;
+    if (resume)
+        *resume = missing ? next : 0;
+    if (err && err != NO_MORE && err != 2)
+        return fail((u32)err);
+    return missing ? fail(MORE) : 1;
+}
+int WIN(EnumServicesStatusW, 32)
+    EnumServicesStatusW(Handle manager, u32 types, u32 states, void *out, u32 bytes, u32 *needed,
+                        u32 *returned, u32 *resume) {
+    return enumerate(manager, types, states, out, bytes, needed, returned, resume, 7, NULL);
+}
+int WIN(EnumServicesStatusExW, 40)
+    EnumServicesStatusExW(Handle manager, u32 level, u32 types, u32 states, void *out, u32 bytes, u32 *needed,
+                          u32 *returned, u32 *resume, const u16 *group) {
+    return level ? fail(BAD_LEVEL)
+                 : enumerate(manager, types, states, out, bytes, needed, returned, resume, 9, group);
+}
+
 DISPATCH_IMPORT Handle __stdcall GetProcessHeap(void);
 DISPATCH_IMPORT void *__stdcall HeapAlloc(Handle, u32, size_t);
 DISPATCH_IMPORT int __stdcall HeapFree(Handle, u32, void *);
@@ -385,7 +481,6 @@ CreateServiceW(Handle manager, const u16 *name, const u16 *display, u32 access, 
     return h;
 }
 
-#ifdef _M_IX86
 int WIN(DeleteService, 4) DeleteService(Handle h) {
     u16 name[MAX_NAME + 1];
     ServicePath path;
@@ -396,7 +491,6 @@ int WIN(DeleteService, 4) DeleteService(Handle h) {
     long err = RegDeleteKeyExW(0x80000002u, path, 0x100, 0);
     return err ? fail((u32)err) : 1;
 }
-#endif
 
 #include "win32/service_config.h"
 #include "win32/service_dispatch.h"

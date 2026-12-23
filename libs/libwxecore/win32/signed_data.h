@@ -12,7 +12,7 @@ typedef struct {
 
 typedef struct {
     Bytes encoded, certificates, signers, content_id, content;
-    uint32_t certificate_count, signer_count;
+    uint32_t certificate_count, signer_count, version;
 } SignedData;
 
 typedef struct {
@@ -140,22 +140,24 @@ static int signed_data(Bytes input, int embedded, SignedData *out) {
     Bytes outer, id, wrapper, fields, version, digests, content;
     if (!der(&input, 0x30, &outer, &out->encoded))
         return 0;
-    // The PE attribute certificate entry can include alignment padding.
-    if (input.n > (embedded ? 7u : 0u))
+    // The PE attribute certificate entry can include alignment padding, and
+    // signers also store messages alone with their padding.
+    if (input.n > 7u)
         return 0;
     for (unsigned i = 0; i < input.n; i++)
         if (input.p[i])
             return 0;
     if (!oid(&outer, &id) || !equals_oid(id, pkcs7_signed, sizeof pkcs7_signed) ||
         !der(&outer, 0xa0, &wrapper, NULL) || outer.n || !der(&wrapper, 0x30, &fields, NULL) || wrapper.n ||
-        !der(&fields, 2, &version, NULL) || version.n != 1 || version.p[0] != 1 ||
-        !der(&fields, 0x31, &digests, NULL) || !digests.n)
+        !der(&fields, 2, &version, NULL) || version.n != 1 || !version.p[0] ||
+        version.p[0] > (embedded ? 1 : 5) || !der(&fields, 0x31, &digests, NULL) || !digests.n)
         return 0;
     while (digests.n)
         if (!algorithm(&digests, NULL))
             return 0;
     if (!der(&fields, 0x30, &content, NULL) || !oid(&content, &id))
         return 0;
+    out->version = version.p[0];
     out->content_id = id;
     out->content = content;
     if (embedded) {
@@ -176,6 +178,13 @@ static int signed_data(Bytes input, int embedded, SignedData *out) {
         Bytes certificates = out->certificates;
         while (certificates.n) {
             Bytes certificate, bits;
+            // CMS also allows attribute and other certificates here. They are
+            // no X.509 certificates and stay out of the count.
+            if (!embedded && certificates.p[0] >= 0xa1 && certificates.p[0] <= 0xa3) {
+                if (!der(&certificates, certificates.p[0], NULL, NULL))
+                    return 0;
+                continue;
+            }
             if (++out->certificate_count > 1024 || !der(&certificates, 0x30, &certificate, NULL) ||
                 !der(&certificate, 0x30, NULL, NULL) || !algorithm(&certificate, NULL) ||
                 !der(&certificate, 3, &bits, NULL) || bits.n < 2 || bits.p[0] > 7 || certificate.n)

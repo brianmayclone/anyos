@@ -526,39 +526,3 @@ API CredEnumerateW(const u16 *filter, u32 flags, u32 *count, Credential ***out) 
     *out = list;
     return 1;
 }
-
-// CryptProtectMemory: whole AES blocks, changed in place. The key lasts as
-// long as the process, or is the one of the user for other processes.
-static u32 memory_key(u32 scope, u8 key[32]) {
-    static u8 own[32];
-    static volatile int state; // 0 new, 1 in work, 2 ready
-    if (scope) return WxeUserKey(key, scope == 2 ? USER : SESSION) ? 1312 : 0;
-    int none = 0;
-    if (__atomic_compare_exchange_n(&state, &none, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_ACQUIRE))
-        __atomic_store_n(&state, SystemFunction036(own, sizeof own) ? 2 : 0, __ATOMIC_RELEASE);
-    while (__atomic_load_n(&state, __ATOMIC_ACQUIRE) == 1) __asm__ volatile("pause");
-    if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) != 2) return 1312;
-    memcpy(key, own, sizeof own);
-    return 0;
-}
-static int crypt_memory(void *data, u32 size, u32 scope, int encrypt) {
-    if (!data || size % 16 || scope > 2) return fail(87); // CRYPTPROTECTMEMORY_SAME_PROCESS, CROSS_PROCESS, SAME_LOGON
-    u8 key[32], iv[16] = {0};
-    u32 error = memory_key(scope, key);
-    if (error) return fail(error);
-    if (encrypt) {
-        br_aes_ct64_cbcenc_keys aes;
-        br_aes_ct64_cbcenc_init(&aes, key, sizeof key);
-        br_aes_ct64_cbcenc_run(&aes, iv, data, size);
-        wipe(&aes, sizeof aes);
-    } else {
-        br_aes_ct64_cbcdec_keys aes;
-        br_aes_ct64_cbcdec_init(&aes, key, sizeof key);
-        br_aes_ct64_cbcdec_run(&aes, iv, data, size);
-        wipe(&aes, sizeof aes);
-    }
-    wipe(key, sizeof key);
-    return 1;
-}
-API CryptProtectMemory(void *data, u32 size, u32 scope) { return crypt_memory(data, size, scope, 1); }
-API CryptUnprotectMemory(void *data, u32 size, u32 scope) { return crypt_memory(data, size, scope, 0); }

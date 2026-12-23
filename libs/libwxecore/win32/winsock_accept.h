@@ -10,9 +10,6 @@ typedef struct {
 } PendingAccept;
 static PendingAccept accepts[SOCKET_COUNT];
 static int accept_running;
-IMPORT uintptr_t CreateThread(const void *, uintptr_t, unsigned (*)(void *), void *, unsigned, unsigned *);
-IMPORT int CloseHandle(uintptr_t);
-IMPORT int ResetEvent(uintptr_t);
 IMPORT uintptr_t GetModuleHandleW(const uint16_t *);
 IMPORT void *GetProcAddress(uintptr_t, const char *);
 

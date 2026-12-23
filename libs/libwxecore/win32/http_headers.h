@@ -116,6 +116,11 @@ int WIN(WinHttpAddRequestHeaders, 16) WinHttpAddRequestHeaders(Handle h, const u
     char *text = ascii(s, n, MAX_HEADERS, 1);
     int e = text && *text ? 0 : 87;
     for (char *line = text; !e && *line;) {
+        // The list may begin with a line break.
+        if (*line == '\r' || *line == '\n') {
+            line++;
+            continue;
+        }
         char *stop = line;
         while (*stop && *stop != '\r' && *stop != '\n')
             stop++;

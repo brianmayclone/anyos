@@ -32,6 +32,11 @@ EXPORTS
  __WSAFDIsSet@8 @151 NONAME
  ioctlsocket@12 @10 NONAME
  WSAIoctl@36
+ WSACreateEvent@0
+ WSACloseEvent@4
+ WSAEventSelect@12
+ WSAEnumNetworkEvents@12
+ WSAWaitForMultipleEvents@20
 DEF
 machine=i386
 target=i686
@@ -51,9 +56,9 @@ fi
 if [[ ${2:-} == x64-legacy ]]; then
     # Open via WS2_32, use legacy sockets and clean up via WSOCK32.
     # Split the v2-only APIs out of the original import library.
-    v2='^ (WSAStartup|WSASocketA|WSASocketW|WSAIoctl|getaddrinfo|freeaddrinfo)( |$)'
+    v2='^ (WSAStartup|WSASocketA|WSASocketW|WSAIoctl|WSACreateEvent|WSACloseEvent|WSAEventSelect|WSAEnumNetworkEvents|WSAWaitForMultipleEvents|getaddrinfo|freeaddrinfo)( |$)'
     { head -2 "$work/ws.def"; grep -E "$v2" "$work/ws.def"; } >"$work/v2.def"
-    grep -Ev "$v2" "$work/ws.def" | sed 's/WS2_32.dll/WSOCK32.dll/' >"$work/legacy.def"
+    grep -Ev "$v2" "$work/ws.def" | sed 's/WS2_32.dll/WSOCK32.dll/; s/ @[0-9]* NONAME//' >"$work/legacy.def"
     mv "$work/legacy.def" "$work/ws.def"
     llvm-dlltool -m "$machine" -d "$work/v2.def" -l "$work/v2.lib"
     extra+=("$work/v2.lib")

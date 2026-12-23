@@ -223,11 +223,10 @@ u32 wxe_network_state(u32 values[4], uint16_t *name) {
     return 0;
 }
 
-#ifdef _WIN64
 // RASCONNW is packed on a four-byte boundary even for a 64-bit HANDLE.
-// The entry size distinguishes the older layouts before LUID and before
-// the correlation GUID. WXE has no dialer or connected RAS sessions.
-// In particular an active IP adapter is not a remote access connection.
+// The entry size distinguishes the layouts, each with more members than the
+// one before. WXE has no dialer or connected RAS sessions. In particular an
+// active IP adapter is not a remote access connection.
 #pragma pack(push, 4)
 typedef struct {
     u32 size;
@@ -236,7 +235,7 @@ typedef struct {
     u32 subentry, guid[4], flags, luid[2], correlation[4];
 } RasConnection;
 #pragma pack(pop)
-_Static_assert(sizeof(RasConnection) == 1388, "Win64 RASCONNW ABI");
+_Static_assert(sizeof(RasConnection) == 1380 + sizeof(uintptr_t), "RASCONNW ABI");
 
 u32 WIN(RasEnumConnectionsW, 12) RasEnumConnectionsW(RasConnection *buffer, u32 *bytes, u32 *count) {
     if (!bytes || !count || (!buffer && *bytes)) return 87;
@@ -247,7 +246,8 @@ u32 WIN(RasEnumConnectionsW, 12) RasEnumConnectionsW(RasConnection *buffer, u32 
         }
         u32 size = buffer->size;
         if (size != sizeof *buffer && size != offsetof(RasConnection, correlation) &&
-            size != offsetof(RasConnection, flags)) return 632; // ERROR_INVALID_SIZE
+            size != offsetof(RasConnection, flags) && size != offsetof(RasConnection, guid) &&
+            size != ((offsetof(RasConnection, phonebook) + 3) & ~3u)) return 632; // ERROR_INVALID_SIZE
         if (*bytes < size) {
             *bytes = size;
             return 603;
@@ -256,14 +256,22 @@ u32 WIN(RasEnumConnectionsW, 12) RasEnumConnectionsW(RasConnection *buffer, u32 
     *bytes = *count = 0;
     return 0;
 }
-#endif
+// No connection handle can exist. INVALID_HANDLE_VALUE asks about all
+// connections; without a dialer the event is never signaled.
+u32 WIN(RasConnectionNotificationW, 12) RasConnectionNotificationW(uintptr_t connection, uintptr_t event, u32 flags) {
+    if (connection != UINTPTR_MAX) return 6;
+    return !event || !flags || (flags & ~15u) ? 87 : 0;
+}
+u32 WIN(RasGetConnectStatusW, 8) RasGetConnectStatusW(uintptr_t connection, void *status) {
+    (void)connection;
+    return status ? 6 : 87;
+}
 
 u32 WIN(GetAdaptersInfo, 8) GetAdaptersInfo(Adapter *out, u32 *bytes) {
     unsigned char live[24];
     return adapter_info(out, bytes, live);
 }
 
-#ifndef _M_IX86
 // A single IP_ADAPTER_ADDRESSES_LH and its linked records share the
 // caller's buffer. None of the returned pointers reference temporary data.
 typedef struct {
@@ -271,7 +279,9 @@ typedef struct {
     void *next;
     void *address;
     int address_length;
+#ifndef _M_IX86
     u32 pad;
+#endif
 } IpNode;
 typedef struct {
     IpNode node;
@@ -279,6 +289,7 @@ typedef struct {
     uint8_t prefix_length;
 } UnicastNode;
 typedef struct { IpNode node; u32 bits; } PrefixNode;
+typedef union { IpNode node; uint64_t align; } ServerNode;
 typedef struct {
     u32 length, index;
     void *next;
@@ -293,20 +304,21 @@ typedef struct {
     IpNode *wins, *gateway;
     u32 metric4, metric6;
     uint64_t luid;
-    uint8_t remaining[216];
+    uint8_t remaining[sizeof(void *) == 4 ? 192 : 216];
 } AdapterAddresses;
 typedef struct {
     AdapterAddresses adapter;
-    UnicastNode unicast;
-    IpNode dns, gateway;
-    PrefixNode prefix;
+    _Alignas(8) UnicastNode unicast;
+    ServerNode dns, gateway;
+    _Alignas(8) PrefixNode prefix;
     uint8_t addr[4][16];
     char name[17];
     u16 description[65], friendly[17], suffix;
 } AdapterResult;
-_Static_assert(sizeof(AdapterAddresses) == 448 && offsetof(AdapterAddresses, gateway) == 208,
-               "IP_ADAPTER_ADDRESSES_LH");
-_Static_assert(sizeof(UnicastNode) == 64 && sizeof(PrefixNode) == 40, "IPv4 address node ABI");
+_Static_assert(sizeof(AdapterAddresses) == (sizeof(void *) == 4 ? 376 : 448) &&
+               offsetof(AdapterAddresses, gateway) == (sizeof(void *) == 4 ? 164 : 208), "IP_ADAPTER_ADDRESSES_LH");
+_Static_assert(sizeof(UnicastNode) == (sizeof(void *) == 4 ? 48 : 64) &&
+               sizeof(PrefixNode) == (sizeof(void *) == 4 ? 24 : 40), "IPv4 address node ABI");
 
 static int nonzero_ip(const uint8_t *ip) {
     return ip[0] | ip[1] | ip[2] | ip[3];
@@ -376,16 +388,43 @@ GetAdaptersAddresses(u32 family, u32 flags, void *reserved, AdapterResult *out, 
         }
     }
     if (!(flags & 8) && nonzero_ip(live + 12)) {
-        a->dns = &out->dns;
+        a->dns = &out->dns.node;
         fill_node(a->dns, sizeof out->dns, out->addr[2], live + 12);
     }
     if ((flags & 128) && nonzero_ip(live + 8)) {
-        a->gateway = &out->gateway;
+        a->gateway = &out->gateway.node;
         fill_node(a->gateway, sizeof out->gateway, out->addr[3], live + 8);
     }
     return 0;
 }
-#endif
+
+// FIXED_INFO. The lists hold the one name server of the active interface.
+typedef struct {
+    char host[132], domain[132];
+    Address *current;
+    Address servers;
+    u32 node_type;
+    char scope[260];
+    u32 routing, proxy, dns;
+} NetworkParams;
+_Static_assert(sizeof(NetworkParams) == (sizeof(void *) == 4 ? 584 : 600), "FIXED_INFO");
+extern int __stdcall GetComputerNameA(char *, u32 *);
+u32 WIN(GetNetworkParams, 8) GetNetworkParams(NetworkParams *out, u32 *bytes) {
+    unsigned char live[24];
+    if (!bytes) return 87;
+    if (!out || *bytes < sizeof *out) {
+        *bytes = sizeof *out;
+        return 111;
+    }
+    if (WxeNetworkInfo(0, live)) return 5;
+    for (size_t i = 0; i < sizeof *out; ++i) ((volatile unsigned char *)out)[i] = 0;
+    u32 size = sizeof out->host;
+    if (!GetComputerNameA(out->host, &size)) out->host[0] = 0;
+    out->node_type = 1; // Broadcast
+    if (nonzero_ip(live + 12)) ipv4(out->servers.address, live + 12);
+    *bytes = sizeof *out;
+    return 0;
+}
 
 #ifndef _M_IX86
 // Win64 DHCP client queries share the same capability checks and live

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// TLS server chains only. Supplied contexts are untrusted candidates.
-// The sole trust source is the native HTTPS anchor table, including its
+// TLS server chains. Supplied contexts are untrusted candidates.
+// Their sole trust source is the native HTTPS anchor table, including its
 // exclusion of roots with unsupported external name constraints.
 size_t wxe_verify_strlen(const char *text) {
     size_t n = 0;
@@ -31,10 +31,12 @@ typedef struct TlsChain {
     const Element *ordered[16];
     TlsCert certs[16];
     u32 count, refs, days, seconds, anchor, validation;
+    u32 root_kind; // Of a code signing chain: 1 or 2 for a Microsoft root
     struct TlsChain *next;
 } TlsChain;
 static TlsChain *tls_chains;
 #include "tls_revocation.h"
+#include "code_chain.h"
 
 // Select the issuer from the fixed anchor table. BearSSL still verifies
 // the signature and the complete server path against that anchor.
@@ -119,10 +121,25 @@ static u32 tls_check(TlsChain *v, const char *host) {
     }
 }
 
+// A published chain stays in the list until its last reference is gone.
 static void tls_drop(TlsChain *v) {
-    if (__atomic_sub_fetch(&v->refs, 1, __ATOMIC_ACQ_REL)) return;
+    lock();
+    int last = !--v->refs;
+    TlsChain **slot = &tls_chains;
+    while (last && *slot && *slot != v) slot = &(*slot)->next;
+    if (last && *slot) *slot = v->next;
+    unlock();
+    if (!last) return;
     for (u32 i = 0; i < v->count; ++i) CertFreeCertificateContext(v->certs[i]);
     free(v);
+}
+static TlsChain *tls_find(const Chain *chain, int retain) {
+    lock();
+    TlsChain *v = tls_chains;
+    while (v && &v->chain != chain) v = v->next;
+    if (v && retain) ++v->refs;
+    unlock();
+    return v;
 }
 static int tls_error(u32 code) {
     SetLastError(code);
@@ -150,7 +167,8 @@ CertGetCertificateChain(uintptr_t engine, TlsCert leaf, const WxeFileTime *at, u
     if (!leaf || !params || params->size < sizeof *params || reserved) return tls_error(87);
     // CACHE_END_CERT, CACHE_ONLY_URL_RETRIEVAL, DISABLE_AIA,
     // ACCUMULATIVE_TIMEOUT and CHECK_CHAIN_EXCLUDE_ROOT.
-    if (engine > 1 || (flags & ~0x48002005u)) return tls_error(50);
+    // Any of the revocation scopes means the whole chain below its root.
+    if (engine > 1 || (flags & ~(0x78002005u | REVOCATION_CACHE_ONLY))) return tls_error(50);
     u32 budget = 15000;
     if (params->size >= sizeof(TlsExtended)) {
         const TlsExtended *ext = (const TlsExtended *)params;
@@ -158,19 +176,29 @@ CertGetCertificateChain(uintptr_t engine, TlsCert leaf, const WxeFileTime *at, u
         if (ext->timeout && ext->timeout < budget) budget = ext->timeout;
     }
     const TlsUsage *usage = &params->requested.usage;
+    // Purposes that a chain can be built for. All of the named ones must be
+    // the same here, or any of them for USAGE_MATCH_TYPE_OR.
+    int purpose = 0;
     if (usage->count) {
-        static const char server[] = "1.3.6.1.5.5.7.3.1";
+        static const struct { const char *id; int last; } known[] = {
+            {"1.3.6.1.5.5.7.3.1", 1}, {"1.3.6.1.5.5.7.3.3", CODE_USAGE}, {"1.3.6.1.5.5.7.3.8", TIME_USAGE}};
         if (!usage->oids || usage->count > 16 || params->requested.match > 1) return tls_error(50);
-        int server_auth = 0;
         for (u32 n = 0; n < usage->count; ++n) {
             if (!usage->oids[n]) return tls_error(87);
-            u32 i = 0;
-            while (i < sizeof server && usage->oids[n][i] == server[i]) ++i;
-            if (i == sizeof server) server_auth = 1;
-            else if (!params->requested.match) return tls_error(50);
+            int found = 0;
+            for (u32 k = 0; k < 3; ++k) {
+                u32 i = 0;
+                while (known[k].id[i] && usage->oids[n][i] == known[k].id[i]) ++i;
+                if (!known[k].id[i] && !usage->oids[n][i]) found = known[k].last;
+            }
+            if (found && !purpose) purpose = found;
+            else if (!params->requested.match && found != purpose) return tls_error(50);
         }
-        if (!server_auth) return tls_error(50);
-    }
+        if (!purpose) return tls_error(50);
+    } else if (chain_purpose(leaf, 1)) purpose = 1;
+    else if (chain_purpose(leaf, CODE_USAGE)) purpose = CODE_USAGE;
+    else if (chain_purpose(leaf, TIME_USAGE)) purpose = TIME_USAGE;
+    else purpose = 1;
     TlsChain *v = malloc(sizeof *v);
     if (!v) return tls_error(8);
     memset(v, 0, sizeof *v);
@@ -179,6 +207,10 @@ CertGetCertificateChain(uintptr_t engine, TlsCert leaf, const WxeFileTime *at, u
     v->certs[0] = CertCreateCertificateContext(leaf->encoding, leaf->encoded, leaf->size);
     if (!v->certs[0]) { tls_drop(v); return tls_error(87); }
     v->count = 1;
+    if (purpose != 1) {
+        v->validation = code_chain(v, at, store, flags, budget, purpose == TIME_USAGE);
+        goto built;
+    }
     // Accept a server-supplied sequence in issuer order, omitting a
     // repeated leaf. No certificate in this store can grant trust.
     if (store) {
@@ -202,17 +234,21 @@ CertGetCertificateChain(uintptr_t engine, TlsCert leaf, const WxeFileTime *at, u
         if (error != 0x80092004u) { tls_drop(v); return tls_error(error); }
     }
     u32 status = tls_anchor(v) ? tls_check(v, NULL) : AUTH_UNTRUSTED_ROOT;
-    if (!status && (flags & 0x40000000u)) status = tls_revocation(v, budget);
+    if (!status && (flags & 0x70000000u))
+        status = flags & REVOCATION_CACHE_ONLY ? (u32)AUTH_OFFLINE : tls_revocation(v, budget);
     v->validation = status;
+built:
+    status = v->validation;
     u32 errors = !status ? 0 : status == (u32)AUTH_OFFLINE ? 0x01000040 : status == (u32)AUTH_REVOKED ? 4 :
                  status == 0x800b0101u ? 1 : status == 0x800b0110u ? 16 :
-                 status == 0x800b0109u ? 32 : 0x10000;
+                 status == 0x800b0109u ? 32 : status == 0x80096004u ? 8 : 0x10000;
     for (u32 i = 0; i < v->count; ++i) {
         v->elements[i].size = sizeof(Element);
         v->elements[i].cert = v->certs[i];
         v->ordered[i] = &v->elements[i];
     }
     v->elements[0].errors = errors;
+    if (v->root_kind) v->elements[v->count - 1].info = 8; // Self-signed
     v->simple.size = sizeof(Simple);
     v->simple.errors = errors;
     v->simple.count = v->count;
@@ -230,14 +266,31 @@ CertGetCertificateChain(uintptr_t engine, TlsCert leaf, const WxeFileTime *at, u
     return 1;
 }
 
+typedef const Chain *ChainPointer;
+ChainPointer WIN(CertDuplicateCertificateChain, 4) CertDuplicateCertificateChain(const Chain *chain) {
+    if (!chain || !tls_find(chain, 1)) {
+        SetLastError(87);
+        return NULL;
+    }
+    return chain;
+}
+
 void WIN(CertFreeCertificateChain, 4) CertFreeCertificateChain(const Chain *chain) {
-    lock();
-    TlsChain **slot = &tls_chains;
-    while (*slot && &(*slot)->chain != chain) slot = &(*slot)->next;
-    TlsChain *v = *slot;
-    if (v) *slot = v->next;
-    unlock();
+    TlsChain *v = tls_find(chain, 0);
     if (v) tls_drop(v);
+}
+
+// The base, Authenticode and Microsoft root policies for a built chain. The
+// flags let only the failure pass that they name.
+static int chain_policy(TlsChain *v, u32 policy, u32 flags, PolicyResult *out) {
+    u32 status = v->validation;
+    if (status == (u32)AUTH_OFFLINE && (flags & 0xf00) == 0xf00) status = 0;
+    if (status == 0x800b0101u && (flags & 1)) status = 0;
+    if (status == 0x800b0109u && (flags & 0x10) && policy != 7) status = 0;
+    if (!status && policy == 7 && v->root_kind != (flags & 0x20000u ? 2 : 1)) status = AUTH_UNTRUSTED_ROOT;
+    *out = (PolicyResult){sizeof *out, status, status ? 0 : UINT32_MAX, status ? 0 : UINT32_MAX, NULL};
+    tls_drop(v);
+    return 1;
 }
 
 static int tls_policy(const Chain *chain, const Policy *params, PolicyResult *out) {
@@ -253,12 +306,9 @@ static int tls_policy(const Chain *chain, const Policy *params, PolicyResult *ou
         host[n] = ch;
     }
     host[n] = 0;
-    lock();
-    TlsChain *v = tls_chains;
-    while (v && &v->chain != chain) v = v->next;
-    if (v) __atomic_add_fetch(&v->refs, 1, __ATOMIC_RELAXED);
-    unlock();
+    TlsChain *v = tls_find(chain, 1);
     if (!v) return tls_error(6);
+    if (v->root_kind) { tls_drop(v); return tls_error(50); }
     u32 result = v->validation ? v->validation : tls_check(v, host);
     tls_drop(v);
     *out = (PolicyResult){sizeof *out, result, result ? 0 : UINT32_MAX, result ? 0 : UINT32_MAX, NULL};

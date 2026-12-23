@@ -452,8 +452,15 @@ Handle WIN(InternetOpenUrlW, 24)
     InternetOpenUrlW(Handle session, const u16 *url, const u16 *headers, u32 n, u32 flags, uintptr_t context) {
     if (refused(flags))
         return fail(50);
-    if (!url || (!headers && n) || n == UINT32_MAX)
+    if (!url)
         return fail(87);
+    // Without headers their length has no meaning. -1 stands for a text that
+    // ends with a zero.
+    if (!headers)
+        n = 0;
+    else if (n == UINT32_MAX)
+        for (n = 0; headers[n];)
+            ++n;
     u16 host[254], port;
     int secure;
     u16 *path = malloc(16385 * sizeof(u16));

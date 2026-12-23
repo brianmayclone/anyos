@@ -302,6 +302,8 @@ typedef struct {
     void *extra;
 } PolicyResult;
 
+static void wxe_load_trust(AuthStore *store);
+static void wxe_free_trust(AuthStore *store);
 #include "tls_chain.h"
 #ifdef _WIN64
 // Apply the same server-auth EKU and signed CRL policy as WinTrust.
@@ -347,6 +349,8 @@ int WIN(CertVerifyCertificateChainPolicy, 16)
         SetLastError(50);
         return 0;
     }
+    TlsChain *built = tls_find(chain, 1);
+    if (built) return chain_policy(built, (u32)policy, flags, out);
     int valid = 0, application_root = 0;
     lock();
     for (u32 i = 0; i < MAX_STATES; i++) {
@@ -401,7 +405,7 @@ static Bytes load(const u16 *path, u32 max) {
     return result;
 }
 
-static void load_store(AuthStore *store) {
+static void wxe_load_trust(AuthStore *store) {
     u16 t[8] = {0};
     GetSystemTime(t);
     store->now.date = t[0] * 10000u + t[1] * 100u + t[3];
@@ -421,7 +425,7 @@ static void load_store(AuthStore *store) {
     store->signing2024_crl[1] = load(L"C:\\Windows\\WXETrust\\wincodesign2024.crl", 1024 * 1024);
 }
 
-static void free_store(AuthStore *store) {
+static void wxe_free_trust(AuthStore *store) {
     free((void *)store->root.p);
     free((void *)store->root2011.p);
     free((void *)store->root_crl.p);
@@ -447,9 +451,9 @@ static int read_bytes(void *context, void *target, u32 count) {
 // search, including timestamp, both trust chains and current revocation.
 u32 wxe_trust_catalog(Bytes bytes) {
     AuthStore store = {0};
-    load_store(&store);
+    wxe_load_trust(&store);
     u32 status = auth_file(&bytes, read_bytes, bytes.n, &store);
-    free_store(&store);
+    wxe_free_trust(&store);
     return status;
 }
 
@@ -483,7 +487,7 @@ u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action,
     if (GetFileSizeEx(handle, &size) && size >= 0 && size <= UINT32_MAX) {
         AuthStore store = {0};
         State state = {0};
-        load_store(&store);
+        wxe_load_trust(&store);
         // WTD_REVOKE_NONE without a flag that checks revocation anyway.
         store.legacy = !data->revocation && !(data->flags & (0x20 | 0x40 | 0x80));
         if (data->action == 1) {
@@ -493,7 +497,7 @@ u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action,
         status = auth_file((void *)handle, read_exact, (u32)size, &store);
         if (!status && store.record)
             status = publish(state, data, window, store.now);
-        free_store(&store);
+        wxe_free_trust(&store);
     }
     if (info->file)
         SetFilePointerEx(handle, position, NULL, 0);

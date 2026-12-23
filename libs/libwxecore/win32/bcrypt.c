@@ -1,121 +1,12 @@
 // SPDX-License-Identifier: MIT
-// CNG digests, HMAC, PBKDF2 and RNG for PE32 and PE32+. No provider fallback
-// for named providers, kernel dispatch or other algorithms.
+// CNG digests, HMAC, PBKDF2 and RNG for PE32 and PE32+. They come from the
+// default provider, by its name or without one. No other provider exists.
 #include "dispatcher.h"
 #include <bearssl.h>
 
 extern uint8_t __stdcall SystemFunction036(void *, u32);
 extern void *memcpy(void *, const void *, size_t);
 extern void *memset(void *, int, size_t);
-
-#ifndef _M_IX86
-// WXE has no registered key storage providers. BCrypt algorithm handles
-// and verification-only CryptoAPI providers are not persisted key stores.
-enum {
-    NTE_BAD_FLAGS = 0x80090009u,
-    NTE_BAD_PROVIDER = 0x80090013u,
-    NTE_INVALID_HANDLE = 0x80090026u,
-    NTE_INVALID_PARAMETER = 0x80090027u,
-};
-
-u32 WIN(NCryptEnumStorageProviders, 12)
-NCryptEnumStorageProviders(u32 *count, void **providers, u32 flags) {
-    if (!count || !providers) return NTE_INVALID_PARAMETER;
-    *count = 0;
-    *providers = NULL;
-    return (flags & ~0x40u) ? NTE_BAD_FLAGS : 0; // NCRYPT_SILENT_FLAG
-}
-
-u32 WIN(NCryptOpenStorageProvider, 12)
-NCryptOpenStorageProvider(uintptr_t *provider, const u16 *name, u32 flags) {
-    (void)name;
-    if (!provider) return NTE_INVALID_PARAMETER;
-    *provider = 0;
-    return flags ? NTE_BAD_FLAGS : NTE_BAD_PROVIDER;
-}
-
-// Every operation below requires a provider-issued handle. Reject all
-// handles before touching caller data until storage registration exists.
-// In particular, never accept a BCrypt handle here or claim a key was saved.
-u32 WIN(NCryptOpenKey, 20)
-NCryptOpenKey(uintptr_t provider, uintptr_t *key, const u16 *name, u32 spec, u32 flags) {
-    (void)provider; (void)key; (void)name; (void)spec; (void)flags;
-    return NTE_INVALID_HANDLE;
-}
-u32 WIN(NCryptGetProperty, 24)
-NCryptGetProperty(uintptr_t object, const u16 *property, void *out, u32 capacity, u32 *written, u32 flags) {
-    (void)object; (void)property; (void)out; (void)capacity; (void)written; (void)flags;
-    return NTE_INVALID_HANDLE;
-}
-u32 WIN(NCryptDecrypt, 32)
-NCryptDecrypt(uintptr_t key, const void *input, u32 length, void *padding, void *out,
-              u32 capacity, u32 *written, u32 flags) {
-    (void)key; (void)input; (void)length; (void)padding;
-    (void)out; (void)capacity; (void)written; (void)flags;
-    return NTE_INVALID_HANDLE;
-}
-u32 WIN(NCryptSecretAgreement, 16)
-NCryptSecretAgreement(uintptr_t private_key, uintptr_t public_key, uintptr_t *secret, u32 flags) {
-    (void)private_key; (void)public_key; (void)secret; (void)flags;
-    return NTE_INVALID_HANDLE;
-}
-u32 WIN(NCryptDeriveKey, 28)
-NCryptDeriveKey(uintptr_t secret, const u16 *kdf, void *parameters, void *out,
-                u32 capacity, u32 *written, u32 flags) {
-    (void)secret; (void)kdf; (void)parameters; (void)out;
-    (void)capacity; (void)written; (void)flags;
-    return NTE_INVALID_HANDLE;
-}
-u32 WIN(NCryptSignHash, 32)
-NCryptSignHash(uintptr_t key, void *padding, const void *hash, u32 length, void *out,
-               u32 capacity, u32 *written, u32 flags) {
-    (void)key; (void)padding; (void)hash; (void)length;
-    (void)out; (void)capacity; (void)written; (void)flags;
-    return NTE_INVALID_HANDLE;
-}
-u32 WIN(NCryptCreatePersistedKey, 24)
-NCryptCreatePersistedKey(uintptr_t provider, uintptr_t *key, const u16 *alg,
-                         const u16 *name, u32 spec, u32 flags) {
-    (void)provider; (void)key; (void)alg; (void)name; (void)spec; (void)flags;
-    return NTE_INVALID_HANDLE;
-}
-u32 WIN(NCryptImportKey, 32)
-NCryptImportKey(uintptr_t provider, uintptr_t wrapping_key, const u16 *type, void *params,
-                uintptr_t *key, const void *input, u32 length, u32 flags) {
-    (void)provider; (void)wrapping_key; (void)type; (void)params; (void)key; (void)input; (void)length; (void)flags;
-    return NTE_INVALID_HANDLE;
-}
-u32 WIN(NCryptExportKey, 32)
-NCryptExportKey(uintptr_t key, uintptr_t wrapping_key, const u16 *type, void *params,
-                void *output, u32 capacity, u32 *written, u32 flags) {
-    (void)key; (void)wrapping_key; (void)type; (void)params; (void)output; (void)capacity; (void)written; (void)flags;
-    return NTE_INVALID_HANDLE;
-}
-u32 WIN(NCryptSetProperty, 20)
-NCryptSetProperty(uintptr_t object, const u16 *property, const void *input, u32 length, u32 flags) {
-    (void)object; (void)property; (void)input; (void)length; (void)flags;
-    return NTE_INVALID_HANDLE;
-}
-u32 WIN(NCryptFinalizeKey, 8) NCryptFinalizeKey(uintptr_t key, u32 flags) {
-    (void)key; (void)flags;
-    return NTE_INVALID_HANDLE;
-}
-u32 WIN(NCryptDeleteKey, 8) NCryptDeleteKey(uintptr_t key, u32 flags) {
-    (void)key; (void)flags;
-    return NTE_INVALID_HANDLE;
-}
-
-// Until a provider can issue an object or allocate a result buffer there
-// are no valid NCrypt objects or allocations to release.
-u32 WIN(NCryptFreeObject, 4) NCryptFreeObject(uintptr_t object) {
-    (void)object;
-    return NTE_INVALID_HANDLE;
-}
-u32 WIN(NCryptFreeBuffer, 4) NCryptFreeBuffer(void *buffer) {
-    (void)buffer;
-    return NTE_INVALID_PARAMETER;
-}
-#endif
 
 enum {
     INVALID_HANDLE = 0xc0000008u,
@@ -235,6 +126,7 @@ static int equal(const u16 *s, const u16 *expected) {
 #ifdef _WIN64
 #include "bcrypt_aes.h"
 #endif
+#include "ncrypt.h"
 
 u32 WIN(BCryptOpenAlgorithmProvider, 16)
     BCryptOpenAlgorithmProvider(uintptr_t *out, const u16 *name, const u16 *provider, u32 flags) {
@@ -249,7 +141,7 @@ u32 WIN(BCryptOpenAlgorithmProvider, 16)
 #ifdef _WIN64
     if (equal(name, L"AES")) kind = AES;
 #endif
-    if (!kind || provider)
+    if (!kind || (provider && !equal(provider, L"Microsoft Primitive Provider")))
         return NOT_FOUND;
     if (flags & ~(kind >= DIGEST ? REUSABLE | KEYED : 0u))
         return NOT_SUPPORTED;

@@ -161,6 +161,34 @@ static __declspec(noinline) void test_module_info(uintptr_t kernel, uintptr_t ps
         ExitProcess(1837);
 }
 
+__attribute__((noinline)) static void test_key_storage(void) {
+    uintptr_t keys = LoadLibraryA("ncrypt.dll"), provider = UINTPTR_MAX;
+    unsigned (*enumerate)(unsigned *, void **, unsigned) =
+        keys ? GetProcAddress(keys, "NCryptEnumStorageProviders") : NULL;
+    unsigned (*open_provider)(uintptr_t *, const Unit *, unsigned) =
+        keys ? GetProcAddress(keys, "NCryptOpenStorageProvider") : NULL;
+    unsigned (*release)(void *) = keys ? GetProcAddress(keys, "NCryptFreeBuffer") : NULL;
+    unsigned (*close_key)(uintptr_t) = keys ? GetProcAddress(keys, "NCryptFreeObject") : NULL;
+    unsigned providers = 0;
+    void *list = NULL;
+    if (!enumerate || !open_provider || !release || !close_key || enumerate(&providers, &list, 0x40) ||
+        !list || providers != 1 || release(list) || enumerate(NULL, &list, 0) != 0x80090027 ||
+        enumerate(&providers, &list, 1) != 0x80090009 ||
+        open_provider(&provider, NULL, 0) || !provider || close_key(provider) ||
+        open_provider(&provider, L"unknown", 0) != 0x80090013 ||
+        open_provider(&provider, L"unknown", 1) != 0x80090009 ||
+        open_provider(NULL, NULL, 0) != 0x80090027)
+        ExitProcess(1834);
+    unsigned (*finish_key)(uintptr_t, unsigned) = GetProcAddress(keys, "NCryptFinalizeKey");
+    unsigned (*export_key)(uintptr_t, uintptr_t, const Unit *, void *, void *, unsigned, unsigned *, unsigned) =
+        GetProcAddress(keys, "NCryptExportKey");
+    unsigned guard = 123, written = 456;
+    if (!finish_key || !export_key || finish_key(1, 0) != 0x80090026 ||
+        export_key(1, 0, L"unknown", NULL, &guard, sizeof guard, &written, 0) != 0x80090026 ||
+        guard != 123 || written != 456)
+        ExitProcess(1835);
+}
+
 static void test_process(void) {
     test_address_wait64();
     test_loader_lock();
@@ -230,28 +258,7 @@ static void test_process(void) {
         directory(main_base, 1, 4, &dir_bytes) || dir_bytes ||
         directory(main_base, 1, 65535, &dir_bytes) || directory(main_base, 0, 1, &dir_bytes))
         ExitProcess(1836);
-    uintptr_t keys = LoadLibraryA("ncrypt.dll"), provider = UINTPTR_MAX;
-    unsigned (*enumerate)(unsigned *, void **, unsigned) =
-        keys ? GetProcAddress(keys, "NCryptEnumStorageProviders") : NULL;
-    unsigned (*open_provider)(uintptr_t *, const Unit *, unsigned) =
-        keys ? GetProcAddress(keys, "NCryptOpenStorageProvider") : NULL;
-    unsigned providers = 1;
-    void *list = &providers;
-    if (!enumerate || !open_provider || enumerate(&providers, &list, 0x40) ||
-        list || providers || enumerate(NULL, &list, 0) != 0x80090027 ||
-        enumerate(&providers, &list, 1) != 0x80090009 ||
-        open_provider(&provider, NULL, 0) != 0x80090013 || provider ||
-        open_provider(&provider, L"unknown", 1) != 0x80090009 ||
-        open_provider(NULL, NULL, 0) != 0x80090027)
-        ExitProcess(1834);
-    unsigned (*finish_key)(uintptr_t, unsigned) = GetProcAddress(keys, "NCryptFinalizeKey");
-    unsigned (*export_key)(uintptr_t, uintptr_t, const Unit *, void *, void *, unsigned, unsigned *, unsigned) =
-        GetProcAddress(keys, "NCryptExportKey");
-    unsigned guard = 123, written = 456;
-    if (!finish_key || !export_key || finish_key(1, 0) != 0x80090026 ||
-        export_key(1, 0, L"unknown", NULL, &guard, sizeof guard, &written, 0) != 0x80090026 ||
-        guard != 123 || written != 456)
-        ExitProcess(1835);
+    test_key_storage();
     uintptr_t hid = LoadLibraryA("hid.dll");
     void (*hid_guid)(void *) = hid ? GetProcAddress(hid, "HidD_GetHidGuid") : NULL;
     unsigned guid[5] = {0, 0, 0, 0, 42};

@@ -27,28 +27,38 @@ uintptr_t WIN(CertOpenStore, 20)
 CertOpenStore(uintptr_t provider, u32 encoding, uintptr_t crypt, u32 flags, const void *name) {
     (void)encoding;
     if (provider == 2) { // CERT_STORE_PROV_MEMORY
-        if (crypt || name || (flags & ~0x2001u)) return error(50);
+        // CREATE_NEW, NO_CRYPT_RELEASE, ENUM_ARCHIVED (this store hides none) and
+        // DEFER_CLOSE_UNTIL_LAST_FREE: contexts never depend on their store.
+        if (crypt || name || (flags & ~0x2205u)) return error(50);
         Object *obj = malloc(sizeof *obj);
         if (!obj) return error(NO_MEMORY);
         obj->bytes = NULL;
         uintptr_t handle;
         return publish(obj, &handle, NULL, 2) ? handle : 0;
     }
-    // CERT_STORE_PROV_SYSTEM_A/W, CURRENT_USER and LOCAL_MACHINE.
+    // CERT_STORE_PROV_SYSTEM_A/W, CURRENT_USER and LOCAL_MACHINE. The other
+    // stores of Windows exist but hold nothing.
     u32 location = flags >> 16;
     if ((provider != 9 && provider != 10) || !name || crypt ||
-        (location != 1 && location != 2) || (flags & 0xffff & ~0xc001u))
+        (location != 1 && location != 2) || (flags & 0xffff & ~0xd205u))
         return error(50);
-    for (unsigned i = 0; i <= 4; ++i) {
-        unsigned ch = provider == 10 ? ((const u16 *)name)[i] : ((const u8 *)name)[i];
-        if (ch >= 'a' && ch <= 'z') ch -= 32;
-        if (ch != (unsigned)"ROOT"[i]) return error(2);
+    static const char *const stores[] = {"ROOT", "AUTHROOT", "MY", "CA", "TRUST", "DISALLOWED",
+                                         "TRUSTEDPUBLISHER", "TRUSTEDPEOPLE", "ADDRESSBOOK"};
+    u32 which = 0;
+    for (; which < sizeof stores / sizeof *stores; ++which) {
+        unsigned i = 0, ch;
+        do {
+            ch = provider == 10 ? ((const u16 *)name)[i] : ((const u8 *)name)[i];
+            if (ch >= 'a' && ch <= 'z') ch -= 32;
+        } while (ch == (u8)stores[which][i] && stores[which][i++]);
+        if (!ch && !stores[which][i ? i - 1 : 0]) break;
     }
+    if (which == sizeof stores / sizeof *stores) return error(2);
     Object *obj = malloc(sizeof *obj);
     if (!obj) return error(NO_MEMORY);
     obj->bytes = NULL;
     uintptr_t store;
-    return publish(obj, &store, NULL, 10) ? store : 0;
+    return publish(obj, &store, NULL, which < 2 ? 10 : 11) ? store : 0;
 }
 
 typedef struct StoreContext {
@@ -225,6 +235,23 @@ int WIN(CertAddCertificateContextToStore, 16)
 CertAddCertificateContextToStore(uintptr_t handle, ContextPointer c, u32 disposition, ContextPointer *out) {
     if (!c) return error(BAD_ARGUMENT);
     return CertAddEncodedCertificateToStore(handle, c->encoding, c->encoded, c->size, disposition, out);
+}
+
+// A link shares the certificate, which nothing here can change.
+int WIN(CertAddCertificateLinkToStore, 16)
+CertAddCertificateLinkToStore(uintptr_t handle, ContextPointer c, u32 disposition, ContextPointer *out) {
+    return CertAddCertificateContextToStore(handle, c, disposition, out);
+}
+
+// Every store is already in its final state: the system stores are fixed and
+// a memory store has nothing behind it. A change event is never signaled.
+int WIN(CertControlStore, 16) CertControlStore(uintptr_t handle, u32 flags, u32 control, const void *value) {
+    (void)value;
+    Object *store = acquire(handle, 1, 0);
+    if (!store) return error(INVALID_HANDLE);
+    drop(store);
+    if (flags & ~3u) return error(BAD_ARGUMENT);
+    return (control >= 1 && control <= 5) || error(50);
 }
 
 // Return only immutable built-in trust data. Memory stores cannot

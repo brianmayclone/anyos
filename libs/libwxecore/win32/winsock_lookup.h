@@ -18,7 +18,6 @@ typedef struct {
     void *blob;
 } QuerySet;
 _Static_assert(sizeof(QuerySet) == 120, "WSAQUERYSETW");
-IMPORT unsigned WxeNetworkInfo(unsigned, void *);
 
 enum { NS_NLA = 15, LUP_RETURN_NAME = 0x10, LOOKUPS = 32, WSA_E_NO_MORE = 10110, WSASERVICE_NOT_FOUND = 10108 };
 #define LOOKUP_TAG ((uintptr_t)0x5b00000000)

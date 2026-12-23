@@ -553,6 +553,34 @@ uint32_t wxe_tls_crl(Bytes bytes, AuthTime now, const Certificate *issuer,
     return check_crl(bytes, now, issuer, subject, NULL, uri, is_ca);
 }
 
+// ---- Single certificates for the chain functions of crypt32
+// Microsoft PKI repository, MicRooCerAut_2010-06-23.crt and
+// MicRooCerAut2011_2011_03_22.crt. Only an exact DER match can be an anchor.
+static const uint8_t root_hashes[2][32] = {
+    {0xdf, 0x54, 0x5b, 0xf9, 0x19, 0xa2, 0x43, 0x9c, 0x36, 0x98, 0x3b, 0x54, 0xcd, 0xfc, 0x90, 0x3d,
+     0xfa, 0x4f, 0x37, 0xd3, 0x99, 0x6d, 0x8d, 0x84, 0xb4, 0xc3, 0x1e, 0xec, 0x6f, 0x3c, 0x16, 0x3e},
+    {0x84, 0x7d, 0xf6, 0xa7, 0x84, 0x97, 0x94, 0x3f, 0x27, 0xfc, 0x72, 0xeb, 0x93, 0xf9, 0xa6, 0x37,
+     0x32, 0x0a, 0x02, 0xb5, 0x61, 0xd0, 0xa9, 0x1b, 0x09, 0xe8, 0x7a, 0x78, 0x07, 0xed, 0x7c, 0x61}};
+
+// 1 for the root of 2010, 2 for that of 2011, 0 for any other certificate.
+int wxe_code_root(Bytes bytes, Certificate *cert) {
+    uint8_t fingerprint[32];
+    hash(bytes, fingerprint);
+    for (int i = 0; i < 2; ++i)
+        if (!memcmp(fingerprint, root_hashes[i], sizeof fingerprint))
+            return certificate(bytes, cert) && usage(cert, 0, 1) && certificate_signature(cert, cert) ? i + 1 : 0;
+    return 0;
+}
+int wxe_code_certificate(Bytes bytes, Certificate *cert, int timestamp, int authority) {
+    return certificate(bytes, cert) && usage(cert, timestamp, authority);
+}
+int wxe_code_issued(const Certificate *child, const Certificate *parent) {
+    return child != parent && certificate_signature(child, parent);
+}
+uint32_t wxe_code_crl(Bytes bytes, AuthTime now, const Certificate *issuer, const Certificate *subject) {
+    return equal(subject->issuer, issuer->subject) ? revocation(bytes, now, issuer, subject, NULL) : AUTH_OFFLINE;
+}
+
 // A signed catalog authenticates the list itself. Matching a member to
 // external file data requires a separate digest comparison by the caller.
 int wxe_catalog_v2(Bytes fields, Bytes *attrs, Bytes *members) {
@@ -611,17 +639,12 @@ static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const 
     AuthTime at;
     if (!timestamp_token(&msg, &tsa, &time) || !parse_time(time, 0, 1, &at))
         return AUTH_BAD_TIMESTAMP;
-    // Microsoft PKI repository, MicRooCerAut_2010-06-23.crt. Only a
-    // separately provisioned exact DER match can anchor these chains.
-    static const uint8_t root_hash[32] = {
-        0xdf, 0x54, 0x5b, 0xf9, 0x19, 0xa2, 0x43, 0x9c, 0x36, 0x98, 0x3b, 0x54, 0xcd, 0xfc, 0x90, 0x3d,
-        0xfa, 0x4f, 0x37, 0xd3, 0x99, 0x6d, 0x8d, 0x84, 0xb4, 0xc3, 0x1e, 0xec, 0x6f, 0x3c, 0x16, 0x3e};
     if (!store || !store->root.n)
         return AUTH_UNTRUSTED_ROOT;
     uint8_t fingerprint[32];
     hash(store->root, fingerprint);
     Certificate root;
-    if (memcmp(fingerprint, root_hash, sizeof fingerprint) || !certificate(store->root, &root) ||
+    if (memcmp(fingerprint, root_hashes[0], sizeof fingerprint) || !certificate(store->root, &root) ||
         !valid_at(&root, store->now) || !valid_at(&root, at) || !usage(&root, 0, 1) ||
         !certificate_signature(&root, &root))
         return AUTH_UNTRUSTED_ROOT;
@@ -637,11 +660,8 @@ static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const 
     if (!certificate(msg.issuer, &issuing))
         return AUTH_BAD_CHAIN;
     if (!equal(issuing.issuer, root.subject) && store->root2011.n) {
-        static const uint8_t hash2011[32] = {
-            0x84, 0x7d, 0xf6, 0xa7, 0x84, 0x97, 0x94, 0x3f, 0x27, 0xfc, 0x72, 0xeb, 0x93, 0xf9, 0xa6, 0x37,
-            0x32, 0x0a, 0x02, 0xb5, 0x61, 0xd0, 0xa9, 0x1b, 0x09, 0xe8, 0x7a, 0x78, 0x07, 0xed, 0x7c, 0x61};
         hash(store->root2011, fingerprint);
-        if (memcmp(fingerprint, hash2011, sizeof fingerprint) || !certificate(store->root2011, &other) ||
+        if (memcmp(fingerprint, root_hashes[1], sizeof fingerprint) || !certificate(store->root2011, &other) ||
             !valid_at(&other, store->now) || !valid_at(&other, at) || !usage(&other, 0, 1) ||
             !certificate_signature(&other, &other))
             return AUTH_UNTRUSTED_ROOT;

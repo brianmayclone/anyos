@@ -79,15 +79,16 @@ static unsigned references;
 #include "win32/winsock32.h"
 #endif
 
-#if !defined(_M_IX86) && !defined(WXE_HOST_TEST)
+#ifndef WXE_HOST_TEST
 // Winsock events are ordinary unnamed manual-reset events. Keep the handle
 // pointer-sized so socket and non-socket waiters can share the dispatcher.
-IMPORT uintptr_t CreateEventW(void *, int, int, const Unit *);
-IMPORT int ResetEvent(uintptr_t);
-IMPORT int CloseHandle(uintptr_t);
-IMPORT unsigned WaitForMultipleObjectsEx(unsigned, const uintptr_t *, int, unsigned, int);
+IMPORT uintptr_t API CreateEventW(void *, int, int, const Unit *);
+IMPORT int API ResetEvent(uintptr_t);
+IMPORT int API CloseHandle(uintptr_t);
+IMPORT unsigned API WaitForMultipleObjectsEx(unsigned, const uintptr_t *, int, unsigned, int);
+IMPORT uintptr_t API CreateThread(const void *, uintptr_t, unsigned (API *)(void *), void *, unsigned, unsigned *);
 
-uintptr_t WSACreateEvent(void) {
+uintptr_t API WSACreateEvent(void) {
     if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) {
         SetLastError(WSANOTINITIALISED);
         return 0;
@@ -95,9 +96,9 @@ uintptr_t WSACreateEvent(void) {
     return CreateEventW(NULL, 1, 0, NULL);
 }
 
-int WSASetEvent(uintptr_t event) { return SetEvent(event); }
-int WSAResetEvent(uintptr_t event) { return ResetEvent(event); }
-int WSACloseEvent(uintptr_t event) {
+int API WSASetEvent(uintptr_t event) { return SetEvent(event); }
+int API WSAResetEvent(uintptr_t event) { return ResetEvent(event); }
+int API WSACloseEvent(uintptr_t event) {
     enter_endpoints();
     for (unsigned i = 0; i < SOCKET_COUNT; ++i)
         if (endpoints[i].watch.event == event) endpoints[i].watch = (NetworkWatch){0};
@@ -105,33 +106,17 @@ int WSACloseEvent(uintptr_t event) {
     return CloseHandle(event);
 }
 
-int WSAEventSelect(Socket h, uintptr_t event, unsigned mask) {
-    if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) return socket_error(WSANOTINITIALISED);
-    if ((mask && !event) || (mask & ~(FD_READ | FD_WRITE | FD_ACCEPT | FD_CONNECT | FD_CLOSE)))
-        return socket_error(WSAEINVAL);
-    enter_endpoints();
-    Endpoint *s = &endpoints[h & (SOCKET_COUNT - 1)];
-    if (!h || h != s->handle || s->fd == UINT32_MAX) {
-        leave_endpoints();
-        return socket_error(10038);
-    }
-    if (mask && !s->nonblock) {
-        if (inet_call(12, s->fd, 1, 0, 0, 0)) {
-            leave_endpoints();
-            return -1;
-        }
-        s->nonblock = 1;
-    }
-    s->watch = (NetworkWatch){.event = mask ? event : 0, .interest = mask, .armed = mask};
-    leave_endpoints();
-    return 0;
-}
-
 // Called with the socket generation pinned. The kernel reports hangup
 // after buffered bytes drain, so EOF cannot create a spurious FD_READ.
 static void sample_network(Endpoint *s) {
     NetworkWatch *w = &s->watch;
     unsigned armed = w->armed;
+    if ((armed & FD_ADDRESS_LIST_CHANGE) && s->address && current_address() != s->address) {
+        w->armed &= ~FD_ADDRESS_LIST_CHANGE;
+        w->record.mask |= FD_ADDRESS_LIST_CHANGE;
+        SetEvent(w->event);
+    }
+    armed &= ~FD_ADDRESS_LIST_CHANGE;
     if (!armed) return;
     unsigned interest = (armed & (FD_READ | FD_CLOSE | FD_ACCEPT) ? 1 : 0) |
                         (armed & (FD_WRITE | FD_CONNECT) ? 4 : 0);
@@ -157,7 +142,68 @@ static void sample_network(Endpoint *s) {
     SetEvent(w->event);
 }
 
-int WSAEnumNetworkEvents(Socket h, uintptr_t event, NetworkEvents *out) {
+// The event may be waited for with any wait function. One worker samples the
+// selected sockets while there are any.
+static int watching_events;
+static unsigned API watch_worker(void *arg) {
+    (void)arg;
+    for (;;) {
+        unsigned armed = 0, selected = 0;
+        enter_endpoints();
+        for (unsigned i = 0; i < SOCKET_COUNT; ++i) {
+            Endpoint *s = &endpoints[i];
+            if (!s->handle || !s->watch.event || s->fd == UINT32_MAX) continue;
+            sample_network(s);
+            selected = 1;
+            armed |= s->watch.armed;
+        }
+        if (!selected) watching_events = 0;
+        leave_endpoints();
+        if (!selected) return 0;
+        Sleep(armed & ~FD_ADDRESS_LIST_CHANGE ? 8 : 64);
+    }
+}
+static void watch_events(void) {
+    enter_endpoints();
+    int start = !watching_events;
+    watching_events = 1;
+    leave_endpoints();
+    if (!start) return;
+    uintptr_t thread = CreateThread(NULL, 0, watch_worker, NULL, 0, NULL);
+    if (thread) {
+        CloseHandle(thread);
+        return;
+    }
+    enter_endpoints();
+    watching_events = 0;
+    leave_endpoints();
+}
+
+int API WSAEventSelect(Socket h, uintptr_t event, unsigned mask) {
+    if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) return socket_error(WSANOTINITIALISED);
+    if ((mask && !event) || (mask & ~(FD_READ | FD_WRITE | FD_ACCEPT | FD_CONNECT | FD_CLOSE |
+                                       FD_ADDRESS_LIST_CHANGE)))
+        return socket_error(WSAEINVAL);
+    enter_endpoints();
+    Endpoint *s = &endpoints[h & (SOCKET_COUNT - 1)];
+    if (!h || h != s->handle || s->fd == UINT32_MAX) {
+        leave_endpoints();
+        return socket_error(10038);
+    }
+    if (mask && !s->nonblock) {
+        if (inet_call(12, s->fd, 1, 0, 0, 0)) {
+            leave_endpoints();
+            return -1;
+        }
+        s->nonblock = 1;
+    }
+    s->watch = (NetworkWatch){.event = mask ? event : 0, .interest = mask, .armed = mask};
+    leave_endpoints();
+    if (mask) watch_events();
+    return 0;
+}
+
+int API WSAEnumNetworkEvents(Socket h, uintptr_t event, NetworkEvents *out) {
     if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) return socket_error(WSANOTINITIALISED);
     if (!out) return socket_error(WSAEFAULT);
     enter_endpoints();
@@ -195,7 +241,7 @@ static int sample_selected(unsigned count, const uintptr_t *events) {
 }
 
 
-unsigned WSAWaitForMultipleEvents(unsigned count, const uintptr_t *events, int all,
+unsigned API WSAWaitForMultipleEvents(unsigned count, const uintptr_t *events, int all,
                                   unsigned timeout, int alertable) {
     if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) {
         SetLastError(WSANOTINITIALISED);

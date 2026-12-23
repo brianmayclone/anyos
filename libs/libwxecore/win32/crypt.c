@@ -212,64 +212,6 @@ static int save(Object *obj, const SignedData *info, int embedded) {
     return 1;
 }
 
-int WIN(CryptQueryObject, 44) CryptQueryObject(u32 object_type, const void *input, u32 requested_content,
-                                               u32 requested_format, u32 flags, u32 *encoding, u32 *content,
-                                               u32 *format, uintptr_t *store, uintptr_t *message, const void **context) {
-    if (store)
-        *store = 0;
-    if (message)
-        *message = 0;
-    if (context)
-        *context = NULL;
-    if (!input || (object_type != FILE_OBJECT && object_type != BLOB_OBJECT) || flags ||
-        (store && store == message))
-        return error(BAD_ARGUMENT);
-    if (!(requested_format & (1u << BINARY)) || !(requested_content & ((1u << SIGNED) | (1u << EMBEDDED))))
-        return error(NO_MATCH);
-    Blob file = {0, NULL};
-    const Blob *source = input;
-    if (object_type == FILE_OBJECT) {
-        u32 code = load_file(input, &file, 128 * 1024 * 1024u);
-        if (code) {
-            free(file.data);
-            return error(code);
-        }
-        source = &file;
-    }
-    u32 kind = 0;
-    SignedData info;
-    if (source->data && source->count) {
-        Bytes bytes = {source->data, source->count};
-        if ((requested_content & (1u << EMBEDDED)) && pe_signed_data(bytes, &info))
-            kind = EMBEDDED;
-        else if ((requested_content & (1u << SIGNED)) && signed_data(bytes, 0, &info))
-            kind = SIGNED;
-    }
-    Object *obj = NULL;
-    if (kind && (store || message)) {
-        obj = malloc(sizeof *obj);
-        if (!obj || !save(obj, &info, kind == EMBEDDED)) {
-            free(file.data);
-            if (!obj)
-                return error(NO_MEMORY);
-            free(obj);
-            return 0;
-        }
-    }
-    free(file.data);
-    if (!kind)
-        return error(NO_MATCH);
-    if (obj && !publish(obj, store, message, 0))
-        return 0;
-    if (encoding)
-        *encoding = ENCODING;
-    if (content)
-        *content = kind;
-    if (format)
-        *format = BINARY;
-    return 1;
-}
-
 // CryptMsgGetParam returns a single caller-owned allocation. Compute the
 // size first and place pointers inside that allocation only on a second
 // pass. The parsed DER belongs to an immutable, retained message.
@@ -471,17 +413,42 @@ static u32 parameter(const SignedData *info, u32 param, u32 index, Buffer *out) 
         scalar = info->certificate_count;
         break;
     case 30:
-        scalar = 1;
-        break; // SignedData v1
+        scalar = info->version;
+        break;
     case 29:
         src = info->encoded;
         break;
+    case 2: { // CMSG_CONTENT_PARAM: an octet string without its header, anything else as it is
+        Bytes wrapped = info->content, inner, octets;
+        if (wrapped.n && der(&wrapped, 0xa0, &inner, NULL)) {
+            Bytes all = inner;
+            src = der(&inner, 4, &octets, NULL) && !inner.n ? octets : all;
+        }
+        if (!src.n) return 0;
+        break;
+    }
+    case 4: // CMSG_INNER_CONTENT_TYPE_PARAM
+        put_oid(out, info->content_id);
+        return 0;
+    case 7: { // CMSG_SIGNER_CERT_INFO_PARAM
+        if (index >= info->signer_count) return BAD_INDEX;
+        Bytes signers = info->signers;
+        Signer signer;
+        for (u32 i = 0; i <= index; i++)
+            if (!signer_info(&signers, &signer)) return BAD_MSG;
+        CertInfo *cert = reserve(out, sizeof *cert);
+        if (cert) *cert = (CertInfo){0};
+        put_blob(out, cert ? &cert->serial : NULL, signer.serial, 1);
+        put_blob(out, cert ? &cert->issuer : NULL, signer.issuer, 0);
+        return 0;
+    }
     case 12: {
         if (index >= info->certificate_count)
             return BAD_INDEX;
         Bytes certs = info->certificates;
-        for (u32 i = 0; i <= index; i++)
-            der(&certs, 0x30, NULL, &src);
+        for (u32 i = 0; i <= index;)
+            if (der(&certs, 0x30, NULL, &src)) i++;
+            else der(&certs, certs.p[0], NULL, NULL);
         break;
     }
     case 6:
@@ -695,44 +662,6 @@ static int opus_type(const char *type) {
     for (u32 i = 0; i < sizeof id; i++)
         if (type[i] != id[i])
             return 0;
-    return 1;
-}
-
-int WIN(CryptDecodeObject, 28)
-    CryptDecodeObject(u32 encoding, const char *type, const u8 *data, u32 count, u32 flags,
-                      void *buffer, u32 *size) {
-    if (!size || !type || !data || !count || count > ENCODED_LIMIT)
-        return error(BAD_ARGUMENT);
-    if (!(encoding & ENCODING) || !opus_type(type))
-        return error(2); // No decoder registered for this type.
-    if (flags & ~15u)
-        return error(50);
-    const u32 corrupt = 0x80093103; // CRYPT_E_ASN1_CORRUPT
-    Bytes input = {data, count}, sequence;
-    if (!der(&input, 0x30, &sequence, NULL) || input.n)
-        return error(corrupt);
-    SpcValue fields[3] = {0};
-    for (u32 i = 0; i < 3 && sequence.n; i++) {
-        if (sequence.p[0] != 0xa0 + i)
-            continue;
-        Bytes value;
-        if (!der(&sequence, 0xa0 + i, &value, NULL) ||
-            !(i ? spc_link(value, &fields[i]) : spc_string(value, &fields[i])))
-            return error(corrupt);
-    }
-    if (sequence.n)
-        return error(corrupt);
-    Buffer probe = {NULL, 0};
-    put_opus(&probe, fields);
-    if (buffer && *size < probe.used) {
-        *size = probe.used;
-        return error(MORE_DATA);
-    }
-    if (buffer) {
-        Buffer output = {buffer, 0};
-        put_opus(&output, fields);
-    }
-    *size = probe.used;
     return 1;
 }
 
@@ -988,5 +917,57 @@ int WIN(CryptHashPublicKeyInfo, 28)
     kind->update(&context.vtable, encoded, der_length(body));
     kind->out(&context.vtable, hash);
     free(encoded);
+    return 1;
+}
+
+#include "cert_query.h"
+#include "cms_verify.h"
+
+int WIN(CryptDecodeObject, 28)
+    CryptDecodeObject(u32 encoding, const char *type, const u8 *data, u32 count, u32 flags,
+                      void *buffer, u32 *size) {
+    if (!size || !type || !data || !count || count > ENCODED_LIMIT)
+        return error(BAD_ARGUMENT);
+    u32 kind = decoder(type);
+    if (!(encoding & ENCODING) || (!kind && !opus_type(type)))
+        return error(2); // No decoder registered for this type.
+    if (flags & ~15u)
+        return error(50);
+    if (kind) {
+        Buffer probe = {NULL, 0};
+        if (!put_decoded(&probe, kind, (Bytes){data, count})) return error(ASN1_CORRUPT);
+        u32 room = *size;
+        *size = probe.used;
+        if (!buffer) return 1;
+        if (room < probe.used) return error(MORE_DATA);
+        Buffer output = {buffer, 0};
+        return put_decoded(&output, kind, (Bytes){data, count});
+    }
+    const u32 corrupt = 0x80093103; // CRYPT_E_ASN1_CORRUPT
+    Bytes input = {data, count}, sequence;
+    if (!der(&input, 0x30, &sequence, NULL) || input.n)
+        return error(corrupt);
+    SpcValue fields[3] = {0};
+    for (u32 i = 0; i < 3 && sequence.n; i++) {
+        if (sequence.p[0] != 0xa0 + i)
+            continue;
+        Bytes value;
+        if (!der(&sequence, 0xa0 + i, &value, NULL) ||
+            !(i ? spc_link(value, &fields[i]) : spc_string(value, &fields[i])))
+            return error(corrupt);
+    }
+    if (sequence.n)
+        return error(corrupt);
+    Buffer probe = {NULL, 0};
+    put_opus(&probe, fields);
+    if (buffer && *size < probe.used) {
+        *size = probe.used;
+        return error(MORE_DATA);
+    }
+    if (buffer) {
+        Buffer output = {buffer, 0};
+        put_opus(&output, fields);
+    }
+    *size = probe.used;
     return 1;
 }

@@ -325,11 +325,20 @@ __declspec(dllexport) int StrCmpNW(const u16 *a, const u16 *b, int n) {
 __declspec(dllimport) uintptr_t CreateToolhelp32Snapshot(u32, u32);
 __declspec(dllimport) int Process32FirstW(uintptr_t, void *);
 __declspec(dllimport) int Process32NextW(uintptr_t, void *);
+__declspec(dllimport) int Thread32First(uintptr_t, void *);
+__declspec(dllimport) int Thread32Next(uintptr_t, void *);
+__declspec(dllimport) uintptr_t OpenProcess(u32, int, u32);
+__declspec(dllimport) u32 WxeNtQuerySystemInformation(u32, void *, u32, u32 *);
 #else
 uintptr_t API CreateToolhelp32Snapshot(u32, u32);
 int API Process32FirstW(uintptr_t, void *);
 int API Process32NextW(uintptr_t, void *);
+int API Thread32First(uintptr_t, void *);
+int API Thread32Next(uintptr_t, void *);
+uintptr_t API OpenProcess(u32, int, u32);
+#define WxeNtQuerySystemInformation(class, out, bytes, used) wxe_call(0x11, class, U(out), bytes, U(used))
 #endif
+int API GetProcessTimes(uintptr_t, uint64_t *, uint64_t *, uint64_t *, uint64_t *);
 typedef struct {
     u32 size, usage, pid;
     uintptr_t heap;
@@ -355,3 +364,93 @@ int WIN(K32EnumProcesses, 12) K32EnumProcesses(u32 *ids, u32 bytes, u32 *used) {
 #ifdef _M_IX86
 int WIN(EnumProcesses, 12) EnumProcesses(u32 *ids, u32 bytes, u32 *used) { return K32EnumProcesses(ids, bytes, used); }
 #endif
+
+// ---- System information
+typedef struct {
+    u32 next, thread_count;
+    uint64_t private_working_set;
+    u32 hard_faults, thread_peak;
+    uint64_t cycles, created, user, kernel;
+    u16 name_bytes, name_capacity;
+    u16 *name;
+    int priority;
+    uintptr_t pid, parent;
+    u32 handles, session;
+    uintptr_t key, virtual_peak, virtual_size;
+    u32 faults;
+    uintptr_t working_set_peak, working_set, quota[4], pagefile, pagefile_peak, private_pages;
+    uint64_t io[6];
+} SystemProcess;
+typedef struct {
+    uint64_t kernel, user, created;
+    u32 wait;
+    uintptr_t start, pid, tid;
+    int priority, base;
+    u32 switches, state, reason;
+} SystemThread;
+typedef struct { u32 size, usage, tid, pid; int priority, delta; u32 flags; } ThreadEntry;
+_Static_assert(sizeof(SystemProcess) == (sizeof(void *) == 4 ? 184 : 256) &&
+               sizeof(SystemThread) == (sizeof(void *) == 4 ? 64 : 80), "SYSTEM_PROCESS_INFORMATION");
+
+// SystemProcessInformation: the processes and threads that Tool Help shows,
+// each process followed by its threads and its name. Memory and I/O figures
+// stay zero, and the state of a thread is unknown (7).
+static u32 system_processes(uint8_t *out, u32 bytes, u32 *used) {
+    uintptr_t list = CreateToolhelp32Snapshot(6, 0);
+    if (list == UINTPTR_MAX) return 0xc0000022u;
+    ProcessEntry entry = {.size = sizeof entry};
+    SystemProcess *last = NULL;
+    u32 need = 0;
+    for (int more = Process32FirstW(list, &entry); more; more = Process32NextW(list, &entry)) {
+        ThreadEntry t = {.size = sizeof t};
+        u32 start = need, count = 0, length = 0;
+        while (entry.name[length]) ++length;
+        for (int go = Thread32First(list, &t); go; go = Thread32Next(list, &t)) {
+            if (t.pid != entry.pid) continue;
+            u32 at = start + sizeof(SystemProcess) + count++ * sizeof(SystemThread);
+            if (at + sizeof(SystemThread) <= bytes)
+                *(SystemThread *)(out + at) = (SystemThread){.pid = t.pid, .tid = t.tid, .priority = t.priority,
+                                                             .base = t.priority, .state = 7};
+        }
+        u32 text = start + sizeof(SystemProcess) + count * sizeof(SystemThread);
+        need = (text + 2 * (length + 1) + 7) & ~7u;
+        if (need > bytes) continue;
+        SystemProcess *p = (SystemProcess *)(out + start);
+        *p = (SystemProcess){.thread_count = count, .thread_peak = count, .name = (u16 *)(out + text),
+                             .name_bytes = (u16)(2 * length), .name_capacity = (u16)(2 * (length + 1)),
+                             .priority = entry.priority, .pid = entry.pid, .parent = entry.parent, .session = 1};
+        for (u32 i = 0; i <= length; ++i) p->name[i] = entry.name[i];
+        uintptr_t process = OpenProcess(0x1000, 0, entry.pid); // Query limited information
+        if (process) {
+            uint64_t ended;
+            GetProcessTimes(process, &p->created, &ended, &p->kernel, &p->user);
+            dispatch_close(process);
+        }
+        if (last) last->next = (u32)((uint8_t *)p - (uint8_t *)last);
+        last = p;
+    }
+    dispatch_close(list);
+    if (used) *used = need;
+    return need > bytes ? 0xc0000004u : 0; // STATUS_INFO_LENGTH_MISMATCH
+}
+
+u32 WIN(NtQuerySystemInformation, 16) NtQuerySystemInformation(u32 class, void *out, u32 bytes, u32 *used) {
+    if (class == 5) return system_processes(out, out ? bytes : 0, used);
+#ifdef _M_IX86
+    if (!class) { // SystemBasicInformation has narrow addresses here.
+        u32 wide[16], all;
+        if (used) *used = 44;
+        if (bytes != 44) return 0xc0000004u;
+        u32 status = WxeNtQuerySystemInformation(0, wide, sizeof wide, &all);
+        if (status) return status;
+        u32 *info = out;
+        for (u32 i = 0; i < 7; ++i) info[i] = wide[i];
+        info[7] = wide[8];
+        info[8] = 0x7ffeffff;
+        info[9] = wide[12];
+        info[10] = wide[14] & 255;
+        return 0;
+    }
+#endif
+    return WxeNtQuerySystemInformation(class, out, bytes, used);
+}

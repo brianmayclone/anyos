@@ -8,11 +8,10 @@ IMPORT int WxeInetCall(unsigned, unsigned, const uintptr_t *);
 #endif
 typedef uintptr_t Socket;
 enum { SOCKET_COUNT = 128 };
-#ifndef _M_IX86
-// Win64 Winsock network-event records are independent of the manual-reset
+// Winsock network-event records are independent of the manual-reset
 // event. Only an enumeration clears a record. A read/accept call rearms its
 // bit, while FD_WRITE is rearmed after a would-block result.
-enum { FD_READ = 1, FD_WRITE = 2, FD_ACCEPT = 8, FD_CONNECT = 16, FD_CLOSE = 32 };
+enum { FD_READ = 1, FD_WRITE = 2, FD_ACCEPT = 8, FD_CONNECT = 16, FD_CLOSE = 32, FD_ADDRESS_LIST_CHANGE = 512 };
 typedef struct {
     int mask, errors[10];
 } NetworkEvents;
@@ -21,16 +20,14 @@ typedef struct {
     unsigned interest, armed;
     NetworkEvents record;
 } NetworkWatch;
-#endif
 typedef struct {
     Socket handle;
     unsigned fd;
     int kind, nonblock;
     Socket port, key;
     unsigned modes, listening;
-#ifndef _M_IX86
     NetworkWatch watch;
-#endif
+    unsigned address; // the address when SIO_ADDRESS_LIST_CHANGE was requested
 } Endpoint;
 static Endpoint endpoints[SOCKET_COUNT];
 static unsigned endpoint_serial;
@@ -110,12 +107,10 @@ static int socket_op(Socket h, unsigned op, uintptr_t a, uintptr_t b, uintptr_t 
         leave_endpoints();
         return socket_error(10038);
     }
-#ifndef _M_IX86
     if (op == 12 && !a && s->watch.interest) {
         leave_endpoints();
         return socket_error(WSAEINVAL);
     }
-#endif
     unsigned fd = s->fd;
     if (op == 3) s->handle = 0;
     leave_endpoints();
@@ -130,7 +125,6 @@ static int socket_op(Socket h, unsigned op, uintptr_t a, uintptr_t b, uintptr_t 
         }
         leave_endpoints();
     }
-#ifndef _M_IX86
     unsigned rearm = op == 1 ? FD_ACCEPT : op == 17 ? FD_READ :
                      op == 20 && status < 0 && GetLastError() == 10035 ? FD_WRITE : 0;
     if (rearm) {
@@ -138,7 +132,6 @@ static int socket_op(Socket h, unsigned op, uintptr_t a, uintptr_t b, uintptr_t 
         if (s->handle == h) s->watch.armed |= (s->watch.interest & rearm);
         leave_endpoints();
     }
-#endif
     return status;
 }
 
@@ -205,6 +198,13 @@ int API bind(Socket h, const void *addr, int len) {
 }
 int API connect(Socket h, const void *addr, int len) {
     return socket_op(h, 4, (uintptr_t)addr, len, 0, 0);
+}
+// No protocol here carries user data or a quality of service on connect.
+int API WSAConnect(Socket h, const void *addr, int len, const void *caller, void *callee,
+                   const void *quality, const void *group) {
+    (void)quality; (void)group;
+    if (caller || callee) return socket_error(10045);
+    return connect(h, addr, len);
 }
 int API listen(Socket h, int backlog) {
     return socket_op(h, 13, backlog > 0 ? backlog : 1, 0, 0, 0);
@@ -399,6 +399,9 @@ static int API disconnect_ex(Socket h, uintptr_t *overlap, unsigned flags, unsig
 }
 
 #ifndef _M_IX86
+IMPORT uintptr_t CreateThread(const void *, uintptr_t, unsigned (*)(void *), void *, unsigned, unsigned *);
+IMPORT int CloseHandle(uintptr_t);
+IMPORT int ResetEvent(uintptr_t);
 #include "winsock_accept.h"
 // IPv4 accepts with no initial read. The first 16 bytes of each
 // provider-owned address slot are reserved, followed by a sockaddr_in.
@@ -479,6 +482,42 @@ static int extension(Socket h, const void *input, unsigned in_size, void *output
     return socket_error(10045);
 }
 
+IMPORT void API Sleep(unsigned);
+#ifdef _M_IX86
+#define WxeNetworkInfo(cmd, out) wxe_call(0x2ae, cmd, (uintptr_t)(out), 0, 0)
+#else
+IMPORT unsigned WxeNetworkInfo(unsigned, void *);
+#endif
+static unsigned current_address(void) {
+    uint8_t live[24];
+    unsigned address = 0;
+    if (!WxeNetworkInfo(0, live)) __builtin_memcpy(&address, live, 4);
+    return address;
+}
+// Completes when the local address changes. A nonblocking socket reports
+// WSAEWOULDBLOCK and later records FD_ADDRESS_LIST_CHANGE.
+static int address_change(Socket h) {
+    unsigned address = current_address();
+    enter_endpoints();
+    Endpoint *s = &endpoints[h & (SOCKET_COUNT - 1)];
+    int valid = h && s->handle == h, nonblock = s->nonblock;
+    if (valid && nonblock) {
+        s->address = address;
+        s->watch.armed |= s->watch.interest & FD_ADDRESS_LIST_CHANGE;
+    }
+    leave_endpoints();
+    if (!valid) return socket_error(10038);
+    if (nonblock) return socket_error(10035);
+    while (current_address() == address) {
+        Sleep(250);
+        enter_endpoints();
+        valid = s->handle == h;
+        leave_endpoints();
+        if (!valid) return socket_error(10004); // WSAEINTR
+    }
+    return 0;
+}
+
 int API WSAIoctl(Socket h, unsigned code, void *input, unsigned in_size,
                  void *output, unsigned out_size, unsigned *bytes, void *overlapped, void *callback) {
     if (overlapped || callback) return socket_error(10045);
@@ -493,6 +532,7 @@ int API WSAIoctl(Socket h, unsigned code, void *input, unsigned in_size,
         return 0;
     }
 #endif
+    if (code == 0x28000017) return address_change(h); // SIO_ADDRESS_LIST_CHANGE
     if (code == 0x98000004) { // SIO_KEEPALIVE_VALS
         unsigned values[3];
         if (!input || in_size < sizeof values) return socket_error(WSAEFAULT);

@@ -39,42 +39,52 @@ static int tls_details(AuthCertificate *c, Bytes *uri) {
     return uri ? uri->n != 0 : crl_sign && c->key_id.n;
 }
 
-static u32 tls_fetch_crl(Bytes uri, AuthTime now, const AuthCertificate *issuer,
-                         const AuthCertificate *subject, int ca, u32 budget) {
-    if (!budget || uri.n <= 8 || uri.n > 512 || memcmp(uri.p, "http://", 7)) return AUTH_OFFLINE;
+// Fetch a public file over plain HTTP. Its content is untrusted.
+static Bytes tls_download(Bytes uri, u32 limit, u32 budget) {
+    const Bytes none = {0};
+    if (!budget || uri.n <= 8 || uri.n > 512 || memcmp(uri.p, "http://", 7)) return none;
     u16 url[513];
     for (u32 i = 0; i < uri.n; ++i) {
         u8 c = uri.p[i];
         if (i >= 7 && !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
-            (c >= 'A' && c <= 'Z') || c == '/' || c == '.' || c == '-' || c == '_'))
-            return AUTH_OFFLINE;
+            (c >= 'A' && c <= 'Z') || c == '/' || c == '.' || c == '-' || c == '_' || c == '%' || c == '(' || c == ')'))
+            return none;
         url[i] = c;
     }
     url[uri.n] = 0;
     uintptr_t session = InternetOpenW(L"anyOS certificate service", 1, NULL, NULL, 0);
-    if (!session) return AUTH_OFFLINE;
+    if (!session) return none;
     uintptr_t request = 0;
     if (WinHttpSetTimeouts(session, budget, budget, budget, budget))
         request = InternetOpenUrlW(session, url, NULL, 0, 0, 0);
     InternetCloseHandle(session);
-    if (!request) return AUTH_OFFLINE;
-    u32 status = AUTH_OFFLINE, code = 0, size = 4;
+    if (!request) return none;
+    u32 code = 0, size = 4;
+    Bytes result = none;
     if (WinHttpQueryHeaders(request, 0x20000013, NULL, &code, &size, NULL) && code == 200) {
-        const u32 limit = 2 * 1024 * 1024;
         u8 *data = malloc(limit);
-        if (data) {
-            u32 used = 0, n;
-            while (used < limit && InternetReadFile(request, data + used, limit - used, &n)) {
-                if (!n) {
-                    status = wxe_tls_crl((Bytes){data, used}, now, issuer, subject, uri, ca);
-                    break;
-                }
-                used += n;
+        u32 used = 0, n;
+        while (data && used < limit && InternetReadFile(request, data + used, limit - used, &n)) {
+            if (!n) {
+                result = (Bytes){data, used};
+                break;
             }
+            used += n;
+        }
+        if (!result.n) {
             free(data);
+            result = none;
         }
     }
     InternetCloseHandle(request);
+    return result;
+}
+
+static u32 tls_fetch_crl(Bytes uri, AuthTime now, const AuthCertificate *issuer,
+                         const AuthCertificate *subject, int ca, u32 budget) {
+    Bytes data = tls_download(uri, 2 * 1024 * 1024, budget);
+    u32 status = data.n ? wxe_tls_crl(data, now, issuer, subject, uri, ca) : (u32)AUTH_OFFLINE;
+    free((void *)data.p);
     return status;
 }
 

@@ -1063,7 +1063,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "ole32.dll") || equals(name, "oleaut32.dll") || equals(name, "oleacc.dll") ||
          equals(name, "advpack.dll") || equals(name, "setupapi.dll") || equals(name, "netapi32.dll") ||
          equals(name, "msi.dll") || equals(name, "cabinet.dll") || equals(name, "wintrust.dll") ||
-         equals(name, "bcrypt.dll") || equals(name, "bcryptprimitives.dll") ||
+         equals(name, "bcrypt.dll") || equals(name, "ncrypt.dll") || equals(name, "bcryptprimitives.dll") ||
          equals(name, "msdelta.dll") ||
          equals(name, "rstrtmgr.dll") || equals(name, "wtsapi32.dll") ||
          equals(name, "crypt32.dll") || equals(name, "ws2_32.dll") || equals(name, "advapi32.dll") ||
@@ -1078,7 +1078,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "iphlpapi.dll") || equals(name, "winhttp.dll") || equals(name, "secur32.dll") || equals(name, "normaliz.dll") ||
          equals(name, "rpcrt4.dll") ||
          equals(name, "imm32.dll") || equals(name, "version.dll") || equals(name, "comctl32.dll") ||
-         equals(name, "winmm.dll") || equals(name, "winspool.drv") || equals(name, "d3d9.dll") || equals(name, "dwrite.dll") || equals(name, "dwmapi.dll") || equals(name, "uxtheme.dll") || equals(name, "windowscodecs.dll") || equals(name, "uiautomationcore.dll") || equals(name, "ddraw.dll") || equals(name, "dsound.dll") || equals(name, "dinput8.dll") || equals(name, "dxgi.dll") || equals(name, "cfgmgr32.dll") || equals(name, "avifil32.dll") || equals(name, "dpnhpast.dll") ||
+         equals(name, "winmm.dll") || equals(name, "winspool.drv") || equals(name, "d3d9.dll") || equals(name, "dwrite.dll") || equals(name, "dwmapi.dll") || equals(name, "uxtheme.dll") || equals(name, "windowscodecs.dll") || equals(name, "rasapi32.dll") || equals(name, "uiautomationcore.dll") || equals(name, "ddraw.dll") || equals(name, "dsound.dll") || equals(name, "dinput8.dll") || equals(name, "dxgi.dll") || equals(name, "cfgmgr32.dll") || equals(name, "avifil32.dll") || equals(name, "dpnhpast.dll") ||
          equals(name, "atlthunk.dll") || equals(name, "riched20.dll") || equals(name, "gdiplus.dll") ||
          equals(name, "shlwapi.dll") || equals(name, "shcore.dll") ||
          equals(name, "api-ms-win-shcore-scaling-l1-1-1.dll") ||

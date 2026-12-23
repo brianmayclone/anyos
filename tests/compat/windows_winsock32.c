@@ -340,6 +340,46 @@ static void extensions(void) {
 #endif
 }
 
+// Network events reach ordinary wait functions, not only the Winsock one.
+API Handle __stdcall WSACreateEvent(void);
+API int __stdcall WSACloseEvent(Handle);
+API int __stdcall WSAEventSelect(Handle, Handle, U);
+API int __stdcall WSAEnumNetworkEvents(Handle, Handle, int *);
+API U __stdcall WSAWaitForMultipleEvents(U, const Handle *, int, U, int);
+static void network_events(void) {
+    int record[11];
+    U bytes = 7, on = 1;
+    Handle event = WSACreateEvent(), change = CreateEventW(0, 0, 0, 0), udp = socket(2, 2, 0);
+    // SIO_ADDRESS_LIST_CHANGE on a nonblocking socket is pending.
+    if (!event || !change || udp == UINTPTR_MAX || ioctlsocket(udp, 0x8004667e, &on) ||
+        WSAIoctl(udp, 0x28000017, 0, 0, 0, 0, &bytes, 0, 0) != -1 || WSAGetLastError() != 10035 ||
+        WSAEventSelect(udp, change, 512) || WaitForSingleObject(change, 50) != 258 ||
+        WSAEnumNetworkEvents(udp, 0, record) || record[0])
+        ExitProcess(110);
+    Address addr = {2, 0, 0x0100007f, {0}};
+    int len = 16;
+    Handle server = socket(2, 1, 0), client = socket(2, 1, 0);
+    if (bind(server, &addr, 16) || listen(server, 2) || getsockname(server, &addr, &len) ||
+        WSAEventSelect(server, event, 8) || WaitForSingleObject(event, 30) != 258 ||
+        connect(client, &addr, 16) || WaitForSingleObject(event, 1000) ||
+        WSAEnumNetworkEvents(server, event, record) || record[0] != 8 || record[4])
+        ExitProcess(111);
+    Handle peer = accept(server, 0, 0);
+    if (peer == UINTPTR_MAX || WSAEventSelect(peer, event, 1 | 32) || WaitForSingleObject(event, 30) != 258 ||
+        send(client, "A", 1, 0) != 1 || WSAWaitForMultipleEvents(1, &event, 0, 1000, 0) ||
+        WSAEnumNetworkEvents(peer, event, record) || record[0] != 1)
+        ExitProcess(112);
+    on = 0;
+    char c = 0;
+    if (ioctlsocket(peer, 0x8004667e, &on) != -1 || WSAGetLastError() != 10022 ||
+        recv(peer, &c, 1, 0) != 1 || c != 'A' || closesocket(client) || WaitForSingleObject(event, 1000) ||
+        WSAEnumNetworkEvents(peer, event, record) || record[0] != 32)
+        ExitProcess(113);
+    if (WSAEventSelect(peer, 0, 0) || closesocket(peer) || closesocket(server) || closesocket(udp) ||
+        !WSACloseEvent(event) || !CloseHandle(change))
+        ExitProcess(114);
+}
+
 #ifdef _M_IX86
 #include "windows_addrinfo.h"
 #endif
@@ -354,6 +394,7 @@ void mainCRTStartup(void) {
     adapters();
     pending_accept();
 #endif
+    network_events();
     exclusive_bind();
     tcp_buffers();
     exchange(2);
