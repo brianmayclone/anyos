@@ -153,13 +153,16 @@ pub struct TerminalBuffer {
     pub current_bg: u32,
     pub current_attr: u8,
     // ANSI escape sequence parser state
-    pub ansi_state: u8, // 0=Normal, 1=Escape(\x1B), 2=CSI([), 3=OSC(]), 4=CSI ? prefix, 5=DCS
+    // 0=Normal, 1=Escape(\x1B), 2=CSI([), 3=OSC(]), 4=CSI ? prefix, 5=charset,
+    // 6=end of OSC, 7=CSI to ignore, 8=string to ignore
+    pub ansi_state: u8,
     pub ansi_params: [u8; 64],
     pub ansi_param_len: usize,
     // Capture mode: when set, write_char appends to this instead of terminal lines
     pub capture: Option<String>,
     // Cursor visibility
     pub cursor_visible: bool,
+    saved_cursor: SavedCursor,
     // Alternate screen buffer
     pub alt_lines: Option<Vec<Vec<Cell>>>,
     pub alt_soft_wraps: Option<Vec<bool>>,
@@ -195,6 +198,22 @@ pub struct TerminalBuffer {
     pub replies: Vec<u8>,
 }
 
+/// ESC 7: where the cursor is on the screen, and how text looks there.
+#[derive(Clone, Copy)]
+struct SavedCursor {
+    row: usize,
+    col: usize,
+    fg: u32,
+    bg: u32,
+    attr: u8,
+}
+
+impl Default for SavedCursor {
+    fn default() -> Self {
+        SavedCursor { row: 0, col: 0, fg: COLOR_FG, bg: 0, attr: 0 }
+    }
+}
+
 impl TerminalBuffer {
     pub fn new(cols: usize, rows: usize, palette: fn() -> Palette) -> Self {
         let mut lines = Vec::new();
@@ -217,6 +236,7 @@ impl TerminalBuffer {
             ansi_param_len: 0,
             capture: None,
             cursor_visible: true,
+            saved_cursor: SavedCursor::default(),
             alt_lines: None,
             alt_soft_wraps: None,
             alt_cursor_row: 0,
@@ -400,7 +420,7 @@ impl TerminalBuffer {
                 }
                 2 | 4 => {
                     let c = ch as u32;
-                    if (c >= b'0' as u32 && c <= b'9' as u32) || c == b';' as u32 || ch == '?' {
+                    if (0x20..0x40).contains(&c) {
                         return;
                     }
                     self.ansi_state = 0;
@@ -448,11 +468,11 @@ impl TerminalBuffer {
                         self.ansi_state = 5; // charset designation, eat next char
                     }
                     '7' => {
-                        // DECSC — save cursor (simplified)
+                        self.save_cursor();
                         self.ansi_state = 0;
                     }
                     '8' => {
-                        // DECRC — restore cursor (simplified)
+                        self.restore_cursor();
                         self.ansi_state = 0;
                     }
                     'M' => {
@@ -463,6 +483,9 @@ impl TerminalBuffer {
                             self.scroll_region_down();
                         }
                         self.ansi_state = 0;
+                    }
+                    'P' | 'X' | '^' | '_' => {
+                        self.ansi_state = 8; // until ESC \
                     }
                     'c' => {
                         // RIS — full reset
@@ -488,8 +511,12 @@ impl TerminalBuffer {
                     self.ansi_param_len = 0;
                     return;
                 }
-                let c = ch as u32;
-                if (c >= b'0' as u32 && c <= b'9' as u32) || c == b';' as u32 {
+                if matches!(ch, ' '..='/' | '<'..='>') {
+                    // Keyboard protocols, cursor shapes and the like.
+                    self.ansi_state = 7;
+                    return;
+                }
+                if matches!(ch, '0'..='9' | ';' | ':') {
                     if self.ansi_param_len < self.ansi_params.len() {
                         self.ansi_params[self.ansi_param_len] = ch as u8;
                         self.ansi_param_len += 1;
@@ -520,8 +547,24 @@ impl TerminalBuffer {
                 }
                 return;
             }
+            7 => {
+                if !matches!(ch, ' '..='?') {
+                    self.ansi_state = 0;
+                }
+                return;
+            }
+            8 => {
+                if ch == '\x1B' {
+                    self.ansi_state = 1;
+                }
+                return;
+            }
             4 => {
                 // DEC private mode CSI ? ... h/l
+                if matches!(ch, ' '..='/') {
+                    self.ansi_state = 7;
+                    return;
+                }
                 let c = ch as u32;
                 if (c >= b'0' as u32 && c <= b'9' as u32) || c == b';' as u32 {
                     if self.ansi_param_len < self.ansi_params.len() {
@@ -559,48 +602,20 @@ impl TerminalBuffer {
                 let next_tab = next_tab.min(self.cols.saturating_sub(1));
                 self.cursor_col = next_tab;
             }
-            '\n' => {
-                let bot = self.effective_scroll_bottom() + self.scroll_offset;
-                if self.cursor_row == bot {
-                    if self.scroll_top == 0 && self.alt_lines.is_none() {
-                        // Full-screen (no custom scroll region, not alt screen):
-                        // Grow the buffer — keep old top line as scrollback.
-                        self.scroll_offset += 1;
-                        self.cursor_row = bot + 1; // = new visible bottom
-                        self.ensure_line(self.cursor_row);
-                        self.lines[self.cursor_row].clear();
-                    } else {
-                        // Custom scroll region or alt screen: rotate in-place (no scrollback).
-                        self.scroll_region_up();
-                    }
-                } else {
-                    self.cursor_row += 1;
-                    self.ensure_line(self.cursor_row);
-                    if self.cursor_row >= self.scroll_offset + self.visible_rows {
-                        self.scroll_offset = self.cursor_row - self.visible_rows + 1;
-                    }
-                }
+            '\n' | '\x0B' | '\x0C' => {
+                self.line_feed();
                 self.cursor_col = 0;
-                if self.alt_lines.is_none() && self.lines.len() > self.max_scrollback {
-                    let excess = self.lines.len() - self.max_scrollback;
-                    self.lines.drain(0..excess);
-                    if self.soft_wraps.len() >= excess {
-                        self.soft_wraps.drain(0..excess);
-                    } else {
-                        self.soft_wraps.clear();
-                    }
-                    self.cursor_row = self.cursor_row.saturating_sub(excess);
-                    self.scroll_offset = self.scroll_offset.saturating_sub(excess);
-                }
             }
             '\r' => {
                 self.cursor_col = 0;
             }
             '\x08' => {
+                self.leave_wrap();
                 if self.cursor_col > 0 {
                     self.cursor_col -= 1;
                 }
             }
+            '\0'..='\x1F' | '\x7F' => {} // no other control character shows
             _ => {
                 let cw = char_width(ch);
 
@@ -631,6 +646,10 @@ impl TerminalBuffer {
                     }
                 }
 
+                if self.auto_wrap && self.cursor_col >= self.cols {
+                    self.wrap_line();
+                }
+
                 // Wide character: check if we have room for 2 cells
                 if cw == 2 && self.cursor_col + 1 >= self.cols {
                     // Not enough room on this line — wrap to next line
@@ -642,13 +661,7 @@ impl TerminalBuffer {
                         line.push(blank);
                     }
                     line[self.cursor_col] = Cell::blank(self.current_fg, self.current_bg);
-                    self.set_soft_wrap(self.cursor_row, true);
-                    self.cursor_col = 0;
-                    self.cursor_row += 1;
-                    self.ensure_line(self.cursor_row);
-                    if self.cursor_row >= self.scroll_offset + self.visible_rows {
-                        self.scroll_offset = self.cursor_row - self.visible_rows + 1;
-                    }
+                    self.wrap_line();
                 }
 
                 self.ensure_line(self.cursor_row);
@@ -688,37 +701,91 @@ impl TerminalBuffer {
 
                 if !self.auto_wrap {
                     self.cursor_col = self.cursor_col.min(self.cols.saturating_sub(1));
-                } else if self.cursor_col >= self.cols {
-                    self.set_soft_wrap(self.cursor_row, true);
-                    self.cursor_col = 0;
-                    self.cursor_row += 1;
-                    self.ensure_line(self.cursor_row);
-                    if self.cursor_row >= self.scroll_offset + self.visible_rows {
-                        self.scroll_offset = self.cursor_row - self.visible_rows + 1;
-                    }
                 }
             }
         }
     }
 
-    /// Parse CSI numeric params from the raw byte buffer.
-    pub fn parse_csi_params(&self) -> (Vec<u32>, usize) {
-        let params = &self.ansi_params[..self.ansi_param_len];
-        let mut nums = Vec::new();
-        let mut val = 0u32;
-        let mut has_val = false;
-        for &b in params {
-            if b == b';' {
-                nums.push(val);
-                val = 0;
-                has_val = false;
-            } else if b >= b'0' && b <= b'9' {
-                val = val * 10 + (b - b'0') as u32;
-                has_val = true;
+    /// One line down, scrolling at the end of the screen or of the region.
+    fn line_feed(&mut self) {
+        let bot = self.effective_scroll_bottom() + self.scroll_offset;
+        if self.cursor_row == bot {
+            if self.scroll_top == 0 && self.alt_lines.is_none() {
+                // Full-screen (no custom scroll region, not alt screen):
+                // Grow the buffer — keep old top line as scrollback.
+                self.scroll_offset += 1;
+                self.cursor_row = bot + 1; // = new visible bottom
+                self.ensure_line(self.cursor_row);
+                self.lines[self.cursor_row].clear();
+            } else {
+                // Custom scroll region or alt screen: rotate in-place (no scrollback).
+                self.scroll_region_up();
+            }
+        } else {
+            self.cursor_row += 1;
+            self.ensure_line(self.cursor_row);
+            if self.cursor_row >= self.scroll_offset + self.visible_rows {
+                self.scroll_offset = self.cursor_row - self.visible_rows + 1;
             }
         }
-        if has_val || nums.is_empty() {
-            nums.push(val);
+        if self.alt_lines.is_none() && self.lines.len() > self.max_scrollback {
+            let excess = self.lines.len() - self.max_scrollback;
+            self.lines.drain(0..excess);
+            if self.soft_wraps.len() >= excess {
+                self.soft_wraps.drain(0..excess);
+            } else {
+                self.soft_wraps.clear();
+            }
+            self.cursor_row = self.cursor_row.saturating_sub(excess);
+            self.scroll_offset = self.scroll_offset.saturating_sub(excess);
+        }
+    }
+
+    /// The line goes on in the next one.
+    fn wrap_line(&mut self) {
+        self.set_soft_wrap(self.cursor_row, true);
+        self.line_feed();
+        self.cursor_col = 0;
+    }
+
+    /// After the last column the cursor waits behind it: only the next
+    /// character starts a new line. All else happens in the last column.
+    fn leave_wrap(&mut self) {
+        self.cursor_col = self.cursor_col.min(self.cols.saturating_sub(1));
+    }
+
+    fn save_cursor(&mut self) {
+        self.saved_cursor = SavedCursor {
+            row: self.cursor_row.saturating_sub(self.scroll_offset),
+            col: self.cursor_col,
+            fg: self.current_fg,
+            bg: self.current_bg,
+            attr: self.current_attr,
+        };
+    }
+
+    fn restore_cursor(&mut self) {
+        let saved = self.saved_cursor;
+        self.cursor_row = self.scroll_offset + saved.row.min(self.visible_rows.saturating_sub(1));
+        self.cursor_col = saved.col.min(self.cols);
+        self.ensure_line(self.cursor_row);
+        (self.current_fg, self.current_bg, self.current_attr) = (saved.fg, saved.bg, saved.attr);
+    }
+
+    /// Parse CSI numeric params from the raw byte buffer.
+    pub fn parse_csi_params(&self) -> (Vec<u32>, usize) {
+        let params = core::str::from_utf8(&self.ansi_params[..self.ansi_param_len]).unwrap_or("");
+        let number = |text: &str| text.parse().unwrap_or(0);
+        let mut nums = Vec::new();
+        for param in params.split(';') {
+            // Colours also come as 38:2::r:g:b. Other details behind a colon,
+            // like the kind of an underline, are left out.
+            let mut parts = param.split(':');
+            let first = number(parts.next().unwrap_or(""));
+            nums.push(first);
+            if matches!(first, 38 | 48) {
+                nums.extend(parts.filter(|part| !part.is_empty()).map(number));
+            }
         }
         let count = nums.len();
         (nums, count)
@@ -727,6 +794,9 @@ impl TerminalBuffer {
     /// Dispatch a CSI escape sequence command.
     pub fn dispatch_csi(&mut self, cmd: char) {
         let (nums, num_count) = self.parse_csi_params();
+        if cmd != 'm' {
+            self.leave_wrap();
+        }
 
         // Theme-aware ANSI color palettes
         let (colors, bright) = (self.palette)();
@@ -1177,6 +1247,8 @@ impl TerminalBuffer {
                 // Device Attributes: a VT100 with advanced video.
                 self.replies.extend_from_slice(b"\x1b[?1;2c");
             }
+            's' => self.save_cursor(),
+            'u' => self.restore_cursor(),
             'h' | 'l' => {
                 // Set/Reset Mode (non-DEC) — ignore most
             }
@@ -1186,6 +1258,9 @@ impl TerminalBuffer {
 
     /// Dispatch DEC private mode sequences (CSI ? ... h/l).
     pub fn dispatch_dec_private(&mut self, cmd: char) {
+        if !matches!(cmd, 'h' | 'l') {
+            return;
+        }
         let (nums, num_count) = self.parse_csi_params();
         let set = cmd == 'h'; // h=set, l=reset
 
@@ -1481,5 +1556,47 @@ mod tests {
         assert_eq!(line(&t, t.cursor_row).trim_end(), "inside");
         t.feed(b"\x1b[?1049l");
         assert_eq!(line(&t, 0), "before");
+    }
+
+    #[test]
+    fn a_full_line_wraps_with_the_next_character() {
+        let full = "x".repeat(20);
+        let t = screen(&[full.as_bytes(), b"\r\nnext"]);
+        assert_eq!((line(&t, 0), line(&t, 1), t.lines.len()), (full.clone(), "next".into(), 2));
+        assert!(!t.soft_wraps[0]);
+        let t = screen(&[full.as_bytes(), b"\x1b[0my"]);
+        assert_eq!((line(&t, 1), t.soft_wraps[0]), ("y".into(), true));
+        // The cursor is still in the last column.
+        assert_eq!(screen(&[full.as_bytes(), b"\x1b[6n"]).replies, b"\x1b[1;20R");
+        assert_eq!(line(&screen(&[full.as_bytes(), b"\x08ab"]), 0), "x".repeat(18) + "ab");
+    }
+
+    #[test]
+    fn long_lines_scroll_the_screen() {
+        for alt in ["", "\x1b[?1049h"] {
+            let t = screen(&[alt.as_bytes(), "0123456789".repeat(11).as_bytes(), b"end"]);
+            assert_eq!(line(&t, t.cursor_row).trim_end(), "0123456789end");
+            assert_eq!(t.cursor_row, t.scroll_offset + 4);
+        }
+    }
+
+    #[test]
+    fn the_cursor_is_saved_and_restored() {
+        // How Claude Code leaves the terminal, with the region reset last.
+        let end = b"\x1b[?25h\x1b(B\x0f\x1b[0m\x1b[?1016l\x1b[>4m\x1b[?1004l\x1b[<u\x1b7\x1b[r\x1b8";
+        let t = screen(&[b"one\r\ntwo\r\n", end, b"$"]);
+        assert_eq!((line(&t, 0), line(&t, 1), line(&t, 2)), ("one".into(), "two".into(), "$".into()));
+        let t = screen(&[b"a\r\nb\r\nc\r\nd\r\ne\r\nf\x1b[s\x1b[H\x1b[31m\x1b[ug"]);
+        assert_eq!(line(&t, 5), "fg");
+    }
+
+    #[test]
+    fn unknown_sequences_leave_no_text() {
+        let t = screen(&[b"a\x1b[>1u\x1b[=5;1u\x1b[2 q\x1b[?2026$p\x1b[>0q\x1bP+q544e\x1b\\\x1b_x\x1b\\\x1b[4:3mb"]);
+        assert_eq!(line(&t, 0), "ab");
+        let mut t = screen(&[b"\x1b[?2004h\x1b[?2004$p\x1b[?2004u"]);
+        assert!(t.bracketed_paste);
+        t.feed(b"\x1b[38:2::1:2:3mx\x1b[38;2;1;2;3my");
+        assert_eq!((t.lines[0][0].fg, t.lines[0][1].fg), (0xFF010203, 0xFF010203));
     }
 }
