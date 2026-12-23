@@ -48,6 +48,10 @@ pub struct MenuBar {
     /// The window_id whose menus are currently displayed
     pub(crate) active_window_id: Option<u32>,
 
+    /// A dialog of that window has the focus. The menu bar then shows only
+    /// the name of the program, and its menus stay closed.
+    pub(crate) dialog: bool,
+
     /// Whether the system menu (logo dropdown) is currently open.
     pub system_menu_open: bool,
 }
@@ -66,6 +70,7 @@ impl MenuBar {
             status_icons: Vec::with_capacity(8),
             status_icon_x: Vec::new(),
             active_window_id: None,
+            dialog: false,
             system_menu_open: false,
         }
     }
@@ -80,7 +85,7 @@ impl MenuBar {
     pub fn names_keys(&self, keys: &str) -> bool {
         self.window_menus
             .iter()
-            .filter(|(id, _)| Some(*id) == self.active_window_id)
+            .filter(|(id, _)| !self.dialog && Some(*id) == self.active_window_id)
             .flat_map(|(_, def)| &def.menus)
             .flat_map(|menu| &menu.items)
             .any(|item| item.keys() == Some(keys))
@@ -166,6 +171,24 @@ impl MenuBar {
         }
     }
 
+    /// The menu of a program that has none: its name with Hide and Quit.
+    /// "About" is left out, because the program does not answer it.
+    pub fn set_plain_menu(&mut self, window_id: u32, program: &str) {
+        let def = MenuBarDef { menus: Vec::new(), follows_title: false };
+        self.set_menu(window_id, def, Some(program), program);
+        if let Some((_, def)) = self.window_menus.iter_mut().find(|(id, _)| *id == window_id) {
+            let items = &mut def.menus[0].items;
+            items.retain(|item| item.item_id != APP_MENU_ABOUT);
+            while items.first().is_some_and(|item| item.is_separator()) {
+                items.remove(0);
+            }
+        }
+    }
+
+    pub fn has_menu(&self, window_id: u32) -> bool {
+        self.window_menus.iter().any(|(id, _)| *id == window_id)
+    }
+
     /// The first menu of an unknown program follows the title of its window.
     /// False if the menu bar stays as it is.
     pub fn rename_app(&mut self, window_id: u32, old: &str, new: &str) -> bool {
@@ -217,11 +240,13 @@ impl MenuBar {
     }
 
     /// Called when focused window changes. Returns true if menubar needs redraw.
-    pub fn on_focus_change(&mut self, window_id: Option<u32>) -> bool {
-        if self.active_window_id == window_id {
+    /// `dialog` says that a dialog of `window_id` has the focus.
+    pub fn on_focus_change(&mut self, window_id: Option<u32>, dialog: bool) -> bool {
+        if self.active_window_id == window_id && self.dialog == dialog {
             return false;
         }
         self.active_window_id = window_id;
+        self.dialog = dialog;
         self.recompute_title_layout();
         true
     }
@@ -267,7 +292,8 @@ impl MenuBar {
             .map(|(i, m)| measure(i, &m.title) + pad).collect();
         let cap = layout::title_limit(&widths, budget);
         let mut x = self.system_width as i32;
-        for (i, menu) in def.menus.iter().enumerate() {
+        let shown = if self.dialog { 1 } else { def.menus.len() };
+        for (i, menu) in def.menus.iter().enumerate().take(shown) {
             let width = widths[i].min(cap);
             let mut caption = menu.title.clone();
             let mut text_width = widths[i] - pad;

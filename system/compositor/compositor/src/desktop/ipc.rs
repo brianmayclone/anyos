@@ -26,7 +26,11 @@ impl Desktop {
     }
 
     fn redraw_menu_of(&mut self, window_id: u32) {
-        if self.focused_window == Some(window_id) {
+        if let Some(focused) = self.focused_window {
+            // The first menu of a window that is already in front.
+            self.update_menu_window(focused);
+        }
+        if self.menu_bar.active_window_id == Some(window_id) {
             self.draw_menubar();
             self.compositor
                 .add_damage(Rect::new(0, 0, self.screen_width, menubar_height() + 1));
@@ -400,7 +404,7 @@ impl Desktop {
                     .menu_bar
                     .update_item_flags(window_id, item_id, new_flags)
                 {
-                    if self.focused_window == Some(window_id) {
+                    if self.menu_bar.active_window_id == Some(window_id) {
                         self.draw_menubar();
                         self.compositor.add_damage(Rect::new(
                             0,

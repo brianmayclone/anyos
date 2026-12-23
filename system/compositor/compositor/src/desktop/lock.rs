@@ -119,6 +119,7 @@ impl Desktop {
     }
 
     fn drop_focus(&mut self) {
+        self.set_popup_parent(None);
         let Some(id) = self.focused_window.take() else { return };
         if let Some(window) = self.windows.iter_mut().find(|w| w.id == id) {
             window.focused = false;

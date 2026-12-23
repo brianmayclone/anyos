@@ -43,6 +43,9 @@ impl MenuBar {
         }
 
         // Check menu titles
+        if self.dialog {
+            return MenuBarHit::None;
+        }
         for layout in &self.title_layouts {
             if mx >= layout.x && mx < layout.x + layout.width as i32 {
                 return MenuBarHit::MenuTitle {

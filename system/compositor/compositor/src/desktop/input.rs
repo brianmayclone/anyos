@@ -445,12 +445,14 @@ impl Desktop {
 
         // Handle window drag — clamp Y so windows can never go under the menubar.
         let min_drag_y = self.menubar_reserved_height() as i32;
+        self.drag_from_edge();
         if let Some(ref mut drag) = self.dragging {
-            drag.moved = true;
             let win_id = drag.window_id;
             let new_x = self.mouse_x - drag.offset_x;
             let new_y = (self.mouse_y - drag.offset_y).max(min_drag_y);
-            if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
+            let movable = |w: &WindowInfo| w.id == win_id && !w.maximized && !w.snapped;
+            if let Some(idx) = self.windows.iter().position(movable) {
+                drag.moved = true;
                 let layer_id = self.windows[idx].layer_id;
                 self.windows[idx].x = new_x;
                 self.windows[idx].y = new_y;
@@ -490,7 +492,7 @@ impl Desktop {
                     if let MenuBarHit::MenuTitle { menu_idx } =
                         self.menu_bar.hit_test_menubar(self.mouse_x, self.mouse_y)
                     {
-                        let owner_wid = self.focused_window.unwrap_or(0);
+                        let owner_wid = self.menu_bar.active_window_id.unwrap_or(0);
                         self.menu_bar
                             .close_dropdown_with_compositor(&mut self.compositor);
                         self.menu_bar
@@ -526,7 +528,7 @@ impl Desktop {
                             let current_idx =
                                 self.menu_bar.open_dropdown.as_ref().map(|d| d.menu_idx);
                             if current_idx != Some(menu_idx) {
-                                let owner_wid = self.focused_window.unwrap_or(0);
+                                let owner_wid = self.menu_bar.active_window_id.unwrap_or(0);
                                 self.menu_bar
                                     .close_dropdown_with_compositor(&mut self.compositor);
                                 self.menu_bar
@@ -863,7 +865,7 @@ impl Desktop {
                         self.menu_bar.hit_test_dropdown(self.mouse_x, self.mouse_y)
                     {
                         // App menu dropdown click
-                        if let Some(win_id) = self.focused_window {
+                        if let Some(win_id) = self.menu_bar.active_window_id {
                             match item_id {
                                 crate::menu::APP_MENU_QUIT => {
                                     self.push_event(win_id, [EVENT_WINDOW_CLOSE, 0, 0, 0, 0]);
@@ -1068,6 +1070,7 @@ impl Desktop {
                         self.push_event(win_id, [EVENT_FOCUS_LOST, 0, 0, 0, 0]);
                     }
                     self.focused_window = None;
+                    self.set_popup_parent(None);
                     self.app_cursor = None;
                     self.compositor.set_focused_layer(None);
                     self.emit_focus_changed(0, 0);
@@ -1181,6 +1184,10 @@ impl Desktop {
                     };
                     let win_id = resize.window_id;
 
+                    if self.windows[idx].snapped {
+                        self.set_snapped(idx, false);
+                        self.render_window(win_id);
+                    }
                     self.windows[idx].x = nx;
                     self.windows[idx].y = ny;
                     let layer_id = self.windows[idx].layer_id;
@@ -1776,9 +1783,31 @@ impl Desktop {
         }
     }
 
+    /// Dragging a maximized or snapped window away takes a few pixels, so a
+    /// click on the title bar leaves it where it is.
+    fn drag_from_edge(&mut self) {
+        let Some(drag) = &self.dragging else { return };
+        let (id, grip_x, grip_y) = (drag.window_id, drag.offset_x, drag.offset_y);
+        let Some(idx) = self.windows.iter().position(|w| w.id == id) else { return };
+        let away = (self.mouse_x - self.windows[idx].x - grip_x).abs()
+            .max((self.mouse_y - self.windows[idx].y - grip_y).abs());
+        if away < 8 {
+            return;
+        }
+        if let Some(grip) = self.release_from_edge(idx, grip_x) {
+            if let Some(drag) = &mut self.dragging {
+                drag.offset_x = grip;
+            }
+        }
+    }
+
     pub(crate) fn handle_menubar_click(&mut self) {
         if !self.menubar_effective_visible() {
             return;
+        }
+        // An open menu or list of the program closes when it loses the focus.
+        if let Some(parent) = self.popup_parent {
+            self.focus_window(parent);
         }
         let mx = self.mouse_x;
         let my = self.mouse_y;
@@ -1812,7 +1841,7 @@ impl Desktop {
                         .close_dropdown_with_compositor(&mut self.compositor);
                 }
                 if !same {
-                    let owner_wid = self.focused_window.unwrap_or(0);
+                    let owner_wid = self.menu_bar.active_window_id.unwrap_or(0);
                     self.menu_bar
                         .open_menu(menu_idx, owner_wid, &mut self.compositor);
                 }
@@ -2043,8 +2072,8 @@ impl Desktop {
             return;
         }
         // Open the first menu (index 0 = app name menu)
-        if !self.menu_bar.title_layouts.is_empty() {
-            let owner_wid = self.focused_window.unwrap_or(0);
+        if !self.menu_bar.dialog && !self.menu_bar.title_layouts.is_empty() {
+            let owner_wid = self.menu_bar.active_window_id.unwrap_or(0);
             self.menu_bar.open_menu(0, owner_wid, &mut self.compositor);
             // Set hover to first non-separator item
             self.menu_bar.select_item(Some(0), &mut self.compositor);
@@ -2117,7 +2146,7 @@ impl Desktop {
             menu_idx - 1
         };
 
-        let owner_wid = self.focused_window.unwrap_or(0);
+        let owner_wid = self.menu_bar.active_window_id.unwrap_or(0);
         self.menu_bar
             .close_dropdown_with_compositor(&mut self.compositor);
         self.menu_bar
@@ -2147,7 +2176,7 @@ impl Desktop {
             (menu_idx + 1) % menu_count
         };
 
-        let owner_wid = self.focused_window.unwrap_or(0);
+        let owner_wid = self.menu_bar.active_window_id.unwrap_or(0);
         self.menu_bar
             .close_dropdown_with_compositor(&mut self.compositor);
         self.menu_bar
@@ -2186,7 +2215,7 @@ impl Desktop {
                 self.handle_system_menu_action(item_id);
             }
         } else if let Some(item_id) = self.menu_bar.get_menu_item_id(menu_idx, hover_idx) {
-            if let Some(win_id) = self.focused_window {
+            if let Some(win_id) = self.menu_bar.active_window_id {
                 match item_id {
                     crate::menu::APP_MENU_QUIT => {
                         self.push_event(win_id, [EVENT_WINDOW_CLOSE, 0, 0, 0, 0]);

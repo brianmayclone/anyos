@@ -57,6 +57,7 @@ pub(crate) fn perform_logout(
         desktop.app_subs.clear();
         desktop.menu_bar = crate::menu::MenuBar::new(desktop.screen_width);
         desktop.focused_window = None;
+        desktop.popup_parent = None;
         desktop.tray_ipc_events.clear();
         desktop.clipboard_data.clear();
         desktop.set_menubar_visible(false);

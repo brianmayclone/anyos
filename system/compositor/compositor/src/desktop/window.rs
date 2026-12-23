@@ -484,6 +484,8 @@ pub struct WindowInfo {
     pub keeps_escape: bool,
     /// Saved window bounds before entering fullscreen: (x, y, width, height).
     pub saved_bounds_fs: Option<(i32, i32, u32, u32)>,
+    /// The window fills one half of the screen.
+    pub snapped: bool,
     /// Original flags before fullscreen (to restore borderless state etc.).
     pub saved_flags_fs: u32,
     /// Assigned F-key shortcut slot (0 = none, 1–12 = F1–F12).
@@ -556,10 +558,10 @@ impl WindowInfo {
         alpha >= if outside { 0x80 } else { 1 }
     }
 
-    /// A maximized window reaches the edges of the screen. Round corners would
-    /// show spots of the wallpaper there.
+    /// A maximized or snapped window reaches the edges of the screen. Round
+    /// corners would show spots of the wallpaper there.
     fn corner_radius(&self) -> u32 {
-        if self.maximized { 0 } else { corners::radius() }
+        if self.maximized || self.snapped { 0 } else { corners::radius() }
     }
 
     /// Full window width (same as content for borderless).
@@ -823,6 +825,7 @@ impl Desktop {
             fullscreen_capable: false,
             keeps_escape: false,
             saved_bounds_fs: None,
+            snapped: false,
             saved_flags_fs: 0,
             shortcut_slot: 0,
         };
@@ -941,6 +944,9 @@ impl Desktop {
 
             self.menu_bar.remove_menu(id);
 
+            if self.popup_parent == Some(id) {
+                self.popup_parent = None;
+            }
             if self.focused_window == Some(id) {
                 self.focused_window = None;
                 self.app_cursor = None;
@@ -951,7 +957,7 @@ impl Desktop {
                 if let Some(next_id) = self.next_in_focus(id).or(self.windows.last().map(|w| w.id)) {
                     self.focus_window(next_id);
                 } else {
-                    if self.menu_bar.on_focus_change(None) {
+                    if self.menu_bar.on_focus_change(None, false) {
                         self.draw_menubar();
                         self.compositor.add_damage(Rect::new(
                             0,
@@ -1067,6 +1073,63 @@ impl Desktop {
         }
     }
 
+    /// The window that keeps its look while a menu or list of its program, a
+    /// window without a frame, has the focus.
+    fn popup_parent_for(&self, id: u32) -> Option<u32> {
+        let popup = self.windows.iter().find(|w| w.id == id)?;
+        if !popup.is_borderless() || popup.owner_tid == 0 || popup.modal_owner != 0 {
+            return None;
+        }
+        let parent = self.popup_parent.or(self.focused_window)?;
+        self.windows
+            .iter()
+            .any(|w| w.id == parent && !w.is_borderless() && w.owner_tid == popup.owner_tid)
+            .then_some(parent)
+    }
+
+    pub(crate) fn set_popup_parent(&mut self, parent: Option<u32>) {
+        let old = core::mem::replace(&mut self.popup_parent, parent);
+        if let Some(old) = old.filter(|_| old != parent) {
+            self.render_titlebar(old);
+        }
+    }
+
+    /// Show the menus of the focused window. Menus, lists and dialogs have
+    /// none of their own; the menu bar then stays with their program.
+    pub(crate) fn update_menu_window(&mut self, id: u32) {
+        let mut shown = id;
+        let mut dialog = false;
+        if let Some(window) = self.windows.iter().find(|w| w.id == id && w.owner_tid != 0) {
+            let owner_tid = window.owner_tid;
+            let program_window = !window.is_borderless()
+                && window.modal_owner == 0
+                && window.listed_in_dock();
+            if !self.menu_bar.has_menu(id) {
+                let of_program = |w: &&WindowInfo| w.owner_tid == owner_tid && self.menu_bar.has_menu(w.id);
+                let related = self
+                    .windows
+                    .iter()
+                    .filter(of_program)
+                    .find(|w| Some(w.id) == self.menu_bar.active_window_id)
+                    .or_else(|| self.windows.iter().rev().find(of_program))
+                    .map(|w| w.id);
+                if let Some(related) = related {
+                    dialog = self.popup_parent != Some(related);
+                    shown = related;
+                } else if program_window {
+                    if let Some(program) = self.program_names.of_owner(owner_tid) {
+                        self.menu_bar.set_plain_menu(id, program);
+                    }
+                }
+            }
+        }
+        if self.menu_bar.on_focus_change(Some(shown), dialog) {
+            self.draw_menubar();
+            self.compositor
+                .add_damage(Rect::new(0, 0, self.screen_width, menubar_height() + 1));
+        }
+    }
+
     fn mark_window_focused(&mut self, idx: usize) {
         let id = self.windows[idx].id;
         self.windows[idx].focused = true;
@@ -1102,6 +1165,8 @@ impl Desktop {
             return;
         }
         self.leave_fullscreen_on_switch(target_id);
+        let parent = self.popup_parent_for(target_id);
+        self.set_popup_parent(parent);
         if let Some(old_id) = self.focused_window {
             if old_id != target_id {
                 if let Some(idx) = self.windows.iter().position(|w| w.id == old_id) {
@@ -1136,15 +1201,7 @@ impl Desktop {
                 self.render_window(target_id);
             }
 
-            if self.menu_bar.on_focus_change(Some(target_id)) {
-                self.draw_menubar();
-                self.compositor.add_damage(Rect::new(
-                    0,
-                    0,
-                    self.screen_width,
-                    menubar_height() + 1,
-                ));
-            }
+            self.update_menu_window(target_id);
 
             // Broadcast focus change for Shell
             self.emit_focus_changed(owner_tid, target_id);
@@ -1157,6 +1214,8 @@ impl Desktop {
             return;
         }
         self.leave_fullscreen_on_switch(id);
+        let parent = self.popup_parent_for(id);
+        self.set_popup_parent(parent);
         if let Some(old_id) = self.focused_window {
             if old_id != id {
                 if let Some(idx) = self.windows.iter().position(|w| w.id == old_id) {
@@ -1184,15 +1243,7 @@ impl Desktop {
             self.ensure_top_layers();
             self.compositor.mark_layer_dirty(layer_id);
 
-            if self.menu_bar.on_focus_change(Some(id)) {
-                self.draw_menubar();
-                self.compositor.add_damage(Rect::new(
-                    0,
-                    0,
-                    self.screen_width,
-                    menubar_height() + 1,
-                ));
-            }
+            self.update_menu_window(id);
 
             self.emit_focus_changed(owner_tid, id);
         }
@@ -1253,13 +1304,47 @@ impl Desktop {
         let win = &mut self.windows[idx];
         if win.maximized != maximized {
             win.maximized = maximized;
-            let (id, layer, framed) = (win.id, win.layer_id, !win.is_borderless());
-            if let Some(layer) = self.compositor.get_layer_mut(layer) {
-                layer.rounded_frame = framed && !maximized;
-                layer.shadow_cache = None;
-            }
+            let id = win.id;
             self.push_event(id, [EVENT_WINDOW_MAXIMIZED, maximized as u32, 0, 0, 0]);
         }
+        self.set_snapped(idx, false);
+    }
+
+    /// Draws nothing. The caller renders the window with its new corners.
+    pub(crate) fn set_snapped(&mut self, idx: usize, snapped: bool) {
+        let win = &mut self.windows[idx];
+        win.snapped = snapped;
+        let rounded = !win.is_borderless() && !win.maximized && !snapped;
+        if let Some(layer) = self.compositor.get_layer_mut(win.layer_id) {
+            if layer.rounded_frame != rounded {
+                layer.rounded_frame = rounded;
+                layer.shadow_cache = None;
+            }
+        }
+    }
+
+    /// A maximized or snapped window that is dragged away gets the size it had
+    /// before. The pointer stays at the same part of the title bar. Returns
+    /// the new horizontal distance of the pointer to the window.
+    pub(crate) fn release_from_edge(&mut self, idx: usize, grip: i32) -> Option<i32> {
+        let win = &self.windows[idx];
+        if !win.maximized && !win.snapped {
+            return None;
+        }
+        let (_, _, width, height) = win.saved_bounds?;
+        let grip = (grip.max(0) as i64 * width as i64 / win.content_width.max(1) as i64) as i32;
+        let (id, layer) = (win.id, win.layer_id);
+        self.set_maximized(idx, false);
+        let win = &mut self.windows[idx];
+        win.saved_bounds = None;
+        win.content_width = width;
+        win.content_height = height;
+        let full_h = win.full_height();
+        self.compositor.resize_layer(layer, width, full_h);
+        self.render_window(id);
+        self.push_event(id, [EVENT_RESIZE, width, height, 0, 0]);
+        self.compositor.damage_all();
+        Some(grip)
     }
 
     // ── Window Rendering ───────────────────────────────────────────────
@@ -1316,7 +1401,7 @@ impl Desktop {
 
         let layer_id = self.windows[win_idx].layer_id;
         let cw = self.windows[win_idx].content_width;
-        let focused = self.windows[win_idx].focused;
+        let focused = self.windows[win_idx].focused || self.popup_parent == Some(window_id);
         let full_h = self.windows[win_idx].full_height();
         let radius = self.windows[win_idx].corner_radius();
         let shortcut_slot = self.windows[win_idx].shortcut_slot;
@@ -1686,7 +1771,10 @@ impl Desktop {
                 let y = self.windows[idx].y;
                 let cw = self.windows[idx].content_width;
                 let ch = self.windows[idx].content_height;
-                self.windows[idx].saved_bounds = Some((x, y, cw, ch));
+                // Half the screen is not the size to come back to.
+                if !self.windows[idx].snapped || self.windows[idx].saved_bounds.is_none() {
+                    self.windows[idx].saved_bounds = Some((x, y, cw, ch));
+                }
                 self.set_maximized(idx, true);
 
                 self.fit_maximized(idx);
@@ -1767,6 +1855,10 @@ impl Desktop {
         let placed = super::work_area::place(
             self.work_area(), (win.x, win.y), win.content_width, win.full_height(), win.is_resizable(),
         );
+        if self.windows[idx].snapped {
+            self.set_snapped(idx, false);
+            self.render_window(self.windows[idx].id);
+        }
         self.fit_window_to_area(idx, placed);
     }
 
@@ -1903,7 +1995,8 @@ impl Desktop {
             let (area_x, area_y, area_w, area_h) = (area.x, area.y, area.width, area.height);
 
             // Save original bounds for restore
-            if self.windows[idx].saved_bounds.is_none() {
+            let placed = self.windows[idx].maximized || self.windows[idx].snapped;
+            if !placed || self.windows[idx].saved_bounds.is_none() {
                 self.windows[idx].saved_bounds = Some((
                     self.windows[idx].x,
                     self.windows[idx].y,
@@ -1937,6 +2030,7 @@ impl Desktop {
             self.windows[idx].content_width = cw;
             self.windows[idx].content_height = ch;
             self.set_maximized(idx, false);
+            self.set_snapped(idx, true);
 
             let layer_id = self.windows[idx].layer_id;
             let full_h = self.windows[idx].full_height();
@@ -2148,6 +2242,7 @@ impl Desktop {
             fullscreen_capable: false,
             keeps_escape: false,
             saved_bounds_fs: None,
+            snapped: false,
             saved_flags_fs: 0,
             shortcut_slot: 0,
         };
@@ -2233,6 +2328,7 @@ impl Desktop {
             fullscreen_capable: false,
             keeps_escape: false,
             saved_bounds_fs: None,
+            snapped: false,
             saved_flags_fs: 0,
             shortcut_slot: 0,
         };
@@ -2328,6 +2424,7 @@ impl Desktop {
             fullscreen_capable: false,
             keeps_escape: false,
             saved_bounds_fs: None,
+            snapped: false,
             saved_flags_fs: 0,
             shortcut_slot: 0,
         };

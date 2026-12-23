@@ -95,6 +95,8 @@ pub struct Desktop {
     // Windows
     pub(crate) windows: Vec<WindowInfo>,
     pub(crate) focused_window: Option<u32>,
+    /// The window whose menu or list has the focus.
+    pub(crate) popup_parent: Option<u32>,
     pub(crate) next_window_id: u32,
 
     // Mouse state
@@ -300,6 +302,7 @@ impl Desktop {
             menubar_shadow_id: mb_shadow,
             windows: Vec::with_capacity(16),
             focused_window: None,
+            popup_parent: None,
             next_window_id: 1,
             mouse_x: width as i32 / 2,
             mouse_y: height as i32 / 2,
