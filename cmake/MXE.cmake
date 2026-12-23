@@ -54,12 +54,13 @@ if(MXE_READY)
                     "${MXE_ROOT}/usr/lib/libicucore.A.dylib"
                     "${MXE_ROOT}/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
                     "${MXE_ROOT}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
-                    "${MXE_ROOT}/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics")
+                    "${MXE_ROOT}/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics"
+                    "${MXE_ROOT}/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText")
   if(MXE_CLANG AND MXE_LINKER AND MXE_NM)
     set(MXE_LLVM "${CMAKE_SOURCE_DIR}/third_party/llvm-runtimes")
     file(GLOB_RECURSE MXE_LIBRARY_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/system/mxe/include/*.h"
          "${CMAKE_SOURCE_DIR}/system/mxe/objc/*"
-         "${CMAKE_SOURCE_DIR}/system/mxe/dispatch/*" "${CMAKE_SOURCE_DIR}/system/mxe/foundation/*" "${CMAKE_SOURCE_DIR}/system/mxe/graphics/*"
+         "${CMAKE_SOURCE_DIR}/system/mxe/dispatch/*" "${CMAKE_SOURCE_DIR}/system/mxe/foundation/*" "${CMAKE_SOURCE_DIR}/system/mxe/graphics/*" "${CMAKE_SOURCE_DIR}/system/mxe/text/*"
          "${CMAKE_SOURCE_DIR}/third_party/icu/*" "${CMAKE_SOURCE_DIR}/third_party/corefoundation/*"
          "${MXE_LLVM}/*.cpp" "${MXE_LLVM}/*.c" "${MXE_LLVM}/*.S" "${MXE_LLVM}/*.h" "${MXE_LLVM}/*.hpp")
     add_custom_command(

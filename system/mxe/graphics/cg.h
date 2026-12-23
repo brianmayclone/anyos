@@ -71,3 +71,4 @@ CF_EXPORT CGPathRef _MXEFontPath(CGFontRef f, CGGlyph g); // in units of the fon
 CF_EXPORT const uint8_t *_MXEFontTable(CGFontRef f, uint32_t tag, size_t *size);
 CF_EXPORT CFStringRef _MXEFontCopyName(CGFontRef f, int id);
 CF_EXPORT CGFontRef (*_MXEFontNamed)(CFStringRef name); // set by CoreText, which knows the installed fonts
+CF_EXPORT void _MXEContextDrawGlyphs(CGContextRef c, CGFontRef f, CGFloat size, CGAffineTransform m, CGFloat bold, const CGGlyph *g, const CGPoint *at, size_t n);

@@ -355,6 +355,15 @@ void CGContextShowGlyphsAtPositions(CGContextRef c, const CGGlyph *g, const CGPo
 void CGContextShowGlyphsWithAdvances(CGContextRef c, const CGGlyph *g, const CGSize *a, size_t n) { if (!c || !n) return; CGPoint *p = malloc(n * sizeof *p), at = {0, 0}; for (size_t i = 0; i < n; i++) { p[i] = at; at.x += a[i].width + c->s->spacing; at.y += a[i].height; } CGContextShowGlyphsAtPositions(c, g, p, n); free(p); at = CGPointApplyAffineTransform(at, c->matrix); c->matrix.tx = at.x; c->matrix.ty = at.y; }
 void CGContextShowGlyphsAtPoint(CGContextRef c, CGFloat x, CGFloat y, const CGGlyph *g, size_t n) { if (!c || !c->s->font || !n) return; CGContextSetTextPosition(c, x, y); CGSize *a = malloc(n * sizeof *a); for (size_t i = 0; i < n; i++) a[i] = CGSizeMake(_MXEFontAdvance(c->s->font, g[i]) * c->s->size / CGFontGetUnitsPerEm(c->s->font), 0); CGContextShowGlyphsWithAdvances(c, g, a, n); free(a); }
 
+// For CoreText: `m` shapes each glyph but not the places, `bold` is the width of an extra outline.
+void _MXEContextDrawGlyphs(CGContextRef c, CGFontRef f, CGFloat size, CGAffineTransform m, CGFloat bold, const CGGlyph *g, const CGPoint *at, size_t n) {
+  if (!c || !f || !n) return; CGAffineTransform old = c->matrix; CGPoint *p = malloc(n * sizeof *p); m.tx = m.ty = 0; bool plain = CGAffineTransformIsIdentity(m); if (!plain && m.a * m.d - m.b * m.c == 0) { free(p); return; }
+  CGAffineTransform back = CGAffineTransformInvert(m); for (size_t i = 0; i < n; i++) p[i] = plain ? at[i] : CGPointApplyAffineTransform(at[i], back);
+  CGContextSaveGState(c); CGContextSetFont(c, f); c->s->size = size; c->matrix = CGAffineTransformConcat(m, old);
+  if (bold > 0 && c->s->text == kCGTextFill) { CGColorRetain(c->s->fill); CGColorRelease(c->s->stroke); c->s->stroke = c->s->fill; c->s->width = bold * sqrt(fabs(old.a * old.d - old.b * old.c)); c->s->dashes = 0; c->s->join = kCGLineJoinRound; c->s->text = kCGTextFillStroke; }
+  CGContextShowGlyphsAtPositions(c, g, p, n); CGContextRestoreGState(c); c->matrix = old; free(p);
+}
+
 struct CGLayer { CFRuntimeBase base; CGSize size; CGContextRef c; };
 static void cglayer_free(CFTypeRef cf) { CGContextRelease(((CGLayerRef)cf)->c); }
 CG_CLASS(CGLayer, cglayer_free, NULL, NULL)
