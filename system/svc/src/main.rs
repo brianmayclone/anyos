@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use libami::{AmiClient, AmiError, AmiValue};
-use libconf::{ConfClient, ConfValue, NodeKind, RegistryScope};
+use libconf::{ConfClient, ConfError, ConfValue, NodeKind, RegistryScope};
 use libconf_schema::{default_bool, default_int, default_string, manifest, ServiceSchema};
 
 anyos_std::entry!(main);
@@ -193,9 +193,21 @@ struct ServicePlan {
     config: ServiceConfig,
 }
 
+/// ConfD answers one request at a time and can wait several seconds for a slow
+/// disk while the system starts. Without its answer no service would start.
+fn patient<T>(mut ask: impl FnMut() -> Result<T, ConfError>) -> Result<T, ConfError> {
+    for _ in 0..5 {
+        match ask() {
+            Err(ConfError::Timeout) => anyos_std::println!("svc: confd is busy, asking again"),
+            answer => return answer,
+        }
+    }
+    ask()
+}
+
 fn register_manifest() -> bool {
     anyos_std::println!("svc: register_manifest begin");
-    match SVC_SCHEMA.register() {
+    match patient(|| SVC_SCHEMA.register()) {
         Ok(_) => {
             anyos_std::println!("svc: register_manifest end");
             true
@@ -217,7 +229,7 @@ fn read_config(name: &str) -> Option<ServiceConfig> {
         return None;
     }
     anyos_std::println!("svc: read_config('{}') connect", name);
-    let mut client = ConfClient::connect("svc").ok()?;
+    let mut client = patient(|| ConfClient::connect("svc")).ok()?;
     anyos_std::println!("svc: read_config('{}') connected", name);
     read_config_with_client(&mut client, name)
 }
@@ -382,7 +394,7 @@ fn collect_service_plan() -> Vec<ServicePlan> {
     if !register_manifest() {
         return plan;
     }
-    let mut client = match ConfClient::connect("svc") {
+    let mut client = match patient(|| ConfClient::connect("svc")) {
         Ok(client) => client,
         Err(_) => return plan,
     };

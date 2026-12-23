@@ -14,9 +14,6 @@ const PIPE_NAME: &str = "confd";
 const READ_CHUNK_SIZE: usize = 512;
 const SINGLE_LINE_TIMEOUT_MS: u32 = 5_000;
 const MULTI_LINE_TIMEOUT_MS: u32 = 30_000;
-// A program cannot go on without these answers. confd handles one request at
-// a time and can wait several seconds for a slow disk while the system starts.
-const START_TIMEOUT_MS: u32 = 30_000;
 const READ_IDLE_GRACE_MS: u32 = 500;
 const REQUEST_POLL_SLEEP_MS: u32 = 1;
 const EVENT_POLL_SLEEP_MS: u32 = 10;
@@ -635,8 +632,6 @@ impl ConfClient {
             let mut chunk = [0u8; READ_CHUNK_SIZE];
             let timeout_ms = if expect_end {
                 MULTI_LINE_TIMEOUT_MS
-            } else if command.starts_with("HELLO ") || command.starts_with("REGISTER ") {
-                START_TIMEOUT_MS
             } else {
                 SINGLE_LINE_TIMEOUT_MS
             };
