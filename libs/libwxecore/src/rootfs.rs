@@ -1913,6 +1913,7 @@ user32.dll!RegisterPowerSettingNotification=forward:wxegdi.dll!RegisterPowerSett
 user32.dll!UnregisterPowerSettingNotification=forward:wxegdi.dll!UnregisterPowerSettingNotification
 advapi32.dll!LookupPrivilegeValueW=forward:wxegdi.dll!LookupPrivilegeValueW
 advapi32.dll!AdjustTokenPrivileges=forward:wxegdi.dll!AdjustTokenPrivileges
+powrprof.dll!GetPwrCapabilities=forward:wxegdi.dll!GetPwrCapabilities
 powrprof.dll!PowerSettingRegisterNotification=forward:wxegdi.dll!PowerSettingRegisterNotification
 powrprof.dll!PowerSettingUnregisterNotification=forward:wxegdi.dll!PowerSettingUnregisterNotification
 api-ms-win-power-setting-l1-1-0.dll!PowerSettingRegisterNotification=forward:wxegdi.dll!PowerSettingRegisterNotification

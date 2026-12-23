@@ -63,7 +63,11 @@ enum {
     MAX_PATH_UNITS = 480,
     PAGE_KEYS = 64,
     PAGES = 1024,
-    SLOTS = PAGES * PAGE_KEYS, // Leaves 256 generations per handle value.
+    SLOTS = PAGES * PAGE_KEYS,
+    // Handles are multiples of four as in Windows, which ignores the two low
+    // bits. App-V clears them before it looks up the name of a key.
+    STEP = 4,
+    HANDLES = SLOTS * STEP, // Leaves 64 generations per handle value.
     LIMIT = 1024 * 1024
 };
 #define MACHINE 0x80000002u
@@ -106,8 +110,9 @@ static KeySlot *page_at(unsigned page, int create) {
 static KeySlot *handle_slot(Handle h) {
     if (h < BASE || h >= BASE + 0x1000000)
         return NULL;
-    KeySlot *page = page_at((h % SLOTS) / PAGE_KEYS, 0);
-    return page ? page + h % PAGE_KEYS : NULL;
+    unsigned index = (unsigned)(h % HANDLES) / STEP;
+    KeySlot *page = page_at(index / PAGE_KEYS, 0);
+    return page ? page + index % PAGE_KEYS : NULL;
 }
 
 // UNICODE_STRING and OBJECT_ATTRIBUTES
@@ -174,6 +179,7 @@ static int lookup(Handle h, Key *out) {
     KeySlot *slot = handle_slot(h);
     if (!slot)
         return INVALID_HANDLE;
+    h &= ~(Handle)(STEP - 1);
     unsigned expected = (unsigned)h;
     while (
         !__atomic_compare_exchange_n(&slot->id, &expected, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
@@ -203,8 +209,8 @@ static int publish(const Key *key, Handle *out) {
             if (!__atomic_compare_exchange_n(&slot->id, &expected, 1, 0, __ATOMIC_ACQUIRE,
                                              __ATOMIC_RELAXED))
                 continue;
-            unsigned id = BASE + slot->generation + p * PAGE_KEYS + index;
-            slot->generation = (slot->generation + SLOTS) & 0xffffff;
+            unsigned id = BASE + slot->generation + (p * PAGE_KEYS + index) * STEP;
+            slot->generation = (slot->generation + HANDLES) & 0xffffff;
             __atomic_fetch_add(&used[p], 1, __ATOMIC_RELAXED);
             copy(&slot->key, key, sizeof *key);
             __atomic_store_n(&slot->id, id, __ATOMIC_RELEASE);
@@ -243,6 +249,7 @@ static long close_key(Handle h) {
     KeySlot *slot = handle_slot(h);
     if (!slot)
         return INVALID_HANDLE;
+    h &= ~(Handle)(STEP - 1);
     unsigned expected = (unsigned)h;
     while (!__atomic_compare_exchange_n(&slot->id, &expected, 0, 0, __ATOMIC_RELEASE,
                                         __ATOMIC_RELAXED)) {
@@ -251,7 +258,7 @@ static long close_key(Handle h) {
         expected = (unsigned)h;
         __asm__ volatile("pause");
     }
-    __atomic_fetch_sub(&used[(h % SLOTS) / PAGE_KEYS], 1, __ATOMIC_RELAXED);
+    __atomic_fetch_sub(&used[(h % HANDLES) / STEP / PAGE_KEYS], 1, __ATOMIC_RELAXED);
     close_cursors(h, NULL, 0);
     signal_watches(h, 0, NULL, 0);
     return 0;

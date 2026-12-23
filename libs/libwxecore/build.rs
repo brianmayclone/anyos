@@ -192,6 +192,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/system_cursors.h");
     println!("cargo:rerun-if-changed=win32/window_info64.h");
     println!("cargo:rerun-if-changed=win32/power_notify.h");
+    println!("cargo:rerun-if-changed=win32/power_caps.h");
     let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
     println!("cargo:rerun-if-env-changed=LLD_LINK");
     println!("cargo:rerun-if-env-changed=CLANG");

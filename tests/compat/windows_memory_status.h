@@ -26,6 +26,11 @@ static int test_memory_status(uintptr_t kernel) {
         return 0;
     int (STATUS_CALL *status)(void *) = GetProcAddress(kernel, "GlobalMemoryStatusEx");
     int (STATUS_CALL *installed)(uint64_t *) = GetProcAddress(kernel, "GetPhysicallyInstalledSystemMemory");
+    int (STATUS_CALL *capabilities)(unsigned char *) = GetProcAddress(library, "GetPwrCapabilities");
+    unsigned char caps[77];
+    for (unsigned i = 0; i < sizeof caps; ++i) caps[i] = 0xa5;
+    if (!capabilities || capabilities(0) || !capabilities(caps) || caps[0] != 1 || caps[2] || caps[7] != 1 ||
+        caps[75] || caps[76] != 0xa5) return 0;
     int (STATUS_CALL *power)(unsigned *) = GetProcAddress(kernel, "GetSystemPowerStatus");
     struct {
         unsigned length, load;

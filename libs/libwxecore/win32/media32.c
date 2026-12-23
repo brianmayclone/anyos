@@ -216,6 +216,7 @@ static int unsupported(void) {
 u32 WIN(CallNtPowerInformation, 20) CallNtPowerInformation(u32 level, void *in, u32 in_size, void *out, u32 out_size) {
     return (void)level, (void)in, (void)in_size, (void)out, (void)out_size, 0xc0000002u; // STATUS_NOT_IMPLEMENTED
 }
+#include "power_caps.h"
 int WIN(GetActivePwrScheme, 4) GetActivePwrScheme(u32 *id) { return (void)id, unsupported(); }
 int WIN(SetActivePwrScheme, 12) SetActivePwrScheme(u32 id, void *global, void *policy) {
     return (void)id, (void)global, (void)policy, unsupported();

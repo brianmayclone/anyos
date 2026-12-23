@@ -917,3 +917,11 @@ no native frame and draws nothing over it:
 
 A minimized window is hidden by the desktop, `IsIconic` does not report it yet.
 `tests/compat/windows_caption.c` covers the calls and messages, not the clicks.
+
+## Handles and the App-V layer
+
+Kernel and registry handles are multiples of four, and WXE ignores their two
+low bits, as Windows does. The App-V layer of Click-to-Run clears these bits
+and remembers the name of a key under the result. With consecutive numbers it
+mixed up `Office` and `Office\Common`, and the programs did not find the
+installed language.

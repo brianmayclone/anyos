@@ -95,3 +95,5 @@ PowerSettingRegisterNotification(const void *setting, u32 flags, uintptr_t recip
 u32 WIN(PowerSettingUnregisterNotification, 4) PowerSettingUnregisterNotification(uintptr_t token) {
     return UnregisterSuspendResumeNotification(token) ? 0 : 6;
 }
+
+#include "power_caps.h"

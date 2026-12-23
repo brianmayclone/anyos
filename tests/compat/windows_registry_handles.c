@@ -180,6 +180,12 @@ void mainCRTStartup(void) {
         if (RegOpenKeyExW(handles[0], L"", 0, 1, &handles[i]))
             ExitProcess(1000 + i);
     }
+    // Handles are multiples of four, and their two low bits have no meaning.
+    for (unsigned i = 0; i < COUNT; i++)
+        if (handles[i] & 3) ExitProcess(4);
+    H tagged;
+    if (RegOpenKeyExW(handles[1] | 1, L"", 0, 1, &tagged) || RegCloseKey(tagged | 2) || RegCloseKey(tagged) != 6)
+        ExitProcess(5);
     for (unsigned i = 1; i < COUNT; i += 2) {
         if (RegCloseKey(handles[i]))
             ExitProcess(2);
