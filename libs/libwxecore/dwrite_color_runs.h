@@ -8,7 +8,7 @@ typedef struct {
     Color color;
     uint16_t entry;
 } DwColorRun;
-_Static_assert(sizeof(DwColorRun) == 88, "DWRITE_COLOR_GLYPH_RUN ABI");
+_Static_assert(sizeof(DwColorRun) == (sizeof(void *) == 8 ? 88 : 64), "DWRITE_COLOR_GLYPH_RUN ABI");
 typedef struct {
     Object base;
     Object *face;

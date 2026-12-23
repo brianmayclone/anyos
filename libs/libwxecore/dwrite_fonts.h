@@ -180,8 +180,8 @@ static Hr dw_system_fallback(Object *obj, void **out) {
     return dw_return_object(&dw_fallback.base, out);
 }
 static const void *const dw_set_methods[] = {
-    dw_font_query, retain, release, dw_one, dw_unsupported, dw_unsupported, dw_unsupported,
-    dw_unsupported, dw_unsupported, dw_unsupported, dw_unsupported, dw_unsupported, dw_unsupported
+    dw_font_query, retain, release, dw_one, DW_NO(3), DW_NO(4), DW_NO(4),
+    DW_NO(3), DW_NO(4), DW_NO(5), DW_NO(3), DW_NO(6), DW_NO(4)
 };
 static const void *const dw_fonts_methods[] = {
     dw_font_query, retain, release, dw_one, dw_font_family, dw_find_name, dw_font_from_face,
@@ -189,7 +189,7 @@ static const void *const dw_fonts_methods[] = {
 };
 static const void *const dw_family_methods[] = {
     dw_font_query, retain, release, dw_fonts_collection, dw_one, dw_family_font, dw_font_names,
-    dw_match_font, dw_unsupported, dw_locality, dw_unsupported, dw_unsupported
+    dw_match_font, DW_NO(5), dw_locality, DW_NO(3), DW_NO(3)
 };
 static const void *const dw_strings_methods[] = {
     dw_font_query, retain, release, dw_one, dw_find_name, dw_locale_size,

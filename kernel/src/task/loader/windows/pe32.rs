@@ -159,6 +159,7 @@ fn system(dll: &str) -> bool {
             | "comctl32.dll"
             | "version.dll"
             | "winmm.dll"
+            | "dwrite.dll"
             | "msacm32.dll"
             | "xinput1_1.dll"
             | "xinput1_2.dll"

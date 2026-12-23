@@ -126,7 +126,7 @@ static Hr dw_analysis_texture(DwAnalysis *a, unsigned type, const Rect *want, ui
     if (type > 1 || !want || !out || want->r < want->l || want->b < want->t) return BAD_ARG;
     unsigned bytes = type == DW_TEXTURE_CLEARTYPE ? 3 : 1;
     uint64_t width = (uint64_t)((int64_t)want->r - want->l), rows = (uint64_t)((int64_t)want->b - want->t);
-    if (width > size || (rows && width * bytes > size / rows)) return DW_BUFFER;
+    if (width > size || (rows && width * bytes > size / (unsigned)rows)) return DW_BUFFER;
     __builtin_memset(out, 0, width * rows * bytes);
     if (!dw_analysis_holds(a, type)) return 0x88985009; // DWRITE_E_UNSUPPORTEDOPERATION
     Rect own;

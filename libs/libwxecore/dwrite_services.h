@@ -72,7 +72,7 @@ static Hr dw_bitmap_get_size(DwBitmap *b, Size *out) {
     return 0;
 }
 static const void *const dw_bitmap[] = {
-    dw_service_query, retain, dw_bitmap_release, dw_unsupported, dw_bitmap_dc,
+    dw_service_query, retain, dw_bitmap_release, DW_NO(8), dw_bitmap_dc,
     dw_bitmap_scale, dw_bitmap_set_scale, dw_bitmap_get_transform, dw_bitmap_set_transform,
     dw_bitmap_get_size, dw_bitmap_resize
 };
@@ -95,7 +95,7 @@ static Hr dw_new_bitmap(Object *o, Handle dc, unsigned w, unsigned h, DwBitmap *
     return 0;
 }
 static const void *const dw_interop[] = {
-    dw_service_query, retain, release, dw_unsupported, dw_unsupported, dw_unsupported,
+    dw_service_query, retain, release, DW_NO(3), DW_NO(4), DW_NO(3),
     dw_face_from_dc, dw_new_bitmap
 };
 static Hr dw_get_interop(Object *factory, void **out) {
@@ -146,7 +146,7 @@ static Hr dw_numbers(Object *o, Object *source, unsigned pos, unsigned len, Obje
 static const void *const dw_analyzer[] = {
     dw_service_query, retain, release, dw_analyze_script, dw_analyze_bidi, dw_numbers,
     dw_analyze_breaks, dw_get_glyphs, dw_place, dw_place_gdi,
-    dw_spacing, dw_baseline, dw_unsupported, dw_orientation, dw_script_properties,
+    dw_spacing, dw_baseline, DW_NO(5), dw_orientation, dw_script_properties,
     dw_complexity, dw_opportunities, dw_justify, dw_justified_glyphs
 };
 static Hr dw_create_analyzer(Object *factory, void **out) {

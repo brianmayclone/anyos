@@ -186,8 +186,11 @@ static Hr dw_reference_time(DwFaceReference *r, uint64_t *out) {
 }
 static unsigned dw_reference_locality(Object *o) { (void)o; return 2; } // LOCAL
 // Nothing has to be downloaded.
+// Every font is local, so there is nothing to download.
+static Hr dw_enqueue_text(Object *o, const uint16_t *items, unsigned n) { (void)o; (void)items; (void)n; return 0; }
+static Hr dw_enqueue_part(Object *o, uint64_t offset, uint64_t size) { (void)o; (void)offset; (void)size; return 0; }
 static const void *const dw_reference_methods[] = {
     dw_reference_query, retain, release, dw_reference_face, dw_reference_simulated, dw_reference_equals,
     dw_reference_index, dw_reference_simulations, dw_reference_file, dw_reference_size, dw_reference_size,
-    dw_reference_time, dw_reference_locality, dw_zero, dw_zero, dw_zero, dw_zero
+    dw_reference_time, dw_reference_locality, dw_zero, dw_enqueue_text, dw_enqueue_text, dw_enqueue_part
 };

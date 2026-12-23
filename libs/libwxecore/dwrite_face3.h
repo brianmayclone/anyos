@@ -33,11 +33,11 @@ static void dw_metrics1(Object *o, DwMetrics1 *m) {
     m->scripts[1] = -m->scripts[1];
     m->typographic = (dw_field(o, DW_OS2, 62) & 128) != 0;
 }
-static Hr dw_gdi_metrics1(Object *o, float em, float dpi_x, float dpi_y, const Matrix *m, DwMetrics1 *out) {
+static Hr dw_gdi_metrics1(Object *o, float em, float dpi, const Matrix *m, DwMetrics1 *out) {
     if (!out) return BAD_ARG;
     float x, y;
-    Hr hr = dw_grid(em, dpi_x, m, &x, &y);
-    if (!hr) hr = dw_gdi_metrics(o, em, dpi_y, m, out->base);
+    Hr hr = dw_grid(em, dpi, m, &x, &y);
+    if (!hr) hr = dw_gdi_metrics(o, em, dpi, m, out->base);
     if (hr) return hr;
     int16_t snapped[10];
     __builtin_memcpy(snapped, out->base, sizeof snapped);

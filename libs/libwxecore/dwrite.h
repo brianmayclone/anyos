@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
-// DirectWrite objects share WXEGDI's heap and the Win64 COM calling convention.
+// DirectWrite objects share the heap of their runtime. The 32-bit unit makes
+// __stdcall the default convention of all functions here.
+#ifndef DW_EXPORT
+#define DW_EXPORT __declspec(dllexport)
+#endif
 static const Guid dw_factory_id = {0xb859ee5a,0xd838,0x4b5b,{0xa2,0xe8,0x1a,0xdc,0x7d,0x93,0xdb,0x48}};
 static const Guid dw_format_id = {0x9c906818,0x31d7,0x4fd3,{0xa1,0x51,0x7c,0x5e,0x22,0x5d,0xb5,0x5a}};
 static const Guid dw_layout_id = {0x53737037,0x6d14,0x410b,{0x9b,0xfe,0x0b,0x18,0x2b,0xb7,0x09,0x61}};
@@ -24,6 +28,19 @@ typedef struct {
     uint16_t names[]; // family, locale, then layout text (all in the same allocation)
 } DwFormat;
 static Hr dw_unsupported(void) { return 0x80004001; }
+// A method without implementation. On i386 it has to remove its arguments,
+// so each slot names their number of words, including the object itself.
+#ifdef _M_IX86
+#define DW_ABSENT(n) \
+    __attribute__((naked, unused)) static void dw_absent_##n(void) { \
+        __asm__("movl $0x80004001, %eax\n ret $4*" #n); \
+    }
+DW_ABSENT(2) DW_ABSENT(3) DW_ABSENT(4) DW_ABSENT(5) DW_ABSENT(6) DW_ABSENT(8)
+#undef DW_ABSENT
+#define DW_NO(n) dw_absent_##n
+#else
+#define DW_NO(n) dw_unsupported
+#endif
 #include "dwrite_fonts.h"
 #include "dwrite_custom.h"
 static int dw_factory_interface(const Guid *iid) {
@@ -243,13 +260,18 @@ static Hr dw_monitor_params(Object *factory, Handle monitor, DwParams **out) {
     (void)monitor;
     return dw_default_params(factory, out);
 }
+static int usp_space(uint16_t c) {
+    return c == 32 || (c >= 9 && c <= 13) || (c >= 0x2000 && c <= 0x200a);
+}
+#ifndef DW_NO_GDI
 #include "uniscribe.h"
+#endif
 #include "dwrite_analysis.h"
 #include "dwrite_services.h"
 #include "dwrite_inline.h"
 #include "dwrite_raster.h"
 #include "dwrite_color_runs.h"
-#define DW_U dw_unsupported
+#define DW_U DW_NO(2)
 static const void *const dw_factory[] = {
     dw_query, retain, release, dw_system_fonts, dw_collection, dw_add_collection, dw_remove_collection,
     dw_file_by_path, dw_reference, dw_font_face,
@@ -262,7 +284,7 @@ static const void *const dw_factory[] = {
     dw_glyph_analysis2, dw_custom_params3, dw_factory_reference, dw_reference_by_path, dw_get_set, DW_U, dw_from_set, dw_system_fonts1, DW_U
 };
 #undef DW_U
-__declspec(dllexport) Hr DWriteCreateFactory(unsigned mode, const Guid *iid, void **out) {
+DW_EXPORT Hr DWriteCreateFactory(unsigned mode, const Guid *iid, void **out) {
     GFX_COUNT(GS_DWRITE_FACTORY);
     if (!out) return POINTER;
     *out = NULL;

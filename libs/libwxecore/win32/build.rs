@@ -130,6 +130,7 @@ pub fn build() {
         "ndr_explicit_types",
         "gdi",
         "d3d9_32",
+        "dwrite32",
         "ddraw",
         "dsound32",
         "quartz",
@@ -200,6 +201,8 @@ pub fn build() {
                     "-Werror",
                     "-c",
                 ])
+                // COM methods and client callbacks are __stdcall throughout.
+                .args((unit == "dwrite32").then_some("-mrtd"))
                 .arg("-I")
                 .arg(&dir)
                 .arg(format!("-I{bear}/inc"))
@@ -289,6 +292,7 @@ pub fn build() {
                 "/export:_libm_sse2_log10_precise",
                 "gdi32.obj",
                 "d3d9_3232.obj",
+                "dwrite3232.obj",
                 "ddraw32.obj",
                 "dsound3232.obj",
                 "quartz32.obj",

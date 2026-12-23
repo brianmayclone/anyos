@@ -318,7 +318,7 @@ static Hr dw_spacing(Object *o, float leading, float trailing, float least, unsi
     return 0;
 }
 static Hr dw_baseline(Object *o, Object *face, unsigned baseline, int vertical, int simulate,
-                      const DwScript *script, const uint16_t *locale, int *coordinate, int *exists) {
+                      DwScript script, const uint16_t *locale, int *coordinate, int *exists) {
     (void)o; (void)vertical; (void)script; (void)locale;
     if (!face || !coordinate || !exists || baseline > 8) return BAD_ARG;
     *coordinate = *exists = 0; // the installed face has no BASE table

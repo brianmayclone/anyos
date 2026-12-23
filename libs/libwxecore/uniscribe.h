@@ -108,9 +108,6 @@ USP_EXPORT ScriptLayout(int n, const uint8_t *levels, int *visual, int *logical)
     return 0;
 }
 
-static int usp_space(uint16_t c) {
-    return c == 32 || (c >= 9 && c <= 13) || (c >= 0x2000 && c <= 0x200a);
-}
 static int usp_mark(uint16_t c) {
     return (c >= 0x300 && c <= 0x36f) || (c >= 0xdc00 && c <= 0xdfff) ||
            (c >= 0xfe00 && c <= 0xfe0f);

@@ -118,5 +118,5 @@ static const void *const dw_loader_methods[] = {
     dw_file_query, retain, release, dw_open_stream, dw_path_length, dw_get_path, dw_key_time
 };
 static const void *const dw_stream_methods[] = {
-    dw_file_query, retain, release, dw_fragment, dw_release_table, dw_stream_size, dw_unsupported
+    dw_file_query, retain, release, dw_fragment, dw_release_table, dw_stream_size, DW_NO(2)
 };

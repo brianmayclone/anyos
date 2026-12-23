@@ -54,6 +54,7 @@ static DwGlyph dw_glyph(Object *o, unsigned id) {
     DwSfnt *f = dw_sfnt(o);
     return f ? sf_metrics(f, id) : dw_glyphs[id];
 }
+#ifndef DW_NO_GDI
 // GDI and DirectWrite expose the same installed face. Keep its cmap and
 // design metrics in this translation unit instead of duplicating the tables.
 int wxe_font_height(Handle);
@@ -99,6 +100,7 @@ __declspec(dllexport) int GetCharABCWidthsI(Handle dc, unsigned first, unsigned 
                                             const uint16_t *ids, GdiABC *out) {
     return glyph_widths(dc, first, count, ids, out, 0);
 }
+#endif
 static Hr dw_indices(Object *o, const uint32_t *chars, unsigned n, uint16_t *out) {
     if (n && (!chars || !out)) return BAD_ARG;
     for (unsigned i = 0; i < n; ++i) out[i] = dw_index(o, chars[i]);

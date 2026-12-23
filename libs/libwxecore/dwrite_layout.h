@@ -361,16 +361,17 @@ static Hr dw_clusters(DwFormat *l, DwCluster *out, unsigned cap, unsigned *count
     *count = total;
     return cap < total ? 0x8007007a : 0;
 }
-#define DW_X dw_unsupported
+#define DW_X DW_NO(4)
 static const void *const dw_layout[] = {
     DW_FORMAT_METHODS, dw_width, dw_height,
     DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, dw_set_inline, DW_X, DW_X,
     dw_get_width, dw_get_height,
-    DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, dw_get_inline, DW_X, DW_X, DW_X,
-    DW_X, dw_lines, dw_metrics, DW_X, dw_clusters, dw_min_width, DW_X, DW_X, DW_X
+    DW_X, DW_X, DW_NO(5), DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, DW_X, dw_get_inline, DW_X, DW_X, DW_NO(5),
+    DW_NO(5), dw_lines, dw_metrics, DW_NO(2), dw_clusters, dw_min_width, DW_NO(6), DW_NO(6), DW_NO(8)
 };
 #undef DW_X
 
+#ifndef DW_NO_TARGET
 // ID2D1RenderTarget::DrawTextLayout. Request coverage from the same
 // font service as GetMetrics and blend it into the active D2D target.
 // No GDI mask pointer is shared across the process boundary.
@@ -469,6 +470,7 @@ static void dw_draw_layout(Target *t, Point origin, DwFormat *l, Brush *b, unsig
     dw_draw_locked(t, origin, copy ? copy : l, b, flags);
     if (copy) dw_format_release(copy);
 }
+#endif
 
 typedef struct {
     Object *face;
@@ -479,7 +481,7 @@ typedef struct {
     const Point *offsets;
     unsigned sideways, level;
 } DwGlyphRun;
-_Static_assert(sizeof(DwGlyphRun) == 48, "DWRITE_GLYPH_RUN ABI");
+_Static_assert(sizeof(DwGlyphRun) == (sizeof(void *) == 8 ? 48 : 32), "DWRITE_GLYPH_RUN ABI");
 
 // The mask service accepts UTF-16. Only map IDs which round-trip through
 // the installed face's cmap. Shaped alternates have no such mapping.
@@ -499,6 +501,7 @@ unsigned wxe_glyph_text(unsigned id, uint16_t *out) {
     return 0;
 }
 
+#ifndef DW_NO_TARGET
 typedef struct { unsigned width, height; int x, y; int16_t dx, dy; } GdiGlyphMetrics;
 _Static_assert(sizeof(GdiGlyphMetrics) == 20, "GLYPHMETRICS ABI");
 
@@ -737,7 +740,7 @@ static Hr dw_renderer_inline(DwRenderer *r, void *client, float x, float y, Obje
 }
 static const void *const dw_renderer_methods[] = {
     dw_renderer_query, retain, release, dw_snap_disabled, dw_renderer_matrix, dw_renderer_scale,
-    dw_renderer_run, dw_unsupported, dw_unsupported, dw_renderer_inline
+    dw_renderer_run, DW_NO(6), DW_NO(6), dw_renderer_inline
 };
 static void dw_draw_embedded(Target *t, Point origin, DwFormat *l, Brush *b, unsigned flags) {
     if (!ready(t)) return;
@@ -810,3 +813,4 @@ static void dw_draw_text(Target *t, const uint16_t *text, unsigned n, DwFormat *
     dw_draw_layout(t, (Point){rect->l, rect->t}, layout, b, flags);
     dw_format_release(layout);
 }
+#endif // DW_NO_TARGET
