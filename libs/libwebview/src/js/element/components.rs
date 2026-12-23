@@ -379,6 +379,7 @@ fn mark_defined(vm: &mut Vm, node_id: i64) {
 }
 
 pub(super) fn attribute_changed(vm: &mut Vm, name: &str, old: JsValue, value: JsValue) {
+    super::slots::attribute_changed(vm, name);
     notify_attribute(vm, vm.current_this.clone(), name, old, value);
 }
 
@@ -501,7 +502,8 @@ fn any_defined(vm: &mut Vm) -> bool {
 
 /// Live JS parent links take precedence over a stale layout parent.
 pub(super) fn inserted(vm: &mut Vm, parent: &JsValue, id: i64) {
-    if !any_defined(vm) {
+    super::slots::children_changed(vm, parent);
+    if !any_defined(vm) && !super::slots::in_use(vm) {
         return;
     }
     let mut node = parent.clone();
@@ -538,9 +540,14 @@ fn react(vm: &mut Vm, id: i64, leave: bool, enter: bool) {
     let mut seen = BTreeSet::new();
     let mut pending = alloc::vec![id];
     let mut queue = Vec::new();
+    let slots = enter && super::slots::in_use(vm);
     while let Some(id) = pending.pop() {
         if id == -9999 || !seen.insert(id) {
             continue;
+        }
+        if slots && super::read_tag_name(vm, id).eq_ignore_ascii_case("slot") {
+            let slot = make_element(vm, id);
+            super::slots::touched(vm, &slot);
         }
         let node = get_bridge(vm).and_then(|b| b.element_wrappers.get(&id).cloned());
         pending.extend(read_all_child_ids(vm, id).into_iter().rev());
@@ -684,6 +691,7 @@ pub(super) fn adopt_declared_shadow(vm: &mut Vm, host: &JsValue, node_id: i64) {
 }
 
 fn wrap_shadow(vm: &mut Vm, host: &JsValue, id: i64, mode: &str) -> JsValue {
+    super::slots::shadow_attached(vm);
     let shadow = make_element(vm, id);
     shadow.set_hidden_property("__shadowHost".into(), host.clone());
     if let JsValue::Object(obj) = &shadow {
@@ -718,6 +726,7 @@ fn wrap_shadow(vm: &mut Vm, host: &JsValue, id: i64, mode: &str) -> JsValue {
         root.borrow_mut().properties.insert("adoptedStyleSheets".into(), document::stylesheets::adopted_sheets_property());
     }
     host.set_hidden_property("__hasShadow".into(), JsValue::Bool(true));
+    host.set_hidden_property(super::slots::ROOT.into(), shadow.clone());
     if mode == "open" {
         host.set_property("shadowRoot".into(), shadow.clone());
     }

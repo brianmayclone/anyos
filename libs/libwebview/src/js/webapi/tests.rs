@@ -105,6 +105,23 @@ fn attribute_maps_are_live_and_storage_has_an_interface() {
 }
 
 #[test]
+fn slots_report_changed_assignments_once_per_turn() {
+    let out = run(r#"
+        const host = document.createElement('div'), item = document.createElement('i');
+        host.append(item, 'text');
+        document.body.append(host);
+        const log = [], root = host.attachShadow({mode: 'closed'});
+        root.innerHTML = '<p><slot name=x></slot><slot></slot></p>';
+        const named = root.querySelector('slot');
+        root.addEventListener('slotchange', e => log.push((e.target.name || '-') + e.target.assignedNodes().length + e.bubbles));
+        const steps = [() => item.slot = 'x', () => host.append(document.createElement('b'), document.createElement('b')),
+            () => item.remove(), () => named.name = 'y', () => host.title = 'same', () => console.log('A', log.join(' '))];
+        (function next() { const step = steps.shift(); if (step) { step(); log.push('|'); Promise.resolve().then(() => 0).then(() => 0).then(next); } })();
+    "#);
+    assert!(out.contains("A | x1true -1true | -3true | x0true | |"), "{out}");
+}
+
+#[test]
 fn token_lists_slots_and_blank_frames() {
     let out = run(r#"
         const n = f => { try { return String(f()) } catch (e) { return e.name } };

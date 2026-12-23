@@ -77,7 +77,7 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         ("HTMLLinkElement.prototype", "relList sizes"), ("HTMLIFrameElement.prototype", "sandbox"),
         ("HTMLFormElement.prototype", "relList"), ("HTMLOutputElement.prototype", "htmlFor"),
         ("HTMLImageElement.prototype", "decode width height x y currentSrc"),
-        ("HTMLSlotElement.prototype", "assignedNodes assignedElements name"), ("Element.prototype", "assignedSlot"),
+        ("", "__slotChange"), ("HTMLSlotElement.prototype", "assignedNodes assignedElements name"), ("Element.prototype", "assignedSlot"),
         ("HTMLElement.prototype", "isContentEditable contentEditable"),
     ]),
     (include_str!("crypto.js"), &[("", "SubtleCrypto CryptoKey"), ("crypto", "subtle")]),

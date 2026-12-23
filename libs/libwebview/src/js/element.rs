@@ -2051,6 +2051,7 @@ fn el_set_attribute_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // ═══════════════════════════════════════════════════════════
 
 pub(super) mod components;
+mod slots;
 pub(super) mod markup;
 #[cfg(all(test, feature = "host"))]
 mod live_tests;
@@ -3144,6 +3145,9 @@ fn el_remove_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if matches!(args.first(), Some(JsValue::String(name)) if &**name == "slotchange") {
+        slots::listening(vm);
+    }
     if super::window_event_receiver(vm) {
         return super::window::win_add_event_listener(vm, args);
     }
@@ -3868,8 +3872,10 @@ fn el_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }
     }
 
-    js_remove_child(&vm.current_this, child_id);
+    let parent = vm.current_this.clone();
+    js_remove_child(&parent, child_id);
     clear_js_parent_links(&child);
+    slots::children_changed(vm, &parent);
     components::removed(vm, &child);
     child
 }
@@ -4453,6 +4459,7 @@ fn el_replace_children(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         _ => Vec::new(),
     };
     js_replace_children(vm, &parent, &expanded);
+    slots::children_changed(vm, &parent);
     for child in &before {
         if !expanded.iter().any(|node| node.strict_eq(child)) {
             components::removed(vm, child);
@@ -5405,6 +5412,7 @@ fn js_detach_from_old_parent(vm: &mut Vm, child: &JsValue) {
     if !parent.is_null() && !parent.is_undefined() {
         ensure_children(vm, &parent);
         js_remove_child(&parent, child_id);
+        slots::children_changed(vm, &parent);
     }
     clear_js_parent_links(child);
 }

@@ -241,6 +241,20 @@
   method(P('Slot'), 'assignedNodes', function (o) { return assigned(this, !!(o && o.flatten)); });
   method(P('Slot'), 'assignedElements', function (o) { return assigned(this, !!(o && o.flatten)).filter(function (n) { return n.nodeType === 1; }); });
   property(P('Slot'), 'name', function () { return this.getAttribute('name') || ''; }, function (v) { this.setAttribute('name', v); });
+  // Compare the slots of every touched tree with what they last reported.
+  var reported = new WeakMap();
+  Object.defineProperty(w, '__slotChange', { configurable: true, value: function (nodes) {
+    var roots = new Set(), changed = [];
+    nodes.forEach(function (node) { var root = node.localName === 'slot' ? node.getRootNode() : node; if (root.host) roots.add(root); });
+    roots.forEach(function (root) {
+      Array.prototype.forEach.call(root.querySelectorAll('slot'), function (slot) {
+        var now = assigned(slot, false), old = reported.get(slot) || [];
+        reported.set(slot, now);
+        if (now.length !== old.length || now.some(function (n, i) { return n !== old[i]; })) changed.push(slot);
+      });
+    });
+    changed.forEach(function (slot) { slot.dispatchEvent(new Event('slotchange', { bubbles: true })); });
+  } });
   property(w.Element.prototype, 'assignedSlot', function () {
     var root = this.parentNode && this.parentNode.shadowRoot; return root && root.mode === 'open' ? slotIn(root, slotName(this)) : null;
   });
