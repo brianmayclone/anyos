@@ -1688,6 +1688,8 @@ pub(super) fn linux_clock_getres(clock_id: u64, ts_ptr: u64, time32: bool) -> u6
         | CLOCK_REALTIME_COARSE
         | CLOCK_MONOTONIC_COARSE
         | CLOCK_BOOTTIME => {}
+        // The CPU time of a certain process or thread
+        _ if itimer::cpu_time(clock_id as i32).is_some() => {}
         _ => return linux_err(EINVAL),
     }
     if ts_ptr != 0 {
@@ -1696,10 +1698,8 @@ pub(super) fn linux_clock_getres(clock_id: u64, ts_ptr: u64, time32: bool) -> u6
         }
         let nsec = match clock_id {
             CLOCK_REALTIME_COARSE | CLOCK_MONOTONIC_COARSE => 1_000_000,
-            CLOCK_PROCESS_CPUTIME_ID | CLOCK_THREAD_CPUTIME_ID => {
-                1_000_000_000 / crate::arch::hal::timer_frequency_hz().max(1)
-            }
-            _ => 1,
+            CLOCK_REALTIME | CLOCK_MONOTONIC | CLOCK_MONOTONIC_RAW | CLOCK_BOOTTIME => 1,
+            _ => 1_000_000_000 / crate::arch::hal::timer_frequency_hz().max(1),
         };
         unsafe {
             if time32 {
