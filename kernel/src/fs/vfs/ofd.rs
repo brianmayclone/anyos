@@ -146,7 +146,7 @@ pub(crate) fn exfat_identity(slot: FileDescriptor) -> Option<(u32, u32)> {
     Some((serial, name | 0x8000_0000))
 }
 
-fn same_file(file: &OpenFile, other: &OpenFile) -> bool {
+pub(super) fn same_file(file: &OpenFile, other: &OpenFile) -> bool {
     if file.fs_id != other.fs_id {
         return false;
     }

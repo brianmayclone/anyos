@@ -16,6 +16,8 @@ pub(crate) mod shared_files;
 pub(crate) mod linux_maps;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod devices;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod lazy_files;
 
 /// Work on this address space's diagnostic intervals only. Do not query
 /// the scheduler or VFS or write to user buffers while holding this lock.
@@ -150,6 +152,8 @@ struct ProcessVmas {
     tmpfs: Vec<TmpfsMapping>,
     #[cfg(target_arch = "x86_64")]
     devices: Vec<devices::Mapping>,
+    #[cfg(target_arch = "x86_64")]
+    lazy: lazy_files::Table,
     /// Bounds of the low mapping window.
     low: (u64, u64),
     /// Hint for next allocation search (replaces the old mmap_next bump pointer).
@@ -236,6 +240,8 @@ pub(crate) fn init_process_in(pd: PhysAddr, mmap_hint: u64, low: (u64, u64)) {
         tmpfs: Vec::new(),
         #[cfg(target_arch = "x86_64")]
         devices: Vec::new(),
+        #[cfg(target_arch = "x86_64")]
+        lazy: Default::default(),
         low,
         mmap_hint: mmap_hint.max(low.0),
         mmap64_hint: MMAP64_BASE,
@@ -396,6 +402,7 @@ pub fn free_region64(pd: PhysAddr, addr: u64, size: u64) {
     {
         _areas = devices::remove(&mut proc.devices, addr, free_end);
         proc.swap.discard(addr, free_end);
+        proc.lazy.remove(addr, free_end);
     }
 }
 
@@ -429,6 +436,8 @@ pub fn clone_for_fork(src_pd: PhysAddr, dst_pd: PhysAddr) {
         tmpfs: reg.iter().find(|p| p.pd == src_pd).map(|p| p.tmpfs.clone()).unwrap_or_default(),
         #[cfg(target_arch = "x86_64")]
         devices: reg.iter().find(|p| p.pd == src_pd).map(|p| p.devices.clone()).unwrap_or_default(),
+        #[cfg(target_arch = "x86_64")]
+        lazy: reg.iter().find(|p| p.pd == src_pd).map(|p| p.lazy.clone()).unwrap_or_default(),
         mmap_hint: hint,
         mmap64_hint: hint64,
         #[cfg(target_arch = "x86_64")]
@@ -515,7 +524,8 @@ pub(super) fn with_live_mmap<T>(
             return mapped;
         }
     }
-    if !proc.vmas.contains(addr) {
+    // The page of a file must never become a blank one.
+    if !proc.vmas.contains(addr) || proc.lazy.contains(addr) {
         return None;
     }
     // Linux reservations can span several mprotect regions. Read the

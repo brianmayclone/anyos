@@ -16,6 +16,8 @@ pub use esp::mount_uefi_boot;
 pub(crate) mod shm;
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod file_pages;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod mapped;
 pub(crate) mod path;
 mod types;
 pub(crate) mod tmpfs;
@@ -7563,6 +7565,8 @@ pub extern "C" fn writeback_daemon() {
         WRITEBACK_BUSY.store(true, Ordering::SeqCst);
         if !WRITEBACK_OVER.load(Ordering::SeqCst) {
             sync_all_inner(flush_hardware);
+            #[cfg(target_arch = "x86_64")]
+            mapped::sweep();
         }
         WRITEBACK_BUSY.store(false, Ordering::SeqCst);
     }
@@ -7609,6 +7613,7 @@ pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>>
             && ids.contains(&mp.device_id)
             && !matches!(mp.path.as_str(), "/" | "/boot" | "/System")
     };
+    mapped::sweep();
     let (paths, exfat, corefs) = {
         let vfs = vfs_lock();
         let state = vfs.as_ref()?;
@@ -7689,6 +7694,8 @@ pub(crate) fn detach_disk(disk: u8, ids: &[u32], gone: bool) -> Option<Vec<u32>>
 
 pub fn umount_fs(mount_path: &str) -> Result<(), FsError> {
     protected::mount(mount_path)?;
+    #[cfg(target_arch = "x86_64")]
+    mapped::sweep();
     umount_fs_inner(mount_path)?;
     MOUNT_GENERATION.fetch_add(1, core::sync::atomic::Ordering::Release);
     Ok(())

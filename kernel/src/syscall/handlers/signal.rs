@@ -289,6 +289,11 @@ pub fn deliver_linux_page_fault(
         "lxe linux fault: tid={} rip={:#x} addr={:#x} err={:#x} pde={:#x} pte={:#x}",
         crate::task::scheduler::current_tid(), frame.rip, addr, frame.err_code, entries[2], entries[3]
     );
+    // An allowed access to a file mapping only fails for want of the content.
+    if frame.err_code & 1 == 0 && crate::memory::vma::lazy_files::allowed(addr) {
+        let fault = LinuxFault { code: 2, ..fault }; // BUS_ADRERR
+        return deliver_linux_fault(frame, crate::ipc::signal::SIGBUS, fault);
+    }
     deliver_linux_fault(frame, crate::ipc::signal::SIGSEGV, fault)
 }
 

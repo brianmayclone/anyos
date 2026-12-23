@@ -72,6 +72,9 @@ pub(super) fn linux_mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, of
     result
 }
 
+const MAP_LOCKED: u64 = 0x2000;
+const MAP_POPULATE: u64 = 0x8000;
+
 fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset: u64) -> u64 {
     if len == 0 {
         crate::serial_verbose_println!(
@@ -217,8 +220,18 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
             Some(crate::fs::fd_table::FdKind::File { global_id })
                 if crate::fs::vfs::shm::get(global_id)
                     .is_some_and(|(file, mode)| mode.read && file.data.lock().object.blank(offset, len))));
+    // Load the pages on first access where the file allows it.
     #[cfg(target_arch = "x86_64")]
-    let source = if private && !anonymous && len >= FILE_MAP_COPY_CHUNK as u64
+    let lazy = if private && !anonymous && prot & 7 != 0 && offset & 4095 == 0
+        && flags & (MAP_LOCKED | MAP_POPULATE) == 0
+        && offset.checked_add(len).is_some_and(|end| end <= i64::MAX as u64)
+    {
+        private_file::on_demand(fd)
+    } else {
+        None
+    };
+    #[cfg(target_arch = "x86_64")]
+    let source = if lazy.is_none() && private && !anonymous && len >= FILE_MAP_COPY_CHUNK as u64
         && prot & 7 != 0 && offset & 4095 == 0
     {
         if offset.checked_add(len).is_none_or(|end| end > i64::MAX as u64) {
@@ -232,15 +245,13 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
         None
     };
     #[cfg(target_arch = "x86_64")]
-    let stream = source.is_some();
+    let stream = source.is_some() || lazy.is_some();
     #[cfg(not(target_arch = "x86_64"))]
     let stream = false;
     let no_access = (prot & (LINUX_PROT_READ | LINUX_PROT_WRITE | LINUX_PROT_EXEC)) == 0;
     // JVM heaps replace pieces of an existing reservation with MAP_FIXED.
     // Thread stacks and allocator arenas also reserve MiBs at a time. Let
     // the same demand pager back both paths, except for explicit prefaults.
-    const MAP_LOCKED: u64 = 0x2000;
-    const MAP_POPULATE: u64 = 0x8000;
     let demand_zero = private && anonymous && !compat32()
         && (no_access || (len >= 1024 * 1024 && flags & (MAP_LOCKED | MAP_POPULATE) == 0));
     let placed = match place(addr, len, flags) {
@@ -332,11 +343,17 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
         // them back, so a rest left at zero would damage the file.
         let whole = len.next_multiple_of(4096);
         #[cfg(target_arch = "x86_64")]
-        let loaded = match (source, &pages) {
+        let loaded = if let Some(file) = lazy {
+            match crate::task::scheduler::current_thread_page_directory() {
+                Some(pd) if crate::memory::vma::lazy_files::insert(
+                    pd, mapped, mapped + whole, offset, prot as u8, file) => Ok(()),
+                _ => Err(ENOMEM),
+            }
+        } else { match (source, &pages) {
             (Some(file), _) => file.load(mapped, len, offset, prot),
             (None, Some(pages)) => fill_shared(pages, fd, mapped, whole, offset),
             (None, None) => linux_fill_mapping_from_fd(fd, mapped, whole, offset),
-        };
+        } };
         #[cfg(not(target_arch = "x86_64"))]
         let loaded = linux_fill_mapping_from_fd(fd, mapped, whole, offset);
         if let Err(errno) = loaded {

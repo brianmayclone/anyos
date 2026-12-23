@@ -34,6 +34,13 @@ and file offsets. Removing part of a mapping cuts the corresponding hole
 out of that process's write-back metadata. The metadata expires when the
 address space is destroyed, even if its root frame is reused immediately.
 
+Private file mappings (`MAP_PRIVATE`) on exFAT volumes load their
+pages on first access. All processes share the pages of a file until one of
+them writes. Changing the file ends the sharing: new accesses read the new
+content, pages that are already mapped stay as they are. An access behind the
+end of a file that was cut off raises `SIGBUS`. `MAP_POPULATE`, `MAP_LOCKED`,
+files open for writing and other file systems still load at once.
+
 These guarantees cover inherited resident mappings. Separate `mmap` calls
 on the same file still get separate buffers. Write-back tracks dirty bits
 per address space. A process that modified a mapping should use `msync`

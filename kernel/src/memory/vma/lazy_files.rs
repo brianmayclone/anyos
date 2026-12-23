@@ -1,0 +1,185 @@
+//! Private file mappings whose pages are read on first access.
+use super::*;
+use crate::fs::vfs::mapped::MappedFile;
+use crate::memory::{address::VirtAddr, physical, virtual_mem, FRAME_SIZE};
+use alloc::sync::Arc;
+
+const PAGE: u64 = FRAME_SIZE as u64;
+/// One fault maps the known pages within this aligned block.
+const BLOCK: u64 = 64 * 1024;
+/// And reads this much around a page that nobody has needed so far.
+const READ: u64 = 256 * 1024;
+
+#[derive(Clone)]
+struct Mapping {
+    start: u64,
+    end: u64,
+    offset: u64,
+    /// Until the mapping is listed in `linux_maps`, which knows mprotect.
+    prot: u8,
+    file: Arc<MappedFile>,
+}
+
+/// Sorted by address, without overlaps.
+#[derive(Clone, Default)]
+pub(super) struct Table(Vec<Mapping>);
+
+impl Table {
+    fn find(&self, addr: u64) -> Option<&Mapping> {
+        self.0.get(self.0.partition_point(|m| m.end <= addr)).filter(|m| m.start <= addr)
+    }
+
+    pub(super) fn contains(&self, addr: u64) -> bool {
+        self.find(addr).is_some()
+    }
+
+    /// The registry of files has a reference of its own, so nothing is
+    /// closed here.
+    pub(super) fn remove(&mut self, start: u64, end: u64) {
+        let first = self.0.partition_point(|m| m.end <= start);
+        let last = self.0.partition_point(|m| m.start < end);
+        if first >= last {
+            return;
+        }
+        let head = Some(self.0[first].clone()).filter(|m| m.start < start).map(|m| Mapping { end: start, ..m });
+        let tail = Some(self.0[last - 1].clone()).filter(|m| m.end > end)
+            .map(|m| Mapping { offset: m.offset + (end - m.start), start: end, ..m });
+        self.0.splice(first..last, head.into_iter().chain(tail));
+    }
+}
+
+/// Record a mapping of whole pages that are reserved and not present.
+pub(crate) fn insert(pd: PhysAddr, start: u64, end: u64, offset: u64, prot: u8, file: Arc<MappedFile>) -> bool {
+    let mut reg = VMA_REGISTRY.lock();
+    let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) else { return false };
+    if !proc.vmas.next(start).is_some_and(|(lo, hi)| lo <= start && end <= hi)
+        || proc.lazy.0.try_reserve(3).is_err()
+    {
+        return false;
+    }
+    proc.lazy.remove(start, end);
+    let i = proc.lazy.0.partition_point(|m| m.end <= start);
+    proc.lazy.0.insert(i, Mapping { start, end, offset, prot, file });
+    true
+}
+
+/// Access that is allowed at an address of this mapping now.
+fn access(proc: &ProcessVmas, mapping: &Mapping, addr: u64) -> u8 {
+    let regions = &proc.maps.regions;
+    regions.get(regions.partition_point(|m| m.end <= addr)).filter(|m| m.start <= addr)
+        .map_or(mapping.prot, |m| m.prot)
+}
+
+/// Run `f` if the page still belongs to this place of this file and has this
+/// protection. No I/O in there, this holds the registry.
+pub(in crate::memory) fn with_page<T>(
+    pd: PhysAddr, addr: u64, file: &Arc<MappedFile>, offset: u64, prot: u8, f: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    let reg = VMA_REGISTRY.lock();
+    let proc = reg.iter().find(|p| p.pd == pd)?;
+    let mapping = proc.lazy.find(addr)?;
+    if !Arc::ptr_eq(&mapping.file, file) || mapping.offset + (addr - mapping.start) != offset
+        || access(proc, mapping, addr) != prot
+    {
+        return None;
+    }
+    f()
+}
+
+/// Where `file_cow` finds a page of a file.
+fn tag(file: &MappedFile, page: u64) -> u32 {
+    file.tag.wrapping_add(page as u32) ^ (page >> 32) as u32
+}
+
+/// Read whole pages, blank after the end of the file. Returns also how much
+/// of it is content. None if the content of `page` cannot be had.
+fn load(file: &MappedFile, offset: u64, len: u64, page: u64) -> Option<(Vec<u8>, usize)> {
+    let mut data = Vec::new();
+    data.try_reserve_exact(len as usize).ok()?;
+    data.resize(len as usize, 0u8);
+    let size = file.read(offset, page, &mut data)?;
+    Some((data, size))
+}
+
+/// Load the page at `addr` and its neighbours. None if it is no such page.
+/// Only for the current address space.
+pub(in crate::memory) fn fault(pd: PhysAddr, addr: u64) -> Option<bool> {
+    let page = addr & !(PAGE - 1);
+    // A concurrent mprotect makes the first attempt useless.
+    for _ in 0..4 {
+        let (mapping, prot) = {
+            let reg = VMA_REGISTRY.lock();
+            let proc = reg.iter().find(|p| p.pd == pd)?;
+            let mapping = proc.lazy.find(page)?;
+            (mapping.clone(), access(proc, mapping, page))
+        };
+        if virtual_mem::is_page_mapped(VirtAddr::new(page)) {
+            return Some(true);
+        }
+        if prot & 7 == 0 {
+            return Some(false);
+        }
+        if crate::fs::vfs::mapped::would_deadlock() || !crate::arch::hal::interrupts_enabled() {
+            // A caller that touches user memory under a lock. Fail the access
+            // instead of the whole system.
+            crate::serial_println!("[memory] file page {:#x} needed under a lock", page);
+            return Some(false);
+        }
+        let mut frames = physical::UserFrames::new(0);
+        // The part of the mapping within the aligned block around the page.
+        let around = |block: u64| {
+            let first = page & !(block - 1);
+            (mapping.start.max(first), mapping.end.min(first + block))
+        };
+        let place = |at: u64| mapping.offset + (at - mapping.start);
+        let file = &mapping.file;
+        let number = place(page) / PAGE;
+        let mut installed = 0;
+        let known = file.kept.lock().as_ref().map(|kept| kept.has(number));
+        if known == Some(false) {
+            let (start, end) = around(READ);
+            let Some((data, size)) = load(file, place(start), end - start, place(page)) else { return Some(false) };
+            frames = physical::UserFrames::new((end - start) / PAGE);
+            // A write in the meantime has taken the kept pages away.
+            if let Some(kept) = file.kept.lock().as_mut() {
+                for (i, bytes) in data.chunks_exact(FRAME_SIZE).enumerate() {
+                    if i * FRAME_SIZE < size {
+                        let n = place(start) / PAGE + i as u64;
+                        kept.add(n, file.pages(), tag(file, n), bytes, &mut frames);
+                    }
+                }
+            }
+        }
+        if let Some(kept) = file.kept.lock().as_ref() {
+            let (start, end) = around(BLOCK);
+            for at in (start..end).step_by(FRAME_SIZE) {
+                if kept.has(place(at) / PAGE) && !virtual_mem::is_page_mapped(VirtAddr::new(at)) {
+                    installed += virtual_mem::file_cow::map_kept(pd, at, prot, kept, file, place(at)) as i32;
+                }
+            }
+        }
+        // Not kept: after the end, no memory for the list, or the file changes.
+        if !virtual_mem::is_page_mapped(VirtAddr::new(page)) {
+            let Some((data, _)) = load(file, place(page), PAGE, place(page)) else { return Some(false) };
+            frames = physical::UserFrames::new(1);
+            installed += virtual_mem::file_cow::map_lazy(
+                pd, page, prot, tag(file, number), &data, &mut frames, file, place(page)) as i32;
+        }
+        drop(frames);
+        if installed != 0 {
+            crate::task::scheduler::adjust_current_user_pages(installed);
+        }
+        if virtual_mem::is_page_mapped(VirtAddr::new(page)) {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+/// Is this an address of such a mapping that may be read?
+pub(crate) fn allowed(addr: u64) -> bool {
+    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return false };
+    let reg = VMA_REGISTRY.lock();
+    reg.iter().find(|p| p.pd == pd)
+        .is_some_and(|proc| proc.lazy.find(addr).is_some_and(|m| access(proc, m, addr) & 7 != 0))
+}

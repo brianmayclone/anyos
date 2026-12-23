@@ -213,6 +213,69 @@ fn acquire(
     Some((frame, flags, hit.is_some()))
 }
 
+/// Pages that a file keeps for all its private mappings. Each has one
+/// reference from there, so a write through a mapping always makes a copy.
+#[derive(Default)]
+pub(crate) struct Kept(Vec<u32>);
+
+impl Kept {
+    /// Room for all pages of a file, allocated on first use.
+    fn slot(&mut self, page: u64, pages: u64) -> Option<&mut u32> {
+        if self.0.is_empty() {
+            let count = usize::try_from(pages).ok()?;
+            self.0.try_reserve_exact(count).ok()?;
+            self.0.resize(count, 0);
+        }
+        self.0.get_mut(page as usize)
+    }
+
+    pub fn has(&self, page: u64) -> bool {
+        self.0.get(page as usize).is_some_and(|&frame| frame != 0)
+    }
+
+    /// Keep a whole page that has just been read.
+    pub fn add(&mut self, page: u64, pages: u64, tag: u32, data: &[u8], frames: &mut physical::UserFrames) {
+        let Some(slot) = self.slot(page, pages).filter(|slot| **slot == 0) else { return };
+        let Some((frame, flags, _)) = acquire(1, tag, data, frames) else { return };
+        if flags & PTE_FILE_COW != 0 {
+            *slot = (frame.as_u64() >> 12) as u32;
+        } else {
+            release_user_frame(frame.as_u64() | flags | PAGE_PRESENT);
+        }
+    }
+
+    /// A reference to a kept page for a new mapping, with its leaf flags.
+    fn share(&self, page: u64, prot: u8) -> Option<(PhysAddr, u64)> {
+        let frame = (*self.0.get(page as usize)? as u64) << 12;
+        if frame == 0 || !cow_refcount_inc_for_fork(frame) {
+            return None;
+        }
+        let mut flags = PAGE_USER | PTE_COW | PTE_FILE_COW;
+        if prot & 4 == 0 { flags |= page_nx_flag(); }
+        if prot & 2 == 0 { flags |= PTE_COW_READONLY; }
+        Some((PhysAddr::new(frame), flags))
+    }
+
+    fn release(frame: u32) {
+        release_user_frame((frame as u64) << 12 | PAGE_USER | PTE_COW | PTE_FILE_COW | PAGE_PRESENT);
+    }
+
+    /// Give up the pages that no process has mapped at the moment.
+    pub fn trim(&mut self) {
+        for slot in self.0.iter_mut().filter(|slot| **slot != 0) {
+            if cow_slot((*slot as u64) << 12).is_some_and(|refs| refs.load(Ordering::Acquire) == 1) {
+                Self::release(core::mem::take(slot));
+            }
+        }
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        self.0.iter().filter(|&&frame| frame != 0).for_each(|&frame| Self::release(frame));
+    }
+}
+
 /// Populate whole file pages of a program image that has never run. Read
 /// only and untouched writable pages share one frame between all processes.
 /// `data` holds complete pages, the target range must still be vacant.
@@ -292,6 +355,49 @@ pub(crate) fn map(
         return None;
     }
     Some(hit)
+}
+
+/// The same for a page that is read on first access. False if it is not
+/// needed any more: somebody else was faster, or the mapping has changed.
+pub(crate) fn map_lazy(
+    pd: PhysAddr,
+    va: u64,
+    prot: u8,
+    tag: u32,
+    data: &[u8],
+    frames: &mut physical::UserFrames,
+    file: &alloc::sync::Arc<crate::fs::vfs::mapped::MappedFile>,
+    offset: u64,
+) -> bool {
+    let Some((frame, flags, _)) = acquire(prot as u64, tag, data, frames) else { return false };
+    install(pd, va, prot, frame, flags, file, offset)
+}
+
+/// Map a page that the file keeps, see `map_lazy`.
+pub(crate) fn map_kept(
+    pd: PhysAddr, va: u64, prot: u8, kept: &Kept,
+    file: &alloc::sync::Arc<crate::fs::vfs::mapped::MappedFile>, offset: u64,
+) -> bool {
+    kept.share(offset / FRAME_SIZE as u64, prot)
+        .is_some_and(|(frame, flags)| install(pd, va, prot, frame, flags, file, offset))
+}
+
+/// Takes over the reference to the frame.
+fn install(
+    pd: PhysAddr, va: u64, prot: u8, frame: PhysAddr, flags: u64,
+    file: &alloc::sync::Arc<crate::fs::vfs::mapped::MappedFile>, offset: u64,
+) -> bool {
+    let mapped = super::super::vma::lazy_files::with_page(pd, va, file, offset, prot, || {
+        let virt = VirtAddr::new(va);
+        let saved = lock_page_table_mutation();
+        let ok = read_pte(virt) == 0 && map_page_locked(virt, frame, flags);
+        unlock_page_table_mutation(saved);
+        ok.then_some(())
+    });
+    if mapped.is_none() {
+        release_user_frame(frame.as_u64() | flags | PAGE_PRESENT);
+    }
+    mapped.is_some()
 }
 
 #[cfg(feature = "kunit")]

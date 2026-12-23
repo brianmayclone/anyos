@@ -282,6 +282,7 @@ fn retire(path: &str, remove: impl FnOnce() -> Result<(), FsError>) -> Result<()
         return remove();
     }
     let backing = route.writable(path)?;
+    super::mapped::sweep();
     let (source, cookies) = {
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;

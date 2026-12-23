@@ -18,6 +18,22 @@ impl Drop for Source {
     }
 }
 
+/// The file behind a descriptor, if its pages can be loaded on access.
+pub(super) fn on_demand(fd: u32) -> Option<alloc::sync::Arc<vfs::mapped::MappedFile>> {
+    let Some(FdKind::File { global_id }) = scheduler::current_fd_get(fd).map(|e| e.kind) else {
+        return None;
+    };
+    if !file_cow::prepare() || !vfs::try_incref(global_id) {
+        return None;
+    }
+    // Pinned now. The slot may have changed its owner before that.
+    let file = matches!(scheduler::current_fd_get(fd).map(|e| e.kind),
+        Some(FdKind::File { global_id: id }) if id == global_id)
+        .then(|| vfs::mapped::of(global_id)).flatten();
+    vfs::decref(global_id);
+    file
+}
+
 impl Source {
     pub(super) fn open(fd: u32) -> Result<Option<Self>, i32> {
         let Some(FdKind::File { global_id }) = scheduler::current_fd_get(fd).map(|e| e.kind) else {

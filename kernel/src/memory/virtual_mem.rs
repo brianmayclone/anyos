@@ -3276,6 +3276,9 @@ pub fn handle_user_mmap_demand_page(vaddr: u64) -> bool {
     if let Some(restored) = super::pager::restore(pd, page.as_u64()) {
         return restored;
     }
+    if let Some(loaded) = super::vma::lazy_files::fault(pd, page.as_u64()) {
+        return loaded;
+    }
     let result = demand_mmap_page(pd, vaddr, |page, flags, shared| demand_page(page, flags, shared));
     if result == Some(true) {
         crate::task::scheduler::adjust_current_user_pages(1);
