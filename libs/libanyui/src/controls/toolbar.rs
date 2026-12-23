@@ -386,7 +386,7 @@ pub(crate) fn open_page(st: &mut crate::AnyuiState, owner: ControlId, page: usiz
         cm.set_toolbar(owner, targets, icons);
     }
     st.controls.push(menu);
-    crate::open_popup(st, owner, menu_id, true);
+    crate::open_popup(st, owner, menu_id, true, None);
     if st.popup.as_ref().map(|p| p.menu_id) != Some(menu_id) {
         st.controls.retain(|c| c.id() != menu_id);
     }

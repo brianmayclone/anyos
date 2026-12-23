@@ -210,6 +210,7 @@ impl Control {
     pub fn set_draggable(&self, _draggable: bool) {}
     pub fn set_drop_target(&self, _drop_target: bool) {}
     pub fn open_popup(&self) {}
+    pub fn open_popup_at(&self, _x: i32, _y: i32) {}
     pub fn focus(&self) {}
     pub fn bring_to_front(&self) {}
     pub fn remove(&self) {}

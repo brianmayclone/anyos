@@ -295,6 +295,7 @@ struct AnyuiLib {
     drag_get_effect: extern "C" fn() -> u32,
     drag_get_pos: extern "C" fn(*mut i32, *mut i32) -> u32,
     open_popup: extern "C" fn(u32),
+    open_popup_at: Option<extern "C" fn(u32, i32, i32)>,
     // Tooltip
     set_tooltip: extern "C" fn(u32, *const u8, u32),
     // MessageBox
@@ -687,6 +688,7 @@ pub fn init() -> bool {
             drag_get_effect: resolve(&handle, "anyui_drag_get_effect"),
             drag_get_pos: resolve(&handle, "anyui_drag_get_pos"),
             open_popup: resolve(&handle, "anyui_open_popup"),
+            open_popup_at: resolve_optional(&handle, "anyui_open_popup_at"),
             // Tooltip
             set_tooltip: resolve(&handle, "anyui_set_tooltip"),
             // MessageBox
@@ -1409,6 +1411,15 @@ impl Control {
     /// Open this control's context menu below the control (for left-click popups).
     pub fn open_popup(&self) {
         (lib().open_popup)(self.id);
+    }
+
+    /// Open this control's context menu at a place of its window. A negative
+    /// place is that of the pointer.
+    pub fn open_popup_at(&self, x: i32, y: i32) {
+        match lib().open_popup_at {
+            Some(open) => open(self.id, x, y),
+            None => self.open_popup(),
+        }
     }
 
     // ── Tooltip ──

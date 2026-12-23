@@ -140,6 +140,7 @@ anyui_marshal_set_text
     anyui_drag_get_effect
     anyui_drag_get_pos
     anyui_open_popup
+    anyui_open_popup_at
     anyui_set_tooltip
     anyui_message_box
     anyui_iconbutton_set_pixels

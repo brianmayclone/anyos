@@ -3487,7 +3487,7 @@ pub extern "C" fn anyui_on_submit(id: ControlId, cb: Callback, userdata: u64) {
 pub extern "C" fn anyui_set_context_menu(id: ControlId, menu_id: ControlId) {
     let st = state();
     if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
-        ctrl.base_mut().context_menu = Some(menu_id);
+        ctrl.base_mut().context_menu = Some(menu_id).filter(|&m| m != 0);
     }
 }
 
@@ -3808,10 +3808,27 @@ pub extern "C" fn anyui_open_popup(id: ControlId) {
         Some(m) => m,
         None => return,
     };
-    open_popup(st, id, menu_id, false);
+    open_popup(st, id, menu_id, false, None);
 }
 
-fn open_popup(st: &mut AnyuiState, id: ControlId, menu_id: ControlId, align_right: bool) {
+/// Open the context menu of a control at a place of its window, in logical
+/// pixels. A negative place is that of the pointer.
+#[no_mangle]
+pub extern "C" fn anyui_open_popup_at(id: ControlId, x: i32, y: i32) {
+    let st = state();
+    let Some(ctrl_idx) = control::find_idx(&st.controls, id) else { return };
+    let Some(menu_id) = st.controls[ctrl_idx].base().context_menu else { return };
+    let place = if x < 0 || y < 0 { (st.last_mouse_x, st.last_mouse_y) } else { (x, y) };
+    open_popup(st, id, menu_id, false, Some(place));
+}
+
+fn open_popup(
+    st: &mut AnyuiState,
+    id: ControlId,
+    menu_id: ControlId,
+    align_right: bool,
+    place: Option<(i32, i32)>,
+) {
     // Removing a previous transient menu can shift the owner and menu indices.
     event_loop::dismiss_popup_pub(st);
     let Some(ctrl_idx) = control::find_idx(&st.controls, id) else { return };
@@ -3842,6 +3859,7 @@ fn open_popup(st: &mut AnyuiState, id: ControlId, menu_id: ControlId, align_righ
         abs_x
     };
     let popup_anchor_y = abs_y + ctrl_h as i32;
+    let (popup_anchor_x, popup_anchor_y) = place.unwrap_or((popup_anchor_x, popup_anchor_y));
 
     // Get menu dimensions.
     let menu_w = st.controls[mi].base().w;
@@ -4979,6 +4997,8 @@ pub extern "C" fn anyui_scrollview_get_offsets(id: ControlId, out_x: *mut i32, o
 pub extern "C" fn anyui_scrollview_set_offsets(id: ControlId, x: i32, y: i32) {
     let st = state();
     if let Some(idx) = control::find_idx(&st.controls, id) {
+        // The content may have changed since the last layout.
+        controls::scroll_view::remeasure(&mut st.controls, idx);
         if let Some(sv) = control::cast_mut::<controls::scroll_view::ScrollView>(
             &mut st.controls[idx],
             control::ControlKind::ScrollView,
