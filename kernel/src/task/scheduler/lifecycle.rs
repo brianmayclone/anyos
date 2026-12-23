@@ -568,6 +568,34 @@ fn complete_fault_retirement(retirement: Retirement) {
     retirement.switched();
 }
 
+/// The parent may use what the process held as soon as it sees the exit: the
+/// leader reports it after the workers it ends with have let go of their
+/// descriptors and namespaces.
+fn wait_for_linux_workers(tid: u32) {
+    let remaining = || {
+        let guard = SCHEDULER.lock();
+        let Some(sched) = guard.as_ref() else { return false };
+        let Some(me) = sched.find_idx(tid).map(|i| &sched.threads[i]) else { return false };
+        // Nobody waits for a leader that execve replaces.
+        me.abi.is_linux() && !me.pd_shared && me.parent_tid != 0 && me.page_directory.is_some()
+            && sched.threads.iter().any(|t| {
+                t.tid != tid && t.page_directory == me.page_directory
+                    && t.state != ThreadState::Terminated
+                    && (t.linux_retire_requested || me.linux_retire_requested)
+            })
+    };
+    let start = crate::arch::hal::timer_current_ticks();
+    let limit = 10 * crate::arch::hal::timer_frequency_hz() as u32;
+    while remaining() {
+        let now = crate::arch::hal::timer_current_ticks();
+        if now.wrapping_sub(start) > limit {
+            crate::serial_println!("lxe exit: tid={} no longer waits for its threads", tid);
+            return;
+        }
+        super::sleep_until(now.wrapping_add(1));
+    }
+}
+
 /// Terminate the current thread with an exit code. Wakes any waitpid waiter.
 /// Also terminates all child threads (cascade kill) and frees the page directory
 /// once no live threads remain in the address space.
@@ -593,6 +621,7 @@ pub fn exit_current(mut code: u32) {
         };
         drop(pins);
     }
+    wait_for_linux_workers(tid);
     let parent_tid;
     let waiter;
     let abi_tag: u32;

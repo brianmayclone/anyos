@@ -1773,17 +1773,17 @@ impl Scheduler {
                 // Grace period for any in-flight context_switch. Once waitpid
                 // consumed a user thread's status, only the conservative stack
                 // reference checks below need more time before dropping it.
-                // A Windows worker leaves its status in the thread object, so
-                // nobody reads it here. Programs that start a thread for every
-                // small job would fill the kernel heap with dead stacks.
-                let windows_worker = self.threads[i].pd_shared
+                // Nobody reads the status of a Windows or Linux worker here. Programs
+                // that start a thread for every small job would fill the kernel
+                // heap with dead stacks.
+                let worker = self.threads[i].pd_shared
                     && self.threads[i].exit_waiter_tid.is_none()
-                    && matches!(
+                    && (self.threads[i].abi.is_linux() || matches!(
                         self.threads[i].abi,
                         crate::task::abi::AbiPersonality::WindowsX86_64
                             | crate::task::abi::AbiPersonality::WindowsI386
-                    );
-                let consumed = self.threads[i].exit_code.is_none() || windows_worker;
+                    ));
+                let consumed = self.threads[i].exit_code.is_none() || worker;
                 let min_reap_delay_ms = if consumed {
                     100
                 } else if self.threads[i].is_user {

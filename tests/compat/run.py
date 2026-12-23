@@ -64,7 +64,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
                 "linux_wait_signal", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge",
                 "linux_blocking_socket", "linux_dual_stack", "linux_hard_link",
                 "linux_socket_names", "linux_many_sockets", "linux_fork_threads",
-                "linux_chown", "linux_record_lock", "linux_job_control"):
+                "linux_chown", "linux_record_lock", "linux_job_control", "linux_exit_threads"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
     subprocess.run(["cc", "-m32", "-static", "-O2", "-nostdlib", "-ffreestanding", "-fno-pie", "-no-pie",
                     "-fno-stack-protector", HERE / "linux_wait_signal32.c", "-o", opt / "linux_wait_signal32"], check=True)
@@ -612,6 +612,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                           "file locks between processes: " + app)
                 check(b"linux_job_control: PASS" in guest.command("lxe run /opt/linux_job_control"),
                       "stopping and continuing processes")
+                check(b"linux_exit_threads: PASS" in guest.command("lxe run /opt/linux_exit_threads"),
+                      "wait after the end of a program with threads")
                 check(b"linux_chown: PASS" in guest.command("lxe run /opt/linux_chown"),
                       "only root gives files away")
                 check(b"linux_fork_threads: PASS" in guest.command("lxe run /opt/linux_fork_threads 4"),
