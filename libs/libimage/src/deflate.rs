@@ -99,6 +99,10 @@ impl HuffTable {
         let entry = self.fast[peek as usize];
         if entry != 0 {
             let len = entry_len(entry);
+            // Damaged data can end within a code.
+            if len as u8 > bs.bits_in {
+                return None;
+            }
             bs.consume(len as u8);
             return Some(entry_sym(entry));
         }
@@ -117,7 +121,8 @@ impl HuffTable {
             code |= bs.read_bits(1)? as u32;
             let count = self.counts[len as usize] as u32;
             if code < first + count {
-                return Some(self.symbols[(index + code - first) as usize]);
+                // `code` can only be smaller if a damaged table has too many codes.
+                return self.symbols.get((index + code.checked_sub(first)?) as usize).copied();
             }
             index += count;
             first = (first + count) << 1;
