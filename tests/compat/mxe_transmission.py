@@ -54,7 +54,7 @@ click 400 290
 right 400 290
 wait 1
 shot menu
-click 461 278
+key ret
 wait 1
 shot paused
 key ctrl-q
