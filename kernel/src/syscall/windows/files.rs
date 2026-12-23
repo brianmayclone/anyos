@@ -189,7 +189,10 @@ pub(super) fn final_path(handle: u64, out: u64, capacity: u32, flags: u32) -> Re
 pub(super) fn file_type(handle: u64) -> Option<u64> {
     use crate::fs::fd_table::FdKind;
     Some(match crate::task::scheduler::current_fd_get(map_fd_handle(handle)?)?.kind {
-        FdKind::File { .. } => 1,
+        FdKind::File { global_id } => match crate::fs::vfs::fstat(global_id) {
+            Ok((crate::fs::file::FileType::Device, ..)) => 2, // the null device
+            _ => 1,
+        },
         FdKind::Tty | FdKind::PtySlave { .. } => 2,
         FdKind::PipeRead { .. } | FdKind::PipeWrite { .. } => 3,
         _ => 0,

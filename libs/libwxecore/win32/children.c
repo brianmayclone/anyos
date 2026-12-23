@@ -19,6 +19,8 @@ DISPATCH_IMPORT u32 __stdcall GetLastError(void);
 #ifndef _M_IX86
 #include "loader_lock.h"
 #endif
+DISPATCH_IMPORT uintptr_t __stdcall CreateFileW(const u16 *, u32, u32, const void *, u32, u32, uintptr_t);
+DISPATCH_IMPORT int __stdcall CloseHandle(uintptr_t);
 DISPATCH_IMPORT u32 __stdcall ExpandEnvironmentStringsW(const u16 *, u16 *, u32);
 
 typedef struct {
@@ -470,6 +472,12 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
         return 0;
     }
     u32 streams[3] = {0, 1, 2};
+    // A stream that the child cannot use, because it is invalid or not
+    // inherited, becomes the null device. Its slot must not stay free for a
+    // file that the child opens later.
+    static const struct { u32 length; const void *descriptor; int inherit; } inherited = {sizeof inherited, NULL, 1};
+    uintptr_t null = 0;
+    StartupAttributes only = {0};
     if (startup->flags & use_std) {
         for (u32 i = 0; i < 3; ++i) {
             uintptr_t value = startup->standard[i];
@@ -481,21 +489,47 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
 #else
             uintptr_t standard = (uintptr_t)-10 - i;
 #endif
-            if (!inherit && value != standard) {
-                SetLastError(50);
-                return 0;
+            if (value == UINTPTR_MAX || (sizeof value == 8 && !value) || (!inherit && value != standard)) {
+                if (!null) null = CreateFileW(u"NUL", 0xc0000000u, 3, &inherited, 3, 0, 0);
+                if (null == UINTPTR_MAX) return 0;
+                value = null;
             }
             // Win64 GetStdHandle returns sign-extended console constants.
             if (value >= (uintptr_t)-12 && value <= (uintptr_t)-10)
                 value = (uintptr_t)-10 - value;
             if (value > UINT32_MAX) {
+                if (null) CloseHandle(null);
                 SetLastError(6);
                 return 0;
             }
             streams[i] = (u32)value;
         }
     }
-    return launch(app, tail, cwd, inherit ? streams : NULL, env, out, wide, flags, attributes, limits);
+    uint64_t handles[64];
+    if (null) {
+        // Hand over the null device and whatever the caller allowed.
+        u32 count = 0;
+        if (attributes) only = *attributes;
+        if (!inherit || only.handles) {
+            if (only.count >= 64) {
+                CloseHandle(null);
+                SetLastError(8);
+                return 0;
+            }
+            for (; count < only.count; ++count) handles[count] = only.handles[count];
+            handles[count++] = null;
+            only.handles = (const void *)handles;
+            only.count = count;
+            attributes = &only;
+        }
+    }
+    int started = launch(app, tail, cwd, inherit || null ? streams : NULL, env, out, wide, flags, attributes, limits);
+    if (null) {
+        u32 error = started ? 0 : GetLastError();
+        CloseHandle(null);
+        if (error) SetLastError(error);
+    }
+    return started;
 }
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
                   const void *environment, Result *out, int wide, u32 flags,

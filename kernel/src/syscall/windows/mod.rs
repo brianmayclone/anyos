@@ -1987,7 +1987,9 @@ fn wxe_load_library(name_ptr: u64, wide: bool, flags: u64, callback: u64) -> u64
         if base != 0 && retain_module(base, false) {
             return base;
         }
-        let search_parent = wide && flags as u32 == 0xb00;
+        // LOAD_WITH_ALTERED_SEARCH_PATH and LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
+        // look for dependencies beside the loaded DLL first.
+        let search_parent = wide && flags as u32 & 0x108 != 0;
         if let Some(base) = load_plugin(&name, callback, search_parent, flags, !wide || flags == 0) {
             return base;
         }
@@ -2099,8 +2101,8 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
     }
     // Do not recurse on the kernel stack. Dependencies with initializers
     // must finish in user mode before the importer can be published.
-    // Preserve the application and System32 search order. Only an explicit
-    // absolute provider on drive C can add a dependency search directory.
+    // System32 stays in front. Only an explicit absolute path on drive C
+    // can add its directory, which then precedes the application directory.
     let extra = if search_parent && matches!(name.as_bytes(), [b'C' | b'c', b':', b'/' | b'\\', ..]) {
         Some(path.rsplit_once('/')?.0.to_string())
     } else {
@@ -2133,11 +2135,11 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
                 } else if crate::fs::vfs::stat(&system).is_ok() {
                     system
                 } else if !app_dir.is_empty() && dep != "ntdll.dll" {
-                    let local = package_or_local(pd, &app_dir, &dep);
-                    match extra.as_deref() {
-                        Some(dir) if matches!(crate::fs::vfs::lstat(&local), Err(crate::fs::vfs::FsError::NotFound)) =>
-                            alloc::format!("{dir}/{dep}"),
-                        _ => local,
+                    let beside = extra.as_deref().map(|dir| alloc::format!("{dir}/{dep}"))
+                        .filter(|path| crate::fs::vfs::stat(path).is_ok());
+                    match beside {
+                        Some(path) => path,
+                        None => package_or_local(pd, &app_dir, &dep),
                     }
                 } else {
                     return None;
@@ -2461,6 +2463,19 @@ fn open_wxe_file_handle(
     }
     if is_console_output_name(path) {
         return Ok((STD_OUTPUT_HANDLE, FILE_OPENED));
+    }
+    if is_null_device(path) {
+        use crate::fs::{fd_table::FdKind, file::FileFlags, vfs};
+        // Every disposition opens the device and any sharing mode is fine.
+        let flags = FileFlags { read: true, write: true, append: false, create: false, truncate: false, sync: false };
+        let global_id = vfs::open_posix("/dev/null", flags, None).map_err(|_| STATUS_OBJECT_NAME_NOT_FOUND)?;
+        return match crate::task::scheduler::current_fd_alloc(FdKind::File { global_id }) {
+            Some(fd) => Ok((fd as u64, FILE_OPENED)),
+            None => {
+                vfs::decref(global_id);
+                Err(STATUS_NO_MEMORY)
+            }
+        };
     }
     let native = dos_path_to_native(path).ok_or(STATUS_OBJECT_NAME_NOT_FOUND)?;
     let reservation = sharing::Reservation::acquire(&native, desired_access, share)?;
@@ -3137,7 +3152,11 @@ fn is_console_input_name(name: &str) -> bool {
 fn is_console_output_name(name: &str) -> bool {
     name.eq_ignore_ascii_case("CONOUT$")
         || name.eq_ignore_ascii_case("CON")
-        || name.eq_ignore_ascii_case("NUL")
+}
+
+fn is_null_device(name: &str) -> bool {
+    let name = ["\\\\.\\", "\\\\?\\", "\\??\\"].iter().find_map(|p| name.strip_prefix(p)).unwrap_or(name);
+    name.strip_suffix(':').unwrap_or(name).eq_ignore_ascii_case("NUL")
 }
 
 struct UserExportDirectory {

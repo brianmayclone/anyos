@@ -32,6 +32,7 @@ struct Channel {
 pub(super) struct End {
     policy: security::Policy,
     uid: u16,
+    gid: u16,
     pid: u32,
     name: String,
     // As given by the server, for FileNameInfo.
@@ -96,6 +97,8 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
     }
     // PIPE_REJECT_REMOTE_CLIENTS is implicit for all local endpoints.
     // The rights to change the descriptor have no use, as it is fixed.
+    // FILE_FLAG_WRITE_THROUGH is as well: a write reaches the peer at once.
+    const WRITE_THROUGH: u32 = 0x8000_0000;
     const OVERLAPPED: u32 = 0x4000_0000;
     const FIRST_INSTANCE: u32 = 0x0008_0000;
     const DESCRIPTOR_RIGHTS: u32 = 0x010c_0000;
@@ -103,7 +106,7 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
     if direction == 0 || mode & 6 == 2 {
         return Err(87); // Byte pipes cannot be read as messages.
     }
-    if flags & !(OVERLAPPED | FIRST_INSTANCE | DESCRIPTOR_RIGHTS | 3) != 0 || mode & !(8 | 6) != 0 {
+    if flags & !(WRITE_THROUGH | OVERLAPPED | FIRST_INSTANCE | DESCRIPTOR_RIGHTS | 3) != 0 || mode & !(8 | 6) != 0 {
         crate::serial_println!("wxe: pipe flags {:#x} mode {:#x} are not supported", flags, mode);
         return Err(50);
     }
@@ -115,6 +118,7 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
     let end = Arc::new(End {
         policy,
         uid,
+        gid,
         pid,
         name: path,
         title: String::from(&full[8..]),
@@ -202,6 +206,7 @@ pub(super) fn client(path: &str, access: u32, mode: u64, overlapped: bool) -> Re
             let peer = Arc::new(End {
                 policy: security::Policy::standard(security::MandatoryLabel::absent(security::Kind::Pipe)),
                 uid,
+                gid,
                 pid,
                 name: String::new(),
                 title: server.title.clone(),
@@ -322,6 +327,16 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
             out.copy_from_slice(&value.to_le_bytes());
         }
         return if copy_to_user_bytes(arg, &bytes, 24) { Ok(1) } else { Err(998) };
+    }
+    if op == 13 {
+        // Descriptor: the parts asked for are in the upper half, the room in
+        // the lower. Both ends show the one the server gave the pipe.
+        let server = end.owner()?;
+        let sd = server.policy.describe(server.uid, server.gid, (attrs >> 32) as u32);
+        if sd.len() <= attrs as u32 as usize && !copy_to_user_bytes(arg, &sd, sd.len()) {
+            return Err(998);
+        }
+        return Ok(sd.len() as u64);
     }
     if op == 5 || op == 6 {
         let server = end.owner()?;

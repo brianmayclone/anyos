@@ -142,11 +142,7 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
         };
     }
     let Some(state) = state else {
-        return fail(if crate::task::scheduler::current_fd_get(fd).is_some() {
-            50
-        } else {
-            6
-        });
+        return stream(fd, buffer, len, count, ov, write);
     };
     if !helpers::is_user_range_writable(ov, 32) {
         return fail(998);
@@ -217,6 +213,46 @@ pub(super) fn transfer(regs: &SyscallRegs, write: bool) -> u64 {
     } else {
         fail(status_error(status))
     }
+}
+
+/// An OVERLAPPED on a synchronous pipe, console or null device: the offset
+/// has no meaning, the call waits and then completes the record.
+fn stream(fd: u32, buffer: u64, len: u32, count: u64, ov: u64, write: bool) -> u64 {
+    let Some(entry) = crate::task::scheduler::current_fd_get(fd) else { return fail(6) };
+    if !helpers::is_user_range_writable(ov, 32) {
+        return fail(998);
+    }
+    let event = match read_user_u64(ov + 24) {
+        None => return fail(998),
+        Some(0) => None,
+        Some(h) => match handles::completion_event(h) {
+            Ok(event) => Some(event),
+            Err(error) => return fail(error),
+        },
+    };
+    if let Some(ref signal) = event {
+        signal.lock().set(false);
+    }
+    let (status, n) = match transfer_bytes(fd, buffer, len, write) {
+        Err(()) => (IO_DEVICE_ERROR, 0),
+        Ok(0) if !write && len != 0 => match entry.kind {
+            crate::fs::fd_table::FdKind::PipeRead { .. } => (0xc000_014b, 0), // STATUS_PIPE_BROKEN
+            crate::fs::fd_table::FdKind::File { .. } => (END_OF_FILE, 0),
+            _ => (STATUS_SUCCESS, 0),
+        },
+        Ok(n) => (STATUS_SUCCESS, n),
+    };
+    if !write_user_u64(ov + 8, n as u64) || (count != 0 && !write_user_u32(count, n)) {
+        return fail(998);
+    }
+    fence(Ordering::Release);
+    if !write_user_u64(ov, status as u64) {
+        return fail(998);
+    }
+    if let Some(signal) = event {
+        signal.lock().set(true);
+    }
+    if status == STATUS_SUCCESS { 1 } else { fail(status_error(status)) }
 }
 
 pub(super) fn result(handle: u64, ov: u64, out: u64, wait: bool) -> u64 {

@@ -16,6 +16,9 @@ DISPATCH_IMPORT u32 WxeLocalUserName(char *, u32);
 DISPATCH_IMPORT uintptr_t GetProcessHeap(void);
 DISPATCH_IMPORT void *HeapAlloc(uintptr_t, u32, size_t);
 DISPATCH_IMPORT int HeapFree(uintptr_t, u32, void *);
+DISPATCH_IMPORT u32 GetFileType(uintptr_t);
+DISPATCH_IMPORT u32 GetLastError(void);
+DISPATCH_IMPORT uintptr_t WxeNamedPipe(u32, uintptr_t, uintptr_t, const void *);
 static void *sid_alloc(size_t bytes) { return HeapAlloc(GetProcessHeap(), 0, bytes); }
 static void sid_free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
 #endif
@@ -1581,6 +1584,27 @@ u32 WIN(GetSecurityInfo, 32) GetSecurityInfo(uintptr_t object, u32 type, u32 inf
     if (sacl) *sacl = NULL;
     if (!object) return 6;
     if (!descriptor || !info) return 87;
+#ifndef _M_IX86
+    if (type == 6 && !(info & ~7u) && GetFileType(object) == 3) {
+        uintptr_t parts = (uintptr_t)info << 32;
+        u32 size = (u32)WxeNamedPipe(13, object, 0, (void *)parts);
+        if (!size) return GetLastError();
+        u32 *sd = sid_alloc(size);
+        if (!sd) return 8;
+        // The descriptor of a pipe never changes, so neither does its size.
+        if (WxeNamedPipe(13, object, (uintptr_t)sd, (void *)(parts | size)) != size) {
+            u32 status = GetLastError();
+            sid_free(sd);
+            return status;
+        }
+        void **out[] = {owner, group, dacl};
+        const u8 field[] = {1, 2, 4};
+        for (unsigned i = 0; i < 3; ++i)
+            if (out[i] && sd[field[i]]) *out[i] = (u8 *)sd + sd[field[i]];
+        *descriptor = sd;
+        return 0;
+    }
+#endif
     if (type != 6 || object != UINTPTR_MAX || (info & ~3u)) return 50;
     u32 identity, caller;
     if (!WxeCurrentPrincipal(&identity) ||

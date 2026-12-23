@@ -174,7 +174,9 @@ DISPATCH_IMPORT u32 GetLastError(void);
 // Keep caller memory in the issuing process. One worker services all reads,
 // including when the client waits on an event instead of dequeuing a packet.
 typedef struct {
-    uintptr_t file, ticket, port, key, *ov, event;
+    uintptr_t file, ticket;
+    uintptr_t request; // Waits for a client and reads nothing, or 0.
+    uintptr_t port, key, *ov, event;
     uintptr_t args[2];
     u32 owner;
 } PipeRead;
@@ -193,7 +195,7 @@ static void finish_read(PipeRead *r, u32 bytes, u32 error) {
     r->ov[1] = bytes;
     __atomic_store_n(r->ov, status, __ATOMIC_RELEASE);
     if (r->event) SetEvent(r->event);
-    post_packet(r->port, bytes, r->key, (uintptr_t)r->ov, error);
+    if (r->port) post_packet(r->port, bytes, r->key, (uintptr_t)r->ov, error);
 }
 
 static u32 service_reads(void *unused) {
@@ -203,9 +205,11 @@ static u32 service_reads(void *unused) {
         unsigned keep = 0;
         for (unsigned i = 0; i < pending_count; ++i) {
             PipeRead *r = &pending[i];
-            uintptr_t result = WxeNamedPipe(9, r->file, r->ticket, r->args);
+            uintptr_t result = r->request ? WxeNamedPipe(2, r->file, r->request, NULL)
+                                          : WxeNamedPipe(9, r->file, r->ticket, r->args);
             u32 error = result ? (result >> 33 ? 234 : 0) : GetLastError();
-            if (error == 232) {
+            if (r->request) result = 0;
+            if (error == (r->request ? 997 : 232)) {
                 pending[keep++] = *r;
                 continue;
             }
@@ -219,24 +223,48 @@ static u32 service_reads(void *unused) {
     }
 }
 
+// The low bit of the event asks for no packet at the completion port.
+static int prepare(PipeRead *r) {
+    if (r->event & 1) r->port = 0;
+    r->event &= ~(uintptr_t)1;
+    return !r->event || ResetEvent(r->event);
+}
+// Called with the lock held, which it releases.
+static int enqueue(const PipeRead *r) {
+    if (!worker_active) {
+        uintptr_t thread = CreateThread(NULL, 0, service_reads, NULL, 0, NULL);
+        if (!thread) {
+            unlock_reads();
+            return 0;
+        }
+        dispatch_close(thread);
+        worker_active = 1;
+    }
+    r->ov[1] = 0;
+    r->ov[0] = 0x103;
+    pending[pending_count++] = *r;
+    unlock_reads();
+    return fail(997);
+}
+static int admit(const uintptr_t *ov) {
+    lock_reads();
+    u32 error = pending_count == sizeof pending / sizeof *pending ? 8 : 0;
+    for (unsigned i = 0; i < pending_count; i++)
+        if (pending[i].ov == ov) error = 87;
+    if (!error) return 1;
+    unlock_reads();
+    return fail(error);
+}
+
 int submit_pipe_read(uintptr_t file, uintptr_t ticket, const uintptr_t *binding,
                      void *data, u32 len, uintptr_t *ov, u32 *count) {
-    lock_reads();
-    if (pending_count == sizeof pending / sizeof *pending) {
-        unlock_reads();
-        return fail(8);
-    }
+    if (!admit(ov)) return 0;
     int queued = 0;
-    for (unsigned i = 0; i < pending_count; i++) {
-        if (pending[i].ov == ov) {
-            unlock_reads();
-            return fail(87);
-        }
+    for (unsigned i = 0; i < pending_count; i++)
         if (pending[i].ticket == ticket) queued = 1;
-    }
-    PipeRead r = {file, ticket, binding[0], binding[1], ov, ov[3],
+    PipeRead r = {file, ticket, 0, binding[0], binding[1], ov, ov[3],
                   {(uintptr_t)data, len}, GetCurrentThreadId()};
-    if (r.event && !ResetEvent(r.event)) {
+    if (!prepare(&r)) {
         unlock_reads();
         return 0;
     }
@@ -254,21 +282,22 @@ int submit_pipe_read(uintptr_t file, uintptr_t ticket, const uintptr_t *binding,
             return 0;
         }
     }
-    if (!worker_active) {
-        uintptr_t thread = CreateThread(NULL, 0, service_reads, NULL, 0, NULL);
-        if (!thread) {
-            unlock_reads();
-            return 0;
-        }
-        dispatch_close(thread);
-        worker_active = 1;
-    }
     if (count) *count = 0;
-    ov[1] = 0;
-    ov[0] = 0x103;
-    pending[pending_count++] = r;
-    unlock_reads();
-    return fail(997);
+    return enqueue(&r);
+}
+
+// ConnectNamedPipe on an overlapped pipe: request is the kernel's number for
+// this wait, binding the completion port or NULL.
+int submit_pipe_connection(uintptr_t file, uintptr_t ticket, uintptr_t request,
+                           const uintptr_t *binding, uintptr_t *ov) {
+    if (!admit(ov)) return 0;
+    PipeRead r = {file, ticket, request, binding ? binding[0] : 0, binding ? binding[1] : 0,
+                  ov, ov[3], {0, 0}, GetCurrentThreadId()};
+    if (!prepare(&r)) {
+        unlock_reads();
+        return 0;
+    }
+    return enqueue(&r);
 }
 
 static int cancel_reads(uintptr_t file, uintptr_t *ov, int current_thread_only) {
@@ -280,9 +309,10 @@ static int cancel_reads(uintptr_t file, uintptr_t *ov, int current_thread_only) 
     for (unsigned i = 0; i < pending_count; ++i) {
         PipeRead *r = &pending[i];
         if (r->file == file && r->ticket == ticket && (!ov || ov == r->ov) &&
-            (!current_thread_only || owner == r->owner))
+            (!current_thread_only || owner == r->owner)) {
+            if (r->request) WxeNamedPipe(7, r->file, r->request, NULL);
             finish_read(r, 0, 995);
-        else
+        } else
             pending[keep++] = *r;
     }
     int found = keep != pending_count;

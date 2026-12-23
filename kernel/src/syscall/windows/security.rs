@@ -212,6 +212,10 @@ pub(super) struct Policy {
     rules: Option<Vec<Rule>>,
     owner_rights: bool,
     label: MandatoryLabel,
+    // Pipes report their descriptor: the list as given, if there was one.
+    acl: Option<Vec<u8>>,
+    // The owner is the Administrators group and not the creating user.
+    admin_owner: bool,
 }
 
 // A local RPC connection both submits requests and reads replies. All
@@ -299,10 +303,22 @@ fn label(sd: u64, offset: u32, kind: Kind) -> Result<MandatoryLabel, u32> {
     Ok(MandatoryLabel { level, restricted })
 }
 
+/// The owner or group a self-relative descriptor names by its offset.
+fn principal(sd: u64, offset: &[u8]) -> Result<Trustee, u32> {
+    let offset = u32::from_le_bytes(offset.try_into().unwrap());
+    if offset < 20 || offset % 4 != 0 {
+        return Err(INVALID_DESCRIPTOR);
+    }
+    let at = sd.checked_add(offset.into()).ok_or(INVALID_DESCRIPTOR)?;
+    let head = copy_user_bytes(at, 8, 8).ok_or(INVALID_DESCRIPTOR)?;
+    let len = 8 + 4 * usize::from(head[1].min(15));
+    Trustee::sid(&copy_user_bytes(at, len, 68).ok_or(INVALID_DESCRIPTOR)?).map_err(|_| INVALID_DESCRIPTOR)
+}
+
 impl Policy {
     /// Of an object created without a descriptor
     pub(super) fn standard(label: MandatoryLabel) -> Self {
-        Self { rules: None, owner_rights: false, label }
+        Self { rules: None, owner_rights: false, label, acl: None, admin_owner: false }
     }
 
     /// Copy the self-relative ACL out of the caller before publishing the
@@ -343,10 +359,27 @@ impl Policy {
         if control & 0x8000 == 0 {
             return Err(INVALID_DESCRIPTOR);
         }
-        // Only the default owner and primary group are supported.
+        // The owner and primary group are the caller's own, given or not.
+        let own = kind == Kind::Pipe;
+        let mut admin_owner = false;
+        if own && header[4..8] != [0; 4] {
+            let uid = crate::task::scheduler::current_thread_uid();
+            admin_owner = match principal(sd, &header[4..8])? {
+                Trustee::User(id) if id == u32::from(uid) => false,
+                Trustee::Administrators if uid == 0 => true,
+                _ => return Err(1307), // ERROR_INVALID_OWNER
+            };
+        }
+        if own && header[8..12] != [0; 4] {
+            let gid = crate::task::scheduler::current_thread_gid();
+            if !matches!(principal(sd, &header[8..12])?, Trustee::Group(id) if id == u32::from(gid)) {
+                return Err(NOT_SUPPORTED);
+            }
+        }
+        // SE_OWNER_DEFAULTED and SE_GROUP_DEFAULTED only describe the source.
         let system = if matches!(kind, Kind::Port | Kind::Section | Kind::Event | Kind::Pipe) { 0x2a10 } else { 0 };
-        if header[4..12] != [0; 8]
-            || control & !(0x8000 | 0x1000 | 0x400 | 0x100 | 0xc | system) != 0
+        if (!own && header[4..12] != [0; 8])
+            || control & !(0x8000 | 0x1000 | 0x400 | 0x100 | 0xc | system | if own { 3 } else { 0 }) != 0
         {
             return Err(NOT_SUPPORTED);
         }
@@ -361,13 +394,60 @@ impl Policy {
         };
         let offset = u32::from_le_bytes(header[16..20].try_into().unwrap());
         if offset == 0 {
-            return Ok(Self::standard(label));
+            return Ok(Self {
+                admin_owner,
+                // A present null list grants everything, an absent one is
+                // the default list.
+                acl: (own && control & 4 != 0).then(Vec::new),
+                ..Self::standard(label)
+            });
         }
         if control & 4 == 0 || offset < 20 || offset % 4 != 0 {
             return Err(INVALID_DESCRIPTOR);
         }
         let acl = sd.checked_add(offset as u64).ok_or(INVALID_DESCRIPTOR)?;
-        Self::capture_acl(acl, kind, label)
+        Ok(Self { admin_owner, ..Self::capture_acl(acl, kind, label)? })
+    }
+
+    /// A self-relative descriptor of a pipe with the requested parts: owner
+    /// (1), group (2) and discretionary list (4).
+    pub(super) fn describe(&self, uid: u16, gid: u16, info: u32) -> Vec<u8> {
+        let sid = |authority: u8, rids: &[u32]| {
+            let mut out = alloc::vec![1, rids.len() as u8, 0, 0, 0, 0, 0, authority];
+            rids.iter().for_each(|r| out.extend_from_slice(&r.to_le_bytes()));
+            out
+        };
+        let user = sid(22, &[1, uid.into()]);
+        let mut sd = alloc::vec![0u8; 20];
+        let mut control = 0x8000u16;
+        let mut put = |sd: &mut Vec<u8>, field: usize, part: &[u8]| {
+            let at = sd.len() as u32;
+            sd[field..field + 4].copy_from_slice(&at.to_le_bytes());
+            sd.extend_from_slice(part);
+        };
+        if info & 1 != 0 {
+            put(&mut sd, 4, &if self.admin_owner { sid(5, &[32, 544]) } else { user.clone() });
+        }
+        if info & 2 != 0 {
+            put(&mut sd, 8, &sid(22, &[2, gid.into()]));
+        }
+        if info & 4 != 0 {
+            control |= 4;
+            match &self.acl {
+                Some(acl) if acl.is_empty() => {}
+                Some(acl) => put(&mut sd, 16, acl),
+                None => {
+                    // Without a list the pipe is open to its own user.
+                    let mut acl = alloc::vec![2, 0, 32, 0, 1, 0, 0, 0, 0, 0, 24, 0];
+                    acl.extend_from_slice(&Kind::Pipe.all().to_le_bytes());
+                    acl.extend_from_slice(&user);
+                    put(&mut sd, 16, &acl);
+                }
+            }
+        }
+        sd[0] = 1;
+        sd[2..4].copy_from_slice(&control.to_le_bytes());
+        sd
     }
 
     fn capture_acl(acl: u64, kind: Kind, label: MandatoryLabel) -> Result<Self, u32> {
@@ -424,6 +504,8 @@ impl Policy {
             rules: Some(rules),
             owner_rights,
             label,
+            acl: (kind == Kind::Pipe).then(|| bytes.to_vec()),
+            admin_owner: false,
         })
     }
 

@@ -25,6 +25,7 @@ DISPATCH_IMPORT int WxeWriteFile(uintptr_t, const void *, u32, u32 *, void *);
 
 DISPATCH_IMPORT uintptr_t WxeNamedPipe(u32, uintptr_t, uintptr_t, const void *);
 int submit_pipe_read(uintptr_t, uintptr_t, const uintptr_t *, void *, u32, uintptr_t *, u32 *);
+int submit_pipe_connection(uintptr_t, uintptr_t, uintptr_t, const uintptr_t *, uintptr_t *);
 
 // Regular Win64 file transfers complete inline. Publish a packet only after
 // the kernel has validated OVERLAPPED and made InternalHigh visible.
@@ -159,10 +160,6 @@ uintptr_t WIN(CreateNamedPipeW, 32) CreateNamedPipeW(const u16 *name, u32 open, 
     return h ? h : UINTPTR_MAX;
 }
 
-typedef struct {
-    uintptr_t server, request, event, *overlap;
-} PendingConnection;
-
 // Keep the OVERLAPPED pointer in the server process only. The kernel ticket
 // distinguishes pending requests even if the caller reuses the handle slot.
 static int wait_connection(uintptr_t server, uintptr_t request) {
@@ -173,41 +170,29 @@ static int wait_connection(uintptr_t server, uintptr_t request) {
     return 1;
 }
 
-static u32 complete_connection(void *arg) {
-    PendingConnection conn = *(PendingConnection *)arg;
-    free(arg);
-    int ok = wait_connection(conn.server, conn.request);
-    __atomic_store_n(conn.overlap, ok ? 0 : 0xc0000120u, __ATOMIC_RELEASE);
-    SetEvent(conn.event);
-    return 0;
-}
-
 int WIN(ConnectNamedPipe, 8) ConnectNamedPipe(uintptr_t server, uintptr_t *overlap) {
-    if (overlap && !overlap[3]) {
-        SetLastError(50);
-        return 0;
-    }
     uintptr_t request = WxeNamedPipe(1, server, 0, NULL);
     if (!request) return 0;
-    if (!overlap) return wait_connection(server, request);
-    PendingConnection *conn = malloc(sizeof(*conn));
-    if (conn && ResetEvent(overlap[3])) {
-        *conn = (PendingConnection){server, request, overlap[3], overlap};
-        overlap[1] = 0;
-        overlap[0] = 0x103;
-        uintptr_t thread = CreateThread(NULL, 0, complete_connection, conn, 0, NULL);
-        if (thread) {
-            dispatch_close(thread);
-            SetLastError(997);
-            return 0;
+    uintptr_t ticket = overlap ? WxeNamedPipe(8, server, 0, NULL) : 0;
+    if (!ticket) {
+        // A synchronous pipe waits here, with or without the structure.
+        int ok = wait_connection(server, request);
+        if (overlap) {
+            overlap[1] = 0;
+            overlap[0] = ok ? 0 : 0xc0000120u;
+            if (overlap[3] & ~(uintptr_t)1) SetEvent(overlap[3] & ~(uintptr_t)1);
         }
-        overlap[0] = 0xc0000017;
+        return ok;
     }
-    u32 error = conn ? GetLastError() : 8;
-    free(conn);
-    WxeNamedPipe(7, server, request, NULL);
-    SetLastError(error);
-    return 0;
+    uintptr_t binding[2];
+    int attached = !WxeDescriptor(server, 4, (uintptr_t)binding);
+    int ok = submit_pipe_connection(server, ticket, request, attached ? binding : NULL, overlap);
+    if (GetLastError() != 997) {
+        u32 error = GetLastError();
+        WxeNamedPipe(7, server, request, NULL);
+        SetLastError(error);
+    }
+    return ok;
 }
 
 int WIN(DisconnectNamedPipe, 4) DisconnectNamedPipe(uintptr_t server) {

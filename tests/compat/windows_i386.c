@@ -2289,7 +2289,9 @@ int mainCRTStartup(void) {
     si[11] = 0x100;
     si[15] = si[16] = wr;
     line[n - 1] = 'p';
-    if (CreateProcessW(0, line, 0, 0, 0, 0, 0, 0, si, pi) || GetLastError() != 50)
+    // Without inheritance the child starts, finds no pipe and returns 44.
+    if (!CreateProcessW(0, line, 0, 0, 0, 0, 0, 0, si, pi) || WaitForSingleObject(pi[0], 5000) ||
+        !GetExitCodeProcess(pi[0], &status) || status != 44 || !CloseHandle(pi[0]) || !CloseHandle(pi[1]))
         return 39;
     if (CreateProcessW(L"missing-test-child.exe", line, 0, 0, 1, 0, 0, 0, si, pi))
         return 39;

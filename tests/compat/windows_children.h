@@ -126,8 +126,11 @@ void test_section_inheritance(void *section) {
             startup.handles[10] = (uintptr_t)-10;
             startup.handles[11] = (uintptr_t)-11;
             startup.handles[12] = (uintptr_t)-11;
-            if (CreateProcessW(NULL, line, NULL, NULL, 0, 0, NULL, NULL, &startup, &child) ||
-                GetLastError() != 50)
+            // The wrong constant for standard error is no reason to fail, and
+            // the child still must not see the section.
+            if (!CreateProcessW(NULL, line, NULL, NULL, 0, 0, NULL, NULL, &startup, &child) ||
+                WaitForSingleObject(child.process, 5000) || !GetExitCodeProcess(child.process, &status) ||
+                status != 42 || !CloseHandle(child.process) || !CloseHandle(child.thread))
                 ExitProcess(2422);
             startup.handles[12] = (uintptr_t)-12;
         }
@@ -221,8 +224,14 @@ static void test_children(void) {
     startup.words[15] = 0x100;
     startup.handles[10] = (uintptr_t)-10;
     startup.handles[11] = startup.handles[12] = w;
-    if (CreateProcessW(NULL, line, NULL, NULL, 0, 0, NULL, NULL, &startup, &child) ||
-        GetLastError() != 50 || !CreateProcessW(NULL, line, NULL, NULL, 1, 0x08000020,
+    // Standard handles that the child does not inherit do not stop it. What
+    // it writes is lost and must not reach the pipe, which is read below. The
+    // child returns 44 because it finds no pipe in its standard handles.
+    unsigned quiet;
+    if (!CreateProcessW(NULL, line, NULL, NULL, 0, 0, NULL, NULL, &startup, &child) ||
+        WaitForSingleObject(child.process, 5000) || !GetExitCodeProcess(child.process, &quiet) ||
+        quiet != 44 || !CloseHandle(child.process) || !CloseHandle(child.thread) ||
+        !CreateProcessW(NULL, line, NULL, NULL, 1, 0x08000020,
                                                 NULL, NULL, &startup, &child) ||
         !CloseHandle(w) || !child.pid || child.pid != child.tid ||
         child.process == child.thread || child.process <= UINT32_MAX)
