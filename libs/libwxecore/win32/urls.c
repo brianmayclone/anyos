@@ -364,3 +364,11 @@ u32 WIN(CoInternetCreateSecurityManager, 12)
     *out = m;
     return 0;
 }
+
+// There is no store of default programs per user yet. Callers get the answer
+// of a system without this class and use the merged class registry instead.
+__declspec(dllexport) u32 __stdcall SHCreateAssociationRegistration(const void *iid, void **out) {
+    if (!iid || !out) return 0x80070057u; // E_INVALIDARG
+    *out = 0;
+    return 0x80040154u; // REGDB_E_CLASSNOTREG
+}

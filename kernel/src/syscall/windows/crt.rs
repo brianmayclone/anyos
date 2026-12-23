@@ -396,12 +396,14 @@ pub(super) fn wxe_set_env_var_w(name_ptr: u64, value_ptr: u64) -> u64 {
 /// GetModuleFileNameA/W. MinGW libraries locate their data relative to
 /// their own DLL. A null handle designates the executable.
 pub(super) fn module_filename(module: u64, buf: u64, size: usize, wide: bool) -> u64 {
+    current_process_pd().map_or(0, |pd| module_filename_of(pd, module, buf, size, wide))
+}
+
+/// Path of a module of the process with address space `pd`, 0 its program.
+pub(super) fn module_filename_of(pd: u64, module: u64, buf: u64, size: usize, wide: bool) -> u64 {
     if buf == 0 || size == 0 {
         return 0;
     }
-    let Some(pd) = current_process_pd() else {
-        return 0;
-    };
     let path = {
         let table = WXE_PROCESSES.lock();
         let Some(proc) = table.iter().find(|p| p.pd == pd) else {

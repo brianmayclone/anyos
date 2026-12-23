@@ -25,7 +25,7 @@ static int test_bcrypt(void) {
         !BCryptOpenAlgorithmProvider(&provider, L"SHA256", NULL, 8) || provider ||
         BCryptOpenAlgorithmProvider(&provider, L"SHA256", NULL, 0) || !provider)
         return 202;
-    if (provider >= 0x52000000u && provider < 0x52001000u)
+    if (provider >= 0x52000000u && provider < 0x52004000u)
         return 202; // Must not alias a kernel file or synchronization handle.
     if (BCryptGetProperty(provider, L"ObjectLength", NULL, 0, &n, 0) || n != 4 ||
         BCryptGetProperty(provider, L"ObjectLength", &size, 1, &n, 0) != 0xc0000023 || n != 4 ||

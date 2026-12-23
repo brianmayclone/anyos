@@ -65,6 +65,30 @@ EXPORT void SHChangeNotify(int event, u32 flags, const void *first, const void *
     (void)event, (void)flags, (void)first, (void)second;
 }
 
+typedef struct {
+    const void *list;
+    int recursive;
+} ChangeEntry;
+// A registration is valid and stays silent for the same reason.
+EXPORT u32 SHChangeNotifyRegister(uintptr_t window, int sources, int events, u32 message, int count,
+                                  const ChangeEntry *entries) {
+    static u32 last;
+    (void)sources, (void)events, (void)message;
+    if (!IsWindow(window) || count <= 0 || !entries) return 0;
+    return __atomic_add_fetch(&last, 1, __ATOMIC_RELAXED);
+}
+EXPORT int SHChangeNotifyDeregister(u32 id) { return id != 0; }
+EXPORT void *SHChangeNotification_Lock(uintptr_t change, u32 process, void ***items, int *event) {
+    (void)change, (void)process;
+    if (items) *items = 0;
+    if (event) *event = 0;
+    return 0;
+}
+EXPORT int SHChangeNotification_Unlock(void *lock) {
+    (void)lock;
+    return 0;
+}
+
 EXPORT int IsWindowArranged(uintptr_t window) {
     if (!IsWindow(window)) SetLastError(1400);
     return 0;

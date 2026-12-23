@@ -14,6 +14,8 @@ pub(super) struct Embedded {
     pub parent: u32,
     /// Visible part in desktop coordinates. Empty while hidden.
     pub clip: Rect,
+    /// False if the mouse reaches the window below.
+    pub input: bool,
 }
 
 const HIDDEN: Rect = Rect { x: 0, y: 0, width: 0, height: 0 };
@@ -33,7 +35,7 @@ impl Desktop {
         }
         let layer = self.windows[idx].layer_id;
         let clip = inside.then_some(HIDDEN);
-        self.windows[idx].embedded = inside.then_some(Embedded { parent: 0, clip: HIDDEN });
+        self.windows[idx].embedded = inside.then_some(Embedded { parent: 0, clip: HIDDEN, input: false });
         self.compositor.clip_layer(layer, clip);
         if let Some(i) = self.compositor.layer_index(layer) {
             self.compositor.layers[i].has_shadow = !inside;
@@ -57,7 +59,7 @@ impl Desktop {
             self.windows.iter().find(|w| w.owner_tid == p.parent_host && w.id != id && p.parent_host != 0)
         });
         let (Some(place), Some(parent)) = (place, parent) else {
-            return self.place_embedded(idx, Embedded { parent: 0, clip: HIDDEN }, None);
+            return self.place_embedded(idx, Embedded { parent: 0, clip: HIDDEN, input: false }, None);
         };
         let above = parent.id;
         let bar = if parent.is_borderless() { 0 } else { title_bar_height() as i32 };
@@ -72,7 +74,7 @@ impl Desktop {
             area.intersect(&outer).unwrap_or(HIDDEN)
         };
         let [x, y] = place.at.map(|v| pixels(v, place.scale));
-        self.place_embedded(idx, Embedded { parent: above, clip }, Some((area.x + x, area.y + y)));
+        self.place_embedded(idx, Embedded { parent: above, clip, input: place.input != 0 }, Some((area.x + x, area.y + y)));
         // Join the stack of the containing window without taking the focus.
         if old.is_some_and(|e| e.parent != above) {
             let top = self.windows.iter().rev()

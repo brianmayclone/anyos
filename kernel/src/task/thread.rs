@@ -274,7 +274,7 @@ pub struct Thread {
     pub linux_retire_requested: bool,
     /// External WXE termination. Unlike a retiring sibling this leader
     /// still owns the PD and must finish its own cleanup and exit status.
-    pub(crate) windows_exit_requested: bool,
+    pub(crate) windows_exit_requested: Option<u32>,
     pub(crate) worker_start: WorkerStart,
     /// Current program break (end of data/heap segment) for user processes.
     /// 64-bit virtual address; current user space still lives below 4 GiB
@@ -453,7 +453,7 @@ impl Thread {
 
     #[inline]
     pub(crate) fn retirement_requested(&self) -> bool {
-        self.linux_retire_requested || self.windows_exit_requested
+        self.linux_retire_requested || self.windows_exit_requested.is_some()
     }
 
     /// Create a new kernel thread that will begin executing at `entry`.
@@ -590,7 +590,7 @@ impl Thread {
             cleanup: Default::default(),
             cascade: Default::default(),
             linux_retire_requested: false,
-            windows_exit_requested: false,
+            windows_exit_requested: None,
             worker_start: WorkerStart::Normal,
             brk: 0,
             brk_start: 0,

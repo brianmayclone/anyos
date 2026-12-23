@@ -10,9 +10,9 @@ library() {
     printf '%s\n' "LIBRARY $dll.dll" EXPORTS "$@" >"$work/$dll.def"
     llvm-dlltool -m i386:x86-64 -k -d "$work/$dll.def" -l "$work/$dll.lib"
 }
-library kernel32 ExitProcess GetCommandLineW GetModuleFileNameW CreateProcessW TerminateProcess WaitForSingleObject \
-    GetExitCodeProcess CreateThread SuspendThread ResumeThread GetLastError Sleep CreateFileMappingW MapViewOfFile
-library ntdll NtSuspendProcess NtResumeProcess NtSuspendThread
+library kernel32 ExitProcess CloseHandle GetCommandLineW GetModuleFileNameW CreateProcessW TerminateProcess WaitForSingleObject \
+    GetExitCodeProcess DuplicateHandle CreateThread SuspendThread ResumeThread OpenProcess IsWow64Process GetProcessTimes GetCurrentProcessId QueryFullProcessImageNameW GetLastError Sleep CreateFileMappingW MapViewOfFile
+library ntdll NtSuspendProcess NtResumeProcess NtSuspendThread NtQueryInformationProcess NtQueryObject
 clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -Wall -Wextra -Werror \
     -c "$(dirname "$0")/windows_suspend.c" -o "$work/test.obj"
 lld-link /machine:x64 /nodefaultlib /entry:mainCRTStartup /subsystem:console /out:"$out" "$work/test.obj" \

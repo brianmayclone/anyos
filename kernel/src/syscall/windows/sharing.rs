@@ -299,7 +299,7 @@ pub(super) fn send_file(
     fd: u32,
     move_source: bool,
     child_pd: u64,
-    token: &Arc<core::sync::atomic::AtomicU64>,
+    token: &Arc<super::handles::Life>,
     files: &crate::sync::spinlock::Spinlock<crate::fs::fd_table::FdTable>,
 ) -> Result<u32, u32> {
     use crate::fs::{fd_table::FdKind, file::FileType, vfs};

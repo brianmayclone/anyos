@@ -19,6 +19,14 @@ typedef struct {
 _Static_assert(sizeof(PeerMail) == 56, "peers.rs Header");
 enum { PEER_QUERY, PEER_SEND, PEER_TAKE, PEER_REPLY, PEER_RESULT, PEER_CANCEL, PEER_EMBED, PEER_CONTAINER };
 enum { PEER_POSTED = 1, PEER_NOTIFY = 2, PEER_DATA_LIMIT = 4 << 20 };
+// Requests to the thread that owns a window. Programs cannot send these.
+enum { PLACE_WINDOW = 0x7fff0001, SHOW_WINDOW };
+typedef struct {
+    uintptr_t hwnd, after;
+    int x, y, w, h;
+    u32 flags;
+} WindowPos64;
+_Static_assert(sizeof(WindowPos64) == 40, "WINDOWPOS ABI");
 DISPATCH_IMPORT uint64_t WxePeers(uint64_t, uintptr_t, uintptr_t, uintptr_t);
 static uintptr_t control_message(uintptr_t, u32, uintptr_t, uintptr_t, int);
 extern void *malloc(size_t);
@@ -82,6 +90,9 @@ static uintptr_t peer_send(WinMessage m, int wide, u32 flags, u32 ms, int *done)
         if (source->bytes)
             __builtin_memcpy((char *)copy + sizeof source->tag, source->data, source->bytes);
         data = copy;
+    } else if (m.msg == PLACE_WINDOW) {
+        data = (const void *)m.l;
+        bytes = sizeof(WindowPos64);
     } else if (m.msg == 0x0c && m.l) {
         data = (const void *)m.l;
         bytes = text_bytes(m.l, wide);
@@ -146,6 +157,8 @@ static int peer_dispatch(void) {
         copy.bytes = mail.size - (u32)sizeof copy.tag;
         copy.data = copy.bytes ? (char *)data + sizeof copy.tag : NULL;
         l = (uintptr_t)&copy;
+    } else if (mail.msg == PLACE_WINDOW) {
+        l = data && mail.size == sizeof(WindowPos64) ? (uintptr_t)data : 0;
     } else if (mail.msg == 0x0c && data) {
         ((char *)data)[mail.size] = ((char *)data)[mail.size + 1] = 0;
         l = (uintptr_t)data;

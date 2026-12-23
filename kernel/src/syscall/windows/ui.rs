@@ -52,6 +52,8 @@ pub(super) struct WindowState {
     region: Option<[u32; 4]>,
     /// Window of another process that contains this one, see peers.rs.
     embedded: u64,
+    /// The child that `embedded` contains instead of the window itself.
+    lent: u64,
 }
 
 // A process shares class registration and DPI policy. Every top-level HWND
@@ -1332,15 +1334,29 @@ impl Frame {
 }
 
 impl WindowState {
+    /// Origin of the native host, which follows a lent child.
     fn client_origin(&self, surface: &Surface) -> u64 {
+        if self.lent != 0 {
+            let base = peers::client_origin(self.embedded);
+            return base.0 as u32 as u64 | ((base.1 as u32 as u64) << 32);
+        }
+        self.own_origin(surface)
+    }
+
+    fn own_origin(&self, surface: &Surface) -> u64 {
         if self.fullscreen {
             return 0;
         }
         let pos = surface.window_position.load(Ordering::Acquire);
         let x = (pos as u32).wrapping_add(self.frame.side);
         let y = ((pos >> 32) as u32).wrapping_add(self.frame.top);
-        let base = peers::client_origin(self.embedded);
+        let base = peers::client_origin(self.container());
         x.wrapping_add(base.0 as u32) as u64 | ((y.wrapping_add(base.1 as u32) as u64) << 32)
+    }
+
+    /// Window of another process that contains this one.
+    fn container(&self) -> u64 {
+        if self.lent == 0 { self.embedded } else { 0 }
     }
 
     fn metrics(&self, screen: (u32, u32)) -> DisplayMetrics {
@@ -2424,7 +2440,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                 }
                 let surface = unsafe { &*(w.address as *const Surface) };
                 if !child {
-                    return Some(w.client_origin(surface));
+                    return Some(w.own_origin(surface));
                 }
                 let [x, y, ..] = child_bounds(surface, handle as u32, GET_WINDOW_RECT)?;
                 let base = w.client_origin(surface);
@@ -2735,7 +2751,7 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                 let pos = surface.window_position.load(Ordering::Acquire);
                 let width = target.width + 2 * target.frame.side;
                 let height = target.height + target.frame.top + target.frame.bottom;
-                let base = peers::client_origin(target.embedded);
+                let base = peers::client_origin(target.container());
                 return copy_rect(regs.rdx, (pos as u32).wrapping_add(base.0 as u32),
                     ((pos >> 32) as u32).wrapping_add(base.1 as u32), width, height);
             }
@@ -2877,6 +2893,14 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                                 if removed[slot] { d.damage.clear(c.hwnd); }
                                 !removed[slot]
                             });
+                            let children = &d.children;
+                            if let Some(w) = d.windows.iter_mut().find(|w| {
+                                w.shm == s.shm && w.lent != 0 && !children.iter().any(|c| c.hwnd as u64 == w.lent)
+                            }) {
+                                (w.lent, w.embedded) = (0, 0);
+                                surface.embedded.store(0, Ordering::Release);
+                                surface.lent.store(0, Ordering::Release);
+                            }
                         });
                     }
                     _ => {}

@@ -181,6 +181,17 @@ int wxe_own_primary_token(uintptr_t handle) {
     return 1;
 }
 #endif
+#ifndef _M_IX86
+// The kernel has no process with fewer rights than its user yet. Say so
+// instead of handing out a token that would not restrict anything.
+int WIN(CreateRestrictedToken, 36) CreateRestrictedToken(uintptr_t token, u32 flags, u32 disabled, const void *sids, u32 deleted,
+                          const void *privileges, u32 restricted, const void *restricting, uintptr_t *out) {
+    (void)token, (void)flags, (void)disabled, (void)sids, (void)deleted;
+    (void)privileges, (void)restricted, (void)restricting;
+    if (out) *out = 0;
+    return error(50);
+}
+#endif
 int close_token(uintptr_t handle) {
     unsigned idx = handle % MAX_TOKENS;
     enter();

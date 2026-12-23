@@ -528,6 +528,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:keyboard:layout" => priv_syscall_stub(0x02a5),
         "win32:security:file-owner" => priv_syscall_stub(0x0310),
         "win32:system:smbios" => priv_syscall_stub(0x0314),
+        "win32:process:query" => priv_syscall_stub(0x02dd),
         "win32:thread:suspend" => priv_syscall_stub(0x0318),
         "win32:window:peers" => priv_syscall_stub(0x0317),
         "win32:system:user-key" => priv_syscall_stub(0x0316),
@@ -1198,6 +1199,8 @@ fn build_export_section(
     if shell {
         for (idx, export) in exports.iter().enumerate() {
             slots[idx] = match export.name.as_str() {
+                "SHChangeNotifyRegister" => 2,
+                "SHChangeNotifyDeregister" => 4,
                 "ILFindLastID" => 16,
                 "ILRemoveLastID" => 17,
                 "ILClone" => 18,
@@ -1207,6 +1210,8 @@ fn build_export_section(
                 "ILGetNext" => 153,
                 "ILFree" => 155,
                 "SHCreateDirectory" => 165,
+                "SHChangeNotification_Lock" => 644,
+                "SHChangeNotification_Unlock" => 645,
                 "IsUserAnAdmin" => 680,
                 _ => 4096 + idx,
             } - 1;

@@ -26,10 +26,23 @@ pub(super) const TLS_SET: u32 = 0x0278;
 // ABIs, outside the descriptor and pseudo-handle ranges.
 pub(super) const BASE32: u64 = 0x5200_0000;
 const MAX_SLOTS: usize = 4096;
-const BASE64: u64 = BASE32 + MAX_SLOTS as u64;
+// Handles are multiples of four as in Windows. Programs and our own libraries
+// use the low bits, for example in OVERLAPPED.hEvent to bypass a port.
+const STEP: u64 = 4;
+const BASE64: u64 = BASE32 + MAX_SLOTS as u64 * STEP;
 
 pub(super) fn is_object_handle(handle: u64) -> bool {
-    (BASE32..BASE64 + MAX_SLOTS as u64).contains(&handle)
+    (BASE32..BASE64 + MAX_SLOTS as u64 * STEP).contains(&handle)
+}
+
+/// Place of a handle in a table. The two low bits are ignored, as in Windows.
+fn slot_index(tag: u64, handle: u64) -> Option<usize> {
+    let index = (handle.checked_sub(tag)? / STEP) as usize;
+    (index < MAX_SLOTS).then_some(index)
+}
+
+fn slot_handle(tag: u64, index: usize) -> u64 {
+    tag + index as u64 * STEP
 }
 
 fn base() -> u64 {
@@ -60,7 +73,7 @@ pub(super) enum Object {
         #[cfg(target_arch = "x86_64")]
         worker: Option<Arc<threads::Worker>>,
     },
-    Process { access: u32, pid: u32, status: Arc<AtomicU64> },
+    Process { access: u32, pid: u32, status: Arc<Life> },
     Mutex {
         state: Arc<AtomicU64>,
         access: u32,
@@ -76,6 +89,31 @@ pub(super) enum Object {
     },
 }
 
+#[cfg(target_arch = "x86_64")]
+impl Object {
+    /// Process, Thread, Section, Mutant, Semaphore, Event or File from 1 on.
+    fn kind(&self) -> Option<u32> {
+        Some(match self {
+            Self::Process { .. } => 1,
+            Self::Thread { .. } => 2,
+            Self::Section(..) => 3,
+            Self::Mutex { .. } => 4,
+            Self::Semaphore { .. } => 5,
+            Self::Event { .. } => 6,
+            Self::Pipe(_) => 7,
+            _ => return None,
+        })
+    }
+
+    fn access(&self) -> Option<u32> {
+        match self {
+            Self::Process { access, .. } | Self::Thread { access, .. } | Self::Section(_, access)
+            | Self::Mutex { access, .. } | Self::Semaphore { access, .. } | Self::Event { access, .. } => Some(*access),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 struct Slot {
     object: Object,
@@ -89,7 +127,7 @@ pub(super) struct Handles {
     // The port belongs to the calling runtime. Duplicates share its
     // association, but children inheriting the pipe have their own ports.
     pipe_ports: Vec<(Weak<named_pipe::End>, [u64; 2])>,
-    pub(super) status: Arc<AtomicU64>,
+    pub(super) status: Arc<Life>,
     waiters: Vec<Waiter>,
     // Win32 TlsAlloc indices are independent of the loader's static PE TLS.
     tls: Vec<Option<Vec<(u32, u64)>>>,
@@ -137,19 +175,16 @@ pub(super) fn open(obj: Object) -> u64 {
 pub(super) fn open_slot(object: Object, inherit: Option<bool>) -> u64 {
     let tag = base();
     let slot = Slot { object, inherit };
-    with_handles(|h| insert(&mut h.slots, slot, MAX_SLOTS)).map_or(0, |i| tag + i as u64)
+    with_handles(|h| insert(&mut h.slots, slot, MAX_SLOTS)).map_or(0, |i| slot_handle(tag, i))
 }
 
 // Get/SetHandleInformation use the descriptor service. This service
 // reports close-on-exec, the inverse of the Windows HANDLE_FLAG_INHERIT.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn inheritance_flags(handle: u64, op: u64, flags: u64) -> Option<u64> {
-    let index = handle.checked_sub(base())?;
-    if index >= MAX_SLOTS as u64 {
-        return None;
-    }
+    let index = slot_index(base(), handle)?;
     with_handles(|h| {
-        let inherit = h.slots.get_mut(index as usize)?.as_mut()?.inherit.as_mut()?;
+        let inherit = h.slots.get_mut(index)?.as_mut()?.inherit.as_mut()?;
         if op == 1 {
             Some(!*inherit as u64)
         } else {
@@ -183,14 +218,14 @@ pub(crate) fn inherit_handles(child: u64, child_i386: bool, selected: Option<&[u
     // must exist and still have HANDLE_FLAG_INHERIT at the point of copy.
     if let Some(list) = selected {
         for handle in list {
-            let idx = handle.checked_sub(tag).ok_or("wxe: invalid handle")? as usize;
+            let idx = slot_index(tag, *handle).ok_or("wxe: invalid handle")?;
             if !source.handles.slots.get(idx).is_some_and(eligible) {
                 return Err("wxe: non-inheritable handle");
             }
         }
     }
     let include = |(i, slot): (usize, &Option<Slot>)| {
-        eligible(slot) && selected.is_none_or(|list| list.binary_search(&(tag + i as u64)).is_ok())
+        eligible(slot) && selected.is_none_or(|list| list.iter().any(|h| slot_index(tag, *h) == Some(i)))
     };
     let Some(last) = source.handles.slots.iter().enumerate().rposition(include) else {
         return Ok(());
@@ -208,13 +243,13 @@ pub(crate) fn inherit_handles(child: u64, child_i386: bool, selected: Option<&[u
 }
 
 pub(super) fn lookup(handle: u64) -> Option<Object> {
-    let idx = handle.checked_sub(base())? as usize;
+    let idx = slot_index(base(), handle)?;
     with_handles(|h| Some(h.slots.get(idx)?.as_ref()?.object.clone()))
 }
 
 pub(super) fn close(handle: u64) -> bool {
     let tag = base();
-    with_handles(|h| h.slots.get_mut(handle.checked_sub(tag)? as usize)?.take()).is_some()
+    with_handles(|h| h.slots.get_mut(slot_index(tag, handle)?)?.take()).is_some()
 }
 
 pub(super) const OPEN_PROCESS: u32 = 0x02dc;
@@ -229,6 +264,95 @@ const PROCESS_ALL: u32 = 0x1f_ffff;
 const EXIT_KNOWN: u64 = 1 << 32;
 const EXITED: u64 = 1 << 33;
 
+/// State word of a process and what its handles can still tell after the end.
+#[derive(Default)]
+pub(super) struct Life {
+    state: AtomicU64,
+    pub(super) wow64: AtomicBool,
+    pub(super) uid: AtomicU32,
+    /// Creation, kernel and user ticks, then the end as a file time.
+    times: [AtomicU64; 4],
+}
+
+impl core::ops::Deref for Life {
+    type Target = AtomicU64;
+    fn deref(&self) -> &AtomicU64 {
+        &self.state
+    }
+}
+
+/// Keep the times of a process that is about to leave the table.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn record_times(pd: u64) {
+    let found = WXE_PROCESSES.lock().iter().find(|p| p.pd == pd)
+        .and_then(|p| Some((p.identity?.0, p.handles.status.clone())));
+    let Some((pid, life)) = found else { return };
+    if life.load(Ordering::Acquire) & EXIT_KNOWN == 0 {
+        if let Some(code) = crate::task::scheduler::windows_exit_request(pid) {
+            life.store(EXIT_KNOWN | u64::from(code), Ordering::Release);
+        }
+    }
+    let (created, kernel, user) = crate::task::scheduler::windows_times_of(pid, pd).unwrap_or_default();
+    for (slot, value) in life.times.iter().zip([created, kernel, user, super::filetime_now()]) {
+        slot.store(value, Ordering::Relaxed);
+    }
+}
+
+/// Creation, kernel and user ticks and the end of any process, 0 while it runs.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn process_times(handle: u64) -> Result<[u64; 4], u32> {
+    let Some(Object::Process { access, pid, status }) = lookup(handle) else { return Err(6) };
+    if access & LIMITED_QUERY == 0 {
+        return Err(5);
+    }
+    if status.load(Ordering::Acquire) & EXITED == 0 {
+        let pd = WXE_PROCESSES.lock().iter()
+            .find(|p| Arc::ptr_eq(&p.handles.status, &status)).map(|p| p.pd);
+        if let Some((created, kernel, user)) =
+            pd.and_then(|pd| crate::task::scheduler::windows_times_of(pid, pd))
+        {
+            return Ok([created, kernel, user, 0]);
+        }
+    }
+    // It ended before or just now.
+    Ok([0, 1, 2, 3].map(|i| status.times[i].load(Ordering::Relaxed)))
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(super) fn is_current_process(handle: u64) -> bool {
+    matches!(lookup(handle), Some(Object::Process { access, status, .. })
+        if access & 1 != 0 && current_identity().is_some_and(|(_, me)| Arc::ptr_eq(&me, &status)))
+}
+
+/// End the process behind a handle with PROCESS_TERMINATE. Returns an NTSTATUS.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn terminate_process(handle: u64, code: u32) -> u32 {
+    let Some(Object::Process { access, pid, status }) = lookup(handle) else { return super::STATUS_INVALID_HANDLE };
+    if access & 1 == 0 || !super::super::syscall_capability_allowed(super::super::SYS_KILL) {
+        return 0xc000_0022; // STATUS_ACCESS_DENIED
+    }
+    let pd = WXE_PROCESSES.lock().iter()
+        .find(|p| Arc::ptr_eq(&p.handles.status, &status)).map(|p| p.pd);
+    if pd.is_some_and(|pd| crate::task::scheduler::terminate_windows_process(pid, pd, code)) {
+        0
+    } else {
+        0xc000_010a // STATUS_PROCESS_IS_TERMINATING
+    }
+}
+
+/// Id, exit status, PEB and priority boost of the process behind a handle.
+pub(super) fn process_basics(handle: u64) -> Result<(u32, u32, u64, bool), u32> {
+    let Some(Object::Process { access, pid, status }) = lookup(handle) else { return Err(super::STATUS_INVALID_HANDLE) };
+    if access & LIMITED_QUERY == 0 {
+        return Err(0xc000_0022); // STATUS_ACCESS_DENIED
+    }
+    let state = status.load(Ordering::Acquire);
+    let code = if state & (EXITED | EXIT_KNOWN) == 0 { 259 } else { state as u32 };
+    let table = WXE_PROCESSES.lock();
+    let live = table.iter().find(|p| Arc::ptr_eq(&p.handles.status, &status));
+    Ok((pid, code, live.map_or(0, |p| p.peb_base), live.is_some_and(|p| p.above_normal)))
+}
+
 impl Drop for Handles {
     fn drop(&mut self) {
         self.status.fetch_or(EXITED, Ordering::Release);
@@ -242,7 +366,7 @@ pub(super) fn record_exit(code: u32) {
     });
 }
 
-pub(super) fn current_identity() -> Option<(u32, Arc<AtomicU64>)> {
+pub(super) fn current_identity() -> Option<(u32, Arc<Life>)> {
     let pd = current_process_pd()?;
     let table = WXE_PROCESSES.lock();
     let process = table.iter().find(|p| p.pd == pd)?;
@@ -282,6 +406,12 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
             let (id, owner) = p.identity?;
             (id == pid).then(|| (uid == 0 || owner == uid).then(|| p.handles.status.clone()))
         })
+        // An ended process can be opened as long as somebody has a handle.
+        .or_else(|| table.iter().flat_map(|p| p.handles.slots.iter().flatten()).find_map(|slot| {
+            let Object::Process { pid: id, status, .. } = &slot.object else { return None };
+            let owner = status.uid.load(Ordering::Relaxed);
+            (*id == pid).then(|| (uid == 0 || owner == u32::from(uid)).then(|| status.clone()))
+        }))
     };
     let status = match target {
         None => return fail(87), // no such process
@@ -294,6 +424,18 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
     let Some(access) = process_access(rights) else { return fail(5) };
     let handle = open_slot(Object::Process { access, pid, status }, (base() == BASE64).then_some(inherit));
     if handle == 0 { fail(4) } else { handle }
+}
+
+/// Handle with all rights to the process in address space `pd`, 0 for none.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn open_child(pd: u64) -> u64 {
+    if base() != BASE64 {
+        return 0;
+    }
+    let found = WXE_PROCESSES.lock().iter().find(|p| p.pd == pd)
+        .and_then(|p| Some((p.identity?.0, p.handles.status.clone())));
+    let Some((pid, status)) = found else { return 0 };
+    open_slot(Object::Process { access: PROCESS_ALL, pid, status }, Some(false))
 }
 
 /// Address space of a live process if the handle grants `required`.
@@ -353,13 +495,24 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
             let value = u64::from(session) << 32 | u64::from(u32::from(uid) | gid << 16);
             if write_user_u64(out, value) { 1 } else { fail(998) }
         }
+        // Program path with the capacity in the bits above, 5 in UTF-16.
+        #[cfg(target_arch = "x86_64")]
+        n if matches!(n & 0xff, 5 | 6) => {
+            let pd = WXE_PROCESSES.lock().iter()
+                .find(|p| Arc::ptr_eq(&p.handles.status, &status)).map(|p| p.pd);
+            let Some(pd) = pd else { return fail(31) }; // ERROR_GEN_FAILURE
+            super::crt::module_filename_of(pd, 0, out, (n >> 8) as u32 as usize, n & 0xff == 5)
+        }
+        // 1 for a native process, 2 for one in the 32-bit subsystem.
+        4 => 1 + u64::from(status.wow64.load(Ordering::Relaxed)),
         _ => fail(87),
     }
 }
 
 /// Identity queries on thread and process handles: 0 the thread, 1 its
 /// process, 2 the number of open handles of a process, 3 + 256 * n the base
-/// of the module n of this process.
+/// of the module n of this process. For any object 4 is its type, in the order
+/// of `Object::kind`, and 5 the granted access.
 #[cfg(target_arch = "x86_64")]
 pub(super) fn object_info(handle: u64, op: u64) -> u64 {
     const THREAD_QUERY: u32 = 0x0040 | 0x0800;
@@ -380,6 +533,11 @@ pub(super) fn object_info(handle: u64, op: u64) -> u64 {
         };
     }
     let result = match (op, handle, lookup(handle)) {
+        (4, NT_CURRENT_PROCESS, _) => Ok(1),
+        (4, NT_CURRENT_THREAD, _) => Ok(2),
+        (5, NT_CURRENT_PROCESS | NT_CURRENT_THREAD, _) => Ok(PROCESS_ALL),
+        (4, _, Some(object)) => object.kind().ok_or(50),
+        (5, _, Some(object)) => object.access().ok_or(50),
         (0, NT_CURRENT_THREAD, _) => Ok(crate::task::scheduler::current_tid()),
         (1, NT_CURRENT_THREAD, _) => own().ok_or(6),
         // Thread handles only refer to threads of the calling process.
@@ -396,7 +554,7 @@ pub(super) fn object_info(handle: u64, op: u64) -> u64 {
 }
 
 #[cfg(target_arch = "x86_64")]
-fn count_handles(status: Option<&Arc<AtomicU64>>) -> Result<u32, u32> {
+fn count_handles(status: Option<&Arc<Life>>) -> Result<u32, u32> {
     let pd = current_process_pd();
     WXE_PROCESSES.lock().iter()
         .find(|p| status.map_or(Some(p.pd) == pd, |s| Arc::ptr_eq(&p.handles.status, s)))
@@ -406,7 +564,7 @@ fn count_handles(status: Option<&Arc<AtomicU64>>) -> Result<u32, u32> {
 
 /// The process behind a handle that may duplicate handles, by its own state.
 #[cfg(target_arch = "x86_64")]
-fn duplicating(handle: u64) -> Result<(u32, Arc<AtomicU64>), u32> {
+fn duplicating(handle: u64) -> Result<(u32, Arc<Life>), u32> {
     if handle == NT_CURRENT_PROCESS {
         return current_identity().ok_or(6);
     }
@@ -448,10 +606,10 @@ fn duplicate_between(
     let from = duplicating(src)?;
     // Without a target, DUPLICATE_CLOSE_SOURCE only closes the handle.
     let to = if dst == 0 && flags & 1 != 0 { None } else { Some(duplicating(dst)?) };
-    let find = |table: &[WxeProcessState], status: &Arc<AtomicU64>| {
+    let find = |table: &[WxeProcessState], status: &Arc<Life>| {
         table.iter().position(|p| Arc::ptr_eq(&p.handles.status, status) && p.pe32_imports.is_none())
     };
-    let resources = |(pid, status): &(u32, Arc<AtomicU64>)| {
+    let resources = |(pid, status): &(u32, Arc<Life>)| {
         let pd = {
             let table = WXE_PROCESSES.lock();
             find(&table, status).map(|i| table[i].pd)
@@ -479,7 +637,7 @@ fn duplicate_between(
         NT_CURRENT_THREAD => return Err(50),
         _ => None,
     };
-    let index = handle.checked_sub(BASE64).filter(|i| *i < MAX_SLOTS as u64);
+    let index = slot_index(BASE64, handle);
     if object.is_none() && index.is_none() {
         return Err(6);
     }
@@ -492,7 +650,7 @@ fn duplicate_between(
         let mut table = WXE_PROCESSES.lock();
         let source = find(&table, &from.1).ok_or(5u32)?;
         if let Some(index) = index {
-            let slot = table[source].handles.slots.get(index as usize).and_then(Option::as_ref).ok_or(6u32)?;
+            let slot = table[source].handles.slots.get(index).and_then(Option::as_ref).ok_or(6u32)?;
             if let Object::Pipe(end) = &slot.object {
                 // A completion port belongs to the runtime of its process.
                 if to.is_some() && table[source].handles.pipe_ports.iter()
@@ -520,14 +678,14 @@ fn duplicate_between(
                 else if flags & 2 == 0 { restrict(&mut copy, desired) } else { Ok(()) };
             if result.is_ok() {
                 match insert(&mut table[target].handles.slots, Slot { object: copy, inherit: Some(inherit) }, MAX_SLOTS) {
-                    Some(i) => id = BASE64 + i as u64,
+                    Some(i) => id = slot_handle(BASE64, i),
                     None => result = Err(4),
                 }
             }
         }
         // The source closes even if the copy fails, as documented.
         let removed = index.filter(|_| flags & 1 != 0)
-            .and_then(|i| table[source].handles.slots[i as usize].take());
+            .and_then(|i| table[source].handles.slots[i].take());
         drop(table);
         if let Err(error) = result {
             drop(removed);

@@ -415,7 +415,7 @@ impl super::Scheduler {
         }
         let (mut running, mut wake) =
             self.request_linux_retirement(target.tid, target.page_directory?, Some(code))?;
-        self.threads[idx].windows_exit_requested = true;
+        self.threads[idx].windows_exit_requested = Some(code);
         self.threads[idx].exit_code = Some(code);
         self.wake_for_retirement(idx, &mut running, &mut wake);
         Some((running, wake))
@@ -1046,11 +1046,36 @@ pub fn fault_kill_tid_and_idle(tid: u32, signal: u32) -> ! {
 /// Request cooperative process termination through a WXE job or child handle.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn terminate_windows_child(tid: u32, code: u32) -> bool {
+    terminate_windows(code, |sched| super::wait::owned_windows_child(sched, tid))
+}
+
+/// The same for a process whose handle grants it, named by its first thread
+/// and address space.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn terminate_windows_process(pid: u32, pd: u64, code: u32) -> bool {
+    terminate_windows(code, |sched| {
+        let idx = sched.find_idx(pid)?;
+        let t = &sched.threads[idx];
+        (t.windows_generation != 0 && t.page_directory.is_some_and(|p| p.as_u64() == pd)).then_some(idx)
+    })
+}
+
+/// Status that ended a process from outside. Unlike `exit_code` it stays when
+/// the parent has collected its status.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn windows_exit_request(pid: u32) -> Option<u32> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    sched.threads[sched.find_idx(pid)?].windows_exit_requested
+}
+
+#[cfg(target_arch = "x86_64")]
+fn terminate_windows(code: u32, find: impl FnOnce(&super::Scheduler) -> Option<usize>) -> bool {
     let kicks = {
         let mut guard = SCHEDULER.lock();
         let Some(sched) = guard.as_mut() else { return false };
         // Validate ownership and mark the same generation under one lock.
-        let Some(idx) = super::wait::owned_windows_child(sched, tid) else { return false };
+        let Some(idx) = find(sched) else { return false };
         let Some((running, wake)) = sched.request_windows_exit(idx, code) else { return false };
         if running != 0 {
             super::RETIRE_USER_CPUS.fetch_or(running, Ordering::Release);

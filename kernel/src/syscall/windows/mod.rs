@@ -270,6 +270,9 @@ pub(crate) fn bind_process_identity(pd: u64, pid: u32, uid: u16, console: bool, 
         process.above_normal = above_normal;
         process.ui.input_idle |= console;
         process.identity = Some((pid, uid));
+        process.handles.status.uid.store(u32::from(uid), core::sync::atomic::Ordering::Relaxed);
+        process.handles.status.wow64
+            .store(process.pe32_imports.is_some(), core::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -338,6 +341,12 @@ pub fn register_process(init: WxeProcessInit) {
     drop(previous);
 }
 
+/// Handle of the calling PE32+ process to a child that has not started yet.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn open_child(pd: u64) -> u64 {
+    handles::open_child(pd)
+}
+
 /// Place of a window inside a window of another process, for the compositor.
 pub(crate) fn embedded_placement(host: u32, out: u64) -> bool {
     ui::peers::placement(host, out)
@@ -347,7 +356,10 @@ pub fn cleanup_process(pd: u64) {
     rpc::cleanup(pd);
     activation::cleanup(pd);
     #[cfg(target_arch = "x86_64")]
-    services::cleanup(pd);
+    {
+        services::cleanup(pd);
+        handles::record_times(pd);
+    }
     // Dropping the last section reference can close a VFS descriptor.
     let removed = {
         let mut table = WXE_PROCESSES.lock();
@@ -481,20 +493,23 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             let process = nr == 0x0304;
             let expected = if process { u64::MAX } else { u64::MAX - 1 };
             let user = stack_arg(regs, 5).unwrap_or(0);
-            // Real process handles require query rights and must identify
-            // this process. Preserve the handle table's precise error.
-            if process && a1 != expected && handles::process_query(a1, 1, 0) == 0 {
-                return 0;
-            }
-            let error = if !process && a1 != expected {
-                6 // ERROR_INVALID_HANDLE
+            let times = if a1 == expected {
+                crate::task::scheduler::windows_cpu_times(process)
+                    .map(|(created, kernel, cpu)| [created, kernel, cpu, 0]).ok_or(6)
+            } else if process {
+                handles::process_times(a1)
+            } else {
+                Err(6) // ERROR_INVALID_HANDLE
+            };
+            let error = if let Err(code) = times {
+                code
             } else if [a2, a3, a4, user].contains(&0) {
                 87 // ERROR_INVALID_PARAMETER
-            } else if let Some((created, kernel, cpu)) = crate::task::scheduler::windows_cpu_times(process) {
+            } else if let Ok([created, kernel, cpu, ended]) = times {
                 let hz = crate::arch::hal::timer_frequency_hz().max(1);
                 let created_ms = crate::time::unix_ms_at_boot_ms(created * 1000 / hz);
                 let stamp = (created_ms + UNIX_TO_WINDOWS_EPOCH_SECS * 1000) * (WINDOWS_TICK_HZ / 1000);
-                if write_user_u64(a2, stamp) && write_user_u64(a3, 0)
+                if write_user_u64(a2, stamp) && write_user_u64(a3, ended)
                     && write_user_u64(a4, kernel * WINDOWS_TICK_HZ / hz)
                     && write_user_u64(user, cpu * WINDOWS_TICK_HZ / hz)
                 {
@@ -1164,7 +1179,18 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         }
         WXE_NT_FREE_VIRTUAL_MEMORY => nt_free_virtual_memory(a1, a2, a3, a4),
         WXE_NT_PROTECT_VIRTUAL_MEMORY => nt_protect_virtual_memory(regs, a1, a2, a3, a4),
-        WXE_NT_QUERY_INFORMATION_PROCESS => nt_query_information_process(a1, a2, a3, a4),
+        WXE_NT_QUERY_INFORMATION_PROCESS => {
+            let status = nt_query_information_process(a1, a2, a3, a4);
+            // PROCESS_BASIC_INFORMATION is the only class so far.
+            if a2 == 0 && matches!(status, STATUS_SUCCESS | 0xc000_0004) {
+                if let Some(length) = stack_arg(regs, 5).filter(|&p| p != 0) {
+                    if !write_user_u32(length, 48) {
+                        return STATUS_ACCESS_VIOLATION as u64;
+                    }
+                }
+            }
+            status
+        }
         WXE_NT_QUERY_INFORMATION_THREAD => nt_query_information_thread(a1, a2, a3, a4),
         WXE_NT_CREATE_FILE => nt_create_file(regs, a1, a2, a3, a4),
         WXE_NT_OPEN_FILE => nt_open_file(regs, a1, a2, a3, a4),
@@ -1203,7 +1229,10 @@ fn system_info(out: u64) -> u64 {
 }
 
 fn nt_terminate_process(process_handle: u64, exit_status: u64) -> u32 {
-    if process_handle == 0 || process_handle == NT_CURRENT_PROCESS {
+    let own = process_handle == 0 || process_handle == NT_CURRENT_PROCESS;
+    #[cfg(target_arch = "x86_64")]
+    let own = own || handles::is_current_process(process_handle);
+    if own {
         // ExitProcess can be issued by any worker. Keep the leader waitable
         // and publish the winning status to both native and WXE waiters.
         crate::task::scheduler::exit_process_group(exit_status as u32);
@@ -1211,6 +1240,9 @@ fn nt_terminate_process(process_handle: u64, exit_status: u64) -> u32 {
         crate::syscall::handlers::sys_exit(exit_status as u32);
         STATUS_SUCCESS
     } else {
+        #[cfg(target_arch = "x86_64")]
+        return handles::terminate_process(process_handle, exit_status as u32);
+        #[cfg(not(target_arch = "x86_64"))]
         STATUS_INVALID_HANDLE
     }
 }
@@ -2442,7 +2474,11 @@ fn nt_query_information_process(
     info_len: u64,
 ) -> u32 {
     if process_handle != 0 && process_handle != NT_CURRENT_PROCESS {
-        return STATUS_INVALID_HANDLE;
+        return match handles::process_basics(process_handle) {
+            Ok(of) if class == 0 => write_foreign_basic_info(info_ptr, info_len, of),
+            Ok(_) => STATUS_NOT_IMPLEMENTED,
+            Err(status) => status,
+        };
     }
     match class {
         0 => write_process_basic_info(info_ptr, info_len),
@@ -2467,6 +2503,30 @@ fn nt_query_information_thread(
 
 fn priority_boost(pd: Option<u64>) -> u8 {
     if WXE_PROCESSES.lock().iter().any(|p| Some(p.pd) == pd && p.above_normal) { 2 } else { 0 }
+}
+
+/// PROCESS_BASIC_INFORMATION of the process behind a handle.
+fn write_foreign_basic_info(ptr: u64, len: u64, of: (u32, u32, u64, bool)) -> u32 {
+    let (pid, code, peb, above_normal) = of;
+    if len < 48 {
+        return 0xc000_0004; // STATUS_INFO_LENGTH_MISMATCH
+    }
+    let cpus = crate::arch::hal::cpu_count().clamp(1, 64) as u32;
+    let parent = if peb == 0 { 0 } else { crate::task::scheduler::get_thread_parent_tid(pid) };
+    let fields = [
+        u64::from(code),
+        peb,
+        u64::MAX >> (64 - cpus),
+        8 + if above_normal { 2 } else { 0 },
+        u64::from(pid),
+        u64::from(parent),
+    ];
+    for (i, value) in fields.into_iter().enumerate() {
+        if !write_user_u64(ptr + 8 * i as u64, value) {
+            return STATUS_ACCESS_VIOLATION;
+        }
+    }
+    STATUS_SUCCESS
 }
 
 fn write_process_basic_info(ptr: u64, len: u64) -> u32 {
@@ -2744,7 +2804,8 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
     // Bit 4 adds a bounded Win64 PROC_THREAD_ATTRIBUTE_HANDLE_LIST.
     // Bit 5 requires a child without user shadow stacks. This is a
     // precondition, never a request to change a CPU or loader setting.
-    if mode & !63 != 0 {
+    // Bit 6 adds a handle with all rights in the upper half of the result.
+    if mode & !127 != 0 {
         return 0;
     }
     if mode & 32 != 0 {
@@ -2820,6 +2881,8 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
         pty_id: scheduler::current_thread_pty_id(),
     };
     #[cfg(target_arch = "x86_64")]
+    let mut handle = 0;
+    #[cfg(target_arch = "x86_64")]
     let result = {
         // Copy once. The descriptors and object slots must be selected by
         // the same list even when the parent has multiple active threads.
@@ -2858,12 +2921,15 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
             };
             Some((files, filtered.then_some(&selected[split..])))
         };
-        loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref(), environment, mode & 8 != 0)
+        loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref(), environment, mode & 8 != 0,
+            (mode & 64 != 0).then_some(&mut handle))
     };
     #[cfg(not(target_arch = "x86_64"))]
     let result = loader::load_and_run_windows_with_args_stdio(&path, name, &args, stdio);
+    #[cfg(not(target_arch = "x86_64"))]
+    let handle = 0u64;
     match result {
-        Ok(tid) => tid as u64,
+        Ok(tid) => tid as u64 | handle << 32,
         Err(e) => {
             crate::serial_verbose_println!("wxe: child image rejected ({})", e);
             0

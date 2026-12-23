@@ -564,7 +564,10 @@ A process can address the windows of every process of the same user and session
   place (`SYS_DESKTOP_SESSION` operation 7, compositor only), follows the
   containing window, clips to its area and keeps both together in the stack.
 
-Not implemented: helper and message-only windows of other processes, moving or
-sizing a foreign window, handing the active title bar to the containing window
+- **Lent children**: `SetParent` also accepts a child window while its own
+  top-level window is hidden, one per host process. `SetWindowPos`, `MoveWindow`
+  and `ShowWindow` from another thread or process reach the owner as requests.
+
+Not implemented: helper and message-only windows of other processes, handing the active title bar to the containing window
 while an embedded one has the focus, and destroying embedded windows together
 with their container (they are hidden).

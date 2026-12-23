@@ -728,6 +728,8 @@ pub struct EmbeddedPlacement {
     /// Position inside the containing area, measured at `scale` percent.
     pub at: [i32; 2],
     pub scale: u32,
+    /// Zero if the mouse reaches the window below.
+    pub input: u32,
 }
 
 /// Where the window of a host process belongs, if it is inside a window of

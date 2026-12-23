@@ -11,6 +11,7 @@ I u32 GetModuleFileNameW(void *, W *, u32);
 I int CreateProcessW(const W *, W *, void *, void *, int, u32, void *, const W *, void *, void *);
 I u32 WaitForSingleObject(P, u32);
 I int GetExitCodeProcess(P, u32 *);
+I int GetExitCodeThread(P, u32 *);
 I int CloseHandle(P);
 I u32 GetCurrentProcessId(void);
 I u32 GetCurrentThreadId(void);
@@ -44,6 +45,8 @@ I int InSendMessage(void);
 I P GetParent(P);
 I P SetParent(P, P);
 I int SetWindowPos(P, P, int, int, int, int, u32);
+I int ShowWindow(P, int);
+I P CreateThread(void *, P, u32 (*)(void *), void *, u32, u32 *);
 I P BeginPaint(P, void *);
 I P CreateSolidBrush(u32);
 I int DeleteObject(P);
@@ -73,8 +76,10 @@ static P proc(P h, u32 m, P w, P l) {
     case APP + 3: ++nested; return w * 10;
     case APP + 4: Sleep(1500); return 1;
     case APP + 5: ++notified; return 0;
+    case APP + 10: return SetParent(w, h);
     case APP + 6: return posted + (notified << 16);
     case APP + 8: return GetParent(h) == w && GetAncestor(h, 1) == (w ? w : 1);
+    case APP + 9: return SetParent((P)w, h);
     case APP + 7: DestroyWindow(h); ExitProcess(77);
     case 0x4a: {
         const Copy *c = (const Copy *)l;
@@ -133,6 +138,15 @@ static void embedded(P parent) {
     if (!h || !colored(L"Nested", 0x30c0f0, 0x50000000, 20, 20, 100, 60, h)) ExitProcess(92);
     loop();
 }
+// ":" shows a child whose own top-level window stays hidden.
+static void lent(P target) {
+    P h = open(L"Hidden", L"hidden", 0x80000000, 0);
+    P in = colored(L"Lent", 0x3090e0, 0x50000000, 50, 30, 260, 160, h);
+    if (!h || !in) ExitProcess(94);
+    colored(L"LentNested", 0x40d060, 0x50000000, 20, 20, 100, 60, in);
+    PostMessageW(target, APP + 10, in, 0);
+    loop();
+}
 static u32 spawn(W mark, P window, void *out) {
     static W path[260], line[40], digits[20];
     static u32 startup[26] = {104};
@@ -145,6 +159,10 @@ static u32 spawn(W mark, P window, void *out) {
     *q = 0;
     return CreateProcessW(path, line, 0, 0, 0, 0, 0, 0, startup, out);
 }
+static u32 mover(void *h) {
+    int r[4];
+    return SetWindowPos((P)h, 0, 3, 4, 50, 60, 0x14) && GetClientRect((P)h, r) && r[2] == 50 && r[3] == 60;
+}
 void mainCRTStartup(void) {
     u32 step = 0, pid = 0, code = 0;
     struct { P process, thread; u32 pid, tid; } p;
@@ -152,9 +170,10 @@ void mainCRTStartup(void) {
     for (W *a = args; *a; ++a) {
         if (*a == '#') child(number(a + 1));
         if (*a == '+') embedded(number(a + 1));
-        if (*a == '=') {
+        if (*a == '-') lent(number(a + 1));
+        if (*a == '=' || *a == ':') {
             P h = colored(L"Outside", 0xf0f0f0, 0x10cf0000, 200, 150, 500, 350, 0);
-            if (!h || !spawn('+', h, &p)) ExitProcess(93);
+            if (!h || !spawn(*a == '=' ? '+' : '-', h, &p)) ExitProcess(93);
             loop();
         }
     }
@@ -226,10 +245,31 @@ void mainCRTStartup(void) {
     CHECK(GetWindowRect(peer, r) && GetWindowRect(me, c) && r[0] == c[0] + 40 && r[1] == c[1] + 50);
     CHECK(!SetParent(me, peer) && GetLastError() == 87);
     CHECK(SetParent(peer, 0) == me && SendMessageW(peer, APP + 8, 0, 0) == 1);      // 39
+    // A child of the other side, while its own top-level window is hidden
+    CHECK(SetParent(inner, me) == peer && GetAncestor(inner, 1) == me && GetAncestor(peer, 1) == 1);
+    CHECK(SendMessageW(inner, APP + 8, me, 0) == 1 && GetAncestor(inner, 2) == me);
+    CHECK(GetWindowRect(inner, r) && r[0] == c[0] + 10 && r[1] == c[1] + 20 && r[2] - r[0] == 60);
+    CHECK(GetWindowRect(peer, r) && r[0] == 40 && r[1] == 50);                       // 43
+    CHECK(SendMessageW(peer, APP + 9, inner, 0) == me && GetAncestor(inner, 1) == peer);
+    CHECK(GetWindowRect(inner, c) && c[0] == r[0] + 10 && c[1] == r[1] + 20);
+    CHECK(SetParent(inner, me) == peer && GetParent(inner) == me);                  // 46
+    // Geometry and visibility of the other side's windows
+    CHECK(SetWindowPos(inner, 0, 15, 25, 70, 45, 0x14) && GetWindowRect(inner, r) && GetWindowRect(me, c)
+        && r[0] == c[0] + 15 && r[1] == c[1] + 25 && r[2] - r[0] == 70 && r[3] - r[1] == 45);
+    CHECK(SetWindowPos(peer, 0, 60, 70, 320, 210, 0x14) && GetWindowRect(peer, r) && r[0] == 60 && r[1] == 70
+        && r[2] == 380 && r[3] == 280);
+    CHECK(!ShowWindow(peer, 4) && IsWindowVisible(peer) && ShowWindow(peer, 0) && !IsWindowVisible(peer));// 49
+    // The same from another thread of this process
+    P own = CreateWindowExW(0, L"PeerParent", L"", 0x40000000, 1, 2, 30, 40, me, 5, 0, 0);
+    P thread = CreateThread(0, 0, mover, (void *)own, 0, 0);
+    CHECK(own && thread);
+    for (int i = 0; i < 500 && WaitForSingleObject(thread, 10); ++i) pump();
+    CHECK(GetExitCodeThread(thread, &code) && code == 1);
+    CloseHandle(thread);                                                            // 51
     // The owner ends inside a call. The sender must not wait forever.
     CHECK(SendMessageW(peer, APP + 7, 0, 0) == 0);
     CHECK(!WaitForSingleObject(p.process, 5000) && GetExitCodeProcess(p.process, &code) && code == 77);
-    CHECK(!IsWindow(peer) && !IsWindow(inner));                                     // 42
+    CHECK(!IsWindow(peer) && !IsWindow(inner));                                     // 54
     CHECK(!PostMessageW(peer, APP, 0, 0) && GetLastError() == 1400);
     CloseHandle(p.process); CloseHandle(p.thread);
     pump();

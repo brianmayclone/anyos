@@ -219,10 +219,20 @@ pub(crate) fn windows_cpu_times(process: bool) -> Option<(u64, u64, u64)> {
     sample_windows_times(sched, sched.current_idx(get_cpu_id())?, process)
 }
 
+/// The same for any process, named by its first thread and address space.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn windows_times_of(pid: u32, pd: u64) -> Option<(u64, u64, u64)> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let idx = sched.find_idx(pid)?;
+    let t = &sched.threads[idx];
+    (t.page_directory.or(t.retiring_pd)?.as_u64() == pd).then(|| sample_windows_times(sched, idx, true))?
+}
+
 #[cfg(target_arch = "x86_64")]
 fn sample_windows_times(sched: &Scheduler, idx: usize, process: bool) -> Option<(u64, u64, u64)> {
     let me = &sched.threads[idx];
-    let pd = me.page_directory?;
+    let pd = me.page_directory.or(me.retiring_pd)?;
     if !process {
         return Some((me.created_ticks, me.kernel_ticks as u64,
             me.cpu_ticks.wrapping_sub(me.kernel_ticks) as u64));

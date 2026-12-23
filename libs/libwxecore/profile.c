@@ -97,17 +97,7 @@ EXPORT int GetVersionExA(unsigned *info) {
   return 1;
 }
 
-// This module is emitted for AMD64 images only. WXE has no API to query
-// the architecture of another process, so accept only GetCurrentProcess().
-EXPORT int IsWow64Process(uintptr_t process, int *wow64) {
-  if (process != UINTPTR_MAX || !wow64) {
-    SetLastError(process != UINTPTR_MAX ? 6 : 87);
-    return 0;
-  }
-  *wow64 = 0;
-  return 1;
-}
-
+EXPORT int IsWow64Process(uintptr_t process, int *wow64);
 EXPORT int IsWow64Process2(uintptr_t process, uint16_t *machine, uint16_t *native) {
   int wow;
   if (!IsWow64Process(process, machine ? &wow : NULL))

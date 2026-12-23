@@ -56,11 +56,9 @@ static void enter(void) {
 }
 static void leave(void) { __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); }
 
-EXPORT Handle EvtCreateRenderContext(u32 count, const u16 *const *paths, u32 kind) {
-    if (kind > 2 || (count && (!paths || kind)))
-        return failure(87);
-    if (!kind)
-        return failure(50); // No XPath projection provider yet.
+// Beyond the kinds of render contexts of the interface.
+enum { BOOKMARK = 0x100, CHANNELS, PUBLISHERS };
+static Handle event_object(u32 kind) {
     enter();
     for (u32 i = 0; i < 32; ++i) {
         if (contexts[i].id)
@@ -72,6 +70,20 @@ EXPORT Handle EvtCreateRenderContext(u32 count, const u16 *const *paths, u32 kin
     }
     leave();
     return failure(8);
+}
+
+EXPORT Handle EvtCreateRenderContext(u32 count, const u16 *const *paths, u32 kind) {
+    if (kind > 2 || (count && (!paths || kind)))
+        return failure(87);
+    if (!kind)
+        return failure(50); // No XPath projection provider yet.
+    return event_object(kind);
+}
+static int event_kind(Handle id, u32 kind) {
+    enter();
+    int same = id && contexts[id & 31].id == id && contexts[id & 31].kind == kind;
+    leave();
+    return same;
 }
 
 EXPORT int EvtClose(Handle id) {
@@ -108,3 +120,68 @@ EXPORT int EvtRender(Handle context, Handle event, u32 flags, u32 size, void *ou
     *used = *count = 0;
     return (int)failure(6);
 }
+
+// Without channels there are no events, publishers or logs either. The
+// lists are empty and everything addressed by name is reported missing.
+enum { NO_MORE_ITEMS = 259, NO_PUBLISHER = 15002, NO_CHANNEL = 15007 };
+EXPORT Handle EvtCreateBookmark(const u16 *xml) {
+    return xml ? failure(50) : event_object(BOOKMARK);
+}
+EXPORT int EvtUpdateBookmark(Handle bookmark, Handle event) {
+    (void)bookmark, (void)event;
+    return (int)failure(6);
+}
+EXPORT Handle EvtSubscribe(Handle session, Handle signal, const u16 *path, const u16 *query, Handle bookmark,
+                           void *context, void *callback, u32 flags) {
+    (void)context, (void)bookmark;
+    if ((!path && !query) || !signal == !callback || !(flags & 3))
+        return failure(87);
+    return failure(session || !path ? 50 : NO_CHANNEL);
+}
+EXPORT Handle EvtOpenLog(Handle session, const u16 *path, u32 flags) {
+    if (!path || (flags != 1 && flags != 2))
+        return failure(87);
+    return failure(session || flags == 2 ? 50 : NO_CHANNEL);
+}
+EXPORT Handle EvtOpenChannelConfig(Handle session, const u16 *path, u32 flags) {
+    if (!path || flags)
+        return failure(87);
+    return failure(session ? 50 : NO_CHANNEL);
+}
+EXPORT Handle EvtOpenPublisherMetadata(Handle session, const u16 *id, const u16 *file, u32 locale, u32 flags) {
+    (void)locale;
+    if ((!id && !file) || flags)
+        return failure(87);
+    return failure(session || file ? 50 : NO_PUBLISHER);
+}
+static Handle open_list(Handle session, u32 flags, u32 kind) {
+    return flags ? failure(87) : session ? failure(50) : event_object(kind);
+}
+EXPORT Handle EvtOpenChannelEnum(Handle session, u32 flags) { return open_list(session, flags, CHANNELS); }
+EXPORT Handle EvtOpenPublisherEnum(Handle session, u32 flags) { return open_list(session, flags, PUBLISHERS); }
+static int next_name(Handle list, u32 kind, u32 *used) {
+    if (!used)
+        return (int)failure(87);
+    *used = 0;
+    return (int)failure(event_kind(list, kind) ? NO_MORE_ITEMS : 6);
+}
+EXPORT int EvtNextChannelPath(Handle list, u32 size, u16 *out, u32 *used) {
+    (void)size, (void)out;
+    return next_name(list, CHANNELS, used);
+}
+EXPORT int EvtNextPublisherId(Handle list, u32 size, u16 *out, u32 *used) {
+    (void)size, (void)out;
+    return next_name(list, PUBLISHERS, used);
+}
+// The remaining calls take handles that nothing above can return.
+#define NO_HANDLE(type, name) \
+    EXPORT type name(Handle first) { (void)first; return (type)failure(6); }
+NO_HANDLE(int, EvtFormatMessage)
+NO_HANDLE(int, EvtGetLogInfo)
+NO_HANDLE(int, EvtGetChannelConfigProperty)
+NO_HANDLE(int, EvtGetPublisherMetadataProperty)
+NO_HANDLE(int, EvtGetEventMetadataProperty)
+NO_HANDLE(int, EvtGetObjectArrayProperty)
+NO_HANDLE(int, EvtGetObjectArraySize)
+NO_HANDLE(Handle, EvtOpenEventMetadataEnum)
+NO_HANDLE(Handle, EvtNextEventMetadata)

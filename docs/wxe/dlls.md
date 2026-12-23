@@ -199,6 +199,23 @@ and the joining of complex scripts are missing, as is
 `AnalyzeVerticalGlyphOrientation`. `build-pe-dwrite-text.sh` builds the guest
 test.
 
+## Processes and handles
+
+Kernel handles are multiples of four, as in Windows. Programs keep flags in
+the two low bits, for example in `OVERLAPPED.hEvent` to bypass a completion
+port. The kernel ignores these bits when it looks up a handle.
+
+In PE32+ processes, `CreateProcess` returns a handle that remains complete
+after the end of the child, even if the child ends at once. `DuplicateHandle`,
+`GetProcessTimes`, `IsWow64Process`, `QueryFullProcessImageName`,
+`NtQueryInformationProcess` and `NtQueryObject` accept such handles and those
+from `OpenProcess`. `TerminateProcess` needs `PROCESS_TERMINATE`. The
+[process test](../../tests/compat/windows_suspend.c) covers running, ended and
+immediately ending children.
+
+SetupDi and CfgMgr report empty device sets. The event log functions of
+`wevtapi.dll` report no channels.
+
 ## Direct3D 11
 
 WXE provides a subset of the Win64 Direct3D 11 API.

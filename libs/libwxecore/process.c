@@ -11,16 +11,28 @@ IMPORT void SetLastError(unsigned);
 IMPORT unsigned GetModuleFileNameW(uintptr_t, uint16_t *, unsigned);
 IMPORT unsigned GetModuleFileNameA(uintptr_t, char *, unsigned);
 
+IMPORT unsigned WxeProcessQuery(uintptr_t, unsigned, void *);
+IMPORT int WxeCloseHandle(uintptr_t);
+uintptr_t wxe_child_process(uintptr_t, unsigned, int);
+
 static int reject(unsigned error) {
     SetLastError(error);
     return 0;
 }
 
 static unsigned module_path(uintptr_t process, uintptr_t module, void *out, unsigned cap, int wide) {
-    if (process != GetCurrentProcess())
-        return reject(6);
     if (!out || !cap)
         return reject(87);
+    if (process != GetCurrentProcess()) {
+        // The modules of another process are not readable, its program is.
+        if (module || !process) return reject(6);
+        uintptr_t own = process >> 24 == 0x51 << 8 ? wxe_child_process(process, 0x1000, 0) : process;
+        if (cap > 0xffff) cap = 0xffff;
+        unsigned count = own ? WxeProcessQuery(own, (wide ? 5 : 6) | cap << 8, out) : 0;
+        if (own && own != process) WxeCloseHandle(own);
+        if (count >= cap) SetLastError(122);
+        return count;
+    }
     unsigned count = wide ? GetModuleFileNameW(module, out, cap) : GetModuleFileNameA(module, out, cap);
     if (!count)
         return reject(6);

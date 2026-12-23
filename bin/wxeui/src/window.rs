@@ -321,6 +321,8 @@ pub fn run(args: &str) {
     // When a desktop-mode window last left full screen without asking.
     let mut left: Option<u32> = None;
     let mut custom_frame = frame != 0;
+    // Native size while the host carries a lent child.
+    let mut carried = None;
     let mut pump = move || {
         if surface.closed.load(Ordering::Acquire) != 0 {
             ui::quit();
@@ -437,7 +439,19 @@ pub fn run(args: &str) {
             true
         });
         let style = surface.window_style.load(Ordering::Acquire);
-        let show = style & WS_VISIBLE != 0;
+        let lent = surface.lent.load(Ordering::Acquire);
+        let loan = (lent != 0 && surface.child_visibility(lent) == Some(true))
+            .then(|| surface.child_rect(lent)).flatten();
+        let show = if lent != 0 { loan.is_some() } else { style & WS_VISIBLE != 0 };
+        let size = loan.map(|[x, y, w, h]| {
+            let end = |at: u32, size: u32, own: u32| (at as i32 + size as i32).max(own as i32).max(1) as u32;
+            (end(x, w, dimensions.0), end(y, h, dimensions.1))
+        });
+        if size != carried && (size.is_some() || lent == 0) {
+            let (w, h) = size.unwrap_or(dimensions);
+            win.resize(dpi::logical_size(w, scale).max(1), dpi::logical_size(h, scale).max(1));
+            carried = size;
+        }
         let inside = surface.embedded.load(Ordering::Acquire) != 0;
         if inside != embedded {
             let frame = if inside || flags & ui::WIN_FLAG_BORDERLESS != 0 { 2 } else { 1 };
@@ -460,8 +474,10 @@ pub fn run(args: &str) {
                 win.minimize();
             }
             visible = show;
-            surface.push(WM_SHOWWINDOW, show as u32, 0);
-            if show {
+            // The top-level window itself stays hidden during a loan.
+            let own = style & WS_VISIBLE != 0;
+            if own == show { surface.push(WM_SHOWWINDOW, show as u32, 0); }
+            if show && own {
                 surface.push(WM_PAINT, 0, 0);
             }
         }
@@ -474,7 +490,7 @@ pub fn run(args: &str) {
             }
         }
         moved_while_hidden |= surface.move_pending.swap(0, Ordering::AcqRel) != 0;
-        if visible && first_show && moved_while_hidden && !custom_frame && !desktop_client
+        if visible && !embedded && first_show && moved_while_hidden && !custom_frame && !desktop_client
             && desktop_popup(
                 style,
                 surface.window_ex_style.load(Ordering::Acquire),

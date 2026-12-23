@@ -7,6 +7,12 @@ OS unsigned GetFinalPathNameByHandleW(Handle, Unit *, unsigned, unsigned);
 OS int SetEvent(Handle);
 extern unsigned QueryDosDeviceW(const Unit *, Unit *, unsigned);
 
+#ifdef _WIN64
+OS unsigned WxeObjectInfo(Handle, unsigned);
+unsigned GetProcessIdOfThread(Handle);
+unsigned WxeProcessId(Handle);
+#endif
+
 static int is_key(Handle h) { return h >= BASE && h < BASE + 0x1000000; }
 
 unsigned NT_API(NtSetEvent, 8) NtSetEvent(Handle h, unsigned *previous) {
@@ -78,6 +84,27 @@ unsigned NT_API(NtQueryObject, 20) NtQueryObject(Handle h, unsigned kind, void *
         copy(out, info, sizeof info);
         return 0;
     }
+#ifdef _WIN64
+    static const Unit *const names[] = {
+        L"Process", L"Thread", L"Section", L"Mutant", L"Semaphore", L"Event", L"File",
+    };
+    // Handles from CreateProcess belong to this module, odd ones are threads.
+    unsigned type = 0;
+    if (h >> 24 == 0x5100000000 >> 24) type = GetProcessIdOfThread(h) ? 2 : WxeProcessId(h) ? 1 : 0;
+    else type = WxeObjectInfo(h, 4);
+    if (type && type <= sizeof names / sizeof *names) {
+        if (kind == OBJECT_TYPE) return text_result(out, capacity, needed, TYPE_BYTES, names[type - 1]);
+        unsigned access = h >> 24 == 0x5100000000 >> 24 ? 0x1fffff : WxeObjectInfo(h, 5);
+        if (kind == OBJECT_BASIC && access) {
+            unsigned info[14] = {[1] = access, [2] = 1, [3] = 1, [10] = TYPE_BYTES + 8};
+            if (needed) *needed = sizeof info;
+            if (capacity != sizeof info) return 0xc0000004;
+            copy(out, info, sizeof info);
+            return 0;
+        }
+        if (type != 7) return NT_UNSUPPORTED;
+    }
+#endif
     enum { DISK = 1 };
     if (GetFileType(h) != DISK) {
         unsigned err = GetLastError();

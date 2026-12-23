@@ -9,7 +9,7 @@
 #define WxePollIdle(tid, code) wxe_call(0x2db, tid, U(code), 0, 0)
 #define WxePollChild(tid, code, detach) wxe_call(0x2a0, tid, U(code), detach, 0)
 #else
-DISPATCH_IMPORT u32 WxeSpawnChild(const void *, const void *, int, const void *);
+DISPATCH_IMPORT uint64_t WxeSpawnChild(const void *, const void *, int, const void *);
 DISPATCH_IMPORT u32 WxePollIdle(u32, u32 *);
 DISPATCH_IMPORT u32 WxePollChild(u32, u32 *, u32);
 DISPATCH_IMPORT const uint8_t *RtlGetCurrentPeb(void);
@@ -43,6 +43,7 @@ typedef struct {
 #ifdef _WIN64
     uintptr_t job;
     uintptr_t copies[16];
+    uintptr_t own; // kernel handle, keeps the process known after its end
 #endif
 } Child;
 static Child children[COUNT];
@@ -80,14 +81,17 @@ DISPATCH_IMPORT int WxeNativeDuplicate(uintptr_t, uintptr_t, uintptr_t, uintptr_
 DISPATCH_IMPORT uintptr_t OpenProcess(u32, int, u32);
 static int is_child(uintptr_t h) { return (h & ~DISPATCH_ID_MASK) == DISPATCH_CHILD; }
 // CreateProcess handles belong to this module. The kernel needs one of its
-// own to reach the process, valid while the child runs.
+// own to reach the process. It stays valid after the end of the child.
 uintptr_t wxe_child_process(uintptr_t h, u32 access, int inherit) {
     enter();
-    Child *child = lookup(h);
-    u32 pid = child && !child->done && !(h & 1) ? child->tid : 0;
-    uintptr_t process = pid ? OpenProcess(access, inherit, pid) : 0;
+    Child *child = h & 1 ? NULL : lookup(h);
+    uintptr_t process = 0;
+    if (child && !(child->own && WxeNativeDuplicate(UINTPTR_MAX, child->own, UINTPTR_MAX, &process,
+                                                    access, inherit, 0)))
+        process = OpenProcess(access, inherit, child->tid);
+    u32 error = !child ? 6 : GetLastError();
     leave();
-    if (!process) SetLastError(child && child->done ? 5 : 6);
+    if (!process) SetLastError(error);
     return process;
 }
 __declspec(dllexport) int WxeDispatchDuplicate(uintptr_t src, uintptr_t object, uintptr_t dst,
@@ -496,7 +500,14 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
     }
     Child *child = children + slot;
     child->open = 4; // Reserve the slot while the native loader is running.
+#ifdef _WIN64
+    uintptr_t old = child->own; // left behind by a job member
+    child->own = 0;
     leave();
+    if (old) dispatch_close(old);
+#else
+    leave();
+#endif
     uint64_t options[5] = {(uintptr_t)streams, (uintptr_t)cwd, (uintptr_t)environment,
                            attributes ? (uintptr_t)attributes->handles : 0,
                            attributes ? attributes->count : 0};
@@ -505,7 +516,11 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
         mode |= 16;
     if (attributes && attributes->require_no_shadow_stack)
         mode |= 32;
-    u32 tid = WxeSpawnChild(app, tail, mode, (mode & 22) ? (const void *)options : streams);
+#ifdef _WIN64
+    mode |= 64; // the result also carries a kernel handle
+#endif
+    uint64_t spawned = WxeSpawnChild(app, tail, mode, (mode & 22) ? (const void *)options : streams);
+    u32 tid = (u32)spawned;
     enter();
     if (!tid) {
         child->open = 0;
@@ -515,6 +530,9 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
     }
     uintptr_t handle = DISPATCH_CHILD | ((++generation << 7) & DISPATCH_ID_MASK) | (slot << 1);
     *child = (Child){handle, tid, 3, 0, 0, above ? 0x8000u : 0x20u};
+#ifdef _WIN64
+    child->own = spawned >> 32;
+#endif
     leave();
     *out = (Result){handle, handle + 1, tid, tid};
     return 1;
@@ -561,6 +579,33 @@ int WIN(GetProcessHandleCount, 8) GetProcessHandleCount(uintptr_t h, u32 *out) {
     if (process && process != h) dispatch_close(process);
     if (count) *out = count;
     return count != 0;
+}
+DISPATCH_IMPORT u32 WxeProcessQuery(uintptr_t, u32, void *);
+DISPATCH_IMPORT int WxeProcessTimes(uintptr_t, uint64_t *, uint64_t *, uint64_t *, uint64_t *);
+// A kernel handle for queries, to close if it differs from `h`.
+static uintptr_t kernel_process(uintptr_t h) {
+    if (is_child(h)) return wxe_child_process(h, 0x1000, 0);
+    if (!h) SetLastError(6);
+    return h;
+}
+__declspec(dllexport) int IsWow64Process(uintptr_t h, int *out) {
+    if (!out) {
+        SetLastError(87);
+        return 0;
+    }
+    uintptr_t process = kernel_process(h);
+    // This library serves native processes only.
+    u32 kind = process == UINTPTR_MAX ? 1 : process ? WxeProcessQuery(process, 4, NULL) : 0;
+    if (process && process != h) dispatch_close(process);
+    if (kind) *out = kind == 2;
+    return kind != 0;
+}
+__declspec(dllexport) int GetProcessTimes(uintptr_t h, uint64_t *created, uint64_t *ended,
+                                          uint64_t *kernel, uint64_t *user) {
+    uintptr_t process = kernel_process(h);
+    int ok = process && WxeProcessTimes(process, created, ended, kernel, user);
+    if (process && process != h) dispatch_close(process);
+    return ok;
 }
 #endif
 
@@ -764,7 +809,14 @@ int close_child(uintptr_t h) {
     c->open &= ~reference(c, h);
     if (!c->open && !c->done)
         WxePollChild(c->tid, NULL, 1);
+#ifdef _WIN64
+    uintptr_t own = c->open ? 0 : c->own;
+    if (own) c->own = 0;
     leave();
+    if (own) dispatch_close(own);
+#else
+    leave();
+#endif
     return 1;
 }
 
@@ -856,6 +908,7 @@ __declspec(dllexport) unsigned char RtlDllShutdownInProgress(void) {
     return __atomic_load_n(&process_shutdown, __ATOMIC_ACQUIRE);
 }
 DISPATCH_IMPORT __declspec(noreturn) void WxeExitProcess(u32);
+DISPATCH_IMPORT u32 NtTerminateProcess(uintptr_t, u32);
 #else
 static __declspec(noreturn) void WxeExitProcess(u32 code) {
     wxe_call(1, 0, code, 0, 0);
@@ -869,6 +922,13 @@ static int WxeTerminateChild(u32 tid, u32 code) { return (int)wxe_call(0x30c, ti
 int WIN(TerminateProcess, 8) TerminateProcess(uintptr_t process, u32 code) {
     if (process == UINTPTR_MAX)
         WxeExitProcess(code);
+#ifdef _WIN64
+    if (process && !is_child(process)) {
+        u32 status = NtTerminateProcess(process, code);
+        if (status) SetLastError(status == 0xc0000008u ? 6 : 5);
+        return !status;
+    }
+#endif
     if ((process & ~DISPATCH_ID_MASK) != DISPATCH_CHILD || (process & 1)) {
         SetLastError(process ? 6 : 87);
         return 0;

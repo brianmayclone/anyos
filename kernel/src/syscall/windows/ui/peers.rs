@@ -141,10 +141,28 @@ fn position(window: &WindowState) -> Option<(i32, i32)> {
     Some(if window.fullscreen { (0, 0) } else { (value as i32, (value >> 32) as i32) })
 }
 
-/// Any live window by handle, for relations that were checked before.
-fn find(hwnd: u64) -> Option<(WindowState, Option<ChildClass>)> {
+/// True for a lent child and the windows inside it, see `embed`.
+fn on_loan(process: &WxeProcessState, window: &WindowState, hwnd: u64) -> bool {
+    let mut up = hwnd;
+    for _ in 0..CONTROL_LIMIT {
+        if window.lent == 0 || up == window.lent {
+            return window.lent != 0;
+        }
+        let Some(child) = child_info(process, up) else { break };
+        up = child.creation[3];
+    }
+    false
+}
+
+/// Any live window by handle, for relations that were checked before. The
+/// last value is the window of another process that contains it.
+fn find(hwnd: u64) -> Option<(WindowState, Option<ChildClass>, u64)> {
     let table = WXE_PROCESSES.lock();
-    table.iter().find_map(|p| Some((*root(&p.ui, hwnd)?, child_info(p, hwnd))))
+    table.iter().find_map(|p| {
+        let window = *root(&p.ui, hwnd)?;
+        let inside = window.lent == 0 || on_loan(p, &window, hwnd);
+        Some((window, child_info(p, hwnd), if inside { window.embedded } else { 0 }))
+    })
 }
 
 /// Screen position of a window's client area. Embedded windows add up.
@@ -154,9 +172,11 @@ pub(super) fn client_origin(mut hwnd: u64) -> (i32, i32) {
         if hwnd == 0 {
             break;
         }
-        let Some((window, child)) = find(hwnd) else { break };
-        let Some((x, y)) = position(&window) else { break };
-        let frame = if window.fullscreen { Frame::default() } else { window.frame };
+        let Some((window, child, outside)) = find(hwnd) else { break };
+        // A lent child is placed in the containing window directly.
+        let loan = window.lent != 0 && outside != 0;
+        let Some((x, y)) = (if loan { Some((0, 0)) } else { position(&window) }) else { break };
+        let frame = if window.fullscreen || loan { Frame::default() } else { window.frame };
         sum.0 = sum.0.wrapping_add(x).wrapping_add(frame.side as i32);
         sum.1 = sum.1.wrapping_add(y).wrapping_add(frame.top as i32);
         if hwnd != window.shm as u64 {
@@ -165,19 +185,22 @@ pub(super) fn client_origin(mut hwnd: u64) -> (i32, i32) {
                 sum.1 = sum.1.wrapping_add(top);
             }
         }
-        hwnd = window.embedded;
+        hwnd = outside;
     }
     sum
 }
 
 /// Longest chain of windows of different processes inside each other.
 const NESTING: usize = 8;
+const WS_DISABLED: u32 = 0x0800_0000;
 
 /// Place a top-level window inside a window of another process, or release it
 /// with a zero parent. Either side may ask: a program can also take in the
 /// window of a process it started. Returns the previous parent or the desktop.
 fn embed(pd: u64, hwnd: u64, parent: u64) -> Result<u64, u32> {
     let tid = scheduler::current_tid();
+    let shown = find(hwnd).and_then(|(w, ..)| word(w.shm, core::mem::offset_of!(Surface, window_style)))
+        .is_some_and(|style| style & WS_VISIBLE != 0);
     let mut table = WXE_PROCESSES.lock();
     // The process that holds a window, as far as the caller may address it.
     let holder = |h: u64| {
@@ -185,6 +208,7 @@ fn embed(pd: u64, hwnd: u64, parent: u64) -> Result<u64, u32> {
         own.or_else(|| owner(&table, pd, h)).map(|p| p.pd)
     };
     let target = holder(hwnd).ok_or(1400u32)?;
+    let own = table.iter().find(|p| p.pd == target).and_then(|p| root(&p.ui, hwnd)).ok_or(1400u32)?.shm;
     if parent != 0 {
         if holder(parent).ok_or(1400u32)? == target {
             return Err(50); // Relations inside a process stay with the process.
@@ -192,16 +216,38 @@ fn embed(pd: u64, hwnd: u64, parent: u64) -> Result<u64, u32> {
         let mut above = parent;
         for depth in 0.. {
             let Some(window) = table.iter().find_map(|p| root(&p.ui, above)) else { break };
-            if window.shm as u64 == hwnd || depth == NESTING {
+            if window.shm == own || depth == NESTING {
                 return Err(87);
             }
             above = window.embedded;
         }
     }
     let process = table.iter_mut().find(|p| p.pd == target).ok_or(1400u32)?;
+    let child = child_info(process, hwnd);
+    if hwnd != own as u64 && child.is_none() {
+        return Err(50); // Native controls stay with their window.
+    }
     let window = process.ui.windows.iter_mut()
-        .find(|w| w.shm as u64 == hwnd && (target != pd || w.owner == tid) && !w.close_sent && w.quit.is_none())
+        .find(|w| w.shm == own && (target != pd || w.owner == tid) && !w.close_sent && w.quit.is_none())
         .ok_or(1400u32)?;
+    if let Some(child) = child {
+        // All children share the native host of their top-level window. While
+        // that window is hidden, its host can show one child elsewhere.
+        if shown || (window.embedded != 0 && window.lent != hwnd) || (parent == 0 && target != pd) {
+            return Err(50);
+        }
+        let before = if window.lent == 0 { child.creation[3] } else { window.embedded };
+        window.lent = if parent != 0 { hwnd } else { 0 };
+        window.embedded = parent;
+        let lent = window.lent as u32;
+        drop(table);
+        shm::poke(own, core::mem::offset_of!(Surface, lent), lent);
+        shm::poke(own, core::mem::offset_of!(Surface, embedded), (parent != 0) as u32);
+        return Ok(before);
+    }
+    if window.lent != 0 {
+        return Err(50);
+    }
     let before = core::mem::replace(&mut window.embedded, parent);
     if parent != 0 {
         // A child has no system frame. Its client area fills the window.
@@ -212,11 +258,11 @@ fn embed(pd: u64, hwnd: u64, parent: u64) -> Result<u64, u32> {
     Ok(if before == 0 { 1 } else { before })
 }
 
-/// Containing window of one of the caller's own windows.
+/// Foreign containing window of one of the caller's own windows.
 fn container(pd: u64, hwnd: u64) -> u64 {
     let table = WXE_PROCESSES.lock();
     table.iter().find(|p| p.pd == pd)
-        .and_then(|p| p.ui.windows.iter().find(|w| w.shm as u64 == hwnd))
+        .and_then(|p| p.ui.windows.iter().find(|w| if w.lent != 0 { w.lent } else { w.shm as u64 } == hwnd))
         .map_or(0, |w| w.embedded)
 }
 
@@ -232,6 +278,8 @@ struct Placement {
     /// Position inside the containing area.
     at: [i32; 2],
     scale: u32,
+    /// Zero for a disabled window: the mouse reaches the one below.
+    input: u32,
 }
 
 /// Only for the compositor. False if the host's window is not embedded.
@@ -239,12 +287,13 @@ pub(crate) fn placement(host: u32, out: u64) -> bool {
     let own = {
         let table = WXE_PROCESSES.lock();
         table.iter().find_map(|p| {
-            p.ui.windows.iter().find(|w| w.host == host && host != 0 && w.embedded != 0).copied()
+            let window = *p.ui.windows.iter().find(|w| w.host == host && host != 0 && w.embedded != 0)?;
+            Some((window, child_info(p, window.lent)))
         })
     };
-    let Some(own) = own else { return false };
+    let Some((own, lent)) = own else { return false };
     let place = (|| {
-        let (window, child) = find(own.embedded)?;
+        let (window, child, _) = find(own.embedded)?;
         let scale = |shm| word(shm, core::mem::offset_of!(Surface, coordinate_scale)).map(|v| v.max(100));
         let shown = word(window.shm, core::mem::offset_of!(Surface, window_style))? & WS_VISIBLE != 0;
         if !shown || word(window.shm, core::mem::offset_of!(Surface, closed))? != 0
@@ -252,18 +301,32 @@ pub(crate) fn placement(host: u32, out: u64) -> bool {
         {
             return None;
         }
-        let area = if own.embedded == window.shm as u64 {
+        let mut area = if own.embedded == window.shm as u64 {
             [0, 0, window.width as i32, window.height as i32]
         } else {
             child_rect(&window, child.as_ref(), own.embedded)?
         };
-        let at = position(&own)?;
+        let (area_scale, own_scale) = (scale(window.shm)?, scale(own.shm)?);
+        let mut at = position(&own)?;
+        let mut style = word(own.shm, core::mem::offset_of!(Surface, window_style))?;
+        if own.lent != 0 {
+            // The host covers the containing area. Only the child is seen.
+            let lent = lent.filter(|c| c.visible)?;
+            style = lent.creation[6] as u32;
+            let [x, y, w, h] = child_rect(&own, Some(&lent), own.lent)?;
+            let fit = |v: i32| (v as i64 * area_scale as i64 / own_scale as i64) as i32;
+            let (left, top) = (fit(x).max(0), fit(y).max(0));
+            area = [area[0] + left, area[1] + top,
+                fit(x + w).min(area[2]) - left, fit(y + h).min(area[3]) - top];
+            at = (x.min(0) - x, y.min(0) - y);
+        }
         Some(Placement {
             parent_host: window.host,
             area,
-            area_scale: scale(window.shm)?,
+            area_scale,
             at: [at.0, at.1],
-            scale: scale(own.shm)?,
+            scale: own_scale,
+            input: (style & WS_DISABLED == 0) as u32,
         })
     })().unwrap_or_default();
     helpers::copy_to_user_bytes(out, bytes_of(&place), core::mem::size_of::<Placement>())
@@ -293,8 +356,9 @@ fn inspect(pd: u64, hwnd: u64) -> Result<Info, u32> {
     let frame = if window.fullscreen { Frame::default() } else { window.frame };
     let origin = client_origin(window.shm as u64);
     let shown = style & WS_VISIBLE != 0;
+    let embedded = window.embedded != 0 && window.lent == 0;
     let mut info = Info {
-        parent: if window.embedded != 0 { window.embedded } else { window.creation[3] },
+        parent: if embedded { window.embedded } else { window.creation[3] },
         pid,
         tid: window.owner,
         style,
@@ -304,20 +368,22 @@ fn inspect(pd: u64, hwnd: u64) -> Result<Info, u32> {
             (window.height + frame.top + frame.bottom) as i32],
         client: [origin.0, origin.1, window.width as i32, window.height as i32],
         visible: shown as u32,
-        child: (window.embedded != 0) as u32,
+        child: embedded as u32,
         dpi_context: awareness_context(window.dpi_policy),
         class,
     };
     if hwnd != window.shm as u64 {
-        let [left, top, w, h] = child_rect(&window, child.as_ref(), hwnd).ok_or(1400u32)?;
-        info.window = [origin.0.wrapping_add(left), origin.1.wrapping_add(top), w, h];
+        let [.., w, h] = child_rect(&window, child.as_ref(), hwnd).ok_or(1400u32)?;
+        let origin = client_origin(hwnd);
+        info.window = [origin.0, origin.1, w, h];
         info.client = info.window;
         info.child = 1;
         match child {
             Some(c) => {
-                info.parent = c.creation[3];
+                let lent = window.lent == hwnd;
+                info.parent = if lent { window.embedded } else { c.creation[3] };
                 info.style = c.creation[6] as u32;
-                info.visible = (shown && c.visible) as u32;
+                info.visible = ((shown || lent) && c.visible) as u32;
             }
             None => {
                 info.parent = window.shm as u64;

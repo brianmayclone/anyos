@@ -416,6 +416,8 @@ pub struct Surface {
     /// Nonzero while the window lives inside a window of another process.
     /// The kernel keeps the relation, the compositor asks it for the place.
     pub embedded: AtomicU32,
+    /// The child that is there in place of its hidden top-level window.
+    pub lent: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 pub const FRAME_ROOT: u32 = 1;

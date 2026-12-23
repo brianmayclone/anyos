@@ -233,6 +233,8 @@ static SendBinding *send_binding(uintptr_t h) { return binding(h); }
 // HFONT is local to the PE. Keep its full value for WM_GETFONT and send
 // only its resolved logical height to the native host. Registered window
 // procedures and the edit-stream callback retain their usual dispatch.
+int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t, uintptr_t, int, int, int, int, u32);
+int WIN(ShowWindow, 8) ShowWindow(uintptr_t, int);
 static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
     if (h) {
         enter();
@@ -241,6 +243,12 @@ static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintpt
             u32 serial = b->serial;
             leave();
             return send_to_owner((WinMessage){.h = h, .msg = m, .w = w, .l = l}, wide, serial);
+        }
+        if (b && (m == PLACE_WINDOW || m == SHOW_WINDOW)) {
+            leave();
+            if (m == SHOW_WINDOW) return ShowWindow(h, (int)w);
+            const WindowPos64 *p = (const WindowPos64 *)l;
+            return p ? SetWindowPos(h, p->after, p->x, p->y, p->w, p->h, p->flags & ~0x4000u) : 0;
         }
         if (b && __atomic_load_n(&hook_count, __ATOMIC_ACQUIRE)) {
             u32 serial = b->serial;
@@ -354,12 +362,26 @@ uintptr_t WIN(SendMessageA, 16) SendMessageA(uintptr_t h, u32 m, uintptr_t w, ui
 
 DISPATCH_IMPORT int GetWindowRect(uintptr_t, void *);
 DISPATCH_IMPORT int WxeSetWindowPos(uintptr_t, uintptr_t, int, int, int, int, u32);
-typedef struct {
-    uintptr_t hwnd, after;
-    int x, y, w, h;
-    u32 flags;
-} WindowPos64;
-_Static_assert(sizeof(WindowPos64) == 40, "WINDOWPOS ABI");
+// Geometry and visibility belong to the thread of the window. Requests from
+// other threads and processes are carried out there, as part of its loop.
+// False if the caller has to act itself.
+static int by_owner(uintptr_t h, u32 request, uintptr_t w, const WindowPos64 *place, int *result) {
+    if (h < 2 || h >= 0x7ffe0000) return 0;
+    enter();
+    Window64 *b = binding(h);
+    u32 tid = b ? b->tid : raw_owner(h);
+    leave();
+    // The kernel shows and moves top-level windows for every thread.
+    if (tid && (tid == me() || (h < 0x40000000 && (!place || place->flags & 1)))) return 0;
+    PeerInfo peer;
+    if (!tid && !peer_info(h, &peer)) return 0;
+    WinMessage m = {.h = h, .msg = request, .w = w, .l = (uintptr_t)place};
+    if (!tid && place && place->flags & 0x4000) // SWP_ASYNCWINDOWPOS
+        *result = peer_send(m, 1, PEER_POSTED | PEER_NOTIFY, 0, NULL) != 0;
+    else
+        *result = (int)control_message(h, request, w, m.l, 1);
+    return 1;
+}
 
 static u32 child_serial(uintptr_t h) {
     enter();
@@ -384,6 +406,8 @@ static void child_placed(uintptr_t h, uintptr_t data) {
 int WIN(SetWindowPos, 28) SetWindowPos(uintptr_t h, uintptr_t after, int x, int y, int w, int height, u32 flags) {
     u32 serial = child_serial(h);
     WindowPos64 p = {h, after, x, y, w, height, flags};
+    int done;
+    if (!serial && by_owner(h, PLACE_WINDOW, 0, &p, &done)) return done;
     if (serial && !(flags & 0x400)) { // SWP_NOSENDCHANGING
         call_bound(h, serial, 0x46, 0, (uintptr_t)&p);
         if (child_serial(h) != serial) return fail(1400);
@@ -536,6 +560,19 @@ u32 WIN(DwmIsCompositionEnabled, 4) DwmIsCompositionEnabled(int *enabled) {
 }
 u32 WIN(DwmFlush, 0) DwmFlush(void) {
     return 0x80263001; // DWM_E_COMPOSITIONDISABLED
+}
+// Callers take the rate of the display instead.
+u32 WIN(DwmGetCompositionTimingInfo, 8) DwmGetCompositionTimingInfo(uintptr_t h, void *info) {
+    (void)h;
+    return info ? 0x80263001 : 0x80070057;
+}
+u32 WIN(DwmInvalidateIconicBitmaps, 4) DwmInvalidateIconicBitmaps(uintptr_t h) {
+    (void)h;
+    return 0x80263001;
+}
+u32 WIN(DwmSetIconicThumbnail, 12) DwmSetIconicThumbnail(uintptr_t h, uintptr_t bitmap, u32 flags) {
+    (void)h, (void)bitmap, (void)flags;
+    return 0x80263001;
 }
 u32 WIN(DwmExtendFrameIntoClientArea, 8) DwmExtendFrameIntoClientArea(uintptr_t h, const int *margins) {
     (void)h;

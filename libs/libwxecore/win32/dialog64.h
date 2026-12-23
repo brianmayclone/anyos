@@ -30,7 +30,7 @@ uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
         // through sync_container.
         PeerInfo peer;
         if (!peer_info(h, &peer) || (parent && !IsWindow(parent))) return fail(1400);
-        return h < 0x40000000 ? WxePeers(PEER_EMBED, h, parent, 0) : fail(50);
+        return WxePeers(PEER_EMBED, h, parent, 0);
     }
     if (!b->proc && parent != b->parent) {
         leave();
@@ -39,15 +39,16 @@ uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
     // A top-level window can move into a window of another process and back.
     int special = !parent || parent == UINTPTR_MAX - 2;
     int foreign = !special && !binding(parent) && !raw_owner(parent);
-    int embedded = b->child_of && h < 0x40000000 && !raw_owner(b->child_of);
+    int embedded = b->child_of && !raw_owner(b->child_of);
+    uintptr_t given = 0;
     if (b->proc && (foreign || embedded)) {
         uintptr_t before = b->child_of ? b->child_of : 1;
         u32 serial = b->serial;
         PeerInfo peer;
         leave();
         if (foreign && !peer_info(parent, &peer)) return fail(1400);
-        // Registered children share the native host of their own root.
-        if (h >= 0x40000000) return fail(50);
+        // A lent child returns to its own top-level window, nowhere else.
+        if (h >= 0x40000000 && !parent) return fail(50);
         if (!WxePeers(PEER_EMBED, h, foreign ? parent : 0, 0)) return 0;
         enter();
         b = binding(h);
@@ -61,6 +62,7 @@ uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
             leave();
             return before;
         }
+        given = before;
     }
     uintptr_t next = parent;
     for (unsigned depth = 0; next && next != 1 && next != UINTPTR_MAX - 2; ++depth) {
@@ -94,7 +96,7 @@ uintptr_t WIN(SetParent, 8) SetParent(uintptr_t h, uintptr_t parent) {
         b->reparented = 1;
     }
     leave();
-    return old;
+    return given ? given : old;
 }
 DISPATCH_IMPORT short WxeGetKeyState(int);
 DISPATCH_IMPORT uintptr_t GetNextDlgTabItem(uintptr_t, uintptr_t, int);

@@ -110,7 +110,7 @@ int WIN(EnumThreadWindows, 12) EnumThreadWindows(u32 tid, EnumProc64 fn, intptr_
 // Another process can take one of our windows into its own, see peers.rs.
 // Call without the queue lock before a parent of a root window is used.
 static void sync_container(uintptr_t h) {
-    if (!h || h >= 0x40000000) return;
+    if (!h || h >= 0x7ffe0000) return;
     uintptr_t parent = WxePeers(PEER_CONTAINER, h, 0, 0);
     enter();
     Window64 *b = binding(h);
