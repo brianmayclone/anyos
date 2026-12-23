@@ -197,7 +197,7 @@ fn unmatched_pci(panel: &ui::View) {
     }
 }
 
-fn device_row(card: &ui::Card, symbol: &str, title: &str, subtitle: &str) {
+fn device_row(card: &ui::Card, symbol: &'static str, title: &str, subtitle: &str) {
     let row = ui::View::new();
     row.set_dock(ui::DOCK_TOP);
     row.set_size(552, 58);

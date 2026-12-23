@@ -329,7 +329,8 @@ fn build_theme_card(panel: &ui::View) {
     blur_row.set_size(552, 60);
     let blur = profile.read_i64("glassy_blur").unwrap_or(25).clamp(10, 60) as u32;
     let slider = ui::Slider::new((blur - 10) * 2);
-    slider.set_position(196, 6);
+    slider.set_dock(ui::DOCK_FILL);
+    slider.set_margin(196, 6, 0, 0);
     slider.set_size(316, 24);
     slider.set_enabled(available && glass.selected_index() != 1);
     glass.on_selection_changed(move |e| {
@@ -380,19 +381,26 @@ fn build_theme_card(panel: &ui::View) {
             ui::show_notification(i18n::t("Settings"), i18n::t("Could not save your preference."), None, 3500);
         }
     });
-    blur_row.add(&slider);
-    for (i, key) in ["Minimal", "Little", "Medium", "Much"].iter().enumerate() {
+    // The ends of the scale, below the slider at every width of the window
+    let ends = ui::View::new();
+    ends.set_dock(ui::DOCK_BOTTOM);
+    ends.set_margin(196, 0, 0, 8);
+    ends.set_size(316, 20);
+    for (key, dock, align) in [
+        ("Minimal", ui::DOCK_LEFT, ui::TEXT_ALIGN_LEFT),
+        ("Much", ui::DOCK_RIGHT, ui::TEXT_ALIGN_RIGHT),
+    ] {
         let label = ui::Label::new(i18n::t(key));
-        label.set_size(78, 20);
+        label.set_dock(dock);
+        label.set_size(56, 20);
         label.set_font_size(12);
         label.set_text_color(layout::text_dim());
-        // Only aligned captions are centred in their height.
-        label.set_position(196 + [0, 61, 167, 238][i], if i == 0 { 34 } else { 31 });
-        if i > 0 {
-            label.set_text_align(if i == 3 { ui::TEXT_ALIGN_RIGHT } else { ui::TEXT_ALIGN_CENTER });
-        }
-        blur_row.add(&label);
+        label.set_text_align(align);
+        label.set_padding(0, 2, 0, 0);
+        ends.add(&label);
     }
+    blur_row.add(&ends);
+    blur_row.add(&slider);
 
     layout::build_separator(&card);
 
@@ -408,7 +416,10 @@ fn build_theme_card(panel: &ui::View) {
     let current_style = read_current_style_name();
 
     let flow = ui::FlowPanel::new();
-    flow.set_position(200, 4);
+    // In a narrow window the colours continue on a second line.
+    style_row.set_auto_size(true);
+    flow.set_dock(ui::DOCK_TOP);
+    flow.set_margin(196, 4, 0, 4);
     flow.set_size(340, 36);
 
     let is_light = ui::theme::is_light();

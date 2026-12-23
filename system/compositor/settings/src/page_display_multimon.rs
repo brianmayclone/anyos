@@ -323,11 +323,15 @@ fn apply_configs(outputs: &[displayd::OutputConfig], global: &displayd::GlobalCo
     };
     let mut ok = true;
     for cfg in outputs {
-        if client.set_output_config(cfg).unwrap_or(u32::MAX) != 0 {
+        let status = client.set_output_config(cfg);
+        if status != Some(0) {
+            anyos_std::println!("settings: display change refused: {:?}", status);
             ok = false;
         }
     }
-    if client.set_global_config(global).unwrap_or(u32::MAX) != 0 {
+    let status = client.set_global_config(global);
+    if status != Some(0) {
+        anyos_std::println!("settings: display mode refused: {:?}", status);
         ok = false;
     }
     client.disconnect();
@@ -438,6 +442,7 @@ fn show_confirm_window(
     let keep = ui::Button::new(i18n::t("Keep"));
     keep.set_position(254, 102);
     keep.set_size(86, 30);
+    keep.set_color(layout::accent());
     win.add(&keep);
 
     ui::Control::from_id(revert.id()).on_click_raw(confirm_revert_clicked, 0);

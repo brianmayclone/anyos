@@ -56,6 +56,8 @@ struct AppState {
     search: ui::SearchField,
     empty_id: u32,
     compact: bool,
+    /// Display scale for which the symbols were drawn
+    scale: u32,
     screen: (u32, u32),
     active_idx: usize,
     content_scroll: ui::ScrollView,
@@ -250,6 +252,7 @@ fn main() {
             search,
             empty_id: empty.id(),
             compact: false,
+            scale: ui::theme::get_scale_factor(),
             screen,
             active_idx: initial,
             content_scroll,
@@ -278,6 +281,11 @@ fn main() {
             win.move_to(((screen.0 - w) / 2) as i32, (screen.1.saturating_sub(h + 62) / 2).max(28) as i32);
         }
         resize_navigation(width);
+        let scale = ui::theme::get_scale_factor();
+        if s.scale != scale {
+            s.scale = scale;
+            layout::refresh_symbols();
+        }
     });
 
     // ── Menu bar ─────────────────────────────────────────────────

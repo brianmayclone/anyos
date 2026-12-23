@@ -82,7 +82,7 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     panel.id()
 }
 
-fn shortcut(card: &ui::Card, page: BuiltinId, icon: &str, name: &str, detail: &str) {
+fn shortcut(card: &ui::Card, page: BuiltinId, icon: &'static str, name: &str, detail: &str) {
     let row = ui::View::new();
     row.set_dock(ui::DOCK_TOP);
     row.set_size(540, 46);

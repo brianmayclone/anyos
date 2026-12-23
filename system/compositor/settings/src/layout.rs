@@ -42,7 +42,30 @@ pub fn selection() -> u32 {
     0xFF000000 | channel(16) | channel(8) | channel(0)
 }
 
-pub fn symbol(name: &str, size: u32) -> Option<ui::ImageView> {
+/// Symbols on screen, to draw them again when the display scale changes.
+static mut SYMBOLS: anyos_std::Vec<(ui::ImageView, &'static str, u32)> = anyos_std::Vec::new();
+
+pub fn symbol(name: &'static str, size: u32) -> Option<ui::ImageView> {
+    let view = symbol_icon(name, size)?.into_image_view(size, size);
+    let symbols = unsafe { &mut *core::ptr::addr_of_mut!(SYMBOLS) };
+    if symbols.len() >= 128 {
+        // Pages are built again and again; forget those that are gone.
+        symbols.retain(|(view, _, _)| view.get_size().0 != 0);
+    }
+    symbols.push((view, name, size));
+    Some(view)
+}
+
+/// Draw all symbols for the current scale of the display.
+pub fn refresh_symbols() {
+    for (view, name, size) in unsafe { &*core::ptr::addr_of!(SYMBOLS) } {
+        if let Some(icon) = symbol_icon(name, *size) {
+            view.set_pixels(&icon.pixels, icon.width, icon.height);
+        }
+    }
+}
+
+fn symbol_icon(name: &str, size: u32) -> Option<ui::Icon> {
     let color = match name {
         "user" | "world" | "home" | "wifi" => 0xFF398DDE,
         "refresh" | "bolt" | "check" => 0xFF2CB07E,
@@ -53,7 +76,6 @@ pub fn symbol(name: &str, size: u32) -> Option<ui::ImageView> {
     // Drawn at the physical size, otherwise the lines turn coarse when scaled.
     let physical = (size * ui::theme::get_scale_factor().max(100) + 50) / 100;
     ui::Icon::system(name, ui::IconType::Outline, color, physical)
-        .map(|icon| icon.into_image_view(size, size))
 }
 
 pub fn section_title(parent: &ui::View, title: &str) {
