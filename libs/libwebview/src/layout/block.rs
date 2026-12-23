@@ -1120,17 +1120,19 @@ pub(super) fn apply_relative_offset(bx: &mut LayoutBox, style: &ComputedStyle, a
     }
 }
 
+/// A sticky box stays in the flow. Scrolling moves it, see `view`.
+pub(super) fn set_sticky(bx: &mut LayoutBox, style: &ComputedStyle) {
+    if style.position == Position::Sticky {
+        bx.is_sticky = true;
+        bx.stick_to = [style.top, style.bottom_offset];
+    }
+}
+
 /// Offsets and transforms, which leave the layout of the surroundings alone.
 pub(super) fn finish_position(bx: &mut LayoutBox, style: &ComputedStyle, available_width: i32, parent_height: i32) {
     apply_relative_offset(bx, style, available_width, parent_height);
 
-    // position:sticky — behaves like position:relative in layout (in-flow),
-    // but the renderer clamps the element to sticky_top when scrolled past.
-    if style.position == Position::Sticky {
-        bx.is_sticky = true;
-        bx.sticky_top = style.top.unwrap_or(0);
-        // Stay in normal flow (no is_fixed, no absolute repositioning).
-    }
+    set_sticky(bx, style);
 
     // Apply CSS transform: translate offsets.
     apply_transform_translation(bx, style);

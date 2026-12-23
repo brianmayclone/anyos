@@ -28,7 +28,7 @@ impl DisplayList {
     pub fn rebuild(&mut self, root: &LayoutBox, band: Option<(i32, i32)>) {
         self.clear();
         self.cull_y_range = band;
-        self.flatten(root, 0, 0, None);
+        self.flatten(root, 0, 0);
         self.sort_layers(0);
         self.places.clear();
         self.rebuild_tile_index();
@@ -278,10 +278,9 @@ impl DisplayList {
         bx: &LayoutBox,
         offset_x: i32,
         offset_y: i32,
-        sticky_ctx: Option<StickyContext>,
     ) {
         if !bx.is_layer() {
-            return self.flatten_box(bx, offset_x, offset_y, sticky_ctx);
+            return self.flatten_box(bx, offset_x, offset_y);
         }
         self.layers += 1;
         let context = bx.is_stacking_context();
@@ -297,7 +296,7 @@ impl DisplayList {
             passed = Some((self.rounded_clip_stack.split_off(clips[0].1), clips));
         }
         self.place = if context { CONTEXT_BOX } else { own };
-        self.flatten_box(bx, offset_x, offset_y, sticky_ctx);
+        self.flatten_box(bx, offset_x, offset_y);
         if context {
             self.sort_layers(start);
             self.places[start..].fill(own);
@@ -325,7 +324,6 @@ impl DisplayList {
         bx: &LayoutBox,
         offset_x: i32,
         offset_y: i32,
-        sticky_ctx: Option<StickyContext>,
     ) {
         #[cfg(feature = "host")]
         let debug_trace_node = debug_flatten_trace_node(bx.node_id);
@@ -364,7 +362,7 @@ impl DisplayList {
         }
 
         let orig_abs_x = if bx.is_fixed { bx.x } else { offset_x + bx.x };
-        let orig_abs_y = if bx.is_fixed { bx.y } else { offset_y + bx.y };
+        let orig_abs_y = bx.shown_y(offset_y);
         #[cfg(feature = "host")]
         if debug_trace_node {
             eprintln!(
@@ -394,18 +392,6 @@ impl DisplayList {
             }
         }
 
-        let sticky_abs_y = if bx.is_sticky {
-            if let Some(ctx) = sticky_ctx {
-                let min_y = ctx.top + bx.sticky_top;
-                let max_y = (ctx.top + ctx.height - bx.height).max(min_y);
-                orig_abs_y.max(min_y).min(max_y)
-            } else {
-                orig_abs_y
-            }
-        } else {
-            orig_abs_y
-        };
-
         // Apply CSS transform: scale around the resolved transform origin.
         let (abs_x, abs_y, draw_w, draw_h) = if bx.transform_sx != 1000 || bx.transform_sy != 1000 {
             let sx = bx.transform_sx as f32 / 1000.0;
@@ -417,7 +403,7 @@ impl DisplayList {
                 bx.transform_origin_x_is_percent,
             );
             let cy = resolve_axis_origin(
-                sticky_abs_y,
+                orig_abs_y,
                 bx.height,
                 bx.transform_origin_y,
                 bx.transform_origin_y_is_percent,
@@ -425,10 +411,10 @@ impl DisplayList {
             let new_w = (bx.width as f32 * sx) as i32;
             let new_h = (bx.height as f32 * sy) as i32;
             let new_x = cx + ((orig_abs_x - cx) as f32 * sx) as i32;
-            let new_y = cy + ((sticky_abs_y - cy) as f32 * sy) as i32;
+            let new_y = cy + ((orig_abs_y - cy) as f32 * sy) as i32;
             (new_x, new_y, new_w, new_h)
         } else {
-            (orig_abs_x, sticky_abs_y, bx.width, bx.height)
+            (orig_abs_x, orig_abs_y, bx.width, bx.height)
         };
 
         // A clip path applies to the element itself (including its background)
@@ -1264,18 +1250,6 @@ impl DisplayList {
             self.push_clip((abs_x, abs_y, draw_w, draw_h), radii);
         }
 
-        let next_sticky_ctx = if bx.overflow_hidden {
-            let content_top = abs_y + bx.border_top_width + bx.padding.top;
-            let content_h =
-                (draw_h - bx.padding.top - bx.padding.bottom - bx.border_top_width - bx.border_bottom_width).max(0);
-            Some(StickyContext {
-                top: content_top,
-                height: content_h,
-            })
-        } else {
-            sticky_ctx
-        };
-
         let outer_bases = self.clip_bases;
         let (absolute, fixed) = bx.contains_positioned();
         if absolute {
@@ -1292,7 +1266,7 @@ impl DisplayList {
         let (cx, cy) = (abs_x - bx.scroll_left, abs_y - bx.scroll_top);
 
         for child in bx.children_in_order() {
-            self.flatten(child, cx, cy, next_sticky_ctx);
+            self.flatten(child, cx, cy);
         }
         self.clip_bases = outer_bases;
 

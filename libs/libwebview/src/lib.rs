@@ -664,6 +664,8 @@ pub struct WebView {
     /// Scroll Y of the last rendered tile (for hysteresis / re-render threshold).
     page_scroll_request: Option<i32>,
     last_render_scroll_y: i32,
+    /// The scroll position that fixed and sticky boxes were placed for.
+    shown_scroll_y: i32,
     /// Cached body background color for scroll re-renders.
     bg_color_cached: u32,
     base_background: u32,
@@ -833,6 +835,7 @@ impl WebView {
             keyframes: Vec::new(),
             layout_root: None,
             last_render_scroll_y: 0,
+            shown_scroll_y: 0,
             page_scroll_request: None,
             bg_color_cached: 0xFFFFFFFF,
             base_background: 0xFFFFFFFF,
@@ -2089,7 +2092,9 @@ impl WebView {
     pub fn node_bounds(&self, node_id: usize) -> Option<(i32, i32, i32, i32)> {
         self.layout_root.as_ref()?;
         let [x, y, w, h] = self.js_runtime.geometry.get(node_id).copied().flatten()?;
-        Some((x, y, w, h))
+        let page = if self.js_runtime.geometry.fixed.get(node_id) == Some(&true) { self.shown_scroll_y } else { 0 };
+        let stuck = self.dom_val.as_ref().map_or(0, |dom| js::stuck_by(&self.js_runtime.stuck, dom, node_id));
+        Some((x, y + page + stuck, w, h))
     }
 
     pub fn layout_root_ref(&self) -> Option<&LayoutBox> {
@@ -2447,6 +2452,7 @@ impl WebView {
     /// This is the fast path for late image arrivals where geometry is already
     /// stable and only the visible tiles need fresh pixels.
     pub fn repaint_from_cached_layout(&mut self) {
+        self.follow_view(self.scroll_state_y());
         let root = match self.layout_root.as_ref() {
             Some(root) => root,
             None => return,
@@ -2630,8 +2636,25 @@ impl WebView {
     /// Uses the fast scroll path: only creates canvases for rows not yet
     /// present.  Cache-miss tiles are rasterized incrementally (max 2 per
     /// call).  Returns `true` if there are still pending tiles.
+    /// Whether parts of the page keep their place on the screen while it
+    /// scrolls. The embedder should then render in the scroll event itself.
+    pub fn follows_scrolling(&self) -> bool {
+        self.layout_root.as_ref().is_some_and(|root| root.subtree_has_viewport_positioned)
+    }
+
+    /// Put fixed and sticky boxes where they belong at this scroll position.
+    fn follow_view(&mut self, scroll_y: i32) {
+        let Some(root) = self.layout_root.as_ref() else { return };
+        self.shown_scroll_y = scroll_y;
+        let moved = root.follow_view(scroll_y, self.viewport_height as i32);
+        self.renderer.refresh_paint_ranges(root, &moved.ranges);
+        self.renderer.move_controls(&moved.controls);
+        self.js_runtime.set_stuck(moved.stuck);
+    }
+
     fn render_viewport(&mut self, scroll_y: i32, scrolling: bool) -> bool {
         self.js_runtime.page_scrolled(scroll_y);
+        self.follow_view(scroll_y);
         // The display list is stored in the renderer — no layout_root needed
         // for scroll rendering.  We still pass root for API compatibility but
         // render_scroll ignores it (uses the display list instead).
@@ -4567,6 +4590,9 @@ impl WebView {
     fn refresh_overflow_positions(&mut self) {
         let Some(root) = self.layout_root.as_mut() else { return };
         Self::apply_scroll_offsets_to_layout(&self.scroll_offsets, root);
+        if let Some(dom) = self.dom_val.as_ref() {
+            self.js_runtime.move_geometry(root, dom, &self.resolved_styles_cache);
+        }
         self.render_cached_geometry();
     }
 
@@ -5955,6 +5981,8 @@ impl WebView {
         // current scroll position (this path only runs for re-layouts).
         let max_scroll = (doc_h as i32).saturating_sub(self.viewport_height as i32).max(0);
         let render_scroll_y = self.scroll_state_y().clamp(0, max_scroll);
+        self.shown_scroll_y = render_scroll_y;
+        self.js_runtime.set_stuck(root.follow_view(render_scroll_y, self.viewport_height as i32).stuck);
         self.renderer.clear();
         self.pending_tiles = self.renderer.render(
             root,
@@ -6908,6 +6936,8 @@ impl WebView {
             0
         };
         debug_surf!("[webview] renderer start");
+        self.shown_scroll_y = render_scroll_y;
+        self.js_runtime.set_stuck(root.follow_view(render_scroll_y, self.viewport_height as i32).stuck);
         let render_start_ms = anyos_std::sys::uptime_ms();
         #[cfg(feature = "host")]
         let paint_start = std::time::Instant::now();

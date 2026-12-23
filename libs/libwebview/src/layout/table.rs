@@ -942,6 +942,10 @@ impl Context<'_> {
             None => LayoutBox::new(None, BoxType::Block),
         };
         clear_borders(&mut bx);
+        bx.is_table_row = true;
+        if let Some(id) = id {
+            super::block::set_sticky(&mut bx, &self.styles[id]);
+        }
         (bx.width, bx.height) = (width, height);
         for child in children {
             bx.children.push(child);

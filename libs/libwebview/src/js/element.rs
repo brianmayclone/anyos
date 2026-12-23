@@ -4037,7 +4037,8 @@ pub(super) fn committed_rect(vm: &mut Vm, node_id: i64) -> Option<[i32; 4]> {
     let bridge = get_bridge(vm)?;
     bridge.update_layout();
     let id = bridge.geometry_id(node_id)?;
-    bridge.geometry.get(id).copied().flatten()
+    let [x, y, w, h] = bridge.geometry.get(id).copied().flatten()?;
+    Some([x, y + super::stuck_by(&bridge.stuck, bridge.dom(), id), w, h])
 }
 
 fn detached_text_size(el: &JsValue) -> Option<(f64, f64)> {

@@ -623,6 +623,11 @@ pub(crate) fn mark_scroll_activity() {
     st.scroll_render_pending = true;
     st.last_scroll_input_ms = anyos_std::sys::uptime_ms();
     st.last_idle_tile_prerender_ms = 0;
+    // A fixed header would jump with the page until the next timer tick.
+    if let Some(tab) = st.tabs.get_mut(st.active_tab).filter(|tab| tab.webview.follows_scrolling()) {
+        let scroll_y = tab.webview.scroll_view().get_state() as i32;
+        tab.webview.render_scroll_frame_at(scroll_y);
+    }
     ensure_anim_timer();
 }
 

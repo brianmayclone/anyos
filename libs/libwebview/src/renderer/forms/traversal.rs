@@ -32,11 +32,8 @@ impl Renderer {
         }
 
         let transparent = transparent || bx.opacity <= 0;
-        let (abs_x, abs_y) = if bx.is_fixed {
-            (bx.x, bx.y)
-        } else {
-            (offset_x + bx.x, offset_y + bx.y)
-        };
+        let abs_x = if bx.is_fixed { bx.x } else { offset_x + bx.x };
+        let abs_y = bx.shown_y(offset_y);
 
         if let Some(kind) = bx.form_field.filter(|_| !bx.visibility_hidden) {
             self.emit_form_control(kind, bx, transparent, abs_x, abs_y, parent, submit_cb, submit_cb_ud);
@@ -65,11 +62,8 @@ impl Renderer {
         }
 
         let transparent = transparent || bx.opacity <= 0;
-        let (abs_x, abs_y) = if bx.is_fixed {
-            (bx.x, bx.y)
-        } else {
-            (offset_x + bx.x, offset_y + bx.y)
-        };
+        let abs_x = if bx.is_fixed { bx.x } else { offset_x + bx.x };
+        let abs_y = bx.shown_y(offset_y);
 
         if !bx.subtree_has_viewport_positioned {
             let subtree_abs_top = abs_y + bx.subtree_top;

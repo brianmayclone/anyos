@@ -706,6 +706,8 @@ struct DomBridge {
     // JS identity for script-visible elements. Libraries keep private state
     // and event delegation metadata on the DOM object itself.
     geometry: Arc<Geometry>,
+    /// Sticky boxes and how far scrolling has moved them.
+    stuck: Arc<Vec<(usize, i32)>>,
     measurement: measurement::PendingLayout,
     forced: forced::Turn,
     completed_animations: Vec<(NodeId, String, Vec<Declaration>)>,
@@ -1758,6 +1760,7 @@ pub struct JsRuntime {
     // JS identity for script-visible elements. Libraries keep private state
     // and event delegation metadata on the DOM object itself.
     pub(super) geometry: Arc<Geometry>,
+    pub(crate) stuck: Arc<Vec<(usize, i32)>>,
     measurement_css: Option<Arc<crate::style::PreparedStylesheets>>,
     layout_owner: Option<forced::Owner>,
     layout_copy: forced::Slot,
@@ -1888,7 +1891,7 @@ fn js_exception_summary(exc: &JsValue) -> String {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Geometry {
     rects: Vec<Option<[i32; 4]>>,
-    fixed: Vec<bool>,
+    pub(crate) fixed: Vec<bool>,
     displays: Vec<crate::style::Display>,
     table_parts: Vec<crate::style::TablePart>,
     controls: Vec<computed::QueryStyle>,
@@ -2005,7 +2008,27 @@ impl Geometry {
     }
 }
 
+/// How far sticky boxes around a node carry it along.
+pub(crate) fn stuck_by(stuck: &[(usize, i32)], dom: &Dom, id: usize) -> i32 {
+    if stuck.is_empty() {
+        return 0;
+    }
+    let mut by = 0;
+    let mut next = Some(id);
+    while let Some(id) = next {
+        by += stuck.iter().find(|(node, _)| *node == id).map_or(0, |(_, by)| *by);
+        next = dom.nodes.get(id).and_then(|node| node.parent);
+    }
+    by
+}
+
 impl JsRuntime {
+    pub(crate) fn set_stuck(&mut self, stuck: Vec<(usize, i32)>) {
+        if *self.stuck != stuck {
+            self.stuck = Arc::new(stuck);
+        }
+    }
+
     /// Set the text of a control from outside of its scripts.
     pub(crate) fn value_entered(&self, dom: &mut Dom, node_id: usize, value: &str) {
         let default = dom.attr(node_id, "value").map_or(JsValue::Null, |text| JsValue::String(text.into()));
@@ -2149,6 +2172,7 @@ impl JsRuntime {
             next_virtual_id: -1,
             real_node_ids: BTreeMap::new(),
             geometry: Arc::new(Geometry::default()),
+            stuck: Arc::default(),
             measurement_css: None,
             layout_owner: None,
             layout_copy: Default::default(),
@@ -2525,6 +2549,7 @@ impl JsRuntime {
             virtual_nodes: core::mem::take(&mut self.virtual_nodes),
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
+            stuck: self.stuck.clone(),
             measurement: measurement::PendingLayout::new(self),
             forced: self.forced_turn(),
             completed_animations: self.completed_animations.clone(),
@@ -3278,6 +3303,7 @@ impl JsRuntime {
             virtual_nodes: core::mem::take(&mut self.virtual_nodes),
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
+            stuck: self.stuck.clone(),
             measurement: measurement::PendingLayout::new(self),
             forced: self.forced_turn(),
             completed_animations: self.completed_animations.clone(),
@@ -4119,6 +4145,7 @@ impl JsRuntime {
             virtual_nodes: core::mem::take(&mut self.virtual_nodes),
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
+            stuck: self.stuck.clone(),
             measurement: measurement::PendingLayout::new(self),
             forced: self.forced_turn(),
             completed_animations: self.completed_animations.clone(),
@@ -4361,6 +4388,7 @@ impl JsRuntime {
             virtual_nodes: core::mem::take(&mut self.virtual_nodes),
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
+            stuck: self.stuck.clone(),
             measurement: measurement::PendingLayout::new(self),
             forced: self.forced_turn(),
             completed_animations: self.completed_animations.clone(),
@@ -4659,6 +4687,7 @@ impl JsRuntime {
                     virtual_nodes: core::mem::take(&mut self.virtual_nodes),
                     real_node_ids: core::mem::take(&mut self.real_node_ids),
                     geometry: self.geometry.clone(),
+                    stuck: self.stuck.clone(),
                     measurement: measurement::PendingLayout::new(self),
             forced: self.forced_turn(),
             completed_animations: self.completed_animations.clone(),

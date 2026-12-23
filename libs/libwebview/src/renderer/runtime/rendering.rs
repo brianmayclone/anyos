@@ -255,6 +255,26 @@ impl Renderer {
         self.refresh_paint_ranges(root, &[(y, bottom)]);
     }
 
+    /// Native controls follow the boxes that hold them.
+    pub(super) fn move_controls(&mut self, moved: &[(usize, i32)]) {
+        for &(node, by) in moved {
+            for control in self.form_controls.iter_mut().filter(|control| control.node_id == node) {
+                control.doc_y += by;
+                if control.control_id != 0 && control.seen {
+                    let widget = ui::Control::from_id(control.control_id);
+                    let (x, y) = widget.get_position();
+                    widget.set_position(x, y + by);
+                }
+            }
+            for region in &mut self.hit_regions {
+                let (HitKind::Submit(id) | HitKind::Reset(id) | HitKind::Range(id) | HitKind::FileInput(id) | HitKind::ColorInput(id)) = region.kind;
+                if id == node {
+                    region.y += by;
+                }
+            }
+        }
+    }
+
     /// The saved list only needs new commands for damage inside its band.
     /// Outside it the layout tree feeds a fresh list on the next scroll.
     pub(super) fn refresh_paint_ranges(&mut self, root: &LayoutBox, ranges: &[(i32, i32)]) {

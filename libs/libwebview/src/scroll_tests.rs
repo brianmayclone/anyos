@@ -660,3 +660,94 @@ fn scripts_scroll_the_page_and_hear_about_it() {
     assert_eq!(page.take_page_scroll_request(), Some(500));
     assert_eq!(page.js_console().join("|"), "0 0 500 5|1 200 300 5|2 250 250 5|D 120 120|W 120 true|3 120 380 5");
 }
+
+/// Fixed and sticky boxes keep their place on the screen, not in the document.
+#[test]
+fn fixed_and_sticky_boxes_follow_the_view() {
+    let mut view = WebView::new_headless(300, 200);
+    view.set_html(
+        "<style>*{margin:0;padding:0}div{height:20px}#wrap{height:600px}#wide{position:fixed;inset:0;height:auto;pointer-events:none}</style>\
+         <div id=head style='position:fixed;top:0;left:0;width:300px;background:#f00'></div>\
+         <div id=wide></div><div style='height:300px'></div>\
+         <div id=wrap><div id=stick style='position:sticky;top:30px;background:#0f0'><b id=inner>x</b></div></div>\
+         <div id=loose style='position:sticky;background:#00f'></div>\
+         <div style='height:2000px'></div><div id=foot style='position:sticky;bottom:0;background:#ff0'></div>\
+         <script>var ready=1</script>",
+    );
+    let node = |view: &WebView, name: &str| {
+        let dom = view.dom().unwrap();
+        (0..dom.nodes.len()).find(|&id| dom.attr(id, "id") == Some(name)).unwrap()
+    };
+    let color = |view: &mut WebView, scroll: i32, y: usize| {
+        while view.render_viewport_at(scroll) {}
+        let mut pixels = vec![0u32; 300 * 200];
+        view.snapshot_viewport_pixels(&mut pixels, 300, 200, scroll);
+        pixels[y * 300 + 250] & 0xff_ffff
+    };
+    let line = view.node_bounds(node(&view, "inner")).unwrap().1 - 300;
+    // On top of the page nothing has moved, only the foot is held up.
+    assert_eq!([5, 100, 190].map(|y| color(&mut view, 0, y)), [0xff0000, 0xffffff, 0xffff00]);
+    // The head stays, the sticky box waits below it.
+    assert_eq!([5, 40, 60, 190].map(|y| color(&mut view, 500, y)), [0xff0000, 0x00ff00, 0xffffff, 0xffff00]);
+    let (head, stick, inner) = (node(&view, "head"), node(&view, "stick"), node(&view, "inner"));
+    assert_eq!(view.node_bounds(head).unwrap().1, 500);
+    assert_eq!(view.node_bounds(stick).unwrap().1, 530);
+    assert_eq!(view.hit_test_node_viewport(250, 5, 500), Some(head));
+    assert_eq!(view.hit_test_node_viewport(250, 40, 500), Some(stick));
+    assert_eq!(view.node_bounds(inner).unwrap().1, 530 + line);
+    // It ends with its containing block, and one without an edge never sticks.
+    assert_eq!([5, 15].map(|y| color(&mut view, 890, y)), [0x00ff00, 0x0000ff]);
+    assert_eq!(view.node_bounds(stick).unwrap().1, 880);
+    assert_eq!(view.node_bounds(node(&view, "loose")).unwrap().1, 900);
+    // Back at the top nothing of it is left behind.
+    assert_eq!([5, 40, 190].map(|y| color(&mut view, 0, y)), [0xff0000, 0xffffff, 0xffff00]);
+    assert_eq!(view.node_bounds(stick).unwrap().1, 300);
+}
+
+#[test]
+fn table_headers_and_nested_scrollers_hold_sticky_boxes() {
+    let mut view = WebView::new_headless(300, 200);
+    let rows = "<tr><td>x</td></tr>".repeat(60);
+    view.set_html(&format!(
+        "<style>*{{margin:0;padding:0;border-spacing:0}}td,th{{height:20px}}</style>\
+         <table><thead><tr><th id=th style='position:sticky;top:0'>h</th></tr></thead>{rows}</table>\
+         <table><thead id=group style='position:sticky;top:0'><tr><th>h</th></tr></thead>{rows}</table>\
+         <div id=box style='height:100px;overflow:auto'><p id=in style='position:sticky;top:0;height:10px'></p>\
+         <div style='height:900px'></div></div><script>var ready=1</script>",
+    ));
+    let node = |view: &WebView, name: &str| {
+        let dom = view.dom().unwrap();
+        (0..dom.nodes.len()).find(|&id| dom.attr(id, "id") == Some(name)).unwrap()
+    };
+    let (th, group, inside) = (node(&view, "th"), node(&view, "group"), node(&view, "in"));
+    let start = view.node_bounds(inside).unwrap().1;
+    view.render_viewport_at(400);
+    assert_eq!(view.node_bounds(th).unwrap().1, 400);
+    let second = start - 1220 + 300;
+    view.render_viewport_at(second);
+    assert_eq!(view.node_bounds(group).unwrap().1, second);
+    view.render_viewport_at(start);
+    assert!(view.scroll_overflow_at(10, start + 50, 300));
+    assert_eq!(view.node_bounds(inside).unwrap().1, start);
+}
+
+/// Run with --release --ignored --nocapture.
+#[test]
+#[ignore]
+fn scrolling_below_a_fixed_header() {
+    let part = "<div class=c><h3>Title</h3><p>Some words <a href=/x>link</a> and more words here</p><span>x</span></div>".repeat(4000);
+    for head in ["", "<div style='position:fixed;top:0;left:0;right:0;height:60px;background:#fff;box-shadow:0 1px 4px #888'>menu</div>"] {
+        let mut view = WebView::new_headless(1200, 800);
+        view.skip_progressive_layout = true;
+        view.set_html(&format!("<style>.c{{border:1px solid #ccc;padding:4px}}</style>{head}{part}"));
+        finish_layout(&mut view);
+        let mut worst = 0;
+        let start = Instant::now();
+        for step in 0..200 {
+            let one = Instant::now();
+            view.render_scroll_frame_at(step * 40);
+            worst = worst.max(one.elapsed().as_micros());
+        }
+        std::eprintln!("head {}: {} us per step, worst {worst}", !head.is_empty(), start.elapsed().as_micros() / 200);
+    }
+}

@@ -234,9 +234,3 @@ pub(crate) struct DisplayList {
     /// Active text selection (copied in from the renderer before painting).
     pub(super) selection: Option<TextSelection>,
 }
-
-#[derive(Clone, Copy)]
-pub(super) struct StickyContext {
-    pub(super) top: i32,
-    pub(super) height: i32,
-}

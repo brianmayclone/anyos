@@ -60,7 +60,7 @@ use tile::{
 };
 use display_list::TextSelection;
 use types::{
-    DisplayList, DrawCmd, DrawKind, DrawRotation, HitRegion, MaskLayer, RoundedClip, StickyContext,
+    DisplayList, DrawCmd, DrawKind, DrawRotation, HitRegion, MaskLayer, RoundedClip,
 };
 
 /// Compute an inset against the border box, shared by paint and DOM hit testing.

@@ -87,7 +87,7 @@ impl Search {
         if bx.subtree_hidden {
             return;
         }
-        let (x, y) = if bx.is_fixed { (bx.x, bx.y) } else { (around.x + bx.x, around.y + bx.y) };
+        let (x, y) = (if bx.is_fixed { bx.x } else { around.x + bx.x }, bx.shown_y(around.y));
         if !renderer::clip_path_contains(bx, self.x - x, self.y - y) {
             return;
         }

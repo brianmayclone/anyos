@@ -36,6 +36,7 @@ mod breaks;
 mod children;
 mod controls;
 mod reuse;
+mod view;
 
 // Re-export sub-module public items.
 use block::{build_block, build_block_with_forced_outer_width};
@@ -276,11 +277,14 @@ pub struct LayoutBox {
     pub object_position_y_is_percent: bool,
     /// Custom font ID from web fonts (0 = use system font based on bold/italic).
     pub custom_font_id: u32,
-    /// If true, this box is `position:sticky` — the renderer should clamp its Y
-    /// position based on the scroll offset and `sticky_top`.
+    /// If true, this box is `position:sticky`, see `view`.
     pub is_sticky: bool,
-    /// The `top` value for sticky positioning (distance from viewport top when stuck).
-    pub sticky_top: i32,
+    /// `top` and `bottom` of a sticky box, None for `auto`.
+    pub stick_to: [Option<i32>; 2],
+    /// How far scrolling has moved a fixed or sticky box.
+    pub(crate) view_shift: view::ViewShift,
+    /// The box of a table row or row group.
+    pub(crate) is_table_row: bool,
     /// CSS `clip: rect(top, right, bottom, left)` for absolute elements.
     /// Values are in px relative to the element's own top-left corner.
     pub clip_rect: Option<[i32; 4]>,
@@ -689,7 +693,9 @@ impl LayoutBox {
             object_position_y_is_percent: true,
             custom_font_id: 0,
             is_sticky: false,
-            sticky_top: 0,
+            stick_to: [None; 2],
+            view_shift: Default::default(),
+            is_table_row: false,
             backdrop_filter_blur: 0,
             subtree_top: 0,
             subtree_bottom: 0,
