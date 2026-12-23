@@ -102,7 +102,7 @@ static int transfer(u32 service, u32 fd, const void *buf, u32 len, u32 *done, vo
     uint64_t io[2] = {0};
     u32 status = wxe_call8(service, fd, 0, 0, 0, U(io), U(buf), len, 0);
     if (status) {
-        SetLastError(status == 0xc000000d ? 87 : 6);
+        SetLastError(status == 0xc000000d ? 87 : status == 0xc0000022 ? 5 : 6);
         return 0;
     }
     if (service == 4 && len && !io[1] && wxe_call(0x290, fd, 0, 0, 0) == 3) {
@@ -2085,11 +2085,7 @@ int WIN(DuplicateHandle, 28) DuplicateHandle(u32 source, u32 object, u32 target,
         SetLastError(87);
         return 0;
     }
-    if (source != UINT32_MAX || target != UINT32_MAX) {
-        SetLastError(6);
-        return 0;
-    }
-    if (object >> 24 == 0x5a) // DISPATCH_TOKEN
+    if (object >> 24 == 0x5a && source == UINT32_MAX) // DISPATCH_TOKEN
         return wxe_duplicate_token(source, object, target, (uintptr_t *)out, access, inherit, flags);
     // Native WXE writes a 64-bit handle. PE32 exposes only a DWORD.
     uint64_t value = 0;

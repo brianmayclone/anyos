@@ -106,17 +106,37 @@ pub(super) struct Open {
     share: u32,
     fd: Option<u32>,
     aliases: Vec<u32>,
+    // Copies with fewer rights than the handle they were made from.
+    reduced: Vec<(u32, u32)>,
     io: Option<Arc<FileIo>>,
     ranges: Vec<ranges::Range>,
     range_count: Arc<AtomicUsize>,
 }
 
+/// Lets the ordinary read and write skip the process table.
+static REDUCED: AtomicUsize = AtomicUsize::new(0);
+
 impl Drop for Open {
     fn drop(&mut self) {
+        if !self.reduced.is_empty() {
+            REDUCED.fetch_sub(self.reduced.len(), Ordering::Release);
+        }
         if !self.ranges.is_empty() {
             self.range_count.fetch_sub(self.ranges.len(), Ordering::Release);
         }
     }
+}
+
+impl Open {
+    fn rights(&self, fd: u32) -> u32 {
+        self.reduced.iter().find(|&&(n, _)| n == fd).map_or(self.granted, |&(_, rights)| rights)
+    }
+}
+
+/// Whether DuplicateHandle left this copy without any of these rights.
+pub(super) fn withheld(fd: u32, any: u32) -> bool {
+    REDUCED.load(Ordering::Acquire) != 0
+        && with_open(fd, |file| Ok(file.rights(fd) != file.granted && file.rights(fd) & any == 0)).unwrap_or(false)
 }
 
 impl FileIo {
@@ -161,6 +181,7 @@ impl Reservation {
             share,
             fd: None,
             aliases: Vec::new(),
+            reduced: Vec::new(),
             io: None,
             ranges: Vec::new(),
             range_count: Arc::new(AtomicUsize::new(0)),
@@ -171,6 +192,10 @@ impl Reservation {
                 continue;
             }
             entry.range_count = other.range_count.clone();
+            // A handle for attributes only takes no part in sharing.
+            if access == 0 || other.access == 0 {
+                continue;
+            }
             if other.access & !share != 0 || access & !other.share != 0 {
                 return Err(VIOLATION);
             }
@@ -229,6 +254,10 @@ impl Reservation {
             f.as_ref().is_some_and(|f| f.fd == Some(fd) || f.aliases.contains(&fd))
         })?;
         let file = files[slot].as_mut()?;
+        if let Some(i) = file.reduced.iter().position(|&(n, _)| n == fd) {
+            file.reduced.swap_remove(i);
+            REDUCED.fetch_sub(1, Ordering::Release);
+        }
         if let Some(i) = file.aliases.iter().position(|&n| n == fd) {
             file.aliases.swap_remove(i);
             return None;
@@ -272,8 +301,30 @@ pub(super) fn duplicable(fd: u32) -> bool {
         .is_some_and(|entry| matches!(entry.kind, PipeRead { .. } | PipeWrite { .. }))
 }
 
-pub(super) fn duplicate_file(fd: u32, inherit: bool) -> Result<u32, u32> {
+pub(super) fn duplicate_file(fd: u32, inherit: bool, desired: Option<u32>) -> Result<u32, u32> {
     use crate::task::scheduler::{current_fd_duplicate, DupTarget};
+
+    // None keeps the rights. A copy never gains any.
+    let rights = match desired {
+        // The rights stay with this process, not with an inherited descriptor.
+        Some(_) if inherit || io(fd).is_none() => return Err(50),
+        Some(desired) => {
+            let wanted = granted(desired);
+            let present = with_open(fd, |file| Ok(file.rights(fd)))?;
+            if wanted & !present != 0 {
+                return Err(5);
+            }
+            Some(wanted)
+        }
+        None if REDUCED.load(Ordering::Acquire) != 0 && io(fd).is_some() => {
+            let reduced = with_open(fd, |file| Ok(file.rights(fd) != file.granted))?;
+            if reduced && inherit {
+                return Err(50);
+            }
+            if reduced { Some(with_open(fd, |file| Ok(file.rights(fd)))?) } else { None }
+        }
+        None => None,
+    };
 
     let Some(state) = io(fd) else {
         // An anonymous pipe has no share mode, position or range locks.
@@ -293,8 +344,12 @@ pub(super) fn duplicate_file(fd: u32, inherit: bool) -> Result<u32, u32> {
             .and_then(|p| p.open_files.iter_mut().flatten()
                 .find(|f| f.io.as_ref().is_some_and(|s| Arc::ptr_eq(s, &state))))
         {
-            if entry.aliases.try_reserve(1).is_ok() {
+            if entry.aliases.try_reserve(1).is_ok() && entry.reduced.try_reserve(1).is_ok() {
                 entry.aliases.push(copy);
+                if let Some(rights) = rights.filter(|&r| r != entry.granted) {
+                    entry.reduced.push((copy, rights));
+                    REDUCED.fetch_add(1, Ordering::Release);
+                }
                 return Ok(copy);
             }
         }
@@ -352,6 +407,7 @@ pub(super) fn send_file(
             share: src.share,
             fd: None,
             aliases: Vec::new(),
+            reduced: Vec::new(),
             io: Some(Arc::new(FileIo {
                 position: io.position.clone(),
                 completion: Mutex::new(None),
@@ -431,7 +487,7 @@ fn granted(desired: u32) -> u32 {
 #[cfg(target_arch = "x86_64")]
 pub(super) fn object_info(fd: u32, count: bool) -> Result<u32, u32> {
     if !count {
-        return with_open(fd, |file| Ok(file.granted));
+        return with_open(fd, |file| Ok(file.rights(fd)));
     }
     let io = io(fd).ok_or(6u32)?;
     let handles = WXE_PROCESSES.lock().iter().flat_map(|p| p.open_files.iter().flatten())

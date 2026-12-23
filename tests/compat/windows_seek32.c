@@ -33,8 +33,6 @@ void mainCRTStartup(void) {
         ExitProcess(4);
     struct { U handle, canary; } out = {0, 0x12345678};
     if (DuplicateHandle(1, h, UINT32_MAX, &out.handle, 0, 0, 2) ||
-        DuplicateHandle(UINT32_MAX, h, UINT32_MAX, &out.handle, 0, 1, 2) ||
-        DuplicateHandle(UINT32_MAX, h, UINT32_MAX, &out.handle, 0, 0, 0) ||
         !DuplicateHandle(UINT32_MAX, h, UINT32_MAX, &out.handle, 0, 0, 2) ||
         out.handle == h || out.canary != 0x12345678)
         ExitProcess(5);

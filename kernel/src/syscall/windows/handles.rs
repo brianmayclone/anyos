@@ -399,7 +399,7 @@ fn process_access(request: u32) -> Option<u32> {
         if mask & QUERY != 0 { mask |= LIMITED_QUERY; }
         return (mask & !PROCESS_ALL == 0).then_some(mask);
     }
-    if request & !(QUERY | LIMITED_QUERY | SYNCHRONIZE) != 0 {
+    if request & !(QUERY | LIMITED_QUERY | SYNCHRONIZE | PROCESS_DUP_HANDLE) != 0 {
         return None;
     }
     Some(if request & QUERY != 0 { request | LIMITED_QUERY } else { request })
@@ -745,7 +745,13 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         0xffff_ffff | 0xffff_fffe if base() == BASE32 => h as i32 as i64 as u64,
         _ => h,
     };
-    let (src, obj, dst) = (pseudo(src), pseudo(obj), pseudo(dst));
+    // OpenProcess on the caller itself is as good as its pseudo handle.
+    let own = |h: u64| match lookup(h) {
+        Some(Object::Process { access, status, .. }) if h != NT_CURRENT_PROCESS && access & PROCESS_DUP_HANDLE != 0
+            && current_identity().is_some_and(|(_, me)| Arc::ptr_eq(&me, &status)) => NT_CURRENT_PROCESS,
+        _ => h,
+    };
+    let (src, obj, dst) = (own(pseudo(src)), pseudo(obj), own(pseudo(dst)));
     let Some(flags) = stack_arg(regs, 7).map(|v| v as u32) else {
         return 0;
     };
@@ -758,15 +764,18 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
                 Err(error) => fail(error),
             };
         }
-        return 0;
+        return fail(duplicating(src).and_then(|_| duplicating(dst)).err().unwrap_or(50));
     }
     if let Some(fd) = map_fd_handle(obj).filter(|fd| sharing::duplicable(*fd)) {
         // Files and anonymous pipes keep their rights. DUPLICATE_CLOSE_SOURCE
         // closes the source even if the copy fails.
         let Some(inherit) = stack_arg(regs, 6).map(|v| v as u32 != 0) else { return fail(87) };
         let result = if flags & !3 != 0 { Err(87) }
-            else if flags & 2 == 0 { Err(50) }
-            else { sharing::duplicate_file(fd, inherit) };
+            else if flags & 2 != 0 { sharing::duplicate_file(fd, inherit, None) }
+            else {
+                stack_arg(regs, 5).ok_or(87u32)
+                    .and_then(|desired| sharing::duplicate_file(fd, inherit, Some(desired as u32)))
+            };
         if flags & 1 != 0 && fd > 2 {
             sharing::close(fd);
         }

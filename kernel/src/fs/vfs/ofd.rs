@@ -125,7 +125,7 @@ pub(crate) fn exfat_identity(slot: FileDescriptor) -> Option<(u32, u32)> {
     let vfs = vfs_lock();
     let state = vfs.as_ref()?;
     let file = state.open_files.get(slot as usize)?.as_ref()?;
-    if file.inode < 2 || file.path_retired {
+    if file.path_retired {
         return None;
     }
     let serial = match file.fs_id {
@@ -133,7 +133,17 @@ pub(crate) fn exfat_identity(slot: FileDescriptor) -> Option<(u32, u32)> {
         6 => state.mounted_exfat_handle_for_path(&file.path)?.volume_serial,
         _ => return None,
     };
-    Some((serial, file.inode))
+    // The layout bit of an inode changes when a file becomes fragmented.
+    let (cluster, _) = crate::fs::exfat::decode_inode(file.inode);
+    if cluster >= 2 {
+        return Some((serial, cluster));
+    }
+    // An empty file has no cluster yet. Tell it apart by its name, outside of
+    // the range of clusters. The identity changes with the first data.
+    let name = file.path.bytes().fold(0x811c_9dc5u32, |hash, byte| {
+        (hash ^ u32::from(byte.to_ascii_lowercase())).wrapping_mul(0x0100_0193)
+    });
+    Some((serial, name | 0x8000_0000))
 }
 
 fn same_file(file: &OpenFile, other: &OpenFile) -> bool {

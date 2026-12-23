@@ -1313,6 +1313,9 @@ fn nt_write_file(
     let Some(fd) = map_fd_handle(file_handle) else {
         return STATUS_INVALID_HANDLE;
     };
+    if sharing::withheld(fd, 6) {
+        return STATUS_ACCESS_DENIED;
+    }
 
     let n = crate::syscall::handlers::sys_write(fd, buffer, length);
     if is_syscall_error(n) {
@@ -1343,6 +1346,9 @@ fn nt_read_file(
     let Some(fd) = map_fd_handle(file_handle) else {
         return STATUS_INVALID_HANDLE;
     };
+    if sharing::withheld(fd, 1) {
+        return STATUS_ACCESS_DENIED;
+    }
 
     let n = crate::syscall::handlers::sys_read(fd, buffer, length);
     if is_syscall_error(n) {

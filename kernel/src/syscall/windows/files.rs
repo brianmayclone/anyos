@@ -135,7 +135,7 @@ pub(super) fn set_end(handle: u64, size: Option<u64>) -> Result<u64, u32> {
     use crate::fs::vfs;
     let fd = map_fd_handle(handle).ok_or(6u32)?;
     let io = sharing::io(fd).ok_or(6u32)?;
-    if !io.can_write {
+    if !io.can_write || sharing::withheld(fd, FILE_WRITE_DATA as u32) {
         return Err(5);
     }
     // DuplicateHandle aliases share the cursor. Keep it stable from the
@@ -365,7 +365,7 @@ fn set_times(handle: u64, created: u64, access: u64, modified: u64) -> Result<u6
     use crate::fs::{permissions, timestamps::TimeUpdate, vfs};
     let fd = map_fd_handle(handle).ok_or(6u32)?;
     let io = sharing::io(fd).ok_or(6u32)?;
-    if !io.write_attributes {
+    if !io.write_attributes || sharing::withheld(fd, 0x100) {
         return Err(5);
     }
     // anyOS exFAT stores GID and mode at the creation-time offset. As on
