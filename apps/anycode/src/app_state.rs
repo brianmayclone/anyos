@@ -28,6 +28,8 @@ pub struct AppState {
     pub active_completion_prefix: String,
     pub debug: debugging::Debugging,
     pub machine_panel: crate::ui::machine_panel::MachinePanel,
+    pub performance_panel: crate::ui::performance_panel::PerformancePanel,
+    pub profiling: Option<crate::logic::profiling::Profiling>,
     pub plugin_mgr: plugin::PluginManager,
     pub ai_client: ai::AiClient,
 

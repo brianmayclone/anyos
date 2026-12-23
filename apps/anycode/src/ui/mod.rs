@@ -40,6 +40,7 @@ pub mod confirm_dialog;
 pub mod conflict_bar;
 pub mod input_dialog;
 pub mod machine_panel;
+pub mod performance_panel;
 
 /// Name of a key combination in the user's language.
 pub fn keys(combination: &str) -> anyos_std::String {

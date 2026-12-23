@@ -203,7 +203,8 @@ fn build_and_run(
     editor_groups_split.add(&side_editor_view.panel);
 
     let (machine_panel, machine_view) = ui::machine_panel::MachinePanel::new();
-    let output = output_panel::OutputPanel::new(&config, editor_split, &machine_view);
+    let (performance_panel, performance_view) = ui::performance_panel::PerformancePanel::new();
+    let output = output_panel::OutputPanel::new(&config, editor_split, &machine_view, &performance_view);
     output.set_expanded(false);
 
     let problems_panel = problems_panel::ProblemsPanel::new();
@@ -264,6 +265,8 @@ fn build_and_run(
             active_completion_prefix: String::new(),
             debug: Default::default(),
             machine_panel,
+            performance_panel,
+            profiling: None,
             plugin_mgr,
             ai_client: ai::AiClient::new(),
             build_process: None,
@@ -431,6 +434,7 @@ fn build_and_run(
         .item(78, t("Remove All Breakpoints"), 0)
         .separator()
         .item(79, t("Program and Arguments..."), 0)
+        .item(81, t("Record Performance"), 0)
         .end_menu()
         .menu(t("AI"))
         .item_with_keys(50, t("AI Assistant"), &crate::ui::keys("Ctrl+Shift+A"), 0)
@@ -621,6 +625,7 @@ fn poll_build_output() {
                 s.status.set_analysis_status(&anyos_std::i18n::tf("The program ended with code {}", &[&exit_code]));
             }
             logic::debugging::exited(exit_code);
+            logic::profiling::ended();
 
             s.build_process = None;
             // The build may have made programs to run.

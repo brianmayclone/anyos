@@ -27,7 +27,7 @@ pub struct Debugging {
     /// Programs and the arguments they get, the last one at the end.
     arguments: Vec<(String, String)>,
     /// Start when the build is done. True stops at the first line.
-    after_build: Option<bool>,
+    after_build: Option<Begin>,
     timer: u32,
     /// The window does not show the newest data, since this many ticks.
     stale: Option<u32>,
@@ -119,10 +119,20 @@ fn remember() {
 
 // ── Start and end ──────────────────────────────────────────────
 
-pub fn start(stop_at_main: bool) {
+/// What the user wants to do with the program.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Begin {
+    Debug,
+    StopAtMain,
+    Record,
+}
+
+pub fn start(begin: Begin) {
     let s = app();
     if s.debug.active() {
-        resume();
+        if begin != Begin::Record {
+            resume();
+        }
         return;
     }
     if s.build_process.is_some() {
@@ -137,6 +147,10 @@ pub fn start(stop_at_main: bool) {
         return;
     }
     if commands::offer_missing_tools() {
+        return;
+    }
+    if begin == Begin::Record && !super::profiling::supports(project) {
+        status(t("Performance can be recorded for Linux programs and anyOS apps"));
         return;
     }
     if !debugger::available(project) {
@@ -157,43 +171,43 @@ pub fn start(stop_at_main: bool) {
     if let Some(task) = s.task_mgr.selected_build().cloned() {
         commands::execute_task_direct(&task);
         if s.build_process.is_some() {
-            s.debug.after_build = Some(stop_at_main);
+            s.debug.after_build = Some(begin);
         }
     } else {
-        launch(stop_at_main);
+        launch(begin);
     }
 }
 
 /// Goes on after the build that `start` began.
 pub fn build_finished(good: bool) {
-    if let Some(stop_at_main) = app().debug.after_build.take() {
+    if let Some(begin) = app().debug.after_build.take() {
         if good {
-            launch(stop_at_main);
+            launch(begin);
         } else {
-            status(t("The build failed, so debugging did not start"));
+            status(t("The build failed, so nothing was started"));
         }
     }
 }
 
-fn launch(stop_at_main: bool) {
+fn launch(begin: Begin) {
     let s = app();
     let Some(project) = s.current_project.as_ref() else { return };
     let programs = debugger::programs(project);
     let selected = s.task_mgr.selected_run().and_then(|task| task.program.clone());
     match (selected.filter(|p| programs.contains(p)), programs.len()) {
-        (Some(program), _) => run(&program, stop_at_main),
+        (Some(program), _) => run(&program, begin),
         (None, 0) => {
             status(t("No program found to debug"));
             s.output.show_debug_console();
             note(t("The build made no Linux program in this project."));
         }
-        (None, 1) => run(&programs[0], stop_at_main),
-        _ => choose_target(Some(stop_at_main)),
+        (None, 1) => run(&programs[0], begin),
+        _ => choose_target(Some(begin)),
     }
 }
 
 /// Asks for program and arguments. Starts it when `start` is given.
-pub fn choose_target(start: Option<bool>) {
+pub fn choose_target(start: Option<Begin>) {
     let s = app();
     let Some(project) = s.current_project.as_ref() else {
         status(t("Open a project before debugging"));
@@ -205,7 +219,7 @@ pub fn choose_target(start: Option<bool>) {
         return;
     }
     let old = s.task_mgr.selected_run().and_then(|task| task.program.clone());
-    debug_target_dialog::show(&project.root, programs, old, start.is_some(), move |program, arguments| {
+    debug_target_dialog::show(&project.root, programs, old, start, move |program, arguments| {
         let s = app();
         let task = s.task_mgr.tasks.iter().position(|t| t.program.as_ref() == Some(&program));
         if let Some(task) = task {
@@ -217,18 +231,22 @@ pub fn choose_target(start: Option<bool>) {
             s.debug.arguments.push((program.clone(), arguments));
         }
         remember();
-        if let Some(stop_at_main) = start {
-            run(&program, stop_at_main);
+        if let Some(begin) = start {
+            run(&program, begin);
         }
     });
 }
 
-fn run(program: &str, stop_at_main: bool) {
+fn run(program: &str, begin: Begin) {
     let s = app();
     if s.build_process.is_some() || s.debug.active() {
         return;
     }
     let Some(project) = s.current_project.as_ref() else { return };
+    if begin == Begin::Record {
+        return super::profiling::run(program, s.debug.arguments(program));
+    }
+    let stop_at_main = begin == Begin::StopAtMain;
     let disk = super::kernel_project::disk(&project.root);
     let target = if project.kernel {
         Target::Kernel { program, disk: &disk, stop_at_main }
@@ -244,7 +262,7 @@ fn run(program: &str, stop_at_main: bool) {
             stop_at_main,
         }
     };
-    begin(target);
+    begin_session(target);
 }
 
 /// Debugs a program of the project that runs already.
@@ -259,7 +277,7 @@ pub fn attach() {
         return;
     };
     if !debugger::available(project) {
-        start(false);
+        start(Begin::Debug);
         return;
     }
     let mut running = debugger::running(project);
@@ -267,7 +285,7 @@ pub fn attach() {
         0 => status(t("No program of this project is running")),
         1 => {
             let (id, program) = running.remove(0);
-            begin(Target::Attach { id, program: &program });
+            begin_session(Target::Attach { id, program: &program });
         }
         _ => {
             let names: Vec<String> = running.iter().map(|(id, p)| format!("{}  ({id})", path::basename(p))).collect();
@@ -276,14 +294,14 @@ pub fn attach() {
                 let s = app();
                 let free = s.build_process.is_none() && !s.debug.active();
                 if let Some((id, program)) = running.get(index).filter(|_| free) {
-                    begin(Target::Attach { id: *id, program });
+                    begin_session(Target::Attach { id: *id, program });
                 }
             });
         }
     }
 }
 
-fn begin(target: Target) {
+fn begin_session(target: Target) {
     let s = app();
     let attaching = matches!(target, Target::Attach { .. });
     let server = target.server();
@@ -352,7 +370,7 @@ pub fn exited(code: u32) {
 pub fn restart() {
     if app().debug.active() {
         commands::stop();
-        start(false);
+        start(Begin::Debug);
     }
 }
 
@@ -380,7 +398,7 @@ pub fn step_over() {
     if app().debug.active() {
         with(Gdb::step_over);
     } else {
-        start(true);
+        start(Begin::StopAtMain);
     }
 }
 
@@ -388,7 +406,7 @@ pub fn step_into() {
     if app().debug.active() {
         with(Gdb::step_into);
     } else {
-        start(true);
+        start(Begin::StopAtMain);
     }
 }
 

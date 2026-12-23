@@ -71,7 +71,7 @@ panic = "abort"
 
 const CONFIG: &str = r#"[build]
 target = "sdk/@TARGET@.json"
-rustflags = ["-Clink-arg=-Tsdk/libs/stdlib/link.ld"]
+rustflags = ["-Clink-arg=-Tsdk/libs/stdlib/link.ld", "-Cforce-frame-pointers=yes"]
 
 [unstable]
 build-std = ["core", "alloc"]

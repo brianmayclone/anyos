@@ -168,7 +168,7 @@ pub fn wire_keyboard(win: &anyui::Window) {
             if e.ctrl() || !project.is_some_and(crate::logic::debugger::supports) {
                 commands::run();
             } else {
-                debugging::start(false);
+                debugging::start(debugging::Begin::Debug);
             }
             return;
         }
@@ -329,7 +329,7 @@ pub fn wire_toolbar(tb: &AppToolbar) {
             commands::set_build_configuration(crate::logic::project::BuildConfiguration::Debug);
         }
     });
-    tb.btn_debug.on_click(|_| debugging::start(false));
+    tb.btn_debug.on_click(|_| debugging::start(debugging::Begin::Debug));
     tb.btn_debug_continue.on_click(|_| debugging::resume());
     tb.btn_debug_pause.on_click(|_| debugging::pause());
     tb.btn_restart.on_click(|_| debugging::restart());
@@ -424,7 +424,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         64 => assist::request_rename(),
         65 => format_document(),
         66 => crate::ui::workloads_dialog::show(),
-        70 => debugging::start(false),
+        70 => debugging::start(debugging::Begin::Debug),
         71 => debugging::pause(),
         72 => debugging::restart(),
         73 => debugging::step_over(),
@@ -435,6 +435,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         78 => debugging::remove_all_breakpoints(),
         79 => debugging::choose_target(None),
         80 => debugging::attach(),
+        81 => debugging::start(debugging::Begin::Record),
         81 => assist::go_to_line(),
         57 => commands::ai_settings(),
         _ => {}
@@ -630,7 +631,7 @@ pub fn wire_search_panel() {
 
 pub fn wire_run_panel() {
     app().run_panel.btn_run.on_click(|_| commands::run());
-    app().run_panel.btn_debug.on_click(|_| debugging::start(false));
+    app().run_panel.btn_debug.on_click(|_| debugging::start(debugging::Begin::Debug));
     app().run_panel.btn_target.on_click(|_| debugging::choose_target(None));
     wire_debug_tree();
     app().run_panel.btn_build.on_click(|_| commands::build());
@@ -752,6 +753,7 @@ fn wire_debug_tree() {
         field.set_text("");
         debugging::command(&text);
     });
+    wire_performance_panel();
     s.machine_panel.address.on_submit(|_| {
         let mut buf = [0u8; 200];
         let n = app().machine_panel.address.get_text(&mut buf) as usize;
@@ -1245,7 +1247,7 @@ fn execute_palette_command(cmd_id: u32) {
         142 => {
             commands::set_build_configuration(crate::logic::project::BuildConfiguration::Release)
         }
-        144 => debugging::start(false),
+        144 => debugging::start(debugging::Begin::Debug),
         145 => debugging::toggle_breakpoint_at_cursor(),
         146 => debugging::resume(),
         147 => debugging::pause(),
@@ -1257,6 +1259,7 @@ fn execute_palette_command(cmd_id: u32) {
         184 => debugging::remove_all_breakpoints(),
         185 => debugging::choose_target(None),
         187 => debugging::attach(),
+        188 => debugging::start(debugging::Begin::Record),
         188 => assist::go_to_line(),
         186 => debugging::restart(),
         116 => commands::analyze_active_file(),
@@ -1336,5 +1339,23 @@ pub fn wire_timers() {
         if s.output.shell_tid != 0 {
             s.output.poll_shell_output();
         }
+    });
+}
+
+fn wire_performance_panel() {
+    use crate::logic::profiling;
+    let panel = &app().performance_panel;
+    panel.start.on_click(|_| debugging::start(debugging::Begin::Record));
+    panel.again.on_click(|_| debugging::start(debugging::Begin::Record));
+    panel.views.on_active_changed(|e| app().performance_panel.select(e.index));
+    panel.functions.on_submit(|e| profiling::open(e.index as usize));
+    panel.timeline.on_mouse_down(|x, _, _| app().performance_panel.mark_from(x));
+    panel.timeline.on_mouse_up(|x, _, _| {
+        app().performance_panel.mark_to(x);
+        profiling::show();
+    });
+    panel.everything.on_click(|_| {
+        app().performance_panel.unmark();
+        profiling::show();
     });
 }

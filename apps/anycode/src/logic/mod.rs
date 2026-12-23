@@ -29,6 +29,8 @@ pub mod lsp;
 pub mod node_packages;
 pub mod node_project;
 pub mod plugin;
+pub mod profile;
+pub mod profiling;
 pub mod project;
 pub mod rust_backend;
 pub mod search;

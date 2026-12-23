@@ -276,7 +276,7 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
                         Build,
                         "Build",
                         compiler,
-                        &format!("{file_name} {} -Wall -o anycode-app", if release { "-O2" } else { "-g -O0" }),
+                        &format!("{file_name} {} -Wall -o anycode-app", if release { "-O2 -fno-omit-frame-pointer" } else { "-g -O0" }),
                     );
                     let mut run = task(Run, "Run", "env", "./anycode-app");
                     if let Some(run) = &mut run {

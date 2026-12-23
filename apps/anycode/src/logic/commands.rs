@@ -566,7 +566,9 @@ pub fn stop() {
     s.live_check.reset();
     crate::stop_build_timer();
     crate::stop_live_check_timer();
-    if attached {
+    if super::profiling::ended() {
+        // What was recorded so far is shown.
+    } else if attached {
         s.status.set_analysis_status(anyos_std::i18n::t("The program runs on without the debugger"));
     } else if had_debug {
         s.status.set_analysis_status(anyos_std::i18n::t("The program was ended"));
@@ -3959,6 +3961,7 @@ fn reset_workspace_views() {
     s.solution = None;
     s.active_task_category = None;
     debugging::cancel();
+    super::profiling::forget();
 }
 
 pub fn refresh_symbols() {

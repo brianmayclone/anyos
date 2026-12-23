@@ -4,12 +4,14 @@ use anyos_std::i18n::t;
 use libanyui_client as ui;
 use ui::Widget;
 
+use crate::logic::debugging::Begin;
+
 
 pub fn show(
     root: &str,
     programs: Vec<String>,
     old: Option<String>,
-    start: bool,
+    start: Option<Begin>,
     accept: impl Fn(String, String) + 'static,
 ) {
     let tc = ui::theme::colors();
@@ -66,7 +68,11 @@ pub fn show(
         button
     };
     let cancel = button(t("Cancel"), 206, 98, tc.control_bg);
-    let text = if start { t("Debug") } else { t("Apply") };
+    let text = match start {
+        Some(Begin::Record) => t("Record"),
+        Some(_) => t("Debug"),
+        None => t("Apply"),
+    };
     let ok = button(text, 314, 126, tc.accent);
 
     let (list, input) = (list.id(), field.id());

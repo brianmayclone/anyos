@@ -51,7 +51,8 @@ was not operated for this list.
 | Debugger | Native anyOS programs | works | apps made from the template: breakpoints, steps, variables. Functions inside the system libraries have no names |
 | Debugger | Drivers in a test VM | works | breakpoints from the first line of the driver, steps, variables, names of kernel functions, stop at the faulty line of a crash. Tested on AMD-V |
 | Debugger | Kernel in a test VM | works | breakpoints, steps, variables, watches and the call stack down to the first instruction. After a panic it shows the line that caused it. Breakpoints with conditions and Release builds are unchecked here. Tested on AMD-V |
-| Profiling | CPU, memory, system calls, kernel events | missing | |
+| Profiling | Processor time, memory, system calls | works | records one program from its start: functions with their own time and with calls, a timeline whose parts can be examined, count and duration of the system calls. Tested with C in LXE and a native app. Release builds of Cargo and CMake projects may show incomplete call chains. x86-64 only |
+| Profiling | Events of the kernel and of drivers, call tree | missing | |
 | Testing | Test list and run | unchecked | |
 | Testing | Coverage | missing | |
 | Git | Status, commit, history | works | asks once for name and email address. Projects in LXE use the Git there. Single files can be compared, staged, unstaged and discarded. Pull and push work with a repository on the same disk; signing in to a server is unchecked. Open files that Git changes are loaded again unless they hold unsaved text |

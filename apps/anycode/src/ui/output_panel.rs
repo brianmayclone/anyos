@@ -59,6 +59,8 @@ pub struct OutputPanel {
     pub panel: ui::View,
     split: ui::SplitView,
     ratio: core::cell::Cell<u32>,
+    /// The usual ratio while a tab has more room.
+    enlarged: core::cell::Cell<Option<u32>>,
     pub tab_bar: ui::TabBar,
     // Output sub-panel
     output_panel: ui::View,
@@ -74,6 +76,7 @@ pub struct OutputPanel {
     debug_console_area: Console,
     pub debug_input: ui::TextField,
     machine_view: ui::View,
+    performance_view: ui::View,
     // Shell process state
     pub shell_stdout_pipe: u32,
     pub shell_stdin_pipe: u32,
@@ -82,7 +85,7 @@ pub struct OutputPanel {
 
 impl OutputPanel {
     /// Create the bottom panel with Output + Problems + Terminal tabs.
-    pub fn new(config: &Config, split: ui::SplitView, machine: &ui::View) -> Self {
+    pub fn new(config: &Config, split: ui::SplitView, machine: &ui::View, performance: &ui::View) -> Self {
         let tc = ui::theme::colors();
         let panel = ui::View::new();
         panel.set_color(tc.editor_bg);
@@ -90,12 +93,13 @@ impl OutputPanel {
         // Tab bar for switching Output / Problems / Terminal / Debug Console
         let t = anyos_std::i18n::t;
         let tabs = alloc::format!(
-            "{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}",
             t("Output"),
             t("Problems"),
             t("Terminal"),
             t("Debug Console"),
-            t("Machine Code")
+            t("Machine Code"),
+            t("Performance")
         );
         let tab_bar = ui::TabBar::new(&tabs);
         tab_bar.set_dock(ui::DOCK_TOP);
@@ -183,6 +187,8 @@ impl OutputPanel {
         debug_console_panel.add(&debug_console_area);
         machine.set_visible(false);
         panel.add(machine);
+        performance.set_visible(false);
+        panel.add(performance);
 
         tab_bar.on_active_changed(|e| crate::app().output.select(e.index));
 
@@ -195,6 +201,7 @@ impl OutputPanel {
         Self {
             split,
             ratio: core::cell::Cell::new(100 - config.output_height.clamp(15, 50)),
+            enlarged: core::cell::Cell::new(None),
             panel,
             tab_bar,
             output_panel: output_panel_view,
@@ -207,6 +214,7 @@ impl OutputPanel {
             debug_console_area: Console::new(debug_console_area),
             debug_input,
             machine_view: ui::View::from_id(ui::Widget::id(machine)),
+            performance_view: ui::View::from_id(ui::Widget::id(performance)),
             shell_stdout_pipe: 0,
             shell_stdin_pipe: 0,
             shell_tid: 0,
@@ -230,7 +238,9 @@ impl OutputPanel {
 
     pub fn set_expanded(&self, expanded: bool) {
         let previous = self.split.get_state();
-        if previous < 100 && previous >= 50 {
+        if let Some(usual) = self.enlarged.take().filter(|_| previous == 50) {
+            self.ratio.set(usual);
+        } else if previous < 100 && previous >= 50 {
             self.ratio.set(previous);
         }
         self.split
@@ -249,6 +259,11 @@ impl OutputPanel {
 
     fn select(&self, index: u32) {
         self.set_expanded(true);
+        if index == 5 {
+            // Its lists need more room than some lines of text.
+            self.enlarged.set(Some(self.ratio.get()));
+            self.split.set_split_ratio(50);
+        }
         self.tab_bar.set_state(index);
         // Programmatic selection does not fire the tab change callback.
         for (i, p) in [
@@ -257,6 +272,7 @@ impl OutputPanel {
             &self.terminal_panel,
             &self.debug_console_panel,
             &self.machine_view,
+            &self.performance_view,
         ]
         .iter()
         .enumerate()
@@ -275,6 +291,9 @@ impl OutputPanel {
     pub fn show_terminal(&self) {
         self.select(2);
         self.terminal_input.focus();
+    }
+    pub fn show_performance(&self) {
+        self.select(5);
     }
     pub fn show_debug_console(&self) {
         self.select(3);

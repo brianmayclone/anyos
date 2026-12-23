@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 use libanyui_client as ui;
 use ui::IconType;
 
+use crate::logic::profile::short_name;
 use crate::logic::debugging::Debugging;
 use crate::logic::gdb::{Outcome, State, Variable};
 use crate::logic::tasks::{TaskCategory, TaskManager};
@@ -463,9 +464,9 @@ impl RunPanel {
             for frame in &gdb.frames {
                 let known = !frame.file_path.is_empty();
                 let label = if known {
-                    format!("{}  {}:{}", frame.function, path::basename(&frame.file_path), frame.line + 1)
+                    format!("{}  {}:{}", short_name(&frame.function), path::basename(&frame.file_path), frame.line + 1)
                 } else {
-                    frame.function.clone()
+                    short_name(&frame.function)
                 };
                 let node = self.debug_tree.add_child(section, &label);
                 self.nodes.push(Node::Frame(frame.level));
@@ -479,7 +480,7 @@ impl RunPanel {
             if gdb.threads.len() > 1 {
                 let section = self.section(Section::Threads, t("Threads"), "arrows-split");
                 for thread in &gdb.threads {
-                    let label = format!("{}  {}  {}", thread.id, thread.name, thread.frame.function);
+                    let label = format!("{}  {}  {}", thread.id, thread.name, short_name(&thread.frame.function));
                     let node = self.debug_tree.add_child(section, &label);
                     self.nodes.push(Node::Thread(thread.id));
                     if thread.id == gdb.thread {

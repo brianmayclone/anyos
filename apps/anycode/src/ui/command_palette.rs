@@ -174,6 +174,7 @@ impl CommandPalette {
             (184, "Debug: Remove All Breakpoints", "Debug", ""),
             (185, "Debug: Program and Arguments...", "Debug", ""),
             (187, "Debug: Attach to Running Program...", "Debug", ""),
+            (188, "Debug: Record Performance", "Debug", ""),
             (116, "Analyze Active File", "Analyze", ""),
             (117, "Restart Live Analysis", "Analyze", ""),
             (118, "Clear Problems", "Analyze", ""),
@@ -288,7 +289,14 @@ impl CommandPalette {
                         }
                     }
 
-                    let display = if cmd.shortcut.is_empty() {
+                    // Some names begin with their group already.
+                    let named = cmd.label.strip_prefix(cmd.category.as_str()).is_some_and(|l| l.starts_with(':'));
+                    let display = if named {
+                        match cmd.shortcut.is_empty() {
+                            true => cmd.label.clone(),
+                            false => format!("{}    ({})", cmd.label, cmd.shortcut),
+                        }
+                    } else if cmd.shortcut.is_empty() {
                         format!("{}:  {}", cmd.category, cmd.label)
                     } else {
                         format!("{}:  {}    ({})", cmd.category, cmd.label, cmd.shortcut)
