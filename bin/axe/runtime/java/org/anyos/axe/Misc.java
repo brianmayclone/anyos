@@ -334,6 +334,7 @@ final class Misc {
                     false, 0, new UserHandle(0), java.util.UUID.fromString("41217664-9172-527a-b3d5-edabb50a7d69"), null,
                     Environment.MEDIA_MOUNTED)};
         }
+        long getCacheQuotaBytes(String uuid, int uid) { return 256L << 20; }
         long getAllocatableBytes(String uuid, int flags, String pkg) { return new java.io.File("/data").getUsableSpace(); }
         void mkdirs(String pkg, String path) { new java.io.File(path).mkdirs(); }
     }

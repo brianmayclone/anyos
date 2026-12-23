@@ -215,6 +215,14 @@ def assemble(root, tree):
         (tree / "system/bin" / name).symlink_to("toybox")
     for lib in (root / "vendor/lib64/egl").glob("*_angle.so"):
         copy(lib, tree / "vendor/lib64/egl" / lib.name)
+    # The audio driver. Its sound card is the host layer.
+    audio = [*(root / "vendor/lib64").glob("android.hardware.audio*@7.[01]*.so"),
+             *(root / "vendor/lib64/hw").glob("android.hardware.audio*@7.1-impl.ranchu.so"),
+             root / "vendor/lib64/libtinyalsav2.so", root / "vendor/lib64/libmediautils_vendor.so"]
+    for lib in audio:
+        copy(lib, tree / lib.relative_to(root))
+    for name in ("audio_policy_volumes.xml", "default_volume_tables.xml"):
+        copy(root / "vendor/etc" / name, tree / "vendor/etc" / name)
     copy(root / "product/app/webview", tree / "product/app/webview")
     for part in ("product", "system_ext"):
         (tree / part).mkdir(exist_ok=True)
@@ -300,6 +308,8 @@ def main():
             shutil.copyfile(text, out / "licenses" / f"liba64-{text.name}")
         host_classes(cache, tree, work, out / "tree/system/framework/axe.jar")
         (out / "tree/linkerconfig/apex.libraries.config.txt").touch()
+        (out / "tree/vendor/etc").mkdir(parents=True)
+        shutil.copyfile(RUNTIME / "audio_policy_configuration.xml", out / "tree/vendor/etc/audio_policy_configuration.xml")
         for name in ("ld.config.txt", "environment"):
             shutil.copyfile(RUNTIME / name, out / "tree/linkerconfig" / name)
         run(os.getenv("CC", "cc"), "-static", "-O2", "-s", "-Wall", RUNTIME / "launcher/enter.c", "-o", out / "enter")

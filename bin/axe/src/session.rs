@@ -32,6 +32,7 @@ mod message {
     pub const IME: u32 = 6;
     pub const FAILED: u32 = 8;
     pub const ICON: u32 = 9;
+    pub const SHAPE: u32 = 10;
     pub const BUFFER: u32 = 11;
 }
 
@@ -242,9 +243,46 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
         message::IME => a.typing = data == b"1",
         message::FAILED => a.failure = text(data, 300),
         message::ICON if data.len() == 128 * 128 * 4 => a.icon = crate::dock_icon::publish(128, 128, data),
+        message::SHAPE => reshape(data == b"wide"),
         _ => {}
     }
     Some(())
+}
+
+/// Logical position and size of the usable part of the screen.
+fn work_area(scale: u32) -> (u32, u32, u32, u32) {
+    let (mut w, mut h) = (0, 0);
+    libsyscall::screen_size(&mut w, &mut h);
+    let (w, h) = (dpi::logical_size(w, scale), dpi::logical_size(h, scale));
+    anyos_std::display::primary_work_area(w, h).unwrap_or((0, 0, w, h))
+}
+
+/// Size of the window for an upright app or for one in landscape.
+fn shape(wide: bool, (_, _, w, h): (u32, u32, u32, u32)) -> (u32, u32) {
+    let h = h.saturating_sub(40).max(320);
+    if !wide {
+        return (420.min(w), 800.min(h));
+    }
+    let w = 1120.min(w.saturating_sub(40)).min(h * 16 / 9).max(320);
+    (w, w * 9 / 16)
+}
+
+/// The app asks for the other orientation. The middle of the window stays.
+fn reshape(wide: bool) {
+    let a = app();
+    let (w, h) = a.window.get_size();
+    if wide == (w > h) {
+        return;
+    }
+    let area = work_area(a.scale);
+    let (nw, nh) = shape(wide, area);
+    let (x, y) = a.window.get_position();
+    let inside = |at: i32, old: u32, new: u32, start: u32, room: u32| {
+        (at + (old as i32 - new as i32) / 2).min((start + room) as i32 - new as i32).max(start as i32)
+    };
+    a.window.move_to(inside(x, w, nw, area.0, area.2), inside(y, h, nh, area.1, area.3.saturating_sub(40)));
+    a.window.resize(nw, nh);
+    resized();
 }
 
 /// Handle everything the app has sent. None after it has gone.
@@ -399,11 +437,8 @@ pub fn run(package: &str, title: &str, apk: &str) -> Result<(), String> {
         return Err("Display unavailable".into());
     }
     let scale = ui::theme::get_scale_factor();
-    let (mut sw, mut sh) = (0, 0);
-    libsyscall::screen_size(&mut sw, &mut sh);
-    let (sw, sh) = (dpi::logical_size(sw, scale), dpi::logical_size(sh, scale));
-    let (_, _, aw, ah) = anyos_std::display::primary_work_area(sw, sh).unwrap_or((0, 0, sw, sh));
-    let (w, h) = (420.min(aw), 800.min(ah.saturating_sub(40)).max(320));
+    let area = work_area(scale);
+    let ((w, h), wide) = (shape(false, area), shape(true, area));
     let window = ui::Window::new(title, -1, -1, w, h);
     window.set_min_size(280, 320);
     let canvas = ui::Canvas::new(w, h);
@@ -421,10 +456,12 @@ pub fn run(package: &str, title: &str, apk: &str) -> Result<(), String> {
     let listener = LxeStream::listen(&socket).map_err(|code| format!("Window connection failed ({code})"))?;
     let data = format!("/home/axe-{}", process::getuid());
     let args = format!(
-        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {}",
+        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} AXE_WIDE={}x{}",
         dpi::scale_size(w, scale),
         dpi::scale_size(h, scale),
-        160 * scale / 100
+        160 * scale / 100,
+        dpi::scale_size(wide.0, scale),
+        dpi::scale_size(wide.1, scale)
     );
     let tid = process::lxe_spawn(&format!("{ROOTFS}{BASE}/enter"), &args);
     if tid == 0 || tid == u32::MAX {

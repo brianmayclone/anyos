@@ -241,6 +241,18 @@ final class Packages {
         return system;
     }
 
+    private static SigningDetails platform;
+
+    /** Who signed the system. Read when an app first asks. */
+    static synchronized SigningDetails platform() {
+        if (platform != null) return platform;
+        android.content.pm.parsing.result.ParseResult<SigningDetails> r = android.util.apk.ApkSignatureVerifier.verify(
+                android.content.pm.parsing.result.ParseTypeImpl.forDefaultParsing().reset(),
+                "/system/framework/framework-res.apk", SigningDetails.SignatureSchemeVersion.JAR);
+        if (r.isError()) android.util.Log.w("AXE", "system signature: " + r.getErrorMessage());
+        return platform = r.isError() ? SigningDetails.UNKNOWN : r.getResult();
+    }
+
     static final String WEBVIEW = "com.android.webview";
     private static PackageInfo webview;
 
@@ -306,6 +318,11 @@ final class Packages {
             p.versionName = Build.VERSION.RELEASE;
             p.setLongVersionCode(Build.VERSION.SDK_INT);
             p.applicationInfo = system();
+            if ((flags & (PackageManager.GET_SIGNATURES | PackageManager.GET_SIGNING_CERTIFICATES)) != 0) {
+                SigningDetails s = platform();
+                p.signatures = s.getSignatures();
+                p.signingInfo = new SigningInfo(s);
+            }
             return p;
         }
         private PackageInfo info(long flags) {

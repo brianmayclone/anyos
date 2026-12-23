@@ -42,8 +42,19 @@ public final class Main {
                         android.content.Context.CONTEXT_IGNORE_SECURITY));
                 Runtime.getRuntime().halt(0);
             }
+            // An app made for landscape starts that way.
+            android.content.pm.ActivityInfo first = Packages.launcher();
+            String wide = System.getenv("AXE_WIDE");
+            boolean turned = first != null && wide != null && Activities.shape(first.screenOrientation) > 0 && width < height;
+            if (turned) {
+                String[] edges = wide.split("x");
+                width = Integer.parseInt(edges[0]);
+                height = Integer.parseInt(edges[1]);
+            }
             Host.size(width, height);
-            if (Host.connect()) Input.start();
+            boolean shown = Host.connect();
+            if (turned) Activities.shape(first);
+            if (shown) Input.start();
             if (System.getenv("AXE_WATCH") != null) watch(Thread.currentThread());
             Log.i("AXE", "AXE_BIND " + Packages.info.packageName + " " + (System.nanoTime() - start) / 1000000 + " ms");
             ActivityThread.main(new String[] {"seq=1"});

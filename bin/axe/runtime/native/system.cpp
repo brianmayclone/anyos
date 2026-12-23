@@ -413,11 +413,6 @@ NONE(18, "22getPixelFormatModifierEPK13native_handlePm")
 NONE(19, "23getPixelFormatRequestedEPK13native_handlePNS_8hardware8graphics6common4V1_211PixelFormatE")
 NONE(20, "7getNameEPK13native_handlePNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEE")
 
-// There is no audio server. Callers treat a null service as "no audio device".
-#define NO_AUDIO(n, sym) V void **n(void **out) __asm__("_ZN7android11AudioSystem" sym); void **n(void **out) { *out = nullptr; return out; }
-NO_AUDIO(no_flinger, "17get_audio_flingerEv")
-NO_AUDIO(no_policy, "24get_audio_policy_serviceEv")
-
 // Frame clock. Android receives display events through a descriptor that
 // SurfaceFlinger writes to. Here a timer descriptor takes that place. Android's
 // libraries inline parts of the channel, so a genuine object holds the timer.
@@ -550,6 +545,7 @@ void keep_log() {
 #include <dlfcn.h>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <map>
 extern "C" void ref_acquire(const void *base, const void *owner) __asm__("_ZNK7android7RefBase9incStrongEPKv");
 extern "C" void binder_init(void *) __asm__("_ZN7android7BBinderC1Ev");
@@ -569,14 +565,52 @@ static void *create(const char *library, const char *constructor, size_t size) {
   init(object);
   return (char *)object + sizeof(void *);  // The Binder part follows the interface part.
 }
+static std::recursive_mutex services_lock;
+static std::map<std::u16string, void *> &services() { static auto *m = new std::map<std::u16string, void *>; return *m; }
+static void *services_find(const std::u16string &name) { auto i = services().find(name); return i == services().end() ? nullptr : i->second; }
+static void publish(const char16_t *name, void *binder);
+// Android's own mixer runs in this process. Its driver writes to ALSA, which
+// anyOS connects to the mixer of the desktop.
+// Clients hold a lock during the lookup, so each part starts by itself.
+static void *start_mixer() {
+  if (auto start = (void (*)())symbol("libaudioflinger.so", "_ZN7android12AudioFlinger11instantiateEv")) start();
+  return services_find(u"media.audio_flinger");  // Published itself.
+}
+// The system server sets these on a device. The volume of an app is up to the desktop.
+static void set_volumes() {
+  auto range = (int (*)(int, int, int))symbol("libaudioclient.so", "_ZN7android11AudioSystem16initStreamVolumeE19audio_stream_type_tii");
+  auto level = (int (*)(int, int, unsigned))symbol("libaudioclient.so", "_ZN7android11AudioSystem20setStreamVolumeIndexE19audio_stream_type_ti15audio_devices_t");
+  auto ready = (int (*)())symbol("libaudioclient.so", "_ZN7android11AudioSystem11systemReadyEv");
+  if (range && level) for (int stream = 0; stream <= 11; stream++) {
+    range(stream, 0, 15);
+    level(stream, 15, 0x40000000);  // Every device without its own value.
+    level(stream, 15, 2);           // Speaker.
+  }
+  if (ready) ready();
+}
+V void **audio_devices(void **out) __asm__("_ZN7android26DevicesFactoryHalInterface6createEv");
+void **audio_devices(void **out) {
+  auto make = (void *(*)())symbol("libaudiohal@7.1.so", "createIDevicesFactory");
+  if ((*out = make ? make() : nullptr)) hold(*out);
+  return out;
+}
+V void **audio_effects(void **out) __asm__("_ZN7android26EffectsFactoryHalInterface6createEv");
+void **audio_effects(void **out) { *out = nullptr; return out; }
+
 static void *start_service(const std::u16string &name) {
   // SurfaceFlinger's clients expect an object. A plain Binder object refuses
   // each request as unknown, which they handle.
   // The same goes for the camera service, whose callers would wait forever.
-  if (name == u"SurfaceFlinger" || name == u"SurfaceFlingerAIDL" || name == u"media.camera") {
+  if (name == u"SurfaceFlinger" || name == u"SurfaceFlingerAIDL" || name == u"media.camera" ||
+      name == u"activity" || name == u"audio" || name == u"permission" || name == u"sensor_privacy") {
     void *b = calloc(1, 256);
     binder_init(b);
     return b;
+  }
+  if (name == u"media.audio_flinger") return start_mixer();
+  if (name == u"media.audio_policy") {
+    std::thread(set_volumes).detach();  // Waits until the policy is ready.
+    return create("libaudiopolicyservice.so", "_ZN7android18AudioPolicyServiceC1Ev", 65536);
   }
   if (name == u"media.player") return create("libmediaplayerservice.so", "_ZN7android18MediaPlayerServiceC1Ev", 4096);
   if (name == u"media.extractor") return create("libmediaextractorservice.so", "_ZN7android21MediaExtractorServiceC1Ev", 4096);
@@ -585,8 +619,6 @@ static void *start_service(const std::u16string &name) {
   }
   return nullptr;
 }
-static std::recursive_mutex services_lock;
-static std::map<std::u16string, void *> &services() { static auto *m = new std::map<std::u16string, void *>; return *m; }
 static void publish(const char16_t *name, void *binder) {
   std::lock_guard g(services_lock);
   if (binder) hold(binder);
@@ -597,8 +629,9 @@ static void lookup(void **out, const char16_t *name) {
   auto i = services().find(name);
   if (i == services().end()) {
     services()[name] = nullptr;
-    if (void *binder = start_service(name)) publish(name, binder);
+    void *binder = start_service(name);
     i = services().find(name);
+    if (binder && i->second != binder) { publish(name, binder); i = services().find(name); }
   }
   if ((*out = i->second)) hold(*out);
 }
@@ -631,8 +664,25 @@ V void **hardware_get(void **out, const std::string &type, const std::string &na
     __asm__("_ZN7android8hardware7details21getRawServiceInternalERKNSt3__112basic_stringIcNS2_11char_traitsIcEENS2_9allocatorIcEEEESA_bb");
 void **hardware_get(void **out, const std::string &type, const std::string &name, bool, bool) {
   *out = nullptr;
-  if (!type.starts_with("android.hardware.media.c2@")) return out;
   std::lock_guard g(services_lock);
+  if (type == "android.hardware.audio@7.1::IDevicesFactory") {
+    static void *factory = [] {
+      // Apps have no search path for the libraries of a driver. Loaded ones are found by name.
+      for (const char *part : {"common@7.0", "effect@7.0", "@7.0", "common@7.0-enums", "common@7.0-util", "@7.0-util",
+                               "libtinyalsav2", "@7.1", "common@7.1-enums", "common@7.1-util", "@7.1-util", "libmediautils_vendor",
+                               "hw/android.hardware.audio.legacy@7.1-impl.ranchu"}) {
+        std::string file = part;
+        if (!file.starts_with("lib") && !file.starts_with("hw/")) file = (file[0] == '@' ? "android.hardware.audio" : "android.hardware.audio.") + file;
+        if (!dlopen(("/vendor/lib64/" + file + ".so").c_str(), RTLD_NOW))
+          __android_log_print(ANDROID_LOG_ERROR, "AXE", "audio driver: %s", dlerror());
+      }
+      auto make = (void *(*)(const char *))symbol("/vendor/lib64/hw/android.hardware.audio@7.1-impl.ranchu.so", "HIDL_FETCH_IDevicesFactory");
+      return make ? make("default") : nullptr;
+    }();
+    if ((*out = factory)) hold(factory);
+    return out;
+  }
+  if (!type.starts_with("android.hardware.media.c2@")) return out;
   static bool started;  // Registration itself looks for an existing service.
   if (!started) {
     started = true;
@@ -675,6 +725,8 @@ void **manifest(void **out) {
   *out = list;
   return out;
 }
+V void **manifest_old(void **out) __asm__("_ZN7android4hidl7manager4V1_015IServiceManager10getServiceERKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEEb");
+void **manifest_old(void **out) { return manifest(out); }
 
 // Codec buffers normally come from a kernel heap for devices.
 V int heap_alloc(void *, const std::string &, size_t size, unsigned, size_t) __asm__("_ZN15BufferAllocator5AllocERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEEmjm");
@@ -693,3 +745,96 @@ int heap_end(void *, unsigned, int, void *, void *) { return 0; }
 // Every codec belongs to this app, so all requests have equal priority.
 V bool process_priority(void *, int, int *out) __asm__("_ZN7android11ProcessInfo11getPriorityEiPi");
 bool process_priority(void *, int, int *out) { *out = 0; return true; }
+
+// A request for the media player starts with the name of its interface, which
+// the receiving process would take off. Here both are the same process.
+V int player_invoke(void *, const void *request, void *reply) __asm__("_ZN7android11MediaPlayer6invokeERKNS_6ParcelEPS1_");
+int player_invoke(void *player, const void *request, void *reply) {
+  static auto invoke = (int (*)(void *, const void *, void *))symbol("libmedia.so", "_ZN7android11MediaPlayer6invokeERKNS_6ParcelEPS1_");
+  static auto rewind = (void (*)(const void *, size_t))symbol("libbinder.so", "_ZNK7android6Parcel15setDataPositionEm");
+  static auto skip = (bool (*)(const void *, const void *, void *))symbol("libbinder.so", "_ZNK7android6Parcel16enforceInterfaceERKNS_8String16EPNS_14IPCThreadStateE");
+  static auto text = (void (*)(void *, const char *))symbol("libutils.so", "_ZN7android8String16C1EPKc");
+  if (!invoke) return -38;
+  if (rewind && skip && text) {
+    static void *name = [] { void *s = nullptr; text(&s, "android.media.IMediaPlayer"); return s; }();
+    rewind(request, 0);
+    if (!skip(request, &name, nullptr)) rewind(request, 0);
+  }
+  return invoke(player, request, reply);
+}
+
+// --- Sound output -----------------------------------------------------------
+// The audio driver of Android writes 48 kHz stereo to a sound card. This one
+// hands the frames to the mixer of the desktop. Without one, time still passes.
+static long desktop_pcm(int request, const void *data = nullptr, size_t frames = 0) {
+  return syscall(0x41595043, request, data, frames);
+}
+struct Output { bool device; int64_t due; };
+static int64_t now_us() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000ll + t.tv_nsec / 1000; }
+extern "C" {
+V Output *pcm_open(unsigned, unsigned, unsigned flags, const void *) {
+  constexpr unsigned IN = 0x10000000;
+  if (flags & IN) return nullptr;  // Recording needs the consent of the user first.
+  return new Output{desktop_pcm(0) == 48000, 0};
+}
+V int pcm_is_ready(const Output *out) { return out != nullptr; }
+V int pcm_prepare(Output *) { return 0; }
+V const char *pcm_get_error(const Output *) { return "no sound device"; }
+V int pcm_close(Output *out) { delete out; return 0; }
+V int pcm_readi(Output *, void *, unsigned) { return -ENODEV; }
+V int pcm_writei(Output *out, const void *data, unsigned frames) {
+  if (!out) return -ENODEV;
+  unsigned done = 0;
+  for (int stalls = 0; out->device && done < frames && stalls < 100;) {
+    long n = desktop_pcm(1, (const char *)data + done * 4, std::min(frames - done, 4096u));
+    if (n < 0) out->device = false;
+    else if (n) done += n, stalls = 0;
+    else usleep(2000), stalls++;
+  }
+  if (!out->device) {
+    int64_t now = now_us();
+    out->due = std::max(out->due, now - 100000) + (frames - done) * 1000000ll / 48000;
+    if (out->due > now) usleep(out->due - now);
+  }
+  return frames;
+}
+V void *mixer_open(unsigned) { static int none; return &none; }
+V void mixer_close(void *) {}
+V void *mixer_get_ctl_by_name(void *, const char *) { return nullptr; }
+V unsigned mixer_ctl_get_num_values(const void *) { return 0; }
+V int mixer_ctl_set_percent(void *, unsigned, int) { return 0; }
+V int mixer_ctl_set_value(void *, unsigned, int) { return 0; }
+// Thread groups of a device do not exist here. The driver gives up without its own.
+V int set_sched_policy(int, int) { return 0; }
+}
+// An object of the same process has no process number (-1). The mixer asks for
+// it before the first write to give the writing thread its priority.
+struct DebugInfo { int32_t pid; uint64_t object; int32_t arch; };
+V void **stream_info(void **out, void *stream, void **answer) __asm__("_ZN7android8hardware5audio4V7_110IStreamOut12getDebugInfoENSt3__18functionIFvRKNS_4hidl4base4V1_09DebugInfoEEEE");
+void **stream_info(void **out, void *, void **answer) {
+  DebugInfo info = {getpid(), 0, 1};
+  // The call operator of a std::function: its object, then the seventh entry.
+  if (void *target = answer[4]) (*(void (***)(void *, const DebugInfo *))target)[6](target, &info);
+  memset(out, 0, 0x28);  // "No error".
+  return out;
+}
+// Any app may play sound. The user turns it down in the desktop.
+V int may_play(void *, int, int, int, const void *) __asm__("_ZN7android13AppOpsManager19checkAudioOpNoThrowEiiiRKNS_8String16E");
+int may_play(void *, int, int, int, const void *) { return 0; }
+// A native program does not name itself, and the mixer silences whoever it
+// cannot find. There is one app here.
+V void app_packages(void *, unsigned, void *names) __asm__("_ZN7android20PermissionController17getPackagesForUidEjRNS_6VectorINS_8String16EEE");
+void app_packages(void *, unsigned, void *names) {
+  static auto text = (void (*)(void *, const char *))symbol("libutils.so", "_ZN7android8String16C1EPKc");
+  static auto add = (ssize_t (*)(void *, const void *))symbol("libutils.so", "_ZN7android10VectorImpl3addEPKv");
+  if (!text || !add) return;
+  static void *name = [] { void *s = nullptr; text(&s, "app"); return s; }();
+  add(names, &name);
+}
+// That right never changes. Watching it would wait for a missing service.
+V void watch_right(void *, int, const void *, const void *) __asm__("_ZN7android13AppOpsManager17startWatchingModeEiRKNS_8String16ERKNS_2spINS_15IAppOpsCallbackEEE");
+void watch_right(void *, int, const void *, const void *) {}
+V void watch_right_with(void *, int, const void *, int, const void *) __asm__("_ZN7android13AppOpsManager17startWatchingModeEiRKNS_8String16EiRKNS_2spINS_15IAppOpsCallbackEEE");
+void watch_right_with(void *, int, const void *, int, const void *) {}
+V void unwatch_right(void *, const void *) __asm__("_ZN7android13AppOpsManager16stopWatchingModeERKNS_2spINS_15IAppOpsCallbackEEE");
+void unwatch_right(void *, const void *) {}

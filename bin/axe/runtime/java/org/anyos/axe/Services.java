@@ -34,7 +34,7 @@ final class Services {
             "fingerprint", "face", "biometric", "auth", "vibrator", "content_capture", "translation",
             "autofill", "credential", "SurfaceFlinger", "gpu", "cacheinfo", "package_native",
             "android.security.identity", "media.camera", "consumer_ir", "contexthub", "pinner",
-            "uwb", "companiondevice", "print", "midi", "usb", "serial", "lowpan", "euicc"));
+            "uwb", "companiondevice", "print", "midi", "serial", "lowpan", "euicc"));
 
     static void add(String descriptor, Object implementation) {
         implementations.put(descriptor, implementation);

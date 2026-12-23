@@ -75,7 +75,7 @@ final class Activities {
         thread.bindApplication(Packages.app.processName, Packages.app, null, null,
                 ProviderInfoList.fromList(providers), null, null, null, null, null, 0, false, false,
                 false, false, Display.configuration(), CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO,
-                new HashMap<String, IBinder>(), new Bundle(), Build.SERIAL, null, null, new long[0], null,
+                new HashMap<String, IBinder>(), new Bundle(), Build.SERIAL, null, null, Compat.disabled(Packages.app.targetSdkVersion), null,
                 now, SystemClock.uptimeMillis());
     }
 
@@ -124,6 +124,7 @@ final class Activities {
             main.postDelayed(() -> { if (top() == null) quit(0); }, 300);
             return;
         }
+        shape(top.orientation, top);
         if (top.state == State.LAUNCHING) launch(top);
         else if (top.state != State.RESUMED || top.results != null) {
             ClientTransactionItem[] items = top.results == null ? new ClientTransactionItem[0]
@@ -161,6 +162,33 @@ final class Activities {
         } finally {
             if (a != null) a.recycle();
         }
+    }
+
+    /** 1 landscape, -1 portrait, 0 any. */
+    static int shape(int orientation) {
+        switch (orientation) {
+            case ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE:
+            case ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE:
+            case ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE:
+            case ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE: return 1;
+            case ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:
+            case ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT:
+            case ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT:
+            case ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT: return -1;
+            default: return 0;
+        }
+    }
+    private static int shape;
+    static void shape(ActivityInfo first) { shape(first.screenOrientation, null); }
+
+    /** Ask the desktop once for each change, so that the user may still resize the window. */
+    private static void shape(int orientation, Record r) {
+        int next = shape(orientation);
+        if (r != null && transparent(r.info)) return;
+        if (next == 0 || next == shape) return;
+        if (shape == 0 && next < 0 && Main.width <= Main.height) { shape = next; return; }
+        shape = next;
+        Host.send(Host.ORIENTATION, next > 0 ? "wide" : "tall");
     }
 
     static void quit(int status) {
@@ -341,7 +369,7 @@ final class Activities {
             Record r = find(t);
             if (r == null || r.orientation == o) return;
             r.orientation = o;
-            Host.send(Host.ORIENTATION, String.valueOf(o));
+            if (r == top()) shape(o, r);
         }
         int getRequestedOrientation(IBinder t) { return find(t) == null ? -1 : find(t).orientation; }
         void setTaskDescription(IBinder t, ActivityManager.TaskDescription d) {
