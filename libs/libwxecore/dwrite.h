@@ -258,13 +258,14 @@ static Hr dw_no_colors(Object *factory, float x, float y, const void *run, const
 }
 static const void *const dw_factory[] = {
     dw_query, retain, release, dw_system_fonts, dw_collection, dw_add_collection, dw_remove_collection,
-    DW_U, dw_reference, DW_U,
+    DW_U, dw_reference, dw_font_face,
     dw_default_params, dw_monitor_params, dw_custom_params, dw_add_file, dw_remove_file,
     dw_create_format, DW_U, dw_get_interop, dw_create_layout, dw_gdi_layout, dw_ellipsis, dw_create_analyzer, dw_create_numbers, DW_U,
-    // Factory1, Factory2 and Factory3 append methods to the base ABI.
+    // Factory1, Factory2 and Factory3 append methods to the base ABI. Overloads
+    // are in reverse order: the font face reference by file comes before the path.
     dw_eudc_fonts, dw_custom_params1,
     dw_system_fallback, dw_fallback_builder, dw_no_colors, dw_custom_params2, DW_U,
-    DW_U, dw_custom_params3, DW_U, DW_U, dw_get_set, DW_U, dw_from_set, dw_system_fonts1, DW_U
+    DW_U, dw_custom_params3, dw_factory_reference, DW_U, dw_get_set, DW_U, dw_from_set, dw_system_fonts1, DW_U
 };
 #undef DW_U
 __declspec(dllexport) Hr DWriteCreateFactory(unsigned mode, const Guid *iid, void **out) {

@@ -618,6 +618,30 @@ done:
     return result;
 }
 
+// Faces of client files have no native mask, fill their outlines.
+static void dw_draw_outline(Target *t, Point origin, const DwGlyphRun *run, Brush *b) {
+    Path *path;
+    PathSink *sink = NULL;
+    Hr hr = path_create(t->base.owner, &path);
+    if (hr) { fail(t, hr); return; }
+    hr = path_open(path, &sink);
+    if (!hr) {
+        hr = dw_outline(run->face, run->size, run->ids, run->advances, run->offsets, run->count,
+                        run->sideways, run->level & 1, &sink->base);
+        Hr closed = path_close(sink);
+        if (!hr) hr = closed;
+        path_release(&sink->base);
+    }
+    if (hr) fail(t, hr);
+    else {
+        Matrix keep = t->matrix;
+        t->matrix.x += origin.x * keep.a + origin.y * keep.c;
+        t->matrix.y += origin.x * keep.b + origin.y * keep.d;
+        fill_geometry(t, path, b, NULL);
+        t->matrix = keep;
+    }
+    path_release(&path->base);
+}
 static void dw_draw_run(Target *t, Point origin, const DwGlyphRun *run, Brush *b, unsigned mode) {
     GFX_COUNT(GS_DWRITE_GLYPH);
     LOCK(t->base.owner);
@@ -625,6 +649,10 @@ static void dw_draw_run(Target *t, Point origin, const DwGlyphRun *run, Brush *b
     if (!run || !run->face || mode > 2 || !(run->size > 0) || !__builtin_isfinite(run->size) ||
         (run->count && !run->ids)) { fail(t, BAD_ARG); return; }
     if (!run->count) return;
+    if (dw_sfnt(run->face)) {
+        dw_draw_outline(t, origin, run, b);
+        return;
+    }
     if (run->face != &dw_face || run->sideways || (run->level & 1) || run->count > 65535) {
         fail(t, dw_unsupported());
         return;

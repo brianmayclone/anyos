@@ -182,6 +182,20 @@ has not been verified. The native Win64 text mask handles up to 4096
 UTF-16 units on a thread with an active window. ANSI text and windowless
 DCs still use bitmap fallback.
 
+### DirectWrite font files
+
+Programs may hand DirectWrite their own font through a registered file loader.
+`CreateFontFace` and `CreateFontFaceReference` read TrueType files and
+collections from the loader's stream: character maps (formats 4 and 12),
+metrics, names and outlines including composite glyphs. The installed font uses
+the same methods, up to `IDWriteFontFace3`. File contents are not trusted, a
+damaged table yields empty glyphs or `DWRITE_E_FILEFORMAT`. Chromium draws its
+text this way, from the outlines.
+
+Not implemented: CFF outlines, font variations, simulated bold, vertical
+metrics, `CreateGlyphRunAnalysis`, `CreateFontFileReference` for a path, and
+custom collections with a font other than the installed one.
+
 ### DirectWrite text analysis
 
 `IDWriteTextAnalyzer` and `IDWriteTextAnalyzer1` split text into scripts,

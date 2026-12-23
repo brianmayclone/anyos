@@ -138,8 +138,10 @@ static Hr dw_font_info(Object *obj, unsigned what, void **out, int *exists) {
 }
 // Default instance of the bundled System/fonts/inter-regular.ttf. Units per em
 // come from head, vertical metrics from OS/2 and underline from post.
+typedef struct { uint16_t width; int16_t left, xmin, ymin, xmax, ymax; } DwGlyph;
+static int dw_file_metrics(Object *obj, int16_t *out);
 static void dw_font_metrics(Object *obj, int16_t *out) {
-    (void)obj;
+    if (out && dw_file_metrics(obj, out)) return;
     static const int16_t metrics[] = {2048,1984,494,0,1490,1118,-348,140,671,140};
     if (out) for (unsigned i = 0; i < 10; i++) out[i] = metrics[i];
 }

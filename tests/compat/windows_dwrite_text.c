@@ -138,6 +138,137 @@ static unsigned test_glyphs(D2Object *a, D2Object *face) {
             (a, L"Ab\u05d0", 3, face, &simple, &read, ids) || !simple || read != 2 || ids[0] != want[0]) return 29;
     return 0;
 }
+// A font from a loader of the program: the same bytes as the installed font,
+// so that both readers of the format have to agree on every glyph.
+typedef struct { D2Object base; const uint8_t *data; uint64_t size; int opened; unsigned refs; } Memory;
+static unsigned mem_query(D2Object *o, const void *id, D2Object **out) { (void)id; *out = o; return 0; }
+static unsigned mem_add(Memory *m) { return ++m->refs; }
+static unsigned mem_drop(Memory *m) { return --m->refs; }
+static unsigned mem_open(Memory *m, const unsigned *key, unsigned n, D2Object **out);
+static unsigned mem_read(Memory *m, const void **out, uint64_t at, uint64_t n, void **context) {
+    if (at > m->size || n > m->size - at) return 0x80004005;
+    *out = m->data + at;
+    *context = m;
+    m->opened++;
+    return 0;
+}
+static void mem_close(Memory *m, void *context) { if (context == m) m->opened--; }
+static unsigned mem_size(Memory *m, uint64_t *out) { *out = m->size; return 0; }
+static unsigned mem_time(Memory *m, uint64_t *out) { (void)m; *out = 5; return 0; }
+static void *loader_methods[] = {mem_query, mem_add, mem_drop, mem_open};
+static void *stream_methods[] = {mem_query, mem_add, mem_drop, mem_read, mem_close, mem_size, mem_time};
+static Memory loader = {{loader_methods}, 0, 0, 0, 1}, stream = {{stream_methods}, 0, 0, 0, 1};
+static unsigned mem_open(Memory *m, const unsigned *key, unsigned n, D2Object **out) {
+    if (m != &loader || n != 4 || *key != 77) return 0x80070057;
+    stream.refs++;
+    *out = &stream.base;
+    return 0;
+}
+static DwTestPoint drawn[4096];
+static unsigned points;
+static void rec_begin(D2Object *o, DwTestPoint p, unsigned hollow) { (void)o; (void)hollow; if (points < 4096) drawn[points++] = p; }
+static void rec_lines(D2Object *o, const DwTestPoint *p, unsigned n) { while (n--) rec_begin(o, *p++, 0); }
+static void rec_curves(D2Object *o, const DwTestPoint *p, unsigned n) { rec_lines(o, p, n * 3); }
+static void rec_one(D2Object *o, unsigned n) { (void)o; (void)n; }
+static void *rec_methods[] = {0, 0, 0, rec_one, rec_one, rec_begin, rec_lines, rec_curves, rec_one, 0};
+static unsigned glyph_outline(D2Object *face, uint16_t id) {
+    D2Object sink = {rec_methods};
+    points = 0;
+    return D2_FN(face, 14, unsigned, float, const uint16_t *, const float *, const void *, unsigned, int, int,
+                 D2Object *)(face, 2048, &id, NULL, NULL, 1, 0, 0, &sink);
+}
+static unsigned test_file_face(D2Object *f, D2Object *installed) {
+    static const unsigned face1[] = {0xa71efdb4,0x48389fdb,0xc3cf90ad,0xaf3d8cbe};
+    static const unsigned face3[] = {0xd37d7598,0x422209be,0x812036a2,0xf2c11c34};
+    static DwTestPoint expected[4096];
+    const unsigned key = 77;
+    D2Object *file, *source, *in, *ref, *again, *face, *other, *names;
+    const void *data, *id;
+    void *context;
+    unsigned n = 1, type, kind;
+    int ok;
+    if (D2_FN(installed, 4, unsigned, unsigned *, D2Object **)(installed, &n, &file) ||
+        D2_FN(file, 3, unsigned, const void **, unsigned *)(file, &id, &n) ||
+        D2_FN(file, 4, unsigned, D2Object **)(file, &source) ||
+        D2_FN(source, 3, unsigned, const void *, unsigned, D2Object **)(source, id, n, &in) ||
+        D2_FN(in, 5, unsigned, uint64_t *)(in, &stream.size) ||
+        D2_FN(in, 3, unsigned, const void **, uint64_t, uint64_t, void **)(in, &data, 0, stream.size, &context))
+        return 40;
+    D2_DROP(file);
+    uint8_t *copy = HeapAlloc(GetProcessHeap(), 0, stream.size);
+    if (!copy) return 41;
+    memcpy(copy, data, stream.size);
+    stream.data = copy;
+    if (!D2_FN(f, 8, unsigned, const void *, unsigned, D2Object *, D2Object **)(f, &key, 4, &loader.base, &file) ||
+        D2_FN(f, 13, unsigned, D2Object *)(f, &loader.base) ||
+        D2_FN(f, 8, unsigned, const void *, unsigned, D2Object *, D2Object **)(f, &key, 4, &loader.base, &file) ||
+        D2_FN(file, 5, unsigned, int *, unsigned *, unsigned *, unsigned *)(file, &ok, &type, &kind, &n) ||
+        !ok || type != 2 || kind != 1 || n != 1) return 42;
+    if (D2_FN(f, 33, unsigned, D2Object *, unsigned, unsigned, D2Object **)(f, file, 0, 0, &ref) ||
+        D2_FN(f, 33, unsigned, D2Object *, unsigned, unsigned, D2Object **)(f, file, 0, 0, &again) ||
+        !D2_FN(ref, 5, int, D2Object *)(ref, again) || D2_DROP(again) ||
+        D2_FN(ref, 12, unsigned)(ref) != 2 || D2_FN(ref, 10, uint64_t)(ref) != stream.size ||
+        D2_FN(ref, 3, unsigned, D2Object **)(ref, &face) || D2_QUERY(face, face1, &other) || D2_DROP(other) != 1 ||
+        D2_QUERY(face, face3, &other) || D2_DROP(other) != 1 || stream.opened != 1) return 43;
+    if (D2_FN(face, 3, unsigned)(face) != 1 || D2_FN(face, 5, unsigned)(face) ||
+        D2_FN(face, 37, unsigned)(face) != 400 || D2_FN(face, 38, unsigned)(face) != 5 ||
+        D2_FN(face, 39, unsigned)(face) || D2_FN(face, 40, unsigned, D2Object **)(face, &names) ||
+        D2_FN(names, 7, unsigned, unsigned, unsigned *)(names, 0, &n) || n != 5) return 44;
+    uint16_t text[16];
+    if (D2_FN(names, 8, unsigned, unsigned, uint16_t *, unsigned)(names, 0, text, 16) || text[0] != 'I' ||
+        text[4] != 'r' || text[5] || D2_DROP(names)) return 45;
+    int16_t have[10], want[10];
+    D2_FN(face, 8, void, int16_t *)(face, have);
+    D2_FN(installed, 8, void, int16_t *)(installed, want);
+    for (unsigned i = 0; i < 10; ++i) if (have[i] != want[i]) return 46;
+    unsigned count = D2_FN(face, 9, uint16_t)(face);
+    if (count != D2_FN(installed, 9, uint16_t)(installed)) return 47;
+    for (unsigned cp = 0; cp < 0x20000; ++cp) {
+        uint16_t a, b;
+        if (D2_FN(face, 11, unsigned, const unsigned *, unsigned, uint16_t *)(face, &cp, 1, &a) ||
+            D2_FN(installed, 11, unsigned, const unsigned *, unsigned, uint16_t *)(installed, &cp, 1, &b) || a != b)
+            return 48;
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        uint16_t glyph = i;
+        int a[7], b[7];
+        if (D2_FN(face, 10, unsigned, const uint16_t *, unsigned, void *, int)(face, &glyph, 1, a, 0) ||
+            D2_FN(installed, 10, unsigned, const uint16_t *, unsigned, void *, int)(installed, &glyph, 1, b, 0)) return 49;
+        for (unsigned j = 0; j < 7; ++j) if (a[j] != b[j]) return 50;
+        if (glyph_outline(installed, glyph)) return 51;
+        unsigned total = points;
+        memcpy(expected, drawn, total * sizeof *drawn);
+        if (glyph_outline(face, glyph) || points != total) return 52;
+        for (unsigned j = 0; j < total; ++j) {
+            float x = drawn[j].x - expected[j].x, y = drawn[j].y - expected[j].y;
+            if (x > 1.01f || x < -1.01f || y > 1.01f || y < -1.01f) return 53;
+        }
+    }
+    // Damaged fonts are refused or drawn wrongly, but never read out of bounds.
+    unsigned seed = 1;
+    for (unsigned round = 0; round < 40; ++round) {
+        for (unsigned i = 0; i < 400; ++i) {
+            seed = seed * 1103515245 + 12345;
+            unsigned at = (seed >> 8) % (round & 1 ? 4096 : (unsigned)stream.size);
+            copy[at] = seed >> 24;
+        }
+        if (D2_FN(ref, 3, unsigned, D2Object **)(ref, &other)) continue;
+        n = D2_FN(other, 9, uint16_t)(other);
+        for (unsigned i = 0; i < n; i += 7) glyph_outline(other, i);
+        for (unsigned cp = 0; cp < 0x3000; ++cp) D2_FN(other, 43, int, unsigned)(other, cp);
+        D2_DROP(other);
+        memcpy(copy, data, stream.size);
+    }
+    memcpy(copy, data, stream.size);
+    stream.size /= 2;
+    if (!D2_FN(ref, 3, unsigned, D2Object **)(ref, &other)) D2_DROP(other);
+    D2_FN(in, 4, void, void *)(in, context);
+    D2_DROP(in);
+    D2_DROP(source);
+    if (D2_DROP(ref) || D2_DROP(face) || D2_DROP(file) || stream.opened || stream.refs != 1 ||
+        D2_FN(f, 14, unsigned, D2Object *)(f, &loader.base) || loader.refs != 1) return 54;
+    return HeapFree(GetProcessHeap(), 0, copy) ? 0 : 55;
+}
 void mainCRTStartup(void) {
     static const unsigned factory[] = {0xb859ee5a,0x4b5bd838,0xdc1ae8a2,0x48db937d};
     static const unsigned analyzer1[] = {0x80dad800,0x4e83e21f,0xccbfce96,0x7cdb00e5};
@@ -154,5 +285,6 @@ void mainCRTStartup(void) {
         D2_FN(font, 13, unsigned, D2Object **)(font, &face)) ExitProcess(4);
     unsigned status = test_analysis(a);
     if (!status) status = test_glyphs(a, face);
+    if (!status) status = test_file_face(f, face);
     ExitProcess(status);
 }

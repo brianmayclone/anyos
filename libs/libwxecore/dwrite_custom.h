@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Custom collections may deliver a second reference to the installed face,
-// for example via a brokered file handle. Only reuse the built-in metrics
-// after comparing the complete supplied stream with the installed TrueType.
+// Font files of registered loaders. Custom collections may only deliver the
+// installed face so far, for example via a brokered file handle; that is
+// checked against the complete stream.
 typedef struct {
     Object base;
     unsigned busy;
@@ -17,8 +17,11 @@ typedef struct {
 #define DW_CALL(o, slot, ...) ((Hr (*)(Object *, ##__VA_ARGS__))(o)->methods[slot])
 static void dw_drop(Object *o) { DW_CALL(o, 2)(o); }
 static void dw_add(Object *o) { DW_CALL(o, 1)(o); }
+#include "dwrite_reference.h"
 static void dw_cleanup(Object *o) {
     if (o->methods == dw_custom_methods) dw_drop(((DwReference *)o)->loader);
+    if (o->methods == dw_face_methods) dw_face_close((DwSfnt *)o);
+    if (o->methods == dw_reference_methods) dw_drop(((DwFaceReference *)o)->file);
     if (o->methods != dw_factory) return;
     DwRegistry *r = (DwRegistry *)o;
     for (unsigned kind = 0; kind < 2; ++kind)
@@ -91,12 +94,6 @@ static Hr dw_reference(DwRegistry *r, const void *key, unsigned n, Object *loade
     if (!out) return POINTER;
     *out = NULL;
     if (!key || !n || n > 65536 || dw_registry(r, loader, 1, 0)) return BAD_ARG;
-    Object *stream = NULL;
-    Hr hr = DW_CALL(loader, 3, const void *, unsigned, Object **)(loader, key, n, &stream);
-    if (hr || !stream) return hr ? hr : BAD_ARG;
-    hr = dw_check_stream(stream);
-    dw_drop(stream);
-    if (hr) return hr;
     DwReference *ref = create(NULL, dw_custom_methods, sizeof *ref + n);
     if (!ref) return NO_MEMORY;
     ref->size = n;
@@ -119,7 +116,12 @@ static Hr dw_collection(DwRegistry *r, Object *loader, const void *key, unsigned
         Object *file = NULL;
         hr = DW_CALL(it, 4, Object **)(it, &file);
         if (!hr && file) {
-            if (file != &dw_file && file->methods != dw_custom_methods) hr = 0x88985000;
+            Object *stream = NULL;
+            if (file != &dw_file) hr = file->methods == dw_custom_methods ? dw_open_file(file, &stream) : 0x88985000;
+            if (stream) {
+                hr = dw_check_stream(stream);
+                dw_drop(stream);
+            }
             dw_drop(file);
         } else if (!hr) hr = BAD_ARG;
         if (!hr) hr = DW_CALL(it, 3, int *)(it, &more);
@@ -129,6 +131,6 @@ static Hr dw_collection(DwRegistry *r, Object *loader, const void *key, unsigned
     return hr ? hr : dw_fonts_collection(&r->base, out);
 }
 static const void *const dw_custom_methods[] = {
-    dw_file_query, retain, release, dw_custom_key, dw_custom_loader, dw_analyze_file
+    dw_file_query, retain, release, dw_custom_key, dw_custom_loader, dw_analyze_custom
 };
 #undef DW_CALL

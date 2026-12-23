@@ -23,13 +23,13 @@ static Hr dw_file_query(Object *o, const Guid *iid, void **out) {
     return NO_INTERFACE;
 }
 static Hr dw_face_files(Object *face, unsigned *n, void **files) {
-    (void)face;
+    DwSfnt *f = dw_sfnt(face);
     if (!n) return POINTER;
     unsigned capacity = files ? *n : 0;
     *n = 1;
     if (!files) return 0;
     if (!capacity) return 0x8007007a;
-    return dw_return_object(&dw_file, files);
+    return dw_return_object(f ? f->file : &dw_file, files);
 }
 static Hr dw_reference_key(Object *file, const void **key, unsigned *n) {
     (void)file;
