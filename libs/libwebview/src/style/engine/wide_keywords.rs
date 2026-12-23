@@ -1,0 +1,307 @@
+// CSS-wide keywords, https://www.w3.org/TR/css-cascade-5/#defaulting-keywords
+
+#[derive(Clone, Copy, PartialEq)]
+enum WideKeyword {
+    Initial,
+    Inherit,
+    Unset,
+    Revert,
+}
+
+fn wide_keyword(value: &CssValue) -> Option<WideKeyword> {
+    match value {
+        CssValue::Inherit => Some(WideKeyword::Inherit),
+        CssValue::Keyword(word) => match word.as_str() {
+            "initial" => Some(WideKeyword::Initial),
+            "inherit" => Some(WideKeyword::Inherit),
+            "unset" => Some(WideKeyword::Unset),
+            "revert" | "revert-layer" => Some(WideKeyword::Revert),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn is_inherited(property: &Property) -> bool {
+    decl_set_flag(property) & !SET_TEXT_DECO != 0
+        || matches!(property, Property::TextIndent | Property::TabSize | Property::TextShadow
+            | Property::BorderCollapse | Property::BorderSpacing | Property::Cursor)
+}
+
+/// `all` except the properties that the cascade resolves first.
+fn reset_all(style: &mut ComputedStyle, keyword: WideKeyword, parent: Option<&ComputedStyle>, initial: &ComputedStyle) {
+    let (font_size, writing_mode, direction) = (style.font_size, style.writing_mode, style.direction);
+    match (keyword, parent) {
+        (WideKeyword::Inherit, Some(parent)) => style.clone_from(parent),
+        (WideKeyword::Initial, _) | (_, None) => style.clone_from(initial),
+        (_, Some(parent)) => {
+            style.clone_from(initial);
+            inherit_unset(style, parent, SET_TEXT_DECO);
+            style.text_indent = parent.text_indent;
+            style.tab_size = parent.tab_size;
+            style.text_shadows.clone_from(&parent.text_shadows);
+        }
+    }
+    (style.font_size, style.writing_mode, style.direction) = (font_size, writing_mode, direction);
+    resolve_line_height(style);
+}
+
+/// Take the value of a property, or of all longhands of a shorthand, from
+/// another style. False for properties without a computed value.
+fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Property) -> bool {
+    macro_rules! copy {
+        ($($field:ident),+ $(,)?) => {{ $(style.$field.clone_from(&from.$field);)+ }};
+    }
+    macro_rules! each {
+        ($($longhand:ident),+ $(,)?) => {{ $(copy_property(style, from, &Property::$longhand);)+ }};
+    }
+    match property {
+        Property::Display => copy!(display, legacy_box),
+        Property::Color => copy!(color),
+        Property::BackgroundColor => copy!(background_color, background_color_is_current, background_color_specified),
+        Property::Background => each!(
+            BackgroundColor, BackgroundImage, BackgroundPosition, BackgroundRepeat, BackgroundSize, BackgroundClip,
+        ),
+        Property::FontSize => copy!(font_size),
+        Property::FontWeight => copy!(font_weight),
+        Property::FontStyle => copy!(font_style),
+        Property::FontVariant => copy!(font_variant),
+        Property::FontFamily => copy!(font_family),
+        Property::LineHeight => copy!(line_height, line_height_factor),
+        Property::Direction => copy!(direction),
+        Property::WritingMode => copy!(writing_mode),
+        Property::TextAlign => copy!(text_align),
+        Property::TextDecoration => copy!(
+            text_decoration, text_decoration_color, text_decoration_style, text_decoration_thickness,
+        ),
+        Property::TextDecorationColor => copy!(text_decoration_color),
+        Property::TextDecorationStyle => copy!(text_decoration_style),
+        Property::TextDecorationThickness => copy!(text_decoration_thickness),
+        Property::TextUnderlineOffset => copy!(text_underline_offset),
+        Property::TextIndent => copy!(text_indent),
+        Property::VerticalAlign => copy!(vertical_align),
+        Property::InlineSize if style.writing_mode.is_vertical() => each!(Height),
+        Property::BlockSize if style.writing_mode.is_vertical() => each!(Width),
+        Property::Width | Property::InlineSize =>
+            copy!(width, width_pct, width_calc, width_max_content, width_min_content, width_fit_content),
+        Property::Height | Property::BlockSize => copy!(height, height_pct, height_calc),
+        Property::MaxWidth => copy!(max_width, max_width_calc),
+        Property::MinWidth => copy!(min_width, min_width_auto, min_width_calc),
+        Property::MaxHeight => copy!(max_height, max_height_calc),
+        Property::MinHeight => copy!(min_height, min_height_auto, min_height_calc),
+        Property::Margin => each!(MarginTop, MarginRight, MarginBottom, MarginLeft),
+        Property::MarginInline => each!(MarginLeft, MarginRight),
+        Property::MarginBlock => each!(MarginTop, MarginBottom),
+        Property::MarginTop => copy!(margin_top, margin_top_calc, margin_top_auto),
+        Property::MarginRight => copy!(margin_right, margin_right_calc, margin_right_auto),
+        Property::MarginBottom => copy!(margin_bottom, margin_bottom_calc, margin_bottom_auto),
+        Property::MarginLeft => copy!(margin_left, margin_left_calc, margin_left_auto),
+        Property::Padding => each!(PaddingTop, PaddingRight, PaddingBottom, PaddingLeft),
+        Property::PaddingInline => each!(PaddingLeft, PaddingRight),
+        Property::PaddingBlock => each!(PaddingTop, PaddingBottom),
+        Property::PaddingTop => copy!(padding_top, padding_top_pct),
+        Property::PaddingRight => copy!(padding_right, padding_right_pct),
+        Property::PaddingBottom => copy!(padding_bottom, padding_bottom_pct),
+        Property::PaddingLeft => copy!(padding_left, padding_left_pct),
+        Property::Border => copy!(border_width, border_color, border_top, border_right, border_bottom, border_left),
+        Property::BorderTop => copy!(border_top),
+        Property::BorderRight => copy!(border_right),
+        Property::BorderBottom => copy!(border_bottom),
+        Property::BorderLeft => copy!(border_left),
+        Property::BorderColor => {
+            copy!(border_color);
+            each!(BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor);
+        }
+        Property::BorderWidth => {
+            copy!(border_width);
+            each!(BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth);
+        }
+        Property::BorderStyle => each!(BorderTopStyle, BorderRightStyle, BorderBottomStyle, BorderLeftStyle),
+        Property::BorderTopWidth => style.border_top.width = from.border_top.width,
+        Property::BorderRightWidth => style.border_right.width = from.border_right.width,
+        Property::BorderBottomWidth => style.border_bottom.width = from.border_bottom.width,
+        Property::BorderLeftWidth => style.border_left.width = from.border_left.width,
+        Property::BorderTopColor => style.border_top.color = from.border_top.color,
+        Property::BorderRightColor => style.border_right.color = from.border_right.color,
+        Property::BorderBottomColor => style.border_bottom.color = from.border_bottom.color,
+        Property::BorderLeftColor => style.border_left.color = from.border_left.color,
+        Property::BorderTopStyle => style.border_top.style = from.border_top.style,
+        Property::BorderRightStyle => style.border_right.style = from.border_right.style,
+        Property::BorderBottomStyle => style.border_bottom.style = from.border_bottom.style,
+        Property::BorderLeftStyle => style.border_left.style = from.border_left.style,
+        Property::BorderRadius => copy!(
+            border_radius, border_top_left_radius, border_top_right_radius, border_bottom_right_radius,
+            border_bottom_left_radius,
+        ),
+        Property::BorderTopLeftRadius => copy!(border_top_left_radius),
+        Property::BorderTopRightRadius => copy!(border_top_right_radius),
+        Property::BorderBottomRightRadius => copy!(border_bottom_right_radius),
+        Property::BorderBottomLeftRadius => copy!(border_bottom_left_radius),
+        Property::ListStyleType => copy!(list_style),
+        Property::ListStylePosition => copy!(list_style_position),
+        Property::WhiteSpace => copy!(white_space),
+        Property::Overflow => copy!(overflow_x, overflow_y),
+        Property::OverflowX => copy!(overflow_x),
+        Property::OverflowY => copy!(overflow_y),
+        Property::Position => copy!(position),
+        Property::Inset => each!(Top, Right, Bottom, Left),
+        Property::InsetInline => each!(Left, Right),
+        Property::InsetBlock => each!(Top, Bottom),
+        Property::Top => copy!(top, top_calc),
+        Property::Right => copy!(right_offset, right_calc),
+        Property::Bottom => copy!(bottom_offset, bottom_calc),
+        Property::Left => copy!(left_offset, left_calc),
+        Property::ZIndex => copy!(z_index, z_index_auto),
+        Property::FlexDirection => copy!(flex_direction),
+        Property::FlexWrap => copy!(flex_wrap),
+        Property::FlexFlow => copy!(flex_direction, flex_wrap),
+        Property::Flex => each!(FlexGrow, FlexShrink, FlexBasis),
+        Property::FlexGrow => copy!(flex_grow),
+        Property::FlexShrink => copy!(flex_shrink),
+        Property::FlexBasis => copy!(flex_basis, flex_basis_pct),
+        Property::JustifyContent => copy!(justify_content),
+        Property::JustifyItems => copy!(justify_items, justify_items_specified, justify_items_inline),
+        Property::JustifySelf => copy!(justify_self, justify_self_is_normal, justify_self_inline),
+        Property::AlignContent => copy!(align_content, align_content_is_normal),
+        Property::AlignItems => copy!(align_items),
+        Property::AlignSelf => copy!(align_self, align_self_is_normal),
+        Property::PlaceItems => each!(AlignItems, JustifyItems),
+        Property::PlaceSelf => each!(AlignSelf, JustifySelf),
+        Property::PlaceContent => each!(AlignContent, JustifyContent),
+        Property::Gap => copy!(row_gap, column_gap),
+        Property::RowGap => copy!(row_gap),
+        Property::ColumnGap => copy!(column_gap),
+        Property::Order => copy!(order),
+        Property::BoxSizing => copy!(box_sizing),
+        Property::Float => copy!(float),
+        Property::Clear => copy!(clear),
+        Property::Opacity => copy!(opacity),
+        Property::Visibility => copy!(visibility),
+        Property::TextTransform => copy!(text_transform),
+        Property::LetterSpacing => copy!(letter_spacing),
+        Property::WordSpacing => copy!(word_spacing),
+        Property::WordBreak => copy!(word_break),
+        Property::OverflowWrap => copy!(overflow_wrap),
+        Property::TextOverflow => copy!(text_overflow),
+        Property::LineClamp | Property::WebkitLineClamp => copy!(line_clamp, legacy_clamp),
+        Property::WebkitBoxOrient => copy!(legacy_vertical),
+        Property::Outline => copy!(outline_width, outline_style, outline_color),
+        Property::OutlineColor => copy!(outline_color),
+        Property::OutlineStyle => copy!(outline_style),
+        Property::OutlineWidth => copy!(outline_width),
+        Property::OutlineOffset => copy!(outline_offset),
+        Property::BoxShadow => copy!(box_shadows),
+        Property::TextShadow => copy!(text_shadows),
+        Property::BackgroundImage => copy!(background_image),
+        Property::BackgroundPosition => each!(BackgroundPositionX, BackgroundPositionY),
+        Property::BackgroundPositionX => copy!(background_position_x, background_position_x_is_percent),
+        Property::BackgroundPositionY => copy!(background_position_y, background_position_y_is_percent),
+        Property::BackgroundRepeat => copy!(background_repeat),
+        Property::BackgroundSize => copy!(background_size),
+        Property::BackgroundClip => copy!(background_clip),
+        Property::MaskImage => copy!(mask_image),
+        Property::MaskPosition =>
+            copy!(mask_position_x, mask_position_x_is_percent, mask_position_y, mask_position_y_is_percent),
+        Property::MaskRepeat => copy!(mask_repeat),
+        Property::MaskSize => copy!(mask_size),
+        Property::MaskClip => copy!(mask_clip),
+        Property::MaskOrigin => copy!(mask_origin),
+        Property::Transform => copy!(
+            transform_tx, transform_ty, transform_tx_pct, transform_ty_pct, transform_sx, transform_sy, transform_rotate,
+        ),
+        Property::Translate => copy!(transform_tx, transform_ty, transform_tx_pct, transform_ty_pct),
+        Property::Scale => copy!(transform_sx, transform_sy),
+        Property::Rotate => copy!(transform_rotate),
+        Property::TransformOrigin => copy!(
+            transform_origin_x, transform_origin_x_is_percent, transform_origin_y, transform_origin_y_is_percent,
+        ),
+        Property::Content => copy!(content, content_template, content_url),
+        Property::ObjectFit => copy!(object_fit),
+        Property::ObjectPosition => copy!(
+            object_position_x, object_position_x_is_percent, object_position_y, object_position_y_is_percent,
+        ),
+        Property::Filter => copy!(filter),
+        Property::BackdropFilter => copy!(backdrop_filter),
+        Property::AspectRatio => copy!(aspect_ratio),
+        Property::ClipPath => copy!(clip_path),
+        Property::Clip => copy!(clip_rect),
+        Property::TabSize => copy!(tab_size),
+        Property::CounterReset => copy!(counter_reset),
+        Property::CounterIncrement => copy!(counter_increment),
+        Property::BorderCollapse => copy!(border_collapse),
+        Property::BorderSpacing => copy!(border_spacing_x, border_spacing_y),
+        Property::TableLayout => copy!(table_layout_fixed),
+        Property::Transition => copy!(transitions),
+        Property::Animation => copy!(animations),
+        Property::GridTemplateColumns => copy!(grid_template_columns),
+        Property::GridTemplateRows => copy!(grid_template_rows),
+        Property::GridTemplateAreas => copy!(grid_template_areas),
+        Property::GridTemplate => each!(GridTemplateColumns, GridTemplateRows, GridTemplateAreas),
+        Property::GridAutoColumns => copy!(grid_auto_columns),
+        Property::GridAutoRows => copy!(grid_auto_rows),
+        Property::GridAutoFlow => copy!(grid_auto_flow_column, grid_auto_flow_dense),
+        Property::Grid => each!(GridTemplate, GridAutoColumns, GridAutoRows, GridAutoFlow),
+        Property::GridColumn => copy!(grid_column_start, grid_column_end),
+        Property::GridColumnStart => copy!(grid_column_start),
+        Property::GridColumnEnd => copy!(grid_column_end),
+        Property::GridRow => copy!(grid_row_start, grid_row_end),
+        Property::GridRowStart => copy!(grid_row_start),
+        Property::GridRowEnd => copy!(grid_row_end),
+        Property::GridArea => each!(GridColumn, GridRow),
+        Property::PointerEvents => copy!(pointer_events),
+        Property::UserSelect => copy!(user_select),
+        Property::Appearance => copy!(appearance),
+        Property::AccentColor => copy!(accent_color),
+        Property::ColorScheme => copy!(color_scheme),
+        Property::ContainerType => copy!(container_type),
+        Property::ContainerName => copy!(container_names),
+        Property::ScrollBehavior => copy!(scroll_behavior),
+        _ => return false,
+    }
+    true
+}
+
+#[cfg(all(test, feature = "host"))]
+mod wide_keyword_tests {
+    use crate::WebView;
+
+    fn style_of(html: &str) -> crate::style::ComputedStyle {
+        let mut view = WebView::new_headless(400, 200);
+        view.set_html_no_js(html);
+        view.relayout();
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&n| dom.attr(n, "id") == Some("t")).unwrap();
+        view.resolved_style_ref(id).unwrap().clone()
+    }
+
+    #[test]
+    fn unset_inherits_or_resets_and_revert_restores_the_browser_style() {
+        let page = |rule: &str| style_of(&alloc::format!(
+            "<style>div{{color:#010203;margin:7px}} b{{color:red;margin:3px;font-weight:300}} b{{{rule}}}</style><div><b id=t>x</b></div>"
+        ));
+        let unset = page("color:unset;margin:unset;font-weight:unset");
+        assert_eq!((unset.color, unset.margin_left, unset.font_weight.0), (0xff010203, 0, 400));
+        let initial = page("color:initial;margin:initial");
+        assert_eq!((initial.color, initial.margin_left), (0xff000000, 0));
+        let inherit = page("margin:inherit");
+        assert_eq!((inherit.margin_top, inherit.margin_left), (7, 7));
+        assert_eq!(page("font-weight:revert").font_weight.0, 700);
+        let all = page("all:unset");
+        assert_eq!((all.color, all.margin_left, all.font_weight.0), (0xff010203, 0, 400));
+    }
+
+    #[test]
+    fn variables_fill_whole_shorthands() {
+        let style = style_of(
+            "<style>:root{--c:1,2,3;--b:2px solid;--m:1px 2px;--f:italic 700 20px/2}\
+             #t{color:rgb(var(--c,9,9,9));border:var(--b) rgb(var(--c));margin:var(--m) 3px;font:var(--f) serif;\
+             background-color:rgb(var(--missing,255,255,255));padding-left:5px;padding-left:var(--missing)}</style><p id=t>x",
+        );
+        assert_eq!(style.color, 0xff010203);
+        assert_eq!((style.border_top.width, style.border_left.color), (2, 0xff010203));
+        assert_eq!((style.margin_top, style.margin_right, style.margin_bottom), (1, 2, 3));
+        assert_eq!((style.font_size, style.line_height, style.font_weight.0), (20, 40, 700));
+        assert_eq!(style.background_color, 0xffffffff);
+        assert_eq!(style.padding_left, 0);
+    }
+}

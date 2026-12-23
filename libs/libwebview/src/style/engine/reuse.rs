@@ -286,6 +286,14 @@ impl<'a> SheetDelta<'a> {
 }
 
 impl StyleReuse {
+    /// Replace `var()` by the values the last pass found for a node. None if
+    /// one of them has neither a value nor a fallback.
+    pub(crate) fn resolve_variables(&self, dom: &Dom, node: NodeId, text: &str) -> Option<String> {
+        dom.nodes.get(node)?;
+        let own = self.custom.get(node).map_or(&[][..], |own| own);
+        resolve_nested_vars(text, dom, node, own, &self.custom)
+    }
+
     pub fn clear(&mut self) {
         // Numbers of earlier passes must not become valid again.
         *self = Self { pass: self.pass, ..Self::default() };

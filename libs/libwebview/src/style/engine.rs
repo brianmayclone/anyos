@@ -52,6 +52,7 @@ include!("engine/selectors.rs");
 include!("engine/resolve.rs");
 include!("engine/reuse.rs");
 include!("engine/inheritance.rs");
+include!("engine/wide_keywords.rs");
 include!("engine/declarations.rs");
 include!("engine/grid_values.rs");
 include!("engine/animation_values.rs");

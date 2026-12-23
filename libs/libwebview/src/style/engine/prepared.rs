@@ -17,7 +17,7 @@ const BASIS_IMPORTANT: u8 = 32;
 
 /// Relative lengths need the final font size, logical sizes the final axes.
 fn is_basis(property: &Property) -> bool {
-    matches!(property, Property::FontSize | Property::WritingMode)
+    matches!(property, Property::FontSize | Property::WritingMode | Property::Font)
 }
 
 /// A selector list can match different targets with different specificities.
@@ -629,38 +629,101 @@ fn apply_decl_with_vars(
     root_fs: i32,
     set_flags: &mut u32,
 ) {
+    // https://www.w3.org/TR/css-variables-1/#substitute-a-var
+    let text = match &decl.value {
+        CssValue::Var(..) => custom_property_value_to_string(&decl.value),
+        CssValue::Keyword(text) if text.contains("var(") => Some(text.clone()),
+        _ => None,
+    };
     let resolved;
-    let decl = if let CssValue::Var(_, _) = &decl.value {
-        resolved = resolve_var_in_decl(decl, dom, node_id, node_cp, ancestors_cp);
-        &resolved
-    } else if has_nested_var(decl) {
-        resolved = resolve_nested_var_decl(decl, dom, node_id, node_cp, ancestors_cp);
+    let decl = if let Some(text) = text {
+        let text = resolve_nested_vars(&text, dom, node_id, node_cp, ancestors_cp);
+        let wide = text.as_deref().is_none_or(custom_property_is_wide_keyword);
+        if let Some(parts) = text.as_deref().filter(|_| !wide)
+            .and_then(|text| crate::css::expand_resolved(&decl.property, text))
+        {
+            for part in &parts {
+                apply_decl_with_vars(
+                    style, part, parent_style, dom, node_id, node_cp, ancestors_cp, parent_fs, root_fs, set_flags,
+                );
+            }
+            return;
+        }
+        let value = match text {
+            Some(text) if !wide => crate::css::parse_value(&decl.property, &text),
+            // A missing variable makes the declaration behave like `unset`.
+            text => CssValue::Keyword(text.map_or(String::from("unset"), |text| text.trim().to_ascii_lowercase())),
+        };
+        resolved = Declaration { property: decl.property.clone(), value, important: decl.important };
         &resolved
     } else {
         decl
     };
+    if let Some(keyword) = wide_keyword(&decl.value) {
+        apply_wide_keyword(style, &decl.property, keyword, parent_style, dom.tag(node_id), set_flags);
+        return;
+    }
     if let (Property::Content, CssValue::Keyword(raw)) = (&decl.property, &decl.value) {
         (style.content, style.content_url) = parse_generated_content(raw, Some((dom, node_id)));
         return;
     }
-    // A later inherited value cancels any earlier explicit value. Update
+    *set_flags |= decl_set_flag(&decl.property);
+    apply_declaration(style, decl, parent_style, parent_fs, root_fs);
+}
+
+fn apply_wide_keyword(
+    style: &mut ComputedStyle,
+    property: &Property,
+    keyword: WideKeyword,
+    parent: Option<&ComputedStyle>,
+    tag: Option<Tag>,
+    set_flags: &mut u32,
+) {
+    if matches!(property, Property::Font | Property::FontDetails) {
+        let parts: &[Property] = if *property == Property::Font { &[Property::FontSize] } else {
+            &[Property::FontFamily, Property::FontWeight, Property::FontStyle, Property::FontVariant, Property::LineHeight]
+        };
+        for part in parts {
+            apply_wide_keyword(style, part, keyword, parent, tag, set_flags);
+        }
+        return;
+    }
+    // Both the browser's own style and the initial values are rarely needed.
+    let (origin, origin_flags) = match tag {
+        Some(tag) if keyword == WideKeyword::Revert => ua_style_and_flags(tag),
+        _ => (default_style(), 0),
+    };
+    let early = SET_FONT_SIZE | SET_WRITING_MODE | SET_DIRECTION;
+    if *property == Property::All {
+        reset_all(style, keyword, parent, &origin);
+        let set = if keyword == WideKeyword::Initial { !0 } else { origin_flags | SET_TEXT_DECO };
+        *set_flags = *set_flags & early | set & !early;
+        return;
+    }
+    let flag = decl_set_flag(property);
+    let inherits = match keyword {
+        WideKeyword::Initial => false,
+        WideKeyword::Inherit => true,
+        WideKeyword::Unset => is_inherited(property),
+        WideKeyword::Revert => is_inherited(property) && origin_flags & flag == 0,
+    };
+    if !inherits {
+        *set_flags |= flag;
+        copy_property(style, &origin, property);
+        return;
+    }
+    // A later inherited value cancels any earlier explicit one. Update
     // immediately for em units and pseudo-elements, and repeat in DOM order
     // for children created before their parents.
-    let flag = decl_set_flag(&decl.property);
-    if flag & (SET_VISIBILITY | SET_FONT_SIZE | SET_FONT_FAMILY | SET_FONT_WEIGHT
-        | SET_FONT_STYLE | SET_FONT_VARIANT | SET_LINE_HEIGHT) != 0
-        && (matches!(decl.value, CssValue::Inherit)
-            || matches!(&decl.value, CssValue::Keyword(k) if k == "unset"))
-    {
+    if is_inherited(property) {
         *set_flags &= !flag;
-        if let Some(parent) = parent_style {
-            inherit_unset(style, parent, !flag);
-            return;
-        }
     } else {
         *set_flags |= flag;
     }
-    apply_declaration(style, decl, parent_style, parent_fs, root_fs);
+    style.inherit_position |= *property == Property::Position;
+    if let Some(parent) = parent {
+        copy_property(style, parent, property);
+    }
 }
 
 fn apply_custom_props_from_decls(

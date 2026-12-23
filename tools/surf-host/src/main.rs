@@ -25,7 +25,7 @@ use eframe::egui;
 use libwebview::inline_svg::{apply_svg_inherited_color, raster_target};
 use minifb::{Key, KeyRepeat, MouseButton, MouseMode, Window, WindowOptions};
 use std::collections::hash_map::DefaultHasher;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::net::{TcpListener, TcpStream};
@@ -2195,6 +2195,10 @@ fn main() {
                         wv.relayout();
                     }
                 }
+                // Scripts wait for the images they insert.
+                if live::enabled() && waited / 1500 != (waited + step) / 1500 {
+                    refresh_graphics(&mut wv, &current_url, args.image_backend, height as i32 + 768);
+                }
                 // A timer can insert or navigate a frame. Attach it before
                 // the next callback so the document and its handlers are live.
                 if load_iframe_snapshots(&mut wv, &current_url, args.js_enabled,
@@ -2213,6 +2217,12 @@ fn main() {
             }
             // Final relayout after timers
             wv.relayout();
+            let bottom = if args.fullpage || args.bottom || args.audit_scroll || args.y_range.is_some() {
+                i32::MAX
+            } else {
+                height as i32 + 768
+            };
+            refresh_graphics(&mut wv, &current_url, args.image_backend, bottom);
             if load_iframe_snapshots(
                 &mut wv,
                 &current_url,
@@ -4513,6 +4523,27 @@ fn reconstruct_inline_svg(attrs: &[(String,String)], inner: &str) -> String {
     svg_markup
 }
 
+thread_local! {
+    /// Markup and size of the inline graphics that are up to date.
+    static DRAWN_SVGS: std::cell::RefCell<HashMap<usize, (String, Option<(u32, u32)>)>> = Default::default();
+}
+
+/// Load what scripts added or restyled after the page itself had loaded.
+fn refresh_graphics(wv: &mut libwebview::WebView, base_url: &str, image_backend: ImageBackend, bottom: i32) {
+    let mut changed = rasterize_inline_svgs(wv, base_url, image_backend);
+    for image in start_image_loading(wv, base_url, image_backend).drain() {
+        let y = wv.node_bounds(image.node_id).map_or(image.priority_y, |bounds| bounds.1);
+        if y <= bottom || y == i32::MAX {
+            wv.add_image(&image.src_attr, image.pixels, image.width, image.height);
+            wv.image_finished(&image.src_attr);
+            changed = true;
+        }
+    }
+    if changed {
+        wv.relayout();
+    }
+}
+
 fn rasterize_inline_svgs(
     wv: &mut libwebview::WebView,
     base_url: &str,
@@ -4565,6 +4596,13 @@ fn rasterize_inline_svgs(
         }
 
         let target = raster_target(wv, *node_id);
+        let state = (svg_markup.clone(), target);
+        if DRAWN_SVGS.with_borrow(|drawn| drawn.get(node_id) == Some(&state))
+            && wv.has_decoded_image(&format!("__svg_{node_id}__"))
+        {
+            continue;
+        }
+        DRAWN_SVGS.with_borrow_mut(|drawn| drawn.insert(*node_id, state));
         if let Some((pixels, w, h)) = decode_svg_at_size(svg_markup.as_bytes(), image_backend, target) {
             // Key format: __svg_<node_id>__ — must match svg_inline_key() in layout/mod.rs
             let key = format!("__svg_{}__", node_id);
@@ -4657,7 +4695,7 @@ fn start_image_loading(
             }
 
             if let Some(src) = dom.image_url(i) {
-                if src.is_empty() || src.starts_with("data:") {
+                if src.is_empty() || src.starts_with("data:") || wv.has_decoded_image(&src) {
                     continue;
                 }
                 if !seen.insert(src.to_string()) {
@@ -4695,7 +4733,7 @@ fn start_image_loading(
                 libwebview::style::BackgroundImageVal::Url(src) if !src.is_empty() => src,
                 _ => continue,
             };
-            if bg_src.starts_with("data:") {
+            if bg_src.starts_with("data:") || wv.has_decoded_image(bg_src) {
                 continue;
             }
             if !seen.insert(bg_src.clone()) {

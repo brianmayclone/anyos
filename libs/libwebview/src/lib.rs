@@ -5930,6 +5930,10 @@ impl WebView {
         self.last_render_scroll_y = render_scroll_y;
     }
 
+    pub(crate) fn resolve_variables(&self, node: usize, text: &str) -> Option<String> {
+        self.style_reuse.resolve_variables(self.dom()?, node, text)
+    }
+
     fn resolved_style_cache_matches_dom(&self, dom: &dom::Dom) -> bool {
         self.resolved_styles_cache.len() == dom.nodes.len()
             && self.resolved_pseudo_styles.before.len() == dom.nodes.len()

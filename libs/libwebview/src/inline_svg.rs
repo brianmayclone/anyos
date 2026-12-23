@@ -257,8 +257,75 @@ impl PaintKey {
 /// Add matched solid paints to the original XML without round-tripping path
 /// data, mixed-case attribute names or entity references through HTML.
 pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
+    let svg = resolve_variables(view, root, svg);
+    apply_matched_paints(view, root, svg)
+}
+
+/// Replace `var()` in attributes by the values the document gives them.
+/// References without a value stay as they are.
+fn resolve_variables(view: &WebView, root: usize, svg: String) -> String {
+    if !svg.contains("var(") {
+        return svg;
+    }
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = &svg[..];
+    while let Some(start) = rest.find("var(") {
+        let mut open = 0;
+        let Some(end) = rest[start..].bytes().position(|byte| {
+            open += match byte { b'(' => 1, b')' => -1, _ => 0 };
+            open == 0 && byte == b')'
+        }) else {
+            break;
+        };
+        let reference = &rest[start..start + end + 1];
+        out.push_str(&rest[..start]);
+        match view.resolve_variables(root, reference) {
+            Some(value) => escape_xml(value.trim(), &mut out),
+            None => out.push_str(reference),
+        }
+        rest = &rest[start + end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Where the value of an attribute is in the text of a start tag.
+fn attribute_value(tag: &str, wanted: &str) -> Option<(usize, usize)> {
+    let bytes = tag.as_bytes();
+    let mut pos = 0;
+    while pos < bytes.len() {
+        while bytes.get(pos).is_some_and(|b| b.is_ascii_whitespace() || *b == b'/') {
+            pos += 1;
+        }
+        let name = pos;
+        while bytes.get(pos).is_some_and(|b| !b.is_ascii_whitespace() && !matches!(b, b'=' | b'/' | b'>')) {
+            pos += 1;
+        }
+        let found = tag[name..pos].eq_ignore_ascii_case(wanted);
+        while bytes.get(pos).is_some_and(u8::is_ascii_whitespace) {
+            pos += 1;
+        }
+        if bytes.get(pos) != Some(&b'=') {
+            if pos == name { return None; }
+            continue;
+        }
+        pos += 1;
+        while bytes.get(pos).is_some_and(u8::is_ascii_whitespace) {
+            pos += 1;
+        }
+        let quote = bytes.get(pos).copied().filter(|b| matches!(b, b'"' | b'\''))?;
+        let start = pos + 1;
+        let end = start + bytes[start..].iter().position(|b| *b == quote)?;
+        if found {
+            return Some((start, end));
+        }
+        pos = end + 1;
+    }
+    None
+}
+
+fn apply_matched_paints(view: &WebView, root: usize, svg: String) -> String {
     use crate::dom::{Attr, Dom, NodeType, Tag};
-    use core::fmt::Write;
     const LIMIT: usize = 256 * 1024;
     let Some(css) = view.prepared_stylesheets.as_ref() else {
         return svg;
@@ -358,7 +425,7 @@ pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
             value: name,
         });
         let id = dom.add_node(NodeType::Element { tag, attrs }, parent);
-        slots.push(slot);
+        slots.push((slot, pos));
         if !closed {
             parent = Some(id);
             depth += 1;
@@ -367,8 +434,8 @@ pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
     if depth != 0 {
         return svg;
     }
-    let mut out = String::new();
-    let mut prev = 0;
+    // Ranges of the original text with their replacements.
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
     let mut remaining = LIMIT - svg.len();
     use crate::css::{CssValue, Property};
     // The standalone SVG parser cannot see the HTML control's paint.
@@ -389,11 +456,22 @@ pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
                 }
                 continue;
             }
-            if local.is_some() || dom.attr(id, attr).is_some() {
+            // Presentation attributes rank below every rule of the page.
+            let present = dom.attr(id, attr).is_some();
+            if local.is_some() || (present && paints[index].is_none()) {
                 continue;
             }
             let paint = match paints[index] {
                 None | Some(CssValue::Inherit) if id == start => inherited[index].as_ref(),
+                other => other,
+            };
+            let resolved;
+            let paint = match paint {
+                Some(CssValue::Keyword(text)) if text.contains("var(") => {
+                    let property = if index == 0 { Property::SvgFill } else { Property::SvgStroke };
+                    resolved = view.resolve_variables(root, text).map(|text| crate::css::parse_value(&property, &text));
+                    resolved.as_ref()
+                }
                 other => other,
             };
             let color;
@@ -410,14 +488,24 @@ pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
                 return svg;
             };
             remaining = left;
-            let slot = slots[id - start];
-            out.push_str(&svg[prev..slot]);
-            let _ = write!(out, " {attr}=\"{value}\"");
-            prev = slot;
+            let (slot, end) = slots[id - start];
+            if !present {
+                edits.push((slot, slot, alloc::format!(" {attr}=\"{value}\"")));
+            } else if let Some((from, to)) = attribute_value(&svg[slot..end], attr) {
+                edits.push((slot + from, slot + to, String::from(value)));
+            }
         }
     }
-    if prev == 0 {
+    if edits.is_empty() {
         return svg;
+    }
+    edits.sort_by_key(|edit| edit.0);
+    let mut out = String::with_capacity(svg.len() + 64);
+    let mut prev = 0;
+    for (from, to, text) in &edits {
+        out.push_str(&svg[prev..*from]);
+        out.push_str(text);
+        prev = *to;
     }
     out.push_str(&svg[prev..]);
     out
@@ -669,7 +757,7 @@ mod tests {
     }
 
     #[test]
-    fn inline_paths_match_document_css_without_overwriting_local_paints() {
+    fn inline_paths_match_document_css_over_presentation_attributes() {
         let mut view = WebView::new_headless(400, 200);
         let svg = r#"<svg class="icon" viewBox="0 0 24 24"><g class="row">
             <path class="a"/><path class="b"/><path class="a" fill="none"/>
@@ -696,10 +784,27 @@ mod tests {
                 "<path class=\"b\"/>",
                 "<path fill=\"#8dc63f\" class=\"b\"/>",
                 1,
-            );
+            )
+            .replacen("fill=\"none\"", "fill=\"#f26522\"", 1);
         assert_eq!(apply_svg_paints(&view, id, svg.into()), expected);
         let big = alloc::format!("{svg}{}", " ".repeat(256 * 1024 - svg.len()));
         assert_eq!(apply_svg_paints(&view, id, big.clone()), big);
+    }
+
+    #[test]
+    fn inline_svg_takes_variables_from_the_document() {
+        let mut view = WebView::new_headless(400, 200);
+        let svg = r#"<svg viewBox="0 0 1 1"><path fill="var(--logo)"/><path fill="var(--none, #123456)"/><path class="b" stroke='red'/></svg>"#;
+        view.set_html_no_js(&alloc::format!(
+            "<style>.dark{{--logo:var(--base);--base:#ffffff}} .b{{stroke:var(--logo)}}</style><div class=dark>{svg}</div>"
+        ));
+        view.relayout();
+        let dom = view.dom().unwrap();
+        let id = (0..dom.nodes.len()).find(|&n| dom.tag(n) == Some(crate::dom::Tag::Svg)).unwrap();
+        assert_eq!(
+            apply_svg_paints(&view, id, svg.into()),
+            r##"<svg viewBox="0 0 1 1"><path fill="#ffffff"/><path fill="#123456"/><path class="b" stroke='#ffffff'/></svg>"##
+        );
     }
 
     #[test]

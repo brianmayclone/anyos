@@ -1,110 +1,35 @@
-fn expand_border_shorthand(value_str: &str) -> Vec<Declaration> {
-    let mut decls = Vec::new();
-    let raw_parts: Vec<&str> = value_str.split_whitespace().collect();
-    let parts = reassemble_var_parts(&raw_parts);
-    let mut width_val: Option<CssValue> = None;
-    let mut style_val: Option<CssValue> = None;
-    let mut color_val: Option<CssValue> = None;
-    for part in &parts {
+/// Width, style and color in any order; what is missing is reset.
+fn line_shorthand(value: &str) -> [CssValue; 3] {
+    let (mut width, mut style, mut color) = (None, None, None);
+    for part in split_top_level_whitespace(value) {
         let lower = to_ascii_lower(part);
-        if matches!(
-            lower.as_str(),
-            "solid"
-                | "dashed"
-                | "dotted"
-                | "double"
-                | "groove"
-                | "ridge"
-                | "inset"
-                | "outset"
-                | "hidden"
-        ) {
-            style_val = Some(CssValue::Keyword(lower));
-        } else if lower == "currentcolor" {
-            color_val = Some(CssValue::CurrentColor);
-        } else if lower.starts_with("var(") {
-            if border_var_looks_like_width(part) && width_val.is_none() {
-                width_val = Some(parse_var_value(&Property::BorderWidth, part));
-            } else {
-                color_val = Some(parse_var_value(&Property::BorderColor, part));
-            }
-        } else if let Some(c) = try_parse_color(part) {
-            color_val = Some(CssValue::Color(c));
-        } else if let Some(c) = named_color(&lower) {
-            color_val = Some(CssValue::Color(c));
-        } else if let Some(dim) = try_parse_dimension(part) {
-            width_val = Some(dim);
-        } else if matches!(lower.as_str(), "thin" | "medium" | "thick") {
-            width_val = Some(CssValue::Keyword(lower));
-        } else if lower == "none" {
-            style_val = Some(CssValue::None);
-            width_val = Some(CssValue::Length(0, Unit::Px));
+        match lower.as_str() {
+            "none" => style = Some(CssValue::None),
+            "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset" | "hidden" | "auto" =>
+                style = Some(CssValue::Keyword(lower)),
+            "thin" | "medium" | "thick" => width = Some(CssValue::Keyword(lower)),
+            _ => match parse_property_value_ast(&Property::BorderColor, part) {
+                found @ (CssValue::Color(_) | CssValue::CurrentColor) => color = Some(found),
+                found @ (CssValue::Length(..) | CssValue::Calc(..) | CssValue::Number(0) | CssValue::ViewportMath(_)) =>
+                    width = Some(found),
+                _ => {}
+            },
         }
     }
-    if let Some(ref sv) = style_val {
-        decls.push(Declaration {
-            property: Property::BorderStyle,
-            value: sv.clone(),
-            important: false,
-        });
-    }
-    if let Some(ref cv) = color_val {
-        decls.push(Declaration {
-            property: Property::BorderColor,
-            value: cv.clone(),
-            important: false,
-        });
-    }
-    if let Some(ref wv) = width_val {
-        decls.push(Declaration {
-            property: Property::BorderWidth,
-            value: wv.clone(),
-            important: false,
-        });
-    }
-    for side_w in &[
-        Property::BorderTopWidth,
-        Property::BorderRightWidth,
-        Property::BorderBottomWidth,
-        Property::BorderLeftWidth,
-    ] {
-        if let Some(ref wv) = width_val {
-            decls.push(Declaration {
-                property: side_w.clone(),
-                value: wv.clone(),
-                important: false,
-            });
-        }
-    }
-    for side_s in &[
-        Property::BorderTopStyle,
-        Property::BorderRightStyle,
-        Property::BorderBottomStyle,
-        Property::BorderLeftStyle,
-    ] {
-        if let Some(ref sv) = style_val {
-            decls.push(Declaration {
-                property: side_s.clone(),
-                value: sv.clone(),
-                important: false,
-            });
-        }
-    }
-    for side_c in &[
-        Property::BorderTopColor,
-        Property::BorderRightColor,
-        Property::BorderBottomColor,
-        Property::BorderLeftColor,
-    ] {
-        if let Some(ref cv) = color_val {
-            decls.push(Declaration {
-                property: side_c.clone(),
-                value: cv.clone(),
-                important: false,
-            });
-        }
-    }
-    decls
+    let style = style.unwrap_or(CssValue::None);
+    // Without a style there is no line, whatever its width.
+    let width = if style == CssValue::None {
+        CssValue::Length(0, Unit::Px)
+    } else {
+        width.unwrap_or_else(|| CssValue::Keyword(String::from("medium")))
+    };
+    [width, style, color.unwrap_or(CssValue::CurrentColor)]
+}
+
+fn expand_border_shorthand(value_str: &str) -> Vec<Declaration> {
+    let [width, style, color] = line_shorthand(value_str);
+    [(Property::BorderStyle, style), (Property::BorderColor, color), (Property::BorderWidth, width)]
+        .map(|(property, value)| Declaration { property, value, important: false }).into()
 }
 
 fn expand_background_shorthand(value_str: &str) -> Vec<Declaration> {
@@ -305,166 +230,13 @@ fn expand_border_side_shorthand(
     style_prop: Property,
     color_prop: Property,
 ) -> Vec<Declaration> {
-    let mut decls = Vec::new();
-    let raw_parts: Vec<&str> = value_str.split_whitespace().collect();
-    let parts = reassemble_var_parts(&raw_parts);
-    for part in &parts {
-        let lower = to_ascii_lower(part);
-        if matches!(
-            lower.as_str(),
-            "solid"
-                | "dashed"
-                | "dotted"
-                | "double"
-                | "groove"
-                | "ridge"
-                | "inset"
-                | "outset"
-                | "hidden"
-        ) {
-            decls.push(Declaration {
-                property: style_prop.clone(),
-                value: CssValue::Keyword(lower),
-                important: false,
-            });
-        } else if lower == "none" {
-            decls.push(Declaration {
-                property: style_prop.clone(),
-                value: CssValue::None,
-                important: false,
-            });
-            decls.push(Declaration {
-                property: width_prop.clone(),
-                value: CssValue::Length(0, Unit::Px),
-                important: false,
-            });
-        } else if lower == "currentcolor" {
-            decls.push(Declaration {
-                property: color_prop.clone(),
-                value: CssValue::CurrentColor,
-                important: false,
-            });
-        } else if lower.starts_with("var(") {
-            if border_var_looks_like_width(part) {
-                decls.push(Declaration {
-                    property: width_prop.clone(),
-                    value: parse_var_value(&width_prop, part),
-                    important: false,
-                });
-            } else {
-                decls.push(Declaration {
-                    property: color_prop.clone(),
-                    value: parse_var_value(&color_prop, part),
-                    important: false,
-                });
-            }
-        } else if let Some(c) = try_parse_color(part) {
-            decls.push(Declaration {
-                property: color_prop.clone(),
-                value: CssValue::Color(c),
-                important: false,
-            });
-        } else if let Some(c) = named_color(&lower) {
-            decls.push(Declaration {
-                property: color_prop.clone(),
-                value: CssValue::Color(c),
-                important: false,
-            });
-        } else if let Some(dim) = try_parse_dimension(part) {
-            decls.push(Declaration {
-                property: width_prop.clone(),
-                value: dim,
-                important: false,
-            });
-        } else if matches!(lower.as_str(), "thin" | "medium" | "thick") {
-            decls.push(Declaration {
-                property: width_prop.clone(),
-                value: CssValue::Keyword(lower),
-                important: false,
-            });
-        }
-    }
-    decls
-}
-
-fn border_var_looks_like_width(part: &str) -> bool {
-    let mut s = part.trim();
-    if s.len() >= 4 && s[..4].eq_ignore_ascii_case("var(") {
-        s = &s[4..];
-    }
-    if let Some(comma) = s.find(',') {
-        s = &s[..comma];
-    }
-    let name = to_ascii_lower(s.trim().trim_end_matches(')').trim());
-    if name.contains("color")
-        || name.contains("colour")
-        || name.contains("foreground")
-        || name.contains("background")
-        || name.contains("accent")
-    {
-        return false;
-    }
-    name.contains("width")
-        || name.contains("size")
-        || name.contains("thickness")
-        || name.contains("border-sm")
-        || name.contains("border-md")
-        || name.contains("border-lg")
-        || (name.contains("border") && !name.contains("radius"))
+    let [width, style, color] = line_shorthand(value_str);
+    [(style_prop, style), (color_prop, color), (width_prop, width)]
+        .map(|(property, value)| Declaration { property, value, important: false }).into()
 }
 
 fn expand_outline_shorthand(value_str: &str) -> Vec<Declaration> {
-    let mut decls = Vec::new();
-    let parts: Vec<&str> = value_str.split_whitespace().collect();
-    for part in &parts {
-        let lower = to_ascii_lower(part);
-        if matches!(
-            lower.as_str(),
-            "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset"
-        ) {
-            decls.push(Declaration {
-                property: Property::OutlineStyle,
-                value: CssValue::Keyword(lower),
-                important: false,
-            });
-        } else if lower == "none" {
-            decls.push(Declaration {
-                property: Property::OutlineStyle,
-                value: CssValue::None,
-                important: false,
-            });
-            decls.push(Declaration {
-                property: Property::OutlineWidth,
-                value: CssValue::Length(0, Unit::Px),
-                important: false,
-            });
-        } else if let Some(c) = try_parse_color(part) {
-            decls.push(Declaration {
-                property: Property::OutlineColor,
-                value: CssValue::Color(c),
-                important: false,
-            });
-        } else if let Some(c) = named_color(&lower) {
-            decls.push(Declaration {
-                property: Property::OutlineColor,
-                value: CssValue::Color(c),
-                important: false,
-            });
-        } else if let Some(dim) = try_parse_dimension(part) {
-            decls.push(Declaration {
-                property: Property::OutlineWidth,
-                value: dim,
-                important: false,
-            });
-        } else if matches!(lower.as_str(), "thin" | "medium" | "thick") {
-            decls.push(Declaration {
-                property: Property::OutlineWidth,
-                value: CssValue::Keyword(lower),
-                important: false,
-            });
-        }
-    }
-    decls
+    expand_border_side_shorthand(value_str, Property::OutlineWidth, Property::OutlineStyle, Property::OutlineColor)
 }
 
 fn expand_text_decoration_shorthand(value_str: &str) -> Vec<Declaration> {

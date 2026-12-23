@@ -473,6 +473,12 @@ pub enum Property {
     ScrollBehavior,
     Resize,
     ObjectPosition,
+    /// Every property but font size and writing mode, which come first.
+    All,
+    /// A `font` shorthand with variables, for the font size only.
+    Font,
+    /// The same shorthand for everything else.
+    FontDetails,
     CustomProperty(String),
 }
 

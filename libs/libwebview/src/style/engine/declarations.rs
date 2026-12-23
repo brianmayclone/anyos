@@ -1462,26 +1462,26 @@ pub fn apply_declaration(
             );
         }
         // Per-side border colors
-        Property::BorderTopColor => {
-            if let CssValue::Color(c) = decl.value {
-                style.border_top.color = c;
-            }
-        }
-        Property::BorderRightColor => {
-            if let CssValue::Color(c) = decl.value {
-                style.border_right.color = c;
-            }
-        }
-        Property::BorderBottomColor => {
-            if let CssValue::Color(c) = decl.value {
-                style.border_bottom.color = c;
-            }
-        }
-        Property::BorderLeftColor => {
-            if let CssValue::Color(c) = decl.value {
-                style.border_left.color = c;
-            }
-        }
+        Property::BorderTopColor => match decl.value {
+            CssValue::Color(c) => style.border_top.color = c,
+            CssValue::CurrentColor => style.border_top.color = style.color,
+            _ => {}
+        },
+        Property::BorderRightColor => match decl.value {
+            CssValue::Color(c) => style.border_right.color = c,
+            CssValue::CurrentColor => style.border_right.color = style.color,
+            _ => {}
+        },
+        Property::BorderBottomColor => match decl.value {
+            CssValue::Color(c) => style.border_bottom.color = c,
+            CssValue::CurrentColor => style.border_bottom.color = style.color,
+            _ => {}
+        },
+        Property::BorderLeftColor => match decl.value {
+            CssValue::Color(c) => style.border_left.color = c,
+            CssValue::CurrentColor => style.border_left.color = style.color,
+            _ => {}
+        },
         // Per-side border styles
         Property::BorderTopStyle => {
             style.border_top.style = resolve_border_style_val(&decl.value);
@@ -2266,7 +2266,7 @@ pub fn apply_declaration(
             }
         }
         // GridTemplate shorthand is expanded before reaching here.
-        Property::GridTemplate | Property::Grid => {}
+        Property::GridTemplate | Property::Grid | Property::All | Property::Font | Property::FontDetails => {}
         Property::GridAutoColumns => {
             if let Some(tracks) = decode_auto_tracks(&decl.value, TrackUnits { font_size: style.font_size, root_font_size: root_fs }) {
                 style.grid_auto_columns = tracks;

@@ -897,6 +897,16 @@ fn leaves_svg(tag: Tag) -> bool {
         )
 }
 
+/// https://html.spec.whatwg.org/#adjust-svg-attributes
+fn adjust_svg_attributes(attrs: &mut [Attr]) {
+    for attr in attrs {
+        let name = crate::inline_svg::attribute_name(&attr.name);
+        if name != attr.name {
+            attr.name = String::from(name);
+        }
+    }
+}
+
 /// Insert a start tag that belongs to SVG content. False for all others.
 fn insert_svg_child(
     dom: &mut Dom,
@@ -914,7 +924,8 @@ fn insert_svg_child(
         }
         return false;
     }
-    let attrs = core::mem::take(attrs);
+    let mut attrs = core::mem::take(attrs);
+    adjust_svg_attributes(&mut attrs);
     let id = dom.add_node(NodeType::Element { tag, attrs }, stack.last().copied());
     if !self_closing && stack.len() < 256 {
         stack.push(id);
@@ -1059,6 +1070,9 @@ pub fn parse(html: &str) -> Dom {
 
                 if insert_svg_child(&mut dom, &mut stack, tag, &mut dom_attrs, self_closing) {
                     continue;
+                }
+                if tag == Tag::Svg {
+                    adjust_svg_attributes(&mut dom_attrs);
                 }
 
                 // Handle structural tags
@@ -1388,6 +1402,9 @@ fn parse_fragment_inner(html: &str, context: Tag, mut comments: Option<&mut allo
 
                 if insert_svg_child(&mut dom, &mut stack, tag, &mut dom_attrs, self_closing) {
                     continue;
+                }
+                if tag == Tag::Svg {
+                    adjust_svg_attributes(&mut dom_attrs);
                 }
 
                 // Skip structural tags in fragments — flatten content.

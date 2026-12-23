@@ -15,7 +15,35 @@ fn append_declaration(decls: &mut Vec<Declaration>, name: &str, raw: &str, impor
         append_declaration(decls, "container-type", kind.trim(), important);
         return;
     }
-    let mut expanded = if name.eq_ignore_ascii_case("font") {
+    let lower = to_ascii_lower(raw.trim());
+    let wide = matches!(lower.as_str(), "initial" | "inherit" | "unset" | "revert" | "revert-layer");
+    let mut push = |property: Property, value: &str| {
+        decls.push(Declaration { property, value: CssValue::Keyword(String::from(value)), important });
+    };
+    if name.eq_ignore_ascii_case("all") {
+        if wide {
+            for property in [Property::FontSize, Property::WritingMode, Property::All] {
+                push(property, &lower);
+            }
+        }
+        return;
+    }
+    let is_font = name.eq_ignore_ascii_case("font");
+    if is_font && wide {
+        for property in [
+            Property::FontSize, Property::FontFamily, Property::FontWeight, Property::FontStyle, Property::FontVariant,
+            Property::LineHeight,
+        ] {
+            push(property, &lower);
+        }
+        return;
+    }
+    if is_font && lower.contains("var(") {
+        push(Property::Font, raw);
+        push(Property::FontDetails, raw);
+        return;
+    }
+    let mut expanded = if is_font {
         expand_font_shorthand(raw)
     } else {
         let Some(property) = parse_property(name) else {
@@ -27,6 +55,11 @@ fn append_declaration(decls: &mut Vec<Declaration>, name: &str, raw: &str, impor
                 property,
                 important,
             });
+            return;
+        }
+        // Values with variables are only known on the element.
+        if wide || lower.contains("var(") {
+            push(property, if wide { &lower } else { raw });
             return;
         }
         expand_shorthand(property, raw)
@@ -117,4 +150,17 @@ fn lower_property_value_ast(property: &Property, value: &CssValueAst) -> CssValu
     }
 
     parse_value(property, &value.raw)
+}
+
+/// The longhands of a shorthand whose variables have been replaced.
+pub(crate) fn expand_resolved(property: &Property, value: &str) -> Option<Vec<Declaration>> {
+    match property {
+        Property::Font | Property::FontDetails => {
+            let mut decls = expand_font_shorthand(value);
+            decls.retain(|decl| (decl.property == Property::FontSize) == (*property == Property::Font));
+            Some(decls)
+        }
+        property if is_expandable_shorthand(property) => Some(expand_shorthand(property.clone(), value)),
+        _ => None,
+    }
 }

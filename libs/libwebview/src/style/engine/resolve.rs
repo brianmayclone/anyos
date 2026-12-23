@@ -331,6 +331,9 @@ fn resolve_styles_prepared_impl(
             if set_flags & SET_OVERFLOW_WRAP == 0 {
                 style.overflow_wrap = parent.overflow_wrap;
             }
+            style.text_indent = parent.text_indent;
+            style.tab_size = parent.tab_size;
+            style.text_shadows.clone_from(&parent.text_shadows);
         }
 
         // Bullets of nested lists change with their depth.
@@ -1351,19 +1354,15 @@ fn custom_property_value_to_string(value: &CssValue) -> Option<String> {
                 Some(format!("#{:02x}{:02x}{:02x}{:02x}", r, g, b, a))
             }
         }
-        CssValue::Length(v, unit) => Some(format!("{}{}", v, unit_suffix(*unit))),
-        CssValue::Percentage(v) => Some(format!("{}%", v / 100)),
-        CssValue::Number(v) => Some(v.to_string()),
+        CssValue::Length(v, unit) => Some(format!("{}{}", *v as f32 / 100.0, unit_suffix(*unit))),
+        CssValue::Percentage(v) => Some(format!("{}%", *v as f32 / 100.0)),
+        CssValue::Number(v) => Some(format!("{}", *v as f32 / 100.0)),
         CssValue::Auto => Some(String::from("auto")),
         CssValue::None => Some(String::from("none")),
         CssValue::Inherit => Some(String::from("inherit")),
         CssValue::CurrentColor => Some(String::from("currentColor")),
         CssValue::Calc(px, pct) => {
-            if *pct == 0 {
-                Some(format!("{}px", px))
-            } else {
-                Some(format!("calc({}px + {}%)", px, pct / 100))
-            }
+            Some(format!("calc({}px + {}%)", *px as f32 / 100.0, *pct as f32 / 100.0))
         }
         CssValue::Var(name, fallback) => {
             let mut out = String::from("var(");
@@ -1435,362 +1434,76 @@ fn lookup_custom_property<'a>(
         }
         cur = dom.nodes.get(pid).and_then(|node| node.parent);
     }
-    fallback_custom_property(name)
+    None
 }
 
-fn custom_property_is_unset_keyword(value: &str) -> bool {
-    let trimmed = value.trim();
-    trimmed.eq_ignore_ascii_case("initial")
-        || trimmed.eq_ignore_ascii_case("unset")
-        || trimmed.eq_ignore_ascii_case("revert")
-        || trimmed.eq_ignore_ascii_case("revert-layer")
+fn custom_property_is_wide_keyword(value: &str) -> bool {
+    ["initial", "inherit", "unset", "revert", "revert-layer"].iter().any(|word| value.trim().eq_ignore_ascii_case(word))
 }
 
-fn fallback_custom_property(name: &str) -> Option<&'static str> {
-    match name {
-        "--base" | "--text-black" | "--surface-black" | "--global-black" => Some("#333333"),
-        "--black" => Some("#000000"),
-        "--white" | "--global-white" | "--background-primary" | "--text-on-color-white" => {
-            Some("#ffffff")
-        }
-        "--background" | "--background-light" | "--surface-gray-10" => Some("#eeeeef"),
-        "--surface-gray-20" | "--border-bg" | "--border-medium" => Some("#e0e0e0"),
-        "--surface-gray-30" | "--text-muted" => Some("#666666"),
-        "--surface-brand" | "--text-brand" | "--border-brand" | "--primary" => Some("#ee001c"),
-        "--text-link" => Some("#156fbc"),
-        "--font-weight-bold" => Some("700"),
-        "--font-weight-bolder" => Some("800"),
-        "--font-weight-black" => Some("900"),
-        "--font-letter-spacing" | "--font-letter-spacing-p" | "--font-letter-spacing-caps" => {
-            Some("0")
-        }
-        "--font-family-headline"
-        | "--font-family-inter-tight"
-        | "--website-font"
-        | "--website-paragraph" => Some("Arial"),
-        "--label-font" | "--label-font-family" | "--button-label-font-family" => {
-            Some("Gotham XNarrow, Avenir Next Condensed, sans-serif-condensed, Arial Narrow, Arial Nova, sans-serif")
-        }
-        "--nav-btn-font-size" | "--nav-btn-mobile-font-size" => Some("15px"),
-        "--nav-btn-line-height" => Some("3.2"),
-        "--nav-btn-narrow-line-height" | "--nav-btn-mobile-line-height" => Some("2.8"),
-        "--nav-btn-letter-spacing" | "--nav-btn-mobile-letter-spacing" => Some("0"),
-        "--text-xxs" | "--unified-text-xxs" => Some(".555rem"),
-        "--text-xs" | "--unified-text-xs" => Some(".666rem"),
-        "--text-sm" | "--unified-text-sm" => Some(".777rem"),
-        "--text-md" | "--unified-text-md" => Some(".888rem"),
-        "--text-base" | "--unified-text-base" => Some("1rem"),
-        "--text-lg" | "--unified-text-lg" => Some("1.125rem"),
-        "--text-xl" | "--unified-text-xl" => Some("1.222rem"),
-        "--text-xxl" | "--unified-text-xxl" => Some("1.5rem"),
-        "--headline-xxs" | "--unified-headline-xxs" => Some(".888rem"),
-        "--headline-xs" | "--unified-headline-xs" => Some("1rem"),
-        "--headline-sm" | "--unified-headline-sm" | "--headline-lg-mobile" => Some("1.222rem"),
-        "--headline-md" | "--unified-headline-md" => Some("1.555rem"),
-        "--headline-lg" | "--unified-headline-lg" => Some("1.777rem"),
-        "--headline-xl" | "--unified-headline-xl" => Some("2rem"),
-        "--headline-xxl" | "--unified-headline-xxl" => Some("3rem"),
-        "--line-height-default"
-        | "--line-height-text-xs"
-        | "--line-height-text-sm"
-        | "--line-height-text-md"
-        | "--line-height-text-lg"
-        | "--line-height-text-xl"
-        | "--line-height-text-xxl"
-        | "--txt-line-height-xs"
-        | "--txt-line-height-sm"
-        | "--txt-line-height-md"
-        | "--txt-line-height-lg"
-        | "--txt-line-height-xl"
-        | "--unified-line-height-base"
-        | "--unified-line-height-text-xxs"
-        | "--unified-line-height-text-xs"
-        | "--unified-line-height-text-sm"
-        | "--unified-line-height-text-md"
-        | "--unified-line-height-text-lg"
-        | "--unified-line-height-text-xl"
-        | "--unified-line-height-text-xxl" => Some("1.3"),
-        "--line-height-hl-xxs"
-        | "--line-height-hl-xs"
-        | "--line-height-hl-sm"
-        | "--line-height-hl-md"
-        | "--line-height-hl-lg"
-        | "--line-height-hl-xl"
-        | "--line-height-hl-xxl"
-        | "--unified-line-height-hl-xxs"
-        | "--unified-line-height-hl-xs"
-        | "--unified-line-height-hl-sm"
-        | "--unified-line-height-hl-md"
-        | "--unified-line-height-hl-lg"
-        | "--unified-line-height-hl-xl"
-        | "--unified-line-height-hl-xxl" => Some("1.2"),
-        "--spacing-xxs" => Some(".125rem"),
-        "--spacing-xs" => Some(".25rem"),
-        "--spacing-sm" => Some(".5rem"),
-        "--spacing-md" => Some("1rem"),
-        "--spacing-lg" => Some("1.5rem"),
-        "--spacing-xl" => Some("2rem"),
-        "--spacing-xxl" => Some("4rem"),
-        "--spacing" => Some(".25rem"),
-        "--container-xs" => Some("20rem"),
-        "--container-sm" => Some("24rem"),
-        "--container-md" => Some("28rem"),
-        "--container-lg" => Some("32rem"),
-        "--container-xl" => Some("36rem"),
-        "--container-2xl" => Some("42rem"),
-        "--container-3xl" => Some("48rem"),
-        "--container-4xl" => Some("56rem"),
-        "--container-5xl" => Some("64rem"),
-        "--container-6xl" => Some("72rem"),
-        "--container-7xl" => Some("80rem"),
-        "--scaling-factor-xxxs" => Some("27/40"),
-        "--scaling-factor-xxs" => Some("3/4"),
-        "--scaling-factor-xs" => Some("27/32"),
-        "--scaling-factor-sm" => Some("1"),
-        "--scaling-factor-base" => Some("9/8"),
-        "--scaling-factor-md" => Some("27/20"),
-        "--scaling-factor-lg" => Some("27/16"),
-        "--scaling-factor-xl" => Some("2/1"),
-        "--scaling-factor-xxl" => Some("9/4"),
-        "--scaling-factor-xxxl" => Some("27/8"),
-        "--baseline-down-04" => Some("calc(1rem * 27/40)"),
-        "--baseline-down-03" => Some("calc(1rem * 3/4)"),
-        "--baseline-down-02" => Some("calc(1rem * 27/32)"),
-        "--baseline-down-01" => Some("1rem"),
-        "--baseline" => Some("calc(1rem * 9/8)"),
-        "--baseline-up-01" => Some("calc(1rem * 27/20)"),
-        "--baseline-up-02" => Some("calc(1rem * 27/16)"),
-        "--baseline-up-03" => Some("calc(1rem * 2)"),
-        "--baseline-up-04" => Some("calc(1rem * 9/4)"),
-        "--baseline-up-05" => Some("calc(1rem * 27/8)"),
-        "--grid-spacing" | "--container-spacing" => Some("20px"),
-        "--column-gap" => Some("1.25rem"),
-        "--article-content-width" => Some("800px"),
-        "--full-content-width" | "--container-width" => Some("956px"),
-        "--border-sm" => Some("1px"),
-        _ => None,
-    }
-}
-
-/// Resolve var() references by walking the DOM parent chain.
-fn resolve_var_in_decl(
-    decl: &Declaration,
-    dom: &Dom,
-    node_id: NodeId,
-    node_cp: &[(String, String)],
-    ancestors_cp: &[Vec<(String, String)>],
-) -> Declaration {
-    if matches!(decl.value, CssValue::Var(_, _)) {
-        if let Some(value) = resolve_css_var_value(
-            &decl.value,
-            &decl.property,
-            dom,
-            node_id,
-            node_cp,
-            ancestors_cp,
-            0,
-        ) {
-            return Declaration {
-                property: decl.property.clone(),
-                value,
-                important: decl.important,
-            };
-        }
-    }
-    decl.clone()
-}
-
-fn resolve_css_var_value(
-    value: &CssValue,
-    property: &Property,
-    dom: &Dom,
-    node_id: NodeId,
-    node_cp: &[(String, String)],
-    ancestors_cp: &[Vec<(String, String)>],
-    depth: usize,
-) -> Option<CssValue> {
-    if depth > 8 {
-        return None;
-    }
-    match value {
-        CssValue::Var(name, fallback) => {
-            if let Some(val) = lookup_custom_property(name, node_cp, dom, node_id, ancestors_cp) {
-                if custom_property_is_unset_keyword(val) {
-                    return if let Some(fb) = fallback {
-                        resolve_css_var_value(
-                            fb,
-                            property,
-                            dom,
-                            node_id,
-                            node_cp,
-                            ancestors_cp,
-                            depth + 1,
-                        )
-                    } else {
-                        None
-                    };
-                }
-                let resolved_val = if val.contains("var(") {
-                    resolve_nested_vars(val, dom, node_id, node_cp, ancestors_cp)
-                } else {
-                    String::from(val)
-                };
-                let parsed = crate::css::parse_value(property, &resolved_val);
-                if matches!(parsed, CssValue::Var(_, _)) {
-                    resolve_css_var_value(
-                        &parsed,
-                        property,
-                        dom,
-                        node_id,
-                        node_cp,
-                        ancestors_cp,
-                        depth + 1,
-                    )
-                } else {
-                    Some(parsed)
-                }
-            } else if let Some(fb) = fallback {
-                if matches!(**fb, CssValue::Var(_, _)) {
-                    resolve_css_var_value(
-                        fb,
-                        property,
-                        dom,
-                        node_id,
-                        node_cp,
-                        ancestors_cp,
-                        depth + 1,
-                    )
-                } else {
-                    Some((**fb).clone())
-                }
-            } else {
-                None
-            }
-        }
-        other => Some(other.clone()),
-    }
-}
-
-/// Check if a declaration has nested var() inside a function value (e.g. rgb(R G B/var(--x,1))).
-fn has_nested_var(decl: &Declaration) -> bool {
-    if let CssValue::Keyword(ref s) = decl.value {
-        s.contains("var(")
-    } else {
-        false
-    }
-}
-
-/// Resolve nested var() references within a value string, e.g.
-/// "rgb(31 30 28/var(--tw-bg-opacity,1))" → "rgb(31 30 28/1)"
+/// Replace `var()` references within a value, e.g.
+/// "rgb(31 30 28/var(--tw-bg-opacity,1))" → "rgb(31 30 28/1)".
+/// None if a variable without a fallback is missing.
 fn resolve_nested_vars(
     value: &str,
     dom: &Dom,
     node_id: NodeId,
     node_cp: &[(String, String)],
     ancestors_cp: &[Vec<(String, String)>],
-) -> String {
-    // Bound recursive expansion of cyclic or repeatedly nested references.
-    resolve_nested_vars_inner(&mut 32, value, dom, node_id, node_cp, ancestors_cp)
+) -> Option<String> {
+    // Bound the expansion of cyclic or repeatedly nested references.
+    resolve_nested_vars_inner(&mut 512, 0, value, dom, node_id, node_cp, ancestors_cp)
 }
 
 fn resolve_nested_vars_inner(
     budget: &mut usize,
+    depth: usize,
     value: &str,
     dom: &Dom,
     node_id: NodeId,
     node_cp: &[(String, String)],
     ancestors_cp: &[Vec<(String, String)>],
-) -> String {
-    if *budget == 0 {
-        return String::new();
+) -> Option<String> {
+    if *budget == 0 || depth > 24 {
+        return None;
     }
     *budget -= 1;
     let mut result = String::with_capacity(value.len());
-    let bytes = value.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if i + 4 <= bytes.len() && &bytes[i..i + 4] == b"var(" {
-            // Find matching closing paren, respecting nesting
-            let start = i + 4;
-            let mut depth: u32 = 1;
-            let mut end = start;
-            while end < bytes.len() && depth > 0 {
-                if bytes[end] == b'(' {
-                    depth += 1;
-                }
-                if bytes[end] == b')' {
-                    depth -= 1;
-                }
-                if depth > 0 {
-                    end += 1;
-                }
-            }
-            let inner = &value[start..end]; // content between var( and )
-                                            // Split on first comma for fallback
-            let (var_name, fallback) = if let Some(comma) = inner.find(',') {
-                (inner[..comma].trim(), Some(inner[comma + 1..].trim()))
-            } else {
-                (inner.trim(), None)
-            };
-            // Look up the variable
-            if let Some(val) = lookup_custom_property(var_name, node_cp, dom, node_id, ancestors_cp)
-            {
-                let use_fallback = custom_property_is_unset_keyword(val);
-                if use_fallback {
-                    if let Some(fb) = fallback {
-                        let resolved_fb =
-                            resolve_nested_vars_inner(budget, fb, dom, node_id, node_cp, ancestors_cp);
-                        result.push_str(&resolved_fb);
-                    } else {
-                        let stop = (end + 1).min(bytes.len());
-                        result.push_str(&value[i..stop]);
-                    }
-                } else {
-                    let resolved_val = if val.contains("var(") {
-                        resolve_nested_vars_inner(budget, val, dom, node_id, node_cp, ancestors_cp)
-                    } else {
-                        String::from(val)
-                    };
-                    result.push_str(&resolved_val);
-                }
-            } else if let Some(fb) = fallback {
-                // Recursively resolve vars in fallback too
-                let resolved_fb = resolve_nested_vars_inner(budget, fb, dom, node_id, node_cp, ancestors_cp);
-                result.push_str(&resolved_fb);
-            } else {
-                // No value, no fallback — keep original
-                let stop = (end + 1).min(bytes.len());
-                result.push_str(&value[i..stop]);
-            }
-            i = (end + 1).min(bytes.len()); // skip past closing )
-        } else {
-            let next = value[i..].find("var(").map_or(value.len(), |offset| i + offset);
-            result.push_str(&value[i..next]);
-            i = next;
+    let mut rest = value;
+    while let Some(start) = rest.find("var(") {
+        result.push_str(&rest[..start]);
+        let inner = &rest[start + 4..];
+        let mut open = 1;
+        let end = inner.bytes().position(|byte| {
+            open += match byte { b'(' => 1, b')' => -1, _ => 0 };
+            open == 0
+        }).unwrap_or(inner.len());
+        rest = inner.get(end + 1..).unwrap_or("");
+        let (name, fallback) = match inner[..end].split_once(',') {
+            Some((name, fallback)) => (name.trim(), Some(fallback.trim())),
+            None => (inner[..end].trim(), None),
+        };
+        // `initial` is the value of a variable without any.
+        let known = lookup_custom_property(name, node_cp, dom, node_id, ancestors_cp)
+            .filter(|value| !custom_property_is_wide_keyword(value));
+        let mut expand = |value: &str| {
+            resolve_nested_vars_inner(budget, depth + 1, value, dom, node_id, node_cp, ancestors_cp)
+        };
+        let value = known.and_then(&mut expand).or_else(|| fallback.and_then(&mut expand))?;
+        // Adjacent tokens stay separate.
+        if !value.is_empty() && result.ends_with(|c: char| c.is_ascii_alphanumeric()) {
+            result.push(' ');
+        }
+        result.push_str(&value);
+        if !value.is_empty() && rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '#' || c == '.') {
+            result.push(' ');
+        }
+        if result.len() > 1 << 16 {
+            return None;
         }
     }
-    result
-}
-
-/// Resolve a declaration that has nested var() in its Keyword value.
-fn resolve_nested_var_decl(
-    decl: &Declaration,
-    dom: &Dom,
-    node_id: NodeId,
-    node_cp: &[(String, String)],
-    ancestors_cp: &[Vec<(String, String)>],
-) -> Declaration {
-    if let CssValue::Keyword(ref s) = decl.value {
-        let resolved_str = resolve_nested_vars(s, dom, node_id, node_cp, ancestors_cp);
-        let resolved = crate::css::parse_value(&decl.property, &resolved_str);
-        Declaration {
-            property: decl.property.clone(),
-            value: resolved,
-            important: decl.important,
-        }
-    } else {
-        decl.clone()
-    }
+    result.push_str(rest);
+    Some(result)
 }
 
 // ---------------------------------------------------------------------------

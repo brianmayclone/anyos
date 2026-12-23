@@ -9,6 +9,9 @@ fn is_expandable_shorthand(p: &Property) -> bool {
             | Property::BorderBottom
             | Property::BorderLeft
             | Property::BorderRadius
+            | Property::BorderColor
+            | Property::BorderWidth
+            | Property::BorderStyle
             | Property::Outline
             | Property::Flex
             | Property::Gap
@@ -23,25 +26,6 @@ fn is_expandable_shorthand(p: &Property) -> bool {
 }
 
 fn expand_shorthand(property: Property, value_str: &str) -> Vec<Declaration> {
-    let trimmed_lower = to_ascii_lower(value_str.trim());
-    if trimmed_lower.starts_with("var(") && !trimmed_lower.contains(')')
-        || (trimmed_lower.starts_with("var(")
-            && trimmed_lower.ends_with(')')
-            && trimmed_lower.matches(')').count() == 1)
-    {
-        let primary = match &property {
-            Property::Background => Property::BackgroundColor,
-            Property::Outline => Property::OutlineColor,
-            _ => property.clone(),
-        };
-        let var_val = parse_var_value(&primary, value_str.trim());
-        return alloc::vec![Declaration {
-            property: primary,
-            value: var_val,
-            important: false
-        }];
-    }
-
     match &property {
         Property::Margin => expand_box_shorthand(
             value_str,
@@ -58,6 +42,25 @@ fn expand_shorthand(property: Property, value_str: &str) -> Vec<Declaration> {
             Property::PaddingLeft,
         ),
         Property::Border => expand_border_shorthand(value_str),
+        Property::BorderColor | Property::BorderWidth | Property::BorderStyle
+            if split_top_level_whitespace(value_str).len() > 1 =>
+        {
+            let [top, right, bottom, left] = match property {
+                Property::BorderColor => [
+                    Property::BorderTopColor, Property::BorderRightColor, Property::BorderBottomColor,
+                    Property::BorderLeftColor,
+                ],
+                Property::BorderWidth => [
+                    Property::BorderTopWidth, Property::BorderRightWidth, Property::BorderBottomWidth,
+                    Property::BorderLeftWidth,
+                ],
+                _ => [
+                    Property::BorderTopStyle, Property::BorderRightStyle, Property::BorderBottomStyle,
+                    Property::BorderLeftStyle,
+                ],
+            };
+            expand_box_shorthand(value_str, top, right, bottom, left)
+        }
         Property::Flex => expand_flex_shorthand(value_str),
         Property::Gap => expand_gap_shorthand(value_str),
         Property::Overflow => expand_overflow_shorthand(value_str),
