@@ -96,22 +96,3 @@ EXPORT int GetThreadIOPendingFlag(uintptr_t thread, int *pending) {
 EXPORT int CancelSynchronousIo(uintptr_t thread) {
     return GetThreadId(thread) ? fail(1168, 0) : 0; // ERROR_NOT_FOUND
 }
-EXPORT u32 VerLanguageNameW(u32 language, u16 *out, u32 room) {
-    u16 text[80] = L"Language Neutral";
-    language &= 0xffff;
-    if (language && language != 0x7f && !GetLocaleInfoW(language, 0x72, text, 80)) { // LOCALE_SENGLISHDISPLAYNAME
-        static const u16 unknown[] = L"Unknown language (0x";
-        u32 n = 0;
-        for (; unknown[n]; ++n) text[n] = unknown[n];
-        for (int shift = 12; shift >= 0; shift -= 4) text[n++] = (u16) "0123456789abcdef"[language >> shift & 15];
-        text[n++] = ')';
-        text[n] = 0;
-    }
-    u32 n = 0;
-    while (text[n]) ++n;
-    if (!out || !room) return n + 1;
-    u32 i = 0;
-    for (; i < n && i + 1 < room; ++i) out[i] = text[i];
-    out[i] = 0;
-    return n < room ? n : n + 1;
-}
