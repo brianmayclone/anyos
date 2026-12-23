@@ -46,6 +46,52 @@ pub(super) fn directory_target(
     super::folders::canonical(target)
 }
 
+/// Whether nothing in the package lies in or below a Directory row, so that
+/// moving it has no effect.
+pub(super) fn unused_directory(db: &Streams, pool: &[&str], key: &str) -> Option<bool> {
+    let dirs = db.get("!Directory")?;
+    let n = dirs.len() / 6;
+    let mut parents = BTreeMap::new();
+    for i in 0..n {
+        parents.insert(word(dirs, 2 * i)?, word(dirs, 2 * (n + i))?);
+    }
+    // Only an existing row can be moved.
+    if !parents.keys().any(|&id| pool.get(id) == Some(&key)) {
+        return Some(false);
+    }
+    // Every table that names a directory, with its width and column.
+    for (name, width, column) in [
+        ("!Component", 12, 2),
+        ("!CreateFolder", 4, 0),
+        ("!Feature", 16, 6),
+        ("!Shortcut", 0, 0),
+        ("!RemoveFile", 0, 0),
+        ("!DuplicateFile", 0, 0),
+        ("!MoveFile", 0, 0),
+    ] {
+        let Some(table) = db.get(name).filter(|t| !t.is_empty()) else {
+            continue;
+        };
+        if width == 0 || table.len() % width != 0 {
+            return Some(false);
+        }
+        let rows = table.len() / width;
+        for r in 0..rows {
+            let mut id = word(table, 2 * (column * rows + r))?;
+            for _ in 0..64 {
+                if *pool.get(id)? == key {
+                    return Some(false);
+                }
+                match parents.get(&id) {
+                    Some(&up) if up != id => id = up,
+                    _ => break,
+                }
+            }
+        }
+    }
+    Some(true)
+}
+
 type Actions<'a> = BTreeMap<&'a str, (usize, usize, usize)>;
 
 fn index<'a>(db: &Streams, pool: &[&'a str], table: &[u8]) -> Option<Actions<'a>> {
@@ -253,6 +299,96 @@ pub(super) fn cost_prefix<'a>(
     Some(plan)
 }
 
+/// Live steps up to the last immediate DLL action of the script generation,
+/// without those in `done`, and the names of these actions. Everything in
+/// between has to be known to change nothing yet.
+pub(super) fn before_files<'a>(
+    db: &'a Streams,
+    done: &[&str],
+    fresh: impl FnOnce(&str) -> Option<bool>,
+) -> Option<(Vec<&'a str>, Vec<&'a str>)> {
+    let none = Some((Vec::new(), Vec::new()));
+    let Some(table) = db.get("!CustomAction") else {
+        return none;
+    };
+    let pool = strings(db)?;
+    let actions = index(db, &pool, table)?;
+    let steps = ordered_steps(db, &pool)?;
+    let count = actions.len();
+    let field = |row, col| pool.get(word(table, 2 * (col * count + row))?).copied();
+    let Some(start) = steps.iter().position(|s| s.name == "InstallInitialize" && s.order > 0) else {
+        return none;
+    };
+    // The first standard action after the start of the script that writes.
+    let end = steps[start..]
+        .iter()
+        .position(|s| {
+            matches!(s.name, "ProcessComponents" | "CreateFolders" | "InstallFiles"
+                | "RemoveFiles" | "RemoveRegistryValues" | "WriteRegistryValues")
+        })
+        .map_or(steps.len(), |i| start + i);
+    let active = |s: &super::sequence::Step| super::sequence::fresh_condition(db, &pool, s.condition);
+    let is_dll = |s: &super::sequence::Step| {
+        matches!(actions.get(s.name), Some((1 | 193 | 257, 0, _)))
+            && !super::lifecycle::hook(s.name)
+            && !super::native_image::action(s.name)
+    };
+    let names: Vec<&str> = steps[start..end]
+        .iter()
+        .filter(|s| is_dll(s) && active(s) == Some(true))
+        .map(|s| s.name)
+        .collect();
+    let Some(last) = steps[..end].iter().rposition(|s| names.contains(&s.name)) else {
+        return none;
+    };
+    if !fresh(product_code(db, &pool)?)? {
+        return None;
+    }
+    let empty = |key: &str| db.get(key).is_none_or(|t| t.is_empty());
+    let mut plan = Vec::new();
+    for (i, step) in steps[..=last].iter().enumerate() {
+        if step.order <= 0 || active(step) == Some(false) {
+            continue;
+        }
+        if active(step).is_none() {
+            return None;
+        }
+        for other in steps[i + 1..].iter().take_while(|s| s.order == step.order) {
+            if active(other) != Some(false) && !independent(&pool, table, &actions, step, other)? {
+                return None;
+            }
+        }
+        if done.contains(&step.name) {
+            continue;
+        }
+        match (step.name, actions.get(step.name)) {
+            (_, Some((51, 0, _))) => plan.push(step.name),
+            (_, Some(&(35, 0, row))) if unused_directory(db, &pool, field(row, 2)?)? => (),
+            (_, Some(&(1 | 193 | 257, 0, row))) => {
+                validate_dll(db, &pool, table, count, row)?;
+                plan.push(step.name);
+            }
+            (
+                "AppSearch" | "LaunchConditions" | "ValidateProductID" | "CostInitialize"
+                | "FileCost" | "CostFinalize",
+                None,
+            ) => plan.push(step.name),
+            ("IsolateComponents", None) if empty("!IsolatedComponent") => (),
+            ("CCPSearch" | "RMCCPSearch", None) if empty("!CCPSearch") => (),
+            ("SetODBCFolders", None) if empty("!ODBCDriver") => (),
+            // The worker has already dealt with the source and with related products.
+            (
+                "FindRelatedProducts" | "RemoveExistingProducts" | "MigrateFeatureStates"
+                | "ResolveSource" | "InstallValidate" | "InstallInitialize"
+                | "AllocateRegistrySpace",
+                None,
+            ) => (),
+            _ => return None,
+        }
+    }
+    (plan.len() <= 128).then_some((plan, names))
+}
+
 // A terminal callback belongs to one outcome, never to the ordinary
 // prefix or deferred script. The PE host selects that outcome on exit.
 pub(super) fn terminal(db: &Streams) -> Option<[Option<&str>; 4]> {
@@ -343,7 +479,12 @@ pub(super) fn early_for(
         .position(|s| s.name == "CostFinalize" && s.order > 0)?;
     let Some(last) = ordered[..end]
         .iter()
-        .rposition(|s| s.order > 0 && matches!(actions.get(s.name), Some((1 | 193 | 257, 0, _))))
+        .rposition(|s| {
+            s.order > 0
+                && matches!(actions.get(s.name), Some((1 | 193 | 257, 0, _)))
+                // Actions for maintenance do not extend the prefix.
+                && super::sequence::fresh_condition(db, &pool, s.condition) != Some(false)
+        })
     else {
         return Some(Vec::new());
     };
@@ -385,11 +526,22 @@ pub(super) fn early_for(
                     continue;
                 }
             }
-            _ => return None,
+            condition => {
+                let active = super::sequence::fresh_condition(db, &pool, condition)?;
+                if let Some(check) = is_new.take() {
+                    if !check(product_code(db, &pool)?)? {
+                        return None;
+                    }
+                }
+                if !active {
+                    continue;
+                }
+            }
         }
         let empty = |key: &str| db.get(key).is_none_or(|t| t.is_empty());
         match (step.name, actions.get(step.name)) {
-            ("FindRelatedProducts", None) if empty("!Upgrade") => (),
+            // The worker refuses packages with related products beforehand.
+            ("FindRelatedProducts", None) => (),
             ("LaunchConditions", None) if empty("!LaunchCondition") => (),
             ("AppSearch", None) => plan.push(step.name),
             // MsiInstallProduct starts a fresh execute-only session. Each
@@ -410,6 +562,100 @@ pub(super) fn early_for(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Tables are given as columns of texts, numbers follow a "#".
+    fn sample(tables: &[(&str, &[&[&str]])]) -> Streams {
+        let mut db = Streams::new();
+        let (mut pool, mut data, mut ids) = (vec![0; 4], Vec::new(), Vec::new());
+        for (name, columns) in tables {
+            let mut out = Vec::new();
+            for text in columns.iter().flat_map(|c| c.iter()) {
+                let word = if let Some(n) = text.strip_prefix('#') {
+                    n.parse::<u16>().unwrap() ^ 0x8000
+                } else if text.is_empty() {
+                    0
+                } else {
+                    if !ids.contains(text) {
+                        pool.extend_from_slice(&(text.len() as u16).to_le_bytes());
+                        pool.extend_from_slice(&1u16.to_le_bytes());
+                        data.extend_from_slice(text.as_bytes());
+                        ids.push(*text);
+                    }
+                    ids.iter().position(|t| t == text).unwrap() as u16 + 1
+                };
+                out.extend_from_slice(&word.to_le_bytes());
+            }
+            db.insert(String::from("!") + name, out);
+        }
+        db.insert("!_StringPool".into(), pool);
+        db.insert("!_StringData".into(), data);
+        db
+    }
+
+    #[test]
+    fn actions_before_the_first_change() {
+        const CODE: &str = "{11111111-2222-3333-4444-555555555555}";
+        let steps = ["InstallInitialize", "Set", "Skip", "Run", "InstallFiles", "After"];
+        let sample = |second: &str| {
+            sample(&[
+                ("Property", &[&["ProductCode"], &[CODE]]),
+                ("Binary", &[&["Lib"], &[""]]),
+                (
+                    "CustomAction",
+                    &[
+                        &["Set", "Skip", "Run", "After"],
+                        &["#51", "#1", "#1", "#1"],
+                        &["PROP", "Lib", "Lib", "Lib"],
+                        &["text", "Entry", "Entry", "Entry"],
+                        &["", "", "", "", "", "", "", ""],
+                    ],
+                ),
+                (
+                    "InstallExecuteSequence",
+                    &[
+                        &[steps[0], second, steps[2], steps[3], steps[4], steps[5]],
+                        &["", "", "Installed", "Not Installed", "", ""],
+                        &["#1500", "#1501", "#1502", "#1503", "#4000", "#4100"],
+                    ],
+                ),
+            ])
+        };
+        let db = sample("Set");
+        let expected = (vec!["Set", "Run"], vec!["Run"]);
+        assert_eq!(before_files(&db, &[], |_| Some(true)), Some(expected));
+        assert_eq!(before_files(&db, &["Set"], |_| Some(true)).unwrap().0, ["Run"]);
+        assert!(before_files(&db, &[], |_| Some(false)).is_none());
+        // An unknown step in front of the action could change something.
+        assert!(before_files(&sample("Unknown"), &[], |_| Some(true)).is_none());
+    }
+
+    #[test]
+    fn only_unreferenced_directories_can_move() {
+        let db = sample(&[
+            ("Directory", &[&["TARGETDIR", "Used", "Child", "Free"], &["", "TARGETDIR", "Used", "TARGETDIR"], &["a", "b", "c", "d"]]),
+            ("Component", &[&["Cmp"], &["id"], &["Child"], &["#0"], &[""], &[""]]),
+        ]);
+        let pool = strings(&db).unwrap();
+        for (key, free) in [("Child", false), ("Used", false), ("Free", true), ("Missing", false)] {
+            assert_eq!(unused_directory(&db, &pool, key), Some(free), "{key}");
+        }
+    }
+
+    #[test]
+    fn conditions_of_a_first_installation() {
+        let db = sample(&[("Property", &[&["PATCH"], &["set"]])]);
+        let pool = strings(&db).unwrap();
+        for (text, result) in [
+            ("Not Installed", Some(true)),
+            ("REMOVE=\"ALL\"", Some(false)),
+            ("NOT REINSTALL AND NOT CCP_TEST", Some(true)),
+            // The package itself gives the property a value.
+            ("PATCH", None),
+            ("OTHER", None),
+        ] {
+            assert_eq!(super::super::sequence::fresh_condition(&db, &pool, text), result, "{text}");
+        }
+    }
+
     #[test]
     fn terminal_callbacks_are_distinct_unconditional_dll_actions() {
         let mut db = Streams::new();

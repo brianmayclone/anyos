@@ -16,6 +16,10 @@ const HOOKS: [(&str, usize, &str, &str); 4] = [
     ),
 ];
 
+pub(super) fn hook(name: &str) -> bool {
+    HOOKS.iter().any(|h| h.0 == name)
+}
+
 // Only empty standard actions may intervene after the last live property
 // assignment. Do not silently skip a second property or directory change.
 pub(super) fn gap(db: &Streams, pool: &[&str], cost: &str) -> Option<()> {

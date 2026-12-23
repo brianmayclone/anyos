@@ -20,9 +20,13 @@ pub(super) fn schema(db: &Streams, pool: &[&str], name: &str, fields: &[(&str, u
         }
         let col = (word(cols, 2 * (n + i))? ^ 0x8000).checked_sub(1)?;
         let &(field, kind) = fields.get(col)?;
+        let found = word(cols, 2 * (3 * n + i))? ^ 0x8000;
+        // The low byte of a text column is only its longest permitted value.
+        let text = kind & 0x800 != 0 && kind & 0xff != 0 && found & 0xff != 0;
+        let mask = if text { !0xff } else { !0 };
         if seen & (1 << col) != 0
             || *pool.get(word(cols, 2 * (2 * n + i))?)? != field
-            || word(cols, 2 * (3 * n + i))? ^ 0x8000 != kind
+            || found & mask != kind & mask
         {
             return None;
         }
@@ -105,7 +109,6 @@ fn modules(db: &Streams, pool: &[&str], signatures: &[u8], links: &[u8]) -> Opti
             return None;
         }
     }
-    let mut used = BTreeSet::new();
     let n = rows(links, 6, 512)?;
     for i in 0..n {
         let component = text(links, i)?;
@@ -114,9 +117,9 @@ fn modules(db: &Streams, pool: &[&str], signatures: &[u8], links: &[u8]) -> Opti
         if !key(component) || !components.remove(component) || !declared.contains(&(id, lang)) {
             return None;
         }
-        used.insert((id, lang));
     }
-    (used == declared).then_some(())
+    // A module may bring actions or properties only.
+    Some(())
 }
 
 fn icons(db: &Streams, pool: &[&str], table: &[u8]) -> Option<()> {
@@ -214,6 +217,13 @@ mod tests {
         db.insert("Icon.App.exe".into(), vec![1]);
         db.insert("!Property".into(), words(&[14, 13]));
         assert_eq!(validate(&db, &pool), Some(()));
+        // A module may consist of actions or properties, and declare shorter texts.
+        let mut other = db.clone();
+        other.insert("!ModuleComponents".into(), vec![]);
+        assert_eq!(validate(&other, &pool), Some(()));
+        let version = other["!_Columns"].len() / 8 * 6 + 4;
+        other.get_mut("!_Columns").unwrap()[version] = 0x20;
+        assert_eq!(validate(&other, &pool), Some(()));
         for (table, data) in [
             ("!ModuleSignature", words(&[10, 0x8409, 16])),
             ("!ModuleSignature", words(&[10, 10, 0x8409, 0x8409, 11, 11])),
@@ -224,7 +234,6 @@ mod tests {
                 "!ModuleComponents",
                 words(&[12, 12, 10, 10, 0x8409, 0x8409]),
             ),
-            ("!ModuleComponents", vec![]),
             ("!Icon", words(&[13, 13, 1, 1])),
             ("!Icon", words(&[13, 0])),
             ("!Icon", vec![13]),

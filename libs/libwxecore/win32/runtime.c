@@ -869,6 +869,7 @@ static const char *msi_export(u32 ordinal) {
     case 34: return "MsiDoActionW";
     case 37: return "MsiEnumClientsW";
     case 39: return "MsiEnumComponentQualifiersW";
+    case 44: return "MsiEnumProductsA";
     case 45: return "MsiEnumProductsW";
     case 46: return "MsiEvaluateConditionA";
     case 47: return "MsiEvaluateConditionW";
@@ -934,6 +935,7 @@ static const char *msi_export(u32 ordinal) {
     case 167: return "MsiRecordClearData";
     case 168: return "MsiEnableLogA";
     case 170: return "MsiFormatRecordA";
+    case 172: return "MsiGetComponentPathA";
     case 173: return "MsiGetComponentPathW";
     case 179: return "MsiGetPatchInfoW";
     case 189: return "MsiConfigureProductExA";

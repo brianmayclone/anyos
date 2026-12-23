@@ -81,7 +81,7 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     Byte *expected = data + MAX_REG_DATA;
     unsigned change[2] = {0, 0};
     if (op != REG_QUERY) {
-        if (!read_bytes(read_fd, change, sizeof change) || change[0] > 4 ||
+        if (!read_bytes(read_fd, change, sizeof change) || (change[0] > 4 && change[0] != 7) ||
             (!change[0] && (op != REG_PUBLISH || header[2] || change[1])) ||
             change[1] > MAX_REG_DATA || !read_bytes(read_fd, expected, change[1])) {
             discard(data);

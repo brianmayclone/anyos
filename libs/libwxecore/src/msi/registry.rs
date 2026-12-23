@@ -10,6 +10,9 @@ use alloc::{
     vec::Vec,
 };
 
+/// Limits the receipt, which stores the added rows.
+pub(super) const MAX_ROWS: usize = 64;
+
 #[derive(Debug)]
 pub(super) struct Value {
     pub root: u32,
@@ -17,6 +20,56 @@ pub(super) struct Value {
     pub name: String,
     pub kind: u32,
     pub data: Vec<u8>,
+}
+
+/// A row that a package action added to the Registry table.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Row {
+    id: String,
+    root: i16,
+    /// Key, name, value and component.
+    fields: [String; 4],
+}
+
+impl Row {
+    /// Property changes of a session mark such a row with this prefix.
+    pub const MARK: &'static str = "\u{1}Registry\u{1}";
+    /// The same row in the receipt of an installed product.
+    pub const RECEIPT: &'static str = "Registry.";
+
+    pub fn parse(id: &str, text: &str) -> Option<Self> {
+        let mut parts = text.split('\u{1f}');
+        let root = parts.next()?.parse().ok()?;
+        let fields = [parts.next()?, parts.next()?, parts.next()?, parts.next()?];
+        if !identifier(id)
+            || parts.next().is_some()
+            || text.len() > 8192
+            || fields.iter().any(|f| f.chars().any(char::is_control))
+        {
+            return None;
+        }
+        Some(Self { id: id.into(), root, fields: fields.map(String::from) })
+    }
+
+    /// Separators of the receipt can occur in the values.
+    pub fn receipt(&self) -> String {
+        let [key, name, value, component] = &self.fields;
+        let text = format!("{}\u{1f}{key}\u{1f}{name}\u{1f}{value}\u{1f}{component}", self.root);
+        let hex: String = text.bytes().map(|b| format!("{b:02x}")).collect();
+        format!("{}{}={hex}", Self::RECEIPT, self.id)
+    }
+
+    pub fn from_receipt(id: &str, hex: &str) -> Option<Self> {
+        if hex.len() % 2 != 0 || !hex.is_ascii() {
+            return None;
+        }
+        let bytes = hex
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|p| u8::from_str_radix(core::str::from_utf8(p).ok()?, 16).ok())
+            .collect::<Option<Vec<_>>>()?;
+        Self::parse(id, core::str::from_utf8(&bytes).ok()?)
+    }
 }
 
 #[cfg(test)]
@@ -43,6 +96,20 @@ fn encode_value(
             .map(|p| u8::from_str_radix(core::str::from_utf8(p).ok()?, 16).ok())
             .collect::<Option<Vec<_>>>()?;
         return Some((3, data));
+    }
+    // A separator between two strings makes a list. One at an end would extend
+    // the existing value, which is not supported.
+    if text.contains("[~]") {
+        let mut bytes = Vec::new();
+        for part in text.split("[~]") {
+            let part = expand(part, files, directories, components)?;
+            if part.is_empty() {
+                return None;
+            }
+            bytes.extend(part.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+        }
+        bytes.extend([0, 0]);
+        return (bytes.len() <= 8192).then_some((7, bytes));
     }
     let (kind, rest) = if let Some(s) = text.strip_prefix("#%") {
         (2, s)
@@ -111,6 +178,7 @@ pub(super) fn expand(
 pub(super) fn plan(
     db: &Streams,
     pool: &[&str],
+    rows: &[Row],
     all_users: Option<&str>,
     paths: &super::ComponentPaths,
     directories: &BTreeMap<&str, String>,
@@ -120,28 +188,35 @@ pub(super) fn plan(
 ) -> Option<Vec<Value>> {
     let table = db.get("!Registry").map(Vec::as_slice).unwrap_or_default();
     let n = table.len() / 12;
-    if n > 16384 || table.len() != 12 * n {
+    if n > 16384 || table.len() != 12 * n || rows.len() > MAX_ROWS {
         return None;
     }
     let mut ids = BTreeSet::new();
     let mut destinations = BTreeMap::new();
     let mut values = Vec::new();
     let mut remaining = 16usize * 1024 * 1024;
-    for r in 0..n {
+    let table = (0..n).map(|r| {
         let entry = |col: usize| word(table, 2 * (col * n + r));
         let text = |col: usize| pool.get(entry(col)?).copied();
-        let id = text(0)?;
+        let value = (text(4)?, entry(4)? == 0);
+        Some((text(0)?, (entry(1)? ^ 0x8000) as i16, text(2)?, text(3)?, value, text(5)?))
+    });
+    let added = rows.iter().map(|row| {
+        let [key, name, value, component] = &row.fields;
+        let value = (value.as_str(), value.is_empty());
+        Some((row.id.as_str(), row.root, key.as_str(), name.as_str(), value, component.as_str()))
+    });
+    for row in table.chain(added) {
+        let (id, mut root, key, name, (value, no_value), component) = row?;
         if !identifier(id) || !ids.insert(id) {
             return None;
         }
-        let (_, _, active, flags) = paths.get(text(5)?)?;
+        let (_, _, active, flags) = paths.get(component)?;
         if !active {
             continue;
         }
-        let mut root = (entry(1)? ^ 0x8000) as i16;
-        let mut key = String::from(text(2)?);
-        let name = text(3)?;
-        let key_only = name == "+" && entry(4)? == 0;
+        let mut key = String::from(key);
+        let key_only = name == "+" && no_value;
         if root == -1 || root == 0 {
             if root == 0 {
                 key = format!("Software\\Classes\\{key}");
@@ -165,7 +240,7 @@ pub(super) fn plan(
                 .any(|p| p.is_empty() || matches!(p, "." | ".."))
             // The unnamed default value can contain an empty string. Never
             // reinterpret special key creation/deletion markers as values.
-            || (entry(4)? == 0 && !name.is_empty() && !key_only)
+            || (no_value && !name.is_empty() && !key_only)
         {
             return None;
         }
@@ -175,7 +250,7 @@ pub(super) fn plan(
         let (kind, data) = if key_only {
             (0, Vec::new())
         } else {
-            encode_value(text(4)?, files, directories, components)?
+            encode_value(value, files, directories, components)?
         };
         let dest = (root, key.to_ascii_uppercase(), name.to_ascii_uppercase(), key_only);
         if let Some(&i) = destinations.get(&dest) {
@@ -236,6 +311,27 @@ mod tests {
             "[PATH]",
             "a\0b",
         ] {
+            assert!(encode(bad, &files).is_none());
+        }
+    }
+    #[test]
+    fn rows_of_package_actions() {
+        let text = "2\u{1f}Software\\Demo\u{1f}{ID}\u{1f}a;b=c[~]d\u{1f}Cmp";
+        let row = Row::parse("row_1", text).unwrap();
+        let receipt = row.receipt();
+        let (id, hex) = receipt.split_once('=').unwrap();
+        assert!(!hex.contains([';', '=']));
+        let id = id.strip_prefix(Row::RECEIPT).unwrap();
+        assert_eq!(Row::from_receipt(id, hex), Some(row));
+        for bad in ["", "2\u{1f}a\u{1f}b\u{1f}c", "x\u{1f}a\u{1f}b\u{1f}c\u{1f}d",
+            "2\u{1f}a\nb\u{1f}b\u{1f}c\u{1f}d", "2\u{1f}a\u{1f}b\u{1f}c\u{1f}d\u{1f}e"] {
+            assert!(Row::parse("row", bad).is_none());
+        }
+        assert!(Row::parse("a b", text).is_none());
+        assert!(Row::from_receipt("row", "2").is_none());
+        let files = BTreeMap::new();
+        assert_eq!(encode("a[~]b", &files).unwrap(), (7, b"a\0\0\0b\0\0\0\0\0".to_vec()));
+        for bad in ["[~]a", "a[~]", "a[~][~]b"] {
             assert!(encode(bad, &files).is_none());
         }
     }

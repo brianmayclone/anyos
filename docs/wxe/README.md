@@ -102,12 +102,18 @@ A 32-bit program that starts something from `System32` gets the file from
 `SysWOW64` when it exists there, as on Windows. That matters here because
 32-bit actions need the 32-bit `msiexec.exe`.
 
+Libraries for all programs go to `C:\Windows\WinSxS`, where the program loader
+looks for them. The Visual C++ 2005 runtime package (`vcredist_x86.exe /q`)
+installs, verifies and is removed this way in a virtual machine. An assembly
+that another product has already put there stops the installation. A package
+that would replace another installed version ends with error 1638.
+
 The setup program of the [Crysis demo](https://github.com/brianmayclone/anyos/issues/2222)
 installs this way in a virtual machine and can be removed again. Not
 supported:
 
 - the dialogs of a package and the actions that belong to them, such as
-  installing a Visual C++ runtime
+  starting the package of a Visual C++ runtime
 - actions of the package while it is removed
 - cancelling, repair, patches and administrative installation
 - LZX or split cabinets outside the package

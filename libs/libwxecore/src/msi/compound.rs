@@ -442,7 +442,21 @@ fn decode_storage(
         streams.retain(|name, _| metadata_name(name) || opaque_resource(name));
     }
     normalize_pool(&mut streams)?;
+    trim_features(&mut streams);
     Some(streams)
+}
+
+// Authoring tools append columns of their own to the Feature table. Columns
+// are stored one after another, so the eight documented ones come first.
+fn trim_features(streams: &mut Streams) {
+    let width = super::strings(streams)
+        .and_then(|pool| super::table_width(streams, &pool, "Feature"));
+    let (Some(width), Some(table)) = (width, streams.get_mut("!Feature")) else {
+        return;
+    };
+    if width > 16 && table.len() % width == 0 {
+        table.truncate(table.len() / width * 16);
+    }
 }
 
 // MSI string lengths are byte counts in the database code page. Normalize

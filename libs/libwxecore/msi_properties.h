@@ -130,7 +130,7 @@ static unsigned execute_properties(struct Slot *s, const Unit *filter) {
             status = live_property(&rows, L"Privileged", L"1");
     }
     for (struct Override *p = props->changes; p && !status; p = p->next)
-        if (!fixed_property(p->text))
+        if (*p->text != ROW_MARK && !fixed_property(p->text))
             status = live_property(&rows, p->text, override_value(p));
     if (!status && props->source_file && !*find_change(s->session, L"OriginalDatabase"))
         status = live_property(&rows, L"OriginalDatabase", props->source_file);

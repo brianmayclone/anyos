@@ -21,7 +21,7 @@ fn display(fields: &BTreeMap<&str, &str>, native: bool) -> Option<String> {
         // Only fully qualified Win32 identities with an external manifest.
         // Reject extra fields rather than dropping part of the identity.
         if fields.len() != 5
-            || *fields.get("type")? != "win32"
+            || !matches!(*fields.get("type")?, "win32" | "win32-policy")
             || !matches!(
                 *fields.get("processorArchitecture")?,
                 "x86" | "amd64" | "arm64"
@@ -54,9 +54,37 @@ fn display(fields: &BTreeMap<&str, &str>, native: bool) -> Option<String> {
         }
     }
     if native {
-        result.push_str(", Type=win32");
+        result.push_str(", Type=");
+        result.push_str(fields.get("type")?);
     }
     Some(result)
+}
+
+// The loader looks for the identity up to the version. The rest tells
+// folders of other installers apart.
+fn store_name(fields: &BTreeMap<&str, &str>) -> Option<String> {
+    let name = fields.get("name").or_else(|| fields.get("Name"))?;
+    let stem = format!(
+        "{}_{name}_{}_{}",
+        fields.get("processorArchitecture")?,
+        fields.get("publicKeyToken")?,
+        fields.get("version")?
+    );
+    let hash = stem.bytes().fold(0xcbf29ce484222325u64, |h, c| {
+        (h ^ u64::from(c.to_ascii_lowercase())).wrapping_mul(0x100000001b3)
+    });
+    Some(format!("{stem}_none_{hash:016x}"))
+}
+
+/// Folders of shared assemblies by component. They replace the directory in
+/// the Component table.
+pub(super) fn stores<'a>(db: &Streams, pool: &[&'a str]) -> Option<BTreeMap<&'a str, String>> {
+    Some(
+        entries(db, pool)?
+            .into_iter()
+            .filter_map(|e| Some((e.component, format!("Windows/WinSxS/{}", e.store?))))
+            .collect(),
+    )
 }
 
 struct Entry<'a> {
@@ -66,6 +94,8 @@ struct Entry<'a> {
     application: &'a str,
     native: bool,
     display: String,
+    /// Folder of a shared Win32 assembly in the side-by-side store.
+    store: Option<String>,
 }
 
 fn entries<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Entry<'a>>> {
@@ -128,13 +158,18 @@ fn entries<'a>(db: &Streams, pool: &[&'a str]) -> Option<Vec<Entry<'a>>> {
         {
             return None;
         }
+        let identity = fields.remove(component)?;
+        let store = (native && application.is_empty())
+            .then(|| store_name(&identity))
+            .flatten();
         result.push(Entry {
+            store,
             component,
             feature,
             manifest,
             application,
             native,
-            display: display(&fields.remove(component)?, native)?,
+            display: display(&identity, native)?,
         });
     }
     fields.is_empty().then_some(result)
@@ -225,7 +260,8 @@ pub(super) fn publish(
         let key_path = files.get(key)?;
         let (branch, path) = if entry.native {
             let manifest = files.get(entry.manifest)?;
-            if !manifest.to_ascii_lowercase().ends_with(".manifest") {
+            let name = manifest.to_ascii_lowercase();
+            if !name.ends_with(".manifest") && !name.ends_with(".policy") {
                 return None;
             }
             (WIN32_INDEX, manifest)
@@ -267,6 +303,23 @@ pub(super) fn publish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn store_names_match_the_loader() {
+        let fields = BTreeMap::from([
+            ("name", "Microsoft.VC80.CRT"),
+            ("processorArchitecture", "x86"),
+            ("publicKeyToken", "1fc8b3b9a1e18e3b"),
+            ("version", "8.0.50727.762"),
+        ]);
+        let name = store_name(&fields).unwrap();
+        assert!(name.starts_with("x86_Microsoft.VC80.CRT_1fc8b3b9a1e18e3b_8.0.50727.762_none_"));
+        let mut other = fields.clone();
+        other.insert("version", "8.0.50727.42");
+        assert_ne!(store_name(&other).unwrap()[..], name[..]);
+        other.remove("publicKeyToken");
+        assert!(store_name(&other).is_none());
+    }
+
     #[test]
     fn native_manifest_registration() {
         let mut pool = [

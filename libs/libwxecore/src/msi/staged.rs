@@ -200,6 +200,7 @@ mod tests {
             advertised: vec![],
             overrides: vec![],
             scope: None,
+            rows: vec![],
             directory: "Demo".into(),
             folders: vec!["Empty".into()],
             files: vec![("sub/data".into(), b"payload".to_vec())],

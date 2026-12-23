@@ -323,6 +323,8 @@ pub fn build() {
                 "/export:MsiDatabaseApplyTransformA=_MsiDatabaseApplyTransformA@12",
                 "/export:MsiGetLastErrorRecord=_MsiGetLastErrorRecord@0",
                 "/export:MsiGetComponentStateA=_MsiGetComponentStateA@16",
+                "/export:MsiEnumProductsA=_MsiEnumProductsA@8",
+                "/export:MsiGetComponentPathA=_MsiGetComponentPathA@16",
                 "/export:MsiGetFeatureCostA=_MsiGetFeatureCostA@20",
                 "/export:MsiGetFeatureStateA=_MsiGetFeatureStateA@16",
                 "/export:MsiGetFeatureValidStatesA=_MsiGetFeatureValidStatesA@12",

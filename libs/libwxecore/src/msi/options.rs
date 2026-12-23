@@ -1,6 +1,6 @@
 //! Public MSI command-line properties. No shell expansion, filesystem
 //! interpretation or environment interpolation is performed here.
-use alloc::{collections::BTreeMap, string::String};
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
 #[derive(Default)]
 pub(super) struct Options {
@@ -9,9 +9,15 @@ pub(super) struct Options {
     pub registry: bool,
     pub immediate: bool,
     pub cost_action: Option<String>,
+    /// DLL actions between InstallInitialize and the first change, already run.
+    pub script_actions: Vec<String>,
     pub deferred: bool,
     pub replay: bool,
     pub empty_native_schedule: bool,
+    /// Rows that these actions added to the Registry table.
+    pub rows: Vec<super::registry::Row>,
+    /// No product that the Upgrade table names is installed.
+    pub unrelated: bool,
 }
 
 impl Options {

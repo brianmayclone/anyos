@@ -136,6 +136,24 @@ pub(super) fn inactive(step: &Step, options: &super::options::Options) -> bool {
     condition(step.condition, &props) == Some(false)
 }
 
+/// Properties that only the installer sets. All are empty while a product is
+/// installed for the first time.
+const FRESH: [&str; 11] = [
+    "Installed", "REMOVE", "REINSTALL", "PATCH", "MsiPatchRemovalList", "Version9X", "Preselected",
+    "RESUME", "UPGRADINGPRODUCTCODE", "CCP_TEST", "CCP_SUCCESS",
+];
+
+/// Result of a condition for a first installation. None if it reads anything
+/// else, or a property that the package itself defines.
+pub(super) fn fresh_condition(db: &Streams, pool: &[&str], text: &str) -> Option<bool> {
+    let mut props: Props = FRESH.into_iter().map(|k| (k, Cow::Borrowed(""))).collect();
+    let table = db.get("!Property").map_or(&[][..], |t| &t[..]);
+    for row in 0..table.len() / 4 {
+        props.remove(*pool.get(word(table, 2 * row)?)?);
+    }
+    condition(text, &props)
+}
+
 fn condition(s: &str, props: &Props) -> Option<bool> {
     if s.trim().is_empty() {
         return Some(true);
@@ -233,8 +251,9 @@ fn selected<'a>(
     let remove = props.get("REMOVE").filter(|v| !v.is_empty());
     let preselected = add.is_some()
         || remove.is_some()
-        || props.contains_key("REINSTALL")
-        || props.get("ADVERTISE").is_some_and(|s| !s.is_empty());
+        || ["REINSTALL", "ADVERTISE"]
+            .iter()
+            .any(|key| props.get(key).is_some_and(|s| !s.is_empty()));
     if let Some(table) = db.get("!Condition").filter(|_| !preselected) {
         let n = table.len() / 6;
         if n > 4096 || table.len() != n * 6 {
@@ -741,7 +760,9 @@ fn cost_for_user<'a>(
     if options.registry {
         // WXE does not provide a Fusion runtime version.
         props.entry("MsiNetAssemblySupport").or_insert(Cow::Borrowed(""));
-        props.entry("Installed").or_insert(Cow::Borrowed(""));
+        for key in FRESH {
+            props.entry(key).or_insert(Cow::Borrowed(""));
+        }
         // Some merge modules use the absent property named "false"
         // to disable a component. An explicit property value still wins.
         props.entry("false").or_insert(Cow::Borrowed(""));
@@ -788,7 +809,9 @@ fn cost_for_user<'a>(
                     }
                 }
             }
-            if condition(step.condition, &input) != Some(true) {
+            if condition(step.condition, &input) != Some(true)
+                && fresh_condition(db, &pool, step.condition) != Some(true)
+            {
                 return None;
             }
         }
@@ -910,7 +933,10 @@ fn cost_for_user<'a>(
                 result.handled_actions.push(step.name);
                 continue;
             }
-            if strict && super::resources::empty_scheduler(db, step.name, ty, key, value) {
+            if strict
+                && (options.script_actions.iter().any(|name| name == step.name)
+                    || super::resources::empty_scheduler(db, step.name, ty, key, value))
+            {
                 result.handled_actions.push(step.name);
                 continue;
             }
@@ -925,6 +951,9 @@ fn cost_for_user<'a>(
             let active = condition(step.condition, &after);
             if ty == 35 {
                 match active {
+                    Some(true) if super::schedule::unused_directory(db, &pool, key)? => {
+                        after.remove(key);
+                    }
                     Some(true) => {
                         let folder = super::schedule::directory_target(db, &pool, key, value);
                         if paths_in_use

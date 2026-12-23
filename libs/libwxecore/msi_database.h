@@ -15,7 +15,7 @@ struct Database {
     uintptr_t file;
     int backed;
     unsigned *offsets;
-    unsigned size, sector, codepage, refs;
+    unsigned size, sector, sectors, codepage, refs;
 };
 static unsigned u16(const Byte *p) { return p[0] | p[1] << 8; }
 static unsigned u32(const Byte *p) { return u16(p) | u16(p + 2) << 16; }
@@ -71,7 +71,14 @@ static int load_fat(struct Database *db) {
     const Byte *header = db->bytes;
     unsigned count = u32(header + 44), pages = u32(header + 72);
     unsigned step = db->sector, sectors = db->size / step - 1, slots = step / 4 - 1;
-    if (!sectors || count > 8 * LIMIT / step || count * (step / 4) < sectors ||
+    if (count > 8 * LIMIT / step)
+        return 0;
+    // Sectors that the FAT does not describe belong to no stream. Some
+    // packages have such a tail.
+    if (sectors > count * (step / 4))
+        sectors = count * (step / 4);
+    db->sectors = sectors;
+    if (!sectors ||
         pages != (count <= 109 ? 0 : (count - 109 + slots - 1) / slots) ||
         count + pages > sectors)
         return 0;
@@ -133,7 +140,7 @@ static int chain(struct Database *db, struct Stream *out, unsigned id, unsigned 
                 out->p[out->n + i] = db->mini.p[id * 64 + i];
             id = u32(db->minifat.p + id * 4);
         } else {
-            if (!read_sector(db, id, out->p + out->n, n))
+            if (id >= db->sectors || !read_sector(db, id, out->p + out->n, n))
                 return 0;
             id = u32(db->fat + id * 4);
         }
@@ -849,6 +856,26 @@ static int prepare(struct Database *db, struct View *v, const Unit *q) {
     return 1;
 }
 
+// HOLD and FREE keep temporary rows in memory. A session holds them until
+// it ends, so both only verify the table.
+static int prepare_alter(struct Database *db, const Unit *q) {
+    Unit table[64];
+    if (!keyword(&q, "ALTER") || !keyword(&q, "TABLE") || !identifier(&q, table) ||
+        !table_id(db, table))
+        return 0;
+    static const char *const words[] = {"HOLD", "FREE"};
+    for (unsigned i = 0; i < 2; ++i) {
+        const Unit *p = q;
+        const char *word = words[i];
+        while (*word && upper(*p) == *word)
+            ++p, ++word;
+        spaces(&p);
+        if (!*word && !*p)
+            return 1;
+    }
+    return 0;
+}
+
 unsigned API MsiDatabaseOpenViewW(unsigned h, const Unit *query, unsigned *out) {
     if (!out || !query)
         return INVALID;
@@ -860,13 +887,16 @@ unsigned API MsiDatabaseOpenViewW(unsigned h, const Unit *query, unsigned *out) 
     struct View *v = allocate(sizeof(*v));
     if (!v)
         return finish(NO_MEMORY);
-    if (!(s->session && prepare_properties(v, query)) && !prepare(s->db, v, query)) {
+    if (!(s->session && prepare_properties(v, query)) && !prepare_alter(s->db, query) &&
+        !prepare(s->db, v, query)) {
         free_view(v);
         return finish(BAD_QUERY);
     }
     // The view can outlive both the database handle and the session.
-    struct Session *session = v->live ? share_properties(s->session) : NULL;
-    if (!v->live || session)
+    // Views of the Registry table can add rows to the installation.
+    int shared = s->session && (v->live || (v->table_id && matches(s->db, v->table_id, L"Registry")));
+    struct Session *session = shared ? share_properties(s->session) : NULL;
+    if (!shared || session)
         *out = add_slot(VIEW, s->db, v, 0);
     if (*out)
         slots[*out % SLOTS].session = session;

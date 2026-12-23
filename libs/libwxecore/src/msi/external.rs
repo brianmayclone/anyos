@@ -55,6 +55,8 @@ struct Cabinet {
 enum Place {
     Packed { cabinet: usize, folder: usize, offset: usize },
     Loose(String),
+    /// Unpacked at once, from a stream of the package or an LZX cabinet.
+    Memory,
     /// Known only by the digest of an earlier installation.
     Installed,
 }
@@ -80,6 +82,7 @@ pub(crate) struct Payload<S> {
     source: Option<S>,
     cabinets: Vec<Cabinet>,
     items: BTreeMap<String, Item>,
+    memory: BTreeMap<String, Vec<u8>>,
     digests: RefCell<BTreeMap<String, [u8; 32]>>,
     cursor: RefCell<Option<Cursor>>,
 }
@@ -140,6 +143,19 @@ fn cabinet(source: &impl Source, path: &str) -> Option<(Cabinet, Vec<(usize, usi
     Some((Cabinet { path: path.into(), size, folders: list }, entries))
 }
 
+// LZX needs its whole window. Such cabinets are unpacked in memory.
+fn lzx(source: &impl Source, path: &str) -> Option<bool> {
+    let mut head = [0; 44];
+    source.read(path, 0, &mut head)?;
+    let mut at = 36;
+    if word(&head, 30)? & 4 != 0 {
+        at += 4 + word(&head, 36)?;
+    }
+    let mut method = [0; 2];
+    source.read(path, at + 6, &mut method)?;
+    Some(method[0] & 15 == 3)
+}
+
 // The source layout follows the second part of DefaultDir.
 fn source_dir<'a>(tree: &BTreeMap<&'a str, (&'a str, &'a str)>, mut id: &'a str) -> Option<String> {
     let mut parts = Vec::new();
@@ -164,13 +180,34 @@ impl<S: Source> Payload<S> {
         let media = media::table(db, pool)?;
         let mut cabinets = Vec::new();
         let mut packed = BTreeMap::new();
+        let mut memory = BTreeMap::new();
         for (i, medium) in media.iter().enumerate() {
             if medium.cabinet.is_empty() {
                 continue;
             }
-            // A package may not mix its own streams with external cabinets.
-            if !super::safe(&medium.cabinet.replace('~', "_")) {
+            let stream = medium.cabinet.strip_prefix('#');
+            if stream.is_none() && !super::safe(&medium.cabinet.replace('~', "_")) {
                 return None;
+            }
+            let mut bytes = Vec::new();
+            let whole = match stream {
+                Some(name) => Some(db.get(name)?),
+                None if lzx(&source, medium.cabinet)? => {
+                    let size = source.size(medium.cabinet).filter(|&n| n <= 64 * 1024 * 1024)?;
+                    bytes.resize(size, 0);
+                    source.read(medium.cabinet, 0, &mut bytes)?;
+                    Some(&bytes)
+                }
+                None => None,
+            };
+            if let Some(whole) = whole {
+                for (id, data) in super::cabinet(whole)? {
+                    if packed.insert(id.to_string(), (i, Place::Memory, data.len())).is_some() {
+                        return None;
+                    }
+                    memory.insert(id.to_string(), data);
+                }
+                continue;
             }
             let (cab, entries) = cabinet(&source, medium.cabinet)?;
             for (folder, offset, len, id) in entries {
@@ -205,6 +242,7 @@ impl<S: Source> Payload<S> {
             source: Some(source),
             cabinets,
             items,
+            memory,
             digests: RefCell::default(),
             cursor: RefCell::default(),
         })
@@ -233,6 +271,7 @@ impl<S: Source> Payload<S> {
             source: None,
             cabinets: Vec::new(),
             items,
+            memory: BTreeMap::new(),
             digests: RefCell::new(digests),
             cursor: RefCell::default(),
         })
@@ -258,6 +297,7 @@ impl<S: Source> Payload<S> {
         let item = self.items.get(id)?;
         let (cabinet, folder, offset) = match &item.place {
             Place::Installed => return None,
+            Place::Memory => return sink(self.memory.get(id)?),
             Place::Loose(path) => {
                 let mut chunk = vec![0; item.len.min(65536)];
                 let mut at = 0;

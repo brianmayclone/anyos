@@ -139,6 +139,8 @@ pub struct Package<T = Vec<u8>> {
     pub overrides: Vec<(String, String)>,
     /// ALLUSERS from the command line, kept for repair and removal.
     pub scope: Option<String>,
+    /// Registry rows of package actions, kept for repair and removal.
+    rows: Vec<registry::Row>,
     pub directory: String,
     pub folders: Vec<String>,
     pub files: Vec<(String, T)>,
@@ -173,17 +175,29 @@ extern "C" {
 fn cabinet(b: &[u8]) -> Option<BTreeMap<&str, Vec<u8>>> {
     let folders = word(b, 26)?;
     let count = word(b, 28)?;
+    // A signed cabinet reserves room in its header and has a tail.
+    let signed = word(b, 30)? == 4;
+    let table = if signed {
+        if b.get(38..40)? != [0, 0] {
+            return None;
+        }
+        40 + word(b, 36)?
+    } else {
+        36
+    };
+    let size = long(b, 8)?;
     if b.get(..4)? != b"MSCF"
-        || long(b, 8)? != b.len()
+        || !(size == b.len() || signed && size < b.len())
         || !(1..=512).contains(&folders)
         || !(folders..=512).contains(&count)
-        || word(b, 30)? != 0
-        || long(b, 16)? != 36 + folders * 8
+        || !(signed || word(b, 30)? == 0)
+        || long(b, 16)? != table + folders * 8
     {
         return None;
     }
-    let mut pos = long(b, 36)?;
-    let mut files = b.get(36 + folders * 8..pos)?;
+    let b = b.get(..size)?;
+    let mut pos = long(b, table)?;
+    let mut files = b.get(table + folders * 8..pos)?;
     let mut out = BTreeMap::new();
     let mut remaining = 64 * 1024 * 1024usize;
     let mut expanded = remaining;
@@ -204,7 +218,7 @@ fn cabinet(b: &[u8]) -> Option<BTreeMap<&str, Vec<u8>>> {
     entries.sort_unstable();
     let mut entries = entries.into_iter().peekable();
     for folder in 0..folders {
-        let start = 36 + folder * 8;
+        let start = table + folder * 8;
         if long(b, start)? != pos {
             return None;
         }
@@ -416,8 +430,7 @@ fn target_name(name: &str, directory: bool) -> Option<&str> {
     } else {
         name
     };
-    let result = leaf(field)?;
-    (!directory || safe(result)).then_some(result)
+    leaf(field)
 }
 
 fn strings(db: &Streams) -> Option<Vec<&str>> {
@@ -433,6 +446,11 @@ fn strings(db: &Streams) -> Option<Vec<&str>> {
         data = &data[n..];
     }
     data.is_empty().then_some(out)
+}
+
+/// A target of "." stands for the parent. A source name may follow.
+fn same_folder(name: &str) -> bool {
+    name.split(':').next() == Some(".")
 }
 
 /// Resolve under the guest C: drive, never relative to an arbitrary MSI
@@ -468,7 +486,7 @@ fn drive_dir(
             parts.reverse();
             return Some(parts.join("/"));
         }
-        if name != "." { parts.push(target_name(name, true)?); }
+        if !same_folder(name) { parts.push(target_name(name, true)?); }
         current = parent;
     }
     None
@@ -492,13 +510,14 @@ fn relative_dir<'a>(
         }
         if dir == "ProgramFilesFolder" { break; }
         let &(parent, name) = tree.get(dir)?;
-        if name != "." {
+        if !same_folder(name) {
             parts.push(target_name(name, true)?);
         }
         dir = parent;
     }
     if dir != "ProgramFilesFolder" { return None; }
-    let base = parts.pop()?;
+    // The product is found again by listing the application roots.
+    let base = parts.pop().filter(|name| safe(name))?;
     if *root.get_or_insert(base) != base { return None; }
     parts.reverse();
     Some(parts.join("/"))
@@ -718,6 +737,7 @@ fn plan_with<T: Content>(
             && !(key == native_image::TABLE && options.empty_native_schedule)
             && !(options.immediate && installshield::table(key))
             && !(key == "!SelfReg" && options.registry && options.deferred)
+            && !(key == "!Upgrade" && options.unrelated)
             && !(key == "!Binary" && (options.immediate || options.deferred))
             && !matches!(
                 key.as_str(),
@@ -733,7 +753,10 @@ fn plan_with<T: Content>(
                     | "!ActionText" | "!Control" | "!ControlCondition" | "!ControlEvent"
                     | "!CheckBox" | "!ComboBox" | "!ListBox" | "!ListView" | "!Billboard"
                     // Notes of the authoring tool without an effect at run time.
-                    | "!ISCustomActionReference" | "!ISDFLInfo"
+                    | "!ISCustomActionReference" | "!ISDFLInfo" | "!FileSaid"
+                    | "!InitializationSequence" | "!SxsMsmGenComponents"
+                    // Dependencies of merged modules and hints for file protection.
+                    | "!ModuleDependency" | "!MsiSFCBypass"
                     | "!Dialog" | "!EventMapping" | "!RadioButton" | "!TextStyle" | "!UIText"
                     | "!CreateFolder"
                     | "!ServiceInstall"
@@ -870,8 +893,10 @@ fn plan_with<T: Content>(
             "UnregisterClassInfo" if !install => unregister_class = true,
             "RegisterProgIdInfo" if install => register_progid = true,
             "UnregisterProgIdInfo" if !install => unregister_progid = true,
-            // Nonempty Upgrade and LaunchCondition tables already fail preflight.
+            // A nonempty LaunchCondition table already fails preflight. The caller
+            // has looked for the products of an Upgrade table.
             "FindRelatedProducts" | "LaunchConditions" if !finalized => {}
+            "FindRelatedProducts" if !install => {}
             "CostInitialize" | "FileCost" | "ValidateProductID" | "InstallValidate"
             | "InstallInitialize" | "ProcessComponents" | "UnpublishFeatures"
             | "RegisterUser" | "RegisterProduct" | "PublishFeatures" | "PublishProduct"
@@ -916,10 +941,13 @@ fn plan_with<T: Content>(
         replay.search = options.search.clone();
         replay.immediate = options.immediate;
         replay.cost_action = options.cost_action.clone();
+        replay.script_actions = options.script_actions.clone();
+        replay.rows = options.rows.clone();
         replay.registry = options.registry;
         replay.deferred = options.deferred;
         replay.replay = true;
         replay.empty_native_schedule = options.empty_native_schedule;
+        replay.unrelated = options.unrelated;
         if selection.len() > 1 {
             let ids = selection
                 .iter()
@@ -961,7 +989,11 @@ fn plan_with<T: Content>(
     if (shortcuts && !create_shortcuts) || (filled("!RemoveFile") && !remove_files) {
         return None;
     }
-    let single = if preview.overrides.is_empty() && !shortcuts && !media::external(&media) {
+    let mut stores = BTreeMap::new();
+    if filled("!MsiAssembly") {
+        stores = assembly::stores(db, &pool)?;
+    }
+    let single = if stores.is_empty() && preview.overrides.is_empty() && !shortcuts && !media::external(&media) {
         targets(db, &pool, &selection, &preview.components, &preview.aliases, &preview.overrides, false)
     } else {
         None
@@ -970,7 +1002,10 @@ fn plan_with<T: Content>(
         (directory, paths, folders, false)
     } else {
         if !options.registry { return None; }
-        let (_, paths, folders) = targets(db, &pool, &selection, &preview.components, &preview.aliases, &preview.overrides, true)?;
+        let (_, mut paths, folders) = targets(db, &pool, &selection, &preview.components, &preview.aliases, &preview.overrides, true)?;
+        for (component, store) in stores {
+            paths.get_mut(component)?.0 = store;
+        }
         (alloc::format!("MSI-{}", &code[1..37]), paths, folders, true)
     };
     let registry_rows = db.get("!Registry").is_some_and(|t| !t.is_empty());
@@ -1176,6 +1211,7 @@ fn plan_with<T: Content>(
     let mut registry = registry::plan(
         db,
         &pool,
+        &options.rows,
         all_users,
         &paths,
         &directories,
@@ -1219,6 +1255,7 @@ fn plan_with<T: Content>(
             .map(|(id, path)| (id.into(), path))
             .collect(),
         scope: scope.map(String::from),
+        rows: options.rows.clone(),
         features: selection
             .into_iter()
             .map(|(id, active)| (id.into(), active))

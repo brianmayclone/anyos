@@ -7,7 +7,7 @@ struct CostEntry {
     int feature;
 };
 struct CostPlan {
-    unsigned count, files_ready;
+    unsigned count, files_ready, finished;
     struct CostEntry entries[];
 };
 
@@ -119,6 +119,18 @@ done:
 
 // Only the default level-based selection is supported by this UI pass.
 // Leave the transaction planner responsible for validating the install.
+// INSTALLSTATE_LOCAL for a component that this session will install.
+static int cost_state(unsigned handle, const Unit *name) {
+    int state = STATE_UNKNOWN;
+    lock_slots();
+    struct Slot *s = lookup(handle, SESSION);
+    struct CostPlan *plan = s ? s->session->cost : NULL;
+    for (unsigned i = 1; plan && plan->finished && i < plan->count; ++i)
+        if (plan->entries[i].selected && matches(s->db, i, name))
+            state = 3;
+    finish(0);
+    return state;
+}
 static unsigned cost_finalize(unsigned session, unsigned db, struct Database *package,
                               struct CostPlan *plan) {
     if (!plan || !plan->files_ready)
@@ -140,6 +152,7 @@ static unsigned cost_finalize(unsigned session, unsigned db, struct Database *pa
     unsigned status = MsiGetPropertyW(session, L"INSTALLLEVEL", value, &n);
     if (status || (n && (!cond_integer(value, n, &level) || level < 0)))
         return status ? status : INVALID;
+    plan->finished = 0;
     for (unsigned i = 0; i < plan->count; ++i)
         plan->entries[i].selected = 0;
     if (action_has_rows(package, L"FeatureComponents")) {
@@ -203,5 +216,8 @@ static unsigned cost_finalize(unsigned session, unsigned db, struct Database *pa
         units /= 10;
     } while (units);
     status = MsiSetPropertyW(session, L"PrimaryVolumeSpaceRequired", value + n);
-    return status ? status : MsiSetPropertyW(session, L"CostingComplete", L"1");
+    if (!status)
+        status = MsiSetPropertyW(session, L"CostingComplete", L"1");
+    plan->finished = !status;
+    return status;
 }

@@ -8,7 +8,7 @@ use anyos_std::fs;
 
 const MAX_PACKAGE: usize = super::compound::MAX_INPUT;
 // Digest, feature lists and caller-selected directories.
-const MAX_RECEIPT: usize = 32 + 512 * 129 + 16384;
+const MAX_RECEIPT: usize = 32 + 512 * 129 + 16384 + 65536;
 const INVALID: u32 = 87;
 const FAILED: u32 = 1603;
 const UNKNOWN: u32 = 1605;
@@ -120,6 +120,16 @@ fn cached(drive: &str, code: &str) -> Result<Option<(String, PackageSource, Stri
         found = Some((entry.name, data, selection.into()));
     }
     Ok(found)
+}
+
+// The rows that package actions added when the product was installed.
+fn stored_rows(selection: &str) -> Option<Vec<super::registry::Row>> {
+    use super::registry::Row;
+    selection
+        .split(';')
+        .filter_map(|field| field.strip_prefix(Row::RECEIPT)?.split_once('='))
+        .map(|(id, hex)| Row::from_receipt(id, hex))
+        .collect()
 }
 
 // A request shares the existing pair of private pipes. Only the PE
@@ -238,6 +248,17 @@ impl Terminal {
 }
 
 #[test]
+fn upgrade_rows_select_versions() {
+    let covers = |found, min, max, flags| upgrade_covers(found, min, max, flags);
+    assert_eq!(covers("8.0.50727.42", "8.0.50727", "", 0x100), Some(true));
+    assert_eq!(covers("8.0.50727.42", "8.0.50727", "", 0), Some(false));
+    assert_eq!(covers("1.2.3", "", "1.2.3", 0x200), Some(true));
+    assert_eq!(covers("1.2.3", "", "1.2.3", 0), Some(false));
+    assert_eq!(covers("2.0", "1.0", "3.0", 0), Some(true));
+    assert_eq!(covers("text", "1.0", "", 0), None);
+}
+
+#[test]
 fn selects_one_terminal_action_by_outcome() {
     let actions = Terminal(
         ["success", "cancel", "fatal", "suspend"].map(|s| Some(String::from(s))),
@@ -307,27 +328,38 @@ fn run_early(
     // returns below without issuing any callbacks. A new execution must
     // establish that the product is absent before a Not Installed action.
     let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
+    // Repeating an installation only verifies it. Like removal it plans with
+    // the conditions of the first run and starts no action.
+    let code = installed_code(db, &pool).ok_or(BAD_PACKAGE)?;
+    let stored = if install { cached(drive, code)? } else { None };
+    if let Some((_, _, stored)) = &stored {
+        options.rows = stored_rows(stored).ok_or(FAILED)?;
+    }
     super::installshield::validate(db, &pool).ok_or(BAD_PACKAGE)?;
-    let actions = super::schedule::early_for(db, |code| {
-        Some(!install || cached(drive, code).ok()?.is_none())
-    })
-    .ok_or(BAD_PACKAGE)?;
-    if actions.is_empty() {
+    let actions = super::schedule::early_for(db, |_| Some(true)).ok_or(BAD_PACKAGE)?;
+    let mut cost = Vec::new();
+    if let Some(last) = actions.last() {
+        cost = super::schedule::cost_prefix(db, last, |_| Some(true)).ok_or(BAD_PACKAGE)?;
+        options.cost_action = cost.last().map(|name| String::from(*name));
+    }
+    let done = [&actions[..], &cost[..]].concat();
+    let (late, names) = super::schedule::before_files(db, &done, |_| Some(true)).ok_or(BAD_PACKAGE)?;
+    if done.is_empty() && late.is_empty() {
         // Without an initial session there is no live handle for cleanup.
         // Strict planning will still reject any unhandled terminal DLL.
         return Ok(());
     }
-    let cost = super::schedule::cost_prefix(db, actions.last().unwrap(), |code| {
-        Some(!install || cached(drive, code).ok()?.is_none())
-    })
-    .ok_or(BAD_PACKAGE)?;
-    options.cost_action = cost.last().map(|name| String::from(*name));
-    let [generate, finish] = super::lifecycle::callbacks(db, &pool).ok_or(BAD_PACKAGE)?;
+    options.script_actions = names.into_iter().map(String::from).collect();
+    let mut generate = Vec::new();
+    let mut finish = Vec::new();
+    if !actions.is_empty() {
+        [generate, finish] = super::lifecycle::callbacks(db, &pool).ok_or(BAD_PACKAGE)?;
+    }
     if !generate.is_empty() {
         super::lifecycle::gap(db, &pool, cost.last().ok_or(BAD_PACKAGE)?).ok_or(BAD_PACKAGE)?;
     }
     options.immediate = true;
-    if !install {
+    if !install || stored.is_some() {
         return Ok(());
     }
     let mut initial = Vec::new();
@@ -343,13 +375,21 @@ fn run_early(
     terminal.0 = names.map(|name| name.map(String::from));
     // Without InstallExecute the entire deferred script runs at
     // InstallFinalize. Both generation hooks precede its first file change.
-    for name in actions.into_iter().chain(cost).chain(generate) {
+    for name in done.into_iter().chain(generate).chain(late) {
         changes = immediate_call(name, &initial)?;
         initial.clear();
     }
     terminal.1 = finish.into_iter().map(String::from).collect();
     // Never reinterpret a callback property as a new installation command.
     for (key, value) in changes.values {
+        use super::registry::{Row, MAX_ROWS};
+        if let Some(id) = key.strip_prefix(Row::MARK) {
+            if options.rows.len() == MAX_ROWS {
+                return Err(50);
+            }
+            options.rows.push(Row::parse(id, &value).ok_or(INVALID)?);
+            continue;
+        }
         let same = |old: &str| {
             old == value
                 || (matches!(key.as_str(), "INSTALLDIR" | "TARGETDIR")
@@ -684,6 +724,9 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
                 options.values.insert(id.into(), path.into());
                 continue;
             }
+            if id.starts_with(super::registry::Row::RECEIPT) {
+                continue;
+            }
             options
                 .values
                 .insert(id.into(), format!("C:\\{}", path.replace('/', "\\")));
@@ -694,6 +737,7 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
         if !advertised.is_empty() {
             options.values.insert("ADVERTISE".into(), advertised.into());
         }
+        options.rows = stored_rows(&selected).ok_or(FAILED)?;
         let existing = (dir, code.to_ascii_uppercase(), selected);
         match data {
             PackageSource::Memory(data) => bytes = data,
@@ -778,6 +822,99 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
     )
 }
 
+// The first three fields of a product version take part in comparisons.
+fn version(text: &str) -> Option<[u32; 3]> {
+    let mut fields = [0; 3];
+    for (field, part) in fields.iter_mut().zip(text.split('.')) {
+        *field = part.parse().ok()?;
+    }
+    Some(fields)
+}
+
+/// Whether a row of the Upgrade table covers an installed version.
+fn upgrade_covers(found: &str, min: &str, max: &str, flags: usize) -> Option<bool> {
+    let found = version(found)?;
+    let above = min.is_empty() || {
+        let min = version(min)?;
+        found > min || (flags & 0x100 != 0 && found == min)
+    };
+    let below = max.is_empty() || {
+        let max = version(max)?;
+        found < max || (flags & 0x200 != 0 && found == max)
+    };
+    Some(above && below)
+}
+
+// Code, upgrade code and version of every product with a cached package.
+fn products(drive: &str) -> Result<Vec<[String; 3]>, u32> {
+    let base = format!("{drive}/Program Files (x86)");
+    let mut result = Vec::new();
+    for entry in fs::read_dir(&base).map_err(|_| FAILED)? {
+        if entry.file_type != 1 || entry.is_symlink || !super::safe(&entry.name) {
+            continue;
+        }
+        let dir = format!("{base}/{}", entry.name);
+        for file in fs::read_dir(&dir).map_err(|_| FAILED)? {
+            if file.file_type != 0 || !file.name.starts_with("wxe-") || !file.name.ends_with(".msi") {
+                continue;
+            }
+            let path = format!("{dir}/{}", file.name);
+            let db = if check(&path, 0).ok_or(FAILED)? > MAX_PACKAGE {
+                let source = Scratch::reopen(drive, &path).ok_or(FAILED)?;
+                super::compound::decode_metadata(source.len().ok_or(FAILED)?, |at, out| {
+                    source.read_at(at, out).then_some(())
+                })
+            } else {
+                let bytes = read(&path, MAX_PACKAGE).ok_or(FAILED)?;
+                super::compound::decode_metadata(bytes.len(), |at, out| {
+                    out.copy_from_slice(bytes.get(at..at.checked_add(out.len())?)?);
+                    Some(())
+                })
+            }
+            .ok_or(FAILED)?;
+            let pool = super::strings(&db).ok_or(FAILED)?;
+            result.push(
+                ["ProductCode", "UpgradeCode", "ProductVersion"]
+                    .map(|key| property(&db, &pool, key).unwrap_or("").into()),
+            );
+        }
+    }
+    Ok(result)
+}
+
+// Replacing an installed product is not supported. An absent one needs no work.
+fn related(db: &super::Streams, op: u16, drive: &str) -> Result<(), u32> {
+    let Some(table) = db.get("!Upgrade").filter(|t| op == 1 && !t.is_empty()) else {
+        return Ok(());
+    };
+    let pool = super::strings(db).ok_or(BAD_PACKAGE)?;
+    let own = installed_code(db, &pool).ok_or(BAD_PACKAGE)?;
+    // Four texts, long attributes and two more texts.
+    let rows = table.len() / 16;
+    if rows > 64 || table.len() != rows * 16 {
+        return Err(BAD_PACKAGE);
+    }
+    let installed = products(drive)?;
+    for row in 0..rows {
+        let text = |col: usize| {
+            super::word(table, 2 * (col * rows + row)).and_then(|i| pool.get(i)).copied()
+        };
+        let id = text(0).filter(|id| super::product_code(id)).ok_or(BAD_PACKAGE)?;
+        let (min, max) = (text(1).ok_or(BAD_PACKAGE)?, text(2).ok_or(BAD_PACKAGE)?);
+        let flags = super::long(table, 8 * rows + 4 * row).ok_or(BAD_PACKAGE)?;
+        for [code, upgrade, found] in &installed {
+            if upgrade.eq_ignore_ascii_case(id)
+                && !code.eq_ignore_ascii_case(own)
+                && upgrade_covers(found, min, max, flags).ok_or(BAD_PACKAGE)?
+            {
+                fs::write(2, b"[wxe-msi] another version of the product is installed\n");
+                return Err(1638);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn prepare(
     terminal: &mut Terminal,
     db: &super::Streams,
@@ -795,6 +932,8 @@ fn prepare(
             return Err(1639);
         }
     }
+    related(db, op, drive)?;
+    options.unrelated = true;
     if op == 1 && !options.values.is_empty() {
         let selection = super::sequence::with_options(db, &options).ok_or(BAD_PACKAGE)?;
         for key in ["ADDLOCAL", "ADVERTISE"] {
@@ -869,11 +1008,15 @@ fn file_request(path: &str, opcode: u32, mode: u32) -> Result<(), u32> {
 }
 
 fn installed_code<'a>(db: &super::Streams, pool: &[&'a str]) -> Option<&'a str> {
+    property(db, pool, "ProductCode").filter(|code| super::product_code(code))
+}
+
+fn property<'a>(db: &super::Streams, pool: &[&'a str], key: &str) -> Option<&'a str> {
     let table = db.get("!Property")?;
     let n = table.len() / 4;
     let text = |i: usize| pool.get(super::word(table, 2 * i)?).copied();
-    let row = (0..n).find(|&r| text(r) == Some("ProductCode"))?;
-    text(n + row).filter(|code| super::product_code(code))
+    let row = (0..n).find(|&r| text(r) == Some(key))?;
+    text(n + row)
 }
 
 const READONLY: u32 = 0x5256473a;
@@ -1037,6 +1180,14 @@ fn complete<T: super::staged::Source>(
     }
     if let Some(scope) = &package.scope {
         selected.push_str(&format!(";ALLUSERS={scope}"));
+    }
+    let selection = selected.len();
+    for row in &package.rows {
+        selected.push(';');
+        selected.push_str(&row.receipt());
+    }
+    if selected.len() - selection > 65536 {
+        return Err(BAD_PACKAGE);
     }
     let mut verify = false;
     if let Some((dir, code, stored)) = existing {

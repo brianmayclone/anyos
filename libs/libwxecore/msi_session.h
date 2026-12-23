@@ -211,9 +211,12 @@ static struct Override **find_change(struct Session *session, const Unit *name) 
     return find_override(&session->props->changes, name);
 }
 
-unsigned API MsiSetPropertyW(unsigned handle, const Unit *name, const Unit *value) {
-    if (!name || !*name)
-        return INVALID;
+// Rows that an action adds to the Registry table of the running
+// installation travel with the property changes. The mark keeps them apart
+// from every name that a package or a caller can use.
+enum { ROW_MARK = 1 };
+
+static unsigned store_change(unsigned handle, unsigned kind, const Unit *name, const Unit *value) {
     unsigned key = 0, len = 0;
     while (name[key])
         if (++key > 255)
@@ -222,13 +225,15 @@ unsigned API MsiSetPropertyW(unsigned handle, const Unit *name, const Unit *valu
         if (++len > 32767)
             return INVALID;
     lock_slots();
-    struct Slot *s = lookup(handle, SESSION);
-    if (!s)
+    struct Slot *s = lookup(handle, kind);
+    if (!s || !s->session)
         return finish(BAD_HANDLE);
     struct Session *session = s->session;
     if (session->script_mode) return finish(NOT_SUPPORTED);
     struct Override **link = find_change(session, name);
     struct Override *old = *link;
+    if (old && *name == ROW_MARK)
+        return finish(1627); // The primary key exists already.
     unsigned units = key + len + 2;
     unsigned total = session->props->storage + units - (old ? old->units : 0);
     if (total > LIMIT / 2)
@@ -248,6 +253,10 @@ unsigned API MsiSetPropertyW(unsigned handle, const Unit *name, const Unit *valu
     ++session->props->revision;
     discard(old);
     return finish(0);
+}
+
+unsigned API MsiSetPropertyW(unsigned handle, const Unit *name, const Unit *value) {
+    return name && *name && *name != ROW_MARK ? store_change(handle, SESSION, name, value) : INVALID;
 }
 
 static int same_property(const Unit *a, const Unit *b) {
@@ -512,8 +521,10 @@ unsigned API MsiDatabaseGetPrimaryKeysW(unsigned h, const Unit *name, unsigned *
     discard(fields);
     return finish(status);
 }
-// OpenPackage sessions have no costed transaction yet. Installed state
-// is product-specific, while the requested action remains undetermined.
+#endif
+static int cost_state(unsigned handle, const Unit *name);
+// Installed state is product-specific. The requested action is undetermined
+// until the session has finished costing.
 int API MsiGetComponentStateW(unsigned handle, const Unit *name, int *installed, int *action) {
     if (!name || !*name || !installed || !action)
         return INVALID;
@@ -552,10 +563,11 @@ int API MsiGetComponentStateW(unsigned handle, const Unit *name, int *installed,
         // Components without an identifier are never registered.
         *installed = STATE_ABSENT;
     }
+    if (!result)
+        *action = cost_state(handle, name);
     MsiCloseHandle(row);
     MsiCloseHandle(view);
     MsiCloseHandle(params);
     MsiCloseHandle(db);
     return result;
 }
-#endif
