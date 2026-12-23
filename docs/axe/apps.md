@@ -8,10 +8,10 @@ and recently updated games. It is not a random sample.
 
 | | Tried | Start on the Linux host |
 |---|---:|---:|
-| All | 142 | 141 |
+| All | 142 | 142 |
 | Games | 65 | 65 |
-| Apps | 77 | 76 |
-| Only with ARM64 code, translated | 28 | 27 |
+| Apps | 77 | 77 |
+| Only with ARM64 code, translated | 28 | 28 |
 
 ## What the columns mean
 
@@ -24,7 +24,7 @@ software graphics. Most apps were tested without a network, those that loaded
 something from the Internet with one. **✓** means that the app was used for
 its purpose. **?** means that it opened and reacted, but its main task was not
 tried. **✗** means that it did not get that far. An empty field means that the
-app was not tried there. 31 apps were.
+app was not tried there. 33 apps were.
 
 ## Known limits
 
@@ -34,6 +34,8 @@ app was not tried there. 31 apps were.
 - Google Play services are unavailable. Encrypted packages and separate data
   files (OBB) are not supported.
 - Recording sound is not available.
+- An app can open and save single files that you choose. It cannot ask for a
+  whole folder, and it has to ask again after it was restarted.
 
 ## Games
 
@@ -155,12 +157,12 @@ app was not tried there. 31 apps were.
 | Material Files | 1.7.5 | x86-64 | ✓ |  |
 | mpv-android | 2026-09-17-release | x86-64 | ✓ |  |
 | Mullvad VPN: privacy is a universal right | 2026.14 | x86-64 | ✓ |  |
-| MuPDF viewer | 1.28.5a | ARM64 | ✗ Closes at once, because it expects a document from another app |  |
+| MuPDF viewer | 1.28.5a | ARM64 | ✓ | **✓** Chose a PDF in the file dialog of anyOS and read its first page. |
 | Neo Store | 1.3.3 | x86-64 | ✓ |  |
 | NewPipe | 0.29.3 | x86-64 | ✓ | **✓** Played a live video with picture and used its controls. |
 | Nextcloud | 35.1.1 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
 | Nextcloud Notes | 35.1.0 | x86-64 | ✓ |  |
-| NotallyX - Quick Notes/Tasks | 7.11.4 | x86-64 | ✓ |  |
+| NotallyX - Quick Notes/Tasks | 7.11.4 | x86-64 | ✓ | **✓** Wrote a note, saved a backup to the desktop and imported it again. |
 | Obtainium | 1.7.4 | ARM64 | ✓ |  |
 | Open Camera | 1.57 | none | ✓ |  |
 | openHAB | 3.21.1 | none | ✓ |  |
