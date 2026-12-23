@@ -917,6 +917,42 @@ fn bind_proc(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32>
     Ok(())
 }
 
+/// The harmless endpoints that a container builds its own /dev from.
+fn bindable_device(name: &str) -> bool {
+    matches!(name, "/dev/null" | "/dev/zero" | "/dev/full" | "/dev/random" | "/dev/urandom")
+}
+
+/// Attach one visible endpoint to a regular file in memory. The entry only
+/// names the endpoint, so opening it passes the same checks as the original.
+fn bind_device(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32> {
+    use crate::fs::file::FileType;
+    let device = pseudo(source).into_owned();
+    if !bindable_device(&device) { return Err(EPERM); }
+    let covered = crate::fs::vfs::lstat(&canonical(target)?).map_err(fs_errno)?;
+    if covered.is_symlink { return Err(EOPNOTSUPP); }
+    if covered.file_type != FileType::Regular { return Err(ENOTDIR); }
+    let mut table = ns.bindings.lock();
+    if table.len() == MAX_BINDS { return Err(ENOMEM); }
+    let flags = covering(&table, source).ok_or(EINVAL)?.flags;
+    if !pivoted(&table) || !covering(&table, target).is_some_and(|b| b.ram.is_some())
+        || table.iter().any(|b| linux_path_under_rootfs(target, &b.target))
+    {
+        return Err(EBUSY);
+    }
+    table.push(DirectoryBind {
+        pin: Arc::new(()),
+        mount_id: next_mount_id()?,
+        shared: 0,
+        master: 0,
+        source: Arc::from(device),
+        target: Arc::from(target),
+        flags,
+        ram: None,
+        entry: None,
+    });
+    Ok(())
+}
+
 fn quantity(value: &str) -> Result<usize, i32> {
     let (amount, scale) = match value.as_bytes().last() {
         Some(b'k' | b'K') => (&value[..value.len() - 1], 1024),
@@ -1507,6 +1543,9 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         }
         if pseudo(&raw_source) == "/proc" && pivoted(&ns.bindings.lock()) {
             return bind_proc(&ns, &raw_source, &mount_path(target)?);
+        }
+        if bindable_device(&pseudo(&raw_source)) && pivoted(&ns.bindings.lock()) {
+            return bind_device(&ns, &raw_source, &bind_path(target)?);
         }
         let source = bind_path(source)?;
         let target = bind_path(target)?;

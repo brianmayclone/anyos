@@ -279,7 +279,7 @@ pub(super) fn map(r: &SyscallRegs, spec: &Spec, package: &Executable) -> u64 {
         &package.file.data.lock().object,
         r.rdi,
         r.rsi,
-        fixed,
+        if fixed { LINUX_MAP_FIXED } else { 0 },
         r.rdx,
         r.r9,
         false,

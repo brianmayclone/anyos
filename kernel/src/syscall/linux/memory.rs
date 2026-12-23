@@ -128,7 +128,7 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
                                 Ok(value) => value,
                                 Err(e) => return linux_err(fs_errno(e)),
                             };
-                            return map_shm_object(&pages, addr, len, fixed, prot, 0, writable, Some(file));
+                            return map_shm_object(&pages, addr, len, flags, prot, 0, writable, Some(file));
                         }
                         return linux_err(EOPNOTSUPP);
                     }
@@ -157,7 +157,7 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
                 if end <= data.object.size.next_multiple_of(4096) && data.object.occupy(end).is_err() {
                     return linux_err(ENOMEM);
                 }
-                return map_shm_object(&data.object, addr, len, fixed, prot, offset, mode.write && data.may_write(), None);
+                return map_shm_object(&data.object, addr, len, flags, prot, offset, mode.write && data.may_write(), None);
             }
         }
     }
@@ -228,7 +228,16 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
     const MAP_POPULATE: u64 = 0x8000;
     let demand_zero = private && anonymous && !compat32()
         && (no_access || (len >= 1024 * 1024 && flags & (MAP_LOCKED | MAP_POPULATE) == 0));
-    let mapped = if fixed {
+    let placed = match place(addr, len, flags) {
+        Ok(placed) => placed,
+        Err(errno) => return linux_err(errno),
+    };
+    let mapped = if let Some(base) = placed {
+        if !stream && !demand_zero && populate(base, len, shared).is_none() {
+            return linux_err(ENOMEM);
+        }
+        base
+    } else if fixed {
         if addr == 0 {
             crate::serial_verbose_println!(
                 "lxe linux mmap: reject fixed-null len={:#x} prot={:#x} flags={:#x} fd={:#x} off={:#x}",
@@ -367,6 +376,74 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
         );
     }
     mapped
+}
+
+/// Copy inside the caller's own address space without faults. Crash handlers
+/// use it to look at addresses that may be invalid. Other processes stay out
+/// of reach, as they would without the right to trace them.
+pub(super) fn process_vm(pid: u32, local: [u64; 2], remote: [u64; 2], flags: u64, write: bool) -> u64 {
+    use crate::task::scheduler;
+    use handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
+    const MAX_IOV: u64 = 1024;
+    const CHUNK: usize = 4096;
+    if flags != 0 || local[1] > MAX_IOV || remote[1] > MAX_IOV { return linux_err(EINVAL); }
+    let Some(tid) = scheduler::linux_pid_native(pid) else { return linux_err(ESRCH) };
+    if scheduler::thread_page_directory(tid).is_none()
+        || scheduler::thread_page_directory(tid) != scheduler::current_thread_page_directory()
+    {
+        return linux_err(EPERM);
+    }
+    let vectors = |[ptr, count]: [u64; 2]| -> Option<alloc::vec::Vec<(u64, u64)>> {
+        if count == 0 { return Some(alloc::vec::Vec::new()); }
+        let bytes = copy_user_bytes(ptr, count as usize * 16, MAX_IOV as usize * 16)?;
+        let word = |b: &[u8]| u64::from_ne_bytes(b.try_into().unwrap());
+        Some(bytes.chunks_exact(16).map(|v| (word(&v[..8]), word(&v[8..]))).collect())
+    };
+    let (Some(local), Some(remote)) = (vectors(local), vectors(remote)) else { return linux_err(EFAULT) };
+    let (mut l, mut r, mut done) = (local.into_iter(), remote.into_iter(), 0u64);
+    let (mut a, mut b) = ((0, 0), (0, 0));
+    loop {
+        while a.1 == 0 { match l.next() { Some(v) => a = v, None => return done } }
+        while b.1 == 0 { match r.next() { Some(v) => b = v, None => return done } }
+        // One page of the far side at a time, so that a partial copy ends
+        // exactly at the first page that is not there.
+        let n = a.1.min(b.1).min(CHUNK as u64 - b.0 % CHUNK as u64) as usize;
+        let (src, dst) = if write { (a.0, b.0) } else { (b.0, a.0) };
+        if !copy_user_bytes(src, n, CHUNK).is_some_and(|data| copy_to_user_bytes(dst, &data, CHUNK)) {
+            return if done > 0 { done } else { linux_err(EFAULT) };
+        }
+        let n = n as u64;
+        done += n;
+        a = (a.0 + n, a.1 - n);
+        b = (b.0 + n, b.1 - n);
+    }
+}
+
+/// Every running thread passes through a full barrier: the interrupt that
+/// flushes the TLB serializes each CPU and waits for its answer.
+pub(super) fn membarrier(command: i32, flags: u32) -> u64 {
+    const QUERY: i32 = 0;
+    const GLOBAL: i32 = 1;
+    const GLOBAL_EXPEDITED: i32 = 2;
+    const REGISTER_GLOBAL_EXPEDITED: i32 = 4;
+    const PRIVATE_EXPEDITED: i32 = 8;
+    const REGISTER_PRIVATE_EXPEDITED: i32 = 16;
+    const PRIVATE_EXPEDITED_SYNC_CORE: i32 = 32;
+    const REGISTER_PRIVATE_EXPEDITED_SYNC_CORE: i32 = 64;
+    if flags != 0 { return linux_err(EINVAL); }
+    match command {
+        QUERY => 127,
+        REGISTER_GLOBAL_EXPEDITED | REGISTER_PRIVATE_EXPEDITED | REGISTER_PRIVATE_EXPEDITED_SYNC_CORE => 0,
+        GLOBAL | GLOBAL_EXPEDITED | PRIVATE_EXPEDITED | PRIVATE_EXPEDITED_SYNC_CORE => {
+            #[cfg(target_arch = "x86_64")]
+            crate::arch::x86::smp::tlb_shootdown_full();
+            #[cfg(target_arch = "aarch64")]
+            return linux_err(ENOSYS);
+            #[cfg(target_arch = "x86_64")]
+            0
+        }
+        _ => linux_err(EINVAL),
+    }
 }
 
 pub(super) fn linux_munmap(addr: u64, len: u64) -> u64 {
@@ -848,6 +925,23 @@ pub(super) fn linux_arch_prctl(code: u64, addr: u64) -> u64 {
             }
             0
         }
+        // ART keeps its Thread object in GS, beside the C library's FS.
+        #[cfg(target_arch = "x86_64")]
+        LINUX_ARCH_SET_GS if addr < 1 << 47 => {
+            use crate::{arch::hal, task::scheduler};
+            let irq = hal::save_and_disable_interrupts();
+            scheduler::set_thread_user_gs_base(scheduler::current_tid(), addr);
+            // The ring-3 SWAPGS restores this value. Never change active GS.
+            unsafe { crate::arch::x86::power::wrmsr(0xC000_0102, addr) };
+            hal::restore_interrupt_state(irq);
+            0
+        }
+        #[cfg(target_arch = "x86_64")]
+        LINUX_ARCH_GET_GS => {
+            let base = crate::task::scheduler::current_thread_user_gs_base();
+            if handlers::helpers::copy_to_user_bytes(addr, &base.to_ne_bytes(), 8) { 0 } else { linux_err(EFAULT) }
+        }
+        LINUX_ARCH_SET_GS => linux_err(EPERM),
         _ => linux_err(EINVAL),
     }
 }
@@ -857,7 +951,7 @@ pub(super) fn map_shm_object(
     object: &crate::fs::vfs::shm::Object,
     addr: u64,
     len: u64,
-    fixed: bool,
+    flags: u64,
     prot: u64,
     offset: u64,
     may_write: bool,
@@ -870,7 +964,13 @@ pub(super) fn map_shm_object(
     }
     if prot & (LINUX_PROT_READ | LINUX_PROT_WRITE) == 0 { return linux_err(EOPNOTSUPP); }
     let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return linux_err(EFAULT) };
-    let base = if fixed {
+    let placed = match place(addr, len, flags) {
+        Ok(placed) => placed,
+        Err(errno) => return linux_err(errno),
+    };
+    let base = if let Some(base) = placed {
+        base
+    } else if flags & LINUX_MAP_FIXED != 0 {
         if addr == 0 || addr % 4096 != 0 || addr.checked_add(size).is_none() {
             return linux_err(EINVAL);
         }
@@ -909,6 +1009,30 @@ pub(super) fn map_shm_object(
     base
 }
 
+/// Reserve the range that the caller proposes, if it is free. Nothing is ever
+/// replaced here. None leaves the choice to the allocator, or the range to
+/// MAP_FIXED. ART puts its boot image and heap below 4 GiB this way.
+fn place(addr: u64, len: u64, flags: u64) -> Result<Option<u64>, i32> {
+    use crate::memory::vma;
+    const MAP_32BIT: u64 = 0x40;
+    const MAP_FIXED_NOREPLACE: u64 = 0x10_0000;
+    if compat32() { return Ok(None); }
+    let size = align_page_up(len).ok_or(ENOMEM)?;
+    let pd = crate::task::scheduler::current_thread_page_directory().ok_or(EFAULT)?;
+    let reserve = |at| vma::alloc_fixed_region64(pd, at, size);
+    if flags & MAP_FIXED_NOREPLACE != 0 {
+        if addr % 4096 != 0 { return Err(EINVAL); }
+        return if reserve(addr) { Ok(Some(addr)) } else { Err(EEXIST) };
+    }
+    if flags & LINUX_MAP_FIXED != 0 { return Ok(None); }
+    let hint = addr & !4095;
+    let low = flags & MAP_32BIT != 0;
+    if hint != 0 && (!low || hint.checked_add(size).is_some_and(|end| end <= vma::LOW_2G)) && reserve(hint) {
+        return Ok(Some(hint));
+    }
+    if low { vma::alloc_low_2g(pd, size).map(Some).ok_or(ENOMEM) } else { Ok(None) }
+}
+
 fn linux_reserve_fixed(addr: u64, len: u64) -> Option<u64> {
     const PAGE_SIZE: u64 = 4096;
     if addr & (PAGE_SIZE - 1) != 0 {
@@ -922,11 +1046,15 @@ fn linux_reserve_fixed(addr: u64, len: u64) -> Option<u64> {
 }
 
 fn linux_map_fixed(addr: u64, len: u64, shared: bool) -> Option<u64> {
+    populate(linux_reserve_fixed(addr, len)?, len, shared)
+}
+
+/// Back a reserved range with zeroed frames, or give the range up.
+fn populate(addr: u64, len: u64, shared: bool) -> Option<u64> {
     use crate::memory::address::VirtAddr;
     use crate::memory::{physical, virtual_mem};
 
     const PAGE_SIZE: u64 = 4096;
-    let addr = linux_reserve_fixed(addr, len)?;
     let aligned_size = align_page_up(len)?;
     #[cfg(target_arch = "x86_64")]
     let extra_flags = if shared { virtual_mem::PTE_SHARED } else { 0 };

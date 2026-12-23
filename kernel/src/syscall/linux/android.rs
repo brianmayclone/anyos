@@ -435,18 +435,7 @@ pub(in crate::syscall) fn dispatch(regs: &mut SyscallRegs) -> u64 {
         // read-only relocations before invoking an activity.
         // Bionic owns FS. ART uses a separate, per-thread GS base.
         #[cfg(target_arch = "x86_64")]
-        LINUX_SYS_ARCH_PRCTL if regs.rdi == 0x1001 => {
-            use crate::{arch::hal, task::scheduler};
-            if regs.rsi >= 1u64 << 47 {
-                return linux_err(EINVAL);
-            }
-            let irq = hal::save_and_disable_interrupts();
-            scheduler::set_thread_user_gs_base(scheduler::current_tid(), regs.rsi);
-            // The ring-3 SWAPGS restores this value. Never change active GS.
-            unsafe { crate::arch::x86::power::wrmsr(0xC000_0102, regs.rsi) };
-            hal::restore_interrupt_state(irq);
-            return 0;
-        }
+        LINUX_SYS_ARCH_PRCTL if regs.rdi == LINUX_ARCH_SET_GS => regs.rsi < 1u64 << 47,
         LINUX_SYS_ARCH_PRCTL => regs.rdi == LINUX_ARCH_SET_FS && regs.rsi < (1u64 << 47),
         #[cfg(target_arch = "x86_64")]
         LINUX_SYS_MREMAP if regs.r10 == 1 => return grow_private(regs),

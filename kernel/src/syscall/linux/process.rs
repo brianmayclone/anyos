@@ -311,10 +311,8 @@ pub(super) fn linux_clone(
                 Ok(base) => u64::from(base),
                 Err(errno) => return linux_err(errno),
             }
-        } else if i386 {
-            crate::task::scheduler::current_thread_user_gs_base()
         } else {
-            0
+            crate::task::scheduler::current_thread_user_gs_base()
         };
         let child_regs = crate::task::loader::ForkChildRegs {
             rbx: regs.rbx,

@@ -4,6 +4,7 @@ Install FATtools with uv pip install --target build/common-base/python FATtools=
 """
 import json
 import mmap
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -153,7 +154,8 @@ def _install(root, src, dst):
             p in ("", ".", "..") or "\\" in p or "\0" in p for p in parts[1:]):
         raise ValueError(f"invalid guest path: {dst!r}")
     folder = root
-    is_dir = src.is_dir()
+    link = os.readlink(src).encode() if src.is_symlink() else None
+    is_dir = link is None and src.is_dir()
     current = ""
     for name in parts[1:] if is_dir else parts[1:-1]:
         current += "/" + name.lower()
@@ -173,24 +175,27 @@ def _install(root, src, dst):
         folder = child
     if is_dir:
         for item in sorted(src.iterdir()):
-            if item.is_symlink():
-                raise ValueError(f"symlink in fixture directory: {item}")
             _install(root, item, dst + "/" + item.name)
         return
-    if not src.is_file():
+    if link is None and not src.is_file():
         raise FileNotFoundError(src)
     name = parts[-1]
     old = folder.find(name)
     if old and old.IsDir():
         raise IsADirectoryError(dst)
     uid = old.sReserved2 if old else bytes(2)
-    gid_mode = old.dwCTime if old else _native_mode(dst.lower(), src.stat().st_mode & 0o111) << 16
+    gid_mode = old.dwCTime if old else _native_mode(dst.lower(), src.lstat().st_mode & 0o111) << 16
     if not old:
         _align(folder, name)
     target = folder.create(name)
     try:
         target.Entry.sReserved2 = uid
         target.Entry.dwCTime = gid_mode
+        if link is not None:
+            # A symlink is a file with this attribute that holds its target.
+            target.Entry.wFileAttributes |= 0x400
+            target.write(link)
+            return
         with src.open("rb") as stream:
             while chunk := stream.read(1024 * 1024):
                 target.write(chunk)

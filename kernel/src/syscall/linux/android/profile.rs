@@ -176,7 +176,7 @@ pub(super) fn dispatch(r: &SyscallRegs) -> Option<u64> {
             if !Arc::ptr_eq(&handle.node.quota, &volume()?.quota) { return Err(EACCES); }
             let (pages, writable) = handle.shared_pages(r.r9, r.rsi, r.rdx & LINUX_PROT_WRITE != 0)
                 .ok_or(EOPNOTSUPP)?.map_err(fs_errno)?;
-            Ok(memory::map_shm_object(&pages, r.rdi, r.rsi, false, r.rdx, 0, writable, Some(handle)))
+            Ok(memory::map_shm_object(&pages, r.rdi, r.rsi, 0, r.rdx, 0, writable, Some(handle)))
         };
         return Some(map().unwrap_or_else(linux_err));
     }

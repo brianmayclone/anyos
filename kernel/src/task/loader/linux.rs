@@ -29,6 +29,12 @@ const LXE_ROOTFS: &str = "/System/var/lxe/rootfs";
 const LINUX_MAIN_DYN_BASE: u64 = 0x0000_5555_0000_0000;
 const LINUX_INTERP_BASE: u64 = 0x0000_7000_0000_0000;
 
+/// A program above 4 GiB leaves the space below the usual window free.
+fn low_window(brk: u64) -> (u64, u64) {
+    use crate::memory::user_vmap::{LXE_PIE_BASE, MMAP64_BASE, MMAP_BASE, MMAP_LIMIT};
+    if brk > u32::MAX as u64 { (LXE_PIE_BASE, MMAP64_BASE) } else { (MMAP_BASE, MMAP_LIMIT) }
+}
+
 const I386_MAIN_DYN_BASE: u64 = 0x5655_0000;
 pub(super) const I386_INTERP_BASE: u64 = 0xe000_0000;
 const I386_STACK_TOP: u64 = 0xffff_f000;
@@ -409,10 +415,8 @@ fn write_linux_initial_stack_vectors(
     // LXE does not grant file capabilities or set-id bits at exec.
     auxv.push((AT_SECURE, u64::from(uid != euid || gid != egid)));
     auxv.push((AT_PLATFORM, platform_ptr));
-    if android {
-        // Bionic uses this for sysconf(_SC_CLK_TCK). Match /proc/self/stat USER_HZ.
-        auxv.push((AT_CLKTCK, 100));
-    }
+    // Bionic uses this for sysconf(_SC_CLK_TCK). Match /proc/self/stat USER_HZ.
+    auxv.push((AT_CLKTCK, 100));
     auxv.push((AT_RANDOM, random_ptr));
     auxv.push((AT_EXECFN, execfn_ptr));
     auxv.push((AT_NULL, 0));
@@ -841,7 +845,7 @@ fn load_and_run_with_args_x86_64(
     let mmap_rand = random_page_offset(ASLR_MMAP_MAX_PAGES);
     let mmap_start = MMAP_BASE.wrapping_add(mmap_rand as u64 * PAGE_SIZE);
     crate::task::scheduler::set_thread_mmap_next(tid, mmap_start);
-    crate::memory::vma::init_process(pd_phys, mmap_start);
+    crate::memory::vma::init_process_in(pd_phys, mmap_start, low_window(result.brk));
     crate::memory::vma::edit_maps(pd_phys, |dest| *dest = maps);
     crate::task::scheduler::set_thread_user_info(tid, pd_phys, result.brk);
     crate::task::scheduler::set_thread_abi(tid, abi);
@@ -990,7 +994,7 @@ pub fn exec_current_linux_process(
 
     let mmap_rand = random_page_offset(ASLR_MMAP_MAX_PAGES);
     let mmap_start = MMAP_BASE.wrapping_add(mmap_rand as u64 * 4096);
-    crate::memory::vma::init_process(new_pd, mmap_start);
+    crate::memory::vma::init_process_in(new_pd, mmap_start, low_window(result.brk));
     crate::memory::vma::edit_maps(new_pd, |dest| *dest = maps);
     close_current_cloexec_fds();
 

@@ -447,7 +447,7 @@ pub(super) fn mmap(
     if vm.owner != owner() || !shared || prot & !3 != 0 {
         return linux_err(EINVAL);
     }
-    memory::map_shm_object(&page.page, addr, len, fixed, prot, offset, true, None)
+    memory::map_shm_object(&page.page, addr, len, if fixed { LINUX_MAP_FIXED } else { 0 }, prot, offset, true, None)
 }
 
 /// The run page is shared with userspace. Access individual ABI fields

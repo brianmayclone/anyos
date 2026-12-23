@@ -43,6 +43,10 @@ pub const MMAP_BASE: u64 = 0x7000_0000;
 /// One past the last byte of the 32-bit mmap region.
 pub const MMAP_LIMIT: u64 = 0xBF00_0000;
 
+/// Low mappings of a position-independent Linux program. It has neither code
+/// nor a heap down there, and runtimes with 32-bit references need the room.
+pub const LXE_PIE_BASE: u64 = 0x1000_0000;
+
 /// Mapping window of an i386 Windows process. Its images, stack and TEB
 /// inside the window are reserved by the loader. Clients may treat
 /// pointers as signed values, so the window ends below 2 GiB unless the

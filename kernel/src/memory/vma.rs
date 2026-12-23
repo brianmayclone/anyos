@@ -264,6 +264,17 @@ pub fn alloc_fixed_region64(pd: PhysAddr, addr: u64, size: u64) -> bool {
     proc.vmas.insert(addr, end)
 }
 
+/// End of the range that MAP_32BIT promises.
+pub const LOW_2G: u64 = 1 << 31;
+
+/// Allocate in the low window, below 2 GiB.
+pub fn alloc_low_2g(pd: PhysAddr, size: u64) -> Option<u64> {
+    let mut reg = VMA_REGISTRY.lock();
+    let proc = reg.iter_mut().find(|p| p.pd == pd)?;
+    let addr = proc.vmas.gap(proc.low.0, size, proc.low.1.min(LOW_2G))?;
+    proc.vmas.insert(addr, addr + size).then_some(addr)
+}
+
 fn alloc_region_in(pd: PhysAddr, size: u64, high: bool) -> Option<u64> {
     if size == 0 {
         return None;

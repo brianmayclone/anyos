@@ -542,6 +542,11 @@ fn install_linux_signal(
         siginfo.pid,
         siginfo.status
     );
+    if matches!(sig, 4 | 7 | 8 | 11) {
+        if let Some((file, offset)) = crate::memory::vma::fault_location(regs.rip, &mut [0; 96]) {
+            crate::serial_verbose_println!("lxe linux signal: at {} (file offset {:#x})", file, offset);
+        }
+    }
 
     regs.rip = handler;
     regs.rsp = frame_base;

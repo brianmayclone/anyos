@@ -1,0 +1,218 @@
+// Starts one Android app in a private view of the system: its own user,
+// mount, process and IPC namespace, the Android tree read-only, the app's
+// data as the only writable directory. Static, so it needs no libraries.
+//   enter TREE DATA APK SOCKET WIDTH HEIGHT [NAME=VALUE...]
+// SOCKET is the window's listening socket, or "-" to only report messages.
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <sched.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <grp.h>
+#include <unistd.h>
+
+enum { APP = 10100 };
+
+static void die(const char* what) {
+  fprintf(stderr, "axe: %s: %s\n", what, strerror(errno));
+  _exit(70);
+}
+
+static void put(const char* path, const char* format, ...) {
+  char text[128];
+  va_list args;
+  va_start(args, format);
+  int n = vsnprintf(text, sizeof text, format, args);
+  va_end(args);
+  int fd = open(path, O_WRONLY | O_CLOEXEC);
+  if (fd < 0 || write(fd, text, n) != n) die(path);
+  close(fd);
+}
+
+static void attach(const char* from, const char* to, unsigned long flags) {
+  if (mount(from, to, NULL, MS_BIND | MS_REC | MS_SILENT, NULL)) die(to);
+  if (flags && mount(NULL, to, NULL, MS_BIND | MS_REMOUNT | MS_SILENT | flags, NULL)) die(to);
+}
+
+static void file(const char* path) {
+  int fd = open(path, O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
+  if (fd < 0) die(path);
+  close(fd);
+}
+
+static int window(const char* path) {
+  struct sockaddr_un to = {.sun_family = AF_UNIX};
+  int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+  if (fd < 0 || strlen(path) >= sizeof to.sun_path) die("socket");
+  strcpy(to.sun_path, path);
+  if (connect(fd, (void*)&to, sizeof to)) die(path);
+  return fd;
+}
+
+// Without a window: name every message and acknowledge the frames.
+static void report(int fd) {
+  static char data[1 << 20];
+  for (uint32_t head[2]; recv(fd, head, sizeof head, MSG_WAITALL) == sizeof head;) {
+    uint32_t left = head[1], shown = 0;
+    while (left) {
+      ssize_t n = recv(fd, data, left < sizeof data ? left : sizeof data, 0);
+      if (n <= 0) return;
+      if (!shown && head[0] != 1) printf("AXE_MESSAGE %u %.*s\n", head[0], (int)(n < 200 ? n : 200), data);
+      shown = 1;
+      left -= n;
+    }
+    if (head[0] == 1) {
+      int32_t done[8] = {100};
+      printf("AXE_FRAME %u bytes\n", head[1]);
+      if (send(fd, done, sizeof done, MSG_NOSIGNAL) < 0) return;
+    }
+    fflush(stdout);
+  }
+}
+
+// Libraries log through a datagram socket: one byte for the log, thread id,
+// time, priority, tag and text. A child of the app's own namespace prints it.
+static void log_to_stderr(void) {
+  struct sockaddr_un at = {.sun_family = AF_UNIX, .sun_path = "/dev/socket/logdw"};
+  int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  if (fd < 0 || bind(fd, (void*)&at, sizeof at) || chmod(at.sun_path, 0666)) {
+    if (fd >= 0) close(fd);
+    return;  // no local datagrams on this kernel, the reports are lost
+  }
+  pid_t child = fork();
+  if (child < 0) die("fork");
+  if (child) {
+    close(fd);
+    return;
+  }
+  prctl(PR_SET_PDEATHSIG, SIGKILL);
+  static char data[8192];
+  for (ssize_t n; (n = recv(fd, data, sizeof data - 1, 0)) >= 0;) {
+    if (n < 14) continue;
+    data[n] = 0;
+    const char* tag = data + 12;
+    const char* text = memchr(tag, 0, n - 12);
+    if (text && text + 1 < data + n) fprintf(stderr, "%s %s\n", tag, text + 1);
+  }
+  _exit(0);
+}
+
+int main(int argc, char** argv) {
+  if (argc < 7) return 64;
+  const char *tree = argv[1], *data = argv[2], *apk = argv[3];
+  uid_t uid = getuid();
+  gid_t gid = getgid();
+  mkdir(data, 0700);
+  int pair[2], channel;
+  if (strcmp(argv[4], "-")) channel = window(argv[4]);
+  else {
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair)) die("socketpair");
+    pid_t child = fork();
+    if (child < 0) die("fork");
+    if (child) {
+      close(pair[1]);
+      report(pair[0]);
+      int status;
+      waitpid(child, &status, 0);
+      printf("AXE_STATUS %#x\n", status);
+      return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    }
+    close(pair[0]);
+    channel = pair[1];
+  }
+  // An administrator needs no user namespace, but the app must not keep
+  // the rights: it continues as an ordinary user below.
+  if (!uid && chown(data, APP, APP)) die(data);
+  // The namespaces belong to the child alone. Only then may it swap its root.
+  long flags = (uid ? CLONE_NEWUSER : 0) | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWIPC | SIGCHLD;
+  pid_t child = syscall(SYS_clone, flags, NULL, NULL, NULL, NULL);
+  if (child < 0) die("private namespaces");
+  if (child) {
+    close(channel);
+    int status;
+    while (waitpid(child, &status, 0) < 0)
+      if (errno != EINTR) die("wait");
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+  }
+  prctl(PR_SET_PDEATHSIG, SIGKILL);
+  if (uid) {
+    put("/proc/self/setgroups", "deny");
+    put("/proc/self/gid_map", "%u %u 1\n", gid, gid);
+    put("/proc/self/uid_map", "%u %u 1\n", uid, uid);
+  }
+  if (mount(NULL, "/", NULL, MS_SLAVE | MS_REC | MS_SILENT, NULL)) die("private mounts");
+
+  // The new root starts out as an empty directory in memory. The old one
+  // stays reachable below /oldroot until everything is in place.
+  if (mount("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, NULL) || chdir("/tmp")) die("tmpfs");
+  if (mkdir("newroot", 0755) || mkdir("oldroot", 0755)) die("mkdir");
+  if (mount("newroot", "newroot", NULL, MS_SILENT | MS_MGC_VAL | MS_BIND | MS_REC, NULL)) die("new root");
+  if (syscall(SYS_pivot_root, "/tmp", "oldroot") || chdir("/")) die("pivot_root");
+  char path[512], from[512];
+#define AT(p) (snprintf(path, sizeof path, "/newroot%s", p), path)
+#define OLD(p) (snprintf(from, sizeof from, "/oldroot%s", p), from)
+  static const char* const system[] = {"/system", "/apex", "/product", "/system_ext", "/vendor", "/linkerconfig"};
+  for (unsigned i = 0; i < sizeof system / sizeof *system; i++) {
+    snprintf(from, sizeof from, "/oldroot%s%s", tree, system[i]);
+    if (mkdir(AT(system[i]), 0755)) die(path);
+    attach(from, path, MS_RDONLY | MS_NOSUID | MS_NODEV);
+  }
+  static const char* const empty[] = {"/data", "/app", "/dev", "/proc", "/odm", "/tmp"};
+  for (unsigned i = 0; i < sizeof empty / sizeof *empty; i++)
+    if (mkdir(AT(empty[i]), 0755)) die(path);
+  attach(OLD(data), AT("/data"), MS_NOSUID | MS_NODEV);
+  file(AT("/app/base.apk"));
+  attach(OLD(apk), path, MS_RDONLY | MS_NOSUID | MS_NODEV);
+  attach(OLD("/proc"), AT("/proc"), 0);  // LXE answers for the caller's own processes
+  static const char* const devices[] = {"/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom"};
+  for (unsigned i = 0; i < sizeof devices / sizeof *devices; i++) {
+    file(AT(devices[i]));
+    attach(OLD(devices[i]), path, 0);
+  }
+  // Crash reports go to Android's log socket. Collect them on stderr.
+  if (mkdir(AT("/dev/socket"), 0755)) die(path);
+  if (umount2("/oldroot", MNT_DETACH)) die("detach the old root");
+  int old = open("/", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+  if (old < 0 || chdir("/newroot") || syscall(SYS_pivot_root, ".", ".") || fchdir(old) ||
+      umount2(".", MNT_DETACH) || chdir("/")) die("final root");
+  close(old);
+
+  log_to_stderr();
+  char fd[16], width[24], height[24], line[8192];
+  static char* env[64];
+  int n = 0, file = open("/linkerconfig/environment", O_RDONLY | O_CLOEXEC);
+  ssize_t size = file < 0 ? -1 : read(file, line, sizeof line - 1);
+  if (size < 0) die("environment");
+  line[size] = 0;
+  for (char* s = strtok(line, "\n"); s && n < 40; s = strtok(NULL, "\n")) env[n++] = s;
+  snprintf(fd, sizeof fd, "%d", channel);
+  char in[32], out[32];
+  snprintf(in, sizeof in, "AXE_IN_FD=%s", fd);
+  snprintf(out, sizeof out, "AXE_OUT_FD=%s", fd);
+  env[n++] = in;
+  env[n++] = out;
+  for (int i = 7; i < argc && n < 62; i++) env[n++] = argv[i];
+  snprintf(width, sizeof width, "width=%s", argv[5]);
+  snprintf(height, sizeof height, "height=%s", argv[6]);
+  if (!uid && (setgroups(0, NULL) || setresgid(APP, APP, APP) || setresuid(APP, APP, APP))) die("drop rights");
+  prctl(PR_SET_PDEATHSIG, SIGKILL);
+  prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+  char* args[] = {"/system/bin/linker64", "/system/bin/app_process64", "-Xuse-stderr-logger",
+                  "-Ximage:/system/framework/boot.art", "-Djava.class.path=", "/system/bin",
+                  "org.anyos.axe.Main", "/app/base.apk", width, height, NULL};
+  args[0] = "/apex/com.android.runtime/bin/linker64";
+  execve(args[0], args, env);
+  die(args[0]);
+}

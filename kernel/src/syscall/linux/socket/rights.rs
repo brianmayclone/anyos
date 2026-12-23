@@ -331,7 +331,7 @@ pub(super) fn share_buffer(tx: u32, len: u64, output: Option<u64>) -> Result<u64
     let mut mapped = None;
     let fd = if let Some(ptr) = output {
         let base = map_shm_object(
-            &object.data.lock().object, 0, len, false,
+            &object.data.lock().object, 0, len, 0,
             LINUX_PROT_READ | LINUX_PROT_WRITE, 0, true, None,
         );
         if linux_is_err(base) {

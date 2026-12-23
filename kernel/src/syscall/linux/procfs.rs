@@ -1683,8 +1683,7 @@ fn linux_proc_pid_stat(pid: u32) -> String {
     // Bionic reads field 28 to find the start of its own main stack.
     // Never return stack addresses for another process.
     let mut startstack = 0;
-    if crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::AndroidX86_64
-        && same_address_space(pid)
+    if same_address_space(pid)
     {
         if let Some(pd) = crate::task::scheduler::current_thread_page_directory() {
             crate::memory::vma::edit_maps(pd, |maps| {
@@ -1714,7 +1713,7 @@ fn linux_proc_pid_status(pid: u32) -> String {
     };
     let state = proc_state_name(thread.state);
     let mut status = format!(
-        "Name:\t{}\nState:\t{}\nTgid:\t{}\nPid:\t{}\nPPid:\t{}\nUid:\t{}\t{}\t{}\t{}\nGid:\t{}\t{}\t{}\t{}\nThreads:\t1\n",
+        "Name:\t{}\nState:\t{}\nTgid:\t{}\nPid:\t{}\nPPid:\t{}\nTracerPid:\t0\nUid:\t{}\t{}\t{}\t{}\nGid:\t{}\t{}\t{}\t{}\nThreads:\t1\n",
         sanitize_comm(&thread.name),
         state,
         thread.tid,
