@@ -25,7 +25,7 @@ const VIEWS: [(char, &str, &str); 2] = [
     ('3', r"C:\Windows\SysWOW64\mscoree.dll", r"C:\Windows\Microsoft.NET\Framework\"),
 ];
 
-fn text(value: &str) -> Vec<u8> {
+pub(crate) fn text(value: &str) -> Vec<u8> {
     let mut record = 1u32.to_le_bytes().to_vec();
     for unit in value.encode_utf16().chain(core::iter::once(0)) {
         record.extend_from_slice(&unit.to_le_bytes());
@@ -46,7 +46,7 @@ pub(crate) fn present(drive: &str) -> bool {
 }
 
 /// Create a key with everything above it.
-fn create(drive: &str, key: &str) -> bool {
+pub(crate) fn create(drive: &str, key: &str) -> bool {
     key.match_indices('/').filter(|(at, _)| *at > drive.len()).all(|(end, _)| ensure_dir(&key[..end])) && ensure_dir(key)
 }
 

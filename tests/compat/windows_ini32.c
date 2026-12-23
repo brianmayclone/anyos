@@ -38,7 +38,7 @@ static int match(U length, const char *expected, U size) {
 static U probe(void) {
     static const char seed[] =
         "[Settings]\r\n; hidden=comment\r\nTitle = \"A=B\"  \r\nMode='demo'\r\n"
-        "[Other]\r\nKeep=original\r\n";
+        "[Other]\r\nKeep=original\r\n[List]\r\nfirst.cab,  2\r\nKey = v\r\n; note\r\nlast\r\n";
     uintptr_t h = CreateFileA(path, 0x40000000u, 0, 0, 2, 0x80, 0);
     if (h == UINTPTR_MAX) return 3;
     U written = 0;
@@ -51,12 +51,19 @@ static U probe(void) {
     if (!VALUE("sEtTiNgS", "tItLe", "?", "A=B")) return 12;
     if (!VALUE("SETTINGS", "MODE", "?", "demo")) return 13;
     reset();
-    if (!MATCH(GetPrivateProfileSectionNamesA(buf, sizeof buf, path), "Settings\0Other\0"))
+    if (!MATCH(GetPrivateProfileSectionNamesA(buf, sizeof buf, path), "Settings\0Other\0List\0"))
         return 14;
     reset();
-    if (!VALUE(0, 0, "", "Settings\0Other\0")) return 15;
+    if (!VALUE(0, 0, "", "Settings\0Other\0List\0")) return 15;
     reset();
     if (!VALUE("Settings", 0, "", "Title\0Mode\0")) return 16;
+
+    // Lines without '=' belong to a whole section, but are not keys.
+    reset();
+    if (!MATCH(GetPrivateProfileSectionA("List", buf, sizeof buf, path), "first.cab,  2\0Key=v\0last\0"))
+        return 17;
+    reset();
+    if (!VALUE("List", 0, "", "Key\0")) return 18;
 
     reset();
     if (!MATCH(GetPrivateProfileStringA("Other", "Keep", "", buf, 5, path), "orig") ||
@@ -89,7 +96,7 @@ static U probe(void) {
         !VALUE("Other", "Keep", "", "original")) return 36;
     if (!WritePrivateProfileStringA("Settings", 0, 0, path)) return 37;
     reset();
-    if (!MATCH(GetPrivateProfileSectionNamesA(buf, sizeof buf, path), "Other\0")) return 38;
+    if (!MATCH(GetPrivateProfileSectionNamesA(buf, sizeof buf, path), "Other\0List\0")) return 38;
     return 0;
 }
 

@@ -33,14 +33,15 @@ class Store(c.Structure):
     _fields_ = [("root", Bytes), ("date", c.c_uint32), ("clock", c.c_uint32),
                 ("root_crl", Bytes), ("signing_crl", Bytes), ("timestamp_crl", Bytes),
                 ("record", c.c_void_p), ("context", c.c_void_p),
-                ("root2011", Bytes), ("root2011_crl", Bytes), ("signing2011_crl", Bytes)]
+                ("root2011", Bytes), ("root2011_crl", Bytes), ("signing2011_crl", Bytes),
+                ("legacy", c.c_int)]
 
 
 def build(folder):
     bear = REPO / "third_party/bearssl"
     wx = REPO / "libs/libwxecore/win32"
     sources = [
-        "hash/sha2small", "codec/ccopy", "codec/dec32be", "codec/enc32be",
+        "hash/sha2small", "hash/sha1", "codec/ccopy", "codec/dec32be", "codec/enc32be",
         "rsa/rsa_i31_pkcs1_vrfy", "rsa/rsa_i31_pub", "rsa/rsa_pkcs1_sig_unpad",
         "int/i31_decode", "int/i31_decmod", "int/i31_encode", "int/i31_ninv31",
         "int/i31_modpow2", "int/i31_montmul", "int/i31_tmont", "int/i31_fmont",
@@ -233,9 +234,69 @@ def check_payload(auth, folder, root, crls):
     return count > 0 and passed == count
 
 
+def check_legacy(auth, path):
+    """SHA-1 cabinets or images signed below the Microsoft Root Authority."""
+    original = path.read_bytes()
+    now = datetime.now(timezone.utc)
+
+    def check(label, expected, *, flip=None, legacy=1, date=int(now.strftime("%Y%m%d"))):
+        data = bytearray(original)
+        if flip is not None:
+            data[flip] ^= 1
+        cursor = 0
+
+        @READ
+        def read(_, target, count):
+            nonlocal cursor
+            if count > len(data) - cursor:
+                return 0
+            c.memmove(target, bytes(data[cursor:cursor + count]), count)
+            cursor += count
+            return 1
+
+        store = Store(date=date, legacy=legacy)
+        status = auth(None, read, len(data), c.byref(store))
+        if status not in (expected if isinstance(expected, tuple) else (expected,)):
+            raise RuntimeError(f"{path.name} {label}: {status:#x}")
+
+    start = struct.unpack_from("<I", original, 8)[0]
+
+    def after(prefix, index=0):
+        pattern, pos = bytes.fromhex(prefix), start
+        for _ in range(index + 1):
+            pos = original.index(pattern, pos) + len(pattern)
+        return pos
+
+    check("valid", 0)
+    check("not requested", BAD_MESSAGE, legacy=0)
+    check("signed in the future", BAD_TIMESTAMP, date=20000101)
+    check("compressed data", BAD_DIGEST, flip=start - 1)
+    check("messageDigest", BAD_DIGEST, flip=after("06092a864886f70d01090431160414"))
+    check("signer signature", BAD_DIGEST, flip=after("300d06092a864886f70d010101050004820100"))
+    check("signing time", BAD_TIMESTAMP, flip=after("06092a864886f70d010905310f170d") + 5)
+    check("countersignature", BAD_TIMESTAMP, flip=after("300d06092a864886f70d010105050004820100"))
+    root = original.index(b"Microsoft Root Authority", start)
+    check("first copy of the root", (0, UNTRUSTED), flip=root)
+    damaged = 0
+    # Every bit in the certificate signatures and keys counts. The bag repeats
+    # some certificates, so a damaged unused copy may still verify.
+    for i in range(original.count(bytes.fromhex("300d06092a864886f70d01010505000382010100"), start)):
+        flip = after("300d06092a864886f70d01010505000382010100", i)
+        check(f"certificate {i}", (0, BAD_CHAIN, BAD_TIMESTAMP), flip=flip)
+        try:
+            check("", 0, flip=flip)
+        except RuntimeError:
+            damaged += 1
+    if damaged < 3:
+        raise RuntimeError(f"{path.name}: only {damaged} certificate signatures count")
+    print(f"{path.name}: SHA-1 signature and rejection checks passed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--retail-root", type=Path, required=True)
+    parser.add_argument("--retail-root", type=Path)
+    parser.add_argument("--legacy", type=Path, nargs="+", default=[],
+                        help="Cabinets with a SHA-1 signature, such as a 2007 DirectX redistributable")
     parser.add_argument("--trust-root", type=Path, help="Microsoft Root CA 2010 in DER form")
     parser.add_argument("--trust-crls", type=Path, help="Current DER revocation lists, as for windows_office.py")
     parser.add_argument("--payload-cabs", action="store_true",
@@ -245,6 +306,8 @@ def main():
         parser.error("--payload-cabs requires --trust-root and --trust-crls")
     if args.trust_crls and not args.trust_root:
         parser.error("--trust-crls requires --trust-root")
+    if not args.retail_root and not args.legacy:
+        parser.error("--retail-root or --legacy is required")
     crls = [data for _, data in trust_crls(args.trust_crls)] if args.trust_crls else []
     root = b""
     if args.trust_root:
@@ -252,6 +315,10 @@ def main():
         root = args.trust_root.read_bytes()
     with tempfile.TemporaryDirectory() as folder:
         auth = build(folder)
+        for path in args.legacy:
+            check_legacy(auth, path)
+        if not args.retail_root:
+            return
         for relative, kind in RETAIL_FILES.items():
             if kind == "dvd":
                 # The DVD launcher has a different timestamp certificate

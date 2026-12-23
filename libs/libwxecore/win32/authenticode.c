@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Authenticode integrity for PE images, single-volume MSCF cabinets and catalogs. Accept only the
-// supported digest/signature suite. Never infer trust from embedded bytes.
+// supported digest/signature suites. Never infer trust from embedded bytes.
 #include "authenticode.h"
 #include <bearssl.h>
 
@@ -640,14 +640,22 @@ static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const 
     return status;
 }
 
+#include "authenticode_legacy.h"
+
 enum { BUFFER = 65536, MAX_SIGNATURE = 1024 * 1024 };
 typedef struct {
     void *file;
     AuthRead read;
     uint8_t *buf;
     br_sha256_context hash;
+    br_sha1_context legacy;
     uint32_t size, pos, end;
 } Reader;
+
+static void update(Reader *r, const void *data, uint32_t n) {
+    br_sha256_update(&r->hash, data, n);
+    br_sha1_update(&r->legacy, data, n);
+}
 
 static uint32_t image_header(Reader *r) {
     uint8_t *h = r->buf;
@@ -682,9 +690,9 @@ static uint32_t image_header(Reader *r) {
         expected += length;
     }
     // Exclude the PE checksum and IMAGE_DIRECTORY_ENTRY_SECURITY itself.
-    br_sha256_update(&r->hash, h, pe + 24 + 64);
-    br_sha256_update(&r->hash, opt + 68, security - (opt + 68));
-    br_sha256_update(&r->hash, security + 8, h + r->pos - (security + 8));
+    update(r, h, pe + 24 + 64);
+    update(r, opt + 68, security - (opt + 68));
+    update(r, security + 8, h + r->pos - (security + 8));
     return 0;
 }
 
@@ -701,9 +709,9 @@ static uint32_t cabinet_header(Reader *r) {
         le32(header + 16) >= r->end || r->end >= r->size || le32(header + 48) != r->size - r->end)
         return AUTH_BAD_MESSAGE;
     // The CAB SIP omits reserved1 and the signature bookkeeping.
-    br_sha256_update(&r->hash, header, 4);
-    br_sha256_update(&r->hash, header + 8, 26);
-    br_sha256_update(&r->hash, header + 56, r->pos - 56);
+    update(r, header, 4);
+    update(r, header + 8, 26);
+    update(r, header + 56, r->pos - 56);
     return 0;
 }
 
@@ -732,6 +740,7 @@ static uint32_t verify_file(Reader *r, const AuthStore *store) {
     if (!pe && memcmp(r->buf, "MSCF", 4))
         return AUTH_UNSUPPORTED;
     br_sha256_init(&r->hash);
+    br_sha1_init(&r->legacy);
     uint32_t status = pe ? image_header(r) : cabinet_header(r);
     if (status)
         return status;
@@ -742,7 +751,7 @@ static uint32_t verify_file(Reader *r, const AuthStore *store) {
         uint32_t n = left < BUFFER ? left : BUFFER;
         if (!r->read(r->file, r->buf, n))
             return AUTH_NOT_READABLE;
-        br_sha256_update(&r->hash, r->buf, n);
+        update(r, r->buf, n);
         left -= n;
     }
     uint8_t digest[32];
@@ -761,7 +770,14 @@ static uint32_t verify_file(Reader *r, const AuthStore *store) {
             return AUTH_BAD_MESSAGE;
         signature = (Bytes){r->buf + 8, size - 8};
     }
-    return verify_message(signature, digest, store, pe ? PE_FILE : CAB_FILE);
+    // The digest algorithms are signed, so a file belongs to one profile only.
+    uint32_t result = verify_message(signature, digest, store, pe ? PE_FILE : CAB_FILE);
+    if (result == (uint32_t)AUTH_BAD_MESSAGE && store && store->legacy) {
+        uint8_t old[20];
+        br_sha1_out(&r->legacy, old);
+        result = legacy_message(signature, old, store, pe);
+    }
+    return result;
 }
 
 uint32_t auth_file(void *file, AuthRead read, uint32_t size, const AuthStore *store) {

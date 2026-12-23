@@ -49,7 +49,8 @@ static u32 ini_read(const char *section, const char *key, const char *fallback,
                 if (!active) continue;
                 const char *eq = start;
                 while (eq < stop && *eq != '=') ++eq;
-                if (eq == stop || eq == start) continue;
+                // Reading a whole section also returns lines without '='.
+                if (eq == start || (eq == stop && !entries)) continue;
                 if (!list) {
                     if (!ini_match(start, eq, key)) continue;
                     start = eq + 1;
@@ -64,7 +65,7 @@ static u32 ini_read(const char *section, const char *key, const char *fallback,
                 }
                 if (!entries) {
                     stop = eq;
-                } else {
+                } else if (eq != stop) {
                     // Compact whitespace around '=' inside our private snapshot.
                     char *dst = (char *)eq;
                     while (dst > start && ini_space(dst[-1])) --dst;

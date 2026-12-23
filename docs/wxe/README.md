@@ -118,6 +118,20 @@ supported:
 - cancelling, repair, patches and administrative installation
 - LZX or split cabinets outside the package
 
+### DirectX and other INF packages
+
+`setupapi.dll` reads INF files and installs their `CopyFiles`, `AddReg` and
+`DelReg` lines for 32-bit and 64-bit programs. A section with any other
+directive fails before a file changes. That is enough for the DirectX
+redistributable of August 2007. In a virtual machine `DXSETUP.exe /silent`
+installs D3DX 9, D3DX 10 and XInput for both widths and can be repeated. Device drivers
+are not installed this way.
+
+The setup checks the signature of each cabinet. Files signed with SHA-1 below
+the Microsoft Root Authority of 1997 pass if every certificate was valid at
+the signed time. There is no revocation check for them, so programs that ask
+for one get an error. Files signed with MD5, such as `dxnt.cab`, are refused.
+
 ### Native installer
 
 [WXE's native installer](https://github.com/brianmayclone/anyos/issues/577)

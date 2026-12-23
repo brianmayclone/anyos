@@ -244,6 +244,17 @@ ResourceHandle WIN(FindResourceA, 12) FindResourceA(uintptr_t module, const char
         return NULL;
     return FindResourceW(module, ID(name) > 65535 ? label : ADDR(name), ID(type) > 65535 ? kind : ADDR(type));
 }
+#ifdef _M_IX86
+ResourceHandle WIN(FindResourceExA, 16)
+FindResourceExA(uintptr_t module, const char *type, const char *name, u16 language) {
+    u16 label[256], kind[256];
+    if ((ID(name) > 65535 && !MultiByteToWideChar(0, 0, name, -1, label, 256)) ||
+        (ID(type) > 65535 && !MultiByteToWideChar(0, 0, type, -1, kind, 256)))
+        return NULL;
+    return find_resource(module, ID(name) > 65535 ? label : ADDR(name),
+                         ID(type) > 65535 ? kind : ADDR(type), language);
+}
+#endif
 u32 WIN(SizeofResource, 8) SizeofResource(uintptr_t module, Resource *r) {
     return resource(module, r) ? r->length : 0;
 }

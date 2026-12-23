@@ -38,6 +38,8 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/d3d9_texture32.h");
     println!("cargo:rerun-if-changed=win32/sta_proxy.h");
     println!("cargo:rerun-if-changed=win32/advpack.h");
+    println!("cargo:rerun-if-changed=win32/inf.h");
+    println!("cargo:rerun-if-changed=win32/authenticode_legacy.h");
     println!("cargo:rerun-if-changed=win32/shlwapi_urls.h");
     println!("cargo:rerun-if-changed=win32/typeinfo.h");
     println!("cargo:rerun-if-changed=win32/msft_library.h");
@@ -378,6 +380,7 @@ fn build_graphics() {
         "nls",
         "find",
         "cabinet",
+        "setup_inf",
         "calendar",
         "version",
         "resource",
@@ -456,7 +459,7 @@ fn build_graphics() {
     ] {
         let file = match source {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
-            "completion" | "stdio" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "cabinet" | "calendar" | "version"
+            "completion" | "stdio" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "cabinet" | "setup_inf" | "calendar" | "version"
             | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "netlist" | "urls" | "winrt" | "packages" | "format"
             | "crypt" | "authenticode" | "wintrust" | "schannel" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl"

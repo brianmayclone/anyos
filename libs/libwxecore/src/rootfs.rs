@@ -1501,6 +1501,21 @@ cfgmgr32.dll!CM_Get_Parent=forward:wxegdi.dll!CM_Get_Parent
 cfgmgr32.dll!CM_Get_Device_IDW=forward:wxegdi.dll!CM_Get_Device_IDW
 cfgmgr32.dll!CM_Get_DevNode_PropertyW=forward:wxegdi.dll!CM_Get_DevNode_PropertyW
 setupapi.dll!SetupIterateCabinetW=forward:wxegdi.dll!SetupIterateCabinetW
+setupapi.dll!SetupCloseFileQueue=forward:wxegdi.dll!SetupCloseFileQueue
+setupapi.dll!SetupCloseInfFile=forward:wxegdi.dll!SetupCloseInfFile
+setupapi.dll!SetupCopyOEMInfA=forward:wxegdi.dll!SetupCopyOEMInfA
+setupapi.dll!SetupDefaultQueueCallbackA=forward:wxegdi.dll!SetupDefaultQueueCallbackA
+setupapi.dll!SetupDiGetClassDevsA=forward:wxegdi.dll!SetupDiGetClassDevsA
+setupapi.dll!SetupDiGetDeviceRegistryPropertyA=forward:wxegdi.dll!SetupDiGetDeviceRegistryPropertyA
+setupapi.dll!SetupDiSetDeviceRegistryPropertyA=forward:wxegdi.dll!SetupDiSetDeviceRegistryPropertyA
+setupapi.dll!SetupFindFirstLineA=forward:wxegdi.dll!SetupFindFirstLineA
+setupapi.dll!SetupFindNextLine=forward:wxegdi.dll!SetupFindNextLine
+setupapi.dll!SetupGetInfInformationA=forward:wxegdi.dll!SetupGetInfInformationA
+setupapi.dll!SetupGetLineTextA=forward:wxegdi.dll!SetupGetLineTextA
+setupapi.dll!SetupInstallFromInfSectionA=forward:wxegdi.dll!SetupInstallFromInfSectionA
+setupapi.dll!SetupIterateCabinetA=forward:wxegdi.dll!SetupIterateCabinetA
+setupapi.dll!SetupOpenFileQueue=forward:wxegdi.dll!SetupOpenFileQueue
+setupapi.dll!SetupOpenInfFileA=forward:wxegdi.dll!SetupOpenInfFileA
 cfgmgr32.dll!CM_Get_Device_ID_List_SizeW=forward:wxegdi.dll!CM_Get_Device_ID_List_SizeW
 cfgmgr32.dll!CM_Get_Device_ID_ListW=forward:wxegdi.dll!CM_Get_Device_ID_ListW
 shell32.dll!Shell_NotifyIconW=forward:wxegdi.dll!Shell_NotifyIconW
@@ -4627,6 +4642,7 @@ pub fn automatic_services(config: &WxeConfig) -> Option<String> {
 pub fn runtime_ready(config: &WxeConfig) -> bool {
     if !crate::msi::service::present(&config.drive_c)
         || !crate::clr_registry::present(&config.drive_c)
+        || !crate::directx_registry::present(&config.drive_c)
         || !fs::read_to_vec(&join(&config.system32(), "wxeinst.exe"))
         .is_ok_and(|bytes| bytes.as_slice() == MSI_SERVICE) {
         return false;
@@ -4990,7 +5006,9 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
             ok = false;
         }
     }
-    ok && crate::msi::service::seed(&config.drive_c) && crate::clr_registry::seed(&config.drive_c)
+    ok && crate::msi::service::seed(&config.drive_c)
+        && crate::clr_registry::seed(&config.drive_c)
+        && crate::directx_registry::seed(&config.drive_c)
 }
 
 /// Copy `contrib/cmd.exe` into System32 so `wxe shell` (COMSPEC) can launch it.

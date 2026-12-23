@@ -36,6 +36,9 @@ typedef struct {
     int (*record)(void *, const AuthCertificate *const [3], const Signer *, AuthTime, int application_root);
     void *context;
     Bytes root2011, root2011_crl, signing2011_crl;
+    // Accept the SHA-1 profile of authenticode_legacy.h. It has no revocation
+    // check, so set this only for a caller that asked for none.
+    int legacy;
 } AuthStore;
 int wxe_catalog_v2(Bytes fields, Bytes *attrs, Bytes *members);
 uint32_t auth_file(void *file, AuthRead read, uint32_t size, const AuthStore *store);

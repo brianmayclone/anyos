@@ -22,6 +22,8 @@ pub mod pe;
 #[cfg(not(feature = "host"))]
 mod clr_registry;
 #[cfg(not(feature = "host"))]
+mod directx_registry;
+#[cfg(not(feature = "host"))]
 pub mod rootfs;
 #[cfg(not(feature = "host"))]
 pub mod wxedll;

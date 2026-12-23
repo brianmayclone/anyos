@@ -402,6 +402,10 @@ static Bytes load(const u16 *path, u32 max) {
 }
 
 static void load_store(AuthStore *store) {
+    u16 t[8] = {0};
+    GetSystemTime(t);
+    store->now.date = t[0] * 10000u + t[1] * 100u + t[3];
+    store->now.clock = t[4] * 10000u + t[5] * 100u + t[6];
     // Independent verification of the full DER fingerprint and all
     // signed revocation lists is mandatory even for user-supplied files.
     store->root = load(L"C:\\Windows\\WXETrust\\msroot2010.crt", 16384);
@@ -413,10 +417,6 @@ static void load_store(AuthStore *store) {
     store->root2011 = load(L"C:\\Windows\\WXETrust\\msroot2011.crt", 16384);
     store->root2011_crl = load(L"C:\\Windows\\WXETrust\\root2011.crl", 1024 * 1024);
     store->signing2011_crl = load(L"C:\\Windows\\WXETrust\\codesign2011.crl", 1024 * 1024);
-    u16 t[8] = {0};
-    GetSystemTime(t);
-    store->now.date = t[0] * 10000u + t[1] * 100u + t[3];
-    store->now.clock = t[4] * 10000u + t[5] * 100u + t[6];
 }
 
 static void free_store(AuthStore *store) {
@@ -449,8 +449,9 @@ u32 wxe_trust_catalog(Bytes bytes) {
     return status;
 }
 
-// The checks always cover the whole chain with its revocation lists, so flags
-// that ask for less, for no user interface or for cached lists change nothing.
+// The checks cover the whole chain with its revocation lists, so flags that
+// ask for less, for no user interface or for cached lists change nothing. Only
+// the SHA-1 profile has no such lists and refuses callers that want them.
 enum { TRUST_FLAGS = 0x1000 | 0x2000 | 0x100 | 0x80 | 0x40 | 0x20 | 0x10 };
 u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action, Trust *data) {
     if (!action || memcmp(action, generic_v2, sizeof generic_v2))
@@ -479,6 +480,8 @@ u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action,
         AuthStore store = {0};
         State state = {0};
         load_store(&store);
+        // WTD_REVOKE_NONE without a flag that checks revocation anyway.
+        store.legacy = !data->revocation && !(data->flags & (0x20 | 0x40 | 0x80));
         if (data->action == 1) {
             store.record = record;
             store.context = &state;
