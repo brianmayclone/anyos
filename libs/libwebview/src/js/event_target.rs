@@ -20,7 +20,7 @@ pub(super) fn install(proto: &mut JsObject) {
 }
 
 fn local_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let event = arg_string(args, 0);
+    let event = arg_string(vm, args, 0);
     let callback = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     if event.is_empty() || !callback.is_function() {
         return JsValue::Undefined;
@@ -48,7 +48,7 @@ fn local_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn local_remove_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let event = arg_string(args, 0);
+    let event = arg_string(vm, args, 0);
     let callback = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     if event.is_empty() || !callback.is_function() {
         return JsValue::Undefined;

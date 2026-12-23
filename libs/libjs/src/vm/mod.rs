@@ -2851,7 +2851,7 @@ impl Vm {
                     }
                 }
                 Op::SetProp => {
-                    let val = self.stack.pop().unwrap_or(JsValue::Undefined);
+                    let mut val = self.stack.pop().unwrap_or(JsValue::Undefined);
                     let key = self.stack.pop().unwrap_or(JsValue::Undefined);
                     let obj = self.stack.pop().unwrap_or(JsValue::Undefined);
                     if let JsValue::Array(array) = &obj {
@@ -2867,6 +2867,17 @@ impl Vm {
                     let Some(key_str) = self.coerce_property_key(key) else {
                         return JsValue::Undefined;
                     };
+                    if self.converts_store(&obj, &val) {
+                        let Some(text) = self.string_of(&val) else {
+                            let exc = self.pending_exception.take().unwrap_or(JsValue::Undefined);
+                            val.push_to(&mut self.stack);
+                            if !self.handle_exception(exc) {
+                                return JsValue::Undefined;
+                            }
+                            continue;
+                        };
+                        val = JsValue::String(text.into());
+                    }
                     if let JsValue::Object(receiver) = &obj {
                         if key_str != "__proto__" && receiver.borrow_mut().update_own_data(&key_str, &val) {
                             val.push_to(&mut self.stack);
@@ -3308,6 +3319,17 @@ impl Vm {
                                 }
                             }
                         }
+                    }
+                    if self.converts_store(&obj, &val) {
+                        let Some(text) = self.string_of(&val) else {
+                            let exc = self.pending_exception.take().unwrap_or(JsValue::Undefined);
+                            val.push_to(&mut self.stack);
+                            if !self.handle_exception(exc) {
+                                return JsValue::Undefined;
+                            }
+                            continue;
+                        };
+                        val = JsValue::String(text.into());
                     }
                     let name = self.get_const_string(frame_idx, name_idx);
                     // TypeError: setting property on null/undefined.
@@ -5651,6 +5673,17 @@ impl Vm {
             JsValue::BigInt(_) => get_proto_prop_rc(&self.bigint_proto, key),
             _ => JsValue::Undefined,
         }
+    }
+
+    fn converts_store(&self, target: &JsValue, value: &JsValue) -> bool {
+        matches!(value, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_))
+            && matches!(target, JsValue::Object(object) if object.borrow().stores_text)
+    }
+
+    /// ToString as host interfaces need it: objects convert themselves.
+    /// `None` leaves the exception of the page pending.
+    pub fn string_of(&mut self, value: &JsValue) -> Option<String> {
+        native_string::arg_to_string_checked(self, value)
     }
 
     /// ES Abstract ToPrimitive(val, hint) — converts objects to primitives.

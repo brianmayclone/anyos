@@ -322,7 +322,7 @@ fn all_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn all_named(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = super::arg_string(args, 0);
+    let name = super::arg_string(vm, args, 0);
     if name.is_empty() {
         return JsValue::Null;
     }

@@ -59,7 +59,8 @@ pub(super) fn token_list_constructor(vm: &Vm) -> JsValue {
             libjs::value::Property::accessor(
                 Some(native_fn("get value", cl_to_string)),
                 Some(native_fn("set value", |vm, args| {
-                    set_class_value(vm, &arg_string(args, 0));
+                    let argument = arg_string(vm, args, 0);
+                    set_class_value(vm, &argument);
                     JsValue::Undefined
                 })),
             ),
@@ -144,7 +145,7 @@ fn set_class_value(vm: &mut Vm, new_val: &str) {
 /// The arguments as tokens, or None after throwing for an invalid one
 /// (DOM, 7.1). Empty tokens are reported before those with whitespace.
 fn valid_tokens(vm: &mut Vm, args: &[JsValue]) -> Option<Vec<String>> {
-    let words: Vec<String> = args.iter().map(JsValue::to_js_string).collect();
+    let words = args.iter().map(|word| vm.string_of(word)).collect::<Option<Vec<String>>>()?;
     let error = if words.iter().any(String::is_empty) {
         ("The token provided must not be empty.", "SyntaxError")
     } else if words.iter().any(|word| word.contains(|c: char| c.is_ascii_whitespace())) {
@@ -231,7 +232,7 @@ fn cl_toggle(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn cl_contains(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let class = arg_string(args, 0);
+    let class = arg_string(vm, args, 0);
     let current = get_class_value(vm);
     JsValue::Bool(current.split_ascii_whitespace().any(|c| c == class))
 }
@@ -328,4 +329,30 @@ mod tests {
             "3/one/0/true/true/three/1/true/true/four/2/true/true/true/two/3/TypeError/two"
         );
     }
+}
+
+#[test]
+fn interfaces_convert_objects_with_their_own_methods() {
+    let mut page = crate::WebView::new_headless(400, 300);
+    page.set_html(r#"<div id=t></div><script>
+        const n = () => 1; n.toString = () => 'OK';
+        const log = [], bad = {toString() { throw new Error('no') }};
+        for (const v of [n, {toString() { return 'OK' }}]) {
+            t.textContent = v; log.push(t.textContent);
+            t.setAttribute('a', v); log.push(t.getAttribute('a'));
+            t.innerHTML = v; log.push(t.innerHTML);
+            t.textContent = ''; t.append(v); log.push(t.textContent);
+            t.className = v; log.push(t.className);
+            t.className = ''; t.classList.add(v); log.push(t.className);
+            t.dataset.q = v; log.push(t.dataset.q);
+            t.style.setProperty('--x', v); log.push(t.style.getPropertyValue('--x'));
+            t.style['--y'] = v; log.push(t.style.getPropertyValue('--y'));
+            log.push(document.createTextNode(v).data, new URLSearchParams({OK: v}).get(v));
+        }
+        for (const f of [() => { t.title = bad }, () => { t.dataset.q = bad }, () => t.setAttribute('a', bad)])
+            try { f(); log.push('silent') } catch (e) { log.push(e.message) }
+        window.seen = [...new Set(log)].join() + t.dataset.q;
+    </script>"#);
+    let seen = page.js_runtime().engine.vm().get_global("window").get_property("seen").to_js_string();
+    assert_eq!(seen, "OK,noOK");
 }

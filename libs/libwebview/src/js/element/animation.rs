@@ -174,7 +174,7 @@ fn queue_event(vm: &mut Vm, handle: JsValue, kind: &str) {
 
 pub(in crate::js) fn event_task(id: u32, handle: JsValue, kind: &str) -> PendingTimer {
     fn dispatch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-        let kind = arg_string(args, 0);
+        let kind = arg_string(vm, args, 0);
         let event = JsValue::new_object();
         event.set_property("type".into(), JsValue::String(kind.clone().into()));
         event_target::dispatch_event(vm, &kind, event);

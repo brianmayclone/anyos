@@ -45,7 +45,7 @@ pub fn make_ws_constructor() -> JsValue {
 
 /// `new WebSocket(url[, protocols])` constructor body.
 fn ws_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let url = arg_string(args, 0);
+    let url = arg_string(vm, args, 0);
     if url.is_empty() {
         return JsValue::Null;
     }
@@ -133,7 +133,7 @@ fn ws_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// `ws.send(data)` — queue a text frame to be sent by surf.
 fn ws_send(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let data = arg_string(args, 0);
+    let data = arg_string(vm, args, 0);
     let ws_id = get_this_ws_id(vm);
     if ws_id == 0 {
         return JsValue::Undefined;
@@ -168,7 +168,7 @@ fn ws_close(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     }
 
     let code = args.first().map(|v| v.to_number() as u16).unwrap_or(1000);
-    let reason = arg_string(args, 1);
+    let reason = arg_string(vm, args, 1);
 
     set_this_prop(vm, "readyState", JsValue::Number(2.0)); // CLOSING
 
@@ -184,7 +184,7 @@ fn ws_close(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// `ws.addEventListener(type, cb)` — convenience alias for `ws.onXxx = cb`.
 fn ws_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let event_type = arg_string(args, 0);
+    let event_type = arg_string(vm, args, 0);
     let callback = args.get(1).cloned().unwrap_or(JsValue::Null);
     let prop_name = match event_type.as_str() {
         "open" => "onopen",

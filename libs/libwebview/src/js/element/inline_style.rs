@@ -52,7 +52,7 @@ pub(super) fn get(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 fn set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let value = match args.first() {
         Some(JsValue::Null) => String::new(),
-        _ => arg_string(args, 0),
+        _ => arg_string(vm, args, 0),
     };
     el_set_attribute(
         vm,

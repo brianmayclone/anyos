@@ -46,7 +46,10 @@ fn load(vm: &mut Vm, address: &str) -> Option<JsValue> {
         let tools = JsValue::new_object();
         tools.set_property("fetch".into(), native_fn("fetch", fetch::native_fetch));
         tools.set_property("register".into(), native_fn("register", register));
-        tools.set_property("evaluate".into(), native_fn("evaluate", |vm, args| modules::evaluate(vm, &arg_string(args, 0))));
+        tools.set_property("evaluate".into(), native_fn("evaluate", |vm, args| {
+            let source = arg_string(vm, args, 0);
+            modules::evaluate(vm, &source)
+        }));
         window.set_hidden_property("__moduleTools".into(), tools);
         if let Err(error) = libjs::vm::builtins::run_inserted_script(vm, include_str!("modules.js")) {
             vm.log_engine(&alloc::format!("[modules] {error}"));
@@ -60,13 +63,13 @@ fn load(vm: &mut Vm, address: &str) -> Option<JsValue> {
 /// `register(address, text, finalAddress)` stores a module. The result lists
 /// its imports, or is null when the module is unknown and has no text.
 fn register(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let address = arg_string(args, 0);
+    let address = arg_string(vm, args, 0);
     if args.len() > 1 && !vm.module_sources.contains_key(&address) {
-        let text = arg_string(args, 1);
+        let text = arg_string(vm, args, 1);
         // The same text under another name is the same module.
         let known = vm.module_sources.values().find(|source| ***source == text).cloned();
         let source = known.unwrap_or_else(|| Rc::new(text));
-        let target = arg_string(args, 2);
+        let target = arg_string(vm, args, 2);
         if target.contains("://") && !vm.module_sources.contains_key(&target) {
             vm.module_sources.insert(target, source.clone());
         }

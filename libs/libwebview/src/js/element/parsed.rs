@@ -38,7 +38,8 @@ fn install_queries(obj: &mut JsObject) {
     obj.set(
         "getElementsByTagName".into(),
         native_fn("getElementsByTagName", |vm, args| {
-            by_tag(vm, &arg_string(args, 0)).unwrap_or_else(|| make_array(Vec::new()))
+            let argument = arg_string(vm, args, 0);
+            by_tag(vm, &argument).unwrap_or_else(|| make_array(Vec::new()))
         }),
     );
     obj.set(
@@ -56,7 +57,7 @@ pub(in crate::js) fn create_html_document(vm: &mut Vm, args: &[JsValue]) -> JsVa
     let title = if args.is_empty() {
         String::new()
     } else {
-        arg_string(args, 0)
+        arg_string(vm, args, 0)
     };
     if !args.is_empty() {
         let Some((key, _)) = lookup(&owner) else {
@@ -258,8 +259,8 @@ fn contains(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// The element itself, or its closest ancestor, that a selector matches.
 fn nearest(vm: &mut Vm, args: &[JsValue], ancestors: bool) -> Option<JsValue> {
     let (key, id) = lookup(&vm.current_this)?;
+    let query = arg_string(vm, args, 0);
     let doc = get_bridge(vm)?.parsed_docs.get_mut(&key)?;
-    let query = arg_string(args, 0);
     let found = doc
         .ancestors(id?)
         .take(if ancestors { usize::MAX } else { 1 })
@@ -352,10 +353,10 @@ fn create_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some((key, None)) = lookup(&vm.current_this) else {
         return JsValue::Null;
     };
+    let name = arg_string(vm, args, 0).to_ascii_lowercase();
     let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) else {
         return JsValue::Null;
     };
-    let name = arg_string(args, 0).to_ascii_lowercase();
     let tag = Tag::from_str(&name);
     let id = doc.dom.add_node(
         NodeType::Element {
@@ -421,13 +422,13 @@ fn set_inner_html(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some((key, Some(id))) = lookup(&vm.current_this) else {
         return JsValue::Undefined;
     };
+    let html = arg_string(vm, args, 0);
     let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) else {
         return JsValue::Undefined;
     };
     for child in doc.dom.nodes[id].children.clone() {
         doc.dom.remove_child(id, child);
     }
-    let html = arg_string(args, 0);
     if !html.is_empty() {
         doc.dom
             .adopt_children_from(id, &crate::html::parse_fragment(&html));
@@ -437,10 +438,11 @@ fn set_inner_html(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn modify_attr(vm: &mut Vm, args: &[JsValue], set: bool) -> JsValue {
     if let Some((key, Some(id))) = lookup(&vm.current_this) {
+        let name = arg_string(vm, args, 0);
+        let value = if set { arg_string(vm, args, 1) } else { String::new() };
         if let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) {
-            let name = arg_string(args, 0);
             if set {
-                doc.dom.set_attr(id, &name, &arg_string(args, 1));
+                doc.dom.set_attr(id, &name, &value);
             } else {
                 doc.dom.remove_attr(id, &name);
             }
@@ -498,13 +500,13 @@ fn get_attr_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some((key, Some(id))) = lookup(&owner) else {
         return JsValue::Null;
     };
+    let name = arg_string(vm, args, 0);
     let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get(&key)) else {
         return JsValue::Null;
     };
     let NodeType::Element { attrs, .. } = &doc.dom.nodes[id].node_type else {
         return JsValue::Null;
     };
-    let name = arg_string(args, 0);
     attrs
         .iter()
         .find(|a| a.name.eq_ignore_ascii_case(&name))
@@ -515,9 +517,10 @@ fn get_attr(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some((key, Some(id))) = lookup(&vm.current_this) else {
         return JsValue::Null;
     };
+    let name = arg_string(vm, args, 0);
     get_bridge(vm)
         .and_then(|b| b.parsed_docs.get(&key))
-        .and_then(|doc| doc.dom.attr(id, &arg_string(args, 0)))
+        .and_then(|doc| doc.dom.attr(id, &name))
         .map_or(JsValue::Null, |v| JsValue::String(v.into()))
 }
 
@@ -618,10 +621,10 @@ fn query(vm: &mut Vm, args: &[JsValue], all: bool, by_id: bool) -> JsValue {
     let Some((key, root)) = lookup(&vm.current_this) else {
         return JsValue::Null;
     };
+    let selector = arg_string(vm, args, 0);
     let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) else {
         return JsValue::Null;
     };
-    let selector = arg_string(args, 0);
     let ids = selector::query_nodes(&doc.dom, root, &selector, all, by_id);
     if all {
         make_array(ids.into_iter().map(|n| doc.node(n)).collect())

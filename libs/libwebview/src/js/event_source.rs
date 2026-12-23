@@ -184,7 +184,8 @@ fn construct(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         vm.throw_native(vm.make_type_error("EventSource requires new"));
         return JsValue::Undefined;
     }
-    let url = super::http::resolve_request_url(vm, &arg_string(args, 0));
+    let argument = arg_string(vm, args, 0);
+    let url = super::http::resolve_request_url(vm, &argument);
     if args.is_empty() || !(url.starts_with("http://") || url.starts_with("https://")) {
         vm.throw_native(vm.make_type_error("Invalid EventSource URL"));
         return JsValue::Undefined;

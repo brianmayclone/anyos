@@ -490,10 +490,10 @@ fn response_static_error(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     resp
 }
 
-fn response_static_redirect(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let url = arg_string(args, 0);
+fn response_static_redirect(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let url = arg_string(vm, args, 0);
     let status = args.get(1).map(|v| v.to_number()).unwrap_or(302.0);
-    let resp = make_response(_vm, status, "", &url, None);
+    let resp = make_response(vm, status, "", &url, None);
     resp.set_property(String::from("redirected"), JsValue::Bool(true));
     resp
 }
@@ -699,8 +699,8 @@ pub fn native_headers_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
         native_fn("append", |vm, args| {
             append_header(
                 &get_headers_data(vm),
-                arg_string(args, 0).to_ascii_lowercase(),
-                arg_string(args, 1),
+                arg_string(vm, args, 0).to_ascii_lowercase(),
+                arg_string(vm, args, 1),
             );
             JsValue::Undefined
         }),
@@ -740,7 +740,7 @@ fn get_headers_data(vm: &Vm) -> JsValue {
 }
 
 fn headers_get(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(args, 0).to_ascii_lowercase();
+    let name = arg_string(vm, args, 0).to_ascii_lowercase();
     let data = get_headers_data(vm);
     let val = data.get_property(&name);
     if matches!(val, JsValue::Undefined) {
@@ -751,7 +751,7 @@ fn headers_get(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn headers_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(args, 0).to_ascii_lowercase();
+    let name = arg_string(vm, args, 0).to_ascii_lowercase();
     let value = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     let data = get_headers_data(vm);
     data.set_property(name, value);
@@ -759,14 +759,14 @@ fn headers_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn headers_has(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(args, 0).to_ascii_lowercase();
+    let name = arg_string(vm, args, 0).to_ascii_lowercase();
     let data = get_headers_data(vm);
     let val = data.get_property(&name);
     JsValue::Bool(!matches!(val, JsValue::Undefined))
 }
 
 fn headers_delete(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(args, 0).to_ascii_lowercase();
+    let name = arg_string(vm, args, 0).to_ascii_lowercase();
     let data = get_headers_data(vm);
     if let JsValue::Object(obj) = &data {
         obj.borrow_mut().properties.remove(&name);

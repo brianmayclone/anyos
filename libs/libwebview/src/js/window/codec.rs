@@ -10,15 +10,15 @@ fn error(vm: &mut Vm, text: &str) -> JsValue {
     JsValue::Undefined
 }
 
-fn input_string(args: &[JsValue]) -> String {
+fn input_string(vm: &mut Vm, args: &[JsValue]) -> String {
     args.first()
         .filter(|v| !v.is_undefined())
-        .map(JsValue::to_js_string)
+        .and_then(|v| vm.string_of(v))
         .unwrap_or_default()
 }
 
 fn encode(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let text = input_string(args);
+    let text = input_string(vm, args);
     let view = create_typed_array(
         vm,
         TypedArrayKind::Uint8,
@@ -35,7 +35,7 @@ fn encode_into(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     else {
         return error(vm, "encodeInto requires a Uint8Array");
     };
-    let text = input_string(args);
+    let text = input_string(vm, args);
     let mut end = text.len().min(size);
     while !text.is_char_boundary(end) {
         end -= 1;

@@ -1137,9 +1137,9 @@ pub fn make_window(
 // ═══════════════════════════════════════════════════════════
 
 pub fn native_alert(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    if let Some(msg) = args.first() {
-        vm.console_output
-            .push(alloc::format!("[alert] {}", msg.to_js_string()));
+    if !args.is_empty() {
+        let text = arg_string(vm, args, 0);
+        vm.console_output.push(alloc::format!("[alert] {}", text));
     }
     JsValue::Undefined
 }
@@ -1153,7 +1153,7 @@ fn window_property_hook(data: *mut u8, key: &str, value: &JsValue) {
 }
 
 pub(super) fn win_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let event = super::arg_string(args, 0);
+    let event = super::arg_string(vm, args, 0);
     let callback = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     // Third argument: boolean or EventListenerOptions { capture: bool }.
     let (capture, once) = super::listener_options(vm, args);
@@ -1462,12 +1462,9 @@ fn media_elements_share_playback_prototype_on_parsed_and_dynamic_nodes() {
     assert_eq!(page.js_console().join(" "), "true true true true true true");
 }
 
-fn win_attr_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(args, 0);
-    let value = args
-        .get(1)
-        .map(|v| v.to_js_string())
-        .unwrap_or_else(String::new);
+fn win_attr_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let name = arg_string(vm, args, 0);
+    let value = arg_string(vm, args, 1);
     let attr = JsValue::new_object();
     attr.set_property(String::from("name"), JsValue::String(name.clone().into()));
     attr.set_property(String::from("nodeName"), JsValue::String(name.into()));
@@ -1520,7 +1517,7 @@ fn win_custom_element_registry_ctor(_vm: &mut Vm, _args: &[JsValue]) -> JsValue 
 }
 
 fn win_custom_elements_define(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(args, 0);
+    let name = arg_string(vm, args, 0);
     let ctor = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     let entries = vm.current_this.get_property("__entries");
     if let JsValue::Object(obj) = entries {
@@ -1553,7 +1550,7 @@ fn win_custom_elements_define(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn win_custom_elements_get(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(args, 0);
+    let name = arg_string(vm, args, 0);
     let entries = vm.current_this.get_property("__entries");
     if let JsValue::Object(obj) = entries {
         return obj.borrow().get(&name);
@@ -1566,7 +1563,7 @@ fn win_custom_elements_when_defined(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !ctor.is_undefined() {
         return native_promise::promise_resolve(vm, &[ctor]);
     }
-    let name = arg_string(args, 0);
+    let name = arg_string(vm, args, 0);
     let pending = vm.current_this.get_property("__definitionsPending");
     let existing = pending.get_property(&name);
     if !existing.is_undefined() {
@@ -1867,7 +1864,7 @@ fn win_prompt(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn win_match_media(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let q = arg_string(args, 0);
+    let q = arg_string(vm, args, 0);
     let (vw, vh) = current_viewport(vm);
     let matches = crate::css::MediaQuery::parse(&q).matches(vw as i32, vh as i32);
     let mql = JsValue::new_object();
@@ -2175,7 +2172,7 @@ fn win_custom_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn win_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let typ = arg_string(args, 0);
+    let typ = arg_string(vm, args, 0);
     let opts = args.get(1).cloned().unwrap_or_else(JsValue::new_object);
     let event = make_base_event(&typ, &opts);
     if vm.is_in_constructor_call() {
@@ -2839,10 +2836,11 @@ pub(super) mod abort;
 
 fn win_blob(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let typ = args.get(1).map(|opts| opts.get_property("type"))
-        .filter(|t| !t.is_undefined()).map(|t| t.to_js_string()).unwrap_or_default();
+        .filter(|t| !t.is_undefined()).and_then(|t| vm.string_of(&t)).unwrap_or_default();
     let mut bytes = Vec::new();
     if let Some(JsValue::Array(parts)) = args.first() {
-        let parts = parts.borrow();
+        // A part may run code of the page.
+        let parts = parts.borrow().clone();
         for index in 0..parts.len() {
             let part = parts.elements.get(&index).unwrap_or(&JsValue::Undefined);
             if let Some(data) = blob_data(part) {
@@ -2850,7 +2848,7 @@ fn win_blob(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             } else if let Some(data) = super::http::buffer_bytes(part) {
                 bytes.extend_from_slice(&data);
             } else {
-                bytes.extend_from_slice(part.to_js_string().as_bytes());
+                bytes.extend_from_slice(vm.string_of(part).unwrap_or_default().as_bytes());
             }
         }
     }
@@ -2930,7 +2928,7 @@ fn win_url_create_object_url(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn win_url_revoke_object_url(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let url = arg_string(args, 0);
+    let url = arg_string(vm, args, 0);
     super::media::revoke_blob(vm, &url);
     super::media::source::revoke(vm, &url);
     JsValue::Undefined
@@ -2979,8 +2977,8 @@ fn win_dom_parser(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 const B64_CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// `atob(data)` — decode a Base64-encoded ASCII string to binary.
-fn win_atob(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let input = arg_string(args, 0);
+fn win_atob(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let input = arg_string(vm, args, 0);
     let clean: Vec<u8> = input
         .bytes()
         .filter(|&b| b != b'\n' && b != b'\r' && b != b' ')
@@ -3015,7 +3013,7 @@ fn win_atob(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// `btoa(data)` — encode a binary string to Base64 ASCII.
 fn win_btoa(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let input = arg_string(args, 0);
+    let input = arg_string(vm, args, 0);
     let mut bytes = Vec::with_capacity(input.len());
     for ch in input.chars() {
         let code = ch as u32;
@@ -3269,7 +3267,7 @@ fn win_performance_get_entries(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn win_performance_get_entries_by_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(args, 0);
+    let name = arg_string(vm, args, 0);
     let entry_type = args
         .get(1)
         .filter(|v| !v.is_undefined() && !v.is_null())
@@ -3279,7 +3277,7 @@ fn win_performance_get_entries_by_name(vm: &mut Vm, args: &[JsValue]) -> JsValue
 }
 
 fn win_performance_get_entries_by_type(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let entry_type = arg_string(args, 0);
+    let entry_type = arg_string(vm, args, 0);
     let perf = performance_target(vm);
     filtered_performance_entries(&perf, None, Some(&entry_type))
 }
@@ -3323,7 +3321,7 @@ fn parse_cookie_value(cookie_string: &str, name: &str) -> Option<String> {
 }
 
 fn win_get_cookie(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(args, 0);
+    let name = arg_string(vm, args, 0);
     if name.is_empty() {
         return JsValue::Null;
     }
@@ -3346,7 +3344,7 @@ fn extract_query_string(url: &str) -> &str {
 }
 
 fn win_get_parameter_by_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(args, 0);
+    let name = arg_string(vm, args, 0);
     if name.is_empty() {
         return JsValue::Null;
     }
@@ -3500,11 +3498,13 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         None | Some(JsValue::Undefined) => Vec::new(),
         Some(JsValue::Array(array)) => {
             let mut entries = Vec::new();
-            for entry in array.borrow().elements.values() {
+            let list = array.borrow().clone();
+            for entry in list.elements.values() {
                 if let JsValue::Array(pair) = entry {
-                    let pair = pair.borrow();
+                    let pair = pair.borrow().clone();
                     if pair.len() == 2 {
-                        entries.push((pair.get(0).to_js_string(), pair.get(1).to_js_string()));
+                        let name = vm.string_of(&pair.get(0)).unwrap_or_default();
+                        entries.push((name, vm.string_of(&pair.get(1)).unwrap_or_default()));
                         continue;
                     }
                 }
@@ -3514,13 +3514,16 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             entries
         }
         Some(value @ JsValue::Object(obj)) => search_param_pairs(value).unwrap_or_else(|| {
-            obj.borrow()
-                .keys()
+            let names = obj.borrow().keys();
+            names
                 .into_iter()
-                .map(|name| (String::from(name.clone()), value.get_property(&name).to_js_string()))
+                .map(|name| {
+                    let value = vm.get_property_invoking_getter(value, &name);
+                    (String::from(name), vm.string_of(&value).unwrap_or_default())
+                })
                 .collect()
         }),
-        Some(value) => url::pairs(&value.to_js_string()),
+        Some(value) => url::pairs(&vm.string_of(value).unwrap_or_default()),
     };
     let params = JsValue::new_object();
     if let JsValue::Object(obj) = &params {
@@ -3531,7 +3534,7 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     params.set_hidden_property(
         String::from("get"),
         native_fn("get", |vm, args| {
-            let key = super::arg_string(args, 0);
+            let key = super::arg_string(vm, args, 0);
             let entries = vm.current_this.get_property("__entries");
             if let JsValue::Array(arr) = &entries {
                 for (_k, e) in &arr.borrow().elements {
@@ -3550,7 +3553,7 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     params.set_hidden_property(
         String::from("has"),
         native_fn("has", |vm, args| {
-            let key = super::arg_string(args, 0);
+            let key = super::arg_string(vm, args, 0);
             let value = args.get(1).filter(|v| !v.is_undefined()).map(JsValue::to_js_string);
             if let Some(entries) = search_param_pairs(&vm.current_this) {
                 return JsValue::Bool(entries.iter().any(|(name, current)|
@@ -3563,7 +3566,7 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     params.set_hidden_property(
         String::from("getAll"),
         native_fn("getAll", |vm, args| {
-            let key = super::arg_string(args, 0);
+            let key = super::arg_string(vm, args, 0);
             let entries = vm.current_this.get_property("__entries");
             let mut results = Vec::new();
             if let JsValue::Array(arr) = &entries {
@@ -3634,7 +3637,7 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         "append".into(),
         native_fn("append", |vm, args| {
             let mut entries = search_param_pairs(&vm.current_this).unwrap_or_default();
-            entries.push((arg_string(args, 0), arg_string(args, 1)));
+            entries.push((arg_string(vm, args, 0), arg_string(vm, args, 1)));
             set_search_param_pairs(&vm.current_this, entries);
             JsValue::Undefined
         }),
@@ -3643,8 +3646,8 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         "set".into(),
         native_fn("set", |vm, args| {
             let mut entries = search_param_pairs(&vm.current_this).unwrap_or_default();
-            let name = arg_string(args, 0);
-            let mut value = Some(arg_string(args, 1));
+            let name = arg_string(vm, args, 0);
+            let mut value = Some(arg_string(vm, args, 1));
             entries.retain_mut(|(key, current)| {
                 if *key != name {
                     return true;
@@ -3666,7 +3669,7 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         "delete".into(),
         native_fn("delete", |vm, args| {
             let mut entries = search_param_pairs(&vm.current_this).unwrap_or_default();
-            let name = arg_string(args, 0);
+            let name = arg_string(vm, args, 0);
             let value = args
                 .get(1)
                 .filter(|v| !v.is_undefined())

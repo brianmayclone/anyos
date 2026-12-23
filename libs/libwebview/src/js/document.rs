@@ -211,7 +211,7 @@ pub(super) fn install_session_cookie(doc: &JsValue) {
             JsValue::String(value.into())
         })),
         Some(native_fn("set cookie", |vm, args| {
-            let value = arg_string(args, 0);
+            let value = arg_string(vm, args, 0);
             if let Some(session) = get_bridge(vm).and_then(|b| b.http_get.as_ref()?.first_party.as_ref()) {
                 session.document(Some(&value));
             }
@@ -290,7 +290,7 @@ fn deliver_hashchange(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn location_set_hash(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let current = vm.current_this.get_property("href").to_js_string();
     let base = current.split('#').next().unwrap_or("");
-    let raw = arg_string(args, 0);
+    let raw = arg_string(vm, args, 0);
     if raw.is_empty() {
         if base == current {
             return JsValue::Undefined;
@@ -303,11 +303,13 @@ fn location_set_hash(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn location_assign(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    navigate_location(vm, arg_string(args, 0), false)
+    let argument = arg_string(vm, args, 0);
+    navigate_location(vm, argument, false)
 }
 
 fn location_replace(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    navigate_location(vm, arg_string(args, 0), true)
+    let argument = arg_string(vm, args, 0);
+    navigate_location(vm, argument, true)
 }
 
 fn location_reload(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -647,7 +649,8 @@ fn doc_set_title(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         title
     });
     vm.current_this = title;
-    element::reflected_set(vm, &[JsValue::String(arg_string(args, 0).into())], "textContent".into());
+    let argument = arg_string(vm, args, 0);
+    element::reflected_set(vm, &[JsValue::String(argument.into())], "textContent".into());
     vm.current_this = previous;
     JsValue::Undefined
 }
@@ -714,7 +717,8 @@ pub(super) fn base_uri(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 }
 
 fn doc_get_element_by_id(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    Query::Id(&arg_string(args, 0)).document(vm, false)
+    let argument = arg_string(vm, args, 0);
+    Query::Id(&argument).document(vm, false)
 }
 
 /// The collections of HTML, 3.1.5.
@@ -735,16 +739,18 @@ fn doc_get_images(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn doc_get_elements_by_tag_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(args, 0);
+    let name = arg_string(vm, args, 0);
     element::parsed::by_tag(vm, &name).unwrap_or_else(|| Query::Tag(&name).document(vm, true))
 }
 
 fn doc_get_elements_by_class_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    Query::Classes(&arg_string(args, 0)).document(vm, true)
+    let argument = arg_string(vm, args, 0);
+    Query::Classes(&argument).document(vm, true)
 }
 
 fn doc_get_elements_by_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    Query::Name(&arg_string(args, 0)).document(vm, true)
+    let argument = arg_string(vm, args, 0);
+    Query::Name(&argument).document(vm, true)
 }
 
 /// Hit-test the most recent layout snapshot without touching UI-owned layout
@@ -780,14 +786,14 @@ fn doc_element_from_point(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn doc_query_selector(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let sel = arg_string(args, 0);
+    let sel = arg_string(vm, args, 0);
     Query::simple(&sel)
         .unwrap_or_else(|| Query::Css(selector::Selector::new(&sel)))
         .document(vm, false)
 }
 
 fn doc_query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let sel = arg_string(args, 0);
+    let sel = arg_string(vm, args, 0);
     let nodes = Query::simple(&sel)
         .unwrap_or_else(|| Query::Css(selector::Selector::new(&sel)))
         .document(vm, true);
@@ -803,7 +809,7 @@ fn doc_writeln(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn doc_create_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let tag = arg_string(args, 0).to_ascii_uppercase();
+    let tag = arg_string(vm, args, 0).to_ascii_uppercase();
     let virtual_id = if let Some(bridge) = get_bridge(vm) {
         let id = bridge.alloc_virtual_id();
         bridge.mutations.push(DomMutation::CreateElement {
@@ -840,8 +846,8 @@ fn doc_create_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// Creates an element with the given namespace.  We treat all namespaces
 /// identically (HTML) but set `namespaceURI` on the resulting element.
 fn doc_create_element_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let ns = arg_string(args, 0);
-    let tag = arg_string(args, 1).to_ascii_uppercase();
+    let ns = arg_string(vm, args, 0);
+    let tag = arg_string(vm, args, 1).to_ascii_uppercase();
     let virtual_id = if let Some(bridge) = get_bridge(vm) {
         let id = bridge.alloc_virtual_id();
         bridge.mutations.push(DomMutation::CreateElement {
@@ -869,7 +875,7 @@ fn doc_create_element_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 pub(super) fn doc_create_text_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let text = arg_string(args, 0);
+    let text = arg_string(vm, args, 0);
     let virtual_id = if let Some(bridge) = get_bridge(vm) {
         let id = bridge.alloc_virtual_id();
         bridge.virtual_nodes.push(super::VirtualNode {
@@ -995,7 +1001,7 @@ pub(super) fn populate_fragment_prototype(obj: &mut JsObject) {
 }
 
 pub(super) fn doc_create_comment(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let text = arg_string(args, 0);
+    let text = arg_string(vm, args, 0);
     let virtual_id = if let Some(bridge) = get_bridge(vm) {
         let id = bridge.alloc_virtual_id();
         bridge.virtual_nodes.push(super::VirtualNode {
@@ -1037,7 +1043,7 @@ pub(super) fn doc_create_comment(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn doc_create_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let typ = arg_string(args, 0);
+    let typ = arg_string(vm, args, 0);
     let class = match typ.to_ascii_lowercase().as_str() {
         "customevent" => "CustomEvent",
         "uievent" | "uievents" => "UIEvent",
@@ -1079,7 +1085,7 @@ fn doc_create_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     evt.set_property(
         String::from("initEvent"),
         native_fn("initEvent", |vm, args| {
-            let typ = arg_string(args, 0);
+            let typ = arg_string(vm, args, 0);
             let bubbles = args.get(1).map(|v| v.to_boolean()).unwrap_or(false);
             let cancelable = args.get(2).map(|v| v.to_boolean()).unwrap_or(false);
             vm.current_this
@@ -1094,7 +1100,7 @@ fn doc_create_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     evt.set_property(
         String::from("initCustomEvent"),
         native_fn("initCustomEvent", |vm, args| {
-            let typ = arg_string(args, 0);
+            let typ = arg_string(vm, args, 0);
             let bubbles = args.get(1).map(|v| v.to_boolean()).unwrap_or(false);
             let cancelable = args.get(2).map(|v| v.to_boolean()).unwrap_or(false);
             let detail = args.get(3).cloned().unwrap_or(JsValue::Null);
@@ -1112,7 +1118,7 @@ fn doc_create_event(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn doc_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let event = arg_string(args, 0);
+    let event = arg_string(vm, args, 0);
     let callback = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     let (capture, once) = super::listener_options(vm, args);
 
@@ -1320,16 +1326,19 @@ fn frag_insert_before(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// querySelector on a DocumentFragment — searches children by tag/id/class.
 fn frag_query_selector(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    element::components::query_fragment(vm,&arg_string(args,0),false)
+    let argument = arg_string(vm, args, 0);
+    element::components::query_fragment(vm,&argument,false)
 }
 
 fn frag_query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    element::components::query_fragment(vm,&arg_string(args,0),true)
+    let argument = arg_string(vm, args, 0);
+    element::components::query_fragment(vm,&argument,true)
 }
 
 /// getElementById on a DocumentFragment.
 pub(super) fn frag_get_element_by_id(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    Query::Id(&arg_string(args, 0)).fragment(vm)
+    let argument = arg_string(vm, args, 0);
+    Query::Id(&argument).fragment(vm)
 }
 
 fn frag_prepend(vm: &mut Vm, args: &[JsValue]) -> JsValue {

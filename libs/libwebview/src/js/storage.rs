@@ -247,7 +247,7 @@ fn sync_length(vm: &mut Vm) {
 // ═══════════════════════════════════════════════════════════
 
 fn storage_get_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let key = arg_string(args, 0);
+    let key = arg_string(vm, args, 0);
     if let Some(data) = get_data(vm) {
         let val = data.get_property(&key);
         if matches!(val, JsValue::Undefined) {
@@ -259,8 +259,8 @@ fn storage_get_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn storage_set_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let key = arg_string(args, 0);
-    let val = arg_string(args, 1);
+    let key = arg_string(vm, args, 0);
+    let val = arg_string(vm, args, 1);
     if let Some(data) = get_data(vm) {
         let value = JsValue::String(val.into());
         data.set_property(key.clone(), value.clone());
@@ -274,7 +274,7 @@ fn storage_set_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn storage_remove_item(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let key = arg_string(args, 0);
+    let key = arg_string(vm, args, 0);
     if let Some(data) = get_data(vm) {
         if let JsValue::Object(obj) = &data {
             obj.borrow_mut().properties.remove(&key);

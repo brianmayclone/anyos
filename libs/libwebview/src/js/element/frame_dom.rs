@@ -133,11 +133,12 @@ fn tree(root: &JsValue) -> (Dom, Vec<JsValue>) {
 }
 
 pub(super) fn query_selector(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    if let Some(result) = super::live_frame::query(vm, &arg_string(args, 0), false, false) {
+    let argument = arg_string(vm, args, 0);
+    if let Some(result) = super::live_frame::query(vm, &argument, false, false) {
         return result;
     }
     let (dom, nodes) = tree(&vm.current_this);
-    let query = arg_string(args, 0);
+    let query = arg_string(vm, args, 0);
     selector::find_all(&dom, &query)
         .into_iter()
         .filter(|&id| id != 0)
@@ -146,11 +147,12 @@ pub(super) fn query_selector(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 pub(super) fn query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    if let Some(result) = super::live_frame::query(vm, &arg_string(args, 0), true, false) {
+    let argument = arg_string(vm, args, 0);
+    if let Some(result) = super::live_frame::query(vm, &argument, true, false) {
         return result;
     }
     let (dom, nodes) = tree(&vm.current_this);
-    let mut ids = selector::find_all(&dom, &arg_string(args, 0));
+    let mut ids = selector::find_all(&dom, &arg_string(vm, args, 0));
     ids.sort_unstable();
     make_array(
         ids.into_iter()
@@ -162,7 +164,7 @@ pub(super) fn query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// Tag names and `*` are selectors already.
 pub(super) fn get_elements_by_tag_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(args, 0);
+    let name = arg_string(vm, args, 0);
     if name != "*" && !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
         return make_array(Vec::new());
     }
@@ -170,10 +172,11 @@ pub(super) fn get_elements_by_tag_name(vm: &mut Vm, args: &[JsValue]) -> JsValue
 }
 
 pub(super) fn get_element_by_id(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    if let Some(result) = super::live_frame::query(vm, &arg_string(args, 0), false, true) {
+    let argument = arg_string(vm, args, 0);
+    if let Some(result) = super::live_frame::query(vm, &argument, false, true) {
         return result;
     }
-    let id = arg_string(args, 0);
+    let id = arg_string(vm, args, 0);
     if id.is_empty() {
         return JsValue::Null;
     }
@@ -194,7 +197,7 @@ fn update_listener(vm: &mut Vm, args: &[JsValue], add: bool) -> JsValue {
     let Some(callback) = args.get(1) else {
         return JsValue::Undefined;
     };
-    let name = arg_string(args, 0);
+    let name = arg_string(vm, args, 0);
     let mut callbacks = listeners(&vm.current_this, &name);
     if add {
         if !callbacks.iter().any(|c| c.strict_eq(callback)) {

@@ -153,8 +153,8 @@ fn xhr_ctor(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
 fn xhr_open(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     super::xhr_async::cancel(vm);
-    let method = arg_string(args, 0);
-    let url = arg_string(args, 1);
+    let method = arg_string(vm, args, 0);
+    let url = arg_string(vm, args, 1);
     let is_async = args.get(2).map(|v| v.to_boolean()).unwrap_or(true);
 
     set_this_prop(
@@ -183,8 +183,8 @@ fn xhr_open(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn xhr_set_request_header(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(args, 0);
-    let value = arg_string(args, 1);
+    let name = arg_string(vm, args, 0);
+    let value = arg_string(vm, args, 1);
     let headers = get_this_prop(vm, "_headers");
     super::fetch::append_header(&headers, name.to_ascii_lowercase(), value);
     JsValue::Undefined
@@ -315,7 +315,7 @@ fn xhr_abort(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn xhr_get_response_header(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(args, 0).to_ascii_lowercase();
+    let name = arg_string(vm, args, 0).to_ascii_lowercase();
     let value = get_this_prop(vm, "_responseHeaders").get_property(&name);
     if value.is_undefined() {
         JsValue::Null
@@ -333,7 +333,7 @@ fn xhr_get_all_response_headers(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn xhr_reflected_get(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let key = arg_string(args, 0);
+    let key = arg_string(vm, args, 0);
     vm.current_this.get_property(&key)
 }
 

@@ -4970,11 +4970,10 @@ fn this_node_id(vm: &Vm) -> i64 {
     -9999
 }
 
-/// Get a string argument at given index.
-fn arg_string(args: &[JsValue], index: usize) -> String {
-    args.get(index)
-        .map(|v| v.to_js_string())
-        .unwrap_or_else(String::new)
+/// The argument at `index` as a DOMString, empty when missing.
+/// https://webidl.spec.whatwg.org/#es-DOMString
+fn arg_string(vm: &mut Vm, args: &[JsValue], index: usize) -> String {
+    args.get(index).and_then(|value| vm.string_of(value)).unwrap_or_default()
 }
 
 /// Create a JS array from a Vec.
@@ -5611,7 +5610,7 @@ fn listener_options(vm: &mut Vm, args: &[JsValue]) -> (bool, bool) {
 /// Schedules removal via `DomBridge.remove_listeners`.  The actual removal
 /// from `JsRuntime.event_listeners` happens after execution completes.
 fn native_remove_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let event = arg_string(args, 0);
+    let event = arg_string(vm, args, 0);
     let callback = args.get(1).cloned().unwrap_or(JsValue::Undefined);
     let capture = listener_capture(vm, args);
     let node_id = if window_event_receiver(vm) {
@@ -8670,8 +8669,8 @@ fn formdata_write_entries(vm: &Vm, entries: &[(String, String)]) {
 }
 
 fn formdata_append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = args.first().map(|v| v.to_js_string()).unwrap_or_default();
-    let value = args.get(1).map(|v| v.to_js_string()).unwrap_or_default();
+    let name = arg_string(vm, args, 0);
+    let value = arg_string(vm, args, 1);
     let mut entries = formdata_read_entries(vm);
     entries.push((name, value));
     formdata_write_entries(vm, &entries);
@@ -8679,8 +8678,8 @@ fn formdata_append(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn formdata_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = args.first().map(|v| v.to_js_string()).unwrap_or_default();
-    let value = args.get(1).map(|v| v.to_js_string()).unwrap_or_default();
+    let name = arg_string(vm, args, 0);
+    let value = arg_string(vm, args, 1);
     let mut entries = formdata_read_entries(vm);
     let mut replacement = Some(value);
     entries.retain_mut(|(key, current)| {
@@ -8701,7 +8700,7 @@ fn formdata_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn formdata_get(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = args.first().map(|v| v.to_js_string()).unwrap_or_default();
+    let name = arg_string(vm, args, 0);
     let entries = formdata_read_entries(vm);
     for (n, v) in &entries {
         if n == &name {
@@ -8712,7 +8711,7 @@ fn formdata_get(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn formdata_get_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = args.first().map(|v| v.to_js_string()).unwrap_or_default();
+    let name = arg_string(vm, args, 0);
     let entries = formdata_read_entries(vm);
     let vals: Vec<JsValue> = entries
         .iter()
@@ -8723,13 +8722,13 @@ fn formdata_get_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn formdata_has(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = args.first().map(|v| v.to_js_string()).unwrap_or_default();
+    let name = arg_string(vm, args, 0);
     let entries = formdata_read_entries(vm);
     JsValue::Bool(entries.iter().any(|(n, _)| n == &name))
 }
 
 fn formdata_delete(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = args.first().map(|v| v.to_js_string()).unwrap_or_default();
+    let name = arg_string(vm, args, 0);
     let mut entries = formdata_read_entries(vm);
     entries.retain(|(n, _)| n != &name);
     formdata_write_entries(vm, &entries);

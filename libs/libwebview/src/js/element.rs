@@ -1233,6 +1233,7 @@ fn make_dataset(vm: &mut Vm, node_id: i64) -> JsValue {
         }
     }
     dataset.set_hook = Some(dataset_property_hook);
+    dataset.stores_text = true;
     dataset.set_hook_data = node_id as usize as *mut u8;
     JsValue::Object(Rc::new(RefCell::new(dataset)))
 }
@@ -1475,7 +1476,13 @@ fn is_attribute_only(name: &str) -> bool {
 }
 
 pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsValue {
-    let value = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let mut value = args.first().cloned().unwrap_or(JsValue::Undefined);
+    if matches!(value, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_))
+        && !matches!(name.as_str(), "noModule" | "async" | "loop" | "contentWindow" | "contentDocument")
+    {
+        let Some(text) = vm.string_of(&value) else { return JsValue::Undefined };
+        value = JsValue::String(text.into());
+    }
     if matches!(name.as_str(), "noModule" | "async" | "loop") {
         if name == "async" {
             vm.current_this.delete_property("__forceAsync");
@@ -1753,10 +1760,10 @@ pub(super) fn read_all_child_ids(vm: &mut Vm, node_id: i64) -> Vec<i64> {
 
 // Keep qualified names in the DOM so SVG serialization sees xlink:href.
 // Namespace methods match by URI and local name, including pending writes.
-fn attr_namespace(args: &[JsValue]) -> String {
+fn attr_namespace(vm: &mut Vm, args: &[JsValue]) -> String {
     match args.first() {
         None | Some(JsValue::Null | JsValue::Undefined) => String::new(),
-        Some(value) => value.to_js_string(),
+        Some(_) => arg_string(vm, args, 0),
     }
 }
 
@@ -1784,7 +1791,9 @@ fn lookup_attribute_ns(vm: &mut Vm, ns: &str, local: &str) -> Option<(String, St
 }
 
 fn el_get_attribute_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    lookup_attribute_ns(vm, &attr_namespace(args), &arg_string(args, 1))
+    let namespace = attr_namespace(vm, args);
+    let argument = arg_string(vm, args, 1);
+    lookup_attribute_ns(vm, &namespace, &argument)
         .map_or(JsValue::Null, |(_, value)| JsValue::String(value.into()))
 }
 
@@ -1793,7 +1802,9 @@ fn el_has_attribute_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_remove_attribute_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    if let Some((name, _)) = lookup_attribute_ns(vm, &attr_namespace(args), &arg_string(args, 1)) {
+    let namespace = attr_namespace(vm, args);
+    let argument = arg_string(vm, args, 1);
+    if let Some((name, _)) = lookup_attribute_ns(vm, &namespace, &argument) {
         vm.current_this.set_hidden_property(alloc::format!("\0attr-ns:{}", name), JsValue::Undefined);
         el_remove_attribute(vm, &[JsValue::String(name.into())]);
     }
@@ -1801,9 +1812,9 @@ fn el_remove_attribute_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_set_attribute_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let ns = attr_namespace(args);
-    let name = arg_string(args, 1);
-    let value = arg_string(args, 2);
+    let ns = attr_namespace(vm, args);
+    let name = arg_string(vm, args, 1);
+    let value = arg_string(vm, args, 2);
     if !ns.is_empty() {
         let local = name.rsplit(':').next().unwrap_or(&name);
         if let Some((old, _)) = lookup_attribute_ns(vm, &ns, local) {
@@ -1840,7 +1851,7 @@ pub(super) fn hidden_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 pub(super) fn el_get_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
-    let name = arg_string(args, 0);
+    let name = arg_string(vm, args, 0);
     if name.eq_ignore_ascii_case("dir") {
         let pending = vm.current_this.get_property("__dirAttribute");
         if !pending.is_undefined() {
@@ -1906,22 +1917,15 @@ pub(super) fn queue_attribute(bridge: &mut super::DomBridge, nid: i64, name: Str
 
 pub(super) fn el_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
-    let mut name = arg_string(args, 0);
+    let mut name = arg_string(vm, args, 0);
     if name.eq_ignore_ascii_case("disabled") {
         vm.current_this.set_property("disabled".into(), JsValue::Bool(true));
     }
     let old = super::live_attribute(vm,nid,&name);
-    let value = match args.get(1) {
-        Some(object @ JsValue::Object(_)) => {
-            // Such as a URL or a TrustedScriptURL.
-            let text = vm.to_primitive_for_op(object.clone(), "string");
-            if vm.pending_exception.is_some() {
-                return JsValue::Undefined;
-            }
-            text.to_js_string()
-        }
-        _ => arg_string(args, 1),
-    };
+    let value = arg_string(vm, args, 1);
+    if vm.pending_exception.is_some() {
+        return JsValue::Undefined;
+    }
     if name.eq_ignore_ascii_case("value") {
         let default = vm.current_this.get_property(DEFAULT_VALUE);
         if !default.is_undefined() {
@@ -2041,7 +2045,8 @@ pub(super) mod live_frame;
 pub(super) mod parsed;
 
 pub(super) fn parse_detached_document(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    parsed::parse(vm, &arg_string(args, 0))
+    let argument = arg_string(vm, args, 0);
+    parsed::parse(vm, &argument)
 }
 
 fn install_iframe_shim(vm: &mut Vm, obj: &mut JsObject, src: &str, srcdoc: &str) {
@@ -2076,7 +2081,7 @@ fn iframe_src_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn iframe_src_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let value = arg_string(args, 0);
+    let value = arg_string(vm, args, 0);
     let frame = vm.current_this.clone();
     if option_env!("SURF_TRACE_FRAMES").is_some() {
         anyos_std::println!("[js-frame] source changed");
@@ -2102,7 +2107,7 @@ fn iframe_srcdoc_get(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 }
 
 fn iframe_srcdoc_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let value = arg_string(args, 0);
+    let value = arg_string(vm, args, 0);
     let frame = vm.current_this.clone();
     frame.set_hidden_property(String::from("_srcdoc"), JsValue::String(value.clone().into()));
 
@@ -2338,8 +2343,8 @@ fn iframe_doc_create_element_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     make_synthetic_frame_element_with_tag(vm, vm.current_this.clone(), args, 1)
 }
 
-fn iframe_doc_create_text_node(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let text = arg_string(args, 0);
+fn iframe_doc_create_text_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let text = arg_string(vm, args, 0);
     let obj = JsValue::Object(Rc::new(RefCell::new(JsObject::new())));
     obj.set_property(String::from("__nodeId"), JsValue::Number(-9999.0));
     obj.set_property(String::from("nodeType"), JsValue::Number(3.0));
@@ -2460,8 +2465,8 @@ fn iframe_element_replace_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn iframe_element_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let mut name = arg_string(args, 0);
-    let value = arg_string(args, 1);
+    let mut name = arg_string(vm, args, 0);
+    let value = arg_string(vm, args, 1);
     if name == "className" {
         name = String::from("class");
     }
@@ -2470,7 +2475,7 @@ fn iframe_element_set_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn iframe_element_get_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let mut name = arg_string(args, 0);
+    let mut name = arg_string(vm, args, 0);
     if name == "className" {
         name = String::from("class");
     }
@@ -2478,7 +2483,7 @@ fn iframe_element_get_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn iframe_element_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let mut name = arg_string(args, 0);
+    let mut name = arg_string(vm, args, 0);
     if name == "className" {
         name = String::from("class");
     }
@@ -2505,14 +2510,12 @@ fn iframe_element_has_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn iframe_element_matches(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    JsValue::Bool(iframe_matches_selector(
-        &vm.current_this,
-        &arg_string(args, 0),
-    ))
+    let selector = arg_string(vm, args, 0);
+    JsValue::Bool(iframe_matches_selector(&vm.current_this, &selector))
 }
 
 fn iframe_element_closest(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let selector = arg_string(args, 0);
+    let selector = arg_string(vm, args, 0);
     if iframe_matches_selector(&vm.current_this, &selector) {
         vm.current_this.clone()
     } else {
@@ -2673,7 +2676,7 @@ fn make_synthetic_frame_element_with_tag(
     tag_arg_index: usize,
 ) -> JsValue {
     let el = make_synthetic_frame_element(vm, owner_document);
-    let raw = arg_string(args, tag_arg_index);
+    let raw = arg_string(vm, args, tag_arg_index);
     let tag = if raw.is_empty() {
         String::from("DIV")
     } else {
@@ -2810,7 +2813,7 @@ fn install_frame_methods(obj: &JsValue) {
 
 /// toggleAttribute preserves the value when force matches current presence.
 fn el_toggle_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let mut name = arg_string(args, 0);
+    let mut name = arg_string(vm, args, 0);
     if matches!(vm.current_this.get_property("namespaceURI"), JsValue::String(ns) if ns=="http://www.w3.org/1999/xhtml") {
         name.make_ascii_lowercase();
     }
@@ -2831,7 +2834,7 @@ fn el_toggle_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 pub(super) fn el_remove_attribute(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
-    let mut name = arg_string(args, 0);
+    let mut name = arg_string(vm, args, 0);
     if name.eq_ignore_ascii_case("disabled") {
         vm.current_this.set_property("disabled".into(), JsValue::Bool(false));
     }
@@ -2928,7 +2931,7 @@ fn attribute_node(owner: &JsValue, name: String, value: String) -> JsValue {
 }
 
 fn el_attribute_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(args, 0);
+    let name = arg_string(vm, args, 0);
     let JsValue::Array(map) = el_attributes(vm, &[]) else { return JsValue::Null };
     let map = map.borrow();
     let found = map.elements.values()
@@ -2957,7 +2960,7 @@ fn el_attributes(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         lookup_attribute(vm, |idx, _| idx == n as usize)
     }));
     map.set_hidden_property("getNamedItem".into(), native_fn("getNamedItem", |vm, args| {
-        let name = arg_string(args, 0);
+        let name = arg_string(vm, args, 0);
         lookup_attribute(vm, |_, key| key.eq_ignore_ascii_case(&name))
     }));
     owner.set_hidden_property(ATTRIBUTE_MAP.into(), map.clone());
@@ -3110,7 +3113,7 @@ fn update_local_listener(vm: &mut Vm, args: &[JsValue], remove: bool) -> bool {
         return false;
     }
     let Some(listener) = args.get(1) else { return true };
-    let event = arg_string(args, 0);
+    let event = arg_string(vm, args, 0);
     let mut listeners = match table.get_property(&event) {
         JsValue::Array(a) => a.borrow().values_vec(),
         _ => Vec::new(),
@@ -3140,7 +3143,7 @@ fn el_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         return JsValue::Undefined;
     }
     let nid = super::event_target_node_id(vm);
-    let event = arg_string(args, 0);
+    let event = arg_string(vm, args, 0);
     #[cfg(feature="host")]
     if std::env::var_os("SURF_HOST_TRACE_FRAMES").is_some(){
         eprintln!("[frame] listener={event} node={nid}");
@@ -3646,7 +3649,7 @@ fn find_form_owner_id(vm: &mut Vm, node_id: i64) -> Option<usize> {
 // ── Query methods ──
 
 fn el_query_selector(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let sel = arg_string(args, 0);
+    let sel = arg_string(vm, args, 0);
     if sel.is_empty() {
         return JsValue::Null;
     }
@@ -3665,7 +3668,7 @@ fn el_query_selector(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let sel = arg_string(args, 0);
+    let sel = arg_string(vm, args, 0);
     if sel.is_empty() {
         return super::lists::make(vm, List::Nodes, Vec::new());
     }
@@ -3684,7 +3687,7 @@ fn el_query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_get_elements_by_tag_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let name = arg_string(args, 0);
+    let name = arg_string(vm, args, 0);
     let root = this_node_id(vm);
     let ids = find_descendants(vm, root, ElementQuery::Tag(&name), false);
     {
@@ -3786,7 +3789,7 @@ fn element_matches_simple_selector(vm: &mut Vm, node_id: i64, sel: &str) -> bool
 }
 
 fn el_get_elements_by_class_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let classes = arg_string(args, 0);
+    let classes = arg_string(vm, args, 0);
     let root = this_node_id(vm);
     let ids = find_descendants(vm, root, ElementQuery::Classes(&classes), false);
     let nodes = ids.into_iter().map(|id| make_element(vm, id)).collect();
@@ -3999,7 +4002,7 @@ pub(super) fn el_remove(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
 fn el_set_text_content(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
-    let text = arg_string(args, 0);
+    let text = arg_string(vm, args, 0);
 
     if let Some(bridge) = get_bridge(vm) {
         if nid < 0 {
@@ -4023,7 +4026,7 @@ fn el_set_text_content(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn el_set_inner_html(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
-    let html = arg_string(args, 0);
+    let html = arg_string(vm, args, 0);
 
     if let Some(bridge) = get_bridge(vm) {
         bridge.mutations.push(DomMutation::SetInnerHTML {
@@ -4041,8 +4044,8 @@ fn el_set_inner_html(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn el_set_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
-    let prop = arg_string(args, 0);
-    let val = arg_string(args, 1);
+    let prop = arg_string(vm, args, 0);
+    let val = arg_string(vm, args, 1);
 
     if let Some(bridge) = get_bridge(vm) {
         bridge.mutations.push(DomMutation::SetStyleProperty {
@@ -4346,8 +4349,9 @@ fn el_prepend(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn text_nodes(vm: &mut Vm, args: &[JsValue]) -> Vec<JsValue> {
     args.iter()
         .map(|arg| match arg {
-            JsValue::Object(_) => arg.clone(),
-            text => super::document::doc_create_text_node(vm, &[JsValue::String(text.to_js_string().into())]),
+            JsValue::Object(node) if node.borrow().properties.get("__nodeId").is_some()
+                || !arg.get_property("nodeType").is_undefined() => arg.clone(),
+            text => super::document::doc_create_text_node(vm, core::slice::from_ref(text)),
         })
         .collect()
 }
@@ -4527,7 +4531,7 @@ fn insert_siblings(vm: &mut Vm, args: &[JsValue], after: bool, replace: bool) ->
 // ── insertAdjacentHTML / Element / Text (W3C DOM Parsing §4) ──
 
 fn el_insert_adjacent_html(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let position = arg_string(args, 0).to_ascii_lowercase();
+    let position = arg_string(vm, args, 0).to_ascii_lowercase();
     let node = vm.current_this.clone();
     let parent = if matches!(position.as_str(), "beforebegin" | "afterend") {
         live_parent(vm, &node)
@@ -4535,7 +4539,8 @@ fn el_insert_adjacent_html(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         node
     };
     let context = crate::dom::Tag::from_str(&read_tag_name(vm, extract_node_id(&parent)).to_ascii_lowercase());
-    let fragment = [components::parse_within(vm, &arg_string(args, 1), context)];
+    let argument = arg_string(vm, args, 1);
+    let fragment = [components::parse_within(vm, &argument, context)];
     match position.as_str() {
         "beforebegin" => insert_siblings(vm, &fragment, false, false),
         "afterbegin" => el_prepend(vm, &fragment),
@@ -4546,7 +4551,7 @@ fn el_insert_adjacent_html(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn el_insert_adjacent_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let position = arg_string(args, 0).to_ascii_lowercase();
+    let position = arg_string(vm, args, 0).to_ascii_lowercase();
     let element = args.get(1).cloned().unwrap_or(JsValue::Null);
     if extract_node_id(&element) == -9999 {
         return JsValue::Null;
@@ -4578,8 +4583,8 @@ fn el_insert_adjacent_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn el_insert_adjacent_text(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     // Create a text node and use insertAdjacentElement logic.
-    let position = arg_string(args, 0);
-    let text = arg_string(args, 1);
+    let position = arg_string(vm, args, 0);
+    let text = arg_string(vm, args, 1);
     if let Some(bridge) = get_bridge(vm) {
         let text_id = bridge.alloc_virtual_id();
         bridge.virtual_nodes.push(super::VirtualNode {
@@ -4606,12 +4611,12 @@ fn el_insert_adjacent_text(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn el_matches(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
-    let sel = arg_string(args, 0);
+    let sel = arg_string(vm, args, 0);
     JsValue::Bool(nid != -9999 && !sel.is_empty() && element_matches_simple_selector(vm, nid, &sel))
 }
 
 fn el_closest(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let sel = arg_string(args, 0);
+    let sel = arg_string(vm, args, 0);
     if sel.is_empty() {
         return JsValue::Null;
     }
@@ -4950,6 +4955,7 @@ fn make_css_style_declaration(vm: &mut Vm, node_id: i64) -> JsValue {
     }
     // set_hook: intercepts `style.color = "red"` and generates SetStyleProperty mutations.
     sobj.set_hook = Some(style_property_hook);
+    sobj.stores_text = true;
     sobj.set_hook_data = node_id as usize as *mut u8;
 
     JsValue::Object(Rc::new(RefCell::new(sobj)))
@@ -4960,8 +4966,8 @@ fn style_set_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !check_style_receiver(vm, true) {
         return JsValue::Undefined;
     }
-    let prop = css_prop_from_camel(&arg_string(args, 0));
-    let val = arg_string(args, 1);
+    let prop = css_prop_from_camel(&arg_string(vm, args, 0));
+    let val = arg_string(vm, args, 1);
 
     // JsObject::set invokes style_property_hook exactly once.
     if let JsValue::Object(obj) = &vm.current_this {
@@ -4976,7 +4982,7 @@ fn style_get_property_value(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !check_style_receiver(vm, false) {
         return JsValue::Undefined;
     }
-    let prop = arg_string(args, 0);
+    let prop = arg_string(vm, args, 0);
     let camel = if prop.starts_with("--") {
         prop.clone()
     } else {
@@ -4998,7 +5004,7 @@ fn style_remove_property(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !check_style_receiver(vm, true) {
         return JsValue::Undefined;
     }
-    let prop = css_prop_from_camel(&arg_string(args, 0));
+    let prop = css_prop_from_camel(&arg_string(vm, args, 0));
     let camel = camel_case(&prop);
     let old = if let JsValue::Object(obj) = &vm.current_this {
         let old_val = obj.borrow().get(&camel);

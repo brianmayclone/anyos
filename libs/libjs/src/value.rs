@@ -677,6 +677,8 @@ pub struct JsObject {
     /// Optional hook called when a property is set. Args: (userdata, key, value).
     pub set_hook: Option<fn(*mut u8, &str, &JsValue)>,
     pub set_hook_data: *mut u8,
+    /// Scripts store strings here, like in a CSSStyleDeclaration.
+    pub stores_text: bool,
     /// Inline-cache shape identifier.
     ///
     /// Bumped to a fresh value whenever the object's structural layout
@@ -789,6 +791,7 @@ impl JsObject {
             primitive_value: None,
             set_hook: None,
             set_hook_data: core::ptr::null_mut(),
+            stores_text: false,
             shape_id: core::cell::Cell::new(0),
             next_property_order: 1,
         }
@@ -820,6 +823,7 @@ impl JsObject {
             primitive_value: None,
             set_hook: None,
             set_hook_data: core::ptr::null_mut(),
+            stores_text: false,
             shape_id: core::cell::Cell::new(0),
             next_property_order: 1,
         }
