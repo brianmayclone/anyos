@@ -7,7 +7,6 @@ anyos_std::entry!(main);
 const ROOT: &str = "/System/keyring";
 const MASTER: &str = "/System/keyring/master.key";
 const RECORD_VERSION: u8 = 1;
-const THREAD_SIZE: usize = 80;
 
 fn main() {
     let mut lifecycle = libsvc::ServiceLifecycle::connect("keyringd").ok();
@@ -86,7 +85,7 @@ fn store(path:&str,key:&[u8;32],aad:&[u8],secret:&[u8])->bool{
     anyos_std::fs::write_bytes(path,&record).is_ok()
 }
 fn load(path:&str,key:&[u8;32],aad:&[u8])->Option<Vec<u8>>{let r=anyos_std::fs::read_to_vec(path).ok()?;if r.len()<29||r[0]!=RECORD_VERSION{return None}let mut n=[0;12];n.copy_from_slice(&r[1..13]);let mut t=[0;16];t.copy_from_slice(&r[13..29]);let mut b=r[29..].to_vec();if chacha20poly1305::decrypt(key,&n,aad,&mut b,&t){Some(b)}else{None}}
-fn identity(tid:u32)->Option<(u16,String,u32)>{let mut b=[0u8;THREAD_SIZE*256];let n=anyos_std::sys::sysinfo(1,&mut b) as usize;let mut live_uid=None;for row in b[..n.min(256)*THREAD_SIZE].chunks_exact(THREAD_SIZE){if u32::from_le_bytes(row[0..4].try_into().ok()?)==tid&&row[5]<=2&&row[32..36]!=[0;4]{live_uid=Some(u16::from_le_bytes([row[56],row[57]]));break}}let uid=live_uid?;let mut id=[0u8;72];id[..4].copy_from_slice(&tid.to_le_bytes());if anyos_std::sys::sysinfo(9,&mut id)==u32::MAX{return None}let kernel_uid=u16::from_le_bytes([id[64],id[65]]);if kernel_uid!=uid{return None}let caps=u32::from_le_bytes(id[68..72].try_into().ok()?);let end=id[..64].iter().position(|b|*b==0).unwrap_or(64);let app=core::str::from_utf8(&id[..end]).ok()?;if app.is_empty(){None}else{Some((uid,safe(app),caps))}}
+fn identity(tid:u32)->Option<(u16,String,u32)>{let mut live_uid=None;for row in anyos_std::sys::threads()?.chunks_exact(anyos_std::sys::THREAD_RECORD){if u32::from_le_bytes(row[0..4].try_into().ok()?)==tid&&row[5]<=2&&row[32..36]!=[0;4]{live_uid=Some(u16::from_le_bytes([row[56],row[57]]));break}}let uid=live_uid?;let mut id=[0u8;72];id[..4].copy_from_slice(&tid.to_le_bytes());if anyos_std::sys::sysinfo(9,&mut id)==u32::MAX{return None}let kernel_uid=u16::from_le_bytes([id[64],id[65]]);if kernel_uid!=uid{return None}let caps=u32::from_le_bytes(id[68..72].try_into().ok()?);let end=id[..64].iter().position(|b|*b==0).unwrap_or(64);let app=core::str::from_utf8(&id[..end]).ok()?;if app.is_empty(){None}else{Some((uid,safe(app),caps))}}
 fn record_path(uid:u16,app:&str,name:&str)->String{let u=format!("{}/{}",ROOT,uid);let _=anyos_std::fs::mkdir(&u);let _=anyos_std::fs::chmod(&u,0o700);let a=format!("{}/{}",u,app);let _=anyos_std::fs::mkdir(&a);let _=anyos_std::fs::chmod(&a,0o700);record_name(uid,app,name)}
 /// Looking something up changes nothing on the disk.
 fn record_name(uid:u16,app:&str,name:&str)->String{format!("{}/{}/{}/{}",ROOT,uid,app,hex(name.as_bytes()))}

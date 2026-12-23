@@ -120,10 +120,8 @@ fn main() {
     anyos_std::println!("\n{:<11}: {}", t("CPUs"), anyos_std::sys::cpu_count());
 
     // Thread info (cmd=1): 80-byte entries
-    let mut thread_buf = [0u8; 80 * 64]; // max 64 threads
-    let ret = anyos_std::sys::sysinfo(1, &mut thread_buf);
-    if ret != u32::MAX {
-        let count = ret;
+    if let Some(thread_buf) = anyos_std::sys::threads() {
+        let count = thread_buf.len() / 80;
         anyos_std::println!("\n{} ({}):", t("Threads"), count);
         anyos_std::println!(
             "  {:<6} {:<6} {:<10} {}",
@@ -134,8 +132,7 @@ fn main() {
         );
         anyos_std::println!("  {}", "--------------------------------------");
 
-        // The kernel reports all threads, even when only a prefix fits.
-        for entry in thread_buf.chunks_exact(80).take(count as usize) {
+        for entry in thread_buf.chunks_exact(80) {
             let tid = u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]]);
             let prio = entry[4];
             let state = entry[5];

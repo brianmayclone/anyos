@@ -389,14 +389,9 @@ fn read_runtime_state(runtime: &[RuntimeEntry], name: &str) -> (String, String) 
 /// True if a live thread (state ready/running/blocked) carries the service name.
 fn service_thread_alive(name: &str) -> bool {
     const ENTRY: usize = 80;
-    const MAX: usize = 256;
-    let mut buf = alloc::vec![0u8; ENTRY * MAX];
-    let count = anyos_std::sys::sysinfo(1, &mut buf);
-    if count == u32::MAX {
-        return false;
-    }
+    let Some(buf) = anyos_std::sys::threads() else { return false };
     let want = name.as_bytes();
-    for row in buf.chunks_exact(ENTRY).take((count as usize).min(MAX)) {
+    for row in buf.chunks_exact(ENTRY) {
         let len = row[8..8 + 23].iter().position(|b| *b == 0).unwrap_or(23);
         if &row[8..8 + len] == want && row[5] <= 2 {
             return true;

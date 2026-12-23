@@ -17,16 +17,10 @@ pub struct ProcessEntry {
 
 /// Poll the system for the current process list.
 ///
-/// Uses `anyos_std::sys::sysinfo(1, buf)` which returns the **count** of
-/// thread entries written into `buf`.  Each entry is 64 bytes.
+/// Uses `anyos_std::sys::threads`.
 pub fn poll_processes() -> Vec<ProcessEntry> {
-    let mut buf = [0u8; 80 * 128]; // room for 128 threads
-    let count = anyos_std::sys::sysinfo(1, &mut buf);
-    if count == 0 || count == u32::MAX {
-        return Vec::new();
-    }
-
-    parse_sysinfo(&buf, count as usize)
+    let buf = anyos_std::sys::threads().unwrap_or_default();
+    parse_sysinfo(&buf, buf.len() / anyos_std::sys::THREAD_RECORD)
 }
 
 /// Parse the sysinfo buffer into process entries.

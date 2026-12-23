@@ -10,8 +10,6 @@ anyos_std::entry!(main);
 
 /// Size of one thread-info entry returned by sysinfo(1).
 const THREAD_ENTRY_SIZE: usize = 80;
-/// Maximum number of threads we can enumerate in one call.
-const MAX_THREADS: usize = 128;
 /// Offset of the null-terminated name within a thread entry.
 const NAME_OFFSET: usize = 8;
 /// Length of the name field in bytes.
@@ -57,8 +55,8 @@ fn main() {
     }
 
     // Enumerate all threads via sysinfo(1).
-    let mut info_buf = [0u8; THREAD_ENTRY_SIZE * MAX_THREADS];
-    let count = anyos_std::sys::sysinfo(1, &mut info_buf) as usize;
+    let info_buf = anyos_std::sys::threads().unwrap_or_default();
+    let count = info_buf.len() / THREAD_ENTRY_SIZE;
 
     let mut killed = 0u32;
     let mut failed = 0u32;

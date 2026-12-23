@@ -6,7 +6,7 @@ mod render;
 
 anyos_std::entry!(main);
 
-pub const MAX_TASKS: usize = 256;
+pub const MAX_TASKS: usize = 1024;
 pub const MAX_CPUS: usize = anyos_std::sys::MAX_CPU_FREQ_CORES;
 pub const THREAD_ENTRY_SIZE: usize = 80;
 const REFRESH_MS: u32 = 1500;

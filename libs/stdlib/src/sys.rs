@@ -51,6 +51,29 @@ pub fn sysinfo(cmd: u32, buf: &mut [u8]) -> u32 {
     )
 }
 
+/// Size of one record of [`threads`].
+pub const THREAD_RECORD: usize = 80;
+
+/// The records of all threads, `THREAD_RECORD` bytes each. The kernel reports
+/// their number even when the buffer was too small. One large program alone
+/// can have hundreds, so never use a buffer of fixed size.
+pub fn threads() -> Option<alloc::vec::Vec<u8>> {
+    let mut records = alloc::vec![0; THREAD_RECORD * 128];
+    for _ in 0..8 {
+        let count = sysinfo(1, &mut records);
+        if count == u32::MAX {
+            return None;
+        }
+        let bytes = count as usize * THREAD_RECORD;
+        if bytes <= records.len() {
+            records.truncate(bytes);
+            return Some(records);
+        }
+        records.resize(bytes + 64 * THREAD_RECORD, 0);
+    }
+    None
+}
+
 /// Online logical CPUs. Use one worker if the kernel cannot report a count.
 pub fn cpu_count() -> u32 {
     match syscall3(SYS_SYSINFO, 2, 0, 0) {

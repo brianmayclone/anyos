@@ -31,6 +31,9 @@ fn record(tid: u32, name: &str, parent: Option<u32>) -> [u8; THREAD_ENTRY_SIZE] 
     row
 }
 
+// A single large program can have hundreds of threads.
+const MAX_TASKS: usize = 1000;
+
 #[test]
 fn iec_units_and_memory_above_4gib() {
     assert_eq!(format::bytes(0), "0 B");

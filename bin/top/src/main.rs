@@ -3,7 +3,7 @@
 
 anyos_std::entry!(main);
 
-const MAX_TASKS: usize = 64;
+const MAX_TASKS: usize = 1024;
 const THREAD_ENTRY_SIZE: usize = 80;
 /// Refresh interval in milliseconds.
 const REFRESH_MS: u32 = 2000;

@@ -63,9 +63,8 @@ fn clear_ready(ami: &mut AmiClient, state: &str) -> Option<()> {
 }
 
 fn inspect() -> Option<u32> {
-    let mut buf = [0; super::THREAD_ENTRY_SIZE * super::MAX_THREADS];
-    let count = sys::sysinfo(1, &mut buf) as usize;
-    retry::logger_tid(&buf, count)
+    let buf = sys::threads()?;
+    retry::logger_tid(&buf, buf.len() / super::THREAD_ENTRY_SIZE)
 }
 
 pub(super) fn start(config: &ServiceConfig, extra: &str) -> Option<u32> {

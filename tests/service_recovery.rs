@@ -22,7 +22,7 @@ fn suspended_ambiguous_or_incomplete_snapshots_never_allow_restart() {
     assert_eq!(retry::logger_tid(&snapshot, 0), None);
     assert_eq!(retry::logger_tid(&snapshot, 3), None);
     assert_eq!(retry::logger_tid(&snapshot, u32::MAX as usize), None);
-    assert_eq!(retry::logger_tid(&[0; 256 * 80], 256), None);
+    assert_eq!(retry::logger_tid(&[0; 600 * 80], 600), Some(0));
     snapshot[0] = 17;
     snapshot[5] = 4;
     snapshot[8..12].copy_from_slice(b"logd");

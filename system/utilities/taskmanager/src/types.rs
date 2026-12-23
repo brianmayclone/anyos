@@ -1,6 +1,5 @@
 pub const MAX_CPUS: usize = anyos_std::sys::MAX_CPU_FREQ_CORES;
 // SYS_SYSINFO(1) currently exports at most 256 records per snapshot.
-pub const MAX_TASKS: usize = 256;
 pub const THREAD_ENTRY_SIZE: usize = 80;
 pub const ICON_SIZE: u32 = 16;
 pub const GRAPH_SAMPLES: usize = 120;

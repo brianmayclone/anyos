@@ -14,7 +14,6 @@ mod schema;
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use identity::{MAX_THREADS, THREAD_ENTRY_SIZE};
 use libsvc::ServiceLifecycle;
 
 anyos_std::entry!(main);
@@ -483,24 +482,11 @@ impl AliveTids {
 }
 
 fn snapshot_alive_tids() -> Option<AliveTids> {
-    let mut buf = [0u8; THREAD_ENTRY_SIZE * MAX_THREADS];
-    let count = anyos_std::sys::sysinfo(1, &mut buf);
-    if count == u32::MAX {
-        return None;
-    }
-    let mut tids = Vec::with_capacity(count as usize);
-    for i in 0..count as usize {
-        let off = i * THREAD_ENTRY_SIZE;
-        if off + THREAD_ENTRY_SIZE > buf.len() {
-            break;
-        }
-        let state = buf[off + 5];
-        if state > 2 {
-            continue;
-        }
-        let entry_tid = u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]);
-        tids.push(entry_tid);
-    }
+    let tids = anyos_std::sys::threads()?
+        .chunks_exact(anyos_std::sys::THREAD_RECORD)
+        .filter(|row| row[5] <= 2)
+        .map(|row| u32::from_le_bytes([row[0], row[1], row[2], row[3]]))
+        .collect();
     Some(AliveTids { tids })
 }
 

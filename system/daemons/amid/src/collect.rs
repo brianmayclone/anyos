@@ -10,7 +10,6 @@ use libdb_client::Database;
 // ── Constants ────────────────────────────────────────────────────────────────
 
 const THREAD_ENTRY_SIZE: usize = 80;
-const MAX_THREADS: usize = 256;
 const MAX_CPUS: usize = anyos_std::sys::MAX_CPU_FREQ_CORES;
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -196,11 +195,9 @@ pub fn collect_cpu(db: &Database, state: &mut CpuState) {
 pub fn collect_threads(db: &Database) {
     let _ = db.exec("DELETE FROM threads");
 
-    let mut buf = [0u8; THREAD_ENTRY_SIZE * MAX_THREADS];
-    let count = anyos_std::sys::sysinfo(1, &mut buf);
-    if count == u32::MAX { return; }
+    let Some(buf) = anyos_std::sys::threads() else { return };
 
-    for i in 0..count as usize {
+    for i in 0..buf.len() / THREAD_ENTRY_SIZE {
         let off = i * THREAD_ENTRY_SIZE;
         if off + THREAD_ENTRY_SIZE > buf.len() { break; }
 
@@ -317,8 +314,7 @@ pub fn collect_svc(db: &Database) {
     if dir_len == 0 || dir_len == u32::MAX { return; }
 
     // Pre-fetch thread list for status lookup
-    let mut thread_buf = [0u8; THREAD_ENTRY_SIZE * MAX_THREADS];
-    let thread_count = anyos_std::sys::sysinfo(1, &mut thread_buf);
+    let threads = anyos_std::sys::threads();
 
     // Parse directory entries (newline-separated names)
     let dir_data = &dir_buf[..dir_len as usize];
@@ -331,7 +327,7 @@ pub fn collect_svc(db: &Database) {
         if name.is_empty() || name.starts_with('.') { continue; }
 
         // Check if a thread with this name is running
-        let (status, tid) = find_thread_status(name, &thread_buf, thread_count);
+        let (status, tid) = find_thread_status(name, threads.as_deref());
 
         let sql = format!(
             "INSERT INTO svc (name, status, tid) VALUES ('{}', '{}', {})",
@@ -343,13 +339,12 @@ pub fn collect_svc(db: &Database) {
 
 /// Search the thread list for a thread matching `name`.
 /// Returns ("running", tid) or ("stopped", 0).
-fn find_thread_status(name: &str, buf: &[u8], count: u32) -> (&'static str, u32) {
-    if count == u32::MAX { return ("unknown", 0); }
+fn find_thread_status(name: &str, threads: Option<&[u8]>) -> (&'static str, u32) {
+    let Some(buf) = threads else { return ("unknown", 0) };
     let name_bytes = name.as_bytes();
 
-    for i in 0..count as usize {
+    for i in 0..buf.len() / THREAD_ENTRY_SIZE {
         let off = i * THREAD_ENTRY_SIZE;
-        if off + THREAD_ENTRY_SIZE > buf.len() { break; }
 
         // Thread name at offset 8, null-terminated, max 23 bytes
         let name_start = off + 8;

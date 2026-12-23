@@ -66,9 +66,9 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
                 "linux_exec_shared", "linux_crash_wait", "linux_foreground", "linux_terminal_keys", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
                 "linux_wait_signal", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge",
                 "linux_blocking_socket", "linux_dual_stack", "linux_hard_link",
-                "linux_sysv", "linux_shared_files", "linux_release", "linux_random", "linux_proc_threads", "linux_clock", "linux_mlock", "linux_pi_mutex", "linux_futex_wait", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_open_truncate",
+                "linux_sysv", "linux_shared_files", "linux_release", "linux_random", "linux_proc_threads", "linux_clock", "linux_rusage", "linux_mlock", "linux_pi_mutex", "linux_futex_wait", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_open_truncate",
                 "linux_socket_names", "linux_many_sockets", "linux_fork_threads",
-                "linux_chown", "linux_record_lock", "linux_job_control", "linux_exit_threads"):
+                "linux_chown", "linux_record_lock", "linux_job_control", "linux_exit_threads", "linux_many_threads"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
     # The memory layout of position-independent programs is another one.
     subprocess.run(["cc", "-static-pie", "-fPIE", "-O2", "-pthread", HERE / "linux_sysv.c",
@@ -644,8 +644,16 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                       "only root gives files away")
                 check(b"linux_fork_threads: PASS" in guest.command("lxe run /opt/linux_fork_threads 4"),
                       "memory of a program with threads that forks")
-                for app in ("linux_sysv", "linux_sysv_pie", "linux_shared_files", "linux_release", "linux_random", "linux_proc_threads", "linux_clock", "linux_mlock", "linux_pi_mutex", "linux_futex_wait", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_open_truncate"):
+                for app in ("linux_sysv", "linux_sysv_pie", "linux_shared_files", "linux_release", "linux_random", "linux_proc_threads", "linux_clock", "linux_rusage", "linux_mlock", "linux_pi_mutex", "linux_futex_wait", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_open_truncate"):
                     check(b": PASS" in guest.command("lxe run /opt/" + app), app)
+                # A large IDE has hundreds of threads. Tools and services list all of them.
+                guest.enter("lxe run /opt/linux_many_threads 40 &")
+                guest.wait(b"linux_many_threads: running")
+                check(guest.command("ps vax").count(b"linux_many_threads") >= 700, "ps next to 700 threads")
+                check(b"crontab: removed" in guest.command("crontab -r"), "settings next to 700 threads")
+                check(b"No process found" in guest.command("killall no_such_program"), "killall next to 700 threads")
+                guest.wait(b"linux_many_threads: PASS", 90)
+                time.sleep(1)
                 # The second boot also reads what the first one stored.
                 hard_links = ["check /var/tmp keep"] if reboot else ["run /var/tmp", "keep /var/tmp keep"]
                 for mode in hard_links:

@@ -15,7 +15,6 @@ mod recovery;
 
 const SVC_NAMESPACE: &str = "services";
 const THREAD_ENTRY_SIZE: usize = 80;
-const MAX_THREADS: usize = 256;
 const WATCH_POLL_MS: u32 = 100;
 
 const SERVICE_NAMES: &[&str] = &[
@@ -957,8 +956,8 @@ fn deadline_reached(now: u32, deadline: u32) -> bool {
 }
 
 fn find_thread_by_name(name: &str) -> u32 {
-    let mut buf = [0u8; THREAD_ENTRY_SIZE * MAX_THREADS];
-    let count = anyos_std::sys::sysinfo(1, &mut buf) as usize;
+    let buf = anyos_std::sys::threads().unwrap_or_default();
+    let count = buf.len() / THREAD_ENTRY_SIZE;
     let name_bytes = name.as_bytes();
 
     for i in 0..count {
@@ -1004,24 +1003,12 @@ fn read_service_tid(name: &str) -> Option<u32> {
 }
 
 fn is_thread_alive(tid: u32) -> bool {
-    let mut buf = [0u8; THREAD_ENTRY_SIZE * MAX_THREADS];
-    let count = anyos_std::sys::sysinfo(1, &mut buf);
-    if count == u32::MAX {
-        return false;
-    }
-
-    for i in 0..count as usize {
-        let off = i * THREAD_ENTRY_SIZE;
-        if off + THREAD_ENTRY_SIZE > buf.len() {
-            break;
-        }
-        let entry_tid = u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]);
-        if entry_tid == tid {
-            let state = buf[off + 5];
-            return state <= 2;
-        }
-    }
-    false
+    anyos_std::sys::threads().is_some_and(|threads| {
+        threads
+            .chunks_exact(THREAD_ENTRY_SIZE)
+            .find(|row| row[..4] == tid.to_le_bytes())
+            .is_some_and(|row| row[5] <= 2)
+    })
 }
 
 fn read_service_state(name: &str) -> Option<String> {

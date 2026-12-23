@@ -1733,9 +1733,7 @@ fn hex_nibble(b: u8) -> Option<u8> {
 }
 
 fn uid_for_tid(tid: u32) -> Option<u16> {
-    let mut buf = [0u8; identity::THREAD_ENTRY_SIZE * identity::MAX_THREADS];
-    let count = anyos_std::sys::sysinfo(1, &mut buf);
-    identity::live_uid(&buf, count, tid)
+    identity::live_uid(&anyos_std::sys::threads()?, tid)
 }
 
 fn registered_uid(state: &ConfState, tid: u32, name: &str) -> Option<u16> {

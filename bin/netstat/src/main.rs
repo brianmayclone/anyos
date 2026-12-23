@@ -145,50 +145,35 @@ struct ThreadInfo {
 }
 
 struct ThreadCache {
-    entries: [ThreadInfo; 64],
-    count: usize,
+    entries: anyos_std::Vec<ThreadInfo>,
 }
 
 impl ThreadCache {
     fn new() -> Self {
         ThreadCache {
-            entries: core::array::from_fn(|_| ThreadInfo {
-                tid: 0,
-                name: [0; 24],
-                name_len: 0,
-                uid: 0,
-            }),
-            count: 0,
+            entries: anyos_std::Vec::new(),
         }
     }
 
     fn load(&mut self) {
-        let mut buf = [0u8; 80 * 64];
-        let count = sys::sysinfo(1, &mut buf);
-        if count == u32::MAX {
-            return;
-        }
-        self.count = (count as usize).min(64);
-        for i in 0..self.count {
-            let off = i * 80;
-            if off + 80 > buf.len() {
-                break;
-            }
-            self.entries[i].tid =
-                u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]);
-            self.entries[i].name[..24].copy_from_slice(&buf[off + 8..off + 32]);
-            let nlen = self.entries[i]
-                .name
-                .iter()
-                .position(|&b| b == 0)
-                .unwrap_or(24);
-            self.entries[i].name_len = nlen as u8;
-            self.entries[i].uid = u16::from_le_bytes([buf[off + 56], buf[off + 57]]);
-        }
+        let Some(records) = sys::threads() else { return };
+        self.entries = records
+            .chunks_exact(sys::THREAD_RECORD)
+            .map(|row| {
+                let mut name = [0; 24];
+                name.copy_from_slice(&row[8..32]);
+                ThreadInfo {
+                    tid: u32::from_le_bytes([row[0], row[1], row[2], row[3]]),
+                    name,
+                    name_len: name.iter().position(|&b| b == 0).unwrap_or(24) as u8,
+                    uid: u16::from_le_bytes([row[56], row[57]]),
+                }
+            })
+            .collect();
     }
 
     fn find(&self, tid: u32) -> Option<&ThreadInfo> {
-        self.entries[..self.count].iter().find(|e| e.tid == tid)
+        self.entries.iter().find(|e| e.tid == tid)
     }
 
     fn name_of(&self, tid: u32) -> &str {

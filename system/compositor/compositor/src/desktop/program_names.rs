@@ -16,7 +16,7 @@ pub struct ProgramNames(Vec<(String, Option<String>)>);
 impl ProgramNames {
     /// The translated name in the bundle of the program that owns a window.
     pub fn of_owner(&mut self, tid: u32) -> Option<&str> {
-        let process = process_name(&processes()?, tid)?;
+        let process = process_name(&sys::threads()?, tid)?;
         let index = match self.0.iter().position(|(known, _)| *known == process) {
             Some(index) => index,
             None => {
@@ -28,24 +28,6 @@ impl ProgramNames {
         };
         self.0[index].1.as_deref().map(|name| i18n::t(name))
     }
-}
-
-/// sysinfo returns the number of records even if the buffer was too small.
-fn processes() -> Option<Vec<u8>> {
-    let mut records = alloc::vec![0; RECORD_SIZE * 128];
-    for _ in 0..3 {
-        let count = sys::sysinfo(1, &mut records);
-        if count == u32::MAX {
-            return None;
-        }
-        let bytes = (count as usize).min(4096) * RECORD_SIZE;
-        if bytes <= records.len() {
-            records.truncate(bytes);
-            return Some(records);
-        }
-        records.resize(bytes + 64 * RECORD_SIZE, 0);
-    }
-    None
 }
 
 /// Name of the process of `tid`. A window can belong to a further thread.

@@ -25,7 +25,6 @@ use sync::{with_store, STORES};
 
 anyos_std::entry!(main);
 
-const THREAD_SIZE: usize = 80;
 const MAX_PENDING: usize = 16 * 1024 * 1024;
 const ACL_PATH: &str = "/System/etc/contactsd/acl.conf";
 
@@ -111,10 +110,8 @@ fn preload() {
 // ───────────────────────────── identity / ACL ─────────────────────────────
 
 fn identity(tid: u32) -> Option<(u16, String)> {
-    let mut b = alloc::vec![0u8; THREAD_SIZE * 256];
-    let n = anyos_std::sys::sysinfo(1, &mut b) as usize;
     let mut uid = None;
-    for row in b[..n.min(256) * THREAD_SIZE].chunks_exact(THREAD_SIZE) {
+    for row in anyos_std::sys::threads()?.chunks_exact(anyos_std::sys::THREAD_RECORD) {
         if u32::from_le_bytes(row[0..4].try_into().ok()?) == tid && row[5] <= 2 && row[32..36] != [0; 4] {
             uid = Some(u16::from_le_bytes([row[56], row[57]]));
             break;

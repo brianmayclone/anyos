@@ -159,12 +159,10 @@ impl MixerWatch {
             // Resolve display names only when the list changes. The kernel
             // checks the PID and user again on every gain change.
             const ENTRY: usize = 80;
-            let mut list = alloc::vec![0u8; ENTRY * 512];
-            let count = anyos_std::sys::sysinfo(1, &mut list);
+            let list = anyos_std::sys::threads().unwrap_or_default();
             for (pid, gain) in streams {
                 let name = list
                     .chunks_exact(ENTRY)
-                    .take(count as usize)
                     .find(|e| e[..4] == pid.to_le_bytes())
                     .and_then(|e| core::str::from_utf8(e[8..32].split(|b| *b == 0).next()?).ok())
                     .filter(|s| !s.is_empty())

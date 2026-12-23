@@ -38,25 +38,7 @@ pub fn unpack_event_name(w2: u32, w3: u32, w4: u32) -> String {
     String::from(core::str::from_utf8(&buf[..len]).unwrap_or(""))
 }
 
-/// A browser can create hundreds of threads before mapping a window.
-/// sysinfo returns the total record count even when the buffer was too small.
-pub fn processes() -> Option<alloc::vec::Vec<u8>> {
-    use crate::identity::RECORD_SIZE;
-    let mut records = alloc::vec![0; RECORD_SIZE * 64];
-    for _ in 0..3 {
-        let count = anyos_std::sys::sysinfo(1, &mut records);
-        if count == u32::MAX {
-            return None;
-        }
-        let bytes = (count as usize).min(4096) * RECORD_SIZE;
-        if bytes <= records.len() {
-            records.truncate(bytes);
-            return Some(records);
-        }
-        records.resize((bytes + 64 * RECORD_SIZE).min(4096 * RECORD_SIZE), 0);
-    }
-    None
-}
+pub use anyos_std::sys::threads as processes;
 
 /// Use the same recursive bundle index as Finder. Never turn a Linux
 /// process name or a desktop entry into an executable path.

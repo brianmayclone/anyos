@@ -346,14 +346,12 @@ fn cmd_windows() {
 
     // Enumerate all threads and probe for accessibility pipes.
     const ENTRY_SIZE: usize = 80;
-    const MAX_THREADS: usize = 256;
-    let mut buf = [0u8; ENTRY_SIZE * MAX_THREADS];
-    let count = anyos_std::sys::sysinfo(1, &mut buf);
-    if count == u32::MAX || count == 0 {
+    let buf = anyos_std::sys::threads().unwrap_or_default();
+    let n = buf.len() / ENTRY_SIZE;
+    if n == 0 {
         anyos_std::println!("(no processes)");
         return;
     }
-    let n = (count as usize).min(MAX_THREADS);
 
     let my_pid = anyos_std::process::getpid();
     let rsp_name = format!("uiacc-rsp-{}", my_pid);

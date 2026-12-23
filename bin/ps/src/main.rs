@@ -5,8 +5,6 @@ anyos_std::entry!(main);
 
 /// Thread entry size from sysinfo(1).
 const ENTRY_SIZE: usize = 80;
-/// Max threads we can list.
-const MAX_THREADS: usize = 128;
 
 fn main() {
     anyos_std::i18n::init();
@@ -55,18 +53,17 @@ fn main() {
     let my_uid = anyos_std::process::getuid();
 
     // Fetch thread list
-    let mut buf = [0u8; ENTRY_SIZE * MAX_THREADS];
-    let count = anyos_std::sys::sysinfo(1, &mut buf);
-    if count == u32::MAX || count == 0 {
+    let buf = anyos_std::sys::threads().unwrap_or_default();
+    let n = buf.len() / ENTRY_SIZE;
+    if n == 0 {
         anyos_std::println!("{}", t("No threads running."));
         return;
     }
-    let n = (count as usize).min(MAX_THREADS);
 
     // Parse all entries into a compact array for lookups
-    let mut tids = [0u32; MAX_THREADS];
-    let mut ppids = [0u32; MAX_THREADS];
-    let mut uids = [0u16; MAX_THREADS];
+    let mut tids = anyos_std::vec![0u32; n];
+    let mut ppids = anyos_std::vec![0u32; n];
+    let mut uids = anyos_std::vec![0u16; n];
     for i in 0..n {
         let off = i * ENTRY_SIZE;
         if off + ENTRY_SIZE > buf.len() {
@@ -130,7 +127,7 @@ fn main() {
     }
 
     // Build set of TIDs to display (for default mode: session_root + all descendants)
-    let mut visible = [false; MAX_THREADS];
+    let mut visible = anyos_std::vec![false; n];
     if !flag_a && !flag_x {
         // Mark session root
         for i in 0..n {

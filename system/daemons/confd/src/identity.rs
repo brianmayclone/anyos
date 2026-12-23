@@ -4,17 +4,16 @@
 //! Host tests: rustc --edition 2021 --test system/daemons/confd/src/identity.rs
 
 pub const THREAD_ENTRY_SIZE: usize = 80;
-pub const MAX_THREADS: usize = 256;
 
 /// SYS_SYSINFO(1) reports user page count at offset 32 and UID at offset 56.
-/// Never infer a UID from a partial snapshot, a kernel worker or a dead thread.
-pub fn live_uid(snapshot: &[u8], count: u32, tid: u32) -> Option<u16> {
-    if tid == 0 || tid == u32::MAX || count as usize > MAX_THREADS {
+/// The snapshot has to be complete. Never infer a UID from a kernel worker or a
+/// dead thread.
+pub fn live_uid(snapshot: &[u8], tid: u32) -> Option<u16> {
+    if tid == 0 || tid == u32::MAX || snapshot.len() % THREAD_ENTRY_SIZE != 0 {
         return None;
     }
-    let entries = snapshot.get(..count as usize * THREAD_ENTRY_SIZE)?;
     let mut uid = None;
-    for row in entries.chunks_exact(THREAD_ENTRY_SIZE) {
+    for row in snapshot.chunks_exact(THREAD_ENTRY_SIZE) {
         if row[..4] != tid.to_le_bytes() {
             continue;
         }
@@ -67,26 +66,32 @@ mod tests {
     #[test]
     fn only_a_known_active_client_can_be_root() {
         let mut row = thread(82, 0);
-        assert_eq!(live_uid(&row, 1, 82), Some(0));
-        assert_eq!(live_uid(&row, 1, 83), None);
-        assert_eq!(live_uid(&row, 1, 0), None);
+        assert_eq!(live_uid(&row, 82), Some(0));
+        assert_eq!(live_uid(&row, 83), None);
+        assert_eq!(live_uid(&row, 0), None);
         for state in [3, 4, u8::MAX] {
             row[5] = state;
-            assert_eq!(live_uid(&row, 1, 82), None);
+            assert_eq!(live_uid(&row, 82), None);
         }
         row[5] = 1;
         row[32] = 0;
-        assert_eq!(live_uid(&row, 1, 82), None);
+        assert_eq!(live_uid(&row, 82), None);
     }
 
     #[test]
     fn incomplete_or_ambiguous_snapshot_is_rejected() {
         let row = thread(27, 1000);
-        assert_eq!(live_uid(&row, 1, 27), Some(1000));
-        assert_eq!(live_uid(&row, 0, 27), None);
-        assert_eq!(live_uid(&row, 2, 27), None);
-        assert_eq!(live_uid(&row, u32::MAX, 27), None);
-        assert_eq!(live_uid(&[row, thread(27, 0)].concat(), 2, 27), None);
+        assert_eq!(live_uid(&row, 27), Some(1000));
+        assert_eq!(live_uid(&[], 27), None);
+        assert_eq!(live_uid(&row[..79], 27), None);
+        assert_eq!(live_uid(&[row, thread(27, 0)].concat(), 27), None);
+    }
+
+    #[test]
+    fn a_client_is_found_behind_hundreds_of_threads() {
+        let mut rows: Vec<u8> = (1000..1700).flat_map(|tid| thread(tid, 0)).collect();
+        rows.extend(thread(27, 1000));
+        assert_eq!(live_uid(&rows, 27), Some(1000));
     }
 
     #[test]

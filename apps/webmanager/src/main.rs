@@ -244,8 +244,8 @@ fn delete_site_file(filename: &str) {
 
 fn is_httpd_running() -> bool {
     // Check by looking for a thread named "httpd" via sysinfo
-    let mut buf = [0u8; 80 * 128];
-    let count = anyos_std::sys::sysinfo(1, &mut buf) as usize;
+    let buf = anyos_std::sys::threads().unwrap_or_default();
+    let count = buf.len() / 80;
     let name_target = b"httpd";
     for i in 0..count {
         let off = i * 80;

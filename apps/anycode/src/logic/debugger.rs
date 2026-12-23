@@ -119,14 +119,10 @@ fn is_program(file: &str) -> bool {
 pub fn running(project: &Project) -> Vec<(u32, String)> {
     const ENTRY: usize = 80;
     let programs = programs(project);
-    let mut buf = alloc::vec![0u8; ENTRY * 256];
-    let count = anyos_std::sys::sysinfo(1, &mut buf);
-    if count == u32::MAX {
-        return Vec::new();
-    }
+    let Some(buf) = anyos_std::sys::threads() else { return Vec::new() };
     let mut spaces = Vec::new();
     let mut found = Vec::new();
-    for entry in buf.chunks_exact(ENTRY).take(count as usize) {
+    for entry in buf.chunks_exact(ENTRY) {
         let name = &entry[8..32];
         let name = &name[..name.iter().position(|b| *b == 0).unwrap_or(name.len())];
         // The system keeps only the start of a long name.

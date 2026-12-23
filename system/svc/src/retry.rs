@@ -15,7 +15,7 @@ pub(super) fn delay(attempts: u32) -> Option<u32> {
 /// scheduler even if the caller supplied a larger buffer. A suspended
 /// logger is still present. Never replace or signal an ambiguous target.
 pub(super) fn logger_tid(snapshot: &[u8], count: usize) -> Option<u32> {
-    if count == 0 || count >= 256 || count > snapshot.len() / 80 {
+    if count == 0 || count > snapshot.len() / 80 {
         return None;
     }
     let mut found = 0;

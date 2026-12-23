@@ -38,7 +38,6 @@ struct AppState {
     paused: bool,
     light: bool,
     last_ms: Option<u32>,
-    thread_buf: [u8; THREAD_ENTRY_SIZE * MAX_TASKS],
     prev: PrevTicks,
     cpu: CpuState,
     cpu_history: CpuHistory,
@@ -102,7 +101,6 @@ fn main() {
             paused: false,
             light: ui::theme::is_light(),
             last_ms: None,
-            thread_buf: [0; THREAD_ENTRY_SIZE * MAX_TASKS],
             prev: PrevTicks::new(),
             cpu,
             cpu_history: CpuHistory::new(),
@@ -275,10 +273,8 @@ fn sample(a: &mut AppState) {
     let before = a.cpu.total_sched_ticks;
     let freq = fetch_cpu(&mut a.cpu);
     let dt = a.cpu.total_sched_ticks.wrapping_sub(before);
-    let count = sys::sysinfo(1, &mut a.thread_buf) as usize;
-    let count = if count <= MAX_TASKS { count } else { 0 };
     decode_tasks(
-        &a.thread_buf[..count * THREAD_ENTRY_SIZE],
+        &sys::threads().unwrap_or_default(),
         &mut a.prev,
         dt,
         elapsed,
