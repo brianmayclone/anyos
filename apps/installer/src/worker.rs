@@ -722,6 +722,11 @@ fn copy_recursive(src: &str, dst: &str, depth: u32, meter: &mut CopyMeter) -> Co
             continue;
         }
         let child_src = format!("{}/{}", src, name);
+        // Start counters of the running setup system. They vanish at any time
+        // and must not count against the first start of the new system.
+        if matches!(child_src.as_str(), "/System/acpi.starts" | "/System/Drivers/nt.starts") {
+            continue;
+        }
         let fixed = crate::upgrade::published_name(&meter.names, &child_src)
             .map_or_else(|| fix_case(name), String::from);
         let child_dst = format!("{}/{}", dst, fixed);
