@@ -1800,11 +1800,16 @@ impl Scheduler {
                 // Grace period for any in-flight context_switch. Once waitpid
                 // consumed a user thread's status, only the conservative stack
                 // reference checks below need more time before dropping it.
+                // A program can end while it waits, all at once when a whole
+                // tree of processes is killed. Nobody reads the status then.
+                let waited_for = self.threads[i]
+                    .exit_waiter_tid
+                    .is_some_and(|waiter| self.find_idx(waiter).is_some());
                 // Nobody reads the status of a Windows or Linux worker here. Programs
                 // that start a thread for every small job would fill the kernel
                 // heap with dead stacks.
                 let worker = self.threads[i].pd_shared
-                    && self.threads[i].exit_waiter_tid.is_none()
+                    && !waited_for
                     && (self.threads[i].abi.is_linux() || matches!(
                         self.threads[i].abi,
                         crate::task::abi::AbiPersonality::WindowsX86_64
@@ -1835,9 +1840,9 @@ impl Scheduler {
                 let parent_tid = self.threads[i].parent_tid;
                 let parent_gone = parent_tid != 0 && self.find_idx(parent_tid).is_none();
                 let detached_process_thread =
-                    self.threads[i].pd_shared && self.threads[i].exit_waiter_tid.is_none();
+                    self.threads[i].pd_shared && !waited_for;
                 let auto_reap = (parent_tid == 0 || parent_gone || detached_process_thread)
-                    && self.threads[i].exit_waiter_tid.is_none()
+                    && !waited_for
                     && (!self.threads[i].retain_exit_status
                         || parent_gone
                         || detached_process_thread)
@@ -2545,6 +2550,31 @@ pub fn kunit_reaper_keeps_referenced_kernel_stack() -> bool {
     PER_CPU_STACK_TOP[0].store(old_top, Ordering::SeqCst);
 
     still_present && !any_reaped
+}
+
+/// The status of a program stays for a living waiter only.
+#[cfg(feature = "kunit")]
+pub fn kunit_reaper_ignores_ended_waiter() -> bool {
+    let mut sched = Scheduler::new();
+    let current_tick = crate::arch::hal::timer_current_ticks();
+    let waiter = kunit_make_pinned_user_thread(ThreadState::Blocked, 0, 0);
+    let mut thread = kunit_make_pinned_user_thread(ThreadState::Terminated, 0, 0);
+    thread.exit_code = Some(9);
+    thread.exit_waiter_tid = Some(waiter.tid);
+    thread.terminated_at_tick = Some(current_tick.wrapping_sub(6_000));
+    thread.context.save_complete = 1;
+    let (tid, waiter_tid) = (thread.tid, waiter.tid);
+    sched.threads.push(waiter);
+    sched.threads.push(thread);
+
+    let first = sched.reap_terminated();
+    let kept = first.iter().all(|slot| slot.is_none()) && sched.find_idx(tid).is_some();
+    let Some(idx) = sched.find_idx(waiter_tid) else { return false };
+    let ended = sched.threads.swap_remove(idx);
+    sched.tid_cache.swap_removed(waiter_tid, sched.threads.get(idx).map(|t| t.tid), idx);
+    drop(ended);
+    let second = sched.reap_terminated();
+    kept && second.iter().flatten().count() == 1 && sched.find_idx(tid).is_none()
 }
 
 #[cfg(feature = "kunit")]

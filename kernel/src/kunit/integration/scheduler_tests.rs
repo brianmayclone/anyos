@@ -178,6 +178,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: scheduler::scheduling_tests::reject_before_switch,
         },
         TestCase {
+            name: "reaper_ignores_ended_waiter",
+            run: test_reaper_ignores_ended_waiter,
+        },
+        TestCase {
             name: "reaper_keeps_referenced_kernel_stack",
             run: test_reaper_keeps_referenced_stack,
         },
@@ -356,6 +360,13 @@ fn test_save_incomplete_not_picked(ctx: &mut TestContext) {
     ctx.expect_true(
         scheduler::kunit_save_incomplete_thread_is_not_picked(),
         "Ready thread with save_complete=0 remains queued but is not selected",
+    );
+}
+
+fn test_reaper_ignores_ended_waiter(ctx: &mut TestContext) {
+    ctx.expect_true(
+        scheduler::kunit_reaper_ignores_ended_waiter(),
+        "an ended program is reaped once the program that waited for it is gone",
     );
 }
 
