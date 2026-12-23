@@ -91,12 +91,72 @@ static void ui_font(uint32_t *out, uint32_t dpi) {
     for (unsigned i = 0; i < sizeof family / 2; i++)
         ((uint16_t *)(out + 7))[i] = family[i];
 }
+// Preferences of one number. anyOS has no settings for them, so these are the
+// Windows defaults where a program acts on its own, and "off" for effects that
+// WXE does not draw.
+static int preference(uint32_t action, uint32_t *out) {
+    static const uint16_t values[][2] = {
+        {0x01, 1},    // SPI_GETBEEP
+        {0x05, 1},    // SPI_GETBORDER
+        {0x0a, 31},   // SPI_GETKEYBOARDSPEED
+        {0x0e, 0},    // SPI_GETSCREENSAVETIMEOUT
+        {0x10, 0},    // SPI_GETSCREENSAVEACTIVE
+        {0x16, 1},    // SPI_GETKEYBOARDDELAY
+        {0x1b, 0},    // SPI_GETMENUDROPALIGNMENT, left
+        {0x26, 1},    // SPI_GETDRAGFULLWINDOWS
+        {0x44, 0},    // SPI_GETKEYBOARDPREF
+        {0x46, 0},    // SPI_GETSCREENREADER
+        {0x4a, 1},    // SPI_GETFONTSMOOTHING
+        {0x5f, 0},    // SPI_GETSNAPTODEFBUTTON
+        {0x62, 4},    // SPI_GETMOUSEHOVERWIDTH
+        {0x64, 4},    // SPI_GETMOUSEHOVERHEIGHT
+        {0x66, 400},  // SPI_GETMOUSEHOVERTIME
+        {0x68, 3},    // SPI_GETWHEELSCROLLLINES
+        {0x6a, 400},  // SPI_GETMENUSHOWDELAY
+        {0x6c, 3},    // SPI_GETWHEELSCROLLCHARS
+        {0x70, 10},   // SPI_GETMOUSESPEED
+        {0x72, 0},    // SPI_GETSCREENSAVERRUNNING
+        {0x1000, 0},  // SPI_GETACTIVEWINDOWTRACKING
+        {0x1002, 0},  // SPI_GETMENUANIMATION
+        {0x1004, 0},  // SPI_GETCOMBOBOXANIMATION
+        {0x1006, 0},  // SPI_GETLISTBOXSMOOTHSCROLLING
+        {0x1008, 0},  // SPI_GETGRADIENTCAPTIONS
+        {0x100a, 0},  // SPI_GETKEYBOARDCUES
+        {0x100e, 1},  // SPI_GETHOTTRACKING
+        {0x1012, 0},  // SPI_GETMENUFADE
+        {0x1014, 0},  // SPI_GETSELECTIONFADE
+        {0x1016, 0},  // SPI_GETTOOLTIPANIMATION
+        {0x1018, 0},  // SPI_GETTOOLTIPFADE
+        {0x101a, 0},  // SPI_GETCURSORSHADOW
+        {0x1020, 0},  // SPI_GETMOUSEVANISH
+        {0x1022, 1},  // SPI_GETFLATMENU
+        {0x1024, 1},  // SPI_GETDROPSHADOW
+        {0x103e, 1},  // SPI_GETUIEFFECTS
+        {0x1042, 1},  // SPI_GETCLIENTAREAANIMATION
+        {0x2000, 0},  // SPI_GETFOREGROUNDLOCKTIMEOUT
+        {0x2004, 7},  // SPI_GETFOREGROUNDFLASHCOUNT
+        {0x2006, 1},  // SPI_GETCARETWIDTH
+        {0x200a, 1},  // SPI_GETFONTSMOOTHINGTYPE, FE_FONTSMOOTHINGSTANDARD
+        {0x200c, 1400}, // SPI_GETFONTSMOOTHINGCONTRAST
+        {0x200e, 1},  // SPI_GETFOCUSBORDERWIDTH
+        {0x2010, 1},  // SPI_GETFOCUSBORDERHEIGHT
+        {0x2012, 1},  // SPI_GETFONTSMOOTHINGORIENTATION, RGB
+    };
+    for (unsigned i = 0; i < sizeof values / sizeof *values; ++i)
+        if (values[i][0] == action) {
+            *out = values[i][1];
+            return 1;
+        }
+    return 0;
+}
 static int parameters_wide(uint32_t action, uint32_t size, uint32_t *out, uint32_t flags, uint32_t dpi) {
     (void)flags;
     if (!out) {
         SetLastError(87);
         return 0;
     }
+    if (preference(action, out))
+        return 1;
     switch (action) {
     case 0x1f: // SPI_GETICONTITLELOGFONT
         if (size < 92)
@@ -139,6 +199,11 @@ static int parameters_wide(uint32_t action, uint32_t size, uint32_t *out, uint32
         out[2] = 0;
         if (sizeof(void *) == 8)
             out[3] = 0;
+        return 1;
+    case 0x48: // SPI_GETANIMATION
+        if (size != 8 || *out != size)
+            break;
+        out[1] = 0; // WXE does not animate minimizing.
         return 1;
     case 0x30: // SPI_GETWORKAREA, primary WXE display
         return desktop_rect(out, 0);

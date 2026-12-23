@@ -3,6 +3,7 @@
 // No trust, chain validation, signature verification or authorization is
 // implied by a successful query. These APIs only return decoded metadata.
 #include "wintrust.h"
+#include <bearssl.h>
 
 extern void *malloc(size_t);
 extern void free(void *);
@@ -893,4 +894,99 @@ u32 WIN(CertNameToStrW, 20)
         return capacity;
     }
     return text.count;
+}
+
+// ---- Hash of an encoded SubjectPublicKeyInfo
+typedef struct {
+    Algorithm algorithm;
+    Blob key;
+    u32 unused_bits;
+} PublicKey;
+static u8 *der_head(u8 *out, u8 tag, u32 n) {
+    *out++ = tag;
+    if (n > 0xffff) *out++ = 0x83, *out++ = (u8)(n >> 16), *out++ = (u8)(n >> 8);
+    else if (n > 0xff) *out++ = 0x82, *out++ = (u8)(n >> 8);
+    else if (n > 0x7f) *out++ = 0x81;
+    *out++ = (u8)n;
+    return out;
+}
+static u32 der_length(u32 n) { return n + (n > 0xffff ? 5 : n > 0xff ? 4 : n > 0x7f ? 3 : 2); }
+// The dotted text of an object identifier as its content bytes, 0 if invalid.
+static u32 parse_oid(const char *text, u8 *out, u32 room) {
+    u32 used = 0, first = 0;
+    for (u32 part = 0;; ++part) {
+        u32 value = 0, digits = 0;
+        for (; *text >= '0' && *text <= '9'; ++text, ++digits) {
+            if (value > 0x0fffffff) return 0;
+            value = value * 10 + (u32)(*text - '0');
+        }
+        if (!digits || (*text && *text != '.')) return 0;
+        if (!part) {
+            if (value > 2) return 0;
+            first = value;
+        } else {
+            if (part == 1) {
+                if (first < 2 && value > 39) return 0;
+                value += first * 40;
+            }
+            u32 septets = 1;
+            while (septets < 5 && value >> (7 * septets)) ++septets;
+            if (used + septets > room) return 0;
+            while (septets--) out[used++] = (u8)((value >> (7 * septets) & 127) | (septets ? 128 : 0));
+        }
+        if (!*text) return part ? used : 0;
+        ++text;
+    }
+}
+
+int WIN(CryptHashPublicKeyInfo, 28)
+    CryptHashPublicKeyInfo(uintptr_t provider, u32 algorithm, u32 flags, u32 encoding,
+                           const PublicKey *info, u8 *hash, u32 *size) {
+    (void)provider; // It would only choose who computes the same result.
+    if (!info || !size || !info->algorithm.id || flags || !(encoding & 1) ||
+        info->key.count > ENCODED_LIMIT || info->algorithm.parameters.count > 0xffff || info->unused_bits > 7) {
+        SetLastError(BAD_ARGUMENT);
+        return 0;
+    }
+    if (!algorithm) algorithm = 0x8003;
+    u32 length = algorithm == 0x8003 ? 16 : algorithm == 0x8004 ? 20 : algorithm == 0x800c ? 32 : 0;
+    if (!length) {
+        SetLastError(0x80090008u); // NTE_BAD_ALGID
+        return 0;
+    }
+    u32 room = *size;
+    *size = length;
+    if (!hash) return 1;
+    if (room < length) {
+        SetLastError(MORE_DATA);
+        return 0;
+    }
+    u8 id[64];
+    static const u8 null[] = {5, 0};
+    u32 id_length = parse_oid(info->algorithm.id, id, sizeof id);
+    Blob parameters = info->algorithm.parameters;
+    if (!parameters.count) parameters = (Blob){sizeof null, (u8 *)null};
+    u32 inner = der_length(id_length) + parameters.count, bits = info->key.count + 1;
+    u32 body = der_length(inner) + der_length(bits);
+    u8 *encoded = id_length ? malloc(der_length(body)) : NULL;
+    if (!encoded) {
+        SetLastError(id_length ? NO_MEMORY : BAD_ARGUMENT);
+        return 0;
+    }
+    u8 *p = der_head(encoded, 0x30, body);
+    p = der_head(p, 0x30, inner);
+    p = der_head(p, 6, id_length);
+    memcpy(p, id, id_length);
+    p += id_length;
+    memcpy(p, parameters.data, parameters.count);
+    p = der_head(p + parameters.count, 3, bits);
+    *p++ = (u8)info->unused_bits;
+    memcpy(p, info->key.data, info->key.count);
+    const br_hash_class *kind = length == 16 ? &br_md5_vtable : length == 20 ? &br_sha1_vtable : &br_sha256_vtable;
+    br_hash_compat_context context;
+    kind->init(&context.vtable);
+    kind->update(&context.vtable, encoded, der_length(body));
+    kind->out(&context.vtable, hash);
+    free(encoded);
+    return 1;
 }

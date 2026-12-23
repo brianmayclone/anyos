@@ -29,7 +29,7 @@ make_imports version GetFileVersionInfoSizeA@8 GetFileVersionInfoSizeW@8 GetFile
 make_imports bcrypt BCryptHash@28 BCryptDuplicateHash@20 BCryptDeriveKeyPBKDF2@40 BCryptOpenAlgorithmProvider@16 BCryptCloseAlgorithmProvider@8 BCryptCreateHash@28 \
     BCryptHashData@16 BCryptFinishHash@16 BCryptDestroyHash@4 BCryptGetProperty@24 BCryptGenRandom@16
 make_imports msdelta ApplyDeltaB@36 CreateDeltaB@96 DeltaFree@4
-make_imports rstrtmgr RmStartSession@12 RmRegisterResources@28 RmGetList@20 RmEndSession@4
+make_imports rstrtmgr RmStartSession@12 RmRegisterResources@28 RmGetList@20 RmEndSession@4 RmShutdown@12 RmRestart@12 RmAddFilter@20 RmRemoveFilter@16 RmGetFilterList@16 RmCancelCurrentTask@4
 make_imports crypt32 CryptQueryObject@44 CertCloseStore@8 CryptMsgClose@4 CryptMsgGetParam@20 \
     CryptMsgOpenToDecode@24 CryptMsgUpdate@16 CryptDecodeObject@28 CertNameToStrW@20 \
     CertVerifyCertificateChainPolicy@16

@@ -68,6 +68,7 @@ fn main() {
     println!("cargo:rerun-if-changed=appv_language.h");
     println!("cargo:rerun-if-changed=dos_path.h");
     println!("cargo:rerun-if-changed=qi_search.h");
+    println!("cargo:rerun-if-changed=path_names.h");
     println!("cargo:rerun-if-changed=system_parameters.h");
     println!("cargo:rerun-if-changed=crt_exit.h");
     println!("cargo:rerun-if-changed=gdi_mapping.h");
@@ -90,6 +91,7 @@ fn main() {
     println!("cargo:rerun-if-changed=dwrite_layout.h");
     println!("cargo:rerun-if-changed=dwrite_inline.h");
     println!("cargo:rerun-if-changed=dwrite_services.h");
+    println!("cargo:rerun-if-changed=dwrite_raster.h");
     println!("cargo:rerun-if-changed=dwrite_fonts.h");
     println!("cargo:rerun-if-changed=dwrite_fallback.h");
     println!("cargo:rerun-if-changed=dwrite_analysis.h");
@@ -182,6 +184,8 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/safearray.h");
     println!("cargo:rerun-if-changed=win32/create_error.h");
     println!("cargo:rerun-if-changed=win32/focus64.h");
+    println!("cargo:rerun-if-changed=win32/extract_icon.h");
+    println!("cargo:rerun-if-changed=win32/system_cursors.h");
     println!("cargo:rerun-if-changed=win32/window_info64.h");
     println!("cargo:rerun-if-changed=win32/power_notify.h");
     let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
@@ -462,7 +466,7 @@ fn build_graphics() {
                 // A failed reference cast unwinds through both the C++
                 // throw site and the C implementation of __RTDynamicCast.
                 "rtti_throw" => &["-fexceptions", "-fno-rtti", "-fno-sized-deallocation"][..],
-                "wintrust" | "schannel" | "authenticode" | "bcrypt" | "packages" | "credentials" => &[
+                "wintrust" | "schannel" | "authenticode" | "bcrypt" | "crypt" | "packages" | "credentials" => &[
                     "-I../../third_party/bearssl/inc", "-idirafter", "../libc64/include",
                 ],
                 _ => &[],

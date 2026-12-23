@@ -3,6 +3,7 @@
 #include "runtime.h"
 
 #include "../dos_path.h"
+#include "../path_names.h"
 
 u16 *WIN(StrPBrkW, 8) StrPBrkW(const u16 *text, const u16 *set) {
     if (!text || !set || !*set)

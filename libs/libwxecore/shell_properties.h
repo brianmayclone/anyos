@@ -32,6 +32,50 @@ uint32_t WIN(PropVariantClear, 4) PropVariantClear(FileVariant *v) {
     return 0;
 }
 
+#ifdef _WIN64
+// Copy what PropVariantClear releases. Other types are refused.
+uint32_t WIN(PropVariantCopy, 8) PropVariantCopy(FileVariant *to, const FileVariant *from) {
+    if (!to || !from) return INVALID_ARG;
+    FileVariant copy = *from;
+    const void *data = NULL;
+    uint64_t bytes = 0;
+    switch ((uint16_t)from->type) {
+    case 0: case 1: case 2: case 3: case 4: case 5: case 6: case 7:
+    case 10: case 11: case 14: case 16: case 17: case 18: case 19:
+    case 20: case 21: case 22: case 23: case 64:
+        break;
+    case 30: // LPSTR
+        for (data = (void *)from->value; data && ((const char *)data)[bytes++];) {}
+        break;
+    case 31: // LPWSTR
+        for (data = (void *)from->value; data && ((const uint16_t *)data)[bytes++];) {}
+        bytes *= 2;
+        break;
+    case 72: // CLSID
+        data = (void *)from->value;
+        bytes = 16;
+        break;
+    case 65: // BLOB
+        data = (void *)from->extra;
+        bytes = (uint32_t)from->value;
+        break;
+    case 9: case 13: case 66: case 67: case 68: case 69:
+        if (from->value) ((Object *)from->value)->vt->add_ref((void *)from->value);
+        break;
+    default:
+        return 0x80020008; // DISP_E_BADVARTYPE
+    }
+    if (data && bytes) {
+        uint8_t *memory = CoTaskMemAlloc(bytes);
+        if (!memory) return 0x8007000e;
+        for (uint64_t i = 0; i < bytes; ++i) memory[i] = ((const uint8_t *)data)[i];
+        *((uint16_t)from->type == 65 ? &copy.extra : &copy.value) = (uintptr_t)memory;
+    }
+    *to = copy;
+    return 0;
+}
+#endif
+
 typedef struct {
     const void *const *methods;
     uint32_t refs;

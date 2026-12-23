@@ -25,7 +25,7 @@ static const uint8_t ess_v2_oid[] = {42, 134, 72, 134, 247, 13, 1, 9, 16, 2, 47}
 #define IS_OID(id, expect) equals_oid((id), (expect), sizeof(expect))
 
 typedef struct {
-    Bytes content, content_id, signed_attributes, certificates, leaf, issuer, attribute_cert;
+    Bytes content, content_id, signed_attributes, certificates, leaf, issuer;
     Signer signer;
 } Message;
 
@@ -74,7 +74,7 @@ static int find_leaf(Message *msg, int timestamp) {
         Bytes cert, encoded, tbs, serial, issuer;
         // A timestamp's optional attribute certificate is not an issuer.
         if (timestamp && certs.p[0] == 0xa1) {
-            if (!der(&certs, 0xa1, NULL, &msg->attribute_cert) || certs.n)
+            if (!der(&certs, 0xa1, NULL, NULL) || certs.n)
                 return 0;
             break;
         }
@@ -138,15 +138,16 @@ static int timestamp_cert(Bytes values, const Message *msg) {
         signing.n || !der(&certs, 0x30, &first, NULL) ||
         !der(&first, 4, &digest, NULL) || digest.n != 32 || memcmp(digest.p, actual, 32))
         return 0;
-    if (msg->attribute_cert.n) {
+    // RFC 5035: further identifiers name the only other certificates that may
+    // be used in the validation. The attribute certificate beside a Microsoft
+    // timestamp often does not match its identifier. None is used here, so
+    // only the form of the list matters. The signature covers it.
+    for (unsigned n = 0; certs.n; ++n) {
         Bytes additional;
-        hash_implicit(msg->attribute_cert, 0x30, actual);
-        if (!der(&certs, 0x30, &additional, NULL) || !der(&additional, 4, &digest, NULL) ||
-            additional.n || digest.n != 32 || memcmp(digest.p, actual, 32))
+        if (n == 8 || !der(&certs, 0x30, &additional, NULL) || !der(&additional, 4, &digest, NULL) ||
+            digest.n != 32 || (additional.n && (!der(&additional, 0x30, NULL, NULL) || additional.n)))
             return 0;
     }
-    if (certs.n)
-        return 0;
     return !first.n || (der(&first, 0x30, &pair, NULL) && !first.n &&
                         der(&pair, 0x30, &names, NULL) && der(&names, 0xa4, &name, NULL) && !names.n &&
                         equal(name, msg->signer.issuer) && serial_number(&pair, &serial) && !pair.n &&
@@ -603,12 +604,15 @@ static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const 
     Chain signing, timestamp;
     if (before(store->now, at) || !verify_chain(&timestamp, &tsa, &root, at, 1))
         return AUTH_BAD_TIMESTAMP;
-    // Catalog signing and timestamping can use different Microsoft PKIs.
-    // Constrain the additional anchor to catalogs and check both CRL paths.
+    // Code signing and timestamping can use different Microsoft PKIs. The
+    // issuing certificate names its root. Both CRL paths are checked.
     Certificate other;
     Certificate *anchor = &root;
     Bytes signing_crl = store->signing_crl;
-    if (kind == CATALOG_FILE && store->root2011.n) {
+    Certificate issuing;
+    if (!certificate(msg.issuer, &issuing))
+        return AUTH_BAD_CHAIN;
+    if (!equal(issuing.issuer, root.subject) && store->root2011.n) {
         static const uint8_t hash2011[32] = {
             0x84, 0x7d, 0xf6, 0xa7, 0x84, 0x97, 0x94, 0x3f, 0x27, 0xfc, 0x72, 0xeb, 0x93, 0xf9, 0xa6, 0x37,
             0x32, 0x0a, 0x02, 0xb5, 0x61, 0xd0, 0xa9, 0x1b, 0x09, 0xe8, 0x7a, 0x78, 0x07, 0xed, 0x7c, 0x61};

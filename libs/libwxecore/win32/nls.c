@@ -102,13 +102,8 @@ static u32 component(const u32 *v, u32 part) {
         return (v[70] >> 16) & 255;
     }
 }
-int WIN(VerifyVersionInfoW, 16) VerifyVersionInfoW(const u32 *other, u32 fields, uint64_t mask) {
-    u32 current[71];
-    current[0] = sizeof(current);
-    if (!other || *other != sizeof(current) || !fields || fields > 255 || !GetVersionExW(current)) {
-        SetLastError(87);
-        return 0;
-    }
+// Compares with the version in current. Returns 0, 87 or 1150.
+static u32 verify_version(const u32 *current, const u32 *other, u32 fields, uint64_t mask) {
     static const u8 order[] = {1, 0, 5, 4, 2, 3, 6, 7};
     unsigned op = 0;
     int done = 0;
@@ -123,10 +118,7 @@ int WIN(VerifyVersionInfoW, 16) VerifyVersionInfoW(const u32 *other, u32 fields,
                 continue;
             goto mismatch;
         }
-        if (!test || test > 5) {
-            SetLastError(87);
-            return 0;
-        }
+        if (!test || test > 5) return 87;
         if (i < 4) {
             if (done)
                 continue;
@@ -141,11 +133,29 @@ int WIN(VerifyVersionInfoW, 16) VerifyVersionInfoW(const u32 *other, u32 fields,
             goto mismatch;
     }
     if (done || (op != 2 && op != 4))
-        return 1;
+        return 0;
 mismatch:
-    SetLastError(1150);
-    return 0;
+    return 1150;
 }
+
+int WIN(VerifyVersionInfoW, 16) VerifyVersionInfoW(const u32 *other, u32 fields, uint64_t mask) {
+    u32 current[71] = {sizeof(current)};
+    int valid = other && *other == sizeof(current) && fields && fields <= 255 && GetVersionExW(current);
+    u32 error = valid ? verify_version(current, other, fields, mask) : 87;
+    if (error) SetLastError(error);
+    return !error;
+}
+
+#ifndef _M_IX86
+// Unlike the function above this one ignores what the program's manifest says.
+__declspec(dllimport) u32 RtlGetVersion(u32 *);
+u32 WIN(RtlVerifyVersionInfo, 16) RtlVerifyVersionInfo(const u32 *other, u32 fields, uint64_t mask) {
+    u32 current[71] = {sizeof(current)};
+    int valid = other && *other == sizeof(current) && fields && fields <= 255 && !RtlGetVersion(current);
+    u32 error = valid ? verify_version(current, other, fields, mask) : 87;
+    return !error ? 0 : error == 1150 ? 0xc0000059u : 0xc000000du;
+}
+#endif
 
 int WIN(VerifyVersionInfoA, 16) VerifyVersionInfoA(const u32 *other, u32 fields, uint64_t mask) {
     if (!other || *other != 156) {

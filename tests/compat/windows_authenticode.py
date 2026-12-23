@@ -164,11 +164,14 @@ def check_file(auth, path, root, crls, *, payload_digest=None):
             leaf, tac, signer_id, tac_id, tac_byte = timestamp_bindings(original)
             detail = f"  ESSCertIDv2 signer_match={leaf} tac_match={tac}"
             if not status:
-                if not leaf or not tac:
+                # RFC 5035: the first identifier binds the signer. Others only
+                # limit which further certificates may be used, and WXE uses
+                # none. Microsoft's own tokens often carry a TAC that differs.
+                if not leaf:
                     raise RuntimeError(f"{path.name} accepted a mismatched timestamp identifier")
                 check("timestamp signer identifier", BAD_TIMESTAMP, flip=signer_id)
                 check("TAC identifier", BAD_TIMESTAMP, flip=tac_id)
-                check("TAC bytes", BAD_TIMESTAMP, flip=tac_byte)
+                check("unused and unsigned TAC bytes", 0, flip=tac_byte)
         print(f"{path.name}  WinTrust {status:#010x}" + detail)
         return status == 0
 

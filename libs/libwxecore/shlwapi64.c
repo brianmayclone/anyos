@@ -133,15 +133,6 @@ u32 WIN(StrRetToBufW, 0) StrRetToBufW(StrRet64 *value, const u16 *item, u16 *out
 }
 
 // ---- Paths
-WIN(PathRemoveBackslashW, 0) u16 *PathRemoveBackslashW(u16 *path) {
-    if (!path) return NULL;
-    u32 n = 0;
-    while (path[n]) ++n;
-    if (!n) return path;
-    int root = (n == 3 && path[1] == ':') || n == 1;
-    if (path[n - 1] == '\\' && !root) path[n - 1] = 0;
-    return path + n - 1;
-}
 void WIN(PathRemoveBlanksW, 0) PathRemoveBlanksW(u16 *path) {
     if (!path) return;
     u32 from = 0, n = 0;
@@ -161,34 +152,7 @@ int WIN(PathMakePrettyW, 0) PathMakePrettyW(u16 *path) {
     if (*path) *path = (u16)(*path >= 'a' && *path <= 'z' ? *path - 32 : *path);
     return 1;
 }
-// Shorten to C:\front...\name.ext, or cut the name when it alone is too long.
-int WIN(PathCompactPathExW, 0) PathCompactPathExW(u16 *out, const u16 *path, u32 cap, u32 flags) {
-    (void)flags;
-    if (!out || !path) return 0;
-    if (!cap) return 1;
-    u32 n = 0, name = 0;
-    for (; path[n]; ++n) if ((path[n] == '\\' || path[n] == '/') && path[n + 1]) name = n;
-    u32 room = cap - 1;
-    if (n <= room) {
-        __builtin_memcpy(out, path, (n + 1) * 2);
-        return 1;
-    }
-    u32 tail = n - name, used = 0;
-    if (name && tail + 3 <= room) {
-        for (; used < room - tail - 3; ++used) out[used] = path[used];
-        for (int i = 0; i < 3; ++i) out[used++] = '.';
-        while (name < n) out[used++] = path[name++];
-    } else {
-        if (name) { // keep the end of the path recognizable
-            for (int i = 0; i < 3 && used < room; ++i) out[used++] = '.';
-        }
-        u32 stop = room >= used + 3 ? room - 3 : room;
-        while (used < stop && name < n) out[used++] = path[name++];
-        if (name < n) while (used < room) out[used++] = '.';
-    }
-    out[used] = 0;
-    return 1;
-}
+#include "path_names.h"
 
 // ---- URLs
 u32 WIN(UrlEscapeW, 0) UrlEscapeW(const u16 *url, u16 *out, u32 *size, u32 flags) {

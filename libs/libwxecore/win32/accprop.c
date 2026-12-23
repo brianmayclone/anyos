@@ -17,6 +17,31 @@ u32 __stdcall GetCurrentProcessId(void);
 int WIN(UiaClientsAreListening, 0) UiaClientsAreListening(void) {
     return 0;
 }
+
+// Two values with an identity and nothing else: a provider returns them for
+// "differs within the range" and "not supported". They live forever.
+typedef struct { const void *const *methods; } UiaReserved;
+static u32 reserved_query(UiaReserved *o, const u32 *iid, void **out) {
+    if (!out) return 0x80004003u;
+    *out = NULL;
+    if (!iid) return 0x80070057u;
+    if (iid[0] || iid[1] || iid[2] != 0xc0 || iid[3] != 0x46000000) return 0x80004002u;
+    *out = o;
+    return 0;
+}
+static u32 reserved_count(UiaReserved *o) { (void)o; return 1; }
+static const void *const reserved_methods[] = {reserved_query, reserved_count, reserved_count};
+static UiaReserved uia_mixed = {reserved_methods}, uia_unsupported = {reserved_methods};
+u32 WIN(UiaGetReservedMixedAttributeValue, 4) UiaGetReservedMixedAttributeValue(void **out) {
+    if (!out) return 0x80070057u;
+    *out = &uia_mixed;
+    return 0;
+}
+u32 WIN(UiaGetReservedNotSupportedValue, 4) UiaGetReservedNotSupportedValue(void **out) {
+    if (!out) return 0x80070057u;
+    *out = &uia_unsupported;
+    return 0;
+}
 #endif
 
 enum {

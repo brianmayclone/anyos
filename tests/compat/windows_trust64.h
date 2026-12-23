@@ -40,6 +40,10 @@ static int verified_provider(U *provider, const void *data, U *params, U *result
         result[1] != 0x800b0109 || result[2] || result[3] != 2)
         return 0;
     params[1] = 0;
+    if (!CertVerifyCertificateChainPolicy(1, chain, params, result) || result[1] ||
+        !CertVerifyCertificateChainPolicy(2, chain, params, result) || result[1] ||
+        CertVerifyCertificateChainPolicy(3, chain, params, result))
+        return 0;
     chain[1] = 1;
     if (CertVerifyCertificateChainPolicy(7, chain, params, result))
         return 0;

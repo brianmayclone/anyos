@@ -11,6 +11,7 @@ extern void *memcpy(void *, const void *, size_t);
 DISPATCH_IMPORT int __stdcall ReadFile(uintptr_t, void *, u32, u32 *, void *);
 DISPATCH_IMPORT uintptr_t __stdcall CreateFileW(const u16 *, u32, u32, const void *, u32, u32, uintptr_t);
 DISPATCH_IMPORT int __stdcall GetFileSizeEx(uintptr_t, int64_t *);
+DISPATCH_IMPORT int __stdcall SetFilePointerEx(uintptr_t, int64_t, int64_t *, u32);
 DISPATCH_IMPORT int __stdcall CloseHandle(uintptr_t);
 extern int memcmp(const void *, const void *, size_t);
 extern void *malloc(size_t);
@@ -338,9 +339,11 @@ int WIN(CertVerifyCertificateChainPolicy, 16)
         return 0;
     }
     u32 flags = params ? params->flags : 0;
-    // CERT_CHAIN_POLICY_MICROSOFT_ROOT. All states have been checked
+    // A recorded chain has passed every check, so it meets the base (1) and the
+    // Authenticode policy (2) whatever errors the flags would let pass. For
+    // CERT_CHAIN_POLICY_MICROSOFT_ROOT (7) all states have been checked
     // against the pinned production roots, never test roots.
-    if (policy != 7 || (flags & ~0x70000u)) {
+    if ((policy != 7 || (flags & ~0x70000u)) && ((policy != 1 && policy != 2) || (flags & ~0xffffu))) {
         SetLastError(50);
         return 0;
     }
@@ -364,7 +367,7 @@ int WIN(CertVerifyCertificateChainPolicy, 16)
     }
     // CHECK_APPLICATION_ROOT asks for Microsoft Root CA 2011 instead.
     // The function result signals whether the policy could be evaluated.
-    if (!!(flags & 0x20000u) != application_root)
+    if (policy == 7 && !!(flags & 0x20000u) != application_root)
         *out = (PolicyResult){sizeof *out, AUTH_UNTRUSTED_ROOT, 0, 2, 0};
     else
         *out = (PolicyResult){sizeof *out, 0, UINT32_MAX, UINT32_MAX, 0};
@@ -446,6 +449,9 @@ u32 wxe_trust_catalog(Bytes bytes) {
     return status;
 }
 
+// The checks always cover the whole chain with its revocation lists, so flags
+// that ask for less, for no user interface or for cached lists change nothing.
+enum { TRUST_FLAGS = 0x1000 | 0x2000 | 0x100 | 0x80 | 0x40 | 0x20 | 0x10 };
 u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action, Trust *data) {
     if (!action || memcmp(action, generic_v2, sizeof generic_v2))
         return 0x800b0002; // TRUST_E_ACTION_UNKNOWN
@@ -454,18 +460,20 @@ u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action,
     if (data->action == 2) // WTD_STATEACTION_CLOSE
         return release(data);
     if (data->choice != 1 || data->action > 1 || data->state || data->policy || data->sip ||
-        data->revocation > 1 || data->context > 1 || (data->flags & ~0x3040u) ||
+        data->revocation > 1 || data->context > 1 || (data->flags & ~(u32)TRUST_FLAGS) ||
         (data->size == sizeof *data && data->settings))
         return AUTH_UNSUPPORTED;
     const FileInfo *info = data->file;
     if (!info || info->size != sizeof *info || !info->path || !*info->path)
         return 0x80070057;
-    if (info->file || info->subject)
+    if (info->subject)
         return AUTH_UNSUPPORTED;
-    uintptr_t handle = CreateFileW(info->path, 0x80000000u, 1, NULL, 3, 0, 0);
-    if (handle == UINTPTR_MAX)
+    // The caller's own handle names the bytes to check. Its position is kept.
+    uintptr_t handle = info->file ? info->file : CreateFileW(info->path, 0x80000000u, 1, NULL, 3, 0, 0);
+    int64_t size, position = 0;
+    if (handle == UINTPTR_MAX || (info->file && (!SetFilePointerEx(handle, 0, &position, 1) ||
+                                                !SetFilePointerEx(handle, 0, NULL, 0))))
         return AUTH_NOT_READABLE;
-    int64_t size;
     u32 status = AUTH_NOT_READABLE;
     if (GetFileSizeEx(handle, &size) && size >= 0 && size <= UINT32_MAX) {
         AuthStore store = {0};
@@ -480,6 +488,9 @@ u32 WIN(WinVerifyTrust, 12) WinVerifyTrust(uintptr_t window, const void *action,
             status = publish(state, data, window, store.now);
         free_store(&store);
     }
-    CloseHandle(handle);
+    if (info->file)
+        SetFilePointerEx(handle, position, NULL, 0);
+    else
+        CloseHandle(handle);
     return status;
 }

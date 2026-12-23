@@ -578,6 +578,14 @@ EXPORT int GetDeviceCaps(Handle id, int index) {
   return index == 116 ? display_frequency() : WxeGetDisplayCaps(index);
 }
 
+// A number that differs whenever the display mode does. Callers only
+// compare it with an earlier result.
+EXPORT unsigned DdQueryDisplaySettingsUniqueness(void) {
+  unsigned mode = (unsigned)WxeGetDisplayCaps(118) * 0x9e3779b1u;
+  mode = (mode ^ (unsigned)WxeGetDisplayCaps(117)) * 0x85ebca77u;
+  return (mode ^ (unsigned)WxeGetDisplayCaps(12)) * 0xc2b2ae3du;
+}
+
 EXPORT unsigned GetSystemPaletteUse(Handle id) {
   // TrueColor displays have no physical palette. SYSPAL_ERROR applies
   // both to invalid contexts and to raster devices without RC_PALETTE.
