@@ -1627,6 +1627,23 @@ impl Display {
                     .retain(|id, _| self.tree.surfaces.contains_key(id));
                 self.dirty = true;
             }
+            7 => {
+                let xid = if b.len() == 16 { id(b, 4) } else { 0 };
+                let mapped = self.tree.get(xid).is_ok_and(|s| s.mapped);
+                let seq = SEQUENCE.load(Ordering::Relaxed);
+                if mapped {
+                    let mut request = [10, 0, 2, 0, 0, 0, 0, 0];
+                    put32(&mut request, 4, xid);
+                    self.window_event(fd, &request, fd, seq)?;
+                }
+                match protocol::reparent(&mut self.tree, b, self.root_events, seq) {
+                    Ok(events) => for event in events { send(fd, &event)?; },
+                    Err((code, value)) => send(fd, &protocol::error(seq, code, 7, value))?,
+                }
+                if mapped {
+                    self.map(fd, xid)?;
+                }
+            }
             8 if b.len() == 8 => self.map(fd, id(b, 4))?,
             10 | 25 => self.window_event(fd, b, fd, SEQUENCE.load(Ordering::Relaxed))?,
             9 if b.len() == 8 => {
@@ -2343,6 +2360,17 @@ impl Connection {
                 let request = &b[offset..size];
                 let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
                 let mut events = Vec::new();
+                let mut borrowed = [None, None];
+                for (slot, xid) in borrowed.iter_mut().zip(protocol::contexts(request)) {
+                    let base = xid & !protocol::RESOURCE_MASK;
+                    if base != self.base {
+                        let peer = before.iter_mut().chain(after.iter_mut()).find(|c| c.ready && c.base == base);
+                        if let Some(gc) = peer.and_then(|c| c.display.gc.remove(&xid)) {
+                            self.display.gc.insert(xid, gc);
+                            *slot = Some(xid);
+                        }
+                    }
+                }
                 if matches!(request[0], 22..=24) {
                     let valid = |win| {
                         let base = win & !protocol::RESOURCE_MASK;
@@ -2449,6 +2477,14 @@ impl Connection {
                             win & !protocol::RESOURCE_MASK == self.base
                                 && !self.display.tree.surfaces.contains_key(&win)
                         });
+                    }
+                }
+                for xid in borrowed.into_iter().flatten() {
+                    // FreeGC may just have removed it.
+                    let Some(gc) = self.display.gc.remove(&xid) else { continue };
+                    let base = xid & !protocol::RESOURCE_MASK;
+                    if let Some(peer) = before.iter_mut().chain(after.iter_mut()).find(|c| c.base == base) {
+                        peer.display.gc.insert(xid, gc);
                     }
                 }
                 for event in events {

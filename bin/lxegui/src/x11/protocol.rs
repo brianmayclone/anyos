@@ -76,7 +76,8 @@ pub(super) const PRESENT: u8 = 151;
 pub(super) const XFIXES: u8 = 152;
 pub(super) const BIG_REQUESTS: u8 = 153;
 pub(super) const XINERAMA: u8 = 157;
-pub(super) const MAX_REQUEST_WORDS: u32 = 512 * 1024;
+/// The same limit as Xorg. Qt sends a whole window as one image.
+pub(super) const MAX_REQUEST_WORDS: u32 = 4 * 1024 * 1024 - 1;
 const SELECTION_NOTIFY: u8 = 92;
 const BAD_REGION: u8 = 180;
 
@@ -582,6 +583,63 @@ pub(super) fn visibility_on_map(
 
 /// Unmapping preserves the drawable and the children's map bits. The
 /// caller removes the native surface only when the top level changes.
+/// Move an unmapped window to another parent of the same client.
+pub(super) fn reparent(
+    tree: &mut super::drawable::Drawables,
+    b: &[u8],
+    root_events: u32,
+    sequence: u16,
+) -> core::result::Result<Vec<[u8; 32]>, (u8, u32)> {
+    if b.len() != 16 {
+        return Err((16, 0)); // BadLength
+    }
+    let (xid, parent) = (id(b, 4), id(b, 8));
+    let old = match tree.get(xid) {
+        Ok(s) if s.parent != 0 => s.parent,
+        _ => return Err((3, xid)), // BadWindow
+    };
+    if parent != ROOT && !tree.get(parent).is_ok_and(|s| s.parent != 0) {
+        return Err((3, parent));
+    }
+    if tree.belongs(parent, xid) {
+        return Err((8, parent)); // BadMatch
+    }
+    tree.reparent(xid, parent, coord(b, 12), coord(b, 14));
+    let mut events = Vec::new();
+    let mut targets = vec![(xid, STRUCTURE_NOTIFY), (old, SUBSTRUCTURE_NOTIFY)];
+    if parent != old {
+        targets.push((parent, SUBSTRUCTURE_NOTIFY));
+    }
+    for (target, mask) in targets {
+        let selected = if target == ROOT { root_events } else { tree.get(target).map_or(0, |w| w.events) };
+        if selected & mask != 0 {
+            let mut event = [0; 32];
+            event[0] = 21; // ReparentNotify
+            put16(&mut event, 2, sequence);
+            put32(&mut event, 4, target);
+            put32(&mut event, 8, xid);
+            put32(&mut event, 12, parent);
+            event[16..20].copy_from_slice(&b[12..16]);
+            event[20] = tree.get(xid).is_ok_and(|w| w.override_redirect) as u8;
+            events.push(event);
+        }
+    }
+    Ok(events)
+}
+
+/// Graphics contexts named by a request. Any client may use those of
+/// another one: SDL draws through a second connection.
+pub(super) fn contexts(b: &[u8]) -> [u32; 2] {
+    let at = |offset: usize| if b.len() >= offset + 4 { id(b, offset) } else { 0 };
+    match b[0] {
+        56 | 59 | 60 => [at(4), 0],
+        57 => [at(4), at(8)],
+        62 | 63 => [at(12), 0],
+        64..=72 | 74..=77 => [at(8), 0],
+        _ => [0; 2],
+    }
+}
+
 pub(super) fn unmap(
     tree: &mut super::drawable::Drawables,
     focus: &mut Option<(u32, u8)>,

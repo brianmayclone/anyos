@@ -897,6 +897,26 @@ impl Drawables {
         true
     }
 
+    /// The caller has checked both windows and that they form no loop.
+    pub fn reparent(&mut self, window: u32, parent: u32, x: i32, y: i32) {
+        let Some(s) = self.surfaces.get_mut(&window) else { return };
+        let old = core::mem::replace(&mut s.parent, parent);
+        (s.x, s.y) = (x, y);
+        if old == 1 {
+            self.roots.retain(|&id| id != window);
+        } else if let Some(p) = self.surfaces.get_mut(&old) {
+            p.children.retain(|&id| id != window);
+        }
+        if parent == 1 {
+            self.roots.push(window);
+        } else if let Some(p) = self.surfaces.get_mut(&parent) {
+            p.children.push(window);
+        }
+        if !self.roots.contains(&self.top) {
+            self.top = self.roots.first().copied().unwrap_or(0);
+        }
+    }
+
     pub fn remove(&mut self, window: u32) {
         let Some(s) = self.surfaces.get(&window) else { return };
         let parent = s.parent;

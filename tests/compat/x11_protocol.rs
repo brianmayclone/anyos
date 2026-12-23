@@ -2961,3 +2961,48 @@ mod buffers {
         assert_eq!(names.len(), 32 + id(&names, 4) as usize * 4);
     }
 }
+
+#[test]
+fn reparented_windows_move_between_the_root_and_a_wrapper() {
+    let request = |id: u32, parent: u32, x: i16, y: i16| {
+        let mut b = vec![0; 16];
+        (b[0], b[2]) = (7, 4);
+        put32(&mut b, 4, id);
+        put32(&mut b, 8, parent);
+        put16(&mut b, 12, x as u16);
+        put16(&mut b, 14, y as u16);
+        b
+    };
+    let mut tree = Drawables::default();
+    for (id, parent) in [(4, 1), (5, 4), (6, 1)] {
+        tree.create(&window(id, parent, 4, 1)).unwrap();
+    }
+    tree.get_mut(4).unwrap().events = 1 << 17; // StructureNotify
+    tree.get_mut(6).unwrap().events = 1 << 19; // SubstructureNotify
+    let events = protocol::reparent(&mut tree, &request(4, 6, -3, 9), 1 << 19, 77).unwrap();
+    assert_eq!(events.iter().map(|e| (e[0], id(e, 4), id(e, 8), id(e, 12))).collect::<Vec<_>>(),
+        [(21, 4, 4, 6), (21, 1, 4, 6), (21, 6, 4, 6)]);
+    assert_eq!((word(&events[0], 2), word(&events[0], 16) as i16, word(&events[0], 18)), (77, -3, 9));
+    assert_eq!((tree.roots.as_slice(), tree.top), (&[6][..], 6));
+    assert!(tree.belongs(5, 6));
+    // Loops, pixmaps, unknown windows and short requests change nothing.
+    assert_eq!(protocol::reparent(&mut tree, &request(6, 5, 0, 0), 0, 0), Err((8, 5)));
+    assert_eq!(protocol::reparent(&mut tree, &request(9, 1, 0, 0), 0, 0), Err((3, 9)));
+    assert_eq!(protocol::reparent(&mut tree, &request(4, 9, 0, 0), 0, 0), Err((3, 9)));
+    assert_eq!(protocol::reparent(&mut tree, &[7, 0, 1, 0], 0, 0), Err((16, 0)));
+    assert!(protocol::reparent(&mut tree, &request(4, 1, 0, 0), 0, 0).unwrap().len() == 2);
+    assert_eq!((tree.roots.as_slice(), tree.children(6)), (&[6, 4][..], &[][..]));
+}
+
+#[test]
+fn drawing_requests_name_their_graphics_contexts() {
+    let mut b = [0; 24];
+    put32(&mut b, 4, 0x200001);
+    put32(&mut b, 8, 0x400002);
+    put32(&mut b, 12, 0x600003);
+    for (op, wanted) in [(72, [0x400002, 0]), (62, [0x600003, 0]), (57, [0x200001, 0x400002]), (60, [0x200001, 0]), (73, [0, 0]), (55, [0, 0])] {
+        b[0] = op;
+        assert_eq!(protocol::contexts(&b), wanted);
+    }
+    assert_eq!(protocol::contexts(&[72, 0, 1, 0]), [0, 0]);
+}
