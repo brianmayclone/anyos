@@ -107,7 +107,10 @@ class Uri {
   static parse(text, strict) {
     const m = /^(?:([^:/?#]+):)?(?:\/\/([^/?#]*))?([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/s.exec(String(text));
     if (strict && !m[1]) throw new Error(`Scheme is missing: ${text}`);
-    return new Uri(m[1] || 'file', decode(m[2] || ''), decode(m[3] || ''), decode(m[4] || ''), decode(m[5] || ''));
+    const uri = new Uri(m[1] || 'file', decode(m[2] || ''), decode(m[3] || ''), decode(m[4] || ''), decode(m[5] || ''));
+    // Taking an address apart loses which of its signs were encoded.
+    if (m[1]) Object.defineProperty(uri, Symbol.for('anycode.written'), { value: String(text) });
+    return uri;
   }
   static file(file) {
     let authority = '';

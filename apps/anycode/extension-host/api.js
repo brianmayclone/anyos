@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const t = require('./types.js');
-const { short } = require('./links.js');
+const { short, written } = require('./links.js');
 const glob = require('./glob.js');
 const { score } = require('./languages.js');
 const { TextDocument } = require('./documents.js');
@@ -466,7 +466,7 @@ function create(host, extension) {
       writeText: (text) => connection.request('anycode/clipboard', { text }),
     },
     openExternal: async (uri) => {
-      connection.notify('window/showDocument', { uri: await short(uri.toString()), external: true });
+      connection.notify('window/showDocument', { uri: await short(written(uri)), external: true });
       return true;
     },
     asExternalUri: async (uri) => uri,

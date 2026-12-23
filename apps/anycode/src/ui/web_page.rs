@@ -22,7 +22,7 @@ use crate::logic::page_files;
 use crate::logic::page_worker::{self, Job, Worker};
 
 const PRELUDE: &str = include_str!("web_page.js");
-const CONTROLS: &str = "html { background-color: var(--anycode-page-background); } body { margin: 0; padding: 0 20px; color: var(--vscode-foreground); \
+const CONTROLS: &str = "body { margin: 0; padding: 0 20px; color: var(--vscode-foreground); \
     background-color: var(--anycode-page-background); font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); } \
     a { color: var(--vscode-textLink-foreground); } img, video { max-width: 100%; } \
     code, pre { font-family: var(--vscode-editor-font-family); }";
@@ -59,6 +59,8 @@ pub struct WebPage {
     worker: Worker,
     /// A script has the document right now.
     busy: bool,
+    /// Waits for the document.
+    base_color: Option<u32>,
     loaded: bool,
     scripts: VecDeque<(Option<usize>, String)>,
     /// Scripts of the page have run, messages may come.
@@ -86,6 +88,13 @@ fn hash(text: &str) -> u64 {
 
 /// Text for a script, quoted.
 /// What a page gets from us: the colours and plain controls.
+/// What a page shows where it has no background of its own.
+fn background(colors: &[(String, String)]) -> u32 {
+    let text = colors.iter().find(|(n, _)| n == "--anycode-page-background").map_or("", |(_, v)| v.as_str());
+    let rgb = text.strip_prefix('#').and_then(|t| t.get(..6)).and_then(|t| u32::from_str_radix(t, 16).ok());
+    rgb.map_or(ui::theme::colors().editor_bg, |c| 0xFF00_0000 | c)
+}
+
 fn declarations(colors: &[(String, String)]) -> String {
     colors.iter().map(|(name, value)| format!("{name}:{value};")).collect()
 }
@@ -214,6 +223,7 @@ impl WebPage {
             view,
             worker: Worker::new(id),
             busy: false,
+            base_color: None,
             loaded: false,
             scripts: VecDeque::new(),
             started: false,
@@ -276,6 +286,7 @@ impl WebPage {
         let light = ui::theme::is_light();
         libwebview::set_preferred_color_scheme(!light);
         self.view.set_url(&address);
+        self.view.set_base_background(background(colors));
         let colors = declarations(colors);
         self.view.add_stylesheet(&format!(":root{{{colors}}}{CONTROLS}"));
         self.view.set_html_dom_only(html);
@@ -312,6 +323,7 @@ impl WebPage {
         let light = ui::theme::is_light();
         libwebview::set_preferred_color_scheme(!light);
         let theme = if light { "vscode-light" } else { "vscode-dark" };
+        self.base_color = Some(background(colors));
         self.scripts.push_back((None, format!("__anycodeDress({},{})", quoted(theme), quoted(&declarations(colors)))));
     }
 
@@ -788,6 +800,11 @@ impl WebPage {
                     // Sizes are known only now.
                     self.load_drawings();
                 }
+                self.paint = true;
+            }
+            // The document is here only between two scripts.
+            if let Some(color) = self.base_color.take() {
+                self.view.set_base_background(color);
                 self.paint = true;
             }
             self.next_job();

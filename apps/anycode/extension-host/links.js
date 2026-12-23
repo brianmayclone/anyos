@@ -34,4 +34,7 @@ async function short(address) {
   return `http://127.0.0.1:${server.address().port}${way}`;
 }
 
-module.exports = { short };
+/** What a browser understands. `toString` of an address also encodes = and &. */
+const written = (uri) => (typeof uri === 'string' ? uri : uri[Symbol.for('anycode.written')] ?? encodeURI(uri.toString(true)));
+
+module.exports = { short, written };
