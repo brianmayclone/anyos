@@ -1097,8 +1097,18 @@ pub fn make_window(
     install_html_element_constructor(vm, &mut obj, "SVGGraphicsElement", svg_proto);
     let graphics_proto = prototype_of(&obj, "SVGGraphicsElement");
     install_html_element_constructor(vm, &mut obj, "SVGSVGElement", graphics_proto.clone());
+    install_html_element_constructor(vm, &mut obj, "SVGGeometryElement", graphics_proto.clone());
+    install_html_element_constructor(vm, &mut obj, "SVGTextContentElement", graphics_proto.clone());
+    let geometry_proto = prototype_of(&obj, "SVGGeometryElement");
+    let text_proto = prototype_of(&obj, "SVGTextContentElement");
     for name in SVG_SHAPES {
-        install_html_element_constructor(vm, &mut obj, name, graphics_proto.clone());
+        let parent = match name {
+            "SVGCircleElement" | "SVGEllipseElement" | "SVGLineElement" | "SVGPathElement" | "SVGPolygonElement"
+            | "SVGPolylineElement" | "SVGRectElement" => &geometry_proto,
+            "SVGTSpanElement" | "SVGTextElement" => &text_proto,
+            _ => &graphics_proto,
+        };
+        install_html_element_constructor(vm, &mut obj, name, parent.clone());
     }
     obj.set(String::from("Attr"), attr_ctor);
     obj.set(

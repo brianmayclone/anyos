@@ -122,6 +122,21 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         ("ReadableStream", "from"),
         ("ReadableStream.prototype", "pipeTo pipeThrough tee values __symbol__0_Symbol.asyncIterator"),
     ]),
+    (include_str!("svg.js"), &[
+        ("", "SVGPoint SVGRect SVGMatrix SVGLength SVGTransform SVGTransformList SVGAnimatedLength SVGAnimatedRect \
+            SVGAnimatedTransformList"),
+        ("SVGElement.prototype", "ownerSVGElement viewportElement"),
+        ("SVGGraphicsElement.prototype", "getBBox getCTM getScreenCTM getBoundingClientRect transform"),
+        ("SVGGeometryElement.prototype", "getTotalLength getPointAtLength"),
+        ("SVGTextContentElement.prototype", "getComputedTextLength getNumberOfChars getSubStringLength \
+            getStartPositionOfChar getEndPositionOfChar"),
+        ("SVGSVGElement.prototype", "createSVGPoint createSVGMatrix createSVGRect createSVGTransform \
+            createSVGTransformFromMatrix getElementById viewBox x y width height"),
+        ("SVGRectElement.prototype", "x y width height rx ry"), ("SVGImageElement.prototype", "x y width height"),
+        ("SVGUseElement.prototype", "x y width height"), ("SVGCircleElement.prototype", "cx cy r"),
+        ("SVGEllipseElement.prototype", "cx cy rx ry"), ("SVGLineElement.prototype", "x1 y1 x2 y2"),
+        ("SVGPolylineElement.prototype", "points"), ("SVGPolygonElement.prototype", "points"),
+    ]),
     (include_str!("canvas.js"), &[("", "Path2D ImageData"), ("HTMLCanvasElement.prototype", "toBlob")]),
     (include_str!("crypto.js"), &[("", "SubtleCrypto CryptoKey"), ("crypto", "subtle")]),
 ];

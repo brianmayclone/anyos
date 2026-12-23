@@ -178,6 +178,37 @@ fn svg_links_are_animated_strings() {
 }
 
 #[test]
+fn svg_elements_know_their_geometry() {
+    let out = run(r##"
+        const p = document.getElementById('p');
+        p.innerHTML = '<svg id=s width=300 height=200 viewBox="0 0 600 400"><g id=g transform="translate(10,20) scale(2)">'
+            + '<rect id=r x=10 y=20 width=80 height=30 /><circle cx=5 cy=60 r=5 /><defs><rect width=999 height=999 /></defs></g>'
+            + '<path id=c d="M10 10 C 20 -30 40 -30 50 10 S 80 50 90 10 a 25 25 0 0 1 50 0 z"/><path id=l d="M0 0h30v40"/>'
+            + '<text id=t x=20 y=80 font-size=20>Wort</text></svg>';
+        const $ = id => document.getElementById(id), n = v => Math.round(v * 10) / 10;
+        const box = e => { const b = e.getBBox(); return [b.x, b.y, b.width, b.height].map(n).join(); };
+        console.log('A', box($('r')), box($('g')), box($('c')), $('s').contains($('r').ownerSVGElement));
+        const m = $('r').getCTM(), i = $('s').createSVGPoint();
+        i.x = 25; i.y = 40;
+        const q = i.matrixTransform(m.inverse());
+        console.log('B', [m.a, m.d, m.e, m.f].join(), [q.x, q.y].join());
+        const at = $('l').getPointAtLength(50);
+        console.log('C', n($('l').getTotalLength()), [at.x, at.y].join(), n($('c').getTotalLength()));
+        const t = $('t').getBBox();
+        console.log('D', t.x === 20, t.y < 80 && t.y + t.height > 80, Math.abs(t.width - $('t').getComputedTextLength()) < 1, $('t').getNumberOfChars());
+        const list = $('g').transform.baseVal;
+        console.log('E', $('r').width.baseVal.value, $('s').viewBox.baseVal.width, list.numberOfItems, list.consolidate().matrix.a, $('g').getAttribute('transform'));
+        console.log('F', $('c') instanceof SVGGeometryElement, $('t') instanceof SVGTextContentElement, $('g') instanceof SVGGeometryElement);
+    "##);
+    assert!(out.contains("A 10,20,80,30 0,20,90,45 10,-20,130,60 true"), "{out}");
+    assert!(out.contains("B 1,1,5,10 20,30"), "{out}");
+    assert!(out.contains("C 70 30,20 361.2"), "{out}");
+    assert!(out.contains("D true true true 4"), "{out}");
+    assert!(out.contains("E 80 600 2 2 matrix(2 0 0 2 10 20)"), "{out}");
+    assert!(out.contains("F true true false"), "{out}");
+}
+
+#[test]
 fn written_markup_lands_behind_its_script_and_scripts_wait() {
     let mut page = crate::WebView::new(400, 300);
     page.set_url("https://site.test/");

@@ -3068,6 +3068,8 @@ impl JsRuntime {
             "SVGElement",
             "SVGSVGElement",
             "SVGGraphicsElement",
+            "SVGGeometryElement",
+            "SVGTextContentElement",
             "Attr",
             "NodeFilter",
             "CustomElementRegistry",
