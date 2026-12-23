@@ -1676,6 +1676,20 @@ index f259660..e77c62b 100644
 +};
 +
  }  // namespace Dynarmic::IR
+diff --git a/src/dynarmic/ir/basic_block.cpp b/src/dynarmic/ir/basic_block.cpp
+index cc7eb48..b891b3b 100644
+--- a/src/dynarmic/ir/basic_block.cpp
++++ b/src/dynarmic/ir/basic_block.cpp
+@@ -22,7 +22,8 @@
+ namespace Dynarmic::IR {
+ 
+ Block::Block(const LocationDescriptor& location)
+-        : location{location}, end_location{location}, cond{Cond::AL}, instruction_alloc_pool{std::make_unique<Common::Pool>(sizeof(Inst), 4096)} {}
++        // Most blocks are short. Room for 4096 went back to the system after each of them.
++        : location{location}, end_location{location}, cond{Cond::AL}, instruction_alloc_pool{std::make_unique<Common::Pool>(sizeof(Inst), 256)} {}
+ 
+ Block::~Block() = default;
+ 
 diff --git a/src/dynarmic/ir/microinstruction.cpp b/src/dynarmic/ir/microinstruction.cpp
 index 50af036..f15b6fc 100644
 --- a/src/dynarmic/ir/microinstruction.cpp
