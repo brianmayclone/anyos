@@ -51,6 +51,7 @@ fn volume() -> Result<Arc<tmpfs::Volume>> {
             // AXE does not expose mount, pivot_root or unshare. There is
             // exactly one private mount in this namespace (root is ID 0).
             table.push(DirectoryBind {
+                buried: false,
                 pin: Arc::new(()),
                 mount_id: 1,
                 shared: 0,

@@ -121,6 +121,9 @@ pub(crate) struct DirectoryBind {
     pub flags: u64,
     pub ram: Option<Arc<crate::fs::vfs::tmpfs::Volume>>,
     pub entry: Option<BindEntry>,
+    /// Mounts below the target were hidden by this one and are gone. It must
+    /// not be removed alone, which would show the directory without them.
+    pub buried: bool,
 }
 
 static PRIVATE_MOUNTS: AtomicU32 = AtomicU32::new(0);

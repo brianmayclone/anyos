@@ -263,6 +263,12 @@ pub(super) fn linux_open_translated(path: &str, linux_flags: u64, linux_path: &s
             return linux_err(errno);
         }
     };
+    // /dev/ptmx can be a link into a terminal file system.
+    if resolved_path != path {
+        if let Some(result) = ptmx::open(&resolved_path, linux_flags) {
+            return result;
+        }
+    }
     if resolved_path.contains("/dev/") && !devices::may_open(&linux_strip_rootfs(&resolved_path), linux_flags) {
         return linux_err(EPERM);
     }

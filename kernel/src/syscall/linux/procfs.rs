@@ -154,6 +154,10 @@ struct ProcDirEntry {
 }
 
 pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: u64) -> u64 {
+    open_proc_file_on(abs, file, pid, linux_flags, mounts::proc_mount_id(abs))
+}
+
+fn open_proc_file_on(abs: &str, file: u16, pid: u32, linux_flags: u64, mount: u32) -> u64 {
     if matches!(file, mqueue::ENTRY | mqueue::DIR) { return mqueue::open_entry(abs, file, pid, linux_flags); }
     if devices::mounted(file) { return devices::open(abs, file, pid, linux_flags); }
     #[cfg(target_arch = "x86_64")]
@@ -208,7 +212,7 @@ pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: 
             file,
             pid,
             position: 0,
-            mount: mounts::proc_mount_id(abs),
+            mount,
         }) {
             Some(fd) => fd,
             None => {
@@ -749,15 +753,17 @@ pub(super) fn linux_proc_at_path(dirfd: i32, raw_path: &str) -> Option<Result<St
 }
 
 /// Open a file below a directory of a proc mount that is no longer part of
-/// the tree. The descriptor keeps that mount alive. Only plain entries can be
-/// reached, so no link or directory leads into the current tree.
+/// the tree. The descriptor keeps that mount alive. Only plain entries and
+/// the directories of processes can be reached, so no link leads into the
+/// current tree.
 pub(super) fn open_detached(dirfd: i32, raw_path: &str, linux_flags: u64) -> Option<u64> {
     let crate::fs::fd_table::FdKind::LinuxProc { file, pid, mount, .. } =
         crate::task::scheduler::current_fd_get(dirfd as u32)?.kind
     else {
         return None;
     };
-    if file != LINUX_PROC_ROOT_DIR || !mounts::proc_detached(mount)
+    const DIRECTORIES: [u16; 2] = [LINUX_PROC_SELF_DIR, LINUX_PROC_PID_DIR];
+    if (file != LINUX_PROC_ROOT_DIR && !DIRECTORIES.contains(&file)) || !mounts::proc_detached(mount)
         || raw_path.split('/').any(|part| part == "..")
     {
         return None;
@@ -765,10 +771,12 @@ pub(super) fn open_detached(dirfd: i32, raw_path: &str, linux_flags: u64) -> Opt
     let path = crate::fs::path::normalize(&format!("{}/{raw_path}", linux_proc_fd_path(file, pid)?));
     let (file, pid) = visible_proc_node(&path)?;
     // Write protection of sysctls is a property of the visible mount.
-    if linux_proc_is_dir(file) || proc_is_link(file) || matches!(file, PING_RANGE | IP_FORWARD) {
+    if (linux_proc_is_dir(file) && !DIRECTORIES.contains(&file)) || proc_is_link(file)
+        || matches!(file, PING_RANGE | IP_FORWARD)
+    {
         return None;
     }
-    Some(linux_open_proc_file(&path, file, pid, linux_flags))
+    Some(open_proc_file_on(&path, file, pid, linux_flags, mount))
 }
 
 /// Keep access probes consistent with procfs open and stat. In particular

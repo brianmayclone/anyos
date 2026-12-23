@@ -140,12 +140,19 @@ static int inside(void) {
     }
     CHECK(mkdir("/newroot/tmp", 0755) == 0);
     CHECK(mount("tmpfs", "/newroot/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755") == 0);
+    /* Covering a directory hides what was mounted in it before. */
+    CHECK(mkdir("/newroot/tmp/a", 0755) == 0 && mkdir("/newroot/tmp/a/lib", 0755) == 0);
+    bind_to("/oldroot/usr/lib", "/newroot/tmp/a/lib", 0);
+    CHECK(stat("/newroot/tmp/a/lib/x86_64-linux-gnu", &st) == 0);
+    bind_to("/oldroot/usr", "/newroot/tmp/a", MS_RDONLY);
+    CHECK(stat("/newroot/tmp/a/bin", &st) == 0 && stat("/newroot/tmp/a/lib/x86_64-linux-gnu", &st) == 0);
     CHECK(mount("oldroot", "oldroot", NULL, MS_SILENT | MS_REC | MS_PRIVATE, NULL) == 0);
     CHECK(umount2("oldroot", MNT_DETACH) == 0);
     CHECK(chdir("/newroot") == 0 && syscall(SYS_pivot_root, ".", ".") == 0);
     CHECK(umount2(".", MNT_DETACH) == 0 && chdir("/") == 0);
     CHECK(unshare(CLONE_NEWUSER) == 0);
-    CHECK(put("self/uid_map", "1000 0 1\n") == 9);
+    int own = openat(proc, "self", O_PATH | O_CLOEXEC), map = openat(own, "uid_map", O_RDWR | O_CLOEXEC);
+    CHECK(own >= 0 && map >= 0 && write(map, "1000 0 1\n", 9) == 9 && close(map) == 0 && close(own) == 0);
     CHECK(put("self/setgroups", "deny\n") == 5 && put("self/gid_map", "1000 0 1\n") == 9);
     CHECK(getuid() == 1000 && getgid() == 1000);
     /* What a program finds, and what it does not. */
@@ -161,7 +168,7 @@ static int inside(void) {
     CHECK((fd = posix_openpt(O_RDWR | O_NOCTTY)) >= 0 && unlockpt(fd) == 0);
     CHECK(ptsname_r(fd, name, sizeof name) == 0 && open(name, O_RDWR | O_NOCTTY) >= 0);
     pid_t child = fork();
-    if (!child) _exit(getpid() == 2 ? 7 : 8);
+    if (!child) _exit(getppid() == 1 && getpid() > 1 ? 7 : 8);
     int status;
     CHECK(waitpid(child, &status, 0) == child && WEXITSTATUS(status) == 7);
     puts("linux_sandbox: PASS");

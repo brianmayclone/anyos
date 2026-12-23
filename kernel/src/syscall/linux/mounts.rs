@@ -550,6 +550,7 @@ fn stack_disk(ns: &MountNamespace, new: &str) -> Result<(), i32> {
         });
     }
     next.push(DirectoryBind {
+        buried: false,
         pin: Arc::new(()), mount_id: 0, shared: 0, master: 0,
         source: Arc::from("/"), target: Arc::from(STACK), flags: 0, ram: None, entry: None,
     });
@@ -672,6 +673,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
     }
     if let Some(volume) = inherited {
         table.push(DirectoryBind {
+            buried: false,
             pin: Arc::new(()),
             mount_id: next_mount_id()?,
             shared: 0,
@@ -691,6 +693,7 @@ fn pivot(new_root: u64, put_old: u64) -> Result<(), i32> {
         });
     }
     table.push(DirectoryBind {
+        buried: false,
         pin: Arc::new(()),
         mount_id: 0,
         shared: 0,
@@ -752,6 +755,7 @@ fn mount_mqueue(ns: &MountNamespace, target: u64, flags: u64, data: u64) -> Resu
         return Err(EBUSY);
     }
     table.push(DirectoryBind {
+        buried: false,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
@@ -813,6 +817,7 @@ fn mount_devpts(ns: &MountNamespace, target: u64, flags: u64, data: u64) -> Resu
         return Err(EBUSY);
     }
     table.push(DirectoryBind {
+        buried: false,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
@@ -861,6 +866,7 @@ fn mount_virtual(ns: &MountNamespace, target: u64, flags: u64, data: u64, sysfs:
         return Err(EBUSY);
     }
     table.push(DirectoryBind {
+        buried: false,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
@@ -895,6 +901,7 @@ fn protect_sysctls(ns: &MountNamespace, target: &str, remount: bool) -> Result<(
     if table.len() == MAX_BINDS { return Err(ENOMEM); }
     let entry = parent.entry.clone();
     table.push(DirectoryBind {
+        buried: false,
         pin: Arc::new(()), mount_id: next_mount_id()?, shared: 0, master: 0,
         source: Arc::from("/proc/sys"), target: Arc::from(target),
         flags: restrictions, ram: None, entry,
@@ -932,6 +939,7 @@ fn attach_proc(ns: &MountNamespace, target: &str) -> Result<(), i32> {
         return Err(EBUSY);
     }
     table.push(DirectoryBind {
+        buried: false,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
@@ -968,6 +976,7 @@ fn bind_device(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i3
         return Err(EBUSY);
     }
     table.push(DirectoryBind {
+        buried: false,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
@@ -1110,6 +1119,7 @@ fn mount_ram(
     table.insert(
         0,
         DirectoryBind {
+            buried: false,
             pin: Arc::new(()),
             mount_id: next_mount_id()?,
             shared: 0,
@@ -1199,10 +1209,10 @@ fn bind_subtree(
         return Err(EOPNOTSUPP);
     }
     let dest = covering(&table, target).ok_or(EINVAL)?;
-    if table
-        .iter()
-        .any(|b| b.target.as_ref() != target && linux_path_under_rootfs(target, &b.target))
-    {
+    let below = |b: &DirectoryBind| b.target.as_ref() != target && linux_path_under_rootfs(target, &b.target);
+    let buries = table.iter().any(below);
+    // A sandbox may cover a directory in which it has mounted before.
+    if buries && (ns.owner.is_none() || !pivoted(&table) || linux_path_under_rootfs(target, source)) {
         return Err(EBUSY);
     }
     let inherited = if dest.ram.is_none() {
@@ -1215,6 +1225,7 @@ fn bind_subtree(
     }
     let leaf = entry.is_some() || ram.as_ref().is_some_and(|v| v.file_only());
     let mut copy = DirectoryBind {
+        buried: false,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
@@ -1252,7 +1263,18 @@ fn bind_subtree(
             });
         }
     }
+    let mut hidden = Vec::new();
+    if buries {
+        copies[0].buried = true;
+        for i in (0..table.len()).rev() {
+            if below(&table[i]) {
+                hidden.push(table.remove(i));
+            }
+        }
+    }
     table.extend(copies);
+    drop(table);
+    drop(hidden);
     Ok(())
 }
 
@@ -1381,6 +1403,7 @@ fn bind_ram(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32> 
     }
     let flags = src.flags | MS_NOEXEC | MS_NODEV | MS_NOSUID;
     table.push(DirectoryBind {
+        buried: false,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
@@ -1414,6 +1437,7 @@ fn bind_controller(ns: &MountNamespace, source: String, target: String) -> Resul
         return Err(EPERM);
     }
     table.push(DirectoryBind {
+        buried: false,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
@@ -1611,6 +1635,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
                     return Err(EBUSY);
                 }
                 table.push(DirectoryBind {
+                    buried: false,
                     pin: Arc::new(()),
                     mount_id: next_mount_id()?,
                     shared: 0,
@@ -1647,6 +1672,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         return Err(EBUSY);
     }
     table.push(DirectoryBind {
+        buried: false,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
@@ -1733,6 +1759,9 @@ pub(super) fn umount(target: u64, flags: u64) -> u64 {
     let Some(pos) = table.iter().rposition(|b| *b.target == path) else {
         return linux_err(EINVAL);
     };
+    if table[pos].buried {
+        return linux_err(EBUSY);
+    }
     // A concurrent MS_SHARED must not turn a local umount into an
     // unpropagated operation. Let the caller retry against the new tree.
     if propagation::shared_parent(&table, &path).is_some() {

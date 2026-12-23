@@ -187,6 +187,7 @@ pub(super) fn mount_tmpfs(
                     return Err(EOPNOTSUPP);
                 }
                 Ok(DirectoryBind {
+                    buried: false,
                     pin: Arc::new(()),
                     mount_id: next_mount_id()?,
                     shared: if receiver { 0 } else { shared },
@@ -239,6 +240,7 @@ pub(super) fn mount_network(ns: &MountNamespace, target: &str, id: u32) -> Resul
                 }
             }
             Ok(DirectoryBind {
+                buried: false,
                 pin: Arc::new(()),
                 mount_id: next_mount_id()?,
                 shared: if receiver { 0 } else { shared },

@@ -71,6 +71,7 @@ pub(super) fn bind_before_pivot(
         return Err(EBUSY);
     }
     table.push(DirectoryBind {
+        buried: false,
         pin: Arc::new(()),
         mount_id: next_mount_id()?,
         shared: 0,
