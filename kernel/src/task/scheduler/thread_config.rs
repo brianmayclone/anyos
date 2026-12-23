@@ -459,6 +459,44 @@ pub(super) fn leader_tid(sched: &super::Scheduler, idx: usize) -> u32 {
     me.tid
 }
 
+/// The native ID of every task that leads its process.
+pub(crate) fn process_ids() -> alloc::vec::Vec<u32> {
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return alloc::vec::Vec::new() };
+    sched.threads.iter().enumerate()
+        .filter(|(i, t)| t.state != ThreadState::Terminated && leader_tid(sched, *i) == t.tid)
+        .map(|(_, t)| t.tid)
+        .collect()
+}
+
+/// What /proc shows about the process of a task, with native IDs.
+pub(crate) struct ProcessOf {
+    pub leader: u32,
+    pub parent: u32,
+    pub threads: usize,
+    pub job: Option<LinuxJob>,
+}
+
+pub(crate) fn process_of(tid: u32) -> Option<ProcessOf> {
+    let guard = SCHEDULER.lock();
+    let sched = guard.as_ref()?;
+    let idx = sched.find_idx(tid)?;
+    let leader = leader_tid(sched, idx);
+    let first = &sched.threads[sched.find_idx(leader)?];
+    let threads = match sched.threads[idx].page_directory {
+        None => 1,
+        space => sched.threads.iter()
+            .filter(|t| t.page_directory == space && t.state != ThreadState::Terminated)
+            .count().max(1),
+    };
+    Some(ProcessOf {
+        leader,
+        parent: sched.find_idx(first.parent_tid).map_or(0, |parent| leader_tid(sched, parent)),
+        threads,
+        job: first.abi.is_linux().then_some(first.linux_job),
+    })
+}
+
 /// Capture the native TGID and credentials in one scheduler snapshot.
 /// SO_PEERCRED uses effective IDs. For explicit SCM_CREDENTIALS the
 /// requested IDs must belong to this task and be mapped in its namespace.

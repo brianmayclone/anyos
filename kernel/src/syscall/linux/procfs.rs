@@ -1576,12 +1576,13 @@ fn linux_proc_dir_entries(file: u16, pid: u32) -> Vec<ProcDirEntry> {
                 proc_inode(LINUX_PROC_SYS_DIR, 0),
                 DT_DIR,
             );
-            for thread in crate::task::scheduler::list_threads() {
-                let Some(local) = crate::task::scheduler::linux_pid_translate(thread.tid, false) else { continue };
+            // Threads can be opened by their ID, but only processes are listed.
+            for pid in crate::task::scheduler::process_ids() {
+                let Some(local) = crate::task::scheduler::linux_pid_translate(pid, false) else { continue };
                 push_dirent(
                     &mut entries,
                     &format!("{}", local),
-                    proc_inode(LINUX_PROC_PID_DIR, thread.tid),
+                    proc_inode(LINUX_PROC_PID_DIR, pid),
                     DT_DIR,
                 );
             }
@@ -1795,15 +1796,21 @@ fn linux_proc_pid_stat(pid: u32) -> String {
             });
         }
     }
+    let process = crate::task::scheduler::process_of(pid);
+    let threads = process.as_ref().map_or(1, |p| p.threads);
+    let (group, session) = process.and_then(|p| p.job).map_or((thread.tid, thread.tid), |job| {
+        (crate::task::scheduler::linux_pid_visible(job.pgid), crate::task::scheduler::linux_pid_visible(job.sid))
+    });
     format!(
-        "{} ({}) {} {} {} {} 0 -1 0 0 0 0 0 {} 0 0 0 20 0 1 0 {} {} {} 18446744073709551615 0 0 {} 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
+        "{} ({}) {} {} {} {} 0 -1 0 0 0 0 0 {} 0 0 0 20 0 {} 0 {} {} {} 18446744073709551615 0 0 {} 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",
         thread.tid,
         name,
         state,
         thread.parent_tid,
-        thread.tid,
-        thread.tid,
+        group,
+        session,
         utime,
+        threads,
         starttime,
         vsize,
         rss,
@@ -1818,15 +1825,18 @@ fn linux_proc_pid_status(pid: u32) -> String {
     let state = proc_state_name(thread.state);
     let uid = namespace::shown_owner(thread.uid as u32, true);
     let gid = namespace::shown_owner(thread.gid as u32, false);
+    let process = crate::task::scheduler::process_of(pid);
+    let (tgid, threads) = process.map_or((thread.tid, 1), |p| (crate::task::scheduler::linux_pid_visible(p.leader), p.threads));
     let mut status = format!(
-        "Name:\t{}\nState:\t{}\nTgid:\t{}\nPid:\t{}\nPPid:\t{}\nTracerPid:\t0\nUid:\t{}\t{}\t{}\t{}\nGid:\t{}\t{}\t{}\t{}\nThreads:\t1\n",
+        "Name:\t{}\nState:\t{}\nTgid:\t{}\nPid:\t{}\nPPid:\t{}\nTracerPid:\t0\nUid:\t{}\t{}\t{}\t{}\nGid:\t{}\t{}\t{}\t{}\nThreads:\t{}\n",
         sanitize_comm(&thread.name),
         state,
-        thread.tid,
+        tgid,
         thread.tid,
         thread.parent_tid,
         uid, uid, uid, uid,
         gid, gid, gid, gid,
+        threads,
     );
     #[cfg(target_arch = "x86_64")]
     if same_address_space(pid) {
@@ -2314,7 +2324,8 @@ fn linux_fs_name(fs_name: &str) -> &str {
 fn proc_thread(pid: u32) -> Option<crate::task::scheduler::ThreadInfo> {
     let mut info = crate::task::scheduler::list_threads().into_iter().find(|thread| thread.tid == pid)?;
     info.tid = crate::task::scheduler::linux_pid_translate(pid, false)?;
-    info.parent_tid = crate::task::scheduler::linux_pid_visible(info.parent_tid);
+    let parent = crate::task::scheduler::process_of(pid).map_or(info.parent_tid, |p| p.parent);
+    info.parent_tid = crate::task::scheduler::linux_pid_visible(parent);
     Some(info)
 }
 
