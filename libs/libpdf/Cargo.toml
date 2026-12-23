@@ -1,0 +1,24 @@
+[package]
+name = "libpdf"
+version = "0.1.0"
+edition = "2021"
+description = "Reader for the pages of PDF files, as a list of drawing commands"
+
+[features]
+# Tests and tools on the development machine.
+host = ["libimage/host"]
+
+[dependencies]
+libimage = { path = "../libimage" }
+
+[lib]
+crate-type = ["rlib"]
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
+
+[profile.release]
+panic = "abort"
+
+[workspace]
