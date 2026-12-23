@@ -442,7 +442,7 @@ fn apply_matched_paints(view: &WebView, root: usize, svg: String) -> String {
     // Carry only the nearest enclosing values to the SVG root. Descendant
     // inheritance stays inside the SVG tree (e.g. a group with fill=none).
     let mut inherited: [Option<CssValue>; 2] = [None, None];
-    for (id, paints) in css.svg_paints(&dom, source, &ancestors, 0).into_iter().enumerate() {
+    for (id, paints) in css.svg_paints(&dom, source, &ancestors, start).into_iter().enumerate() {
         let inline = dom.attr(id, "style").map(crate::css::parse_inline_style).unwrap_or_default();
         for (index, attr) in ["fill", "stroke"].into_iter().enumerate() {
             let local = inline.iter().rev().filter(|d| matches!((&d.property, index),

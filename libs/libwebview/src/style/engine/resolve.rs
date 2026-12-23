@@ -222,6 +222,7 @@ fn resolve_styles_prepared_impl(
     let mut active_containers: Vec<ActiveContainer> = Vec::new();
     // A pass without `reuse` serves as the reference for the others.
     let mut shared = reuse.is_some().then(SharedRules::default);
+    let mut variable_sets = VariableSets::new();
 
     for &id in &order {
         #[cfg(feature = "debug_surf")]
@@ -485,7 +486,8 @@ fn resolve_styles_prepared_impl(
                 }
                 around = slots.parent(dom, above);
             }
-            let (node_cp, ancestors_cp) = (&mut own_props, &custom_props[..]);
+            let mut own_props = Variables::from(own_props);
+            let ancestors_cp = &custom_props[..];
 
             // Utility names are only hints while author CSS is missing. Once
             // available, the cascade owns breakpoints, sizing and visibility.
@@ -523,8 +525,9 @@ fn resolve_styles_prepared_impl(
                 &mut matches,
                 parent_fs,
                 root_font_size,
-                node_cp,
+                &mut own_props,
                 ancestors_cp,
+                &mut variable_sets,
                 &selector_context,
                 &active_containers,
                 inline_decls,
@@ -543,7 +546,7 @@ fn resolve_styles_prepared_impl(
                         parent_style,
                         dom,
                         id,
-                        node_cp,
+                        &own_props,
                         ancestors_cp,
                         parent_fs,
                         root_font_size,
@@ -551,7 +554,7 @@ fn resolve_styles_prepared_impl(
                     );
                 }
             }
-            custom_props[id] = own_props.into();
+            custom_props[id] = own_props;
         }
 
         // A later border-width must not revive a none/hidden border. Wait until
@@ -712,6 +715,11 @@ fn resolve_styles_prepared_impl(
             pseudo_active_containers.pop();
         }
         let node = &dom.nodes[id];
+        // The place of a removed element may hold text now.
+        if pseudo_index.is_none() || plan.as_ref().is_none_or(|plan| plan.restyle[id]) {
+            pseudo.before[id] = None;
+            pseudo.after[id] = None;
+        }
         let (tag, attrs) = match &node.node_type {
             NodeType::Element { tag, attrs } => (*tag, attrs),
             _ => continue,
@@ -727,9 +735,8 @@ fn resolve_styles_prepared_impl(
             push_container(&mut pseudo_active_containers, id, &styles[id], viewport_width, viewport_height);
             continue;
         }
-        pseudo.before[id] = None;
-        pseudo.after[id] = None;
         pseudo_index.candidates(tag, attrs, &mut candidates);
+        selector_context.narrow(dom, id, pseudo_index, &rule_scopes, &mut candidates);
         // Reset stylesheets often style every ::before and ::after. Only a
         // matching content declaration can generate a box in this renderer.
         if candidates.iter().any(|&key| pseudo_index.selectors[key].sets_content) {
@@ -865,8 +872,9 @@ fn apply_author_rules(
     matches: &mut Vec<((u32, u32, u32), usize)>,
     parent_fs: i32,
     root_fs: i32,
-    node_cp: &mut Vec<(String, String)>,
+    own: &mut Variables,
     ancestors_cp: &[Variables],
+    variable_sets: &mut VariableSets,
     selector_state: &SelectorContext,
     active_containers: &[ActiveContainer],
     inline: &[Declaration],
@@ -882,7 +890,9 @@ fn apply_author_rules(
         _ => return (0, true),
     };
     rule_index.candidates(*tag, attrs, candidates);
+    selector_state.narrow(dom, node_id, rule_index, rule_scopes, candidates);
     let mut phases = 0;
+    let mut defining = Vec::new();
 
     for &key in candidates.iter() {
         let item = rule_index.selectors[key];
@@ -895,6 +905,9 @@ fn apply_author_rules(
         let sel = &rule.selectors[item.branch];
         if selector_state.matches_scoped(sel, dom, node_id, rule_scopes[item.rule], false) {
             phases |= item.phases;
+            if item.phases & (CUSTOM_NORMAL | CUSTOM_IMPORTANT) != 0 {
+                defining.push(item.rule);
+            }
             record_match(matches, match_slots, item);
         }
     }
@@ -930,7 +943,7 @@ fn apply_author_rules(
                 && entry.before == *style
             {
                 style.clone_from(&entry.after);
-                node_cp.clone_from(&entry.custom);
+                own.clone_from(&entry.custom);
                 return (entry.set_flags, false);
             }
         }
@@ -942,9 +955,40 @@ fn apply_author_rules(
     // Sort only when crossing layer order. Without @layer both importance
     // levels have the same ordering. Resolve custom properties before use.
     let mut sorted = None;
+    let mut sort = |matches: &mut Vec<RuleMatch>, important: bool| {
+        let reversed = important && (layer_count != 0 || !selector_state.scopes.is_empty());
+        if sorted != Some(reversed) {
+            sort_matches_for_phase(matches, all_rules, important, layer_count, rule_scopes, selector_state, node_id);
+            sorted = Some(reversed);
+        }
+    };
+    if mixed || !defining.is_empty() {
+        // The variables follow from the rules that set some, in their order.
+        // Components repeat long lists of them on every instance.
+        let mut order = Vec::with_capacity(defining.len() * 2);
+        for important in [false, true] {
+            sort(matches, important);
+            order.extend(matches.iter().map(|&(_, rule)| (rule, important)).filter(|(rule, _)| defining.contains(rule)));
+            if mixed {
+                order.push((usize::MAX, important));
+            }
+        }
+        let plain = own.is_empty() && !mixed;
+        if let Some(known) = variable_sets.get(&order).filter(|_| plain) {
+            own.clone_from(known);
+        } else {
+            let mut list = own.to_vec();
+            for &(rule, important) in &order {
+                let declarations = all_rules.get(rule).map_or(inline, |(rule, _)| &rule.declarations[..]);
+                apply_custom_props_from_decls(declarations, important, &mut list);
+            }
+            *own = list.into();
+            if plain {
+                variable_sets.insert(order, own.clone());
+            }
+        }
+    }
     for (phase, important) in [
-        (CUSTOM_NORMAL, false),
-        (CUSTOM_IMPORTANT, true),
         (BASIS_NORMAL, false),
         (BASIS_IMPORTANT, true),
         (NORMAL, false),
@@ -953,31 +997,23 @@ fn apply_author_rules(
         if phases & phase == 0 && !mixed {
             continue;
         }
-        let reversed = important && (layer_count != 0 || !selector_state.scopes.is_empty());
-        if sorted != Some(reversed) {
-            sort_matches_for_phase(matches, all_rules, important, layer_count, rule_scopes, selector_state, node_id);
-            sorted = Some(reversed);
-        }
+        sort(matches, important);
         let rules = matches.iter().map(|&(_, idx)| &all_rules[idx].0.declarations[..]);
         for declarations in rules.chain(core::iter::once(inline)) {
-            if phase == CUSTOM_NORMAL || phase == CUSTOM_IMPORTANT {
-                apply_custom_props_from_decls(declarations, important, node_cp);
-            } else {
-                apply_decls(
-                    style,
-                    declarations,
-                    important,
-                    phase == BASIS_NORMAL || phase == BASIS_IMPORTANT,
-                    parent_style,
-                    dom,
-                    node_id,
-                    node_cp,
-                    ancestors_cp,
-                    parent_fs,
-                    root_fs,
-                    &mut set_flags,
-                );
-            }
+            apply_decls(
+                style,
+                declarations,
+                important,
+                phase == BASIS_NORMAL || phase == BASIS_IMPORTANT,
+                parent_style,
+                dom,
+                node_id,
+                own,
+                ancestors_cp,
+                parent_fs,
+                root_fs,
+                &mut set_flags,
+            );
         }
     }
     // Generated content can read attributes of this very element.
@@ -985,12 +1021,15 @@ fn apply_author_rules(
         if style.content.is_none() && style.content_url.is_none() {
             known.0.insert(key, SharedRule {
                 matches, environment, parent, font_sizes: (parent_fs, root_fs),
-                before, after: style.clone(), custom: node_cp.clone(), set_flags,
+                before, after: style.clone(), custom: own.clone(), set_flags,
             });
         }
     }
     (set_flags, mixed)
 }
+
+/// Custom properties by the rules that set them, each with its importance.
+type VariableSets = BTreeMap<Vec<(usize, bool)>, Variables>;
 
 /// Results of applying author rules, for reuse within one pass.
 #[derive(Default)]
@@ -1004,7 +1043,7 @@ struct SharedRule {
     font_sizes: (i32, i32),
     before: ComputedStyle,
     after: ComputedStyle,
-    custom: Vec<(String, String)>,
+    custom: Variables,
     set_flags: u32,
 }
 

@@ -167,6 +167,7 @@ fn distant_matches(
         return 0;
     };
     index.candidates(*tag, attrs, candidates);
+    context.narrow(dom, id, index, scopes, candidates);
     let mut hash = 0;
     for &key in candidates.iter() {
         let item = index.selectors[key];
@@ -273,6 +274,7 @@ impl<'a> SheetDelta<'a> {
                 continue;
             }
             index.candidates(*tag, attrs, candidates);
+            context.narrow(dom, id, index, &self.added_scopes, candidates);
             if candidates.iter().any(|&key| {
                 let item = index.selectors[key];
                 let selector = &self.added_rules[item.rule].0.selectors[item.branch];
@@ -482,6 +484,10 @@ mod reuse_tests {
             let class = ["a", "b", "c", "a b", "b c", ""][random(6)];
             let mut inline = Vec::new();
             match random(9) {
+                // The place of a removed node is used again.
+                8 if id > 3 && element && dom.nodes[id].children.is_empty() && random(4) == 0 => {
+                    dom.nodes[id].node_type = NodeType::Text(String::from("t"));
+                }
                 0 | 1 if element => dom.set_attr(id, "class", class),
                 2 if element => dom.set_attr(id, "style", ["", "--x: red", "width: 3em"][random(3)]),
                 3 if element => dom.set_attr(id, "data-on", ["y", "n"][random(2)]),

@@ -198,6 +198,9 @@ pub struct PreparedStylesheets {
     rule_index: RuleIndex,
     pseudo_index: Option<alloc::boxed::Box<RuleIndex>>,
     distant_index: RuleIndex,
+    /// The rules that paint an inline SVG, and those that hide parts of it.
+    paint_index: RuleIndex,
+    hide_index: RuleIndex,
     layer_count: usize,
     attr_features: AttrRecalcFeatures,
 }
@@ -264,7 +267,23 @@ impl PreparedStylesheets {
             })
             .then(|| alloc::boxed::Box::new(RuleIndex::build(&refs, true)));
 
-        let distant_index = RuleIndex::build_matching(&refs, is_distant);
+        let distant_index = RuleIndex::build_matching(&refs, |_| true, is_distant);
+        // A page draws hundreds of icons, and few of its rules have anything
+        // to do with them.
+        let icons = |relevant: &dyn Fn(usize, &Property) -> bool| RuleIndex::build_matching(
+            &refs,
+            |at| {
+                let rule = refs[at].0;
+                rule.container_query.is_none() && rule.declarations.iter().any(|d| relevant(at, &d.property))
+            },
+            |selector| selector.pseudo_element().is_none(),
+        );
+        let paint_index = icons(&|_, property| matches!(property, Property::SvgFill | Property::SvgStroke));
+        // The defaults of HTML do not concern SVG.
+        let hide_index = icons(&|at, property| {
+            matches!(property, Property::Display | Property::Visibility)
+                && !matches!(rule_owners[at], RuleOwner::UserAgent)
+        });
 
         // Derive the attribute-invalidation feature set from every rule that is
         // active for this viewport (media-excluded rules cannot affect style, so
@@ -310,6 +329,8 @@ impl PreparedStylesheets {
             rule_index,
             pseudo_index,
             distant_index,
+            paint_index,
+            hide_index,
             layer_count: global_layer_order.len(),
             attr_features,
         }
@@ -326,42 +347,47 @@ impl PreparedStylesheets {
     pub(crate) fn svg_paints(&self, dom: &Dom, source: &Dom, ancestors: &[usize], start: usize) -> Vec<[Option<&CssValue>; 4]> {
         let state = SelectorState::default();
         let context = SelectorContext::new(dom, &state, &self.attr_features, false);
-        let rule_scopes = self.rule_scopes(source, |root| ancestors.iter().position(|id| *id == root));
+        let mut owners = BTreeMap::new();
+        let mut scope_of = |rule: usize| self.rule_scope(rule, source, &mut owners,
+            |root| ancestors.iter().position(|id| *id == root));
         let mut candidates = Vec::new();
         let mut paints = Vec::new();
-        for (id, node) in dom.nodes.iter().enumerate().skip(start) {
+        for (id, node) in dom.nodes.iter().enumerate() {
             let mut winners = [None; 4];
             if let crate::dom::NodeType::Element { tag, attrs } = &node.node_type {
-                self.rule_index.candidates(*tag, attrs, &mut candidates);
-                for &index in &candidates {
-                    let item = self.rule_index.selectors[index];
-                    let (rule, order) = &self.rules[item.rule];
-                    if rule.container_query.is_some() {
-                        continue;
-                    }
-                    for d in rule.declarations.iter() {
-                        let winner = match d.property {
-                            Property::SvgFill => &mut winners[0],
-                            Property::SvgStroke => &mut winners[1],
-                            // The defaults of HTML do not concern SVG.
-                            _ if rule_scopes[item.rule] == RuleScope::UserAgent => continue,
-                            Property::Display => &mut winners[2],
-                            Property::Visibility => &mut winners[3],
-                            _ => continue,
-                        };
-                        let key = (
-                            d.important,
-                            scope_rank(rule_scopes[item.rule], &context, id, d.important),
-                            cascade_layer_key(rule.layer_index, d.important, self.layer_count),
-                            item.specificity,
-                            *order,
-                        );
-                        if winner.as_ref().is_some_and(|(best, _)| key < *best)
-                            || !context.matches_scoped(&rule.selectors[item.branch], dom, id, rule_scopes[item.rule], false)
-                        {
+                // Of the ancestors only the paint is inherited here.
+                let indexes = [(&self.paint_index, 0), (&self.hide_index, 2)];
+                for (index, first) in indexes.into_iter().take(if id < start { 1 } else { 2 }) {
+                    index.candidates(*tag, attrs, &mut candidates);
+                    for &key in &candidates {
+                        let item = index.selectors[key];
+                        let (rule, order) = &self.rules[item.rule];
+                        let scope = scope_of(item.rule);
+                        if scope == RuleScope::Inactive {
                             continue;
                         }
-                        *winner = Some((key, &d.value));
+                        for d in rule.declarations.iter() {
+                            let winner = match (&d.property, first) {
+                                (Property::SvgFill, 0) => &mut winners[0],
+                                (Property::SvgStroke, 0) => &mut winners[1],
+                                (Property::Display, 2) => &mut winners[2],
+                                (Property::Visibility, 2) => &mut winners[3],
+                                _ => continue,
+                            };
+                            let key = (
+                                d.important,
+                                scope_rank(scope, &context, id, d.important),
+                                cascade_layer_key(rule.layer_index, d.important, self.layer_count),
+                                item.specificity,
+                                *order,
+                            );
+                            if winner.as_ref().is_some_and(|(best, _)| key < *best)
+                                || !context.matches_scoped(&rule.selectors[item.branch], dom, id, scope, false)
+                            {
+                                continue;
+                            }
+                            *winner = Some((key, &d.value));
+                        }
                     }
                 }
             }
@@ -370,10 +396,20 @@ impl PreparedStylesheets {
         paints
     }
 
-
     fn rule_scopes(&self, dom: &Dom, map_root: impl Fn(usize) -> Option<usize>) -> Vec<RuleScope> {
         let mut owners = BTreeMap::new();
-        self.rule_owners.iter().map(|owner| match *owner {
+        (0..self.rules.len()).map(|rule| self.rule_scope(rule, dom, &mut owners, &map_root)).collect()
+    }
+
+    /// The tree a rule applies to. `owners` remembers those of style elements.
+    fn rule_scope(
+        &self,
+        rule: usize,
+        dom: &Dom,
+        owners: &mut BTreeMap<usize, RuleScope>,
+        map_root: impl Fn(usize) -> Option<usize>,
+    ) -> RuleScope {
+        match self.rule_owners[rule] {
             RuleOwner::UserAgent => RuleScope::UserAgent,
             RuleOwner::Author(None) => RuleScope::Document,
             RuleOwner::Author(Some(id)) => *owners.entry(id).or_insert_with(|| {
@@ -395,7 +431,7 @@ impl PreparedStylesheets {
                     None => RuleScope::Document,
                 }
             }),
-        }).collect()
+        }
     }
 
     fn as_rule_refs(&self) -> Vec<(&Rule, usize)> {
@@ -409,10 +445,14 @@ impl PreparedStylesheets {
 impl RuleIndex {
     /// Build the rule index from the collected rules.
     fn build(all_rules: &[(&Rule, usize)], pseudo: bool) -> Self {
-        Self::build_matching(all_rules, |selector| selector.pseudo_element().is_some() == pseudo)
+        Self::build_matching(all_rules, |_| true, |selector| selector.pseudo_element().is_some() == pseudo)
     }
 
-    fn build_matching(all_rules: &[(&Rule, usize)], wanted: impl Fn(&Selector) -> bool) -> Self {
+    fn build_matching(
+        all_rules: &[(&Rule, usize)],
+        relevant: impl Fn(usize) -> bool,
+        wanted: impl Fn(&Selector) -> bool,
+    ) -> Self {
         const EMPTY_VEC: Vec<usize> = Vec::new();
         let mut idx = RuleIndex {
             by_tag: [EMPTY_VEC; TAG_COUNT],
@@ -424,6 +464,9 @@ impl RuleIndex {
         };
 
         for (rule_idx, (rule, _order)) in all_rules.iter().enumerate() {
+            if !relevant(rule_idx) {
+                continue;
+            }
             // Match one required key per selector. A rule with a selector
             // list still gets one entry for each alternative. For example
             // div.sports need only be checked for nodes with class sports.

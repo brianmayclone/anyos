@@ -134,6 +134,28 @@ impl<'a> SelectorContext<'a> {
         }
     }
 
+    /// Drop the candidates whose style sheet cannot reach `node`. Every
+    /// component of a page brings its own sheet, often with the same names.
+    fn narrow(&self, dom: &Dom, node: NodeId, index: &RuleIndex, rules: &[RuleScope], candidates: &mut Vec<usize>) {
+        let home = self.scopes.get(node).copied().flatten();
+        // The trees of a host and of the slots around the node: `:host`, `::slotted()`.
+        let mut others = Vec::new();
+        if !self.scopes.is_empty() {
+            others.extend(dom.nodes[node].children.iter().copied().filter(|&child| dom.is_shadow_root(child)));
+            let mut slotted = self.slots.slot(node);
+            while let Some(slot) = slotted {
+                others.extend(self.scopes.get(slot).copied().flatten());
+                slotted = self.slots.slot(slot);
+            }
+        }
+        candidates.retain(|&key| match rules[index.selectors[key].rule] {
+            RuleScope::UserAgent => true,
+            RuleScope::Document => home.is_none(),
+            RuleScope::Shadow(root) => home == Some(root) || others.contains(&root),
+            RuleScope::Inactive => false,
+        });
+    }
+
     /// The slot of the current shadow tree that takes in `node`.
     fn slot(&self, mut node: NodeId) -> Option<NodeId> {
         // A slot may itself be assigned to one further in.
@@ -341,10 +363,15 @@ fn simple_matches(
     if node_id >= dom.nodes.len() {
         return false;
     }
-    let slotted = sel.pseudo_classes.iter().find_map(|pc| match pc {
-        PseudoClass::Slotted(list) => Some(list),
-        _ => None,
-    });
+    let mut slotted = None;
+    let mut host = false;
+    for pc in &sel.pseudo_classes {
+        match pc {
+            PseudoClass::Slotted(list) => slotted = slotted.or(Some(list)),
+            PseudoClass::Host | PseudoClass::HostMatches(_) => host = true,
+            _ => {}
+        }
+    }
     let node_id = match slotted {
         Some(list) => match selector_state.slot(node_id) {
             Some(slot) if selector_state.matches_at_home(list, dom, node_id) => slot,
@@ -352,7 +379,6 @@ fn simple_matches(
         },
         None => node_id,
     };
-    let host = sel.pseudo_classes.iter().any(|pc| matches!(pc, PseudoClass::Host | PseudoClass::HostMatches(_)));
     if host {
         if selector_state.host(dom) != Some(node_id) {
             return false;
