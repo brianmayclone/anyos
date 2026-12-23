@@ -16,6 +16,12 @@ final class Permissions {
             "SYSTEM_ALERT_WINDOW", "WRITE_SETTINGS", "MANAGE_EXTERNAL_STORAGE", "REQUEST_INSTALL_PACKAGES",
             "PACKAGE_USAGE_STATS", "SCHEDULE_EXACT_ALARM"));
 
+    /** Shared storage is a private folder of this app, so access needs no question. */
+    private static final java.util.Set<String> STORAGE = new java.util.HashSet<>(java.util.Arrays.asList(
+            "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "MANAGE_EXTERNAL_STORAGE", "READ_MEDIA_IMAGES",
+            "READ_MEDIA_VIDEO", "READ_MEDIA_AUDIO", "ACCESS_MEDIA_LOCATION"));
+    static boolean ask(String name) { return dangerous(name) && !STORAGE.contains(name.substring(19)); }
+
     static boolean dangerous(String name) {
         return name.startsWith("android.permission.") && DANGEROUS.contains(name.substring(19));
     }

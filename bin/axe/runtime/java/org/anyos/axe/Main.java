@@ -30,6 +30,8 @@ public final class Main {
             Activities.install();
             Windows.install();
             Misc.install();
+            Media.install();
+            Keystore.install();
             Host.size(width, height);
             if (Host.connect()) Input.start();
             if (System.getenv("AXE_WATCH") != null) watch(Thread.currentThread());

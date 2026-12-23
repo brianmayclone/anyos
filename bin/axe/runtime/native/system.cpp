@@ -544,7 +544,8 @@ static void *create(const char *library, const char *constructor, size_t size) {
 static void *start_service(const std::u16string &name) {
   // SurfaceFlinger's clients expect an object. A plain Binder object refuses
   // each request as unknown, which they handle.
-  if (name == u"SurfaceFlinger" || name == u"SurfaceFlingerAIDL") {
+  // The same goes for the camera service, whose callers would wait forever.
+  if (name == u"SurfaceFlinger" || name == u"SurfaceFlingerAIDL" || name == u"media.camera") {
     void *b = calloc(1, 256);
     binder_init(b);
     return b;

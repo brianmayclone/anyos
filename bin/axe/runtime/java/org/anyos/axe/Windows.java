@@ -173,6 +173,10 @@ final class Windows {
     }
 
     static final class Session {
+        private final java.util.Map<IBinder, IWindowId> ids = new java.util.WeakHashMap<>();
+        synchronized IWindowId getWindowId(IBinder window) {
+            return ids.computeIfAbsent(window, w -> Services.bind(IWindowId.class, new Object()));
+        }
         int addToDisplayAsUser(IWindow c, WindowManager.LayoutParams a, int visibility, int display, int user, int types,
                 InputChannel input, InsetsState state, InsetsSourceControl.Array controls, Rect attached, float[] scale) {
             Win w = new Win(c, a);
@@ -265,7 +269,6 @@ final class Windows {
         }
         boolean cancelDraw(IWindow c) { return false; }
         boolean outOfMemory(IWindow c) { return false; }
-        IWindowId getWindowId(IBinder b) { return null; }
         boolean performHapticFeedback(int effect, boolean always) { return false; }
     }
 

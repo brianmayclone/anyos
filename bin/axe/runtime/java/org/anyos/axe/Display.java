@@ -90,6 +90,7 @@ final class Display {
     }
 
     static final class Manager {
+        android.hardware.display.WifiDisplayStatus getWifiDisplayStatus() { return new android.hardware.display.WifiDisplayStatus(); }
         DisplayInfo getDisplayInfo(int id) { return id == 0 ? info() : null; }
         int[] getDisplayIds(boolean disabled) { return new int[] {0}; }
         void registerCallback(IDisplayManagerCallback c) { callbacks.add(c); }

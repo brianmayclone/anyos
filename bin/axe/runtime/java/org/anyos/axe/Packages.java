@@ -65,7 +65,7 @@ final class Packages {
         for (PackageParser.Service s : pkg.services) fix(s.info, s.metaData);
         for (PackageParser.Provider p : pkg.providers) fix(p.info, p.metaData);
         // Install-time permissions are granted. Dangerous ones need the user.
-        for (String p : pkg.requestedPermissions) if (!Permissions.dangerous(p)) granted.add(p);
+        for (String p : pkg.requestedPermissions) if (!Permissions.ask(p)) granted.add(p);
         info = PackageParser.generatePackageInfo(pkg, new int[] {3003}, ALL,
                 apk.lastModified(), apk.lastModified(), granted, android.content.pm.pkg.FrameworkPackageUserState.DEFAULT);
         info.applicationInfo = app;

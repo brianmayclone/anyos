@@ -7,6 +7,15 @@ import android.util.Log;
 
 /** Requests that leave the app. Only plain web and mail links go to anyOS. */
 final class External {
+    private static final java.util.Set<String> SYSTEM = new java.util.HashSet<>(java.util.Arrays.asList(
+            Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_OPEN_DOCUMENT_TREE, Intent.ACTION_CREATE_DOCUMENT,
+            Intent.ACTION_GET_CONTENT, Intent.ACTION_PICK, "android.provider.action.PICK_IMAGES",
+            "android.media.action.IMAGE_CAPTURE", "android.media.action.VIDEO_CAPTURE", Intent.ACTION_DIAL,
+            Intent.ACTION_SENDTO, Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE, Intent.ACTION_INSERT,
+            Intent.ACTION_DELETE, Intent.ACTION_UNINSTALL_PACKAGE, Intent.ACTION_INSTALL_PACKAGE,
+            Intent.ACTION_CREATE_SHORTCUT, "android.intent.action.RINGTONE_PICKER", "android.app.action.ADD_DEVICE_ADMIN",
+            "android.speech.action.RECOGNIZE_SPEECH", "android.speech.tts.engine.CHECK_TTS_DATA",
+            "android.speech.tts.engine.INSTALL_TTS_DATA", "android.intent.action.MAIN"));
     static int start(Activities.Record source, String who, int request, Intent i, String type) {
         String scheme = i.getScheme(), action = i.getAction();
         if (Intent.ACTION_CHOOSER.equals(action)) {
@@ -22,6 +31,12 @@ final class External {
             return ActivityManager.START_SUCCESS;
         }
         Log.i("AXE", "AXE_NO_ACTIVITY " + action);
+        // Android always has these pages. Here the request ends as if the user
+        // had gone back without a choice.
+        if (action != null && (action.startsWith("android.settings.") || SYSTEM.contains(action))) {
+            Activities.deliver(source, who, request, android.app.Activity.RESULT_CANCELED, null);
+            return ActivityManager.START_SUCCESS;
+        }
         return ActivityManager.START_INTENT_NOT_RESOLVED;
     }
     static ContentProviderHolder provider(String name) {

@@ -45,6 +45,14 @@ final class Services {
         return type.cast(new LocalBinder(type.getName()).queryLocalInterface(type.getName()));
     }
 
+    /** A separate object for one interface, such as a session. */
+    static <T extends IInterface> T bind(Class<T> type, Object implementation) {
+        return type.cast(new LocalBinder(type.getName(), implementation).queryLocalInterface(type.getName()));
+    }
+
+    /** Implementations may take calls they have no method for. */
+    interface Fallback { boolean call(Method m, Object[] args) throws Throwable; }
+
     static IBinder service(String name) {
         synchronized (binders) {
             IBinder b = binders.get(name);
@@ -59,7 +67,9 @@ final class Services {
     static final class LocalBinder extends Binder {
         private final String label;
         private final Map<String, IInterface> facets = new HashMap<>();
-        LocalBinder(String label) { this.label = label; }
+        private final Object own;
+        LocalBinder(String label) { this(label, null); }
+        LocalBinder(String label, Object own) { this.label = label; this.own = own; }
 
         @Override public synchronized IInterface queryLocalInterface(String descriptor) {
             IInterface facet = facets.get(descriptor);
@@ -67,7 +77,7 @@ final class Services {
                 try {
                     Class<?> type = Class.forName(descriptor);
                     facet = (IInterface) Proxy.newProxyInstance(type.getClassLoader(),
-                            new Class<?>[] {type}, new Endpoint(descriptor, implementations.get(descriptor), this));
+                            new Class<?>[] {type}, new Endpoint(descriptor, own != null && descriptor.equals(label) ? own : implementations.get(descriptor), this));
                 } catch (ClassNotFoundException e) {
                     return null;
                 }
@@ -119,6 +129,7 @@ final class Services {
             }
             Method call = find(m);
             if (call == null) {
+                if (target instanceof Fallback && ((Fallback) target).call(m, args)) return neutral(m.getReturnType());
                 String key = descriptor + "." + name;
                 if (reported.add(key)) Log.i(TAG, "AXE_UNIMPLEMENTED " + key);
                 // Registrations succeed: the event they wait for never happens.
