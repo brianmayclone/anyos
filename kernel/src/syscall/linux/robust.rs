@@ -1,4 +1,4 @@
-//! Linux non-PI robust futex lists. The head and links are task-owned
+//! Linux robust futex lists. The head and links are task-owned
 //! pointers, with a signed offset from each embedded link to its futex.
 use super::{compat32, futex_wake_addr, handlers::helpers, linux_err, EFAULT, EINVAL, EPERM, ESRCH};
 use crate::task::scheduler::{self, RobustList};
@@ -59,9 +59,10 @@ fn word(ptr: u64, w: u64) -> Option<u64> {
 }
 
 fn release(link: u64, offset: i64, tid: u32, w: u64, pending: bool) {
-    // Bit zero marks a priority-inheritance lock, whose owner and queue
-    // must not be manipulated using ordinary non-PI futex operations.
-    if link == 0 || link & 1 != 0 {
+    // Bit zero marks a lock with priority inheritance. The woken waiter finds
+    // no owner there and takes the lock itself.
+    let link = link & !1;
+    if link == 0 {
         return;
     }
     let Some(addr) = link.checked_add_signed(offset) else { return };

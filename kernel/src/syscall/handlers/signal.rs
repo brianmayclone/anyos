@@ -437,8 +437,9 @@ fn next_linux_handler() -> Option<(u32, LinuxAction, u64, u64)> {
 pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, mut result: u64) -> u64 {
     let next = next_linux_handler();
     // rt_sigreturn restores any value of an interrupted program in both.
-    if result as i64 == -(crate::syscall::linux::ERESTARTSYS as i64) && regs.rax != result {
-        if next.is_none_or(|(_, action, _, _)| action.1 & SA_RESTART != 0) {
+    let always = result as i64 == -(crate::syscall::linux::ERESTARTNOINTR as i64);
+    if (always || result as i64 == -(crate::syscall::linux::ERESTARTSYS as i64)) && regs.rax != result {
+        if always || next.is_none_or(|(_, action, _, _)| action.1 & SA_RESTART != 0) {
             result = regs.rax;
             regs.rip -= 2; // SYSCALL
         } else {

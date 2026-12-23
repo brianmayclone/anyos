@@ -9,6 +9,10 @@ const FUTEX_WAKE: u64 = 1;
 const FUTEX_REQUEUE: u64 = 3;
 const FUTEX_CMP_REQUEUE: u64 = 4;
 const FUTEX_WAKE_OP: u64 = 5;
+const FUTEX_LOCK_PI: u64 = 6;
+const FUTEX_UNLOCK_PI: u64 = 7;
+const FUTEX_TRYLOCK_PI: u64 = 8;
+const FUTEX_LOCK_PI2: u64 = 13;
 const FUTEX_WAIT_BITSET: u64 = 9;
 const FUTEX_WAKE_BITSET: u64 = 10;
 const FUTEX_CMD_MASK: u64 = 0x7f;
@@ -20,14 +24,14 @@ const FUTEX_CMD_MASK: u64 = 0x7f;
 /// more than 64 distinct futex words system-wide. FIFO order also makes
 /// wake-one fair instead of slot-index-ordered.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct FutexKey {
+pub(super) struct FutexKey {
     space: u64,
     address: u64,
 }
 
 // Independent Linux processes routinely use identical virtual addresses.
 // Only explicitly shared pages are cross-process futex keys, never CoW pages.
-fn futex_key(address: u64, private: bool) -> FutexKey {
+pub(super) fn futex_key(address: u64, private: bool) -> FutexKey {
     #[cfg(target_arch = "x86_64")]
     if !private && address < 1u64 << 47 {
         use crate::memory::{address::VirtAddr, virtual_mem as vm};
@@ -43,12 +47,12 @@ fn futex_key(address: u64, private: bool) -> FutexKey {
     FutexKey { space, address }
 }
 
-struct LinuxFutexQueue {
-    key: FutexKey,
-    waiters: alloc::collections::VecDeque<(u32, u32)>,
+pub(super) struct LinuxFutexQueue {
+    pub(super) key: FutexKey,
+    pub(super) waiters: alloc::collections::VecDeque<(u32, u32)>,
 }
 
-static LINUX_FUTEX_QUEUES: Spinlock<Vec<LinuxFutexQueue>> = Spinlock::new(Vec::new());
+pub(super) static LINUX_FUTEX_QUEUES: Spinlock<Vec<LinuxFutexQueue>> = Spinlock::new(Vec::new());
 
 #[cfg(target_arch = "x86_64")]
 #[inline]
@@ -2115,7 +2119,7 @@ fn futex_read_u32(uaddr: u64) -> Result<u32, i32> {
     Ok(unsafe { core::ptr::read_volatile(uaddr as *const u32) })
 }
 
-fn futex_add_waiter_locked(queues: &mut Vec<LinuxFutexQueue>, key: FutexKey, tid: u32, mask: u32) {
+pub(super) fn futex_add_waiter_locked(queues: &mut Vec<LinuxFutexQueue>, key: FutexKey, tid: u32, mask: u32) {
     if let Some(queue) = queues.iter_mut().find(|q| q.key == key) {
         if !queue.waiters.iter().any(|&(t, _)| t == tid) {
             queue.waiters.push_back((tid, mask));
@@ -2132,7 +2136,7 @@ fn futex_add_waiter_locked(queues: &mut Vec<LinuxFutexQueue>, key: FutexKey, tid
 /// uaddr, so removal must search by tid — removing by the original uaddr
 /// would leak the entry and let a later wake on the requeue target hit a
 /// thread that is no longer waiting.
-fn futex_remove_tid_locked(queues: &mut Vec<LinuxFutexQueue>, tid: u32) -> bool {
+pub(super) fn futex_remove_tid_locked(queues: &mut Vec<LinuxFutexQueue>, tid: u32) -> bool {
     for pos in 0..queues.len() {
         if let Some(idx) = queues[pos].waiters.iter().position(|(t, _)| *t == tid) {
             queues[pos].waiters.remove(idx);
@@ -2218,7 +2222,7 @@ pub(super) fn read_timespec(timeout_ptr: u64, time32: bool) -> Result<[i64; 2], 
     Ok([sec, nsec])
 }
 
-fn futex_deadline(timeout_ptr: u64, absolute: bool, realtime: bool, time32: bool) -> Result<Option<u32>, i32> {
+pub(super) fn futex_deadline(timeout_ptr: u64, absolute: bool, realtime: bool, time32: bool) -> Result<Option<u32>, i32> {
     if timeout_ptr == 0 {
         return Ok(None);
     }
@@ -2431,7 +2435,7 @@ pub(super) fn linux_futex(
         if val3 as u32 == 0 { return linux_err(EINVAL); }
         val3 as u32
     } else { u32::MAX };
-    if op & 256 != 0 && cmd != FUTEX_WAIT_BITSET {
+    if op & 256 != 0 && !matches!(cmd, FUTEX_WAIT_BITSET | FUTEX_LOCK_PI2) {
         return linux_err(ENOSYS);
     }
     match cmd {
@@ -2445,6 +2449,11 @@ pub(super) fn linux_futex(
         }
         // For WAKE_OP the 4th argument is val2 (max wakes on uaddr2).
         FUTEX_WAKE_OP => linux_futex_wake_op(uaddr, val as u32, timeout_ptr as u32, uaddr2, val3, private),
+        // The limit of the older call is always a time of CLOCK_REALTIME.
+        FUTEX_LOCK_PI | FUTEX_LOCK_PI2 | FUTEX_TRYLOCK_PI => super::futex_pi::lock(
+            uaddr, timeout_ptr, cmd == FUTEX_LOCK_PI || op & 256 != 0, private, time32, cmd == FUTEX_TRYLOCK_PI,
+        ),
+        FUTEX_UNLOCK_PI => super::futex_pi::unlock(uaddr, private),
         _ => linux_err(ENOSYS),
     }
 }

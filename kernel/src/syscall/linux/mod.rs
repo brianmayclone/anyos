@@ -43,6 +43,7 @@ mod procfs;
 pub(crate) mod netns;
 pub(crate) mod objects;
 mod ptmx;
+mod futex_pi;
 mod robust;
 pub(crate) use robust::release_current as release_robust_list;
 mod scheduling;
@@ -134,6 +135,8 @@ const EINTR: i32 = 4;
 /// Never reaches the program. Signal delivery turns it into EINTR or runs
 /// the call again.
 pub(crate) const ERESTARTSYS: i32 = 512;
+/// Like it, but no handler ever sees EINTR.
+pub(crate) const ERESTARTNOINTR: i32 = 513;
 const E2BIG: i32 = 7;
 const ENOEXEC: i32 = 8;
 const ECHILD: i32 = 10;

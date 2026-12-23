@@ -721,28 +721,32 @@ pub fn sleep_until(wake_at: u32) {
 /// Returns whether one does. The check and the block share one lock hold, so
 /// a signal cannot arrive unnoticed between them.
 pub(crate) fn sleep_until_signal(wake_at: u32) -> bool {
-    let arm = |sleep: bool| {
-        let mut guard = SCHEDULER.lock();
-        let cpu_id = get_cpu_id();
-        let Some(sched) = guard.as_mut() else { return true };
-        let Some(idx) = sched.current_idx(cpu_id) else { return true };
-        let thread = &mut sched.threads[idx];
-        let interrupted = thread.retirement_requested() || thread.signals.interrupts_io();
-        thread.signal_wake = sleep && !interrupted;
-        if thread.signal_wake {
-            // Same order as in sleep_until().
-            thread.last_cpu = cpu_id;
-            thread.state.set(ThreadState::Blocked);
-            thread.context.save_complete = 0;
-            super::arm_sleeper(thread, wake_at);
-        }
-        interrupted
-    };
-    if arm(true) {
+    if arm_signal_sleep(Some(wake_at)) {
         return true;
     }
     schedule();
-    arm(false)
+    arm_signal_sleep(None)
+}
+
+/// The two halves of [`sleep_until_signal`], for callers that register
+/// themselves as waiting under a lock. After `Some` returned false, call
+/// `schedule()` and then this function with `None`.
+pub(crate) fn arm_signal_sleep(until: Option<u32>) -> bool {
+    let mut guard = SCHEDULER.lock();
+    let cpu_id = get_cpu_id();
+    let Some(sched) = guard.as_mut() else { return true };
+    let Some(idx) = sched.current_idx(cpu_id) else { return true };
+    let thread = &mut sched.threads[idx];
+    let interrupted = thread.retirement_requested() || thread.signals.interrupts_io();
+    thread.signal_wake = until.is_some() && !interrupted;
+    if let (Some(wake_at), false) = (until, interrupted) {
+        // Same order as in sleep_until().
+        thread.last_cpu = cpu_id;
+        thread.state.set(ThreadState::Blocked);
+        thread.context.save_complete = 0;
+        super::arm_sleeper(thread, wake_at);
+    }
+    interrupted
 }
 
 /// Back off while waiting for a lock or resource without burning a core.
