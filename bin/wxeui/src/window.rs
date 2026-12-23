@@ -286,6 +286,7 @@ pub fn run(args: &str) {
     let mut child_pixels = alloc::vec::Vec::new();
     let mut pixels = anyos_std::vec![0u32; (width * height) as usize];
     let mut dimensions = (width, height);
+    let mut clear = false; // the window has no color of its own
     let mut moved_while_hidden = false;
     let mut first_show = true;
     let mut native_position = win.get_position();
@@ -613,8 +614,17 @@ pub fn run(args: &str) {
             return;
         }
         let src = (addr + PIXELS) as *const u32;
+        let solid = if surface.layered.load(Ordering::Relaxed) != 0 {
+            if !clear {
+                clear = true;
+                win.set_color(0);
+            }
+            0
+        } else {
+            0xff000000
+        };
         for (i, p) in pixels.iter_mut().enumerate() {
-            *p = unsafe { src.add(i).read_volatile() } | 0xff000000;
+            *p = unsafe { src.add(i).read_volatile() } | solid;
         }
         surface.frame_ready.store(0, Ordering::Release);
         if !pixels.is_empty() {

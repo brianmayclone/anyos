@@ -20,6 +20,11 @@ LLVM and runs both programs from the guest terminal.
   submenus, check and radio marks, keys, access keys and owner-drawn items.
   Bitmaps, the area to keep free and `MNS_NOTIFYBYPOS` are not supported.
   Test: `tests/compat/windows_popup_menu.c`.
+* `UpdateLayeredWindow` (PE32+) shows a top-level `WS_EX_LAYERED` window with an
+  opacity for each pixel, as splash pictures use it. Color key, constant
+  opacity, a new place and a new size work; `UpdateLayeredWindowIndirect` and
+  PE32 are missing. Ordinary drawing no longer changes such a window.
+  Test: `tests/compat/build-pe-layered.sh`.
 * `TaskDialog` and `TaskDialogIndirect` (PE32+) show icon, texts, custom and
   common buttons, command links, radio buttons, a check box and a progress
   bar. Links are shown as text.

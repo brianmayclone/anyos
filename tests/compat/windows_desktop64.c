@@ -46,6 +46,18 @@ static U occupied(void) {
     if (!p || VirtualAlloc(p + 0x5000, 0x1000, 0x3000, 4) || GetLastError() != 487) return 70;
     return VirtualFree(p, 0, 0x8000) && VirtualAlloc(p, 0x1000, 0x3000, 4) == p && VirtualFree(p, 0, 0x8000) ? 0 : 71;
 }
+// Programs import the task dialogs by number as well.
+IMPORT H LoadLibraryW(const W *);
+IMPORT void *GetProcAddress(H, const char *);
+static U ordinals(void) {
+    H m = LoadLibraryW(L"comctl32.dll");
+    const char *names[] = {"TaskDialog", "TaskDialogIndirect"};
+    for (uintptr_t i = 0; i < 2; ++i) {
+        void *named = m ? GetProcAddress(m, names[i]) : NULL;
+        if (!named || GetProcAddress(m, (const char *)(344 + i)) != named) return 72;
+    }
+    return 0;
+}
 static U volume(void) {
     U data[16] = {0}, info[13];
     uint64_t io[2];
@@ -226,6 +238,7 @@ void mainCRTStartup(void) {
     U bad = runtime();
     if (!bad) bad = volume();
     if (!bad) bad = occupied();
+    if (!bad) bad = ordinals();
     if (!bad) bad = management();
     if (!bad) bad = dialog();
     if (!bad) bad = menus();

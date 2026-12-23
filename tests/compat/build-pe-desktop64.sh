@@ -9,7 +9,7 @@ library() {
     printf '%s\n' "LIBRARY $dll.dll" EXPORTS "$@" >"$work/$dll.def"
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
-library kernel32 ExitProcess GetTickCount Sleep CreateFileW CloseHandle GetFileInformationByHandle VirtualAlloc VirtualFree GetLastError
+library kernel32 ExitProcess GetTickCount Sleep CreateFileW CloseHandle GetFileInformationByHandle VirtualAlloc VirtualFree GetLastError LoadLibraryW GetProcAddress
 library ntdll NtQueryVolumeInformationFile
 library ole32 CoInitializeEx CoCreateInstance CoSetProxyBlanket
 library oleaut32 SysAllocString SysFreeString

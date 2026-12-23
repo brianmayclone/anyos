@@ -3092,7 +3092,13 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         // Thread messages have a null HWND and no window procedure.
         PROCEDURE if read_user_u64(arg) == Some(s.shm as u64) => s.procedure,
         DRAW_TEXT if arg == s.shm as u64 => draw_text::run(surface, s.shm, regs).unwrap_or(0),
+        BLIT if arg == s.shm as u64 && surface.layered.load(Ordering::Relaxed) != 0 =>
+            stack_arg(regs, 5).unwrap_or(0) as u32 as u64,
         BLIT if arg == s.shm as u64 => blit(s, regs, surface).unwrap_or(0),
+        LAYER_PIXELS if arg == s.shm as u64 => {
+            surface.layered.store(1, Ordering::Relaxed);
+            blit(s, regs, surface).unwrap_or(0)
+        }
         DESTROY if arg == s.shm as u64 => {
             // DestroyWindow ends this surface's lifetime on either ABI.
             // The thread may create a replacement during its next callback.

@@ -626,6 +626,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "wxe-ui:control:reparent" => raw_syscall_stub(libwxeui::REPARENT_CHILD),
         "wxe-ui:control:font" => raw_syscall_stub(libwxeui::FONT_SIZE),
         "wxe-ui:window:icon" => raw_syscall_stub(libwxeui::WINDOW_ICON),
+        "wxe-ui:window:layer" => raw_syscall_stub(libwxeui::LAYER_PIXELS),
         "wxe-ui:window:menu" => raw_syscall_stub(libwxeui::WINDOW_MENU),
         "wxe-ui:window:progress" => raw_syscall_stub(libwxeui::WINDOW_PROGRESS),
         "wxe-ui:class:unregister-a" => raw_syscall_stub(libwxeui::UNREGISTER_A),
@@ -1314,6 +1315,8 @@ fn build_export_section(
         for (idx, export) in exports.iter().enumerate() {
             slots[idx] = match export.name.as_str() {
                 "InitCommonControls" => 17,
+                "TaskDialog" => 344,
+                "TaskDialogIndirect" => 345,
                 "LoadIconWithScaleDown" => 381,
                 "SetWindowSubclass" => 410,
                 "GetWindowSubclass" => 411,

@@ -149,7 +149,10 @@ pub const DEVICE_CHANGE: u32 = 0x0188;
 /// The menu of a window for the menu bar of the desktop: size and bytes in
 /// the format of `MenuBarBuilder`, size 0 removes it.
 pub const WINDOW_MENU: u32 = 0x0189;
-pub const LAST_SERVICE: u32 = WINDOW_MENU;
+/// Like BLIT, for a window whose pixels carry their own opacity (straight
+/// alpha). From then on BLIT no longer changes the window.
+pub const LAYER_PIXELS: u32 = 0x018a;
+pub const LAST_SERVICE: u32 = LAYER_PIXELS;
 /// One parent index, size and offset pairs (absolute and relative), opacity
 /// and an optional solid ARGB brush. All coordinates use IEEE-754 binary32.
 pub const SPRITE_BYTES: usize = 44;
@@ -423,6 +426,8 @@ pub struct Surface {
     pub lent: AtomicU32,
     /// The compositor shows the window maximized.
     pub maximized: AtomicU32,
+    /// The program supplies the opacity of each pixel, see LAYER_PIXELS.
+    pub layered: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 pub const FRAME_ROOT: u32 = 1;

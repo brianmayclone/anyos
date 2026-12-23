@@ -481,6 +481,64 @@ int wxe_dc_present(Handle id) {
   invert_caret(slot);
   return ok;
 }
+#ifndef _M_IX86
+IMPORT int WxeLayerPixels(Handle, int, int, unsigned, unsigned, int, int,
+                          unsigned, unsigned, const void *, const void *, unsigned);
+EXPORT int SetWindowPos(Handle, Handle, int, int, int, int, unsigned);
+intptr_t GetWindowLongPtrW(Handle, int);
+// The program supplies the whole picture with premultiplied opacity. The
+// desktop keeps colors and opacity apart.
+EXPORT int UpdateLayeredWindow(Handle window, Handle screen, const int *place, const int *extent, Handle source,
+                               const int *origin, Color key, const unsigned char *blend, unsigned flags) {
+  (void)screen;
+  int keyed = flags & 1, opacity = (flags & 2) && blend ? blend[2] : 255;
+  int own = (flags & 2) && blend && blend[3] == 1;
+  if (!(GetWindowLongPtrW(window, -20) & 0x80000) || child_dc(window) || flags > 4 || (!extent) != (!source) ||
+      ((flags & 2) && (!blend || blend[0] || blend[3] > 1))) {
+    SetLastError(87);
+    return 0;
+  }
+  if (place && !SetWindowPos(window, 0, place[0], place[1], 0, 0, 0x15)) return 0;
+  if (!source) return 1;
+  Rect now;
+  if (extent[0] <= 0 || extent[1] <= 0 || extent[0] > 4096 || extent[1] > 4096 || !GetClientRect(window, &now)) {
+    SetLastError(87);
+    return 0;
+  }
+  if ((now.right != extent[0] || now.bottom != extent[1]) &&
+      !SetWindowPos(window, 0, 0, 0, extent[0], extent[1], 0x16))
+    return 0;
+  Image *im = image(context(source)), out = {0};
+  if (!im || !allocate(&out, extent[0], extent[1], 0)) {
+    SetLastError(im ? 8 : 6);
+    return 0;
+  }
+  key = (key & 0xff00) | (key & 255) << 16 | (key >> 16 & 255);
+  for (int y = 0; y < extent[1]; ++y) {
+    int sy = y + (origin ? origin[1] : 0);
+    for (int x = 0; x < extent[0]; ++x) {
+      int sx = x + (origin ? origin[0] : 0);
+      Color c = sx < 0 || sy < 0 || sx >= im->w || sy >= im->h ? 0 : row(im, sy)[sx];
+      unsigned a = own ? c >> 24 : 255;
+      if (keyed && (c & 0xffffff) == key) a = 0;
+      Color rgb = c & 0xffffff;
+      if (a && a < 255) {
+        rgb = 0;
+        for (int i = 0; i < 24; i += 8) {
+          unsigned v = ((c >> i & 255) * 255 + a / 2) / a;
+          rgb |= (v > 255 ? 255u : v) << i;
+        }
+      }
+      row(&out, y)[x] = a ? rgb | (a * (unsigned)opacity + 127) / 255 << 24 : 0;
+    }
+  }
+  Header info = {.size = 40, .width = out.w, .height = -out.h, .planes = 1, .depth = 32};
+  int ok = WxeLayerPixels(window, 0, 0, out.w, out.h, 0, 0, 0, out.h, out.bits, &info, 0) == out.h;
+  release(&out);
+  if (!ok) SetLastError(31);
+  return ok;
+}
+#endif
 void wxe_repaint_layer(Handle id) {
   Surface *slot = find_surface(id);
   if (!slot || !slot->bitmap.image.bits) return;
