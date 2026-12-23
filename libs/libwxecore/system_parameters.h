@@ -341,7 +341,6 @@ int PARAMETERS(AdjustWindowRectEx, 16)
     return adjust_frame(rect, style, menu, ex, 0);
 }
 
-#ifndef _M_IX86
 int PARAMETERS(AdjustWindowRectExForDpi, 20)
     AdjustWindowRectExForDpi(int32_t *rect, uint32_t style, int menu, uint32_t ex, uint32_t dpi) {
     if (!dpi) {
@@ -350,7 +349,6 @@ int PARAMETERS(AdjustWindowRectExForDpi, 20)
     }
     return adjust_frame(rect, style, menu, ex, dpi);
 }
-#endif
 
 int PARAMETERS(AdjustWindowRect, 12) AdjustWindowRect(int32_t *rect, uint32_t style, int menu) {
     return AdjustWindowRectEx(rect, style, menu, 0);

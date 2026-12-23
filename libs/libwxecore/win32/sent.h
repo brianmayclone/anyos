@@ -217,6 +217,7 @@ uintptr_t WIN(SendMessageTimeoutA, 28) SendMessageTimeoutA(uintptr_t h, u32 msg,
     return send_timeout((WinMessage){.h = h, .msg = msg, .w = w, .l = l}, 0, flags, ms, out);
 }
 
+#endif
 // ISMEX_SEND, ISMEX_NOTIFY and ISMEX_REPLIED for the innermost call.
 u32 WIN(InSendMessageEx, 4) InSendMessageEx(void *reserved) {
     (void)reserved;
@@ -230,10 +231,11 @@ u32 WIN(InSendMessageEx, 4) InSendMessageEx(void *reserved) {
             result = s->sender ? 1 : 2;
         }
     }
+#ifdef _M_X64
     for (unsigned i = 0; !result && i < THREADS; ++i)
         if (threads[i] == tid && peer_calls[i]) result = 1;
+#endif
     leave();
     return result;
 }
 int WIN(InSendMessage, 0) InSendMessage(void) { return InSendMessageEx(NULL) != 0; }
-#endif

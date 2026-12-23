@@ -601,6 +601,8 @@ typedef int (*MonitorProc)(Handle, Handle, const Rect *, intptr_t);
 static Rect screen_rect(void) {
   return (Rect){0, 0, WxeGetDisplayCaps(8), WxeGetDisplayCaps(10)};
 }
+#include "display_settings.h"
+EXPORT unsigned GdiEntry13(void) { return display_uniqueness(screen_rect(), display_frequency()); }
 EXPORT int EnumDisplayMonitors(Handle dc, const Rect *clip, MonitorProc callback,
                                intptr_t data) {
   if (!callback || (dc && dc != WxeGetSurface(0) &&
@@ -2165,112 +2167,32 @@ EXPORT unsigned GetRegionData(Handle id, unsigned bytes, RegionData *out) {
   }
   return size;
 }
-// Sweep the disjoint pieces one horizontal band at a time. Keep the
-// inputs intact until completion because either source may also be dest.
+static void *band_alloc(size_t bytes) { return HeapAlloc(GetProcessHeap(), 0, bytes); }
+static void band_free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
+#include "region_bands.h"
 EXPORT int CombineRgn(Handle dest, Handle first, Handle second, int mode) {
   if (mode < 1 || mode > 5) {
     SetLastError(87);
     return 0;
   }
-  unsigned count[2] = {0};
+  unsigned count[2] = {0}, n;
   const Rect *src[2] = {wxe_region_parts(first, count), NULL};
   if (mode != 5)
     src[1] = wxe_region_parts(second, count + 1);
   if (!region(dest) || !src[0] || (mode != 5 && !src[1]))
     return 0;
+  Rect *out = combine_bands(src, count, mode, &n);
+  if (!out) {
+    SetLastError(8);
+    return 0;
+  }
   Object *o = object(dest);
-  Rect simple[9], *out = simple;
-  unsigned n = 0, cap = 9;
-  if (mode == 5) {
-    n = count[0];
-    if (dest == first)
-      return n > 1 ? 3 : n + 1;
-    if (n > 1) {
-      out = HeapAlloc(GetProcessHeap(), 0, n * sizeof(Rect));
-      if (!out) goto limit;
-    }
-    for (unsigned i = 0; i < n; ++i) out[i] = src[0][i];
-  } else {
-    // Each bit selects an input membership pair (neither, A, B, both).
-    static const unsigned masks[] = {0, 8, 14, 6, 2};
-    const int end = 0x4000000;
-    int y = -end;
-    unsigned previous = 0;
-    while (y < end) {
-      int bottom = end, x = end;
-      for (unsigned k = 0; k < 2; ++k)
-        for (unsigned i = 0; i < count[k]; ++i) {
-          const Rect *r = src[k] + i;
-          if (y < r->top) bottom = min_i(bottom, r->top);
-          else if (y < r->bottom) {
-            bottom = min_i(bottom, r->bottom);
-            x = min_i(x, r->left);
-          }
-        }
-      unsigned start = n;
-      while (x < end) {
-        unsigned inside = 0;
-        int right = end;
-        for (unsigned k = 0; k < 2; ++k)
-          for (unsigned i = 0; i < count[k]; ++i) {
-            const Rect *r = src[k] + i;
-            if (r->top > y || r->bottom <= y) continue;
-            if (x < r->left) right = min_i(right, r->left);
-            else if (x < r->right) {
-              right = min_i(right, r->right);
-              inside |= 1u << k;
-            }
-          }
-        if (masks[mode] & (1u << inside)) {
-          if (n > start && out[n - 1].right == x) out[n - 1].right = right;
-          else {
-            if (n == cap) {
-              if (cap == 2048) goto limit;
-              cap = min_i(2048, cap * 2);
-              Rect *more = HeapAlloc(GetProcessHeap(), 0, cap * sizeof(Rect));
-              if (!more) goto limit;
-              for (unsigned j = 0; j < n; ++j) more[j] = out[j];
-              if (out != simple) HeapFree(GetProcessHeap(), 0, out);
-              out = more;
-            }
-            out[n++] = (Rect){x, y, right, bottom};
-          }
-        }
-        x = right;
-      }
-      unsigned matched = 0;
-      if (start - previous == n - start)
-        while (matched < n - start &&
-               out[previous + matched].left == out[start + matched].left &&
-               out[previous + matched].right == out[start + matched].right)
-          ++matched;
-      if (matched && matched == n - start) {
-        for (unsigned i = previous; i < start; ++i) out[i].bottom = bottom;
-        n = start;
-      } else previous = start;
-      y = bottom;
-    }
-  }
-  if (n > 1 && out == simple) {
-    out = HeapAlloc(GetProcessHeap(), 0, n * sizeof(Rect));
-    if (!out) goto limit;
-    for (unsigned i = 0; i < n; ++i) out[i] = simple[i];
-  }
   if (o->parts) HeapFree(GetProcessHeap(), 0, o->parts);
+  o->bounds = band_bounds(out, n);
   o->parts = n > 1 ? out : NULL;
   o->part_count = n > 1 ? n : 0;
-  o->bounds = n ? out[0] : (Rect){0};
-  for (unsigned i = 1; i < n; ++i) {
-    o->bounds.left = min_i(o->bounds.left, out[i].left);
-    o->bounds.top = min_i(o->bounds.top, out[i].top);
-    o->bounds.right = max_i(o->bounds.right, out[i].right);
-    o->bounds.bottom = max_i(o->bounds.bottom, out[i].bottom);
-  }
+  if (n <= 1) band_free(out);
   return n > 1 ? 3 : n + 1;
-limit:
-  if (out && out != simple) HeapFree(GetProcessHeap(), 0, out);
-  SetLastError(8);
-  return 0;
 }
 EXPORT int GetRgnBox(Handle id, Rect *out) {
   Rect *r = region(id);

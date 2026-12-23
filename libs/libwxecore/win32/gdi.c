@@ -3,6 +3,9 @@
 #include "runtime.h"
 #include "../gdi_raster.h"
 
+void *malloc(size_t);
+void free(void *);
+
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 
 // CHARSETINFO contains two DWORDs followed by FONTSIGNATURE (4+2 DWORDs).
@@ -263,6 +266,8 @@ int WIN(ChangeDisplaySettingsA, 8) ChangeDisplaySettingsA(const DisplayModeA *mo
     }
     return change_mode(mode ? &wide : NULL, flags);
 }
+#include "../display_settings.h"
+u32 WIN(GdiEntry13, 0) GdiEntry13(void) { return display_uniqueness(screen_rect(), display_frequency()); }
 // Clipping regions and class DCs do not exist here. The flags only narrow
 // what a window DC may draw, so a plain client DC satisfies every request.
 u32 WIN(GetDCEx, 12) GetDCEx(u32 window, u32 region, u32 flags) {
@@ -421,7 +426,6 @@ typedef struct {
 } Brush;
 static Brush brushes[128];
 static u32 brush_counter;
-void free(void *);
 
 // Brush slots and DC selections share the same lock.
 static int brush(u32 h) {
@@ -577,50 +581,7 @@ static int get_object(u32 h, int size, u8 *out, int wide) {
 }
 int WIN(GetObjectW, 12) GetObjectW(u32 h, int size, u8 *out) { return get_object(h, size, out, 1); }
 int WIN(GetObjectA, 12) GetObjectA(u32 h, int size, u8 *out) { return get_object(h, size, out, 0); }
-// Rectangular regions have signed 27-bit coordinates and a lifetime
-// independent of any DC. The window host receives only a snapshot.
-typedef struct {
-    u32 id;
-    int edges[4];
-    int transferring;
-} RectRegion;
-static RectRegion regions[256];
-static u32 region_serial;
-
-static RectRegion *lookup_region(u32 h) {
-    RectRegion *r = regions + (h & 255);
-    return h && r->id == h && !r->transferring ? r : NULL;
-}
-
-static int region_bounds(int *edges, int l, int t, int r, int b) {
-    if (l < -0x4000000 || t < -0x4000000 || r < -0x4000000 || b < -0x4000000 ||
-        l >= 0x4000000 || t >= 0x4000000 || r >= 0x4000000 || b >= 0x4000000) {
-        SetLastError(87);
-        return 0;
-    }
-    if (l == r || t == b) l = t = r = b = 0;
-    edges[0] = l < r ? l : r;
-    edges[1] = t < b ? t : b;
-    edges[2] = l < r ? r : l;
-    edges[3] = t < b ? b : t;
-    return 1;
-}
-
-u32 WIN(CreateRectRgn, 16) CreateRectRgn(int l, int t, int r, int b) {
-    RectRegion value = {0};
-    if (!region_bounds(value.edges, l, t, r, b)) return 0;
-    enter_dc();
-    for (unsigned i = 0; i < 256; ++i) {
-        if (regions[i].id) continue;
-        value.id = 0x56000000 | ((++region_serial & 0xffff) << 8) | i;
-        regions[i] = value;
-        break;
-    }
-    leave_dc();
-    if (!value.id) SetLastError(8);
-    return value.id;
-}
-
+#include "regions.h"
 // A device context has no clip region here. Removing it is always correct,
 // setting one is refused so that callers do not rely on it.
 int WIN(SelectClipRgn, 8) SelectClipRgn(u32 dc, u32 region) {
@@ -649,52 +610,6 @@ int WIN(EnumFontFamiliesExA, 20) EnumFontFamiliesExA(u32 dc, const void *font, v
     (void)font, (void)callback, (void)value, (void)flags;
     return context(dc) ? 1 : 0;
 }
-
-int WIN(SetRectRgn, 20) SetRectRgn(u32 h, int l, int t, int r, int b) {
-    enter_dc();
-    RectRegion *obj = lookup_region(h);
-    int ok = obj && region_bounds(obj->edges, l, t, r, b);
-    leave_dc();
-    return ok;
-}
-
-static int region_kind(const int *edges) {
-    return edges[0] == edges[2] || edges[1] == edges[3] ? 1 : 2;
-}
-
-int WIN(GetRgnBox, 8) GetRgnBox(u32 h, int *out) {
-    if (!out) return 0;
-    enter_dc();
-    RectRegion *obj = lookup_region(h);
-    int kind = obj ? region_kind(obj->edges) : 0;
-    if (obj) __builtin_memcpy(out, obj->edges, sizeof obj->edges);
-    leave_dc();
-    return kind;
-}
-
-int WIN(SetWindowRgn, 12) SetWindowRgn(u32 hwnd, u32 h, int redraw) {
-    if (!hwnd) { SetLastError(1400); return 0; }
-    u32 flags = 4 | (!!redraw << 1);
-    if (!h) return wxe_call(0x166, hwnd, flags, 0, 0);
-    enter_dc();
-    RectRegion *obj = lookup_region(h);
-    if (obj) obj->transferring = 1;
-    leave_dc();
-    if (!obj) { SetLastError(6); return 0; }
-    int ok = wxe_call(0x166, hwnd, flags | 1, U(obj->edges), 0);
-    enter_dc();
-    if (ok) obj->id = 0;
-    obj->transferring = 0;
-    leave_dc();
-    return ok;
-}
-
-int WIN(GetWindowRgn, 8) GetWindowRgn(u32 hwnd, u32 h) {
-    int edges[4];
-    if (!hwnd || !wxe_call(0x166, hwnd, 8, U(edges), 0)) return 0;
-    return SetRectRgn(h, edges[0], edges[1], edges[2], edges[3]) ? region_kind(edges) : 0;
-}
-
 // Logical palettes are per-DC selections even on true-color surfaces.
 typedef struct {
     u32 id, count;
@@ -765,8 +680,9 @@ u32 WIN(RealizePalette, 4) RealizePalette(u32 dc) {
 }
 
 static int delete_object(u32 h, u32 **tile) {
-    RectRegion *region = lookup_region(h);
+    Region *region = lookup_region(h);
     if (region) {
+        set_region(region, (Rect){0}, NULL, 0);
         region->id = 0;
         return 1;
     }
@@ -855,7 +771,6 @@ u32 wxe_font_message(u32 hwnd, u32 msg, u32 h) {
 }
 // One retained, top-down ARGB client area per WXE window, shared between
 // ordinary GDI and GDI+. Only the checked DIB service sees the final frame.
-void *malloc(size_t);
 typedef struct Canvas {
     struct Canvas *next;
     u32 window, width, height, *pixels;
@@ -1424,6 +1339,22 @@ u32 WIN(CreateDCW, 16) CreateDCW(const u16 *driver, const u16 *device, const u16
     (void)output;
     (void)mode;
     return display_dc(driver, device, 1);
+}
+
+// An information context answers questions about the display.
+u32 WIN(CreateICW, 16) CreateICW(const u16 *driver, const u16 *device, const u16 *output, const void *mode) {
+    return CreateDCW(driver, device, output, mode);
+}
+// No display driver offers private escapes.
+int WIN(DrawEscape, 16) DrawEscape(u32 dc, int escape, int bytes, const char *in) {
+    return (void)escape, (void)bytes, (void)in, context(dc), 0;
+}
+// Only left-to-right layout exists.
+u32 WIN(SetLayout, 8) SetLayout(u32 dc, u32 layout) {
+    if (!context(dc)) return UINT32_MAX;
+    if (!(layout & ~8u)) return 0; // LAYOUT_BITMAPORIENTATIONPRESERVED changes nothing
+    SetLastError(50);
+    return UINT32_MAX;
 }
 
 int WIN(GetStretchBltMode, 4) GetStretchBltMode(u32 dc) {

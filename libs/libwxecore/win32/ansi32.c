@@ -80,6 +80,41 @@ int WIN(PropVariantClear, 4) PropVariantClear(void *value) {
     return 0;
 }
 
+// Copy what PropVariantClear releases. The other types are those of a VARIANT.
+int WIN(PropVariantCopy, 8) PropVariantCopy(u32 *to, const u32 *from) {
+    void *__stdcall CoTaskMemAlloc(u32);
+    int __stdcall VariantCopy(void *, const void *);
+    if (!to || !from) return 0x80070057;
+    u32 at = 2, bytes = 0;
+    const u8 *data = PTR(from[2]);
+    switch (*(const u16 *)from) {
+    case 30: while (data && data[bytes++]) {} break; // LPSTR
+    case 31: // LPWSTR
+        while (data && ((const u16 *)data)[bytes++]) {}
+        bytes *= 2;
+        break;
+    case 72: bytes = data ? 16 : 0; break; // CLSID
+    case 65: // BLOB
+        at = 3;
+        data = PTR(from[3]);
+        bytes = data ? from[2] : 0;
+        break;
+    case 64: break; // FILETIME
+    default:
+        __builtin_memset(to, 0, 16);
+        return VariantCopy(to, from);
+    }
+    u32 copy[4] = {from[0], from[1], from[2], from[3]};
+    if (bytes) {
+        void *memory = CoTaskMemAlloc(bytes);
+        if (!memory) return 0x8007000e;
+        __builtin_memcpy(memory, data, bytes);
+        copy[at] = U(memory);
+    }
+    __builtin_memcpy(to, copy, sizeof copy);
+    return 0;
+}
+
 // Output goes to the native terminal as a stream. There is no screen buffer,
 // so these calls answer as they do for redirected handles.
 int WIN(AllocConsole, 0) AllocConsole(void) { return fail(50); }

@@ -141,7 +141,7 @@ u32 WIN(CreateBitmap, 20) CreateBitmap(u32 w, u32 h, u32 planes, u32 depth, cons
     return publish_bitmap(image);
 }
 
-static const u32 *wxe_bitmap_pixels(uintptr_t h, int *width, int *height, int *stride) {
+const u32 *wxe_bitmap_pixels(uintptr_t h, int *width, int *height, int *stride) {
     Icon *image = bitmap_ref(h, 0);
     if (!image) return NULL;
     *width = *stride = image->width;

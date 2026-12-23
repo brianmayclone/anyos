@@ -12,7 +12,6 @@ typedef struct {
     uint32_t *words;
 } Bitmap;
 
-#ifndef _M_IX86
 EXPORT void RtlInitializeBitMap(Bitmap *map, uint32_t *words, uint32_t size) { *map = (Bitmap){size, words}; }
 
 static void fill(Bitmap *map, uint32_t at, uint32_t count, int set) {
@@ -31,7 +30,6 @@ EXPORT void RtlSetBits(Bitmap *map, uint32_t at, uint32_t count) { fill(map, at,
 EXPORT void RtlClearBits(Bitmap *map, uint32_t at, uint32_t count) { fill(map, at, count, 0); }
 EXPORT void RtlSetAllBits(Bitmap *map) { fill(map, 0, map->size, 1); }
 EXPORT void RtlClearAllBits(Bitmap *map) { fill(map, 0, map->size, 0); }
-#endif
 
 EXPORT uint32_t RtlNumberOfSetBits(const Bitmap *map) {
     uint32_t total = 0;
@@ -65,7 +63,6 @@ EXPORT uint32_t RtlFindNextForwardRunClear(const Bitmap *map, uint32_t from, uin
     return advance(map, first, 0) - first;
 }
 
-#ifndef _M_IX86
 // The first run of `count` clear bits at or after the byte of `hint`, then
 // from the start. A search for no bits succeeds at the hint itself.
 EXPORT uint32_t RtlFindClearBits(const Bitmap *map, uint32_t count, uint32_t hint) {
@@ -84,4 +81,3 @@ EXPORT uint32_t RtlFindClearBitsAndSet(Bitmap *map, uint32_t count, uint32_t hin
     if (at != ~0u) fill(map, at, count, 1);
     return at;
 }
-#endif

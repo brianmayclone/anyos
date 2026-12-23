@@ -160,6 +160,20 @@ RegisterTraceGuidsA(Control cb, void *context, const Guid *id, u32 count, TraceC
 }
 u32 WIN(UnregisterTraceGuids, 8) UnregisterTraceGuids(Handle h) { return unregister_provider(h, 1); }
 
+// A control callback asks for the session that enables its provider. No
+// session exists, so there is neither a logger nor anything to trace.
+uint64_t WIN(GetTraceLoggerHandle, 4) GetTraceLoggerHandle(const void *header) {
+    (void)header;
+    SetLastError(6);
+    return UINT64_MAX;
+}
+u32 WIN(GetTraceEnableFlags, 8) GetTraceEnableFlags(uint64_t session) { return (void)session, SetLastError(6), 0; }
+u8 WIN(GetTraceEnableLevel, 8) GetTraceEnableLevel(uint64_t session) { return (void)session, SetLastError(6), 0; }
+u32 WIN(TraceEvent, 12) TraceEvent(uint64_t session, const void *event) { return (void)session, (void)event, 6; }
+__declspec(dllexport) u32 TraceMessage(uint64_t session, u32 flags, const Guid *id, u16 number, ...) {
+    return (void)session, (void)flags, (void)id, (void)number, 6;
+}
+
 u32 WIN(EventSetInformation, 20) EventSetInformation(Handle h, u32 kind, const u8 *value, u32 n) {
     if (kind != 2)
         return 50; // EventProviderSetTraits

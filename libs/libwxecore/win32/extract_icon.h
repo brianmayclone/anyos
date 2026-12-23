@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Icons of a program, library or .ico file on disk. The file is only read,
 // never loaded, so its architecture does not matter.
+#ifndef _M_IX86
 DISPATCH_IMPORT uintptr_t CreateFileW(const u16 *, u32, u32, const void *, u32, u32, uintptr_t);
 DISPATCH_IMPORT int GetFileSizeEx(uintptr_t, int64_t *);
 DISPATCH_IMPORT int ReadFile(uintptr_t, void *, u32, u32 *, void *);
 DISPATCH_IMPORT int CloseHandle(uintptr_t);
+#endif
 
 typedef struct {
     u8 *bytes;
@@ -134,7 +136,7 @@ static uintptr_t file_icon64(const IconFile *f, int index, u32 w, u32 h) {
 
 // Returns the number of icons of the file if no icon is requested, otherwise
 // the number of extracted ones. A negative index names a resource id.
-__declspec(dllexport) u32 ExtractIconExW(const u16 *name, int index, uintptr_t *large, uintptr_t *small, u32 count) {
+u32 WIN(ExtractIconExW, 20) ExtractIconExW(const u16 *name, int index, uintptr_t *large, uintptr_t *small, u32 count) {
     IconFile f;
     if (!name) {
         SetLastError(87);
@@ -158,12 +160,12 @@ __declspec(dllexport) u32 ExtractIconExW(const u16 *name, int index, uintptr_t *
     free(f.bytes);
     return result;
 }
-__declspec(dllexport) u32 ExtractIconExA(const char *name, int index, uintptr_t *large, uintptr_t *small, u32 count) {
+u32 WIN(ExtractIconExA, 20) ExtractIconExA(const char *name, int index, uintptr_t *large, uintptr_t *small, u32 count) {
     u16 path[520];
     if (!name || !MultiByteToWideChar(0, 0, name, -1, path, 520)) return UINT32_MAX;
     return ExtractIconExW(path, index, large, small, count);
 }
-__declspec(dllexport) uintptr_t ExtractIconW(uintptr_t instance, const u16 *name, u32 index) {
+uintptr_t WIN(ExtractIconW, 12) ExtractIconW(uintptr_t instance, const u16 *name, u32 index) {
     (void)instance;
     if (index == UINT32_MAX) {
         u32 count = ExtractIconExW(name, -1, NULL, NULL, 0);

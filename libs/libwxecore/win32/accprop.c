@@ -11,6 +11,10 @@ void *__stdcall CoTaskMemAlloc(size_t);
 u32 __stdcall GetCurrentProcessId(void);
 #ifdef _M_X64
 #define WIN(name, bytes) __declspec(dllexport)
+#define COM_CALL
+#else
+#define COM_CALL __stdcall
+#endif
 
 // WXE exposes process-local MSAA properties but does not yet support UIA
 // event subscriptions. An MSAA property reader is not a UIA listener.
@@ -21,7 +25,7 @@ int WIN(UiaClientsAreListening, 0) UiaClientsAreListening(void) {
 // Two values with an identity and nothing else: a provider returns them for
 // "differs within the range" and "not supported". They live forever.
 typedef struct { const void *const *methods; } UiaReserved;
-static u32 reserved_query(UiaReserved *o, const u32 *iid, void **out) {
+static u32 COM_CALL reserved_query(UiaReserved *o, const u32 *iid, void **out) {
     if (!out) return 0x80004003u;
     *out = NULL;
     if (!iid) return 0x80070057u;
@@ -29,7 +33,7 @@ static u32 reserved_query(UiaReserved *o, const u32 *iid, void **out) {
     *out = o;
     return 0;
 }
-static u32 reserved_count(UiaReserved *o) { (void)o; return 1; }
+static u32 COM_CALL reserved_count(UiaReserved *o) { (void)o; return 1; }
 static const void *const reserved_methods[] = {reserved_query, reserved_count, reserved_count};
 static UiaReserved uia_mixed = {reserved_methods}, uia_unsupported = {reserved_methods};
 u32 WIN(UiaGetReservedMixedAttributeValue, 4) UiaGetReservedMixedAttributeValue(void **out) {
@@ -42,7 +46,6 @@ u32 WIN(UiaGetReservedNotSupportedValue, 4) UiaGetReservedNotSupportedValue(void
     *out = &uia_unsupported;
     return 0;
 }
-#endif
 
 enum {
     POINTER = 0x80004003u, INVALID = 0x80070057u, UNSUPPORTED = 0x80004001u,

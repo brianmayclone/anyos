@@ -1066,7 +1066,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "iphlpapi.dll") || equals(name, "winhttp.dll") || equals(name, "secur32.dll") || equals(name, "normaliz.dll") ||
          equals(name, "rpcrt4.dll") ||
          equals(name, "imm32.dll") || equals(name, "version.dll") || equals(name, "comctl32.dll") ||
-         equals(name, "winmm.dll") || equals(name, "d3d9.dll") || equals(name, "dwrite.dll") || equals(name, "ddraw.dll") || equals(name, "dsound.dll") || equals(name, "dinput8.dll") || equals(name, "dxgi.dll") || equals(name, "cfgmgr32.dll") || equals(name, "avifil32.dll") || equals(name, "dpnhpast.dll") ||
+         equals(name, "winmm.dll") || equals(name, "d3d9.dll") || equals(name, "dwrite.dll") || equals(name, "dwmapi.dll") || equals(name, "uxtheme.dll") || equals(name, "windowscodecs.dll") || equals(name, "uiautomationcore.dll") || equals(name, "ddraw.dll") || equals(name, "dsound.dll") || equals(name, "dinput8.dll") || equals(name, "dxgi.dll") || equals(name, "cfgmgr32.dll") || equals(name, "avifil32.dll") || equals(name, "dpnhpast.dll") ||
          equals(name, "atlthunk.dll") || equals(name, "riched20.dll") || equals(name, "gdiplus.dll") ||
          equals(name, "shlwapi.dll") || equals(name, "shcore.dll") ||
          equals(name, "api-ms-win-shcore-scaling-l1-1-1.dll") ||
@@ -1725,6 +1725,19 @@ u32 WIN(GetProcessDpiAwareness, 8) GetProcessDpiAwareness(u32 process, int *awar
 }
 u32 WIN(GetDpiForSystem, 0) GetDpiForSystem(void) { return wxe_call(0x13e, 0, 0, 0, 0); }
 u32 WIN(GetDpiForWindow, 4) GetDpiForWindow(u32 window) { return wxe_call(0x13f, window, 0, 0, 0); }
+int WIN(GetThreadDpiAwarenessContext, 0) GetThreadDpiAwarenessContext(void) { return wxe_call(0x169, 0, 0, 0, 0); }
+int WIN(SetThreadDpiAwarenessContext, 4) SetThreadDpiAwarenessContext(int context) {
+    return wxe_call(0x16a, (u32)context, 0, 0, 0);
+}
+// Contexts can be inspected even when the per-monitor or GDI-scaled mode
+// cannot be selected.
+int WIN(GetAwarenessFromDpiAwarenessContext, 4) GetAwarenessFromDpiAwarenessContext(int context) {
+    static const signed char awareness[] = {0, 1, 2, 2, 0}; // -1 to -5
+    return context <= -1 && context >= -5 ? awareness[-1 - context] : -1;
+}
+int WIN(AreDpiAwarenessContextsEqual, 8) AreDpiAwarenessContextsEqual(int a, int b) {
+    return a == b && GetAwarenessFromDpiAwarenessContext(a) != -1;
+}
 // Same effective double-click interval as libanyui and PE32+.
 u32 WIN(GetDoubleClickTime, 0) GetDoubleClickTime(void) { return 400; }
 u32 WIN(PowerDeterminePlatformRole, 0) PowerDeterminePlatformRole(void) {
@@ -2124,9 +2137,18 @@ u32 *WIN(InterlockedFlushSList, 4) InterlockedFlushSList(uint64_t *head) {
     }
     return NULL;
 }
+u32 *WIN(RtlInterlockedFlushSList, 4) RtlInterlockedFlushSList(uint64_t *head) { return InterlockedFlushSList(head); }
 u16 WIN(QueryDepthSList, 4) QueryDepthSList(const uint64_t *head) {
     return (u16)(__atomic_load_n(head, __ATOMIC_ACQUIRE) >> 32);
 }
+
+// No kernel debugger is attached that could print or answer.
+CRT u32 DbgPrintEx(u32 component, u32 level, const char *format, ...) { return (void)component, (void)level, (void)format, 0; }
+u32 WIN(DbgPrompt, 12) DbgPrompt(const char *prompt, char *out, u32 bytes) {
+    if (out && bytes) *out = 0;
+    return (void)prompt, 0;
+}
+void WIN(DbgBreakPoint, 0) DbgBreakPoint(void) { __debugbreak(); }
 
 CRT int strncmp(const char *a, const char *b, size_t n) {
     while (n && *a && *a == *b) {

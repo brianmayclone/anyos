@@ -146,16 +146,18 @@ int WIN(VerifyVersionInfoW, 16) VerifyVersionInfoW(const u32 *other, u32 fields,
     return !error;
 }
 
-#ifndef _M_IX86
 // Unlike the function above this one ignores what the program's manifest says.
+#ifdef _M_IX86
+u32 __stdcall RtlGetVersion(u32 *);
+#else
 __declspec(dllimport) u32 RtlGetVersion(u32 *);
+#endif
 u32 WIN(RtlVerifyVersionInfo, 16) RtlVerifyVersionInfo(const u32 *other, u32 fields, uint64_t mask) {
     u32 current[71] = {sizeof(current)};
     int valid = other && *other == sizeof(current) && fields && fields <= 255 && !RtlGetVersion(current);
     u32 error = valid ? verify_version(current, other, fields, mask) : 87;
     return !error ? 0 : error == 1150 ? 0xc0000059u : 0xc000000du;
 }
-#endif
 
 int WIN(VerifyVersionInfoA, 16) VerifyVersionInfoA(const u32 *other, u32 fields, uint64_t mask) {
     if (!other || *other != 156) {

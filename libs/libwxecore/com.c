@@ -172,9 +172,9 @@ static const Guid file_open_class = {{0x9c,0x5a,0x1c,0xdc,0x8a,0xe8,0xde,0x4d,
 static const Guid file_save_class = {{0xf3,0xe2,0xb4,0xc0,0x21,0xba,0x73,0x47,
                                       0x8d,0xba,0x33,0x5e,0xc9,0x46,0xeb,0x8b}};
 static uint32_t file_dialog_factory(const Guid *, void **, int);
+#endif
 static const Guid wic_class = {{0x62,0xf2,0xca,0xca,0x70,0x93,0x15,0x46,0xa1,0x3b,0x9f,0x55,0x39,0xda,0x4c,0x0a}};
 uint32_t wxe_wic_factory(const uint8_t *, void **);
-#endif
 uint32_t wxe_xsl_factory(const uint8_t *, void **);
 uint32_t wxe_xml_schema_factory(const uint8_t *, void **);
 uint32_t wxe_xml_factory(const uint8_t *, void **, int, int);
@@ -761,11 +761,11 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return file_dialog_factory(iid, out, 0);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &file_save_class))
         return file_dialog_factory(iid, out, 1);
-    if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &wic_class))
-        return wxe_wic_factory(iid->bytes, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_mlang_class(id))
         return wxe_mlang_factory(iid, out);
 #endif
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &wic_class))
+        return wxe_wic_factory(iid->bytes, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &options_class))
         return options_make(options_factory, iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &taskbar_class))

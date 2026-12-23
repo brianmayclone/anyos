@@ -123,7 +123,6 @@ u32 WIN(GetRegisteredRawInputDevices, 12) GetRegisteredRawInputDevices(RawDevice
     return n;
 }
 
-#ifndef _M_IX86
 // anyOS merges all pointers and all keyboards into one device each.
 enum { RAW_MOUSE = 1, RAW_KEYBOARD = 2 };
 typedef struct { uintptr_t device; u32 type; } RawDeviceEntry;
@@ -165,7 +164,6 @@ u32 WIN(GetRawInputDeviceInfoW, 16) GetRawInputDeviceInfoW(uintptr_t device, u32
     __builtin_memcpy(out, data, bytes);
     return need;
 }
-#endif
 
 static RawSlot *raw_slot(uintptr_t token) {
     RawSlot *s = &raw_slots[token & 1023];

@@ -131,6 +131,7 @@ pub fn build() {
         "gdi",
         "d3d9_32",
         "dwrite32",
+        "wic",
         "ddraw",
         "dsound32",
         "quartz",
@@ -202,7 +203,7 @@ pub fn build() {
                     "-c",
                 ])
                 // COM methods and client callbacks are __stdcall throughout.
-                .args((unit == "dwrite32").then_some("-mrtd"))
+                .args(matches!(unit, "dwrite32" | "wic").then_some("-mrtd"))
                 .arg("-I")
                 .arg(&dir)
                 .arg(format!("-I{bear}/inc"))
@@ -210,7 +211,7 @@ pub fn build() {
                 .arg(
                     if matches!(
                         unit,
-                        "com" | "apartment" | "once" | "rtl_bitmap" | "strings" | "aligned" | "services" | "registry" | "msi" | "ws2_32"
+                        "com" | "wic" | "apartment" | "once" | "rtl_bitmap" | "strings" | "aligned" | "services" | "registry" | "msi" | "ws2_32"
                     ) {
                         format!("{unit}.c")
                     } else {
@@ -293,6 +294,7 @@ pub fn build() {
                 "gdi32.obj",
                 "d3d9_3232.obj",
                 "dwrite3232.obj",
+                "wic32.obj",
                 "ddraw32.obj",
                 "dsound3232.obj",
                 "quartz32.obj",
@@ -430,6 +432,13 @@ pub fn build() {
                 "nt_string32.obj",
                 "nt_avl32.obj",
                 "rtl_bitmap32.obj",
+                "/export:RtlInitializeBitMap=_RtlInitializeBitMap@12",
+                "/export:RtlSetBits=_RtlSetBits@12",
+                "/export:RtlClearBits=_RtlClearBits@12",
+                "/export:RtlSetAllBits=_RtlSetAllBits@4",
+                "/export:RtlClearAllBits=_RtlClearAllBits@4",
+                "/export:RtlFindClearBits=_RtlFindClearBits@12",
+                "/export:RtlFindClearBitsAndSet=_RtlFindClearBitsAndSet@12",
                 "/export:RtlNumberOfSetBits=_RtlNumberOfSetBits@4",
                 "/export:RtlFindNextForwardRunClear=_RtlFindNextForwardRunClear@12",
                 "/export:InitOnceBeginInitialize=_InitOnceBeginInitialize@16",

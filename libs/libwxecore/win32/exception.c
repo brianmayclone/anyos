@@ -48,6 +48,10 @@ static void report_context(const Record *r, const Context *c) {
     u32 low = DWORD(teb() + 8), high = DWORD(teb() + 4), frame = c->ebp;
     u32 values[12] = {c->eip, r->count > 1 ? r->args[1] : 0};
     unsigned count = 2;
+    // A call to an empty address has not built a frame. Its return address is
+    // still on top of the stack.
+    if (c->eip < 0x10000 && !(c->esp & 3) && c->esp >= low && c->esp < high)
+        values[count++] = DWORD(c->esp);
     while (count < 12 && !(frame & 3) && frame >= low && high >= 8 && frame <= high - 8) {
         values[count++] = DWORD(frame + 4);
         u32 outer = DWORD(frame);
@@ -351,4 +355,24 @@ CRT int __cdecl _except_handler3(Record *record, Frame *registration, Context *c
         level = s->parent;
     }
     return 1; // ExceptionContinueSearch
+}
+
+// Follow the frame pointers, as i386 programs carry no unwind tables. Code
+// without a frame pointer hides its caller. Every link must lead further up
+// the stack of this thread.
+u16 WIN(RtlCaptureStackBackTrace, 16) RtlCaptureStackBackTrace(u32 skip, u32 count, void **frames, u32 *hash) {
+    const u32 *frame = __builtin_frame_address(0);
+    u32 high = DWORD(teb() + 4), low = U(frame), used = 0, sum = 0;
+    while (frames && used < count && used < 0xffff && !(U(frame) & 3) && U(frame) >= low && U(frame) < high - 8) {
+        if (!frame[1]) break;
+        if (skip) --skip;
+        else {
+            sum += frame[1];
+            frames[used++] = PTR(frame[1]);
+        }
+        low = U(frame + 2);
+        frame = PTR(frame[0]);
+    }
+    if (hash) *hash = sum;
+    return (u16)used;
 }

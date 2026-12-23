@@ -110,6 +110,6 @@ static Hr stream_clone(WicStream *s, WicStream **out) {
 }
 static const void *const stream_methods[] = {
     stream_query, retain, release, stream_read, stream_write, stream_seek,
-    stream_resize, unsupported, stream_commit, unsupported, unsupported,
-    unsupported, stream_stat, stream_clone, unsupported, unsupported, stream_init, unsupported
+    stream_resize, NO(6), stream_commit, NO(1), NO(6),
+    NO(6), stream_stat, stream_clone, NO(2), NO(3), stream_init, NO(6)
 };

@@ -327,11 +327,18 @@ u32 WIN(GetWindowThreadProcessId, 8) GetWindowThreadProcessId(uintptr_t, u32 *);
 #include "window64.h"
 #include "dialog64.h"
 #include "controls64.h"
+#include "dwm.h"
+#include "uxtheme.h"
 #include "device_notify.h"
 #include "accelerator64.h"
 #include "modeless64.h"
 #include "toolbar64.h"
 static int mdi_show(uintptr_t, int);
+#else
+int __stdcall GetWindowRect(uintptr_t, void *);
+int __stdcall IsWindow(uintptr_t);
+#include "dwm.h"
+#include "uxtheme.h"
 #endif
 
 #ifdef _M_IX86
@@ -1030,12 +1037,14 @@ static void confine_mouse(uint64_t *event) {
 #include "user_timers.h"
 #ifdef _M_X64
 int WIN(PostMessageW,16) PostMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
+#else
+int __stdcall PostMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
+u32 __stdcall GetWindowThreadProcessId(uintptr_t, u32 *);
+int __stdcall GetClientRect(uintptr_t, void *);
+#endif
 #include "mouse_tracking.h"
-#endif
 static void discard(u32 tid, uintptr_t h) {
-#ifdef _M_X64
     discard_tracking(tid,h);
-#endif
     discard_user_timers(tid, h);
     u32 keep = 0;
     for (u32 i = 0; i < count; i++)
@@ -1044,7 +1053,9 @@ static void discard(u32 tid, uintptr_t h) {
     count = keep;
 }
 #ifdef _M_IX86
+static void power_release_window(uintptr_t);
 static void release_owner(Owner *owner) {
+    power_release_window(owner->h);
     raw_destroy(owner->h);
     if (owner->resource_bitmap)
         wxe_delete_bitmap(owner->resource_bitmap);
@@ -1626,12 +1637,10 @@ static int root_zoom(uintptr_t h, int zoomed) {
 enum { POLL_ERROR = -1, POLL_IDLE, POLL_STAGED, POLL_PAINT };
 static int poll_native(uintptr_t painting) {
     enter();
-#ifdef _M_X64
     if (poll_tracking()) {
         leave();
         return POLL_STAGED;
     }
-#endif
     if (count + reserved == LIMIT) {
         leave();
         return POLL_ERROR;
@@ -1725,11 +1734,11 @@ static int poll_native(uintptr_t painting) {
             }
         }
     }
+#endif
     if (trackers && msg >= 0x200 && msg <= 0x209) {
         unsigned i = queue_slot(me());
         if (i < THREADS && tracking[i].tid) tracking[i].buttons = (u16)event[2];
     }
-#endif
     if (msg == 0x024d && !permits_touch_test((uintptr_t)event[0])) {
         leave();
         return POLL_STAGED;
@@ -2417,4 +2426,5 @@ int WIN(ExitWindowsEx, 8) ExitWindowsEx(u32 flags, u32 reason) {
     (void)flags; (void)reason;
     return fail(1314);
 }
+#include "window_misc32.h"
 #endif

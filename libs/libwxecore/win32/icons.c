@@ -86,7 +86,7 @@ static uintptr_t publish(Icon *i, uintptr_t group) {
 }
 
 #ifdef _M_IX86
-static const u32 *wxe_bitmap_pixels(uintptr_t, int *, int *, int *);
+const u32 *wxe_bitmap_pixels(uintptr_t, int *, int *, int *);
 u32 __stdcall CreateBitmap(u32, u32, u32, u32, const u8 *);
 int __stdcall DeleteObject(u32);
 #else
@@ -721,9 +721,8 @@ static u32 load_file_icon(const u16 *name, int w, int h, u32 flags) {
     }
     return publish(image, 0);
 }
-#else
-#include "extract_icon.h"
 #endif
+#include "extract_icon.h"
 uintptr_t WIN(LoadImageW, 24) LoadImageW(uintptr_t module, const u16 *name, u32 kind, int w, int h, u32 flags) {
 #ifdef _M_IX86
     if (kind == 1 && (flags & 0x10))

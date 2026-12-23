@@ -86,18 +86,17 @@ static uint32_t reserve_slot(uint32_t *target, void (API *destructor)(void *)) {
     return index;
 }
 
-#ifdef _WIN64
 // IMessageFilter belongs to one STA. Direct calls within that apartment
 // do not need dispatch arbitration. WXE has no remote COM transport.
 typedef struct {
     void *query;
-    uint32_t (*add_ref)(void *);
-    uint32_t (*release)(void *);
+    uint32_t (API *add_ref)(void *);
+    uint32_t (API *release)(void *);
 } FilterMethods;
 typedef struct { const FilterMethods *methods; } ApartmentUnknown;
 static uint32_t filter_slot = UINT32_MAX;
 
-static void drop_filter(void *value) {
+static void API drop_filter(void *value) {
     ApartmentUnknown *filter = value;
     if (filter)
         filter->methods->release(filter);
@@ -114,9 +113,9 @@ typedef struct DropRegistration {
 static uint32_t drop_slot = UINT32_MAX;
 extern void *calloc(size_t, size_t);
 extern void free(void *);
-uint32_t GetWindowThreadProcessId(uintptr_t, uint32_t *);
+uint32_t API GetWindowThreadProcessId(uintptr_t, uint32_t *);
 
-static void release_targets(void *list) {
+static void API release_targets(void *list) {
     DropRegistration *entry = list;
     while (entry) {
         DropRegistration *next = entry->next;
@@ -200,7 +199,6 @@ CoRegisterMessageFilter(ApartmentUnknown *filter, ApartmentUnknown **previous) {
         drop_filter(old);
     return 0;
 }
-#endif
 
 // Only the owning thread changes its nesting depth. Other threads may
 // inspect the ID to distinguish disabled cancellation from an idle caller.
@@ -406,19 +404,17 @@ void WIN(CoUninitialize, 0) CoUninitialize(void) {
     } else if (FlsSetValue(index, NULL)) {
 #ifdef _WIN64
         publish_apartment(0, 0);
+#endif
         uint32_t filters = __atomic_load_n(&filter_slot, __ATOMIC_ACQUIRE);
         if (filters != UINT32_MAX) {
             ApartmentUnknown *filter = FlsGetValue(filters);
             if (filter && FlsSetValue(filters, NULL))
                 drop_filter(filter);
         }
-#endif
         uint32_t ole = __atomic_load_n(&ole_depth, __ATOMIC_ACQUIRE);
         if (ole != UINT32_MAX)
             FlsSetValue(ole, NULL);
-#ifdef _WIN64
         clear_targets();
-#endif
         reset_caller();
         release((void *)state);
     }
@@ -447,9 +443,7 @@ void WIN(OleUninitialize, 0) OleUninitialize(void) {
         return;
     uintptr_t depth = (uintptr_t)FlsGetValue(index);
     if (depth && FlsSetValue(index, (void *)(depth - 1))) {
-#ifdef _WIN64
         if (depth == 1) clear_targets();
-#endif
         CoUninitialize();
     }
 }

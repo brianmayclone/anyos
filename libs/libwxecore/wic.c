@@ -25,9 +25,21 @@ typedef struct {
 } Lock;
 typedef struct { Object base; Bitmap *frame; } Decoder;
 
-__declspec(dllimport) uintptr_t GetProcessHeap(void);
-__declspec(dllimport) void *HeapAlloc(uintptr_t, unsigned, size_t);
-__declspec(dllimport) int HeapFree(uintptr_t, unsigned, void *);
+// The PE32 unit is built with -mrtd, so that all methods are __stdcall and
+// remove their arguments. A method without an implementation must then know
+// how many 32-bit words it receives, counting the object.
+#ifdef _M_IX86
+#define IMPORT extern
+#define NATIVE __cdecl
+#define WIC_EXPORT(name, bytes) __pragma(comment(linker, "/export:" #name "=_" #name "@" #bytes))
+#else
+#define IMPORT __declspec(dllimport)
+#define NATIVE
+#define WIC_EXPORT(name, bytes) __declspec(dllexport)
+#endif
+IMPORT uintptr_t GetProcessHeap(void);
+IMPORT void *HeapAlloc(uintptr_t, unsigned, size_t);
+IMPORT int HeapFree(uintptr_t, unsigned, void *);
 
 enum {
     POINTER = 0x80004003u, INVALID = 0x80070057u, NO_INTERFACE = 0x80004002u,
@@ -94,6 +106,7 @@ static unsigned release(Object *o) {
     return 0;
 }
 static int stage_id(Object *, const Guid *);
+static int info_id(Object *, const Guid *);
 static Hr query(Object *o, const Guid *id, void **out) {
     if (!out) return POINTER;
     *out = NULL;
@@ -102,7 +115,7 @@ static Hr query(Object *o, const Guid *id, void **out) {
         !(o->v == bitmap_methods && (wic_id(id, 0x120) || wic_id(id, 0x121))) &&
         !(o->v == decoder_methods && same(id, &decoder_id)) &&
         !(o->v == frame_methods && (wic_id(id, 0x120) || same(id, &frame_id))) &&
-        !(o->v == lock_methods && wic_id(id, 0x123)) && !stage_id(o, id)) return NO_INTERFACE;
+        !(o->v == lock_methods && wic_id(id, 0x123)) && !stage_id(o, id) && !info_id(o, id)) return NO_INTERFACE;
     retain(o);
     *out = o;
     return 0;
@@ -111,7 +124,31 @@ static Hr unsupported(void) {
     GFX_COUNT(GS_WIC_UNSUPPORTED);
     return 0x80004001u;
 }
-static Hr palette(void) { return 0x88982f45u; }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-parameter"
+#ifdef _M_IX86
+typedef uint32_t W;
+static Hr no1(W a) { return unsupported(); }
+static Hr no2(W a, W b) { return unsupported(); }
+static Hr no3(W a, W b, W c) { return unsupported(); }
+static Hr no4(W a, W b, W c, W d) { return unsupported(); }
+static Hr no5(W a, W b, W c, W d, W e) { return unsupported(); }
+static Hr no6(W a, W b, W c, W d, W e, W f) { return unsupported(); }
+static Hr no7(W a, W b, W c, W d, W e, W f, W g) { return unsupported(); }
+#define NO(n) no##n
+#else
+#define NO(n) unsupported
+#endif
+static Hr palette(Object *o, void *out) { return 0x88982f45u; }
+// What a file without the optional parts reports.
+static Hr no_thumbnail(Object *o, void **out) { return 0x88982f44u; }
+static Hr no_metadata(Object *o, void **out) { return 0x88982f81u; }
+static Hr no_contexts(Object *o, unsigned count, void **contexts, unsigned *actual) {
+    if (!actual) return INVALID;
+    *actual = 0;
+    return 0;
+}
+#pragma clang diagnostic pop
 static Hr size(Bitmap *b, unsigned *w, unsigned *h) {
     if (!w || !h) return POINTER;
     *w = b->width; *h = b->height;
@@ -279,7 +316,7 @@ static Hr from_source(Object *f, Object *source, unsigned cache, Bitmap **out) {
     return convert(source,NULL,cache,out);
 }
 static const void *const bitmap_methods[] = {
-    query, retain, release, size, format, dpi, palette, copy, lock_bitmap, unsupported, set_dpi
+    query, retain, release, size, format, dpi, palette, copy, lock_bitmap, NO(2), set_dpi
 };
 #include "wic_transform.h"
 static const void *const lock_methods[] = {
@@ -287,9 +324,9 @@ static const void *const lock_methods[] = {
 };
 // Use the same bounded stream reader and PNG implementation as GDI+.
 // Only publish an immutable frame after the complete image has decoded.
-int wxe_read_image(void *, uint8_t **, unsigned *);
-int wxe_png(const uint8_t *, unsigned, unsigned, unsigned *, unsigned *, unsigned **);
-void free(void *);
+int NATIVE wxe_read_image(void *, uint8_t **, unsigned *);
+int NATIVE wxe_png(const uint8_t *, unsigned, unsigned, unsigned *, unsigned *, unsigned **);
+void NATIVE free(void *);
 static Hr decoder_from_stream(Object *f, void *stream, const Guid *vendor, unsigned cache,
                               Decoder **out) {
     static const Guid microsoft = {0xf0e749ca,0xedef,0x4589,{0xa7,0x3a,0xee,0x0e,0x62,0x6a,0x2a,0x2b}};
@@ -338,15 +375,16 @@ static Hr get_frame(Decoder *decoder, unsigned index, Bitmap **out) {
     *out = decoder->frame;
     return 0;
 }
+#include "wic_info.h"
 static const void *const decoder_methods[] = {
-    query, retain, release, unsupported, unsupported, container_format, unsupported,
-    palette, unsupported, unsupported, unsupported, unsupported, frame_count, get_frame
+    query, retain, release, NO(3), NO(3), container_format, decoder_info,
+    palette, no_metadata, no_metadata, no_contexts, no_thumbnail, frame_count, get_frame
 };
 static const void *const frame_methods[] = {
-    query, retain, release, size, format, dpi, palette, copy, unsupported, unsupported, unsupported
+    query, retain, release, size, format, dpi, palette, copy, no_metadata, no_contexts, no_thumbnail
 };
 // GDI exposes its logical first row and a signed pitch in pixels.
-extern const uint32_t *wxe_bitmap_pixels(uintptr_t, int *, int *, int *);
+extern const uint32_t *NATIVE wxe_bitmap_pixels(uintptr_t, int *, int *, int *);
 static Hr from_hbitmap(Object *factory, uintptr_t handle, uintptr_t palette_handle,
                        unsigned alpha, Bitmap **out) {
     if (!out) return POINTER;
@@ -379,21 +417,19 @@ UNSUPPORTED_WIC(no_palette, GS_WIC_PALETTE)
 UNSUPPORTED_WIC(no_color, GS_WIC_COLOR)
 UNSUPPORTED_WIC(no_hicon, GS_WIC_HICON)
 #undef UNSUPPORTED_WIC
-#define MISSING(method) method
+#define MISSING(method, n) method
 #else
-#define MISSING(method) unsupported
+#define MISSING(method, n) NO(n)
 #endif
-#define U unsupported
 static const void *const factory_methods[] = {
     query, retain, release,
-    U, decoder_from_stream, U, U, U, U, MISSING(no_palette), converter,
-    scaler, clipper, U, stream_create,
-    MISSING(no_color), MISSING(no_color),
-    bitmap, from_source, U, from_memory, from_hbitmap, MISSING(no_hicon), U, U, U, U, U
+    NO(6), decoder_from_stream, NO(5), component_info, NO(4), NO(4), MISSING(no_palette, 2), converter,
+    scaler, clipper, NO(2), stream_create,
+    MISSING(no_color, 2), MISSING(no_color, 2),
+    bitmap, from_source, NO(7), from_memory, from_hbitmap, MISSING(no_hicon, 3), NO(4), NO(3), NO(3), NO(4), NO(4)
 };
 #undef MISSING
-#undef U
-__declspec(dllexport) Hr WICCreateImagingFactory_Proxy(unsigned version, Object **out) {
+WIC_EXPORT(WICCreateImagingFactory_Proxy, 8) Hr WICCreateImagingFactory_Proxy(unsigned version, Object **out) {
     if (!out) return POINTER;
     *out = NULL;
     GFX_COUNT(GS_WIC_FACTORY);
@@ -401,7 +437,7 @@ __declspec(dllexport) Hr WICCreateImagingFactory_Proxy(unsigned version, Object 
     *out = create(factory_methods,sizeof(Object));
     return *out ? 0 : MEMORY;
 }
-__declspec(dllexport) Hr WICConvertBitmapSource(const Guid *dest, Object *source, Bitmap **out) {
+WIC_EXPORT(WICConvertBitmapSource, 12) Hr WICConvertBitmapSource(const Guid *dest, Object *source, Bitmap **out) {
     if (!out) return POINTER;
     *out = NULL;
     if (!source || !dest) return INVALID;
@@ -444,7 +480,7 @@ static Hr class_lock(Object *o, int lock) {
     (void)o; (void)lock;
     return 0; // resident WXE COM runtime
 }
-Hr wxe_wic_factory(const uint8_t *iid, void **out) {
+Hr NATIVE wxe_wic_factory(const uint8_t *iid, void **out) {
     static const void *const methods[] = {class_query, retain, release, class_create, class_lock};
     Object *o = create(methods, sizeof *o);
     if (!o) return MEMORY;
@@ -454,3 +490,4 @@ Hr wxe_wic_factory(const uint8_t *iid, void **out) {
     release(o);
     return hr;
 }
+#include "wic_proxies.h"
