@@ -146,6 +146,12 @@ static int test_temporary_keys(void) {
         return 227;
     if (RegGetValueW(key, child, L"Number", 16, &kind, &value, &bytes) || value != 20)
         return 228;
+    // Everything at once, as MAPI asks for its profiles
+    char class_name[8] = "x";
+    unsigned all[8] = {sizeof class_name, 9, 9, 9, 9, 9, 9, 9}, written[2];
+    if (RegQueryInfoKeyA(key, class_name, all, NULL, all + 1, all + 2, all + 3, all + 4, all + 5, all + 6, all + 7, written) ||
+        class_name[0] || all[0] || all[3] || all[7])
+        return 229;
     if (RegQueryInfoKeyW(key, NULL, NULL, NULL, &children, NULL, NULL, NULL, NULL, NULL, NULL, NULL) ||
         children != 1 || RegEnumKeyExW(key, 0, name, &n, NULL, NULL, NULL, stamp) ||
         n != 9 || name[0] != 'T' || name[8] != 'Y' || name[9])
@@ -225,7 +231,7 @@ static int test_inventory(void) {
         cls[0] != 45 || n ||
         RegQueryInfoKeyW(key, cls, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL) != 87 ||
         RegQueryInfoKeyW(key, NULL, NULL, &n, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL) != 87 ||
-        RegQueryInfoKeyW(key, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &n, NULL) != 50)
+        RegQueryInfoKeyW(key, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &n, NULL) || n)
         return 131;
     if (RegDeleteValueW(key, name) ||
         RegQueryInfoKeyW(key, NULL, NULL, NULL, NULL, NULL, NULL, &values, &max_name, &max_data, NULL, NULL) ||

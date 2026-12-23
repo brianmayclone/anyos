@@ -154,8 +154,6 @@ long API(RegQueryInfoKeyW, 48)
                      unsigned *subkeys, unsigned *max_key, unsigned *max_class, unsigned *values,
                      unsigned *max_name, unsigned *max_size, unsigned *security, unsigned *last_write) {
     if (reserved || (cls && !class_units)) return INVALID;
-    // The WXE registry does not expose a Windows security descriptor.
-    if (security) return UNSUPPORTED;
     Handle real;
     long err = enter(h, ACCESS_QUERY, &real);
     if (err) return err;
@@ -176,6 +174,8 @@ long API(RegQueryInfoKeyW, 48)
     if (values) *values = full.values;
     if (max_name) *max_name = full.longest_value / 2;
     if (max_size) *max_size = full.largest_size;
+    // As for a handle without READ_CONTROL: there is no descriptor to read.
+    if (security) *security = 0;
     if (last_write) copy(last_write, full.written, 8);
     return short_class ? MORE : 0;
 }
