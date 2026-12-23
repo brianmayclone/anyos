@@ -631,6 +631,16 @@ pub(in crate::js) fn populate_shadow_prototype(proto: &JsValue) {
     proto.set_property("prepend".into(), native_fn("prepend", super::el_prepend));
     proto.set_property("replaceChildren".into(), native_fn("replaceChildren", super::el_replace_children));
     super::install_reflected_accessors_value(proto, &["innerHTML"]);
+    if let JsValue::Object(proto) = proto {
+        let own = |name: &str, native| (String::from(name), libjs::value::Property::accessor(Some(native_fn(name, native)), None));
+        let mut proto = proto.borrow_mut();
+        proto.properties.insert("adoptedStyleSheets".into(), document::stylesheets::adopted_sheets_property());
+        // Every tree carries its own host and mode.
+        for (name, property) in [own("host", |_, _| JsValue::Null), own("mode", |_, _| JsValue::Undefined),
+            own("activeElement", shadow_active_element)] {
+            proto.properties.insert(name.into(), property);
+        }
+    }
 }
 
 pub(super) fn attach_shadow(vm: &mut Vm, args: &[JsValue]) -> JsValue {

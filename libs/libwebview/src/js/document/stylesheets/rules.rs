@@ -22,7 +22,11 @@ const ADOPTED: &str = "\0adopted";
 pub(in crate::js) fn construct(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     let sheet = vm.current_this.clone();
     sheet.set_hidden_property(TEXT.into(), JsValue::String("".into()));
-    if let JsValue::Object(object) = &sheet {
+    sheet
+}
+
+pub(in crate::js) fn populate_prototype(proto: &JsValue) {
+    if let JsValue::Object(object) = proto {
         let mut object = object.borrow_mut();
         install(&mut object);
         object.set_hidden("replaceSync".into(), native_fn("replaceSync", |vm, args| {
@@ -35,7 +39,6 @@ pub(in crate::js) fn construct(vm: &mut Vm, _: &[JsValue]) -> JsValue {
             libjs::vm::native_promise::promise_resolve(vm, &[sheet])
         }));
     }
-    sheet
 }
 
 /// Imports are not allowed here and are dropped.

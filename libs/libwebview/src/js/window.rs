@@ -657,6 +657,9 @@ pub fn make_window(
         proto
     };
     let event = event_type("Event", win_event, None);
+    if let Some(proto) = &event {
+        proto.borrow_mut().set_hidden("composedPath".into(), native_fn("composedPath", super::element::composed_path));
+    }
     event_type("AnimationEvent", win_animation_event, event.clone());
     event_type("TransitionEvent", win_transition_event, event.clone());
     event_type("CustomEvent", win_custom_event, event.clone());
@@ -846,6 +849,7 @@ pub fn make_window(
     if let Some(ref proto_rc) = document_proto {
         let proto_val = JsValue::Object(proto_rc.clone());
         super::document::populate_document_prototype(&proto_val);
+        super::document::expose_on_prototype(&document, &proto_val);
     }
     let document_fragment_ctor =
         make_native_constructor(vm, "DocumentFragment", super::document::fragment_constructor, node_proto.clone());
@@ -1104,7 +1108,10 @@ pub fn make_window(
     );
     obj.set(String::from("customElements"), custom_elements);
     obj.set("CSSStyleDeclaration".into(), super::element::css_declaration_constructor(vm));
-    obj.set("CSSStyleSheet".into(), make_native_constructor(vm, "CSSStyleSheet", super::document::stylesheets::construct, None));
+    let sheet_ctor = make_native_constructor(vm, "CSSStyleSheet", super::document::stylesheets::construct, None);
+    let sheet_proto = vm.get_property_with_proto(&sheet_ctor, "prototype");
+    super::document::stylesheets::populate_prototype(&sheet_proto);
+    obj.set("CSSStyleSheet".into(), sheet_ctor);
 
     // GlobalEventHandlers and WindowEventHandlers (HTML, 8.1.8.2).
     for name in ["abort", "blur", "cancel", "change", "click", "close", "contextmenu", "dblclick", "error", "focus",

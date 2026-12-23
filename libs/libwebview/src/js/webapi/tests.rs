@@ -105,6 +105,21 @@ fn attribute_maps_are_live_and_storage_has_an_interface() {
 }
 
 #[test]
+fn interface_members_live_on_prototypes() {
+    let out = run(r#"
+        const on = (type, names) => names.split(' ').filter(name => !(name in type.prototype)).join();
+        console.log('A[' + [on(Document, 'adoptedStyleSheets styleSheets cookie hidden body title fonts activeElement'),
+            on(ShadowRoot, 'adoptedStyleSheets host mode'), on(CSSStyleSheet, 'replace replaceSync cssRules'), on(Event, 'composedPath')] + ']');
+        const cookie = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
+        cookie.set.call(document, 'a=1');
+        Object.defineProperty(document, 'cookie', { configurable: true, get() { return 'own'; } });
+        console.log('B', typeof cookie.get.call(document), document.cookie, document instanceof Document, document.body.id === '');
+    "#);
+    assert!(out.contains("A[,,,]"), "{out}");
+    assert!(out.contains("B string own true true") || out.contains("B undefined own true true"), "{out}");
+}
+
+#[test]
 fn slots_report_changed_assignments_once_per_turn() {
     let out = run(r#"
         const host = document.createElement('div'), item = document.createElement('i');

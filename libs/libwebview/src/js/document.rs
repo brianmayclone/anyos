@@ -197,13 +197,58 @@ fn doc_property_hook(_data: *mut u8, key: &str, value: &libjs::JsValue) {
     });
 }
 
+/// Web IDL puts the members of an interface on its prototype. Libraries test
+/// for them there, and call a saved getter for a document whose own property
+/// the page has replaced meanwhile. Members kept on the document itself are
+/// therefore also reachable through `proto`.
+pub(super) fn expose_on_prototype(object: &JsValue, proto: &JsValue) {
+    let (JsValue::Object(own), JsValue::Object(target)) = (object, proto) else { return };
+    let bind = |name: &str, native: fn(&mut Vm, &[JsValue]) -> JsValue| {
+        let function = native_fn(name, native);
+        if let JsValue::Function(f) = &function {
+            f.borrow_mut().bound_args.push(JsValue::String(name.into()));
+        }
+        Some(function)
+    };
+    for (name, property) in own.borrow().properties.iter() {
+        let private = name.starts_with("__") || name.starts_with('\0') || &**name == "location";
+        if private || !proto.get_property(name).is_undefined() || target.borrow().properties.contains_key(name) {
+            continue;
+        }
+        let member = if property.is_accessor() {
+            property.clone()
+        } else if matches!(property.value, JsValue::Function(_)) {
+            Property::data(property.value.clone())
+        } else {
+            Property::accessor(bind(name, own_value), bind(name, set_own_value))
+        };
+        target.borrow_mut().properties.insert(String::from(&**name), member);
+    }
+    target.borrow_mut().invalidate_shape();
+}
+
+fn own_value(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let (JsValue::Object(object), Some(name)) = (&vm.current_this, args.first()) else { return JsValue::Undefined };
+    let object = object.borrow();
+    object.properties.get(&*name.to_js_string()).filter(|property| !property.is_accessor())
+        .map_or(JsValue::Undefined, |property| property.value.clone())
+}
+
+fn set_own_value(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if let (Some(name), Some(value)) = (args.first(), args.get(1)) {
+        let target = vm.current_this.clone();
+        vm.set_property_or_throw(&target, &name.to_js_string(), value.clone());
+    }
+    JsValue::Undefined
+}
+
 /// The host supplies a filtered document view. Request-only values never
 /// enter a JS object, and the original document URL stays host-owned.
 pub(super) fn install_session_cookie(doc: &JsValue) {
     let JsValue::Object(obj) = doc else { return };
     let mut obj = obj.borrow_mut();
     obj.set_hook = None;
-    obj.properties.insert("cookie".into(), Property::accessor(
+    let cookie = Property::accessor(
         Some(native_fn("get cookie", |vm, _| {
             let value = get_bridge(vm)
                 .and_then(|b| b.http_get.as_ref()?.first_party.as_ref())
@@ -218,7 +263,16 @@ pub(super) fn install_session_cookie(doc: &JsValue) {
             }
             JsValue::Undefined
         })),
-    ));
+    );
+    let mut above = obj.prototype.clone();
+    while let Some(proto) = above {
+        let mut proto = proto.borrow_mut();
+        if proto.properties.contains_key("cookie") {
+            proto.properties.insert("cookie".into(), cookie.clone());
+        }
+        above = proto.prototype.clone();
+    }
+    obj.properties.insert("cookie".into(), cookie);
 }
 
 fn queue_navigation(vm: &mut Vm, url: String, replace: bool) -> JsValue {
