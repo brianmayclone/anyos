@@ -276,6 +276,8 @@ static int process_dialog_key(uintptr_t dialog, const WinMessage *msg) {
 static int dialog_message(uintptr_t dialog, const WinMessage *msg, int wide) {
     if (!msg || msg->msg == 0x12 || !dialog_contains(dialog, msg->h))
         return 0;
+    WinMessage offered = *msg;
+    if (CallMsgFilterW(&offered, 0)) return 1; // MSGF_DIALOGBOX
     if (!process_dialog_key(dialog, msg)) {
         TranslateMessage(msg);
         if (wide)

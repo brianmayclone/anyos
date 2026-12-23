@@ -600,9 +600,10 @@ uintptr_t wxe_class_proc(uintptr_t h, u32 m, uintptr_t w, uintptr_t l) {
         if (!serial)
             return UINTPTR_MAX;
     }
+    int refused = creating && creation_refused(h, (const void *)l);
     if (!serial)
         return 0;
-    int accepted = !creating || call_bound(h, serial, 0x81, 0, l);
+    int accepted = !creating || (!refused && call_bound(h, serial, 0x81, 0, l));
     if (accepted && creating) {
         client_frame(h, serial, ((const uintptr_t *)l)[6]);
         if (icon) wxe_bind_icon(h, icon);

@@ -2211,8 +2211,7 @@ static int peek_filtered(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 fl
                 return 0;
         }
 #ifdef _M_X64
-        if ((out->msg == 0x100 || out->msg == 0x101 || out->msg == 0x104 || out->msg == 0x105)
-            && run_hook(KEY_HOOK, flags & 1 ? 0 : 3, out->w, out->l)) {
+        if (input_refused(out, flags & 1)) {
             if (flags & 1)
                 continue;
             return 0;

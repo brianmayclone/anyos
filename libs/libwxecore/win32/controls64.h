@@ -156,6 +156,31 @@ static int register_mdi(void);
 static uintptr_t mdi_create(uintptr_t, u32, uintptr_t, const void *, u32, int, int, int, int,
                             uintptr_t, void *, int);
 
+typedef struct {
+    void *parameter;
+    uintptr_t module, menu, parent;
+    int height, width, y, x;
+    u32 style;
+    const void *title;
+    uintptr_t cls;
+    u32 extended;
+} CreateData;
+_Static_assert(sizeof(CreateData) == 80, "CREATESTRUCT");
+// Classes of the program were announced ahead of their first message. The
+// desktop's own controls send none, so the end of their creation is as good.
+static uintptr_t announce_control(uintptr_t h, const CreateData *data) {
+    enter();
+    Window64 *b = binding(h);
+    int own = b && b->proc;
+    leave();
+    if (own || !creation_refused(h, data)) return h;
+    WxeDestroyWindow(h);
+    enter();
+    if ((b = binding(h))) *b = (Window64){0};
+    leave();
+    return 0;
+}
+
 #define CREATE_CONTROL(S) \
     DISPATCH_IMPORT uintptr_t WxeCreateWindowEx##S(u32, uintptr_t, const void *, u32, int, int, \
                                                    int, int, uintptr_t, uintptr_t, uintptr_t, void *); \
@@ -168,10 +193,13 @@ static uintptr_t mdi_create(uintptr_t, u32, uintptr_t, const void *, u32, int, i
             return mdi_create(parent, ex, cls, title, style, x, y, w, height, module, parameter, #S[0] == 'W'); \
         uintptr_t h = WxeCreateWindowEx##S(ex, cls, title, style, x, y, w, height, parent, \
                                            id, module, parameter); \
-        return remember_control(h, parent, id, module, style, ex, \
+        h = remember_control(h, parent, id, module, style, ex, \
             h && (style & 0x4000000f) == 0x4000000b && is_button(cls, #S[0] == 'W'), \
             h && (style & 0x40000000) && edit_class(cls, #S[0] == 'W'), \
             h && (style & 0x40000000) && class_equals(cls, #S[0] == 'W', "syslistview32")); \
+        if (!h || !__atomic_load_n(&hook_count, __ATOMIC_ACQUIRE)) return h; \
+        const CreateData data = {parameter, module, id, parent, height, w, y, x, style, title, cls, ex}; \
+        return announce_control(h, &data); \
     }
 CREATE_CONTROL(A)
 CREATE_CONTROL(W)
@@ -300,6 +328,14 @@ static uintptr_t deliver_control_message(uintptr_t h, u32 m, uintptr_t w, uintpt
 static uintptr_t control_message(uintptr_t h, u32 m, uintptr_t w, uintptr_t l, int wide) {
     u32 previous = input_device(0);
     uintptr_t result = deliver_control_message(h, m, w, l, wide);
+    if (h && __atomic_load_n(&hook_count, __ATOMIC_ACQUIRE)) {
+        const struct { uintptr_t result, l, w; u32 msg; uintptr_t hwnd; } info = {result, l, w, m, h};
+        enter();
+        Window64 *b = binding(h);
+        int own = b && b->tid == me();
+        leave();
+        if (own) run_hook(RETURN_HOOK, 0, 1, (uintptr_t)&info);
+    }
     input_device(previous);
     return result;
 }
@@ -589,6 +625,7 @@ int WIN(DestroyWindow, 4) DestroyWindow(uintptr_t h) {
     Window64 *b = h ? binding(h) : NULL;
     u32 serial = b && b->proc && b->tid == me() && !b->destroying.length ? b->serial : 0;
     leave();
+    if (h && IsWindow(h) && run_hook(CBT_HOOK, CBT_DESTROY, h, 0)) return 0;
     Placement64 last = {.length = sizeof last};
     if (serial && GetWindowPlacement(h, &last)) {
         enter();

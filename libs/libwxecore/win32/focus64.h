@@ -49,6 +49,7 @@ uintptr_t WIN(SetFocus, 4) SetFocus(uintptr_t h) {
     if (h && GetWindowThreadProcessId(h, NULL) != me()) return WxeSetFocus(h); // attached input
     if (h && focus_refused(h)) return fail(87);
     uintptr_t old = GetFocus();
+    if (h != old && run_hook(CBT_HOOK, CBT_FOCUS, h, old)) return 0;
     enter();
     FocusState *f = focus_state();
     uintptr_t told = f ? f->told : 0;
