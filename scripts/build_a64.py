@@ -85,13 +85,17 @@ def library(cache, ndk, jobs, work, out):
     shutil.copyfile(next(headers.rglob("copyright")), licenses / "boost.txt")
 
 
+def name(ndk=True):
+    """Of the cache entry: everything that decides about its content."""
+    compiler = "ndk" if ndk else subprocess.run([os.getenv("CXX", "c++"), "--version"], check=True, capture_output=True, text=True).stdout
+    return "a64-" + key(Path(__file__), compiler, *sorted(p for p in LIB.rglob("*") if p.is_file()))
+
+
 def build_a64(cache, ndk=None, jobs=6):
     """The finished folder of the cache. Several checkouts share it."""
-    compiler = "ndk" if ndk else subprocess.run([os.getenv("CXX", "c++"), "--version"], check=True, capture_output=True, text=True).stdout
-    name = "a64-" + key(Path(__file__), compiler, *sorted(p for p in LIB.rglob("*") if p.is_file()))
     with (cache / "a64.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return keep(cache, name, lambda work, out: library(cache, ndk, jobs, work, out))
+        return keep(cache, name(ndk), lambda work, out: library(cache, ndk, jobs, work, out))
 
 
 def main():

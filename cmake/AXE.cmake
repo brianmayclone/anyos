@@ -48,7 +48,7 @@ set(AXE_TREE "${SYSROOT_DIR}/System/var/lxe/rootfs/opt/axe")
 set(AXE_TREE_STAMP "${CMAKE_BINARY_DIR}/axe-tree.stamp")
 if(ANYOS_AXE_RUNTIME)
   set(AXE_TREE_SCRIPT "${CMAKE_SOURCE_DIR}/scripts/build_axe_tree.py")
-  file(GLOB_RECURSE AXE_TREE_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/bin/axe/runtime/*")
+  file(GLOB_RECURSE AXE_TREE_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/bin/axe/runtime/*" "${CMAKE_SOURCE_DIR}/libs/liba64/*")
   add_custom_command(
     OUTPUT "${AXE_TREE_STAMP}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${SYSROOT_DIR}/System/var/lxe/rootfs/opt"
@@ -56,7 +56,7 @@ if(ANYOS_AXE_RUNTIME)
             "PATH=${AXE_DEBUGFS_DIR}:$ENV{PATH}" PYTHONDONTWRITEBYTECODE=1
             "${Python3_EXECUTABLE}" "${AXE_TREE_SCRIPT}" "${AXE_TREE}"
     COMMAND ${CMAKE_COMMAND} -E touch "${AXE_TREE_STAMP}"
-    DEPENDS "${AXE_TREE_SCRIPT}" "${AXE_BUILD_SCRIPT}" ${AXE_TREE_SOURCES}
+    DEPENDS "${AXE_TREE_SCRIPT}" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py" "${AXE_BUILD_SCRIPT}" ${AXE_TREE_SOURCES}
     COMMENT "Building the Android 14 tree for AXE"
     VERBATIM
   )

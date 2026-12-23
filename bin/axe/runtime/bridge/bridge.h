@@ -1,0 +1,78 @@
+// Runs the ARM64 libraries of an app. Only their code is translated: libc,
+// graphics and every other system library stay native. Both sides share one
+// address space, so a pointer means the same everywhere.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "a64.h"
+
+using u64 = uint64_t;
+using u32 = uint32_t;
+
+// One host thread that runs guest code.
+struct Thread {
+  a64_cpu* cpu = nullptr;
+  char* stack = nullptr;
+  size_t stack_size = 0;
+  bool own_stack = true;
+  u64 slots[16] = {};  // what bionic keeps at the thread pointer
+  std::vector<void*> tls;  // blocks of thread local variables, by module
+  std::vector<std::pair<u64, u64>> at_exit;  // destructors of thread local objects
+  u64 called = 0;          // the native function a Special stands for
+  bool running = false;    // inside translated code
+  uint64_t pending = 0;    // signals to hand over between two blocks
+
+  u64 x(int i) const { return a64_get(cpu, i); }
+  void x(int i, u64 v) { a64_set(cpu, i, v); }
+};
+
+Thread& self();
+Thread& start_thread_state(char* stack, size_t size);
+
+// call.cpp
+struct Registers {
+  u64 x[8];
+  alignas(16) u64 v[8][2];
+};
+void call_native(Thread& t, void* function);
+u64 call_guest(u64 function, const u64* args, int count);
+// A native function that runs the guest function. The shorty of a Java method
+// is needed only if arguments are on the stack; critical ones have no
+// environment and class.
+void* callable(u64 function, const char* shorty = nullptr, bool critical = false);
+void run_thread_exit(Thread& t);
+void deliver_signal(Thread& t, int signal, void* info);
+bool enter_guest_fault(int signal, void* info, void* context);
+
+// A native function that needs more than converted registers.
+using Special = void (*)(Thread&);
+void add_special(void* address, Special special);
+Special find_special(u64 address);
+Special special_by_name(const char* name);
+// shorty: of a method, given the environment and its identifier.
+void add_jni(void* env, const char* (*shorty)(void*, void*));
+
+// loader.cpp
+struct Library;
+void add_search_path(const std::string& paths);
+Library* load_library(const char* name);
+u64 find_symbol(Library* library, const char* name);
+const char* load_error();
+bool is_guest(u64 address);  // code of the guest
+void set_guest_code(u64 start, size_t length, bool executable);
+void discard_code(u64 start, size_t length);
+void add_thread(Thread* t);
+void remove_thread(Thread* t);
+void* tls_block(Thread& t, size_t module);
+extern const u64 guest_return;  // where guest functions return to
+
+int each_library(int (*callback)(struct dl_phdr_info*, size_t, void*), void* data);
+bool find_address(u64 address, void* dl_info);
+
+[[noreturn, gnu::format(printf, 1, 2)]] void die(const char* format, ...);
+[[gnu::format(printf, 1, 2)]] void note(const char* format, ...);

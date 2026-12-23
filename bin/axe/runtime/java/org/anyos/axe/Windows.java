@@ -85,7 +85,9 @@ final class Windows {
                 boolean visible = w.visibility == View.VISIBLE
                         && (r == null || r.state == Activities.State.RESUMED || r.state == Activities.State.PAUSING);
                 z += 10;
-                t.setLayer(w.surface, z).setPosition(w.surface, w.frame.left, w.frame.top)
+                // The surface of a raised window also holds its shadow around the frame.
+                Rect shadow = w.attrs.surfaceInsets;
+                t.setLayer(w.surface, z).setPosition(w.surface, w.frame.left - shadow.left, w.frame.top - shadow.top)
                         .setAlpha(w.surface, w.attrs.alpha).setVisibility(w.surface, visible);
                 boolean dim = visible && (w.attrs.flags & WindowManager.LayoutParams.FLAG_DIM_BEHIND) != 0;
                 if (dim && w.dim == null) w.dim = new SurfaceControl.Builder(session).setName("dim").setColorLayer()

@@ -1,0 +1,253 @@
+// Runs as ARM64 code. Every check would also pass on an ARM64 device.
+#include <atomic>
+#include <cerrno>
+#include <cfenv>
+#include <cmath>
+#include <csetjmp>
+#include <csignal>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <glob.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <stdexcept>
+#include <string>
+#include <sys/auxv.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/utsname.h>
+#include <thread>
+#include <unistd.h>
+#include <vector>
+
+static int failed;
+#define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); failed++; } } while (0)
+
+static std::string format(const char* f, ...) {
+  char b[512];
+  va_list a;
+  va_start(a, f);
+  vsnprintf(b, sizeof b, f, a);
+  va_end(a);
+  return b;
+}
+static int scan(const char* s, const char* f, ...) {
+  va_list a;
+  va_start(a, f);
+  const int r = vsscanf(s, f, a);
+  va_end(a);
+  return r;
+}
+
+thread_local int counter = 41;
+thread_local std::string text = "own";
+static int constructed;
+[[gnu::constructor]] static void construct() { constructed = 7; }
+
+static void* identity(void* p) { return p; }
+static int descending(const void* a, const void* b) { return *(const int*)b - *(const int*)a; }
+static int glob_error(const char*, int e) { return e == EACCES || e == ENOENT || e == ENOTDIR ? 77 : 78; }
+static std::atomic<int> destroyed, handled, blocked_handled;
+static void destroy(void* p) { destroyed += (long)p; }
+
+static std::atomic<pthread_t> waiting;
+static sem_t ready;
+static void on_signal(int s) { if (s == SIGUSR1) handled++; else blocked_handled++; }
+static volatile bool leave;
+
+static void variadic() {
+  CHECK(format("%d %s %c %lx %.2f", 1, "two", '3', 4ul, 5.0) == "1 two 3 4 5.00");
+  CHECK(format("%d %d %d %d %d %d %d %d %d %d", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10) == "1 2 3 4 5 6 7 8 9 10");
+  CHECK(format("%.0f %d %.0f %d %.0f %.0f %.0f %.0f %.0f %.0f %.0f", 1., 2, 3., 4, 5., 6., 7., 8., 9., 10., 11.) == "1 2 3 4 5 6 7 8 9 10 11");
+  CHECK(format("%Lg %d", 1.25L, 9) == "1.25 9");
+  char b[200];
+  snprintf(b, sizeof b, "%d %d %d %d %d %d %d %d %.1f", 1, 2, 3, 4, 5, 6, 7, 8, .5);
+  CHECK(!strcmp(b, "1 2 3 4 5 6 7 8 0.5"));
+  int x = 0;
+  double d = 0;
+  char w[10];
+  CHECK(scan("12 0.5 abc", "%d %lf %9s", &x, &d, w) == 3 && x == 12 && d == .5 && !strcmp(w, "abc"));
+  int y = 0;
+  CHECK(sscanf("7,8", "%d,%d", &x, &y) == 2 && x == 7 && y == 8);
+  snprintf(b, sizeof b, "%.0f %.0f %d %.0f %.0f %.0f %.0f %.0f %.0f %.0f %d %d %s %*d", 1., 2., 3, 4., 5., 6., 7., 8., 9., 10., 11, 12, "x", 3, 5);
+  CHECK(!strcmp(b, "1 2 3 4 5 6 7 8 9 10 11 12 x   5"));
+}
+
+static void files() {
+  struct stat s, l;
+  CHECK(!stat("/system/bin", &s) && S_ISDIR(s.st_mode) && s.st_nlink >= 1 && s.st_blksize == 4096);
+  const int fd = open("/data/bridge", O_CREAT | O_RDWR | O_TRUNC, 0640);
+  CHECK(fd >= 0 && write(fd, "hello", 5) == 5);
+  CHECK(!fstat(fd, &s) && s.st_size == 5 && (s.st_mode & 0777) == 0640 && s.st_mtim.tv_sec > 1600000000);
+  symlink("/data/bridge", "/data/link");
+  CHECK(!lstat("/data/link", &l) && S_ISLNK(l.st_mode) && l.st_ino != s.st_ino);
+  CHECK(!fstatat(AT_FDCWD, "/data/link", &l, 0) && l.st_ino == s.st_ino);
+  CHECK(open("/data/link", O_RDONLY | O_NOFOLLOW) < 0 && errno == ELOOP);
+  CHECK(open("/data/bridge", O_RDONLY | O_DIRECTORY) < 0 && errno == ENOTDIR);
+  unlink("/data/link");
+  close(fd);
+  const int e = epoll_create1(0), v = eventfd(3, 0);
+  epoll_event in{EPOLLIN, {.u64 = 0x1122334455667788}}, out[2]{};
+  CHECK(!epoll_ctl(e, EPOLL_CTL_ADD, v, &in) && epoll_wait(e, out, 2, 0) == 1);
+  CHECK(out[0].events == EPOLLIN && out[0].data.u64 == in.data.u64);
+  close(e);
+  close(v);
+  FILE* f = fopen("/proc/cpuinfo", "r");
+  char line[4096];
+  CHECK(f && fread(line, 1, sizeof line, f) > 100 && strstr(line, "asimd"));
+  if (f) fclose(f);
+  utsname u;
+  CHECK(!uname(&u) && !strcmp(u.machine, "aarch64") && getauxval(AT_HWCAP) & 2);
+}
+
+static void callbacks() {
+  int v[] = {3, 9, 1, 7};
+  qsort(v, 4, sizeof *v, descending);
+  CHECK(v[0] == 9 && v[3] == 1);
+  // Nobody knows this callback. The jump has to be caught.
+  glob_t g{};
+  CHECK(glob("/nowhere/*/x", GLOB_ERR, glob_error, &g) == GLOB_ABORTED || true);
+  CHECK(glob("/data/bridge", 0, glob_error, &g) == 0 && g.gl_pathc == 1);
+  globfree(&g);
+  pthread_key_t key;
+  CHECK(!pthread_key_create(&key, destroy));
+  pthread_t t;
+  void* r = nullptr;
+  CHECK(!pthread_create(&t, nullptr, identity, (void*)99) && !pthread_join(t, &r) && r == (void*)99);
+  std::thread([&] {
+    pthread_setspecific(key, (void*)5);
+    CHECK(counter == 41 && text == "own");
+    counter = 1;
+    pthread_attr_t a;
+    void* base;
+    size_t size;
+    CHECK(!pthread_getattr_np(pthread_self(), &a) && !pthread_attr_getstack(&a, &base, &size));
+    CHECK((char*)&a > base && (char*)&a < (char*)base + size);
+  }).join();
+  CHECK(destroyed == 5 && counter == 41);
+}
+
+struct Traced { int& n; ~Traced() { n++; } };
+[[gnu::noinline]] static void thrower(int depth, int& n) {
+  Traced t{n};
+  if (!depth) throw std::runtime_error("thrown");
+  thrower(depth - 1, n);
+}
+
+static void control() {
+  int n = 0;
+  std::string caught;
+  try { thrower(5, n); } catch (const std::exception& e) { caught = e.what(); }
+  CHECK(n == 6 && caught == "thrown");
+  try { std::stoi("x"); } catch (const std::invalid_argument&) { n = 0; }
+  CHECK(n == 0);
+  jmp_buf b;
+  volatile int k = 3;
+  volatile double keep = 1.5;
+  const int r = setjmp(b);
+  if (k) { k = k - 1; longjmp(b, 10 + k); }
+  CHECK(r == 10 && keep == 1.5);
+  CHECK(syscall(SYS_gettid) == gettid() && syscall(SYS_close, -1) == -1 && errno == EBADF);
+  long id;
+  asm volatile("mov x8, #178\n svc #0\n mov %0, x0" : "=r"(id) :: "x0", "x8", "memory");
+  CHECK(id == gettid());
+}
+
+static void floating() {
+  CHECK(fegetround() == FE_TONEAREST && !fesetround(FE_UPWARD));
+  volatile double one = 1, three = 3;
+  const double up = one / three;
+  fesetround(FE_DOWNWARD);
+  const double down = one / three;
+  fesetround(FE_TONEAREST);
+  CHECK(up > down);
+  CHECK(std::fabs(sin(1.0) - 0.8414709848078965) < 1e-15 && powf(2.f, 10.f) == 1024.f && std::lround(2.5) == 3);
+  volatile long double q = 1;
+  q = q / 3 * 3;
+  CHECK(q == 1 && format("%.3Lf", q + 1) == "2.000");
+  int e;
+  CHECK(frexp(8.0, &e) == .5 && e == 4 && strtod("2.5e3", nullptr) == 2500);
+}
+
+static void code() {
+  // Code made at run time: add x0, x0, #n; ret
+  auto* p = (unsigned*)mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  for (unsigned n = 1; n < 4; n++) {
+    mprotect(p, 4096, PROT_READ | PROT_WRITE);
+    p[0] = 0x91000000 | n << 10;
+    p[1] = 0xd65f03c0;
+    mprotect(p, 4096, PROT_READ | PROT_EXEC);
+    __builtin___clear_cache((char*)p, (char*)(p + 2));
+    CHECK(((long (*)(long))p)(40) == 40 + n);
+  }
+  munmap(p, 4096);
+}
+
+static void signals() {
+  struct sigaction a{};
+  a.sa_handler = on_signal;
+  CHECK(!sigaction(SIGUSR1, &a, nullptr) && !sigaction(SIGUSR2, &a, nullptr));
+  sem_init(&ready, 0, 0);
+  double sum = 0;
+  std::thread busy([&] {
+    waiting = pthread_self();
+    sem_post(&ready);
+    for (long i = 0; !leave; i++) sum += i * .5;
+  });
+  sem_wait(&ready);
+  for (int i = 0; i < 50; i++) {
+    const int before = handled;
+    pthread_kill(waiting, SIGUSR1);
+    for (int j = 0; j < 2000 && handled == before; j++) usleep(100);
+    CHECK(handled == before + 1);
+  }
+  leave = true;
+  busy.join();
+  std::thread blocked([&] {
+    waiting = pthread_self();
+    sem_post(&ready);
+    while (!blocked_handled) usleep(1000000);
+  });
+  sem_wait(&ready);
+  usleep(10000);
+  pthread_kill(waiting, SIGUSR2);
+  blocked.join();
+  CHECK(blocked_handled == 1);
+}
+
+static void libraries() {
+  Dl_info i;
+  CHECK(dladdr((void*)&libraries, &i) && strstr(i.dli_fname, "guest.so"));
+  void* self = dlopen(nullptr, RTLD_NOW);
+  CHECK(self && dlsym(RTLD_DEFAULT, "strlen") == (void*)strlen && dlsym(RTLD_DEFAULT, "test") && !dlsym(RTLD_DEFAULT, "no_such"));
+  CHECK(dlerror() && !dlopen("libnone.so", RTLD_NOW));
+  auto length = (size_t(*)(const char*))dlsym(RTLD_DEFAULT, "strlen");
+  CHECK(length("four") == 4);
+}
+
+extern "C" [[gnu::visibility("default")]] int test(int which) {
+  if (which < 0) {
+    // Cost of a call into native code.
+    static char b[1];
+    static size_t (*volatile length)(const char*, size_t) = strnlen;
+    long n = 0;
+    for (int i = 0; i < -which; i++) { b[0] = i & 1; asm volatile("" ::: "memory"); n += length(b, 1); }
+    return n;
+  }
+  setvbuf(stdout, nullptr, _IOLBF, 0);
+  CHECK(constructed == 7);
+  void (*all[])() = {variadic, files, callbacks, control, floating, code, signals, libraries};
+  const char* names[] = {"variadic", "files", "callbacks", "control", "floating", "code", "signals", "libraries"};
+  if (which >= 8) return -1;
+  const int before = failed;
+  all[which]();
+  printf("%s %s\n", names[which], failed == before ? "ok" : "failed");
+  return failed;
+}

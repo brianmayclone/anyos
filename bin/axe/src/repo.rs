@@ -177,8 +177,8 @@ fn package(id: &str, doc: &Value, source: &'static Source) -> Option<Package> {
     if !is_hash(preferred) {
         return None;
     }
-    let mut best = None;
-    let mut code = 0;
+    // Best version made for this processor, and best one for ARM64.
+    let mut best: [Option<Package>; 2] = [None, None];
     for (digest, version) in doc["versions"].as_object()?.iter() {
         let m = &version["manifest"];
         let file = &version["file"];
@@ -186,7 +186,9 @@ fn package(id: &str, doc: &Value, source: &'static Source) -> Option<Package> {
         let number = m["versionCode"].as_u64()?;
         let path = file["name"].as_str()?;
         let signer = m["signer"]["sha256"].as_array()?;
-        if number <= code
+        let made_for = |name: &str| m["nativecode"].as_array().is_none_or(|v| v.is_empty() || v.iter().any(|abi| abi.as_str() == Some(name)));
+        let translated = !made_for("x86_64");
+        if best[translated as usize].as_ref().is_some_and(|b| number <= b.code)
             || size > APK_LIMIT
             || size == 0
             || !is_hash(digest)
@@ -194,9 +196,7 @@ fn package(id: &str, doc: &Value, source: &'static Source) -> Option<Package> {
             || signer.len() != 1
             || signer[0].as_str()? != preferred
             || m["usesSdk"]["minSdkVersion"].as_u64().unwrap_or(1) > 34
-            || m["nativecode"].as_array().is_some_and(|v| {
-                !v.is_empty() && !v.iter().any(|abi| abi.as_str() == Some("x86_64"))
-            })
+            || (translated && !made_for("arm64-v8a"))
             || !path.starts_with('/')
             || !path.ends_with(".apk")
             || path.len() > 250
@@ -206,13 +206,12 @@ fn package(id: &str, doc: &Value, source: &'static Source) -> Option<Package> {
         {
             continue;
         }
-        code = number;
-        best = Some(Package {
+        best[translated as usize] = Some(Package {
             id: id.into(),
             title: clean(title, 80),
             summary: clean(summary, 180),
             version: clean(m["versionName"].as_str()?, 32),
-            code,
+            code: number,
             icon: icon_row(id, &meta["icon"]["en-US"], source),
             digest: digest.into(),
             signer: preferred.into(),
@@ -221,7 +220,12 @@ fn package(id: &str, doc: &Value, source: &'static Source) -> Option<Package> {
             source: source.key,
         });
     }
-    best
+    match best {
+        // Builds of one version for several processors have different codes.
+        [Some(own), Some(arm)] if arm.code > own.code && arm.version != own.version => Some(arm),
+        [Some(own), _] => Some(own),
+        [None, arm] => arm,
+    }
 }
 
 // Parse one package at a time after the signed hash covers the whole index.

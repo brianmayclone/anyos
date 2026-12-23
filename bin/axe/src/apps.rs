@@ -49,10 +49,8 @@ impl Checked {
             e.name.strip_prefix("lib/").and_then(|n| n.strip_prefix(abi)).is_some_and(|n| n.starts_with('/') && n.ends_with(".so"))
         });
         if !native("x86_64") {
-            if native("arm64-v8a") || native("armeabi-v7a") || native("armeabi") {
-                return Err("This app is only made for ARM processors. Those apps do not run yet.".into());
-            }
-            if native("x86") {
+            // ARM64 code is translated while it runs.
+            if !native("arm64-v8a") && (native("armeabi-v7a") || native("armeabi") || native("x86")) {
                 return Err("This app is only made for 32-bit processors.".into());
             }
         }

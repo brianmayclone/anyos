@@ -192,6 +192,13 @@ def host_library(ndk, root, out):
         "-lmediandk", "-lnativewindow", "-landroid", "-llog", "-lm")
 
 
+def bridge_library(ndk, a64, out):
+    """Runs ARM64 app code, see docs/axe/arm64.md."""
+    run(ndk / "x86_64-linux-android34-clang++", "-std=c++20", "-O2", "-fPIC", "-shared", "-static-libstdc++",
+        "-fvisibility=hidden", "-Wall", "-Wl,--exclude-libs,ALL", "-Wl,-soname,libaxebridge.so", "-Wl,-z,defs", "-s",
+        f"-I{a64}", "-o", out, *sorted((RUNTIME / "bridge").glob("*.cpp")), a64 / "liba64.a", "-llog", "-lm", "-ldl")
+
+
 def host_classes(cache, root, work, out):
     with tarfile.open(acquire(cache, JDK)) as archive:
         archive.extractall(work, filter="data")
@@ -257,6 +264,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=6)
     args = parser.parse_args()
     os.umask(0o022)  # The same rights in every checkout.
+    import build_a64  # which needs this module
     args.cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     cache, dest = args.cache.resolve(), args.destination.resolve()
     prefix = "android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/"
@@ -289,6 +297,11 @@ def main():
         (out / "tree/system/framework").mkdir()
         (out / "tree/linkerconfig").mkdir()
         host_library(ndk, tree, out / "tree/system/lib64/libaxe.so")
+        a64 = build_a64.build_a64(cache, ndk, args.jobs)
+        bridge_library(ndk, a64, out / "tree/system/lib64/libaxebridge.so")
+        (out / "licenses").mkdir()
+        for text in (a64 / "licenses").iterdir():
+            shutil.copyfile(text, out / "licenses" / f"liba64-{text.name}")
         host_classes(cache, tree, work, out / "tree/system/framework/axe.jar")
         (out / "tree/linkerconfig/apex.libraries.config.txt").touch()
         for name in ("ld.config.txt", "environment"):
@@ -302,7 +315,7 @@ def main():
         vulkan = keep(cache, "swiftshader-" + key(RUNTIME / "swiftshader.patch", SWIFTSHADER[1], NDK[2]), graphics)
         base = keep(cache, "android-" + key(SDK[2], PARTITIONS, *map(inspect.getsource, (partitions, extract, copy, assemble))), android)
         sources = sorted(p for p in RUNTIME.rglob("*") if p.is_file())
-        layer = keep(cache, "host-" + key(inspect.getsource(host_library), inspect.getsource(host_classes), base.name, NDK[2], D8[2], JDK[2], *sources), host)
+        layer = keep(cache, "host-" + key(inspect.getsource(host_library), inspect.getsource(host_classes), inspect.getsource(bridge_library), build_a64.name(), base.name, NDK[2], D8[2], JDK[2], *sources), host)
         for old in [*cache.glob("android-*"), *cache.glob("host-*")]:
             if old.is_dir() and time.time() - old.stat().st_mtime > 30 * 86400:
                 shutil.rmtree(old, ignore_errors=True)
@@ -318,7 +331,9 @@ def main():
         listed.unlink(missing_ok=True)
         link(layer, dest)
         listed.write_text("".join(f"{n}\t{h}\t{u}\n" for n, u, h in (SDK, NDK, D8, JDK))
-                          + f"SwiftShader\t{SWIFTSHADER[1]}\t{SWIFTSHADER[0]}\n" + mark)
+                          + f"SwiftShader\t{SWIFTSHADER[1]}\t{SWIFTSHADER[0]}\n"
+                          + f"dynarmic\t{build_a64.DYNARMIC[1]}\t{build_a64.DYNARMIC[0]}\n"
+                          + "\t".join((build_a64.BOOST[0], build_a64.BOOST[2], build_a64.BOOST[1])) + "\n" + mark)
     print(f"AXE: {sum(1 for p in dest.rglob('*') if p.is_file())} files ready", flush=True)
 
 

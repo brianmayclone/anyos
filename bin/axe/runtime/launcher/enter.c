@@ -54,6 +54,32 @@ static void file(const char* path) {
   close(fd);
 }
 
+static uint32_t word(const unsigned char* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+
+// Whether the native code of an APK is only made for ARM64. The runtime
+// needs to know before it reads the package itself.
+static int translated(const char* apk) {
+  int fd = open(apk, O_RDONLY | O_CLOEXEC), arm = 0, own = 0;
+  struct stat s;
+  if (fd < 0 || fstat(fd, &s) || s.st_size < 22) die(apk);
+  static unsigned char tail[65557], entry[46 + 32];
+  size_t length = s.st_size < (off_t)sizeof tail ? s.st_size : sizeof tail, end = length - 22;
+  if (pread(fd, tail, length, s.st_size - length) != (ssize_t)length) die(apk);
+  while (end && memcmp(tail + end, "PK\5\6", 4)) end--;
+  off_t at = word(tail + end + 16), stop = at + word(tail + end + 12);
+  while (at + 46 <= stop) {
+    ssize_t n = pread(fd, entry, sizeof entry, at);
+    if (n < 46 || memcmp(entry, "PK\1\2", 4)) break;
+    const char* name = (const char*)entry + 46;
+    unsigned size = entry[28] | entry[29] << 8;
+    if (size > 14 && n >= 46 + 14 && !memcmp(name, "lib/arm64-v8a/", 14)) arm = 1;
+    if (size > 11 && n >= 46 + 11 && !memcmp(name, "lib/x86_64/", 11)) own = 1;
+    at += 46 + size + (entry[30] | entry[31] << 8) + (entry[32] | entry[33] << 8);
+  }
+  close(fd);
+  return arm && !own;
+}
+
 // The data of all apps of one user lies in /home/axe-uid, closed to others.
 // Everyone can create folders in /home, so never trust what is there.
 static void private_directory(const char* path, mode_t mode, uid_t uid, uid_t owner) {
@@ -240,10 +266,25 @@ int main(int argc, char** argv) {
   if (!uid && (setgroups(0, NULL) || setresgid(APP, APP, APP) || setresuid(APP, APP, APP))) die("drop rights");
   prctl(PR_SET_PDEATHSIG, SIGKILL);
   prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
-  char* args[] = {"/system/bin/linker64", "/system/bin/app_process64", "-Xuse-stderr-logger",
-                  "-Ximage:/system/framework/boot.art", "-Djava.class.path=", "/system/bin",
-                  "org.anyos.axe.Main", "/app/base.apk", width, height, density, NULL};
-  args[0] = "/apex/com.android.runtime/bin/linker64";
+  int arm = translated("/app/base.apk"), a = 0;
+  char* args[14];
+  args[a++] = "/apex/com.android.runtime/bin/linker64";
+  args[a++] = "/system/bin/app_process64";
+  args[a++] = "-Xuse-stderr-logger";
+  args[a++] = "-Ximage:/system/framework/boot.art";
+  if (arm) {
+    // The second option turns the first one on outside of a zygote.
+    args[a++] = "-XX:NativeBridge=libaxebridge.so";
+    args[a++] = "-Xforce-nb-testing";
+  }
+  args[a++] = "-Djava.class.path=";
+  args[a++] = "/system/bin";
+  args[a++] = "org.anyos.axe.Main";
+  args[a++] = "/app/base.apk";
+  args[a++] = width;
+  args[a++] = height;
+  args[a++] = density;
+  args[a] = NULL;
   execve(args[0], args, env);
   die(args[0]);
 }
