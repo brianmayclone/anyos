@@ -823,7 +823,7 @@ pub fn populate(disk_id: u8, lba: u32, count: u32, data: &[u8], generation: u64)
         return false;
     }
     let mut cache = BLOCK_CACHE.lock();
-    if crate::drivers::storage::disk_write_generation(disk_id) != generation {
+    if crate::drivers::storage::changed_since(disk_id, generation, lba, count) {
         return false;
     }
     cache.insert_range(disk_id, lba, count, data);
@@ -843,14 +843,14 @@ pub fn invalidate(disk_id: u8, lba: u32, count: u32) {
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn finish_direct_write(disk_id: u8, lba: u32, count: u32, ok: bool) {
     if !CACHE_READY.load(Ordering::Acquire) {
-        crate::drivers::storage::bump_disk_write_generation(disk_id);
+        crate::drivers::storage::note_disk_write(disk_id, lba, count as u64);
         return;
     }
     // A concurrent prefetch must not see the new generation, copy the old
     // cached sectors over its buffer, then republish them after invalidation.
     // Advance the generation under the same lock used by overlay and populate.
     let mut cache = BLOCK_CACHE.lock();
-    crate::drivers::storage::bump_disk_write_generation(disk_id);
+    crate::drivers::storage::note_disk_write(disk_id, lba, count as u64);
     cache.finish_direct_write(disk_id, lba, count, ok);
     drop(cache);
     large_reads::invalidate(disk_id, lba, count as u64);
@@ -896,7 +896,7 @@ pub fn invalidate_disk(disk_id: u8) {
     }
     let mut cache = BLOCK_CACHE.lock();
     #[cfg(target_arch = "x86_64")]
-    crate::drivers::storage::bump_disk_write_generation(disk_id);
+    crate::drivers::storage::note_disk_write(disk_id, 0, 1 << 32);
     for i in 0..cache.slots.len() {
         cache.quarantine_slot(i, "invalidate-disk");
         if cache.slot_key_valid(i) && (cache.slots[i].key >> 32) == disk_id as u64 {

@@ -114,6 +114,10 @@ fn test_sequential_reads_grow_window(ctx: &mut TestContext) {
         }),
         "second read tops up beyond already-prefetched bytes",
     );
+
+    let third = exfat_readahead_decision(second.state, READ_LEN as u64 * 2, FILE_SIZE, READ_LEN, cap / 4);
+    ctx.expect_eq(third.prefetch, None, "no disk command while half of the window is left");
+    ctx.expect_eq(third.state.prefetched_until, second.state.prefetched_until, "keep the known end");
 }
 
 fn test_random_read_resets_window(ctx: &mut TestContext) {

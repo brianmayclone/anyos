@@ -19,9 +19,13 @@ pub mod network_nvme;
 pub mod network_iscsi;
 pub mod network_spec;
 pub mod network_block;
+mod recent_writes;
 mod sd_csd;
 pub mod sdhci;
 
+pub(crate) use recent_writes::{changed_since, disk_write_generation, note_disk_write};
+#[cfg(feature = "kunit")]
+pub(crate) use recent_writes::test_recent_writes;
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -312,7 +316,6 @@ static DISK_SECTORS: [AtomicU64; MAX_DISKS] = {
     // deshalb der `[const { ... }; N]` Trick.
     [const { AtomicU64::new(0) }; MAX_DISKS]
 };
-static DISK_WRITE_GENERATION: [AtomicU64; MAX_DISKS] = [const { AtomicU64::new(0) }; MAX_DISKS];
 // Only acknowledge writes that were already complete when FLUSH started.
 // A concurrent write must remain visible to the next durability barrier.
 static DISK_FLUSHED_GENERATION: [AtomicU64; MAX_DISKS] = [const { AtomicU64::new(0) }; MAX_DISKS];
@@ -335,19 +338,6 @@ pub fn disk_sector_count(disk_id: u8) -> u64 {
         return 0;
     }
     DISK_SECTORS[disk_id as usize].load(Ordering::Relaxed)
-}
-
-pub(crate) fn bump_disk_write_generation(disk_id: u8) {
-    if (disk_id as usize) < MAX_DISKS {
-        DISK_WRITE_GENERATION[disk_id as usize].fetch_add(1, Ordering::AcqRel);
-    }
-}
-
-pub(crate) fn disk_write_generation(disk_id: u8) -> u64 {
-    if (disk_id as usize) >= MAX_DISKS {
-        return 0;
-    }
-    DISK_WRITE_GENERATION[disk_id as usize].load(Ordering::Acquire)
 }
 
 pub(crate) fn has_io_override(disk_id: u8) -> bool {
@@ -932,7 +922,7 @@ pub fn read_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -
                     let copy_end = needed.min(buf.len() - miss_offset);
                     buf[miss_offset..miss_offset + copy_end].copy_from_slice(&big_buf[..copy_end]);
                     if populate_after_read
-                        && disk_write_generation(disk_id) == read_generation
+                        && !changed_since(disk_id, read_generation, miss_lba, total_fetch)
                     {
                         populate_cached_responsive(
                             disk_id,
@@ -961,7 +951,7 @@ pub fn read_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -
                     let copy_end = needed.min(buf.len() - miss_offset);
                     buf[miss_offset..miss_offset + copy_end].copy_from_slice(&big_buf[..copy_end]);
                     if populate_after_read
-                        && disk_write_generation(disk_id) == read_generation
+                        && !changed_since(disk_id, read_generation, miss_lba, total_fetch)
                     {
                         populate_cached_responsive(disk_id, miss_lba, total_fetch, &big_buf, read_generation);
                     }
@@ -984,7 +974,7 @@ pub fn read_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -
                 let needed = miss_count as usize * 512;
                 let copy_end = needed.min(buf.len() - miss_offset);
                 buf[miss_offset..miss_offset + copy_end].copy_from_slice(&big_buf[..copy_end]);
-                if populate_after_read && disk_write_generation(disk_id) == read_generation {
+                if populate_after_read && !changed_since(disk_id, read_generation, miss_lba, total_fetch) {
                     populate_cached_responsive(disk_id, miss_lba, total_fetch, &big_buf, read_generation);
                 }
                 true
@@ -1014,7 +1004,7 @@ pub fn read_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &mut [u8]) -
             // Populate cache with small/random reads only. Large streaming reads
             // otherwise evict useful metadata and pay one cache insert per sector.
             if populate_after_read
-                && disk_write_generation(disk_id) == read_generation
+                && !changed_since(disk_id, read_generation, miss_lba, total_fetch)
                 && buf.len() >= miss_offset + fetched_bytes
             {
                 populate_cached_responsive(
@@ -1146,7 +1136,7 @@ pub fn write_sectors_on_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> b
         if crate::fs::blockcache::should_flush_before_write_back(disk_id, count) {
             crate::fs::blockcache::writeback_flush(disk_id);
         }
-        bump_disk_write_generation(disk_id);
+        note_disk_write(disk_id, lba, count as u64);
         crate::fs::blockcache::write_back(disk_id, lba, count, &buf[..data_len]);
         return true;
     }
@@ -1238,7 +1228,7 @@ pub(crate) fn read_swap_sectors(disk_id: u8, lba: u32, count: u32, buf: &mut [u8
 /// guard or discard a sector that became dirty during a snapshot write.
 pub fn write_sectors_direct_on_disk(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
     let ok = issue_direct_write(disk_id, lba, count, buf);
-    bump_disk_write_generation(disk_id);
+    note_disk_write(disk_id, lba, count as u64);
     crate::fs::blockcache::large_reads::invalidate(disk_id, lba, count as u64);
     ok
 }

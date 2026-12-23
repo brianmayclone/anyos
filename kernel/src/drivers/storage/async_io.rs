@@ -18,11 +18,13 @@ const WORKER_COUNT: usize = 2;
 const WORKER_PRIORITY: u8 = crate::task::abi::NORMAL_USER_PRIORITY;
 const MAX_PENDING_REQUESTS: usize = 128;
 const MAX_READ_BURST: u8 = 8;
-const MAX_ASYNC_PREFETCH_SECTORS: u32 = 128;
+const MAX_ASYNC_PREFETCH_SECTORS: u32 = 256;
 const MAX_MERGED_PREFETCH_SECTORS: u32 = 1024;
 const MAX_PENDING_PREFETCH_REQUESTS: usize = 24;
 const MAX_PENDING_PREFETCH_WITH_FOREGROUND: usize = 6;
-const PREFETCH_CACHE_POPULATE_SECTORS: u32 = 32;
+/// One command between two looks for waiting requests. Small commands cost
+/// more than the transfer itself.
+const PREFETCH_DMA_SECTORS: u32 = 512;
 const MIN_FOREGROUND_ASYNC_SECTORS: u32 = 1;
 
 const PRIORITY_FOREGROUND: u8 = 0;
@@ -49,7 +51,6 @@ struct AsyncRequest {
     lba: u32,
     count: u32,
     op_kind: u32,
-    cache_generation: u64,
     buffer: AsyncBuffer,
     completion: Option<Arc<IoCompletion>>,
 }
@@ -86,6 +87,8 @@ struct AsyncQueue {
     pending: VecDeque<AsyncRequest>,
     active: [Option<InFlight>; WORKER_COUNT],
     read_burst: u8,
+    /// The last request was a write.
+    wrote: bool,
     sleeping_workers: [u32; WORKER_COUNT],
 }
 
@@ -95,6 +98,7 @@ impl AsyncQueue {
             pending: VecDeque::new(),
             active: [None; WORKER_COUNT],
             read_burst: 0,
+            wrote: false,
             sleeping_workers: [0; WORKER_COUNT],
         }
     }
@@ -128,7 +132,13 @@ impl AsyncQueue {
                     preferred
                 }
             }
-            (Some(i), None) | (None, Some(i)) => i,
+            (Some(i), None) => i,
+            // Someone reads this file next. Behind a program that writes
+            // without a pause it would always come too late.
+            (None, Some(w)) if self.wrote => {
+                self.pending.iter().position(|r| r.op == AsyncOp::Prefetch).unwrap_or(w)
+            }
+            (None, Some(w)) => w,
             (None, None) => 0,
         };
         let request = &self.pending[idx];
@@ -137,6 +147,7 @@ impl AsyncQueue {
         }
         let slot = self.active.iter_mut().find(|r| r.is_none())?;
         *slot = Some(InFlight::new(request));
+        self.wrote = request.op == AsyncOp::Write;
         self.read_burst = if request.op == AsyncOp::Read && write.is_some() {
             self.read_burst.saturating_add(1)
         } else {
@@ -177,13 +188,6 @@ impl AsyncQueue {
 
     fn make_room_for(&mut self, priority: u8) -> bool {
         if priority == PRIORITY_READAHEAD {
-            if self
-                .pending
-                .iter()
-                .any(|req| req.priority == PRIORITY_WRITE)
-            {
-                return false;
-            }
             let pending_prefetch = self
                 .pending
                 .iter()
@@ -192,7 +196,7 @@ impl AsyncQueue {
             let foreground_pending = self
                 .pending
                 .iter()
-                .any(|req| req.priority == PRIORITY_FOREGROUND);
+                .any(|req| req.op != AsyncOp::Prefetch);
             let prefetch_limit = if foreground_pending {
                 MAX_PENDING_PREFETCH_WITH_FOREGROUND
             } else {
@@ -229,7 +233,6 @@ impl AsyncQueue {
             if existing.op != AsyncOp::Prefetch
                 || existing.attachment != req.attachment
                 || existing.op_kind != req.op_kind
-                || existing.cache_generation != req.cache_generation
                 || existing.completion.is_some()
             {
                 continue;
@@ -428,7 +431,6 @@ pub fn read_sectors_wait(disk_id: u8, lba: u32, count: u32, buf: &mut [u8], op_k
         lba,
         count,
         op_kind,
-        cache_generation: 0,
         buffer: AsyncBuffer::Borrowed {
             addr: buf.as_mut_ptr() as usize,
             len: buf.len(),
@@ -462,7 +464,6 @@ pub fn write_sectors_wait(disk_id: u8, lba: u32, count: u32, buf: &[u8], op_kind
         lba,
         count,
         op_kind,
-        cache_generation: 0,
         buffer: AsyncBuffer::Borrowed {
             addr: buf.as_ptr() as usize,
             len: buf.len(),
@@ -500,7 +501,6 @@ pub fn prefetch_sectors(disk_id: u8, lba: u32, count: u32) {
             lba: lba + done,
             count: batch,
             op_kind: super::IO_OP_READAHEAD,
-            cache_generation: super::disk_write_generation(disk_id),
             buffer: AsyncBuffer::Prefetch,
             completion: None,
         };
@@ -532,17 +532,23 @@ extern "C" fn async_io_worker() {
 fn process_request(mut req: AsyncRequest) {
     let was_prefetch = req.op == AsyncOp::Prefetch;
     let bytes = req.count as usize * 512;
+    let mut unfinished = false;
     let (ok, completed_bytes) = match req.op {
         AsyncOp::Read => match req.buffer {
             AsyncBuffer::Borrowed { addr, len } if len >= bytes => {
                 let buf = unsafe { core::slice::from_raw_parts_mut(addr as *mut u8, bytes) };
-                let ok = super::read_sectors_raw_chunked(
-                    req.attachment,
-                    req.lba,
-                    req.count,
-                    buf,
-                    req.op_kind,
-                );
+                // A prefetch ahead of it in the queue may have read the same.
+                let ok = (req.op_kind == super::IO_OP_READAHEAD
+                    && crate::fs::blockcache::cached_read(
+                        req.attachment.disk, req.lba, req.count, buf,
+                    ) == req.count)
+                    || super::read_sectors_raw_chunked(
+                        req.attachment,
+                        req.lba,
+                        req.count,
+                        buf,
+                        req.op_kind,
+                    );
                 (ok, if ok { bytes } else { 0 })
             }
             _ => (false, 0),
@@ -561,7 +567,10 @@ fn process_request(mut req: AsyncRequest) {
             }
             _ => (false, 0),
         },
-        AsyncOp::Prefetch => (process_prefetch(&req), 0),
+        AsyncOp::Prefetch => {
+            unfinished = !process_prefetch(&mut req);
+            (true, 0)
+        }
     };
 
     // Release the range before publishing completion. A worker that slept
@@ -581,6 +590,10 @@ fn process_request(mut req: AsyncRequest) {
     if let Some(completion) = req.completion.take() {
         complete(completion, ok, completed_bytes);
     }
+    if unfinished {
+        enqueue(req);
+        return;
+    }
 
     if was_prefetch && !foreground_waiting() {
         crate::task::scheduler::schedule();
@@ -595,40 +608,34 @@ fn foreground_waiting() -> bool {
         .any(|p| p.op != AsyncOp::Prefetch)
 }
 
-fn process_prefetch(req: &AsyncRequest) -> bool {
-    // At most one small DMA burst between foreground checks. Skip
-    // speculation if the shared readahead pool is already in use.
+/// Returns false if a waiting request comes first. `req` then holds the rest.
+fn process_prefetch(req: &mut AsyncRequest) -> bool {
+    // Skip speculation if the shared readahead pool is already in use.
     let Some(mut lease) = super::acquire_readahead_slot() else {
-        return false;
+        return true;
     };
-    let mut done = 0;
-    while done < req.count {
-        if super::disk_write_generation(req.attachment.disk) != req.cache_generation || foreground_waiting()
-        {
-            return false;
-        }
-        let batch = (req.count - done).min(PREFETCH_CACHE_POPULATE_SECTORS);
-        let buf = super::readahead_slot_bytes(&mut lease, batch as usize * 512);
-        if !super::read_sectors_raw_chunked(req.attachment, req.lba + done, batch, buf, req.op_kind)
-            || !crate::fs::blockcache::populate(
-                req.attachment.disk,
-                req.lba + done,
-                batch,
-                buf,
-                req.cache_generation,
-            )
-        {
-            return false;
-        }
-        done += batch;
-        if done < req.count {
-            if foreground_waiting() {
-                return false;
+    let disk = req.attachment.disk;
+    loop {
+        let batch = req.count.min(PREFETCH_DMA_SECTORS);
+        // The reader may have been faster.
+        if !crate::fs::blockcache::range_cached(disk, req.lba, batch) {
+            let generation = super::disk_write_generation(disk);
+            let buf = super::readahead_slot_bytes(&mut lease, batch as usize * 512);
+            if !super::read_sectors_raw_chunked(req.attachment, req.lba, batch, buf, req.op_kind) {
+                return true;
             }
-            crate::task::scheduler::schedule();
+            super::populate_cached_responsive(disk, req.lba, batch, buf, generation);
         }
+        req.lba += batch;
+        req.count -= batch;
+        if req.count == 0 {
+            return true;
+        }
+        if foreground_waiting() {
+            return false;
+        }
+        crate::task::scheduler::schedule();
     }
-    true
 }
 
 pub fn stats() -> (u64, u64, u64, u64) {
@@ -650,7 +657,6 @@ pub(crate) fn test_io_priority(ctx: &mut crate::kunit::TestContext) {
             lba,
             count: 8,
             op_kind: 0,
-            cache_generation: 0,
             priority: match op {
                 AsyncOp::Read => PRIORITY_FOREGROUND,
                 AsyncOp::Write => PRIORITY_WRITE,
@@ -712,7 +718,13 @@ pub(crate) fn test_io_priority(ctx: &mut crate::kunit::TestContext) {
         "last foreground request",
     );
     q.finish(8);
-    ctx.expect_eq(q.pop_best().map(|r| r.id), Some(1), "prefetch last");
+    q.pending.push_back(request(9, AsyncOp::Write, 200));
+    q.pending.push_back(request(10, AsyncOp::Write, 300));
+    ctx.expect_eq(q.pop_best().map(|r| r.id), Some(9), "a write goes before a prefetch");
+    q.finish(9);
+    ctx.expect_eq(q.pop_best().map(|r| r.id), Some(1), "but only one of them");
+    q.finish(1);
+    ctx.expect_eq(q.pop_best().map(|r| r.id), Some(10), "then writes continue");
 }
 
 

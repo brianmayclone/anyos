@@ -942,6 +942,12 @@ pub(crate) fn exfat_readahead_decision(
     let next_window = current.window_bytes.saturating_mul(2)
         .clamp(EXFAT_READAHEAD_MIN_BYTES, memory_cap);
     let previous_prefetch_end = current.prefetched_until.max(read_end);
+    // Refill in large steps. Moving the window along with every read would
+    // turn each of them into a disk command of its own.
+    if previous_prefetch_end - read_end >= next_window as u64 / 2 {
+        state.next_offset = read_end;
+        return ExFatReadAheadDecision { state, prefetch: None, plan_len: read_len };
+    }
     let target_end = read_end.saturating_add(next_window as u64).min(size);
     let prefetch_start = previous_prefetch_end.min(target_end);
     let prefetch = if target_end > prefetch_start {

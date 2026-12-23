@@ -38,6 +38,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "recent_writes_overlap",
+            run: crate::drivers::storage::test_recent_writes,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "queue_fairness_and_range_ordering",
             run: crate::drivers::storage::async_io::test_io_priority,
         },
