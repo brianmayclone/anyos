@@ -158,7 +158,7 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::Flex => each!(FlexGrow, FlexShrink, FlexBasis),
         Property::FlexGrow => copy!(flex_grow),
         Property::FlexShrink => copy!(flex_shrink),
-        Property::FlexBasis => copy!(flex_basis, flex_basis_pct),
+        Property::FlexBasis => copy!(flex_basis, flex_basis_pct, flex_basis_calc),
         Property::JustifyContent => copy!(justify_content),
         Property::JustifyItems => copy!(justify_items, justify_items_specified, justify_items_inline),
         Property::JustifySelf => copy!(justify_self, justify_self_is_normal, justify_self_inline),

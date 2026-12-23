@@ -42,6 +42,8 @@ pub(crate) struct LayoutReuse {
     surroundings: u64,
     accepts: Vec<bool>,
     boxes: Vec<Vec<(Input, LayoutBox)>>,
+    /// Measured max-content and min-content widths with their viewport.
+    widths: Vec<[Option<(i32, i32)>; 2]>,
     #[cfg(test)]
     found: core::cell::Cell<usize>,
 }
@@ -121,6 +123,7 @@ impl LayoutReuse {
         }
         if surroundings != self.surroundings || previous != self.pass {
             self.boxes.clear();
+            self.widths.clear();
         }
         self.surroundings = surroundings;
 
@@ -149,12 +152,14 @@ impl LayoutReuse {
             }
         }
         self.boxes.resize_with(count, Vec::new);
+        self.widths.resize(count, [None; 2]);
         self.accepts.clear();
         self.accepts.resize(count, false);
         for &id in &order {
             self.accepts[id] = nodes[id] >= MIN_NODES;
             if !own[id] || dom.nodes[id].parent.is_some_and(|parent| !same[parent]) {
                 self.boxes[id] = Vec::new();
+                self.widths[id] = [None; 2];
             }
         }
         self.prints = prints;
@@ -193,6 +198,19 @@ impl ReuseSlot {
         self.0.borrow().as_ref().is_some_and(|reuse| reuse.accepts.get(id) == Some(&true))
     }
 
+    /// An intrinsic width, measured once per change of the subtree.
+    pub(super) fn width(&self, id: NodeId, least: bool, viewport_w: i32, measure: impl FnOnce() -> i32) -> i32 {
+        let known = self.0.borrow().as_ref().and_then(|reuse| *reuse.widths.get(id)?.get(usize::from(least))?);
+        if let Some((_, width)) = known.filter(|known| known.0 == viewport_w) {
+            return width;
+        }
+        let width = measure();
+        if let Some(entry) = self.0.borrow_mut().as_mut().and_then(|reuse| reuse.widths.get_mut(id)) {
+            entry[usize::from(least)] = Some((viewport_w, width));
+        }
+        width
+    }
+
     pub(super) fn find(&self, id: NodeId, input: &Input) -> Option<LayoutBox> {
         let slot = self.0.borrow();
         let reuse = slot.as_ref()?;
@@ -228,6 +246,7 @@ impl PseudoStyles {
                 let mut changed = (!same).then_some(id);
                 while let Some(id) = changed.filter(|&id| id < dom.nodes.len()) {
                     reuse.boxes[id] = Vec::new();
+                    reuse.widths[id] = [None; 2];
                     changed = dom.nodes[id].parent;
                 }
             }

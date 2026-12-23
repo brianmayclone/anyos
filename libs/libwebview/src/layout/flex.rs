@@ -22,8 +22,14 @@ struct FlexItem {
     grow: i32,
     shrink: i32,
     order: i32,
+    /// All main sizes include padding, borders and margins.
     main_base: i32,
-    cross_base: i32,
+    minimum: i32,
+    maximum: i32,
+    /// The automatic minimum is only needed if the item shrinks.
+    minimum_pending: bool,
+    /// The part of the main size that is not content.
+    edges: i32,
     column_available: i32,
     layout: Option<LayoutBox>,
     /// True when the item has `flex-basis: auto`, `width: auto`, and its content
@@ -33,6 +39,119 @@ struct FlexItem {
     /// resolve. We achieve this by treating them as `flex-grow: 1` when no other
     /// item in the line has explicit grow.
     needs_definite_main: bool,
+}
+
+impl FlexItem {
+    fn clamp(&self, size: i32) -> i32 {
+        size.min(self.maximum).max(self.minimum)
+    }
+
+    fn hypothetical(&self) -> i32 {
+        self.clamp(self.main_base)
+    }
+}
+
+/// The content-based minimum of an item with `min-width: auto` or
+/// `min-height: auto`, https://www.w3.org/TR/css-flexbox-1/#min-size-auto
+fn automatic_minimum(
+    dom: &Dom,
+    styles: &[ComputedStyle],
+    pseudo: &PseudoStyles,
+    item: &mut FlexItem,
+    is_row: bool,
+    images: &ImageCache,
+    viewport_w: i32,
+    available_width: i32,
+    container_height: Option<i32>,
+) {
+    item.minimum_pending = false;
+    let st = &styles[item.node_id];
+    let replaced = matches!(
+        dom.tag(item.node_id),
+        Some(Tag::Img | Tag::Svg | Tag::Canvas | Tag::Video | Tag::Iframe | Tag::Input | Tag::Textarea | Tag::Select)
+    );
+    let (content, specified) = if is_row {
+        let content = super::measure_min_content(dom, styles, pseudo, item.node_id, images, viewport_w);
+        let percent = |pct: i32| (available_width as i64 * pct as i64 / 10000) as i32;
+        let width = st.width
+            .or_else(|| st.width_pct.map(percent))
+            .or_else(|| st.width_calc.map(|(px, pct)| px / 100 + percent(pct)));
+        let margins = st.margin_left + st.margin_right;
+        (content + margins, width.map(|width| row_outer_width(st, available_width, width) + margins))
+    } else {
+        let margins = st.margin_top + st.margin_bottom;
+        let layout = item.layout.get_or_insert_with(|| build_block(
+            dom, styles, pseudo, item.node_id, item.column_available, images, viewport_w, container_height.unwrap_or(0),
+        ));
+        let whole = layout.height + layout.margin.top + layout.margin.bottom;
+        if st.height.is_none() && st.height_pct.is_none() && st.height_calc.is_none() || replaced {
+            (whole, None)
+        } else {
+            let content = layout.children.iter().filter(|child| !child.is_out_of_flow)
+                .map(|child| child.y + child.height + child.margin.bottom).max()
+                .map_or(0, |bottom| bottom + layout.padding.bottom + layout.border_bottom_width + margins);
+            (content, Some(whole))
+        }
+    };
+    let minimum = specified.map_or(content, |specified| content.min(specified)).min(item.maximum);
+    item.minimum = item.minimum.max(minimum);
+}
+
+/// https://www.w3.org/TR/css-flexbox-1/#resolve-flexible-lengths
+fn resolve_flexible_lengths(items: &[FlexItem], available: i32) -> Vec<i32> {
+    let mut sizes: Vec<i32> = items.iter().map(FlexItem::hypothetical).collect();
+    let used: i64 = sizes.iter().map(|&size| size as i64).sum();
+    let available = available as i64;
+    if used == available {
+        return sizes;
+    }
+    let growing = used < available;
+    let factor = |item: &FlexItem| if growing { item.grow.max(0) } else { item.shrink.max(0) } as i64;
+    let mut frozen: Vec<bool> = items.iter().zip(&sizes).map(|(item, &size)| {
+        factor(item) == 0 || if growing { item.main_base > size } else { item.main_base < size }
+    }).collect();
+    let mut initial = None;
+    while frozen.contains(&false) {
+        let taken: i64 = (0..items.len())
+            .map(|i| if frozen[i] { sizes[i] } else { items[i].main_base } as i64).sum();
+        let mut free = available - taken;
+        let initial = *initial.get_or_insert(free);
+        let open = || (0..items.len()).filter(|&i| !frozen[i]);
+        // Factors are stored in hundredths. Less than one takes only a part.
+        let factors: i64 = open().map(|i| factor(&items[i])).sum();
+        if factors < 100 {
+            let part = initial * factors / 100;
+            if part.abs() < free.abs() {
+                free = part;
+            }
+        }
+        free = if growing { free.max(0) } else { free.min(0) };
+        let weight = |item: &FlexItem| {
+            if growing { factor(item) } else { factor(item) * (item.main_base - item.edges).max(0) as i64 }
+        };
+        let weights: i128 = open().map(|i| weight(&items[i]) as i128).sum();
+        // Round the running total, so that the shares add up.
+        let (mut passed, mut given, mut violation) = (0i128, 0i64, 0i64);
+        let mut targets = Vec::new();
+        for i in open() {
+            passed += weight(&items[i]) as i128;
+            let share = if weights == 0 { 0 } else { (2 * free as i128 * passed + weights).div_euclid(2 * weights) as i64 };
+            let wanted = (items[i].main_base as i64 + share - given).clamp(-(1 << 30), 1 << 30) as i32;
+            given = share;
+            let size = items[i].clamp(wanted);
+            violation += size as i64 - wanted as i64;
+            targets.push((i, size, size.cmp(&wanted)));
+        }
+        for (i, size, violated) in targets {
+            sizes[i] = size;
+            frozen[i] = match violation.signum() {
+                0 => true,
+                1 => violated.is_gt(),
+                _ => violated.is_lt(),
+            };
+        }
+    }
+    sizes
 }
 
 struct FlexLine {
@@ -259,6 +378,16 @@ fn row_outer_width(st: &ComputedStyle, available: i32, width: i32) -> i32 {
     }
 }
 
+fn column_outer_height(st: &ComputedStyle, available_width: i32, height: i32) -> i32 {
+    let padding = super::block::resolve_box_padding(st, available_width);
+    let edges = padding.top + padding.bottom + st.border_top.width + st.border_bottom.width;
+    if st.box_sizing == BoxSizing::BorderBox {
+        height.max(edges)
+    } else {
+        height.max(0).saturating_add(edges)
+    }
+}
+
 /// Compute the max-content width of a DOM node by recursively measuring
 /// its content without building a full layout.
 ///
@@ -273,16 +402,25 @@ pub(super) fn measure_max_content(
     images: &ImageCache,
     viewport_w: i32,
 ) -> i32 {
+    pseudo.reuse.width(node_id, false, viewport_w, || {
+        max_content_width(dom, styles, pseudo, node_id, images, viewport_w)
+    })
+}
+
+fn max_content_width(
+    dom: &Dom,
+    styles: &[ComputedStyle],
+    pseudo: &PseudoStyles,
+    node_id: NodeId,
+    images: &ImageCache,
+    viewport_w: i32,
+) -> i32 {
     let st = &styles[node_id];
 
     // Explicit width → use it.
     if let Some(w) = st.width {
         if w > 0 {
-            let pad_border = st.padding_left
-                + st.padding_right
-                + st.border_width * 2
-                + st.border_left.width
-                + st.border_right.width;
+            let pad_border = super::inline_edges(st);
             let outer_w = if matches!(st.box_sizing, BoxSizing::BorderBox) {
                 w
             } else {
@@ -305,11 +443,7 @@ pub(super) fn measure_max_content(
     // aspect_ratio is stored as (w/h) * 100.
     if st.aspect_ratio > 0 {
         if let Some(h) = st.height {
-            let pad_border = st.padding_left
-                + st.padding_right
-                + st.border_width * 2
-                + st.border_left.width
-                + st.border_right.width;
+            let pad_border = super::inline_edges(st);
             return clamp_intrinsic_outer_width(
                 st,
                 (h * st.aspect_ratio / 100).max(0) + pad_border,
@@ -325,11 +459,7 @@ pub(super) fn measure_max_content(
         return clamp_intrinsic_outer_width(st, w, pad_border, viewport_w);
     }
 
-    let pad_border = st.padding_left
-        + st.padding_right
-        + st.border_width * 2
-        + st.border_left.width
-        + st.border_right.width;
+    let pad_border = super::inline_edges(st);
 
     // Text node → measure text width.
     if let crate::dom::NodeType::Text(ref text) = dom.nodes[node_id].node_type {
@@ -671,8 +801,6 @@ pub fn layout_flex(
         available_width
     } else if let Some(h) = definite_container_height {
         h
-    } else if parent_style.min_height > 0 {
-        parent_style.min_height
     } else {
         0
     };
@@ -719,6 +847,7 @@ pub fn layout_flex(
         // inside auto-sized flex items must not absorb all remaining free space.
         let needs_definite_main = st.flex_basis.is_none()
             && st.flex_basis_pct.is_none()
+            && st.flex_basis_calc.is_none()
             && (if is_row {
                 st.width.is_none() && st.width_pct.is_none() && st.width_calc.is_none()
             } else {
@@ -734,7 +863,10 @@ pub fn layout_flex(
             shrink: st.flex_shrink,
             order: st.order,
             main_base: 0,
-            cross_base: 0,
+            minimum: 0,
+            maximum: i32::MAX,
+            minimum_pending: false,
+            edges: 0,
             column_available: available_width,
             layout: None,
             needs_definite_main,
@@ -767,13 +899,11 @@ pub fn layout_flex(
         if let NodeType::Text(ref text) = dom.nodes[item.node_id].node_type {
             if super::is_inside_svg(dom, item.node_id) {
                 item.main_base = 0;
-                item.cross_base = 0;
                 continue;
             }
             let trimmed = text.trim();
             if trimmed.is_empty() {
                 item.main_base = 0;
-                item.cross_base = 0;
                 continue;
             }
             let max_content = text_max_content(dom, styles, pseudo, &item.text, images, viewport_w);
@@ -784,12 +914,16 @@ pub fn layout_flex(
             let tw = if stretched { width } else { max_content };
             if is_row {
                 item.main_base = tw;
-                item.cross_base = measured_h;
             } else {
                 item.main_base = measured_h;
-                item.cross_base = tw;
             }
             item.layout = Some(text_box);
+            item.minimum = if is_row {
+                item.text.iter().map(|&id| super::measure_min_content(dom, styles, pseudo, id, images, viewport_w))
+                    .max().unwrap_or(0)
+            } else {
+                item.main_base
+            };
             continue;
         }
 
@@ -810,47 +944,18 @@ pub fn layout_flex(
             st.margin_top + st.margin_bottom
         };
         let outer = |width| {
-            let size = if is_row { row_outer_width(st, available_width, width) } else { width };
+            let size = if is_row { row_outer_width(st, available_width, width) } else { column_outer_height(st, available_width, width) };
             size.saturating_add(main_margins)
         };
-        if let Some(basis) = st.flex_basis {
-            // Case A: definite flex-basis (absolute length).
+        // A percentage of an unknown size stands for the content.
+        let definite_main = if is_row { Some(available_width) } else { definite_container_height };
+        let basis = st.flex_basis.or_else(|| {
+            let whole = definite_main?;
+            let (px, pct) = st.flex_basis_calc.or(st.flex_basis_pct.map(|pct| (0, pct)))?;
+            Some((px as i64 / 100 + whole as i64 * pct as i64 / 10000).max(0) as i32)
+        });
+        if let Some(basis) = basis {
             item.main_base = outer(basis);
-        } else if let Some(pct) = st.flex_basis_pct {
-            // Case A: definite flex-basis (percentage of container main size).
-            // If container main size is indefinite, fall through to auto handling below.
-            let container_main = if is_row {
-                available_width
-            } else {
-                definite_container_height.unwrap_or(-1)
-            };
-            if container_main > 0 {
-                item.main_base = outer((container_main as i64 * pct as i64 / 10000) as i32);
-            } else {
-                // Indefinite container — fall back to max-content
-                if is_row {
-                    let mc_w =
-                        measure_max_content(dom, styles, pseudo, item.node_id, images, viewport_w);
-                    item.main_base =
-                        mc_w.max(1).min(available_width.max(1)) + st.margin_left + st.margin_right;
-                } else {
-                    let child_box = build_block(
-                        dom,
-                        styles,
-                        pseudo,
-                        item.node_id,
-                        item.column_available,
-                        images,
-                        viewport_w,
-                        0,
-                    );
-                    item.main_base =
-                        child_box.height + child_box.margin.top + child_box.margin.bottom;
-                    item.cross_base =
-                        child_box.width + child_box.margin.left + child_box.margin.right;
-                    item.layout = Some(child_box);
-                }
-            }
         } else if is_row {
             if let Some(w) = st.width {
                 item.main_base = outer(w);
@@ -866,26 +971,11 @@ pub fn layout_flex(
                 // block children).
                 let mc_w =
                     measure_max_content(dom, styles, pseudo, item.node_id, images, viewport_w);
-                let base_w = mc_w.max(1).min(available_width);
-                item.main_base = base_w + st.margin_left + st.margin_right;
-                // Cross size: build at the resolved width to get the height.
-                let child_box = build_block(
-                    dom,
-                    styles,
-                    pseudo,
-                    item.node_id,
-                    base_w,
-                    images,
-                    viewport_w,
-                    definite_container_height.unwrap_or(0),
-                );
-                item.cross_base = child_box.height + child_box.margin.top + child_box.margin.bottom;
-                // Don't cache the layout — it was done at max-content width,
-                // Phase 3 will re-layout at the resolved width.
+                item.main_base = mc_w + st.margin_left + st.margin_right;
             }
         } else {
             if let Some(h) = st.height {
-                item.main_base = h + main_margins;
+                item.main_base = outer(h);
             } else {
                 let child_box = build_block(
                     dom,
@@ -898,11 +988,58 @@ pub fn layout_flex(
                     definite_container_height.unwrap_or(0),
                 );
                 item.main_base = child_box.height + child_box.margin.top + child_box.margin.bottom;
-                item.cross_base = child_box.width + child_box.margin.left + child_box.margin.right;
                 item.layout = Some(child_box);
             }
         }
+
+        // Explicit limits. Percentages of an unknown height do not apply.
+        let resolve = |raw: i32, calc: Option<(i32, i32)>| match (calc, definite_main) {
+            (Some((px, pct)), Some(whole)) => Some(px / 100 + (whole as i64 * pct as i64 / 10000) as i32),
+            (Some((px, 0)), None) => Some(px / 100),
+            (Some(_), None) => None,
+            (None, Some(whole)) if raw < 0 => Some((whole as i64 * -(raw as i64) / 10000) as i32),
+            (None, None) if raw < 0 => None,
+            _ => Some(raw),
+        };
+        let (min, min_calc, max, max_calc, min_auto) = if is_row {
+            (st.min_width, st.min_width_calc, st.max_width, st.max_width_calc, st.min_width_auto)
+        } else {
+            (st.min_height, st.min_height_calc, st.max_height, st.max_height_calc, st.min_height_auto)
+        };
+        item.edges = outer(0);
+        item.minimum = outer(resolve(min, min_calc).unwrap_or(0));
+        if max.is_some() || max_calc.is_some() {
+            item.maximum = resolve(max.unwrap_or(0), max_calc).map_or(i32::MAX, outer);
+        }
+        let visible = crate::style::OverflowVal::Visible;
+        item.minimum_pending = min_auto && st.overflow_x == visible && st.overflow_y == visible;
+        // An item may start below its content only with an explicit basis.
+        if basis.is_some() && item.minimum_pending {
+            automatic_minimum(
+                dom, styles, pseudo, item, is_row, images, viewport_w, available_width, definite_container_height,
+            );
+        }
     }
+
+    // The limits of an auto-sized column, which is as high as its items. They
+    // do not provide a definite height for percentage-sized descendants.
+    let column_limits = if !is_row && definite_container_height.is_none() {
+        let edges = if matches!(parent_style.box_sizing, BoxSizing::BorderBox) {
+            parent.padding.top + parent.padding.bottom
+                + parent.border_top_width + parent.border_bottom_width
+        } else {
+            0
+        };
+        let resolve = |calc| super::block::resolve_definite_block_calc(calc, parent_height);
+        let min = parent_style.min_height_calc.and_then(resolve).unwrap_or(parent_style.min_height);
+        let max = parent_style.max_height.filter(|h| *h >= 0)
+            .or_else(|| parent_style.max_height_calc.and_then(resolve))
+            .map_or(i32::MAX, |max| (max.max(min) - edges).max(0));
+        Some(((min - edges).max(0), max))
+    } else {
+        None
+    };
+    let wrap_limit = column_limits.map_or(main_size, |(_, max)| if max == i32::MAX { 0 } else { max });
 
     // Phase 2: Break into flex lines (if wrapping).
     let gap = if is_row { col_gap } else { row_gap };
@@ -911,11 +1048,11 @@ pub fn layout_flex(
     let mut line_main = 0i32;
 
     for i in 0..items.len() {
-        let item_main = items[i].main_base;
+        let item_main = items[i].hypothetical();
         let with_gap = if line_start < i { gap } else { 0 };
         let new_main = line_main + item_main + with_gap;
 
-        if wrap != FlexWrap::Nowrap && line_start < i && main_size > 0 && new_main > main_size {
+        if wrap != FlexWrap::Nowrap && line_start < i && wrap_limit > 0 && new_main > wrap_limit {
             lines.push(FlexLine {
                 start: line_start,
                 end: i,
@@ -960,28 +1097,6 @@ pub fn layout_flex(
             .filter(|&w| w > 0)
     };
 
-    // A maximum caps an auto-sized column after intrinsic measurement.
-    // Keep shorter columns at their natural height. The limit does not
-    // provide a definite height for percentage-sized descendants.
-    let column_limits = if !is_row && definite_container_height.is_none() {
-        let edges = if matches!(parent_style.box_sizing, BoxSizing::BorderBox) {
-            parent.padding.top + parent.padding.bottom
-                + parent.border_top_width + parent.border_bottom_width
-        } else {
-            0
-        };
-        let resolve = |calc| super::block::resolve_definite_block_calc(calc, parent_height);
-        parent_style.max_height.filter(|h| *h >= 0)
-            .or_else(|| parent_style.max_height_calc.and_then(resolve))
-            .map(|max| {
-                let min = parent_style.min_height_calc.and_then(resolve)
-                    .unwrap_or(parent_style.min_height);
-                ((min.max(0) - edges).max(0), (max - edges).max(0))
-            })
-    } else {
-        None
-    };
-
     for line in &mut lines {
         let count = line.end - line.start;
         if count == 0 {
@@ -993,158 +1108,27 @@ pub fn layout_flex(
         let main_size = column_limits
             .map(|(min, max)| line.total_main.min(max).max(min))
             .unwrap_or(main_size);
-        let free_space = if main_size > 0 || column_limits.is_some() {
-            // `line.total_main` is accumulated with inter-item gaps during line
-            // construction, so do not subtract `total_gaps` a second time here.
-            main_size - line.total_main
-        } else {
-            0
-        };
-
-        let total_grow: i32 = items[line.start..line.end].iter().map(|it| it.grow).sum();
-        // A non-scrolling auto-height column item at its intrinsic minimum
-        // cannot absorb negative free space. Freeze it before distributing
-        // shrinkage, so its share reaches siblings with overflow:auto.
-        if !is_row && free_space < 0 {
-            for item in &mut items[line.start..line.end] {
-                let st = &styles[item.node_id];
-                if st.min_height_auto
-                    && st.overflow_y == crate::style::OverflowVal::Visible
-                    && st.overflow_x == crate::style::OverflowVal::Visible
-                    && st.height.is_none()
-                    && st.height_pct.is_none()
-                    && st.height_calc.is_none()
-                    && st.flex_basis.is_none()
-                    && st.flex_basis_pct.is_none()
-                    && item.layout.is_some()
-                {
-                    item.shrink = 0;
-                }
+        let line_items = &mut items[line.start..line.end];
+        // CSS Flexbox interop quirk: items that contain percentage-sized
+        // tables take up the free space if nothing else in the line does.
+        // See Mozilla bug 1469649.
+        if line_items.iter().all(|item| item.grow == 0) {
+            for item in line_items.iter_mut().filter(|item| item.needs_definite_main) {
+                item.grow = 100;
             }
         }
-        let total_scaled_shrink: i64 = items[line.start..line.end]
-            .iter()
-            .map(|it| it.main_base.max(0) as i64 * it.shrink.max(0) as i64)
-            .sum();
-
-        // CSS Flexbox interop quirk: when no item has explicit grow but some
-        // items contain percentage-sized descendants (and thus need a "definite
-        // post-flexing main size"), distribute free space equally among them.
-        // See Mozilla bug 1469649 — required for tests like
-        // fixed-table-layout-with-percentage-width-in-flex-item.html.
-        let definite_count = items[line.start..line.end]
-            .iter()
-            .filter(|it| it.needs_definite_main)
-            .count() as i32;
-        let auto_grow_each = if total_grow == 0 && free_space > 0 && definite_count > 0 {
-            free_space / definite_count
-        } else {
-            0
-        };
-
-        // Compute final main sizes.
-        let mut main_sizes: Vec<i32> = Vec::with_capacity(count);
-        let mut shrinkable = Vec::new();
-        let mut hit_minimum = false;
-        for i in line.start..line.end {
-            let base = items[i].main_base;
-            let final_size = if auto_grow_each > 0 && items[i].needs_definite_main {
-                base + auto_grow_each
-            } else if free_space > 0 && total_grow > 0 {
-                base + (free_space as i64 * items[i].grow as i64 / total_grow as i64) as i32
-            } else if free_space < 0 && total_scaled_shrink > 0 {
-                let scaled = base.max(0) as i64 * items[i].shrink.max(0) as i64;
-                (base + (free_space as i64 * scaled / total_scaled_shrink) as i32).max(0)
-            } else {
-                base
-            };
-            // §9.7: Clamp to min/max constraints.
-            //
-            // `max_width` is stored with negative values encoding percentages
-            // (e.g. -10000 for `max-width: 100%`), matching how block.rs reads
-            // them.  The UA stylesheet applies `img { max-width: 100% }`, so
-            // forgetting to resolve the percentage here clamps every img flex
-            // item to a negative width and produces a 0×0 box.
-            let st = &styles[items[i].node_id];
-            let main_margins = if is_row {
-                st.margin_left + st.margin_right
-            } else {
-                st.margin_top + st.margin_bottom
-            };
-            let resolve_pct_constraint = |raw: i32, basis: i32| -> i32 {
-                if raw < 0 {
-                    (basis.max(0) as i64 * (-raw) as i64 / 10000) as i32
-                } else {
-                    raw
-                }
-            };
-            let clamped = if is_row {
-                let mut minimum = 0;
-                // Keep unbreakable controls in nested rows from painting
-                // over adjacent items. Scrollable rows and explicit minima
-                // retain the author's shrink behavior.
-                if free_space < 0 && items[i].shrink > 0 && items[i].main_base > 0
-                    && st.min_width_auto
-                    && st.overflow_x == crate::style::OverflowVal::Visible
-                    && st.width.is_none() && st.width_pct.is_none()
-                    && matches!(st.display, Display::Flex | Display::InlineFlex)
-                {
-                    let min = super::measure_min_content(dom, styles, pseudo, items[i].node_id, images, viewport_w);
-                    minimum = minimum.max(min.saturating_add(main_margins));
-                }
-                if st.min_width > 0 {
-                    minimum = minimum.max(row_outer_width(st, available_width, st.min_width) + main_margins);
-                }
-                let mut s = final_size.max(minimum);
-                if let Some(mw) = st.max_width {
-                    let limit = resolve_pct_constraint(mw, available_width);
-                    s = s.min(row_outer_width(st, available_width, limit) + main_margins);
-                }
-                if free_space < 0 {
-                    hit_minimum |= s > final_size;
-                    let weight = base.max(0) as i64 * items[i].shrink.max(0) as i64;
-                    if weight > 0 && s > minimum {
-                        shrinkable.push((i - line.start, s - minimum, weight));
-                    }
-                }
-                s
-            } else {
-                let mut s = final_size;
-                if st.min_height > 0 {
-                    s = s.max(st.min_height + main_margins);
-                }
-                if let Some(mh) = st.max_height {
-                    let basis = definite_container_height.unwrap_or(0);
-                    s = s.min(resolve_pct_constraint(mh, basis) + main_margins);
-                }
-                s
-            };
-            main_sizes.push(clamped);
-        }
-
-        // §9.7: redistribute the unabsorbed deficit after freezing rows at
-        // their minima. Resolve the tightest capacity/weight first, so even
-        // a long sequence of successive freezes takes O(n log n) time and
-        // never needs to remeasure intrinsic widths.
-        if hit_minimum && !shrinkable.is_empty() {
-            let mut deficit = main_sizes.iter().map(|&s| s as i64).sum::<i64>()
-                + total_gaps as i64 - main_size as i64;
-            shrinkable.sort_unstable_by(|a, b| {
-                (a.1 as i128 * b.2 as i128).cmp(&(b.1 as i128 * a.2 as i128))
-            });
-            let mut remaining = shrinkable.iter().map(|item| item.2).sum::<i64>();
-            for (idx, capacity, weight) in shrinkable {
-                if deficit <= 0 {
-                    break;
-                }
-                let share = (deficit as i128 * weight as i128 + remaining as i128 / 2)
-                    / remaining as i128;
-                let shrink = share.min(capacity as i128) as i32;
-                main_sizes[idx] -= shrink;
-                deficit -= shrink as i64;
-                remaining -= weight;
+        if line.total_main > main_size {
+            for item in line_items.iter_mut().filter(|item| item.minimum_pending && item.shrink > 0) {
+                automatic_minimum(
+                    dom, styles, pseudo, item, is_row, images, viewport_w, available_width, definite_container_height,
+                );
             }
         }
+        let main_sizes = if main_size > 0 || !is_row {
+            resolve_flexible_lengths(line_items, main_size - total_gaps)
+        } else {
+            line_items.iter().map(FlexItem::hypothetical).collect()
+        };
 
         // Re-layout items with resolved sizes.
         let mut cross_max: i32 = if single_line {

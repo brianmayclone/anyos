@@ -1038,7 +1038,11 @@ pub fn apply_declaration(
             }
         }
         Property::FlexBasis => {
-            if matches!(decl.value, CssValue::Auto) {
+            style.flex_basis_calc = Option::None;
+            if let CssValue::Calc(px, pct @ (1.. | ..=-1)) = decl.value {
+                style.flex_basis_calc = Some((px, pct));
+                (style.flex_basis, style.flex_basis_pct) = (Option::None, Option::None);
+            } else if matches!(decl.value, CssValue::Auto) {
                 style.flex_basis = Option::None;
                 style.flex_basis_pct = Option::None;
             } else if let CssValue::Length(v, Unit::Percent) = &decl.value {

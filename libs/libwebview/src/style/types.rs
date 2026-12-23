@@ -728,6 +728,8 @@ pub struct ComputedStyle {
     pub flex_shrink: i32,
     pub flex_basis: Option<i32>,
     pub flex_basis_pct: Option<i32>,
+    /// Pixels and percent of a mixed `calc()`, each times 100.
+    pub flex_basis_calc: Option<(i32, i32)>,
     pub row_gap: i32,
     pub column_gap: i32,
     pub align_content: AlignContent,

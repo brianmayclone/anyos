@@ -82,6 +82,7 @@ pub(super) fn default_style() -> ComputedStyle {
         flex_shrink: 100,
         flex_basis: None,
         flex_basis_pct: None,
+        flex_basis_calc: None,
         row_gap: 0,
         column_gap: 0,
         align_content: AlignContent::Stretch,

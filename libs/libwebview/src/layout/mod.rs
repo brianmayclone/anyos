@@ -1328,11 +1328,7 @@ pub(super) fn intrinsic_form_control_width(
     minimum: bool,
 ) -> Option<i32> {
     let style = styles.get(node_id)?;
-    let pad_border = style.padding_left
-        + style.padding_right
-        + style.border_width * 2
-        + style.border_left.width
-        + style.border_right.width;
+    let pad_border = inline_edges(style);
     let custom_font_id = style
         .font_family
         .as_ref()
@@ -3437,7 +3433,25 @@ pub(super) fn intrinsic_min_width(
 }
 
 /// Recursively measure the minimum content width (longest unbreakable run).
+/// Padding and borders at the left and right of a box.
+fn inline_edges(style: &ComputedStyle) -> i32 {
+    style.padding_left + style.padding_right + style.border_left.width + style.border_right.width
+}
+
 fn measure_min_content(
+    dom: &Dom,
+    styles: &[ComputedStyle],
+    pseudo: &PseudoStyles,
+    node_id: NodeId,
+    images: &ImageCache,
+    viewport_w: i32,
+) -> i32 {
+    pseudo.reuse.width(node_id, true, viewport_w, || {
+        min_content_width(dom, styles, pseudo, node_id, images, viewport_w)
+    })
+}
+
+fn min_content_width(
     dom: &Dom,
     styles: &[ComputedStyle],
     pseudo: &PseudoStyles,
@@ -3456,19 +3470,11 @@ fn measure_min_content(
         let edges = st.padding_left + st.padding_right + st.border_left.width + st.border_right.width;
         return if st.box_sizing == BoxSizing::BorderBox { w.max(edges) } else { w.saturating_add(edges) };
     }
-    if st.width_min_content || st.width_max_content {
-        return 0;
-    }
-
     if let Some(w) = intrinsic_form_control_width(dom, styles, node_id, true) {
         return w;
     }
 
-    let pad_border = st.padding_left
-        + st.padding_right
-        + st.border_width * 2
-        + st.border_left.width
-        + st.border_right.width;
+    let pad_border = inline_edges(st);
 
     if let NodeType::Text(ref text) = dom.nodes[node_id].node_type {
         if is_inside_svg(dom, node_id) {
@@ -3487,6 +3493,15 @@ fn measure_min_content(
             .as_ref()
             .and_then(|family| crate::lookup_web_font_variant(family, st.font_weight.0, italic))
             .unwrap_or(0);
+        // Lines may break between any two characters.
+        if st.word_break == crate::style::WordBreak::BreakAll
+            || st.overflow_wrap == crate::style::OverflowWrapVal::Anywhere
+        {
+            let mut glyph = [0; 4];
+            return text.chars().filter(|c| !c.is_whitespace()).take(64)
+                .map(|c| measure_text(c.encode_utf8(&mut glyph), fs, custom_font_id, bold, italic).0)
+                .max().unwrap_or(0);
+        }
         for word in text.split_ascii_whitespace() {
             let (w, _) = measure_text(word, fs, custom_font_id, bold, italic);
             let w = w + st.letter_spacing * word.chars().count() as i32 / 100;
@@ -3497,8 +3512,13 @@ fn measure_min_content(
         return max_w;
     }
 
-    // Image.
-    if dom.tag(node_id) == Some(crate::dom::Tag::Img) || dom.has_tag_name(node_id, "a-img") {
+    // Replaced elements with a percentage size may shrink to nothing.
+    if matches!(dom.tag(node_id), Some(Tag::Img | Tag::Svg | Tag::Canvas | Tag::Video | Tag::Iframe))
+        || dom.has_tag_name(node_id, "a-img")
+    {
+        if st.width_pct.is_some() || st.width_calc.is_some() || st.max_width.is_some_and(|max| max < 0) {
+            return pad_border;
+        }
         return flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w);
     }
 
@@ -3526,11 +3546,9 @@ fn measure_min_content(
         let cw = measure_min_content(dom, styles, pseudo, cid, images, viewport_w);
         // A capped child cannot force a fit-content parent to the width of
         // its overflowing descendants. Percentage caps need a definite basis.
+        let edges = if child.box_sizing == BoxSizing::BorderBox { 0 } else { inline_edges(child) };
+        let cw = cw.max(if child.min_width > 0 { child.min_width + edges } else { 0 });
         let cw = if let Some(maximum) = child.max_width.filter(|&v| v >= 0) {
-            let edges = if child.box_sizing == BoxSizing::BorderBox { 0 } else {
-                child.padding_left + child.padding_right
-                    + child.border_left.width + child.border_right.width
-            };
             cw.min(maximum.max(child.min_width).saturating_add(edges))
         } else {
             cw
@@ -3563,11 +3581,7 @@ pub(super) fn shrink_to_fit_width(
     viewport_w: i32,
 ) -> i32 {
     let style = &styles[node_id];
-    let pad_border = style.padding_left
-        + style.padding_right
-        + style.border_left.width
-        + style.border_right.width
-        + style.border_width * 2;
+    let pad_border = inline_edges(style);
     let to_outer = |specified: i32| -> i32 {
         if matches!(style.box_sizing, BoxSizing::BorderBox) {
             specified
@@ -3599,7 +3613,7 @@ pub(super) fn shrink_to_fit_width(
     // (like <figcaption>) from expanding the float to the full container width.
     let mc = flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w);
     let (_, margin_right, _, margin_left) = resolve_margins(style, max_width);
-    (mc + pad_border + margin_left + margin_right)
+    (mc + margin_left + margin_right)
         .max(1)
         .min(max_width)
 }
@@ -3637,11 +3651,7 @@ fn measure_abs_auto_width(
     max_width: i32,
 ) -> i32 {
     let style = &styles[node_id];
-    let pad_border = style.padding_left
-        + style.padding_right
-        + style.border_left.width
-        + style.border_right.width
-        + style.border_width * 2;
+    let pad_border = inline_edges(style);
 
     match &dom.get(node_id).node_type {
         crate::dom::NodeType::Comment(_) => return 0,

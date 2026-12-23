@@ -1,92 +1,31 @@
-// A unitless zero in a flex factor position is a number. The general
-// dimension parser normalises it to 0px, which would instead set the basis.
-fn flex_factor_or_basis(token: &str) -> Option<CssValue> {
-    match try_parse_dimension(token)? {
-        CssValue::Length(0, Unit::Px) if token.as_bytes().last().is_some_and(|c| c.is_ascii_digit() || *c == b'.') => {
-            Some(CssValue::Number(0))
-        }
-        value => Some(value),
-    }
-}
-
 fn expand_flex_shorthand(value_str: &str) -> Vec<Declaration> {
-    let lower = to_ascii_lower(value_str);
-    let mut decls = Vec::new();
+    let lower = to_ascii_lower(value_str.trim());
+    let (mut grow, mut shrink, mut basis) = (None, None, None);
     match lower.as_str() {
-        "none" => {
-            decls.push(Declaration { property: Property::FlexGrow, value: CssValue::Number(0), important: false });
-            decls.push(Declaration { property: Property::FlexShrink, value: CssValue::Number(0), important: false });
-            decls.push(Declaration { property: Property::FlexBasis, value: CssValue::Auto, important: false });
-            return decls;
-        }
-        "auto" => {
-            decls.push(Declaration { property: Property::FlexGrow, value: CssValue::Number(100), important: false });
-            decls.push(Declaration { property: Property::FlexShrink, value: CssValue::Number(100), important: false });
-            decls.push(Declaration { property: Property::FlexBasis, value: CssValue::Auto, important: false });
-            return decls;
-        }
-        _ => {}
-    }
-    let parts: Vec<&str> = value_str.split_whitespace().collect();
-    if parts.is_empty() {
-        return decls;
-    }
-    if parts.len() == 1 {
-        if let Some(dim) = flex_factor_or_basis(parts[0]) {
-            if matches!(dim, CssValue::Length(_, _) | CssValue::Percentage(_)) {
-                decls.push(Declaration {
-                    property: Property::FlexGrow,
-                    value: CssValue::Number(100),
-                    important: false,
-                });
-                decls.push(Declaration {
-                    property: Property::FlexShrink,
-                    value: CssValue::Number(100),
-                    important: false,
-                });
-                decls.push(Declaration {
-                    property: Property::FlexBasis,
-                    value: dim,
-                    important: false,
-                });
-                return decls;
+        "none" => (grow, shrink, basis) = (Some(0), Some(0), Some(CssValue::Auto)),
+        "auto" => basis = Some(CssValue::Auto),
+        _ => {
+            for part in split_top_level_whitespace(&lower) {
+                // Numbers without a unit are factors, also zero.
+                match part.parse::<f32>().ok().map(|value| (value * 100.0 + 0.5) as i32) {
+                    Some(value) if grow.is_none() => grow = Some(value),
+                    Some(value) if shrink.is_none() => shrink = Some(value),
+                    _ => basis = Some(parse_property_value_ast(&Property::FlexBasis, part)),
+                }
+            }
+            if grow.is_none() && basis.is_none() {
+                return Vec::new();
             }
         }
     }
-    decls.push(Declaration {
-        property: Property::FlexGrow,
-        value: parse_property_value_ast(&Property::FlexGrow, parts[0]),
-        important: false,
-    });
-    if parts.len() == 1 {
-        decls.push(Declaration { property: Property::FlexShrink, value: CssValue::Number(100), important: false });
-        decls.push(Declaration { property: Property::FlexBasis, value: CssValue::Length(0, Unit::Px), important: false });
-        return decls;
-    }
-    if parts.len() >= 2 {
-        if let Some(dim) = flex_factor_or_basis(parts[1]) {
-            if matches!(dim, CssValue::Length(_, _) | CssValue::Percentage(_)) {
-                decls.push(Declaration { property: Property::FlexShrink, value: CssValue::Number(100), important: false });
-                decls.push(Declaration { property: Property::FlexBasis, value: dim, important: false });
-            } else {
-                decls.push(Declaration { property: Property::FlexShrink, value: dim, important: false });
-            }
-        } else {
-            decls.push(Declaration {
-                property: Property::FlexShrink,
-                value: parse_property_value_ast(&Property::FlexShrink, parts[1]),
-                important: false,
-            });
-        }
-    }
-    if parts.len() >= 3 {
-        decls.push(Declaration {
-            property: Property::FlexBasis,
-            value: parse_property_value_ast(&Property::FlexBasis, parts[2]),
-            important: false,
-        });
-    }
-    decls
+    [
+        (Property::FlexGrow, CssValue::Number(grow.unwrap_or(100))),
+        (Property::FlexShrink, CssValue::Number(shrink.unwrap_or(100))),
+        // Browsers use a percentage, which has no effect in an auto height.
+        (Property::FlexBasis, basis.unwrap_or(CssValue::Percentage(0))),
+    ]
+    .map(|(property, value)| Declaration { property, value, important: false })
+    .into()
 }
 
 fn expand_gap_shorthand(value_str: &str) -> Vec<Declaration> {

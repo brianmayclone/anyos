@@ -2623,3 +2623,23 @@ fn intrinsic_grids_are_as_wide_as_their_tracks() {
     );
     assert_eq!(rect(&view, "grid").2, 110);
 }
+
+#[test]
+fn flex_items_keep_their_content_and_share_the_rest() {
+    let mut view = WebView::new_headless(600, 400);
+    view.set_html_no_js(r#"<!doctype html><style>body{margin:0}i{display:block}.r{display:flex;width:400px}
+        .c{display:flex;flex-direction:column}</style>
+        <div class=c id=c1><p style="flex:1;margin:0" id=a><i style="height:60px"></i></p></div>
+        <div class=c><p style="flex:1;margin:0;overflow:hidden" id=b><i style="height:30px"></i></p></div>
+        <div class=r><p style="flex:1" id=c><i style="width:300px"></i></p><p style="flex:1" id=d></p></div>
+        <div class=r><p style="flex:1 1 0;max-width:50px" id=e></p><p style="flex:1" id=f></p><p style="flex:2" id=g></p></div>
+        <div class=r><p style="flex:.25" id=h></p></div>
+        <div class=r><p style="flex:0 0 calc(50% - 10px);padding:0 5px" id=k></p></div>
+        <div class=r><p style="flex:1;border-top:4px solid;border-left:2px solid;width:9px" id=l></p></div>
+        <div class=r><b style="padding:0 7px;border:1px solid" id=m><i style="width:20px"></i></b></div>"#);
+    assert_eq!((rect(&view, "c1").3, rect(&view, "a").3, rect(&view, "b").3), (60, 60, 30));
+    assert_eq!((rect(&view, "c").2, rect(&view, "d").2), (300, 100));
+    assert_eq!((rect(&view, "e").2, rect(&view, "f").2, rect(&view, "g").2), (50, 117, 233));
+    assert_eq!((rect(&view, "h").2, rect(&view, "k").2, rect(&view, "l").2), (100, 200, 400));
+    assert_eq!(rect(&view, "m").2, 36);
+}
