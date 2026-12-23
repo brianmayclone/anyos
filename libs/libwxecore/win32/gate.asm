@@ -108,6 +108,33 @@ _Wxe32AccessViolation:
     popfd
     ret 16
 
+; Continue at an arbitrary i386 CONTEXT. The frame for IRETD lies directly
+; below the new stack pointer, so EFLAGS and EIP change together.
+global _wxe_continue
+_wxe_continue:
+    mov eax, [esp + 8]
+    fxrstor [eax]
+    mov ebx, [esp + 4]
+    mov edx, [ebx + 196] ; Esp
+    sub edx, 12
+    mov eax, [ebx + 184] ; Eip
+    mov [edx], eax
+    mov eax, cs
+    mov [edx + 4], eax
+    mov eax, [ebx + 192] ; EFlags
+    mov [edx + 8], eax
+    mov edi, [ebx + 156]
+    mov esi, [ebx + 160]
+    mov ecx, [ebx + 172]
+    mov ebp, [ebx + 180]
+    mov eax, [ebx + 176]
+    mov esp, edx
+    push dword [ebx + 168]
+    push dword [ebx + 164]
+    pop ebx
+    pop edx
+    iretd
+
 ; MSVC's scalar SSE2 calls pass doubles in XMM0 and XMM1, with the
 ; result in XMM0. The regular i386 cdecl exports return through ST(0).
 %macro sse2_math 1

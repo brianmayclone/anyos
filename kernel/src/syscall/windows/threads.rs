@@ -1,6 +1,7 @@
 //! Win32 and Win64 worker threads run in the calling process's page directory.
 //! The generated CreateThread code invokes the callbacks in user mode.
 use super::*;
+use super::faults::{self, StackGuard};
 use crate::syscall::handlers::{self, helpers};
 use crate::sync::mutex::Mutex;
 use crate::task::scheduler;
@@ -77,17 +78,16 @@ impl Workers {
         self.running.iter().find(|worker| worker.tid == tid).map(|worker| worker.storage.start)
     }
 
-    pub(super) fn exception_stack(&self, tid: u32) -> Option<(u64, (u64, u64))> {
-        let worker = self.running.iter().find(|w| w.tid == tid)?;
-        let top = worker.storage.start + worker.storage.size;
-        Some((worker.storage.start, (top - worker.stack_size, top)))
+    pub(super) fn guard(&self, tid: u32) -> Option<Arc<StackGuard>> {
+        self.running.iter().find(|w| w.tid == tid).map(|w| w.guard.clone())
     }
 
-    pub(super) fn stack_bounds(&self, page: u64) -> Option<(u64, u64)> {
+    /// Bounds of the stack that contains `page`, and its guard page.
+    pub(super) fn stack_bounds(&self, page: u64) -> Option<((u64, u64), u64)> {
         self.running.iter().find_map(|worker| {
             let top = worker.storage.start + worker.storage.size;
             let bottom = top - worker.stack_size;
-            (bottom..top).contains(&page).then_some((bottom, top))
+            (bottom..top).contains(&page).then(|| ((bottom, top), worker.guard.page()))
         })
     }
 
@@ -118,6 +118,7 @@ pub(super) struct Worker {
     status: AtomicU32,
     storage: Storage,
     stack_size: u64,
+    guard: Arc<StackGuard>,
     late_tls: Spinlock<Vec<Storage>>,
 }
 
@@ -227,6 +228,14 @@ fn publish_plugin(pd: u64, module: ThreadModule, main32: Option<u64>) -> Result<
     Ok(())
 }
 
+/// Neither the page below a stack nor its guard page may be touched. An
+/// unmapped page would not do: demand paging fills it again.
+fn protect_stack(lower: u64, guard: u64) -> bool {
+    [lower - PAGE_SIZE, guard]
+        .iter()
+        .all(|&page| crate::memory::virtual_mem::protect_user_pages(page, page + PAGE_SIZE, 0))
+}
+
 impl Storage {
     fn release(&self) {
         if self.compat {
@@ -249,6 +258,7 @@ impl Storage {
         let teb = self.start;
         let top = teb.checked_add(self.size)?;
         let lower = top - stack;
+        let guard = faults::initial_guard(lower);
         let peb = current_process_peb_base();
         let pid = read_user_u32(current_process_teb_base() + 0x20)?;
         let vector = teb + PAGE_SIZE;
@@ -270,7 +280,8 @@ impl Storage {
         for (off, value) in [
             (0, u32::MAX as u64),
             (4, top),
-            (8, lower),
+            (8, guard + PAGE_SIZE),
+            (0xe0c, lower), // DeallocationStack
             (0x18, teb),
             (0x20, pid as u64),
             (0x2c, vector),
@@ -286,8 +297,9 @@ impl Storage {
         if !write_user_u64(teb + 0x808, created) {
             return None;
         }
-        let removed = handlers::discard_process_pages(lower - PAGE_SIZE, lower);
-        scheduler::adjust_current_user_pages(-removed);
+        if !protect_stack(lower, guard) {
+            return None;
+        }
         Some(top - 4)
     }
 
@@ -301,6 +313,7 @@ impl Storage {
         let teb = self.start;
         let top = teb + self.size;
         let lower = top - stack;
+        let guard = faults::initial_guard(lower);
         let pid = read_user_u64(WXE_TEB_BASE + 0x40)?;
         let vector = teb + 2 * PAGE_SIZE;
         let mut next = vector + PAGE_SIZE;
@@ -331,7 +344,8 @@ impl Storage {
         let rsp = top - 32;
         for (addr, value) in [
             (teb + 8, top),
-            (teb + 16, lower),
+            (teb + 16, guard + PAGE_SIZE),
+            (teb + 0x1478, lower), // DeallocationStack
             (teb + 0x30, teb),
             (teb + 0x40, pid),
             (teb + 0x58, vector),
@@ -346,8 +360,9 @@ impl Storage {
                 return None;
             }
         }
-        let removed = handlers::discard_process_pages(lower - PAGE_SIZE, lower);
-        scheduler::adjust_current_user_pages(-removed);
+        if !protect_stack(lower, guard) {
+            return None;
+        }
         Some(rsp)
     }
 }
@@ -439,6 +454,7 @@ fn try_create(regs: &SyscallRegs) -> Option<u64> {
         status: AtomicU32::new(STILL_ACTIVE),
         storage,
         stack_size: stack,
+        guard: StackGuard::new(start, (start + size - stack, start + size), compat),
         late_tls: Spinlock::new(Vec::new()),
     });
     let handle = handles::open(handles::Object::Thread {

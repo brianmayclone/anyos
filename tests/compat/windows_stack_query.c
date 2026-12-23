@@ -40,7 +40,11 @@ static U __stdcall inspect(void *parent) {
     if (!low || low >= (P)&info || top <= (P)&info) return 1;
     P reported_low = 0, reported_top = 0;
     GetCurrentThreadStackLimits(&reported_low, &reported_top);
-    if (reported_low != low || reported_top != top) return 17;
+    // NT_TIB.StackLimit is the committed end. A guard page and the reserve
+    // for overflow handlers follow down to the end of the allocation.
+    P limit = low;
+    low = reported_low;
+    if (low >= limit || limit - low > 0x10000 || reported_top != top) return 17;
     // The requested 0x30001 reservation rounds up to 64 KiB granularity.
     // Dropping the reservation flag would instead allocate a 1 MiB stack.
     if (parent && top - low != 0x40000) return 9;
@@ -49,7 +53,9 @@ static U __stdcall inspect(void *parent) {
         info.size != top - info.base || info.initial != 4 ||
         info.protection != 4 || info.kind != 0x20000 || info.state != 0x1000)
         return 2;
-    if (!VirtualQuery((void *)low, &info, sizeof info) || info.size != top - low)
+    if (!VirtualQuery((void *)low, &info, sizeof info) || info.size != limit - 4096 - low ||
+        !VirtualQuery((void *)(limit - 4096), &info, sizeof info) || info.size != 4096 ||
+        info.allocation != low || info.protection != 0x104)
         return 3;
     if (VirtualQuery((void *)(low - 1), &info, sizeof info) && info.allocation == low)
         return 4;

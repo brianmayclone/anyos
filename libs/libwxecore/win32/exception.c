@@ -117,7 +117,8 @@ static __declspec(noinline) int invoke_handler(Record *record, Frame *frame, Con
     return result;
 }
 
-void dispatch_raised(Saved *s);
+static void dispatch(Saved *s, int fault);
+__declspec(noreturn) void wxe_continue(const Context *, const void *fx);
 
 // The kernel supplies the access kind and fault address as values, never
 // pointers into kernel memory. Build ExceptionInformation on the user stack.
@@ -125,12 +126,16 @@ void dispatch_access(Saved *s) {
     u32 args[2] = {s->count, U(s->args)};
     s->flags = s->options;
     s->options = 0;
-    s->count = 2;
+    // Access violations and stack overflows name the access and the address,
+    // a breakpoint has one parameter.
+    s->count = s->code == 0xc0000005 || s->code == 0xc00000fd ? 2 : s->code == 0x80000003;
     s->args = args;
-    dispatch_raised(s);
+    dispatch(s, 1);
 }
 
-void dispatch_raised(Saved *s) {
+void dispatch_raised(Saved *s) { dispatch(s, 0); }
+
+static void dispatch(Saved *s, int fault) {
     Record r = {s->code, s->options & 1, 0, s->ret, 0, {0}};
     if (s->args) {
         r.count = s->count > 15 ? 15 : s->count;
@@ -173,6 +178,12 @@ void dispatch_raised(Saved *s) {
     }
     if (!resume)
         resume = UnhandledExceptionFilter(&info) == -1;
+    if (!resume && fault && DWORD(teb()) == UINT32_MAX) {
+        // No handler was ever installed. Repeat the instruction, so that the
+        // kernel reports the crash with the original registers.
+        wxe_call(0x319, 2, c.eip, 0, 0);
+        resume = 1;
+    }
     if (!resume) {
         report(r.code);
         report_context(&r, &c);
@@ -182,6 +193,10 @@ void dispatch_raised(Saved *s) {
         report(0xc0000025);
         ExitProcess(0xc0000025);
     }
+    // Runtimes continue at another frame. The entry has saved the
+    // floating-point state below its aligned register block.
+    if (c.esp != U(s + 1) && fault)
+        wxe_continue(&c, PTR((U(s) & ~15u) - 512));
     if (c.esp != U(s + 1)) {
         report(0xc0000028);
         ExitProcess(0xc0000028);

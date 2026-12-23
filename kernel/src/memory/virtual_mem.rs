@@ -1202,7 +1202,8 @@ pub(crate) fn install_exception_packet32(
         };
         let head = u64::from(read(teb)?);
         let words = build(head)?;
-        if !matches!(read(head + 4)?, 65536..=0xffff_fffe) {
+        // An empty chain still leaves vectored handlers.
+        if head != u64::from(u32::MAX) && !matches!(read(head + 4)?, 65536..=0xffff_fffe) {
             return None;
         }
         let mut slots = [core::ptr::null_mut::<u32>(); 5];
@@ -2172,7 +2173,7 @@ fn install_private_frame_locked(
 
 // Supervisor-only resident pages still own their frames. Distinguish a
 // PROT_NONE user page from mappings that belong to the kernel itself.
-const PTE_USER_NONE: u64 = 1 << 53;
+pub(crate) const PTE_USER_NONE: u64 = 1 << 53;
 pub(crate) const PTE_SHARED_READONLY: u64 = 1 << 54;
 
 pub(crate) fn user_page_writable(addr: u64) -> bool {

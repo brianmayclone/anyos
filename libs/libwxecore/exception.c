@@ -617,11 +617,12 @@ EXPORT __declspec(noreturn) void RtlUnwindEx(U64 frame, U64 target, Record *reco
 }
 
 static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, Dispatch **crossed,
-                           CatchTransfer *boundary, const char **stage) {
+                           CatchTransfer *boundary, const char **stage, int fault) {
     Context cursor;
     unsigned first = 0;
     duplicate(&cursor, info->context, sizeof(cursor));
-    for (unsigned i = 0; i < FRAME_LIMIT; ++i) {
+    int top = 1;
+    for (unsigned i = 0; i < FRAME_LIMIT; ++i, top = 0) {
         *stage = "catch-boundary";
         if (boundary) {
             int at = rethrow_boundary(boundary, cursor.rip);
@@ -653,15 +654,26 @@ static int dispatch_frames(ThreadState *thread, Pointers *info, Frame *frames, D
         f->destroy = NULL;
         duplicate(&f->saved, &cursor, sizeof(cursor));
         *stage = "stack-end";
-        if (!unwind_image(cursor.rip, &f->image))
-            return 0;
+        if (!unwind_image(cursor.rip, &f->image)) {
+            // A call through a bad pointer faults at its target. The return
+            // address is still on top of the stack.
+            if (!fault || !top || !pop64(&cursor, user_stack(), &cursor.rip))
+                return 0;
+            --i;
+            continue;
+        }
         *stage = "unwind";
         f->function = lookup(&f->image, cursor.rip);
         if (!unwind(&f->image, cursor.rip, f->function, &cursor, &f->land, NULL) ||
             cursor.reg[4] <= f->saved.reg[4])
             return 0;
-        if (!(f->land.flags & 1))
+        if (!(f->land.flags & 1)) {
+            // Only frames with a cleanup matter later. Deep recursion may
+            // consist of any number of others.
+            if (!(f->land.flags & 2) && !boundary)
+                --i;
             continue;
+        }
         U64 target = 0;
         *stage = "handler";
         int result = invoke(thread, f, info, 0, &target, frames + first, crossed);
@@ -718,7 +730,11 @@ static void make_record(Record *record, Context *ctx, int kind) {
     }
 }
 
-void wxe_dispatch_exception(Context *ctx, int kind) {
+IMPORT U32 WxeStackGuard(U32 op, U64 value);
+
+// kind: 0 RaiseException, 1 C++ throw, 2 RtlRaiseException, 3 a processor
+// exception whose record the caller has prepared
+static void dispatch_exception(Context *ctx, int kind, Record *prepared) {
     int rethrow = kind == 1 && !ctx->reg[1] && !ctx->reg[2];
     CatchTransfer *boundary = NULL;
     if (rethrow) {
@@ -732,6 +748,8 @@ void wxe_dispatch_exception(Context *ctx, int kind) {
     if (boundary) {
         duplicate(record, thread_state()->record, sizeof(*record));
         record->flags = NONCONTINUABLE;
+    } else if (kind == 3) {
+        record = prepared;
     } else if (kind == 2) {
         record = (Record *)ctx->reg[1];
         if (!record || record->count > 15)
@@ -764,10 +782,20 @@ void wxe_dispatch_exception(Context *ctx, int kind) {
     Dispatch *collision = resume ? NULL : gnu_collision(thread, &info);
     if (collision) resume = 2;
     if (!resume)
-        resume = dispatch_frames(thread, &info, frames, &crossed, boundary, &stage);
+        resume = dispatch_frames(thread, &info, frames, &crossed, boundary, &stage, kind == 3);
     HeapFree(GetProcessHeap(), 0, frames);
-    if (!resume)
-        resume = UnhandledExceptionFilter(&info) == -1;
+    if (!resume) {
+        int verdict = UnhandledExceptionFilter(&info);
+        resume = verdict == -1;
+        if (kind == 3 && !resume) {
+            if (verdict == 1)
+                ExitProcess(status); // the program's own filter has reported it
+            // Repeat the instruction. The kernel then reports the crash with
+            // the original registers.
+            WxeStackGuard(2, ctx->rip);
+            resume = 1;
+        }
+    }
     if (status == CXX)
         --thread->processing;
     thread->record = old;
@@ -792,6 +820,94 @@ void wxe_dispatch_exception(Context *ctx, int kind) {
         fatal(BAD_RESUME);
     }
     fatal_record(status, rethrow && old ? old : record, stage);
+}
+
+void wxe_dispatch_exception(Context *ctx, int kind) {
+    dispatch_exception(ctx, kind, NULL);
+}
+
+// The saved control and status registers name the floating-point exception.
+static U32 float_code(U32 flags) {
+    return flags & 1 ? 0xc0000090u   // invalid operation
+         : flags & 4 ? 0xc000008eu   // division by zero
+         : flags & 2 ? 0xc000008du   // denormal operand
+         : flags & 8 ? 0xc0000091u   // overflow
+         : flags & 16 ? 0xc0000093u  // underflow
+                      : 0xc000008fu; // inexact result
+}
+
+// Both a zero divisor and a quotient that does not fit raise the same
+// processor exception. Windows tells them apart by looking at the operand.
+static int zero_divisor(const Context *ctx) {
+    const Byte *p = (const Byte *)ctx->rip;
+    U32 rex = 0, word = 0;
+    for (int i = 0; i < 4; ++i, ++p) {
+        if (*p == 0x66) word = 1;
+        else if (*p >= 0x26 && *p <= 0x67 && (*p == 0x26 || *p == 0x2e || *p == 0x36 || *p == 0x3e)) continue;
+        else break;
+    }
+    if ((*p & 0xf0) == 0x40) rex = *p++;
+    if (*p != 0xf6 && *p != 0xf7) return 1;
+    U32 size = *p == 0xf6 ? 1 : rex & 8 ? 8 : word ? 2 : 4;
+    Byte modrm = p[1];
+    p += 2;
+    U32 mod = modrm >> 6, rm = modrm & 7;
+    U64 value = 0;
+    if (mod == 3) {
+        U32 reg = rm | (rex & 1) << 3;
+        value = size == 1 && !rex && reg >= 4 ? ctx->reg[reg - 4] >> 8 : ctx->reg[reg];
+    } else {
+        U64 at;
+        int based = 1;
+        if (rm == 4) {
+            Byte sib = *p++;
+            U32 index = (sib >> 3 & 7) | (rex & 2) << 2, base = sib & 7;
+            at = index == 4 ? 0 : ctx->reg[index] << (sib >> 6);
+            if (base == 5 && !mod) based = 0;
+            else at += ctx->reg[base | (rex & 1) << 3];
+        } else if (rm == 5 && !mod) {
+            at = (U64)(p + 4); // the instruction has no immediate operand
+            based = 0;
+        } else {
+            at = ctx->reg[rm | (rex & 1) << 3];
+        }
+        if (mod == 1) at += (int8_t)*p;
+        else if (mod == 2 || !based) at += (U64)(int64_t)(int32_t)read32(p);
+        duplicate(&value, (const void *)at, size);
+    }
+    return !(size == 8 ? value : value & ((1ull << size * 8) - 1));
+}
+
+void wxe_dispatch_fault(Context *ctx, const U64 *packet) {
+    Record record;
+    clear(&record, sizeof record);
+    record.code = (U32)packet[3];
+    record.address = (void *)ctx->rip;
+    record.count = (U32)packet[4];
+    record.params[0] = packet[5];
+    record.params[1] = packet[6];
+    if (record.code == 0xc0000094u && !zero_divisor(ctx))
+        record.code = 0xc0000095u; // STATUS_INTEGER_OVERFLOW
+    else if (record.code == 0xc0000090u)
+        record.code = float_code(ctx->fx[2]);
+    else if (record.code == 0xc00002b5u) {
+        record.code = float_code(ctx->mxcsr & ~(ctx->mxcsr >> 7) & 0x3f);
+        record.count = 0;
+    }
+    dispatch_exception(ctx, 3, &record);
+}
+
+// The C++ runtime leaves a catch block through this record. Its callback
+// runs on the abandoned stack and returns the address to continue at.
+__declspec(noreturn) void wxe_restore_consolidated(Context *ctx, Record *record) {
+    enum { BAD_TARGET = 0xc0000029u };
+    Image image;
+    if (!record->count || record->count > 15 || !image_at(record->params[0], &image) ||
+        !executable(&image, record->params[0]))
+        fatal(BAD_TARGET);
+    U64 sp;
+    ctx->rip = wxe_consolidate((U64 (*)(Record *))record->params[0], record, &sp);
+    wxe_resume_dispatch(ctx);
 }
 
 #include "dbghelp.h"

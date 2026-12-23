@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: MIT
+//! Processor exceptions of Windows threads and the reserve of their stacks.
+//!
+//! The kernel only describes what happened. A dispatcher in the process walks
+//! the handlers in ring 3. Every stack ends with a guard page above a reserve:
+//! the first access opens the page and becomes STATUS_STACK_OVERFLOW, whose
+//! handlers then run on the reserve.
+use super::{current_process_pd, resolve_user_export_by_name, write_user_u32, write_user_u64, WXE_PROCESSES, PAGE_SIZE};
+use crate::arch::x86::idt::InterruptFrame;
+use crate::memory::virtual_mem as vm;
+use crate::syscall::handlers::helpers;
+use crate::task::{abi::AbiPersonality, scheduler};
+use alloc::sync::Arc;
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+pub(super) const SERVICE: u32 = 0x0319;
+
+/// Room for the dispatcher itself. SetThreadStackGuarantee adds to it.
+const RESERVE: u64 = 3 * PAGE_SIZE;
+
+pub(crate) const fn initial_guard(low: u64) -> u64 {
+    low + RESERVE
+}
+
+pub(super) struct StackGuard {
+    teb: u64,
+    low: u64,
+    high: u64,
+    compat: bool,
+    /// Guard page, or zero after an overflow until the runtime arms it again
+    page: AtomicU64,
+    guarantee: AtomicU32,
+    /// Nobody handled the exception at this instruction. Its repetition is
+    /// reported and ends the process like any other fault.
+    unhandled: AtomicU64,
+}
+
+impl StackGuard {
+    pub fn new(teb: u64, (low, high): (u64, u64), compat: bool) -> Arc<Self> {
+        Arc::new(Self {
+            teb, low, high, compat,
+            page: AtomicU64::new(initial_guard(low)),
+            guarantee: AtomicU32::new(0),
+            unhandled: AtomicU64::new(NOWHERE),
+        })
+    }
+
+    pub fn page(&self) -> u64 {
+        self.page.load(Ordering::Acquire)
+    }
+
+    fn set_limit(&self, limit: u64) -> bool {
+        if self.compat {
+            write_user_u32(self.teb + 8, limit as u32)
+        } else {
+            write_user_u64(self.teb + 16, limit)
+        }
+    }
+
+    /// Place the guard page for `guarantee` bytes below the current frame.
+    fn arm(&self, guarantee: u32, sp: u64) -> bool {
+        let size = (u64::from(guarantee) + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+        let page = initial_guard(self.low) + size;
+        // Neither the caller's frame nor the page below it may be in the way.
+        if page + 3 * PAGE_SIZE > sp || sp >= self.high {
+            return false;
+        }
+        let old = self.page();
+        if old != page {
+            if !vm::protect_user_pages(page, page + PAGE_SIZE, 0) {
+                return false;
+            }
+            self.page.store(page, Ordering::Release);
+            if old != 0 {
+                vm::protect_user_pages(old, old + PAGE_SIZE, 3);
+            }
+        }
+        self.set_limit(page + PAGE_SIZE)
+    }
+
+    fn overflow(&self, address: u64) -> bool {
+        let page = address & !(PAGE_SIZE - 1);
+        if page == 0 || self.page.compare_exchange(page, 0, Ordering::AcqRel, Ordering::Acquire).is_err() {
+            return false;
+        }
+        vm::protect_user_pages(page, page + PAGE_SIZE, 3) && self.set_limit(self.low)
+    }
+}
+
+fn current() -> Option<Arc<StackGuard>> {
+    let pd = current_process_pd()?;
+    let tid = scheduler::current_tid();
+    let processes = WXE_PROCESSES.lock();
+    let process = processes.iter().find(|p| p.pd == pd)?;
+    Some(process.workers.guard(tid).unwrap_or_else(|| process.main_guard.clone()))
+}
+
+/// 0: raise the guarantee and return the previous one, or -1 if it does not
+/// fit. 1: arm the guard page again. 2: the exception at `value` is unhandled.
+pub(super) fn service(op: u64, value: u64, sp: u64) -> u64 {
+    let Some(guard) = current() else { return u64::from(u32::MAX) };
+    let previous = guard.guarantee.load(Ordering::Acquire);
+    match op {
+        0 => {
+            let value = value as u32;
+            if value > previous {
+                // An open guard page takes the new size when it is armed.
+                let fits = u64::from(value) < guard.high - guard.low;
+                if !fits || guard.page() != 0 && !guard.arm(value, sp) {
+                    return u64::from(u32::MAX);
+                }
+                guard.guarantee.store(value, Ordering::Release);
+            }
+            u64::from(previous)
+        }
+        1 => guard.arm(previous, sp) as u64,
+        2 => {
+            guard.unhandled.store(value, Ordering::Release);
+            1
+        }
+        _ => 0,
+    }
+}
+
+/// No instruction is marked. Zero is a valid target of a bad call.
+const NOWHERE: u64 = u64::MAX;
+
+const ACCESS_VIOLATION: u32 = 0xc0000005;
+const STACK_OVERFLOW: u32 = 0xc00000fd;
+
+/// Exception code, distance from the reported to the saved instruction,
+/// number of parameters and the parameters.
+type Description = (u32, u64, u32, [u64; 2]);
+
+fn describe(vector: u64, error: u64, address: u64) -> Option<Description> {
+    Some(match vector {
+        0 => (0xc0000094, 0, 0, [0; 2]),
+        1 => (0x80000004, 0, 0, [0; 2]),
+        3 => (0x80000003, 1, 1, [0; 2]),
+        6 => (0xc000001d, 0, 0, [0; 2]),
+        // Error codes with a gate number come from INT n, among them the
+        // fail-fast request 0x29, which must not reach any handler.
+        13 if error & 2 == 0 => (ACCESS_VIOLATION, 0, 2, [0, u64::MAX]),
+        14 => {
+            let access = if error & 16 != 0 { 8 } else { error >> 1 & 1 };
+            (ACCESS_VIOLATION, 0, 2, [access, address])
+        }
+        // The dispatcher finds the cause in the saved floating-point state.
+        16 => (0xc0000090, 0, 0, [0; 2]),
+        17 => (0x80000002, 0, 0, [0; 2]),
+        19 => (0xc00002b5, 0, 2, [0; 2]),
+        _ => return None,
+    })
+}
+
+/// Hand a processor exception to the program. Called last, after demand
+/// paging and an attached debugger have declined it.
+pub(crate) fn deliver(frame: &mut InterruptFrame, vector: u64, address: u64) -> bool {
+    let abi = scheduler::current_thread_abi();
+    match (abi, frame.cs) {
+        (AbiPersonality::WindowsX86_64, 0x2b) | (AbiPersonality::WindowsI386, 0x1b) => {}
+        _ => return false,
+    }
+    // The fault came from ring 3, so this thread holds no kernel lock. Its
+    // stack may have to be paged in.
+    crate::arch::hal::enable_interrupts();
+    let done = prepare(frame, vector, address).is_some();
+    crate::arch::hal::disable_interrupts();
+    scheduler::stop_retired_user_thread();
+    done
+}
+
+fn prepare(frame: &mut InterruptFrame, vector: u64, address: u64) -> Option<()> {
+    let (mut code, back, count, args) = describe(vector, frame.err_code, address)?;
+    let guard = current()?;
+    let ip = frame.rip.wrapping_sub(back);
+    if guard.unhandled.swap(NOWHERE, Ordering::AcqRel) == ip {
+        return None;
+    }
+    if vector == 14 && guard.overflow(address) {
+        code = STACK_OVERFLOW;
+    }
+    let flags = frame.rflags & if vector == 1 { !0x100 } else { u64::MAX };
+    if guard.compat {
+        return super::access32::deliver(frame, (guard.low, guard.high), guard.teb, ip, code, args, flags);
+    }
+    let entry = {
+        let pd = current_process_pd()?;
+        let known = WXE_PROCESSES.lock().iter().find(|p| p.pd == pd)?.exception_entry;
+        if known != 0 {
+            known
+        } else {
+            let base = super::lookup_current_module_base("wxegdi.dll")?;
+            let entry = resolve_user_export_by_name(base, "KiUserExceptionDispatcher", 0)?;
+            WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd)?.exception_entry = entry;
+            entry
+        }
+    };
+    if frame.rip == entry {
+        return None;
+    }
+    let sp = frame.rsp.checked_sub(64)? & !15;
+    let mut packet = [0u8; 64];
+    for (slot, value) in packet.chunks_exact_mut(8).zip([
+        ip, flags, frame.rsp, u64::from(code), u64::from(count), args[0], args[1], 0,
+    ]) {
+        slot.copy_from_slice(&value.to_le_bytes());
+    }
+    if !helpers::copy_to_user_bytes(sp, &packet, packet.len()) {
+        return None;
+    }
+    frame.rsp = sp;
+    frame.rip = entry;
+    frame.rflags &= !(0x100 | 0x400 | 0x40000); // clear TF, DF and AC during dispatch
+    Some(())
+}

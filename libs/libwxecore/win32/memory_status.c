@@ -4,32 +4,43 @@
 
 DISPATCH_IMPORT void *__stdcall VirtualAlloc(void *, uintptr_t, u32, u32);
 
-// NT_TIB starts with ExceptionList, StackBase, StackLimit. Read the
-// calling thread's actual bounds, including non-default worker stacks.
+// StackBase is in NT_TIB, DeallocationStack further back in the TEB. The
+// StackLimit of NT_TIB lies above the guard page and the overflow reserve.
 void WIN(GetCurrentThreadStackLimits, 8) GetCurrentThreadStackLimits(uintptr_t *low, uintptr_t *high) {
     uintptr_t limit, base;
 #ifdef _WIN64
-    __asm__ volatile ("movq %%gs:16, %0; movq %%gs:8, %1" : "=r"(limit), "=r"(base));
+    __asm__ volatile ("movq %%gs:0x1478, %0; movq %%gs:8, %1" : "=r"(limit), "=r"(base));
 #else
-    __asm__ volatile ("movl %%fs:8, %0; movl %%fs:4, %1" : "=r"(limit), "=r"(base));
+    __asm__ volatile ("movl %%fs:0xe0c, %0; movl %%fs:4, %1" : "=r"(limit), "=r"(base));
 #endif
     *low = limit;
     *high = base;
 }
 
-// Both ABIs have fixed committed stacks and no separate overflow recovery
-// reserve. Reporting an increase would promise unavailable dispatch space.
+#ifdef _M_IX86
+static u32 WxeStackGuard(u32 op, uintptr_t value) { return wxe_call(0x319, op, value, 0, 0); }
+#else
+DISPATCH_IMPORT u32 WxeStackGuard(u32, uintptr_t);
+#endif
+
+// Handlers of a stack overflow run on the pages below the guard page. The
+// guarantee only grows, and the previous size is returned.
 int WIN(SetThreadStackGuarantee, 4) SetThreadStackGuarantee(u32 *bytes) {
     if (!bytes) {
         SetLastError(87);
         return 0;
     }
-    if (*bytes) {
-        SetLastError(50);
+    u32 previous = WxeStackGuard(0, *bytes);
+    if (previous == UINT32_MAX) {
+        SetLastError(87);
         return 0;
     }
+    *bytes = previous;
     return 1;
 }
+
+// The CRT calls this after it has left the overflowed frames.
+__declspec(dllexport) int __cdecl _resetstkoflw(void) { return WxeStackGuard(1, 0) == 1; }
 
 #ifdef _WIN64
 DISPATCH_IMPORT size_t VirtualQuery(const void *, void *, size_t);

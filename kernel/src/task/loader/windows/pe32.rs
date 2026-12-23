@@ -599,6 +599,7 @@ pub(super) fn load(
     // Keep the guard below the stack out of the mapping window.
     super::reserve_image(pd, bottom - 0x10000, 16)?;
     pages += allocate(pd, bottom, USER_STACK_PAGES)?;
+    super::protect_stack_guard(pd, bottom)?;
     let mut block = alloc::vec![0u8;BLOCK];
     let symbols = exports(&runtime, &rt)?;
     let env = environment.unwrap_or_else(|| default_environment_entries(true));
@@ -693,7 +694,8 @@ pub(super) fn load(
     for (off, value) in [
         (0, u32::MAX as u64),
         (4, stack),
-        (8, bottom),
+        (8, crate::syscall::windows::faults::initial_guard(bottom) + PAGE_SIZE),
+        (0xe0c, bottom), // DeallocationStack
         (0x18, TEB),
         (0x30, TEB + 0x1000),
         (0x1008, info.image_base),

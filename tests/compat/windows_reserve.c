@@ -274,7 +274,8 @@ void mainCRTStartup(void) {
     U guarantee = 0;
     if (!SetThreadStackGuarantee(&guarantee) || guarantee) ExitProcess(46);
     guarantee = 4096;
-    if (SetThreadStackGuarantee(&guarantee) || GetLastError() != 50 || guarantee != 4096 ||
+    if (!SetThreadStackGuarantee(&guarantee) || guarantee ||
+        !SetThreadStackGuarantee(&guarantee) || guarantee != 4096 ||
         SetThreadStackGuarantee(0) || GetLastError() != 87) ExitProcess(47);
     // A fresh four-page size class commits its first chunk only. Growing
     // beyond it must preserve the allocation and its earlier contents.

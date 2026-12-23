@@ -426,6 +426,7 @@ fn load_pe_image_into_pd(
         PAGE_WRITABLE | PAGE_USER | virtual_mem::page_nx_flag(),
         true,
     )?;
+    protect_stack_guard(pd_phys, stack_bottom)?;
 
     let tramp_mapped = install_sigreturn_trampoline(pd_phys)?;
 
@@ -700,7 +701,9 @@ fn write_teb(block: &mut [u8], stack_top: u64, stack_bottom: u64) {
     // user stack, otherwise stack-walking / SEH / __chkstk see a range that
     // doesn't contain RSP.
     put_block_u64(block, WXE_TEB_BASE + 0x08, stack_top); // StackBase
-    put_block_u64(block, WXE_TEB_BASE + 0x10, stack_bottom); // StackLimit
+    let limit = crate::syscall::windows::faults::initial_guard(stack_bottom) + PAGE_SIZE;
+    put_block_u64(block, WXE_TEB_BASE + 0x10, limit); // StackLimit
+    put_block_u64(block, WXE_TEB_BASE + 0x1478, stack_bottom); // DeallocationStack
     put_block_u64(block, WXE_TEB_BASE + 0x30, WXE_TEB_BASE); // NtTib.Self
     put_block_u64(block, WXE_TEB_BASE + 0x60, WXE_PEB_BASE); // ProcessEnvironmentBlock
 }
@@ -2292,6 +2295,14 @@ fn protect_section(
 }
 
 #[cfg(target_arch = "x86_64")]
+/// The first access to this page of the initial thread's stack is its overflow.
+fn protect_stack_guard(pd_phys: PhysAddr, bottom: u64) -> Result<(), &'static str> {
+    let page = crate::syscall::windows::faults::initial_guard(bottom);
+    protect_mapped_page_range(
+        pd_phys, page, 1, virtual_mem::PTE_USER_NONE | virtual_mem::page_nx_flag(),
+    )
+}
+
 fn protect_mapped_page_range(
     pd_phys: PhysAddr,
     start: u64,

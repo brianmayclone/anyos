@@ -1241,6 +1241,9 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
         0 => {
             let dbg_tid = crate::task::scheduler::debug_current_tid();
             if is_user_mode {
+                if crate::syscall::windows::faults::deliver(frame, 0, 0) {
+                    return;
+                }
                 crate::serial_println!(
                     "EXCEPTION: Division by zero at RIP={:#018x} CS={:#x} (TID={})",
                     frame.rip,
@@ -1405,7 +1408,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 unsafe {
                     core::arch::asm!("xor {tmp}, {tmp}; mov dr6, {tmp}", tmp = out(reg) _, options(nostack));
                 }
-                if crate::task::debug::stepped(frame) {
+                if crate::task::debug::stepped(frame) || crate::syscall::windows::faults::deliver(frame, 1, 0) {
                     return;
                 }
                 if try_kill_faulting_thread(129, frame) {
@@ -1422,7 +1425,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
         3 => {
             // #BP Breakpoint (INT3) — check for a debugger
             if is_user_mode {
-                if crate::task::debug::breakpoint(frame) {
+                if crate::task::debug::breakpoint(frame) || crate::syscall::windows::faults::deliver(frame, 3, 0) {
                     return;
                 }
                 // Not debug-attached — kill the thread (unexpected INT3)
@@ -1447,7 +1450,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 if crate::task::debug::fault(frame, rip) {
                     return;
                 }
-                if crate::syscall::handlers::deliver_linux_invalid_opcode(frame) {
+                if crate::syscall::windows::faults::deliver(frame, 6, 0) || crate::syscall::handlers::deliver_linux_invalid_opcode(frame) {
                     return;
                 }
                 crate::serial_println!(
@@ -1713,6 +1716,9 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                     }
                     return;
                 }
+                if crate::syscall::windows::faults::deliver(frame, 13, 0) {
+                    return;
+                }
                 crate::serial_println!(
                     "EXCEPTION: General Protection Fault err={:#x} RIP={:#018x} CS={:#x}",
                     frame.err_code,
@@ -1937,7 +1943,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                     return;
                 }
                 // Only after demand paging and ATL have declined the fault.
-                if frame.cs == 0x1b && crate::syscall::windows::access32::deliver(frame, cr2).is_some() {
+                if crate::syscall::windows::faults::deliver(frame, 14, cr2) {
                     return;
                 }
                 // Only unresolved user faults reach Linux. Leave demand paging,
@@ -2145,6 +2151,9 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
         16 => {
             // #MF — x87 Floating-Point Exception
             if is_user_mode {
+                if crate::syscall::windows::faults::deliver(frame, 16, 0) {
+                    return;
+                }
                 crate::serial_println!(
                     "EXCEPTION: #MF x87 FP Exception at RIP={:#018x} CS={:#x}",
                     frame.rip,
@@ -2183,6 +2192,9 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 mxcsr = tmp[0];
             }
             if is_user_mode {
+                if crate::syscall::windows::faults::deliver(frame, 19, 0) {
+                    return;
+                }
                 crate::serial_println!(
                     "EXCEPTION: #XM SIMD FP Exception at RIP={:#018x} CS={:#x} MXCSR={:#010x}",
                     frame.rip,
@@ -2221,6 +2233,9 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 frame.rip
             );
             if is_user_mode {
+                if crate::syscall::windows::faults::deliver(frame, frame.int_no, 0) {
+                    return;
+                }
                 let def_tid = crate::task::scheduler::debug_current_tid();
                 crate::task::crash_info::store_crash(def_tid, (128 + frame.int_no) as u32, frame);
                 crate::task::scheduler::exit_current((128 + frame.int_no) as u32);

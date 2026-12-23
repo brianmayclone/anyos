@@ -113,3 +113,27 @@ Every WXE change that touches shared kernel paths should be checked against:
 
 The WXE code should add branches at ABI selection points, not modify LXE
 handlers to carry Windows behavior.
+
+## Processor exceptions and stack overflows
+
+A fault in ring 3 that demand paging and an attached debugger decline reaches
+the handlers of the program, in PE32 and PE32+ processes alike: vectored
+handlers first, then the frames of the thread, then the filter set by
+`SetUnhandledExceptionFilter`. The kernel (`syscall/windows/faults.rs`) only
+describes the fault. PE32+ continues at `KiUserExceptionDispatcher`, which saves
+all registers including the upper vector halves. PE32 enters the gate of its
+runtime.
+
+If nobody handles the exception, the instruction runs once more and the kernel
+reports it with the original registers. PE32+ then ends with 128 plus the
+vector, for example 139. Windows would return the exception code.
+
+Every stack has a guard page above a reserve of three pages.
+`SetThreadStackGuarantee` moves the guard page up by the requested size and
+returns the previous one. The first access to the page raises
+`STATUS_STACK_OVERFLOW` and the handlers run on the reserve. `_resetstkoflw`
+arms the page again. `VirtualQuery` shows the guard page as a region of its own,
+and `GetCurrentThreadStackLimits` returns the end of the whole allocation.
+
+`tests/compat/windows_faults.c` covers both ABIs. It prints `faults passed`
+before a last, deliberate access violation.

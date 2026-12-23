@@ -14,7 +14,9 @@ use alloc::{
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod atl;
 #[cfg(target_arch = "x86_64")]
-pub(crate) mod access32;
+mod access32;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod faults;
 mod atoms;
 mod codepage;
 mod trace;
@@ -258,6 +260,11 @@ struct WxeProcessState {
     views: Vec<sections::View>,
     #[cfg(target_arch = "x86_64")]
     workers: threads::Workers,
+    #[cfg(target_arch = "x86_64")]
+    main_guard: alloc::sync::Arc<faults::StackGuard>,
+    /// Exception dispatcher of a PE32+ process, looked up at the first fault
+    #[cfg(target_arch = "x86_64")]
+    exception_entry: u64,
     find_slots: Vec<Option<files::CrtSearch>>,
     crt_searches: Vec<Option<files::CrtSearch>>,
     accelerators: [Option<(u64, u64)>; 8],
@@ -289,6 +296,8 @@ pub fn register_process(init: WxeProcessInit) {
         });
     }
 
+    #[cfg(target_arch = "x86_64")]
+    let main_guard = faults::StackGuard::new(init.teb_base, init.main_stack, init.pe32_imports.is_some());
     let execution_temp = Default::default();
     let created_filetime = filetime_now();
     let ui = ui::Desktop::new();
@@ -332,6 +341,10 @@ pub fn register_process(init: WxeProcessInit) {
         views: Vec::new(),
         #[cfg(target_arch = "x86_64")]
         workers: threads::Workers::default(),
+        #[cfg(target_arch = "x86_64")]
+        main_guard,
+        #[cfg(target_arch = "x86_64")]
+        exception_entry: 0,
         find_slots: Vec::new(),
         crt_searches: Vec::new(),
         accelerators: [None; 8],
@@ -1099,6 +1112,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         threads::SUSPEND => return threads::suspend(a1, a2),
         #[cfg(target_arch = "x86_64")]
+        faults::SERVICE => return faults::service(a1, a2, regs.rsp),
+        #[cfg(target_arch = "x86_64")]
         threads::EXIT_CODE => return threads::exit_code(a1, a2),
         #[cfg(target_arch = "x86_64")]
         threads::GET_INFORMATION | threads::SET_INFORMATION => {
@@ -1648,12 +1663,19 @@ fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
             return Some((start, end, 4, 4, MEM_PRIVATE));
         }
         let (low, high) = process.main_stack;
-        let (start, end) = if (low..high).contains(&page) {
-            (low, high)
+        let ((start, end), guard) = if (low..high).contains(&page) {
+            ((low, high), process.main_guard.page())
         } else {
             process.workers.stack_bounds(page)?
         };
-        Some((start, end, 4, 4, MEM_PRIVATE)) // PAGE_READWRITE, MEM_PRIVATE
+        // PAGE_READWRITE. The guard page splits the stack in three regions.
+        Some(if page == guard {
+            (start, page + PAGE_SIZE, 4, 0x104, MEM_PRIVATE)
+        } else if page < guard {
+            (start, guard, 4, 4, MEM_PRIVATE)
+        } else {
+            (start, end, 4, 4, MEM_PRIVATE)
+        })
     });
     if let Some((allocation, end, initial, protection, kind)) = region {
         if len < 48 { return 0; }
