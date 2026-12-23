@@ -26,6 +26,7 @@ pub(super) fn write_linux_stat(
     mode: u32,
     times: impl Into<crate::fs::timestamps::FileTimes>,
 ) {
+    let (uid, gid) = (namespace::shown_owner(uid, true), namespace::shown_owner(gid, false));
     let crate::fs::timestamps::FileTimes { atime, mtime, mtime_nsec } = times.into();
     let file_type_bits = match anyos_type {
         1 => 0o040000,
@@ -99,6 +100,7 @@ pub(super) fn write_linux_statx(
     mode: u32,
     times: impl Into<crate::fs::timestamps::FileTimes>,
 ) {
+    let (uid, gid) = (namespace::shown_owner(uid, true), namespace::shown_owner(gid, false));
     let crate::fs::timestamps::FileTimes { atime, mtime, mtime_nsec } = times.into();
     const STATX_TYPE: u32 = 0x0001;
     const STATX_MODE: u32 = 0x0002;

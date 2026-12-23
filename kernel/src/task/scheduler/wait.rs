@@ -296,7 +296,7 @@ pub(crate) fn linux_wait_child(
                     let pid = t.tid;
                     let uid = sched.threads[me]
                         .linux_identity
-                        .display(true, t.linux_real_uid) as u32;
+                        .shown(true, t.linux_real_uid);
                     if !keep {
                         consume_exit_status(&mut sched.threads[i]);
                     }
@@ -304,7 +304,7 @@ pub(crate) fn linux_wait_child(
                 }
                 if changes.include(t.linux_job_event) {
                     let (pid, event) = (t.tid, t.linux_job_event);
-                    let uid = sched.threads[me].linux_identity.display(true, t.linux_real_uid) as u32;
+                    let uid = sched.threads[me].linux_identity.shown(true, t.linux_real_uid);
                     if !keep {
                         sched.threads[i].linux_job_event = 0;
                     }

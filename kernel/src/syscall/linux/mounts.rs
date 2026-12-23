@@ -998,7 +998,8 @@ fn options(data: u64, flags: u64, devtmpfs: bool, char_devices: bool) -> Result<
             "size" => size = quantity(value)?,
             "nr_inodes" => nodes = quantity(value)?.min(tmpfs::MAX_NODES),
             "uid" | "gid" => {
-                let id = value.parse::<u16>().map_err(|_| EINVAL)?;
+                let id = value.parse::<u32>().map_err(|_| EINVAL)?;
+                let id = scheduler::current_linux_identity().native(key == "uid", id).ok_or(EINVAL)?;
                 if id != scheduler::current_thread_linux_ids(key == "uid").1 {
                     return Err(EPERM);
                 }

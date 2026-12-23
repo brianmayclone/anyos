@@ -235,13 +235,13 @@ pub(super) fn receive(
                 out_flags |= MSG_CTRUNC;
             } else {
                 let identity = scheduler::current_linux_identity();
-                let uid = identity.display(true, packet.uid);
-                let gid = identity.display(false, packet.gid);
+                let uid = identity.shown(true, packet.uid);
+                let gid = identity.shown(false, packet.gid);
                 msg.write_cmsg(&mut out, 2, size); // SCM_CREDENTIALS
                 for (i, w) in [
                     scheduler::linux_pid_visible(packet.pid),
-                    uid as u32,
-                    gid as u32,
+                    uid,
+                    gid,
                 ]
                 .into_iter()
                 .enumerate()

@@ -407,10 +407,11 @@ fn write_linux_initial_stack_vectors(
     // privilege drop made before exec. Match getuid/geteuid in libc.
     let (uid, euid, _, _) = crate::task::scheduler::current_thread_linux_ids(true);
     let (gid, egid, _, _) = crate::task::scheduler::current_thread_linux_ids(false);
-    auxv.push((AT_UID, uid as u64));
-    auxv.push((AT_EUID, euid as u64));
-    auxv.push((AT_GID, gid as u64));
-    auxv.push((AT_EGID, egid as u64));
+    let identity = crate::task::scheduler::current_linux_identity();
+    auxv.push((AT_UID, identity.shown(true, uid) as u64));
+    auxv.push((AT_EUID, identity.shown(true, euid) as u64));
+    auxv.push((AT_GID, identity.shown(false, gid) as u64));
+    auxv.push((AT_EGID, identity.shown(false, egid) as u64));
     // GLib queries AT_SECURE before it will use the process environment.
     // LXE does not grant file capabilities or set-id bits at exec.
     auxv.push((AT_SECURE, u64::from(uid != euid || gid != egid)));

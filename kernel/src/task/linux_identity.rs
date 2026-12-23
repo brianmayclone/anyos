@@ -1,5 +1,7 @@
 //! LXE-local credential scope. The native UID, GID and capabilities remain
-//! authoritative outside this scope. Only single-ID self mappings are allowed.
+//! authoritative outside this scope. A scope maps the caller's own ID only, but
+//! can show it under another number, such as 0 while a sandbox is set up. Checks
+//! always use the native ID: a number inside a scope never grants anything.
 use alloc::{sync::{Arc, Weak}, vec::Vec};
 use crate::sync::spinlock::Spinlock;
 use core::sync::atomic::{AtomicBool, AtomicI16, AtomicU16, AtomicU32, Ordering};
@@ -177,11 +179,19 @@ pub struct UserNamespace {
     pub gid: u16,
     depth: u8,
     state: AtomicU32,
+    /// Own IDs as the parent scope sees them and as this one does.
+    outside: [u32; 2],
+    inside: [AtomicU32; 2],
 }
 
 impl UserNamespace {
     pub fn mapped(&self, user: bool) -> bool {
         self.state.load(Ordering::Acquire) & if user { MAPPED_UID } else { MAPPED_GID } != 0
+    }
+
+    pub fn mapping(&self, user: bool) -> (u32, u32) {
+        let which = !user as usize;
+        (self.inside[which].load(Ordering::Acquire), self.outside[which])
     }
 
     pub fn deny_groups(&self) -> bool {
@@ -197,8 +207,11 @@ impl UserNamespace {
     }
 
     pub fn map(&self, user: bool, inside: u32, outside: u32, count: u32) -> bool {
-        let own = if user { self.uid } else { self.gid };
-        if inside != own as u32 || outside != inside || count != 1 {
+        let which = !user as usize;
+        if inside >= OVERFLOW as u32 || outside != self.outside[which] || count != 1
+            || (!user && !self.groups_denied())
+            || self.inside[which].compare_exchange(u32::MAX, inside, Ordering::AcqRel, Ordering::Acquire).is_err()
+        {
             return false;
         }
         let bit = if user { MAPPED_UID } else { MAPPED_GID };
@@ -371,6 +384,8 @@ impl LinuxIdentity {
                 gid,
                 depth,
                 state: AtomicU32::new(state),
+                outside: [self.shown(true, uid), self.shown(false, gid)],
+                inside: [AtomicU32::new(u32::MAX), AtomicU32::new(u32::MAX)],
             })),
             bounding: self.bounding,
             root_effective: 0,
@@ -487,6 +502,24 @@ impl LinuxIdentity {
         self.pids.as_ref().is_some_and(|p| p.init_tid() == tid)
     }
 
+    /// The number under which programs in this scope see a native ID.
+    pub fn shown(&self, user: bool, id: u16) -> u32 {
+        match self.scope.as_ref() {
+            Some(ns) if self.display(user, id) == id && ns.mapped(user) => ns.inside[!user as usize].load(Ordering::Acquire),
+            _ => self.display(user, id) as u32,
+        }
+    }
+
+    /// The native ID behind a number that a program in this scope names.
+    pub fn native(&self, user: bool, shown: u32) -> Option<u16> {
+        match self.scope.as_ref() {
+            None => u16::try_from(shown).ok(),
+            Some(ns) => (ns.mapped(user) && shown == ns.inside[!user as usize].load(Ordering::Acquire))
+                .then_some(if user { ns.uid } else { ns.gid }),
+        }
+    }
+
+    /// The native ID for permission checks, or the overflow ID if unmapped.
     pub fn display(&self, user: bool, id: u16) -> u16 {
         match self.scope.as_ref() {
             None => id,

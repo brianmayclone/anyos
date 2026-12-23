@@ -1712,6 +1712,8 @@ fn linux_proc_pid_status(pid: u32) -> String {
         return String::new();
     };
     let state = proc_state_name(thread.state);
+    let uid = namespace::shown_owner(thread.uid as u32, true);
+    let gid = namespace::shown_owner(thread.gid as u32, false);
     let mut status = format!(
         "Name:\t{}\nState:\t{}\nTgid:\t{}\nPid:\t{}\nPPid:\t{}\nTracerPid:\t0\nUid:\t{}\t{}\t{}\t{}\nGid:\t{}\t{}\t{}\t{}\nThreads:\t1\n",
         sanitize_comm(&thread.name),
@@ -1719,14 +1721,8 @@ fn linux_proc_pid_status(pid: u32) -> String {
         thread.tid,
         thread.tid,
         thread.parent_tid,
-        thread.uid,
-        thread.uid,
-        thread.uid,
-        thread.uid,
-        thread.gid,
-        thread.gid,
-        thread.gid,
-        thread.gid,
+        uid, uid, uid, uid,
+        gid, gid, gid, gid,
     );
     #[cfg(target_arch = "x86_64")]
     if same_address_space(pid) {

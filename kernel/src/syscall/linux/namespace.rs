@@ -2,10 +2,14 @@
 //! apply to that namespace's own maps only. Host IDs never change here.
 use super::*;
 use crate::task::{
-    linux_identity::{LinuxIdentity, CAP_SETGID, CAP_SETUID},
+    linux_identity::{LinuxIdentity, CAP_SETGID, CAP_SETUID, OVERFLOW},
     scheduler,
 };
 use alloc::format;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+/// Set once a namespace shows its owner under another number.
+static REMAPPED: AtomicBool = AtomicBool::new(false);
 pub const CLONE_NEWNS: u64 = 0x0002_0000;
 pub const CLONE_NEWUSER: u64 = 0x1000_0000;
 pub const CLONE_NEWPID: u64 = 0x2000_0000;
@@ -66,14 +70,26 @@ pub(super) fn unshare(flags: u64) -> u64 {
     0
 }
 
-pub(super) fn restrict_id(value: u32, uid: bool) -> bool {
+/// Replace a number from a program by its native ID. u32::MAX names none.
+pub(super) fn native_id(value: u32, uid: bool) -> Result<u32, i32> {
+    if value == u32::MAX { return Ok(value); }
     let id = scheduler::current_linux_identity();
-    match id.scope {
-        None => true,
-        Some(ns) => {
-            value == u32::MAX
-                || (ns.mapped(uid) && value == if uid { ns.uid as u32 } else { ns.gid as u32 })
-        }
+    id.native(uid, value).map(u32::from).ok_or(if id.scope.is_some() { EPERM } else { EINVAL })
+}
+
+/// The number that the calling program sees for one of its native IDs.
+pub(super) fn shown_id(native: u32, uid: bool) -> u32 {
+    let id = scheduler::current_linux_identity();
+    u16::try_from(native).map_or(native, |native| id.shown(uid, native))
+}
+
+/// Owners of files keep their native numbers, except for the caller itself.
+pub(super) fn shown_owner(native: u32, uid: bool) -> u32 {
+    if !REMAPPED.load(Ordering::Acquire) { return native; }
+    let id = scheduler::current_linux_identity();
+    match u16::try_from(native) {
+        Ok(own) if id.scope.is_some() && own != OVERFLOW && id.display(uid, own) == own => id.shown(uid, own),
+        _ => native,
     }
 }
 
@@ -176,8 +192,8 @@ pub(super) fn map_content(file: u16, owner: u32) -> Vec<u8> {
     if !ns.mapped(uid) {
         return Vec::new();
     }
-    let id = if uid { ns.uid } else { ns.gid };
-    format!("{:10} {:10} {:10}\n", id, id, 1).into_bytes()
+    let (inside, outside) = ns.mapping(uid);
+    format!("{:10} {:10} {:10}\n", inside, outside, 1).into_bytes()
 }
 
 pub(super) fn write_map(file: u16, owner: u32, ptr: u64, len: u64) -> u64 {
@@ -220,7 +236,11 @@ pub(super) fn write_map(file: u16, owner: u32, ptr: u64, len: u64) -> u64 {
         if words.next().is_some() {
             return linux_err(EINVAL);
         }
-        ns.map(user, a, b, count)
+        let mapped = ns.map(user, a, b, count);
+        if mapped && a != if user { ns.uid } else { ns.gid } as u32 {
+            REMAPPED.store(true, Ordering::Release);
+        }
+        mapped
     };
     if ok {
         len

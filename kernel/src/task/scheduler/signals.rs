@@ -41,7 +41,7 @@ pub(super) fn queue_signal(thread: &mut Thread, sig: u32, mut info: SignalInfo) 
         if info.pid != 0 && thread.linux_identity.is_init(info.pid) {
             info.pid = 1;
         }
-        info.uid = thread.linux_identity.display(true, info.uid as u16) as u32;
+        info.uid = thread.linux_identity.shown(true, info.uid as u16);
     }
     slot(thread.tid).store(0, Ordering::Release);
     let queued = thread.signals.enqueue(sig, info, thread.abi.is_linux());

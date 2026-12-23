@@ -473,18 +473,13 @@ pub(crate) fn linux_socket_credentials(claim: Option<[u32; 3]>) -> Option<(u32, 
         return Some((pid, me.uid, me.gid));
     };
     let visible_pid = if me.linux_identity.is_init(pid) { 1 } else { pid };
-    let uid = u16::try_from(uid).ok()?;
-    let gid = u16::try_from(gid).ok()?;
+    let uid = me.linux_identity.native(true, uid)?;
+    let gid = me.linux_identity.native(false, gid)?;
     if claimed_pid != visible_pid
         || ![me.linux_real_uid, me.uid, me.linux_saved_uid].contains(&uid)
         || ![me.linux_real_gid, me.gid, me.linux_saved_gid].contains(&gid)
     {
         return None;
-    }
-    if let Some(ns) = &me.linux_identity.scope {
-        if !ns.mapped(true) || !ns.mapped(false) || uid != ns.uid || gid != ns.gid {
-            return None;
-        }
     }
     Some((pid, uid, gid))
 }

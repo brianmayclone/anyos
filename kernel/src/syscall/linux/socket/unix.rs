@@ -25,8 +25,8 @@ impl Peer {
         let ns = scheduler::current_linux_identity();
         let mut bytes = [0u8; 12];
         bytes[..4].copy_from_slice(&scheduler::linux_pid_visible(self.pid).to_ne_bytes());
-        bytes[4..8].copy_from_slice(&(ns.display(true, self.uid) as u32).to_ne_bytes());
-        bytes[8..].copy_from_slice(&(ns.display(false, self.gid) as u32).to_ne_bytes());
+        bytes[4..8].copy_from_slice(&ns.shown(true, self.uid).to_ne_bytes());
+        bytes[8..].copy_from_slice(&ns.shown(false, self.gid).to_ne_bytes());
         let count = len.min(bytes.len());
         if (count != 0 && !handlers::helpers::copy_to_user_bytes(ptr, &bytes[..count], 12))
             || !handlers::helpers::copy_to_user_bytes(lenp, &(count as u32).to_ne_bytes(), 4)

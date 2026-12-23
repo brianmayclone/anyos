@@ -1800,7 +1800,7 @@ pub(super) fn linux_getgroups(size: i32, list_ptr: u64) -> u64 {
     }
     let id = crate::task::scheduler::current_linux_identity();
     let Some(groups) = id.groups.as_deref() else {
-        if size != 0 && !handlers::helpers::copy_to_user_bytes(list_ptr, &current_linux_id(false).to_ne_bytes(), 4) {
+        if size != 0 && !handlers::helpers::copy_to_user_bytes(list_ptr, &namespace::shown_id(current_linux_id(false), false).to_ne_bytes(), 4) {
             return linux_err(EFAULT);
         }
         return 1;
@@ -1816,7 +1816,7 @@ pub(super) fn linux_getgroups(size: i32, list_ptr: u64) -> u64 {
         return linux_err(ENOMEM);
     }
     for &gid in groups {
-        bytes.extend_from_slice(&(id.display(false, gid) as u32).to_ne_bytes());
+        bytes.extend_from_slice(&id.shown(false, gid).to_ne_bytes());
     }
     if !handlers::helpers::copy_to_user_bytes(list_ptr, &bytes, bytes.len()) {
         return linux_err(EFAULT);
@@ -1868,12 +1868,14 @@ pub(super) fn linux_setre_id(real: u32, effective: u32, uid: bool) -> u64 {
 }
 
 pub(super) fn linux_setres_id(real: u32, effective: u32, saved: u32, uid: bool) -> u64 {
-    for value in [real, effective, saved] {
-        if !namespace::restrict_id(value, uid) { return linux_err(EPERM); }
-        if value != u32::MAX && value > u16::MAX as u32 {
-            return linux_err(EINVAL);
-        }
+    let mut ids = [real, effective, saved];
+    for value in &mut ids {
+        *value = match namespace::native_id(*value, uid) {
+            Ok(id) => id,
+            Err(errno) => return linux_err(errno),
+        };
     }
+    let [real, effective, saved] = ids;
 
     if [real, effective, saved].iter().all(|v| *v == u32::MAX) { return 0; }
     let (old_real, old_effective, old_saved, _old_fs) = current_linux_ids(uid);
@@ -1908,27 +1910,26 @@ pub(super) fn linux_getres_id(real_ptr: u64, effective_ptr: u64, saved_ptr: u64,
         return linux_err(EFAULT);
     }
     let (real, effective, saved, _fs) = current_linux_ids(uid);
+    let shown = |id| namespace::shown_id(id, uid);
     unsafe {
-        write_u32(real_ptr, 0, real);
-        write_u32(effective_ptr, 0, effective);
-        write_u32(saved_ptr, 0, saved);
+        write_u32(real_ptr, 0, shown(real));
+        write_u32(effective_ptr, 0, shown(effective));
+        write_u32(saved_ptr, 0, shown(saved));
     }
     0
 }
 
 pub(super) fn linux_setfs_id(id: u32, uid: bool) -> u64 {
     let (real, effective, saved, old) = current_linux_ids(uid);
-    if id == u32::MAX || id == old || !namespace::restrict_id(id, uid) {
-        return old as u64;
-    }
-    if id > u16::MAX as u32 {
-        return old as u64;
+    let shown = namespace::shown_id(old, uid) as u64;
+    let Ok(id) = namespace::native_id(id, uid) else { return shown };
+    if id == u32::MAX || id == old {
+        return shown;
     }
     if may_set_ids(uid) || id == real || id == effective || id == saved || id == old {
         set_current_linux_ids(uid, None, None, None, Some(id as u16));
-        return old as u64;
     }
-    old as u64
+    shown
 }
 
 pub(super) fn current_linux_id(uid: bool) -> u32 {
@@ -1947,10 +1948,11 @@ fn current_linux_ids(uid: bool) -> (u32, u32, u32, u32) {
 }
 
 pub(super) fn linux_set_root_or_current(id: u32, uid: bool) -> u64 {
-    if !namespace::restrict_id(id, uid) { return linux_err(EPERM); }
-    if id > u16::MAX as u32 {
-        return linux_err(EINVAL);
-    }
+    let id = match namespace::native_id(id, uid) {
+        Ok(u32::MAX) => return linux_err(EINVAL),
+        Ok(id) => id,
+        Err(errno) => return linux_err(errno),
+    };
     let (real, effective, saved, _fs) = current_linux_ids(uid);
     if may_set_ids(uid) {
         return set_current_linux_ids(

@@ -1759,8 +1759,8 @@ fn new_owner(st: &crate::fs::vfs::StatResult, uid: u32, gid: u32) -> Result<Opti
     };
     let owner = visible_owner(st.uid) as u16;
     let new = (
-        wanted(uid, owner, current_linux_id(true), caller)?,
-        wanted(gid, st.gid, current_linux_id(false), group)?,
+        wanted(uid, owner, namespace::shown_id(current_linux_id(true), true), caller)?,
+        wanted(gid, st.gid, namespace::shown_id(current_linux_id(false), false), group)?,
     );
     let same = new == (owner, st.gid);
     if same && (owner == caller || (uid, gid) == (u32::MAX, u32::MAX)) {
