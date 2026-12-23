@@ -136,6 +136,101 @@ pub fn awaited() -> Option<u32> {
     (tid != 0 && tid != u32::MAX).then_some(tid)
 }
 
+/// Start a program and catch it before its first instruction. `linux` is the
+/// name of the Linux program that `command` starts. Returns the caught program
+/// and the one that was started, which may be the same.
+pub fn launch(command: &str, linux: Option<&str>) -> Result<(u32, u32), &'static str> {
+    use crate::process;
+    let (path, args) = command.split_once(' ').unwrap_or((command, ""));
+    if !await_program(linux.unwrap_or(""), linux.is_some()) {
+        return Err("You may not debug programs.");
+    }
+    // Programs expect their own name first.
+    let mut line = alloc::string::String::from(path);
+    if !args.is_empty() {
+        line.push(' ');
+        line.push_str(args);
+    }
+    let child = process::spawn_here(path, &line);
+    if child == u32::MAX {
+        return Err("The program cannot be started.");
+    }
+    loop {
+        if let Some(leader) = awaited() {
+            return Ok((leader, child));
+        }
+        if process::try_waitpid(child) != process::STILL_RUNNING {
+            return Err("The program ended before it could be stopped.");
+        }
+        process::sleep(5);
+    }
+}
+
+/// Head of a sample, see `record_samples`.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Sample {
+    /// Since the start of the recording, in microseconds.
+    pub time: u64,
+    pub tid: u32,
+    /// Milliseconds of processor time.
+    pub ticks: u32,
+    /// The system call that used it, `IN_PROGRAM` or `IN_SYSTEM`.
+    pub call: u32,
+    /// Number of 64-bit addresses that follow, the innermost first.
+    pub depth: u32,
+}
+
+/// The program itself used the time.
+pub const IN_PROGRAM: u32 = u32::MAX;
+/// The system used it outside of a call, for example to bring in memory.
+pub const IN_SYSTEM: u32 = u32::MAX - 1;
+
+/// All uses of one system call, see `record_totals`.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct CallTotal {
+    pub call: u32,
+    pub count: u32,
+    /// Microseconds, with the time spent waiting.
+    pub time: u64,
+    pub longest: u64,
+}
+
+fn record(tid: u32, what: u64, buf: &mut [u8]) -> Option<usize> {
+    let n = syscall4(SYS_DEBUG_RECORD, tid as u64, what, buf.as_mut_ptr() as u64, buf.len() as u64);
+    (n != u32::MAX).then_some(n as usize)
+}
+
+/// Record what the debugged process spends its time on, or stop doing so.
+pub fn set_recording(tid: u32, on: bool) -> bool {
+    record(tid, on as u64, &mut []).is_some()
+}
+
+/// Takes whole samples out of the recording. Each is a `Sample` and its
+/// addresses. The kernel keeps up to 1 MiB of them.
+pub fn record_samples(tid: u32, buf: &mut [u8]) -> Option<usize> {
+    record(tid, 2, buf)
+}
+
+/// First a 64-bit number, the milliseconds that were lost because nobody took
+/// the samples out. Then every `CallTotal` so far.
+pub fn record_totals(tid: u32, buf: &mut [u8]) -> Option<usize> {
+    record(tid, 3, buf)
+}
+
+/// The mapped program files of a Linux process, one line each: first and last
+/// address and offset in the file, all hexadecimal, and the name.
+pub fn record_files(tid: u32, buf: &mut [u8]) -> Option<usize> {
+    record(tid, 4, buf)
+}
+
+/// Number and name of every system call so far, one line each. Only useful for
+/// programs of anyOS itself.
+pub fn record_names(tid: u32, buf: &mut [u8]) -> Option<usize> {
+    record(tid, 5, buf)
+}
+
 /// Remove all breakpoints and let the process run on its own.
 pub fn detach(tid: u32) -> bool {
     syscall1(SYS_DEBUG_DETACH, tid as u64) == 0

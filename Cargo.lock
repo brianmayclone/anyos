@@ -2806,6 +2806,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "profiler"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+]
+
+[[package]]
 name = "ps"
 version = "0.1.0"
 dependencies = [

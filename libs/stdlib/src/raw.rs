@@ -322,6 +322,7 @@ pub(crate) const SYS_DEBUG_THREADS: u32 = 316;
 pub(crate) const SYS_DEBUG_GET_FPU: u32 = 317;
 pub(crate) const SYS_DEBUG_AWAIT: u32 = 318;
 pub(crate) const SYS_DEBUG_SET_FPU: u32 = 319;
+pub(crate) const SYS_DEBUG_RECORD: u32 = 333;
 
 // Anonymous-pipe / fcntl
 pub(crate) const SYS_PIPE_BYTES_AVAILABLE: u32 = 157;

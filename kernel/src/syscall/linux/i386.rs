@@ -18,7 +18,7 @@ pub(crate) fn interrupt(frame: &mut InterruptFrame) {
     let args = [frame.rbx, frame.rcx, frame.rdx, frame.rsi, frame.rdi, frame.rbp]
         .map(|r| r as u32 as u64);
     let call = frame.rax as u32;
-    crate::task::debug::before_syscall(&mut frame.rflags);
+    crate::task::debug::before_interrupt_syscall(frame);
     frame.rax = seccomp::check(frame.rax as u32, frame.rip, args, None).unwrap_or_else(|| match frame.rax as u32 {
         119 => handlers::linux_sigreturn32(frame, false),
         173 => handlers::linux_sigreturn32(frame, true),

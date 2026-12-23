@@ -70,6 +70,24 @@ pub fn sys_debug(call: u32, tid: u32, a: u64, b: u64, c: u64) -> u32 {
             let Some(name) = name.and_then(|n| String::from_utf8(n).ok()) else { return u32::MAX };
             status(debug::await_program(name, c == 1))
         }
+        SYS_DEBUG_RECORD => {
+            use debug::record;
+            const MOST: usize = 1024 * 1024;
+            let data = match a {
+                0 | 1 => return status(record::switch(tid, a == 1)),
+                2 => record::samples(tid, (c as usize).min(MOST)),
+                3 => record::totals(tid),
+                4 => record::files(tid).map(String::into_bytes),
+                5 => record::names(tid).map(String::into_bytes),
+                _ => None,
+            };
+            let Some(mut data) = data else { return u32::MAX };
+            data.truncate(c as usize);
+            match data.is_empty() || copy_to_user_bytes(b, &data, MOST) {
+                true => data.len() as u32,
+                false => u32::MAX,
+            }
+        }
         SYS_DEBUG_WAIT_EVENT => match debug::wait(tid, b as u32) {
             Some(Some(event)) if give(a, bytes_of(&event)) != u32::MAX => event.kind,
             Some(None) => 0,

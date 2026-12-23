@@ -5,7 +5,7 @@
 mod server;
 mod target;
 
-use anyos_std::{debug, println, process, String};
+use anyos_std::{debug, println, process};
 use libgdbremote::link::Listener;
 use target::Target;
 
@@ -54,8 +54,8 @@ fn main() {
             None => return fail("This program does not run, or you may not debug it."),
         },
         None if rest.is_empty() => return usage(),
-        None => match launch(rest, linux) {
-            Ok(target) => target,
+        None => match debug::launch(rest, linux) {
+            Ok((leader, child)) => Target::launched(leader, child),
             Err(text) => return fail(text),
         },
     };
@@ -66,32 +66,6 @@ fn main() {
     };
     drop(listener);
     process::exit(server::run(link, target));
-}
-
-fn launch(command: &str, linux: Option<&str>) -> Result<Target, &'static str> {
-    let (path, args) = command.split_once(' ').unwrap_or((command, ""));
-    if !debug::await_program(linux.unwrap_or(""), linux.is_some()) {
-        return Err("You may not debug programs.");
-    }
-    // Programs expect their own name first.
-    let mut line = String::from(path);
-    if !args.is_empty() {
-        line.push(' ');
-        line.push_str(args);
-    }
-    let child = process::spawn_here(path, &line);
-    if child == u32::MAX {
-        return Err("The program cannot be started.");
-    }
-    loop {
-        if let Some(leader) = debug::awaited() {
-            return Ok(Target::launched(leader, child));
-        }
-        if process::try_waitpid(child) != process::STILL_RUNNING {
-            return Err("The program ended before it could be stopped.");
-        }
-        process::sleep(5);
-    }
 }
 
 fn usage() {

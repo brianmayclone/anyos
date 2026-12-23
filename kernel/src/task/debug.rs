@@ -9,6 +9,8 @@
 //!
 //! Lock order: `STATE`, then the scheduler, then the page tables.
 
+pub mod record;
+
 use super::scheduler::{self, Process};
 use crate::arch::hal;
 use crate::arch::x86::idt::InterruptFrame;
@@ -163,6 +165,7 @@ struct Session {
     want: Option<u64>,
     waiter: u32,
     exit: u64,
+    record: Option<record::Recording>,
 }
 
 /// Never the address space of a process.
@@ -227,6 +230,7 @@ impl Session {
             want: None,
             waiter: 0,
             exit: u64::MAX,
+            record: None,
         }
     }
 
@@ -446,6 +450,7 @@ pub(crate) fn after_syscall(regs: &mut SyscallRegs, result: u64) -> u64 {
         return result;
     }
     regs.rax = result;
+    record::returns(|| Regs::from(&*regs), true);
     boundary(regs, true);
     regs.rax
 }
@@ -454,18 +459,28 @@ pub(crate) fn after_syscall(regs: &mut SyscallRegs, result: u64) -> u64 {
 #[inline]
 pub(crate) fn after_interrupt(frame: &mut InterruptFrame, syscall: bool) {
     if active() {
+        record::returns(|| Regs::from(&*frame), syscall);
         boundary(frame, syscall);
         crate::task::scheduler::stop_retired_user_thread();
     }
 }
 
-/// A child must not inherit the trap flag of a thread that is stepped.
-#[inline]
-pub(crate) fn before_syscall(rflags: &mut u64) {
-    if *rflags & TF != 0 && active() {
-        *rflags &= !TF;
-    }
+/// The system call in RAX begins. A child must not inherit the trap flag of a
+/// thread that is stepped.
+macro_rules! before_syscall {
+    ($name:ident, $frame:ty) => {
+        #[inline]
+        pub(crate) fn $name(frame: &mut $frame) {
+            if !active() {
+                return;
+            }
+            frame.rflags &= !TF;
+            record::call_begins(|| Regs::from(&*frame), frame.rax as u32);
+        }
+    };
 }
+before_syscall!(before_syscall, SyscallRegs);
+before_syscall!(before_interrupt_syscall, InterruptFrame);
 
 /// #BP. False if no debugger knows this process.
 pub(crate) fn breakpoint(frame: &mut InterruptFrame) -> bool {
@@ -660,6 +675,7 @@ pub(crate) fn exiting(code: u32) {
         return;
     }
     let Some(process) = scheduler::current_process() else { return };
+    record::ends(process.space);
     if let Some(s) = STATE.lock().of_space(process.space) {
         // The other threads of a group follow with zero.
         if code != 0 || s.exit == u64::MAX {
@@ -977,7 +993,10 @@ pub fn wait(tid: u32, timeout: u32) -> Option<Option<Event>> {
             s.waiter = caller;
             if scheduler::members(s.space).is_empty() && gone {
                 let event = Event { kind: EXIT, tid: s.leader, addr: 0, code: s.exit };
-                s.close();
+                // The end of a recording is still to be read.
+                if s.record.is_none() {
+                    s.close();
+                }
                 return Some(event);
             }
             if s.announce && !running {

@@ -1585,7 +1585,8 @@ pub struct PipelineResult {
 ## `debug` -- Debugger API
 
 Wrappers for the [debug system calls](syscalls.md#debug--trace), which describe
-the behaviour. All functions need `CAP_DEBUG`. Used by `dbgserver` and anyTrace.
+the behaviour. All functions need `CAP_DEBUG`. Used by `dbgserver`,
+`profiler` and anyTrace.
 A debugger controls a whole process; `tid` may be any of its threads.
 
 | Item | Description |
@@ -1614,6 +1615,9 @@ A debugger controls a whole process; `tid` may be any of its threads.
 | `threads(tid) -> Vec<(u32, ThreadState)>` | Threads of the process |
 | `get_memory_map(tid, regions) -> usize` | Number of regions |
 | `thread_info_ex(tid, info) -> bool` | Also for processes that are not debugged |
+| `launch(command, linux) -> Result<(u32, u32), &str>` | Start a program and catch it before its first instruction. Returns its first thread and the started child |
+| `set_recording(tid, on) -> bool` | Record processor time and system calls, or stop doing so |
+| `record_samples`, `record_totals`, `record_files`, `record_names` | Read the recording, see system call 333 |
 
 ----------|-------|-------------|
 | `EVENT_BREAKPOINT` | `1` | Thread hit a software breakpoint (INT3) |
