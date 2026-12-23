@@ -134,10 +134,11 @@ static void edge(Rule *r, id o, NSLayoutAttribute p, double k) {
   int i = place_of(o) * 2; if (p == NSLayoutAttributeWidth || p == NSLayoutAttributeHeight) { term(r, i + 1, k); return; } term(r, i, k); if (p == NSLayoutAttributeRight || p == NSLayoutAttributeTrailing || p == NSLayoutAttributeBottom) term(r, i + 1, k); else if (p == NSLayoutAttributeCenterX || p == NSLayoutAttributeCenterY) term(r, i + 1, k / 2);
   else if (p >= NSLayoutAttributeLastBaseline) { CGFloat share = 1, c = [o isKindOfClass:[NSView class]] ? [o _baseline:p == NSLayoutAttributeFirstBaseline share:&share] : 0; if (share) term(r, i + 1, k * share); r->constant += k * c; }
 }
-static void constraint(Set *s, NSLayoutConstraint *c, int axis, const double *other) {
-  if ((c->_two && !c->_b) || place_of(c->_a) < 0 || (c->_b && place_of(c->_b) < 0)) return; BOOL a = vertical(c->_p), b = c->_b && c->_q ? vertical(c->_q) : a; double k = [c constant]; if (a == b) { if (a != axis) return; Rule *r = add(s, (int)c->_r, c->_priority, -k); edge(r, c->_a, c->_p, 1); if (c->_b && c->_q) edge(r, c->_b, c->_q, -c->_m); return; }
-  // A width that depends on a height, or the other way round. The vertical direction comes second and knows the widths.
-  double w = other[(axis == a ? place_of(c->_b) : place_of(c->_a)) * 2 + 1]; if (axis == a) { Rule *r = add(s, (int)c->_r, axis ? c->_priority : 1, -k - c->_m * w); edge(r, c->_a, c->_p, 1); } else if (axis) { Rule *r = add(s, -(int)c->_r, c->_priority, k - w); edge(r, c->_b, c->_q, c->_m); }
+// Tells whether the rule joins a width and a height. The direction `last` is solved second and obeys such rules.
+static BOOL constraint(Set *s, NSLayoutConstraint *c, int axis, int last, const double *other) {
+  if ((c->_two && !c->_b) || place_of(c->_a) < 0 || (c->_b && place_of(c->_b) < 0)) return NO; BOOL a = vertical(c->_p), b = c->_b && c->_q ? vertical(c->_q) : a; double k = [c constant]; if (a == b) { if (a != axis) return NO; Rule *r = add(s, (int)c->_r, c->_priority, -k); edge(r, c->_a, c->_p, 1); if (c->_b && c->_q) edge(r, c->_b, c->_q, -c->_m); return NO; }
+  double w = other[(axis == a ? place_of(c->_b) : place_of(c->_a)) * 2 + 1]; if (axis == a) { Rule *r = add(s, (int)c->_r, axis == last ? c->_priority : 1, -k - c->_m * w); edge(r, c->_a, c->_p, 1); } else if (axis == last) { Rule *r = add(s, -(int)c->_r, c->_priority, k - w); edge(r, c->_b, c->_q, c->_m); }
+  return YES;
 }
 static void stack(Set *s, NSStackView *v, int axis);
 static BOOL collect(NSView *v, NSMutableArray *views, NSMutableArray *rules) { // whether something in here is placed by rules
@@ -155,11 +156,14 @@ static NSSize settle(NSView *top, BOOL fit) {
   double *x[2]; NSRect *old = calloc((size_t)n, sizeof *old); for (int k = 0; k < 2; k++) x[k] = calloc((size_t)n * 2, sizeof(double)); NSSize now = top->_frame.size;
   for (NSView *v in views) { int i = v->_index; NSRect f = from_top(v); old[i] = f; if (v == top) f.origin = NSZeroPoint; else { int p = v->_superview->_index; f.origin.x += x[0][p * 2]; f.origin.y += x[1][p * 2]; } x[0][i * 2] = f.origin.x; x[0][i * 2 + 1] = f.size.width; x[1][i * 2] = f.origin.y; x[1][i * 2 + 1] = f.size.height; }
   for (NSLayoutGuide *g in guides) if (g->_index >= 0) { int i = g->_index, p = g->_owner->_index; for (int k = 0; k < 2; k++) if (p >= 0) x[k][i * 2] = x[k][p * 2]; }
-  BOOL sheet = top->_window && top->_window->_content == top; int wrong = 0;
-  for (int k = 0; k < 2; k++) {
-    Set s = {0};
+  BOOL sheet = top->_window && top->_window->_content == top, mixed = NO; int wrong = 0, last = 1; double *first = malloc((size_t)n * 4 * sizeof *first); for (int k = 0; k < 2; k++) memcpy(first + k * n * 2, x[k], (size_t)n * 2 * sizeof *first);
+  // Widths come first, because the height of a text depends on them. If a given height does not
+  // allow what follows from the widths, as with a picture in a row, the heights come first.
+again:
+  for (int turn = 0; turn < 2; turn++) {
+    int k = turn ? last : !last, bad; Set s = {0};
 #define SIZE(z) (k ? (z).height : (z).width)
-    for (NSLayoutConstraint *c in rules) constraint(&s, c, k, x[!k]); for (int i = 0; i < n; i++) term(add(&s, 1, REQUIRED, 0), i * 2 + 1, 1);
+    for (NSLayoutConstraint *c in rules) mixed |= constraint(&s, c, k, last, x[!k]); for (int i = 0; i < n; i++) term(add(&s, 1, REQUIRED, 0), i * 2 + 1, 1);
     for (NSView *v in views) {
       int i = v->_index; if (v == top) { term(add(&s, 0, REQUIRED, 0), 0, 1); term(add(&s, 0, fit ? 50 : top->_island ? REQUIRED : sheet || !v->_translates ? 500 : REQUIRED, fit ? 0 : -SIZE(now)), 1, 1); }
       else if (v->_translates) { int p = v->_superview->_index; NSRect f = old[i]; NSSize over = v->_superview->_frame.size; NSUInteger m = v->_superview->_autoresizes ? v->_mask : 0; BOOL turned = k && ![v->_superview isFlipped]; double a, b; shares(k ? f.origin.y : f.origin.x, SIZE(f.size), SIZE(over), m & (k ? turned ? NSViewMaxYMargin : NSViewMinYMargin : NSViewMinXMargin), (m & (k ? NSViewHeightSizable : NSViewWidthSizable)) != 0, (m & (k ? turned ? NSViewMinYMargin : NSViewMaxYMargin : NSViewMaxXMargin)) != 0, &a, &b);
@@ -167,8 +171,10 @@ static NSSize settle(NSView *top, BOOL fit) {
       if (v->_translates && !(fit && v == top)) continue; CGFloat want = k ? [v _heightFor:x[0][i * 2 + 1]] : [v intrinsicContentSize].width; if (want >= 0) { term(add(&s, 1, [v contentCompressionResistancePriorityForOrientation:k], -want), i * 2 + 1, 1); term(add(&s, -1, [v contentHuggingPriorityForOrientation:k], -want), i * 2 + 1, 1); }
     }
     for (NSView *v in views) if ([v isKindOfClass:[NSStackView class]]) stack(&s, (NSStackView *)v, k);
-    wrong += rules_solve(n * 2, x[k], s.rule, s.count); free(s.rule);
+    wrong += bad = rules_solve(n * 2, x[k], s.rule, s.count); free(s.rule);
+    if (bad && turn && last && mixed) { last = wrong = 0; for (int j = 0; j < 2; j++) memcpy(x[j], first + j * n * 2, (size_t)n * 2 * sizeof *first); goto again; }
   }
+  free(first);
   if (wrong && getenv("MXE_DEBUG")) fprintf(stderr, "mxe: %d layout rules contradict others\n", wrong);
   NSSize size = NSMakeSize(round(x[0][1]), round(x[1][1])); if (!fit) {
     if (sheet) { if (!NSEqualSizes(size, now) && size.width <= display.w && size.height <= display.h) [top->_window setContentSize:size]; } else if (!top->_translates && !top->_island) [top setFrameSize:size];

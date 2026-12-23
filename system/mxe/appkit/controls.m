@@ -115,7 +115,7 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 @end
 @implementation NSSearchField { NSMenu *_searches; NSString *_saved; }
 - (void)dealloc { [_searches release]; [_saved release]; [super dealloc]; } - (NSMenu *)searchMenuTemplate { return _searches; } - (void)setSearchMenuTemplate:(NSMenu *)m { [_searches autorelease]; _searches = [m retain]; } - (NSString *)recentsAutosaveName { return _saved; } - (void)setRecentsAutosaveName:(NSString *)n { [_saved autorelease]; _saved = [n copy]; } - (BOOL)sendsWholeSearchString { return NO; } - (void)setSendsWholeSearchString:(BOOL)y { } - (BOOL)sendsSearchStringImmediately { return YES; } - (void)setSendsSearchStringImmediately:(BOOL)y { }
-- (int)_part { return KIND_SEARCH; }
+- (int)_part { return KIND_SEARCH; } - (NSSize)intrinsicContentSize { return NSMakeSize(-1, 24); }
 @end
 
 @implementation NSSlider { double _least, _most; }

@@ -92,7 +92,7 @@ static mut DIALOG_RECENT_PLACE_LENS: [usize; RECENT_PLACE_COUNT] = [0; RECENT_PL
 static mut DIALOG_RECENT_PLACE_COUNT: usize = 0;
 
 const PLACE_CURRENT: usize = 0;
-const STATIC_PLACE_COUNT: usize = 6;
+const STATIC_PLACE_COUNT: usize = 7;
 const RECENT_PLACE_COUNT: usize = 4;
 const PLACE_COUNT: usize = STATIC_PLACE_COUNT + RECENT_PLACE_COUNT;
 
@@ -102,13 +102,14 @@ const PLACE_LABELS: [&str; STATIC_PLACE_COUNT] = [
     "Home",
     "Desktop",
     "Documents",
+    "Downloads",
     "Applications",
 ];
 
 // These paths belong to the authenticated user. Never assume a /Users/name
 // layout or derive a save directory from the application bundle.
-static mut USER_DIRS: [[u8; 257]; 3] = [[0; 257]; 3];
-static mut USER_DIR_LENS: [usize; 3] = [0; 3];
+static mut USER_DIRS: [[u8; 257]; 4] = [[0; 257]; 4];
+static mut USER_DIR_LENS: [usize; 4] = [0; 4];
 
 const FILE_DIALOG_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] =
     &[default_string("config/recent_places", ""), default_int("config/view_mode", 0)];
@@ -209,6 +210,7 @@ fn init_dialog_dir() {
         String::from(home),
         format!("{}/Desktop", base),
         format!("{}/Documents", base),
+        format!("{}/Downloads", base),
     ];
     for (i, path) in paths.iter().enumerate() {
         let mut stat = [0; 7];
@@ -381,7 +383,7 @@ fn place_path(index: usize) -> &'static [u8] {
         } else {
             match index {
                 1 => b"/",
-                2..=4 => unsafe { &USER_DIRS[index - 2][..USER_DIR_LENS[index - 2]] },
+                2..=5 => unsafe { &USER_DIRS[index - 2][..USER_DIR_LENS[index - 2]] },
                 _ => b"/Applications",
             }
         }
@@ -1023,6 +1025,7 @@ fn build_places(window: ControlId, width: u32) {
         "home",
         "device-desktop",
         "files",
+        "download",
         "apps",
     ];
     let mut ids = [0; PLACE_COUNT];

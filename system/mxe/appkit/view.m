@@ -46,6 +46,9 @@ BOOL own(NSView *v, SEL s, Class base) { return class_getMethodImplementation(ob
 - (void)_nib:(NSCoder *)c {
   if ([c containsValueForKey:@"NSvFlags"]) { uint32_t f = (uint32_t)[c decodeIntForKey:@"NSvFlags"]; _mask = f & 63; _autoresizes = f >> 8 & 1; _hidden = f >> 31; } if ([c containsValueForKey:@"NSTag"]) _tag = [c decodeIntegerForKey:@"NSTag"]; _translates = ![c decodeBoolForKey:@"NSDoNotTranslateAutoresizingMask"]; NSString *t = [c decodeObjectForKey:@"NSReuseIdentifierKey"]; if (t) [self setIdentifier:t]; t = [c decodeObjectForKey:@"NSToolTip"]; if ([t isKindOfClass:[NSString class]]) [self setToolTip:t];
   for (NSView *v in [c decodeObjectForKey:@"NSSubviews"]) if ([v isKindOfClass:[NSView class]]) [self addSubview:v];
+  // A picture over everything beside it is meant as the background, although it comes last in some
+  // files (VLC). Which rule macOS follows here is not known.
+  NSView *cover = [_subviews lastObject]; BOOL all = [_subviews count] > 1 && [cover isKindOfClass:[NSImageView class]]; for (NSView *v in _subviews) all = all && NSContainsRect(NSInsetRect(cover->_frame, -1, -1), v->_frame); if (all) { [cover retain]; [_subviews removeLastObject]; [_subviews insertObject:cover atIndex:0]; [cover release]; }
   NSString *s = [c decodeObjectForKey:@"NSHuggingPriority"]; if ([s isKindOfClass:[NSString class]]) { NSSize p = NSSizeFromString(s); _hug[0] = p.width; _hug[1] = p.height; } s = [c decodeObjectForKey:@"NSAntiCompressionPriority"]; if ([s isKindOfClass:[NSString class]]) { NSSize p = NSSizeFromString(s); _resist[0] = p.width; _resist[1] = p.height; }
   NSArray *rules = [c decodeObjectForKey:@"NSViewConstraints"]; if ([rules isKindOfClass:[NSArray class]]) [self addConstraints:rules];
 }

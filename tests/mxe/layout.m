@@ -68,6 +68,12 @@ static void controls(void) {
   CHECK(t.frame.size.width == 180 && t.frame.size.height > 40 && NSMaxY(t.frame) == 290); CHECK(NSMaxY(f.frame) == NSMinY(t.frame) - 6 && NSMaxX(f.frame) == 190); CHECK(fabs(NSMidY(n.frame) - NSMidY(f.frame)) <= 1); CGFloat old = f.frame.origin.x; n.stringValue = @"A longer name:"; [top layoutSubtreeIfNeeded]; CHECK(f.frame.origin.x > old + 30); CGFloat h = t.frame.size.height; [top setFrameSize:NSMakeSize(400, 300)]; [top layoutSubtreeIfNeeded]; CHECK(t.frame.size.height < h);
   NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 100, 60) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:YES]; NSView *b = add(w.contentView, sized(300, 200)); [NSLayoutConstraint activateConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"|-20-[b]-20-|" options:0 metrics:nil views:@{@"b" : b}]]; [NSLayoutConstraint activateConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|-20-[b]-20-|" options:0 metrics:nil views:@{@"b" : b}]]; [w layoutIfNeeded]; CHECK(NSEqualSizes([w.contentView frame].size, NSMakeSize(340, 240))); FRAME(b, 20, 20, 300, 200);
 }
+static void ratio(void) {
+  // A square picture in a row that is lower than the picture: the height decides.
+  NSView *top = [[Upside alloc] initWithFrame:NSMakeRect(0, 0, 200, 28)]; NSImageView *i = add(top, [NSImageView imageViewWithImage:[[NSImage alloc] initWithSize:NSMakeSize(32, 32)]]);
+  [NSLayoutConstraint activateConstraints:@[[i.widthAnchor constraintEqualToAnchor:i.heightAnchor multiplier:1], [i.topAnchor constraintEqualToAnchor:top.topAnchor constant:6], [top.bottomAnchor constraintEqualToAnchor:i.bottomAnchor constant:6], [i.leadingAnchor constraintEqualToAnchor:top.leadingAnchor constant:3]]];
+  [top layoutSubtreeIfNeeded]; FRAME(i, 3, 6, 16, 16);
+}
 static void scanner(void) {
   NSScanner *s = [NSScanner scannerWithString:@" 12 -7.5e1 abc; 0xFFz 99999999999"]; int i = 0; double d = 0; NSString *t = nil; unsigned h = 0; CHECK([s scanInt:&i] && i == 12 && [s scanDouble:&d] && d == -75 && ![s scanInt:&i]); CHECK([s scanUpToString:@";" intoString:&t] && [t isEqual:@"abc"] && [s scanString:@";" intoString:nil] && [s scanHexInt:&h] && h == 255 && !s.isAtEnd); CHECK([s scanCharactersFromSet:NSCharacterSet.letterCharacterSet intoString:&t] && [t isEqual:@"z"] && [s scanInt:&i] && i == INT_MAX && s.isAtEnd && ![s scanDouble:&d]);
 }
@@ -78,5 +84,5 @@ static void bar(void) {
 }
 
 int main(void) { @autoreleasepool {
-  [NSApplication sharedApplication]; bar(); anchors(); priorities(); formats(); stacks(); others(); controls(); scanner(); printf("layout: %d checks, %d failures\n", checks, failures); return failures != 0;
+  [NSApplication sharedApplication]; bar(); anchors(); priorities(); formats(); stacks(); others(); controls(); ratio(); scanner(); printf("layout: %d checks, %d failures\n", checks, failures); return failures != 0;
 } }
