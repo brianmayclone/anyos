@@ -34,7 +34,15 @@ machine had four processors.
 | Wild Life | Vulkan | x86-64 | 298 | 1.79 | anyOS |
 | Wild Life Extreme | Vulkan | x86-64 | 88 | 0.53 | anyOS |
 | Sling Shot | OpenGL ES 3.0 | x86-64 | 628 | 1.85 and 2.79 | anyOS |
-| Steel Nomad Light | Vulkan | ARM64, translated | 91 | 0.68 | Linux host |
+| Sling Shot Extreme | OpenGL ES 3.1 | x86-64 | 230 | 0.50 and 1.84 | anyOS |
+| Steel Nomad Light | Vulkan | ARM64, translated | 33 | 0.25 | anyOS |
+
+The number of processors decides. On the Linux host Sling Shot Extreme had 1975 points with
+all 16 processors and 402 with four, Steel Nomad Light 91 with all of them.
+
+Steel Nomad Light needs about 9 GB of memory, mostly for textures that the software
+driver has to unpack. With 10 GB in the virtual machine it ended for lack of memory, with
+16 GB it ran through.
 
 The physics part of Sling Shot, which only measures the processor, ran at 38, 31 and
 19 frames per second. The x86-64 code of Steel Nomad Light ends with an error at the end
