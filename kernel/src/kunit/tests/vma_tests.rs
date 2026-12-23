@@ -345,6 +345,18 @@ fn test_pe32_window(ctx: &mut TestContext) {
     vma::init_process_in(pd, PE32_BASE, (PE32_BASE, PE32_LIMIT));
     ctx.expect_true(vma::alloc_fixed_region64(pd, 0x6100_0000, 0x100_0000), "runtime image reserved");
     ctx.expect_true(!vma::alloc_fixed_region64(pd, PE32_LIMIT, 4096), "nothing above the window");
+    // The lowest free address comes first, also after many short mappings.
+    let first = vma::alloc_region(pd, 0x100_0000);
+    for _ in 0..100 {
+        let stack = vma::alloc_region(pd, 0x100_0000);
+        ctx.expect_eq(stack, first.map(|a| a + 0x100_0000), "freed range is used again");
+        if let Some(stack) = stack {
+            vma::free_region(pd, stack, 0x100_0000);
+        }
+    }
+    if let Some(first) = first {
+        vma::free_region(pd, first, 0x100_0000);
+    }
     vma::clone_for_fork(pd, child);
     for pd in [pd, child] {
         let mut total = 0;

@@ -284,7 +284,11 @@ fn alloc_region_in(pd: PhysAddr, size: u64, high: bool) -> Option<u64> {
     let (base, limit, hint) = if high {
         (MMAP64_BASE, MMAP64_LIMIT, proc.mmap64_hint)
     } else {
-        (proc.low.0, proc.low.1, proc.mmap_hint)
+        // Windows hands out the lowest free address. Old programs rely on
+        // it: with a moving hint, many short-lived thread stacks push later
+        // blocks above 2 GiB while the range below is almost empty.
+        let lowest_first = proc.low.0 == crate::memory::user_vmap::PE32_BASE;
+        (proc.low.0, proc.low.1, if lowest_first { proc.low.0 } else { proc.mmap_hint })
     };
 
     let hint = hint.clamp(base, limit);
