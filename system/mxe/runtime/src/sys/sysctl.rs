@@ -4,6 +4,7 @@ use std::ffi::{c_char, c_int, c_long, c_void, CStr};
 
 pub const RELEASE: &str = "23.0.0";
 pub const PRODUCT: &str = "14.0";
+pub const BUILD: &str = "23A344";
 
 enum Value {
     Int(i32),
@@ -60,7 +61,7 @@ fn by_name(name: &str) -> Option<Value> {
     Some(match name {
         "kern.ostype" => Text("Darwin".into()),
         "kern.osrelease" => Text(RELEASE.into()),
-        "kern.osversion" => Text("23A344".into()),
+        "kern.osversion" => Text(BUILD.into()),
         "kern.osproductversion" => Text(PRODUCT.into()),
         "kern.version" => Text(format!("Darwin Kernel Version {RELEASE} (MXE on anyOS)")),
         "kern.hostname" => Text(hostname()),
@@ -95,6 +96,31 @@ fn by_name(name: &str) -> Option<Value> {
         "sysctl.proc_translated" => Int(0),
         _ => return None,
     })
+}
+
+/// `struct kinfo_proc` of one process: when it began, its number, its name, its
+/// parent, group and user. Not traced, as nothing on macOS could do that here.
+fn process(pid: i32) -> Option<Vec<u8>> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let (name, rest) = text.split_once('(')?.1.rsplit_once(") ")?;
+    let field: Vec<&str> = rest.split(' ').collect();
+    let number = |n: usize| field.get(n).and_then(|f| f.parse::<i64>().ok()).unwrap_or(0);
+    let user = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(format!("/proc/{pid}")).ok()?);
+    let mut all = vec![0u8; 648];
+    let mut put = |at: usize, bytes: &[u8]| all[at..at + bytes.len()].copy_from_slice(bytes);
+    let boot = i64::from_le_bytes(boot_time()[..8].try_into().unwrap());
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1);
+    put(0, &(boot + number(19) / ticks).to_le_bytes());
+    put(32, &0x4004i32.to_le_bytes()); // 64 bits, in memory
+    put(36, &[match field[0] { "Z" => 5, "T" | "t" => 4, "S" | "D" => 3, _ => 2 }]);
+    put(40, &pid.to_le_bytes());
+    put(243, &name.as_bytes()[..name.len().min(16)]);
+    for at in [392, 396, 420] {
+        put(at, &user.to_le_bytes());
+    }
+    put(560, &(number(1) as i32).to_le_bytes());
+    put(564, &(number(2) as i32).to_le_bytes());
+    Some(all)
 }
 
 unsafe fn answer(value: Option<Value>, out: *mut u8, len: *mut usize) -> c_int {
@@ -132,35 +158,40 @@ pub unsafe extern "C" fn sysctlbyname(name: *const c_char, out: *mut u8, len: *m
     answer(value, out, len)
 }
 
+const NUMBERS: [(c_int, c_int, &str); 17] = [
+    (1, 1, "kern.ostype"), (1, 2, "kern.osrelease"), (1, 4, "kern.version"), (1, 6, "kern.maxproc"),
+    (1, 7, "kern.maxfiles"), (1, 8, "kern.argmax"), (1, 10, "kern.hostname"), (1, 21, "kern.boottime"),
+    (1, 29, "kern.maxfilesperproc"), (1, 65, "kern.osversion"), (6, 1, "hw.machine"), (6, 2, "hw.model"),
+    (6, 3, "hw.ncpu"), (6, 4, "hw.byteorder"), (6, 7, "hw.pagesize"), (6, 24, "hw.memsize"), (6, 25, "hw.activecpu"),
+];
+/// The numbers for `sysctl` that stand for a name.
+pub unsafe extern "C" fn sysctlnametomib(name: *const c_char, out: *mut c_int, len: *mut usize) -> c_int {
+    let name = CStr::from_ptr(name).to_string_lossy();
+    let Some(found) = NUMBERS.iter().find(|n| n.2 == name) else { return errno::fail(libc::ENOENT) };
+    if *len < 2 {
+        return errno::fail(libc::ENOMEM);
+    }
+    (*out, *out.add(1), *len) = (found.0, found.1, 2);
+    0
+}
+
 pub unsafe extern "C" fn sysctl(mib: *const c_int, count: u32, out: *mut u8, len: *mut usize, new: *const c_void, _: usize) -> c_int {
     if !new.is_null() {
         return errno::fail(libc::EPERM);
     }
     let mib = std::slice::from_raw_parts(mib, count as usize);
-    let name = match *mib {
-        [1, 1] => "kern.ostype",
-        [1, 2] => "kern.osrelease",
-        [1, 4] => "kern.version",
-        [1, 6] => "kern.maxproc",
-        [1, 7] => "kern.maxfiles",
-        [1, 8] => "kern.argmax",
-        [1, 10] => "kern.hostname",
-        [1, 21] => "kern.boottime",
-        [1, 29] => "kern.maxfilesperproc",
-        [1, 65] => "kern.osversion",
-        [6, 1] => "hw.machine",
-        [6, 2] => "hw.model",
-        [6, 3] => "hw.ncpu",
-        [6, 4] => "hw.byteorder",
-        [6, 7] => return answer(Some(Int(4096)), out, len),
-        [6, 24] => "hw.memsize",
-        [6, 25] => "hw.activecpu",
+    match *mib {
+        [6, 7] => answer(Some(Int(4096)), out, len),
+        // Without such a process the answer is empty.
+        [1, 14, 1, pid] => answer(Some(Bytes(process(pid).unwrap_or_default())), out, len),
+        [one, two] if NUMBERS.iter().any(|n| (n.0, n.1) == (one, two)) => {
+            answer(by_name(NUMBERS.iter().find(|n| (n.0, n.1) == (one, two)).unwrap().2), out, len)
+        }
         _ => {
             crate::debug!("sysctl {mib:?} is not known");
-            return errno::fail(libc::ENOENT);
+            errno::fail(libc::ENOENT)
         }
-    };
-    answer(by_name(name), out, len)
+    }
 }
 
 pub unsafe extern "C" fn sysconf(name: c_int) -> c_long {

@@ -205,7 +205,7 @@ fn own(t: &mut Table) {
         "cfgetospeed" => tty::cfgetspeed, "cfgetispeed" => tty::cfgetspeed, "cfsetospeed" => tty::cfsetspeed,
         "cfsetispeed" => tty::cfsetspeed, "cfsetspeed" => tty::cfsetspeed, "ioctl" => tty::ioctl,
 
-        "sysctl" => sysctl::sysctl, "sysctlbyname" => sysctl::sysctlbyname, "sysconf" => sysctl::sysconf,
+        "sysctl" => sysctl::sysctl, "sysctlbyname" => sysctl::sysctlbyname, "sysctlnametomib" => sysctl::sysctlnametomib, "sysconf" => sysctl::sysconf,
         "uname" => sysctl::uname, "confstr" => sysctl::confstr,
 
         "mach_host_self" => mach::host_self, "mach_thread_self" => mach::thread_self,
@@ -291,7 +291,9 @@ fn own(t: &mut Table) {
 
         "exit" => misc::exit, "_exit" => libc::_exit, "_Exit" => libc::_exit,
         "__stack_chk_fail" => misc::stack_chk_fail, "__assert_rtn" => misc::assert_rtn,
-        "mmap" => misc::mmap, "_mxe_shared_memory" => misc::shared_memory, "mprotect" => misc::mprotect, "sys_icache_invalidate" => misc::code_is_new, "sys_dcache_flush" => misc::zero,
+        "mmap" => misc::mmap, "_mxe_shared_memory" => misc::shared_memory, "_availability_version_check" => misc::availability,
+        "_mxe_gl_create" => crate::gl::create, "_mxe_gl_destroy" => crate::gl::destroy, "_mxe_gl_current" => crate::gl::current,
+        "_mxe_gl_many" => crate::gl::many, "mprotect" => misc::mprotect, "sys_icache_invalidate" => misc::code_is_new, "sys_dcache_flush" => misc::zero,
         "pthread_jit_write_protect_np" => misc::zero, "pthread_jit_write_protect_supported_np" => misc::zero, "__clear_cache" => misc::zero,
         "__vsprintf_chk" => misc::vsprintf_chk, "mxe_tlv_allocate" => tlv::mxe_tlv_allocate, "madvise" => misc::madvise, "msync" => misc::msync,
         "malloc_size" => misc::malloc_size, "malloc_good_size" => misc::good_size,
@@ -370,11 +372,13 @@ fn own(t: &mut Table) {
         "_mxe_register_func_for_start_image" => api::on_start_image,
         "_dyld_register_func_for_remove_image" => misc::none,
     }
+    unsafe { errno::fill_texts() };
     variables! { t:
         "__stdinp" => misc::STDIN, "__stdoutp" => misc::STDOUT, "__stderrp" => misc::STDERR,
         "__mb_cur_max" => locale::MB_CUR_MAX,
         "__stack_chk_guard" => misc::STACK_GUARD,
         "_DefaultRuneLocale" => locale::DEFAULT, "_CurrentRuneLocale" => locale::CURRENT,
+        "sys_errlist" => errno::TEXTS, "sys_nerr" => errno::COUNT,
         "in6addr_any" => net::ANY6,
         "bootstrap_port" => port::BOOTSTRAP,
         "mach_task_self_" => mach::TASK_SELF, "vm_page_size" => mach::PAGE_SIZE,
@@ -428,5 +432,5 @@ pub fn find(name: &str) -> Option<usize> {
     let name = name.strip_prefix('_')?;
     // Variants such as `stat$INODE64` select what is the only behaviour here.
     let plain = name.split_once('$').map_or(name, |(plain, _)| plain);
-    table.get(if arm64 { crate::arm64::alias(plain) } else { plain }).copied()
+    table.get(if arm64 { crate::arm64::alias(plain) } else { plain }).copied().or_else(|| crate::gl::find(plain))
 }

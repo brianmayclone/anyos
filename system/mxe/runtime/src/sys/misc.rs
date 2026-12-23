@@ -65,6 +65,15 @@ pub unsafe extern "C" fn vsprintf_chk(out: *mut c_char, _flag: c_int, room: usiz
     check(n.max(0) as usize + 1, room);
     n
 }
+/// What `if (@available(macOS 11, *))` asks: pairs of a platform and a version
+/// as 0xMMMMmmpp. All that name macOS have to be there.
+pub unsafe extern "C" fn availability(count: u32, versions: *const [u32; 2]) -> bool {
+    const MACOS: u32 = 1;
+    let mut parts = super::sysctl::PRODUCT.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+    let mut next = || parts.next().unwrap_or(0);
+    let own = next() << 16 | next() << 8 | next();
+    (0..count as usize).map(|i| *versions.add(i)).all(|[platform, version]| platform != MACOS || version <= own)
+}
 /// For AppKit: an open file without a name that lies in memory, of a fixed
 /// size. The desktop shows windows from such files.
 pub unsafe extern "C" fn shared_memory(len: usize) -> c_int {

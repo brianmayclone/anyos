@@ -106,6 +106,7 @@ APPKIT_EXTERN NSTouchBarItemIdentifier const NSTouchBarItemIdentifierCharacterPi
 + (void)removeMonitor:(id)m;
 @end
 @interface NSWindow (NSMoreOfWindows)
+@property (nullable, strong) NSColorSpace *colorSpace;
 @property (copy) NSString *representedFilename;
 @property (nullable, copy) NSURL *representedURL;
 @property NSSize contentResizeIncrements, resizeIncrements;

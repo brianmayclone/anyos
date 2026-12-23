@@ -8,6 +8,8 @@ NSMutableDictionary *parts(void) { static NSMutableDictionary *d; if (!d) d = (i
 void control_set(NSView *v, int what, int64_t value) { if (v->_number) display_words(MESSAGE_SET, v->_number, 2, what, (int)value); }
 void control_text(NSView *v, int what, NSString *t) { if (what == TEXT_ITEMS || (what == TEXT_TEXT && ![v isKindOfClass:[NSTextField class]])) [v invalidateIntrinsicContentSize]; if (v->_number) display_text(v->_number, what, t ? [t UTF8String] : ""); }
 
+@interface NSOpenGLView : NSView @end
+@interface NSObject (Drawable) - (void)clearDrawable; @end
 @implementation NSResponder
 - (NSResponder *)nextResponder { return _next; }
 - (void)setNextResponder:(NSResponder *)r { _next = r; }
@@ -47,7 +49,7 @@ BOOL own(NSView *v, SEL s, Class base) { return class_getMethodImplementation(ob
   NSString *s = [c decodeObjectForKey:@"NSHuggingPriority"]; if ([s isKindOfClass:[NSString class]]) { NSSize p = NSSizeFromString(s); _hug[0] = p.width; _hug[1] = p.height; } s = [c decodeObjectForKey:@"NSAntiCompressionPriority"]; if ([s isKindOfClass:[NSString class]]) { NSSize p = NSSizeFromString(s); _resist[0] = p.width; _resist[1] = p.height; }
   NSArray *rules = [c decodeObjectForKey:@"NSViewConstraints"]; if ([rules isKindOfClass:[NSArray class]]) [self addConstraints:rules];
 }
-- (void)dealloc { [_layer _setHost:nil]; [_layer release]; [self _forget]; [self _forgetRules]; [_rules release]; for (NSView *v in _subviews) { v->_superview = nil; if (v->_next == self) v->_next = nil; } [_subviews release]; [_context release]; [_toolTip release]; [_identifier release]; [super dealloc]; }
+- (void)dealloc { [_drawable clearDrawable]; [_layer _setHost:nil]; [_layer release]; [self _forget]; [self _forgetRules]; [_rules release]; for (NSView *v in _subviews) { v->_superview = nil; if (v->_next == self) v->_next = nil; } [_subviews release]; [_context release]; [_toolTip release]; [_identifier release]; [super dealloc]; }
 
 - (NSWindow *)window { return _window; } - (NSView *)superview { return _superview; } - (NSArray *)subviews { return [[_subviews copy] autorelease]; }
 - (NSView *)opaqueAncestor { return self; }
@@ -130,7 +132,7 @@ static CGAffineTransform between(NSView *a, NSView *b) { if (a == b) return CGAf
 - (void)display { _dirty = YES; [self displayIfNeeded]; } - (void)displayIfNeeded { [self layoutSubtreeIfNeeded]; [self _drawAll]; } - (void)_drawAll { [self _draw]; for (NSView *v in _subviews) [v _drawAll]; }
 - (BOOL)_draws { return own(self, @selector(drawRect:), [NSView class]); }
 - (void)_draw {
-  if (!_dirty || !_canvas || [self isHiddenOrHasHiddenAncestor]) return; BOOL fills = [self _fillsLayer]; if (fills && [self wantsUpdateLayer] && [_layer needsDisplay] && ![self respondsToSelector:@selector(displayLayer:)]) [self updateLayer]; [_layer _prepare]; _dirty = NO; BOOL draws = !fills && [self _draws], layered = _layer && ![_layer _empty]; if (!draws && !layered) return; CGFloat k = display.scale / 100.; int w = (int)ceil(_frame.size.width * k), h = (int)ceil(_frame.size.height * k); if (w < 1 || h < 1 || !surface_resize(&_surface, _canvas, w, h)) return;
+  if (!_dirty || !_canvas || [self isHiddenOrHasHiddenAncestor]) return; if (_drawable || [self isKindOfClass:[NSOpenGLView class]]) { _dirty = NO; [self _drawGL]; return; } BOOL fills = [self _fillsLayer]; if (fills && [self wantsUpdateLayer] && [_layer needsDisplay] && ![self respondsToSelector:@selector(displayLayer:)]) [self updateLayer]; [_layer _prepare]; _dirty = NO; BOOL draws = !fills && [self _draws], layered = _layer && ![_layer _empty]; if (!draws && !layered) return; CGFloat k = display.scale / 100.; int w = (int)ceil(_frame.size.width * k), h = (int)ceil(_frame.size.height * k); if (w < 1 || h < 1 || !surface_resize(&_surface, _canvas, w, h)) return;
   if (layered && !draws && !_customBounds && [_layer _copyTo:_surface.pixels width:(size_t)w height:(size_t)h down:[self isFlipped]]) { display_words(MESSAGE_FRAME, _canvas, 4, 0, 0, w, h); return; }
   memset(_surface.pixels, 0, _surface.size); CGColorSpaceRef s = CGColorSpaceCreateDeviceRGB(); CGContextRef c = CGBitmapContextCreate(_surface.pixels, (size_t)w, (size_t)h, 8, (size_t)w * 4, s, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little); CGColorSpaceRelease(s); if (!c) return;
   if ([self isFlipped]) { CGContextTranslateCTM(c, 0, h); CGContextScaleCTM(c, 1, -1); } else CGContextTranslateCTM(c, 0, h - _frame.size.height * k); CGContextScaleCTM(c, k * (_bounds.size.width > 0 ? _frame.size.width / _bounds.size.width : 1), k * (_bounds.size.height > 0 ? _frame.size.height / _bounds.size.height : 1)); CGContextTranslateCTM(c, -_bounds.origin.x, -_bounds.origin.y);
@@ -143,11 +145,12 @@ static CGAffineTransform between(NSView *a, NSView *b) { if (a == b) return CGAf
 - (NSRect)_seen { return _frame; } - (BOOL)_slides:(NSRect *)all { return NO; } - (void)_scrolled { }
 static void placed(NSView *v, int out[4]) { NSRect f = [v _seen]; NSView *p = v->_superview; CGFloat x = f.origin.x, y = f.origin.y; NSRect all; if (p && [p _slides:&all]) { x -= all.origin.x; y = [p isFlipped] ? y - all.origin.y : NSMaxY(all) - NSMaxY(f); } else if (p) { x -= p->_bounds.origin.x; y = [p isFlipped] ? y - p->_bounds.origin.y : p->_bounds.size.height - (y - p->_bounds.origin.y) - f.size.height; } else if (v->_window) y = [NSWindow contentRectForFrameRect:v->_window->_frame styleMask:v->_window->_style].size.height - NSMaxY(f); out[0] = (int)lround(x); out[1] = (int)lround(y); out[2] = (int)lround(x + f.size.width) - out[0]; out[3] = (int)lround(y + f.size.height) - out[1]; }
 - (void)_place { if (!_number) return; int r[4]; placed(self, r); display_words(MESSAGE_PLACE, _number, 4, r[0], r[1], r[2], r[3]); if (_canvas && _canvas != _number) display_words(MESSAGE_PLACE, _canvas, 4, 0, 0, r[2], r[3]); }
+- (void)_needCanvas { if (_canvas || !_number) return; int r[4]; placed(self, r); _canvas = next_number(); [parts() setObject:self forKey:[NSNumber numberWithUnsignedInt:_canvas]]; display_add(_canvas, _number, KIND_CANVAS, 0, 0, r[2], r[3], ""); _dirty = YES; redraw_later(); }
 - (void)_realize {
   if (_number || !_window || !_window->_exists) return; uint32_t parent = _superview ? _superview->_number : (uint32_t)_window->_number; if (!parent) return; int r[4], kind = [self _kind]; placed(self, r); _number = next_number(); [parts() setObject:self forKey:[NSNumber numberWithUnsignedInt:_number]]; display_add(_number, parent, kind, r[0], r[1], r[2], r[3], [[self _startText] UTF8String]);
   // Mouse events come from a canvas as well, so views that want them get one too.
   static const char *mouse[] = {"mouseDown:", "mouseUp:", "mouseDragged:", "mouseMoved:", "rightMouseDown:", "scrollWheel:"}; [self layer]; BOOL wants = kind == KIND_VIEW && ([self _draws] || (_layer && ![_layer _empty]) || _context || own(self, @selector(menuForEvent:), [NSView class])); for (int i = 0; i < 6 && kind == KIND_VIEW && !wants; i++) wants = own(self, sel_registerName(mouse[i]), [NSView class]);
-  if (wants) { _canvas = next_number(); [parts() setObject:self forKey:[NSNumber numberWithUnsignedInt:_canvas]]; display_add(_canvas, _number, KIND_CANVAS, 0, 0, r[2], r[3], ""); _dirty = YES; redraw_later(); }
+  if (wants || _drawable) [self _needCanvas];
   if (_hidden) control_set(self, SET_VISIBLE, 0); if (_toolTip) control_text(self, TEXT_TOOLTIP, _toolTip); [self _describe];
 }
 // The desktop removes everything inside together with a view.

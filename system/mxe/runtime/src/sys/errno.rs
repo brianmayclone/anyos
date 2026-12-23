@@ -50,6 +50,14 @@ pub fn returned(linux: c_int) -> c_int {
     to_mac(linux)
 }
 
+/// `sys_errlist` and `sys_nerr`: the texts as a table, which some programs read.
+pub static mut TEXTS: [*const c_char; 107] = [std::ptr::null(); 107];
+pub static COUNT: c_int = 107;
+pub unsafe fn fill_texts() {
+    for n in 0..COUNT {
+        TEXTS[n as usize] = strerror(n);
+    }
+}
 pub unsafe extern "C" fn strerror(mac: c_int) -> *mut c_char {
     libc::strerror(to_linux(mac))
 }

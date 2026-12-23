@@ -26,7 +26,8 @@ tracked in issue #2224.
 | Keyboard layout (Carbon) | programs see the layout of anyOS in the documented format and get the right characters; no dead keys, no global hot keys |
 | Memory of a program | [mimalloc](../../third_party/mimalloc); as on macOS, a freed block is filled with zeros |
 | Controls that a program draws itself (`NSCell`, `cacheDisplayInRect:`) | buttons, lists, sliders, steppers, fields, progress bars and boxes as pictures from libanyui |
-| Metal and OpenGL | missing; Qt programs draw in software, without what they give to the graphics card directly |
+| OpenGL (`NSOpenGLView`, `NSOpenGLContext`, CGL) | drawn by the processor with Mesa's llvmpipe, OpenGL 4.x core and 2.1; the test program passes in the guest on both processors; not on the graphics card |
+| Metal | missing |
 | Rest of Foundation (network) and other frameworks | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
@@ -69,6 +70,20 @@ build downloads the pinned sources of the translator to `~/.cache/anyos/axe`
 Not supported: system calls of a program without libSystem, code for the
 pointer authentication of `arm64e`, and pages of 16 KB (`getpagesize` answers
 4096).
+
+### OpenGL
+
+`mxe-host` contains Mesa's llvmpipe, which draws on the processor. Programs get
+the old functions (GLSL 1.20) or a core context, through `CGL*` or
+`NSOpenGLContext`, `NSOpenGLView` and `NSOpenGLPixelFormat`. Each finished picture is copied to the
+canvas of the view. Formats with several samples for each pixel are accepted and drawn
+with one. `CGLSetFullScreen`, drawables outside of windows and debug callbacks do
+not exist.
+
+The image build includes this unless `-DANYOS_MXE_OPENGL=OFF` is set. The first
+build downloads the pinned sources of Mesa and LLVM to `~/.cache/anyos/axe` and
+takes several minutes (`scripts/build_mxe_mesa.py`). Without it, programs are
+told that there is no OpenGL.
 
 ## Installation
 
@@ -143,6 +158,8 @@ again. They differ from Linux programs in three points:
   the parts that the open CoreFoundation leaves out, written for MXE.
   `MXEBridge.h` lets CoreFoundation call objects of a program. CoreFoundation
   itself is in `third_party/corefoundation`, ICU in `third_party/icu`.
+- `system/mxe/opengl`: `OpenGL.framework`. The `gl` functions are those of Mesa in
+  the host (`runtime/src/gl.rs`).
 - `bin/mxe`: command that starts, installs and removes programs.
 - `tests/mxe`: interface and access tests, built without an Apple SDK.
 

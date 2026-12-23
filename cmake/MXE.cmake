@@ -27,6 +27,9 @@ endif()
 # Programs for Apple processors need the translator, whose sources are
 # downloaded once.
 option(ANYOS_MXE_ARM64 "Run macOS programs for Apple processors" ON)
+# OpenGL is Mesa on the processor. Its sources and LLVM's are downloaded once,
+# and the first build takes long.
+option(ANYOS_MXE_OPENGL "OpenGL for macOS programs" ON)
 if(MXE_READY)
   find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
   set(MXE_A64)
@@ -47,13 +50,30 @@ if(MXE_READY)
       VERBATIM
     )
   endif()
+  set(MXE_MESA)
+  set(MXE_MESA_FILE)
+  if(ANYOS_MXE_OPENGL)
+    set(MXE_MESA "${CMAKE_BINARY_DIR}/mxe-mesa")
+    set(MXE_MESA_FILE "${MXE_MESA}/libmesa.a")
+    add_custom_command(
+      OUTPUT "${MXE_MESA_FILE}"
+      COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "PYTHONDONTWRITEBYTECODE=1"
+              "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_mxe_mesa.py" "${MXE_MESA}"
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${SYSROOT_DIR}/System/mxe/licenses"
+      COMMAND ${CMAKE_COMMAND} -E copy_directory "${MXE_MESA}/licenses" "${SYSROOT_DIR}/System/mxe/licenses"
+      COMMAND ${CMAKE_COMMAND} -E touch "${MXE_MESA_FILE}"
+      DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_mxe_mesa.py" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py"
+      COMMENT "Building OpenGL for macOS programs"
+      VERBATIM
+    )
+  endif()
   file(GLOB_RECURSE MXE_FILES CONFIGURE_DEPENDS
        "${MXE_SOURCE}/src/*" "${CMAKE_SOURCE_DIR}/libs/libmacho/src/*.rs"
        "${CMAKE_SOURCE_DIR}/libs/libimage/src/*.rs" "${CMAKE_SOURCE_DIR}/third_party/mimalloc/*.[ch]")
   add_custom_command(
     OUTPUT "${MXE_HOST}"
     # Paths of the builder do not belong into the image.
-    COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "MXE_A64=${MXE_A64}"
+    COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "MXE_A64=${MXE_A64}" "MXE_MESA=${MXE_MESA}"
             "RUSTFLAGS=--remap-path-prefix=${CMAKE_SOURCE_DIR}=/src --remap-path-prefix=$ENV{HOME}=/home"
             "${MXE_RUSTUP}" run stable cargo build --release --locked --target ${MXE_TARGET}
             --config profile.release.strip=true
@@ -61,7 +81,7 @@ if(MXE_READY)
     COMMAND ${CMAKE_COMMAND} -E make_directory "${SYSROOT_DIR}/System/mxe/bin"
     COMMAND ${CMAKE_COMMAND} -E copy
             "${CMAKE_BINARY_DIR}/mxe-host/${MXE_TARGET}/release/mxe-host" "${MXE_HOST}"
-    DEPENDS ${MXE_FILES} ${MXE_A64_FILE} "${MXE_SOURCE}/build.rs" "${MXE_SOURCE}/Cargo.toml" "${MXE_SOURCE}/Cargo.lock"
+    DEPENDS ${MXE_FILES} ${MXE_A64_FILE} ${MXE_MESA_FILE} "${MXE_SOURCE}/build.rs" "${MXE_SOURCE}/Cargo.toml" "${MXE_SOURCE}/Cargo.lock"
             "${MXE_SOURCE}/.cargo/config.toml" "${CMAKE_SOURCE_DIR}/libs/libmacho/Cargo.toml"
     WORKING_DIRECTORY "${MXE_SOURCE}"
     COMMENT "Building the MXE runtime for macOS programs"
@@ -92,7 +112,7 @@ if(MXE_READY)
     set(MXE_LLVM "${CMAKE_SOURCE_DIR}/third_party/llvm-runtimes")
     file(GLOB_RECURSE MXE_LIBRARY_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/system/mxe/include/*.h"
          "${CMAKE_SOURCE_DIR}/system/mxe/objc/*" "${CMAKE_SOURCE_DIR}/system/mxe/system/*"
-         "${CMAKE_SOURCE_DIR}/system/mxe/dispatch/*" "${CMAKE_SOURCE_DIR}/system/mxe/foundation/*" "${CMAKE_SOURCE_DIR}/system/mxe/graphics/*" "${CMAKE_SOURCE_DIR}/system/mxe/imageio/*" "${CMAKE_SOURCE_DIR}/system/mxe/text/*" "${CMAKE_SOURCE_DIR}/system/mxe/appkit/*" "${CMAKE_SOURCE_DIR}/system/mxe/small/*"
+         "${CMAKE_SOURCE_DIR}/system/mxe/dispatch/*" "${CMAKE_SOURCE_DIR}/system/mxe/foundation/*" "${CMAKE_SOURCE_DIR}/system/mxe/graphics/*" "${CMAKE_SOURCE_DIR}/system/mxe/imageio/*" "${CMAKE_SOURCE_DIR}/system/mxe/text/*" "${CMAKE_SOURCE_DIR}/system/mxe/appkit/*" "${CMAKE_SOURCE_DIR}/system/mxe/small/*" "${CMAKE_SOURCE_DIR}/system/mxe/opengl/*"
          "${CMAKE_SOURCE_DIR}/system/mxe/curl/*" "${CMAKE_SOURCE_DIR}/third_party/curl/*" "${CMAKE_SOURCE_DIR}/third_party/zlib/*" "${CMAKE_SOURCE_DIR}/third_party/bearssl/src/*" "${CMAKE_SOURCE_DIR}/third_party/bearssl/inc/*"
          "${CMAKE_SOURCE_DIR}/third_party/icu/*" "${CMAKE_SOURCE_DIR}/third_party/corefoundation/*"
          "${MXE_LLVM}/*.cpp" "${MXE_LLVM}/*.c" "${MXE_LLVM}/*.S" "${MXE_LLVM}/*.h" "${MXE_LLVM}/*.hpp")

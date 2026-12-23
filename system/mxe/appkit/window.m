@@ -124,6 +124,8 @@ static NSView *wanting_keys(NSView *v) {
 - (BOOL)isMovableByWindowBackground { return NO; } - (void)setMovableByWindowBackground:(BOOL)y { } - (BOOL)isExcludedFromWindowsMenu { return NO; } - (void)setExcludedFromWindowsMenu:(BOOL)y { } - (BOOL)isRestorable { return NO; } - (void)setRestorable:(BOOL)y { } - (void)setRestorationClass:(Class)c { } - (BOOL)ignoresMouseEvents { return NO; } - (void)setIgnoresMouseEvents:(BOOL)y { }
 - (void)endEditingFor:(id)o { if (_first && _first != self && (!o || o == _first)) [self makeFirstResponder:nil]; } - (NSText *)fieldEditor:(BOOL)y forObject:(id)o { return nil; } - (void)miniaturize:(id)s { } - (void)deminiaturize:(id)s { [self makeKeyAndOrderFront:s]; } - (void)performMiniaturize:(id)s { } - (void)zoom:(id)s { [self setFrame:[[NSScreen mainScreen] visibleFrame] display:YES]; } - (void)performZoom:(id)s { [self zoom:s]; }
 - (BOOL)isZoomed { return NO; } - (void)toggleFullScreen:(id)s { [self zoom:s]; } - (void)update { } - (void)setViewsNeedDisplay:(BOOL)y { [_content setNeedsDisplay:y]; } - (NSAppearance *)effectiveAppearance { return [NSApp effectiveAppearance]; } - (NSInteger)occlusionState { return _visible ? 2 : 0; }
+// The desktop knows one colour space.
+- (NSColorSpace *)colorSpace { return [NSColorSpace sRGBColorSpace]; } - (void)setColorSpace:(NSColorSpace *)c { }
 @end
 @implementation NSPanel { BOOL _needed, _floating, _modalToo; }
 - (BOOL)becomesKeyOnlyIfNeeded { return _needed; } - (void)setBecomesKeyOnlyIfNeeded:(BOOL)y { _needed = y; } - (BOOL)isFloatingPanel { return _floating; } - (void)setFloatingPanel:(BOOL)y { _floating = y; [self setLevel:y ? 3 : 0]; } - (BOOL)worksWhenModal { return _modalToo; } - (void)setWorksWhenModal:(BOOL)y { _modalToo = y; }

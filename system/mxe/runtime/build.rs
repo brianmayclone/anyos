@@ -25,4 +25,14 @@ fn main() {
         println!("cargo:rustc-link-lib=static=a64");
         println!("cargo:rerun-if-changed={}/liba64.a", folder.to_string_lossy());
     }
+
+    // The folder with libmesa.a, OpenGL on the processor.
+    println!("cargo:rustc-check-cfg=cfg(mxe_gl)");
+    println!("cargo:rerun-if-env-changed=MXE_MESA");
+    if let Some(folder) = env::var_os("MXE_MESA").filter(|f| !f.is_empty()) {
+        println!("cargo:rustc-cfg=mxe_gl");
+        println!("cargo:rustc-link-search=native={}", folder.to_string_lossy());
+        println!("cargo:rustc-link-lib=static=mesa");
+        println!("cargo:rerun-if-changed={}/libmesa.a", folder.to_string_lossy());
+    }
 }

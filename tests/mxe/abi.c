@@ -69,6 +69,9 @@ static void memory(void) {
   CHECK(sysconf(29) == 4096 && sysconf(58) >= 1);
   int cpus = 0; size_t n = 4; CHECK(sysctlbyname("hw.ncpu", &cpus, &n, 0, 0) == 0 && n == 4 && cpus == sysconf(58));
   CHECK(sysctlbyname("no.such", 0, &n, 0, 0) == -1 && errno == 2);
+  { int own[4] = {1, 14, 1, getpid()}; _Alignas(8) char info[700]; n = sizeof info; CHECK(sysctl(own, 4, info, &n, 0, 0) == 0 && n == 648 && *(int *)(info + 40) == getpid() && *(int *)(info + 560) == getppid() && !(*(int *)(info + 32) & 0x800)); }
+  { int number[2]; size_t two = 2; CHECK(sysctlnametomib("kern.ostype", number, &two) == 0 && two == 2 && number[0] == 1 && number[1] == 1); CHECK(sysctlnametomib("no.such", number, &two) == -1); }
+  CHECK(sys_nerr == 107 && !strcmp(sys_errlist[2], strerror(2)) && strcmp(sys_errlist[35], sys_errlist[11]));
   puts("memory");
 }
 

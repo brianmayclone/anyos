@@ -79,7 +79,7 @@ pid_t getpid(void); pid_t fork(void); pid_t waitpid(pid_t, int *, int); void _ex
 int posix_spawn(pid_t *, const char *, void *const *, void *const *, char *const *, char *const *);
 int posix_spawn_file_actions_init(void **); int posix_spawn_file_actions_adddup2(void **, int, int); int posix_spawn_file_actions_destroy(void **);
 int clock_gettime(int, struct timespec *); int gettimeofday(struct timeval *, void *); int nanosleep(const struct timespec *, struct timespec *); uint64_t mach_absolute_time(void); int mach_timebase_info(uint32_t *);
-int select(int, void *, void *, void *, struct timeval *); int sysctlbyname(const char *, void *, size_t *, void *, size_t); long sysconf(int);
+int select(int, void *, void *, void *, struct timeval *); int getppid(void); int sysctlnametomib(const char *, int *, size_t *); extern const char *const sys_errlist[]; extern const int sys_nerr; int sysctl(int *, unsigned, void *, size_t *, void *, size_t); int sysctlbyname(const char *, void *, size_t *, void *, size_t); long sysconf(int);
 int setjmp(int *) __attribute__((returns_twice)); void longjmp(int *, int) __attribute__((noreturn)); int _NSGetExecutablePath(char *, uint32_t *);
 void *dlopen(const char *, int); void *dlsym(void *, const char *); char *dlerror(void); int posix_openpt(int); int tcgetattr(int, struct termios *); int tcsetattr(int, int, const struct termios *);
 void *dispatch_semaphore_create(long); long dispatch_semaphore_signal(void *); long dispatch_semaphore_wait(void *, uint64_t); uint64_t dispatch_time(uint64_t, int64_t);

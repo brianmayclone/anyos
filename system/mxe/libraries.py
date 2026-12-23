@@ -10,6 +10,7 @@ SDK is needed."""
 import lzma
 import os
 import plistlib
+import re
 import struct
 import subprocess
 import sys
@@ -254,12 +255,13 @@ class Builder:
                             ["-fvisibility=hidden", "-DHAVE_CONFIG_H", "-I", HERE / "curl", "-I", party / "curl/include", "-I", party / "curl/lib",
                              "-I", party / "zlib", "-I", party / "bearssl/inc", *self.system])
         terminal = self.objects("terminal", [HERE / "terminal/termcap.c"], self.system)
+        opengl = self.objects("opengl", [HERE / "opengl/cgl.c"], self.system)
         small = {f.stem: self.objects("small", [f], plain) for f in sorted((HERE / "small").glob("*.m"))}
         quartz = {n: self.objects("quartz", [HERE / f"quartz/{f}.m" for f in files], plain) for n, files in QUARTZ.items()}
         if ARCH == "arm64":
             jump = self.objects("jump", [HERE / "system/jump-arm64.S"], [])
             self.link("/usr/lib/system/libmxe_jump.dylib", jump, self.libsystem(jump))
-        system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + imageio + text + appkit
+        system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + imageio + text + appkit + opengl
                                 + zlib + ssl + curl + terminal + [o for group in (small, quartz) for part in group.values() for o in part])
         self.link("/usr/lib/system/libunwind.dylib", unwind, system)
         zlib = self.link("/usr/lib/libz.1.dylib", zlib, system)
@@ -281,10 +283,11 @@ class Builder:
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
         lower = [graphics, kit, core, "-syslibroot", self.root, objc, dispatch, icu, cxx, system]
         surface = self.link(f"{FRAMEWORKS}/IOSurface.framework/IOSurface", quartz["IOSurface"], "-ObjC", *lower)
+        opengl = self.link(f"{FRAMEWORKS}/OpenGL.framework/OpenGL", opengl, "-syslibroot", self.root, system)
         layers = self.link(f"{FRAMEWORKS}/QuartzCore.framework/QuartzCore", quartz["QuartzCore"], "-ObjC", surface, *lower)
         text = self.link(f"{FRAMEWORKS}/CoreText.framework/CoreText", text, "-ObjC", graphics, kit, core,
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
-        appkit = self.link(f"{FRAMEWORKS}/AppKit.framework/AppKit", appkit, "-ObjC", "-reexport_library", text, layers, surface, imageio, graphics, kit, core,
+        appkit = self.link(f"{FRAMEWORKS}/AppKit.framework/AppKit", appkit, "-ObjC", "-reexport_library", text, opengl, layers, surface, imageio, graphics, kit, core,
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
         # Small frameworks of one file each, then those that only pass on others.
         below = [appkit, layers, surface, graphics, kit, core, "-syslibroot", self.root, objc, dispatch, icu, cxx, system]
@@ -297,6 +300,12 @@ class Builder:
         for name, parts in UMBRELLAS.items():
             passed = [a for p in parts for a in ("-reexport_library", made[p])]
             made[name] = self.link(f"{FRAMEWORKS}/{name}.framework/{name}", empty, *passed, *below)
+
+        # Older programs read the version of the system from here.
+        version = lambda name: re.search(name + r': &str = "(\w[\w.]+)"', (HERE / "runtime/src/sys/sysctl.rs").read_text())[1]
+        product, number = version("PRODUCT"), version("BUILD")
+        write(self.root / "System/Library/CoreServices/SystemVersion.plist", plistlib.dumps(
+            {"ProductName": "macOS", "ProductVersion": product, "ProductUserVisibleVersion": product, "ProductBuildVersion": number}).decode())
 
         # Programs that others start.
         dash = party / "dash"
@@ -343,10 +352,10 @@ class Builder:
         run("ld64.lld", *common, *parts, text, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text]), "-o", out / "window")
         appkit = self.root / f"{FRAMEWORKS}/AppKit.framework/AppKit".lstrip("/")
         imageio = self.root / f"{FRAMEWORKS}/ImageIO.framework/ImageIO".lstrip("/")
-        layers, surface = (self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("QuartzCore", "IOSurface"))
-        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "layers", "cells"):
+        layers, surface, opengl = (self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("QuartzCore", "IOSurface", "OpenGL"))
+        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "layers", "cells", "opengl"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
-            run("ld64.lld", *common, *parts, appkit, layers, surface, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, layers, surface, appkit]), "-o", out / name)
+            run("ld64.lld", *common, *parts, appkit, opengl, layers, surface, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, layers, surface, opengl, appkit]), "-o", out / name)
         sound = [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("CoreAudio", "AudioToolbox")]
         parts = self.objects("test", [source / "sound.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, *sound, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *sound]), "-o", out / "sound")
@@ -357,7 +366,7 @@ class Builder:
         net = [self.root / "usr/lib/libcurl.4.dylib", self.root / "usr/lib/libz.1.dylib"]
         parts = self.objects("test", [source / "curl.c"], ["-I", party / "curl/include", "-I", party / "zlib", *self.system])
         run("ld64.lld", *common, *parts, *net, self.libsystem(parts, net), "-o", out / "curl")
-        for name in ("signals", "share", "fork")[ARCH != "x86_64":]: # signals.c looks at registers of x86-64
+        for name in ("signals", "share", "fork"):
             parts = self.objects("test", [source / f"{name}.c"], self.system)
             run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / name)
 

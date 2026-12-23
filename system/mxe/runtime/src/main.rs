@@ -10,6 +10,7 @@ mod heap;
 mod arm64;
 mod dyld;
 mod entry;
+mod gl;
 mod sys;
 mod symbols;
 
