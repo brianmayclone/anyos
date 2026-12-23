@@ -396,7 +396,8 @@ pub fn open(id: &str) -> Result<()> {
         return Err("The app was changed after its installation. Install it again.".into());
     }
     drop(parts);
-    session::run(id, &record.title, "installed")
+    let icon = libaxe::store_dir().and_then(|store| crate::store::desktop::icon_of(&store, id));
+    session::run(id, &record.title, "installed", icon.as_deref())
 }
 
 /// Delete a folder without following links out of it.

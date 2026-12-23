@@ -146,7 +146,7 @@ fn main() {
         },
         // A package below the runtime's own folder, for tests.
         ["window", name] => {
-            if let Err(message) = session::run(name, name, &anyos_std::format!("/opt/axe/apps/{name}.apk")) {
+            if let Err(message) = session::run(name, "Android app", &anyos_std::format!("/opt/axe/apps/{name}.apk"), None) {
                 println!("AXE_FAILED {}", message);
                 installer::stopped(name, &message);
                 process::exit(1)

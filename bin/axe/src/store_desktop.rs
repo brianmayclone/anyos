@@ -106,6 +106,16 @@ pub(crate) fn drop_entry(store: &str, id: &str) {
     }
 }
 
+/// The icon file in the shortcut to a package.
+pub(crate) fn icon_of(store: &str, id: &str) -> Option<String> {
+    let dir = applications(store).filter(|d| folder(d))?;
+    fs::read_dir(&dir).ok()?.into_iter()
+        .filter(|item| item.name.ends_with(".app"))
+        .map(|item| format!("{dir}/{}", item.name))
+        .find(|path| opens(path).as_deref() == Some(id))
+        .map(|path| format!("{path}/Icon.ico"))
+}
+
 /// Create the shortcut of an installed app under its own name and icon.
 pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>) -> core::result::Result<(), String> {
     const FAILED: &str = "The app is installed, but its entry in Applications could not be created.";

@@ -10,6 +10,12 @@ pub const ROOTFS: &str = "/System/var/lxe/rootfs";
 pub const BASE: &str = "/opt/axe";
 const MAX_EDGE: u32 = 8192;
 const MAX_MESSAGE: usize = 1 << 20;
+/// Edge of the icon while an app starts.
+const PICTURE: u32 = 96;
+/// After this time a start is slow enough to say so.
+const SLOW_MS: u32 = 12_000;
+/// An app may really show one plain color. The icon stays this long at most.
+const PLAIN_MS: u32 = 3_000;
 
 mod event {
     pub const POINTER: i32 = 1;
@@ -40,6 +46,8 @@ mod message {
 struct State {
     window: ui::Window,
     canvas: ui::Canvas,
+    /// Shown until the app has drawn something.
+    picture: ui::ImageView,
     label: ui::Label,
     stream: Option<LxeStream>,
     output: Vec<u8>,
@@ -53,6 +61,9 @@ struct State {
     scale: u32,
     wheel: i32,
     frame: u32,
+    /// When the first frame came, and whether the frames are visible.
+    first: u32,
+    shown: bool,
     pressed: bool,
     typing: bool,
     closing: bool,
@@ -182,6 +193,15 @@ fn receive_buffer(data: &[u8]) -> Option<()> {
     Some(())
 }
 
+/// The app takes the place of its icon.
+fn show() {
+    let a = app();
+    a.shown = true;
+    a.label.set_visible(false);
+    a.picture.set_visible(false);
+    a.canvas.set_visible(true);
+}
+
 fn receive_frame(data: &[u8]) -> Option<()> {
     let a = app();
     let (buffer, w, h) = a.buffer.as_ref()?;
@@ -206,8 +226,15 @@ fn receive_frame(data: &[u8]) -> Option<()> {
     }
     if a.frame == 0 {
         println!("AXE_WINDOW_READY {}x{}", w, h);
-        a.label.set_visible(false);
-        a.canvas.set_visible(true);
+        a.first = sys::uptime_ms();
+    }
+    if !a.shown {
+        // Most apps begin with an empty picture.
+        let words = buffer.words();
+        let color = words[0].load(Ordering::Relaxed);
+        if words[..*w as usize * *h as usize].iter().any(|p| p.load(Ordering::Relaxed) != color) {
+            show();
+        }
     }
     a.frame = a.frame.wrapping_add(1).max(1);
     a.canvas.set_state(a.frame);
@@ -249,7 +276,13 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
         }
         message::IME => a.typing = data == b"1",
         message::FAILED => a.failure = text(data, 300),
-        message::ICON if data.len() == 128 * 128 * 4 => a.icon = crate::dock_icon::publish(128, 128, data),
+        message::ICON if data.len() == 128 * 128 * 4 => {
+            a.icon = crate::dock_icon::publish(128, 128, data);
+            if !a.shown && !a.closing {
+                let pixels: Vec<u32> = data.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]])).collect();
+                a.picture.set_pixels(&pixels, 128, 128);
+            }
+        }
         message::SHAPE => reshape(data == b"wide"),
         _ => {}
     }
@@ -326,11 +359,18 @@ fn receive() -> Option<bool> {
     Some(busy)
 }
 
+/// The icon in the middle of the window, the hint below it.
+fn place(picture: &ui::ImageView, label: &ui::Label, w: u32, h: u32) {
+    let top = (h as i32 - PICTURE as i32) / 2;
+    picture.set_position((w as i32 - PICTURE as i32) / 2, top);
+    label.set_position(0, top + PICTURE as i32 + 20);
+    label.set_size(w, 24);
+}
+
 fn resized() {
     let a = app();
     let (w, h) = a.window.get_size();
-    a.label.set_position(0, h as i32 / 2 - 12);
-    a.label.set_size(w, 24);
+    place(&a.picture, &a.label, w, h);
     if w > 0 && h > 0 {
         send(event::RESIZE, dpi::scale_size(w, a.scale) as i32, dpi::scale_size(h, a.scale) as i32, 0, 0);
     }
@@ -449,8 +489,9 @@ fn network() -> i32 {
     i32::from_le_bytes([config[12], config[13], config[14], config[15]])
 }
 
-/// Show an app until it ends. The package was verified by the caller.
-pub fn run(package: &str, title: &str, apk: &str) -> Result<(), String> {
+/// Show an app until it ends. The package was verified by the caller. `icon`
+/// is an .ico file for the time until the app shows its own picture.
+pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>) -> Result<(), String> {
     let _ = anyos_std::ui::window::compositor_channel();
     if !ui::init() {
         return Err("Display unavailable".into());
@@ -462,11 +503,21 @@ pub fn run(package: &str, title: &str, apk: &str) -> Result<(), String> {
     window.set_min_size(280, 320);
     let canvas = ui::Canvas::new(w, h);
     canvas.set_visible(false);
-    let label = ui::Label::new(title);
+    let picture = ui::ImageView::new(PICTURE, PICTURE);
+    picture.set_scale_mode(ui::SCALE_FIT);
+    let mut dock = None;
+    if let Some(icon) = icon.and_then(|path| ui::Icon::from_ico_bytes(&fs::read_to_vec(path).ok()?, 128)) {
+        picture.set_pixels(&icon.pixels, icon.width, icon.height);
+        let bytes: Vec<u8> = icon.pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
+        dock = crate::dock_icon::publish(icon.width, icon.height, &bytes);
+    }
+    let label = ui::Label::new("This is taking longer than usual.");
     label.set_text_align(ui::TEXT_ALIGN_CENTER);
-    label.set_position(0, h as i32 / 2 - 12);
-    label.set_size(w, 24);
+    label.set_text_color(ui::theme::colors().text_secondary);
+    label.set_visible(false);
+    place(&picture, &label, w, h);
     window.add(&canvas);
+    window.add(&picture);
     window.add(&label);
 
     let socket = format!("/tmp/axe-{}", process::getpid());
@@ -492,19 +543,22 @@ pub fn run(package: &str, title: &str, apk: &str) -> Result<(), String> {
         APP = Some(State {
             window,
             canvas,
+            picture,
             label,
             stream: None,
             output: Vec::new(),
             input: Vec::new(),
             descriptors: Vec::new(),
             buffer: None,
-            icon: None,
+            icon: dock,
             title: String::from(title),
             failure: String::new(),
             clipboard: String::new(),
             scale,
             wheel: 0,
             frame: 0,
+            first: 0,
+            shown: false,
             pressed: false,
             typing: false,
             closing: false,
@@ -514,6 +568,7 @@ pub fn run(package: &str, title: &str, apk: &str) -> Result<(), String> {
 
     let mut status = process::STILL_RUNNING;
     let mut last = sys::uptime_ms();
+    let (start, mut slow) = (last, false);
     let mut asked = None;
     let mut checked = last;
     loop {
@@ -531,6 +586,14 @@ pub fn run(package: &str, title: &str, apk: &str) -> Result<(), String> {
             break;
         }
         let now = sys::uptime_ms();
+        if !a.shown && !a.closing {
+            if a.frame != 0 && now.wrapping_sub(a.first) > PLAIN_MS {
+                show();
+            } else if !slow && now.wrapping_sub(start) > SLOW_MS {
+                slow = true;
+                a.label.set_visible(true);
+            }
+        }
         if a.stream.is_some() && now.wrapping_sub(checked) > 2000 {
             checked = now;
             let server = network();
