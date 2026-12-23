@@ -9,13 +9,53 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
+name = "libdmg"
+version = "0.1.0"
+dependencies = [
+ "libzip",
+]
+
+[[package]]
+name = "libgpu_abi"
+version = "0.1.0"
+
+[[package]]
+name = "libheap"
+version = "0.1.0"
+
+[[package]]
+name = "libimage"
+version = "0.1.0"
+dependencies = [
+ "libheap",
+ "libsyscall",
+]
+
+[[package]]
 name = "libmacho"
 version = "0.1.0"
+
+[[package]]
+name = "libsyscall"
+version = "0.1.0"
+dependencies = [
+ "libgpu_abi",
+]
+
+[[package]]
+name = "libzip"
+version = "0.1.0"
+dependencies = [
+ "libheap",
+ "libsyscall",
+]
 
 [[package]]
 name = "mxe-host"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "libdmg",
+ "libimage",
  "libmacho",
 ]

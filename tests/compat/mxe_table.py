@@ -63,10 +63,10 @@ with boot(args, disk, fresh=True, qmp=q, cpus=2, online=False, standard_user=Tru
         expect(rb"set on of 0 to 1")
         at(60, 52, "left-down", "left-up")
         time.sleep(.6)
-        # An umlaut, then one that is typed and deleted again.
-        for k in ("bracket_left", "x", "semicolon", "backspace", "left", "backspace", "ret"):
+        # German keyboard: two umlauts, over the second one, the first one away.
+        for k in ("bracket_left", "semicolon", "left", "backspace", "x", "ret"):
             guest.key(k)
-        expect("set name of 0 to Antonx".encode())
+        expect("set name of 0 to Antonxö".encode())
         at(170, 72, "left-down", "left-up")
         expect(rb"open 1")
         at(362, 20)

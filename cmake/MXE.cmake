@@ -21,7 +21,8 @@ if(ANYOS_MXE_RUNTIME AND ANYOS_ARCH STREQUAL "x86_64")
 endif()
 if(MXE_READY)
   file(GLOB_RECURSE MXE_FILES CONFIGURE_DEPENDS
-       "${MXE_SOURCE}/src/*" "${CMAKE_SOURCE_DIR}/libs/libmacho/src/*.rs")
+       "${MXE_SOURCE}/src/*" "${CMAKE_SOURCE_DIR}/libs/libmacho/src/*.rs"
+       "${CMAKE_SOURCE_DIR}/libs/libimage/src/*.rs")
   add_custom_command(
     OUTPUT "${MXE_HOST}"
     # Paths of the builder do not belong into the image.
@@ -61,7 +62,7 @@ if(MXE_READY)
     set(MXE_LLVM "${CMAKE_SOURCE_DIR}/third_party/llvm-runtimes")
     file(GLOB_RECURSE MXE_LIBRARY_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/system/mxe/include/*.h"
          "${CMAKE_SOURCE_DIR}/system/mxe/objc/*"
-         "${CMAKE_SOURCE_DIR}/system/mxe/dispatch/*" "${CMAKE_SOURCE_DIR}/system/mxe/foundation/*" "${CMAKE_SOURCE_DIR}/system/mxe/graphics/*" "${CMAKE_SOURCE_DIR}/system/mxe/text/*" "${CMAKE_SOURCE_DIR}/system/mxe/appkit/*"
+         "${CMAKE_SOURCE_DIR}/system/mxe/dispatch/*" "${CMAKE_SOURCE_DIR}/system/mxe/foundation/*" "${CMAKE_SOURCE_DIR}/system/mxe/graphics/*" "${CMAKE_SOURCE_DIR}/system/mxe/imageio/*" "${CMAKE_SOURCE_DIR}/system/mxe/text/*" "${CMAKE_SOURCE_DIR}/system/mxe/appkit/*"
          "${CMAKE_SOURCE_DIR}/third_party/icu/*" "${CMAKE_SOURCE_DIR}/third_party/corefoundation/*"
          "${MXE_LLVM}/*.cpp" "${MXE_LLVM}/*.c" "${MXE_LLVM}/*.S" "${MXE_LLVM}/*.h" "${MXE_LLVM}/*.hpp")
     add_custom_command(

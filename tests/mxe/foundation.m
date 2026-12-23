@@ -385,5 +385,6 @@ int main(int argc, char **argv) {
   if (argc == 3 && !strcmp(argv[1], "echo")) return echo(argv);
   setvbuf(stdout, NULL, _IONBF, 0);
   @autoreleasepool { strings(); puts("strings"); collections(); puts("collections"); values(); puts("values"); objects(); puts("objects"); run_loop(); puts("run loop"); places(); puts("places"); loops(); puts("loops"); calendars(); puts("calendars"); streams(); puts("streams"); notes(); puts("notes"); keys(); puts("keys"); files(); puts("files"); queries(); puts("queries"); archives(); puts("archives"); formatters(); puts("formatters"); attributed(); puts("attributed"); operations(); puts("operations"); threads(); }
+  { NSUUID *u = [NSUUID UUID], *v = [[NSUUID alloc] initWithUUIDString:u.UUIDString]; CHECK([u isEqual:v] && u.hash == v.hash && ![u isEqual:[NSUUID UUID]]); CHECK(![[NSUUID alloc] initWithUUIDString:@"nonsense"]); }
   printf("foundation: %d checks, %d failures\n", passed + failed, failed); return failed != 0;
 }

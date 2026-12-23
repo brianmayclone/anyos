@@ -9,9 +9,10 @@ NS_ASSUME_NONNULL_BEGIN
 @interface NSTableHeaderView : NSView
 @property (assign, nullable) NSTableView *tableView;
 @end
+@class NSImageView;
 @interface NSTableCellView : NSView
 @property (assign, nullable) IBOutlet NSTextField *textField;
-@property (assign, nullable) IBOutlet NSView *imageView;
+@property (assign, nullable) IBOutlet NSImageView *imageView;
 @property (strong, nullable) id objectValue;
 @property NSInteger backgroundStyle, rowSizeStyle;
 @end

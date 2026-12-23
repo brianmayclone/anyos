@@ -1,6 +1,7 @@
 //! C level of `libSystem`. Functions with the same meaning and layout on
 //! both systems come from musl directly, see `symbols.rs`. These modules
 //! hold the ones where constants or structures differ.
+pub mod catalog;
 pub mod errno;
 pub mod fs;
 pub mod image;
@@ -9,6 +10,7 @@ pub mod locale;
 pub mod mach;
 pub mod misc;
 pub mod net;
+pub mod picture;
 pub mod port;
 pub mod proc;
 pub mod pthread;

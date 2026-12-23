@@ -12,8 +12,8 @@ VALUE(NSTableView *, tableView, setTableView, _table)
 @implementation NSTableRowView { BOOL _on; }
 VALUE(BOOL, isSelected, setSelected, _on)
 @end
-@implementation NSTableCellView { NSTextField *_field; NSView *_image; id _object; NSInteger _back, _size; }
-- (void)dealloc { [_object release]; [super dealloc]; } VALUE(NSTextField *, textField, setTextField, _field) VALUE(NSView *, imageView, setImageView, _image) VALUE(NSInteger, backgroundStyle, setBackgroundStyle, _back) VALUE(NSInteger, rowSizeStyle, setRowSizeStyle, _size)
+@implementation NSTableCellView { NSTextField *_field; NSImageView *_image; id _object; NSInteger _back, _size; }
+- (void)dealloc { [_object release]; [super dealloc]; } VALUE(NSTextField *, textField, setTextField, _field) VALUE(NSImageView *, imageView, setImageView, _image) VALUE(NSInteger, backgroundStyle, setBackgroundStyle, _back) VALUE(NSInteger, rowSizeStyle, setRowSizeStyle, _size)
 - (id)objectValue { return _object; } - (void)setObjectValue:(id)o { [_object autorelease]; _object = [o retain]; }
 @end
 

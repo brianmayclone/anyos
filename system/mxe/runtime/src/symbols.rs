@@ -93,6 +93,9 @@ fn own(t: &mut Table) {
         "copyfile_state_alloc" => fs::copyfile_state_alloc, "copyfile_state_free" => fs::copyfile_state_free,
         "getxattr" => fs::getxattr, "listxattr" => fs::listxattr,
 
+        "mxe_catalog_picture" => catalog::mxe_catalog_picture,
+        "mxe_picture_size" => picture::mxe_picture_size, "mxe_picture_decode" => picture::mxe_picture_decode,
+
         "clock_gettime" => time::clock_gettime, "clock_getres" => time::clock_getres,
         "clock_gettime_nsec_np" => time::clock_gettime_nsec_np, "gettimeofday" => time::gettimeofday,
         "mach_absolute_time" => time::mach_absolute_time, "mach_continuous_time" => time::mach_continuous_time,

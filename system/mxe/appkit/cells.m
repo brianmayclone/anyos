@@ -42,9 +42,14 @@ PASSED(NSControlStateValue, state, setState, _state, "state") PASSED(NSTextAlign
 @implementation NSPopUpButtonCell { @public NSMenuItem *_chosen; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) _chosen = [c decodeObjectForKey:@"NSMenuItem"]; return self; }
 @end
-@interface NSImageCell : NSCell
+@interface NSImageCell : NSCell { @public NSInteger _scale, _place, _look; }
 @end
 @implementation NSImageCell
+- (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _scale = [c decodeIntegerForKey:@"NSScale"]; _place = [c decodeIntegerForKey:@"NSAlign"]; _look = [c decodeIntegerForKey:@"NSStyle"]; } return self; }
+@end
+@implementation NSImageView (NSCells)
++ (Class)cellClass { return [NSImageCell class]; }
+- (void)_adopt:(NSCell *)c { [super _adopt:c]; if (![c isKindOfClass:[NSImageCell class]]) return; NSImageCell *i = (NSImageCell *)c; [self setImageScaling:(NSImageScaling)i->_scale]; [self setImageAlignment:(NSImageAlignment)i->_place]; [self setImageFrameStyle:(NSImageFrameStyle)i->_look]; }
 @end
 @interface NSStepperCell : NSActionCell { @public double _now, _least, _most, _step; }
 @end

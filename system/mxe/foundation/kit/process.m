@@ -1,4 +1,5 @@
 // NSProcessInfo, folders of the user, and geometry.
+#include <ctype.h>
 #import "../private.h"
 #include <crt_externs.h>
 #include <math.h>
@@ -109,4 +110,22 @@ NSRect NSRectFromString(NSString *s) { double v[4] = {0}; numbers(s, v, 4); retu
 @implementation NSValue (NSValueGeometryExtensions)
 #define GEOMETRY(Make, get, Type) + (NSValue *)valueWith##Make:(Type)v { return [self valueWithBytes:&v objCType:@encode(Type)]; } - (Type)get { Type v; memset(&v, 0, sizeof v); [self getValue:&v size:sizeof v]; return v; }
 GEOMETRY(Point, pointValue, NSPoint) GEOMETRY(Size, sizeValue, NSSize) GEOMETRY(Rect, rectValue, NSRect) GEOMETRY(EdgeInsets, edgeInsetsValue, NSEdgeInsets)
+@end
+
+@implementation NSUUID { CFUUIDBytes _b; }
++ (id)UUID { return [[[self alloc] init] autorelease]; }
+- (id)_take:(CFUUIDRef)u { if (!u) { [self release]; return nil; } _b = CFUUIDGetUUIDBytes(u); CFRelease(u); return self; }
+- (id)init { return (self = [super init]) ? [self _take:CFUUIDCreate(NULL)] : nil; }
+- (id)initWithUUIDBytes:(const unsigned char *)b { if ((self = [super init])) memcpy(&_b, b, 16); return self; }
+// CoreFoundation reads any text; only the full form is one here.
+- (id)initWithUUIDString:(NSString *)s {
+  BOOL good = [s length] == 36; for (NSUInteger i = 0; good && i < 36; i++) { unichar c = [s characterAtIndex:i]; good = i == 8 || i == 13 || i == 18 || i == 23 ? c == '-' : c < 128 && isxdigit(c); }
+  if (!(self = [super init])) return nil; return [self _take:good ? CFUUIDCreateFromString(NULL, (CFStringRef)s) : NULL];
+}
+- (void)getUUIDBytes:(unsigned char *)b { memcpy(b, &_b, 16); }
+- (NSString *)UUIDString { CFUUIDRef u = CFUUIDCreateFromUUIDBytes(NULL, _b); NSString *s = (NSString *)CFUUIDCreateString(NULL, u); CFRelease(u); return [s autorelease]; } - (NSString *)description { return [self UUIDString]; }
+- (BOOL)isEqual:(id)o { return [o isKindOfClass:[NSUUID class]] && !memcmp(&_b, &((NSUUID *)o)->_b, 16); } - (NSUInteger)hash { NSUInteger h; memcpy(&h, &_b, sizeof h); return h; }
+- (id)copyWithZone:(NSZone *)z { return [self retain]; } + (BOOL)supportsSecureCoding { return YES; }
+- (void)encodeWithCoder:(NSCoder *)c { [c encodeBytes:(const uint8_t *)&_b length:16 forKey:@"NS.uuidbytes"]; }
+- (id)initWithCoder:(NSCoder *)c { NSUInteger n = 0; const uint8_t *b = [c decodeBytesForKey:@"NS.uuidbytes" returnedLength:&n]; if (n != 16) { [self release]; return nil; } return [self initWithUUIDBytes:b]; }
 @end

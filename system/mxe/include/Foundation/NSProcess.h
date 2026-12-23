@@ -9,6 +9,7 @@ typedef CGPoint NSPoint; typedef CGSize NSSize; typedef CGRect NSRect; typedef N
 typedef NS_ENUM(NSUInteger, NSRectEdge) { NSRectEdgeMinX, NSRectEdgeMinY, NSRectEdgeMaxX, NSRectEdgeMaxY, NSMinXEdge = 0, NSMinYEdge, NSMaxXEdge, NSMaxYEdge };
 typedef struct NSEdgeInsets { CGFloat top, left, bottom, right; } NSEdgeInsets;
 FOUNDATION_EXPORT const NSPoint NSZeroPoint; FOUNDATION_EXPORT const NSSize NSZeroSize; FOUNDATION_EXPORT const NSRect NSZeroRect; FOUNDATION_EXPORT const NSEdgeInsets NSEdgeInsetsZero;
+NS_INLINE NSEdgeInsets NSEdgeInsetsMake(CGFloat t, CGFloat l, CGFloat b, CGFloat r) { NSEdgeInsets i = {t, l, b, r}; return i; }
 NS_INLINE NSPoint NSMakePoint(CGFloat x, CGFloat y) { NSPoint p = {x, y}; return p; }
 NS_INLINE NSSize NSMakeSize(CGFloat w, CGFloat h) { NSSize s = {w, h}; return s; }
 NS_INLINE NSRect NSMakeRect(CGFloat x, CGFloat y, CGFloat w, CGFloat h) { NSRect r = {{x, y}, {w, h}}; return r; }
@@ -138,6 +139,13 @@ FOUNDATION_EXPORT NSString *NSUserName(void), *NSFullUserName(void), *NSHomeDire
 - (id<NSObject>)beginActivityWithOptions:(NSActivityOptions)o reason:(NSString *)why;
 - (void)endActivity:(id<NSObject>)a;
 - (void)performActivityWithOptions:(NSActivityOptions)o reason:(NSString *)why usingBlock:(void (^)(void))b;
+@end
+@interface NSUUID : NSObject <NSCopying, NSSecureCoding>
++ (instancetype)UUID;
+- (instancetype)initWithUUIDString:(NSString *)s;
+- (instancetype)initWithUUIDBytes:(const unsigned char *)b;
+- (void)getUUIDBytes:(unsigned char *)b;
+@property (readonly, copy) NSString *UUIDString;
 @end
 #if !__has_feature(objc_arc)
 @interface NSAutoreleasePool : NSObject { void *_pool; }

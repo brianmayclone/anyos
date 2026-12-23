@@ -1,0 +1,90 @@
+// Images. Without arguments: checks that need no desktop. With "window": a
+// window with pictures, to look at.
+#import <AppKit/AppKit.h>
+#include <stdio.h>
+
+static int checks, failures;
+#define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
+
+// A 4x2 PNG: red, green, blue, white; below half transparent red three times, and nothing.
+static const uint8_t png[] = {137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 2, 8, 6, 0, 0, 0, 127, 168, 125, 99, 0, 0, 0, 25, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 31, 12, 25, 254, 131, 1, 136, 213, 0, 195, 12, 64, 0, 0, 32, 157, 14, 116, 24, 59, 238, 50, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130};
+
+// A catalog made by the test in catalog.rs: "Direct" (2x1, a template), "Linked"
+// (2x2 out of a larger picture), "Rows" (2x1 pixels for twice the scale).
+static const char catalog[] =
+  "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";
+
+static uint32_t at(NSBitmapImageRep *r, NSInteger x, NSInteger y) { const uint8_t *p = r.bitmapData + y * r.bytesPerRow + x * 4; return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+static NSBitmapImageRep *memory(NSInteger w, NSInteger h) { return [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0]; }
+static NSBitmapImageRep *drawn(NSInteger w, NSInteger h, BOOL flipped, void (^b)(void)) {
+  NSBitmapImageRep *r = memory(w, h); NSGraphicsContext *g = [NSGraphicsContext graphicsContextWithBitmapImageRep:r]; [NSGraphicsContext saveGraphicsState];
+  if (flipped) { CGContextTranslateCTM(g.CGContext, 0, h); CGContextScaleCTM(g.CGContext, 1, -1); g = [NSGraphicsContext graphicsContextWithCGContext:g.CGContext flipped:YES]; }
+  NSGraphicsContext.currentContext = g; b(); [NSGraphicsContext restoreGraphicsState]; return r;
+}
+static NSImage *halves(BOOL flipped) { return [NSImage imageWithSize:NSMakeSize(10, 10) flipped:flipped drawingHandler:^(NSRect r) { [NSColor.redColor setFill]; NSRectFill(NSMakeRect(0, 0, 10, 5)); return YES; }]; }
+
+int main(int argc, char **argv) { @autoreleasepool {
+  NSData *data = [NSData dataWithBytes:png length:sizeof png]; NSImage *i = [[NSImage alloc] initWithData:data]; NSRect all = NSMakeRect(0, 0, 4, 2);
+  if (argc > 1) {
+    [NSApplication sharedApplication]; NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 80, 420, 220) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO]; w.title = @"Images"; w.releasedWhenClosed = NO;
+    NSArray *list = @[i, halves(NO), [NSImage imageNamed:NSImageNameAddTemplate], [NSImage imageNamed:NSImageNameMenuOnStateTemplate], [NSImage imageNamed:NSImageNameStatusAvailable], [NSImage imageNamed:NSImageNameStatusUnavailable]];
+    for (NSUInteger k = 0; k < list.count; k++) { NSImageView *v = [[NSImageView alloc] initWithFrame:NSMakeRect(20 + 64 * k, 130, 48, 48)]; v.imageScaling = NSImageScaleProportionallyUpOrDown; v.image = list[k]; if (k == 3) v.contentTintColor = NSColor.systemOrangeColor; if (k == 5) v.enabled = NO; [w.contentView addSubview:v]; }
+    [w makeKeyAndOrderFront:nil]; printf("images ready\n"); fflush(stdout); [NSApp run]; return 0;
+  }
+
+  // Files and their pixels
+  CHECK(i.valid && NSEqualSizes(i.size, NSMakeSize(4, 2)) && i.representations.count == 1); NSBitmapImageRep *r = (id)i.representations[0]; CHECK(r.pixelsWide == 4 && r.pixelsHigh == 2 && r.hasAlpha);
+  CHECK([r colorAtX:0 y:0].redComponent == 1 && [r colorAtX:0 y:0].greenComponent == 0); CHECK([r colorAtX:2 y:0].blueComponent == 1); CHECK(fabs([r colorAtX:0 y:1].alphaComponent - .5) < .01 && [r colorAtX:0 y:1].redComponent > .98); CHECK([r colorAtX:3 y:1].alphaComponent == 0); CHECK(![r colorAtX:4 y:0]);
+  CHECK(![[NSImage alloc] initWithData:[NSData dataWithBytes:"nothing at all" length:14]]); CHECK(![[NSImage alloc] initWithData:[data subdataWithRange:NSMakeRange(0, 40)]]); CHECK(![[NSImage alloc] initWithContentsOfFile:@"/nowhere.png"]);
+
+  // Drawing: upright in both kinds of context
+  NSBitmapImageRep *d = drawn(4, 2, NO, ^{ [i drawInRect:all]; }); CHECK(at(d, 0, 0) == 0xff0000ff && at(d, 1, 0) == 0x00ff00ff && at(d, 3, 0) == 0xffffffff && at(d, 3, 1) == 0); CHECK((at(d, 0, 1) & 255) == 128);
+  d = drawn(4, 2, YES, ^{ [i drawInRect:all]; }); CHECK(at(d, 0, 0) == 0xff0000ff && at(d, 3, 1) == 0);
+  d = drawn(4, 2, YES, ^{ [i drawInRect:all fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1]; }); CHECK(at(d, 0, 1) == 0xff0000ff && at(d, 3, 0) == 0);
+  d = drawn(6, 4, NO, ^{ [i drawAtPoint:NSMakePoint(1, 1) fromRect:NSMakeRect(1, 1, 2, 1) operation:NSCompositingOperationSourceOver fraction:1]; }); CHECK(at(d, 1, 2) == 0x00ff00ff && at(d, 2, 2) == 0x0000ffff && at(d, 0, 2) == 0 && at(d, 3, 2) == 0 && at(d, 1, 1) == 0);
+  d = drawn(4, 2, NO, ^{ [i drawInRect:all fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:.5]; }); CHECK(labs((long)(at(d, 0, 0) & 255) - 128) <= 1);
+
+  // Blocks, own drawing, the copy
+  d = drawn(10, 10, NO, ^{ [halves(NO) drawInRect:NSMakeRect(0, 0, 10, 10)]; }); CHECK(at(d, 5, 8) == 0xff0000ff && at(d, 5, 1) == 0);
+  d = drawn(10, 10, NO, ^{ [halves(YES) drawInRect:NSMakeRect(0, 0, 10, 10)]; }); CHECK(at(d, 5, 1) == 0xff0000ff && at(d, 5, 8) == 0);
+  d = drawn(10, 10, YES, ^{ [halves(NO) drawInRect:NSMakeRect(0, 0, 10, 10)]; }); CHECK(at(d, 5, 8) == 0xff0000ff && at(d, 5, 1) == 0);
+  NSImage *own = [[NSImage alloc] initWithSize:NSMakeSize(8, 8)]; CHECK(!own.valid); [own lockFocus]; [NSColor.blueColor setFill]; NSRectFill(NSMakeRect(0, 0, 4, 4)); [own unlockFocus]; CHECK(own.valid && !NSGraphicsContext.currentContext); d = drawn(8, 8, NO, ^{ [own drawInRect:NSMakeRect(0, 0, 8, 8)]; }); CHECK(at(d, 1, 6) == 0x0000ffff && at(d, 6, 6) == 0 && at(d, 1, 1) == 0);
+  NSImage *copy = [own copy]; copy.size = NSMakeSize(16, 16); CHECK(own.size.width == 8 && copy.valid); BOOL thrown = NO; @try { [[[NSImage alloc] initWithSize:NSZeroSize] lockFocus]; } @catch (NSException *x) { thrown = YES; } CHECK(thrown);
+
+  // The picture with the fitting number of pixels
+  NSImage *many = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)]; for (NSNumber *n in @[@16, @64, @32]) { NSBitmapImageRep *b = memory(n.integerValue, n.integerValue); b.size = NSMakeSize(16, 16); [many addRepresentation:b]; }
+  CHECK([many bestRepresentationForRect:NSMakeRect(0, 0, 16, 16) context:nil hints:nil].pixelsWide == 16); CHECK([many bestRepresentationForRect:NSMakeRect(0, 0, 20, 20) context:nil hints:nil].pixelsWide == 32); CHECK([many bestRepresentationForRect:NSMakeRect(0, 0, 500, 500) context:nil hints:nil].pixelsWide == 64);
+  NSString *folder = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID UUID].UUIDString]; [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:NULL]; NSString *one = [folder stringByAppendingPathComponent:@"a.png"], *two = [folder stringByAppendingPathComponent:@"a@2x.png"]; [data writeToFile:one atomically:YES]; [data writeToFile:two atomically:YES];
+  NSImage *f = [[NSImage alloc] initWithContentsOfFile:one]; CHECK(f.representations.count == 2 && f.size.width == 4); f = [[NSImage alloc] initWithContentsOfFile:two]; CHECK(f.size.width == 2); [NSFileManager.defaultManager removeItemAtPath:folder error:NULL];
+
+  // Names and templates
+  CHECK([i setName:@"Mine"] && [NSImage imageNamed:@"Mine"] == i && [i.name isEqual:@"Mine"]); CHECK(![own setName:@"Mine"]); CHECK([i setName:nil] && ![NSImage imageNamed:@"Mine"]); NSImage *plus = [NSImage imageNamed:NSImageNameAddTemplate]; CHECK(plus.isTemplate && plus == [NSImage imageNamed:@"NSAddTemplate"]); CHECK(![NSImage imageNamed:@"NoSuchImage"] && ![NSImage imageNamed:@""]);
+
+  // A catalog in a bundle
+  NSString *box = [NSTemporaryDirectory() stringByAppendingPathComponent:[[NSUUID UUID].UUIDString stringByAppendingString:@".bundle"]], *inside = [box stringByAppendingPathComponent:@"Contents/Resources"]; [NSFileManager.defaultManager createDirectoryAtPath:inside withIntermediateDirectories:YES attributes:nil error:NULL];
+  CHECK([[[NSData alloc] initWithBase64EncodedString:@(catalog) options:0] writeToFile:[inside stringByAppendingPathComponent:@"Assets.car"] atomically:YES]); NSBundle *bundle = [NSBundle bundleWithPath:box]; NSImage *c = [bundle imageForResource:@"Linked"]; CHECK(c && NSEqualSizes(c.size, NSMakeSize(2, 2)) && !c.isTemplate);
+  d = drawn(2, 2, NO, ^{ [c drawInRect:NSMakeRect(0, 0, 2, 2)]; }); CHECK(at(d, 0, 0) == 0x000005ff && at(d, 1, 0) == 0x000006ff && at(d, 0, 1) == 0x000009ff && at(d, 1, 1) == 0x00000aff);
+  c = [bundle imageForResource:@"Direct"]; CHECK(c.isTemplate && NSEqualSizes(c.size, NSMakeSize(2, 1))); c = [bundle imageForResource:@"Rows"]; CHECK(NSEqualSizes(c.size, NSMakeSize(1, .5)) && c.representations[0].pixelsWide == 2); CHECK(![bundle imageForResource:@"Missing"] && ![NSImage imageNamed:@"Linked"]); [NSFileManager.defaultManager removeItemAtPath:box error:NULL];
+
+  // Edges that keep their size
+  NSImage *edge = [NSImage new]; NSBitmapImageRep *e = memory(6, 6); for (int k = 0; k < 36; k++) { uint8_t *p = e.bitmapData + k * 4; BOOL rim = k % 6 == 0 || k % 6 == 5 || k < 6 || k >= 30; p[rim ? 0 : 2] = p[3] = 255; } [edge addRepresentation:e]; edge.capInsets = NSEdgeInsetsMake(1, 1, 1, 1);
+  d = drawn(30, 12, NO, ^{ [edge drawInRect:NSMakeRect(0, 0, 30, 12)]; }); CHECK(at(d, 0, 6) == 0xff0000ff && at(d, 1, 6) == 0x0000ffff && at(d, 28, 6) == 0x0000ffff && at(d, 29, 6) == 0xff0000ff && at(d, 15, 0) == 0xff0000ff && at(d, 15, 1) == 0x0000ffff);
+
+  // The view
+  NSImageView *v = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, 20, 20)]; v.image = i; v.imageScaling = NSImageScaleProportionallyUpOrDown; d = drawn(20, 20, NO, ^{ [v drawRect:v.bounds]; }); CHECK(at(d, 1, 7) == 0xff0000ff && at(d, 10, 1) == 0 && at(d, 18, 7) == 0xffffffff);
+  v.imageScaling = NSImageScaleProportionallyDown; v.imageAlignment = NSImageAlignBottomLeft; d = drawn(20, 20, NO, ^{ [v drawRect:v.bounds]; }); CHECK(at(d, 0, 18) == 0xff0000ff && at(d, 6, 18) == 0 && at(d, 1, 7) == 0);
+  NSImage *shape = halves(NO); shape.template = YES; v.image = shape; v.contentTintColor = NSColor.greenColor; v.imageScaling = NSImageScaleAxesIndependently; d = drawn(20, 20, NO, ^{ [v drawRect:v.bounds]; }); CHECK(at(d, 5, 15) == 0x00ff00ff && at(d, 5, 5) == 0); CHECK(v.objectValue == shape); v.objectValue = @"text"; CHECK(!v.image);
+  printf("image: %d checks, %d failures\n", checks, failures); return failures != 0;
+} }
