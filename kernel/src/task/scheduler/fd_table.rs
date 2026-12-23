@@ -311,6 +311,9 @@ pub(crate) fn current_fd_duplicate(
         }).unwrap_or(Some(Err(BadFd)));
         match result {
             Some(Ok((fd, replaced))) => {
+                if let FdKind::File { global_id } = replaced {
+                    crate::fs::vfs::ofd::closing(global_id);
+                }
                 release_fd_kind(&replaced);
                 return Ok(fd);
             }
@@ -384,6 +387,16 @@ pub fn set_thread_fd_table(tid: u32, table: FdTable) {
     }
 }
 
+/// Owner of the POSIX record locks of this process. A fork gets a new one.
+pub(crate) fn current_lock_owner(create: bool) -> u64 {
+    with_current_fd_table(|table| {
+        if create && table.lock_owner == 0 {
+            table.lock_owner = crate::fs::vfs::ofd::new_owner();
+        }
+        table.lock_owner
+    }).unwrap_or(0)
+}
+
 /// Return the old table so the caller can release resources outside the lock.
 pub fn current_fd_close_all() -> Vec<FdEntry> {
     with_current_fd_table(FdTable::close_all).unwrap_or_default()
@@ -396,6 +409,7 @@ pub fn current_fd_close_cloexec() -> Vec<FdKind> {
 /// Only the final owner detaches storage. No large exit buffer is needed.
 pub fn close_all_fds_for_thread(tid: u32) -> Vec<FdEntry> {
     let mut out = Vec::new();
+    let mut owner = 0;
     crate::sched_diag::set(get_cpu_id(), crate::sched_diag::PHASE_GET_THREAD_INFO);
     let mut guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_mut() {
@@ -412,10 +426,14 @@ pub fn close_all_fds_for_thread(tid: u32) -> Vec<FdEntry> {
                     !t.fd_table_released && alloc::sync::Arc::ptr_eq(&t.fd_table, table)
                 })
             {
-                out = table.lock().close_all();
+                let mut table = table.lock();
+                owner = table.lock_owner;
+                out = table.close_all();
             }
         }
     }
+    drop(guard);
+    crate::fs::vfs::ofd::release_owner(owner);
     out
 }
 

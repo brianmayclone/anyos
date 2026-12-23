@@ -193,7 +193,6 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
     const F_GETLK: u32 = 5;
     const F_SETLK: u32 = 6;
     const F_SETLKW: u32 = 7;
-    const F_UNLCK: u16 = 2;
     match cmd {
         0 | 1030 => { // F_DUPFD, F_DUPFD_CLOEXEC
             if crate::task::scheduler::current_fd_get(fd).is_none() { return linux_err(EBADF); }
@@ -233,29 +232,14 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
                 return linux_err(EBADF);
             }
             event::set_nonblock(fd, arg & 0x800 != 0);
-            0
-        }
-        F_GETLK => {
-            if crate::task::scheduler::current_fd_get(fd).is_none() {
-                return linux_err(EBADF);
-            }
-            if arg != 0 {
-                if !handlers::helpers::is_user_range_accessible(arg, 2) {
-                    return linux_err(EFAULT);
-                }
-                unsafe {
-                    *((arg) as *mut u16) = F_UNLCK;
-                }
+            if let Ok(id) = linux_file_global_id(fd) {
+                crate::fs::vfs::set_fd_append(id, arg & 0o2000 != 0);
             }
             0
         }
-        F_SETLK | F_SETLKW => {
-            if crate::task::scheduler::current_fd_get(fd).is_none() {
-                linux_err(EBADF)
-            } else {
-                0
-            }
-        }
+        F_GETLK | F_SETLK | F_SETLKW => posix_lock(fd, cmd, arg, compat32()),
+        #[cfg(target_arch = "x86_64")]
+        12..=14 if compat32() => posix_lock(fd, cmd - 7, arg, false), // F_GETLK64
         _ => match handlers::sys_fcntl(fd, cmd, arg as u32) {
             u32::MAX => linux_err(EBADF),
             ret => anyos_u32_ret(ret),
@@ -264,6 +248,34 @@ pub(super) fn linux_fcntl(fd: u32, cmd: u32, arg: u64) -> u64 {
 }
 
 pub(super) fn linux_ofd_lock(fd: u32, cmd: u32, arg: u64, check_pid: bool) -> u64 {
+    record_lock(fd, cmd, arg, check_pid, false, (0, 0))
+}
+
+/// F_GETLK, F_SETLK and F_SETLKW: the lock belongs to the process.
+fn posix_lock(fd: u32, cmd: u32, arg: u64, narrow: bool) -> u64 {
+    use crate::{fs::fd_table::FdKind, task::scheduler};
+    let Some(kind) = scheduler::current_fd_get(fd).map(|e| e.kind) else {
+        return linux_err(EBADF);
+    };
+    let FdKind::File { global_id } = kind else {
+        // Nobody else can lock a pipe, socket or terminal here.
+        if cmd == 5 && !handlers::helpers::copy_to_user_bytes(arg, &2u16.to_ne_bytes(), 2) {
+            return linux_err(EFAULT); // F_GETLK answers F_UNLCK
+        }
+        return 0;
+    };
+    let owner = (scheduler::current_lock_owner(true), scheduler::linux_process_id());
+    let result = record_lock(fd, cmd + 31, arg, false, narrow, owner);
+    // Another thread can close the descriptor while this one takes the lock.
+    if result == 0 && scheduler::current_fd_get(fd).map(|e| e.kind) != Some(kind) {
+        crate::fs::vfs::ofd::closing(global_id);
+    }
+    result
+}
+
+/// `narrow`: the first i386 `struct flock` with 32-bit offsets. `owner`:
+/// descriptor table and process, or zero for the open file description.
+fn record_lock(fd: u32, cmd: u32, arg: u64, check_pid: bool, narrow: bool, owner: (u64, u32)) -> u64 {
     use crate::fs::vfs::{self, ofd::{Lock, Op}};
     const F_OFD_GETLK: u32 = 36;
     const F_OFD_SETLKW: u32 = 38;
@@ -276,7 +288,8 @@ pub(super) fn linux_ofd_lock(fd: u32, cmd: u32, arg: u64, check_pid: bool) -> u6
         return linux_err(EBADF);
     };
     // i386 fcntl64 uses 4-byte alignment for both 64-bit offsets.
-    let (offset, bytes) = if compat32() { (4, 24) } else { (8, 32) };
+    let (offset, bytes) = if narrow { (4, 16) } else if compat32() { (4, 24) } else { (8, 32) };
+    let width = if narrow { 4 } else { 8 };
     if arg == 0 || !handlers::helpers::is_user_range_accessible(arg, bytes)
         || (cmd == F_OFD_GETLK && !handlers::helpers::is_user_range_writable(arg, bytes))
     {
@@ -286,9 +299,9 @@ pub(super) fn linux_ofd_lock(fd: u32, cmd: u32, arg: u64, check_pid: bool) -> u6
         (
             (arg as *const u16).read_unaligned(),
             ((arg + 2) as *const u16).read_unaligned(),
-            read_u64(arg, offset) as i64,
-            read_u64(arg, offset + 8) as i64,
-            ((arg + offset + 16) as *const i32).read_unaligned(),
+            if narrow { ((arg + 4) as *const i32).read_unaligned() as i64 } else { read_u64(arg, offset) as i64 },
+            if narrow { ((arg + 8) as *const i32).read_unaligned() as i64 } else { read_u64(arg, offset + 8) as i64 },
+            ((arg + offset + 2 * width) as *const i32).read_unaligned(),
         )
     };
     if (check_pid && pid != 0) || !matches!(kind, F_RDLCK | F_WRLCK | F_UNLCK) {
@@ -322,7 +335,7 @@ pub(super) fn linux_ofd_lock(fd: u32, cmd: u32, arg: u64, check_pid: bool) -> u6
     if start >= vfs::ofd::EOF as i128 || end > vfs::ofd::EOF as i128 {
         return linux_err(75); // EOVERFLOW
     }
-    let request = Lock { start: start as u64, end: end as u64, exclusive: kind == F_WRLCK };
+    let request = Lock { start: start as u64, end: end as u64, exclusive: kind == F_WRLCK, owner: owner.0, pid: owner.1 };
     let mut cookie = 0;
     loop {
         let conflict = match vfs::ofd::attempt(global_id, op, request, &mut cookie) {
@@ -335,10 +348,20 @@ pub(super) fn linux_ofd_lock(fd: u32, cmd: u32, arg: u64, check_pid: bool) -> u6
                 if let Some(lock) = conflict {
                     write_u16(arg, 0, if lock.exclusive { F_WRLCK } else { F_RDLCK });
                     write_u16(arg, 2, 0); // SEEK_SET
-                    write_u64(arg, offset, lock.start);
                     let len = if lock.end == vfs::ofd::EOF { 0 } else { lock.end - lock.start };
-                    write_u64(arg, offset + 8, len);
-                    write_u32(arg, offset + 16, u32::MAX); // OFD locks have no owner PID
+                    if narrow {
+                        if lock.start > i32::MAX as u64 || len > i32::MAX as u64 {
+                            return linux_err(75); // EOVERFLOW
+                        }
+                        write_u32(arg, 4, lock.start as u32);
+                        write_u32(arg, 8, len as u32);
+                    } else {
+                        write_u64(arg, offset, lock.start);
+                        write_u64(arg, offset + 8, len);
+                    }
+                    // OFD locks have no owner PID.
+                    let pid = if lock.owner == 0 { u32::MAX } else { crate::task::scheduler::linux_pid_visible(lock.pid) };
+                    write_u32(arg, offset + 2 * width, pid);
                 } else {
                     write_u16(arg, 0, F_UNLCK);
                 }
@@ -1538,6 +1561,11 @@ pub(super) fn ms_to_ticks(ms: u64) -> u32 {
 }
 
 pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
+    if matches!(request, 0x5450 | 0x5451) { // FIONCLEX, FIOCLEX
+        if crate::task::scheduler::current_fd_get(fd).is_none() { return linux_err(EBADF); }
+        crate::task::scheduler::current_fd_set_cloexec(fd, request == 0x5451);
+        return 0;
+    }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = kvm::ioctl(fd, request, arg) { return result; }
     #[cfg(target_arch = "x86_64")]

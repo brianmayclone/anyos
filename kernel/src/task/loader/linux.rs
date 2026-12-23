@@ -970,6 +970,9 @@ fn decref_fd_kind(kind: crate::fs::fd_table::FdKind) {
 
 fn close_current_cloexec_fds() {
     for kind in crate::task::scheduler::current_fd_close_cloexec() {
+        if let crate::fs::fd_table::FdKind::File { global_id } = kind {
+            crate::fs::vfs::ofd::closing(global_id);
+        }
         decref_fd_kind(kind);
     }
 }

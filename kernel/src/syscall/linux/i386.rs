@@ -125,17 +125,16 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         54 if module_dev::is_open(a as u32) => LINUX_SYS_IOCTL,
         54 if matches!(
             b,
-            0x5401..=0x5404 | 0x540e..=0x5410 | 0x5413 | 0x5414 | 0x541b | 0x5421 | 0x802c542a | 0x402c542b..=0x402c542d
+            0x5401..=0x5404 | 0x540e..=0x5410 | 0x5413 | 0x5414 | 0x541b | 0x5421 | 0x5450 | 0x5451 | 0x802c542a | 0x402c542b..=0x402c542d
                 | 0x8910 | 0x8912..=0x8915 | 0x8919 | 0x891b | 0x8927 | 0x8933
                 | 0x80045430 | 0x40045431 | 0x80045439 | 0x5441 // Unix98 PTY controls
         ) =>
         {
             LINUX_SYS_IOCTL
         }
-        // F_DUPFD, F_GETFD, F_SETFD, F_GETFL, F_SETFL and F_DUPFD_CLOEXEC.
-        // Reject both forms of struct flock until translated explicitly.
-        55 | 221 if matches!(b, 0..=4 | 1030 | 1033 | 1034) => LINUX_SYS_FCNTL,
-        221 if matches!(b, 36..=38) => LINUX_SYS_FCNTL,
+        // Locks use struct flock (5..=7) or struct flock64.
+        55 | 221 if matches!(b, 0..=7 | 1030 | 1033 | 1034) => LINUX_SYS_FCNTL,
+        221 if matches!(b, 12..=14 | 36..=38) => LINUX_SYS_FCNTL,
         57 => LINUX_SYS_SETPGID,
         60 => LINUX_SYS_UMASK,
         63 => LINUX_SYS_DUP2,
@@ -407,7 +406,6 @@ fn waitpid(pid: i32, status: u64, options: u64, usage: u64) -> u64 {
             if usage != 0 {
                 unsafe { core::ptr::write_bytes(usage as *mut u8, 0, 72) };
             }
-            scheduler::current_signal_clear_pending(crate::ipc::signal::SIGCHLD);
             pid as u64
         }
     }

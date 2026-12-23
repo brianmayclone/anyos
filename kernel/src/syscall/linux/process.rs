@@ -834,9 +834,6 @@ pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) 
             for (off, field) in [(0, 17u32), (8, reason), (base, pid), (base + 4, uid), (base + 8, value)] {
                 info[off..off + 4].copy_from_slice(&field.to_le_bytes());
             }
-            if !keep {
-                scheduler::current_signal_clear_pending(crate::ipc::signal::SIGCHLD);
-            }
         }
     }
     if !handlers::helpers::copy_to_user_bytes(ptr, &info, 128)
@@ -914,7 +911,6 @@ pub(super) fn linux_wait4(
             core::ptr::write_bytes(rusage_ptr as *mut u8, 0, 144);
         }
     }
-    crate::task::scheduler::current_signal_clear_pending(crate::ipc::signal::SIGCHLD);
     crate::serial_verbose_println!(
         "lxe linux wait4: ok tid={} child={} code={} status_ptr={:#x} status={:#x} ret={:#x} hw_fs={:#x}",
         crate::task::scheduler::current_tid(),

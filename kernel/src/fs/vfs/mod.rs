@@ -3602,7 +3602,8 @@ pub(crate) fn snapshot_file_refs(
     use crate::fs::fd_table::FdKind;
     let mut vfs = vfs_lock();
     let state = vfs.as_mut()?;
-    let table = copy()?;
+    let mut table = copy()?;
+    table.lock_owner = 0; // record locks stay with the parent
     for (i, entry) in table.entries.iter().enumerate() {
         let FdKind::File { global_id } = entry.kind else { continue };
         let slot = state.open_files.get_mut(global_id as usize).and_then(Option::as_mut);
@@ -6801,6 +6802,13 @@ pub fn get_fd_flags(slot_id: FileDescriptor) -> Result<FileFlags, FsError> {
         .and_then(|e| e.as_ref())
         .ok_or(FsError::BadFd)?;
     Ok(file.flags)
+}
+
+/// F_SETFL can switch O_APPEND of an open file description.
+pub(crate) fn set_fd_append(slot_id: FileDescriptor, append: bool) {
+    if let Some(Some(file)) = vfs_lock().as_mut().and_then(|s| s.open_files.get_mut(slot_id as usize)) {
+        file.flags.append = append;
+    }
 }
 
 /// Reserve a private stream on the root exFAT volume. Check for aliases by

@@ -1,5 +1,8 @@
-//! Open-file-description record locks. Keep them separate from BSD flock.
-//! Closing the last reference retires all of the description's ranges.
+//! Record locks. Keep them separate from BSD flock.
+//!
+//! A lock belongs either to an open file description (OFD), whose last close
+//! retires it, or to a process (classic POSIX locks). A process loses its
+//! locks on a file as soon as it closes any descriptor of this file.
 use super::*;
 
 pub(crate) const EOF: u64 = 1 << 63;
@@ -11,6 +14,10 @@ pub(crate) struct Lock {
     pub start: u64,
     pub end: u64,
     pub exclusive: bool,
+    /// Descriptor table of the owning process, 0 for an OFD lock.
+    pub owner: u64,
+    /// Native ID of the owning process, as reported by F_GETLK.
+    pub pid: u32,
 }
 
 impl Lock {
@@ -155,6 +162,50 @@ fn same_file(file: &OpenFile, other: &OpenFile) -> bool {
         || matches!(file.fs_id, 3 | 6) && file.path.eq_ignore_ascii_case(&other.path)
 }
 
+static OWNERS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
+
+pub(crate) fn new_owner() -> u64 {
+    OWNERS.fetch_add(1, core::sync::atomic::Ordering::Relaxed)
+}
+
+/// The current process closes a descriptor of this file, which is still open.
+pub(crate) fn closing(slot: FileDescriptor) {
+    if OWNERS.load(core::sync::atomic::Ordering::Relaxed) == 1 {
+        return; // no process has used such locks
+    }
+    let owner = crate::task::scheduler::current_lock_owner(false);
+    if owner == 0 {
+        return;
+    }
+    let mut vfs = vfs_lock();
+    let Some(files) = vfs.as_mut().map(|state| &mut state.open_files) else { return };
+    take_owned(files, slot as usize, owner);
+}
+
+/// The last thread of a process has closed its descriptor table.
+pub(crate) fn release_owner(owner: u64) {
+    if owner == 0 {
+        return;
+    }
+    if let Some(state) = vfs_lock().as_mut() {
+        for file in state.open_files.iter_mut().flatten() {
+            file.ofd_locks.retain(|lock| lock.owner != owner);
+        }
+    }
+}
+
+/// Remove the locks of a process on this file from all open descriptions.
+fn take_owned(files: &mut [Option<OpenFile>], index: usize, owner: u64) {
+    for i in 0..files.len() {
+        let (Some(file), Some(other)) = (files.get(index).and_then(Option::as_ref), &files[i]) else { continue };
+        if other.ofd_locks.iter().any(|lock| lock.owner == owner) && same_file(file, other) {
+            if let Some(other) = files[i].as_mut() {
+                other.ofd_locks.retain(|lock| lock.owner != owner);
+            }
+        }
+    }
+}
+
 // A lock conversion replaces only the covered bytes. Split both edges
 // before coalescing adjacent ranges of equal type. Failure is atomic.
 fn replace(locks: &mut Vec<Lock>, request: Lock, unlock: bool) -> Result<(), FsError> {
@@ -229,7 +280,7 @@ pub(crate) fn attempt(
     if op != Op::Unlock {
         for (i, other) in files.iter().enumerate() {
             let Some(other) = other else { continue };
-            if i == index
+            if (i == index && file.ofd_locks.iter().all(|lock| lock.owner == request.owner))
                 || other.refcount == 0
                 || other.ofd_locks.is_empty()
                 || !same_file(file, other)
@@ -239,7 +290,10 @@ pub(crate) fn attempt(
             if let Some(lock) = other
                 .ofd_locks
                 .iter()
-                .find(|lock| (lock.exclusive || request.exclusive) && lock.overlaps(request))
+                .find(|lock| {
+                    let own = lock.owner == request.owner && (lock.owner != 0 || i == index);
+                    !own && (lock.exclusive || request.exclusive) && lock.overlaps(request)
+                })
             {
                 if conflict.is_none_or(|old: Lock| lock.start < old.start) {
                     conflict = Some(*lock);
@@ -250,14 +304,36 @@ pub(crate) fn attempt(
     if op == Op::Query {
         return Ok(conflict);
     }
-    let file = files[index].as_mut().ok_or(FsError::BadFd)?;
     if conflict.is_some() {
+        let file = files[index].as_mut().ok_or(FsError::BadFd)?;
         if file.lock_cookie == 0 {
             file.lock_cookie = NEXT_COOKIE.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         }
         *cookie = file.lock_cookie;
     } else {
-        replace(&mut file.ofd_locks, request, op == Op::Unlock)?;
+        // A process can have locked parts of the file through another
+        // descriptor. Gather its locks in the one used last.
+        let mut own = Vec::new();
+        for (i, other) in files.iter().enumerate() {
+            let Some(other) = other else { continue };
+            if (request.owner == 0 && i != index)
+                || other.ofd_locks.iter().all(|lock| lock.owner != request.owner)
+                || !same_file(file, other)
+            {
+                continue;
+            }
+            own.try_reserve(other.ofd_locks.len()).map_err(|_| FsError::NoSpace)?;
+            own.extend(other.ofd_locks.iter().filter(|lock| lock.owner == request.owner));
+        }
+        replace(&mut own, request, op == Op::Unlock)?;
+        let foreign = file.ofd_locks.len();
+        own.try_reserve(foreign).map_err(|_| FsError::NoSpace)?;
+        if request.owner != 0 {
+            take_owned(files, index, request.owner);
+        }
+        let file = files[index].as_mut().ok_or(FsError::BadFd)?;
+        own.extend(file.ofd_locks.iter().filter(|lock| lock.owner != request.owner));
+        file.ofd_locks = own;
     }
     Ok(conflict)
 }

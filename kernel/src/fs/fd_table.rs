@@ -89,6 +89,8 @@ pub struct FdTable {
     /// Detect descriptors dropped while a child acquires non-VFS handles.
     /// A reused socket number alone cannot establish identity.
     pub(crate) non_file_epoch: u64,
+    /// Names the process as owner of POSIX record locks. 0: never used.
+    pub(crate) lock_owner: u64,
 }
 
 impl FdTable {
@@ -96,6 +98,7 @@ impl FdTable {
         Self {
             entries: alloc::vec![FdEntry::EMPTY; INITIAL_FDS],
             non_file_epoch: 0,
+            lock_owner: 0,
         }
     }
 
