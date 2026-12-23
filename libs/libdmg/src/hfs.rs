@@ -1,7 +1,7 @@
 //! HFS+, after Apple Technical Note TN1150.
 use crate::decmpfs;
 use crate::read::{be16, be32, be64, bytes, load, Error, Result, Source};
-use crate::volume::{extents, node, read_extents, Data, Extent, Kind, Record, Volume, MAX_RECORDS};
+use crate::volume::{extents, node, read_extents, Data, Extent, Kind, Record, Volume, MAX_RECORDS, SIGNATURE, SIGNATURE_PARTS, SIGNATURE_SIZE};
 use alloc::{boxed::Box, collections::BTreeMap, string::String, vec, vec::Vec};
 
 const BAD: Error = Error::Damaged("HFS+ structure");
@@ -132,13 +132,36 @@ pub fn open(source: Box<dyn Source>) -> Result<Volume> {
     // An empty list would never advance.
     disk.overflow.retain(|_, r| !r.is_empty());
 
-    // Compression headers from the attribute file.
+    // Compression headers and signatures from the attribute file.
     let mut packed: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
+    let mut signed: BTreeMap<u32, Vec<(String, Vec<u8>)>> = BTreeMap::new();
     let file = disk.fork(&h, 352, 8, 0)?;
     disk.leaves(&file, |key, data| {
         let len = be16(key, 10)? as usize;
-        if be32(data, 0)? == 0x10 && utf16(key, 12, len)? == "com.apple.decmpfs" {
-            packed.insert(be32(key, 2)?, bytes(data, 16, be32(data, 12)? as usize)?.to_vec());
+        let (kind, title, id) = (be32(data, 0)?, utf16(key, 12, len)?, be32(key, 2)?);
+        let inline = || bytes(data, 16, be32(data, 12)? as usize).map(<[u8]>::to_vec);
+        if kind == 0x10 && title == "com.apple.decmpfs" {
+            packed.insert(id, inline()?);
+        } else if title.starts_with(SIGNATURE) && matches!(kind, 0x10 | 0x20) {
+            let list = signed.entry(id).or_default();
+            if list.len() == SIGNATURE_PARTS {
+                return Err(BAD);
+            }
+            let content = if kind == 0x10 {
+                inline()?
+            } else {
+                // Large ones have extents of their own. More than eight are left out.
+                let size = be64(data, 8)?;
+                let blocks = runs(data, 24)?.iter().map(|r| r.1 as u64).sum::<u64>();
+                if size > SIGNATURE_SIZE || blocks < be32(data, 20)? as u64 {
+                    return Ok(());
+                }
+                let (place, size) = disk.fork(data, 8, id, 0)?;
+                let mut content = vec![0; size as usize];
+                read_extents(&*disk.source, &place, 0, &mut content)?;
+                content
+            };
+            list.push((title, content));
         }
         Ok(())
     })?;
@@ -216,6 +239,9 @@ pub fn open(source: Box<dyn Source>) -> Result<Volume> {
             None => &f.record,
         };
         let id = be32(record, 8)?;
+        if let Some(list) = signed.get(&id) {
+            n.signature = list.clone();
+        }
         if record[41] & 0x20 != 0 {
             let header = packed.get(&id).ok_or(BAD)?;
             (n.data, n.size) = decmpfs::open(header, Some(disk.fork(record, 168, id, 0xff)?))?;

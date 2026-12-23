@@ -1,8 +1,8 @@
 //! APFS, after Apple's "Apple File System Reference".
 use crate::decmpfs;
 use crate::read::{bytes, le16, le32, le64, load, Error, Result, Source};
-use crate::volume::{extents, node, Data, Extent, Kind, Record, Volume, MAX_RECORDS};
-use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
+use crate::volume::{extents, node, read_extents, Data, Extent, Kind, Record, Volume, MAX_RECORDS, SIGNATURE, SIGNATURE_PARTS, SIGNATURE_SIZE};
+use alloc::{boxed::Box, collections::BTreeMap, string::String, vec, vec::Vec};
 
 const BAD: Error = Error::Damaged("APFS structure");
 /// Bounds the size of a tree and thereby loops in it.
@@ -184,6 +184,7 @@ pub fn open(source: Box<dyn Source>) -> Result<Volume> {
     let mut names: Vec<(u64, u64, String)> = Vec::new();
     let mut pieces: BTreeMap<u64, Vec<(u64, u64, u64)>> = BTreeMap::new();
     let mut attributes: BTreeMap<(u64, u8), Attribute> = BTreeMap::new();
+    let mut signed: BTreeMap<u64, Vec<String>> = BTreeMap::new();
     let mut total = 0;
     disk.walk(resolve(le64(&v, 136)?)?, &resolve, &mut |key, value| {
         total += 1;
@@ -201,6 +202,15 @@ pub fn open(source: Box<dyn Source>) -> Result<Volume> {
                     "com.apple.fs.symlink" => 0,
                     "com.apple.decmpfs" => 1,
                     "com.apple.ResourceFork" => 2,
+                    // The parts of a signature, in the order of their names.
+                    name if name.starts_with(SIGNATURE) => {
+                        let list = signed.entry(id).or_default();
+                        if list.len() == SIGNATURE_PARTS {
+                            return Err(BAD);
+                        }
+                        list.push(String::from(name));
+                        2 + list.len() as u8
+                    }
                     _ => return Ok(()),
                 };
                 let data = bytes(value, 4, le16(value, 2)? as usize)?;
@@ -258,6 +268,18 @@ pub fn open(source: Box<dyn Source>) -> Result<Volume> {
             (n.data, n.size) = decmpfs::open(header, fork)?;
         } else if kind == Kind::File {
             (n.data, n.size) = (Data::Extents(stream(i.stream, i.size)?), i.size);
+        }
+        for (part, name) in signed.get(&id).into_iter().flatten().enumerate() {
+            let content = match attributes.get(&(id, 3 + part as u8)) {
+                Some(Attribute::Inline(data)) => data.clone(),
+                Some(Attribute::Stream(s, size)) if *size <= SIGNATURE_SIZE => {
+                    let mut data = vec![0; *size as usize];
+                    read_extents(&*disk.source, &stream(*s, *size)?, 0, &mut data)?;
+                    data
+                }
+                _ => continue,
+            };
+            n.signature.push((name.clone(), content));
         }
         records.push(Record { parent, id, node: n });
     }

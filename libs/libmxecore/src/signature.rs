@@ -185,11 +185,19 @@ impl Check<'_> {
         let size = self.volume.nodes[program].size;
         let mut head = vec![0; size.min(4096) as usize];
         (self.read)(program, 0, &mut head)?;
-        let slices = libmacho::slices_in(&head, size).map_err(|_| Error::Unsupported("nested code that is not a Mach-O file"))?;
+        let mut parts = Vec::new();
+        match libmacho::slices_in(&head, size) {
+            Ok(slices) => for s in &slices {
+                parts.push(self.slice(program, s.offset, s.size, info.as_deref(), seal.as_deref())?);
+            },
+            Err(_) if layout.is_none() && !self.volume.nodes[program].signature.is_empty() => parts.push(self.beside(program)?),
+            Err(_) => return Err(Error::Unsupported("nested code without a signature")),
+        }
+        let single = parts.len() == 1;
         let mut signer: Option<Signature> = None;
-        for slice in &slices {
-            let Some((hash, found)) = self.slice(program, slice.offset, slice.size, info.as_deref(), seal.as_deref())? else {
-                if expected.is_some() || seal.is_some() || slices.len() > 1 {
+        for part in parts {
+            let Some((hash, found)) = part else {
+                if expected.is_some() || seal.is_some() || !single {
                     return Err(Error::Damaged("a part of the program is not signed"));
                 }
                 return Ok(Signature::None);
@@ -262,6 +270,41 @@ impl Check<'_> {
             let len = be32(&blob, at.checked_add(4).ok_or(BAD)?)? as usize;
             items.push((be32(&blob, 12 + i * 8)?, part(&blob, at, len)?));
         }
+        self.judge(file, start, place, &items, info, seal).map(Some)
+    }
+
+    /// A file that is no program has the parts of its signature in attributes.
+    fn beside(&self, file: usize) -> Result<Option<([u8; 20], Signature)>> {
+        let node = &self.volume.nodes[file];
+        let (mut items, mut message, mut other) = (Vec::new(), None, 0x1000);
+        for (name, data) in &node.signature {
+            // Names of further directories vary, so the content decides.
+            match be32(data, 0) {
+                _ if name == "com.apple.cs.CodeSignature" => {
+                    let mut whole = vec![0; 8];
+                    whole.extend_from_slice(data);
+                    message = Some(whole);
+                }
+                Ok(0xfade_0c02) if name == "com.apple.cs.CodeDirectory" => items.push((0, &data[..])),
+                Ok(0xfade_0c02) => {
+                    items.push((other, &data[..]));
+                    other += 1;
+                }
+                Ok(0xfade_0c01) => items.push((2, &data[..])),
+                Ok(0xfade_7171) => items.push((5, &data[..])),
+                Ok(0xfade_7172) => items.push((7, &data[..])),
+                _ => return Err(BAD),
+            }
+        }
+        if items.is_empty() {
+            return Ok(None);
+        }
+        items.extend(message.as_deref().map(|m| (0x10000, m)));
+        self.judge(file, 0, node.size, &items, None, None).map(Some)
+    }
+
+    /// Checks `place` bytes from `start` and the parts of the signature by their numbers.
+    fn judge(&self, file: usize, start: u64, place: u64, items: &[(u32, &[u8])], info: Option<&[u8]>, seal: Option<&[u8]>) -> Result<([u8; 20], Signature)> {
         let item = |kind: u32| items.iter().find(|i| i.0 == kind).map(|i| i.1);
         let first = item(0).ok_or(BAD)?;
         // SHA-256 is type 2. Older programs have it as an alternative.
@@ -280,22 +323,30 @@ impl Check<'_> {
             limit = if long != 0 { long } else { limit };
         }
         let shift = *directory.get(39).ok_or(BAD)?;
-        if limit != place || !(12..=16).contains(&shift) || limit.div_ceil(1 << shift) != pages as u64 {
+        // Without a page size one hash covers everything.
+        let expected = if shift == 0 { (limit != 0) as u64 } else { limit.div_ceil(1u64.checked_shl(shift as u32).ok_or(BAD)?) };
+        if limit != place || !matches!(shift, 0 | 12..=16) || expected != pages as u64 {
             return Err(CHANGED);
         }
-        let page = 1usize << shift;
         let wanted = part(directory, hashes, pages.checked_mul(32).ok_or(BAD)?)?;
-        let mut buf = vec![0; 1 << 20];
-        let (mut at, mut wanted) = (0, wanted.chunks_exact(32));
+        let mut buf = vec![0; limit.min(1 << 20) as usize];
+        let (mut at, mut wanted, mut whole) = (0, wanted.chunks_exact(32), Sha256::new());
         while at < limit {
             let n = (limit - at).min(1 << 20) as usize;
             (self.read)(file, start + at, &mut buf[..n])?;
-            for page in buf[..n].chunks(page) {
+            at += n as u64;
+            if shift == 0 {
+                whole.update(&buf[..n]);
+                continue;
+            }
+            for page in buf[..n].chunks(1 << shift) {
                 if wanted.next() != Some(&sha256(page)[..]) {
                     return Err(CHANGED);
                 }
             }
-            at += n as u64;
+        }
+        if shift == 0 && limit != 0 && wanted.next() != Some(&whole.finalize()[..]) {
+            return Err(CHANGED);
         }
         // Special slots count backwards from the hashes of the pages.
         let slot = |n: usize| -> Option<&[u8]> {
@@ -322,7 +373,7 @@ impl Check<'_> {
         };
         let mut short = [0; 20];
         short.copy_from_slice(&hash[..20]);
-        Ok(Some((short, signer)))
+        Ok((short, signer))
     }
 
     /// Compares the sealed files with the bundle, in both directions.

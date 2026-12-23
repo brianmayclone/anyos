@@ -36,6 +36,8 @@ pub struct Node {
     pub size: u64,
     pub parent: usize,
     pub children: Vec<usize>,
+    /// Code signatures that are kept beside the content, by attribute name.
+    pub signature: Vec<(String, Vec<u8>)>,
     pub(crate) data: Data,
 }
 
@@ -57,8 +59,13 @@ pub(crate) const MAX_RECORDS: usize = 4 << 20;
 const DEPTH: usize = 128;
 
 pub(crate) fn node(name: String, kind: Kind) -> Node {
-    Node { name, kind, mode: 0o755, modified: 0, size: 0, parent: 0, children: Vec::new(), data: Data::None }
+    Node { name, kind, mode: 0o755, modified: 0, size: 0, parent: 0, children: Vec::new(), signature: Vec::new(), data: Data::None }
 }
+
+/// Prefix of the attributes with signatures, and their limits per file.
+pub(crate) const SIGNATURE: &str = "com.apple.cs.";
+pub(crate) const SIGNATURE_PARTS: usize = 16;
+pub(crate) const SIGNATURE_SIZE: u64 = 1 << 20;
 
 impl Volume {
     /// Builds the tree below `root`. Unreachable records are dropped, so

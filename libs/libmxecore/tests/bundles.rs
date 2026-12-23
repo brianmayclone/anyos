@@ -112,3 +112,41 @@ fn changes_are_noticed() {
     }
     assert!(matches!(judge(&volume, None), Signature::Developer { .. }));
 }
+
+/// The same for signed files that are no programs. Their signature is in
+/// attributes. Needs an image with such files as `DMG_BESIDE=FILE`.
+#[test]
+fn changes_beside_a_file_are_noticed() {
+    let Some(file) = std::env::var_os("DMG_BESIDE") else { return };
+    let open = || libdmg::open(Box::new(File(std::fs::File::open(&file).unwrap()))).unwrap();
+    let mut volume = open();
+    let app = apps(&volume)[0];
+    let judge = |v: &Volume, flip: Option<(usize, u64)>| {
+        signature::check(v, app, &|n, at, buf| {
+            v.read(n, at, buf)?;
+            if let Some((_, place)) = flip.filter(|f| f.0 == n && f.1 >= at && f.1 < at + buf.len() as u64) {
+                buf[(place - at) as usize] ^= 1;
+            }
+            Ok(())
+        }).unwrap()
+    };
+    let node = (0..volume.nodes.len()).find(|&n| !volume.nodes[n].signature.is_empty()).unwrap();
+    let size = volume.nodes[node].size;
+    for place in [0, size / 2, size - 1] {
+        assert!(matches!(judge(&volume, Some((node, place))), Signature::Damaged(_)), "content at {place}");
+    }
+    for part in 0..volume.nodes[node].signature.len() {
+        let len = volume.nodes[node].signature[part].1.len();
+        for at in [len / 2, len - 1] {
+            volume.nodes[node].signature[part].1[at] ^= 1;
+            let found = judge(&volume, None);
+            assert!(matches!(found, Signature::Damaged(_)), "{} at {at}", volume.nodes[node].signature[part].0);
+            volume.nodes[node].signature[part].1[at] ^= 1;
+        }
+    }
+    let parts = std::mem::take(&mut volume.nodes[node].signature);
+    assert!(matches!(judge(&volume, None), Signature::Unknown(_)), "without attributes");
+    volume.nodes[node].signature = parts;
+    volume.nodes[node].size -= 1;
+    assert!(matches!(judge(&volume, None), Signature::Damaged(_)), "shorter");
+}
