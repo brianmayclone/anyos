@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cxxabi.h>
+#include <dlfcn.h>
 #include <exception>
 #include <memory>
 #include <objc/NSObject.h>
@@ -344,6 +345,7 @@ static bool can_catch(const objc_typeinfo *wanted, const objc_typeinfo *thrown, 
   *object = (__bridge void *)o;
   return true;
 }
+extern "C" int backtrace(void **, int);
 static objc_exception_preprocessor preprocessor;
 static objc_uncaught_exception_handler uncaught;
 objc_exception_preprocessor objc_setExceptionPreprocessor(objc_exception_preprocessor f) { return std::exchange(preprocessor, f); }
@@ -351,6 +353,13 @@ objc_uncaught_exception_handler objc_setUncaughtExceptionHandler(objc_uncaught_e
 
 void objc_exception_throw(id o) {
   if (preprocessor) o = preprocessor(o);
+  // Programs catch some of them and only say that something went wrong.
+  if (getenv("MXE_DEBUG")) {
+    SEL reason = sel_registerName("reason"), utf8 = sel_registerName("UTF8String"); const char *text = nullptr; void *calls[24]; int n = backtrace(calls, 24);
+    if (class_respondsToSelector(object_getClass(o), reason)) if (id r = ((id (*)(id, SEL))objc_msgSend)(o, reason)) text = ((const char *(*)(id, SEL))objc_msgSend)(r, utf8);
+    fprintf(stderr, "mxe: thrown %s: %s\n", object_getClassName(o), text ? text : "");
+    for (int i = 1; i < n; i++) { Dl_info d; if (dladdr(calls[i], &d) && d.dli_sname) fprintf(stderr, "mxe:   %s+%zu\n", d.dli_sname, (size_t)calls[i] - (size_t)d.dli_saddr); else fprintf(stderr, "mxe:   %p\n", calls[i]); }
+  }
   auto e = (Thrown *)abi::__cxa_allocate_exception(sizeof(Thrown));
   e->object = objc_retain(o);
   e->type = {objc_ehtype_vtable + 2, object_getClassName(o), object_getClass(o)};

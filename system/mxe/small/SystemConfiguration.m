@@ -28,3 +28,6 @@ const CFStringRef kSCPropNetProxiesSOCKSPort = CFSTR("SOCKSPort");
 const CFStringRef kSCPropNetProxiesSOCKSProxy = CFSTR("SOCKSProxy");
 CFTypeRef SCNetworkReachabilityCreateWithAddressPair(CFAllocatorRef a, const void *s, const void *t) { return SCNetworkReachabilityCreateWithAddress(a, t); }
 Boolean SCNetworkReachabilitySetDispatchQueue(CFTypeRef t, void *q) { return true; }
+// The store with the state of the system has no entries here.
+CFTypeRef SCDynamicStoreCreate(CFAllocatorRef a, CFStringRef n, void *call, void *x) { return CFDictionaryCreateMutable(a, 0, NULL, NULL); } CFTypeRef SCDynamicStoreCopyValue(CFTypeRef s, CFStringRef k) { return NULL; }
+CFStringRef SCDynamicStoreCopyComputerName(CFTypeRef s, CFStringEncoding *e) { if (e) *e = kCFStringEncodingUTF8; return (CFStringRef)[[[NSProcessInfo processInfo] hostName] copy]; } CFStringRef SCDynamicStoreCopyLocalHostName(CFTypeRef s) { return SCDynamicStoreCopyComputerName(s, NULL); }

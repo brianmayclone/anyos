@@ -36,17 +36,10 @@ NSInteger NSBitsPerPixelFromDepth(int d) { return 24; } NSInteger NSBitsPerSampl
 @interface NSStatusItem : NSObject { NSStatusBarButton *_button; } @property CGFloat length; @property (retain) NSMenu *menu; @property (getter=isVisible) BOOL visible; @property NSUInteger behavior; @property (copy) NSString *autosaveName, *title, *toolTip; @property (retain) NSImage *image, *alternateImage; @property (assign) id target; @property SEL action; @property BOOL highlightMode; @property (assign) NSStatusBar *statusBar; @end
 @interface NSStatusBarButton : NSButton @property BOOL appearsDisabled; @end
 @implementation NSStatusBarButton @end
-@implementation NSStatusItem - (NSStatusBarButton *)button { if (!_button) _button = [[NSStatusBarButton alloc] initWithFrame:NSMakeRect(0, 0, 22, 22)]; return _button; } - (NSInteger)sendActionOn:(NSUInteger)m { return 0; } - (void)popUpStatusItemMenu:(NSMenu *)m { } - (void)dealloc { [_button release]; [_menu release]; [_autosaveName release]; [_title release]; [_toolTip release]; [_image release]; [_alternateImage release]; [super dealloc]; } @end
+@implementation NSStatusItem - (BOOL)isEnabled { return [[self button] isEnabled]; } - (void)setEnabled:(BOOL)y { [[self button] setEnabled:y]; } - (NSStatusBarButton *)button { if (!_button) _button = [[NSStatusBarButton alloc] initWithFrame:NSMakeRect(0, 0, 22, 22)]; return _button; } - (NSInteger)sendActionOn:(NSUInteger)m { return 0; } - (void)popUpStatusItemMenu:(NSMenu *)m { } - (void)dealloc { [_button release]; [_menu release]; [_autosaveName release]; [_title release]; [_toolTip release]; [_image release]; [_alternateImage release]; [super dealloc]; } @end
 @interface NSStatusBar : NSObject @end
 @implementation NSStatusBar + (NSStatusBar *)systemStatusBar { static NSStatusBar *b; if (!b) b = [[NSStatusBar alloc] init]; return b; } - (NSStatusItem *)statusItemWithLength:(CGFloat)l { NSStatusItem *i = [[[NSStatusItem alloc] init] autorelease]; i.length = l; i.statusBar = self; return i; } - (void)removeStatusItem:(NSStatusItem *)i { } - (CGFloat)thickness { return 22; } - (BOOL)isVertical { return NO; } @end
 
-// Without OpenGL for macOS programs no format fits, which programs have to expect.
-@interface NSOpenGLPixelFormat : NSObject @end
-@implementation NSOpenGLPixelFormat - (id)initWithAttributes:(const uint32_t *)a { [self release]; return nil; } @end
-@interface NSOpenGLContext : NSObject @end
-@implementation NSOpenGLContext + (id)currentContext { return nil; } + (void)clearCurrentContext { } - (id)initWithFormat:(id)f shareContext:(id)c { [self release]; return nil; } @end
-@interface NSOpenGLView : NSView @end
-@implementation NSOpenGLView @end
 @interface NSColorSampler : NSObject @end
 @implementation NSColorSampler - (void)showSamplerWithSelectionHandler:(void (^)(NSColor *))b { b = [[b copy] autorelease]; dispatch_async(dispatch_get_main_queue(), ^{ b(nil); }); } @end
 @interface NSDraggingItem : NSObject @property NSRect draggingFrame; @property (retain) id item; @end

@@ -7,7 +7,7 @@
 #define COPY(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { if (v != field) { [field autorelease]; field = [v copy]; } }
 #define SHARED(name, type) + (type *)name { static type *o; if (!o) o = [[self alloc] init]; return o; }
 
-NAMED(NSAppearanceNameAqua, "NSAppearanceNameAqua") NAMED(NSAppearanceNameDarkAqua, "NSAppearanceNameDarkAqua") NAMED(NSAppearanceNameVibrantLight, "NSAppearanceNameVibrantLight") NAMED(NSAppearanceNameVibrantDark, "NSAppearanceNameVibrantDark")
+NAMED(NSAppearanceNameAqua, "NSAppearanceNameAqua") NAMED(NSAppearanceNameDarkAqua, "NSAppearanceNameDarkAqua") NAMED(NSAppearanceNameVibrantLight, "NSAppearanceNameVibrantLight") NAMED(NSAppearanceNameVibrantDark, "NSAppearanceNameVibrantDark") NAMED(NSAppearanceNameAccessibilityHighContrastAqua, "NSAppearanceNameAccessibilityAqua") NAMED(NSAppearanceNameAccessibilityHighContrastDarkAqua, "NSAppearanceNameAccessibilityDarkAqua") NAMED(NSAppearanceNameAccessibilityHighContrastVibrantLight, "NSAppearanceNameAccessibilityVibrantLight") NAMED(NSAppearanceNameAccessibilityHighContrastVibrantDark, "NSAppearanceNameAccessibilityVibrantDark")
 @implementation NSAppearance { NSString *_name; }
 + (NSAppearance *)appearanceNamed:(NSString *)n { if (!n) return nil; NSAppearance *a = [[[self alloc] init] autorelease]; a->_name = [n copy]; return a; }
 + (NSAppearance *)currentDrawingAppearance { return [self appearanceNamed:display.dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua]; } + (NSAppearance *)currentAppearance { return [self currentDrawingAppearance]; } + (void)setCurrentAppearance:(NSAppearance *)a { }

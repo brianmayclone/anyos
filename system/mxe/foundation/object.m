@@ -470,7 +470,8 @@ PRIVATE void _MXEForward(Frame *f, int memory) {
 - (BOOL)isProxy { return YES; }
 - (BOOL)isEqual:(id)o { return self == o; }
 - (NSUInteger)hash { return (NSUInteger)self; }
-- (Class)class { NSMethodSignature *m = [self methodSignatureForSelector:_cmd]; NSInvocation *i = [NSInvocation invocationWithMethodSignature:m]; Class c = Nil; [i setTarget:self]; [i setSelector:_cmd]; [self forwardInvocation:i]; [i getReturnValue:&c]; return c; }
+// A proxy names its own class; only the questions about kinds go on.
+- (Class)class { return object_getClass(self); }
 - (Class)superclass { return class_getSuperclass(object_getClass(self)); }
 #define ASK(argument) NSMethodSignature *m = [self methodSignatureForSelector:_cmd]; NSInvocation *i = [NSInvocation invocationWithMethodSignature:m]; BOOL r = NO; [i setTarget:self]; [i setSelector:_cmd]; [i setArgument:&argument atIndex:2]; [self forwardInvocation:i]; [i getReturnValue:&r]; return r
 - (BOOL)isKindOfClass:(Class)c { ASK(c); }

@@ -1,5 +1,6 @@
 // Checks Foundation and CoreFoundation of MXE from the side of a program.
 #import <Foundation/Foundation.h>
+extern bool _availability_version_check(uint32_t count, const uint32_t (*versions)[2]); // behind @available
 #include <dlfcn.h>
 #include <math.h>
 #include <dispatch/dispatch.h>
@@ -98,7 +99,7 @@ static void values(void) {
 @end
 static void objects(void) {
   Target *t = [Target new]; SEL s = @selector(scale:by:plus:name:); NSInvocation *i = [NSInvocation invocationWithMethodSignature:[t methodSignatureForSelector:s]]; i.selector = s; int n = 3; double f = 1.5; NSRange r = {2, 5}; NSString *name = @"abc"; [i setArgument:&n atIndex:2]; [i setArgument:&f atIndex:3]; [i setArgument:&r atIndex:4]; [i setArgument:&name atIndex:5]; [i invokeWithTarget:t]; double out = 0; [i getReturnValue:&out]; CHECK(out == 17.5);
-  Relay *relay = [[Relay alloc] initWithTarget:t]; CHECK([(id)relay scale:2 by:2.0 plus:NSMakeRange(1, 1) name:@"x"] == 6); CHECK(NSEqualRanges([(id)relay range:4], NSMakeRange(4, 8))); CHECK(relay.calls == 2);
+  Relay *relay = [[Relay alloc] initWithTarget:t]; CHECK([(id)relay scale:2 by:2.0 plus:NSMakeRange(1, 1) name:@"x"] == 6); CHECK(NSEqualRanges([(id)relay range:4], NSMakeRange(4, 8))); CHECK(relay.calls == 2); SAME(NSStringFromClass([relay class]), @"Relay"); CHECK([relay isKindOfClass:[Target class]]);
   RAISES(NSInvalidArgumentException, [(id)t length]); @try { [(id)t length]; } @catch (NSException *e) { CHECK([e.reason containsString:@"unrecognized selector sent to instance"]); }
   RAISES(@"Mine", @throw [NSException exceptionWithName:@"Mine" reason:@"r" userInfo:nil]); SAME(NSStringFromClass([t class]), @"Target"); CHECK(NSClassFromString(@"NSString") == [NSString class]); SAME(NSStringFromSelector(s), @"scale:by:plus:name:"); SAME(NSStringFromRange(r), @"{2, 5}"); CHECK(NSEqualRanges(NSRangeFromString(@"{2, 5}"), r));
   NSString *str = @"weak test %d"; __weak NSString *w; @autoreleasepool { NSString *x = [NSString stringWithFormat:str, 1234567]; w = x; CHECK(w != nil); } CHECK(w == nil);
@@ -389,6 +390,8 @@ int main(int argc, char **argv) {
   if (argc == 3 && !strcmp(argv[1], "echo")) return echo(argv);
   setvbuf(stdout, NULL, _IONBF, 0);
   @autoreleasepool { strings(); puts("strings"); collections(); puts("collections"); values(); puts("values"); objects(); puts("objects"); run_loop(); puts("run loop"); places(); puts("places"); loops(); puts("loops"); calendars(); puts("calendars"); streams(); puts("streams"); notes(); puts("notes"); keys(); puts("keys"); files(); puts("files"); queries(); puts("queries"); archives(); puts("archives"); formatters(); puts("formatters"); attributed(); puts("attributed"); operations(); puts("operations"); threads(); }
+  { uint32_t old[1][2] = {{1, 0x000a0e00}}, far[1][2] = {{1, 0x00630000}}, two[2][2] = {{2, 0x00630000}, {1, 0x000b0000}}; CHECK(_availability_version_check(1, old) && !_availability_version_check(1, far) && _availability_version_check(2, two));
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"]; NSString *v = d[@"ProductVersion"]; CHECK([v integerValue] == NSProcessInfo.processInfo.operatingSystemVersion.majorVersion && [v integerValue] >= 11); }
   { NSUUID *u = [NSUUID UUID], *v = [[NSUUID alloc] initWithUUIDString:u.UUIDString]; CHECK([u isEqual:v] && u.hash == v.hash && ![u isEqual:[NSUUID UUID]]); CHECK(![[NSUUID alloc] initWithUUIDString:@"nonsense"]); }
   { NSAffineTransform *t = [NSAffineTransform transform]; [t translateXBy:10 yBy:20]; [t rotateByDegrees:90]; [t scaleXBy:2 yBy:3]; NSPoint p = [t transformPoint:NSMakePoint(1, 1)]; CHECK(fabs(p.x - 7) < 1e-9 && fabs(p.y - 22) < 1e-9); NSSize z = [t transformSize:NSMakeSize(1, 0)]; CHECK(fabs(z.width) < 1e-9 && fabs(z.height - 2) < 1e-9);
     NSAffineTransform *i = [t copy]; [i invert]; p = [i transformPoint:p]; CHECK(fabs(p.x - 1) < 1e-9 && fabs(p.y - 1) < 1e-9); [i appendTransform:t]; CHECK(fabs(i.transformStruct.m11 - 1) < 1e-9 && fabs(i.transformStruct.tX) < 1e-9); BOOL threw = NO; [i scaleBy:0]; @try { [i invert]; } @catch (NSException *e) { threw = YES; } CHECK(threw); }

@@ -341,12 +341,16 @@ impl Dyld {
         };
         match found {
             Some(address) => address.wrapping_add(bind.addend as usize),
-            None if bind.optional => 0,
             None => {
                 let library = match bind.ordinal {
                     Ordinal::Library(n) => self.images[index].image.dylibs.get(n).map_or("", |l| l.path),
                     _ => "",
                 };
+                // Programs should test the optional ones, but not all do so for each name.
+                if bind.optional {
+                    debug!("without {} from {library}", bind.name);
+                    return 0;
+                }
                 debug!("missing {} from {library}", bind.name);
                 let framework = library.rsplit('/').next().unwrap_or(library);
                 if let Some(class) = bind.name.strip_prefix("_OBJC_METACLASS_$_") {
@@ -694,6 +698,7 @@ pub mod api {
             }),
             _ => None,
         };
+        let found = found.or_else(|| crate::gl::find(&name[1..]));
         found.unwrap_or_else(|| {
             set_error(format!("dlsym({}): symbol not found", &name[1..]));
             0

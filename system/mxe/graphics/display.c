@@ -38,3 +38,6 @@ void CGEventPost(uint32_t t, CFTypeRef e) {} void CGEventSetFlags(CFTypeRef e, u
 CFMachPortRef CGEventTapCreateForPid(int p, uint32_t w, uint32_t o, uint64_t m, void *f, void *i) { if (p != getpid()) return NULL; CFMachPortContext c = {0, i}; return CFMachPortCreate(NULL, NULL, &c, NULL); }
  CFMachPortRef CGEventTapCreate(uint32_t t, uint32_t w, uint32_t o, uint64_t m, void *f, void *i) { return NULL; } void CGEventTapEnable(CFMachPortRef p, bool y) {} bool CGEventTapIsEnabled(CFMachPortRef p) { return false; }
 CGError CGWarpMouseCursorPosition(CGPoint p) { return WRONG; } CGError CGAssociateMouseAndMouseCursorPosition(uint32_t y) { return 0; }
+bool CGDisplayUsesOpenGLAcceleration(CGDirectDisplayID d) { return false; }
+// Levels of windows by their number in CGWindowLevel.h, as AppKit has them.
+int32_t CGWindowLevelForKey(int32_t k) { static const int32_t level[] = {-2147483648, -2147483643, -2147483623, 0, 0, 3, 3, 20, 24, 25, 8, 1000, 101, 200, 500, 0, 0, 2147483631, -2147483603, 102, 1500}; return k >= 0 && k < (int32_t)(sizeof level / sizeof *level) ? level[k] : 0; }
