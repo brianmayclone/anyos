@@ -13,7 +13,7 @@ import com.android.internal.inputmethod.InputConnectionCommandHeader;
 
 /** Desktop events. The layout of each record is defined in protocol.h. */
 final class Input {
-    static final int POINTER = 1, KEY = 2, RESIZE = 3, CLOSE = 4, FOCUS = 5, SCROLL = 6, BACK = 7, TEXT = 8;
+    static final int POINTER = 1, KEY = 2, RESIZE = 3, CLOSE = 4, FOCUS = 5, SCROLL = 6, BACK = 7, TEXT = 8, CLIP = 9;
     static volatile boolean pressing;
     private static Windows.Win captured;
     private static long down;
@@ -41,6 +41,11 @@ final class Input {
             case KEY: key((int) e[1], (int) e[2], (int) e[3], (int) e[4]); break;
             case TEXT: text((int) e[1]); break;
             case BACK: back(); break;
+            case CLIP:
+                byte[] text = new byte[e.length - 5];
+                for (int i = 0; i < text.length; i++) text[i] = (byte) e[i + 5];
+                Misc.clipboard.desktop(new String(text, java.nio.charset.StandardCharsets.UTF_8));
+                break;
             case FOCUS: Activities.focus(e[1] != 0); break;
             case CLOSE: Activities.close(); break;
             case RESIZE:

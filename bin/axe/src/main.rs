@@ -6,6 +6,7 @@ mod dock_icon;
 mod installer;
 mod play;
 mod repo;
+mod session;
 mod store;
 use anyos_std::{println, process};
 
@@ -141,6 +142,14 @@ fn main() {
                 process::exit(1)
             }
         },
+        // A package below the runtime's own folder, for tests.
+        ["window", name] => {
+            if let Err(message) = session::run(name, name, &anyos_std::format!("/opt/axe/apps/{name}.apk")) {
+                println!("AXE_FAILED {}", message);
+                libanyui_client::MessageBox::show(libanyui_client::MessageBoxType::Alert, &message, None);
+                process::exit(1)
+            }
+        }
         ["play"] => play::start(libaxe::Sample::Orbit),
         ["sample"] => play::start(libaxe::Sample::Colors),
         [action @ ("prepare" | "prepare-install")] => {

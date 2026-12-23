@@ -11,6 +11,7 @@ libhttp_client = { path = "../../libs/libhttp_client" }
 anyos_std = { path = "../../libs/stdlib" }
 libaxe = { path = "../../libs/libaxe" }
 libanyui_client = { path = "../../libs/libanyui_client" }
+libsyscall = { path = "../../libs/libsyscall" }
 
 [profile.dev]
 panic = "abort"

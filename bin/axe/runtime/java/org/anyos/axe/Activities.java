@@ -295,7 +295,10 @@ final class Activities {
 
     static final class Client {
         void activityIdle(IBinder t, android.content.res.Configuration c, boolean stop) { Log.i("AXE", "AXE_IDLE"); }
-        void activityResumed(IBinder t, boolean split) { Host.send(Host.READY, find(t).info.name); }
+        void activityResumed(IBinder t, boolean split) {
+            Host.send(Host.READY, find(t).info.name);
+            Host.describe();
+        }
         void activityStopped(IBinder t, Bundle state, PersistableBundle p, CharSequence d) { find(t).saved = state; }
         boolean finishActivity(IBinder t, int code, Intent data, int task) {
             Record r = find(t);

@@ -23,7 +23,7 @@ final class Misc {
     static void install() {
         Services.add("com.android.internal.inputmethod.IImeTracker", new ImeRequests());
         Services.add("com.android.internal.view.IInputMethodManager", new InputMethods());
-        Services.add("android.content.IClipboard", new Clipboard());
+        Services.add("android.content.IClipboard", clipboard);
         Services.add("android.content.IContentService", new Content());
         Services.add("android.media.IAudioService", new Audio());
         Services.add("android.net.IConnectivityManager", new Network_());
@@ -51,6 +51,7 @@ final class Misc {
                 IBinder token, int flags, int soft, int window, EditorInfo e, IRemoteInputConnection ic,
                 IRemoteAccessibilityInputConnection a, int sdk, int user, android.window.ImeOnBackInvokedDispatcher d) {
             Input.connection = e != null && e.inputType != 0 ? ic : null;
+            Host.send(Host.IME, Input.connection == null ? "0" : "1");
             return InputBindResult.NO_IME;
         }
         boolean showSoftInput(com.android.internal.inputmethod.IInputMethodClient c, IBinder t,
@@ -71,6 +72,7 @@ final class Misc {
         }
     }
 
+    static final Clipboard clipboard = new Clipboard();
     static final class Clipboard {
         private ClipData clip;
         private final List<IOnPrimaryClipChangedListener> listeners = new CopyOnWriteArrayList<>();
@@ -78,6 +80,15 @@ final class Misc {
             clip = c;
             if (c.getItemCount() > 0 && c.getItemAt(0).getText() != null)
                 Host.send(Host.CLIPBOARD, c.getItemAt(0).getText().toString());
+            changed();
+        }
+        /** Text copied in another desktop program. */
+        void desktop(String text) {
+            if (clip != null && clip.getItemCount() > 0 && text.contentEquals(String.valueOf(clip.getItemAt(0).getText()))) return;
+            clip = text.isEmpty() ? null : ClipData.newPlainText("", text);
+            changed();
+        }
+        private void changed() {
             for (IOnPrimaryClipChangedListener l : listeners) try { l.dispatchPrimaryClipChanged(); }
             catch (RemoteException e) { listeners.remove(l); }
         }

@@ -7,6 +7,9 @@
 #include <jni.h>
 #include <media/NdkImageReader.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/syscall.h>
 #include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
@@ -163,10 +166,38 @@ bool transfer(int fd, void *p, size_t n, bool in) {
   return true;
 }
 std::mutex out_mutex;
+// Both sides see the same pixels. The app only writes after AXE_FRAME_DONE.
+uint32_t *share(int w, int h) {
+  size_t bytes = (size_t)w * h * 4;
+  int fd = syscall(SYS_memfd_create, "axe-window", 1u /* MFD_CLOEXEC */);
+  if (fd < 0 || ftruncate(fd, bytes)) return nullptr;
+  void *p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (p == MAP_FAILED) { close(fd); return nullptr; }
+  uint32_t body[] = {AXE_BUFFER, 8, (uint32_t)w, (uint32_t)h};
+  iovec io = {body, sizeof body};
+  alignas(cmsghdr) char control[CMSG_SPACE(sizeof fd)] = {};
+  msghdr m = {};
+  m.msg_iov = &io;
+  m.msg_iovlen = 1;
+  m.msg_control = control;
+  m.msg_controllen = sizeof control;
+  cmsghdr *c = CMSG_FIRSTHDR(&m);
+  c->cmsg_level = SOL_SOCKET;
+  c->cmsg_type = SCM_RIGHTS;
+  c->cmsg_len = CMSG_LEN(sizeof fd);
+  memcpy(CMSG_DATA(c), &fd, sizeof fd);
+  std::lock_guard<std::mutex> g(out_mutex);
+  bool sent = sendmsg(out_fd, &m, MSG_NOSIGNAL) == sizeof body;
+  close(fd);
+  if (sent) return (uint32_t *)p;
+  munmap(p, bytes);
+  return nullptr;
+}
 int width = 420, height = 800;
 
 void present() {
   std::vector<uint32_t> frame, last;
+  uint32_t *shared = nullptr;
   int lw = 0, lh = 0;
   timespec previous = {};
   for (;;) {
@@ -208,18 +239,23 @@ void present() {
       }
     }
     axe_frame f = {(uint32_t)w, (uint32_t)h, (uint32_t)left, (uint32_t)top, (uint32_t)(right - left), (uint32_t)(bottom - top)};
-    size_t bytes = (size_t)f.width * f.height * 4;
-    axe_message m = {AXE_FRAME, (uint32_t)(sizeof f + bytes)};
-    std::vector<uint32_t> packed((size_t)f.width * f.height);
-    for (uint32_t y = 0; y < f.height; y++)
-      memcpy(&packed[(size_t)y * f.width], &frame[(size_t)(top + y) * w + left], f.width * 4);
+    axe_message m = {AXE_FRAME, sizeof f};
+    if (w != lw || h != lh) {
+      if (shared) munmap(shared, (size_t)lw * lh * 4);
+      shared = share(w, h);
+      if (!shared) { LOG("AXE_BUFFER_FAILED %d", errno); return; }
+    }
+    for (int y = top; y < bottom; y++) {
+      const uint32_t *s = &frame[(size_t)y * w];
+      uint32_t *d = shared + (size_t)y * w;
+      for (int x = left; x < right; x++) d[x] = (s[x] & 0xff00ff00u) | (s[x] >> 16 & 0xff) | (s[x] & 0xff) << 16;
+    }
     {
       std::lock_guard<std::mutex> g(mutex);
       acknowledged = false;
     }
     std::lock_guard<std::mutex> g(out_mutex);
-    if (!transfer(out_fd, &m, sizeof m, false) || !transfer(out_fd, &f, sizeof f, false) ||
-        !transfer(out_fd, packed.data(), bytes, false)) return;
+    if (!transfer(out_fd, &m, sizeof m, false) || !transfer(out_fd, &f, sizeof f, false)) return;
     last.swap(frame);
     lw = w;
     lh = h;
@@ -528,9 +564,14 @@ jlongArray host_next(JNIEnv *e, jclass) {
     changed.notify_all();
   }
   if (v.type == AXE_RESIZE) host_size(e, nullptr, v.a, v.b);
-  jlong values[] = {v.type, v.a, v.b, v.c, v.d};
-  jlongArray a = e->NewLongArray(5);
-  e->SetLongArrayRegion(a, 0, 5, values);
+  std::vector<jlong> values = {v.type, v.a, v.b, v.c, v.d};
+  if (v.type == AXE_CLIP) {
+    std::vector<uint8_t> text(std::clamp(v.a, 0, 1 << 20));
+    if (!transfer(in_fd, text.data(), text.size(), true)) return nullptr;
+    values.insert(values.end(), text.begin(), text.end());
+  }
+  jlongArray a = e->NewLongArray(values.size());
+  e->SetLongArrayRegion(a, 0, values.size(), values.data());
   return a;
 }
 void host_send(JNIEnv *e, jclass, jint type, jbyteArray data) {

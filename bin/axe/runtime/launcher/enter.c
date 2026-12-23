@@ -1,7 +1,7 @@
 // Starts one Android app in a private view of the system: its own user,
 // mount, process and IPC namespace, the Android tree read-only, the app's
 // data as the only writable directory. Static, so it needs no libraries.
-//   enter TREE DATA APK SOCKET WIDTH HEIGHT [NAME=VALUE...]
+//   enter TREE DATA APK SOCKET WIDTH HEIGHT DENSITY [NAME=VALUE...]
 // SOCKET is the window's listening socket, or "-" to only report messages.
 #define _GNU_SOURCE
 #include <errno.h>
@@ -50,6 +50,18 @@ static void file(const char* path) {
   int fd = open(path, O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
   if (fd < 0) die(path);
   close(fd);
+}
+
+// The data of all apps of one user lies in /home/axe-uid, closed to others.
+// Everyone can create folders in /home, so never trust what is there.
+static void private_directory(const char* path, mode_t mode, uid_t uid, uid_t owner) {
+  struct stat s;
+  if (mkdir(path, mode) && errno != EEXIST) die(path);
+  if (lstat(path, &s)) die(path);
+  if (!S_ISDIR(s.st_mode) || (s.st_uid != uid && s.st_uid != owner) || s.st_mode & 077 & ~mode) {
+    errno = EPERM;
+    die(path);
+  }
 }
 
 static int window(const char* path) {
@@ -110,11 +122,20 @@ static void log_to_stderr(void) {
 }
 
 int main(int argc, char** argv) {
-  if (argc < 7) return 64;
+  if (argc < 8) return 64;
+  umask(0);  // Every mode below is meant literally.
   const char *tree = argv[1], *data = argv[2], *apk = argv[3];
   uid_t uid = getuid();
   gid_t gid = getgid();
-  mkdir(data, 0700);
+  char user[256];
+  const char* end = strrchr(data, '/');
+  if (!end || end == data || end - data >= (long)sizeof user) return 64;
+  memcpy(user, data, end - data);
+  user[end - data] = 0;
+  // An administrator's app runs as somebody else, who has to pass through.
+  // LXE lets nobody pass who may not also list the folder.
+  private_directory(user, uid ? 0700 : 0755, uid, uid);
+  private_directory(data, 0700, uid, uid ? uid : APP);
   int pair[2], channel;
   if (strcmp(argv[4], "-")) channel = window(argv[4]);
   else {
@@ -189,8 +210,9 @@ int main(int argc, char** argv) {
       umount2(".", MNT_DETACH) || chdir("/")) die("final root");
   close(old);
 
+  umask(0077);
   log_to_stderr();
-  char fd[16], width[24], height[24], line[8192];
+  char fd[16], width[24], height[24], density[24], line[8192];
   static char* env[64];
   int n = 0, file = open("/linkerconfig/environment", O_RDONLY | O_CLOEXEC);
   ssize_t size = file < 0 ? -1 : read(file, line, sizeof line - 1);
@@ -203,15 +225,16 @@ int main(int argc, char** argv) {
   snprintf(out, sizeof out, "AXE_OUT_FD=%s", fd);
   env[n++] = in;
   env[n++] = out;
-  for (int i = 7; i < argc && n < 62; i++) env[n++] = argv[i];
+  for (int i = 8; i < argc && n < 62; i++) env[n++] = argv[i];
   snprintf(width, sizeof width, "width=%s", argv[5]);
   snprintf(height, sizeof height, "height=%s", argv[6]);
+  snprintf(density, sizeof density, "density=%s", argv[7]);
   if (!uid && (setgroups(0, NULL) || setresgid(APP, APP, APP) || setresuid(APP, APP, APP))) die("drop rights");
   prctl(PR_SET_PDEATHSIG, SIGKILL);
   prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
   char* args[] = {"/system/bin/linker64", "/system/bin/app_process64", "-Xuse-stderr-logger",
                   "-Ximage:/system/framework/boot.art", "-Djava.class.path=", "/system/bin",
-                  "org.anyos.axe.Main", "/app/base.apk", width, height, NULL};
+                  "org.anyos.axe.Main", "/app/base.apk", width, height, density, NULL};
   args[0] = "/apex/com.android.runtime/bin/linker64";
   execve(args[0], args, env);
   die(args[0]);

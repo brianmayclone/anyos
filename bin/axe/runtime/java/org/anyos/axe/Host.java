@@ -37,5 +37,27 @@ final class Host {
     static void send(int type, String text) {
         send(type, text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
+    private static boolean described;
+    /** Name and icon for the window and the Dock. */
+    static void describe() {
+        if (described) return;
+        described = true;
+        android.app.Application app = android.app.ActivityThread.currentApplication();
+        send(TITLE, String.valueOf(app.getApplicationInfo().loadLabel(app.getPackageManager())));
+        try {
+            final int edge = 128;
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(edge, edge, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.drawable.Drawable d = app.getApplicationInfo().loadIcon(app.getPackageManager());
+            d.setBounds(0, 0, edge, edge);
+            d.draw(new android.graphics.Canvas(b));
+            int[] p = new int[edge * edge];
+            b.getPixels(p, 0, edge, 0, 0, edge, edge);
+            java.nio.ByteBuffer bytes = java.nio.ByteBuffer.allocate(p.length * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            bytes.asIntBuffer().put(p);
+            send(ICON, bytes.array());
+        } catch (RuntimeException e) {
+            android.util.Log.w("AXE", "AXE_NO_ICON", e);
+        }
+    }
     private Host() {}
 }

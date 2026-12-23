@@ -1,0 +1,445 @@
+//! The desktop window of one Android app. The app runs as an ordinary Linux
+//! process in its own container and shares its picture through memory. All it
+//! sends is untrusted: sizes are checked, texts are only shown.
+use anyos_std::net::{LxeBuffer, LxeStream, LXE_MAX_FDS};
+use anyos_std::{format, fs, println, process, sys, vec, String, Vec};
+use core::sync::atomic::Ordering;
+use libanyui_client::{self as ui, dpi, Widget};
+
+const ROOTFS: &str = "/System/var/lxe/rootfs";
+const BASE: &str = "/opt/axe";
+const MAX_EDGE: u32 = 8192;
+const MAX_MESSAGE: usize = 1 << 20;
+
+mod event {
+    pub const POINTER: i32 = 1;
+    pub const KEY: i32 = 2;
+    pub const RESIZE: i32 = 3;
+    pub const CLOSE: i32 = 4;
+    pub const FOCUS: i32 = 5;
+    pub const SCROLL: i32 = 6;
+    pub const BACK: i32 = 7;
+    pub const TEXT: i32 = 8;
+    pub const CLIP: i32 = 9;
+    pub const FRAME_DONE: i32 = 100;
+}
+mod message {
+    pub const FRAME: u32 = 1;
+    pub const TITLE: u32 = 2;
+    pub const TOAST: u32 = 3;
+    pub const OPEN_URL: u32 = 4;
+    pub const CLIPBOARD: u32 = 5;
+    pub const IME: u32 = 6;
+    pub const FAILED: u32 = 8;
+    pub const ICON: u32 = 9;
+    pub const BUFFER: u32 = 11;
+}
+
+struct State {
+    window: ui::Window,
+    canvas: ui::Canvas,
+    label: ui::Label,
+    stream: Option<LxeStream>,
+    output: Vec<u8>,
+    input: Vec<u8>,
+    descriptors: Vec<u32>,
+    buffer: Option<(LxeBuffer, u32, u32)>,
+    icon: Option<crate::dock_icon::Published>,
+    title: String,
+    failure: String,
+    clipboard: String,
+    scale: u32,
+    wheel: i32,
+    frame: u32,
+    pressed: bool,
+    typing: bool,
+    closing: bool,
+}
+anyos_std::global_app_state!(State);
+
+fn send(kind: i32, a: i32, b: i32, c: i32, d: i32) {
+    let output = &mut app().output;
+    for value in [kind, a, b, c, d, 0, 0, 0] {
+        output.extend_from_slice(&value.to_le_bytes());
+    }
+}
+
+fn pointer(action: i32, x: i32, y: i32) {
+    let scale = app().scale as i32;
+    send(event::POINTER, action, x * scale / 100, y * scale / 100, 0);
+}
+
+/// Android key code for keys that do not produce text.
+fn special(code: u32) -> Option<i32> {
+    Some(match code {
+        ui::KEY_ENTER => 66,
+        ui::KEY_BACKSPACE => 67,
+        ui::KEY_TAB => 61,
+        ui::KEY_UP => 19,
+        ui::KEY_DOWN => 20,
+        ui::KEY_LEFT => 21,
+        ui::KEY_RIGHT => 22,
+        ui::KEY_DELETE => 112,
+        ui::KEY_HOME => 122,
+        ui::KEY_END => 123,
+        ui::KEY_PAGE_UP => 92,
+        ui::KEY_PAGE_DOWN => 93,
+        ui::KEY_F1..=ui::KEY_F12 => 131 + (code - ui::KEY_F1) as i32,
+        _ => return None,
+    })
+}
+
+/// Android key code of a character on the main block.
+fn plain(key: &ui::KeyEvent) -> Option<i32> {
+    let c = match (char::from_u32(key.char_code), key.keycode) {
+        // With Ctrl held the character can be a control code.
+        (Some(c), _) if c > ' ' => c,
+        (_, ui::KEY_SPACE) => ' ',
+        (_, code) => char::from_u32(code).filter(|c| c.is_ascii())?,
+    };
+    Some(match c.to_ascii_lowercase() {
+        c @ 'a'..='z' => 29 + c as i32 - 'a' as i32,
+        c @ '0'..='9' => 7 + c as i32 - '0' as i32,
+        ' ' => 62,
+        _ => return None,
+    })
+}
+
+fn key(key: &ui::KeyEvent, action: i32) {
+    if key.keycode == ui::KEY_ESCAPE {
+        if action == 0 {
+            send(event::BACK, 0, 0, 0, 0);
+        }
+        return;
+    }
+    let mut meta = 0;
+    for (held, bits) in [(key.shift(), 0x41), (key.alt(), 0x12), (key.ctrl(), 0x3000)] {
+        if held {
+            meta |= bits;
+        }
+    }
+    let shortcut = key.ctrl() && !key.alt();
+    let code = special(key.keycode).or_else(|| (shortcut || !app().typing).then(|| plain(key)).flatten());
+    if let Some(code) = code {
+        if shortcut && action == 0 {
+            offer_clipboard();
+        }
+        send(event::KEY, action, code, meta, 0);
+    } else if let Some(c) = char::from_u32(key.char_code).filter(|c| action == 0 && !c.is_control()) {
+        send(event::TEXT, c as i32, 0, 0, 0);
+    }
+}
+
+/// Text copied elsewhere becomes available to the app that has the focus.
+fn offer_clipboard() {
+    let mut bytes = vec![0; 65536];
+    let length = (ui::clipboard_get(&mut bytes) as usize).min(bytes.len());
+    let Ok(text) = core::str::from_utf8(&bytes[..length]) else { return };
+    if text != app().clipboard {
+        app().clipboard = String::from(text);
+        send(event::CLIP, length as i32, 0, 0, 0);
+        app().output.extend_from_slice(text.as_bytes());
+    }
+}
+
+fn flush() {
+    let a = app();
+    while !a.output.is_empty() {
+        let Some(stream) = &a.stream else { return };
+        let written = stream.write(&a.output);
+        if written <= 0 {
+            return; // Busy. A closed connection shows up while reading.
+        }
+        a.output.drain(..written as usize);
+    }
+}
+
+fn word(data: &[u8], index: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(data.get(index * 4..index * 4 + 4)?.try_into().ok()?))
+}
+
+fn receive_buffer(data: &[u8]) -> Option<()> {
+    let a = app();
+    let (w, h) = (word(data, 0)?, word(data, 1)?);
+    if a.descriptors.is_empty() {
+        return None;
+    }
+    let fd = a.descriptors.remove(0);
+    if !(1..=MAX_EDGE).contains(&w) || !(1..=MAX_EDGE).contains(&h) {
+        fs::close(fd);
+        return None;
+    }
+    a.buffer = Some((LxeBuffer::memory(fd, w as usize * h as usize * 4).ok()?, w, h));
+    if !a.canvas.set_pixel_size(w, h) {
+        return None;
+    }
+    a.canvas.set_size(dpi::logical_size(w, a.scale), dpi::logical_size(h, a.scale));
+    Some(())
+}
+
+fn receive_frame(data: &[u8]) -> Option<()> {
+    let a = app();
+    let (buffer, w, h) = a.buffer.as_ref()?;
+    let [x, y, width, height] = [word(data, 2)?, word(data, 3)?, word(data, 4)?, word(data, 5)?];
+    if x.checked_add(width)? > *w || y.checked_add(height)? > *h {
+        return None;
+    }
+    let (target, stride) = (a.canvas.get_buffer(), a.canvas.get_stride() as usize);
+    if target.is_null() || stride != *w as usize || a.canvas.get_height() != *h {
+        return None;
+    }
+    for row in y as usize..(y + height) as usize {
+        let start = row * stride + x as usize;
+        // SAFETY: both have w * h pixels, the rectangle lies inside.
+        let line = unsafe { core::slice::from_raw_parts_mut(target.add(start), width as usize) };
+        for (pixel, source) in line.iter_mut().zip(&buffer.words()[start..]) {
+            *pixel = source.load(Ordering::Relaxed);
+        }
+    }
+    if a.frame == 0 {
+        println!("AXE_WINDOW_READY {}x{}", w, h);
+        a.label.set_visible(false);
+        a.canvas.set_visible(true);
+    }
+    a.frame = a.frame.wrapping_add(1).max(1);
+    a.canvas.set_state(a.frame);
+    send(event::FRAME_DONE, 0, 0, 0, 0);
+    Some(())
+}
+
+/// One line without control characters.
+fn text(data: &[u8], limit: usize) -> String {
+    String::from_utf8_lossy(data).chars().map(|c| if c.is_control() { ' ' } else { c }).take(limit).collect()
+}
+
+fn handle(kind: u32, data: &[u8]) -> Option<()> {
+    let a = app();
+    match kind {
+        message::BUFFER => receive_buffer(data)?,
+        message::FRAME => receive_frame(data)?,
+        message::TITLE => {
+            let title = text(data, 80);
+            if !title.trim().is_empty() {
+                a.window.set_title(&title);
+                if a.title.is_empty() || a.frame == 0 {
+                    a.title = title;
+                }
+            }
+        }
+        message::TOAST => anyos_std::ui::window::show_notification(&a.title, &text(data, 200), 3000),
+        message::OPEN_URL => {
+            let url = text(data, 200);
+            if (url.starts_with("https://") || url.starts_with("http://")) && !url.contains(' ') {
+                process::launch_app_async("/Applications/Surf.app", &format!("Surf {}", url));
+            }
+        }
+        message::CLIPBOARD => {
+            if let Ok(text) = core::str::from_utf8(data) {
+                a.clipboard = String::from(text);
+                ui::clipboard_set(text);
+            }
+        }
+        message::IME => a.typing = data == b"1",
+        message::FAILED => a.failure = text(data, 300),
+        message::ICON if data.len() == 128 * 128 * 4 => a.icon = crate::dock_icon::publish(128, 128, data),
+        _ => {}
+    }
+    Some(())
+}
+
+/// Handle everything the app has sent. None after it has gone.
+fn receive() -> Option<bool> {
+    let a = app();
+    let stream = a.stream.as_ref()?;
+    let mut busy = false;
+    let mut chunk = [0; 16384];
+    while stream.available()? > 0 {
+        let mut fds = [0; LXE_MAX_FDS];
+        let (n, count) = stream.receive(&mut chunk, &mut fds).ok()?;
+        if n == 0 {
+            break;
+        }
+        a.descriptors.extend_from_slice(&fds[..count]);
+        a.input.extend_from_slice(&chunk[..n]);
+        busy = true;
+    }
+    let input = core::mem::take(&mut a.input);
+    let mut rest = &input[..];
+    while let (Some(kind), Some(length)) = (word(rest, 0), word(rest, 1)) {
+        let length = length as usize;
+        if length > MAX_MESSAGE {
+            return None;
+        }
+        let Some(data) = rest.get(8..8 + length) else { break };
+        handle(kind, data)?;
+        rest = &rest[8 + length..];
+    }
+    a.input = rest.to_vec();
+    Some(busy)
+}
+
+fn resized() {
+    let a = app();
+    let (w, h) = a.window.get_size();
+    a.label.set_position(0, h as i32 / 2 - 12);
+    a.label.set_size(w, 24);
+    if w > 0 && h > 0 {
+        send(event::RESIZE, dpi::scale_size(w, a.scale) as i32, dpi::scale_size(h, a.scale) as i32, 0, 0);
+    }
+}
+
+fn connect_window() {
+    let a = app();
+    a.canvas.set_interactive(true);
+    a.canvas.on_wheel(|delta| app().wheel = delta);
+    a.canvas.on_mouse_down(|x, y, button| {
+        let a = app();
+        let scale = a.scale as i32;
+        let delta = core::mem::take(&mut a.wheel);
+        if delta != 0 {
+            send(event::SCROLL, x * scale / 100, y * scale / 100, delta, 0);
+        } else if button & 2 != 0 {
+            send(event::BACK, 0, 0, 0, 0);
+        } else if !a.pressed {
+            a.pressed = true;
+            pointer(0, x, y);
+        }
+    });
+    a.canvas.on_mouse_up(|x, y, _| {
+        if core::mem::take(&mut app().pressed) {
+            pointer(1, x, y);
+        }
+    });
+    a.canvas.on_mouse_move(|x, y| {
+        if app().pressed {
+            pointer(2, x, y);
+        }
+    });
+    a.window.on_key_down(|event| key(event, 0));
+    a.window.on_key_up(|event| key(event, 1));
+    a.window.on_focus(|_| {
+        offer_clipboard();
+        send(event::FOCUS, 1, 0, 0, 0);
+    });
+    a.window.on_blur(|_| send(event::FOCUS, 0, 0, 0, 0));
+    a.window.on_resize(|_| resized());
+    a.window.on_close_request(|_| app().closing = true);
+}
+
+/// Show an app until it ends. The package was verified by the caller.
+pub fn run(package: &str, title: &str, apk: &str) -> Result<(), String> {
+    let _ = anyos_std::ui::window::compositor_channel();
+    if !ui::init() {
+        return Err("Display unavailable".into());
+    }
+    let scale = ui::theme::get_scale_factor();
+    let (mut sw, mut sh) = (0, 0);
+    libsyscall::screen_size(&mut sw, &mut sh);
+    let (sw, sh) = (dpi::logical_size(sw, scale), dpi::logical_size(sh, scale));
+    let (_, _, aw, ah) = anyos_std::display::primary_work_area(sw, sh).unwrap_or((0, 0, sw, sh));
+    let (w, h) = (420.min(aw), 800.min(ah.saturating_sub(40)).max(320));
+    let window = ui::Window::new(title, -1, -1, w, h);
+    window.set_min_size(280, 320);
+    let canvas = ui::Canvas::new(w, h);
+    canvas.set_visible(false);
+    let label = ui::Label::new(title);
+    label.set_text_align(ui::TEXT_ALIGN_CENTER);
+    label.set_position(0, h as i32 / 2 - 12);
+    label.set_size(w, 24);
+    window.add(&canvas);
+    window.add(&label);
+
+    let socket = format!("/tmp/axe-{}", process::getpid());
+    let endpoint = format!("{ROOTFS}{socket}");
+    fs::unlink(&endpoint);
+    let listener = LxeStream::listen(&socket).map_err(|code| format!("Window connection failed ({code})"))?;
+    let data = format!("/home/axe-{}", process::getuid());
+    let args = format!(
+        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {}",
+        dpi::scale_size(w, scale),
+        dpi::scale_size(h, scale),
+        160 * scale / 100
+    );
+    let tid = process::lxe_spawn(&format!("{ROOTFS}{BASE}/enter"), &args);
+    if tid == 0 || tid == u32::MAX {
+        return Err("The Android runtime is not installed.".into());
+    }
+    unsafe {
+        APP = Some(State {
+            window,
+            canvas,
+            label,
+            stream: None,
+            output: Vec::new(),
+            input: Vec::new(),
+            descriptors: Vec::new(),
+            buffer: None,
+            icon: None,
+            title: String::from(title),
+            failure: String::new(),
+            clipboard: String::new(),
+            scale,
+            wheel: 0,
+            frame: 0,
+            pressed: false,
+            typing: false,
+            closing: false,
+        });
+    }
+    connect_window();
+
+    let mut status = process::STILL_RUNNING;
+    let mut last = sys::uptime_ms();
+    let mut asked = None;
+    loop {
+        let open = ui::run_once();
+        let a = app();
+        if a.stream.is_none() && status == process::STILL_RUNNING {
+            a.stream = listener.accept().ok().flatten();
+        }
+        let gone = a.stream.is_some() && receive().map(|busy| if busy { last = sys::uptime_ms() }).is_none();
+        flush();
+        if status == process::STILL_RUNNING {
+            status = process::try_waitpid(tid);
+        }
+        if gone || status != process::STILL_RUNNING {
+            break;
+        }
+        let now = sys::uptime_ms();
+        if (a.closing || !open) && asked.is_none() {
+            // The app saves its state before it ends by itself.
+            send(event::CLOSE, 0, 0, 0, 0);
+            flush();
+            asked = Some(now);
+            if a.stream.is_none() {
+                break;
+            }
+        }
+        if asked.is_some_and(|since| now.wrapping_sub(since) > 6000) {
+            break;
+        }
+        process::sleep(if now.wrapping_sub(last) < 500 { 2 } else { 8 });
+    }
+    app().stream = None;
+    for _ in 0..200 {
+        if status != process::STILL_RUNNING {
+            break;
+        }
+        process::sleep(5);
+        status = process::try_waitpid(tid);
+    }
+    if status == process::STILL_RUNNING {
+        process::kill(tid);
+        process::waitpid(tid);
+    }
+    fs::unlink(&endpoint);
+    let a = app();
+    for fd in a.descriptors.drain(..) {
+        fs::close(fd);
+    }
+    println!("AXE_WINDOW_CLOSED {}", status);
+    if asked.is_some() || status == 0 {
+        return Ok(());
+    }
+    Err(if a.failure.is_empty() { format!("The app ended unexpectedly ({status}).") } else { a.failure.clone() })
+}

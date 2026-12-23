@@ -423,6 +423,7 @@ dependencies = [
  "libaxe",
  "libhttp_client",
  "libkeyring",
+ "libsyscall",
  "libtls",
  "libzip",
 ]
