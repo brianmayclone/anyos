@@ -1507,6 +1507,15 @@ pub extern "C" fn anyui_textarea_set_max_length(id: ControlId, max_len: u32) {
 }
 
 #[no_mangle]
+pub extern "C" fn anyui_textarea_keep_selection(id: ControlId, keep: u32) {
+    if let Some(ctrl) = state().controls.iter_mut().find(|c| c.id() == id) {
+        if let Some(area) = as_textarea(ctrl) {
+            area.keeps_selection = keep != 0;
+        }
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn anyui_textarea_set_read_only(id: ControlId, read_only: u32) {
     let st = state();
     if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
@@ -2116,6 +2125,24 @@ pub extern "C" fn anyui_imageview_clear(id: ControlId) {
     }
 }
 
+// ── SegmentedControl ─────────────────────────────────────────────────
+
+/// Set the picture of one segment. `symbol` draws only its shape, in the
+/// colour of the label. A width of 0 removes the picture.
+#[no_mangle]
+pub extern "C" fn anyui_segmented_set_icon(id: ControlId, index: u32, data: *const u32, w: u32, h: u32, symbol: u32) {
+    let count = (w as usize) * (h as usize);
+    if data.is_null() && count != 0 {
+        return;
+    }
+    let pixels = if count == 0 { &[] } else { unsafe { core::slice::from_raw_parts(data, count) } };
+    if let Some(ctrl) = state().controls.iter_mut().find(|c| c.id() == id) {
+        if let Some(control) = control::cast_mut::<controls::segmented::SegmentedControl>(ctrl, ControlKind::SegmentedControl) {
+            control.set_icon(index as usize, pixels, w, h, symbol != 0);
+        }
+    }
+}
+
 // ── IconButton ───────────────────────────────────────────────────────
 
 /// Set pre-rendered icon pixel data for an IconButton.
@@ -2160,6 +2187,17 @@ pub extern "C" fn anyui_iconbutton_set_flat(id: ControlId, flat: u32) {
         {
             ib.flat = flat != 0;
             ib.base_mut().mark_dirty();
+        }
+    }
+}
+
+/// Puts icon and text into the middle of an IconButton wider than both.
+#[no_mangle]
+pub extern "C" fn anyui_iconbutton_set_centered(id: ControlId, centered: u32) {
+    if let Some(ctrl) = state().controls.iter_mut().find(|c| c.id() == id) {
+        if let Some(button) = control::cast_mut::<controls::icon_button::IconButton>(ctrl, ControlKind::IconButton) {
+            button.centered = centered != 0;
+            button.base_mut().mark_dirty();
         }
     }
 }
@@ -2544,8 +2582,10 @@ pub extern "C" fn anyui_datagrid_set_cell_icon(
     let st = state();
     if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
         if let Some(dg) = as_data_grid(ctrl) {
-            if !pixels.is_null() && w > 0 && h > 0 {
-                let count = (w * h) as usize;
+            let count = w as usize * h as usize;
+            if count == 0 {
+                dg.set_cell_icon(row as usize, col as usize, &[], 0, 0);
+            } else if !pixels.is_null() {
                 let slice = unsafe { core::slice::from_raw_parts(pixels, count) };
                 dg.set_cell_icon(row as usize, col as usize, slice, w as u16, h as u16);
             }

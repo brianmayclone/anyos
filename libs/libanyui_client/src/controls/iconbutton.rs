@@ -19,6 +19,11 @@ pub const ICON_REFRESH: u32 = 12;
 leaf_control!(IconButton, KIND_ICON_BUTTON);
 
 impl IconButton {
+    /// Create a handle from a raw control ID (for use in callbacks).
+    pub fn from_id(id: u32) -> Self {
+        Self { ctrl: Control { id } }
+    }
+
     pub fn new(icon_text: &str) -> Self {
         let id =
             (lib().create_control)(KIND_ICON_BUTTON, icon_text.as_ptr(), icon_text.len() as u32);
@@ -60,6 +65,13 @@ impl IconButton {
     /// Use the flatter toolbar-style rendering without a persistent background.
     pub fn set_flat_style(&self, flat: bool) {
         (lib().iconbutton_set_flat)(self.ctrl.id, flat as u32);
+    }
+
+    /// Icon and text in the middle of a button that is wider than both.
+    pub fn set_centered(&self, centered: bool) {
+        if let Some(set) = lib().iconbutton_set_centered {
+            set(self.ctrl.id, centered as u32);
+        }
     }
 
     /// Set which built-in pixel-art icon to display (legacy, use ICON_* constants).

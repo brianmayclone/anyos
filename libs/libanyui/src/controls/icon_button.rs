@@ -6,6 +6,8 @@ pub struct IconButton {
     motion: crate::motion::Interaction,
     pressed: bool,
     pub(crate) flat: bool,
+    /// Icon and text in the middle of a button wider than both.
+    pub(crate) centered: bool,
     /// Pre-rendered ARGB icon pixels (from SVG rasterizer).
     pub(crate) icon_pixels: Vec<u32>,
     pub(crate) icon_w: u32,
@@ -19,6 +21,7 @@ impl IconButton {
             motion: Default::default(),
             pressed: false,
             flat: false,
+            centered: false,
             icon_pixels: Vec::new(),
             icon_w: 0,
             icon_h: 0,
@@ -214,7 +217,13 @@ impl Control for IconButton {
             } else {
                 default_icon_sz
             };
-            let ix = x + h_pad;
+            let mut ix = x + h_pad;
+            if self.centered {
+                let style = &self.text_base.text_style;
+                let size = crate::draw::scale_font(style.font_size);
+                let (tw, _) = crate::draw::measure_text_ex(&self.text_base.text, style.font_id, size);
+                ix = ix.max(x + (w as i32 - iw - icon_text_gap - tw as i32) / 2);
+            }
             let iy = y + (h as i32 - ih) / 2;
 
             if !self.icon_pixels.is_empty() {

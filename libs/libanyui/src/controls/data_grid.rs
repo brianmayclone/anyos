@@ -396,9 +396,17 @@ impl DataGrid {
     }
 
     /// Set an icon (ARGB pixels) for a specific cell. The icon is drawn before the text.
+    /// Without pixels the cell loses its icon.
     pub fn set_cell_icon(&mut self, row: usize, col: usize, pixels: &[u32], w: u16, h: u16) {
         let col_count = self.columns.len().max(1);
         let idx = row * col_count + col;
+        if w == 0 || h == 0 {
+            if let Some(icon) = self.cell_icons.get_mut(idx) {
+                *icon = None;
+                self.base.mark_dirty();
+            }
+            return;
+        }
         // Extend the icons vec if needed
         if idx >= self.cell_icons.len() {
             self.cell_icons.resize_with(idx + 1, || None);

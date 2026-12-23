@@ -1,3 +1,4 @@
+use alloc::vec::Vec;
 use crate::control::{
     prepare_render, Control, ControlBase, ControlKind, EventResponse, TextControlBase,
 };
@@ -5,11 +6,34 @@ use crate::control::{
 pub struct SegmentedControl {
     pub(crate) text_base: TextControlBase,
     hover: crate::motion::Tween,
+    icons: Vec<Option<Icon>>,
+}
+
+/// A picture in front of the label, in physical pixels.
+struct Icon {
+    pixels: Vec<u32>,
+    width: u32,
+    height: u32,
+    /// Only the shape counts, it is drawn in the colour of the label.
+    symbol: bool,
 }
 
 impl SegmentedControl {
     pub fn new(text_base: TextControlBase) -> Self {
-        Self { text_base, hover: Default::default() }
+        Self { text_base, hover: Default::default(), icons: Vec::new() }
+    }
+
+    /// Without pixels the segment loses its picture.
+    pub fn set_icon(&mut self, index: usize, pixels: &[u32], width: u32, height: u32, symbol: bool) {
+        if index >= self.segment_count() {
+            return;
+        }
+        if index >= self.icons.len() {
+            self.icons.resize_with(index + 1, || None);
+        }
+        let used = width != 0 && height != 0 && pixels.len() == width as usize * height as usize;
+        self.icons[index] = used.then(|| Icon { pixels: pixels.to_vec(), width, height, symbol });
+        self.text_base.base.mark_dirty();
     }
 
     fn segment_count(&self) -> usize {
@@ -105,8 +129,34 @@ impl Control for SegmentedControl {
                 );
             }
 
-            // Segment label text
+            // Picture and label, centred together
             let label = self.segment_label(i);
+            let text_color = if ctx.disabled {
+                tc.text_disabled
+            } else if i == active {
+                0xFFFFFFFF
+            } else {
+                tc.text_secondary
+            };
+            let icon = self.icons.get(i).and_then(|icon| icon.as_ref());
+            let icon_space = icon.map_or(0, |icon| {
+                icon.width as i32 + if label.is_empty() { 0 } else { crate::theme::scale_i32(4) }
+            });
+            let draw_icon = |icon: &Icon, ix: i32| {
+                let iy = y + (h as i32 - icon.height as i32) / 2;
+                let opacity = if ctx.disabled { 96 } else { 255 };
+                let tinted: Vec<u32>;
+                let pixels = if icon.symbol {
+                    tinted = icon.pixels.iter().map(|p| p & 0xFF000000 | text_color & 0xFFFFFF).collect();
+                    &tinted
+                } else {
+                    &icon.pixels
+                };
+                super::icon_button::blit_alpha_opacity(surface, ix, iy, icon.width, icon.height, pixels, opacity);
+            };
+            if let (Some(icon), true) = (icon, label.is_empty()) {
+                draw_icon(icon, sx + (sw as i32 - icon.width as i32) / 2);
+            }
             if !label.is_empty() {
                 let logical_fs = if self.text_base.text_style.font_size > 0 {
                     self.text_base.text_style.font_size
@@ -115,15 +165,11 @@ impl Control for SegmentedControl {
                 };
                 let font_size = crate::draw::scale_font(logical_fs);
                 let (tw, _th) = crate::draw::text_size_at(label, font_size);
-                let tx = sx + (sw as i32 - tw as i32) / 2;
+                let tx = sx + (sw as i32 - tw as i32 - icon_space) / 2 + icon_space;
+                if let Some(icon) = icon {
+                    draw_icon(icon, tx - icon_space);
+                }
                 let ty = crate::draw::caption_y(y, h, 0, font_size);
-                let text_color = if ctx.disabled {
-                    tc.text_disabled
-                } else if i == active {
-                    0xFFFFFFFF
-                } else {
-                    tc.text_secondary
-                };
                 crate::draw::draw_text_sized(surface, tx, ty, text_color, label, font_size);
             }
 

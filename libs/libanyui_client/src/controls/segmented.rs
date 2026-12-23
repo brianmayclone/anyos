@@ -4,6 +4,11 @@ use crate::{events, lib, Control, Widget, KIND_SEGMENTED};
 leaf_control!(SegmentedControl, KIND_SEGMENTED);
 
 impl SegmentedControl {
+    /// Create a handle from a raw control ID (for use in callbacks).
+    pub fn from_id(id: u32) -> Self {
+        Self { ctrl: Control { id } }
+    }
+
     /// Create a segmented control. Labels are pipe-separated, e.g. "Tab 1|Tab 2|Tab 3".
     pub fn new(labels: &str) -> Self {
         let id = (lib().create_control)(KIND_SEGMENTED, labels.as_ptr(), labels.len() as u32);
@@ -13,6 +18,15 @@ impl SegmentedControl {
     }
 
     /// Register a callback for when the active segment changes.
+    /// Picture in front of a label, in physical pixels. A symbol gets the
+    /// colour of the label. Without pixels the segment loses its picture.
+    pub fn set_icon(&self, index: u32, pixels: &[u32], w: u32, h: u32, symbol: bool) {
+        assert_eq!(pixels.len(), w as usize * h as usize);
+        if let Some(set) = lib().segmented_set_icon {
+            set(self.ctrl.id, index, pixels.as_ptr(), w, h, symbol as u32);
+        }
+    }
+
     pub fn on_active_changed(&self, mut f: impl FnMut(&SelectionChangedEvent) + 'static) {
         let (thunk, ud) = events::register(move |id, _| {
             let index = Control::from_id(id).get_state();

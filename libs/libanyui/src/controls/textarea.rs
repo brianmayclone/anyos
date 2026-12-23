@@ -1,6 +1,7 @@
 #[path = "textarea_rows.rs"]
 mod layout;
 
+use super::text_columns::{next_char, previous_char};
 use crate::control::{Control, ControlBase, ControlKind, EventResponse, TextControlBase};
 
 pub struct TextArea {
@@ -13,6 +14,8 @@ pub struct TextArea {
     pub(crate) scroll_y: i32,
     /// Maximum text length in bytes (0 = unlimited).
     pub(crate) max_length: usize,
+    /// Selected text stays so without the focus.
+    pub(crate) keeps_selection: bool,
 }
 
 impl TextArea {
@@ -26,6 +29,7 @@ impl TextArea {
             focused: false,
             scroll_y: 0,
             max_length: 0,
+            keeps_selection: false,
         }
     }
 
@@ -56,9 +60,37 @@ impl TextArea {
             None
         };
         let size = crate::draw::scale_font(self.font_size());
+        let font = self.text_base.text_style.font_id;
         layout::rows(&self.text_base.text, width, move |s| {
-            crate::draw::text_width_n_at(s, s.len(), size)
+            crate::draw::measure_text_ex(s, font, size).0
         })
+    }
+
+    /// Width of the first `end` bytes, in the font of the area.
+    fn width(&self, text: &[u8], end: usize, font_size: u16) -> u32 {
+        let end = end.min(text.len());
+        if end == 0 {
+            return 0;
+        }
+        crate::draw::measure_text_ex(&text[..end], self.text_base.text_style.font_id, font_size).0
+    }
+
+    /// Puts bytes at the cursor, in place of what is selected. False if the
+    /// text would become too long.
+    fn insert(&mut self, bytes: &[u8]) -> bool {
+        let (start, end) = self.selection_range();
+        let chosen = end.min(self.text_base.text.len()).saturating_sub(start);
+        if self.max_length > 0 && self.text_base.text.len() - chosen + bytes.len() > self.max_length {
+            return false;
+        }
+        self.delete_selection();
+        let pos = self.cursor_pos.min(self.text_base.text.len());
+        self.text_base.text.splice(pos..pos, bytes.iter().copied());
+        self.cursor_pos = pos + bytes.len();
+        self.sel_anchor = self.cursor_pos;
+        self.ensure_cursor_visible();
+        self.text_base.base.mark_dirty();
+        true
     }
 
     fn line_x(&self, text: &[u8], font_size: u16) -> i32 {
@@ -66,7 +98,7 @@ impl TextArea {
             return crate::theme::scale_i32(8);
         }
         let w = crate::theme::scale(self.text_base.base.w);
-        let free = w.saturating_sub(crate::draw::text_width_n_at(text, text.len(), font_size));
+        let free = w.saturating_sub(self.width(text, text.len(), font_size));
         if self.text_base.base.state == 1 {
             (free / 2) as i32
         } else {
@@ -203,7 +235,7 @@ impl TextArea {
             if start > pos {
                 break;
             }
-            current = (i, pos.min(end) - start);
+            current = (i, chars(&text[start..pos.min(end)]));
             if pos < end {
                 break;
             }
@@ -213,7 +245,12 @@ impl TextArea {
 
     fn line_col_to_pos(&self, line: usize, col: usize) -> usize {
         let (start, end) = self.line_bounds(line);
-        start + col.min(end - start)
+        let line = &self.text_base.text[start..end];
+        let mut at = 0;
+        for _ in 0..col {
+            at = next_char(line, at);
+        }
+        start + at.min(line.len())
     }
 
     fn line_bounds(&self, line: usize) -> (usize, usize) {
@@ -235,7 +272,7 @@ impl TextArea {
         let (start, end) = self.line_bounds(line);
         let line_data = &self.text_base.text[start..end];
         let rel_x = (lx - self.line_x(line_data, font_size)).max(0);
-        start + crate::draw::text_hit_test(line_data, rel_x, font_size)
+        start + crate::text_hit::nearest(line_data, rel_x, |end| self.width(line_data, end, font_size))
     }
 
     fn ensure_cursor_visible(&mut self) {
@@ -297,7 +334,12 @@ impl TextArea {
 }
 
 fn is_word_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
+    b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80
+}
+
+/// Number of UTF-8 characters.
+fn chars(text: &[u8]) -> usize {
+    text.iter().filter(|b| *b & 0xC0 != 0x80).count()
 }
 
 impl Control for TextArea {
@@ -398,12 +440,12 @@ impl Control for TextArea {
                         {
                             let start_col = draw_start.saturating_sub(line_start);
                             let end_col = draw_end.saturating_sub(line_start);
-                            let start_px = crate::draw::text_width_n_at(
+                            let start_px = self.width(
                                 line_data,
                                 start_col.min(line_data.len()),
                                 font_size,
                             ) as i32;
-                            let end_px = crate::draw::text_width_n_at(
+                            let end_px = self.width(
                                 line_data,
                                 end_col.min(line_data.len()),
                                 font_size,
@@ -443,12 +485,12 @@ impl Control for TextArea {
         // Cursor
         if self.focused {
             let cpos = self.cursor_pos.min(text.len());
-            let (cur_line, cur_col) = self.pos_to_line_col(cpos);
+            let (cur_line, _) = self.pos_to_line_col(cpos);
             let (line_start, line_end) = self.line_bounds(cur_line);
             let pad_x = self.line_x(&text[line_start..line_end], font_size);
-            let col_slice = &text[line_start..(line_start + cur_col).min(line_end)];
+            let col_slice = &text[line_start..cpos.clamp(line_start, line_end)];
             let cx_offset =
-                crate::draw::text_width_n_at(col_slice, col_slice.len(), font_size) as i32;
+                self.width(col_slice, col_slice.len(), font_size) as i32;
             let cy = y + pad_y + (cur_line as i32) * lh - scaled_scroll_y;
             let cursor_w = crate::theme::scale(2);
             crate::draw::fill_rect(
@@ -594,25 +636,18 @@ impl Control for TextArea {
                     .into_iter()
                     .filter(|&b| b == b'\n' || b >= 0x20 || b >= 0x80)
                     .collect();
-                if !filtered.is_empty() {
-                    self.delete_selection();
-                    let pos = self.cursor_pos.min(self.text_base.text.len());
-                    let avail = if self.max_length > 0 {
-                        self.max_length.saturating_sub(self.text_base.text.len())
-                    } else {
-                        filtered.len()
-                    };
-                    let to_insert = filtered.len().min(avail);
-                    if to_insert > 0 {
-                        for (i, &b) in filtered[..to_insert].iter().enumerate() {
-                            self.text_base.text.insert(pos + i, b);
-                        }
-                        self.cursor_pos = pos + to_insert;
-                        self.sel_anchor = self.cursor_pos;
-                        self.ensure_cursor_visible();
-                        self.text_base.base.mark_dirty();
-                        return EventResponse::CHANGED;
+                let (start, end) = self.selection_range();
+                let mut length = filtered.len();
+                if self.max_length > 0 {
+                    let rest = self.text_base.text.len().saturating_sub(end - start);
+                    length = length.min(self.max_length.saturating_sub(rest));
+                    // Not half of a character.
+                    while length > 0 && length < filtered.len() && filtered[length] & 0xC0 == 0x80 {
+                        length -= 1;
                     }
+                }
+                if length > 0 && self.insert(&filtered[..length]) {
+                    return EventResponse::CHANGED;
                 }
             }
             return EventResponse::CONSUMED;
@@ -632,14 +667,14 @@ impl Control for TextArea {
                     if ctrl {
                         self.cursor_pos = self.word_left(self.cursor_pos);
                     } else if self.cursor_pos > 0 {
-                        self.cursor_pos -= 1;
+                        self.cursor_pos = previous_char(&self.text_base.text, self.cursor_pos);
                     }
                 }
                 KEY_RIGHT => {
                     if ctrl {
                         self.cursor_pos = self.word_right(self.cursor_pos);
                     } else if self.cursor_pos < self.text_base.text.len() {
-                        self.cursor_pos += 1;
+                        self.cursor_pos = next_char(&self.text_base.text, self.cursor_pos);
                     }
                 }
                 KEY_UP => {
@@ -675,44 +710,20 @@ impl Control for TextArea {
         // inserting a literal "s". Preserve Ctrl+Alt keyboard layout input.
         const MOD_ALT: u32 = 4;
         let alt = modifiers & MOD_ALT != 0;
-        if ctrl != alt && (0x20..0x7f).contains(&char_code) {
+        let typed = char::from_u32(char_code).filter(|c| !c.is_control());
+        if ctrl != alt && typed.is_some() {
             return EventResponse::IGNORED;
         }
 
-        if char_code >= 0x20 && char_code < 0x7F {
-            if self.read_only {
+        if let Some(c) = typed {
+            if self.read_only || !self.insert(c.encode_utf8(&mut [0; 4]).as_bytes()) {
                 return EventResponse::CONSUMED;
             }
-            if self.max_length > 0
-                && !self.has_selection()
-                && self.text_base.text.len() >= self.max_length
-            {
-                return EventResponse::CONSUMED;
-            }
-            self.delete_selection();
-            let ch = char_code as u8;
-            let pos = self.cursor_pos.min(self.text_base.text.len());
-            self.text_base.text.insert(pos, ch);
-            self.cursor_pos = pos + 1;
-            self.sel_anchor = self.cursor_pos;
-            self.ensure_cursor_visible();
-            return EventResponse::CHANGED;
+            EventResponse::CHANGED
         } else if keycode == KEY_ENTER {
-            if self.read_only {
+            if self.read_only || !self.insert(b"\n") {
                 return EventResponse::CONSUMED;
             }
-            if self.max_length > 0
-                && !self.has_selection()
-                && self.text_base.text.len() >= self.max_length
-            {
-                return EventResponse::CONSUMED;
-            }
-            self.delete_selection();
-            let pos = self.cursor_pos.min(self.text_base.text.len());
-            self.text_base.text.insert(pos, b'\n');
-            self.cursor_pos = pos + 1;
-            self.sel_anchor = self.cursor_pos;
-            self.ensure_cursor_visible();
             EventResponse::CHANGED
         } else if keycode == KEY_BACKSPACE {
             if self.read_only {
@@ -724,8 +735,9 @@ impl Control for TextArea {
                 return EventResponse::CHANGED;
             }
             if self.cursor_pos > 0 && !self.text_base.text.is_empty() {
-                self.cursor_pos -= 1;
-                self.text_base.text.remove(self.cursor_pos);
+                let end = self.cursor_pos.min(self.text_base.text.len());
+                self.cursor_pos = previous_char(&self.text_base.text, end);
+                self.text_base.text.drain(self.cursor_pos..end);
                 self.sel_anchor = self.cursor_pos;
                 self.ensure_cursor_visible();
                 EventResponse::CHANGED
@@ -742,7 +754,8 @@ impl Control for TextArea {
                 return EventResponse::CHANGED;
             }
             if self.cursor_pos < self.text_base.text.len() {
-                self.text_base.text.remove(self.cursor_pos);
+                let end = next_char(&self.text_base.text, self.cursor_pos);
+                self.text_base.text.drain(self.cursor_pos..end);
                 self.sel_anchor = self.cursor_pos;
                 self.ensure_cursor_visible();
                 EventResponse::CHANGED
@@ -756,7 +769,7 @@ impl Control for TextArea {
                 let (start, _) = self.selection_range();
                 self.cursor_pos = start;
             } else if self.cursor_pos > 0 {
-                self.cursor_pos -= 1;
+                self.cursor_pos = previous_char(&self.text_base.text, self.cursor_pos);
             }
             if !shift {
                 self.sel_anchor = self.cursor_pos;
@@ -771,7 +784,7 @@ impl Control for TextArea {
                 let (_, end) = self.selection_range();
                 self.cursor_pos = end;
             } else if self.cursor_pos < self.text_base.text.len() {
-                self.cursor_pos += 1;
+                self.cursor_pos = next_char(&self.text_base.text, self.cursor_pos);
             }
             if !shift {
                 self.sel_anchor = self.cursor_pos;
@@ -844,7 +857,9 @@ impl Control for TextArea {
         self.focused = false;
         self.text_base.base.focused = false;
         self.dragging = false;
-        self.sel_anchor = self.cursor_pos;
+        if !self.keeps_selection {
+            self.sel_anchor = self.cursor_pos;
+        }
         self.text_base.base.mark_dirty();
     }
 }

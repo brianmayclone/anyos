@@ -4,6 +4,11 @@ use crate::{events, lib, Control, Widget, KIND_TEXT_AREA};
 leaf_control!(TextArea, KIND_TEXT_AREA);
 
 impl TextArea {
+    /// Create a handle from a raw control ID (for use in callbacks).
+    pub fn from_id(id: u32) -> Self {
+        Self { ctrl: Control { id } }
+    }
+
     pub fn new() -> Self {
         let id = (lib().create_control)(KIND_TEXT_AREA, core::ptr::null(), 0);
         Self {
@@ -29,6 +34,13 @@ impl TextArea {
 
     pub fn set_selection(&self, start: u32, end: u32) {
         (lib().textarea_set_selection)(self.ctrl.id, start, end);
+    }
+
+    /// Selected text stays so while another control has the focus.
+    pub fn keep_selection(&self, keep: bool) {
+        if let Some(set) = lib().textarea_keep_selection {
+            set(self.ctrl.id, keep as u32);
+        }
     }
 
     pub fn selection(&self) -> Option<(u32, u32)> {

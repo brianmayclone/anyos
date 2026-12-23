@@ -82,6 +82,7 @@ EXPORTS
     anyui_textarea_get_cursor
     anyui_textarea_set_selection
     anyui_textarea_get_selection
+    anyui_textarea_keep_selection
     anyui_textarea_set_max_length
     anyui_richtext_set_text
     anyui_richtext_set_html
@@ -270,6 +271,8 @@ anyui_marshal_set_text
     anyui_datagrid_set_manual_sort
     anyui_datagrid_get_sort
     anyui_datagrid_set_disclosure
+    anyui_segmented_set_icon
+    anyui_iconbutton_set_centered
     anyui_datagrid_take_toggled
     anyui_datagrid_set_row_selected
     anyui_datagrid_get_click_col
