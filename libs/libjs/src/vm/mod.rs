@@ -4407,6 +4407,13 @@ impl Vm {
                 Op::NewRegExp(pattern_idx, flags_idx) => {
                     let pattern = self.get_const_string(frame_idx, pattern_idx);
                     let flags = self.get_const_string(frame_idx, flags_idx);
+                    if let Err(message) = native_regexp::check(self, &pattern, &flags) {
+                        let error = self.make_syntax_error(&message);
+                        if !self.handle_exception(error) {
+                            return JsValue::Undefined;
+                        }
+                        continue;
+                    }
                     let regexp = native_regexp::create_regexp_object(self, &pattern, &flags);
                     regexp.push_to(&mut self.stack);
                 }

@@ -28,14 +28,14 @@ pub(super) type Patterns = BTreeMap<String, Vec<(String, Rc<Regex>)>>;
 /// Sources to remember. Pages that build expressions from data start over.
 const PATTERN_LIMIT: usize = 1024;
 
-fn compile(vm: &Vm, pattern: &str, flags: &str) -> Option<Rc<Regex>> {
+fn compile(vm: &Vm, pattern: &str, flags: &str) -> Result<Rc<Regex>, String> {
     let mut patterns = vm.patterns.borrow_mut();
     if let Some(known) = patterns.get(pattern) {
         if let Some((_, regex)) = known.iter().find(|(other, _)| other == flags) {
-            return Some(regex.clone());
+            return Ok(regex.clone());
         }
     }
-    let regex = Rc::new(Regex::new(pattern, flags).ok()?);
+    let regex = Rc::new(Regex::new(pattern, flags)?);
     if patterns.len() >= PATTERN_LIMIT {
         patterns.clear();
     }
@@ -43,13 +43,18 @@ fn compile(vm: &Vm, pattern: &str, flags: &str) -> Option<Rc<Regex>> {
         .entry(String::from(pattern))
         .or_default()
         .push((String::from(flags), regex.clone()));
-    Some(regex)
+    Ok(regex)
+}
+
+/// The message of the SyntaxError for a wrong literal.
+pub fn check(vm: &Vm, pattern: &str, flags: &str) -> Result<(), String> {
+    compile(vm, pattern, flags).map(|_| ())
 }
 
 /// Create a RegExp object from pattern and flags strings.
 pub fn create_regexp_object(vm: &Vm, pattern: &str, flags: &str) -> JsValue {
     // An expression with an error matches the empty string.
-    let Some(regex) = compile(vm, pattern, flags).or_else(|| compile(vm, "(?:)", "")) else {
+    let Ok(regex) = compile(vm, pattern, flags).or_else(|_| compile(vm, "(?:)", "")) else {
         return JsValue::Undefined;
     };
 
@@ -438,6 +443,11 @@ pub fn regexp_constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         (None, Some(regex)) => flag_text(regex),
         (None, None) => String::new(),
     };
+    if let Err(message) = check(vm, &pattern, &flags) {
+        let error = vm.make_syntax_error(&message);
+        vm.throw_native(error);
+        return JsValue::Undefined;
+    }
     create_regexp_object(vm, &pattern, &flags)
 }
 
@@ -488,7 +498,7 @@ pub fn string_match(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     let regex = match get_regex(&arg) {
         Some(regex) => regex,
-        None => match compile(vm, &arg.to_js_string(), "") {
+        None => match compile(vm, &arg.to_js_string(), "").ok() {
             Some(regex) => regex,
             None => return JsValue::Null,
         },
@@ -535,7 +545,7 @@ fn search(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             get_regex(&arg)
         }
         _ => {
-            compile(vm, &arg.to_js_string(), "")
+            compile(vm, &arg.to_js_string(), "").ok()
         }
     };
 
@@ -759,7 +769,7 @@ fn match_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             get_regex(&arg)
         }
         _ => {
-            compile(vm, &arg.to_js_string(), "g")
+            compile(vm, &arg.to_js_string(), "g").ok()
         }
     };
 

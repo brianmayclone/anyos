@@ -333,3 +333,15 @@ fn jumps_release_what_the_loops_they_leave_hold() {
     check("a:for(const x of [1,2]){for(const y of [1]){x;continue a}}", "undefined");
     check("a:{5;break a}7", "7");
 }
+
+#[test]
+fn regular_expressions_know_every_unicode_property() {
+    check(r"const r=/([^\p{White_Space}\p{Pattern_Syntax}]*)/yu;r.lastIndex=1;r.exec('{appName}, x')[1]", "appName");
+    check(r"[/\p{Pat_Syn}/u.test('a'),/\p{Pat_Syn}/u.test('{'),/\p{Pat_WS}/u.test('\u200e'),/\p{XIDS}/u.test('ä')].join()", "false,true,true,true");
+    check(r"[/^\p{sc=Yiii}$/u.test('\ua000'),/^\p{scx=Cherokee}$/u.test('Ꭰ'),/^\p{Script=Zinh}$/u.test('\u0301')].join()", "true,true,true");
+    check(r"[/^\p{ASCII}+$/u.test('abc'),/\p{Cased}/u.test('1'),/\p{Join_C}/u.test('\u200d')].join()", "true,false,true");
+    check(r"try{/\p{Nonsense}/u.test('a');'none'}catch(e){e.name}", "SyntaxError");
+    check(r"try{/\p{Script=Pattern_Syntax}/u;'none'}catch(e){e.name}", "SyntaxError");
+    check(r"try{new RegExp('\\p{Nonsense}','u');'none'}catch(e){e.name}", "SyntaxError");
+    check(r"/\p{x}/.test('p{x}')", "true");
+}
