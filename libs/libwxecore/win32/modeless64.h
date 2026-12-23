@@ -58,6 +58,7 @@ uintptr_t WIN(DefDlgProcA, 16) DefDlgProcA(uintptr_t h, u32 m, uintptr_t w, uint
     return modeless_proc(h, m, w, l);
 }
 
+int AdjustWindowRectEx(int *, u32, int, u32);
 static u16 dialog_atom(void) {
     static u16 atom;
     static u32 guard;
@@ -119,6 +120,15 @@ static uintptr_t build_dialog(uintptr_t instance, Template *t, uintptr_t parent,
     if (width > 4096 || height > 4096) {
         free(t);
         return fail(87);
+    }
+    // The template describes the client area. Overlapped windows with a
+    // caption are created by their outer size, popups by the client size.
+    if ((f->style & 0xc0c00000u) == 0x00c00000u) {
+        int r[4] = {0, 0, width, height};
+        if (AdjustWindowRectEx(r, f->style, 0, f->extended)) {
+            width = r[2] - r[0];
+            height = r[3] - r[1];
+        }
     }
     uintptr_t atom = *f->class_name ? (uintptr_t)f->class_name : dialog_atom();
     uintptr_t h = atom ? CreateWindowExW(f->extended, atom, f->title, f->style,

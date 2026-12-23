@@ -10,6 +10,18 @@ LLVM and runs both programs from the guest terminal.
 * `MessageBoxA` and `MessageBoxW` start a native `wxeui` dialog and wait
   for its Win32 button ID. The guest test checks Yes and Cancel with Enter
   and Escape. The helper accepts button groups 0 through 6.
+* The menu of a PE32+ window appears in the menu bar of the desktop, not
+  inside the window. `CreateWindowEx`, the window class and `SetMenu` set
+  it. In the idle time after an input the program receives `WM_INITMENU` and
+  `WM_INITMENUPOPUP`; the menu is sent again when something changed. A choice
+  arrives as `WM_COMMAND`. Windows without a menu keep the menu of the desktop.
+  Owner-drawn items, bitmaps and `TrackPopupMenu` are not supported yet.
+* `TaskDialog` and `TaskDialogIndirect` (PE32+) show icon, texts, custom and
+  common buttons, command links, radio buttons, a check box and a progress
+  bar. Links are shown as text.
+* `UIRibbonFramework` (PE32+) reads compiled ribbon markup and shows tabs,
+  groups, buttons and the file menu. Galleries, spinners, combo boxes and
+  contextual tabs are not drawn.
 * Each Windows UI thread can own up to 32 top-level windows. Each window
   has its own native host and shared surface. The Windows UI thread calls
   the generated USER32 exports.

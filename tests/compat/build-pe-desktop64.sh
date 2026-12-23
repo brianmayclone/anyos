@@ -9,10 +9,12 @@ library() {
     printf '%s\n' "LIBRARY $dll.dll" EXPORTS "$@" >"$work/$dll.def"
     llvm-dlltool -m i386:x86-64 -d "$work/$dll.def" -l "$work/$dll.lib"
 }
-library kernel32 ExitProcess GetTickCount
+library kernel32 ExitProcess GetTickCount Sleep
 library ole32 CoInitializeEx CoCreateInstance CoSetProxyBlanket
 library oleaut32 SysAllocString SysFreeString
-library user32 SendMessageW PostMessageW IsWindow
+library user32 SendMessageW PostMessageW IsWindow RegisterClassExW CreateWindowExW DefWindowProcW DestroyWindow \
+    ShowWindow GetClientRect PeekMessageW DispatchMessageW CreateMenu CreatePopupMenu GetMenu GetSubMenu AppendMenuW \
+    SetMenu IsMenu CreateDialogIndirectParamW MapDialogRect
 library comctl32 TaskDialogIndirect
 library ucrtbase memcpy memset strpbrk strtok wcspbrk strcmp _itoa mbstowcs hypot expm1 log1p erf rint \
     fopen_s fwrite fflush fclose _fileno remove _filelength _chsize_s

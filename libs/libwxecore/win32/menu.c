@@ -377,6 +377,90 @@ int WIN(DrawMenuBar, 4) DrawMenuBar(uintptr_t h) {
 }
 
 #ifdef _M_X64
+// What the menu bar of the desktop shows, in its own format: "MENU", number of
+// menus, then per menu its name, number of items and each item with number,
+// flags and text. Bits 8 to 11 of the flags hold the depth of a submenu.
+typedef struct { uint8_t *p; u32 at, room; } Out;
+static void put32(Out *o, u32 at, u32 v) {
+    for (u32 i = 0; i < 4 && at + 4 <= o->room; ++i) o->p[at + i] = (uint8_t)(v >> i * 8);
+}
+static void number(Out *o, u32 v) { put32(o, o->at, v); o->at += 4; }
+static void label(Out *o, const u16 *s) {
+    u32 start = o->at, n = 0;
+    uint8_t *to = o->p + start + 4;
+    while (*s && n < 240) {
+        if (*s == '&' && *++s != '&') continue; // access key
+        u32 c = *s++;
+        if (c >= 0xd800 && c < 0xdc00 && (*s & 0xfc00) == 0xdc00) c = 0x10000 + ((c - 0xd800) << 10) + (*s++ - 0xdc00u);
+        else if (c >= 0xd800 && c < 0xe000) c = 0xfffd;
+        if (c < 0x80) to[n++] = (uint8_t)c;
+        else {
+            u32 more = c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
+            static const uint8_t lead[] = {0, 0xc0, 0xe0, 0xf0};
+            to[n++] = (uint8_t)(lead[more] | c >> 6 * more);
+            while (more--) to[n++] = (uint8_t)(0x80 | (c >> 6 * more & 63));
+        }
+    }
+    number(o, n);
+    o->at += n;
+    while (o->at & 3) o->p[o->at++] = 0;
+}
+// The number of an item keeps clear of the numbers that the desktop uses.
+static u32 items(Out *o, const Entry *e, u32 depth, u32 n) {
+    int line = 0; // only between items
+    u32 first = n;
+    for (; e && n < 500 && o->at + 600 < o->room; e = e->next) {
+        if (e->type & 0x800) {
+            line = n > first;
+            continue;
+        }
+        if (!e->text || !*e->text) continue;
+        if (line) {
+            number(o, 0);
+            number(o, 2 | depth << 8);
+            number(o, 0);
+            ++n;
+            line = 0;
+        }
+        int sub = e->submenu && depth < 15;
+        number(o, 0x10000 | (e->id & 0xffff));
+        number(o, (e->state & 3 ? 1 : 0) | (e->state & 8 ? 4 : 0) | (sub ? 8 : 0) | depth << 8);
+        label(o, e->text);
+        ++n;
+        if (sub) n = items(o, menus[e->submenu & 255].items, depth + 1, n);
+    }
+    return n;
+}
+u32 wxe_menu_describe(uintptr_t h, uint8_t *out, u32 room) {
+    Out o = {out, 0, room};
+    u32 count = 0;
+    Menu *m = lock_menu(h);
+    if (!m) return 0;
+    number(&o, 0x4d454e55);
+    number(&o, 0);
+    for (const Entry *e = m->items; e && count < 31 && o.at + 1200 < room; e = e->next) {
+        if ((e->type & 0x800) || !e->text || !*e->text) continue;
+        label(&o, e->text);
+        u32 at = o.at;
+        number(&o, 0);
+        Entry alone = *e; // a command in the bar itself
+        alone.next = NULL;
+        put32(&o, at, items(&o, e->submenu ? menus[e->submenu & 255].items : &alone, 0, 0));
+        ++count;
+    }
+    leave_tree();
+    put32(&o, 4, count);
+    return count ? o.at : 0;
+}
+// The popup at a position, 0 for a command, -1 after the last one.
+uintptr_t wxe_menu_popup(uintptr_t h, u32 index) {
+    Menu *m = lock_menu(h);
+    if (!m) return UINTPTR_MAX;
+    Entry *e = *find_item(m, index, 1);
+    uintptr_t popup = e ? e->submenu : UINTPTR_MAX;
+    leave_tree();
+    return popup;
+}
 #include "menu_info64.h"
 u32 wxe_menu_count(void) {
     u32 count = 0;

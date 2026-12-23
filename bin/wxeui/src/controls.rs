@@ -162,6 +162,8 @@ pub struct Controls {
     tools: Vec<Tool>,
     parent: u32,
     title: String,
+    /// The window reports what is chosen in its menu.
+    menu: bool,
     control_base: u32,
     next_child: u32,
     radio_click: Rc<Cell<u32>>,
@@ -201,6 +203,7 @@ impl Controls {
             tools: Vec::new(),
             parent,
             title: String::from(title),
+            menu: false,
             control_base,
             next_child: 0,
             radio_click: Rc::new(Cell::new(0)),
@@ -530,6 +533,22 @@ impl Controls {
                     return None;
                 }
                 self.progress = next;
+            }
+            return Some(1);
+        }
+        if op == WINDOW_MENU && target == self.parent {
+            let bytes = cmd.read_bytes(&mut self.buf)?;
+            // Without menus the desktop shows its own menu for the program.
+            const EMPTY: [u8; 8] = [0x55, 0x4e, 0x45, 0x4d, 0, 0, 0, 0];
+            let menu = ui::MenuBar::set(win.id(), if bytes.is_empty() { &EMPTY } else { bytes });
+            if !self.menu {
+                self.menu = true;
+                let window = self.parent;
+                menu.on_item(move |e| {
+                    if e.item_id >> 16 == 1 {
+                        surface.push_to(window, WM_COMMAND, e.item_id & 0xffff, 0);
+                    }
+                });
             }
             return Some(1);
         }

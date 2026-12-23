@@ -44,6 +44,7 @@ typedef struct {
     uintptr_t image;
     int image_owned; // loaded from a dialog template
     uintptr_t dialog_font;
+    u32 menu_hash; // of the menu that the desktop shows
 } Window64;
 static Window64 bindings[WINDOWS];
 static u32 pending_lists;
@@ -183,6 +184,7 @@ struct WindowStore **wxe_window_store_lock(uintptr_t hwnd) {
 
 void wxe_window_store_unlock(void) { leave(); }
 
+static void class_menu(uintptr_t h);
 static void release_binding(Window64 *b) {
     power_release_window(b->h);
     device_release_window(b->h);
@@ -196,6 +198,8 @@ static void release_binding(Window64 *b) {
     if (clipboard_owner == b->h) clipboard_owner = 0;
     if (b->system_menu)
         DestroyMenu(b->system_menu);
+    if (!child_parent(b) && IsMenu(b->id))
+        DestroyMenu(b->id);
     if (b->dialog_font)
         DeleteObject(b->dialog_font);
     if (b->image_owned)
@@ -502,12 +506,13 @@ static u32 create_binding(uintptr_t h, const uintptr_t *create, uintptr_t *icon)
         ++next_serial;
     u32 serial = next_serial;
     *b = (Window64){.h = h, .proc = proc, .instance = create[1], .parent = create[3],
-                    .id = style & 0x40000000 ? create[2] : 0, .style = style,
+                    .id = create[2], .style = style, // a menu for a top-level window
                     .child_of = style & 0x40000000 ? create[3] : 0,
                     .extended = (u32)create[9], .tid = me(), .serial = serial,
                     .scroll = {{.max = 100}, {.max = 100}, {0}},
                     .size = size, .extra = extra};
     leave();
+    if (!(style & 0x40000000) && !create[2]) class_menu(h);
     return serial;
 }
 

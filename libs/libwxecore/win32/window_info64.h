@@ -22,6 +22,7 @@ int WIN(SetMenu, 8) SetMenu(uintptr_t h, uintptr_t menu) {
     if (root) b->id = menu;
     leave();
     if (!root) return fail(b ? 1436 : 1400); // ERROR_CHILD_WINDOW_MENU
+    menu_input(0);
     InvalidateRect(h, NULL, 0);
     return 1;
 }

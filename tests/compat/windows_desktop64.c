@@ -146,9 +146,60 @@ static U dialog(void) {
     if ((seen & 0x800001e5u) != 0x1e5u) return 45;
     return IsWindow(window) ? 46 : 0;
 }
+typedef struct { U size, style; H (*proc)(H, U, H, H); int extra[2]; H instance, icon, cursor, back; const W *menu, *name; H small; } Class;
+typedef struct { H h; U m; H w, l; U time; int x, y; } Message;
+IMPORT W RegisterClassExW(const Class *);
+IMPORT H CreateWindowExW(U, const W *, const W *, U, int, int, int, int, H, H, H, void *);
+IMPORT H DefWindowProcW(H, U, H, H);
+IMPORT int DestroyWindow(H), ShowWindow(H, int), GetClientRect(H, int *), PeekMessageW(Message *, H, U, U, U);
+IMPORT H DispatchMessageW(const Message *);
+IMPORT H CreateMenu(void), CreatePopupMenu(void), GetMenu(H), GetSubMenu(H, int);
+IMPORT int AppendMenuW(H, U, H, const W *), SetMenu(H, H), IsMenu(H);
+IMPORT H CreateDialogIndirectParamW(H, const void *, H, intptr_t (*)(H, U, H, H), H);
+IMPORT int MapDialogRect(H, int *);
+IMPORT void Sleep(U);
+static H opened, bar, popup;
+static U told;
+static H menu_proc(H h, U m, H w, H l) {
+    if (m == 1) opened = GetMenu(h); // already there in WM_CREATE
+    if (m == 0x116 && w == bar) told |= 1;
+    if (m == 0x117 && w == popup && !(l & 0xffff)) told |= 2;
+    return DefWindowProcW(h, m, w, l);
+}
+static void pump(U ms) {
+    Message m;
+    for (U start = GetTickCount(); GetTickCount() - start < ms; Sleep(1))
+        while (PeekMessageW(&m, 0, 0, 0, 1)) DispatchMessageW(&m);
+}
+static intptr_t dialog_message(H h, U m, H w, H l) { return (void)h, (void)w, (void)l, m == 0x110; }
+static U menus(void) {
+    Class c = {.size = sizeof c, .proc = menu_proc, .name = L"WxeMenuProbe"};
+    if (!RegisterClassExW(&c)) return 50;
+    bar = CreateMenu();
+    popup = CreatePopupMenu();
+    if (!AppendMenuW(popup, 0, 100, L"&Open\tCtrl+O") || !AppendMenuW(popup, 0x800, 0, NULL) ||
+        !AppendMenuW(popup, 9, 101, L"Gr\u00f6\u00dfe && more") || !AppendMenuW(bar, 0x10, popup, L"&File")) return 51;
+    H h = CreateWindowExW(0, c.name, L"Menu probe", 0x00cf0000, 40, 60, 400, 300, 0, bar, 0, NULL);
+    if (!h || opened != bar || GetMenu(h) != bar || GetSubMenu(bar, 0) != popup) return 52;
+    ShowWindow(h, 5);
+    pump(600);
+    if (told != 3) return 53;
+    if (!SetMenu(h, 0) || GetMenu(h) || !IsMenu(bar) || !SetMenu(h, bar)) return 54;
+    pump(300);
+    if (!DestroyWindow(h) || IsMenu(bar) || IsMenu(popup)) return 55; // the window owns its menu
+    // A dialog with a caption but without WS_POPUP: the template is the client.
+    static const struct { U style, extended; W count; short x, y, w, h; W menu, class, title; } __attribute__((packed, aligned(4)))
+        shape = {.style = 0x00c80080, .x = 10, .y = 10, .w = 200, .h = 80};
+    H d = CreateDialogIndirectParamW(0, &shape, 0, dialog_message, 0);
+    int client[4], units[4] = {0, 0, 200, 80};
+    if (!d || !GetClientRect(d, client) || !MapDialogRect(d, units)) return 56;
+    if (client[2] != units[2] || client[3] != units[3]) return 57;
+    return DestroyWindow(d) ? 0 : 58;
+}
 void mainCRTStartup(void) {
     U bad = runtime();
     if (!bad) bad = management();
     if (!bad) bad = dialog();
+    if (!bad) bad = menus();
     ExitProcess(bad);
 }

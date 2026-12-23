@@ -2200,6 +2200,9 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
 }
 extern u32 wxe_view_observers;
 void wxe_view_poll(u32 thread, u32 ticks);
+#ifdef _M_X64
+#include "menubar64.h"
+#endif
 static int peek_filtered(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 modal) {
     if (!out)
         return fail(87);
@@ -2216,10 +2219,15 @@ static int peek_filtered(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 fl
             poll_native(0);
             if (!find(out, h, low, high, flags, flags >> 16, 0, modal) &&
                 !(stage_user_timer(h, low, high, flags >> 16) &&
-                  find(out, h, low, high, flags, flags >> 16, 0, modal)))
+                  find(out, h, low, high, flags, flags >> 16, 0, modal))) {
+#ifdef _M_X64
+                refresh_menus();
+#endif
                 return 0;
+            }
         }
 #ifdef _M_X64
+        menu_input(out->msg);
         if (input_refused(out, flags & 1)) {
             if (flags & 1)
                 continue;

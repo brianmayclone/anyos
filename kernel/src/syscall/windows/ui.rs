@@ -794,6 +794,13 @@ fn command(s: WindowState, surface: &Surface, nr: u32, regs: &SyscallRegs) -> Op
             }
             send(nr, &[state, b as u32], "")
         }
+        WINDOW_MENU if target == s.shm => {
+            if a == 0 {
+                return send(nr, &[0], "");
+            }
+            let bytes = helpers::copy_user_bytes(b, usize::try_from(a).ok()?, TEXT_CAP)?;
+            request_bytes(surface, target, nr, &[a as u32], &bytes).map(u64::from)
+        }
         WINDOW_ICON if target == s.shm => {
             if a == 0 && b == 0 && c == 0 {
                 return send(nr, &[0, 0], "");

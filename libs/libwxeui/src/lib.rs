@@ -146,7 +146,10 @@ pub const VENUS_INSTANCE: u32 = 0x0187;
 /// Subscribe with cursor zero, then fetch one native USB change at a time.
 /// The return value is the next cursor. A zero return denotes an error.
 pub const DEVICE_CHANGE: u32 = 0x0188;
-pub const LAST_SERVICE: u32 = DEVICE_CHANGE;
+/// The menu of a window for the menu bar of the desktop: size and bytes in
+/// the format of `MenuBarBuilder`, size 0 removes it.
+pub const WINDOW_MENU: u32 = 0x0189;
+pub const LAST_SERVICE: u32 = WINDOW_MENU;
 /// One parent index, size and offset pairs (absolute and relative), opacity
 /// and an optional solid ARGB brush. All coordinates use IEEE-754 binary32.
 pub const SPRITE_BYTES: usize = 44;

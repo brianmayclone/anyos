@@ -54,7 +54,7 @@ together. The [PE32 runtime](pe32.md) can start selected x86 installers.
 | Application | Directory on C | Current coverage |
 | --- | --- | --- |
 | GIMP 2.10.34 | `GIMP` or `Program Files/GIMP 2` | `wxe gimp --version` runs the console executable. The GUI reads `gimprc` and stops at Pango's DirectWrite initialization. |
-| Geekbench 7.1.2 | `Geekbench` or `Program Files/Geekbench 7` | `wxe geekbench` checks for the required x64 `MSVCP140.dll` and `VCRUNTIME140_1.dll` beside the executable or in System32. The C++ runtime and Windows API support are still incomplete. |
+| Geekbench 7.1.2 | `Geekbench` or `Program Files/Geekbench 7` | `wxe geekbench` checks for the required x64 `MSVCP140.dll` and `VCRUNTIME140_1.dll` beside the executable or in System32. The desktop program `Geekbench 7.exe` (start it with `wxe run`) shows its windows, menu and dialogs. A benchmark run is unverified, see #2243. |
 
 `wxe geekbench --cpu` requests a CPU run. The free edition can publish
 results and system information to Geekbench Browser automatically.
