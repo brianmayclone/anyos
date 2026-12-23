@@ -246,7 +246,7 @@ static void file_unmap(void *context)
 	ak_up(guard);
 }
 static const struct ak_file_ops file_ops = {
-	file_hold, file_close, file_ioctl, file_read, file_seek, file_poll, file_mmap, file_fault, file_unmap,
+	file_hold, file_close, file_ioctl, file_read, file_seek, file_poll, file_mmap, file_fault, file_unmap, NULL,
 };
 static int64_t file_open(void *context, int flags, void **file)
 {

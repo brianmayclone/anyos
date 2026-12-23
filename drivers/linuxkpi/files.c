@@ -372,7 +372,7 @@ void lkpi_unmap_mapping_range(void *object, loff_t const start, loff_t const byt
 }
 
 static const struct ak_file_ops program_ops = {
-	do_hold, do_close, do_ioctl, do_read, do_seek, do_poll, do_mmap, do_fault, do_unmap,
+	do_hold, do_close, do_ioctl, do_read, do_seek, do_poll, do_mmap, do_fault, do_unmap, NULL,
 };
 
 /* ---- device files ----

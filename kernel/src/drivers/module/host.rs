@@ -3,19 +3,21 @@
 //!
 //! - `driver-development` with "1" allows to load and unload drivers.
 //! - `driver` and `driver-name` are one driver to start with the system.
+//! - `driver-program` is a Linux program that uses the driver. It starts when
+//!   the driver runs. When it ends, the test ends as well.
 //! - `driver-port` is an I/O port, as two bytes. The kernel writes a line to it
 //!   for every loaded or unloaded driver, so that a debugger finds the code,
 //!   and for a crash. A byte read from it is a request of the host, 0 is none.
 //!
 //! Software in the guest cannot do any of that, and there is no such host on
 //! real hardware, where these ports may belong to another device.
-use super::{live, services};
+use super::{live, program, services};
 use crate::arch::x86::{
     idt::InterruptFrame,
     port::{inb, outb, outw},
 };
-use alloc::{format, string::String, vec::Vec};
-use core::sync::atomic::{AtomicU16, Ordering::Relaxed};
+use alloc::{boxed::Box, format, string::String, vec::Vec};
+use core::sync::atomic::{AtomicBool, AtomicU16, Ordering::Relaxed};
 
 const SELECT: u16 = 0x510;
 const DATA: u16 = 0x511;
@@ -25,6 +27,8 @@ const LARGEST: usize = 64 << 20;
 const FINISH: u8 = 1;
 
 static PORT: AtomicU16 = AtomicU16::new(0);
+/// Programs can be started.
+static READY: AtomicBool = AtomicBool::new(false);
 
 fn select(item: u16) {
     unsafe { outw(SELECT, item) }
@@ -94,6 +98,10 @@ pub(super) fn driver() -> Option<(String, Vec<u8>)> {
     Some((name, file("driver")?))
 }
 
+pub fn ready() {
+    READY.store(true, Relaxed);
+}
+
 fn tell(line: &str) {
     let port = PORT.load(Relaxed);
     if port != 0 {
@@ -143,14 +151,25 @@ pub fn panicked() {
 /// driver's exit is known before the machine is switched off.
 pub(super) fn follow(name: String) {
     if PORT.load(Relaxed) != 0 {
-        let name: &'static String = alloc::boxed::Box::leak(alloc::boxed::Box::new(name));
-        services::thread(wait, name);
+        let test: &'static Test = Box::leak(Box::new(Test { name, program: file("driver-program") }));
+        services::thread(wait, test);
     }
 }
-fn wait(name: usize) {
-    // SAFETY: `follow` passes a string that is never freed.
-    let name = unsafe { &*(name as *const String) };
-    while live::alive(name) && unsafe { inb(PORT.load(Relaxed)) } != FINISH {
+struct Test {
+    name: String,
+    program: Option<Vec<u8>>,
+}
+fn finish() -> bool {
+    unsafe { inb(PORT.load(Relaxed)) == FINISH }
+}
+fn wait(test: usize) {
+    // SAFETY: `follow` passes a test that is never freed.
+    let Test { name, program } = unsafe { &*(test as *const Test) };
+    while live::alive(name) && !finish() {
+        if let Some(program) = program.as_ref().filter(|_| READY.load(Relaxed) && live::running(name)) {
+            program::run(program, finish);
+            break;
+        }
         services::ak_sleep_us(50_000);
     }
     let code = live::unload(name);

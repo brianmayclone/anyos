@@ -21,22 +21,30 @@ use core::{
     sync::atomic::{AtomicU32, AtomicUsize, Ordering},
 };
 
+type Transfer = extern "C" fn(*mut c_void, u64, usize, i32) -> i64;
 /// `struct ak_file_ops`
 #[repr(C)]
 pub struct Ops {
-    hold: extern "C" fn(*mut c_void),
+    hold: Option<extern "C" fn(*mut c_void)>,
     close: extern "C" fn(*mut c_void),
-    ioctl: extern "C" fn(*mut c_void, u32, u64, i32) -> i64,
-    read: extern "C" fn(*mut c_void, u64, usize, i32) -> i64,
-    seek: extern "C" fn(*mut c_void, i64, i32) -> i64,
-    poll: extern "C" fn(*mut c_void) -> u32,
-    mmap: extern "C" fn(*mut c_void, *const Area, u64, u64, u32, *mut *mut c_void) -> i64,
-    fault: extern "C" fn(*mut c_void, u64) -> i32,
-    unmap: extern "C" fn(*mut c_void),
+    ioctl: Option<extern "C" fn(*mut c_void, u32, u64, i32) -> i64>,
+    read: Option<Transfer>,
+    seek: Option<extern "C" fn(*mut c_void, i64, i32) -> i64>,
+    poll: Option<extern "C" fn(*mut c_void) -> u32>,
+    mmap: Option<extern "C" fn(*mut c_void, *const Area, u64, u64, u32, *mut *mut c_void) -> i64>,
+    fault: Option<extern "C" fn(*mut c_void, u64) -> i32>,
+    unmap: Option<Close>,
+    write: Option<Transfer>,
 }
 type Open = extern "C" fn(*mut c_void, i32, *mut *mut c_void) -> i64;
 
+const EBADF: i64 = -9;
 const ENODEV: i64 = -19;
+const EINVAL: i64 = -22;
+const ENOTTY: i64 = -25;
+const ESPIPE: i64 = -29;
+/// POLLIN and POLLOUT with their variants for normal data
+const POLL_ALWAYS: u32 = 0x145;
 const EMFILE: i64 = -24;
 
 // ---- names ----
@@ -105,6 +113,7 @@ struct File {
     refs: usize,
     ops: &'static Ops,
     file: usize,
+    access: i32,
     device: Option<Arc<Device>>,
     code: Use,
 }
@@ -136,13 +145,15 @@ pub struct Held {
     id: u32,
     ops: &'static Ops,
     file: usize,
+    /// O_RDONLY, O_WRONLY or O_RDWR
+    access: i32,
     pub device: Option<Arc<Device>>,
 }
 pub fn hold(id: u32) -> Option<Held> {
     let mut list = FILES.lock();
     let f = list.iter_mut().find(|f| f.id == id)?;
     f.refs += 1;
-    Some(Held { id, ops: f.ops, file: f.file, device: f.device.clone() })
+    Some(Held { id, ops: f.ops, file: f.file, access: f.access, device: f.device.clone() })
 }
 impl Drop for Held {
     fn drop(&mut self) {
@@ -154,26 +165,36 @@ impl Held {
         self.file as *mut c_void
     }
     pub fn ioctl(&self, request: u32, argument: u64, nonblock: bool) -> i64 {
-        (self.ops.ioctl)(self.file(), request, argument, nonblock.into())
+        self.ops.ioctl.map_or(ENOTTY, |f| f(self.file(), request, argument, nonblock.into()))
     }
     pub fn read(&self, user: u64, bytes: usize, nonblock: bool) -> i64 {
-        (self.ops.read)(self.file(), user, bytes, nonblock.into())
+        if self.access == 1 {
+            return EBADF;
+        }
+        self.ops.read.map_or(EINVAL, |f| f(self.file(), user, bytes, nonblock.into()))
+    }
+    pub fn write(&self, user: u64, bytes: usize, nonblock: bool) -> i64 {
+        if self.access == 0 {
+            return EBADF;
+        }
+        self.ops.write.map_or(EINVAL, |f| f(self.file(), user, bytes, nonblock.into()))
     }
     pub fn seek(&self, offset: i64, whence: i32) -> i64 {
-        (self.ops.seek)(self.file(), offset, whence)
+        self.ops.seek.map_or(ESPIPE, |f| f(self.file(), offset, whence))
     }
     pub fn poll(&self) -> u32 {
-        (self.ops.poll)(self.file())
+        self.ops.poll.map_or(POLL_ALWAYS, |f| f(self.file()))
     }
     /// The driver accepts a mapping, the caller finds the address for it.
     pub fn area(&self, offset: u64, bytes: u64, prot: u32) -> Result<Arc<Area>, i64> {
+        let (Some(mmap), Some(_)) = (self.ops.mmap, self.ops.fault) else { return Err(ENODEV) };
         // Both callbacks need the operations again, so the area keeps them
         // next to the driver's own pointer.
         let area = Area::new(prot as u8, fault, unmap);
         let mut context = null_mut();
-        match (self.ops.mmap)(self.file(), Arc::as_ptr(&area), offset, bytes, prot, &mut context) {
+        match mmap(self.file(), Arc::as_ptr(&area), offset, bytes, prot, &mut context) {
             0 => {
-                let pair = Box::new((self.ops, context as usize, Use::of(self.ops.unmap as u64, Kind::Mapping)));
+                let pair = Box::new((self.ops, context as usize, Use::of(mmap as u64, Kind::Mapping)));
                 area.set_context(Box::into_raw(pair) as usize);
                 Ok(area)
             }
@@ -185,15 +206,18 @@ type Mapped = (&'static Ops, usize, Use);
 fn fault(context: usize, offset: u64) -> bool {
     // SAFETY: set in `area`, freed only after the last mapping is gone.
     let (ops, context, _) = unsafe { &*(context as *const Mapped) };
-    (ops.fault)(*context as *mut c_void, offset) == 0
+    ops.fault.is_some_and(|f| f(*context as *mut c_void, offset) == 0)
 }
 fn unmap(context: usize) {
     let (ops, context, code) = *unsafe { Box::from_raw(context as *mut Mapped) };
-    late(ops.unmap, context, code);
+    match ops.unmap {
+        Some(f) => late(f, context, code),
+        None => drop(code),
+    }
 }
 
 /// A new descriptor of the current process, takes over one reference.
-fn install(ops: &'static Ops, file: usize, device: Option<Arc<Device>>, flags: FdFlags, code: Use) -> i64 {
+fn install(ops: &'static Ops, file: usize, access: i32, device: Option<Arc<Device>>, flags: FdFlags, code: Use) -> i64 {
     let id = {
         let mut list = FILES.lock();
         if list.try_reserve(1).is_err() {
@@ -202,7 +226,7 @@ fn install(ops: &'static Ops, file: usize, device: Option<Arc<Device>>, flags: F
             return EMFILE;
         }
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        list.push(File { id, refs: 1, ops, file, device, code });
+        list.push(File { id, refs: 1, ops, file, access, device, code });
         id
     };
     let kind = FdKind::LinuxProc { file: MODULE_FD, pid: id, position: 0, mount: 0 };
@@ -221,7 +245,7 @@ pub fn open(device: Arc<Device>, linux_flags: i32, flags: FdFlags) -> i64 {
     }
     let mut file = null_mut();
     match (device.open)(device.context as *mut c_void, linux_flags, &mut file) {
-        0 if !file.is_null() => install(device.ops, file as usize, Some(device), flags, code),
+        0 if !file.is_null() => install(device.ops, file as usize, linux_flags & 3, Some(device), flags, code),
         0 => ENODEV,
         error => error,
     }
@@ -233,17 +257,16 @@ pub(super) extern "C" fn ak_fd_new(ops: &'static Ops, file: *mut c_void, cloexec
         return EMFILE as i32;
     }
     let code = Use::of(ops.close as u64, Kind::File);
-    install(ops, file as usize, None, FdFlags { cloexec: cloexec != 0, nonblock: false }, code) as i32
+    install(ops, file as usize, 2, None, FdFlags { cloexec: cloexec != 0, nonblock: false }, code) as i32
 }
 pub(super) extern "C" fn ak_fd_file(ops: &'static Ops, fd: i32) -> *mut c_void {
     let Some(entry) = scheduler::current_fd_get(fd as u32) else { return null_mut() };
     let FdKind::LinuxProc { file: MODULE_FD, pid: id, .. } = entry.kind else { return null_mut() };
     let list = FILES.lock();
     let found = list.iter().find(|f| f.id == id && core::ptr::eq(f.ops, ops));
-    found.map_or(null_mut(), |f| {
-        (ops.hold)(f.file as *mut c_void);
-        f.file as *mut c_void
-    })
+    let (Some(f), Some(hold)) = (found, ops.hold) else { return null_mut() };
+    hold(f.file as *mut c_void);
+    f.file as *mut c_void
 }
 pub(super) extern "C" fn ak_fd_close(fd: i32) {
     if let Some(kind) = scheduler::current_fd_close(fd as u32) {

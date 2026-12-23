@@ -133,10 +133,12 @@ uint32_t ak_process(char name[32]);
 
 /* Files that programs use through Linux system calls. Results below zero are
  * Linux error numbers. The functions run in the program's own thread and may
- * block, except hold, and close and unmap may also run in a kernel thread. */
+ * block, except hold, and close and unmap may also run in a kernel thread.
+ * Only close is needed. Without the others the call fails, and poll reports
+ * that reading and writing are possible. */
 struct ak_area;
 struct ak_file_ops {
-	void (*hold)(void *file); /* one more reference */
+	void (*hold)(void *file); /* one more reference, for ak_fd_file */
 	void (*close)(void *file); /* one less */
 	/* ak_program_32bit tells which layout the argument has. */
 	int64_t (*ioctl)(void *file, uint32_t request, uint64_t argument, int nonblock);
@@ -150,6 +152,8 @@ struct ak_file_ops {
 	    void **context);
 	int (*fault)(void *context, uint64_t offset);
 	void (*unmap)(void *context);
+	/* Returns how many bytes it took. */
+	int64_t (*write)(void *file, uint64_t user, size_t bytes, int nonblock);
 };
 /* A name below /dev, 0 on failure. Below /dev/dri, /sys describes the card, if
  * given. open gives a file with one reference. */

@@ -277,6 +277,9 @@ pub(super) fn start_host_driver() {
 pub(super) fn alive(name: &str) -> bool {
     find(name).is_some_and(|m| m.state() != State::Failed)
 }
+pub(super) fn running(name: &str) -> bool {
+    find(name).is_some_and(|m| m.state() == State::Running)
+}
 pub(super) fn stopping(name: &str) -> bool {
     find(name).is_some_and(|m| m.state() == State::Stopping)
 }

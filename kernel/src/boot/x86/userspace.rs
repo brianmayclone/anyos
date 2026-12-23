@@ -93,6 +93,7 @@ pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
     }
 
     crate::drivers::rsod::finish_boot();
+    drivers::module::host::ready();
     task::scheduler::run();
 }
 

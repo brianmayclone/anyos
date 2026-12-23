@@ -129,6 +129,10 @@ pub(super) fn read(fd: u32, ptr: u64, len: u64) -> Option<u64> {
     let (file, nonblock) = current(fd)?;
     Some(file.read(ptr, len as usize, nonblock) as u64)
 }
+pub(super) fn write(fd: u32, ptr: u64, len: u64) -> Option<u64> {
+    let (file, nonblock) = current(fd)?;
+    Some(file.write(ptr, len as usize, nonblock) as u64)
+}
 pub(super) fn seek(fd: u32, offset: i64, whence: u64) -> Option<u64> {
     let (file, _) = current(fd)?;
     Some(file.seek(offset, whence as i32) as u64)

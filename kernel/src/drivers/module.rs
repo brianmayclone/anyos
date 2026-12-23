@@ -12,6 +12,7 @@ pub(crate) mod device;
 pub(crate) mod host;
 pub(crate) mod live;
 pub(crate) mod own;
+mod program;
 mod services;
 pub(crate) use services::power;
 mod window;
