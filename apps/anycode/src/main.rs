@@ -57,7 +57,16 @@ fn main() {
     // ── Detect project from command-line args ──
     let mut args_buf = [0u8; 256];
     let args = anyos_std::process::args(&mut args_buf);
-    let args = args.trim_matches('"');
+    let args = match args.trim_matches('"') {
+        "" => String::new(),
+        given => {
+            let mut folder = [0u8; 256];
+            let length = anyos_std::fs::getcwd(&mut folder) as usize;
+            let folder = folder.get(..length).and_then(|f| core::str::from_utf8(f).ok()).unwrap_or("/");
+            path::normalize(given, folder.trim_end_matches('\0'))
+        }
+    };
+    let args = args.as_str();
     let open_file = (path::exists(args) && !project::valid_entry(args)).then(|| String::from(args));
     let open_folder = if !args.is_empty() {
         if project::valid_entry(args) { Some(String::from(args)) } else { project::around(args) }

@@ -10,7 +10,7 @@ use libanyui_client as anyui;
 use super::debug_engine::Remote;
 use super::gdb::Breakpoint;
 use super::language_server::Kind;
-use super::linux_tool::LinuxTool;
+use super::linux_tool::{self, LinuxTool};
 use super::lsp;
 use super::workspace::LINUX;
 use super::{assist, commands, debugging, installer};
@@ -86,6 +86,8 @@ pub struct Extensions {
     pub shown: String,
     job: Option<Job>,
     next: Vec<Task>,
+    /// Done, but the list of installed ones is still the old one.
+    settling: Vec<Task>,
     listed: bool,
     percent: u32,
     timer: u32,
@@ -99,7 +101,7 @@ fn state() -> &'static mut Extensions {
 }
 
 fn home() -> String {
-    format!("/home/lxe-{}/.anycode", anyos_std::process::getuid())
+    format!("{}/.anycode", linux_tool::user_home())
 }
 
 fn native_home() -> String {
@@ -123,7 +125,8 @@ fn make_folder(folder: &str) -> bool {
 /// Puts our own scripts where Linux programs can read them.
 fn prepare() -> bool {
     let folder = format!("{}/host", native_home());
-    if !make_folder(&folder) {
+    // Installed extensions show that programs of the user start.
+    if !any_installed() && !linux_tool::home_ready() || !make_folder(&folder) {
         return false;
     }
     HOST.iter().all(|(name, text)| {
@@ -270,6 +273,7 @@ pub fn progress(id: &str) -> Option<Option<u32>> {
     match &s.job {
         Some(job) if job.task == Task::Install(String::from(id)) => Some(Some(s.percent)),
         Some(job) if about(&job.task) => Some(None),
+        _ if s.settling.iter().any(about) => Some(Some(100)),
         _ => s.next.iter().any(about).then_some(None),
     }
 }
@@ -404,11 +408,8 @@ fn read(job: &mut Job, message: &Value, percent: &mut u32) {
     let text = |key: &str| String::from(message[key].as_str().unwrap_or(""));
     if let Some(progress) = message["progress"].as_array() {
         let number = |v: &Value| v.as_i64().unwrap_or(0).max(0) as u64;
-        let step = number(&message["step"]).max(1);
-        let steps = number(&message["steps"]).max(step);
         if let [now, total] = &progress[..] {
-            let share = number(now) * 100 / number(total).max(1);
-            *percent = (((step - 1) * 100 + share.min(100)) / steps) as u32;
+            *percent = (number(now) * 100 / number(total).max(1)).min(100) as u32;
         }
     } else if !message["id"].is_null() {
         let icon = text("icon");
@@ -450,6 +451,9 @@ fn finish(job: Job) {
             false => job.message,
         };
     }
+    if job.task == Task::List {
+        state.settling.clear();
+    }
     match job.task {
         Task::List if good => {
             state.installed = job.entries;
@@ -465,6 +469,7 @@ fn finish(job: Job) {
         Task::List | Task::Search(_) => state.listed = false,
         Task::Install(_) | Task::Remove(_) => {
             if good {
+                state.settling.push(job.task);
                 queue(Task::List);
                 assist::restart_extensions();
             } else {

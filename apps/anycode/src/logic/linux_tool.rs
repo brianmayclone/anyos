@@ -1,6 +1,7 @@
 //! A program in LXE that anyCode talks to over its input and output.
-use alloc::{format, vec, vec::Vec};
+use alloc::{format, string::String, vec, vec::Vec};
 use anyos_std::{ipc, process};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 const READ_LIMIT: usize = 1024 * 1024;
 
@@ -80,4 +81,39 @@ impl Drop for LinuxTool {
         ipc::pipe_close(self.input);
         ipc::pipe_close(self.output);
     }
+}
+
+/// The folder of the user in the Linux environment.
+pub fn user_home() -> String {
+    format!("/home/lxe-{}", process::getuid())
+}
+
+/// Programs of the user start only if this folder belongs to them alone. LXE
+/// makes it that way, so it has to come first.
+pub fn home_ready() -> bool {
+    static READY: AtomicBool = AtomicBool::new(false);
+    let run = |name: &str, command: &str| {
+        let Some(tool) = LinuxTool::start(name, &format!("run {command}")) else { return false };
+        for _ in 0..500 {
+            tool.read();
+            match process::try_waitpid(tool.tid) {
+                process::STILL_RUNNING => process::sleep(20),
+                status => return status == 0,
+            }
+        }
+        tool.kill();
+        false
+    };
+    let starts = || run("home", "--user /usr/bin/env");
+    let home = user_home();
+    let ready = READY.load(Ordering::Relaxed) || starts() || {
+        // Something else has made it.
+        if process::getuid() == 0 {
+            run("owner", &format!("/bin/chown -R 1000:1000 {home}"));
+        }
+        run("rights", &format!("/bin/chmod 700 {home}"));
+        starts()
+    };
+    READY.store(ready, Ordering::Relaxed);
+    ready
 }

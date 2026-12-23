@@ -9,6 +9,9 @@ another editor.
 Open the extensions view (puzzle piece). **Set Up** installs Node.js for LXE
 once. Then search, install and remove there. Extensions come from
 [Open VSX](https://open-vsx.org) or from a `.vsix` file.
+A ring shows how far an installation is, with everything the extension needs:
+loading is the first half of each part, unpacking the second. Extensions with
+many thousand files take minutes, to install and to remove.
 
 - An extension starts when a file or command needs it.
 - Extensions that run programs of a project wait until you trust it. The choice

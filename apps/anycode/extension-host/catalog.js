@@ -18,6 +18,25 @@ const MOST = 1024 * 1024 * 1024;
 
 const say = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 
+/** Lists a folder before it empties it. Not every system can do both at once. */
+function clear(folder) {
+  const kind = fs.lstatSync(folder, { throwIfNoEntry: false });
+  if (!kind) return;
+  if (!kind.isDirectory()) return fs.unlinkSync(folder);
+  for (const name of fs.readdirSync(folder)) clear(path.join(folder, name));
+  fs.rmdirSync(folder);
+}
+
+/** In pieces. Some versions of the environment refuse more than 256 MB at once. */
+function write(file, data, mode) {
+  const out = fs.openSync(file, 'w', mode);
+  try {
+    for (let at = 0; at < data.length; ) at += fs.writeSync(out, data, at, Math.min(data.length - at, 32 << 20));
+  } finally {
+    fs.closeSync(out);
+  }
+}
+
 /** The folders of all installed extensions with what they say about themselves. */
 function installed(home) {
   const base = path.join(home, 'extensions');
@@ -42,7 +61,9 @@ function installed(home) {
 
 async function get(url) {
   if (!url.startsWith('https://')) throw new Error('Only secure addresses are used');
-  const answer = await fetch(url, { signal: AbortSignal.timeout(300000) });
+  const ask = () => fetch(url, { signal: AbortSignal.timeout(300000) });
+  // Unpacking can take longer than a connection stays open.
+  const answer = await ask().catch(ask);
   if (answer.status === 404) throw Object.assign(new Error('This extension does not exist in the catalogue'), { absent: true });
   if (!answer.ok) throw new Error(`The catalogue answered with ${answer.status}`);
   return answer;
@@ -107,7 +128,7 @@ function* entries(zip) {
 }
 
 /** Puts an archive in its place, or leaves everything as it was. */
-function unpack(home, zip, expected) {
+function unpack(home, zip, expected, progress = () => {}) {
   const files = [...entries(zip)].filter((e) => e.name.startsWith('extension/') && !e.name.endsWith('/'));
   const about = files.find((e) => e.name === 'extension/package.json');
   if (!about) throw new Error('This is not an extension file');
@@ -119,9 +140,16 @@ function unpack(home, zip, expected) {
   const fresh = path.join(base, `.new-${process.pid}`);
   const folder = path.join(base, id.toLowerCase());
   const old = path.join(base, `.old-${process.pid}`);
-  fs.rmSync(fresh, { recursive: true, force: true });
+  clear(fresh);
+  // Each file takes time of its own.
+  const effort = (file) => file.size + 65536;
+  const total = files.reduce((sum, file) => sum + effort(file), 0);
+  const folders = new Set();
+  let ready = 0;
   try {
     for (const file of files) {
+      progress(ready, total);
+      ready += effort(file);
       const name = file.name.slice('extension/'.length);
       if (name.includes('\\') || name.includes('\0') || name.split('/').some((p) => p === '..' || p === '.' || !p)) {
         throw new Error('The archive has files outside of its folder');
@@ -129,8 +157,10 @@ function unpack(home, zip, expected) {
       // Links could lead out of the folder, too. They are left out.
       if ((file.mode & 0o170000) === 0o120000) continue;
       const target = path.join(fresh, name);
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, file.read(), { mode: file.mode & 0o111 ? 0o755 : 0o644 });
+      const parent = path.dirname(target);
+      if (!folders.has(parent)) fs.mkdirSync(parent, { recursive: true });
+      folders.add(parent);
+      write(target, file.read(), file.mode & 0o111 ? 0o755 : 0o644);
     }
     if (fs.existsSync(folder)) fs.renameSync(folder, old);
     try {
@@ -140,10 +170,17 @@ function unpack(home, zip, expected) {
       throw error;
     }
   } finally {
-    fs.rmSync(fresh, { recursive: true, force: true });
-    fs.rmSync(old, { recursive: true, force: true });
+    clear(fresh);
+    clear(old);
   }
   return manifest;
+}
+
+/** What the catalogue says about an extension. */
+async function describe(name) {
+  if (!NAME.test(name)) throw new Error('This is not the name of an extension');
+  const [publisher, ...rest] = name.split('.');
+  return (await get(`${CATALOG}/api/${publisher}/${rest.join('.')}`)).json();
 }
 
 async function install(home, wanted) {
@@ -151,19 +188,44 @@ async function install(home, wanted) {
   const queue = [...wanted];
   const asked = new Set(wanted.map((n) => n.toLowerCase()));
   const needed = new Set(asked);
+  const known = new Map();
+  // Others that one needs, or a collection brings along.
+  const follow = (needs, pack) => {
+    for (const other of needs) needed.add(other.toLowerCase());
+    for (const other of [...needs, ...pack]) {
+      const key = other.toLowerCase();
+      if (key.startsWith('vscode.') || done.has(key) || asked.has(key) || !NAME.test(other)) continue;
+      if (queue.length >= 40) break;
+      asked.add(key);
+      queue.push(other);
+    }
+  };
+  // The catalogue names them before anything is loaded, so the progress
+  // knows all steps from the start.
+  for (let i = 0; i < queue.length; i++) {
+    if (queue[i].endsWith('.vsix')) continue;
+    try {
+      const about = await describe(queue[i]);
+      known.set(queue[i], about);
+      const list = (all) => (Array.isArray(all) ? all : []).map((o) => `${o.namespace}.${o.extension}`);
+      follow(list(about.dependencies), list(about.bundledExtensions));
+    } catch (error) {
+      // A collection may name some that only exist elsewhere.
+      if (!error.absent || needed.has(queue[i].toLowerCase())) throw error;
+      queue.splice(i--, 1);
+    }
+  }
+  let shown = 0;
   for (let i = 0; i < queue.length; i++) {
     const name = queue[i];
     let manifest;
     if (name.endsWith('.vsix')) {
       manifest = unpack(home, fs.readFileSync(name));
     } else {
-      if (!NAME.test(name)) throw new Error('This is not the name of an extension');
-      const [publisher, ...rest] = name.split('.');
       let about;
       try {
-        about = await (await get(`${CATALOG}/api/${publisher}/${rest.join('.')}`)).json();
+        about = known.get(name) ?? (await describe(name));
       } catch (error) {
-        // A collection may name some that only exist elsewhere.
         if (error.absent && !needed.has(name.toLowerCase())) continue;
         throw error;
       }
@@ -171,25 +233,24 @@ async function install(home, wanted) {
       if (!file) throw new Error(`${about.displayName ?? name} is not available for Linux`);
       const sum = file.replace(/\.vsix$/, '.sha256');
       const expected = (await (await get(sum)).text()).trim().split(/\s/)[0].toLowerCase();
-      const data = await download(file, (now, total) => say({ progress: [now, total], step: i + 1, steps: queue.length }));
+      // Loading is the first half, unpacking the second. The package itself
+      // may ask for more steps, but the progress never goes back.
+      const half = (from) => (now, total) => {
+        const part = from + (Math.min(now, total) * 50) / Math.max(total, 1);
+        const percent = Math.floor((i * 100 + part) / queue.length);
+        if (percent > shown) say({ progress: [percent, 100] });
+        shown = Math.max(shown, percent);
+      };
+      const data = await download(file, half(0));
       if (crypto.createHash('sha256').update(data).digest('hex') !== expected) {
         throw new Error('The download is damaged. Nothing was installed.');
       }
-      manifest = unpack(home, data, name);
+      manifest = unpack(home, data, name, half(50));
     }
     const id = `${manifest.publisher}.${manifest.name}`;
     if (manifest.contributes?.grammars || manifest.contributes?.themes) await engine(home);
     say({ installed: id, title: names(path.join(home, 'extensions', id.toLowerCase()), manifest)[0] });
-    // Others that this one needs, or a collection brings along.
-    const needs = manifest.extensionDependencies ?? [];
-    for (const other of needs) needed.add(other.toLowerCase());
-    for (const other of [...needs, ...(manifest.extensionPack ?? [])]) {
-      const key = other.toLowerCase();
-      if (key.startsWith('vscode.') || done.has(key) || asked.has(key) || !NAME.test(other)) continue;
-      if (queue.length >= 40) break;
-      asked.add(key);
-      queue.push(other);
-    }
+    follow(manifest.extensionDependencies ?? [], manifest.extensionPack ?? []);
   }
 }
 
@@ -211,7 +272,7 @@ async function engine(home) {
       throw new Error('The download is damaged. Nothing was installed.');
     }
     const fresh = `${folder}.new`;
-    fs.rmSync(fresh, { recursive: true, force: true });
+    clear(fresh);
     const tar = zlib.gunzipSync(file);
     for (let at = 0; at + 512 <= tar.length && tar[at]; ) {
       const field = (from, size) => tar.toString('utf8', at + from, at + from + size).replace(/\0.*$/s, '');
@@ -225,7 +286,7 @@ async function engine(home) {
       }
       at += 512 + Math.ceil(size / 512) * 512;
     }
-    fs.rmSync(folder, { recursive: true, force: true });
+    clear(folder);
     fs.renameSync(fresh, folder);
   }
 }
@@ -259,6 +320,11 @@ async function search(home, words) {
   const query = new URLSearchParams({ size: '40', sortBy: words ? 'relevance' : 'downloadCount', sortOrder: 'desc' });
   if (words) query.set('query', words);
   const { extensions = [] } = await (await get(`${CATALOG}/api/-/search?${query}`)).json();
+  if (words) {
+    // The catalogue looks at the words only. What many use moves up.
+    const rank = new Map(extensions.map((e, i) => [e, i - 3 * Math.log10((e.downloadCount ?? 0) + 1)]));
+    extensions.sort((a, b) => rank.get(a) - rank.get(b));
+  }
   for (const e of extensions) {
     say({
       id: `${e.namespace}.${e.name}`,
@@ -297,7 +363,7 @@ function remove(home, name) {
   if (!NAME.test(name)) throw new Error('This is not the name of an extension');
   const found = installed(home).find(({ manifest: m }) => `${m.publisher}.${m.name}`.toLowerCase() === name.toLowerCase());
   if (!found) throw new Error('This extension is not installed');
-  fs.rmSync(found.folder, { recursive: true, force: true });
+  clear(found.folder);
   say({ removed: name });
 }
 

@@ -380,6 +380,7 @@ set(_TITLE_ACTIONS "${CMAKE_SOURCE_DIR}/libs/libcompositor/src/title_actions.rs"
 file(GLOB_RECURSE _WS_RS CONFIGURE_DEPENDS
   "${CMAKE_SOURCE_DIR}/bin/*/src/*.rs"
   "${CMAKE_SOURCE_DIR}/apps/*/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/apps/anycode/extension-host/*.js"
   "${CMAKE_SOURCE_DIR}/libs/libgl/src/rasterizer/terrain.glsl"
   "${CMAKE_SOURCE_DIR}/libs/libzip/src/*.rs"
   "${CMAKE_SOURCE_DIR}/libs/libnode/src/*.rs"

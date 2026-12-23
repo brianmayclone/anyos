@@ -19,6 +19,7 @@ struct Card {
     installed: bool,
     state: ui::Label,
     button: ui::Button,
+    ring: ui::Spinner,
     more: ui::PlainButton,
 }
 
@@ -149,6 +150,8 @@ impl ExtensionsPanel {
     pub fn update(&mut self) {
         let width = self.panel.get_size().0;
         self.width.set(width);
+        // Not laid out before it is shown for the first time.
+        let width = if width == 0 { 248 } else { width };
         let scroll = self.list.scroll_offsets();
         self.list.clear();
         self.cards.clear();
@@ -233,7 +236,7 @@ impl ExtensionsPanel {
         for (i, line) in lines.iter().enumerate() {
             let label = ui::Label::new(line);
             label.set_position(12, 8 + i as i32 * 18);
-            label.set_size(200, 18);
+            label.set_size(self.width.get().max(248) - 20, 18);
             label.set_font_size(12);
             label.set_text_color(color);
             area.add(&label);
@@ -299,6 +302,12 @@ impl ExtensionsPanel {
         button.set_position(width as i32 - RIGHT - 80, 51);
         button.set_font_size(12);
         row.add(&button);
+        let ring = ui::Spinner::new();
+        ring.set_size(22, 22);
+        ring.set_position(width as i32 - RIGHT - 22, 52);
+        ring.set_spinner_color(tc.accent);
+        ring.set_visible(false);
+        row.add(&ring);
         let more = ui::PlainButton::new("");
         more.set_size(26, 24);
         more.set_position(width as i32 - RIGHT - 80 - 30, 51);
@@ -325,7 +334,7 @@ impl ExtensionsPanel {
             }
         });
         self.list.add(&row);
-        self.cards.push(Card { id: entry.id.clone(), installed, state, button, more });
+        self.cards.push(Card { id: entry.id.clone(), installed, state, button, ring, more });
     }
 
     /// Only what changes while something is installed.
@@ -333,14 +342,18 @@ impl ExtensionsPanel {
         let tc = ui::theme::colors();
         for card in &self.cards {
             let progress = extensions::progress(&card.id);
-            card.button.set_enabled(progress.is_none());
+            card.button.set_visible(progress.is_none());
             card.more.set_visible(progress.is_none());
+            card.ring.set_visible(progress.is_some());
             card.state.set_visible(true);
-            card.button.set_color(if card.installed || progress.is_some() { tc.control_bg } else { tc.accent });
-            match progress {
-                Some(Some(percent)) => card.button.set_text(&format!("{percent} %")),
-                Some(None) => card.button.set_text(t("Waiting...")),
-                None => card.button.set_text(t(if card.installed { "Remove" } else { "Install" })),
+            card.button.set_color(if card.installed { tc.control_bg } else { tc.accent });
+            card.button.set_text(t(if card.installed { "Remove" } else { "Install" }));
+            if let Some(percent) = progress {
+                card.ring.set_progress(percent);
+                card.ring.set_tooltip(&match percent {
+                    Some(percent) => format!("{percent} %"),
+                    None => String::from(t("Waiting...")),
+                });
             }
         }
         let trust = extensions::wants_trust();

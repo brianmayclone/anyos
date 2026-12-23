@@ -22,7 +22,7 @@ use crate::logic::page_files;
 use crate::logic::page_worker::{self, Job, Worker};
 
 const PRELUDE: &str = include_str!("web_page.js");
-const CONTROLS: &str = "body { margin: 0; padding: 0 20px; color: var(--vscode-foreground); \
+const CONTROLS: &str = "html { background-color: var(--anycode-page-background); } body { margin: 0; padding: 0 20px; color: var(--vscode-foreground); \
     background-color: var(--anycode-page-background); font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); } \
     a { color: var(--vscode-textLink-foreground); } img, video { max-width: 100%; } \
     code, pre { font-family: var(--vscode-editor-font-family); }";
