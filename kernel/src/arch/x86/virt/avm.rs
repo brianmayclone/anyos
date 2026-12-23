@@ -19,6 +19,7 @@ pub const AVM_EXT_MP_STATE: u32 = 2;
 pub const AVM_EXT_GVA_TRANSLATE: u32 = 3;
 pub const AVM_EXT_FPU_STATE: u32 = 4;
 pub const AVM_EXT_IRQ_INJECTION: u32 = 5;
+pub const AVM_EXT_GUEST_DEBUG: u32 = 6;
 
 pub const AVMIO_GET_API_VERSION: u32 = 0xAE00;
 pub const AVMIO_CHECK_EXTENSION: u32 = 0xAE01;
@@ -46,6 +47,7 @@ pub const AVMIO_TRANSLATE: u32 = 0xAE8B;
 pub const AVMIO_INJECT_IRQ: u32 = 0xAE8C;
 pub const AVMIO_INJECT_EXCEPTION: u32 = 0xAE8D;
 pub const AVMIO_INJECT_NMI: u32 = 0xAE8E;
+pub const AVMIO_SET_GUEST_DEBUG: u32 = 0xAE8F;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -133,6 +135,7 @@ pub fn sys_avm_ioctl(handle: u64, request: u32, arg: u64, flags: u64) -> u64 {
         AVMIO_INJECT_NMI => with_vcpu(handle, |vm_id, vcpu_id| {
             super::syscalls::sys_vcpu_inject_nmi(vm_id, vcpu_id) as u64
         }),
+        AVMIO_SET_GUEST_DEBUG => with_vcpu(handle, |vm_id, vcpu_id| set_guest_debug(vm_id, vcpu_id, arg)),
         _ => u64::MAX,
     }
 }
@@ -172,6 +175,19 @@ fn set_user_memory_region(vm_id: u32, arg: u64) -> u64 {
     ) as u64
 }
 
+fn set_guest_debug(vm_id: u32, vcpu_id: u32, flags: u64) -> u64 {
+    use super::guest_debug::{ENABLE, PAGING, STEP};
+    let known = flags & !((ENABLE | STEP | PAGING) as u64) == 0;
+    let ok = known
+        && (flags == 0 || flags as u32 & ENABLE != 0)
+        && match super::virt_type() {
+            super::VirtType::Vmx => super::vmx::set_guest_debug(vm_id, vcpu_id, flags as u32),
+            super::VirtType::Svm => super::svm::set_guest_debug(vm_id, vcpu_id, flags as u32),
+            super::VirtType::None => false,
+        };
+    if ok { 0 } else { u64::MAX }
+}
+
 fn set_cpuid(vm_id: u32, arg: u64, count: u32) -> u64 {
     let _ = core::mem::size_of::<CpuidEntry>();
     super::syscalls::sys_vm_set_cpuid(vm_id, arg, count) as u64
@@ -207,6 +223,7 @@ fn feature_bits() -> u64 {
         | (1u64 << AVM_EXT_GVA_TRANSLATE)
         | (1u64 << AVM_EXT_FPU_STATE)
         | (1u64 << AVM_EXT_IRQ_INJECTION)
+        | (1u64 << AVM_EXT_GUEST_DEBUG)
 }
 
 fn check_extension(ext: u32) -> u32 {
@@ -215,7 +232,8 @@ fn check_extension(ext: u32) -> u32 {
         | AVM_EXT_MP_STATE
         | AVM_EXT_GVA_TRANSLATE
         | AVM_EXT_FPU_STATE
-        | AVM_EXT_IRQ_INJECTION => 1,
+        | AVM_EXT_IRQ_INJECTION
+        | AVM_EXT_GUEST_DEBUG => 1,
         _ => 0,
     }
 }

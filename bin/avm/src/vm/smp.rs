@@ -139,14 +139,30 @@ pub(super) fn send(vm: &mut VmInstance, icr: u32) -> Result<(), VmError> {
     Ok(())
 }
 
+impl Processor {
+    pub(super) fn vcpu(&self) -> AvmVcpu {
+        AvmVcpu::from_raw_handle(self.handle)
+    }
+
+    /// False until the guest has started it.
+    pub(super) fn online(&self) -> bool {
+        !self.waiting_for_sipi
+    }
+}
+
 pub(super) fn schedule(vm: &mut VmInstance) {
     let n = vm.processors.len();
     let current = vm.vcpu_id as usize;
-    for step in 1..n {
-        let next = (current + step) % n;
-        if vm.processors[next].waiting_for_sipi {
-            continue;
-        }
+    let next = (1..n).map(|step| (current + step) % n).find(|&i| !vm.processors[i].waiting_for_sipi);
+    if let Some(next) = next {
+        select(vm, next);
+    }
+}
+
+/// Make `next` the CPU that runs.
+pub(super) fn select(vm: &mut VmInstance, next: usize) {
+    let current = vm.vcpu_id as usize;
+    if next != current {
         // Park outgoing CPU-local state and pick up the incoming context.
         for slot in [current, next] {
             let cpu = &mut vm.processors[slot];
@@ -155,7 +171,6 @@ pub(super) fn schedule(vm: &mut VmInstance) {
         }
         vm.vcpu_id = next as u32;
         vm.vcpu_handle = vm.processors[next].handle;
-        break;
     }
 }
 

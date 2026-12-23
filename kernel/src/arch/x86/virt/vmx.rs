@@ -6,6 +6,7 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use super::{
+    guest_debug,
     alloc_page_zeroed, free_page, rdmsr, read_cr0, read_cr3, read_cr4, write_cr4, wrmsr,
     CpuidEntry, GuestFpuState, GuestGprs, GuestSregs, MemoryRegion, VcpuMpState, VmExitInfo,
 };
@@ -108,6 +109,8 @@ const VM_EXIT_REASON: u32 = 0x4402;
 const VM_INSTRUCTION_ERROR: u32 = 0x4400;
 const EXIT_QUALIFICATION: u32 = 0x6400;
 const VM_EXIT_INSTR_LEN: u32 = 0x440C;
+const VM_EXIT_INTR_INFO: u32 = 0x4404;
+const GUEST_INTERRUPTIBILITY: u32 = 0x4824;
 const GUEST_PHYSICAL_ADDRESS: u32 = 0x2400;
 
 // VM-entry interrupt injection
@@ -128,6 +131,7 @@ const CR4_OWNED_BITS: u64 = 1 << 13; // VMXE
 
 // ── VMX exit reasons (Intel SDM Vol. 3C Table 27-1) ─────────────────────
 
+const EXIT_REASON_EXCEPTION: u32 = 0;
 pub const EXIT_REASON_EXTERNAL_INTERRUPT: u32 = 1;
 pub const EXIT_REASON_TRIPLE_FAULT: u32 = 2;
 pub const EXIT_REASON_INIT_SIGNAL: u32 = 3;
@@ -198,6 +202,8 @@ struct VmxVcpu {
     running: bool,
     paused: bool,
     mp_state: VcpuMpState,
+    /// See `guest_debug`.
+    debug: u32,
     msr_bitmap_phys: u64,
     vpid: u16,
 }
@@ -652,6 +658,7 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
             running: false,
             paused: false,
             mp_state: VcpuMpState::Runnable,
+            debug: 0,
             msr_bitmap_phys,
             vpid,
         });
@@ -998,6 +1005,18 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
         // HOST_RSP is set inside vmx_vcpu_run assembly, after all pushes,
         // via VMWRITE with the exact RSP value at that point.
 
+        let step = vcpu.debug & guest_debug::STEP != 0;
+        let mut own_trap = 0;
+        if vcpu.debug != 0 {
+            let flags = vmread(GUEST_RFLAGS);
+            own_trap = flags & guest_debug::RFLAGS_TF;
+            if step {
+                vmwrite(GUEST_RFLAGS, flags | guest_debug::RFLAGS_TF);
+                // Entry refuses a trap in the shadow of STI or MOV SS.
+                vmwrite(GUEST_INTERRUPTIBILITY, vmread(GUEST_INTERRUPTIBILITY) & !3);
+            }
+        }
+
         let launched = vcpu.launched;
         vcpu.running = true;
         let mut gprs = vcpu.guest_gprs;
@@ -1022,6 +1041,28 @@ pub fn vcpu_run(vm_id: u32, vcpu_id: u32) -> Option<VmExitInfo> {
             let hw_reason = vmread(VM_EXIT_REASON) as u32 & 0xFFFF; // low 16 bits = basic reason
             let qualification = vmread(EXIT_QUALIFICATION);
             let instr_len = vmread(VM_EXIT_INSTR_LEN) as u32;
+            if step {
+                let flags = vmread(GUEST_RFLAGS) & !guest_debug::RFLAGS_TF;
+                vmwrite(GUEST_RFLAGS, flags | own_trap);
+            }
+            let event = vmread(VM_EXIT_INTR_INFO) as u32;
+            // Exceptions share this exit reason with NMIs, which are type 2.
+            let exception = event >> 31 != 0 && matches!(event >> 8 & 7, 3 | 5 | 6);
+            if hw_reason == EXIT_REASON_EXCEPTION
+                && vcpu.debug != 0
+                && exception
+                && guest_debug::INTERCEPTS.checked_shr(event & 255).unwrap_or(0) & 1 != 0
+            {
+                vcpu.guest_gprs.rsp = vmread(GUEST_RSP);
+                return Some(VmExitInfo {
+                    reason: super::exit_reason::GUEST_DEBUG,
+                    hw_reason,
+                    qualification,
+                    io_data: (event & 255) as u64,
+                    io_data2: qualification,
+                    ..Default::default()
+                });
+            }
             if hw_reason == EXIT_REASON_INVALID_GUEST_STATE {
                 crate::serial_println!(
                     "VMX: invalid guest VM={} vCPU={} rip={:#x} cr0={:#x} cr3={:#x} cr4={:#x} efer={:#x} entry={:#x} rflags={:#x} cs={:#x}/{:#x}/{:#x} ss={:#x}/{:#x}/{:#x} tr={:#x} intr={:#x}",
@@ -1473,7 +1514,7 @@ pub fn get_sregs(vm_id: u32, vcpu_id: u32) -> Option<GuestSregs> {
         vmptrld(vcpu.vmcs_phys);
         Some(GuestSregs {
             cr8: 0,
-            interrupt_shadow: (vmread(0x4824) & 3) as u8,
+            interrupt_shadow: (vmread(GUEST_INTERRUPTIBILITY) & 3) as u8,
             cs_selector: vmread(GUEST_CS_SELECTOR) as u16,
             cs_base: vmread(GUEST_CS_BASE),
             cs_limit: vmread(GUEST_CS_LIMIT) as u32,
@@ -1771,6 +1812,23 @@ pub fn set_mp_state(vm_id: u32, vcpu_id: u32, state: VcpuMpState) -> bool {
     true
 }
 
+/// Choose what a debugger gets to see, as in `guest_debug`.
+pub fn set_guest_debug(vm_id: u32, vcpu_id: u32, flags: u32) -> bool {
+    let mut vms = VMS.lock();
+    let Some(vcpu) = find_vm_mut(&mut vms, vm_id)
+        .and_then(|vm| vm.vcpus[vcpu_index(vcpu_id)?].as_mut())
+        .filter(|vcpu| !vcpu.running)
+    else {
+        return false;
+    };
+    vcpu.debug = flags;
+    unsafe {
+        vmptrld(vcpu.vmcs_phys);
+        vmwrite(EXCEPTION_BITMAP, if flags != 0 { guest_debug::INTERCEPTS as u64 } else { 0 });
+    }
+    true
+}
+
 /// Translate a guest virtual address to guest physical address using the
 /// guest CR3 and the nested page tables.
 ///
@@ -1820,7 +1878,7 @@ pub fn translate_gva(vm_id: u32, vcpu_id: u32, gva: u64) -> Option<u64> {
         }
         if pdpte & (1 << 7) != 0 {
             // 1GB page
-            return Some((pdpte & 0x000F_FFFC_0000_0000) | (gva & 0x3FFF_FFFF));
+            return Some((pdpte & 0x000F_FFFF_C000_0000) | (gva & 0x3FFF_FFFF));
         }
 
         // PD

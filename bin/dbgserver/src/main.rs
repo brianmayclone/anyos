@@ -2,13 +2,11 @@
 #![no_std]
 #![no_main]
 
-mod link;
-mod registers;
 mod server;
 mod target;
 
-use anyos_std::{debug, println, process, String, Vec};
-use link::Listener;
+use anyos_std::{debug, println, process, String};
+use libgdbremote::link::Listener;
 use target::Target;
 
 anyos_std::entry!(main);
@@ -104,18 +102,4 @@ fn usage() {
 fn fail(text: &str) {
     println!("{}", text);
     process::exit(1);
-}
-
-/// Lower-case hex digits of the bytes, in order.
-fn hex(data: &[u8], out: &mut String) {
-    for b in data {
-        for n in [b >> 4, b & 15] {
-            out.push(char::from_digit(n as u32, 16).unwrap());
-        }
-    }
-}
-
-fn unhex(text: &[u8]) -> Option<Vec<u8>> {
-    let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
-    text.chunks(2).map(|c| Some(digit(c[0])? << 4 | digit(*c.get(1)?)?)).collect()
 }

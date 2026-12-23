@@ -174,6 +174,7 @@ fn linux(input: &str) -> Result<()> {
             ..Default::default()
         },
         0,
+        None,
     )
 }
 
@@ -199,10 +200,15 @@ fn boot(input: &str) -> Result<()> {
         boot_iso: profile.boot_iso,
         read_only: false,
     };
-    start(opts, profile.display_shm)
+    let debugger = if profile.debug.is_empty() {
+        None
+    } else {
+        Some(avm::vm::Debugger::new(profile.debug, profile.debug_wait).ok_or("cannot wait for a debugger there")?)
+    };
+    start(opts, profile.display_shm, debugger)
 }
 
-fn start(opts: MachineOptions<'_>, display: u32) -> Result<()> {
+fn start(opts: MachineOptions<'_>, display: u32, mut debugger: Option<avm::vm::Debugger>) -> Result<()> {
     let mut screen = display::Display::open(display)?;
     let uniprocessor = if opts.cpus > 1 { "" } else { "nolapic nosmp" };
     let mut frequency = 0;
@@ -236,12 +242,15 @@ fn start(opts: MachineOptions<'_>, display: u32) -> Result<()> {
             println!("{}", e.message());
             "cannot initialize VM"
         })?;
+        if let Some(debugger) = &mut debugger {
+            debugger.attach(&inst).map_err(|_| "cannot debug this machine")?;
+        }
         let network = if machine.kernel.is_empty() && machine.nics.contains(&1) {
             avm::vm::NetworkWorker::start()
         } else {
             None
         };
-        let result = drive(&mut inst, &mut screen);
+        let result = drive(&mut inst, &mut screen, debugger.as_mut());
         if let Some(network) = network {
             network.stop()
         }
@@ -260,7 +269,11 @@ fn start(opts: MachineOptions<'_>, display: u32) -> Result<()> {
     }
 }
 
-fn drive(inst: &mut avm::vm::VmInstance, screen: &mut Option<display::Display>) -> Result<()> {
+fn drive(
+    inst: &mut avm::vm::VmInstance,
+    screen: &mut Option<display::Display>,
+    mut debugger: Option<&mut avm::vm::Debugger>,
+) -> Result<()> {
     let mut parser = display::Input::default();
     anyos_std::fs::set_fd_nonblock(0, true);
     let mut bytes = [0; 128];
@@ -273,7 +286,7 @@ fn drive(inst: &mut avm::vm::VmInstance, screen: &mut Option<display::Display>) 
             display.receive(inst);
             display.update(inst);
         }
-        if let Some(event) = avm::vm::poll_runtime(inst).map_err(|e| {
+        if let Some(event) = avm::vm::poll_runtime(inst, debugger.as_deref_mut()).map_err(|e| {
             println!("{}", e.message());
             "machine error"
         })? {

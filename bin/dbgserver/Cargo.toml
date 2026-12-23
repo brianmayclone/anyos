@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 anyos_std = { path = "../../libs/stdlib" }
+libgdbremote = { path = "../../libs/libgdbremote" }
 
 [profile.dev]
 panic = "abort"

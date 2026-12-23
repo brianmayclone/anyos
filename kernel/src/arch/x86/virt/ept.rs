@@ -161,7 +161,7 @@ pub fn ept_translate(root: u64, gpa: u64) -> Option<u64> {
         }
         if pdpte & EPT_LARGE_PAGE != 0 {
             // 1GB page (rare — not mapped by our ept_map_range but handle defensively)
-            return Some((pdpte & 0x000F_FFFC_0000_0000) | (gpa & 0x3FFF_FFFF));
+            return Some((pdpte & 0x000F_FFFF_C000_0000) | (gpa & 0x3FFF_FFFF));
         }
 
         let pd = phys_to_virt(pdpte & ADDR_MASK) as *const u64;
@@ -207,7 +207,7 @@ pub fn npt_translate(root: u64, gpa: u64) -> Option<u64> {
         }
         // 1GB page (PS bit in PDPT, same bit position as NPT_LARGE)
         if pdpte & NPT_LARGE != 0 {
-            return Some((pdpte & 0x000F_FFFC_0000_0000) | (gpa & 0x3FFF_FFFF));
+            return Some((pdpte & 0x000F_FFFF_C000_0000) | (gpa & 0x3FFF_FFFF));
         }
 
         let pd = phys_to_virt(pdpte & ADDR_MASK) as *const u64;

@@ -5,6 +5,8 @@ use crate::errors::VmError;
 
 mod apic;
 mod assessment;
+#[cfg(not(target_os = "linux"))]
+mod debug;
 mod bootstrap;
 mod exit_reason;
 mod firmware;
@@ -43,6 +45,8 @@ use memory::{
 };
 #[cfg(not(target_os = "linux"))]
 use mmio::handle_mmio_exit;
+#[cfg(not(target_os = "linux"))]
+pub use debug::Debugger;
 use msr::MsrState;
 #[cfg(not(target_os = "linux"))]
 use msr::{msr_read, msr_write};
@@ -387,22 +391,36 @@ fn start_with_plan(
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn poll_runtime(instance: &mut VmInstance) -> Result<Option<VmRuntimeEvent>, VmError> {
+pub fn poll_runtime(
+    instance: &mut VmInstance,
+    mut debugger: Option<&mut Debugger>,
+) -> Result<Option<VmRuntimeEvent>, VmError> {
     let max_exits = 32;
 
     if instance.halted {
         return Ok(None);
     }
+    if debugger.as_mut().is_some_and(|d| d.poll(instance)) {
+        return Ok(None);
+    }
 
     let mut idle = 0;
     for _ in 0..max_exits {
-        smp::schedule(instance);
+        let only = debugger.as_ref().and_then(|d| d.only());
+        match only {
+            Some(cpu) => smp::select(instance, cpu),
+            None => smp::schedule(instance),
+        }
         let vcpu = libavm::AvmVcpu::from_raw_handle(instance.vcpu_handle);
-        let interrupted = inject_pending_device_irqs(instance, &vcpu)?;
+        // An interrupt would lead a single step into its handler. A halted
+        // CPU continues with nothing else.
+        let stepping = debugger.as_ref().is_some_and(|d| d.stepping());
+        let halted = instance.processors[instance.vcpu_id as usize].halted;
+        let interrupted = (!stepping || halted) && inject_pending_device_irqs(instance, &vcpu)?;
         let current = &mut instance.processors[instance.vcpu_id as usize];
         if current.halted && !interrupted {
             idle += 1;
-            if idle >= instance.processors.len() {
+            if only.is_some() || idle >= instance.processors.len() {
                 anyos_std::process::sleep(1);
                 break;
             }
@@ -416,7 +434,25 @@ pub fn poll_runtime(instance: &mut VmInstance) -> Result<Option<VmRuntimeEvent>,
             return Err(VmError::BackendUnavailable("avm vcpu run failed"));
         }
         record_vm_exit_sample(instance, &exit);
-        if handle_emulated_exit(instance, &vcpu, &exit)? {
+        if exit.reason == exit_reason::GUEST_DEBUG {
+            let Some(d) = debugger.as_mut() else {
+                return Err(VmError::InvalidState("debug event without a debugger"));
+            };
+            if d.event(instance, &exit)? {
+                return Ok(None);
+            }
+            continue;
+        }
+        let done = handle_emulated_exit(instance, &vcpu, &exit)?;
+        if let Some(d) = debugger.as_mut() {
+            d.exited(instance);
+        }
+        // Instructions that AVM carries out itself raise no debug event.
+        if stepping && debugger.as_mut().is_some_and(|d| d.moved(instance)) {
+            instance.processors[instance.vcpu_id as usize].halted = is_runtime_idle_hlt(&exit);
+            return Ok(None);
+        }
+        if done {
             if instance.powered_off() || instance.reset_requested() {
                 break;
             }

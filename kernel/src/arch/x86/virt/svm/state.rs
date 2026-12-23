@@ -1,4 +1,4 @@
-use super::super::{GuestFpuState, GuestGprs, GuestSregs, VcpuMpState};
+use super::super::{guest_debug, GuestFpuState, GuestGprs, GuestSregs, VcpuMpState};
 use super::{
     avm_efer_to_svm, avm_segment_attr_to_svm, find_vm, find_vm_mut, svm_efer_to_avm,
     svm_segment_attr_to_avm, vcpu_index, Vmcb, VmcbSegment, DIRTY_LOG_SLOTS,
@@ -358,6 +358,22 @@ pub fn set_mp_state(vm_id: u32, vcpu_id: u32, state: VcpuMpState) -> bool {
     true
 }
 
+/// Choose what a debugger gets to see, as in `guest_debug`.
+pub fn set_guest_debug(vm_id: u32, vcpu_id: u32, flags: u32) -> bool {
+    let mut vms = VMS.lock();
+    let Some(vcpu) = find_vm_mut(&mut vms, vm_id)
+        .and_then(|vm| vm.vcpus[vcpu_index(vcpu_id)?].as_mut())
+        .filter(|vcpu| !vcpu.running)
+    else {
+        return false;
+    };
+    vcpu.debug = flags;
+    let vmcb = unsafe { &mut *(super::super::phys_to_virt(vcpu.vmcb_phys) as *mut Vmcb) };
+    vmcb.control.intercept_exceptions = super::exception::FATAL_INTERCEPTS
+        | if flags != 0 { guest_debug::INTERCEPTS } else { 0 };
+    true
+}
+
 pub fn translate_gva(vm_id: u32, vcpu_id: u32, gva: u64) -> Option<u64> {
     let vms = VMS.lock();
     let vm = find_vm(&vms, vm_id)?;
@@ -391,7 +407,7 @@ pub fn translate_gva(vm_id: u32, vcpu_id: u32, gva: u64) -> Option<u64> {
             return None;
         }
         if pdpte & (1 << 7) != 0 {
-            return Some((pdpte & 0x000F_FFFC_0000_0000) | (gva & 0x3FFF_FFFF));
+            return Some((pdpte & 0x000F_FFFF_C000_0000) | (gva & 0x3FFF_FFFF));
         }
 
         let pd_gpa = pdpte & 0x000F_FFFF_FFFF_F000;

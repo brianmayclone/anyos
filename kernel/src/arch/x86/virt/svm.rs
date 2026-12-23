@@ -5,6 +5,7 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use super::{
+    guest_debug,
     alloc_page_zeroed, free_page, rdmsr, wrmsr, CpuidEntry, GuestFpuState, GuestGprs, GuestSregs,
     MemoryRegion, VcpuMpState, VmExitInfo,
 };
@@ -19,7 +20,7 @@ mod pvclock;
 mod state;
 pub use state::{
     get_dirty_log, get_fpu, get_mp_state, get_regs, get_sregs, inject_exception, inject_irq,
-    inject_nmi, set_fpu, set_mp_state, set_regs, set_sregs, translate_gva, vcpu_pause, vcpu_resume,
+    inject_nmi, set_fpu, set_guest_debug, set_mp_state, set_regs, set_sregs, translate_gva, vcpu_pause, vcpu_resume,
 };
 
 // ── MSR addresses ────────────────────────────────────────────────────────
@@ -385,6 +386,10 @@ struct SvmVcpu {
     msrpm_phys: u64,
     paused: bool,
     mp_state: VcpuMpState,
+    /// See `guest_debug`.
+    debug: u32,
+    /// Carry out the next change of a control register in hardware.
+    pass_cr: bool,
 }
 
 struct SvmVm {
@@ -817,6 +822,8 @@ pub fn create_vcpu(vm_id: u32, vcpu_id: u32) -> bool {
             msrpm_phys,
             paused: false,
             mp_state: VcpuMpState::Runnable,
+            debug: 0,
+            pass_cr: false,
         });
     }
 
@@ -908,6 +915,14 @@ fn run_inner(vm_id: u32, vcpu_id: u32, input: Option<(bool, u64)>) -> Option<VmE
         vmcb.state.rax = vcpu.guest_gprs.rax;
         vmcb.control.clean_bits = 0;
 
+        let watch = vcpu.debug & guest_debug::PAGING != 0 && !core::mem::take(&mut vcpu.pass_cr);
+        vmcb.control.intercept_cr_writes = if watch { cr::PAGING_INTERCEPTS } else { 0 };
+        let step = vcpu.debug & guest_debug::STEP != 0;
+        let own_trap = vmcb.state.rflags & guest_debug::RFLAGS_TF;
+        if step {
+            vmcb.state.rflags |= guest_debug::RFLAGS_TF;
+        }
+
         // ASID 1 can have belonged to another vCPU on this physical CPU.
         vmcb.control.tlb_control = 1;
         vcpu.running = true;
@@ -933,6 +948,9 @@ fn run_inner(vm_id: u32, vcpu_id: u32, input: Option<(bool, u64)>) -> Option<VmE
         if window {
             vmcb.control.intercepts_low &= !INTERCEPT_VINTR;
             vmcb.control.vintr &= !(V_IRQ | V_IGN_TPR);
+        }
+        if step {
+            vmcb.state.rflags = (vmcb.state.rflags & !guest_debug::RFLAGS_TF) | own_trap;
         }
         vcpu.running = false;
         vcpu.guest_fpu = fpu;
@@ -977,6 +995,25 @@ fn run_inner(vm_id: u32, vcpu_id: u32, input: Option<(bool, u64)>) -> Option<VmE
                 qualification: exit_info1,
                 guest_phys_addr: exit_info2,
                 instruction_len: instr_len,
+                ..Default::default()
+            });
+        }
+
+        if vcpu.debug != 0
+            && exception::is_exception_exit(exit_code)
+            && guest_debug::INTERCEPTS & 1 << exception::vector(exit_code) != 0
+        {
+            let cause = vmcb.state.dr6;
+            if step {
+                // Not the guest's own step, so it must not see a trace.
+                vmcb.state.dr6 &= !guest_debug::DR6_BS;
+            }
+            return Some(VmExitInfo {
+                reason: super::exit_reason::GUEST_DEBUG,
+                hw_reason: exit_code as u32,
+                qualification: exit_info1,
+                io_data: exception::vector(exit_code) as u64,
+                io_data2: cause,
                 ..Default::default()
             });
         }
@@ -1145,6 +1182,11 @@ fn run_inner(vm_id: u32, vcpu_id: u32, input: Option<(bool, u64)>) -> Option<VmE
         {
             vmcb.control.interrupt_shadow &= !1;
             return Some(cr::emulated_exit(exit_code, exit_info1, instr_len));
+        }
+        if cr::is_cr_access_exit(exit_code) && vcpu.debug & guest_debug::PAGING != 0 {
+            // CLTS, LMSW and other rare forms.
+            vcpu.pass_cr = true;
+            return Some(cr::emulated_exit(exit_code, exit_info1, 0));
         }
 
         // Map SVM exit code → portable exit_reason::* value.

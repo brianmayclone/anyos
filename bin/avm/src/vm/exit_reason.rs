@@ -34,3 +34,5 @@ pub const CPUID_EMULATED: u32 = 0x104;
 pub const HLT_EMULATED: u32 = 0x105;
 pub const CR_ACCESS_EMULATED: u32 = 0x106;
 pub const MSR_EMULATED: u32 = 0x107;
+pub const CACHE_EMULATED: u32 = 0x108;
+pub const GUEST_DEBUG: u32 = 0x109;

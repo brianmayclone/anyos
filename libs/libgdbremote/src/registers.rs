@@ -58,7 +58,17 @@ pub fn is_wide(regs: &DebugRegs) -> bool {
 }
 
 impl Registers {
+    /// Of a program in the Linux environment or a native one.
     pub fn new(wide: bool) -> Self {
+        Self::build(wide, true)
+    }
+
+    /// Of a processor without an operating system in between.
+    pub fn machine() -> Self {
+        Self::build(true, false)
+    }
+
+    fn build(wide: bool, linux: bool) -> Self {
         let mut list = Vec::new();
         let mut add = |name: &str, bytes: usize, kind: &'static str, place: Place| {
             list.push(Register { name: String::from(name), bytes, kind, place });
@@ -101,12 +111,14 @@ impl Registers {
         add("mxcsr", 4, "int", Place::Float(24, 4));
         // No system call is waiting to be restarted.
         let (origin, size) = if wide { ("orig_rax", 8) } else { ("orig_eax", 4) };
-        add(origin, size, "int", Place::Fixed(u64::MAX));
+        if linux {
+            add(origin, size, "int", Place::Fixed(u64::MAX));
+        }
         if wide {
             add("fs_base", 8, "int", Place::ThreadBase);
             add("gs_base", 8, "int", Place::OtherBase);
         }
-        let description = describe(&list, sse, wide);
+        let description = describe(&list, sse, wide, linux);
         Self { list, description }
     }
 
@@ -147,6 +159,10 @@ impl Registers {
             // call do not matter to a program. GDB writes them back unchanged.
             Place::Float(6..=23, _) => {}
             Place::Float(at, size) => fpu[at..at + size].copy_from_slice(&data[..size]),
+            Place::ThreadBase | Place::OtherBase => {
+                let Ok(value) = data.try_into().map(u64::from_le_bytes) else { return false };
+                *(if matches!(r.place, Place::ThreadBase) { &mut regs.fs_base } else { &mut regs.gs_base }) = value;
+            }
             _ => {}
         }
         true
@@ -164,12 +180,13 @@ impl Registers {
 
 /// Description of the registers for GDB. Those from `sse` to `mxcsr` and the
 /// ones behind it belong to features of their own.
-fn describe(list: &[Register], sse: usize, wide: bool) -> String {
+fn describe(list: &[Register], sse: usize, wide: bool, linux: bool) -> String {
     let mut x = format!(
         "<?xml version=\"1.0\"?><!DOCTYPE target SYSTEM \"gdb-target.dtd\"><target>\
-         <architecture>{}</architecture><osabi>GNU/Linux</osabi>\
+         <architecture>{}</architecture><osabi>{}</osabi>\
          <feature name=\"org.gnu.gdb.i386.core\">",
-        if wide { "i386:x86-64" } else { "i386" }
+        if wide { "i386:x86-64" } else { "i386" },
+        if linux { "GNU/Linux" } else { "none" }
     );
     for (i, r) in list.iter().enumerate() {
         if i == sse {

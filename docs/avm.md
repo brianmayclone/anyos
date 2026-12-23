@@ -62,6 +62,8 @@ disk2=/VMs/Data.avmdisk
 | `kernel` | A Linux bzImage. Specifying this selects direct boot and bypasses firmware. |
 | `initrd` and `append` | Optional initramfs and extra kernel arguments for direct boot. |
 | `display_shm` | Optional video buffer allocated by the graphical front end. |
+| `debug` | Where GDB connects: a network port, or the path of a socket in the Linux environment. |
+| `debug_wait` | `yes` keeps the machine stopped until GDB is there. |
 
 The virtual PC has SeaBIOS, a VGA option ROM, a PIIX IDE controller, two
 ATA disks, an ATAPI DVD, ACPI power control, PS/2 input and a serial port.
@@ -94,6 +96,32 @@ until that CPU is ready to accept it. The ATA disk and ATAPI DVD have
 independent interrupt lines. For legacy PIC operation the boot CPU still
 receives unmasked device interrupts. The platform exposes a 24-bit ACPI
 power management timer to calibrate the guest clock.
+
+## Debugging the guest
+
+With `debug` in the profile, GDB controls the whole machine, including the
+kernel, drivers and firmware in it. The virtual processors are its threads.
+
+```sh
+gdb anyos_kernel.elf -ex "target remote 192.168.1.20:7000"
+```
+
+- Breakpoints replace an instruction in guest memory. If the address is not
+  mapped yet, the breakpoint waits for it. With `debug_wait=yes` you can
+  therefore stop at the first line of a kernel. On Intel processors AVM only
+  notices the new mapping at the next exit of the guest and may be too late
+  for the first instructions.
+- While one processor steps, the others stand still and no interrupts arrive.
+- After GDB detaches or the connection breaks, the machine continues. `kill`
+  switches it off. Breakpoints survive a reset of the guest.
+- Watchpoints use single steps and are slow. There are no hardware
+  breakpoints.
+- Everyone who can reach the port controls the machine. Use a port only in
+  trusted networks.
+
+Tested on AMD-V with an anyOS guest and two processors: breakpoints with and
+without conditions, steps across emulated devices, and early boot. The VT-x
+part has not run on hardware yet.
 
 ## Direct Linux boot
 

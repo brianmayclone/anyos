@@ -250,6 +250,27 @@ pub mod exit_reason {
     pub const MSR_EMULATED: u32 = 0x107;
     /// Coherent guest writeback completed by the backend.
     pub const CACHE_EMULATED: u32 = 0x108;
+    /// A debugged vCPU hit INT3 or finished a step. `io_data` is the
+    /// exception vector, `io_data2` the cause in the layout of DR6.
+    pub const GUEST_DEBUG: u32 = 0x109;
+}
+
+/// Flags of `set_guest_debug`.
+pub mod guest_debug {
+    /// Report #DB and #BP to userspace instead of the guest.
+    pub const ENABLE: u32 = 1;
+    /// Stop again after one instruction.
+    pub const STEP: u32 = 2;
+    /// Exit when the guest switches its page tables or paging itself. Only
+    /// a help to notice new mappings early, and without effect on VMX.
+    pub const PAGING: u32 = 4;
+    pub const DB: u8 = 1;
+    pub const BP: u8 = 3;
+    /// Exception intercepts that ENABLE needs.
+    pub const INTERCEPTS: u32 = 1 << DB | 1 << BP;
+    pub const RFLAGS_TF: u64 = 1 << 8;
+    /// DR6 names a completed step as the cause.
+    pub const DR6_BS: u64 = 1 << 14;
 }
 
 /// Information returned to userspace after a VM-exit.

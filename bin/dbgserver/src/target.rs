@@ -2,8 +2,9 @@
 
 use anyos_std::{
     debug::{self, DebugEvent, DebugRegs, MemoryRegion, ThreadState},
-    process, vec, Vec,
+    process, vec, String, Vec,
 };
+use libgdbremote::session::{self, FpuState};
 
 pub struct Target {
     pub leader: u32,
@@ -50,24 +51,6 @@ impl Target {
         }
     }
 
-    pub fn threads(&self) -> Vec<(u32, ThreadState)> {
-        debug::threads(self.leader)
-    }
-
-    pub fn registers(&self, tid: u32) -> Option<(DebugRegs, [u8; 512])> {
-        let mut regs = DebugRegs::default();
-        let mut fpu = [0; 512];
-        // A thread may just be on its way into its stop.
-        for _ in 0..50 {
-            if debug::get_regs(tid, &mut regs) {
-                debug::get_fpu(tid, &mut fpu);
-                return Some((regs, fpu));
-            }
-            process::sleep(1);
-        }
-        None
-    }
-
     /// What the system told a Linux program about itself, for its load
     /// address. It lies above the environment at the start of the stack.
     pub fn auxv(&self, wide: bool) -> Vec<u8> {
@@ -93,6 +76,61 @@ impl Target {
             got += n;
         }
         find_auxv(&data, if wide { 8 } else { 4 })
+    }
+}
+
+impl session::Target for Target {
+    fn threads(&self) -> Vec<u32> {
+        debug::threads(self.leader).iter().map(|t| t.0).collect()
+    }
+
+    fn describe(&self, tid: u32) -> String {
+        let mut info = debug::ThreadInfoEx::default();
+        debug::thread_info_ex(tid, &mut info);
+        let name = info.name.split(|b| *b == 0).next().unwrap_or(&[]);
+        let mut out = String::from_utf8_lossy(name).into_owned();
+        if debug::threads(self.leader).contains(&(tid, ThreadState::Waiting)) {
+            out.push_str(" (waiting)");
+        }
+        out
+    }
+
+    fn registers(&self, tid: u32) -> Option<(DebugRegs, FpuState)> {
+        let mut regs = DebugRegs::default();
+        let mut fpu = [0; 512];
+        // A thread may just be on its way into its stop.
+        for _ in 0..50 {
+            if debug::get_regs(tid, &mut regs) {
+                debug::get_fpu(tid, &mut fpu);
+                return Some((regs, fpu));
+            }
+            process::sleep(1);
+        }
+        None
+    }
+
+    fn set_registers(&mut self, tid: u32, regs: &DebugRegs) -> bool {
+        debug::set_regs(tid, regs)
+    }
+
+    fn set_fpu(&mut self, tid: u32, fpu: &FpuState) -> bool {
+        debug::set_fpu(tid, fpu)
+    }
+
+    fn read(&self, _: u32, addr: u64, data: &mut [u8]) -> usize {
+        debug::read_mem(self.leader, addr, data)
+    }
+
+    fn write(&mut self, _: u32, addr: u64, data: &[u8]) -> bool {
+        debug::write_mem(self.leader, addr, data) == data.len()
+    }
+
+    fn set_breakpoint(&mut self, _: u32, addr: u64, on: bool) -> bool {
+        if on { debug::set_breakpoint(self.leader, addr) } else { debug::clear_breakpoint(self.leader, addr) }
+    }
+
+    fn attached(&self) -> bool {
+        self.attached
     }
 }
 

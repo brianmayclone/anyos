@@ -26,19 +26,24 @@ impl Listener {
     /// The first debugger that connects. `None` once `alive` fails.
     pub fn accept(&self, alive: impl Fn() -> bool) -> Option<Link> {
         while alive() {
-            let channel = match self {
-                Self::Socket(s) => s.accept().ok()?.map(Channel::Socket),
-                Self::Tcp(id) => {
-                    let (peer, ..) = net::tcp_accept_nowait(*id);
-                    (peer != u32::MAX).then_some(Channel::Tcp(peer))
-                }
-            };
-            if let Some(channel) = channel {
-                return Some(Link { channel, input: Vec::new(), last: Vec::new(), acks: true, idle: 0 });
+            if let Some(link) = self.try_accept() {
+                return Some(link);
             }
             process::sleep(20);
         }
         None
+    }
+
+    /// A debugger that has connected.
+    pub fn try_accept(&self) -> Option<Link> {
+        let channel = match self {
+            Self::Socket(s) => Channel::Socket(s.accept().ok()??),
+            Self::Tcp(id) => {
+                let (peer, ..) = net::tcp_accept_nowait(*id);
+                (peer != u32::MAX).then_some(Channel::Tcp(peer))?
+            }
+        };
+        Some(Link { channel, input: Vec::new(), last: Vec::new(), acks: true, idle: 0 })
     }
 }
 

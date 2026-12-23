@@ -20,6 +20,14 @@ pub const AVM_EXT_MP_STATE: u32 = 2;
 pub const AVM_EXT_GVA_TRANSLATE: u32 = 3;
 pub const AVM_EXT_FPU_STATE: u32 = 4;
 pub const AVM_EXT_IRQ_INJECTION: u32 = 5;
+pub const AVM_EXT_GUEST_DEBUG: u32 = 6;
+
+/// Report INT3 and #DB of the guest as exits instead of delivering them.
+pub const AVM_DEBUG_ENABLE: u32 = 1;
+/// Exit again after one instruction. Needs `AVM_DEBUG_ENABLE`.
+pub const AVM_DEBUG_STEP: u32 = 2;
+/// Exit when the guest switches page tables, where the processor allows it.
+pub const AVM_DEBUG_PAGING: u32 = 4;
 
 pub const AVMIO_GET_API_VERSION: u32 = 0xAE00;
 pub const AVMIO_CHECK_EXTENSION: u32 = 0xAE01;
@@ -47,6 +55,7 @@ pub const AVMIO_TRANSLATE: u32 = 0xAE8B;
 pub const AVMIO_INJECT_IRQ: u32 = 0xAE8C;
 pub const AVMIO_INJECT_EXCEPTION: u32 = 0xAE8D;
 pub const AVMIO_INJECT_NMI: u32 = 0xAE8E;
+pub const AVMIO_SET_GUEST_DEBUG: u32 = 0xAE8F;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AvmError {
@@ -406,6 +415,12 @@ impl AvmVcpu {
     pub fn inject_exception(&self, vector: u8, error_code: u32) -> Result<(), AvmError> {
         let info = (vector as u32) | (error_code << 8);
         avm_ioctl(self.handle, AVMIO_INJECT_EXCEPTION, info as u64, 0)?;
+        Ok(())
+    }
+
+    /// Combination of the `AVM_DEBUG_` flags, or zero.
+    pub fn set_guest_debug(&self, flags: u32) -> Result<(), AvmError> {
+        avm_ioctl(self.handle, AVMIO_SET_GUEST_DEBUG, flags as u64, 0)?;
         Ok(())
     }
 

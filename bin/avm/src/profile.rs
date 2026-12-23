@@ -18,6 +18,11 @@ pub struct Profile<'a> {
     pub iso: &'a str,
     pub boot_iso: bool,
     pub nics: [u8; 2],
+    /// Where a debugger connects: a network port, or the path of a socket
+    /// in the Linux environment.
+    pub debug: &'a str,
+    /// Do not start before the debugger is there.
+    pub debug_wait: bool,
 }
 
 impl<'a> Profile<'a> {
@@ -35,6 +40,8 @@ impl<'a> Profile<'a> {
             iso: "",
             boot_iso: false,
             nics: [1, 0],
+            debug: "",
+            debug_wait: false,
         };
         let mut seen = 0u32;
         for line in raw
@@ -107,6 +114,21 @@ impl<'a> Profile<'a> {
                     profile.display_shm = value.parse().map_err(|_| "invalid display handle")?;
                     512
                 }
+                "debug" => {
+                    if !value.starts_with('/') && !value.parse::<u16>().is_ok_and(|port| port != 0) {
+                        return Err("debug must be a port or a path");
+                    }
+                    profile.debug = value;
+                    4096
+                }
+                "debug_wait" => {
+                    profile.debug_wait = match value {
+                        "yes" => true,
+                        "no" => false,
+                        _ => return Err("debug_wait must be yes or no"),
+                    };
+                    8192
+                }
                 _ => return Err("unknown profile key"),
             };
             if seen & bit != 0 {
@@ -160,6 +182,14 @@ mod tests {
         let p = Profile::parse("memory=3072\nboot=iso\niso=/ubuntu.iso").unwrap();
         assert_eq!(p.memory, 3072);
         assert!(Profile::parse("memory=3073\ndisk=/system.img").is_err());
+    }
+    #[test]
+    fn debugger_address() {
+        let p = Profile::parse("disk=/a\ndebug=1234\ndebug_wait=yes").unwrap();
+        assert_eq!((p.debug, p.debug_wait), ("1234", true));
+        assert!(Profile::parse("disk=/a\ndebug=/tmp/vm").is_ok());
+        assert!(Profile::parse("disk=/a\ndebug=0").is_err());
+        assert!(Profile::parse("disk=/a\ndebug=here").is_err());
     }
     #[test]
     fn invalid_boot_inputs() {

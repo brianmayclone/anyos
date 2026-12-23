@@ -2,7 +2,8 @@ use super::super::{exit_reason, GuestGprs, VmExitInfo};
 use super::{SvmVcpu, Vmcb};
 use crate::memory::{address::PhysAddr, physmap};
 
-pub(super) const CR_WRITE_INTERCEPTS: u16 = (1 << 0) | (1 << 3) | (1 << 4) | (1 << 8);
+/// Changes of CR0 and CR3.
+pub(super) const PAGING_INTERCEPTS: u16 = (1 << 0) | (1 << 3);
 
 const VMEXIT_CR_WRITE_BASE: u64 = 0x010;
 const EFER_LME: u64 = 1 << 8;
@@ -235,7 +236,7 @@ unsafe fn guest_linear_to_physical(vmcb: &Vmcb, npt_root: u64, gva: u64) -> Opti
         return None;
     }
     if pdpte & (1 << 7) != 0 {
-        return Some((pdpte & 0x000f_fffc_0000_0000) | (gva & 0x3fff_ffff));
+        return Some((pdpte & 0x000f_ffff_c000_0000) | (gva & 0x3fff_ffff));
     }
 
     let pde = read_guest_u64(

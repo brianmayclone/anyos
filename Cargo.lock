@@ -358,6 +358,7 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "libavm",
+ "libgdbremote",
 ]
 
 [[package]]
@@ -1026,6 +1027,7 @@ name = "dbgserver"
 version = "0.1.0"
 dependencies = [
  "anyos_std",
+ "libgdbremote",
 ]
 
 [[package]]
@@ -1947,6 +1949,13 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
  "dynlink",
+]
+
+[[package]]
+name = "libgdbremote"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
 ]
 
 [[package]]
