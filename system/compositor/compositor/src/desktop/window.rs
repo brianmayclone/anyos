@@ -474,6 +474,8 @@ pub struct WindowInfo {
     pub modal_owner: u32,
     /// Set while the window lives inside a window of another program.
     pub(super) embedded: Option<super::embedding::Embedded>,
+    /// The glass surface inside a window with transparent margins, in logical pixels.
+    pub(super) surface: Option<Rect>,
     /// Whether this window is currently in fullscreen mode.
     pub fullscreen: bool,
     /// Whether this window supports fullscreen (registered via CMD_SET_FULLSCREEN_CAP).
@@ -543,7 +545,15 @@ impl WindowInfo {
 
         let idx = y as usize * self.shm_width as usize + x as usize;
         let pixel = unsafe { *self.shm_ptr.add(idx) };
-        (pixel >> 24) != 0
+        let alpha = pixel >> 24;
+        // Around a reported surface there is only a shadow, which must not
+        // take clicks from the window below. Icons and labels that stick out
+        // are opaque.
+        let outside = self.surface.is_some_and(|area| {
+            let scaled = crate::desktop::theme::scale_i32;
+            wx < scaled(area.x) || wx >= scaled(area.right()) || wy < scaled(area.y) || wy >= scaled(area.bottom())
+        });
+        alpha >= if outside { 0x80 } else { 1 }
     }
 
     /// Full window width (same as content for borderless).
@@ -802,6 +812,7 @@ impl Desktop {
             needs_frame_ack: false,
             modal_owner: 0,
             embedded: None,
+            surface: None,
             fullscreen: false,
             fullscreen_capable: false,
             keeps_escape: false,
@@ -2097,6 +2108,7 @@ impl Desktop {
             needs_frame_ack: false,
             modal_owner: 0,
             embedded: None,
+            surface: None,
             fullscreen: false,
             fullscreen_capable: false,
             keeps_escape: false,
@@ -2181,6 +2193,7 @@ impl Desktop {
             needs_frame_ack: false,
             modal_owner: 0,
             embedded: None,
+            surface: None,
             fullscreen: false,
             fullscreen_capable: false,
             keeps_escape: false,
@@ -2275,6 +2288,7 @@ impl Desktop {
             needs_frame_ack: false,
             modal_owner: 0,
             embedded: None,
+            surface: None,
             fullscreen: false,
             fullscreen_capable: false,
             keeps_escape: false,

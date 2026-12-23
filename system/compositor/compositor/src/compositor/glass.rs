@@ -245,25 +245,26 @@ impl Compositor {
         g.refresh = true;
     }
 
-    pub(crate) fn request_glass(&mut self, id: u32, xy: u32, wh: u32) {
-        if let Some(layer) = self.get_layer_mut(id) {
-            let local = Rect::new(
-                (xy & 0x3fff) as i32,
-                ((xy >> 14) & 0x3fff) as i32,
-                wh & 0x3fff,
-                (wh >> 14) & 0x3fff,
-            );
-            let radius = (xy >> 28) | ((wh >> 28) << 4);
-            let strength = layer.glass.as_ref().map_or(0., |r| r.strength);
-            layer.glass = (radius > 0).then_some(Request {
-                strength,
-                local,
-                radius,
-                active: None,
-            });
-            layer.blur_cache = None;
-            layer.dirty = true;
-        }
+    /// Returns the requested area, or `None` for the whole window or no glass.
+    pub(crate) fn request_glass(&mut self, id: u32, xy: u32, wh: u32) -> Option<Rect> {
+        let layer = self.get_layer_mut(id)?;
+        let local = Rect::new(
+            (xy & 0x3fff) as i32,
+            ((xy >> 14) & 0x3fff) as i32,
+            wh & 0x3fff,
+            (wh >> 14) & 0x3fff,
+        );
+        let radius = (xy >> 28) | ((wh >> 28) << 4);
+        let strength = layer.glass.as_ref().map_or(0., |r| r.strength);
+        layer.glass = (radius > 0).then_some(Request {
+            strength,
+            local,
+            radius,
+            active: None,
+        });
+        layer.blur_cache = None;
+        layer.dirty = true;
+        (radius > 0 && local.width > 0 && local.height > 0).then_some(local)
     }
 
     pub(super) fn update_glass(&mut self) {

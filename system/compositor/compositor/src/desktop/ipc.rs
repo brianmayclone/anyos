@@ -574,8 +574,8 @@ impl Desktop {
             }
             proto::CMD_SET_GLASS => {
                 if self.owns_window(cmd[2], cmd[1]) {
-                    if let Some(win) = self.windows.iter().find(|win| win.id == cmd[1]) {
-                        self.compositor.request_glass(win.layer_id, cmd[3], cmd[4]);
+                    if let Some(win) = self.windows.iter_mut().find(|win| win.id == cmd[1]) {
+                        win.surface = self.compositor.request_glass(win.layer_id, cmd[3], cmd[4]);
                     }
                 }
                 None
