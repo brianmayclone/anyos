@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // A WDI Wi-Fi driver without hardware. It offers one open network and sends
-// every frame back to its sender. It checks the order of calls, the messages
+// every frame back to its sender. The network "wdisa1" is protected: it starts
+// the key exchange, wants its own security element back and then hangs up. It checks the order of calls, the messages
 // and the layout of frames, and stops the test with a bug check otherwise.
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -59,16 +60,31 @@ static const u8 *find(const u8 *p, u32 n, u16 id, u32 *length) {
 }
 // Timestamp, interval, capabilities, name, rates, channel 6
 static const u8 beacon[] = {0,0,0,0,0,0,0,0, 100,0, 1,0, 0,6,'w','d','i','s','i','m', 1,4,0x82,0x84,0x8b,0x96, 3,1,6};
+// Protected neighbours, as many as a block of flats has
+static const u8 rsn[] = {48,20, 1,0, 0,15,172,4, 1,0, 0,15,172,4, 1,0, 0,15,172,2, 0,0};
 static void networks(void) {
 	u32 signal[2] = {(u32)-50, 90}, channel[2] = {6, 1};
-	begin(PORT);
-	u32 at = open_field(8);
-	add(2, ap, 6);
-	add(10, beacon, sizeof beacon);
-	add(11, signal, 8);
-	add(0x3a, channel, 8);
-	close_field(at);
-	report(62);
+	for (u32 i = 0; i <= 32; i++) {
+		u8 id[6], b[sizeof beacon + sizeof rsn];
+		memcpy(id, ap, 6);
+		memcpy(b, beacon, sizeof beacon);
+		memcpy(b + sizeof beacon, rsn, sizeof rsn);
+		if (i) {
+			id[4] = (u8)i;
+			b[10] = 0x11;
+			b[18] = (u8)('a' + i / 10);
+			b[19] = (u8)('0' + i % 10);
+			signal[0] = (u32)-60 - i;
+		}
+		begin(PORT);
+		u32 at = open_field(8);
+		add(2, id, 6);
+		add(10, b, sizeof beacon + (i ? sizeof rsn : 0));
+		add(11, signal, 8);
+		add(0x3a, channel, 8);
+		close_field(at);
+		report(62);
+	}
 }
 static u32 capabilities(u8 *answer) {
 	u8 v[47];
@@ -90,22 +106,48 @@ static u32 capabilities(u8 *answer) {
 	memcpy(answer, out, used);
 	return used;
 }
+// As a driver builds it: replay counters, and an empty list of key identifiers
+static const u8 element[] = {48,22, 1,0, 0,15,172,4, 1,0, 0,15,172,4, 1,0, 0,15,172,2, 0x3c,0, 0,0};
+static int secure;
+static void deliver(const u8 *frame, u32 n);
+static void exchange(void) {
+	u8 f[131];
+	memset(f, 0, sizeof f);
+	f[0] = 8; f[1] = 2;
+	memcpy(f + 4, own, 6);
+	memcpy(f + 10, ap, 6);
+	f[14] = 1;
+	memcpy(f + 16, f + 10, 6);
+	f[24] = f[25] = 0xaa; f[26] = 3; f[30] = 0x88; f[31] = 0x8e;
+	f[32] = 2; f[33] = 3; f[35] = 95; f[36] = 2; f[38] = 0x8a; f[40] = 16;
+	f[48] = 1;                     // replay counter
+	memset(f + 49, 0x5a, 32);      // number of the access point
+	deliver(f, sizeof f);
+}
 static void connected(void) {
 	u8 v[64];
 	typedef void (*peer_t)(void *, u16, u16, const u8 *);
-	AT(peer_t, api, 4 + 12 * 8)(path, PORT, PEER, ap);
+	u8 id[6];
+	memcpy(id, ap, 6);
+	if (secure) id[4] = 1;
+	AT(peer_t, api, 4 + 12 * 8)(path, PORT, PEER, id);
 	begin(PORT);
 	u32 at = open_field(0x35);
-	add(2, ap, 6);
+	add(2, id, 6);
 	memset(v, 0, sizeof v);
-	AT(u32, v, 9) = 1;       // open authentication
+	AT(u32, v, 9) = secure ? 7 : 1;
 	add(0x2d, v, 48);
-	add(0x2e, v, 4);
+	// Capabilities and interval, name, rates, security
+	static const u8 fixed[] = {0x11, 0x15, 0xfa, 0, 0, 6, 'w','d','i','s','a','1', 1, 1, 0x82};
+	memcpy(v, fixed, sizeof fixed);
+	memcpy(v + sizeof fixed, element, sizeof element);
+	add(0x2e, v, secure ? sizeof fixed + sizeof element : 4);
 	close_field(at);
 	report(76);
 	begin(PORT);
 	report(64);
 	stage = 5;
+	if (secure) exchange();
 }
 static u32 request(void *adapter, u8 *r) {
 	u32 oid = AT(u32, r, 0x20), n = AT(u32, r, 0x30), k;
@@ -127,7 +169,9 @@ static u32 request(void *adapter, u8 *r) {
 		break;
 	case 4:
 		CHECK(stage >= 4 && AT(u16, b, 0) == PORT);
-		CHECK(find(f, n, 2, &k) && k == 6 && find(f, n, 6, &k) && k == 10 && find(f, n, 7, &k) && k == 12);
+		CHECK(find(f, n, 2, &k) && k == 6 && find(f, n, 7, &k) && k == 12);
+		// One pass. Zero stands for a scan without end.
+		{ const u8 *mode = find(f, n, 6, &k); CHECK(mode && k == 10 && mode[0] == 1); }
 		networks();
 		begin(PORT);
 		report(60);
@@ -137,10 +181,11 @@ static u32 request(void *adapter, u8 *r) {
 		u32 m = k;
 		CHECK(p && find(p, m, 0x3f, &k) && k == 14);
 		CHECK((t = find(p, m, 0x3b, &k)) && k == 6 && t[0] == 'w');
-		CHECK((t = find(p, m, 0x3c, &k)) && k == 4 && *t == 1);
+		CHECK((t = find(p, m, 0x3c, &k)) && k == 4 && (*t == 1 || *t == 7));
+		secure = *t == 7;
 		CHECK(find(p, m, 0x3d, &k) && find(p, m, 0x3e, &k));
 		p = find(f, n, 0x34, &m);
-		CHECK(p && (t = find(p, m, 2, &k)) && k == 6 && t[5] == 2 && find(p, m, 10, &k) && k == sizeof beacon);
+		CHECK(p && (t = find(p, m, 2, &k)) && k == 6 && t[5] == 2 && find(p, m, 10, &k) && k == sizeof beacon + (secure ? sizeof rsn : 0));
 		connected();
 		break;
 	}
@@ -199,6 +244,18 @@ static void bounce(const u8 *frame, u32 n) {
 	if (data[16] & 1) memcpy(data + 16, ap, 6);
 	waiting[tail++ % 64] = l;
 }
+static void deliver(const u8 *frame, u32 n) {
+	typedef void (*receive_t)(void *, u32, u16, u8, void *, u32 *);
+	u8 copy[160];
+	u32 status = 1;
+	// bounce() turns the direction round
+	memcpy(copy, frame, n);
+	memcpy(copy + 4, frame + 10, 6);
+	memcpy(copy + 10, frame + 4, 6);
+	bounce(copy, n);
+	AT(receive_t, api, 4 + 9 * 8)(path, 0, PEER, 16, 0, &status);
+	CHECK(status == 0);
+}
 static void send(void *c, u16 port, u16 peer, u8 class, u16 queued, u32 active, u8 robust) {
 	typedef void (*dequeue_t)(void *, u32, u8, u16, u8 **);
 	typedef void (*done_t)(void *, u32, u8 *);
@@ -212,6 +269,19 @@ static void send(void *c, u16 port, u16 peer, u8 class, u16 queued, u32 active, 
 		const u8 *f = AT(u8 *, d, 0x18) + at;
 		CHECK(at == 24 && n >= 32 && f[0] == 8 && f[1] == 1 && f[4] == ap[0] && f[9] == ap[5] && f[15] == own[5]);
 		CHECK(f[24] == 0xaa && AT(u16, AT(u8 *, l, 0x60), 0x28) == (f[30] << 8 | f[31]));
+		if (secure) {
+			const u8 *key = f + 32;
+			CHECK(n == 32 + 4 + 95 + sizeof element && f[30] == 0x88 && f[31] == 0x8e && key[1] == 3);
+			CHECK(key[4 + 94] == sizeof element);
+			for (u32 i = 0; i < sizeof element; i++) CHECK(key[4 + 95 + i] == element[i]);
+			u8 v[10];
+			memcpy(v, f + 4, 6);
+			AT(u32, v, 6) = 0x1234;
+			begin(PORT);
+			add(0x31, v, 10);
+			report(51);
+			continue;
+		}
 		bounce(f, n);
 	}
 	if (list) AT(done_t, api, 12)(path, 0, list);

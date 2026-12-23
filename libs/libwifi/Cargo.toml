@@ -12,7 +12,7 @@ bearssl = ["station"]
 station = ["dep:wpa_core", "dep:zeroize", "dep:aes", "dep:ccm"]
 
 [dependencies]
-wpa_core = { version = "=33.0.0", default-features = false, features = ["wpa3", "owe"], optional = true }
+wpa_core = { path = "../../third_party/wpa_core", default-features = false, features = ["wpa3", "owe"], optional = true }
 zeroize = { version = "1.9", default-features = false, optional = true }
 aes = { version = "=0.9.4", default-features = false, features = ["zeroize"], optional = true }
 ccm = { version = "=0.6.1", default-features = false, optional = true }

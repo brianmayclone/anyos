@@ -13,6 +13,7 @@ SECTIONS
         _kernel_start = .;
         *(.text.boot)
         *(.text .text.*)
+        __text_end = .;
     }
 
     .rodata ALIGN(4K) : AT(ADDR(.rodata) - KERNEL_VMA + KERNEL_LMA)

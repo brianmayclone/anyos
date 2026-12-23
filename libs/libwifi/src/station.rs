@@ -53,6 +53,11 @@ impl Prepared {
     pub fn ies(&self) -> &[u8] {
         self.association.station_ies()
     }
+    /// The driver built the security element of the request itself. The
+    /// exchange repeats it if it stands for the same profile.
+    pub fn adopt(&mut self, element: &[u8]) -> Result<(), Error> {
+        self.association.adopt_station_rsne(element).map_err(|_| Error::Unsupported)
+    }
 }
 
 impl Target<'_> {

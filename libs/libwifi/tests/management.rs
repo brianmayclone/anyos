@@ -216,11 +216,13 @@ fn deadline_expires_even_if_no_client_polled_state() {
 fn scan_deadline_precedes_delayed_reports_and_completion() {
     let _guard = session();
     let id = scan();
-    advance(5 * HZ);
+    wifi::report_bss(id, &beacon([2, 0, 0, 0, 0, 9], b"early", 6), -15, 1);
+    advance(15 * HZ);
     wifi::report_bss(id, &beacon(AP, NAME, 6), -15, 1);
     wifi::complete_scan(id);
     assert!(matches!(wifi::get_state(), WifiState::Disconnected));
-    assert!(wifi::get_scan_results().is_empty());
+    // What arrived in time stays, the rest does not count.
+    assert_eq!(wifi::get_scan_results().len(), 1);
     assert_eq!(RADIO.trace().cancelled, [id]);
 }
 
@@ -328,7 +330,7 @@ fn deadlines_use_the_radio_clock_and_survive_u32_wrap() {
     let _guard = session();
     set(u32::MAX - 10);
     let expired = scan();
-    advance(5 * HZ - 1);
+    advance(15 * HZ - 1);
     assert!(matches!(wifi::get_state(), WifiState::Scanning));
     advance(1);
     assert!(matches!(wifi::get_state(), WifiState::Disconnected));
@@ -569,7 +571,7 @@ fn unpolled_timeout_releases_scan_slot_for_the_next_request() {
     let _guard = session();
     let stale = scan();
     wifi::report_bss(stale, &beacon(AP, NAME, 1), -32, 1);
-    advance(5 * HZ + 1);
+    advance(15 * HZ);
     let next = scan();
     assert_ne!(stale, next);
     assert_eq!(RADIO.trace().cancelled, [stale]);

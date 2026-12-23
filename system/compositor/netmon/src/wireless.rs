@@ -82,6 +82,8 @@ pub struct Wireless {
     pub message: &'static str,
     pub offset: usize,
     known: Vec<Profile>,
+    /// Networks without a saved password, so nobody asks for them twice
+    strange: Vec<BssInfo>,
     pending: Option<Profile>,
     auto: bool,
     last_scan: Option<u32>,
@@ -101,6 +103,7 @@ impl Wireless {
             message: "",
             offset: 0,
             known: Vec::new(),
+            strange: Vec::new(),
             pending: None,
             auto: true,
             last_scan: None,
@@ -286,6 +289,7 @@ impl Wireless {
                     let _ = keyring.store(&profile_name(&profile.ap), profile.key.value());
                 }
                 self.known.retain(|p| !same(&p.ap, &profile.ap));
+                self.strange.retain(|b| !same(b, &profile.ap));
                 if self.known.len() >= 32 {
                     self.known.remove(0);
                 }
@@ -303,12 +307,21 @@ impl Wireless {
         let mut results = radio::wifi_scan_results(128);
         if let Ok(mut keyring) = libkeyring::Keyring::connect() {
             for ap in &results {
-                if ap.security.personal() && !self.known(ap) {
-                    if let Ok(bytes) = keyring.load(&profile_name(ap)) {
-                        if ap.security.accepts(&bytes) {
-                            self.known.push(Profile { ap: ap.clone(), key: Secret::from_bytes(bytes) });
-                        }
+                if !ap.security.personal() || self.known(ap) || self.strange.iter().any(|b| same(b, ap)) {
+                    continue;
+                }
+                match keyring.load(&profile_name(ap)) {
+                    Ok(bytes) if ap.security.accepts(&bytes) => {
+                        self.known.push(Profile { ap: ap.clone(), key: Secret::from_bytes(bytes) });
                     }
+                    Ok(_) | Err(libkeyring::Error::NotFound) => {
+                        if self.strange.len() >= 256 {
+                            self.strange.remove(0);
+                        }
+                        self.strange.push(ap.clone());
+                    }
+                    // Ask again after the next scan.
+                    Err(_) => break,
                 }
             }
         }

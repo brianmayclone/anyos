@@ -926,6 +926,7 @@ pub fn sys_input_poll(buf_ptr: u64, max_events: u32) -> u32 {
     if buf_ptr == 0 || max_events == 0 {
         return 0;
     }
+    crate::task::scheduler::desktop_watch::polled();
 
     let max = max_events.min(256) as usize;
     // Fill events into a kernel-side buffer, then flush once via the

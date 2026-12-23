@@ -1,0 +1,3 @@
+# Match the stable formatting options used by the Fuchsia WLAN sources.
+use_small_heuristics = "Max"
+newline_style = "Unix"

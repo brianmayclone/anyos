@@ -275,6 +275,8 @@ struct Link {
     keys: Option<(Station<Source>, AssociationId)>,
     online: bool,
     since: u64,
+    /// Handshake frames received and sent
+    steps: (u32, u32),
 }
 #[derive(Default)]
 pub(super) struct State {
@@ -361,8 +363,9 @@ unsafe fn setup(h: &'static Host) {
 unsafe fn sweep(h: &'static Host, id: u64) -> Result<(), u32> {
     h.state().cx.wdi.heard.clear();
     take(h, &[SCAN_DONE, NETWORKS]);
-    // One pass, active where permitted, reports as they arrive, by the user
-    let mut mode = alloc::vec![0];
+    // One pass (zero would repeat it without end), active where permitted,
+    // reports as they arrive, by the user
+    let mut mode = alloc::vec![1];
     mode.extend(words(&[3]));
     mode.push(1);
     mode.extend(words(&[1]));
@@ -529,7 +532,7 @@ unsafe fn connect(h: &'static Host, join: Join) -> Result<(), &'static str> {
         }
     }
     let Some(request) = associated else { return Err("access point refused the association") };
-    let mut link = Link { id, bss, mac, keys: None, online: false, since: now() };
+    let mut link = Link { id, bss, mac, keys: None, online: false, since: now(), steps: (0, 0) };
     wifi::associated(id, link.bss.bssid);
     if let Some(prepared) = prepared {
         link.keys = Some(start(prepared, &request, link.bss.bssid).map_err(|_| {
@@ -539,15 +542,32 @@ unsafe fn connect(h: &'static Host, join: Join) -> Result<(), &'static str> {
     h.state().cx.wdi.link = Some(link);
     Ok(())
 }
-fn start(p: Prepared, request: &[u8], peer: [u8; 6]) -> Result<(Station<Source>, AssociationId), Error> {
+/// The security element of an association request. The frame body starts with
+/// four bytes of fixed fields, a repeated association has six more.
+fn security_element(request: &[u8]) -> Option<&[u8]> {
+    [4, 10].into_iter().find_map(|fixed| {
+        let mut rest = request.get(fixed..)?;
+        let mut found = None;
+        while let [id, n, ..] = *rest {
+            let element = rest.get(..2 + usize::from(n))?;
+            if id == 0x30 {
+                found = Some(element);
+            }
+            rest = &rest[element.len()..];
+        }
+        found.filter(|_| rest.is_empty())
+    })
+}
+fn start(mut p: Prepared, request: &[u8], peer: [u8; 6]) -> Result<(Station<Source>, AssociationId), Error> {
     // The handshake repeats the security element of the association request.
-    let own = p.ies();
-    if !request.is_empty() && !request.windows(own.len()).any(|w| w == own) {
-        let at = request.windows(2).rposition(|w| w == [0x30, 0x14]).unwrap_or(0);
-        crate::serial_println!(
-            "NT driver: security element of the driver differs: {:02x?}",
-            &request[at..request.len().min(at + 24)]
-        );
+    // The driver builds it, so take it from there.
+    match security_element(request) {
+        Some(element) if element != p.ies() => {
+            crate::serial_println!("NT driver: security element of the driver: {:02x?}", element);
+            p.adopt(element)?;
+        }
+        Some(_) => {}
+        None => crate::serial_println!("NT driver: association request without a security element"),
     }
     let mut station = Station::new(nonce as Source)?;
     let id = station.associated(peer, p, now())?;
@@ -590,8 +610,18 @@ unsafe fn keep(h: &'static Host) -> Result<(), &'static str> {
     if !h.radio.wanted(id) {
         return Err("disconnected");
     }
-    let lost = take(h, &[DISASSOCIATED, CONNECT_DONE]).iter().any(|(k, _)| *k == DISASSOCIATED);
-    if lost {
+    let events = take(h, &[DISASSOCIATED, CONNECT_DONE]);
+    if let Some((_, message)) = events.iter().find(|(k, _)| *k == DISASSOCIATED) {
+        // Address of the peer, then the reason
+        let reason = Fields(message.get(16..).unwrap_or(&[]))
+            .find(|(_, v)| v.len() >= 10)
+            .map_or(0, |(_, v)| word(v, 6));
+        let link = h.state().cx.wdi.link.as_ref();
+        let (heard, said) = link.map_or((0, 0), |l| l.steps);
+        crate::serial_println!(
+            "NT driver: Wi-Fi link lost with reason {:#x}, handshake frames {} in, {} out",
+            reason, heard, said
+        );
         return Err("access point ended the connection");
     }
     h.state().cx.indications.clear();
@@ -600,6 +630,7 @@ unsafe fn keep(h: &'static Host) -> Result<(), &'static str> {
         let (peer, mac) = (link.bss.bssid, link.mac);
         let Some((station, keys)) = &mut link.keys else { break };
         while let Some(frame) = { h.radio.0.lock().keys_in.pop_front() } {
+            link.steps.0 += 1;
             let source = <[u8; 6]>::try_from(&frame[6..12]).unwrap_or(peer);
             station.receive(*keys, source, &frame[14..], now()).map_err(|_| "handshake failed")?;
         }
@@ -607,6 +638,7 @@ unsafe fn keep(h: &'static Host) -> Result<(), &'static str> {
         let Some((action, work)) = station.pending() else { break };
         let good = match work {
             Action::Transmit(message) => {
+                link.steps.1 += 1;
                 let mut frame = peer.to_vec();
                 frame.extend_from_slice(&mac);
                 frame.extend_from_slice(&EAPOL);

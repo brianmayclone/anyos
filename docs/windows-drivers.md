@@ -256,6 +256,8 @@ on the physical card, passed through to a VM:
 The driver associates and encrypts. anyOS runs the key handshake with
 `wpa_core` and hands the keys to the driver. The driver reads files only from
 its own package folder. If it fails, the built-in Wi-Fi driver takes the card.
+A driver builds the security element of its association request itself. The
+handshake repeats exactly that element if it stands for the same suites.
 
 A driver calls the framework through function tables. An entry that anyOS lacks
 stops the driver and logs the table and number. Vendor drivers use a fraction
@@ -304,6 +306,9 @@ shortly after it had started. With that corrected the driver ran on the card up
 to the question about its capabilities, which it answers from data that
 connecting the packet path creates. anyOS connects the path first since then,
 and the test driver checks it. This order has not run on that card yet.
+
+On a ThinkPad P15s Gen 1 the original driver of the Intel AX201 starts and finds
+networks. A connection has not succeeded there yet.
 
 Microsoft publishes KMDF and
 [NetAdapterCx](https://github.com/microsoft/Network-Adapter-Class-Extension)

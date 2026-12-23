@@ -80,7 +80,7 @@ pub fn run(case: &str) -> Result<(), &'static str> {
     if case == "ccmp" {
         raw_exchange(target)?;
     }
-    let prepared = if sae {
+    let mut prepared = if sae {
         let mut rng_values = ["sta_rand", "sta_mask"].into_iter();
         let mut rng = |out: &mut [u8; 32]| {
             out.copy_from_slice(&v(rng_values.next().ok_or(EntropyError)?));
@@ -132,6 +132,23 @@ pub fn run(case: &str) -> Result<(), &'static str> {
         target.psk(mode, password, || true).map_err(|_| "PSK")?
     };
     check!(!prepared.ies().is_empty(), "association IEs");
+    if case == "ccmp" {
+        let own = prepared.ies().to_vec();
+        // Other suites, protected management frames, damaged lengths
+        for (at, value) in [(7, 2), (19, 6), (20, 0x80), (1, 21)] {
+            let mut other = own.clone();
+            other[at] = value;
+            check!(prepared.adopt(&other).is_err(), "foreign element");
+        }
+        // Replay counters and an empty list of key identifiers
+        let mut other = own.clone();
+        other[1] = 22;
+        other[20] = 0x3c;
+        other.extend_from_slice(&[0, 0]);
+        check!(prepared.adopt(&other).is_ok() && prepared.ies() == other, "driver element");
+        check!(prepared.adopt(&own[..20]).is_err(), "cut element");
+        check!(prepared.adopt(&own).is_ok() && prepared.ies() == own, "own element");
+    }
     let mut station = Station::new(|out: &mut [u8; 32]| {
         out.copy_from_slice(&bytes("snonce"));
         Ok(())

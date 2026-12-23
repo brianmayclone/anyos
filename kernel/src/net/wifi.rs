@@ -111,7 +111,8 @@ fn current() -> impl core::ops::DerefMut<Target = Management> + 'static {
     loop {
         let mut m = MGMT.lock();
         let timeout = match m.state {
-            WifiState::Scanning => 5,
+            // A card with three bands needs up to twelve seconds.
+            WifiState::Scanning => 15,
             WifiState::Associating { .. } | WifiState::Authenticating { .. } => 30,
             _ => return m,
         };
@@ -120,9 +121,7 @@ fn current() -> impl core::ops::DerefMut<Target = Management> + 'static {
             return m;
         }
         let (radio, id) = (m.radio, m.generation);
-        if matches!(m.state, WifiState::Scanning) {
-            m.results.clear();
-        }
+        // What a scan found until now stays valid.
         m.state = WifiState::Disconnected;
         drop(m);
         if let Some(radio) = radio {

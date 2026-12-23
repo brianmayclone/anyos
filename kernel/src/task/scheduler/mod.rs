@@ -29,6 +29,8 @@
 mod accessors;
 pub(crate) mod cascade;
 mod debug_trace;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod desktop_watch;
 mod deferred;
 mod diagnostics;
 mod fd_table;

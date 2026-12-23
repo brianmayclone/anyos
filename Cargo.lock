@@ -330,6 +330,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
+name = "assert_matches"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b34d609dfbaf33d6889b2b7106d3ca345eacad44200913df5ba02bfd31d2ba9"
+
+[[package]]
 name = "assistant"
 version = "0.1.0"
 dependencies = [
@@ -1586,6 +1592,12 @@ version = "0.1.0"
 dependencies = [
  "anyos_std",
 ]
+
+[[package]]
+name = "hex"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hexdump"
@@ -3898,13 +3910,13 @@ dependencies = [
 [[package]]
 name = "wpa_core"
 version = "33.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b0a2f58d0c0dc1eced9fcd27752acab0f345fd050ea220f34a2b88bd127aaae"
 dependencies = [
  "aes",
  "aes-kw",
  "arrayvec",
+ "assert_matches",
  "cmac",
+ "hex",
  "hmac",
  "md-5",
  "nom",
