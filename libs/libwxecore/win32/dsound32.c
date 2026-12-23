@@ -45,6 +45,7 @@ enum {
     // Keep about 40 ms ahead of the device. The native FIFO holds 85 ms.
     AHEAD = 1920,
     MAX_BYTES = 0x0fffffff,
+    MAX_CHANNELS = 8,
     MAX_EVENTS = 1024
 };
 
@@ -88,7 +89,8 @@ typedef struct Buffer {
     Storage *data;
     struct Buffer *link;
     u16 channels, bits;
-    u32 rate, frequency, align;
+    u32 rate, frequency, align, mask;
+    float fold[MAX_CHANNELS][2]; // share of each channel left and right
     int volume, pan;
     u32 playing, looping;
     uint64_t at; // source frame in 32.32 fixed point
@@ -228,6 +230,15 @@ static void render(Buffer *b, float *mix, u32 count) {
         if (b->channels == 2) {
             r0 = (float)sample(b, frame, 1);
             r1 = (float)sample(b, next, 1);
+        } else if (b->channels > 2) {
+            l0 = l1 = r0 = r1 = 0.0f;
+            for (u32 c = 0; c < b->channels; ++c) {
+                float now = (float)sample(b, frame, c), then = (float)sample(b, next, c);
+                l0 += now * b->fold[c][0];
+                l1 += then * b->fold[c][0];
+                r0 += now * b->fold[c][1];
+                r1 += then * b->fold[c][1];
+            }
         }
         mix[2 * i] += (l0 + (l1 - l0) * t) * b->left;
         mix[2 * i + 1] += (r0 + (r1 - r0) * t) * b->right;
@@ -380,19 +391,37 @@ typedef struct {
     u32 mask;
     u32 subtype[4];
 } __attribute__((packed)) Format;
+static const u32 pcm[] = {1, 0x00100000, 0xaa000080, 0x719b3800}; // KSDATAFORMAT_SUBTYPE_PCM
+
+// Fold surround channels to stereo with the ITU-R BS.775 coefficients. The
+// channels follow the set bits of the speaker mask. The low-frequency channel
+// and channels without a speaker stay silent.
+static void fold(Buffer *b) {
+    static const float share[][2] = {
+        {1, 0}, {0, 1}, {0.7071f, 0.7071f}, {0, 0}, {0.7071f, 0}, {0, 0.7071f}, // FL FR FC LFE BL BR
+        {1, 0}, {0, 1}, {0.5f, 0.5f}, {0.7071f, 0}, {0, 0.7071f}};              // FLC FRC BC SL SR
+    u32 speaker = 0;
+    for (u32 c = 0; c < b->channels; ++c, ++speaker) {
+        while (speaker < 11 && !(b->mask >> speaker & 1)) ++speaker;
+        b->fold[c][0] = speaker < 11 ? share[speaker][0] : 0.0f;
+        b->fold[c][1] = speaker < 11 ? share[speaker][1] : 0.0f;
+    }
+}
 static u32 set_format(Buffer *b, const Format *f) {
-    static const u32 pcm[] = {1, 0x00100000, 0xaa000080, 0x719b3800};
     if (f->tag == 0xfffe) {
         if (f->extra < 22 || !same(f->subtype, pcm) || (f->valid && f->valid != f->bits)) return BAD_FORMAT;
     } else if (f->tag != 1)
         return BAD_FORMAT;
-    if (!f->channels || f->channels > 2 || (f->bits != 8 && f->bits != 16) ||
+    // Only the extensible format names the speakers of more than two channels.
+    if (!f->channels || f->channels > (f->tag == 1 ? 2 : MAX_CHANNELS) || (f->bits != 8 && f->bits != 16) ||
         f->align != f->channels * f->bits / 8 || f->rate < 100 || f->rate > 200000)
         return BAD_FORMAT;
     b->channels = f->channels;
     b->bits = f->bits;
     b->align = f->align;
     b->rate = b->frequency = f->rate;
+    b->mask = f->tag == 1 ? 0 : f->mask;
+    fold(b);
     return 0;
 }
 static Buffer *create(Device *d, u32 flags) {
@@ -481,6 +510,8 @@ static u32 CALL duplicate(Device *d, Face *face, void **out) {
     b->channels = from->channels;
     b->bits = from->bits;
     b->align = from->align;
+    b->mask = from->mask;
+    fold(b);
     b->rate = from->rate;
     b->frequency = from->frequency;
     b->volume = from->volume;
@@ -567,9 +598,18 @@ static u32 CALL get_format(Face *face, void *out, u32 bytes, u32 *needed) {
     Buffer *b = FROM(sound);
     if (!out && !needed) return BAD;
     Format f = {1, b->channels, b->rate, b->rate * b->align, (u16)b->align, b->bits, 0, 0, 0, {0}};
-    u32 n = bytes < 18 ? bytes : 18;
+    u32 size = 18;
+    if (b->channels > 2) {
+        f.tag = 0xfffe;
+        f.extra = 22;
+        f.valid = b->bits;
+        f.mask = b->mask;
+        __builtin_memcpy(f.subtype, pcm, sizeof pcm);
+        size = sizeof f;
+    }
+    u32 n = bytes < size ? bytes : size;
     if (out) __builtin_memcpy(out, &f, n);
-    if (needed) *needed = out ? n : 18;
+    if (needed) *needed = out ? n : size;
     return 0;
 }
 static u32 CALL get_volume(Face *face, int *out) {

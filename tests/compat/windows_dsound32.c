@@ -33,7 +33,8 @@ static const U buffer8[] = {0x6825a449, 0x4d827524, 0xe3500f92, 0x1eabb36a};
 static const U listener[] = {0x279afa84, 0x11ce4981, 0x200021a5, 0x60e50baf};
 static const U source[] = {0x279afa86, 0x11ce4981, 0x200021a5, 0x60e50baf};
 static const U notify[] = {0xb0210783, 0x11d089cd, 0xa00008af, 0x16cd25c9};
-typedef struct { uint16_t tag, channels; U rate, bytes; uint16_t align, bits, extra; } Format;
+typedef struct { uint16_t tag, channels; U rate, bytes; uint16_t align, bits, extra; } __attribute__((packed)) Format;
+typedef struct { Format base; uint16_t valid; U mask, subtype[4]; } __attribute__((packed)) Wide;
 typedef struct { U size, flags, bytes, reserved; const Format *format; U guid[4]; } Desc;
 
 // Integer rotation: a sine of amplitude 8000 without a math library.
@@ -168,6 +169,31 @@ void mainCRTStartup(void) {
     NEED(!status);
     M(space, 2)(space);
     NEED(M(copy, 2)(copy) == 0);
+
+    // One second of 5.1 sound with 660 Hz in the rear left channel. It plays
+    // on the left only, 3 dB down. A plain header cannot name the speakers.
+    Wide wide = {{0xfffe, 6, 48000, 576000, 12, 16, 22}, 16, 0x3f, {1, 0x00100000, 0xaa000080, 0x719b3800}}, back = {0};
+    Format plain = wide.base;
+    plain.tag = 1;
+    plain.extra = 0;
+    d = (Desc){36, 0x580a0, 576000, 0, &plain, {0}};
+    NEED(M(ds, 3, Desc *, Object **, void *)(ds, &d, &s, 0) == 0x88780064);
+    d.format = &wide.base;
+    OK(M(ds, 3, Desc *, Object **, void *)(ds, &d, &s, 0));
+    U needed = 0;
+    OK(M(s, 5, void *, U, U *)(s, 0, 0, &needed));
+    NEED(needed == sizeof wide && sizeof wide == 40);
+    OK(M(s, 5, void *, U, U *)(s, &back, sizeof back, &needed));
+    NEED(back.base.tag == 0xfffe && back.base.channels == 6 && back.mask == 0x3f && back.subtype[3] == 0x719b3800);
+    OK(M(s, 11, U, U, void *, U *, void *, U *, U)(s, 0, 0, &p, &n, &p2, &n2, 2));
+    NEED(n == 576000);
+    tone(p + 4, 6, 48000, 1069737171, 92649280);
+    OK(M(s, 19, void *, U, void *, U)(s, p, n, 0, 0));
+    OK(M(s, 12, U, U, U)(s, 0, 0, 0));
+    Sleep(1200);
+    OK(M(s, 9, U *)(s, &status));
+    NEED(!status);
+    NEED(M(s, 2)(s) == 0);
     M(events, 2)(events);
     NEED(M(b, 2)(b) == 0);
     M(ears, 2)(ears);

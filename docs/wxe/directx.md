@@ -155,6 +155,8 @@ the mixing position, about 40 ms ahead of the speakers.
 
 - Formats: PCM8 and PCM16, mono and stereo, 100 Hz to 200 kHz, plain or
   extensible headers. Other formats return `DSERR_BADFORMAT`.
+- Extensible buffers may have up to eight channels. The mixer folds them to
+  stereo with the ITU-R BS.775 shares and leaves the low-frequency channel out.
 - Volume, pan, frequency, duplicates, loops and position notifications.
 - 3D sources need a mono buffer. Distance rolloff, cones, orientation,
   head-relative mode and deferred settings affect volume and panning. There
@@ -165,7 +167,8 @@ the mixing position, about 40 ms ahead of the speakers.
 - Without an audio device, creation returns `DSERR_NODRIVER`.
 
 `tests/compat/build-pe-dsound32.sh` builds the probe. It plays 440 Hz left
-with 880 Hz right, the same tones at double rate, then 1000 Hz on the right.
+with 880 Hz right, the same tones at double rate, 1000 Hz on the right, then
+660 Hz on the left from the rear channel of a 5.1 buffer.
 
 ## DirectInput (PE32)
 
