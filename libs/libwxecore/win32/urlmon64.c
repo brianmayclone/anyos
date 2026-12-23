@@ -300,12 +300,64 @@ static u32 deliver(const u16 *s, u32 n, u16 *out, u32 capacity, u32 *used) {
     out[n] = 0;
     return 0;
 }
+// Protocols the program answers itself (IInternetSession::RegisterNameSpace),
+// the newest first. An entry holds a reference to its class factory.
+typedef struct Space {
+    struct Space *next;
+    void *factory;
+    u16 *protocol;
+} Space;
+static Space *spaces;
+static u8 spaces_busy;
+static void spaces_lock(void) {
+    while (__atomic_test_and_set(&spaces_busy, __ATOMIC_ACQUIRE)) __asm__ volatile("pause");
+}
+static void spaces_unlock(void) { __atomic_clear(&spaces_busy, __ATOMIC_RELEASE); }
+// The name of `space` is `s` up to its end, or up to the colon in an address.
+static int names(const Space *space, const u16 *s, u16 end) {
+    const u16 *name = space->protocol;
+    while (*name && fold(*name) == fold(*s)) ++name, ++s;
+    return !*name && *s == end;
+}
+// The factory that answers for `url`, with a reference for the caller.
+static void *factory_for(const u16 *url) {
+    void *factory = NULL;
+    spaces_lock();
+    for (Space *s = spaces; s && !factory; s = s->next)
+        if (names(s, url, ':')) retain(factory = s->factory);
+    spaces_unlock();
+    return factory;
+}
+typedef u32 (*Query)(void *, const u8 *, void **);
+typedef u32 (*Create)(void *, void *, const u8 *, void **);
+#define INTERNET_ID(first) {first, 0xc9, 0xea, 0x79, 0xf9, 0xba, 0xce, 0x11, 0x8c, 0x82, 0, 0xaa, 0, 0x4b, 0xa9, 0x0b}
+// The factory itself or an object of it may explain addresses.
+static void *information_for(const u16 *url) {
+    static const u8 id[16] = INTERNET_ID(0xec); // IInternetProtocolInfo
+    void *factory = factory_for(url), *info = NULL;
+    if (!factory) return NULL;
+    if ((int)METHOD(factory, 0, Query)(factory, id, &info) < 0) {
+        info = NULL;
+        if ((int)METHOD(factory, 3, Create)(factory, NULL, id, &info) < 0) info = NULL;
+    }
+    drop(factory);
+    return info;
+}
+
 EXPORT u32 CoInternetParseUrl(const u16 *url, u32 action, u32 flags, u16 *out, u32 capacity, u32 *used,
                               u32 reserved) {
     enum { CANONICAL = 1, FRIENDLY, SECURITY, ROOT, DOCUMENT, ANCHOR, ENCODE, DECODE, PATH, FROM_PATH, MIME,
            SERVER, SCHEMA, SITE, DOMAIN, LOCATION, SECURITY_DOMAIN };
     if (!url || !out || reserved) return BAD_ARG;
     u32 n = capacity, hr;
+    void *info = information_for(url);
+    if (info) {
+        hr = METHOD(info, 3, u32 (*)(void *, const u16 *, u32, u32, u16 *, u32, u32 *, u32))(
+            info, url, action, flags, out, capacity, used ? used : &n, 0);
+        drop(info);
+        if ((int)hr >= 0) return hr;
+        n = capacity;
+    }
     u32 end = length(url), mark = end;
     for (u32 i = 0; i < end && mark == end; ++i)
         if (url[i] == '#') mark = i;
@@ -339,6 +391,12 @@ EXPORT u32 CoInternetParseUrl(const u16 *url, u32 action, u32 flags, u16 *out, u
 
 EXPORT u32 CoInternetCompareUrl(const u16 *a, const u16 *b, u32 flags) {
     if (!a || !b) return BAD_ARG;
+    void *info = information_for(a);
+    if (info) {
+        u32 hr = METHOD(info, 5, u32 (*)(void *, const u16 *, const u16 *, u32))(info, a, b, flags);
+        drop(info);
+        if ((int)hr >= 0) return hr;
+    }
     enum { LIMIT = 2084 };
     u16 *text = CoTaskMemAlloc(4 * LIMIT);
     if (!text) return NO_MEMORY;
@@ -357,6 +415,14 @@ EXPORT u32 CoInternetQueryInfo(const u16 *url, u32 option, u32 flags, void *out,
     enum { NAVIGABLE = 7, NETWORK, CACHED, CACHED_ENTRY, CACHED_OR_MAPPED, USES_CACHE, SECURE, SAFE, HISTORY };
     (void)flags;
     if (!url || !out || reserved) return BAD_ARG;
+    u32 count = 0;
+    void *info = information_for(url);
+    if (info) {
+        u32 hr = METHOD(info, 6, u32 (*)(void *, const u16 *, u32, u32, void *, u32, u32 *, u32))(
+            info, url, option, flags, out, bytes, used ? used : &count, 0);
+        drop(info);
+        if ((int)hr >= 0) return hr;
+    }
     if (option < NAVIGABLE || option > HISTORY) return DEFAULT_ACTION;
     if (used) *used = 4;
     if (bytes < 4) return FAILED;
@@ -370,8 +436,8 @@ EXPORT u32 CoInternetQueryInfo(const u16 *url, u32 option, u32 flags, void *out,
     return 0;
 }
 
-// The session of the process. It keeps no protocol handlers: nothing here
-// would ask them.
+// The session of the process. MIME filters are refused: nothing here would
+// ask them.
 typedef struct { const void *const *methods; } Session;
 static u32 session_query(Session *s, const u8 *id, void **out) {
     static const u8 unknown[16] = {[8] = 0xc0, [15] = 0x46};
@@ -386,21 +452,71 @@ static u32 session_reference(Session *s) { return (void)s, 1; }
 static u32 register_space(Session *s, void *factory, const u8 *id, const u16 *protocol, u32 count,
                           const u16 *const *patterns, u32 reserved) {
     (void)s, (void)id, (void)count, (void)patterns, (void)reserved;
-    return factory && protocol ? NOT_HERE : BAD_ARG;
+    if (!factory || !protocol) return BAD_POINTER;
+    Space *space = CoTaskMemAlloc(sizeof *space);
+    u16 *name = space ? duplicate(protocol) : NULL;
+    if (!name) {
+        CoTaskMemFree(space);
+        return NO_MEMORY;
+    }
+    retain(factory);
+    space->factory = factory;
+    space->protocol = name;
+    spaces_lock();
+    space->next = spaces;
+    spaces = space;
+    spaces_unlock();
+    return 0;
 }
 static u32 unregister_space(Session *s, void *factory, const u16 *protocol) {
-    return (void)s, (void)factory, (void)protocol, 0;
+    (void)s;
+    if (!factory || !protocol) return BAD_POINTER;
+    Space *found = NULL;
+    spaces_lock();
+    for (Space **at = &spaces; *at; at = &(*at)->next)
+        if ((*at)->factory == factory && names(*at, protocol, 0)) {
+            found = *at;
+            *at = found->next;
+            break;
+        }
+    spaces_unlock();
+    if (found) {
+        drop(found->factory);
+        CoTaskMemFree(found->protocol);
+        CoTaskMemFree(found);
+    }
+    return 0;
+}
+static u32 unregister_filter(Session *s, void *factory, const u16 *type) {
+    return (void)s, (void)factory, (void)type, 0;
 }
 static u32 register_filter(Session *s, void *factory, const u8 *id, const u16 *type) {
     (void)s, (void)id;
     return factory && type ? NOT_HERE : BAD_ARG;
 }
+// Only protocols of the program can be bound; the built-in ones have no
+// protocol object here.
 static u32 create_binding(Session *s, void *context, const u16 *url, void *outer, void **object, void **protocol,
                           u32 options) {
-    (void)s, (void)context, (void)url, (void)outer, (void)options;
+    static const u8 unknown[16] = {[8] = 0xc0, [15] = 0x46}, id[16] = INTERNET_ID(0xe4); // IInternetProtocol
+    (void)s, (void)context, (void)options;
     if (object) *object = NULL;
-    if (protocol) *protocol = NULL;
-    return NOT_HERE;
+    if (!url || !protocol) return BAD_ARG;
+    *protocol = NULL;
+    if (outer && !object) return BAD_ARG;
+    void *factory = factory_for(url), *made = NULL;
+    if (!factory) return NOT_HERE;
+    u32 hr = METHOD(factory, 3, Create)(factory, outer, outer ? unknown : id, &made);
+    drop(factory);
+    if ((int)hr < 0) return hr;
+    if (!outer) {
+        *protocol = made;
+        return hr;
+    }
+    hr = METHOD(made, 0, Query)(made, id, protocol);
+    if ((int)hr < 0) drop(made);
+    else *object = made;
+    return hr;
 }
 static u32 session_set(Session *s, u32 option, void *value, u32 bytes, u32 reserved) {
     return (void)s, UrlMkSetSessionOption(option, value, bytes, reserved);
@@ -411,7 +527,7 @@ static u32 session_get(Session *s, u32 option, void *value, u32 *bytes, u32 rese
 }
 EXPORT u32 CoInternetGetSession(u32 mode, Session **out, u32 reserved) {
     static const void *const methods[] = {session_query, session_reference, session_reference, register_space,
-                                          unregister_space, register_filter, unregister_space, create_binding,
+                                          unregister_space, register_filter, unregister_filter, create_binding,
                                           session_set, session_get};
     static Session session = {methods};
     if (!out || mode || reserved) return BAD_ARG;

@@ -35,6 +35,60 @@ static int type(const W *url, const char *data, U n, const W *proposed, const W 
     CoTaskMemFree(out);
     return ok;
 }
+// A protocol of the program: the factory hands out one object, which is the
+// protocol and explains its addresses.
+static int references = 1, made;
+static U refuse(Object *self, const uint8_t *id, void **out) { return (void)self, (void)id, *out = 0, 0x80004002; }
+static U hold(Object *self) { return (void)self, (U)++references; }
+static U release(Object *self) { return (void)self, (U)--references; }
+static U parse(Object *self, const W *url, U action, U flags, W *out, U capacity, U *used, U reserved) {
+    (void)self, (void)url, (void)flags, (void)reserved;
+    if (action != 3 || capacity < 3) return 0x800c0011;
+    out[0] = 'o', out[1] = 'k', out[2] = 0, *used = 3;
+    return 0;
+}
+static U combine(Object *self) { return (void)self, 0x80004001; }
+static U compare(Object *self, const W *a, const W *b, U flags) { return (void)self, (void)a, (void)b, (void)flags, 0; }
+static U query(Object *self, const W *url, U option, U flags, void *out, U bytes, U *used, U reserved) {
+    (void)self, (void)url, (void)flags, (void)reserved;
+    if (option != 13 || bytes < 4) return 0x800c0011;
+    *(U *)out = 77, *used = 4;
+    return 0;
+}
+static const void *const protocol_methods[] = {refuse, hold, release, parse, combine, compare, query};
+static Object protocol = {(void *)protocol_methods};
+static U create(Object *self, Object *outer, const uint8_t *id, void **out) {
+    (void)self, *out = 0;
+    if (outer || (id[0] != 0xec && id[0] != 0xe4)) return 0x80004002;
+    ++made, ++references;
+    *out = &protocol;
+    return 0;
+}
+static const void *const factory_methods[] = {refuse, hold, release, create};
+static Object factory = {(void *)factory_methods};
+static void own_protocol(Object *session) {
+    typedef U (*Register)(Object *, Object *, const void *, const W *, U, const W *const *, U);
+    typedef U (*Unregister)(Object *, Object *, const W *);
+    typedef U (*Bind)(Object *, void *, const W *, void *, Object **, Object **, U);
+    Bind bind = (Bind)session->methods[7];
+    static const uint8_t id[16] = {1};
+    static const W url[] = L"MyOwn:thing";
+    W text[40];
+    U n = 0, value = 0;
+    Object *bound = 0;
+    CHECK(50, bind(session, 0, url, 0, 0, &bound, 0) && !bound);
+    CHECK(51, !((Register)session->methods[3])(session, &factory, id, L"myown", 0, 0, 0) && references == 2);
+    CHECK(52, !CoInternetParseUrl(url, 3, 0, text, 40, &n, 0) && same(text, L"ok") && n == 3 && made == 1);
+    CHECK(53, !CoInternetParseUrl(url, 13, 0, text, 40, &n, 0) && n == 5);
+    CHECK(54, !CoInternetCompareUrl(url, L"myown:other", 0));
+    CHECK(55, !CoInternetQueryInfo(url, 13, 0, &value, 4, &n, 0) && value == 77);
+    CHECK(56, !CoInternetQueryInfo(L"myownx:thing", 13, 0, &value, 4, &n, 0) && !value);
+    CHECK(57, !bind(session, 0, url, 0, 0, &bound, 0) && bound == &protocol);
+    release(bound);
+    CHECK(58, references == 2);
+    CHECK(59, !((Unregister)session->methods[4])(session, &factory, L"MYOWN") && references == 1);
+    CHECK(60, bind(session, 0, url, 0, 0, &bound, 0) && !bound);
+}
 void mainCRTStartup(void) {
     char agent[512];
     U n = 0, value = 9;
@@ -72,5 +126,6 @@ void mainCRTStartup(void) {
     CHECK(41, !CreateBindCtx(0, &context) && !RegisterBindStatusCallback(context, session, &old, 0) && !old);
     CHECK(42, !RegisterBindStatusCallback(context, session, &old, 0) && old == session &&
               !RevokeBindStatusCallback(context, session));
+    own_protocol(session);
     ExitProcess(0);
 }
