@@ -243,7 +243,7 @@ fn build_password_card(panel: &ui::View) {
     let card = layout::build_auto_card(panel);
     let row = layout::build_setting_row(&card, i18n::t("Password"), true);
     let val = ui::Label::new("••••••••");
-    val.set_position(200, 12);
+    val.set_position(196, 12);
     val.set_size(200, 20);
     val.set_text_color(layout::text_dim());
     val.set_font_size(13);

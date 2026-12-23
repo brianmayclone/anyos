@@ -75,8 +75,6 @@ const PERM_GROUPS: &[PermGroup] = &[
 
 // ── App bundle metadata ─────────────────────────────────────────────────────
 
-const MAX_APPS: usize = 32;
-
 struct AppInfo {
     name: String,
     id: String,
@@ -138,25 +136,9 @@ fn build_app_row(panel: &ui::View, app: &AppInfo) {
 
     // ── Right-aligned buttons (added first so DOCK_RIGHT reserves space) ──
 
-    // Uninstall button (rightmost)
-    let btn_uninstall = ui::IconButton::new(i18n::t("Uninstall"));
-    btn_uninstall.set_dock(ui::DOCK_RIGHT);
-    btn_uninstall.set_size(90, 28);
-    btn_uninstall.set_margin(4, 10, 0, 10);
-    let uninstall_name = app.name.clone();
-    let uninstall_bundle = app.bundle_path.clone();
-    let uninstall_id = app.id.clone();
-    btn_uninstall.on_click(move |_| {
-        let msg = format!("{} {}?", i18n::t("Uninstall"), uninstall_name);
-        ui::MessageBox::show(
-            ui::MessageBoxType::Warning,
-            &msg,
-            Some(i18n::t("Uninstall")),
-        );
-        uninstall_app(&uninstall_bundle);
-        permissions::perm_delete(&uninstall_id);
-    });
-    row.add(&btn_uninstall);
+    if let Some(remove) = removal_button(app, card) {
+        row.add(&remove);
+    }
 
     // Details button (next from right)
     let btn_details = ui::IconButton::new(i18n::t("Details"));
@@ -186,9 +168,8 @@ fn build_app_row(panel: &ui::View, app: &AppInfo) {
     icon_view.set_dock(ui::DOCK_LEFT);
     icon_view.set_size(32, 32);
     icon_view.set_margin(0, 8, 8, 8);
-    if !app.icon_path.is_empty() {
-        icon_view.load_ico(&app.icon_path, 32);
-    }
+    let own = fs::stat(&app.icon_path, &mut [0; 7]) == 0;
+    icon_view.load_ico(if own { &app.icon_path } else { icons::DEFAULT_APP_ICON }, 32);
     row.add(&icon_view);
 
     // Info area (name + version stacked vertically)
@@ -382,9 +363,6 @@ fn build_detail_row(card: &ui::Card, label_text: &str, value_text: &str, first: 
 fn scan_apps() -> Vec<AppInfo> {
     let mut apps = Vec::new();
     for bundle_path in icons::collect_app_bundles() {
-        if apps.len() >= MAX_APPS {
-            break;
-        }
         if let Some(info) = parse_app_bundle(&bundle_path) {
             apps.push(info);
         }
@@ -471,50 +449,50 @@ fn parse_app_bundle(bundle_path: &str) -> Option<AppInfo> {
 
 // ── Uninstall ───────────────────────────────────────────────────────────────
 
-fn uninstall_app(bundle_path: &str) {
-    // Simple recursive delete: list directory, unlink files, then recurse
-    // into subdirectories. This OS uses a flat unlink for simple deletion.
-    delete_recursive(bundle_path);
-}
+/// Programs of anyOS itself have no button: the next update would bring them
+/// back, and without some of them the desktop does not work.
+fn removal_button(app: &AppInfo, card: ui::Card) -> Option<ui::IconButton> {
+    if app.id.starts_with("com.anyos.") {
+        return None;
+    }
+    let button = ui::IconButton::new(i18n::t("Uninstall"));
+    button.set_dock(ui::DOCK_RIGHT);
+    button.set_size(110, 28);
+    button.set_margin(4, 10, 0, 10);
 
-fn delete_recursive(path: &str) {
-    let mut dir_buf = [0u8; 64 * 64];
-    let count = fs::readdir(path, &mut dir_buf);
-    if count == u32::MAX {
-        // Not a directory or doesn't exist — try unlinking as a file
-        fs::unlink(path);
-        return;
+    // The bundle of a Linux or Android app only starts it. The store removes
+    // the package itself.
+    if app.id.starts_with("org.lxe.") || app.id.starts_with("org.anyos.axe.") {
+        button.on_click(|_| {
+            process::spawn("/Applications/App Store.app", "");
+        });
+        return Some(button);
     }
 
-    for i in 0..count as usize {
-        let raw = &dir_buf[i * 64..(i + 1) * 64];
-        let entry_type = raw[0];
-        let name_len = raw[1] as usize;
-        if name_len == 0 {
-            continue;
-        }
-        let nlen = name_len.min(56);
-        let name = match core::str::from_utf8(&raw[8..8 + nlen]) {
-            Ok(s) => s,
-            Err(_) => continue,
-        };
-        // Skip . and ..
-        if name == "." || name == ".." {
-            continue;
-        }
-
-        let child = format!("{}/{}", path, name);
-        if entry_type == 1 {
-            // Directory — recurse
-            delete_recursive(&child);
-        } else {
-            // File — unlink
-            fs::unlink(&child);
-        }
-    }
-
-    // Remove the now-empty directory itself
-    fs::unlink(path);
+    let name = app.name.clone();
+    let id = app.id.clone();
+    let bundle = app.bundle_path.clone();
+    button.on_click(move |_| {
+        let (id, bundle) = (id.clone(), bundle.clone());
+        ui::MessageBox::confirm(
+            &i18n::tf("Uninstall \"{}\"?", &[&name]),
+            i18n::t("The program is deleted. Your documents stay."),
+            i18n::t("Uninstall"),
+            move || {
+                if fs::remove_tree(&bundle) {
+                    permissions::perm_delete(&id);
+                    card.remove();
+                } else {
+                    ui::MessageBox::show(
+                        ui::MessageBoxType::Alert,
+                        i18n::t("The program could not be removed completely."),
+                        None,
+                    );
+                }
+            },
+        );
+    });
+    Some(button)
 }
 
 // ── Window destroy helper ───────────────────────────────────────────────────

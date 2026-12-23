@@ -439,7 +439,7 @@ fn usb_inventory(host: &ui::View, interfaces: &[sys::UsbInterfaceInfo], modes: &
             if i > 0 { layout::build_separator(&card); }
             let controller = match iface.controller { 1 => "UHCI", 2 => "EHCI", 3 => "xHCI", _ => "USB" };
             let icon = match iface.class[0] {
-                1 => "volume", 3 => "keyboard", 7 => "printer", 8 => "hard-drive", 14 => "camera", _ => "usb",
+                1 => "volume", 3 => "keyboard", 7 => "printer", 8 => "database", 14 => "camera", _ => "usb",
             };
             let title = format!("{} · {:04X}:{:04X}", i18n::t(&iface.name), iface.vendor, iface.product);
             let detail = format!("{} · {} {} · {} {} · {:02X}:{:02X}:{:02X}",

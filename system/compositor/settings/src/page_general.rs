@@ -65,7 +65,7 @@ fn build_hostname_card(panel: &ui::View) {
     let row = layout::build_setting_row(&card, i18n::t("Hostname"), true);
 
     let val_lbl = ui::Label::new(hostname);
-    val_lbl.set_position(200, 12);
+    val_lbl.set_position(196, 12);
     val_lbl.set_size(200, 20);
     val_lbl.set_text_color(layout::text_dim());
     val_lbl.set_font_size(13);
