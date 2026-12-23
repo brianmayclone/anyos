@@ -53,9 +53,39 @@ const LAPIC_VIRT_BASE: u64 = 0xFFFF_FFFF_D010_0000;
 static LAPIC_PHYS: AtomicU32 = AtomicU32::new(0);
 static LAPIC_INITIALIZED: AtomicBool = AtomicBool::new(false);
 
+/// Firmware of recent computers can hand over in x2APIC mode. The registers
+/// are then no longer in memory, where the whole kernel expects them. The way
+/// back leads through the disabled state. Each processor calls this before
+/// its first access.
+pub(super) fn leave_x2apic() {
+    use super::cpuid::cpuid;
+    use super::virt::{rdmsr, wrmsr};
+    const ENABLED: u64 = 1 << 11;
+    const EXTENDED: u64 = 1 << 10;
+    if cpuid(1, 0).2 & 1 << 21 == 0 {
+        return;
+    }
+    unsafe {
+        let base = rdmsr(APIC_BASE);
+        if base & EXTENDED == 0 {
+            return;
+        }
+        let capabilities = cpuid(0, 0).0 >= 7 && cpuid(7, 0).3 & 1 << 29 != 0;
+        let lockable = capabilities && rdmsr(0x10A) & 1 << 21 != 0;
+        if lockable && rdmsr(0xBD) & 1 != 0 {
+            panic!("This processor is locked in x2APIC mode. Please turn off x2APIC in the firmware settings.");
+        }
+        wrmsr(APIC_BASE, base & !(ENABLED | EXTENDED));
+        wrmsr(APIC_BASE, base & !EXTENDED | ENABLED);
+    }
+    LEFT_X2APIC.store(true, Ordering::Relaxed);
+}
+static LEFT_X2APIC: AtomicBool = AtomicBool::new(false);
+
 /// Map and initialize the BSP's Local APIC.
 pub fn init_bsp(lapic_phys: u32) {
     LAPIC_PHYS.store(lapic_phys, Ordering::SeqCst);
+    leave_x2apic();
 
     // Map LAPIC MMIO page (4K is sufficient, LAPIC register space is 1 page)
     use crate::memory::address::{PhysAddr, VirtAddr};
@@ -86,6 +116,9 @@ pub fn init_bsp(lapic_phys: u32) {
 
     let id = lapic_id();
     let version = unsafe { read(LAPIC_VERSION) } & 0xFF;
+    if LEFT_X2APIC.load(Ordering::Relaxed) {
+        crate::serial_println!("  LAPIC: left the x2APIC mode of the firmware");
+    }
     crate::serial_verbose_println!(
         "  LAPIC: BSP id={} version={:#x} at virt {:#010x}",
         id,

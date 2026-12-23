@@ -11,6 +11,10 @@ use crate::arch::x86::smp::MAX_CPUS;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 mod amd;
+#[cfg(feature = "kunit")]
+pub(crate) use amd::test_frequency as test_amd_frequency;
+#[cfg(feature = "kunit")]
+pub(crate) use intel::test_levels as test_intel_levels;
 mod intel;
 mod kvm;
 pub(crate) mod quiet;

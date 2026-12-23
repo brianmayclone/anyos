@@ -12,6 +12,21 @@ use crate::kunit::{TestCase, TestContext, TestSuite};
 pub static SUITE: TestSuite = TestSuite {
     name: "fs::fat::datetime",
     cases: &[
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "amd_processor_clock",
+            run: crate::arch::x86::power::test_amd_frequency,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "intel_performance_levels",
+            run: crate::arch::x86::power::test_intel_levels,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "stated_time_stamp_rate",
+            run: crate::arch::x86::pit::test_stated_rate,
+        },
         TestCase {
             name: "epoch_1980_roundtrip",
             run: test_epoch_1980,

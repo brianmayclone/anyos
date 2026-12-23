@@ -5,8 +5,7 @@
 //! 1. **Intel CPU** via MSR `IA32_THERM_STATUS` (0x19C) and
 //!    `MSR_TEMPERATURE_TARGET` (0x1A2).  Temperature = Tjmax − digital_readout.
 //!
-//! 2. **AMD CPU** via MSR `MSR_AMD_TCTL` (0xC0010021).
-//!    Bits [28:21] give Tctl in raw form.  We report Tctl directly (°C × 10).
+//! 2. **AMD CPU** via the host bridge (`drivers/platform/amd_tctl.rs`).
 //!
 //! 3. **LM75 / TMP75 / LM77** sensors on the SMBus (addresses 0x48–0x4F,
 //!    register 0x00 = temperature word big-endian, bits [15:5] = temp × 0.125 °C).
@@ -24,8 +23,13 @@ use alloc::vec::Vec;
 #[path = "../../../drivers/platform/intel_dts.rs"]
 mod intel_dts;
 
-/// AMD Family 17h+: Temperature Control register.
-const MSR_AMD_TCTL: u32 = 0xC001_0021;
+#[path = "../../../drivers/platform/amd_tctl.rs"]
+mod amd_tctl;
+/// Index and data register of the host bridge belong together.
+static SMN: Spinlock<()> = Spinlock::new(());
+pub(crate) fn amd_family(signature: u32) -> u32 {
+    amd_tctl::family_model(signature).0
+}
 
 // ── Public Types ─────────────────────────────────────────────────────────────
 
@@ -94,8 +98,12 @@ pub fn init(pci_devices: &[PciDevice]) {
             }
         }
         CpuVendor::Amd => {
-            sources.push(ThermalSource::AmdCpu(0));
-            crate::serial_verbose_println!("  Thermal: AMD CPU Tctl sensor registered");
+            if read_amd_cpu().is_some() {
+                sources.push(ThermalSource::AmdCpu(0));
+                crate::serial_verbose_println!("  Thermal: AMD CPU Tctl sensor registered");
+            } else {
+                crate::serial_verbose_println!("  Thermal: AMD CPU sensor not available");
+            }
         }
         CpuVendor::Unknown => {
             crate::serial_verbose_println!("  Thermal: Unknown CPU, no CPU thermal source");
@@ -209,26 +217,31 @@ fn read_intel_cpu() -> Option<i32> {
     intel_dts::temperature(intel_dts_features()?, false, read_msr)
 }
 
-/// Read AMD Tctl from MSR_AMD_TCTL.
-/// Returns temperature in 0.1 °C.
+/// Temperature of an AMD processor in 0.1 °C. A virtual machine shows another
+/// host bridge and has no sensor.
 fn read_amd_cpu() -> Option<i32> {
-    // Guard: only read on AMD hardware (MSR may #GP on other CPUs)
+    use crate::drivers::pci::{pci_config_read16, pci_config_read32, pci_config_write32};
     if cpu_vendor() != CpuVendor::Amd {
         return None;
     }
-
-    // On hypervisors the AMD MSRs are typically not emulated.
-    // Check the hypervisor bit (CPUID 1 ECX bit 31) as a safety guard.
-    let (_, _, ecx1, _) = cpuid(1, 0);
-    if ecx1 & (1 << 31) != 0 {
-        // Hypervisor present; skip AMD MSR access
-        return None;
-    }
-
-    let tctl_raw = read_msr(MSR_AMD_TCTL);
-    // Bits [28:21] = Tctl integer degrees (8-bit field, degrees C)
-    let tctl = ((tctl_raw >> 21) & 0xFF) as i32;
-    Some(tctl * 10)
+    let signature = cpuid(1, 0).0;
+    let raw = match amd_tctl::place(signature)? {
+        amd_tctl::Place::Smn(address) => {
+            if pci_config_read16(0, 0, 0, 0) != 0x1022 {
+                return None;
+            }
+            let _guard = SMN.lock();
+            pci_config_write32(0, 0, 0, amd_tctl::SMN_INDEX, address);
+            pci_config_read32(0, 0, 0, amd_tctl::SMN_DATA)
+        }
+        amd_tctl::Place::Northbridge(at) => {
+            if pci_config_read16(0, 0x18, 3, 0) != 0x1022 {
+                return None;
+            }
+            pci_config_read32(0, 0x18, 3, at)
+        }
+    };
+    amd_tctl::temperature(signature, raw)
 }
 
 /// Read an LM75/TMP75/LM77 sensor via SMBus.

@@ -5,7 +5,7 @@
 use super::{
     rdmsr, set_active_control, set_driver_kind, set_frequency_limits, wrmsr, PowerProfile,
 };
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 const MSR_PLATFORM_INFO: u32 = 0xCE;
 const MSR_PERF_STATUS: u32 = 0x198;
@@ -19,9 +19,38 @@ const DRIVER_INTEL_HWP: u32 = 1;
 const DRIVER_INTEL_LEGACY: u32 = 2;
 
 static LEGACY_PSTATE_OK: AtomicBool = AtomicBool::new(false);
-static HWP_LOWEST_RATIO: AtomicU32 = AtomicU32::new(0);
-static HWP_EFFICIENT_RATIO: AtomicU32 = AtomicU32::new(0);
-static HWP_HIGHEST_RATIO: AtomicU32 = AtomicU32::new(0);
+
+/// Performance levels of the current processor. Cores of one computer differ.
+#[derive(Clone, Copy)]
+struct Levels {
+    highest: u64,
+    guaranteed: u64,
+    efficient: u64,
+    lowest: u64,
+}
+impl Levels {
+    fn new(caps: u64) -> Self {
+        let level = |at: u32| caps >> at & 0xff;
+        let highest = level(0).max(1);
+        let lowest = level(24).clamp(1, highest);
+        Self {
+            highest,
+            guaranteed: level(8).clamp(lowest, highest),
+            efficient: level(16).clamp(lowest, highest),
+            lowest,
+        }
+    }
+    /// Value of the request register: minimum, maximum and the preference
+    /// between speed (0) and energy (255)
+    fn request(&self, profile: PowerProfile) -> u64 {
+        let (min, max, preference) = match profile {
+            PowerProfile::PowerSaver => (self.lowest, self.guaranteed.max(self.efficient), 0xC0),
+            PowerProfile::Balanced => (self.lowest, self.highest, 0x80),
+            PowerProfile::Performance => (self.efficient, self.highest, 0),
+        };
+        min | max << 8 | preference << 24
+    }
+}
 
 pub(super) fn legacy_available() -> bool {
     LEGACY_PSTATE_OK.load(Ordering::Relaxed)
@@ -31,26 +60,21 @@ pub(super) fn init_hwp(hypervisor: bool) {
     unsafe {
         wrmsr(MSR_PM_ENABLE, 1);
 
-        let caps = rdmsr(MSR_HWP_CAPABILITIES);
-        let highest = (caps & 0xFF) as u32;
-        let lowest = ((caps >> 8) & 0xFF) as u32;
-        let efficient = ((caps >> 16) & 0xFF) as u32;
-
-        set_frequency_limits(highest * 100, efficient * 100);
-        HWP_LOWEST_RATIO.store(lowest, Ordering::Relaxed);
-        HWP_EFFICIENT_RATIO.store(efficient, Ordering::Relaxed);
-        HWP_HIGHEST_RATIO.store(highest, Ordering::Relaxed);
+        let levels = Levels::new(rdmsr(MSR_HWP_CAPABILITIES));
+        // The clock counters run against the rate of the time stamp counter.
+        let tsc_mhz = (crate::arch::x86::pit::tsc_hz() / 1_000_000) as u32;
+        set_frequency_limits(levels.highest as u32 * 100, tsc_mhz);
         set_active_control(true);
         if !hypervisor {
             set_driver_kind(DRIVER_INTEL_HWP);
         }
 
         crate::serial_verbose_println!(
-            "  HWP: lowest={} efficient={} highest={} -> max={}MHz",
-            lowest,
-            efficient,
-            highest,
-            highest * 100
+            "  HWP: lowest={} efficient={} guaranteed={} highest={}",
+            levels.lowest,
+            levels.efficient,
+            levels.guaranteed,
+            levels.highest
         );
     }
 }
@@ -58,28 +82,8 @@ pub(super) fn init_hwp(hypervisor: bool) {
 pub(super) fn apply_hwp_profile(profile: PowerProfile) {
     unsafe {
         wrmsr(MSR_PM_ENABLE, 1);
-        let mut lowest = HWP_LOWEST_RATIO.load(Ordering::Relaxed) as u64;
-        let mut efficient = HWP_EFFICIENT_RATIO.load(Ordering::Relaxed) as u64;
-        let mut highest = HWP_HIGHEST_RATIO.load(Ordering::Relaxed) as u64;
-        if highest == 0 {
-            let caps = rdmsr(MSR_HWP_CAPABILITIES);
-            highest = caps & 0xFF;
-            lowest = (caps >> 8) & 0xFF;
-            efficient = (caps >> 16) & 0xFF;
-        }
-        if lowest == 0 {
-            lowest = efficient.max(1);
-        }
-        if efficient == 0 {
-            efficient = highest.max(1);
-        }
-
-        let (min, max, epp) = match profile {
-            PowerProfile::PowerSaver => (lowest, efficient.max(lowest), 0xC0u64),
-            PowerProfile::Balanced => (lowest, highest.max(efficient), 0x80u64),
-            PowerProfile::Performance => (highest, highest, 0x00u64),
-        };
-        wrmsr(MSR_HWP_REQUEST, min | (max << 8) | (epp << 24));
+        let levels = Levels::new(rdmsr(MSR_HWP_CAPABILITIES));
+        wrmsr(MSR_HWP_REQUEST, levels.request(profile));
     }
 }
 
@@ -136,4 +140,14 @@ pub(super) fn current_legacy_frequency_mhz(base_mhz: u32) -> u32 {
         }
     }
     base_mhz
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn test_levels(ctx: &mut crate::kunit::TestContext) {
+    // Lowest 4, efficient 11, guaranteed 23, highest 49
+    let levels = Levels::new(0x040b_1731);
+    ctx.expect_eq(levels.request(PowerProfile::PowerSaver), 0xc000_1704, "saving");
+    ctx.expect_eq(levels.request(PowerProfile::Balanced), 0x8000_3104, "balanced");
+    ctx.expect_eq(levels.request(PowerProfile::Performance), 0x310b, "fast");
+    ctx.expect_eq(Levels::new(0).request(PowerProfile::Balanced), 0x8000_0101, "no levels");
 }

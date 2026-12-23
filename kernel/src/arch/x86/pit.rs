@@ -67,6 +67,7 @@ pub(crate) fn slow() {
 /// Tries multiple methods in order of reliability:
 /// 1. Hypervisor CPUID leaves (VirtualBox, KVM, Hyper-V expose TSC freq)
 /// 2. PIT channel 2 polled readback (hardware, works on bare metal & QEMU)
+/// 3. Values that an Intel processor states about itself
 ///
 /// The PIT method uses channel 2 in mode 0 (one-shot), gated via port 0x61.
 /// The OUT2 pin (port 0x61 bit 5) goes high when the count reaches zero.
@@ -94,7 +95,16 @@ pub fn calibrate_tsc() {
     }
 
     // Method 2: PIT channel 2 polled readback (hardware calibration)
-    let tsc_hz_value = unsafe { calibrate_tsc_pit() };
+    let mut tsc_hz_value = unsafe { calibrate_tsc_pit() };
+
+    // Method 3: recent computers switch the old timer off. Without a clock
+    // nothing would ever be scheduled.
+    if tsc_hz_value < 100_000_000 {
+        if let Some(hz) = processor_tsc_hz() {
+            crate::serial_println!("TSC: {} MHz as stated by the processor", hz / 1_000_000);
+            tsc_hz_value = hz;
+        }
+    }
 
     // Sanity check: a real x86 CPU runs at ≥100 MHz.
     // If the result is below that, PIT emulation is likely broken.
@@ -120,6 +130,39 @@ pub fn calibrate_tsc() {
         "TSC calibrated: {} MHz (PIT ch2 polled)",
         tsc_hz_value / 1_000_000,
     );
+}
+
+fn processor_tsc_hz() -> Option<u64> {
+    use crate::arch::x86::cpuid::cpuid;
+    let last = cpuid(0, 0).0;
+    let (den, num, crystal, _) = if last >= 0x15 { cpuid(0x15, 0) } else { (0, 0, 0, 0) };
+    let base = if last >= 0x16 { cpuid(0x16, 0).0 & 0xffff } else { 0 };
+    stated_tsc_hz(den, num, crystal, base)
+}
+
+/// Rate from the ratio to the crystal (CPUID 15h) and the base clock in MHz
+/// (16h). Some processors leave out the crystal. It then is the usual one that
+/// comes close to the base clock.
+fn stated_tsc_hz(den: u32, num: u32, crystal: u32, base: u32) -> Option<u64> {
+    let base = u64::from(base) * 1_000_000;
+    let rate = |crystal: u64| (den != 0 && num != 0).then(|| crystal * u64::from(num) / u64::from(den));
+    let hz = match rate(u64::from(crystal)) {
+        Some(hz) if crystal != 0 => hz,
+        _ => [24_000_000, 25_000_000, 19_200_000, 38_400_000]
+            .into_iter()
+            .filter_map(rate)
+            .find(|hz| hz.abs_diff(base) < base / 50)
+            .unwrap_or(base),
+    };
+    (hz >= 100_000_000).then_some(hz)
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn test_stated_rate(ctx: &mut crate::kunit::TestContext) {
+    ctx.expect_true(stated_tsc_hz(2, 126, 38_400_000, 2400) == Some(2_419_200_000), "crystal known");
+    ctx.expect_true(stated_tsc_hz(2, 176, 0, 2100) == Some(2_112_000_000), "crystal left out");
+    ctx.expect_true(stated_tsc_hz(0, 0, 0, 2100) == Some(2_100_000_000), "base clock only");
+    ctx.expect_true(stated_tsc_hz(0, 0, 0, 0).is_none(), "nothing stated");
 }
 
 /// PIT channel 2 polled calibration. Returns TSC frequency in Hz.

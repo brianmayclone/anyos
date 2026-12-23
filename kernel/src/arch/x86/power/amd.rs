@@ -21,7 +21,11 @@ pub(super) fn init_pstates(hypervisor: bool) {
 
         let pstate0 = rdmsr(MSR_AMD_PSTATE_DEF_BASE);
         if pstate0 & (1 << 63) != 0 {
-            let freq = pstate_frequency_mhz(pstate0);
+            let tsc_mhz = (crate::arch::x86::pit::tsc_hz() / 1_000_000) as u32;
+            let freq = match pstate_frequency_mhz(pstate0) {
+                0 => tsc_mhz,
+                known => known,
+            };
             set_frequency_limits(freq, freq);
             set_active_control(true);
             set_driver_kind(DRIVER_AMD_PSTATE);
@@ -65,19 +69,34 @@ pub(super) fn current_frequency_mhz(base_mhz: u32, hypervisor: bool) -> u32 {
         let status = rdmsr(MSR_AMD_PSTATE_STATUS);
         let cur_pstate = (status & 0x7) as u32;
         let pstate_def = rdmsr(MSR_AMD_PSTATE_DEF_BASE + cur_pstate);
-        if pstate_def & (1 << 63) != 0 {
-            pstate_frequency_mhz(pstate_def)
-        } else {
-            base_mhz
+        match pstate_frequency_mhz(pstate_def) {
+            known if known != 0 && pstate_def & (1 << 63) != 0 => known,
+            _ => base_mhz,
         }
     }
 }
 
 fn pstate_frequency_mhz(pstate: u64) -> u32 {
-    let fid = (pstate & 0xFF) as u32;
-    let did = ((pstate >> 8) & 0x3F) as u32;
-    if did == 0 {
-        return 0;
+    let signature = crate::arch::x86::cpuid::cpuid(1, 0).0;
+    frequency_mhz(crate::drivers::thermal::amd_family(signature), pstate)
+}
+
+/// The fields changed their meaning with the processor families.
+pub(crate) fn frequency_mhz(family: u32, pstate: u64) -> u32 {
+    let field = |at: u32, bits: u32| (pstate >> at) as u32 & ((1 << bits) - 1);
+    match family {
+        0x1a.. => field(0, 12) * 5,
+        0x17.. => (200 * field(0, 8)).checked_div(field(8, 6)).unwrap_or(0),
+        0x15 | 0x16 => 100 * (field(0, 6) + 0x10) >> field(6, 3),
+        _ => 0,
     }
-    (200 * fid) / did
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn test_frequency(ctx: &mut crate::kunit::TestContext) {
+    ctx.expect_eq(frequency_mhz(0x1a, 860), 4300, "family 1Ah");
+    ctx.expect_eq(frequency_mhz(0x19, 0x0888), 3400, "family 19h");
+    ctx.expect_eq(frequency_mhz(0x17, 0x0a90), 2880, "family 17h with a divisor");
+    ctx.expect_eq(frequency_mhz(0x17, 0x0088), 0, "switched off");
+    ctx.expect_eq(frequency_mhz(0x15, 0x0018), 4000, "family 15h");
 }
