@@ -1,8 +1,10 @@
-use crate::errors::VmError;
-
-use super::VmExitInfo;
 #[cfg(not(target_os = "linux"))]
-use super::{memory::read_guest_bytes, VmInstance};
+use crate::errors::VmError;
+#[cfg(not(target_os = "linux"))]
+use super::{memory::read_guest_bytes, VmExitInfo, VmInstance};
+
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+mod alu;
 
 const MAX_INSTRUCTION_BYTES: usize = 15;
 
@@ -13,40 +15,33 @@ fn decode_mmio_access(bytes: &[u8], regs: &RegisterImage, efer: u64) -> Option<M
     decode_mov(bytes, regs, efer & (1 << 10) != 0, false)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct PreparedMmioExit {
-    pub(super) exit: VmExitInfo,
-    access: Option<MmioAccess>,
-}
-
-impl PreparedMmioExit {
-    pub(super) fn instruction_len(&self) -> u32 {
-        match self.access {
-            Some(MmioAccess::Read {
-                instruction_len, ..
-            })
-            | Some(MmioAccess::Write {
-                instruction_len, ..
-            }) => instruction_len,
-            None => self.exit.instruction_len,
-        }
-    }
+/// One instruction that touched a device, and what it needs from it.
+#[cfg(not(target_os = "linux"))]
+enum Access {
+    Move(MmioAccess),
+    Compute(alu::Alu),
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(super) fn prepare_mmio_exit(
-    instance: &VmInstance,
+fn decode(bytes: &[u8], regs: &RegisterImage, efer: u64) -> Option<Access> {
+    decode_mmio_access(bytes, regs, efer)
+        .map(Access::Move)
+        .or_else(|| alu::decode(bytes, regs, efer & (1 << 10) != 0).map(Access::Compute))
+}
+
+/// Carry out the instruction that caused `exit` and step over it. `device`
+/// performs one read, and returns its value, or one write.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn handle_mmio_exit(
+    instance: &mut VmInstance,
     vcpu: &libavm::AvmVcpu,
     exit: &VmExitInfo,
-) -> Result<PreparedMmioExit, VmError> {
-    let mut prepared = PreparedMmioExit {
-        exit: *exit,
-        access: None,
-    };
-    let regs = vcpu
+    mut device: impl FnMut(&mut VmInstance, &VmExitInfo) -> Result<Option<u32>, VmError>,
+) -> Result<(), VmError> {
+    let mut regs = vcpu
         .regs()
         .map_err(|_| VmError::BackendUnavailable("avm get_regs failed"))?;
-    let sregs = vcpu
+    let mut sregs = vcpu
         .sregs()
         .map_err(|_| VmError::BackendUnavailable("avm get_sregs failed"))?;
 
@@ -56,7 +51,7 @@ pub(super) fn prepare_mmio_exit(
     let start = sregs.cs_base.wrapping_add(sregs.rip);
     let len = (4096 - (start as usize & 4095)).min(instruction.len());
     read_guest_bytes(instance, vcpu, start, &mut instruction[..len])?;
-    let mut access = decode_mmio_access(&instruction[..len], &regs, sregs.efer);
+    let mut access = decode(&instruction[..len], &regs, sregs.efer);
     if access.is_none() && len < MAX_INSTRUCTION_BYTES {
         read_guest_bytes(
             instance,
@@ -64,72 +59,65 @@ pub(super) fn prepare_mmio_exit(
             start.wrapping_add(len as u64),
             &mut instruction[len..],
         )?;
-        access = decode_mmio_access(&instruction, &regs, sregs.efer);
+        access = decode(&instruction, &regs, sregs.efer);
     }
-    if let Some(access) = access {
-        match access {
-            MmioAccess::Read {
-                width,
-                instruction_len,
-                ..
-            } => {
-                prepared.exit.is_read = 1;
-                prepared.exit.access_size = width;
-                prepared.exit.instruction_len = instruction_len;
-            }
-            MmioAccess::Write {
-                value,
-                width,
-                instruction_len,
-            } => {
-                prepared.exit.is_read = 0;
-                prepared.exit.access_size = width;
-                prepared.exit.instruction_len = instruction_len;
-                prepared.exit.io_data = value;
-            }
-        }
-        prepared.access = Some(access);
-    }
-
-    if prepared.instruction_len() == 0 {
+    let Some(access) = access else {
+        anyos_std::println!(
+            "\nAVM: device access at {:#x} from {:#x} with {:02x?}",
+            exit.guest_phys_addr,
+            start,
+            instruction
+        );
         return Err(VmError::BackendUnavailable("unsupported MMIO instruction"));
-    }
-    Ok(prepared)
-}
+    };
 
-pub(super) fn complete_mmio_read(
-    vcpu: &libavm::AvmVcpu,
-    prepared: &PreparedMmioExit,
-    value: u32,
-) -> Result<(), VmError> {
-    let mut regs = vcpu
-        .regs()
-        .map_err(|_| VmError::BackendUnavailable("avm get_regs failed"))?;
-    match prepared.access {
-        Some(MmioAccess::Read {
+    let request = |store: Option<u64>, width, instruction_len| VmExitInfo {
+        is_read: store.is_none() as u8,
+        io_data: store.unwrap_or(0),
+        access_size: width,
+        instruction_len,
+        ..*exit
+    };
+    let length = match access {
+        Access::Move(MmioAccess::Read {
             dest,
             width,
             result_width,
-            ..
+            instruction_len,
         }) => {
+            let value = device(instance, &request(None, width, instruction_len))?.unwrap_or(0);
             let value = match width {
                 1 => value & 0xff,
                 2 => value & 0xffff,
                 _ => value,
             };
             write_register(&mut regs, dest, result_width, value as u64);
+            instruction_len
         }
-        _ => {
-            write_register(
-                &mut regs,
-                Register::Gpr(0),
-                prepared.exit.access_size,
-                value as u64,
-            );
+        Access::Move(MmioAccess::Write {
+            value,
+            width,
+            instruction_len,
+        }) => {
+            device(instance, &request(Some(value), width, instruction_len))?;
+            instruction_len
         }
-    }
+        Access::Compute(alu) => {
+            let (width, length) = (alu.width, alu.instruction_len);
+            let value = device(instance, &request(None, width, length))?.unwrap_or(0);
+            let result = alu.apply(value as u64, &mut regs, sregs.rflags);
+            if let Some(value) = result.store {
+                device(instance, &request(Some(value), width, length))?;
+            }
+            sregs.rflags = result.rflags;
+            length
+        }
+    };
     vcpu.set_regs(&regs)
-        .map_err(|_| VmError::BackendUnavailable("avm set_regs failed"))
+        .map_err(|_| VmError::BackendUnavailable("avm set_regs failed"))?;
+    sregs.rip = sregs.rip.wrapping_add(length as u64);
+    vcpu.set_sregs(&sregs)
+        .map_err(|_| VmError::BackendUnavailable("avm set_sregs failed"))
 }
 
 #[cfg(test)]

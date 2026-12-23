@@ -42,7 +42,7 @@ use memory::{
     write_guest_bytes, IoStringInfo,
 };
 #[cfg(not(target_os = "linux"))]
-use mmio::{complete_mmio_read, prepare_mmio_exit};
+use mmio::handle_mmio_exit;
 use msr::MsrState;
 #[cfg(not(target_os = "linux"))]
 use msr::{msr_read, msr_write};
@@ -829,18 +829,13 @@ fn handle_apic_mmio_exit(
     if exit.reason != exit_reason::EPT_VIOLATION || !is_apic_mmio(exit.guest_phys_addr) {
         return Ok(false);
     };
-    let prepared = prepare_mmio_exit(instance, vcpu, exit)?;
-    let Some(action) = apic_mmio_action(&mut instance.apic, &prepared.exit) else {
-        return Ok(false);
-    };
-
-    if let Some(value) = action.read_value {
-        complete_mmio_read(vcpu, &prepared, value)?;
-    } else if exit.guest_phys_addr == apic::LAPIC_MMIO_BASE + 0x300 {
-        smp::send(instance, prepared.exit.io_data as u32)?;
-    }
-    advance_guest_rip(vcpu, prepared.instruction_len())?;
-
+    handle_mmio_exit(instance, vcpu, exit, |instance, access| {
+        let action = apic_mmio_action(&mut instance.apic, access).unwrap_or_default();
+        if access.is_read == 0 && access.guest_phys_addr == apic::LAPIC_MMIO_BASE + 0x300 {
+            smp::send(instance, access.io_data as u32)?;
+        }
+        Ok(action.read_value)
+    })?;
     Ok(true)
 }
 

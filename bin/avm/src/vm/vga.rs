@@ -311,45 +311,19 @@ pub(super) fn handle_vga_exit(
     exit: &VmExitInfo,
 ) -> Result<bool, crate::errors::VmError> {
     if let Some(action) = instance.display.io_action(exit) {
-        finish_vga_action(instance, vcpu, exit, None, action, exit.instruction_len)?;
+        if let Some(value) = action.read_value {
+            super::vcpu::write_io_read_value(vcpu, exit.access_size, value)?;
+        }
+        super::vcpu::advance_guest_rip(vcpu, exit.instruction_len)?;
         return Ok(true);
     }
     if exit.reason != exit_reason::EPT_VIOLATION || !is_vga_mmio_region(exit.guest_phys_addr) {
         return Ok(false);
     }
-    let prepared = super::mmio::prepare_mmio_exit(instance, vcpu, exit)?;
-    let Some(action) = instance.display.mmio_action(&prepared.exit) else {
-        return Ok(false);
-    };
-    finish_vga_action(
-        instance,
-        vcpu,
-        &prepared.exit,
-        Some(&prepared),
-        action,
-        prepared.instruction_len(),
-    )?;
+    super::mmio::handle_mmio_exit(instance, vcpu, exit, |instance, access| {
+        Ok(instance.display.mmio_action(access).and_then(|action| action.read_value))
+    })?;
     Ok(true)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn finish_vga_action(
-    instance: &mut super::VmInstance,
-    vcpu: &libavm::AvmVcpu,
-    exit: &VmExitInfo,
-    prepared: Option<&super::mmio::PreparedMmioExit>,
-    action: VgaAction,
-    instruction_len: u32,
-) -> Result<(), crate::errors::VmError> {
-    if let Some(value) = action.read_value {
-        if let Some(prepared) = prepared {
-            super::mmio::complete_mmio_read(vcpu, &prepared, value)?;
-        } else {
-            super::vcpu::write_io_read_value(vcpu, exit.access_size, value)?;
-        }
-    }
-    super::vcpu::advance_guest_rip(vcpu, instruction_len)?;
-    Ok(())
 }
 
 fn is_bga_port(port: u16) -> bool {
