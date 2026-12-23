@@ -1191,6 +1191,16 @@ Sector fs-start exFAT filesystem with sysroot contents
 - VFAT-style long filenames (File + Stream + FileName entry sets)
 - `ROOT_ONLY_DIRS` support (`/System/sbin/`, `/System/users/perm/`) for permission enforcement
 
+**Hard links on exFAT:** A file with several names is stored once, in the
+hidden directory `/.anyos-links`. Each name is a small entry (attribute
+`0x0800`, no clusters) with the number of that file. The VFS follows it, so
+native, Windows, Linux and Android programs see the same content, owner and
+times under every name. Programs never see the directory. Files with one name
+are stored as before. After an unclean end, the next mount counts the names
+again and removes files that have none left. Other systems show such a name
+as an empty file. Links are limited to one volume and one protection scope;
+elsewhere the Linux layer still makes a copy.
+
 ### anyld — ELF64 Shared Object Linker
 
 Links ELF64 relocatable objects (`.o`) and AR archives (`.a`) into a shared object (`ET_DYN`).

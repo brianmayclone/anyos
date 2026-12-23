@@ -766,6 +766,7 @@ impl Volume {
             mode: st.mode,
             mount_pin: None,
             path_retired: false,
+            link: None,
             fs_id: 10,
             inode: node.ino,
             parent_cluster: 0,
@@ -1179,6 +1180,9 @@ impl Route {
 }
 
 pub(super) fn route(path: &str) -> Route {
+    if crate::fs::exfat::links::hidden(path) {
+        return Route::Hidden;
+    }
     if let Some(route) = crate::syscall::windows::registry::route(path) {
         return route;
     }

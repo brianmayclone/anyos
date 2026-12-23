@@ -40,7 +40,7 @@ pub(crate) fn fs_err(e: crate::fs::vfs::FsError) -> u32 {
         FsError::NotADirectory => 20,     // ENOTDIR
         FsError::IsADirectory => 21,      // EISDIR
         FsError::NoSpace => 28,           // ENOSPC
-        FsError::IoError => 5,            // EIO
+        FsError::IoError | FsError::HardLink(_) => 5,            // EIO
         FsError::InvalidPath => 22,       // EINVAL
         FsError::TooManyOpenFiles => 24,  // EMFILE
         FsError::BadFd => 9,              // EBADF

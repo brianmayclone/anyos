@@ -6,6 +6,7 @@ mod protected;
 pub(crate) use protected::system_image;
 mod esp;
 pub(crate) mod file_bind;
+pub(crate) mod links;
 pub(crate) mod ofd;
 #[cfg(target_arch = "x86_64")]
 pub use esp::mount_uefi_boot;
@@ -205,7 +206,7 @@ fn finish_detached_exfat_commit(commit: &DetachedExFatCommit) -> Result<u8, FsEr
         );
         if let Err(primary_err) = primary {
             let (parent_path, filename) = split_parent_name(&commit.path)?;
-            let parent = match resolve_exfat_path(&exfat, parent_path, true) {
+            let parent = match resolve_exfat_path(&exfat, parent_path, true).map_err(FsError::as_parent) {
                 Ok(parent) => parent,
                 Err(FsError::NotFound) => return Ok(exfat.device_id as u8),
                 Err(err) => return Err(err),
@@ -293,7 +294,7 @@ fn update_exfat_entry_resolving(
         Ok(()) => Ok(()),
         Err(FsError::NotFound) => {
             let (parent_path, fname) = split_parent_name(file_path)?;
-            let parent = match resolve_exfat_path(exfat, parent_path, true) {
+            let parent = match resolve_exfat_path(exfat, parent_path, true).map_err(FsError::as_parent) {
                 Ok(parent) => parent,
                 Err(FsError::NotFound) => return Ok(()),
                 Err(err) => return Err(err),
@@ -514,6 +515,7 @@ fn retarget_open_exfat_paths_after_rename(old_path: &str, new_path: &str) {
         let Some(file) = entry.as_mut() else {
             continue;
         };
+        links::name_moved(file, old_path, new_path);
         if !matches!(file.fs_id, 3 | 6) || file.path_retired {
             continue;
         }
@@ -540,7 +542,8 @@ fn retarget_open_exfat_paths_after_rename(old_path: &str, new_path: &str) {
 }
 
 fn open_path_matches_after_exfat_rename(file: &OpenFile, path: &str, inode: u32) -> bool {
-    file.path == path || ((file.fs_id == 3 || file.fs_id == 6) && inode != 0 && file.inode == inode)
+    file.path == path || file.link.as_ref().is_some_and(|link| link.path == path)
+        || ((file.fs_id == 3 || file.fs_id == 6) && inode != 0 && file.inode == inode)
 }
 
 /// Set the root partition LBA (called from main.rs after partition scanning).
@@ -1417,6 +1420,7 @@ fn insert_detached_open(result: DetachedOpenResult) -> Result<FileDescriptor, Fs
         dos_attrs: result.dos_attrs,
         mount_pin: None,
         path_retired: false,
+        link: None,
         mode: result.mode,
         times: result.times,
         fd: slot_id,
@@ -2692,7 +2696,17 @@ fn open_routed(
         route.backing(path)?
     };
     if flags.write || flags.create || flags.truncate || flags.append { protected::change(path)?; }
-    let slot = open_backing(path, flags, mode, required)?;
+    let slot = links::following(path, |target| {
+        let slot = open_backing(target, flags, mode, required)?;
+        if target != path {
+            // Still private to this call.
+            let mut vfs = vfs_lock();
+            let state = vfs.as_mut().ok_or(FsError::IoError)?;
+            let file = state.open_files[slot as usize].as_mut().ok_or(FsError::BadFd)?;
+            file.link = Some(links::LinkName { path: String::from(path), gone: false });
+        }
+        Ok(slot)
+    })?;
     if let tmpfs::Route::Disk { pin, .. } = route {
         // The global slot is still private until the caller publishes it.
         let mut vfs = vfs_lock();
@@ -2737,6 +2751,7 @@ fn open_backing(
             dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
+            link: None,
             mode: 0,
             times: FileTimes::default(),
             fd: slot_id,
@@ -2780,6 +2795,7 @@ fn open_backing(
                         dos_attrs: 0,
                         mount_pin: None,
                         path_retired: false,
+                        link: None,
                         mode: 0,
                         times: FileTimes::default(),
                         fd: slot_id,
@@ -2824,6 +2840,7 @@ fn open_backing(
                         dos_attrs: 0,
                         mount_pin: None,
                         path_retired: false,
+                        link: None,
                         mode: 0,
                         times: FileTimes::default(),
                         fd: slot_id,
@@ -2910,6 +2927,7 @@ fn open_backing(
                     dos_attrs: 0,
                     mount_pin: None,
                     path_retired: false,
+                    link: None,
                     mode: 0,
                     times,
                     fd: slot_id,
@@ -2981,6 +2999,7 @@ fn open_backing(
                     dos_attrs: 0,
                     mount_pin: None,
                     path_retired: false,
+                    link: None,
                     mode: 0,
                     times: FileTimes::default(),
                     fd: slot_id,
@@ -3046,6 +3065,7 @@ fn open_backing(
                     dos_attrs: 0,
                     mount_pin: None,
                     path_retired: false,
+                    link: None,
                     mode: 0,
                     times: FileTimes::default(),
                     fd: slot_id,
@@ -3132,6 +3152,7 @@ fn open_backing(
             dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
+            link: None,
             mode: 0,
             times,
             fd: slot_id,
@@ -3207,6 +3228,7 @@ fn open_backing(
             dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
+            link: None,
             mode: 0,
             times: FileTimes::default(),
             fd: slot_id,
@@ -3251,6 +3273,7 @@ fn open_backing(
             dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
+            link: None,
             mode: 0,
             times: FileTimes::default(),
             fd: slot_id,
@@ -3315,6 +3338,7 @@ fn open_backing(
             dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
+            link: None,
             mode: 0,
             times: FileTimes::default(),
             fd: slot_id,
@@ -3373,6 +3397,7 @@ fn open_backing(
             dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
+            link: None,
             mode: 0,
             times: FileTimes::default(),
             fd: slot_id,
@@ -3414,6 +3439,7 @@ fn open_backing(
             dos_attrs: 0,
             mount_pin: None,
             path_retired: false,
+            link: None,
             mode: 0,
             times: FileTimes::default(),
             fd: slot_id,
@@ -5732,6 +5758,10 @@ pub fn read_file_to_vec(path: &str) -> Result<Vec<u8>, FsError> {
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::read_all(&driver, rel);
     }
+    links::following(path, read_backing)
+}
+
+fn read_backing(path: &str) -> Result<Vec<u8>, FsError> {
     use crate::fs::exfat::ExFatReadPlan;
     use crate::fs::fat::FileReadPlan;
     use crate::fs::ntfs::NtfsReadPlan;
@@ -5907,6 +5937,7 @@ pub fn delete(path: &str) -> Result<(), FsError> {
                         file.path_retired = true;
                     }
                 }
+                links::name_deleted(state, path);
             }
         }
         return Ok(());
@@ -6027,6 +6058,9 @@ pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
     }
     if is_dev_path(old_path) || is_dev_path(new_path) {
         return Err(FsError::PermissionDenied);
+    }
+    if let Some(result) = links::rename(old_path, new_path) {
+        return result;
     }
     sync_open_exfat_path(old_path, false)?;
     sync_open_exfat_path(new_path, false)?;
@@ -6336,6 +6370,10 @@ fn stat_inner(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::stat(&driver, rel);
     }
+    links::following(path, |path| stat_backing(path, follow_last))
+}
+
+fn stat_backing(path: &str, follow_last: bool) -> Result<StatResult, FsError> {
     // Scan pending writers and select the backend in one critical section.
     // Dirty files take the full synchronization path outside the mutex.
     let plan = {
@@ -6621,10 +6659,10 @@ pub fn get_fd_path(slot_id: FileDescriptor) -> Result<alloc::string::String, FsE
         .ok_or(FsError::BadFd)?;
     // A replacement may already occupy the old name. Never use that
     // pathname to reopen or mutate the object behind a detached descriptor.
-    if file.path_retired {
+    if file.name_gone() {
         return Err(FsError::NotFound);
     }
-    let path = file.path.clone();
+    let path = String::from(file.name());
     let tmp = file.tmpfs.clone();
     let pin = file.mount_pin.clone();
     drop(vfs);
@@ -6672,7 +6710,7 @@ pub(crate) fn file_mapping_source(slot: FileDescriptor) -> Option<(alloc::string
     if file.lock_cookie == 0 {
         file.lock_cookie = NEXT_COOKIE.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     }
-    Some((file.path.clone(), file.lock_cookie, file.flags.write))
+    Some((String::from(file.name()), file.lock_cookie, file.flags.write))
 }
 
 /// Temporarily retain the same description when extending an existing
@@ -6827,6 +6865,10 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
     if is_dev_path(path) {
         return Err(FsError::PermissionDenied);
     }
+    links::following(path, |path| truncate_backing(path, new_size))
+}
+
+fn truncate_backing(path: &str, new_size: u64) -> Result<(), FsError> {
     // Flush every open writer's append buffer for this path BEFORE mutating the
     // directory entry / FAT chain — exactly as rename/stat/read_at already do.
     // Without this, a writer that still holds an unflushed append buffer (with a
@@ -6958,6 +7000,13 @@ pub fn ftruncate_to(slot_id: FileDescriptor, new_size: u64) -> Result<(), FsErro
             return Err(FsError::BadFd);
         }
         if file.path_retired { return Err(FsError::NotFound); }
+        if file.link.is_some() {
+            // The object outlives this name and cannot be reached by path.
+            let object = file.path.clone();
+            drop(vfs);
+            protected::descriptor(slot_id)?;
+            return truncate_backing(&object, new_size);
+        }
         (file.path.clone(), file.fs_id, file.mount_pin.clone())
     };
 
@@ -7383,6 +7432,7 @@ fn sync_all_inner(flush_hardware: bool) {
             }
         }
     }
+    links::maintain(flush_hardware);
     for driver in exfat_drivers {
         let mut exfat = driver.lock_inner();
         let _ = exfat.flush_metadata();
@@ -7599,7 +7649,12 @@ fn umount_fs_inner(mount_path: &str) -> Result<(), FsError> {
                 .position(|(p, _)| p == mount_path)
             {
                 // Flush any pending metadata before dropping
-                let _ = state.mounted_exfat[idx].1.lock_inner().flush_metadata();
+                let mut fs = state.mounted_exfat[idx].1.lock_inner();
+                let unused = fs.orphans().to_vec();
+                let _ = if unused.is_empty() { Ok(()) } else { fs.release_objects(&unused) }
+                    .and_then(|_| fs.settle_links());
+                let _ = fs.flush_metadata();
+                drop(fs);
                 state.mounted_exfat.remove(idx);
             }
         }
@@ -7872,7 +7927,10 @@ pub fn readlink(path: &str) -> Result<String, FsError> {
         return Err(FsError::InvalidPath);
     }
     if let Some(plan) = prepare_detached_readlink(path) {
-        return execute_detached_readlink(plan);
+        return execute_detached_readlink(plan).map_err(|e| match e {
+            FsError::HardLink(_) => FsError::InvalidPath, // A regular file.
+            other => other,
+        });
     }
     let vfs = vfs_lock();
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
@@ -7973,8 +8031,14 @@ pub fn get_permissions(path: &str) -> Result<(u16, u16, u16), FsError> {
     // when the driver populates them (ExFat: dirent, CoreFS: inode
     // metadata; FAT/NTFS return the trait's `0o777` default).
     if let Some(plan) = prepare_detached_stat(path, true) {
-        if let Ok(st) = execute_detached_stat(&plan) {
-            return Ok((st.uid, st.gid, st.mode));
+        match execute_detached_stat(&plan) {
+            Ok(st) => return Ok((st.uid, st.gid, st.mode)),
+            // Never fall back to full access for a shared file.
+            Err(FsError::HardLink(_)) => {
+                let st = links::following(path, |path| stat_backing(path, true))?;
+                return Ok((st.uid, st.gid, st.mode));
+            }
+            Err(_) => {}
         }
     } else {
         let q = if path.is_empty() { "/" } else { path };
@@ -8001,7 +8065,7 @@ pub(crate) fn path_for_metadata(fd: FileDescriptor, directory: bool, exfat_only:
     let vfs = vfs_lock();
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
     let file = state.open_files.get(fd as usize).and_then(Option::as_ref).ok_or(FsError::BadFd)?;
-    if file.path_retired {
+    if file.name_gone() {
         return Err(FsError::NotFound);
     }
     if directory && file.file_type != FileType::Directory {
@@ -8010,7 +8074,7 @@ pub(crate) fn path_for_metadata(fd: FileDescriptor, directory: bool, exfat_only:
     if exfat_only && !matches!(file.fs_id, 3 | 6) {
         return Err(FsError::NotSupported);
     }
-    let path = file.path.clone();
+    let path = String::from(file.name());
     let pin = file.mount_pin.clone();
     drop(vfs);
     tmpfs::disk_name(path, pin)
@@ -8032,6 +8096,14 @@ pub(crate) fn set_times(
     if esp::volume(path).is_some() {
         return Err(FsError::NotSupported);
     }
+    links::following(path, |path| set_stored_times(path, change, checked_permissions))
+}
+
+fn set_stored_times(
+    path: &str,
+    change: TimeUpdate,
+    checked_permissions: (u16, u16, u16),
+) -> Result<FileTimes, FsError> {
     let Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path: relative, .. })
         = prepare_detached_stat(path, false)
     else {
@@ -8063,16 +8135,18 @@ pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
     }
     let path = route.writable(path)?;
     protected::change(path)?;
-    set_stored_mode(path, mode)?;
-    let mut vfs = vfs_lock();
-    if let Some(state) = vfs.as_mut() {
-        for file in state.open_files.iter_mut().flatten() {
-            if !file.path_retired && file.path == path {
-                file.mode = mode;
+    links::following(path, |path| {
+        set_stored_mode(path, mode)?;
+        let mut vfs = vfs_lock();
+        if let Some(state) = vfs.as_mut() {
+            for file in state.open_files.iter_mut().flatten() {
+                if !file.path_retired && file.path == path {
+                    file.mode = mode;
+                }
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn set_stored_mode(path: &str, mode: u16) -> Result<(), FsError> {
@@ -8138,6 +8212,10 @@ pub fn set_owner(path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
+    links::following(path, |path| set_stored_owner(path, uid, gid))
+}
+
+fn set_stored_owner(path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
     if let Some(plan) = prepare_detached_attrs(path, DetachedAttrsOp::Owner { uid, gid })? {
         return execute_detached_attrs(plan);
     }
@@ -8556,6 +8634,7 @@ fn fuse_open_entry(
         dos_attrs: 0,
         mount_pin: None,
         path_retired: false,
+        link: None,
         mode: crate::fs::permissions::posix::encode(
             attr.mode as u16,
             crate::fs::fuse::attr_kind_to_file_type(attr.kind) == FileType::Directory,

@@ -277,6 +277,19 @@ pub enum FsError {
     /// Distinct from [`FsError::PermissionDenied`], which implies an
     /// ACL / mode-bit rejection.
     NotSupported,
+    /// Internal: the name is a hard link and its content is this object on
+    /// the same volume. The VFS follows it, programs never see this value.
+    HardLink(u32),
+}
+
+impl FsError {
+    /// A hard link is always a file, so it cannot be a parent directory.
+    pub(crate) fn as_parent(self) -> Self {
+        match self {
+            Self::HardLink(_) => Self::NotADirectory,
+            other => other,
+        }
+    }
 }
 
 /// Stat result with permission info.

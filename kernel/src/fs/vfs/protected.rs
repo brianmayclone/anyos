@@ -234,10 +234,11 @@ pub(super) fn descriptor(slot: FileDescriptor) -> Result<(), FsError> {
             .and_then(|fs| fs.open_files.get(slot as usize))
             .and_then(Option::as_ref)
             .ok_or(FsError::BadFd)?;
-        if own_grants(&file.path, uid) {
+        let path = file.name();
+        if own_grants(path, uid) {
             return Ok(());
         }
-        (scope(&file.path), cache_builder(&file.path))
+        (scope(path), cache_builder(path))
     };
     enforce(action, tools)
 }
@@ -259,10 +260,14 @@ pub(super) fn alias(source: &str, target: &str, leaf: &str) -> Result<(), FsErro
     };
     let src = join(source);
     let dst = join(target);
-    if scope(&src) != scope(&dst) || cache_builder(&src) != cache_builder(&dst) {
+    if !same_scope(&src, &dst) {
         return Err(FsError::PermissionDenied);
     }
     Ok(())
+}
+
+pub(super) fn same_scope(a: &str, b: &str) -> bool {
+    scope(a) == scope(b) && cache_builder(a) == cache_builder(b)
 }
 
 #[cfg(test)]

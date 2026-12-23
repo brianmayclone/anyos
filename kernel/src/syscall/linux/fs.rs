@@ -539,6 +539,9 @@ pub(super) fn linux_stat_translated(path: &str, stat_ptr: u64, nofollow: bool) -
                 linux_visible_mode(type_val, st.mode as u32),
                 st.times,
             );
+            if let Some((_, names)) = crate::fs::vfs::links::info(&path) {
+                write_link_count(stat_ptr, names, false);
+            }
             0
         }
         Err(crate::fs::vfs::FsError::NotFound) => linux_err(ENOENT),
@@ -571,6 +574,9 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
                         linux_visible_mode(anyos_file_type(file_type), mode as u32),
                         times,
                     );
+                    if let Some((_, names)) = crate::fs::vfs::links::fd_info(global_id) {
+                        write_link_count(stat_ptr, names, false);
+                    }
                     0
                 }
                 Err(_) => linux_err(EBADF),
@@ -694,6 +700,9 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
                         linux_visible_mode(anyos_file_type(file_type), mode as u32),
                         times,
                     );
+                    if let Some((_, names)) = crate::fs::vfs::links::fd_info(global_id) {
+                        write_link_count(statx_ptr, names, true);
+                    }
                     0
                 }
                 Err(_) => linux_err(EBADF),
@@ -778,6 +787,9 @@ pub(super) fn linux_statx_translated(path: &str, statx_ptr: u64, nofollow: bool)
                 linux_visible_mode(type_val, st.mode as u32),
                 st.times,
             );
+            if let Some((_, names)) = crate::fs::vfs::links::info(&path) {
+                write_link_count(statx_ptr, names, true);
+            }
             0
         }
         Err(crate::fs::vfs::FsError::NotFound) => linux_err(ENOENT),
@@ -1027,6 +1039,8 @@ fn linux_renameat_impl(
             inotify::rename(&old_path, &new_path);
             0
         }
+        // mv and package managers copy the file after EXDEV.
+        Err(crate::fs::vfs::FsError::NotSupported) => linux_err(18),
         Err(e) => linux_fs_err(e),
     };
     trace::trace_path_op("renameat", &old_path, Some(&new_path), ret);
@@ -1116,6 +1130,15 @@ fn linux_link_translated(old_path: &str, new_path: &str, nofollow: bool) -> u64 
         };
     }
 
+    match crate::fs::vfs::links::create(&old_resolved, &new_resolved) {
+        Ok(()) => {
+            linux_resolve_cache_invalidate_path(&new_resolved);
+            return 0;
+        }
+        // Different protection or a volume without links: keep the copy.
+        Err(crate::fs::vfs::FsError::NotSupported) => {}
+        Err(e) => return linux_fs_err(e),
+    }
     let result = linux_copy_regular_file(&old_resolved, &new_resolved, st.mode, st.uid, st.gid);
     if result == 0 {
         linux_resolve_cache_invalidate_path(&new_resolved);

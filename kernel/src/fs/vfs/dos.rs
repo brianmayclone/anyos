@@ -16,6 +16,10 @@ pub(crate) fn set_attributes(path: &str, attrs: u8, checked: (u16, u16, u16)) ->
     if esp::volume(path).is_some() {
         return Err(FsError::NotSupported);
     }
+    links::following(path, |path| set_stored_attributes(path, attrs, checked))
+}
+
+fn set_stored_attributes(path: &str, attrs: u8, checked: (u16, u16, u16)) -> Result<(), FsError> {
     let Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path: relative, .. })
         = prepare_detached_stat(path, false)
     else {

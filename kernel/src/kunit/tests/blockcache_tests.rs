@@ -22,6 +22,11 @@ pub static SUITE: TestSuite = TestSuite {
             name: "swap_fragmented_page_partial_transfer",
             run: crate::fs::exfat::test_split_page,
         },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
+            name: "exfat_hard_links_survive_interrupted_writes",
+            run: crate::fs::exfat::links_test::test,
+        },
         TestCase {
             name: "exfat_private_stream_zero_on_remount",
             run: crate::fs::exfat::test_zero_stream,

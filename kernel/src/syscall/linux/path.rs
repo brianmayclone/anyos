@@ -460,7 +460,7 @@ pub(super) fn fs_errno(e: crate::fs::vfs::FsError) -> i32 {
         FsError::NotADirectory => 20,
         FsError::IsADirectory => 21,
         FsError::NoSpace => 28,
-        FsError::IoError => 5,
+        FsError::IoError | FsError::HardLink(_) => 5,
         FsError::InvalidPath => 22,
         FsError::TooManyOpenFiles => 24,
         FsError::BadFd => 9,
@@ -477,13 +477,32 @@ pub(super) fn linux_fd_identity(global_id: u32) -> (u64, u64) {
     if let Some(file) = crate::fs::vfs::tmpfs::get(global_id) {
         return file.node.identity();
     }
+    if let Some((id, _)) = crate::fs::vfs::links::fd_info(global_id) {
+        let name = crate::fs::vfs::get_fd_path(global_id);
+        let device = named_identity(name.as_deref().unwrap_or(LXE_ROOTFS)).0;
+        return (device, linked_inode(id));
+    }
     match crate::fs::vfs::get_fd_path(global_id) {
         Ok(path) => linux_stat_identity(&path),
         Err(_) => (1, global_id as u64 + 2),
     }
 }
 
+fn linked_inode(id: u32) -> u64 {
+    u64::from(id).max(1) | if compat32() { 0 } else { 1 << 40 }
+}
+
+/// All names of one file report the same inode, on the device of their
+/// directories. Otherwise tools that stay on one file system skip them.
 pub(super) fn linux_stat_identity(path: &str) -> (u64, u64) {
+    let (device, inode) = named_identity(path);
+    match crate::fs::vfs::links::info(path) {
+        Some((id, _)) => (device, linked_inode(id)),
+        None => (device, inode),
+    }
+}
+
+fn named_identity(path: &str) -> (u64, u64) {
     if let Some(node) = crate::fs::vfs::tmpfs::node(path) {
         return node.identity();
     }

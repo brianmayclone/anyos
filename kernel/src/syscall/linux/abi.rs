@@ -76,6 +76,18 @@ pub(super) fn write_linux_stat(
     }
 }
 
+/// Replace the default count of one name in a finished stat or statx buffer.
+pub(super) fn write_link_count(ptr: u64, names: u32, statx: bool) {
+    // SAFETY: the caller has just written the complete buffer.
+    unsafe {
+        match (statx, compat32()) {
+            (true, _) => write_u32(ptr, 16, names),
+            (false, true) => write_u32(ptr, 20, names),
+            (false, false) => write_u64(ptr, 16, names as u64),
+        }
+    }
+}
+
 pub(super) fn write_linux_statx(
     statx_ptr: u64,
     dev: u64,

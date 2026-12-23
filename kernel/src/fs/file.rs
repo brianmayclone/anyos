@@ -78,6 +78,8 @@ pub struct OpenFile {
     /// An unlink or replacing rename retired this path. Metadata operations
     /// on the old descriptor must never target a newly created namesake.
     pub(crate) path_retired: bool,
+    /// The name of a hard link. `path` is then the shared object.
+    pub(crate) link: Option<crate::fs::vfs::links::LinkName>,
     /// The LXE mount used for this open, if the path is a disk alias.
     pub(crate) mount_pin: Option<alloc::sync::Arc<()>>,
     pub(crate) tmpfs: Option<alloc::sync::Arc<crate::fs::vfs::tmpfs::Handle>>,

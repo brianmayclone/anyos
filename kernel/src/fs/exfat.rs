@@ -2,6 +2,9 @@
 //! Supports reading and writing files/directories on an exFAT partition.
 //! Designed to coexist with the FAT16 driver — VFS auto-detects which to use.
 
+pub(crate) mod links;
+#[cfg(feature = "kunit")]
+pub(crate) mod links_test;
 mod overwrite;
 mod runs;
 mod swap;
@@ -463,6 +466,15 @@ pub struct ExFatFs {
     unwritten: RefCell<BTreeMap<u32, u64>>,
     pinned_swap: BTreeSet<u32>,
     swap_barrier_pending: bool,
+    /// The store of linked files has changed since it was last settled.
+    links_dirty: bool,
+    /// Linked files without a name. The VFS deletes them.
+    orphans: Vec<u32>,
+    link_counts: RefCell<BTreeMap<u32, u32>>,
+    /// First cluster of the store, or 0.
+    link_store: u32,
+    /// Linked files with a new name that may not be on the medium yet.
+    fresh_names: BTreeSet<u32>,
     pub device_id: u32,
     pub partition_start_lba: u32,
     volume_serial: u32,
@@ -863,6 +875,11 @@ impl ExFatFs {
             unwritten: RefCell::new(BTreeMap::new()),
             pinned_swap: BTreeSet::new(),
             swap_barrier_pending: false,
+            links_dirty: false,
+            orphans: Vec::new(),
+            link_counts: RefCell::new(BTreeMap::new()),
+            link_store: 0,
+            fresh_names: BTreeSet::new(),
             device_id,
             partition_start_lba,
             volume_serial,
@@ -895,6 +912,10 @@ impl ExFatFs {
         // Initialize bitmap dirty tracking now that bitmap is loaded
         let bm_sectors = (fs.bitmap.len() + 511) / 512;
         fs.bitmap_dirty = vec![0u8; (bm_sectors + 7) / 8];
+        if let Err(e) = fs.recover_links() {
+            // The files stay readable. Counts are checked again next time.
+            crate::serial_println!("exFAT: check of linked files failed: {:?}", e);
+        }
         Ok(fs)
     }
 
@@ -2150,6 +2171,29 @@ impl ExFatFs {
             // Default mode 0xFFF if unset (all zeros on disk means legacy/unset)
             let mode = if mode == 0 { 0xFFF } else { mode };
 
+            if attributes & links::ATTR_LINK != 0 {
+                let name = FoundEntry {
+                    unwritten: false, first_cluster: 0, data_length: 0, attributes,
+                    contiguous: false, file_entry_offset: i, secondary_count,
+                    uid, gid, mode, times: FileTimes::default(),
+                };
+                if let Some(Ok(file)) = name.link().map(|id| self.object(id)) {
+                    entries.push(DirEntry {
+                        mtime: file.times.mtime,
+                        dos_attrs: file.attributes as u8 & DOS_MASK,
+                        name: name_str,
+                        file_type,
+                        size: file.data_length,
+                        is_symlink: false,
+                        uid: file.uid,
+                        gid: file.gid,
+                        mode: file.mode,
+                    });
+                    i += total * 32;
+                    continue;
+                }
+            }
+
             entries.push(DirEntry {
                 mtime: timestamps::read(&buf[i..i + 32]).mtime,
                 dos_attrs: attributes as u8 & DOS_MASK,
@@ -2311,7 +2355,10 @@ impl ExFatFs {
     /// Returns `(encoded_inode, file_type, size)` where encoded_inode has
     /// the contiguous bit set if the file uses NoFatChain.
     pub fn lookup(&self, path: &str) -> Result<(u32, FileType, u64), FsError> {
-        self.lookup_with_metadata(path).map(|r| (r.inode, r.file_type, r.size))
+        // Used for directories only. Files need `resolve_exfat_path`.
+        self.lookup_with_metadata(path)
+            .map(|r| (r.inode, r.file_type, r.size))
+            .map_err(FsError::as_parent)
     }
 
     pub(crate) fn lookup_with_metadata(&self, path: &str) -> Result<ResolvedEntry, FsError> {
@@ -2352,6 +2399,7 @@ impl ExFatFs {
                     self.validate_found_entry_cluster(&found, component)?;
                     let is_dir = found.attributes & ATTR_DIRECTORY != 0;
                     if is_last {
+                        let found = found.plain()?;
                         let ft = if is_dir {
                             FileType::Directory
                         } else {
@@ -2393,6 +2441,7 @@ impl ExFatFs {
     ) -> Result<(u32, FileType, u64, bool, u16, u16, u16, FileTimes, u8), FsError> {
         if let Some(found) = self.dir_cache_lookup(dir_cluster, name) {
             self.validate_found_entry_cluster(&found, name)?;
+            let found = found.plain()?;
             let is_symlink = found.attributes & ATTR_SYMLINK != 0;
             let is_dir = found.attributes & ATTR_DIRECTORY != 0;
             let ft = if is_dir {
@@ -2419,6 +2468,7 @@ impl ExFatFs {
             Some(found) => {
                 self.validate_found_entry_cluster(&found, name)?;
                 self.dir_cache_insert(dir_cluster, name, found);
+                let found = found.plain()?;
                 let is_symlink = found.attributes & ATTR_SYMLINK != 0;
                 let is_dir = found.attributes & ATTR_DIRECTORY != 0;
                 let ft = if is_dir {
@@ -2462,6 +2512,7 @@ impl ExFatFs {
                 Some(found) => {
                     self.validate_found_entry_cluster(&found, component)?;
                     if is_last {
+                        let found = found.plain()?;
                         return Ok((found.uid, found.gid, found.mode));
                     }
                     if found.attributes & ATTR_DIRECTORY != 0 {
@@ -2572,6 +2623,9 @@ impl ExFatFs {
             self.read_cluster(cur, &mut cbuf)?;
 
             if let Some(found) = self.find_entry_in_buf(&cbuf, filename) {
+                if let Some(id) = found.link() {
+                    return Err(FsError::HardLink(id));
+                }
                 if self.pinned_swap.contains(&found.first_cluster) {
                     return Err(FsError::PermissionDenied);
                 }
@@ -2605,6 +2659,9 @@ impl ExFatFs {
         let mut entries = Vec::new();
         let raw = self.read_dir_raw(cluster)?;
         self.parse_dir_entries(&raw, &mut entries);
+        if cluster == self.root_cluster && links::any() {
+            entries.retain(|e| e.name != links::STORE);
+        }
         Ok(entries)
     }
 
@@ -3411,6 +3468,9 @@ impl ExFatFs {
         let new = self.alloc_cluster()?;
         let result = (|| {
             self.write_cluster(new, &buf)?;
+            if stream.as_ref().is_some_and(|(parent, ..)| *parent == self.link_store) {
+                self.link_barrier()?;
+            }
             self.write_fat_entry(tail, new)?;
             if let Some((parent, cluster, mut data, off)) = stream {
                 let set = &mut data[off..];
@@ -3555,7 +3615,7 @@ impl ExFatFs {
     /// Resolve the directory and enforce restricted deletion under the
     /// same volume lock as the mutation, including a replacement target.
     fn checked_parent(&self, parent: &str, name: &str) -> Result<u32, FsError> {
-        let dir = self.lookup_with_metadata(parent)?;
+        let dir = self.lookup_with_metadata(parent).map_err(FsError::as_parent)?;
         if dir.file_type != FileType::Directory {
             return Err(FsError::NotADirectory);
         }
@@ -3569,7 +3629,10 @@ impl ExFatFs {
                     Ok((_, _, _, _, owner, ..)) if uid != owner => {
                         return Err(FsError::PermissionDenied);
                     }
-                    Ok(_) | Err(FsError::NotFound) => {}
+                    Err(FsError::HardLink(id)) if self.object(id).is_ok_and(|f| uid != f.uid) => {
+                        return Err(FsError::PermissionDenied);
+                    }
+                    Ok(_) | Err(FsError::NotFound | FsError::HardLink(_)) => {}
                     Err(error) => return Err(error),
                 }
             }
@@ -3603,10 +3666,25 @@ impl ExFatFs {
         let contiguous = found.contiguous;
         let src = found.file_entry_offset;
 
-        if self.lookup_in_dir(new_parent, new_name).is_ok() {
-            self.delete_file(new_parent, new_name)?;
+        match self.lookup_in_dir(new_parent, new_name) {
+            // Two names of one file: POSIX requires that nothing happens.
+            Err(FsError::HardLink(id)) if found.link() == Some(id)
+                && !(old_parent == new_parent && old_name.eq_ignore_ascii_case(new_name)) => return Ok(()),
+            Ok(_) | Err(FsError::HardLink(_))
+                if !(found.link().is_some() && old_parent == new_parent && old_name.eq_ignore_ascii_case(new_name)) =>
+            {
+                self.delete_file(new_parent, new_name)?;
+            }
+            _ => {}
         }
 
+        if let Some(id) = found.link() {
+            let same_name = old_parent == new_parent && old_name.eq_ignore_ascii_case(new_name);
+            if !same_name {
+                return self.rename_link(id, old_parent, old_name, new_parent, new_name);
+            }
+            self.begin_link_change()?;
+        }
         // Delete old directory entries WITHOUT freeing cluster chain
         let cs = self.cluster_size() as usize;
         let mut cur = old_parent;
@@ -3653,6 +3731,9 @@ impl ExFatFs {
             found.uid, found.gid, found.mode,
         );
         set[6..25].copy_from_slice(&raw[src + 6..src + 25]);
+        if found.link().is_some() {
+            Self::copy_link(&raw[src..], &mut set);
+        }
         let checksum = Self::entry_set_checksum(&set, set.len() / 32);
         set[2..4].copy_from_slice(&checksum.to_le_bytes());
         let entry = FoundEntry {
@@ -3683,6 +3764,9 @@ impl ExFatFs {
                         return Err(FsError::DirectoryNotEmpty);
                     }
                 }
+                if let Some(id) = found.link() {
+                    self.begin_name_removal(id)?;
+                }
                 let total = 1 + found.secondary_count as usize;
                 let off = found.file_entry_offset;
                 // Mark all entries as deleted (clear InUse bit 7)
@@ -3698,6 +3782,10 @@ impl ExFatFs {
                 if found.attributes & ATTR_DIRECTORY != 0 {
                     self.dir_parents.get_mut().remove(&found.first_cluster);
                     self.dir_cache_clear_dir(found.first_cluster);
+                }
+                if let Some(id) = found.link() {
+                    self.metadata_dirty = true;
+                    return self.drop_link(id);
                 }
                 if found.first_cluster >= 2 {
                     self.free_chain(found.first_cluster, found.contiguous, found.data_length)?;
@@ -3739,6 +3827,11 @@ impl ExFatFs {
             self.read_cluster(cur, &mut cbuf)?;
 
             if let Some(found) = self.find_entry_in_buf(&cbuf, name) {
+                if let Some(id) = found.link() {
+                    // The file was linked while a write was on its way.
+                    let shard = self.shard(id)?;
+                    return self.update_entry(shard, &links::object_name(id), new_size, new_cluster);
+                }
                 if self.pinned_swap.contains(&found.first_cluster) || (found.unwritten && new_size != 0) {
                     return Err(FsError::PermissionDenied);
                 }
@@ -3893,7 +3986,8 @@ impl ExFatFs {
         let raw = self.read_dir_raw(parent_cluster)?;
         let found = self
             .find_entry_in_buf(&raw, name)
-            .ok_or(FsError::NotFound)?;
+            .ok_or(FsError::NotFound)?
+            .plain()?;
         if found.attributes & ATTR_DIRECTORY != 0 {
             return Err(FsError::IsADirectory);
         }
