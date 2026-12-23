@@ -94,6 +94,37 @@ fn is_program(file: &str) -> bool {
         && head[24..32] != [0; 8]
 }
 
+/// Processes that run a program of the project: number and program.
+pub fn running(project: &Project) -> Vec<(u32, String)> {
+    const ENTRY: usize = 80;
+    let programs = programs(project);
+    let mut buf = alloc::vec![0u8; ENTRY * 256];
+    let count = anyos_std::sys::sysinfo(1, &mut buf);
+    if count == u32::MAX {
+        return Vec::new();
+    }
+    let mut spaces = Vec::new();
+    let mut found = Vec::new();
+    for entry in buf.chunks_exact(ENTRY).take(count as usize) {
+        let name = &entry[8..32];
+        let name = &name[..name.iter().position(|b| *b == 0).unwrap_or(name.len())];
+        // The system keeps only the start of a long name.
+        let program = programs.iter().find(|p| {
+            let full = path::basename(p).as_bytes();
+            full == name || (name.len() >= 23 && full.starts_with(name))
+        });
+        let Some(program) = program else { continue };
+        let id = u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]]);
+        // Threads of one process share their memory.
+        let mut info = anyos_std::debug::ThreadInfoEx::default();
+        if anyos_std::debug::thread_info_ex(id, &mut info) && !spaces.contains(&info.cr3) {
+            spaces.push(info.cr3);
+            found.push((id, program.clone()));
+        }
+    }
+    found
+}
+
 /// How the program is reached.
 pub enum Target<'a> {
     Launch { program: &'a str, arguments: &'a str, folder: &'a str, stop_at_main: bool },

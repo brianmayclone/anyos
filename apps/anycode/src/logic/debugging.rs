@@ -7,7 +7,7 @@ use super::debugger::{self, Debugger, Target};
 use super::gdb::{Breakpoint, Event, Gdb, Outcome, State};
 use super::{assist, build, commands, lsp, tasks::TaskCategory, workloads};
 use crate::app;
-use crate::ui::{debug_target_dialog, input_dialog, workloads_dialog};
+use crate::ui::{choice_dialog, debug_target_dialog, input_dialog, workloads_dialog};
 use crate::util::path;
 
 const TICK: u32 = 40;
@@ -35,6 +35,8 @@ pub struct Debugging {
     arrived: bool,
     /// Lines of the open files, to move breakpoints along with the text.
     lines: Vec<(String, u32)>,
+    /// File, line in the saved text and line now, of breakpoints in unsaved text.
+    moved: Vec<(String, u32, u32)>,
 }
 
 impl Debugging {
@@ -227,6 +229,48 @@ fn run(program: &str, stop_at_main: bool) {
         folder: &project.root,
         stop_at_main,
     };
+    begin(target);
+}
+
+/// Debugs a program of the project that runs already.
+pub fn attach() {
+    let s = app();
+    if s.build_process.is_some() || s.debug.active() {
+        status(t("Something else is still running"));
+        return;
+    }
+    let Some(project) = s.current_project.as_ref().filter(|p| debugger::supports(p)) else {
+        status(t("Debugging is not available for this project yet"));
+        return;
+    };
+    if !debugger::available() {
+        start(false);
+        return;
+    }
+    let mut running = debugger::running(project);
+    match running.len() {
+        0 => status(t("No program of this project is running")),
+        1 => {
+            let (id, program) = running.remove(0);
+            begin(Target::Attach { id, program: &program });
+        }
+        _ => {
+            let names: Vec<String> = running.iter().map(|(id, p)| format!("{}  ({id})", path::basename(p))).collect();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            choice_dialog::show(t("Attach to Program"), t("Program"), &names, t("Attach"), move |index| {
+                let s = app();
+                let free = s.build_process.is_none() && !s.debug.active();
+                if let Some((id, program)) = running.get(index).filter(|_| free) {
+                    begin(Target::Attach { id: *id, program });
+                }
+            });
+        }
+    }
+}
+
+fn begin(target: Target) {
+    let s = app();
+    let attaching = matches!(target, Target::Attach { .. });
     let Some((session, arguments)) = Debugger::start(target, &s.debug.breakpoints) else {
         status(t("The debugger cannot start. The path or the arguments may be too long."));
         return;
@@ -253,7 +297,7 @@ fn run(program: &str, stop_at_main: bool) {
     crate::start_build_timer();
     s.output.show_output();
     commands::switch_sidebar_view(3);
-    status(t("Starting the program"));
+    status(if attaching { t("Attaching to the program") } else { t("Starting the program") });
     refresh();
 }
 
@@ -295,6 +339,12 @@ pub fn restart() {
 
 fn with(action: impl FnOnce(&mut Gdb) -> bool) -> bool {
     app().debug.session.as_mut().is_some_and(|s| action(&mut s.gdb))
+}
+
+/// Asks for the value under the pointer. `assist::show_value` gets it.
+pub fn peek(line: &str, column: u32) -> bool {
+    let Some(expression) = super::gdb::expression_at(line, column as usize) else { return false };
+    with(|gdb| gdb.peek(expression))
 }
 
 pub fn resume() {
@@ -345,18 +395,21 @@ fn poll() {
     for event in events {
         match event {
             Event::Stopped(reason) => {
+                assist::forget_value();
                 s.debug.reason = String::from(t(&reason));
                 s.debug.arrived = true;
                 status(&s.debug.reason);
                 show = true;
             }
             Event::Running => {
+                assist::forget_value();
                 s.debug.reason.clear();
                 status(t("The program runs"));
                 show = true;
             }
             Event::Changed => show = true,
             Event::Console(text) => s.output.append_debug(&text),
+            Event::Value(name, value) => assist::show_value(&name, value),
             Event::Ended(code) => {
                 over = Some(match code {
                     Some(code) => tf("The program ended with code {}", &[&code]),
@@ -607,11 +660,16 @@ pub fn text_changed(index: usize) {
         text.is_some_and(|t| t.split('\n').nth(start).is_some_and(|l| l.trim().is_empty()))
     };
     let mut changed = false;
+    let mut moved = Vec::new();
     for b in s.debug.breakpoints.iter_mut().filter(|b| b.file_path == file) {
         let line = b.moved(before, count, row, pushed);
+        let known = s.debug.moved.iter().find(|m| m.0 == file && m.2 == b.line);
+        moved.push((file.clone(), known.map_or(b.line, |m| m.1), line));
         changed |= line != b.line;
         b.line = line;
     }
+    text_saved(&file);
+    s.debug.moved.append(&mut moved);
     if changed {
         let mut seen: Vec<(String, u32)> = Vec::new();
         s.debug.breakpoints.retain(|b| {
@@ -624,6 +682,27 @@ pub fn text_changed(index: usize) {
     }
 }
 
+/// The breakpoints stay where they are now.
+pub fn text_saved(file: &str) {
+    app().debug.moved.retain(|m| m.0 != file);
+}
+
+/// The saved text counts again, so breakpoints return to their lines in it.
+pub fn text_discarded(file: &str) {
+    let s = app();
+    let mut changed = false;
+    for b in s.debug.breakpoints.iter_mut().filter(|b| b.file_path == file) {
+        if let Some(m) = s.debug.moved.iter().find(|m| m.0 == file && m.2 == b.line) {
+            changed |= b.line != m.1;
+            b.line = m.1;
+        }
+    }
+    text_saved(file);
+    if changed {
+        breakpoints_changed();
+    }
+}
+
 /// An editor shows this file from now on.
 pub fn opened(index: usize) {
     let s = app();
@@ -631,6 +710,7 @@ pub fn opened(index: usize) {
     let Some(editor) = s.editor_view.editor_widget(index) else { return };
     let count = editor.line_count();
     s.debug.lines.retain(|l| l.0 != file);
+    text_saved(&file);
     s.debug.lines.push((file.clone(), count));
     editor.set_marks(&marks(&s.debug, &file));
 }

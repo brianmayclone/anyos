@@ -267,6 +267,8 @@ pub enum Event {
     /// Some shown data is new.
     Changed,
     Console(String),
+    /// Answer to `peek`, nothing if this is no value.
+    Value(String, Option<String>),
     /// Exit code, None if the program was ended or left alone.
     Ended(Option<u32>),
     /// The session cannot go on.
@@ -291,6 +293,36 @@ enum Ask {
     Code,
     Memory(String),
     Console,
+    Peek(String),
+}
+
+/// The variable or member at `column` of a line. Never a call, because
+/// looking at a value must not change the program.
+pub fn expression_at(line: &str, column: usize) -> Option<&str> {
+    let bytes = line.as_bytes();
+    let word = |i: usize| bytes.get(i).is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+    if !word(column) {
+        return None;
+    }
+    let mut end = column;
+    while word(end) {
+        end += 1;
+    }
+    let mut start = column;
+    loop {
+        while start > 0 && word(start - 1) {
+            start -= 1;
+        }
+        let link = ["->", "::", "."].iter().find(|l| bytes[..start].ends_with(l.as_bytes()));
+        let Some(link) = link else { break };
+        // What comes before may be the result of a call.
+        if start == link.len() || !word(start - link.len() - 1) {
+            return None;
+        }
+        start -= link.len();
+    }
+    let call = line.get(end..)?.trim_start().starts_with(['(', '!']) && !line[end..].trim_start().starts_with("!=");
+    (!call && !bytes[start].is_ascii_digit()).then(|| line.get(start..end)).flatten()
 }
 
 pub struct Gdb {
@@ -325,7 +357,7 @@ pub struct Gdb {
     before: Vec<(String, String)>,
     objects: u32,
     register_names: Vec<String>,
-    attached: bool,
+    pub attached: bool,
     stop_at_main: bool,
     socket: String,
     symbols: bool,
@@ -684,6 +716,15 @@ impl Gdb {
 
     // ── Variables ──────────────────────────────────────────────
 
+    /// Asks for the value of an expression from `expression_at`.
+    pub fn peek(&mut self, expression: &str) -> bool {
+        self.is_stopped() && self.thread != 0 && {
+            let command = format!("-data-evaluate-expression {} {}", self.here(), quote(expression));
+            self.send(Ask::Peek(String::from(expression)), &command);
+            true
+        }
+    }
+
     fn create(&mut self, path: String, expression: &str) {
         self.objects += 1;
         let command = format!(
@@ -907,6 +948,11 @@ impl Gdb {
                     self.send(Ask::Ignore, &command);
                 }
                 events.push(Event::Changed);
+                return;
+            }
+            Ask::Peek(name) => {
+                let value = Some(answer.string("value")).filter(|v| !failed && stop == self.stop && !v.is_empty());
+                events.push(Event::Value(name, value));
                 return;
             }
             Ask::Console => {
@@ -1188,6 +1234,23 @@ mod tests {
         assert_eq!(at(8).moved(10, 7, 4, false), 5);
         assert_eq!(at(6).moved(10, 7, 4, false), 4);
         assert_eq!(at(2).moved(10, 7, 4, false), 2);
+    }
+
+    #[test]
+    fn values_under_the_pointer() {
+        let at = |line: &'static str, word: &str| expression_at(line, line.find(word).unwrap());
+        assert_eq!(at("    sum += p.x * i + q->next.y;", "sum"), Some("sum"));
+        assert_eq!(at("    sum += p.x * i + q->next.y;", "x"), Some("p.x"));
+        assert_eq!(at("    sum += p.x * i + q->next.y;", "next"), Some("q->next"));
+        assert_eq!(at("    sum += p.x * i + q->next.y;", "y"), Some("q->next.y"));
+        assert_eq!(at("std::cout << limits::most", "most"), Some("limits::most"));
+        for (line, word) in [("run(a)", "run"), ("make().size", "size"), ("list[2].size", "size"), ("println!(x)", "println"), ("x = 42", "42"), (".y", "y")] {
+            assert_eq!(at(line, word), None, "{line}");
+        }
+        assert_eq!(at("if (a != b)", "a"), Some("a"));
+        assert_eq!(expression_at("a b", 1), None);
+        assert_eq!(expression_at("ä", 0), None);
+        assert_eq!(expression_at("a", 9), None);
     }
 
     #[test]

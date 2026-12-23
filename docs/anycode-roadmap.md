@@ -45,7 +45,8 @@ was not operated for this list.
 | Debugger | Call stack, threads, variables, change values, watches | works | strings and lists of C++ and Rust are readable |
 | Debugger | Registers, instructions, memory, GDB console | works | |
 | Debugger | 32-bit programs | missing | `dbgserver` describes only the 64-bit registers |
-| Debugger | Attach, crash dumps, values under the pointer | missing | the kernel and `dbgserver` can attach, anyCode has no list of processes yet |
+| Debugger | Attach to a running program of the project, value under the pointer | works | detaching lets the program run on |
+| Debugger | Crash dumps | missing | |
 | Debugger | Native anyOS programs | missing | `dbgserver` starts them, anyCode does not offer it |
 | Debugger | Drivers and kernel in a test VM | missing | AVM has no debug port |
 | Profiling | CPU, memory, system calls, kernel events | missing | |

@@ -560,12 +560,15 @@ pub fn clean() {
 pub fn stop() {
     let s = app();
     let had_debug = s.debug.active();
+    let attached = s.debug.session.as_ref().is_some_and(|d| d.gdb.attached);
     let had_build = s.build_process.is_some();
     let had_live_check = s.live_check_process.is_some();
     debugging::cancel();
     if let Some(ref mut proc) = s.build_process {
         proc.kill();
-        s.output.append_line("\n[Process killed]");
+        if !attached {
+            s.output.append_line("\n[Process killed]");
+        }
     }
     if let Some(ref mut proc) = s.live_check_process {
         proc.kill();
@@ -579,7 +582,9 @@ pub fn stop() {
     s.live_check.reset();
     crate::stop_build_timer();
     crate::stop_live_check_timer();
-    if had_debug {
+    if attached {
+        s.status.set_analysis_status(anyos_std::i18n::t("The program runs on without the debugger"));
+    } else if had_debug {
         s.status.set_analysis_status(anyos_std::i18n::t("The program was ended"));
     } else if !had_build && !had_live_check {
         s.status.set_analysis_status(anyos_std::i18n::t("Nothing is running"));
@@ -2768,6 +2773,9 @@ fn save_index(s: &mut AppState, index: usize) {
         s.file_mgr.files[index].is_untitled = false;
         s.file_mgr.files[index].path = path;
         s.file_mgr.mark_saved(index);
+        if let Some(file) = s.file_mgr.files.get(index) {
+            debugging::text_saved(&file.path);
+        }
         super::assist::saved(index);
     } else {
         s.status.set_analysis_status("Unable to save file");

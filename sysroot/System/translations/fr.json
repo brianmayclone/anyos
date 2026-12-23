@@ -1646,5 +1646,15 @@
   "Go to Source": "Aller au code source",
   "Nothing is running": "Rien n’est en cours d’exécution",
   "Program and Arguments": "Programme et arguments",
-  "The path or the arguments are too long.": "Le chemin ou les arguments sont trop longs."
+  "The path or the arguments are too long.": "Le chemin ou les arguments sont trop longs.",
+  "Attach to Running Program...": "Attacher à un programme en cours...",
+  "Debug: Attach to Running Program...": "Débogage : attacher à un programme en cours...",
+  "Attach to Program": "Attacher à un programme",
+  "No program of this project is running": "Aucun programme de ce projet n’est en cours d’exécution",
+  "Something else is still running": "Autre chose est encore en cours",
+  "Attaching to the program": "Connexion au programme",
+  "The program runs on without the debugger": "Le programme continue sans le débogueur",
+  "Go to Line...": "Aller à la ligne...",
+  "Go to Line": "Aller à la ligne",
+  "Line, 1 to {}": "Ligne, 1 à {}"
 }

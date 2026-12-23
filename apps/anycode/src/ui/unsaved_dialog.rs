@@ -1,5 +1,5 @@
 //! Shared close, quit and workspace-switch confirmation.
-use crate::{app, logic::commands, util::path};
+use crate::{app, logic::{commands, debugging}, util::path};
 use alloc::vec::Vec;
 use anyos_std::i18n::t;
 use libanyui_client as ui;
@@ -77,6 +77,11 @@ pub fn before(only: Option<usize>, done: impl Fn() + Clone + 'static) {
     discard.on_click(move |_| {
         ui::Window::from_id(id).destroy();
         if check() {
+            for (i, file) in app().file_mgr.files.iter().enumerate() {
+                if file.modified && only.is_none_or(|one| one == i) {
+                    debugging::text_discarded(&file.path);
+                }
+            }
             accepted();
         }
     });

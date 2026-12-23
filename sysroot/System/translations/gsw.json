@@ -1646,5 +1646,15 @@
   "Go to Source": "Zum Quälltext",
   "Nothing is running": "Es lauft nüt",
   "Program and Arguments": "Programm und Argument",
-  "The path or the arguments are too long.": "Dr Pfad oder d Argument sind z lang."
+  "The path or the arguments are too long.": "Dr Pfad oder d Argument sind z lang.",
+  "Attach to Running Program...": "A laufends Programm aahänke...",
+  "Debug: Attach to Running Program...": "Debugge: A laufends Programm aahänke...",
+  "Attach to Program": "A Programm aahänke",
+  "No program of this project is running": "Kes Programm vo däm Projekt lauft grad",
+  "Something else is still running": "Es lauft no öppis anders",
+  "Attaching to the program": "Verbinde mit em Programm",
+  "The program runs on without the debugger": "S Programm lauft ohni Debugger wyter",
+  "Go to Line...": "Gang zu Zyle...",
+  "Go to Line": "Gang zu Zyle",
+  "Line, 1 to {}": "Zyle, 1 bis {}"
 }

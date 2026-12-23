@@ -624,6 +624,26 @@ pub fn open_at(file: &str, at: Position) {
     commands::update_status();
 }
 
+pub fn go_to_line() {
+    let s = app();
+    let Some(file) = s.file_mgr.active_file().map(|f| f.path.clone()) else { return };
+    let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) else { return };
+    let last = editor.line_count().max(1);
+    crate::ui::input_dialog::show(
+        crate::ui::input_dialog::Text {
+            title: anyos_std::i18n::t("Go to Line"),
+            label: &anyos_std::i18n::tf("Line, 1 to {}", &[&last]),
+            value: &alloc::format!("{}", editor.cursor().0 + 1),
+            accept: anyos_std::i18n::t("Go"),
+        },
+        move |text| {
+            if let Ok(line) = text.parse::<u32>() {
+                open_at(&file, Position { line: line.clamp(1, last) - 1, column: 0 });
+            }
+        },
+    );
+}
+
 fn show_references(list: &[lsp::Location]) {
     let s = app();
     let mut results = Vec::new();
@@ -692,9 +712,50 @@ fn quick_info() {
         editor.set_tooltip(&p.message);
         return;
     }
-    if let Some(server) = s.assist.servers.ready(&file) {
-        server.client.request(Request::Hover, &file, at);
+    if s.debug.stopped() {
+        let text = editor_text(s.file_mgr.active).unwrap_or_default();
+        if text.split('\n').nth(row as usize).is_some_and(|l| super::debugging::peek(l, column)) {
+            return;
+        }
+    }
+    describe(&file, at);
+}
+
+fn describe(file: &str, at: Position) {
+    if let Some(server) = app().assist.servers.ready(file) {
+        server.client.request(Request::Hover, file, at);
         server.flush();
+    }
+}
+
+/// The value under a resting pointer is no longer true.
+pub fn forget_value() {
+    let s = app();
+    if s.assist.hovered.take().is_some() {
+        if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
+            editor.set_tooltip("");
+        }
+    }
+}
+
+/// The debugger has looked at the word under the pointer.
+pub fn show_value(name: &str, value: Option<String>) {
+    const MOST: usize = 400;
+    let s = app();
+    let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) else { return };
+    let Some(at) = s.assist.hovered.filter(|at| editor.hovered() == Some(*at)) else { return };
+    match value {
+        Some(value) => {
+            let short: String = value.chars().take(MOST).collect();
+            let more = if short.len() < value.len() { "..." } else { "" };
+            editor.set_tooltip(&alloc::format!("{name} = {short}{more}"));
+        }
+        // A type or a function. The language server knows more about it.
+        None => {
+            if let Some(file) = s.file_mgr.active_file().map(|f| f.path.clone()) {
+                describe(&file, Position { line: at.0, column: at.1 });
+            }
+        }
     }
 }
 

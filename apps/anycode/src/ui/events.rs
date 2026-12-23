@@ -41,6 +41,11 @@ pub fn wire_keyboard(win: &anyui::Window) {
             return;
         }
 
+        if e.ctrl() && !e.shift() && key == b'G' as u32 {
+            assist::go_to_line();
+            return;
+        }
+
         // Designer undo/redo. Keep this scoped to active Designer tabs so text editors
         // can keep their own editing semantics.
         if e.ctrl() && !e.shift() && key == b'Z' as u32 && active_tab_is_selected_designer() {
@@ -419,6 +424,8 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         77 => debugging::toggle_breakpoint_at_cursor(),
         78 => debugging::remove_all_breakpoints(),
         79 => debugging::choose_target(None),
+        80 => debugging::attach(),
+        81 => assist::go_to_line(),
         57 => commands::ai_settings(),
         _ => {}
     });
@@ -1288,6 +1295,8 @@ fn execute_palette_command(cmd_id: u32) {
         183 => debugging::edit_condition_at_cursor(),
         184 => debugging::remove_all_breakpoints(),
         185 => debugging::choose_target(None),
+        187 => debugging::attach(),
+        188 => assist::go_to_line(),
         186 => debugging::restart(),
         116 => commands::analyze_active_file(),
         117 => commands::restart_live_analysis(),
