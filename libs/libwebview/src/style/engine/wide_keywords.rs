@@ -99,8 +99,8 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::Width | Property::InlineSize =>
             copy!(width, width_pct, width_calc, width_max_content, width_min_content, width_fit_content),
         Property::Height | Property::BlockSize => copy!(height, height_pct, height_calc),
-        Property::MaxWidth => copy!(max_width, max_width_calc),
-        Property::MinWidth => copy!(min_width, min_width_auto, min_width_calc),
+        Property::MaxWidth => copy!(max_width, max_width_calc, max_width_content),
+        Property::MinWidth => copy!(min_width, min_width_auto, min_width_calc, min_width_content),
         Property::MaxHeight => copy!(max_height, max_height_calc),
         Property::MinHeight => copy!(min_height, min_height_auto, min_height_calc),
         Property::Margin => each!(MarginTop, MarginRight, MarginBottom, MarginLeft),

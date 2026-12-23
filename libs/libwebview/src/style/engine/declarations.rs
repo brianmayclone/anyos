@@ -446,7 +446,17 @@ pub fn apply_declaration(
             }
         },
         Property::MaxWidth => {
+            let content = match &decl.value {
+                CssValue::Keyword(name) => ContentSize::from_keyword(name),
+                CssValue::Inherit => parent_style.and_then(|parent| parent.max_width_content),
+                _ => Option::None,
+            };
+            style.max_width_content = content;
             match decl.value {
+                _ if content.is_some() => {
+                    style.max_width = Option::None;
+                    style.max_width_calc = Option::None;
+                }
                 CssValue::None => {
                     style.max_width = Option::None;
                     style.max_width_calc = Option::None;
@@ -478,9 +488,14 @@ pub fn apply_declaration(
             }
         }
         Property::MinWidth => {
+            style.min_width_content = match &decl.value {
+                CssValue::Keyword(name) => ContentSize::from_keyword(name),
+                CssValue::Inherit => parent_style.and_then(|parent| parent.min_width_content),
+                _ => Option::None,
+            };
             style.min_width_auto = matches!(decl.value, CssValue::Auto)
                 || matches!(decl.value, CssValue::Inherit) && parent_style.is_none_or(|p| p.min_width_auto);
-            if style.min_width_auto {
+            if style.min_width_auto || style.min_width_content.is_some() {
                 style.min_width = 0;
                 style.min_width_calc = Option::None;
             } else if let CssValue::Inherit = decl.value {

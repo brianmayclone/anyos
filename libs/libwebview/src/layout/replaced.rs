@@ -25,6 +25,9 @@ pub(super) fn ratio_width(style: &ComputedStyle, height: i32) -> i32 {
 pub(super) struct Natural {
     pub size: (i32, i32),
     pub ratio: Option<(i32, i32)>,
+    /// Only the ratio is known: without other sizes it takes the width there
+    /// is (CSS 2, 10.3.2).
+    pub fills: bool,
 }
 
 /// The space around a replaced element.
@@ -89,6 +92,16 @@ pub(super) fn used_size(style: &ComputedStyle, natural: Natural, around: Surroun
         }
         (None, None) => {
             let (mut w, mut h) = natural.size;
+            if natural.fills {
+                // A percentage keeps the default size in a parent that
+                // measures itself.
+                w = match around.width {
+                    Some(width) => (width - style.margin_left - style.margin_right - around.edges.0).max(0),
+                    None if style.width_pct.is_some() || style.width_calc.is_some() => w,
+                    None => 0,
+                };
+                h = height_for(w).unwrap_or(h);
+            }
             if style.aspect_ratio > 0 && !style.aspect_ratio_auto {
                 h = height_for(w).unwrap_or(h);
             }
@@ -133,6 +146,46 @@ mod tests {
             let markup = alloc::format!("<img id=x {attributes} style='display:block;{css}'>");
             assert_eq!(size(&markup), expected, "{attributes} {css}");
         }
+    }
+
+    #[test]
+    fn a_drawing_takes_attributes_percentages_and_the_ratio_of_its_view_box() {
+        for (attributes, css, expected) in [
+            ("", "", (300, 150)),
+            ("viewBox='0 0 40 20'", "", (400, 200)),
+            ("viewBox='0 0 40 20'", "max-width:100px", (100, 50)),
+            ("viewBox='0 0 40 20'", "position:absolute", (300, 150)),
+            ("viewBox='0 0 40 20'", "height:1em", (32, 16)),
+            ("viewBox='0 0 40 20' width=50", "", (50, 25)),
+            ("width=40 height=20", "width:80px;height:auto", (80, 40)),
+            ("width=100% height=100%", "", (400, 60)),
+            ("width=2em height=1.5rem", "", (32, 24)),
+            ("width=800 height=400", "", (800, 400)),
+        ] {
+            let markup = alloc::format!("<div style='height:60px'><svg id=x {attributes} style='{css}'></svg></div>");
+            assert_eq!(size(&markup), expected, "{attributes} {css}");
+        }
+        let flex = |css: &str| size(&alloc::format!(
+            "<div style='display:flex;{css}'><svg id=x viewBox='0 0 40 20'></svg><i style='width:100px;flex:none'></i></div>"
+        ));
+        assert_eq!(flex(""), (300, 150));
+        assert_eq!(flex("height:50px"), (100, 50));
+        assert_eq!(flex("flex-direction:column;align-items:center"), (400, 200));
+    }
+
+    #[test]
+    fn content_keywords_limit_boxes_and_flex_items() {
+        let inner = "<i style='display:inline-block;width:70px'></i> <i style='display:inline-block;width:50px'></i>";
+        let item = |css: &str| size(&alloc::format!(
+            "<div style='display:flex;font-size:0'><b style='flex:1'></b><div id=x style='flex:0 1 0%;{css}'>{inner}</div></div>"
+        )).0;
+        assert_eq!(item("min-width:fit-content"), 120);
+        assert_eq!(item("min-width:min-content"), 70);
+        assert_eq!(item("min-width:max-content;min-width:0;overflow:hidden"), 0);
+        let block = |css: &str| size(&alloc::format!("<div id=x style='font-size:0;{css}'>{inner}</div>")).0;
+        assert_eq!(block("max-width:max-content"), 120);
+        assert_eq!(block("width:10%;min-width:min-content"), 70);
+        assert_eq!(block("max-width:max-content;max-width:none"), 400);
     }
 
     #[test]

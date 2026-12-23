@@ -25,7 +25,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::dom::{NodeType, Dom, NodeId, Tag};
-use crate::style::{TablePart, 
+use crate::style::{ContentSize, TablePart, 
     resolve_inset, resolve_margins, AlignItems, BoxSizing, ClearVal, ComputedStyle, Direction,
     Display, FlexDirection, FloatVal, FontStyleVal, FontWeight, InlineAxisAlignment, ListStyle,
     ListStylePosition, OverflowVal, Position, PseudoStyles, TextAlignVal, TextDeco, TextTransform,
@@ -1055,49 +1055,46 @@ fn parse_svg_viewbox_size(value: &str) -> Option<(i32, i32)> {
     }
 }
 
-pub(super) fn svg_intrinsic_dimensions(
-    dom: &Dom,
-    images: &ImageCache,
-    node_id: NodeId,
-) -> (i32, i32) {
-    let key = svg_inline_key(node_id);
-    let natural = images
-        .peek(&key)
-        .map(|e| (e.width.min(65535) as i32, e.height.min(65535) as i32));
-    let viewbox = dom
+/// The sizes a drawing names itself arrive with its style. What is left is
+/// the ratio of its view box or of its size attributes.
+fn natural_drawing(dom: &Dom, node_id: NodeId, style: &ComputedStyle) -> replaced::Natural {
+    let view_box = dom
         .attr(node_id, "viewBox")
         .or_else(|| dom.attr(node_id, "viewbox"))
-        .and_then(parse_svg_viewbox_size);
-    // A percentage depends on the containing block. It cannot provide
-    // an intrinsic pixel length or override the viewBox aspect ratio.
-    let intrinsic_length = |name| {
-        dom.attr(node_id, name)
-            .filter(|value| !value.trim_end().ends_with('%'))
-            .and_then(parse_attr_int)
+        .and_then(parse_svg_viewbox_size)
+        .filter(|&(w, h)| w > 0 && h > 0);
+    let length = |name| {
+        dom.attr(node_id, name).filter(|value| !value.trim_end().ends_with('%')).and_then(parse_attr_int)
     };
-    let attr_w = intrinsic_length("width");
-    let attr_h = intrinsic_length("height");
-    let ratio = viewbox.or(natural);
+    replaced::Natural {
+        size: view_box.map_or((300, 150), |(w, h)| (300, (300 * h as i64 / w as i64) as i32)),
+        ratio: view_box.or_else(|| length("width").zip(length("height"))),
+        fills: view_box.is_some() && !matches!(style.position, Position::Absolute | Position::Fixed),
+    }
+}
 
-    let width = attr_w
-        .or(viewbox.map(|(w, _)| w))
-        .or(natural.map(|(w, _)| w));
-    let height = attr_h
-        .or_else(|| {
-            attr_w.and_then(|w| {
-                ratio.and_then(|(rw, rh)| {
-                    if rw > 0 {
-                        Some(((w as i64 * rh as i64) / rw as i64).max(1) as i32)
-                    } else {
-                        None
-                    }
-                })
-            })
-        })
-        .or(viewbox.map(|(_, h)| h))
-        .or(natural.map(|(_, h)| h));
-
-    (width.unwrap_or(100).max(1), height.unwrap_or(100).max(1))
+/// Outer width a drawing without a size of its own starts with as a flex or
+/// grid item. `cross` is the height it is stretched to.
+pub(super) fn filling_width(
+    dom: &Dom, node_id: NodeId, style: &ComputedStyle, available: i32, cross: Option<i32>,
+) -> Option<i32> {
+    if dom.tag(node_id) != Some(Tag::Svg)
+        || style.width.is_some() || style.width_pct.is_some() || style.width_calc.is_some()
+        || style.height.is_some() || style.height_calc.is_some()
+    {
+        return None;
+    }
+    let natural = natural_drawing(dom, node_id, style);
+    let (w, h) = natural.ratio.filter(|_| natural.fills)?;
+    let width = match cross {
+        Some(cross) => {
+            let down = style.padding_top + style.padding_bottom + style.border_top.width + style.border_bottom.width
+                + style.margin_top + style.margin_bottom;
+            ((cross - down).max(0) as i64 * w as i64 / h as i64) as i32 + inline_edges(style)
+        }
+        None => available - style.margin_left - style.margin_right,
+    };
+    Some(width.max(0))
 }
 
 /// Size and ratio a replaced element brings along. The attributes of an
@@ -1108,7 +1105,11 @@ pub(super) fn natural_size(
     node_id: NodeId,
     images: &ImageCache,
     replacement: Option<&str>,
+    style: &ComputedStyle,
 ) -> replaced::Natural {
+    if replacement.is_none() && dom.tag(node_id) == Some(Tag::Svg) {
+        return natural_drawing(dom, node_id, style);
+    }
     let attributes = || {
         let size = |name| dom.attr(node_id, name).and_then(parse_attr_int);
         (size("width"), size("height"))
@@ -1120,6 +1121,7 @@ pub(super) fn natural_size(
         return replaced::Natural {
             size: if tag == Some(Tag::Canvas) { ratio } else { (300, 150) },
             ratio: Some(ratio).filter(|_| tag != Some(Tag::Iframe)),
+            fills: false,
         };
     }
     let natural = match replacement {
@@ -1133,7 +1135,7 @@ pub(super) fn natural_size(
         let (width, height) = attributes();
         width.zip(height)
     });
-    replaced::Natural { size: natural.unwrap_or((0, 0)), ratio }
+    replaced::Natural { size: natural.unwrap_or((0, 0)), ratio, fills: false }
 }
 
 /// Outer width of a replaced element while its parent measures itself.
@@ -1141,7 +1143,7 @@ pub(super) fn replaced_max_content(dom: &Dom, node_id: NodeId, style: &ComputedS
     let across = inline_edges(style);
     let down = style.padding_top + style.padding_bottom + style.border_top.width + style.border_bottom.width;
     let around = replaced::Surroundings { width: None, height: 0, edges: (across, down) };
-    let natural = natural_size(dom, node_id, images, style.content_url.as_deref());
+    let natural = natural_size(dom, node_id, images, style.content_url.as_deref(), style);
     replaced::used_size(style, natural, around).0.saturating_add(across)
 }
 
@@ -3394,9 +3396,29 @@ pub(super) fn intrinsic_min_width(
     measure_min_content(dom, styles, pseudo, node_id, images, viewport_w)
 }
 
+/// Outer width that `min-content`, `max-content` or `fit-content` stands for.
+pub(super) fn content_size(
+    dom: &Dom,
+    styles: &[ComputedStyle],
+    pseudo: &PseudoStyles,
+    node_id: NodeId,
+    images: &ImageCache,
+    viewport_w: i32,
+    kind: ContentSize,
+    available: i32,
+) -> i32 {
+    let min = || measure_min_content(dom, styles, pseudo, node_id, images, viewport_w);
+    let max = || flex::max_content_width(dom, styles, pseudo, node_id, images, viewport_w);
+    match kind {
+        ContentSize::Min => min(),
+        ContentSize::Max => max(),
+        ContentSize::Fit => max().min(available).max(min()),
+    }
+}
+
 /// Recursively measure the minimum content width (longest unbreakable run).
 /// Padding and borders at the left and right of a box.
-fn inline_edges(style: &ComputedStyle) -> i32 {
+pub(crate) fn inline_edges(style: &ComputedStyle) -> i32 {
     style.padding_left + style.padding_right + style.border_left.width + style.border_right.width
 }
 
@@ -3520,7 +3542,9 @@ fn min_content_width(
     if matches!(dom.tag(node_id), Some(Tag::Img | Tag::Svg | Tag::Canvas | Tag::Video | Tag::Iframe))
         || dom.has_tag_name(node_id, "a-img")
     {
-        if st.width_pct.is_some() || st.width_calc.is_some() || st.max_width.is_some_and(|max| max < 0) {
+        if st.width_pct.is_some() || st.width_calc.is_some() || st.max_width.is_some_and(|max| max < 0)
+            || filling_width(dom, node_id, st, 0, None).is_some()
+        {
             return pad_border;
         }
         return flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w);

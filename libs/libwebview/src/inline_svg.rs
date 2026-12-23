@@ -257,7 +257,12 @@ impl PaintKey {
 /// Add matched solid paints to the original XML without round-tripping path
 /// data, mixed-case attribute names or entity references through HTML.
 pub fn apply_svg_paints(view: &WebView, root: usize, svg: String) -> String {
-    let svg = resolve_variables(view, root, svg);
+    let mut svg = resolve_variables(view, root, svg);
+    let boxed = view.dom().is_some_and(|dom| dom.attr(root, "viewbox").or_else(|| dom.attr(root, "viewBox")).is_some());
+    if let Some((w, h)) = raster_target(view, root).filter(|_| !boxed && svg.starts_with("<svg")) {
+        // One unit is one pixel, whatever resolution it is drawn in.
+        svg.insert_str("<svg".len(), &alloc::format!(" viewBox=\"0 0 {w} {h}\""));
+    }
     apply_matched_paints(view, root, svg)
 }
 
@@ -559,18 +564,11 @@ pub fn apply_svg_inherited_color(mut svg: String, color: Option<u32>) -> String 
 /// the initial intrinsic layout of unsized images.
 pub fn raster_target(view: &WebView, id: usize) -> Option<(u32, u32)> {
     let dom = view.dom()?;
-    dom.attr(id, "viewbox")
-        .or_else(|| dom.attr(id, "viewBox"))?;
     let style = view.resolved_style_ref(id)?;
-    if style.width.is_none()
-        && style.height.is_none()
-        && style.width_pct.is_none()
-        && style.height_pct.is_none()
-    {
-        return None;
-    }
     let (_, _, w, h) = view.node_bounds(id)?;
-    if w <= 0 || h <= 0 {
+    let w = w - crate::layout::inline_edges(style);
+    let h = h - style.padding_top - style.padding_bottom - style.border_top.width - style.border_bottom.width;
+    if dom.tag(id) != Some(crate::dom::Tag::Svg) || w <= 0 || h <= 0 {
         return None;
     }
     Some((w as u32, h as u32))
@@ -846,12 +844,12 @@ mod tests {
             apply_svg_paints(&view, id, svg.into())
         };
         let outer = "<style>body{fill:red;stroke:blue} div{fill:currentColor}</style><body><div>";
-        let svg = r#"<svg style="width:100%"><path fill="none"/></svg>"#;
+        let svg = r#"<svg viewBox="0 0 9 9" style="width:100%"><path fill="none"/></svg>"#;
         assert_eq!(
             prepare(outer, svg),
             svg.replacen("<svg", r##"<svg fill="currentColor" stroke="#0000ff""##, 1)
         );
-        let local = r#"<svg fill="none" style="stroke:red"><path/></svg>"#;
+        let local = r#"<svg viewBox="0 0 9 9" fill="none" style="stroke:red"><path/></svg>"#;
         assert_eq!(prepare(outer, local), local);
         assert_eq!(
             prepare(r#"<div style="fill:currentColor">"#, svg),

@@ -1483,7 +1483,7 @@ fn collect_inline_fragments(
                     height: parent_height,
                     edges: (horizontal_non_content, vertical_non_content),
                 };
-                let natural = super::natural_size(dom, node_id, images, None);
+                let natural = super::natural_size(dom, node_id, images, None, style);
                 let (content_w, content_h) = super::replaced::used_size(style, natural, around);
                 frame.width = content_w + horizontal_non_content;
                 frame.height = content_h + vertical_non_content;
@@ -1505,7 +1505,7 @@ fn collect_inline_fragments(
             }
 
             // Handle inline <img> — use available_width instead of hardcoded 300
-            if *tag == Tag::Img || dom.has_tag_name(node_id, "a-img") || style.content_url.is_some() {
+            if matches!(*tag, Tag::Img | Tag::Svg) || dom.has_tag_name(node_id, "a-img") || style.content_url.is_some() {
                 let mut img = build_empty_inline_visual_box(node_id, style);
                 super::apply_transform_rotation(&mut img, style);
                 let (margin_top, margin_right, margin_bottom, margin_left) =
@@ -1527,170 +1527,13 @@ fn collect_inline_fragments(
                         img.padding.top + img.padding.bottom + vertical_border,
                     ),
                 };
-                let natural = super::natural_size(dom, node_id, images, style.content_url.as_deref());
+                let natural = super::natural_size(dom, node_id, images, style.content_url.as_deref(), style);
                 let (content_w, content_h) = super::replaced::used_size(style, natural, around);
-                img.image_src = style.content_url.clone().or_else(|| dom.image_url(node_id));
-                img.image_width = Some(content_w);
-                img.image_height = Some(content_h);
-                img.object_fit = style.object_fit;
-                img.object_position_x = style.object_position_x;
-                img.object_position_x_is_percent = style.object_position_x_is_percent;
-                img.object_position_y = style.object_position_y;
-                img.object_position_y_is_percent = style.object_position_y_is_percent;
-                img.width = content_w + img.padding.left + img.padding.right + horizontal_border;
-                img.height = content_h + img.padding.top + img.padding.bottom + vertical_border;
-                let (frag_w, frag_h) = inline_replaced_fragment_metrics(&img);
-                out.push(InlineFragment {
-                    width: frag_w,
-                    height: frag_h,
-                    layout_box: img,
-                    breaks_after: false,
-                });
-                return;
-            }
-
-            // Handle inline <svg> as replaced element.
-            if *tag == Tag::Svg {
-                let key = super::svg_inline_key(node_id);
-                let (iw, ih) = super::svg_intrinsic_dimensions(dom, images, node_id);
-                let mut img = build_empty_inline_visual_box(node_id, style);
-                super::apply_transform_rotation(&mut img, style);
-                let (margin_top, margin_right, margin_bottom, margin_left) =
-                    resolve_margins(style, available_width);
-                img.box_type = BoxType::Inline;
-                img.margin.left = margin_left;
-                img.margin.right = margin_right;
-                img.margin.top = margin_top;
-                img.margin.bottom = margin_bottom;
-                img.x = img.margin.left;
-                img.y = img.margin.top;
-                let horizontal_border = img.border_left_width + img.border_right_width;
-                let vertical_border = img.border_top_width + img.border_bottom_width;
-                let horizontal_non_content =
-                    img.padding.left + img.padding.right + horizontal_border;
-                let vertical_non_content = img.padding.top + img.padding.bottom + vertical_border;
-                let is_border_box = matches!(style.box_sizing, BoxSizing::BorderBox);
-                let resolve_specified_width = |w: i32| {
-                    if is_border_box {
-                        (w - horizontal_non_content).max(0)
-                    } else {
-                        w.max(0)
-                    }
-                };
-                let resolve_specified_height = |h: i32| {
-                    if is_border_box {
-                        (h - vertical_non_content).max(0)
-                    } else {
-                        h.max(0)
-                    }
-                };
-                let parent_definite_size = dom
-                    .get(node_id)
-                    .parent
-                    .and_then(|pid| styles.get(pid))
-                    .and_then(
-                        |parent_style| match (parent_style.width, parent_style.height) {
-                            (Some(w), Some(h)) if w > 0 && h > 0 => Some((w, h)),
-                            _ => None,
-                        },
-                    );
-                let mut content_w = iw.min(available_width.max(1));
-                let mut content_h = if iw > 0 && content_w < iw {
-                    ((ih as i64 * content_w as i64) / iw as i64).max(1) as i32
+                img.image_src = if *tag == Tag::Svg {
+                    Some(super::svg_inline_key(node_id))
                 } else {
-                    ih.max(1)
+                    style.content_url.clone().or_else(|| dom.image_url(node_id))
                 };
-                let specified_w = style
-                    .width
-                    .map(resolve_specified_width)
-                    .or_else(|| {
-                        style.width_pct.map(|pct| {
-                            let border_box =
-                                (available_width.max(0) as i64 * pct as i64 / 10000) as i32;
-                            resolve_specified_width(border_box)
-                        })
-                    })
-                    .or_else(|| {
-                        style.width_calc.map(|(px100, pct100)| {
-                            let border_box = px100 / 100
-                                + (available_width.max(0) as i64 * pct100 as i64 / 10000) as i32;
-                            resolve_specified_width(border_box)
-                        })
-                    });
-                let specified_h = style.height.map(resolve_specified_height).or_else(|| {
-                    style
-                        .height_calc
-                        .map(|(px100, _)| resolve_specified_height(px100 / 100))
-                });
-                let resolved_max_h = style.max_height.map(resolve_specified_height).or_else(|| {
-                    style
-                        .max_height_calc
-                        // The height of the container is not known here.
-                        .filter(|&(_, percent)| percent == 0)
-                        .map(|(px100, _)| resolve_specified_height(px100 / 100))
-                });
-                let resolved_max_w = style
-                    .max_width
-                    .map(|value| {
-                        let border_box = if value < 0 {
-                            (available_width.max(0) as i64 * (-value) as i64 / 10000) as i32
-                        } else {
-                            value
-                        };
-                        resolve_specified_width(border_box)
-                    })
-                    .or_else(|| {
-                        style.max_width_calc.map(|(px100, pct100)| {
-                            let border_box = px100 / 100
-                                + (available_width.max(0) as i64 * pct100 as i64 / 10000) as i32;
-                            resolve_specified_width(border_box)
-                        })
-                    });
-                match (specified_w, specified_h) {
-                    (Some(w), Some(h)) => {
-                        content_w = w.max(1);
-                        content_h = h.max(1);
-                    }
-                    (Some(w), None) => {
-                        content_w = w.max(1);
-                        if iw > 0 {
-                            content_h = ((ih as i64 * content_w as i64) / iw as i64).max(1) as i32;
-                        }
-                    }
-                    (None, Some(h)) => {
-                        content_h = h.max(1);
-                        if ih > 0 {
-                            content_w = ((iw as i64 * content_h as i64) / ih as i64).max(1) as i32;
-                        }
-                    }
-                    (None, None) => {
-                        if dom.attr(node_id, "width").is_none()
-                            && dom.attr(node_id, "height").is_none()
-                        {
-                            if let Some((parent_w, parent_h)) = parent_definite_size {
-                                content_w = parent_w.max(1);
-                                content_h = parent_h.max(1);
-                            }
-                        }
-                    }
-                }
-                if let Some(max_h) = resolved_max_h {
-                    if content_h > max_h.max(0) {
-                        content_h = max_h.max(0);
-                        if ih > 0 {
-                            content_w = ((iw as i64 * content_h as i64) / ih as i64).max(1) as i32;
-                        }
-                    }
-                }
-                if let Some(max_w) = resolved_max_w {
-                    if content_w > max_w.max(0) {
-                        content_w = max_w.max(0);
-                        if iw > 0 {
-                            content_h = ((ih as i64 * content_w as i64) / iw as i64).max(1) as i32;
-                        }
-                    }
-                }
-                img.image_src = Some(key);
                 img.image_width = Some(content_w);
                 img.image_height = Some(content_h);
                 img.object_fit = style.object_fit;

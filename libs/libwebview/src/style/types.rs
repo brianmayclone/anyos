@@ -169,6 +169,26 @@ pub struct AnimationDef {
     pub fill_forwards: bool,
 }
 
+/// A size keyword that asks for the content (CSS Sizing 3, 5.1).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ContentSize {
+    Min,
+    Max,
+    Fit,
+}
+
+impl ContentSize {
+    pub fn from_keyword(name: &str) -> Option<Self> {
+        let name = name.strip_prefix("-webkit-").or_else(|| name.strip_prefix("-moz-")).unwrap_or(name);
+        match name {
+            "min-content" => Some(Self::Min),
+            "max-content" => Some(Self::Max),
+            "fit-content" => Some(Self::Fit),
+            _ => None,
+        }
+    }
+}
+
 /// One side of a `minmax()` track size.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum TrackBreadth {
@@ -812,6 +832,9 @@ pub struct ComputedStyle {
     pub max_width: Option<i32>,
     pub min_width: i32,
     pub min_width_auto: bool,
+    /// `min-width` and `max-width` that depend on the content.
+    pub min_width_content: Option<ContentSize>,
+    pub max_width_content: Option<ContentSize>,
     pub max_height: Option<i32>,
     pub min_height: i32,
     /// Flex column items distinguish the automatic minimum from an authored zero.

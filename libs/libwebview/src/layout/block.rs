@@ -637,6 +637,16 @@ fn build_block_fresh(
         }
     }
 
+    let content_limit = |kind| super::content_size(
+        dom, styles, pseudo, node_id, images, viewport_w, kind, available_width - bx.margin.left - bx.margin.right,
+    );
+    if let Some(max) = style.max_width_content.map(content_limit) {
+        bx.width = bx.width.min(max);
+    }
+    if let Some(min) = style.min_width_content.map(content_limit) {
+        bx.width = bx.width.max(min);
+    }
+
     if let Some(forced_w) = forced_outer_width {
         bx.width = forced_w.max(0);
     }
@@ -702,7 +712,7 @@ fn build_block_fresh(
                 bx.padding.top + bx.padding.bottom + vertical_border,
             ),
         };
-        let natural = super::natural_size(dom, node_id, images, None);
+        let natural = super::natural_size(dom, node_id, images, None, style);
         let (content_w, content_h) = super::replaced::used_size(style, natural, around);
 
         bx.image_src = Some(match tag {
@@ -719,7 +729,7 @@ fn build_block_fresh(
     }
 
     // Handle <img> as block/inline-block replaced element.
-    if tag == Some(Tag::Img) || dom.has_tag_name(node_id, "a-img") || style.content_url.is_some() {
+    if matches!(tag, Some(Tag::Img | Tag::Svg)) || dom.has_tag_name(node_id, "a-img") || style.content_url.is_some() {
         let around = super::replaced::Surroundings {
             width: Some(available_width),
             height: parent_height,
@@ -728,129 +738,15 @@ fn build_block_fresh(
                 bx.padding.top + bx.padding.bottom + vertical_border,
             ),
         };
-        let natural = super::natural_size(dom, node_id, images, style.content_url.as_deref());
+        let natural = super::natural_size(dom, node_id, images, style.content_url.as_deref(), style);
         let (content_w, content_h) = super::replaced::used_size(style, natural, around);
 
-        bx.image_src = style.content_url.clone().or_else(|| dom.image_url(node_id));
-        bx.image_width = Some(content_w);
-        bx.image_height = Some(content_h);
-        bx.object_fit = style.object_fit;
-        bx.object_position_x = style.object_position_x;
-        bx.object_position_x_is_percent = style.object_position_x_is_percent;
-        bx.object_position_y = style.object_position_y;
-        bx.object_position_y_is_percent = style.object_position_y_is_percent;
-        bx.height = content_h + bx.padding.top + bx.padding.bottom + vertical_border;
-        bx.width = content_w + bx.padding.left + bx.padding.right + horizontal_border;
-        return bx;
-    }
-
-    // Handle inline <svg> as a replaced element: rasterised by surf into the
-    // image cache under the synthetic key "__svg_<node_id>__".
-    if tag == Some(Tag::Svg) {
-        let key = super::svg_inline_key(node_id);
-        let (w, h) = super::svg_intrinsic_dimensions(dom, images, node_id);
-        let mut content_w = w.min(available_width.max(1));
-        let mut content_h = if w > 0 && content_w < w {
-            ((h as i64 * content_w as i64) / w as i64).max(1) as i32
+        // The browser keeps drawn icons in the image cache.
+        bx.image_src = if tag == Some(Tag::Svg) {
+            Some(super::svg_inline_key(node_id))
         } else {
-            h.max(1)
+            style.content_url.clone().or_else(|| dom.image_url(node_id))
         };
-        let horizontal_non_content = bx.padding.left + bx.padding.right + horizontal_border;
-        let vertical_non_content = bx.padding.top + bx.padding.bottom + vertical_border;
-        let resolve_specified_width = |value: i32| {
-            if is_border_box {
-                (value - horizontal_non_content).max(0)
-            } else {
-                value.max(0)
-            }
-        };
-        let resolve_specified_height = |value: i32| {
-            if is_border_box {
-                (value - vertical_non_content).max(0)
-            } else {
-                value.max(0)
-            }
-        };
-        let specified_w = style
-            .width
-            .map(resolve_specified_width)
-            .or_else(|| {
-                style.width_pct.map(|pct| {
-                    let border_box = (available_width.max(0) as i64 * pct as i64 / 10000) as i32;
-                    resolve_specified_width(border_box)
-                })
-            })
-            .or_else(|| {
-                style.width_calc.map(|(px100, pct100)| {
-                    let border_box = px100 / 100
-                        + (available_width.max(0) as i64 * pct100 as i64 / 10000) as i32;
-                    resolve_specified_width(border_box)
-                })
-            });
-        let specified_h = style.height.map(resolve_specified_height).or_else(|| {
-            style
-                .height_calc
-                .map(|(px100, _)| resolve_specified_height(px100 / 100))
-        });
-        match (specified_w, specified_h) {
-            (Some(spec_w), Some(spec_h)) => {
-                content_w = spec_w.max(1);
-                content_h = spec_h.max(1);
-            }
-            (Some(spec_w), None) => {
-                content_w = spec_w.max(1);
-                if w > 0 {
-                    content_h = ((h as i64 * content_w as i64) / w as i64).max(1) as i32;
-                }
-            }
-            (None, Some(spec_h)) => {
-                content_h = spec_h.max(1);
-                if h > 0 {
-                    content_w = ((w as i64 * content_h as i64) / h as i64).max(1) as i32;
-                }
-            }
-            (None, None) => {}
-        }
-        let resolved_max_h = style.max_height.map(resolve_specified_height).or_else(|| {
-            style
-                .max_height_calc
-                .and_then(|calc| resolve_definite_block_calc(calc, parent_height))
-                .map(resolve_specified_height)
-        });
-        let resolved_max_w = style
-            .max_width
-            .map(|value| {
-                let border_box = if value < 0 {
-                    (available_width.max(0) as i64 * (-value) as i64 / 10000) as i32
-                } else {
-                    value
-                };
-                resolve_specified_width(border_box)
-            })
-            .or_else(|| {
-                style.max_width_calc.map(|(px100, pct100)| {
-                    let border_box = px100 / 100
-                        + (available_width.max(0) as i64 * pct100 as i64 / 10000) as i32;
-                    resolve_specified_width(border_box)
-                })
-            });
-        if let Some(max_h) = resolved_max_h {
-            if content_h > max_h.max(0) {
-                content_h = max_h.max(0);
-                if h > 0 {
-                    content_w = ((w as i64 * content_h as i64) / h as i64).max(1) as i32;
-                }
-            }
-        }
-        if let Some(max_w) = resolved_max_w {
-            if content_w > max_w.max(0) {
-                content_w = max_w.max(0);
-                if w > 0 {
-                    content_h = ((h as i64 * content_w as i64) / w as i64).max(1) as i32;
-                }
-            }
-        }
-        bx.image_src = Some(key);
         bx.image_width = Some(content_w);
         bx.image_height = Some(content_h);
         bx.object_fit = style.object_fit;

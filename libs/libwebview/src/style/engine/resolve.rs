@@ -419,6 +419,9 @@ fn resolve_styles_prepared_impl(
             // Maps to text-align (HTML spec §15.3.3).
             apply_table_attributes(&mut style, dom, id, *tag);
             apply_embedded_attributes(&mut style, dom, id, *tag);
+            if *tag == Tag::Svg {
+                apply_drawing_size(&mut style, dom, id, parent_fs, root_font_size);
+            }
             if matches!(tag, Tag::Td | Tag::Th) && dom.attr(id, "nowrap").is_some() {
                 set_flags |= SET_WHITE_SPACE;
             }
@@ -1083,6 +1086,19 @@ fn number_attribute(dom: &Dom, id: NodeId, name: &str) -> Option<i32> {
     let text = dom.attr(id, name)?.trim();
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     text[..digits].parse().ok().filter(|&value| value < 1 << 20)
+}
+
+/// `width` and `height` of an outer `<svg>` are properties written as
+/// attributes: any length, and pixels without a unit (SVG 2, 7.2).
+fn apply_drawing_size(style: &mut ComputedStyle, dom: &Dom, id: NodeId, parent_fs: i32, root_fs: i32) {
+    for name in ["width", "height"] {
+        let Some(text) = dom.attr(id, name).map(str::trim).filter(|text| !text.is_empty()) else { continue };
+        let plain = text.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.');
+        let unit = if plain { "px" } else { "" };
+        for declaration in crate::css::parse_inline_style(&alloc::format!("{name}:{text}{unit}")) {
+            apply_declaration(style, &declaration, None, parent_fs, root_fs);
+        }
+    }
 }
 
 /// Presentational hints of embedded content,

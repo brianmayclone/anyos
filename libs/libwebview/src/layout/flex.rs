@@ -520,38 +520,8 @@ pub(super) fn max_content_width(
         return tw;
     }
 
-    if matches!(dom.tag(node_id), Some(Tag::Img | Tag::Canvas | Tag::Iframe | Tag::Video)) || dom.has_tag_name(node_id, "a-img") {
+    if matches!(dom.tag(node_id), Some(Tag::Img | Tag::Svg | Tag::Canvas | Tag::Iframe | Tag::Video)) || dom.has_tag_name(node_id, "a-img") {
         return super::replaced_max_content(dom, node_id, st, images);
-    }
-
-    // Inline <svg> → use rasterised dimensions, but honor definite CSS sizing
-    // before using it as a flex max-content contribution. A common pattern is
-    // `height: 24px; width: auto`, where the natural viewBox width would wildly
-    // overstate the flex base size.
-    if dom.tag(node_id) == Some(Tag::Svg) {
-        let (w, h) = super::svg_intrinsic_dimensions(dom, images, node_id);
-        let content_w = if let Some(css_w) = st.width {
-            css_w.max(0)
-        } else if let Some(pct) = st.width_pct {
-            (viewport_w.max(0) as i64 * pct as i64 / 10000) as i32
-        } else if let Some((px100, pct100)) = st.width_calc {
-            px100 / 100 + (viewport_w.max(0) as i64 * pct100 as i64 / 10000) as i32
-        } else if let Some(css_h) = st.height {
-            if h > 0 {
-                ((w as i64 * css_h.max(0) as i64) / h as i64).max(0) as i32
-            } else {
-                w
-            }
-        } else if let Some((px100, _)) = st.height_calc {
-            if h > 0 {
-                ((w as i64 * (px100 / 100).max(0) as i64) / h as i64).max(0) as i32
-            } else {
-                w
-            }
-        } else {
-            w
-        };
-        return clamp_intrinsic_outer_width(st, content_w + pad_border, pad_border, viewport_w);
     }
 
     let children = pseudo.children(dom, node_id);
@@ -977,7 +947,8 @@ pub fn layout_flex(
         {
             let fit = match item.generated {
                 Some(ps) => super::block::generated_outer_width(ps, available_width, images, viewport_w),
-                None => measure_max_content(dom, styles, pseudo, item.node_id, images, viewport_w),
+                None => super::filling_width(dom, item.node_id, st, available_width, None).unwrap_or_else(
+                    || measure_max_content(dom, styles, pseudo, item.node_id, images, viewport_w)),
             };
             item.column_available = fit.saturating_add(st.margin_left)
                 .saturating_add(st.margin_right).clamp(0, available_width.max(0));
@@ -1015,7 +986,12 @@ pub fn layout_flex(
                 // block children).
                 let mc_w = match item.generated {
                     Some(ps) => super::block::generated_outer_width(ps, available_width, images, viewport_w),
-                    None => measure_max_content(dom, styles, pseudo, item.node_id, images, viewport_w),
+                    None => {
+                        let cross = definite_container_height
+                            .filter(|_| matches!(resolve_align(align, st), AlignItems::Stretch));
+                        super::filling_width(dom, item.node_id, st, available_width, cross).unwrap_or_else(
+                            || measure_max_content(dom, styles, pseudo, item.node_id, images, viewport_w))
+                    }
                 };
                 item.main_base = mc_w + st.margin_left + st.margin_right;
             }
@@ -1061,6 +1037,17 @@ pub fn layout_flex(
         item.minimum = outer(resolve(min, min_calc).unwrap_or(0));
         if max.is_some() || max_calc.is_some() {
             item.maximum = resolve(max.unwrap_or(0), max_calc).map_or(i32::MAX, outer);
+        }
+        if is_row && item.generated.is_none() {
+            let limit = |kind| super::content_size(
+                dom, styles, pseudo, item.node_id, images, viewport_w, kind, available_width - main_margins,
+            ).saturating_add(main_margins);
+            if let Some(kind) = st.max_width_content {
+                item.maximum = limit(kind);
+            }
+            if let Some(kind) = st.min_width_content {
+                item.minimum = limit(kind);
+            }
         }
         let visible = crate::style::OverflowVal::Visible;
         item.minimum_pending = min_auto && st.overflow_x == visible && st.overflow_y == visible;
