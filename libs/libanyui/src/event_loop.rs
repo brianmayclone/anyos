@@ -1485,6 +1485,14 @@ pub fn run_once() -> u32 {
                     let modifiers = ev[3];
                     st.last_modifiers = modifiers;
 
+                    // The control under a resting pointer may be gone, for
+                    // example after a page was built again.
+                    if st.hovered.is_none_or(|id| control::find_idx(&st.controls, id).is_none()) {
+                        st.hovered = control::hit_test_any(
+                            &st.controls, win_id, st.last_mouse_x, st.last_mouse_y, 0, 0,
+                        );
+                    }
+
                     // Shift + wheel → horizontal scroll. Bubble up from
                     // the hovered control until we find a ScrollView and
                     // shift its scroll_x. We bypass handle_scroll() (which
