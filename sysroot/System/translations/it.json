@@ -2069,5 +2069,8 @@
   "Replace {} matches in {} files?": "Sostituire {} risultati in {} file?",
   "Files that are not open change for good.": "I file non aperti cambiano definitivamente.",
   "{} results in {} files": "{} risultati in {} file",
-  "This folder has no repository yet": "Questa cartella non ha ancora un repository"
+  "This folder has no repository yet": "Questa cartella non ha ancora un repository",
+  "Roots Scanned": "Lettura del progetto",
+  "Indexing": "Lettura del progetto",
+  "cargo check": "Controllo del codice"
 }

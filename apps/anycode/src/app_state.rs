@@ -57,6 +57,8 @@ pub struct AppState {
     pub git_state: git::GitState,
     pub git_process: Option<git::GitProcess>,
     pub git_pending_op: Option<git::GitOp>,
+    /// Repository of the running command. The project may change before it ends.
+    pub git_running_in: String,
     pub git_timer_id: u32,
     /// Ticks since Git was last asked for changes.
     pub git_idle: u32,

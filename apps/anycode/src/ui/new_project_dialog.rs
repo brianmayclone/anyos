@@ -225,14 +225,14 @@ fn default_project_path(name: &str, template: u32) -> String {
         .filter(|path| !path.is_empty() && (template == NODE || path.starts_with(LINUX)))
         .unwrap_or_else(|| match template {
             NODE => String::from("/Users/Shared"),
-            _ => linux_home(),
+            _ => projects_folder(),
         });
     format!("{}/{}", base, name)
 }
 
 /// Everything but Node.js is built in the Linux environment. Each user has a folder there
 /// after the first start of a Linux program.
-fn linux_home() -> String {
+pub fn projects_folder() -> String {
     let own = format!("{LINUX}/home/lxe-{}", anyos_std::process::getuid());
     if crate::util::path::is_directory(&own) {
         own

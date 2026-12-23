@@ -267,6 +267,10 @@ fn handle(kind: Kind, event: Event) {
             if text.is_empty() {
                 s.status.set_analysis_status("");
             } else {
+                let text = match text.rsplit_once(' ').filter(|p| p.1.ends_with('%')) {
+                    Some((title, percent)) => alloc::format!("{} {percent}", t(title)),
+                    None => String::from(t(&text)),
+                };
                 s.status.set_analysis_status(&text);
                 s.assist.progress.push((kind, text));
                 s.assist.progress_at = anyos_std::sys::uptime_ms();

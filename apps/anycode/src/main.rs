@@ -301,6 +301,7 @@ fn build_and_run(
             git_state,
             git_process: None,
             git_pending_op: None,
+            git_running_in: String::new(),
             git_timer_id: 0,
             git_idle: 0,
             git_next: None,
@@ -839,6 +840,7 @@ pub fn run_git(op: git::GitOp, args: &str) -> bool {
 pub fn start_git(op: git::GitOp, process: Option<git::GitProcess>) -> bool {
     let s = app();
     s.git_process = process;
+    s.git_running_in = s.git_state.root.clone();
     s.git_pending_op = Some(op);
     if s.git_timer_id == 0 {
         s.git_timer_id = anyui::set_timer(GIT_TICK, poll_git);
@@ -876,7 +878,11 @@ fn poll_git() {
     let Some(code) = process.check_finished() else { return };
     let data = core::mem::take(&mut process.output);
     s.git_process = None;
-    if s.git_pending_op == Some(git::GitOp::Contents) {
+    if s.git_running_in != s.git_state.root {
+        s.git_pending_op = None;
+        s.git_comparison = None;
+        trigger_git_refresh();
+    } else if s.git_pending_op == Some(git::GitOp::Contents) {
         s.git_pending_op = None;
         logic::source_control::version_arrived(&data, code == 0);
     } else {
@@ -897,7 +903,7 @@ fn finish_git(code: u32, output: String) {
     let failed = code != 0;
     match op {
         git::GitOp::Branch => {
-            s.git_state.branch = if failed { String::new() } else { git::parse_branch(&output) };
+            s.git_state.branch = if failed || output.starts_with("fatal:") { String::new() } else { git::parse_branch(&output) };
             s.status.set_branch(&s.git_state.branch);
             run_git(git::GitOp::Status, git::status_command(&s.git_state.root));
         }

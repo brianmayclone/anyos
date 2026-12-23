@@ -261,7 +261,7 @@ pub fn show_text(text: &str) {
 }
 
 pub fn open_manifest() {
-    if let Some(file) = libanyui_client::FileDialog::open_file() {
+    if let Some(file) = choose_project(true) {
         if super::workspace::manifest(path::basename(&file)) && path::exists(&file) {
             open_workspace(&file, false);
         } else {
@@ -272,8 +272,24 @@ pub fn open_manifest() {
     }
 }
 
+/// Begins next to the open project or where new projects are.
+fn choose_project(file: bool) -> Option<String> {
+    let folder = match &app().current_project {
+        Some(project) => String::from(path::parent(&project.root)),
+        None => crate::ui::new_project_dialog::projects_folder(),
+    };
+    let panel = libanyui_client::FilePanel {
+        files: file,
+        folders: !file,
+        folder: &folder,
+        title: t(if file { "Open Project" } else { "Open Folder" }),
+        ..Default::default()
+    };
+    panel.run().pop()
+}
+
 pub fn open_folder() {
-    if let Some(folder) = libanyui_client::FileDialog::open_folder() {
+    if let Some(folder) = choose_project(false) {
         open_workspace(&folder, true);
     }
 }
@@ -2985,7 +3001,9 @@ fn save_index(s: &mut AppState, index: usize) {
         return;
     };
     let path = if f.is_untitled {
-        let Some(path) = libanyui_client::FileDialog::save_file(path::basename(&f.path)) else {
+        let name = path::basename(&f.path);
+        let name = s.current_project.as_ref().map_or(String::from(name), |p| path::join(&p.root, name));
+        let Some(path) = libanyui_client::FileDialog::save_file(&name) else {
             return;
         };
         if s.file_mgr.find_open(&path).is_some_and(|i| i != index) {
@@ -3505,9 +3523,13 @@ pub fn find_repository(root: &str) {
     // The kernel is a checkout below the project folder.
     let kernel = s.current_project.as_ref().is_some_and(|p| p.kernel);
     let sources = crate::util::path::join(root, kernel_project::SOURCES);
-    if let Some(found) = git::find_repository_root(if kernel { &sources } else { root }) {
-        s.git_state.is_repo = true;
-        s.git_state.root = found;
+    let found = git::find_repository_root(if kernel { &sources } else { root });
+    match found {
+        Some(found) => {
+            s.git_state.is_repo = true;
+            s.git_state.root = found;
+        }
+        None => s.git_state = git::GitState::empty(),
     }
     if !git::available(&s.config.git_path, root) {
         s.git_panel.show_not_installed();
