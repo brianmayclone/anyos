@@ -6,11 +6,12 @@ description = "macOS application bundles: contents, limits and icons"
 
 [features]
 # Tests on the development machine.
-host = ["libdmg/host"]
+host = ["libdmg/host", "libtls/host"]
 
 [dependencies]
 libdmg = { path = "../libdmg" }
 libmacho = { path = "../libmacho" }
+libtls = { path = "../libtls" }
 
 [profile.dev]
 opt-level = 2

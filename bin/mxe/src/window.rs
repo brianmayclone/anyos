@@ -8,7 +8,7 @@ use crate::install::{self, Progress};
 use anyos_std::{format, process::{self, Thread}, String, Vec};
 use core::sync::atomic::{AtomicU32, Ordering::*};
 use libanyui_client as ui;
-use libmxecore::App;
+use libmxecore::{signature::Signature, App};
 use ui::Widget;
 
 const WIDTH: u32 = 480;
@@ -25,7 +25,7 @@ static mut PATH: String = String::new();
 static mut NEWS: Option<News> = None;
 
 enum News {
-    Checked(Vec<App>),
+    Checked(Vec<(App, Signature)>),
     Installed,
     Failed(String),
 }
@@ -41,8 +41,8 @@ fn worker() {
 }
 
 fn work(path: &str) -> Result<(), String> {
-    let (volume, apps) = install::load(path)?;
-    if let Some(app) = apps.iter().find(|a| !a.intel) {
+    let (volume, apps) = install::load(path, &PROGRESS)?;
+    if let Some((app, _)) = apps.iter().find(|a| !a.0.intel) {
         return Err(install::no_intel(app));
     }
     publish(News::Checked(apps.clone()));
@@ -130,28 +130,28 @@ fn failure(v: &ui::View, reason: &str) {
     button(v, "Close", 0, true, |_| ui::quit());
 }
 
-fn title(apps: &[App]) -> String {
+fn title(apps: &[(App, Signature)]) -> String {
     match apps {
-        [app] => app.name.clone(),
-        [app, rest @ ..] => format!("{} and {} more", app.name, rest.len()),
+        [(app, _)] => app.name.clone(),
+        [(app, _), rest @ ..] => format!("{} and {} more", app.name, rest.len()),
         [] => String::new(),
     }
 }
 
-fn confirm(v: &ui::View, apps: Vec<App>) {
+fn confirm(v: &ui::View, apps: Vec<(App, Signature)>) {
     let c = ui::theme::colors();
-    let app = &apps[0];
+    let (app, signature) = &apps[0];
     let update = install::installed(app);
     page(v, picture(app), &title(&apps), if update { "Replace the installed macOS app?" } else { "Install this macOS app?" });
     let row = |name: &str, value: &str, y| {
         label(v, name, 24, y, 100, 13, c.text_secondary);
         label(v, value, 130, y, WIDTH - 154, 13, c.text);
     };
-    let size = apps.iter().map(|a| a.size).sum::<u64>() / 100_000;
+    let size = apps.iter().map(|a| a.0.size).sum::<u64>() / 100_000;
     row("Version", &app.version, 112);
     row("Size", &format!("{}.{} MB", size / 10, size % 10), 138);
     row("Identifier", &app.id, 164);
-    row("Signature", "Not checked", 190);
+    row("Signed by", &install::signer(signature), 190);
     let y = paragraph(v, "Install apps only from sources you trust.", 226, c.text_secondary);
     paragraph(v, "MXE cannot show windows of macOS apps yet.", y, c.warning);
     anyos_std::println!("MXE_IMAGE_CONFIRM {}", app.id);
@@ -162,8 +162,8 @@ fn confirm(v: &ui::View, apps: Vec<App>) {
     let view = v.id();
     button(v, if update { "Replace" } else { "Install" }, 0, true, move |_| {
         let v = ui::View::from_id(view);
-        page(&v, picture(&apps[0]), &title(&apps), "Copying to Applications");
-        PROGRESS.begin(apps.iter().map(|a| a.size).sum());
+        page(&v, picture(&apps[0].0), &title(&apps), "Copying to Applications");
+        PROGRESS.begin(apps.iter().map(|a| a.0.size).sum());
         let bar = ui::ProgressBar::new(0);
         bar.set_position(24, 128);
         bar.set_size(WIDTH - 48, 8);

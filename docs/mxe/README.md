@@ -14,11 +14,12 @@ tracked in issue #2224.
 | GitHub CLI (x86-64) | starts, network access needs CoreFoundation and Security |
 | C++ exceptions, Objective-C, frameworks, windows | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
-| Installation from `.dmg`, by double click or in a terminal | works; signatures are not checked yet |
+| Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
 | Installer packages (`.pkg`), ARM64 programs | missing |
 
-MXE is not part of the system image yet. The guest test copies it to
-`/System/mxe/bin/mxe-host` and `/System/bin/mxe`. In a terminal,
+The image build includes MXE if Rust has the target
+`x86_64-unknown-linux-musl` (see below), and says so if it is missing.
+`-DANYOS_MXE_RUNTIME=OFF` leaves the runtime out. In a terminal,
 `mxe run PROGRAM [ARGUMENT...]` starts a program.
 
 ## Installation
@@ -34,6 +35,20 @@ The bundle keeps its macOS layout. MXE adds `Info.conf`, `Icon.ico` and
 `Launch` beside `Contents`. All checksums of the image are compared first. The
 bundle is then written to a hidden folder and renamed when it is complete, so
 an interrupted installation leaves no half application under its name.
+
+### Signatures
+
+The window and `mxe info` name the developer from the certificate. MXE compares
+the hashes of all architectures, of the sealed files and of nested code, and
+follows the certificates to Apple's root. An application that was changed after
+signing is not installed. Unsigned applications, those without a developer
+certificate and those that MXE cannot judge can be installed, and the window
+says which it is.
+
+Expired and revoked certificates and the notarization are not checked. The
+signature is checked once, during installation, not when a program starts.
+
+### Limits
 
 MXE refuses images with links that leave the bundle, names that differ only in
 case or contain characters that anyOS does not allow, too long paths, and
@@ -66,8 +81,8 @@ a pending `SIGCHLD`. The interface test reports them as failures.
 
 - `libs/libmacho`: bounds-checked reader for Mach-O files, without unsafe code.
 - `libs/libdmg`: read-only disk images and property lists, without unsafe code.
-- `libs/libmxecore`: checks a bundle in an image and lists what to create;
-  converts its icon.
+- `libs/libmxecore`: checks a bundle in an image and its signature, lists what
+  to create, converts the icon.
 - `system/mxe/runtime`: `mxe-host`, a static Linux ABI program that loads the
   macOS program into its own process.
 - `bin/mxe`: command that starts, installs and removes programs.
@@ -103,5 +118,8 @@ checks their checksums and damages their metadata for 20 seconds each.
 result with the bundle unpacked on the host, and removes it again.
 `tests/compat/mxe_window.py` does the same with the mouse, with a Finder built
 from the same source.
+
+`DMG_SIGNED=FILE`, a small image with a signed application, makes the test of
+`libmxecore` change single bytes and files and expect that each is noticed.
 
 Programs under test are not part of the repository.

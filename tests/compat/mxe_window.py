@@ -62,12 +62,15 @@ def exercise(guest, socket):
 PRIMARY = (690, 554)
 SECOND = (564, 554)
 ALLOW = (640, 610)
+PARTS = {"host": "/System/mxe/bin/mxe-host", "command": "/System/bin/mxe",
+         "finder": "/Applications/Finder.app/Finder"}
 
 
 def main():
     cli = parser()
-    for name in ("host", "command", "finder", "dmg"):
-        cli.add_argument(f"--{name}", type=Path, required=True)
+    cli.add_argument("--dmg", type=Path, required=True)
+    for name in PARTS:
+        cli.add_argument(f"--{name}", type=Path, help="replaces the file of the base")
     cli.add_argument("--base", type=Path, default=ROOT / "current")
     args = cli.parse_args()
     base = args.base.resolve(strict=True)
@@ -79,9 +82,7 @@ def main():
     bad.write_bytes(data)
     disk = args.output / "test.qcow2"
     overlay(base, disk, [
-        (args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"),
-        (args.command.resolve(strict=True), "/System/bin/mxe"),
-        (args.finder.resolve(strict=True), "/Applications/Finder.app/Finder"),
+        *((getattr(args, name).resolve(strict=True), place) for name, place in PARTS.items() if getattr(args, name)),
         (args.dmg.resolve(strict=True), "/check/An App.dmg"), (bad, "/check/Damaged.dmg")])
     if args.kernel:
         flat = args.output / "kernel.bin"

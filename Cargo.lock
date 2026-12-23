@@ -2114,6 +2114,7 @@ version = "0.1.0"
 dependencies = [
  "libdmg",
  "libmacho",
+ "libtls",
 ]
 
 [[package]]

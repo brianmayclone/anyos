@@ -1,6 +1,6 @@
 //! Real images from `DMG_SAMPLES=FOLDER`. They are not in the repository.
-use libdmg::{Error, Result, Source};
-use libmxecore::{apps, inspect, plan, Entry};
+use libdmg::{Error, Kind, Result, Source, Volume};
+use libmxecore::{apps, inspect, plan, signature::{self, Signature}, Entry};
 
 struct File(std::fs::File);
 impl Source for File {
@@ -26,8 +26,89 @@ fn samples() {
             let links = plan.as_ref().map(|p| p.iter().filter(|e| matches!(e, Entry::Link(..))).count());
             println!("{} | {} | {} | {} | intel {} arm {} | {} files, {} bytes, links {:?}, icon {:?}", app.name, app.id,
                 app.version, app.executable, app.intel, app.arm, app.files, app.size, links, app.icon.as_ref().map(|i| (i[6], i.len())));
+            let time = std::time::Instant::now();
+            let found = signature::check(&volume, node, &|n, at, buf| volume.read(n, at, buf)).unwrap();
+            println!("  {found:?} in {:?}", time.elapsed());
+            assert!(matches!(found, Signature::Developer { .. }));
             assert_eq!(plan.unwrap().len(), app.files);
             assert!(app.icon.is_some());
         }
     }
+}
+
+/// Every change of a signed bundle must be noticed. Needs a small signed image
+/// as `DMG_SIGNED=FILE`.
+#[test]
+fn changes_are_noticed() {
+    let Some(file) = std::env::var_os("DMG_SIGNED") else { return };
+    let open = || libdmg::open(Box::new(File(std::fs::File::open(&file).unwrap()))).unwrap();
+    let mut volume = open();
+    let app = apps(&volume)[0];
+    let judge = |v: &Volume, flip: Option<(usize, u64)>| {
+        signature::check(v, app, &|n, at, buf| {
+            v.read(n, at, buf)?;
+            if let Some((node, place)) = flip.filter(|f| f.0 == n && f.1 >= at && f.1 < at + buf.len() as u64) {
+                let _ = node;
+                buf[(place - at) as usize] ^= 1;
+            }
+            Ok(())
+        }).unwrap()
+    };
+    assert!(matches!(judge(&volume, None), Signature::Developer { .. }));
+
+    let mut inside = vec![app];
+    let mut at = 0;
+    while at < inside.len() {
+        inside.extend(volume.nodes[inside[at]].children.clone());
+        at += 1;
+    }
+    let free = |v: &Volume, n: usize| matches!(v.nodes[n].name.as_str(), "PkgInfo" | ".DS_Store" | "locversion.plist");
+    let files: Vec<usize> = inside.iter().copied()
+        .filter(|&n| volume.nodes[n].kind == Kind::File && volume.nodes[n].size > 0 && !free(&volume, n)).collect();
+    let mut programs = 0;
+    for &n in &files {
+        let size = volume.nodes[n].size;
+        let mut head = vec![0; size.min(4096) as usize];
+        volume.read(n, 0, &mut head).unwrap();
+        // Of a program only the code is covered, not the gaps around it.
+        let places = match libmacho::slices_in(&head, size) {
+            Ok(slices) => slices.iter().flat_map(|s| [s.offset + 100, s.offset + s.size / 2]).collect(),
+            Err(_) => vec![size / 2],
+        };
+        programs += (places.len() > 1) as u32;
+        // Of the many translations every seventh is enough.
+        if places.len() > 1 || n % 7 == 0 || size > 100_000 {
+            for place in places {
+                let found = judge(&volume, Some((n, place)));
+                assert!(!matches!(found, Signature::Developer { .. }), "{} at {place}: {found:?}", volume.nodes[n].name);
+            }
+        }
+    }
+    assert!(programs > 1);
+
+    // The structure: a renamed, a removed and a foreign file.
+    let parent = |v: &Volume, n: usize| inside.iter().copied().find(|&p| v.nodes[p].children.contains(&n)).unwrap();
+    let resources = volume.child(volume.child(app, "Contents").unwrap(), "Resources").unwrap();
+    let file = volume.nodes[resources].children.iter().copied().find(|&n| volume.nodes[n].kind == Kind::File).unwrap();
+    let name = std::mem::replace(&mut volume.nodes[file].name, "other".into());
+    assert!(matches!(judge(&volume, None), Signature::Damaged(_)));
+    volume.nodes[file].name = name;
+    let children = volume.nodes[resources].children.clone();
+    volume.nodes[resources].children.retain(|&n| n != file);
+    assert!(matches!(judge(&volume, None), Signature::Damaged(_)));
+    volume.nodes[resources].children = children;
+    for (folder, why) in [
+        (app, "a file outside the signed part"),
+        (volume.child(app, "Contents").unwrap(), "a file was added after signing"),
+        (parent(&volume, file), "a file was added after signing"),
+    ] {
+        // Another file of the image, under a name that is not left out.
+        let mut changed = open();
+        let extra = changed.nodes.iter().enumerate().position(|(n, e)| !inside.contains(&n) && e.kind != Kind::Folder)
+            .expect("the image has another file");
+        changed.nodes[extra].name = "new".into();
+        changed.nodes[folder].children.push(extra);
+        assert_eq!(judge(&changed, None), Signature::Damaged(why));
+    }
+    assert!(matches!(judge(&volume, None), Signature::Developer { .. }));
 }

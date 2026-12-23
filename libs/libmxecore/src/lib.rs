@@ -5,6 +5,7 @@
 extern crate alloc;
 
 pub mod icon;
+pub mod signature;
 
 use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
 use libdmg::plist::{self, Value};

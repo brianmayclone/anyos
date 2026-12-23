@@ -5,6 +5,8 @@ use crate::read::{be32, be64, le32, le64, load, Error, Result, Source};
 use alloc::{boxed::Box, vec, vec::Vec};
 use core::cell::RefCell;
 
+/// Small files share runs of up to a few MiB and are not read in their order.
+const CACHE: u64 = 64 << 20;
 const SECTOR: u64 = 512;
 /// Images use chunks of up to one or a few MiB.
 const CHUNK: u64 = 64 << 20;
@@ -30,7 +32,8 @@ pub struct Image {
     /// Sorted by start, without overlap.
     runs: Vec<Run>,
     checksums: Vec<Checksum>,
-    cache: RefCell<Option<(usize, Vec<u8>)>>,
+    /// Unpacked runs, the last used one at the end.
+    cache: RefCell<Vec<(usize, Vec<u8>)>>,
 }
 
 pub enum Opened {
@@ -78,7 +81,7 @@ impl Image {
         }
         let end = runs.last().map_or(0, |r| r.start + r.len);
         let len = be64(&k, 492)?.checked_mul(SECTOR).ok_or(Error::Damaged("image size"))?.max(end);
-        Ok(Opened::Image(Image { file, len, runs, checksums, cache: RefCell::new(None) }))
+        Ok(Opened::Image(Image { file, len, runs, checksums, cache: RefCell::new(Vec::new()) }))
     }
 
     fn unpack(&self, r: &Run) -> Result<Vec<u8>> {
@@ -197,12 +200,20 @@ impl Source for Image {
                 Some(r) if inside && r.method == 1 => self.file.read_at(r.offset + (at - r.start), part)?,
                 Some(r) if inside && r.method > 2 => {
                     let mut cache = self.cache.borrow_mut();
-                    if cache.as_ref().is_none_or(|(n, _)| *n != i) {
-                        *cache = None;
-                        *cache = Some((i, self.unpack(r)?));
-                    }
+                    let entry = match cache.iter().position(|(n, _)| *n == i) {
+                        Some(at) => cache.remove(at),
+                        None => {
+                            // Room first, so the limit also holds while unpacking.
+                            let mut used = r.len + cache.iter().map(|(_, d)| d.len() as u64).sum::<u64>();
+                            while used > CACHE && !cache.is_empty() {
+                                used -= cache.remove(0).1.len() as u64;
+                            }
+                            (i, self.unpack(r)?)
+                        }
+                    };
+                    cache.push(entry);
                     let from = (at - r.start) as usize;
-                    if let Some((_, data)) = &*cache {
+                    if let Some((_, data)) = cache.last() {
                         part.copy_from_slice(&data[from..from + n]);
                     }
                 }

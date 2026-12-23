@@ -7,7 +7,7 @@
 use anyos_std::{format, fs, println, process, Box, String, Vec};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use libdmg::{udif, Error, Source, Volume};
-use libmxecore::{App, Entry};
+use libmxecore::{signature::{self, Signature}, App, Entry};
 
 const APPLICATIONS: &str = "/Applications";
 const MARK: &str = "mxe_exec=";
@@ -96,14 +96,24 @@ fn exists(path: &str) -> bool {
 }
 
 /// Checks the image before anything of it is used.
-pub fn load(path: &str) -> Result<(Volume, Vec<App>)> {
+pub fn load(path: &str, progress: &Progress) -> Result<(Volume, Vec<(App, Signature)>)> {
     if let udif::Opened::Image(image) = udif::Image::open(Image::open(path)?).map_err(text)? {
         image.verify().map_err(text)?;
     }
     let volume = libdmg::open(Image::open(path)?).map_err(text)?;
     let mut apps = Vec::new();
     for node in libmxecore::apps(&volume) {
-        apps.push(libmxecore::inspect(&volume, node).map_err(|e| format!("{}: {}", volume.nodes[node].name, e))?);
+        let named = |e| format!("{}: {}", volume.nodes[node].name, e);
+        let app = libmxecore::inspect(&volume, node).map_err(named)?;
+        let read = |n: usize, at: u64, buf: &mut [u8]| {
+            progress.check().map_err(|_| Error::Io)?;
+            volume.read(n, at, buf)
+        };
+        let signature = signature::check(&volume, node, &read).map_err(named)?;
+        if let Signature::Damaged(why) = signature {
+            return Err(format!("the signature of {} is not valid: {}", app.name, why));
+        }
+        apps.push((app, signature));
     }
     if apps.is_empty() {
         return Err(if libmxecore::packages(&volume) {
@@ -115,7 +125,16 @@ pub fn load(path: &str) -> Result<(Volume, Vec<App>)> {
     Ok((volume, apps))
 }
 
-fn describe(app: &App) {
+pub fn signer(signature: &Signature) -> String {
+    match signature {
+        Signature::Developer { name, team } => format!("{} ({})", name, team),
+        Signature::Anonymous => "Valid, but the developer is not known".into(),
+        Signature::None => "Not signed".into(),
+        Signature::Unknown(_) | Signature::Damaged(_) => "Could not be checked".into(),
+    }
+}
+
+fn describe((app, signature): &(App, Signature)) {
     println!("{} {}", app.name, app.version);
     println!("  Identifier: {}", app.id);
     println!("  Made for:   {}", match (app.intel, app.arm) {
@@ -124,11 +143,12 @@ fn describe(app: &App) {
         (false, true) => "Apple Silicon only, cannot run yet",
         _ => "an unknown processor, cannot run",
     });
+    println!("  Signed by:  {}", signer(signature));
     println!("  Size:       {} MB in {} files", app.size.div_ceil(1_000_000), app.files);
 }
 
 pub fn info(image: &str) -> Result<()> {
-    load(image)?.1.iter().for_each(describe);
+    load(image, &Progress::new())?.1.iter().for_each(describe);
     Ok(())
 }
 
@@ -137,20 +157,21 @@ pub fn no_intel(app: &App) -> String {
 }
 
 pub fn install(image: &str) -> Result<()> {
-    let (volume, apps) = load(image)?;
+    let progress = Progress::new();
+    let (volume, apps) = load(image, &progress)?;
     apps.iter().for_each(describe);
-    for path in install_all(&volume, &apps, &Progress::new())? {
+    for path in install_all(&volume, &apps, &progress)? {
         println!("Installed {}", path);
     }
     Ok(())
 }
 
 /// Returns the new bundles.
-pub fn install_all(volume: &Volume, apps: &[App], progress: &Progress) -> Result<Vec<String>> {
-    if let Some(app) = apps.iter().find(|a| !a.intel) {
+pub fn install_all(volume: &Volume, apps: &[(App, Signature)], progress: &Progress) -> Result<Vec<String>> {
+    if let Some((app, _)) = apps.iter().find(|a| !a.0.intel) {
         return Err(no_intel(app));
     }
-    let paths = apps.iter().map(|app| install_app(volume, app, progress)).collect();
+    let paths = apps.iter().map(|(app, _)| install_app(volume, app, progress)).collect();
     fs::sync();
     paths
 }
