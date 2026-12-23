@@ -27,6 +27,7 @@ API int Thread32First(H, Thread *);
 API int Thread32Next(H, Thread *);
 API int Process32FirstW(H, Process *);
 API int Process32NextW(H, Process *);
+API int EnumProcesses(U *, U, U *);
 
 static U worker(void *arg) {
     return WaitForSingleObject((H)arg, 5000);
@@ -47,6 +48,12 @@ void mainCRTStartup(void) {
     if (!Thread32First(both, &t)) ExitProcess(5);
     U first = t.tid, mask = 0;
     static Process p = {.size = sizeof(p)};
+    static U ids[512];
+    U used = 0, found = 0;
+    if (!EnumProcesses(ids, sizeof ids, &used) || !used || used % 4) ExitProcess(20);
+    for (U i = 0; i < used / 4; ++i) found += ids[i] == pid;
+    if (found != 1 || !EnumProcesses(ids, 7, &used) || used != 4 || EnumProcesses(ids, 4, NULL) ||
+        GetLastError() != 87) ExitProcess(21);
     if (!Process32FirstW(both, &p)) ExitProcess(6);
     do {
         if (p.pid == pid && p.threads == 2 && p.name[0]) mask |= 1;

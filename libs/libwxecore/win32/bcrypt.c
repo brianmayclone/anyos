@@ -518,6 +518,13 @@ u32 WIN(BCryptDeriveKeyPBKDF2, 40)
     return 0;
 }
 
+// The restriction to approved algorithms is a policy that nobody sets here.
+u32 WIN(BCryptGetFipsAlgorithmMode, 4) BCryptGetFipsAlgorithmMode(uint8_t *enabled) {
+    if (!enabled) return INVALID_PARAMETER;
+    *enabled = 0;
+    return 0;
+}
+
 u32 WIN(BCryptGenRandom, 16) BCryptGenRandom(uintptr_t h, void *out, u32 count, u32 flags) {
     if (!out || (flags & ~3u))
         return INVALID_PARAMETER;

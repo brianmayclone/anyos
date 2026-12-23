@@ -319,3 +319,39 @@ __declspec(dllexport) int StrCmpNW(const u16 *a, const u16 *b, int n) {
     return 0;
 }
 #endif
+
+// ---- Processes
+#ifndef _M_IX86
+__declspec(dllimport) uintptr_t CreateToolhelp32Snapshot(u32, u32);
+__declspec(dllimport) int Process32FirstW(uintptr_t, void *);
+__declspec(dllimport) int Process32NextW(uintptr_t, void *);
+#else
+uintptr_t API CreateToolhelp32Snapshot(u32, u32);
+int API Process32FirstW(uintptr_t, void *);
+int API Process32NextW(uintptr_t, void *);
+#endif
+typedef struct {
+    u32 size, usage, pid;
+    uintptr_t heap;
+    u32 module, threads, parent;
+    int priority;
+    u32 flags;
+    u16 name[260];
+} ProcessEntry;
+// A list that is too short is filled and reported as full. Callers repeat
+// the call with a larger one.
+int WIN(K32EnumProcesses, 12) K32EnumProcesses(u32 *ids, u32 bytes, u32 *used) {
+    if (!used || (!ids && bytes)) return fail(87);
+    uintptr_t list = CreateToolhelp32Snapshot(2, 0); // TH32CS_SNAPPROCESS
+    if (list == UINTPTR_MAX) return 0;
+    ProcessEntry entry = {.size = sizeof entry};
+    u32 n = 0;
+    for (int more = Process32FirstW(list, &entry); more && n < bytes / 4; more = Process32NextW(list, &entry))
+        ids[n++] = entry.pid;
+    dispatch_close(list);
+    *used = n * 4;
+    return 1;
+}
+#ifdef _M_IX86
+int WIN(EnumProcesses, 12) EnumProcesses(u32 *ids, u32 bytes, u32 *used) { return K32EnumProcesses(ids, bytes, used); }
+#endif

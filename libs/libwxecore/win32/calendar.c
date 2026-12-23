@@ -227,7 +227,6 @@ u32 WIN(GetTimeZoneInformation, 4) GetTimeZoneInformation(Zone *out) {
     *out = (Zone){.standard = L"UTC", .daylight = L"UTC"};
     return 0; // TIME_ZONE_ID_UNKNOWN, no daylight adjustment
 }
-#ifndef _M_IX86
 typedef struct {
     Zone zone;
     u16 key[128];
@@ -235,7 +234,7 @@ typedef struct {
 } DynamicZone;
 _Static_assert(sizeof(DynamicZone) == 432, "DYNAMIC_TIME_ZONE_INFORMATION");
 
-__declspec(dllexport) u32 GetDynamicTimeZoneInformation(DynamicZone *out) {
+u32 WIN(GetDynamicTimeZoneInformation, 4) GetDynamicTimeZoneInformation(DynamicZone *out) {
     if (!out) {
         invalid();
         return UINT32_MAX;
@@ -244,7 +243,6 @@ __declspec(dllexport) u32 GetDynamicTimeZoneInformation(DynamicZone *out) {
                          .key = L"UTC", .disabled = 1};
     return 0;
 }
-#endif
 static int adjust(const Zone *zone, const Calendar *in, Calendar *out, int direction) {
     int64_t ticks;
     if (!SystemTimeToFileTime(in, &ticks))
