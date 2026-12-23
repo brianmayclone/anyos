@@ -194,6 +194,8 @@ fn ensure_linux_account_files(rootfs: &str) {
         0o640,
     );
     ensure_rootfs_line(rootfs, "/etc/gshadow", "nogroup:", "nogroup:*::\n", 0o640);
+    ensure_standard_accounts(rootfs, "passwd", "shadow", "19700:0:99999:7:::");
+    ensure_standard_accounts(rootfs, "group", "gshadow", ":");
     const STOCK: &str = "passwd: files\ngroup: files\nshadow: files\nhosts: files dns\nnetworks: files\nprotocols: files\nservices: files\nethers: files\nrpc: files\n";
     const NSS: &str = "/etc/nsswitch.conf";
     const MODULE: &str = "/usr/lib/x86_64-linux-gnu/libnss_lxe.so.2";
@@ -215,6 +217,22 @@ fn ensure_linux_account_files(rootfs: &str) {
         ensure_rootfs_file(rootfs, NSS, STOCK.as_bytes(), 0o644);
     }
     ensure_linux_pam_files(rootfs);
+}
+
+fn ensure_standard_accounts(rootfs: &str, name: &str, shadow: &str, tail: &str) {
+    let read = |path: &str| read_text_file(&linux_path_in_rootfs(rootfs, path));
+    let Some(template) = read(&alloc::format!("/usr/share/base-passwd/{name}.master")) else {
+        return;
+    };
+    let (path, shadow) = (alloc::format!("/etc/{name}"), alloc::format!("/etc/{shadow}"));
+    let (Some(own), Some(locked)) = (read(&path), read(&shadow)) else {
+        return;
+    };
+    let added = crate::accounts::missing(&template, &own);
+    if !added.is_empty() {
+        append_rootfs_lines(rootfs, &shadow, locked.clone(), &crate::accounts::locked(&added, &locked, tail), 0o640);
+        append_rootfs_lines(rootfs, &path, own, &added, 0o644);
+    }
 }
 
 fn ensure_linux_apt_dirs(rootfs: &str) {
@@ -505,14 +523,19 @@ fn ensure_rootfs_file(rootfs: &str, linux_path: &str, data: &[u8], mode: u16) {
 
 fn ensure_rootfs_line(rootfs: &str, linux_path: &str, key: &str, line: &str, mode: u16) {
     let path = linux_path_in_rootfs(rootfs, linux_path);
-    let mut body = read_text_file(&path).unwrap_or_default();
+    let body = read_text_file(&path).unwrap_or_default();
     if body.lines().any(|existing| existing.starts_with(key)) {
         return;
     }
+    append_rootfs_lines(rootfs, linux_path, body, line, mode);
+}
+
+fn append_rootfs_lines(rootfs: &str, linux_path: &str, mut body: String, lines: &str, mode: u16) {
+    let path = linux_path_in_rootfs(rootfs, linux_path);
     if !body.is_empty() && !body.ends_with('\n') {
         body.push('\n');
     }
-    body.push_str(line);
+    body.push_str(lines);
     if write_bytes_atomic(&path, body.as_bytes()) {
         let _ = fs::chmod(&path, crate::posix::encode(mode, false));
     }

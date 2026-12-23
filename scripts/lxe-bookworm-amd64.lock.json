@@ -66,6 +66,13 @@
       "source": "binutils=2.40-2",
       "version": "2.40-2"
     },
+    "bsdutils": {
+      "file": "pool/main/u/util-linux/bsdutils_2.38.1-5+deb12u3_amd64.deb",
+      "sha256": "6cae172b006a4603e710e046c3acba8d98d36748894cbe3eeda31d415fec331e",
+      "size": 94412,
+      "source": "util-linux=2.38.1-5+deb12u3",
+      "version": "1:2.38.1-5+deb12u3"
+    },
     "ca-certificates": {
       "file": "pool/main/c/ca-certificates/ca-certificates_20230311+deb12u1_all.deb",
       "sha256": "0d5f444f594e48c1e16a41d8fc628a09b24c658916a1274025c2330f2a802bed",
@@ -191,6 +198,13 @@
       "size": 140364,
       "source": "gzip=1.12-1",
       "version": "1.12-1"
+    },
+    "hostname": {
+      "file": "pool/main/h/hostname/hostname_3.23+nmu1_amd64.deb",
+      "sha256": "17d9a2f3c05004499d80e180d2440fd716f84c32b65f09d96c9a024af4d1d0e7",
+      "size": 10500,
+      "source": "hostname=3.23+nmu1",
+      "version": "3.23+nmu1"
     },
     "htop": {
       "file": "pool/main/h/htop/htop_3.2.2-2_amd64.deb",
@@ -752,6 +766,13 @@
       "source": "slang2=2.3.3-3",
       "version": "2.3.3-3"
     },
+    "libsmartcols1": {
+      "file": "pool/main/u/util-linux/libsmartcols1_2.38.1-5+deb12u3_amd64.deb",
+      "sha256": "84088c6895fc07538fc51624899f3f71835188e0d38ebc3812097ac13da523b0",
+      "size": 106776,
+      "source": "util-linux=2.38.1-5+deb12u3",
+      "version": "2.38.1-5+deb12u3"
+    },
     "libssh2-1": {
       "file": "pool/main/libs/libssh2/libssh2-1_1.10.0-3+b1_amd64.deb",
       "sha256": "d20a3ee34fa84ad8bd381e8be6e9c2c2ea32347cff5e1169c10e978d43f54f24",
@@ -850,6 +871,13 @@
       "source": "libunistring=1.0-2",
       "version": "1.0-2"
     },
+    "libuuid1": {
+      "file": "pool/main/u/util-linux/libuuid1_2.38.1-5+deb12u3_amd64.deb",
+      "sha256": "5fff398321da62d28a842bcbabd193d72ae21724962c029dc32b1dc6b2deaeaf",
+      "size": 28784,
+      "source": "util-linux=2.38.1-5+deb12u3",
+      "version": "2.38.1-5+deb12u3"
+    },
     "libxxhash0": {
       "file": "pool/main/x/xxhash/libxxhash0_0.8.1-1_amd64.deb",
       "sha256": "6c19a5d18c8350744581fbd25d5d29e2b7101053e25aafa4e1ffcc2b505b2f1c",
@@ -906,10 +934,24 @@
       "source": "mc=3:4.8.29-2",
       "version": "3:4.8.29-2"
     },
+    "mount": {
+      "file": "pool/main/u/util-linux/mount_2.38.1-5+deb12u3_amd64.deb",
+      "sha256": "456ed2c62f884bc1133b6969d4d1eb2e6d8581076b00b4c8d700151155270a7a",
+      "size": 134044,
+      "source": "util-linux=2.38.1-5+deb12u3",
+      "version": "2.38.1-5+deb12u3"
+    },
     "ncurses-base": {
       "file": "pool/main/n/ncurses/ncurses-base_6.4-4_all.deb",
       "sha256": "bfd1d89f833c09a28b062ee916495cf69649ca2bf529532476c7b69d75d24909",
       "size": 261308,
+      "source": "ncurses=6.4-4",
+      "version": "6.4-4"
+    },
+    "ncurses-bin": {
+      "file": "pool/main/n/ncurses/ncurses-bin_6.4-4_amd64.deb",
+      "sha256": "396d6e453aee6d71b7141f0bfb333a6c08a44c64f77632bdf52894ccd123db46",
+      "size": 421400,
       "source": "ncurses=6.4-4",
       "version": "6.4-4"
     },
@@ -969,6 +1011,13 @@
       "source": "sed=4.9-1+deb12u1",
       "version": "4.9-1+deb12u1"
     },
+    "sysvinit-utils": {
+      "file": "pool/main/s/sysvinit/sysvinit-utils_3.06-4_amd64.deb",
+      "sha256": "11790842108768ec52432ea22e7b4f057232813b7c27ef6dfe1aba776a5cb90e",
+      "size": 30996,
+      "source": "sysvinit=3.06-4",
+      "version": "3.06-4"
+    },
     "tar": {
       "file": "pool/main/t/tar/tar_1.34+dfsg-1.2+deb12u1_amd64.deb",
       "sha256": "24fb92e98c2969171f81a8b589263d705f6b1670f95d121cd74c810d4605acc3",
@@ -976,12 +1025,33 @@
       "source": "tar=1.34+dfsg-1.2+deb12u1",
       "version": "1.34+dfsg-1.2+deb12u1"
     },
+    "tzdata": {
+      "file": "pool/main/t/tzdata/tzdata_2026b-0+deb12u1_all.deb",
+      "sha256": "0edb49f4dffe0d5608069f7e4ba4d69544d3b9e86fc314dd8b75e9958d8e5e98",
+      "size": 304148,
+      "source": "tzdata=2026b-0+deb12u1",
+      "version": "2026b-0+deb12u1"
+    },
     "usrmerge": {
       "file": "pool/main/u/usrmerge/usrmerge_37~deb12u1_all.deb",
       "sha256": "8a25318213244f075b56363408c87a519ed8cef24b270c3d045ef35d695de13a",
       "size": 13336,
       "source": "usrmerge=37~deb12u1",
       "version": "37~deb12u1"
+    },
+    "util-linux": {
+      "file": "pool/main/u/util-linux/util-linux_2.38.1-5+deb12u3_amd64.deb",
+      "sha256": "8eb241ff24b2e1ee9c0373f4fc9bc728b85bf5966c1496154df7da01c0e42f34",
+      "size": 1177276,
+      "source": "util-linux=2.38.1-5+deb12u3",
+      "version": "2.38.1-5+deb12u3"
+    },
+    "util-linux-extra": {
+      "file": "pool/main/u/util-linux/util-linux-extra_2.38.1-5+deb12u3_amd64.deb",
+      "sha256": "b097a68c68e5c47a18e82678729dd9986782cf1d439f53beafad6f6dd3e6d688",
+      "size": 110728,
+      "source": "util-linux=2.38.1-5+deb12u3",
+      "version": "2.38.1-5+deb12u3"
     },
     "xz-utils": {
       "file": "pool/main/x/xz-utils/xz-utils_5.4.1-1+deb12u1_amd64.deb",
@@ -1030,6 +1100,16 @@
     "mc",
     "procps",
     "htop",
+    "bsdutils",
+    "debianutils",
+    "hostname",
+    "init-system-helpers",
+    "mount",
+    "ncurses-bin",
+    "perl-base",
+    "sysvinit-utils",
+    "tzdata",
+    "util-linux",
     "gcc",
     "libc6-dev",
     "make"
@@ -1621,6 +1701,18 @@
         "file": "pool/main/g/gzip/gzip_1.12.orig.tar.xz.asc",
         "sha256": "3ed9ab54452576e0be0d477c772c9f47baa36415133fef7dd1fcf7b15480ba32",
         "size": 833
+      }
+    ],
+    "hostname=3.23+nmu1": [
+      {
+        "file": "pool/main/h/hostname/hostname_3.23+nmu1.dsc",
+        "sha256": "56f2189eaeee638e86d29a05356e7001632e33b2132a41a4634a9ff839264ea6",
+        "size": 1281
+      },
+      {
+        "file": "pool/main/h/hostname/hostname_3.23+nmu1.tar.xz",
+        "sha256": "f3fb39f30b00ba7dba2cec013195d7e1bb215f241153208ccd52da3eedfe7a7d",
+        "size": 12876
       }
     ],
     "htop=3.2.2-2": [
@@ -2529,6 +2621,23 @@
         "size": 12399886
       }
     ],
+    "sysvinit=3.06-4": [
+      {
+        "file": "pool/main/s/sysvinit/sysvinit_3.06-4.debian.tar.xz",
+        "sha256": "a64de1c40fe55a5b5f1ed0aaf471a7b35a294292530637fab016cbcebd600a43",
+        "size": 134904
+      },
+      {
+        "file": "pool/main/s/sysvinit/sysvinit_3.06-4.dsc",
+        "sha256": "f153cd1ef48698089494aac14cebdcb8130ce4d4af5533a41cd3f1950e9e42fa",
+        "size": 2359
+      },
+      {
+        "file": "pool/main/s/sysvinit/sysvinit_3.06.orig.tar.gz",
+        "sha256": "233d784ca152ce2b4b42a0723948f0cd2d36d4eae5acb9dab1457c1dd85b1a66",
+        "size": 466092
+      }
+    ],
     "tar=1.34+dfsg-1.2+deb12u1": [
       {
         "file": "pool/main/t/tar/tar_1.34+dfsg-1.2+deb12u1.debian.tar.xz",
@@ -2544,6 +2653,28 @@
         "file": "pool/main/t/tar/tar_1.34+dfsg.orig.tar.xz",
         "sha256": "7d57029540cb928394defb3b377b3531237c947e795b51aa8acac0c5ba0e4844",
         "size": 1981736
+      }
+    ],
+    "tzdata=2026b-0+deb12u1": [
+      {
+        "file": "pool/main/t/tzdata/tzdata_2026b-0+deb12u1.debian.tar.xz",
+        "sha256": "a5b70ea0b5ffe7905e0e8bb5ac45196131ce235d3a0cf5665b4b3ac96caa2c35",
+        "size": 122084
+      },
+      {
+        "file": "pool/main/t/tzdata/tzdata_2026b-0+deb12u1.dsc",
+        "sha256": "1a6e7b80823607130b79a12e5dff0d03ed81feb14faf5fffad94841e54cfe988",
+        "size": 2396
+      },
+      {
+        "file": "pool/main/t/tzdata/tzdata_2026b.orig.tar.gz",
+        "sha256": "114543d9f19a6bfeb5bca43686aea173d38755a3db1f2eec112647ae92c6f544",
+        "size": 473703
+      },
+      {
+        "file": "pool/main/t/tzdata/tzdata_2026b.orig.tar.gz.asc",
+        "sha256": "b69ac9d9c926cb5ef80ab0b4bbc2a462eb9b4b36167e4aac649d87b744f7ca8b",
+        "size": 833
       }
     ],
     "usrmerge=37~deb12u1": [

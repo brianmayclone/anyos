@@ -13,6 +13,8 @@ mod alternatives;
 #[path = "../../../kernel/src/fs/permissions/posix.rs"]
 mod posix;
 #[cfg(any(not(feature = "host"), test))]
+mod accounts;
+#[cfg(any(not(feature = "host"), test))]
 mod exit_status;
 #[cfg(any(not(feature = "host"), test))]
 mod vendor;

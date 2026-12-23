@@ -19,8 +19,10 @@ const DEFAULT_DOWNLOAD_ATTEMPTS: i64 = 4;
 const DEFAULT_DOWNLOAD_JOBS: i64 = 4;
 const DEFAULT_INDEX_REQUIRED_PACKAGES: &str =
     "apt,apt-utils,base-files,base-passwd,bash,ca-certificates,coreutils,dash,debian-archive-keyring,diffutils,dialog,findutils,grep,gzip,libc-bin,libc6,libgcc-s1,libpam-runtime,libstdc++6,login,ncurses-base,passwd,sed,tar,xz-utils,zlib1g";
+// Contains all packages that Debian marks as essential, since others use them
+// without naming them.
 const DEFAULT_BOOTSTRAP_SEED: &str =
-    "base-files,base-passwd,libc-bin,libc6,libgcc-s1,libstdc++6,zlib1g,apt,apt-utils,debian-archive-keyring,ca-certificates,dash,bash,coreutils,diffutils,dialog,findutils,grep,gzip,sed,tar,xz-utils,ncurses-base,libpam-runtime,login,passwd,libcom-err2,mc,procps,htop";
+    "base-files,base-passwd,libc-bin,libc6,libgcc-s1,libstdc++6,zlib1g,apt,apt-utils,debian-archive-keyring,ca-certificates,dash,bash,coreutils,diffutils,dialog,findutils,grep,gzip,sed,tar,xz-utils,ncurses-base,libpam-runtime,login,passwd,libcom-err2,mc,procps,htop,bsdutils,debianutils,hostname,init-system-helpers,mount,ncurses-bin,perl-base,sysvinit-utils,tzdata,util-linux";
 // Prebuilt offline development images include the compiler and headers.
 // Desktop setup must not require unpacking them onto the runtime volume.
 const OFFLINE_DEVELOPMENT_SEED: &str = "gcc,libc6-dev,make";
@@ -111,11 +113,12 @@ const LXE_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[
         DEFAULT_INDEX_REQUIRED_PACKAGES,
     ),
     migration_string(12, "bootstrap/packages_csv", DEFAULT_BOOTSTRAP_SEED),
+    migration_string(13, "bootstrap/packages_csv", DEFAULT_BOOTSTRAP_SEED),
 ];
 const LXE_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
     "services/lxe",
     RegistryScope::System,
-    12,
+    13,
     LXE_DIRS,
     LXE_DEFAULTS,
     LXE_MIGRATIONS,
