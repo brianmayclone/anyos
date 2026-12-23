@@ -490,6 +490,10 @@ pub(crate) fn resolve_from_index(
     if uses("libgl1") || uses("libglx0") {
         support.extend(["libgl1-mesa-dri", "libglx-mesa0"]);
     }
+    // Kdenlive reports these at every start if they are missing.
+    if uses("kdenlive") {
+        support.extend(["mediainfo", "frei0r-plugins"]);
+    }
     for pkg in support {
         if !resolve_package_plan_inner(
             config,
