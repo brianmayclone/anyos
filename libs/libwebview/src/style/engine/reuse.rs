@@ -18,6 +18,11 @@ pub struct StyleReuse {
     styles: alloc::sync::Arc<Vec<ComputedStyle>>,
     flags: Vec<u32>,
     custom: Vec<Variables>,
+    /// The custom properties the rules of each node refer to.
+    uses: Vec<u64>,
+    /// Inline styles define custom properties by others. The style sheets
+    /// alone do not tell what depends on what.
+    inline_definitions: bool,
     pseudo: Option<PseudoStyles>,
     root_font: i32,
     /// Number of the last pass, never zero after one.
@@ -43,8 +48,10 @@ struct ReusePlan {
     restyle: Vec<bool>,
     /// The style may differ from the previous one, so children must check.
     changed: Vec<bool>,
-    /// A custom property or container changed for the whole subtree.
+    /// A container changed for the whole subtree.
     subtree: Vec<bool>,
+    /// Custom properties that changed for the subtree.
+    variables: Vec<u64>,
     prints: Vec<Fingerprint>,
 }
 
@@ -71,8 +78,13 @@ fn fingerprint(dom: &Dom, id: NodeId, features: &AttrRecalcFeatures) -> Fingerpr
             own = mix(own, 1 + *tag as u64);
             for attr in attrs {
                 let name = attr.name.as_str();
-                if eq_ignore_ascii_case(name, "style") && !features.attr_names.contains("style") {
+                if eq_ignore_ascii_case(name, "style") {
                     inline = mix_text(mix(inline, 7), &attr.value);
+                    for (at, test) in features.style_tests.iter().enumerate() {
+                        if attribute_matches(test, Some(&attr.value)) {
+                            own = mix(own, 0x5e00 + at as u64);
+                        }
+                    }
                     continue;
                 }
                 // Frameworks toggle many attributes that no rule refers to.
@@ -166,8 +178,7 @@ fn distant_matches(
     let NodeType::Element { tag, attrs } = &dom.nodes[id].node_type else {
         return 0;
     };
-    index.candidates(*tag, attrs, candidates);
-    context.narrow(dom, id, index, scopes, candidates);
+    context.candidates(dom, id, index, scopes, candidates);
     let mut hash = 0;
     for &key in candidates.iter() {
         let item = index.selectors[key];
@@ -187,6 +198,7 @@ struct SheetDelta<'a> {
     added_rules: Vec<(&'a Rule, usize)>,
     added_scopes: Vec<RuleScope>,
     removed: [RuleIndex; 2],
+    removed_scopes: Vec<RuleScope>,
 }
 
 impl<'a> SheetDelta<'a> {
@@ -213,11 +225,13 @@ impl<'a> SheetDelta<'a> {
         }
         let (mut added_rules, mut added_scopes) = (Vec::new(), Vec::new());
         let mut removed_rules: Vec<(&Rule, usize)> = Vec::new();
+        let mut removed_scopes = Vec::new();
         let mut cursor = 0;
         let mut remove = |range: core::ops::Range<usize>| {
             for at in range {
                 if old_scopes[at] != RuleScope::Inactive {
                     removed_rules.push((&old.rules[at].0, at));
+                    removed_scopes.push(old_scopes[at]);
                 }
             }
         };
@@ -248,6 +262,7 @@ impl<'a> SheetDelta<'a> {
             added_rules,
             added_scopes,
             removed: [RuleIndex::build(&removed_rules, false), RuleIndex::build(&removed_rules, true)],
+            removed_scopes,
         })
     }
 
@@ -263,7 +278,7 @@ impl<'a> SheetDelta<'a> {
         };
         for index in &self.removed {
             if !index.selectors.is_empty() {
-                index.candidates(*tag, attrs, candidates);
+                context.candidates(dom, id, index, &self.removed_scopes, candidates);
                 if !candidates.is_empty() {
                     return true;
                 }
@@ -273,8 +288,7 @@ impl<'a> SheetDelta<'a> {
             if index.selectors.is_empty() {
                 continue;
             }
-            index.candidates(*tag, attrs, candidates);
-            context.narrow(dom, id, index, &self.added_scopes, candidates);
+            context.candidates(dom, id, index, &self.added_scopes, candidates);
             if candidates.iter().any(|&key| {
                 let item = index.selectors[key];
                 let selector = &self.added_rules[item.rule].0.selectors[item.branch];
@@ -352,13 +366,14 @@ impl StyleReuse {
             restyle: vec![true; count],
             changed: vec![false; count],
             subtree: vec![false; count],
+            variables: vec![0; count],
             prints,
         };
         let known = self.styles.len();
         let usable = self.viewport == viewport
             && self.state == *state
             && known != 0
-            && [self.prints.len(), self.flags.len(), self.custom.len()]
+            && [self.prints.len(), self.flags.len(), self.custom.len(), self.uses.len()]
                 .iter()
                 .all(|&len| len == known)
             && self.pseudo.as_ref().is_some_and(|p| p.before.len() == known);
@@ -442,7 +457,7 @@ mod reuse_tests {
     use super::*;
     use alloc::sync::Arc;
 
-    const SHEETS: [&str; 6] = [
+    const SHEETS: [&str; 8] = [
         ".a { color: red } .b .c { width: 7px } li:last-child { height: 3px } \
          li:nth-last-child(2) { height: 4px } .a ~ .b { margin-left: 5px } \
          .c + li { padding-left: 2px } ul:empty { height: 9px } \
@@ -453,6 +468,9 @@ mod reuse_tests {
         "[data-on] { opacity: 0.5 } [data-on=y] .c { bottom: 8px } .a { color: green !important } #r { font-size: 30px }",
         "li:nth-child(2n+1) { width: 11px } li:nth-last-child(-n+3) .c { height: 6px } p:nth-last-of-type(2) { top: 8px } \
          li:nth-last-of-type(3n) { left: 9px } .a:only-child, li:only-of-type { right: 2px } .b:nth-last-child(3) + li { top: 4px }",
+        ".c { --y: var(--x, 3px) } ul { --z: calc(var(--y) * 2) } li { width: var(--z, 4px); color: var(--y) } \
+         .b::after { content: 'y'; color: var(--y); width: var(--z) }",
+        "[style*=em] .c { height: 12px } .a { --x: 9px !important } [style] + li { left: 6px } .b { padding-left: var(--w, 2px) }",
     ];
 
     /// Every pass below is compared with a full cascade inside
@@ -489,7 +507,7 @@ mod reuse_tests {
                     dom.nodes[id].node_type = NodeType::Text(String::from("t"));
                 }
                 0 | 1 if element => dom.set_attr(id, "class", class),
-                2 if element => dom.set_attr(id, "style", ["", "--x: red", "width: 3em"][random(3)]),
+                2 if element => dom.set_attr(id, "style", ["", "--x: red", "width: 3em", "--x: 5px; width: var(--y)", "--w: var(--x)", "--y: 8px"][random(6)]),
                 3 if element => dom.set_attr(id, "data-on", ["y", "n"][random(2)]),
                 4 | 5 if element && dom.nodes.len() < 160 => {
                     let child = dom.nodes.len();

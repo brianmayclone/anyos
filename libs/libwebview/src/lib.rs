@@ -6664,6 +6664,11 @@ impl WebView {
                 Some(Arc::new(style::PreparedStylesheets::prepare(&all_sheets, vw, vh)));
         }
         let prepared = self.prepared_stylesheets.as_ref().unwrap();
+        // Styling only the start of a long page pays off for its first
+        // picture. A second pass would repeat it without reusing anything.
+        if self.deferred_full_layout_pending && self.layout_root.is_some() {
+            self.deferred_style_node_budget = d.nodes.len();
+        }
         let style_budget = self.style_budget_for_document(d);
         let old_images = self.image_usage_cache_valid
             .then(|| self.generated_image_urls().map(|(id, url)| (id, String::from(url))).collect::<Vec<_>>());

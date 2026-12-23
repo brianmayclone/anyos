@@ -69,6 +69,10 @@ struct RuleIndex {
     by_class: BTreeMap<String, Vec<usize>>,
     /// Rules with a required attribute on the subject element.
     by_attribute: BTreeMap<String, Vec<usize>>,
+    /// Those that require one value, by name and value in lower case.
+    by_value: BTreeMap<String, BTreeMap<String, Vec<usize>>>,
+    /// Rules of shadow trees for their host and the contents of their slots.
+    outside: Vec<usize>,
     /// Rules without a required key (universal or pseudo-class only).
     wildcard: Vec<usize>,
 }
@@ -83,6 +87,9 @@ pub struct AttrRecalcFeatures {
     /// Lowercased attribute names referenced by `[attr...]` selectors anywhere
     /// (author + UA sheets), including inside `:is()/:where()/:not()/:has()`.
     attr_names: BTreeSet<String>,
+    /// The tests of the style attribute. Scripts set it all the time, while
+    /// these rarely look for more than one word in it.
+    style_tests: Vec<crate::css::AttrSelector>,
     /// Any `.class` selector (or `[class...]`) exists.
     uses_class: bool,
     /// Any `#id` selector (or `[id...]`) exists.
@@ -127,6 +134,7 @@ impl AttrRecalcFeatures {
             match name.as_str() {
                 "class" => self.uses_class = true,
                 "id" => self.uses_id = true,
+                "style" => self.style_tests.push(a.clone()),
                 _ => {}
             }
             self.attr_names.insert(name);
@@ -172,6 +180,40 @@ impl AttrRecalcFeatures {
     }
 }
 
+/// Sets of custom properties are kept as 64 bits. Different names may share
+/// one, which only costs an unnecessary update.
+fn variable_bit(name: &str) -> u64 {
+    1 << (mix_text(0x7a, name) >> 58)
+}
+
+fn references(value: &CssValue) -> u64 {
+    let text;
+    let mut rest = match value {
+        CssValue::Keyword(value) | CssValue::ViewportMath(value) => value.as_str(),
+        CssValue::Var(..) => {
+            text = custom_property_value_to_string(value).unwrap_or_default();
+            &text
+        }
+        _ => return 0,
+    };
+    let mut bits = 0;
+    while let Some(start) = rest.find("var(") {
+        rest = &rest[start + 4..];
+        let end = rest.find([',', ')']).unwrap_or(rest.len());
+        bits |= variable_bit(rest[..end].trim());
+    }
+    bits
+}
+
+fn references_of(declarations: &[Declaration]) -> u64 {
+    declarations.iter().fold(0, |bits, decl| bits | references(&decl.value))
+}
+
+fn definition(decl: &Declaration) -> Option<(u64, u64)> {
+    let Property::CustomProperty(name) = &decl.property else { return None };
+    Some((variable_bit(name), references(&decl.value))).filter(|(_, bits)| *bits != 0)
+}
+
 #[derive(Clone, Copy)]
 enum RuleOwner {
     UserAgent,
@@ -195,6 +237,10 @@ pub struct PreparedStylesheets {
     pub(crate) sheet_owners: Vec<usize>,
     rules: Vec<(Rule, usize)>,
     rule_owners: Vec<RuleOwner>,
+    /// The custom properties each rule refers to.
+    rule_references: Vec<u64>,
+    /// Names of custom properties with those that their values refer to.
+    definitions: Vec<(u64, u64)>,
     rule_index: RuleIndex,
     pseudo_index: Option<alloc::boxed::Box<RuleIndex>>,
     distant_index: RuleIndex,
@@ -324,6 +370,8 @@ impl PreparedStylesheets {
                 rule.declarations.iter().any(|d| matches!(d.property, Property::SvgFill | Property::SvgStroke
                     | Property::Display | Property::Visibility))
             }),
+            rule_references: rules.iter().map(|(rule, _)| references_of(&rule.declarations)).collect(),
+            definitions: rules.iter().flat_map(|(rule, _)| rule.declarations.iter()).filter_map(definition).collect(),
             rules,
             rule_owners,
             rule_index,
@@ -333,6 +381,30 @@ impl PreparedStylesheets {
             hide_index,
             layer_count: global_layer_order.len(),
             attr_features,
+        }
+    }
+
+    /// The custom properties whose computed value may differ between the lists.
+    fn changed_variables(&self, old: &Variables, new: &Variables) -> u64 {
+        if old == new {
+            return 0;
+        }
+        let missing = |list: &Variables, other: &Variables| {
+            list.iter()
+                .filter(|(name, value)| !other.iter().any(|(key, known)| key == name && known == value))
+                .fold(0, |bits, (name, _)| bits | variable_bit(name))
+        };
+        let mut bits = missing(old, new) | missing(new, old);
+        loop {
+            let before = bits;
+            for &(name, used) in &self.definitions {
+                if used & bits != 0 {
+                    bits |= name;
+                }
+            }
+            if bits == before {
+                return bits;
+            }
         }
     }
 
@@ -358,7 +430,7 @@ impl PreparedStylesheets {
                 // Of the ancestors only the paint is inherited here.
                 let indexes = [(&self.paint_index, 0), (&self.hide_index, 2)];
                 for (index, first) in indexes.into_iter().take(if id < start { 1 } else { 2 }) {
-                    index.candidates(*tag, attrs, &mut candidates);
+                    index.candidates(*tag, attrs, true, &mut candidates);
                     for &key in &candidates {
                         let item = index.selectors[key];
                         let (rule, order) = &self.rules[item.rule];
@@ -459,6 +531,8 @@ impl RuleIndex {
             by_id: BTreeMap::new(),
             by_class: BTreeMap::new(),
             by_attribute: BTreeMap::new(),
+            by_value: BTreeMap::new(),
+            outside: Vec::new(),
             wildcard: Vec::new(),
             selectors: Vec::new(),
         };
@@ -513,6 +587,13 @@ impl RuleIndex {
                         idx.by_class.entry(class.clone()).or_default().push(key);
                         continue;
                     }
+                    if let Some((attr, value)) = leaf.attrs.iter().find_map(|attr| {
+                        Some((attr, attr.value.as_ref().filter(|_| attr.op == AttrOp::Exact)?))
+                    }) {
+                        let values = idx.by_value.entry(attr.name.to_ascii_lowercase()).or_default();
+                        push_keyed(values, value, key);
+                        continue;
+                    }
                     if let Some(attr) = leaf.attrs.first() {
                         push_keyed(&mut idx.by_attribute, &attr.name, key);
                         continue;
@@ -522,7 +603,11 @@ impl RuleIndex {
                         continue;
                     }
                 }
-                idx.wildcard.push(key);
+                let outside = leaf_simple(selector).is_some_and(|leaf| {
+                    leaf.pseudo_classes.iter().any(|class| matches!(class,
+                        PseudoClass::Host | PseudoClass::HostMatches(_) | PseudoClass::Slotted(_)))
+                });
+                if outside { idx.outside.push(key) } else { idx.wildcard.push(key) }
             }
         }
         idx
@@ -532,6 +617,7 @@ impl RuleIndex {
         &self,
         tag: Tag,
         attrs: &[crate::dom::Attr],
+        outside: bool,
         buf: &mut Vec<usize>,
     ) {
         buf.clear();
@@ -554,8 +640,16 @@ impl RuleIndex {
             if let Some(indices) = keyed_bucket(&self.by_attribute, &attr.name) {
                 append(indices);
             }
+            if let Some(indices) = keyed_bucket(&self.by_value, &attr.name)
+                .and_then(|values| keyed_bucket(values, &attr.value))
+            {
+                append(indices);
+            }
         }
         append(&self.wildcard);
+        if outside {
+            append(&self.outside);
+        }
     }
 }
 
@@ -857,10 +951,7 @@ fn push_keyed(buckets: &mut BTreeMap<String, Vec<usize>>, key: &str, value: usiz
 }
 
 #[inline]
-fn keyed_bucket<'a>(
-    buckets: &'a BTreeMap<String, Vec<usize>>,
-    key: &str,
-) -> Option<&'a Vec<usize>> {
+fn keyed_bucket<'a, T>(buckets: &'a BTreeMap<String, T>, key: &str) -> Option<&'a T> {
     if buckets.is_empty() {
         return None;
     }

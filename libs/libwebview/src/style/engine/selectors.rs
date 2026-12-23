@@ -134,9 +134,12 @@ impl<'a> SelectorContext<'a> {
         }
     }
 
-    /// Drop the candidates whose style sheet cannot reach `node`. Every
-    /// component of a page brings its own sheet, often with the same names.
-    fn narrow(&self, dom: &Dom, node: NodeId, index: &RuleIndex, rules: &[RuleScope], candidates: &mut Vec<usize>) {
+    /// The selectors that may match `node`. Style sheets that cannot reach it
+    /// are left out: every component of a page brings its own, often with the
+    /// same names.
+    fn candidates(&self, dom: &Dom, node: NodeId, index: &RuleIndex, rules: &[RuleScope], found: &mut Vec<usize>) {
+        found.clear();
+        let NodeType::Element { tag, attrs } = &dom.nodes[node].node_type else { return };
         let home = self.scopes.get(node).copied().flatten();
         // The trees of a host and of the slots around the node: `:host`, `::slotted()`.
         let mut others = Vec::new();
@@ -148,7 +151,8 @@ impl<'a> SelectorContext<'a> {
                 slotted = self.slots.slot(slot);
             }
         }
-        candidates.retain(|&key| match rules[index.selectors[key].rule] {
+        index.candidates(*tag, attrs, !others.is_empty(), found);
+        found.retain(|&key| match rules[index.selectors[key].rule] {
             RuleScope::UserAgent => true,
             RuleScope::Document => home.is_none(),
             RuleScope::Shadow(root) => home == Some(root) || others.contains(&root),
@@ -354,6 +358,28 @@ fn preceding_element_sibling(dom: &Dom, node_id: NodeId) -> Option<NodeId> {
     Option::None
 }
 
+fn attribute_matches(test: &crate::css::AttrSelector, value: Option<&str>) -> bool {
+    let Some(value) = value else { return false };
+    if test.op == AttrOp::Exists {
+        return true;
+    }
+    let Some(wanted) = test.value.as_deref() else { return false };
+    match test.op {
+        AttrOp::Exists => true,
+        AttrOp::Exact => eq_ignore_ascii_case(value, wanted),
+        // [attr~=val]: word in space-separated list
+        AttrOp::Contains => has_class(value, wanted),
+        AttrOp::Prefix => starts_with_ignore_case(value, wanted),
+        AttrOp::Suffix => ends_with_ignore_case(value, wanted),
+        AttrOp::Substring => contains_ignore_case(value, wanted),
+        // [attr|=val]: exact or starts with val-
+        AttrOp::DashMatch => {
+            starts_with_ignore_case(value, wanted)
+                && matches!(value.as_bytes().get(wanted.len()), None | Some(b'-'))
+        }
+    }
+}
+
 fn simple_matches(
     sel: &SimpleSelector,
     dom: &Dom,
@@ -443,64 +469,8 @@ fn simple_matches(
         let node_attr = attrs
             .iter()
             .find(|a| eq_ignore_ascii_case(&a.name, &attr_sel.name));
-        match attr_sel.op {
-            AttrOp::Exists => {
-                if node_attr.is_none() {
-                    return false;
-                }
-            }
-            AttrOp::Exact => match (node_attr, &attr_sel.value) {
-                (Some(a), Some(v)) if eq_ignore_ascii_case(&a.value, v) => {}
-                _ => return false,
-            },
-            AttrOp::Contains => {
-                // [attr~=val]: word in space-separated list
-                match (node_attr, &attr_sel.value) {
-                    (Some(a), Some(v)) if has_class(&a.value, v) => {}
-                    _ => return false,
-                }
-            }
-            AttrOp::Prefix => match (node_attr, &attr_sel.value) {
-                (Some(a), Some(v)) => {
-                    if !starts_with_ignore_case(&a.value, v) {
-                        return false;
-                    }
-                }
-                _ => return false,
-            },
-            AttrOp::Suffix => match (node_attr, &attr_sel.value) {
-                (Some(a), Some(v)) => {
-                    if !ends_with_ignore_case(&a.value, v) {
-                        return false;
-                    }
-                }
-                _ => return false,
-            },
-            AttrOp::Substring => match (node_attr, &attr_sel.value) {
-                (Some(a), Some(v)) => {
-                    if !contains_ignore_case(&a.value, v) {
-                        return false;
-                    }
-                }
-                _ => return false,
-            },
-            AttrOp::DashMatch => {
-                // [attr|=val]: exact or starts with val-
-                match (node_attr, &attr_sel.value) {
-                    (Some(a), Some(v)) => {
-                        if !eq_ignore_ascii_case(&a.value, v)
-                            && !starts_with_ignore_case(&a.value, &{
-                                let mut s = v.clone();
-                                s.push('-');
-                                s
-                            })
-                        {
-                            return false;
-                        }
-                    }
-                    _ => return false,
-                }
-            }
+        if !attribute_matches(attr_sel, node_attr.map(|a| a.value.as_str())) {
+            return false;
         }
     }
 

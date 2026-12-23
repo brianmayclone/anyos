@@ -2410,7 +2410,8 @@ fn late_carousel_in_the_styled_prefix_does_not_wait_for_scroll() {
         track.appendChild(slide);
         document.body.appendChild(document.createElement('script'));
     "#)]);
-    assert_eq!(view.deferred_style_node_budget, budget);
+    // Only the first picture styles a part of the page.
+    assert_eq!(view.deferred_style_node_budget, view.dom().unwrap().nodes.len());
     view.execute_js(&[String::from("document.getElementById('mount').appendChild(track);")]);
     assert_eq!(rect(&view, "slide"), (0, 0, 140, 80));
     assert!(view.deferred_full_layout_pending, "offscreen layout remains budgeted");

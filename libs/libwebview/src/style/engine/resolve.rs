@@ -194,17 +194,22 @@ fn resolve_styles_prepared_impl(
     let mut set_flags_by_node = Vec::new();
     let mut custom_props: Vec<Variables> = Vec::new();
     let mut pseudo = PseudoStyles::empty(0);
+    let mut uses: Vec<u64> = Vec::new();
+    let mut inline_definitions = false;
     if let Some(old) = reuse.as_mut().filter(|_| plan.as_ref().is_some_and(|plan| plan.usable)) {
         // Usually nobody else holds the previous styles any more.
         styles = alloc::sync::Arc::unwrap_or_clone(core::mem::take(&mut old.styles));
         set_flags_by_node = core::mem::take(&mut old.flags);
         custom_props = core::mem::take(&mut old.custom);
         pseudo = old.pseudo.take().unwrap_or(pseudo);
+        uses = core::mem::take(&mut old.uses);
+        inline_definitions = old.inline_definitions;
     }
     let known = styles.len();
     let mut replaced = Vec::new();
     styles.resize(resolved_count, default_style());
     set_flags_by_node.resize(count, 0u32);
+    uses.resize(count, 0);
     pseudo.before.resize(count, None);
     pseudo.after.resize(count, None);
 
@@ -250,8 +255,10 @@ fn resolve_styles_prepared_impl(
             plan.subtree[id] = parent.is_some_and(|parent| plan.subtree[parent])
                 // Every rem length refers to the root element.
                 || Some(id) != root && root_font_size != old.root_font;
-            plan.restyle[id] |=
-                plan.subtree[id] || parent.is_some_and(|parent| plan.changed[parent]);
+            plan.variables[id] = parent.map_or(0, |parent| plan.variables[parent]);
+            plan.restyle[id] |= plan.subtree[id]
+                || parent.is_some_and(|parent| plan.changed[parent])
+                || plan.variables[id] & uses[id] != 0;
             if !plan.restyle[id] {
                 if Some(id) == root {
                     root_font_size = styles[id].font_size;
@@ -534,6 +541,14 @@ fn resolve_styles_prepared_impl(
                 shared.as_mut().map(|shared| (shared, &styles[..])),
             );
             set_flags |= author_flags;
+            uses[id] = matches.iter().fold(references_of(inline_decls), |bits, &(_, rule)| {
+                bits | prepared.rule_references[rule]
+            });
+            if slots.slot(id).is_some() {
+                // Its own list repeats the values of the shadow tree.
+                uses[id] = u64::MAX;
+            }
+            inline_definitions |= inline_decls.iter().any(|decl| definition(decl).is_some());
 
             // Phase 3: Inline styles that depend on nothing in the rules.
             if !inline_applied {
@@ -668,8 +683,15 @@ fn resolve_styles_prepared_impl(
             let same_style =
                 id < known && styles[id] == style && set_flags_by_node[id] == set_flags;
             plan.changed[id] = !same_style;
-            plan.subtree[id] |= old_cp != custom_props[id]
-                || !same_style && [&style, &styles[id]].iter().any(|style| {
+            // Everything below a new node is new to its place as well.
+            if plan.usable && id < known {
+                plan.variables[id] |= match prepared.changed_variables(&old_cp, &custom_props[id]) {
+                    0 => 0,
+                    _ if inline_definitions => u64::MAX,
+                    bits => bits,
+                };
+            }
+            plan.subtree[id] |= !same_style && [&style, &styles[id]].iter().any(|style| {
                     matches!(
                         style.container_type,
                         ContainerTypeVal::InlineSize | ContainerTypeVal::Size
@@ -735,8 +757,7 @@ fn resolve_styles_prepared_impl(
             push_container(&mut pseudo_active_containers, id, &styles[id], viewport_width, viewport_height);
             continue;
         }
-        pseudo_index.candidates(tag, attrs, &mut candidates);
-        selector_context.narrow(dom, id, pseudo_index, &rule_scopes, &mut candidates);
+        selector_context.candidates(dom, id, pseudo_index, &rule_scopes, &mut candidates);
         // Reset stylesheets often style every ::before and ::after. Only a
         // matching content declaration can generate a box in this renderer.
         if candidates.iter().any(|&key| pseudo_index.selectors[key].sets_content) {
@@ -755,6 +776,7 @@ fn resolve_styles_prepared_impl(
                 if !selector_context.matches_scoped(sel, dom, id, rule_scopes[item.rule], true) {
                     continue;
                 }
+                uses[id] |= prepared.rule_references[item.rule];
                 match sel.pseudo_element() {
                     Some(PseudoElement::Before) => {
                         before_content |= item.sets_content;
@@ -803,6 +825,8 @@ fn resolve_styles_prepared_impl(
         old.prints = plan.prints;
         old.flags = set_flags_by_node;
         old.custom = custom_props;
+        old.uses = uses;
+        old.inline_definitions = inline_definitions;
         old.pseudo = Some(pseudo.clone());
         old.root_font = root_font_size;
     }
@@ -889,8 +913,7 @@ fn apply_author_rules(
         NodeType::Element { tag, attrs } => (tag, attrs),
         _ => return (0, true),
     };
-    rule_index.candidates(*tag, attrs, candidates);
-    selector_state.narrow(dom, node_id, rule_index, rule_scopes, candidates);
+    selector_state.candidates(dom, node_id, rule_index, rule_scopes, candidates);
     let mut phases = 0;
     let mut defining = Vec::new();
 
