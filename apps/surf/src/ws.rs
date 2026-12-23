@@ -1,307 +1,204 @@
-//! WebSocket connection management for the surf browser.
+//! WebSocket connections of the open pages.
 //!
-//! Handles the TCP connection, HTTP Upgrade handshake, frame polling, and
-//! callback delivery back into the libwebview JS runtime.
+//! Each connection has a thread of its own (`http::web_socket`), so neither a
+//! slow server nor a quiet one holds up the browser. The UI thread only moves
+//! events to the script worker and the page's messages to the connection.
 
-use alloc::string::String;
-use alloc::vec::Vec;
-use anyos_std::net;
+use crate::http::CookieJar;
+use crate::mailbox::Mailbox;
+use crate::tab::PageLoadPhase;
+use alloc::{collections::VecDeque, sync::Arc, vec::Vec};
+use core::sync::atomic::{AtomicBool, Ordering};
+use libwebview::js::websocket::{Command, Connect, Event};
 
-use libwebview::js::websocket::{
-    self, build_upgrade_request, decode_frames, encode_binary_frame, encode_close_frame,
-    encode_ping_frame, encode_pong_frame, encode_text_frame, parse_upgrade_response, WsFrame,
-};
-use libwebview::js::{JsRuntime, PendingWsClose, PendingWsConnect, PendingWsSend};
+/// Open connections of the whole browser.
+const MAX_SOCKETS: usize = 64;
 
-// ═══════════════════════════════════════════════════════════
-// Active connection state
-// ═══════════════════════════════════════════════════════════
-
-/// State of one live WebSocket connection.
-pub struct WsConn {
-    /// Matches the JS WebSocket object's `_ws_id`.
-    pub id: u64,
-    /// anyOS TCP socket handle.
-    pub sock: u32,
-    /// True if this socket is TLS-encrypted.
-    pub is_tls: bool,
-    /// TLS session handle for `wss://` sockets.
-    pub tls_handle: Option<crate::tls::TlsHandle>,
-    /// Receive buffer: accumulates partial frames across poll calls.
-    pub recv_buf: Vec<u8>,
-    /// Index into `AppState::tabs` that owns this connection.
-    pub tab_idx: usize,
+struct Job {
+    request: Connect,
+    cookies: CookieJar,
+    inbox: Arc<Mailbox<Event>>,
+    outbox: Arc<Mailbox<Command>>,
 }
 
-// ═══════════════════════════════════════════════════════════
-// Connect
-// ═══════════════════════════════════════════════════════════
+static JOB_LOCK: AtomicBool = AtomicBool::new(false);
+static mut JOBS: VecDeque<Job> = VecDeque::new();
 
-/// Process one `PendingWsConnect` from the JS runtime.
-///
-/// Performs the DNS lookup, TCP connect, optional TLS handshake, and the
-/// HTTP/1.1 Upgrade exchange.  On success calls `runtime.ws_opened` and
-/// pushes the connection into `conns`.  On failure calls `runtime.ws_error`.
-pub fn handle_connect(
-    req: PendingWsConnect,
-    conns: &mut Vec<WsConn>,
-    runtime: &mut JsRuntime,
-    cookies: &crate::http::CookieJar,
-    tab_idx: usize,
-) {
-    let (host, port, _path, is_tls, upgrade_bytes, _ws_key) =
-        match build_upgrade_request(&req.url, req.id, &req.protocols) {
-            Some(t) => t,
-            None => {
-                anyos_std::println!("[ws] invalid ws URL");
-                runtime.ws_error(req.id);
-                return;
-            }
-        };
-
-    // DNS.
-    let mut ip = [0u8; 4];
-    if net::dns(&host, &mut ip) != 0 {
-        anyos_std::println!("[ws] DNS failed");
-        runtime.ws_error(req.id);
-        return;
+fn with_jobs<T>(f: impl FnOnce(&mut VecDeque<Job>) -> T) -> T {
+    while JOB_LOCK.swap(true, Ordering::Acquire) {
+        core::hint::spin_loop();
     }
+    let result = f(unsafe { &mut *core::ptr::addr_of_mut!(JOBS) });
+    JOB_LOCK.store(false, Ordering::Release);
+    result
+}
 
-    // TCP connect.
-    let sock = net::tcp_connect(&ip, port, 5000);
-    if sock == u32::MAX {
-        anyos_std::println!("[ws] TCP connect failed");
-        runtime.ws_error(req.id);
+fn worker() {
+    let Some(job) = with_jobs(|jobs| jobs.pop_front()) else {
         return;
-    }
-
-    // TLS handshake if wss://.
-    let tls_handle = if is_tls {
-        let ret = crate::tls::connect(sock, &host);
-        if ret <= 0 {
-            anyos_std::println!("[ws] TLS handshake failed");
-            net::tcp_close(sock);
-            runtime.ws_error(req.id);
-            return;
-        }
-        Some(ret as crate::tls::TlsHandle)
-    } else {
-        None
     };
+    crate::http::web_socket(
+        &job.request,
+        &job.cookies,
+        &job.inbox.cancelled,
+        || job.outbox.with_queue(|queue| queue.pop_front()),
+        |event| job.inbox.push(event),
+    );
+}
 
-    // Send HTTP Upgrade request.
-    if !tcp_send_all(sock, tls_handle, &upgrade_bytes) {
-        anyos_std::println!("[ws] send Upgrade failed");
-        if let Some(handle) = tls_handle {
-            crate::tls::close(handle);
-        }
-        net::tcp_close(sock);
-        runtime.ws_error(req.id);
-        return;
-    }
+pub struct Socket {
+    generation: u32,
+    id: u64,
+    inbox: Arc<Mailbox<Event>>,
+    outbox: Arc<Mailbox<Command>>,
+    /// Taken from the inbox, but the script worker had no room.
+    pending: Vec<Event>,
+}
 
-    // Read HTTP response (101 Switching Protocols).
-    let mut resp_buf = Vec::new();
-    for _ in 0..50 {
-        let mut tmp = [0u8; 2048];
-        let n = tcp_recv(sock, tls_handle, &mut tmp);
-        if n == 0 {
-            break;
+impl Socket {
+    /// Runs on the UI thread: a thread ends with the one that started it.
+    fn open(generation: u32, request: Connect, cookies: &CookieJar, allowed: bool) -> Self {
+        let socket = Self {
+            generation,
+            id: request.id,
+            inbox: Arc::new(Mailbox::new()),
+            outbox: Arc::new(Mailbox::new()),
+            pending: Vec::new(),
+        };
+        if !allowed {
+            socket.inbox.push(Event::failure());
+            return socket;
         }
-        resp_buf.extend_from_slice(&tmp[..n]);
-        // The HTTP headers end with \r\n\r\n.
-        if resp_buf.windows(4).any(|w| w == b"\r\n\r\n") {
-            break;
-        }
-    }
-
-    match parse_upgrade_response(&resp_buf) {
-        Some(protocol) => {
-            anyos_std::println!("[ws] connected");
-            runtime.ws_opened(req.id, &protocol);
-            conns.push(WsConn {
-                id: req.id,
-                sock,
-                is_tls,
-                tls_handle,
-                recv_buf: Vec::new(),
-                tab_idx,
-            });
-        }
-        None => {
-            anyos_std::println!("[ws] Upgrade handshake rejected");
-            if let Some(handle) = tls_handle {
-                crate::tls::close(handle);
+        with_jobs(|jobs| {
+            jobs.push_back(Job {
+                request,
+                cookies: cookies.clone(),
+                inbox: socket.inbox.clone(),
+                outbox: socket.outbox.clone(),
+            })
+        });
+        const STACK: usize = 1024 * 1024;
+        match anyos_std::process::Thread::spawn_with_stack(worker, STACK, "surf-websocket") {
+            Ok(thread) => crate::track_worker(thread, STACK),
+            Err(_) => {
+                with_jobs(|jobs| jobs.retain(|job| !Arc::ptr_eq(&job.inbox, &socket.inbox)));
+                socket.inbox.push(Event::failure());
             }
-            net::tcp_close(sock);
-            runtime.ws_error(req.id);
         }
+        socket
     }
 }
 
-// ═══════════════════════════════════════════════════════════
-// Poll
-// ═══════════════════════════════════════════════════════════
+impl Drop for Socket {
+    /// The thread says goodbye to the server and closes the connection.
+    fn drop(&mut self) {
+        self.inbox.cancelled.store(true, Ordering::Release);
+    }
+}
 
-/// Poll all active connections for incoming data.
-///
-/// Decodes WebSocket frames and delivers messages to the JS runtime.
-/// Automatically handles Ping frames (sends Pong) and Close frames.
-/// Returns a list of IDs that were cleanly closed and should be removed.
-pub fn poll_connections(conns: &mut Vec<WsConn>, runtime: &mut JsRuntime) -> Vec<u64> {
-    let mut to_close = Vec::new();
-    for conn in conns.iter_mut() {
-        // Non-blocking read.
-        let mut tmp = [0u8; 8192];
-        let n = tcp_recv_nonblock(conn.sock, conn.tls_handle, &mut tmp);
-        if n > 0 {
-            conn.recv_buf.extend_from_slice(&tmp[..n]);
+/// A secure page may only talk to secure servers, except on this machine.
+fn may_connect(request: &Connect) -> bool {
+    let host = request.url.split("://").nth(1).unwrap_or("").split(['/', ':', '?']).next().unwrap_or("");
+    !request.origin.starts_with("https:")
+        || request.url.starts_with("wss:")
+        || matches!(host, "localhost" | "127.0.0.1")
+}
+
+/// Pass on what the scripts of tab `index` asked for since the last call.
+pub(crate) fn pump(index: usize) {
+    let st = crate::state();
+    let Some(tab) = st.tabs.get_mut(index) else {
+        return;
+    };
+    // The worker holds the page's runtime; it is asked again afterwards.
+    if tab.js_worker_busy || matches!(tab.load_state.phase, PageLoadPhase::FetchingDocument) {
+        return;
+    }
+    let generation = tab.load_state.generation;
+    for request in tab.webview.js_runtime().take_socket_connects() {
+        let allowed = may_connect(&request) && st.sockets.len() < MAX_SOCKETS;
+        st.sockets.push(Socket::open(generation, request, &st.cookies, allowed));
+    }
+    for (id, command) in tab.webview.js_runtime().take_socket_commands() {
+        if let Some(socket) = st.sockets.iter().find(|s| s.id == id) {
+            socket.outbox.with_queue(|queue| queue.push_back(command));
         }
+    }
+    if st.socket_timer == 0 && !st.sockets.is_empty() {
+        st.socket_timer = libanyui_client::set_timer(50, poll);
+    }
+}
 
-        if conn.recv_buf.is_empty() {
+fn poll() {
+    for index in 0..crate::state().tabs.len() {
+        pump(index);
+    }
+    let mut waiting = Vec::new();
+    let mut served = Vec::new();
+    for mut socket in core::mem::take(&mut crate::state().sockets) {
+        let st = crate::state();
+        // Dropping the socket of a page that was left ends its connection.
+        let Some(index) = st.tabs.iter().position(|tab| tab.load_state.generation_matches(socket.generation)) else {
+            continue;
+        };
+        let tab = &mut st.tabs[index];
+        if matches!(tab.load_state.phase, PageLoadPhase::FetchingDocument) {
             continue;
         }
-
-        let (frames, consumed) = decode_frames(&conn.recv_buf);
-        if consumed > 0 {
-            conn.recv_buf.drain(..consumed);
+        if tab.js_worker_busy {
+            waiting.push(socket);
+            continue;
         }
-
-        for frame in frames {
-            match frame.opcode {
-                0x1 => {
-                    // Text frame.
-                    let text = core::str::from_utf8(&frame.payload).unwrap_or("[invalid utf8]");
-                    runtime.ws_message(conn.id, text);
-                }
-                0x2 => {
-                    // Binary frame.
-                    runtime.ws_message_binary(conn.id, &frame.payload);
-                }
-                0x8 => {
-                    // Close frame — send echo and clean up.
-                    let (code, reason) = frame.close_info();
-                    let close_frame = encode_close_frame(code, reason, conn.id);
-                    let _ = tcp_send_all(conn.sock, conn.tls_handle, &close_frame);
-                    if let Some(handle) = conn.tls_handle {
-                        crate::tls::close(handle);
-                    }
-                    net::tcp_close(conn.sock);
-                    runtime.ws_closed(conn.id, code, reason, true);
-                    to_close.push(conn.id);
-                }
-                0x9 => {
-                    // Ping — reply with Pong.
-                    let pong = encode_pong_frame(&frame.payload, conn.id);
-                    let _ = tcp_send_all(conn.sock, conn.tls_handle, &pong);
-                }
-                0xA => { /* Pong — ignore */ }
-                _ => {}
-            }
-        }
-    }
-
-    to_close
-}
-
-// ═══════════════════════════════════════════════════════════
-// Send / close
-// ═══════════════════════════════════════════════════════════
-
-/// Process pending `ws.send()` calls from the JS runtime.
-pub fn handle_sends(sends: Vec<PendingWsSend>, conns: &mut Vec<WsConn>) {
-    for send in sends {
-        if let Some(conn) = conns.iter().find(|c| c.id == send.id) {
-            let frame = if send.is_binary {
-                encode_binary_frame(&send.data, send.id)
-            } else {
-                encode_text_frame(&send.data, send.id)
+        while socket.pending.len() < 16 {
+            let Some(event) = socket.inbox.with_queue(|queue| queue.pop_front()) else {
+                break;
             };
-            tcp_send_all(conn.sock, conn.tls_handle, &frame);
+            socket.pending.push(event);
         }
-    }
-}
-
-/// Process pending `ws.close()` calls from the JS runtime.
-/// Sends a Close frame and marks the connection for removal.
-pub fn handle_closes(
-    closes: Vec<PendingWsClose>,
-    conns: &mut Vec<WsConn>,
-    runtime: &mut JsRuntime,
-) -> Vec<u64> {
-    let mut removed = Vec::new();
-    for close in closes {
-        if let Some(conn) = conns.iter().find(|c| c.id == close.id) {
-            let frame = encode_close_frame(close.code, &close.reason, close.id);
-            let _ = tcp_send_all(conn.sock, conn.tls_handle, &frame);
-            if let Some(handle) = conn.tls_handle {
-                crate::tls::close(handle);
+        if socket.pending.is_empty() {
+            waiting.push(socket);
+            continue;
+        }
+        let Some(state) = tab.webview.take_js_execution_state() else {
+            waiting.push(socket);
+            continue;
+        };
+        tab.js_worker_busy = true;
+        let ended = socket.pending.iter().any(|event| matches!(event, Event::Closed { .. }));
+        let request = crate::js_worker::JsWorkerRequest {
+            cancelled: tab.load_state.cancelled.clone(),
+            tab_index: index,
+            job: crate::js_worker::JsWorkerJob::WebSocket {
+                id: socket.id,
+                events: core::mem::take(&mut socket.pending),
+            },
+            state,
+            generation: socket.generation,
+        };
+        match crate::js_worker::submit(request) {
+            Ok(()) => {
+                crate::ensure_js_worker_poll_timer();
+                if !ended {
+                    served.push(socket);
+                }
             }
-            net::tcp_close(conn.sock);
-            runtime.ws_closed(close.id, close.code, &close.reason, true);
-            removed.push(close.id);
-        }
-    }
-    removed
-}
-
-/// Remove closed connection IDs from the pool and close their sockets.
-pub fn remove_connections(conns: &mut Vec<WsConn>, ids: &[u64]) {
-    conns.retain(|c| {
-        if ids.contains(&c.id) {
-            if let Some(handle) = c.tls_handle {
-                crate::tls::close(handle);
+            Err(request) => {
+                let tab = &mut crate::state().tabs[index];
+                tab.webview.finish_js_execution_state(request.state);
+                tab.js_worker_busy = false;
+                if let crate::js_worker::JsWorkerJob::WebSocket { events, .. } = request.job {
+                    socket.pending = events;
+                }
+                waiting.push(socket);
             }
-            net::tcp_close(c.sock);
-            false
-        } else {
-            true
-        }
-    });
-}
-
-// ═══════════════════════════════════════════════════════════
-// Low-level TCP helpers
-// ═══════════════════════════════════════════════════════════
-
-/// Send all bytes, handling partial sends.  Returns `true` on success.
-fn tcp_send_all(sock: u32, tls_handle: Option<crate::tls::TlsHandle>, data: &[u8]) -> bool {
-    if let Some(handle) = tls_handle {
-        crate::tls::send(handle, data) >= 0
-    } else {
-        net::tcp_send(sock, data) != u32::MAX
-    }
-}
-
-/// Blocking receive — reads up to `buf.len()` bytes.
-fn tcp_recv(sock: u32, tls_handle: Option<crate::tls::TlsHandle>, buf: &mut [u8]) -> usize {
-    if let Some(handle) = tls_handle {
-        let n = crate::tls::recv(handle, buf);
-        if n <= 0 {
-            0
-        } else {
-            n as usize
-        }
-    } else {
-        let n = net::tcp_recv(sock, buf);
-        if n == u32::MAX {
-            0
-        } else {
-            n as usize
         }
     }
-}
-
-/// Non-blocking receive — returns 0 if no data is available.
-fn tcp_recv_nonblock(
-    sock: u32,
-    tls_handle: Option<crate::tls::TlsHandle>,
-    buf: &mut [u8],
-) -> usize {
-    // Use tcp_status to check if data is available before blocking.
-    let status = net::tcp_status(sock);
-    if status == 0 || status == u32::MAX {
-        return 0;
+    let st = crate::state();
+    // A busy socket goes to the end, so the others of its page get a turn.
+    st.sockets.extend(waiting);
+    st.sockets.extend(served);
+    if st.sockets.is_empty() && st.socket_timer != 0 {
+        crate::defer_kill_timer(st.socket_timer);
+        st.socket_timer = 0;
     }
-    tcp_recv(sock, tls_handle, buf)
 }

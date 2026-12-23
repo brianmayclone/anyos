@@ -44,7 +44,7 @@ fn padded(data: &[u8], block: usize) -> Vec<u8> {
     out
 }
 
-fn sha1(data: &[u8]) -> Vec<u8> {
+pub(in crate::js) fn sha1(data: &[u8]) -> Vec<u8> {
     let mut h: [u32; 5] = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0];
     for block in padded(data, 64).chunks_exact(64) {
         let mut w = [0u32; 80];

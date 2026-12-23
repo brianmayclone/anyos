@@ -508,7 +508,7 @@ fetch("/api/data")
 
 ### WebSocket
 
-`new WebSocket(url[, protocols])` creates a WebSocket connection. The host application (surf) handles the TCP connection and RFC 6455 handshake. Messages are exchanged via pending mutation queues.
+`new WebSocket(url[, protocols])` creates a WebSocket connection. The host application owns the connection and reports what happens on it; [websocket.rs](../libs/libwebview/src/js/websocket.rs) holds the RFC 6455 handshake and frame code for it. Handlers and listeners run in the document context. Text and binary messages work in both directions; `binaryType` selects `Blob` or `ArrayBuffer`. `bufferedAmount` always reads 0 and no extensions are offered.
 
 ```javascript
 var ws = new WebSocket("wss://echo.example.com");
@@ -866,7 +866,11 @@ wv.tick_visual_only(elapsed_ms);
 wv.resize(new_width, new_height);
 
 // WebSocket handling
-let connects = wv.js_runtime().take_ws_connects();
-let sends = wv.js_runtime().take_ws_sends();
-let closes = wv.js_runtime().take_ws_closes();
+// Connect and read away from the UI thread: a quiet server would block it.
+let connects = wv.js_runtime().take_socket_connects();
+let commands = wv.js_runtime().take_socket_commands();   // (id, Text | Binary | Close)
+// Report Open, Text, Binary and Closed on the detached document:
+let mut js = wv.take_js_execution_state().unwrap();
+js.socket_event(id, libwebview::js::websocket::Event::Text(text));
+wv.finish_js_execution_state(js);
 ```

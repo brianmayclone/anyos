@@ -4,14 +4,10 @@
 //! a normal resource-fetch lane. Only the UI thread calls the JS runtime.
 
 use crate::http::{CookieJar, Url};
+use crate::mailbox::Mailbox;
 use alloc::{collections::VecDeque, string::String, sync::Arc, vec::Vec};
-use core::{
-    cell::UnsafeCell,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use core::sync::atomic::{AtomicBool, Ordering};
 
-#[path = "event_source_queue.rs"]
-mod queue;
 
 pub enum Notice {
     Headers { url: Url, headers: String },
@@ -20,50 +16,11 @@ pub enum Notice {
     Error(bool),
 }
 
-struct Mailbox {
-    lock: AtomicBool,
-    cancelled: AtomicBool,
-    notices: UnsafeCell<VecDeque<Notice>>,
-}
-
-// The queue is accessed only while holding lock.
-unsafe impl Sync for Mailbox {}
-
-impl Mailbox {
-    fn new() -> Self {
-        Self {
-            lock: AtomicBool::new(false),
-            cancelled: AtomicBool::new(false),
-            notices: UnsafeCell::new(VecDeque::new()),
-        }
-    }
-
-    fn with_queue<T>(&self, f: impl FnOnce(&mut VecDeque<Notice>) -> T) -> T {
-        while self.lock.swap(true, Ordering::Acquire) {
-            core::hint::spin_loop();
-        }
-        let result = f(unsafe { &mut *self.notices.get() });
-        self.lock.store(false, Ordering::Release);
-        result
-    }
-
-    fn push(&self, mut notice: Notice) -> bool {
-        while !self.cancelled.load(Ordering::Acquire) {
-            match self.with_queue(|pending| queue::enqueue(pending, notice)) {
-                Ok(()) => return true,
-                Err(pending) => notice = pending,
-            }
-            anyos_std::process::sleep(20);
-        }
-        false
-    }
-}
-
 struct Job {
     url: Url,
     cookies: CookieJar,
     last_id: String,
-    mailbox: Arc<Mailbox>,
+    mailbox: Arc<Mailbox<Notice>>,
 }
 
 static JOB_LOCK: AtomicBool = AtomicBool::new(false);
@@ -97,7 +54,7 @@ pub struct Stream {
     pub generation: u32,
     pub id: u64,
     url: Option<Url>,
-    mailbox: Option<Arc<Mailbox>>,
+    mailbox: Option<Arc<Mailbox<Notice>>>,
     retry_at: Option<u32>,
     retry_pending: bool,
     pending: Vec<Notice>,

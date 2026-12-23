@@ -81,6 +81,7 @@ mod settings;
 mod script_order;
 mod stylesheet_loads;
 mod tab;
+mod mailbox;
 mod media;
 mod timer;
 mod tls;
@@ -299,11 +300,11 @@ struct AppState {
     /// HTTP connection pool for reusing TCP/TLS connections.
     conn_pool: http::ConnPool,
     /// All live WebSocket connections across all tabs.
-    ws_connections: Vec<ws::WsConn>,
+    sockets: Vec<ws::Socket>,
     event_streams: Vec<event_source::Stream>,
     event_stream_timer: u32,
     /// Timer ID for the WebSocket poll loop (0 = not running).
-    ws_poll_timer: u32,
+    socket_timer: u32,
     /// Timer ID for the CSS animation tick (0 = not running).
     anim_timer: u32,
     /// Timer ID for the network poll loop (0 = not running).
@@ -368,90 +369,11 @@ pub(crate) fn state() -> &'static mut AppState {
 // WebSocket integration helpers
 // ═══════════════════════════════════════════════════════════
 
-/// Drain the pending-connect queue for `tab_idx` and open the TCP connections.
-///
-/// Called after each `set_html` invocation so that WebSocket constructors
-/// executed by page scripts are immediately connected.
+/// Start the connections that scripts of tab `tab_idx` asked for and pass on
+/// what they sent. Called whenever scripts may have run.
 pub(crate) fn connect_pending_ws(tab_idx: usize) {
     event_source::connect_pending(tab_idx);
-    let st = state();
-    let connects = st.tabs[tab_idx].webview.js_runtime().take_ws_connects();
-    if connects.is_empty() {
-        return;
-    }
-    for req in connects {
-        // Borrow-split: we need both `ws_connections` and the tab's runtime.
-        let runtime = st.tabs[tab_idx].webview.js_runtime();
-        ws::handle_connect(req, &mut st.ws_connections, runtime, &st.cookies, tab_idx);
-    }
-    ws_start_poll_timer();
-}
-
-/// Start the WebSocket poll timer if it is not already running.
-///
-/// The timer fires every 50 ms, handles outbound sends/closes, and polls all
-/// connections for incoming frames, routing each message to the JS runtime of
-/// the tab that owns the connection.
-fn ws_start_poll_timer() {
-    let st = state();
-    if st.ws_poll_timer != 0 {
-        return;
-    }
-    st.ws_poll_timer = ui_lib::set_timer(50, || {
-        let st = state();
-
-        // Outbound: flush sends and closes from every tab's runtime.
-        for tab_i in 0..st.tabs.len() {
-            let sends = st.tabs[tab_i].webview.js_runtime().take_ws_sends();
-            ws::handle_sends(sends, &mut st.ws_connections);
-
-            let closes = st.tabs[tab_i].webview.js_runtime().take_ws_closes();
-            let to_remove = ws::handle_closes(
-                closes,
-                &mut st.ws_connections,
-                st.tabs[tab_i].webview.js_runtime(),
-            );
-            ws::remove_connections(&mut st.ws_connections, &to_remove);
-        }
-
-        // Inbound: poll each connection and deliver to the owning tab's runtime.
-        for tab_i in 0..st.tabs.len() {
-            let tab_conn_ids: Vec<u64> = st
-                .ws_connections
-                .iter()
-                .filter(|c| c.tab_idx == tab_i)
-                .map(|c| c.id)
-                .collect();
-            if tab_conn_ids.is_empty() {
-                continue;
-            }
-
-            let runtime = st.tabs[tab_i].webview.js_runtime();
-            let mut tab_conns: Vec<ws::WsConn> = Vec::new();
-            let mut rest: Vec<ws::WsConn> = Vec::new();
-            let all = core::mem::replace(&mut st.ws_connections, Vec::new());
-            for c in all {
-                if c.tab_idx == tab_i {
-                    tab_conns.push(c);
-                } else {
-                    rest.push(c);
-                }
-            }
-            let to_close = ws::poll_connections(&mut tab_conns, runtime);
-            ws::remove_connections(&mut tab_conns, &to_close);
-            for c in tab_conns {
-                st.ws_connections.push(c);
-            }
-            for c in rest {
-                st.ws_connections.push(c);
-            }
-        }
-
-        if st.ws_connections.is_empty() {
-            defer_kill_timer(st.ws_poll_timer);
-            st.ws_poll_timer = 0;
-        }
-    });
+    ws::pump(tab_idx);
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -1045,7 +967,7 @@ fn finish_script_slot(result: js_worker::JsWorkerResult) {
             );
             return;
         }
-        js_worker::JsWorkerResultKind::EventSource => {
+        js_worker::JsWorkerResultKind::Stream => {
             finish_js_timer_job(
                 result.tab_index,
                 result.state,
@@ -1477,7 +1399,11 @@ fn run_js_worker_request_inline(mut req: js_worker::JsWorkerRequest) {
         }
         js_worker::JsWorkerJob::EventSource { id, notices } => {
             js_worker::run_event_source_job(&mut req.state, id, notices, &req.cancelled);
-            js_worker::JsWorkerResultKind::EventSource
+            js_worker::JsWorkerResultKind::Stream
+        }
+        js_worker::JsWorkerJob::WebSocket { id, events } => {
+            js_worker::run_web_socket_job(&mut req.state, id, events, &req.cancelled);
+            js_worker::JsWorkerResultKind::Stream
         }
         js_worker::JsWorkerJob::Timer {
             delta_ms,
@@ -3701,10 +3627,10 @@ fn main() {
             active_tab: 0,
             cookies: http::CookieJar::new(),
             conn_pool: http::ConnPool::new(),
-            ws_connections: Vec::new(),
+            sockets: Vec::new(),
             event_streams: Vec::new(),
             event_stream_timer: 0,
-            ws_poll_timer: 0,
+            socket_timer: 0,
             anim_timer: 0,
             net_poll_timer: 0,
             workers: Vec::new(),

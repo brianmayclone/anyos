@@ -248,6 +248,11 @@ impl JsExecutionState {
         self.runtime.event_source_error(&self.dom, id, retry);
     }
 
+    /// Run the handlers for something that happened on a WebSocket.
+    pub fn socket_event(&mut self, id: u64, event: js::websocket::Event) {
+        self.runtime.socket_event(&self.dom, id, event);
+    }
+
     /// Process up to six additional HTTP, image or overdue timer tasks on a detached
     /// worker before handing the document back to layout.
     pub fn run_worker_tasks(&mut self, delta_ms: u64, callback_budget: usize) -> usize {
@@ -2527,9 +2532,7 @@ impl WebView {
                 };
                 let pending_http_before = self.js_runtime.pending_http_requests.len();
                 let pending_nav_before = self.js_runtime.pending_navigation_requests.len();
-                let pending_ws_before = self.js_runtime.pending_ws_connects.len()
-                    + self.js_runtime.pending_ws_sends.len()
-                    + self.js_runtime.pending_ws_closes.len();
+                let pending_ws_before = self.js_runtime.pending_socket_requests();
                 let fired = self.js_runtime.tick_with_budget(
                     &dom,
                     timer_delta_ms,
@@ -2538,9 +2541,7 @@ impl WebView {
                 let produced_host_work = self.js_runtime.pending_http_requests.len()
                     != pending_http_before
                     || self.js_runtime.pending_navigation_requests.len() != pending_nav_before
-                    || (self.js_runtime.pending_ws_connects.len()
-                        + self.js_runtime.pending_ws_sends.len()
-                        + self.js_runtime.pending_ws_closes.len())
+                    || self.js_runtime.pending_socket_requests()
                         != pending_ws_before;
                 if !self.js_runtime.mutations.is_empty() {
                     self.flush_pending_mutations(&mut dom);

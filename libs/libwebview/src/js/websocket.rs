@@ -1,208 +1,319 @@
-//! Native WebSocket host object — RFC 6455.
+//! WebSocket objects and the RFC 6455 wire format.
 //!
-//! `new WebSocket(url[, protocols])` creates a WS object and records a
-//! `PendingWsConnect` for the host application (surf) to handle.  The host
-//! performs the TCP connection + HTTP Upgrade handshake and then calls back
-//! into the JS runtime via `ws_opened` / `ws_message` / `ws_error` /
-//! `ws_closed`.
-//!
-//! Sending is handled via `PendingWsSend` mutations that surf picks up each
-//! poll cycle.  Frames are encoded here (RFC 6455, client-side masking).
+//! `new WebSocket(url[, protocols])` records a request. The host application
+//! takes it, owns the connection on a thread of its own and reports what
+//! happens as [`Event`]s, which run in the document context. What a page
+//! sends is queued here until the host takes it.
 
 use alloc::rc::Rc;
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
-use core::cell::RefCell;
-
-use libjs::value::JsObject;
-use libjs::vm::{native_ctor_fn, native_fn};
-use libjs::JsValue;
-use libjs::Vm;
-
-use super::{arg_string, get_bridge};
-use super::{PendingWsClose, PendingWsConnect, PendingWsSend};
-
-// ═══════════════════════════════════════════════════════════
-// WebSocket ID allocator
-// ═══════════════════════════════════════════════════════════
-
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-static NEXT_WS_ID: AtomicU64 = AtomicU64::new(1);
 
-fn alloc_ws_id() -> u64 {
-    NEXT_WS_ID.fetch_add(1, Ordering::Relaxed)
+use libjs::vm::native_fn;
+use libjs::{JsValue, Vm};
+
+use super::{arg_string, event_target, get_bridge, JsRuntime};
+use crate::dom::Dom;
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+/// Longest message accepted from a server.
+const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
+
+/// A `new WebSocket(url)` call that waits for its connection.
+#[derive(Clone)]
+pub struct Connect {
+    pub id: u64,
+    /// Absolute `ws://` or `wss://` URL without a fragment.
+    pub url: String,
+    pub protocols: Vec<String>,
+    /// Origin of the page, for the handshake.
+    pub origin: String,
 }
 
-// ═══════════════════════════════════════════════════════════
-// Public constructor
-// ═══════════════════════════════════════════════════════════
-
-/// Create the `WebSocket` global constructor.
-pub fn make_ws_constructor() -> JsValue {
-    native_ctor_fn("WebSocket", ws_ctor)
+/// Something a page asked an existing connection to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    Text(Vec<u8>),
+    Binary(Vec<u8>),
+    Close { code: Option<u16>, reason: String },
 }
 
-/// `new WebSocket(url[, protocols])` constructor body.
-fn ws_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let url = arg_string(vm, args, 0);
-    if url.is_empty() {
-        return JsValue::Null;
+/// What happened on a connection.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    Open { protocol: String },
+    Text(String),
+    Binary(Vec<u8>),
+    /// The end of the connection. `failed` adds an `error` event before it.
+    Closed { code: u16, reason: String, clean: bool, failed: bool },
+}
+
+impl Event {
+    /// The end of a connection that broke or never came about.
+    pub fn failure() -> Self {
+        Self::Closed { code: 1006, reason: String::new(), clean: false, failed: true }
     }
+}
 
-    // Optional sub-protocols (string or array of strings).
-    let protocols: Vec<String> = match args.get(1) {
-        Some(JsValue::String(s)) => {
-            let s = s.clone();
-            vec![s.into()]
+struct Live {
+    id: u64,
+    target: JsValue,
+    origin: String,
+}
+
+/// The sockets of one page.
+#[derive(Default)]
+pub(super) struct Sockets {
+    connects: Vec<Connect>,
+    commands: Vec<(u64, Command)>,
+    live: Vec<Live>,
+}
+
+impl Sockets {
+    pub(super) fn requests(&self) -> usize {
+        self.connects.len() + self.commands.len()
+    }
+}
+
+pub(super) fn constructor(vm: &mut Vm) -> JsValue {
+    let parent = vm.get_global("window").get_property("EventTarget");
+    let prototype = |value: &JsValue| match value {
+        JsValue::Function(function) => function.borrow().prototype.clone(),
+        _ => None,
+    };
+    let ctor = super::window::make_native_constructor(vm, "WebSocket", construct, prototype(&parent));
+    if let Some(proto) = prototype(&ctor) {
+        let mut proto = proto.borrow_mut();
+        event_target::install(&mut proto);
+        proto.set("send".into(), native_fn("send", send));
+        proto.set("close".into(), native_fn("close", close));
+        for (name, value) in [("CONNECTING", 0.0), ("OPEN", 1.0), ("CLOSING", 2.0), ("CLOSED", 3.0)] {
+            proto.set(name.into(), JsValue::Number(value));
+            ctor.set_property(name.into(), JsValue::Number(value));
         }
-        Some(JsValue::Array(arr)) => arr
-            .borrow()
-            .elements
-            .values()
-            .map(|v| v.to_js_string())
-            .collect(),
-        _ => Vec::new(),
+    }
+    ctor
+}
+
+fn throw(vm: &mut Vm, message: &str, name: &str) -> JsValue {
+    let error = super::window::exception::make(vm, message, name);
+    vm.throw_native(error);
+    JsValue::Undefined
+}
+
+/// The absolute WebSocket address for a constructor argument. `http` and
+/// `https` stand for their WebSocket counterparts.
+fn socket_url(vm: &mut Vm, argument: &str) -> Option<String> {
+    let url = super::http::resolve_request_url(vm, argument);
+    let url = url.split('#').next().unwrap_or("");
+    let (scheme, rest) = url.split_once("://")?;
+    let scheme = match scheme.to_ascii_lowercase().as_str() {
+        "ws" | "http" => "ws",
+        "wss" | "https" => "wss",
+        _ => return None,
     };
-
-    let ws_id = alloc_ws_id();
-
-    let mut obj = JsObject::new();
-
-    // readyState constants.
-    obj.set(String::from("CONNECTING"), JsValue::Number(0.0));
-    obj.set(String::from("OPEN"), JsValue::Number(1.0));
-    obj.set(String::from("CLOSING"), JsValue::Number(2.0));
-    obj.set(String::from("CLOSED"), JsValue::Number(3.0));
-
-    // State.
-    obj.set(String::from("readyState"), JsValue::Number(0.0)); // CONNECTING
-    obj.set(String::from("url"), JsValue::String(url.clone().into()));
-    obj.set(String::from("protocol"), JsValue::String(String::new().into()));
-    obj.set(String::from("extensions"), JsValue::String(String::new().into()));
-    obj.set(String::from("bufferedAmount"), JsValue::Number(0.0));
-    obj.set(
-        String::from("binaryType"),
-        JsValue::String(String::from("blob").into()),
-    );
-
-    // Internal: unique socket ID used to route callbacks back to this object.
-    obj.set(String::from("_ws_id"), JsValue::Number(ws_id as f64));
-
-    // Event handlers (set by the script).
-    obj.set(String::from("onopen"), JsValue::Null);
-    obj.set(String::from("onmessage"), JsValue::Null);
-    obj.set(String::from("onerror"), JsValue::Null);
-    obj.set(String::from("onclose"), JsValue::Null);
-
-    // Methods.
-    obj.set(String::from("send"), native_fn("send", ws_send));
-    obj.set(String::from("close"), native_fn("close", ws_close));
-    obj.set(
-        String::from("addEventListener"),
-        native_fn("addEventListener", ws_add_event_listener),
-    );
-    obj.set(
-        String::from("removeEventListener"),
-        native_fn("removeEventListener", ws_noop),
-    );
-    obj.set(
-        String::from("dispatchEvent"),
-        native_fn("dispatchEvent", ws_noop),
-    );
-
-    let ws_val = JsValue::Object(Rc::new(RefCell::new(obj)));
-
-    // Record the pending connection request for surf to handle.
-    if let Some(bridge) = get_bridge(vm) {
-        bridge.pending_ws_connects.push(PendingWsConnect {
-            id: ws_id,
-            url,
-            protocols,
-        });
-        // Keep a clone of the JsObject so we can deliver callbacks later.
-        bridge.ws_registry.push((ws_id, ws_val.clone()));
+    let host = rest.split(['/', '?']).next().unwrap_or("");
+    if host.is_empty() || rest.contains(|c: char| c.is_whitespace() || c.is_control()) {
+        return None;
     }
-
-    ws_val
+    // A request target always starts with a slash.
+    let slash = if rest[host.len()..].starts_with('/') { "" } else { "/" };
+    Some(alloc::format!("{scheme}://{host}{slash}{}", &rest[host.len()..]))
 }
 
-// ═══════════════════════════════════════════════════════════
-// WebSocket methods
-// ═══════════════════════════════════════════════════════════
-
-/// `ws.send(data)` — queue a text frame to be sent by surf.
-fn ws_send(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let data = arg_string(vm, args, 0);
-    let ws_id = get_this_ws_id(vm);
-    if ws_id == 0 {
-        return JsValue::Undefined;
-    }
-
-    // Only allowed in OPEN state (readyState == 1).
-    let ready_state = get_this_prop(vm, "readyState").to_number() as u8;
-    if ready_state != 1 {
-        return JsValue::Undefined;
-    }
-
-    if let Some(bridge) = get_bridge(vm) {
-        bridge.pending_ws_sends.push(PendingWsSend {
-            id: ws_id,
-            data: data.into_bytes(),
-            is_binary: false,
-        });
-    }
-    JsValue::Undefined
+fn is_token(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_graphic() && !b"()<>@,;:\\\"/[]?={}".contains(&b))
 }
 
-/// `ws.close([code[, reason]])` — initiate the closing handshake.
-fn ws_close(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let ws_id = get_this_ws_id(vm);
-    if ws_id == 0 {
+fn construct(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if !vm.is_in_constructor_call() || args.is_empty() {
+        vm.throw_native(vm.make_type_error("WebSocket requires new and a URL"));
         return JsValue::Undefined;
     }
-
-    let ready_state = get_this_prop(vm, "readyState").to_number() as u8;
-    if ready_state == 2 || ready_state == 3 {
-        return JsValue::Undefined;
-    }
-
-    let code = args.first().map(|v| v.to_number() as u16).unwrap_or(1000);
-    let reason = arg_string(vm, args, 1);
-
-    set_this_prop(vm, "readyState", JsValue::Number(2.0)); // CLOSING
-
-    if let Some(bridge) = get_bridge(vm) {
-        bridge.pending_ws_closes.push(PendingWsClose {
-            id: ws_id,
-            code,
-            reason,
-        });
-    }
-    JsValue::Undefined
-}
-
-/// `ws.addEventListener(type, cb)` — convenience alias for `ws.onXxx = cb`.
-fn ws_add_event_listener(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let event_type = arg_string(vm, args, 0);
-    let callback = args.get(1).cloned().unwrap_or(JsValue::Null);
-    let prop_name = match event_type.as_str() {
-        "open" => "onopen",
-        "message" => "onmessage",
-        "error" => "onerror",
-        "close" => "onclose",
-        _ => return JsValue::Undefined,
+    let argument = arg_string(vm, args, 0);
+    let Some(url) = socket_url(vm, &argument) else {
+        return throw(vm, "Invalid WebSocket URL", "SyntaxError");
     };
-    set_this_prop(vm, prop_name, callback);
+    let protocols: Vec<String> = match args.get(1) {
+        None | Some(JsValue::Undefined) => Vec::new(),
+        Some(JsValue::Array(list)) => list.borrow().to_dense_vec().iter().map(|v| v.to_js_string()).collect(),
+        Some(_) => alloc::vec![arg_string(vm, args, 1)],
+    };
+    if protocols.iter().enumerate().any(|(i, p)| !is_token(p) || protocols[..i].contains(p)) {
+        return throw(vm, "Invalid WebSocket protocol", "SyntaxError");
+    }
+    let target = vm.current_this.clone();
+    let JsValue::Object(instance) = &target else {
+        return JsValue::Undefined;
+    };
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let mut obj = instance.borrow_mut();
+    obj.internal_tag = Some("WebSocket".into());
+    obj.set("url".into(), JsValue::String(url.clone().into()));
+    for name in ["readyState", "bufferedAmount"] {
+        obj.set(name.into(), JsValue::Number(0.0));
+    }
+    for name in ["protocol", "extensions"] {
+        obj.set(name.into(), JsValue::String("".into()));
+    }
+    obj.set("binaryType".into(), JsValue::String("blob".into()));
+    for name in ["onopen", "onmessage", "onerror", "onclose"] {
+        obj.set(name.into(), JsValue::Null);
+    }
+    drop(obj);
+    target.set_hidden_property("__webSocketId".into(), JsValue::Number(id as f64));
+    let page = vm.get_global("location").get_property("href").to_js_string();
+    let page_origin = match super::element::live_frame::origin(&page) {
+        Some(_) => super::extract_origin(&page),
+        None => "null".into(),
+    };
+    if let Some(bridge) = get_bridge(vm) {
+        let mut sockets = bridge.sockets.borrow_mut();
+        sockets.live.push(Live { id, target: target.clone(), origin: super::extract_origin(&url) });
+        sockets.connects.push(Connect { id, url, protocols, origin: page_origin });
+    }
+    target
+}
+
+fn ready_state(target: &JsValue) -> u8 {
+    target.get_property("readyState").to_number() as u8
+}
+
+fn queue(vm: &mut Vm, command: Command) {
+    let id = vm.current_this.get_property("__webSocketId").to_number() as u64;
+    if let Some(bridge) = get_bridge(vm) {
+        bridge.sockets.borrow_mut().commands.push((id, command));
+    }
+}
+
+fn send(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let state = ready_state(&vm.current_this);
+    if state == 0 {
+        return throw(vm, "The connection is not open yet", "InvalidStateError");
+    }
+    let value = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let command = if let Some(bytes) = super::http::buffer_bytes(&value) {
+        Command::Binary(bytes)
+    } else if let Some(blob) = super::window::blob_data(&value) {
+        Command::Binary(blob.borrow().clone())
+    } else {
+        Command::Text(arg_string(vm, args, 0).into_bytes())
+    };
+    if state == 1 {
+        queue(vm, command);
+    }
     JsValue::Undefined
 }
 
-fn ws_noop(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+fn close(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let code = match args.first() {
+        None | Some(JsValue::Undefined) => None,
+        Some(value) => Some(value.to_number()),
+    };
+    if code.is_some_and(|code| code != 1000.0 && !(3000.0..5000.0).contains(&code)) {
+        return throw(vm, "The close code must be 1000 or between 3000 and 4999", "InvalidAccessError");
+    }
+    let reason = match args.get(1) {
+        None | Some(JsValue::Undefined) => String::new(),
+        Some(_) => arg_string(vm, args, 1),
+    };
+    if reason.len() > 123 {
+        return throw(vm, "The close reason is too long", "SyntaxError");
+    }
+    if ready_state(&vm.current_this) < 2 {
+        vm.current_this.set_property("readyState".into(), JsValue::Number(2.0));
+        // A reason needs a status in front of it.
+        let code = code.map(|c| c as u16).or((!reason.is_empty()).then_some(1000));
+        queue(vm, Command::Close { code, reason });
+    }
     JsValue::Undefined
+}
+
+impl JsRuntime {
+    pub(crate) fn pending_socket_requests(&self) -> usize {
+        self.sockets.borrow().requests()
+    }
+
+    /// Connections that pages asked for since the last call.
+    pub fn take_socket_connects(&mut self) -> Vec<Connect> {
+        core::mem::take(&mut self.sockets.borrow_mut().connects)
+    }
+
+    /// Messages and closes for existing connections, in the order of the calls.
+    pub fn take_socket_commands(&mut self) -> Vec<(u64, Command)> {
+        core::mem::take(&mut self.sockets.borrow_mut().commands)
+    }
+
+    /// Run the handlers for something that happened on connection `id`.
+    pub fn socket_event(&mut self, dom: &Dom, id: u64, event: Event) {
+        let (target, origin) = {
+            let mut sockets = self.sockets.borrow_mut();
+            let Some(index) = sockets.live.iter().position(|s| s.id == id) else {
+                return;
+            };
+            let found = (sockets.live[index].target.clone(), sockets.live[index].origin.clone());
+            if matches!(event, Event::Closed { .. }) {
+                sockets.live.remove(index);
+            }
+            found
+        };
+        // A page that closed its socket hears nothing but the end of it.
+        if ready_state(&target) >= 2 && !matches!(event, Event::Closed { .. }) {
+            return;
+        }
+        self.run_with_dom(dom, |engine| {
+            let vm = engine.vm();
+            let plain = |vm: &mut Vm, name: &str| {
+                super::build_event_object(vm, name, &super::EventData::None, target.clone(), false, false)
+            };
+            let message = |vm: &mut Vm, data: JsValue| {
+                let event = super::window::browser_message(vm, target.clone(), data);
+                event.set_property("origin".into(), JsValue::String(origin.clone().into()));
+                event
+            };
+            let mut events = Vec::new();
+            match event {
+                Event::Open { protocol } => {
+                    target.set_property("readyState".into(), JsValue::Number(1.0));
+                    target.set_property("protocol".into(), JsValue::String(protocol.into()));
+                    events.push(("open", plain(vm, "open")));
+                }
+                Event::Text(text) => events.push(("message", message(vm, JsValue::String(text.into())))),
+                Event::Binary(bytes) => {
+                    let data = if target.get_property("binaryType").to_js_string() == "arraybuffer" {
+                        super::fetch::snapshot_buffer(vm, &bytes)
+                    } else {
+                        super::window::make_blob_object(vm, bytes, String::new())
+                    };
+                    events.push(("message", message(vm, data)));
+                }
+                Event::Closed { code, reason, clean, failed } => {
+                    target.set_property("readyState".into(), JsValue::Number(3.0));
+                    if failed {
+                        events.push(("error", plain(vm, "error")));
+                    }
+                    let event = plain(vm, "close");
+                    event.set_property("code".into(), JsValue::Number(code as f64));
+                    event.set_property("reason".into(), JsValue::String(reason.into()));
+                    event.set_property("wasClean".into(), JsValue::Bool(clean));
+                    events.push(("close", event));
+                }
+            }
+            for (name, event) in events {
+                vm.steps = 0;
+                let previous = core::mem::replace(&mut vm.current_this, target.clone());
+                event_target::dispatch_event(vm, name, event);
+                vm.current_this = previous;
+                vm.drain_microtasks();
+            }
+            JsValue::Undefined
+        });
+    }
 }
 
 // ═══════════════════════════════════════════════════════════
-// RFC 6455 frame codec (client-side)
+// Frames to the server
 // ═══════════════════════════════════════════════════════════
 
 /// Masking key counter — XORed with `ws_id` for per-connection uniqueness.
@@ -230,17 +341,14 @@ pub fn encode_binary_frame(data: &[u8], ws_id: u64) -> Vec<u8> {
 }
 
 /// Encode a close (opcode 0x8) frame with status code and reason.
-pub fn encode_close_frame(code: u16, reason: &str, ws_id: u64) -> Vec<u8> {
+/// Without a status the frame carries no payload (RFC 6455 §7.1.5).
+pub fn encode_close_frame(code: Option<u16>, reason: &str, ws_id: u64) -> Vec<u8> {
     let mut payload: Vec<u8> = Vec::with_capacity(2 + reason.len());
-    payload.push((code >> 8) as u8);
-    payload.push((code & 0xFF) as u8);
-    payload.extend_from_slice(reason.as_bytes());
+    if let Some(code) = code {
+        payload.extend_from_slice(&code.to_be_bytes());
+        payload.extend_from_slice(reason.as_bytes());
+    }
     encode_frame(0x88, &payload, ws_id) // FIN=1, opcode=close
-}
-
-/// Encode a ping (opcode 0x9) frame.
-pub fn encode_ping_frame(ws_id: u64) -> Vec<u8> {
-    encode_frame(0x89, &[], ws_id)
 }
 
 /// Encode a pong (opcode 0xA) frame, echoing the ping payload.
@@ -292,120 +400,107 @@ fn encode_frame(first_byte: u8, payload: &[u8], ws_id: u64) -> Vec<u8> {
 }
 
 // ═══════════════════════════════════════════════════════════
-// Frame decoder (server → client, NOT masked per RFC)
+// Frames from the server
 // ═══════════════════════════════════════════════════════════
 
-/// A decoded WebSocket frame.
-#[derive(Clone)]
-pub struct WsFrame {
-    pub opcode: u8,
-    pub payload: Vec<u8>,
-    pub fin: bool,
+/// A complete message or control frame from the server.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Incoming {
+    Text(String),
+    Binary(Vec<u8>),
+    Ping(Vec<u8>),
+    Close { code: u16, reason: String },
 }
 
-impl WsFrame {
-    /// True if this is a text data frame (opcode 0x1 or continuation).
-    pub fn is_text(&self) -> bool {
-        self.opcode == 0x1 || self.opcode == 0x0
-    }
-    /// True if this is a binary data frame.
-    pub fn is_binary(&self) -> bool {
-        self.opcode == 0x2
-    }
-    /// True if this is a close control frame.
-    pub fn is_close(&self) -> bool {
-        self.opcode == 0x8
-    }
-    /// True if this is a ping control frame.
-    pub fn is_ping(&self) -> bool {
-        self.opcode == 0x9
-    }
-    /// True if this is a pong control frame.
-    pub fn is_pong(&self) -> bool {
-        self.opcode == 0xA
-    }
-
-    /// Extract the close code and reason from a close frame payload.
-    pub fn close_info(&self) -> (u16, &str) {
-        if self.payload.len() >= 2 {
-            let code = ((self.payload[0] as u16) << 8) | self.payload[1] as u16;
-            let reason = core::str::from_utf8(&self.payload[2..]).unwrap_or("");
-            (code, reason)
-        } else {
-            (1000, "")
-        }
-    }
+/// Puts frames and fragmented messages together from arbitrary pieces.
+#[derive(Default)]
+pub struct Reader {
+    buf: Vec<u8>,
+    /// Collected fragments and whether they are text.
+    message: Option<(bool, Vec<u8>)>,
 }
 
-/// Decode as many complete frames as possible from `buf`.
-/// Returns the decoded frames and the number of bytes consumed.
-/// Incomplete frames leave the remaining bytes in `buf` for the next call.
-pub fn decode_frames(buf: &[u8]) -> (Vec<WsFrame>, usize) {
-    let mut frames = Vec::new();
-    let mut pos = 0usize;
-
-    while pos < buf.len() {
-        // Need at least 2 header bytes.
-        if pos + 2 > buf.len() {
-            break;
-        }
-
-        let b0 = buf[pos];
-        let b1 = buf[pos + 1];
-        let fin = (b0 & 0x80) != 0;
-        let opcode = b0 & 0x0F;
-        let masked = (b1 & 0x80) != 0;
-        let len7 = (b1 & 0x7F) as usize;
-
-        let (payload_len, header_extra): (usize, usize) = if len7 < 126 {
-            (len7, 0)
-        } else if len7 == 126 {
-            if pos + 4 > buf.len() {
-                break;
-            } // wait for more data
-            let n = ((buf[pos + 2] as usize) << 8) | buf[pos + 3] as usize;
-            (n, 2)
-        } else {
-            if pos + 10 > buf.len() {
+impl Reader {
+    /// Take received bytes. An error is the close status for a server that
+    /// broke the protocol; the connection cannot be used any longer.
+    pub fn feed(&mut self, bytes: &[u8]) -> Result<Vec<Incoming>, u16> {
+        self.buf.extend_from_slice(bytes);
+        let mut out = Vec::new();
+        let mut pos = 0;
+        while let Some((first, start, len)) = self.header(pos)? {
+            let end = start + len;
+            if self.buf.len() < end {
                 break;
             }
-            let mut n = 0usize;
-            for i in 0..8 {
-                n = (n << 8) | buf[pos + 2 + i] as usize;
-            }
-            (n, 8)
-        };
-
-        let header_len = 2 + header_extra + if masked { 4 } else { 0 };
-
-        // Wait until the full frame is in the buffer.
-        if pos + header_len + payload_len > buf.len() {
-            break;
+            let payload = self.buf[start..end].to_vec();
+            pos = end;
+            self.frame(first, payload, &mut out)?;
         }
-
-        let mask_offset = 2 + header_extra;
-        let data_offset = mask_offset + if masked { 4 } else { 0 };
-
-        let raw = &buf[pos + data_offset..pos + data_offset + payload_len];
-        let payload: Vec<u8> = if masked {
-            let mk = &buf[pos + mask_offset..pos + mask_offset + 4];
-            raw.iter()
-                .enumerate()
-                .map(|(i, &b)| b ^ mk[i % 4])
-                .collect()
-        } else {
-            raw.to_vec()
-        };
-
-        frames.push(WsFrame {
-            opcode,
-            payload,
-            fin,
-        });
-        pos += header_len + payload_len;
+        self.buf.drain(..pos);
+        Ok(out)
     }
 
-    (frames, pos)
+    /// First byte, payload start and payload length of the frame at `pos`.
+    fn header(&self, pos: usize) -> Result<Option<(u8, usize, usize)>, u16> {
+        let rest = &self.buf[pos..];
+        if rest.len() < 2 {
+            return Ok(None);
+        }
+        // Extensions were not negotiated and servers never mask.
+        if rest[0] & 0x70 != 0 || rest[1] & 0x80 != 0 {
+            return Err(1002);
+        }
+        let short = (rest[1] & 0x7F) as usize;
+        let extra = match short { 126 => 2, 127 => 8, _ => 0 };
+        if rest[0] & 0x08 != 0 && (extra != 0 || rest[0] & 0x80 == 0) {
+            return Err(1002);
+        }
+        if rest.len() < 2 + extra {
+            return Ok(None);
+        }
+        let len = match extra {
+            0 => short as u64,
+            _ => rest[2..2 + extra].iter().fold(0, |n, b| n << 8 | *b as u64),
+        };
+        let collected = self.message.as_ref().map_or(0, |(_, data)| data.len());
+        if len > (MAX_MESSAGE_BYTES - collected) as u64 {
+            return Err(1009);
+        }
+        Ok(Some((rest[0], pos + 2 + extra, len as usize)))
+    }
+
+    fn frame(&mut self, first: u8, payload: Vec<u8>, out: &mut Vec<Incoming>) -> Result<(), u16> {
+        match first & 0x0F {
+            0 => self.message.as_mut().ok_or(1002u16)?.1.extend_from_slice(&payload),
+            kind @ (1 | 2) if self.message.is_none() => self.message = Some((kind == 1, payload)),
+            8 => {
+                out.push(match payload.len() {
+                    0 => Incoming::Close { code: 1005, reason: String::new() },
+                    1 => return Err(1002),
+                    _ => Incoming::Close {
+                        code: u16::from_be_bytes([payload[0], payload[1]]),
+                        reason: String::from_utf8(payload[2..].to_vec()).map_err(|_| 1007u16)?,
+                    },
+                });
+                return Ok(());
+            }
+            9 => {
+                out.push(Incoming::Ping(payload));
+                return Ok(());
+            }
+            10 => return Ok(()),
+            _ => return Err(1002),
+        }
+        if first & 0x80 != 0 {
+            if let Some((text, data)) = self.message.take() {
+                out.push(match text {
+                    true => Incoming::Text(String::from_utf8(data).map_err(|_| 1007u16)?),
+                    false => Incoming::Binary(data),
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -476,7 +571,12 @@ pub fn build_upgrade_request(
     ws_url: &str,
     ws_id: u64,
     protocols: &[String],
+    origin: &str,
+    cookie: Option<&str>,
 ) -> Option<(String, u16, String, bool, Vec<u8>, String)> {
+    if [ws_url, origin, cookie.unwrap_or("")].iter().any(|part| part.contains(['\r', '\n'])) {
+        return None;
+    }
     // Parse ws[s]://host[:port]/path
     let (is_tls, after_scheme) = if ws_url.starts_with("wss://") {
         (true, &ws_url[6..])
@@ -510,10 +610,18 @@ pub fn build_upgrade_request(
     req.push_str("GET ");
     req.push_str(path);
     req.push_str(" HTTP/1.1\r\nHost: ");
-    req.push_str(host);
+    // The port belongs to the header unless it is the default of the scheme.
+    req.push_str(if port == if is_tls { 443 } else { 80 } { host } else { host_port });
     req.push_str("\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ");
     req.push_str(&ws_key);
-    req.push_str("\r\nSec-WebSocket-Version: 13\r\nOrigin: null\r\n");
+    req.push_str("\r\nSec-WebSocket-Version: 13\r\nOrigin: ");
+    req.push_str(origin);
+    req.push_str("\r\n");
+    if let Some(cookie) = cookie {
+        req.push_str("Cookie: ");
+        req.push_str(cookie);
+        req.push_str("\r\n");
+    }
 
     if !protocols.is_empty() {
         req.push_str("Sec-WebSocket-Protocol: ");
@@ -538,44 +646,134 @@ pub fn build_upgrade_request(
     ))
 }
 
-/// Check if the HTTP response is a valid 101 Switching Protocols.
-/// Returns the negotiated sub-protocol (if any) on success.
-pub fn parse_upgrade_response(response: &[u8]) -> Option<String> {
-    let text = core::str::from_utf8(response).ok()?;
-    // Must start with "HTTP/1.1 101"
-    if !text.starts_with("HTTP/1.1 101") && !text.starts_with("HTTP/1.0 101") {
+/// Check the answer to the upgrade request (RFC 6455 §4.1).
+/// Returns the negotiated sub-protocol, empty when the server chose none.
+pub fn parse_upgrade_response(headers: &str, ws_key: &str, offered: &[String]) -> Option<String> {
+    let mut lines = headers.lines();
+    let status = lines.next()?;
+    if !status.starts_with("HTTP/1.1 101") {
         return None;
     }
-    // Extract Sec-WebSocket-Protocol if present.
-    let protocol = text
-        .lines()
-        .find(|l| {
-            l.to_ascii_lowercase()
-                .starts_with("sec-websocket-protocol:")
-        })
-        .and_then(|l| l.splitn(2, ':').nth(1))
-        .map(|v| String::from(v.trim()))
-        .unwrap_or_else(String::new);
-    Some(protocol)
-}
-
-// ═══════════════════════════════════════════════════════════
-// Helpers
-// ═══════════════════════════════════════════════════════════
-
-fn get_this_ws_id(vm: &Vm) -> u64 {
-    get_this_prop(vm, "_ws_id").to_number() as u64
-}
-
-fn get_this_prop(vm: &Vm, name: &str) -> JsValue {
-    if let JsValue::Object(obj) = &vm.current_this {
-        return obj.borrow().get(name);
+    let header = |name: &str| {
+        headers.lines().skip(1).filter_map(|line| line.split_once(':'))
+            .find(|(key, _)| key.trim().eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.trim())
+    };
+    if !header("upgrade")?.eq_ignore_ascii_case("websocket")
+        || !header("connection")?.split(',').any(|v| v.trim().eq_ignore_ascii_case("upgrade"))
+        || header("sec-websocket-accept")? != accept_value(ws_key)
+        // No extension was offered, so none may be used.
+        || header("sec-websocket-extensions").is_some_and(|v| !v.is_empty())
+    {
+        return None;
     }
-    JsValue::Undefined
+    match header("sec-websocket-protocol") {
+        None => Some(String::new()),
+        Some(chosen) => offered.iter().find(|p| *p == chosen).cloned(),
+    }
 }
 
-fn set_this_prop(vm: &Vm, name: &str, val: JsValue) {
-    if let JsValue::Object(obj) = &vm.current_this {
-        obj.borrow_mut().set(String::from(name), val);
+/// Proof that the server understood the handshake for `ws_key`.
+fn accept_value(ws_key: &str) -> String {
+    let text = alloc::format!("{ws_key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    base64_encode(&super::webapi::sha1(text.as_bytes()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reader_joins_split_frames_and_fragments_around_control_frames() {
+        let mut reader = Reader::default();
+        // "Hel" + ping + "lo", then a binary message.
+        let wire = b"\x01\x03Hel\x89\x01p\x80\x02lo\x82\x02\x00\xff";
+        let mut seen = Vec::new();
+        for byte in wire {
+            seen.extend(reader.feed(&[*byte]).unwrap());
+        }
+        let expected = [
+            Incoming::Ping(b"p".to_vec()),
+            Incoming::Text("Hello".into()),
+            Incoming::Binary(alloc::vec![0, 255]),
+        ];
+        assert_eq!(seen, expected);
+        assert_eq!(Reader::default().feed(wire).unwrap(), expected);
+        let long = [&[0x82, 126, 1, 0][..], &[7; 256]].concat();
+        assert_eq!(reader.feed(&long).unwrap(), [Incoming::Binary(alloc::vec![7; 256])]);
+        assert_eq!(reader.feed(b"\x88\x05\x03\xe8bye").unwrap(),
+            [Incoming::Close { code: 1000, reason: "bye".into() }]);
+    }
+
+    #[test]
+    fn reader_refuses_what_the_protocol_forbids() {
+        for (wire, code) in [
+            (&b"\xc1\x00"[..], 1002),                  // unknown extension
+            (b"\x81\x80\0\0\0\0", 1002),              // masked by the server
+            (b"\x80\x00", 1002),                       // continues nothing
+            (b"\x09\x00", 1002),                       // fragmented ping
+            (b"\x01\x00\x81\x00", 1002),               // message inside a message
+            (b"\x81\x01\xff", 1007),                   // not UTF-8
+            (b"\x82\x7f\xff\xff\xff\xff\xff\xff\xff\xff", 1009),
+        ] {
+            assert_eq!(Reader::default().feed(wire), Err(code), "{wire:?}");
+        }
+    }
+
+    #[test]
+    fn handshake_names_the_page_and_checks_the_answer() {
+        let offered = ["chat".into()];
+        let (host, port, path, tls, request, _) = build_upgrade_request(
+            "ws://example.com:8080/a?b", 1, &offered, "https://page.example", Some("k=v")).unwrap();
+        assert_eq!((host.as_str(), port, path.as_str(), tls), ("example.com", 8080, "/a?b", false));
+        let request = String::from_utf8(request).unwrap();
+        for line in ["Host: example.com:8080\r\n", "Origin: https://page.example\r\n", "Cookie: k=v\r\n"] {
+            assert!(request.contains(line), "{request}");
+        }
+        assert!(build_upgrade_request("ws://a/\r\nX: y", 1, &[], "null", None).is_none());
+        // Key and proof from RFC 6455 §1.3.
+        let key = "dGhlIHNhbXBsZSBub25jZQ==";
+        let answer = |accept: &str, extra: &str| alloc::format!("HTTP/1.1 101 Switching Protocols\r\n\
+            upgrade: WebSocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n{extra}\r\n");
+        let good = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
+        assert_eq!(parse_upgrade_response(&answer(good, ""), key, &offered).as_deref(), Some(""));
+        assert_eq!(parse_upgrade_response(&answer(good, "Sec-WebSocket-Protocol: chat\r\n"), key, &offered).as_deref(), Some("chat"));
+        assert_eq!(parse_upgrade_response(&answer(good, "Sec-WebSocket-Protocol: other\r\n"), key, &offered), None);
+        assert_eq!(parse_upgrade_response(&answer("wrong", ""), key, &offered), None);
+    }
+
+    #[test]
+    fn page_talks_to_its_socket_from_handlers_and_listeners() {
+        let dom = crate::html::parse("<html><body><p id='output'></p></body></html>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.com/page", &[String::from("
+            var log = [], socket = new WebSocket('/live#x', ['a', 'b']);
+            var shape = socket instanceof EventTarget && WebSocket.OPEN === 1 && socket.CLOSED === 3
+                && window.WebSocket === WebSocket;
+            try { socket.send('early'); } catch (e) { log.push(e.name); }
+            try { new WebSocket('ftp://x/'); } catch (e) { log.push(e.name); }
+            try { socket.close(1001); } catch (e) { log.push(e.name); }
+            socket.onopen = () => { log.push('open ' + socket.protocol); socket.send('hi'); socket.send(new Uint8Array([1, 2])); };
+            socket.addEventListener('message', e => { log.push(typeof e.data === 'string' ? e.data + e.origin : 'blob' + e.data.size);
+                document.getElementById('output').textContent = 'x'; socket.binaryType = 'arraybuffer'; });
+            socket.addEventListener('message', e => { if (e.data instanceof ArrayBuffer) { log.push('buffer' + e.data.byteLength); socket.close(3000, 'done'); } });
+            socket.onclose = e => log.push('close ' + e.code + e.reason + e.wasClean + socket.readyState);")]);
+        let connects = runtime.take_socket_connects();
+        assert_eq!(connects.len(), 1);
+        let id = connects[0].id;
+        assert_eq!((connects[0].url.as_str(), connects[0].origin.as_str()), ("wss://example.com/live", "https://example.com"));
+        runtime.socket_event(&dom, id, Event::Open { protocol: "b".into() });
+        assert_eq!(runtime.take_socket_commands(), [(id, Command::Text(b"hi".to_vec())), (id, Command::Binary(alloc::vec![1, 2]))]);
+        runtime.socket_event(&dom, id, Event::Text("t".into()));
+        assert!(!runtime.mutations.is_empty());
+        runtime.socket_event(&dom, id, Event::Binary(alloc::vec![0; 4]));
+        assert_eq!(runtime.take_socket_commands(), [(id, Command::Close { code: Some(3000), reason: "done".into() })]);
+        runtime.socket_event(&dom, id, Event::Text("late".into()));
+        runtime.socket_event(&dom, id, Event::Closed { code: 3000, reason: "done".into(), clean: true, failed: false });
+        runtime.socket_event(&dom, id, Event::failure());
+        runtime.eval_with_dom("log = log.join('|')", &dom);
+        assert!(runtime.engine.vm().get_global("shape").to_boolean());
+        assert_eq!(runtime.engine.vm().get_global("log").to_js_string(),
+            "InvalidStateError|SyntaxError|InvalidAccessError|open b|twss://example.com|blobundefined|buffer4|close 3000donetrue3");
     }
 }

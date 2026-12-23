@@ -75,6 +75,14 @@ pub fn recv(handle: TlsHandle, buf: &mut [u8]) -> i32 {
     libtls::recv(handle, buf)
 }
 
+/// Receive at most one record, `None` if it carried no data.
+pub fn recv_record(handle: TlsHandle, buf: &mut [u8]) -> Option<i32> {
+    match libtls::recv_record(handle, buf) {
+        libtls::NO_DATA => None,
+        n => Some(n),
+    }
+}
+
 /// Close the TLS connection.
 pub fn close(handle: TlsHandle) {
     libtls::close(handle);

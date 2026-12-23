@@ -26,6 +26,10 @@ pub(crate) enum JsWorkerJob {
         id: u64,
         notices: Vec<crate::event_source::Notice>,
     },
+    WebSocket {
+        id: u64,
+        events: Vec<libwebview::js::websocket::Event>,
+    },
     Timer {
         delta_ms: u64,
         callback_budget: usize,
@@ -46,7 +50,8 @@ pub(crate) enum JsWorkerResultKind {
         label: String,
         script_label: String,
     },
-    EventSource,
+    /// Events of an `EventSource` or a `WebSocket`.
+    Stream,
     Timer {
         fired: usize,
     },
@@ -297,6 +302,20 @@ pub(crate) fn run_event_source_job(
     }
 }
 
+pub(crate) fn run_web_socket_job(
+    state: &mut libwebview::JsExecutionState,
+    id: u64,
+    events: Vec<libwebview::js::websocket::Event>,
+    cancelled: &AtomicBool,
+) {
+    for event in events {
+        if cancelled.load(Ordering::Relaxed) {
+            break;
+        }
+        state.socket_event(id, event);
+    }
+}
+
 fn worker_entry() {
     let epoch = WORKER_EPOCH.load(Ordering::SeqCst);
     let channel = WAKE_CHANNEL.load(Ordering::Acquire);
@@ -353,7 +372,11 @@ fn worker_entry() {
             }
             JsWorkerJob::EventSource { id, notices } => {
                 run_event_source_job(&mut req.state, id, notices, &req.cancelled);
-                JsWorkerResultKind::EventSource
+                JsWorkerResultKind::Stream
+            }
+            JsWorkerJob::WebSocket { id, events } => {
+                run_web_socket_job(&mut req.state, id, events, &req.cancelled);
+                JsWorkerResultKind::Stream
             }
             JsWorkerJob::Timer {
                 delta_ms,

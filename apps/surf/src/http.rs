@@ -20,6 +20,9 @@ mod partial;
 #[path = "http/event_stream.rs"]
 mod event_stream;
 pub(crate) use event_stream::event_stream;
+#[path = "http/web_socket.rs"]
+mod web_socket;
+pub(crate) use web_socket::web_socket;
 pub(crate) use target::form_get_url;
 #[path = "http/script_cache.rs"]
 mod script_cache;

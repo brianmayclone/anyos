@@ -17,6 +17,7 @@ use super::native_fn;
 use libjs::vm::accessor_fn;
 
 mod digest;
+pub(in crate::js) use digest::sha1;
 pub(super) use digest::integrity_matches;
 #[cfg(test)]
 pub(super) use digest::sha256_of;

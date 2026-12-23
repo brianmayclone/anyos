@@ -233,6 +233,16 @@ pub fn recv(handle: TlsHandle, buf: &mut [u8]) -> i32 {
     with_conn(handle, |conn| conn.recv(buf)).unwrap_or(-1)
 }
 
+/// `recv_record` consumed a record that carried no application data.
+pub const NO_DATA: i32 = -1000;
+
+/// Like `recv`, but reads at most one record. A caller that saw bytes on the
+/// socket is not held up when they turn out to be a handshake message; it
+/// gets `NO_DATA` instead. Pass at least 16 KB to receive whole records.
+pub fn recv_record(handle: TlsHandle, buf: &mut [u8]) -> i32 {
+    with_conn(handle, |conn| conn.recv_record(buf)).unwrap_or(-1)
+}
+
 /// Retire the TLS handle. An idle connection sends close_notify. An in-flight
 /// operation retains exclusive ownership until it returns, then drops the
 /// connection. The caller must keep the TCP socket alive until that point.

@@ -178,6 +178,17 @@ impl TlsConnection {
 
     /// Receive application data from the TLS connection.
     pub fn recv(&mut self, buf: &mut [u8]) -> i32 {
+        loop {
+            let n = self.recv_record(buf);
+            if n != crate::NO_DATA {
+                return n;
+            }
+        }
+    }
+
+    /// Like `recv`, but reads at most one record from the socket. Returns
+    /// `NO_DATA` when that record was a handshake message and not data.
+    pub fn recv_record(&mut self, buf: &mut [u8]) -> i32 {
         if self.state == ConnState::Closed || buf.is_empty() {
             return 0;
         }
@@ -200,9 +211,7 @@ impl TlsConnection {
             return copy_len as i32;
         }
 
-        // Read and decrypt TLS records. Loop to skip post-handshake messages
-        // (NewSessionTicket, KeyUpdate) which return empty plaintext.
-        let plaintext = loop {
+        let plaintext = {
             let mut header_buf = [0u8; RECORD_HEADER_SIZE];
             if recv_exact_raw(self.fd, &mut header_buf).is_err() {
                 self.error = TlsError::RecvFailed;
@@ -218,7 +227,7 @@ impl TlsConnection {
             if header.content_type == ContentType::ChangeCipherSpec as u8 {
                 let mut discard = alloc::vec![0u8; header.length as usize];
                 let _ = recv_exact_raw(self.fd, &mut discard);
-                continue;
+                return crate::NO_DATA;
             }
 
             let mut record_body = alloc::vec![0u8; header.length as usize];
@@ -261,10 +270,12 @@ impl TlsConnection {
             };
             self.recv_seq += 1;
 
-            if !pt.is_empty() {
-                break pt;
+            // Post-handshake messages (NewSessionTicket, KeyUpdate) and
+            // padding decrypt to nothing.
+            if pt.is_empty() {
+                return crate::NO_DATA;
             }
-            // Empty plaintext = post-handshake message or padding, read next record
+            pt
         };
 
         // Copy what we can to buf, buffer the rest

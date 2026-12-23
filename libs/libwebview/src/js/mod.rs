@@ -747,15 +747,8 @@ struct DomBridge {
     /// Set by `stopImmediatePropagation()` — halts all further listeners,
     /// including remaining ones on the current node.
     immediate_stopped: bool,
-    /// Pending WebSocket connect requests from `new WebSocket(url)`.
-    pending_ws_connects: Vec<PendingWsConnect>,
-    /// Pending WebSocket send requests from `ws.send(data)`.
-    pending_ws_sends: Vec<PendingWsSend>,
-    /// Pending WebSocket close requests from `ws.close()`.
-    pending_ws_closes: Vec<PendingWsClose>,
-    /// Live WebSocket objects: (ws_id → JsValue clone) for callback delivery.
-    ws_registry: Vec<(u64, JsValue)>,
     event_sources: Rc<RefCell<event_source::EventSources>>,
+    sockets: Rc<RefCell<websocket::Sockets>>,
     /// Registrations removed in this turn, including those consumed by once.
     remove_listeners: BTreeSet<u64>,
 }
@@ -1235,42 +1228,6 @@ pub enum EventData {
         alt_key: bool,
         meta_key: bool,
     },
-}
-
-/// A `new WebSocket(url)` call from JavaScript — the host must open the
-/// TCP connection and perform the HTTP Upgrade handshake.
-#[derive(Clone)]
-pub struct PendingWsConnect {
-    /// Unique identifier for this WebSocket instance.
-    pub id: u64,
-    /// The `ws://` or `wss://` URL to connect to.
-    pub url: String,
-    /// Requested sub-protocols (may be empty).
-    pub protocols: Vec<String>,
-}
-
-/// A `ws.send(data)` call — the host must encode as a WebSocket text frame
-/// and write it to the corresponding TCP socket.
-#[derive(Clone)]
-pub struct PendingWsSend {
-    /// WebSocket instance identifier.
-    pub id: u64,
-    /// Raw payload bytes (UTF-8 for text frames).
-    pub data: Vec<u8>,
-    /// True for binary frames, false for text.
-    pub is_binary: bool,
-}
-
-/// A `ws.close(code, reason)` call — the host must send a Close frame and
-/// shut down the TCP connection.
-#[derive(Clone)]
-pub struct PendingWsClose {
-    /// WebSocket instance identifier.
-    pub id: u64,
-    /// Status code (1000 = normal closure).
-    pub code: u16,
-    /// Optional textual reason.
-    pub reason: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1800,15 +1757,8 @@ pub struct JsRuntime {
     /// Cookie string for the current page (e.g. `"name=value; n2=v2"`).
     /// Set by the host before calling `execute_scripts`.
     pub cookies: String,
-    /// Pending WebSocket connection requests (from `new WebSocket(url)`).
-    pub pending_ws_connects: Vec<PendingWsConnect>,
-    /// Pending WebSocket send requests (from `ws.send(data)`).
-    pub pending_ws_sends: Vec<PendingWsSend>,
-    /// Pending WebSocket close requests (from `ws.close()`).
-    pub pending_ws_closes: Vec<PendingWsClose>,
-    /// Registry of live WebSocket JS objects: (id, JsValue) for callback delivery.
-    ws_registry: Vec<(u64, JsValue)>,
     event_sources: Rc<RefCell<event_source::EventSources>>,
+    sockets: Rc<RefCell<websocket::Sockets>>,
     /// Currently running `@keyframes` animations.
     pub active_animations: Vec<ActiveAnimation>,
     /// The last step finished an animation or a transition.
@@ -2209,11 +2159,8 @@ impl JsRuntime {
             timers: Vec::new(),
             next_timer_id: 1,
             cookies: String::new(),
-            pending_ws_connects: Vec::new(),
-            pending_ws_sends: Vec::new(),
-            pending_ws_closes: Vec::new(),
-            ws_registry: Vec::new(),
             event_sources: Rc::default(),
+            sockets: Rc::default(),
             active_animations: Vec::new(),
             animation_ended: false,
             completed_animations: Vec::new(),
@@ -2574,11 +2521,8 @@ impl JsRuntime {
             next_timer_id: self.next_timer_id,
             propagation_stopped: false,
             immediate_stopped: false,
-            pending_ws_connects: Vec::new(),
-            pending_ws_sends: Vec::new(),
-            pending_ws_closes: Vec::new(),
-            ws_registry: Vec::new(),
             event_sources: self.event_sources.clone(),
+            sockets: self.sockets.clone(),
             remove_listeners: BTreeSet::new(),
             pending_style_animations: Vec::new(),
             motion_final_styles: Vec::new(),
@@ -2839,10 +2783,6 @@ impl JsRuntime {
         extend_pending_timers(&mut self.timers, bridge.timers);
         self.active_style_animations
             .extend(bridge.pending_style_animations);
-        self.pending_ws_connects.extend(bridge.pending_ws_connects);
-        self.pending_ws_sends.extend(bridge.pending_ws_sends);
-        self.pending_ws_closes.extend(bridge.pending_ws_closes);
-        self.ws_registry.extend(bridge.ws_registry);
         self.engine.vm().userdata = core::ptr::null_mut();
         crate::debug_surf!(
             "[js] execute_script_sources complete: {} mutations, {} listeners",
@@ -3208,7 +3148,9 @@ impl JsRuntime {
         js_trace!("[js] setup native api: top-level globals begin");
         vm.set_global("alert", native_fn("alert", window::native_alert));
         vm.set_global("fetch", native_fn("fetch", fetch::native_fetch));
-        vm.set_global("WebSocket", websocket::make_ws_constructor());
+        let web_socket = websocket::constructor(vm);
+        win.set_property("WebSocket".into(), web_socket.clone());
+        vm.set_global("WebSocket", web_socket);
         let event_source = event_source::constructor(vm);
         win.set_property("EventSource".into(), event_source.clone());
         vm.set_global("EventSource", event_source);
@@ -3328,11 +3270,8 @@ impl JsRuntime {
             next_timer_id: self.next_timer_id,
             propagation_stopped: false,
             immediate_stopped: false,
-            pending_ws_connects: Vec::new(),
-            pending_ws_sends: Vec::new(),
-            pending_ws_closes: Vec::new(),
-            ws_registry: Vec::new(),
             event_sources: self.event_sources.clone(),
+            sockets: self.sockets.clone(),
             remove_listeners: BTreeSet::new(),
             pending_style_animations: Vec::new(),
             motion_final_styles: Vec::new(),
@@ -3422,11 +3361,8 @@ impl JsRuntime {
         self.timers.clear();
         self.next_timer_id = 1;
         self.cookies.clear();
-        self.pending_ws_connects.clear();
-        self.pending_ws_sends.clear();
-        self.pending_ws_closes.clear();
-        self.ws_registry.clear();
         self.event_sources = Rc::default();
+        self.sockets = Rc::default();
         self.active_animations.clear();
         self.completed_animations.clear();
         self.active_transitions.clear();
@@ -3542,106 +3478,6 @@ impl JsRuntime {
 
     pub fn take_timers(&mut self) -> Vec<PendingTimer> {
         core::mem::take(&mut self.timers)
-    }
-
-    /// Take all pending WebSocket connection requests recorded during script execution.
-    pub fn take_ws_connects(&mut self) -> Vec<PendingWsConnect> {
-        core::mem::take(&mut self.pending_ws_connects)
-    }
-
-    /// Take all pending WebSocket send requests.
-    pub fn take_ws_sends(&mut self) -> Vec<PendingWsSend> {
-        core::mem::take(&mut self.pending_ws_sends)
-    }
-
-    /// Take all pending WebSocket close requests.
-    pub fn take_ws_closes(&mut self) -> Vec<PendingWsClose> {
-        core::mem::take(&mut self.pending_ws_closes)
-    }
-
-    // ── WebSocket callback delivery ──────────────────────────────────────────
-
-    /// Called by the host when a WebSocket connection is established.
-    /// Sets `readyState = OPEN` and fires `onopen`.
-    pub fn ws_opened(&mut self, id: u64, negotiated_protocol: &str) {
-        if let Some(ws_obj) = self.find_ws(id) {
-            ws_obj.set_property(String::from("readyState"), JsValue::Number(1.0));
-            ws_obj.set_property(
-                String::from("protocol"),
-                JsValue::String(String::from(negotiated_protocol).into()),
-            );
-            let cb = ws_obj.get_property("onopen");
-            self.fire_ws_callback(cb, &ws_obj, &[]);
-        }
-    }
-
-    /// Called by the host when a text message frame is received.
-    /// Fires `onmessage` with a MessageEvent-like object.
-    pub fn ws_message(&mut self, id: u64, data: &str) {
-        if let Some(ws_obj) = self.find_ws(id) {
-            let evt = window::browser_message(
-                self.engine.vm(), ws_obj.clone(), JsValue::String(String::from(data).into()),
-            );
-            let cb = ws_obj.get_property("onmessage");
-            self.fire_ws_callback(cb, &ws_obj, &[evt]);
-        }
-    }
-
-    /// Called by the host when a binary frame is received.
-    /// Fires `onmessage` with the data represented as a JS string (UTF-8 lossy).
-    pub fn ws_message_binary(&mut self, id: u64, data: &[u8]) {
-        let text = core::str::from_utf8(data).unwrap_or("[binary]");
-        self.ws_message(id, text);
-    }
-
-    /// Called by the host when a connection error occurs.
-    /// Sets `readyState = CLOSED` and fires `onerror` then `onclose`.
-    pub fn ws_error(&mut self, id: u64) {
-        if let Some(ws_obj) = self.find_ws(id) {
-            ws_obj.set_property(String::from("readyState"), JsValue::Number(3.0));
-            let err_cb = ws_obj.get_property("onerror");
-            let close_cb = ws_obj.get_property("onclose");
-            self.fire_ws_callback(err_cb, &ws_obj, &[]);
-            let close_evt = make_close_event(1006, "Abnormal closure", false);
-            self.fire_ws_callback(close_cb, &ws_obj, &[close_evt]);
-            self.remove_ws(id);
-        }
-    }
-
-    /// Called by the host when the connection is cleanly closed.
-    /// Sets `readyState = CLOSED` and fires `onclose`.
-    pub fn ws_closed(&mut self, id: u64, code: u16, reason: &str, clean: bool) {
-        if let Some(ws_obj) = self.find_ws(id) {
-            ws_obj.set_property(String::from("readyState"), JsValue::Number(3.0));
-            let cb = ws_obj.get_property("onclose");
-            let close_evt = make_close_event(code, reason, clean);
-            self.fire_ws_callback(cb, &ws_obj, &[close_evt]);
-            self.remove_ws(id);
-        }
-    }
-
-    // ── Private WS helpers ───────────────────────────────────────────────────
-
-    /// Find a WebSocket JS object in the registry by ID.
-    fn find_ws(&self, id: u64) -> Option<JsValue> {
-        self.ws_registry
-            .iter()
-            .find(|(wid, _)| *wid == id)
-            .map(|(_, v)| v.clone())
-    }
-
-    /// Remove a closed WebSocket from the registry.
-    fn remove_ws(&mut self, id: u64) {
-        self.ws_registry.retain(|(wid, _)| *wid != id);
-    }
-
-    /// Fire a WS callback (onopen/onmessage/onerror/onclose) through the VM.
-    fn fire_ws_callback(&mut self, cb: JsValue, this: &JsValue, args: &[JsValue]) {
-        if !matches!(cb, JsValue::Function(_)) {
-            return;
-        }
-        self.engine.vm().call_value(&cb, args, this.clone());
-        self.collect_engine_console();
     }
 
     pub(crate) fn resolve_style_node(&self, id: i64) -> Option<usize> {
@@ -4173,11 +4009,8 @@ impl JsRuntime {
             next_timer_id: self.next_timer_id,
             propagation_stopped: false,
             immediate_stopped: false,
-            pending_ws_connects: Vec::new(),
-            pending_ws_sends: Vec::new(),
-            pending_ws_closes: Vec::new(),
-            ws_registry: Vec::new(),
             event_sources: self.event_sources.clone(),
+            sockets: self.sockets.clone(),
             remove_listeners: BTreeSet::new(),
             pending_style_animations: Vec::new(),
             motion_final_styles: Vec::new(),
@@ -4416,11 +4249,8 @@ impl JsRuntime {
             next_timer_id: self.next_timer_id,
             propagation_stopped: false,
             immediate_stopped: false,
-            pending_ws_connects: Vec::new(),
-            pending_ws_sends: Vec::new(),
-            pending_ws_closes: Vec::new(),
-            ws_registry: Vec::new(),
             event_sources: self.event_sources.clone(),
+            sockets: self.sockets.clone(),
             remove_listeners: BTreeSet::new(),
             pending_style_animations: Vec::new(),
             motion_final_styles: Vec::new(),
@@ -4466,9 +4296,7 @@ impl JsRuntime {
             || !bridge.remove_listeners.is_empty()
             || !bridge.pending_http_requests.is_empty()
             || !bridge.pending_navigation_requests.is_empty()
-            || !bridge.pending_ws_connects.is_empty()
-            || !bridge.pending_ws_sends.is_empty()
-            || !bridge.pending_ws_closes.is_empty()
+            || bridge.sockets.borrow().requests() != 0
             || !bridge.pending_style_animations.is_empty()
             || !bridge.motion_final_styles.is_empty()
             || !bridge.timers.is_empty();
@@ -4715,11 +4543,8 @@ impl JsRuntime {
                     next_timer_id: self.next_timer_id,
                     propagation_stopped: false,
                     immediate_stopped: false,
-                    pending_ws_connects: Vec::new(),
-                    pending_ws_sends: Vec::new(),
-                    pending_ws_closes: Vec::new(),
-                    ws_registry: Vec::new(),
                     event_sources: self.event_sources.clone(),
+                    sockets: self.sockets.clone(),
                     remove_listeners: BTreeSet::new(),
                     pending_style_animations: Vec::new(),
                     motion_final_styles: Vec::new(),
@@ -4809,10 +4634,6 @@ impl JsRuntime {
                 self.active_style_animations
                     .extend(bridge.pending_style_animations);
                 self.apply_remove_listeners(&bridge.remove_listeners);
-                self.pending_ws_connects.extend(bridge.pending_ws_connects);
-                self.pending_ws_sends.extend(bridge.pending_ws_sends);
-                self.pending_ws_closes.extend(bridge.pending_ws_closes);
-                self.ws_registry.extend(bridge.ws_registry);
                 // clearInterval may cancel the current callback or another
                 // one already in this tick's snapshot.
                 if !bridge.cancelled_timers.is_empty() {
@@ -5530,18 +5351,6 @@ fn detached_node_is_visual_root(node: &crate::dom::DomNode) -> bool {
 // ═══════════════════════════════════════════════════════════
 
 /// Build a CloseEvent-like JS object for `onclose` callbacks.
-fn make_close_event(code: u16, reason: &str, was_clean: bool) -> JsValue {
-    let evt = JsValue::new_object();
-    evt.set_property(String::from("type"), JsValue::String(String::from("close").into()));
-    evt.set_property(String::from("code"), JsValue::Number(code as f64));
-    evt.set_property(
-        String::from("reason"),
-        JsValue::String(String::from(reason).into()),
-    );
-    evt.set_property(String::from("wasClean"), JsValue::Bool(was_clean));
-    evt
-}
-
 // ═══════════════════════════════════════════════════════════
 // Event object builder
 // ═══════════════════════════════════════════════════════════
@@ -6511,7 +6320,7 @@ mod tests {
             ),
             "websocket constructor smoke test failed"
         );
-        assert_eq!(runtime.pending_ws_connects.len(), 1);
+        assert_eq!(runtime.take_socket_connects().len(), 1);
     }
 
     #[test]

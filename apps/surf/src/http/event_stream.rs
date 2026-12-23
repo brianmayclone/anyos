@@ -10,7 +10,7 @@ pub(super) fn same_origin(a: &Url, b: &Url) -> bool {
     a.scheme == b.scheme && a.port == b.port && a.host.eq_ignore_ascii_case(&b.host)
 }
 
-struct Connection(u32, Option<crate::tls::TlsHandle>);
+pub(super) struct Connection(pub(super) u32, pub(super) Option<crate::tls::TlsHandle>);
 impl Drop for Connection {
     fn drop(&mut self) {
         close_conn(self.0, self.1);
