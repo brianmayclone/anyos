@@ -179,10 +179,9 @@ fn resolve_styles_prepared_impl(
     );
 
     crate::debug_surf!(
-        "[style] rule index: {} wildcard, {} id-buckets, {} class-buckets",
+        "[style] rule index: {} wildcard, {} keyed",
         prepared.rule_index.wildcard.len(),
-        prepared.rule_index.by_id.len(),
-        prepared.rule_index.by_class.len()
+        prepared.rule_index.keyed.len()
     );
 
     let mut plan = reuse.as_ref().map(|old| {

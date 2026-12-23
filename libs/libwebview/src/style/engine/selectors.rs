@@ -55,7 +55,13 @@ struct SelectorContext<'a> {
     scope: core::cell::Cell<RuleScope>,
     slots: crate::layout::flat::Slots,
     chains: Vec<core::cell::Cell<(usize, NodeId, bool)>>,
+    /// Rules without a required key by index and tree: those for its own
+    /// elements, and those for its host and slots.
+    general: core::cell::RefCell<Vec<(usize, BTreeMap<Option<NodeId>, [Vec<usize>; 2]>)>>,
 }
+
+/// Stands for the style sheet of the browser, which applies in every tree.
+const NO_TREE: NodeId = NodeId::MAX;
 
 #[derive(Clone, Copy)]
 struct ElementPosition {
@@ -114,6 +120,7 @@ impl<'a> SelectorContext<'a> {
             scopes,
             scope: core::cell::Cell::new(RuleScope::Document),
             chains,
+            general: Default::default(),
         }
     }
 
@@ -151,13 +158,47 @@ impl<'a> SelectorContext<'a> {
                 slotted = self.slots.slot(slot);
             }
         }
-        index.candidates(*tag, attrs, !others.is_empty(), found);
+        index.keyed_candidates(*tag, attrs, found);
         found.retain(|&key| match rules[index.selectors[key].rule] {
             RuleScope::UserAgent => true,
             RuleScope::Document => home.is_none(),
             RuleScope::Shadow(root) => home == Some(root) || others.contains(&root),
             RuleScope::Inactive => false,
         });
+        if index.wildcard.is_empty() && index.outside.is_empty() {
+            return;
+        }
+        // Thousands of components with a rule for `*` each would come up at
+        // every single element, so these are kept apart by tree.
+        let mut general = self.general.borrow_mut();
+        let address = index.selectors.as_ptr() as usize;
+        let at = general.iter().position(|(known, _)| *known == address).unwrap_or_else(|| {
+            let mut trees: BTreeMap<Option<NodeId>, [Vec<usize>; 2]> = BTreeMap::new();
+            for (kind, keys) in [&index.wildcard, &index.outside].into_iter().enumerate() {
+                for &key in keys {
+                    let tree = match rules[index.selectors[key].rule] {
+                        RuleScope::UserAgent => Some(NO_TREE),
+                        RuleScope::Document => None,
+                        RuleScope::Shadow(root) => Some(root),
+                        RuleScope::Inactive => continue,
+                    };
+                    trees.entry(tree).or_default()[kind].push(key);
+                }
+            }
+            general.push((address, trees));
+            general.len() - 1
+        });
+        let trees = &general[at].1;
+        let kinds = if others.is_empty() { 1 } else { 2 };
+        for (at, tree) in [Some(NO_TREE), home].into_iter().chain(others.iter().copied().map(Some)).enumerate() {
+            // Several slots may belong to one tree.
+            if at >= 2 && (tree == home || others[..at - 2].contains(&others[at - 2])) {
+                continue;
+            }
+            for keys in trees.get(&tree).into_iter().flat_map(|lists| &lists[..kinds]) {
+                found.extend_from_slice(keys);
+            }
+        }
     }
 
     /// The slot of the current shadow tree that takes in `node`.

@@ -631,6 +631,7 @@ pub struct WebView {
     inline_style_cache: Vec<Option<Vec<css::Declaration>>>,
     /// Prepared flattened CSS rule set plus selector index.
     prepared_stylesheets: Option<Arc<style::PreparedStylesheets>>,
+    sheet_cache: style::SheetCache,
     pub images: ImageCache,
     viewport_width: i32,
     /// Available line width after the native vertical gutter.
@@ -811,6 +812,7 @@ impl WebView {
             keyframes_dirty: true,
             inline_style_cache: Vec::new(),
             prepared_stylesheets: None,
+            sheet_cache: style::SheetCache::default(),
             images: ImageCache::new(),
             viewport_width: w as i32,
             page_width: w as i32,
@@ -1063,8 +1065,10 @@ impl WebView {
         if self.prepared_stylesheets.is_none() {
             let vw = self.viewport_width;
             let vh = if self.viewport_height > 0 { self.viewport_height as i32 } else { vw };
+            let mut known = core::mem::take(&mut self.sheet_cache);
             let sheets = self.ordered_sheets(vw, vh);
-            let prepared = style::PreparedStylesheets::prepare(&sheets, vw, vh);
+            let prepared = style::PreparedStylesheets::prepare_with(&mut known, &sheets, vw, vh);
+            self.sheet_cache = known;
             self.prepared_stylesheets = Some(Arc::new(prepared));
         }
         self.prepared_stylesheets.clone()
@@ -6664,9 +6668,10 @@ impl WebView {
         #[cfg(feature = "host")]
         let style_start = std::time::Instant::now();
         if self.prepared_stylesheets.is_none() {
-            let all_sheets = self.ordered_sheets(vw, vh);
-            self.prepared_stylesheets =
-                Some(Arc::new(style::PreparedStylesheets::prepare(&all_sheets, vw, vh)));
+            let mut known = core::mem::take(&mut self.sheet_cache);
+            let prepared = style::PreparedStylesheets::prepare_with(&mut known, &self.ordered_sheets(vw, vh), vw, vh);
+            self.sheet_cache = known;
+            self.prepared_stylesheets = Some(Arc::new(prepared));
         }
         let prepared = self.prepared_stylesheets.as_ref().unwrap();
         // Styling only the start of a long page pays off for its first

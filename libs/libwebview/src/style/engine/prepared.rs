@@ -1,9 +1,6 @@
 // Rule index — O(1) lookup by tag / ID / class
 // ---------------------------------------------------------------------------
 
-/// Number of Tag enum variants (used to size the tag bucket array).
-const TAG_COUNT: usize = 128; // Tag enum has ~100 variants, 128 is safe
-
 type Specificity = (u32, u32, u32);
 type RuleMatch = (Specificity, usize);
 
@@ -58,23 +55,37 @@ fn is_distant(selector: &Selector) -> bool {
     }
 }
 
-#[derive(Clone)]
+/// The selectors by what an element needs at least to match them.
+#[derive(Clone, Default)]
 struct RuleIndex {
     selectors: Vec<IndexedSelector>,
-    /// `by_tag[tag_discriminant]` = rule indices whose leaf selector requires that tag.
-    by_tag: [Vec<usize>; TAG_COUNT],
-    /// Rules whose leaf selector requires a specific ID.  Key = id string.
-    by_id: BTreeMap<String, Vec<usize>>,
-    /// Rules whose leaf selector requires a specific class.  Key = class string.
-    by_class: BTreeMap<String, Vec<usize>>,
-    /// Rules with a required attribute on the subject element.
-    by_attribute: BTreeMap<String, Vec<usize>>,
-    /// Those that require one value, by name and value in lower case.
-    by_value: BTreeMap<String, BTreeMap<String, Vec<usize>>>,
+    /// Hash of the required tag, ID, class or attribute with the selector,
+    /// in order. Different names with one hash only cost a comparison.
+    keyed: Vec<(u64, u32)>,
+    /// Where each group of hashes with equal upper bits starts in `keyed`.
+    starts: Vec<u32>,
     /// Rules of shadow trees for their host and the contents of their slots.
     outside: Vec<usize>,
     /// Rules without a required key (universal or pseudo-class only).
     wildcard: Vec<usize>,
+}
+
+const GROUP_BITS: u32 = 11;
+const BY_TAG: u64 = 1;
+const BY_ID: u64 = 2;
+const BY_CLASS: u64 = 3;
+const BY_ATTRIBUTE: u64 = 4;
+const BY_VALUE: u64 = 5;
+
+/// Attribute names, and the values compared here, ignore the case.
+fn mix_folded(mut hash: u64, text: &str) -> u64 {
+    for chunk in text.as_bytes().chunks(8) {
+        let mut word = [0u8; 8];
+        word[..chunk.len()].copy_from_slice(chunk);
+        word.make_ascii_lowercase();
+        hash = mix(hash, u64::from_le_bytes(word));
+    }
+    mix(hash, text.len() as u64)
 }
 
 /// Which attributes can affect the computed style of *some* element through a
@@ -103,6 +114,21 @@ pub struct AttrRecalcFeatures {
 }
 
 impl AttrRecalcFeatures {
+    fn extend(&mut self, other: &Self) {
+        for name in &other.attr_names {
+            if !self.attr_names.contains(name) {
+                self.attr_names.insert(name.clone());
+            }
+        }
+        self.style_tests.extend_from_slice(&other.style_tests);
+        self.uses_class |= other.uses_class;
+        self.uses_id |= other.uses_id;
+        self.needs_positions |= other.needs_positions;
+        self.needs_chain |= other.needs_chain;
+        self.reverse = self.reverse.max(other.reverse);
+        self.reverse_of_type = self.reverse_of_type.max(other.reverse_of_type);
+    }
+
     fn collect_selector(&mut self, sel: &Selector) {
         self.needs_positions |= matches!(
             sel,
@@ -258,8 +284,127 @@ pub struct PreparedStylesheets {
     attr_features: AttrRecalcFeatures,
 }
 
+/// What follows from the applied rules of one sheet, no matter where it is
+/// used. Components bring the same sheet for each of their instances, and
+/// most sheets are still there when the next one arrives.
+struct SheetParts {
+    rules: Vec<Rule>,
+    main: RuleIndex,
+    pseudo: RuleIndex,
+    distant: RuleIndex,
+    paint: RuleIndex,
+    hide: RuleIndex,
+    /// Some rule generates content.
+    generates: bool,
+    has_svg_paint: bool,
+    has_utility_css: bool,
+    references: Vec<u64>,
+    definitions: Vec<(u64, u64)>,
+    attr_features: AttrRecalcFeatures,
+}
+
+/// Address of the first rule, extent, and which media blocks apply.
+type SheetKey = (usize, usize, usize, bool, u64);
+
+/// Parts of the sheets of the previous preparation. They own their rules, so
+/// that an address cannot come to stand for another sheet.
+#[derive(Default)]
+pub struct SheetCache(BTreeMap<SheetKey, alloc::sync::Arc<SheetParts>>);
+
+impl SheetParts {
+    fn new(sheet: &Stylesheet, applies: &[bool]) -> Self {
+        // Apply matching media blocks where they occurred. Appending them
+        // after the sheet would override later rules of equal specificity.
+        let mut rules = Vec::with_capacity(sheet.rules.len());
+        let mut cursor = 0;
+        for (media, applies) in sheet.media_rules.iter().zip(applies) {
+            let at = media.insert_at.clamp(cursor, sheet.rules.len());
+            rules.extend_from_slice(&sheet.rules[cursor..at]);
+            cursor = at;
+            if *applies {
+                rules.extend_from_slice(&media.rules);
+            }
+        }
+        rules.extend_from_slice(&sheet.rules[cursor..]);
+
+        let mut parts = Self {
+            main: RuleIndex::default(),
+            pseudo: RuleIndex::default(),
+            distant: RuleIndex::default(),
+            paint: RuleIndex::default(),
+            hide: RuleIndex::default(),
+            generates: false,
+            has_svg_paint: false,
+            has_utility_css: has_utility_css(sheet),
+            references: rules.iter().map(|rule| references_of(&rule.declarations)).collect(),
+            definitions: rules.iter().flat_map(|rule| rule.declarations.iter()).filter_map(definition).collect(),
+            attr_features: AttrRecalcFeatures::default(),
+            rules: Vec::new(),
+        };
+        for (at, rule) in rules.iter().enumerate() {
+            let plain = |selector: &Selector| selector.pseudo_element().is_none();
+            parts.main.add(at, rule, plain);
+            parts.pseudo.add(at, rule, |selector| !plain(selector));
+            parts.distant.add(at, rule, is_distant);
+            parts.generates |= !rule.selectors.iter().all(plain)
+                && rule.declarations.iter().any(|d| matches!(d.property, Property::Content));
+            // A page draws hundreds of icons, and few of its rules have
+            // anything to do with them. The defaults of HTML do not concern SVG.
+            let sets = |wanted: fn(&Property) -> bool| rule.declarations.iter().any(|d| wanted(&d.property));
+            let paints = sets(|property| matches!(property, Property::SvgFill | Property::SvgStroke));
+            let hides = sets(|property| matches!(property, Property::Display | Property::Visibility));
+            parts.has_svg_paint |= paints || hides;
+            if rule.container_query.is_none() {
+                if paints {
+                    parts.paint.add(at, rule, plain);
+                }
+                if hides && !sheet.user_agent {
+                    parts.hide.add(at, rule, plain);
+                }
+            }
+            // Media-excluded rules cannot affect style, so leaving them out
+            // keeps the set tight without losing correctness.
+            for selector in rule.selectors.iter() {
+                parts.attr_features.collect_selector(selector);
+            }
+        }
+        parts.rules = rules;
+        parts
+    }
+}
+
+/// Include inactive media rules: an authored responsive class must
+/// stay inactive outside its breakpoint. Unrelated CSS may arrive
+/// before the utility sheet, so its presence alone is insufficient.
+fn has_utility_css(sheet: &Stylesheet) -> bool {
+    sheet.rules.iter().chain(sheet.media_rules.iter().flat_map(|m| m.rules.iter()))
+        .any(|rule| rule.selectors.iter().filter_map(leaf_simple).any(|leaf| {
+            leaf.classes.iter().any(|class| {
+                let name = class.rsplit(':').next().unwrap_or(class);
+                tailwind_display_utility(name).is_some()
+                    || tailwind_max_width_value(name).is_some()
+                    || name.starts_with("fb-col-")
+                    || name.split_once('-').is_some_and(|(key, value)| {
+                        matches!(key, "p" | "px" | "py" | "pt" | "pr" | "pb" | "pl"
+                            | "m" | "mx" | "my" | "mt" | "mr" | "mb" | "ml" | "w" | "h" | "gap")
+                            && tailwind_spacing_value(Some(value)).is_some()
+                    })
+            })
+        }))
+}
+
 impl PreparedStylesheets {
     pub fn prepare(stylesheets: &[&Stylesheet], viewport_width: i32, viewport_height: i32) -> Self {
+        Self::prepare_with(&mut SheetCache::default(), stylesheets, viewport_width, viewport_height)
+    }
+
+    /// Prepare with what `cache` still knows about the sheets.
+    pub fn prepare_with(
+        cache: &mut SheetCache,
+        stylesheets: &[&Stylesheet],
+        viewport_width: i32,
+        viewport_height: i32,
+    ) -> Self {
         let mut global_layer_order: Vec<String> = Vec::new();
         for sheet in stylesheets {
             for layer_name in &sheet.layer_order {
@@ -273,122 +418,78 @@ impl PreparedStylesheets {
         }
 
         let global_layer_order = crate::css::arrange_layers(&global_layer_order);
-        let mut rules: Vec<(Rule, usize)> = Vec::new();
-        let mut rule_owners = Vec::new();
-        let mut append = |rule: &Rule, owner: RuleOwner| {
-            let mut prepared_rule = rule.clone();
-            prepared_rule.layer_index = prepared_rule.layer_name.as_ref().and_then(|name| {
-                global_layer_order
-                    .iter()
-                    .position(|existing| existing == name)
-            });
-            rules.push((prepared_rule, rules.len()));
-            rule_owners.push(owner);
-        };
-        // Apply matching media blocks where they occurred. Appending them
-        // after the sheet would override later rules of equal specificity.
-        for sheet in stylesheets {
-            let owner = if sheet.user_agent {
-                RuleOwner::UserAgent
-            } else {
-                RuleOwner::Author(sheet.owner())
-            };
-            let mut cursor = 0;
-            for mr in &sheet.media_rules {
-                let at = mr.insert_at.clamp(cursor, sheet.rules.len());
-                for rule in &sheet.rules[cursor..at] {
-                    append(rule, owner);
-                }
-                cursor = at;
-                if crate::css::evaluate_media_query(&mr.query, viewport_width, viewport_height) {
-                    for rule in &mr.rules {
-                        append(rule, owner);
-                    }
-                }
-            }
-            for rule in &sheet.rules[cursor..] {
-                append(rule, owner);
-            }
-        }
-        let refs: Vec<(&Rule, usize)> = rules.iter().map(|(rule, order)| (rule, *order)).collect();
-        let rule_index = RuleIndex::build(&refs, false);
-        let pseudo_index = refs
-            .iter()
-            .any(|(rule, _)| {
-                rule.selectors.iter().any(|s| s.pseudo_element().is_some())
-                    && rule.declarations.iter().any(|d| matches!(d.property, Property::Content))
-            })
-            .then(|| alloc::boxed::Box::new(RuleIndex::build(&refs, true)));
-
-        let distant_index = RuleIndex::build_matching(&refs, |_| true, is_distant);
-        // A page draws hundreds of icons, and few of its rules have anything
-        // to do with them.
-        let icons = |relevant: &dyn Fn(usize, &Property) -> bool| RuleIndex::build_matching(
-            &refs,
-            |at| {
-                let rule = refs[at].0;
-                rule.container_query.is_none() && rule.declarations.iter().any(|d| relevant(at, &d.property))
-            },
-            |selector| selector.pseudo_element().is_none(),
-        );
-        let paint_index = icons(&|_, property| matches!(property, Property::SvgFill | Property::SvgStroke));
-        // The defaults of HTML do not concern SVG.
-        let hide_index = icons(&|at, property| {
-            matches!(property, Property::Display | Property::Visibility)
-                && !matches!(rule_owners[at], RuleOwner::UserAgent)
-        });
-
-        // Derive the attribute-invalidation feature set from every rule that is
-        // active for this viewport (media-excluded rules cannot affect style, so
-        // excluding them keeps the set tight without losing correctness).
-        let mut attr_features = AttrRecalcFeatures::default();
-        for (rule, _order) in &rules {
-            for sel in rule.selectors.iter() {
-                attr_features.collect_selector(sel);
-            }
-        }
-
-        // Include inactive media rules: an authored responsive class must
-        // stay inactive outside its breakpoint. Unrelated CSS may arrive
-        // before the utility sheet, so its presence alone is insufficient.
-        let has_utility_css = stylesheets.iter().any(|sheet| {
-            sheet.rules.iter().chain(sheet.media_rules.iter().flat_map(|m| m.rules.iter()))
-                .any(|rule| rule.selectors.iter().filter_map(leaf_simple).any(|leaf| {
-                    leaf.classes.iter().any(|class| {
-                        let name = class.rsplit(':').next().unwrap_or(class);
-                        tailwind_display_utility(name).is_some()
-                            || tailwind_max_width_value(name).is_some()
-                            || name.starts_with("fb-col-")
-                            || name.split_once('-').is_some_and(|(key, value)| {
-                                matches!(key, "p" | "px" | "py" | "pt" | "pr" | "pb" | "pl"
-                                    | "m" | "mx" | "my" | "mt" | "mr" | "mb" | "ml" | "w" | "h" | "gap")
-                                    && tailwind_spacing_value(Some(value)).is_some()
-                            })
-                    })
-                }))
-        });
-        Self {
-            has_utility_css,
+        let mut known = core::mem::take(&mut cache.0);
+        let mut applies = Vec::new();
+        let mut prepared = Self {
+            has_utility_css: false,
+            has_svg_paint: false,
             sheet_owners: stylesheets.iter().filter_map(|sheet| match sheet.source_order.as_slice() {
                 [id, usize::MAX] => Some(*id),
                 _ => None,
             }).collect(),
-            has_svg_paint: rules.iter().any(|(rule, _)| {
-                rule.declarations.iter().any(|d| matches!(d.property, Property::SvgFill | Property::SvgStroke
-                    | Property::Display | Property::Visibility))
-            }),
-            rule_references: rules.iter().map(|(rule, _)| references_of(&rule.declarations)).collect(),
-            definitions: rules.iter().flat_map(|(rule, _)| rule.declarations.iter()).filter_map(definition).collect(),
-            rules,
-            rule_owners,
-            rule_index,
-            pseudo_index,
-            distant_index,
-            paint_index,
-            hide_index,
+            rules: Vec::new(),
+            rule_owners: Vec::new(),
+            rule_references: Vec::new(),
+            definitions: Vec::new(),
+            rule_index: RuleIndex::default(),
+            pseudo_index: None,
+            distant_index: RuleIndex::default(),
+            paint_index: RuleIndex::default(),
+            hide_index: RuleIndex::default(),
             layer_count: global_layer_order.len(),
-            attr_features,
+            attr_features: AttrRecalcFeatures::default(),
+        };
+        let mut pseudo_index = RuleIndex::default();
+        let mut generates = false;
+        for sheet in stylesheets {
+            applies.clear();
+            applies.extend(sheet.media_rules.iter()
+                .map(|media| crate::css::evaluate_media_query(&media.query, viewport_width, viewport_height)));
+            let first = sheet.rules.first().or_else(|| sheet.media_rules.iter().find_map(|media| media.rules.first()));
+            let Some(first) = first else { continue };
+            let key = (
+                first.selectors.as_ptr() as usize,
+                sheet.rules.len(),
+                sheet.media_rules.len(),
+                sheet.user_agent,
+                applies.iter().fold(0, |hash, applies| mix(hash, 1 + *applies as u64)),
+            );
+            let seen = cache.0.get(&key).cloned();
+            let new = seen.is_none();
+            let parts = seen.or_else(|| known.remove(&key))
+                .unwrap_or_else(|| alloc::sync::Arc::new(SheetParts::new(sheet, &applies)));
+            let start = prepared.rules.len();
+            prepared.rule_index.append(&parts.main, start);
+            pseudo_index.append(&parts.pseudo, start);
+            prepared.distant_index.append(&parts.distant, start);
+            prepared.paint_index.append(&parts.paint, start);
+            prepared.hide_index.append(&parts.hide, start);
+            prepared.rule_references.extend_from_slice(&parts.references);
+            let owner = if sheet.user_agent { RuleOwner::UserAgent } else { RuleOwner::Author(sheet.owner()) };
+            prepared.rule_owners.resize(start + parts.rules.len(), owner);
+            prepared.rules.extend(parts.rules.iter().enumerate().map(|(at, rule)| {
+                let mut rule = rule.clone();
+                rule.layer_index = rule.layer_name.as_ref()
+                    .and_then(|name| global_layer_order.iter().position(|existing| existing == name));
+                (rule, start + at)
+            }));
+            if new {
+                generates |= parts.generates;
+                prepared.has_utility_css |= parts.has_utility_css;
+                prepared.has_svg_paint |= parts.has_svg_paint;
+                prepared.definitions.extend_from_slice(&parts.definitions);
+                prepared.attr_features.extend(&parts.attr_features);
+                cache.0.insert(key, parts);
+            }
         }
+        for index in [&mut prepared.rule_index, &mut prepared.distant_index, &mut prepared.paint_index, &mut prepared.hide_index] {
+            index.finish();
+        }
+        prepared.pseudo_index = generates.then(|| {
+            pseudo_index.finish();
+            alloc::boxed::Box::new(pseudo_index)
+        });
+        prepared
     }
 
     /// The custom properties whose computed value may differ between the lists.
@@ -437,7 +538,7 @@ impl PreparedStylesheets {
                 // Of the ancestors only the paint is inherited here.
                 let indexes = [(&self.paint_index, 0), (&self.hide_index, 2)];
                 for (index, first) in indexes.into_iter().take(if id < start { 1 } else { 2 }) {
-                    index.candidates(*tag, attrs, true, &mut candidates);
+                    index.candidates(*tag, attrs, &mut candidates);
                     for &key in &candidates {
                         let item = index.selectors[key];
                         let (rule, order) = &self.rules[item.rule];
@@ -522,142 +623,133 @@ impl PreparedStylesheets {
 }
 
 impl RuleIndex {
-    /// Build the rule index from the collected rules.
     fn build(all_rules: &[(&Rule, usize)], pseudo: bool) -> Self {
-        Self::build_matching(all_rules, |_| true, |selector| selector.pseudo_element().is_some() == pseudo)
+        let mut index = Self::default();
+        for (at, (rule, _)) in all_rules.iter().enumerate() {
+            index.add(at, rule, |selector| selector.pseudo_element().is_some() == pseudo);
+        }
+        index.finish();
+        index
     }
 
-    fn build_matching(
-        all_rules: &[(&Rule, usize)],
-        relevant: impl Fn(usize) -> bool,
-        wanted: impl Fn(&Selector) -> bool,
-    ) -> Self {
-        const EMPTY_VEC: Vec<usize> = Vec::new();
-        let mut idx = RuleIndex {
-            by_tag: [EMPTY_VEC; TAG_COUNT],
-            by_id: BTreeMap::new(),
-            by_class: BTreeMap::new(),
-            by_attribute: BTreeMap::new(),
-            by_value: BTreeMap::new(),
-            outside: Vec::new(),
-            wildcard: Vec::new(),
-            selectors: Vec::new(),
-        };
-
-        for (rule_idx, (rule, _order)) in all_rules.iter().enumerate() {
-            if !rule.selectors.iter().any(&wanted) || !relevant(rule_idx) {
+    /// Match one required key per selector. A rule with a selector
+    /// list still gets one entry for each alternative. For example
+    /// div.sports need only be checked for nodes with class sports.
+    fn add(&mut self, rule_idx: usize, rule: &Rule, wanted: impl Fn(&Selector) -> bool) {
+        if !rule.selectors.iter().any(&wanted) {
+            return;
+        }
+        let sets_content = rule.declarations.iter().any(|d| matches!(d.property, Property::Content));
+        let mut phases = 0;
+        for decl in rule.declarations.iter() {
+            phases |= if decl.important { IMPORTANT } else { NORMAL };
+            if matches!(decl.property, Property::CustomProperty(_)) {
+                phases |= if decl.important { CUSTOM_IMPORTANT } else { CUSTOM_NORMAL };
+            }
+            if is_basis(&decl.property) {
+                phases |= if decl.important { BASIS_IMPORTANT } else { BASIS_NORMAL };
+            }
+        }
+        for (branch, selector) in rule.selectors.iter().enumerate() {
+            if !wanted(selector) {
                 continue;
             }
-            // Match one required key per selector. A rule with a selector
-            // list still gets one entry for each alternative. For example
-            // div.sports need only be checked for nodes with class sports.
-            let sets_content =
-                rule.declarations.iter().any(|d| matches!(d.property, Property::Content));
-            let mut phases = 0;
-            for decl in rule.declarations.iter() {
-                phases |= if decl.important { IMPORTANT } else { NORMAL };
-                if matches!(decl.property, Property::CustomProperty(_)) {
-                    phases |= if decl.important {
-                        CUSTOM_IMPORTANT
-                    } else {
-                        CUSTOM_NORMAL
-                    };
-                }
-                if is_basis(&decl.property) {
-                    phases |= if decl.important { BASIS_IMPORTANT } else { BASIS_NORMAL };
-                }
+            let key = self.selectors.len();
+            self.selectors.push(IndexedSelector {
+                rule: rule_idx,
+                branch,
+                specificity: selector.specificity(),
+                sets_content,
+                phases,
+            });
+            // The parts next to `::slotted()` belong to the slot.
+            let slotted = |leaf: &&SimpleSelector| {
+                leaf.pseudo_classes.iter().any(|class| matches!(class, PseudoClass::Slotted(_)))
+            };
+            if let Some(hash) = leaf_simple(selector).filter(|leaf| !slotted(leaf)).and_then(required_key) {
+                self.keyed.push((hash, key as u32));
+                continue;
             }
-            for (branch, selector) in rule.selectors.iter().enumerate() {
-                if !wanted(selector) {
-                    continue;
-                }
-                let key = idx.selectors.len();
-                idx.selectors.push(IndexedSelector {
-                    rule: rule_idx,
-                    branch,
-                    specificity: selector.specificity(),
-                    sets_content,
-                    phases,
-                });
-                // The parts next to `::slotted()` belong to the slot.
-                let slotted = |leaf: &&SimpleSelector| {
-                    leaf.pseudo_classes.iter().any(|class| matches!(class, PseudoClass::Slotted(_)))
-                };
-                if let Some(leaf) = leaf_simple(selector).filter(|leaf| !slotted(leaf)) {
-                    // Class and ID values are case-sensitive. Only HTML
-                    // attribute names use the folded-key lookup.
-                    if let Some(id) = &leaf.id {
-                        idx.by_id.entry(id.clone()).or_default().push(key);
-                        continue;
-                    }
-                    if let Some(class) = leaf.classes.first() {
-                        idx.by_class.entry(class.clone()).or_default().push(key);
-                        continue;
-                    }
-                    if let Some((attr, value)) = leaf.attrs.iter().find_map(|attr| {
-                        Some((attr, attr.value.as_ref().filter(|_| attr.op == AttrOp::Exact)?))
-                    }) {
-                        let values = idx.by_value.entry(attr.name.to_ascii_lowercase()).or_default();
-                        push_keyed(values, value, key);
-                        continue;
-                    }
-                    if let Some(attr) = leaf.attrs.first() {
-                        push_keyed(&mut idx.by_attribute, &attr.name, key);
-                        continue;
-                    }
-                    if let Some(tag) = leaf.tag.and_then(|tag| idx.by_tag.get_mut(tag as usize)) {
-                        tag.push(key);
-                        continue;
-                    }
-                }
-                let outside = leaf_simple(selector).is_some_and(|leaf| {
-                    leaf.pseudo_classes.iter().any(|class| matches!(class,
-                        PseudoClass::Host | PseudoClass::HostMatches(_) | PseudoClass::Slotted(_)))
-                });
-                if outside { idx.outside.push(key) } else { idx.wildcard.push(key) }
-            }
+            let outside = leaf_simple(selector).is_some_and(|leaf| {
+                leaf.pseudo_classes.iter().any(|class| matches!(class,
+                    PseudoClass::Host | PseudoClass::HostMatches(_) | PseudoClass::Slotted(_)))
+            });
+            if outside { self.outside.push(key) } else { self.wildcard.push(key) }
         }
-        idx
     }
 
-    fn candidates(
-        &self,
-        tag: Tag,
-        attrs: &[crate::dom::Attr],
-        outside: bool,
-        buf: &mut Vec<usize>,
-    ) {
-        buf.clear();
-        let mut append = |indices: &[usize]| buf.extend_from_slice(indices);
-        if let Some(indices) = self.by_tag.get(tag as usize) {
-            append(indices);
+    /// Append the unfinished index of rules that start at `first` here.
+    fn append(&mut self, part: &Self, first: usize) {
+        let base = self.selectors.len();
+        self.selectors.extend(part.selectors.iter().map(|item| IndexedSelector { rule: item.rule + first, ..*item }));
+        self.keyed.extend(part.keyed.iter().map(|&(hash, key)| (hash, key + base as u32)));
+        self.outside.extend(part.outside.iter().map(|key| key + base));
+        self.wildcard.extend(part.wildcard.iter().map(|key| key + base));
+    }
+
+    fn finish(&mut self) {
+        self.keyed.sort_unstable();
+        self.starts = Vec::with_capacity((1 << GROUP_BITS) + 1);
+        for (at, (hash, _)) in self.keyed.iter().enumerate() {
+            let group = (hash >> (64 - GROUP_BITS)) as usize;
+            while self.starts.len() <= group {
+                self.starts.push(at as u32);
+            }
         }
+        self.starts.resize((1 << GROUP_BITS) + 1, self.keyed.len() as u32);
+    }
+
+    /// The selectors that require something the element has.
+    fn keyed_candidates(&self, tag: Tag, attrs: &[crate::dom::Attr], buf: &mut Vec<usize>) {
+        buf.clear();
+        if self.keyed.is_empty() {
+            return;
+        }
+        let mut append = |hash: u64| {
+            let group = (hash >> (64 - GROUP_BITS)) as usize;
+            let entries = &self.keyed[self.starts[group] as usize..self.starts[group + 1] as usize];
+            let first = entries.partition_point(|entry| entry.0 < hash);
+            buf.extend(entries[first..].iter().take_while(|entry| entry.0 == hash).map(|entry| entry.1 as usize));
+        };
+        append(mix(BY_TAG, tag as u64));
         for attr in attrs {
             if attr.name.eq_ignore_ascii_case("id") {
-                if let Some(indices) = self.by_id.get(&attr.value) {
-                    append(indices);
-                }
+                append(mix_text(BY_ID, &attr.value));
             } else if attr.name.eq_ignore_ascii_case("class") {
                 for class in attr.value.split_ascii_whitespace() {
-                    if let Some(indices) = self.by_class.get(class) {
-                        append(indices);
-                    }
+                    append(mix_text(BY_CLASS, class));
                 }
             }
-            if let Some(indices) = keyed_bucket(&self.by_attribute, &attr.name) {
-                append(indices);
-            }
-            if let Some(indices) = keyed_bucket(&self.by_value, &attr.name)
-                .and_then(|values| keyed_bucket(values, &attr.value))
-            {
-                append(indices);
-            }
-        }
-        append(&self.wildcard);
-        if outside {
-            append(&self.outside);
+            append(mix_folded(BY_ATTRIBUTE, &attr.name));
+            append(mix_folded(mix_folded(BY_VALUE, &attr.name), &attr.value));
         }
     }
+
+    fn candidates(&self, tag: Tag, attrs: &[crate::dom::Attr], buf: &mut Vec<usize>) {
+        self.keyed_candidates(tag, attrs, buf);
+        buf.extend_from_slice(&self.wildcard);
+        buf.extend_from_slice(&self.outside);
+    }
+}
+
+fn required_key(leaf: &SimpleSelector) -> Option<u64> {
+    // Class and ID values are case-sensitive. Only HTML
+    // attribute names use the folded-key lookup.
+    if let Some(id) = &leaf.id {
+        return Some(mix_text(BY_ID, id));
+    }
+    if let Some(class) = leaf.classes.first() {
+        return Some(mix_text(BY_CLASS, class));
+    }
+    if let Some((attr, value)) = leaf.attrs.iter().find_map(|attr| {
+        Some((attr, attr.value.as_ref().filter(|_| attr.op == AttrOp::Exact)?))
+    }) {
+        return Some(mix_folded(mix_folded(BY_VALUE, &attr.name), value));
+    }
+    if let Some(attr) = leaf.attrs.first() {
+        return Some(mix_folded(BY_ATTRIBUTE, &attr.name));
+    }
+    leaf.tag.map(|tag| mix(BY_TAG, tag as u64))
 }
 
 /// Keep the strongest matching selector per rule. Slots are reused across
@@ -946,26 +1038,6 @@ fn leaf_simple(sel: &Selector) -> Option<&SimpleSelector> {
         | Selector::AdjacentSibling(_, leaf)
         | Selector::GeneralSibling(_, leaf) => Some(leaf),
         Selector::Universal => None,
-    }
-}
-
-/// Push `value` into the keyed bucket list.
-fn push_keyed(buckets: &mut BTreeMap<String, Vec<usize>>, key: &str, value: usize) {
-    buckets
-        .entry(key.to_ascii_lowercase())
-        .or_default()
-        .push(value);
-}
-
-#[inline]
-fn keyed_bucket<'a, T>(buckets: &'a BTreeMap<String, T>, key: &str) -> Option<&'a T> {
-    if buckets.is_empty() {
-        return None;
-    }
-    if key.bytes().any(|b| b.is_ascii_uppercase()) {
-        buckets.get(key.to_ascii_lowercase().as_str())
-    } else {
-        buckets.get(key)
     }
 }
 
