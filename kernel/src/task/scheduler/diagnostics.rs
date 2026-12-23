@@ -47,7 +47,6 @@ pub struct ThreadInfo {
 
 /// List all live threads (lock-free heap allocation pattern).
 pub fn list_threads() -> Vec<ThreadInfo> {
-    const MAX_SNAP: usize = 256;
     struct ThreadSnap {
         tid: u32,
         priority: u8,
@@ -69,34 +68,16 @@ pub fn list_threads() -> Vec<ThreadInfo> {
         parent_tid: u32,
         pd_shared: bool,
     }
-    let mut buf = [const {
-        ThreadSnap {
-            tid: 0,
-            priority: 0,
-            state: 0,
-            arch_mode: 0,
-            created_ticks: 0,
-            cpu_ticks: 0,
-            io_read_bytes: 0,
-            io_write_bytes: 0,
-            net_tx_bytes: 0,
-            net_rx_bytes: 0,
-            user_pages: 0,
-            name: [0; 32],
-            name_len: 0,
-            args: [0; 256],
-            args_len: 0,
-            uid: 0,
-            gid: 0,
-            parent_tid: 0,
-            pd_shared: false,
-        }
-    }; MAX_SNAP];
-    let mut count = 0;
-
-    {
+    // Memory is reserved before taking the lock, nothing may allocate under it.
+    let mut buf: Vec<ThreadSnap> = Vec::new();
+    loop {
+        let needed = SCHEDULER.lock().as_ref().map_or(0, |sched| sched.threads.len());
+        buf.reserve(needed + 16);
         let guard = SCHEDULER.lock();
         if let Some(sched) = guard.as_ref() {
+            if sched.threads.len() > buf.capacity() {
+                continue; // many threads started in between
+            }
             let online_cpus = crate::arch::hal::cpu_count().min(super::MAX_CPUS);
             for thread in &sched.threads {
                 if thread.tid == 0 {
@@ -112,9 +93,6 @@ pub fn list_threads() -> Vec<ThreadInfo> {
                 if name_str.is_empty() {
                     continue;
                 }
-                if count >= MAX_SNAP {
-                    break;
-                }
                 let state_num = match thread.state.get() {
                     ThreadState::Ready | ThreadState::Running | ThreadState::Blocked if thread.linux_stopped => 4,
                     ThreadState::Ready => 0u8,
@@ -129,7 +107,7 @@ pub fn list_threads() -> Vec<ThreadInfo> {
                 let args_len = thread.args.iter().position(|&b| b == 0).unwrap_or(256);
                 let mut args_buf = [0u8; 256];
                 args_buf[..args_len].copy_from_slice(&thread.args[..args_len]);
-                buf[count] = ThreadSnap {
+                buf.push(ThreadSnap {
                     tid: thread.tid,
                     priority: thread.priority,
                     state: state_num,
@@ -149,15 +127,14 @@ pub fn list_threads() -> Vec<ThreadInfo> {
                     gid: thread.gid,
                     parent_tid: thread.parent_tid,
                     pd_shared: thread.pd_shared,
-                };
-                count += 1;
+                });
             }
         }
+        break;
     }
 
-    let mut result = Vec::with_capacity(count);
-    for i in 0..count {
-        let snap = &buf[i];
+    let mut result = Vec::with_capacity(buf.len());
+    for snap in &buf {
         result.push(ThreadInfo {
             tid: snap.tid,
             priority: snap.priority,
