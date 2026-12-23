@@ -79,7 +79,8 @@ fn extract(config: &LxeConfig, data: &[u8]) -> Result<()> {
     // Do not follow pre-existing symlinks, including parent directories.
     crate::vendor_archive::visit(data, |rel, file, input| {
         let path = linux_path_in_rootfs(&config.rootfs, &format!("/{rel}"));
-        if path.len() > 245 || file.size > u32::MAX as u64 {
+        // Native file calls cut longer paths off without an error.
+        if path.len() > 255 || file.size > u32::MAX as u64 {
             return None;
         }
         let mut parent = config.rootfs.clone();
@@ -99,7 +100,8 @@ fn extract(config: &LxeConfig, data: &[u8]) -> Result<()> {
         if file.typeflag == b'5' {
             return Some(());
         }
-        let temp = Staged(format!("{path}.lxe-tmp"));
+        // One short name for all files: a suffix would not fit after some paths.
+        let temp = Staged(format!("{}/.vendor.lxe-tmp", config.rootfs));
         if path_is_symlink(&temp.0) {
             return None;
         }
