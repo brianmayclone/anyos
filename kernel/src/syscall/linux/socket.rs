@@ -276,7 +276,7 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             };
             match entry.state {
                 LinuxSocketState::TcpConnected { .. } => return linux_err(EISCONN),
-                LinuxSocketState::TcpConnecting { .. } => return linux_err(EALREADY),
+                LinuxSocketState::TcpConnecting { .. } => return blocking::connect_again(socket_id, &entry, fd_nonblock(fd)),
                 LinuxSocketState::TcpConnectFailed { errno } => {
                     let _ = socket_set_state(socket_id, LinuxSocketState::New);
                     return linux_err(errno);
@@ -330,7 +330,7 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             };
             match entry.state {
                 LinuxSocketState::TcpConnectedV6 { .. } => return linux_err(EISCONN),
-                LinuxSocketState::TcpConnectingV6 { .. } => return linux_err(EALREADY),
+                LinuxSocketState::TcpConnectingV6 { .. } => return blocking::connect_again(socket_id, &entry, fd_nonblock(fd)),
                 LinuxSocketState::TcpConnectFailed { errno } => {
                     let _ = socket_set_state(socket_id, LinuxSocketState::New);
                     return linux_err(errno);

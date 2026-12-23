@@ -130,7 +130,30 @@ static void stream(int fd, int peer) {
     free(many);
 }
 
+/* Without poll(), a program repeats connect() until it reports the result. */
+static void repeat_connect(void) {
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t size = sizeof address;
+    int server = socket(AF_INET, SOCK_STREAM, 0);
+    check(bind(server, (void *)&address, size) == 0 && getsockname(server, (void *)&address, &size) == 0,
+          "connect", "server");
+    for (int listening = 0; listening < 2; listening++) {
+        if (listening) check(listen(server, 1) == 0, "connect", "listen");
+        int client = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK, 0), result;
+        long start = ms();
+        while ((result = connect(client, (void *)&address, size)) == -1
+               && (errno == EINPROGRESS || errno == EALREADY) && ms() - start < 3000) usleep(20000);
+        if (listening) {
+            check(result == 0, "connect", "repeated call reports success");
+            check(connect(client, (void *)&address, size) == -1 && errno == EISCONN, "connect", "already connected");
+        } else check(result == -1 && errno == ECONNREFUSED, "connect", "repeated call reports the error");
+        close(client);
+    }
+    close(server);
+}
+
 int main(void) {
+    repeat_connect();
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     socklen_t size = sizeof address;
     int server = socket(AF_INET, SOCK_STREAM, 0), client = socket(AF_INET, SOCK_STREAM, 0), pair[2];

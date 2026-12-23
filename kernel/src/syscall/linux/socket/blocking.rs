@@ -43,6 +43,27 @@ pub(super) fn wait(
     }
 }
 
+/// connect() on a socket that is already connecting. Programs without poll()
+/// repeat the call until it reports the result.
+pub(super) fn connect_again(id: u32, entry: &LinuxSocketEntry, nonblock: bool) -> u64 {
+    let mut result = Ok(false);
+    let waited = wait(id, entry, Side::Send, nonblock, || {
+        result = refresh_tcp_connect(id);
+        result != Ok(false)
+    });
+    match (result, waited) {
+        (Ok(true), _) => 0,
+        (Err(errno), _) => {
+            // The program learns the error here. It may connect again.
+            let _ = socket_set_state(id, LinuxSocketState::New);
+            linux_err(errno)
+        }
+        (_, Err(EAGAIN)) => linux_err(EALREADY),
+        (_, Err(errno)) => linux_err(errno),
+        (_, Ok(())) => linux_err(EALREADY),
+    }
+}
+
 /// Unix sockets block inside their channel. Only a time limit is new to it.
 pub(super) fn limit_pair(
     id: u32, entry: &LinuxSocketEntry, side: Side, nonblock: bool, channel: u32,
