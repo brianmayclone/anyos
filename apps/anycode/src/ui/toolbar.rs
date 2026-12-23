@@ -78,7 +78,7 @@ impl AppToolbar {
             list
         };
         let btn_build = left("hammer", t("Build"), tc.accent);
-        let run_config = dropdown(t("No run target"), 164, t("Active run configuration"));
+        let run_config = dropdown(t("No run target"), 216, t("Active run configuration"));
         let btn_run_config = left(
             "adjustments",
             t("Configure Run Profiles"),

@@ -77,6 +77,14 @@ pub enum Node {
     Text,
 }
 
+/// The compiler or interpreter of a task. A program that just runs has none.
+fn toolchain(task: &crate::logic::tasks::Task) -> String {
+    if task.toolchain == crate::logic::tasks::ToolchainKind::Executable {
+        return String::new();
+    }
+    anyos_std::i18n::tf("Toolchain: {} ({})", &[&task.toolchain_label(), &path::basename(&task.command)])
+}
+
 impl RunPanel {
     pub fn new() -> Self {
         let tc = ui::theme::colors();
@@ -281,13 +289,13 @@ impl RunPanel {
             self.run_config_label
                 .set_text(&anyos_std::i18n::tf("Run: {}", &[&t(&run_task.name)]));
             self.run_command_label.set_text(&run_task.display_label);
-            self.toolchain_label.set_text(&anyos_std::i18n::tf("Toolchain: {} ({})", &[&(run_task.toolchain_label()), &(path::basename(&run_task.command))]));
+            self.toolchain_label.set_text(&toolchain(run_task));
         } else {
             self.run_config_label.set_text(t("Select a run target"));
             if let Some(build_task) = task_mgr.selected_build() {
                 self.run_command_label
                     .set_text(&anyos_std::i18n::tf("Build: {}", &[&(build_task.display_label)]));
-                self.toolchain_label.set_text(&anyos_std::i18n::tf("Toolchain: {} ({})", &[&(build_task.toolchain_label()), &(path::basename(&build_task.command))]));
+                self.toolchain_label.set_text(&toolchain(build_task));
             } else {
                 self.run_command_label
                     .set_text(t("No runnable target detected."));
