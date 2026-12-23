@@ -152,8 +152,37 @@ static void loops(void) {
   [l runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.08]]; SAME(b->log, (@[@"first", @"second", @"soon", @"later"])); CHECK(CFGetRetainCount((__bridge CFTypeRef)b) == held); [l performBlock:^{ blocks++; }]; [l runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]]; CHECK(blocks == 2);
 }
 
+@interface Listener : NSObject <NSStreamDelegate> { @public NSMutableData *got; NSUInteger events; }
+@end
+@implementation Listener
+- (void)stream:(NSStream *)s handleEvent:(NSStreamEvent)e {
+  events |= e;
+  if (e == NSStreamEventHasBytesAvailable) { uint8_t b[4]; NSInteger n = [(NSInputStream *)s read:b maxLength:sizeof b]; if (n > 0) [got appendBytes:b length:(NSUInteger)n]; }
+}
+@end
+static void calendars(void) {
+  NSCalendar *c = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian]; c.timeZone = [NSTimeZone timeZoneWithName:@"Europe/Berlin"]; c.locale = [NSLocale localeWithLocaleIdentifier:@"de_DE"];
+  CHECK([NSCalendar calendarWithIdentifier:@"nothing"] == nil); SAME(c.calendarIdentifier, @"gregorian"); SAME(c.timeZone.name, @"Europe/Berlin"); CHECK([NSCalendar currentCalendar] != nil);
+  NSDateComponents *p = [[NSDateComponents alloc] init]; CHECK(p.year == NSDateComponentUndefined); p.year = 2026; p.month = 2; p.day = 28; p.hour = 23; NSDate *d = [c dateFromComponents:p]; CHECK(d.timeIntervalSince1970 == 1772316000);
+  NSDateComponents *q = [c components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay | NSCalendarUnitHour | NSCalendarUnitWeekday fromDate:d]; CHECK(q.year == 2026 && q.month == 2 && q.day == 28 && q.hour == 23 && q.weekday == 7); CHECK(q.minute == NSDateComponentUndefined);
+  NSDate *next = [c dateByAddingUnit:NSCalendarUnitDay value:1 toDate:d options:0]; CHECK([c component:NSCalendarUnitMonth fromDate:next] == 3 && [c component:NSCalendarUnitDay fromDate:next] == 1); CHECK([c rangeOfUnit:NSCalendarUnitDay inUnit:NSCalendarUnitMonth forDate:d].length == 28);
+  NSDate *summer = [c dateWithEra:1 year:2026 month:7 day:1 hour:12 minute:30 second:0 nanosecond:0]; q = [c components:NSCalendarUnitMonth | NSCalendarUnitDay | NSCalendarUnitHour fromDate:d toDate:summer options:0]; CHECK(q.month == 4 && q.day == 2 && q.hour == 13); CHECK([[c startOfDayForDate:summer] timeIntervalSince1970] == 1782856800);
+  CHECK([c isDate:d inSameDayAsDate:[d dateByAddingTimeInterval:-3600]] && ![c isDate:d inSameDayAsDate:next]); CHECK([c isDateInToday:[NSDate date]] && ![c isDateInTomorrow:[NSDate date]]); CHECK([c isDateInWeekend:d]); CHECK([c compareDate:d toDate:summer toUnitGranularity:NSCalendarUnitYear] == NSOrderedSame);
+  NSDate *noon = [c nextDateAfterDate:d matchingHour:12 minute:0 second:0 options:NSCalendarMatchNextTime]; CHECK([noon timeIntervalSinceDate:d] == 13 * 3600); SAME([c dateBySettingHour:8 minute:15 second:0 ofDate:summer options:0], [c dateWithEra:1 year:2026 month:7 day:1 hour:8 minute:15 second:0 nanosecond:0]);
+  SAME([c.monthSymbols objectAtIndex:2], @"M\u00e4rz"); CHECK(c.weekdaySymbols.count == 7); SAME([c.weekdaySymbols objectAtIndex:1], @"Montag"); NSCalendar *copy = [c copy]; SAME(copy, c); copy.firstWeekday = c.firstWeekday == 2 ? 1 : 2; CHECK(copy.firstWeekday != c.firstWeekday); CHECK(c.firstWeekday == 2);
+  NSDateComponents *same = [p copy]; SAME(same, p); same.day = 1; CHECK(![same isEqual:p]); p.month = 13; CHECK(![p isValidDateInCalendar:c]); p.calendar = c; SAME(p.calendar.calendarIdentifier, @"gregorian");
+}
+static void streams(void) {
+  uint8_t b[16]; NSInputStream *i = [NSInputStream inputStreamWithData:[@"hello" dataUsingEncoding:NSUTF8StringEncoding]]; CHECK(i.streamStatus == NSStreamStatusNotOpen); [i open]; CHECK(i.streamStatus == NSStreamStatusOpen && i.hasBytesAvailable); CHECK([i read:b maxLength:3] == 3 && !memcmp(b, "hel", 3)); CHECK([i read:b maxLength:16] == 2 && [i read:b maxLength:16] == 0); CHECK(i.streamStatus == NSStreamStatusAtEnd); [i close]; CHECK(i.streamStatus == NSStreamStatusClosed);
+  NSOutputStream *o = [NSOutputStream outputStreamToMemory]; [o open]; CHECK([o write:(const uint8_t *)"abc" maxLength:3] == 3); SAME([o propertyForKey:NSStreamDataWrittenToMemoryStreamKey], [@"abc" dataUsingEncoding:NSUTF8StringEncoding]); CHECK(o.delegate == (id)o);
+  NSString *path = [NSString stringWithFormat:@"/tmp/mxe-stream-%d", getpid()]; for (int n = 0; n < 2; n++) { o = [NSOutputStream outputStreamToFileAtPath:path append:n]; [o open]; CHECK([o write:(const uint8_t *)"line" maxLength:4] == 4); [o close]; }
+  i = [NSInputStream inputStreamWithFileAtPath:path]; [i open]; CHECK([i read:b maxLength:16] == 8 && !memcmp(b, "lineline", 8)); [i close]; unlink([path UTF8String]); i = [NSInputStream inputStreamWithFileAtPath:path]; [i open]; CHECK(i.streamStatus == NSStreamStatusError); SAME(i.streamError.domain, NSPOSIXErrorDomain); CHECK(i.streamError.code == 2);
+  Listener *l = [[Listener alloc] init]; l->got = [NSMutableData data]; [NSStream getBoundStreamsWithBufferSize:64 inputStream:&i outputStream:&o]; i.delegate = l; CHECK(i.delegate == l); [i scheduleInRunLoop:[NSRunLoop currentRunLoop] forMode:NSDefaultRunLoopMode]; [i open]; [o open]; CHECK([o write:(const uint8_t *)"through" maxLength:7] == 7); [o close];
+  NSDate *end = [NSDate dateWithTimeIntervalSinceNow:3]; while (!(l->events & NSStreamEventEndEncountered) && end.timeIntervalSinceNow > 0) [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]]; SAME(l->got, [@"through" dataUsingEncoding:NSUTF8StringEncoding]); CHECK(l->events == (NSStreamEventOpenCompleted | NSStreamEventHasBytesAvailable | NSStreamEventEndEncountered)); [i close];
+}
+
 int main(void) {
   setvbuf(stdout, NULL, _IONBF, 0);
-  @autoreleasepool { strings(); puts("strings"); collections(); puts("collections"); values(); puts("values"); objects(); puts("objects"); run_loop(); puts("run loop"); places(); puts("places"); loops(); }
+  @autoreleasepool { strings(); puts("strings"); collections(); puts("collections"); values(); puts("values"); objects(); puts("objects"); run_loop(); puts("run loop"); places(); puts("places"); loops(); puts("loops"); calendars(); puts("calendars"); streams(); }
   printf("foundation: %d checks, %d failures\n", passed + failed, failed); return failed != 0;
 }
