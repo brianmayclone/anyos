@@ -49,10 +49,12 @@ if(MXE_READY)
   find_program(MXE_NM llvm-nm)
   set(MXE_ROOT "${SYSROOT_DIR}/System/mxe/root")
   set(MXE_LIBRARIES "${MXE_ROOT}/usr/lib/libc++.1.dylib" "${MXE_ROOT}/usr/lib/libc++abi.dylib"
-                    "${MXE_ROOT}/usr/lib/system/libunwind.dylib")
+                    "${MXE_ROOT}/usr/lib/libobjc.A.dylib" "${MXE_ROOT}/usr/lib/system/libunwind.dylib"
+                    "${MXE_ROOT}/usr/lib/system/libsystem_blocks.dylib")
   if(MXE_CLANG AND MXE_LINKER AND MXE_NM)
     set(MXE_LLVM "${CMAKE_SOURCE_DIR}/third_party/llvm-runtimes")
     file(GLOB_RECURSE MXE_LIBRARY_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/system/mxe/include/*.h"
+         "${CMAKE_SOURCE_DIR}/system/mxe/objc/*"
          "${MXE_LLVM}/*.cpp" "${MXE_LLVM}/*.c" "${MXE_LLVM}/*.S" "${MXE_LLVM}/*.h" "${MXE_LLVM}/*.hpp")
     add_custom_command(
       OUTPUT ${MXE_LIBRARIES}
@@ -60,13 +62,13 @@ if(MXE_READY)
               "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/system/mxe/libraries.py"
               "${MXE_LLVM}" "${CMAKE_BINARY_DIR}/mxe-libraries" "${MXE_ROOT}"
       DEPENDS ${MXE_LIBRARY_FILES} "${CMAKE_SOURCE_DIR}/system/mxe/libraries.py"
-      COMMENT "Building the C++ libraries for macOS programs"
+      COMMENT "Building the C++ and Objective-C libraries for macOS programs"
       VERBATIM
     )
     add_custom_target(mxe-libraries DEPENDS ${MXE_LIBRARIES})
     list(APPEND RUST_USER_BINS ${MXE_LIBRARIES})
   else()
-    message(STATUS "MXE: no C++ libraries for macOS programs, missing: clang, ld64.lld or llvm-nm")
+    message(STATUS "MXE: no libraries for macOS programs, missing: clang, ld64.lld or llvm-nm")
     file(REMOVE ${MXE_LIBRARIES})
   endif()
 elseif(EXISTS "${MXE_HOST}")

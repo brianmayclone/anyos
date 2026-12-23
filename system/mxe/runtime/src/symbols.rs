@@ -269,6 +269,7 @@ fn own(t: &mut Table) {
         "_dyld_get_image_vmaddr_slide" => api::image_slide, "_NSGetExecutablePath" => api::executable_path,
         "_dyld_find_unwind_sections" => api::find_unwind_sections,
         "_dyld_register_func_for_add_image" => api::on_add_image,
+        "_mxe_register_func_for_start_image" => api::on_start_image,
         "_dyld_register_func_for_remove_image" => misc::none,
     }
     variables! { t:
@@ -293,11 +294,14 @@ extern "C" {
     fn keep_registers();
 }
 
-/// libSystem contains the unwinder. It is a library of its own in MXE.
-pub fn is_unwinder(name: &str) -> bool {
-    ["__Unwind_", "_unw_", "___register_frame", "___deregister_frame"].iter().any(|p| name.starts_with(p))
+/// Parts of libSystem that are libraries of their own in MXE.
+pub fn part_of_system(name: &str) -> Option<&'static str> {
+    const PARTS: [(&str, &[&str]); 2] = [
+        ("/usr/lib/system/libunwind.dylib", &["__Unwind_", "_unw_", "___register_frame", "___deregister_frame"]),
+        ("/usr/lib/system/libsystem_blocks.dylib", &["__Block_", "__NSConcrete", "_Block_size"]),
+    ];
+    PARTS.iter().find(|(_, names)| names.iter().any(|n| name.starts_with(n))).map(|(path, _)| *path)
 }
-pub const UNWINDER: &str = "/usr/lib/system/libunwind.dylib";
 
 /// Looks up a name as it appears in the symbol table, with its underscore.
 pub fn find(name: &str) -> Option<usize> {

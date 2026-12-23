@@ -46,7 +46,12 @@ pub struct Dyld {
     trap_page: (usize, usize),
     /// Functions of the program that want to know about new images.
     on_add: Vec<AddImage>,
+    /// Called for each image right before its constructors.
+    on_start: Option<AddImage>,
     announced: usize,
+    /// First class that no library provides. A program cannot do without it:
+    /// its own classes may be derived from it.
+    missing_class: Option<String>,
 }
 
 type AddImage = unsafe extern "C" fn(usize, usize);
@@ -96,6 +101,9 @@ pub fn start(path: &str) -> Result<Start, Fail> {
     let mut dyld = lock();
     dyld.main_dir = dirname(path).to_string();
     let main = dyld.load(path)?;
+    if let Some(class) = &dyld.missing_class {
+        return Err(format!("this program needs a class that is not available yet: {class}"));
+    }
     let loaded = &dyld.images[main];
     if loaded.image.filetype != Image::EXECUTE {
         return Err("not a program".into());
@@ -263,10 +271,10 @@ impl Dyld {
     }
 
     fn bind(&mut self, index: usize, bind: &Bind) -> usize {
-        if symbols::is_unwinder(bind.name) {
+        if let Some(part) = symbols::part_of_system(bind.name) {
             // Loaded with the first program that needs it, then found below.
-            if let Err(e) = self.library(symbols::UNWINDER, "") {
-                debug!("{}: {e}", symbols::UNWINDER);
+            if let Err(e) = self.library(part, "") {
+                debug!("{part}: {e}");
             }
         }
         let found = match bind.ordinal {
@@ -288,6 +296,10 @@ impl Dyld {
                     _ => "",
                 };
                 debug!("missing {} from {library}", bind.name);
+                if let Some(class) = bind.name.strip_prefix("_OBJC_CLASS_$_") {
+                    let framework = library.rsplit('/').next().unwrap_or(library);
+                    self.missing_class.get_or_insert_with(|| format!("{class} ({framework})"));
+                }
                 self.trap(bind.name, library)
             }
         }
@@ -295,17 +307,15 @@ impl Dyld {
 
     fn provided(&self, provider: Provider, name: &str, depth: u32) -> Option<usize> {
         match provider {
-            Provider::Host => symbols::find(name).or_else(|| self.unwinder(name)),
+            Provider::Host => symbols::find(name).or_else(|| self.part(name)),
             Provider::Image(i) => self.export(i, name, depth),
             Provider::Missing => None,
         }
     }
 
-    fn unwinder(&self, name: &str) -> Option<usize> {
-        if !symbols::is_unwinder(name) {
-            return None;
-        }
-        let index = self.images.iter().position(|l| l.path.to_bytes().ends_with(symbols::UNWINDER.as_bytes()))?;
+    fn part(&self, name: &str) -> Option<usize> {
+        let path = symbols::part_of_system(name)?;
+        let index = self.images.iter().position(|l| l.path.to_bytes().ends_with(path.as_bytes()))?;
         self.export(index, name, 0)
     }
 
@@ -461,6 +471,12 @@ fn map(image: &Image, file: &std::fs::File, slice: u64, low: u64, size: usize) -
     Ok(slide)
 }
 
+enum Step {
+    /// The constructors that follow belong to this image.
+    Image(usize, usize),
+    Run(usize),
+}
+
 /// Runs constructors of all new images, dependencies first.
 pub fn run_initializers() {
     fn visit(dyld: &mut Dyld, index: usize, order: &mut Vec<usize>) {
@@ -482,15 +498,16 @@ pub fn run_initializers() {
     let mut functions = Vec::new();
     for i in order {
         let loaded = &dyld.images[i];
+        functions.push(Step::Image(loaded.header, loaded.slide));
         for s in &loaded.image.sections {
             let (at, size) = (loaded.section_addr(s), s.size as usize);
             match s.kind() {
                 Section::MOD_INIT_POINTERS => functions.extend(
-                    (0..size / 8).map(|n| unsafe { ((at + n * 8) as *const usize).read_unaligned() }),
+                    (0..size / 8).map(|n| Step::Run(unsafe { ((at + n * 8) as *const usize).read_unaligned() })),
                 ),
-                Section::INIT_OFFSETS => functions.extend((0..size / 4).map(|n| unsafe {
+                Section::INIT_OFFSETS => functions.extend((0..size / 4).map(|n| Step::Run(unsafe {
                     loaded.header + ((at + n * 4) as *const u32).read_unaligned() as usize
-                })),
+                }))),
                 _ => {}
             }
         }
@@ -506,7 +523,17 @@ pub fn run_initializers() {
     extern "C" {
         static environ: *const *const c_char;
     }
-    for f in functions {
+    for step in functions {
+        let f = match step {
+            Step::Run(f) => f,
+            Step::Image(header, slide) => {
+                let listener = lock().on_start;
+                if let Some(f) = listener {
+                    unsafe { f(header, slide) };
+                }
+                continue;
+            }
+        };
         type Init = unsafe extern "C" fn(c_int, *const *const c_char, *const *const c_char, *const *const c_char);
         unsafe {
             let v = &*crate::entry::vectors();
@@ -615,6 +642,11 @@ pub mod api {
         let known: Vec<_> = dyld.images[..dyld.announced].iter().map(|l| (l.header, l.slide)).collect();
         drop(dyld);
         known.into_iter().for_each(|(header, slide)| f(header, slide));
+    }
+
+    /// For the Objective-C runtime, which runs `+load` methods at this time.
+    pub unsafe extern "C" fn on_start_image(f: AddImage) {
+        lock().on_start = Some(f);
     }
 
     #[repr(C)]

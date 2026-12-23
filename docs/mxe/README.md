@@ -13,14 +13,15 @@ tracked in issue #2224.
 | jq, ripgrep, fd, bat (x86-64) | run in an anyOS guest |
 | GitHub CLI (x86-64) | starts, network access needs CoreFoundation and Security |
 | C++ library, exceptions (libc++, libc++abi, libunwind) | the C++ test passes in the guest, no larger program uses them yet |
-| Objective-C, frameworks, windows | missing |
+| Objective-C runtime, ARC, blocks | the Objective-C test passes in the guest, every function that six larger applications import is there |
+| Frameworks (Foundation, AppKit and others), windows | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
 | Installer packages (`.pkg`), ARM64 programs | missing; ARM64 will be translated on the x86-64 kernel |
 
 The image build includes MXE if Rust has the target
 `x86_64-unknown-linux-musl` (see below), and says so if it is missing.
-`-DANYOS_MXE_RUNTIME=OFF` leaves the runtime out. The C++ libraries also
+`-DANYOS_MXE_RUNTIME=OFF` leaves the runtime out. The C++ and Objective-C libraries also
 need `clang`, `ld64.lld` and `llvm-nm`. In a terminal,
 `mxe run PROGRAM [ARGUMENT...]` starts a program.
 
@@ -75,10 +76,6 @@ again. They differ from Linux programs in three points:
 
 `tests/mxe/access.c` tries to get around these rules as an ordinary user.
 
-Known differences of that interface, seen by the test in the guest:
-`F_SETFL` ignores `O_APPEND`, `F_SETLK` does not lock, and `wait4` can discard
-a pending `SIGCHLD`. The interface test reports them as failures.
-
 ## Parts
 
 - `libs/libmacho`: bounds-checked reader for Mach-O files, without unsafe code.
@@ -91,6 +88,9 @@ a pending `SIGCHLD`. The interface test reports them as failures.
 - `system/mxe/libraries.py`: builds libunwind, libc++abi and libc++ from
   `third_party/llvm-runtimes` as Mach-O files for `/System/mxe/root`. The host
   loads libraries that programs name under `/usr/lib` and `/System` from there.
+- `system/mxe/objc`: Objective-C runtime and blocks, written for MXE after the
+  structures that Clang generates. `arc.mm` counts references in the first word
+  of an object, `messenger-x86_64.S` sends messages.
 - `bin/mxe`: command that starts, installs and removes programs.
 - `tests/mxe`: interface and access tests, built without an Apple SDK.
 
@@ -105,6 +105,7 @@ rustup target add x86_64-unknown-linux-musl
 sh tests/mxe/build.sh OUTPUT
 python3 system/mxe/libraries.py third_party/llvm-runtimes WORK ROOT --test tests/mxe OUTPUT
 MXE_ROOT=ROOT mxe-host OUTPUT/cxx
+MXE_ROOT=ROOT mxe-host OUTPUT/objc
 ```
 
 The host also runs on Linux: `mxe-host PROGRAM [ARGUMENT...]`. `MXE_DEBUG=1`
@@ -117,7 +118,8 @@ python3 tests/compat/mxe_guest.py --host MXE_HOST --tests OUTPUT \
 ```
 
 `MXE` is the flat binary of `bin/mxe`. Without `--command` the test uses only
-the Linux environment. `--root ROOT` adds the C++ test.
+the Linux environment. `--root ROOT` adds the C++ and
+Objective-C tests.
 
 `DMG_SAMPLES=FOLDER` makes the disk image test read local images as well: it
 checks their checksums and damages their metadata for 20 seconds each.

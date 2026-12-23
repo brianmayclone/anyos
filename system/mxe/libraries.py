@@ -28,6 +28,9 @@ filesystem/path fstream functional future hash ios ios.instantiations iostream l
 mutex_destructor new_handler new_helpers optional ostream print random random_shuffle regex ryu/d2fixed
 ryu/d2s ryu/f2s shared_mutex stdexcept string strstream system_error thread typeinfo valarray variant vector
 verbose_abort""".split()
+OBJC = [HERE / "objc" / s for s in (f"messenger-{ARCH}.S", "runtime.mm", "arc.mm")]
+
+OBJECTIVE = ["-fobjc-runtime=macosx-11", "-fno-objc-arc", "-fexceptions", "-fobjc-exceptions", "-fblocks"]
 
 # What CMake would find out about the target.
 SITE = """#pragma once
@@ -94,7 +97,7 @@ class Builder:
 
         def compile(source):
             out = folder / (source.name + ".o")
-            language = flags if source.suffix == ".cpp" else [f for f in flags if f != "-std=c++23"]
+            language = flags if source.suffix in (".cpp", ".mm") else [f for f in flags if f != "-std=c++23"]
             run("clang", *self.common, *language, "-c", source, "-o", out)
             return out
         # All errors are worth seeing, not only the first one.
@@ -117,7 +120,7 @@ class Builder:
         The unwinder is a part of libSystem too."""
         used = set(run("llvm-nm", "-u", "-j", *objects).split())
         own = set(run("llvm-nm", "-gU", "-j", *objects, *libraries).split())
-        own = {n for n in own if not n.startswith(("__Unwind_", "_unw_"))}
+        own = {n for n in own if not n.startswith(("__Unwind_", "_unw_", "__Block_", "__NSConcrete"))}
         used = sorted(n for n in used - own - {"___dso_handle"} if n.startswith("_"))
         stub = self.work / "libSystem.tbd"
         stub.write_text("--- !tapi-tbd\ntbd-version: 4\n" f"targets: [ {ARCH}-macos ]\n"
@@ -139,22 +142,32 @@ class Builder:
                            ["-D_LIBCPP_BUILDING_LIBRARY", "-DLIBCXX_BUILDING_LIBCXXABI",
                             "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES", "-I", llvm / "libcxx/src", "-I", llvm / "libc",
                             "-DLIBC_NAMESPACE=__llvm_libc_common_utils", "-faligned-allocation", *self.cxx])
-        system = self.libsystem(unwind + abi + cxx)
+        blocks = self.objects("blocks", [HERE / "objc/blocks.c"], self.system)
+        objc = self.objects("objc", OBJC, [*self.cxx, *OBJECTIVE, "-I", llvm / "libunwind/include"])
+        system = self.libsystem(unwind + abi + cxx + blocks + objc)
         self.link("/usr/lib/system/libunwind.dylib", unwind, system)
         abi = self.link("/usr/lib/libc++abi.dylib", abi, system)
-        self.link("/usr/lib/libc++.1.dylib", cxx, "-reexport_library", abi, system)
+        cxx = self.link("/usr/lib/libc++.1.dylib", cxx, "-reexport_library", abi, system)
+        self.link("/usr/lib/system/libsystem_blocks.dylib", blocks, system)
+        self.link("/usr/lib/libobjc.A.dylib", objc, "-syslibroot", self.root, cxx, system)
 
     def test(self, source, out):
-        flags = [*self.cxx, "-fexceptions"]
-        library, program = self.objects("test", [source / "cxx-library.cpp", source / "cxx.cpp"], flags)
-        cxx = self.root / "usr/lib/libc++.1.dylib"
-        system = self.libsystem([library, program], [cxx, self.root / "usr/lib/libc++abi.dylib"])
         out.mkdir(parents=True, exist_ok=True)
+        lib = self.root / "usr/lib"
+        cxx, abi, objc = lib / "libc++.1.dylib", lib / "libc++abi.dylib", lib / "libobjc.A.dylib"
+        flags = [*self.cxx, "-fexceptions"]
+        arc = [f for f in OBJECTIVE if f != "-fno-objc-arc"] + ["-fobjc-arc", "-fobjc-weak"]
         common = ["-arch", ARCH, "-platform_version", "macos", "11.0", "11.0", "-syslibroot", self.root]
+
+        library, program = self.objects("test", [source / "cxx-library.cpp", source / "cxx.cpp"], flags)
+        system = self.libsystem([library, program], [cxx, abi])
         run("ld64.lld", "-dylib", *common, "-install_name", "@rpath/libcxx-test.dylib", library, cxx, system,
             "-o", out / "libcxx-test.dylib")
         run("ld64.lld", *common, "-rpath", "@executable_path", program, out / "libcxx-test.dylib", cxx, system,
             "-o", out / "cxx")
+        parts = self.objects("test", [source / "objc-library.mm", source / "objc.mm"], [*flags, *arc])
+        system = self.libsystem(parts, [cxx, abi, objc])
+        run("ld64.lld", *common, "-ObjC", *parts, objc, cxx, system, "-o", out / "objc")
 
 
 if __name__ == "__main__":
