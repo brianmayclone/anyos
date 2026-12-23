@@ -191,3 +191,18 @@ SHOWN(NSImageScaling, imageScaling, setImageScaling, _scaling) SHOWN(NSImageAlig
 @implementation NSBundle (NSBundleImageExtension)
 - (NSImage *)imageForResource:(NSString *)n { if (![n length]) return nil; NSImage *i = file(self, n); if (!i) i = from_catalog(self, n); if (i && [[n stringByDeletingPathExtension] hasSuffix:@"Template"]) [i setTemplate:YES]; return i; }
 @end
+
+// ---- Pictures in the controls of the desktop
+NSData *picture_data(NSImage *i, NSSize most, NSColor *tint) {
+  NSSize s = [i size]; if (!i || s.width <= 0 || s.height <= 0) return nil; CGFloat k = display.scale / 100., f = fmin(1, fmin(fmin(most.width, 256 / k) / s.width, fmin(most.height, 256 / k) / s.height)); if (f <= 0) return nil;
+  int32_t w = MIN(256, MAX(1, (int)lround(s.width * f * k))), h = MIN(256, MAX(1, (int)lround(s.height * f * k))); NSMutableData *d = [NSMutableData dataWithLength:8 + (size_t)w * (size_t)h * 4]; int32_t *head = [d mutableBytes]; head[0] = w; head[1] = h; uint32_t *px = (uint32_t *)head + 2;
+  CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB(); CGContextRef c = CGBitmapContextCreate(px, (size_t)w, (size_t)h, 8, (size_t)w * 4, space, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little); CGColorSpaceRelease(space); if (!c) return nil; NSRect all = NSMakeRect(0, 0, w, h);
+  [NSGraphicsContext saveGraphicsState]; [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:NO]]; @try { [i drawInRect:all]; } @finally { [NSGraphicsContext restoreGraphicsState]; }
+  if ([i isTemplate]) { CGContextSetBlendMode(c, kCGBlendModeSourceIn); CGContextSetFillColorWithColor(c, [tint ? tint : [NSColor labelColor] CGColor]); CGContextFillRect(c, all); } CGContextRelease(c);
+  // The desktop keeps colours apart from alpha.
+  for (int n = 0; n < w * h; n++) { uint32_t p = px[n], a = p >> 24, o = a << 24; if (a == 0 || a == 255) { px[n] = a ? p : 0; continue; } for (int b = 0; b < 24; b += 8) { uint32_t v = ((p >> b & 255) * 255 + a / 2) / a; o |= MIN(v, 255u) << b; } px[n] = o; }
+  return d;
+}
+void control_picture(NSView *v, NSInteger column, NSInteger row, BOOL symbol, NSData *p) {
+  if (!v->_number) return; static const int32_t none[2]; int32_t head[3] = {(int32_t)column, (int32_t)row, symbol}; NSMutableData *d = [NSMutableData dataWithBytes:head length:sizeof head]; if (p) [d appendData:p]; else [d appendBytes:none length:sizeof none]; display_send(MESSAGE_PICTURE, v->_number, [d bytes], [d length]);
+}

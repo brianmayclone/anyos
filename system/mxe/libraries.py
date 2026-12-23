@@ -260,7 +260,7 @@ class Builder:
         run("ld64.lld", *common, *parts, text, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text]), "-o", out / "window")
         appkit = self.root / f"{FRAMEWORKS}/AppKit.framework/Versions/C/AppKit".lstrip("/")
         imageio = self.root / f"{FRAMEWORKS}/ImageIO.framework/Versions/A/ImageIO".lstrip("/")
-        for name in ("appkit", "nib", "table", "image"):
+        for name in ("appkit", "nib", "table", "image", "editor"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, appkit, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, appkit]), "-o", out / name)
         parts = self.objects("test", [source / "signals.c"], self.system)

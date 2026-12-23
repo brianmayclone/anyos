@@ -36,8 +36,10 @@ PASSED(NSControlStateValue, state, setState, _state, "state") PASSED(NSTextAlign
 @end
 @implementation NSTableHeaderCell
 @end
-@implementation NSButtonCell { @public NSString *_key; int _kind; }
-- (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _key = [[c decodeObjectForKey:@"NSKeyEquivalent"] copy]; _kind = [c decodeIntForKey:@"NSAuxButtonType"]; _bordered = (uint32_t)[c decodeIntForKey:@"NSButtonFlags"] >> 23 & 1; } return self; } - (void)dealloc { [_key release]; [super dealloc]; } KEEP(NSString *, keyEquivalent, setKeyEquivalent, _key)
+@implementation NSButtonCell { @public NSString *_key; int _kind; NSImage *_image, *_second; NSCellImagePosition _position; }
+static NSImage *image_in(NSCoder *c, NSString *k) { id i = [c decodeObjectForKey:k]; return [i isKindOfClass:[NSImage class]] ? i : nil; }
+- (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _key = [[c decodeObjectForKey:@"NSKeyEquivalent"] copy]; _kind = [c decodeIntForKey:@"NSAuxButtonType"]; uint32_t f = (uint32_t)[c decodeIntForKey:@"NSButtonFlags"]; _bordered = f >> 23 & 1; _image = [image_in(c, @"NSNormalImage") retain]; _second = [image_in(c, @"NSAlternateImage") retain];
+  BOOL start = f >> 20 & 1; _position = !(f >> 19 & 1) ? _image ? NSImageOnly : NSNoImage : f >> 22 & 1 ? NSImageOverlaps : f >> 21 & 1 ? start ? NSImageLeft : NSImageRight : start ? NSImageBelow : NSImageAbove; } return self; } - (void)dealloc { [_key release]; [_image release]; [_second release]; [super dealloc]; } KEEP(NSString *, keyEquivalent, setKeyEquivalent, _key)
 @end
 @implementation NSPopUpButtonCell { @public NSMenuItem *_chosen; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) _chosen = [c decodeObjectForKey:@"NSMenuItem"]; return self; }
@@ -56,10 +58,10 @@ PASSED(NSControlStateValue, state, setState, _state, "state") PASSED(NSTextAlign
 @implementation NSStepperCell
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _now = [c decodeDoubleForKey:@"NSValue"]; _least = [c decodeDoubleForKey:@"NSMinValue"]; _most = [c decodeDoubleForKey:@"NSMaxValue"]; _step = [c decodeDoubleForKey:@"NSIncrement"]; } return self; }
 @end
-@interface NSSegmentItem : NSObject { @public NSString *_label; double _width; NSInteger _tag; BOOL _disabled, _on; }
+@interface NSSegmentItem : NSObject { @public NSString *_label; NSImage *_image; double _width; NSInteger _tag; BOOL _disabled, _on; }
 @end
 @implementation NSSegmentItem
-- (id)initWithCoder:(NSCoder *)c { if ((self = [super init])) { _label = [[c decodeObjectForKey:@"NSSegmentItemLabel"] copy]; _width = [c decodeDoubleForKey:@"NSSegmentItemWidth"]; _tag = [c decodeIntegerForKey:@"NSSegmentItemTag"]; _disabled = [c decodeBoolForKey:@"NSSegmentItemDisabled"]; _on = [c decodeBoolForKey:@"NSSegmentItemSelected"]; } return self; } - (void)dealloc { [_label release]; [super dealloc]; }
+- (id)initWithCoder:(NSCoder *)c { if ((self = [super init])) { _label = [[c decodeObjectForKey:@"NSSegmentItemLabel"] copy]; _image = [image_in(c, @"NSSegmentItemImage") retain]; _width = [c decodeDoubleForKey:@"NSSegmentItemWidth"]; _tag = [c decodeIntegerForKey:@"NSSegmentItemTag"]; _disabled = [c decodeBoolForKey:@"NSSegmentItemDisabled"]; _on = [c decodeBoolForKey:@"NSSegmentItemSelected"]; } return self; } - (void)dealloc { [_label release]; [_image release]; [super dealloc]; }
 @end
 @interface NSSegmentedCell : NSActionCell { @public NSMutableArray *_parts; NSInteger _chosen; }
 @end
@@ -83,7 +85,7 @@ static char cell_key;
 @end
 @implementation NSButton (NSCells)
 + (Class)cellClass { return [NSButtonCell class]; }
-- (void)_adopt:(NSCell *)c { [super _adopt:c]; if (![c isKindOfClass:[NSButtonCell class]]) return; NSButtonCell *b = (NSButtonCell *)c; if (b->_kind >= 0) [self setButtonType:(NSButtonType)b->_kind]; [self setBordered:c->_bordered]; [self setTitle:[c stringValue]]; [self setState:c->_state]; if (b->_key) [self setKeyEquivalent:b->_key]; }
+- (void)_adopt:(NSCell *)c { [super _adopt:c]; if (![c isKindOfClass:[NSButtonCell class]]) return; NSButtonCell *b = (NSButtonCell *)c; if (b->_kind >= 0) [self setButtonType:(NSButtonType)b->_kind]; [self setBordered:c->_bordered]; [self setTitle:[c stringValue]]; if (b->_image) { [self setImagePosition:b->_position]; [self setAlternateImage:b->_second]; [self setImage:b->_image]; } [self setState:c->_state]; if (b->_key) [self setKeyEquivalent:b->_key]; }
 @end
 @implementation NSPopUpButton (NSCells)
 + (Class)cellClass { return [NSPopUpButtonCell class]; }
@@ -110,7 +112,10 @@ PLAIN(double, minValue, setMinValue, _least) PLAIN(double, maxValue, setMaxValue
 - (NSInteger)segmentCount { return (NSInteger)[_parts count]; } - (void)setSegmentCount:(NSInteger)n { while ((NSInteger)[_parts count] > MAX(0, n)) [_parts removeLastObject]; while ((NSInteger)[_parts count] < n) [_parts addObject:[[[NSSegmentItem alloc] init] autorelease]]; control_text(self, TEXT_TEXT, [self _startText]); }
 - (NSSegmentItem *)_at:(NSInteger)i { return i >= 0 && i < (NSInteger)[_parts count] ? [_parts objectAtIndex:(NSUInteger)i] : nil; }
 - (void)setLabel:(NSString *)l forSegment:(NSInteger)i { NSSegmentItem *s = [self _at:i]; if (!s) return; [s->_label autorelease]; s->_label = [l copy]; control_text(self, TEXT_TEXT, [self _startText]); } - (NSString *)labelForSegment:(NSInteger)i { NSSegmentItem *s = [self _at:i]; return s ? s->_label : nil; } - (void)setTag:(NSInteger)t forSegment:(NSInteger)i { NSSegmentItem *s = [self _at:i]; if (s) s->_tag = t; } - (NSInteger)tagForSegment:(NSInteger)i { NSSegmentItem *s = [self _at:i]; return s ? s->_tag : 0; }
-- (NSInteger)selectedSegment { return _chosen; } - (void)setSelectedSegment:(NSInteger)i { _chosen = i; [self _show]; } - (BOOL)isSelectedForSegment:(NSInteger)i { return i == _chosen; } - (void)setSelected:(BOOL)y forSegment:(NSInteger)i { if (y) [self setSelectedSegment:i]; else if (i == _chosen) [self setSelectedSegment:-1]; } - (void)setEnabled:(BOOL)y forSegment:(NSInteger)i { NSSegmentItem *s = [self _at:i]; if (s) s->_disabled = !y; } - (void)setImage:(id)m forSegment:(NSInteger)i { } - (void)setWidth:(CGFloat)w forSegment:(NSInteger)i { }
+- (NSInteger)selectedSegment { return _chosen; } - (void)setSelectedSegment:(NSInteger)i { _chosen = i; [self _show]; } - (BOOL)isSelectedForSegment:(NSInteger)i { return i == _chosen; } - (void)setSelected:(BOOL)y forSegment:(NSInteger)i { if (y) [self setSelectedSegment:i]; else if (i == _chosen) [self setSelectedSegment:-1]; } - (void)setEnabled:(BOOL)y forSegment:(NSInteger)i { NSSegmentItem *s = [self _at:i]; if (s) s->_disabled = !y; } - (NSImage *)imageForSegment:(NSInteger)i { NSSegmentItem *s = [self _at:i]; return s ? s->_image : nil; }
+- (void)setImage:(NSImage *)m forSegment:(NSInteger)i { NSSegmentItem *s = [self _at:i]; if (!s) return; [s->_image autorelease]; s->_image = [m retain]; [self _picture:i]; }
+- (void)_picture:(NSInteger)i { NSImage *m = [self imageForSegment:i]; control_picture(self, i, 0, [m isTemplate], picture_data(m, NSMakeSize(64, _frame.size.height - 4), nil)); } - (void)_describe { [super _describe]; for (NSInteger i = 0; i < [self segmentCount]; i++) if ([self imageForSegment:i]) [self _picture:i]; }
+ - (void)setWidth:(CGFloat)w forSegment:(NSInteger)i { }
 - (int)_part { return KIND_SEGMENTED; } - (NSString *)_startText { NSMutableArray *a = [NSMutableArray array]; for (NSSegmentItem *s in _parts) [a addObject:s->_label ? s->_label : @""]; return [a componentsJoinedByString:@"|"]; } - (void)_show { if (_chosen >= 0) control_set(self, SET_STATE, _chosen); }
 - (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] == ACTION_CHANGE) { _chosen = e->v[1]; [self sendAction:[self action] to:[self target]]; } }
 @end

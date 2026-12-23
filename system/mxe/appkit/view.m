@@ -123,7 +123,7 @@ static CGAffineTransform between(NSView *a, NSView *b) { if (a == b) return CGAf
 }
 
 // ---- The control on the desktop
-- (int)_kind { return KIND_VIEW; } - (NSString *)_startText { return @""; } - (void)_describe { } - (void)_used:(const Event *)e text:(NSString *)t { }
+- (BOOL)_scrollsItself { return NO; } - (int)_kind { return KIND_VIEW; } - (NSString *)_startText { return @""; } - (void)_describe { } - (void)_used:(const Event *)e text:(NSString *)t { }
 static void placed(NSView *v, int out[4]) { NSRect f = v->_frame; NSView *p = v->_superview; CGFloat x = f.origin.x, y = f.origin.y; if (p) { x -= p->_bounds.origin.x; y = [p isFlipped] ? y - p->_bounds.origin.y : p->_bounds.size.height - (y - p->_bounds.origin.y) - f.size.height; } out[0] = (int)lround(x); out[1] = (int)lround(y); out[2] = (int)lround(x + f.size.width) - out[0]; out[3] = (int)lround(y + f.size.height) - out[1]; }
 - (void)_place { if (!_number) return; int r[4]; placed(self, r); display_words(MESSAGE_PLACE, _number, 4, r[0], r[1], r[2], r[3]); if (_canvas && _canvas != _number) display_words(MESSAGE_PLACE, _canvas, 4, 0, 0, r[2], r[3]); }
 - (void)_realize {
@@ -135,5 +135,9 @@ static void placed(NSView *v, int out[4]) { NSRect f = v->_frame; NSView *p = v-
 }
 // The desktop removes everything inside together with a view.
 static void forget(NSView *v) { if (v->_number) CFDictionaryRemoveValue((CFMutableDictionaryRef)parts(), (CFTypeRef)[NSNumber numberWithUnsignedInt:v->_number]); if (v->_canvas) CFDictionaryRemoveValue((CFMutableDictionaryRef)parts(), (CFTypeRef)[NSNumber numberWithUnsignedInt:v->_canvas]); v->_number = v->_canvas = 0; surface_free(&v->_surface); v->_dirty = YES; for (NSView *s in v->_subviews) forget(s); }
+static void realize(NSView *v) { [v _realize]; for (NSView *s in v->_subviews) realize(s); }
+- (void)_remake {
+  if (!_number) return; [self _forget]; realize(self); NSArray *all = _superview ? _superview->_subviews : nil; NSUInteger i = [all indexOfObjectIdenticalTo:self]; if (i == NSNotFound) return; for (i++; i < [all count]; i++) control_set([all objectAtIndex:i], SET_FRONT, 1);
+}
 - (void)_forget { if (_number) display_send(MESSAGE_REMOVE, _number, NULL, 0); forget(self); }
 @end

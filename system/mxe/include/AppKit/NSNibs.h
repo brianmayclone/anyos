@@ -87,6 +87,7 @@ typedef NSString *NSNibName;
 @end
 @interface NSSegmentedControl : NSControl
 @property NSInteger segmentCount, selectedSegment;
+- (void)setImage:(nullable NSImage *)m forSegment:(NSInteger)i; - (nullable NSImage *)imageForSegment:(NSInteger)i;
 - (void)setLabel:(NSString *)l forSegment:(NSInteger)i; - (nullable NSString *)labelForSegment:(NSInteger)i; - (void)setSelected:(BOOL)y forSegment:(NSInteger)i; - (BOOL)isSelectedForSegment:(NSInteger)i;
 @end
 @interface NSTabViewItem : NSObject <NSCoding>

@@ -40,7 +40,9 @@ void display_words(uint32_t kind, uint32_t window, int count, ...) { int32_t v[8
 void display_create(uint32_t window, int x, int y, int w, int h, uint32_t flags, const char *title) { size_t n = strnlen(title, 480); char b[512]; int32_t v[5] = {x, y, w, h, (int32_t)flags}; memcpy(b, v, sizeof v); memcpy(b + sizeof v, title, n); message(MESSAGE_CREATE, window, b, sizeof v + n, -1); }
 
 // A number block, then text of any length.
-static void described(uint32_t kind, uint32_t window, const int32_t *v, size_t count, const char *text) { size_t n = strnlen(text, 1 << 18), k = count * 4; char *b = malloc(k + n); if (!b) return; memcpy(b, v, k); memcpy(b + k, text, n); message(kind, window, b, k + n, -1); free(b); }
+// The desktop refuses longer ones and halves of a character.
+static void described(uint32_t kind, uint32_t window, const int32_t *v, size_t count, const char *text) {
+  size_t most = kind == MESSAGE_TEXT ? (1 << 20) - 64 : (1 << 18) - 64, n = strnlen(text, most), k = count * 4; if (n == most) while (n && (text[n] & 0xc0) == 0x80) n--; char *b = malloc(k + n); if (!b) return; memcpy(b, v, k); memcpy(b + k, text, n); message(kind, window, b, k + n, -1); free(b); }
 void display_add(uint32_t control, uint32_t parent, int kind, int x, int y, int w, int h, const char *text) { described(MESSAGE_ADD, control, (int32_t[]){(int32_t)parent, kind, x, y, w, h}, 6, text); }
 void display_text(uint32_t control, int what, const char *text) { described(MESSAGE_TEXT, control, (int32_t[]){what}, 1, text); }
 

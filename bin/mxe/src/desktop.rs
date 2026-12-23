@@ -18,6 +18,9 @@ const MAX_MESSAGE: usize = 1 << 20;
 const MAX_WINDOWS: usize = 256;
 const MAX_PARTS: usize = 16384;
 const MAX_TEXT: usize = 1 << 18;
+const MAX_AREA: usize = (1 << 20) - 64;
+const MAX_ICON: u32 = 256;
+const MAX_COLUMNS: u32 = 256;
 /// Time to end after the desktop asked for it, for example to save a document.
 const PATIENCE_MS: u32 = 5_000;
 
@@ -55,6 +58,7 @@ mod property {
     pub const MULTIPLE: u32 = 16;
     pub const EDITABLE: u32 = 17;
     pub const SHOW_ROW: u32 = 18;
+    pub const FLAT: u32 = 19;
     pub const TEXT: u32 = 1;
     pub const PLACEHOLDER: u32 = 2;
     pub const ITEMS: u32 = 3;
@@ -65,6 +69,8 @@ mod property {
     pub const TREE: u32 = 6;
     /// Selected rows, such as `0-2,5`.
     pub const ROWS: u32 = 7;
+    /// First and last byte.
+    pub const SELECTED: u32 = 8;
 }
 mod action {
     pub const CLICK: i32 = 1;
@@ -91,6 +97,7 @@ mod message {
     pub const SET: u32 = 15;
     pub const TEXT: u32 = 16;
     pub const MODAL: u32 = 17;
+    pub const PICTURE: u32 = 18;
 }
 
 struct Pane {
@@ -255,7 +262,7 @@ fn add(id: u32, data: &[u8]) -> Option<()> {
         | ui::KIND_CHECKBOX | ui::KIND_SLIDER | ui::KIND_RADIO_BUTTON | ui::KIND_PROGRESS_BAR | ui::KIND_STEPPER
         | ui::KIND_SEGMENTED | ui::KIND_SCROLL_VIEW | ui::KIND_TAB_BAR | ui::KIND_GROUP_BOX | ui::KIND_DIVIDER
         | ui::KIND_COLOR_WELL | ui::KIND_SEARCH_FIELD | ui::KIND_TEXT_AREA | ui::KIND_CANVAS | ui::KIND_DROP_DOWN
-        | ui::KIND_SPINNER | ui::KIND_COMBO_BOX | ui::KIND_DATA_GRID);
+        | ui::KIND_SPINNER | ui::KIND_COMBO_BOX | ui::KIND_DATA_GRID | ui::KIND_ICON_BUTTON);
     if !known || id == 0 || w > 4 * MAX_EDGE || h > 1 << 20 || text.len() > MAX_TEXT
         || pane(id).is_some() || part(id).is_some() || app().parts.len() >= MAX_PARTS {
         return None;
@@ -275,24 +282,45 @@ fn add(id: u32, data: &[u8]) -> Option<()> {
             let Some(p) = part(id) else { return };
             let mut text = Vec::new();
             if matches!(p.kind, ui::KIND_TEXTFIELD | ui::KIND_SEARCH_FIELD | ui::KIND_TEXT_AREA | ui::KIND_COMBO_BOX) {
-                text = vec![0; MAX_TEXT];
-                let length = p.control.get_text(&mut text) as usize;
-                text.truncate(length);
+                // Most texts are short; the area takes no more than MAX_AREA.
+                for room in [4096, MAX_TEXT, MAX_AREA] {
+                    text = vec![0; room];
+                    let length = p.control.get_text(&mut text) as usize;
+                    text.truncate(length);
+                    if length + 1 < room {
+                        break;
+                    }
+                }
             } else if p.kind == ui::KIND_DATA_GRID {
                 text = table_state(&ui::DataGrid::from_id(p.control.id()), p.control.get_state(), what).into_bytes();
             }
-            send(event::CONTROL, id, [what, p.control.get_state() as i32, ui::get_modifiers() as i32, 0, 0, text.len() as i32]);
+            let (from, to) = if p.kind == ui::KIND_TEXT_AREA {
+                let area = ui::TextArea::from_id(p.control.id());
+                area.selection().unwrap_or((area.cursor(), area.cursor()))
+            } else {
+                (0, 0)
+            };
+            send(event::CONTROL, id, [what, p.control.get_state() as i32, ui::get_modifiers() as i32, from as i32, to as i32, text.len() as i32]);
             app().output.extend_from_slice(&text);
         }
     };
     match kind {
         ui::KIND_CANVAS | ui::KIND_VIEW | ui::KIND_LABEL | ui::KIND_GROUP_BOX | ui::KIND_DIVIDER | ui::KIND_SPINNER | ui::KIND_PROGRESS_BAR => {}
         ui::KIND_BUTTON => control.on_event(ui::EVENT_CLICK, used(action::CLICK)),
+        ui::KIND_ICON_BUTTON => {
+            ui::IconButton::from_id(control.id()).set_centered(true);
+            control.on_event(ui::EVENT_CLICK, used(action::CLICK));
+        }
         _ => {
             control.on_event(ui::EVENT_CHANGE, used(action::CHANGE));
             control.on_event(ui::EVENT_SUBMIT, used(action::SUBMIT));
             control.on_event(ui::EVENT_FOCUS, used(action::FOCUS));
             control.on_event(ui::EVENT_BLUR, used(action::BLUR));
+            if kind == ui::KIND_TEXT_AREA {
+                let area = ui::TextArea::from_id(control.id());
+                area.set_max_length(MAX_AREA as u32 - 2);
+                area.keep_selection(true);
+            }
             if kind == ui::KIND_DATA_GRID {
                 control.on_event(ui::EVENT_CLICK, used(action::CLICK));
                 // Only the program knows how to compare its values.
@@ -374,6 +402,7 @@ fn set(p: &Part, what: u32, value: u32) {
         property::PASSWORD if field => c.set_textfield_password_mode(value != 0),
         // All characters from the first number to the second one, 16 bits each.
         property::SELECTION if field => c.set_textfield_selection(value & 0xffff, value >> 16),
+        property::FLAT if p.kind == ui::KIND_ICON_BUTTON => ui::IconButton::from_id(c.id()).set_flat_style(value != 0),
         property::ALIGNMENT if p.kind == ui::KIND_LABEL => c.set_state(value.min(2)),
         _ => {}
     }
@@ -412,12 +441,46 @@ fn set_text(p: &Part, what: u32, text: &str) {
         (_, ui::KIND_DATA_GRID) if what != property::TOOLTIP => set_table(&ui::DataGrid::from_id(p.control.id()), what, text),
         (property::TEXT, _) => p.control.set_text(text),
         (property::TOOLTIP, _) => p.control.set_tooltip(text),
+        (property::SELECTED, ui::KIND_TEXT_AREA) => {
+            if let Some((Ok(from), Ok(to))) = text.split_once(' ').map(|(a, b)| (a.parse(), b.parse())) {
+                ui::TextArea::from_id(p.control.id()).set_selection(from, to);
+            }
+        }
         (property::PLACEHOLDER, ui::KIND_COMBO_BOX) => p.control.set_combobox_placeholder(text),
         (property::PLACEHOLDER, ui::KIND_TEXTFIELD | ui::KIND_SEARCH_FIELD) => p.control.set_textfield_placeholder(text),
         (property::ITEMS, ui::KIND_COMBO_BOX) => p.control.set_combobox_items(text),
         (property::ITEMS, _) => p.control.set_text(text),
         _ => {}
     }
+}
+
+/// A small picture inside a control: of the button itself, or of a segment
+/// or a cell. Physical pixels; without any the picture goes away.
+fn icon(p: &Part, data: &[u8]) -> Option<()> {
+    let [column, row, symbol, w, h] = [word(data, 0)?, word(data, 1)?, word(data, 2)?, word(data, 3)?, word(data, 4)?];
+    let bytes = data.get(20..)?;
+    if w > MAX_ICON || h > MAX_ICON || bytes.len() != w as usize * h as usize * 4 {
+        return None;
+    }
+    let pixels: Vec<u32> = bytes.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    let id = p.control.id();
+    match p.kind {
+        ui::KIND_ICON_BUTTON if !pixels.is_empty() => {
+            // A button with text would change its size to fit both.
+            let (width, height) = p.control.get_size();
+            ui::IconButton::from_id(id).set_pixels(&pixels, w, h);
+            p.control.set_size(width, height);
+        }
+        ui::KIND_SEGMENTED => ui::SegmentedControl::from_id(id).set_icon(column, &pixels, w, h, symbol != 0),
+        ui::KIND_DATA_GRID => {
+            let grid = ui::DataGrid::from_id(id);
+            if row < grid.row_count() && column < MAX_COLUMNS {
+                grid.set_cell_icon(row, column, &pixels, w, h);
+            }
+        }
+        _ => {}
+    }
+    Some(())
 }
 
 fn buffer(id: u32, data: &[u8]) -> Option<()> {
@@ -493,7 +556,8 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
                 p.control.set_size(w, h);
             }
             message::SET => set(p, word(data, 0)?, word(data, 1)?),
-            message::TEXT if data.len() <= MAX_TEXT || p.kind == ui::KIND_DATA_GRID => set_text(p, word(data, 0)?, core::str::from_utf8(data.get(4..)?).ok()?),
+            message::PICTURE => return icon(p, data),
+            message::TEXT => set_text(p, word(data, 0)?, core::str::from_utf8(data.get(4..)?).ok()?),
             _ => {}
         }
         return Some(());

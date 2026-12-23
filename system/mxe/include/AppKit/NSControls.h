@@ -24,7 +24,14 @@ NS_ASSUME_NONNULL_BEGIN
 APPKIT_EXTERN NSNotificationName const NSControlTextDidBeginEditingNotification, NSControlTextDidChangeNotification, NSControlTextDidEndEditingNotification;
 
 typedef NS_ENUM(NSUInteger, NSButtonType) { NSButtonTypeMomentaryLight, NSButtonTypePushOnPushOff, NSButtonTypeToggle, NSButtonTypeSwitch, NSButtonTypeRadio, NSButtonTypeMomentaryChange, NSButtonTypeOnOff, NSButtonTypeMomentaryPushIn };
+@class NSImage;
+typedef NS_ENUM(NSUInteger, NSCellImagePosition) { NSNoImage, NSImageOnly, NSImageLeft, NSImageRight, NSImageBelow, NSImageAbove, NSImageOverlaps, NSImageLeading, NSImageTrailing };
 @interface NSButton : NSControl
++ (instancetype)buttonWithImage:(NSImage *)i target:(nullable id)o action:(nullable SEL)a;
++ (instancetype)buttonWithTitle:(NSString *)t image:(NSImage *)i target:(nullable id)o action:(nullable SEL)a;
+@property (strong, nullable) NSImage *image, *alternateImage;
+@property NSCellImagePosition imagePosition;
+@property (copy, nullable) NSColor *contentTintColor;
 + (instancetype)buttonWithTitle:(NSString *)t target:(nullable id)o action:(nullable SEL)a;
 + (instancetype)checkboxWithTitle:(NSString *)t target:(nullable id)o action:(nullable SEL)a;
 + (instancetype)radioButtonWithTitle:(NSString *)t target:(nullable id)o action:(nullable SEL)a;

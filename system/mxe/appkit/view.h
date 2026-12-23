@@ -23,10 +23,12 @@
 - (void)_used:(const Event *)e text:(NSString *)t;
 - (void)_realize;
 - (void)_forget;
+- (void)_remake; // another control for the same view
 - (void)_place;
 - (void)_moveTo:(NSWindow *)w;
 - (void)_draw;
 - (BOOL)_draws;
+- (BOOL)_scrollsItself; // a control that needs no scroll view around it
 @end
 @interface NSWindow () {
 @public
@@ -43,6 +45,10 @@ PRIVATE void menu_changed(void);
 PRIVATE NSEventModifierFlags modifiers(int m);
 PRIVATE void control_set(NSView *v, int what, int64_t value);
 PRIVATE void control_text(NSView *v, int what, NSString *t);
+// A picture for the desktop: its size, then pixels. At most as large as `most`;
+// a template takes the colour. For a control, or a segment or cell of it.
+PRIVATE NSData *picture_data(NSImage *i, NSSize most, NSColor *tint);
+PRIVATE void control_picture(NSView *v, NSInteger column, NSInteger row, BOOL symbol, NSData *picture);
 @interface NSMenu (Nib)
 - (BOOL)_isMain;
 @end
@@ -61,6 +67,7 @@ PRIVATE void control_text(NSView *v, int what, NSString *t);
 @interface NSTableView () {
 @public
   NSMutableArray *_columns, *_shown; id _source, _watcher; NSMutableIndexSet *_chosen; NSMutableDictionary *_nibs; NSArray *_sorts; NSTableHeaderView *_header; NSView *_corner; NSColor *_back, *_grid; NSString *_saved; SEL _double; CGFloat _height; NSSize _spacing;
+  NSMutableDictionary *_pictures; NSImage *_picture; NSColor *_pictureTint; NSSize _pictureSize; // sent ones by row * 256 + column; what the cell just asked for shows
   NSInteger _count, _clickedRow, _clickedColumn, _light, _sizes, _look; NSTableViewColumnAutoresizingStyle _style; NSUInteger _lines; int _order;
   BOOL _stale, _newColumns, _header_used, _many, _emptyAllowed, _reorders, _resizes, _columnsChosen, _types, _stripes, _floats, _saves;
 }

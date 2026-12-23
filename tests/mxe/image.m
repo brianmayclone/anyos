@@ -35,12 +35,28 @@ static NSBitmapImageRep *drawn(NSInteger w, NSInteger h, BOOL flipped, void (^b)
 }
 static NSImage *halves(BOOL flipped) { return [NSImage imageWithSize:NSMakeSize(10, 10) flipped:flipped drawingHandler:^(NSRect r) { [NSColor.redColor setFill]; NSRectFill(NSMakeRect(0, 0, 10, 5)); return YES; }]; }
 
+@interface Used : NSObject <NSTableViewDataSource, NSTableViewDelegate> { @public BOOL less; int turns; }
+@end
+@implementation Used
+- (void)say:(NSString *)s { printf("%s\n", s.UTF8String); fflush(stdout); }
+- (void)add:(id)s { [self say:@"add"]; } - (void)hold:(NSButton *)s { [self say:[NSString stringWithFormat:@"hold %ld", (long)s.state]]; } - (void)part:(NSSegmentedControl *)s { [self say:[NSString stringWithFormat:@"part %ld", (long)s.selectedSegment]]; }
+- (void)swap:(NSButton *)s { BOOL y = s.image != nil; s.image = y ? nil : [NSImage imageNamed:NSImageNameStatusAvailable]; [self say:y ? @"without" : @"with"]; }
+- (void)fewer:(NSButton *)s { less = !less; turns++; NSTableView *t = [s.superview viewWithTag:7]; [t reloadData]; [self say:@"reloaded"]; if (turns == 2) { [t layoutSubtreeIfNeeded]; [t scrollRowToVisible:8999]; } }
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)t { return turns < 2 ? 4 : 9000; } // the second time more than the usual limit of a text
+- (id)tableView:(NSTableView *)t objectValueForTableColumn:(NSTableColumn *)c row:(NSInteger)r { if (r > 3) return [c.identifier isEqual:@"n"] ? [NSString stringWithFormat:@"%ld äöüäöüäöüäöüäöüäöüäöüäöüäöüäöü", (long)r] : nil; if ([c.identifier isEqual:@"n"]) return [NSString stringWithFormat:@"Row %ld", (long)r]; return less && r % 2 ? nil : [NSImage imageNamed:@[NSImageNameStatusAvailable, NSImageNameStatusPartiallyAvailable, NSImageNameStatusUnavailable, NSImageNameAddTemplate][(NSUInteger)r]]; }
+@end
+static NSButton *button(NSView *in, NSRect r, NSString *t, NSImage *i, id o, SEL a) { NSButton *b = [NSButton buttonWithTitle:t image:i target:o action:a]; b.frame = r; if (!t.length) b.imagePosition = NSImageOnly; [in addSubview:b]; return b; }
+
 int main(int argc, char **argv) { @autoreleasepool {
   NSData *data = [NSData dataWithBytes:png length:sizeof png]; NSImage *i = [[NSImage alloc] initWithData:data]; NSRect all = NSMakeRect(0, 0, 4, 2);
   if (argc > 1) {
-    [NSApplication sharedApplication]; NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 80, 420, 220) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO]; w.title = @"Images"; w.releasedWhenClosed = NO;
+    [NSApplication sharedApplication]; NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 80, 420, 330) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO]; w.title = @"Images"; w.releasedWhenClosed = NO;
     NSArray *list = @[i, halves(NO), [NSImage imageNamed:NSImageNameAddTemplate], [NSImage imageNamed:NSImageNameMenuOnStateTemplate], [NSImage imageNamed:NSImageNameStatusAvailable], [NSImage imageNamed:NSImageNameStatusUnavailable]];
-    for (NSUInteger k = 0; k < list.count; k++) { NSImageView *v = [[NSImageView alloc] initWithFrame:NSMakeRect(20 + 64 * k, 130, 48, 48)]; v.imageScaling = NSImageScaleProportionallyUpOrDown; v.image = list[k]; if (k == 3) v.contentTintColor = NSColor.systemOrangeColor; if (k == 5) v.enabled = NO; [w.contentView addSubview:v]; }
+    for (NSUInteger k = 0; k < list.count; k++) { NSImageView *v = [[NSImageView alloc] initWithFrame:NSMakeRect(20 + 64 * k, 270, 48, 48)]; v.imageScaling = NSImageScaleProportionallyUpOrDown; v.image = list[k]; if (k == 3) v.contentTintColor = NSColor.systemOrangeColor; if (k == 5) v.enabled = NO; [w.contentView addSubview:v]; }
+    Used *u = [Used new]; NSView *in = w.contentView; NSImage *plus = list[2], *check = list[3], *green = list[4], *red = list[5]; button(in, NSMakeRect(20, 220, 40, 28), @"", plus, u, @selector(add:)); button(in, NSMakeRect(70, 220, 100, 28), @"Add", plus, u, @selector(add:));
+    NSButton *b = button(in, NSMakeRect(180, 220, 40, 28), @"", plus, u, @selector(hold:)); [b setButtonType:NSButtonTypePushOnPushOff]; b = button(in, NSMakeRect(230, 220, 28, 28), @"", red, u, @selector(hold:)); b.bordered = NO; b.alternateImage = green; [b setButtonType:NSButtonTypeToggle]; b = button(in, NSMakeRect(268, 220, 28, 28), @"", check, u, @selector(add:)); b.bordered = NO; b.enabled = NO; button(in, NSMakeRect(306, 220, 94, 28), @"Swap", nil, u, @selector(swap:));
+    NSSegmentedControl *s = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(20, 180, 240, 28)]; s.segmentCount = 3; [s setImage:plus forSegment:0]; [s setLabel:@"Text" forSegment:1]; [s setImage:green forSegment:2]; [s setLabel:@"Both" forSegment:2]; s.selectedSegment = 0; s.target = u; s.action = @selector(part:); [in addSubview:s]; [in addSubview:({ NSButton *f = [NSButton buttonWithTitle:@"Fewer" target:u action:@selector(fewer:)]; f.frame = NSMakeRect(306, 180, 94, 28); f; })];
+    NSTableView *t = [[NSTableView alloc] initWithFrame:NSMakeRect(20, 20, 380, 150)]; t.tag = 7; t.rowHeight = 22; NSTableColumn *c = [[NSTableColumn alloc] initWithIdentifier:@"i"]; c.title = @"Sign"; c.width = 60; [t addTableColumn:c]; c = [[NSTableColumn alloc] initWithIdentifier:@"n"]; c.title = @"Name"; c.width = 200; [t addTableColumn:c]; t.dataSource = u; t.delegate = u; NSScrollView *box = [[NSScrollView alloc] initWithFrame:NSMakeRect(20, 20, 380, 150)]; box.documentView = t; [in addSubview:box];
     [w makeKeyAndOrderFront:nil]; printf("images ready\n"); fflush(stdout); [NSApp run]; return 0;
   }
 
@@ -81,6 +97,10 @@ int main(int argc, char **argv) { @autoreleasepool {
   // Edges that keep their size
   NSImage *edge = [NSImage new]; NSBitmapImageRep *e = memory(6, 6); for (int k = 0; k < 36; k++) { uint8_t *p = e.bitmapData + k * 4; BOOL rim = k % 6 == 0 || k % 6 == 5 || k < 6 || k >= 30; p[rim ? 0 : 2] = p[3] = 255; } [edge addRepresentation:e]; edge.capInsets = NSEdgeInsetsMake(1, 1, 1, 1);
   d = drawn(30, 12, NO, ^{ [edge drawInRect:NSMakeRect(0, 0, 30, 12)]; }); CHECK(at(d, 0, 6) == 0xff0000ff && at(d, 1, 6) == 0x0000ffff && at(d, 28, 6) == 0x0000ffff && at(d, 29, 6) == 0xff0000ff && at(d, 15, 0) == 0xff0000ff && at(d, 15, 1) == 0x0000ffff);
+
+  // Buttons and segments
+  NSButton *b = [NSButton buttonWithImage:i target:nil action:NULL]; CHECK(b.image == i && b.imagePosition == NSImageOnly && NSEqualSizes(b.intrinsicContentSize, NSMakeSize(16, 28))); b.bordered = NO; CHECK(b.intrinsicContentSize.height == 10); b.imagePosition = NSNoImage; b.title = @"Text"; CHECK(b.intrinsicContentSize.width >= 72); CHECK([NSButton buttonWithTitle:@"Text" image:i target:nil action:NULL].imagePosition == NSImageLeft);
+  [b setButtonType:NSButtonTypePushOnPushOff]; [b performClick:nil]; CHECK(b.state == NSControlStateValueOn); [b performClick:nil]; CHECK(b.state == NSControlStateValueOff); NSSegmentedControl *s = [NSSegmentedControl new]; s.segmentCount = 2; [s setImage:i forSegment:1]; CHECK([s imageForSegment:1] == i && ![s imageForSegment:0] && ![s imageForSegment:2]);
 
   // The view
   NSImageView *v = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, 20, 20)]; v.image = i; v.imageScaling = NSImageScaleProportionallyUpOrDown; d = drawn(20, 20, NO, ^{ [v drawRect:v.bounds]; }); CHECK(at(d, 1, 7) == 0xff0000ff && at(d, 10, 1) == 0 && at(d, 18, 7) == 0xffffffff);
