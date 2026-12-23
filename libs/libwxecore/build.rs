@@ -414,6 +414,7 @@ fn build_graphics() {
         "system64",
         "ribbon64",
         "taskdialog64",
+        "winspool64",
         "popup_menu64",
         "wbem",
         "urls",
@@ -487,7 +488,7 @@ fn build_graphics() {
             | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "netlist" | "urls" | "winrt" | "packages" | "format"
             | "crypt" | "authenticode" | "wintrust" | "schannel" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl"
-            | "xml_parser" | "xmllite" | "web_services" | "codepages" | "ntapi64" | "remote64" | "dnsquery" | "platform64" | "urlmon64" | "processor64" | "console64" | "directory64" | "nls_search64" | "async64" | "math_hyperbolic" | "mlang" | "webbrowser64" | "ole_embed64" | "credentials" | "protected_memory" | "xml_dom" | "automation" | "automation64" | "window_class" | "accprop" | "clr_runtime" | "processors" | "crt64" | "system64" | "ribbon64" | "taskdialog64" | "popup_menu64" | "wbem" => {
+            | "xml_parser" | "xmllite" | "web_services" | "codepages" | "ntapi64" | "remote64" | "dnsquery" | "platform64" | "urlmon64" | "processor64" | "console64" | "directory64" | "nls_search64" | "async64" | "math_hyperbolic" | "mlang" | "webbrowser64" | "ole_embed64" | "credentials" | "protected_memory" | "xml_dom" | "automation" | "automation64" | "window_class" | "accprop" | "clr_runtime" | "processors" | "crt64" | "system64" | "ribbon64" | "taskdialog64" | "winspool64" | "popup_menu64" | "wbem" => {
                 format!("win32/{source}.c")
             }
             _ => format!("{source}.c"),

@@ -1492,28 +1492,7 @@ function GdiplusStartup
     ret
 endfunction
 
-function EnumPrintersW
-    mov rax,[rsp+48]
-    mov r10,[rsp+56]
-    test rax,rax
-    jz .invalid
-    test r10,r10
-    jz .invalid
-    mov dword [rax],0
-    mov dword [r10],0
-    mov eax,1
-    ret
-.invalid:
-    mov dword [gs:0x68],87
-    xor eax,eax
-    ret
-endfunction
 
-function GetDefaultPrinterW
-    mov dword [gs:0x68],2
-    xor eax,eax
-    ret
-endfunction
 
 function GetCPInfo
     test rdx,rdx

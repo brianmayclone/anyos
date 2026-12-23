@@ -1326,6 +1326,18 @@ fn build_export_section(
                 _ => 4096 + idx,
             } - 1;
         }
+    } else if dll_name.eq_ignore_ascii_case("winspool.drv") {
+        // The default printer functions have no names in the import library
+        // of Windows.
+        for (idx, export) in exports.iter().enumerate() {
+            slots[idx] = match export.name.as_str() {
+                "GetDefaultPrinterA" => 201,
+                "SetDefaultPrinterA" => 202,
+                "GetDefaultPrinterW" => 203,
+                "SetDefaultPrinterW" => 204,
+                _ => 4096 + idx,
+            } - 1;
+        }
     }
     let functions = slots.iter().max().map_or(0, |slot| *slot + 1);
     let name_ptrs_off = eat_off + functions * 4;
