@@ -29,6 +29,11 @@ registry key paths, repairs and remote sources remain unsupported.
 | `MsiUseFeatureExW` | 193 | Query the Win64 feature state in no-detection mode |
 | `MsiGetPatchInfoW` | 179 | Query the registered local package path of a patch |
 | `MsiProvideQualifiedComponentExW` | 203 | Query existing components in existing, no-detection and no-source-resolution modes |
+| `MsiProvideQualifiedComponentW` | 109 | The same for the first product that publishes the component |
+| `MsiProvideComponentW` | 107 | Path of a component of an installed feature |
+| `MsiProvideComponentFromDescriptorW` | 106 | Path behind an advertised COM or shell descriptor |
+
+The ANSI variants of the last four use ordinals 202, 108, 104 and 105.
 
 The inventory file is `C:\Windows\Installer\wxe-components.tsv` within the
 WXE drive. It contains UTF-16LE text with a byte order mark, up to 1 MiB or

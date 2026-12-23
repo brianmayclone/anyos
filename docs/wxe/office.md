@@ -14,8 +14,11 @@ failed to open. Editing and saving a document remain unverified.
 
 [![Word showing the German Open view on the anyOS desktop](../../assets/screenshots/anyos-word-open-wxe.png)](../../assets/screenshots/anyos-word-open-wxe.png)
 
-Excel and PowerPoint report resource errors before opening a workbook or
-presentation. Outlook stops during [MAPI initialization](https://github.com/brianmayclone/anyos/issues/1020).
+Installed with Click-to-Run, Excel and PowerPoint reach their start pages.
+Without a license they do not create new files there. Outlook runs its first
+start wizard, creates a profile without an account and an `Outlook.pst`, and
+opens its [main window](https://github.com/brianmayclone/anyos/issues/1020).
+The window is still empty below its caption.
 [Teams](https://github.com/brianmayclone/anyos/issues/1407) uses a separate MSIX.
 The extracted client passes the [NCrypt import checks](https://github.com/brianmayclone/anyos/issues/1531),
 starts logging and initializes COM. With offline package metadata, it reaches
