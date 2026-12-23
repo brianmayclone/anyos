@@ -113,7 +113,10 @@ struct FunctionStart {
 /// than 128 levels (nested conditionals/calls/sequences). Keep this high enough
 /// for real-world pages while still retaining a hard guard against pathological
 /// input exhausting the VM stack.
-const MAX_PARSER_DEPTH: usize = 1024;
+///
+/// An expression in brackets counts at least twice. That keeps the deepest
+/// tree within the 8 MiB stack of the threads that parse.
+const MAX_PARSER_DEPTH: usize = 2048;
 
 /// Per opening brace the token of the closing one, zero without one.
 fn build_matching_rbrace(tokens: &[Token]) -> Vec<u32> {
@@ -1915,6 +1918,19 @@ impl Parser {
     }
 
     fn parse_assignment_expr(&mut self) -> Expr {
+        self.depth += 1;
+        if self.depth > MAX_PARSER_DEPTH {
+            self.depth -= 1;
+            self.syntax_error("Maximum nesting depth exceeded");
+            self.pos = self.tokens.len(); // skip to end
+            return Expr::Undefined;
+        }
+        let expr = self.parse_assignment_inner();
+        self.depth -= 1;
+        expr
+    }
+
+    fn parse_assignment_inner(&mut self) -> Expr {
         // Arrow function: (params) => body  or  ident => body
         if self.is_arrow_function() {
             return self.parse_arrow_function(false);
@@ -2586,6 +2602,7 @@ impl Parser {
     fn parse_arguments(&mut self) -> Vec<Expr> {
         self.expect(&TokenKind::LParen);
         let mut args = Vec::new();
+        self.depth += 1;
         while !matches!(self.peek(), TokenKind::RParen | TokenKind::Eof) {
             if self.eat(&TokenKind::DotDotDot) {
                 let expr = self.parse_assignment_expr();
@@ -2597,6 +2614,7 @@ impl Parser {
                 break;
             }
         }
+        self.depth -= 1;
         self.expect(&TokenKind::RParen);
         args.shrink_to_fit();
         args
