@@ -219,12 +219,14 @@ void WIN(GetSystemTime, 4) GetSystemTime(Calendar *out) {
     FileTimeToSystemTime(&ticks, out);
 }
 void WIN(GetLocalTime, 4) GetLocalTime(Calendar *out) { GetSystemTime(out); }
+// The names under which time_zones.rs lists the zone in the registry.
+#define UTC_NAME L"Coordinated Universal Time"
 u32 WIN(GetTimeZoneInformation, 4) GetTimeZoneInformation(Zone *out) {
     if (!out) {
         invalid();
         return UINT32_MAX;
     }
-    *out = (Zone){.standard = L"UTC", .daylight = L"UTC"};
+    *out = (Zone){.standard = UTC_NAME, .daylight = UTC_NAME};
     return 0; // TIME_ZONE_ID_UNKNOWN, no daylight adjustment
 }
 typedef struct {
@@ -239,7 +241,7 @@ u32 WIN(GetDynamicTimeZoneInformation, 4) GetDynamicTimeZoneInformation(DynamicZ
         invalid();
         return UINT32_MAX;
     }
-    *out = (DynamicZone){.zone = {.standard = L"UTC", .daylight = L"UTC"},
+    *out = (DynamicZone){.zone = {.standard = UTC_NAME, .daylight = UTC_NAME},
                          .key = L"UTC", .disabled = 1};
     return 0;
 }

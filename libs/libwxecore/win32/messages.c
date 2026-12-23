@@ -1676,6 +1676,15 @@ static int poll_native(uintptr_t painting) {
             event[0] = request.h;
             leave();
         }
+        if (message == 0x111 && event[3]) {
+            // The desktop reports a control through its top-level window.
+            // The notification belongs to the direct parent, e.g. a page.
+            enter();
+            Window64 *control = binding(event[3]);
+            uintptr_t parent = control ? child_parent(control) : 0;
+            if (parent && binding(parent)) event[0] = parent;
+            leave();
+        }
         if ((message >= 0x100 && message <= 0x109) ||
             (message >= 0x200 && message <= 0x20e) ||
             message == 0x111 || message == 0x4e || message == 0x10) {

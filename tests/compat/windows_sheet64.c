@@ -102,11 +102,16 @@ static H page(H h, U m, H w, H l) {
         CHECK(28, GetClientRect(picture, size) && size[2] == 24 && size[3] == 16);
         return 1;
     }
+    if (show && m == 0x111 && (W)w == 101) // the check box enables the next step
+        PostMessageW(GetParent(h), 0x470, 0, SendMessageW((H)l, 0xf0, 0, 0) ? 2 : 0);
     if (m != 0x4e) return 0;
     const Note *n = (const Note *)l;
     H me = GetWindowLongPtrW(h, 16), answer = 0;
     CHECK(14, n->from == GetParent(h));
-    if (show) return 0;
+    if (show) {
+        if (n->code == -200) SendMessageW(n->from, 0x470, 0, 0);
+        return 0;
+    }
     switch (n->code) {
     case -200: // PSN_SETACTIVE
         ++shown[me];

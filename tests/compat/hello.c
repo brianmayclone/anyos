@@ -677,7 +677,7 @@ void mainCRTStartup(void) {
   static Unit zone_data[217];
   zone_data[216] = 77;
   if (!zone_offset || !zone_daylight || !zone_reset || !dynamic_zone ||
-      dynamic_zone(zone_data) || zone_data[2] != 'U' || zone_data[86] != 'U' ||
+      dynamic_zone(zone_data) || zone_data[2] != 'C' || zone_data[86] != 'U' ||
       zone_data[87] != 'T' || zone_data[88] != 'C' || zone_data[89] ||
       zone_data[216] != 77 || dynamic_zone(0) != (DWORD)-1 || GetLastError() != 87)
     ExitProcess(617);

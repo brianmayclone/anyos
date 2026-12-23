@@ -478,6 +478,14 @@ static void control_set(const Key *key, const Unit **name) {
     if (!(*name)[UNITS] || (*name)[UNITS] == '\\') *name = current;
 }
 
+// Both views share the list of time zones. Its keys are in the 64-bit one.
+static void shared_key(Key *key) {
+    if (key->root == MACHINE && !key->temporary && key->path[ROOT_UNITS + 9] == '3' &&
+        equal(key->path + ROOT_UNITS + 10,
+              L"\\KSOFTWARE\\KMICROSOFT\\KWINDOWS~0020NT\\KCURRENTVERSION\\KTIME~0020ZONES"))
+        key->path[ROOT_UNITS + 9] = '6';
+}
+
 static int package_key(const Key *key);
 static unsigned full_name(const Key *key, Unit *out);
 
@@ -565,6 +573,7 @@ static int open_direct(Handle h, const Unit *name, unsigned access, int create, 
         if (*name)
             name++;
         if (!key.system) {
+            shared_key(&key);
             err = key_component(&key, marker, create, &disposition);
             if (err && (err != MISSING || create || !package_key(&key)))
                 return err;
