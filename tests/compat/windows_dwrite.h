@@ -188,6 +188,69 @@ static int test_dw_outline(D2Object *face) {
     ids[0] = 0xffff;
     return outline(face,16,ids,NULL,NULL,1,0,0,&sink) == 0x80070057;
 }
+// IDWriteGlyphRunAnalysis: bi-level, grayscale and three samples per pixel
+// describe the same shape.
+static int test_dw_raster(D2Object *f, D2Object *face) {
+    typedef struct { D2Object *face; float size; unsigned count; const uint16_t *ids;
+                     const float *advances; const void *offsets; int sideways; unsigned level; } Run;
+    static const unsigned id[] = {0x7d97dbf7,0x42d4e085,0x886ae381,0x18d1de3b};
+    static uint8_t texture[3 * 96 * 96], part[3 * 96 * 96];
+    const unsigned text[] = {'O', 'g'};
+    uint16_t ids[2];
+    if (D2_FN(face,11,unsigned,const unsigned *,unsigned,uint16_t *)(face,text,2,ids)) return 0;
+    static Run run;
+    run.face = face; run.size = 32; run.count = 2; run.ids = ids;
+    D2Object *a, *copy;
+    int box[4], first[4];
+    static int sums[3];
+#define DW_ANALYZE(mode, scale, x) D2_FN(f,23,unsigned,const Run *,float,const float *,unsigned,unsigned,\
+        float,float,D2Object **)(f,&run,scale,NULL,mode,0,x,40,&a)
+#define DW_BOX(type, r) D2_FN(a,3,unsigned,unsigned,int *)(a,type,r)
+#define DW_FILL(type, r, out, n) D2_FN(a,4,unsigned,unsigned,const int *,uint8_t *,unsigned)(a,type,r,out,n)
+    if (DW_ANALYZE(0,1,8) != 0x80070057 || a || DW_ANALYZE(6,1,8) != 0x80070057 ||
+        DW_ANALYZE(5,0,8) != 0x80070057) return 0;
+    for (unsigned kind = 0; kind < 3; kind++) { // three samples, grayscale, bi-level
+        unsigned type = !kind, bytes = kind ? 1 : 3;
+        if (kind == 1 ? D2_FN(f,30,unsigned,const Run *,const float *,unsigned,unsigned,unsigned,unsigned,
+                              float,float,D2Object **)(f,&run,NULL,5,0,0,1,8,40,&a) : DW_ANALYZE(kind ? 1 : 5,1,8))
+            return 0;
+        if (D2_QUERY(a,id,&copy) || copy != a || D2_DROP(copy) != 1 ||
+            DW_BOX(!type,box) || box[0] != box[2] || DW_BOX(type,box) ||
+            box[0] < 7 || box[2] > 60 || box[0] >= box[2] || box[1] < 10 || box[1] >= 24 ||
+            box[3] <= 42 || box[3] > 60) return 0;
+        unsigned w = (unsigned)(box[2]-box[0]), h = (unsigned)(box[3]-box[1]), n = w*h*bytes;
+        if (DW_FILL(type,box,texture,n-1) != 0x8007007a || DW_FILL(type,box,texture,n)) return 0;
+        for (unsigned i = 0; i < n; i++) {
+            sums[kind] += texture[i];
+            if (kind == 2 && texture[i] && texture[i] != 255) return 0;
+        }
+        sums[kind] /= (int)bytes;
+        // A larger rectangle holds the same pixels and zeros around them.
+        int wide[4] = {box[0]-3, box[1]-2, box[2]+4, box[3]+1};
+        unsigned stride = (w+7)*bytes;
+        for (unsigned i = 0; i < sizeof part; i++) ((volatile uint8_t *)part)[i] = 1;
+        if (DW_FILL(type,wide,part,sizeof part) || part[0] || part[stride*(h+3)-1]) return 0;
+        for (unsigned y = 0; y < h; y++)
+            for (unsigned x = 0; x < w*bytes; x++)
+                if (part[(y+2)*stride + 3*bytes + x] != texture[y*w*bytes + x]) return 0;
+        for (unsigned i = 0; i < 4; i++) if (kind == 1) first[i] = box[i];
+        if (D2_DROP(a)) return 0;
+    }
+    // Hole of the O: about a third of its box is covered, not all of it.
+    int area = (first[2]-first[0]) * (first[3]-first[1]) * 255;
+    if (sums[1] < area/8 || sums[1] > area/2) return 0;
+    for (unsigned i = 0; i < 3; i += 2) {
+        int d = sums[i] - sums[1];
+        if (d > sums[1]/12 || d < -sums[1]/12) return 0;
+    }
+    if (DW_ANALYZE(5,2,8) || DW_BOX(1,box) || box[2]-box[0] < 2*(first[2]-first[0])-4 || D2_DROP(a)) return 0;
+    run.count = 0;
+    if (DW_ANALYZE(5,1,8) || DW_BOX(1,box) || box[0] != box[2]) return 0;
+#undef DW_ANALYZE
+#undef DW_BOX
+#undef DW_FILL
+    return !D2_DROP(a);
+}
 static int test_dwrite_services(D2Object *f) {
     static const unsigned analyzer1[] = {0x80dad800,0x4e83e21f,0xccbfce96,0x7cdb00e5};
     D2Object *gdi, *target, *analyzer, *copy;
@@ -238,7 +301,7 @@ static int test_dwrite_services(D2Object *f) {
         D2_FN(gdi,6,unsigned,uintptr_t,D2Object **)(gdi,dc,&face) || !face ||
         D2_QUERY(face,face_id,&copy) || copy != face || D2_DROP(copy) != 2 ||
         D2_FN(face,3,unsigned)(face) != 1 || !D2_FN(face,9,uint16_t)(face)) return 0;
-    if (!test_dw_file(f,face) || !test_dw_outline(face)) return 0;
+    if (!test_dw_file(f,face) || !test_dw_outline(face) || !test_dw_raster(f,face)) return 0;
     const unsigned chars[] = {'A',0x110000};
     uint16_t ids[2];
     int glyph[7];

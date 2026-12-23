@@ -192,7 +192,7 @@ short WIN(GetKeyState, 4) GetKeyState(int vk) {
     if ((unsigned)vk >= 256) return 0;
     // Shift, Ctrl and Alt are queue input too. Querying the latest host
     // window loses modifiers when an app creates hidden helper windows.
-    if (vk == 1 || vk == 2 || vk == 0x14)
+    if (vk == 1 || vk == 2 || vk == 4 || vk == 0x14)
         return WxeGetKeyState(vk);
     enter();
     unsigned slot = queue_slot(me());
@@ -221,7 +221,7 @@ int WIN(GetKeyboardState, 4) GetKeyboardState(unsigned char *state) {
     else __builtin_memset(state, 0, 256);
     leave();
     // Buttons and Caps Lock come from the native host.
-    static const unsigned char keys[] = {1, 2, 0x14};
+    static const unsigned char keys[] = {1, 2, 4, 0x14};
     for (unsigned i = 0; i < sizeof keys; ++i) {
         short value = GetKeyState(keys[i]);
         state[keys[i]] = (value < 0 ? 0x80 : 0) | (value & 1);

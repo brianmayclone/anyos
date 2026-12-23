@@ -3,7 +3,9 @@
 // keys. The synchronous WM_KILLFOCUS and WM_SETFOCUS pair belongs to the
 // caller and is sent here, outside the queue lock.
 DISPATCH_IMPORT uintptr_t WxeSetFocus(uintptr_t);
-DISPATCH_IMPORT uintptr_t WxeGetFocus(void);
+// The focus in the top-level window of the given window. 0 stands for the
+// newest one of the thread, which can be a hidden helper.
+DISPATCH_IMPORT uintptr_t WxeGetFocus(uintptr_t);
 typedef struct {
     u32 tid;
     int none;       // SetFocus(NULL) while the host kept `host`
@@ -20,12 +22,18 @@ static FocusState *focus_state(void) {
     return &focus_states[i];
 }
 uintptr_t WIN(GetFocus, 0) GetFocus(void) {
-    uintptr_t host = WxeGetFocus();
     enter();
     FocusState *f = focus_state();
+    uintptr_t told = f ? f->told : 0;
+    leave();
+    uintptr_t host = WxeGetFocus(told);
+    enter();
+    f = focus_state();
     int none = f && f->none && f->host == host;
     leave();
-    return none ? 0 : host;
+    // The host counts controls only. Without one the focus is on the
+    // window that was told so.
+    return none ? 0 : host ? host : IsWindow(told) ? told : 0;
 }
 static int focus_refused(uintptr_t h) {
     for (unsigned depth = 0; h && depth < WINDOWS; ++depth) {
@@ -56,7 +64,7 @@ uintptr_t WIN(SetFocus, 4) SetFocus(uintptr_t h) {
     if (!current) return old;
     if (h && !IsWindow(h)) return fail(1400);
     if (h) WxeSetFocus(h);
-    uintptr_t host = WxeGetFocus();
+    uintptr_t host = WxeGetFocus(h);
     enter();
     if ((f = focus_state())) f->none = !h, f->host = host;
     leave();
@@ -69,7 +77,7 @@ uintptr_t WIN(SetFocus, 4) SetFocus(uintptr_t h) {
 static void focus_activation(uintptr_t h, uintptr_t w) {
     if ((u16)w) {
         if (w >> 16) return; // minimized
-        uintptr_t host = WxeGetFocus();
+        uintptr_t host = WxeGetFocus(h);
         SetFocus(host && (host == h || IsChild(h, host)) ? host : h);
         return;
     }

@@ -819,6 +819,9 @@ static int enumerate_windows(u32 parent, u32 tid, EnumChildProc callback, intptr
 int WIN(EnumChildWindows, 12) EnumChildWindows(u32 parent, EnumChildProc callback, intptr_t data) {
     return enumerate_windows(parent, 0, callback, data);
 }
+int WIN(EnumWindows, 8) EnumWindows(EnumChildProc callback, intptr_t data) {
+    return enumerate_windows(0, 0, callback, data);
+}
 int WIN(EnumThreadWindows, 12) EnumThreadWindows(u32 tid, EnumChildProc callback, intptr_t data) {
     return enumerate_windows(0, tid ? tid : me(), callback, data);
 }
@@ -1298,8 +1301,9 @@ int WIN(MessageBeep, 4) MessageBeep(u32 type) {
 }
 
 int wxe_draw_caret(uintptr_t, int, int, int, int, int);
+const u32 *wxe_bitmap_pixels(uintptr_t, int *, int *, int *);
 static int render_caret(Caret c) {
-    return wxe_draw_caret(c.h, c.x, c.y, c.hidden ? 0 : c.width, c.height, c.gray);
+    return wxe_draw_caret(c.h, c.x, c.y, c.hidden || c.blank ? 0 : c.width, c.height, c.gray);
 }
 static Caret *current_caret(void) {
     unsigned i = queue_slot(me());
@@ -1316,7 +1320,19 @@ int WIN(DestroyCaret, 0) DestroyCaret(void) {
     return 1;
 }
 int WIN(CreateCaret, 16) CreateCaret(uintptr_t h, uintptr_t bitmap, int width, int height) {
-    if (bitmap > 1) return fail(50);
+    // A bitmap brings its own size. The caret inverts what its set pixels
+    // cover, so that a black bitmap stays invisible, and programs use one to
+    // report a position only. Other patterns are drawn as a solid block.
+    int blank = 0;
+    if (bitmap > 1) {
+        int pitch;
+        const u32 *pixels = wxe_bitmap_pixels(bitmap, &width, &height, &pitch);
+        if (!pixels) return fail(6);
+        blank = 1;
+        for (int y = 0; blank && y < height; ++y)
+            for (int x = 0; blank && x < width; ++x)
+                blank = !(pixels[y * pitch + x] & 0xffffff);
+    }
     if (width < 0 || height < 0) return fail(87);
     enter();
     Window64 *b = h ? binding(h) : NULL;
@@ -1327,7 +1343,7 @@ int WIN(CreateCaret, 16) CreateCaret(uintptr_t h, uintptr_t bitmap, int width, i
     }
     Caret old = carets[q];
     carets[q] = (Caret){.h = h, .width = width ? width : 1, .height = height ? height : 1,
-                        .gray = !!bitmap, .hidden = 1};
+                        .gray = bitmap == 1, .blank = blank, .hidden = 1};
     leave();
     if (old.h && !old.hidden) wxe_draw_caret(old.h, 0, 0, 0, 0, 0);
     return 1;

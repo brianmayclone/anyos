@@ -170,8 +170,10 @@ void mainCRTStartup(void) {
   if (context != (Handle)-2 || GetAwarenessFromDpiAwarenessContext(context) != 1 ||
       !AreDpiAwarenessContextsEqual(context, GetThreadDpiAwarenessContext()))
     ExitProcess(22);
-  if (SetThreadDpiHostingBehavior(0) || SetThreadDpiHostingBehavior(1) != -1 ||
-      SetThreadDpiHostingBehavior(99) != -1 || GetThreadDpiHostingBehavior() ||
+  // Every change returns the previous behavior of the thread.
+  if (SetThreadDpiHostingBehavior(0) || SetThreadDpiHostingBehavior(1) ||
+      SetThreadDpiHostingBehavior(99) != -1 || GetThreadDpiHostingBehavior() != 1 ||
+      SetThreadDpiHostingBehavior(0) != 1 || GetThreadDpiHostingBehavior() ||
       SetThreadDpiAwarenessContext(0) || SetThreadDpiAwarenessContext((Handle)-4))
     ExitProcess(26);
   Handle old = SetThreadDpiAwarenessContext((Handle)-1);

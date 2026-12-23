@@ -721,6 +721,8 @@ static u32 load_file_icon(const u16 *name, int w, int h, u32 flags) {
     }
     return publish(image, 0);
 }
+#else
+#include "extract_icon.h"
 #endif
 uintptr_t WIN(LoadImageW, 24) LoadImageW(uintptr_t module, const u16 *name, u32 kind, int w, int h, u32 flags) {
 #ifdef _M_IX86
@@ -887,11 +889,14 @@ int icon_message(u32 window, u32 message, u32 kind, u32 handle) {
 
 // The native compositor's arrow is a shared system cursor. A NULL
 // SetCursor request hides it. Unavailable shapes fail explicitly.
+#include "system_cursors.h"
 enum { ARROW = 0x5a007f00 };
 static uintptr_t cursor = ARROW;
 uintptr_t WIN(LoadCursorW, 8) LoadCursorW(uintptr_t module, const u16 *key) {
     if (!module && (uintptr_t)key == 32512)
         return ARROW;
+    uintptr_t system = module || (uintptr_t)key >> 16 ? 0 : system_cursor((uintptr_t)key);
+    if (system) return system;
     SetLastError(1814);
     return 0;
 }

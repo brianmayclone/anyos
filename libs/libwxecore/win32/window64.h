@@ -156,7 +156,7 @@ __declspec(dllexport) uintptr_t GetSystemMenu(uintptr_t h, int revert) {
 
 typedef struct {
     uintptr_t h;
-    int x, y, width, height, gray;
+    int x, y, width, height, gray, blank;
     u32 hidden;
 } Caret;
 static Caret carets[THREADS];
@@ -431,15 +431,25 @@ u32 WIN(GetProcessDpiAwareness, 8) GetProcessDpiAwareness(uintptr_t process, int
     return 0;
 }
 
+// WXE never refuses a parent of another awareness. The behavior is only a
+// property of the thread, kept in the USER32 area of its TEB.
+static volatile int *dpi_hosting(void) {
+    unsigned char *block;
+    __asm__("movq %%gs:0x30, %0" : "=r"(block));
+    return (volatile int *)(block + 0x9e8);
+}
 int WIN(GetThreadDpiHostingBehavior, 0) GetThreadDpiHostingBehavior(void) {
-    return 0; // DPI_HOSTING_BEHAVIOR_DEFAULT, no mixed-hosting support.
+    return *dpi_hosting();
 }
 
 int WIN(SetThreadDpiHostingBehavior, 4) SetThreadDpiHostingBehavior(int mode) {
-    if (!mode)
-        return 0; // Default hosting is the only supported mode.
-    SetLastError(mode == 1 ? 50 : 87);
-    return -1;
+    if (mode != 0 && mode != 1) { // DPI_HOSTING_BEHAVIOR_DEFAULT and _MIXED
+        SetLastError(87);
+        return -1; // DPI_HOSTING_BEHAVIOR_INVALID
+    }
+    int previous = *dpi_hosting();
+    *dpi_hosting() = mode;
+    return previous;
 }
 
 // Context constants can be inspected even when the corresponding

@@ -120,7 +120,8 @@ static Hr dw_orientation(Object *o, unsigned angle, int sideways, Matrix *out) {
     return 0;
 }
 
-// Forward the source's contiguous number substitution runs to the sink.
+// Forward the source's contiguous number substitution runs to the sink. A
+// run without a substitution is not reported, sinks rely on an object.
 static Hr dw_numbers(Object *o, Object *source, unsigned pos, unsigned len, Object *sink) {
     (void)o;
     if (!source || !sink || len > UINT32_MAX - pos) return BAD_ARG;
@@ -133,7 +134,7 @@ static Hr dw_numbers(Object *o, Object *source, unsigned pos, unsigned len, Obje
         if ((int32_t)hr < 0) return hr;
         if (n > len) n = len;
         if (!n) hr = BAD_ARG;
-        else hr = ((Write)sink->methods[6])(sink, pos, n, sub);
+        else if (sub) hr = ((Write)sink->methods[6])(sink, pos, n, sub);
         if (sub) ((unsigned (*)(Object *))sub->methods[2])(sub);
         if ((int32_t)hr < 0) return hr;
         len -= n;

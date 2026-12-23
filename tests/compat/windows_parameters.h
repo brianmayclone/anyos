@@ -185,6 +185,7 @@ static int test_parameters(void) {
         hc.size = 0;
         if (query(0x42, sizeof hc, &hc, 0) || GetLastError() != 87 ||
             query(0x43, sizeof hc, &hc, 0) || GetLastError() != 50 ||
+            !query(0x68, 0, &x, 0) || x != 3 || !query(0x100a, 0, &y, 0) || y ||
             !query(0x30, 0, rect, 0) || rect[0] >= rect[2] || rect[1] >= rect[3] ||
             !test_appbar(rect))
             return 0;

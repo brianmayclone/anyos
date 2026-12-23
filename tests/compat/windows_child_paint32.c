@@ -22,6 +22,9 @@ API int FillRect(H, const int *, H);
 API H GetPixel(H, int, int);
 API int GdiFlush(void);
 API H SendMessageW(H, H, H, H);
+typedef int (__stdcall *Enumerator)(H, intptr_t);
+API int EnumWindows(Enumerator, intptr_t);
+API H GetLastError(void);
 
 static H windows[3], paints[3];
 static const H colors[] = {0x452619, 0x327afa, 0x96a610}; // COLORREF
@@ -50,6 +53,20 @@ static H __stdcall proc(H hwnd, H msg, H w, H l) {
     return DefWindowProcW(hwnd, msg, w, l);
 }
 
+// Count the root window and any child that must not be reported.
+static H roots, children;
+static int __stdcall enumerate(H hwnd, intptr_t data) {
+    if (data != 0x1234) ExitProcess(90);
+    roots += hwnd == windows[0];
+    children += hwnd == windows[1] || hwnd == windows[2];
+    return 1;
+}
+static int __stdcall stop(H hwnd, intptr_t data) {
+    (void)hwnd;
+    ++*(H *)data;
+    return 0;
+}
+
 void mainCRTStartup(void) {
     static const W name[] = L"ChildCanvas32";
     H module = GetModuleHandleW(0);
@@ -65,6 +82,10 @@ void mainCRTStartup(void) {
         SendMessageW(windows[i], 15, 0, 0);
         if (!paints[i]) ExitProcess(5 + i);
     }
+    H calls = 0;
+    if (!EnumWindows(enumerate, 0x1234) || roots != 1 || children ||
+        EnumWindows(stop, (intptr_t)&calls) || calls != 1 ||
+        EnumWindows(0, 0) || GetLastError() != 87) ExitProcess(91);
     H dc[3];
     for (H i = 0; i < 3; ++i) {
         dc[i] = GetDC(windows[i]);

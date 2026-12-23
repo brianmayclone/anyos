@@ -45,8 +45,15 @@ wxe run -- "/System/var/wxe/drive_c/Program Files/dotnet/dotnet.exe" -- run --pr
 ```
 
 The build restores the project, compiles it with `csc.exe` in a child process
-and writes `t1.exe`, which then starts. Packages from a server, WPF, Windows
-Forms, ASP.NET and debugging have not been checked. Only x64 is supported.
+and writes `t1.exe`, which then starts. The compiler server stays alive between
+builds and errors in the source are reported with file, line and column.
+Packages from a server, ASP.NET and debugging have not been checked. Only x64
+is supported.
+
+A WPF window with text, gradients, a text box, a check box, a button and a
+progress bar was built and used in a guest: the button counts clicks and the
+check box changes. Keys reach the text box, but what they typed has not been
+seen on screen yet. Windows Forms does not start because GDI+ fonts are missing.
 
 `tests/compat/windows_coreclr.c` checks the Windows services behind this:
 function tables from callbacks, unwinding from prologues and epilogues, leaving

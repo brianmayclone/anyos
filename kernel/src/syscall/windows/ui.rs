@@ -47,7 +47,8 @@ pub(super) struct WindowState {
     staged_paint: bool,
     last_polled: bool,
     modifiers: u32,
-    pointer: Option<(u32, u32)>,
+    /// Position, buttons and order of the last mouse message.
+    pointer: Option<(u32, u32, u64)>,
     dialog_error: u32,
     region: Option<[u32; 4]>,
     /// Window of another process that contains this one, see peers.rs.
@@ -1787,7 +1788,8 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
             if matches!(message, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP
                 | WM_MBUTTONDOWN | WM_MBUTTONUP) {
                 state(pd, s.shm, |s| {
-                    s.pointer = Some((l, w));
+                    static ORDER: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+                    s.pointer = Some((l, w, ORDER.fetch_add(1, Ordering::Relaxed)));
                     s.modifiers = w & (4 | 8);
                 });
             } else if message == WM_PAINT {
@@ -2260,6 +2262,25 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
                     })
             }).unwrap_or(0)
         }).unwrap_or(0);
+    }
+    if nr == CURSOR_POS || (nr == KEY_STATE && matches!(regs.r10, 1 | 2 | 4)) {
+        // The pointer belongs to no window: the last mouse message of the
+        // process counts, not the window that was created last.
+        let last = desktop(pd, |d| {
+            d.windows.iter().filter(|w| w.pointer.is_some()).max_by_key(|w| w.pointer.map(|p| p.2)).copied()
+        }).flatten();
+        let Some((w, (xy, buttons, _))) = last.and_then(|w| Some((w, w.pointer?))) else { return 0 };
+        if nr == KEY_STATE {
+            let mask = if regs.r10 == 4 { 0x10 } else { regs.r10 as u32 }; // MK_MBUTTON
+            return u64::from(buttons & mask != 0) << 15;
+        }
+        if !helpers::is_user_range_accessible(w.address, PIXELS as u64) {
+            return 0;
+        }
+        let origin = w.client_origin(unsafe { &*(w.address as *const Surface) });
+        let x = (xy as i16 as u32).wrapping_add(origin as u32);
+        let y = ((xy >> 16) as i16 as u32).wrapping_add((origin >> 32) as u32);
+        return write_user_u64(regs.r10, x as u64 | ((y as u64) << 32)) as u64;
     }
     if matches!(nr, GET_RECT | GET_WINDOW_RECT | IS_VISIBLE | CLIENT_TO_SCREEN | SCREEN_TO_CLIENT) {
         if let Some(result) = peers::geometry(pd, nr, regs.r10, regs.rdx) {
@@ -2927,22 +2948,12 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
         KEY_STATE if arg == 0x14 => crate::drivers::input::keyboard::modifiers().caps_lock as u64,
         KEY_STATE => {
             let down = match arg {
-                1 | 2 => s.pointer.is_some_and(|(_, buttons)| buttons & arg as u32 != 0),
                 0x10 => s.modifiers & 4 != 0,
                 0x11 => s.modifiers & 8 != 0,
                 0x12 => s.modifiers & 16 != 0,
                 _ => false,
             };
             (down as u64) << 15
-        }
-        // Each host currently has virtual origin (0,0)
-        // as exposed by GetWindowRect. Report queue-relative coordinates.
-        CURSOR_POS => {
-            let Some((xy, _)) = s.pointer else { return 0 };
-            let origin = s.client_origin(surface);
-            let x = (xy as i16 as u32).wrapping_add(origin as u32);
-            let y = ((xy >> 16) as i16 as u32).wrapping_add((origin >> 32) as u32);
-            write_user_u64(arg, x as u64 | ((y as u64) << 32)) as u64
         }
         OPEN_FILE_W | SAVE_FILE_W => {
             let result = file_dialog::choose(s, surface, arg, nr);
