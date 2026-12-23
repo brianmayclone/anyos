@@ -2699,10 +2699,11 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
 }
 
 /// Open the file behind a shared mapping to write its pages back. The path
-/// comes from an open file, which has passed all checks, and can name the
-/// hidden object of a hard link.
-pub(crate) fn open_mapped(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
-    if links::object(path) { open_backing(path, flags, None, 0) } else { open(path, flags) }
+/// comes from an open file, which has passed all checks. `on_disk` tells that
+/// it is the place on the disk already, which can be the hidden object of a
+/// hard link. The mounts of the process do not know such a path.
+pub(crate) fn open_mapped(path: &str, on_disk: bool, flags: FileFlags) -> Result<FileDescriptor, FsError> {
+    if on_disk || links::object(path) { open_backing(path, flags, None, 0) } else { open(path, flags) }
 }
 
 /// Use the requested mode only in the filesystem's create branch. An
