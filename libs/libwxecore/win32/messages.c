@@ -2170,8 +2170,15 @@ static int find(WinMessage *out, uintptr_t h, u32 low, u32 high, u32 flags, u32 
                 (out->msg == 0x100 || out->msg == 0x101 ||
                  out->msg == 0x104 || out->msg == 0x105)) {
                 for (unsigned j = 0; j < THREADS; ++j)
-                    if (threads[j] && shared_input(tid, threads[j]))
-                        queue_keys[j][out->w] = (out->msg & 1) ? 0 : 0x80;
+                    if (threads[j] && shared_input(tid, threads[j])) {
+                        unsigned char down = (out->msg & 1) ? 0 : 0x80;
+                        queue_keys[j][out->w] = down;
+                        if (out->w >= 0x10 && out->w <= 0x12) { // the side is in the scan code
+                            unsigned scan = (u32)out->l >> 16 & 0x1ff;
+                            unsigned right = out->w == 0x10 ? (scan & 0xff) == 0x36 : scan >> 8;
+                            queue_keys[j][0xa0 + (out->w - 0x10) * 2 + right] = down;
+                        }
+                    }
             }
 #endif
             for (int j = 0; j < THREADS; ++j)

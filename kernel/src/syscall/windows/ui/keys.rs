@@ -39,15 +39,25 @@ fn virtual_key(scan: u32) -> u32 {
                 ',' => 0xbc,
                 '-' => 0xbd,
                 '.' => 0xbe,
+                _ if layout::get_layout() as u32 == 0 => match scan {
+                    26 => 0xdb,
+                    27 => 0xdd,
+                    39 => 0xba,
+                    40 => 0xde,
+                    41 => 0xc0,
+                    43 => 0xdc,
+                    53 => 0xbf,
+                    86 => 0xe2,
+                    _ => 0,
+                },
                 _ => match scan {
                     12 => 0xdb,
                     13 => 0xdd,
                     26 => 0xba,
-                    27 => 0xbf,
                     39 => 0xc0,
                     40 => 0xde,
                     41 => 0xdc,
-                    43 => 0xe2,
+                    43 => 0xbf,
                     53 => 0xbf,
                     86 => 0xe2,
                     _ => 0,
@@ -84,6 +94,13 @@ pub(super) fn map(code: u32, kind: u32) -> u32 {
         4 => scan_code(code),
         _ => 0,
     }
+}
+
+/// Key messages name Shift, Ctrl and Alt without their side. Only the scan
+/// code tells it.
+pub(super) fn pressed(vk: u32) -> (u32, u32) {
+    let named = if (0xa0..=0xa5).contains(&vk) { 0x10 + (vk - 0xa0) / 2 } else { vk };
+    (named, message(vk))
 }
 
 pub(super) fn message(vk: u32) -> u32 {

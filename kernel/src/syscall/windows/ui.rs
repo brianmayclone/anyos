@@ -1775,7 +1775,7 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
                 // Check *at dequeue*. The user may already have pressed
                 // Ctrl+S while a long document was still streaming. Never
                 // forward a save key to a PE with an incomplete editor.
-                let vk = w & 0xffff;
+                let (vk, place) = keys::pressed(w & 0xffff);
                 let flags = w >> 16;
                 if vk == b'S' as u32
                     && flags & (8 | 16) == 8
@@ -1792,13 +1792,14 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
                     continue;
                 }
                 state(pd, s.shm, |s| {
-                    s.key = Some((w & 0xffff, l, flags, target));
+                    s.key = Some((vk, l, flags, target));
                     s.modifiers = flags;
                 });
-                break (message, vk, keys::message(vk));
+                break (message, vk, place);
             }
             if message == WM_KEYUP {
-                break (message, w, keys::message(w) | 0xc0000000);
+                let (vk, place) = keys::pressed(w);
+                break (message, vk, place | 0xc0000000);
             }
             if message == WM_MOUSEWHEEL {
                 let origin = s.client_origin(surface);

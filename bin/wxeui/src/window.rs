@@ -209,43 +209,27 @@ pub fn run(args: &str) {
             surface.push(WM_MOUSEWHEEL, (delta as u32) << 16 | state, position.get().unwrap_or(0));
         }
     });
-    let key_event = move |k: &ui::KeyEvent, down: bool, target: u32| {
+    let altgr_down = Rc::new(core::cell::Cell::new(false));
+    let key_event = Rc::new(move |k: &ui::KeyEvent, down: bool, target: u32| {
         surface.keys.update(0x10, k.shift());
-        surface.keys.update(0x11, k.ctrl());
-        surface.keys.update(0x12, k.alt());
-        let vk = match k.keycode {
-            ui::KEY_BACKSPACE => 8,
-            ui::KEY_TAB => 9,
-            ui::KEY_ENTER => 13,
-            ui::KEY_ESCAPE => 27,
-            ui::KEY_PAGE_UP => 0x21,
-            ui::KEY_PAGE_DOWN => 0x22,
-            ui::KEY_END => 0x23,
-            ui::KEY_HOME => 0x24,
-            ui::KEY_DELETE => 0x2e,
-            ui::KEY_F1..=ui::KEY_F12 => 0x70 + k.keycode - ui::KEY_F1,
-            ui::KEY_LEFT => 37,
-            ui::KEY_UP => 38,
-            ui::KEY_RIGHT => 39,
-            ui::KEY_DOWN => 40,
-            // Modifier-only events carry a raw set-1 code and no text.
-            // A standalone Alt must reach SDL before its shortcut key.
-            0x2a | 0x36 if k.char_code == 0 => 0x10,
-            0x1d if k.char_code == 0 => 0x11,
-            0x38 if k.char_code == 0 => 0x12,
-            _ if k.char_code == b'+' as u32 => 0xbb, // VK_OEM_PLUS
-            _ if k.char_code == b',' as u32 => 0xbc, // VK_OEM_COMMA
-            _ if k.char_code == b'-' as u32 => 0xbd,
-            _ if k.char_code == b'.' as u32 => 0xbe,
-            _ if k.char_code == 0 && (1..=127).contains(&k.keycode) => (k.keycode as u8).to_ascii_uppercase() as u32,
-            // The UI can deliver a translated Unicode character without a
-            // physical key. Preserve BMP text as VK_PACKET for TranslateMessage.
-            _ if (0x80..=0xffff).contains(&k.char_code) => 0xe7,
-            _ if k.char_code == 0 => return,
-            _ if k.ctrl() && k.char_code <= 26 => k.char_code + 64,
-            _ if k.char_code <= 127 => (k.char_code as u8).to_ascii_uppercase() as u32,
-            _ => return,
-        };
+        // Windows knows AltGr as Ctrl and Alt together. With Alt alone the
+        // character would be a shortcut.
+        let (ctrl, alt) = (k.ctrl() || k.altgr(), k.alt() || k.altgr());
+        surface.keys.update(0x11, ctrl);
+        surface.keys.update(0x12, alt);
+        let Some(vk) = crate::keys::virtual_key(k, anyos_std::kbd::get_layout()) else { return };
+        // The key AltGr itself is the left Ctrl and the right Alt.
+        const VK_RMENU: u32 = 0xa5;
+        let mut vk = vk;
+        if vk == 0x12 && (k.altgr() || (!down && altgr_down.get())) {
+            vk = VK_RMENU;
+            altgr_down.set(down);
+            if down {
+                surface.push_to(target, WM_KEYDOWN, 0x11 | (8 << 16), 0);
+            } else {
+                surface.push_to(target, WM_KEYUP, 0x11, 0xc0000001);
+            }
+        }
         surface.keys.update(vk, down);
         // Preserve the translated character until TranslateMessage. The
         // kernel publishes the normal Win32 repeat count in MSG.lParam.
@@ -253,18 +237,19 @@ pub fn run(args: &str) {
             8 | 9 | 13 | 27 => vk,
             // A Ctrl-letter chord produces a control code, never the literal
             // shortcut letter. Preserve translated AltGr text (Ctrl+Alt).
-            0x41..=0x5a if k.ctrl() && !k.alt() => vk - 0x40,
+            0x41..=0x5a if ctrl && !alt => vk - 0x40,
             _ => k.char_code,
         };
         // Preserve Shift, Control and Alt on the event itself. Looking up
         // current state after a delayed dequeue loses short key chords.
-        let flags = (k.shift() as u32) << 2 | (k.ctrl() as u32) << 3 | (k.alt() as u32) << 4;
+        let flags = (k.shift() as u32) << 2 | (ctrl as u32) << 3 | (alt as u32) << 4;
         if down {
             surface.push_to(target, WM_KEYDOWN, vk | (flags << 16), ch);
         } else {
             surface.push_to(target, WM_KEYUP, vk, 0xc0000001);
         }
-    };
+    });
+    let key_released = key_event.clone();
     let shortcuts = controls.clone();
     win.on_key_down(move |k| {
         if k.alt() && !k.ctrl() {
@@ -278,7 +263,7 @@ pub fn run(args: &str) {
     });
     let releases = controls.clone();
     win.on_key_up(move |k| {
-        key_event(k, false, releases.try_borrow().map_or(0, |c| c.focused_window()));
+        key_released(k, false, releases.try_borrow().map_or(0, |c| c.focused_window()));
     });
     win.on_close_request(move |_| {
         surface.push(WM_CLOSE, 0, 0);

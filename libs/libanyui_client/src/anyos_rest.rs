@@ -2147,6 +2147,7 @@ pub const KEY_LEFT_SUPER: u32 = 0x170;
 pub const MOD_SHIFT: u32 = 1;
 pub const MOD_CTRL: u32 = 2;
 pub const MOD_ALT: u32 = 4;
+pub const MOD_ALTGR: u32 = 16;
 
 /// Information about a keyboard event.
 #[derive(Clone, Copy, Debug)]
@@ -2168,6 +2169,10 @@ impl KeyEvent {
     }
     pub fn alt(&self) -> bool {
         self.modifiers & MOD_ALT != 0
+    }
+    /// AltGr selects the third character of a key and is not Alt.
+    pub fn altgr(&self) -> bool {
+        self.modifiers & MOD_ALTGR != 0
     }
 }
 
