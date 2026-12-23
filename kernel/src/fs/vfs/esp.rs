@@ -94,7 +94,7 @@ pub(super) fn volume(path: &str) -> Option<(Volume, &str)> {
 pub(super) fn mount_update(device: &str) -> Result<(), FsError> {
     use crate::drivers::storage::blockdev;
     use crate::fs::partition::PartitionType;
-    if crate::task::scheduler::current_thread_uid() != 0
+    if !crate::task::scheduler::current_thread_is_root()
         || !crate::boot::SETUP_MODE.load(core::sync::atomic::Ordering::Acquire)
     {
         return Err(FsError::PermissionDenied);
@@ -198,7 +198,7 @@ pub(super) fn mount_update(device: &str) -> Result<(), FsError> {
 }
 
 pub(super) fn unmount_update() -> Result<(), FsError> {
-    if crate::task::scheduler::current_thread_uid() != 0 {
+    if !crate::task::scheduler::current_thread_is_root() {
         return Err(FsError::PermissionDenied);
     }
     let mut vfs = vfs_lock();

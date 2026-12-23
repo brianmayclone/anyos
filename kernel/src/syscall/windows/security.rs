@@ -3,6 +3,7 @@
 
 use super::{read_user_u16, read_user_u32, read_user_u64};
 use crate::syscall::handlers::helpers::copy_user_bytes;
+use crate::task::restriction::{Restriction, ADMINISTRATORS, AUTHENTICATED, EVERYONE, GROUP, MEDIUM, USER};
 use alloc::vec::Vec;
 
 const INVALID_ACL: u32 = 1336;
@@ -181,16 +182,18 @@ impl Trustee {
         })
     }
 
-    fn matches(&self, uid: u16, gid: u16, owner: bool, logged_in: bool) -> bool {
-        match self {
-            Self::Everyone => true,
-            Self::Authenticated => logged_in,
-            Self::OwnerRights => owner,
-            Self::Administrators => uid == 0,
-            Self::User(id) => *id == u32::from(uid),
-            Self::Group(id) => *id == u32::from(gid),
-            Self::Other => false,
-        }
+    /// The identity that has to be in force for this trustee, if the caller has it
+    fn identity(&self, uid: u16, gid: u16, owner: bool, logged_in: bool) -> Option<u32> {
+        let (applies, identity) = match self {
+            Self::Everyone => (true, EVERYONE),
+            Self::Authenticated => (logged_in, AUTHENTICATED),
+            Self::OwnerRights => (owner, USER),
+            Self::Administrators => (uid == 0, ADMINISTRATORS),
+            Self::User(id) => (*id == u32::from(uid), USER),
+            Self::Group(id) => (*id == u32::from(gid), GROUP),
+            Self::Other => (false, 0),
+        };
+        applies.then_some(identity)
     }
 }
 
@@ -200,7 +203,6 @@ struct Rule {
     deny: bool,
 }
 
-#[derive(Default)]
 pub(super) struct Policy {
     // None is absent/null. Some(empty) contains no grant.
     rules: Option<Vec<Rule>>,
@@ -212,10 +214,27 @@ pub(super) struct Policy {
 // three "no ... up" bits therefore restrict the single PORT_CONNECT right.
 // Only a single effective mandatory label is supported. Never silently
 // discard audit ACEs or interpret their SIDs as integrity levels.
-#[derive(Default)]
-struct MandatoryLabel {
+pub(super) struct MandatoryLabel {
     level: u32,
     restricted: u32,
+}
+
+impl MandatoryLabel {
+    /// An object without a label is medium and cannot be changed from below.
+    pub(super) fn absent(kind: Kind) -> Self {
+        // DELETE, WRITE_DAC and WRITE_OWNER, then what changes this kind
+        let restricted = 0x000d_0000 | match kind {
+            Kind::Mutex => 1,
+            Kind::Event => EVENT_MODIFY_STATE,
+            Kind::Semaphore => SEMAPHORE_MODIFY_STATE,
+            Kind::Section => 0x12,
+            Kind::Pipe => 0x116,
+            Kind::Thread => 0xb7,
+            Kind::Service => 0x1f2,
+            Kind::Port => 0,
+        };
+        Self { level: MEDIUM, restricted }
+    }
 }
 
 fn label(sd: u64, offset: u32, kind: Kind) -> Result<MandatoryLabel, u32> {
@@ -277,11 +296,16 @@ fn label(sd: u64, offset: u32, kind: Kind) -> Result<MandatoryLabel, u32> {
 }
 
 impl Policy {
+    /// Of an object created without a descriptor
+    pub(super) fn standard(label: MandatoryLabel) -> Self {
+        Self { rules: None, owner_rights: false, label }
+    }
+
     /// Copy the self-relative ACL out of the caller before publishing the
     /// name. Never retain a user address or trust the size across copies.
     pub(super) fn capture(sd: u64, kind: Kind) -> Result<Self, u32> {
         if sd == 0 {
-            return Ok(Self::default());
+            return Ok(Self::standard(MandatoryLabel::absent(kind)));
         }
         let header = copy_user_bytes(sd, 20, 20).ok_or(INVALID_DESCRIPTOR)?;
         let control = u16::from_le_bytes([header[2], header[3]]);
@@ -305,12 +329,12 @@ impl Policy {
             raw[..slot].copy_from_slice(&bytes[4 * slot..]);
             let acl = u64::from_le_bytes(raw);
             if acl == 0 {
-                return Ok(Self::default());
+                return Ok(Self::standard(MandatoryLabel::absent(kind)));
             }
             if control & 4 == 0 || acl % 4 != 0 {
                 return Err(INVALID_DESCRIPTOR);
             }
-            return Self::capture_acl(acl, kind, MandatoryLabel::default());
+            return Self::capture_acl(acl, kind, MandatoryLabel::absent(kind));
         }
         if control & 0x8000 == 0 {
             return Err(INVALID_DESCRIPTOR);
@@ -329,14 +353,11 @@ impl Policy {
             }
             label(sd, sacl, kind)?
         } else {
-            MandatoryLabel::default()
+            MandatoryLabel::absent(kind)
         };
         let offset = u32::from_le_bytes(header[16..20].try_into().unwrap());
         if offset == 0 {
-            return Ok(Self {
-                label,
-                ..Self::default()
-            });
+            return Ok(Self::standard(label));
         }
         if control & 4 == 0 || offset < 20 || offset % 4 != 0 {
             return Err(INVALID_DESCRIPTOR);
@@ -402,31 +423,38 @@ impl Policy {
         })
     }
 
-    pub(super) fn permits(&self, uid: u16, gid: u16, remaining: u32) -> bool {
+    pub(super) fn permits(&self, uid: u16, gid: u16, limits: Restriction, remaining: u32) -> bool {
         // Per-user namespace objects are visible only to their owner.
-        self.check(uid, gid, true, false, remaining)
+        self.check(uid, gid, limits, true, false, remaining)
     }
 
     // A synchronized object uses the caller's own desktop token. RPC ports
     // and services have separate principals, never infer them from this token.
-    pub(super) fn permits_sync(&self, uid: u16, gid: u16, logged_in: bool, remaining: u32) -> bool {
-        self.check(uid, gid, true, logged_in, remaining)
+    pub(super) fn permits_sync(&self, uid: u16, gid: u16, limits: Restriction, logged_in: bool, remaining: u32) -> bool {
+        self.check(uid, gid, limits, true, logged_in, remaining)
     }
 
-    fn check(&self, uid: u16, gid: u16, owner: bool, logged_in: bool, mut remaining: u32) -> bool {
+    fn check(&self, uid: u16, gid: u16, limits: Restriction, owner: bool, logged_in: bool, remaining: u32) -> bool {
         // Same as GetTokenInformation(TokenIntegrityLevel) in win32/token.c.
-        let caller = if uid == 0 { 0x3000 } else { 0x2000 };
-        if caller < self.label.level && remaining & self.label.restricted != 0 {
+        let level = limits.level(uid);
+        if level < self.label.level && remaining & self.label.restricted != 0 {
             return false;
         }
+        limits.each(|set| self.grants(set, uid, gid, owner, logged_in, remaining))
+    }
+
+    fn grants(&self, set: u32, uid: u16, gid: u16, owner: bool, logged_in: bool, mut remaining: u32) -> bool {
         let Some(rules) = &self.rules else {
-            return true;
+            // The default is a grant to the user and to administrators.
+            return set & USER != 0 || (uid == 0 && set & ADMINISTRATORS != 0);
         };
-        if owner && !self.owner_rights {
+        if owner && set & USER != 0 && !self.owner_rights {
             remaining &= !(READ_CONTROL | WRITE_DAC);
         }
         for rule in rules {
-            if rule.mask & remaining == 0 || !rule.trustee.matches(uid, gid, owner, logged_in) {
+            let Some(identity) = rule.trustee.identity(uid, gid, owner, logged_in) else { continue };
+            // A disabled identity still counts for denial.
+            if rule.mask & remaining == 0 || (!rule.deny && set & identity == 0) {
                 continue;
             }
             if rule.deny {
@@ -442,7 +470,7 @@ impl Policy {
 // and WXE does not support ownership transfer. Intersect this mask with
 // the caller's existing machine-hive permissions, never confer uid 0.
 pub(super) fn service_mask(sd: u64, size: u64, out: u64) -> Result<(), u32> {
-    use crate::task::scheduler::{current_thread_gid, current_thread_uid};
+    use crate::task::scheduler::current_thread_credentials;
     if !(20..=8192).contains(&size) {
         return Err(INVALID_DESCRIPTOR);
     }
@@ -454,16 +482,15 @@ pub(super) fn service_mask(sd: u64, size: u64, out: u64) -> Result<(), u32> {
         return Err(INVALID_DESCRIPTOR);
     }
     let policy = match u32::from_le_bytes(bytes[16..20].try_into().unwrap()) {
-        0 if size == 20 => Policy::default(),
-        20 => Policy::parse_acl(&bytes[20..], Kind::Service, MandatoryLabel::default())?,
+        0 if size == 20 => Policy::standard(MandatoryLabel::absent(Kind::Service)),
+        20 => Policy::parse_acl(&bytes[20..], Kind::Service, MandatoryLabel::absent(Kind::Service))?,
         _ => return Err(INVALID_DESCRIPTOR),
     };
-    let uid = current_thread_uid();
-    let gid = current_thread_gid();
+    let (uid, gid, limits) = current_thread_credentials();
     let mut access = 0;
     for bit in 0..20 {
         let right = 1 << bit;
-        if right & Kind::Service.all() != 0 && policy.check(uid, gid, uid == 0, false, right) {
+        if right & Kind::Service.all() != 0 && policy.check(uid, gid, limits, uid == 0, false, right) {
             access |= right;
         }
     }

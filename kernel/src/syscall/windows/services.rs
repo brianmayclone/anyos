@@ -304,14 +304,14 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
         let Some(status) = result else {
             return Err(NOT_ACTIVE);
         };
-        if scheduler::current_thread_uid() != 0 {
+        if !scheduler::current_thread_is_root() {
             return Err(DENIED);
         }
         return send_status(b, status, 9);
     }
     // Existing WXE machine-hive permissions are an upper bound, even for
     // direct raw calls. No WXE service operation switches user identity.
-    if scheduler::current_thread_uid() != 0 {
+    if !scheduler::current_thread_is_root() {
         return Err(DENIED);
     }
     match op {

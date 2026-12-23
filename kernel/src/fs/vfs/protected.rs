@@ -217,6 +217,7 @@ fn enforce(action: Option<u32>, tools: &[&str]) -> Result<(), FsError> {
 }
 
 pub(super) fn change(path: &str) -> Result<(), FsError> {
+    super::confined::change(path)?;
     if own_grants(path, crate::task::scheduler::current_thread_uid()) {
         return Ok(());
     }

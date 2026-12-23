@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: MIT
+// Restricted tokens (PE32+). A token record only describes the limits. The
+// kernel combines them with those of the calling process, so a changed
+// record can never grant anything. Bits as in kernel/src/task/restriction.rs.
+DISPATCH_IMPORT uint64_t WxeRestrict(u32 op, uintptr_t handle, uint64_t bits);
+DISPATCH_IMPORT u32 GetLastError(void);
+enum { LIMITS_PROCESS, LIMITS_THREAD, RUN_THREAD, RUN_AS_PROCESS, TIGHTEN_PROCESS, RUN_FIRST_THREAD };
+enum { ID_USER = 1, ID_GROUP = 2, ID_ADMINISTRATORS = 4, ID_AUTHENTICATED = 8, ID_EVERYONE = 16, ID_ALL = 31 };
+enum { USE_FOR_DENY_ONLY = 0x10, GROUP_ENABLED = 7 };
+static const uint64_t HAS_ONLY = 1 << 16, VALID = 1ull << 63;
+int wxe_is_child(uintptr_t);
+uintptr_t wxe_child_process(uintptr_t, u32, int);
+uintptr_t wxe_child_owner(uintptr_t, u32);
+
+static u32 limits_level(uint64_t limits, u32 principal) {
+    u32 level = limits >> 32 & 0xffff, own = principal & 65535 ? 0x2000 : 0x3000;
+    return level < own ? level : own;
+}
+static u32 denied(uint64_t limits) { return limits & ID_ALL; }
+static uint64_t both(uint64_t a, uint64_t b) {
+    uint64_t only = a & b & HAS_ONLY ? a & b & 0xff00 : (a & HAS_ONLY ? a : b) & 0xff00;
+    uint64_t level = a >> 32 < b >> 32 ? a >> 32 : b >> 32;
+    return ((a | b) & (0xff | HAS_ONLY)) | only | level << 32;
+}
+
+// The bit of a SID that this principal has, 0 for any other SID.
+static u32 identity_of(const u8 *s, u32 principal) {
+    if (!s || s[0] != 1 || s[2] | s[3] | s[4] | s[5] | s[6]) return 0;
+    const u32 *sub = (const u32 *)(s + 8);
+    if (s[1] == 1 && s[7] == 1 && sub[0] == 0) return ID_EVERYONE;
+    if (s[1] == 1 && s[7] == 5 && sub[0] == 11) return ID_AUTHENTICATED;
+    if (s[1] != 2) return 0;
+    if (s[7] == 5 && sub[0] == 32 && sub[1] == 544 && !(principal & 65535)) return ID_ADMINISTRATORS;
+    if (s[7] == 22 && sub[0] == 1 && sub[1] == (principal & 65535)) return ID_USER;
+    if (s[7] == 22 && sub[0] == 2 && sub[1] == principal >> 16) return ID_GROUP;
+    return 0;
+}
+
+static uint64_t process_limits(uintptr_t process) {
+    uintptr_t own = wxe_is_child(process) ? wxe_child_process(process, 0x1000, 0) : process;
+    uint64_t limits = own ? WxeRestrict(LIMITS_PROCESS, own, 0) : 0;
+    if (own && own != process) dispatch_close(own);
+    return limits & ~VALID;
+}
+
+static void set_limits(uintptr_t handle, uint64_t limits, u32 live) {
+    enter();
+    Token *token = &tokens[handle % MAX_TOKENS];
+    if (token->handle == handle) {
+        token->limits = limits;
+        token->live = live;
+    }
+    leave();
+}
+
+int WIN(CreateRestrictedToken, 36) CreateRestrictedToken(uintptr_t handle, u32 flags, u32 disabled, const SidAttributes *sids,
+                          u32 deleted, const void *privileges, u32 restricted, const SidAttributes *restricting, uintptr_t *out) {
+    enum { DISABLE_MAX_PRIVILEGE = 1, SANDBOX_INERT = 2, LUA_TOKEN = 4 };
+    if (!out || (disabled && !sids) || (deleted && !privileges) || (restricted && !restricting)) return error(87);
+    *out = 0;
+    Token token;
+    if (!lookup(handle, &token)) return error(6);
+    if (!(token.rights & 2)) return error(5);
+    // WRITE_RESTRICTED would check reads only once. The kernel has no such mode.
+    if (flags & ~(u32)(DISABLE_MAX_PRIVILEGE | SANDBOX_INERT | LUA_TOKEN)) return error(50);
+    uint64_t limits = 0x4000ull << 32;
+    for (u32 i = 0; i < disabled; ++i) limits |= identity_of((const u8 *)sids[i].sid, token.principal);
+    if (restricted) limits |= HAS_ONLY;
+    for (u32 i = 0; i < restricted; ++i)
+        limits |= (uint64_t)identity_of((const u8 *)restricting[i].sid, token.principal) << 8;
+    if (flags & LUA_TOKEN) limits = both(limits, 0x2000ull << 32 | ID_ADMINISTRATORS);
+    // WXE tokens hold no privileges, so there are none to delete.
+    if (!allocate(token.principal, token.rights, token.type, token.level, token.session, out)) return 0;
+    set_limits(*out, both(token.limits, limits), 0);
+    return 1;
+}
+
+int WIN(IsTokenRestricted, 4) IsTokenRestricted(uintptr_t handle) {
+    Token token;
+    if (!lookup(handle, &token)) return error(6);
+    SetLastError(0);
+    return !!(token.limits & HAS_ONLY);
+}
+
+int WIN(SetTokenInformation, 16) SetTokenInformation(uintptr_t handle, u32 kind, const void *info, u32 length) {
+    enum { DEFAULT_DACL = 6, INTEGRITY_LEVEL = 25, ADJUST_DEFAULT = 0x80 };
+    Token token;
+    if (!lookup(handle, &token)) return error(6);
+    if (!(token.rights & ADJUST_DEFAULT)) return error(5);
+    if (kind != INTEGRITY_LEVEL) return error(50);
+    if (!info || length < sizeof(SidAttributes)) return error(24);
+    const u8 *label = (const u8 *)((const SidAttributes *)info)->sid;
+    if (!label || label[0] != 1 || label[1] != 1 || label[7] != 16) return error(1337);
+    u32 level = *(const u32 *)(label + 8);
+    if (level > limits_level(token.limits, token.principal)) return error(1314);
+    uint64_t limits = both(token.limits, (uint64_t)level << 32);
+    if (token.live && !WxeRestrict(TIGHTEN_PROCESS, 0, (uint64_t)level << 32)) return 0;
+    set_limits(handle, limits, token.live);
+    return 1;
+}
+
+// SetThreadToken for the first thread of a process this one has created
+static int run_first_thread(uintptr_t thread, uintptr_t handle) {
+    Token token = {0};
+    if (!handle) return error(50);
+    if (!lookup(handle, &token)) return error(6);
+    if (token.type != 2) return error(1349);
+    if (!(token.rights & 4)) return error(5);
+    u32 current;
+    if (!WxeCurrentPrincipal(&current) || current != token.principal) return error(5);
+    uintptr_t process = wxe_child_owner(thread, 0x200);
+    if (!process) return 0;
+    int ok = WxeRestrict(RUN_FIRST_THREAD, process, token.limits) != 0;
+    u32 code = ok ? 0 : GetLastError();
+    dispatch_close(process);
+    return ok ? 1 : error(code);
+}
+
+// CreateProcessAsUser needs TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY.
+int wxe_own_primary_token(uintptr_t handle, uint64_t *limits) {
+    Token token;
+    u32 current;
+    if (!lookup(handle, &token)) return error(6);
+    if ((token.rights & 9) != 9) return error(5);
+    if (token.type != 1) return error(1309); // ERROR_BAD_TOKEN_TYPE
+    if (!WxeCurrentPrincipal(&current) || current != token.principal) return error(1314);
+    *limits = token.limits;
+    return 1;
+}

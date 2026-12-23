@@ -582,3 +582,25 @@ carries the right (`PROCESS_VM_READ`, `PROCESS_VM_WRITE`, `PROCESS_VM_OPERATION`
 
 The kernel part is `kernel/src/memory/virtual_mem/foreign.rs`.
 Test: `tests/compat/windows_remote_memory.c`.
+
+## Restricted tokens (PE32+)
+
+`CreateRestrictedToken` limits a new process (`CreateProcessAsUserW`) or a thread.
+The kernel holds the limits (`kernel/src/task/restriction.rs`) and only ever
+subtracts from the rights of the caller. A token record in user mode grants nothing.
+
+| Request | Effect |
+| --- | --- |
+| Disabled SIDs | User, group, administrators, authenticated users and everyone no longer grant access. This also ends the exemption of uid 0 |
+| Restricting SIDs | Every access needs a second grant to one of them |
+| `SetTokenInformation(TokenIntegrityLevel)` | Below medium nothing without a lower label can be changed. A level cannot be raised |
+| `SetThreadToken` on the suspended first thread | It starts with these rights until `RevertToSelf`. Other threads and child processes get those of the process |
+
+The limits cover files, folders, processes, named objects, pipes, RPC ports and
+services. A process that keeps no access for everyone also loses network, sound,
+screen, printing and starting programs. Inherited handles keep working.
+
+Not implemented: `WRITE_RESTRICTED`, privileges (WXE tokens have none), the default
+access list of a token, and limits for windows, messages and the clipboard. PE32
+programs are limited too, but cannot create such tokens.
+Test: `tests/compat/windows_restricted_token.c`.

@@ -23,7 +23,7 @@ const TCP_RECV_COPY_CHUNK: usize = 64 * 1024;
 /// traffic are root only. The capability alone never grants this.
 #[inline]
 fn caller_is_root() -> bool {
-    crate::task::scheduler::current_thread_uid() == 0
+    crate::task::scheduler::current_thread_is_root()
 }
 
 /// ARP requests a user / root may send per 10 seconds (op 23).
@@ -568,7 +568,7 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
         // headers of traffic other users cause. In: 1 byte, 0 = off (and
         // forget), 1 = on, 2 = query (returns 0/1).
         26 => {
-            if crate::task::scheduler::current_thread_uid() != 0 {
+            if !crate::task::scheduler::current_thread_is_root() {
                 return u32::MAX;
             }
             let raw = match copy_user_bytes(buf_ptr, 1, 1) {
@@ -591,7 +591,7 @@ pub fn sys_net_config(cmd: u32, buf_ptr: u64) -> u32 {
         // Read and clear passive observations. Root only. Buffer of
         // 16 * 56 bytes; returns the number of records written.
         27 => {
-            if crate::task::scheduler::current_thread_uid() != 0 {
+            if !crate::task::scheduler::current_thread_is_root() {
                 return u32::MAX;
             }
             let mut out = [0u8; crate::net::osfp::OBS_SIZE * 16];

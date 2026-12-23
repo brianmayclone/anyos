@@ -142,7 +142,7 @@ pub fn sys_power(op: u32, value: u32) -> u32 {
     use crate::arch::x86::acpi_pm::{backlight, events, sleep};
     use core::sync::atomic::Ordering;
     let done = |ok: bool| if ok { 0 } else { u32::MAX };
-    let desktop = || super::is_compositor() || crate::task::scheduler::current_thread_uid() == 0;
+    let desktop = || super::is_compositor() || crate::task::scheduler::current_thread_is_root();
     match op {
         0 => backlight::get().unwrap_or(u32::MAX),
         1 => done(backlight::set(value)),

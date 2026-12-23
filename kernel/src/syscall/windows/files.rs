@@ -220,6 +220,7 @@ fn query_path(ptr: u64, wide: bool) -> Result<String, u32> {
 
 fn query_stat(path: &str) -> Result<crate::fs::vfs::StatResult, u32> {
     use crate::fs::vfs::{self, FsError};
+    if matches!(vfs::confined::read(path), Err(FsError::PermissionDenied)) { return Err(5); }
     match vfs::lstat(path) {
         Ok(st) => Ok(st),
         Err(FsError::NotFound) => {
@@ -1205,7 +1206,7 @@ pub(super) fn hard_link(to: u64, from: u64, reserved: u64) -> Result<u64, u32> {
 
 pub(super) fn restricted_directory(ptr: u64, mode: u64) -> Result<u64, u32> {
     if !super::super::syscall_capability_allowed(super::super::SYS_MKDIR)
-        || crate::task::scheduler::current_thread_uid() != 0
+        || !crate::task::scheduler::current_thread_is_root()
     {
         return Err(5);
     }

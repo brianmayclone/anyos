@@ -1,5 +1,6 @@
 //! Priority, wake, critical-thread, capability, and identity management.
 
+use crate::task::restriction::{Limits, Restriction};
 use super::{clamp_priority, get_cpu_id, SCHEDULER};
 
 pub(crate) enum LinuxSchedule {
@@ -165,7 +166,8 @@ pub fn current_thread_capabilities() -> crate::task::capabilities::CapSet {
         None => return 0,
     };
     if let Some(idx) = sched.current_idx(cpu_id) {
-        return sched.threads[idx].capabilities;
+        let thread = &sched.threads[idx];
+        return crate::task::capabilities::within(thread.capabilities, thread.limits.current);
     }
     0
 }
@@ -242,21 +244,51 @@ pub fn current_thread_uid() -> u16 {
     0
 }
 
-/// User, group and limits of the running thread, read at one moment.
-pub(crate) fn current_thread_credentials() -> (u16, u16, crate::task::restriction::Restriction) {
+/// User, group and limits in force of the running thread, read at one moment.
+pub(crate) fn current_thread_credentials() -> (u16, u16, Restriction) {
     let guard = SCHEDULER.lock();
     guard.as_ref().and_then(|s| s.current_idx(get_cpu_id()).map(|i| &s.threads[i]))
-        .map_or((0, 0, crate::task::restriction::Restriction::NONE), |t| (t.uid, t.gid, t.restriction))
+        .map_or((0, 0, Restriction::NONE), |t| (t.uid, t.gid, t.limits.current))
 }
 
-/// Tighten the limits of a thread that has not started yet, or of the caller.
-pub(crate) fn restrict_thread(tid: u32, more: crate::task::restriction::Restriction) {
+/// Is the running thread uid 0 with all its rights?
+pub fn current_thread_is_root() -> bool {
+    let (uid, _, limits) = current_thread_credentials();
+    uid == 0 && limits.is_none()
+}
+
+pub(crate) fn thread_limits(tid: u32) -> Option<Limits> {
+    let guard = SCHEDULER.lock();
+    guard.as_ref().and_then(|s| s.find_idx(tid).map(|i| s.threads[i].limits))
+}
+
+/// Limits in force for a thread. They start at those of the process of the
+/// caller, so nobody can give away more than they have. `None` returns the
+/// thread to its own process.
+pub(crate) fn set_thread_limits(tid: u32, more: Option<Restriction>) -> bool {
     let mut guard = SCHEDULER.lock();
-    if let Some(sched) = guard.as_mut() {
-        if let Some(i) = sched.find_idx(tid) {
-            let thread = &mut sched.threads[i];
-            thread.restriction = thread.restriction.with(more);
-        }
+    let Some(sched) = guard.as_mut() else { return false };
+    let Some(caller) = sched.current_idx(get_cpu_id()).map(|i| sched.threads[i].limits.process) else { return false };
+    let Some(i) = sched.find_idx(tid) else { return false };
+    let limits = &mut sched.threads[i].limits;
+    limits.current = more.map_or(limits.process, |more| caller.with(more));
+    true
+}
+
+/// For a new process that has not started yet
+pub(crate) fn install_limits(tid: u32, limits: Limits) {
+    if let Some(thread) = SCHEDULER.lock().as_mut().and_then(|s| s.thread_by_tid_mut(tid)) {
+        thread.limits = limits;
+    }
+}
+
+/// Tighten the limits of all threads in an address space.
+pub(crate) fn restrict_process(space: u64, more: Restriction) {
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return };
+    for thread in sched.threads.iter_mut().filter(|t| t.page_directory.is_some_and(|p| p.as_u64() == space)) {
+        thread.limits.process = thread.limits.process.with(more);
+        thread.limits.current = thread.limits.current.with(more);
     }
 }
 

@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: MIT
+// Processes with a restricted token. They check for themselves that the
+// kernel refuses files, processes and named objects, also when they call its
+// service directly, and that inherited handles keep working.
+#define I __declspec(dllimport)
+typedef unsigned short W;
+typedef unsigned char u8;
+typedef unsigned long long P;
+typedef unsigned u32;
+I void ExitProcess(u32);
+I W *GetCommandLineW(void);
+I int CloseHandle(P);
+I u32 GetModuleFileNameW(void *, W *, u32);
+I int CreateProcessW(const W *, W *, void *, void *, int, u32, void *, const W *, void *, void *);
+I u32 WaitForSingleObject(P, u32);
+I int GetExitCodeProcess(P, u32 *);
+I u32 ResumeThread(P);
+I u32 GetLastError(void);
+I P OpenProcess(u32, int, u32);
+I u32 GetCurrentProcessId(void);
+I P CreateFileW(const W *, u32, u32, void *, u32, u32, P);
+I int DeleteFileW(const W *);
+I P CreateEventW(void *, int, int, const W *);
+I P OpenEventW(u32, int, const W *);
+I int SetEvent(P);
+I P CreateThread(void *, P, u32 (*)(void *), void *, u32, u32 *);
+I int OpenProcessToken(P, u32, P *);
+I int DuplicateTokenEx(P, u32, void *, u32, u32, P *);
+I int CreateRestrictedToken(P, u32, u32, const void *, u32, const void *, u32, const void *, P *);
+I int GetTokenInformation(P, u32, void *, u32, u32 *);
+I int SetTokenInformation(P, u32, const void *, u32);
+I int IsTokenRestricted(P);
+I int SetThreadToken(const P *, P);
+I int RevertToSelf(void);
+I int CheckTokenMembership(P, const void *, int *);
+I int CreateProcessAsUserW(P, const W *, W *, void *, void *, int, u32, void *, const W *, void *, void *);
+#define CHECK(x) do { ++step; if (!(x)) ExitProcess(step); } while (0)
+typedef struct { const void *sid; u32 attributes; } Entry;
+typedef struct { P process, thread; u32 pid, tid; } Child;
+static const struct { u8 head[8]; u32 sub[2]; } nobody = {{1, 1, 0, 0, 0, 0, 0, 0}, {0}},
+    everyone = {{1, 1, 0, 0, 0, 0, 0, 1}, {0}}, low = {{1, 1, 0, 0, 0, 0, 0, 16}, {0x1000}},
+    medium = {{1, 1, 0, 0, 0, 0, 0, 16}, {0x2000}}, untrusted = {{1, 1, 0, 0, 0, 0, 0, 16}, {0}};
+static const W existing[] = L"C:\\Windows\\System32\\ntdll.dll", fresh[] = L"C:\\wxe-restricted.tmp",
+    name[] = L"wxe-restricted-event";
+static W path[300], line[300];
+static P startup[13];
+static u32 path_length;
+
+// The service itself, without the library in between
+__attribute__((naked)) static P service(u32 op, P handle, P bits) {
+    __asm__("movq %rcx, %r10\n movl $0x31d, %eax\n syscall\n ret");
+}
+static P reading(void) { return CreateFileW(existing, 0x80000000u, 1, 0, 3, 0, 0); }
+static P writing(void) { return CreateFileW(fresh, 0x40000000u, 0, 0, 2, 0, 0); }
+static int refused(P handle) { return handle == ~0ull && GetLastError() == 5; }
+static u32 in_thread(void *arg) { (void)arg; return refused(reading()) ? 7 : 8; }
+static int start(P token, u32 flags, W role, P event, P parent, Child *out) {
+    u32 n = path_length;
+    for (u32 i = 0; i < n; ++i) line[i] = path[i];
+    line[n++] = ' ';
+    line[n++] = role;
+    for (P v = event << 32 | (u32)parent, i = 0; i < 16; ++i, v <<= 4) line[n++] = 'a' + (v >> 60);
+    line[n] = 0;
+    return token ? CreateProcessAsUserW(token, path, line, 0, 0, 1, flags, 0, 0, startup, out)
+                 : CreateProcessW(path, line, 0, 0, 1, flags, 0, 0, startup, out);
+}
+static u32 level(P token) {
+    u32 data[16], n;
+    return GetTokenInformation(token, 25, data, sizeof data, &n) ? *(u32 *)(*(u8 **)data + 8) : ~0u;
+}
+static u32 finish(P process) {
+    u32 code = ~0u;
+    return !WaitForSingleObject(process, 20000) && GetExitCodeProcess(process, &code) ? code : ~0u;
+}
+
+// Nothing is left but the handles it was given.
+static void locked(P event, u32 parent) {
+    u32 step = 100, code = 0, n;
+    int member = 1;
+    P token, thread;
+    Child child;
+    u8 data[256];
+    // The first thread still has the rights its creator gave it.
+    P file = reading();
+    CHECK(file != ~0ull && CloseHandle(file));
+    CHECK(RevertToSelf());
+    CHECK(refused(reading()));
+    CHECK(refused(writing()));
+    CHECK(!OpenProcess(0x1000, 0, parent) && GetLastError() == 5);
+    CHECK(!OpenEventW(0x100000, 0, name) && GetLastError() == 5);
+    CHECK(!start(0, 0, '-', 0, 0, &child));
+    thread = CreateThread(0, 0, in_thread, 0, 0, 0);
+    CHECK(thread && !WaitForSingleObject(thread, 10000));
+    // Asking the kernel directly changes nothing.
+    CHECK(service(2, 0, 0x4000ull << 32) && refused(reading()));
+    CHECK(service(4, 0, 0x4000ull << 32) && refused(reading()));
+    CHECK(service(3, 0, 0) && refused(reading()));
+    CHECK(!service(5, parent, 0x4000ull << 32));
+    CHECK(OpenProcessToken((P)-1, 0x88, &token) && IsTokenRestricted(token) && level(token) == 0);
+    CHECK(GetTokenInformation(token, 1, data, sizeof data, &n) && ((Entry *)data)->attributes == 0x10);
+    CHECK(GetTokenInformation(token, 11, data, sizeof data, &n) && !*(u32 *)data);
+    CHECK(!SetTokenInformation(token, 25, &(Entry){&medium, 0x20}, sizeof(Entry)) && GetLastError() == 1314);
+    CHECK(CheckTokenMembership(0, &everyone, &member) && !member);
+    CHECK(GetExitCodeProcess((P)-1, &code));
+    CHECK(SetEvent(event));
+    ExitProcess(42);
+}
+
+// Reads like its user and writes nothing.
+static void lowered(void) {
+    u32 step = 200;
+    P token, file = reading();
+    CHECK(file != ~0ull && CloseHandle(file));
+    CHECK(refused(writing()));
+    P event = OpenEventW(0x100000, 0, name);
+    CHECK(event && CloseHandle(event));
+    CHECK(!OpenEventW(2, 0, name) && GetLastError() == 5);
+    CHECK(OpenProcessToken((P)-1, 0x88, &token) && level(token) == 0x1000 && !IsTokenRestricted(token));
+    // It can lower itself further, but not go back.
+    CHECK(SetTokenInformation(token, 25, &(Entry){&untrusted, 0x20}, sizeof(Entry)) && level(token) == 0);
+    CHECK(!SetTokenInformation(token, 25, &(Entry){&low, 0x20}, sizeof(Entry)));
+    ExitProcess(43);
+}
+
+void mainCRTStartup(void) {
+    const W *args = GetCommandLineW();
+    u32 step = 0, n = 0;
+    P own, token, initial, inherited, named, file;
+    Child child;
+    while (args[n]) ++n;
+    path_length = GetModuleFileNameW(0, path, 300);
+    *(u32 *)startup = sizeof startup;
+    if (n > 18 && args[n - 18] == ' ') {
+        P v = 0;
+        for (u32 i = n - 16; i < n; ++i) v = v << 4 | (args[i] - 'a');
+        if (args[n - 17] == 'L') locked(v >> 32, (u32)v);
+        if (args[n - 17] == 'l') lowered();
+        ExitProcess(99);
+    }
+    struct { u32 length; void *descriptor; int inherit; } share = {24, 0, 1};
+    CHECK((inherited = CreateEventW(&share, 1, 0, 0)) && (named = CreateEventW(0, 1, 0, name)));
+    CHECK(OpenProcessToken((P)-1, 0xf01ff, &own) && !IsTokenRestricted(own));
+
+    // Every identity of the user is disabled and none that it has remains.
+    u32 storage[128], user[32], length;
+    CHECK(GetTokenInformation(own, 2, storage, sizeof storage, &length));
+    CHECK(GetTokenInformation(own, 1, user, sizeof user, &length));
+    Entry all[8], *groups = (Entry *)(storage + 2);
+    u32 count = storage[0];
+    CHECK(count < 8);
+    for (u32 i = 0; i < count; ++i) all[i] = groups[i];
+    all[count++] = *(Entry *)user;
+    CHECK(CreateRestrictedToken(own, 1, count, all, 0, 0, 1, &(Entry){&nobody, 0}, &token));
+    CHECK(SetTokenInformation(token, 25, &(Entry){&untrusted, 0x20}, sizeof(Entry)));
+    CHECK(level(token) == 0 && level(own) >= 0x2000);
+    CHECK(DuplicateTokenEx(own, 0xf01ff, 0, 2, 2, &initial));
+    CHECK(start(token, 4, 'L', inherited, GetCurrentProcessId(), &child));
+    CHECK(SetThreadToken(&child.thread, initial));
+    CHECK(ResumeThread(child.thread) == 1);
+    u32 code = finish(child.process);
+    if (code != 42) ExitProcess(code);
+    CHECK(!WaitForSingleObject(inherited, 0));
+
+    CHECK(CreateRestrictedToken(own, 0, 0, 0, 0, 0, 0, 0, &token));
+    CHECK(SetTokenInformation(token, 25, &(Entry){&low, 0x20}, sizeof(Entry)));
+    CHECK(start(token, 0, 'l', 0, 0, &child));
+    code = finish(child.process);
+    if (code != 43) ExitProcess(code);
+
+    // This process keeps its rights.
+    file = writing();
+    CHECK(file != ~0ull && CloseHandle(file) && DeleteFileW(fresh));
+    CHECK(CloseHandle(token) && CloseHandle(own) && CloseHandle(initial) && CloseHandle(named));
+    ExitProcess(0);
+}

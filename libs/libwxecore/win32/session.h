@@ -194,11 +194,15 @@ DuplicateTokenEx(uintptr_t handle, u32 access, const void *attributes, u32 level
         return error(5);
     if (!access)
         access = token.rights;
-    if (access & 0x2000000) // MAXIMUM_ALLOWED
-        access = (access & ~0x2000000u) | TOKEN_LOGON_RIGHTS;
-    if (access & ~(u32)TOKEN_LOGON_RIGHTS)
+#ifdef _M_IX86
+    const u32 known = TOKEN_LOGON_RIGHTS;
+#else
+    const u32 known = 0xf01ff; // TOKEN_ALL_ACCESS
+#endif
+    access = requested(access, known);
+    if (access & ~known)
         return error(5);
-    return allocate(token.principal, access, type, type == 2 ? level : 0, token.session, out);
+    return duplicate(&token, access, type, type == 2 ? level : 0, out);
 }
 
 // anyOS has no per-thread user. A thread can therefore only take the
@@ -208,6 +212,9 @@ static int impersonate(const Token *token, u32 level) {
     u32 current;
     if (!WxeCurrentPrincipal(&current) || current != token->principal)
         return error(5);
+#ifndef _M_IX86
+    if (!WxeRestrict(RUN_THREAD, 0, token->limits)) return 0;
+#endif
     *thread_level() = level | token->session << SESSION_SHIFT;
     return 1;
 }
@@ -221,13 +228,12 @@ int WIN(ImpersonateLoggedOnUser, 4) ImpersonateLoggedOnUser(uintptr_t handle) {
     return impersonate(&token, token.type == 1 ? 2 : token.level);
 }
 int WIN(SetThreadToken, 8) SetThreadToken(const uintptr_t *thread, uintptr_t handle) {
+#ifndef _M_IX86
+    if (thread && wxe_is_child(*thread)) return run_first_thread(*thread, handle);
+#endif
     if (thread && *thread != UINTPTR_MAX - 1)
         return error(6);
-    if (!handle) {
-        wxe_rpc_revert();
-        *thread_level() = 0;
-        return 1;
-    }
+    if (!handle) return RevertToSelf();
     Token token;
     if (!lookup(handle, &token))
         return error(6);

@@ -31,7 +31,7 @@ const LOADER_STAGING: &str = "bootx64.new";
 
 impl Esp {
     fn update_name<'a>(&self, path: &'a str) -> Result<(u32, &'a str), FsError> {
-        if crate::task::scheduler::current_thread_uid() != 0 {
+        if !crate::task::scheduler::current_thread_is_root() {
             return Err(FsError::PermissionDenied);
         }
         if let Some(name @ (ACTIVE | BACKUP | STAGING)) = path.strip_prefix("/System/") {

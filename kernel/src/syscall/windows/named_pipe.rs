@@ -110,7 +110,7 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
     let uid = current_thread_uid();
     let pid = handles::current_identity().ok_or(6u32)?.0;
     let size = |v: u32| if v == 0 { 4096 } else { v.min(MAX as u32) };
-    let gid = crate::task::scheduler::current_thread_gid();
+    let (_, gid, limits) = crate::task::scheduler::current_thread_credentials();
     let logged_in = security::authenticated(uid);
     let end = Arc::new(End {
         policy,
@@ -147,7 +147,7 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
             }
             // New instances require FILE_CREATE_PIPE_INSTANCE. A descriptor
             // may narrow the same-user namespace, never widen it.
-            if !other.policy.permits_sync(uid, gid, logged_in, 4)
+            if !other.policy.permits_sync(uid, gid, limits, logged_in, 4)
                 || flags & 0x80000 != 0 || other.limit != limit || other.timeout != end.timeout
                 || other.byte_stream != end.byte_stream || other.direction != end.direction {
                 return Err(5);
@@ -172,7 +172,7 @@ pub(super) fn client(path: &str, access: u32, mode: u64, overlapped: bool) -> Re
     let key = name(path)?;
     let uid = current_thread_uid();
     let pid = handles::current_identity().ok_or(6u32)?.0;
-    let gid = crate::task::scheduler::current_thread_gid();
+    let (_, gid, limits) = crate::task::scheduler::current_thread_credentials();
     let logged_in = security::authenticated(uid);
     let required = security::Kind::Pipe.access(access).ok_or(5u32)?;
     let direction = u32::from(required & 1 != 0) | u32::from(required & 2 != 0) << 1;
@@ -184,7 +184,7 @@ pub(super) fn client(path: &str, access: u32, mode: u64, overlapped: bool) -> Re
             if server.uid != uid || key != server.name {
                 continue;
             }
-            if !server.policy.permits_sync(uid, gid, logged_in, required) {
+            if !server.policy.permits_sync(uid, gid, limits, logged_in, required) {
                 error = 5;
                 continue;
             }
@@ -200,7 +200,7 @@ pub(super) fn client(path: &str, access: u32, mode: u64, overlapped: bool) -> Re
                 continue;
             }
             let peer = Arc::new(End {
-                policy: security::Policy::default(),
+                policy: security::Policy::standard(security::MandatoryLabel::absent(security::Kind::Pipe)),
                 uid,
                 pid,
                 name: String::new(),

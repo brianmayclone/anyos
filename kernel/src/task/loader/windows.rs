@@ -172,7 +172,7 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, false, None, false)
+    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, false, None, false, None)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -188,6 +188,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     // Receives a handle of the calling process to the new one.
     handle: Option<&mut u64>,
     suspended: bool,
+    limits: Option<crate::task::restriction::Limits>,
 ) -> Result<u32, &'static str> {
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(path) {
         if !crate::fs::permissions::check_permission(
@@ -362,6 +363,9 @@ pub(crate) fn load_and_run_with_args_x86_64(
     let uid = crate::task::scheduler::current_thread_uid();
     let gid = crate::task::scheduler::current_thread_gid();
     crate::task::scheduler::set_thread_identity(tid, uid, gid);
+    if let Some(limits) = limits {
+        crate::task::scheduler::install_limits(tid, limits);
+    }
     crate::syscall::windows::bind_process_identity(pd_phys.as_u64(), tid, uid, info.console, above_normal);
     // The child may end at once. Only a handle from before its start is certain.
     if let Some(handle) = handle {

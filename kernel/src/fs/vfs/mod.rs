@@ -2,6 +2,7 @@
 //! Delegates to the mounted filesystem (exFAT or FAT16) and manages the global open file table.
 
 mod cache;
+pub(crate) mod confined;
 mod protected;
 pub(crate) mod foreign;
 pub(crate) use protected::system_image;
@@ -2687,6 +2688,7 @@ pub(crate) fn open_posix(
 fn open_routed(
     path: &str, flags: FileFlags, mode: Option<u16>, required: u16,
 ) -> Result<FileDescriptor, FsError> {
+    confined::open(path, &flags)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.open(rel, path, flags, mode);
@@ -5446,6 +5448,7 @@ pub fn write(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, FsError> {
 
 /// Read directory entries at a given path.
 pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
+    confined::read(path)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.readdir(rel);
@@ -5753,6 +5756,7 @@ fn add_virtual_root_entries_snapshot(
 /// on storage. Keep an Arc to the selected volume while looking up the
 /// path, so other filesystem operations can still acquire the VFS mutex.
 pub fn read_file_to_vec(path: &str) -> Result<Vec<u8>, FsError> {
+    confined::read(path)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.node(rel)?.read_all();
@@ -5917,6 +5921,7 @@ fn read_backing(path: &str) -> Result<Vec<u8>, FsError> {
 /// Delete a file, directory, or symlink at the given path.
 /// Symlinks are deleted without following (only the link is removed).
 pub fn delete(path: &str) -> Result<(), FsError> {
+    confined::change(path)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.delete(rel);
@@ -6049,6 +6054,8 @@ pub fn delete(path: &str) -> Result<(), FsError> {
 
 /// Rename (move) a file or directory from old_path to new_path.
 pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
+    confined::change(old_path)?;
+    confined::change(new_path)?;
     let routes = (tmpfs::route(old_path), tmpfs::route(new_path));
     let (old_path, new_path) = match &routes {
         (tmpfs::Route::Ram(a, old), tmpfs::Route::Ram(b, new)) if Arc::ptr_eq(a, b) => return a.rename(old, new),
@@ -6189,6 +6196,7 @@ pub fn mkdir(path: &str) -> Result<(), FsError> {
 }
 
 pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsError> {
+    confined::change(path)?;
     let route = tmpfs::route(path);
     if let tmpfs::Route::Ram(volume, rel) = &route {
         return volume.mkdir(rel, mode);

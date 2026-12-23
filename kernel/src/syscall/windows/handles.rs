@@ -410,6 +410,13 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
         return fail(87);
     }
     let Some(caller) = current_process_pd() else { return fail(6) };
+    // Whoever controls a process has its rights. From a sandbox only those
+    // with the same limits or tighter ones can be opened.
+    let limits = crate::task::scheduler::current_thread_credentials().2;
+    if !limits.is_none() && !crate::task::scheduler::thread_limits(pid)
+        .is_some_and(|target| limits.with(target.process) == target.process) {
+        return fail(5);
+    }
     let target = {
         let table = WXE_PROCESSES.lock();
         let Some((_, uid)) = table.iter().find(|p| p.pd == caller).and_then(|p| p.identity) else {
@@ -1135,8 +1142,7 @@ pub(super) fn named_object(
     access: u32,
     create: impl FnOnce() -> Result<(Object, WeakObject, Policy), u32>,
 ) -> Result<(Object, bool), u32> {
-    let uid = crate::task::scheduler::current_thread_uid();
-    let gid = crate::task::scheduler::current_thread_gid();
+    let (uid, gid, limits) = crate::task::scheduler::current_thread_credentials();
     let logged_in = security::authenticated(uid);
     let mut names = NAMES.lock();
     names.retain(|entry| entry.state.live());
@@ -1147,7 +1153,7 @@ pub(super) fn named_object(
             let mut granted = access & !security::MAXIMUM_ALLOWED;
             if granted != access {
                 for right in (0..21).map(|bit| 1 << bit).filter(|right| kind.all() & right != 0) {
-                    if m.policy.permits_sync(uid, gid, logged_in, right) {
+                    if m.policy.permits_sync(uid, gid, limits, logged_in, right) {
                         granted |= right;
                     }
                 }
@@ -1157,7 +1163,7 @@ pub(super) fn named_object(
     if let Some(((actual, object), policy, granted)) = existing {
         // Explicitly requested rights must be granted in any case, and a
         // handle without a single right is a refusal.
-        let allowed = granted != 0 && policy.permits_sync(uid, gid, logged_in, granted);
+        let allowed = granted != 0 && policy.permits_sync(uid, gid, limits, logged_in, granted);
         // A section may own the final reference to a file.
         drop(names);
         if kind != actual {

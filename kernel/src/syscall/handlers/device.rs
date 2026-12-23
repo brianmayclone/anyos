@@ -89,7 +89,7 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
             // Managed KDRV activation. Both the local and signed paths are
             // admin-only; never accept an arbitrary kernel module path.
             0x0710 => {
-                if crate::task::scheduler::current_thread_uid() != 0 { return (-13i32) as u32; }
+                if !crate::task::scheduler::current_thread_is_root() { return (-13i32) as u32; }
                 let Some(req) = copy_user_bytes(arg, 24, 24) else { return (-14i32) as u32; };
                 let vendor = u16::from_le_bytes(req[..2].try_into().unwrap());
                 let product = u16::from_le_bytes(req[2..4].try_into().unwrap());
@@ -106,7 +106,7 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
             // Windows driver packages: start the installed one for a device,
             // or read what became of it. Only the administrator can install.
             0x0711 => {
-                if crate::task::scheduler::current_thread_uid() != 0 { return (-13i32) as u32; }
+                if !crate::task::scheduler::current_thread_is_root() { return (-13i32) as u32; }
                 let Some(at) = copy_user_bytes(arg, 3, 3) else { return (-14i32) as u32; };
                 crate::drivers::nt::activate((at[0], at[1], at[2]))
             }
@@ -122,7 +122,7 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
             // Driver development: load, unload and query a module by name.
             0x0714..=0x0716 => {
                 use crate::drivers::module::live;
-                if crate::task::scheduler::current_thread_uid() != 0 { return (-13i32) as u32; }
+                if !crate::task::scheduler::current_thread_is_root() { return (-13i32) as u32; }
                 let Some(req) = copy_user_bytes(arg, 24, 24) else { return (-14i32) as u32; };
                 let word = |at: usize| u32::from_le_bytes(req[at..at + 4].try_into().unwrap()) as usize;
                 let pointer = |at: usize| u64::from_le_bytes(req[at..at + 8].try_into().unwrap());

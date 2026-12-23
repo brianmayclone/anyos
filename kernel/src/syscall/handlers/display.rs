@@ -40,7 +40,7 @@ pub fn sys_desktop_session(op: u32) -> u32 {
         return FRAME.load(Ordering::Acquire);
     }
     if op == 5 {
-        if scheduler::current_thread_uid() != 0 || SESSION.load(Ordering::Acquire) == 0 {
+        if !scheduler::current_thread_is_root() || SESSION.load(Ordering::Acquire) == 0 {
             return 0;
         }
         return super::sys_uptime_ms().wrapping_sub(LAST_DESKTOP_INPUT.load(Ordering::Relaxed));

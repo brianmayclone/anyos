@@ -143,7 +143,7 @@ pub fn swapon_private(path: &str, size_mb: u32) -> Result<(), SwapError> {
     use crate::fs::vfs::{self, FsError};
     if !path.starts_with('/')
         || !(8..=2047).contains(&size_mb)
-        || crate::task::scheduler::current_thread_uid() != 0
+        || !crate::task::scheduler::current_thread_is_root()
     {
         return Err(SwapError::Invalid);
     }

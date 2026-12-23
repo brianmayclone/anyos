@@ -22,28 +22,29 @@ fn file_access(ctx: &mut TestContext) {
     ctx.expect_true(!none.permits_file(user, 1000, 0x100, MODIFY), "owner may only read");
 
     // Without its administrators uid 0 is an ordinary owner.
-    let plain = Restriction::new(ADMINISTRATORS, None, Level::Full);
+    let plain = Restriction::new(ADMINISTRATORS, None, FULL);
     ctx.expect_true(!plain.permits_file(root, 1000, 0xF00, READ), "plain denied: root, 1000, 0xF00, READ");
     ctx.expect_true(plain.permits_file(root, 0, 0x100, READ), "plain allowed: root, 0, 0x100, READ");
     ctx.expect_true(!plain.permits_file(root, 0, 0x100, MODIFY), "plain denied: root, 0, 0x100, MODIFY");
 
     // Only what everybody may do
-    let world = Restriction::new(USER | GROUP | ADMINISTRATORS, None, Level::Full);
+    let world = Restriction::new(USER | GROUP | ADMINISTRATORS, None, FULL);
     ctx.expect_true(world.permits_file(root, 0, 0xFF1, READ), "world allowed: root, 0, 0xFF1, READ");
     ctx.expect_true(!world.permits_file(root, 0, 0xFF0, READ), "world denied: root, 0, 0xFF0, READ");
     // A class that forbids something does not fall through to a wider one.
     ctx.expect_true(!world.permits_file(user, 1000, 0x00F, READ), "world denied: user, 1000, 0x00F, READ");
 
     // Two checks: the remaining identities and the restricting ones
-    let both = Restriction::new(0, Some(EVERYONE), Level::Full);
+    let both = Restriction::new(0, Some(EVERYONE), FULL);
     ctx.expect_true(both.permits_file(user, 1000, 0xF01, READ), "both allowed: user, 1000, 0xF01, READ");
     ctx.expect_true(!both.permits_file(user, 1000, 0xF01, MODIFY), "both denied: user, 1000, 0xF01, MODIFY");
     ctx.expect_true(!both.permits_file(root, 0, 0xF00, READ), "both denied: root, 0, 0xF00, READ");
 
     // Nothing at all, even for files open to everybody
-    let locked = Restriction::new(ALL, Some(0), Level::Untrusted);
+    let locked = Restriction::new(ALL, Some(0), UNTRUSTED);
     ctx.expect_true(!locked.permits_file(root, 0, 0xFFF, READ), "locked denied: root, 0, 0xFFF, READ");
-    let low = Restriction::new(0, None, Level::Low);
+    ctx.expect_true(locked.is_locked() && !world.is_locked() && !none.is_locked(), "locked processes");
+    let low = Restriction::new(0, None, LOW);
     ctx.expect_true(low.permits_file(user, 1000, 0xFFF, READ), "low allowed: user, 1000, 0xFFF, READ");
     ctx.expect_true(!low.permits_file(user, 1000, 0xFFF, MODIFY), "low denied: user, 1000, 0xFFF, MODIFY");
     ctx.expect_true(!low.permits_file(root, 0, 0xFFF, READ | MODIFY), "low denied: root, 0, 0xFFF, READ | MODIFY");
@@ -52,12 +53,13 @@ fn file_access(ctx: &mut TestContext) {
 fn only_tighter(ctx: &mut TestContext) {
     let samples = [
         Restriction::NONE,
-        Restriction::new(USER, None, Level::Low),
-        Restriction::new(ADMINISTRATORS | GROUP, Some(EVERYONE | USER), Level::Full),
-        Restriction::new(ALL, Some(0), Level::Untrusted),
+        Restriction::new(USER, None, LOW),
+        Restriction::new(ADMINISTRATORS | GROUP, Some(EVERYONE | USER), FULL),
+        Restriction::new(ALL, Some(0), UNTRUSTED),
     ];
     let caller = [Caller { uid: 0, member: true }, Caller { uid: 7, member: false }];
     for a in samples {
+        ctx.expect_true(Restriction::from_bits(a.bits()) == a, "bits keep a restriction");
         for b in samples {
             let sum = a.with(b);
             ctx.expect_true(sum == b.with(a) && sum.with(a) == sum, "order and repetition do not matter");

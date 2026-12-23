@@ -95,6 +95,7 @@ static uintptr_t child_handle(uintptr_t h, u32 access, int inherit, unsigned thr
     return process;
 }
 uintptr_t wxe_child_process(uintptr_t h, u32 access, int inherit) { return child_handle(h, access, inherit, 0); }
+int wxe_is_child(uintptr_t h) { return is_child(h); }
 // The same for the handle of its first thread.
 uintptr_t wxe_child_owner(uintptr_t thread, u32 access) { return child_handle(thread, access, 0, 1); }
 __declspec(dllexport) int WxeDispatchDuplicate(uintptr_t src, uintptr_t object, uintptr_t dst,
@@ -400,7 +401,7 @@ UpdateProcThreadAttribute(StartupAttributes *list, u32 flags, uintptr_t key, con
 
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
                   const void *environment, Result *out, int wide, u32 flags,
-                  const StartupAttributes *attributes);
+                  const StartupAttributes *attributes, const uint64_t *limits);
 // Attributes that ask for nothing beyond the default: no access list and a
 // handle that is not inherited. As in Windows the length does not matter.
 static int default_security(const void *attributes) {
@@ -408,7 +409,8 @@ static int default_security(const void *attributes) {
     return !a || (!a->descriptor && !a->inherit);
 }
 static int spawn(const void *app, const void *line, void *pa, void *ta, int inherit, u32 flags,
-                 const void *env, const void *cwd, const Startup *startup, Result *out, int wide) {
+                 const void *env, const void *cwd, const Startup *startup, Result *out, int wide,
+                 const uint64_t *limits) {
     if (!startup || startup->size < sizeof(*startup) || !out || (!app && !line)) {
         SetLastError(87);
         return 0;
@@ -491,11 +493,11 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
             streams[i] = (u32)value;
         }
     }
-    return launch(app, tail, cwd, inherit ? streams : NULL, env, out, wide, flags, attributes);
+    return launch(app, tail, cwd, inherit ? streams : NULL, env, out, wide, flags, attributes, limits);
 }
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
                   const void *environment, Result *out, int wide, u32 flags,
-                  const StartupAttributes *attributes) {
+                  const StartupAttributes *attributes, const uint64_t *limits) {
     int above = !!(flags & 0x8000);
 #ifdef _WIN64
     poll_jobs(0);
@@ -519,9 +521,9 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
 #else
     leave();
 #endif
-    uint64_t options[5] = {(uintptr_t)streams, (uintptr_t)cwd, (uintptr_t)environment,
+    uint64_t options[6] = {(uintptr_t)streams, (uintptr_t)cwd, (uintptr_t)environment,
                            attributes ? (uintptr_t)attributes->handles : 0,
-                           attributes ? attributes->count : 0};
+                           attributes ? attributes->count : 0, limits ? *limits : 0};
     u32 mode = wide | (cwd ? 2 : 0) | (environment ? 4 : 0) | (above ? 8 : 0);
     if (options[3])
         mode |= 16;
@@ -529,9 +531,10 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
         mode |= 32;
 #ifdef _WIN64
     if (flags & 4) mode |= 128;
+    if (limits) mode |= 256;
     mode |= 64; // the result also carries a kernel handle
 #endif
-    uint64_t spawned = WxeSpawnChild(app, tail, mode, (mode & 22) ? (const void *)options : streams);
+    uint64_t spawned = WxeSpawnChild(app, tail, mode, (mode & (22 | 256)) ? (const void *)options : streams);
     u32 tid = (u32)spawned;
     enter();
     if (!tid) {
@@ -551,22 +554,23 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
 }
 int WIN(CreateProcessW, 40) CreateProcessW(const u16 *app, u16 *line, void *pa, void *ta, int inherit,
                                            u32 flags, void *env, const u16 *cwd, Startup *si, Result *out) {
-    return spawn(app, line, pa, ta, inherit, flags, env, cwd, si, out, 1);
+    return spawn(app, line, pa, ta, inherit, flags, env, cwd, si, out, 1, NULL);
 }
 int WIN(CreateProcessA, 40) CreateProcessA(const char *app, char *line, void *pa, void *ta, int inherit,
                                            u32 flags, void *env, const char *cwd, Startup *si, Result *out) {
-    return spawn(app, line, pa, ta, inherit, flags, env, cwd, si, out, 0);
+    return spawn(app, line, pa, ta, inherit, flags, env, cwd, si, out, 0, NULL);
 }
 
 #ifdef _WIN64
-// Processes always run as their creator. A token of another user or a
-// restricted one is refused, never replaced by the caller's rights.
-int wxe_own_primary_token(uintptr_t token);
+// Processes always run as their creator. A token of another user is refused,
+// a restricted one limits the new process.
+int wxe_own_primary_token(uintptr_t token, uint64_t *limits);
 int WIN(CreateProcessAsUserW, 44)
 CreateProcessAsUserW(uintptr_t token, const u16 *app, u16 *line, void *pa, void *ta, int inherit,
                      u32 flags, void *env, const u16 *cwd, Startup *si, Result *out) {
-    if (token && !wxe_own_primary_token(token)) return 0;
-    return spawn(app, line, pa, ta, inherit, flags, env, cwd, si, out, 1);
+    uint64_t limits = 0;
+    if (token && !wxe_own_primary_token(token, &limits)) return 0;
+    return spawn(app, line, pa, ta, inherit, flags, env, cwd, si, out, 1, token ? &limits : NULL);
 }
 
 DISPATCH_IMPORT u32 WxeObjectInfo(uintptr_t, u32);
@@ -687,7 +691,7 @@ static int execute(ShellInfo *info, int wide) {
         return shell_error(info, 1155, 31);
     Result child;
     if (!launch(file, info->parameters, dir && unit(dir, 0, wide) ? dir : NULL,
-                NULL, NULL, &child, wide, 0, NULL)) {
+                NULL, NULL, &child, wide, 0, NULL, NULL)) {
         u32 err = GetLastError();
         return shell_error(info, err, err == 2 ? 2 : 8);
     }

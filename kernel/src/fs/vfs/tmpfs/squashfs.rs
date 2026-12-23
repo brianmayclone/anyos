@@ -225,7 +225,7 @@ pub(crate) fn route(path: &str) -> Option<Route> {
 }
 
 pub(crate) fn mount(target: &str, source: &str) -> Result<(), FsError> {
-    if scheduler::current_thread_uid() != 0 {
+    if !scheduler::current_thread_is_root() {
         return Err(FsError::PermissionDenied);
     }
     let name = target.strip_prefix("/mnt/").ok_or(FsError::InvalidPath)?;

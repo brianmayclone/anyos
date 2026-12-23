@@ -1,7 +1,9 @@
 //! Limits of a thread below the rights of its user, for sandboxes.
 //!
-//! A restriction only ever gets tighter. New threads and child processes
-//! inherit it. It also binds uid 0, which otherwise passes every file check.
+//! A process has a restriction that only ever gets tighter. New threads and
+//! child processes inherit it. It also binds uid 0, which otherwise passes
+//! every file check. A thread can run with other limits for a while, see
+//! `Limits`.
 
 use crate::fs::permissions::{PERM_CREATE, PERM_DELETE, PERM_MODIFY};
 
@@ -13,22 +15,21 @@ pub const AUTHENTICATED: u32 = 8;
 pub const EVERYONE: u32 = 16;
 pub const ALL: u32 = 31;
 
-/// How far below its user a thread may write
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Debug)]
-pub enum Level {
-    #[default]
-    Full,
-    Low,
-    Untrusted,
-}
+/// Integrity levels as in Windows. Objects without a label are `MEDIUM`.
+pub const UNTRUSTED: u32 = 0;
+pub const LOW: u32 = 0x1000;
+pub const MEDIUM: u32 = 0x2000;
+pub const HIGH: u32 = 0x3000;
+/// The level of the user is not lowered
+pub const FULL: u32 = 0x4000;
 
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Restriction {
     /// Identities that can no longer grant anything
     denied: u32,
     /// Every access has to be granted to one of these as well
     only: Option<u32>,
-    level: Level,
+    level: u32,
 }
 
 /// A user as file permissions see it
@@ -40,10 +41,10 @@ pub struct Caller {
 }
 
 impl Restriction {
-    pub const NONE: Self = Self { denied: 0, only: None, level: Level::Full };
+    pub const NONE: Self = Self { denied: 0, only: None, level: FULL };
 
-    pub fn new(denied: u32, only: Option<u32>, level: Level) -> Self {
-        Self { denied: denied & ALL, only: only.map(|set| set & ALL), level }
+    pub fn new(denied: u32, only: Option<u32>, level: u32) -> Self {
+        Self { denied: denied & ALL, only: only.map(|set| set & ALL), level: level.min(FULL) }
     }
 
     pub fn is_none(self) -> bool {
@@ -58,18 +59,62 @@ impl Restriction {
                 (Some(a), Some(b)) => Some(a & b),
                 (a, b) => a.or(b),
             },
-            level: self.level.max(other.level),
+            level: self.level.min(other.level),
         }
     }
 
     /// May this caller use a file of `owner` in all `needed` ways?
     pub fn permits_file(self, caller: Caller, owner: u16, mode: u16, needed: u16) -> bool {
-        // Files carry no label of their own, so they all belong to a full level.
-        if self.level != Level::Full && needed & (PERM_MODIFY | PERM_DELETE | PERM_CREATE) != 0 {
+        // Files carry no label of their own, so they are all medium.
+        if self.level < MEDIUM && needed & (PERM_MODIFY | PERM_DELETE | PERM_CREATE) != 0 {
             return false;
         }
-        let granted = |set| rights(set, caller, owner, mode) & needed == needed;
+        self.each(|set| rights(set, caller, owner, mode) & needed == needed)
+    }
+
+    /// Asks for a grant to the remaining identities and, if there are any
+    /// restricting ones, for a second grant to those.
+    pub fn each(self, granted: impl Fn(u32) -> bool) -> bool {
         granted(ALL & !self.denied) && self.only.is_none_or(granted)
+    }
+
+    pub fn level(self, uid: u16) -> u32 {
+        self.level.min(if uid == 0 { HIGH } else { MEDIUM })
+    }
+
+    /// Nothing that everybody may use is left either. Such a process works
+    /// with the handles it was given.
+    pub fn is_locked(self) -> bool {
+        !self.each(|set| set & EVERYONE != 0)
+    }
+
+    /// Identities denied, restricting ones and a mark that they exist in
+    /// one byte each, the level in the upper half.
+    pub fn from_bits(bits: u64) -> Self {
+        let only = (bits >> 16 & 1 != 0).then_some((bits >> 8) as u32 & 0xFF);
+        Self::new(bits as u32 & 0xFF, only, (bits >> 32) as u32)
+    }
+
+    pub fn bits(self) -> u64 {
+        u64::from(self.denied | self.only.map_or(0, |set| set << 8 | 1 << 16)) | u64::from(self.level) << 32
+    }
+}
+
+/// Limits of a thread
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// Of its process. New threads and child processes start with these.
+    pub process: Restriction,
+    /// Now in force. Whoever starts a process may give its first thread more
+    /// than the process, but not more than the starter has itself.
+    pub current: Restriction,
+}
+
+impl Limits {
+    pub const NONE: Self = Self { process: Restriction::NONE, current: Restriction::NONE };
+
+    pub fn inherited(self) -> Self {
+        Self { process: self.process, current: self.process }
     }
 }
 

@@ -34,6 +34,7 @@ mod sections;
 mod threads;
 #[cfg(target_arch = "x86_64")]
 mod remote;
+mod restrict;
 #[cfg(target_arch = "x86_64")]
 mod toolhelp;
 #[cfg(target_arch = "x86_64")]
@@ -1123,6 +1124,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         threads::SUSPEND => return threads::suspend(a1, a2),
         #[cfg(target_arch = "x86_64")]
         remote::MEMORY => return remote::memory(a1, a2 as u32, a3),
+        restrict::RESTRICT => return restrict::dispatch(a1 as u32, a2, a3),
         #[cfg(target_arch = "x86_64")]
         faults::SERVICE => return faults::service(a1, a2, regs.rsp),
         #[cfg(target_arch = "x86_64")]
@@ -2875,9 +2877,17 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
     // precondition, never a request to change a CPU or loader setting.
     // Bit 6 adds a handle with all rights in the upper half of the result.
     // Bit 7 leaves the first thread suspended.
-    if mode & !255 != 0 {
+    // Bit 8 starts the process with the limits of a restricted token.
+    if mode & !511 != 0 || !super::syscall_capability_allowed(super::SYS_SPAWN) {
         return 0;
     }
+    let limits = if mode & 256 != 0 {
+        let Some(limits) = options.checked_add(40).and_then(read_user_u64).and_then(restrict::child_limits)
+            else { return 0 };
+        Some(limits)
+    } else {
+        None
+    };
     if mode & 32 != 0 {
         #[cfg(target_arch = "x86_64")]
         {
@@ -2892,7 +2902,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
         return 0;
     }
     let wide = mode & 1 != 0;
-    let streams = if mode & 22 != 0 {
+    let streams = if mode & (22 | 256) != 0 {
         let Some(streams) = read_user_u64(options) else { return 0 };
         streams
     } else {
@@ -2992,7 +3002,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
             Some((files, filtered.then_some(&selected[split..])))
         };
         loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref(), environment, mode & 8 != 0,
-            (mode & 64 != 0).then_some(&mut handle), mode & 128 != 0)
+            (mode & 64 != 0).then_some(&mut handle), mode & 128 != 0, limits)
     };
     #[cfg(not(target_arch = "x86_64"))]
     let result = loader::load_and_run_windows_with_args_stdio(&path, name, &args, stdio);

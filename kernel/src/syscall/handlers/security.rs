@@ -90,7 +90,7 @@ pub fn sys_chmod(path_ptr: u64, mode: u32) -> u32 {
 /// arg1 = path_ptr, arg2 = new_uid (u16), arg3 = new_gid (u16).
 pub fn sys_chown(path_ptr: u64, uid: u32, gid: u32) -> u32 {
     // Root-only check
-    if crate::task::scheduler::current_thread_uid() != 0 {
+    if !crate::task::scheduler::current_thread_is_root() {
         return u32::MAX;
     }
     let path = match read_user_str_safe(path_ptr) {
@@ -109,7 +109,7 @@ pub fn sys_chown(path_ptr: u64, uid: u32, gid: u32) -> u32 {
 /// arg1 = ptr to packed struct: [username_ptr: u64, password_ptr: u64, fullname_ptr: u64, homedir_ptr: u64]
 pub fn sys_adduser(data_ptr: u64) -> u32 {
     // Root-only check
-    if crate::task::scheduler::current_thread_uid() != 0 {
+    if !crate::task::scheduler::current_thread_is_root() {
         return u32::MAX;
     }
     // Stdlib packs 4 pointers as [u64; 4] (x86_64 pointer size)
@@ -169,7 +169,7 @@ pub fn sys_adduser(data_ptr: u64) -> u32 {
 
 /// SYS_DELUSER: Remove a user by UID. Root only.
 pub fn sys_deluser(uid: u32) -> u32 {
-    if crate::task::scheduler::current_thread_uid() != 0 {
+    if !crate::task::scheduler::current_thread_is_root() {
         return u32::MAX;
     }
     if crate::task::users::remove_user(uid as u16) {
@@ -255,7 +255,7 @@ pub fn sys_listusers(buf_ptr: u64, buf_len: u32) -> u32 {
 /// SYS_ADDGROUP: Add a group. Root only.
 /// arg1 = ptr to packed struct: [name_ptr: u64, gid: u32]
 pub fn sys_addgroup(data_ptr: u64) -> u32 {
-    if crate::task::scheduler::current_thread_uid() != 0 {
+    if !crate::task::scheduler::current_thread_is_root() {
         return u32::MAX;
     }
     // Stdlib packs [name_ptr: u64, gid: u64]
@@ -278,7 +278,7 @@ pub fn sys_addgroup(data_ptr: u64) -> u32 {
 
 /// SYS_DELGROUP: Remove a group by GID. Root only.
 pub fn sys_delgroup(gid: u32) -> u32 {
-    if crate::task::scheduler::current_thread_uid() != 0 {
+    if !crate::task::scheduler::current_thread_is_root() {
         return u32::MAX;
     }
     if crate::task::users::remove_group(gid as u16) {
@@ -351,7 +351,7 @@ pub fn sys_gethomedir(uid: u32, buf_ptr: u64, buf_len: u32) -> u32 {
 /// Returns 0 on success, u32::MAX on failure.
 pub fn sys_set_identity(uid: u32) -> u32 {
     // Only root can call this
-    if crate::task::scheduler::current_thread_uid() != 0 {
+    if !crate::task::scheduler::current_thread_is_root() {
         return u32::MAX;
     }
 
@@ -561,7 +561,7 @@ pub fn sys_directory_profile(uid: u32, ptr: u64, len: u32) -> u32 {
 /// Only the administrator can change login bindings or inspect disabled accounts.
 pub fn sys_configure_directory(id: u64, domain_ptr: u64, len: u64, ptr: u64, size: u64) -> u32 {
     use crate::task::users;
-    if crate::task::scheduler::current_thread_uid() != 0 || id >= u16::MAX as u64 {
+    if !crate::task::scheduler::current_thread_is_root() || id >= u16::MAX as u64 {
         return u32::MAX;
     }
     let uid = id as u16;

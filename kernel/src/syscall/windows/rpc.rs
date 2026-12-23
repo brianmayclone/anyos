@@ -2,7 +2,8 @@
 //! and byte copies. No address or handle from the peer crosses as a pointer.
 use super::{current_process_pd, read_wxe_string, security, Spinlock};
 use crate::syscall::handlers::helpers::{copy_to_user_bytes, copy_user_bytes};
-use crate::task::scheduler::{current_thread_gid, current_thread_uid};
+use crate::task::restriction::Restriction;
+use crate::task::scheduler::{current_thread_credentials, current_thread_uid};
 use alloc::{string::String, sync::Arc, vec::Vec};
 
 const LIMIT: usize = 256 * 1024;
@@ -138,7 +139,7 @@ fn endpoint_name(ptr: u64) -> Result<String, u32> {
 fn send(pd: u64, endpoint: u64, header: u64, input: u64) -> Result<(), u32> {
     let name = endpoint_name(endpoint)?;
     let uid = current_thread_uid();
-    let gid = current_thread_gid();
+    let (_, gid, limits) = current_thread_credentials();
     let mut packet = Packet::read(header)?;
     // On ncalrpc the caller can request the local authentication service
     // or none. Identity and transport protection come only from the kernel.
@@ -153,7 +154,7 @@ fn send(pd: u64, endpoint: u64, header: u64, input: u64) -> Result<(), u32> {
         .iter()
         .find(|e| e.uid == uid && e.name == name)
         .ok_or(UNAVAILABLE)?;
-    if !ep.policy.permits(uid, gid, PORT_CONNECT) {
+    if !ep.policy.permits(uid, gid, limits, PORT_CONNECT) {
         return Err(DENIED);
     }
     if !ep.listening {
@@ -294,14 +295,14 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
             }
             let name = endpoint_name(a)?;
             let uid = current_thread_uid();
-            let gid = current_thread_gid();
+            let (_, gid, limits) = current_thread_credentials();
             let bus = RPC.lock();
             let ep = bus
                 .endpoints
                 .iter()
                 .find(|e| e.name == name && e.uid == uid)
                 .ok_or(UNAVAILABLE)?;
-            if !ep.policy.permits(uid, gid, PORT_CONNECT) {
+            if !ep.policy.permits(uid, gid, limits, PORT_CONNECT) {
                 return Err(DENIED);
             }
             if !ep.listening {
@@ -351,7 +352,7 @@ pub(super) fn dispatch(op: u32, a: u64, b: u64, c: u64) -> Result<(), u32> {
             let principal = call.packet.word(44);
             if !interface
                 .policy
-                .permits(principal as u16, (principal >> 16) as u16, PORT_CONNECT)
+                .permits(principal as u16, (principal >> 16) as u16, Restriction::NONE, PORT_CONNECT)
             {
                 return Err(DENIED);
             }
