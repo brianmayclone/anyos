@@ -618,6 +618,22 @@ uint32_t wxe_netlist_factory(const void *iid, void **out);
 int wxe_mlang_class(const void *id);
 uint32_t wxe_mlang_factory(const void *iid, void **out);
 #endif
+#ifndef _M_IX86
+// The debugger output names the class, like the loader names missing DLLs.
+__declspec(dllimport) void OutputDebugStringA(const char *);
+static void missing_class(const Guid *id) {
+    static const char digits[] = "0123456789abcdef";
+    static const uint8_t order[] = {3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
+    char line[] = "wxe com: class {00000000-0000-0000-0000-000000000000} is not registered\n";
+    char *at = line + 16;
+    for (unsigned i = 0; i < 16; ++i) {
+        if (i == 4 || i == 6 || i == 8 || i == 10) ++at;
+        *at++ = digits[id->bytes[order[i]] >> 4];
+        *at++ = digits[id->bytes[order[i]] & 15];
+    }
+    OutputDebugStringA(line);
+}
+#endif
 uint32_t WIN(CoGetClassObject, 20)
 CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid, void **out) {
     if (!out)
@@ -721,6 +737,10 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     if (!match && hr == (uint32_t)CLASS_NOT_REG && (context & LOCAL_SERVER) &&
         !(context & ~0x17u))
         return local_class(id, iid, out, apt, owner);
+#endif
+#ifndef _M_IX86
+    if (!match && hr == (uint32_t)CLASS_NOT_REG)
+        missing_class(id);
 #endif
     if (!match)
         return hr;
