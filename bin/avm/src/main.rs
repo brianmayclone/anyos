@@ -327,17 +327,19 @@ fn run() -> Result<()> {
         "driver"=>{
             let tokens = anyos_std::args::tokenize(input);
             match &tokens[1..] {
-                [file] => driver_test::run(file, None),
-                [file, socket] => driver_test::run(file, Some(socket)),
-                _ => Err("usage: avm driver FILE.mod [SOCKET | -]"),
+                [file] => driver_test::run(file, None, ""),
+                [file, socket] => driver_test::run(file, Some(socket), ""),
+                [file, none, recording] if none == "-" => driver_test::run(file, Some("-"), recording),
+                _ => Err("usage: avm driver FILE.mod [SOCKET | - [RECORDING]]"),
             }
         }
         "kernel"=>{
             let tokens = anyos_std::args::tokenize(input);
             match &tokens[1..] {
-                [disk] => kernel_test::run(disk, None),
-                [disk, socket] => kernel_test::run(disk, Some(socket)),
-                _ => Err("usage: avm kernel DISK.img [SOCKET | -]"),
+                [disk] => kernel_test::run(disk, None, ""),
+                [disk, socket] => kernel_test::run(disk, Some(socket), ""),
+                [disk, none, recording] if none == "-" => kernel_test::run(disk, Some("-"), recording),
+                _ => Err("usage: avm kernel DISK.img [SOCKET | - [RECORDING]]"),
             }
         }
         _=>Err("usage: avm info | test | boot --config PATH | driver FILE.mod | kernel DISK.img | linux --kernel FILE [--memory MiB] [--initrd FILE] [--disk FILE] [--append OPTIONS]"),

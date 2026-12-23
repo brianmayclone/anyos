@@ -1,18 +1,29 @@
 //! What a recorded program has spent its time on.
-use alloc::{format, string::String, vec::Vec};
+use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
 use anyos_std::i18n::{t, tf};
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use libanyui_client as ui;
 use ui::{ColumnDef, IconType, Widget};
 
-use crate::logic::profile::{short_name, Function, Profile};
+use crate::logic::profile::{short_name, EventKind, Function, Node, Places, Profile};
 use crate::util::path;
 
 /// The chart has a fixed number of columns and is stretched to its place.
 const WIDTH: u32 = 900;
-const HEIGHT: u32 = 44;
+const HEIGHT: u32 = 36;
 /// So many functions are listed.
 const MOST: usize = 500;
+const MOST_EVENTS: usize = 5000;
+
+/// What the third view shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Third {
+    /// A kernel makes no system calls.
+    None,
+    Calls,
+    /// What a driver did with the device.
+    Events,
+}
 
 pub struct PerformancePanel {
     empty: ui::View,
@@ -25,7 +36,21 @@ pub struct PerformancePanel {
     pub everything: ui::PlainButton,
     pub timeline: ui::Canvas,
     pub functions: ui::DataGrid,
+    pub tree: ui::DataGrid,
+    nodes: RefCell<Vec<Node>>,
+    /// Nodes in the order of the rows, and those whose callees are shown.
+    rows: RefCell<Vec<usize>>,
+    open: RefCell<BTreeSet<usize>>,
+    /// Time of all nodes, for the shares.
+    whole: Cell<u64>,
     calls: ui::DataGrid,
+    pub events: ui::DataGrid,
+    /// Where the events of the rows happened.
+    places: RefCell<Vec<(String, u32)>>,
+    /// Shows only what the driver has caused.
+    pub only: ui::PlainButton,
+    only_driver: Cell<bool>,
+    third: Cell<Third>,
     /// Chosen part of the chart, in thousandths.
     marked: Cell<Option<(u32, u32)>>,
     from: Cell<u32>,
@@ -76,18 +101,22 @@ impl PerformancePanel {
             button
         };
         let again = icon("player-record", t("Record Again"));
-        let views = ui::SegmentedControl::new(&format!("{}|{}", t("Functions"), t("System Calls")));
-        views.set_dock(ui::DOCK_RIGHT);
-        views.set_size(216, 26);
-        views.set_margin(0, 5, 10, 5);
+        let views = ui::SegmentedControl::new(&labels(Third::Calls));
+        views.set_dock(ui::DOCK_LEFT);
+        views.set_size(330, 26);
+        views.set_margin(14, 5, 10, 5);
         header.add(&views);
         let everything = icon("zoom-reset", t("Show the Whole Recording"));
         everything.set_visible(false);
+        let only = icon("cpu", t("Only the Driver and What It Calls"));
+        only.set_visible(false);
+        // A row of its own, narrow windows have no place next to the views.
         let summary = ui::Label::new("");
-        summary.set_dock(ui::DOCK_FILL);
-        summary.set_margin(14, 10, 8, 0);
+        summary.set_dock(ui::DOCK_TOP);
+        summary.set_size(600, 22);
+        summary.set_margin(14, 0, 14, 0);
         summary.set_text_color(tc.text);
-        header.add(&summary);
+        result.add(&summary);
 
         let timeline = ui::Canvas::new(600, HEIGHT);
         timeline.set_dock(ui::DOCK_TOP);
@@ -113,6 +142,25 @@ impl PerformancePanel {
             number("%", 54),
             ColumnDef::new(t("Place")).width(130),
         ]);
+        let tree = grid(&[
+            ColumnDef::new(t("Function")).width(300),
+            number(t("With Calls"), 96),
+            number("%", 54),
+            number(t("Own Time"), 92),
+            ColumnDef::new(t("Place")).width(150),
+        ]);
+        // Sorted rows would tear the tree apart.
+        tree.set_manual_sort(true);
+        tree.set_visible(false);
+        let events = grid(&[
+            number(t("Time"), 84),
+            ColumnDef::new(t("Event")).width(130),
+            ColumnDef::new(t("Details")).width(140),
+            number(t("Count"), 64),
+            ColumnDef::new(t("Function")).width(200),
+            ColumnDef::new(t("Place")).width(130),
+        ]);
+        events.set_visible(false);
         let calls = grid(&[
             ColumnDef::new(t("System Call")).width(150),
             number(t("Count"), 74),
@@ -134,7 +182,17 @@ impl PerformancePanel {
             everything,
             timeline,
             functions,
+            tree,
+            nodes: RefCell::default(),
+            rows: RefCell::default(),
+            open: RefCell::default(),
+            whole: Cell::new(0),
             calls,
+            events,
+            places: RefCell::default(),
+            only,
+            only_driver: Cell::new(false),
+            third: Cell::new(Third::Calls),
             marked: Cell::new(None),
             from: Cell::new(0),
         };
@@ -156,7 +214,25 @@ impl PerformancePanel {
 
     pub fn select(&self, view: u32) {
         self.functions.set_visible(view == 0);
-        self.calls.set_visible(view == 1);
+        self.tree.set_visible(view == 1);
+        self.calls.set_visible(view == 2 && self.third.get() == Third::Calls);
+        self.events.set_visible(view == 2 && self.third.get() == Third::Events);
+    }
+
+    /// `ran` tells whether the driver was seen at all. Then it comes first.
+    pub fn offer_driver(&self, ran: bool) {
+        self.only.set_visible(ran);
+        self.set_only_driver(ran);
+    }
+
+    pub fn only_driver(&self) -> bool {
+        self.only_driver.get()
+    }
+
+    pub fn set_only_driver(&self, on: bool) {
+        let tc = ui::theme::colors();
+        self.only_driver.set(on);
+        self.only.set_system_icon("cpu", IconType::Outline, if on { tc.accent } else { tc.text_secondary }, 17);
     }
 
     fn position(&self, x: i32) -> u32 {
@@ -186,17 +262,34 @@ impl PerformancePanel {
         }
     }
 
-    pub fn show(&self, profile: &Profile, functions: &[Function], part: (u64, u64)) {
+    pub fn show(&self, profile: &Profile, functions: &[Function], tree: Vec<Node>, places: &Places, part: (u64, u64)) {
         let tc = ui::theme::colors();
         self.empty.set_visible(false);
         self.result.set_visible(true);
         self.everything.set_visible(self.marked.get().is_some());
         let length = part.1.min(profile.length()) - part.0;
         let ticks = profile.ticks(part);
-        let mut summary = tf(
-            "Duration {}  ·  Processor {}  ·  System {}",
-            &[&time(length), &time(ticks * 1000), &time(profile.system_ticks(part) * 1000)],
-        );
+        let third = match (profile.drivers.is_empty(), profile.calls.is_empty() && profile.system_ticks((0, u64::MAX)) == profile.ticks((0, u64::MAX))) {
+            (false, _) => Third::Events,
+            (_, true) => Third::None,
+            _ => Third::Calls,
+        };
+        if self.third.replace(third) != third {
+            self.views.set_text(&labels(third));
+            self.views.set_size(if third == Third::None { 220 } else { 330 }, 26);
+            if third == Third::None && self.views.get_state() == 2 {
+                self.views.set_state(0);
+            }
+            self.select(self.views.get_state());
+        }
+        let system = profile.system_ticks(part);
+        let mut summary = if third == Third::None {
+            tf("Duration {}  ·  Processor {}", &[&time(length), &time(ticks * 1000)])
+        } else if third == Third::Events {
+            tf("Duration {}  ·  Processor {}  ·  Driver {}", &[&time(length), &time(ticks * 1000), &time(profile.driver_ticks(part) * 1000)])
+        } else {
+            tf("Duration {}  ·  Processor {}  ·  System {}", &[&time(length), &time(ticks * 1000), &time(system * 1000)])
+        };
         if let Some(most) = profile.memory.iter().map(|m| m.1).max() {
             summary.push_str(&format!("  ·  {} MB", most.div_ceil(1024)));
         }
@@ -207,14 +300,12 @@ impl PerformancePanel {
         self.summary.set_tooltip(&summary);
         self.draw(profile);
 
+        // Shares of what is shown.
+        let ticks = if self.only_driver.get() { profile.driver_ticks(part) } else { ticks };
         let share = |value: u64| format!("{:.1}", value as f64 * 100.0 / ticks.max(1) as f64);
         let shown = &functions[..functions.len().min(MOST)];
         let rows = shown.iter().map(|f| {
-            let place = match f.line {
-                0 => String::new(),
-                line => format!("{}:{line}", path::basename(&f.file)),
-            };
-            [short_name(&f.name), format!("{} ms", f.own), share(f.own), format!("{} ms", f.total), share(f.total), place]
+            [short_name(&f.name), format!("{} ms", f.own), share(f.own), format!("{} ms", f.total), share(f.total), place(&f.file, f.line)]
         });
         fill(&self.functions, rows.collect());
         let colors: Vec<u32> = shown
@@ -228,6 +319,12 @@ impl PerformancePanel {
             .collect();
         self.functions.set_cell_colors(&colors);
 
+        self.whole.set(ticks);
+        *self.open.borrow_mut() = hot(&tree);
+        *self.nodes.borrow_mut() = tree;
+        self.show_tree();
+        self.show_events(profile, places, part);
+
         // One unit in a column, so that sorting works.
         let us = |time: f64| format!("{time:.1} µs");
         let rows = profile.calls.iter().map(|c| {
@@ -235,6 +332,104 @@ impl PerformancePanel {
             [c.name.clone(), format!("{}", c.count), format!("{:.1} ms", c.time as f64 / 1000.0), us(average), us(c.longest as f64), format!("{} ms", c.ticks)]
         });
         fill(&self.calls, rows.collect());
+    }
+
+    /// The rows of the call tree that are not hidden in a closed one.
+    fn show_tree(&self) {
+        let tc = ui::theme::colors();
+        let (nodes, open) = (self.nodes.borrow(), self.open.borrow());
+        let mut rows = Vec::new();
+        let mut waiting = sorted(&nodes, (0..nodes.len()).filter(|&i| nodes[i].parent.is_none()).collect());
+        while let Some(i) = waiting.pop().filter(|_| rows.len() < MOST) {
+            rows.push(i);
+            if open.contains(&i) {
+                waiting.extend(nodes[i].children.iter().rev());
+            }
+        }
+        let share = |value: u64| format!("{:.1}", value as f64 * 100.0 / self.whole.get().max(1) as f64);
+        let texts = rows.iter().map(|&i| {
+            let f = &nodes[i].function;
+            [short_name(&f.name), format!("{} ms", f.total), share(f.total), format!("{} ms", f.own), place(&f.file, f.line)]
+        });
+        fill(&self.tree, texts.collect());
+        let indents: Vec<u16> = rows.iter().map(|&i| (nodes[i].depth.min(40) * 14) as u16).collect();
+        let marks: Vec<u8> = rows
+            .iter()
+            .map(|&i| if nodes[i].children.is_empty() { 0 } else { 1 + open.contains(&i) as u8 })
+            .collect();
+        let colors: Vec<u32> = rows
+            .iter()
+            .flat_map(|&i| {
+                let heavy = nodes[i].function.own * 10 >= self.whole.get().max(1);
+                [tc.text, tc.text, tc.text, if heavy { tc.warning } else { tc.text }, tc.text_secondary]
+            })
+            .collect();
+        self.tree.set_row_indents(&indents);
+        self.tree.set_disclosure(&marks);
+        self.tree.set_cell_colors(&colors);
+        drop(open);
+        *self.rows.borrow_mut() = rows;
+    }
+
+    /// Opens or closes the row whose triangle was used.
+    pub fn toggle(&self) {
+        let Some(node) = self.tree.take_toggled().and_then(|row| self.rows.borrow().get(row as usize).copied()) else { return };
+        if !self.open.borrow_mut().remove(&node) {
+            self.open.borrow_mut().insert(node);
+        }
+        self.show_tree();
+    }
+
+    /// File and line of a row in the call tree.
+    pub fn tree_place(&self, row: usize) -> Option<(String, u32)> {
+        let node = *self.rows.borrow().get(row)?;
+        self.nodes.borrow().get(node).map(|n| (n.function.file.clone(), n.function.line))
+    }
+
+    /// The same for an event.
+    pub fn event_place(&self, row: usize) -> Option<(String, u32)> {
+        self.places.borrow().get(row).cloned()
+    }
+
+    fn show_events(&self, profile: &Profile, places: &Places, part: (u64, u64)) {
+        let tc = ui::theme::colors();
+        let (mut rows, mut colors, mut found) = (Vec::new(), Vec::new(), Vec::new());
+        for event in profile.events.iter().filter(|e| (part.0..part.1).contains(&e.time)).take(MOST_EVENTS) {
+            let mut stack = event.stack.iter().filter_map(|a| places.get(a)).flatten();
+            let (inner, caller) = (stack.next(), stack.next());
+            // Small functions for registers say little without their caller.
+            let function = match (inner, caller) {
+                (Some(inner), Some(caller)) => format!("{} ← {}", short_name(&inner.function), short_name(&caller.function)),
+                (Some(inner), None) => short_name(&inner.function),
+                _ => String::new(),
+            };
+            let (name, color) = match event.kind {
+                EventKind::Read => (t("Register read"), tc.text),
+                EventKind::Write => (t("Register written"), tc.text),
+                EventKind::Interrupt => (t("Interrupt"), tc.accent),
+                EventKind::Message => (t("Message"), tc.text_secondary),
+                EventKind::Mistake => (t("Mistake"), tc.warning),
+            };
+            let details = match event.kind {
+                EventKind::Interrupt if event.text == "off" => t("Lost, because the driver has not switched interrupts on"),
+                _ => &event.text,
+            };
+            let (file, line) = inner.map_or((String::new(), 0), |p| (p.file.clone(), p.line));
+            rows.push([
+                format!("{} ms", event.time / 1000),
+                String::from(name),
+                // The grid uses control characters to separate cells.
+                details.chars().filter(|c| !c.is_control()).collect(),
+                format!("{}", event.count),
+                function,
+                place(&file, line),
+            ]);
+            colors.extend([tc.text_secondary, color, tc.text, tc.text_secondary, tc.text, tc.text_secondary]);
+            found.push((file, line));
+        }
+        fill(&self.events, rows);
+        self.events.set_cell_colors(&colors);
+        *self.places.borrow_mut() = found;
     }
 
     /// Bars for used processors, a line for the memory.
@@ -264,6 +459,40 @@ impl PerformancePanel {
             canvas.draw_line(a.0, a.1, b.0, b.1, tc.text_secondary);
         }
     }
+}
+
+fn labels(third: Third) -> String {
+    let first = format!("{}|{}", t("Functions"), t("Call Tree"));
+    match third {
+        Third::None => first,
+        Third::Calls => format!("{first}|{}", t("System Calls")),
+        Third::Events => format!("{first}|{}", t("Events")),
+    }
+}
+
+fn place(file: &str, line: u32) -> String {
+    match line {
+        0 => String::new(),
+        line => format!("{}:{line}", path::basename(file)),
+    }
+}
+
+/// The cheapest first, so that the most expensive is taken first.
+fn sorted(nodes: &[Node], mut list: Vec<usize>) -> Vec<usize> {
+    list.sort_by_key(|&i| nodes[i].function.total);
+    list
+}
+
+/// Opens the way to where most of the time went.
+fn hot(nodes: &[Node]) -> BTreeSet<usize> {
+    let mut out = BTreeSet::new();
+    let mut at = sorted(nodes, (0..nodes.len()).filter(|&i| nodes[i].parent.is_none()).collect()).last().copied();
+    while let Some(i) = at.filter(|&i| !nodes[i].children.is_empty()) {
+        out.insert(i);
+        // The children are sorted already.
+        at = nodes[i].children.first().copied().filter(|&c| nodes[c].function.total * 2 >= nodes[i].function.total);
+    }
+    out
 }
 
 /// Microseconds in a unit that is easy to read.

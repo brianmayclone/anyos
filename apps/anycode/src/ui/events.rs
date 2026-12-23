@@ -1307,9 +1307,25 @@ fn wire_performance_panel() {
     panel.again.on_click(|_| debugging::start(debugging::Begin::Record));
     panel.views.on_active_changed(|e| app().performance_panel.select(e.index));
     panel.functions.on_submit(|e| profiling::open(e.index as usize));
+    panel.tree.on_selection_changed(|_| app().performance_panel.toggle());
+    panel.tree.on_submit(|e| {
+        if let Some((file, line)) = app().performance_panel.tree_place(e.index as usize) {
+            profiling::go_to(&file, line);
+        }
+    });
+    panel.events.on_submit(|e| {
+        if let Some((file, line)) = app().performance_panel.event_place(e.index as usize) {
+            profiling::go_to(&file, line);
+        }
+    });
     panel.timeline.on_mouse_down(|x, _, _| app().performance_panel.mark_from(x));
     panel.timeline.on_mouse_up(|x, _, _| {
         app().performance_panel.mark_to(x);
+        profiling::show();
+    });
+    panel.only.on_click(|_| {
+        let panel = &app().performance_panel;
+        panel.set_only_driver(!panel.only_driver());
         profiling::show();
     });
     panel.everything.on_click(|_| {

@@ -10,6 +10,7 @@ use libanyui_client as ui;
 use super::assist;
 use super::build::BuildProcess;
 use super::commands;
+use super::driver_project::{self, TESTER};
 use super::linux_tool::LinuxTool;
 use super::lsp::Position;
 use super::profile::{self, Function, Place, Places, Profile};
@@ -27,6 +28,8 @@ const TICK: u32 = 50;
 /// Addresses of one file that wait for their names.
 struct Search {
     file: String,
+    /// For drivers, whose sections all begin at zero.
+    section: Option<String>,
     /// The address in the file and in memory.
     addresses: Vec<(u64, u64)>,
 }
@@ -34,7 +37,7 @@ struct Search {
 pub struct Profiling {
     recording: String,
     program: String,
-    native: bool,
+    kind: Kind,
     pub profile: Option<Profile>,
     places: Places,
     searches: Vec<Search>,
@@ -44,8 +47,21 @@ pub struct Profiling {
     pub functions: Vec<Function>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Linux,
+    Native,
+    /// These run in the test machine, which records them.
+    Driver,
+    Kernel,
+}
+
 pub fn supports(project: &Project) -> bool {
-    project.driver.is_none() && !project.kernel && path::exists(PROFILER)
+    match project.driver {
+        Some(_) => driver_project::can_test(),
+        None if project.kernel => path::exists(TESTER),
+        None => path::exists(PROFILER),
+    }
 }
 
 fn status(text: &str) {
@@ -67,8 +83,17 @@ pub fn run(program: &str, arguments: &str) {
         return crate::ui::workloads_dialog::offer(super::workloads::C_TOOLS);
     }
     let recording = format!("{}/anycode-{}.profile", s.config.temp_dir.trim_end_matches('/'), process::getpid());
-    let native = project.app.is_some();
-    let command = if native {
+    let kind = match (&project.driver, &project.app) {
+        (Some(_), _) => Kind::Driver,
+        (_, Some(_)) => Kind::Native,
+        _ if project.kernel => Kind::Kernel,
+        _ => Kind::Linux,
+    };
+    let command = if kind == Kind::Driver {
+        Some(format!("driver {program} - {recording}"))
+    } else if kind == Kind::Kernel {
+        Some(format!("kernel {} - {recording}", super::kernel_project::disk(&project.root)))
+    } else if kind == Kind::Native {
         Some(format!("{recording} {program}"))
     } else {
         let inside = |file: &str| workspace::relative(file, workspace::LINUX).map(String::from);
@@ -90,7 +115,7 @@ pub fn run(program: &str, arguments: &str) {
     forget();
     s.output.clear();
     s.build_output_buffer.clear();
-    s.build_process = BuildProcess::spawn(PROFILER, &command);
+    s.build_process = BuildProcess::spawn(if matches!(kind, Kind::Driver | Kind::Kernel) { TESTER } else { PROFILER }, &command);
     if s.build_process.is_none() {
         return status(t("The program cannot be started. The path or the arguments may be too long."));
     }
@@ -98,7 +123,7 @@ pub fn run(program: &str, arguments: &str) {
     s.profiling = Some(Profiling {
         recording,
         program: String::from(program),
-        native,
+        kind,
         profile: None,
         places: Places::new(),
         searches: Vec::new(),
@@ -120,15 +145,23 @@ pub fn ended() -> bool {
     let Some(profiling) = s.profiling.as_mut().filter(|p| p.profile.is_none()) else { return false };
     let data = super::file_manager::read_file(&profiling.recording);
     fs::unlink(&profiling.recording);
-    let profile = data.and_then(|data| Profile::parse(&data)).filter(|p| !p.samples.is_empty() || !p.calls.is_empty());
+    let profile = data.and_then(|data| Profile::parse(&data)).filter(|p| !p.samples.is_empty() || !p.calls.is_empty() || !p.events.is_empty());
     s.output.show_performance();
-    let Some(profile) = profile else {
+    let Some(mut profile) = profile else {
         s.profiling = None;
         s.performance_panel.wait(t("The recording is empty. The program ended too early or did not start."));
         status(t("Nothing was recorded"));
         return true;
     };
-    profiling.searches = searches(&profile, &profiling.program, profiling.native, &mut profiling.places);
+    profiling.searches = if profiling.kind == Kind::Driver {
+        driver_searches(&mut profile, &profiling.program, &mut profiling.places)
+    } else {
+        if profiling.kind == Kind::Kernel {
+            profile.mark_driver(|_| false);
+        }
+        searches(&profile, &profiling.program, profiling.kind != Kind::Linux, &mut profiling.places)
+    };
+    s.performance_panel.offer_driver(profile.driver_ticks((0, u64::MAX)) > 0);
     profiling.profile = Some(profile);
     profiling.timer = ui::set_timer(TICK, find_names);
     s.performance_panel.unmark();
@@ -159,7 +192,7 @@ fn searches(profile: &Profile, program: &str, native: bool, places: &mut Places)
     let mut add = |file: String| {
         let host = if native { file.clone() } else { format!("{}{file}", workspace::LINUX) };
         let segments = profile::segments(&head(&host));
-        files.push((Search { file, addresses: Vec::new() }, segments));
+        files.push((Search { file, section: None, addresses: Vec::new() }, segments));
     };
     if native {
         add(String::from(program));
@@ -186,6 +219,46 @@ fn searches(profile: &Profile, program: &str, native: bool, places: &mut Places)
         }
     }
     files.into_iter().map(|f| f.0).filter(|s| !s.addresses.is_empty() && !s.file.contains(' ')).collect()
+}
+
+/// The driver under test has its names in its file, and the test machine has put
+/// those of the kernel next to it.
+fn driver_searches(profile: &mut Profile, module: &str, places: &mut Places) -> Vec<Search> {
+    let symbols = format!("{}/kernel.sym", path::parent(module));
+    let mut out = alloc::vec![Search { file: symbols.clone(), section: None, addresses: Vec::new() }];
+    let kernel = profile::segments(&head(&symbols));
+    let sections = super::file_manager::read_file(module).and_then(|f| profile::sections(&f)).unwrap_or_default();
+    // Loaded again, a driver is somewhere else.
+    let mut parts = Vec::new();
+    for driver in profile.drivers.iter().filter(|d| path::basename(module).strip_suffix(".mod") == Some(d.name.as_str())) {
+        for ((name, size), start) in sections.iter().zip(&driver.sections) {
+            if name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
+                parts.push((name.clone(), *start, *size));
+            }
+        }
+    }
+    let part = |address: u64| parts.iter().find(|p| address.checked_sub(p.1).is_some_and(|at| at < p.2));
+    profile.mark_driver(|address| part(address).is_some());
+    for address in profile.addresses() {
+        let (text, search) = if let Some((name, start, _)) = part(address) {
+            let known = out.iter().position(|s| s.section.as_ref() == Some(name));
+            let index = known.unwrap_or_else(|| {
+                out.push(Search { file: String::from(module), section: Some(name.clone()), addresses: Vec::new() });
+                out.len() - 1
+            });
+            (unknown(t("Unknown code in {}"), module), Some((index, address - start)))
+        } else if profile::fixed_address(address, &kernel) {
+            (unknown(t("Code of the system"), ""), Some((0, address)))
+        } else {
+            (unknown(t("Code of the system"), ""), None)
+        };
+        places.insert(address, text);
+        if let Some((index, inside)) = search {
+            out[index].addresses.push((inside, address));
+        }
+    }
+    out.retain(|s| !s.addresses.is_empty() && !s.file.contains(' '));
+    out
 }
 
 /// Shown until, or unless, a better name is found.
@@ -231,7 +304,8 @@ fn find_names() {
         }
     }
     while let Some(search) = profiling.searches.last() {
-        let file = if profiling.native {
+        let section = search.section.as_ref().map_or(String::new(), |s| format!("-j {s} "));
+        let file = if profiling.kind != Kind::Linux {
             workspace::relative(&search.file, workspace::LINUX).map(String::from)
         } else {
             Some(search.file.clone())
@@ -239,7 +313,7 @@ fn find_names() {
         let text: Vec<String> = search.addresses.iter().map(|a| format!("{:x}", a.0)).collect();
         let written = super::file_manager::write_file(&format!("{}{}", workspace::LINUX, list()), text.join("\n").as_bytes());
         profiling.tool = file.filter(|_| written).and_then(|file| {
-            LinuxTool::start("names", &format!("run --user {FINDER} -a -i -f -C -e {file} @{}", list()))
+            LinuxTool::start("names", &format!("run --user {FINDER} -a -i -f -C {section}-e {file} @{}", list()))
         });
         if profiling.tool.is_some() {
             return;
@@ -258,17 +332,27 @@ pub fn show() {
     let Some(profiling) = s.profiling.as_mut().filter(|p| p.timer == 0) else { return };
     let Some(profile) = &profiling.profile else { return };
     let part = s.performance_panel.part(profile.length());
-    profiling.functions = profile.functions(part, &profiling.places);
-    s.performance_panel.show(profile, &profiling.functions, part);
+    let only_driver = s.performance_panel.only_driver();
+    profiling.functions = profile.functions(part, &profiling.places, only_driver);
+    let tree = profile.tree(part, &profiling.places, only_driver);
+    s.performance_panel.show(profile, &profiling.functions, tree, &profiling.places, part);
 }
 
 /// Goes to the most expensive line of a function.
 pub fn open(index: usize) {
-    let Some(function) = app().profiling.as_ref().and_then(|p| p.functions.get(index)) else { return };
-    let inside = format!("{}{}", workspace::LINUX, function.file);
-    let file = if path::exists(&inside) { inside } else { function.file.clone() };
-    if function.file.is_empty() || function.line == 0 || !path::exists(&file) {
-        return status(t("There is no source text for this function"));
+    if let Some(function) = app().profiling.as_ref().and_then(|p| p.functions.get(index)) {
+        go_to(&function.file, function.line);
     }
-    assist::open_at(&file, Position { line: function.line - 1, column: 0 });
+}
+
+/// Goes to a source line, which the compiler may name as Linux sees it.
+pub fn go_to(file: &str, line: u32) {
+    let inside = format!("{}{file}", workspace::LINUX);
+    // A driver is compiled in its folder and names its files from there.
+    let below = app().current_project.as_ref().map(|p| format!("{}/{file}", p.root));
+    let found = [Some(inside), below, Some(String::from(file))].into_iter().flatten().find(|f| path::exists(f));
+    match found.filter(|_| !file.is_empty() && line > 0) {
+        Some(file) => assist::open_at(&file, Position { line: line - 1, column: 0 }),
+        None => status(t("There is no source text for this function")),
+    }
 }

@@ -54,7 +54,7 @@ pub fn files(name: &str) -> [(&'static str, String); 4] {
 }
 
 const FLAGS: &str = "-std=gnu11 -Wall -Wextra -ffreestanding -fno-pic -mno-red-zone -mgeneral-regs-only \
--mcmodel=kernel -fno-stack-protector -Isdk/drivers/module/include";
+-mcmodel=kernel -fno-stack-protector -fno-omit-frame-pointer -Isdk/drivers/module/include";
 
 const MAKEFILE: &str = r#"# anyOS driver for x86-64
 #
@@ -70,6 +70,7 @@ OPTIMIZE ?= -Og
 
 CFLAGS := -std=gnu11 $(OPTIMIZE) -g -Wall -Wextra -ffreestanding -fno-pic -mno-red-zone \
 	-mgeneral-regs-only -mcmodel=kernel -fno-stack-protector \
+	-fno-omit-frame-pointer \
 	-Isdk/drivers/module/include \
 	-DANYOS_KERNEL='"$(KERNEL)"' -DANYOS_MODULE='"$(NAME)"'
 OBJECTS := $(patsubst src/%.c,build/%.o,$(wildcard src/*.c))

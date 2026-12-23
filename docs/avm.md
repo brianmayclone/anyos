@@ -134,6 +134,14 @@ GDB learns where the driver is before its first instruction runs. When kernel
 code fails, the machine stops at the faulty instruction. The names of the
 kernel's functions are in `kernel.sym`, next to the driver.
 
+`avm driver FILE.mod - RECORDING` writes down what happens from the moment the
+driver is loaded: every millisecond where the processor is and who has called
+that, and every access to the training device, its interrupts and mistakes, and
+the lines of the driver. The guest does not notice, but its processor has to
+leave more often. The format is that of `profiler`, with two more kinds of
+blocks that `bin/avm/src/vm/record.rs` describes. `avm kernel DISK.img -
+RECORDING` does the same for a kernel from its start, without a training device.
+
 The machine contains a training device to learn and test with, PCI card
 `1234:11e8`. It has the registers of QEMU's `edu` device, so the same driver
 also runs there: it computes factorials, raises interrupts and copies memory.

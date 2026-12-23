@@ -436,6 +436,11 @@ impl MachineView<'_> {
     }
 }
 
+/// Reads guest memory as this CPU sees it. Returns how much there is.
+pub(super) fn read(vm: &VmInstance, cpu: usize, addr: u64, data: &mut [u8]) -> usize {
+    MachineView(vm).read(cpu, addr, data)
+}
+
 struct Machine<'a> {
     vm: &'a mut VmInstance,
     breakpoints: &'a mut Vec<Breakpoint>,

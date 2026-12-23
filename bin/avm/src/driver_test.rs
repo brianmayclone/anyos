@@ -1,7 +1,7 @@
 //! Runs a driver under development in a small anyOS with the same kernel.
 //! This computer never loads it, so mistakes cannot damage anything here.
 use crate::{display, Result};
-use anyos_std::{debug, format, fs::{self, Write}, println, process, String};
+use anyos_std::{debug, format, fs::{self, Write}, println, process, sys, String};
 use avm::{
     driver_log::DriverLog,
     vm::{Debugger, MachineOptions},
@@ -12,6 +12,9 @@ const SYSTEM: &str = "/System/share/avm/driver-test.img.gz";
 /// Names of its kernel's functions.
 const SYMBOLS: &str = "/System/share/avm/kernel.sym.gz";
 const TEMPORARY: &str = "avm-driver-";
+
+/// Milliseconds between two additions to a recording.
+pub const ROUND: u32 = 100;
 
 /// The disk of the test system. Every test starts with a fresh one.
 struct Disk {
@@ -62,8 +65,9 @@ fn remove_old() {
 }
 
 /// `avm driver FILE.mod [SOCKET | -]`. The debugger connects to the socket.
-/// With `-` a program has started this, and no person reads hints.
-pub fn run(file: &str, socket: Option<&str>) -> Result<()> {
+/// With `-` a program has started this, and no person reads hints. It gets a
+/// file for a recording of where the time goes, or an empty name.
+pub fn run(file: &str, socket: Option<&str>, recording: &str) -> Result<()> {
     let name = file.rsplit('/').next().and_then(|n| n.strip_suffix(".mod")).ok_or("a driver file ends with .mod")?;
     let disk = Disk::new()?;
     let mut debugger = match socket {
@@ -75,17 +79,23 @@ pub fn run(file: &str, socket: Option<&str>) -> Result<()> {
         println!("{}", e.message());
         "cannot start the test system"
     })?;
-    if let Some(debugger) = &mut debugger {
-        debugger.attach(&inst).map_err(|_| "cannot debug the test system")?;
-        // The debugger finds them next to the driver. It works without, too.
+    if debugger.is_some() || !recording.is_empty() {
+        // They are found next to the driver. It works without, too.
         if let Some((folder, _)) = file.rsplit_once('/') {
             libzip_client::gzip_decompress_file(SYMBOLS, &format!("{folder}/kernel.sym"));
         }
+    }
+    let mut record = None;
+    if !recording.is_empty() {
+        record = Some(inst.record(recording, true).ok_or("the recording cannot be written")?);
+    }
+    if let Some(debugger) = &mut debugger {
+        debugger.attach(&inst).map_err(|_| "cannot debug the test system")?;
         println!("Waiting for the debugger");
     }
     let everything = format!("{}.log", file.trim_end_matches(".mod"));
     let mut log = DriverLog::new(name);
-    let result = drive(&mut inst, debugger.as_mut(), &mut log, &everything, socket.is_none());
+    let result = drive(&mut inst, debugger.as_mut(), &mut log, &everything, socket.is_none(), record.as_mut());
     if let Some(debugger) = &mut debugger {
         debugger.ended();
     }
@@ -104,6 +114,7 @@ fn drive(
     log: &mut DriverLog,
     everything: &str,
     hints: bool,
+    mut record: Option<&mut fs::File>,
 ) -> Result<()> {
     let mut file = fs::File::create(everything).ok();
     fs::set_fd_nonblock(0, true);
@@ -111,6 +122,7 @@ fn drive(
         println!("Press Enter to unload the driver");
     }
     let mut finishing = false;
+    let mut written = sys::uptime_ms();
     let mut bytes = [0; 32];
     loop {
         let n = fs::read_nonblock(0, &mut bytes);
@@ -132,19 +144,28 @@ fn drive(
                 let _ = file.write(output);
             }
             let text = log.feed(output);
-            fs::write(1, text.as_bytes());
             output.clear();
+            fs::write(1, text.as_bytes());
+            inst.record_text("text", &text);
         }
         for note in inst.training_notes() {
+            inst.record_text("mistake", &note);
             println!("Test device: {}", note);
+        }
+        // With a debugger, the crash can still be examined.
+        let over = log.crashed && !debugger.as_ref().is_some_and(|d| d.connected());
+        let ends = over || event.is_some() || inst.powered_off() || inst.reset_requested();
+        if let Some(file) = &mut record {
+            if ends || sys::uptime_ms().wrapping_sub(written) >= ROUND {
+                written = sys::uptime_ms();
+                let _ = file.write_all(&inst.recorded());
+            }
         }
         if let Some(event) = event {
             println!("The test system stopped: {}", event.summary);
             return Err("unsupported device or CPU state");
         }
-        // With a debugger, the crash can still be examined.
-        let over = log.crashed && !debugger.as_ref().is_some_and(|d| d.connected());
-        if over || inst.powered_off() || inst.reset_requested() {
+        if ends {
             return Ok(());
         }
     }

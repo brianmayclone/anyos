@@ -21,6 +21,7 @@ pub use net::host::Worker as NetworkWorker;
 mod pci;
 mod platform;
 mod ps2;
+mod record;
 mod registers;
 mod runtime_io;
 mod serial;
@@ -84,6 +85,7 @@ pub struct VmInstance {
     direct_console: Vec<u8>,
     driver_test: driver::DriverTest,
     training: training::Training,
+    recorder: Option<record::Recorder>,
     pub guest_memory_addr: usize,
     pub guest_memory_size: usize,
     allocation_size: usize,
@@ -156,6 +158,32 @@ impl VmInstance {
     /// Mistakes in the use of the training device since the last call.
     pub fn training_notes(&mut self) -> Vec<String> {
         self.training.news()
+    }
+
+    /// Record where the processor spends its time, for a driver from the moment
+    /// it is loaded. The file gets what `recorded` returns.
+    #[cfg(not(target_os = "linux"))]
+    pub fn record(&mut self, file: &str, driver: bool) -> Option<anyos_std::fs::File> {
+        use anyos_std::fs::Write;
+        let mut file = anyos_std::fs::File::create(file).ok()?;
+        file.write_all(record::HEAD).ok()?;
+        self.recorder = Some(record::Recorder::new(anyos_std::sys::uptime_ms(), driver));
+        Some(file)
+    }
+
+    /// What was recorded since the last call, to be added to the file.
+    pub fn recorded(&mut self) -> Vec<u8> {
+        let Some(recorder) = &mut self.recorder else { return Vec::new() };
+        recorder.loaded(&self.driver_test.libraries, anyos_std::sys::uptime_ms());
+        recorder.take()
+    }
+
+    /// Adds a line of the driver, or a mistake of it, to the recording.
+    pub fn record_text(&mut self, kind: &str, text: &str) {
+        let Some(recorder) = &mut self.recorder else { return };
+        let now = anyos_std::sys::uptime_ms();
+        recorder.loaded(&self.driver_test.libraries, now);
+        text.lines().for_each(|line| recorder.event(now, kind, &[], line));
     }
 
     /// Ask anyOS as the guest to unload the driver and to switch off.
@@ -419,6 +447,7 @@ fn start_with_plan(
         firmware,
         driver_test: driver::DriverTest::new(options.kernel_test || !options.driver.is_empty()),
         training: training::Training::default(),
+        recorder: None,
     })
 }
 
@@ -454,6 +483,9 @@ pub fn poll_runtime(
             idle += 1;
             if only.is_some() || idle >= instance.processors.len() {
                 anyos_std::process::sleep(1);
+                if let Some(recorder) = &mut instance.recorder {
+                    recorder.idle(anyos_std::sys::uptime_ms());
+                }
                 break;
             }
             continue;
@@ -466,6 +498,9 @@ pub fn poll_runtime(
             return Err(VmError::BackendUnavailable("avm vcpu run failed"));
         }
         record_vm_exit_sample(instance, &exit);
+        if exit.reason == exit_reason::EXTERNAL_INTERRUPT && instance.recorder.is_some() {
+            record::interrupted(instance, anyos_std::sys::uptime_ms());
+        }
         if exit.reason == exit_reason::GUEST_DEBUG {
             let Some(d) = debugger.as_mut() else {
                 return Err(VmError::InvalidState("debug event without a debugger"));
@@ -946,10 +981,13 @@ fn handle_training_exit(
     }
     handle_mmio_exit(instance, vcpu, exit, |instance, access| {
         let offset = access.guest_phys_addr - slot.base;
-        if access.is_read != 0 {
-            return Ok(Some(instance.training.read(offset, access.access_size)));
-        }
         let now = anyos_std::sys::uptime_ms();
+        if access.is_read != 0 {
+            let value = instance.training.read(offset, access.access_size);
+            record::access(instance, now, "read", &alloc::format!("{offset:#x} = {value:#x}"));
+            return Ok(Some(value));
+        }
+        record::access(instance, now, "write", &alloc::format!("{offset:#x} = {:#x}", access.io_data));
         instance.training.write(offset, access.access_size, access.io_data, now);
         Ok(None)
     })?;
@@ -974,6 +1012,9 @@ fn run_training(instance: &mut VmInstance, now: u32) {
     if instance.training.tick(now, ram) {
         if let Some((address, data)) = slot.msi {
             smp::message(instance, address, data);
+        }
+        if let Some(recorder) = &mut instance.recorder {
+            recorder.event(now, "interrupt", &[], if slot.msi.is_some() { "" } else { "off" });
         }
     }
 }

@@ -1,4 +1,4 @@
-//! Reads and evaluates the recordings of `profiler`.
+//! Reads and evaluates the recordings of `profiler` and `avm driver`.
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
@@ -47,6 +47,11 @@ const LINUX_CALLS: &str = "read write open close stat fstat lstat poll lseek mma
     mlock2 copy_file_range preadv2 pwritev2 pkey_mprotect pkey_alloc pkey_free statx io_pgetevents \
     rseq";
 
+/// The kernel function that a thread returns to.
+const THREAD_END: &str = "kernel_thread_exit";
+/// More nobody reads. A deep recursion could fill the memory.
+const MOST_NODES: usize = 20_000;
+
 pub struct Sample {
     /// Microseconds since the start.
     pub time: u64,
@@ -54,6 +59,8 @@ pub struct Sample {
     /// Milliseconds of processor time.
     pub ticks: u32,
     pub call: u32,
+    /// Belongs to the driver, or was called by it.
+    driver: bool,
     stack: u32,
 }
 
@@ -78,6 +85,45 @@ pub struct Module {
     pub file: String,
 }
 
+/// A driver that was loaded while recording, and where its sections were.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Driver {
+    pub name: String,
+    pub sections: Vec<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventKind {
+    Read,
+    Write,
+    Interrupt,
+    /// A line that the driver has written.
+    Message,
+    /// The device was used in a wrong way.
+    Mistake,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    /// Microseconds since the start.
+    pub time: u64,
+    pub kind: EventKind,
+    /// From the inside to the outside, may be empty.
+    pub stack: Vec<u64>,
+    pub text: String,
+    /// The same happened so many times without anything in between.
+    pub count: u32,
+}
+
+/// A function in the call tree. `parent` comes before its children.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Node {
+    pub parent: Option<usize>,
+    pub depth: usize,
+    pub function: Function,
+    pub children: Vec<usize>,
+}
+
 #[derive(Default)]
 pub struct Profile {
     pub samples: Vec<Sample>,
@@ -89,6 +135,8 @@ pub struct Profile {
     pub memory: Vec<(u32, u32)>,
     /// Milliseconds that could not be recorded.
     pub lost: u64,
+    pub drivers: Vec<Driver>,
+    pub events: Vec<Event>,
 }
 
 /// Where an address belongs, from the inside to the outside if the compiler
@@ -164,6 +212,8 @@ impl Profile {
                         }
                     }
                 }
+                6 => profile.drivers.extend(driver(&String::from_utf8_lossy(block.0))),
+                7 => String::from_utf8_lossy(block.0).lines().filter_map(event).for_each(|e| profile.add(e)),
                 _ => {}
             }
         }
@@ -191,18 +241,54 @@ impl Profile {
             self.stacks.push(stack.clone());
             self.stacks.len() as u32 - 1
         });
-        self.samples.push(Sample { time, thread, ticks, call, stack });
+        self.samples.push(Sample { time, thread, ticks, call, driver: false, stack });
         Some(())
+    }
+
+    /// A driver often asks its device the same until the answer changes.
+    fn add(&mut self, event: Event) {
+        match self.events.last_mut() {
+            Some(last) if (last.kind, &last.stack, &last.text) == (event.kind, &event.stack, &event.text) => last.count += 1,
+            _ => self.events.push(event),
+        }
+    }
+
+    /// Tells the time of a driver from that of the kernel.
+    pub fn mark_driver(&mut self, inside: impl Fn(u64) -> bool) {
+        // Nobody has called a thread. It returns to the start of THREAD_END, so
+        // the address before that would belong to some other function.
+        for stack in self.stacks.iter_mut().filter(|s| s.len() > 1) {
+            *stack.last_mut().unwrap() += 1;
+        }
+        for sample in &mut self.samples {
+            let stack = &self.stacks[sample.stack as usize];
+            if stack.first().is_some_and(|&a| inside(a)) {
+                sample.call = IN_PROGRAM;
+            }
+            sample.driver = stack.iter().any(|&a| inside(a));
+        }
+    }
+
+    fn places<'a>(&self, sample: &Sample, places: &'a Places) -> impl DoubleEndedIterator<Item = &'a Place> {
+        let stack = &self.stacks[sample.stack as usize];
+        let found: Vec<&Place> = stack.iter().filter_map(|a| places.get(a)).flatten().collect();
+        found.into_iter().filter(|p| !p.function.contains(THREAD_END))
+    }
+
+    /// Milliseconds of the driver and of what the kernel did for it.
+    pub fn driver_ticks(&self, part: (u64, u64)) -> u64 {
+        self.within(part).filter(|s| s.driver).map(|s| s.ticks as u64).sum()
     }
 
     /// Every address that needs a name.
     pub fn addresses(&self) -> BTreeSet<u64> {
-        self.stacks.iter().flatten().copied().collect()
+        self.stacks.iter().chain(self.events.iter().map(|e| &e.stack)).flatten().copied().collect()
     }
 
     /// Microseconds from the first to the last known moment.
     pub fn length(&self) -> u64 {
         let samples = self.samples.last().map_or(0, |s| s.time);
+        let samples = samples.max(self.events.last().map_or(0, |e| e.time));
         samples.max(self.memory.last().map_or(0, |m| m.0 as u64 * 1000)).max(1)
     }
 
@@ -242,15 +328,67 @@ impl Profile {
         out.iter().map(|used| (used * 100 * count as u64 / length) as u32).collect()
     }
 
+    /// Who has called whom in one part of the recording. The outermost
+    /// functions come first, and the most expensive of several.
+    pub fn tree(&self, part: (u64, u64), places: &Places, only_driver: bool) -> Vec<Node> {
+        let mut nodes: Vec<Node> = Vec::new();
+        let mut roots: Vec<usize> = Vec::new();
+        for sample in self.within(part).filter(|s| s.driver || !only_driver) {
+            let ticks = sample.ticks as u64;
+            let mut at: Option<usize> = None;
+            for place in self.places(sample, places).rev() {
+                let same = |n: &Node| n.function.name == place.function && n.function.file == place.file;
+                // A function that calls itself stays one line.
+                if at.is_some_and(|at| same(&nodes[at])) {
+                    continue;
+                }
+                let list = at.map_or(&roots, |at| &nodes[at].children);
+                let node = match list.iter().copied().find(|&i| same(&nodes[i])) {
+                    Some(node) => node,
+                    None if nodes.len() >= MOST_NODES => break,
+                    None => {
+                        let node = nodes.len();
+                        nodes.push(Node {
+                            parent: at,
+                            depth: at.map_or(0, |at| nodes[at].depth + 1),
+                            function: Function {
+                                name: place.function.clone(),
+                                file: place.file.clone(),
+                                line: place.line,
+                                ..Default::default()
+                            },
+                            children: Vec::new(),
+                        });
+                        match at {
+                            Some(at) => nodes[at].children.push(node),
+                            None => roots.push(node),
+                        }
+                        node
+                    }
+                };
+                nodes[node].function.total += ticks;
+                at = Some(node);
+            }
+            if let Some(at) = at {
+                nodes[at].function.own += ticks;
+            }
+        }
+        for i in 0..nodes.len() {
+            let mut children = core::mem::take(&mut nodes[i].children);
+            children.sort_by_key(|&c| core::cmp::Reverse(nodes[c].function.total));
+            nodes[i].children = children;
+        }
+        nodes
+    }
+
     /// Functions of one part of the recording, the most expensive first.
-    pub fn functions(&self, part: (u64, u64), places: &Places) -> Vec<Function> {
+    pub fn functions(&self, part: (u64, u64), places: &Places, only_driver: bool) -> Vec<Function> {
         let mut found: BTreeMap<(&str, &str), Function> = BTreeMap::new();
         let mut lines: BTreeMap<(&str, &str), BTreeMap<u32, (u64, u64)>> = BTreeMap::new();
-        for sample in self.within(part) {
+        for sample in self.within(part).filter(|s| s.driver || !only_driver) {
             let ticks = sample.ticks as u64;
             let mut seen = BTreeSet::new();
-            let stack = self.stacks[sample.stack as usize].iter().filter_map(|a| places.get(a)).flatten();
-            for (depth, place) in stack.enumerate() {
+            for (depth, place) in self.places(sample, places).enumerate() {
                 let key = (place.function.as_str(), place.file.as_str());
                 let function = found.entry(key).or_default();
                 if depth == 0 {
@@ -350,6 +488,55 @@ fn linux_call(number: u32) -> String {
             _ => format!("{number}"),
         },
     }
+}
+
+fn driver(line: &str) -> Option<Driver> {
+    let (name, list) = line.split_once(' ')?;
+    let sections = list.split(',').filter_map(|n| u64::from_str_radix(n, 16).ok()).collect();
+    Some(Driver { name: String::from(name), sections })
+}
+
+fn event(line: &str) -> Option<Event> {
+    let mut parts = line.splitn(4, ' ');
+    let time = parts.next()?.parse().ok()?;
+    let kind = match parts.next()? {
+        "read" => EventKind::Read,
+        "write" => EventKind::Write,
+        "interrupt" => EventKind::Interrupt,
+        "text" => EventKind::Message,
+        "mistake" => EventKind::Mistake,
+        _ => return None,
+    };
+    let stack = parts.next()?.split(',').filter_map(|n| u64::from_str_radix(n, 16).ok()).enumerate();
+    // As in samples, the call itself is meant.
+    let stack = stack.map(|(i, at)| at.saturating_sub((i > 0) as u64)).collect();
+    Some(Event { time, kind, stack, text: String::from(parts.next().unwrap_or("")), count: 1 })
+}
+
+/// Names and sizes of the sections that a driver file puts into memory, in the
+/// order of the file.
+pub fn sections(elf: &[u8]) -> Option<Vec<(String, u64)>> {
+    const IN_MEMORY: u64 = 2;
+    let number = |at: u64, size: usize| {
+        let mut value = [0; 8];
+        value[..size].copy_from_slice(elf.get(at as usize..)?.get(..size)?);
+        Some(u64::from_le_bytes(value))
+    };
+    if !elf.starts_with(b"\x7fELF\x02\x01") {
+        return None;
+    }
+    let (table, count, names) = (number(40, 8)?, number(60, 2)?, number(62, 2)?);
+    let head = |i: u64| table.checked_add(i * 64);
+    let names = number(head(names)?.checked_add(24)?, 8)?;
+    let mut out = Vec::new();
+    for i in 0..count {
+        let at = head(i)?;
+        if number(at.checked_add(8)?, 8)? & IN_MEMORY != 0 {
+            let name = elf.get(names.checked_add(number(at, 4)?)? as usize..)?.split(|&b| b == 0).next()?;
+            out.push((String::from_utf8_lossy(name).into_owned(), number(at + 32, 8)?));
+        }
+    }
+    Some(out)
 }
 
 fn module(line: &str) -> Option<Module> {
@@ -465,6 +652,37 @@ mod tests {
     }
 
     #[test]
+    fn a_driver_recording_is_evaluated() {
+        let events = "1000 read 10,21 0x20 = 0x1\n2000 read 10,21 0x20 = 0x1\n3000 interrupt - \n4000 text - Hello you\n9 new - x\n";
+        let samples = [sample(1000, 1, 2, 0, &[0x10, 0x21, 0x31]), sample(2000, 1, 3, 0, &[0x20, 0x31])];
+        let data = [HEAD.to_vec(), block(6, b"demo 10,40"), block(1, &samples.concat()), block(7, events.as_bytes())].concat();
+        let mut profile = Profile::parse(&data).unwrap();
+        assert_eq!(profile.drivers, [Driver { name: "demo".into(), sections: alloc::vec![0x10, 0x40] }]);
+        let seen: Vec<_> = profile.events.iter().map(|e| (e.time, e.kind, e.count, e.text.as_str())).collect();
+        assert_eq!(seen, [
+            (1000, EventKind::Read, 2, "0x20 = 0x1"),
+            (3000, EventKind::Interrupt, 1, ""),
+            (4000, EventKind::Message, 1, "Hello you"),
+        ]);
+        assert_eq!((profile.events[0].stack.as_slice(), profile.length()), (&[0x10, 0x20][..], 4000));
+        profile.mark_driver(|a| a == 0x10);
+        assert_eq!((profile.ticks((0, 9000)), profile.system_ticks((0, 9000))), (5, 3));
+
+        let places = Places::from([
+            (0x10, alloc::vec![place("get", 1), place("init", 5)]),
+            (0x20, alloc::vec![place("init", 6)]),
+            (0x31, alloc::vec![place("thread", 7)]),
+        ]);
+        let tree = profile.tree((0, 9000), &places, false);
+        assert_eq!(profile.driver_ticks((0, 9000)), 2);
+        assert_eq!(profile.tree((0, 9000), &places, true).iter().map(|n| n.function.total).max(), Some(2));
+        let rows: Vec<_> = tree.iter().map(|n| (n.function.name.as_str(), n.depth, n.function.own, n.function.total)).collect();
+        assert_eq!(rows, [("thread", 0, 0, 5), ("init", 1, 3, 5), ("get", 2, 2, 2)]);
+        assert_eq!((tree[0].children.as_slice(), tree[2].parent), (&[1][..], Some(1)));
+        assert_eq!(sections(b"\x7fELF\x02\x01"), None);
+    }
+
+    #[test]
     fn a_recording_is_evaluated() {
         let data = recording();
         let profile = Profile::parse(&data).unwrap();
@@ -481,7 +699,7 @@ mod tests {
             (0x20, alloc::vec![place("outer", 8)]),
             (0x30, alloc::vec![place("main", 20)]),
         ]);
-        let functions = profile.functions(all, &places);
+        let functions = profile.functions(all, &places, false);
         let seen: Vec<_> = functions.iter().map(|f| (f.name.as_str(), f.own, f.total, f.line)).collect();
         assert_eq!(seen, [("outer", 2, 4, 8), ("inner", 2, 2, 3), ("main", 0, 4, 20)]);
     }

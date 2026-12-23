@@ -161,7 +161,7 @@ pub fn start(begin: Begin) {
         return;
     }
     if begin == Begin::Record && !super::profiling::supports(project) {
-        status(t("Performance can be recorded for Linux programs and anyOS apps"));
+        status(t("Performance can be recorded for Linux programs, anyOS apps, drivers and the kernel"));
         return;
     }
     if !ready() {
