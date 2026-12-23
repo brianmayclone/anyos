@@ -56,9 +56,59 @@ APPS = [
     ("GHex", "ghex", "ghex /opt/note.txt"), ("feh", "feh", "feh /opt/red.ppm"),
     ("xloadimage", "xloadimage", "xloadimage /opt/red.ppm"),
     ("Minetest", "minetest", "minetest"), ("Warzone 2100", "warzone2100", "warzone2100"),
+    # Media
+    ("VLC", "vlc", "vlc"), ("mpv", "mpv", "mpv --player-operation-mode=pseudo-gui"),
+    ("Celluloid", "celluloid", "celluloid"), ("Totem", "totem", "totem"),
+    ("Rhythmbox", "rhythmbox", "rhythmbox"), ("Clementine", "clementine", "clementine"),
+    ("Strawberry", "strawberry", "strawberry"), ("Audacious", "audacious", "audacious"),
+    ("EasyTAG", "easytag", "easytag"), ("Picard", "picard", "picard"),
+    ("HandBrake", "handbrake", "ghb"), ("Shotcut", "shotcut", "shotcut"),
+    ("OpenShot", "openshot-qt", "openshot-qt"), ("OBS Studio", "obs-studio", "obs"),
+    ("LMMS", "lmms", "lmms"), ("MuseScore 3", "musescore3", "mscore3"),
+    ("Hydrogen", "hydrogen", "hydrogen"), ("Brasero", "brasero", "brasero"),
+    # Pictures and construction
+    ("darktable", "darktable", "darktable"), ("RawTherapee", "rawtherapee", "rawtherapee"),
+    ("digiKam", "digikam", "digikam"), ("Gwenview", "gwenview", "gwenview /opt/red.ppm"),
+    ("KolourPaint", "kolourpaint", "kolourpaint /opt/red.ppm"), ("MyPaint", "mypaint", "mypaint"),
+    ("Tux Paint", "tuxpaint", "tuxpaint --windowed"), ("Scribus", "scribus", "scribus"),
+    ("Dia", "dia", "dia"), ("FreeCAD", "freecad", "freecad"), ("OpenSCAD", "openscad", "openscad"),
+    ("Fritzing", "fritzing", "fritzing"), ("QGIS", "qgis", "qgis"), ("Marble", "marble", "marble"),
+    ("Stellarium", "stellarium", "stellarium"),
+    # Office and mail
+    ("LibreOffice Impress", "libreoffice-impress libreoffice-gtk3", "libreoffice --impress"),
+    ("LibreOffice Draw", "libreoffice-draw libreoffice-gtk3", "libreoffice --draw"),
+    ("Okular", "okular", "okular /opt/page.pdf"), ("calibre", "calibre", "calibre"),
+    ("Xournal++", "xournalpp", "xournalpp"), ("GnuCash", "gnucash", "gnucash"),
+    ("HomeBank", "homebank", "homebank"), ("Zim", "zim", "zim"), ("CherryTree", "cherrytree", "cherrytree"),
+    ("TeXstudio", "texstudio", "texstudio"), ("Evolution", "evolution", "evolution"),
+    ("Claws Mail", "claws-mail", "claws-mail"),
+    # Internet
+    ("Chromium", "chromium", "chromium"), ("GNOME Web", "epiphany-browser", "epiphany-browser"),
+    ("Falkon", "falkon", "falkon"), ("Transmission", "transmission-gtk", "transmission-gtk"),
+    ("qBittorrent", "qbittorrent", "qbittorrent"), ("Remmina", "remmina", "remmina"),
+    ("HexChat", "hexchat", "hexchat"), ("Pidgin", "pidgin", "pidgin"),
+    ("Wireshark", "wireshark", "wireshark"), ("KeePassXC", "keepassxc", "keepassxc"),
+    # Development and science
+    ("Kate", "kate", "kate /opt/note.txt"), ("GVim", "vim-gtk3", "gvim -f /opt/note.txt"),
+    ("Emacs", "emacs-gtk", "emacs /opt/note.txt"), ("Code::Blocks", "codeblocks", "codeblocks"),
+    ("Qt Creator", "qtcreator", "qtcreator"), ("IDLE", "idle", "idle"), ("Spyder", "spyder", "spyder"),
+    ("Arduino", "arduino", "arduino"), ("jEdit", "jedit", "jedit"), ("GNU Octave", "octave", "octave --gui"),
+    ("wxMaxima", "wxmaxima", "wxmaxima"), ("CuteCom", "cutecom", "cutecom"),
+    # Desktop tools
+    ("Konsole", "konsole", "konsole"), ("Dolphin", "dolphin", "dolphin"), ("Ark", "ark", "ark"),
+    ("GNOME Calculator", "gnome-calculator", "gnome-calculator"),
+    ("GNOME Text Editor", "gnome-text-editor", "gnome-text-editor /opt/note.txt"),
+    ("GNOME System Monitor", "gnome-system-monitor", "gnome-system-monitor"),
+    ("Disk Usage Analyzer", "baobab", "baobab"),
+    # Games
+    ("GCompris", "gcompris-qt", "gcompris-qt --window"), ("SuperTuxKart", "supertuxkart", "supertuxkart --windowed"),
+    ("OpenTTD", "openttd", "openttd"), ("Battle for Wesnoth", "wesnoth", "wesnoth"),
+    ("Neverball", "neverball", "neverball"), ("Pingus", "pingus", "pingus"),
+    ("ScummVM", "scummvm", "scummvm"), ("DOSBox", "dosbox", "dosbox"), ("GNOME Chess", "gnome-chess", "gnome-chess"),
 ]
 # These show a splash screen first. Wait for another window after it.
-SPLASH = {"GIMP", "Krita", "Audacity", "Kdenlive", "LibreOffice Writer", "LibreOffice Calc"}
+SPLASH = {"GIMP", "Krita", "Audacity", "Kdenlive", "LibreOffice Writer", "LibreOffice Calc",
+          "LibreOffice Impress", "LibreOffice Draw", "Scribus", "FreeCAD", "QGIS", "digiKam"}
 # Crashes that the same Debian package also shows on Linux. The plug-in helper of
 # Audacity 3.2.4 faults while it ends; the editor itself must not crash.
 UPSTREAM_CRASHES = {"Audacity": 1}
@@ -104,6 +154,17 @@ def launch(guest, command):
     return start
 
 
+def install(guest, group):
+    packages = sorted({p for app in group for p in app[1].split()})
+    began = time.monotonic()
+    start = launch(guest, "lxe apt install -y " + " ".join(packages))
+    while (status := finished(guest, start)) is None:
+        check(time.monotonic() - began < 1800, "APT timed out")
+        time.sleep(1)
+    print(f"APT status {status} after {time.monotonic() - began:.0f}s: {' '.join(packages)}", flush=True)
+    return status == 0
+
+
 def try_app(guest, app, settle, timeout):
     name, _, command = app
     result = dict(name=name, window=None, crashes=0, exit=None, note="")
@@ -114,6 +175,8 @@ def try_app(guest, app, settle, timeout):
         launcher = re.search(rb"spawn: '/System/bin/lxegui' -> T(\d+)", data)
         windows = re.findall(rb"first_present tid=" + launcher[1] + rb" win=\d+ size=(\d+x\d+)",
                              data) if launcher else []
+        # lxegui announces a longer wait for the runtime service itself.
+        windows = [size for size in windows if size != b"396x120"]
         if len(windows) > (name in SPLASH) or finished(guest, start) is not None:
             break
         time.sleep(.5)
@@ -153,6 +216,7 @@ def main():
     cli.add_argument("--base", type=Path, default=Path("build/common-base/current"))
     cli.add_argument("--shard", default="1/1", help="part/parts, for example 1/2")
     cli.add_argument("--only", action="append", default=[], help="application name, repeatable")
+    cli.add_argument("--start", default=APPS[0][0], help="first application of the list to check")
     cli.add_argument("--memory", type=int, default=4096, help="guest RAM in MiB")
     cli.add_argument("--group", type=int, default=8, help="applications per APT call")
     cli.add_argument("--settle", type=float, default=6, help="seconds to watch an open window")
@@ -164,7 +228,8 @@ def main():
     check(1 <= part <= parts, "invalid shard")
     unknown = set(args.only) - {app[0] for app in APPS}
     check(not unknown, f"unknown applications: {unknown}")
-    apps = [app for app in APPS if not args.only or app[0] in args.only][part - 1::parts]
+    first = next(i for i, app in enumerate(APPS) if app[0] == args.start)
+    apps = [app for app in APPS[first:] if not args.only or app[0] in args.only][part - 1::parts]
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
 
@@ -186,14 +251,16 @@ def main():
         try:
             for first in range(0, len(apps), args.group):
                 group = apps[first:first + args.group]
-                packages = sorted({p for app in group for p in app[1].split()})
-                began = time.monotonic()
-                start = launch(guest, "lxe apt install -y " + " ".join(packages))
-                while (status := finished(guest, start)) is None:
-                    check(time.monotonic() - began < 1800, "APT timed out")
-                    time.sleep(1)
-                print(f"APT status {status} after {time.monotonic() - began:.0f}s: {' '.join(packages)}", flush=True)
-                check(status == 0, "APT failed")
+                if not install(guest, group):
+                    print("Installing the applications of this group one by one", flush=True)
+                    usable = []
+                    for app in group:
+                        if install(guest, [app]):
+                            usable.append(app)
+                        else:
+                            results.append(dict(name=app[0], ok=False, note="not installed"))
+                            print("FAIL", json.dumps(results[-1]), flush=True)
+                    group = usable
                 time.sleep(1)
                 for app in group:
                     result = try_app(guest, app, args.settle, args.timeout)
