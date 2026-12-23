@@ -1,0 +1,349 @@
+//! Event queues on top of epoll.
+//!
+//! The queue descriptor is the epoll descriptor, so it can itself be polled
+//! and closed. Timers and user events have their own helper descriptors.
+use super::errno;
+use std::collections::HashMap;
+use std::ffi::c_int;
+use std::sync::Mutex;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Event {
+    ident: u64,
+    filter: i16,
+    flags: u16,
+    fflags: u32,
+    data: i64,
+    udata: u64,
+}
+
+const READ: i16 = -1;
+const WRITE: i16 = -2;
+const PROC: i16 = -5;
+const TIMER: i16 = -7;
+const USER: i16 = -10;
+
+const ADD: u16 = 1;
+const DELETE: u16 = 2;
+const ENABLE: u16 = 4;
+const DISABLE: u16 = 8;
+const ONESHOT: u16 = 0x10;
+const CLEAR: u16 = 0x20;
+const RECEIPT: u16 = 0x40;
+const DISPATCH: u16 = 0x80;
+const ERROR: u16 = 0x4000;
+const EOF: u16 = 0x8000;
+const TRIGGER: u32 = 0x0100_0000;
+
+struct Watch {
+    event: Event,
+    enabled: bool,
+    /// Descriptor in the epoll set, for timers, processes and user events.
+    helper: c_int,
+    /// Regular files are always ready and cannot be added to epoll.
+    file: bool,
+}
+
+#[derive(Default)]
+struct Queue {
+    watches: HashMap<(u64, i16), Watch>,
+    helpers: HashMap<c_int, (u64, i16)>,
+}
+
+static QUEUES: Mutex<Option<HashMap<c_int, Queue>>> = Mutex::new(None);
+
+pub unsafe extern "C" fn kqueue() -> c_int {
+    let fd = libc::epoll_create1(0);
+    if fd >= 0 {
+        // A closed queue may have left an entry with the same number.
+        if let Some(old) = QUEUES.lock().unwrap().get_or_insert_default().insert(fd, Queue::default()) {
+            for (helper, _) in old.helpers {
+                libc::close(helper);
+            }
+        }
+    }
+    fd
+}
+
+fn last_error() -> c_int {
+    unsafe { *libc::__errno_location() }
+}
+
+/// Brings the epoll entry of a descriptor in line with its two filters.
+unsafe fn update(kq: c_int, queue: &mut Queue, ident: u64) -> Result<(), c_int> {
+    let mut events = 0u32;
+    for (filter, bit) in [(READ, libc::EPOLLIN | libc::EPOLLRDHUP), (WRITE, libc::EPOLLOUT)] {
+        if let Some(w) = queue.watches.get(&(ident, filter)).filter(|w| w.enabled && !w.file) {
+            events |= bit as u32;
+            if w.event.flags & CLEAR != 0 {
+                events |= libc::EPOLLET as u32;
+            }
+        }
+    }
+    let fd = ident as c_int;
+    let mut event = libc::epoll_event { events, u64: ident };
+    if events == 0 {
+        libc::epoll_ctl(kq, libc::EPOLL_CTL_DEL, fd, &mut event);
+        return Ok(());
+    }
+    if libc::epoll_ctl(kq, libc::EPOLL_CTL_MOD, fd, &mut event) == 0 {
+        return Ok(());
+    }
+    if last_error() == libc::ENOENT && libc::epoll_ctl(kq, libc::EPOLL_CTL_ADD, fd, &mut event) == 0 {
+        return Ok(());
+    }
+    if last_error() == libc::EPERM {
+        for filter in [READ, WRITE] {
+            if let Some(w) = queue.watches.get_mut(&(ident, filter)) {
+                w.file = true;
+            }
+        }
+        return Ok(());
+    }
+    Err(last_error())
+}
+
+const HELPER: u64 = 1 << 32;
+
+unsafe fn remove(kq: c_int, queue: &mut Queue, key: (u64, i16)) -> bool {
+    let Some(w) = queue.watches.remove(&key) else { return false };
+    if w.helper >= 0 {
+        queue.helpers.remove(&w.helper);
+        libc::close(w.helper);
+    } else {
+        let _ = update(kq, queue, key.0);
+    }
+    true
+}
+
+unsafe fn arm_timer(fd: c_int, e: &Event) {
+    const SECONDS: u32 = 1;
+    const MICROSECONDS: u32 = 2;
+    const NANOSECONDS: u32 = 4;
+    const ABSOLUTE: u32 = 8;
+    let unit = match e.fflags & 7 {
+        SECONDS => 1_000_000_000,
+        MICROSECONDS => 1000,
+        NANOSECONDS => 1,
+        _ => 1_000_000i64,
+    };
+    let n = e.data.saturating_mul(unit).max(1);
+    let value = libc::timespec { tv_sec: n / 1_000_000_000, tv_nsec: n % 1_000_000_000 };
+    let absolute = e.fflags & ABSOLUTE != 0;
+    let zero = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    let repeat = if absolute || e.flags & ONESHOT != 0 { zero } else { value };
+    let spec = libc::itimerspec { it_interval: repeat, it_value: value };
+    libc::timerfd_settime(fd, if absolute { libc::TFD_TIMER_ABSTIME } else { 0 }, &spec, std::ptr::null_mut());
+}
+
+unsafe fn change(kq: c_int, queue: &mut Queue, e: &Event) -> Result<(), c_int> {
+    let key = (e.ident, e.filter);
+    if e.flags & DELETE != 0 {
+        return if remove(kq, queue, key) { Ok(()) } else { Err(libc::ENOENT) };
+    }
+    if !matches!(e.filter, READ | WRITE | PROC | TIMER | USER) {
+        return Err(libc::EINVAL);
+    }
+    if e.flags & ADD != 0 {
+        let known = queue.watches.get(&key).map(|w| w.helper);
+        let helper = match (known, e.filter) {
+            (Some(h), _) => h,
+            (None, READ | WRITE) => -1,
+            (None, filter) => {
+                let fd = match filter {
+                    USER => libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC),
+                    TIMER => {
+                        let clock = if e.fflags & 8 != 0 { libc::CLOCK_REALTIME } else { libc::CLOCK_MONOTONIC };
+                        libc::timerfd_create(clock, libc::TFD_NONBLOCK | libc::TFD_CLOEXEC)
+                    }
+                    _ => libc::syscall(libc::SYS_pidfd_open, e.ident as c_int, 0) as c_int,
+                };
+                if fd < 0 {
+                    return Err(last_error());
+                }
+                let mut event = libc::epoll_event { events: libc::EPOLLIN as u32, u64: HELPER | fd as u64 };
+                if libc::epoll_ctl(kq, libc::EPOLL_CTL_ADD, fd, &mut event) != 0 {
+                    let error = last_error();
+                    libc::close(fd);
+                    return Err(error);
+                }
+                queue.helpers.insert(fd, key);
+                fd
+            }
+        };
+        if e.filter == TIMER {
+            arm_timer(helper, e);
+        }
+        queue.watches.insert(key, Watch { event: *e, enabled: e.flags & DISABLE == 0, helper, file: false });
+    }
+    let Some(w) = queue.watches.get_mut(&key) else { return Err(libc::ENOENT) };
+    if e.flags & ENABLE != 0 {
+        w.enabled = true;
+    }
+    if e.flags & DISABLE != 0 {
+        w.enabled = false;
+    }
+    if e.filter == USER && e.fflags & TRIGGER != 0 {
+        w.event.fflags = e.fflags & 0x00ff_ffff;
+        w.event.udata = if e.udata != 0 { e.udata } else { w.event.udata };
+        libc::eventfd_write(w.helper, 1);
+    }
+    if w.helper < 0 {
+        let result = update(kq, queue, e.ident);
+        if result.is_err() {
+            queue.watches.remove(&key);
+        }
+        return result;
+    }
+    let events = if w.enabled { libc::EPOLLIN as u32 } else { 0 };
+    let mut event = libc::epoll_event { events, u64: HELPER | w.helper as u64 };
+    libc::epoll_ctl(kq, libc::EPOLL_CTL_MOD, w.helper, &mut event);
+    Ok(())
+}
+
+unsafe fn pending_bytes(fd: c_int) -> i64 {
+    let mut n: c_int = 0;
+    if libc::ioctl(fd, libc::FIONREAD, &mut n) == 0 { n as i64 } else { 0 }
+}
+
+/// Turns one epoll result into events of the program.
+unsafe fn report(kq: c_int, queue: &mut Queue, raw: &libc::epoll_event, out: &mut Vec<Event>, room: usize) {
+    let bits = raw.events as c_int;
+    let mut keys = Vec::new();
+    if raw.u64 & HELPER != 0 {
+        keys.extend(queue.helpers.get(&(raw.u64 as u32 as c_int)).copied());
+    } else {
+        let broken = bits & (libc::EPOLLERR | libc::EPOLLHUP) != 0;
+        if broken || bits & (libc::EPOLLIN | libc::EPOLLRDHUP) != 0 {
+            keys.push((raw.u64, READ));
+        }
+        if broken || bits & libc::EPOLLOUT != 0 {
+            keys.push((raw.u64, WRITE));
+        }
+    }
+    for key in keys {
+        if out.len() == room {
+            return;
+        }
+        let Some(w) = queue.watches.get_mut(&key).filter(|w| w.enabled) else { continue };
+        let mut e = Event { data: 0, ..w.event };
+        e.flags &= ADD | ONESHOT | CLEAR | DISPATCH;
+        match key.1 {
+            READ | WRITE => {
+                e.fflags = 0;
+                if bits & (libc::EPOLLHUP | libc::EPOLLRDHUP | libc::EPOLLERR) != 0 {
+                    e.flags |= EOF;
+                    let (mut error, mut len): (c_int, u32) = (0, 4);
+                    if bits & libc::EPOLLERR != 0
+                        && libc::getsockopt(key.0 as c_int, libc::SOL_SOCKET, libc::SO_ERROR, (&raw mut error).cast(), &mut len) == 0
+                    {
+                        e.fflags = errno::to_mac(error) as u32;
+                    }
+                }
+                e.data = if key.1 == READ { pending_bytes(key.0 as c_int) } else { 65536 };
+            }
+            PROC => {
+                e.fflags = 0x8000_0000; // NOTE_EXIT
+                e.flags |= EOF | ONESHOT;
+            }
+            _ => {
+                let mut count = 0u64;
+                if key.1 == TIMER || w.event.flags & (CLEAR | ONESHOT) != 0 {
+                    if libc::read(w.helper, (&raw mut count).cast(), 8) != 8 {
+                        continue;
+                    }
+                }
+                if key.1 == TIMER {
+                    e.data = count as i64;
+                }
+            }
+        }
+        let (once, dispatch) = (e.flags & ONESHOT != 0, e.flags & DISPATCH != 0);
+        out.push(e);
+        if once {
+            remove(kq, queue, key);
+        } else if dispatch {
+            w.enabled = false;
+            if w.helper < 0 {
+                let _ = update(kq, queue, key.0);
+            }
+        }
+    }
+}
+
+pub unsafe extern "C" fn kevent(
+    kq: c_int, changes: *const Event, change_count: c_int,
+    events: *mut Event, event_count: c_int, timeout: *const libc::timespec,
+) -> c_int {
+    let room = event_count.max(0) as usize;
+    let mut out: Vec<Event> = Vec::new();
+    let mut files_ready = false;
+    {
+        let mut all = QUEUES.lock().unwrap();
+        let Some(queue) = all.as_mut().and_then(|q| q.get_mut(&kq)) else {
+            return errno::fail(libc::EBADF);
+        };
+        for i in 0..change_count.max(0) as usize {
+            // Changes and results may share one buffer.
+            let e = *changes.add(i);
+            let result = change(kq, queue, &e);
+            if result.is_ok() && e.flags & RECEIPT == 0 {
+                continue;
+            }
+            let error = result.err().unwrap_or(0);
+            if out.len() == room {
+                return errno::fail(error);
+            }
+            out.push(Event { flags: ERROR, data: errno::to_mac(error) as i64, ..e });
+        }
+        if out.is_empty() {
+            let ready: Vec<_> = queue.watches.iter().filter(|(_, w)| w.file && w.enabled).map(|(k, w)| (*k, w.event)).take(room).collect();
+            for (key, e) in ready {
+                files_ready = true;
+                out.push(Event { flags: e.flags & (ADD | ONESHOT | CLEAR), fflags: 0, data: 1, ..e });
+                if e.flags & ONESHOT != 0 {
+                    queue.watches.remove(&key);
+                } else if e.flags & (CLEAR | DISPATCH) != 0 {
+                    if let Some(w) = queue.watches.get_mut(&key) {
+                        w.enabled = false;
+                    }
+                }
+            }
+        }
+    }
+    let _ = files_ready;
+    if !out.is_empty() || room == 0 {
+        std::ptr::copy_nonoverlapping(out.as_ptr(), events, out.len());
+        return out.len() as c_int;
+    }
+
+    let deadline = (!timeout.is_null()).then(|| {
+        let t = *timeout;
+        super::time::mach_absolute_time().saturating_add(
+            (t.tv_sec.max(0) as u64).saturating_mul(1_000_000_000).saturating_add(t.tv_nsec.max(0) as u64))
+    });
+    let mut raw = vec![libc::epoll_event { events: 0, u64: 0 }; room.min(256)];
+    loop {
+        let wait = match deadline {
+            None => -1,
+            Some(d) => d.saturating_sub(super::time::mach_absolute_time()).div_ceil(1_000_000).min(i32::MAX as u64) as c_int,
+        };
+        let n = libc::epoll_wait(kq, raw.as_mut_ptr(), raw.len() as c_int, wait);
+        if n < 0 {
+            return -1;
+        }
+        let mut all = QUEUES.lock().unwrap();
+        let Some(queue) = all.as_mut().and_then(|q| q.get_mut(&kq)) else {
+            return errno::fail(libc::EBADF);
+        };
+        for e in &raw[..n as usize] {
+            report(kq, queue, e, &mut out, room);
+        }
+        drop(all);
+        if !out.is_empty() || (n == 0 && deadline.is_some_and(|d| super::time::mach_absolute_time() >= d)) {
+            std::ptr::copy_nonoverlapping(out.as_ptr(), events, out.len());
+            return out.len() as c_int;
+        }
+    }
+}

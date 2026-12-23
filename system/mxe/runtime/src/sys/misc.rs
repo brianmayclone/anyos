@@ -1,0 +1,291 @@
+//! Memory, strings, random numbers and process start data.
+use super::errno;
+use std::ffi::{c_char, c_int, c_void, CStr};
+
+pub static mut STACK_GUARD: usize = 0;
+#[repr(transparent)]
+pub struct Stream(pub *mut libc::FILE);
+pub static mut STDIN: Stream = Stream(std::ptr::null_mut());
+pub static mut STDOUT: Stream = Stream(std::ptr::null_mut());
+pub static mut STDERR: Stream = Stream(std::ptr::null_mut());
+
+pub fn init() {
+    extern "C" {
+        static stdin: *mut libc::FILE;
+        static stdout: *mut libc::FILE;
+        static stderr: *mut libc::FILE;
+    }
+    unsafe {
+        STDIN = Stream(stdin);
+        STDOUT = Stream(stdout);
+        STDERR = Stream(stderr);
+        let mut guard = 0usize;
+        libc::getrandom((&raw mut guard).cast(), 8, 0);
+        // A zero byte stops string functions from copying the guard.
+        STACK_GUARD = guard & !0xff;
+    }
+}
+
+pub extern "C" fn stack_chk_fail() -> ! {
+    crate::fail(format_args!("the program damaged its stack and was stopped"))
+}
+pub unsafe extern "C" fn assert_rtn(function: *const c_char, file: *const c_char, line: c_int, text: *const c_char) -> ! {
+    let s = |p: *const c_char| if p.is_null() { "?".into() } else { CStr::from_ptr(p).to_string_lossy() };
+    eprintln!("Assertion failed: ({}), function {}, file {}, line {line}.", s(text), s(function), s(file));
+    libc::abort()
+}
+
+const ANON: c_int = 0x1000;
+fn map_flags(mac: c_int) -> c_int {
+    super::bits(mac as u32, &[
+        (0x1, libc::MAP_SHARED as u32), (0x2, libc::MAP_PRIVATE as u32), (0x10, libc::MAP_FIXED as u32),
+        (0x40, libc::MAP_NORESERVE as u32), (ANON as u32, libc::MAP_ANONYMOUS as u32),
+    ]) as c_int
+}
+pub unsafe extern "C" fn mmap(at: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut c_void {
+    // The descriptor of an anonymous mapping carries a tag on macOS.
+    let fd = if flags & ANON != 0 { -1 } else { fd };
+    libc::mmap(at, len, prot & 7, map_flags(flags), fd, offset)
+}
+pub unsafe extern "C" fn madvise(at: *mut c_void, len: usize, advice: c_int) -> c_int {
+    let advice = match advice {
+        0..=3 => advice,
+        // Contents may be dropped, but do not have to be.
+        4 | 5 | 7 => libc::MADV_FREE,
+        _ => return 0,
+    };
+    let start = at as usize & !4095;
+    libc::madvise(start as *mut c_void, at as usize + len - start, advice)
+}
+pub unsafe extern "C" fn msync(at: *mut c_void, len: usize, flags: c_int) -> c_int {
+    let flags = super::bits(flags as u32, &[(1, libc::MS_ASYNC as u32), (2, libc::MS_INVALIDATE as u32), (0x10, libc::MS_SYNC as u32)]);
+    libc::msync(at, len, flags as c_int)
+}
+
+pub unsafe extern "C" fn malloc_size(p: *mut c_void) -> usize {
+    if p.is_null() { 0 } else { libc::malloc_usable_size(p) }
+}
+pub extern "C" fn malloc_default_zone() -> usize {
+    static ZONE: [usize; 32] = [0; 32];
+    ZONE.as_ptr() as usize
+}
+pub unsafe extern "C" fn zone_malloc(_zone: usize, size: usize) -> *mut c_void {
+    libc::malloc(size)
+}
+pub unsafe extern "C" fn zone_calloc(_zone: usize, count: usize, size: usize) -> *mut c_void {
+    libc::calloc(count, size)
+}
+pub unsafe extern "C" fn zone_realloc(_zone: usize, p: *mut c_void, size: usize) -> *mut c_void {
+    libc::realloc(p, size)
+}
+pub unsafe extern "C" fn zone_free(_zone: usize, p: *mut c_void) {
+    libc::free(p)
+}
+pub unsafe extern "C" fn zone_memalign(_zone: usize, align: usize, size: usize) -> *mut c_void {
+    let mut p = std::ptr::null_mut();
+    libc::posix_memalign(&mut p, align.max(8), size);
+    p
+}
+pub unsafe extern "C" fn reallocf(p: *mut c_void, size: usize) -> *mut c_void {
+    let new = libc::realloc(p, size);
+    if new.is_null() && size != 0 {
+        libc::free(p);
+    }
+    new
+}
+
+macro_rules! pattern {
+    ($name:ident, $size:expr) => {
+        pub unsafe extern "C" fn $name(out: *mut u8, pattern: *const u8, len: usize) {
+            let p = (pattern as *const [u8; $size]).read_unaligned();
+            for chunk in std::slice::from_raw_parts_mut(out, len).chunks_mut($size) {
+                chunk.copy_from_slice(&p[..chunk.len()]);
+            }
+        }
+    };
+}
+pattern!(memset_pattern4, 4);
+pattern!(memset_pattern8, 8);
+pattern!(memset_pattern16, 16);
+
+/// Checked variants know the size of the destination.
+fn check(len: usize, room: usize) {
+    if len > room {
+        crate::fail(format_args!("the program tried to write past the end of a buffer and was stopped"));
+    }
+}
+pub unsafe extern "C" fn memcpy_chk(to: *mut c_void, from: *const c_void, len: usize, room: usize) -> *mut c_void {
+    check(len, room);
+    libc::memcpy(to, from, len)
+}
+pub unsafe extern "C" fn memmove_chk(to: *mut c_void, from: *const c_void, len: usize, room: usize) -> *mut c_void {
+    check(len, room);
+    libc::memmove(to, from, len)
+}
+pub unsafe extern "C" fn memset_chk(to: *mut c_void, value: c_int, len: usize, room: usize) -> *mut c_void {
+    check(len, room);
+    libc::memset(to, value, len)
+}
+pub unsafe extern "C" fn strcpy_chk(to: *mut c_char, from: *const c_char, room: usize) -> *mut c_char {
+    check(libc::strlen(from) + 1, room);
+    libc::strcpy(to, from)
+}
+pub unsafe extern "C" fn strcat_chk(to: *mut c_char, from: *const c_char, room: usize) -> *mut c_char {
+    check(libc::strlen(to) + libc::strlen(from) + 1, room);
+    libc::strcat(to, from)
+}
+pub unsafe extern "C" fn strncpy_chk(to: *mut c_char, from: *const c_char, len: usize, room: usize) -> *mut c_char {
+    check(len, room);
+    libc::strncpy(to, from, len)
+}
+pub unsafe extern "C" fn strlcpy_chk(to: *mut c_char, from: *const c_char, len: usize, room: usize) -> usize {
+    check(len, room);
+    super::strlcpy(to, from, len)
+}
+pub unsafe extern "C" fn strlcat_chk(to: *mut c_char, from: *const c_char, len: usize, room: usize) -> usize {
+    check(len, room);
+    super::strlcat(to, from, len)
+}
+extern "C" {
+    fn vsnprintf(out: *mut c_char, len: usize, format: *const c_char, args: std::ffi::VaList) -> c_int;
+}
+pub unsafe extern "C" fn snprintf_chk(out: *mut c_char, len: usize, _flag: c_int, room: usize, format: *const c_char, args: ...) -> c_int {
+    check(len, room);
+    vsnprintf(out, len, format, args)
+}
+pub unsafe extern "C" fn sprintf_chk(out: *mut c_char, _flag: c_int, room: usize, format: *const c_char, args: ...) -> c_int {
+    let n = vsnprintf(out, room.min(i32::MAX as usize), format, args);
+    check(n.max(0) as usize + 1, room);
+    n
+}
+/// The argument list is a pointer here.
+pub unsafe extern "C" fn vsnprintf_chk(out: *mut c_char, len: usize, _flag: c_int, room: usize, format: *const c_char, args: *mut c_void) -> c_int {
+    extern "C" {
+        #[link_name = "vsnprintf"]
+        fn raw(out: *mut c_char, len: usize, format: *const c_char, args: *mut c_void) -> c_int;
+    }
+    check(len, room);
+    raw(out, len, format, args)
+}
+
+pub unsafe extern "C" fn strnstr(text: *const c_char, find: *const c_char, len: usize) -> *const c_char {
+    let needle = CStr::from_ptr(find).to_bytes();
+    let hay = std::slice::from_raw_parts(text as *const u8, libc::strnlen(text, len));
+    if needle.is_empty() {
+        return text;
+    }
+    hay.windows(needle.len()).position(|w| w == needle).map_or(std::ptr::null(), |i| text.add(i))
+}
+
+pub unsafe extern "C" fn arc4random_buf(out: *mut c_void, len: usize) {
+    let mut done = 0;
+    while done < len {
+        let n = libc::getrandom((out as *mut u8).add(done).cast(), len - done, 0);
+        if n > 0 {
+            done += n as usize;
+        } else if *libc::__errno_location() != libc::EINTR {
+            crate::fail(format_args!("no random numbers available"));
+        }
+    }
+}
+pub extern "C" fn arc4random() -> u32 {
+    let mut n = 0u32;
+    unsafe { arc4random_buf((&raw mut n).cast(), 4) };
+    n
+}
+pub extern "C" fn arc4random_uniform(bound: u32) -> u32 {
+    if bound < 2 {
+        return 0;
+    }
+    let reject = bound.wrapping_neg() % bound;
+    loop {
+        let n = arc4random();
+        if n >= reject {
+            return n % bound;
+        }
+    }
+}
+pub unsafe extern "C" fn cc_random(out: *mut c_void, len: usize) -> c_int {
+    arc4random_buf(out, len);
+    0
+}
+
+/// macOS passes the context first, both here and to the comparison.
+pub unsafe extern "C" fn qsort_r(base: *mut u8, count: usize, width: usize, context: *mut c_void, compare: extern "C" fn(*mut c_void, *const c_void, *const c_void) -> c_int) {
+    if width == 0 || count < 2 {
+        return;
+    }
+    let bytes = std::slice::from_raw_parts_mut(base, count * width);
+    let copy = bytes.to_vec();
+    let mut order: Vec<&[u8]> = copy.chunks_exact(width).collect();
+    // Merge sort by hand: a program may supply an inconsistent comparison.
+    let mut run = 1;
+    while run < count {
+        let mut next = Vec::with_capacity(count);
+        for pair in order.chunks(run * 2) {
+            let (a, b) = pair.split_at(run.min(pair.len()));
+            let (mut i, mut j) = (0, 0);
+            while i < a.len() && j < b.len() {
+                if compare(context, a[i].as_ptr().cast(), b[j].as_ptr().cast()) <= 0 {
+                    next.push(a[i]);
+                    i += 1;
+                } else {
+                    next.push(b[j]);
+                    j += 1;
+                }
+            }
+            next.extend(&a[i..]);
+            next.extend(&b[j..]);
+        }
+        order = next;
+        run *= 2;
+    }
+    for (to, from) in bytes.chunks_exact_mut(width).zip(order) {
+        to.copy_from_slice(from);
+    }
+}
+
+pub extern "C" fn get_argc() -> *mut c_int {
+    unsafe { &raw mut (*crate::entry::vectors()).argc }
+}
+pub extern "C" fn get_argv() -> *mut *const *const c_char {
+    unsafe { &raw mut (*crate::entry::vectors()).argv }
+}
+pub extern "C" fn get_environ() -> *mut c_void {
+    extern "C" {
+        static mut environ: *mut c_void;
+    }
+    (&raw mut environ).cast()
+}
+pub unsafe extern "C" fn getprogname() -> *const c_char {
+    let argv = (*crate::entry::vectors()).argv;
+    if argv.is_null() || (*argv).is_null() {
+        return c"".as_ptr();
+    }
+    let slash = libc::strrchr(*argv, b'/' as c_int);
+    if slash.is_null() { *argv } else { slash.add(1) }
+}
+
+/// Runs the thread-local destructors of the main thread first.
+pub unsafe extern "C" fn exit(code: c_int) -> ! {
+    super::pthread::finish_thread();
+    libc::exit(code)
+}
+pub unsafe extern "C" fn unsupported() -> c_int {
+    errno::fail(libc::ENOSYS)
+}
+pub extern "C" fn zero() -> c_int {
+    0
+}
+pub unsafe extern "C" fn bzero(p: *mut c_void, len: usize) {
+    libc::memset(p, 0, len);
+}
+pub extern "C" fn good_size(size: usize) -> usize {
+    size.next_multiple_of(16)
+}
+pub unsafe extern "C" fn bcmp(a: *const c_void, b: *const c_void, len: usize) -> c_int {
+    libc::memcmp(a, b, len)
+}
+pub extern "C" fn none() -> *const c_void {
+    std::ptr::null()
+}

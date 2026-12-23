@@ -1,0 +1,274 @@
+//! Names that programs can import from this host.
+use crate::dyld::api;
+use crate::sys::*;
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+/// Libraries that consist of the C level only.
+pub fn is_host_library(path: &str) -> bool {
+    matches!(
+        path,
+        "/usr/lib/libSystem.B.dylib" | "/usr/lib/libSystem.dylib" | "/usr/lib/libc.dylib"
+            | "/usr/lib/libm.dylib" | "/usr/lib/libpthread.dylib" | "/usr/lib/libdl.dylib"
+            | "/usr/lib/libiconv.2.dylib" | "/usr/lib/libresolv.9.dylib"
+    )
+}
+
+type Table = HashMap<&'static str, usize>;
+
+/// Same meaning, arguments and layout on both systems.
+macro_rules! direct {
+    ($($name:ident)*) => {
+        fn direct(table: &mut Table) {
+            mod raw { extern "C" { $(pub fn $name();)* } }
+            $( table.insert(stringify!($name), raw::$name as *const () as usize); )*
+        }
+    };
+}
+include!("direct.in");
+
+macro_rules! functions {
+    ($table:ident: $($name:literal => $f:expr,)*) => { $( $table.insert($name, $f as *const () as usize); )* };
+}
+macro_rules! variables {
+    ($table:ident: $($name:literal => $v:expr,)*) => { $( $table.insert($name, &raw const $v as usize); )* };
+}
+
+mod musl {
+    extern "C" {
+        pub fn setjmp();
+        pub fn longjmp();
+        pub fn sigsetjmp();
+        pub fn posix_madvise();
+        pub fn exp10();
+        pub fn exp10f();
+        pub fn sincos();
+        pub fn sincosf();
+        pub fn __res_mkquery();
+        pub fn __dn_expand();
+        pub static environ: usize;
+        pub static optarg: usize;
+        pub static optind: usize;
+        pub static opterr: usize;
+        pub static optopt: usize;
+        pub static signgam: usize;
+        pub static timezone: usize;
+        pub static daylight: usize;
+        pub static tzname: usize;
+    }
+}
+
+/// Returns sine and cosine in registers.
+#[repr(C)]
+struct Pair(f64, f64);
+extern "C" fn sincos_stret(x: f64) -> Pair {
+    Pair(x.sin(), x.cos())
+}
+
+fn own(t: &mut Table) {
+    functions! { t:
+        // The compiler knows the signatures of these and checks them.
+        "bcmp" => misc::bcmp, "close" => libc::close, "free" => libc::free, "malloc" => libc::malloc,
+        "memcmp" => libc::memcmp, "memcpy" => libc::memcpy, "memmove" => libc::memmove,
+        "memset" => libc::memset, "read" => libc::read, "realloc" => libc::realloc, "strlen" => libc::strlen,
+        "write" => libc::write,
+
+        "__error" => errno::__error, "strerror" => errno::strerror, "strerror_r" => errno::strerror_r,
+        "perror" => errno::perror,
+
+        "open" => fs::open, "openat" => fs::openat, "fcntl" => fs::fcntl,
+        "stat" => fs::stat, "stat64" => fs::stat, "lstat" => fs::lstat, "lstat64" => fs::lstat,
+        "fstat" => fs::fstat, "fstat64" => fs::fstat, "fstatat" => fs::fstatat, "fstatat64" => fs::fstatat,
+        "statfs" => fs::statfs, "statfs64" => fs::statfs, "fstatfs" => fs::fstatfs, "fstatfs64" => fs::fstatfs,
+        "faccessat" => fs::faccessat, "fchmodat" => fs::fchmodat, "fchownat" => fs::fchownat,
+        "unlinkat" => fs::unlinkat, "linkat" => fs::linkat, "symlinkat" => fs::symlinkat,
+        "readlinkat" => fs::readlinkat, "mkdirat" => fs::mkdirat, "renameat" => fs::renameat,
+        "renameatx_np" => fs::renameatx_np, "renamex_np" => fs::renamex_np,
+        "utimensat" => fs::utimensat, "futimens" => fs::futimens, "utimes" => fs::utimes, "futimes" => fs::futimes,
+        "realpath" => fs::realpath, "pathconf" => fs::pathconf, "fpathconf" => fs::fpathconf,
+        "opendir" => fs::opendir, "fdopendir" => fs::fdopendir, "closedir" => fs::closedir, "dirfd" => fs::dirfd,
+        "readdir" => fs::readdir, "readdir_r" => fs::readdir_r, "rewinddir" => fs::rewinddir,
+        "telldir" => fs::telldir, "seekdir" => fs::seekdir, "sendfile" => fs::sendfile,
+        "getxattr" => fs::getxattr, "listxattr" => fs::listxattr,
+
+        "clock_gettime" => time::clock_gettime, "clock_getres" => time::clock_getres,
+        "clock_gettime_nsec_np" => time::clock_gettime_nsec_np, "gettimeofday" => time::gettimeofday,
+        "mach_absolute_time" => time::mach_absolute_time, "mach_continuous_time" => time::mach_continuous_time,
+        "mach_approximate_time" => time::mach_absolute_time,
+        "mach_timebase_info" => time::mach_timebase_info, "mach_wait_until" => time::mach_wait_until,
+        "setitimer" => time::setitimer, "select" => time::select, "pselect" => time::pselect,
+
+        "sigaction" => signal::sigaction, "signal" => signal::signal, "sigaltstack" => signal::sigaltstack,
+        "pthread_sigmask" => signal::pthread_sigmask, "sigprocmask" => signal::sigprocmask,
+        "sigsuspend" => signal::sigsuspend, "sigpending" => signal::sigpending, "sigwait" => signal::sigwait,
+        "sigemptyset" => signal::sigemptyset, "sigfillset" => signal::sigfillset, "sigaddset" => signal::sigaddset,
+        "sigdelset" => signal::sigdelset, "sigismember" => signal::sigismember,
+        "kill" => signal::kill, "killpg" => signal::killpg, "raise" => signal::raise,
+
+        "pthread_create" => pthread::pthread_create, "pthread_join" => pthread::pthread_join,
+        "pthread_detach" => pthread::pthread_detach, "pthread_exit" => pthread::pthread_exit,
+        "pthread_self" => pthread::pthread_self, "pthread_equal" => pthread::pthread_equal,
+        "pthread_main_np" => pthread::pthread_main_np, "pthread_kill" => pthread::pthread_kill,
+        "pthread_threadid_np" => pthread::pthread_threadid_np,
+        "pthread_get_stackaddr_np" => pthread::pthread_get_stackaddr_np,
+        "pthread_get_stacksize_np" => pthread::pthread_get_stacksize_np,
+        "pthread_setname_np" => pthread::pthread_setname_np, "pthread_getname_np" => pthread::pthread_getname_np,
+        "pthread_set_qos_class_self_np" => pthread::success, "pthread_attr_set_qos_class_np" => pthread::success,
+        "pthread_key_create" => pthread::pthread_key_create, "pthread_key_delete" => pthread::pthread_key_delete,
+        "pthread_getspecific" => pthread::pthread_getspecific, "pthread_setspecific" => pthread::pthread_setspecific,
+        "pthread_attr_init" => pthread::pthread_attr_init, "pthread_attr_destroy" => pthread::pthread_attr_destroy,
+        "pthread_attr_getstacksize" => pthread::pthread_attr_getstacksize,
+        "pthread_attr_setstacksize" => pthread::pthread_attr_setstacksize,
+        "pthread_attr_getguardsize" => pthread::pthread_attr_getguardsize,
+        "pthread_attr_setguardsize" => pthread::pthread_attr_setguardsize,
+        "pthread_attr_setdetachstate" => pthread::pthread_attr_setdetachstate,
+        "pthread_rwlock_init" => pthread::pthread_rwlock_init, "pthread_rwlock_destroy" => pthread::pthread_rwlock_destroy,
+        "pthread_rwlock_rdlock" => pthread::pthread_rwlock_rdlock, "pthread_rwlock_wrlock" => pthread::pthread_rwlock_wrlock,
+        "pthread_rwlock_tryrdlock" => pthread::pthread_rwlock_tryrdlock,
+        "pthread_rwlock_trywrlock" => pthread::pthread_rwlock_trywrlock,
+        "pthread_rwlock_unlock" => pthread::pthread_rwlock_unlock,
+        "pthread_mutexattr_init" => pthread::pthread_mutexattr_init,
+        "pthread_mutexattr_destroy" => pthread::pthread_mutexattr_destroy,
+        "pthread_mutexattr_settype" => pthread::pthread_mutexattr_settype,
+        "pthread_mutexattr_gettype" => pthread::pthread_mutexattr_gettype,
+        "pthread_mutexattr_setpshared" => pthread::pthread_mutexattr_setpshared,
+        "pthread_mutex_init" => pthread::pthread_mutex_init, "pthread_mutex_destroy" => pthread::pthread_mutex_destroy,
+        "pthread_mutex_lock" => pthread::pthread_mutex_lock, "pthread_mutex_trylock" => pthread::pthread_mutex_trylock,
+        "pthread_mutex_unlock" => pthread::pthread_mutex_unlock,
+        "pthread_cond_init" => pthread::pthread_cond_init, "pthread_cond_destroy" => pthread::pthread_cond_destroy,
+        "pthread_cond_signal" => pthread::pthread_cond_signal, "pthread_cond_broadcast" => pthread::pthread_cond_broadcast,
+        "pthread_cond_wait" => pthread::pthread_cond_wait, "pthread_cond_timedwait" => pthread::pthread_cond_timedwait,
+        "pthread_cond_timedwait_relative_np" => pthread::pthread_cond_timedwait_relative_np,
+        "pthread_condattr_init" => pthread::success, "pthread_condattr_destroy" => pthread::success,
+        "pthread_once" => pthread::pthread_once,
+        "_tlv_bootstrap" => tlv::mxe_tlv_get, "_tlv_atexit" => pthread::tlv_atexit,
+
+        "os_unfair_lock_lock" => sync::os_unfair_lock_lock, "os_unfair_lock_trylock" => sync::os_unfair_lock_trylock,
+        "os_unfair_lock_unlock" => sync::os_unfair_lock_unlock,
+        "OSSpinLockLock" => sync::os_unfair_lock_lock, "OSSpinLockUnlock" => sync::os_unfair_lock_unlock,
+        "dispatch_semaphore_create" => sync::dispatch_semaphore_create,
+        "dispatch_semaphore_signal" => sync::dispatch_semaphore_signal,
+        "dispatch_semaphore_wait" => sync::dispatch_semaphore_wait,
+        "dispatch_retain" => sync::dispatch_retain, "dispatch_release" => sync::dispatch_release,
+        "dispatch_time" => sync::dispatch_time, "dispatch_walltime" => sync::dispatch_walltime,
+        "dispatch_once" => sync::dispatch_once, "dispatch_once_f" => sync::dispatch_once_f,
+        "kqueue" => kqueue::kqueue, "kevent" => kqueue::kevent,
+
+        "socket" => net::socket, "socketpair" => net::socketpair, "bind" => net::bind, "connect" => net::connect,
+        "accept" => net::accept, "getsockname" => net::getsockname, "getpeername" => net::getpeername,
+        "send" => net::send, "recv" => net::recv, "sendto" => net::sendto, "recvfrom" => net::recvfrom,
+        "sendmsg" => net::sendmsg, "recvmsg" => net::recvmsg,
+        "setsockopt" => net::setsockopt, "getsockopt" => net::getsockopt,
+        "getaddrinfo" => net::getaddrinfo, "freeaddrinfo" => net::freeaddrinfo, "getnameinfo" => net::getnameinfo,
+        "gai_strerror" => net::gai_strerror, "inet_ntop" => net::inet_ntop, "inet_pton" => net::inet_pton,
+
+        "tcgetattr" => tty::tcgetattr, "tcsetattr" => tty::tcsetattr, "cfmakeraw" => tty::cfmakeraw,
+        "cfgetospeed" => tty::cfgetspeed, "cfgetispeed" => tty::cfgetspeed, "cfsetospeed" => tty::cfsetspeed,
+        "cfsetispeed" => tty::cfsetspeed, "cfsetspeed" => tty::cfsetspeed, "ioctl" => tty::ioctl,
+
+        "sysctl" => sysctl::sysctl, "sysctlbyname" => sysctl::sysctlbyname, "sysconf" => sysctl::sysconf,
+        "uname" => sysctl::uname, "confstr" => sysctl::confstr,
+
+        "mach_host_self" => mach::host_self, "mach_thread_self" => mach::thread_self,
+        "pthread_mach_thread_np" => mach::thread_self,
+        "vm_allocate" => mach::vm_allocate, "mach_vm_allocate" => mach::vm_allocate,
+        "vm_deallocate" => mach::vm_deallocate, "mach_vm_deallocate" => mach::vm_deallocate,
+        "vm_protect" => mach::vm_protect, "mach_vm_protect" => mach::vm_protect,
+        "mach_port_deallocate" => mach::success, "task_info" => mach::task_info,
+        "host_statistics64" => mach::unsupported, "host_processor_info" => mach::unsupported,
+        "thread_policy_set" => mach::success,
+
+        "execve" => proc::execve, "execv" => proc::execv, "execvp" => proc::execvp,
+        "wait4" => proc::wait4, "waitpid" => proc::waitpid, "wait" => proc::wait,
+        "getrusage" => proc::getrusage, "getrlimit" => proc::getrlimit, "setrlimit" => proc::setrlimit,
+        "posix_spawn" => proc::posix_spawn, "posix_spawnp" => proc::posix_spawnp,
+        "posix_spawn_file_actions_init" => proc::actions_init,
+        "posix_spawn_file_actions_destroy" => proc::actions_destroy,
+        "posix_spawn_file_actions_adddup2" => proc::actions_dup2,
+        "posix_spawn_file_actions_addinherit_np" => proc::actions_inherit,
+        "posix_spawn_file_actions_addclose" => proc::actions_close,
+        "posix_spawn_file_actions_addopen" => proc::actions_open,
+        "posix_spawn_file_actions_addchdir_np" => proc::actions_chdir,
+        "posix_spawnattr_init" => proc::attr_init, "posix_spawnattr_destroy" => proc::attr_destroy,
+        "posix_spawnattr_setflags" => proc::attr_setflags, "posix_spawnattr_setpgroup" => proc::attr_setpgroup,
+        "posix_spawnattr_setsigdefault" => proc::attr_setsigdefault,
+        "posix_spawnattr_setsigmask" => proc::attr_setsigmask,
+        "getpwnam" => proc::getpwnam, "getpwuid" => proc::getpwuid,
+        "getpwnam_r" => proc::getpwnam_r, "getpwuid_r" => proc::getpwuid_r,
+
+        "__maskrune" => locale::maskrune, "__istype" => locale::istype,
+        "__tolower" => locale::to_lower, "__toupper" => locale::to_upper,
+        "setlocale" => locale::setlocale, "newlocale" => locale::newlocale,
+
+        "exit" => misc::exit, "_exit" => libc::_exit, "_Exit" => libc::_exit,
+        "__stack_chk_fail" => misc::stack_chk_fail, "__assert_rtn" => misc::assert_rtn,
+        "mmap" => misc::mmap, "madvise" => misc::madvise, "msync" => misc::msync,
+        "malloc_size" => misc::malloc_size, "malloc_good_size" => misc::good_size,
+        "malloc_default_zone" => misc::malloc_default_zone, "malloc_zone_malloc" => misc::zone_malloc,
+        "malloc_zone_calloc" => misc::zone_calloc, "malloc_zone_realloc" => misc::zone_realloc,
+        "malloc_zone_free" => misc::zone_free, "malloc_zone_memalign" => misc::zone_memalign,
+        "reallocf" => misc::reallocf, "aligned_alloc" => libc::aligned_alloc,
+        "memset_pattern4" => misc::memset_pattern4, "memset_pattern8" => misc::memset_pattern8,
+        "memset_pattern16" => misc::memset_pattern16, "__bzero" => misc::bzero,
+        "__memcpy_chk" => misc::memcpy_chk, "__memmove_chk" => misc::memmove_chk, "__memset_chk" => misc::memset_chk,
+        "__strcpy_chk" => misc::strcpy_chk, "__strcat_chk" => misc::strcat_chk, "__strncpy_chk" => misc::strncpy_chk,
+        "__strlcpy_chk" => misc::strlcpy_chk, "__strlcat_chk" => misc::strlcat_chk,
+        "__snprintf_chk" => misc::snprintf_chk, "__sprintf_chk" => misc::sprintf_chk,
+        "__vsnprintf_chk" => misc::vsnprintf_chk, "strnstr" => misc::strnstr,
+        "arc4random" => misc::arc4random, "arc4random_buf" => misc::arc4random_buf,
+        "arc4random_uniform" => misc::arc4random_uniform, "CCRandomGenerateBytes" => misc::cc_random,
+        "qsort_r" => misc::qsort_r, "issetugid" => misc::zero, "ptrace" => misc::unsupported,
+        "getprogname" => misc::getprogname,
+        "_NSGetArgc" => misc::get_argc, "_NSGetArgv" => misc::get_argv, "_NSGetEnviron" => misc::get_environ,
+
+        // The Go runtime calls both once before it forks and ignores the result.
+        "notify_is_valid_token" => misc::zero, "xpc_date_create_from_current" => misc::none,
+
+        "setjmp" => musl::setjmp, "_setjmp" => musl::setjmp, "sigsetjmp" => musl::sigsetjmp,
+        "longjmp" => musl::longjmp, "_longjmp" => musl::longjmp, "siglongjmp" => musl::longjmp,
+        "posix_madvise" => musl::posix_madvise, "__exp10" => musl::exp10, "__exp10f" => musl::exp10f,
+        "__sincos" => musl::sincos, "__sincosf" => musl::sincosf, "__sincos_stret" => sincos_stret,
+        "res_9_mkquery" => musl::__res_mkquery, "res_9_dn_expand" => musl::__dn_expand,
+
+        "dlopen" => api::dlopen, "dlclose" => api::dlclose, "dlerror" => api::dlerror, "dlsym" => api::dlsym,
+        "dladdr" => api::dladdr, "_dyld_image_count" => api::image_count,
+        "_dyld_get_image_header" => api::image_header, "_dyld_get_image_name" => api::image_name,
+        "_dyld_get_image_vmaddr_slide" => api::image_slide, "_NSGetExecutablePath" => api::executable_path,
+
+        "_Unwind_Backtrace" => unwind::backtrace, "_Unwind_RaiseException" => unwind::raise,
+    }
+    variables! { t:
+        "__stdinp" => misc::STDIN, "__stdoutp" => misc::STDOUT, "__stderrp" => misc::STDERR,
+        "__stack_chk_guard" => misc::STACK_GUARD,
+        "_DefaultRuneLocale" => locale::DEFAULT, "_CurrentRuneLocale" => locale::CURRENT,
+        "mach_task_self_" => mach::TASK_SELF, "vm_page_size" => mach::PAGE_SIZE,
+        "vm_page_mask" => mach::PAGE_MASK, "vm_page_shift" => mach::PAGE_SHIFT,
+        "environ" => musl::environ, "optarg" => musl::optarg, "optind" => musl::optind,
+        "opterr" => musl::opterr, "optopt" => musl::optopt, "signgam" => musl::signgam,
+        "timezone" => musl::timezone, "daylight" => musl::daylight, "tzname" => musl::tzname,
+    }
+    // Large stack frames are probed by a function that must keep all
+    // registers. The guard page below the stack does the same work.
+    t.insert("___chkstk_darwin", keep_registers as *const () as usize);
+}
+
+std::arch::global_asm!(".globl mxe_nothing", "mxe_nothing: ret");
+extern "C" {
+    #[link_name = "mxe_nothing"]
+    fn keep_registers();
+}
+
+/// Looks up a name as it appears in the symbol table, with its underscore.
+pub fn find(name: &str) -> Option<usize> {
+    static TABLE: OnceLock<Table> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let mut table = Table::new();
+        direct(&mut table);
+        own(&mut table);
+        table
+    });
+    let name = name.strip_prefix('_')?;
+    // Variants such as `stat$INODE64` select what is the only behaviour here.
+    let plain = name.split_once('$').map_or(name, |(plain, _)| plain);
+    table.get(plain).copied()
+}

@@ -1,0 +1,411 @@
+//! Threads.
+//!
+//! Programs embed the synchronization objects of macOS. Each starts with an
+//! eight-byte signature followed by private space. The musl object lives in
+//! that space, where all zeros is a valid initial state, so statically
+//! initialized objects need no preparation.
+use super::errno;
+use std::arch::asm;
+use std::cell::RefCell;
+use std::ffi::{c_char, c_int, c_void, CStr};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering::*};
+use std::sync::Mutex;
+
+const SLOTS: usize = 768;
+const FIRST_KEY: usize = 256;
+
+/// GS points here. Slot 0 holds the address of the block itself, which is
+/// also the `pthread_t` of the program.
+#[repr(C, align(64))]
+pub struct Thread {
+    slots: [usize; SLOTS],
+    native: libc::pthread_t,
+    start: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    argument: *mut c_void,
+    id: u64,
+    stack: (usize, usize),
+    name: [u8; 64],
+}
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(0x1000);
+
+fn new_thread() -> *mut Thread {
+    unsafe {
+        let layout = std::alloc::Layout::new::<Thread>();
+        let t = std::alloc::alloc_zeroed(layout) as *mut Thread;
+        if t.is_null() {
+            crate::fail(format_args!("out of memory"));
+        }
+        (*t).slots[0] = t as usize;
+        (*t).id = NEXT_ID.fetch_add(1, Relaxed);
+        t
+    }
+}
+
+unsafe fn enter(t: *mut Thread) {
+    const ARCH_SET_GS: c_int = 0x1001;
+    if libc::syscall(libc::SYS_arch_prctl, ARCH_SET_GS, t) != 0 {
+        crate::fail(format_args!("this kernel does not provide a second thread pointer"));
+    }
+    (*t).native = libc::pthread_self();
+    let mut attr = std::mem::zeroed();
+    let (mut base, mut size) = (std::ptr::null_mut(), 0);
+    if libc::pthread_getattr_np((*t).native, &mut attr) == 0 {
+        libc::pthread_attr_getstack(&attr, &mut base, &mut size);
+        libc::pthread_attr_destroy(&mut attr);
+    }
+    (*t).stack = (base as usize, size);
+}
+
+pub fn init_main() {
+    unsafe {
+        let t = new_thread();
+        enter(t);
+        // The main stack grows on demand. Report its limit, not its present size.
+        let mut limit = std::mem::zeroed::<libc::rlimit>();
+        libc::getrlimit(libc::RLIMIT_STACK, &mut limit);
+        let size = (limit.rlim_cur as usize).clamp(1 << 20, 8 << 20);
+        let top = (*t).stack.0 + (*t).stack.1;
+        (*t).stack = (top - size, size);
+        MAIN.store(t as u64, Release);
+    }
+}
+static MAIN: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+fn current() -> *mut Thread {
+    let t: *mut Thread;
+    unsafe { asm!("mov {}, gs:[0]", out(reg) t, options(nostack, readonly, preserves_flags)) };
+    t
+}
+pub fn slot(n: usize) -> usize {
+    unsafe { (*current()).slots[n] }
+}
+pub fn set_slot(n: usize, value: usize) {
+    unsafe { (*current()).slots[n] = value }
+}
+
+type Destructor = unsafe extern "C" fn(*mut c_void);
+static KEYS: Mutex<Vec<Option<Option<Destructor>>>> = Mutex::new(Vec::new());
+
+thread_local!(static AT_EXIT: RefCell<Vec<(Destructor, usize)>> = const { RefCell::new(Vec::new()) });
+
+/// Destructor of a C++ or Rust thread-local variable.
+pub unsafe extern "C" fn tlv_atexit(f: Destructor, object: *mut c_void) {
+    AT_EXIT.with(|l| l.borrow_mut().push((f, object as usize)));
+}
+
+pub unsafe extern "C" fn finish_thread() {
+    while let Some((f, object)) = AT_EXIT.with(|l| l.borrow_mut().pop()) {
+        f(object as *mut c_void);
+    }
+    for _ in 0..4 {
+        let mut again = false;
+        for n in FIRST_KEY..SLOTS {
+            let value = slot(n);
+            if value == 0 {
+                continue;
+            }
+            let destructor = KEYS.lock().unwrap().get(n - FIRST_KEY).copied().flatten().flatten();
+            if let Some(f) = destructor {
+                set_slot(n, 0);
+                f(value as *mut c_void);
+                again = true;
+            }
+        }
+        if !again {
+            break;
+        }
+    }
+    super::tlv::release();
+}
+
+extern "C" fn run(t: *mut c_void) -> *mut c_void {
+    unsafe {
+        let t = t as *mut Thread;
+        enter(t);
+        let result = (*t).start.unwrap()((*t).argument);
+        finish_thread();
+        result
+    }
+}
+
+pub unsafe extern "C" fn pthread_exit(value: *mut c_void) -> ! {
+    finish_thread();
+    libc::pthread_exit(value)
+}
+
+/// Native object behind the signature.
+unsafe fn inner<T>(object: *mut u64) -> *mut T {
+    object.add(1) as *mut T
+}
+
+pub unsafe extern "C" fn pthread_create(
+    out: *mut *mut Thread,
+    attr: *const u64,
+    start: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    argument: *mut c_void,
+) -> c_int {
+    let t = new_thread();
+    (*t).start = Some(start);
+    (*t).argument = argument;
+    let mut own = std::mem::zeroed::<libc::pthread_attr_t>();
+    let attr = if attr.is_null() {
+        libc::pthread_attr_init(&mut own);
+        libc::pthread_attr_setstacksize(&mut own, 512 << 10);
+        &own as *const _
+    } else {
+        inner::<libc::pthread_attr_t>(attr as *mut u64) as *const _
+    };
+    // The program may read its handle before this call returns.
+    *out = t;
+    let mut native = std::mem::zeroed();
+    let r = libc::pthread_create(&mut native, attr, run, t as *mut c_void);
+    if r == 0 {
+        (*t).native = native;
+    }
+    // The block stays allocated: a handle may be used after the thread ended.
+    errno::returned(r)
+}
+
+pub unsafe extern "C" fn pthread_join(t: *mut Thread, value: *mut *mut c_void) -> c_int {
+    errno::returned(libc::pthread_join((*t).native, value))
+}
+pub unsafe extern "C" fn pthread_detach(t: *mut Thread) -> c_int {
+    errno::returned(libc::pthread_detach((*t).native))
+}
+pub extern "C" fn pthread_self() -> *mut Thread {
+    current()
+}
+pub extern "C" fn pthread_equal(a: *mut Thread, b: *mut Thread) -> c_int {
+    (a == b) as c_int
+}
+pub extern "C" fn pthread_main_np() -> c_int {
+    (current() as u64 == MAIN.load(Acquire)) as c_int
+}
+pub unsafe extern "C" fn pthread_kill(t: *mut Thread, signal: c_int) -> c_int {
+    super::signal::to_linux(signal)
+        .map_or(22, |s| errno::returned(libc::pthread_kill((*t).native, s)))
+}
+pub unsafe extern "C" fn pthread_threadid_np(t: *mut Thread, out: *mut u64) -> c_int {
+    *out = (*if t.is_null() { current() } else { t }).id;
+    0
+}
+pub unsafe extern "C" fn pthread_get_stackaddr_np(t: *mut Thread) -> usize {
+    (*t).stack.0 + (*t).stack.1
+}
+pub unsafe extern "C" fn pthread_get_stacksize_np(t: *mut Thread) -> usize {
+    (*t).stack.1
+}
+pub unsafe extern "C" fn pthread_setname_np(name: *const c_char) -> c_int {
+    let bytes = CStr::from_ptr(name).to_bytes();
+    let len = bytes.len().min(63);
+    let t = current();
+    (&mut (*t).name)[..len].copy_from_slice(&bytes[..len]);
+    (&mut (*t).name)[len] = 0;
+    // Linux accepts 15 characters.
+    let mut short = [0u8; 16];
+    short[..len.min(15)].copy_from_slice(&bytes[..len.min(15)]);
+    libc::pthread_setname_np((*t).native, short.as_ptr() as *const c_char);
+    0
+}
+pub unsafe extern "C" fn pthread_getname_np(t: *mut Thread, out: *mut c_char, len: usize) -> c_int {
+    super::strlcpy(out, (*t).name.as_ptr() as *const c_char, len);
+    0
+}
+/// Quality of service is a scheduling hint.
+pub extern "C" fn success() -> c_int {
+    0
+}
+
+pub unsafe extern "C" fn pthread_key_create(out: *mut usize, destructor: Option<Destructor>) -> c_int {
+    let mut keys = KEYS.lock().unwrap();
+    let free = keys.iter().position(|k| k.is_none()).unwrap_or(keys.len());
+    if FIRST_KEY + free >= SLOTS {
+        return 35;
+    }
+    if free == keys.len() {
+        keys.push(None);
+    }
+    keys[free] = Some(destructor);
+    *out = FIRST_KEY + free;
+    0
+}
+pub unsafe extern "C" fn pthread_key_delete(key: usize) -> c_int {
+    match KEYS.lock().unwrap().get_mut(key.wrapping_sub(FIRST_KEY)) {
+        Some(k) if k.is_some() => {
+            *k = None;
+            0
+        }
+        _ => 22,
+    }
+}
+pub extern "C" fn pthread_getspecific(key: usize) -> usize {
+    if key < SLOTS { slot(key) } else { 0 }
+}
+pub extern "C" fn pthread_setspecific(key: usize, value: usize) -> c_int {
+    if !(FIRST_KEY..SLOTS).contains(&key) {
+        return 22;
+    }
+    set_slot(key, value);
+    0
+}
+
+// Attributes.
+macro_rules! wrap {
+    ($($name:ident($t:ty $(, $a:ident: $at:ty)*);)*) => { $(
+        pub unsafe extern "C" fn $name(object: *mut u64 $(, $a: $at)*) -> c_int {
+            errno::returned(libc::$name(inner::<$t>(object) $(, $a)*))
+        }
+    )* };
+}
+type Attr = libc::pthread_attr_t;
+type Rw = libc::pthread_rwlock_t;
+wrap! {
+    pthread_attr_destroy(Attr);
+    pthread_attr_getstacksize(Attr, size: *mut usize);
+    pthread_attr_setstacksize(Attr, size: usize);
+    pthread_attr_getguardsize(Attr, size: *mut usize);
+    pthread_attr_setguardsize(Attr, size: usize);
+    pthread_rwlock_rdlock(Rw);
+    pthread_rwlock_wrlock(Rw);
+    pthread_rwlock_tryrdlock(Rw);
+    pthread_rwlock_trywrlock(Rw);
+    pthread_rwlock_unlock(Rw);
+    pthread_rwlock_destroy(Rw);
+}
+pub unsafe extern "C" fn pthread_attr_init(object: *mut u64) -> c_int {
+    *object = 0x5448_4441;
+    libc::pthread_attr_init(inner(object));
+    libc::pthread_attr_setstacksize(inner(object), 512 << 10)
+}
+pub unsafe extern "C" fn pthread_attr_setdetachstate(object: *mut u64, state: c_int) -> c_int {
+    match state {
+        1 | 2 => libc::pthread_attr_setdetachstate(inner(object), state - 1),
+        _ => 22,
+    }
+}
+pub unsafe extern "C" fn pthread_rwlock_init(object: *mut u64, _attr: *const u64) -> c_int {
+    *object = 0x2DA8_B3B4;
+    libc::pthread_rwlock_init(inner(object), std::ptr::null())
+}
+
+// Mutexes.
+const ERRORCHECK: u64 = 0x32AA_ABA1;
+const RECURSIVE: u64 = 0x32AA_ABA2;
+const MUTEX: u64 = 0x32AA_ABA7;
+
+pub unsafe extern "C" fn pthread_mutexattr_init(attr: *mut u64) -> c_int {
+    *attr = 0x4D54_5841;
+    *attr.add(1) = 0;
+    0
+}
+pub unsafe extern "C" fn pthread_mutexattr_destroy(_attr: *mut u64) -> c_int {
+    0
+}
+pub unsafe extern "C" fn pthread_mutexattr_settype(attr: *mut u64, kind: c_int) -> c_int {
+    if !(0..=2).contains(&kind) {
+        return 22;
+    }
+    *attr.add(1) = *attr.add(1) & !0xff | kind as u64;
+    0
+}
+pub unsafe extern "C" fn pthread_mutexattr_gettype(attr: *const u64, kind: *mut c_int) -> c_int {
+    *kind = (*attr.add(1) & 0xff) as c_int;
+    0
+}
+pub unsafe extern "C" fn pthread_mutexattr_setpshared(attr: *mut u64, shared: c_int) -> c_int {
+    *attr.add(1) = *attr.add(1) & 0xff | if shared == 1 { 0x100 } else { 0 };
+    0
+}
+
+const MUSL_RECURSIVE: i32 = libc::PTHREAD_MUTEX_RECURSIVE;
+const MUSL_ERRORCHECK: i32 = libc::PTHREAD_MUTEX_ERRORCHECK;
+
+pub unsafe extern "C" fn pthread_mutex_init(object: *mut u64, attr: *const u64) -> c_int {
+    let value = if attr.is_null() { 0 } else { *attr.add(1) };
+    let mut native = std::mem::zeroed();
+    libc::pthread_mutexattr_init(&mut native);
+    let kind = match value & 0xff {
+        1 => MUSL_ERRORCHECK,
+        2 => MUSL_RECURSIVE,
+        _ => libc::PTHREAD_MUTEX_NORMAL,
+    };
+    libc::pthread_mutexattr_settype(&mut native, kind);
+    libc::pthread_mutexattr_setpshared(&mut native, (value & 0x100 != 0) as c_int);
+    *object = MUTEX;
+    libc::pthread_mutex_init(inner(object), &native)
+}
+
+/// A static initializer only carries the kind in its signature. musl keeps
+/// it in the first word, so storing it repeatedly is harmless.
+unsafe fn mutex(object: *mut u64) -> *mut libc::pthread_mutex_t {
+    let kind = match *object {
+        RECURSIVE => MUSL_RECURSIVE,
+        ERRORCHECK => MUSL_ERRORCHECK,
+        _ => return inner(object),
+    };
+    (*inner::<AtomicI32>(object)).store(kind, Relaxed);
+    inner(object)
+}
+pub unsafe extern "C" fn pthread_mutex_lock(object: *mut u64) -> c_int {
+    errno::returned(libc::pthread_mutex_lock(mutex(object)))
+}
+pub unsafe extern "C" fn pthread_mutex_trylock(object: *mut u64) -> c_int {
+    errno::returned(libc::pthread_mutex_trylock(mutex(object)))
+}
+pub unsafe extern "C" fn pthread_mutex_unlock(object: *mut u64) -> c_int {
+    errno::returned(libc::pthread_mutex_unlock(mutex(object)))
+}
+pub unsafe extern "C" fn pthread_mutex_destroy(object: *mut u64) -> c_int {
+    errno::returned(libc::pthread_mutex_destroy(mutex(object)))
+}
+
+// Condition variables have 40 private bytes, musl needs 48. Its first word
+// only says whether the object is shared between processes. The signature
+// takes that place, which selects the mode without a list of waiters.
+const COND: u64 = 0x3CB0_B1BB;
+unsafe fn cond(object: *mut u64) -> *mut libc::pthread_cond_t {
+    if *object == 0 {
+        *object = COND;
+    }
+    object as *mut libc::pthread_cond_t
+}
+pub unsafe extern "C" fn pthread_cond_init(object: *mut u64, _attr: *const u64) -> c_int {
+    std::ptr::write_bytes(object, 0, 6);
+    *object = COND;
+    0
+}
+pub unsafe extern "C" fn pthread_cond_destroy(object: *mut u64) -> c_int {
+    errno::returned(libc::pthread_cond_destroy(cond(object)))
+}
+pub unsafe extern "C" fn pthread_cond_signal(object: *mut u64) -> c_int {
+    errno::returned(libc::pthread_cond_signal(cond(object)))
+}
+pub unsafe extern "C" fn pthread_cond_broadcast(object: *mut u64) -> c_int {
+    errno::returned(libc::pthread_cond_broadcast(cond(object)))
+}
+pub unsafe extern "C" fn pthread_cond_wait(object: *mut u64, m: *mut u64) -> c_int {
+    errno::returned(libc::pthread_cond_wait(cond(object), mutex(m)))
+}
+pub unsafe extern "C" fn pthread_cond_timedwait(object: *mut u64, m: *mut u64, until: *const libc::timespec) -> c_int {
+    errno::returned(libc::pthread_cond_timedwait(cond(object), mutex(m), until))
+}
+pub unsafe extern "C" fn pthread_cond_timedwait_relative_np(object: *mut u64, m: *mut u64, wait: *const libc::timespec) -> c_int {
+    let mut until = std::mem::zeroed::<libc::timespec>();
+    libc::clock_gettime(libc::CLOCK_REALTIME, &mut until);
+    until.tv_sec = until.tv_sec.saturating_add((*wait).tv_sec);
+    until.tv_nsec += (*wait).tv_nsec;
+    if until.tv_nsec >= 1_000_000_000 {
+        until.tv_nsec -= 1_000_000_000;
+        until.tv_sec = until.tv_sec.saturating_add(1);
+    }
+    pthread_cond_timedwait(object, m, &until)
+}
+
+pub unsafe extern "C" fn pthread_once(object: *mut u64, f: extern "C" fn()) -> c_int {
+    extern "C" {
+        fn pthread_once(control: *mut c_int, f: extern "C" fn()) -> c_int;
+    }
+    pthread_once(inner(object), f)
+}

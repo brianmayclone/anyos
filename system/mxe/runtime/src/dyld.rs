@@ -1,0 +1,615 @@
+//! Maps Mach-O images, resolves their libraries and applies fixups.
+use crate::{debug, symbols, sys};
+use libmacho::{Bind, DylibKind, Entry, Error, ExportKind, Fixup, Image, Ordinal, Section};
+use std::collections::HashMap;
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::os::fd::AsRawFd;
+use std::sync::{Mutex, MutexGuard};
+
+pub enum Start {
+    Main(usize),
+    Raw(usize),
+}
+
+/// Where a library named by an image comes from.
+#[derive(Clone, Copy, PartialEq)]
+enum Provider {
+    /// Implemented in this program.
+    Host,
+    Image(usize),
+    Missing,
+}
+
+pub struct Loaded {
+    pub path: CString,
+    pub header: usize,
+    pub slide: usize,
+    pub end: usize,
+    pub image: Image<'static>,
+    libraries: Vec<Provider>,
+    initialized: bool,
+}
+
+impl Loaded {
+    fn section_addr(&self, s: &Section) -> usize {
+        self.slide.wrapping_add(s.addr as usize)
+    }
+}
+
+#[derive(Default)]
+pub struct Dyld {
+    pub images: Vec<&'static mut Loaded>,
+    by_path: HashMap<String, usize>,
+    main_dir: String,
+    rpaths: Vec<String>,
+    traps: HashMap<String, usize>,
+    trap_page: (usize, usize),
+}
+
+static DYLD: Mutex<Option<Dyld>> = Mutex::new(None);
+
+type Fail = String;
+
+fn text(e: Error) -> Fail {
+    e.to_string()
+}
+
+pub struct Guard(MutexGuard<'static, Option<Dyld>>);
+impl std::ops::Deref for Guard {
+    type Target = Dyld;
+    fn deref(&self) -> &Dyld {
+        self.0.as_ref().unwrap()
+    }
+}
+impl std::ops::DerefMut for Guard {
+    fn deref_mut(&mut self) -> &mut Dyld {
+        self.0.as_mut().unwrap()
+    }
+}
+
+pub fn lock() -> Guard {
+    let mut guard = DYLD.lock().unwrap();
+    guard.get_or_insert_with(Dyld::default);
+    Guard(guard)
+}
+
+/// Directory with the Mach-O libraries of MXE, laid out like the root of a
+/// macOS system.
+fn library_root() -> String {
+    std::env::var("MXE_ROOT").unwrap_or_else(|_| {
+        let exe = std::env::current_exe().unwrap_or_default();
+        let dir = exe.parent().and_then(|d| d.parent()).unwrap_or(std::path::Path::new("/"));
+        dir.join("root").to_string_lossy().into_owned()
+    })
+}
+
+fn dirname(path: &str) -> &str {
+    path.rsplit_once('/').map_or(".", |(dir, _)| dir)
+}
+
+pub fn start(path: &str) -> Result<Start, Fail> {
+    let mut dyld = lock();
+    dyld.main_dir = dirname(path).to_string();
+    let main = dyld.load(path)?;
+    let loaded = &dyld.images[main];
+    if loaded.image.filetype != Image::EXECUTE {
+        return Err("not a program".into());
+    }
+    Ok(match loaded.image.entry {
+        Entry::Main { offset, .. } => Start::Main(loaded.header + offset as usize),
+        Entry::Thread { address } => Start::Raw(loaded.slide.wrapping_add(address as usize)),
+        Entry::None => return Err("no entry point".into()),
+    })
+}
+
+fn read_file(path: &str) -> Result<(std::fs::File, &'static [u8]), Fail> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let len = file.metadata().map_err(|e| e.to_string())?.len() as usize;
+    if len == 0 {
+        return Err(text(Error::NotMachO));
+    }
+    let map = unsafe {
+        libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_PRIVATE, file.as_raw_fd(), 0)
+    };
+    if map == libc::MAP_FAILED {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    // Names and tables are used for the lifetime of the process.
+    Ok((file, unsafe { std::slice::from_raw_parts(map as *const u8, len) }))
+}
+
+fn protection(prot: u32) -> c_int {
+    (if prot & 1 != 0 { libc::PROT_READ } else { 0 })
+        | (if prot & 2 != 0 { libc::PROT_WRITE } else { 0 })
+        | (if prot & 4 != 0 { libc::PROT_EXEC } else { 0 })
+}
+
+fn page_up(n: usize) -> usize {
+    (n + 4095) & !4095
+}
+
+impl Dyld {
+    /// Loads an image with everything it depends on and returns its index.
+    fn load(&mut self, path: &str) -> Result<usize, Fail> {
+        if let Some(&index) = self.by_path.get(path) {
+            return Ok(index);
+        }
+        let (file, data) = read_file(path)?;
+        let slices = libmacho::slices(data).map_err(text)?;
+        let slice = slices.iter().find(|s| s.cpu == libmacho::CPU_X86_64).ok_or_else(|| {
+            if slices.iter().any(|s| s.cpu == libmacho::CPU_ARM64) {
+                "this program is only available for Apple processors, which MXE does not support yet"
+            } else {
+                "no x86-64 code in this file"
+            }
+        })?;
+        let image = Image::parse(&data[slice.offset as usize..][..slice.size as usize]).map_err(text)?;
+        if image.encrypted {
+            return Err("this copy is protected by the App Store and cannot run here".into());
+        }
+        let (low, high) = image.span().map_err(text)?;
+        let slide = map(&image, &file, slice.offset, low, (high - low) as usize)?;
+        let header = slide.wrapping_add(image.header_address().map_err(text)? as usize);
+        debug!("{path} at {header:#x}");
+        let index = self.images.len();
+        self.images.push(Box::leak(Box::new(Loaded {
+            path: CString::new(path).map_err(|e| e.to_string())?,
+            header,
+            slide,
+            end: slide.wrapping_add(high as usize),
+            image,
+            libraries: Vec::new(),
+            initialized: false,
+        })));
+        self.by_path.insert(path.to_string(), index);
+
+        let dir = dirname(path).to_string();
+        let own_rpaths = self.images[index].image.rpaths.clone();
+        for rpath in own_rpaths {
+            let rpath = self.expand(rpath, &dir);
+            self.rpaths.push(rpath);
+        }
+        let dylibs = self.images[index].image.dylibs.clone();
+        for lib in dylibs {
+            let provider = self.library(lib.path, &dir)?;
+            if provider == Provider::Missing {
+                if lib.kind != DylibKind::Weak && !lib.path.starts_with("/usr/lib/") && !lib.path.starts_with("/System/") {
+                    return Err(format!("library {} was not found", lib.path));
+                }
+                debug!("{}: not available", lib.path);
+            }
+            self.images[index].libraries.push(provider);
+        }
+        self.link(index)?;
+        Ok(index)
+    }
+
+    fn expand(&self, path: &str, dir: &str) -> String {
+        for (prefix, base) in [("@executable_path", &*self.main_dir), ("@loader_path", dir)] {
+            if let Some(rest) = path.strip_prefix(prefix) {
+                return format!("{base}{rest}");
+            }
+        }
+        path.to_string()
+    }
+
+    fn library(&mut self, name: &str, dir: &str) -> Result<Provider, Fail> {
+        if symbols::is_host_library(name) {
+            return Ok(Provider::Host);
+        }
+        let mut candidates = Vec::new();
+        if let Some(rest) = name.strip_prefix("@rpath") {
+            candidates.extend(self.rpaths.iter().rev().map(|r| format!("{r}{rest}")));
+        } else if name.starts_with("/usr/lib/") || name.starts_with("/System/") {
+            // anyOS has its own /System. Only libraries of MXE apply here.
+            candidates.push(format!("{}{name}", library_root()));
+        } else {
+            candidates.push(self.expand(name, dir));
+        }
+        for path in candidates {
+            if let Ok(path) = std::fs::canonicalize(&path) {
+                return self.load(&path.to_string_lossy()).map(Provider::Image);
+            }
+        }
+        Ok(Provider::Missing)
+    }
+
+    fn link(&mut self, index: usize) -> Result<(), Fail> {
+        let this: *const Loaded = &*self.images[index];
+        // Images are never freed or moved, see `load`.
+        let this: &'static Loaded = unsafe { &*this };
+        this.image
+            .for_each_fixup(&mut |fixup| {
+                let slot = |at: u64| this.slide.wrapping_add(at as usize) as *mut usize;
+                match fixup {
+                    Fixup::Rebase { auth: Some(_), .. } | Fixup::Bind { auth: Some(_), .. } => {
+                        return Err(Error::Unsupported("signed pointers on x86-64"));
+                    }
+                    Fixup::Rebase { at, target, high, .. } => unsafe {
+                        let value = this.slide.wrapping_add(target as usize) | (high as usize) << 56;
+                        slot(at).write_unaligned(value);
+                    },
+                    Fixup::Bind { at, bind, .. } => {
+                        let value = self.bind(index, &bind);
+                        unsafe { slot(at).write_unaligned(value) }
+                    }
+                    Fixup::Coalesce { at, bind } => {
+                        if let Some(value) = self.weak(bind.name) {
+                            unsafe { slot(at).write_unaligned(value.wrapping_add(bind.addend as usize)) }
+                        }
+                    }
+                }
+                Ok(())
+            })
+            .map_err(text)?;
+        sys::tlv::register(this)?;
+        self.protect(index);
+        Ok(())
+    }
+
+    /// Constant data was writable for the fixups only.
+    fn protect(&self, index: usize) {
+        const READ_ONLY: u32 = 0x10;
+        let loaded = &self.images[index];
+        for s in loaded.image.segments.iter().filter(|s| s.flags & READ_ONLY != 0 && s.vmsize != 0) {
+            let start = loaded.slide.wrapping_add(s.vmaddr as usize);
+            unsafe { libc::mprotect(start as *mut c_void, page_up(s.vmsize as usize), libc::PROT_READ) };
+        }
+    }
+
+    fn bind(&mut self, index: usize, bind: &Bind) -> usize {
+        let found = match bind.ordinal {
+            Ordinal::This => self.export(index, bind.name, 0),
+            Ordinal::MainExecutable => self.export(0, bind.name, 0),
+            Ordinal::Flat => self.flat(bind.name),
+            Ordinal::Weak => self.weak(bind.name).or_else(|| self.flat(bind.name)),
+            Ordinal::Library(n) => match self.images[index].libraries.get(n) {
+                Some(&p) => self.provided(p, bind.name, 0),
+                None => None,
+            },
+        };
+        match found {
+            Some(address) => address.wrapping_add(bind.addend as usize),
+            None if bind.optional => 0,
+            None => {
+                let library = match bind.ordinal {
+                    Ordinal::Library(n) => self.images[index].image.dylibs.get(n).map_or("", |l| l.path),
+                    _ => "",
+                };
+                debug!("missing {} from {library}", bind.name);
+                self.trap(bind.name, library)
+            }
+        }
+    }
+
+    fn provided(&self, provider: Provider, name: &str, depth: u32) -> Option<usize> {
+        match provider {
+            Provider::Host => symbols::find(name),
+            Provider::Image(i) => self.export(i, name, depth),
+            Provider::Missing => None,
+        }
+    }
+
+    /// Finds a name exported by an image or by a library it re-exports.
+    fn export(&self, index: usize, name: &str, depth: u32) -> Option<usize> {
+        if depth > 16 {
+            return None;
+        }
+        let loaded = &self.images[index];
+        if let Ok(Some(export)) = loaded.image.export(name) {
+            let at = |offset: u64| loaded.header.wrapping_add(offset as usize);
+            return match export.kind {
+                ExportKind::Regular(o) | ExportKind::ThreadLocal(o) => Some(at(o)),
+                ExportKind::Absolute(v) => Some(v as usize),
+                ExportKind::Resolver { resolver, .. } => {
+                    let f: extern "C" fn() -> usize = unsafe { std::mem::transmute(at(resolver)) };
+                    Some(f())
+                }
+                ExportKind::Reexport { ordinal, name: other } => {
+                    let name = if other.is_empty() { name } else { other };
+                    let provider = *loaded.libraries.get((ordinal as usize).checked_sub(1)?)?;
+                    self.provided(provider, name, depth + 1)
+                }
+            };
+        }
+        if !loaded.image.has_export_trie() {
+            let found = loaded.image.symbols().find(|s| {
+                s.name == name && s.is_external() && s.is_defined() && !s.is_debug()
+            });
+            if let Some(s) = found {
+                return Some(loaded.slide.wrapping_add(s.value as usize));
+            }
+        }
+        loaded
+            .image
+            .dylibs
+            .iter()
+            .zip(&loaded.libraries)
+            .filter(|(d, _)| d.kind == DylibKind::Reexport)
+            .find_map(|(_, &p)| self.provided(p, name, depth + 1))
+    }
+
+    fn flat(&self, name: &str) -> Option<usize> {
+        (0..self.images.len()).find_map(|i| self.export(i, name, 0)).or_else(|| symbols::find(name))
+    }
+
+    /// First definition among images that take part in C++ coalescing.
+    fn weak(&self, name: &str) -> Option<usize> {
+        let takes_part = |l: &Loaded| l.image.flags & (Image::FLAG_WEAK_DEFINES | Image::FLAG_BINDS_TO_WEAK) != 0;
+        let candidates = || (0..self.images.len()).filter(|&i| takes_part(&self.images[i]));
+        // An ordinary definition overrides weak ones in any image.
+        let strong = candidates().find(|&i| matches!(self.images[i].image.export(name), Ok(Some(e)) if !e.weak));
+        strong
+            .or_else(|| candidates().find(|&i| matches!(self.images[i].image.export(name), Ok(Some(_)))))
+            .and_then(|i| self.export(i, name, 0))
+    }
+
+    /// Code address that names the missing function when it is called.
+    fn trap(&mut self, name: &str, library: &str) -> usize {
+        if let Some(&address) = self.traps.get(name) {
+            return address;
+        }
+        let message = CString::new(format!("{} ({})", name.strip_prefix('_').unwrap_or(name), library)).unwrap_or_default();
+        const SIZE: usize = 32;
+        let (page, used) = self.trap_page;
+        let (page, used) = if page == 0 || used + SIZE > 4096 {
+            let page = unsafe {
+                libc::mmap(std::ptr::null_mut(), 4096, libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0)
+            };
+            assert!(page != libc::MAP_FAILED, "out of memory");
+            (page as usize, 0)
+        } else {
+            unsafe { libc::mprotect(page as *mut c_void, 4096, libc::PROT_READ | libc::PROT_WRITE) };
+            (page, used)
+        };
+        let mut code = Vec::with_capacity(SIZE);
+        code.extend([0x48, 0xbf]); // mov rdi, message
+        code.extend((message.into_raw() as usize).to_le_bytes());
+        code.extend([0x48, 0xb8]); // mov rax, missing
+        code.extend((missing as extern "C" fn(*const c_char) -> ! as usize).to_le_bytes());
+        code.extend([0x48, 0x83, 0xe4, 0xf0, 0xff, 0xd0]); // and rsp, -16; call rax
+        let address = page + used;
+        unsafe {
+            std::ptr::copy_nonoverlapping(code.as_ptr(), address as *mut u8, code.len());
+            libc::mprotect(page as *mut c_void, 4096, libc::PROT_READ | libc::PROT_EXEC);
+        }
+        self.trap_page = (page, used + SIZE);
+        self.traps.insert(name.to_string(), address);
+        address
+    }
+
+    pub fn containing(&self, address: usize) -> Option<usize> {
+        self.images.iter().position(|l| (l.header..l.end).contains(&address))
+    }
+}
+
+extern "C" fn missing(name: *const c_char) -> ! {
+    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy();
+    eprintln!("mxe: this program needs a function that is not available yet: {name}");
+    unsafe { libc::abort() }
+}
+
+/// Reserves the address range, then places each segment. Returns the slide.
+fn map(image: &Image, file: &std::fs::File, slice: u64, low: u64, size: usize) -> Result<usize, Fail> {
+    let movable = image.filetype != Image::EXECUTE || image.flags & Image::FLAG_PIE != 0;
+    let error = || std::io::Error::last_os_error().to_string();
+    let flags = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE;
+    let fixed = if movable { 0 } else { libc::MAP_FIXED_NOREPLACE };
+    let hint = if movable { 0 } else { low as usize };
+    let base = unsafe { libc::mmap(hint as *mut c_void, size, libc::PROT_NONE, flags | fixed, -1, 0) };
+    if base == libc::MAP_FAILED {
+        return Err(error());
+    }
+    if !movable && base as usize != low as usize {
+        return Err("the fixed address of this program is in use".into());
+    }
+    let slide = (base as usize).wrapping_sub(low as usize);
+    for s in image.segments.iter().filter(|s| s.vmsize != 0 && s.initprot | s.maxprot != 0) {
+        let start = slide.wrapping_add(s.vmaddr as usize);
+        let prot = protection(s.initprot);
+        if prot & libc::PROT_WRITE != 0 && prot & libc::PROT_EXEC != 0 {
+            return Err("a segment is writable and executable".into());
+        }
+        let in_file = page_up(s.filesize as usize);
+        if s.filesize != 0 {
+            let offset = (slice + s.fileoff) as i64;
+            if offset % 4096 != 0 {
+                return Err("program is not aligned in its file".into());
+            }
+            let r = unsafe {
+                libc::mmap(start as *mut c_void, s.filesize as usize, prot,
+                    libc::MAP_PRIVATE | libc::MAP_FIXED, file.as_raw_fd(), offset)
+            };
+            if r == libc::MAP_FAILED {
+                return Err(error());
+            }
+            let tail = in_file - s.filesize as usize;
+            if tail != 0 && prot & libc::PROT_WRITE != 0 {
+                unsafe { std::ptr::write_bytes((start + s.filesize as usize) as *mut u8, 0, tail) };
+            }
+        }
+        let total = page_up(s.vmsize as usize);
+        if total > in_file {
+            let r = unsafe {
+                libc::mprotect((start + in_file) as *mut c_void, total - in_file, prot)
+            };
+            if r != 0 {
+                return Err(error());
+            }
+        }
+    }
+    Ok(slide)
+}
+
+/// Runs constructors of all new images, dependencies first.
+pub fn run_initializers() {
+    fn visit(dyld: &mut Dyld, index: usize, order: &mut Vec<usize>) {
+        if std::mem::replace(&mut dyld.images[index].initialized, true) {
+            return;
+        }
+        for p in dyld.images[index].libraries.clone() {
+            if let Provider::Image(i) = p {
+                visit(dyld, i, order);
+            }
+        }
+        order.push(index);
+    }
+    let mut dyld = lock();
+    let mut order = Vec::new();
+    for i in 0..dyld.images.len() {
+        visit(&mut dyld, i, &mut order);
+    }
+    let mut functions = Vec::new();
+    for i in order {
+        let loaded = &dyld.images[i];
+        for s in &loaded.image.sections {
+            let (at, size) = (loaded.section_addr(s), s.size as usize);
+            match s.kind() {
+                Section::MOD_INIT_POINTERS => functions.extend(
+                    (0..size / 8).map(|n| unsafe { ((at + n * 8) as *const usize).read_unaligned() }),
+                ),
+                Section::INIT_OFFSETS => functions.extend((0..size / 4).map(|n| unsafe {
+                    loaded.header + ((at + n * 4) as *const u32).read_unaligned() as usize
+                })),
+                _ => {}
+            }
+        }
+    }
+    // Constructors may call dlopen, so the lock must be free.
+    drop(dyld);
+    extern "C" {
+        static environ: *const *const c_char;
+    }
+    for f in functions {
+        type Init = unsafe extern "C" fn(c_int, *const *const c_char, *const *const c_char, *const *const c_char);
+        unsafe {
+            let v = &*crate::entry::vectors();
+            std::mem::transmute::<usize, Init>(f)(v.argc, v.argv, environ, v.apple);
+        }
+    }
+}
+
+pub mod api {
+    //! `dlopen` family and `_dyld_*`.
+    use super::*;
+    use std::cell::Cell;
+
+    thread_local!(static ERROR: Cell<*const c_char> = const { Cell::new(std::ptr::null()) });
+
+    fn set_error(message: String) {
+        // A program reads the message at any later time. It is small and rare.
+        ERROR.set(CString::new(message).unwrap_or_default().into_raw());
+    }
+
+    const HOST: usize = 1;
+    const SELF: usize = usize::MAX - 2;
+    const DEFAULT: usize = usize::MAX - 1;
+    const NEXT: usize = usize::MAX;
+    const MAIN_ONLY: usize = usize::MAX - 4;
+
+    /// Handles are image index + 2. The host libraries share handle 1.
+    pub unsafe extern "C" fn dlopen(path: *const c_char, mode: c_int) -> usize {
+        const NOLOAD: c_int = 0x10;
+        if path.is_null() {
+            return DEFAULT;
+        }
+        let name = CStr::from_ptr(path).to_string_lossy();
+        let mut dyld = lock();
+        let dir = dyld.main_dir.clone();
+        let known = dyld.images.len();
+        let result = dyld.library(&name, &dir);
+        drop(dyld);
+        match result {
+            Ok(Provider::Host) => HOST,
+            Ok(Provider::Image(i)) if i < known || mode & NOLOAD == 0 => {
+                run_initializers();
+                i + 2
+            }
+            Ok(_) => {
+                set_error(format!("dlopen({name}): library was not found"));
+                0
+            }
+            Err(e) => {
+                set_error(format!("dlopen({name}): {e}"));
+                0
+            }
+        }
+    }
+
+    pub unsafe extern "C" fn dlclose(_handle: usize) -> c_int {
+        0
+    }
+
+    pub unsafe extern "C" fn dlerror() -> *const c_char {
+        ERROR.replace(std::ptr::null())
+    }
+
+    pub unsafe extern "C" fn dlsym(handle: usize, name: *const c_char) -> usize {
+        let name = format!("_{}", CStr::from_ptr(name).to_string_lossy());
+        let dyld = lock();
+        let found = match handle {
+            HOST => symbols::find(&name),
+            DEFAULT | NEXT | SELF => dyld.flat(&name),
+            MAIN_ONLY => dyld.export(0, &name, 0),
+            h if h >= 2 && h - 2 < dyld.images.len() => dyld.export(h - 2, &name, 0).or_else(|| {
+                // A handle also covers the libraries of the image.
+                dyld.images[h - 2].libraries.iter().find_map(|&p| dyld.provided(p, &name, 0))
+            }),
+            _ => None,
+        };
+        found.unwrap_or_else(|| {
+            set_error(format!("dlsym({}): symbol not found", &name[1..]));
+            0
+        })
+    }
+
+    #[repr(C)]
+    pub struct DlInfo {
+        file: *const c_char,
+        base: usize,
+        name: *const c_char,
+        address: usize,
+    }
+
+    pub unsafe extern "C" fn dladdr(address: usize, info: *mut DlInfo) -> c_int {
+        let dyld = lock();
+        let Some(loaded) = dyld.containing(address).map(|i| &dyld.images[i]) else { return 0 };
+        let offset = address.wrapping_sub(loaded.slide) as u64;
+        let nearest = loaded
+            .image
+            .symbols()
+            .filter(|s| !s.is_debug() && s.is_defined() && s.section != 0 && s.value <= offset)
+            .max_by_key(|s| s.value);
+        *info = DlInfo { file: loaded.path.as_ptr(), base: loaded.header, name: std::ptr::null(), address: 0 };
+        if let Some(s) = nearest {
+            // Names lie NUL-terminated in the mapped file.
+            (*info).name = s.name.strip_prefix('_').unwrap_or(s.name).as_ptr() as *const c_char;
+            (*info).address = loaded.slide.wrapping_add(s.value as usize);
+        }
+        1
+    }
+
+    pub extern "C" fn image_count() -> u32 {
+        lock().images.len() as u32
+    }
+    pub extern "C" fn image_header(index: u32) -> usize {
+        lock().images.get(index as usize).map_or(0, |l| l.header)
+    }
+    pub extern "C" fn image_slide(index: u32) -> usize {
+        lock().images.get(index as usize).map_or(0, |l| l.slide)
+    }
+    pub extern "C" fn image_name(index: u32) -> *const c_char {
+        lock().images.get(index as usize).map_or(std::ptr::null(), |l| l.path.as_ptr())
+    }
+    pub unsafe extern "C" fn executable_path(buffer: *mut c_char, size: *mut u32) -> c_int {
+        let dyld = lock();
+        let path = dyld.images[0].path.as_bytes_with_nul();
+        if (*size as usize) < path.len() {
+            *size = path.len() as u32;
+            return -1;
+        }
+        std::ptr::copy_nonoverlapping(path.as_ptr() as *const c_char, buffer, path.len());
+        0
+    }
+}

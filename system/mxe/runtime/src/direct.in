@@ -1,0 +1,51 @@
+direct! {
+    __cxa_atexit __cxa_finalize a64l abort abs access acos acosf acosh acoshf alarm alphasort
+    asctime asctime_r asin asinf asinh asinhf asprintf atan atan2 atan2f atan2l atanf atanh atanhf
+    atexit atof atoi atol atoll basename bcopy bsearch btowc bzero calloc cbrt cbrtf ceil ceilf
+    ceill chdir chmod chown chroot clearerr copysign copysignf copysignl cos cosf cosh coshf cosl
+    crypt ctime ctime_r daemon difftime dirname div dprintf drand48 dup dup2 duplocale ecvt
+    endgrent endpwent erand48 erf erfc erff err errx exp exp10 exp2 exp2f expf expl expm1 expm1f
+    fabs fabsf fabsl fchdir fchmod fchown fclose fcvt fdatasync fdim fdopen feof ferror fflush ffs
+    ffsl ffsll fgetc fgetpos fgets fgetwc fileno flock flockfile floor floorf floorl fma fmaf fmax
+    fmaxf fmaxl fmin fminf fminl fmod fmodf fmodl fopen fork fprintf fputc fputs fputwc fputws
+    fread freelocale freopen frexp frexpf frexpl fscanf fseek fseeko fsetpos fsync ftell ftello
+    ftok ftruncate ftrylockfile funlockfile fwide fwrite gcvt getc getc_unlocked getchar getcwd
+    getdelim getdtablesize getegid getentropy getenv geteuid getgid getgrent getgrgid getgrgid_r
+    getgrnam getgrnam_r getgroups gethostbyname gethostname getline getlogin getlogin_r getopt
+    getopt_long getopt_long_only getpagesize getpgid getpgrp getpid getppid getpriority
+    getprotobyname getpwent gets getservbyname getservbyport getsid getsubopt getuid getw getwc
+    getwchar gmtime gmtime_r grantpt hcreate hdestroy herror hsearch hstrerror hypot hypotf hypotl
+    iconv iconv_close iconv_open if_indextoname if_nametoindex ilogb inet_addr inet_aton
+    inet_network inet_ntoa initgroups insque isalnum isalpha isalpha_l isascii isatty isblank
+    iscntrl isdigit isdigit_l isgraph islower islower_l isprint ispunct isspace isspace_l isupper
+    isupper_l iswalnum iswalpha iswalpha_l iswblank_l iswcntrl_l iswctype iswdigit iswdigit_l
+    iswlower iswlower_l iswprint iswprint_l iswpunct iswpunct_l iswspace iswspace_l iswupper
+    iswupper_l iswxdigit_l isxdigit isxdigit_l j0 j1 jn jrand48 l64a labs lchown lcong48 ldexp
+    ldexpf ldexpl lfind lgamma lgamma_r lgammaf link listen llabs llrint llrintf llround llroundf
+    localtime localtime_r lockf log log10 log10f log10l log1p log1pf log2 log2f logb logbf logf
+    logl longjmp lrand48 lrint lrintf lround lroundf lsearch lseek mblen mbrlen mbrtowc mbsinit
+    mbsnrtowcs mbsrtowcs mbstowcs mbtowc memccpy memchr memmem mkdir mkdtemp mkfifo mkostemp
+    mkstemp mkstemps mktemp mktime mlock modf modff modfl mprotect mrand48 munlock munmap nan nanf
+    nanosleep nearbyint nearbyintf nextafter nextafterf nexttoward nftw nice nrand48 open_memstream
+    openpty pause pclose pipe poll popen posix_memalign posix_openpt pow powf powl pread printf
+    ptsname putc putc_unlocked putchar putenv puts putwc putwchar pwrite qsort quick_exit rand
+    rand_r random readlink readv regcomp regerror regexec regfree remainder remainderf remove
+    remque remquo rename rewind rint rintf rintl rmdir round roundf roundl scalb scalbln scalbn
+    scalbnf scandir scanf sched_get_priority_max sched_get_priority_min sched_yield seed48
+    sem_close sem_open sem_post sem_trywait sem_unlink sem_wait setbuf setegid setenv seteuid
+    setgid setgrent setgroups setpgid setpriority setpwent setregid setreuid setsid setuid setvbuf
+    shutdown significand sin sinf sinh sinhf sinl sleep snprintf sprintf sqrt sqrtf sqrtl srand
+    srand48 srandom sscanf stpcpy stpncpy strcasecmp strcasestr strcat strchr strcmp strcoll
+    strcoll_l strcpy strcspn strdup strftime strftime_l strlcat strlcpy strncasecmp strncat strncmp
+    strncpy strndup strnlen strpbrk strptime strrchr strsep strspn strstr strtod strtod_l strtof
+    strtof_l strtoimax strtok strtok_r strtol strtold strtold_l strtoll strtoul strtoull strtoumax
+    strxfrm strxfrm_l swab symlink sync system tan tanf tanh tanhf tanl tcdrain tcflush tcgetpgrp
+    tcsetpgrp tdelete tempnam tfind tgamma time timegm tmpfile tmpnam tolower tolower_l toupper
+    toupper_l towlower towlower_l towupper towupper_l trunc truncate truncf truncl tsearch ttyname
+    ttyname_r twalk tzset umask ungetc ungetwc unlink unlockpt unsetenv uselocale usleep vasprintf
+    vdprintf verr vfprintf vfscanf vprintf vscanf vsnprintf vsprintf vsscanf vswprintf vwarn warn
+    warnx wcrtomb wcscat wcschr wcscmp wcscoll wcscoll_l wcscpy wcscspn wcsftime wcslen wcsncat
+    wcsncmp wcsncpy wcsnlen wcsnrtombs wcspbrk wcsrchr wcsrtombs wcsspn wcsstr wcstod wcstof wcstok
+    wcstol wcstold wcstoll wcstombs wcstoul wcstoull wcswidth wcsxfrm wcsxfrm_l wctob wctomb wctype
+    wcwidth wmemchr wmemcmp wmemcpy wmemmove wmemset writev y0 y1 yn
+}

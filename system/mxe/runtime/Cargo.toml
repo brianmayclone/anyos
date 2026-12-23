@@ -1,0 +1,20 @@
+[package]
+name = "mxe-host"
+version = "0.1.0"
+edition = "2021"
+description = "Loads and runs macOS programs on the Linux system call ABI"
+
+[workspace]
+
+[dependencies]
+libc = "0.2"
+libmacho = { path = "../../../libs/libmacho" }
+
+[profile.dev]
+panic = "abort"
+opt-level = 1
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = "line-tables-only"

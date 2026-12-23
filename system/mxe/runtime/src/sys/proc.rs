@@ -1,0 +1,386 @@
+//! Processes.
+use super::{errno, put, signal};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
+
+type Strings = *const *const c_char;
+extern "C" {
+    static environ: Strings;
+}
+
+/// A macOS program is started through this host again.
+struct Command {
+    path: CString,
+    argv: Option<Vec<*const c_char>>,
+}
+
+unsafe fn is_macho(path: &CStr) -> bool {
+    let fd = libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC);
+    if fd < 0 {
+        return false;
+    }
+    let mut magic = [0u8; 8];
+    let n = libc::read(fd, magic.as_mut_ptr().cast(), 8);
+    libc::close(fd);
+    n == 8
+        && (magic[..4] == [0xcf, 0xfa, 0xed, 0xfe]
+            || (magic[..3] == [0xca, 0xfe, 0xba] && magic[3] & 0xfe == 0xbe && magic[4..7] == [0; 3] && magic[7] < 32))
+}
+
+unsafe fn command(path: &CStr, argv: Strings) -> Command {
+    if !is_macho(path) {
+        return Command { path: path.to_owned(), argv: None };
+    }
+    // Resolved now: a later chdir must not change the meaning.
+    let host = CString::new(std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()).unwrap_or_default();
+    let mut list: Vec<*const c_char> = vec![c"mxe-host".as_ptr()];
+    let mut rest = argv;
+    if !argv.is_null() && !(*argv).is_null() {
+        list.extend([c"--argv0".as_ptr(), *argv]);
+        rest = argv.add(1);
+    }
+    list.push(path.as_ptr());
+    while !rest.is_null() && !(*rest).is_null() {
+        list.push(*rest);
+        rest = rest.add(1);
+    }
+    list.push(std::ptr::null());
+    Command { path: host, argv: Some(list) }
+}
+
+pub unsafe extern "C" fn execve(path: *const c_char, argv: Strings, envp: Strings) -> c_int {
+    let c = command(CStr::from_ptr(path), argv);
+    libc::execve(c.path.as_ptr(), c.argv.as_ref().map_or(argv, |a| a.as_ptr()), envp)
+}
+pub unsafe extern "C" fn execv(path: *const c_char, argv: Strings) -> c_int {
+    execve(path, argv, environ)
+}
+
+unsafe fn search(file: *const c_char) -> Option<CString> {
+    let file = CStr::from_ptr(file);
+    if file.to_bytes().contains(&b'/') {
+        return Some(file.to_owned());
+    }
+    let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into());
+    path.split(':').find_map(|dir| {
+        let dir = if dir.is_empty() { "." } else { dir };
+        let full = CString::new([dir.as_bytes(), b"/", file.to_bytes()].concat()).ok()?;
+        (libc::access(full.as_ptr(), libc::X_OK) == 0).then_some(full)
+    })
+}
+pub unsafe extern "C" fn execvp(file: *const c_char, argv: Strings) -> c_int {
+    match search(file) {
+        Some(path) => execve(path.as_ptr(), argv, environ),
+        None => errno::fail(libc::ENOENT),
+    }
+}
+
+fn status_to_mac(status: c_int) -> c_int {
+    if libc::WIFSIGNALED(status) {
+        status & !0x7f | signal::to_mac(libc::WTERMSIG(status))
+    } else if libc::WIFSTOPPED(status) {
+        0x7f | signal::to_mac(libc::WSTOPSIG(status)) << 8
+    } else {
+        status
+    }
+}
+
+pub unsafe fn put_rusage(out: *mut u8, u: &libc::rusage) {
+    super::time::put_timeval(out, &u.ru_utime);
+    super::time::put_timeval(out.add(16), &u.ru_stime);
+    let rest = [
+        u.ru_maxrss * 1024, u.ru_ixrss, u.ru_idrss, u.ru_isrss, u.ru_minflt, u.ru_majflt, u.ru_nswap,
+        u.ru_inblock, u.ru_oublock, u.ru_msgsnd, u.ru_msgrcv, u.ru_nsignals, u.ru_nvcsw, u.ru_nivcsw,
+    ];
+    for (i, v) in rest.into_iter().enumerate() {
+        put(out, 32 + i * 8, v);
+    }
+}
+pub unsafe extern "C" fn wait4(pid: c_int, status: *mut c_int, options: c_int, usage: *mut u8) -> c_int {
+    let mut s = 0;
+    let mut u = std::mem::zeroed();
+    let options = super::bits(options as u32, &[(1, 1), (2, 2), (0x10, libc::WCONTINUED as u32)]);
+    let r = libc::wait4(pid, &mut s, options as c_int, &mut u);
+    if r > 0 {
+        if !status.is_null() {
+            *status = status_to_mac(s);
+        }
+        if !usage.is_null() {
+            put_rusage(usage, &u);
+        }
+    }
+    r
+}
+pub unsafe extern "C" fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int {
+    wait4(pid, status, options, std::ptr::null_mut())
+}
+pub unsafe extern "C" fn wait(status: *mut c_int) -> c_int {
+    wait4(-1, status, 0, std::ptr::null_mut())
+}
+pub unsafe extern "C" fn getrusage(who: c_int, out: *mut u8) -> c_int {
+    let mut u = std::mem::zeroed();
+    let r = libc::getrusage(who, &mut u);
+    if r == 0 {
+        put_rusage(out, &u);
+    }
+    r
+}
+
+const NO_LIMIT: u64 = i64::MAX as u64;
+fn resource(mac: c_int) -> Option<libc::c_int> {
+    Some(match mac & 0xff {
+        0 => libc::RLIMIT_CPU,
+        1 => libc::RLIMIT_FSIZE,
+        2 => libc::RLIMIT_DATA,
+        3 => libc::RLIMIT_STACK,
+        4 => libc::RLIMIT_CORE,
+        5 => libc::RLIMIT_AS,
+        6 => libc::RLIMIT_MEMLOCK,
+        7 => libc::RLIMIT_NPROC,
+        8 => libc::RLIMIT_NOFILE,
+        _ => return None,
+    } as libc::c_int)
+}
+pub unsafe extern "C" fn getrlimit(which: c_int, out: *mut u64) -> c_int {
+    let Some(which) = resource(which) else { return errno::fail(libc::EINVAL) };
+    let mut limit = std::mem::zeroed::<libc::rlimit>();
+    let r = libc::getrlimit(which as _, &mut limit);
+    if r == 0 {
+        *out = limit.rlim_cur.min(NO_LIMIT);
+        *out.add(1) = limit.rlim_max.min(NO_LIMIT);
+    }
+    r
+}
+pub unsafe extern "C" fn setrlimit(which: c_int, new: *const u64) -> c_int {
+    let Some(which) = resource(which) else { return errno::fail(libc::EINVAL) };
+    let native = |v: u64| if v >= NO_LIMIT { libc::RLIM_INFINITY } else { v };
+    let limit = libc::rlimit { rlim_cur: native(*new), rlim_max: native(*new.add(1)) };
+    libc::setrlimit(which as _, &limit)
+}
+
+// posix_spawn. The program holds one pointer per object.
+enum FileAction {
+    Dup(c_int, c_int),
+    Close(c_int),
+    Open(c_int, CString, c_int, u32),
+    Chdir(CString),
+}
+#[derive(Default)]
+pub struct Actions(Vec<FileAction>);
+#[derive(Default)]
+pub struct Attributes {
+    flags: i16,
+    group: c_int,
+    defaults: u32,
+    mask: u32,
+}
+
+pub unsafe extern "C" fn actions_init(out: *mut *mut Actions) -> c_int {
+    *out = Box::into_raw(Box::default());
+    0
+}
+pub unsafe extern "C" fn actions_destroy(object: *mut *mut Actions) -> c_int {
+    drop(Box::from_raw(*object));
+    0
+}
+pub unsafe extern "C" fn actions_dup2(object: *mut *mut Actions, from: c_int, to: c_int) -> c_int {
+    (**object).0.push(FileAction::Dup(from, to));
+    0
+}
+pub unsafe extern "C" fn actions_inherit(object: *mut *mut Actions, fd: c_int) -> c_int {
+    actions_dup2(object, fd, fd)
+}
+pub unsafe extern "C" fn actions_close(object: *mut *mut Actions, fd: c_int) -> c_int {
+    (**object).0.push(FileAction::Close(fd));
+    0
+}
+pub unsafe extern "C" fn actions_open(object: *mut *mut Actions, fd: c_int, path: *const c_char, flags: c_int, mode: u16) -> c_int {
+    (**object).0.push(FileAction::Open(fd, CStr::from_ptr(path).to_owned(), flags, mode as u32));
+    0
+}
+pub unsafe extern "C" fn actions_chdir(object: *mut *mut Actions, path: *const c_char) -> c_int {
+    (**object).0.push(FileAction::Chdir(CStr::from_ptr(path).to_owned()));
+    0
+}
+pub unsafe extern "C" fn attr_init(out: *mut *mut Attributes) -> c_int {
+    *out = Box::into_raw(Box::default());
+    0
+}
+pub unsafe extern "C" fn attr_destroy(object: *mut *mut Attributes) -> c_int {
+    drop(Box::from_raw(*object));
+    0
+}
+pub unsafe extern "C" fn attr_setflags(object: *mut *mut Attributes, flags: i16) -> c_int {
+    (**object).flags = flags;
+    0
+}
+pub unsafe extern "C" fn attr_setpgroup(object: *mut *mut Attributes, group: c_int) -> c_int {
+    (**object).group = group;
+    0
+}
+pub unsafe extern "C" fn attr_setsigdefault(object: *mut *mut Attributes, set: *const u32) -> c_int {
+    (**object).defaults = *set;
+    0
+}
+pub unsafe extern "C" fn attr_setsigmask(object: *mut *mut Attributes, set: *const u32) -> c_int {
+    (**object).mask = *set;
+    0
+}
+
+/// Runs in the child. Returns only on failure, with a Linux error number.
+unsafe fn child(c: &Command, argv: Strings, envp: Strings, actions: Option<&Actions>, attr: Option<&Attributes>, keep: c_int) -> c_int {
+    let error = || *libc::__errno_location();
+    if let Some(a) = attr {
+        if a.flags & 0x400 != 0 {
+            libc::setsid();
+        }
+        if a.flags & 0x02 != 0 && libc::setpgid(0, a.group) != 0 {
+            return error();
+        }
+        if a.flags & 0x04 != 0 {
+            for n in (1..32).filter(|n| a.defaults >> (n - 1) & 1 != 0) {
+                signal::signal(n, 0);
+            }
+        }
+        if a.flags & 0x08 != 0 {
+            libc::sigprocmask(libc::SIG_SETMASK, &signal::set_to_linux(a.mask), std::ptr::null_mut());
+        }
+        if a.flags & 0x4000 != 0 {
+            // Every descriptor closes unless an action below names it.
+            libc::syscall(libc::SYS_close_range, 3, c_int::MAX, 4);
+        }
+    }
+    for action in actions.map_or(&[][..], |a| &a.0) {
+        let ok = match action {
+            FileAction::Dup(from, to) if from == to => libc::fcntl(*from, libc::F_SETFD, 0) >= 0,
+            FileAction::Dup(from, to) => libc::dup2(*from, *to) >= 0,
+            FileAction::Close(fd) => {
+                if *fd != keep { libc::close(*fd); }
+                true
+            }
+            FileAction::Open(fd, path, flags, mode) => {
+                let opened = super::fs::open(path.as_ptr(), *flags, *mode);
+                opened >= 0 && (opened == *fd || (libc::dup2(opened, *fd) >= 0 && libc::close(opened) == 0))
+            }
+            FileAction::Chdir(path) => libc::chdir(path.as_ptr()) == 0,
+        };
+        if !ok {
+            return error();
+        }
+    }
+    libc::execve(c.path.as_ptr(), c.argv.as_ref().map_or(argv, |a| a.as_ptr()), envp);
+    error()
+}
+
+pub unsafe extern "C" fn posix_spawn(
+    pid: *mut c_int, path: *const c_char, actions: *const *const Actions,
+    attr: *const *const Attributes, argv: Strings, envp: Strings,
+) -> c_int {
+    let c = command(CStr::from_ptr(path), argv);
+    let envp = if envp.is_null() { environ } else { envp };
+    let mut pipe = [0; 2];
+    if libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
+        return errno::returned(*libc::__errno_location());
+    }
+    // Keep the pipe out of the range that actions usually replace.
+    let report = libc::fcntl(pipe[1], libc::F_DUPFD_CLOEXEC, 200);
+    let report = if report < 0 { pipe[1] } else { libc::close(pipe[1]); report };
+    let actions = if actions.is_null() { None } else { (*actions).as_ref() };
+    let attributes = if attr.is_null() { None } else { (*attr).as_ref() };
+    const SETEXEC: i16 = 0x40;
+    if attributes.is_some_and(|a| a.flags & SETEXEC != 0) {
+        return errno::returned(child(&c, argv, envp, actions, attributes, report));
+    }
+    let r = libc::fork();
+    if r == 0 {
+        let error = child(&c, argv, envp, actions, attributes, report);
+        libc::write(report, (&raw const error).cast(), 4);
+        libc::_exit(127);
+    }
+    let fork_error = *libc::__errno_location();
+    libc::close(report);
+    let mut error: c_int = 0;
+    if r > 0 {
+        let n = loop {
+            let n = libc::read(pipe[0], (&raw mut error).cast::<c_void>(), 4);
+            if n >= 0 || *libc::__errno_location() != libc::EINTR {
+                break n;
+            }
+        };
+        if n == 4 {
+            libc::waitpid(r, std::ptr::null_mut(), 0);
+        } else {
+            error = 0;
+            if !pid.is_null() {
+                *pid = r;
+            }
+        }
+    } else {
+        error = fork_error;
+    }
+    libc::close(pipe[0]);
+    errno::returned(error)
+}
+pub unsafe extern "C" fn posix_spawnp(
+    pid: *mut c_int, file: *const c_char, actions: *const *const Actions,
+    attr: *const *const Attributes, argv: Strings, envp: Strings,
+) -> c_int {
+    match search(file) {
+        Some(path) => posix_spawn(pid, path.as_ptr(), actions, attr, argv, envp),
+        None => 2,
+    }
+}
+
+/// `struct passwd` has change time, class and expiry on macOS.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Passwd {
+    name: *mut c_char,
+    password: *mut c_char,
+    uid: u32,
+    gid: u32,
+    change: i64,
+    class: *const c_char,
+    gecos: *mut c_char,
+    dir: *mut c_char,
+    shell: *mut c_char,
+    expire: i64,
+}
+fn passwd(p: &libc::passwd) -> Passwd {
+    Passwd {
+        name: p.pw_name, password: p.pw_passwd, uid: p.pw_uid, gid: p.pw_gid, change: 0,
+        class: c"".as_ptr(), gecos: p.pw_gecos, dir: p.pw_dir, shell: p.pw_shell, expire: 0,
+    }
+}
+static mut PASSWD: std::mem::MaybeUninit<Passwd> = std::mem::MaybeUninit::uninit();
+unsafe fn keep(p: *mut libc::passwd) -> *mut Passwd {
+    if p.is_null() {
+        return std::ptr::null_mut();
+    }
+    let slot = (&raw mut PASSWD) as *mut Passwd;
+    slot.write(passwd(&*p));
+    slot
+}
+pub unsafe extern "C" fn getpwnam(name: *const c_char) -> *mut Passwd {
+    keep(libc::getpwnam(name))
+}
+pub unsafe extern "C" fn getpwuid(uid: u32) -> *mut Passwd {
+    keep(libc::getpwuid(uid))
+}
+unsafe fn finish(r: c_int, native: &libc::passwd, found: *mut libc::passwd, out: *mut Passwd, result: *mut *mut Passwd) -> c_int {
+    *result = std::ptr::null_mut();
+    if !found.is_null() {
+        *out = passwd(native);
+        *result = out;
+    }
+    errno::returned(r)
+}
+pub unsafe extern "C" fn getpwnam_r(name: *const c_char, out: *mut Passwd, buffer: *mut c_char, len: usize, result: *mut *mut Passwd) -> c_int {
+    let (mut native, mut found) = (std::mem::zeroed(), std::ptr::null_mut());
+    let r = libc::getpwnam_r(name, &mut native, buffer, len, &mut found);
+    finish(r, &native, found, out, result)
+}
+pub unsafe extern "C" fn getpwuid_r(uid: u32, out: *mut Passwd, buffer: *mut c_char, len: usize, result: *mut *mut Passwd) -> c_int {
+    let (mut native, mut found) = (std::mem::zeroed(), std::ptr::null_mut());
+    let r = libc::getpwuid_r(uid, &mut native, buffer, len, &mut found);
+    finish(r, &native, found, out, result)
+}

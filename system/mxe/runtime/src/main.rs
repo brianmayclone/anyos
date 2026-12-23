@@ -1,0 +1,59 @@
+//! MXE host: loads a macOS program into this process and runs it.
+//!
+//! `mxe-host [--argv0 NAME] PROGRAM [ARGUMENT...]`
+//!
+//! `MXE_DEBUG=1` reports loaded images and missing functions.
+#![no_main]
+#![allow(clashing_extern_declarations, clippy::missing_safety_doc)]
+
+mod dyld;
+mod entry;
+mod sys;
+mod symbols;
+
+use std::ffi::{c_char, c_int, CStr, CString};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+static DEBUG: AtomicBool = AtomicBool::new(false);
+
+pub fn debug() -> bool {
+    DEBUG.load(Relaxed)
+}
+
+#[macro_export]
+macro_rules! debug {
+    ($($t:tt)*) => { if $crate::debug() { eprintln!("mxe: {}", format_args!($($t)*)); } };
+}
+
+/// Ends the process with a message for the user.
+pub fn fail(message: std::fmt::Arguments) -> ! {
+    eprintln!("mxe: {message}");
+    unsafe { libc::_exit(126) }
+}
+
+#[no_mangle]
+unsafe extern "C" fn main(argc: c_int, argv: *const *const c_char) -> c_int {
+    DEBUG.store(std::env::var_os("MXE_DEBUG").is_some(), Relaxed);
+    let mut args: Vec<&CStr> = (1..argc as usize).map(|i| CStr::from_ptr(*argv.add(i))).collect();
+    let mut argv0 = None;
+    if args.first().is_some_and(|a| *a == c"--argv0") && args.len() > 2 {
+        argv0 = Some(args[1]);
+        args.drain(..2);
+    }
+    let Some(&program) = args.first() else {
+        fail(format_args!("usage: mxe-host PROGRAM [ARGUMENT...]"))
+    };
+    let path = std::fs::canonicalize(std::path::Path::new(
+        program.to_str().unwrap_or_else(|_| fail(format_args!("program path is not UTF-8"))),
+    ))
+    .unwrap_or_else(|e| fail(format_args!("{}: {e}", program.to_string_lossy())));
+    let path = path.to_string_lossy().into_owned();
+    if let Some(name) = argv0 {
+        args[0] = name;
+    }
+    let args: Vec<CString> = args.into_iter().map(|a| a.to_owned()).collect();
+
+    sys::init();
+    let program = dyld::start(&path).unwrap_or_else(|e| fail(format_args!("{path}: {e}")));
+    entry::run(program, &path, args)
+}

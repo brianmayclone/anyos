@@ -1,0 +1,286 @@
+//! Signals. One native handler translates numbers and structures.
+use super::{errno, get, put};
+use std::ffi::{c_int, c_void};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::*};
+
+/// macOS number by Linux number, 0 when there is no counterpart.
+const MAC: [u8; 32] = [
+    0, 1, 2, 3, 4, 5, 6, 10, 8, 9, 30, 11, 31, 13, 14, 15, 0, 20, 19, 17, 18, 21, 22, 16, 24, 25,
+    26, 27, 28, 23, 0, 12,
+];
+
+pub fn to_mac(linux: c_int) -> c_int {
+    MAC.get(linux as usize).map_or(0, |&m| m as c_int)
+}
+pub fn to_linux(mac: c_int) -> Option<c_int> {
+    // SIGEMT and SIGINFO have no counterpart. Real-time signals stand in.
+    match mac {
+        0 => Some(0),
+        7 => Some(40),
+        29 => Some(41),
+        _ => MAC.iter().position(|&m| m as c_int == mac).map(|l| l as c_int),
+    }
+}
+fn number(linux: c_int) -> c_int {
+    match linux {
+        40 => 7,
+        41 => 29,
+        n => to_mac(n),
+    }
+}
+
+pub fn set_to_linux(mac: u32) -> libc::sigset_t {
+    unsafe {
+        let mut set = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        for n in (1..32).filter(|n| mac >> (n - 1) & 1 != 0) {
+            if let Some(l) = to_linux(n) {
+                libc::sigaddset(&mut set, l);
+            }
+        }
+        set
+    }
+}
+pub fn set_to_mac(linux: &libc::sigset_t) -> u32 {
+    (1..32)
+        .filter(|&n| to_linux(n).is_some_and(|l| unsafe { libc::sigismember(linux, l) } == 1))
+        .fold(0, |set, n| set | 1 << (n - 1))
+}
+
+struct Action {
+    handler: AtomicUsize,
+    mask: AtomicU32,
+    flags: AtomicU32,
+}
+static ACTIONS: [Action; 32] =
+    [const { Action { handler: AtomicUsize::new(0), mask: AtomicU32::new(0), flags: AtomicU32::new(0) } }; 32];
+
+const FLAGS: &[(u32, u32)] = &[
+    (0x1, libc::SA_ONSTACK as u32),
+    (0x2, libc::SA_RESTART as u32),
+    (0x4, libc::SA_RESETHAND as u32),
+    (0x8, libc::SA_NOCLDSTOP as u32),
+    (0x10, libc::SA_NODEFER as u32),
+    (0x20, libc::SA_NOCLDWAIT as u32),
+];
+const SIGINFO: u32 = 0x40;
+
+/// Register order of the macOS thread state and its Linux counterpart.
+const REGISTERS: [(usize, c_int); 18] = [
+    (0, libc::REG_RAX), (1, libc::REG_RBX), (2, libc::REG_RCX), (3, libc::REG_RDX),
+    (4, libc::REG_RDI), (5, libc::REG_RSI), (6, libc::REG_RBP), (7, libc::REG_RSP),
+    (8, libc::REG_R8), (9, libc::REG_R9), (10, libc::REG_R10), (11, libc::REG_R11),
+    (12, libc::REG_R12), (13, libc::REG_R13), (14, libc::REG_R14), (15, libc::REG_R15),
+    (16, libc::REG_RIP), (17, libc::REG_EFL),
+];
+
+unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
+    let signal = number(linux);
+    let action = &ACTIONS[signal as usize & 31];
+    let handler = action.handler.load(Acquire);
+    if handler <= 1 {
+        return;
+    }
+    let saved = *libc::__errno_location();
+    let context = &mut *(context as *mut libc::ucontext_t);
+
+    let mut mac_info = [0u64; 13];
+    let i = mac_info.as_mut_ptr() as *mut u8;
+    put(i, 0, signal);
+    let code = (*info).si_code;
+    let from_kernel = code > 0;
+    put(i, 8, if from_kernel { code } else { 0x10001 }); // SI_USER
+    match linux {
+        libc::SIGSEGV | libc::SIGBUS | libc::SIGILL | libc::SIGFPE | libc::SIGTRAP if from_kernel => {
+            put(i, 24, (*info).si_addr() as usize);
+        }
+        libc::SIGCHLD => {
+            put(i, 12, (*info).si_pid());
+            put(i, 16, (*info).si_uid());
+            put(i, 20, (*info).si_status());
+        }
+        _ => {
+            put(i, 12, (*info).si_pid());
+            put(i, 16, (*info).si_uid());
+        }
+    }
+
+    // Exception state (16 bytes), thread state, floating-point state.
+    let mut machine = [0u64; 2 + 21 + 66];
+    let m = machine.as_mut_ptr() as *mut u8;
+    let registers = &mut context.uc_mcontext.gregs;
+    put(m, 0, registers[libc::REG_TRAPNO as usize] as u16);
+    put(m, 4, registers[libc::REG_ERR as usize] as u32);
+    put(m, 8, registers[libc::REG_CR2 as usize]);
+    for (slot, register) in REGISTERS {
+        machine[2 + slot] = registers[register as usize] as u64;
+    }
+    machine[2 + 18] = 0x2b;
+    let mut user = [0u64; 8];
+    let u = user.as_mut_ptr() as *mut u8;
+    let mask = set_to_mac(&context.uc_sigmask);
+    put(u, 4, mask);
+    put(u, 8, context.uc_stack.ss_sp as usize);
+    put(u, 16, context.uc_stack.ss_size);
+    put(u, 40, std::mem::size_of_val(&machine));
+    put(u, 48, m as usize);
+
+    if action.flags.load(Relaxed) & SIGINFO != 0 {
+        let f: unsafe extern "C" fn(c_int, *mut u8, *mut u8) = std::mem::transmute(handler);
+        f(signal, i, u);
+        // The handler may continue somewhere else.
+        for (slot, register) in REGISTERS {
+            registers[register as usize] = std::ptr::read_volatile(&machine[2 + slot]) as i64;
+        }
+        let new_mask: u32 = std::ptr::read_volatile(u.add(4) as *const u32);
+        if new_mask != mask {
+            context.uc_sigmask = set_to_linux(new_mask);
+        }
+    } else {
+        let f: unsafe extern "C" fn(c_int) = std::mem::transmute(handler);
+        f(signal);
+    }
+    *libc::__errno_location() = saved;
+}
+
+pub unsafe extern "C" fn sigaction(signal: c_int, new: *const u8, old: *mut u8) -> c_int {
+    let Some(linux) = (1..32).contains(&signal).then(|| to_linux(signal)).flatten() else {
+        return errno::fail(libc::EINVAL);
+    };
+    let action = &ACTIONS[signal as usize];
+    let previous = (action.handler.load(Acquire), action.mask.load(Relaxed), action.flags.load(Relaxed));
+    let mut inherited = None;
+    if !old.is_null() && previous.0 == 0 {
+        // Ignored signals survive exec without appearing in the table.
+        let mut current: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(linux, std::ptr::null(), &mut current);
+        inherited = (current.sa_sigaction == libc::SIG_IGN).then_some(1);
+    }
+    if !new.is_null() {
+        let (handler, mask, flags): (usize, u32, u32) = (get(new, 0), get(new, 8), get(new, 12));
+        let mut native: libc::sigaction = std::mem::zeroed();
+        native.sa_mask = set_to_linux(mask);
+        native.sa_flags = super::bits(flags, FLAGS) as c_int;
+        native.sa_sigaction = match handler {
+            0 => libc::SIG_DFL,
+            1 => libc::SIG_IGN,
+            _ => {
+                native.sa_flags |= libc::SA_SIGINFO;
+                deliver as unsafe extern "C" fn(c_int, *mut libc::siginfo_t, *mut c_void) as usize
+            }
+        };
+        action.mask.store(mask, Relaxed);
+        action.flags.store(flags, Relaxed);
+        action.handler.store(handler, Release);
+        if libc::sigaction(linux, &native, std::ptr::null_mut()) != 0 {
+            action.handler.store(previous.0, Release);
+            return -1;
+        }
+    }
+    if !old.is_null() {
+        put(old, 0, inherited.unwrap_or(previous.0));
+        put(old, 8, previous.1);
+        put(old, 12, previous.2);
+    }
+    0
+}
+
+pub unsafe extern "C" fn signal(signal: c_int, handler: usize) -> usize {
+    let mut new = [0u8; 16];
+    let mut old = [0u8; 16];
+    put(new.as_mut_ptr(), 0, handler);
+    put(new.as_mut_ptr(), 12, 2u32); // SA_RESTART
+    if sigaction(signal, new.as_ptr(), old.as_mut_ptr()) != 0 { usize::MAX } else { get(old.as_ptr(), 0) }
+}
+
+unsafe fn change_mask(how: c_int, new: *const u32, old: *mut u32) -> c_int {
+    let how = match how {
+        1 => libc::SIG_BLOCK,
+        2 => libc::SIG_UNBLOCK,
+        _ => libc::SIG_SETMASK,
+    };
+    let set = (!new.is_null()).then(|| set_to_linux(*new));
+    let mut previous = std::mem::zeroed();
+    let r = libc::pthread_sigmask(how, set.as_ref().map_or(std::ptr::null(), |s| s), &mut previous);
+    if r == 0 && !old.is_null() {
+        *old = set_to_mac(&previous);
+    }
+    r
+}
+pub unsafe extern "C" fn pthread_sigmask(how: c_int, new: *const u32, old: *mut u32) -> c_int {
+    errno::returned(change_mask(how, new, old))
+}
+pub unsafe extern "C" fn sigprocmask(how: c_int, new: *const u32, old: *mut u32) -> c_int {
+    match change_mask(how, new, old) {
+        0 => 0,
+        e => errno::fail(e),
+    }
+}
+pub unsafe extern "C" fn sigsuspend(mask: *const u32) -> c_int {
+    libc::sigsuspend(&set_to_linux(*mask))
+}
+pub unsafe extern "C" fn sigpending(out: *mut u32) -> c_int {
+    let mut set = std::mem::zeroed();
+    let r = libc::sigpending(&mut set);
+    *out = set_to_mac(&set);
+    r
+}
+pub unsafe extern "C" fn sigwait(set: *const u32, out: *mut c_int) -> c_int {
+    let mut linux = 0;
+    let r = libc::sigwait(&set_to_linux(*set), &mut linux);
+    *out = number(linux);
+    errno::returned(r)
+}
+
+pub unsafe extern "C" fn sigemptyset(set: *mut u32) -> c_int {
+    *set = 0;
+    0
+}
+pub unsafe extern "C" fn sigfillset(set: *mut u32) -> c_int {
+    *set = !0;
+    0
+}
+fn bit(signal: c_int) -> Option<u32> {
+    (1..=32).contains(&signal).then(|| 1 << (signal - 1))
+}
+pub unsafe extern "C" fn sigaddset(set: *mut u32, signal: c_int) -> c_int {
+    bit(signal).map_or_else(|| errno::fail(libc::EINVAL), |b| { *set |= b; 0 })
+}
+pub unsafe extern "C" fn sigdelset(set: *mut u32, signal: c_int) -> c_int {
+    bit(signal).map_or_else(|| errno::fail(libc::EINVAL), |b| { *set &= !b; 0 })
+}
+pub unsafe extern "C" fn sigismember(set: *const u32, signal: c_int) -> c_int {
+    bit(signal).map_or_else(|| errno::fail(libc::EINVAL), |b| (*set & b != 0) as c_int)
+}
+
+/// `stack_t` is pointer, size, flags on macOS and pointer, flags, size here.
+pub unsafe extern "C" fn sigaltstack(new: *const u8, old: *mut u8) -> c_int {
+    const DISABLE: i32 = 4;
+    let stack = (!new.is_null()).then(|| {
+        let disable = get::<i32>(new, 16) & DISABLE != 0;
+        libc::stack_t {
+            ss_sp: get(new, 0),
+            ss_size: get(new, 8),
+            ss_flags: if disable { libc::SS_DISABLE } else { 0 },
+        }
+    });
+    let mut previous = std::mem::zeroed::<libc::stack_t>();
+    let r = libc::sigaltstack(stack.as_ref().map_or(std::ptr::null(), |s| s), &mut previous);
+    if r == 0 && !old.is_null() {
+        put(old, 0, previous.ss_sp);
+        put(old, 8, previous.ss_size);
+        let flags = if previous.ss_flags & libc::SS_DISABLE != 0 { DISABLE } else { 0 };
+        put(old, 16, flags | previous.ss_flags & 1);
+    }
+    r
+}
+
+pub unsafe extern "C" fn kill(pid: c_int, signal: c_int) -> c_int {
+    to_linux(signal).map_or_else(|| errno::fail(libc::EINVAL), |s| libc::kill(pid, s))
+}
+pub unsafe extern "C" fn killpg(group: c_int, signal: c_int) -> c_int {
+    to_linux(signal).map_or_else(|| errno::fail(libc::EINVAL), |s| libc::killpg(group, s))
+}
+pub unsafe extern "C" fn raise(signal: c_int) -> c_int {
+    to_linux(signal).map_or_else(|| errno::fail(libc::EINVAL), |s| libc::raise(s))
+}
