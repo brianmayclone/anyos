@@ -3548,7 +3548,9 @@ pub(crate) fn show_tooltip(st: &mut crate::AnyuiState, ctrl_id: ControlId) {
         st.controls[ti].base_mut().w = tip_w;
         st.controls[ti].base_mut().h = tip_h;
         st.controls[ti].base_mut().visible = true;
-        st.controls[ti].base_mut().mark_dirty();
+        // A new control is dirty from the start and would not ask for this.
+        st.controls[ti].base_mut().dirty = true;
+        st.needs_repaint = true;
     }
 }
 
