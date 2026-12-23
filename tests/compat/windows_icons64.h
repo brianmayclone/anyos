@@ -74,6 +74,14 @@ static int test_icons64(void) {
         icon(module, (const uint16_t *)304) || GetLastError() != 13 ||
         image(module, L"APPICON", 1, -1, 1, 0) || GetLastError() != 87)
         return 3;
+    // The icons of the system need no module
+    for (uintptr_t id = 32512; id <= 32518; ++id) {
+        uintptr_t stock = icon(0, (const uint16_t *)id), small = image(0, (const uint16_t *)id, 1, 16, 16, 0);
+        if (!stock || icon(0, (const uint16_t *)id) != stock || !small || small == stock || !destroy(small))
+            return 7;
+    }
+    if (icon(0, (const uint16_t *)32519))
+        return 8;
     uintptr_t own = image(module, L"PNGICON", 1, 48, 48, 0);
     uintptr_t duplicate = copy(own);
     if (!own || !duplicate || duplicate == own || copy(own | (1ull << 32)) ||

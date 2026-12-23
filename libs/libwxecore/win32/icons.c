@@ -603,7 +603,20 @@ static Icon *decode(const u8 *p, u32 n, u32 w, u32 h, u32 sw, u32 sh, int bitmap
     return decode_pixels(p, n, w, h, sw, sh, bitmap, bits_offset, NULL);
 }
 
+#include "stock_icons.h"
+
 static uintptr_t load(uintptr_t module, const u16 *key, u32 w, u32 h, u32 flags) {
+    uintptr_t stock = (uintptr_t)key;
+    if (!module && !(flags & ~0x8040u) && stock >= STOCK_FIRST && stock <= STOCK_LAST && w <= 256 && h <= 256) {
+        if (!w) w = GetSystemMetrics(11);
+        if (!h) h = GetSystemMetrics(12);
+        lock();
+        uintptr_t previous = (flags & 0x8000) ? shared(stock, w, h) : 0;
+        unlock();
+        if (previous) return previous;
+        Icon *icon = stock_icon((u32)stock, w, h);
+        return icon ? publish(icon, (flags & 0x8000) ? stock : 0) : 0;
+    }
     if (!module || (flags & ~0x8040u)) {
         SetLastError(50);
         return 0;
