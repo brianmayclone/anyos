@@ -161,11 +161,7 @@ impl Desktop {
                     return None;
                 }
                 if let Some(idx) = self.windows.iter().position(|w| w.id == window_id) {
-                    let shm_id = self.windows[idx].shm_id;
                     let app_tid = self.windows[idx].owner_tid;
-                    if shm_id > 0 {
-                        anyos_std::ipc::shm_unmap(shm_id);
-                    }
                     self.destroy_window(window_id);
                     let remaining = self
                         .windows

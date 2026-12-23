@@ -911,7 +911,12 @@ impl Desktop {
                 }
             }
             self.close_layer(idx);
-            self.windows.remove(idx);
+            // Leaving full screen above still reads the surface. Release it
+            // only now, also for the windows of a process that has ended.
+            let shm_id = self.windows.remove(idx).shm_id;
+            if shm_id != 0 && !self.windows.iter().any(|w| w.shm_id == shm_id) {
+                anyos_std::ipc::shm_unmap(shm_id);
+            }
             if self.dock_area.is_some_and(|(dock_id, _, _)| dock_id == id) {
                 self.dock_area = None;
                 self.publish_work_area();

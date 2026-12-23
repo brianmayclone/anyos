@@ -60,10 +60,13 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     shutil.copyfile(HERE / "linux_case_names.pl", opt / "linux_case_names.pl")
     subprocess.run(["cc", "-static", "-O2", HERE / "x11.c", "-lxcb", "-lXau",
                     "-lXdmcp", "-o", opt / "x11"], check=True)
+    subprocess.run(["cc", "-static", "-O2", HERE / "linux_x11_fullscreen.c", "-lxcb", "-lXau",
+                    "-lXdmcp", "-o", opt / "linux_x11_fullscreen"], check=True)
     for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
                 "linux_exec_shared", "linux_crash_wait", "linux_foreground", "linux_terminal_keys", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
                 "linux_wait_signal", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge",
                 "linux_blocking_socket", "linux_dual_stack", "linux_hard_link",
+                "linux_sysv", "linux_shared_files", "linux_release",
                 "linux_socket_names", "linux_many_sockets", "linux_fork_threads",
                 "linux_chown", "linux_record_lock", "linux_job_control", "linux_exit_threads"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
@@ -417,6 +420,10 @@ class Guest:
         out = self.wait(self.done)
         check(b"XCB_OK" in out and b"[ERROR]" not in out, "X11 client failed")
         time.sleep(.75)
+        out = self.command("lxe gui /opt/linux_x11_fullscreen")
+        check(b"x11-fullscreen: PASS" in out and b"Crash Report" not in out,
+              "closing a full-screen window failed")
+        time.sleep(.75)
 
         for platform, command, path in [
                 ("windows", "wxe run /system/bin/mosaic.exe", b"wxe/drive_c/mosaic.bmp"),
@@ -631,6 +638,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                       "only root gives files away")
                 check(b"linux_fork_threads: PASS" in guest.command("lxe run /opt/linux_fork_threads 4"),
                       "memory of a program with threads that forks")
+                for app in ("linux_sysv", "linux_shared_files", "linux_release"):
+                    check(b": PASS" in guest.command("lxe run /opt/" + app), app)
                 # The second boot also reads what the first one stored.
                 hard_links = ["check /var/tmp keep"] if reboot else ["run /var/tmp", "keep /var/tmp keep"]
                 for mode in hard_links:
