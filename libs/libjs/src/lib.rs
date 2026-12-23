@@ -1015,6 +1015,31 @@ b`.length, (function () { return `${arguments.length}${this.k}` }).call({ k: 'k'
     }
 
     #[test]
+    fn loop_heads_bind_the_variables_of_their_function() {
+        let mut engine = JsEngine::new();
+        engine.set_step_limit(1_000_000);
+        let result = engine.eval(
+            "(function () { var read = () => [k, v, w, u, d].join(); for (var k in { x: 1 }); for (var v of [4, 5]); \
+             for (var { w } of [{ w: 6 }]); for (var [u, d = 8] of [[7]]); return read() + '|' + [k, v, w, u, d].join(); })()",
+        );
+        assert_eq!(result.to_js_string(), "x,5,6,7,8|x,5,6,7,8");
+    }
+
+    #[test]
+    fn module_loop_heads_bind_module_variables() {
+        let mut engine = JsEngine::new();
+        engine.set_step_limit(1_000_000);
+        engine.register_module_source(
+            "./loops.js",
+            "for (var a = [], i = 0; i < 3; ++i) a[i] = i; for (var k in { x: 1 }); for (var v of [4, 5]); \
+             for (var { w } of [{ w: 6 }]); \
+             function read() { return [a.length, i, k, v, w].join(); } export { read, a as list };",
+        );
+        let result = engine.eval("var ns = __import__('./loops.js'); ns.read() + ns.list.length + typeof globalThis.a + typeof globalThis.k");
+        assert_eq!(result.to_js_string(), "3,3,x,5,63undefinedundefined");
+    }
+
+    #[test]
     fn module_static_imports_all_named_aliases_before_execution() {
         let mut engine = JsEngine::new();
         engine.register_module_source(

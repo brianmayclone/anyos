@@ -706,7 +706,7 @@ impl Compiler {
                 if let Some(init) = init {
                     match init.as_ref() {
                         ForInit::VarDecl { kind, decls } => {
-                            let is_global = *kind == VarKind::Var && self.is_global_scope();
+                            let is_global = *kind == VarKind::Var && self.top_level_bindings_global && self.is_global_scope();
                             let for_is_var = *kind == VarKind::Var;
                             if *kind != VarKind::Var && !is_global {
                                 let before = self.scope().locals.len() as u16;
@@ -1380,7 +1380,7 @@ impl Compiler {
                 if let Some(init) = init {
                     match init.as_ref() {
                         ForInit::VarDecl { kind, decls } => {
-                            let is_global = *kind == VarKind::Var && self.is_global_scope();
+                            let is_global = *kind == VarKind::Var && self.top_level_bindings_global && self.is_global_scope();
                             let for_is_var = *kind == VarKind::Var;
                             if *kind != VarKind::Var && !is_global {
                                 // Record slot indices before and after to find new let/const bindings.
@@ -2183,7 +2183,7 @@ impl Compiler {
         match left {
             ForInit::VarDecl { kind, decls } => {
                 if let Some(decl) = decls.first() {
-                    let is_global = *kind == VarKind::Var && self.is_global_scope();
+                    let is_global = *kind == VarKind::Var && self.top_level_bindings_global && self.is_global_scope();
                     let prev = self.binding_is_global;
                     self.binding_is_global = is_global;
                     if *kind != VarKind::Var {
@@ -2193,7 +2193,7 @@ impl Compiler {
                         Pattern::Ident(name) => {
                             let name_clone = name.clone();
                             if *kind == VarKind::Var {
-                                self.bind_ident(&name_clone);
+                                self.bind_ident_var(&name_clone);
                             } else if let Some(slot) =
                                 self.scope().resolve_local_at_current_depth(&name_clone)
                             {
@@ -2204,28 +2204,28 @@ impl Compiler {
                             }
                         }
                         Pattern::Array(elems) => {
-                            if *kind == VarKind::Var {
+                            if is_global {
                                 self.compile_array_destructure(elems);
                             } else {
                                 self.compile_array_destructure_into_existing(elems);
                             }
                         }
                         Pattern::Object(props) => {
-                            if *kind == VarKind::Var {
+                            if is_global {
                                 self.compile_object_destructure(props);
                             } else {
                                 self.compile_object_destructure_into_existing(props);
                             }
                         }
                         Pattern::Assign(inner, _) => {
-                            if *kind == VarKind::Var {
+                            if is_global {
                                 self.compile_pattern_binding(inner);
                             } else {
                                 self.compile_pattern_binding_existing(inner);
                             }
                         }
                         Pattern::Rest(inner) => {
-                            if *kind == VarKind::Var {
+                            if is_global {
                                 self.compile_pattern_binding(inner);
                             } else {
                                 self.compile_pattern_binding_existing(inner);
@@ -2338,7 +2338,7 @@ impl Compiler {
         match left {
             ForInit::VarDecl { kind, decls } => {
                 if let Some(decl) = decls.first() {
-                    let is_global = *kind == VarKind::Var && self.is_global_scope();
+                    let is_global = *kind == VarKind::Var && self.top_level_bindings_global && self.is_global_scope();
                     let prev = self.binding_is_global;
                     self.binding_is_global = is_global;
                     if *kind != VarKind::Var {
@@ -2348,7 +2348,7 @@ impl Compiler {
                         Pattern::Ident(name) => {
                             let name_clone = name.clone();
                             if *kind == VarKind::Var {
-                                self.bind_ident(&name_clone);
+                                self.bind_ident_var(&name_clone);
                             } else if let Some(slot) =
                                 self.scope().resolve_local_at_current_depth(&name_clone)
                             {
@@ -2359,28 +2359,28 @@ impl Compiler {
                             }
                         }
                         Pattern::Array(elems) => {
-                            if *kind == VarKind::Var {
+                            if is_global {
                                 self.compile_array_destructure(elems);
                             } else {
                                 self.compile_array_destructure_into_existing(elems);
                             }
                         }
                         Pattern::Object(props) => {
-                            if *kind == VarKind::Var {
+                            if is_global {
                                 self.compile_object_destructure(props);
                             } else {
                                 self.compile_object_destructure_into_existing(props);
                             }
                         }
                         Pattern::Assign(inner, _) => {
-                            if *kind == VarKind::Var {
+                            if is_global {
                                 self.compile_pattern_binding(inner);
                             } else {
                                 self.compile_pattern_binding_existing(inner);
                             }
                         }
                         Pattern::Rest(inner) => {
-                            if *kind == VarKind::Var {
+                            if is_global {
                                 self.compile_pattern_binding(inner);
                             } else {
                                 self.compile_pattern_binding_existing(inner);

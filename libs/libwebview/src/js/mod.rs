@@ -1351,6 +1351,60 @@ fn parse_quoted_js_string(bytes: &[u8], mut i: usize) -> Option<(String, usize)>
     None
 }
 
+/// The position after the string that starts at `i`.
+fn skip_quoted(bytes: &[u8], mut i: usize) -> usize {
+    let quote = bytes[i];
+    i += 1;
+    while i < bytes.len() && bytes[i] != quote {
+        i += if bytes[i] == b'\\' { 2 } else { 1 };
+    }
+    i + 1
+}
+
+/// Skip template text up to its end or into the next `${`.
+fn skip_template_text(bytes: &[u8], mut i: usize, templates: &mut Vec<usize>) -> usize {
+    while i < bytes.len() {
+        match bytes[i] {
+            b'`' => return i + 1,
+            b'$' if bytes.get(i + 1) == Some(&b'{') => {
+                templates.push(0);
+                return i + 2;
+            }
+            b'\\' => i += 2,
+            _ => i += 1,
+        }
+    }
+    i
+}
+
+/// Whether a slash follows something that cannot end an operand.
+fn regex_may_start(bytes: &[u8], i: usize) -> bool {
+    let Some(end) = bytes[..i].iter().rposition(|b| !b.is_ascii_whitespace()) else { return true };
+    if !is_ident_byte(bytes[end]) {
+        return !matches!(bytes[end], b')' | b']' | b'}' | b'"' | b'\'' | b'`');
+    }
+    let start = bytes[..end].iter().rposition(|b| !is_ident_byte(*b)).map_or(0, |at| at + 1);
+    matches!(&bytes[start..=end], b"return" | b"typeof" | b"case" | b"in" | b"of" | b"void" | b"delete" | b"else" | b"do"
+        | b"throw" | b"new" | b"instanceof" | b"yield" | b"await")
+}
+
+fn skip_regex(bytes: &[u8], start: usize) -> usize {
+    let (mut i, mut class) = (start + 1, false);
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 1,
+            b'[' => class = true,
+            b']' => class = false,
+            b'/' if !class => return i + 1,
+            // Not a regular expression after all.
+            b'\n' => return start + 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    start + 1
+}
+
 fn push_unique_spec(specs: &mut Vec<String>, spec: String) {
     if is_prefetchable_module_specifier(&spec) && !specs.iter().any(|s| s == &spec) {
         specs.push(spec);
@@ -1391,22 +1445,31 @@ pub fn extract_module_specifiers(source: &str) -> Vec<String> {
     let bytes = source.as_bytes();
     let mut specs = Vec::new();
     let mut i = 0usize;
+    // Open braces inside of every `${` that is not closed yet.
+    let mut templates: Vec<usize> = Vec::new();
     while i < bytes.len() {
         match bytes[i] {
-            b'\'' | b'"' | b'`' => {
-                let quote = bytes[i];
-                i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == b'\\' {
-                        i = i.saturating_add(2);
-                    } else if bytes[i] == quote {
-                        i += 1;
-                        break;
-                    } else {
-                        i += 1;
-                    }
+            b'\'' | b'"' => i = skip_quoted(bytes, i),
+            b'`' => i = skip_template_text(bytes, i + 1, &mut templates),
+            b'{' => {
+                if let Some(depth) = templates.last_mut() {
+                    *depth += 1;
                 }
+                i += 1;
             }
+            b'}' => match templates.last_mut() {
+                // The end of `${`: the text of the template goes on.
+                Some(0) => {
+                    templates.pop();
+                    i = skip_template_text(bytes, i + 1, &mut templates);
+                }
+                depth => {
+                    if let Some(depth) = depth {
+                        *depth -= 1;
+                    }
+                    i += 1;
+                }
+            },
             b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'/' => {
                 i += 2;
                 while i < bytes.len() && bytes[i] != b'\n' {
@@ -1420,6 +1483,7 @@ pub fn extract_module_specifiers(source: &str) -> Vec<String> {
                 }
                 i = core::cmp::min(i + 2, bytes.len());
             }
+            b'/' if regex_may_start(bytes, i) => i = skip_regex(bytes, i),
             b'i' if bytes_start_with(bytes, i, b"import")
                 && (i == 0 || !is_ident_byte(bytes[i - 1]))
                 && (i + 6 >= bytes.len() || !is_ident_byte(bytes[i + 6])) =>
@@ -6119,6 +6183,12 @@ mod tests {
             extract_vike_page_id_from_dom(&dom).as_deref(),
             Some("/src/frontend/pages/generated-module-pages/channel-1/focus")
         );
+    }
+
+    #[test]
+    fn imports_are_found_behind_regular_expressions_and_templates() {
+        let source = "a=b/2;c=/['\"`]/g.test(x);d=`q${e(`r${{f:1}.f}`)}import\"./no.js\"`;return/[/']/;import*as g from\"/yes.js\";h=`import'./never.js'`;import'./last.js'";
+        assert_eq!(super::extract_module_specifiers(source), ["/yes.js", "./last.js"]);
     }
 
     #[test]
