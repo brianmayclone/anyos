@@ -312,24 +312,9 @@ fn remap_readonly(r: &SyscallRegs) -> u64 {
     let Some(pd) = scheduler::current_thread_page_directory() else {
         return linux_err(EFAULT);
     };
-    let mut allowed = false;
-    crate::memory::vma::edit_maps(pd, |maps| {
-        allowed = [src, dst].iter().all(|&start| {
-            maps.regions.iter().any(|m| {
-                m.start <= start && m.end >= start + len && !m.shared
-                    && m.name.is_none() && m.prot == LINUX_PROT_READ as u8
-            })
-        }) && crate::memory::virtual_mem::exchange_readonly_pages(src, dst, len)
-    });
-    if !allowed {
+    if !super::memory::swap_readonly_pages(pd, src, dst, len) {
         crate::serial_verbose_println!("axe: denied readonly remap src={:#x} dst={:#x} len={:#x}",src,dst,len);
         return linux_err(EACCES);
-    }
-    // Flush stale translations on every CPU before releasing old frames.
-    if crate::memory::virtual_mem::pcid_enabled() {
-        crate::arch::x86::smp::tlb_shootdown_pcid(crate::memory::virtual_mem::current_pcid());
-    } else {
-        crate::arch::x86::smp::tlb_shootdown_full();
     }
     let result = linux_munmap(src, len);
     if linux_is_err(result) { result } else { dst }

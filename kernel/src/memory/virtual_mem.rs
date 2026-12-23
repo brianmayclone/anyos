@@ -2322,7 +2322,8 @@ pub(crate) fn exchange_readonly_pages(src: u64, dst: u64, len: u64) -> bool {
     }
     let saved = lock_page_table_mutation();
     let required = PAGE_PRESENT | PAGE_USER | page_nx_flag();
-    let forbidden = PAGE_WRITABLE | PAGE_HUGE | PTE_SHARED | PTE_COW | PTE_BORROWED;
+    // Pages shared since a fork may move: their count belongs to the frame.
+    let forbidden = PAGE_WRITABLE | PAGE_HUGE | PTE_SHARED | PTE_BORROWED | PTE_GUEST_RAM;
     let valid = [src, dst].iter().all(|&start| {
         (0..len).step_by(4096).all(|offset| {
             let pte = read_pte(VirtAddr::new(start + offset));

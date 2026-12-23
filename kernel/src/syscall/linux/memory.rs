@@ -602,6 +602,18 @@ pub(super) fn linux_mremap(
         return linux_err(EOPNOTSUPP);
     }
 
+    // Other threads may read the target while it is replaced. They must see
+    // the old or the new page, never an empty one in between.
+    #[cfg(target_arch = "x86_64")]
+    if fixed && new_aligned == old_aligned && old_aligned <= 65536
+        && handlers::helpers::is_user_range_accessible(new_addr, new_aligned)
+        && crate::task::scheduler::current_thread_page_directory()
+            .is_some_and(|pd| swap_readonly_pages(pd, old_addr, new_addr, old_aligned))
+    {
+        let ret = linux_munmap(old_addr, old_aligned);
+        return if linux_is_err(ret) { ret } else { new_addr };
+    }
+
     // An expanded shared file mapping must get *file* contents in its
     // tail. Anonymous zero pages here corrupt growing mmap users (SQLite).
     let shared_file = if crate::memory::vma::shared_files::any() {
@@ -752,6 +764,28 @@ pub(super) fn linux_mremap(
         target
     );
     target
+}
+
+/// Exchange two ranges of private read-only pages at once. The Android linker
+/// publishes its table for control flow checks this way, while other threads
+/// use it. False if the ranges are of another kind; nothing has changed then.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn swap_readonly_pages(pd: crate::memory::address::PhysAddr, src: u64, dst: u64, len: u64) -> bool {
+    use crate::memory::virtual_mem;
+    let mut swapped = false;
+    crate::memory::vma::edit_maps(pd, |maps| {
+        swapped = [src, dst].iter().all(|&start| {
+            maps.regions.iter().any(|m| {
+                m.start <= start && m.end >= start + len && !m.shared
+                    && m.name.is_none() && m.prot == LINUX_PROT_READ as u8
+            })
+        }) && virtual_mem::exchange_readonly_pages(src, dst, len)
+    });
+    // No CPU may use the old translations when the frames are released.
+    if swapped {
+        virtual_mem::flush_user_translations();
+    }
+    swapped
 }
 
 fn linux_mremap_shrink_in_place(
