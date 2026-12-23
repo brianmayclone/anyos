@@ -16,7 +16,8 @@ static void *worker(void *unused) {
 }
 
 int main(int argc, char **argv) {
-    enum { COUNT = 700 };
+    // The kernel stacks share the kernel heap, about 530 fit at present.
+    enum { COUNT = 500 };
     static pthread_t threads[COUNT];
     pthread_attr_t attr;
     seconds = argc > 1 ? atoi(argv[1]) : 1;
