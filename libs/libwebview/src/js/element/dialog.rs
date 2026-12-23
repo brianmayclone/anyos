@@ -9,6 +9,11 @@ pub(super) fn install(obj: &mut JsObject) {
     );
     obj.set("close".into(), native_fn("close", close));
     obj.set("returnValue".into(), JsValue::String(String::new().into()));
+    install_open(obj);
+}
+
+/// The `open` property of dialogs and `<details>` reflects the attribute.
+pub(super) fn install_open(obj: &mut JsObject) {
     obj.properties.insert(
         "open".into(),
         Property::accessor(

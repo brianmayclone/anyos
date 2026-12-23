@@ -88,12 +88,7 @@ fn lower_property_value_ast(property: &Property, value: &CssValueAst) -> CssValu
                             return CssValue::Var(var_name.raw.trim().into(), fallback);
                         }
                     }
-                    "calc" => {
-                        return parse_calc_value(&value.raw);
-                    }
-                    "min" => return parse_min_max_clamp_value(&value.raw, CssMathFunc::Min),
-                    "max" => return parse_min_max_clamp_value(&value.raw, CssMathFunc::Max),
-                    "clamp" => return parse_min_max_clamp_value(&value.raw, CssMathFunc::Clamp),
+                    _ if is_math_function(&lower) => return parse_value(property, &value.raw),
                     "rgb" | "rgba" | "hsl" | "hsla" | "hwb" | "lab" | "lch" | "oklab"
                     | "oklch" | "color" | "color-mix" | "light-dark" => {
                         if let Some(color) = try_parse_color(&value.raw) {

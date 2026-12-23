@@ -828,6 +828,14 @@ pub fn line_height(font_id: u16, size: u16) -> u32 {
     size as u32
 }
 
+/// Distance from the draw origin to the baseline, as drawing uses it.
+pub fn ascent(font_id: u16, size: u16) -> u32 {
+    let mut guard = ManagerLock::acquire();
+    let Some(ttf) = guard.manager().get_font_or_fallback(font_id) else { return size as u32 };
+    let upm = (ttf.units_per_em as u32).max(1);
+    (ttf.ascent.unsigned_abs() as u32 * size as u32 + upm / 2) / upm
+}
+
 /// Twice the distance from the draw origin to the centre of a capital.
 /// Use a stable reference so editing, accents and descenders never shift the baseline.
 pub fn caption_center(font_id: u16, size: u16) -> i32 {

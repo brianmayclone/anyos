@@ -329,6 +329,7 @@ fn rasterize_draw_cmd_basic(
             font_id,
             font_size,
             scale_x_percent,
+            letter_spacing,
             synthetic_bold,
             text,
         } => {
@@ -350,42 +351,52 @@ fn rasterize_draw_cmd_basic(
                     text
                 );
             }
-            if crate::is_ahem_font_id(*font_id) {
-                draw_ahem_string_buf(
-                    buf, stride, buf_h, draw_x, draw_y, *color, *font_size, text,
-                );
-            } else if *scale_x_percent != 100 {
-                draw_scaled_text_buf(
-                    buf,
-                    stride,
-                    buf_h,
-                    draw_x,
-                    draw_y,
-                    *color,
-                    *font_id,
-                    *font_size,
-                    *scale_x_percent,
-                    *synthetic_bold,
-                    text,
-                );
-            } else {
-                libfont_client::draw_string_buf(
-                    buf, stride, buf_h, draw_x, draw_y, *color, *font_id, *font_size, text,
-                );
-                if *synthetic_bold {
-                    for offset in 1..=synthetic_bold_passes(*font_size) {
-                        libfont_client::draw_string_buf(
-                            buf,
-                            stride,
-                            buf_h,
-                            draw_x + offset,
-                            draw_y,
-                            *color,
-                            *font_id,
-                            *font_size,
-                            text,
-                        );
+            let mut draw = |x: i32, text: &str| {
+                if crate::is_ahem_font_id(*font_id) {
+                    draw_ahem_string_buf(
+                        buf, stride, buf_h, x, draw_y, *color, *font_size, text,
+                    );
+                } else if *scale_x_percent != 100 {
+                    draw_scaled_text_buf(
+                        buf,
+                        stride,
+                        buf_h,
+                        x,
+                        draw_y,
+                        *color,
+                        *font_id,
+                        *font_size,
+                        *scale_x_percent,
+                        *synthetic_bold,
+                        text,
+                    );
+                } else {
+                    libfont_client::draw_string_buf(
+                        buf, stride, buf_h, x, draw_y, *color, *font_id, *font_size, text,
+                    );
+                    if *synthetic_bold {
+                        for offset in 1..=synthetic_bold_passes(*font_size) {
+                            libfont_client::draw_string_buf(
+                                buf,
+                                stride,
+                                buf_h,
+                                x + offset,
+                                draw_y,
+                                *color,
+                                *font_id,
+                                *font_size,
+                                text,
+                            );
+                        }
                     }
+                }
+            };
+            if *letter_spacing == 0 {
+                draw(draw_x, text);
+            } else {
+                for (at, c) in text.char_indices() {
+                    let x = draw_x + super::DisplayList::run_prefix_width(&cmd.kind, text, at);
+                    draw(x, c.encode_utf8(&mut [0; 4]));
                 }
             }
         }

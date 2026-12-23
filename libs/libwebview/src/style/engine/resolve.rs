@@ -290,6 +290,11 @@ fn resolve_styles_prepared_impl(
             if set_flags & SET_FONT_SIZE == 0 {
                 style.font_size = parent.font_size;
             }
+            // font-size: smaller
+            if matches!(dom.tag(id), Some(Tag::Sub | Tag::Sup | Tag::Small)) {
+                style.font_size = (parent.font_size * 5 + 3) / 6;
+                set_flags |= SET_FONT_SIZE;
+            }
             if set_flags & SET_COLOR == 0 {
                 style.color = parent.color;
             }
@@ -326,6 +331,17 @@ fn resolve_styles_prepared_impl(
             if set_flags & SET_OVERFLOW_WRAP == 0 {
                 style.overflow_wrap = parent.overflow_wrap;
             }
+        }
+
+        // Bullets of nested lists change with their depth.
+        if dom.tag(id) == Some(Tag::Ul) {
+            let mut depth = 0;
+            let mut above = parent;
+            while let Some(list) = above.filter(|_| depth < 2) {
+                depth += matches!(dom.tag(list), Some(Tag::Ul | Tag::Ol)) as i32;
+                above = dom.nodes[list].parent;
+            }
+            style.list_style = [ListStyle::Disc, ListStyle::Circle, ListStyle::Square][depth as usize];
         }
 
         // UA override: [hidden] → display:none (per HTML spec).
@@ -542,6 +558,10 @@ fn resolve_styles_prepared_impl(
             {
                 apply_visually_hidden_style(&mut style);
             }
+        }
+
+        if dom.is_closed_details_content(id) {
+            style.display = Display::None;
         }
 
         fn apply_visually_hidden_style(style: &mut ComputedStyle) {

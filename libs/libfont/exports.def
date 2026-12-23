@@ -11,3 +11,4 @@ EXPORTS
     font_set_subpixel
     font_caption_center
     font_probe_char
+    font_ascent

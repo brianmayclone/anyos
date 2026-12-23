@@ -101,8 +101,6 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
         // Inline semantic text elements
         Tag::Small => {
             s.display = Display::Inline;
-            s.font_size = 13;
-            flags |= SET_FONT_SIZE;
         }
         Tag::S | Tag::Del => {
             s.display = Display::Inline;
@@ -120,9 +118,11 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
             s.color = 0xFF000000;
             flags |= SET_COLOR;
         }
-        Tag::Sub
-        | Tag::Sup
-        | Tag::Kbd
+        Tag::Sub | Tag::Sup => {
+            s.display = Display::Inline;
+            s.vertical_align = if matches!(tag, Tag::Sub) { VerticalAlign::Sub } else { VerticalAlign::Super };
+        }
+        Tag::Kbd
         | Tag::Samp
         | Tag::Var
         | Tag::Abbr
@@ -149,7 +149,11 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
         // Details/Summary
         Tag::Details => {}
         Tag::Summary => {
-            s.display = Display::Block;
+            // The marker shows whether the parent is open.
+            s.display = Display::ListItem;
+            s.list_style = ListStyle::Disc;
+            s.list_style_position = ListStylePosition::Inside;
+            flags |= SET_LIST_STYLE | SET_LIST_STYLE_POS;
         }
         // Dialog
         Tag::Dialog => {

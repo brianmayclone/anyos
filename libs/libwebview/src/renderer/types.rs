@@ -172,6 +172,8 @@ pub(super) enum DrawKind {
         font_id: u32,
         font_size: u16,
         scale_x_percent: i32,
+        /// Hundredths of a pixel after each character.
+        letter_spacing: i32,
         synthetic_bold: bool,
         text: String,
     },

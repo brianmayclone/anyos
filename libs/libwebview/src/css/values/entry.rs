@@ -19,17 +19,10 @@ pub fn parse_value(property: &Property, value_str: &str) -> CssValue {
     if lower.contains("var(") {
         return CssValue::Keyword(String::from(s));
     }
-    if is_entire_css_function(&lower, "calc") {
-        return parse_calc_value(s);
-    }
-    if is_entire_css_function(&lower, "min") {
-        return parse_min_max_clamp_value(s, CssMathFunc::Min);
-    }
-    if is_entire_css_function(&lower, "max") {
-        return parse_min_max_clamp_value(s, CssMathFunc::Max);
-    }
-    if is_entire_css_function(&lower, "clamp") {
-        return parse_min_max_clamp_value(s, CssMathFunc::Clamp);
+    if let Some(open) = lower.find('(') {
+        if is_math_function(&lower[..open]) && (is_entire_css_function(&lower, &lower[..open]) || !lower.ends_with(')')) {
+            return parse_math_value(s);
+        }
     }
 
     if lower == "currentcolor" {

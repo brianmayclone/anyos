@@ -638,6 +638,22 @@ impl Dom {
     }
 
     /// Return the `Tag` of a node if it is an Element, `None` for Text nodes.
+    /// The first `<summary>` child of a `<details>` element controls it.
+    pub fn is_details_summary(&self, id: NodeId) -> bool {
+        self.tag(id) == Some(Tag::Summary)
+            && self.nodes[id].parent.is_some_and(|parent| {
+                self.tag(parent) == Some(Tag::Details)
+                    && self.nodes[parent].children.iter().find(|&&child| self.tag(child) == Some(Tag::Summary)) == Some(&id)
+            })
+    }
+
+    /// Whether the node belongs to the hidden part of a closed `<details>`.
+    pub fn is_closed_details_content(&self, id: NodeId) -> bool {
+        self.nodes[id].parent.is_some_and(|parent| {
+            self.tag(parent) == Some(Tag::Details) && self.attr(parent, "open").is_none()
+        }) && !self.is_details_summary(id)
+    }
+
     pub fn tag(&self, id: NodeId) -> Option<Tag> {
         match &self.nodes[id].node_type {
             NodeType::Element { tag, .. } => Some(*tag),

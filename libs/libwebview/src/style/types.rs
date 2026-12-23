@@ -770,6 +770,8 @@ pub struct ComputedStyle {
     pub mask_position_y: i32,
     pub mask_position_y_is_percent: bool,
     pub content: Option<String>,
+    /// The content before counters got their numbers.
+    pub(crate) content_template: Option<String>,
     pub content_url: Option<String>,
     pub object_fit: ObjectFit,
     pub object_position_x: i32,

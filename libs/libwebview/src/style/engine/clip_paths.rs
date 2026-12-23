@@ -50,8 +50,7 @@ fn pseudo_content_reads_literal_text_from_its_originating_element() {
 /// Handles:
 /// - Quoted strings: `"text"` or `'text'`
 /// - `none` / `normal` → (None, None)
-/// - `counter(name)` / `counter(name, style)` → encoded as `\x01COUNTER:name\x01` in text
-/// - `counters(name, sep)` → encoded as `\x01COUNTER:name\x01`
+/// - `counter()` and `counters()` → markers that `layout::counters` replaces
 /// - `url("...")` → (Some(""), Some(url))
 /// - Multi-value: `"(" counter(n) ")"` → concatenated result
 /// - Icon/unicode: `"\e900"` → kept as-is (Unicode escape)
@@ -119,22 +118,22 @@ fn parse_generated_content(raw: &str, host: Option<(&Dom, NodeId)>) -> (Option<S
             if pos < bytes.len() {
                 pos += 1;
             } // skip closing quote
-        } else if rest_starts_with_ci(bytes, pos, b"counter(") {
-            pos += 8;
-            let (name, new_pos) = read_counter_name(bytes, pos);
-            pos = new_pos;
-            result.push('\x01');
-            result.push_str("COUNTER:");
-            result.push_str(&name);
-            result.push('\x01');
-        } else if rest_starts_with_ci(bytes, pos, b"counters(") {
-            pos += 9;
-            let (name, new_pos) = read_counter_name(bytes, pos);
-            pos = new_pos;
-            result.push('\x01');
-            result.push_str("COUNTER:");
-            result.push_str(&name);
-            result.push('\x01');
+        } else if rest_starts_with_ci(bytes, pos, b"counter(") || rest_starts_with_ci(bytes, pos, b"counters(") {
+            let nested = !rest_starts_with_ci(bytes, pos, b"counter(");
+            pos += if nested { 9 } else { 8 };
+            let mut quote = None;
+            let len = s[pos..].find(|c: char| {
+                match quote {
+                    Some(open) if open == c => quote = None,
+                    None if matches!(c, '"' | '\'') => quote = Some(c),
+                    _ => {}
+                }
+                c == ')' && quote.is_none()
+            });
+            let Some(len) = len else { return (None, None) };
+            let Some(marker) = crate::layout::counters::marker(&s[pos..pos + len], nested) else { return (None, None) };
+            result.push_str(&marker);
+            pos += len + 1;
         } else if rest_starts_with_ci(bytes, pos, b"url(") {
             // url(...) inside multi-value content
             pos += 4;
@@ -278,35 +277,6 @@ fn rest_starts_with_ci(bytes: &[u8], pos: usize, prefix: &[u8]) -> bool {
         }
     }
     true
-}
-
-/// Read a counter name from bytes starting at `pos` (inside counter(...) after the `(`).
-/// Returns (name, new_pos) where new_pos is after the closing `)`.
-fn read_counter_name(bytes: &[u8], mut pos: usize) -> (String, usize) {
-    // Skip whitespace
-    while pos < bytes.len() && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
-        pos += 1;
-    }
-    let start = pos;
-    // Read until comma or closing paren
-    while pos < bytes.len() && bytes[pos] != b',' && bytes[pos] != b')' {
-        pos += 1;
-    }
-    let name = core::str::from_utf8(&bytes[start..pos])
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    // Skip past closing paren (and anything between comma and paren)
-    let mut depth = 1i32;
-    while pos < bytes.len() && depth > 0 {
-        if bytes[pos] == b'(' {
-            depth += 1;
-        } else if bytes[pos] == b')' {
-            depth -= 1;
-        }
-        pos += 1;
-    }
-    (name, pos)
 }
 
 /// Extract the URL from `url("...")` or `url(...)`.

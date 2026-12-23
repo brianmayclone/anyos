@@ -173,6 +173,12 @@ pub extern "C" fn font_line_height(_font_id: u32, size: u16) -> u32 {
 #[no_mangle]
 pub extern "C" fn font_set_subpixel(_enabled: u32) {}
 
+#[cfg(all(test, feature = "host"))]
+#[no_mangle]
+pub extern "C" fn font_ascent(_font_id: u32, size: u16) -> u32 {
+    size as u32 * 4 / 5
+}
+
 /// Detached JavaScript execution state.
 ///
 /// Surf can temporarily move this bundle to a background worker so large
@@ -3373,9 +3379,37 @@ impl WebView {
         self.set_video_click_activation(true);
         let allowed = self.dispatch_dom_event_and_apply(id, "click", &Self::mouse_data(x, y, scroll, false));
         self.set_video_click_activation(false);
+        if allowed && self.toggle_details(id) {
+            return false;
+        }
         // The click may have closed a modal. Default actions would then
         // re-hit the newly exposed page and activate an unrelated control.
         allowed && modal == self.dom_val.as_ref().and_then(dom::Dom::active_modal)
+    }
+
+    /// Open or close `<details>` when the click was on its summary, unless
+    /// something interactive inside the summary handles the click.
+    fn toggle_details(&mut self, mut id: usize) -> bool {
+        use dom::Tag;
+        let Some(dom) = self.dom_val.as_mut() else { return false };
+        while !dom.is_details_summary(id) {
+            if matches!(dom.tag(id), Some(Tag::A | Tag::Button | Tag::Input | Tag::Select | Tag::Textarea | Tag::Label)) {
+                return false;
+            }
+            let Some(parent) = dom.nodes.get(id).and_then(|node| node.parent) else { return false };
+            id = parent;
+        }
+        let Some(details) = dom.nodes[id].parent else { return false };
+        if let dom::NodeType::Element { attrs, .. } = &mut dom.nodes[details].node_type {
+            let before = attrs.len();
+            attrs.retain(|attr| attr.name != "open");
+            if attrs.len() == before {
+                attrs.push(dom::Attr { name: String::from("open"), value: String::new() });
+            }
+        }
+        self.relayout();
+        self.dispatch_dom_event_and_apply(details, "toggle", &js::EventData::None);
+        true
     }
 
     /// Find the topmost DOM node hit on a tile canvas control.
@@ -6628,6 +6662,10 @@ impl WebView {
         // so transition detection compares the base styles next time.
         self.prev_styles = Arc::clone(&styles);
 
+        // The first pass styles only the start of the page, whose numbers do
+        // not depend on what follows.
+        layout::counters::resolve(d, &styles, &mut pseudo_styles);
+
         // Keep the computed styles that were actually resolved, even for a
         // budgeted first pass. Unresolved slots are display:none placeholders,
         // so cache length by itself does not imply a complete cascade.
@@ -8464,4 +8502,25 @@ fn link_completion_order_does_not_change_style_precedence() {
     view.relayout();
     let (_, _, w, h) = view.node_bounds(target).unwrap();
     assert_eq!((w, h), (180, 40));
+}
+
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn details_open_and_close_with_their_summary() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html(
+        "<style>body{margin:0}</style><details id=d><summary id=s>More</summary><p id=p>Text</p>loose</details>\
+         <script>d.addEventListener('toggle',()=>document.title='open='+d.open)</script>",
+    );
+    let node = |view: &WebView, name: &str| {
+        let dom = view.dom().unwrap();
+        (0..dom.nodes.len()).find(|&id| dom.attr(id, "id") == Some(name)).unwrap()
+    };
+    let (summary, content) = (node(&view, "s"), node(&view, "p"));
+    view.relayout();
+    assert!(view.node_bounds(content).is_none());
+    view.dispatch_click(Some(summary), 30, 5, 0);
+    assert!(view.node_bounds(content).is_some());
+    view.dispatch_click(Some(summary), 30, 5, 0);
+    assert!(view.node_bounds(content).is_none());
 }

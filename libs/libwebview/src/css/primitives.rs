@@ -203,15 +203,7 @@ fn parse_int(s: &str) -> Option<i32> {
 }
 
 fn to_ascii_lower(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for &b in s.as_bytes() {
-        if b >= b'A' && b <= b'Z' {
-            out.push((b + 32) as char);
-        } else {
-            out.push(b as char);
-        }
-    }
-    out
+    s.to_ascii_lowercase()
 }
 
 pub fn try_parse_color_pub(s: &str) -> Option<u32> {

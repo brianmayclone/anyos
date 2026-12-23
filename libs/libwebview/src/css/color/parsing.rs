@@ -217,9 +217,10 @@ fn strip_css_comments(s: &str) -> String {
                 i += 1;
                 continue;
             }
-            out.push(bytes[i] as char);
+            let end = (i + 1..).find(|&end| s.is_char_boundary(end)).unwrap_or(bytes.len());
+            out.push_str(&s[i..end]);
             inserted_sep = false;
-            i += 1;
+            i = end;
         }
     }
     out

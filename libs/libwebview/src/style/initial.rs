@@ -185,6 +185,7 @@ pub(super) fn default_style() -> ComputedStyle {
         clip_path: ClipPathVal::None,
         clip_rect: None,
         content_url: None,
+        content_template: None,
         counter_reset: None,
         counter_increment: None,
         width_pct: None,

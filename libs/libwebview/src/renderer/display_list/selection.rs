@@ -41,18 +41,19 @@ enum Edge {
 
 impl DisplayList {
     /// Width of the first `chars` characters of a text run in document pixels.
-    fn run_prefix_width(kind: &DrawKind, text: &str, byte_end: usize) -> i32 {
-        let DrawKind::Text { font_id, font_size, scale_x_percent, .. } = kind else { return 0 };
+    pub(crate) fn run_prefix_width(kind: &DrawKind, text: &str, byte_end: usize) -> i32 {
+        let DrawKind::Text { font_id, font_size, scale_x_percent, letter_spacing, .. } = kind else { return 0 };
         let prefix = &text[..byte_end];
+        let extent = crate::layout::letter_spacing_extent(*letter_spacing, prefix);
         if crate::is_ahem_font_id(*font_id) {
-            return prefix.chars().count() as i32 * (*font_size).max(1) as i32;
+            return prefix.chars().count() as i32 * (*font_size).max(1) as i32 + extent;
         }
         let (w, _) = libfont_client::measure(*font_id, *font_size, prefix);
         let mut w = w as i32;
         if *scale_x_percent != 100 {
             w = w * *scale_x_percent / 100;
         }
-        w
+        w + extent
     }
 
     /// Byte offset in `text` of the character boundary nearest to `rel_x`.

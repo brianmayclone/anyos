@@ -208,6 +208,7 @@ fn parse_font_face_block(block: &str) -> Option<FontFaceRule> {
     let mut weight = 400u32;
     let mut italic = false;
     let mut display = FontDisplay::Auto;
+    let mut partial = false;
 
     for decl in parse_declaration_list_ast(block) {
         match decl.name.to_ascii_lowercase().as_str() {
@@ -224,20 +225,17 @@ fn parse_font_face_block(block: &str) -> Option<FontFaceRule> {
                 src_url = select_font_src_url(&decl.value.raw);
             }
             "font-weight" => {
-                weight = match decl.value.raw.trim() {
-                    "bold" | "700" => 700,
-                    "normal" | "400" => 400,
-                    "100" => 100,
-                    "200" => 200,
-                    "300" => 300,
-                    "500" => 500,
-                    "600" => 600,
-                    "800" => 800,
-                    "900" => 900,
-                    _ => 400,
-                };
+                // A variable font names the first and last weight it has.
+                let mut bounds = decl.value.raw.split_ascii_whitespace().filter_map(|word| match word {
+                    "normal" => Some(400),
+                    "bold" => Some(700),
+                    _ => word.parse::<f32>().ok().map(|weight| weight as u32),
+                });
+                let low = bounds.next().unwrap_or(400);
+                weight = 400.clamp(low, bounds.next().unwrap_or(low).max(low));
             }
-            "font-style" => italic = decl.value.raw.trim() == "italic",
+            "font-style" => italic = decl.value.raw.trim_start().starts_with(['i', 'o']),
+            "unicode-range" => partial = !covers_latin(&decl.value.raw),
             "font-display" => {
                 display = match decl.value.raw.trim() {
                     "block" => FontDisplay::Block,
@@ -260,6 +258,40 @@ fn parse_font_face_block(block: &str) -> Option<FontFaceRule> {
             weight,
             italic,
             display,
+            partial,
         })
     }
+}
+
+/// Whether a `unicode-range` has the letter `a`.
+fn covers_latin(ranges: &str) -> bool {
+    ranges.split(',').any(|range| {
+        let range = range.trim().to_ascii_lowercase();
+        let Some(range) = range.strip_prefix("u+") else { return false };
+        let (low, high) = range.split_once('-').unwrap_or((range, range));
+        let number = |text: &str, wild| u32::from_str_radix(&text.trim().replace('?', wild), 16).ok();
+        number(low, "0").zip(number(high, "f")).is_some_and(|(low, high)| (low..=high).contains(&('a' as u32)))
+    })
+}
+
+/// Fonts come in files for one script each. One file per style is in use, so
+/// take the one with Latin letters, whatever the order.
+fn drop_partial_faces(faces: &mut Vec<FontFaceRule>) {
+    let key = |face: &FontFaceRule| (face.family.to_ascii_lowercase(), face.weight, face.italic);
+    let whole: Vec<_> = faces.iter().filter(|face| !face.partial).map(key).collect();
+    faces.retain(|face| !face.partial || !whole.contains(&key(face)));
+}
+
+#[test]
+fn latin_font_files_win_over_other_scripts() {
+    let face = |range: &str, file: &str, weight: &str| {
+        alloc::format!("@font-face{{font-family:X;font-weight:{weight};src:url({file});unicode-range:{range}}}")
+    };
+    let sheet = parse_stylesheet(&[
+        face("U+0460-052F,U+1C80", "cyrillic", "100 900"),
+        face("U+00??,U+131", "latin", "100 900"),
+        face("U+E000-F8FF", "icons", "700"),
+    ].concat());
+    let files: Vec<_> = sheet.font_faces.iter().map(|face| (face.src_url.as_str(), face.weight)).collect();
+    assert_eq!(files, [("latin", 400), ("icons", 700)]);
 }

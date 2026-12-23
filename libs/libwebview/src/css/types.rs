@@ -31,6 +31,8 @@ pub struct FontFaceRule {
     pub weight: u32,
     pub italic: bool,
     pub display: FontDisplay,
+    /// `unicode-range` leaves out the basic Latin letters.
+    pub(crate) partial: bool,
 }
 
 #[derive(Clone)]

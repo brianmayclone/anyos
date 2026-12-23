@@ -93,6 +93,9 @@ fn fingerprint(dom: &Dom, id: NodeId, features: &AttrRecalcFeatures) -> Fingerpr
     if dom.modal_dialogs.contains(&id) {
         own = mix(own, 3);
     }
+    if dom.is_closed_details_content(id) {
+        own = mix(own, 5);
+    }
     // The parent's child list decides :empty here and the position of each
     // child in `place_children`. A textarea also reads its own text.
     let textarea = matches!(node.node_type, NodeType::Element { tag: Tag::Textarea, .. });

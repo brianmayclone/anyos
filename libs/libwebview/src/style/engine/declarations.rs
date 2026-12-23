@@ -80,11 +80,19 @@ pub fn apply_declaration(
     parent_fs: i32,
     root_fs: i32,
 ) {
+    // Relative to the parent's font size for font-size itself, and to the
+    // element's own for everything else (CSS Values §6.1.1).
+    let parent_fs = if matches!(decl.property, Property::FontSize) { parent_fs } else { style.font_size };
     let resolved;
     let decl = if let CssValue::ViewportMath(raw) = &decl.value {
+        let basis = crate::css::MathBasis {
+            viewport: super::lengths::viewport(),
+            font_size: parent_fs,
+            root_font_size: root_fs,
+        };
         resolved = Declaration {
             property: decl.property.clone(),
-            value: crate::css::resolve_viewport_math(raw, super::lengths::viewport()),
+            value: crate::css::resolve_math(raw, basis),
             important: decl.important,
         };
         &resolved
@@ -98,9 +106,6 @@ pub fn apply_declaration(
         Property::BlockSize if style.writing_mode.is_vertical() => &Property::Width,
         _ => &decl.property,
     };
-    // Relative to the parent's font size for font-size itself, and to the
-    // element's own for everything else (CSS Values §6.1.1).
-    let parent_fs = if matches!(property, Property::FontSize) { parent_fs } else { style.font_size };
     match *property {
         Property::Display => {
             style.legacy_box = matches!(&decl.value, CssValue::Keyword(k)
@@ -1350,6 +1355,8 @@ pub fn apply_declaration(
                     "super" => VerticalAlign::Super,
                     _ => style.vertical_align,
                 };
+            } else if let CssValue::Percentage(pct) = decl.value {
+                style.vertical_align = VerticalAlign::Length(style.line_height * pct / 10000);
             } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                 style.vertical_align = VerticalAlign::Length(px);
             }
@@ -1372,7 +1379,7 @@ pub fn apply_declaration(
                 if kw == "normal" {
                     style.letter_spacing = 0;
                 }
-            } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
+            } else if let Some(px) = resolve_fine_length(&decl.value, parent_fs, root_fs) {
                 style.letter_spacing = px;
             }
         }
@@ -1648,11 +1655,13 @@ pub fn apply_declaration(
         Property::Content => {
             if matches!(decl.value, CssValue::None) {
                 style.content = Option::None;
+                style.content_template = Option::None;
                 style.content_url = Option::None;
             } else if let CssValue::Keyword(ref kw) = decl.value {
                 // Use the full content value parser for proper multi-value handling.
                 let (text, url) = parse_content_value(kw.as_str());
                 style.content = text;
+                style.content_template = Option::None;
                 style.content_url = url;
             }
         }

@@ -650,7 +650,7 @@ fn scripts_scroll_the_page_and_hear_about_it() {
     assert_eq!(page.take_page_scroll_request(), None);
     for (script, expected) in [
         ("p.scrollIntoView()", 500), ("p.scrollIntoView(false)", 300), ("p.scrollIntoView({block:'center'})", 400),
-        ("location.hash='#a%20b'", 500), ("location.hash='old'", 602), ("location.hash='top'", 0),
+        ("location.hash='#a%20b'", 500), ("location.hash='old'", 601), ("location.hash='top'", 0),
         ("document.documentElement.scrollTop=70", 70),
     ] {
         page.execute_js(&[script.into()]);

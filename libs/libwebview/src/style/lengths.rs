@@ -50,6 +50,16 @@ pub(super) fn resolve_length(val: &CssValue, parent_fs: i32, root_fs: i32) -> Op
     }
 }
 
+/// Like `resolve_length`, in hundredths of a pixel.
+pub(super) fn resolve_fine_length(val: &CssValue, font_size: i32, root_fs: i32) -> Option<i32> {
+    match val {
+        CssValue::Length(v, Unit::Px) | CssValue::Calc(v, _) => Some(*v),
+        CssValue::Length(v, Unit::Em) => Some(v * font_size),
+        CssValue::Length(v, Unit::Rem) => Some(v * root_fs),
+        _ => resolve_length(val, font_size, root_fs).map(|px| px * 100),
+    }
+}
+
 fn resolve_margin_calc(calc: (i32, i32), containing_width: i32) -> i32 {
     calc.0 / 100 + (containing_width as i64 * calc.1 as i64 / 10000) as i32
 }

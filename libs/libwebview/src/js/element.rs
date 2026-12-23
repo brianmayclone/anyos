@@ -809,6 +809,7 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
     // The muted attribute supplies the initial state. Script may subsequently
     // unmute playback without removing that attribute.
     if tag_name == "DIALOG" { dialog::install(&mut obj); }
+    if tag_name == "DETAILS" { dialog::install_open(&mut obj); }
     if matches!(tag_name.as_str(), "VIDEO" | "AUDIO") {
         install_reflected_accessors(&mut obj, &["loop"]);
         super::media::install_volume(&mut obj, !read_attribute(vm, node_id, "muted").is_null());
@@ -1018,7 +1019,7 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
 fn has_template(tag_name: &str) -> bool {
     !matches!(
         tag_name,
-        "TEMPLATE" | "DIALOG" | "VIDEO" | "AUDIO" | "FORM" | "CANVAS" | "STYLE" | "LINK" | "IFRAME"
+        "TEMPLATE" | "DIALOG" | "DETAILS" | "VIDEO" | "AUDIO" | "FORM" | "CANVAS" | "STYLE" | "LINK" | "IFRAME"
     )
 }
 

@@ -9,6 +9,7 @@
 //!   - `inline`: Inline/text layout, form element fragments
 //!   - `form`: Form field position collection
 
+pub(crate) mod counters;
 pub mod block;
 pub mod flex;
 pub mod form;
@@ -202,7 +203,12 @@ pub struct LayoutBox {
     pub mask_position_y: i32,
     pub mask_position_y_is_percent: bool,
     /// Letter spacing (px).
+    /// Extra advance after each character, in hundredths of a pixel.
     pub letter_spacing: i32,
+    /// How far `vertical-align` raises an inline fragment.
+    pub(crate) baseline_shift: i32,
+    /// Distance from the top of a line to its baseline.
+    pub(crate) baseline: i32,
     /// Z-index for stacking context.
     pub z_index: i32,
     /// Whether z-index is `auto` (no explicit integer set).
@@ -670,6 +676,8 @@ impl LayoutBox {
             mask_position_y_is_percent: true,
             // Letter spacing
             letter_spacing: 0,
+            baseline_shift: 0,
+            baseline: 0,
             z_index: 0,
             z_index_auto: true,
             creates_stacking_context: false,
@@ -857,6 +865,11 @@ pub(super) fn list_marker_for(
     style: &ComputedStyle,
     ordinal: Option<u32>,
 ) -> Option<String> {
+    if dom.is_details_summary(node_id) {
+        let open = dom.get(node_id).parent.is_some_and(|parent| dom.attr(parent, "open").is_some());
+        return (style.display == Display::ListItem && style.list_style != ListStyle::None)
+            .then(|| String::from(if open { "\u{25BC}" } else { "\u{25B6}" }));
+    }
     if dom.tag(node_id) != Some(Tag::Li) {
         return None;
     }
@@ -1167,6 +1180,26 @@ pub(super) fn is_ascii_ws(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r')
 }
 
+/// What `letter-spacing` adds to the width of a text.
+pub(crate) fn letter_spacing_extent(spacing: i32, text: &str) -> i32 {
+    if spacing == 0 {
+        return 0;
+    }
+    (spacing * text.chars().count() as i32 + 50).div_euclid(100)
+}
+
+/// Height and distance from the top to the baseline of a text run.
+fn font_metrics(font_size: i32, custom_font_id: u32, bold: bool, italic: bool) -> (i32, i32) {
+    let font_id = resolve_font_id(custom_font_id, bold, italic);
+    let size = font_size.max(1);
+    if crate::is_ahem_font_id(font_id) {
+        return (size, (size * 4 + 2) / 5);
+    }
+    let height = libfont_client::line_height(font_id, size as u16) as i32;
+    let ascent = libfont_client::ascent(font_id, size as u16).map_or(height * 4 / 5, |ascent| ascent as i32);
+    (height, ascent)
+}
+
 pub(super) fn measure_collapsed_text_width(
     text: &str,
     font_size: i32,
@@ -1201,10 +1234,10 @@ pub(super) fn measure_collapsed_text_width(
 
         if let Ok(word) = core::str::from_utf8(&bytes[start..i]) {
             let (ww, _) = measure_text(word, font_size, custom_font_id, bold, italic);
-            let letter_extra = letter_spacing * (word.len().max(1) as i32 - 1).max(0);
+            let letter_extra = letter_spacing_extent(letter_spacing, word);
             if words > 0 {
                 let (sw, _) = measure_text(" ", font_size, custom_font_id, bold, italic);
-                width += sw + word_spacing;
+                width += sw + word_spacing + letter_spacing_extent(letter_spacing, " ");
             }
             width += ww + letter_extra;
             words += 1;
@@ -1370,200 +1403,6 @@ pub(super) fn intrinsic_form_control_width(
 }
 
 // ---------------------------------------------------------------------------
-// CSS Counter resolution
-// ---------------------------------------------------------------------------
-
-/// Resolved counter values for each DOM node.
-/// `values[node_id]` is a Vec of `(counter_name, value)` pairs giving the
-/// counter values that are "current" when that node's content is rendered.
-pub struct CounterValues {
-    pub per_node: Vec<Vec<(String, i32)>>,
-}
-
-impl CounterValues {
-    pub fn empty(count: usize) -> Self {
-        let mut per_node = Vec::with_capacity(count);
-        for _ in 0..count {
-            per_node.push(Vec::new());
-        }
-        CounterValues { per_node }
-    }
-
-    pub fn get(&self, node_id: NodeId, name: &str) -> i32 {
-        if node_id >= self.per_node.len() {
-            return 0;
-        }
-        for &(ref n, v) in self.per_node[node_id].iter().rev() {
-            if n.as_str() == name {
-                return v;
-            }
-        }
-        0
-    }
-}
-
-/// Walk the DOM in document order (pre-order) to compute CSS counter values.
-/// Each node's counter values reflect the state AFTER counter-reset / counter-increment
-/// of that node have been applied.
-pub fn compute_counter_values(dom: &Dom, styles: &[ComputedStyle]) -> CounterValues {
-    compute_counter_values_budgeted(dom, styles, None)
-}
-
-pub fn compute_counter_values_budgeted(
-    dom: &Dom,
-    styles: &[ComputedStyle],
-    node_limit: Option<usize>,
-) -> CounterValues {
-    let n = dom.nodes.len();
-    let tracked = node_limit.unwrap_or(n).min(n);
-    let mut cv = CounterValues::empty(tracked);
-    // Current counter state: list of (name, value). Most recent entry wins.
-    let mut state: Vec<(String, i32)> = Vec::new();
-    walk_counters(dom, styles, 0, &mut state, &mut cv, node_limit);
-    cv
-}
-
-fn walk_counters(
-    dom: &Dom,
-    styles: &[ComputedStyle],
-    node_id: NodeId,
-    state: &mut Vec<(String, i32)>,
-    cv: &mut CounterValues,
-    node_limit: Option<usize>,
-) {
-    if node_limit.map(|limit| node_id >= limit).unwrap_or(false) {
-        return;
-    }
-    if node_id < styles.len() {
-        let style = &styles[node_id];
-
-        // counter-reset: creates/resets counters in current scope
-        if let Some(ref cr) = style.counter_reset {
-            // Format: "name1 [value1] name2 [value2] ..."
-            let parts: Vec<&str> = cr.split_whitespace().collect();
-            let mut i = 0;
-            while i < parts.len() {
-                let name = parts[i].to_ascii_lowercase();
-                let val = if i + 1 < parts.len() {
-                    parts[i + 1].parse::<i32>().unwrap_or(0)
-                } else {
-                    0
-                };
-                // Find and update existing entry, or add new one
-                let mut found = false;
-                for entry in state.iter_mut().rev() {
-                    if entry.0 == name {
-                        entry.1 = val;
-                        found = true;
-                        break;
-                    }
-                }
-                if !found {
-                    state.push((name, val));
-                }
-                i += if i + 1 < parts.len() && parts[i + 1].parse::<i32>().is_ok() {
-                    2
-                } else {
-                    1
-                };
-            }
-        }
-
-        // counter-increment: increments counters
-        if let Some(ref ci) = style.counter_increment {
-            let parts: Vec<&str> = ci.split_whitespace().collect();
-            let mut i = 0;
-            while i < parts.len() {
-                let name = parts[i].to_ascii_lowercase();
-                let inc = if i + 1 < parts.len() {
-                    parts[i + 1].parse::<i32>().unwrap_or(1)
-                } else {
-                    1
-                };
-                let mut found = false;
-                for entry in state.iter_mut().rev() {
-                    if entry.0 == name {
-                        entry.1 += inc;
-                        found = true;
-                        break;
-                    }
-                }
-                if !found {
-                    state.push((name, inc));
-                }
-                i += if i + 1 < parts.len() && parts[i + 1].parse::<i32>().is_ok() {
-                    2
-                } else {
-                    1
-                };
-            }
-        }
-
-        // Record current state snapshot for this node
-        if node_id < cv.per_node.len() {
-            cv.per_node[node_id] = state.clone();
-        }
-    }
-
-    for &child in &dom.get(node_id).children {
-        walk_counters(dom, styles, child, state, cv, node_limit);
-    }
-}
-
-/// Resolve `\x01COUNTER:name\x01` markers in a content string using counter values.
-pub fn resolve_counters_in_content(text: &str, node_id: NodeId, cv: &CounterValues) -> String {
-    if !text.contains('\x01') {
-        return String::from(text);
-    }
-    let mut out = String::with_capacity(text.len() + 4);
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\x01' {
-            i += 1;
-            let start = i;
-            while i < bytes.len() && bytes[i] != b'\x01' {
-                i += 1;
-            }
-            let marker = core::str::from_utf8(&bytes[start..i]).unwrap_or("");
-            if let Some(name) = marker.strip_prefix("COUNTER:") {
-                let val = cv.get(node_id, name);
-                // Format as decimal
-                let mut num = val;
-                if num == 0 {
-                    out.push('0');
-                } else {
-                    let neg = num < 0;
-                    if neg {
-                        num = -num;
-                    }
-                    let mut digits = [0u8; 12];
-                    let mut d = 0;
-                    while num > 0 {
-                        digits[d] = (num % 10) as u8 + b'0';
-                        num /= 10;
-                        d += 1;
-                    }
-                    if neg {
-                        out.push('-');
-                    }
-                    for k in (0..d).rev() {
-                        out.push(digits[k] as char);
-                    }
-                }
-            }
-            if i < bytes.len() {
-                i += 1;
-            } // skip closing \x01
-        } else {
-            out.push(bytes[i] as char);
-            i += 1;
-        }
-    }
-    out
-}
-
-// ---------------------------------------------------------------------------
 // Main entry point
 // ---------------------------------------------------------------------------
 
@@ -1612,28 +1451,7 @@ pub fn layout_with_budget(
         crate::debug_heap_pos()
     );
 
-    // Counter()/pseudo-content resolution is surprisingly expensive on large
-    // pages because it snapshots counter state per node. For the staged first
-    // render we intentionally skip this pre-pass and accept that some list
-    // markers/generated content may finalize a little later once the deferred
-    // full layout catches up.
-    if style_budget_nodes.is_none() {
-        let mut counters = None;
-        for entries in [&mut pseudo.before, &mut pseudo.after] {
-            for (id, slot) in entries.iter_mut().enumerate() {
-                let Some(style) = slot else { continue };
-                let Some(text) = style.content.as_deref().filter(|s| s.contains('\x01')) else {
-                    continue;
-                };
-                // A document without counter() references needs no DOM walk
-                // or per-node snapshots of the counter state.
-                let cv = counters
-                    .get_or_insert_with(|| compute_counter_values_budgeted(dom, styles, None));
-                let resolved = resolve_counters_in_content(text, id, cv);
-                alloc::sync::Arc::make_mut(style).content = Some(resolved);
-            }
-        }
-    }
+    counters::resolve(dom, styles, pseudo);
 
     pseudo.check_generated_boxes(dom);
 

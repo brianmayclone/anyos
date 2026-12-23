@@ -143,6 +143,7 @@ extern "C" {
         len: u32,
     );
     fn font_line_height(font_id: u32, size: u16) -> u32;
+    fn font_ascent(font_id: u32, size: u16) -> u32;
     fn font_set_subpixel(enabled: u32);
 }
 
@@ -249,4 +250,18 @@ pub fn probe_char(font_id: u32) -> Option<char> {
     #[cfg(feature = "host")]
     let probe = unsafe { font_probe_char(font_id) };
     char::from_u32(probe)
+}
+
+/// Distance from the draw origin to the baseline. None with older system
+/// libraries, which lack this export.
+pub fn ascent(font_id: u32, size: u16) -> Option<u32> {
+    #[cfg(not(feature = "host"))]
+    let ascent = {
+        let raw = dynlink::dl_sym(&lib()._handle, "font_ascent")?;
+        let ascent: extern "C" fn(u32, u16) -> u32 = unsafe { core::mem::transmute(raw) };
+        ascent(font_id, size)
+    };
+    #[cfg(feature = "host")]
+    let ascent = unsafe { font_ascent(font_id, size) };
+    Some(ascent)
 }

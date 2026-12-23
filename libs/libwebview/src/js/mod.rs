@@ -9354,7 +9354,7 @@ fn computed_style_to_decl(
         },
         Property::FlexGrow => CssValue::Number(s.flex_grow),
         Property::FlexShrink => CssValue::Number(s.flex_shrink),
-        Property::LetterSpacing => CssValue::Length(s.letter_spacing * 100, Unit::Px),
+        Property::LetterSpacing => CssValue::Length(s.letter_spacing, Unit::Px),
         Property::WordSpacing => CssValue::Length(s.word_spacing * 100, Unit::Px),
         Property::TextIndent => CssValue::Length(s.text_indent * 100, Unit::Px),
         Property::RowGap => CssValue::Length(s.row_gap * 100, Unit::Px),

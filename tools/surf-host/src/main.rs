@@ -3486,8 +3486,13 @@ fn resolve_css_resource_urls(css: &str, css_url: &str) -> String {
     let mut i = 0usize;
     while i < bytes.len() {
         if !rest_starts_with_ci(bytes, i, b"url(") {
-            out.push(bytes[i] as char);
+            // Copy whole runs so that text outside ASCII stays intact.
+            let run = i;
             i += 1;
+            while i < bytes.len() && !rest_starts_with_ci(bytes, i, b"url(") {
+                i += 1;
+            }
+            out.push_str(&css[run..i]);
             continue;
         }
 
@@ -3528,10 +3533,11 @@ fn resolve_css_resource_urls(css: &str, css_url: &str) -> String {
                 i += 1;
             }
         }
+        let rest = i;
         while i < bytes.len() && bytes[i] != b')' {
-            out.push(bytes[i] as char);
             i += 1;
         }
+        out.push_str(&css[rest..i]);
         if i < bytes.len() {
             out.push(')');
             i += 1;
@@ -4168,6 +4174,11 @@ fn debug_dump_named_styles(wv: &libwebview::WebView, dom: &libwebview::dom::Dom)
     }
 }
 
+/// Only a few fonts are fetched here, so begin with those most text uses.
+fn common_face_first((_, _, weight, italic): &(String, String, u32, bool)) -> (bool, u32) {
+    (*italic, if *weight == 700 { 50 } else { weight.abs_diff(400) })
+}
+
 /// Load all external resources by walking the parsed DOM tree.
 /// This mirrors the logic in apps/surf/src/resources.rs.
 fn load_resources(
@@ -4275,11 +4286,12 @@ fn load_resources(
 
                 if load_web_fonts {
                     // @font-face rules from this stylesheet
-                    let font_faces: Vec<_> = wv
+                    let mut font_faces: Vec<_> = wv
                         .last_stylesheet_font_faces()
                         .iter()
                         .map(|ff| (ff.family.clone(), ff.src_url.clone(), ff.weight, ff.italic))
                         .collect();
+                    font_faces.sort_by_key(common_face_first);
                     for (family, src, weight, italic) in &font_faces {
                         if src.is_empty() {
                             continue;
@@ -4351,11 +4363,12 @@ fn load_resources(
 
     // 2. @font-face from inline <style> blocks
     if load_web_fonts {
-        let font_faces: Vec<_> = wv
+        let mut font_faces: Vec<_> = wv
             .all_font_faces()
             .iter()
             .map(|ff| (ff.family.clone(), ff.src_url.clone(), ff.weight, ff.italic))
             .collect();
+        font_faces.sort_by_key(common_face_first);
         for (family, src, weight, italic) in &font_faces {
             if src.is_empty() {
                 continue;

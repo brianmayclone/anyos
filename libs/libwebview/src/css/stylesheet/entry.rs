@@ -30,6 +30,7 @@ pub fn parse_stylesheet(css: &str) -> Stylesheet {
         font_faces: Vec::new(),
     };
     lower_ast_items(&ast.items, &Surroundings::default(), &mut sheet);
+    drop_partial_faces(&mut sheet.font_faces);
     crate::debug_surf!(
         "[css] parse_stylesheet done: {} rules, {} @media, {} @keyframes, {} imports",
         sheet.rules.len(),

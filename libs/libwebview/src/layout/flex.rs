@@ -6,14 +6,14 @@ use alloc::vec::Vec;
 use crate::dom::{Dom, NodeId, NodeType, Tag};
 use crate::style::{
     AlignContent, AlignItems, BoxSizing, ComputedStyle, Display, FlexDirection, FlexWrap,
-    JustifyContent, Position, PseudoStyles,
+    JustifyContent, Position, PseudoStyles, WhiteSpace,
 };
 use crate::ImageCache;
 
 use super::block::{
     build_block, build_block_with_forced_outer_height, build_block_with_forced_outer_width,
 };
-use super::LayoutBox;
+use super::{BoxType, LayoutBox};
 
 struct FlexItem {
     node_id: NodeId,
@@ -109,10 +109,54 @@ fn resolve_align(container_align: AlignItems, child_style: &ComputedStyle) -> Al
     child_style.align_self.unwrap_or(container_align)
 }
 
+/// Lay out text directly inside a flex container as its anonymous block item.
+fn anonymous_text(
+    dom: &Dom,
+    styles: &[ComputedStyle],
+    pseudo: &PseudoStyles,
+    id: NodeId,
+    width: i32,
+    images: &ImageCache,
+    parent: &ComputedStyle,
+    viewport_w: i32,
+) -> LayoutBox {
+    let mut bx = LayoutBox::new(None, BoxType::Anonymous);
+    let lines = super::inline::layout_inline_content(
+        dom, styles, pseudo, &[id], width, 0, images, parent.text_align, parent.line_height, viewport_w,
+    );
+    for mut line in lines {
+        line.y = bx.height;
+        bx.height += line.height;
+        bx.children.push(line);
+    }
+    bx.width = width;
+    bx
+}
+
+/// Width of a text that only breaks where it must.
+fn text_max_content(
+    dom: &Dom,
+    styles: &[ComputedStyle],
+    pseudo: &PseudoStyles,
+    id: NodeId,
+    images: &ImageCache,
+    viewport_w: i32,
+) -> i32 {
+    let st = &styles[id];
+    super::inline::layout_inline_content(
+        dom, styles, pseudo, &[id], 1_000_000, 0, images, crate::style::TextAlignVal::Left, st.line_height, viewport_w,
+    )
+    .iter()
+    .flat_map(|line| &line.children)
+    .map(|run| run.x + run.width)
+    .max()
+    .unwrap_or(0)
+}
+
 fn flex_item_baseline(style: &ComputedStyle, bx: &LayoutBox, is_row: bool) -> i32 {
     let font_baseline = style.font_size.max(1) * 4 / 5;
     if is_row {
-        font_baseline.max(0)
+        super::inline::first_baseline(bx).unwrap_or(font_baseline).max(0)
     } else {
         let size = bx.width.max(0);
         font_baseline.max(0).min(size)
@@ -293,6 +337,9 @@ pub(super) fn measure_max_content(
         let measured = super::trim_leading_ascii_ws(text);
         if measured.is_empty() {
             return 0;
+        }
+        if matches!(st.white_space, WhiteSpace::Pre | WhiteSpace::PreWrap) {
+            return text_max_content(dom, styles, pseudo, node_id, images, viewport_w);
         }
         let fs = st.font_size.max(1);
         let bold = matches!(st.font_weight, crate::style::FontWeight::Bold);
@@ -711,24 +758,12 @@ pub fn layout_flex(
                 item.cross_base = 0;
                 continue;
             }
-            let (tw, th) = super::measure_text(
-                trimmed,
-                parent_font_size,
-                parent_custom_font_id,
-                parent_bold,
-                false,
-            );
-            let mut text_box = super::LayoutBox::new_text(
-                String::from(trimmed),
-                parent_font_size,
-                parent_bold,
-                false,
-                parent_color,
-            );
-            text_box.custom_font_id = parent_custom_font_id;
-            let measured_h = th.max(parent_font_size);
-            text_box.width = tw;
-            text_box.height = measured_h;
+            let max_content = text_max_content(dom, styles, pseudo, item.node_id, images, viewport_w);
+            let stretched = !is_row && matches!(align, AlignItems::Stretch);
+            let width = if stretched { available_width } else { max_content.min(available_width) }.max(1);
+            let text_box = anonymous_text(dom, styles, pseudo, item.node_id, width, images, parent_style, viewport_w);
+            let measured_h = text_box.height;
+            let tw = if stretched { width } else { max_content };
             if is_row {
                 item.main_base = tw;
                 item.cross_base = measured_h;
@@ -1168,8 +1203,13 @@ pub fn layout_flex(
                 // max-content base, or when Phase 1 didn't cache a layout.
                 if matches!(dom.get(items[i].node_id).node_type, NodeType::Text(_)) {
                     // Anonymous flex text has no child nodes for build_block to
-                    // traverse. Preserve its measured run and cross-axis metrics.
+                    // traverse. A shrunk run wraps like any other text.
                     if is_row {
+                        if existing.width != item_main {
+                            existing = anonymous_text(
+                                dom, styles, pseudo, items[i].node_id, item_main.max(1), images, parent_style, viewport_w,
+                            );
+                        }
                         existing.width = item_main.max(0);
                     } else {
                         existing.height = item_main.max(0);
@@ -1296,7 +1336,9 @@ pub fn layout_flex(
                 child_box.width + child_box.margin.left + child_box.margin.right
             };
 
-            if item_cross > cross_max {
+            // A definite size of a single line container is the size of its
+            // line; taller items overflow it (Flexbox section 9.4, step 8).
+            if item_cross > cross_max && !(single_line && is_row && definite_cross.is_some()) {
                 cross_max = item_cross;
             }
             items[i].layout = Some(child_box);
@@ -1405,8 +1447,8 @@ pub fn layout_flex(
                 let item_h = child_box.height + child_box.margin.top + child_box.margin.bottom;
                 let cross_offset = match item_align {
                     AlignItems::FlexStart => 0,
-                    AlignItems::FlexEnd => (cross_max - item_h).max(0),
-                    AlignItems::Center => (cross_max - item_h).max(0) / 2,
+                    AlignItems::FlexEnd => cross_max - item_h,
+                    AlignItems::Center => (cross_max - item_h).div_euclid(2),
                     AlignItems::Stretch => {
                         if no_explicit_h {
                             let stretched_h =

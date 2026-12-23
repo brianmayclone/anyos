@@ -654,15 +654,20 @@ fn translate_component_from_value(
     }
 }
 
+/// A length or percentage inside a longer value.
+fn parse_length_value(text: &str, font_size: i32, root_font_size: i32) -> CssValue {
+    match crate::css::parse_value(&Property::Width, text) {
+        CssValue::ViewportMath(text) => {
+            let viewport = super::lengths::viewport();
+            crate::css::resolve_math(&text, crate::css::MathBasis { viewport, font_size, root_font_size })
+        }
+        value => value,
+    }
+}
+
 fn translate_component_from_str(s: &str, parent_fs: i32, root_fs: i32) -> Option<(i32, i32)> {
-    let lower = s.trim().to_ascii_lowercase();
-    if lower.starts_with("calc(")
-        || lower.starts_with("min(")
-        || lower.starts_with("max(")
-        || lower.starts_with("clamp(")
-    {
-        let parsed = crate::css::parse_value(&Property::Width, s);
-        translate_component_from_value(&parsed, parent_fs, root_fs)
+    if s.contains('(') {
+        translate_component_from_value(&parse_length_value(s, parent_fs, root_fs), parent_fs, root_fs)
     } else {
         Some(parse_transform_translate_component(s, parent_fs))
     }
@@ -804,9 +809,7 @@ mod declaration_tests {
 
     #[test]
     fn calc_preserves_nested_function_parentheses() {
-        let resolved = crate::css::parse_value(
-            &Property::Width,
-            "calc(100% - 0px - env(safe-area-inset-left) - env(safe-area-inset-right))",
+        let resolved = crate::css::parse_value(&Property::Width, "calc(100% - 0px - env(safe-area-inset-left) - env(safe-area-inset-right))",
         );
         assert!(matches!(resolved, CssValue::Percentage(10000)));
     }

@@ -158,6 +158,12 @@ pub extern "C" fn font_line_height(font_id: u32, size: u16) -> u32 {
     font_manager::line_height(font_id as u16, size)
 }
 
+/// Distance from the draw origin to the baseline.
+#[no_mangle]
+pub extern "C" fn font_ascent(font_id: u32, size: u16) -> u32 {
+    font_manager::ascent(font_id as u16, size)
+}
+
 /// Override subpixel rendering: 1 = enable, 0 = disable.
 #[no_mangle]
 pub extern "C" fn font_set_subpixel(enabled: u32) {

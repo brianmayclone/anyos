@@ -312,7 +312,12 @@ fn keyword_media_feature(name: &str, value: &str) -> Option<MediaExpr> {
 
 fn parse_media_length(value: &str) -> Option<f32> {
     if value.contains('(') {
-        return eval_media_calc(value).map(|px| px as f32);
+        // Font relative units refer to the initial font size.
+        let basis = MathBasis { viewport: (0, 0), font_size: 16, root_font_size: 16 };
+        return match resolve_math(value, basis) {
+            CssValue::Length(px, Unit::Px) => Some(px as f32 / 100.0),
+            _ => None,
+        };
     }
     let digits = value.trim_start_matches(['-', '+']);
     let number = parse_float_px(digits)?;
@@ -320,7 +325,6 @@ fn parse_media_length(value: &str) -> Option<f32> {
     let unit = digits.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
     let scale = match unit {
         "px" => 1.0,
-        // Font relative units refer to the initial font size.
         "rem" | "em" => 16.0,
         "ch" | "ex" => 8.0,
         "in" => 96.0,

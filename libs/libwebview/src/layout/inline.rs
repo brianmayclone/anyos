@@ -37,6 +37,7 @@ fn generated_text_metrics(
         Some(cache) => cache.measure(text, size, font, bold, italic),
         None => super::measure_text(text, size, font, bold, italic),
     };
+    let width = width + super::letter_spacing_extent(ps.letter_spacing, text);
     let (_, right, _, left) = resolve_margins(ps, available);
     Some((width, height, font, left, right))
 }
@@ -486,6 +487,157 @@ fn inline_replaced_fragment_metrics(bx: &LayoutBox) -> (i32, i32) {
     )
 }
 
+/// The invisible text every line starts with: font and `line-height` of the
+/// block (CSS Inline Layout 3, section 5.4.1).
+struct Strut {
+    font_size: i32,
+    ascent: i32,
+    descent: i32,
+    /// Extent of the line above and below the baseline.
+    above: i32,
+    below: i32,
+}
+
+impl Strut {
+    fn new(style: Option<&ComputedStyle>, line_height: i32) -> Self {
+        let (font_size, height, ascent) = style.map_or((16, 19, 15), |style| {
+            let (bold, italic) = (is_bold(style), is_italic(style));
+            let font = style.font_family.as_ref()
+                .and_then(|family| crate::lookup_web_font_variant(family, bold, italic))
+                .unwrap_or(0);
+            let size = font_size_px(style);
+            let (height, ascent) = super::font_metrics(size, font, bold, italic);
+            (size, height, ascent)
+        });
+        let above = ascent + (line_height - height).div_euclid(2);
+        Self { font_size, ascent, descent: height - ascent, above, below: line_height - above }
+    }
+}
+
+/// How far `vertical-align` raises an inline element above its parent.
+fn inline_shift(style: &ComputedStyle, parent: Option<&ComputedStyle>) -> i32 {
+    let size = parent.map_or(16, font_size_px);
+    match style.vertical_align {
+        VerticalAlign::Sub => -(size / 5),
+        VerticalAlign::Super => size / 3,
+        VerticalAlign::Length(offset) => offset,
+        // The middle of the box moves to half the x-height of the parent.
+        VerticalAlign::Middle => size / 4 - font_size_px(style) * 3 / 10,
+        _ => 0,
+    }
+}
+
+/// Baseline of the first line in a block, from its top border edge.
+pub(super) fn first_baseline(bx: &LayoutBox) -> Option<i32> {
+    bx.children.iter().filter(|child| !child.is_out_of_flow).find_map(|child| {
+        if matches!(child.box_type, BoxType::LineBox) {
+            return (child.height > 0).then_some(child.y + child.baseline);
+        }
+        first_baseline(child).map(|baseline| child.y + baseline)
+    })
+}
+
+/// Baseline of the last line in a block, from its top border edge.
+fn last_baseline(bx: &LayoutBox) -> Option<i32> {
+    bx.children.iter().rev().filter(|child| !child.is_out_of_flow).find_map(|child| {
+        if matches!(child.box_type, BoxType::LineBox) {
+            return (child.height > 0).then_some(child.y + child.baseline);
+        }
+        last_baseline(child).map(|baseline| child.y + baseline)
+    })
+}
+
+/// Set the height of a line and the vertical position of its fragments.
+/// `advances` has the height that each fragment takes in the line.
+fn finish_line(line: &mut LayoutBox, advances: &mut Vec<i32>, line_h: i32, strut: &Strut, styles: &[ComputedStyle]) {
+    trim_trailing_collapsible_spaces(line);
+    // Lines consisting entirely of zero-height content, such as collapsed
+    // overflow:hidden blocks, stay empty.
+    if line_h <= 0 {
+        for child in &mut line.children {
+            child.y -= inline_baseline_height(child);
+        }
+        line.height = 0;
+        advances.clear();
+        return;
+    }
+    let mut above = strut.above;
+    let mut below = strut.below;
+    // Extent above the baseline; None aligns with an edge of the line.
+    let mut places: Vec<Option<i32>> = Vec::with_capacity(line.children.len());
+    let mut edges = 0;
+    for (child, &advance) in line.children.iter().zip(advances.iter()) {
+        let atomic = child.text.is_none() || child.form_field.is_some();
+        let align = child.node_id.filter(|_| atomic).and_then(|id| styles.get(id)).map(|style| style.vertical_align);
+        let up = if !atomic {
+            let (height, ascent) =
+                super::font_metrics(child.font_size, child.custom_font_id, child.bold, child.italic);
+            ascent + (advance - height).div_euclid(2)
+        } else {
+            let own = match align {
+                Some(VerticalAlign::Top | VerticalAlign::Bottom) => {
+                    edges = edges.max(advance);
+                    places.push(None);
+                    continue;
+                }
+                Some(VerticalAlign::Middle) => advance / 2 + strut.font_size / 4,
+                Some(VerticalAlign::TextTop) => strut.ascent,
+                Some(VerticalAlign::TextBottom) => advance - strut.descent,
+                align => {
+                    let baseline = if matches!(child.box_type, BoxType::InlineBlock) && !child.overflow_hidden {
+                        last_baseline(child).map(|baseline| child.margin.top + baseline)
+                    } else {
+                        control_baseline(child)
+                    };
+                    baseline.unwrap_or(advance) + match align {
+                        Some(VerticalAlign::Sub) => -(strut.font_size / 5),
+                        Some(VerticalAlign::Super) => strut.font_size / 3,
+                        Some(VerticalAlign::Length(offset)) => offset,
+                        _ => 0,
+                    }
+                }
+            };
+            own
+        } + child.baseline_shift;
+        if advance > 0 && !child.is_out_of_flow {
+            above = above.max(up);
+            below = below.max(advance - up);
+        }
+        places.push(Some(up));
+    }
+    below = below.max(edges - above);
+    let height = (above + below).max(0);
+    for ((child, &advance), place) in line.children.iter_mut().zip(advances.iter()).zip(places) {
+        if child.text.is_some() && child.form_field.is_none() {
+            let (font_height, _) =
+                super::font_metrics(child.font_size, child.custom_font_id, child.bold, child.italic);
+            child.y += above - place.unwrap_or(0) + (advance - font_height).div_euclid(2);
+            continue;
+        }
+        child.y += match place {
+            Some(up) => above - up,
+            None if child.node_id.and_then(|id| styles.get(id))
+                .is_some_and(|style| matches!(style.vertical_align, VerticalAlign::Bottom)) => height - advance,
+            None => 0,
+        };
+    }
+    line.height = height;
+    line.baseline = above;
+    advances.clear();
+}
+
+/// Single-line controls line up with the text they show.
+fn control_baseline(bx: &LayoutBox) -> Option<i32> {
+    use FormFieldKind::*;
+    match bx.form_field {
+        Some(TextInput | Password | Submit | ButtonEl) => {
+            let (height, ascent) = super::font_metrics(bx.font_size, bx.custom_font_id, bx.bold, bx.italic);
+            Some(bx.margin.top + (bx.height - height) / 2 + ascent)
+        }
+        _ => None,
+    }
+}
+
 fn inline_baseline_height(bx: &LayoutBox) -> i32 {
     if bx.image_src.is_some() || bx.form_field.is_some() {
         return (bx.margin.top + bx.height + bx.margin.bottom).max(0);
@@ -590,6 +742,11 @@ pub fn layout_inline_content_with_pseudo(
     let mut line = LayoutBox::new(None, BoxType::LineBox);
     line.x = start_x;
     line.width = available_width;
+    let strut = Strut::new(
+        child_ids.first().and_then(|&id| dom.get(id).parent).and_then(|id| styles.get(id)).or(before_ps).or(after_ps),
+        line_height,
+    );
+    let mut advances: Vec<i32> = Vec::new();
     // Apply text-indent to the first line
     let mut line_x = text_indent;
     let mut line_h: i32 = 0;
@@ -622,12 +779,7 @@ pub fn layout_inline_content_with_pseudo(
         let interrupts_flow =
             frag.breaks_after && matches!(frag.layout_box.box_type, BoxType::InlineBlock);
         if (interrupts_flow || is_oof_block_like) && !line.children.is_empty() {
-            trim_trailing_collapsible_spaces(&mut line);
-            line.height = if line_h > 0 {
-                line_h.max(line_height)
-            } else {
-                0
-            };
+            finish_line(&mut line, &mut advances, line_h, &strut, styles);
             lines.push(line);
             line = LayoutBox::new(None, BoxType::LineBox);
             line.x = start_x;
@@ -664,12 +816,7 @@ pub fn layout_inline_content_with_pseudo(
             && line_x + fw > available_width + INLINE_WRAP_EPSILON_PX
             && !line.children.is_empty()
         {
-            trim_trailing_collapsible_spaces(&mut line);
-            line.height = if line_h > 0 {
-                line_h.max(line_height)
-            } else {
-                0
-            };
+            finish_line(&mut line, &mut advances, line_h, &strut, styles);
             lines.push(line);
             line = LayoutBox::new(None, BoxType::LineBox);
             line.x = start_x;
@@ -710,18 +857,14 @@ pub fn layout_inline_content_with_pseudo(
         }
 
         line.children.push(child);
+        advances.push(fh);
 
         if frag.breaks_after {
             // Use line_h when > 0; do NOT apply a minimum height for lines that
             // consist entirely of zero-height content (e.g. a collapsed
             // overflow:hidden block).  Applying line_height.max(16) here would
             // give phantom height to every collapsed dropdown in the page.
-            trim_trailing_collapsible_spaces(&mut line);
-            line.height = if line_h > 0 {
-                line_h.max(line_height)
-            } else {
-                0
-            };
+            finish_line(&mut line, &mut advances, line_h, &strut, styles);
             lines.push(line);
             line = LayoutBox::new(None, BoxType::LineBox);
             line.x = start_x;
@@ -741,12 +884,7 @@ pub fn layout_inline_content_with_pseudo(
     if !line.children.is_empty() {
         // Same rule as in breaks_after: zero-height-only content produces a 0-height
         // line box (e.g. a trailing whitespace-only text node inside an inline element).
-        trim_trailing_collapsible_spaces(&mut line);
-        line.height = if line_h > 0 {
-            line_h.max(line_height)
-        } else {
-            0
-        };
+        finish_line(&mut line, &mut advances, line_h, &strut, styles);
         lines.push(line);
     }
 
@@ -812,48 +950,6 @@ pub fn layout_inline_content_with_pseudo(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-
-    // 4. Vertical-align children inside each line.
-    for ln in &mut lines {
-        if !matches!(ln.box_type, BoxType::LineBox) {
-            continue;
-        }
-        let lh = ln.height;
-        for child in &mut ln.children {
-            // Default: align to the inline baseline. Replaced elements use the
-            // bottom of their content box as baseline, not the bottom of the
-            // border box, so padding/border below the content does not pull the
-            // visible image upward.
-            let base_y = lh - inline_baseline_height(child);
-            let inline_offset_y = child.y;
-            child.y = inline_offset_y + base_y;
-
-            // Apply vertical-align from the node's style if available.
-            if let Some(nid) = child.node_id {
-                if nid < styles.len() {
-                    let va = &styles[nid].vertical_align;
-                    if matches!(child.box_type, BoxType::InlineBlock)
-                        && matches!(va, VerticalAlign::Baseline)
-                        && (child.margin.top != 0 || child.margin.bottom != 0)
-                    {
-                        child.y = inline_offset_y;
-                        continue;
-                    }
-                    child.y = match va {
-                        VerticalAlign::Baseline => inline_offset_y + base_y,
-                        VerticalAlign::Top => inline_offset_y,
-                        VerticalAlign::Middle => inline_offset_y + (lh - child.height) / 2,
-                        VerticalAlign::Bottom => inline_offset_y + lh - child.height,
-                        VerticalAlign::TextTop => inline_offset_y,
-                        VerticalAlign::TextBottom => inline_offset_y + lh - child.height,
-                        VerticalAlign::Sub => inline_offset_y + base_y + child.height / 4,
-                        VerticalAlign::Super => inline_offset_y + base_y - child.height / 4,
-                        VerticalAlign::Length(offset) => inline_offset_y + base_y - *offset,
-                    };
                 }
             }
         }
@@ -1070,7 +1166,6 @@ fn collect_inline_fragments(
                     color,
                     link,
                     deco,
-                    style.letter_spacing,
                     style.word_spacing,
                     out,
                     text_measure_cache,
@@ -1079,6 +1174,7 @@ fn collect_inline_fragments(
             // The font's measured height is the paint extent, not the
             // advance to the next line. CSS distributes extra leading
             // equally above and below the font, including negative values.
+            // `finish_line` places the font within the advance.
             let advance = node
                 .parent
                 .and_then(|id| styles.get(id))
@@ -1086,9 +1182,16 @@ fn collect_inline_fragments(
                 .max(0);
             for frag in &mut out[start_idx..] {
                 frag.layout_box.text_node = Some(node_id);
+                if let Some(text) = frag.layout_box.text.as_deref().filter(|_| style.letter_spacing != 0) {
+                    let extent = super::letter_spacing_extent(style.letter_spacing, text);
+                    frag.layout_box.letter_spacing = style.letter_spacing;
+                    frag.width += extent;
+                    if frag.layout_box.width > 0 {
+                        frag.layout_box.width += extent;
+                    }
+                }
                 if frag.height > 0 && frag.layout_box.text.is_some() {
                     frag.layout_box.height = frag.height;
-                    frag.layout_box.y += (frag.height - advance) / 2;
                     frag.height = advance;
                 }
             }
@@ -1137,6 +1240,8 @@ fn collect_inline_fragments(
             if *tag == Tag::Br {
                 let mut brk = LayoutBox::new(Some(node_id), BoxType::Inline);
                 brk.font_size = font_size_px(style);
+                // An empty text run keeps the line on the baseline of its font.
+                brk.text = Some(String::new());
                 brk.visibility_hidden =
                     matches!(style.visibility, Visibility::Hidden | Visibility::Collapse);
                 out.push(InlineFragment {
@@ -2156,6 +2261,13 @@ fn collect_inline_fragments(
                 });
             }
 
+            let shift = inline_shift(style, node.parent.and_then(|id| styles.get(id)));
+            if shift != 0 {
+                for frag in out.iter_mut().skip(fragment_start) {
+                    frag.layout_box.baseline_shift += shift;
+                }
+            }
+
             if style.position == Position::Relative {
                 let dx = {
                     let left =
@@ -2801,7 +2913,6 @@ fn emit_word_fragments(
     color: u32,
     link: Option<String>,
     deco: TextDeco,
-    letter_spacing: i32,
     word_spacing: i32,
     out: &mut Vec<InlineFragment>,
     text_measure_cache: &mut TextMeasureCache,
@@ -2883,14 +2994,12 @@ fn emit_word_fragments(
             text_measure_cache,
         );
         let (ww, wh) = text_measure_cache.measure(word, font_size, font_id, bold, italic);
-        // Apply letter-spacing: add extra pixels per character.
-        let letter_extra = letter_spacing * (word.len().max(1) as i32 - 1).max(0);
         let mut wbox = LayoutBox::new_text(String::from(word), font_size, bold, italic, color);
         wbox.custom_font_id = font_id;
         wbox.link_url = link.clone();
         wbox.text_decoration = deco;
         out.push(InlineFragment {
-            width: ww + letter_extra,
+            width: ww,
             height: wh,
             layout_box: wbox,
             breaks_after: false,

@@ -46,12 +46,14 @@ fn read_ident_at(input: &str, i: &mut usize) -> String {
                     }
                 }
             } else {
-                result.push(escaped as char);
-                *i += 1;
+                let c = input[*i..].chars().next().unwrap_or(' ');
+                result.push(c);
+                *i += c.len_utf8();
             }
-        } else if ch.is_ascii_alphanumeric() || ch == b'-' || ch == b'_' {
-            result.push(ch as char);
-            *i += 1;
+        } else if ch.is_ascii_alphanumeric() || ch == b'-' || ch == b'_' || !ch.is_ascii() {
+            let c = input[*i..].chars().next().unwrap_or(' ');
+            result.push(c);
+            *i += c.len_utf8();
         } else {
             break;
         }
