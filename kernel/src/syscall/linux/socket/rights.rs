@@ -124,7 +124,7 @@ fn read_control(msg: &Message, claim: &mut Option<[u32; 3]>) -> Result<Option<Bo
     while pos + header <= n {
         let ctl = &bytes[pos..];
         let (size, level, kind) = msg.read_cmsg(ctl)?;
-        if size < header + 4 || size > ctl.len() || size % 4 != 0 {
+        if size < header || size > ctl.len() || size % 4 != 0 {
             return Err(EINVAL);
         }
         if level != SOL_SOCKET as u32 {
@@ -148,6 +148,11 @@ fn read_control(msg: &Message, claim: &mut Option<[u32; 3]>) -> Result<Option<Bo
             _ => return Err(EOPNOTSUPP),
         }
         pos += msg.aligned(size);
+    }
+    // A list without descriptors is allowed and means nothing. Android's
+    // LocalSocket adds one to every write.
+    if claim.is_none() && rights.0.is_empty() {
+        return Ok(None);
     }
     // Keep an empty rights record for credentials-only stream sends. It
     // associates the sender with the first byte at the correct pipe offset.
