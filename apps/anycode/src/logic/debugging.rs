@@ -428,6 +428,7 @@ fn begin_session(target: Target) {
         return;
     };
     s.output.clear();
+    super::commands::forget_problems();
     s.output.clear_debug_console();
     s.build_output_buffer.clear();
     s.build_process = build::BuildProcess::spawn(server, &arguments);

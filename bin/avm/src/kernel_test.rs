@@ -87,6 +87,9 @@ fn drive(
             println!("The machine stopped: {}", event.summary);
             return Err("unsupported device or CPU state");
         }
+        if over && log.crashed {
+            fs::write(1, inst.crash_places().as_bytes());
+        }
         if asked || over {
             return Ok(());
         }

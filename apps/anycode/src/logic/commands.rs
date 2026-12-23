@@ -3570,6 +3570,16 @@ pub fn execute_step(task: &tasks::Task) -> bool {
     app().build_process.is_some()
 }
 
+/// Something new is starting, and the old problems may be solved.
+pub fn forget_problems() {
+    let s = app();
+    s.crash_report = None;
+    s.diagnostics.clear();
+    s.problems_panel.update(&s.diagnostics);
+    refresh_editor_diagnostics();
+    update_status();
+}
+
 fn execute(task: &tasks::Task, keep_output: bool) {
     let s = app();
     s.run_after_build = None;
@@ -3582,7 +3592,7 @@ fn execute(task: &tasks::Task, keep_output: bool) {
     if !keep_output {
         s.output.clear();
     }
-    s.diagnostics.clear();
+    forget_problems();
     s.build_output_buffer.clear();
 
     let msg = format!("$ {}", task.display_label);

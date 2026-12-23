@@ -130,6 +130,8 @@ so (`--test null`). Elsewhere the kernel still maps this page.
 After a crash without a debugger, `avm driver` writes the call stack and the
 addresses of the driver's sections. anyCode finds the source lines
 (`logic/names.rs`, shared with recordings) and shows the crash under Problems.
+`avm kernel` does the same for kernel projects. A panic is shown with its reason
+at the first line of the project, not inside Rust's libraries.
 
 New driver projects bring `test/test.c`, a program that uses the driver's file
 below `/dev`. **Run Test Program** builds both and starts them in the test

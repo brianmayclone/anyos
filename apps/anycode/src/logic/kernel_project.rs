@@ -77,7 +77,7 @@ COREFS_URL := https://github.com/corevm-team/corefs.git
 ANYOS_KERNEL_FOLDERS := /kernel/ /drivers/ /third_party/uacpi/ /third_party/rtw89/ \
 	/libs/ !/libs/libwx*/ /libs/libwxeui/ !/libs/libwebview/ !/libs/libjs/ !/libs/anyrc*/ \
 	!/libs/libanyui*/ !/libs/libgl*/ !/libs/libc*/ !/libs/libfont*/ \
-	/bin/sysupdate/src/ /bootloader/ /buildsystem/mkimage/ /tests/*.rs \
+	/bin/sysupdate/src/ /bootloader/ /buildsystem/mkimage/ /tests/**/*.rs \
 	/x86_64-anyos.json /Cargo.lock /VERSION
 
 K := anyos/kernel

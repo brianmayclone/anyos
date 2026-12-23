@@ -2,27 +2,53 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// What `avm driver` writes when the test system has crashed.
+use super::profile::Place;
+
+/// What `avm driver` and `avm kernel` write when the test system has crashed.
 #[derive(Debug, PartialEq)]
 pub struct Crash {
     /// The code that ran, and its callers from the inside to the outside.
     pub stack: Vec<u64>,
-    /// Where the sections of the driver were.
+    /// Where the sections of the driver were. Empty for a kernel.
     pub sections: Vec<u64>,
     pub null_pointer: bool,
+    /// Why the kernel gave up by itself.
+    pub panic: Option<String>,
 }
 
 pub const MESSAGE: &str = "The test system crashed.";
+pub const KERNEL_MESSAGE: &str = "The kernel crashed.";
 
-pub fn parse(output: &str, driver: &str) -> Option<Crash> {
-    let report = &output[output.rfind(MESSAGE)?..];
+/// `driver` is the name of the driver under test, None for a kernel.
+pub fn parse(output: &str, driver: Option<&str>) -> Option<Crash> {
+    let report = match driver {
+        Some(_) => &output[output.rfind(MESSAGE)?..],
+        None => output.rfind(KERNEL_MESSAGE).map(|_| output)?,
+    };
     let numbers = |list: &str| -> Vec<u64> {
         list.split(' ').filter_map(|n| u64::from_str_radix(n.trim().strip_prefix("0x")?, 16).ok()).collect()
     };
     let stack = report.lines().find_map(|l| l.strip_prefix("  Call stack:")).map(numbers)?;
-    let own = |l: &str| l.strip_prefix("  Sections of ")?.strip_prefix(driver)?.strip_prefix(':').map(numbers);
-    let sections = report.lines().find_map(own)?;
-    Some(Crash { stack, sections, null_pointer: report.contains("A null pointer was used") })
+    let sections = match driver {
+        Some(name) => {
+            let own = |l: &str| l.strip_prefix("  Sections of ")?.strip_prefix(name)?.strip_prefix(':').map(numbers);
+            report.lines().find_map(own)?
+        }
+        None => Vec::new(),
+    };
+    // "panicked at FILE:LINE:COLUMN:", and the reason in the next line
+    let mut lines = report.lines().skip_while(|l| !l.contains("=== KERNEL PANIC")).skip(1);
+    let panic = lines.next().filter(|l| l.contains("panicked at ")).and_then(|_| lines.next());
+    let null_pointer = report.contains("A null pointer was used");
+    Some(Crash { stack, sections, null_pointer, panic: panic.map(|p| String::from(p.trim())) })
+}
+
+/// The part of the call stack that belongs to the project, without what Rust
+/// does to report a panic and without its libraries.
+pub fn own(found: Vec<Place>) -> Vec<Place> {
+    let machinery = found.iter().rposition(|p| p.function.contains("panicking::")).map_or(0, |i| i + 1);
+    let foreign = |p: &Place| p.file.contains("/library/") || p.file.contains("/registry/");
+    found.into_iter().skip(machinery).filter(|p| p.line > 0 && !foreign(p)).collect()
 }
 
 impl Crash {
@@ -38,11 +64,29 @@ fn a_crash_report_is_read() {
     let text = "[1] x\nerror: The test system crashed.\n  In the driver: demo + 0x27\nPage Fault\n\
                 \x20 A null pointer was used, 8 bytes from its start.\n\
                 \x20 Call stack: 0x1027 0x1100 0x9000\n  Sections of demo-2: 0x1\n  Sections of demo: 0x1000 0x2000\n";
-    let crash = parse(text, "demo").unwrap();
+    let crash = parse(text, Some("demo")).unwrap();
     assert_eq!(crash.stack, [0x1027, 0x1100, 0x9000]);
     assert_eq!(crash.sections, [0x1000, 0x2000]);
     assert!(crash.null_pointer);
     assert_eq!(crash.places().collect::<Vec<_>>(), [0x1027, 0x10ff, 0x8fff]);
-    assert_eq!(parse("error: The test system crashed.\n", "demo"), None);
-    assert_eq!(parse(text, "other"), None);
+    assert_eq!(parse("error: The test system crashed.\n", Some("demo")), None);
+    assert_eq!(parse(text, Some("other")), None);
+}
+
+#[test]
+fn a_kernel_panic_leads_to_the_project() {
+    let text = "[1] === KERNEL PANIC ===\n[2] panicked at kernel/src/a.rs:7:5:\nindex out of bounds\n[2] --- CPU\n\
+                [3] === END PANIC ===\n  Call stack: 0x10 0x20\nerror: The kernel crashed.\n";
+    let crash = parse(text, None).unwrap();
+    assert_eq!((crash.stack.len(), crash.panic.as_deref()), (2, Some("index out of bounds")));
+    assert_eq!(parse("error: The kernel crashed.\n", None), None);
+    let place = |function: &str, file: &str| Place { function: function.into(), file: file.into(), line: 7 };
+    let found = alloc::vec![
+        place("kernel::panic::panic", "kernel/src/panic.rs"),
+        place("core::panicking::panic_fmt", "/rustc/1/library/core/src/panicking.rs"),
+        place("core::option::Option<T>::unwrap", "/rustc/1/library/core/src/option.rs"),
+        place("kernel::a::f", "kernel/src/a.rs"),
+    ];
+    let own = own(found);
+    assert_eq!(own.iter().map(|p| p.function.as_str()).collect::<Vec<_>>(), ["kernel::a::f"]);
 }

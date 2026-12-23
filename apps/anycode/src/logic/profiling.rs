@@ -98,6 +98,7 @@ pub fn run(program: &str, arguments: &str) {
     }
     forget();
     s.output.clear();
+    commands::forget_problems();
     s.build_output_buffer.clear();
     s.build_process = BuildProcess::spawn(if matches!(kind, Kind::Driver | Kind::Kernel) { TESTER } else { PROFILER }, &command);
     if s.build_process.is_none() {
