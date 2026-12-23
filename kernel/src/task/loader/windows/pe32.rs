@@ -396,6 +396,10 @@ fn link(
                 .copied()
             } else if dll == "ws2_32.dll" || dll == "wsock32.dll" {
                 match raw & 0x7fff_ffff {
+                    // WinSock 1.1 numbers these three differently.
+                    10 if dll == "wsock32.dll" => exports.get("inet_addr"),
+                    11 if dll == "wsock32.dll" => exports.get("inet_ntoa"),
+                    12 if dll == "wsock32.dll" => exports.get("ioctlsocket"),
                     1 => exports.get("accept"),
                     2 => exports.get("bind"),
                     3 => exports.get("closesocket"),

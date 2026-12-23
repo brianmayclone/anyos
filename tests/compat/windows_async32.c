@@ -35,6 +35,7 @@ int API WSAStartup(U, void *);
 int API gethostname(char *, int);
 __declspec(dllimport) void *__stdcall gethostbyname(const char *);
 __declspec(dllimport) char *__stdcall inet_ntoa(U);
+U API inet_addr(const char *);
 
 static void check(int ok, U code) {
     if (!ok) ExitProcess(code);
@@ -128,6 +129,7 @@ static void lookups(void) {
     check(!WSAStartup(0x202, data) && !gethostname(host, 256) && host[0], 43);
     const char *ip = inet_ntoa(0x0100007f);
     check(ip && ip[0] == '1' && ip[3] == '.' && ip[8] == '1' && !ip[9], 44);
+    check(inet_addr("127.0.0.1") == 0x0100007f, 46);
     U **entry = gethostbyname("127.0.0.1");
     check(entry && *(U *)(*(U **)(entry[3])) == 0x0100007f, 45);
 }

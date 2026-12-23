@@ -20,7 +20,7 @@ lib winmm timeSetEvent@20 timeKillEvent@4
 lib user32 EnumDisplaySettingsA@12
 # WSOCK32 is imported by ordinal in most programs.
 printf '%s\n' 'LIBRARY wsock32.dll' EXPORTS 'WSAStartup@8 @115 NONAME' 'gethostname@8 @57 NONAME' \
-    'gethostbyname@4 @52 NONAME' 'inet_ntoa@4 @12 NONAME' >"$work/wsock32.def"
+    'gethostbyname@4 @52 NONAME' 'inet_ntoa@4 @11 NONAME' 'inet_addr@4 @10 NONAME' >"$work/wsock32.def"
 llvm-dlltool -m i386 -k -d "$work/wsock32.def" -l "$work/wsock32.lib"
 clang --target=i686-pc-windows-msvc -Os -ffreestanding -fno-stack-protector -fno-builtin \
     -Wall -Wextra -Werror -c "$src/windows_async32.c" -o "$work/client.obj"

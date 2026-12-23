@@ -1,8 +1,8 @@
 LIBRARY WSOCK32.dll
 EXPORTS
     gethostbyname=WS2_32.gethostbyname @52
-    inet_addr=WS2_32.inet_addr @11
-    inet_ntoa=WS2_32.inet_ntoa @12
+    inet_addr=WS2_32.inet_addr @10
+    inet_ntoa=WS2_32.inet_ntoa @11
     WSAGetLastError=WS2_32.WSAGetLastError @111
     WSASetLastError=WS2_32.WSASetLastError @112
     WSAStartup=WS2_32.WSAStartup @115
@@ -16,7 +16,7 @@ EXPORTS
     getsockopt=WS2_32.getsockopt @7
     htonl=WS2_32.htonl @8
     htons=WS2_32.htons @9
-    ioctlsocket=WS2_32.ioctlsocket @10
+    ioctlsocket=WS2_32.ioctlsocket @12
     listen=WS2_32.listen @13
     ntohl=WS2_32.ntohl @14
     ntohs=WS2_32.ntohs @15
