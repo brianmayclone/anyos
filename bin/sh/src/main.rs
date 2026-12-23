@@ -40,12 +40,21 @@ impl ShellOutput for Output {
     }
 }
 
-fn relay(tid: u32, pipe: u32, stdin: u32, mut redirect: Option<shell::Redirect>) -> u32 {
+fn relay(
+    tid: u32,
+    pipe: u32,
+    stdin: u32,
+    mut input: Option<shell::InputFeed>,
+    mut redirect: Option<shell::Redirect>,
+) -> u32 {
     let mut buf = [0u8; 4096];
     let mut exit = None;
     loop {
         if exit.is_none() {
             terminal::forward(tid, stdin);
+            if let Some(input) = &mut input {
+                input.pump();
+            }
         }
         if exit.is_none() {
             let code = process::try_waitpid(tid);
@@ -75,38 +84,31 @@ fn foreground(
     path: &str,
     args: &str,
     redirect: Option<shell::Redirect>,
-    input: Option<String>,
+    input: Option<Vec<u8>>,
 ) -> u32 {
     let pipe = ipc::pipe_create(&format!("sh:out:{}", process::getpid()));
     if pipe == 0 || pipe == u32::MAX {
         return 1;
     }
     let mut stdin = 0;
-    let interactive = input.is_none();
-    if let Some(data) = input {
-        stdin = ipc::pipe_create(&format!("sh:in:{}", process::getpid()));
-        if stdin == 0
-            || stdin == u32::MAX
-            || ipc::pipe_write(stdin, data.as_bytes()) as usize != data.len()
-        {
-            if stdin != 0 && stdin != u32::MAX {
-                ipc::pipe_close(stdin);
-            }
-            ipc::pipe_close(pipe);
-            return 1;
-        }
+    let input = input.map(shell::InputFeed::new);
+    if let Some(input) = &input {
+        stdin = input.pipe;
     } else if terminal::active() {
         stdin = ipc::pipe_create(&format!("sh:in:{}", process::getpid()));
     }
-    let keys = if interactive { stdin } else { 0 };
-    let tid = process::spawn_piped_full(path, args, pipe, stdin);
+    let (keys, tid) = if input.is_some() {
+        (0, process::spawn_streams(path, args, pipe, stdin))
+    } else {
+        (stdin, process::spawn_piped_full(path, args, pipe, stdin))
+    };
     let status = if tid == 0 || tid >= process::STOPPED {
         ipc::pipe_close(pipe);
         println!("sh: cannot start {}", path);
         127
     } else {
         terminal::fit(stdin);
-        relay(tid, pipe, keys, redirect)
+        relay(tid, pipe, keys, input, redirect)
     };
     if stdin != 0 {
         ipc::pipe_close(stdin);
@@ -148,7 +150,7 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
     let mut status = 0;
     for action in actions {
         status = match action {
-            ShellAction::Done => 0,
+            ShellAction::Done => !state.chain_last_success as u32,
             ShellAction::Exit => process::exit(0),
             ShellAction::RunForeground {
                 path,
@@ -162,7 +164,7 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
                 else {
                     return 1;
                 };
-                let code = relay(p.last_tid, p.display_pipe, 0, redirect);
+                let code = relay(p.last_tid, p.display_pipe, 0, None, redirect);
                 for pipe in p.extra_pipes {
                     ipc::pipe_close(pipe);
                 }

@@ -35,7 +35,7 @@ pub enum ShellAction {
         args: String,
         command: String,
         redirect: Option<shell::Redirect>,
-        input_data: Option<String>,
+        input_data: Option<Vec<u8>>,
     },
     /// Run an external command in the background.
     RunBackground {
@@ -343,6 +343,7 @@ impl ShellState {
             let saved_cursor = self.line.cursor;
             self.line.cursor_end();
             self.suppress_history = true;
+            self.chain_last_success = true;
             let sub_actions = self.execute(out, app);
             self.suppress_history = false;
             self.line.text = saved_input;
@@ -352,9 +353,8 @@ impl ShellState {
             let mut has_external = false;
             for a in &sub_actions {
                 match a {
-                    ShellAction::Done => {
-                        self.chain_last_success = true;
-                    }
+                    // A command that failed has changed chain_last_success.
+                    ShellAction::Done => {}
                     _ => {
                         has_external = true;
                         break;
@@ -392,10 +392,14 @@ impl ShellState {
         let (line, redirect) = shell::parse_redirects(&expanded_line, &self.cwd);
 
         // Read input redirect file
-        let input_data = if let Some(ref ir) = input_redir {
-            fs::read_to_string(&ir.source).ok()
-        } else {
-            None
+        let input_data = match input_redir.map(|ir| (fs::read_to_vec(&ir.source), ir.source)) {
+            Some((Ok(data), _)) => Some(data),
+            Some((Err(_), path)) => {
+                out.write_line(&anyos_std::i18n::tf("Cannot open {}", &[&path]));
+                self.chain_last_success = false;
+                return actions_one(ShellAction::Done);
+            }
+            None => None,
         };
 
         let mut parts = line.splitn(2, ' ');
@@ -540,7 +544,7 @@ impl ShellState {
         _cmd: &str,
         line: &str,
         redirect: Option<shell::Redirect>,
-        input_data: Option<String>,
+        input_data: Option<Vec<u8>>,
         _out: &mut dyn ShellOutput,
     ) -> Vec<ShellAction> {
         // Pipeline

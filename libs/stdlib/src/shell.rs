@@ -1071,6 +1071,44 @@ fn builtin_pipe_output(cmd: &str, args: &[String], cwd: &str) -> Option<String> 
     }
 }
 
+/// Input for a program that comes from a file (`< file`) or from the command
+/// line (`<< END`). It takes more than fits into a pipe and ends properly. The
+/// program needs plain streams (`process::spawn_streams`): a PTY would show
+/// the text and change it.
+pub struct InputFeed {
+    pub pipe: u32,
+    data: Vec<u8>,
+    sent: usize,
+}
+
+impl InputFeed {
+    /// Creates the pipe. The caller closes it when the program has ended.
+    pub fn new(data: Vec<u8>) -> InputFeed {
+        let mut feed = InputFeed { pipe: create_job_pipe(), data, sent: 0 };
+        feed.pump();
+        feed
+    }
+
+    /// Passes on what fits. Call it again while the program runs.
+    pub fn pump(&mut self) {
+        // The kernel takes a part of this size whole or not at all.
+        const PART: usize = 32 * 1024;
+        while self.sent < self.data.len() {
+            let end = self.data.len().min(self.sent + PART);
+            let n = ipc::pipe_write(self.pipe, &self.data[self.sent..end]);
+            if n == 0 || n == u32::MAX {
+                return;
+            }
+            self.sent += n as usize;
+        }
+        if self.sent != usize::MAX {
+            ipc::pipe_set_eof(self.pipe);
+            self.data = Vec::new();
+            self.sent = usize::MAX;
+        }
+    }
+}
+
 /// Split on unquoted `|` characters (respects single/double quoting).
 pub fn split_pipe_segments(line: &str) -> Vec<&str> {
     let bytes = line.as_bytes();

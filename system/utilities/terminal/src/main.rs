@@ -392,6 +392,7 @@ fn extract_selected_text(buf: &TerminalBuffer, sel: &Selection) -> String {
 
 // ─── Output Redirect — delegated to anyos_std::shell ─────────────────────────
 
+use anyos_std::shell::InputFeed;
 use anyos_std::shell::InputRedirect;
 use anyos_std::shell::Redirect;
 
@@ -438,6 +439,8 @@ struct ForegroundProcess {
     /// Intermediate pipe IDs from a pipeline (cmd1 | cmd2 | cmd3).
     /// Closed when the pipeline exits.
     extra_pipes: Vec<u32>,
+    /// Input from a file or a here-document instead of the keyboard.
+    input: Option<InputFeed>,
     /// Output redirect: if set, pipe output goes to file instead of terminal.
     redirect: Option<Redirect>,
     /// The command line that spawned this process (for job control display).
@@ -2619,10 +2622,14 @@ impl Shell {
         }
 
         // If there's an input redirect, read the file and make it available as stdin
-        let input_data = if let Some(ref ir) = input_redir {
-            fs::read_to_string(&ir.source).ok()
-        } else {
-            None
+        let input_data = match input_redir.map(|ir| (fs::read_to_vec(&ir.source), ir.source)) {
+            Some((Ok(data), _)) => Some(data),
+            Some((Err(_), path)) => {
+                buf.current_fg = COLOR_FG;
+                buf.write_str(&anyos_std::i18n::tf("Cannot open {}\n", &[&path]));
+                return (true, None, None);
+            }
+            None => None,
         };
 
         let mut parts = line.splitn(2, ' ');
@@ -2758,6 +2765,7 @@ impl Shell {
                             pipe_id,
                             stdin_pipe,
                             extra_pipes,
+                            input: None,
                             redirect: None,
                             command: cmd,
                         }),
@@ -2925,7 +2933,11 @@ impl Shell {
                 } else {
                     // Foreground: capture output via pipe, poll in main loop
                     let pipe_id = anyos_std::shell::create_job_pipe();
-                    let stdin_pipe = anyos_std::shell::create_job_pipe();
+                    let input = input_data.map(InputFeed::new);
+                    let stdin_pipe = match &input {
+                        Some(feed) => feed.pipe,
+                        None => anyos_std::shell::create_job_pipe(),
+                    };
 
                     // A split pane can be narrower than the window that created it.
                     anyos_std::env::set("COLUMNS", &buf.cols.to_string());
@@ -2936,7 +2948,11 @@ impl Shell {
                         None
                     };
                     let full_args = progress_args.as_deref().unwrap_or(full_args);
-                    let tid = process::spawn_piped_full(&path, full_args, pipe_id, stdin_pipe);
+                    let tid = if input.is_some() {
+                        process::spawn_streams(&path, full_args, pipe_id, stdin_pipe)
+                    } else {
+                        process::spawn_piped_full(&path, full_args, pipe_id, stdin_pipe)
+                    };
                     if tid == u32::MAX {
                         ipc::pipe_close(pipe_id);
                         ipc::pipe_close(stdin_pipe);
@@ -2946,34 +2962,15 @@ impl Shell {
                         buf.write_str(anyos_std::i18n::t("\nType 'help' for available commands.\n"));
                     } else {
                         fit(stdin_pipe, buf);
-                        // If there's input redirection, write file contents to stdin pipe
-                        if let Some(ref data) = input_data {
-                            ipc::pipe_write(stdin_pipe, data.as_bytes());
-                            // Don't close the pipe here — close() destroys it with all
-                            // buffered data before the child can read.  The pipe will be
-                            // cleaned up when the foreground process exits (poll_fg_processes).
-                            return (
-                                true,
-                                Some(ForegroundProcess {
-                                    filter_progress: progress_args.is_some(),
-                                    tid,
-                                    pipe_id,
-                                    stdin_pipe,
-                                    extra_pipes: Vec::new(),
-                                    redirect: redirect.clone(),
-                                    command: String::from(cmd_line),
-                                }),
-                                None,
-                            );
-                        }
                         return (
                             true,
                             Some(ForegroundProcess {
                                 filter_progress: progress_args.is_some(),
                                 tid,
                                 pipe_id,
-                                stdin_pipe,
-                                extra_pipes: Vec::new(),
+                                stdin_pipe: if input.is_some() { 0 } else { stdin_pipe },
+                                extra_pipes: if input.is_some() { [stdin_pipe].into() } else { Vec::new() },
+                                input,
                                 redirect: redirect.clone(),
                                 command: String::from(cmd_line),
                             }),
@@ -3225,6 +3222,7 @@ impl Shell {
                 pipe_id: r.display_pipe,
                 stdin_pipe: 0,
                 extra_pipes: r.extra_pipes,
+                input: None,
                 redirect,
                 command: String::from(line),
             }),
@@ -4982,6 +4980,9 @@ fn poll_session(sess: &mut Session, focused: bool, now: u32) {
     sess.buf.activity.start(fp.tid, &fp.command);
     // Bound a noisy producer's work per timer tick.
     sess.dirty |= read_child(fp, &mut sess.buf, 16);
+    if let Some(input) = &mut fp.input {
+        input.pump();
+    }
     let status = process::try_waitpid(fp.tid);
     if status == process::STOPPED {
         // Process was stopped externally (SIGTSTP from another source)
@@ -5234,19 +5235,17 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
                             format!("{} {}", prog, args_str)
                         };
                         let pipe_id = anyos_std::shell::create_job_pipe();
-                        let stdin_pipe = anyos_std::shell::create_job_pipe();
-                        let tid = process::spawn_piped_full(&path, &full_args, pipe_id, stdin_pipe);
+                        let input = InputFeed::new(format!("{}\n", heredoc_text).into_bytes());
+                        let stdin_pipe = input.pipe;
+                        let tid = process::spawn_streams(&path, &full_args, pipe_id, stdin_pipe);
                         if tid != u32::MAX {
-                            // Write heredoc content to stdin and close
-                            ipc::pipe_write(stdin_pipe, heredoc_text.as_bytes());
-                            ipc::pipe_write(stdin_pipe, b"\n");
-                            ipc::pipe_close(stdin_pipe);
                             sess.fg_proc = Some(ForegroundProcess {
                                 filter_progress: false,
                                 tid,
                                 pipe_id,
                                 stdin_pipe: 0,
-                                extra_pipes: Vec::new(),
+                                extra_pipes: [stdin_pipe].into(),
+                                input: Some(input),
                                 redirect: None,
                                 command: String::from(cmd),
                             });

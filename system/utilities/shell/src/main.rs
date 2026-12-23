@@ -687,6 +687,8 @@ struct ForegroundProcess {
     stdin_pipe: u32,
     command: String,
     extra_pipes: Vec<u32>,
+    /// Input from a file instead of the keyboard.
+    input: Option<anyos_std::shell::InputFeed>,
 }
 
 impl ForegroundProcess {
@@ -700,6 +702,15 @@ impl ForegroundProcess {
         for &p in &self.extra_pipes {
             ipc::pipe_close(p);
         }
+    }
+}
+
+/// Input from a file needs plain streams, the keyboard a terminal.
+fn spawn_foreground(path: &str, args: &str, stdout: u32, stdin: u32, file: bool) -> u32 {
+    if file {
+        process::spawn_streams(path, args, stdout, stdin)
+    } else {
+        process::spawn_piped_full(path, args, stdout, stdin)
     }
 }
 
@@ -828,7 +839,10 @@ fn main() {
 
     loop {
         // Poll foreground process stdout if one is running
-        if let Some(ref fg) = fg_proc {
+        if let Some(ref mut fg) = fg_proc {
+            if let Some(input) = &mut fg.input {
+                input.pump();
+            }
             let mut read_buf = [0u8; 1024];
             let mut got_output = false;
             loop {
@@ -905,19 +919,20 @@ fn main() {
                                     shell.pipe_counter
                                 );
                                 shell.pipe_counter += 1;
-                                let stdin_pipe = ipc::pipe_create(&stdin_name);
-                                if let Some(ref input) = input_data {
-                                    ipc::pipe_write(stdin_pipe, input.as_bytes());
-                                }
-                                let tid = process::spawn_piped_full(
-                                    &path,
-                                    &args,
-                                    stdout_pipe,
-                                    stdin_pipe,
-                                );
+                                let mut input = input_data.map(anyos_std::shell::InputFeed::new);
+                                let stdin_pipe = match &input {
+                                    Some(feed) => feed.pipe,
+                                    None => ipc::pipe_create(&stdin_name),
+                                };
+                                let tid = spawn_foreground(&path, &args, stdout_pipe, stdin_pipe, input.is_some());
                                 if tid != u32::MAX {
                                     if let Some(redir) = redirect {
-                                        process::waitpid(tid);
+                                        while process::try_waitpid(tid) == process::STILL_RUNNING {
+                                            if let Some(input) = &mut input {
+                                                input.pump();
+                                            }
+                                            process::sleep(5);
+                                        }
                                         let mut out_buf2 = [0u8; 4096];
                                         let mut captured = String::new();
                                         loop {
@@ -939,9 +954,10 @@ fn main() {
                                         fg_proc = Some(ForegroundProcess {
                                             tid,
                                             stdout_pipe,
-                                            stdin_pipe,
+                                            stdin_pipe: if input.is_some() { 0 } else { stdin_pipe },
                                             command: String::from(command.as_str()),
-                                            extra_pipes: Vec::new(),
+                                            extra_pipes: if input.is_some() { [stdin_pipe].into() } else { Vec::new() },
+                                            input,
                                         });
                                         chain_needs_fg = true;
                                     }
@@ -967,6 +983,7 @@ fn main() {
                                         stdin_pipe: 0,
                                         command: String::from(line.as_str()),
                                         extra_pipes: result.extra_pipes,
+                                        input: None,
                                     });
                                     chain_needs_fg = true;
                                 }
@@ -1273,19 +1290,18 @@ fn main() {
                                                 let stdout_pipe = ipc::pipe_create(&pipe_name);
                                                 let stdin_name = format!("shell:fgin:{}:{}", process::getpid(), shell.pipe_counter);
                                                 shell.pipe_counter += 1;
-                                                let stdin_pipe = ipc::pipe_create(&stdin_name);
-
-                                                // Write input data to stdin pipe if present
-                                                if let Some(ref input) = input_data {
-                                                    ipc::pipe_write(stdin_pipe, input.as_bytes());
-                                                }
+                                                let mut input = input_data.map(anyos_std::shell::InputFeed::new);
+                                                let stdin_pipe = match &input {
+                                                    Some(feed) => feed.pipe,
+                                                    None => ipc::pipe_create(&stdin_name),
+                                                };
 
                                                 let tid = if path.starts_with("/Applications/") {
                                                     ipc::pipe_close(stdout_pipe);
                                                     ipc::pipe_close(stdin_pipe);
                                                     process::launch_app(&path, &args)
                                                 } else {
-                                                    process::spawn_piped_full(&path, &args, stdout_pipe, stdin_pipe)
+                                                    spawn_foreground(&path, &args, stdout_pipe, stdin_pipe, input.is_some())
                                                 };
                                                 if tid == u32::MAX {
                                                     let msg = format!("shell: {}: command not found\n", command);
@@ -1305,7 +1321,12 @@ fn main() {
                                                     // For now, treat as normal pipe output
                                                     if let Some(redir) = redirect {
                                                         // Wait for process, capture output, write redirect
-                                                        process::waitpid(tid);
+                                                        while process::try_waitpid(tid) == process::STILL_RUNNING {
+                                                            if let Some(input) = &mut input {
+                                                                input.pump();
+                                                            }
+                                                            process::sleep(5);
+                                                        }
                                                         let mut out_buf = [0u8; 4096];
                                                         let mut captured = String::new();
                                                         loop {
@@ -1324,9 +1345,10 @@ fn main() {
                                                         fg_proc = Some(ForegroundProcess {
                                                             tid,
                                                             stdout_pipe,
-                                                            stdin_pipe,
+                                                            stdin_pipe: if input.is_some() { 0 } else { stdin_pipe },
                                                             command: String::from(command.as_str()),
-                                                            extra_pipes: Vec::new(),
+                                                            extra_pipes: if input.is_some() { [stdin_pipe].into() } else { Vec::new() },
+                                                            input,
                                                         });
                                                     }
                                                 }
@@ -1391,6 +1413,7 @@ fn main() {
                                                         stdin_pipe: 0,
                                                         command: String::from(line.as_str()),
                                                         extra_pipes: result.extra_pipes,
+                                                        input: None,
                                                     });
                                                 }
                                             } else {

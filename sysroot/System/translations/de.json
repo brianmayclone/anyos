@@ -2935,6 +2935,8 @@
   "Current settings:\n": "Aktuelle Einstellungen:\n",
   "Unknown setting: ": "Unbekannte Einstellung: ",
   "Unknown command: ": "Unbekannter Befehl: ",
+  "Cannot open {}\n": "{} lässt sich nicht öffnen\n",
+  "Cannot open {}": "{} lässt sich nicht öffnen",
   " ({} tabs restored)": " ({} Tabs wiederhergestellt)",
   " ({} tabs, {} panes)": " ({} Tabs, {} Bereiche)",
   "Find: {}  ({}/{})": "Suche: {}  ({}/{})",
