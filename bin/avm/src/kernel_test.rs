@@ -10,7 +10,8 @@ use avm::{
 /// `avm kernel DISK.img [SOCKET | -]`. The debugger connects to the socket.
 /// With `-` a program has started this, and no person reads hints. It gets a
 /// file for a recording of where the time goes, or an empty name.
-pub fn run(disk: &str, socket: Option<&str>, recording: &str) -> Result<()> {
+/// `--cpus=N` gives the machine more than one processor.
+pub fn run(disk: &str, socket: Option<&str>, recording: &str, cpus: u32) -> Result<()> {
     if fs::stat(disk, &mut [0; 7]) != 0 {
         return Err("cannot find the disk of the kernel, build it first");
     }
@@ -18,7 +19,7 @@ pub fn run(disk: &str, socket: Option<&str>, recording: &str) -> Result<()> {
         None | Some("-") => None,
         Some(path) => Some(Debugger::new(path, true).ok_or("cannot wait for a debugger there")?),
     };
-    let options = MachineOptions { memory_mb: 512, cpus: 1, disk, kernel_test: true, ..Default::default() };
+    let options = MachineOptions { memory_mb: 512, cpus, disk, kernel_test: true, ..Default::default() };
     let mut inst = avm::vm::start_machine(options).map_err(|e| {
         println!("{}", e.message());
         "cannot start the virtual machine"

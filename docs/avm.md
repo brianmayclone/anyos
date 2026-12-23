@@ -175,6 +175,11 @@ processor and 512 MB of memory. The terminal shows everything that the kernel
 writes, and `DISK.log` keeps it. Enter switches the machine off. If the kernel
 crashes or restarts the machine, the test ends with an error.
 
+`--cpus=4` gives the machine four processors, up to 16 are possible. They take
+turns on one processor of the computer: the order in which they reach shared
+data changes, but two never run at the same instant. In GDB each processor is a
+thread; thread 1 is processor 0.
+
 `avm kernel DISK.img SOCKET` waits for GDB at a socket of the Linux environment.
 The machine stops where the kernel fails, also while it starts. After that,
 GDB can continue, and the kernel prints its report.

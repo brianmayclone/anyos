@@ -19,6 +19,8 @@ pub struct View {
     pub aborted: bool,
     /// An instruction failed, perhaps in a library that was given wrong values.
     pub failed: bool,
+    /// The threads are the processors of a machine. Their names are numbers.
+    pub machine: bool,
 }
 
 impl Default for View {
@@ -33,6 +35,7 @@ impl Default for View {
             watches: Vec::new(),
             aborted: false,
             failed: false,
+            machine: false,
         }
     }
 }
@@ -258,6 +261,7 @@ impl Remote {
             watches: list(&params["watches"]).iter().map(variable).collect(),
             aborted: false,
             failed: false,
+            machine: false,
         };
         let stop = number(&params["stop"]);
         self.events.push(match self.view.state {

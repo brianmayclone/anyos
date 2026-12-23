@@ -15,6 +15,9 @@ pub const TEST_DRIVER: &str = "Test Driver";
 /// The same with a program that uses the driver and tells whether it works.
 pub const RUN_DRIVER_PROGRAM: &str = "Run Test Program";
 pub const RUN_KERNEL: &str = "Start Kernel";
+/// Many mistakes only show with several processors.
+pub const RUN_KERNEL_PARALLEL: &str = "Start Kernel (4 Processors)";
+pub const PARALLEL: &str = " --cpus=4";
 pub const RUN_APP: &str = "Run App";
 pub const LOAD_DRIVER: &str = "Load driver";
 const UNLOAD_DRIVER: &str = "Unload driver";
@@ -106,11 +109,13 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
         }
         add_make(project, tasks);
         if path::exists(driver_project::TESTER) {
-            let args = format!("kernel {} -", kernel_project::disk(root));
-            let mut run = Task::new(RUN_KERNEL, Run, driver_project::TESTER, &args, root);
-            run.display_label = String::from("avm kernel ./build/kernel.img");
-            run.program = Some(kernel_project::program(root, release));
-            tasks.push(run);
+            for (label, option) in [(RUN_KERNEL, ""), (RUN_KERNEL_PARALLEL, PARALLEL)] {
+                let args = format!("kernel {} -{option}", kernel_project::disk(root));
+                let mut run = Task::new(label, Run, driver_project::TESTER, &args, root);
+                run.display_label = format!("avm kernel ./build/kernel.img{option}");
+                run.program = Some(kernel_project::program(root, release));
+                tasks.push(run);
+            }
         }
         return None;
     }

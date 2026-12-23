@@ -341,12 +341,15 @@ fn run() -> Result<()> {
             }
         }
         "kernel"=>{
-            let tokens = anyos_std::args::tokenize(input);
+            let mut tokens = anyos_std::args::tokenize(input);
+            let count = tokens.iter().find_map(|t| t.strip_prefix("--cpus=")).map(|n| n.parse().ok().filter(|n| (1..=16).contains(n)));
+            let cpus = count.unwrap_or(Some(1)).ok_or("--cpus needs a number from 1 to 16")?;
+            tokens.retain(|t| !t.starts_with("--cpus="));
             match &tokens[1..] {
-                [disk] => kernel_test::run(disk, None, ""),
-                [disk, socket] => kernel_test::run(disk, Some(socket), ""),
-                [disk, none, recording] if none == "-" => kernel_test::run(disk, Some("-"), recording),
-                _ => Err("usage: avm kernel DISK.img [SOCKET | - [RECORDING]]"),
+                [disk] => kernel_test::run(disk, None, "", cpus),
+                [disk, socket] => kernel_test::run(disk, Some(socket), "", cpus),
+                [disk, none, recording] if none == "-" => kernel_test::run(disk, Some("-"), recording, cpus),
+                _ => Err("usage: avm kernel DISK.img [SOCKET | - [RECORDING]] [--cpus=N]"),
             }
         }
         _=>Err("usage: avm info | test | boot --config PATH | driver FILE.mod | kernel DISK.img | linux --kernel FILE [--memory MiB] [--initrd FILE] [--disk FILE] [--append OPTIONS]"),

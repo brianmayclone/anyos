@@ -195,12 +195,10 @@ impl VmInstance {
     /// turn that into source lines.
     #[cfg(not(target_os = "linux"))]
     pub fn crash_places(&self) -> String {
-        let stack = match &self.driver_test.event {
-            Some(driver::Event::Fault(r)) => record::chain(self, r[16], r[6], r[7]),
-            Some(driver::Event::Panic) => record::position(self),
-            _ => return String::new(),
-        };
-        driver::crash_places(&stack, &self.driver_test.libraries)
+        if self.driver_test.crash.is_empty() {
+            return String::new();
+        }
+        driver::crash_places(&self.driver_test.crash, &self.driver_test.libraries)
     }
 
     /// The same after a crash of the test program.
@@ -540,7 +538,7 @@ pub fn poll_runtime(
             continue;
         }
         let done = handle_emulated_exit(instance, &vcpu, &exit)?;
-        record::program_failed(instance);
+        record::failed(instance);
         if debugger.as_mut().is_some_and(|d| d.exited(instance)) {
             return Ok(None);
         }

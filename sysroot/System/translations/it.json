@@ -1143,6 +1143,7 @@
   "No disk attached": "Nessun disco collegato",
   "Optional initial RAM disk": "RAM disk iniziale facoltativo",
   "Processors": "Processori",
+  "Processor {}": "Processore {}",
   "Remove this machine from your library?": "Rimuovere questa macchina dalla libreria?",
   "Save in": "Salva in",
   "Screen|Serial": "Schermo|Seriale",

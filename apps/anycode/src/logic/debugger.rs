@@ -151,7 +151,7 @@ pub enum Target<'a> {
     /// In a virtual machine, which starts for this.
     Driver { module: &'a str, stop_at_init: bool, tests: Option<&'a str> },
     /// Also in a virtual machine, which starts it from `disk`.
-    Kernel { program: &'a str, disk: &'a str, stop_at_main: bool },
+    Kernel { program: &'a str, disk: &'a str, option: &'a str, stop_at_main: bool },
 }
 
 impl Target<'_> {
@@ -220,7 +220,7 @@ impl Debugger {
                 };
                 arguments = format!("driver {module} {socket}{option}");
             }
-            Target::Kernel { disk, .. } => arguments = format!("kernel {disk} {socket}"),
+            Target::Kernel { disk, option, .. } => arguments = format!("kernel {disk} {socket}{option}"),
         }
         if arguments.len() > MOST {
             return None;

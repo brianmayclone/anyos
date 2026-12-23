@@ -44,6 +44,11 @@ pub(super) struct DriverTest {
     pub failure: Vec<u64>,
     /// Other places that a call may return to, the most likely first.
     pub returns: Vec<u64>,
+    /// Which kernel code failed last, and its callers.
+    pub crash: Vec<u64>,
+    /// Something failed whose stack is not read yet. Later another processor
+    /// may run, or the memory may be gone.
+    pub fresh: bool,
     /// Not yet seen by the debugger.
     pub event: Option<Event>,
     pub finish: bool,
@@ -157,6 +162,7 @@ impl DriverTest {
         let numbers = |list: &str| -> Vec<u64> {
             list.split(',').filter_map(|n| u64::from_str_radix(n, 16).ok()).collect()
         };
+        self.fresh |= matches!(what, Some("fault" | "panic" | "trap"));
         match what {
             Some("fault") => return self.event = numbers(name).try_into().ok().map(Event::Fault),
             Some("panic") => return self.event = Some(Event::Panic),

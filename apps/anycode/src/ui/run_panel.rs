@@ -445,9 +445,13 @@ impl RunPanel {
                 }
             }
             if gdb.threads.len() > 1 {
-                let section = self.section(Section::Threads, t("Threads"), "arrows-split");
+                let section = self.section(Section::Threads, t(if gdb.machine { "Processors" } else { "Threads" }), "arrows-split");
                 for thread in &gdb.threads {
-                    let label = format!("{}  {}  {}", thread.id, thread.name, short_name(&thread.frame.function));
+                    let name = match gdb.machine {
+                        true => anyos_std::i18n::tf("Processor {}", &[&thread.name]),
+                        false => format!("{}  {}", thread.id, thread.name),
+                    };
+                    let label = format!("{name}  {}", short_name(&thread.frame.function));
                     let node = self.debug_tree.add_child(section, &label);
                     self.nodes.push(Node::Thread(thread.id));
                     if thread.id == gdb.thread {

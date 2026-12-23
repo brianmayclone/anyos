@@ -367,7 +367,7 @@ fn run(program: &str, begin: Begin) {
     let stop_at_main = begin == Begin::StopAtMain;
     let disk = super::kernel_project::disk(&project.root);
     let target = if project.kernel {
-        Target::Kernel { program, disk: &disk, stop_at_main }
+        Target::Kernel { program, disk: &disk, option: s.task_mgr.kernel_option(), stop_at_main }
     } else if project.driver.is_some() {
         Target::Driver {
             module: program,

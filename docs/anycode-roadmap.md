@@ -132,6 +132,9 @@ addresses of the driver's sections. anyCode finds the source lines
 (`logic/names.rs`, shared with recordings) and shows the crash under Problems.
 `avm kernel` does the same for kernel projects. A panic is shown with its reason
 at the first line of the project, not inside Rust's libraries.
+**Start Kernel (4 Processors)** starts, debugs or records a kernel with several
+processors, and the debugger lists them. They take turns, so mistakes that need
+two processors at the same instant do not show.
 
 New driver projects bring `test/test.c`, a program that uses the driver's file
 below `/dev`. **Run Test Program** builds both and starts them in the test

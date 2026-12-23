@@ -54,6 +54,8 @@ pub struct Testing {
     /// Extensions run tests.
     remote: bool,
     started: bool,
+    /// What the user started. Empty means all.
+    chosen: Vec<(Kind, Vec<String>)>,
     /// A test program crashed or was ended.
     broken: bool,
     looked: bool,
@@ -276,6 +278,9 @@ pub fn run(chosen: Vec<Place>, how: How) {
     s.testing.follower = Follower::default();
     s.testing.steps = steps;
     s.testing.started = true;
+    let tests = &s.testing.tests;
+    let names = chosen.iter().filter(|_| !everything).filter_map(|at| Some((tests.groups[at.0].kind.clone(), tests.case(*at)?.path.clone())));
+    s.testing.chosen = names.collect();
     s.testing.broken = false;
     if how == How::Coverage {
         s.testing.coverage = Some(Coverage::default());
@@ -511,7 +516,13 @@ fn finish() {
     let s = app();
     s.testing.tests.settle();
     if core::mem::take(&mut s.testing.started) {
-        let failed = s.testing.tests.count(State::Failed);
+        let chosen = core::mem::take(&mut s.testing.chosen);
+        // Older results of other tests are not news.
+        let ran = |at: Place, case: &Case| {
+            let kind = &s.testing.tests.groups[at.0].kind;
+            chosen.is_empty() || chosen.iter().any(|(k, path)| k == kind && case.path.starts_with(path))
+        };
+        let failed = s.testing.tests.places().filter(|(at, c)| !c.holds && c.state == State::Failed && ran(*at, c)).count();
         status(&match failed {
             0 if s.testing.broken => String::from(t("A test program ended early. The output shows why.")),
             0 => String::from(t("All tests that ran passed")),

@@ -76,7 +76,7 @@ pub fn run(program: &str, arguments: &str) {
         let option = if s.task_mgr.driver_program_chosen() { " --test" } else { "" };
         Some(format!("driver {program} - {recording}{option}"))
     } else if kind == Kind::Kernel {
-        Some(format!("kernel {} - {recording}", super::kernel_project::disk(&project.root)))
+        Some(format!("kernel {} - {recording}{}", super::kernel_project::disk(&project.root), s.task_mgr.kernel_option()))
     } else if kind == Kind::Native {
         Some(format!("{recording} {program}"))
     } else {

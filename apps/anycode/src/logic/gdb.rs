@@ -422,6 +422,7 @@ impl Gdb {
     pub fn driver(mount: &str, folder: &str, socket: &str, breakpoints: &[Breakpoint]) -> Self {
         let mut gdb = Self::prepared(mount, socket, breakpoints);
         // Else GDB would look for the libraries of a Linux process.
+        gdb.view.machine = true;
         gdb.send(Ask::Ignore, "-gdb-set osabi none");
         gdb.send(Ask::Ignore, "-gdb-set architecture i386:x86-64");
         gdb.send(Ask::Program, &format!("-gdb-set solib-search-path {folder}"));
@@ -433,6 +434,7 @@ impl Gdb {
     /// A machine that starts the kernel `program`.
     pub fn kernel(mount: &str, program: &str, socket: &str, breakpoints: &[Breakpoint]) -> Self {
         let mut gdb = Self::prepared(mount, socket, breakpoints);
+        gdb.view.machine = true;
         gdb.send(Ask::Ignore, "-gdb-set osabi none");
         gdb.send(Ask::Program, &format!("-file-exec-and-symbols {}", quote(program)));
         gdb.entry = "kernel_main";
@@ -854,6 +856,14 @@ impl Gdb {
                     frame: t.get("frame").map_or_else(Frame::default, |f| self.read_frame(f)),
                 });
                 self.threads = threads.collect();
+                if self.machine {
+                    // "Thread 1" is the processor that the kernel calls 0.
+                    for thread in &mut self.view.threads {
+                        let number = thread.name.rsplit(' ').next().and_then(|n| n.parse::<u32>().ok());
+                        thread.name = format!("{}", number.unwrap_or(thread.id).saturating_sub(1));
+                    }
+                    self.view.threads.sort_by_key(|t| t.name.parse::<u32>().unwrap_or(0));
+                }
             }
             Ask::Frames => {
                 self.frames = answer.list("stack").iter().map(|f| self.read_frame(f)).collect();

@@ -202,13 +202,19 @@ pub(super) fn chain(vm: &VmInstance, rip: u64, rbp: u64, rsp: u64) -> Vec<u64> {
     out
 }
 
-/// Remembers where the test program fails, while its memory is there.
+/// Remembers where the kernel or the test program fails, at that moment.
 #[cfg(not(target_os = "linux"))]
-pub(super) fn program_failed(vm: &mut VmInstance) {
-    let Some(super::driver::Event::Trap { at, frame, top, .. }) = vm.driver_test.event else { return };
-    if vm.driver_test.failure.first() == Some(&at) {
+pub(super) fn failed(vm: &mut VmInstance) {
+    use super::driver::Event;
+    if !core::mem::take(&mut vm.driver_test.fresh) {
         return;
     }
+    let (at, frame, top) = match vm.driver_test.event {
+        Some(Event::Trap { at, frame, top, .. }) => (at, frame, top),
+        Some(Event::Fault(r)) => return vm.driver_test.crash = chain(vm, r[16], r[6], r[7]),
+        Some(Event::Panic) => return vm.driver_test.crash = position(vm),
+        _ => return,
+    };
     // Nothing is ever in the first page.
     let list = stack(at, frame, 4096, |at| self::frame(vm, at));
     let cpu = vm.vcpu_id as usize;

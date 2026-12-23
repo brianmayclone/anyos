@@ -824,12 +824,18 @@ impl TaskManager {
             .collect()
     }
 
-    /// Get the currently selected run task.
+    /// The option for the processors of a kernel's machine.
+    pub fn kernel_option(&self) -> &'static str {
+        let parallel = self.selected_run().is_some_and(|task| task.name == super::subsystem::RUN_KERNEL_PARALLEL);
+        if parallel { super::subsystem::PARALLEL } else { "" }
+    }
+
     /// Whether the driver under test runs together with its test program.
     pub fn driver_program_chosen(&self) -> bool {
         self.selected_run().is_some_and(|task| task.name == super::subsystem::RUN_DRIVER_PROGRAM)
     }
 
+    /// Get the currently selected run task.
     pub fn selected_run(&self) -> Option<&Task> {
         self.tasks
             .get(self.selected_run_task)
