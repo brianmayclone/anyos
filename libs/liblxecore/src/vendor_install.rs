@@ -20,6 +20,17 @@ use libtls::crypto::sha256::Sha256;
 
 type Result<T> = core::result::Result<T, &'static str>;
 
+fn lease(config: &mut LxeConfig) -> Result<daemon::RuntimeLease> {
+    daemon::acquire_write(config, "desktop-install").map_err(|error| {
+        println!("lxe: {}", error);
+        if error == daemon::NOT_RUNNING {
+            "the Linux service is not running, restart anyOS"
+        } else {
+            "the Linux environment is not available"
+        }
+    })
+}
+
 struct Staged(String);
 impl Drop for Staged {
     fn drop(&mut self) {
@@ -129,7 +140,7 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
     if config.apt_arch != "amd64" {
         return Err("only x86-64 packages are available");
     }
-    let _lease = daemon::acquire_write(config, "desktop-install").map_err(|_| "Linux base busy")?;
+    let _lease = lease(config)?;
     ensure_rootfs_layout(config);
     let id = process::getpid();
     // Never pass a caller-controlled filename to a Linux command. Use the
@@ -271,7 +282,7 @@ fn write_entry(config: &LxeConfig, id: &str, entry: &str) -> Result<()> {
 fn install_teams_web(config: &mut LxeConfig, verbose: bool) -> Result<()> {
     const ID: &str = "teams-web.desktop";
     const ENTRY: &str = "[Desktop Entry]\nType=Application\nName=Microsoft Teams (Web)\nExec=/usr/bin/firefox-esr https://teams.microsoft.com/\nIcon=firefox-esr\nCategories=Network;Office;\n";
-    let _lease = daemon::acquire_write(config, "desktop-install").map_err(|_| "Linux base busy")?;
+    let _lease = lease(config)?;
     ensure_rootfs_layout(config);
     if !apt_install(
         config,

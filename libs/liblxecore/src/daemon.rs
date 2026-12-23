@@ -9,6 +9,7 @@ use crate::config::LxeConfig;
 pub const APPROVAL_FAILED: u32 = 77;
 
 const PIPE_NAME: &str = "lxed";
+pub(crate) const NOT_RUNNING: &str = "lxed is not running";
 const REQUEST_TIMEOUT_MS: u32 = 8_000;
 const LEASE_TIMEOUT_MS: u32 = 120_000;
 
@@ -256,7 +257,7 @@ fn ensure_daemon() -> Result<(), String> {
         }
         process::sleep(50);
     }
-    Err(String::from("lxed is not running"))
+    Err(String::from(NOT_RUNNING))
 }
 
 fn pipe_available() -> bool {
