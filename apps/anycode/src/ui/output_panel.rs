@@ -69,23 +69,17 @@ pub struct OutputPanel {
     pub problems_panel_view: ui::View,
     // Terminal sub-panel
     terminal_panel: ui::View,
-    terminal_area: Console,
-    pub terminal_input: ui::TextField,
     // Debug console sub-panel
     debug_console_panel: ui::View,
     debug_console_area: Console,
     pub debug_input: ui::TextField,
     machine_view: ui::View,
     performance_view: ui::View,
-    // Shell process state
-    pub shell_stdout_pipe: u32,
-    pub shell_stdin_pipe: u32,
-    pub shell_tid: u32,
 }
 
 impl OutputPanel {
     /// Create the bottom panel with Output + Problems + Terminal tabs.
-    pub fn new(config: &Config, split: ui::SplitView, machine: &ui::View, performance: &ui::View) -> Self {
+    pub fn new(config: &Config, split: ui::SplitView, machine: &ui::View, performance: &ui::View, terminals: &ui::View) -> Self {
         let tc = ui::theme::colors();
         let panel = ui::View::new();
         panel.set_color(tc.editor_bg);
@@ -137,30 +131,8 @@ impl OutputPanel {
         problems_panel_view.set_visible(false);
         panel.add(&problems_panel_view);
 
-        // ── Terminal sub-panel ──
-        let terminal_panel = ui::View::new();
-        terminal_panel.set_dock(ui::DOCK_FILL);
-        terminal_panel.set_color(tc.editor_bg);
-        terminal_panel.set_visible(false);
-        panel.add(&terminal_panel);
-
-        let terminal_area = ui::TextArea::new();
-        terminal_area.set_dock(ui::DOCK_FILL);
-        terminal_area.set_font(4);
-        terminal_area.set_font_size(config.terminal_font_size);
-        terminal_area.set_color(tc.editor_bg);
-        terminal_area.set_text_color(tc.success);
-
-        let terminal_input = ui::TextField::new();
-        terminal_input.set_dock(ui::DOCK_BOTTOM);
-        terminal_input.set_size(400, 28);
-        terminal_input.set_font(4);
-        terminal_input.set_font_size(config.terminal_font_size);
-        terminal_input.set_color(tc.tab_inactive_bg);
-        terminal_input.set_text_color(tc.text);
-        terminal_input.set_placeholder("$ ");
-        terminal_panel.add(&terminal_input);
-        terminal_panel.add(&terminal_area);
+        panel.add(terminals);
+        terminals.set_visible(false);
 
         // ── Debug Console sub-panel ──
         let debug_console_panel = ui::View::new();
@@ -190,7 +162,10 @@ impl OutputPanel {
         performance.set_visible(false);
         panel.add(performance);
 
-        tab_bar.on_active_changed(|e| crate::app().output.select(e.index));
+        tab_bar.on_active_changed(|e| match e.index {
+            2 => crate::app().output.show_terminal(),
+            index => crate::app().output.select(index),
+        });
 
         split.on_split_changed(|e| {
             if (50..=85).contains(&e.value) {
@@ -207,17 +182,12 @@ impl OutputPanel {
             output_panel: output_panel_view,
             output_area: Console::new(output_area),
             problems_panel_view,
-            terminal_panel,
-            terminal_area: Console::new(terminal_area),
-            terminal_input,
+            terminal_panel: *terminals,
             debug_console_panel,
             debug_console_area: Console::new(debug_console_area),
             debug_input,
             machine_view: ui::View::from_id(ui::Widget::id(machine)),
             performance_view: ui::View::from_id(ui::Widget::id(performance)),
-            shell_stdout_pipe: 0,
-            shell_stdin_pipe: 0,
-            shell_tid: 0,
         }
     }
 
@@ -291,8 +261,12 @@ impl OutputPanel {
         self.select(1);
     }
     pub fn show_terminal(&self) {
+        self.reveal_terminal();
+        crate::app().terminals.shown();
+    }
+    /// Without the keyboard.
+    pub fn reveal_terminal(&self) {
         self.select(2);
-        self.terminal_input.focus();
     }
     pub fn show_performance(&self) {
         self.select(5);
@@ -310,10 +284,7 @@ impl OutputPanel {
         self.output_area
             .area
             .set_font_size(config.terminal_font_size);
-        self.terminal_area
-            .area
-            .set_font_size(config.terminal_font_size);
-        self.terminal_input.set_font_size(config.terminal_font_size);
+        crate::app().terminals.set_font(config.terminal_font_size as u16);
         self.debug_console_area
             .area
             .set_font_size(config.terminal_font_size);
@@ -333,93 +304,5 @@ impl OutputPanel {
 
     pub fn shows_machine(&self) -> bool {
         self.tab_bar.get_state() == 4
-    }
-
-    // ── Terminal methods ──
-
-    /// Start the shell process (/System/bin/sh) with piped I/O.
-    pub fn start_shell(&mut self, working_dir: &str) {
-        // Kill existing shell if running
-        if self.shell_tid != 0 {
-            anyos_std::process::kill(self.shell_tid);
-            anyos_std::ipc::pipe_close(self.shell_stdout_pipe);
-            anyos_std::ipc::pipe_close(self.shell_stdin_pipe);
-            self.shell_tid = 0;
-            self.shell_stdout_pipe = 0;
-            self.shell_stdin_pipe = 0;
-        }
-        let stdout_pipe = anyos_std::ipc::pipe_create("anycode:term:out");
-        let stdin_pipe = anyos_std::ipc::pipe_create("anycode:term:in");
-        if stdout_pipe == 0 || stdin_pipe == 0 {
-            if stdout_pipe != 0 {
-                anyos_std::ipc::pipe_close(stdout_pipe);
-            }
-            if stdin_pipe != 0 {
-                anyos_std::ipc::pipe_close(stdin_pipe);
-            }
-            return;
-        }
-
-        anyos_std::fs::chdir(working_dir);
-        let tid = anyos_std::process::spawn_piped_full(
-            "/System/bin/sh",
-            "sh -i",
-            stdout_pipe,
-            stdin_pipe,
-        );
-        if tid == u32::MAX {
-            anyos_std::ipc::pipe_close(stdout_pipe);
-            anyos_std::ipc::pipe_close(stdin_pipe);
-            return;
-        }
-
-        self.shell_stdout_pipe = stdout_pipe;
-        self.shell_stdin_pipe = stdin_pipe;
-        self.shell_tid = tid;
-    }
-
-    /// Send a command to the shell.
-    pub fn send_to_shell(&self, cmd: &str) {
-        if self.shell_stdin_pipe == 0 {
-            return;
-        }
-        self.terminal_area
-            .append(&alloc::format!("$ {}", cmd), true);
-        // Send command + newline to shell
-        let mut buf = [0u8; 512];
-        let len = cmd.len().min(buf.len() - 1);
-        buf[..len].copy_from_slice(&cmd.as_bytes()[..len]);
-        buf[len] = b'\n';
-        anyos_std::ipc::pipe_write(self.shell_stdin_pipe, &buf[..len + 1]);
-    }
-
-    /// Poll for output from the shell process.
-    pub fn poll_shell_output(&self) {
-        if self.shell_stdout_pipe == 0 {
-            return;
-        }
-        // Drain a bounded chunk per tick, then update the widget once.
-        let mut buf = [0u8; 16384];
-        let mut used = 0;
-        while used < buf.len() {
-            let n = anyos_std::ipc::pipe_read(self.shell_stdout_pipe, &mut buf[used..]);
-            if n == 0 || n == u32::MAX {
-                break;
-            }
-            used += n as usize;
-        }
-        if used > 0 {
-            self.terminal_area
-                .append(&String::from_utf8_lossy(&buf[..used]), false);
-        }
-    }
-
-    /// Check if the shell is still running.
-    pub fn is_shell_running(&self) -> bool {
-        if self.shell_tid == 0 {
-            return false;
-        }
-        let status = anyos_std::process::try_waitpid(self.shell_tid);
-        status == anyos_std::process::STILL_RUNNING
     }
 }

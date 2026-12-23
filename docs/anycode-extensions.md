@@ -67,6 +67,12 @@ start has a number, so that a late message never reaches the next session.
 `views.js` keeps the entries of a view and sends all visible rows whenever
 something changes. It reads only what is open, and nothing while nobody looks.
 
+`terminals.js` keeps the terminals of extensions. anyCode runs their programs
+and draws them, see `ui/terminals.rs`; the host only writes a start script with
+the folder and the variables, and passes text in both directions for terminals
+that an extension fills itself. Terminals marked as hidden appear when they are
+first shown. A debugger that asks for a terminal gets one of these.
+
 Grammars run in `vscode-textmate` and `vscode-oniguruma` (MIT licence). They are
 loaded with the first extension that needs them, checked against a fixed
 SHA-256 and kept in `~/.anycode/engine`. Files over 20000 lines keep the simple
@@ -75,8 +81,8 @@ colouring.
 ## Missing
 
 Italic and bold text of themes, icon themes, semantic colours,
-terminals, test controllers and web views. In debuggers: input for the program,
-function and data breakpoints, log points, and the choice at which errors to
+test controllers and web views. In terminals: links, shell integration and
+Ctrl+Z. In debuggers: function and data breakpoints, log points, and the choice at which errors to
 stop. In side views: tooltips, badges, drag and drop, pictures from SVG files. An extension that only offers these installs but
 shows nothing. Progress is recorded in
 [issue 2219](https://github.com/brianmayclone/anyos/issues/2219).

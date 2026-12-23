@@ -1793,5 +1793,8 @@
   "Nothing to show": "Nüt zum Aazeige",
   "More": "Meh",
   "Build succeeded": "Erfolgriich erstellt",
-  "Build failed": "Erstelle fählgschlage"
+  "Build failed": "Erstelle fählgschlage",
+  "New Terminal": "Neus Terminal",
+  "Close Terminal": "Terminal schliesse",
+  "The terminal could not be started": "S Terminal het nöd chöne gstartet werde"
 }

@@ -22,6 +22,7 @@ const { Settings, parse } = require('./settings.js');
 const { installed } = require('./catalog.js');
 const { Colors } = require('./colors.js');
 const { Debug } = require('./debug.js');
+const { Terminals } = require('./terminals.js');
 const { Views } = require('./views.js');
 
 const { Providers, readable, range, location, textEdit, workspaceEdit } = languages;
@@ -54,6 +55,7 @@ class Host {
     this.colors = new Colors(this);
     this.debug = new Debug(this);
     this.views = new Views(this);
+    this.terminals = new Terminals(this);
     this.settings = new Settings(path.join(home, 'settings.json'), null);
     this.extensions = [];
     this.serve();
@@ -545,6 +547,7 @@ class Host {
     on('textDocument/didSave', this.saved);
     on('textDocument/didClose', this.closed);
     on('anycode/focus', this.focus);
+    this.terminals.listen(on);
     on('anycode/trusted', () => {
       if (this.trusted) return;
       this.trusted = true;
@@ -655,6 +658,7 @@ class Host {
 
   async stop() {
     await this.debug.root?.stop();
+    this.terminals.dispose();
     const stop = async (e) => {
       try {
         await (e.code?.deactivate ?? e.code?.default?.deactivate)?.();

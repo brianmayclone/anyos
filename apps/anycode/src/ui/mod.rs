@@ -31,6 +31,7 @@ pub mod status_bar;
 pub mod storyboard_event_dialog;
 pub mod storyboard_surface;
 pub mod symbols_panel;
+pub mod terminals;
 pub mod toolbar;
 pub mod toolchain;
 pub mod unsaved_dialog;

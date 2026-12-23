@@ -42,9 +42,11 @@ was not operated for this list.
 | Extensions | Find, install and remove | works | from Open VSX or a `.vsix` file. The file dialog is unchecked. See [extensions](anycode-extensions.md) |
 | Extensions | Languages, formatters, checks, commands, messages, settings, snippets | works | seven extensions tested on a host, Prettier, Pyrefly and Code Spell Checker in anyCode |
 | Extensions | Colour themes and grammars | works | tested with Dracula and the JavaScript grammar. Colours only, no italic or bold text |
-| Extensions | Debuggers | works | tested with Python Debugger and JavaScript Debugger. No input for the program |
+| Extensions | Debuggers | works | tested with Python Debugger and JavaScript Debugger. The program of a Python session runs in the terminal and takes input |
 | Extensions | Side views | works | tested with Code Spell Checker. No tooltips, no drag and drop |
-| Extensions | Terminals, tests, web views | missing | |
+| Extensions | Terminals | works | tested with an own extension and Python Debugger |
+| Extensions | Tests, web views | missing | |
+| Terminal | Shells of anyOS and LXE | works | several at once, colours, history, copy and paste. Ctrl+C ends the running program. Ctrl+Z is missing in LXE. Full-screen programs and the light theme are unchecked |
 | Tool setup | See which tools exist | works | |
 | Tool setup | Install tools from anyCode | partly | building or debugging offers what is missing. C and C++ as well as Rust installed as administrator, a download cancelled. A full disk, no network and a standard account are untested. On exFAT `libc6-dev` cannot be unpacked, so C and linking need the prebuilt Linux |
 | Tool setup | Sources matching the running system | partly | the kernel names its commit (`/System/bin/uname -v`). The first build of a driver project fetches exactly this commit through Git and says so when it is not published. An app project loads the libraries of the same commit, about 2 MB, a kernel project the kernel with its drivers and CoreFS |

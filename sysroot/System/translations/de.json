@@ -3800,5 +3800,8 @@
   "Views of Extensions": "Ansichten der Erweiterungen",
   "Nothing to show": "Nichts anzuzeigen",
   "Build succeeded": "Erfolgreich erstellt",
-  "Build failed": "Erstellen fehlgeschlagen"
+  "Build failed": "Erstellen fehlgeschlagen",
+  "New Terminal": "Neues Terminal",
+  "Close Terminal": "Terminal schließen",
+  "The terminal could not be started": "Das Terminal konnte nicht gestartet werden"
 }

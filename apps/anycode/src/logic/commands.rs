@@ -3869,7 +3869,7 @@ fn open_confirmed(folder: &str, should_restore_session: bool) {
 
     s.status.set_branch("");
     s.output.set_expanded(false);
-    s.output.start_shell(&workspace_root);
+    s.terminals.set_folder(&workspace_root);
 
     s.solution = Some(solution);
     s.current_project = Some(proj);

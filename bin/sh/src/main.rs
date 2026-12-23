@@ -3,9 +3,11 @@
 #![no_std]
 #![no_main]
 
+mod terminal;
+
 use anyos_std::{format, fs, ipc, println, process, shell, String, Vec};
 use libshellcommon::{
-    interpreter::{self, NoAppBuiltins, ShellAction, ShellOutput, ShellState},
+    interpreter::{self, ShellAction, ShellOutput, ShellState},
     LogicalOp,
 };
 
@@ -38,10 +40,13 @@ impl ShellOutput for Output {
     }
 }
 
-fn relay(tid: u32, pipe: u32, mut redirect: Option<shell::Redirect>) -> u32 {
+fn relay(tid: u32, pipe: u32, stdin: u32, mut redirect: Option<shell::Redirect>) -> u32 {
     let mut buf = [0u8; 4096];
     let mut exit = None;
     loop {
+        if exit.is_none() {
+            terminal::forward(tid, stdin);
+        }
         if exit.is_none() {
             let code = process::try_waitpid(tid);
             if code != process::STILL_RUNNING && code != process::STOPPED {
@@ -77,6 +82,7 @@ fn foreground(
         return 1;
     }
     let mut stdin = 0;
+    let interactive = input.is_none();
     if let Some(data) = input {
         stdin = ipc::pipe_create(&format!("sh:in:{}", process::getpid()));
         if stdin == 0
@@ -89,14 +95,18 @@ fn foreground(
             ipc::pipe_close(pipe);
             return 1;
         }
+    } else if terminal::active() {
+        stdin = ipc::pipe_create(&format!("sh:in:{}", process::getpid()));
     }
+    let keys = if interactive { stdin } else { 0 };
     let tid = process::spawn_piped_full(path, args, pipe, stdin);
     let status = if tid == 0 || tid >= process::STOPPED {
         ipc::pipe_close(pipe);
         println!("sh: cannot start {}", path);
         127
     } else {
-        relay(tid, pipe, redirect)
+        terminal::fit(stdin);
+        relay(tid, pipe, keys, redirect)
     };
     if stdin != 0 {
         ipc::pipe_close(stdin);
@@ -134,7 +144,7 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
     state
         .pending_chain
         .push((interpreter::LogicalOp::None, String::from(line)));
-    let actions = state.resume_pending_chain(&mut Output(true), &mut NoAppBuiltins);
+    let actions = state.resume_pending_chain(&mut Output(true), &mut terminal::Screen);
     let mut status = 0;
     for action in actions {
         status = match action {
@@ -152,7 +162,7 @@ fn command(state: &mut ShellState, line: &str) -> u32 {
                 else {
                     return 1;
                 };
-                let code = relay(p.last_tid, p.display_pipe, redirect);
+                let code = relay(p.last_tid, p.display_pipe, 0, redirect);
                 for pipe in p.extra_pipes {
                     ipc::pipe_close(pipe);
                 }
@@ -225,8 +235,11 @@ fn main() -> u32 {
     if let Some(line) = raw.strip_prefix("-c ").or_else(|| raw.strip_prefix("-lc ")) {
         return run(&mut state, &script(line.trim()));
     }
+    if let Some(size) = raw.strip_prefix("-t") {
+        return terminal::run(&mut state, size);
+    }
     if !matches!(raw, "" | "-i") {
-        println!("Usage: sh [-i | -c command | -lc command]");
+        println!("Usage: sh [-i | -t columns rows | -c command | -lc command]");
         return 2;
     }
     let mut input = [0u8; 512];

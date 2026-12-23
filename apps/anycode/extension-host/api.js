@@ -229,8 +229,16 @@ function create(host, extension) {
     },
     activeNotebookEditor: undefined,
     visibleNotebookEditors: [],
-    activeTerminal: undefined,
-    terminals: [],
+    get activeTerminal() {
+      return host.terminals.active;
+    },
+    get terminals() {
+      return host.terminals.all();
+    },
+    onDidOpenTerminal: host.terminals.opened.event,
+    onDidCloseTerminal: host.terminals.closed.event,
+    onDidChangeActiveTerminal: host.terminals.activeChanged.event,
+    onDidChangeTerminalState: host.terminals.stateChanged.event,
     state: { focused: true, active: true },
     get activeColorTheme() {
       return { kind: host.shownDark ?? host.dark ? 2 : 1 };
@@ -267,7 +275,7 @@ function create(host, extension) {
     },
     createTerminal(options, shell, args) {
       const settings = typeof options === 'object' ? options : { name: options, shellPath: shell, shellArgs: args };
-      return terminal(host, extension, settings);
+      return host.terminals.create(extension, settings);
     },
     registerTreeDataProvider(name, provider) {
       const view = host.views.register(extension, name, provider);
@@ -614,31 +622,6 @@ async function runTask(host, extension, task) {
     events.taskEnd.fire({ execution });
   });
   return execution;
-}
-
-function terminal(host, extension, options) {
-  const name = options.name ?? extension.name;
-  let child;
-  const start = () => (child ??= launch(host, name, options.shellPath ?? '/bin/bash', [options.shellArgs ?? []].flat(), options));
-  return {
-    name,
-    processId: Promise.resolve(undefined),
-    creationOptions: options,
-    exitStatus: undefined,
-    state: { isInteractedWith: false },
-    shellIntegration: undefined,
-    sendText(text, enter = true) {
-      start().stdin.write(text + (enter ? '\n' : ''));
-    },
-    show() {
-      start();
-      host.connection.notify('anycode/output', { channel: name, show: true });
-    },
-    hide() {},
-    dispose() {
-      child?.kill();
-    },
-  };
 }
 
 module.exports = { create, VERSION, icons };

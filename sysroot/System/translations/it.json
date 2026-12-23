@@ -1793,5 +1793,8 @@
   "Nothing to show": "Niente da mostrare",
   "More": "Altro",
   "Build succeeded": "Compilazione riuscita",
-  "Build failed": "Compilazione non riuscita"
+  "Build failed": "Compilazione non riuscita",
+  "New Terminal": "Nuovo terminale",
+  "Close Terminal": "Chiudi terminale",
+  "The terminal could not be started": "Impossibile avviare il terminale"
 }

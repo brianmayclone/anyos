@@ -35,6 +35,7 @@ const HOST: &[(&str, &str)] = &[
     ("languages.js", include_str!("../../extension-host/languages.js")),
     ("protocol.js", include_str!("../../extension-host/protocol.js")),
     ("settings.js", include_str!("../../extension-host/settings.js")),
+    ("terminals.js", include_str!("../../extension-host/terminals.js")),
     ("types.js", include_str!("../../extension-host/types.js")),
     ("views.js", include_str!("../../extension-host/views.js")),
 ];
@@ -501,6 +502,7 @@ pub fn ended() {
     s.views_panel.set_views(&Value::Null);
     s.activity_bar.offer_views(false);
     debugging::host_ended();
+    s.terminals.host_ended();
 }
 
 /// Messages for the host, which starts soon if it does not run yet.
@@ -561,6 +563,7 @@ pub fn told(method: &str, params: &Value) {
             }
         }
         "anycode/viewRows" => s.views_panel.set_rows(params),
+        method if method.starts_with("anycode/terminal") => s.terminals.told(method, params),
         "anycode/viewFocus" => {
             s.views_panel.choose(text(&params["id"]));
             if s.sidebar_view != 7 {

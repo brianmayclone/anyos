@@ -4,7 +4,7 @@ extern crate alloc;
 use alloc::{string::String, vec::Vec};
 
 #[cfg(test)]
-#[path = "../../../../libs/stdlib/src/dock.rs"]
+#[path = "../../stdlib/src/dock.rs"]
 mod dock;
 #[cfg(not(test))]
 use anyos_std::dock;

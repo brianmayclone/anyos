@@ -64,7 +64,7 @@ class Session {
     this.can = {};
     this.stops = 0;
     this.placed = new Map();
-    this.programs = [];
+    this.terminals = [];
     this.stopped = new Set();
     const session = this;
     this.api = {
@@ -202,23 +202,15 @@ class Session {
       return {};
     }
     if (command !== 'runInTerminal') throw new Error(`${command} is not supported`);
-    const env = { ...process.env };
-    for (const [name, value] of Object.entries(args.env ?? {})) {
-      if (value === null) delete env[name];
-      else env[name] = value;
-    }
     const [program, ...rest] = args.args;
-    // Its own group, so that everything it starts ends with it.
-    const child = spawn(program, rest, { cwd: args.cwd || this.host.root, env, stdio: 'pipe', detached: true });
-    this.programs.push(child);
-    child.stdin.on('error', () => {});
-    child.stdout.on('data', (data) => this.debug.write(String(data)));
-    child.stderr.on('data', (data) => this.debug.write(String(data)));
-    await new Promise((resolve, reject) => {
-      child.once('spawn', resolve);
-      child.once('error', reject);
+    const terminal = this.host.terminals.create(undefined, {
+      name: args.title || this.configuration.name, shellPath: program, shellArgs: rest, cwd: args.cwd, env: args.env, stays: true,
     });
-    return { processId: child.pid };
+    this.terminals.push(terminal);
+    terminal.show(true);
+    const processId = await terminal.processId;
+    if (!processId) throw new Error(`${program} did not start`);
+    return { processId };
   }
 
   // ── Beginning and end ──
@@ -324,14 +316,9 @@ class Session {
     for (const { reject } of this.waiting.values()) reject(new Error(error ?? 'The debugger has ended'));
     this.waiting.clear();
     this.tell('onWillStopSession');
-    for (const child of this.programs) {
-      if (child.exitCode === null && this.configuration.request !== 'attach') {
-        try {
-          process.kill(-child.pid);
-        } catch {
-          // It has ended by itself.
-        }
-      }
+    // Mostly they end by themselves right after the debugger.
+    if (this.configuration.request !== 'attach') {
+      setTimeout(() => this.terminals.forEach((terminal) => terminal.stop()), 2000);
     }
     try {
       this.shut?.();

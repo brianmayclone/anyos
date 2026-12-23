@@ -187,6 +187,7 @@ dependencies = [
  "libconf_schema",
  "libhttp_client",
  "libkeyring",
+ "libterminal",
 ]
 
 [[package]]
@@ -2183,6 +2184,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "libterminal"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+]
+
+[[package]]
 name = "libtls"
 version = "0.1.0"
 dependencies = [
@@ -3436,6 +3444,7 @@ dependencies = [
  "dynlink",
  "libanyui_client",
  "libshellcommon",
+ "libterminal",
 ]
 
 [[package]]

@@ -207,7 +207,8 @@ fn build_and_run(
 
     let (machine_panel, machine_view) = ui::machine_panel::MachinePanel::new();
     let (performance_panel, performance_view) = ui::performance_panel::PerformancePanel::new();
-    let output = output_panel::OutputPanel::new(&config, editor_split, &machine_view, &performance_view);
+    let terminals = ui::terminals::Terminals::new(config.terminal_font_size as u16);
+    let output = output_panel::OutputPanel::new(&config, editor_split, &machine_view, &performance_view, &terminals.panel);
     output.set_expanded(false);
 
     let problems_panel = problems_panel::ProblemsPanel::new();
@@ -269,6 +270,7 @@ fn build_and_run(
             debug: Default::default(),
             machine_panel,
             performance_panel,
+            terminals,
             profiling: None,
             extensions: Default::default(),
             ai_client: ai::AiClient::new(),
@@ -502,7 +504,6 @@ fn build_and_run(
     events::wire_inspector();
     events::wire_editor();
     events::wire_command_palette();
-    events::wire_terminal();
     events::wire_timers();
 
     // ── Initial panel states ──
@@ -531,7 +532,7 @@ fn build_and_run(
 
         if let Some(ref proj) = s.current_project {
             s.status.set_project_type(&proj.display_context());
-            s.output.start_shell(&proj.root);
+            s.terminals.set_folder(&proj.root);
         } else {
             // Native file dialogs start at the process working directory.
             anyos_std::fs::chdir("/Users/Shared");

@@ -20,6 +20,9 @@ use crate::util::path;
 pub fn wire_keyboard(win: &anyui::Window) {
     win.on_key_down(|e| {
         let s = app();
+        if s.terminals.took_key() {
+            return;
+        }
 
         // Printable shortcuts follow the translated character (including layouts
         // such as QWERTZ). Function and navigation keys use keycode instead.
@@ -1253,7 +1256,7 @@ fn execute_palette_command(cmd_id: u32) {
         185 => debugging::choose_target(None),
         187 => debugging::attach(),
         188 => debugging::start(debugging::Begin::Record),
-        188 => assist::go_to_line(),
+        207 => assist::go_to_line(),
         186 => debugging::restart(),
         116 => commands::analyze_active_file(),
         117 => commands::restart_live_analysis(),
@@ -1269,6 +1272,10 @@ fn execute_palette_command(cmd_id: u32) {
         127 => app().output.show_output(),
         128 => app().output.show_problems(),
         129 => app().output.show_terminal(),
+        208 => {
+            app().output.reveal_terminal();
+            super::terminals::ask_new();
+        }
         149 => app().output.show_debug_console(),
         130 => commands::ai_action(ai::CodeAction::Explain),
         131 => commands::ai_action(ai::CodeAction::Refactor),
@@ -1290,30 +1297,6 @@ fn execute_palette_command(cmd_id: u32) {
     }
 }
 
-// ── Terminal ───────────────────────────────────────────────────
-
-pub fn wire_terminal() {
-    app().output.terminal_input.on_submit(|_| {
-        let s = app();
-        let mut buf = [0u8; 512];
-        let len = s.output.terminal_input.get_text(&mut buf);
-        if len > 0 {
-            if let Ok(cmd) = core::str::from_utf8(&buf[..len as usize]) {
-                if s.output.shell_tid == 0 {
-                    let root = s
-                        .current_project
-                        .as_ref()
-                        .map(|p| p.root.as_str())
-                        .unwrap_or("/Users/Shared");
-                    s.output.start_shell(root);
-                }
-                s.output.send_to_shell(cmd);
-            }
-        }
-        s.output.terminal_input.set_text("");
-    });
-}
-
 // ── Timers ─────────────────────────────────────────────────────
 
 pub fn wire_timers() {
@@ -1326,13 +1309,8 @@ pub fn wire_timers() {
         }
     });
 
-    // Terminal output poll (200ms)
-    anyui::set_timer(200, || {
-        let s = app();
-        if s.output.shell_tid != 0 {
-            s.output.poll_shell_output();
-        }
-    });
+    // Output of the terminals
+    anyui::set_timer(40, || app().terminals.poll());
 }
 
 fn wire_performance_panel() {
