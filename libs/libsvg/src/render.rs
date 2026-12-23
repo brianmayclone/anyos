@@ -588,6 +588,30 @@ mod tests {
     }
 
     #[test]
+    fn an_inner_svg_keeps_the_outer_size_and_fits_its_own_view_box() {
+        let alpha = |body: &str, at: &[(usize, usize)]| {
+            let text = alloc::format!("<svg viewBox='0 0 10 10' width='10' height='10'>{body}</svg>");
+            let mut pixels = vec![0u32; 30 * 30];
+            render(&parser::parse(text.as_bytes()).unwrap(), &mut pixels, 30, 30, 0);
+            at.iter().map(|&(x, y)| pixels[y * 30 + x] >> 24).collect::<Vec<_>>()
+        };
+        // Sprite symbols without a view box, drawn at three times the size.
+        let all = "<rect width='100%' height='100%'/>";
+        let sprite = alloc::format!("<svg width='100%' height='100%'>{all}</svg>");
+        assert_eq!(alpha(&sprite, &[(1, 1), (28, 28)]), [255, 255]);
+        // Its own units, centred in the outer square.
+        let wide = "<svg viewBox='0 0 40 20'><rect width='40' height='20'/></svg>";
+        assert_eq!(alpha(wide, &[(15, 3), (1, 15), (28, 15), (15, 27)]), [0, 255, 255, 0]);
+        let stretched = "<svg viewBox='0 0 40 20' preserveAspectRatio='none'><rect width='40' height='20'/></svg>";
+        assert_eq!(alpha(stretched, &[(15, 3), (15, 27)]), [255, 255]);
+        // Position and size; what follows is back in the outer units.
+        let placed = "<svg x='5' y='5' width='5' height='5' viewBox='0 0 1 1'><rect width='1' height='1'/></svg>\
+            <rect width='2' height='2'/>";
+        assert_eq!(alpha(placed, &[(2, 2), (10, 10), (17, 17), (28, 28)]), [255, 0, 255, 255]);
+        assert_eq!(alpha("<svg width='0'><rect width='9' height='9'/></svg>", &[(3, 3)]), [0]);
+    }
+
+    #[test]
     fn broken_number_lists_end_and_percentages_use_the_viewport() {
         let dot = |head: &str| {
             let text = alloc::format!("<svg {head}><circle cx='50%' cy='50%' r='4'/></svg>");

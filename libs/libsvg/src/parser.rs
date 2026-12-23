@@ -70,6 +70,8 @@ struct GroupFrame {
     style: Style,
     is_defs_container: bool,
     is_symbol: bool,
+    /// Of an `<svg>` inside another: size and view box of the outer one.
+    outer: Option<(f32, f32, Option<[f32; 4]>)>,
 }
 
 struct CssRule {
@@ -135,6 +137,12 @@ impl Parser {
 
     fn handle_open(&mut self, tag: &str, attrs: &[Attr], self_closing: bool) {
         match tag {
+            "svg" if !self.stack.is_empty() => {
+                if !self_closing {
+                    self.open_nested_svg(attrs);
+                }
+            }
+
             "svg" => {
                 self.parse_svg_root(attrs);
                 let style = self.resolve_style("svg", attrs);
@@ -148,6 +156,7 @@ impl Parser {
                         style,
                         is_defs_container: false,
                         is_symbol: false,
+                        outer: None,
                     });
                 }
             }
@@ -165,6 +174,7 @@ impl Parser {
                         style,
                         is_defs_container: true,
                         is_symbol: false,
+                        outer: None,
                     });
                 }
             }
@@ -182,6 +192,7 @@ impl Parser {
                         style,
                         is_defs_container: false,
                         is_symbol: true,
+                        outer: None,
                     });
                 }
             }
@@ -200,6 +211,7 @@ impl Parser {
                         style,
                         is_defs_container: false,
                         is_symbol: false,
+                        outer: None,
                     });
                 }
             }
@@ -383,7 +395,10 @@ impl Parser {
             }
 
             "svg" => {
-                // root frame stays until finish()
+                // The root frame stays until finish().
+                if self.stack.last().is_some_and(|frame| frame.outer.is_some()) {
+                    self.close_nested_svg();
+                }
             }
 
             _ => {}
@@ -421,8 +436,14 @@ impl Parser {
 
     fn finish(mut self) -> Option<SvgDoc> {
         self.flush_pending_grad();
-        while self.stack.last().map(|f| f.is_defs_container).unwrap_or(false) {
-            self.stack.pop();
+        while let Some(frame) = self.stack.last() {
+            if frame.outer.is_some() {
+                self.close_nested_svg();
+            } else if frame.is_defs_container {
+                self.stack.pop();
+            } else {
+                break;
+            }
         }
         let elements = if let Some(frame) = self.stack.pop() {
             frame.elements
@@ -447,6 +468,82 @@ impl Parser {
         if self.height == 0.0 { self.height = self.view_box.map(|v| v[3]).unwrap_or(0.0); }
     }
 
+    /// An `<svg>` in another one is a viewport of its own (SVG 2, 8.2): it
+    /// takes the outer one's size where it names none, and its view box is
+    /// fitted into that.
+    fn open_nested_svg(&mut self, attrs: &[Attr]) {
+        let style = self.resolve_style("svg", attrs);
+        let outer = (self.width, self.height, self.view_box);
+        let (whole_w, whole_h) = self.viewport_size();
+        let x = self.length(attrs, "x").unwrap_or(0.0);
+        let y = self.length(attrs, "y").unwrap_or(0.0);
+        let w = self.length(attrs, "width").filter(|&v| v >= 0.0).unwrap_or(whole_w);
+        let h = self.length(attrs, "height").filter(|&v| v >= 0.0).unwrap_or(whole_h);
+        let view_box = parse_view_box_attr(attrs).filter(|v| v[2] > 0.0 && v[3] > 0.0);
+        let mut transform = Transform([1.0, 0.0, 0.0, 1.0, x, y]);
+        if let Some([bx, by, bw, bh]) = view_box {
+            let (mut sx, mut sy) = (w / bw, h / bh);
+            let stretch = attr_str(attrs, "preserveaspectratio")
+                .or_else(|| attr_str(attrs, "preserveAspectRatio"))
+                .is_some_and(|value| value.trim() == "none");
+            if !stretch {
+                sx = sx.min(sy);
+                sy = sx;
+            }
+            transform = Transform([
+                sx, 0.0, 0.0, sy,
+                x + (w - bw * sx) * 0.5 - bx * sx,
+                y + (h - bh * sy) * 0.5 - by * sy,
+            ]);
+        }
+        self.stack.push(GroupFrame {
+            elements: Vec::new(),
+            transform,
+            opacity: style.opacity,
+            id: attr_str(attrs, "id"),
+            view_box,
+            style,
+            is_defs_container: false,
+            is_symbol: false,
+            outer: Some(outer),
+        });
+        (self.width, self.height, self.view_box) = (w, h, view_box);
+    }
+
+    fn close_nested_svg(&mut self) {
+        let Some(frame) = self.stack.pop() else { return };
+        // Nothing shows in a viewport without an extent.
+        let empty = self.width <= 0.0 || self.height <= 0.0;
+        if let Some(outer) = frame.outer {
+            (self.width, self.height, self.view_box) = outer;
+        }
+        if empty || frame.elements.is_empty() {
+            return;
+        }
+        let group = Element::Group {
+            elements: frame.elements,
+            transform: frame.transform,
+            opacity: frame.opacity,
+        };
+        if self.in_defs > 0 {
+            if let Some(id) = frame.id {
+                self.defs.insert(id, Def::Group(alloc::vec![group.clone()]));
+            }
+        }
+        self.push_element(group);
+    }
+
+    /// Width and height of the nearest viewport in its own units.
+    fn viewport_size(&self) -> (f32, f32) {
+        match self.view_box {
+            Some([_, _, w, h]) => (w, h),
+            None => (
+                if self.width > 0.0 { self.width } else { self.viewport.0 },
+                if self.height > 0.0 { self.height } else { self.viewport.1 },
+            ),
+        }
+    }
+
     // ── Shape parsers ────────────────────────────────────────────────
 
     fn parse_path(&self, attrs: &[Attr]) -> Option<Element> {
@@ -466,13 +563,7 @@ impl Parser {
         let Some(percent) = text.trim().strip_suffix('%') else {
             return parse_length_px(&text);
         };
-        let (w, h) = match self.view_box {
-            Some([_, _, w, h]) => (w, h),
-            None => (
-                if self.width > 0.0 { self.width } else { self.viewport.0 },
-                if self.height > 0.0 { self.height } else { self.viewport.1 },
-            ),
-        };
+        let (w, h) = self.viewport_size();
         let whole = match key {
             "x" | "x1" | "x2" | "cx" | "rx" | "width" => w,
             "y" | "y1" | "y2" | "cy" | "ry" | "height" => h,
