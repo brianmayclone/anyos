@@ -615,15 +615,6 @@ pub(crate) fn queue_wanted_fonts(base_url: &crate::http::Url, tab_index: usize) 
 }
 
 pub(crate) fn load_valid_web_font_data(family: &str, data: &[u8]) -> Option<u32> {
-    if web_font_is_cff_only(data) {
-        crate::surf_log!(
-            "[surf] skipped web font '{}' ({}): CFF outlines are disabled until rasterization is correct",
-            family,
-            web_font_format_hint(data)
-        );
-        return None;
-    }
-
     let Some(font_id) = libfont_client::load_data(data) else {
         crate::surf_log!(
             "[surf] rejected web font '{}' ({}): unsupported or invalid data",
@@ -642,13 +633,6 @@ pub(crate) fn load_valid_web_font_data(family: &str, data: &[u8]) -> Option<u32>
         font_id
     );
     None
-}
-
-fn web_font_is_cff_only(data: &[u8]) -> bool {
-    (data.len() >= 8
-        && ((&data[..4] == b"wOF2" && &data[4..8] == b"OTTO")
-            || (&data[..4] == b"wOFF" && &data[4..8] == b"OTTO")))
-        || (data.len() >= 4 && &data[..4] == b"OTTO")
 }
 
 fn web_font_format_hint(data: &[u8]) -> &'static str {
@@ -1504,7 +1488,11 @@ pub(crate) fn render_iframe_snapshot_pixels(
         Some((image.pixels, image.width, image.height))
     }));
     frame.set_frame_loaders(|data| {
-        let image = if looks_like_svg(data) { decode_svg_to_image(data) } else { decode_raster_to_image(data, None, None) }.ok()?;
+        let image = if looks_like_svg(data) {
+            decode_svg_to_image(data).ok()?
+        } else {
+            decode_raster_to_image(data, None, None).ok()?
+        };
         Some((image.pixels, image.width, image.height))
     }, |face, data| match data {
         Some(data) => load_valid_web_font_data(&face.family, data),

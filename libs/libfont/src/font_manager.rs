@@ -789,7 +789,7 @@ pub fn load_font(path: &[u8]) -> u32 {
 ///
 /// Supports raw TrueType data plus WOFF/WOFF2 containers.
 ///
-/// CFF-only OpenType and unsupported WOFF2 outline formats fail closed. Callers should
+/// Fonts without usable outlines fail closed. Callers should
 /// keep their CSS/system fallback family when this returns u32::MAX.
 /// Returns font_id or u32::MAX on failure.
 pub fn load_font_data(data: alloc::vec::Vec<u8>) -> u32 {

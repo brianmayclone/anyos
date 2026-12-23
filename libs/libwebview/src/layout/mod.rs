@@ -32,6 +32,7 @@ use crate::style::{TablePart,
 };
 use crate::ImageCache;
 
+mod breaks;
 mod children;
 mod controls;
 mod reuse;
@@ -3505,7 +3506,7 @@ fn min_content_width(
                 .map(|c| measure_text(c.encode_utf8(&mut glyph), fs, custom_font_id, bold, italic).0)
                 .max().unwrap_or(0);
         }
-        for word in text.split_ascii_whitespace() {
+        for word in text.split_ascii_whitespace().flat_map(breaks::parts) {
             let (w, _) = measure_text(word, fs, custom_font_id, bold, italic);
             let w = w + st.letter_spacing * word.chars().count() as i32 / 100;
             if w > max_w {

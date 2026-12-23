@@ -246,13 +246,6 @@ impl TtfFont {
         let (cff_off, cff_len) = cff_rec.unwrap_or((0, 0));
         let has_cff_outlines = cff_len > 0 && data.len() >= cff_off.saturating_add(cff_len);
         let has_outlines = has_glyf_outlines || has_cff_outlines;
-        // CFF-only OpenType fonts are common on news sites, but the current
-        // CFF path is not yet production-safe. Reject them at parse time so
-        // browsers keep CSS fallback fonts instead of rendering corrupt glyphs.
-        if has_cff_outlines && !has_glyf_outlines {
-            return None;
-        }
-
         // Bitmap tables are optional
         let has_bitmaps = cblc_off.is_some() && cbdt_off.is_some();
         let cblc_off = cblc_off.unwrap_or(0);

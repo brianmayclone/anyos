@@ -57,19 +57,10 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
             s.display = Display::Inline;
         }
         Tag::Button => {
-            // HTML form controls are replaced/flow-root style inline boxes in
-            // browser UA styles. Treating rich <button> content as plain inline
-            // breaks modern pill controls such as Google's KI button, where
-            // absolutely positioned layers and centered children depend on the
-            // button having its own inline-block box.
-            //
-            // We model styled rich buttons as inline-flex: this matches the
-            // visual behavior sites generally rely on from native buttons
-            // (content centered in the control) while still allowing author
-            // CSS to override `display`.
-            s.display = Display::InlineFlex;
-            s.align_items = AlignItems::Center;
-            s.justify_content = JustifyContent::Center;
+            // https://html.spec.whatwg.org/multipage/rendering.html#the-button-element-2
+            // Block layout centers the content vertically.
+            s.display = Display::InlineBlock;
+            s.text_align = TextAlignVal::Center;
             s.box_sizing = BoxSizing::BorderBox;
         }
         Tag::Input | Tag::Select | Tag::Textarea | Tag::Progress | Tag::Meter => {

@@ -695,8 +695,8 @@ impl ComputedStyle {
         self.background_rest.is_some() || self.background_image.url().is_some() || self.mask_image.url().is_some()
     }
 
-    /// Addresses of all images the background and the mask need, with the
-    /// size to decode them at.
+    /// Addresses of all images the background, the mask and a replacement by
+    /// `content` need, with the size to decode them at.
     pub fn image_urls(&self, bounds: Option<(i32, i32)>) -> impl Iterator<Item = (&str, Option<(i32, i32)>)> {
         let url = BackgroundImageVal::url;
         // Lower layers and masks can use the image at another size.
@@ -704,6 +704,7 @@ impl ComputedStyle {
         url(&self.background_image).map(|src| (src, self.background_size.decode_target(bounds).filter(|_| single))).into_iter()
             .chain(self.background_rest.iter().flat_map(|tails| &tails.images).filter_map(url).map(|src| (src, None)))
             .chain(url(&self.mask_image).map(|src| (src, None)))
+            .chain(self.content_url.as_deref().map(|src| (src, None)))
     }
 }
 

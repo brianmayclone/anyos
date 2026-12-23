@@ -1361,6 +1361,7 @@ fn collect_inline_fragments(
                     }
                     emit_word_fragments(
                         if lines { part.trim_matches([' ', '\t', '\r']) } else { part },
+                        style.white_space != WhiteSpace::Nowrap,
                         fs,
                         custom_font_id,
                         bold,
@@ -2114,6 +2115,7 @@ pub(super) fn collect_datalist_suggestions(dom: &Dom, input_node_id: NodeId) -> 
 /// Emit word fragments for normal text (collapse whitespace, break on words).
 fn emit_word_fragments(
     text: &str,
+    wrap: bool,
     font_size: i32,
     custom_font_id: u32,
     bold: bool,
@@ -2192,26 +2194,33 @@ fn emit_word_fragments(
         });
     }
 
-    while let Some(word) = words.next() {
-        let font_id = usable_text_font_id(
-            word,
-            font_size,
-            custom_font_id,
-            bold,
-            italic,
-            text_measure_cache,
-        );
-        let (ww, wh) = text_measure_cache.measure(word, font_size, font_id, bold, italic);
-        let mut wbox = LayoutBox::new_text(String::from(word), font_size, bold, italic, color);
-        wbox.custom_font_id = font_id;
-        wbox.link_url = link.clone();
-        wbox.text_decoration = deco;
-        out.push(InlineFragment {
-            width: ww,
-            height: wh,
-            layout_box: wbox,
-            breaks_after: false,
-        });
+    while let Some(whole) = words.next() {
+        let mut emit = |word: &str| {
+            let font_id = usable_text_font_id(
+                word,
+                font_size,
+                custom_font_id,
+                bold,
+                italic,
+                text_measure_cache,
+            );
+            let (ww, wh) = text_measure_cache.measure(word, font_size, font_id, bold, italic);
+            let mut wbox = LayoutBox::new_text(String::from(word), font_size, bold, italic, color);
+            wbox.custom_font_id = font_id;
+            wbox.link_url = link.clone();
+            wbox.text_decoration = deco;
+            out.push(InlineFragment {
+                width: ww,
+                height: wh,
+                layout_box: wbox,
+                breaks_after: false,
+            });
+        };
+        if wrap {
+            super::breaks::parts(whole).for_each(emit);
+        } else {
+            emit(whole);
+        }
 
         let need_space = words.peek().is_some() || has_trailing_space;
         if need_space {
