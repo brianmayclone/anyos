@@ -342,6 +342,42 @@ fn hit_testing_respects_visibility_and_paint_order() {
     assert_eq!(view.dom().unwrap().attr(id, "id"), Some("first"));
 }
 
+/// Native text fields are above the painted page and must give way to fixed
+/// layers, also on pages that scroll.
+#[test]
+fn text_fields_hide_behind_fixed_layers() {
+    let mut view = WebView::new(480, 240);
+    view.set_html_no_js(r#"
+        <style>
+          body {margin:0; height:2000px; position:relative}
+          input {position:absolute; left:20px; width:120px; height:20px}
+          #header {position:fixed; left:0; top:0; width:480px; height:40px; background:white}
+          #header label {position:absolute; left:20px; top:10px; width:120px; height:20px}
+          #dialog {position:fixed; left:0; top:100px; width:200px; height:60px; background:white}
+        </style>
+        <body>
+          <input id="low" style="top:300px"><input id="under" style="top:120px">
+          <input id="right" style="left:300px; top:300px">
+          <div id="header"><input id="search" style="top:10px"><label>Search</label></div>
+          <div id="dialog"></div>
+        </body>
+    "#);
+    let field = |view: &WebView, x, y, scroll| view.hit_test_form_control_viewport(x, y, scroll).is_some();
+    view.render_viewport_at(0);
+    assert!(field(&view, 60, 20, 0), "a label in the same layer hides nothing");
+    assert!(!field(&view, 60, 130, 0), "the dialog covers the field");
+    // The lower field passes the dialog, and the upper one comes free.
+    view.render_viewport_at(90);
+    assert!(field(&view, 60, 220, 90));
+    view.render_viewport_at(60);
+    assert!(field(&view, 60, 70, 60));
+    view.render_viewport_at(180);
+    assert!(!field(&view, 60, 130, 180));
+    assert!(field(&view, 340, 130, 180));
+    view.render_viewport_at(290);
+    assert!(!field(&view, 340, 20, 290), "the header covers the field");
+}
+
 #[test]
 #[ignore = "timing probe, run explicitly on a release build"]
 fn measure_resource_geometry() {

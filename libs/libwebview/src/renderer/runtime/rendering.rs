@@ -128,22 +128,7 @@ impl Renderer {
             }
         }
 
-        // Native widgets are above all document tiles. On locked screens
-        // a fixed dialog may cover the editor even though it remains in
-        // layout. Keep its value and restore the widget on dismissal.
-        let locked = doc_h <= viewport_h && root.subtree_has_viewport_positioned;
-        for fc in &mut self.form_controls {
-            if fc.control_id == 0 || !fc.seen {
-                continue;
-            }
-            let covered = locked && crate::hit_test::hit_test(
-                root, fc.doc_x + fc.doc_w / 2, fc.doc_y + fc.doc_h / 2,
-            ).is_some_and(|hit| hit.fixed && hit.node != fc.node_id);
-            if covered != fc.covered {
-                ui::Control::from_id(fc.control_id).set_visible(!covered && !fc.transparent);
-                fc.covered = covered;
-            }
-        }
+        self.hide_covered_controls(root, viewport_h, scroll_y);
 
         // 6. Bring form controls in front of tile canvases so they are
         //    visible and interactive (canvases were just added on top).
@@ -233,6 +218,7 @@ impl Renderer {
             self.create_tile_canvas(row, w, doc_h, parent);
         }
 
+        self.hide_covered_controls(root, viewport_h, scroll_y);
         for fc in &self.form_controls {
             if fc.control_id != 0 && fc.seen {
                 ui::Control::from_id(fc.control_id).bring_to_front();
@@ -252,6 +238,24 @@ impl Renderer {
     pub fn refresh_paint_y_range(&mut self, root: &LayoutBox, y: i32, h: i32) {
         let bottom = y.saturating_add(h.max(1));
         self.refresh_paint_ranges(root, &[(y, bottom)]);
+    }
+
+    /// Native controls are above all document tiles. Hide those on screen
+    /// that a fixed dialog or header covers. They keep their value and return
+    /// when the page moves on or the dialog closes.
+    fn hide_covered_controls(&mut self, root: &LayoutBox, viewport_h: u32, scroll_y: i32) {
+        for fc in &mut self.form_controls {
+            let y = fc.doc_y + fc.doc_h / 2;
+            if fc.control_id == 0 || !fc.seen || y < scroll_y || y >= scroll_y.saturating_add(viewport_h as i32) {
+                continue;
+            }
+            let covered = root.subtree_has_viewport_positioned
+                && crate::hit_test::behind_fixed_layer(root, fc.node_id, fc.doc_x + fc.doc_w / 2, y);
+            if covered != fc.covered {
+                ui::Control::from_id(fc.control_id).set_visible(!covered && !fc.transparent);
+                fc.covered = covered;
+            }
+        }
     }
 
     /// Native controls follow the boxes that hold them.
@@ -469,6 +473,8 @@ impl Renderer {
                 }
             }
         }
+
+        self.hide_covered_controls(root, viewport_h, scroll_y);
 
         // Bring form controls in front of newly added tile canvases.
         if created_canvases > 0 {

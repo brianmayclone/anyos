@@ -8,9 +8,7 @@ use crate::renderer;
 
 pub(crate) struct Hit {
     pub node: usize,
-    /// The box belongs to a visible fixed layer. Native controls sit above
-    /// the document tiles and need to know this.
-    pub fixed: bool,
+    fixed: Option<usize>,
     /// Boxes with clipped overflow around the hit, from the inside out.
     pub scrollers: Vec<usize>,
 }
@@ -30,7 +28,8 @@ struct Around {
     y: i32,
     clipped: Clipped,
     visible: bool,
-    fixed: bool,
+    /// The outermost visible fixed box around, by its address.
+    fixed: Option<usize>,
 }
 
 struct Search {
@@ -40,16 +39,34 @@ struct Search {
     place: LayerPlace,
     scrollers: Vec<usize>,
     best: Option<(LayerPlace, Hit)>,
+    /// A node of interest and the fixed box around it.
+    asked: Option<usize>,
+    asked_fixed: Option<usize>,
 }
 
 pub(crate) fn hit_test(root: &LayoutBox, x: i32, y: i32) -> Option<Hit> {
+    search(root, x, y, None).best.map(|(_, hit)| hit)
+}
+
+/// Whether a fixed layer such as a dialog or a header hides `node` at a
+/// point. Native controls are above everything the page paints, so they have
+/// to give way. A label in the same layer does not count.
+pub(crate) fn behind_fixed_layer(root: &LayoutBox, node: usize, x: i32, y: i32) -> bool {
+    let found = search(root, x, y, Some(node));
+    found.best.is_some_and(|(_, hit)| {
+        hit.node != node && hit.fixed.is_some() && hit.fixed != found.asked_fixed
+    })
+}
+
+fn search(root: &LayoutBox, x: i32, y: i32, asked: Option<usize>) -> Search {
     let mut search = Search {
         x, y, layers: 0, place: PLAIN_CONTENT, scrollers: Vec::new(), best: None,
+        asked, asked_fixed: None,
     };
     search.layer(root, Around {
-        x: 0, y: 0, clipped: Clipped::default(), visible: true, fixed: false,
+        x: 0, y: 0, clipped: Clipped::default(), visible: true, fixed: None,
     });
-    search.best.map(|(_, hit)| hit)
+    search
 }
 
 impl Search {
@@ -99,7 +116,12 @@ impl Search {
         }
         let inside = self.x >= x && self.x < x + bx.width && self.y >= y && self.y < y + bx.height;
         around.visible &= bx.opacity > 0;
-        around.fixed |= bx.is_fixed && around.visible;
+        if bx.is_fixed && around.visible {
+            around.fixed = around.fixed.or(Some(bx as *const LayoutBox as usize));
+        }
+        if self.asked.is_some() && bx.node_id == self.asked {
+            self.asked_fixed = around.fixed;
+        }
         let scroller = bx.node_id.filter(|_| bx.overflow_hidden);
         self.scrollers.extend(scroller);
         if inside && !clipped.flow && !bx.pointer_events_none && !bx.visibility_hidden {
