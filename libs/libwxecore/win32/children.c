@@ -600,6 +600,29 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     }
     return started;
 }
+#ifdef _M_IX86
+// A 32-bit program that starts something from System32 gets the 32-bit
+// version from SysWOW64, if there is one. Both names have the same length.
+static const void *redirect_system(const void *app, int wide, u16 *copy, u32 cap) {
+    static const char from[] = ":\\windows\\system32\\", to[] = "SysWOW64";
+    u32 n = 0;
+    for (; n < cap && unit(app, n, wide); ++n) {
+        u16 c = unit(app, n, wide);
+        if (n && n < sizeof from) {
+            u16 low = c >= 'A' && c <= 'Z' ? c + 32 : c == '/' ? '\\' : c;
+            if (low != (u16)from[n - 1]) return app;
+        }
+        if (n >= 11 && n < 19) c = to[n - 11];
+        if (wide) copy[n] = c;
+        else ((char *)copy)[n] = (char)c;
+    }
+    if (n == cap || n <= sizeof from) return app;
+    if (wide) copy[n] = 0;
+    else ((char *)copy)[n] = 0;
+    u32 attributes = wide ? GetFileAttributesW(copy) : GetFileAttributesA((char *)copy);
+    return attributes == UINT32_MAX || (attributes & 16) ? app : copy;
+}
+#endif
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
                   const void *environment, Result *out, int wide, u32 flags,
                   const StartupAttributes *attributes, const uint64_t *limits, u32 show) {
@@ -640,6 +663,10 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
     if ((flags & 4) || prepare) mode |= 128;
     if (limits) mode |= 256;
     mode |= 64; // the result also carries a kernel handle
+#endif
+#ifdef _M_IX86
+    u16 system[512];
+    app = redirect_system(app, wide, system, 512);
 #endif
     SetLastError(0);
     uint64_t spawned = WxeSpawnChild(app, tail, mode, (mode & (22 | 256)) ? (const void *)options : streams);
@@ -702,6 +729,22 @@ int WIN(CreateProcessA, 40) CreateProcessA(const char *app, char *line, void *pa
                                            u32 flags, void *env, const char *cwd, Startup *si, Result *out) {
     return spawn(app, line, pa, ta, inherit, flags, env, cwd, si, out, 0, NULL);
 }
+
+#ifdef _M_IX86
+// The window state is a wish. Programs open their windows normally.
+u32 WIN(WinExec, 8) WinExec(const char *line, u32 show) {
+    (void)show;
+    Startup startup = {.size = sizeof startup};
+    Result result;
+    if (!line || !CreateProcessA(NULL, (char *)line, NULL, NULL, 0, 0, NULL, NULL, &startup, &result)) {
+        u32 error = line ? GetLastError() : 2;
+        return error < 32 ? error : 2; // ERROR_FILE_NOT_FOUND
+    }
+    CloseHandle(result.thread);
+    CloseHandle(result.process);
+    return 33;
+}
+#endif
 
 #ifdef _WIN64
 // Processes always run as their creator. A token of another user is refused,

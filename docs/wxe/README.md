@@ -19,9 +19,8 @@ in **Open With** takes precedence.
 
 Double-click a supported **MSI** in Finder, review the target folder
 and file count, then choose **Install** or **Cancel**. The stock image
-uses the [native file installer](#windows-installer-packages). If you
-provide a compatible `msiexec.exe` in Windows System32, Finder hands
-the validated package to that engine with `/i` instead.
+uses the [native file installer](#windows-installer-packages). Packages that
+need actions or files next to them go to [`msiexec.exe`](#msiexec).
 
 To check the runtime and start the [Mosaic example](../../examples/compat/mosaic/)
 from the [guest suite](../../tests/compat/README.md), use a terminal.
@@ -75,6 +74,46 @@ wxe msi /i /check/Package Demo.MsI
 wxe msi /x /check/Package Demo.MsI
 ```
 
+### msiexec
+
+WXE has its own `msiexec.exe` for setup programs and the command line. Paths of
+a program in quotes may contain spaces.
+
+```text
+wxe run C:/Windows/SysWOW64/msiexec.exe /i C:/Setup/Game.msi /qb
+wxe run C:/Windows/SysWOW64/msiexec.exe /x {PRODUCT-CODE} /qn
+```
+
+| Option | Effect |
+|---|---|
+| `/i`, `/package` | Install |
+| `/x`, `/uninstall` | Remove a package file or product code |
+| `/q`, `/qn`, `/quiet` | Show nothing |
+| `/qb`, `/passive` | Show progress only |
+| `/l*v FILE` | Write a short log |
+| `NAME=VALUE` | Set a public property |
+
+Packages can bring external cabinets, several media rows and loose files next
+to the MSI, up to 16 MiB for the database itself. Files are written straight to
+their place and checked against a list of SHA-256 values on removal. An error
+restores the previous state.
+
+A 32-bit program that starts something from `System32` gets the file from
+`SysWOW64` when it exists there, as on Windows. That matters here because
+32-bit actions need the 32-bit `msiexec.exe`.
+
+The setup program of the [Crysis demo](https://github.com/brianmayclone/anyos/issues/2222)
+installs this way in a virtual machine and can be removed again. Not
+supported:
+
+- the dialogs of a package and the actions that belong to them, such as
+  installing a Visual C++ runtime
+- actions of the package while it is removed
+- cancelling, repair, patches and administrative installation
+- LZX or split cabinets outside the package
+
+### Native installer
+
 [WXE's native installer](https://github.com/brianmayclone/anyos/issues/577)
 accepts file-only packages with up to 512 top-level local features and 512
 [components with supported conditions](https://github.com/brianmayclone/anyos/issues/816).
@@ -85,7 +124,7 @@ The installation database must fit within 16 MiB. Its embedded cabinet
 can contain up to 512 folders, 512 files and 64 MiB of total expanded
 file data. Supported methods include stored data, MSZIP and LZX.
 Use short ASCII names of at most 54 characters. External media,
-registry writes, shortcuts, custom actions and upgrades remain unsupported.
+registry writes, shortcuts, custom actions and upgrades need `msiexec.exe`.
 
 The read-only `/verify` command checks an embedded cabinet against the
 MSI File table and available MsiFileHash entries. For databases over

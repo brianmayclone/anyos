@@ -139,6 +139,8 @@ pub fn run_cli(raw: &str) {
                 } else {
                     run(&config, &[path, tail])
                 }
+            } else if let Some((path, tail)) = quoted_program(raw, argv.get(1).copied()) {
+                run(&config, &[path, tail])
             } else {
                 run(&config, &argv[1..])
             };
@@ -509,6 +511,13 @@ fn installer_database(fd: u32) -> bool {
         && root[80..96] == PACKAGE
 }
 
+/// A program path in quotes may contain spaces. `first` is a slice of `raw`.
+fn quoted_program<'a>(raw: &'a str, first: Option<&str>) -> Option<(&'a str, &'a str)> {
+    let at = (first?.as_ptr() as usize).checked_sub(raw.as_ptr() as usize)?;
+    let (path, tail) = raw.get(at..)?.strip_prefix('"')?.split_once('"')?;
+    (!path.is_empty()).then(|| (path, tail.trim_start()))
+}
+
 /// Desktop opens are always literal native paths, never CLI subcommands.
 pub fn open_document(path: &str) -> Result<(), &'static str> {
     if !path.starts_with('/') || path.len() > 255 || path.contains(['"', '\0', '\r', '\n']) {
@@ -535,10 +544,14 @@ pub fn open_document(path: &str) -> Result<(), &'static str> {
     if !package {
         return Err("This file is not a Windows Installer database.");
     }
-    let engine = join_native(&config.system32(), "msiexec.exe");
-    if !crate::rootfs::path_exists(&engine) {
-        return crate::msi::install::run(&config.drive_c, path, false, true);
+    // The native installer shows what it installs and where. Packages with
+    // actions or files next to them need the Windows one. It runs as a 32-bit
+    // program because most packages bring 32-bit actions.
+    match crate::msi::install::run(&config.drive_c, path, false, true) {
+        Err(crate::msi::transaction::UNSUPPORTED) => {}
+        result => return result,
     }
+    let engine = join_native(&config.drive_c, "Windows/SysWOW64/msiexec.exe");
     let quoted = alloc::format!("\"{}\"", path);
     match launch(&engine, &["/i", &quoted]) {
         Some(0 | 1641 | 3010) => Ok(()),

@@ -621,6 +621,35 @@ u32 WIN(CreateRectRgn, 16) CreateRectRgn(int l, int t, int r, int b) {
     return value.id;
 }
 
+// A device context has no clip region here. Removing it is always correct,
+// setting one is refused so that callers do not rely on it.
+int WIN(SelectClipRgn, 8) SelectClipRgn(u32 dc, u32 region) {
+    if (!context(dc)) return 0;
+    if (region) { SetLastError(50); return 0; }
+    return 2; // SIMPLEREGION
+}
+// Extents have no effect in MM_TEXT, the only mapping mode.
+static int extent(u32 dc, Point *old) {
+    if (!context(dc)) return 0;
+    if (old) *old = (Point){1, 1};
+    return 1;
+}
+int WIN(SetWindowExtEx, 16) SetWindowExtEx(u32 dc, int x, int y, Point *old) { return (void)x, (void)y, extent(dc, old); }
+int WIN(SetViewportExtEx, 16) SetViewportExtEx(u32 dc, int x, int y, Point *old) { return (void)x, (void)y, extent(dc, old); }
+int WIN(UnrealizeObject, 4) UnrealizeObject(u32 object) { return object != 0; }
+// Windows metafiles are not supported, so no handle can exist.
+u32 WIN(SetMetaFileBitsEx, 8) SetMetaFileBitsEx(u32 size, const void *data) {
+    SetLastError(size && data ? 50 : 87);
+    return 0;
+}
+int WIN(PlayMetaFile, 8) PlayMetaFile(u32 dc, u32 file) { return (void)dc, (void)file, SetLastError(6), 0; }
+int WIN(DeleteMetaFile, 4) DeleteMetaFile(u32 file) { return (void)file, SetLastError(6), 0; }
+// Fonts are chosen by name. There is no list to enumerate yet.
+int WIN(EnumFontFamiliesExA, 20) EnumFontFamiliesExA(u32 dc, const void *font, void *callback, u32 value, u32 flags) {
+    (void)font, (void)callback, (void)value, (void)flags;
+    return context(dc) ? 1 : 0;
+}
+
 int WIN(SetRectRgn, 20) SetRectRgn(u32 h, int l, int t, int r, int b) {
     enter_dc();
     RectRegion *obj = lookup_region(h);

@@ -1418,6 +1418,23 @@ long API(RegCreateKeyExA, 36)
     return RegCreateKeyExW(key, name ? path : NULL, 0, NULL, options, access, security, out, disp);
 }
 
+#ifdef _M_IX86
+// The registry of this computer is its own remote registry. There is no
+// service that reaches another one.
+static long connect_registry(int local, Handle root, Handle *out) {
+    if (!out) return 87;
+    if (!local) return 53; // ERROR_BAD_NETPATH
+    if (root != (Handle)0x80000002u && root != (Handle)0x80000003u) return 6;
+    *out = root;
+    return 0;
+}
+long API(RegConnectRegistryA, 12) RegConnectRegistryA(const char *machine, Handle root, Handle *out) {
+    return connect_registry(!machine || !*machine, root, out);
+}
+long API(RegConnectRegistryW, 12) RegConnectRegistryW(const uint16_t *machine, Handle root, Handle *out) {
+    return connect_registry(!machine || !*machine, root, out);
+}
+#endif
 long API(RegOpenKeyExA, 20)
     RegOpenKeyExA(Handle key, const char *name, unsigned options, unsigned access, Handle *out) {
     Unit path[MAX_PATH_UNITS];

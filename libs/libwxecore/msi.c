@@ -564,3 +564,6 @@ unsigned API MsiProvideAssemblyW(const Unit *name, const Unit *context, int mode
 #include "msi_assembly.h"
 #endif
 #include "msi_action.h"
+#ifdef _M_IX86
+#include "msi_legacy.h"
+#endif

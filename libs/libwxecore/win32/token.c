@@ -1614,6 +1614,16 @@ int WIN(GetFileSecurityW, 20) GetFileSecurityW(const u16 *name, u32 info,
     return 1;
 }
 
+// An access list would not take effect, see SetSecurityInfo.
+int WIN(SetFileSecurityW, 12) SetFileSecurityW(const u16 *name, u32 info, const void *descriptor) {
+    (void)info;
+    return error(name && descriptor ? 50 : 87);
+}
+int WIN(SetFileSecurityA, 12) SetFileSecurityA(const char *name, u32 info, const void *descriptor) {
+    (void)info;
+    return error(name && descriptor ? 50 : 87);
+}
+
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 int WIN(GetFileSecurityA, 20) GetFileSecurityA(const char *name, u32 info,
         void *out, u32 capacity, u32 *needed) {

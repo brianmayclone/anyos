@@ -276,6 +276,11 @@ u32 WIN(AVIStreamWrite, 32) AVIStreamWrite(void *stream, int start, int samples,
 
 // No waveform device beside DirectSound: both would share one mixer queue.
 u32 WIN(waveOutGetNumDevs, 0) waveOutGetNumDevs(void) { return 0; }
+// No event sounds yet. Stopping them always succeeds, playing one reports failure.
+int WIN(sndPlaySoundA, 8) sndPlaySoundA(const char *name, u32 flags) {
+    (void)flags;
+    return !name;
+}
 u32 WIN(waveOutOpen, 24) waveOutOpen(u32 *out, u32 id, const void *f, u32 callback, u32 instance, u32 flags) {
     (void)id; (void)f; (void)callback; (void)instance; (void)flags;
     if (out) *out = 0;

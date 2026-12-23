@@ -75,7 +75,17 @@ static unsigned action_session(struct ActionSource *source, unsigned *session) {
         }
         source->db = db;
     }
-    return open_decoded_session(source->db, session);
+    unsigned status = open_decoded_session(source->db, session);
+#ifdef _M_IX86
+    // Actions share the thread with the installer. MsiCloseAllHandles in an
+    // action may only close what the action itself has opened.
+    if (!status) {
+        lock_slots();
+        slots[*session % SLOTS].owner = 0;
+        finish(0);
+    }
+#endif
+    return status;
 }
 
 static int deferred_request(unsigned read_fd, unsigned write_fd, struct ActionSource *source) {

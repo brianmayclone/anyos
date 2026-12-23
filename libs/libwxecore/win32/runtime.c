@@ -848,10 +848,11 @@ static unsigned system_prefix(const char *name) {
     return 0;
 }
 // Shared code, distinct ordinal namespaces. OLEAUT32 #12 overlaps SHLWAPI,
-// #20 overlaps CABINET, and #8 and #17 overlap MSI.
+// #20 overlaps CABINET, and #8 and #17 overlap MSI and COMCTL32.
 static const u32 shlwapi_module = 0;
 static const u32 oleaut32_module = 1;
 static const u32 msi_module = 2;
+static const u32 comctl32_module = 4;
 #include "dpnhpast.h"
 
 // Keep the MSI namespace separate from Winsock (notably ordinal 112).
@@ -861,6 +862,7 @@ static const char *msi_export(u32 ordinal) {
     case 7: return "MsiCloseAllHandles";
     case 8: return "MsiCloseHandle";
     case 17: return "MsiCreateRecord";
+    case 18: return "MsiDatabaseApplyTransformA";
     case 31: return "MsiDatabaseOpenViewA";
     case 32: return "MsiDatabaseOpenViewW";
     case 33: return "MsiDoActionA";
@@ -870,13 +872,21 @@ static const char *msi_export(u32 ordinal) {
     case 45: return "MsiEnumProductsW";
     case 46: return "MsiEvaluateConditionA";
     case 47: return "MsiEvaluateConditionW";
+    case 48: return "MsiGetLastErrorRecord";
     case 49: return "MsiGetActiveDatabase";
+    case 50: return "MsiGetComponentStateA";
+    case 53: return "MsiGetFeatureCostA";
+    case 57: return "MsiGetFeatureStateA";
+    case 61: return "MsiGetFeatureValidStatesA";
+    case 63: return "MsiGetLanguage";
     case 64: return "MsiGetMode";
     case 66: return "MsiGetProductCodeW";
     case 67: return "MsiGetProductInfoA";
     case 70: return "MsiGetProductInfoW";
     case 73: return "MsiGetPropertyA";
     case 74: return "MsiGetPropertyW";
+    case 75: return "MsiGetSourcePathA";
+    case 77: return "MsiGetSummaryInformationA";
     case 79: return "MsiGetTargetPathA";
     case 80: return "MsiGetTargetPathW";
     case 87: return "MsiInstallProductA";
@@ -890,27 +900,48 @@ static const char *msi_export(u32 ordinal) {
     case 103: return "MsiProcessMessage";
     case 112: return "MsiQueryProductStateA";
     case 113: return "MsiQueryProductStateW";
+    case 114: return "MsiRecordDataSize";
     case 115: return "MsiRecordGetFieldCount";
     case 116: return "MsiRecordGetInteger";
     case 117: return "MsiRecordGetStringA";
     case 118: return "MsiRecordGetStringW";
+    case 119: return "MsiRecordIsNull";
     case 120: return "MsiRecordReadStream";
+    case 121: return "MsiRecordSetInteger";
+    case 122: return "MsiRecordSetStreamA";
     case 124: return "MsiRecordSetStringA";
     case 125: return "MsiRecordSetStringW";
+    case 134: return "MsiSetComponentStateA";
     case 136: return "MsiSetExternalUIA";
     case 137: return "MsiSetExternalUIW";
+    case 138: return "MsiSetFeatureStateA";
+    case 140: return "MsiSetInstallLevel";
     case 141: return "MsiSetInternalUI";
+    case 142: return "MsiVerifyDiskSpace";
+    case 143: return "MsiSetMode";
     case 144: return "MsiSetPropertyA";
     case 145: return "MsiSetPropertyW";
     case 146: return "MsiSetTargetPathA";
     case 147: return "MsiSetTargetPathW";
+    case 148: return "MsiSummaryInfoGetPropertyA";
+    case 149: return "MsiSummaryInfoGetPropertyCount";
+    case 158: return "MsiViewClose";
     case 159: return "MsiViewExecute";
     case 160: return "MsiViewFetch";
+    case 161: return "MsiViewGetErrorA";
+    case 163: return "MsiViewModify";
+    case 166: return "MsiViewGetColumnInfo";
+    case 167: return "MsiRecordClearData";
+    case 168: return "MsiEnableLogA";
+    case 170: return "MsiFormatRecordA";
     case 173: return "MsiGetComponentPathW";
     case 179: return "MsiGetPatchInfoW";
+    case 189: return "MsiConfigureProductExA";
+    case 190: return "MsiConfigureProductExW";
     case 195: return "MsiGetFileVersionW";
     case 203: return "MsiProvideQualifiedComponentExW";
     case 205: return "MsiEnumRelatedProductsW";
+    case 206: return "MsiSetFeatureAttributesA";
     default: return NULL;
     }
 }
@@ -946,6 +977,18 @@ static const char *automation_export(u32 ordinal) {
     case 200: return "GetErrorInfo";
     case 201: return "SetErrorInfo";
     case 202: return "CreateErrorInfo";
+    case 283: return "BSTR_UserSize";
+    case 284: return "BSTR_UserMarshal";
+    case 285: return "BSTR_UserUnmarshal";
+    case 286: return "BSTR_UserFree";
+    case 287: return "VARIANT_UserSize";
+    case 288: return "VARIANT_UserMarshal";
+    case 289: return "VARIANT_UserUnmarshal";
+    case 290: return "VARIANT_UserFree";
+    case 291: return "LPSAFEARRAY_UserSize";
+    case 292: return "LPSAFEARRAY_UserMarshal";
+    case 293: return "LPSAFEARRAY_UserUnmarshal";
+    case 294: return "LPSAFEARRAY_UserFree";
     default: return NULL;
     }
 }
@@ -1028,6 +1071,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll"))) {
         if (equals(name, "dpnhpast.dll")) return U(&past_module);
         if (equals(name, "msi.dll")) return U(&msi_module);
+        if (equals(name, "comctl32.dll")) return U(&comctl32_module);
         if (equals(name, "oleaut32.dll")) return U(&oleaut32_module);
         return equals(name, "shlwapi.dll") ? U(&shlwapi_module) : U(&__ImageBase);
     }
@@ -1253,7 +1297,7 @@ int WIN(FreeLibrary, 4) FreeLibrary(u32 base) {
     }
     // Implicit dependencies stay loaded for the life of the process.
     if (base == U(&__ImageBase) || base == U(&shlwapi_module) ||
-        base == U(&oleaut32_module) || base == U(&msi_module) || base == U(&past_module) || application_module(base))
+        base == U(&oleaut32_module) || base == U(&msi_module) || base == U(&comctl32_module) || base == U(&past_module) || application_module(base))
         return 1;
     SetLastError(6);
     return 0;
@@ -1277,6 +1321,10 @@ void *WIN(GetProcAddress, 8) GetProcAddress(u32 base, const char *name) {
                 return NULL;
             }
         }
+        base = U(&__ImageBase);
+    } else if (base == U(&comctl32_module)) {
+        if (U(name) == 17) name = "InitCommonControls";
+        else if (U(name) == 381) name = "LoadIconWithScaleDown";
         base = U(&__ImageBase);
     } else if (base == U(&shlwapi_module)) {
         // Match the loader's SHLWAPI table, never the core DLL's
@@ -2027,6 +2075,9 @@ void WIN(CoTaskMemFree, 4) CoTaskMemFree(void *p) {
     if (p)
         free(p);
 }
+// Memory of marshalled interfaces belongs to the task allocator.
+void *WIN(NdrOleAllocate, 4) NdrOleAllocate(u32 size) { return CoTaskMemAlloc(size); }
+void WIN(NdrOleFree, 4) NdrOleFree(void *p) { CoTaskMemFree(p); }
 void *WIN(CoTaskMemRealloc, 8) CoTaskMemRealloc(void *p, u32 n) {
     if (!p)
         return CoTaskMemAlloc(n);

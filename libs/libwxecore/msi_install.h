@@ -206,6 +206,7 @@ static unsigned worker_request(unsigned action, const Byte *data, unsigned size,
 #ifdef _M_IX86
     if (action != 5 && (session || revision ||
         !((action == 3 && size == 38 && local && !properties && !length) ||
+          (action == 2 && size == 38 && data && !local && length <= 8192 && (!length || properties)) ||
           (action == 1 && (stream || (data && size >= 512 && size <= 16 * LIMIT)) && !local &&
            length <= 8192 && (!length || properties)))))
         return NOT_SUPPORTED;
