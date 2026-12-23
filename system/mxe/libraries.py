@@ -202,7 +202,8 @@ class Builder:
                                   *(HERE / f"foundation/{s}.m" for s in CF_CLASSES)], flags)
         foundation += self.objects("corefoundation", [HERE / f"foundation/invoke-{ARCH}.S"], [])
         kit = self.objects("foundation", sorted((HERE / "foundation/kit").glob("*.m")), flags)
-        system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit)
+        graphics = self.objects("graphics", sorted((HERE / "graphics").glob("*.c")), flags)
+        system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics)
         self.link("/usr/lib/system/libunwind.dylib", unwind, system)
         abi = self.link("/usr/lib/libc++abi.dylib", abi, system)
         cxx = self.link("/usr/lib/libc++.1.dylib", cxx, "-reexport_library", abi, system)
@@ -212,6 +213,7 @@ class Builder:
         dispatch = self.link("/usr/lib/system/libdispatch.dylib", dispatch, "-syslibroot", self.root, objc, cxx, system)
         core = self.link(f"{FRAMEWORKS}/CoreFoundation.framework/Versions/A/CoreFoundation", foundation, "-ObjC",
                          "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
+        self.link(f"{FRAMEWORKS}/CoreGraphics.framework/Versions/A/CoreGraphics", graphics, core, "-syslibroot", self.root, objc, icu, cxx, system)
         self.link(f"{FRAMEWORKS}/Foundation.framework/Versions/C/Foundation", kit, "-ObjC", "-reexport_library", core,
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
 
@@ -238,6 +240,9 @@ class Builder:
         core = self.root / f"{FRAMEWORKS}/Foundation.framework/Versions/C/Foundation".lstrip("/")
         parts = self.objects("test", [source / "foundation.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / "foundation")
+        graphics = self.root / f"{FRAMEWORKS}/CoreGraphics.framework/Versions/A/CoreGraphics".lstrip("/")
+        parts = self.objects("test", [source / "graphics.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
+        run("ld64.lld", *common, *parts, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics]), "-o", out / "graphics")
         parts = self.objects("test", [source / "signals.c"], self.system)
         run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / "signals")
 
