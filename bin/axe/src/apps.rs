@@ -28,39 +28,126 @@ pub struct Checked {
     pub signer: String,
     pub digest: String,
     bytes: Vec<u8>,
+    /// Further APKs of the same app: code for this processor, languages, features.
+    parts: Vec<Vec<u8>>,
 }
 
-impl Checked {
-    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
-        let zip = ZipReader::parse(bytes).ok_or("This file is not an Android package.")?;
+/// One APK of an app.
+struct Piece {
+    manifest: ManifestInfo,
+    signer: String,
+    abis: Vec<&'static str>,
+    bytes: Vec<u8>,
+}
+
+/// As they appear in an APK and in the name of a part.
+const ABIS: [(&str, &str); 5] = [
+    ("x86_64", "x86_64"),
+    ("arm64-v8a", "arm64_v8a"),
+    ("armeabi-v7a", "armeabi_v7a"),
+    ("armeabi", "armeabi"),
+    ("x86", "x86"),
+];
+const DAMAGED: &str = "This package is damaged or incomplete.";
+
+impl Piece {
+    fn read(zip: ZipReader) -> Result<Self> {
         let xml = repo::member(&zip, "AndroidManifest.xml", 4 << 20).ok_or("This file is not an Android package.")?;
         let manifest = libaxe::manifest_info(&xml).ok_or("The description of this app is damaged.")?;
         if !repo::valid_id(&manifest.package) {
             return Err("The name of this package is invalid.".into());
         }
         let signer = signature::publisher(&zip, manifest.target)?;
-        if manifest.split {
-            return Err("This file is only one part of an app. Choose the complete APK.".into());
-        }
-        if manifest.min > SDK {
-            return Err("This app needs a newer version of Android.".into());
-        }
         let native = |abi: &str| zip.entries.iter().any(|e| {
             e.name.strip_prefix("lib/").and_then(|n| n.strip_prefix(abi)).is_some_and(|n| n.starts_with('/') && n.ends_with(".so"))
         });
-        if !native("x86_64") {
-            // ARM64 code is translated while it runs.
-            if !native("arm64-v8a") && (native("armeabi-v7a") || native("armeabi") || native("x86")) {
-                return Err("This app is only made for 32-bit processors.".into());
+        let abis = ABIS.iter().map(|(folder, _)| *folder).filter(|abi| native(abi)).collect();
+        Ok(Self { manifest, signer, abis, bytes: zip.data })
+    }
+
+    /// The processor a part was made for, by its name.
+    fn made_for(&self) -> Option<&'static str> {
+        let (_, kind) = self.manifest.part.as_deref()?.rsplit_once("config.")?;
+        ABIS.iter().find(|(_, name)| *name == kind).map(|(folder, _)| *folder)
+    }
+}
+
+/// Every APK in a bundle of an app store: .apks, .apkm or .xapk.
+fn bundle(zip: &ZipReader) -> Result<Vec<Piece>> {
+    let mut pieces = Vec::new();
+    let mut total = 0;
+    for e in &zip.entries {
+        if e.name.ends_with(".obb") {
+            return Err("This app brings a separate data file. That is not supported yet.".into());
+        }
+        if !e.name.ends_with(".apk") {
+            continue;
+        }
+        total += e.uncompressed_size as usize;
+        if total > LIMIT || pieces.len() == 200 {
+            return Err("This file is too large.".into());
+        }
+        let bytes = repo::member(zip, &e.name, LIMIT).ok_or(DAMAGED)?;
+        pieces.push(Piece::read(ZipReader::parse(bytes).ok_or(DAMAGED)?)?);
+    }
+    Ok(pieces)
+}
+
+impl Checked {
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
+        let zip = ZipReader::parse(bytes).ok_or("This file is not an Android package.")?;
+        let single = zip.entries.iter().any(|e| e.name == "AndroidManifest.xml");
+        let mut pieces = if single { alloc::vec![Piece::read(zip)?] } else { bundle(&zip)? };
+        if single && pieces[0].manifest.split {
+            return Err("This file is only one part of an app. Choose the complete package.".into());
+        }
+        let main = pieces.iter().position(|p| p.manifest.part.is_none()).ok_or("This file is not an Android package.")?;
+        let main = pieces.swap_remove(main);
+        for (i, p) in pieces.iter().enumerate() {
+            let name = p.manifest.part.as_ref().ok_or("This file contains more than one app.")?;
+            if p.manifest.package != main.manifest.package || p.manifest.code != main.manifest.code
+                || pieces[..i].iter().any(|other| other.manifest.part.as_ref() == Some(name))
+            {
+                return Err(DAMAGED.into());
+            }
+            if p.signer != main.signer {
+                return Err("The parts of this app come from different publishers.".into());
             }
         }
-        let digest = repo::hex(&sha256(&zip.data));
-        Ok(Self { manifest, signer, digest, bytes: zip.data })
+        if main.manifest.min > SDK {
+            return Err("This app needs a newer version of Android.".into());
+        }
+        // ARM64 code is translated while it runs.
+        let has = |abi: &str| main.abis.contains(&abi) || pieces.iter().any(|p| p.abis.contains(&abi) || p.made_for() == Some(abi));
+        let chosen = ["x86_64", "arm64-v8a"].into_iter().find(|abi| has(abi));
+        if chosen.is_none() && ABIS.iter().any(|(abi, _)| has(abi)) {
+            return Err("This app is only made for 32-bit processors.".into());
+        }
+        pieces.retain(|p| p.made_for().map_or(true, |abi| Some(abi) == chosen));
+        if main.manifest.split && pieces.is_empty() {
+            return Err("Parts of this app are missing. Choose the complete package.".into());
+        }
+        let parts: Vec<Vec<u8>> = pieces.into_iter().map(|p| p.bytes).collect();
+        let digest = digest(&main.bytes, &parts);
+        Ok(Self { manifest: main.manifest, signer: main.signer, digest, bytes: main.bytes, parts })
     }
 
     pub fn size(&self) -> usize {
-        self.bytes.len()
+        self.bytes.len() + self.parts.iter().map(Vec::len).sum::<usize>()
     }
+}
+
+/// Of the package, or of the digests of all its parts in their order.
+fn digest(main: &[u8], parts: &[Vec<u8>]) -> String {
+    let first = sha256(main);
+    if parts.is_empty() {
+        return repo::hex(&first);
+    }
+    let mut all = Vec::from(first);
+    for part in parts {
+        all.extend_from_slice(&sha256(part));
+    }
+    repo::hex(&sha256(&all))
 }
 
 /// What was verified when the app was installed.
@@ -71,13 +158,15 @@ pub struct Record {
     pub code: u64,
     pub signer: String,
     pub digest: String,
+    /// Number of APKs beside the first one.
+    pub parts: usize,
 }
 
 impl Record {
     fn write(&self) -> String {
         format!(
-            "id={}\ntitle={}\nversion={}\ncode={}\nsigner={}\ndigest={}\n",
-            self.id, self.title, self.version, self.code, self.signer, self.digest
+            "id={}\ntitle={}\nversion={}\ncode={}\nsigner={}\ndigest={}\nparts={}\n",
+            self.id, self.title, self.version, self.code, self.signer, self.digest, self.parts
         )
     }
     fn parse(text: &str) -> Option<Self> {
@@ -91,6 +180,7 @@ impl Record {
             code: get("code")?.parse().ok()?,
             signer: get("signer")?,
             digest: get("digest")?,
+            parts: get("parts").map_or(Some(0), |n| n.parse().ok())?,
         };
         (repo::valid_id(&record.id) && record.digest.len() == 64).then_some(record)
     }
@@ -123,6 +213,14 @@ fn native(path: &str) -> String {
 }
 fn package_file(id: &str) -> String {
     format!("{}/.apps/{id}.apk", home())
+}
+/// The launcher takes every file with the next number for a part of the app.
+fn part_file(package: &str, number: usize) -> String {
+    format!("{package}.{number}")
+}
+/// Delete the parts of a package from this number on.
+fn drop_parts(package: &str, from: usize) -> bool {
+    (from..).map(|n| part_file(package, n)).take_while(|p| info(p).is_some()).all(|p| settled(|| fs::unlink(&p) == 0))
 }
 fn record_file(id: &str) -> Result<String> {
     Ok(format!("{}/apps/{id}.conf", libaxe::store_dir().ok_or("Your home folder is not available.")?))
@@ -170,6 +268,7 @@ impl Prepared {
 impl Drop for Prepared {
     fn drop(&mut self) {
         if !self.done {
+            drop_parts(&self.staged, 1);
             settled(|| fs::unlink(&self.staged) == 0);
         }
     }
@@ -197,16 +296,20 @@ pub fn prepare(app: Checked) -> Result<Prepared> {
     folder(&native(&home()), shared)?;
     folder(&native(&format!("{}/.apps", home())), shared)?;
     let staged = native(&format!("{}/.apps/{id}.new", home()));
-    publish(&staged, &app.bytes, READABLE)?;
+    if !drop_parts(&staged, 1) {
+        return Err("The app could not be saved.".into());
+    }
+    let size = app.size();
     let version = app.manifest.version.as_deref().unwrap_or("");
     let mut prepared = Prepared {
-        size: app.bytes.len(),
+        size,
         record: Record {
             title: id.clone(),
             version: version.chars().filter(|c| !c.is_control()).take(40).collect(),
             code: app.manifest.code,
             signer: app.signer,
             digest: app.digest,
+            parts: app.parts.len(),
             id,
         },
         icon: None,
@@ -214,6 +317,11 @@ pub fn prepare(app: Checked) -> Result<Prepared> {
         staged,
         done: false,
     };
+    // From here on, leaving early removes what was written.
+    publish(&prepared.staged, &app.bytes, READABLE)?;
+    for (i, part) in app.parts.iter().enumerate() {
+        publish(&part_file(&prepared.staged, i + 1), part, READABLE)?;
+    }
     let (title, icon) = session::describe(prepared.id(), "staged")?;
     if !title.is_empty() {
         prepared.record.title = title;
@@ -247,8 +355,16 @@ pub fn finish(mut app: Prepared) -> Result<()> {
     if !settled(|| fs::rename(&app.staged, &package) == 0) {
         return Err("The app could not be saved. Close it and try again.".into());
     }
+    for n in 1..=app.record.parts {
+        if !settled(|| fs::rename(&part_file(&app.staged, n), &part_file(&package, n)) == 0) {
+            return Err("The app could not be saved. Install it again.".into());
+        }
+    }
     app.done = true;
     let record = &app.record;
+    if !drop_parts(&package, record.parts + 1) {
+        return Err("The app could not be saved. Install it again.".into());
+    }
     publish(&record_file(&record.id)?, record.write().as_bytes(), PRIVATE)?;
     crate::store::desktop::add(&store, record, app.icon.as_deref())
 }
@@ -273,12 +389,13 @@ pub fn installed() -> alloc::collections::BTreeMap<String, Record> {
 /// Run an installed app until its window closes.
 pub fn open(id: &str) -> Result<()> {
     let record = find(id).ok_or("This app is not installed.")?;
-    let package = package_file(id);
-    let bytes = fs::read_to_vec(&native(&package)).map_err(|_| "The app could not be read.")?;
-    if repo::hex(&sha256(&bytes)) != record.digest {
+    let package = native(&package_file(id));
+    let read = |path: &str| fs::read_to_vec(path).map_err(|_| String::from("The app could not be read."));
+    let parts = (1..=record.parts).map(|n| read(&part_file(&package, n))).collect::<Result<Vec<_>>>()?;
+    if digest(&read(&package)?, &parts) != record.digest || info(&part_file(&package, record.parts + 1)).is_some() {
         return Err("The app was changed after its installation. Install it again.".into());
     }
-    drop(bytes);
+    drop(parts);
     session::run(id, &record.title, "installed")
 }
 
@@ -290,6 +407,8 @@ fn delete(path: &str, depth: usize) -> bool {
     if depth == 0 {
         return false;
     }
+    // A folder made by an Android app lets nobody delete in it from outside.
+    fs::chmod(path, PRIVATE);
     let Ok(items) = fs::read_dir(path) else { return false };
     let names: Vec<String> = items.into_iter().map(|e| e.name).filter(|n| n != "." && n != "..").collect();
     names.iter().all(|name| delete(&format!("{path}/{name}"), depth - 1)) && fs::unlink(path) == 0
@@ -299,12 +418,16 @@ fn delete(path: &str, depth: usize) -> bool {
 pub fn remove(id: &str) -> Result<()> {
     let record = find(id).ok_or("This app is not installed.")?;
     let package = native(&package_file(id));
-    if !settled(|| fs::unlink(&package) == 0) {
+    if !drop_parts(&package, 1) || !settled(|| fs::unlink(&package) == 0) {
         return Err("The app could not be removed. Close it and try again.".into());
     }
     fs::unlink(&record_file(id)?);
     if let Some(store) = libaxe::store_dir() {
         crate::store::desktop::drop_entry(&store, &record.id);
+    }
+    // The launcher made this folder, with the same rights. Root needs none.
+    if process::getuid() != 0 {
+        fs::chmod(&native(&home()), PRIVATE);
     }
     if !delete(&native(&format!("{}/{id}", home())), 64) {
         return Err("The app was removed, but some of its data remains.".into());

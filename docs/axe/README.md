@@ -24,7 +24,7 @@ a Google account or an Android virtual machine.
 | Unciv 5.0.6 | The signed F-Droid build runs offline with software graphics. Tested language selection, Quickstart, map and tutorial. No audio or persistent saves. |
 | Feudal Tactics 1.5.5 | Tested the F-Droid tutorial, recruitment, conquest and a turn against the AI. |
 | Shattered Pixel Dungeon 4.0.3 | Tested the F-Droid introduction, warrior selection, movement and picking up a book. |
-| Local APK | Open a signed APK in Finder to inspect and install it for your account. Only verified releases with a matching AXE profile can run. The separate `axe inspect FILE.apk` command reads metadata only. |
+| Local APK | Open a signed APK in Finder to inspect and install it for your account. Apps that consist of several APKs come as one `.apks`, `.apkm` or `.xapk` file: AXE checks that all parts have the same publisher and version and installs those for this processor. Encrypted packages and separate data files (OBB) are not supported. The separate `axe inspect FILE.apk` command reads metadata only. |
 | Other Android apps | The Store can list and install verified packages. Opening an app requires a supported launch profile. Google Play services are unavailable. |
 
 **Use synthetic accounts only.** Open the Android section in App Store to

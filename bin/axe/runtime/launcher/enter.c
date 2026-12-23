@@ -81,9 +81,9 @@ static void processors(const char* root) {
 
 static uint32_t word(const unsigned char* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 
-// Whether the native code of an APK is only made for ARM64. The runtime
-// needs to know before it reads the package itself.
-static int translated(const char* apk) {
+// Bit 0: the APK has native code for ARM64. Bit 1: for this processor. The
+// runtime needs to know before it reads the package itself.
+static int code_for(const char* apk) {
   int fd = open(apk, O_RDONLY | O_CLOEXEC), arm = 0, own = 0;
   struct stat s;
   if (fd < 0 || fstat(fd, &s) || s.st_size < 22) die(apk);
@@ -102,7 +102,7 @@ static int translated(const char* apk) {
     at += 46 + size + (entry[30] | entry[31] << 8) + (entry[32] | entry[33] << 8);
   }
   close(fd);
-  return arm && !own;
+  return arm | own << 1;
 }
 
 // The data of all apps of one user lies in /home/axe-uid, closed to others.
@@ -255,6 +255,16 @@ int main(int argc, char** argv) {
   attach(OLD(data), AT("/data"), MS_NOSUID | MS_NODEV);
   file(AT("/app/base.apk"));
   attach(OLD(apk), path, MS_RDONLY | MS_NOSUID | MS_NODEV);
+  // Further parts of the app lie beside it, numbered from 1.
+  int parts = 0;
+  for (struct stat s; ; parts++) {
+    char name[32];
+    if (snprintf(from, sizeof from, "/oldroot%s.%d", apk, parts + 1) >= (int)sizeof from || lstat(from, &s)) break;
+    if (!S_ISREG(s.st_mode)) die(from);
+    snprintf(name, sizeof name, "/app/part%d.apk", parts + 1);
+    file(AT(name));
+    attach(from, path, MS_RDONLY | MS_NOSUID | MS_NODEV);
+  }
   attach(OLD("/proc"), AT("/proc"), 0);  // LXE answers for the caller's own processes
   static const char* const devices[] = {"/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom"};
   for (unsigned i = 0; i < sizeof devices / sizeof *devices; i++) {
@@ -292,7 +302,12 @@ int main(int argc, char** argv) {
   if (!uid && (setgroups(0, NULL) || setresgid(APP, APP, APP) || setresuid(APP, APP, APP))) die("drop rights");
   prctl(PR_SET_PDEATHSIG, SIGKILL);
   prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
-  int arm = translated("/app/base.apk"), a = 0;
+  int code = code_for("/app/base.apk"), a = 0;
+  for (int i = 1; i <= parts; i++) {
+    snprintf(path, sizeof path, "/app/part%d.apk", i);
+    code |= code_for(path);
+  }
+  int arm = code == 1;
   char* args[14];
   args[a++] = "/apex/com.android.runtime/bin/linker64";
   args[a++] = "/system/bin/app_process64";

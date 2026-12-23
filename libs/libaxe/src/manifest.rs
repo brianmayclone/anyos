@@ -44,7 +44,10 @@ pub struct ManifestInfo {
     pub package: String,
     pub version: Option<String>,
     pub code: u64,
+    /// Not complete alone: a part of an app, or an app that needs its parts.
     pub split: bool,
+    /// Name of this part, for example config.arm64_v8a. None for the app itself.
+    pub part: Option<String>,
     /// Oldest Android version the app accepts, and the one it was made for.
     pub min: u32,
     pub target: u32,
@@ -155,6 +158,7 @@ pub fn parse(xml: &[u8]) -> Option<ManifestInfo> {
                     }
                     if name == "split" {
                         info.split = true;
+                        info.part = Some(string(pool, value)?);
                     }
                     if name != "package" {
                         continue;

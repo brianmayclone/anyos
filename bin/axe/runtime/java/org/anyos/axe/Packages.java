@@ -35,7 +35,10 @@ final class Packages {
         parser.setCallback(new PackageParser.Callback() {
             @Override public boolean hasFeature(String feature) { return Packages.hasFeature(feature); }
         });
-        pkg = parser.parsePackage(apk, 0);
+        // Parts of an app lie beside its first package.
+        File[] files = apk.getParentFile().listFiles((dir, name) -> name.endsWith(".apk"));
+        File code = files != null && files.length > 1 ? apk.getParentFile() : apk;
+        pkg = parser.parsePackage(code, 0);
         try {
             PackageParser.collectCertificates(pkg, true);
         } catch (PackageParser.PackageParserException e) {
@@ -45,8 +48,11 @@ final class Packages {
         app.metaData = pkg.mAppMetaData;
         app.uid = android.os.Process.myUid();
         app.sourceDir = app.publicSourceDir = apk.getPath();
-        app.setCodePath(apk.getPath());
+        app.setCodePath(code.getPath());
         app.setBaseCodePath(apk.getPath());
+        app.splitNames = pkg.splitNames;
+        app.splitSourceDirs = app.splitPublicSourceDirs = pkg.splitCodePaths;
+        app.setSplitCodePaths(pkg.splitCodePaths);
         app.dataDir = app.credentialProtectedDataDir = "/data/user/0/" + app.packageName;
         app.deviceProtectedDataDir = "/data/user_de/0/" + app.packageName;
         app.seInfo = "default";
@@ -58,7 +64,7 @@ final class Packages {
             new File(dir, "files").mkdirs();
         }
         new File("/data/media/0").mkdirs();
-        libraries(apk);
+        libraries(code, apk);
         sharedLibraries();
         for (PackageParser.Activity a : pkg.activities) fix(a.info, a.metaData);
         for (PackageParser.Activity a : pkg.receivers) fix(a.info, a.metaData);
@@ -99,9 +105,9 @@ final class Packages {
         app.sharedLibraryInfos = infos;
     }
 
-    private static void libraries(File apk) throws Exception {
+    private static void libraries(File code, File apk) throws Exception {
         String root = "/data/app/" + app.packageName + "/lib";
-        try (NativeLibraryHelper.Handle handle = NativeLibraryHelper.Handle.create(apk)) {
+        try (NativeLibraryHelper.Handle handle = NativeLibraryHelper.Handle.create(code)) {
             int abi = NativeLibraryHelper.findSupportedAbi(handle, Build.SUPPORTED_ABIS);
             app.primaryCpuAbi = abi >= 0 ? Build.SUPPORTED_ABIS[abi] : null;
             app.nativeLibraryRootDir = root;
@@ -111,6 +117,7 @@ final class Packages {
             if (abi < 0) return;
             File dir = new File(app.nativeLibraryDir), stamp = new File(dir, ".source");
             String identity = apk.length() + ":" + apk.lastModified();
+            if (app.splitSourceDirs != null) for (String part : app.splitSourceDirs) identity += ":" + new File(part).length();
             boolean extract = (app.flags & ApplicationInfo.FLAG_EXTRACT_NATIVE_LIBS) != 0;
             dir.mkdirs();
             if (!extract || (stamp.exists() && identity.equals(android.os.FileUtils.readTextFile(stamp, 0, null)))) return;
