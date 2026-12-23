@@ -28,6 +28,12 @@ EXPORTS
     MsiOpenProductA @95
     MsiOpenProductW @96
     MsiProcessMessage @103
+    MsiProvideComponentA @104
+    MsiProvideComponentFromDescriptorA @105
+    MsiProvideComponentFromDescriptorW @106
+    MsiProvideComponentW @107
+    MsiProvideQualifiedComponentA @108
+    MsiProvideQualifiedComponentW @109
     MsiQueryFeatureStateW @111
     MsiQueryProductStateA @112
     MsiQueryProductStateW @113
@@ -56,6 +62,7 @@ EXPORTS
     MsiGetPatchInfoW @179
     MsiConfigureProductExW @190
     MsiUseFeatureExW @193
+    MsiProvideQualifiedComponentExA @202
     MsiProvideQualifiedComponentExW @203
     MsiEnumRelatedProductsW @205
     MsiProvideAssemblyW @226

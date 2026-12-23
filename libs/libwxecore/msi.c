@@ -463,6 +463,12 @@ unsigned API MsiEnumComponentQualifiersW(const Unit *group, unsigned n, Unit *qu
     return status;
 }
 
+#ifdef _M_X64
+unsigned API MsiProvideQualifiedComponentExW(const Unit *, const Unit *, int, const Unit *, unsigned, unsigned, Unit *,
+                                             unsigned *);
+#include "msi_registry.h"
+#endif
+
 int API MsiGetComponentPathW(const Unit *product, const Unit *component, Unit *out, unsigned *size) {
     if (!guid(product) || !guid(component) || (out && !size))
         return STATE_INVALID;
@@ -480,6 +486,13 @@ int API MsiGetComponentPathW(const Unit *product, const Unit *component, Unit *o
         break;
     }
     release(&index);
+#ifdef _M_X64
+    if (state == STATE_UNKNOWN) {
+        unsigned status = registered_path(product, component, 0, out, size);
+        state = status == MORE_DATA ? STATE_MORE : status ? STATE_UNKNOWN
+              : registered_path(product, component, 1, NULL, NULL) ? STATE_ABSENT : STATE_LOCAL;
+    }
+#endif
     return state;
 }
 
@@ -512,6 +525,12 @@ unsigned API MsiProvideQualifiedComponentExW(const Unit *group, const Unit *qual
         break;
     }
     release(&index);
+#ifdef _M_X64
+    if (status == UNKNOWN_COMPONENT || status == INDEX_ABSENT) {
+        unsigned other = registered_qualifier(group, qualifier, mode, product, out, size);
+        if (other != UNKNOWN_COMPONENT && other != INDEX_ABSENT) status = other;
+    }
+#endif
     return status;
 }
 

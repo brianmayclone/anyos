@@ -70,3 +70,72 @@ unsigned API MsiRecordGetStringA(unsigned record, unsigned field, char *out, uns
     return 1627; // ERROR_FUNCTION_FAILED, no stable value to convert
 }
 #endif
+
+#ifdef _M_X64
+enum { COMPONENT_PATH = 1024 };
+static unsigned component_path_a(unsigned status, const Unit *path, unsigned units, char *out, unsigned *size) {
+    return status || !size ? status : copy_property_a(path, units, out, size);
+}
+
+unsigned API MsiProvideQualifiedComponentExA(const char *group, const char *qualifier, int mode, const char *product,
+                                             unsigned reserved1, unsigned reserved2, char *out, unsigned *size) {
+    Unit *id = NULL, *name = NULL, *owner = NULL, path[COMPONENT_PATH];
+    unsigned units = COMPONENT_PATH, status = INVALID;
+    if (group && qualifier && !(out && !size)) {
+        status = install_text(group, 38, INVALID, &id);
+        if (!status) status = install_text(qualifier, 255, INVALID, &name);
+        if (!status && product) status = install_text(product, 38, INVALID, &owner);
+        if (!status)
+            status = MsiProvideQualifiedComponentExW(id, name, mode, owner, reserved1, reserved2, path, &units);
+        status = component_path_a(status, path, units, out, size);
+    }
+    discard(id);
+    discard(name);
+    discard(owner);
+    return status;
+}
+
+unsigned API MsiProvideQualifiedComponentA(const char *group, const char *qualifier, int mode, char *out,
+                                           unsigned *size) {
+    Unit *id = NULL, *name = NULL, path[COMPONENT_PATH];
+    unsigned units = COMPONENT_PATH, status = INVALID;
+    if (group && qualifier && !(out && !size)) {
+        status = install_text(group, 38, INVALID, &id);
+        if (!status) status = install_text(qualifier, 255, INVALID, &name);
+        if (!status) status = MsiProvideQualifiedComponentW(id, name, mode, path, &units);
+        status = component_path_a(status, path, units, out, size);
+    }
+    discard(id);
+    discard(name);
+    return status;
+}
+
+unsigned API MsiProvideComponentA(const char *product, const char *feature, const char *component, int mode,
+                                  char *out, unsigned *size) {
+    Unit *owner = NULL, *name = NULL, *id = NULL, path[COMPONENT_PATH];
+    unsigned units = COMPONENT_PATH, status = INVALID;
+    if (product && feature && component && !(out && !size)) {
+        status = install_text(product, 38, INVALID, &owner);
+        if (!status) status = install_text(feature, 38, INVALID, &name);
+        if (!status) status = install_text(component, 38, INVALID, &id);
+        if (!status) status = MsiProvideComponentW(owner, name, id, mode, path, &units);
+        status = component_path_a(status, path, units, out, size);
+    }
+    discard(owner);
+    discard(name);
+    discard(id);
+    return status;
+}
+
+unsigned API MsiProvideComponentFromDescriptorA(const char *descriptor, char *out, unsigned *size,
+                                                unsigned *arguments) {
+    // Descriptors consist of ASCII characters, so the units used are bytes.
+    Unit *text = NULL, path[COMPONENT_PATH];
+    unsigned units = COMPONENT_PATH;
+    if (!descriptor || (out && !size)) return INVALID;
+    unsigned status = install_text(descriptor, 32767, INVALID, &text);
+    if (!status) status = MsiProvideComponentFromDescriptorW(text, path, &units, arguments);
+    discard(text);
+    return component_path_a(status, path, units, out, size);
+}
+#endif

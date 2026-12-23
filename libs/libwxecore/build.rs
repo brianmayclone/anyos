@@ -566,6 +566,7 @@ fn build_graphics() {
                 println!("cargo:rerun-if-changed=msi_dirs.h");
                 println!("cargo:rerun-if-changed=msi_install.h");
                 println!("cargo:rerun-if-changed=msi_interactive.h");
+                println!("cargo:rerun-if-changed=msi_registry.h");
                 println!("cargo:rerun-if-changed=msi_legacy.h");
                 println!("cargo:rerun-if-changed=msi_selfreg.h");
                 println!("cargo:rerun-if-changed=msi_readonly.h");
