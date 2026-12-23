@@ -821,7 +821,7 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_MKDIRAT => linux_mkdirat(linux_i32_arg(a1), a2, a3),
         LINUX_SYS_MKNODAT => fifo::mknodat(linux_i32_arg(a1), a2, a3, a4),
         LINUX_SYS_FCHOWNAT => {
-            linux_fchownat(linux_i32_arg(a1), a2, linux_u32_arg(a3), linux_u32_arg(a4))
+            linux_fchownat(linux_i32_arg(a1), a2, linux_u32_arg(a3), linux_u32_arg(a4), a5)
         }
         LINUX_SYS_FUTIMESAT => linux_futimesat(linux_i32_arg(a1), a2, a3),
         LINUX_SYS_NEWFSTATAT => linux_newfstatat(linux_i32_arg(a1), a2, a3, a4),

@@ -1679,11 +1679,14 @@ pub(super) fn linux_chown(path_ptr: u64, uid: u32, gid: u32, follow: bool) -> u6
     if let Some(result) = procfs::chown_descriptor(&linux_strip_rootfs(&path), uid, gid, follow) {
         return result;
     }
-    let path = match namespace_entry(path) {
-        Ok(path) => path,
-        Err(errno) => return linux_err(errno),
-    };
-    linux_chown_translated(&path, uid, gid)
+    chown_path(&path, uid, gid, follow)
+}
+
+fn chown_path(path: &str, uid: u32, gid: u32, follow: bool) -> u64 {
+    match linux_resolve_translated_path(path, follow, false) {
+        Ok(path) => linux_chown_translated(&path, uid, gid),
+        Err(errno) => linux_err(errno),
+    }
 }
 
 pub(super) fn linux_fchown(fd: u32, uid: u32, gid: u32) -> u64 {
@@ -1720,12 +1723,48 @@ pub(super) fn linux_fchown(fd: u32, uid: u32, gid: u32) -> u64 {
     linux_chown_translated(&path, uid, gid)
 }
 
-pub(super) fn linux_fchownat(dirfd: i32, path_ptr: u64, uid: u32, gid: u32) -> u64 {
-    let path = match linux_translate_at_path(dirfd, path_ptr).and_then(namespace_entry) {
-        Ok(path) => path,
-        Err(errno) => return linux_err(errno),
+pub(super) fn linux_fchownat(dirfd: i32, path_ptr: u64, uid: u32, gid: u32, flags: u64) -> u64 {
+    if flags & !(LINUX_AT_SYMLINK_NOFOLLOW | LINUX_AT_EMPTY_PATH) != 0 {
+        return linux_err(EINVAL);
+    }
+    if flags & LINUX_AT_EMPTY_PATH != 0 && dirfd >= 0
+        && handlers::helpers::read_user_str_safe(path_ptr).is_some_and(|path| path.is_empty())
+    {
+        return linux_fchown(dirfd as u32, uid, gid);
+    }
+    match linux_translate_at_path(dirfd, path_ptr) {
+        Ok(path) => chown_path(&path, uid, gid, flags & LINUX_AT_SYMLINK_NOFOLLOW == 0),
+        Err(errno) => linux_err(errno),
+    }
+}
+
+/// Only CAP_CHOWN gives files away. An owner can choose one of their groups.
+/// `None`: the file already has these IDs.
+fn new_owner(st: &crate::fs::vfs::StatResult, uid: u32, gid: u32) -> Result<Option<(u16, u16)>, i32> {
+    use crate::task::{linux_identity::CAP_CHOWN, scheduler};
+    let (caller, group) = (scheduler::current_thread_uid(), scheduler::current_thread_gid());
+    // A user namespace shows the caller under other numbers.
+    let wanted = |id: u32, old: u16, shown: u32, own: u16| match id {
+        u32::MAX => Ok(old),
+        id if id == shown => Ok(own),
+        id => u16::try_from(id).map_err(|_| EINVAL),
     };
-    linux_chown_translated(&path, uid, gid)
+    let owner = visible_owner(st.uid) as u16;
+    let new = (
+        wanted(uid, owner, current_linux_id(true), caller)?,
+        wanted(gid, st.gid, current_linux_id(false), group)?,
+    );
+    let same = new == (owner, st.gid);
+    if same && (owner == caller || (uid, gid) == (u32::MAX, u32::MAX)) {
+        return Ok(None);
+    }
+    let may_join = new.1 == st.gid || new.1 == group
+        || scheduler::linux_group_member(new.1 as u32).unwrap_or(false);
+    if scheduler::linux_capable(CAP_CHOWN) || (st.uid == caller && new.0 == caller && may_join) {
+        Ok(Some(new))
+    } else {
+        Err(EPERM)
+    }
 }
 
 pub(super) fn linux_chown_translated(path: &str, uid: u32, gid: u32) -> u64 {
@@ -1736,16 +1775,15 @@ pub(super) fn linux_chown_translated(path: &str, uid: u32, gid: u32) -> u64 {
     if let Some(result) = socket::unix::chown(path, uid, gid) {
         return result;
     }
-    let (current_uid, current_gid, _) = crate::fs::vfs::get_permissions(path).unwrap_or((0, 0, 0));
-    let uid = if uid == u32::MAX {
-        current_uid
-    } else {
-        uid as u16
+    if mounts::readonly(path) { return linux_err(30); }
+    let st = match crate::fs::vfs::lstat(path) {
+        Ok(st) => st,
+        Err(e) => return linux_fs_err(e),
     };
-    let gid = if gid == u32::MAX {
-        current_gid
-    } else {
-        gid as u16
+    let (uid, gid) = match new_owner(&st, uid, gid) {
+        Ok(Some(ids)) => ids,
+        Ok(None) => return 0,
+        Err(errno) => return linux_err(errno),
     };
     match crate::fs::vfs::set_owner(path, uid, gid) {
         Ok(()) => 0,

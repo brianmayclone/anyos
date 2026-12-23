@@ -58,7 +58,8 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
                 "linux_exec_shared", "linux_crash_wait", "linux_foreground", "linux_terminal_keys", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
                 "linux_wait_signal", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge",
                 "linux_blocking_socket", "linux_dual_stack", "linux_hard_link",
-                "linux_socket_names", "linux_many_sockets", "linux_fork_threads"):
+                "linux_socket_names", "linux_many_sockets", "linux_fork_threads",
+                "linux_chown"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
     subprocess.run(["cc", "-m32", "-static", "-O2", "-nostdlib", "-ffreestanding", "-fno-pie", "-no-pie",
                     "-fno-stack-protector", HERE / "linux_wait_signal32.c", "-o", opt / "linux_wait_signal32"], check=True)
@@ -599,6 +600,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                       "IPv4 connections on IPv6 sockets")
                 check(b"linux_many_sockets: PASS" in guest.command("lxe run /opt/linux_many_sockets"),
                       "more than 256 sockets at once")
+                check(b"linux_chown: PASS" in guest.command("lxe run /opt/linux_chown"),
+                      "only root gives files away")
                 check(b"linux_fork_threads: PASS" in guest.command("lxe run /opt/linux_fork_threads 4"),
                       "memory of a program with threads that forks")
                 # The second boot also reads what the first one stored.
