@@ -10,6 +10,31 @@ pub(super) enum Query<'a> {
     Css(selector::Selector<'a>),
 }
 
+/// The nodes of the document by the hash of their ID.
+#[derive(Debug)]
+pub(in crate::js) struct Ids(Vec<(u32, u32)>);
+
+impl Ids {
+    fn new(dom: &Dom) -> Self {
+        let mut list: Vec<_> = (0..dom.nodes.len())
+            .filter_map(|node| Some((Self::hash(dom.attr(node, "id")?), node as u32)))
+            .collect();
+        list.sort_unstable();
+        Self(list)
+    }
+
+    fn hash(id: &str) -> u32 {
+        id.bytes().fold(0x811c_9dc5, |hash, byte| (hash ^ byte as u32).wrapping_mul(0x0100_0193))
+    }
+
+    /// All nodes with this ID, perhaps with some others.
+    fn nodes(&self, id: &str) -> impl Iterator<Item = usize> + '_ {
+        let hash = Self::hash(id);
+        let first = self.0.partition_point(|entry| entry.0 < hash);
+        self.0[first..].iter().take_while(move |entry| entry.0 == hash).map(|entry| entry.1 as usize)
+    }
+}
+
 impl<'a> Query<'a> {
     /// Only unescaped, single-component CSS selectors share this path.
     pub(super) fn simple(selector: &'a str) -> Option<Self> {
@@ -121,14 +146,19 @@ impl<'a> Query<'a> {
         if id.is_empty() {
             return Some(None);
         }
-        let committed = (0..dom.nodes.len())
+        // The document stays as it is during a turn. Only the nodes with
+        // queued attributes can have another ID than at its start.
+        let mut nodes: Vec<usize> = bridge.ids.get_or_init(|| Ids::new(dom)).nodes(id)
+            .chain(pending.changed())
             .filter(|&node| pending.attr(dom, node, "id") == Some(id))
-            .map(|node| node as i64);
+            .collect();
+        nodes.sort_unstable();
+        nodes.dedup();
+        let committed = nodes.into_iter().map(|node| node as i64);
         // The committed node of a virtual one is among those above.
-        let created = bridge.virtual_nodes.iter()
-            .filter(|node| bridge.resolve_node_id(node.id).is_none())
-            .filter(|node| node.attrs.iter().any(|(name, value)| name.eq_ignore_ascii_case("id") && value == id))
-            .map(|node| node.id);
+        let created = bridge.virtual_nodes.open(&bridge.real_node_ids, |node| {
+            node.attrs.iter().any(|(name, value)| name.eq_ignore_ascii_case("id") && value == id)
+        });
         let mut found = committed.chain(created);
         let Some(first) = found.next() else { return Some(None) };
         if found.next().is_some() || !pending.is_empty() {
@@ -390,4 +420,24 @@ fn compound_document_queries_track_attribute_edits_before_commit() {
         console.log(document.querySelector(q) === null);
     "#)]);
     assert_eq!(page.js_console().join(" "), "true true 0 true true");
+}
+
+#[test]
+fn ids_follow_the_changes_of_a_script() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<main><p id=a>1</p><p id=b>2</p><p id=b>3</p><p>4</p></main>");
+    page.execute_js(&[String::from(r#"
+        const at = id => { const e = document.getElementById(id); return e && e.textContent };
+        const p = document.querySelectorAll('p');
+        console.log(at('a'), at('b'), at('c'), at(''));
+        p[0].id = 'c'; p[3].id = 'a';
+        console.log(at('a'), at('b'), at('c'));
+        p[1].remove(); p[3].removeAttribute('id');
+        console.log(at('a'), at('b'));
+        const n = document.createElement('p'); n.id = 'a'; n.textContent = 'new';
+        console.log(at('a')); p[2].before(n); console.log(at('a'));
+        p[2].id = 'a'; console.log(at('a')); n.remove(); console.log(at('a'), at('b'));
+    "#)]);
+    page.execute_js(&[String::from("console.log(at('a'), at('b'), at('c'))")]);
+    assert_eq!(page.js_console().join(" "), "1 2 null null 4 2 1 null 3 null new new 3 null 3 null 1");
 }

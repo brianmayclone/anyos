@@ -129,6 +129,11 @@ impl Pending {
         }
     }
 
+    /// The committed nodes with changed attributes.
+    pub(super) fn changed(&self) -> impl Iterator<Item = usize> + '_ {
+        self.attributes.keys().copied()
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.attributes.is_empty() && self.parents.is_empty() && self.cleared.is_empty()
     }

@@ -693,6 +693,8 @@ struct DomBridge {
     mutations: Vec<DomMutation>,
     /// The same changes, prepared for queries.
     pending: core::cell::RefCell<alloc::rc::Rc<selector::Pending>>,
+    /// The committed nodes with an ID, listed by the first question for one.
+    ids: core::cell::OnceCell<document::query::Ids>,
     event_listeners: Vec<EventListener>,
     installed_event_listeners: *const Vec<EventListener>,
     /// document.activeElement, noted for queries that ask for the focus.
@@ -700,7 +702,7 @@ struct DomBridge {
     /// Counter for virtual (createElement'd) node IDs: -1, -2, -3, …
     next_virtual_id: i64,
     /// Virtual nodes created by createElement.
-    virtual_nodes: Vec<VirtualNode>,
+    virtual_nodes: VirtualNodes,
     /// Persistent mapping from JS virtual node IDs to real DOM node IDs.
     real_node_ids: BTreeMap<i64, usize>,
     // JS identity for script-visible elements. Libraries keep private state
@@ -828,6 +830,46 @@ struct VirtualNode {
     text_content: String,
     child_ids: Vec<i64>,
     parent_id: Option<i64>,
+}
+
+/// All nodes that scripts created, in order. They stay when they become part
+/// of the document.
+#[derive(Default)]
+struct VirtualNodes {
+    list: Vec<VirtualNode>,
+    /// The positions of those outside the document's arena, and how many
+    /// nodes were looked at for that.
+    open: RefCell<(Vec<usize>, usize)>,
+}
+
+impl core::ops::Deref for VirtualNodes {
+    type Target = Vec<VirtualNode>;
+    fn deref(&self) -> &Self::Target {
+        &self.list
+    }
+}
+
+impl core::ops::DerefMut for VirtualNodes {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.list
+    }
+}
+
+impl VirtualNodes {
+    /// The nodes that have no counterpart in the arena yet and pass `test`.
+    fn open(&self, real: &BTreeMap<i64, usize>, test: impl Fn(&VirtualNode) -> bool) -> Vec<i64> {
+        let mut open = self.open.borrow_mut();
+        let (positions, seen) = &mut *open;
+        if *seen > self.list.len() {
+            // The page was replaced.
+            positions.clear();
+            *seen = 0;
+        }
+        positions.extend(*seen..self.list.len());
+        *seen = self.list.len();
+        positions.retain(|&at| !real.contains_key(&self.list[at].id));
+        positions.iter().map(|&at| &self.list[at]).filter(|node| test(node)).map(|node| node.id).collect()
+    }
 }
 
 /// Keep pending measurement and committed markup on the same tag and
@@ -1711,7 +1753,7 @@ pub struct JsRuntime {
     pub console: Vec<String>,
     pub mutations: Vec<DomMutation>,
     /// Virtual DOM nodes created by JS but not yet inserted into real DOM.
-    pub virtual_nodes: Vec<VirtualNode>,
+    virtual_nodes: VirtualNodes,
     next_virtual_id: i64,
     real_node_ids: BTreeMap<i64, usize>,
     // JS identity for script-visible elements. Libraries keep private state
@@ -2118,7 +2160,7 @@ impl JsRuntime {
             engine,
             console: Vec::new(),
             mutations: Vec::new(),
-            virtual_nodes: Vec::new(),
+            virtual_nodes: Default::default(),
             next_virtual_id: -1,
             real_node_ids: BTreeMap::new(),
             geometry: Arc::new(Geometry::default()),
@@ -2488,7 +2530,7 @@ impl JsRuntime {
         );
         let mut bridge = DomBridge {
             dom: dom as *const Dom,
-            mutations: Vec::new(), pending: Default::default(),
+            mutations: Vec::new(), pending: Default::default(), ids: Default::default(),
             event_listeners: Vec::new(),
             focus: None,
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
@@ -3237,7 +3279,7 @@ impl JsRuntime {
     ) -> JsValue {
         let mut bridge = DomBridge {
             dom: dom as *const Dom,
-            mutations: Vec::new(), pending: Default::default(),
+            mutations: Vec::new(), pending: Default::default(), ids: Default::default(),
             event_listeners: Vec::new(),
             focus: None,
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
@@ -3326,7 +3368,7 @@ impl JsRuntime {
         self.total_elapsed_ms = 0;
         self.console.clear();
         self.mutations.clear();
-        self.virtual_nodes.clear();
+        self.virtual_nodes = Default::default();
         self.next_virtual_id = -1;
         self.real_node_ids.clear();
         self.geometry = Arc::new(Geometry::default());
@@ -3976,7 +4018,7 @@ impl JsRuntime {
         // Set up bridge so DOM-access and event-control native functions work.
         let mut bridge = DomBridge {
             dom: dom as *const Dom,
-            mutations: Vec::new(), pending: Default::default(),
+            mutations: Vec::new(), pending: Default::default(), ids: Default::default(),
             event_listeners: Vec::new(),
             focus: None,
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
@@ -4216,7 +4258,7 @@ impl JsRuntime {
 
         let mut bridge = DomBridge {
             dom: dom as *const Dom,
-            mutations: Vec::new(), pending: Default::default(),
+            mutations: Vec::new(), pending: Default::default(), ids: Default::default(),
             event_listeners: Vec::new(),
             focus: None,
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
@@ -4510,7 +4552,7 @@ impl JsRuntime {
                 }
                 let mut bridge = DomBridge {
                     dom: dom as *const Dom,
-                    mutations: Vec::new(), pending: Default::default(),
+                    mutations: Vec::new(), pending: Default::default(), ids: Default::default(),
                     event_listeners: Vec::new(),
                     focus: None,
                     installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
