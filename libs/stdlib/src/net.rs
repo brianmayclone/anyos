@@ -1172,7 +1172,8 @@ impl LxeStream {
         }
     }
 
-    /// Wait for Linux programs that descend from this thread.
+    /// Wait for Linux programs that descend from this thread. A name that
+    /// begins with `@` is an abstract one, without a file.
     pub fn listen(path: &str) -> Result<Self, i32> {
         Self::listen_for(path, 0)
     }
@@ -1183,13 +1184,20 @@ impl LxeStream {
     }
 
     fn listen_for(path: &str, family: u64) -> Result<Self, i32> {
-        if !path.starts_with('/') || path.len() > 107 || path.as_bytes().contains(&0) {
+        let hidden = path.len() > 1 && path.starts_with('@');
+        if !(hidden || path.starts_with('/')) || path.len() > 107 || path.as_bytes().contains(&0) {
             return Err(-22);
         }
         let mut addr = [0u8; 110];
         addr[0] = 1; // AF_UNIX
         addr[2..2 + path.len()].copy_from_slice(path.as_bytes());
-        let fd = syscall4(SYS_LXE_UNIX, 0, family, addr.as_ptr() as u64, 3 + path.len() as u64) as i32;
+        let mut len = 3 + path.len();
+        if hidden {
+            // Every byte of an abstract name counts, so there is no NUL at the end.
+            addr[2] = 0;
+            len -= 1;
+        }
+        let fd = syscall4(SYS_LXE_UNIX, 0, family, addr.as_ptr() as u64, len as u64) as i32;
         if fd < 0 { Err(fd) } else { Ok(Self(fd as u32)) }
     }
 

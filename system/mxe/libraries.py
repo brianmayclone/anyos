@@ -251,6 +251,8 @@ class Builder:
         text = self.root / f"{FRAMEWORKS}/CoreText.framework/Versions/A/CoreText".lstrip("/")
         parts = self.objects("test", [source / "text.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, text, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text]), "-o", out / "text")
+        parts = self.objects("test", [source / "window.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
+        run("ld64.lld", *common, *parts, text, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text]), "-o", out / "window")
         parts = self.objects("test", [source / "signals.c"], self.system)
         run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / "signals")
 

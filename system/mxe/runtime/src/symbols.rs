@@ -251,7 +251,7 @@ fn own(t: &mut Table) {
 
         "exit" => misc::exit, "_exit" => libc::_exit, "_Exit" => libc::_exit,
         "__stack_chk_fail" => misc::stack_chk_fail, "__assert_rtn" => misc::assert_rtn,
-        "mmap" => misc::mmap, "madvise" => misc::madvise, "msync" => misc::msync,
+        "mmap" => misc::mmap, "_mxe_shared_memory" => misc::shared_memory, "madvise" => misc::madvise, "msync" => misc::msync,
         "malloc_size" => misc::malloc_size, "malloc_good_size" => misc::good_size,
         "malloc_default_zone" => misc::malloc_default_zone, "malloc_zone_malloc" => misc::zone_malloc,
         "malloc_zone_calloc" => misc::zone_calloc, "malloc_zone_realloc" => misc::zone_realloc,

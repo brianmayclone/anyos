@@ -997,6 +997,18 @@ impl Control {
         Self { id }
     }
 
+    /// Create a control of a kind that is known only at run time, such as one
+    /// that another program describes. It has no parent yet.
+    pub fn create(kind: u32, text: &str) -> Self {
+        Self { id: (lib().create_control)(kind, text.as_ptr(), text.len() as u32) }
+    }
+
+    /// Call the closure with the ID of the control for each event of a type.
+    pub fn on_event(&self, event_type: u32, mut f: impl FnMut(u32) + 'static) {
+        let (thunk, ud) = events::register(move |id, _| f(id));
+        self.on_event_raw(event_type, thunk, ud);
+    }
+
     // ── Position / Size ──
 
     pub fn set_position(&self, x: i32, y: i32) {

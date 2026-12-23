@@ -2548,6 +2548,7 @@ dependencies = [
  "libanyui_client",
  "libdmg",
  "libmxecore",
+ "libsyscall",
 ]
 
 [[package]]

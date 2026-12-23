@@ -8,6 +8,7 @@
 
 use anyos_std::{env, format, fs, println, process, String, Vec};
 
+mod desktop;
 mod install;
 mod window;
 
@@ -65,14 +66,18 @@ fn run(words: &[&str]) -> u32 {
             return 127;
         }
     }
-    let env = environment();
+    let mut env = environment();
+    let (listener, name) = desktop::listen().unzip();
+    if let Some(name) = name {
+        env.push(format!("MXE_DISPLAY={}", name));
+    }
     let env: Vec<&str> = env.iter().map(|e| e.as_str()).collect();
     let tid = process::mxe_spawn(words, &env);
     if tid == 0 || tid == u32::MAX {
         println!("mxe: cannot start {}", words[0]);
         return 126;
     }
-    process::waitpid(tid)
+    desktop::serve(tid, listener)
 }
 
 /// For `Launch` inside a bundle: the bundle and the files to open. The loader

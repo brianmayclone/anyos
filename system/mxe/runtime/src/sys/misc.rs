@@ -47,6 +47,20 @@ pub unsafe extern "C" fn mmap(at: *mut c_void, len: usize, prot: c_int, flags: c
     let fd = if flags & ANON != 0 { -1 } else { fd };
     libc::mmap(at, len, prot & 7, map_flags(flags), fd, offset)
 }
+/// For AppKit: an open file without a name that lies in memory, of a fixed
+/// size. The desktop shows windows from such files.
+pub unsafe extern "C" fn shared_memory(len: usize) -> c_int {
+    let fd = libc::memfd_create(c"window".as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING);
+    if fd < 0 {
+        return fd;
+    }
+    let seals = libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_SEAL;
+    if libc::ftruncate(fd, len as i64) != 0 || libc::fcntl(fd, libc::F_ADD_SEALS, seals) != 0 {
+        libc::close(fd);
+        return -1;
+    }
+    fd
+}
 pub unsafe extern "C" fn madvise(at: *mut c_void, len: usize, advice: c_int) -> c_int {
     let advice = match advice {
         0..=3 => advice,

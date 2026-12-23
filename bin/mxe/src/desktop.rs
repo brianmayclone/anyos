@@ -1,0 +1,572 @@
+//! The windows of one macOS program. AppKit in the program describes what is
+//! in them, the controls are those of libanyui and live here. Only what the
+//! program draws by itself comes as a picture, through shared memory.
+//! All it sends is untrusted: sizes are checked, texts are only shown.
+//!
+//! A message to here: kind, number of the window or control, length of the
+//! data, data. An event back: eight numbers, the first two are kind and window
+//! or control, the last is the length of a text that follows.
+//! `system/mxe/appkit` has the other side. Nothing here runs before a program connects, so command
+//! line programs need no display.
+use anyos_std::net::{LxeBuffer, LxeStream, LXE_MAX_FDS};
+use anyos_std::{format, fs, println, process, sys, vec, String, Vec};
+use core::sync::atomic::Ordering;
+use libanyui_client::{self as ui, dpi, Widget};
+
+const MAX_EDGE: u32 = 8192;
+const MAX_MESSAGE: usize = 1 << 20;
+const MAX_WINDOWS: usize = 256;
+const MAX_PARTS: usize = 16384;
+const MAX_TEXT: usize = 1 << 18;
+/// Time to end after the desktop asked for it, for example to save a document.
+const PATIENCE_MS: u32 = 5_000;
+
+mod event {
+    pub const HELLO: i32 = 1;
+    pub const MOUSE: i32 = 2;
+    pub const SCROLL: i32 = 3;
+    pub const KEY: i32 = 4;
+    pub const RESIZED: i32 = 5;
+    pub const CLOSE: i32 = 6;
+    pub const FOCUS: i32 = 7;
+    pub const MENU: i32 = 8;
+    pub const SHOWN: i32 = 9;
+    pub const CLIPBOARD: i32 = 10;
+    /// A control was used: what happened, its state.
+    pub const CONTROL: i32 = 11;
+}
+/// What `SET` and `TEXT` change.
+mod property {
+    pub const STATE: u32 = 1;
+    pub const ENABLED: u32 = 2;
+    pub const VISIBLE: u32 = 3;
+    pub const COLOR: u32 = 4;
+    pub const TEXT_COLOR: u32 = 5;
+    pub const FONT_SIZE: u32 = 6;
+    pub const FOCUS: u32 = 7;
+    pub const READ_ONLY: u32 = 8;
+    pub const PASSWORD: u32 = 9;
+    pub const ALIGNMENT: u32 = 10;
+    pub const FRONT: u32 = 11;
+    pub const SELECTION: u32 = 12;
+    pub const TEXT: u32 = 1;
+    pub const PLACEHOLDER: u32 = 2;
+    pub const ITEMS: u32 = 3;
+    pub const TOOLTIP: u32 = 4;
+}
+mod action {
+    pub const CLICK: i32 = 1;
+    pub const CHANGE: i32 = 2;
+    pub const SUBMIT: i32 = 3;
+    pub const FOCUS: i32 = 4;
+    pub const BLUR: i32 = 5;
+}
+mod message {
+    pub const CREATE: u32 = 1;
+    pub const DESTROY: u32 = 2;
+    pub const TITLE: u32 = 3;
+    pub const BUFFER: u32 = 4;
+    pub const FRAME: u32 = 5;
+    pub const SIZE: u32 = 6;
+    pub const MOVE: u32 = 7;
+    pub const VISIBLE: u32 = 8;
+    pub const MENU: u32 = 9;
+    pub const CLIPBOARD: u32 = 10;
+    pub const LIMITS: u32 = 11;
+    pub const ADD: u32 = 12;
+    pub const REMOVE: u32 = 13;
+    pub const PLACE: u32 = 14;
+    pub const SET: u32 = 15;
+    pub const TEXT: u32 = 16;
+}
+
+struct Pane {
+    id: u32,
+    window: ui::Window,
+}
+
+/// A control in a window.
+struct Part {
+    id: u32,
+    parent: u32,
+    kind: u32,
+    control: ui::Control,
+    picture: Option<Picture>,
+}
+
+/// What a view of the program shows by itself.
+struct Picture {
+    canvas: ui::Canvas,
+    buffer: Option<(LxeBuffer, u32, u32)>,
+    frame: u32,
+    pressed: u32,
+    wheel: i32,
+}
+
+struct State {
+    stream: LxeStream,
+    output: Vec<u8>,
+    input: Vec<u8>,
+    descriptors: Vec<u32>,
+    panes: Vec<Pane>,
+    parts: Vec<Part>,
+    clipboard: String,
+    scale: u32,
+    closing: Option<u32>,
+}
+anyos_std::global_app_state!(State);
+
+fn send(kind: i32, window: u32, values: [i32; 6]) {
+    let output = &mut app().output;
+    output.extend_from_slice(&kind.to_le_bytes());
+    output.extend_from_slice(&window.to_le_bytes());
+    values.iter().for_each(|v| output.extend_from_slice(&v.to_le_bytes()));
+}
+
+fn pane(id: u32) -> Option<&'static mut Pane> {
+    app().panes.iter_mut().find(|p| p.id == id)
+}
+
+fn part(id: u32) -> Option<&'static mut Part> {
+    app().parts.iter_mut().find(|p| p.id == id)
+}
+
+fn picture(id: u32) -> Option<&'static mut Picture> {
+    part(id)?.picture.as_mut()
+}
+
+fn word(data: &[u8], index: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(data.get(index * 4..index * 4 + 4)?.try_into().ok()?))
+}
+
+/// One line without control characters.
+fn text(data: &[u8], limit: usize) -> String {
+    String::from_utf8_lossy(data).chars().map(|c| if c.is_control() { ' ' } else { c }).take(limit).collect()
+}
+
+fn mouse(id: u32, action: i32, x: i32, y: i32, button: u32) {
+    send(event::MOUSE, id, [action, x, y, (button | ui::get_modifiers() << 8) as i32, sys::uptime_ms() as i32, 0]);
+}
+
+fn key(id: u32, down: i32, key: &ui::KeyEvent) {
+    if down == 1 {
+        offer_clipboard();
+    }
+    send(event::KEY, id, [down, key.keycode as i32, key.char_code as i32, key.modifiers as i32, sys::uptime_ms() as i32, 0]);
+}
+
+/// Text copied elsewhere becomes available to the program that has the focus.
+fn offer_clipboard() {
+    let mut bytes = vec![0; 65536];
+    let length = (ui::clipboard_get(&mut bytes) as usize).min(bytes.len());
+    let Ok(text) = core::str::from_utf8(&bytes[..length]) else { return };
+    if text != app().clipboard {
+        app().clipboard = String::from(text);
+        send(event::CLIPBOARD, 0, [0, 0, 0, 0, 0, length as i32]);
+        app().output.extend_from_slice(text.as_bytes());
+    }
+}
+
+fn create(id: u32, data: &[u8]) -> Option<()> {
+    let a = app();
+    let value = |i| word(data, i);
+    let (x, y, w, h, flags) = (value(0)? as i32, value(1)? as i32, value(2)?, value(3)?, value(4)?);
+    if id == 0 || pane(id).is_some() || part(id).is_some() || a.panes.len() >= MAX_WINDOWS || !(1..=MAX_EDGE).contains(&w) || !(1..=MAX_EDGE).contains(&h) {
+        return None;
+    }
+    // A program does not get windows that cover the desktop or the Dock.
+    let allowed = ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_ALWAYS_ON_TOP | ui::WIN_FLAG_NO_CLOSE
+        | ui::WIN_FLAG_NO_MINIMIZE | ui::WIN_FLAG_NO_MAXIMIZE | ui::WIN_FLAG_SHADOW | ui::WIN_FLAG_NO_ACTIVATE
+        | ui::WIN_FLAG_NO_FOCUS_ON_CLICK | ui::WIN_FLAG_SKIP_TASKBAR;
+    let window = ui::Window::new_with_flags(&text(data.get(20..)?, 120), x, y, w, h, flags & allowed);
+    window.on_key_down(move |e| key(id, 1, e));
+    window.on_key_up(move |e| key(id, 0, e));
+    window.on_focus(move |_| {
+        offer_clipboard();
+        send(event::FOCUS, id, [1, 0, 0, 0, 0, 0]);
+    });
+    window.on_blur(move |_| send(event::FOCUS, id, [0; 6]));
+    window.on_resize(move |_| {
+        if let Some(p) = pane(id) {
+            let (w, h) = p.window.get_size();
+            if w > 0 && h > 0 {
+                send(event::RESIZED, id, [w as i32, h as i32, 0, 0, 0, 0]);
+            }
+        }
+    });
+    // The program decides, it may have an unsaved document.
+    window.on_close_request(move |_| send(event::CLOSE, id, [0; 6]));
+    a.panes.push(Pane { id, window });
+    Some(())
+}
+
+fn canvas(id: u32, w: u32, h: u32) -> ui::Canvas {
+    let canvas = ui::Canvas::new(w, h);
+    canvas.set_interactive(true);
+    canvas.on_wheel(move |delta| {
+        if let Some(p) = picture(id) {
+            p.wheel = delta;
+            let (x, y, _) = p.canvas.get_mouse();
+            send(event::SCROLL, id, [x, y, delta, ui::get_modifiers() as i32, sys::uptime_ms() as i32, 0]);
+        }
+    });
+    canvas.on_mouse_down(move |x, y, button| {
+        let Some(p) = picture(id) else { return };
+        // A turn of the wheel also arrives as a click.
+        if core::mem::take(&mut p.wheel) == 0 {
+            p.pressed = button.max(1);
+            mouse(id, 1, x, y, p.pressed);
+        }
+    });
+    canvas.on_mouse_up(move |x, y, _| {
+        let Some(p) = picture(id) else { return };
+        let button = core::mem::take(&mut p.pressed);
+        if button != 0 {
+            mouse(id, 0, x, y, button);
+        }
+    });
+    canvas.on_mouse_move(move |x, y| {
+        if let Some(p) = picture(id) {
+            mouse(id, 2, x, y, p.pressed);
+        }
+    });
+    canvas
+}
+
+/// Every control of the program is an ordinary one of the desktop.
+fn add(id: u32, data: &[u8]) -> Option<()> {
+    let value = |i| word(data, i);
+    let (parent, kind, x, y, w, h) = (value(0)?, value(1)?, value(2)? as i32, value(3)? as i32, value(4)?, value(5)?);
+    let text = core::str::from_utf8(data.get(24..)?).ok()?;
+    let known = matches!(kind, ui::KIND_VIEW | ui::KIND_LABEL | ui::KIND_BUTTON | ui::KIND_TEXTFIELD | ui::KIND_TOGGLE
+        | ui::KIND_CHECKBOX | ui::KIND_SLIDER | ui::KIND_RADIO_BUTTON | ui::KIND_PROGRESS_BAR | ui::KIND_STEPPER
+        | ui::KIND_SEGMENTED | ui::KIND_SCROLL_VIEW | ui::KIND_TAB_BAR | ui::KIND_GROUP_BOX | ui::KIND_DIVIDER
+        | ui::KIND_COLOR_WELL | ui::KIND_SEARCH_FIELD | ui::KIND_TEXT_AREA | ui::KIND_CANVAS | ui::KIND_DROP_DOWN
+        | ui::KIND_SPINNER | ui::KIND_COMBO_BOX);
+    if !known || id == 0 || w > 4 * MAX_EDGE || h > 1 << 20 || text.len() > MAX_TEXT
+        || pane(id).is_some() || part(id).is_some() || app().parts.len() >= MAX_PARTS {
+        return None;
+    }
+    let owner = pane(parent).map(|p| p.window.id()).or_else(|| part(parent).map(|p| p.control.id()))?;
+    let (control, picture) = if kind == ui::KIND_CANVAS {
+        let canvas = canvas(id, w.clamp(1, MAX_EDGE), h.clamp(1, MAX_EDGE));
+        (ui::Control::from_id(canvas.id()), Some(Picture { canvas, buffer: None, frame: 0, pressed: 0, wheel: 0 }))
+    } else {
+        (ui::Control::create(kind, text), None)
+    };
+    control.set_position(x, y);
+    control.set_size(w, h);
+    ui::Control::from_id(owner).add_child(control.id());
+    let used = move |what: i32| {
+        move |_: u32| {
+            let Some(p) = part(id) else { return };
+            let mut text = Vec::new();
+            if matches!(p.kind, ui::KIND_TEXTFIELD | ui::KIND_SEARCH_FIELD | ui::KIND_TEXT_AREA | ui::KIND_COMBO_BOX) {
+                text = vec![0; MAX_TEXT];
+                let length = p.control.get_text(&mut text) as usize;
+                text.truncate(length);
+            }
+            send(event::CONTROL, id, [what, p.control.get_state() as i32, ui::get_modifiers() as i32, 0, 0, text.len() as i32]);
+            app().output.extend_from_slice(&text);
+        }
+    };
+    match kind {
+        ui::KIND_CANVAS | ui::KIND_VIEW | ui::KIND_LABEL | ui::KIND_GROUP_BOX | ui::KIND_DIVIDER | ui::KIND_SPINNER | ui::KIND_PROGRESS_BAR => {}
+        ui::KIND_BUTTON => control.on_event(ui::EVENT_CLICK, used(action::CLICK)),
+        _ => {
+            control.on_event(ui::EVENT_CHANGE, used(action::CHANGE));
+            control.on_event(ui::EVENT_SUBMIT, used(action::SUBMIT));
+            control.on_event(ui::EVENT_FOCUS, used(action::FOCUS));
+            control.on_event(ui::EVENT_BLUR, used(action::BLUR));
+        }
+    }
+    app().parts.push(Part { id, parent, kind, control, picture });
+    Some(())
+}
+
+/// Forgets a control or window together with all that is in it.
+fn forget(id: u32) {
+    let parts = &mut app().parts;
+    let mut gone = vec![id];
+    let mut next = 0;
+    while let Some(&parent) = gone.get(next) {
+        gone.extend(parts.iter().filter(|p| p.parent == parent).map(|p| p.id));
+        next += 1;
+    }
+    parts.retain(|p| !gone.contains(&p.id));
+}
+
+fn set(p: &Part, what: u32, value: u32) {
+    let c = &p.control;
+    let field = matches!(p.kind, ui::KIND_TEXTFIELD | ui::KIND_SEARCH_FIELD);
+    match what {
+        property::STATE => c.set_state(value),
+        property::ENABLED => c.set_enabled(value != 0),
+        property::VISIBLE => c.set_visible(value != 0),
+        property::COLOR => c.set_color(value),
+        property::TEXT_COLOR => c.set_text_color(value),
+        property::FONT_SIZE => c.set_font_size(value.clamp(6, 200)),
+        property::FOCUS => c.focus(),
+        property::FRONT => c.bring_to_front(),
+        property::READ_ONLY if field => c.set_textfield_read_only(value != 0),
+        property::READ_ONLY if p.kind == ui::KIND_TEXT_AREA => c.set_textarea_read_only(value != 0),
+        property::PASSWORD if field => c.set_textfield_password_mode(value != 0),
+        // All characters from the first number to the second one, 16 bits each.
+        property::SELECTION if field => c.set_textfield_selection(value & 0xffff, value >> 16),
+        property::ALIGNMENT if p.kind == ui::KIND_LABEL => c.set_state(value.min(2)),
+        _ => {}
+    }
+}
+
+fn set_text(p: &Part, what: u32, text: &str) {
+    match (what, p.kind) {
+        (property::TEXT, _) => p.control.set_text(text),
+        (property::TOOLTIP, _) => p.control.set_tooltip(text),
+        (property::PLACEHOLDER, ui::KIND_COMBO_BOX) => p.control.set_combobox_placeholder(text),
+        (property::PLACEHOLDER, ui::KIND_TEXTFIELD | ui::KIND_SEARCH_FIELD) => p.control.set_textfield_placeholder(text),
+        (property::ITEMS, ui::KIND_COMBO_BOX) => p.control.set_combobox_items(text),
+        (property::ITEMS, _) => p.control.set_text(text),
+        _ => {}
+    }
+}
+
+fn buffer(id: u32, data: &[u8]) -> Option<()> {
+    let a = app();
+    let (w, h) = (word(data, 0)?, word(data, 1)?);
+    if a.descriptors.is_empty() {
+        return None;
+    }
+    let fd = a.descriptors.remove(0);
+    let target = picture(id).filter(|_| (1..=MAX_EDGE).contains(&w) && (1..=MAX_EDGE).contains(&h));
+    let Some(p) = target else {
+        fs::close(fd);
+        return None;
+    };
+    p.buffer = Some((LxeBuffer::memory(fd, w as usize * h as usize * 4).ok()?, w, h));
+    p.canvas.set_pixel_size(w, h).then_some(())
+}
+
+fn frame(id: u32, data: &[u8]) -> Option<()> {
+    let p = picture(id)?;
+    let (buffer, w, h) = p.buffer.as_ref()?;
+    let [x, y, width, height] = [word(data, 0)?, word(data, 1)?, word(data, 2)?, word(data, 3)?];
+    if x.checked_add(width)? > *w || y.checked_add(height)? > *h {
+        return None;
+    }
+    let (target, stride) = (p.canvas.get_buffer(), p.canvas.get_stride() as usize);
+    if target.is_null() || stride != *w as usize || p.canvas.get_height() != *h {
+        return None;
+    }
+    for row in y as usize..(y + height) as usize {
+        let start = row * stride + x as usize;
+        // SAFETY: both have w * h pixels, the rectangle lies inside.
+        let line = unsafe { core::slice::from_raw_parts_mut(target.add(start), width as usize) };
+        for (pixel, source) in line.iter_mut().zip(&buffer.words()[start..]) {
+            *pixel = source.load(Ordering::Relaxed);
+        }
+    }
+    if p.frame == 0 {
+        println!("MXE_PICTURE {} {}x{}", id, w, h);
+    }
+    p.frame = p.frame.wrapping_add(1).max(1);
+    p.canvas.set_state(p.frame);
+    send(event::SHOWN, id, [0; 6]);
+    Some(())
+}
+
+/// None ends the connection: the program does not keep to the protocol.
+fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
+    if kind == message::CREATE {
+        return create(id, data);
+    }
+    if kind == message::CLIPBOARD {
+        let text = core::str::from_utf8(data).ok()?;
+        app().clipboard = String::from(text);
+        ui::clipboard_set(text);
+        return Some(());
+    }
+    match kind {
+        message::BUFFER => return buffer(id, data),
+        message::FRAME => return frame(id, data),
+        message::ADD => return add(id, data),
+        _ => {}
+    }
+    if let Some(p) = part(id) {
+        match kind {
+            message::REMOVE => {
+                p.control.remove();
+                forget(id);
+            }
+            message::PLACE => {
+                let (w, h) = (word(data, 2)?, word(data, 3)?);
+                if w > 4 * MAX_EDGE || h > 1 << 20 {
+                    return None;
+                }
+                p.control.set_position(word(data, 0)? as i32, word(data, 1)? as i32);
+                p.control.set_size(w, h);
+            }
+            message::SET => set(p, word(data, 0)?, word(data, 1)?),
+            message::TEXT if data.len() <= MAX_TEXT => set_text(p, word(data, 0)?, core::str::from_utf8(data.get(4..)?).ok()?),
+            _ => {}
+        }
+        return Some(());
+    }
+    let p = pane(id)?;
+    let size = || Some((word(data, 0)?, word(data, 1)?)).filter(|(w, h)| (1..=MAX_EDGE).contains(w) && (1..=MAX_EDGE).contains(h));
+    match kind {
+        message::DESTROY => {
+            p.window.destroy();
+            app().panes.retain(|p| p.id != id);
+            forget(id);
+        }
+        message::TITLE => p.window.set_title(&text(data, 120)),
+        message::SIZE => {
+            let (w, h) = size()?;
+            p.window.resize(w, h);
+        }
+        message::MOVE => p.window.move_to(word(data, 0)? as i32, word(data, 1)? as i32),
+        message::VISIBLE => p.window.set_visible(word(data, 0)? != 0),
+        message::LIMITS => {
+            let (w, h) = size()?;
+            p.window.set_min_size(w, h);
+        }
+        message::MENU if data.len() <= 65536 => {
+            ui::MenuBar::set(p.window.id(), data).on_item(move |e| send(event::MENU, id, [e.item_id as i32, 0, 0, 0, 0, 0]));
+        }
+        _ => {}
+    }
+    Some(())
+}
+
+fn flush() {
+    let a = app();
+    while !a.output.is_empty() {
+        let written = a.stream.write(&a.output);
+        if written <= 0 {
+            // A program that does not read loses its connection some time.
+            if a.output.len() > 4 * MAX_MESSAGE {
+                a.output.clear();
+            }
+            return;
+        }
+        a.output.drain(..written as usize);
+    }
+}
+
+/// Handle everything the program has sent. None after it has gone.
+fn receive() -> Option<bool> {
+    let a = app();
+    let mut busy = false;
+    let mut chunk = [0; 16384];
+    while a.stream.available()? > 0 && a.input.len() < 2 * MAX_MESSAGE {
+        let mut fds = [0; LXE_MAX_FDS];
+        let (n, count) = a.stream.receive(&mut chunk, &mut fds).ok()?;
+        if n == 0 {
+            break;
+        }
+        a.descriptors.extend_from_slice(&fds[..count]);
+        a.input.extend_from_slice(&chunk[..n]);
+        busy = true;
+    }
+    let input = core::mem::take(&mut a.input);
+    let mut rest = &input[..];
+    while let (Some(kind), Some(id), Some(length)) = (word(rest, 0), word(rest, 1), word(rest, 2)) {
+        let length = length as usize;
+        if length > MAX_MESSAGE {
+            return None;
+        }
+        let Some(data) = rest.get(12..12 + length) else { break };
+        handle(kind, id, data)?;
+        rest = &rest[12 + length..];
+    }
+    a.input = rest.to_vec();
+    Some(busy)
+}
+
+fn connect(stream: LxeStream) -> bool {
+    let _ = anyos_std::ui::window::compositor_channel();
+    if !ui::init() {
+        println!("mxe: no display");
+        return false;
+    }
+    let scale = ui::theme::get_scale_factor();
+    let (mut w, mut h) = (0, 0);
+    libsyscall::screen_size(&mut w, &mut h);
+    let (w, h) = (dpi::logical_size(w, scale), dpi::logical_size(h, scale));
+    let (x, y, aw, ah) = anyos_std::display::primary_work_area(w, h).unwrap_or((0, 0, w, h));
+    unsafe {
+        APP = Some(State {
+            stream,
+            output: Vec::new(),
+            input: Vec::new(),
+            descriptors: Vec::new(),
+            panes: Vec::new(),
+            parts: Vec::new(),
+            clipboard: String::new(),
+            scale,
+            closing: None,
+        });
+    }
+    // Two events: the screen, and the part of it that windows may use.
+    send(event::HELLO, 0, [1, app().scale as i32, w as i32, h as i32, (ui::get_theme() == 0) as i32, 0]);
+    send(event::HELLO, 0, [2, x as i32, y as i32, aw as i32, ah as i32, 0]);
+    true
+}
+
+/// The name under which a program finds this side.
+pub fn listen() -> Option<(LxeStream, String)> {
+    let name = format!("@mxe-{}", process::getpid());
+    LxeStream::listen(&name).ok().map(|l| (l, name))
+}
+
+/// Serve the program until it ends. Returns its status.
+pub fn serve(tid: u32, listener: Option<LxeStream>) -> u32 {
+    let Some(listener) = listener else { return process::waitpid(tid) };
+    let mut last = sys::uptime_ms();
+    let mut connected = false;
+    loop {
+        let status = process::try_waitpid(tid);
+        if status != process::STILL_RUNNING {
+            return status;
+        }
+        if !connected {
+            // Only the first connection counts. Helpers of a program have no windows.
+            if let Ok(Some(stream)) = listener.accept() {
+                if !connect(stream) {
+                    return process::waitpid(tid);
+                }
+                connected = true;
+                continue;
+            }
+            // Most command line programs end soon, the others can wait a little.
+            process::sleep(if sys::uptime_ms().wrapping_sub(last) < 1000 { 2 } else { 20 });
+            continue;
+        }
+        // Without windows the toolkit reports the end, but the program can open one later.
+        let ended = !app().panes.is_empty() && !ui::run_once();
+        let now = sys::uptime_ms();
+        match receive() {
+            Some(true) => last = now,
+            Some(false) => {}
+            None => {
+                app().panes.drain(..).for_each(|p| p.window.destroy());
+                app().descriptors.drain(..).for_each(|fd| {
+                    fs::close(fd);
+                });
+                ui::run_once();
+                return process::waitpid(tid);
+            }
+        }
+        let a = app();
+        if ended && a.closing.is_none() && !a.panes.is_empty() {
+            send(event::CLOSE, 0, [0; 6]);
+            a.closing = Some(now);
+        }
+        flush();
+        if a.closing.is_some_and(|since| now.wrapping_sub(since) > PATIENCE_MS) {
+            process::kill(tid);
+            return process::waitpid(tid);
+        }
+        process::sleep(if now.wrapping_sub(last) < 500 { 2 } else { 8 });
+    }
+}

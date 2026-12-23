@@ -45,6 +45,7 @@ struct linger { int l_onoff, l_linger; };
 #define MSG_PEEK 2
 #define MSG_WAITALL 0x40
 #define MSG_DONTWAIT 0x80
+#define MSG_NOSIGNAL 0x80000
 #define SHUT_RD 0
 #define SHUT_WR 1
 #define SHUT_RDWR 2
