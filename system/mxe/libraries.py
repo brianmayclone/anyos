@@ -9,6 +9,7 @@ Clang and ld64.lld are enough. The headers in `include` are our own, so no
 SDK is needed."""
 import lzma
 import os
+import struct
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -74,6 +75,12 @@ CF = """-x objective-c -std=gnu11 -fconstant-cfstrings -fdollars-in-identifiers 
 -DDEPLOYMENT_ENABLE_LIBDISPATCH""".split()
 CF_CLASSES = "object string format collections value extra place zone loop index calendar stream notify settings attributed".split()
 FRAMEWORKS = "/System/Library/Frameworks"
+UMBRELLAS = {
+    "Cocoa": ["AppKit", "Foundation", "CoreFoundation"],
+    "Carbon": ["HIToolbox", "CoreServices"],
+    "ApplicationServices": ["CoreGraphics", "CoreText", "ImageIO"],
+    "Quartz": ["QuickLookUI", "QuartzCore", "AppKit"],
+}
 TOOLS = {"clang": "MXE_CLANG", "ld64.lld": "MXE_LINKER", "llvm-nm": "MXE_NM"}
 
 
@@ -156,6 +163,26 @@ class Builder:
         write(source, f'.section __TEXT,__const\n.globl _icudt76_dat\n.balign 16\n_icudt76_dat:\n.incbin "{data}"\n')
         return source
 
+    def symbols(self):
+        """An assembler file with pictures of anyOS under the names of macOS:
+        a count, names of 64 bytes, then the alpha values of 32 x 32 pixels."""
+        pack = (HERE.parent.parent / "sysroot/System/media/ico.pak").read_bytes()
+        filled, plain, _ = struct.unpack("<3H", pack[6:12])
+        names, data = struct.unpack("<2I", pack[12:20])
+        icons = {}
+        for i in range(filled + plain):
+            start, length, _, place, _ = struct.unpack_from("<IHHII", pack, 20 + 16 * i)
+            name = pack[names + start:names + start + length].decode() + ("*" if i < filled else "")
+            icons[name] = pack[data + place:data + place + 1024]
+        lines = [l.split() for l in (HERE / "appkit/symbols.txt").read_text().splitlines() if l and l[0] != "#"]
+        table = struct.pack("<I", len(lines)) + b"".join(n.encode().ljust(64, b"\0") for n, _ in lines) + b"".join(icons[i] for _, i in lines)
+        out, source = self.work / "symbols.bin", self.work / "symbols.S"
+        if not out.exists() or out.read_bytes() != table:
+            out.write_bytes(table)
+            source.unlink(missing_ok=True)
+        write(source, f'.section __TEXT,__const\n.globl _mxe_symbols\n.private_extern _mxe_symbols\n.balign 16\n_mxe_symbols:\n.incbin "{out}"\n')
+        return source
+
     def libsystem(self, objects, libraries=()):
         """A stub that lists what the objects need. MXE itself has the code.
         The unwinder is a part of libSystem too."""
@@ -201,15 +228,29 @@ class Builder:
         foundation = self.objects("corefoundation", [*sorted(self.cf.glob("*.c")),
                                   *(HERE / f"foundation/{s}.m" for s in CF_CLASSES)], flags)
         foundation += self.objects("corefoundation", [HERE / f"foundation/invoke-{ARCH}.S"], [])
-        kit = self.objects("foundation", sorted((HERE / "foundation/kit").glob("*.m")), flags)
+        kit = self.objects("foundation", sorted((HERE / "foundation/kit").glob("*.m")), [*flags, "-I", HERE.parent.parent / "third_party/curl/include"])
         graphics = self.objects("graphics", sorted((HERE / "graphics").glob("*.c")), flags)
         imageio = self.objects("imageio", sorted((HERE / "imageio").glob("*.c")), flags)
         # CoreText has the classes of AppKit for fonts and paragraphs in it.
         plain = [*(f for f in flags if f != "-include" and not str(f).endswith(("MXEPrefix.h", "CoreFoundation_Prefix.h"))), "-DDEPLOYMENT_RUNTIME_SWIFT=0"]
         text = self.objects("text", sorted(s for e in ("c", "m") for s in (HERE / "text").glob(f"*.{e}")), plain)
         appkit = self.objects("appkit", sorted(s for e in ("c", "m") for s in (HERE / "appkit").glob(f"*.{e}")), plain)
-        system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + imageio + text + appkit)
+        appkit += self.objects("appkit", [self.symbols()], [])
+        party = HERE.parent.parent / "third_party"
+        zlib = self.objects("zlib", sorted((party / "zlib").glob("*.c")), ["-DHAVE_UNISTD_H", "-DHAVE_STDARG_H", *self.system])
+        ssl = party / "bearssl"
+        ssl = self.objects("bearssl", sorted((ssl / "src").rglob("*.c")), ["-fvisibility=hidden", "-I", ssl / "inc", "-I", ssl / "src", *self.system])
+        curl = self.objects("curl", [HERE / "curl/mxe.c", HERE / "curl/version.c", *sorted(f for f in (party / "curl/lib").rglob("*.c") if f.name != "version.c")],
+                            ["-fvisibility=hidden", "-DHAVE_CONFIG_H", "-I", HERE / "curl", "-I", party / "curl/include", "-I", party / "curl/lib",
+                             "-I", party / "zlib", "-I", party / "bearssl/inc", *self.system])
+        small = {f.stem: self.objects("small", [f], plain) for f in sorted((HERE / "small").glob("*.m"))}
+        system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + imageio + text + appkit
+                                + zlib + ssl + curl + [o for part in small.values() for o in part])
         self.link("/usr/lib/system/libunwind.dylib", unwind, system)
+        zlib = self.link("/usr/lib/libz.1.dylib", zlib, system)
+        self.link("/usr/lib/libcurl.4.dylib", [*curl, *ssl], "-exported_symbol", "_curl_*", "-dead_strip", zlib, system)
+        roots = self.root / "private/etc/ssl/cert.pem"
+        write(roots, (HERE.parent.parent / "apps/anysonar/resources/ca-certificates.crt").read_text())
         abi = self.link("/usr/lib/libc++abi.dylib", abi, system)
         cxx = self.link("/usr/lib/libc++.1.dylib", cxx, "-reexport_library", abi, system)
         icu = self.link("/usr/lib/libicucore.A.dylib", icu, "-dead_strip", "-syslibroot", self.root, cxx, system)
@@ -224,8 +265,18 @@ class Builder:
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
         text = self.link(f"{FRAMEWORKS}/CoreText.framework/Versions/A/CoreText", text, "-ObjC", graphics, kit, core,
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
-        self.link(f"{FRAMEWORKS}/AppKit.framework/Versions/C/AppKit", appkit, "-ObjC", "-reexport_library", text, imageio, graphics, kit, core,
+        appkit = self.link(f"{FRAMEWORKS}/AppKit.framework/Versions/C/AppKit", appkit, "-ObjC", "-reexport_library", text, imageio, graphics, kit, core,
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
+        # Small frameworks of one file each, then those that only pass on others.
+        below = [appkit, graphics, kit, core, "-syslibroot", self.root, objc, dispatch, icu, cxx, system]
+        made = {"AppKit": appkit, "Foundation": kit, "CoreFoundation": core, "CoreGraphics": graphics, "CoreText": text, "ImageIO": imageio}
+        for name, objects in small.items():
+            made[name] = self.link(f"{FRAMEWORKS}/{name}.framework/Versions/A/{name}", objects, "-ObjC", *below)
+        write(self.work / "empty.c", "")
+        empty = self.objects("small", [self.work / "empty.c"], [])
+        for name, parts in UMBRELLAS.items():
+            passed = [a for p in parts for a in ("-reexport_library", made[p])]
+            made[name] = self.link(f"{FRAMEWORKS}/{name}.framework/Versions/A/{name}", empty, *passed, *below)
 
     def test(self, source, out):
         out.mkdir(parents=True, exist_ok=True)
@@ -260,9 +311,15 @@ class Builder:
         run("ld64.lld", *common, *parts, text, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text]), "-o", out / "window")
         appkit = self.root / f"{FRAMEWORKS}/AppKit.framework/Versions/C/AppKit".lstrip("/")
         imageio = self.root / f"{FRAMEWORKS}/ImageIO.framework/Versions/A/ImageIO".lstrip("/")
-        for name in ("appkit", "nib", "table", "image", "editor", "panel"):
+        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, appkit, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, appkit]), "-o", out / name)
+        parts = self.objects("test", [source / "network.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
+        run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / "network")
+        party = HERE.parent.parent / "third_party"
+        net = [self.root / "usr/lib/libcurl.4.dylib", self.root / "usr/lib/libz.1.dylib"]
+        parts = self.objects("test", [source / "curl.c"], ["-I", party / "curl/include", "-I", party / "zlib", *self.system])
+        run("ld64.lld", *common, *parts, *net, self.libsystem(parts, net), "-o", out / "curl")
         parts = self.objects("test", [source / "signals.c"], self.system)
         run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / "signals")
 

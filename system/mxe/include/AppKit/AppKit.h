@@ -14,3 +14,4 @@
 #import <AppKit/NSTables.h>
 #import <AppKit/NSTexts.h>
 #import <AppKit/NSPanels.h>
+#import <AppKit/NSServices.h>

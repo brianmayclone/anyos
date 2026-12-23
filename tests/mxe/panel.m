@@ -2,6 +2,7 @@
 // buttons that open them, used by tests/compat/mxe_panel.py.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
@@ -25,6 +26,8 @@ int main(int argc, char **argv) { @autoreleasepool {
     NSWindow *w = o->window = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 290, 420, 120) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO]; w.title = @"Files"; w.releasedWhenClosed = NO; NSString *titles[] = {@"Open", @"Folder", @"Save", @"Close"}; SEL what[] = {@selector(open:), @selector(folder:), @selector(save:), @selector(close:)};
     for (int i = 0; i < 4; i++) { NSButton *b = [NSButton buttonWithTitle:titles[i] target:o action:what[i]]; b.frame = NSMakeRect(15 + 100 * i, 16, 90, 28); [w.contentView addSubview:b]; } [w makeKeyAndOrderFront:nil]; printf("panels ready\n"); fflush(stdout); [NSApp run]; return 0;
   }
+  // The first window connects to the desktop. These checks need none, also if there is one.
+  unsetenv("MXE_DISPLAY");
   NSOpenPanel *p = NSOpenPanel.openPanel; CHECK(p.canChooseFiles && !p.canChooseDirectories && !p.allowsMultipleSelection && p.URLs.count == 0 && !p.URL && p.resolvesAliases && p.canCreateDirectories && [p.prompt isEqual:@""]); CHECK(p._wishes == 1); p.canChooseDirectories = p.allowsMultipleSelection = YES; CHECK(p._wishes == 7); p.canChooseFiles = NO; CHECK(p._wishes == 6);
   CHECK(p._extensions.count == 0); p.allowedFileTypes = @[@"org.bittorrent.torrent", @"torrent", @"public.jpeg", @".x", @"public.unknown"]; CHECK([p._extensions isEqual:(@[@"torrent", @"jpg", @"jpeg", @"x"])]); p.allowedFileTypes = nil; CHECK(!p.allowedFileTypes && p._extensions.count == 0);
   NSSavePanel *s = NSSavePanel.savePanel; CHECK(s._wishes == 9 && ![s isKindOfClass:NSOpenPanel.class]); s.nameFieldStringValue = @"a"; s.requiredFileType = @"png"; CHECK([s._extensions isEqual:@[@"png"]] && [s.requiredFileType isEqual:@"png"] && [s.nameFieldStringValue isEqual:@"a"]); s.allowsOtherFileTypes = YES; CHECK(s._extensions.count == 0);

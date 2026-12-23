@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #include "display.h"
 #include <math.h>
+#include <objc/runtime.h>
 #include <stdlib.h>
 #define PRIVATE __attribute__((visibility("hidden")))
 #define NAMED(k, v) NSString *const k = @v;

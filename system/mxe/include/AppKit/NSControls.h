@@ -57,10 +57,17 @@ typedef NS_ENUM(NSUInteger, NSCellImagePosition) { NSNoImage, NSImageOnly, NSIma
 @property BOOL drawsBackground;
 @property (assign, nullable) id delegate;
 - (void)selectText:(nullable id)s;
+@property NSLineBreakMode lineBreakMode;
+@property BOOL usesSingleLineMode;
+@property NSInteger maximumNumberOfLines;
+@property CGFloat preferredMaxLayoutWidth;
 @end
 @interface NSSecureTextField : NSTextField
 @end
 @interface NSSearchField : NSTextField
+@property (strong, nullable) NSMenu *searchMenuTemplate;
+@property (copy, nullable) NSString *recentsAutosaveName;
+@property BOOL sendsWholeSearchString, sendsSearchStringImmediately;
 @end
 @interface NSSlider : NSControl
 + (instancetype)sliderWithValue:(double)v minValue:(double)a maxValue:(double)b target:(nullable id)t action:(nullable SEL)s;
@@ -97,6 +104,8 @@ enum { NSAlertFirstButtonReturn = 1000, NSAlertSecondButtonReturn, NSAlertThirdB
 @property (strong, nullable) NSView *accessoryView;
 @property (readonly, copy) NSArray<NSButton *> *buttons;
 @property (readonly, strong) NSWindow *window;
+@property BOOL showsSuppressionButton;
+@property (readonly, strong, nullable) NSButton *suppressionButton;
 - (NSButton *)addButtonWithTitle:(NSString *)t; - (NSModalResponse)runModal;
 - (void)beginSheetModalForWindow:(NSWindow *)w completionHandler:(void (^_Nullable)(NSModalResponse r))h;
 @end

@@ -12,6 +12,7 @@ enum { NSUpArrowFunctionKey = 0xF700, NSDownArrowFunctionKey, NSLeftArrowFunctio
 @interface NSEvent : NSObject <NSCopying>
 @property (readonly) NSEventType type;
 @property (readonly) NSEventModifierFlags modifierFlags;
++ (NSEventModifierFlags)modifierFlags;
 @property (readonly) NSTimeInterval timestamp;
 @property (readonly, nullable) NSWindow *window;
 @property (readonly) NSInteger windowNumber, clickCount, buttonNumber, data1, data2;
@@ -126,7 +127,8 @@ enum { NSControlStateValueMixed = -1, NSControlStateValueOff, NSControlStateValu
 @property (readonly) CGFloat backingScaleFactor;
 @end
 typedef NSString *NSPasteboardType;
-APPKIT_EXTERN NSPasteboardType const NSPasteboardTypeString, NSStringPboardType;
+APPKIT_EXTERN NSPasteboardType const NSPasteboardTypeString, NSStringPboardType, NSPasteboardTypeURL, NSPasteboardTypeFileURL;
+APPKIT_EXTERN NSString *const NSPasteboardURLReadingFileURLsOnlyKey, *const NSPasteboardURLReadingContentsConformToTypesKey;
 @interface NSPasteboard : NSObject
 @property (class, readonly) NSPasteboard *generalPasteboard;
 + (NSPasteboard *)pasteboardWithName:(NSString *)n;
@@ -134,6 +136,7 @@ APPKIT_EXTERN NSPasteboardType const NSPasteboardTypeString, NSStringPboardType;
 @property (readonly, copy, nullable) NSArray<NSPasteboardType> *types;
 - (NSInteger)clearContents;
 - (NSInteger)declareTypes:(NSArray<NSPasteboardType> *)t owner:(nullable id)o;
+- (nullable NSArray *)readObjectsForClasses:(NSArray<Class> *)c options:(nullable NSDictionary *)o; - (BOOL)canReadObjectForClasses:(NSArray<Class> *)c options:(nullable NSDictionary *)o; - (BOOL)writeObjects:(NSArray *)a;
 - (BOOL)setString:(NSString *)s forType:(NSPasteboardType)t; - (nullable NSString *)stringForType:(NSPasteboardType)t;
 - (BOOL)setData:(nullable NSData *)d forType:(NSPasteboardType)t; - (nullable NSData *)dataForType:(NSPasteboardType)t;
 - (nullable NSPasteboardType)availableTypeFromArray:(NSArray<NSPasteboardType> *)t;

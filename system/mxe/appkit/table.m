@@ -48,6 +48,7 @@ static char row_key, column_key;
 - (BOOL)isFlipped { return YES; } - (BOOL)_draws { return NO; } - (int)_part { return KIND_GRID; }
 - (id)dataSource { return _source; } - (void)setDataSource:(id)s { _source = s; [self reloadData]; } - (id)delegate { return _watcher; } - (void)setDelegate:(id)d { _watcher = d; [self reloadData]; }
 VALUE(SEL, doubleAction, setDoubleAction, _double) VALUE(NSSize, intercellSpacing, setIntercellSpacing, _spacing) VALUE(BOOL, allowsEmptySelection, setAllowsEmptySelection, _emptyAllowed) VALUE(BOOL, allowsColumnReordering, setAllowsColumnReordering, _reorders) VALUE(BOOL, allowsColumnResizing, setAllowsColumnResizing, _resizes) VALUE(BOOL, allowsColumnSelection, setAllowsColumnSelection, _columnsChosen) VALUE(BOOL, allowsTypeSelect, setAllowsTypeSelect, _types) VALUE(BOOL, usesAlternatingRowBackgroundColors, setUsesAlternatingRowBackgroundColors, _stripes) VALUE(BOOL, floatsGroupRows, setFloatsGroupRows, _floats) VALUE(BOOL, autosaveTableColumns, setAutosaveTableColumns, _saves)
+- (BOOL)usesAutomaticRowHeights { return NO; } - (void)setUsesAutomaticRowHeights:(BOOL)y { } - (void)setDropRow:(NSInteger)r dropOperation:(NSUInteger)o { } - (void)setDraggingSourceOperationMask:(NSUInteger)m forLocal:(BOOL)y { }
 VALUE(NSTableViewColumnAutoresizingStyle, columnAutoresizingStyle, setColumnAutoresizingStyle, _style) VALUE(NSUInteger, gridStyleMask, setGridStyleMask, _lines) VALUE(NSInteger, selectionHighlightStyle, setSelectionHighlightStyle, _light) VALUE(NSInteger, rowSizeStyle, setRowSizeStyle, _sizes) VALUE(NSInteger, style, setStyle, _look)
 #define KEPT(type, get, set, field, how) - (type)get { return field; } - (void)set:(type)v { if (v != field) { [field autorelease]; field = [v how]; } }
 KEPT(NSColor *, backgroundColor, setBackgroundColor, _back, copy) KEPT(NSColor *, gridColor, setGridColor, _grid, copy) KEPT(NSString *, autosaveName, setAutosaveName, _saved, copy) KEPT(NSView *, cornerView, setCornerView, _corner, retain)
@@ -147,6 +148,7 @@ static long long place_of(NSView *v) { for (; v; v = [v superview]) { NSNumber *
 - (void)dealloc { [_item release]; [super dealloc]; }
 @end
 @implementation NSOutlineView { NSMutableArray *_nodes; NSMutableSet *_openItems; NSTableColumn *_tree; CGFloat _indent; BOOL _autosizes, _savesItems, _follows; }
+- (void)setDropItem:(id)o dropChildIndex:(NSInteger)i { }
 @dynamic dataSource, delegate;
 - (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _nodes = [[NSMutableArray alloc] init]; _openItems = [[NSMutableSet alloc] init]; _indent = 16; } return self; } - (void)dealloc { [_nodes release]; [_openItems release]; [super dealloc]; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _tree = [c decodeObjectForKey:@"NSOutlineViewOutlineTableColumnKey"]; if ([c containsValueForKey:@"NSOutlineViewIndentationPerLevelKey"]) _indent = [c decodeDoubleForKey:@"NSOutlineViewIndentationPerLevelKey"]; } return self; }

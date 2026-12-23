@@ -61,6 +61,12 @@ bool display_open(void (*handler)(const Event *, const char *)) {
 }
 int display_descriptor(void) { return fd; }
 
+// For the frameworks that do not link with this one.
+__attribute__((visibility("default"))) bool MXENotify(const char *title, const char *text) {
+  if (!display.online) return false; size_t a = title ? strnlen(title, 400) : 0, b = text ? strnlen(text, 2000) : 0; while (a && a == 400 && (title[a] & 0xc0) == 0x80) a--; while (b && b == 2000 && (text[b] & 0xc0) == 0x80) b--;
+  char m[2404]; if (a) memcpy(m, title, a); m[a] = 0x1f; if (b) memcpy(m + a + 1, text, b); display_send(MESSAGE_NOTE, 0, m, a + 1 + b); return true;
+}
+
 void surface_free(Surface *s) { if (s->pixels) munmap(s->pixels, s->size); memset(s, 0, sizeof *s); }
 bool surface_resize(Surface *s, uint32_t window, int width, int height) {
   if (s->pixels && s->width == width && s->height == height) return true; if (width < 1 || height < 1 || width > 8192 || height > 8192) return false; size_t n = (size_t)width * (size_t)height * 4; int f = display.online ? _mxe_shared_memory(n) : -1; if (display.online && f < 0) return false;

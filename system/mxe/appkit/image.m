@@ -121,10 +121,19 @@ static NSImage *from_catalog(NSBundle *b, NSString *n) {
 }
 + (NSImage *)imageNamed:(NSString *)n {
   if (![n length]) return nil; NSBundle *b = [NSBundle mainBundle]; NSMutableDictionary *d = names(); @synchronized(d) {
-    NSImage *i = [d objectForKey:n]; if (i) return [[i retain] autorelease]; if ([n isEqual:NSImageNameApplicationIcon]) { NSString *k = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleIconFile"]; i = [k length] ? file(b, k) : nil; } else i = file(b, n); if (!i) i = from_catalog(b, n); if (!i) i = sign(n);
+    NSImage *i = [d objectForKey:n]; if (i) return [[i retain] autorelease]; if ([n isEqual:NSImageNameApplicationIcon]) { NSString *k = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleIconFile"]; i = [k length] ? file(b, k) : nil; } else i = file(b, n); if (!i) i = from_catalog(b, n); if (!i) i = sign(n); if (!i && [n isEqual:@"NSShareTemplate"]) i = [self imageWithSystemSymbolName:@"square.and.arrow.up" accessibilityDescription:nil]; if (!i && [n isEqual:@"NSQuickLookTemplate"]) i = [self imageWithSystemSymbolName:@"eye" accessibilityDescription:nil]; if (!i && [n isEqual:@"NSFolder"]) i = [[NSWorkspace sharedWorkspace] iconForFileType:@"public.folder"];
     if (!i) { if (getenv("MXE_DEBUG")) NSLog(@"no image %@", n); return nil; } if ([[n stringByDeletingPathExtension] hasSuffix:@"Template"]) [i setTemplate:YES]; i->_name = [n copy]; [d setObject:i forKey:n]; return [[i retain] autorelease]; }
 }
-+ (id)imageWithSystemSymbolName:(NSString *)n accessibilityDescription:(NSString *)w { if (getenv("MXE_DEBUG")) NSLog(@"no symbol %@", n); return nil; }
+// Symbols are pictures of anyOS with a similar meaning, see symbols.txt.
+extern const unsigned char mxe_symbols[];
++ (id)imageWithSystemSymbolName:(NSString *)n accessibilityDescription:(NSString *)w {
+  uint32_t count; memcpy(&count, mxe_symbols, 4); const char *want = [n UTF8String]; NSMutableDictionary *d = names(); if (!want) return nil; NSString *key = [@"symbol:" stringByAppendingString:n];
+  @synchronized(d) { NSImage *i = [d objectForKey:key]; if (i) return [[i copy] autorelease]; for (uint32_t k = 0; k < count; k++) if (!strncmp(want, (const char *)mxe_symbols + 4 + 64 * k, 64)) {
+    const unsigned char *a = mxe_symbols + 4 + 64 * count + 1024 * k; uint32_t pixels[1024]; for (int p = 0; p < 1024; p++) pixels[p] = (uint32_t)a[p] << 24; CGColorSpaceRef s = CGColorSpaceCreateDeviceRGB(); CGContextRef c = CGBitmapContextCreate(pixels, 32, 32, 8, 128, s, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little); CGColorSpaceRelease(s); CGImageRef m = c ? CGBitmapContextCreateImage(c) : NULL; if (c) CGContextRelease(c); if (!m) return nil;
+    i = [[[NSImage alloc] initWithCGImage:m size:NSMakeSize(16, 16)] autorelease]; CGImageRelease(m); [i setTemplate:YES]; [d setObject:i forKey:key]; return [[i copy] autorelease]; } }
+  if (getenv("MXE_DEBUG")) NSLog(@"no symbol %@", n); return nil;
+}
+- (NSImage *)imageWithSymbolConfiguration:(id)c { return self; }
 - (NSString *)name { return _name; }
 - (BOOL)setName:(NSString *)n { NSMutableDictionary *d = names(); @synchronized(d) { if (n && [d objectForKey:n] && [d objectForKey:n] != self) return NO; [self retain]; if (_name && [d objectForKey:_name] == self) [d removeObjectForKey:_name]; [_name release]; _name = [n copy]; if (n) [d setObject:self forKey:n]; [self release]; return YES; } }
 + (NSArray *)imageTypes { return [(NSArray *)CGImageSourceCopyTypeIdentifiers() autorelease]; } + (NSArray *)imageUnfilteredTypes { return [self imageTypes]; }

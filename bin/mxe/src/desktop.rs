@@ -101,6 +101,10 @@ mod message {
     pub const PICTURE: u32 = 18;
     /// A file dialog. Owner, wishes (0 closes it), then texts.
     pub const PICK: u32 = 19;
+    /// Something for another application: 1 a page, 2 a file, 3 a folder to show.
+    pub const OPEN: u32 = 20;
+    /// A notification: title and text.
+    pub const NOTE: u32 = 21;
 }
 
 struct Pane {
@@ -585,6 +589,16 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
         }
         return Some(());
     }
+    if kind == message::OPEN {
+        open(word(data, 0)?, core::str::from_utf8(data.get(4..)?).ok()?);
+        return Some(());
+    }
+    if kind == message::NOTE {
+        let note = core::str::from_utf8(data).ok()?;
+        let (title, text) = note.split_once('\x1F')?;
+        ui::show_notification(shortened(title, 80), shortened(text, 300), None, 5000);
+        return Some(());
+    }
     let p = pane(id)?;
     let size = || Some((word(data, 0)?, word(data, 1)?)).filter(|(w, h)| (1..=MAX_EDGE).contains(w) && (1..=MAX_EDGE).contains(h));
     match kind {
@@ -698,6 +712,31 @@ fn pick((id, owner, wishes, text): (u32, u32, u32, String)) {
     ui::kill_timer(timer);
     app().picking = 0;
     picked(id, &paths);
+}
+
+fn shortened(text: &str, most: usize) -> &str {
+    let end = (0..=most.min(text.len())).rev().find(|&i| text.is_char_boundary(i));
+    &text[..end.unwrap_or(0)]
+}
+
+/// Pages go to the browser, files to the application for their type. Programs
+/// are not started this way.
+fn open(kind: u32, target: &str) {
+    if target.chars().any(char::is_control) {
+        return;
+    }
+    let page = target.starts_with("https://") || target.starts_with("http://");
+    match kind {
+        1 if page && !target.contains(' ') => {
+            process::launch_app_async("/Applications/Surf.app", &format!("Surf {}", target));
+        }
+        2 if target.starts_with('/') && !target.trim_end_matches('/').ends_with(".app") => {
+            process::spawn("/System/bin/open", &format!("open {}", target));
+        }
+        // There is no window for folders yet, so say at least where it is.
+        3 if target.starts_with('/') => ui::show_notification("Location", shortened(target, 300), None, 5000),
+        _ => {}
+    }
 }
 
 /// Every request gets exactly one answer.
