@@ -345,3 +345,27 @@ fn regular_expressions_know_every_unicode_property() {
     check(r"try{new RegExp('\\p{Nonsense}','u');'none'}catch(e){e.name}", "SyntaxError");
     check(r"/\p{x}/.test('p{x}')", "true");
 }
+
+#[test]
+fn objects_behind_a_proxy_without_traps_behave_like_themselves() {
+    let setup = "const t={a:1},p=new Proxy(t,{});";
+    for (code, expected) in [
+        ("Object.defineProperty(p,'s',{get:()=>7,configurable:true});[p.s,t.s].join()", "7,7"),
+        ("Object.defineProperty(p,'h',{value:3});[p.h,Object.keys(p),Object.getOwnPropertyDescriptor(t,'h').writable].join()", "3,a,false"),
+        ("Object.defineProperties(p,{x:{value:1,enumerable:true}});Object.keys(t).join()", "a,x"),
+        ("Reflect.defineProperty(p,'r',{value:5});String(t.r)", "5"),
+        ("[p.hasOwnProperty('a'),Object.hasOwn(p,'a'),p.propertyIsEnumerable('a'),'a' in p].join()", "true,true,true,true"),
+        ("Object.preventExtensions(p);[Object.isExtensible(p),Object.isExtensible(t)].join()", "false,false"),
+        ("Object.freeze(p);try{t.a=2}catch(e){}[t.a,Object.isFrozen(p),Object.isFrozen(t)].join()", "1,true,true"),
+        ("Object.seal(p);[Object.isSealed(p),Object.isSealed(t),delete t.a].join()", "true,true,false"),
+        ("const seen=[];const q=new Proxy(t,{defineProperty(o,k,d){seen.push(k,d.value);return Reflect.defineProperty(o,k,d)}});Object.defineProperty(q,'z',{value:9});[seen,t.z].join()", "z,9,9"),
+        ("const q=new Proxy(t,{defineProperty(){return false}});try{Object.defineProperty(q,'z',{value:9});'none'}catch(e){e.name}", "TypeError"),
+    ] {
+        check(&format!("{setup}{code}"), expected);
+    }
+}
+
+#[test]
+fn only_closed_objects_are_sealed_or_frozen() {
+    check("[Object.isFrozen({}),Object.isSealed({}),Object.isFrozen(Object.freeze({get a(){return 1}})),Object.isFrozen(1)].join()", "false,false,true,true");
+}

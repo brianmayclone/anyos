@@ -62,6 +62,17 @@ fn get_target_handler(this: &JsValue) -> Option<(JsValue, JsValue)> {
     }
 }
 
+/// A trap of integrity operations like `preventExtensions` that only gets the
+/// target. `None` for other values, `Some(Err(target))` without such a trap.
+pub fn proxy_integrity(vm: &mut Vm, value: &JsValue, trap: &str) -> Option<Result<bool, JsValue>> {
+    let (target, handler) = get_target_handler(value)?;
+    Some(match invoke_trap(vm, &handler, trap, &[target.clone()]) {
+        Ok(Some(result)) => Ok(result.to_boolean()),
+        Ok(None) => Err(target),
+        Err(()) => Ok(false),
+    })
+}
+
 pub fn proxy_target(proxy: &JsValue) -> Option<JsValue> {
     get_target_handler(proxy).map(|(target, _)| target)
 }
@@ -174,12 +185,9 @@ pub fn proxy_define_property(
     ) {
         Ok(Some(result)) => Some(result.to_boolean()),
         Ok(None) => {
-            // No trap — defer to the target object's [[DefineOwnProperty]].
-            // For our purposes a plain set on the target suffices for the
-            // failure cases we are propagating; the trap path is what the
-            // tests actually exercise.
-            target.set_property(String::from(key), descriptor.clone());
-            Some(true)
+            let key = JsValue::String(String::from(key).into());
+            super::native_object::define_own_property(vm, &[target, key, descriptor.clone()])
+                .map(|done| done.is_ok())
         }
         Err(()) => None,
     }

@@ -448,6 +448,11 @@ pub fn object_property_is_enumerable(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         vm.throw_native(err);
         return JsValue::Undefined;
     }
+    if super::native_proxy::is_proxy(&vm.current_this) {
+        let proxy = vm.current_this.clone();
+        let descriptor = super::native_proxy::proxy_descriptor(vm, &proxy, &key);
+        return JsValue::Bool(descriptor.get_property("enumerable").to_boolean());
+    }
     match &vm.current_this {
         JsValue::Object(obj) => {
             let o = obj.borrow();
@@ -626,7 +631,21 @@ pub fn object_assign(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     target
 }
 
-pub fn object_freeze(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn object_freeze(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    match args.first().and_then(|value| super::native_proxy::proxy_integrity(vm, value, "preventExtensions")) {
+        Some(Err(target)) => {
+            object_freeze(vm, &[target]);
+            return args[0].clone();
+        }
+        Some(Ok(done)) => {
+            if !done && vm.pending_exception.is_none() {
+                let error = vm.make_type_error("'preventExtensions' on proxy: trap returned falsish");
+                vm.throw_native(error);
+            }
+            return args[0].clone();
+        }
+        None => {}
+    }
     freeze_value(args.first());
     args.first().cloned().unwrap_or(JsValue::Undefined)
 }
@@ -801,6 +820,13 @@ pub(super) fn define_own_property(vm: &mut Vm, args: &[JsValue]) -> Option<Resul
             "Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");
         vm.throw_native(error);
         return None;
+    }
+
+    if super::native_proxy::is_proxy(&target) {
+        let descriptor = args[2].clone();
+        return super::native_proxy::proxy_define_property(vm, &target, &key, &descriptor).map(|done| {
+            if done { Ok(()) } else { Err(alloc::format!("'defineProperty' on proxy: trap returned falsish for property '{key}'")) }
+        });
     }
 
     if key == "prototype" && target.is_function() {
@@ -1529,7 +1555,21 @@ fn prop_to_descriptor(prop: &Property) -> JsValue {
 }
 
 /// `Object.preventExtensions(obj)`.
-pub fn object_prevent_extensions(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn object_prevent_extensions(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    match args.first().and_then(|value| super::native_proxy::proxy_integrity(vm, value, "preventExtensions")) {
+        Some(Err(target)) => {
+            object_prevent_extensions(vm, &[target]);
+            return args[0].clone();
+        }
+        Some(Ok(done)) => {
+            if !done && vm.pending_exception.is_none() {
+                let error = vm.make_type_error("'preventExtensions' on proxy: trap returned falsish");
+                vm.throw_native(error);
+            }
+            return args[0].clone();
+        }
+        None => {}
+    }
     match args.first() {
         Some(JsValue::Object(obj)) => {
             let mut o = obj.borrow_mut();
@@ -1566,7 +1606,12 @@ pub fn object_prevent_extensions(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 /// `Object.isExtensible(obj)`.
-pub fn object_is_extensible(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn object_is_extensible(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    match args.first().and_then(|value| super::native_proxy::proxy_integrity(vm, value, "isExtensible")) {
+        Some(Err(target)) => return object_is_extensible(vm, &[target]),
+        Some(Ok(answer)) => return JsValue::Bool(answer),
+        None => {}
+    }
     match args.first() {
         Some(JsValue::Object(obj)) => {
             let o = obj.borrow();
@@ -1582,7 +1627,21 @@ pub fn object_is_extensible(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 /// `Object.seal(obj)` — make all properties non-configurable.
-pub fn object_seal(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn object_seal(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    match args.first().and_then(|value| super::native_proxy::proxy_integrity(vm, value, "preventExtensions")) {
+        Some(Err(target)) => {
+            object_seal(vm, &[target]);
+            return args[0].clone();
+        }
+        Some(Ok(done)) => {
+            if !done && vm.pending_exception.is_none() {
+                let error = vm.make_type_error("'preventExtensions' on proxy: trap returned falsish");
+                vm.throw_native(error);
+            }
+            return args[0].clone();
+        }
+        None => {}
+    }
     match args.first() {
         Some(JsValue::Object(obj)) => {
             let mut o = obj.borrow_mut();
@@ -1649,12 +1708,17 @@ pub fn object_seal(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 /// `Object.isSealed(obj)`.
-pub fn object_is_sealed(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn object_is_sealed(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    match args.first().and_then(|value| super::native_proxy::proxy_integrity(vm, value, "isExtensible")) {
+        Some(Err(target)) => return object_is_sealed(vm, &[target]),
+        Some(Ok(answer)) => if answer { return JsValue::Bool(false) },
+        None => {}
+    }
     match args.first() {
         Some(JsValue::Object(obj)) => {
             let o = obj.borrow();
             let all_non_configurable = o.properties.values().all(|p| !p.configurable);
-            JsValue::Bool(all_non_configurable)
+            JsValue::Bool(all_non_configurable && o.properties.contains_key("__non_extensible__"))
         }
         Some(JsValue::Array(arr)) => {
             let a = arr.borrow();
@@ -1674,15 +1738,20 @@ pub fn object_is_sealed(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 /// `Object.isFrozen(obj)`.
-pub fn object_is_frozen(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub fn object_is_frozen(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    match args.first().and_then(|value| super::native_proxy::proxy_integrity(vm, value, "isExtensible")) {
+        Some(Err(target)) => return object_is_frozen(vm, &[target]),
+        Some(Ok(answer)) => if answer { return JsValue::Bool(false) },
+        None => {}
+    }
     match args.first() {
         Some(JsValue::Object(obj)) => {
             let o = obj.borrow();
             let all_frozen = o
                 .properties
                 .values()
-                .all(|p| !p.writable && !p.configurable);
-            JsValue::Bool(all_frozen)
+                .all(|p| (p.is_accessor() || !p.writable) && !p.configurable);
+            JsValue::Bool(all_frozen && o.properties.contains_key("__non_extensible__"))
         }
         Some(JsValue::Array(arr)) => {
             let a = arr.borrow();
