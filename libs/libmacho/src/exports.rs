@@ -60,10 +60,13 @@ impl<'a> Image<'a> {
             return Ok(None);
         }
         let (mut node, mut rest) = (0usize, name.as_bytes());
-        // Each step consumes at least one byte or ends the search.
+        // Each step consumes at least one byte or ends the search, except for
+        // edges without text. Newer linkers write them where one name ends and
+        // another goes on. Their number is limited here.
+        let mut empty = 0;
         'node: loop {
             let (export, mut at) = terminal(trie, node)?;
-            if rest.is_empty() {
+            if rest.is_empty() && (export.is_some() || empty == 16) {
                 return Ok(export);
             }
             let count = *trie.get(at).ok_or(Error::Truncated)?;
@@ -72,7 +75,8 @@ impl<'a> Image<'a> {
                 let edge = cstr(trie, at)?.as_bytes();
                 at += edge.len() + 1;
                 let next = uleb(trie, &mut at)? as usize;
-                if !edge.is_empty() && rest.starts_with(edge) {
+                if edge.is_empty() == rest.is_empty() && rest.starts_with(edge) {
+                    empty += edge.is_empty() as u32;
                     rest = &rest[edge.len()..];
                     node = next;
                     continue 'node;

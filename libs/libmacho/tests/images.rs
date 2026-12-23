@@ -117,3 +117,20 @@ fn local_programs() {
         }
     }
 }
+
+/// Apple's current linker ends a name that begins another one with an edge
+/// that has no text.
+#[test]
+fn edges_without_text() {
+    let mut data = build("edges", SOURCE, &["-dylib", "-install_name", "/t.dylib"]);
+    let trie = b"\0\x01_f\0\x06\0\x02_more\0\x11\0\x15\x02\0\x05\0\x02\0\x07\0";
+    // All names begin with "_", so the one that the linker wrote starts like this.
+    let at = data.windows(4).rposition(|w| w == b"\0\x01_\0").unwrap();
+    data[at..at + trie.len()].copy_from_slice(trie);
+    let image = Image::parse(&data).unwrap();
+    let found = |name| image.export(name).unwrap().map(|e| e.kind);
+    assert_eq!(found("_f"), Some(ExportKind::Regular(7)));
+    assert_eq!(found("_f_more"), Some(ExportKind::Regular(5)));
+    assert_eq!(found("_"), None);
+    assert_eq!(found("_f_mor"), None);
+}
