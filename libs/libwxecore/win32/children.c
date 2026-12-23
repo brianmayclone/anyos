@@ -231,6 +231,8 @@ static u32 unit(const void *p, unsigned pos, int wide) {
 }
 DISPATCH_IMPORT u32 __stdcall GetFileAttributesA(const char *);
 DISPATCH_IMPORT u32 __stdcall GetFileAttributesW(const u16 *);
+DISPATCH_IMPORT u32 __stdcall SearchPathA(const char *, const char *, const char *, u32, char *, char **);
+DISPATCH_IMPORT u32 __stdcall SearchPathW(const u16 *, const u16 *, const u16 *, u32, u16 *, u16 **);
 
 // Only CreateProcess with a NULL application may need to extend argv[0].
 // Some launchers pass a full unquoted path followed by switches. Never
@@ -277,6 +279,22 @@ static void absolute_image(const void *line, int wide, u16 name[512], const void
             space = 1;
         }
     }
+}
+
+// A command without a directory is looked up beside the program, in the
+// system directories, the current directory and PATH, with .exe as default.
+// An unknown name stays as it is and fails in the loader.
+static void find_image(u16 name[512], int wide) {
+    unsigned n = 0;
+    for (; unit(name, n, wide); ++n)
+        if (unit(name, n, wide) == '\\' || unit(name, n, wide) == '/' || unit(name, n, wide) == ':')
+            return;
+    u16 full[512];
+    u32 size = !n ? 0 : wide ? SearchPathW(NULL, name, L".exe", 512, full, NULL)
+                             : SearchPathA(NULL, (const char *)name, ".exe", 512, (char *)full, NULL);
+    if (size && size < 512)
+        for (u32 i = 0; i < (size + 1) * (wide ? 2 : 1); ++i)
+            ((uint8_t *)name)[i] = ((const uint8_t *)full)[i];
 }
 
 // Keep CreateProcess and the WXE service loader on the same quoted
@@ -512,6 +530,7 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     if (!app) {
         if (tail)
             absolute_image(line, wide, name, &tail);
+        find_image(name, wide);
         app = name;
     }
     if (!app || !unit(app, 0, wide)) {

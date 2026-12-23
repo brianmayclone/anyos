@@ -807,19 +807,25 @@ static int message(Buffer *b, const u16 *s, u32 flags, const Arg *args, int ansi
         const Arg *values = flags & ARG_ARRAY ? args : (const Arg *)*args;
         if (!values || p >= MSG_CAP)
             return 0;
-        u16 spec[16] = {'%', 's', 0};
+        // A printf specification between exclamation marks: flags, width,
+        // precision, size and one type. Floating point is not part of it.
+        u16 spec[32] = {'%', 's', 0};
         if (s[p] == '!') {
             u32 i = 1;
+            for (++p; p < MSG_CAP && s[p] && s[p] != '!' && s[p] != '%' && i < 31; ++p)
+                spec[i++] = s[p];
+            if (p >= MSG_CAP || s[p] != '!' || i == 1)
+                return 0;
             ++p;
-            while (p < MSG_CAP && i < 13 && s[p] >= '0' && s[p] <= '9')
-                spec[i++] = s[p++];
-            if (p + 1 >= MSG_CAP || s[p + 1] != '!')
-                return 0;
-            u16 type = s[p];
-            if (type != 's' && type != 'd' && type != 'u' && type != 'x' && type != 'X')
-                return 0;
-            spec[i] = type;
-            p += 2;
+            spec[i] = 0;
+            static const char types[] = "sScCdiuxXop";
+            for (u32 k = 1; k < i; ++k) {
+                u32 t = 0;
+                while (types[t] && types[t] != (char)spec[k])
+                    ++t;
+                if (!types[t] != (k + 1 < i))
+                    return 0;
+            }
         }
         if (!render(b, spec, values + slot - 1, ansi ? 0 : 4, 0))
             return 0;

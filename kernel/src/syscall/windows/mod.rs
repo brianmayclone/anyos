@@ -3132,7 +3132,23 @@ fn dos_path_to_native(path: &str) -> Option<String> {
             native.push(if ch == '\\' { '/' } else { ch });
         }
     }
-    Some(crate::fs::path::normalize(&native))
+    let native = crate::fs::path::normalize(&native);
+    if crt::is_pe32() {
+        if let Some(rest) = below_sysnative(&native) {
+            return Some(alloc::format!("{}/Windows/System32{}", WXE_DRIVE_C_ROOT, rest));
+        }
+    }
+    Some(native)
+}
+
+/// The part after `C:\Windows\Sysnative`. This alias exists only for 32-bit
+/// programs and leads them to the system directory of 64-bit programs.
+fn below_sysnative(native: &str) -> Option<&str> {
+    const ALIAS: &str = "/windows/sysnative";
+    let path = native.strip_prefix(WXE_DRIVE_C_ROOT)?;
+    let rest = path.get(ALIAS.len()..)?;
+    (path[..ALIAS.len()].eq_ignore_ascii_case(ALIAS) && (rest.is_empty() || rest.starts_with('/')))
+        .then_some(rest)
 }
 
 fn is_console_input_name(name: &str) -> bool {

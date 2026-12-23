@@ -1177,7 +1177,7 @@ pub(super) fn fputc(byte: u8, stream: u64) -> u64 {
     u32::MAX as u64
 }
 
-fn is_pe32() -> bool {
+pub(super) fn is_pe32() -> bool {
     crate::task::scheduler::current_thread_abi()
         == crate::task::abi::AbiPersonality::WindowsI386
 }
