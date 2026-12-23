@@ -6,6 +6,8 @@
 pub const THREAD_ENTRY_SIZE: usize = 80;
 
 /// SYS_SYSINFO(1) reports user page count at offset 32 and UID at offset 56.
+/// Further threads of a program have no pages of their own. Bit 0 at offset 7
+/// says that they use the memory of their program. Kernel workers have neither.
 /// The snapshot has to be complete. Never infer a UID from a kernel worker or a
 /// dead thread.
 pub fn live_uid(snapshot: &[u8], tid: u32) -> Option<u16> {
@@ -17,7 +19,7 @@ pub fn live_uid(snapshot: &[u8], tid: u32) -> Option<u16> {
         if row[..4] != tid.to_le_bytes() {
             continue;
         }
-        if uid.is_some() || row[5] > 2 || row[32..36] == [0; 4] {
+        if uid.is_some() || row[5] > 2 || (row[32..36] == [0; 4] && row[7] & 1 == 0) {
             return None;
         }
         uid = Some(u16::from_le_bytes([row[56], row[57]]));
@@ -76,6 +78,17 @@ mod tests {
         row[5] = 1;
         row[32] = 0;
         assert_eq!(live_uid(&row, 82), None);
+    }
+
+    #[test]
+    fn a_further_thread_of_a_program_is_a_client() {
+        let mut row = thread(83, 1000);
+        row[32] = 0;
+        assert_eq!(live_uid(&row, 83), None);
+        row[7] = 1;
+        assert_eq!(live_uid(&row, 83), Some(1000));
+        row[5] = 3;
+        assert_eq!(live_uid(&row, 83), None);
     }
 
     #[test]
