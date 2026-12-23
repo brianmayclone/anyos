@@ -16,7 +16,7 @@ pub use input::{
     select_input_profile, save_cursor_size,
     save_double_click_ms, save_left_handed, save_natural_scroll, save_pointer_speed,
 };
-pub use launch::{launch_autostart, launch_login_services};
+pub use launch::{autostart, launch_login_services, Program};
 pub use resolution::{read_resolution, save_resolution, SavedResolution};
 pub use shortcuts::{read_shortcuts, KeyboardShortcut, ShortcutAction};
 pub use theme::{profile_theme, read_theme, save_theme, system_theme, SavedTheme};

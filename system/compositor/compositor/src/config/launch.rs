@@ -2,7 +2,7 @@
 
 use anyos_std::println;
 use anyos_std::process;
-use anyos_std::Vec;
+use anyos_std::{String, Vec};
 
 use super::file::{read_string, register_manifest};
 
@@ -43,27 +43,37 @@ pub fn launch_login_services() {
     }
 }
 
-pub fn launch_autostart() -> alloc::vec::Vec<u32> {
-    register_manifest();
-    let text = match read_string("autostart/programs_blob") {
-        Some(t) => t,
-        None => alloc::string::String::from(super::file::DEFAULT_AUTOSTART_PROGRAMS),
-    };
-
-    let mut tids = alloc::vec::Vec::new();
-
-    for line in collect_program_lines(&text, "[autostart]") {
-        let tid = process::spawn(line, "");
-        if tid != 0 && tid != u32::MAX {
-            if line == "/System/audiomon" {
-                anyos_std::audio::bind_capture_monitor(tid);
-            }
-            println!("compositor: launched '{}' (TID={})", line, tid);
-            tids.push(tid);
-        } else {
-            println!("compositor: FAILED to launch '{}'", line);
-        }
+/// A program of the session
+pub struct Program {
+    pub path: String,
+    pub args: &'static str,
+}
+impl Program {
+    pub fn new(path: &str, args: &'static str) -> Self {
+        Self { path: String::from(path), args }
     }
+    pub fn launch(&self) -> Option<u32> {
+        let tid = process::spawn(&self.path, self.args);
+        if tid == 0 || tid >= 0x8000_0000 {
+            println!("compositor: FAILED to launch '{}'", self.path);
+            return None;
+        }
+        if self.path == "/System/audiomon" {
+            anyos_std::audio::bind_capture_monitor(tid);
+        }
+        println!("compositor: launched '{}' (TID={})", self.path, tid);
+        Some(tid)
+    }
+}
+
+/// The programs that start with the desktop. Asks ConfD, so do not call it
+/// from the thread that moves the pointer.
+pub fn autostart() -> Vec<Program> {
+    register_manifest();
+    let text = read_string("autostart/programs_blob")
+        .unwrap_or_else(|| String::from(super::file::DEFAULT_AUTOSTART_PROGRAMS));
+    let mut programs: Vec<Program> =
+        collect_program_lines(&text, "[autostart]").into_iter().map(|line| Program::new(line, "")).collect();
     // This is a one-shot login check. Skip it before setup, including
     // sessions with no stored profile. Use the bundle so grants still apply.
     let mut name = [0u8; 64];
@@ -71,10 +81,7 @@ pub fn launch_autostart() -> alloc::vec::Vec<u32> {
     if let Some(user) = name.get(..len).and_then(|b| core::str::from_utf8(b).ok()) {
         let path = alloc::format!("/Users/{user}/.assistant.json");
         if !user.is_empty() && anyos_std::fs::stat(&path, &mut [0; 7]) == 0 {
-            let tid = process::spawn("/Applications/Assistant.app", "Assistant --devices");
-            if tid != 0 && tid < 0x8000_0000 {
-                tids.push(tid);
-            }
+            programs.push(Program::new("/Applications/Assistant.app", "Assistant --devices"));
         }
     }
     // The helper reads per-user opt-in flags and exits without opening a window.
@@ -83,9 +90,8 @@ pub fn launch_autostart() -> alloc::vec::Vec<u32> {
     if let Some(home) = home.get(..home_len).and_then(|b| core::str::from_utf8(b).ok()) {
         let definitions = alloc::format!("{}/.config/anysonar/shares.json", home.trim_end_matches('/'));
         if anyos_std::fs::stat(&definitions, &mut [0; 7]) == 0 {
-            let tid = process::spawn("/Applications/anysonar.app", "anysonar --reconnect");
-            if tid != 0 && tid < 0x8000_0000 { tids.push(tid); }
+            programs.push(Program::new("/Applications/anysonar.app", "anysonar --reconnect"));
         }
     }
-    tids
+    programs
 }

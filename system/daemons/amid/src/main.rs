@@ -14,7 +14,8 @@ use alloc::vec::Vec;
 
 anyos_std::entry!(main);
 
-pub(crate) const DB_PATH: &str = ":memory:";
+pub(crate) const PRUNE_INTERVAL_MS: u32 = 5_000;
+const DB_PATH: &str = ":memory:";
 pub(crate) const PIPE_NAME: &str = "ami";
 const THREAD_ENTRY_SIZE: usize = 80;
 const MAX_THREADS: usize = 256;
@@ -243,15 +244,18 @@ fn main() {
     );
 
     let mut pipe_buf = [0u8; 4096];
-    let mut prune_counter: u32 = 0;
+    let mut pruned_ms = anyos_std::sys::uptime_ms();
     loop {
-        let active = ipc::handle_requests(&db, &mut state, pipe_id, &mut pipe_buf);
-        prune_counter = prune_counter.saturating_add(1);
-        if prune_counter >= 50 {
-            prune_counter = 0;
+        ipc::handle_requests(&db, &mut state, pipe_id, &mut pipe_buf);
+        let now = anyos_std::sys::uptime_ms();
+        if now.wrapping_sub(pruned_ms) >= PRUNE_INTERVAL_MS {
+            pruned_ms = now;
             state.prune_dead_clients();
         }
-        anyos_std::process::sleep(if active { 20 } else { 100 });
+        // Programs wait for each answer, so sleep only until the next request.
+        if anyos_std::ipc::pipe_wait_readable(pipe_id) != 1 {
+            anyos_std::process::sleep(100);
+        }
     }
 }
 

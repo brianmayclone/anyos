@@ -114,6 +114,12 @@ pub(crate) fn management_loop(
     let mut login_retries: u32 = 0;
     let mut login_failed = false;
     let mut setup = super::new_devices::Setup::default();
+    // Reading the profile takes a while when all services start. The pointer
+    // must move meanwhile, so it runs beside this loop, and the programs of
+    // the desktop start one per pass.
+    let mut session_due = false;
+    let mut profile: Option<process::Thread> = None;
+    let mut opening: alloc::collections::VecDeque<config::Program> = Default::default();
     const MAX_LOGIN_RETRIES: u32 = 10;
 
     let boot_start_ms: u32 = sys::uptime_ms();
@@ -281,8 +287,10 @@ pub(crate) fn management_loop(
             }
         }
 
-        let timeout = if resume_system {
+        let timeout = if resume_system || !opening.is_empty() {
             0
+        } else if session_due {
+            ACTIVE_INPUT_WAIT_MS
         } else if *init_pending || *login_pending {
             BOOT_EVENT_WAIT_MS
         } else {
@@ -396,18 +404,6 @@ pub(crate) fn management_loop(
                     acquire_lock();
                     unsafe { desktop_ref() }.session = true;
                     release_lock();
-                    load_profile(uid);
-                    if uid as u32 == exit_uid {
-                        process::publish_desktop_session(true);
-                        // The scheduler inherits the logged-in identity and stops at logout.
-                        #[cfg(target_arch = "x86_64")]
-                        {
-                            let tid = process::spawn("/System/bin/wxe", "wxe --task-session");
-                            if tid != 0 && tid != u32::MAX {
-                                service_tids.push(tid);
-                            }
-                        }
-                    }
                     if let Some(username) = username {
                         anyos_std::env::set("USER", username);
                         let mut buf = [0; 128];
@@ -420,14 +416,35 @@ pub(crate) fn management_loop(
                             anyos_std::env::set("HOME", &alloc::format!("/Users/{}", username));
                         }
                     }
+                    session_due = true;
+                    profile = process::Thread::spawn_with_stack(read_session, 512 * 1024, "compositor/profile").ok();
+                    if profile.is_none() {
+                        read_session();
+                    }
                 }
             }
         }
 
+        if session_due && profile.as_mut().is_none_or(|t| t.try_join().is_some()) {
+            session_due = false;
+            profile = None;
+            process::publish_desktop_session(true);
+            // The scheduler inherits the logged-in identity and stops at logout.
+            #[cfg(target_arch = "x86_64")]
+            {
+                let tid = process::spawn("/System/bin/wxe", "wxe --task-session");
+                if tid != 0 && tid != u32::MAX {
+                    service_tids.push(tid);
+                }
+            }
+        }
         if *login_pending {
             setup = Default::default();
         }
-        if !*init_pending && !*login_pending && !*dock_spawned && !login_failed
+        if let Some(program) = opening.pop_front() {
+            service_tids.extend(program.launch());
+        }
+        if !*init_pending && !*login_pending && !session_due && !*dock_spawned && !login_failed
             && setup.finished(service_tids)
         {
             acquire_lock();
@@ -440,25 +457,14 @@ pub(crate) fn management_loop(
 
             launch_sessionhost_async();
 
-            println!("compositor: spawning dock...");
-            let dock_tid = process::spawn("/System/compositor/dock", "");
-            if dock_tid != u32::MAX {
-                service_tids.push(dock_tid);
-            }
-            println!("compositor: dock spawned");
-            let icons = process::spawn("/System/Desktop", "Desktop");
-            if icons != 0 && icons != u32::MAX {
-                service_tids.push(icons);
-            }
-            service_tids.extend(config::launch_autostart());
+            opening.push_back(config::Program::new("/System/compositor/dock", ""));
+            opening.push_back(config::Program::new("/System/Desktop", "Desktop"));
+            opening.extend(unsafe { core::mem::take(&mut *(&raw mut AUTOSTART)) });
             // Only a fresh installation with explicit directory onboarding opts in.
             if process::getuid() == 0
                 && anyos_std::fs::stat("/System/users/directory-setup", &mut [0; 7]) == 0
             {
-                let tid = process::spawn("/Applications/Settings.app", "--directory-setup");
-                if tid != 0 && tid != u32::MAX {
-                    service_tids.push(tid);
-                }
+                opening.push_back(config::Program::new("/Applications/Settings.app", "--directory-setup"));
             }
             *dock_spawned = true;
         }
@@ -593,7 +599,7 @@ pub(crate) fn management_loop(
             acquire_lock();
             let desktop = unsafe { desktop_ref() };
             let wallpaper = desktop.wallpaper_to_save.take();
-            let logout = desktop.logout_requested;
+            let logout = desktop.logout_requested && !session_due;
             if logout {
                 desktop.logout_requested = false;
             }
@@ -609,6 +615,7 @@ pub(crate) fn management_loop(
             }
 
             if logout {
+                opening.clear();
                 perform_logout(login_tid, login_pending, dock_spawned, service_tids);
                 reset_sessionhost_tracking_after_logout();
             }
@@ -666,6 +673,16 @@ pub(super) fn apply_language(lang: Option<&str>) {
         unsafe { desktop_ref() }.reload_menu_texts();
     }
     release_lock();
+}
+
+/// Written by `read_session`, taken by the loop after that thread has ended
+static mut AUTOSTART: Vec<config::Program> = Vec::new();
+
+/// Everything a session asks ConfD for, on a thread of its own
+fn read_session() {
+    load_profile(process::getuid());
+    let programs = config::autostart();
+    unsafe { *(&raw mut AUTOSTART) = programs };
 }
 
 /// Read the profile only after set_identity. Never wait for ConfD while

@@ -20,7 +20,8 @@ use libsvc::ServiceLifecycle;
 anyos_std::entry!(main);
 
 pub(crate) const DB_DIR: &str = "/System/sysdb";
-pub(crate) const DB_PATH: &str = "/System/sysdb/config.db";
+pub(crate) const PRUNE_INTERVAL_MS: u32 = 5_000;
+const DB_PATH: &str = "/System/sysdb/config.db";
 pub(crate) const PIPE_NAME: &str = "confd";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -400,14 +401,12 @@ fn main() {
 
     let mut pipe_buf = [0u8; 4096];
     let mut retry_counter: u32 = 0;
-    let mut prune_counter: u32 = 0;
+    let mut pruned_ms = anyos_std::sys::uptime_ms();
     loop {
         let active = ipc::handle_requests(&db, &mut state, pipe_id, &mut pipe_buf);
-        prune_counter = prune_counter.saturating_add(1);
-        // Idle-Tick = 100ms, also prune alle ~5s. Bei aktivem Verkehr
-        // (20ms) etwas haeufiger, ist aber nicht zeitkritisch.
-        if prune_counter >= 50 {
-            prune_counter = 0;
+        let now = anyos_std::sys::uptime_ms();
+        if now.wrapping_sub(pruned_ms) >= PRUNE_INTERVAL_MS {
+            pruned_ms = now;
             state.prune_dead_clients();
         }
 
@@ -438,7 +437,13 @@ fn main() {
             }
         }
 
-        anyos_std::process::sleep(if active { 20 } else { 100 });
+        // Programs wait for each answer, the desktop for a dozen in a row.
+        // So sleep until the next request instead of looking for it.
+        if !ready_notified {
+            anyos_std::process::sleep(if active { 20 } else { 100 });
+        } else if anyos_std::ipc::pipe_wait_readable(pipe_id) != 1 {
+            anyos_std::process::sleep(100);
+        }
     }
 }
 
