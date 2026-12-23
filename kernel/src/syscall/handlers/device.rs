@@ -144,7 +144,6 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
             // reply is text. A negative result comes with a reason.
             0x0717..=0x071a => {
                 use crate::{drivers::module::own, syscall::handlers::authorization};
-                if cmd < 0x0719 && !authorization::allowed(authorization::OWN_DRIVERS) { return (-13i32) as u32; }
                 let Some(req) = copy_user_bytes(arg, 40, 40) else { return (-14i32) as u32; };
                 let word = |at: usize| u32::from_le_bytes(req[at..at + 4].try_into().unwrap()) as usize;
                 let pointer = |at: usize| u64::from_le_bytes(req[at..at + 8].try_into().unwrap());
@@ -162,11 +161,17 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
                     let text = own::printed(name, word(8).min(64 << 10));
                     return if reply(&text) { text.len() as u32 } else { (-14i32) as u32 };
                 }
+                let action = if cmd == 0x0718 { authorization::REMOVE_DRIVER } else { authorization::INSTALL_DRIVER };
+                if !authorization::driver_change(action, name) { return (-13i32) as u32; }
                 if cmd == 0x0718 {
-                    return own::remove(name) as u32;
+                    let code = own::remove(name);
+                    authorization::spend(action);
+                    return code as u32;
                 }
                 let Some(file) = copy_user_bytes(pointer(24), word(4), 16 << 20) else { return (-14i32) as u32; };
-                match own::install(name, &file) {
+                let done = own::install(name, &file);
+                authorization::spend(action);
+                match done {
                     Ok(()) => 0,
                     Err((code, why)) => { reply(&why); code as u32 }
                 }

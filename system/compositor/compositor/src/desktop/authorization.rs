@@ -81,6 +81,16 @@ impl Desktop {
             let icon = icon(prompt.system_image);
             let mut fields = [0; 160];
             fields[..4].copy_from_slice(b"root");
+            // An administrator knows the own password, maybe not that of root.
+            let uid = anyos_std::process::getuid();
+            if uid != 0 && anyos_std::process::getgid() == 0 {
+                let mut name = [0; 32];
+                let n = anyos_std::process::getusername(uid, &mut name) as usize;
+                if (1..32).contains(&n) {
+                    name[n..].fill(0);
+                    fields[..32].copy_from_slice(&name);
+                }
+            }
             self.approval = Some(Dialog {
                 prompt,
                 layer,
@@ -250,13 +260,25 @@ impl Dialog {
                 ),
                 tr("Repair", "Reparieren"),
             ),
-            Action::OwnDrivers => (
+            Action::InstallDriver => (
                 tr(
-                    "Change the drivers this computer starts.",
-                    "Treiber ändern, die der Computer startet.",
+                    "It gets full access to this computer.",
+                    "Er erhält vollen Zugriff auf den Computer.",
                 ),
-                tr("Authorize", "Erlauben"),
+                tr("Install", "Installieren"),
             ),
+            Action::RemoveDriver => (
+                tr(
+                    "It no longer starts with this computer.",
+                    "Er startet nicht mehr mit dem Computer.",
+                ),
+                tr("Remove", "Entfernen"),
+            ),
+        };
+        let driver = match self.prompt.action {
+            Action::InstallDriver => tr("Install the driver", "Treiber installieren:"),
+            Action::RemoveDriver => tr("Remove the driver", "Treiber entfernen:"),
+            _ => "",
         };
         let app = match self.prompt.system_image {
             1 => "LXE Manager",
@@ -280,7 +302,20 @@ impl Dialog {
         panel(p, 72, 64, 28, 28, 14, 0xff086ce5);
         lock(p, 79, 69, 0xffffffff, 0xff086ce5);
         text(p, 116, 29, 21, fg, app);
-        text(p, 116, 60, 15, secondary, message);
+        if driver.is_empty() {
+            text(p, 116, 60, 15, secondary, message);
+        } else {
+            // The kernel allows only letters, digits and hyphens in the name.
+            let mut name = self.prompt.subject();
+            let line = |name: &str, more: &str| alloc::format!("{driver} {name}{more}");
+            let mut shown = line(name, "");
+            while font_measure(FONT_ID, 15, &shown).0 > 310 && !name.is_empty() {
+                name = &name[..name.len() - 1];
+                shown = line(name, "…");
+            }
+            text(p, 116, 57, 15, fg, &shown);
+            text(p, 116, 79, 13, secondary, message);
+        }
         panel(p, 28, 106, 400, 1, 0, border);
         for (y, label, active) in [
             (

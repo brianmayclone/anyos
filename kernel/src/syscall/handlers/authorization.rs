@@ -29,8 +29,15 @@ const DENIED: u32 = 3;
 const BUSY: u32 = 4;
 pub(crate) const LINUX_RUNTIME: u32 = 1;
 pub(crate) const WINDOWS_RUNTIME: u32 = 2;
-/// Drivers that the owner of the computer built.
+/// Drivers that the owner of the computer built. They run in the kernel, so
+/// every change needs an answer of its own, also from an administrator.
 pub(crate) const OWN_DRIVERS: u32 = 7;
+pub(crate) const INSTALL_DRIVER: u32 = 7;
+pub(crate) const REMOVE_DRIVER: u32 = 8;
+/// Only this program asks for them.
+const DRIVERCTL: u32 = 13;
+/// What the question is about, a text that ends with 0.
+type Subject = [u8; 64];
 
 #[derive(Clone, Copy, PartialEq)]
 struct Owner {
@@ -65,6 +72,7 @@ struct Request {
     state: u32,
     since: u64,
     failures: u8,
+    subject: Subject,
 }
 
 impl Request {
@@ -97,26 +105,51 @@ fn existing_right() -> bool {
     uid == 0 || administrator(uid, scheduler::current_thread_gid())
 }
 
+/// Whether nobody has to be asked.
+fn unasked(action: u32) -> bool {
+    if scope(action) == OWN_DRIVERS {
+        return scheduler::current_thread_uid() == 0;
+    }
+    existing_right()
+}
+
 fn scope(action: u32) -> u32 {
     match action {
         1 | 3 | 4 | 5 => LINUX_RUNTIME,
         2 | 6 => WINDOWS_RUNTIME,
-        7 => OWN_DRIVERS,
+        INSTALL_DRIVER | REMOVE_DRIVER => OWN_DRIVERS,
         _ => 0,
     }
 }
 
 pub(crate) fn allowed(action: u32) -> bool {
-    if existing_right() {
-        return true;
+    unasked(action) || granted(|r| scope(r.action) == action)
+}
+
+/// Whether driverctl may make this change to this driver.
+pub(crate) fn driver_change(action: u32, name: &str) -> bool {
+    let same = |r: &Request| r.action == action && r.subject.split(|&b| b == 0).next() == Some(name.as_bytes());
+    scheduler::current_system_image() == DRIVERCTL && (unasked(action) || granted(same))
+}
+
+/// An answer is good for one change, whether it worked or not.
+pub(crate) fn spend(action: u32) {
+    let Some(owner) = Owner::current() else { return };
+    for slot in &mut QUEUE.lock().slots {
+        if slot.is_some_and(|r| r.owner == owner && r.action == action) {
+            *slot = None;
+        }
     }
+}
+
+fn granted(fits: impl Fn(&Request) -> bool) -> bool {
     let Some(owner) = Owner::current() else {
         return false;
     };
     let now = monotonic_ms();
     QUEUE.lock().slots.iter().flatten().any(|r| {
         r.owner == owner
-            && scope(r.action) == action
+            && fits(r)
             && r.state == ALLOWED
             && r.live(owner.session, now)
     })
@@ -174,7 +207,7 @@ pub fn dispatch(op: u32, arg: u32, ptr: u64) -> u32 {
     {
         return 0;
     }
-    if existing_right() {
+    if unasked(arg) {
         return ALLOWED;
     }
     let Some(owner) = Owner::current() else {
@@ -182,6 +215,17 @@ pub fn dispatch(op: u32, arg: u32, ptr: u64) -> u32 {
     };
     let now = monotonic_ms();
     let image = scheduler::current_system_image();
+    let mut subject: Subject = [0; 64];
+    if op == 1 && scope(arg) == OWN_DRIVERS {
+        // The prompt shows the name, so it must not hold anything else.
+        let Some(name) = copy_user_bytes(ptr, 64, 64) else { return DENIED };
+        let end = name.iter().position(|&b| b == 0).unwrap_or(64);
+        let plain = name[..end].iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-');
+        if image != DRIVERCTL || !plain || !(1..64).contains(&end) {
+            return DENIED;
+        }
+        subject[..end].copy_from_slice(&name[..end]);
+    }
     // Recover slots left behind by a killed process, without nesting locks.
     if op == 1 {
         let snapshot = QUEUE.lock().slots;
@@ -203,6 +247,9 @@ pub fn dispatch(op: u32, arg: u32, ptr: u64) -> u32 {
             if !r.live(owner.session, now) {
                 *slot = None;
             } else if r.owner == owner && r.action == arg {
+                if op == 1 && r.subject != subject {
+                    return DENIED;
+                }
                 let state = r.state;
                 if op == 3 || (op == 2 && state == DENIED) {
                     *slot = None;
@@ -226,6 +273,7 @@ pub fn dispatch(op: u32, arg: u32, ptr: u64) -> u32 {
         state: WAIT,
         since: now,
         failures: 0,
+        subject,
     });
     WAIT
 }
@@ -261,6 +309,9 @@ fn dialog(op: u32, id: u32, ptr: u64) -> u32 {
         body[8..12].copy_from_slice(&request.owner.tid.to_le_bytes());
         body[12..].copy_from_slice(&request.image.to_le_bytes());
         return copy_to_user_bytes(ptr, &body, body.len()) as u32;
+    }
+    if op == 7 {
+        return copy_to_user_bytes(ptr, &request.subject, request.subject.len()) as u32;
     }
     if !matches!(op, 5 | 6) {
         return 0;

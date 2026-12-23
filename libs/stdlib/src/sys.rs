@@ -1234,7 +1234,8 @@ fn own_driver(command: u64, name: &str, file: &[u8], text: &mut [u8]) -> i32 {
     syscall3(SYS_DEVIOCTL, 9, command, request.as_ptr() as u64) as i32
 }
 /// Install a driver that was built for this very kernel. It starts with the
-/// next start of the system. Requires CAP_DEVICE and `Action::OwnDrivers`.
+/// next start of the system. Only driverctl may, with CAP_DEVICE
+/// and an approval of `Action::InstallDriver` for this name.
 pub fn install_own_driver(name: &str, file: &[u8]) -> Result<(), (i32, alloc::string::String)> {
     let mut text = [0u8; 512];
     match own_driver(0x0717, name, file, &mut text) {

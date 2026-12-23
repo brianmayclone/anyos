@@ -2,8 +2,10 @@
 """Install own drivers in small anyOS guests and start them again and again.
 
 Every case has its own disk and a plan with one line for each start: iNAME
-installs /mods/NAME.mod, rNAME removes, l lists, pNAME shows what it printed, a signs in, o makes the list
-writable for everyone, sN waits N seconds and b restarts in an orderly way. An
+installs /mods/NAME.mod, rNAME removes, l lists, pNAME shows what it printed, a signs in,
+o makes the list writable for everyone, sN waits N seconds and b restarts in an
+orderly way. uWORD does it as an administrator that nobody asked, and xNAME
+installs from a program that is not driverctl. An
 expectation is a list of texts that the kernel log of a start has to contain,
 in this order. "!TEXT" must not appear. The power is cut when the last text
 appeared, or when the guest restarts.
@@ -22,20 +24,26 @@ from module_boot import FLAGS, ROOT
 import vm_preview
 from vm_process import vm_process
 
-FAULTS = {"good": 0, "crashes": 1, "hangs": 2, "later": 3, "fails": 4, "taken": 0, "foreign": 0}
+FAULTS = {"good": 0, "crashes": 1, "hangs": 2, "later": 3, "fails": 4, "taken": 0, "foreign": 0, "holder": 5}
 STARTS = "starting, installed by the owner"
 CRASHED = "The_computer_stopped_unexpectedly"
-# What the console does at each start, None if the system does not get that far.
+# What the console does at each start. Own drivers wait for the holder, so the
+# console always gets that far.
 CASES = {
     "restart": [
         ("igood itaken iforeign l b", ["installed-good", "refused-A_driver_of_anyOS", "refused-It_was_built_for_another",
                                        "list-good_waiting", "restart"]),
-        ("s2 l pgood b", [STARTS, "sees only its device", "list-good_running", r"printed-\d+_sees_only_its_device", "restart"]),
+        ("s2 l pgood b", ["holds a device", "sees only its device", "looked from a thread",
+                          "list-good_running", r"printed-\d+_sees_only_its_device", "restart"]),
         ("s2 l rgood l b", [STARTS, "list-good_running", "removed-good", "list-'", "restart"]),
         ("l", ["!" + STARTS, "list-'", "DONE"])],
+    "rights": [
+        ("xgood l igood xgood uilater urgood l", [
+            "stranger-refused-good", "list-'", "installed-good", "stranger-refused-good",
+            "refused-nobody_allowed_it", "kept-good", "list-good_waiting", "DONE"])],
     "crash": [
         ("igood icrashes b", ["installed-crashes", "restart"]),
-        (None, [STARTS, r"In the driver: crashes \+ 0x", "EXCEPTION"]),
+        ("s600", [STARTS, r"In the driver: crashes \+ 0x", "EXCEPTION"]),
         ("l b", ["!" + STARTS, "list-good_blocked_" + CRASHED + ".*crashes_blocked_" + CRASHED, "restart"]),
         ("igood l b", ["!" + STARTS, "installed-good", "list-crashes_blocked.*good_waiting", "restart"]),
         ("s2 l", [STARTS, "list-crashes_blocked.*good_running", "DONE"])],
@@ -65,22 +73,27 @@ def source():
 
 def build(work, output):
     root = work / "root"
-    for folder in ("mods", "System/bin", "System/etc", "System/Drivers/modules"):
+    for folder in ("mods", "System/bin", "System/etc", "System/users", "System/Drivers/modules"):
         (root / folder).mkdir(parents=True)
     kernel = source()
     for name, fault in FAULTS.items():
         subprocess.run(["clang", *FLAGS, "-I", ROOT / "drivers/module/include", f"-DFAULT={fault}",
                         f'-DANYOS_MODULE="{name}"', f'-DANYOS_KERNEL="{"0123" if name == "foreign" else kernel}"',
                         "-c", ROOT / "tests/drivers/own_driver.c", "-o", root / f"mods/{name}.mod"], check=True)
-    shutil.copy(root / "mods/taken.mod", root / "System/Drivers/modules")
-    subprocess.run(["clang", "--target=x86_64-unknown-none", "-nostdlib", "-static", "-fuse-ld=bfd", "-ffreestanding",
-                    "-fno-stack-protector", "-fno-pic", "-mno-red-zone", "-mgeneral-regs-only", "-O1", "-Wall", "-Wextra",
-                    "-Werror",
-                    "-Wl,-Ttext-segment=0x08000000,-z,noexecstack,--build-id=none",
-                    ROOT / "tests/drivers/own_console.c", "-o", root / "System/bin/textmode_console"], check=True)
+    for name in ("taken", "holder"):
+        shutil.copy(root / f"mods/{name}.mod", root / "System/Drivers/modules")
+    (root / "System/etc/modules.conf").write_text("holder\n")
+    (root / "System/users/passwd").write_text("root::0:0:Root:/\nadmin::1000:0:Local administrator:/\n")
+    (root / "System/users/group").write_text("root:0:root,admin\n")
+    for program, flags in {"textmode_console": [], "driverctl": ["-DDRIVERCTL"]}.items():
+        subprocess.run(["clang", "--target=x86_64-unknown-none", "-nostdlib", "-static", "-fuse-ld=bfd",
+                        "-ffreestanding", "-fno-stack-protector", "-fno-pic", "-mno-red-zone", "-mgeneral-regs-only",
+                        "-O1", "-Wall", "-Wextra", "-Werror", *flags,
+                        "-Wl,-Ttext-segment=0x08000000,-z,noexecstack,--build-id=none",
+                        ROOT / "tests/drivers/own_console.c", "-o", root / "System/bin" / program], check=True)
     images = {}
     for name, starts in CASES.items():
-        (root / "plan").write_text("".join(plan + "\n" for plan, _ in starts if plan))
+        (root / "plan").write_text("".join(plan + "\n" for plan, _ in starts))
         images[name] = work / f"{name}.img"
         subprocess.run([output / "buildsystem/mkimage", "--uefi", "--bootloader", output / "bootx64.efi",
                         "--kernel", output / "kernel/x86_64-anyos/release/anyos_kernel.elf", "--output", images[name],
@@ -106,7 +119,7 @@ def start(image, log, wanted, ovmf):
                "-display", "none", "-vga", "std", "-nic", "none", "-no-reboot", "-serial", f"file:{log.resolve()}",
                "-drive", f"if=pflash,readonly=on,format=raw,file={ovmf}",
                "-drive", f"if=none,id=os,format=raw,file={image}", "-device", "ide-hd,drive=os,bus=ide.0",
-               "-device", "edu"]
+               "-device", "edu", "-device", "edu", "-device", "qemu-xhci"]
     never = [w[1:] for w in wanted if w[0] == "!"]
     texts = [w for w in wanted if w[0] != "!"]
     restarts = wanted[-1] == "restart"
@@ -136,7 +149,7 @@ def main():
     parser.add_argument("--case", action="append", choices=CASES, default=[])
     parser.add_argument("--logs", type=Path, required=True)
     args = parser.parse_args()
-    os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "GPU/Own drivers")
+    os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "anyCode/Own drivers")
     args.logs.mkdir(parents=True, exist_ok=True)
     failed = False
     with tempfile.TemporaryDirectory(prefix="anyos-own-") as work:

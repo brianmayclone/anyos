@@ -32,17 +32,17 @@ pub(crate) fn diagnostic() -> Option<alloc::string::String> {
     Some(message)
 }
 
+/// The radio is not registered as a device of the system.
+pub(crate) fn owns(p: &crate::drivers::pci::PciDevice) -> bool {
+    p.vendor_id == 0x10ec && p.device_id == 0xb852 && p.class_code == 2 && p.subclass == 0x80
+}
+
 /// Bring up the firmware and digital MAC. RF transmission requires the
 /// board-specific calibration and channel configuration to succeed first.
 pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
     let Some(dev) = crate::drivers::pci::devices()
         .iter()
-        .find(|p| {
-            p.vendor_id == 0x10ec
-                && p.device_id == 0xb852
-                && p.class_code == 2
-                && p.subclass == 0x80
-        })
+        .find(|p| owns(p))
         .cloned()
     else {
         return;

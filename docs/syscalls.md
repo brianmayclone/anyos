@@ -459,9 +459,10 @@ The 40-byte buffer holds the lengths of name, file and reply room (u32 each),
 | `0x0719` | Length of the list: name, state, reason and `awake` if it prevents sleep, separated by tabs. For everybody |
 | `0x071A` | Length of the last lines that a driver printed: milliseconds and text, separated by a tab. For everybody |
 
-The first two need root or the approval `Action::OwnDrivers` of an
-administrator. `/System/bin/driverctl install FILE.mod`, `remove NAME` and
-`list` use them. See [own drivers](externe-treiber.md).
+Only `/System/bin/driverctl` may use the first two. Unless it runs as root, each
+change needs an approval of `Action::InstallDriver` or `Action::RemoveDriver`
+for the name of this driver, which an administrator confirms with a password.
+An approval is good for one change. See [own drivers](externe-treiber.md).
 
 ### Bluetooth on x86-64
 

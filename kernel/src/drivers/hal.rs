@@ -151,7 +151,7 @@ pub fn init() {
 /// Reserve a free PCI function without holding HAL across KDRV init or I/O.
 /// Callers exclude native probe candidates, including deferred workers.
 #[cfg(target_arch = "x86_64")]
-pub(super) struct LiveClaim((u8, u8, u8));
+pub(crate) struct LiveClaim((u8, u8, u8));
 
 #[cfg(target_arch = "x86_64")]
 impl LiveClaim {
@@ -166,6 +166,14 @@ impl LiveClaim {
         }
         registry.live_claims.push(key);
         Some(Self(key))
+    }
+
+    /// Reserved now, or served by a driver.
+    pub(crate) fn taken(pci: &PciDevice) -> bool {
+        let key = (pci.bus, pci.device, pci.function);
+        let hal = HAL.lock();
+        hal.as_ref().is_some_and(|r| r.live_claims.contains(&key) || r.devices.iter().any(|d|
+            d.pci.as_ref().is_some_and(|p| (p.bus, p.device, p.function) == key)))
     }
 
     pub(super) fn publish(self, driver: Box<dyn Driver>, pci: PciDevice) {

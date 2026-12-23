@@ -323,22 +323,26 @@ pub fn install(name: &str, file: &[u8]) -> Result<(), (i32, String)> {
         if !write(&path(name), file) {
             return Err(disk());
         }
-        drivers.retain(|d| d.entry.name != name);
+        let before = drivers.iter().position(|d| d.entry.name == name).map(|i| drivers.remove(i));
         let entry = Entry { name: name.into(), sum, state: State::On, why: String::new() };
         drivers.push(Driver { entry, started: false, skipped: String::new(), awake: !sleeps(file) });
-        if save(drivers) { Ok(()) } else { Err(disk()) }
+        if save(drivers) {
+            return Ok(());
+        }
+        // As on the disk. The start notices that the file is another one.
+        drivers.pop();
+        drivers.extend(before);
+        Err(disk())
     })
 }
 
 /// One that runs stays until the next start of the system.
 pub fn remove(name: &str) -> i32 {
     with(|drivers| {
-        let before = drivers.len();
-        drivers.retain(|d| d.entry.name != name);
-        if drivers.len() == before {
-            return ENOENT;
-        }
+        let Some(at) = drivers.iter().position(|d| d.entry.name == name) else { return ENOENT };
+        let driver = drivers.remove(at);
         if !save(drivers) {
+            drivers.insert(at, driver);
             return EIO;
         }
         let _ = vfs::delete(&path(name));

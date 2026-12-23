@@ -133,6 +133,11 @@ extern "C" fn anyos_pad_amd_platform() -> bool {
     crate::arch::x86::cpuid::vendor().starts_with(b"AuthenticAMD")
 }
 
+/// Touchpads hang on these. The driver registers one only once it works.
+pub(crate) fn owns(p: &pci::PciDevice) -> bool {
+    p.bus == 0 && designware::intel_i2c(p.vendor_id, p.device_id)
+}
+
 fn unclaimed_controller(slot: u8, function: u8) -> Option<pci::PciDevice> {
     let device = pci::devices().into_iter().find(|p| {
         p.bus == 0 && p.device == slot && p.function == function

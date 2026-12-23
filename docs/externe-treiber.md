@@ -65,14 +65,20 @@ driverctl log meintreiber
 driverctl remove meintreiber
 ```
 
-Das Installieren und Entfernen erlaubt ein Administrator mit seinem Passwort.
+Jede Installation und jedes Entfernen bestätigt ein Administrator mit seinem
+Passwort, auch wenn er selbst angemeldet ist. Die Frage nennt den Treiber und
+gilt nur für diese eine Änderung. Stellen kann sie nur
+`/System/bin/driverctl`. Nur root selbst wird nicht gefragt.
 Der Treiber startet ab dem nächsten Systemstart, nach allen Treibern von anyOS.
 
 - Er läuft nur auf dem Stand von anyOS, für den er erstellt wurde. Bei lokal
   geänderten Kernelquellen zählt auch deren Prüfsumme. Nach einem Update muss
   er neu erstellt und installiert werden.
-- Er sieht keine Geräte, die anyOS bereits benutzt, keine Grafikkarten und
-  keine Brücken. Namen vorhandener Treiber werden abgelehnt.
+- `ak_pci_at` zeigt ihm keine Geräte, die anyOS bereits benutzt. Festplatten-
+  und USB-Controller, Grafikkarten, Brücken und die Anschlüsse des Touchpads
+  bleiben immer verborgen. Das schützt vor Versehen, nicht vor Absicht: Ein
+  Treiber hat vollen Zugriff auf den Computer.
+- Namen vorhandener Treiber werden abgelehnt.
 - Ein neuer Treiber startet auf Probe. Die Probe endet 60 Sekunden nach der
   Anmeldung, ohne Anmeldung nach 10 Minuten, oder mit einem ordentlichen
   Ausschalten. Stürzt der Computer vorher ab oder geht der Strom weg, startet

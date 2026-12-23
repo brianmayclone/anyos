@@ -59,7 +59,7 @@ pub fn start(params: &str) {
             crate::serial_println!("Module: invalid name in modules.conf");
             continue;
         }
-        match read(name).and_then(|file| link(&file, |_| Ok(()))) {
+        match read(name).and_then(|file| link(&file, false, |_| Ok(()))) {
             Err(why) => crate::serial_println!("Module {}: {}", name, why),
             Ok(image) => live::start(name, image, false),
         }
@@ -108,8 +108,9 @@ fn unmap(base: u64, frames: &[PhysAddr]) {
     frames.iter().for_each(|&f| physical::free_frame(f));
 }
 
-/// Map, link and protect the image. `check` can still refuse it.
-fn link(file: &[u8], check: impl FnOnce(&Image) -> Result<(), String>) -> Result<Image, String> {
+/// Map, link and protect the image. `check` can still refuse it. A driver that
+/// the owner of the computer installed finds only free devices.
+fn link(file: &[u8], own: bool, check: impl FnOnce(&Image) -> Result<(), String>) -> Result<Image, String> {
     let module = Module::parse(file)?;
     let layout = module.layout;
     // Calls into the kernel have a range of 2 GiB, so the image shares the
@@ -132,7 +133,8 @@ fn link(file: &[u8], check: impl FnOnce(&Image) -> Result<(), String>) -> Result
     }
     let bytes = unsafe { core::slice::from_raw_parts_mut(base as *mut u8, layout.pages() * PAGE) };
     bytes.fill(0);
-    let image = module.link(bytes, base, &services::lookup).and_then(|()| {
+    let lookup = if own { services::lookup_own } else { services::lookup };
+    let image = module.link(bytes, base, &lookup).and_then(|()| {
         let text = |at: u64| {
             let text = bytes.get((at - base) as usize..).unwrap_or(&[]).split(|&b| b == 0).next();
             String::from_utf8_lossy(text.unwrap_or(&[])).into_owned()

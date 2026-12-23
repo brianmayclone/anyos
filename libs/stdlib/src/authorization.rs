@@ -12,8 +12,10 @@ pub enum Action {
     LinuxRepair = 4,
     LinuxRemoval = 5,
     WindowsRepair = 6,
-    /// Install and remove drivers that were built on this computer.
-    OwnDrivers = 7,
+    /// Install a driver that was built on this computer. It runs in the kernel,
+    /// so only driverctl may ask, and administrators are asked as well.
+    InstallDriver = 7,
+    RemoveDriver = 8,
 }
 
 const WAIT: u32 = 1;
@@ -31,11 +33,19 @@ impl Action {
 
     /// May block for user input. Call off the event thread in GUI clients.
     pub fn request(self) -> Result<Approval, &'static str> {
+        self.request_for("")
+    }
+
+    /// The prompt names the subject, and the approval holds for it alone.
+    pub fn request_for(self, subject: &str) -> Result<Approval, &'static str> {
+        let mut name = [0u8; 64];
+        let bytes = subject.as_bytes();
+        name.get_mut(..bytes.len()).ok_or("The name is too long.")?.copy_from_slice(bytes);
         if self.allowed() {
             return Ok(Approval(None, core::marker::PhantomData));
         }
         let guard = Approval(Some(self), core::marker::PhantomData);
-        let mut state = call(1, self as u32, 0);
+        let mut state = call(1, self as u32, name.as_ptr() as u64);
         let start = crate::sys::uptime_ms();
         while state == WAIT && crate::sys::uptime_ms().wrapping_sub(start) < 91_000 {
             crate::process::sleep(100);
@@ -67,6 +77,7 @@ pub struct Prompt {
     pub action: Action,
     pub requester: u32,
     pub system_image: u32,
+    subject: [u8; 64],
 }
 
 impl Prompt {
@@ -82,15 +93,25 @@ impl Prompt {
             4 => Action::LinuxRepair,
             5 => Action::LinuxRemoval,
             6 => Action::WindowsRepair,
-            7 => Action::OwnDrivers,
+            7 => Action::InstallDriver,
+            8 => Action::RemoveDriver,
             _ => return None,
         };
+        let mut subject = [0u8; 64];
+        call(7, data[0], subject.as_mut_ptr() as u64);
         Some(Self {
             id: data[0],
             action,
             requester: data[2],
             system_image: data[3],
+            subject,
         })
+    }
+
+    /// What the question is about, checked by the kernel.
+    pub fn subject(&self) -> &str {
+        let end = self.subject.iter().position(|&b| b == 0).unwrap_or(64);
+        core::str::from_utf8(&self.subject[..end]).unwrap_or("")
     }
 
     pub fn cancel(self) {

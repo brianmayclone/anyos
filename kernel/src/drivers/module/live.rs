@@ -191,14 +191,12 @@ fn init(module: usize) {
     // SAFETY: entries are never freed.
     let module = unsafe { &*(module as *const Loaded) };
     let init: extern "C" fn() -> i32 = unsafe { core::mem::transmute(module.image.init) };
-    let tid = scheduler::current_tid();
     if module.own {
-        CAREFUL.lock().push(tid);
+        settle();
         let hidden = pci::devices().iter().filter(|d| occupied(d)).count();
         crate::serial_println!("Module {}: cannot see {} devices that anyOS uses", module.name, hidden);
     }
     let result = init();
-    CAREFUL.lock().retain(|&t| t != tid);
     crate::serial_println!("Module: started, result {}", result);
     match result {
         0 => module.set(State::Running, String::new()),
@@ -206,20 +204,39 @@ fn init(module: usize) {
     }
 }
 
-/// Threads in which own drivers look for their devices.
-static CAREFUL: Spinlock<Vec<u32>> = Spinlock::new(Vec::new());
-
-/// Whether to hide the device from the running thread. An own driver must not
-/// take over the disk or the screen by mistake.
-pub(super) fn hidden(device: &pci::PciDevice) -> bool {
-    let tid = scheduler::current_tid();
-    let careful = CAREFUL.lock().contains(&tid);
-    careful && occupied(device)
+/// The drivers of anyOS choose their devices first, also those that take long.
+fn settle() {
+    for _ in 0..600 {
+        if !LOADED.lock().iter().any(|m| !m.own && m.state() == State::Starting) {
+            return;
+        }
+        services::ak_sleep_us(50_000);
+    }
 }
-/// It has a driver, or it is a display or a bridge.
-fn occupied(device: &pci::PciDevice) -> bool {
-    let at = |d: &pci::PciDevice| (d.bus, d.device, d.function);
-    matches!(device.class_code, 3 | 6) || crate::drivers::hal::bound_pci_devices().iter().any(|d| at(d) == at(device))
+
+/// Whether an own driver must not find this device. Not all drivers of anyOS
+/// register theirs, so whole classes are left out. This prevents mistakes. It
+/// cannot stop a driver on purpose, which may do everything.
+pub(super) fn occupied(device: &pci::PciDevice) -> bool {
+    use crate::drivers::{hal, input::i2c_hid, network::rtw89, nt, smbus};
+    // Its driver may look again after it has set up the device.
+    if services::power::touched_by_own((device.bus, device.device, device.function)) {
+        return false;
+    }
+    let class = match (device.class_code, device.subclass) {
+        // Disks, displays and bridges.
+        (1 | 3 | 6, _) => true,
+        // USB, with the keyboard and the mouse.
+        (0x0c, 0x03) => true,
+        _ => false,
+    };
+    class
+        || hal::LiveClaim::taken(device)
+        || services::power::touched((device.bus, device.device, device.function))
+        || nt::claims(device)
+        || i2c_hid::owns(device)
+        || rtw89::owns(device)
+        || smbus::owns(device)
 }
 
 /// Start a driver of the owner, which was checked before.
@@ -326,7 +343,7 @@ fn link_and_start(name: &str, file: &[u8], own: bool) -> i32 {
         kernel if kernel != source => Err(format!("was built for kernel {kernel}, this is {source}")),
         _ => Ok(()),
     };
-    match super::link(file, check) {
+    match super::link(file, own, check) {
         Ok(image) => {
             start(name, image, own);
             0

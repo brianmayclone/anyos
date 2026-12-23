@@ -45,6 +45,27 @@ exports! {
 pub fn lookup(name: &str) -> Option<u64> {
     EXPORTS.iter().find(|e| e.0 == name).map(|e| e.1 as u64)
 }
+/// The same for a driver that the owner of the computer installed. It gets its
+/// own way to devices, whatever thread it asks from.
+pub fn lookup_own(name: &str) -> Option<u64> {
+    match name {
+        "ak_pci_at" => Some(own_pci_at as *const () as u64),
+        "ak_pci_bars" => Some(own_pci_bars as *const () as u64),
+        "ak_pci_write" => Some(own_pci_write as *const () as u64),
+        _ => lookup(name),
+    }
+}
+unsafe extern "C" fn own_pci_at(index: u32, out: *mut Pci) -> i32 {
+    pci_at(index, out, |d| !super::live::occupied(d))
+}
+unsafe extern "C" fn own_pci_bars(p: *mut Pci) {
+    power::touch_own(((*p).bus, (*p).slot, (*p).function));
+    ak_pci_bars(p);
+}
+unsafe extern "C" fn own_pci_write(p: *const Pci, offset: u32, width: u32, value: u32) -> i32 {
+    power::touch_own(((*p).bus, (*p).slot, (*p).function));
+    ak_pci_write(p, offset, width, value)
+}
 
 /// What modules hold at the moment, all together.
 pub(super) const HELD: [&str; 4] = ["memory blocks", "pages", "mappings", "semaphores"];
@@ -387,8 +408,11 @@ impl Pci {
 }
 
 unsafe extern "C" fn ak_pci_at(index: u32, out: *mut Pci) -> i32 {
+    pci_at(index, out, |_| true)
+}
+unsafe fn pci_at(index: u32, out: *mut Pci, visible: impl Fn(&pci::PciDevice) -> bool) -> i32 {
     let devices = pci::devices();
-    let Some(d) = devices.iter().filter(|d| !super::live::hidden(d)).nth(index as usize) else { return 0 };
+    let Some(d) = devices.iter().filter(|d| visible(d)).nth(index as usize) else { return 0 };
     let mut p = Pci {
         bus: d.bus,
         slot: d.device,
@@ -656,6 +680,19 @@ pub(crate) mod power {
     }
     pub(crate) fn touched(at: (u8, u8, u8)) -> bool {
         TOUCHED.lock().contains(&at)
+    }
+
+    /// Those that a driver of the owner has set up. They stay until the next
+    /// start, like these drivers.
+    static OWN: Spinlock<Vec<(u8, u8, u8)>> = Spinlock::new(Vec::new());
+    pub(super) fn touch_own(at: (u8, u8, u8)) {
+        let mut own = OWN.lock();
+        if !own.contains(&at) {
+            own.push(at);
+        }
+    }
+    pub(in crate::drivers::module) fn touched_by_own(at: (u8, u8, u8)) -> bool {
+        OWN.lock().contains(&at)
     }
 
     pub(in crate::drivers::module) fn all_touched() -> Vec<(u8, u8, u8)> {

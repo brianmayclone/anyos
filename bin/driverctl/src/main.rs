@@ -95,7 +95,7 @@ fn open(file: &str) -> Option<(&str, Vec<u8>)> {
 
 fn install(file: &str) -> bool {
     let Some((name, data)) = open(file) else { return false };
-    let Some(_approval) = approval() else { return false };
+    let Some(_approval) = approval(Action::InstallDriver, name) else { return false };
     if let Err((code, why)) = sys::install_own_driver(name, &data) {
         if why.is_empty() {
             return fail("The driver was not installed.", code);
@@ -110,9 +110,9 @@ fn install(file: &str) -> bool {
     true
 }
 
-/// Asks for the password of an administrator if this user is none.
-fn approval() -> Option<anyos_std::authorization::Approval> {
-    match Action::OwnDrivers.request() {
+/// An administrator confirms every change with the password.
+fn approval(action: Action, name: &str) -> Option<anyos_std::authorization::Approval> {
+    match action.request_for(name) {
         Ok(approval) => Some(approval),
         Err(_) => {
             println!("error: Nothing was changed. An administrator has to allow it.");
@@ -122,7 +122,7 @@ fn approval() -> Option<anyos_std::authorization::Approval> {
 }
 
 fn remove(name: &str) -> bool {
-    let Some(_approval) = approval() else { return false };
+    let Some(_approval) = approval(Action::RemoveDriver, name) else { return false };
     match sys::remove_own_driver(name) {
         0 => {
             println!("{} is removed. If it runs, it stops with the next start of this computer.", name);
