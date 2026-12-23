@@ -14,6 +14,8 @@ from overlay_files import inject_esp_kernel
 from run import check
 
 GUEST = "/System/var/lxe/rootfs/opt/mxe"
+NATIVE = "/Users/Shared/mxe"
+ACCESS = "/tmp/mxe-access"
 
 # Shell commands for programs that --program may supply, and their output.
 WORK = {
@@ -27,6 +29,11 @@ WORK = {
     "bat": [("mac bat -pp /etc/passwd | cut -d: -f1-6 | head -1", "root:x:0:0:root:/root")],
     "gh": [("mac gh --version | cut -c1-10 | head -1", "gh version")],
 }
+# Each side looks for a file in vain before the other one creates it.
+SHARED = """case $1 in
+put) printf new > /opt/mxe/$2;; has) [ "$(cat /opt/mxe/$2)" = new ];; lacks) [ ! -e /opt/mxe/$2 ];;
+esac && echo "$1: 1 checks, 0 failures" || echo "$1: 1 checks, 1 failures"
+"""
 HEADER = """cd /opt/mxe
 mac() { name=$1; shift; timeout 25 bin/mxe-host --argv0 "$name" "/opt/mxe/$name" "$@"; }
 """
@@ -38,6 +45,7 @@ def main():
     cli.add_argument("--tests", type=Path, required=True, help="output directory of tests/mxe/build.sh")
     cli.add_argument("--base", type=Path, default=ROOT / "current", help="published LXE baseline")
     cli.add_argument("--program", action="append", default=[], metavar="NAME=FILE")
+    cli.add_argument("--command", type=Path, help="mxe command of anyOS: also run programs as an own process type")
     args = cli.parse_args()
     programs = dict(item.split("=", 1) for item in args.program)
     check(set(programs) <= set(WORK), f"known programs are {', '.join(WORK)}")
@@ -48,6 +56,13 @@ def main():
     files = [(args.host.resolve(strict=True), f"{GUEST}/bin/mxe-host")]
     files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("abi-chained", "abi-opcodes")]
     files += [(Path(path).resolve(strict=True), f"{GUEST}/{name}") for name, path in programs.items()]
+    if args.command:
+        files += [(args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"),
+                  (args.command.resolve(strict=True), "/System/bin/mxe")]
+        files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("abi-chained", "access")]
+        shared = args.output / "shared.sh"
+        shared.write_text(SHARED)
+        files.append((shared, f"{GUEST}/shared.sh"))
     checks = [(f"mac {name} | grep -i -e checks -e fail", "141 checks, 0 failures") for name in ("abi-chained", "abi-opcodes")]
     checks += [item for name in programs for item in WORK[name]]
     # One script in the guest: typed commands are slow and lose quotes.
@@ -64,6 +79,22 @@ def main():
     failures = []
     with boot(args, disk, fresh=True) as guest:
         out = guest.command("lxe run /bin/sh /opt/mxe/run.sh", 240).decode(errors="replace")
+        native = {}
+        if args.command:
+            for command in (f"mxe run {NATIVE}/access prepare {ACCESS}", f"chmod 0xF00 {ACCESS}/secret",
+                            f"chmod 0xF00 {ACCESS}/closed", f"mxe run {NATIVE}/access check {ACCESS}",
+                            f"mxe run {NATIVE}/access lacks {GUEST}/a",
+                            "lxe run /bin/sh /opt/mxe/shared.sh put a",
+                            f"mxe run {NATIVE}/access has {GUEST}/a",
+                            "lxe run /bin/sh /opt/mxe/shared.sh lacks b",
+                            f"mxe run {NATIVE}/access put {GUEST}/b",
+                            "lxe run /bin/sh /opt/mxe/shared.sh has b",
+                            f"mxe run {NATIVE}/abi-chained"):
+                start = guest.log.stat().st_size
+                try:
+                    native[command] = guest.command(command, 40).decode(errors="replace")
+                except (RuntimeError, AssertionError, TimeoutError, SystemExit) as error:
+                    native[command] = f"{guest.log.read_bytes()[start:].decode(errors='replace')}\n{error}"
     check("MXE-DONE" in out, f"the guest script did not finish, see {guest.log}")
     for n, (command, wanted) in enumerate(checks):
         text = out.partition(f"MXE-BEGIN {n}\n")[2].partition(f"MXE-END {n}\n")[0]
@@ -71,6 +102,13 @@ def main():
         lines = [line.strip() for line in text.splitlines() if not re.match(r"\s*(\[(\d+\] |cursor-hb)|GPU-|MGMT-)", line)]
         good = wanted in lines
         print("PASS" if good else "FAIL", command, "" if good else lines[-6:], flush=True)
+        if not good:
+            failures.append(command)
+    for command, text in native.items():
+        lines = [line.strip() for line in text.splitlines()]
+        found = [line for line in lines if re.search(r"\d+ failures$", line) or line.startswith(("FAIL", "mxe:"))]
+        good = command.startswith("chmod") or any(re.search(r"\d checks, 0 failures$", line) for line in lines)
+        print("PASS" if good else "FAIL", command, found, flush=True)
         if not good:
             failures.append(command)
     check(not failures, f"failed: {', '.join(failures)}")

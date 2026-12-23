@@ -1193,6 +1193,35 @@ pub fn sys_axe_window(input: u32, frames: u32, id: u64, notices: u64) -> u32 {
     ).unwrap_or(u32::MAX)
 }
 
+/// Start a macOS program in the MXE host. Both blocks hold strings that end
+/// with NUL: the host's arguments (program first) and its environment.
+pub fn sys_mxe_spawn(args_ptr: u64, args_len: u64, env_ptr: u64, env_len: u64) -> u32 {
+    let strings = |ptr, len: u64, max: usize| -> Option<alloc::vec::Vec<alloc::string::String>> {
+        if len == 0 {
+            return Some(alloc::vec::Vec::new());
+        }
+        let bytes = copy_user_bytes(ptr, usize::try_from(len).ok()?, max)?;
+        let text = core::str::from_utf8(&bytes).ok()?.strip_suffix('\0')?;
+        let list: alloc::vec::Vec<_> = text.split('\0').map(alloc::string::String::from).collect();
+        (list.len() <= 1024).then_some(list)
+    };
+    let (Some(args), Some(env)) = (strings(args_ptr, args_len, 64 << 10), strings(env_ptr, env_len, 32 << 10)) else {
+        return u32::MAX;
+    };
+    let stdio = crate::task::loader::SpawnStdio {
+        stdout_pipe: crate::task::scheduler::current_thread_stdout_pipe(),
+        stdin_pipe: crate::task::scheduler::current_thread_stdin_pipe(),
+        pty_id: crate::task::scheduler::current_thread_pty_id(),
+    };
+    match crate::task::loader::spawn_mac(args, env, stdio) {
+        Ok(tid) => tid,
+        Err(e) => {
+            crate::serial_verbose_println!("sys_mxe_spawn: {}", e);
+            u32::MAX
+        }
+    }
+}
+
 /// sys_wxe_spawn - Spawn a Windows x86_64 process through wxe.
 /// arg1=path_ptr, arg2=args_ptr (0=none). Returns TID or u32::MAX on error.
 pub fn sys_wxe_spawn(path_ptr: u64, args_ptr: u64) -> u32 {
@@ -1523,7 +1552,7 @@ pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
         .unwrap_or(snap.name.len());
     let parent_name = core::str::from_utf8(&snap.name[..name_len]).unwrap_or("?");
 
-    let child_priority = if snap.abi == crate::task::abi::AbiPersonality::LinuxX86_64 {
+    let child_priority = if snap.abi.is_linux64() {
         snap.priority.min(crate::task::abi::LINUX_MAX_USER_PRIORITY)
     } else {
         snap.priority
@@ -1583,7 +1612,7 @@ pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
         Some(snap.linux_fs_gid),
     );
     scheduler::set_thread_abi(child_tid, snap.abi);
-    if snap.abi == crate::task::abi::AbiPersonality::LinuxX86_64 {
+    if snap.abi.is_linux64() {
         scheduler::set_thread_linux_fs_base(child_tid, snap.linux_fs_base);
         scheduler::set_linux_identity(child_tid, snap.linux_identity);
     }

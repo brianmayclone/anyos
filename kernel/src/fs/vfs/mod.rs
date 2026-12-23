@@ -3,6 +3,7 @@
 
 mod cache;
 mod protected;
+pub(crate) mod foreign;
 pub(crate) use protected::system_image;
 mod esp;
 pub(crate) mod file_bind;
@@ -2696,6 +2697,7 @@ fn open_routed(
         route.backing(path)?
     };
     if flags.write || flags.create || flags.truncate || flags.append { protected::change(path)?; }
+    foreign::open(path, flags)?;
     let slot = links::following(path, |target| {
         let slot = open_backing(target, flags, mode, required)?;
         if target != path {
@@ -5449,6 +5451,7 @@ pub fn read_dir(path: &str) -> Result<Vec<DirEntry>, FsError> {
         return volume.readdir(rel);
     }
     let path = route.backing(path)?;
+    foreign::read(path)?;
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::read_dir(&driver, rel);
     }
@@ -5755,6 +5758,7 @@ pub fn read_file_to_vec(path: &str) -> Result<Vec<u8>, FsError> {
         return volume.node(rel)?.read_all();
     }
     let path = route.backing(path)?;
+    foreign::read(path)?;
     if let Some((driver, rel)) = esp::volume(path) {
         return esp::read_all(&driver, rel);
     }
@@ -5919,6 +5923,7 @@ pub fn delete(path: &str) -> Result<(), FsError> {
     }
     let path = route.writable(path)?;
     protected::change(path)?;
+    foreign::delete(path)?;
     let _change = file_bind::changing(path, None)?;
     if let Some((driver, rel)) = esp::volume(path) {
         return driver.lock().delete(rel);
@@ -6052,6 +6057,7 @@ pub fn rename(old_path: &str, new_path: &str) -> Result<(), FsError> {
     };
     protected::change(old_path)?;
     protected::change(new_path)?;
+    foreign::rename(old_path, new_path)?;
     let _change = file_bind::changing(old_path, Some(new_path))?;
     if esp::rename(old_path, new_path)?.is_some() {
         return Ok(());
@@ -6189,6 +6195,7 @@ pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsErr
     }
     let path = route.writable(path)?;
     protected::change(path)?;
+    foreign::create(path)?;
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -6859,6 +6866,7 @@ pub fn truncate_to(path: &str, new_size: u64) -> Result<(), FsError> {
     }
     let path = route.writable(path)?;
     protected::change(path)?;
+    foreign::modify(path)?;
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -7708,6 +7716,7 @@ pub fn create_symlink(link_path: &str, target: &str) -> Result<(), FsError> {
     }
     let link_path = route.writable(link_path)?;
     protected::change(link_path)?;
+    foreign::create(link_path)?;
     if esp::volume(link_path).is_some() {
         return Err(FsError::PermissionDenied);
     }
@@ -8093,6 +8102,7 @@ pub(crate) fn set_times(
     }
     let path = route.writable(path)?;
     protected::change(path)?;
+    foreign::set_times(path)?;
     if esp::volume(path).is_some() {
         return Err(FsError::NotSupported);
     }
@@ -8135,6 +8145,7 @@ pub fn set_mode(path: &str, mode: u16) -> Result<(), FsError> {
     }
     let path = route.writable(path)?;
     protected::change(path)?;
+    foreign::set_mode(path)?;
     links::following(path, |path| {
         set_stored_mode(path, mode)?;
         let mut vfs = vfs_lock();
@@ -8209,6 +8220,7 @@ pub fn set_owner(path: &str, uid: u16, gid: u16) -> Result<(), FsError> {
     }
     let path = route.writable(path)?;
     protected::change(path)?;
+    foreign::set_owner(path, uid, gid)?;
     if esp::volume(path).is_some() {
         return Err(FsError::PermissionDenied);
     }

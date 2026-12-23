@@ -312,7 +312,7 @@ fn deliver_linux_fault(
     if frame.cs == 0x1b && scheduler::current_thread_abi() == AbiPersonality::LinuxI386 {
         return i386::synchronous_fault(frame, sig, fault);
     }
-    if frame.cs != 0x2b || scheduler::current_thread_abi() != AbiPersonality::LinuxX86_64 {
+    if frame.cs != 0x2b || !scheduler::current_thread_abi().is_linux64() {
         return false;
     }
     let blocked = scheduler::current_signal_get_blocked();

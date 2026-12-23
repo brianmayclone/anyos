@@ -166,6 +166,9 @@ fn address(p: u64, n: u64, bind: bool) -> Result<(Address<'static>, Vec<u8>), i3
     if bind && (crate::fs::vfs::lstat(&absolute).is_ok() || fifo::metadata(&absolute).is_some()) {
         return Err(98);
     }
+    if bind {
+        crate::fs::vfs::foreign::create(&absolute).map_err(fs_errno)?;
+    }
     let key = Address::filesystem(&absolute).ok_or(ENOENT)?;
     if bind {
         linux_resolve_cache_invalidate_path(&absolute);

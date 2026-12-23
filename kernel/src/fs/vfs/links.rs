@@ -98,6 +98,7 @@ pub(crate) fn create(old: &str, new: &str) -> Result<(), FsError> {
     }
     protected::change(old)?;
     protected::change(new)?;
+    super::foreign::link(old, new)?;
     if esp::volume(old).is_some() || esp::volume(new).is_some() {
         return Err(FsError::NotSupported);
     }

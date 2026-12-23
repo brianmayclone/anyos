@@ -705,7 +705,7 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio, false, None, None)
+    load_and_run_with_args_x86_64(path, name, args, stdio, false, None, None, None)
 }
 
 #[path = "android.rs"]
@@ -728,9 +728,39 @@ pub(crate) fn spawn_android(
         return Err("AXE: invalid system image");
     }
     #[cfg(target_arch = "x86_64")]
-    return load_and_run_with_args_x86_64(path, name, args, stdio, true, package, files);
+    return load_and_run_with_args_x86_64(path, name, args, stdio, true, package, files, None);
     #[cfg(not(target_arch = "x86_64"))]
     Err("AXE: x86-64 required")
+}
+
+pub(crate) const MXE_HOST: &str = "/System/mxe/bin/mxe-host";
+
+/// Arguments and environment of a program in the MXE host.
+struct MacStart {
+    argv: Vec<alloc::string::String>,
+    envp: Vec<alloc::string::String>,
+}
+
+/// Start the MXE host. It maps the macOS program itself, in user space.
+pub(crate) fn spawn_mac(
+    args: Vec<alloc::string::String>, envp: Vec<alloc::string::String>, stdio: super::SpawnStdio,
+) -> Result<u32, &'static str> {
+    let program = args.first().ok_or("MXE: no program")?;
+    let name = alloc::string::String::from(program.rsplit('/').next().unwrap_or("mxe"));
+    if !crate::fs::vfs::tmpfs::native_path(MXE_HOST) {
+        return Err("MXE: invalid host");
+    }
+    let mut argv = alloc::vec!["mxe-host".into()];
+    argv.extend(args);
+    #[cfg(target_arch = "x86_64")]
+    return load_and_run_with_args_x86_64(
+        MXE_HOST, &name, "", stdio, false, None, None, Some(MacStart { argv, envp }),
+    );
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = (name, argv, envp, stdio);
+        Err("MXE: x86-64 required")
+    }
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -742,9 +772,12 @@ fn load_and_run_with_args_x86_64(
     android: bool,
     package: Option<(&str, u32, u32)>,
     files: Option<crate::task::scheduler::InheritedFiles>,
+    mac: Option<MacStart>,
 ) -> Result<u32, &'static str> {
-    let linux_rootfs = if android { AXE_ROOT.into() } else { lxe_rootfs_for_binary(path) };
-    let load_path = match lxe_resolve_rootfs_path(&linux_rootfs, path) {
+    let is_mac = mac.is_some();
+    let linux_rootfs = if is_mac { "".into() } else if android { AXE_ROOT.into() } else { lxe_rootfs_for_binary(path) };
+    let resolved = if is_mac { Ok(path.into()) } else { lxe_resolve_rootfs_path(&linux_rootfs, path) };
+    let load_path = match resolved {
         Ok(path) => path,
         Err(err) => {
             crate::serial_verbose_println!(
@@ -779,8 +812,11 @@ fn load_and_run_with_args_x86_64(
     // LXE launches via an anyOS path. Give Linux argv[0] the path visible
     // inside its rootfs so re-exec does not translate the prefix twice.
     let argv0 = path.strip_prefix(&linux_rootfs).filter(|p| p.starts_with('/')).unwrap_or(path);
-    let argv = build_spawn_argv(argv0, args);
-    let envp = if android {
+    let (argv, mac_env) = match mac {
+        Some(start) => (start.argv, Some(start.envp)),
+        None => (build_spawn_argv(argv0, args), None),
+    };
+    let envp = if let Some(env) = mac_env { env } else if android {
         let mut env = alloc::vec!["ANDROID_ROOT=/system".into(), "ANDROID_DATA=/data".into(),
             "PATH=/system/bin".into(), "AXE=1".into()];
         if files.is_some() {
@@ -795,7 +831,9 @@ fn load_and_run_with_args_x86_64(
         }
         env
     } else { default_envp() };
-    let abi = if android {
+    let abi = if is_mac {
+        crate::task::abi::AbiPersonality::MacX86_64
+    } else if android {
         crate::task::abi::AbiPersonality::AndroidX86_64
     } else if elf_class(data.prefix()) == ELFCLASS32 {
         crate::task::abi::AbiPersonality::LinuxI386
@@ -852,7 +890,10 @@ fn load_and_run_with_args_x86_64(
     crate::task::scheduler::set_thread_linux_rootfs(tid, &linux_rootfs);
     let exe = load_path.strip_prefix(&linux_rootfs).unwrap_or(&load_path);
     crate::task::scheduler::set_thread_linux_exe(tid, alloc::sync::Arc::from(exe));
-    crate::task::scheduler::set_thread_cwd(tid, "/");
+    let mut cwd = [0u8; 512];
+    let len = if is_mac { crate::task::scheduler::current_thread_cwd(&mut cwd) } else { 0 };
+    let cwd = core::str::from_utf8(&cwd[..len]).ok().filter(|dir| dir.starts_with('/')).unwrap_or("/");
+    crate::task::scheduler::set_thread_cwd(tid, cwd);
     if result.user_pages > 0 {
         crate::task::scheduler::adjust_thread_user_pages(tid, result.user_pages as i32);
     }
@@ -895,7 +936,7 @@ fn load_and_run_with_args_x86_64(
 
     // Linux userspace probes terminal state very early (isatty/ioctl TCGETS).
     // Attach PTY stdio before wake so bash/readline never observes legacy fds.
-    if !android {
+    if !android && !is_mac {
         super::inherit_environment(pd_phys);
     }
     super::apply_spawn_stdio(tid, stdio);
@@ -953,8 +994,14 @@ pub fn exec_current_linux_process(
         None => return "lxe execve: failed to create page directory",
     };
 
-    let linux_rootfs = LXE_ROOTFS;
-    let abi = if elf_class(data.prefix()) == ELFCLASS32 {
+    let is_mac = crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::MacX86_64;
+    if is_mac && load_path != MXE_HOST {
+        return "MXE: only the host can be started";
+    }
+    let linux_rootfs = if is_mac { "" } else { LXE_ROOTFS };
+    let abi = if is_mac {
+        crate::task::abi::AbiPersonality::MacX86_64
+    } else if elf_class(data.prefix()) == ELFCLASS32 {
         crate::task::abi::AbiPersonality::LinuxI386
     } else {
         crate::task::abi::AbiPersonality::LinuxX86_64

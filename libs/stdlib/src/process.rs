@@ -374,6 +374,31 @@ fn spawn_elf(call: u32, path: &str, args: &str, input: u32, output: u32) -> u32 
     )
 }
 
+/// Start a macOS program in the MXE host with the working directory and the
+/// terminal or pipes of this program. `args` holds the program path, then its
+/// arguments. `env` holds NAME=VALUE entries. Returns the TID or u32::MAX.
+pub fn mxe_spawn(args: &[&str], env: &[&str]) -> u32 {
+    let block = |list: &[&str]| {
+        let mut bytes = alloc::vec::Vec::new();
+        for text in list {
+            if text.contains('\0') {
+                return None;
+            }
+            bytes.extend_from_slice(text.as_bytes());
+            bytes.push(0);
+        }
+        Some(bytes)
+    };
+    let (Some(args), Some(env)) = (block(args), block(env)) else { return u32::MAX };
+    syscall4(
+        SYS_MXE_SPAWN,
+        args.as_ptr() as u64,
+        args.len() as u64,
+        env.as_ptr() as u64,
+        env.len() as u64,
+    )
+}
+
 /// Spawn a Windows x86_64 PE through wxe.
 pub fn wxe_spawn(path: &str, args: &str) -> u32 {
     let mut path_buf = [0u8; 257];

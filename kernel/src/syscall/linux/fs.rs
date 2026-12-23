@@ -540,11 +540,7 @@ pub(super) fn linux_stat_translated(path: &str, stat_ptr: u64, nofollow: bool) -
                     _ => 0,
                 }
             };
-            let uid = if st.uid == 0 {
-                handlers::sys_getuid()
-            } else {
-                st.uid as u32
-            };
+            let uid = visible_owner(st.uid);
             if matches!(type_val, 0 | 2) && crate::fs::vfs::tmpfs::node(&path)
                 .is_some_and(|node| tmpfs_stat(&node, stat_ptr, false)) { return 0; }
             let (dev, ino) = linux_stat_identity(&path);
@@ -799,11 +795,7 @@ pub(super) fn linux_statx_translated(path: &str, statx_ptr: u64, nofollow: bool)
                     _ => 0,
                 }
             };
-            let uid = if st.uid == 0 {
-                handlers::sys_getuid()
-            } else {
-                st.uid as u32
-            };
+            let uid = visible_owner(st.uid);
             if matches!(type_val, 0 | 2) && crate::fs::vfs::tmpfs::node(&path)
                 .is_some_and(|node| tmpfs_stat(&node, statx_ptr, true)) { return 0; }
             let (dev, ino) = linux_stat_identity(&path);
@@ -1420,6 +1412,13 @@ pub(super) fn linux_unlink_translated(path: &str, remove_dir: bool) -> u64 {
     ret
 }
 
+/// System files of the Linux root appear to belong to the caller. macOS
+/// programs see the native tree with its real owners.
+pub(super) fn visible_owner(uid: u16) -> u32 {
+    let mac = crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::MacX86_64;
+    if uid == 0 && !mac { handlers::sys_getuid() } else { uid as u32 }
+}
+
 fn linux_is_protected_rootfs_path(path: &str) -> bool {
     let rootfs = current_linux_rootfs();
     let normalized = crate::fs::path::normalize(path);
@@ -1430,6 +1429,9 @@ fn linux_is_protected_rootfs_path(path: &str) -> bool {
         return false;
     }
     let rel = &normalized[rootfs.len() + 1..];
+    if rel.is_empty() {
+        return true;
+    }
     if rel.contains('/') {
         return false;
     }

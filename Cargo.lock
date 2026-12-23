@@ -2509,6 +2509,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mxe"
+version = "0.1.0"
+dependencies = [
+ "anyos_std",
+]
+
+[[package]]
 name = "nano"
 version = "0.1.0"
 dependencies = [

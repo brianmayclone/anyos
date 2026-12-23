@@ -199,6 +199,7 @@ pub(crate) fn dispatch_inner(
         SYS_AXE_SPAWN => handlers::sys_axe_spawn(arg1, arg2, arg3 as u32, arg4 as u32),
         SYS_LXE_SPAWN => handlers::sys_lxe_spawn(arg1, arg2),
         SYS_WXE_SPAWN => handlers::sys_wxe_spawn(arg1, arg2),
+        SYS_MXE_SPAWN => handlers::sys_mxe_spawn(arg1, arg2, arg3, arg4),
         SYS_DETACH => handlers::sys_detach(arg1 as u32),
         SYS_EXEC => handlers::sys_exec(arg1, arg2),
         SYS_GETARGS => handlers::sys_getargs(arg1, arg2 as u32),
@@ -764,6 +765,10 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
         let abi = crate::task::scheduler::current_thread_abi();
         if abi == crate::task::abi::AbiPersonality::AndroidX86_64 {
             return linux::dispatch_android(regs);
+        }
+        if abi == crate::task::abi::AbiPersonality::MacX86_64 {
+            let result = linux::dispatch_mac(regs);
+            return handlers::deliver_pending_signal_linux64(regs, result);
         }
         if abi == crate::task::abi::AbiPersonality::LinuxI386 {
             // A far transfer to user code64 must not enter native dispatch.

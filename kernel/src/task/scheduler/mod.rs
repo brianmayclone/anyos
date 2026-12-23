@@ -295,7 +295,7 @@ static PER_CPU_LAST_SYSCALL_ABI: [AtomicU32; MAX_CPUS] = {
 };
 
 /// ABI personality of the thread currently running on each CPU, stored as an
-/// `AbiPersonality::event_tag()` (0=AnyOs, 1=LinuxX86_64, 2=WindowsX86_64, 3=WindowsI386, 4=LinuxI386, 5=AndroidX86_64).
+/// `AbiPersonality::event_tag()` (0=AnyOs, 1=LinuxX86_64, 2=WindowsX86_64, 3=WindowsI386, 4=LinuxI386, 5=AndroidX86_64, 6=MacX86_64).
 ///
 /// Lock-free mirror of the running thread's `abi`, updated by
 /// `update_per_cpu_name` at every context switch — the abi is a *required*

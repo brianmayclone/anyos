@@ -18,7 +18,7 @@ mod anyos;
 mod elf;
 mod image;
 mod linux;
-pub(crate) use linux::spawn_android;
+pub(crate) use linux::{spawn_android, spawn_mac, MXE_HOST};
 mod windows;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use windows::inspection_image as windows_inspection_image;

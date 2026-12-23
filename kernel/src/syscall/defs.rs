@@ -374,6 +374,9 @@ pub const SYS_AXE_ACTIVITY: u32 = 716;
 pub const SYS_AXE_WINDOW: u32 = 717;
 pub const SYS_LXE_UNIX: u32 = 712;
 
+// mxe - macOS Extensibility Experience
+pub const SYS_MXE_SPAWN: u32 = 727;
+
 // wxe - Windows Experience Extension
 pub const SYS_WXE_SPAWN: u32 = 711;
 

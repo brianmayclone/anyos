@@ -86,6 +86,7 @@ resources.
 | 315 | `spawn_streams` | path_ptr, stdout_pipe, args_ptr, stdin_pipe | child TID or 0xFFFFFFFF | Start a child with distinct nonzero stdout and stdin pipes. Binary streams bypass terminal echo and newline conversion. Requires both CAP_PROCESS and CAP_PIPE |
 | 710 | `lxe_spawn` | path_ptr, args_ptr | tid or 0xFFFFFFFF | Spawn a Linux x86_64 ELF through the LXE ABI layer |
 | 711 | `wxe_spawn` | path_ptr, args_ptr | tid or 0xFFFFFFFF | Spawns a Windows x86_64 PE through WXE. Current tier supports PE32+ console image loading, WXE System32 DLL import mapping, fixed PEB/process parameters, name/ordinal export lookup, PE forwarders and first fd-backed console/file APIs; TLS callbacks still fail closed |
+| 727 | `mxe_spawn` | args_ptr, args_len, env_ptr, env_len | tid or 0xFFFFFFFF | Start a macOS program in `/System/mxe/bin/mxe-host` with the working directory and terminal or pipes of the caller. Both blocks hold NUL-terminated strings: program path and arguments (up to 64 KiB), NAME=VALUE entries (up to 32 KiB). Requires CAP_PROCESS |
 
 ## Threading
 

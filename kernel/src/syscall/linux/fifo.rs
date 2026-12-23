@@ -278,6 +278,7 @@ fn create(dirfd: i32, ptr: u64, mode: u64) -> Result<(), i32> {
     if linux_check_access(&parent, 3) != 0 {
         return Err(EACCES);
     }
+    vfs::foreign::create(&path).map_err(fs_errno)?;
     let uid = current_linux_id(true);
     let gid = current_linux_id(false);
     let mask = scheduler::current_linux_identity().umask();

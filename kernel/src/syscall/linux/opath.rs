@@ -389,11 +389,7 @@ pub(super) fn stat(id: u32, ptr: u64, extended: bool) -> u64 {
     } else {
         anyos_file_type(st.file_type)
     };
-    let uid = if st.uid == 0 {
-        handlers::sys_getuid()
-    } else {
-        st.uid as u32
-    };
+    let uid = visible_owner(st.uid);
     let size = file.target.as_ref().map_or(st.size, |s| s.len() as u64);
     let write = if extended {
         write_linux_statx

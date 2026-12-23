@@ -92,7 +92,7 @@ pub(super) fn linux_translate_absolute_path(abs: &str) -> String {
     let mut buf = [0; 512];
     let root = linux_rootfs_in(&mut buf);
     if abs == "/" {
-        return String::from(root);
+        return String::from(if root.is_empty() { "/" } else { root });
     }
     let bound = mounts::translate(abs);
     let suffix = bound.as_deref().unwrap_or(abs);
@@ -151,9 +151,11 @@ pub(super) fn linux_resolve_translated_path(
     if !linux_path_under_rootfs(rootfs, &normalized) {
         return Ok(normalized.into_owned());
     }
+    // macOS programs share their files with every other program, whose
+    // changes do not reach these caches.
     // Namespace-local bindings must not share a resolved symlink result
     // with an unrelated task or leave stale results across unmount.
-    if mounts::current().is_some() {
+    if mounts::current().is_some() || rootfs.is_empty() {
         return linux_resolve_translated_path_inner(
             rootfs, &normalized, follow_last, allow_missing_final, 0,
         );
@@ -200,6 +202,9 @@ pub(crate) fn invalidate_native_paths(paths: &[&str]) {
 
 pub(super) fn linux_resolve_cache_invalidate_path(path: &str) {
     let rootfs = current_linux_rootfs();
+    if rootfs.is_empty() {
+        return invalidate_native_paths(&[path]); // it may lie in the Linux root
+    }
     let normalized = crate::fs::path::normalize(path);
     let mut cache = LXE_RESOLVE_CACHE.lock();
     cache.retain(|entry| {
@@ -299,9 +304,12 @@ fn linux_resolve_translated_path_inner(
         .collect();
     let mut candidate = String::with_capacity(path.len());
     candidate.push_str(rootfs);
-    let cacheable = mounts::current().is_none();
+    let cacheable = mounts::current().is_none() && !rootfs.is_empty();
     let generation = mount_generation();
     if components.is_empty() {
+        if candidate.is_empty() {
+            candidate.push('/');
+        }
         return Ok(candidate);
     }
 
@@ -439,7 +447,9 @@ pub(super) fn current_linux_rootfs() -> String {
 fn linux_rootfs_in(buf: &mut [u8; 512]) -> &str {
     let len = crate::task::scheduler::current_thread_linux_rootfs(buf);
     if len == 0 {
-        return LXE_ROOTFS;
+        // macOS programs see the native tree.
+        let mac = crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::MacX86_64;
+        return if mac { "" } else { LXE_ROOTFS };
     }
     core::str::from_utf8(&buf[..len]).unwrap_or(LXE_ROOTFS)
 }

@@ -588,6 +588,11 @@ fn exec_target(
     argv_ptr: u64,
     envp_ptr: u64,
 ) -> u64 {
+    if crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::MacX86_64
+        && (image.is_some() || resolved != crate::task::loader::MXE_HOST)
+    {
+        return linux_err(EACCES); // the host starts every macOS program
+    }
     let argv = match read_exec_string_array(argv_ptr, MAX_EXEC_ARG_ENTRIES) {
         Ok(argv) => argv,
         Err(errno) => return linux_err(errno),

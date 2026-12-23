@@ -1,0 +1,56 @@
+//! System calls of the MXE host, the only program of this process type.
+//!
+//! The host translates the macOS interface to Linux calls. Everything it does
+//! not use stays closed: a macOS program runs in the same process and can
+//! issue any call itself. Each call needs the capability of its native
+//! counterpart. File access is checked in `fs::vfs::foreign`.
+use super::*;
+use crate::task::capabilities::*;
+
+const THREAD_CALL: u64 = 0x10000; // CLONE_THREAD
+const NEW_NAMESPACES: u64 = 0x7e02_0000;
+
+/// `None` closes the call.
+fn required(nr: u64, a1: u64, a2: u64) -> Option<CapSet> {
+    Some(match nr {
+        // Descriptors, memory, signals, time, identity.
+        0 | 1 | 3 | 5 | 7..=20 | 23..=28 | 32..=40 | 63 | 72..=75 | 77 | 79 | 95..=100 | 102 | 104..=121
+        | 124 | 127 | 128 | 130 | 131 | 138 | 140 | 142..=147 | 158 | 160 | 162 | 186 | 201 | 202 | 204
+        | 213 | 218 | 221 | 228..=233 | 270 | 271 | 273 | 281 | 283..=287 | 290..=292 | 302 | 318 => 0,
+        60 | 61 | 247 => 0, // exit and waiting for own children
+        157 if matches!(a1, 3 | 4 | 15 | 16) => 0, // prctl: dumpable, name
+        200 | 234 => 0, // tkill and tgkill, limited to own threads below
+        2 | 4 | 6 | 21 | 76 | 80..=94 | 137 | 191..=196 | 217 | 235 | 257 | 258 | 260..=269 | 280 | 439 => {
+            CAP_FILESYSTEM
+        }
+        133 if a2 & 0o170000 == 0o010000 => CAP_FILESYSTEM, // named pipe
+        22 | 53 | 293 => CAP_PIPE,
+        41 if a1 == 1 => CAP_PIPE,
+        41 if matches!(a1, 2 | 10) => CAP_NETWORK,
+        42..=52 | 54 | 55 | 288 => 0, // the socket call decided
+        56 if a1 & NEW_NAMESPACES != 0 => return None,
+        56 if a1 & THREAD_CALL != 0 => CAP_THREAD,
+        56..=59 | 62 | 141 => CAP_PROCESS,
+        _ => return None,
+    })
+}
+
+pub(crate) fn dispatch_mac(regs: &mut SyscallRegs) -> u64 {
+    match required(regs.rax, regs.rdi, regs.rsi) {
+        None => {
+            crate::serial_verbose_println!("mxe: call {} is not available", regs.rax);
+            linux_err(ENOSYS)
+        }
+        Some(caps) if crate::task::scheduler::current_thread_capabilities() & caps != caps => linux_err(EPERM),
+        Some(_) if matches!(regs.rax, 200 | 234) && !own_thread(if regs.rax == 200 { regs.rdi } else { regs.rsi }) => {
+            linux_err(ESRCH)
+        }
+        Some(_) => dispatch(regs),
+    }
+}
+
+fn own_thread(tid: u64) -> bool {
+    use crate::task::scheduler;
+    scheduler::linux_pid_native(tid as u32)
+        .is_some_and(|tid| scheduler::linux_task_ids(scheduler::linux_process_id()).contains(&tid))
+}
