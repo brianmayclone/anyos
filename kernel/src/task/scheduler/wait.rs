@@ -185,6 +185,27 @@ pub(crate) enum LinuxChildStatus {
     /// A signal has to be handled first. The call may be restarted after it.
     Interrupted,
     Exited { pid: u32, uid: u32, code: u32 },
+    /// Stopped by this signal, or LINUX_CONTINUED
+    Job { pid: u32, uid: u32, event: u32 },
+}
+
+/// The changes of state that a wait call asks for.
+#[derive(Clone, Copy)]
+pub(crate) struct LinuxChanges {
+    pub exited: bool,
+    pub stopped: bool,
+    pub continued: bool,
+}
+
+impl LinuxChanges {
+    /// WUNTRACED (WSTOPPED) and WCONTINUED
+    pub(crate) fn from_options(options: u64, exited: bool) -> Self {
+        Self { exited, stopped: options & 2 != 0, continued: options & 8 != 0 }
+    }
+
+    fn include(self, event: u32) -> bool {
+        event != 0 && if event == super::LINUX_CONTINUED { self.continued } else { self.stopped }
+    }
 }
 
 // Linux exit()/exit_group() already truncate the status to eight bits.
@@ -230,6 +251,7 @@ impl LinuxChildren {
 
 pub(crate) fn linux_wait_child(
     target: LinuxChildren,
+    changes: LinuxChanges,
     nonblock: bool,
     keep: bool,
 ) -> LinuxChildStatus {
@@ -270,7 +292,7 @@ pub(crate) fn linux_wait_child(
                     continue;
                 }
                 if t.state == ThreadState::Terminated {
-                    let Some(code) = t.exit_code else { continue };
+                    let Some(code) = t.exit_code.filter(|_| changes.exited) else { continue };
                     let pid = t.tid;
                     let uid = sched.threads[me]
                         .linux_identity
@@ -279,6 +301,14 @@ pub(crate) fn linux_wait_child(
                         consume_exit_status(&mut sched.threads[i]);
                     }
                     return Exited { pid, uid, code };
+                }
+                if changes.include(t.linux_job_event) {
+                    let (pid, event) = (t.tid, t.linux_job_event);
+                    let uid = sched.threads[me].linux_identity.display(true, t.linux_real_uid) as u32;
+                    if !keep {
+                        sched.threads[i].linux_job_event = 0;
+                    }
+                    return Job { pid, uid, event };
                 }
                 found = true;
                 if !nonblock {
@@ -525,7 +555,7 @@ pub fn try_waitpid(tid: u32) -> u32 {
                 u32::MAX
             };
         }
-        if target.state == ThreadState::Stopped {
+        if target.state == ThreadState::Stopped || target.linux_stopped {
             return u32::MAX - 2; // Stopped by signal
         }
         target.retain_exit_status = true;

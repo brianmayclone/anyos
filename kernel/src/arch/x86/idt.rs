@@ -2462,6 +2462,7 @@ pub extern "C" fn irq_handler(frame: &mut InterruptFrame) {
     // return from a userspace interrupt the EOI and handler are complete.
     // A kernel-mode interrupt must resume its interrupted continuation.
     if frame.cs & 3 == 3 {
+        crate::syscall::handlers::deliver_linux_interrupted(frame);
         crate::task::scheduler::affinity::user_boundary();
         crate::task::scheduler::stop_retired_user_thread();
         crate::task::debug::after_interrupt(frame, false);

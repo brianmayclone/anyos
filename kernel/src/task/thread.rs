@@ -261,6 +261,10 @@ pub struct Thread {
     pub frozen: bool,
     /// How often a debugger or its own process suspended this thread
     pub(crate) suspends: u32,
+    /// A signal stopped its Linux process.
+    pub(crate) linux_stopped: bool,
+    /// Stop signal or LINUX_CONTINUED that the parent has not collected, or 0
+    pub(crate) linux_job_event: u32,
     /// Per-process page directory (None for kernel threads that share the kernel PD).
     pub page_directory: Option<PhysAddr>,
     /// Non-owning reference for the reaper until a remote CPU has switched away.
@@ -587,6 +591,8 @@ impl Thread {
             is_user: false,
             frozen: false,
             suspends: 0,
+            linux_stopped: false,
+            linux_job_event: 0,
             page_directory: None,
             retiring_pd: None,
             cleanup: Default::default(),

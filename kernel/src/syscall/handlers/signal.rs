@@ -323,7 +323,13 @@ fn deliver_linux_fault(
     if action.0 <= 1 || action.2 == 0 {
         return false;
     }
-    let mut regs = super::super::SyscallRegs {
+    let mut regs = regs_of(frame);
+    install_linux_signal(&mut regs, frame.rax, sig, action, blocked, blocked, Some(fault))
+        && enter_handler(frame, &regs)
+}
+
+fn regs_of(frame: &crate::arch::x86::idt::InterruptFrame) -> super::super::SyscallRegs {
+    super::super::SyscallRegs {
         r15: frame.r15,
         r14: frame.r14,
         r13: frame.r13,
@@ -344,18 +350,10 @@ fn deliver_linux_fault(
         rflags: frame.rflags,
         rsp: frame.rsp,
         ss: frame.ss,
-    };
-    if !install_linux_signal(
-        &mut regs,
-        frame.rax,
-        sig,
-        action,
-        blocked,
-        blocked,
-        Some(fault),
-    ) {
-        return false;
     }
+}
+
+fn enter_handler(frame: &mut crate::arch::x86::idt::InterruptFrame, regs: &super::super::SyscallRegs) -> bool {
     frame.rax = regs.rax;
     frame.rdi = regs.rdi;
     frame.rsi = regs.rsi;
@@ -366,12 +364,47 @@ fn deliver_linux_fault(
     true
 }
 
+/// A device or timer interrupted a Linux program in its own code. One that
+/// only computes would otherwise never see a signal. Handlers are complete
+/// and nothing of the kernel is held, so this may wait for memory or exit.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn deliver_linux_interrupted(frame: &mut crate::arch::x86::idt::InterruptFrame) {
+    use crate::task::{abi::AbiPersonality, scheduler};
+    let narrow = match (scheduler::current_thread_abi(), frame.cs) {
+        (AbiPersonality::LinuxX86_64, 0x2b) => false,
+        (AbiPersonality::LinuxI386, 0x1b) => true,
+        _ => return,
+    };
+    if scheduler::no_signal_for_return() {
+        return;
+    }
+    crate::arch::hal::enable_interrupts();
+    if let Some((sig, action, active, blocked)) = next_linux_handler() {
+        let installed = if narrow {
+            i386::install(frame, sig, action, active, blocked, None)
+        } else {
+            let mut regs = regs_of(frame);
+            action.2 != 0
+                && install_linux_signal(&mut regs, frame.rax, sig, action, active, blocked, None)
+                && enter_handler(frame, &regs)
+        };
+        if !installed {
+            super::sys_exit(128 + crate::ipc::signal::SIGSEGV);
+        }
+    }
+    crate::memory::virtual_mem::finish_cow_writes();
+    crate::arch::hal::disable_interrupts();
+}
+
 type LinuxAction = (u64, u64, u64, u64);
 const SA_RESTART: u64 = 0x1000_0000;
 
+/// A stopped program halts in here, and sees the signals that came until then
+/// before it goes on.
 fn next_linux_handler() -> Option<(u32, LinuxAction, u64, u64)> {
     use crate::ipc::signal::{SignalState, SIG_DFL, SIG_IGN};
 
+    crate::task::scheduler::affinity::user_boundary();
     let (sig, active_mask, old_blocked) = crate::task::scheduler::linux_signal_for_return()?;
 
     let action = crate::task::scheduler::current_signal_action(sig);
@@ -389,6 +422,7 @@ fn next_linux_handler() -> Option<(u32, LinuxAction, u64, u64)> {
         }
         if SignalState::default_is_stop(sig) {
             crate::task::scheduler::stop_current_thread(sig);
+            return next_linux_handler();
         }
         return None;
     }
@@ -402,7 +436,8 @@ fn next_linux_handler() -> Option<(u32, LinuxAction, u64, u64)> {
 /// rt_sigframe as synchronous exceptions.
 pub fn deliver_pending_signal_linux64(regs: &mut super::super::SyscallRegs, mut result: u64) -> u64 {
     let next = next_linux_handler();
-    if result as i64 == -(crate::syscall::linux::ERESTARTSYS as i64) {
+    // rt_sigreturn restores any value of an interrupted program in both.
+    if result as i64 == -(crate::syscall::linux::ERESTARTSYS as i64) && regs.rax != result {
         if next.is_none_or(|(_, action, _, _)| action.1 & SA_RESTART != 0) {
             result = regs.rax;
             regs.rip -= 2; // SYSCALL

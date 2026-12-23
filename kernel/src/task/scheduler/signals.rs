@@ -293,10 +293,14 @@ impl super::Scheduler {
         {
             return true;
         }
+        let linux = sched.threads[idx].abi.is_linux();
+        if linux && sched.linux_job_signal(idx, sig) {
+            return true;
+        }
         let handler = sched.threads[idx].signals.get_handler(sig);
 
         // SIGTSTP/SIGSTOP: stop the thread (default action)
-        if (sig == SIGTSTP || sig == SIGSTOP) && handler == SIG_DFL {
+        if !linux && (sig == SIGTSTP || sig == SIGSTOP) && handler == SIG_DFL {
             let state = sched.threads[idx].state.get();
             if state == ThreadState::Ready
                 || state == ThreadState::Running
@@ -336,7 +340,7 @@ impl super::Scheduler {
         }
 
         // SIGCONT: resume a stopped thread
-        if sig == SIGCONT {
+        if sig == SIGCONT && !linux {
             if sched.threads[idx].state == ThreadState::Stopped {
                 // If the thread had remaining sleep time, restore it as Blocked
                 // with a new wake_at_tick instead of making it immediately Ready.
@@ -413,6 +417,12 @@ pub(crate) fn send_terminal_signal(pty_id: u32, group: u32, sig: u32) {
     let live = |t: &Thread| t.abi.is_linux() && !t.pd_shared && t.state != ThreadState::Terminated;
     let member = |t: &Thread| group != 0 && t.linux_job.pgid == group;
     let by_group = sched.threads.iter().any(|t| live(t) && member(t));
+    // Without a parent in the same session, usually the shell, nobody could
+    // continue a stopped group. POSIX calls it orphaned.
+    let orphaned = !by_group || !sched.threads.iter().any(|t| live(t) && member(t)
+        && sched.find_idx(t.parent_tid).map(|i| &*sched.threads[i]).is_some_and(|p| {
+            live(p) && !member(p) && p.linux_job.sid == t.linux_job.sid
+        }));
     let mut last = 0;
     // Walking by TID needs no allocation under the lock.
     while let Some(tid) = sched.threads.iter().filter(|t| {
@@ -423,6 +433,11 @@ pub(crate) fn send_terminal_signal(pty_id: u32, group: u32, sig: u32) {
         }
     }).map(|t| t.tid).min() {
         last = tid;
+        if sig == crate::ipc::signal::SIGTSTP && orphaned && sched.find_idx(tid).is_some_and(|i| {
+            sched.threads[i].signals.get_handler(sig) == crate::ipc::signal::SIG_DFL
+        }) {
+            continue;
+        }
         sched.deliver_thread_signal(tid, sig, SignalInfo { code: SI_KERNEL, ..SignalInfo::empty() });
     }
 }
@@ -643,6 +658,11 @@ pub fn restore_mask_after_linux_wait(mask: u64) {
     }
 }
 
+#[inline]
+pub(crate) fn no_signal_for_return() -> bool {
+    cached_empty(super::accessors::pinned_current_tid())
+}
+
 /// Select under the temporary mask before restoring the original mask for
 /// the signal frame. Reversing this order can lose the interrupt in ppoll.
 pub fn linux_signal_for_return() -> Option<(u32, u64, u64)> {
@@ -828,6 +848,10 @@ pub fn stop_current_thread(sig: u32) {
             {
                 return;
             }
+            if sched.threads[idx].abi.is_linux() {
+                sched.linux_set_stopped(idx, Some(sig));
+                return; // stops on the way back to user mode
+            }
             crate::serial_verbose_println!(
                 "Signal {}: stopping current T{}",
                 sig,
@@ -849,7 +873,7 @@ pub fn is_thread_stopped(tid: u32) -> bool {
     let guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_ref() {
         if let Some(thread) = sched.thread_by_tid(tid) {
-            return thread.state == ThreadState::Stopped;
+            return thread.state == ThreadState::Stopped || thread.linux_stopped;
         }
     }
     false

@@ -116,6 +116,7 @@ pub fn list_threads() -> Vec<ThreadInfo> {
                     break;
                 }
                 let state_num = match thread.state.get() {
+                    ThreadState::Ready | ThreadState::Running | ThreadState::Blocked if thread.linux_stopped => 4,
                     ThreadState::Ready => 0u8,
                     ThreadState::Running => 1,
                     ThreadState::Blocked => 2,

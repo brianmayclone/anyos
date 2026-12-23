@@ -56,7 +56,7 @@ pub(super) fn held(thread: &Thread) -> bool {
 /// An exiting thread runs on, so that it can give back what it holds.
 #[inline]
 pub(super) fn suspended(thread: &Thread) -> bool {
-    thread.suspends != 0 && !thread.retirement_requested()
+    (thread.suspends != 0 || thread.linux_stopped) && !thread.retirement_requested()
 }
 
 #[derive(Clone, Copy)]
@@ -91,17 +91,7 @@ impl Scheduler {
                 t.suspends += 1;
             } else if t.suspends != 0 {
                 t.suspends -= 1;
-                if t.suspends == 0 && t.state == ThreadState::Ready {
-                    // Queue it again: an idle CPU has stopped looking.
-                    let (tid, priority) = (t.tid, t.priority);
-                    self.remove_from_all_queues(tid);
-                    let cpu = if self.migration_pinned(i) {
-                        self.continuation_cpu(i)
-                    } else {
-                        self.ready_cpu_for_thread(i)
-                    };
-                    self.threads[i].affinity_cpu = cpu;
-                    self.per_cpu[cpu].run_queue.enqueue(tid, priority);
+                if let Some(cpu) = self.requeue_resumed(i) {
                     kicks |= 1 << cpu;
                 }
             } else if let Some(cpu) = self.start_suspended(i) {
@@ -109,16 +99,40 @@ impl Scheduler {
             }
             previous = Some(before);
         }
+        let running = self.publish_suspended();
+        (previous, if on { kicks | running } else { kicks })
+    }
+
+    /// Queue a resumed thread again: an idle CPU has stopped looking.
+    pub(super) fn requeue_resumed(&mut self, i: usize) -> Option<usize> {
+        let t = &self.threads[i];
+        if suspended(t) || t.state != ThreadState::Ready {
+            return None;
+        }
+        let (tid, priority) = (t.tid, t.priority);
+        self.remove_from_all_queues(tid);
+        let cpu = if self.migration_pinned(i) {
+            self.continuation_cpu(i)
+        } else {
+            self.ready_cpu_for_thread(i)
+        };
+        self.threads[i].affinity_cpu = cpu;
+        self.per_cpu[cpu].run_queue.enqueue(tid, priority);
+        Some(cpu)
+    }
+
+    /// Let running threads halt at the end of their call. Returns the CPUs
+    /// that run a suspended one.
+    pub(super) fn publish_suspended(&self) -> u64 {
+        let mut running = 0;
         for cpu in 0..self.num_cpus() {
             if let Some(i) = self.current_idx(cpu) {
                 let t = &self.threads[i];
-                if on && suspended(t) {
-                    kicks |= 1 << cpu;
-                }
+                running |= (suspended(t) as u64) << cpu;
                 affinity::publish(cpu, Some(t));
             }
         }
-        (previous, kicks)
+        running
     }
 }
 

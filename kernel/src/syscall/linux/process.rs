@@ -793,6 +793,11 @@ pub(super) fn linux_wait_status(code: u32) -> u32 {
     if reason == 1 { value << 8 } else { value }
 }
 
+/// Status of a stopped or continued child for wait4.
+pub(super) fn linux_job_status(event: u32) -> u32 {
+    if event == crate::task::scheduler::LINUX_CONTINUED { event } else { event << 8 | 0x7f }
+}
+
 /// waitid(P_ALL/P_PID/P_PGID, WEXITED). WNOWAIT observes an exit while leaving
 /// both the status and SIGCHLD available to a subsequent reaper.
 pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) -> u64 {
@@ -802,7 +807,7 @@ pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) 
     const WNOWAIT: u64 = 0x0100_0000;
     let compat = compat32();
     let usage_size = if compat { 72 } else { 144 };
-    if opts & WEXITED == 0 || opts & !(WEXITED | WNOHANG | WNOWAIT) != 0 {
+    if opts & (WEXITED | 2 | 8) == 0 || opts & !(WEXITED | 2 | 8 | WNOHANG | WNOWAIT | 0xe000_0000) != 0 {
         return linux_err(EINVAL);
     }
     if !handlers::helpers::is_user_range_writable(ptr, 128)
@@ -823,17 +828,23 @@ pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) 
     };
     let keep = opts & WNOWAIT != 0;
     let mut info = [0u8; 128];
-    match scheduler::linux_wait_child(target, opts & WNOHANG != 0, keep) {
+    let changes = scheduler::LinuxChanges::from_options(opts, opts & WEXITED != 0);
+    let (reason, pid, uid, value) = match scheduler::linux_wait_child(target, changes, opts & WNOHANG != 0, keep) {
         LinuxChildStatus::Missing => return linux_err(ECHILD),
         LinuxChildStatus::Interrupted => return linux_err(ERESTARTSYS),
-        LinuxChildStatus::Running => {}
+        LinuxChildStatus::Running => (0, 0, 0, 0),
         LinuxChildStatus::Exited { pid, uid, code } => {
-            // The i386 siginfo union starts immediately after si_code.
-            let base = if compat { 12 } else { 16 };
             let (reason, value) = scheduler::linux_exit_info(code);
-            for (off, field) in [(0, 17u32), (8, reason), (base, pid), (base + 4, uid), (base + 8, value)] {
-                info[off..off + 4].copy_from_slice(&field.to_le_bytes());
-            }
+            (reason, pid, uid, value)
+        }
+        LinuxChildStatus::Job { pid, uid, event: scheduler::LINUX_CONTINUED } => (6, pid, uid, 18), // CLD_CONTINUED
+        LinuxChildStatus::Job { pid, uid, event } => (5, pid, uid, event), // CLD_STOPPED
+    };
+    if pid != 0 {
+        // The i386 siginfo union starts immediately after si_code.
+        let base = if compat { 12 } else { 16 };
+        for (off, field) in [(0, 17u32), (8, reason), (base, pid), (base + 4, uid), (base + 8, value)] {
+            info[off..off + 4].copy_from_slice(&field.to_le_bytes());
         }
     }
     if !handlers::helpers::copy_to_user_bytes(ptr, &info, 128)
@@ -887,7 +898,8 @@ pub(super) fn linux_wait4(
     }
 
     let wnohang = (options & WNOHANG) != 0;
-    let (child_tid, code) = match linux_wait_child(target, wnohang, false) {
+    let changes = crate::task::scheduler::LinuxChanges::from_options(options, true);
+    let (child_tid, code, status_value) = match linux_wait_child(target, changes, wnohang, false) {
         LinuxChildStatus::Missing => {
             if log_wait4 {
                 log_errno_probe("wait4-echild", current_hw_fs_base());
@@ -897,10 +909,10 @@ pub(super) fn linux_wait4(
         }
         LinuxChildStatus::Interrupted => return linux_err(ERESTARTSYS),
         LinuxChildStatus::Running => return 0,
-        LinuxChildStatus::Exited { pid, code, .. } => (pid, code),
+        LinuxChildStatus::Exited { pid, code, .. } => (pid, code, linux_wait_status(code)),
+        LinuxChildStatus::Job { pid, event, .. } => (pid, event, linux_job_status(event)),
     };
 
-    let status_value = linux_wait_status(code);
     if status_ptr != 0 {
         unsafe {
             write_u32(status_ptr, 0, status_value);

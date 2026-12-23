@@ -1,4 +1,4 @@
-/* Ctrl+C and Ctrl+\ typed at a terminal reach the foreground group.
+/* Ctrl+C, Ctrl+\ and Ctrl+Z typed at a terminal reach the foreground group.
  * The terminal here is one with a Linux master (/dev/ptmx).
  *   lxe run /tmp/linux_terminal_keys
  */
@@ -89,6 +89,13 @@ static pid_t start(int what) {
         for (;;) pause();
     }
     int status;
+    if (what == 5) {            /* Ctrl+Z, then fg */
+        if (waitpid(job, &status, WUNTRACED) != job || !WIFSTOPPED(status) || WSTOPSIG(status) != SIGTSTP) _exit(3);
+        write(fd, "stopped", 7);
+        kill(-job, SIGCONT);
+        if (waitpid(job, &status, WCONTINUED) != job || !WIFCONTINUED(status)) _exit(4);
+        write(fd, "again", 5);
+    }
     if (waitpid(job, &status, 0) != job || !WIFSIGNALED(status) || WTERMSIG(status) != SIGINT) _exit(1);
     _exit(0);
 }
@@ -139,6 +146,23 @@ int main(void) {
     check(shows("ready"), "start");
     write(master, "\x03", 1);
     end(child, 0, "only the foreground group");
+
+    child = start(5);
+    check(shows("ready"), "start");
+    write(master, "\x1a", 1);
+    check(shows("stopped"), "Ctrl+Z stops the foreground group");
+    check(shows("again"), "SIGCONT");
+    write(master, "\x03", 1);
+    end(child, 0, "Ctrl+C after Ctrl+Z");
+
+    child = start(0);           /* nobody could continue it */
+    check(shows("ready"), "start");
+    write(master, "\x1a", 1);
+    check(shows("^Z"), "echo of Ctrl+Z");
+    usleep(100000);
+    check(waitpid(child, &status, WNOHANG | WUNTRACED) == 0, "Ctrl+Z without a shell");
+    write(master, "\x03", 1);
+    end(child, SIGINT, "Ctrl+C without a shell");
 
     if (!failures) puts("linux_terminal_keys: PASS");
     return failures != 0;

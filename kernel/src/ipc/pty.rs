@@ -374,15 +374,14 @@ impl Pty {
         }
     }
 
-    /// Ctrl+C and Ctrl+\, unless the program reads them itself. Ctrl+Z has to
-    /// wait until wait4 reports stopped children: the shell would hang.
+    /// Ctrl+C, Ctrl+\ and Ctrl+Z, unless the program reads them itself.
     fn accept_signal(&mut self, byte: u8) -> bool {
-        use crate::ipc::signal::{SIGINT, SIGQUIT};
+        use crate::ipc::signal::{SIGINT, SIGQUIT, SIGTSTP};
         let cc = &self.termios.cc;
         if !self.signals || self.termios.lflag & ISIG == 0 || byte == 0 {
             return false;
         }
-        let Some((_, sig)) = [(cc[0], SIGINT), (cc[1], SIGQUIT)]
+        let Some((_, sig)) = [(cc[0], SIGINT), (cc[1], SIGQUIT), (cc[10], SIGTSTP)]
             .into_iter().find(|(key, _)| *key == byte)
         else { return false };
         self.typed_signals |= 1 << sig;
