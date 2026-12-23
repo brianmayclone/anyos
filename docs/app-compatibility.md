@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**176 app and platform combinations** · 89 Linux · 32 Windows · 50 Android · 5 macOS
+**227 app and platform combinations** · 90 Linux · 32 Windows · 100 Android · 5 macOS
 
 Reviewed 23 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -222,6 +222,56 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [AntennaPod - Podcast Player 3.13.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No podcast was added. |
 | [Nextcloud 35.1.1](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in. |
 | [Tor VPN Beta 1.10.0Beta](axe/apps.md) | Android · AXE | ? | ? | ARM64. Go and Rust. Opened the welcome page. No connection was made. |
+| [Element Classic 1.6.62](axe/apps.md) | Android · AXE | ? | ? | Opened the start page and the sign-in page. No sign-in. |
+| [LibreOffice Viewer 26.2.7.3](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened its start page and the file dialog of anyOS. No document was opened. |
+| [DuckDuckGo Privacy Browser 5.306.0](axe/apps.md) | Android · AXE | ? | ? | Went through two pages of the introduction. No web page was opened. |
+| [Joplin 3.7.14](axe/apps.md) | Android · AXE | ? | ? | Opened a note of the welcome notebook. Nothing was written. |
+| [Breezy Weather 6.2.3_freenet](axe/apps.md) | Android · AXE | ? | ? | Opened the search for a place. No forecast was loaded. |
+| [Immich 3.4.3](axe/apps.md) | Android · AXE | ? | ? | Flutter. Opened the settings. It needs an own server. |
+| [Tusky 33.1](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and its help. No sign-in. |
+| [Dolphin Emulator 2603a](axe/apps.md) | Android · AXE | ? | ✗ | Ends at start on processors with AVX-512, which anyOS does not offer to programs yet. |
+| [Droid-ify 0.7.8](axe/apps.md) | Android · AXE | ? | ? | Loaded the list of apps from the internet, which took about a minute. No app was installed. |
+| [K-9 Mail 26.1](axe/apps.md) | Android · AXE | ? | ? | Went from the welcome page to adding an account. No account was added. |
+| [Jellyfin 2.7.3](axe/apps.md) | Android · AXE | ? | ? | Opened the search for servers. It needs an own server. |
+| [Mastodon 2.13.8](axe/apps.md) | Android · AXE | ? | ? | Loaded the list of servers from the internet. No sign-in. |
+| [KeePassDX Passkey Vault 4.6.2](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No vault was created. |
+| [LocalSend 1.19.1](axe/apps.md) | Android · AXE | ? | ? | ARM64. Flutter. Opened the settings. No file was sent. |
+| [Jami 20261208-01](axe/apps.md) | Android · AXE | ? | ? | Opened the page to create an account. No account was created. |
+| [Open Camera 1.57](axe/apps.md) | Android · AXE | ? | ✗ | Opens, but there is no camera and no way to allow one yet. |
+| [Briar 1.5.24](axe/apps.md) | Android · AXE | ? | ? | Opened the page for a new account. No account was created. |
+| [KOReader v2026.07.1](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened its quick start guide. |
+| [PPSSPP v2.0](axe/apps.md) | Android · AXE | ? | ? | Opened the list of games. No game was loaded. |
+| [RetroArch 1.22.2](axe/apps.md) | Android · AXE | ? | ? | Opened the main menu. No game was loaded. |
+| [OpenTTD 14.1.rev128](axe/apps.md) | Android · AXE | ? | ? | Opened the title screen with its moving map and the list of saved games. No game was started. |
+| [Dicio assistant 4.2](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. It cannot listen without the microphone. |
+| [SimpleX Chat 7.1.9](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the page to create a profile. No profile was created. |
+| [Home Assistant 2026.11.1-minimal](axe/apps.md) | Android · AXE | ? | ? | Searched the network for a server. It needs an own server. |
+| [KDE Connect 1.37.6](axe/apps.md) | Android · AXE | ? | ? | Opened its menu. No device was paired. |
+| [Open Sudoku 5.0.6](axe/apps.md) | Android · AXE | ? | ? | Opened a puzzle. No number was entered. |
+| [Dungeon Crawl Stone Soup 0.35.0-2-g68a83ab4c3](axe/apps.md) | Android · AXE | ? | ? | Started the game up to the choice of the kind of game. |
+| [Obtainium 1.7.4](axe/apps.md) | Android · AXE | ? | ? | ARM64. Flutter. Went through the notes at the first start. No app was added. |
+| [OSS Document Scanner 2.00.3.169](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the start page and its import menu. No document was read. |
+| [LibreTorrent 4.1.1](axe/apps.md) | Android · AXE | ? | ? | Opened the empty list. Nothing was loaded. |
+| [Ruffle 0.261214](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No file was opened. |
+| [J2ME Loader 1.9.1](axe/apps.md) | Android · AXE | ? | ? | Opened the start page with a question for its folder. No game was loaded. |
+| [GitNex for Forgejo and Gitea 15.1.0](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and its list of providers. No sign-in. |
+| [Forkyz 88](axe/apps.md) | Android · AXE | ? | ? | Opened the start page and its menu to add puzzles. No puzzle was loaded. |
+| [Shader Editor 2.37.0](axe/apps.md) | Android · AXE | ? | ✓ | Showed the source and the moving picture of the example at 60 frames per second. |
+| [Amaze File Manager 3.11.5](axe/apps.md) | Android · AXE | ? | ? | Opened a folder. No file was changed. |
+| [App Manager 4.1.1](axe/apps.md) | Android · AXE | ? | ? | Went through the first start. The list of apps stays empty. |
+| [Material Files 1.7.5](axe/apps.md) | Android · AXE | ? | ? | Opened its menu to create files. The list of files stays empty without a permission. |
+| [WiFiAnalyzer 3.3.1](axe/apps.md) | Android · AXE | ? | ✗ | Opens and switches between its pages, but gets no networks from anyOS. |
+| [Just (Video) Player 0.217](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the start page. No video was played. |
+| [openHAB 3.21.1](axe/apps.md) | Android · AXE | ? | ? | Went through the introduction. It needs an own server. |
+| [Pachli for Mastodon 3.11.0](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and its help. No sign-in. |
+| [Tasks.org: Open-source To-Do Lists & Reminders 15.14.2](axe/apps.md) | Android · AXE | ? | ? | Opened the empty list of tasks. No task was added. |
+| [CBG -- Clavierhaus BackGammon 1.0.6](axe/apps.md) | Android · AXE | ? | ? | ARM64. Opened the settings of a match against GNU Backgammon. Nothing was played. |
+| [Librera Reader 10.3.0-fdroid](axe/apps.md) | Android · AXE | ? | ✓ | Opened the included book Alice in Wonderland and showed its first page. |
+| [Brogue CE Android 1.16.0.2](axe/apps.md) | Android · AXE | ? | ? | Opened the main menu. No game was started. |
+| [Mullvad VPN: privacy is a universal right 2026.14](axe/apps.md) | Android · AXE | ? | ? | Opened the sign-in page and the settings. No connection was made. |
+| [Proton VPN (non-reproducible builds) 5.22.38.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in and no connection. |
+| [OpenKeychain: Easy PGP 6.0.4](axe/apps.md) | Android · AXE | ? | ? | Opened the pages to create a key. No key was created. |
+| [mpv-android 2026-09-17-release](axe/apps.md) | Android · AXE | ? | ? | Opened the settings. No video was played. |
 
 ## macOS apps
 
