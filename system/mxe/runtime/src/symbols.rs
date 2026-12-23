@@ -149,10 +149,6 @@ fn own(t: &mut Table) {
         "os_unfair_lock_unlock" => sync::os_unfair_lock_unlock,
         "__ulock_wait" => sync::ulock_wait, "__ulock_wake" => sync::ulock_wake,
         "OSSpinLockLock" => sync::os_unfair_lock_lock, "OSSpinLockUnlock" => sync::os_unfair_lock_unlock,
-        "dispatch_semaphore_create" => sync::dispatch_semaphore_create,
-        "dispatch_semaphore_signal" => sync::dispatch_semaphore_signal,
-        "dispatch_semaphore_wait" => sync::dispatch_semaphore_wait,
-        "dispatch_retain" => sync::dispatch_retain, "dispatch_release" => sync::dispatch_release,
         "dispatch_time" => sync::dispatch_time, "dispatch_walltime" => sync::dispatch_walltime,
         "dispatch_once" => sync::dispatch_once, "dispatch_once_f" => sync::dispatch_once_f,
         "kqueue" => kqueue::kqueue, "kevent" => kqueue::kevent,
@@ -296,9 +292,11 @@ extern "C" {
 
 /// Parts of libSystem that are libraries of their own in MXE.
 pub fn part_of_system(name: &str) -> Option<&'static str> {
-    const PARTS: [(&str, &[&str]); 2] = [
+    const PARTS: [(&str, &[&str]); 3] = [
         ("/usr/lib/system/libunwind.dylib", &["__Unwind_", "_unw_", "___register_frame", "___deregister_frame"]),
         ("/usr/lib/system/libsystem_blocks.dylib", &["__Block_", "__NSConcrete", "_Block_size"]),
+        ("/usr/lib/system/libdispatch.dylib", &["_dispatch_", "__dispatch_", "_os_retain", "_os_release", "_os_log", "__os_log",
+            "_os_activity", "__os_activity", "_os_signpost", "__os_signpost", "_OBJC_CLASS_$_OS_", "_OBJC_METACLASS_$_OS_"]),
     ];
     PARTS.iter().find(|(_, names)| names.iter().any(|n| name.starts_with(n))).map(|(path, _)| *path)
 }

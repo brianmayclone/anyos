@@ -50,11 +50,12 @@ if(MXE_READY)
   set(MXE_ROOT "${SYSROOT_DIR}/System/mxe/root")
   set(MXE_LIBRARIES "${MXE_ROOT}/usr/lib/libc++.1.dylib" "${MXE_ROOT}/usr/lib/libc++abi.dylib"
                     "${MXE_ROOT}/usr/lib/libobjc.A.dylib" "${MXE_ROOT}/usr/lib/system/libunwind.dylib"
-                    "${MXE_ROOT}/usr/lib/system/libsystem_blocks.dylib")
+                    "${MXE_ROOT}/usr/lib/system/libsystem_blocks.dylib" "${MXE_ROOT}/usr/lib/system/libdispatch.dylib")
   if(MXE_CLANG AND MXE_LINKER AND MXE_NM)
     set(MXE_LLVM "${CMAKE_SOURCE_DIR}/third_party/llvm-runtimes")
     file(GLOB_RECURSE MXE_LIBRARY_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/system/mxe/include/*.h"
          "${CMAKE_SOURCE_DIR}/system/mxe/objc/*"
+         "${CMAKE_SOURCE_DIR}/system/mxe/dispatch/*"
          "${MXE_LLVM}/*.cpp" "${MXE_LLVM}/*.c" "${MXE_LLVM}/*.S" "${MXE_LLVM}/*.h" "${MXE_LLVM}/*.hpp")
     add_custom_command(
       OUTPUT ${MXE_LIBRARIES}

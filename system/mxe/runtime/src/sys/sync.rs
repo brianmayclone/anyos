@@ -28,73 +28,11 @@ pub unsafe extern "C" fn os_unfair_lock_unlock(lock: &AtomicU32) {
     }
 }
 
-fn after(nanoseconds: i64) -> libc::timespec {
-    let n = nanoseconds.max(0);
-    libc::timespec { tv_sec: n / 1_000_000_000, tv_nsec: n % 1_000_000_000 }
-}
-
-/// Semaphore of libdispatch. `generation` changes with every signal, so a
-/// signal between check and sleep is never lost.
-pub struct Semaphore {
-    references: AtomicU32,
-    value: AtomicI64,
-    generation: AtomicU32,
-}
-pub extern "C" fn dispatch_semaphore_create(value: isize) -> *mut Semaphore {
-    if value < 0 {
-        return std::ptr::null_mut();
-    }
-    Box::into_raw(Box::new(Semaphore {
-        references: AtomicU32::new(1),
-        value: AtomicI64::new(value as i64),
-        generation: AtomicU32::new(0),
-    }))
-}
-pub unsafe extern "C" fn dispatch_semaphore_signal(s: &Semaphore) -> isize {
-    s.value.fetch_add(1, Release);
-    s.generation.fetch_add(1, Release);
-    futex_wake(&s.generation, 1);
-    1
-}
-pub unsafe extern "C" fn dispatch_semaphore_wait(s: &Semaphore, deadline: u64) -> isize {
-    loop {
-        let generation = s.generation.load(Acquire);
-        if s.value.try_update(AcqRel, Acquire, |v| (v > 0).then(|| v - 1)).is_ok() {
-            return 0;
-        }
-        let left = match deadline {
-            u64::MAX => None,
-            d => {
-                let left = remaining(d);
-                if left <= 0 {
-                    return 49;
-                }
-                Some(after(left))
-            }
-        };
-        futex_wait(&s.generation, generation, left);
-    }
-}
-pub unsafe extern "C" fn dispatch_retain(s: &Semaphore) {
-    s.references.fetch_add(1, Relaxed);
-}
-pub unsafe extern "C" fn dispatch_release(s: *mut Semaphore) {
-    if (*s).references.fetch_sub(1, AcqRel) == 1 {
-        drop(Box::from_raw(s));
-    }
-}
 
 // Times are monotonic ticks. Wall clock times have the top bit set and are
 // stored negated.
 fn wall() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as i64)
-}
-fn remaining(time: u64) -> i64 {
-    if time >> 63 != 0 {
-        (time as i64).wrapping_neg().saturating_sub(wall())
-    } else {
-        (time as i64).saturating_sub(super::time::mach_absolute_time() as i64)
-    }
 }
 pub extern "C" fn dispatch_time(base: u64, delta: i64) -> u64 {
     if base == u64::MAX {

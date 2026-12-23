@@ -30,6 +30,7 @@ ryu/d2s ryu/f2s shared_mutex stdexcept string strstream system_error thread type
 verbose_abort""".split()
 OBJC = [HERE / "objc" / s for s in (f"messenger-{ARCH}.S", "runtime.mm", "arc.mm")]
 
+DISPATCH = [HERE / "dispatch" / s for s in ("queue.mm", "source.mm", "log.mm")]
 OBJECTIVE = ["-fobjc-runtime=macosx-11", "-fno-objc-arc", "-fexceptions", "-fobjc-exceptions", "-fblocks"]
 
 # What CMake would find out about the target.
@@ -59,6 +60,8 @@ SITE = """#pragma once
 """
 
 
+# Beginnings of names that programs expect in libSystem, see `part_of_system` in the host.
+PARTS = ("__Unwind_", "_unw_", "__Block_", "__NSConcrete", "_dispatch_", "__dispatch_", "_os_", "__os_", "_OBJC_CLASS_$_OS_", "_OBJC_METACLASS_$_OS_")
 TOOLS = {"clang": "MXE_CLANG", "ld64.lld": "MXE_LINKER", "llvm-nm": "MXE_NM"}
 
 
@@ -120,7 +123,7 @@ class Builder:
         The unwinder is a part of libSystem too."""
         used = set(run("llvm-nm", "-u", "-j", *objects).split())
         own = set(run("llvm-nm", "-gU", "-j", *objects, *libraries).split())
-        own = {n for n in own if not n.startswith(("__Unwind_", "_unw_", "__Block_", "__NSConcrete"))}
+        own = {n for n in own if not n.startswith(PARTS)}
         used = sorted(n for n in used - own - {"___dso_handle"} if n.startswith("_"))
         stub = self.work / "libSystem.tbd"
         stub.write_text("--- !tapi-tbd\ntbd-version: 4\n" f"targets: [ {ARCH}-macos ]\n"
@@ -144,12 +147,14 @@ class Builder:
                             "-DLIBC_NAMESPACE=__llvm_libc_common_utils", "-faligned-allocation", *self.cxx])
         blocks = self.objects("blocks", [HERE / "objc/blocks.c"], self.system)
         objc = self.objects("objc", OBJC, [*self.cxx, *OBJECTIVE, "-I", llvm / "libunwind/include"])
-        system = self.libsystem(unwind + abi + cxx + blocks + objc)
+        dispatch = self.objects("dispatch", DISPATCH, [*self.cxx, *OBJECTIVE])
+        system = self.libsystem(unwind + abi + cxx + blocks + objc + dispatch)
         self.link("/usr/lib/system/libunwind.dylib", unwind, system)
         abi = self.link("/usr/lib/libc++abi.dylib", abi, system)
         cxx = self.link("/usr/lib/libc++.1.dylib", cxx, "-reexport_library", abi, system)
         self.link("/usr/lib/system/libsystem_blocks.dylib", blocks, system)
-        self.link("/usr/lib/libobjc.A.dylib", objc, "-syslibroot", self.root, cxx, system)
+        objc = self.link("/usr/lib/libobjc.A.dylib", objc, "-syslibroot", self.root, cxx, system)
+        self.link("/usr/lib/system/libdispatch.dylib", dispatch, "-syslibroot", self.root, objc, cxx, system)
 
     def test(self, source, out):
         out.mkdir(parents=True, exist_ok=True)
@@ -168,6 +173,9 @@ class Builder:
         parts = self.objects("test", [source / "objc-library.mm", source / "objc.mm"], [*flags, *arc])
         system = self.libsystem(parts, [cxx, abi, objc])
         run("ld64.lld", *common, "-ObjC", *parts, objc, cxx, system, "-o", out / "objc")
+        parts = self.objects("test", [source / "dispatch.mm"], [*flags, *arc])
+        system = self.libsystem(parts, [cxx, abi, objc])
+        run("ld64.lld", *common, *parts, objc, cxx, system, "-o", out / "dispatch")
 
 
 if __name__ == "__main__":

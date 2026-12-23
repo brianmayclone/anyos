@@ -271,10 +271,15 @@ impl Dyld {
     }
 
     fn bind(&mut self, index: usize, bind: &Bind) -> usize {
-        if let Some(part) = symbols::part_of_system(bind.name) {
+        if let Some(part) = symbols::part_of_system(bind.name).filter(|_| symbols::find(bind.name).is_none()) {
             // Loaded with the first program that needs it, then found below.
-            if let Err(e) = self.library(part, "") {
-                debug!("{part}: {e}");
+            // As a library of the image it is also initialized before it.
+            match self.library(part, "") {
+                Ok(p @ Provider::Image(i)) if i != index && !self.images[index].libraries.contains(&p) => {
+                    self.images[index].libraries.push(p);
+                }
+                Ok(_) => {}
+                Err(e) => debug!("{part}: {e}"),
             }
         }
         let found = match bind.ordinal {

@@ -14,6 +14,7 @@ tracked in issue #2224.
 | GitHub CLI (x86-64) | starts, network access needs CoreFoundation and Security |
 | C++ library, exceptions (libc++, libc++abi, libunwind) | the C++ test passes in the guest, no larger program uses them yet |
 | Objective-C runtime, ARC, blocks | the Objective-C test passes in the guest, every function that six larger applications import is there |
+| libdispatch, `os_log` | the libdispatch test passes in the guest; sources for files, memory pressure and Mach ports never fire |
 | Frameworks (Foundation, AppKit and others), windows | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
@@ -91,6 +92,9 @@ again. They differ from Linux programs in three points:
 - `system/mxe/objc`: Objective-C runtime and blocks, written for MXE after the
   structures that Clang generates. `arc.mm` counts references in the first word
   of an object, `messenger-x86_64.S` sends messages.
+- `system/mxe/dispatch`: libdispatch with queues, groups, sources, data and
+  input/output, written for MXE. `log.mm` holds `os_log`; messages appear on the
+  error output if `MXE_DEBUG` is set.
 - `bin/mxe`: command that starts, installs and removes programs.
 - `tests/mxe`: interface and access tests, built without an Apple SDK.
 
@@ -106,6 +110,7 @@ sh tests/mxe/build.sh OUTPUT
 python3 system/mxe/libraries.py third_party/llvm-runtimes WORK ROOT --test tests/mxe OUTPUT
 MXE_ROOT=ROOT mxe-host OUTPUT/cxx
 MXE_ROOT=ROOT mxe-host OUTPUT/objc
+MXE_ROOT=ROOT mxe-host OUTPUT/dispatch
 ```
 
 The host also runs on Linux: `mxe-host PROGRAM [ARGUMENT...]`. `MXE_DEBUG=1`
@@ -118,8 +123,8 @@ python3 tests/compat/mxe_guest.py --host MXE_HOST --tests OUTPUT \
 ```
 
 `MXE` is the flat binary of `bin/mxe`. Without `--command` the test uses only
-the Linux environment. `--root ROOT` adds the C++ and
-Objective-C tests.
+the Linux environment. `--root ROOT` adds the C++,
+Objective-C and libdispatch tests.
 
 `DMG_SAMPLES=FOLDER` makes the disk image test read local images as well: it
 checks their checksums and damages their metadata for 20 seconds each.
