@@ -551,7 +551,7 @@ fn wait_until_slot_exclusive(slot: usize) -> bool {
     let start = crate::arch::hal::timer_current_ticks();
     let mut attempts = 0u32;
     let timeout_ticks = if hz > 0 {
-        (AHCI_TIMEOUT_MS as u32 * hz / 1000).max(1)
+        (AHCI_DATA_TIMEOUT_MS as u32 * hz / 1000).max(1)
     } else {
         0
     };
@@ -581,7 +581,7 @@ fn wait_until_primary_slots_idle() -> bool {
     let start = crate::arch::hal::timer_current_ticks();
     let mut attempts = 0u32;
     let timeout_ticks = if hz > 0 {
-        (AHCI_TIMEOUT_MS as u32 * hz / 1000).max(1)
+        (AHCI_DATA_TIMEOUT_MS as u32 * hz / 1000).max(1)
     } else {
         0
     };
@@ -851,15 +851,18 @@ fn ahci_msi_handler(_vector: u8) {
 
 // ── Command Issue (IRQ-driven, multi-slot on the primary port) ─────────
 
-/// Timeout for AHCI commands: ~5 seconds expressed in timer ticks.
-/// Computed from the HAL timer frequency at call time.
+/// Timeout for identification and other short AHCI commands
 const AHCI_TIMEOUT_MS: u64 = 5000;
+/// A busy disk can take many seconds for reading and writing. Resetting it in
+/// that time makes things worse, so only a disk that hangs gets there.
+const AHCI_DATA_TIMEOUT_MS: u64 = 30_000;
 /// Flush-cache commands are allowed to take longer than ordinary MMIO command
 /// handoff, especially in virtualized setups where the host may need to commit
 /// dirty image data (in particular the first 256 MiB swap allocation).
 /// Resetting the port while a slow FLUSH is still pending also affects the
-/// next DMA command. Keep a finite but longer deadline for this barrier.
-const AHCI_FLUSH_TIMEOUT_MS: u64 = 10_000;
+/// next DMA command. ATA allows a disk more than 30 seconds for it, and a
+/// barrier given up too early reaches programs as an I/O error.
+const AHCI_FLUSH_TIMEOUT_MS: u64 = 60_000;
 
 /// Number of retries after a timeout before giving up.
 const AHCI_MAX_RETRIES: u32 = 1;
@@ -868,6 +871,8 @@ const AHCI_MAX_RETRIES: u32 = 1;
 fn command_timeout_ms(command: u8) -> u64 {
     if command == ATA_CMD_FLUSH_EXT {
         AHCI_FLUSH_TIMEOUT_MS
+    } else if command != ATA_CMD_IDENTIFY {
+        AHCI_DATA_TIMEOUT_MS
     } else {
         AHCI_TIMEOUT_MS
     }

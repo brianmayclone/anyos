@@ -45,6 +45,8 @@ if(NOT ANYOS_ARCH STREQUAL "arm64")
   file(WRITE "${_test}/boot.cfg" "timeout=0\ndefault=0\n\n[anyOS]\nkernel=0\nparams=nogui\n")
   add_custom_command(
     OUTPUT "${DRIVER_TEST_SYSTEM}"
+    # The image has no room for a second kernel next to the previous one.
+    COMMAND ${CMAKE_COMMAND} -E rm -f ${_test}/driver-test.img
     COMMAND ${MKIMAGE_EXECUTABLE}
       --stage1 ${CMAKE_BINARY_DIR}/stage1.bin
       --stage2 ${CMAKE_BINARY_DIR}/stage2.bin

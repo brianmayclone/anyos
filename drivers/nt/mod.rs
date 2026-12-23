@@ -250,6 +250,11 @@ pub(crate) fn start(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
         launch(package, p);
     }
 }
+/// Built-in radio drivers that run without being registered for their device
+fn unregistered(p: &PciDevice) -> bool {
+    use crate::drivers::network::{iwl_wifi, rtw89};
+    iwl_wifi::uses(p) || rtw89::uses(p)
+}
 fn launch(package: Package, p: &PciDevice) -> bool {
     if usb::is(p) {
         usb::claim(p);
@@ -260,7 +265,7 @@ fn launch(package: Package, p: &PciDevice) -> bool {
     let taken = hal::bound_pci_devices().iter().any(|b| place(b) == place(p));
     // A built-in driver that works keeps its device unless the user decided
     // otherwise. One that left the device alone gives way.
-    if (taken || crate::drivers::network::iwl_wifi::uses(p)) && !package.replace {
+    if (taken || unregistered(p)) && !package.replace {
         return false;
     }
     if taken {
@@ -307,7 +312,7 @@ pub(crate) fn activate(at: Place) -> u32 {
             _ => 0,
         };
     }
-    if crate::drivers::network::iwl_wifi::uses(&p) {
+    if unregistered(&p) {
         return LATER;
     }
     if windows {
@@ -493,6 +498,11 @@ fn choose(p: &PciDevice) -> Option<Package> {
 /// A package replaces the built-in driver of this device.
 pub(crate) fn claims(p: &PciDevice) -> bool {
     choose(p).is_some_and(|k| k.replace)
+}
+
+/// There is a package for this device, chosen by the user or not.
+pub(crate) fn fits(p: &PciDevice) -> bool {
+    choose(p).is_some()
 }
 
 /// Stop the built-in driver. Its class has to support that.

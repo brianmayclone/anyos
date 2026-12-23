@@ -2023,7 +2023,7 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware, radio and passive receive diagnostics. No verified station connection.",
+    "scope": "Firmware, radio and passive receive diagnostics. No verified station connection. Leaves the card to a Windows driver package if one fits.",
     "source": "kernel/src/drivers/network/rtw89/mod.rs",
     "evidence": [
       "tests/rtw89/firmware.rs",

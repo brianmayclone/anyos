@@ -37,6 +37,13 @@ pub(crate) fn owns(p: &crate::drivers::pci::PciDevice) -> bool {
     p.vendor_id == 0x10ec && p.device_id == 0xb852 && p.class_code == 2 && p.subclass == 0x80
 }
 
+static SERVED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// This driver has set up the device, so no other one may have it before the
+/// next start.
+pub(crate) fn uses(p: &crate::drivers::pci::PciDevice) -> bool {
+    owns(p) && SERVED.load(core::sync::atomic::Ordering::Acquire)
+}
+
 /// Bring up the firmware and digital MAC. RF transmission requires the
 /// board-specific calibration and channel configuration to succeed first.
 pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>) {
@@ -47,7 +54,8 @@ pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>)
     else {
         return;
     };
-    if crate::drivers::nt::claims(&dev) {
+    // Receiving only, this driver cannot join a network. Any other one is better.
+    if crate::drivers::nt::fits(&dev) {
         return;
     }
     let Some(image) = File::open(FIRMWARE).and_then(|f| f.contents(FIRMWARE_LIMIT)) else {
@@ -66,6 +74,7 @@ pub(crate) fn inspect_installed(acpi: Option<&crate::arch::x86::acpi::AcpiInfo>)
         crate::serial_println!("RTL8852BE: invalid or unversioned firmware image, radio inactive");
         return;
     }
+    SERVED.store(true, core::sync::atomic::Ordering::Release);
     let Some(mut transport) = pci::Transport::probe(&dev, acpi) else {
         STATUS.lock().0 = "PCI/DMA probe rejected";
         crate::serial_println!("RTL8852BE: PCI/DMA probe rejected");

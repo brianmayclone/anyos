@@ -1718,7 +1718,7 @@ Inventory only. Different chipsets require distinct initialization, no working s
 <a id="driver-net-rtl8852be"></a>
 ### Realtek Wi-Fi 6
 
-Firmware, radio and passive receive diagnostics. No verified station connection.
+Firmware, radio and passive receive diagnostics. No verified station connection. Leaves the card to a Windows driver package if one fits.
 
 - **Models** `RTL8852BE`
 - **Device IDs** `10EC:B852`
