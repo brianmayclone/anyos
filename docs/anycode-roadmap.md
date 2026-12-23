@@ -49,7 +49,7 @@ was not operated for this list.
 | Extensions | Web views | works | tested with Git Graph, VS Code Pets and an own extension, as tabs and in the side bar. Pages have no access to the network |
 | Extensions | Custom editors | works | tested with Hex Editor and an own extension: opening, changes, undo, saving, another name, restoring after a crash |
 | Extensions | Comparing texts | works | tested with an own extension that proposes a change and has it accepted. At most 5000 rows are shown |
-| Extensions | Assistants | partly | Claude Code installs, starts and opens the page to sign in. Signing in and working with it are untested. Codex installs and its service answers, but its page does not get past the start yet |
+| Extensions | Assistants | partly | Claude Code installs, starts and opens the page to sign in. Signing in and working with it are untested. Codex installs, starts and shows its page to sign in; the button does not open the browser yet, because the web engine cannot pass on data streams (`TransformStream`, `Response` with a stream) |
 | Terminal | Shells of anyOS and LXE | works | several at once, colours, history, copy and paste. Ctrl+C ends the running program, Ctrl+Z pauses it in Linux. Full-screen programs and the light theme are unchecked |
 | Tool setup | See which tools exist | works | |
 | Tool setup | Install tools from anyCode | partly | building or debugging offers what is missing. C and C++ as well as Rust installed as administrator, a download cancelled. A full disk, no network and a standard account are untested. On exFAT `libc6-dev` cannot be unpacked, so C and linking need the prebuilt Linux |
