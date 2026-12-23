@@ -28,12 +28,30 @@ pub enum IterKind {
     Entries,
 }
 
-/// Position of a Map or Set iterator. An exhausted iterator drops the storage.
+/// What a built-in iterator reads.
+#[derive(Clone, Debug)]
+pub enum Source {
+    Done,
+    Collection(Shared),
+    /// An array or anything else with a length.
+    Indexed(JsValue),
+    List(Vec<JsValue>),
+    Helper(Box<crate::vm::iterators::Helper>),
+}
+
+pub enum Step {
+    Value(JsValue),
+    End,
+    /// The step runs code of the script.
+    Read,
+}
+
+/// Position of a built-in iterator. An exhausted iterator drops its source.
 #[derive(Clone, Debug)]
 pub struct Cursor {
-    source: Option<Shared>,
-    next: usize,
-    kind: IterKind,
+    pub source: Source,
+    pub next: usize,
+    pub kind: IterKind,
 }
 
 pub type Shared = Rc<RefCell<Collection>>;
@@ -179,18 +197,38 @@ pub fn clear(shared: &Shared) {
 }
 
 impl Cursor {
-    pub fn new(source: Shared, kind: IterKind) -> Self {
-        Cursor { source: Some(source), next: 0, kind }
+    pub fn new(source: Source, kind: IterKind) -> Self {
+        Cursor { source, next: 0, kind }
     }
 
-    pub fn step(&mut self) -> Option<JsValue> {
-        let found = self.source.as_ref()?.borrow().next_from(self.next);
+    pub fn step(&mut self) -> Step {
+        let index = self.next;
+        let found = match &mut self.source {
+            Source::Done => return Step::End,
+            Source::Helper(_) => return Step::Read,
+            Source::Collection(shared) => shared.borrow().next_from(index),
+            Source::List(items) => {
+                items.get_mut(index).map(|item| (index + 1, JsValue::Undefined, core::mem::replace(item, JsValue::Undefined)))
+            }
+            Source::Indexed(JsValue::Array(array)) => {
+                let array = array.borrow();
+                match array.elements.get(&index) {
+                    Some(value) if index < array.length => {
+                        Some((index + 1, JsValue::Number(index as f64), value.clone()))
+                    }
+                    // A hole or an accessor.
+                    _ if index < array.length => return Step::Read,
+                    _ => None,
+                }
+            }
+            Source::Indexed(_) => return Step::Read,
+        };
         let Some((next, key, value)) = found else {
-            self.source = None;
-            return None;
+            self.source = Source::Done;
+            return Step::End;
         };
         self.next = next;
-        Some(match self.kind {
+        Step::Value(match self.kind {
             IterKind::Keys => key,
             IterKind::Values => value,
             IterKind::Entries => JsValue::new_array(alloc::vec![key, value]),
@@ -202,7 +240,10 @@ impl Slot {
     pub fn storage(&self) -> Option<&Shared> {
         match self {
             Slot::Map(shared) | Slot::Set(shared) => Some(shared),
-            Slot::Cursor(cursor) => cursor.source.as_ref(),
+            Slot::Cursor(cursor) => match &cursor.source {
+                Source::Collection(shared) => Some(shared),
+                _ => None,
+            },
             Slot::Pattern(_) => None,
         }
     }

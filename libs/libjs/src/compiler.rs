@@ -1166,6 +1166,15 @@ impl Compiler {
         }
     }
 
+    /// `return(value)` of a suspended generator continues behind the jump
+    /// and leaves the function like a return statement would.
+    fn emit_return_point(&mut self) {
+        let skip = self.emit(Op::Jump(0));
+        self.emit_try_cleanup(0);
+        self.emit(Op::Return);
+        self.patch_jump(skip);
+    }
+
     fn emit_try_cleanup(&mut self, target: usize) {
         let depth = self.scope().pending_finallies.len();
         if target >= depth {
@@ -3163,6 +3172,62 @@ impl Compiler {
         }
     }
 
+    /// `this.<key> = <value>` for a class field.
+    fn field_initializer(key: &PropKey, computed: Option<&String>, value: Expr) -> Stmt {
+        let rhs = Box::new(value);
+        let init_expr = match key {
+            PropKey::Ident(s) | PropKey::String(s) => {
+                if s.starts_with('#') {
+                    let hidden = Self::mangle_private_name(s);
+                    Expr::Assign {
+                        op: AssignOp::Assign,
+                        left: Box::new(Expr::Index {
+                            object: Box::new(Expr::This),
+                            index: Box::new(Expr::String(hidden)),
+                        }),
+                        right: rhs,
+                    }
+                } else {
+                    // Generate: this.<key> = <value>;
+                    Expr::Assign {
+                        op: AssignOp::Assign,
+                        left: Box::new(Expr::Member {
+                            object: Box::new(Expr::This),
+                            property: s.clone(),
+                            computed: false,
+                        }),
+                        right: rhs,
+                    }
+                }
+            }
+            PropKey::Number(n) => {
+                // Generate: this[<number>] = <value>;
+                Expr::Assign {
+                    op: AssignOp::Assign,
+                    left: Box::new(Expr::Index {
+                        object: Box::new(Expr::This),
+                        index: Box::new(Expr::Number(*n)),
+                    }),
+                    right: rhs,
+                }
+            }
+            PropKey::Computed(_) => {
+                // Generate: this[<precomputed-key>] = <value>;
+                Expr::Assign {
+                    op: AssignOp::Assign,
+                    left: Box::new(Expr::Index {
+                        object: Box::new(Expr::This),
+                        index: Box::new(Expr::Ident(
+                            computed.cloned().unwrap_or_else(|| String::from("__missing_class_key__")),
+                        )),
+                    }),
+                    right: rhs,
+                }
+            }
+        };
+        Stmt::Expr(init_expr)
+    }
+
     fn compile_class(
         &mut self,
         name: Option<&String>,
@@ -3220,61 +3285,9 @@ impl Compiler {
                 continue;
             }
             if let ClassMemberKind::Property { ref value } = member.kind {
-                let rhs = Box::new(value.clone().unwrap_or(Expr::Undefined));
-                let init_expr = match &member.key {
-                    PropKey::Ident(s) | PropKey::String(s) => {
-                        if s.starts_with('#') {
-                            let hidden = Self::mangle_private_name(s);
-                            Expr::Assign {
-                                op: AssignOp::Assign,
-                                left: Box::new(Expr::Index {
-                                    object: Box::new(Expr::This),
-                                    index: Box::new(Expr::String(hidden)),
-                                }),
-                                right: rhs,
-                            }
-                        } else {
-                            // Generate: this.<key> = <value>;
-                            Expr::Assign {
-                                op: AssignOp::Assign,
-                                left: Box::new(Expr::Member {
-                                    object: Box::new(Expr::This),
-                                    property: s.clone(),
-                                    computed: false,
-                                }),
-                                right: rhs,
-                            }
-                        }
-                    }
-                    PropKey::Number(n) => {
-                        // Generate: this[<number>] = <value>;
-                        Expr::Assign {
-                            op: AssignOp::Assign,
-                            left: Box::new(Expr::Index {
-                                object: Box::new(Expr::This),
-                                index: Box::new(Expr::Number(*n)),
-                            }),
-                            right: rhs,
-                        }
-                    }
-                    PropKey::Computed(expr) => {
-                        // Generate: this[<precomputed-key>] = <value>;
-                        Expr::Assign {
-                            op: AssignOp::Assign,
-                            left: Box::new(Expr::Index {
-                                object: Box::new(Expr::This),
-                                index: Box::new(Expr::Ident(
-                                    computed_key_locals[member_idx].clone().unwrap_or_else(|| {
-                                        let _ = expr;
-                                        String::from("__missing_class_key__")
-                                    }),
-                                )),
-                            }),
-                            right: rhs,
-                        }
-                    }
-                };
-                instance_inits.push(Stmt::Expr(init_expr));
+                let value = value.clone().unwrap_or(Expr::Undefined);
+                let key = computed_key_locals[member_idx].as_ref();
+                instance_inits.push(Self::field_initializer(&member.key, key, value));
             }
         }
 
@@ -3359,7 +3372,12 @@ impl Compiler {
         }
 
         // Step 5: add instance methods and static members to Constructor/prototype.
-        for (member_idx, member) in body.iter().enumerate() {
+        // Static fields and blocks run last, in order, once all methods exist.
+        let runs = |member: &ClassMember| {
+            member.is_static && matches!(member.kind, ClassMemberKind::Property { .. } | ClassMemberKind::StaticBlock { .. })
+        };
+        let members = body.iter().enumerate();
+        for (member_idx, member) in members.clone().filter(|m| !runs(m.1)).chain(members.filter(|m| runs(m.1))) {
             if matches!(member.kind, ClassMemberKind::Constructor { .. }) {
                 continue;
             }
@@ -3434,6 +3452,17 @@ impl Compiler {
                             let ki = self.add_const(Constant::String(fn_name.clone().into()));
                             self.emit(Op::DefineMethod(ki));
                         }
+                        self.emit(Op::Pop);
+                    }
+                    ClassMemberKind::Property { value: Some(value) }
+                        if !matches!(value, Expr::Number(_) | Expr::String(_) | Expr::Bool(_) | Expr::Null | Expr::Undefined) =>
+                    {
+                        // The class is `this` in the initializer.
+                        let key = computed_key_locals[member_idx].as_ref();
+                        let body = [Self::field_initializer(&member.key, key, value.clone())];
+                        self.emit(Op::Dup);
+                        self.compile_function(None, &[], &body, false);
+                        self.emit(Op::CallMethod(0));
                         self.emit(Op::Pop);
                     }
                     ClassMemberKind::Property { value } => {
@@ -4342,10 +4371,12 @@ impl Compiler {
                     self.emit(Op::LoadUndefined);
                 }
                 self.emit(Op::Yield);
+                self.emit_return_point();
             }
             Expr::YieldDelegate(inner) => {
                 self.compile_expr(inner);
                 self.emit(Op::YieldDelegate);
+                self.emit_return_point();
             }
             Expr::Await(inner) => {
                 self.compile_expr(inner);
@@ -5175,4 +5206,27 @@ fn closures_in_blocks_see_later_declarations() {
         console.log(one(), two(), three(3), four(), early(), cells.map(c => c()).join(), d);
     })()"#);
     assert_eq!(engine.console_output(), ["1 2 3 4 ReferenceError 0,1,2 outer"]);
+}
+
+#[cfg(test)]
+#[test]
+fn static_members_see_the_finished_class() {
+    let mut engine = crate::JsEngine::new();
+    engine.eval(r#"
+        const has = (c, k) => typeof (Object.getOwnPropertyDescriptor(c.prototype, k) || {}).get, key = 'late';
+        class Base { static base() { return 'base' } }
+        const A = class extends Base {
+            static { this.log = [has(this, 'x'), has(this, 'late')] }
+            static one = this.log.length;
+            static #hidden = this.one + 1;
+            static [key + 1] = () => this.one;
+            static two = super.base() + this.#hidden + A_(this);
+            get x() { return 1 }
+            get [key]() { return 2 }
+            static make() { return 'made' }
+        };
+        function A_(c) { return c.make() }
+        console.log([...A.log, A.one, A.late1(), A.two].join());
+    "#);
+    assert_eq!(engine.console_output(), ["function,function,2,2,base3made"]);
 }

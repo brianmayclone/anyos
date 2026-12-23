@@ -5,7 +5,7 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use core::cell::RefCell;
 
-use super::iter;
+use super::iterators;
 use super::modules;
 use super::{native_array, native_bigint};
 use super::native_console;
@@ -95,7 +95,8 @@ impl Vm {
         }
 
         // ── Iterator.prototype ──
-        iter::init_iterator_proto(self);
+        iterators::init(self);
+        iterators::install(self);
 
         // ── Array.prototype ──
         {
@@ -628,6 +629,8 @@ impl Vm {
             let mut p = self.typed_array_proto.borrow_mut();
             let values = native_fn_with_length("values", native_array::array_values, 0);
             p.set_hidden("values".into(), values.clone());
+            p.set_hidden("keys".into(), native_fn_with_length("keys", native_array::array_keys, 0));
+            p.set_hidden("entries".into(), native_fn_with_length("entries", native_array::array_entries, 0));
             p.set_hidden("@@iterator".into(), values.clone());
             p.set_hidden(native_symbol::WELL_KNOWN_ITERATOR.into(), values);
             p.set_hidden("sort".into(), native_fn("sort", native_typed_array::typed_array_sort));
@@ -2279,18 +2282,6 @@ pub(super) fn dynamic_module_import_fn(vm: &mut Vm, args: &[JsValue]) -> JsValue
 // Symbol.iterator implementations
 // ═══════════════════════════════════════════════════════
 
-/// `Array.prototype[Symbol.iterator]()` — returns an array iterator.
-/// The iterator has a `.next()` method that yields `{ value, done }`.
-fn array_symbol_iterator(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let this = vm.current_this.clone();
-    // Collect elements from the array
-    let items: alloc::vec::Vec<JsValue> = match &this {
-        JsValue::Array(arr) => arr.borrow().to_dense_vec(),
-        _ => alloc::vec::Vec::new(),
-    };
-    make_value_iterator(vm, items)
-}
-
 /// `String.prototype[Symbol.iterator]()` — returns a string character iterator.
 fn string_symbol_iterator(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let this = vm.current_this.clone();
@@ -2328,65 +2319,7 @@ fn string_symbol_iterator(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
             JsValue::String(buf.into())
         })
         .collect();
-    make_value_iterator(vm, items)
-}
-
-/// Create a spec-compliant iterator object with a `.next()` method.
-/// The iterator yields `{ value, done }` result objects.
-fn make_value_iterator(vm: &Vm, items: alloc::vec::Vec<JsValue>) -> JsValue {
-    let items_arr = JsValue::Array(Rc::new(RefCell::new(JsArray::from_vec(items))));
-    let mut iter = JsObject::with_tag("__iterator__");
-    iter.prototype = Some(vm.iterator_proto.clone());
-    iter.set(alloc::string::String::from("__items__"), items_arr);
-    iter.set(
-        alloc::string::String::from("__index__"),
-        JsValue::Number(0.0),
-    );
-    JsValue::Object(Rc::new(RefCell::new(iter)))
-}
-
-/// `Iterator.prototype.next()` — advances the iterator.
-fn iterator_next(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let this = vm.current_this.clone();
-    if let JsValue::Object(obj) = &this {
-        let mut o = obj.borrow_mut();
-        if let Some(crate::collection::Slot::Cursor(cursor)) = &mut o.collection {
-            let value = cursor.step();
-            let result = JsValue::new_object();
-            let done = value.is_none();
-            result.set_property(alloc::string::String::from("value"), value.unwrap_or(JsValue::Undefined));
-            result.set_property(alloc::string::String::from("done"), JsValue::Bool(done));
-            return result;
-        }
-        let index = o.get("__index__").to_number() as usize;
-        let items = o.get("__items__");
-        if let JsValue::Array(arr) = &items {
-            let a = arr.borrow();
-            if index < a.length {
-                let val = a.get(index);
-                o.properties.insert(
-                    alloc::string::String::from("__index__"),
-                    Property::data(JsValue::Number((index + 1) as f64)),
-                );
-                drop(o);
-                // Return { value, done: false }
-                let result = JsValue::new_object();
-                result.set_property(alloc::string::String::from("value"), val);
-                result.set_property(alloc::string::String::from("done"), JsValue::Bool(false));
-                return result;
-            }
-        }
-    }
-    // Done
-    let result = JsValue::new_object();
-    result.set_property(alloc::string::String::from("value"), JsValue::Undefined);
-    result.set_property(alloc::string::String::from("done"), JsValue::Bool(true));
-    result
-}
-
-/// `iterator[Symbol.iterator]()` — returns itself.
-fn iterator_self(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    vm.current_this.clone()
+    vm.iterator_over(iterators::Class::String, crate::collection::Source::List(items), crate::collection::IterKind::Values)
 }
 
 #[cfg(all(test, feature = "host"))]

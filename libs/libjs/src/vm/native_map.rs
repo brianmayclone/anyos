@@ -7,18 +7,12 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use super::Vm;
-use crate::collection::{self, Collection, Cursor, IterKind, Shared, Slot};
+use super::iterators::Class;
+use crate::collection::{self, Collection, IterKind, Shared, Slot, Source};
 use crate::value::*;
 
 const MAP_TAG: &str = "Map";
 const SET_TAG: &str = "Set";
-
-fn make_iterator(vm: &Vm, source: Shared, kind: IterKind) -> JsValue {
-    let mut iterator = JsObject::with_tag("__iterator__");
-    iterator.prototype = Some(vm.iterator_proto.clone());
-    iterator.collection = Some(Slot::Cursor(Box::new(Cursor::new(source, kind))));
-    JsValue::Object(Rc::new(RefCell::new(iterator)))
-}
 
 fn construct(vm: &mut Vm, name: &str, args: &[JsValue]) -> JsValue {
     let JsValue::Object(object) = vm.current_this.clone() else {
@@ -135,7 +129,10 @@ fn clear(vm: &mut Vm, name: &str) -> JsValue {
 
 fn iterate(vm: &mut Vm, name: &str, kind: IterKind) -> JsValue {
     match receiver(vm, name) {
-        Some(storage) => make_iterator(vm, storage, kind),
+        Some(storage) => {
+            let class = if name == MAP_TAG { Class::Map } else { Class::Set };
+            vm.iterator_over(class, Source::Collection(storage), kind)
+        },
         None => JsValue::Undefined,
     }
 }

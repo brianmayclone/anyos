@@ -1,5 +1,7 @@
 //! Array.prototype methods and Array static methods.
 
+use super::iterators::Class;
+use crate::collection::{IterKind, Source};
 use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::String;
@@ -2242,63 +2244,23 @@ pub fn array_flat_map(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // Iterator-returning methods
 // ═══════════════════════════════════════════════════════════
 
-pub fn array_entries(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let this_obj = match coerce_array_like_this(vm) {
-        Some(v) => v,
-        None => return JsValue::Undefined,
-    };
-    let len = match array_like_length(vm, &this_obj) {
-        Some(v) => v,
-        None => return JsValue::Undefined,
-    };
-    let mut pairs = Vec::with_capacity(len);
-    for idx in 0..len {
-        let value = vm.get_property_invoking_getter(&this_obj, &alloc::format!("{}", idx));
-        if let Some(exc) = vm.last_exception.take() {
-            vm.pending_exception = Some(exc);
-        }
-        if vm.pending_exception.is_some() {
-            return JsValue::Undefined;
-        }
-        pairs.push(JsValue::new_array(vec![JsValue::Number(idx as f64), value]));
+fn iterate(vm: &mut Vm, kind: IterKind) -> JsValue {
+    match coerce_array_like_this(vm) {
+        Some(list) => vm.iterator_over(Class::Array, Source::Indexed(list), kind),
+        None => JsValue::Undefined,
     }
-    vm.make_internal_iterator(pairs)
+}
+
+pub fn array_entries(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
+    iterate(vm, IterKind::Entries)
 }
 
 pub fn array_keys(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let this_obj = match coerce_array_like_this(vm) {
-        Some(v) => v,
-        None => return JsValue::Undefined,
-    };
-    let len = match array_like_length(vm, &this_obj) {
-        Some(v) => v,
-        None => return JsValue::Undefined,
-    };
-    let keys: Vec<JsValue> = (0..len).map(|idx| JsValue::Number(idx as f64)).collect();
-    vm.make_internal_iterator(keys)
+    iterate(vm, IterKind::Keys)
 }
 
 pub fn array_values(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let this_obj = match coerce_array_like_this(vm) {
-        Some(v) => v,
-        None => return JsValue::Undefined,
-    };
-    let len = match array_like_length(vm, &this_obj) {
-        Some(v) => v,
-        None => return JsValue::Undefined,
-    };
-    let mut vals = Vec::with_capacity(len);
-    for idx in 0..len {
-        let value = vm.get_property_invoking_getter(&this_obj, &alloc::format!("{}", idx));
-        if let Some(exc) = vm.last_exception.take() {
-            vm.pending_exception = Some(exc);
-        }
-        if vm.pending_exception.is_some() {
-            return JsValue::Undefined;
-        }
-        vals.push(value);
-    }
-    vm.make_internal_iterator(vals)
+    iterate(vm, IterKind::Values)
 }
 
 // ═══════════════════════════════════════════════════════════

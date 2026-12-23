@@ -211,7 +211,7 @@ pub fn generator_throw(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     resume(vm, args, Resume::Throw)
 }
 
-fn resume(vm: &mut Vm, args: &[JsValue], kind: Resume) -> JsValue {
+fn resume(vm: &mut Vm, args: &[JsValue], mut kind: Resume) -> JsValue {
     let mut value = args.first().cloned().unwrap_or(JsValue::Undefined);
     let Some(id) = get_gen_id(&vm.current_this) else {
         let err = vm.make_type_error("Incompatible generator receiver");
@@ -243,17 +243,14 @@ fn resume(vm: &mut Vm, args: &[JsValue], kind: Resume) -> JsValue {
                 frame.delegate = Some(delegate);
                 return result;
             }
-            Ok(Step::Done(result)) if kind == Resume::Return => {
-                vm.generators.remove(&id);
-                return iter_result(vm, result, true);
-            }
             Ok(Step::Done(result)) => value = result,
             Err(error) => {
                 vm.pending_exception = Some(error);
                 value = JsValue::Undefined;
+                kind = Resume::Throw;
             }
         }
-    } else if kind == Resume::Return {
+    } else if kind == Resume::Return && !frame.started {
         vm.generators.remove(&id);
         return iter_result(vm, value, true);
     } else if kind == Resume::Throw {
@@ -265,7 +262,8 @@ fn resume(vm: &mut Vm, args: &[JsValue], kind: Resume) -> JsValue {
     let frame = vm.generators.get_mut(&id).unwrap();
     frame.started = true;
     let chunk = frame.chunk.clone();
-    let ip = frame.ip;
+    // Behind the yield stands a jump over the code that leaves the function.
+    let ip = frame.ip + usize::from(kind == Resume::Return);
     let locals = core::mem::take(&mut frame.locals);
     let upvalue_cells = frame.upvalue_cells.clone();
     let this_val = frame.this_val.clone();

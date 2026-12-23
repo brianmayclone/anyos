@@ -80,6 +80,7 @@ pub(crate) mod lookup;
 #[cfg(feature = "dispatch-profile")]
 pub mod profile;
 pub mod iter;
+pub(crate) mod iterators;
 pub mod native_array;
 mod native_bigint;
 pub mod native_console;
@@ -304,6 +305,8 @@ pub struct Vm {
     pub error_proto: Rc<RefCell<JsObject>>,
     pub regexp_proto: Rc<RefCell<JsObject>>,
     pub iterator_proto: Rc<RefCell<JsObject>>,
+    /// Prototypes of the built-in iterators, see `iterators::Class`.
+    iterator_classes: [Rc<RefCell<JsObject>>; 6],
     generators: BTreeMap<u64, native_generator::GeneratorFrame>,
     next_generator_id: u64,
     random_state: u64,
@@ -486,6 +489,7 @@ impl Vm {
             error_proto: Rc::new(RefCell::new(JsObject::new())),
             regexp_proto: Rc::new(RefCell::new(JsObject::new())),
             iterator_proto: Rc::new(RefCell::new(JsObject::new())),
+            iterator_classes: core::array::from_fn(|_| Rc::new(RefCell::new(JsObject::new()))),
             generators: BTreeMap::new(),
             next_generator_id: 1,
             random_state: 12345678901234567,
@@ -3975,8 +3979,8 @@ impl Vm {
                             JsValue::Array(src_rc) => {
                                 let src_a = src_rc.borrow();
                                 let mut tgt_a = tgt_rc.borrow_mut();
-                                for (_, el) in src_a.iter_entries() {
-                                    tgt_a.push(el.clone());
+                                for el in src_a.to_dense_vec() {
+                                    tgt_a.push(el);
                                 }
                             }
                             JsValue::String(s) => {

@@ -703,7 +703,11 @@ fn match_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .iter()
         .map(|m| build_exec_result(vm, m, &this_str))
         .collect();
-    vm.make_internal_iterator(elements)
+    vm.iterator_over(
+        super::iterators::Class::RegExpString,
+        crate::collection::Source::List(elements),
+        crate::collection::IterKind::Values,
+    )
 }
 
 #[cfg(test)]

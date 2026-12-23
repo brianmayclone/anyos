@@ -775,7 +775,7 @@ pub fn string_split(vm: &mut Vm, args: &[JsValue]) -> JsValue {
                 let mut result = Vec::new();
                 let mut remaining = s.as_str();
                 let mut count = 0;
-                while count + 1 < limit {
+                while count < limit {
                     if let Some(idx) = remaining.find(sep_str.as_str()) {
                         result.push(JsValue::String(String::from(&remaining[..idx]).into()));
                         remaining = &remaining[idx + sep_str.len()..];
