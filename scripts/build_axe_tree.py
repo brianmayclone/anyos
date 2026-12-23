@@ -256,6 +256,18 @@ def assemble(root, tree):
     copy(root / "apex/com.android.art/bin/dex2oat64", tree / "apex/com.android.art/bin/dex2oat64")
 
 
+def tidy(tree):
+    """Links that also work outside the container, and the same rights everywhere."""
+    for path in [tree, *tree.rglob("*")]:
+        if path.is_symlink():
+            target = os.readlink(path)
+            if target.startswith("/"):
+                path.unlink()
+                path.symlink_to(os.path.relpath(tree / target[1:], path.parent))
+        else:
+            path.chmod(0o755 if path.is_dir() or path.stat().st_mode & 0o111 else 0o644)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
@@ -283,6 +295,7 @@ def main():
         sdk = acquire(cache, SDK)
         root = extract(sdk, work)
         assemble(root, out / "tree")
+        tidy(out / "tree")
         licenses = out / "licenses"
         licenses.mkdir()
         for part in ("system", "product", "vendor"):
@@ -313,7 +326,7 @@ def main():
     with (cache / "tree.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         vulkan = keep(cache, "swiftshader-" + key(RUNTIME / "swiftshader.patch", SWIFTSHADER[1], NDK[2]), graphics)
-        base = keep(cache, "android-" + key(SDK[2], PARTITIONS, *map(inspect.getsource, (partitions, extract, copy, assemble))), android)
+        base = keep(cache, "android-" + key(SDK[2], PARTITIONS, *map(inspect.getsource, (partitions, extract, copy, assemble, tidy))), android)
         sources = sorted(p for p in RUNTIME.rglob("*") if p.is_file())
         layer = keep(cache, "host-" + key(inspect.getsource(host_library), inspect.getsource(host_classes), inspect.getsource(bridge_library), build_a64.name(), base.name, NDK[2], D8[2], JDK[2], *sources), host)
         for old in [*cache.glob("android-*"), *cache.glob("host-*")]:

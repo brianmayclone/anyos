@@ -29,6 +29,9 @@ def build(mkimage, version, installer, *options):
             rel = Path(directory).relative_to(source)
             if rel in (Path("Users"), Path("System/users"), Path("Libraries/sources")):
                 return names
+            if rel == Path("System/var/lxe/rootfs/opt"):
+                # ISO 9660 has neither links nor lower case. The LXE archive has AXE.
+                return names
             return [n for n in names if n.startswith(".")]
 
         shutil.copytree(source, root, symlinks=True, copy_function=link_or_copy, ignore=skip)

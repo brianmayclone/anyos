@@ -230,6 +230,8 @@ def stage(args, lock):
             # Never include live accounts, caches or developer files. Native
             # bridges are already installed by the normal System copy.
             (tree / GUEST[1:]).mkdir(parents=True)
+            if args.android:
+                shutil.copytree(args.android, tree / GUEST[1:] / "opt/axe", symlinks=True)
         else:
             original = args.sysroot.resolve(strict=True)
             require(not tree.is_relative_to(original), "output inside sysroot")
@@ -316,6 +318,7 @@ def main():
                         default=Path("/usr/share/keyrings/debian-archive-keyring.gpg"))
     parser.add_argument("--output", type=Path)
     parser.add_argument("--sysroot", type=Path)
+    parser.add_argument("--android", type=Path, help="tree of AXE for the installer archive")
     parser.add_argument("--update-inputs", action="store_true",
                         help="also stage verified .deb files for the system update packer")
     args = parser.parse_args()
