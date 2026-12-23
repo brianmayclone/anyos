@@ -247,3 +247,89 @@ fn big_integer_arrays_hold_64_bit_elements() {
         check(source, expected);
     }
 }
+
+#[test]
+fn define_properties_takes_symbols_and_only_enumerable_keys() {
+    check(
+        "const s=Symbol('s'),h=Symbol('h'),d={a:{value:1},[s]:{get:()=>2}};\
+         Object.defineProperty(d,h,{value:{value:3},enumerable:false});\
+         Object.defineProperty(d,'n',{value:{value:4},enumerable:false});\
+         const o=Object.defineProperties({},d),c=Object.create({},d);\
+         [o.a,o[s],o[h],o.n,c[s],Object.getOwnPropertySymbols(o).length].join()",
+        "1,2,,,2,1",
+    );
+    check("const o={};try{Object.defineProperties(o,{get a(){throw new RangeError('x')}})}catch(e){e.name}", "RangeError");
+}
+
+#[test]
+fn continue_in_do_while_checks_the_condition() {
+    check("let i={v:1},n=0;do{let e=i.v;n+=e;if(e){let k=e;if(k){i=undefined;continue}}i=i.next}while(i!==undefined);n", "1");
+    check("(()=>{let i={s:{f:1}},n=0;do{let e=i.s,r=!1;r=(1&e.f)!=0;if(r){let n=e.f;if(void 0!==n){if(1===n){let e=i.s,r=e.f;if(!(60&r)){i=i.next;continue}}}}i=i.next}while(void 0!==i);return 'end'})()", "end");
+}
+
+#[test]
+fn finally_sees_the_scope_of_its_try_statement() {
+    check("(()=>{const i='out',l=[];(()=>{try{let i='in';l.push(i);return i}finally{l.push(i)}})();return l.join()})()", "in,out");
+    check("(()=>{let i='out',l=[];const f=()=>{try{let n,i=null;if(null==i)return;l.push('no')}catch(e){l.push(e.name)}finally{l.push(i)}};f();return l.join()})()", "out");
+    check("(()=>{let i='out',l=[];for(const a of [1,2]){try{let i='in';if(a==1)continue;break}finally{l.push(i)}}return l.join()})()", "out,out");
+    check("(()=>{let i='out',l=[];const f=()=>{try{const i='in';{const i='deep';try{let i='x';return ()=>i}finally{l.push(i)}}}finally{l.push(i)}};l.push(f()());return l.join()})()", "deep,out,x");
+    check("(()=>{let i='out',l=[];const f=()=>{try{let i='in';const g=()=>i;return g()}finally{l.push((()=>i)())}};l.push(f());return l.join()})()", "out,in");
+}
+
+#[test]
+fn continue_by_label_goes_to_the_labelled_loop() {
+    check("let n=0;a:for(let i=0;i<3;i++){let k=0;while(true){n++;if(k++)continue a}}n", "6");
+    check("let n=0,i=0;a:do{for(;;){n++;continue a}}while(++i<3);n", "3");
+    check("let n=0,i=0;a:while(i++<3){do{n++;continue a}while(true)}n", "3");
+    check("let l=[];a:for(const x of [1,2]){for(const y of [1,2]){if(y==2)continue a;l.push(x+y)}}l.join()", "2,3");
+}
+
+#[test]
+fn block_bindings_are_checked_before_their_declaration() {
+    let name = |body: &str| format!("(()=>{{try{{{body};return 'none'}}catch(e){{return e.name}}}})()");
+    for body in [
+        "{x;let x}", "{x=1;let x}", "{x++;let x}", "{typeof x;let x}", "{(()=>x)();let x}", "{let x=x}",
+        "switch(2){case 1:let x=1;break;case 2:x}", "for(let i=0;i<2;i++){if(i)x;let x=1;if(!i)continue;}",
+    ] {
+        check(&name(body), "ReferenceError");
+    }
+    for body in ["{const x=1;x=2}", "{const x=1;x++}", "for(const x of [1])x=2", "{const x=1;x+=1}"] {
+        check(&name(body), "TypeError");
+    }
+    for body in [
+        "{let x;x;x=1;x++}", "switch(1){case 1:let x=1;case 2:x=2;x++}", "{f();function f(){}}",
+        "for(let i=0;i<3;i++){let x;x=i;x++}", "{class A{static b=A}new A}", "for(const [a,b] of [[1,2]]){a+b}",
+        "try{throw 1}catch(e){e=2}", "{let {a,b=a}={a:1};a=b}",
+    ] {
+        check(&name(body), "none");
+    }
+}
+
+#[test]
+fn jumps_release_what_the_loops_they_leave_hold() {
+    let log = "const l=[];const it=n=>({[Symbol.iterator](){let i=0;return{next:()=>({value:++i,done:i>3}),return(){l.push('r'+n);return{}}}}});";
+    for (body, expected) in [
+        ("for(const x of [1,2,3]){switch(x){case 2:continue}l.push(x)}", "1,3"),
+        ("for(const x of [1,2]){for(const k in {a:1,b:2}){switch(k){case 'a':break;default:break}l.push(x+k)}}", "1a,1b,2a,2b"),
+        ("a:for(const x of [1,2]){for(const y in {p:1,q:2}){switch(y){case 'q':continue a}l.push(x+y)}}", "1p,2p"),
+        ("a:for(const x of it('a')){for(const y of it('b')){if(x==2)break a;l.push(x);continue a}}", "1,rb,rb,ra"),
+        ("for(const o of [1,2]){a:for(const x of it(o)){for(const y of it('b')){break a}}l.push(o)}", "rb,r1,1,rb,r2,2"),
+        ("for(const o of [1,2]){a:{for(const x of it(o)){break a}l.push('no')}l.push(o)}", "r1,1,r2,2"),
+        ("a:b:for(const x of [1,2,3]){for(;;){if(x==1)continue a;break b}}l.push('end')", "end"),
+        ("for(const x of [1,2]){try{for(const y of it('i')){try{continue}finally{l.push(y);break}}}finally{l.push('f')}}", "1,ri,f,1,ri,f"),
+        ("for(const x of [1,2,3]){try{for(;;){try{throw 1}catch(e){break}}}finally{if(x==2)break;l.push(x)}}", "1"),
+        ("for(const x of [1,2,3]){for(const y of [7]){try{l.push(x)}finally{}}}", "1,2,3"),
+        ("a:for(const x of [1,2]){for(;;){try{continue a}finally{l.push(x)}}}", "1,2"),
+        ("(()=>{for(const x of it('a')){for(const y of it('b')){try{return l.push('v')}finally{l.push('f')}}}})()", "v,f,rb,ra"),
+        ("l.push((()=>{for(const x of it('a')){return x}})())", "ra,1"),
+        ("(()=>{for(const o of [1,2]){for(const x of [1,2]){try{return 0}finally{l.push(o);break}}}})()", "1,2"),
+        ("a:{l.push(1);break a;l.push(2)}l.push(3)", "1,3"),
+        ("a:switch(1){case 1:for(;;)break a}l.push('s')", "s"),
+        ("let n=0;do{for(const c of [1,2]){if(c==2)continue}n++}while(n<2);l.push(n)", "2"),
+    ] {
+        check(&format!("{log}{body}\nl.join()"), expected);
+        check(&format!("(()=>{{{log}{body}\nreturn l.join()}})()"), expected);
+    }
+    check("a:for(const x of [1,2]){for(const y of [1]){x;continue a}}", "undefined");
+    check("a:{5;break a}7", "7");
+}

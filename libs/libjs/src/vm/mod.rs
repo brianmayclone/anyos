@@ -4281,6 +4281,26 @@ impl Vm {
                 }
                 Op::Nop => {}
 
+                Op::CheckInitialized(name) => {
+                    if matches!(self.stack.last(), Some(JsValue::Empty)) {
+                        let name = self.get_const_string(frame_idx, name);
+                        let error = self.make_reference_error(&format!(
+                            "Cannot access '{}' before initialization", name
+                        ));
+                        if !self.handle_exception(error) {
+                            return JsValue::Undefined;
+                        }
+                    }
+                }
+                Op::ThrowConstant(name) => {
+                    let name = self.get_const_string(frame_idx, name);
+                    let error = self.make_type_error(&format!(
+                        "Assignment to constant variable '{}'", name
+                    ));
+                    if !self.handle_exception(error) {
+                        return JsValue::Undefined;
+                    }
+                }
                 Op::RequireObjectCoercible => {
                     let val = self.stack.last().cloned().unwrap_or(JsValue::Undefined);
                     if matches!(val, JsValue::Null | JsValue::Undefined) {

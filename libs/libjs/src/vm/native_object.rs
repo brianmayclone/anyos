@@ -1754,15 +1754,30 @@ pub fn object_has_own(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 /// `Object.defineProperties(obj, descriptors)`.
+/// ECMAScript ObjectDefineProperties: enumerable own keys, symbols after names.
 pub fn object_define_properties(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let target = args.first().cloned().unwrap_or(JsValue::Undefined);
-    if let Some(JsValue::Object(descs)) = args.get(1) {
-        let d = descs.borrow();
-        let keys: Vec<JsStr> = d.keys();
-        drop(d);
-        for key in keys {
-            let desc = descs.borrow().get(&key);
-            object_define_property(vm, &[target.clone(), JsValue::String(key.into()), desc]);
+    let Some(JsValue::Object(list)) = args.get(1) else { return target };
+    let source = JsValue::Object(list.clone());
+    let keys: Vec<JsStr> = {
+        let list = list.borrow();
+        let symbols = list.own_symbol_keys();
+        let shown = |key: &JsStr| list.properties.get(key.as_str()).is_some_and(|p| p.enumerable);
+        list.keys().into_iter().chain(symbols.into_iter().filter(shown)).collect()
+    };
+    // Nothing changes if reading one of them fails.
+    let mut descriptors = Vec::with_capacity(keys.len());
+    for key in keys {
+        let descriptor = vm.get_property_invoking_getter(&source, key.as_str());
+        if vm.pending_exception.is_some() {
+            return target;
+        }
+        descriptors.push((key, descriptor));
+    }
+    for (key, descriptor) in descriptors {
+        object_define_property(vm, &[target.clone(), JsValue::String(key.into()), descriptor]);
+        if vm.pending_exception.is_some() {
+            break;
         }
     }
     target

@@ -34,7 +34,7 @@ opcodes! {
     Await, AsyncIteration, Yield, YieldDelegate, GetForInIterator, ForInNext, EnterWith, LeaveWith,
     DeleteName, DeclareGlobal, Nop, ObjectRest, NewRegExp, DefineGetter, DefineGetterComputed,
     DefineSetter, DefineSetterComputed, DefineMethod, DefineField, CloneLocal, ResetLocal, NewTarget, ToText,
-    SuperCall, SuperCallSpread, SetSuperClass, RequireObjectCoercible,
+    SuperCall, SuperCallSpread, SetSuperClass, RequireObjectCoercible, CheckInitialized, ThrowConstant,
 }
 
 pub struct DispatchProfile {

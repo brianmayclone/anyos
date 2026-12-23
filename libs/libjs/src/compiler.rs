@@ -58,25 +58,39 @@ struct UpvalueDesc {
     starts_tdz: bool,
 }
 
-/// Entry on the label stack, tracking forward jumps for `break label`
-/// and `continue label` (ES2023 §14.13 Labelled Statements).
+/// A label around the current statement (ES2023 §14.13).
 struct LabelEntry {
-    try_depth: usize,
     name: String,
-    /// Forward-jump indices for `break label` — patched to after the labeled stmt.
-    break_jumps: Vec<usize>,
-    /// Forward-jump indices for `continue label` — patched to the loop head.
-    continue_jumps: Vec<usize>,
-    /// If the labeled statement wraps a loop, this is the continue target
-    /// (loop head offset) once known.  `continue label` on a non-loop label
-    /// is a syntax error per spec, but we gracefully ignore it at runtime.
-    continue_target: Option<usize>,
-    /// True if the labeled body is an iteration statement (while/do-while/for/for-in/for-of).
+    try_depth: usize,
+    /// Number of loops and switches around the labelled statement.
+    jump_depth: usize,
+    /// The label belongs to the loop at `jump_depth`, which then takes both
+    /// `break label` and `continue label`.
     is_iteration: bool,
-    /// Set to true when the entry needs its continue target patched by the
-    /// direct child for-loop.  Cleared after the first patch to prevent
-    /// inner nested for-loops from overwriting the target.
-    needs_continue_patch: bool,
+    /// Forward jumps of `break label` out of any other statement.
+    breaks: Vec<usize>,
+}
+
+/// A loop or switch that `break` and `continue` refer to.
+struct JumpScope {
+    try_depth: usize,
+    /// A switch only owns `break`.
+    is_loop: bool,
+    held: Held,
+    /// Forward jumps to patch.
+    breaks: Vec<usize>,
+    continues: Vec<usize>,
+    /// Where `continue` goes if that place comes before the body.
+    continue_target: Option<usize>,
+}
+
+/// What a loop or switch keeps on the stack while its body runs.
+#[derive(Clone, Copy, PartialEq)]
+enum Held {
+    Nothing,
+    Value,
+    Iterator,
+    AsyncIterator,
 }
 
 /// Compiler state for a single scope/function.
@@ -91,38 +105,31 @@ struct Scope {
     names: BTreeMap<u64, u16>,
     /// Upvalues captured by this function from enclosing function scopes.
     upvalues: Vec<UpvalueDesc>,
-    /// Break target offsets to patch (forward jumps).
-    break_jumps: Vec<usize>,
-    /// Continue forward-jump instruction indices to patch (for `for` loops
-    /// where the update position is unknown until after the body).
-    continue_jumps: Vec<usize>,
-    /// Continue target offset for loops where the target is known before the
-    /// body is compiled (while, do-while, for-in, for-of).
-    continue_target: Option<usize>,
     scope_depth: u32,
     /// Active exception handlers, innermost last. Catch handlers have
     /// no cleanup body but must still be removed on a jump.
     pending_finallies: Vec<Cleanup>,
-    /// (try depth, is loop) for break and continue. A switch only owns break.
-    jump_scopes: Vec<(usize, bool)>,
+    /// Loops and switches around the current statement, innermost last.
+    jump_scopes: Vec<JumpScope>,
     /// Stack of active labels (ES2023 §14.13).  Pushed on entry to a
     /// `Labeled` statement, popped on exit.  `break label` / `continue label`
     /// search this stack to find the right jump target.
     label_stack: Vec<LabelEntry>,
-    /// Set by for-loop compilation to the update-step offset so that
-    /// `compile_labeled` can patch `continue label` forward-jumps.
-    last_for_continue_pos: Option<usize>,
     /// Per-local-slot flag: true when an inner closure captures this local.
     /// Built up during compilation as inner functions are encountered.
     captured: Vec<bool>,
     /// First slot declared inside the innermost `with` of this function.
     with_base: Option<usize>,
+    /// Slots of the blocks a jump is leaving. The finally body compiled at
+    /// the jump does not see them.
+    left_blocks: Vec<core::ops::Range<usize>>,
 }
 
 /// What a jump out of a protected region has to do.
 enum Cleanup {
-    /// Run the finally body, empty for a plain catch.
-    Finally(Vec<Stmt>),
+    /// Run the finally body, empty for a plain catch. The number of bindings
+    /// in scope at the try statement tells what the body can see.
+    Finally(Vec<Stmt>, usize),
     LeaveWith,
 }
 
@@ -134,6 +141,10 @@ struct Local {
     depth: u32,
     mutable: bool,
     starts_tdz: bool,
+    /// Code compiled from here on runs after the initialization.
+    initialized: bool,
+    /// Declared in a switch, where a case can skip the declaration.
+    skippable: bool,
 }
 
 /// Bundles declare thousands of names in one function and refer to them from
@@ -148,27 +159,28 @@ impl Scope {
             locals: Vec::new(),
             names: BTreeMap::new(),
             upvalues: Vec::new(),
-            break_jumps: Vec::new(),
-            continue_jumps: Vec::new(),
-            continue_target: None,
             scope_depth: 0,
             pending_finallies: Vec::new(),
             jump_scopes: Vec::new(),
             label_stack: Vec::new(),
-            last_for_continue_pos: None,
             captured: Vec::new(),
             with_base: None,
+            left_blocks: Vec::new(),
         }
     }
 
     fn find_local(&self, name: &str, accept: impl Fn(&Local) -> bool) -> Option<u16> {
+        let visible = |slot: usize| !self.left_blocks.iter().any(|left| left.contains(&slot));
         if self.locals.len() < INDEXED_LOCALS {
-            return self.locals.iter().rposition(|l| l.name == name && accept(l)).map(|i| i as u16);
+            return (0..self.locals.len()).rev().find(|&slot| {
+                let local = &self.locals[slot];
+                local.name == name && accept(local) && visible(slot)
+            }).map(|slot| slot as u16);
         }
         let mut next = self.names.get(&crate::bytecode::name_hash(name)).copied();
         while let Some(slot) = next {
             let local = &self.locals[slot as usize];
-            if local.name == name && accept(local) {
+            if local.name == name && accept(local) && visible(slot as usize) {
                 return Some(slot);
             }
             next = local.older;
@@ -226,6 +238,8 @@ impl Scope {
             depth: self.scope_depth,
             mutable,
             starts_tdz,
+            initialized: false,
+            skippable: false,
             older: None,
         });
         if self.locals.len() == INDEXED_LOCALS {
@@ -297,14 +311,60 @@ impl Compiler {
     }
 
     /// Extract the declared name(s) from a statement (for `export` declarations).
-    /// Set the continue target for the current loop AND propagate it to
-    /// any enclosing label entry that wraps this loop (for `continue label`).
-    fn set_continue_target(&mut self, target: usize) {
-        self.scope_mut().continue_target = Some(target);
-        // If the top of the label stack is an iteration label, set its target too.
-        if let Some(entry) = self.scope_mut().label_stack.last_mut() {
-            if entry.is_iteration {
-                entry.continue_target = Some(target);
+    fn jump_scope(&mut self) -> &mut JumpScope {
+        self.scope_mut().jump_scopes.last_mut().unwrap()
+    }
+
+    /// `continue` of the current loop goes behind its body, which ends here.
+    fn place_continue(&mut self) {
+        for jump in core::mem::take(&mut self.jump_scope().continues) {
+            self.patch_jump(jump);
+        }
+    }
+
+    /// `break` of the current loop or switch goes to `target`.
+    fn leave_jump_scope(&mut self, target: usize) {
+        for jump in self.scope_mut().jump_scopes.pop().unwrap().breaks {
+            self.patch_jump_to_pos(jump, target);
+        }
+    }
+
+    fn emit_break(&mut self, label: Option<&str>) {
+        let scope = self.scope();
+        let entry = label.and_then(|name| scope.label_stack.iter().rposition(|e| e.name == name));
+        if let Some(entry) = entry.filter(|&entry| !scope.label_stack[entry].is_iteration) {
+            let LabelEntry { try_depth, jump_depth, .. } = scope.label_stack[entry];
+            self.emit_cleanup(try_depth, jump_depth);
+            let jump = self.emit(Op::Jump(0));
+            self.scope_mut().label_stack[entry].breaks.push(jump);
+            return;
+        }
+        let depth = match entry {
+            Some(entry) => scope.label_stack[entry].jump_depth,
+            None if scope.jump_scopes.is_empty() => return,
+            None => scope.jump_scopes.len() - 1,
+        };
+        self.emit_cleanup(scope.jump_scopes[depth].try_depth, depth + 1);
+        let jump = self.emit(Op::Jump(0));
+        self.scope_mut().jump_scopes[depth].breaks.push(jump);
+    }
+
+    fn emit_continue(&mut self, label: Option<&str>) {
+        let scope = self.scope();
+        let depth = label
+            .and_then(|name| scope.label_stack.iter().rev().find(|e| e.is_iteration && e.name == name))
+            .map(|entry| entry.jump_depth)
+            .or_else(|| scope.jump_scopes.iter().rposition(|jump| jump.is_loop));
+        let Some(depth) = depth else { return };
+        self.emit_cleanup(scope.jump_scopes[depth].try_depth, depth + 1);
+        match self.scope().jump_scopes[depth].continue_target {
+            Some(target) => {
+                let back = target as i32 - self.offset() as i32 - 1;
+                self.emit(Op::Jump(back));
+            }
+            None => {
+                let jump = self.emit(Op::Jump(0));
+                self.scope_mut().jump_scopes[depth].continues.push(jump);
             }
         }
     }
@@ -645,9 +705,7 @@ impl Compiler {
                 self.emit(Op::StoreLocal(slot));
                 self.emit(Op::Pop);
                 let loop_start = self.offset();
-                let old_continue = self.scope_mut().continue_target.take();
-                self.set_continue_target(loop_start);
-                let old_breaks = self.enter_jump_scope(true);
+                self.enter_jump_scope(true, Held::Nothing, Some(loop_start));
 
                 self.compile_expr(condition);
                 let exit_jump = self.emit(Op::JumpIfFalse(0));
@@ -656,12 +714,8 @@ impl Compiler {
                 self.emit(Op::Jump(back));
                 self.patch_jump(exit_jump);
 
-                let breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
-                for b in breaks {
-                    self.patch_jump(b);
-                }
-                self.leave_jump_scope(old_breaks);
-                self.scope_mut().continue_target = old_continue;
+                let end = self.offset();
+                self.leave_jump_scope(end);
                 self.emit(Op::LoadLocal(slot));
             }
             Stmt::DoWhile { body, condition } => {
@@ -672,21 +726,14 @@ impl Compiler {
                 self.emit(Op::StoreLocal(slot));
                 self.emit(Op::Pop);
                 let loop_start = self.offset();
-                let old_continue = self.scope_mut().continue_target.take();
-                let old_breaks = self.enter_jump_scope(true);
-                self.set_continue_target(self.offset());
+                self.enter_jump_scope(true, Held::Nothing, None);
                 self.compile_loop_body_completion(slot, body);
-                let cond_pos = self.offset();
-                self.set_continue_target(cond_pos);
+                self.place_continue();
                 self.compile_expr(condition);
                 let back = loop_start as i32 - self.offset() as i32 - 1;
                 self.emit(Op::JumpIfTrue(back));
-                let breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
-                for b in breaks {
-                    self.patch_jump(b);
-                }
-                self.leave_jump_scope(old_breaks);
-                self.scope_mut().continue_target = old_continue;
+                let end = self.offset();
+                self.leave_jump_scope(end);
                 self.emit(Op::LoadLocal(slot));
             }
             Stmt::For {
@@ -735,9 +782,7 @@ impl Compiler {
                     }
                 }
                 let loop_start = self.offset();
-                let old_continue = self.scope_mut().continue_target.take();
-                let old_continue_jumps = core::mem::take(&mut self.scope_mut().continue_jumps);
-                let old_breaks = self.enter_jump_scope(true);
+                self.enter_jump_scope(true, Held::Nothing, None);
                 let exit_jump = if let Some(test) = test {
                     self.compile_expr(test);
                     Some(self.emit(Op::JumpIfFalse(0)))
@@ -745,12 +790,7 @@ impl Compiler {
                     None
                 };
                 self.compile_loop_body_completion(slot, body);
-                let continue_pos = self.offset();
-                let cont_jumps = core::mem::take(&mut self.scope_mut().continue_jumps);
-                for cj in &cont_jumps {
-                    self.patch_jump_to_pos(*cj, continue_pos);
-                }
-                self.scope_mut().last_for_continue_pos = Some(continue_pos);
+                self.place_continue();
                 for local_slot in &let_slots {
                     self.emit(Op::CloneLocal(*local_slot));
                 }
@@ -763,13 +803,8 @@ impl Compiler {
                 if let Some(ej) = exit_jump {
                     self.patch_jump(ej);
                 }
-                let breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
-                for b in breaks {
-                    self.patch_jump(b);
-                }
-                self.leave_jump_scope(old_breaks);
-                self.scope_mut().continue_jumps = old_continue_jumps;
-                self.scope_mut().continue_target = old_continue;
+                let end = self.offset();
+                self.leave_jump_scope(end);
                 self.emit(Op::LoadLocal(slot));
                 self.end_scope();
             }
@@ -823,8 +858,7 @@ impl Compiler {
                 self.scope_mut().with_base = outer_with;
             }
             Stmt::Labeled { label, body } => {
-                let _ = label;
-                self.compile_stmt_completion(body);
+                self.compile_labeled(label, body, true);
             }
             _ => {
                 self.compile_stmt(stmt);
@@ -842,7 +876,40 @@ impl Compiler {
     }
 
     fn emit(&mut self, op: Op) -> usize {
-        self.scope_mut().chunk.emit(op)
+        let scope = self.scope_mut();
+        if let Op::InitLocal(slot) = op {
+            let local = &mut scope.locals[slot as usize];
+            local.initialized = !local.skippable;
+        }
+        scope.chunk.emit(op)
+    }
+
+    /// The chunk describes the bindings of the whole function to the engine.
+    /// Slots of a block are shared, so their early uses are checked in code.
+    fn load_local_checked(&mut self, slot: u16) {
+        self.emit(Op::LoadLocal(slot));
+        let local = &self.scope().locals[slot as usize];
+        if local.depth > 0 && local.starts_tdz && !local.initialized {
+            let name = Constant::String(local.name.clone().into());
+            let name = self.add_const(name);
+            self.emit(Op::CheckInitialized(name));
+        }
+    }
+
+    fn store_local_checked(&mut self, slot: u16) {
+        let local = &self.scope().locals[slot as usize];
+        if local.depth > 0 && local.starts_tdz {
+            let (constant, name) = (!local.mutable, Constant::String(local.name.clone().into()));
+            if !local.initialized {
+                self.load_local_checked(slot);
+                self.emit(Op::Pop);
+            }
+            if constant {
+                let name = self.add_const(name);
+                self.emit(Op::ThrowConstant(name));
+            }
+        }
+        self.emit(Op::StoreLocal(slot));
     }
 
     /// One shared copy of a name, so that lookups can compare addresses.
@@ -1128,9 +1195,7 @@ impl Compiler {
             return;
         }
         match self.resolve_name(name) {
-            NameLookup::Local(slot) => {
-                self.emit(Op::LoadLocal(slot));
-            }
+            NameLookup::Local(slot) => self.load_local_checked(slot),
             NameLookup::Upvalue(idx) => {
                 self.emit(Op::LoadUpvalue(idx));
             }
@@ -1141,29 +1206,34 @@ impl Compiler {
         }
     }
 
-    fn enter_jump_scope(&mut self, is_loop: bool) -> Vec<usize> {
+    fn enter_jump_scope(&mut self, is_loop: bool, held: Held, continue_target: Option<usize>) {
         let scope = self.scope_mut();
-        scope.jump_scopes.push((scope.pending_finallies.len(), is_loop));
-        core::mem::take(&mut scope.break_jumps)
-    }
-
-    fn leave_jump_scope(&mut self, old_breaks: Vec<usize>) {
-        let scope = self.scope_mut();
-        scope.jump_scopes.pop();
-        scope.break_jumps = old_breaks;
-    }
-
-    fn emit_jump_cleanup(&mut self, label: Option<&str>, is_continue: bool) {
-        let scope = self.scope();
-        let target = label.and_then(|name| {
-            scope.label_stack.iter().rev().find(|e| e.name == name).map(|e| e.try_depth)
-        }).or_else(|| {
-            scope.jump_scopes.iter().rev().find(|(_, is_loop)| !is_continue || *is_loop)
-                .map(|(depth, _)| *depth)
+        scope.jump_scopes.push(JumpScope {
+            try_depth: scope.pending_finallies.len(),
+            is_loop,
+            held,
+            breaks: Vec::new(),
+            continues: Vec::new(),
+            continue_target,
         });
-        if let Some(depth) = target {
-            self.emit_try_cleanup(depth);
+    }
+
+    /// Leave the function with the value on top of the stack.
+    fn emit_return(&mut self) {
+        let closes = |jump: &JumpScope| matches!(jump.held, Held::Iterator | Held::AsyncIterator);
+        if self.scope().jump_scopes.iter().any(closes) {
+            // The iterators lie below the value.
+            let slot = self.scope_mut().add_local(String::new());
+            self.emit(Op::StoreLocal(slot));
+            self.emit(Op::Pop);
+            self.emit_cleanup(0, 0);
+            self.emit(Op::LoadLocal(slot));
+            self.scope_mut().pop_local();
+        } else {
+            let depth = self.scope().jump_scopes.len();
+            self.emit_cleanup(0, depth);
         }
+        self.emit(Op::Return);
     }
 
     /// `return(value)` of a suspended generator continues behind the jump
@@ -1171,32 +1241,66 @@ impl Compiler {
     fn emit_return_point(&mut self) {
         let skip = self.emit(Op::Jump(0));
         self.emit_generator_await();
-        self.emit_try_cleanup(0);
-        self.emit(Op::Return);
+        self.emit_return();
         self.patch_jump(skip);
     }
 
-    fn emit_try_cleanup(&mut self, target: usize) {
-        let depth = self.scope().pending_finallies.len();
-        if target >= depth {
-            return;
-        }
-        // Remove one level at a time so an overriding return or jump in a
-        // finally body still unwinds outer blocks without recursing into itself.
-        let mut removed = Vec::new();
-        for _ in target..depth {
-            let frame = self.scope_mut().pending_finallies.pop().unwrap();
+    /// Leave all protected regions and loops beyond the given depths,
+    /// innermost first.
+    fn emit_cleanup(&mut self, try_depth: usize, jump_depth: usize) {
+        // Remove one level at a time so that an overriding return or jump in
+        // a finally body still unwinds outer blocks and never meets itself.
+        let (mut frames, mut jumps) = (Vec::new(), Vec::new());
+        loop {
+            let scope = self.scope_mut();
+            let depth = scope.pending_finallies.len();
+            if scope.jump_scopes.len() > jump_depth
+                && scope.jump_scopes.last().is_some_and(|jump| jump.try_depth >= depth)
+            {
+                let jump = scope.jump_scopes.pop().unwrap();
+                self.emit_release(jump.held);
+                jumps.push(jump);
+                continue;
+            }
+            if depth <= try_depth {
+                break;
+            }
+            let frame = scope.pending_finallies.pop().unwrap();
             self.emit(Op::TryEnd);
             match &frame {
-                Cleanup::Finally(body) if body.is_empty() => {}
-                Cleanup::Finally(body) => self.compile_statement_block(body),
+                Cleanup::Finally(body, _) if body.is_empty() => {}
+                Cleanup::Finally(body, outer) => {
+                    let scope = self.scope_mut();
+                    let left = *outer..scope.locals.len();
+                    scope.left_blocks.push(left);
+                    self.compile_statement_block(body);
+                    self.scope_mut().left_blocks.pop();
+                }
                 Cleanup::LeaveWith => {
                     self.emit(Op::LeaveWith);
                 }
             }
-            removed.push(frame);
+            frames.push(frame);
         }
-        self.scope_mut().pending_finallies.extend(removed.into_iter().rev());
+        let scope = self.scope_mut();
+        scope.pending_finallies.extend(frames.into_iter().rev());
+        scope.jump_scopes.extend(jumps.into_iter().rev());
+    }
+
+    fn emit_release(&mut self, held: Held) {
+        match held {
+            Held::Nothing => return,
+            Held::Value => {}
+            Held::Iterator => {
+                self.emit(Op::IteratorClose);
+            }
+            Held::AsyncIterator => {
+                self.emit(Op::AsyncIteration(AsyncStep::Close));
+                self.emit(Op::Await);
+                self.emit(Op::Pop);
+            }
+        }
+        self.emit(Op::Pop);
     }
 
     /// Store opcodes peek at the operand. The value is already the
@@ -1208,7 +1312,7 @@ impl Compiler {
             Op::StoreName(self.add_const(Constant::String(name.to_string().into())), self.local_hint(name))
         } else {
             match binding {
-                NameLookup::Local(slot) => Op::StoreLocal(slot),
+                NameLookup::Local(slot) => return self.store_local_checked(slot),
                 NameLookup::Upvalue(idx) => Op::StoreUpvalue(idx),
                 NameLookup::Global => {
                     Op::StoreGlobal(self.add_const(Constant::String(name.to_string().into())))
@@ -1323,9 +1427,7 @@ impl Compiler {
             }
             Stmt::While { condition, body } => {
                 let loop_start = self.offset();
-                let old_continue = self.scope_mut().continue_target.take();
-                self.set_continue_target(loop_start);
-                let old_breaks = self.enter_jump_scope(true);
+                self.enter_jump_scope(true, Held::Nothing, Some(loop_start));
 
                 self.compile_expr(condition);
                 let exit_jump = self.emit(Op::JumpIfFalse(0));
@@ -1334,38 +1436,24 @@ impl Compiler {
                 self.emit(Op::Jump(back));
                 self.patch_jump(exit_jump);
 
-                // Patch breaks
-                let breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
-                for b in breaks {
-                    self.patch_jump(b);
-                }
-                self.leave_jump_scope(old_breaks);
-                self.scope_mut().continue_target = old_continue;
+                let end = self.offset();
+                self.leave_jump_scope(end);
             }
             Stmt::DoWhile { body, condition } => {
                 let loop_start = self.offset();
-                let old_continue = self.scope_mut().continue_target.take();
-                let old_breaks = self.enter_jump_scope(true);
-
-                let cond_target = self.offset(); // will be updated
-                self.set_continue_target(cond_target);
+                self.enter_jump_scope(true, Held::Nothing, None);
 
                 self.compile_stmt(body);
 
-                // Update continue target to point here (condition)
-                let cond_pos = self.offset();
-                self.set_continue_target(cond_pos);
+                // `continue` checks the condition.
+                self.place_continue();
 
                 self.compile_expr(condition);
                 let back = loop_start as i32 - self.offset() as i32 - 1;
                 self.emit(Op::JumpIfTrue(back));
 
-                let breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
-                for b in breaks {
-                    self.patch_jump(b);
-                }
-                self.leave_jump_scope(old_breaks);
-                self.scope_mut().continue_target = old_continue;
+                let end = self.offset();
+                self.leave_jump_scope(end);
             }
             Stmt::For {
                 init,
@@ -1411,10 +1499,7 @@ impl Compiler {
                 }
 
                 let loop_start = self.offset();
-                let old_continue = self.scope_mut().continue_target.take();
-                let old_continue_jumps = core::mem::take(&mut self.scope_mut().continue_jumps);
-                let old_breaks = self.enter_jump_scope(true);
-                // continue_target stays None during body so Continue emits forward jumps.
+                self.enter_jump_scope(true, Held::Nothing, None);
 
                 let exit_jump = if let Some(test) = test {
                     self.compile_expr(test);
@@ -1425,15 +1510,8 @@ impl Compiler {
 
                 self.compile_stmt(body);
 
-                // Patch all forward continue-jumps to here (before update).
-                let continue_pos = self.offset();
-                let cont_jumps = core::mem::take(&mut self.scope_mut().continue_jumps);
-                for cj in &cont_jumps {
-                    self.patch_jump_to_pos(*cj, continue_pos);
-                }
-                // Save the continue position so that `compile_labeled` can
-                // patch `continue label` forward-jumps for labeled for-loops.
-                self.scope_mut().last_for_continue_pos = Some(continue_pos);
+                // `continue` runs the update.
+                self.place_continue();
 
                 // Clone let/const bindings AFTER body, BEFORE update so that each
                 // iteration's closures capture a pre-increment snapshot of the variable.
@@ -1455,13 +1533,8 @@ impl Compiler {
                     self.patch_jump(ej);
                 }
 
-                let breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
-                for b in breaks {
-                    self.patch_jump(b);
-                }
-                self.leave_jump_scope(old_breaks);
-                self.scope_mut().continue_jumps = old_continue_jumps;
-                self.scope_mut().continue_target = old_continue;
+                let end = self.offset();
+                self.leave_jump_scope(end);
                 self.end_scope();
             }
             Stmt::ForIn { left, right, body } => {
@@ -1477,73 +1550,10 @@ impl Compiler {
                 } else {
                     self.emit(Op::LoadUndefined);
                 }
-                self.emit_try_cleanup(0);
-                self.emit(Op::Return);
+                self.emit_return();
             }
-            Stmt::Break(ref label) => {
-                self.emit_jump_cleanup(label.as_deref(), false);
-                if let Some(label_name) = label {
-                    // ES2023 §14.9.1 — `break label;` targets the LabelledStatement.
-                    // Search the label stack for the matching label.
-                    let idx = self.emit(Op::Jump(0));
-                    let stack = &mut self.scope_mut().label_stack;
-                    if let Some(entry) = stack.iter_mut().rev().find(|e| &e.name == label_name) {
-                        entry.break_jumps.push(idx);
-                    } else {
-                        // Label not found on label_stack — fall back to enclosing
-                        // loop/switch (handles `break label` where the label wraps
-                        // a loop that directly manages break_jumps).
-                        self.scope_mut().break_jumps.push(idx);
-                    }
-                } else {
-                    // Unlabeled `break` — targets nearest loop/switch.
-                    let idx = self.emit(Op::Jump(0));
-                    self.scope_mut().break_jumps.push(idx);
-                }
-            }
-            Stmt::Continue(ref label) => {
-                self.emit_jump_cleanup(label.as_deref(), true);
-                if let Some(label_name) = label {
-                    // ES2023 §14.8.1 — `continue label;` targets the IterationStatement
-                    // labeled by `label`.  Search the label stack.
-                    let stack = &self.scope().label_stack;
-                    let found = stack.iter().rev().find(|e| &e.name == label_name);
-                    if let Some(entry) = found {
-                        if let Some(target) = entry.continue_target {
-                            let back = target as i32 - self.offset() as i32 - 1;
-                            self.emit(Op::Jump(back));
-                        } else {
-                            // Continue target not yet known (e.g., for-loop update).
-                            // Emit forward jump; it will be patched by the label entry.
-                            let idx = self.emit(Op::Jump(0));
-                            let stack = &mut self.scope_mut().label_stack;
-                            if let Some(entry) =
-                                stack.iter_mut().rev().find(|e| &e.name == label_name)
-                            {
-                                entry.continue_jumps.push(idx);
-                            }
-                        }
-                    } else {
-                        // Fallback: treat as unlabeled continue.
-                        if let Some(target) = self.scope().continue_target {
-                            let back = target as i32 - self.offset() as i32 - 1;
-                            self.emit(Op::Jump(back));
-                        } else {
-                            let idx = self.emit(Op::Jump(0));
-                            self.scope_mut().continue_jumps.push(idx);
-                        }
-                    }
-                } else {
-                    // Unlabeled `continue` — targets nearest iteration statement.
-                    if let Some(target) = self.scope().continue_target {
-                        let back = target as i32 - self.offset() as i32 - 1;
-                        self.emit(Op::Jump(back));
-                    } else {
-                        let idx = self.emit(Op::Jump(0));
-                        self.scope_mut().continue_jumps.push(idx);
-                    }
-                }
-            }
+            Stmt::Break(label) => self.emit_break(label.as_deref()),
+            Stmt::Continue(label) => self.emit_continue(label.as_deref()),
             Stmt::Switch {
                 discriminant,
                 cases,
@@ -1635,7 +1645,7 @@ impl Compiler {
                 }
             }
             Stmt::Labeled { label, body } => {
-                self.compile_labeled(label, body);
+                self.compile_labeled(label, body, false);
             }
             Stmt::With { object, body } => {
                 if self.is_strict {
@@ -2171,7 +2181,12 @@ impl Compiler {
         }
 
         let loop_start = self.offset();
-        let old_breaks = self.enter_jump_scope(true);
+        let held = match (is_of, is_await) {
+            (_, true) => Held::AsyncIterator,
+            (true, _) => Held::Iterator,
+            _ => Held::Value,
+        };
+        self.enter_jump_scope(true, held, Some(loop_start));
 
         self.emit_iteration(is_of, is_await);
         // Stack: [..., iterator, value, has_more_bool]
@@ -2255,12 +2270,7 @@ impl Compiler {
             }
         }
 
-        let old_continue = self.scope_mut().continue_target.take();
-        self.set_continue_target(loop_start);
         self.compile_stmt(body);
-        // The iterator lives above any enclosing iterators and switch
-        // discriminants. A frame-relative trim discards these in nested loops.
-        self.scope_mut().continue_target = old_continue;
 
         let back = loop_start as i32 - self.offset() as i32 - 1;
         self.emit(Op::Jump(back));
@@ -2268,22 +2278,14 @@ impl Compiler {
         self.emit(Op::Pop); // discard value returned alongside done=true
         let exhausted = self.emit(Op::Jump(0));
 
+        // Only a break closes the iterator before dropping it.
         let break_close_pos = self.offset();
-        if is_await {
-            self.emit(Op::AsyncIteration(AsyncStep::Close));
-            self.emit(Op::Await);
-            self.emit(Op::Pop);
-        } else if is_of {
-            self.emit(Op::IteratorClose);
-        }
+        self.emit_release(held);
+        let end = self.emit(Op::Jump(0));
         self.patch_jump(exhausted);
-        self.emit(Op::Pop); // only break closes the iterator before popping it
-
-        let breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
-        for b in breaks {
-            self.patch_jump_to_pos(b, break_close_pos);
-        }
-        self.leave_jump_scope(old_breaks);
+        self.emit(Op::Pop);
+        self.patch_jump(end);
+        self.leave_jump_scope(break_close_pos);
         self.end_scope();
     }
 
@@ -2332,7 +2334,12 @@ impl Compiler {
         }
 
         let loop_start = self.offset();
-        let old_breaks = self.enter_jump_scope(true);
+        let held = match (is_of, is_await) {
+            (_, true) => Held::AsyncIterator,
+            (true, _) => Held::Iterator,
+            _ => Held::Value,
+        };
+        self.enter_jump_scope(true, held, Some(loop_start));
         self.emit_iteration(is_of, is_await);
         let exit_jump = self.emit(Op::JumpIfFalse(0));
         match left {
@@ -2409,32 +2416,20 @@ impl Compiler {
                 self.emit(Op::Pop);
             }
         }
-        let old_continue = self.scope_mut().continue_target.take();
-        self.set_continue_target(loop_start);
         self.compile_loop_body_completion(slot, body);
-        // The iterator lives above any enclosing iterators and switch
-        // discriminants. A frame-relative trim discards these in nested loops.
-        self.scope_mut().continue_target = old_continue;
         let back = loop_start as i32 - self.offset() as i32 - 1;
         self.emit(Op::Jump(back));
         self.patch_jump(exit_jump);
         self.emit(Op::Pop); // discard value returned alongside done=true
         let exhausted = self.emit(Op::Jump(0));
+        // Only a break closes the iterator before dropping it.
         let break_close_pos = self.offset();
-        if is_await {
-            self.emit(Op::AsyncIteration(AsyncStep::Close));
-            self.emit(Op::Await);
-            self.emit(Op::Pop);
-        } else if is_of {
-            self.emit(Op::IteratorClose);
-        }
+        self.emit_release(held);
+        let end = self.emit(Op::Jump(0));
         self.patch_jump(exhausted);
-        self.emit(Op::Pop); // only break closes the iterator before popping it
-        let breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
-        for b in breaks {
-            self.patch_jump_to_pos(b, break_close_pos);
-        }
-        self.leave_jump_scope(old_breaks);
+        self.emit(Op::Pop);
+        self.patch_jump(end);
+        self.leave_jump_scope(break_close_pos);
         self.emit(Op::LoadLocal(slot));
         self.end_scope();
     }
@@ -2442,8 +2437,13 @@ impl Compiler {
     fn compile_switch(&mut self, discriminant: &Expr, cases: &[SwitchCase]) {
         self.compile_expr(discriminant);
         self.begin_scope();
+        let first = self.scope().locals.len();
         self.instantiate_block(cases.iter().flat_map(|case| case.consequent.iter()));
-        let old_breaks = self.enter_jump_scope(false);
+        self.scope_mut().locals[first..].iter_mut().for_each(|local| {
+            local.skippable = true;
+            local.initialized = false;
+        });
+        self.enter_jump_scope(false, Held::Value, None);
 
         // First pass: emit Dup+compare+JumpIfTrue for each non-default case.
         // Collect the instruction index of each JumpIfTrue for later patching.
@@ -2488,12 +2488,7 @@ impl Compiler {
         let pop_pos = self.offset();
         self.emit(Op::Pop); // pop discriminant
 
-        // Patch all break jumps to the discriminator cleanup.
-        let breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
-        for b in breaks {
-            self.patch_jump_to_pos(b, pop_pos);
-        }
-        self.leave_jump_scope(old_breaks);
+        self.leave_jump_scope(pop_pos);
         self.end_scope();
     }
 
@@ -2506,8 +2501,13 @@ impl Compiler {
         self.emit(Op::Pop);
         self.compile_expr(discriminant);
         self.begin_scope();
+        let first = self.scope().locals.len();
         self.instantiate_block(cases.iter().flat_map(|case| case.consequent.iter()));
-        let old_breaks = self.enter_jump_scope(false);
+        self.scope_mut().locals[first..].iter_mut().for_each(|local| {
+            local.skippable = true;
+            local.initialized = false;
+        });
+        self.enter_jump_scope(false, Held::Value, None);
 
         let mut case_jumps: Vec<Option<usize>> = Vec::new();
         let mut default_idx: Option<usize> = None;
@@ -2542,11 +2542,7 @@ impl Compiler {
         }
         let pop_pos = self.offset();
         self.emit(Op::Pop);
-        let breaks: Vec<usize> = core::mem::take(&mut self.scope_mut().break_jumps);
-        for b in breaks {
-            self.patch_jump_to_pos(b, pop_pos);
-        }
-        self.leave_jump_scope(old_breaks);
+        self.leave_jump_scope(pop_pos);
         self.end_scope();
         self.emit(Op::LoadLocal(slot));
     }
@@ -2559,60 +2555,50 @@ impl Compiler {
     ///
     /// Implementation: push a LabelEntry onto the label stack, compile the body,
     /// then patch all break/continue jumps collected by the entry.
-    fn compile_labeled(&mut self, label: &str, body: &Stmt) {
-        // Determine if the body is an iteration statement (ES2023 §14.1.1).
+    fn compile_labeled(&mut self, label: &str, body: &Stmt, completion: bool) {
+        let mut inner = body;
+        while let Stmt::Labeled { body, .. } = inner {
+            inner = body;
+        }
         let is_iteration = matches!(
-            body,
+            inner,
             Stmt::While { .. }
                 | Stmt::DoWhile { .. }
                 | Stmt::For { .. }
                 | Stmt::ForIn { .. }
                 | Stmt::ForOf { .. }
         );
-
-        let try_depth = self.scope().pending_finallies.len();
-        self.scope_mut().label_stack.push(LabelEntry {
-            try_depth,
+        let scope = self.scope_mut();
+        scope.label_stack.push(LabelEntry {
             name: String::from(label),
-            break_jumps: Vec::new(),
-            continue_jumps: Vec::new(),
-            continue_target: None,
+            try_depth: scope.pending_finallies.len(),
+            jump_depth: scope.jump_scopes.len(),
             is_iteration,
-            needs_continue_patch: is_iteration,
+            breaks: Vec::new(),
         });
-
-        // Clear last_for_continue_pos so we can detect if the body sets it.
-        self.scope_mut().last_for_continue_pos = None;
-
-        // Compile the body.
-        self.compile_stmt(body);
-
-        // Capture the for-loop's continue position (set by the for-loop compiler).
-        let for_continue_pos = self.scope().last_for_continue_pos;
-
-        // Pop the label entry and patch jumps.
-        let entry = self.scope_mut().label_stack.pop().unwrap();
-
-        // Patch `break label` jumps to here (after the labeled statement).
-        let here = self.offset();
-        for b in &entry.break_jumps {
-            self.patch_jump_to_pos(*b, here);
+        if completion {
+            self.compile_stmt_completion(body);
+        } else {
+            self.compile_stmt(body);
         }
-
-        // Patch `continue label` forward-jumps.  The continue target is:
-        // - For while/do-while/for-in/for-of: entry.continue_target (set by
-        //   set_continue_target during loop compilation).
-        // - For for-loops: last_for_continue_pos (the update-step offset).
-        if is_iteration && !entry.continue_jumps.is_empty() {
-            let ct = entry.continue_target.or(for_continue_pos).unwrap_or(here);
-            for cj in &entry.continue_jumps {
-                self.patch_jump_to_pos(*cj, ct);
-            }
+        let breaks = self.scope_mut().label_stack.pop().unwrap().breaks;
+        if breaks.is_empty() {
+            return;
+        }
+        // A completed body has left its value on the stack.
+        let done = completion.then(|| self.emit(Op::Jump(0)));
+        for jump in breaks {
+            self.patch_jump(jump);
+        }
+        if let Some(done) = done {
+            self.emit(Op::LoadEmpty);
+            self.patch_jump(done);
         }
     }
 
     fn begin_try_handler(&mut self, cleanup: Vec<Stmt>) -> usize {
-        self.scope_mut().pending_finallies.push(Cleanup::Finally(cleanup));
+        let outer = self.scope().locals.len();
+        self.scope_mut().pending_finallies.push(Cleanup::Finally(cleanup, outer));
         self.emit(Op::TryCatch(0, 0))
     }
 
@@ -4307,9 +4293,7 @@ impl Compiler {
                         self.emit(Op::LoadNameSafe(ci, hint));
                     } else {
                         match self.resolve_name(name) {
-                            NameLookup::Local(slot) => {
-                                self.emit(Op::LoadLocal(slot));
-                            }
+                            NameLookup::Local(slot) => self.load_local_checked(slot),
                             NameLookup::Upvalue(idx) => {
                                 self.emit(Op::LoadUpvalue(idx));
                             }
@@ -5076,6 +5060,19 @@ impl Compiler {
                     (Op::LoadName(ci, hint), Op::StoreName(ci, hint))
                 } else {
                     match self.resolve_name(name) {
+                        NameLookup::Local(slot) if {
+                            let local = &self.scope().locals[slot as usize];
+                            local.depth > 0 && local.starts_tdz && !(local.mutable && local.initialized)
+                        } => {
+                            self.load_local_checked(slot);
+                            self.emit(Op::Update {
+                                increment: matches!(op, UpdateOp::Inc),
+                                postfix: (!prefix).then_some(0),
+                            });
+                            self.store_local_checked(slot);
+                            if !prefix { self.emit(Op::Pop); }
+                            return;
+                        }
                         NameLookup::Local(slot) if self.scope().locals[slot as usize].mutable => (
                             Op::LoadUpdateLocal {
                                 slot,

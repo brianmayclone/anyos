@@ -391,6 +391,11 @@ pub enum Op {
     /// Throws TypeError if the value on top of stack is null or undefined.
     /// Does not pop the value.
     RequireObjectCoercible,
+    /// ReferenceError if the value on top is that of a binding, named by the
+    /// constant, before its declaration ran.
+    CheckInitialized(u16),
+    /// TypeError for an assignment to the constant with this name.
+    ThrowConstant(u16),
 }
 
 /// The parts of `for await`; the code awaits after Call and Close.
