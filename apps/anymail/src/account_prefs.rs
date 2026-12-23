@@ -20,6 +20,18 @@ const KEEP_DAYS: [u32; 6] = [0, 30, 90, 180, 365, 730];
 
 const W: u32 = 560;
 
+/// The entries of a list in the user's language
+fn choices(items: &str) -> String {
+    let mut out = String::new();
+    for item in items.split('|') {
+        if !out.is_empty() {
+            out.push('|');
+        }
+        out.push_str(anyos_std::i18n::t(item));
+    }
+    out
+}
+
 fn lbl(p: &anyui::View, text: &str, y: i32, color: u32) {
     let l = anyui::Label::new(text);
     l.set_position(20, y + 3);
@@ -45,14 +57,21 @@ pub(crate) fn open(idx: usize) {
     let a = crate::app();
     let Some(acc) = a.config.accounts.get(idx).cloned() else { return };
 
-    let win = anyui::Window::new(&format!("{} - {}", t("Account preferences"), acc.label()), -1, -1, W, 820);
+    let win = anyui::Window::new(&format!("{} - {}", t("Account preferences"), acc.label()), -1, -1, W, 720);
     win.set_color(colors.window_bg);
     win.set_modal(&a.win);
-    win.set_min_size(W, 820);
+    win.set_min_size(W, 300);
+    let foot = anyui::View::new();
+    foot.set_dock(anyui::DOCK_BOTTOM);
+    foot.set_size(W, 56);
+    foot.set_color(colors.window_bg);
+    win.add(&foot);
+    let scroll = anyui::ScrollView::new();
+    scroll.set_dock(anyui::DOCK_FILL);
+    win.add(&scroll);
     let p = anyui::View::new();
-    p.set_dock(anyui::DOCK_FILL);
     p.set_color(colors.window_bg);
-    win.add(&p);
+    scroll.add(&p);
 
     let sec = colors.text_secondary;
     let mut y = 14;
@@ -62,7 +81,7 @@ pub(crate) fn open(idx: usize) {
     let iv = anyui::ComboBox::new();
     iv.set_position(176, y);
     iv.set_size(W - 176 - 20, 26);
-    iv.set_items("Default (general setting)|Never|Every minute|Every 2 minutes|Every 5 minutes|Every 10 minutes|Every 15 minutes|Every 30 minutes|Every hour");
+    iv.set_items(&choices("Default (general setting)|Never|Every minute|Every 2 minutes|Every 5 minutes|Every 10 minutes|Every 15 minutes|Every 30 minutes|Every hour"));
     let sel = INTERVALS
         .iter()
         .position(|v| *v == acc.check_interval_secs)
@@ -163,7 +182,7 @@ pub(crate) fn open(idx: usize) {
     let limit = anyui::ComboBox::new();
     limit.set_position(176, y);
     limit.set_size(W - 176 - 20, 26);
-    limit.set_items("Unlimited|100 MB|250 MB|500 MB|1 GB|2 GB|5 GB");
+    limit.set_items(&choices("Unlimited|100 MB|250 MB|500 MB|1 GB|2 GB|5 GB"));
     limit.set_selected_index(Some(
         LIMITS_MB.iter().position(|v| *v == acc.max_local_mb).unwrap_or(0) as u32,
     ));
@@ -173,17 +192,18 @@ pub(crate) fn open(idx: usize) {
     let keep = anyui::ComboBox::new();
     keep.set_position(176, y);
     keep.set_size(W - 176 - 20, 26);
-    keep.set_items("Forever|30 days|90 days|180 days|1 year|2 years");
+    keep.set_items(&choices("Forever|30 days|90 days|180 days|1 year|2 years"));
     keep.set_selected_index(Some(
         KEEP_DAYS.iter().position(|v| *v == acc.keep_days).unwrap_or(0) as u32,
     ));
     p.add(&keep);
     y += 32;
     style::note(&p, t("Removed bodies stay in the list and are downloaded again when you open the message."), 20, y, W - 40);
-    y += 38;
+    y += 30;
+    p.set_size(W - 8, y as u32);
 
-    let save = Pill::new(&p, (W - 236) as i32, y, 100, 32, t("Save"), Kind::Primary);
-    let cancel = Pill::new(&p, (W - 128) as i32, y, 108, 32, t("Cancel"), Kind::Secondary);
+    let save = Pill::new(&foot, (W - 236) as i32, 12, 100, 32, t("Save"), Kind::Primary);
+    let cancel = Pill::new(&foot, (W - 128) as i32, 12, 108, 32, t("Cancel"), Kind::Secondary);
 
     save.on_click(move |_| {
         let a = crate::app();

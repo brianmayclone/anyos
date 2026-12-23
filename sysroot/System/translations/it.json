@@ -1965,5 +1965,20 @@
   "{} times": "{} volte",
   "Thread {}": "Thread {}",
   "Shows {}. Ctrl and the wheel zoom, dragging shows a part, a double click everything.": "Mostra {}. Ctrl e la rotella ingrandiscono, trascinando si mostra una parte, un doppio clic mostra tutto.",
-  "Many short calls": "Molte chiamate brevi"
+  "Many short calls": "Molte chiamate brevi",
+  "1 year": "1 anno",
+  "180 days": "180 giorni",
+  "2 years": "2 anni",
+  "30 days": "30 giorni",
+  "90 days": "90 giorni",
+  "Default (general setting)": "Predefinito (impostazione generale)",
+  "Every 10 minutes": "Ogni 10 minuti",
+  "Every 15 minutes": "Ogni 15 minuti",
+  "Every 2 minutes": "Ogni 2 minuti",
+  "Every 30 minutes": "Ogni 30 minuti",
+  "Every 5 minutes": "Ogni 5 minuti",
+  "Every hour": "Ogni ora",
+  "Every minute": "Ogni minuto",
+  "Forever": "Per sempre",
+  "Unlimited": "Illimitato"
 }

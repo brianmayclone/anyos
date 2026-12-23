@@ -3964,5 +3964,20 @@
   "{} times": "{}-mal",
   "Thread {}": "Thread {}",
   "Shows {}. Ctrl and the wheel zoom, dragging shows a part, a double click everything.": "Zeigt {}. Strg und Mausrad vergrößern, Ziehen zeigt einen Abschnitt, ein Doppelklick alles.",
-  "Many short calls": "Viele kurze Aufrufe"
+  "Many short calls": "Viele kurze Aufrufe",
+  "1 year": "1 Jahr",
+  "180 days": "180 Tage",
+  "2 years": "2 Jahre",
+  "30 days": "30 Tage",
+  "90 days": "90 Tage",
+  "Default (general setting)": "Standard (allgemeine Einstellung)",
+  "Every 10 minutes": "Alle 10 Minuten",
+  "Every 15 minutes": "Alle 15 Minuten",
+  "Every 2 minutes": "Alle 2 Minuten",
+  "Every 30 minutes": "Alle 30 Minuten",
+  "Every 5 minutes": "Alle 5 Minuten",
+  "Every hour": "Jede Stunde",
+  "Every minute": "Jede Minute",
+  "Forever": "Für immer",
+  "Unlimited": "Unbegrenzt"
 }

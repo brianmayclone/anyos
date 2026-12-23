@@ -1965,5 +1965,20 @@
   "{} times": "{} Mal",
   "Thread {}": "Thread {}",
   "Shows {}. Ctrl and the wheel zoom, dragging shows a part, a double click everything.": "Zeigt {}. Strg und Muusrad vergrösseret, Zieh zeigt en Abschnitt, en Doppelklick alles.",
-  "Many short calls": "Vil churzi Ufrüef"
+  "Many short calls": "Vil churzi Ufrüef",
+  "1 year": "1 Jahr",
+  "180 days": "180 Täg",
+  "2 years": "2 Jahr",
+  "30 days": "30 Täg",
+  "90 days": "90 Täg",
+  "Default (general setting)": "Standard (allgemeini Iistellig)",
+  "Every 10 minutes": "Alli 10 Minute",
+  "Every 15 minutes": "Alli 15 Minute",
+  "Every 2 minutes": "Alli 2 Minute",
+  "Every 30 minutes": "Alli 30 Minute",
+  "Every 5 minutes": "Alli 5 Minute",
+  "Every hour": "Jedi Stund",
+  "Every minute": "Jedi Minute",
+  "Forever": "Für immer",
+  "Unlimited": "Unbegränzt"
 }
