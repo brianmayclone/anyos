@@ -26,6 +26,7 @@ mod gpu;
 pub use gpu::prepare_gpu_paint;
 mod raster;
 pub(crate) mod raster_utils;
+mod signature;
 mod tile;
 mod types;
 

@@ -29,6 +29,9 @@ struct CachedTile {
     row: u32,
     pixels: Vec<u32>,
     generation: u64,
+    signature: u64,
+    /// The page may have changed since, see `reuse`.
+    stale: bool,
 }
 
 pub(super) struct TileCache {
@@ -50,7 +53,7 @@ impl TileCache {
     pub(super) fn get(&self, row: u32) -> Option<&[u32]> {
         self.tiles
             .iter()
-            .find(|t| t.row == row)
+            .find(|t| t.row == row && !t.stale)
             .map(|t| t.pixels.as_slice())
     }
 
@@ -62,17 +65,26 @@ impl TileCache {
     }
 
     pub(super) fn invalidate_if(&mut self, dirty: impl Fn(u32) -> bool) {
-        for idx in (0..self.tiles.len()).rev() {
-            if dirty(self.tiles[idx].row) {
-                let tile = self.tiles.swap_remove(idx);
-                if self.free_bufs.len() < 32 {
-                    self.free_bufs.push(tile.pixels);
-                }
-            }
+        for tile in &mut self.tiles {
+            tile.stale |= dirty(tile.row);
         }
     }
 
-    pub(super) fn insert(&mut self, row: u32, pixels: Vec<u32>) {
+    /// Use the pixels of a row again if they still show what is described by
+    /// the signature.
+    pub(super) fn reuse(&mut self, row: u32, signature: u64) -> bool {
+        let Some(tile) = self.tiles.iter_mut().find(|t| t.row == row && t.signature == signature) else {
+            return false;
+        };
+        tile.stale = false;
+        true
+    }
+
+    pub(super) fn signature(&self, row: u32) -> Option<u64> {
+        self.tiles.iter().find(|t| t.row == row && !t.stale).map(|t| t.signature)
+    }
+
+    pub(super) fn insert(&mut self, row: u32, pixels: Vec<u32>, signature: u64) {
         self.generation += 1;
         let gen = self.generation;
 
@@ -83,6 +95,8 @@ impl TileCache {
                 self.free_bufs.push(old);
             }
             tile.generation = gen;
+            tile.signature = signature;
+            tile.stale = false;
             return;
         }
 
@@ -107,6 +121,8 @@ impl TileCache {
             row,
             pixels,
             generation: gen,
+            signature,
+            stale: false,
         });
     }
 
@@ -144,6 +160,8 @@ pub(super) struct TileCanvas {
     pub(super) canvas: ui::Canvas,
     pub(super) active: bool,
     pub(super) dirty: bool,
+    /// Of the pixels it shows.
+    pub(super) signature: u64,
     pub(super) w: u32,
     pub(super) h: u32,
 }

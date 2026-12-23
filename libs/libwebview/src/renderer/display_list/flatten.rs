@@ -167,6 +167,21 @@ impl DisplayList {
         ]
     }
 
+    /// Commands that touch these rows, in paint order.
+    pub(crate) fn tile_commands(&self, top: i32, bottom: i32) -> impl Iterator<Item = &DrawCmd> {
+        let row = (top.max(0) / Self::INDEX_TILE_HEIGHT) as usize;
+        let (first, last) = self.tile_band();
+        // An edge request outside a partial index still sees the complete
+        // set of commands retained for the band. Empty rows inside it stay
+        // empty. Neither path allocates a temporary list of command indices.
+        let fallback = self.tile_cmds.is_empty() || row < first || row > last;
+        let indexed = self.tile_cmds.get(row.saturating_sub(first)).map_or(&[][..], Vec::as_slice);
+        let count = if fallback { self.cmds.len() } else { indexed.len() };
+        (0..count)
+            .map(move |n| &self.cmds[if fallback { n } else { indexed[n] }])
+            .filter(move |cmd| cmd.y < bottom && cmd.y.saturating_add(cmd.h) > top)
+    }
+
     /// Rasterize all commands overlapping `[tile_y_start, tile_y_end)` into `buf`.
     pub fn rasterize_tile(
         &self,
@@ -177,30 +192,7 @@ impl DisplayList {
         tile_y_start: i32,
         tile_y_end: i32,
     ) {
-        let row = (tile_y_start.max(0) / Self::INDEX_TILE_HEIGHT) as usize;
-        let (first, last) = self.tile_band();
-        // An edge request outside a partial index still sees the complete
-        // set of commands retained for the band. Empty rows inside it stay
-        // empty. Neither path allocates a temporary list of command indices.
-        let fallback = self.tile_cmds.is_empty() || row < first || row > last;
-        let indexed = self
-            .tile_cmds
-            .get(row.saturating_sub(first))
-            .map_or(&[][..], Vec::as_slice);
-        let count = if fallback {
-            self.cmds.len()
-        } else {
-            indexed.len()
-        };
-
-        for n in 0..count {
-            let i = if fallback { n } else { indexed[n] };
-            let cmd = &self.cmds[i];
-            // Skip commands that don't overlap the tile vertically.
-            if cmd.y >= tile_y_end || cmd.y.saturating_add(cmd.h) <= tile_y_start {
-                continue;
-            }
-
+        for cmd in self.tile_commands(tile_y_start, tile_y_end) {
             let draw_y = cmd.y - tile_y_start;
 
             // Apply clip rect if present (from overflow:hidden parents).

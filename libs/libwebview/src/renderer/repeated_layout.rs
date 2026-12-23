@@ -264,3 +264,44 @@ fn native_controls_only_draw_editable_text_once() {
         }
     }
 }
+
+/// A tile keeps its pixels only while everything it shows is the same.
+#[test]
+fn tile_signature_follows_commands_images_and_selection() {
+    let (mut dom, styles, first) = fixture(40, 0, false);
+    let mut images = ImageCache::new();
+    let mut signatures = |dom: &Dom, clear, selection| {
+        let (resolved, mut pseudo) = style::resolve_styles_prepared(dom, &styles, 768, 256, &mut Vec::new());
+        let root = layout::layout(dom, &resolved, &mut pseudo, 768, 256, &images);
+        let mut list = DisplayList::new();
+        list.rebuild(&root, None);
+        [0, 512].map(|top| list.tile_signature(&images, 768, top, top + 256, clear, selection))
+    };
+    let before = signatures(&dom, 0xffff_ffff, None);
+    assert_eq!(before, signatures(&dom, 0xffff_ffff, None));
+    assert_ne!(before, signatures(&dom, 0xff00_0000, None));
+    let selection = super::display_list::TextSelection { ax: 0, ay: 0, fx: 50, fy: 20 };
+    assert_ne!(before, signatures(&dom, 0xffff_ffff, Some(selection)));
+    dom.set_attr(first, "class", "row active");
+    let after = signatures(&dom, 0xffff_ffff, None);
+    assert_ne!(before[0], after[0]);
+    assert_eq!(before[1], after[1]);
+
+    let mut list = DisplayList::new();
+    let command = |src: &str| super::types::DrawKind::Image {
+        src: src.into(), radii: [0; 4], intrinsic_scale: [1000; 2], object_fit: style::ObjectFit::Fill,
+        object_position_x: 0, object_position_x_is_percent: false,
+        object_position_y: 0, object_position_y_is_percent: false,
+    };
+    list.cmds.push(super::types::DrawCmd {
+        x: 0, y: 0, w: 2, h: 2, src_x: 0, src_y: 0, src_w: 2, src_h: 2, kind: command("a"),
+        clip: None, masks: Vec::new(), rounded_clips: Vec::new(), opacity: 255, grayscale: 0, invert: 0, rotation: None,
+    });
+    let missing = list.tile_signature(&images, 2, 0, 2, 0, None);
+    images.add("a".into(), vec![1; 4], 2, 2);
+    let shown = list.tile_signature(&images, 2, 0, 2, 0, None);
+    images.add("a".into(), vec![2; 4], 2, 2);
+    let replaced = list.tile_signature(&images, 2, 0, 2, 0, None);
+    assert!(missing != shown && shown != replaced);
+    assert_eq!(replaced, list.tile_signature(&images, 2, 0, 2, 0, None));
+}

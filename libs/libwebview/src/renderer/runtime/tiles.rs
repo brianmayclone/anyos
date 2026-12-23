@@ -4,6 +4,7 @@ impl Renderer {
         tc.active = false;
     }
 
+    /// Bring the pixels of a row up to date.
     fn rasterize_tile_dl(
         &mut self,
         images: &ImageCache,
@@ -11,14 +12,28 @@ impl Renderer {
         row: u32,
         doc_h: u32,
         clear_color: u32,
-    ) -> Vec<u32> {
+    ) {
         let tile_y_start = (row * TILE_HEIGHT) as i32;
         let tile_y_end = (tile_y_start + TILE_HEIGHT as i32).min(doc_h as i32);
 
+        self.display_list.selection = self.selection;
+        let signature = self.display_list.tile_signature(
+            images, doc_w, tile_y_start, tile_y_end, clear_color, self.selection,
+        );
+        let reused = self.tile_cache.reuse(row, signature);
+        #[cfg(feature = "host")]
+        let verify = {
+            static VERIFY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            *VERIFY.get_or_init(|| std::env::var_os("LIBWEBVIEW_VERIFY_TILES").is_some())
+        };
+        #[cfg(not(feature = "host"))]
+        let verify = false;
+        if reused && !verify {
+            return;
+        }
+
         let pixel_count = (doc_w as usize) * (TILE_HEIGHT as usize);
         let mut buf = self.tile_cache.take_buf(pixel_count, clear_color);
-
-        self.display_list.selection = self.selection;
         self.display_list.rasterize_tile(
             images,
             buf.as_mut_ptr(),
@@ -27,8 +42,12 @@ impl Renderer {
             tile_y_start,
             tile_y_end,
         );
-
-        buf
+        #[cfg(feature = "host")]
+        if reused {
+            let same = self.tile_cache.get(row) == Some(&buf[..]);
+            std::eprintln!("[tiles] row {row} {}", if same { "same" } else { "DIFFERS" });
+        }
+        self.tile_cache.insert(row, buf, signature);
     }
 
     fn active_tile_canvas_count(&self) -> usize {
@@ -184,6 +203,7 @@ impl Renderer {
             return self.tile_cache.get(row).is_some();
         }
         self.tile_cache.touch(row);
+        let signature = self.tile_cache.signature(row).unwrap_or(0);
         let pixels = match self.tile_cache.get(row) {
             Some(px) => px,
             None => return false,
@@ -200,12 +220,17 @@ impl Renderer {
             .position(|tc| tc.active && tc.row == row)
         {
             let tc = &mut self.tile_canvases[idx];
+            if tc.signature == signature && tc.w == doc_w && tc.h == tile_h {
+                tc.dirty = false;
+                return true;
+            }
             if tc.w != doc_w || tc.h != tile_h {
                 tc.canvas.set_size(doc_w, tile_h);
                 tc.w = doc_w;
                 tc.h = tile_h;
             }
             tc.canvas.copy_pixels_from(pixels);
+            tc.signature = signature;
             tc.dirty = false;
             return true;
         }
@@ -219,6 +244,7 @@ impl Renderer {
                 tc.h = tile_h;
             }
             tc.canvas.copy_pixels_from(pixels);
+            tc.signature = signature;
             tc.canvas.set_position(0, tile_y);
             tc.active = true;
             tc.dirty = false;
@@ -253,6 +279,7 @@ impl Renderer {
             canvas: c,
             active: true,
             dirty: false,
+            signature,
             w: doc_w,
             h: tile_h,
         });

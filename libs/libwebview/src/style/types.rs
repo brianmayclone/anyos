@@ -603,7 +603,7 @@ impl BorderSide {
     }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum BackgroundImageVal {
     None,
     Url(String),
@@ -619,7 +619,7 @@ impl BackgroundImageVal {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackgroundSizeVal {
     Auto,
     Cover,
@@ -629,7 +629,7 @@ pub enum BackgroundSizeVal {
     Relative(LayerLength, LayerLength),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayerLength {
     Auto,
     Px(i32),
@@ -759,7 +759,7 @@ fn background_decode_respects_sprite_size_and_intrinsic_coordinates() {
     assert_eq!(BackgroundSizeVal::Contain.decode_target(clip), clip);
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackgroundRepeatVal {
     Repeat,
     RepeatX,

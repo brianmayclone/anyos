@@ -6,4 +6,5 @@ mod types;
 pub use engine::*;
 pub use gradient::{atan2_degrees, Gradient, GradientStop, PlacedGradient, PlacedShape};
 pub use lengths::{resolve_inset, resolve_margins};
+pub(crate) use lengths::viewport;
 pub use types::*;

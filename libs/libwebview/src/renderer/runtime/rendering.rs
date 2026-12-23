@@ -34,13 +34,14 @@ impl Renderer {
         self.submit_cb_ud = submit_cb_ud;
         self.last_scroll_y = scroll_y;
 
-        // 1. Invalidate tile cache (layout has changed). The existing tile
+        // 1. The layout has changed: tiles are drawn again unless they come
+        //    out the same. The existing tile
         //    canvases stay on screen showing the previous frame: the
         //    compositor runs asynchronously, so parking them here turned the
         //    whole viewport white until rasterization below caught up.
         //    Visible rows are refreshed in place; everything else is parked
         //    at the end of this function.
-        self.tile_cache.invalidate_all();
+        self.tile_cache.invalidate_if(|_| true);
 
         // 4. Compute visible tile rows.
         let render_y_start = (scroll_y - BUFFER_ZONE).max(0);
@@ -112,8 +113,7 @@ impl Renderer {
         //    flicker); new rows get a canvas.
         let mut refreshed_rows: Vec<u32> = Vec::with_capacity(immediate_rows.len());
         for row in immediate_rows.iter().copied() {
-            let tile_buf = self.rasterize_tile_dl(images, w, row, doc_h, clear_color);
-            self.tile_cache.insert(row, tile_buf);
+            self.rasterize_tile_dl(images, w, row, doc_h, clear_color);
             if self.create_tile_canvas(row, w, doc_h, parent) {
                 refreshed_rows.push(row);
             }
@@ -229,8 +229,7 @@ impl Renderer {
         }
 
         for row in immediate_rows.iter().copied() {
-            let tile_buf = self.rasterize_tile_dl(images, w, row, doc_h, clear_color);
-            self.tile_cache.insert(row, tile_buf);
+            self.rasterize_tile_dl(images, w, row, doc_h, clear_color);
             self.create_tile_canvas(row, w, doc_h, parent);
         }
 
@@ -447,8 +446,7 @@ impl Renderer {
                     }
                     continue;
                 }
-                let tile_buf = self.rasterize_tile_dl(images, w, row, doc_h, clear_color);
-                self.tile_cache.insert(row, tile_buf);
+                self.rasterize_tile_dl(images, w, row, doc_h, clear_color);
                 rasterized += 1;
             }
 
@@ -591,8 +589,7 @@ impl Renderer {
                     pending = true;
                     continue;
                 }
-                let tile_buf = self.rasterize_tile_dl(images, w, row, doc_h, clear_color);
-                self.tile_cache.insert(row, tile_buf);
+                self.rasterize_tile_dl(images, w, row, doc_h, clear_color);
                 rasterized += 1;
                 did_work = true;
             } else {

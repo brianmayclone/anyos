@@ -219,7 +219,7 @@ impl Renderer {
     pub fn clear(&mut self) {
         self.hit_regions.clear();
         self.link_map.clear();
-        self.tile_cache.invalidate_all();
+        self.tile_cache.invalidate_if(|_| true);
         for fc in &mut self.form_controls {
             fc.seen = false;
         }

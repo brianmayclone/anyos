@@ -8,7 +8,7 @@ pub(super) fn set_viewport_size(width: i32, height: i32) {
     VIEWPORT.replace(Some((width, height)));
 }
 
-pub(super) fn viewport() -> (i32, i32) {
+pub(crate) fn viewport() -> (i32, i32) {
     VIEWPORT.with_borrow(|size| size.unwrap_or((800, 600)))
 }
 

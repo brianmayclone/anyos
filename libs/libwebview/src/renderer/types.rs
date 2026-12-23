@@ -91,7 +91,7 @@ pub(super) struct DrawCmd {
     pub(super) rotation: Option<DrawRotation>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct DrawRotation {
     pub(super) cos: f32,
     pub(super) sin: f32,
@@ -99,7 +99,7 @@ pub(super) struct DrawRotation {
     pub(super) ty: f32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(super) struct MaskLayer {
     pub(super) clip_rect: (i32, i32, i32, i32),
     pub(super) origin_rect: (i32, i32, i32, i32),
@@ -118,7 +118,7 @@ pub(super) struct MaskLayer {
     pub(super) scale: [i32; 2],
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct RoundedClip {
     /// Paint only outside the area, as shadows do.
     pub(super) exclude: bool,
@@ -129,7 +129,7 @@ pub(super) struct RoundedClip {
 }
 
 /// Sides in the order top, right, bottom, left.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(super) struct BorderSides {
     pub colors: [u32; 4],
     pub widths: [i32; 4],
