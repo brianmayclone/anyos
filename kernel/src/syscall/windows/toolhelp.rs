@@ -54,7 +54,7 @@ fn capture(flags: u32) -> Result<u64, u32> {
             if owner != uid {
                 continue;
             }
-            let priority = if p.above_normal { 10 } else { 8 };
+            let priority = (8 + i32::from(p.boost)) as u32;
             if flags & THREAD != 0 {
                 for tid in core::iter::once(pid).chain(p.workers.worker_ids()) {
                     threads.push(ThreadRow {

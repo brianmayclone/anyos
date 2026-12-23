@@ -6,6 +6,9 @@
 #define API __declspec(dllexport) unsigned
 typedef uintptr_t Handle;
 typedef unsigned U;
+typedef uint32_t u32;
+#define WIN(name, bytes) __declspec(dllexport)
+#include "win32/timer_period.h"
 IMPORT U WxePlayback(U, const void *, U);
 IMPORT Handle CreateThread(void *, Handle, U (*)(void *), void *, U, U *);
 IMPORT int CloseHandle(Handle);

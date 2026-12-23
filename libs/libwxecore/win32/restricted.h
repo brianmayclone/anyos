@@ -4,7 +4,9 @@
 // record can never grant anything. Bits as in kernel/src/task/restriction.rs.
 DISPATCH_IMPORT uint64_t WxeRestrict(u32 op, uintptr_t handle, uint64_t bits);
 DISPATCH_IMPORT u32 GetLastError(void);
-enum { LIMITS_PROCESS, LIMITS_THREAD, RUN_THREAD, RUN_AS_PROCESS, TIGHTEN_PROCESS, RUN_FIRST_THREAD };
+enum { LIMITS_PROCESS, LIMITS_THREAD, RUN_THREAD, RUN_AS_PROCESS, TIGHTEN_PROCESS, RUN_FIRST_THREAD,
+       LIMITS_FIRST_THREAD = 8 };
+enum { ACTING_SHIFT = 20 }; // impersonation level
 enum { ID_USER = 1, ID_GROUP = 2, ID_ADMINISTRATORS = 4, ID_AUTHENTICATED = 8, ID_EVERYONE = 16, ID_LOGON = 32 };
 static const uint64_t HAS_ONLY = 1 << 16, VALID = 1ull << 63;
 int wxe_is_child(uintptr_t);
@@ -78,9 +80,13 @@ int WIN(CreateRestrictedToken, 36) CreateRestrictedToken(uintptr_t handle, u32 f
     for (u32 i = 0; i < restricted; ++i)
         limits |= (uint64_t)identity_of((const u8 *)restricting[i].sid, token.principal, token.session) << 8;
     if (flags & LUA_TOKEN) limits = both(limits, 0x2000ull << 32 | ID_ADMINISTRATORS);
-    // WXE tokens hold no privileges, so there are none to delete.
+    // DISABLE_MAX_PRIVILEGE and LUA_TOKEN keep SeChangeNotifyPrivilege.
+    const u32 *entry = privileges;
+    for (u32 i = 0; i < deleted; ++i)
+        if (entry[3 * i] == CHANGE_NOTIFY && !entry[3 * i + 1]) token.traverse = 0;
     if (!allocate(token.principal, token.rights, token.type, token.level, token.session, out)) return 0;
     set_limits(*out, both(token.limits, limits), 0);
+    set_traverse(*out, token.traverse);
     set_acl(*out, token.acl);
     return 1;
 }
@@ -131,10 +137,25 @@ static int run_first_thread(uintptr_t thread, uintptr_t handle) {
     if (!WxeCurrentPrincipal(&current) || current != token.principal) return error(5);
     uintptr_t process = wxe_child_owner(thread, 0x200);
     if (!process) return 0;
-    int ok = WxeRestrict(RUN_FIRST_THREAD, process, token.limits) != 0;
+    int ok = WxeRestrict(RUN_FIRST_THREAD, process, token.limits | token.level << ACTING_SHIFT) != 0;
     u32 code = ok ? 0 : GetLastError();
     dispatch_close(process);
     return ok ? 1 : error(code);
+}
+
+// The token run_first_thread gave, as long as the thread has not reverted
+static int open_first_thread(uintptr_t thread, u32 access, uintptr_t *out) {
+    uintptr_t process = wxe_child_owner(thread, 0x1000);
+    if (!process) return 0;
+    uint64_t limits = WxeRestrict(LIMITS_FIRST_THREAD, process, 0);
+    u32 code = limits ? 0 : GetLastError(), level = limits >> ACTING_SHIFT & 3, principal;
+    dispatch_close(process);
+    if (!limits) return error(code);
+    if (!level) return error(1008); // ERROR_NO_TOKEN
+    if (!WxeCurrentPrincipal(&principal)) return error(5);
+    if (!allocate(principal, access, 2, level, own_session(), out)) return 0;
+    set_limits(*out, limits & ~(VALID | 3ull << ACTING_SHIFT), 0);
+    return 1;
 }
 
 // CreateProcessAsUser needs TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY.

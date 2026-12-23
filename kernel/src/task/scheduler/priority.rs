@@ -1,7 +1,7 @@
 //! Priority, wake, critical-thread, capability, and identity management.
 
-use crate::task::restriction::{Limits, Restriction};
-use super::{clamp_priority, get_cpu_id, SCHEDULER};
+use crate::task::{jobs, restriction::{Limits, Restriction}, thread::ThreadState};
+use super::{clamp_priority, get_cpu_id, Scheduler, SCHEDULER};
 
 pub(crate) enum LinuxSchedule {
     Query,
@@ -56,9 +56,20 @@ pub(crate) fn windows_power_policy(tid: u32, update: Option<Option<bool>>) -> Op
     }
     if let Some(policy) = update {
         target.windows_eco = policy;
-        target.batch = policy == Some(true);
+        target.batch = policy.or(target.windows_process_eco) == Some(true);
     }
     Some(target.windows_eco)
+}
+
+/// The execution speed preference of a whole process
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn windows_process_power(space: u64, policy: Option<bool>) {
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return };
+    for thread in sched.threads.iter_mut().filter(|t| t.page_directory.is_some_and(|p| p.as_u64() == space)) {
+        thread.windows_process_eco = policy;
+        thread.batch = thread.windows_eco.or(policy) == Some(true);
+    }
 }
 
 pub(crate) fn thread_priority(tid: u32) -> Option<u8> {
@@ -265,13 +276,14 @@ pub(crate) fn thread_limits(tid: u32) -> Option<Limits> {
 /// Limits in force for a thread. They start at those of the process of the
 /// caller, so nobody can give away more than they have. `None` returns the
 /// thread to its own process.
-pub(crate) fn set_thread_limits(tid: u32, more: Option<Restriction>) -> bool {
+pub(crate) fn set_thread_limits(tid: u32, more: Option<Restriction>, acting: u8) -> bool {
     let mut guard = SCHEDULER.lock();
     let Some(sched) = guard.as_mut() else { return false };
     let Some(caller) = sched.current_idx(get_cpu_id()).map(|i| sched.threads[i].limits.process) else { return false };
     let Some(i) = sched.find_idx(tid) else { return false };
     let limits = &mut sched.threads[i].limits;
     limits.current = more.map_or(limits.process, |more| caller.with(more));
+    limits.acting = if more.is_some() { acting } else { 0 };
     true
 }
 
@@ -290,6 +302,69 @@ pub(crate) fn restrict_process(space: u64, more: Restriction) {
         thread.limits.process = thread.limits.process.with(more);
         thread.limits.current = thread.limits.current.with(more);
     }
+}
+
+/// Run `act` under the scheduler lock with the innermost job of each live
+/// Windows process that has one. `except` names a process to leave out.
+fn with_job_members<T>(except: u32, act: impl FnOnce(&mut Scheduler, &[u32]) -> T) -> Option<T> {
+    let mut members = alloc::vec::Vec::new();
+    loop {
+        let mut guard = SCHEDULER.lock();
+        let sched = guard.as_mut()?;
+        let found = || sched.threads.iter().filter(|t| t.limits.member != 0 && t.tid != except
+            && t.windows_generation != 0 && !t.pd_shared && t.page_directory.is_some()
+            && t.state != ThreadState::Terminated && !t.retirement_requested()).map(|t| t.limits.member);
+        let count = found().count();
+        // No allocation under this lock
+        if count <= members.capacity() {
+            members.extend(found());
+            return Some(act(sched, &members));
+        }
+        drop(guard);
+        members.try_reserve(count + 16).ok()?;
+    }
+}
+
+pub(crate) fn create_job(owner: u64) -> Option<u32> {
+    with_job_members(0, |_, members| jobs::create(owner, members))?
+}
+
+pub(crate) fn active_in_job(owner: u64, id: u32) -> Option<u32> {
+    with_job_members(0, |_, members| jobs::active(owner, id, members))?
+}
+
+/// Put the process of its first thread `tid` into a job.
+pub(crate) fn join_job(owner: u64, id: u32, tid: u32) -> Result<(), u32> {
+    with_job_members(tid, |sched, members| {
+        let first = sched.find_idx(tid).ok_or(6u32)?;
+        let space = sched.threads[first].page_directory.ok_or(6u32)?;
+        jobs::join(owner, id, sched.threads[first].limits.member, members)?;
+        for thread in sched.threads.iter_mut().filter(|t| t.page_directory == Some(space)) {
+            thread.limits.member = id;
+        }
+        Ok(())
+    }).unwrap_or(Err(8))
+}
+
+/// Do the jobs that a new process was born into have room for it?
+pub(crate) fn job_admits(tid: u32) -> bool {
+    with_job_members(0, |sched, members| {
+        sched.find_idx(tid).is_some_and(|i| match sched.threads[i].limits.member {
+            0 => true,
+            member => jobs::admits(member, members),
+        })
+    }).unwrap_or(false)
+}
+
+/// Add limits of a job to the process of a thread. Returns its address space.
+pub(crate) fn restrict_job(tid: u32, more: u32) -> Option<crate::memory::address::PhysAddr> {
+    let mut guard = SCHEDULER.lock();
+    let sched = guard.as_mut()?;
+    let space = sched.threads[sched.find_idx(tid)?].page_directory?;
+    for thread in sched.threads.iter_mut().filter(|t| t.page_directory == Some(space)) {
+        thread.limits.job |= more;
+    }
+    Some(space)
 }
 
 /// Get the group ID of the currently running thread.

@@ -54,6 +54,9 @@ enum ExportKind {
     Forward(String),
     /// Code that jumps through the import table: library and function.
     Import(String, String),
+    /// The entry through which the kernel hands library calls back, see
+    /// `library_call_entry`.
+    LibraryEntry,
 }
 
 pub fn build_profile_dll(dll_name: &str, manifests: &[&str], ordinal_seed: u32) -> Vec<u8> {
@@ -81,7 +84,15 @@ pub fn build_profile_dll(dll_name: &str, manifests: &[&str], ordinal_seed: u32) 
             ExportKind::Forward(_) => function_rvas.push(0),
             ExportKind::Import(..) => {
                 function_rvas.push(TEXT_RVA + text.len() as u32);
-                text.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0, 0xcc, 0xcc]); // jmp [rip + slot]
+                if is_nt_service(&export.name) {
+                    text.extend_from_slice(&nt_syscall_stub(0)); // number follows with the slot
+                } else {
+                    text.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0, 0xcc, 0xcc]); // jmp [rip + slot]
+                }
+            }
+            ExportKind::LibraryEntry => {
+                function_rvas.push(TEXT_RVA + text.len() as u32);
+                text.extend_from_slice(&library_call_entry());
             }
         }
     }
@@ -177,7 +188,19 @@ fn append_imports(
             put_u64(out, table + i * 8, base_rva as u64 + hint as u64);
             put_u64(out, slot, base_rva as u64 + hint as u64);
             let jump = (thunk - TEXT_RVA) as usize;
-            put_u32(text, jump + 2, base_rva + slot as u32 - (thunk + 6));
+            if text[jump] == 0xff {
+                put_u32(text, jump + 2, base_rva + slot as u32 - (thunk + 6));
+            } else {
+                assert!(*dll == RUNTIME, "services are numbered by the table of one library");
+                put_u32(text, jump + 4, LIBRARY_CALLS + i as u32);
+            }
+        }
+        let entry = exports.iter().position(|e| matches!(e.kind, ExportKind::LibraryEntry));
+        if let Some(entry) = entry.filter(|_| *dll == RUNTIME) {
+            let code = (function_rvas[entry] - TEXT_RVA) as usize;
+            put_u32(text, code + LIBRARY_COUNT, names.len() as u32);
+            let next = function_rvas[entry] + LIBRARY_TABLE as u32 + 4;
+            put_u32(text, code + LIBRARY_TABLE, base_rva + (table + bytes) as u32 - next);
         }
         let name = push_cstr(out, dll);
         let entry = directory + index * 20;
@@ -276,6 +299,9 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
     }
     if let Some(target) = forwarder_target(route) {
         return ExportKind::Forward(target);
+    }
+    if route == "nt:library" {
+        return ExportKind::LibraryEntry;
     }
     if let Some(id) = nt_service_id(route) {
         return ExportKind::Code(nt_syscall_stub(id));
@@ -531,6 +557,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:process:query" => priv_syscall_stub(0x02dd),
         "win32:thread:suspend" => priv_syscall_stub(0x0318),
         "win32:process:memory" => priv_syscall_stub(0x031c),
+        "win32:process:priority" => priv_syscall_stub(0x031f),
         "win32:process:restrict" => priv_syscall_stub(0x031d),
         "win32:thread:stack-guard" => priv_syscall_stub(0x0319),
         "win32:file:list-directory" => priv_syscall_stub(0x031a),
@@ -739,7 +766,38 @@ fn nt_syscall_stub(id: u32) -> Vec<u8> {
     out.push(0xB8); // mov eax, imm32
     out.extend_from_slice(&id.to_le_bytes());
     out.extend_from_slice(&[0x0F, 0x05, 0xC3]); // syscall; ret
+    // Programs that intercept a service replace up to 16 bytes of it.
+    out.resize(32, 0xCC);
     out
+}
+
+/// Services that the runtime implements have numbers from here on, in the
+/// order of the import table. Must match kernel/src/syscall/windows/library.rs.
+const LIBRARY_CALLS: u32 = 0x1000;
+const RUNTIME: &str = "wxegdi.dll";
+const LIBRARY_COUNT: usize = 6;
+const LIBRARY_TABLE: usize = 18;
+
+/// Every service of ntdll is a system call, also one that runs in user mode.
+/// Sandboxes copy the call and redirect the original, so it must not depend
+/// on its own address.
+fn is_nt_service(name: &str) -> bool {
+    (name.starts_with("Nt") || name.starts_with("Zw")) && name.as_bytes().get(2).is_some_and(u8::is_ascii_uppercase)
+}
+
+/// The kernel returns here from a library call with the registers of the
+/// caller, whose first argument is in r10, and the number in eax.
+fn library_call_entry() -> Vec<u8> {
+    vec![
+        0x2D, 0x00, 0x10, 0x00, 0x00, // sub eax, LIBRARY_CALLS
+        0x3D, 0, 0, 0, 0, // cmp eax, LIBRARY_COUNT
+        0x73, 0x0E, // jae unknown
+        0x49, 0x8B, 0xCA, // mov rcx, r10
+        0x4C, 0x8D, 0x1D, 0, 0, 0, 0, // lea r11, [rip + LIBRARY_TABLE]
+        0x41, 0xFF, 0x24, 0xC3, // jmp [r11 + rax * 8]
+        0xB8, 0x1C, 0x00, 0x00, 0xC0, // unknown: mov eax, STATUS_INVALID_SYSTEM_SERVICE
+        0xC3, // ret
+    ]
 }
 
 /// Reserve shadow space and a CREATESTRUCT on the Win64 user stack. The

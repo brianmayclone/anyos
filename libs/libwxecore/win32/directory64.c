@@ -103,3 +103,4 @@ __declspec(dllexport) u32 NtQueryDirectoryFile(uintptr_t file, uintptr_t event, 
     if (event && !(status >> 30 == 3)) SetEvent(event);
     return status;
 }
+#include "nt_files.h"

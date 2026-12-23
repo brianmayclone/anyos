@@ -115,6 +115,8 @@ fn name(uid: u16, id: u16, dest: u64, capacity: i32) -> Result<u32, u32> {
 pub(super) fn dispatch(op: u64, value: u64, dest: u64, size: u64) -> u64 {
     let uid = crate::task::scheduler::current_thread_uid();
     let result = match op {
+        // A job with this limit has no table of its own. It gets no atoms.
+        _ if restrict::job_forbids(crate::task::restriction::JOB_GLOBAL_ATOMS) => Err(5),
         1 | 2 => lookup(uid, value, op == 1),
         3 => remove(uid, value as u16),
         4 => name(uid, value as u16, dest, size as i32),

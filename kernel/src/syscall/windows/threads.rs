@@ -431,7 +431,7 @@ fn try_create(regs: &SyscallRegs) -> Option<u64> {
         rsp,
         0,
         "Win32 worker",
-        NORMAL_PRIORITY + super::priority_boost(Some(pd)),
+        NORMAL_PRIORITY.saturating_add_signed(super::priority_boost(Some(pd))),
         flags & CREATE_SUSPENDED != 0,
     );
     if tid == 0 {
@@ -666,7 +666,7 @@ pub(super) fn priority(op: u32, handle: u64, value: i32) -> u64 {
     };
     // Win32 reports the priority relative to the process priority class.
     let pd = scheduler::thread_page_directory(tid).map(|p| p.as_u64());
-    let base = NORMAL_PRIORITY + super::priority_boost(pd);
+    let base = NORMAL_PRIORITY.saturating_add_signed(super::priority_boost(pd));
     // TIME_CRITICAL and IDLE select the same endpoints for both classes.
     if op == GET_PRIORITY {
         return match priority as i32 - NORMAL_PRIORITY as i32 {

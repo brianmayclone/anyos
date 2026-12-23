@@ -102,6 +102,17 @@ impl Restriction {
     }
 }
 
+/// What a job takes from its processes. The lower byte has the values of
+/// JOB_OBJECT_UILIMIT. Clipboard, display mode, system parameters, desktops
+/// and the end of the session need no check: a Windows program cannot change
+/// them for others anyway.
+pub const JOB_HANDLES: u32 = 1;
+pub const JOB_GLOBAL_ATOMS: u32 = 0x20;
+/// PROCESS_CREATION_CHILD_PROCESS_RESTRICTED: the process itself starts no
+/// other. Kept with the job limits, though it needs no job.
+pub const JOB_CHILDLESS: u32 = 0x200;
+pub const JOB_ALL: u32 = 0x2FF;
+
 /// Limits of a thread
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -110,13 +121,19 @@ pub struct Limits {
     /// Now in force. Whoever starts a process may give its first thread more
     /// than the process, but not more than the starter has itself.
     pub current: Restriction,
+    /// Impersonation level of the token it runs with, 0 without one
+    pub acting: u8,
+    /// `JOB_` bits of its process, passed on to child processes
+    pub job: u32,
+    /// Innermost job of its process, see `jobs`
+    pub member: u32,
 }
 
 impl Limits {
-    pub const NONE: Self = Self { process: Restriction::NONE, current: Restriction::NONE };
+    pub const NONE: Self = Self { process: Restriction::NONE, current: Restriction::NONE, acting: 0, job: 0, member: 0 };
 
     pub fn inherited(self) -> Self {
-        Self { process: self.process, current: self.process }
+        Self { process: self.process, current: self.process, acting: 0, job: self.job, member: self.member }
     }
 }
 

@@ -326,10 +326,19 @@ typedef struct {
     u32 magic, capacity;
     const uintptr_t *handles;
     uintptr_t count;
-    u32 require_no_shadow_stack;
+    u32 mitigations, require_no_shadow_stack;
+    u32 single; // attributes that are one number, by bit
+    u32 childless;
+    uintptr_t job;
 } StartupAttributes;
 #ifdef _WIN64
+u32 ResumeThread(uintptr_t);
 enum { STARTUP_MAGIC = 0x57584541 };
+DISPATCH_IMPORT uint64_t WxeRestrict(u32, uintptr_t, uint64_t);
+static int used(const StartupAttributes *list) {
+    return (list->handles != NULL) + list->mitigations + (list->job != 0) + (list->single >> 14 & 1) +
+           (list->single >> 15 & 1) + (list->single >> 18 & 1);
+}
 int WIN(InitializeProcThreadAttributeList, 16)
 InitializeProcThreadAttributeList(StartupAttributes *list, u32 count, u32 flags, uintptr_t *bytes) {
     if (!bytes || flags || count > 32) {
@@ -341,7 +350,7 @@ InitializeProcThreadAttributeList(StartupAttributes *list, u32 count, u32 flags,
         SetLastError(122);
         return 0;
     }
-    *list = (StartupAttributes){STARTUP_MAGIC, count, NULL, 0, 0};
+    *list = (StartupAttributes){.magic = STARTUP_MAGIC, .capacity = count};
     *bytes = sizeof(*list);
     return 1;
 }
@@ -358,26 +367,63 @@ UpdateProcThreadAttribute(StartupAttributes *list, u32 flags, uintptr_t key, con
         return 0;
     }
     if (key == 0x20007) { // PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY
-        if (bytes != 2 * sizeof(uint64_t)) {
+        if (bytes != sizeof(uint64_t) && bytes != 2 * sizeof(uint64_t)) {
             SetLastError(87);
             return 0;
         }
-        // Only accept the exact USER_SHADOW_STACKS_ALWAYS_OFF constraint.
-        // The native loader must confirm it can meet it without changes.
+        // Accept only what holds anyway, see loader_lock.h.
         const uint64_t *policy = value;
-        if (policy[0] || policy[1] != (2ULL << 28)) {
+        if ((policy[0] & ~wxe_mitigation_options[0]) ||
+            (bytes > 8 && (policy[1] & ~wxe_mitigation_options[1]))) {
             SetLastError(50);
             return 0;
         }
-        if (list->require_no_shadow_stack) {
+        if (list->mitigations) {
             SetLastError(698);
             return 0;
         }
-        if (list->capacity <= (list->handles != NULL)) {
+        if (list->capacity <= (u32)used(list)) {
             SetLastError(87);
             return 0;
         }
-        list->require_no_shadow_stack = 1;
+        list->mitigations = 1;
+        // The native loader confirms this one without changes.
+        list->require_no_shadow_stack = bytes > 8 && policy[1];
+        return 1;
+    }
+    if (key == 0x2000d) { // PROC_THREAD_ATTRIBUTE_JOB_LIST
+        if (!bytes || bytes % sizeof(uintptr_t)) {
+            SetLastError(87);
+            return 0;
+        }
+        if (list->job || list->capacity <= (u32)used(list)) {
+            SetLastError(list->job ? 698 : 87);
+            return 0;
+        }
+        if (bytes != sizeof(uintptr_t)) { // Jobs do not nest here.
+            SetLastError(50);
+            return 0;
+        }
+        list->job = *(const uintptr_t *)value;
+        if (list->job) return 1;
+        SetLastError(6);
+        return 0;
+    }
+    if (key == 0x2000e || key == 0x2000f || key == 0x20012) {
+        // CHILD_PROCESS_POLICY: 1 restricted, 2 override of an inherited one.
+        // ALL_APPLICATION_PACKAGES_POLICY and DESKTOP_APP_POLICY only concern
+        // app containers and packaged programs. No process here is either.
+        u32 allowed = key == 0x2000e ? 3 : key == 0x2000f ? 1 : 7, bit = 1u << (key & 31);
+        if (bytes != sizeof(u32) || (*(const u32 *)value & ~allowed)) {
+            SetLastError(87);
+            return 0;
+        }
+        if ((list->single & bit) || list->capacity <= (u32)used(list)) {
+            SetLastError((list->single & bit) ? 698 : 87);
+            return 0;
+        }
+        list->single |= bit;
+        if (key == 0x2000e) list->childless = *(const u32 *)value & 1;
         return 1;
     }
     if (key != 0x20002) { // PROC_THREAD_ATTRIBUTE_HANDLE_LIST
@@ -393,7 +439,7 @@ UpdateProcThreadAttribute(StartupAttributes *list, u32 flags, uintptr_t key, con
         SetLastError(698); // ERROR_OBJECT_NAME_EXISTS
         return 0;
     }
-    if (list->capacity <= list->require_no_shadow_stack) {
+    if (list->capacity <= (u32)used(list)) {
         SetLastError(87);
         return 0;
     }
@@ -426,7 +472,8 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     const u32 use_show = 0x1, no_feedback = 0x80, use_std = 0x100;
     const u32 unicode_environment = 0x400;
     const u32 normal = 0x20, above = 0x8000;
-    u32 allowed = 0x08000000u | normal | above | unicode_environment;
+    const u32 detached = 8; // DETACHED_PROCESS
+    u32 allowed = 0x08000000u | normal | above | unicode_environment | detached;
     const StartupAttributes *attributes = NULL;
 #ifdef _WIN64
     const u32 suspended = 4;
@@ -478,9 +525,9 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     static const struct { u32 length; const void *descriptor; int inherit; } inherited = {sizeof inherited, NULL, 1};
     uintptr_t null = 0;
     StartupAttributes only = {0};
-    if (startup->flags & use_std) {
+    if ((startup->flags & use_std) || (flags & detached)) {
         for (u32 i = 0; i < 3; ++i) {
-            uintptr_t value = startup->standard[i];
+            uintptr_t value = startup->flags & use_std ? startup->standard[i] : (uintptr_t)-10 - i;
             // GetStartupInfoW uses slots 0..2 on PE32 and console pseudo-
             // handles on Win64. Neither needs descriptor inheritance when
             // unchanged. Never pass a redirected handle without inheritance.
@@ -489,7 +536,12 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
 #else
             uintptr_t standard = (uintptr_t)-10 - i;
 #endif
-            if (value == UINTPTR_MAX || (sizeof value == 8 && !value) || (!inherit && value != standard)) {
+            int console = value >= (uintptr_t)-12 && value <= (uintptr_t)-10;
+#ifdef _M_IX86
+            console |= value < 3;
+#endif
+            // A detached process has no console to use.
+            if (value == UINTPTR_MAX || (console && (flags & detached)) || (sizeof value == 8 && !value) || (!inherit && value != standard)) {
                 if (!null) null = CreateFileW(u"NUL", 0xc0000000u, 3, &inherited, 3, 0, 0);
                 if (null == UINTPTR_MAX) return 0;
                 value = null;
@@ -566,17 +618,20 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
     if (attributes && attributes->require_no_shadow_stack)
         mode |= 32;
 #ifdef _WIN64
-    if (flags & 4) mode |= 128;
+    uintptr_t job = attributes ? attributes->job : 0;
+    int prepare = job || (attributes && attributes->childless);
+    if ((flags & 4) || prepare) mode |= 128;
     if (limits) mode |= 256;
     mode |= 64; // the result also carries a kernel handle
 #endif
+    SetLastError(0);
     uint64_t spawned = WxeSpawnChild(app, tail, mode, (mode & (22 | 256)) ? (const void *)options : streams);
-    u32 tid = (u32)spawned;
+    u32 tid = (u32)spawned, refused = GetLastError();
     enter();
     if (!tid) {
         child->open = 0;
         leave();
-        SetLastError(2);
+        SetLastError(refused == 367 || refused == 1816 ? refused : 2);
         return 0;
     }
     uintptr_t handle = DISPATCH_CHILD | ((++generation << 7) & DISPATCH_ID_MASK) | (slot << 1);
@@ -586,6 +641,20 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
 #endif
     leave();
     *out = (Result){handle, handle + 1, tid, tid};
+#ifdef _WIN64
+    // The process joins its job before it runs.
+    if ((job && !AssignProcessToJobObject(job, handle)) ||
+        (attributes && attributes->childless && !WxeRestrict(6, spawned >> 32, 0x200))) {
+        u32 error = GetLastError();
+        WxeTerminateChild(tid, error);
+        dispatch_close(handle + 1);
+        dispatch_close(handle);
+        *out = (Result){0};
+        SetLastError(error);
+        return 0;
+    }
+    if (prepare && !(flags & 4)) ResumeThread(handle + 1);
+#endif
     return 1;
 }
 int WIN(CreateProcessW, 40) CreateProcessW(const u16 *app, u16 *line, void *pa, void *ta, int inherit,
@@ -901,37 +970,62 @@ int WIN(GetProcessShutdownParameters, 8) GetProcessShutdownParameters(u32 *level
 }
 
 #ifdef _M_IX86
-int WIN(SetPriorityClass, 8) SetPriorityClass(uintptr_t handle, u32 priority) {
-    if (handle != UINTPTR_MAX) {
-        SetLastError(6);
+static u32 WxePriorityClass(uintptr_t process, uintptr_t wanted, u32 op) { return (u32)wxe_call(0x31f, process, wanted, op, 0); }
+#else
+DISPATCH_IMPORT u32 WxePriorityClass(uintptr_t, uintptr_t, u32);
+#endif
+// The kernel keeps the class. A child that has ended still has its last
+// known one, which only its creator remembers.
+static u32 priority_class(uintptr_t handle, u32 wanted, u32 right) {
+    if (handle == UINTPTR_MAX) return WxePriorityClass(handle, wanted, 0);
+#ifdef _WIN64
+    uintptr_t process = is_child(handle) ? wxe_child_process(handle, right, 0) : handle;
+    u32 class = process ? WxePriorityClass(process, wanted, 0) : 0, error = class ? 0 : GetLastError();
+    if (process && process != handle) dispatch_close(process);
+#else
+    (void)right;
+    u32 class = 0, error = 6;
+#endif
+    if (!wanted || class) {
+        enter();
+        Child *child = (handle & 1) ? NULL : lookup(handle);
+        if (child && class) child->priority = class;
+        else if (child) class = child->priority;
+        leave();
+    }
+    if (!class) SetLastError(error);
+    return class;
+}
+int WIN(SetPriorityClass, 8) SetPriorityClass(uintptr_t handle, u32 class) {
+    if (!class) {
+        SetLastError(87);
         return 0;
     }
-    if (priority != 0x20 && priority != 0x8000) {
-        SetLastError(priority == 0x40 || priority == 0x80 || priority == 0x100 ||
-                     priority == 0x4000 ? 50 : 87);
-        return 0;
-    }
-    if (wxe_call(0x2a0, 0, 0, 3, priority) != 1) {
-        SetLastError(50);
-        return 0;
-    }
-    return 1;
+    return priority_class(handle, class, 0x200) != 0;
+}
+u32 WIN(GetPriorityClass, 4) GetPriorityClass(uintptr_t handle) { return priority_class(handle, 0, 0x1000); }
+
+#ifdef _WIN64
+static int process_information(uintptr_t handle, u32 class, void *data, u32 size, u32 op) {
+    enum { POWER_THROTTLING = 4, CLASSES = 13 };
+    u32 error = class >= CLASSES || !data || (class == POWER_THROTTLING && size != 12) ? 87
+              : class != POWER_THROTTLING ? 50 : 0;
+    uintptr_t process = error ? 0 : is_child(handle) ? wxe_child_process(handle, op == 2 ? 0x200 : 0x1000, 0) : handle;
+    if (error) SetLastError(error);
+    if (!process) return 0;
+    int ok = WxePriorityClass(process, (uintptr_t)data, op) != 0;
+    error = ok ? 0 : GetLastError();
+    if (process != handle) dispatch_close(process);
+    if (!ok) SetLastError(error);
+    return ok;
+}
+__declspec(dllexport) int GetProcessInformation(uintptr_t process, u32 class, void *data, u32 size) {
+    return process_information(process, class, data, size, 1);
+}
+__declspec(dllexport) int SetProcessInformation(uintptr_t process, u32 class, void *data, u32 size) {
+    return process_information(process, class, data, size, 2);
 }
 #endif
-
-// A process handle retains its original class after the child exits.
-// For the current process query its actual class, independent of any
-// relative priority applied to the calling thread.
-u32 WIN(GetPriorityClass, 4) GetPriorityClass(uintptr_t handle) {
-    if (handle == UINTPTR_MAX)
-        return WxePollChild(0, NULL, 2) == 0x8000 ? 0x8000 : 0x20;
-    enter();
-    Child *child = (handle & 1) ? NULL : lookup(handle);
-    u32 priority = child ? child->priority : 0;
-    leave();
-    if (!priority) SetLastError(6);
-    return priority;
-}
 
 // ExitProcess closes the caller's remaining handles. Release owned child
 // processes through the same nonblocking operation as the final CloseHandle.
@@ -941,7 +1035,7 @@ void release_children(void) {
     enter();
 #ifdef _WIN64
     for (unsigned i = 0; i < JOB_COUNT; ++i)
-        if (jobs[i].flags & KILL_ON_CLOSE) terminate_members(jobs[i].handle, 0);
+        if (jobs[i].flags & KILL_ON_CLOSE) terminate_members(jobs + i, 0);
 #endif
     for (unsigned i = 0; i < COUNT; ++i) {
         Child *c = &children[i];

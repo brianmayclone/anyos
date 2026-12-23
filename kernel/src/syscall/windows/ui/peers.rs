@@ -89,6 +89,12 @@ fn bytes_of<T>(value: &T) -> &[u8] {
     unsafe { core::slice::from_raw_parts(value as *const T as *const u8, core::mem::size_of::<T>()) }
 }
 
+/// JOB_OBJECT_UILIMIT_HANDLES. Other members of the job are refused too.
+/// Asks the scheduler, so it must run before the process table is locked.
+fn confined() -> bool {
+    restrict::job_forbids(crate::task::restriction::JOB_HANDLES)
+}
+
 /// The process that owns a window, if the caller may address it.
 fn owner<'a>(table: &'a [WxeProcessState], pd: u64, hwnd: u64) -> Option<&'a WxeProcessState> {
     let caller = table.iter().find(|p| p.pd == pd)?;
@@ -101,7 +107,7 @@ fn owner<'a>(table: &'a [WxeProcessState], pd: u64, hwnd: u64) -> Option<&'a Wxe
 
 /// True for a live window of another process of the same user and session.
 pub(super) fn is_foreign(pd: u64, hwnd: u64) -> bool {
-    hwnd != 0 && owner(&WXE_PROCESSES.lock(), pd, hwnd).is_some()
+    hwnd != 0 && !confined() && owner(&WXE_PROCESSES.lock(), pd, hwnd).is_some()
 }
 
 /// Live top-level window that is `hwnd` or contains it. Helper windows are
@@ -422,6 +428,9 @@ pub(super) fn geometry(pd: u64, nr: u32, hwnd: u64, ptr: u64) -> Option<u64> {
     {
         return None;
     }
+    if confined() {
+        return None;
+    }
     let info = inspect(pd, hwnd).ok()?;
     let [x, y, w, h] = info.window.map(|v| v as u32);
     let origin = info.client[0] as u32 as u64 | (info.client[1] as u32 as u64) << 32;
@@ -607,6 +616,7 @@ pub(in crate::syscall::windows) fn dispatch(op: u64, a2: u64, a3: u64, a4: u64) 
     let Some(pd) = current_process_pd() else { return 0 };
     let capacity = ((op >> 32) as usize).min(DATA_LIMIT);
     let done = match op as u32 {
+        QUERY | SEND | EMBED if confined() => Err(1400),
         QUERY => query(pd, a2, a3).map(|()| 1),
         SEND => send(pd, a2, a3),
         TAKE => take(a2, a3, capacity),

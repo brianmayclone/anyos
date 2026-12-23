@@ -2,13 +2,21 @@
 // Anonymous Win64 jobs for direct WXE children. The children lock protects
 // membership and keeps process exit observation serialized with CloseHandle.
 // A job holds a child slot even after both public handles have been closed.
-enum { JOB_COUNT = 32, JOB_REF = 8, LIMIT_BREAKAWAY_OK = 0x800, KILL_ON_CLOSE = 0x2000 };
+enum { JOB_COUNT = 32, JOB_REF = 8, LIMIT_ACTIVE = 8, LIMIT_MEMORY = 0x100, LIMIT_DIE = 0x400,
+       LIMIT_BREAKAWAY_OK = 0x800, KILL_ON_CLOSE = 0x2000 };
 typedef struct {
     uintptr_t handle, port, key;
     u32 flags, active;
+    u32 most, ui;      // active process limit, JOB_OBJECT_UILIMIT bits
+    uint64_t memory;   // committed bytes of each process
+    u32 id;            // of the kernel, which also counts descendants
+    int empty;         // the last direct member has left, not yet reported
 } Job;
+// The kernel holds the limits of a member, see kernel/src/task/restriction.rs.
+DISPATCH_IMPORT uint64_t WxeRestrict(u32, uintptr_t, uint64_t);
 static Job jobs[JOB_COUNT];
 static u32 job_sequence;
+enum { JOIN_LIMITS = 6, LIMIT_COMMIT = 7, JOB_NEW = 9, JOB_JOIN, JOB_MOST, JOB_ACTIVE, JOB_END, JOB_CLOSE };
 
 DISPATCH_IMPORT int WxeTerminateChild(uintptr_t, u32);
 int PostQueuedCompletionStatus(uintptr_t, u32, uintptr_t, uintptr_t);
@@ -24,6 +32,16 @@ static int job_failure(u32 error) {
     return 0;
 }
 
+static int enforce(const Job *j, const Child *c) {
+    return (!j->ui || WxeRestrict(JOIN_LIMITS, c->own, j->ui)) &&
+           (!(j->flags & LIMIT_MEMORY) || WxeRestrict(LIMIT_COMMIT, c->own, j->memory));
+}
+static int enforce_all(const Job *j) {
+    for (unsigned i = 0; i < COUNT; ++i)
+        if (children[i].job == j->handle && !children[i].done && !enforce(j, children + i)) return 0;
+    return 1;
+}
+
 uintptr_t WIN(CreateJobObjectW, 8) CreateJobObjectW(const void *attrs, const u16 *name) {
     if (attrs || name) {
         SetLastError(50);
@@ -34,7 +52,9 @@ uintptr_t WIN(CreateJobObjectW, 8) CreateJobObjectW(const void *attrs, const u16
         uintptr_t h = DISPATCH_JOB | (job_sequence++ & DISPATCH_ID_MASK);
         Job *j = jobs + h % JOB_COUNT;
         if (!j->handle) {
-            *j = (Job){.handle = h};
+            u32 id = (u32)WxeRestrict(JOB_NEW, 0, 0);
+            if (!id) return job_failure(GetLastError());
+            *j = (Job){.handle = h, .id = id};
             leave();
             return h;
         }
@@ -47,15 +67,22 @@ QueryInformationJobObject(uintptr_t handle, u32 cls, void *out, u32 size, u32 *w
     enter();
     Job *j = job_lookup(handle);
     if (!j) return job_failure(6);
-    // Win64 JOBOBJECT_BASIC_LIMIT_INFORMATION and EXTENDED_LIMIT_INFORMATION.
-    u32 need = cls == 2 ? 64 : cls == 9 ? 144 : 0;
+    // Win64 JOBOBJECT_BASIC_LIMIT_INFORMATION and EXTENDED_LIMIT_INFORMATION,
+    // JOBOBJECT_BASIC_UI_RESTRICTIONS.
+    u32 need = cls == 2 ? 64 : cls == 9 ? 144 : cls == 4 ? 4 : 0;
     if (!need) return job_failure(50);
     if (!out || size < need) return job_failure(24);
-    u32 flags = j->flags;
+    Job job = *j;
     leave();
     u32 *fields = out;
     for (unsigned i = 0; i < need / 4; ++i) fields[i] = 0;
-    fields[4] = flags;
+    if (cls == 4) {
+        fields[0] = job.ui;
+    } else {
+        fields[4] = cls == 9 ? job.flags : job.flags & ~(u32)LIMIT_MEMORY;
+        fields[10] = job.most;
+        if (cls == 9) *(uint64_t *)(fields + 28) = job.memory;
+    }
     if (written) *written = need;
     return 1;
 }
@@ -77,12 +104,33 @@ SetInformationJobObject(uintptr_t handle, u32 cls, const void *input, u32 size) 
                 PostQueuedCompletionStatus(j->port, 6, j->key, children[i].tid);
     } else if (cls == 2 || cls == 9) {
         if (!input || size != (cls == 2 ? 64 : 144)) return job_failure(24);
-        u32 flags = ((const u32 *)input)[4];
-        if (flags & ~(LIMIT_BREAKAWAY_OK | KILL_ON_CLOSE)) return job_failure(50);
+        const u32 *fields = input;
+        u32 flags = fields[4];
+        // LIMIT_DIE asks for no error dialog after a crash. WXE never shows one.
+        u32 known = LIMIT_ACTIVE | LIMIT_DIE | LIMIT_BREAKAWAY_OK | KILL_ON_CLOSE | (cls == 9 ? LIMIT_MEMORY : 0);
+        if (flags & ~known) return job_failure(50);
+        Job next = *j;
+        next.flags = flags;
+        next.most = flags & LIMIT_ACTIVE ? fields[10] : 0;
+        next.memory = flags & LIMIT_MEMORY ? *(const uint64_t *)(fields + 28) : 0;
+        if (flags & LIMIT_MEMORY && !next.memory) return job_failure(87);
+        // The kernel never loosens the limits of a running process.
+        if (j->active && ((j->flags & ~flags & LIMIT_MEMORY) ||
+                          (j->flags & LIMIT_MEMORY && next.memory > j->memory)))
+            return job_failure(50);
         // An older kernel or a sandbox without process control cannot
         // enforce this policy. Never arm it based on a nonzero NTSTATUS.
         if ((flags & KILL_ON_CLOSE) && WxeTerminateChild(0, 0) != 2) return job_failure(50);
-        j->flags = flags;
+        if (!WxeRestrict(JOB_MOST, j->id, flags & LIMIT_ACTIVE ? next.most : ~0u) || !enforce_all(&next)) return job_failure(GetLastError());
+        *j = next;
+    } else if (cls == 4) { // JobObjectBasicUIRestrictions
+        if (!input || size != 4) return job_failure(24);
+        Job next = *j;
+        next.ui = *(const u32 *)input;
+        if (next.ui & ~0xffu) return job_failure(87);
+        if (j->active && (j->ui & ~next.ui)) return job_failure(50);
+        if (!enforce_all(&next)) return job_failure(GetLastError());
+        *j = next;
     } else {
         return job_failure(50);
     }
@@ -100,9 +148,17 @@ AssignProcessToJobObject(uintptr_t handle, uintptr_t process) {
     u32 status = WxePollChild(child->tid, &child->code, 0);
     if (status == 1) child->done = 1;
     if (status != 2) return job_failure(5);
+    if (!enforce(j, child)) return job_failure(GetLastError());
+    if (!WxeRestrict(JOB_JOIN, child->own, j->id)) {
+        u32 error = GetLastError();
+        // Windows ends a process that would exceed the limit.
+        if (error == 1816) WxeTerminateChild(child->tid, error);
+        return job_failure(error);
+    }
     child->job = handle;
     child->open |= JOB_REF;
     ++j->active;
+    j->empty = 0;
     if (j->port) PostQueuedCompletionStatus(j->port, 6, j->key, child->tid);
     leave();
     return 1;
@@ -121,29 +177,29 @@ void poll_jobs(uintptr_t port) {
         c->job = 0;
         c->open &= ~JOB_REF;
         --j->active;
-        if (j->port) {
-            PostQueuedCompletionStatus(j->port, 7, j->key, c->tid);
-            if (!j->active) PostQueuedCompletionStatus(j->port, 4, j->key, 0);
-        }
+        if (j->port) PostQueuedCompletionStatus(j->port, 7, j->key, c->tid);
+        j->empty = !j->active;
+    }
+    // Processes that members started may still run.
+    for (unsigned i = 0; i < JOB_COUNT; ++i) {
+        Job *j = jobs + i;
+        if (!j->empty || !j->port || (port && j->port != port) || (u32)WxeRestrict(JOB_ACTIVE, j->id, 0)) continue;
+        j->empty = 0;
+        PostQueuedCompletionStatus(j->port, 4, j->key, 0);
     }
     leave();
 }
 
-// TIDs here originate from WxeSpawnChild. The scheduler separately
-// validates parentage and the PE process generation under its own lock.
-static int terminate_members(uintptr_t handle, u32 code) {
-    for (unsigned i = 0; i < COUNT; ++i) {
-        Child *c = children + i;
-        if (c->job == handle && !c->done && WxeTerminateChild(c->tid, code) != 1)
-            return 0;
-    }
-    return 1;
+// Also ends the processes that members have started.
+static int terminate_members(const Job *j, u32 code) {
+    return WxeRestrict(JOB_END, j->id, code) != 0;
 }
 
 int WIN(TerminateJobObject, 8) TerminateJobObject(uintptr_t handle, u32 code) {
     enter();
-    if (!job_lookup(handle)) return job_failure(6);
-    if (!terminate_members(handle, code)) return job_failure(5);
+    const Job *j = job_lookup(handle);
+    if (!j) return job_failure(6);
+    if (!terminate_members(j, code)) return job_failure(5);
     leave();
     poll_jobs(0);
     return 1;
@@ -153,7 +209,7 @@ int close_job(uintptr_t handle) {
     enter();
     Job *j = job_lookup(handle);
     if (!j) return job_failure(6);
-    if ((j->flags & KILL_ON_CLOSE) && !terminate_members(handle, 0)) return job_failure(5);
+    if ((j->flags & KILL_ON_CLOSE) && !terminate_members(j, 0)) return job_failure(5);
     for (unsigned i = 0; i < COUNT; ++i) {
         Child *c = children + i;
         if (c->job != handle) continue;
@@ -161,6 +217,7 @@ int close_job(uintptr_t handle) {
         c->open &= ~JOB_REF;
         if (!c->open && !c->done) WxePollChild(c->tid, NULL, 1);
     }
+    WxeRestrict(JOB_CLOSE, j->id, 0);
     *j = (Job){0};
     leave();
     return 1;

@@ -34,8 +34,10 @@ I int AddMandatoryAce(void *, u32, u32, u32, const void *);
 I void BuildTrusteeWithSidW(void *, const void *);
 I int DuplicateHandle(P, P, P, P *, u32, int, u32);
 I int SetTokenInformation(P, u32, const void *, u32);
+I int AdjustTokenPrivileges(P, int, const void *, u32, void *, u32 *);
 I int IsTokenRestricted(P);
 I int SetThreadToken(const P *, P);
+I int OpenThreadToken(P, u32, int, P *);
 I int RevertToSelf(void);
 I int CheckTokenMembership(P, const void *, int *);
 I int CreateProcessAsUserW(P, const W *, W *, void *, void *, int, u32, void *, const W *, void *, void *);
@@ -78,6 +80,32 @@ static u32 finish(P process) {
     return !WaitForSingleObject(process, 20000) && GetExitCodeProcess(process, &code) ? code : ~0u;
 }
 
+// Every token holds SeChangeNotifyPrivilege until somebody removes it.
+static void privileges(void) {
+    u32 step = 60, all[8], before[8], n = 0;
+    P token, copy = 0, other;
+    CHECK(OpenProcessToken((P)-1, 0xb, &token) && DuplicateTokenEx(token, 0x28, 0, 1, 1, &copy));
+    CHECK(GetTokenInformation(copy, 3, all, sizeof all, &n) && n == 16);
+    CHECK(all[0] == 1 && all[1] == 23 && !all[2] && all[3] == 3);
+    all[3] = 0;
+    CHECK(!AdjustTokenPrivileges(copy, 0, all, 4, before, &n) && GetLastError() == 122 && n == 16);
+    CHECK(AdjustTokenPrivileges(copy, 0, all, sizeof before, before, &n) && !GetLastError());
+    CHECK(before[0] == 1 && before[1] == 23 && before[3] == 3);
+    CHECK(GetTokenInformation(copy, 3, all, sizeof all, &n) && all[0] == 1 && all[3] == 1);
+    CHECK(AdjustTokenPrivileges(copy, 0, &(u32[]){1, 19, 0, 2}, 0, 0, 0) && GetLastError() == 1300);
+    all[3] = 4; // SE_PRIVILEGE_REMOVED
+    CHECK(AdjustTokenPrivileges(copy, 0, all, 0, 0, 0) && !GetLastError());
+    CHECK(GetTokenInformation(copy, 3, all, sizeof all, &n) && n == 4 && !all[0]);
+    CHECK(AdjustTokenPrivileges(copy, 0, before, 0, 0, 0) && GetLastError() == 1300);
+    // The copy was changed, not the token of the process.
+    CHECK(GetTokenInformation(token, 3, all, sizeof all, &n) && n == 16 && all[3] == 3);
+    CHECK(CreateRestrictedToken(token, 1, 0, 0, 0, 0, 0, 0, &other));
+    CHECK(GetTokenInformation(other, 3, all, sizeof all, &n) && n == 16 && CloseHandle(other));
+    CHECK(CreateRestrictedToken(token, 0, 0, 0, 1, all + 1, 0, 0, &other));
+    CHECK(GetTokenInformation(other, 3, all, sizeof all, &n) && n == 4 && CloseHandle(other));
+    CHECK(CloseHandle(copy) && CloseHandle(token));
+}
+
 // Nothing is left but the handles it was given.
 static void locked(P event, u32 parent) {
     u32 step = 100, code = 0, n;
@@ -118,6 +146,7 @@ static void lowered(void) {
     CHECK(file != ~0ull && CloseHandle(file));
     CHECK(refused(writing()));
     P event = OpenEventW(0x100000, 0, name);
+    privileges();
     CHECK(event && CloseHandle(event));
     CHECK(!OpenEventW(2, 0, name) && GetLastError() == 5);
     CHECK(OpenProcessToken((P)-1, 0x88, &token) && level(token) == 0x1000 && !IsTokenRestricted(token));
@@ -200,7 +229,10 @@ void mainCRTStartup(void) {
     CHECK(level(token) == 0 && level(own) >= 0x2000);
     CHECK(DuplicateTokenEx(own, 0xf01ff, 0, 2, 2, &initial));
     CHECK(start(token, 4, 'L', inherited, GetCurrentProcessId(), &child));
+    CHECK(!OpenThreadToken(child.thread, 8, 1, &file) && GetLastError() == 1008);
     CHECK(SetThreadToken(&child.thread, initial));
+    CHECK(OpenThreadToken(child.thread, 8, 1, &file) && level(file) == level(own));
+    CHECK(GetTokenInformation(file, 9, part, sizeof part, &size) && part[0] == 2 && CloseHandle(file));
     CHECK(ResumeThread(child.thread) == 1);
     u32 code = finish(child.process);
     if (code != 42) ExitProcess(code);

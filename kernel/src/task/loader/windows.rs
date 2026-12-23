@@ -172,7 +172,7 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, false, None, false, None)
+    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, 0, None, false, None)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -184,7 +184,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     inherited: Option<(crate::task::scheduler::InheritedFiles, Option<&[u64]>)>,
     working_directory: Option<&str>,
     environment: Option<Vec<String>>,
-    above_normal: bool,
+    boost: i8,
     // Receives a handle of the calling process to the new one.
     handle: Option<&mut u64>,
     suspended: bool,
@@ -278,7 +278,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
 
     let tid = crate::task::scheduler::spawn_blocked(
         user_thread_trampoline,
-        crate::syscall::windows::NORMAL_PRIORITY + if above_normal { 2 } else { 0 },
+        crate::syscall::windows::NORMAL_PRIORITY.saturating_add_signed(boost),
         name,
     );
     if tid == 0 {
@@ -366,7 +366,15 @@ pub(crate) fn load_and_run_with_args_x86_64(
     if let Some(limits) = limits {
         crate::task::scheduler::install_limits(tid, limits);
     }
-    crate::syscall::windows::bind_process_identity(pd_phys.as_u64(), tid, uid, info.console, above_normal);
+    if !scheduler::job_admits(tid) {
+        scheduler::kill_thread(tid);
+        crate::syscall::windows::cleanup_process(pd_phys.as_u64());
+        return Err(super::JOB_FULL);
+    }
+    if let Some(parent) = crate::task::scheduler::current_thread_page_directory() {
+        crate::memory::vma::reservation::inherit_limit(parent, pd_phys);
+    }
+    crate::syscall::windows::bind_process_identity(pd_phys.as_u64(), tid, uid, info.console, boost);
     // The child may end at once. Only a handle from before its start is certain.
     if let Some(handle) = handle {
         *handle = crate::syscall::windows::open_child(pd_phys.as_u64());

@@ -99,6 +99,10 @@ void mainCRTStartup(void) {
     CHECK(code() == 5);
     CHECK(VirtualProtectEx(info.process, THERE(code), 1, 0x40, &old) && old == 0x20);
     CHECK(VirtualProtectEx(info.process, THERE(code), 1, 0x20, &old) && old == 0x40);
+    // Copy on write, without the execute right for a moment
+    CHECK(VirtualProtectEx(info.process, THERE(code), 1, 8, &old) && old == 0x20);
+    CHECK(WriteProcessMemory(info.process, THERE(code), seven, 6, 0));
+    CHECK(VirtualProtectEx(info.process, THERE(code), 1, old, &old) && old != 0x20 && code() == 5);
 
     // Protection of private pages, also on resident ones
     CHECK(VirtualProtectEx(info.process, far, 0x1000, 2, &old) && old == 4);

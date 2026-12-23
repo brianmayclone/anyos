@@ -176,31 +176,54 @@ WIN(WxeLockedFree, 4) int WxeLockedFree(uintptr_t module) {
 // Both startup imports and bare-name LoadLibrary searches in Win64 WXE
 // already prefer System32. That loader invariant cannot be switched off.
 // Do not report other mitigation flags unless the loader enforces them.
-enum { IMAGE_LOAD_POLICY = 10, PREFER_SYSTEM32_IMAGES = 4 };
+enum { DEP_POLICY = 0, ASLR_POLICY = 1, OPTIONS_MASK = 5, EXTENSION_POINT_POLICY = 6,
+       IMAGE_LOAD_POLICY = 10, PREFER_SYSTEM32_IMAGES = 4 };
+// What holds for every PE32+ process: pages without execute rights never
+// run, allocations start at a random address, nothing loads AppInit or hook
+// DLLs into it. CreateProcess accepts exactly these creation options.
+const uint64_t wxe_mitigation_options[2] = {
+    1 | 1ull << 16 | 1ull << 32 | 1ull << 60, // DEP, bottom-up ASLR, extension points, System32 first
+    2ull << 28,                                // USER_SHADOW_STACKS_ALWAYS_OFF
+};
+static int constant_policy(u32 kind) {
+    return kind == IMAGE_LOAD_POLICY ? PREFER_SYSTEM32_IMAGES
+         : kind == DEP_POLICY || kind == ASLR_POLICY || kind == EXTENSION_POINT_POLICY;
+}
 int WIN(GetProcessMitigationPolicy, 16)
 GetProcessMitigationPolicy(uintptr_t process, u32 kind, u32 *state, size_t bytes) {
-    if (process != UINTPTR_MAX || !state || bytes != sizeof *state) {
+    int fits = kind == OPTIONS_MASK ? bytes == 8 || bytes == 16
+                                    : bytes == (kind == DEP_POLICY ? 8 : sizeof *state);
+    if (process != UINTPTR_MAX || !state || !fits) {
         SetLastError(87);
         return 0;
     }
-    if (kind != IMAGE_LOAD_POLICY) {
+    if (kind == OPTIONS_MASK) {
+        for (size_t i = 0; i < bytes / 8; ++i) {
+            state[2 * i] = (u32)wxe_mitigation_options[i];
+            state[2 * i + 1] = (u32)(wxe_mitigation_options[i] >> 32);
+        }
+        return 1;
+    }
+    if (!constant_policy(kind)) {
         SetLastError(50);
         return 0;
     }
-    *state = PREFER_SYSTEM32_IMAGES;
+    *state = (u32)constant_policy(kind);
+    if (kind == DEP_POLICY) state[1] = 1; // Permanent
     return 1;
 }
 int WIN(SetProcessMitigationPolicy, 12)
 SetProcessMitigationPolicy(u32 kind, const u32 *state, size_t bytes) {
-    if (!state || bytes != sizeof *state) {
+    if (!state || bytes != (kind == DEP_POLICY ? 8 : sizeof *state)) {
         SetLastError(87);
         return 0;
     }
-    if (kind != IMAGE_LOAD_POLICY || (*state & ~PREFER_SYSTEM32_IMAGES)) {
+    u32 always = (u32)constant_policy(kind);
+    if (!always || (*state & ~always)) {
         SetLastError(50);
         return 0;
     }
-    if (!(*state & PREFER_SYSTEM32_IMAGES)) {
+    if (!(*state & always)) {
         SetLastError(5);
         return 0;
     }

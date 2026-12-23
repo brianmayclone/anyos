@@ -328,6 +328,8 @@ pub(crate) fn prepare_thread_in_current_process(
         });
         #[cfg(target_arch = "x86_64")]
         let generation = parent.map_or(0, |i| sched.threads[i].windows_generation);
+        #[cfg(target_arch = "x86_64")]
+        let eco = parent.and_then(|i| sched.threads[i].windows_process_eco);
         if let (Some(mask), Some(thread)) = (mask, sched.thread_by_tid_mut(tid).filter(|t| {
             t.state == ThreadState::Blocked && t.worker_start.preparing()
         })) {
@@ -339,6 +341,8 @@ pub(crate) fn prepare_thread_in_current_process(
             #[cfg(target_arch = "x86_64")]
             {
                 thread.windows_generation = generation;
+                thread.windows_process_eco = eco;
+                thread.batch |= eco == Some(true);
                 thread.context.set_page_table(pd.as_u64() | parent_pcid as u64);
             }
             #[cfg(target_arch = "aarch64")]

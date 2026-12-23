@@ -356,7 +356,7 @@ pub(super) fn terminate_process(handle: u64, code: u32) -> u32 {
 }
 
 /// Id, exit status, PEB and priority boost of the process behind a handle.
-pub(super) fn process_basics(handle: u64) -> Result<(u32, u32, u64, bool), u32> {
+pub(super) fn process_basics(handle: u64) -> Result<(u32, u32, u64, i8), u32> {
     let Some(Object::Process { access, pid, status }) = lookup(handle) else { return Err(super::STATUS_INVALID_HANDLE) };
     if access & LIMITED_QUERY == 0 {
         return Err(0xc000_0022); // STATUS_ACCESS_DENIED
@@ -365,7 +365,7 @@ pub(super) fn process_basics(handle: u64) -> Result<(u32, u32, u64, bool), u32> 
     let code = if state & (EXITED | EXIT_KNOWN) == 0 { 259 } else { state as u32 };
     let table = WXE_PROCESSES.lock();
     let live = table.iter().find(|p| Arc::ptr_eq(&p.handles.status, &status));
-    Ok((pid, code, live.map_or(0, |p| p.peb_base), live.is_some_and(|p| p.above_normal)))
+    Ok((pid, code, live.map_or(0, |p| p.peb_base), live.map_or(0, |p| p.boost)))
 }
 
 impl Drop for Handles {

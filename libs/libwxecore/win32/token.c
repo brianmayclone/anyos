@@ -67,6 +67,7 @@ typedef struct {
 typedef struct {
     uintptr_t handle;
     u32 principal, rights, type, level, session;
+    u32 traverse; // attributes of SeChangeNotifyPrivilege, 0 once removed
     u32 live; // stands for the token of this process, not for a copy
     uint64_t limits;
     uintptr_t object; // shared by the handles DuplicateHandle made of one token
@@ -76,6 +77,12 @@ typedef struct {
 enum { MAX_TOKENS = 32 };
 static Token tokens[MAX_TOKENS];
 static u32 generation, lock;
+
+// Every Windows token holds SeChangeNotifyPrivilege, enabled by default. It
+// lets a program open a file below folders it may not list, which is how WXE
+// always opens files. No token here holds any other privilege.
+enum { CHANGE_NOTIFY = 23, BY_DEFAULT = 1, ENABLED = 2, REMOVED = 4 };
+static u32 process_traverse = BY_DEFAULT | ENABLED;
 static void enter(void) {
     while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE))
         Sleep(0);
@@ -142,6 +149,7 @@ static int allocate(u32 identity, u32 rights, u32 type, u32 level, u32 session, 
         tokens[idx].level = level;
         tokens[idx].session = session;
         tokens[idx].live = 0;
+        tokens[idx].traverse = BY_DEFAULT | ENABLED;
         tokens[idx].limits = 0x4000ull << 32; // none
         tokens[idx].acl = NULL;
         tokens[idx].object = handle;
@@ -153,9 +161,32 @@ static int allocate(u32 identity, u32 rights, u32 type, u32 level, u32 session, 
     leave();
     return error(4);
 }
+// Change the privilege of a token through all its handles.
+static void set_traverse(uintptr_t handle, u32 state) {
+    enter();
+    const Token *token = &tokens[handle % MAX_TOKENS];
+    if (token->handle == handle) {
+        uintptr_t object = token->object;
+        if (token->live) process_traverse = state;
+        for (u32 i = 0; i < MAX_TOKENS; ++i)
+            if (tokens[i].handle && (tokens[i].object == object || (tokens[i].live && token->live)))
+                tokens[i].traverse = state;
+    }
+    leave();
+}
 #ifndef _M_IX86
 #include "restricted.h"
 #endif
+// The new handle stands for the token of this process.
+static void own_token(uintptr_t handle) {
+    enter();
+    Token *token = &tokens[handle % MAX_TOKENS];
+    if (token->handle == handle) {
+        token->live = 1;
+        token->traverse = process_traverse;
+    }
+    leave();
+}
 // MAXIMUM_ALLOWED stands for every right the caller could ask for by name.
 static u32 requested(u32 rights, u32 available) {
     const u32 maximum = 0x02000000;
@@ -177,17 +208,21 @@ int WIN(OpenProcessToken, 12) OpenProcessToken(uintptr_t process, u32 rights, ui
     if (!(rights & known) || (rights & ~known))
         return error(5);
 #ifdef _M_IX86
-    return allocate(owner[0], rights, 1, 0, owner[1], out);
+    if (!allocate(owner[0], rights, 1, 0, owner[1], out)) return 0;
+    if (process == UINTPTR_MAX) own_token(*out);
+    return 1;
 #else
     uint64_t limits = process_limits(process);
     if (!limits && process != UINTPTR_MAX) return 0;
     if (!allocate(owner[0], rights, 1, 0, owner[1], out)) return 0;
     set_limits(*out, limits, process == UINTPTR_MAX);
+    if (process == UINTPTR_MAX) own_token(*out);
     return 1;
 #endif
 }
 static int duplicate(const Token *token, u32 rights, u32 type, u32 level, uintptr_t *out) {
     if (!allocate(token->principal, rights, type, level, token->session, out)) return 0;
+    set_traverse(*out, token->traverse);
 #ifndef _M_IX86
     set_limits(*out, token->limits, 0);
     set_acl(*out, token->acl);
@@ -240,6 +275,7 @@ int wxe_duplicate_token(uintptr_t source, uintptr_t handle, uintptr_t target, ui
     Token *copy = &tokens[*out % MAX_TOKENS];
     if (copy->handle == *out) {
         copy->live = token.live;
+        copy->traverse = token.traverse;
         copy->limits = token.limits;
         copy->acl = token.acl;
         copy->object = token.object;
@@ -376,6 +412,7 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
     token.type = 1;
     token.session = own_session();
     token.limits = 0x4000ull << 32;
+    token.traverse = process_traverse;
     if ((h == (uintptr_t)-5 || h == (uintptr_t)-6) && thread_identity(&token.principal, &token.level, &token.session)) {
         token.type = 2;
 #ifndef _M_IX86
@@ -456,7 +493,9 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
     case 26: // TokenUIAccess
     case 27: // TokenMandatoryPolicy
 #endif
-    case 3:
+    case 3: // TokenPrivileges
+        *length = token.traverse ? 16 : 4;
+        break;
     case 8:
     case 12: // TokenSessionId
     case 18:
@@ -503,6 +542,12 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         break;
     }
 #endif
+    case 3:
+        if (!token.traverse) break;
+        out[0] = 1;
+        out[1] = CHANGE_NOTIFY;
+        out[3] = token.traverse;
+        break;
     case 8:
         out[0] = token.type;
         break;
@@ -519,6 +564,7 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         out[6] = token.type;
         out[7] = token.type == 2 ? token.level : 0;
         out[10] = 2 + !uid + (desktop_member(value) ? 1 + !!token.session : 0);
+        out[11] = token.traverse != 0;
         break;
     case 12:
         out[0] = token.session;
@@ -547,7 +593,7 @@ int WIN(GetTokenInformation, 20) GetTokenInformation(uintptr_t h, u32 kind, u32 
         break;
     default:
         out[0] = 0;
-        break; // no NT privileges, capabilities or AppContainer
+        break; // no capabilities or AppContainer
     }
     return 1;
 }
@@ -590,12 +636,16 @@ int WIN(OpenThreadToken, 16) OpenThreadToken(uintptr_t thread, u32 access, int s
     if (!out)
         return error(87);
     *out = 0;
+    access = requested(access, 0x2000e);
+#ifndef _M_IX86
+    if (wxe_is_child(thread))
+        return (access & 14) && !(access & ~0x2000eu) ? open_first_thread(thread, access, out) : error(5);
+#endif
     if (thread != UINTPTR_MAX - 1)
         return error(6);
     u32 identity, level, session;
     if (!thread_identity(&identity, &level, &session))
         return error(1008);
-    access = requested(access, 0x2000e);
     if (!(access & 14) || (access & ~0x2000eu))
         return error(5);
     if (!allocate(identity, access, 2, level, session, out)) return 0;
@@ -1124,8 +1174,8 @@ SetEntriesInAclW(u32 count, const ExplicitAccess *entries, const WxeAcl *old, Wx
     return 0;
 }
 
-// Privileges have their documented values. No WXE token holds one, so
-// enabling one succeeds with ERROR_NOT_ALL_ASSIGNED, as on Windows.
+// Privileges have their documented values. Tokens hold ChangeNotify only, so
+// enabling another one succeeds with ERROR_NOT_ALL_ASSIGNED, as on Windows.
 int WIN(LookupPrivilegeValueW, 12) LookupPrivilegeValueW(const u16 *system, const u16 *name, u32 *luid) {
     static const char names[] = "CreateToken\0AssignPrimaryToken\0LockMemory\0IncreaseQuota\0MachineAccount\0Tcb\0"
         "Security\0TakeOwnership\0LoadDriver\0SystemProfile\0Systemtime\0ProfileSingleProcess\0"
@@ -1158,13 +1208,29 @@ AdjustTokenPrivileges(uintptr_t handle, int disable_all, const u32 *next, u32 by
     if (!lookup(handle, &token)) return error(6);
     if (!(token.rights & 0x20)) return error(5); // TOKEN_ADJUST_PRIVILEGES
     if (!disable_all && !next) return error(87);
-    if (previous) {
-        if (!needed) return error(998);
-        *needed = 4;
-        if (bytes < 4) return error(122);
-        *previous = 0;
+    u32 state = token.traverse, missing = 0;
+    if (disable_all) state &= ~(u32)ENABLED;
+    for (u32 i = 0; !disable_all && i < next[0]; ++i) {
+        const u32 *entry = next + 1 + 3 * i;
+        if (!state || entry[0] != CHANGE_NOTIFY || entry[1]) missing = 1;
+        else if (entry[2] & REMOVED) state = 0;
+        else state = (state & ~(u32)ENABLED) | (entry[2] & ENABLED);
     }
-    SetLastError(!disable_all && next[0] ? 1300 : 0);
+    if (previous) {
+        int changed = state != token.traverse;
+        if (!needed) return error(998);
+        if (!(token.rights & 8)) return error(5); // TOKEN_QUERY
+        *needed = changed ? 16 : 4;
+        if (bytes < *needed) return error(122);
+        previous[0] = changed;
+        if (changed) {
+            previous[1] = CHANGE_NOTIFY;
+            previous[2] = 0;
+            previous[3] = token.traverse;
+        }
+    }
+    if (state != token.traverse) set_traverse(handle, state);
+    SetLastError(missing ? 1300 : 0); // ERROR_NOT_ALL_ASSIGNED
     return 1;
 }
 #ifdef _M_IX86

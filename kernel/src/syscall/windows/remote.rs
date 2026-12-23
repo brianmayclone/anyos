@@ -135,26 +135,15 @@ fn protect(pd: u64, address: u64, size: u64, protection: u32, old: u64) -> Resul
     let end = align_up(end, PAGE_SIZE);
     let space = PhysAddr::new(pd);
     let before = if let Some((_, limit)) = image_region(pd, address) {
-        // The frames of an image are private. Its pages keep their execute right.
-        let (prot, executable) = match protection {
-            0x02 => (1, false),
-            0x04 => (3, false),
-            0x20 => (5, true),
-            0x40 => (7, true),
-            _ => return Err(BAD_PARAMETER),
-        };
+        let prot = super::image_access(protection).ok_or(BAD_PARAMETER)?;
         if end > limit {
             return Err(BAD_PARAMETER);
         }
         vma::with_space(space, || {
             let of = |page| entry_protection(foreign::entry(space, page));
-            let fits = (start..end).step_by(PAGE_SIZE as usize).all(|page| match of(page) {
-                0x02 | 0x04 => !executable,
-                0x20 | 0x40 => executable,
-                _ => false,
-            });
+            let present = (start..end).step_by(PAGE_SIZE as usize).all(|page| of(page) != 0);
             let before = of(start);
-            (fits && foreign::protect(space, start, end, prot)).then_some(before)
+            (present && foreign::protect(space, start, end, prot)).then_some(before)
         })
         .flatten()
         .ok_or(ACCESS_DENIED)?
@@ -196,6 +185,8 @@ fn allocate(pd: u64, address: u64, size: u64, kind: u32, protection: u32) -> Res
             .ok_or(if wanted.is_some() { 487 } else { NO_MEMORY })
     } else if reservation::commit(space, start, end, protection) {
         Ok(start)
+    } else if reservation::over_limit(space, start, end) {
+        Err(NO_MEMORY)
     } else {
         Err(487)
     }

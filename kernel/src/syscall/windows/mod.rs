@@ -34,6 +34,8 @@ mod sections;
 mod threads;
 #[cfg(target_arch = "x86_64")]
 mod remote;
+mod priority;
+mod library;
 mod restrict;
 #[cfg(target_arch = "x86_64")]
 mod toolhelp;
@@ -236,7 +238,10 @@ struct WxeProcessState {
     stub_counts: Vec<core::sync::atomic::AtomicU32>,
     nt_build: u32,
     local_d3d11: bool,
-    above_normal: bool,
+    /// Distance from the normal priority, see `priority`
+    boost: i8,
+    /// Control and state mask of PROCESS_POWER_THROTTLING_STATE
+    throttling: [u32; 2],
     pe32_imports: Option<Pe32Imports>,
     identity: Option<(u32, u16)>,
     session: u32,
@@ -271,6 +276,9 @@ struct WxeProcessState {
     /// Exception dispatcher of a PE32+ process, looked up at the first fault
     #[cfg(target_arch = "x86_64")]
     exception_entry: u64,
+    /// `WxeLibraryCall` of ntdll, looked up at the first call
+    #[cfg(target_arch = "x86_64")]
+    library_entry: u64,
     find_slots: Vec<Option<files::CrtSearch>>,
     /// Listings of open directory handles, dropped with the handle
     listings: Vec<(u32, files::CrtSearch)>,
@@ -280,9 +288,9 @@ struct WxeProcessState {
 
 static WXE_PROCESSES: Spinlock<Vec<WxeProcessState>> = Spinlock::new(Vec::new());
 
-pub(crate) fn bind_process_identity(pd: u64, pid: u32, uid: u16, console: bool, above_normal: bool) {
+pub(crate) fn bind_process_identity(pd: u64, pid: u32, uid: u16, console: bool, boost: i8) {
     if let Some(process) = WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd) {
-        process.above_normal = above_normal;
+        process.boost = boost;
         process.ui.input_idle |= console;
         process.identity = Some((pid, uid));
         process.handles.status.uid.store(u32::from(uid), core::sync::atomic::Ordering::Relaxed);
@@ -321,7 +329,8 @@ pub fn register_process(init: WxeProcessInit) {
         stub_counts,
         nt_build: init.nt_build,
         local_d3d11: init.local_d3d11,
-        above_normal: false,
+        boost: 0,
+        throttling: [0; 2],
         pe32_imports: init.pe32_imports,
         identity: None,
         session: init.session,
@@ -354,6 +363,8 @@ pub fn register_process(init: WxeProcessInit) {
         main_guard,
         #[cfg(target_arch = "x86_64")]
         exception_entry: 0,
+        #[cfg(target_arch = "x86_64")]
+        library_entry: 0,
         find_slots: Vec::new(),
         listings: Vec::new(),
         crt_searches: Vec::new(),
@@ -381,6 +392,7 @@ pub fn cleanup_process(pd: u64) {
     #[cfg(target_arch = "x86_64")]
     {
         services::cleanup(pd);
+        crate::task::jobs::cleanup(pd);
         handles::record_times(pd);
     }
     // Dropping the last section reference can close a VFS descriptor.
@@ -483,6 +495,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
     }
 
     match nr {
+        library::FIRST..=library::LAST => return library::call(regs),
         libwxeui::REGISTER..=libwxeui::LAST_SERVICE => return ui::dispatch(nr, regs),
         sharing::ranges::LOCK..=sharing::ranges::UNLOCK_EX => return sharing::ranges::dispatch(regs, nr),
         overlapped::READ | overlapped::WRITE => {
@@ -727,44 +740,9 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return crate::task::scheduler::terminate_windows_child(a1 as u32, a2 as u32) as u64;
         }
         #[cfg(target_arch = "x86_64")]
-        // WxePollChild operation 2 queries the current process class. Zero
-        // is never a child id, so this cannot detach or reap a child.
-        0x02a0 if a1 == 0 && a3 == 2 => {
-            return if priority_boost(current_process_pd()) != 0 { 0x8000 } else { 0x20 };
-        }
+        priority::CLASS if a3 != 0 => return priority::throttling(a1, a2, a3 == 2),
         #[cfg(target_arch = "x86_64")]
-        0x02a0 if a1 == 0 && a3 == 3 => {
-            // Restrict changes to the caller and the same two priority
-            // classes supported by CreateProcess. Never trust a guest TID.
-            if !matches!(a4, 0x20 | 0x8000) { return 0; }
-            let Some(pd) = current_process_pd() else { return 0 };
-            let above = a4 == 0x8000;
-            let ids = {
-                let mut processes = WXE_PROCESSES.lock();
-                let Some(p) = processes.iter_mut().find(|p| p.pd == pd) else { return 0 };
-                let Some((pid, _)) = p.identity else { return 0 };
-                if p.above_normal == above { return 1; }
-                p.above_normal = above;
-                core::iter::once(pid).chain(p.workers.worker_ids()).collect::<Vec<_>>()
-            };
-            // Rebase relative priorities without moving IDLE or TIME_CRITICAL.
-            // Scheduler operations must run outside the process table lock.
-            use crate::task::scheduler;
-            let normal = threads::NORMAL_PRIORITY as i32;
-            for tid in ids {
-                if scheduler::thread_page_directory(tid).map(|p| p.as_u64()) != Some(pd) {
-                    continue;
-                }
-                if let Some(old) = scheduler::thread_priority(tid) {
-                    let relative = old as i32 - normal - if above { 0 } else { 2 };
-                    if (-2..=2).contains(&relative) {
-                        let base = normal + if above { 2 } else { 0 };
-                        scheduler::set_thread_priority(tid, (base + relative) as u8);
-                    }
-                }
-            }
-            return 1;
-        }
+        priority::CLASS => return priority::class(a1, a2 as u32),
         // WxePollIdle(0, NULL) reports the caller's first empty message
         // wait. Windowless GUI threads never poll a native surface.
         #[cfg(target_arch = "x86_64")]
@@ -1531,6 +1509,8 @@ fn nt_allocate_virtual_memory(
         addr
     } else if kind == 0x1000 && reservation::commit(pd, start, start + aligned, protect) {
         start
+    } else if kind == 0x1000 && reservation::over_limit(pd, start, start + aligned) {
+        return STATUS_NO_MEMORY;
     } else {
         return STATUS_INVALID_PARAMETER;
     };
@@ -1607,6 +1587,18 @@ fn bad_pointer(address: u64, bytes: u64, write: bool) -> bool {
         !accessible(page)
             && !(super::handlers::helpers::is_user_range_accessible(page, 1) && accessible(page))
     })
+}
+
+/// Access bits (1 read, 2 write, 4 execute) for a protection of image pages.
+/// Their frames are private, so a page to copy on write is a writable one.
+fn image_access(protection: u32) -> Option<u64> {
+    match protection {
+        0x02 => Some(1),
+        0x04 | 0x08 => Some(3),
+        0x10 | 0x20 => Some(5),
+        0x40 | 0x80 => Some(7),
+        _ => None,
+    }
 }
 
 fn image_protection(page: u64) -> u32 {
@@ -1774,8 +1766,7 @@ fn nt_protect_virtual_memory(
     };
     let old_protect_ptr = stack_arg(regs, 5).unwrap_or(0);
     let new_protect = u64::from(page_protection(new_protect as u32));
-    // PE images have private frames. Allow a caller to change write access
-    // within a single image, preserving the execute bit of every page.
+    // PE images have private frames.
     #[cfg(target_arch = "x86_64")]
     if let Some((_, limit)) = current_process_pd().and_then(|pd| image_region(pd, addr)) {
         let start = addr & !(PAGE_SIZE - 1);
@@ -1783,21 +1774,9 @@ fn nt_protect_virtual_memory(
             return STATUS_INVALID_PARAMETER;
         }
         let end = align_up(addr + size, PAGE_SIZE);
-        let (prot, executable) = match new_protect {
-            0x02 => (1, false),
-            0x04 => (3, false),
-            0x20 => (5, true),
-            0x40 => (7, true),
-            _ => return STATUS_INVALID_PARAMETER,
-        };
+        let Some(prot) = image_access(new_protect as u32) else { return STATUS_INVALID_PARAMETER };
         let old = image_protection(start);
-        if !(start..end).step_by(PAGE_SIZE as usize).all(|p| {
-            match image_protection(p) {
-                0x02 | 0x04 => !executable,
-                0x20 | 0x40 => executable,
-                _ => false,
-            }
-        }) {
+        if (start..end).step_by(PAGE_SIZE as usize).any(|p| image_protection(p) == 0) {
             return STATUS_ACCESS_DENIED;
         }
         if !write_user_u32(old_protect_ptr, old) {
@@ -2638,13 +2617,14 @@ fn nt_query_information_thread(
     }
 }
 
-fn priority_boost(pd: Option<u64>) -> u8 {
-    if WXE_PROCESSES.lock().iter().any(|p| Some(p.pd) == pd && p.above_normal) { 2 } else { 0 }
+/// Distance of a process from the normal priority.
+fn priority_boost(pd: Option<u64>) -> i8 {
+    WXE_PROCESSES.lock().iter().find(|p| Some(p.pd) == pd).map_or(0, |p| p.boost)
 }
 
 /// PROCESS_BASIC_INFORMATION of the process behind a handle.
-fn write_foreign_basic_info(ptr: u64, len: u64, of: (u32, u32, u64, bool)) -> u32 {
-    let (pid, code, peb, above_normal) = of;
+fn write_foreign_basic_info(ptr: u64, len: u64, of: (u32, u32, u64, i8)) -> u32 {
+    let (pid, code, peb, boost) = of;
     if len < 48 {
         return 0xc000_0004; // STATUS_INFO_LENGTH_MISMATCH
     }
@@ -2654,7 +2634,7 @@ fn write_foreign_basic_info(ptr: u64, len: u64, of: (u32, u32, u64, bool)) -> u3
         u64::from(code),
         peb,
         u64::MAX >> (64 - cpus),
-        8 + if above_normal { 2 } else { 0 },
+        (8 + i64::from(boost)) as u64,
         u64::from(pid),
         u64::from(parent),
     ];
@@ -2944,7 +2924,9 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
     // Bit 6 adds a handle with all rights in the upper half of the result.
     // Bit 7 leaves the first thread suspended.
     // Bit 8 starts the process with the limits of a restricted token.
-    if mode & !511 != 0 || !super::syscall_capability_allowed(super::SYS_SPAWN) {
+    if mode & !511 != 0 || !super::syscall_capability_allowed(super::SYS_SPAWN)
+        || restrict::spawn_forbidden()
+    {
         return 0;
     }
     let limits = if mode & 256 != 0 {
@@ -3067,7 +3049,8 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
             };
             Some((files, filtered.then_some(&selected[split..])))
         };
-        loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref(), environment, mode & 8 != 0,
+        loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref(), environment,
+            if mode & 8 != 0 { 2 } else { priority_boost(current_process_pd()).min(0) },
             (mode & 64 != 0).then_some(&mut handle), mode & 128 != 0, limits)
     };
     #[cfg(not(target_arch = "x86_64"))]
@@ -3078,6 +3061,10 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
         Ok(tid) => tid as u64 | handle << 32,
         Err(e) => {
             crate::serial_verbose_println!("wxe: child image rejected ({})", e);
+            #[cfg(target_arch = "x86_64")]
+            if e == loader::JOB_FULL {
+                write_user_u32(last_error_address(), 1816); // ERROR_NOT_ENOUGH_QUOTA
+            }
             0
         }
     }

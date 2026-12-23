@@ -156,7 +156,7 @@ static void test_child_job(void) {
     if (!job || !port || query(job, 9, limits, 8, NULL) ||
         !query(job, 9, limits, sizeof limits, &size) || size != sizeof limits || limits[4])
         ExitProcess(3251);
-    limits[4] = 0x100;
+    limits[4] = 0x200; // JOB_OBJECT_LIMIT_JOB_MEMORY
     if (set(job, 9, limits, sizeof limits) || GetLastError() != 50) ExitProcess(3252);
     limits[4] = 0x800;
     if (!set(job, 9, limits, sizeof limits) || !query(job, 9, limits, sizeof limits, NULL) ||

@@ -1089,6 +1089,19 @@ pub(crate) fn terminate_windows_process(pid: u32, pd: u64, code: u32) -> bool {
     })
 }
 
+/// End all processes of a job and of the jobs inside it.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn terminate_job(id: u32, code: u32) {
+    let member = |sched: &super::Scheduler| {
+        sched.threads.iter().position(|t| {
+            t.limits.member != 0 && t.windows_generation != 0 && !t.pd_shared && t.page_directory.is_some()
+                && t.state != ThreadState::Terminated && !t.retirement_requested()
+                && crate::task::jobs::contains(id, t.limits.member)
+        })
+    };
+    while terminate_windows(code, member) {}
+}
+
 /// Status that ended a process from outside. Unlike `exit_code` it stays when
 /// the parent has collected its status.
 #[cfg(target_arch = "x86_64")]

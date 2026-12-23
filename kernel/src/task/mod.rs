@@ -15,6 +15,7 @@ pub mod debug;
 pub mod crash_info;
 pub mod dll;
 pub mod env;
+pub mod jobs;
 pub mod loader;
 pub mod linux_identity;
 pub(crate) mod device_groups;

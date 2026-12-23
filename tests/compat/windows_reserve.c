@@ -66,7 +66,8 @@ void mainCRTStartup(void) {
     if (IsBadReadPtr(code, 1) || !IsBadWritePtr(code, 1) ||
         IsBadReadPtr(&info, sizeof info) || IsBadWritePtr(&data, sizeof data))
         ExitProcess(16);
-    if (VirtualProtect(&data, 1, 0x40, &old) || VirtualProtect(code, ~(H)0, 0x40, &old) ||
+    if (!VirtualProtect(&data, 1, 0x40, &old) || !VirtualProtect(&data, 1, old, &old) || old != 0x40 ||
+        VirtualProtect(code, ~(H)0, 0x40, &old) ||
         !VirtualQuery(&data, &info, sizeof info) || info.protection != 4)
         ExitProcess(8);
     // A released range remains queryable. A later uncommitted reservation

@@ -10,6 +10,8 @@ use alloc::{sync::Arc, vec::Vec};
 #[derive(Default)]
 pub(super) struct Usage {
     private: u64,
+    /// Most private bytes a job allows
+    limit: Option<u64>,
     peak: u64,
     sampled_resident_peak: u64,
     faults: u32,
@@ -17,7 +19,7 @@ pub(super) struct Usage {
 
 impl Usage {
     pub(super) fn fork(&self) -> Self {
-        Self { private: self.private, peak: self.private, ..Self::default() }
+        Self { private: self.private, limit: self.limit, peak: self.private, ..Self::default() }
     }
 
     pub(super) fn fault(&mut self) {
@@ -28,6 +30,10 @@ impl Usage {
         if r.shared.is_none() {
             self.private -= overlap(&r.committed, r.base, r.end);
         }
+    }
+
+    fn allows(&self, bytes: u64) -> bool {
+        self.limit.is_none_or(|limit| self.private.checked_add(bytes).is_some_and(|sum| sum <= limit))
     }
 
     fn charge(&mut self, bytes: u64) {
@@ -41,6 +47,33 @@ pub(crate) fn usage(pd: PhysAddr, resident: u64) -> Option<(u32, u64, u64, u64)>
     let usage = &mut reg.iter_mut().find(|p| p.pd == pd)?.usage;
     usage.sampled_resident_peak = usage.sampled_resident_peak.max(resident);
     Some((usage.faults, usage.sampled_resident_peak, usage.private, usage.peak))
+}
+
+/// Limit the committed private memory. A limit can only get tighter, and it
+/// does not take back what is already in use.
+pub(crate) fn limit(pd: PhysAddr, bytes: u64) -> bool {
+    let mut reg = VMA_REGISTRY.lock();
+    let Some(proc) = reg.iter_mut().find(|p| p.pd == pd) else { return false };
+    proc.usage.limit = Some(proc.usage.limit.map_or(bytes, |old| old.min(bytes)));
+    true
+}
+
+/// A child process gets the limit of its parent.
+pub(crate) fn inherit_limit(parent: PhysAddr, child: PhysAddr) {
+    let mut reg = VMA_REGISTRY.lock();
+    let limit = reg.iter().find(|p| p.pd == parent).and_then(|p| p.usage.limit);
+    if let Some(proc) = reg.iter_mut().find(|p| p.pd == child) {
+        proc.usage.limit = limit;
+    }
+}
+
+/// Would the limit of a job refuse to commit this range?
+pub(crate) fn over_limit(pd: PhysAddr, start: u64, end: u64) -> bool {
+    let reg = VMA_REGISTRY.lock();
+    let Some(proc) = reg.iter().find(|p| p.pd == pd) else { return false };
+    let used = proc.reservations.iter().find(|r| r.base <= start && end <= r.end)
+        .map_or(0, |r| overlap(&r.committed, start, end));
+    !proc.usage.allows(end - start - used)
 }
 
 // Intersect only the affected runs. Repeated commits do not charge twice.
@@ -247,6 +280,9 @@ fn reserve_region(
     }
     let mut reg = VMA_REGISTRY.lock();
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
+    if commit && shared.is_none() && !proc.usage.allows(size) {
+        return None;
+    }
     let base = if let Some(base) = preferred {
         let end = base.checked_add(size)?;
         let (low, high) = if narrow {
@@ -354,6 +390,9 @@ pub(crate) fn commit(pd: PhysAddr, start: u64, end: u64, protection: u32) -> boo
     // repeated commit changes the protection of resident pages. Script
     // engines switch their code pages this way.
     let repeated = overlap(&r.committed, start, end);
+    if !proc.usage.allows(end - start - repeated) {
+        return false;
+    }
     if r.committed.0.try_reserve(2).is_err() || !r.set_protection(pd, start, end, protection) {
         return false;
     }
