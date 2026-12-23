@@ -590,10 +590,10 @@ pub fn is_shm_locked() -> bool {
 }
 
 /// Give the range of a removed mapping back to the window of an i386 Windows
-/// process (see [`find_free_shm_addr`]).
+/// or a position-independent Linux process (see [`find_free_shm_addr`]).
 fn release_window(pd: PhysAddr, start: u64, size: u64) {
     use crate::memory::{user_vmap, vma};
-    if vma::low_window(pd).0 == user_vmap::PE32_LOW {
+    if vma::low_window(pd).0 == user_vmap::PE32_LOW || start >= user_vmap::MMAP64_BASE {
         vma::free_region64(pd, start, size);
     }
 }
@@ -610,6 +610,11 @@ fn find_free_shm_addr(pd: PhysAddr, regions: &[SharedRegion], size: u64) -> Opti
     if limit == user_vmap::PE32_LOW {
         let start = vma::image_gap(pd, SHM_BASE, size, user_vmap::PE32_LIMIT)?;
         return vma::alloc_fixed_region64(pd, start, size).then_some(start);
+    }
+    // The low window of a position-independent Linux program starts where this
+    // arena does. Its segments go to the other mappings above 4 GiB.
+    if limit <= SHM_BASE {
+        return vma::alloc_region64(pd, size);
     }
     let mappings = || {
         regions.iter().flat_map(|r| {
