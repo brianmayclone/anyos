@@ -947,6 +947,14 @@ pub(super) fn install_dataview(vm: &mut Vm) {
         methods!(Uint32);
         methods!(Float32);
         methods!(Float64);
+        for (get, set, read, write) in [
+            ("getBigInt64", "setBigInt64", view_get_i64 as fn(&mut Vm, &[JsValue]) -> JsValue, view_set_u64 as fn(&mut Vm, &[JsValue]) -> JsValue),
+            ("getBigUint64", "setBigUint64", view_get_u64, view_set_u64),
+            ("getFloat16", "setFloat16", view_get_f16, view_set_f16),
+        ] {
+            proto.set_hidden(get.into(), native_fn_with_length(get, read, 1));
+            proto.set_hidden(set.into(), native_fn_with_length(set, write, 2));
+        }
     }
     vm.set_global("DataView", ctor);
 }
@@ -1005,6 +1013,119 @@ fn view_access(vm: &mut Vm, args: &[JsValue], kind: TypedArrayKind, write: bool)
         }
         JsValue::Number(read_element(slice, 0, kind))
     }
+}
+
+/// Bytes that an access to `N` bytes of the view covers.
+fn view_bytes<const N: usize>(vm: &mut Vm, args: &[JsValue]) -> Option<(Rc<RefCell<Vec<u8>>>, usize)> {
+    let Some((data, base, size)) = data_view_info(&vm.current_this) else {
+        let error = vm.make_type_error("DataView method called on incompatible receiver");
+        vm.throw_native(error);
+        return None;
+    };
+    let offset = super::native_array::to_number_vm(vm, args.first().unwrap_or(&JsValue::Undefined));
+    if vm.pending_exception.is_some() {
+        return None;
+    }
+    let index = offset as usize;
+    if offset <= -1.0 || index.checked_add(N).is_none_or(|end| end > size) {
+        invalid_view(vm);
+        return None;
+    }
+    Some((data, base + index))
+}
+
+/// The bytes at the requested offset, the least significant one first.
+fn view_read<const N: usize>(vm: &mut Vm, args: &[JsValue]) -> Option<[u8; N]> {
+    let (data, at) = view_bytes::<N>(vm, args)?;
+    let mut bytes = [0; N];
+    bytes.copy_from_slice(&data.borrow()[at..at + N]);
+    if !args.get(1).is_some_and(JsValue::to_boolean) {
+        bytes.reverse();
+    }
+    Some(bytes)
+}
+
+fn view_write<const N: usize>(vm: &mut Vm, args: &[JsValue], mut bytes: [u8; N]) -> JsValue {
+    if !args.get(2).is_some_and(JsValue::to_boolean) {
+        bytes.reverse();
+    }
+    if let Some((data, at)) = view_bytes::<N>(vm, args) {
+        data.borrow_mut()[at..at + N].copy_from_slice(&bytes);
+    }
+    JsValue::Undefined
+}
+
+fn bigint(negative: bool, magnitude: u64) -> JsValue {
+    let mut digits = alloc::vec![magnitude as u32, (magnitude >> 32) as u32];
+    while digits.last() == Some(&0) {
+        digits.pop();
+    }
+    JsValue::BigInt(JsBigInt { negative, digits }.into())
+}
+
+fn view_get_i64(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    view_read(vm, args).map(i64::from_le_bytes).map_or(JsValue::Undefined, |n| bigint(n < 0, n.unsigned_abs()))
+}
+
+fn view_get_u64(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    view_read(vm, args).map(u64::from_le_bytes).map_or(JsValue::Undefined, |n| bigint(false, n))
+}
+
+/// Signed and unsigned values have the same 64 bits.
+fn view_set_u64(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let value = args.get(1).unwrap_or(&JsValue::Undefined);
+    let Some(value) = super::native_bigint::to_bigint(vm, value) else { return JsValue::Undefined };
+    let word = |at: usize| value.digits.get(at).copied().unwrap_or(0) as u64;
+    let bits = word(0) | word(1) << 32;
+    view_write(vm, args, if value.negative { bits.wrapping_neg() } else { bits }.to_le_bytes())
+}
+
+fn power_of_two(exponent: i64) -> f64 {
+    f64::from_bits(((exponent + 1023) as u64) << 52)
+}
+
+fn half_to_number(bits: u16) -> f64 {
+    let (exponent, fraction) = ((bits >> 10 & 31) as i64, (bits & 1023) as f64);
+    let value = match exponent {
+        0 => fraction * power_of_two(-24),
+        31 if fraction == 0.0 => f64::INFINITY,
+        31 => f64::NAN,
+        _ => (1024.0 + fraction) * power_of_two(exponent - 25),
+    };
+    if bits >> 15 == 1 { -value } else { value }
+}
+
+/// Round to the nearest half precision number, ties to the even one.
+fn number_to_half(value: f64) -> u16 {
+    let sign = ((value.to_bits() >> 63) as u16) << 15;
+    let size = f64::from_bits(value.to_bits() & (u64::MAX >> 1));
+    let round = |scaled: f64| {
+        let whole = scaled as u32;
+        let rest = scaled - whole as f64;
+        whole + u32::from(rest > 0.5 || rest == 0.5 && whole % 2 == 1)
+    };
+    sign | if value.is_nan() {
+        0x7e00
+    } else if size >= 65520.0 {
+        0x7c00
+    } else if size < power_of_two(-14) {
+        round(size * power_of_two(24)) as u16
+    } else {
+        let exponent = (size.to_bits() >> 52) as i64 - 1023;
+        (((exponent + 14) as u32) * 1024 + round(size * power_of_two(10 - exponent))) as u16
+    }
+}
+
+fn view_get_f16(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    view_read(vm, args).map_or(JsValue::Undefined, |bytes| JsValue::Number(half_to_number(u16::from_le_bytes(bytes))))
+}
+
+fn view_set_f16(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let value = super::native_array::to_number_vm(vm, args.get(1).unwrap_or(&JsValue::Undefined));
+    if vm.pending_exception.is_some() {
+        return JsValue::Undefined;
+    }
+    view_write(vm, args, number_to_half(value).to_le_bytes())
 }
 
 /// The `ArrayBuffer` constructor with its prototype.

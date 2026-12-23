@@ -77,6 +77,22 @@ impl QueryStyle {
         }
     }
 
+    pub(super) fn position(&self) -> Position {
+        self.position
+    }
+
+    /// Widths of the left and the top border.
+    pub(super) fn border_start(&self) -> (i32, i32) {
+        (self.border_width[3], self.border_width[0])
+    }
+
+    /// Left and top padding, and what padding and borders take from the width
+    /// and from the height.
+    pub(super) fn insets(&self) -> [i32; 4] {
+        let ([top, right, bottom, left], border) = (self.padding, self.border_width);
+        [left, top, left + right + border[1] + border[3], top + bottom + border[0] + border[2]]
+    }
+
     /// Margins and paddings of a box report what the layout made of them
     /// (CSSOM, 9: resolved values).
     pub(super) fn take_used(&mut self, bx: &crate::LayoutBox) {

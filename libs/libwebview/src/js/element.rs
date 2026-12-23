@@ -4117,6 +4117,10 @@ fn el_dimension(vm: &mut Vm, _: &[JsValue]) -> JsValue {
             return JsValue::Number(sizes[axis] as f64);
         }
     }
+    if get_bridge(vm).is_some_and(|bridge| bridge.layout_is_current()) {
+        let size = committed_rect(vm, this_node_id(vm)).map_or(0, |[_, _, w, h]| if width { w } else { h });
+        return JsValue::Number(size as f64);
+    }
     // Measuring a run of glyphs commonly happens in the very same script
     // turn as setting textContent. That change is not in the last layout.
     if let Some((w, h)) = detached_text_size(&vm.current_this) {
@@ -4144,6 +4148,68 @@ fn el_dimension(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     JsValue::Number(if name.starts_with("client") { size.saturating_sub(2) } else { size } as f64)
 }
 
+/// CSSOM View, 7: the box that `offsetTop` and `offsetLeft` refer to.
+fn offset_parent(bridge: &super::DomBridge, id: usize) -> Option<usize> {
+    use crate::{dom::Tag, style::Position};
+    let geometry = &bridge.geometry;
+    let position = |id: usize| geometry.controls.get(id).map_or(Position::Static, |style| style.position());
+    if position(id) == Position::Fixed || geometry.get(id).copied().flatten().is_none() {
+        return None;
+    }
+    bridge.with_layout_dom(|dom| {
+        if dom.tag(id) == Some(Tag::Body) {
+            return None;
+        }
+        let mut parent = dom.nodes.get(id)?.parent;
+        while let Some(above) = parent {
+            let table = matches!(dom.tag(above), Some(Tag::Td | Tag::Th | Tag::Table));
+            if dom.tag(above) == Some(Tag::Body) || position(above) != Position::Static
+                || table && position(id) == Position::Static
+            {
+                return Some(above).filter(|_| dom.nodes[above].parent.is_some());
+            }
+            parent = dom.nodes[above].parent;
+        }
+        None
+    })
+}
+
+fn el_offset(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    use crate::{dom::Tag, style::{Display, Position}};
+    let name = vm.current_property_name.clone();
+    let node = this_node_id(vm);
+    let wants_parent = name == "offsetParent";
+    let nothing = if wants_parent { JsValue::Null } else { JsValue::Number(0.0) };
+    let Some([x, y, _, _]) = committed_rect(vm, node) else { return nothing };
+    let horizontal = name.ends_with("Left");
+    let axis = |(left, top): (i32, i32)| if horizontal { left } else { top };
+    let Some(bridge) = get_bridge(vm) else { return nothing };
+    let Some(id) = bridge.geometry_id(node) else { return nothing };
+    let geometry = &bridge.geometry;
+    let border = |id: usize| geometry.controls.get(id).map_or(0, |style| axis(style.border_start()));
+    if name.starts_with("client") {
+        let inline = geometry.displays.get(id) == Some(&Display::Inline)
+            && !geometry.controls.get(id).is_some_and(|style| style.is_blockified());
+        return JsValue::Number(if inline { 0 } else { border(id) } as f64);
+    }
+    let parent = offset_parent(bridge, id);
+    if wants_parent {
+        return match parent.map(|parent| bridge.script_id(parent)) {
+            Some(parent) => make_element(vm, parent),
+            None => JsValue::Null,
+        };
+    }
+    // Offsets from a static body count from the start of the page.
+    let origin = parent.filter(|&parent| {
+        geometry.controls.get(parent).is_some_and(|style| style.position() != Position::Static)
+            || bridge.with_layout_dom(|dom| dom.tag(parent) != Some(Tag::Body))
+    }).and_then(|parent| {
+        let [x, y, _, _] = geometry.get(parent).copied().flatten()?;
+        Some(axis((x, y)) + border(parent))
+    });
+    JsValue::Number((axis((x, y)) - origin.unwrap_or(0)) as f64)
+}
+
 /// State every node starts with. Script and layout writes create own
 /// properties that take precedence.
 pub(super) fn install_node_defaults(obj: &mut JsObject) {
@@ -4151,8 +4217,10 @@ pub(super) fn install_node_defaults(obj: &mut JsObject) {
     let mut owner = Property::accessor(Some(native_fn("get ownerDocument", parsed::owner)), None);
     owner.enumerable = false;
     obj.properties.insert("ownerDocument".into(), owner);
-    obj.properties.insert("offsetParent".into(), Property::hidden(JsValue::Null));
-    for name in ["offsetTop", "offsetLeft", "clientTop", "clientLeft", "scrollTop", "scrollLeft"] {
+    for name in ["offsetParent", "offsetTop", "offsetLeft", "clientTop", "clientLeft"] {
+        obj.properties.insert(name.into(), Property::accessor(Some(accessor_fn(name, false, el_offset)), None));
+    }
+    for name in ["scrollTop", "scrollLeft"] {
         obj.properties.insert(name.into(), Property::hidden(JsValue::Number(0.0)));
     }
     obj.properties.insert("shadowRoot".into(), Property::hidden(JsValue::Null));
@@ -4173,6 +4241,8 @@ fn el_get_bounding_rect(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         // Client coordinates start at the visible part of the page.
         let scroll = if super::page_scroll::is_fixed(vm, id) { 0. } else { super::page_scroll::offset(vm) };
         (y as f64 - scroll, x as f64, w as f64, h as f64)
+    } else if get_bridge(vm).is_some_and(|bridge| bridge.layout_is_current()) {
+        (0.0, 0.0, 0.0, 0.0)
     } else if let Some((w, h)) = detached_text_size(&vm.current_this) {
         (0.0, 0.0, w, h)
     } else if let Some([w, h]) = {

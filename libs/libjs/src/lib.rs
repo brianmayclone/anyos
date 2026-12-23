@@ -315,6 +315,26 @@ mod tests {
     use alloc::string::String;
 
     #[test]
+    fn data_views_hold_big_integers_and_half_floats() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            const v = new DataView(new ArrayBuffer(9)), out = [];
+            v.setBigInt64(1, -2n); out.push(v.getBigInt64(1), v.getBigUint64(1), v.getUint8(8));
+            v.setBigUint64(0, (1n << 64n) + 258n, true); out.push(v.getBigUint64(0, true), v.getUint8(0));
+            for (const n of [1, -2.5, 65504, 65520, 5.960464477539063e-8, 0.1, NaN, 1.00048828125, 2047.9999, -0]) {
+                v.setFloat16(0, n); out.push(Object.is(v.getFloat16(0), -0) ? '-0' : v.getFloat16(0));
+            }
+            let n = 5n; n |= ~0n << 3n; out.push(n, ~0n, ~-1n, ~5n, ~5);
+            for (const f of [() => v.setBigInt64(0, 1), () => v.getBigInt64(2), () => v.getFloat16(8)])
+                try { f(); out.push('ok') } catch (e) { out.push(e.name) }
+            out.join(' ')
+        "#);
+        assert_eq!(value.to_js_string(), "-2 18446744073709551614 254 258 2 \
+            1 -2.5 65504 Infinity 5.960464477539063e-8 0.0999755859375 NaN 1 2048 -0 \
+            -3 -1 0 -6 -6 TypeError RangeError RangeError");
+    }
+
+    #[test]
     fn data_view_inheritance_preserves_shared_bytes_and_offsets() {
         let mut engine = JsEngine::new();
         let value = engine.eval(r#"

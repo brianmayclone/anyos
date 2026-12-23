@@ -606,7 +606,10 @@ pub struct WebView {
     default_sheet: css::Stylesheet,
     /// Pre-parsed external stylesheets — parsed once in `add_stylesheet()` and cached.
     /// Eliminates the need to re-parse up to several hundred KB of CSS on every image load.
-    external_sheets: Vec<css::Stylesheet>,
+    external_sheets: Vec<Arc<css::Stylesheet>>,
+    /// A layout copy of a page with a scrollbar.
+    scroll_gutter: bool,
+    offered_images: Option<Arc<js::forced::ImageSizes>>,
     /// Cached inline `<style>` blocks — parsed once in `set_html()`, reused on relayout.
     /// Invalidated only by `set_html()` (new page) or JS mutations that alter `<style>` tags.
     inline_sheets: Vec<(css::MediaList, css::Stylesheet)>,
@@ -790,6 +793,8 @@ impl WebView {
             dom_val: None,
             default_sheet,
             external_sheets: Vec::new(),
+            scroll_gutter: false,
+            offered_images: None,
             inline_sheets: Vec::new(),
             inline_sheet_sources: Vec::new(),
             link_media: Vec::new(),
@@ -912,7 +917,7 @@ impl WebView {
 
     /// Cache an already parsed external CSS stylesheet.
     pub fn add_parsed_stylesheet(&mut self, sheet: css::Stylesheet) {
-        self.external_sheets.push(sheet);
+        self.external_sheets.push(Arc::new(sheet));
         self.keyframes_dirty = true;
         self.prepared_stylesheets = None;
     }
@@ -1009,7 +1014,7 @@ impl WebView {
     fn ordered_sheets(&self, vw: i32, vh: i32) -> Vec<&css::Stylesheet> {
         let mut sheets = Vec::with_capacity(1 + self.external_sheets.len() + self.inline_sheets.len());
         sheets.push(&self.default_sheet);
-        sheets.extend(self.external_sheets.iter().filter(|sheet| {
+        sheets.extend(self.external_sheets.iter().map(|sheet| &**sheet).filter(|sheet| {
             let link = sheet.source_order.first();
             self.link_media.iter().all(|(id, _, media)| Some(id) != link || media.matches(vw, vh))
         }));
@@ -1208,11 +1213,11 @@ impl WebView {
             let link = sheet.source_order.first();
             page.link_media.iter().find(|(id, _, _)| Some(id) == link).map(|(_, _, media)| media)
         };
-        let external = page.external_sheets.iter().filter_map(|sheet| Some((owner(sheet)?, link_media(sheet), sheet)));
+        let external = page.external_sheets.iter().filter_map(|sheet| Some((owner(sheet)?, link_media(sheet), &**sheet)));
         let inline = page.inline_sheets.iter().filter_map(|(media, sheet)| Some((owner(sheet)?, Some(media), sheet)));
         let sheets: Vec<_> = external.chain(inline).collect();
         self.inline_sheets_dirty = false;
-        let held = self.external_sheets.iter().chain(self.inline_sheets.iter().map(|(_, sheet)| sheet));
+        let held = self.external_sheets.iter().map(|sheet| &**sheet).chain(self.inline_sheets.iter().map(|(_, sheet)| sheet));
         // The caller starts a new copy when the text of a sheet changes.
         if self.prepared_stylesheets.is_some()
             && held.map(|sheet| (sheet.owner(), &sheet.source_order))
@@ -1227,7 +1232,7 @@ impl WebView {
             sheet.owned_by = Some(owner);
             match media {
                 Some(media) => self.inline_sheets.push((media.clone(), sheet)),
-                None => self.external_sheets.push(sheet),
+                None => self.external_sheets.push(Arc::new(sheet)),
             }
         }
         self.keyframes_dirty = true;
@@ -1690,6 +1695,37 @@ impl WebView {
         }
     }
 
+    /// What a layout of a copy of the document needs from this page.
+    pub(crate) fn layout_source(&self, images: Option<Arc<js::forced::ImageSizes>>) -> js::forced::Page {
+        js::forced::Page {
+            viewport: (self.viewport_width.max(1), self.viewport_height),
+            scroll_gutter: images.is_some() && (!self.headless || self.scroll_gutter),
+            url: self.current_url.clone(),
+            sheets: self.external_sheets.clone(),
+            web_fonts: self.web_fonts.clone(),
+            system_fonts: self.system_fonts.clone(),
+            images,
+            scroll_offsets: self.scroll_offsets.clone(),
+            selector_state: self.selector_state,
+            anim_overrides: self.anim_overrides.clone(),
+        }
+    }
+
+    fn offer_layout(&mut self) {
+        if self.js_runtime.lays_out_frame() {
+            return;
+        }
+        let images = match self.offered_images.take() {
+            Some(known) if self.images.has_sizes(&known) => known,
+            _ => Arc::new(self.images.sizes()),
+        };
+        self.offered_images = Some(images.clone());
+        let incomplete = self.layout_root.is_none() || self.deferred_full_layout_pending
+            || self.prepared_stylesheets.is_none();
+        let page = self.layout_source(Some(images));
+        self.js_runtime.offer_layout(page, incomplete);
+    }
+
     /// Execute JavaScript scripts and apply DOM mutations.
     ///
     /// `scripts` should contain the text of each script to execute, in
@@ -1712,6 +1748,7 @@ impl WebView {
         limits: js::ScriptExecutionLimits,
         slots: &[Option<usize>],
     ) -> bool {
+        self.offer_layout();
         let mut dom = match self.dom_val.take() {
             Some(d) => d,
             None => return false,
@@ -1740,6 +1777,7 @@ impl WebView {
     /// execution. Rendering can continue from cached layout/tiles while this is
     /// detached, but DOM-backed operations should wait until the state returns.
     pub fn take_js_execution_state(&mut self) -> Option<JsExecutionState> {
+        self.offer_layout();
         if self.layout_root.is_some() {
             // Preserve URL -> node lookups alongside the geometry below.
             self.ensure_image_usage_cache();
@@ -1798,6 +1836,7 @@ impl WebView {
     /// prompt/result to the page console buffer. Returns true when DOM changes
     /// require a refresh.
     pub fn eval_js_for_devtools(&mut self, source: &str) -> bool {
+        self.offer_layout();
         let mut dom = match self.dom_val.take() {
             Some(d) => d,
             None => return false,
@@ -1832,6 +1871,7 @@ impl WebView {
     /// UI responsive. Headless test harnesses can use a larger budget to drive
     /// timer-heavy benchmarks without waiting on the UI frame budget.
     pub fn run_timers_with_budget(&mut self, delta_ms: u64, callback_budget: usize) -> bool {
+        self.offer_layout();
         let dom = match self.dom_val.take() {
             Some(d) => d,
             None => return false,
@@ -6457,7 +6497,7 @@ impl WebView {
     /// Synchronous geometry reads require current styles and layout. The
     /// child document may perform many such reads before the next composite.
     fn available_page_width(&self, height: i32) -> i32 {
-        if !self.headless && self.viewport_height > 4 && height > self.viewport_height as i32 {
+        if (!self.headless || self.scroll_gutter) && self.viewport_height > 4 && height > self.viewport_height as i32 {
             (self.viewport_width - scroll_metrics::BAR_EXTENT as i32).max(1)
         } else {
             self.viewport_width.max(1)

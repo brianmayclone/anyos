@@ -138,6 +138,32 @@ impl ImageCache {
         }
     }
 
+    /// What a layout needs to know about the images.
+    pub(crate) fn sizes(&self) -> Vec<(String, u32, u32, bool)> {
+        self.entries.iter().map(|e| (e.src.clone(), e.width, e.height, e.ratio_only)).collect()
+    }
+
+    pub(crate) fn has_sizes(&self, sizes: &[(String, u32, u32, bool)]) -> bool {
+        self.entries.len() == sizes.len()
+            && self.entries.iter().zip(sizes).all(|(e, size)| (&e.src, e.width, e.height, e.ratio_only) == (&size.0, size.1, size.2, size.3))
+    }
+
+    pub(crate) fn with_sizes(sizes: &[(String, u32, u32, bool)]) -> Self {
+        let mut cache = Self::new();
+        cache.entries.extend(sizes.iter().map(|(src, width, height, ratio_only)| ImageEntry {
+            src: src.clone(),
+            pixels: Vec::new(),
+            width: *width,
+            height: *height,
+            ratio_only: *ratio_only,
+            revision: ImageEntry::next_revision(),
+            opaque: false,
+            scaled_rows: RefCell::new(None),
+            generation: Cell::new(0),
+        }));
+        cache
+    }
+
     fn note_evicted_miss(&self, src: &str) {
         let mut misses = self.evicted_misses.borrow_mut();
         if misses.len() >= 64 || misses.iter().any(|s| s == src) {

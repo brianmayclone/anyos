@@ -2901,3 +2901,24 @@ fn padding_limits_a_small_border_box() {
     assert_eq!(at("a"), (0, 0, 400, 200));
     assert_eq!(at("b"), (0, 200, 40, 9));
 }
+
+#[test]
+fn scripts_of_the_page_measure_their_own_changes() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html("<style>body{margin:0}.a{width:100px;height:20px;color:red}.b{display:flex;width:200px;color:blue}\
+        #h{display:none;height:33px}#r{position:relative;border:5px solid;padding:7px;margin:0 11px}</style>\
+        <div id=d class=a></div><div id=h></div><div id=r><div id=q style='height:9px'></div></div>");
+    let read = "var out = [], id = i => document.getElementById(i), d = id('d'), h = id('h'), r = id('r');\
+        out.push(d.offsetWidth); d.className = 'b';\
+        out.push(d.offsetWidth, getComputedStyle(d).display, getComputedStyle(d).color);\
+        out.push(h.offsetParent); h.style.display = 'block';\
+        out.push(h.offsetHeight, h.offsetParent === document.body, r.offsetTop, r.offsetLeft, r.clientTop);\
+        var n = document.createElement('p'); n.style.cssText = 'margin:0;height:40px'; r.appendChild(n);\
+        out.push(n.offsetTop, n.offsetParent === r, r.offsetHeight);\
+        var s = document.createElement('style'); s.textContent = '#q{width:50%}'; document.head.appendChild(s);\
+        out.push(id('q').getBoundingClientRect().width); r.remove(); out.push(r.offsetWidth, getComputedStyle(document.body).height);\
+        window.seen = out.join(' ');";
+    view.execute_js(&[String::from(read)]);
+    let seen = view.js_runtime.eval_with_dom("window.seen", view.dom_val.as_ref().unwrap());
+    assert_eq!(seen.to_js_string(), "100 200 flex rgb(0, 0, 255)  33 true 33 11 5 16 true 73 177 0 33px");
+}

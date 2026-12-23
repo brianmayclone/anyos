@@ -341,7 +341,7 @@ impl WebView {
         document.set_property("body".into(), frame.proxy(vm, body));
         document.set_property("documentElement".into(), frame.proxy(vm, 0));
         frame.expose_window_functions();
-        frame.page.js_runtime.layout_owner = Some(super::super::forced::Owner(&mut *frame.page));
+        frame.page.js_runtime.layout_owner = Some(super::super::forced::Owner::Frame(&mut *frame.page));
         frame.page.js_runtime.layout_stale = unfinished;
         self.js_runtime.live_frames.insert(id, frame);
         self.queue_frame_load(target, document, src);

@@ -1,4 +1,4 @@
-//! Layout on demand while a script of a child frame is running.
+//! Styles and layout on demand while a script is running.
 //!
 //! The script's changes are only committed at the end of its turn, and the
 //! document is borrowed until then. Geometry reads therefore lay out a
@@ -9,18 +9,44 @@ use crate::{
     dom::{Dom, NodeType, Tag},
     WebView,
 };
-use alloc::{boxed::Box, collections::BTreeMap, rc::Rc};
+use alloc::{boxed::Box, collections::BTreeMap, rc::Rc, string::String, sync::Arc, vec::Vec};
 use core::cell::RefCell;
 
-/// The page a runtime belongs to. Only child frames set it: they live on the
-/// thread that runs their scripts.
-#[derive(Clone, Copy)]
-pub(super) struct Owner(pub(super) *mut WebView);
+/// Where the copy takes everything from that is not part of the document.
+#[derive(Clone)]
+pub(super) enum Owner {
+    /// A child frame lives on the thread that runs its scripts.
+    Frame(*mut WebView),
+    /// The page itself may be painting on another thread.
+    Page(Arc<Page>),
+}
+
+/// State of a page at the start of a script turn.
+pub(crate) struct Page {
+    pub(crate) viewport: (i32, u32),
+    /// Long pages show a scrollbar beside their contents.
+    pub(crate) scroll_gutter: bool,
+    pub(crate) url: String,
+    pub(crate) sheets: Vec<Arc<crate::css::Stylesheet>>,
+    pub(crate) web_fonts: Arc<crate::WebFonts>,
+    pub(crate) system_fonts: Arc<crate::WebFonts>,
+    /// None for a frame, which lends its images during the pass.
+    pub(crate) images: Option<Arc<ImageSizes>>,
+    pub(crate) scroll_offsets: Vec<(usize, i32, i32)>,
+    pub(crate) selector_state: crate::style::SelectorState,
+    pub(crate) anim_overrides: Vec<(usize, Vec<crate::css::Declaration>)>,
+}
+
+/// Address, width, height and whether only the ratio counts.
+pub(crate) type ImageSizes = Vec<(String, u32, u32, bool)>;
 
 pub(super) type Slot = Rc<RefCell<Option<Copy>>>;
 
 pub(super) struct Copy {
     view: Box<WebView>,
+    images: Option<Arc<ImageSizes>>,
+    /// The state of the document that this copy equals.
+    commit: Option<u64>,
 }
 
 /// Progress within one script turn.
@@ -30,6 +56,9 @@ pub(super) struct Turn {
     pub(super) slot: Slot,
     /// The committed document has changes its last layout does not include.
     pub(super) stale: bool,
+    /// Counts the changes of the committed document.
+    pub(super) commit: u64,
+    pub(super) spent_ms: u32,
     pub(super) synced: bool,
     pub(super) applied: usize,
     pub(super) ids: BTreeMap<i64, usize>,
@@ -37,6 +66,8 @@ pub(super) struct Turn {
 
 /// A page with more nodes keeps the values of its last layout.
 const NODE_LIMIT: usize = 40_000;
+/// Scripts that change and measure in turns must not stop the page.
+const TIME_LIMIT_MS: u32 = 400;
 
 fn same_node(a: &NodeType, b: &NodeType) -> bool {
     match (a, b) {
@@ -158,6 +189,11 @@ impl DomBridge {
         if self.style_pending(id) {
             return None;
         }
+        if let Some(known) = self.geometry_id(id).filter(|&id| id < self.geometry.controls.len()) {
+            return self.with_layout_dom(|dom| {
+                crate::style::custom_property_value(name, dom, known, &self.geometry.variables)
+            });
+        }
         // A new element inherits from the nearest one with a layout.
         let mut node = id;
         let id = loop {
@@ -169,6 +205,33 @@ impl DomBridge {
         };
         let dom = self.dom();
         crate::style::custom_property_value(name, dom, id, &self.geometry.variables)
+    }
+
+    /// `geometry` includes all changes, so an element that is missing there
+    /// has no box.
+    pub(super) fn layout_is_current(&self) -> bool {
+        self.forced.owner.is_some()
+            && !self.geometry.controls.is_empty()
+            && self.forced.spent_ms <= TIME_LIMIT_MS
+            && self.dom().nodes.len() <= NODE_LIMIT
+    }
+
+    /// The number scripts use for a node of `geometry`.
+    pub(super) fn script_id(&self, id: usize) -> i64 {
+        self.forced.ids.iter().find(|(_, copy)| **copy == id).map_or(id as i64, |(virtual_id, _)| *virtual_id)
+    }
+
+    /// The document that `geometry` describes: the copy with the changes of
+    /// this turn, or the committed one.
+    pub(super) fn with_layout_dom<R>(&self, read: impl FnOnce(&Dom) -> R) -> R {
+        if let Ok(slot) = self.forced.slot.try_borrow() {
+            if let Some(copy) = slot.as_ref().filter(|copy| Arc::ptr_eq(&copy.view.js_runtime.geometry, &self.geometry)) {
+                if let Some(dom) = &copy.view.dom_val {
+                    return read(dom);
+                }
+            }
+        }
+        read(self.dom())
     }
 
     /// The script changed the inline style and no layout has seen it.
@@ -183,46 +246,68 @@ impl DomBridge {
 
     /// Bring `geometry` up to date with everything the script did so far.
     pub(super) fn update_layout(&mut self) {
-        let Some(Owner(page)) = self.forced.owner else { return };
+        let Some(owner) = self.forced.owner.clone() else { return };
         if self.mutations.len() < self.forced.applied {
             // Committed in between. The document contains the changes now.
             self.forced.synced = false;
             self.forced.stale = true;
             self.forced.applied = 0;
+            self.forced.commit += 1;
         }
         let changed = self.mutations[self.forced.applied..].iter().any(affects_layout);
-        if !changed && (self.forced.synced || !self.forced.stale) || self.dom().nodes.len() > NODE_LIMIT {
+        if !changed && (self.forced.synced || !self.forced.stale)
+            || self.dom().nodes.len() > NODE_LIMIT
+            || self.forced.spent_ms > TIME_LIMIT_MS
+        {
             return;
         }
-        // SAFETY: the frame owns this runtime and stays in its box while a
-        // script runs. Only fields apart from the runtime are touched.
-        let page = unsafe { &mut *page };
-        let Ok(mut slot) = self.forced.slot.clone().try_borrow_mut().map(|mut slot| slot.take()) else { return };
-        let (width, height) = (page.viewport_width.max(1), page.viewport_height);
-        slot = slot.filter(|copy| {
-            copy.view.viewport_width == width
-                && copy.view.viewport_height == height
-                && copy.view.current_url == page.current_url
-                && copy.view.external_sheets.len() == page.external_sheets.len()
-        });
-        let mut view = slot.map_or_else(
-            || {
-                let mut view = Box::new(WebView::new_headless(width as u32, height));
-                view.current_url = page.current_url.clone();
+        let started = anyos_std::sys::uptime_ms();
+        let Ok(copy) = self.forced.slot.clone().try_borrow_mut().map(|mut slot| slot.take()) else { return };
+        let page = match &owner {
+            // SAFETY: the frame owns this runtime and stays in its box while
+            // a script runs. Only fields apart from the runtime are touched.
+            Owner::Frame(frame) => Arc::new(unsafe { &**frame }.layout_source(None)),
+            Owner::Page(page) => page.clone(),
+        };
+        let mut copy = copy
+            .filter(|copy| (copy.view.viewport_width, copy.view.viewport_height) == page.viewport
+                && copy.view.current_url == page.url)
+            .unwrap_or_else(|| {
+                let mut view = Box::new(WebView::new_headless(page.viewport.0 as u32, page.viewport.1));
+                view.current_url = page.url.clone();
                 view.skip_progressive_layout = true;
-                view.external_sheets = page.external_sheets.clone();
-                view
-            },
-            |copy| copy.view,
-        );
+                Copy { view, images: None, commit: None }
+            });
+        if !self.forced.synced && !changed && copy.commit == Some(self.forced.commit) {
+            // An earlier turn already asked for this state.
+            self.geometry = copy.view.js_runtime.geometry.clone();
+            self.forced.synced = true;
+            self.forced.ids.clear();
+            *self.forced.slot.borrow_mut() = Some(copy);
+            return;
+        }
+        let view = &mut copy.view;
+        let held = &view.external_sheets;
+        if held.len() != page.sheets.len() || held.iter().zip(&page.sheets).any(|(a, b)| !Arc::ptr_eq(a, b)) {
+            view.external_sheets = page.sheets.clone();
+            view.prepared_stylesheets = None;
+            view.keyframes_dirty = true;
+        }
+        view.scroll_gutter = page.scroll_gutter;
         view.web_fonts = page.web_fonts.clone();
+        view.system_fonts = page.system_fonts.clone();
+        view.selector_state = page.selector_state;
+        view.scroll_offsets.clone_from(&page.scroll_offsets);
+        view.anim_overrides.clone_from(&page.anim_overrides);
         let mut dom = view.dom_val.take().unwrap_or_else(Dom::new);
+        dom.viewport = (page.viewport.0, page.viewport.1 as i32);
         if !self.forced.synced {
             synchronize(&mut dom, self.dom());
             self.forced.synced = true;
             self.forced.ids.clear();
         }
         self.apply_queued(&mut dom);
+        copy.commit = (self.forced.applied == 0).then_some(self.forced.commit);
 
         view.inline_style_cache.clear();
         view.inline_sheets_dirty = true;
@@ -237,13 +322,33 @@ impl DomBridge {
         }
         view.prev_styles = Default::default();
         view.js_runtime.active_animations.clear();
-        view.js_runtime.completed_animations.clear();
-        core::mem::swap(&mut view.images, &mut page.images);
-        view.layout_document(&dom, None, false);
-        core::mem::swap(&mut view.images, &mut page.images);
+        view.js_runtime.completed_animations.clone_from(&self.completed_animations);
+        if let Some(images) = &page.images {
+            if !copy.images.as_ref().is_some_and(|known| Arc::ptr_eq(known, images)) {
+                view.images = crate::ImageCache::with_sizes(images);
+                copy.images = Some(images.clone());
+            }
+        }
+        // SAFETY: see above.
+        let lender = match owner {
+            Owner::Frame(frame) => Some(unsafe { &mut *frame }),
+            Owner::Page(_) => None,
+        };
+        if let Some(frame) = lender {
+            core::mem::swap(&mut view.images, &mut frame.images);
+            view.layout_document(&dom, None, false);
+            core::mem::swap(&mut view.images, &mut frame.images);
+        } else {
+            view.layout_document(&dom, None, false);
+        }
         view.dom_val = Some(dom);
         self.geometry = view.js_runtime.geometry.clone();
-        *self.forced.slot.borrow_mut() = Some(Copy { view });
+        *self.forced.slot.borrow_mut() = Some(copy);
+        self.forced.spent_ms += anyos_std::sys::uptime_ms().wrapping_sub(started) as u32;
+        #[cfg(feature = "host")]
+        if std::env::var_os("LIBWEBVIEW_TIMING").is_some() {
+            std::eprintln!("[webview] layout for script: {} ms, {} in this turn", anyos_std::sys::uptime_ms().wrapping_sub(started), self.forced.spent_ms);
+        }
     }
 
     fn apply_queued(&mut self, dom: &mut Dom) {

@@ -634,7 +634,7 @@ pub fn make_window(
     // Observer stubs.
     obj.set(
         String::from("ResizeObserver"),
-        native_ctor_fn("ResizeObserver", win_resize_observer_ctor),
+        native_ctor_fn("ResizeObserver", super::resize::constructor),
     );
     obj.set(
         String::from("MutationObserver"),
@@ -1716,14 +1716,17 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
     if obj.get("display").is_undefined() {
         let display = get_bridge(vm).and_then(|bridge| {
-            let id = bridge.resolve_node_id(node_id)?;
+            let id = bridge.geometry_id(node_id)?;
             use crate::style::Display;
             let geometry = &bridge.geometry;
             let mut display = geometry.displays.get(id).copied()?;
-            let mut parent = bridge.dom().nodes[id].parent;
-            while let Some(above) = parent.filter(|&above| geometry.displays.get(above) == Some(&Display::Contents)) {
-                parent = bridge.dom().nodes[above].parent;
-            }
+            let parent = bridge.with_layout_dom(|dom| {
+                let mut parent = dom.nodes.get(id)?.parent;
+                while let Some(above) = parent.filter(|&above| geometry.displays.get(above) == Some(&Display::Contents)) {
+                    parent = dom.nodes[above].parent;
+                }
+                Some(parent)
+            })?;
             let item = parent.and_then(|parent| geometry.displays.get(parent)).is_some_and(|parent| {
                 matches!(parent, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
             });
@@ -1999,63 +2002,6 @@ fn current_viewport(vm: &mut Vm) -> (u32, u32) {
         _ => 768,
     };
     (vw, vh)
-}
-
-fn win_resize_observer_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let callback = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let obs = JsValue::new_object();
-    obs.set_property(String::from("__callback"), callback);
-    obs.set_property(
-        String::from("observe"),
-        native_fn("observe", win_resize_observer_observe),
-    );
-    obs.set_property(String::from("unobserve"), native_fn("unobserve", win_noop));
-    obs.set_property(
-        String::from("disconnect"),
-        native_fn("disconnect", win_noop),
-    );
-    obs
-}
-
-fn win_resize_observer_observe(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    // Defer the initial measurement until the current script's DOM changes
-    // have been applied. Synchronous delivery measures detached children.
-    let observer = vm.current_this.clone();
-    if let (Some(target), Some(bridge)) = (args.first(), get_bridge(vm)) {
-        let id = bridge.next_timer_id;
-        bridge.next_timer_id += 1;
-        super::push_pending_timer(&mut bridge.timers, super::PendingTimer {
-            id,
-            callback: native_fn("deliverResize", win_resize_observer_deliver),
-            this_arg: observer,
-            args: alloc::vec![target.clone()],
-            delay_ms: 0,
-            elapsed_ms: 0,
-            repeat: false,
-            kind: crate::js::TimerKind::Ordinary,
-        });
-    }
-    JsValue::Undefined
-}
-
-fn win_resize_observer_deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let target = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let callback = vm.current_this.get_property("__callback");
-    if callback.is_function() {
-        let rect = target.get_property("getBoundingClientRect");
-        let content_rect = if rect.is_function() {
-            vm.call_value(&rect, &[], target.clone())
-        } else {
-            make_dom_rect(0.0, 0.0, 0.0, 0.0)
-        };
-        let entry = JsValue::new_object();
-        entry.set_property(String::from("target"), target);
-        entry.set_property(String::from("contentRect"), content_rect);
-        let entries = make_array(vec![entry]);
-        let observer = vm.current_this.clone();
-        vm.call_value(&callback, &[entries, observer], JsValue::Undefined);
-    }
-    JsValue::Undefined
 }
 
 pub(super) fn make_dom_rect(x: f64, y: f64, width: f64, height: f64) -> JsValue {

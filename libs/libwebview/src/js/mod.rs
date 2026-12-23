@@ -14,7 +14,7 @@ mod node_iterator;
 mod tree_walker;
 mod element;
 mod computed;
-mod forced;
+pub(crate) mod forced;
 mod measurement;
 mod realm;
 mod mutation_observer;
@@ -41,6 +41,7 @@ pub mod event_source;
 pub use event_source::PendingEventSourceConnect;
 mod window;
 mod intersection;
+mod resize;
 mod xhr;
 mod xhr_async;
 pub use xhr_async::XhrJob;
@@ -703,6 +704,7 @@ struct DomBridge {
     geometry: Arc<Geometry>,
     measurement: measurement::PendingLayout,
     forced: forced::Turn,
+    completed_animations: Vec<(NodeId, String, Vec<Declaration>)>,
     sheet_cache: Option<(usize, Vec<i64>)>,
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
@@ -1747,6 +1749,7 @@ pub struct JsRuntime {
     layout_owner: Option<forced::Owner>,
     layout_copy: forced::Slot,
     pub(super) layout_stale: bool,
+    commits: u64,
     pub(super) mouse_pointer: Rc<Cell<MousePointer>>,
     media: Rc<RefCell<media::Queue>>,
     history: Rc<RefCell<History>>,
@@ -2010,19 +2013,38 @@ impl JsRuntime {
         control.delete_property(&element::reflected_storage_name("value"));
     }
 
+    /// The last layout no longer describes the document.
+    pub(crate) fn document_changed(&mut self) {
+        self.commits += 1;
+        self.layout_stale = true;
+    }
+
+    /// Let scripts of the page read styles and sizes that include their own
+    /// changes. A frame has its page at hand.
+    pub(crate) fn offer_layout(&mut self, page: forced::Page, incomplete: bool) {
+        self.layout_owner = Some(forced::Owner::Page(Arc::new(page)));
+        self.layout_stale |= incomplete;
+    }
+
+    pub(crate) fn lays_out_frame(&self) -> bool {
+        matches!(self.layout_owner, Some(forced::Owner::Frame(_)))
+    }
+
     /// Keep a compact geometry snapshot with the JS worker. Layout trees are
     /// owned by the UI and can be replaced while a script is running.
     fn forced_turn(&self) -> forced::Turn {
         forced::Turn {
-            owner: self.layout_owner,
+            owner: self.layout_owner.clone(),
             slot: self.layout_copy.clone(),
             stale: self.layout_stale,
+            commit: self.commits,
             ..Default::default()
         }
     }
 
     pub(crate) fn update_geometry(&mut self, root: &crate::LayoutBox, dom: &Dom, styles: &[crate::style::ComputedStyle], variables: &[crate::style::Variables], css: Option<Arc<crate::style::PreparedStylesheets>>) {
         self.measurement_css = css;
+        self.layout_stale = false;
         self.intersections.borrow_mut().invalidate();
         let snapshot = Arc::make_mut(&mut self.geometry);
         snapshot.displays.clear();
@@ -2095,6 +2117,7 @@ impl JsRuntime {
             layout_owner: None,
             layout_copy: Default::default(),
             layout_stale: false,
+            commits: 0,
             mouse_pointer: Rc::default(),
             media: Rc::default(),
             history: Rc::default(),
@@ -2430,7 +2453,8 @@ impl JsRuntime {
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
             measurement: measurement::PendingLayout::new(self),
-forced: self.forced_turn(),
+            forced: self.forced_turn(),
+            completed_animations: self.completed_animations.clone(),
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
@@ -3180,7 +3204,8 @@ forced: self.forced_turn(),
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
             measurement: measurement::PendingLayout::new(self),
-forced: self.forced_turn(),
+            forced: self.forced_turn(),
+            completed_animations: self.completed_animations.clone(),
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
@@ -3263,6 +3288,8 @@ forced: self.forced_turn(),
         self.next_virtual_id = -1;
         self.real_node_ids.clear();
         self.geometry = Arc::new(Geometry::default());
+        self.document_changed();
+        self.layout_copy = Default::default();
         self.measurement_css = None;
         self.mouse_pointer.set(MousePointer::default());
         self.canvases.borrow_mut().clear();
@@ -3550,6 +3577,7 @@ forced: self.forced_turn(),
     /// Apply recorded mutations to the real DOM.
     /// Returns a map from virtual_id → real NodeId for newly created elements.
     pub fn apply_mutations(&mut self, dom: &mut Dom) -> BTreeMap<i64, usize> {
+        self.document_changed();
         let mutations = core::mem::take(&mut self.mutations);
         let host_side_effects: Vec<DomMutation> = mutations
             .iter()
@@ -4014,7 +4042,8 @@ forced: self.forced_turn(),
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
             measurement: measurement::PendingLayout::new(self),
-forced: self.forced_turn(),
+            forced: self.forced_turn(),
+            completed_animations: self.completed_animations.clone(),
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
@@ -4255,7 +4284,8 @@ forced: self.forced_turn(),
             real_node_ids: core::mem::take(&mut self.real_node_ids),
             geometry: self.geometry.clone(),
             measurement: measurement::PendingLayout::new(self),
-forced: self.forced_turn(),
+            forced: self.forced_turn(),
+            completed_animations: self.completed_animations.clone(),
             sheet_cache: None,
             mouse_pointer: self.mouse_pointer.clone(),
             media: self.media.clone(),
@@ -4546,7 +4576,8 @@ forced: self.forced_turn(),
                     real_node_ids: core::mem::take(&mut self.real_node_ids),
                     geometry: self.geometry.clone(),
                     measurement: measurement::PendingLayout::new(self),
-forced: self.forced_turn(),
+            forced: self.forced_turn(),
+            completed_animations: self.completed_animations.clone(),
                     sheet_cache: None,
                     mouse_pointer: self.mouse_pointer.clone(),
                     media: self.media.clone(),

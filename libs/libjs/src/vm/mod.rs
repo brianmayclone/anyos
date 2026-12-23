@@ -2427,6 +2427,10 @@ impl Vm {
                         JsValue::BigInt(bi.neg().into()).push_to(&mut self.stack);
                         continue;
                     }
+                    if let (Op::BitNot, JsValue::BigInt(bi)) = (&op, &a) {
+                        JsValue::BigInt(bi.neg().sub(&JsBigInt::from_i64(1)).into()).push_to(&mut self.stack);
+                        continue;
+                    }
                     let n = native_array::to_number_vm(self, &a);
                     if let Some(exc) = self.pending_exception.take() {
                         if !self.handle_exception(exc) { return JsValue::Undefined; }

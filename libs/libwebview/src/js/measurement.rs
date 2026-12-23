@@ -65,7 +65,7 @@ impl DomBridge {
     /// last layout.
     pub(super) fn new_style(&mut self, node: i64) -> Option<&NewStyle> {
         let key = self.resolve_node_id(node).map_or(node, |id| id as i64);
-        if key >= 0 && self.geometry.controls.len() > key as usize {
+        if self.geometry_id(node).is_some_and(|id| id < self.geometry.controls.len()) {
             return None;
         }
         self.pending_size(node);

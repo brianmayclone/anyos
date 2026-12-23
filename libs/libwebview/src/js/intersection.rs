@@ -13,6 +13,8 @@ pub(super) struct Observers {
     groups: Vec<Group>,
     scroll: i32,
     pub(super) dirty: bool,
+    /// Resize observers look at the same layouts.
+    pub(super) sizes: Vec<super::resize::Group>,
 }
 
 struct Group {
@@ -29,7 +31,7 @@ struct Target {
 
 impl Observers {
     pub(super) fn invalidate(&mut self) {
-        self.dirty = !self.groups.is_empty();
+        self.dirty = !self.groups.is_empty() || !self.sizes.is_empty();
     }
 }
 
@@ -183,6 +185,7 @@ pub(super) fn sample(vm: &mut Vm, viewport: [u32; 2], time: u64) -> JsValue {
     };
     let mut state = bridge.intersections.borrow_mut();
     state.dirty = false;
+    let resized = super::resize::collect(&mut state.sizes, bridge);
     let scroll = state.scroll;
     let rect = |element: &JsValue| {
         let id = bridge.resolve_node_id(extract_node_id_pub(element))?;
@@ -194,7 +197,7 @@ pub(super) fn sample(vm: &mut Vm, viewport: [u32; 2], time: u64) -> JsValue {
         };
         Some((x as f64, y as f64 - offset as f64, w as f64, h as f64))
     };
-    let mut callbacks = Vec::new();
+    let mut callbacks = resized;
     for group in &mut state.groups {
         let root = group.observer.get_property("root");
         let bounds = if root.is_nullish() {
