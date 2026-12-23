@@ -61,7 +61,7 @@ OSStatus AudioDeviceSetProperty(UInt32 d, const Stamp *t, UInt32 c, Boolean i, U
 typedef OSStatus (*Proc)(UInt32, const Stamp *, const Buffers *, const Stamp *, Buffers *, const Stamp *, void *); typedef struct { UInt32 magic; Proc call; void *x; Player player; } Work;
 static OSStatus make(Proc f, void *x, void **out) {
   if (!f || !out) return -50; *out = NULL; if (!present()) return NO_DEVICE; Work *w = calloc(1, sizeof *w); w->magic = 'work'; w->call = f; w->x = x; w->player.format = floats(RATE, 2, false); atomic_store(&w->player.volume, 1);
-  w->player.pull = Block_copy(^OSStatus(UInt32 *flags, const Stamp *when, UInt32 n, Buffers *b) { Stamp now = *when; now.host = mach_absolute_time(); Buffers none = {0}; return w->call(DEVICE, &now, &none, &now, b, when, w->x); }); *out = w; return 0;
+  w->player.pull = Block_copy(^OSStatus(UInt32 *flags, const Stamp *when, UInt32 n, Buffers *b) { /* A thread that was held up must not report a sound for the past. */ Stamp now = *when; UInt64 t = mach_absolute_time(); if (t < now.host) now.host = t; Buffers none = {0}; return w->call(DEVICE, &now, &none, &now, b, when, w->x); }); *out = w; return 0;
 }
 #define WORK(p) Work *w = p; if (d != DEVICE || !w || w->magic != 'work') return NO_OBJECT;
 OSStatus AudioDeviceCreateIOProcID(UInt32 d, Proc f, void *x, void **out) { return d == DEVICE ? make(f, x, out) : NO_OBJECT; } OSStatus AudioDeviceDestroyIOProcID(UInt32 d, void *p) { WORK(p) if (atomic_load(&w->player.running)) atomic_fetch_sub(&playing, 1); player_stop(&w->player); if (w->player.joined) pthread_detach(w->player.thread); else { Block_release(w->player.pull); w->magic = 0; free(w); } return 0; }
