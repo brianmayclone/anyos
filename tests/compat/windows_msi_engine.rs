@@ -112,8 +112,13 @@ mod automation_abi;
 // Host fixture for the generated WXE DLL. The production resolver verifies
 // the architecture and file format of the replacement as well.
 mod rootfs {
+    pub fn generated_runtime(path: &str) -> bool {
+        path.eq_ignore_ascii_case("Windows/System32/vcruntime140.dll")
+    }
+
     pub fn redistributable_fallback(path: &str, data: &[u8]) -> Option<Vec<u8>> {
-        (path == "Windows/System32/runtime.dll" && data == b"native")
+        (path == "Windows/System32/runtime.dll" && data == b"native"
+            || generated_runtime(path) && data.starts_with(b"MZ"))
             .then(|| b"generated".to_vec())
     }
 }

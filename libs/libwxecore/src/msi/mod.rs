@@ -757,6 +757,10 @@ fn plan_with<T: Content>(
                     | "!InitializationSequence" | "!SxsMsmGenComponents"
                     // Dependencies of merged modules and hints for file protection.
                     | "!ModuleDependency" | "!MsiSFCBypass"
+                    // Read by the dependency check of a removal only.
+                    | "!WixDependencyProvider"
+                    // Costing evaluates these rows.
+                    | "!LaunchCondition"
                     | "!Dialog" | "!EventMapping" | "!RadioButton" | "!TextStyle" | "!UIText"
                     | "!CreateFolder"
                     | "!ServiceInstall"
@@ -807,7 +811,8 @@ fn plan_with<T: Content>(
     };
     let name = prop("ProductName")?;
     let code = prop("ProductCode")?;
-    if !safe(name) || !product_code(code) {
+    // The name is only shown, never part of a path.
+    if name.is_empty() || name.len() > 255 || name.chars().any(char::is_control) || !product_code(code) {
         return None;
     }
     let preview = sequence::cost(db, options, true)?;
@@ -893,8 +898,8 @@ fn plan_with<T: Content>(
             "UnregisterClassInfo" if !install => unregister_class = true,
             "RegisterProgIdInfo" if install => register_progid = true,
             "UnregisterProgIdInfo" if !install => unregister_progid = true,
-            // A nonempty LaunchCondition table already fails preflight. The caller
-            // has looked for the products of an Upgrade table.
+            // Costing has evaluated the LaunchCondition table. The caller has
+            // looked for the products of an Upgrade table.
             "FindRelatedProducts" | "LaunchConditions" if !finalized => {}
             "FindRelatedProducts" if !install => {}
             "CostInitialize" | "FileCost" | "ValidateProductID" | "InstallValidate"
@@ -1208,13 +1213,20 @@ fn plan_with<T: Content>(
         }
         value => value,
     };
+    // Registry rows may also name the properties that identify the product.
+    let mut names = directories.clone();
+    for key in ["ProductName", "ProductCode", "ProductVersion", "Manufacturer"] {
+        if let Some(value) = prop(key) {
+            names.entry(key).or_insert_with(|| value.into());
+        }
+    }
     let mut registry = registry::plan(
         db,
         &pool,
         &options.rows,
         all_users,
         &paths,
-        &directories,
+        &names,
         &component_dirs,
         &installed,
         &selection,

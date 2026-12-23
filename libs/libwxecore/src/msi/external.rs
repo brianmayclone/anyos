@@ -36,6 +36,8 @@ pub(crate) trait Files {
     fn create(&self, id: &str, path: &str) -> Result<(), &'static str>;
     fn matches(&self, id: &str, path: &str) -> bool;
     fn hash(&self, id: &str) -> Option<[u8; 16]>;
+    /// The whole file, checked like a created one.
+    fn load(&self, id: &str) -> Option<Vec<u8>>;
     fn manifest(&self) -> Vec<u8>;
 }
 
@@ -485,6 +487,27 @@ impl<S: Source> Files for Payload<S> {
 
     fn hash(&self, id: &str) -> Option<[u8; 16]> {
         self.items.get(id)?.hash
+    }
+
+    fn load(&self, id: &str) -> Option<Vec<u8>> {
+        let item = self.items.get(id)?;
+        let mut data = Vec::with_capacity(item.len);
+        self.extract(id, |chunk| {
+            data.extend_from_slice(chunk);
+            Some(())
+        })?;
+        if data.len() != item.len {
+            return None;
+        }
+        if let Some(expected) = item.hash {
+            let mut md5 = Md5::new();
+            md5.update(&data);
+            matches_file_hash(item.len, md5.finish(), expected).then_some(())?;
+        }
+        let mut hash = Sha256::new();
+        hash.update(&data);
+        self.digests.borrow_mut().insert(id.into(), hash.finalize());
+        Some(data)
     }
 
     fn manifest(&self) -> Vec<u8> {

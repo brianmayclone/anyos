@@ -1321,7 +1321,9 @@ static long delete_subkey(Handle h, const Unit *name, unsigned view, int tree) {
     int keep = !name;
     if (parent.package || parent.system || (keep && root_id(h)))
         return DENIED;
-    unsigned required = tree ? (0x10000 | ACCESS_QUERY | ACCESS_ENUMERATE) : ACCESS_CREATE;
+    // The rights of the parent handle do not matter for a single key. The key
+    // itself is opened for deletion below.
+    unsigned required = tree ? (0x10000 | ACCESS_QUERY | ACCESS_ENUMERATE) : 0;
     if ((parent.access & required) != required)
         return DENIED;
     unsigned uid;

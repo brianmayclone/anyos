@@ -334,6 +334,7 @@ pub(super) fn apply_inputs_phased(
     let mut changed_dirs = Vec::new();
     let mut ownership = vec![1u8; folders.len()];
     let mut files = files.to_vec();
+    let mut images = BTreeMap::new();
     let mut defaults = BTreeMap::new();
     if let (Some(cache), Some(owner)) = (cache, owner_name.as_ref()) {
         let private = format!("{dir}/{cache}");
@@ -364,6 +365,29 @@ pub(super) fn apply_inputs_phased(
                 return Err(CHANGED);
             }
             ownership = saved;
+        }
+        // A file that takes the place of a generated DLL is handled in memory,
+        // so that both directions can be undone.
+        for &(name, data) in &files {
+            let Input::External { id, files: store, .. } = data else { continue };
+            if !crate::rootfs::generated_runtime(name) {
+                continue;
+            }
+            let bytes = if existing {
+                let path = format!("{dir}/{name}");
+                if !data.matches(&path) {
+                    return Err(CHANGED);
+                }
+                read(&path, 4 * 1024 * 1024).ok_or(CHANGED)?
+            } else {
+                store.load(id).ok_or(IO)?
+            };
+            images.insert(name.as_str(), bytes);
+        }
+        for (name, data) in &mut files {
+            if let Some(bytes) = images.get(name.as_str()) {
+                *data = Input::Memory(bytes);
+            }
         }
         for &(name, data) in &files {
             let Input::Memory(data) = data else { continue };

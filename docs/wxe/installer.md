@@ -332,6 +332,33 @@ A Visual C++ redistributable can replace the generated x64
 WXE fallback. Removal and rollback restore the generated image.
 A modified DLL fails verification before removal.
 
+The original `vc_redist.x64.exe` 14.42 runs in WXE with
+`/install /quiet /norestart`. It installs both of its packages into
+System32, reports success, repeats without changes and removes everything
+again with `/uninstall`. This needs the following rules:
+
+- `LaunchCondition` rows and actions of type 19 are evaluated. If one of
+  them refuses, the installation ends with 1603 before any file changes.
+- A DLL action is accepted without a host if its condition can only be true
+  during a removal. WXE does not run it then, so WiX packages do not warn
+  about products that still depend on them.
+- Registry rows can refer to `[ProductName]`, `[ProductCode]`,
+  `[ProductVersion]` and `[Manufacturer]`. Rows named `-` are skipped. They
+  name a key to delete on removal, and WXE leaves that key alone.
+- If a value already exists with the same content, WXE counts another owner
+  under `Software\Microsoft\Windows\CurrentVersion\Installer\WxeSharedValues`.
+  Only the last removal deletes the value. A different value still stops
+  the installation.
+- `MsiSourceListAddSourceExW` checks its arguments and succeeds for an
+  installed product. The kept package makes another source unnecessary.
+
+Two products that install the same file to the same place are not supported
+yet. The second one stops before it changes anything.
+
+To repeat the host test, set `WXE_MEDIA_RUNTIME=1` in addition to the
+variables named in `tests/compat/windows_msi_media.rs`. The test then starts
+with a generated runtime and checks that removal restores it.
+
 The [multiple-feature fixture](../../tests/compat/windows_msi_features.wxs)
 uses `hello.txt`, `second.txt` and `shared.txt`. Place its compiled MSI at
 `C:\multi.msi`. Build the PE64 probe with

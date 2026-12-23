@@ -215,7 +215,11 @@ pub(super) fn plan(
         if !active {
             continue;
         }
-        let mut key = String::from(key);
+        // "-" names a key that only a removal deletes.
+        if name == "-" && no_value {
+            continue;
+        }
+        let mut key = expand(key, files, directories, components)?;
         let key_only = name == "+" && no_value;
         if root == -1 || root == 0 {
             if root == 0 {

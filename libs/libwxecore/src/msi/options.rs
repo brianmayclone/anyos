@@ -158,6 +158,8 @@ impl Options {
                 }
                 "REMOVE" if remove => value.eq_ignore_ascii_case("ALL"),
                 "REINSTALL" => false,
+                // A selection of features contradicts a complete removal.
+                "ADDLOCAL" | "INSTALLLEVEL" if remove => false,
                 // The planner validates all other Directory identifiers once
                 // the package is available.
                 "TARGETDIR" | "INSTALLDIR" if !remove => {
@@ -173,8 +175,8 @@ impl Options {
                 // A public property is package data for conditions and
                 // callbacks. Installers forward their complete session, so
                 // the value is free. It is never a command or host path.
-                _ if !remove || matches!(value.as_str(), "0" | "1") => true,
-                _ => return Some("other"),
+                // Removal replays the stored selection and reads none of them.
+                _ => true,
             };
             if !valid {
                 return Some(match key.as_str() {
@@ -201,7 +203,8 @@ mod tests {
             )).unwrap();
             assert_eq!(o.validate_install(false), Ok(()));
             assert_eq!(o.get("SETUPEXEDIR"), Some(dir));
-            assert!(o.validate_install(true).is_err());
+            // Removal reads none of these properties.
+            assert_eq!(o.validate_install(true), Ok(()));
         }
         for dir in [
             "C:relative",
@@ -225,7 +228,7 @@ mod tests {
         assert!(bad
             .rejections(false)
             .eq(["ADVERTISE", "TRANSFORMS"]));
-        assert!(bad.rejections(true).any(|key| key == "other"));
+        assert!(bad.rejections(true).eq(["ADVERTISE", "TRANSFORMS"]));
     }
 
     #[test]

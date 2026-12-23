@@ -164,6 +164,13 @@ fn external_media_round_trip() {
     }
     std::os::unix::fs::symlink(package.parent().unwrap(), root.join("Setup")).unwrap();
     fs::DRIVE.with(|drive| *drive.borrow_mut() = root.to_str().unwrap().into());
+    // The generated runtime that a redistributable package replaces.
+    if std::env::var_os("WXE_MEDIA_RUNTIME").is_some() {
+        std::fs::create_dir_all(root.join("Windows/System32")).unwrap();
+        std::fs::write(root.join("Windows/System32/vcruntime140.dll"), b"generated").unwrap();
+    }
+    let content = |root: &std::path::Path| std::fs::read(root.join("Windows/System32/vcruntime140.dll")).ok();
+    let original = content(&root);
     let bytes = std::fs::read(&package).unwrap();
     let before = tree(&root);
     let time = std::time::Instant::now();
@@ -194,6 +201,7 @@ fn external_media_round_trip() {
     let status = exchange(2, code, "");
     report("remove", status);
     assert_eq!((status, tree(&root)), (0, before));
+    assert_eq!(content(&root), original);
     assert!(REGISTRY.with(|registry| registry.borrow().is_empty()));
     std::fs::remove_dir_all(root).unwrap();
 }

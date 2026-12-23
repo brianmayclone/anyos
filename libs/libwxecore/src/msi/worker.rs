@@ -979,6 +979,10 @@ fn prepare(
     }
     related(db, op, drive)?;
     options.unrelated = true;
+    if op == 1 && super::sequence::with_options(db, &options).is_some_and(|p| p.refused) {
+        fs::write(2, b"[wxe-msi] the package refuses to install in this state\n");
+        return Err(FAILED);
+    }
     if op == 1 && !options.values.is_empty() {
         let selection = super::sequence::with_options(db, &options).ok_or(BAD_PACKAGE)?;
         for key in ["ADDLOCAL", "ADVERTISE"] {

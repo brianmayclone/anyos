@@ -79,6 +79,15 @@ fn public_inputs<'a>(expr: &'a str, props: &mut Props<'a>) {
     }
 }
 
+/// Values of absent properties while a product is not installed.
+fn absent_inputs<'a>(expr: &'a str, props: &mut Props<'a>) {
+    for key in FRESH {
+        props.entry(key).or_insert(Cow::Borrowed(""));
+    }
+    props.entry("ProductState").or_insert(Cow::Borrowed("-1"));
+    public_inputs(expr, props);
+}
+
 fn atom(s: &str, props: &Props) -> Option<bool> {
     if let Ok(n) = s.parse::<i32>() {
         return Some(n != 0);
@@ -216,8 +225,8 @@ fn expr(s: &str, props: &Props, depth: usize) -> Option<bool> {
         }
         return Some(if or { a? || b? } else { a? && b? });
     }
-    if s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("NOT ")) {
-        return expr(&s[4..], props, depth + 1).map(|v| !v);
+    if s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("NOT ") || p.eq_ignore_ascii_case("NOT(")) {
+        return expr(&s[3..], props, depth + 1).map(|v| !v);
     }
     atom(s, props)
 }
@@ -510,6 +519,8 @@ pub struct Preview<'a> {
     pub(super) assignments: folders::Aliases<'a>,
     pub(super) overrides: folders::Overrides<'a>,
     pub(super) handled_actions: Vec<&'a str>,
+    /// A launch condition or an error action stops the installation.
+    pub(super) refused: bool,
     pub actions: usize,
     pub custom_actions: usize,
     pub(super) advertised: Vec<&'a str>,
@@ -603,6 +614,13 @@ fn cost_for_user<'a>(
     // A fresh install has no removal selection, including in packages
     // whose feature levels test REMOVE~<>"ALL" during CostFinalize.
     props.entry("REMOVE").or_insert(Cow::Borrowed(""));
+    // DLL actions that a first installation never reaches, such as the check
+    // of dependent products before a removal.
+    let dormant = |name: &str| {
+        actions.iter().any(|a| {
+            a.name == name && fresh_condition(db, &pool, a.condition) == Some(false)
+        })
+    };
     let mut custom = BTreeMap::new();
     if let Some(table) = db.get("!CustomAction") {
         let width = super::action_width(db, &pool)?;
@@ -623,8 +641,8 @@ fn cost_for_user<'a>(
             // used exclusively by the UI sequence does not run here.
             if strict
                 && actions.iter().any(|a| a.name == name)
-                && ((!matches!(ty, 35 | 51)
-                    && !(matches!(ty, 1 | 193 | 257) && options.immediate)
+                && ((!matches!(ty, 19 | 35 | 51)
+                    && !(matches!(ty, 1 | 193 | 257) && (options.immediate || dormant(name)))
                     && !super::resources::empty_scheduler(db, name, ty, source, target)
                     && !(options.deferred && super::deferred::supported(ty)))
                     || (width == 12 && super::long(table, 8 * rows + r * 4)? != 0))
@@ -640,6 +658,17 @@ fn cost_for_user<'a>(
     let mut assignments = folders::Aliases::new();
     let mut handled_actions = Vec::new();
     let mut searched = false;
+    let mut refused = false;
+    if options.unrelated {
+        // The caller found no related product, so none of these is set.
+        if let Some(table) = db.get("!Upgrade") {
+            let rows = table.len() / 16;
+            for r in 0..rows {
+                let key = *pool.get(word(table, 14 * rows + 2 * r)?)?;
+                props.entry(key).or_insert(Cow::Borrowed(""));
+            }
+        }
+    }
     for action in &actions {
         if action.order <= 0 {
             continue;
@@ -664,10 +693,41 @@ fn cost_for_user<'a>(
             }
             continue;
         }
+        if action.name == "LaunchConditions" && !options.replay {
+            let table = db.get("!LaunchCondition").map_or(&[][..], |t| &t[..]);
+            for r in 0..table.len() / 4 {
+                let text = *pool.get(word(table, 2 * r)?)?;
+                let mut input = props.clone();
+                absent_inputs(text, &mut input);
+                match condition(text, &input) {
+                    Some(true) => (),
+                    Some(false) => refused = true,
+                    None if strict => return None,
+                    None => (),
+                }
+            }
+            continue;
+        }
         let Some(&(ty, key, value)) = custom.get(action.name) else {
             continue;
         };
-        if matches!(ty, 1 | 193 | 257) && options.immediate {
+        if ty == 19 {
+            // Display a message and end the installation. Removal and
+            // recovery replay a session that has already passed this point.
+            if !options.replay {
+                let mut input = props.clone();
+                absent_inputs(action.condition, &mut input);
+                match condition(action.condition, &input) {
+                    Some(false) => (),
+                    Some(true) => refused = true,
+                    None if strict => return None,
+                    None => (),
+                }
+            }
+            handled_actions.push(action.name);
+            continue;
+        }
+        if matches!(ty, 1 | 193 | 257) && (options.immediate || dormant(action.name)) {
             handled_actions.push(action.name);
             continue;
         }
@@ -751,6 +811,9 @@ fn cost_for_user<'a>(
         }
         handled_actions.push(action.name);
     }
+    if strict && refused {
+        return None;
+    }
     if strict && !searched && db.get("!AppSearch").is_some_and(|table| !table.is_empty()) {
         return None;
     }
@@ -826,6 +889,7 @@ fn cost_for_user<'a>(
         overrides,
         advertised,
         handled_actions,
+        refused,
         actions: actions.len(),
         custom_actions: custom.len(),
         features,
@@ -850,6 +914,9 @@ fn cost_for_user<'a>(
         || custom
             .values()
             .any(|(ty, _, _)| *ty == 35 || ((!strict || options.deferred) && ty & 1024 != 0))
+        // Late DLL actions are acceptable once proven inactive.
+        || (strict && actions.iter().skip_while(|s| s.name != "CostFinalize")
+            .any(|s| matches!(custom.get(s.name), Some((1 | 193 | 257, _, _)))))
     {
         let states = owners
             .iter()
@@ -1206,6 +1273,19 @@ mod tests {
         assert_eq!(condition(expr, &p), Some(true));
         public_inputs("$Component OR %ENV OR Private", &mut p);
         assert_eq!(condition("$Component OR %ENV OR Private", &p), None);
+    }
+
+    #[test]
+    fn negated_groups_and_state_of_a_new_product() {
+        let text = "NOT( (ADDEPLOY = 1 OR NOVSUI = 1 OR ADVERTISED =1 OR ProductState >= 1) )";
+        for (value, result) in [("1", false), ("", true)] {
+            let mut props = set([("NOVSUI", value)]);
+            absent_inputs(text, &mut props);
+            assert_eq!(condition(text, &props), Some(result));
+        }
+        let mut props = set([("VersionNT", "603")]);
+        absent_inputs("VersionNT >= 501", &mut props);
+        assert_eq!(condition("VersionNT >= 501", &props), Some(true));
     }
 
     #[test]

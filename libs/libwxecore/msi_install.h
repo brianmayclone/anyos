@@ -52,6 +52,41 @@ static int locate_path(unsigned fd, const Unit *path, int mode) {
            send_bytes(fd, (const Byte *)expanded, reply[2]);
 }
 
+// Several products may publish the same value, and one of them may have been
+// there before. Count the further claims, so that only the last removal
+// deletes the value.
+static int shared_value(uintptr_t root, unsigned view, const Unit *path, const Unit *name, int step) {
+    unsigned hash[2] = {0x811c9dc5, 0x1b873593};
+    const Unit *parts[2] = {path, name};
+    for (unsigned p = 0; p < 2; ++p)
+        for (const Unit *s = parts[p];; ++s) {
+            unsigned c = upper(*s);
+            hash[0] = (hash[0] ^ c) * 0x01000193;
+            hash[1] = (hash[1] + c) * 0x85ebca6b ^ hash[0] >> 7;
+            if (!*s)
+                break;
+        }
+    Unit id[17];
+    for (unsigned i = 0; i < 16; ++i)
+        id[i] = L"0123456789ABCDEF"[hash[i / 8] >> (28 - 4 * (i & 7)) & 15];
+    id[16] = 0;
+    static const Unit list[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\WxeSharedValues";
+    uintptr_t key;
+    unsigned type = 0, count = 0, size = sizeof count, access = 3 | view;
+    if (step > 0 ? RegCreateKeyExW(root, list, 0, NULL, 0, access, NULL, &key, NULL)
+                 : RegOpenKeyExW(root, list, 0, access, &key))
+        return 0;
+    if (RegQueryValueExW(key, id, NULL, &type, &count, &size) || type != 4 || size != sizeof count)
+        count = 0;
+    int ok = step > 0 || count;
+    if (ok) {
+        count += (unsigned)step;
+        ok = !(count ? RegSetValueExW(key, id, 0, 4, &count, sizeof count) : RegDeleteValueW(key, id));
+    }
+    RegCloseKey(key);
+    return ok;
+}
+
 static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     unsigned header[3];
     if (!read_bytes(read_fd, header, sizeof header))
@@ -102,15 +137,20 @@ static int registry_request(unsigned read_fd, unsigned write_fd, unsigned op) {
     } else if (!reply[0]) {
         reply[2] = MAX_REG_DATA;
         reply[0] = RegQueryValueExW(key, name, NULL, reply + 1, data, reply + 2);
-        // Never replace an existing value or delete a modified registration.
+        int matches = !reply[0] && reply[1] == change[0] && reply[2] == change[1];
+        for (unsigned i = 0; matches && i < reply[2]; ++i)
+            matches = data[i] == expected[i];
+        // Never replace a different value or delete a modified registration.
         if (op == REG_PUBLISH) {
-            reply[0] = reply[0] == 2 ? RegSetValueExW(key, name, 0, change[0], expected, change[1])
-                                     : 183;
+            if (reply[0] == 2)
+                reply[0] = RegSetValueExW(key, name, 0, change[0], expected, change[1]);
+            else
+                reply[0] = matches && shared_value(root, access & 0x300, path, name, 1) ? 0 : 183;
         } else if (op == REG_REMOVE) {
-            int matches = !reply[0] && reply[1] == change[0] && reply[2] == change[1];
-            for (unsigned i = 0; matches && i < reply[2]; ++i)
-                matches = data[i] == expected[i];
-            reply[0] = matches ? RegDeleteValueW(key, name) : 13;
+            if (!matches)
+                reply[0] = 13;
+            else if (!shared_value(root, access & 0x300, path, name, -1))
+                reply[0] = RegDeleteValueW(key, name);
         }
         RegCloseKey(key);
     }
