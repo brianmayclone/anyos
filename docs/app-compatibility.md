@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**169 app and platform combinations** · 89 Linux · 32 Windows · 46 Android · 2 macOS
+**175 app and platform combinations** · 89 Linux · 32 Windows · 50 Android · 4 macOS
 
 Reviewed 23 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -175,6 +175,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [Aegis 3.4.3](../tests/compat/store_axe.py) | Android · AXE | ✓ | ? | Opened an interactive empty vault. Session data disappears on exit. |
 | [Feudal Tactics 1.5.5](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Recruited units, conquered territory and played a turn against the AI. |
 | [Orbit](../tests/compat/axe_guest.py) | Android · AXE | ? | ✓ | Played the bundled APK, scored with pointer input and restored the window from the Dock. |
+| [Stratum 1.7.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. .NET for Android. Started and went through all its welcome pages. No account was added. |
 | [Disc Tracker 0.28.1](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. React Native. Showed the empty bag and its first dialog. Nothing was entered. |
 | [Flicky Bee 1.3](axe/graphics.md) | Android · AXE | ✓ | ✓ | ARM64. Godot with Vulkan. Installed as a package of several APKs, which was made from the original for this test. Opened the menu. The 3D level was played with the original APK. |
 | [GravityMark 1.90](axe/graphics.md) | Android · AXE | ? | ? | ARM64. Vulkan. Showed its menu. The benchmark is too heavy without a graphics processor. |
