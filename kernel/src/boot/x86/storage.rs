@@ -182,6 +182,7 @@ fn detect_and_register_root_partition(esp: Option<u64>, esp_id: Option<[u8; 16]>
     }
 
     blockdev::scan_and_register_partitions(0);
+    drivers::storage::add_sata_beside_nvme();
 
     if setup {
         return;
@@ -204,7 +205,27 @@ fn detect_and_register_root_partition(esp: Option<u64>, esp_id: Option<[u8; 16]>
         return;
     }
 
-    // Collect all data-carrying partitions on disk 0 in MBR order.
+    // An image written to a drive has the same partition IDs as every other
+    // copy, so only its position counts. The first drive comes first.
+    let boot_disk = esp
+        .and_then(|esp| {
+            devices
+                .iter()
+                .filter(|d| {
+                    d.part_type == PartitionType::GptEsp
+                        && d.start_lba == esp
+                        && devices.iter().any(|root| {
+                            root.disk_id == d.disk_id
+                                && root.part_type == PartitionType::GptBasicData
+                                && root.start_lba == d.start_lba + d.size_sectors
+                        })
+                })
+                .map(|d| d.disk_id)
+                .min()
+        })
+        .unwrap_or(0);
+
+    // Collect all data-carrying partitions on the boot disk in MBR order.
     //
     // Criteria:
     //  - Partition slot assigned (skips the whole-disk pseudo-entry).
@@ -218,7 +239,7 @@ fn detect_and_register_root_partition(esp: Option<u64>, esp_id: Option<[u8; 16]>
     // registration order.
     let mut data_parts: alloc::vec::Vec<&blockdev::BlockDevice> = devices
         .iter()
-        .filter(|d| d.disk_id == 0 && d.partition.is_some())
+        .filter(|d| d.disk_id == boot_disk && d.partition.is_some())
         .filter(|d| d.part_type != PartitionType::GptEsp)
         .collect();
     data_parts.sort_by_key(|d| d.partition.unwrap_or(0));
@@ -227,10 +248,10 @@ fn detect_and_register_root_partition(esp: Option<u64>, esp_id: Option<[u8; 16]>
     // adjacent volume before applying the older single/dual image heuristic.
     let mut private_root = false;
     if let Some(esp) = esp {
-        if let Some(boot) = devices.iter().find(|d| d.disk_id == 0
+        if let Some(boot) = devices.iter().find(|d| d.disk_id == boot_disk
             && d.part_type == PartitionType::GptEsp && d.start_lba == esp
             && d.size_sectors == 31 * 2048 && esp <= u32::MAX as u64
-            && fs::fat::esp::Esp::probe(0, esp as u32, d.size_sectors as u32).is_ok()) {
+            && fs::fat::esp::Esp::probe(boot_disk, esp as u32, d.size_sectors as u32).is_ok()) {
             let start = esp + boot.size_sectors;
             data_parts.retain(|d| d.start_lba == start && d.part_type == PartitionType::GptBasicData);
             assert!(data_parts.len() == 1, "Missing anyOS partition after installer ESP");
@@ -264,7 +285,7 @@ fn detect_and_register_root_partition(esp: Option<u64>, esp_id: Option<[u8; 16]>
     }
 
     for dev in &devices {
-        if dev.disk_id == 0 && dev.partition.is_some() {
+        if dev.disk_id == boot_disk && dev.partition.is_some() {
             serial_println!(
                 "  Partition sda{}: start_lba={} type={}",
                 dev.partition.unwrap() + 1,
@@ -340,7 +361,7 @@ fn detect_and_register_root_partition(esp: Option<u64>, esp_id: Option<[u8; 16]>
     };
     let extra_corefs = !private_root && !appended_corefs_sandbox
         && devices.iter().any(|d| {
-            d.disk_id == 0
+            d.disk_id == boot_disk
                 && d.partition.is_some()
                 && d.part_type == PartitionType::CoreFs
                 && Some(d.start_lba) != root_part_lba

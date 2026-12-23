@@ -14,7 +14,7 @@ static WATCH: AtomicU32 = AtomicU32::new(0);
 // Keep safely ejected ports suppressed even before the first worker poll.
 const EJECTED: u8 = u8::MAX;
 
-pub(super) fn next_disk_id() -> Option<u8> {
+pub(crate) fn next_disk_id() -> Option<u8> {
     // USB owns 12..25 and SD owns 10. Retired IDs stay reserved because
     // existing raw BlockDevice clones carry a disk number, not a generation.
     (1..12u8).find(|&n| {

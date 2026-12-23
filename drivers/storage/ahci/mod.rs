@@ -8,7 +8,7 @@ use crate::memory::address::{PhysAddr, VirtAddr};
 use crate::memory::physmap;
 use crate::memory::{physical, virtual_mem};
 use alloc::boxed::Box;
-use core::sync::atomic::{compiler_fence, fence, AtomicBool, AtomicU32, Ordering};
+use core::sync::atomic::{compiler_fence, fence, AtomicBool, AtomicU32, AtomicU8, Ordering};
 
 pub(crate) mod hotplug;
 mod media;
@@ -1599,9 +1599,19 @@ pub fn flush() -> bool {
     unsafe { issue_command(ahci, ATA_CMD_FLUSH_EXT, 0, 0, 0, 0, false) }
 }
 
+/// Number of the first SATA disk. Beside an NVMe drive it is not disk 0.
+pub(crate) static MAIN_DISK: AtomicU8 = AtomicU8::new(0);
+
+pub(crate) fn owns(disk_id: u8) -> bool {
+    let Some(ahci) = (unsafe { AHCI.as_ref() }) else { return false };
+    disk_id == MAIN_DISK.load(Ordering::Acquire)
+        || ahci.extra_disks.iter().flatten().any(|d| hotplug::bound(d.port, disk_id))
+        || unsafe { SECONDARY_AHCI.iter().flatten().any(|s| s.disk_id == disk_id) }
+}
+
 /// Flush the write cache for a specific AHCI-backed disk.
 pub fn flush_disk(disk_id: u8) -> bool {
-    if disk_id == 0 {
+    if disk_id == MAIN_DISK.load(Ordering::Acquire) {
         return flush();
     }
 
@@ -2209,7 +2219,9 @@ pub fn init_and_register(pci: &PciDevice) {
             }
 
             if extra_total_sectors != 0 {
-                hotplug::publish(extra_port, (1 + i) as u8, extra_total_sectors);
+                if let Some(disk) = hotplug::next_disk_id() {
+                    hotplug::publish(extra_port, disk, extra_total_sectors);
+                }
             }
         }
     }

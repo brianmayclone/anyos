@@ -108,6 +108,10 @@ struct NvmeCompletion {
 
 struct NvmeController {
     mmio_base: u64,
+    /// Number of the disk. The first drive is disk 0.
+    disk: u8,
+    /// Takes requests
+    alive: bool,
     /// Doorbell stride (in bytes). Read from CAP.DSTRD.
     doorbell_stride: u32,
     /// Admin SQ/CQ physical addresses
@@ -217,41 +221,52 @@ impl NvmeController {
 /// Tell the drive that its power goes. The caller holds the I/O lock, so no
 /// command is under way.
 pub(crate) fn stop() -> bool {
-    if !AVAILABLE.load(Ordering::Acquire) {
+    controllers().iter_mut().flatten().all(|ctrl| unsafe { power_down(ctrl) })
+}
+unsafe fn power_down(ctrl: &mut NvmeController) -> bool {
+    if !ctrl.alive {
         return true;
     }
-    let Some(ctrl) = (unsafe { (*(&raw mut CTRL)).as_mut() }) else { return true };
-    unsafe {
-        if !flush_once(ctrl) {
-            return false;
+    if !flush_once(ctrl) {
+        return false;
+    }
+    let cc = mmio_read32(ctrl.mmio_base, REG_CC);
+    mmio_write32(ctrl.mmio_base, REG_CC, cc & !(3 << 14) | 1 << 14);
+    let now = || crate::arch::x86::pit::elapsed_100ns() / 10_000;
+    let start = now();
+    while mmio_read32(ctrl.mmio_base, REG_CSTS) >> 2 & 3 != 2 {
+        if now() - start > 10_000 {
+            crate::serial_println!("NVMe: the drive did not confirm the shutdown");
+            break;
         }
-        let cc = mmio_read32(ctrl.mmio_base, REG_CC);
-        mmio_write32(ctrl.mmio_base, REG_CC, cc & !(3 << 14) | 1 << 14);
-        let now = || crate::arch::x86::pit::elapsed_100ns() / 10_000;
-        let start = now();
-        while mmio_read32(ctrl.mmio_base, REG_CSTS) >> 2 & 3 != 2 {
-            if now() - start > 10_000 {
-                crate::serial_println!("NVMe: the drive did not confirm the shutdown");
-                break;
-            }
-            core::hint::spin_loop();
-        }
+        core::hint::spin_loop();
     }
     true
 }
 pub(crate) fn start() {
-    if !AVAILABLE.load(Ordering::Acquire) {
-        return;
-    }
-    let Some(ctrl) = (unsafe { (*(&raw mut CTRL)).as_mut() }) else { return };
-    if !unsafe { ctrl.start() && ctrl.create_queues() } {
-        AVAILABLE.store(false, Ordering::Release);
-        crate::serial_println!("NVMe: the drive did not come back");
+    super::vmd::resume();
+    for ctrl in controllers().iter_mut().flatten().filter(|c| c.alive) {
+        ctrl.alive = unsafe { ctrl.start() && ctrl.create_queues() };
+        if !ctrl.alive {
+            crate::serial_println!("NVMe: the drive did not come back");
+        }
     }
 }
 
-static AVAILABLE: AtomicBool = AtomicBool::new(false);
-static mut CTRL: Option<NvmeController> = None;
+const MAX_CONTROLLERS: usize = 4;
+static mut CONTROLLERS: [Option<NvmeController>; MAX_CONTROLLERS] = [const { None }; MAX_CONTROLLERS];
+
+/// The caller holds the I/O lock, or runs during boot.
+fn controllers() -> &'static mut [Option<NvmeController>; MAX_CONTROLLERS] {
+    unsafe { &mut *(&raw mut CONTROLLERS) }
+}
+fn controller(disk: u8) -> Option<&'static mut NvmeController> {
+    controllers().iter_mut().flatten().find(|c| c.disk == disk)
+}
+/// An NVMe drive has this disk number.
+pub(crate) fn owns(disk: u8) -> bool {
+    controller(disk).is_some()
+}
 
 // Queue size (entries)
 const ADMIN_QUEUE_SIZE: u16 = 16;
@@ -447,12 +462,12 @@ unsafe fn io_wait_completion(ctrl: &mut NvmeController) -> Option<NvmeCompletion
     // The drive could still write to memory that its command names. Stop it
     // before the caller uses that memory again. After a fresh start it gets
     // the request once more.
-    AVAILABLE.store(false, Ordering::Release);
+    ctrl.alive = false;
     let secs = IO_TIMEOUT_MS / 1000;
     if !ctrl.retrying && ctrl.start() && ctrl.create_queues() {
         crate::serial_println!("NVMe: no answer for {} s, drive restarted", secs);
         ctrl.restarted = true;
-        AVAILABLE.store(true, Ordering::Release);
+        ctrl.alive = true;
         return None;
     }
     let config = mmio_read32(ctrl.mmio_base, REG_CC);
@@ -804,24 +819,18 @@ unsafe fn queued_direct_transfer(
 // ── Public API ──────────────────────────────────────
 
 /// Run a request, and once more if the drive had to be started again.
-fn with_retry(mut run: impl FnMut() -> bool) -> bool {
-    let mark = |retrying| {
-        if let Some(ctrl) = unsafe { (*(&raw mut CTRL)).as_mut() } {
-            ctrl.retrying = retrying;
-            return core::mem::take(&mut ctrl.restarted);
-        }
-        false
-    };
-    mark(false);
-    if run() {
+fn with_retry(disk: u8, mut run: impl FnMut(&mut NvmeController) -> bool) -> bool {
+    let Some(ctrl) = controller(disk).filter(|c| c.alive) else { return false };
+    (ctrl.restarted, ctrl.retrying) = (false, false);
+    if run(ctrl) {
         return true;
     }
-    if !mark(true) {
-        mark(false);
+    if !core::mem::take(&mut ctrl.restarted) {
         return false;
     }
-    let ok = run();
-    mark(false);
+    ctrl.retrying = true;
+    let ok = run(ctrl);
+    (ctrl.restarted, ctrl.retrying) = (false, false);
     ok
 }
 
@@ -835,31 +844,19 @@ unsafe fn flush_once(ctrl: &mut NvmeController) -> bool {
 
 /// Move written data from the memory of the drive to its flash. The caller
 /// holds the I/O lock.
-pub(crate) fn flush() -> bool {
-    if !AVAILABLE.load(Ordering::Acquire) {
-        return false;
-    }
-    let Some(ctrl) = (unsafe { (*(&raw mut CTRL)).as_mut() }) else { return false };
-    if !ctrl.volatile_cache {
-        return true;
-    }
-    with_retry(|| unsafe { flush_once(ctrl) })
+pub(crate) fn flush(disk: u8) -> bool {
+    with_retry(disk, |ctrl| !ctrl.volatile_cache || unsafe { flush_once(ctrl) })
 }
 
-/// Read sectors from NVMe namespace 1.
+/// Read sectors from the first drive.
 pub fn read_sectors(lba: u32, count: u32, buf: &mut [u8]) -> bool {
-    with_retry(|| read_once(lba, count, buf))
+    read_disk(0, lba, count, buf)
+}
+fn read_disk(disk: u8, lba: u32, count: u32, buf: &mut [u8]) -> bool {
+    with_retry(disk, |ctrl| read_once(ctrl, lba, count, buf))
 }
 
-fn read_once(lba: u32, count: u32, buf: &mut [u8]) -> bool {
-    if !AVAILABLE.load(Ordering::Relaxed) {
-        return false;
-    }
-
-    let ctrl = match unsafe { CTRL.as_mut() } {
-        Some(c) => c,
-        None => return false,
-    };
+fn read_once(ctrl: &mut NvmeController, lba: u32, count: u32, buf: &mut [u8]) -> bool {
     let total_bytes = count as usize * ctrl.sector_size as usize;
     if total_bytes > buf.len() {
         return false;
@@ -943,20 +940,15 @@ fn read_once(lba: u32, count: u32, buf: &mut [u8]) -> bool {
     true
 }
 
-/// Write sectors to NVMe namespace 1.
+/// Write sectors to the first drive.
 pub fn write_sectors(lba: u32, count: u32, buf: &[u8]) -> bool {
-    with_retry(|| write_once(lba, count, buf))
+    write_disk(0, lba, count, buf)
+}
+fn write_disk(disk: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
+    with_retry(disk, |ctrl| write_once(ctrl, lba, count, buf))
 }
 
-fn write_once(lba: u32, count: u32, buf: &[u8]) -> bool {
-    if !AVAILABLE.load(Ordering::Relaxed) {
-        return false;
-    }
-
-    let ctrl = match unsafe { CTRL.as_mut() } {
-        Some(c) => c,
-        None => return false,
-    };
+fn write_once(ctrl: &mut NvmeController, lba: u32, count: u32, buf: &[u8]) -> bool {
     let total_bytes = count as usize * ctrl.sector_size as usize;
     if total_bytes > buf.len() {
         return false;
@@ -1058,15 +1050,30 @@ pub fn init_and_register(pci: &PciDevice) {
     // Enable PCI bus mastering + memory
     let cmd = pci_config_read32(pci.bus, pci.device, pci.function, 0x04);
     pci_config_write32(pci.bus, pci.device, pci.function, 0x04, cmd | 0x06);
+    attach(mmio_phys);
+}
 
+/// Start the drive whose registers are at this address. The device decodes
+/// memory and may use it already.
+pub(super) fn attach(mmio_phys: u64) {
+    let Some(slot) = controllers().iter().position(Option::is_none) else {
+        crate::serial_println!("NVMe: too many drives");
+        return;
+    };
     // Map BAR0 MMIO
-    for i in 0..NVME_MMIO_PAGES {
-        let virt = VirtAddr::new(NVME_MMIO_VIRT + (i as u64) * 4096);
-        let phys = PhysAddr::new(mmio_phys + (i as u64) * 4096);
-        virtual_mem::map_page(virt, phys, 0x03);
-    }
-
-    let base = NVME_MMIO_VIRT;
+    let base = if slot == 0 {
+        for i in 0..NVME_MMIO_PAGES {
+            let virt = VirtAddr::new(NVME_MMIO_VIRT + (i as u64) * 4096);
+            let phys = PhysAddr::new(mmio_phys + (i as u64) * 4096);
+            virtual_mem::map_page(virt, phys, 0x03);
+        }
+        NVME_MMIO_VIRT
+    } else {
+        match virtual_mem::map_mmio(PhysAddr::new(mmio_phys), NVME_MMIO_PAGES) {
+            Some(base) => base.as_u64(),
+            None => return,
+        }
+    };
 
     // Read capabilities
     let cap = unsafe { mmio_read64(base, REG_CAP) };
@@ -1193,6 +1200,8 @@ pub fn init_and_register(pci: &PciDevice) {
 
     let mut ctrl = NvmeController {
         mmio_base: base,
+        disk: 0,
+        alive: true,
         doorbell_stride: dstrd as u32,
         asq_phys,
         acq_phys,
@@ -1334,18 +1343,25 @@ pub fn init_and_register(pci: &PciDevice) {
         IO_QUEUE_SIZE
     );
 
-    // Store controller and switch backend
-    unsafe {
-        CTRL = Some(ctrl);
+    if slot == 0 {
+        controllers()[0] = Some(ctrl);
+        super::set_backend_nvme();
+        crate::serial_verbose_println!("[OK] NVMe storage backend active");
+        return;
     }
-    AVAILABLE.store(true, Ordering::Release);
-    super::set_backend_nvme();
-    crate::serial_verbose_println!("[OK] NVMe storage backend active");
+    let Some(disk) = super::ahci::hotplug::next_disk_id() else {
+        crate::serial_println!("NVMe: no unused disk number");
+        return;
+    };
+    ctrl.disk = disk;
+    let (sectors, label) = (ctrl.ns1_sectors, ctrl.model);
+    controllers()[slot] = Some(ctrl);
+    super::add_disk(disk, sectors, label, super::blockdev::Transport::Nvme, false, read_disk, write_disk);
 }
 
 /// Called during boot, after controller selection and before asynchronous I/O.
 pub(super) fn geometry() -> Option<(u64, [u8; 40])> {
-    unsafe { CTRL.as_ref().map(|ctrl| (ctrl.ns1_sectors, ctrl.model)) }
+    controllers()[0].as_ref().map(|ctrl| (ctrl.ns1_sectors, ctrl.model))
 }
 
 /// Probe: initialize NVMe and return a HAL driver.

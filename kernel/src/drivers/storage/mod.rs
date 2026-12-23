@@ -9,6 +9,8 @@
 
 #[path = "../../../../drivers/storage/ahci/mod.rs"]
 pub mod ahci;
+#[path = "../../../../drivers/storage/vmd.rs"]
+pub(crate) mod vmd;
 pub mod async_io;
 pub mod ata;
 pub mod atapi;
@@ -97,6 +99,51 @@ fn register_io_handler(
     // A removable device may reuse an earlier disk ID. Drop cached sectors
     // and reject any read-ahead started before the handler changed.
     crate::fs::blockcache::invalidate_disk(disk_id);
+}
+
+/// Make a drive available beside the first one.
+fn add_disk(
+    disk_id: u8,
+    size_sectors: u64,
+    label: [u8; 40],
+    transport: blockdev::Transport,
+    own_lock: bool,
+    read_fn: fn(u8, u32, u32, &mut [u8]) -> bool,
+    write_fn: fn(u8, u32, u32, &[u8]) -> bool,
+) {
+    register_io_handler(disk_id, read_fn, write_fn, own_lock);
+    blockdev::register_device(blockdev::BlockDevice {
+        transport,
+        id: disk_id,
+        disk_id,
+        partition: None,
+        part_type: crate::fs::partition::PartitionType::Empty,
+        start_lba: 0,
+        size_sectors,
+        label,
+    });
+    blockdev::scan_and_register_partitions(disk_id);
+    crate::serial_println!("Storage: disk {} has {} MiB", disk_id, size_sectors / 2048);
+}
+
+/// An NVMe drive is always the first disk. Without this, a SATA disk in the
+/// same computer would have no number. Runs once, after all controllers.
+pub(crate) fn add_sata_beside_nvme() {
+    let sectors = ahci::disk_total_sectors();
+    if unsafe { BACKEND } != StorageBackend::Nvme || sectors == 0 {
+        return;
+    }
+    let Some(disk) = ahci::hotplug::next_disk_id() else { return };
+    ahci::MAIN_DISK.store(disk, Ordering::Release);
+    add_disk(
+        disk,
+        sectors,
+        ahci::disk_model(),
+        blockdev::Transport::Sata,
+        true,
+        |_, lba, count, buf| ahci::read_sectors(lba, count, buf),
+        |_, lba, count, buf| ahci::write_sectors(lba, count, buf),
+    );
 }
 
 /// Remove a per-device I/O handler (for hot-unplug).
@@ -745,7 +792,9 @@ fn write_sectors_raw_chunked(attachment: Attachment, lba: u32, count: u32, buf: 
 /// Switch the active storage backend to AHCI (called after AHCI init succeeds).
 pub fn set_backend_ahci() {
     unsafe {
-        BACKEND = StorageBackend::Ahci;
+        if BACKEND != StorageBackend::Nvme {
+            BACKEND = StorageBackend::Ahci;
+        }
     }
 }
 
@@ -1285,8 +1334,8 @@ pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
     if disk_id == 0 && matches!(unsafe { BACKEND }, StorageBackend::Ata) {
         return ata::flush();
     }
-    let nvme = matches!(unsafe { BACKEND }, StorageBackend::Nvme);
-    if !nvme && !matches!(unsafe { BACKEND }, StorageBackend::Ahci) || nvme && disk_id != 0 {
+    let nvme = nvme::owns(disk_id);
+    if !nvme && !matches!(unsafe { BACKEND }, StorageBackend::Ahci) && !ahci::owns(disk_id) {
         return true;
     }
     let generation = disk_write_generation(disk_id);
@@ -1299,7 +1348,7 @@ pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
     if use_legacy_lock {
         io_lock_acquire(IoLockOp::new(IO_OP_FLUSH, disk_id, 0, 0));
     }
-    let ok = if nvme { nvme::flush() } else { ahci::flush_disk(disk_id) };
+    let ok = if nvme { nvme::flush(disk_id) } else { ahci::flush_disk(disk_id) };
     if use_legacy_lock {
         io_lock_release();
     }

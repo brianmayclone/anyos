@@ -2459,6 +2459,31 @@
     "firmware": ""
   },
   {
+    "id": "platform.amd-thermal",
+    "name": "AMD processor thermal sensor",
+    "category": "platform",
+    "bus": "pci",
+    "devices": [],
+    "classes": [],
+    "models": [
+      "AMD families 12h, 14h to 17h, 19h and 1Ah"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Control temperature from the host bridge. Conversion checked by unit tests only, not read on real hardware yet. No fan or power limits.",
+    "source": "drivers/platform/amd_tctl.rs",
+    "evidence": [
+      "drivers/platform/amd_tctl.rs"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT",
+    "redistributable": true,
+    "origin": "",
+    "firmware": ""
+  },
+  {
     "id": "platform.sram",
     "name": "Intel PCH Shared SRAM",
     "category": "platform",
@@ -2599,7 +2624,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "AHCI controller and SATA disk I/O. Requires a usable AHCI register mapping. Suspend to RAM: repeated cycles in a VM. Files written during the cycles were read back and compared.",
+    "scope": "AHCI controller and SATA disk I/O. Requires a usable AHCI register mapping. Known Intel controllers also in RAID mode, where each disk appears on its own; that mode is untested. Suspend to RAM: repeated cycles in a VM. Files written during the cycles were read back and compared.",
     "source": "drivers/storage/ahci/mod.rs",
     "evidence": [
       "tests/power/README.md"
@@ -2630,7 +2655,7 @@
     "present": true,
     "tested": "vm",
     "stable": null,
-    "scope": "PCI NVMe controller and block namespace I/O. Suspend to RAM: repeated cycles in a VM.",
+    "scope": "PCI NVMe controllers, up to four drives, namespace 1 with 512-byte sectors. Suspend to RAM: repeated cycles in a VM.",
     "source": "kernel/src/drivers/storage/nvme.rs",
     "evidence": [
       "tests/power/README.md"
@@ -6689,7 +6714,7 @@
     "firmware": ""
   },
   {
-    "id": "free.vmd",
+    "id": "storage.vmd",
     "name": "Intel Volume Management Device (Rapid Storage)",
     "category": "storage",
     "bus": "pci",
@@ -6701,21 +6726,31 @@
       "8086:7D0B",
       "8086:9A0B",
       "8086:A77F",
-      "8086:AD0B"
+      "8086:AD0B",
+      "8086:B06F",
+      "8086:B07F",
+      "8086:B60B",
+      "8086:D70B",
+      "8086:D73B"
     ],
     "classes": [],
-    "models": [],
-    "present": false,
-    "tested": "unknown",
+    "models": [
+      "Intel VMD",
+      "Intel Rapid Storage Technology for NVMe"
+    ],
+    "present": true,
+    "tested": "vm",
     "stable": null,
-    "scope": "Makes NVMe drives visible that the firmware hides behind Intel RST or VMD, common on notebooks since 2020. Free source that may be ported. Not part of anyOS yet.",
-    "source": "",
-    "evidence": [],
+    "scope": "Reaches up to four NVMe drives that the firmware hides behind Rapid Storage or VMD. An installed system started from an emulated controller. RAID volumes are not assembled, each drive appears on its own. Not tested on real hardware.",
+    "source": "drivers/storage/vmd.rs",
+    "evidence": [
+      "tests/drivers/vmd.py"
+    ],
     "basis": "anyos",
-    "shipped": false,
-    "license": "BSD-2-Clause",
+    "shipped": true,
+    "license": "MIT",
     "redistributable": true,
-    "origin": "https://github.com/freebsd/freebsd-src/tree/eda7715f4ff00735ca7371708a17d95d54c406dd/sys/dev/vmd",
+    "origin": "",
     "firmware": ""
   },
   {

@@ -634,7 +634,8 @@ I/O is routed to the active backend, auto-detected at boot:
 |---------|-------------|
 | **ATA PIO** | 28-bit LBA, sector read/write via I/O ports (legacy IDE) |
 | **AHCI DMA** | SATA DMA with direct scatter/gather, per-slot bounce buffers and optional NCQ |
-| **NVMe** | PCIe NVMe controller (submission/completion queue pairs) |
+| **NVMe** | Up to four PCIe NVMe drives. The first one is disk 0, SATA disks follow |
+| **Intel VMD** | NVMe drives behind Intel Rapid Storage (`drivers/storage/vmd.rs`); no RAID volumes |
 | **ATAPI** | CD-ROM / ISO 9660 access |
 | **LSI SCSI** | LSI MegaRAID SCSI controller |
 | **SDHCI** | SD Host Controller (PCI class 08:05, SD/SDHC/SDXC cards, DMA with PIO fallback, Realtek/O2 Micro/Genesys Logic) |

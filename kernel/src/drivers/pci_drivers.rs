@@ -519,6 +519,20 @@ pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
         factory: |pci| crate::drivers::network::ath_wifi::probe(pci),
         specificity: 2,
     },
+    // Drives that the firmware hides behind Rapid Storage
+    PciDriverEntry {
+        match_rule: PciMatch::Family {
+            vendor: 0x8086,
+            devices: crate::drivers::storage::vmd::PCI_IDS,
+        },
+        factory: |pci| crate::drivers::storage::vmd::probe(pci),
+        specificity: 2,
+    },
+    PciDriverEntry {
+        match_rule: PciMatch::Predicate(crate::drivers::storage::vmd::is_raid_ahci),
+        factory: |pci| crate::drivers::storage::ahci::probe(pci),
+        specificity: 2,
+    },
     // ── Class-based matches (specificity 1) ──
     PciDriverEntry {
         match_rule: PciMatch::Class {

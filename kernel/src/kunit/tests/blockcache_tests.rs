@@ -58,6 +58,11 @@ pub static SUITE: TestSuite = TestSuite {
         },
         #[cfg(target_arch = "x86_64")]
         TestCase {
+            name: "vmd_addresses",
+            run: crate::drivers::storage::vmd::test_addresses,
+        },
+        #[cfg(target_arch = "x86_64")]
+        TestCase {
             name: "block_dma_requires_whole_sectors",
             run: test_sector_range,
         },
