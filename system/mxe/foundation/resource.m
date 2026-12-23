@@ -1,0 +1,21 @@
+// Properties of files by the functions of CoreFoundation. NSURL has them.
+#include <CoreFoundation/CoreFoundation.h>
+#import "private.h"
+#define KEY(n) const CFStringRef kCFURL##n = CFSTR("NSURL" #n);
+KEY(NameKey) KEY(LocalizedNameKey) KEY(IsRegularFileKey) KEY(IsDirectoryKey) KEY(IsSymbolicLinkKey) KEY(IsVolumeKey) KEY(IsPackageKey) KEY(IsHiddenKey) KEY(IsReadableKey) KEY(IsWritableKey) KEY(IsExecutableKey) KEY(CreationDateKey) KEY(ContentAccessDateKey) KEY(ContentModificationDateKey) KEY(AttributeModificationDateKey) KEY(LinkCountKey) KEY(TypeIdentifierKey) KEY(FileSizeKey) KEY(FileAllocatedSizeKey) KEY(TotalFileSizeKey) KEY(TotalFileAllocatedSizeKey) KEY(IsAliasFileKey) KEY(ParentDirectoryURLKey) KEY(FileResourceTypeKey)
+KEY(VolumeURLKey) KEY(VolumeNameKey) KEY(VolumeLocalizedNameKey) KEY(VolumeTotalCapacityKey) KEY(VolumeAvailableCapacityKey) KEY(VolumeIsReadOnlyKey) KEY(VolumeSupportsCaseSensitiveNamesKey) KEY(VolumeIsLocalKey) KEY(VolumeIsRemovableKey) KEY(VolumeIsEjectableKey) KEY(VolumeIsInternalKey) KEY(VolumeIsBrowsableKey) KEY(VolumeUUIDStringKey)
+const CFStringRef NSURLVolumeIsLocalKey = CFSTR("NSURLVolumeIsLocalKey"), NSURLVolumeIsRemovableKey = CFSTR("NSURLVolumeIsRemovableKey"), NSURLVolumeLocalizedNameKey = CFSTR("NSURLVolumeLocalizedNameKey");
+@interface NSObject (Resources)
+- (BOOL)getResourceValue:(id *)v forKey:(id)k error:(id *)e; - (id)resourceValuesForKeys:(id)k error:(id *)e; + (id)defaultManager; - (id)mountedVolumeURLsIncludingResourceValuesForKeys:(id)k options:(unsigned long)o; - (id)retain; - (id)initWithData:(id)d; + (id)URLWithString:(id)s;
+@end
+Boolean CFURLCopyResourcePropertyForKey(CFURLRef u, CFStringRef k, void *out, CFErrorRef *e) { id v = nil, x = nil; BOOL ok = [(id)u getResourceValue:&v forKey:(id)k error:&x]; if (!ok && e) *e = (CFErrorRef)[x retain]; if (out) *(id *)out = [v retain]; return ok; }
+CFDictionaryRef CFURLCopyResourcePropertiesForKeys(CFURLRef u, CFArrayRef k, CFErrorRef *e) { id x = nil, d = [(id)u resourceValuesForKeys:(id)k error:&x]; if (!d && e) *e = (CFErrorRef)[x retain]; return (CFDictionaryRef)[d retain]; }
+// A bookmark is the address of the file as text. It does not follow the file when it moves.
+CFDataRef CFURLCreateBookmarkData(CFAllocatorRef a, CFURLRef u, CFOptionFlags o, CFArrayRef k, CFURLRef r, CFErrorRef *e) { CFURLRef all = u ? CFURLCopyAbsoluteURL(u) : NULL; if (!all) return NULL; CFDataRef d = CFStringCreateExternalRepresentation(a, CFURLGetString(all), kCFStringEncodingUTF8, 0); CFRelease(all); return d; }
+CFURLRef CFURLCreateByResolvingBookmarkData(CFAllocatorRef a, CFDataRef d, CFOptionFlags o, CFURLRef r, CFArrayRef k, Boolean *stale, CFErrorRef *e) { if (stale) *stale = false; CFURLRef u = d && CFDataGetLength(d) > 7 && !memcmp(CFDataGetBytePtr(d), "file://", 7) ? CFURLCreateWithBytes(a, CFDataGetBytePtr(d), CFDataGetLength(d), kCFStringEncodingUTF8, NULL) : NULL; if (!u && e) *e = CFErrorCreate(a, kCFErrorDomainCocoa, 259, NULL); return u; }
+// Alias files of the Finder are not read.
+CFDataRef CFURLCreateBookmarkDataFromFile(CFAllocatorRef a, CFURLRef u, CFErrorRef *e) { if (e) *e = CFErrorCreate(a, kCFErrorDomainCocoa, 259, NULL); return NULL; }
+Boolean CFURLStartAccessingSecurityScopedResource(CFURLRef u) { return true; } void CFURLStopAccessingSecurityScopedResource(CFURLRef u) { }
+// An enumerator is a list of the addresses and the number of the next one.
+CFTypeRef CFURLEnumeratorCreateForMountedVolumes(CFAllocatorRef a, CFOptionFlags o, CFArrayRef k) { CFTypeRef v = (CFTypeRef)[[(id)objc_getClass("NSFileManager") defaultManager] mountedVolumeURLsIncludingResourceValuesForKeys:(id)k options:0]; int zero = 0; CFNumberRef n = CFNumberCreate(a, kCFNumberIntType, &zero); CFMutableArrayRef m = CFArrayCreateMutable(a, 2, &kCFTypeArrayCallBacks); CFArrayAppendValue(m, v); CFArrayAppendValue(m, n); CFRelease(n); return m; }
+CFIndex CFURLEnumeratorGetNextURL(CFTypeRef e, CFURLRef *u, CFErrorRef *x) { CFMutableArrayRef m = (CFMutableArrayRef)e; CFArrayRef v = CFArrayGetValueAtIndex(m, 0); int i = 0; CFNumberGetValue(CFArrayGetValueAtIndex(m, 1), kCFNumberIntType, &i); if (i >= CFArrayGetCount(v)) return 2; if (u) *u = CFArrayGetValueAtIndex(v, i); i++; CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &i); CFArraySetValueAtIndex(m, 1, n); CFRelease(n); return 1; }

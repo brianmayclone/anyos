@@ -147,7 +147,7 @@ static void drop(char **v) { for (char **p = v; p && *p; p++) free(*p); free(v);
   int pid = _pid; [NSThread detachNewThreadWithBlock:^{ int st = 0; while (waitpid(pid, &st, 0) < 0 && errno == EINTR); [self _ended:st]; }];
   return YES;
 }
-- (void)launch { NSError *e = nil; if (![self launchAndReturnError:&e]) _MXERaise(NSInvalidArgumentException, @"%@", [e code] == 260 ? @"launch path not accessible" : @"Couldn't launch the program"); }
+- (void)launch { NSError *e = nil; if (![self launchAndReturnError:&e]) _MXERaise(NSInvalidArgumentException, @"%@", [e code] == 260 ? @"launch path not accessible" : [NSString stringWithFormat:@"Couldn't launch %@: %@", _path, [[[e userInfo] objectForKey:NSUnderlyingErrorKey] localizedDescription]]); }
 - (void)_signal:(int)s { [_state lock]; if (_started && !_ended) kill(_pid, s); [_state unlock]; }
 - (void)interrupt { [self _signal:SIGINT]; }
 - (void)terminate { [self _signal:SIGTERM]; }

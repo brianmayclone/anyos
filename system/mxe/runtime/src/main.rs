@@ -63,6 +63,8 @@ unsafe extern "C" fn start(argc: c_int, argv: *const *const c_char) -> ! {
     let args: Vec<CString> = args.into_iter().map(|a| a.to_owned()).collect();
 
     sys::init();
+    // The arguments lie at the upper end of the first stack.
+    sys::commpage::map(argv as usize);
     let program = dyld::start(&path).unwrap_or_else(|e| fail(format_args!("{path}: {e}")));
     entry::run(program, &path, args)
 }

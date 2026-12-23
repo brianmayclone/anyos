@@ -45,6 +45,7 @@ fn environment() -> Vec<String> {
         format!("HOME={}", home),
         format!("USER={}", user),
         format!("LOGNAME={}", user),
+        "SHELL=/bin/sh".into(),
         "PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".into(),
         "TMPDIR=/tmp/".into(),
         "LANG=en_US.UTF-8".into(),

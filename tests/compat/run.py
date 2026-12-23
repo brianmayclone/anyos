@@ -161,7 +161,7 @@ class Guest:
 
     def enter(self, text):
         keys = {"{": "alt_r-7", "}": "alt_r-0", " ": "spc", ".": "dot", "/": "shift-7", "-": "slash", "_": "shift-slash",
-                "+": "bracket_right", ":": "shift-dot", "*": "shift-bracket_right", "?": "shift-minus", "=": "shift-0", "&": "shift-6", '"': "shift-2", ">": "shift-less", "<": "less", "y": "z", "z": "y"}
+                "+": "bracket_right", ":": "shift-dot", "*": "shift-bracket_right", "?": "shift-minus", "=": "shift-0", "&": "shift-6", "!": "shift-1", "$": "shift-4", "%": "shift-5", "(": "shift-8", ")": "shift-9", '"': "shift-2", ">": "shift-less", "<": "less", "y": "z", "z": "y"}
         for char in text:
             self.key("shift-" + keys.get(char.lower(), char.lower()) if char.isascii() and char.isupper() else keys.get(char, char))
         self.key("ret")

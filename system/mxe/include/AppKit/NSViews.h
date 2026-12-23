@@ -26,7 +26,8 @@ typedef NS_OPTIONS(NSUInteger, NSAutoresizingMaskOptions) { NSViewNotSizable, NS
 - (BOOL)isDescendantOf:(NSView *)v; - (nullable NSView *)viewWithTag:(NSInteger)t; - (nullable NSView *)hitTest:(NSPoint)p; - (BOOL)mouse:(NSPoint)p inRect:(NSRect)r; - (BOOL)acceptsFirstMouse:(nullable NSEvent *)e;
 - (NSPoint)convertPoint:(NSPoint)p fromView:(nullable NSView *)v; - (NSPoint)convertPoint:(NSPoint)p toView:(nullable NSView *)v; - (NSRect)convertRect:(NSRect)r fromView:(nullable NSView *)v; - (NSRect)convertRect:(NSRect)r toView:(nullable NSView *)v; - (NSSize)convertSize:(NSSize)s fromView:(nullable NSView *)v; - (NSSize)convertSize:(NSSize)s toView:(nullable NSView *)v;
 - (void)resizeSubviewsWithOldSize:(NSSize)s; - (void)resizeWithOldSuperviewSize:(NSSize)s; - (void)layout; - (void)layoutSubtreeIfNeeded;
-- (void)drawRect:(NSRect)r; - (void)display; - (void)displayIfNeeded; - (void)setNeedsDisplayInRect:(NSRect)r;
+- (void)drawRect:(NSRect)r; - (void)display; - (void)displayIfNeeded; @property (strong, nullable) CALayer *layer; - (CALayer *)makeBackingLayer; @property (readonly) BOOL wantsUpdateLayer; - (void)updateLayer;
+- (void)setNeedsDisplayInRect:(NSRect)r;
 - (void)viewWillMoveToWindow:(nullable NSWindow *)w; - (void)viewDidMoveToWindow; - (void)viewWillMoveToSuperview:(nullable NSView *)v; - (void)viewDidMoveToSuperview; - (void)didAddSubview:(NSView *)v; - (void)willRemoveSubview:(NSView *)v; - (void)viewDidHide; - (void)viewDidUnhide; - (void)viewWillStartLiveResize; - (void)viewDidEndLiveResize;
 - (void)invalidateIntrinsicContentSize; - (void)updateTrackingAreas; - (void)resetCursorRects;
 @end

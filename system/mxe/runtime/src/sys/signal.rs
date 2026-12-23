@@ -29,6 +29,14 @@ fn number(linux: c_int) -> c_int {
     }
 }
 
+pub unsafe extern "C" fn strsignal(mac: c_int) -> *const std::ffi::c_char {
+    match mac {
+        7 => c"EMT trap".as_ptr(),
+        29 => c"Information request".as_ptr(),
+        _ => libc::strsignal(to_linux(mac).filter(|_| (1..32).contains(&mac)).unwrap_or(-1)),
+    }
+}
+
 pub fn set_to_linux(mac: u32) -> libc::sigset_t {
     unsafe {
         let mut set = std::mem::zeroed();

@@ -103,3 +103,9 @@ const char *_Block_signature(void *object) {
   return *(const char **)(block->flags & BLOCK_HAS_COPY_DISPOSE ? at + 16 : at);
 }
 unsigned long Block_size(void *block) { return ((struct Block_layout *)block)->descriptor->size; }
+
+// A block that runs when the program ends.
+struct called { void *isa; int32_t flags, reserved; void (*invoke)(void *); };
+extern int __cxa_atexit(void (*)(void *), void *, void *);
+static void call_at_exit(void *block) { ((struct called *)block)->invoke(block); }
+int atexit_b(void *block) { return __cxa_atexit(call_at_exit, _Block_copy(block), 0); }

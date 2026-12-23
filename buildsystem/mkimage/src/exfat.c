@@ -1033,6 +1033,11 @@ static uint16_t image_mode(const char *path, const HostStat *st)
     if (strncmp(path, prefix, sizeof(prefix) - 1) == 0 &&
         host_stat_is_reg(st) && (st->st.st_mode & 0777) == 0755)
         return LXE_EXEC_MODE;
+    /* Commands for macOS programs, which ask the same question. */
+    static const char mac[] = "System/mxe/root/bin/";
+    if (strncmp(path, mac, sizeof(mac) - 1) == 0 &&
+        host_stat_is_reg(st) && (st->st.st_mode & 0111))
+        return LXE_EXEC_MODE;
 #else
     (void)st;
 #endif

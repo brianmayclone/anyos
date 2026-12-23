@@ -130,7 +130,7 @@ enum { NSControlStateValueMixed = -1, NSControlStateValueOff, NSControlStateValu
 @property (readonly) CGFloat backingScaleFactor;
 @end
 typedef NSString *NSPasteboardType;
-APPKIT_EXTERN NSPasteboardType const NSPasteboardTypeString, NSStringPboardType, NSPasteboardTypeURL, NSPasteboardTypeFileURL;
+APPKIT_EXTERN NSPasteboardType const NSPasteboardNameGeneral, NSPasteboardNameDrag, NSPasteboardTypeString, NSStringPboardType, NSPasteboardTypeURL, NSPasteboardTypeFileURL;
 APPKIT_EXTERN NSString *const NSPasteboardURLReadingFileURLsOnlyKey, *const NSPasteboardURLReadingContentsConformToTypesKey;
 @interface NSPasteboard : NSObject
 @property (class, readonly) NSPasteboard *generalPasteboard;

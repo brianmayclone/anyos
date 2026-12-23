@@ -9,3 +9,4 @@ CFTypeRef CGEventCreateCopy(CFTypeRef e) { return e ? CFRetain(e) : NULL; }
 void CGEventSetIntegerValueField(CFTypeRef e, uint32_t field, int64_t v) {}
 int64_t CGEventGetIntegerValueField(CFTypeRef e, uint32_t field) { return 0; }
 double CGEventSourceSecondsSinceLastEventType(int source, uint32_t type) { return 0; }
+uint64_t CGEventSourceFlagsState(int source) { return 0; } bool CGEventSourceKeyState(int source, uint16_t k) { return false; } bool CGEventSourceButtonState(int source, uint32_t b) { return false; }

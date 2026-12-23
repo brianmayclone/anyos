@@ -1,8 +1,8 @@
 # MXE: macOS programs on anyOS
 
 MXE runs unmodified macOS programs. It is in an early stage: command-line
-programs for Intel Macs work, and Transmission is the first larger program with
-windows that does. Most others do not start yet. The design and the
+programs for Intel Macs work, and so do Transmission and MacVim as the first
+larger programs with windows. Most others do not start yet. The design and the
 rules for contributions are in [architecture.md](architecture.md). Progress is
 tracked in issue #2224.
 
@@ -34,6 +34,11 @@ libanyui. A view that draws by itself becomes a canvas with shared memory. Do no
 draw a control in AppKit that libanyui has. If it lacks something, extend libanyui.
 Command is the Ctrl key. A combination that no menu of the program has arrives as
 Control, which editors and terminals need.
+
+`/bin/sh` is [dash](../../third_party/dash/LICENSE), built as a macOS program;
+`bash`, `zsh` and `ksh` lead to it as well. The host looks for programs of the
+system folders in its own library folder first (`system/mxe/runtime/src/sys/place.rs`)
+and starts scripts by their `#!` line. Other commands such as `ls` are missing.
 
 The image build includes MXE if Rust has the target
 `x86_64-unknown-linux-musl` (see below), and says so if it is missing.
@@ -154,6 +159,7 @@ macOS programs and use them by mouse and keyboard. `tests/compat/mxe_transmissio
 downloads a file with Transmission from a server of its own. Its guest has no
 other network, and no IPv6: Transmission would bind its web client to such an
 address and could not reach a server that only has IPv4.
+`tests/compat/mxe_macvim.py` edits and saves a file with MacVim.
 
 `tests/compat/mxe_dmg.py` installs local images in a guest, compares the
 result with the bundle unpacked on the host, and removes it again.

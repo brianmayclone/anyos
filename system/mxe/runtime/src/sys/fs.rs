@@ -1,5 +1,5 @@
 //! Files and directories.
-use super::{bits, bits_back, errno, get, put};
+use super::{bits, bits_back, errno, get, put, place};
 use std::ffi::{c_char, c_int, c_long, c_void, CStr};
 
 const OPEN: &[(u32, u32)] = &[
@@ -17,7 +17,7 @@ const OPEN: &[(u32, u32)] = &[
     (0x1000000, libc::O_CLOEXEC as u32),
 ];
 
-fn open_flags(mac: c_int) -> c_int {
+pub fn open_flags(mac: c_int) -> c_int {
     let mut flags = (mac & 3) | bits(mac as u32, OPEN) as c_int;
     if mac & 0x200000 != 0 {
         flags |= libc::O_PATH | libc::O_NOFOLLOW; // O_SYMLINK
@@ -46,7 +46,7 @@ pub unsafe extern "C" fn open(path: *const c_char, flags: c_int, mode: u32) -> c
 pub unsafe extern "C" fn openat(dir: c_int, path: *const c_char, flags: c_int, mode: u32) -> c_int {
     const SHLOCK: c_int = 0x10;
     const EXLOCK: c_int = 0x20;
-    let fd = libc::openat(at_fd(dir), path, open_flags(flags), mode);
+    let fd = place::with(path, |path| libc::openat(at_fd(dir), path, open_flags(flags), mode));
     if fd >= 0 && flags & (SHLOCK | EXLOCK) != 0 {
         let how = if flags & EXLOCK != 0 { libc::LOCK_EX } else { libc::LOCK_SH };
         let wait = if flags & 4 != 0 { libc::LOCK_NB } else { 0 };
@@ -157,7 +157,7 @@ unsafe fn put_stat(out: *mut u8, s: &libc::stat) {
 
 pub unsafe extern "C" fn fstatat(dir: c_int, path: *const c_char, out: *mut u8, flags: c_int) -> c_int {
     let mut s = std::mem::zeroed();
-    let r = libc::fstatat(at_fd(dir), path, &mut s, at_flags(flags));
+    let r = place::with(path, |path| libc::fstatat(at_fd(dir), path, &mut s, at_flags(flags)));
     if r == 0 {
         put_stat(out, &s);
     }
@@ -210,7 +210,10 @@ pub unsafe extern "C" fn fstatfs(fd: c_int, out: *mut u8) -> c_int {
 }
 
 pub unsafe extern "C" fn faccessat(dir: c_int, path: *const c_char, mode: c_int, flags: c_int) -> c_int {
-    libc::faccessat(at_fd(dir), path, mode, at_flags(flags))
+    place::with(path, |path| libc::faccessat(at_fd(dir), path, mode, at_flags(flags)))
+}
+pub unsafe extern "C" fn access(path: *const c_char, mode: c_int) -> c_int {
+    place::with(path, |path| libc::access(path, mode))
 }
 pub unsafe extern "C" fn fchmodat(dir: c_int, path: *const c_char, mode: u16, flags: c_int) -> c_int {
     libc::fchmodat(at_fd(dir), path, mode as u32, at_flags(flags))
@@ -328,7 +331,14 @@ unsafe fn wrap(native: *mut libc::DIR) -> *mut Dir {
     Box::into_raw(Box::new(Dir { native, entry: [0; 1048] }))
 }
 pub unsafe extern "C" fn opendir(path: *const c_char) -> *mut Dir {
-    wrap(libc::opendir(path))
+    wrap(place::with(path, |path| libc::opendir(path)))
+}
+/// Two of the flags have changed places.
+pub unsafe extern "C" fn fnmatch(pattern: *const c_char, text: *const c_char, flags: c_int) -> c_int {
+    libc::fnmatch(pattern, text, flags & !3 | (flags & 1) << 1 | (flags & 2) >> 1)
+}
+pub unsafe extern "C" fn chdir(path: *const c_char) -> c_int {
+    place::with(path, |path| libc::chdir(path))
 }
 pub unsafe extern "C" fn fdopendir(fd: c_int) -> *mut Dir {
     wrap(libc::fdopendir(fd))

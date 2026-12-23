@@ -1,0 +1,7 @@
+// Smart cards: there is no service for them, which is a usual answer.
+#include <stdint.h>
+typedef struct { uint32_t protocol, length; } Pci; const Pci g_rgSCardT0Pci = {1, 8}, g_rgSCardT1Pci = {2, 8}, g_rgSCardRawPci = {4, 8};
+#define NO_SERVICE ((int32_t)0x8010001d)
+int32_t SCardEstablishContext(uint32_t s, const void *a, const void *b, int32_t *c) { if (c) *c = 0; return NO_SERVICE; } int32_t SCardReleaseContext(int32_t c) { return NO_SERVICE; } int32_t SCardIsValidContext(int32_t c) { return (int32_t)0x80100003; } int32_t SCardListReaders(int32_t c, const char *g, char *r, uint32_t *n) { if (n) *n = 0; return NO_SERVICE; }
+int32_t SCardConnect(int32_t c, const char *r, uint32_t s, uint32_t p, int32_t *h, uint32_t *a) { return NO_SERVICE; } int32_t SCardReconnect(int32_t h, uint32_t s, uint32_t p, uint32_t i, uint32_t *a) { return NO_SERVICE; } int32_t SCardDisconnect(int32_t h, uint32_t d) { return NO_SERVICE; } int32_t SCardBeginTransaction(int32_t h) { return NO_SERVICE; } int32_t SCardEndTransaction(int32_t h, uint32_t d) { return NO_SERVICE; }
+int32_t SCardStatus(int32_t h, char *r, uint32_t *n, uint32_t *s, uint32_t *p, uint8_t *a, uint32_t *l) { return NO_SERVICE; } int32_t SCardTransmit(int32_t h, const void *i, const uint8_t *s, uint32_t n, void *o, uint8_t *r, uint32_t *l) { return NO_SERVICE; } int32_t SCardGetStatusChange(int32_t c, uint32_t t, void *s, uint32_t n) { return NO_SERVICE; } int32_t SCardCancel(int32_t c) { return NO_SERVICE; }

@@ -143,7 +143,7 @@ def _native_mode(path, executable=False):
     # In particular POSIX 0644 would deny read access to non-owners.
     if path == "/system/users/perm" or path.startswith("/system/users/perm/"):
         return 0xF00
-    if executable and path.startswith("/system/var/lxe/rootfs/"):
+    if executable and path.startswith(("/system/var/lxe/rootfs/", "/system/mxe/", "/applications/", "/users/")):
         return 0xF311  # LXE_EXEC_MODE in mkimage
     return 0xF11
 

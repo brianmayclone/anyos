@@ -12,7 +12,8 @@ static NSWindow *key_window;
 + (NSScreen *)deepestScreen { return [self mainScreen]; }
 - (NSRect)frame { return NSMakeRect(0, 0, display.width, display.height); }
 - (NSRect)visibleFrame { return NSMakeRect(display.x, display.height - display.y - display.h, display.w, display.h); }
-- (CGFloat)backingScaleFactor { return display.scale / 100.; }
+- (CGFloat)backingScaleFactor { return display.scale / 100.; } - (NSDictionary *)deviceDescription { return [NSDictionary dictionaryWithObjectsAndKeys:[NSNumber numberWithInt:1], @"NSScreenNumber", [NSValue valueWithSize:[self frame].size], @"NSDeviceSize", [NSValue valueWithSize:NSMakeSize(72 * [self backingScaleFactor], 72 * [self backingScaleFactor])], @"NSDeviceResolution", [NSNumber numberWithInt:8], @"NSDeviceBitsPerSample", NSDeviceRGBColorSpace, @"NSDeviceColorSpaceName", @"YES", @"NSDeviceIsScreen", nil]; }
+- (int)depth { return 0x208; } - (NSInteger)maximumFramesPerSecond { return 60; } - (NSString *)localizedName { return @"Display"; } + (BOOL)screensHaveSeparateSpaces { return NO; } - (NSEdgeInsets)safeAreaInsets { return (NSEdgeInsets){0, 0, 0, 0}; } - (NSColorSpace *)colorSpace { return [NSColorSpace sRGBColorSpace]; } - (BOOL)canRepresentDisplayGamut:(NSInteger)g { return g == 1; } - (NSRect)convertRectToBacking:(NSRect)r { CGFloat k = [self backingScaleFactor]; return NSMakeRect(r.origin.x * k, r.origin.y * k, r.size.width * k, r.size.height * k); } - (CGFloat)maximumExtendedDynamicRangeColorComponentValue { return 1; } - (CGFloat)maximumPotentialExtendedDynamicRangeColorComponentValue { return 1; }
 @end
 
 @implementation NSWindow

@@ -73,14 +73,15 @@ ICU = """-DU_ATTRIBUTE_DEPRECATED= -DU_SHOW_CPLUSPLUS_API=1 -DU_SHOW_INTERNAL_AP
 CF = """-x objective-c -std=gnu11 -fconstant-cfstrings -fdollars-in-identifiers -fno-common -DCF_BUILDING_CF
 -DDEPLOYMENT_RUNTIME_OBJC=1 -DDEPLOYMENT_RUNTIME_SWIFT=0 -DHAVE_STRUCT_TIMESPEC -DINCLUDE_OBJC=1
 -DDEPLOYMENT_ENABLE_LIBDISPATCH""".split()
-CF_CLASSES = "object string format collections value extra place zone loop index calendar stream notify settings attributed".split()
+CF_CLASSES = "object string format collections value extra place zone loop index calendar stream notify settings attributed resource".split()
 FRAMEWORKS = "/System/Library/Frameworks"
 UMBRELLAS = {
     "Cocoa": ["AppKit", "Foundation", "CoreFoundation"],
     "Carbon": ["HIToolbox", "CoreServices"],
-    "ApplicationServices": ["CoreGraphics", "CoreText", "ImageIO"],
+    "ApplicationServices": ["CoreGraphics", "CoreText", "ImageIO", "HIServices", "ColorSync"],
     "Quartz": ["QuickLookUI", "QuartzCore", "AppKit"],
 }
+QUARTZ = {"IOSurface": ["surface"], "QuartzCore": ["animation", "layer"]}
 TOOLS = {"clang": "MXE_CLANG", "ld64.lld": "MXE_LINKER", "llvm-nm": "MXE_NM"}
 
 
@@ -245,8 +246,9 @@ class Builder:
                              "-I", party / "zlib", "-I", party / "bearssl/inc", *self.system])
         terminal = self.objects("terminal", [HERE / "terminal/termcap.c"], self.system)
         small = {f.stem: self.objects("small", [f], plain) for f in sorted((HERE / "small").glob("*.m"))}
+        quartz = {n: self.objects("quartz", [HERE / f"quartz/{f}.m" for f in files], plain) for n, files in QUARTZ.items()}
         system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + imageio + text + appkit
-                                + zlib + ssl + curl + terminal + [o for part in small.values() for o in part])
+                                + zlib + ssl + curl + terminal + [o for group in (small, quartz) for part in group.values() for o in part])
         self.link("/usr/lib/system/libunwind.dylib", unwind, system)
         zlib = self.link("/usr/lib/libz.1.dylib", zlib, system)
         self.link("/usr/lib/libcurl.4.dylib", [*curl, *ssl], "-exported_symbol", "_curl_*", "-dead_strip", zlib, system)
@@ -265,13 +267,17 @@ class Builder:
         imageio = self.link(f"{FRAMEWORKS}/ImageIO.framework/Versions/A/ImageIO", imageio, graphics, core, "-syslibroot", self.root, objc, icu, cxx, system)
         kit = self.link(f"{FRAMEWORKS}/Foundation.framework/Versions/C/Foundation", kit, "-ObjC", "-reexport_library", core,
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
+        lower = [graphics, kit, core, "-syslibroot", self.root, objc, dispatch, icu, cxx, system]
+        surface = self.link(f"{FRAMEWORKS}/IOSurface.framework/Versions/A/IOSurface", quartz["IOSurface"], "-ObjC", *lower)
+        layers = self.link(f"{FRAMEWORKS}/QuartzCore.framework/Versions/A/QuartzCore", quartz["QuartzCore"], "-ObjC", surface, *lower)
         text = self.link(f"{FRAMEWORKS}/CoreText.framework/Versions/A/CoreText", text, "-ObjC", graphics, kit, core,
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
-        appkit = self.link(f"{FRAMEWORKS}/AppKit.framework/Versions/C/AppKit", appkit, "-ObjC", "-reexport_library", text, imageio, graphics, kit, core,
+        appkit = self.link(f"{FRAMEWORKS}/AppKit.framework/Versions/C/AppKit", appkit, "-ObjC", "-reexport_library", text, layers, surface, imageio, graphics, kit, core,
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
         # Small frameworks of one file each, then those that only pass on others.
-        below = [appkit, graphics, kit, core, "-syslibroot", self.root, objc, dispatch, icu, cxx, system]
-        made = {"AppKit": appkit, "Foundation": kit, "CoreFoundation": core, "CoreGraphics": graphics, "CoreText": text, "ImageIO": imageio}
+        below = [appkit, layers, surface, graphics, kit, core, "-syslibroot", self.root, objc, dispatch, icu, cxx, system]
+        made = {"AppKit": appkit, "Foundation": kit, "CoreFoundation": core, "CoreGraphics": graphics, "CoreText": text, "ImageIO": imageio,
+                "QuartzCore": layers, "IOSurface": surface}
         for name, objects in small.items():
             made[name] = self.link(f"{FRAMEWORKS}/{name}.framework/Versions/A/{name}", objects, "-ObjC", *below)
         write(self.work / "empty.c", "")
@@ -279,6 +285,18 @@ class Builder:
         for name, parts in UMBRELLAS.items():
             passed = [a for p in parts for a in ("-reexport_library", made[p])]
             made[name] = self.link(f"{FRAMEWORKS}/{name}.framework/Versions/A/{name}", empty, *passed, *below)
+
+        # Programs that others start.
+        dash = party / "dash"
+        parts = self.objects("dash", [*sorted(dash.glob("*.c")), *sorted((dash / "bltin").glob("*.c"))],
+                             ["-w", "-include", dash / "config.h", "-DBSD=1", "-DSHELL", "-I", dash, *self.system])
+        self.program("/bin/sh", parts)
+
+    def program(self, place, objects):
+        out = self.root / place.lstrip("/")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        run("ld64.lld", "-arch", ARCH, "-platform_version", "macos", "11.0", "11.0", "-syslibroot", self.root,
+            *objects, self.libsystem(objects, []), "-o", out)
 
     def test(self, source, out):
         out.mkdir(parents=True, exist_ok=True)
@@ -313,9 +331,10 @@ class Builder:
         run("ld64.lld", *common, *parts, text, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text]), "-o", out / "window")
         appkit = self.root / f"{FRAMEWORKS}/AppKit.framework/Versions/C/AppKit".lstrip("/")
         imageio = self.root / f"{FRAMEWORKS}/ImageIO.framework/Versions/A/ImageIO".lstrip("/")
-        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout"):
+        layers, surface = (self.root / f"{FRAMEWORKS}/{n}.framework/Versions/A/{n}".lstrip("/") for n in ("QuartzCore", "IOSurface"))
+        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "layers"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
-            run("ld64.lld", *common, *parts, appkit, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, appkit]), "-o", out / name)
+            run("ld64.lld", *common, *parts, appkit, layers, surface, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, layers, surface, appkit]), "-o", out / name)
         for name in ("network", "remote"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / name)
@@ -323,8 +342,9 @@ class Builder:
         net = [self.root / "usr/lib/libcurl.4.dylib", self.root / "usr/lib/libz.1.dylib"]
         parts = self.objects("test", [source / "curl.c"], ["-I", party / "curl/include", "-I", party / "zlib", *self.system])
         run("ld64.lld", *common, *parts, *net, self.libsystem(parts, net), "-o", out / "curl")
-        parts = self.objects("test", [source / "signals.c"], self.system)
-        run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / "signals")
+        for name in ("signals", "share"):
+            parts = self.objects("test", [source / f"{name}.c"], self.system)
+            run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / name)
 
 
 if __name__ == "__main__":

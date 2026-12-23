@@ -105,7 +105,7 @@ KEPT_NUMBER(NSInteger, animationBehavior, setAnimationBehavior, move_key, intege
 @end
 @implementation NSView (NSMoreOfViews)
 KEPT_NUMBER(BOOL, clipsToBounds, setClipsToBounds, clip_key, boolValue, [NSNumber numberWithBool:v])
-- (BOOL)inLiveResize { return NO; } - (NSInteger)userInterfaceLayoutDirection { return 0; } - (NSEdgeInsets)safeAreaInsets { return (NSEdgeInsets){0, 0, 0, 0}; } - (id)layer { return nil; }
+- (BOOL)inLiveResize { return NO; } - (NSInteger)userInterfaceLayoutDirection { return 0; } - (NSEdgeInsets)safeAreaInsets { return (NSEdgeInsets){0, 0, 0, 0}; }
 // Without layers a view is there or not.
 - (CGFloat)alphaValue { NSNumber *n = objc_getAssociatedObject(self, &alpha_key); return n ? [n doubleValue] : 1; } - (void)setAlphaValue:(CGFloat)a { objc_setAssociatedObject(self, &alpha_key, [NSNumber numberWithDouble:a], OBJC_ASSOCIATION_RETAIN); control_set(self, SET_VISIBLE, a > 0 && ![self isHidden]); }
 - (NSRect)backingAlignedRect:(NSRect)r options:(NSUInteger)o { return NSIntegralRect(r); }

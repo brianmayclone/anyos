@@ -1,0 +1,65 @@
+// Layers: trees, coordinates, pictures, shapes, memory shared with them.
+#import <AppKit/AppKit.h>
+#include <IOSurface/IOSurface.h>
+#include <stdio.h>
+static int checks, failures;
+#define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
+#define PIXEL(x, y, v) do { uint32_t p_ = pixels[(y) * 40 + (x)]; checks++; if (p_ != (uint32_t)(v)) { failures++; printf("FAIL %d: pixel %d,%d is %08x\n", __LINE__, x, y, p_); } } while (0)
+static uint32_t pixels[40 * 40]; // the first row is the uppermost
+static void draw(CALayer *l) {
+  memset(pixels, 0, sizeof pixels); CGColorSpaceRef s = CGColorSpaceCreateDeviceRGB(); CGContextRef c = CGBitmapContextCreate(pixels, 40, 40, 8, 160, s, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+  if (l.geometryFlipped) { CGContextTranslateCTM(c, 0, 40); CGContextScaleCTM(c, 1, -1); } [l renderInContext:c]; CGContextRelease(c); CGColorSpaceRelease(s);
+}
+static CGColorRef color(CGFloat r, CGFloat g, CGFloat b) { return (CGColorRef)CFAutorelease(CGColorCreateGenericRGB(r, g, b, 1)); }
+static CALayer *box(CGFloat x, CGFloat y, CGFloat w, CGFloat h, CGColorRef c) { CALayer *l = [CALayer layer]; l.frame = CGRectMake(x, y, w, h); l.backgroundColor = c; return l; }
+
+@interface Painter : NSObject <CALayerDelegate>
+@property int displays, places;
+@end
+@implementation Painter
+- (void)drawLayer:(CALayer *)l inContext:(CGContextRef)c { self.displays++; CGContextSetRGBFillColor(c, 0, 0, 1, 1); CGContextFillRect(c, CGRectMake(0, 0, 10, 10)); }
+- (void)layoutSublayersOfLayer:(CALayer *)l { self.places++; }
+@end
+@interface Filled : NSView
+@property int displays;
+@end
+@implementation Filled
+- (BOOL)wantsLayer { return YES; } - (BOOL)isFlipped { return YES; }
+- (void)displayLayer:(CALayer *)l { self.displays++; }
+- (void)drawRect:(NSRect)r { abort(); }
+@end
+
+static void tree(void) {
+  CALayer *root = box(0, 0, 40, 40, color(1, 0, 0)), *a = box(10, 10, 20, 20, color(0, 1, 0)), *b = box(0, 0, 5, 5, color(0, 0, 1));
+  CHECK(CGPointEqualToPoint(a.position, CGPointMake(20, 20))); CHECK(CGRectEqualToRect(a.bounds, CGRectMake(0, 0, 20, 20))); CHECK(root.sublayers == nil);
+  [root addSublayer:a]; [a addSublayer:b]; CHECK(b.superlayer == a && a.superlayer == root && root.sublayers.count == 1);
+  CHECK(CGPointEqualToPoint([b convertPoint:CGPointMake(1, 2) toLayer:root], CGPointMake(11, 12))); CHECK([root hitTest:CGPointMake(12, 12)] == b); CHECK([root hitTest:CGPointMake(28, 28)] == a); CHECK([root hitTest:CGPointMake(50, 1)] == nil);
+  draw(root); PIXEL(0, 0, 0xffff0000); PIXEL(20, 20, 0xff00ff00); PIXEL(12, 27, 0xff0000ff); PIXEL(12, 12, 0xff00ff00);
+  root.geometryFlipped = YES; draw(root); PIXEL(12, 12, 0xff0000ff); PIXEL(12, 27, 0xff00ff00); root.geometryFlipped = NO;
+  a.hidden = YES; draw(root); PIXEL(20, 20, 0xffff0000); a.hidden = NO; a.zPosition = -1; CALayer *c = box(10, 10, 20, 20, color(1, 1, 1)); [root insertSublayer:c below:a]; draw(root); PIXEL(20, 20, 0xffffffff); a.zPosition = 0; draw(root); PIXEL(20, 20, 0xff00ff00);
+  [root insertSublayer:c above:a]; CHECK(root.sublayers[1] == c); [c removeFromSuperlayer]; CHECK(c.superlayer == nil && root.sublayers.count == 1);
+  a.opacity = .5; draw(root); uint32_t p = pixels[20 * 40 + 25]; CHECK((p >> 16 & 255) > 120 && (p >> 16 & 255) < 135 && (p >> 8 & 255) > 120 && (p >> 8 & 255) < 135); a.opacity = 1;
+  a.affineTransform = CGAffineTransformMakeScale(.5, .5); CHECK(CGRectEqualToRect(a.frame, CGRectMake(15, 15, 10, 10))); draw(root); PIXEL(12, 20, 0xffff0000); PIXEL(20, 20, 0xff00ff00); a.affineTransform = CGAffineTransformIdentity;
+  b.frame = CGRectMake(15, 15, 20, 20); draw(root); PIXEL(32, 7, 0xff0000ff); a.masksToBounds = YES; draw(root); PIXEL(32, 7, 0xffff0000); PIXEL(28, 12, 0xff0000ff);
+  @try { [b addSublayer:root]; CHECK(0); } @catch (NSException *e) { CHECK(1); }
+  root.cornerRadius = 10; draw(root); PIXEL(0, 0, 0); root.borderWidth = 2; root.borderColor = color(0, 0, 0); draw(root); PIXEL(20, 0, 0xff000000); PIXEL(20, 4, 0xffff0000);
+}
+static void painted(void) {
+  CALayer *l = [CALayer layer]; @autoreleasepool { Painter *d = [Painter new]; l.delegate = d; l.frame = CGRectMake(0, 0, 40, 40); [l setNeedsDisplay]; [l setNeedsLayout]; CHECK(l.needsDisplay); draw(l); CHECK(d.displays == 1 && d.places == 1 && !l.needsDisplay); PIXEL(2, 38, 0xff0000ff); PIXEL(2, 2, 0); draw(l); CHECK(d.displays == 1); } CHECK(l.delegate == nil);
+  CAShapeLayer *s = [CAShapeLayer layer]; s.frame = CGRectMake(0, 0, 40, 40); CGPathRef p = CGPathCreateWithRect(CGRectMake(5, 5, 10, 10), NULL); s.path = p; s.fillColor = color(0, 1, 0); draw(s); PIXEL(10, 30, 0xff00ff00); PIXEL(20, 20, 0); s.fillColor = NULL; s.strokeColor = color(1, 0, 0); s.lineWidth = 2; draw(s); PIXEL(10, 30, 0); PIXEL(5, 30, 0xffff0000);
+  CALayer *m = box(0, 0, 40, 40, color(1, 1, 1)), *top = [CALayer layer]; top.frame = CGRectMake(0, 0, 40, 40); [top addSublayer:m]; s.fillColor = color(0, 0, 0); m.mask = s; draw(top); PIXEL(10, 30, 0xffffffff); PIXEL(20, 20, 0); CGPathRelease(p);
+  CATransform3D t = CATransform3DRotate(CATransform3DMakeTranslation(5, 6, 7), 1, 0, 0, 1); CGAffineTransform q = CGAffineTransformRotate(CGAffineTransformMakeTranslation(5, 6), 1), r = CATransform3DGetAffineTransform(t); CHECK(fabs(q.a - r.a) < 1e-9 && fabs(q.b - r.b) < 1e-9 && fabs(q.tx - r.tx) < 1e-9 && fabs(q.ty - r.ty) < 1e-9); CHECK(CATransform3DIsIdentity(CATransform3DIdentity) && !CATransform3DIsIdentity(t));
+}
+static void shared(void) {
+  CHECK(IOSurfaceCreate((__bridge CFDictionaryRef)@{(id)kIOSurfaceWidth: @0, (id)kIOSurfaceHeight: @4}) == NULL); CHECK(IOSurfaceCreate((__bridge CFDictionaryRef)@{(id)kIOSurfaceWidth: @40, (id)kIOSurfaceHeight: @40, (id)kIOSurfaceBytesPerRow: @100}) == NULL); CHECK(IOSurfaceCreate((__bridge CFDictionaryRef)@{(id)kIOSurfaceWidth: @40, (id)kIOSurfaceHeight: @40, (id)kIOSurfaceAllocSize: @1}) == NULL);
+  IOSurfaceRef s = IOSurfaceCreate((__bridge CFDictionaryRef)@{(id)kIOSurfaceWidth: @40, (id)kIOSurfaceHeight: @40, (id)kIOSurfaceBytesPerElement: @4, (id)kIOSurfacePixelFormat: @('BGRA')}); CHECK(s && IOSurfaceGetWidth(s) == 40 && IOSurfaceGetBytesPerRow(s) == 192);
+  uint32_t seed = 0, now = 0; IOSurfaceLock(s, 0, &seed); uint8_t *m = IOSurfaceGetBaseAddress(s); size_t row = IOSurfaceGetBytesPerRow(s); for (int y = 0; y < 40; y++) for (int x = 0; x < 40; x++) ((uint32_t *)(m + y * row))[x] = y < 20 ? 0xffff0000 : 0xff00ff00; IOSurfaceUnlock(s, 0, &now); CHECK(now != seed);
+  IOSurfaceIncrementUseCount(s); CHECK(IOSurfaceIsInUse(s)); IOSurfaceDecrementUseCount(s); CHECK(!IOSurfaceIsInUse(s)); IOSurfaceSetValue(s, CFSTR("a"), CFSTR("b")); CFTypeRef v = IOSurfaceCopyValue(s, CFSTR("a")); CHECK(v && CFEqual(v, CFSTR("b"))); CFRelease(v);
+  CALayer *l = [CALayer layer]; l.frame = CGRectMake(0, 0, 40, 40); l.contents = (__bridge id)s; draw(l); PIXEL(5, 5, 0xffff0000); PIXEL(5, 35, 0xff00ff00); l.geometryFlipped = YES; draw(l); PIXEL(5, 5, 0xffff0000); PIXEL(5, 35, 0xff00ff00);
+  l.contentsRect = CGRectMake(0, .5, 1, .5); draw(l); PIXEL(5, 5, 0xff00ff00); l.contentsRect = CGRectMake(0, 0, 1, 1); l.bounds = CGRectMake(0, 0, 40, 80); l.contentsGravity = kCAGravityTopLeft; draw(l); PIXEL(5, 5, 0xffff0000); CFRelease(s);
+}
+static void views(void) {
+  NSView *v = [[NSView alloc] initWithFrame:NSMakeRect(5, 5, 30, 20)]; CHECK(v.layer == nil); v.wantsLayer = YES; CALayer *l = v.layer; CHECK(l && l.delegate == (id)v && CGSizeEqualToSize(l.bounds.size, CGSizeMake(30, 20))); [v setFrameSize:NSMakeSize(12, 13)]; CHECK(CGSizeEqualToSize(l.bounds.size, CGSizeMake(12, 13)));
+  Filled *f = [[Filled alloc] initWithFrame:NSMakeRect(0, 0, 40, 40)]; NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 40, 40) styleMask:0 backing:NSBackingStoreBuffered defer:NO]; w.releasedWhenClosed = NO; w.contentView = f; CHECK(f.layer.geometryFlipped); [f.layer layoutIfNeeded]; int n = f.displays; [f setNeedsDisplay:YES]; [f.layer displayIfNeeded]; CHECK(f.displays == n + 1);
+}
+int main(void) { @autoreleasepool { [NSApplication sharedApplication]; tree(); painted(); shared(); views(); } printf("layers: %d checks, %d failures\n", checks, failures); return failures != 0; }

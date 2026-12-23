@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreText/CoreText.h>
+#import <QuartzCore/QuartzCore.h>
 #import <AppKit/NSDrawing.h>
 #import <AppKit/NSEvents.h>
 #import <AppKit/NSViews.h>

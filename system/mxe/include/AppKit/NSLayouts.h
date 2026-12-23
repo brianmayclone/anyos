@@ -90,8 +90,14 @@ typedef NS_ENUM(NSInteger, NSStackViewGravity) { NSStackViewGravityTop = 1, NSSt
 - (void)setHuggingPriority:(NSLayoutPriority)p forOrientation:(NSLayoutConstraintOrientation)o; - (NSLayoutPriority)huggingPriorityForOrientation:(NSLayoutConstraintOrientation)o;
 - (void)setClippingResistancePriority:(NSLayoutPriority)p forOrientation:(NSLayoutConstraintOrientation)o;
 @end
+typedef NS_ENUM(NSUInteger, NSControlSize) { NSControlSizeRegular, NSControlSizeSmall, NSControlSizeMini, NSControlSizeLarge };
+typedef NS_ENUM(NSUInteger, NSScrollerPart) { NSScrollerNoPart, NSScrollerDecrementPage, NSScrollerKnob, NSScrollerIncrementPage, NSScrollerDecrementLine, NSScrollerIncrementLine, NSScrollerKnobSlot };
+typedef NS_ENUM(NSInteger, NSScrollerStyle) { NSScrollerStyleLegacy, NSScrollerStyleOverlay };
 @interface NSScroller : NSControl
-@property CGFloat knobProportion;
+@property (class, readonly) NSScrollerStyle preferredScrollerStyle;
++ (CGFloat)scrollerWidthForControlSize:(NSControlSize)s scrollerStyle:(NSScrollerStyle)t;
+@property CGFloat knobProportion; @property (readonly) NSScrollerPart hitPart;
+- (NSRect)rectForPart:(NSScrollerPart)p; - (void)drawKnobSlotInRect:(NSRect)r highlight:(BOOL)y; - (void)drawKnob;
 @end
 @interface NSClipView : NSView
 @property (strong, nullable) NSView *documentView;

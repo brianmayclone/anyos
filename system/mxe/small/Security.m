@@ -25,3 +25,10 @@ OSStatus AuthorizationCopyRights(void *a, const void *r, const void *e, UInt32 f
 OSStatus AuthorizationFree(void *a, UInt32 f) { return 0; }
 OSStatus SecCodeCopySelf(UInt32 f, CFTypeRef *out) { if (out) *out = NULL; return -67062; }
 OSStatus SecStaticCodeCreateWithPath(CFURLRef u, UInt32 f, CFTypeRef *out) { if (out) *out = NULL; return -67062; }
+
+// Certificates stay the bytes they are: programs with their own TLS read them themselves.
+KEY(kSecAttrAccessControl, "accc") KEY(kSecAttrIssuer, "issr") KEY(kSecAttrSubject, "subj") KEY(kSecAttrSubjectKeyID, "skid") KEY(kSecAttrPublicKeyHash, "pkhh") KEY(kSecAttrProtocolFTPProxy, "ftpx") KEY(kSecAttrProtocolHTTPProxy, "htpx") KEY(kSecAttrProtocolHTTPSProxy, "htsx") KEY(kSecMatchPolicy, "m_Policy") KEY(kSecMatchSearchList, "m_SearchList") KEY(kSecMatchTrustedOnly, "m_TrustedOnly") KEY(kSecUseAuthenticationUI, "r_AuthUI") KEY(kSecUseAuthenticationUIAllow, "u_AuthUIA") KEY(kSecUseOperationPrompt, "r_OpPrompt")
+CFTypeID SecCertificateGetTypeID(void) { return CFDataGetTypeID(); } CFDataRef SecCertificateCopyData(CFTypeRef c) { return c ? CFDataCreateCopy(NULL, c) : NULL; } CFTypeRef SecCertificateCreateWithData(CFAllocatorRef a, CFDataRef d) { return d && CFDataGetLength(d) > 4 && CFDataGetBytePtr(d)[0] == 0x30 ? CFDataCreateCopy(a, d) : NULL; }
+CFTypeRef SecPolicyCreateBasicX509(void) { return CFSTR("X509"); } OSStatus SecKeychainOpen(const char *p, CFTypeRef *out) { if (out) *out = NULL; return -25294; } // no such keychain
+CFTypeRef SecTaskCreateFromSelf(CFAllocatorRef a) { return CFSTR("self"); } CFTypeRef SecTaskCopyValueForEntitlement(CFTypeRef t, CFStringRef k, CFErrorRef *e) { return NULL; }
+CFTypeRef SecAccessControlCreateWithFlags(CFAllocatorRef a, CFTypeRef p, CFOptionFlags f, CFErrorRef *e) { if (e) *e = CFErrorCreate(NULL, kCFErrorDomainOSStatus, -50, NULL); return NULL; } // nothing could check them

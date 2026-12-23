@@ -11,45 +11,103 @@ extern "C" {
 struct Command {
     path: CString,
     argv: Option<Vec<*const c_char>>,
+    /// What `argv` points to.
+    #[allow(dead_code)]
+    kept: Vec<CString>,
 }
 
-unsafe fn is_macho(path: &CStr) -> bool {
+enum Kind {
+    Mac,
+    /// The program that reads the file, and its one argument.
+    Script(CString, Option<CString>),
+    /// Neither a program nor a script with a first line.
+    Text,
+    Other,
+}
+
+unsafe fn kind(path: &CStr) -> Kind {
     let fd = libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC);
     if fd < 0 {
-        return false;
+        return Kind::Other;
     }
-    let mut magic = [0u8; 8];
-    let n = libc::read(fd, magic.as_mut_ptr().cast(), 8);
+    let mut start = [0u8; 512];
+    let n = libc::read(fd, start.as_mut_ptr().cast(), start.len()).max(0) as usize;
     libc::close(fd);
-    n == 8
-        && (magic[..4] == [0xcf, 0xfa, 0xed, 0xfe]
-            || (magic[..3] == [0xca, 0xfe, 0xba] && magic[3] & 0xfe == 0xbe && magic[4..7] == [0; 3] && magic[7] < 32))
+    let start = &start[..n];
+    if n >= 8
+        && (start[..4] == [0xcf, 0xfa, 0xed, 0xfe]
+            || (start[..3] == [0xca, 0xfe, 0xba] && start[3] & 0xfe == 0xbe && start[4..7] == [0; 3] && start[7] < 32))
+    {
+        return Kind::Mac;
+    }
+    if let Some(line) = start.strip_prefix(b"#!") {
+        let line = line.split(|c| *c == b'\n').next().unwrap_or_default().trim_ascii();
+        let (program, rest) = line.split_at(line.iter().position(u8::is_ascii_whitespace).unwrap_or(line.len()));
+        let rest = rest.trim_ascii();
+        return match (program.is_empty(), CString::new(program), CString::new(rest)) {
+            (false, Ok(p), Ok(r)) => Kind::Script(p, (!rest.is_empty()).then_some(r)),
+            _ => Kind::Text,
+        };
+    }
+    if start.starts_with(b"\x7fELF") { Kind::Other } else { Kind::Text }
 }
 
 unsafe fn command(path: &CStr, argv: Strings) -> Command {
-    if !is_macho(path) {
-        return Command { path: path.to_owned(), argv: None };
+    let path = super::place::find(path).into_owned();
+    let mut args: Vec<CString> = vec![];
+    let mut at = argv;
+    while !at.is_null() && !(*at).is_null() {
+        args.push(CStr::from_ptr(*at).to_owned());
+        at = at.add(1);
     }
+    let program = match kind(&path) {
+        Kind::Mac => path,
+        // A file that cannot run on its own is refused. `sh` then reads it itself.
+        Kind::Text => return Command { path: CString::default(), argv: None, kept: vec![] },
+        Kind::Other => return Command { path, argv: None, kept: vec![] },
+        Kind::Script(program, argument) => {
+            let file = super::place::find(&program).into_owned();
+            if !matches!(kind(&file), Kind::Mac) {
+                return Command { path, argv: None, kept: vec![] };
+            }
+            let mut list = vec![program];
+            list.extend(argument);
+            list.push(path);
+            list.extend(args.drain(..).skip(1));
+            args = list;
+            file
+        }
+    };
     // Resolved now: a later chdir must not change the meaning.
     let host = CString::new(std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()).unwrap_or_default();
-    let mut list: Vec<*const c_char> = vec![c"mxe-host".as_ptr()];
-    let mut rest = argv;
-    if !argv.is_null() && !(*argv).is_null() {
-        list.extend([c"--argv0".as_ptr(), *argv]);
-        rest = argv.add(1);
+    let mut kept = vec![c"mxe-host".to_owned()];
+    let mut args = args.into_iter();
+    if let Some(name) = args.next() {
+        kept.extend([c"--argv0".to_owned(), name]);
     }
-    list.push(path.as_ptr());
-    while !rest.is_null() && !(*rest).is_null() {
-        list.push(*rest);
-        rest = rest.add(1);
+    kept.push(program);
+    kept.extend(args);
+    let argv = kept.iter().map(|a| a.as_ptr()).chain([std::ptr::null()]).collect();
+    Command { path: host, argv: Some(argv), kept }
+}
+
+unsafe fn run(c: &Command, argv: Strings, envp: Strings) -> c_int {
+    if c.path.is_empty() {
+        return errno::fail(libc::ENOEXEC);
     }
-    list.push(std::ptr::null());
-    Command { path: host, argv: Some(list) }
+    libc::execve(c.path.as_ptr(), c.argv.as_ref().map_or(argv, |a| a.as_ptr()), envp)
 }
 
 pub unsafe extern "C" fn execve(path: *const c_char, argv: Strings, envp: Strings) -> c_int {
     let c = command(CStr::from_ptr(path), argv);
-    libc::execve(c.path.as_ptr(), c.argv.as_ref().map_or(argv, |a| a.as_ptr()), envp)
+    run(&c, argv, envp)
+}
+/// A child of its own: it returns through functions that a shared stack would lose.
+pub unsafe extern "C" fn vfork() -> c_int {
+    libc::fork()
+}
+pub unsafe extern "C" fn wait3(status: *mut c_int, options: c_int, usage: *mut u8) -> c_int {
+    wait4(-1, status, options, usage)
 }
 pub unsafe extern "C" fn execv(path: *const c_char, argv: Strings) -> c_int {
     execve(path, argv, environ)
@@ -64,7 +122,7 @@ unsafe fn search(file: *const c_char) -> Option<CString> {
     path.split(':').find_map(|dir| {
         let dir = if dir.is_empty() { "." } else { dir };
         let full = CString::new([dir.as_bytes(), b"/", file.to_bytes()].concat()).ok()?;
-        (libc::access(full.as_ptr(), libc::X_OK) == 0).then_some(full)
+        (libc::access(super::place::find(&full).as_ptr(), libc::X_OK) == 0).then_some(full)
     })
 }
 pub unsafe extern "C" fn execvp(file: *const c_char, argv: Strings) -> c_int {
@@ -272,7 +330,7 @@ unsafe fn child(c: &Command, argv: Strings, envp: Strings, actions: Option<&Acti
             return error();
         }
     }
-    libc::execve(c.path.as_ptr(), c.argv.as_ref().map_or(argv, |a| a.as_ptr()), envp);
+    run(c, argv, envp);
     error()
 }
 

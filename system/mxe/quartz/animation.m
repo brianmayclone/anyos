@@ -1,5 +1,5 @@
-// Descriptions of animations. They can be made and kept, but views change at
-// once. There are no layers yet.
+// Descriptions of animations. They can be made and kept, but views and layers
+// change at once.
 #import <Foundation/Foundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <mach/mach_time.h>

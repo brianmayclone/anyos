@@ -16,4 +16,5 @@
 #define WCOREDUMP(x) ((x) & 0x80)
 __BEGIN_DECLS
 pid_t wait(int *); pid_t waitpid(pid_t, int *, int);
+struct rusage; pid_t wait3(int *, int, struct rusage *); pid_t wait4(pid_t, int *, int, struct rusage *);
 __END_DECLS

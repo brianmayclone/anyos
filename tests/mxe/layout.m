@@ -71,6 +71,12 @@ static void controls(void) {
 static void scanner(void) {
   NSScanner *s = [NSScanner scannerWithString:@" 12 -7.5e1 abc; 0xFFz 99999999999"]; int i = 0; double d = 0; NSString *t = nil; unsigned h = 0; CHECK([s scanInt:&i] && i == 12 && [s scanDouble:&d] && d == -75 && ![s scanInt:&i]); CHECK([s scanUpToString:@";" intoString:&t] && [t isEqual:@"abc"] && [s scanString:@";" intoString:nil] && [s scanHexInt:&h] && h == 255 && !s.isAtEnd); CHECK([s scanCharactersFromSet:NSCharacterSet.letterCharacterSet intoString:&t] && [t isEqual:@"z"] && [s scanInt:&i] && i == INT_MAX && s.isAtEnd && ![s scanDouble:&d]);
 }
+static void bar(void) {
+  NSScroller *s = [[NSScroller alloc] initWithFrame:NSMakeRect(0, 0, 12, 200)]; CHECK(s.knobProportion == 1); s.knobProportion = .25; s.doubleValue = .5; CHECK(s.hitPart == NSScrollerNoPart);
+  CHECK(NSEqualRects([s rectForPart:NSScrollerKnob], NSMakeRect(0, 75, 12, 50))); CHECK(NSEqualRects([s rectForPart:NSScrollerKnobSlot], NSMakeRect(0, 0, 12, 200)));
+  s.knobProportion = 7; CHECK(s.knobProportion == 1); [s layout]; CHECK([NSScroller scrollerWidthForControlSize:NSControlSizeRegular scrollerStyle:NSScrollerStyleLegacy] > 0);
+}
+
 int main(void) { @autoreleasepool {
-  [NSApplication sharedApplication]; anchors(); priorities(); formats(); stacks(); others(); controls(); scanner(); printf("layout: %d checks, %d failures\n", checks, failures); return failures != 0;
+  [NSApplication sharedApplication]; bar(); anchors(); priorities(); formats(); stacks(); others(); controls(); scanner(); printf("layout: %d checks, %d failures\n", checks, failures); return failures != 0;
 } }

@@ -291,7 +291,7 @@ static id property(NSURL *u, NSString *k, const struct stat *s) {
   if (IS(FileSizeKey) || IS(TotalFileSizeKey)) return S_ISDIR(m) ? nil : big((unsigned long long)s->st_size);
   if (IS(FileAllocatedSizeKey) || IS(TotalFileAllocatedSizeKey)) return S_ISDIR(m) ? nil : big((unsigned long long)s->st_blocks * 512);
   if (IS(FileResourceTypeKey)) return S_ISREG(m) ? NSURLFileResourceTypeRegular : S_ISDIR(m) ? NSURLFileResourceTypeDirectory : S_ISLNK(m) ? NSURLFileResourceTypeSymbolicLink : S_ISFIFO(m) ? NSURLFileResourceTypeNamedPipe : S_ISSOCK(m) ? NSURLFileResourceTypeSocket : S_ISCHR(m) ? NSURLFileResourceTypeCharacterSpecial : S_ISBLK(m) ? NSURLFileResourceTypeBlockSpecial : NSURLFileResourceTypeUnknown;
-  if (IS(IsExcludedFromBackupKey)) return flag(NO);
+  if (IS(IsExcludedFromBackupKey) || [k isEqual:@"NSURLIsAliasFileKey"]) return flag(NO);
   if ([k hasPrefix:@"NSURLVolume"] || IS(IsVolumeKey)) {
     struct statfs f; if (statfs(PATH(p), &f)) return nil;
     if (IS(IsVolumeKey)) return flag(!strcmp(f.f_mntonname, PATH(p)));
@@ -299,6 +299,9 @@ static id property(NSURL *u, NSString *k, const struct stat *s) {
     if (IS(VolumeNameKey)) return [[NSString stringWithUTF8String:f.f_mntonname] lastPathComponent];
     if (IS(VolumeTotalCapacityKey)) return big(f.f_blocks * f.f_bsize);
     if (IS(VolumeAvailableCapacityKey)) return big(f.f_bavail * f.f_bsize);
+    if ([k isEqual:@"NSURLVolumeLocalizedNameKey"]) return !strcmp(f.f_mntonname, "/") ? @"anyOS" : [[NSString stringWithUTF8String:f.f_mntonname] lastPathComponent];
+    if ([k isEqual:@"NSURLVolumeSupportsCaseSensitiveNamesKey"] || [k isEqual:@"NSURLVolumeIsLocalKey"] || [k isEqual:@"NSURLVolumeIsBrowsableKey"]) return flag(YES);
+    if ([k isEqual:@"NSURLVolumeIsRemovableKey"] || [k isEqual:@"NSURLVolumeIsEjectableKey"]) return flag(NO);
     if (IS(VolumeIsReadOnlyKey)) return flag(f.f_flags & MNT_RDONLY);
   }
   return nil;

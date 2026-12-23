@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**168 app and platform combinations** · 89 Linux · 32 Windows · 46 Android · 1 macOS
+**169 app and platform combinations** · 89 Linux · 32 Windows · 46 Android · 2 macOS
 
 Reviewed 23 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -227,6 +227,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
+| [MacVim 9.2.1252](../tests/compat/mxe_macvim.py) | macOS · MXE | ? | ✓ | Intel. Wrote, replaced and saved text, read the output of a shell command and scrolled a longer file. Update checks were off. Tabs, printing and plug-ins are untested. |
 | [Transmission 4.1.5](../tests/compat/mxe_transmission.py) | macOS · MXE | ? | ✓ | Intel. Added a torrent, downloaded 2 MB from a web seed, paused it from the context menu and quit. The checksum of the file matched. Trackers and peers are untested. |
 
 ## Test environments

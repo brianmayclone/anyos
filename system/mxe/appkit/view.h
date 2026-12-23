@@ -1,6 +1,7 @@
 // What the files of AppKit know of each other's objects.
 #pragma once
 #import "kit.h"
+#import "../quartz/layer.h"
 
 @interface NSEvent () {
 @public
@@ -14,7 +15,7 @@
 @interface NSView () {
 @public
   NSRect _frame, _bounds; NSView *_superview; NSWindow *_window; NSMutableArray *_subviews; NSString *_toolTip, *_identifier; NSInteger _tag; NSAutoresizingMaskOptions _mask; NSView *_nextKey;
-  BOOL _hidden, _autoresizes, _dirty, _needsLayout, _wantsLayer, _translates, _posts, _customBounds; uint32_t _number, _canvas; Surface _surface; NSMutableArray *_rules; float _hug[2], _resist[2]; int _index; BOOL _unsettled, _outdated, _island; NSMenu *_context; // `_number` is the control of the desktop, `_canvas` what the view draws
+  BOOL _hidden, _autoresizes, _dirty, _needsLayout, _wantsLayer, _translates, _posts, _customBounds; uint32_t _number, _canvas; Surface _surface; NSMutableArray *_rules; float _hug[2], _resist[2]; int _index; BOOL _unsettled, _outdated, _island; NSMenu *_context; CALayer *_layer; // `_number` is the control of the desktop, `_canvas` what the view draws
 }
 // The control of libanyui that shows this view, and the text to begin with.
 - (int)_kind;
@@ -25,6 +26,7 @@
 - (void)_used:(const Event *)e text:(NSString *)t;
 - (void)_realize;
 - (void)_forget;
+- (void)_gone; // the controls on the desktop are no longer there
 - (void)_remake; // another control for the same view
 - (void)_place;
 - (void)_moveTo:(NSWindow *)w;
@@ -40,6 +42,7 @@
 - (void)_pad:(BOOL)y;
 - (BOOL)_slides:(NSRect *)all; // the desktop moves the views inside, which lie in this rectangle
 - (void)_scrolled; // another part of a document is visible
+- (void)_layerSize; // its layer follows the view
 - (void)_leave; // rules above it do not know this view any more
 @end
 @interface NSLayoutConstraint () { @public id _a, _b; NSLayoutAttribute _p, _q; NSLayoutRelation _r; CGFloat _m, _k; NSLayoutPriority _priority; NSString *_name; BOOL _on, _space, _two; NSView *_holder; }

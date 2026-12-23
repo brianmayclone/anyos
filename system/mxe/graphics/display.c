@@ -1,0 +1,37 @@
+// The one display that programs see. AppKit knows its size from the desktop.
+#include <CoreGraphics/CoreGraphics.h>
+typedef uint32_t CGDirectDisplayID; typedef int32_t CGError;
+enum { MAIN = 1, WRONG = 1001 };
+static struct { int width, height, scale; } now = {1024, 768, 100};
+typedef void (*Changed)(CGDirectDisplayID d, uint32_t flags, void *info);
+static struct { Changed f; void *info; } watchers[16];
+CG_EXTERN void MXESetDisplay(int w, int h, int scale) { if (w <= 0 || h <= 0 || scale <= 0 || (w == now.width && h == now.height && scale == now.scale)) return; now.width = w; now.height = h; now.scale = scale; for (int i = 0; i < 16; i++) if (watchers[i].f) watchers[i].f(MAIN, 0x1009, watchers[i].info); }
+CGDirectDisplayID CGMainDisplayID(void) { return MAIN; }
+CGRect CGDisplayBounds(CGDirectDisplayID d) { return d == MAIN ? CGRectMake(0, 0, now.width, now.height) : CGRectNull; }
+static CGError list(uint32_t most, CGDirectDisplayID *out, uint32_t *n) { if (out && most) *out = MAIN; if (n) *n = 1; return 0; }
+CGError CGGetOnlineDisplayList(uint32_t most, CGDirectDisplayID *out, uint32_t *n) { return list(most, out, n); }
+CGError CGGetActiveDisplayList(uint32_t most, CGDirectDisplayID *out, uint32_t *n) { return list(most, out, n); }
+CGError CGGetDisplaysWithRect(CGRect r, uint32_t most, CGDirectDisplayID *out, uint32_t *n) { if (CGRectIntersectsRect(r, CGDisplayBounds(MAIN))) return list(most, out, n); if (n) *n = 0; return 0; }
+CGError CGGetDisplaysWithPoint(CGPoint p, uint32_t most, CGDirectDisplayID *out, uint32_t *n) { if (CGRectContainsPoint(CGDisplayBounds(MAIN), p)) return list(most, out, n); if (n) *n = 0; return 0; }
+size_t CGDisplayPixelsWide(CGDirectDisplayID d) { return (size_t)now.width; } size_t CGDisplayPixelsHigh(CGDirectDisplayID d) { return (size_t)now.height; }
+// Without the size of the panel: 96 points in an inch.
+CGSize CGDisplayScreenSize(CGDirectDisplayID d) { return CGSizeMake(now.width * 25.4 / 96, now.height * 25.4 / 96); } double CGDisplayRotation(CGDirectDisplayID d) { return 0; }
+uint32_t CGDisplayIsMain(CGDirectDisplayID d) { return d == MAIN; } uint32_t CGDisplayIsOnline(CGDirectDisplayID d) { return d == MAIN; } uint32_t CGDisplayIsActive(CGDirectDisplayID d) { return d == MAIN; } uint32_t CGDisplayIsAsleep(CGDirectDisplayID d) { return 0; } uint32_t CGDisplayIsBuiltin(CGDirectDisplayID d) { return 0; } uint32_t CGDisplayIsInMirrorSet(CGDirectDisplayID d) { return 0; }
+CGDirectDisplayID CGDisplayMirrorsDisplay(CGDirectDisplayID d) { return 0; } CGDirectDisplayID CGDisplayPrimaryDisplay(CGDirectDisplayID d) { return MAIN; } uint32_t CGDisplayVendorNumber(CGDirectDisplayID d) { return 0; } uint32_t CGDisplayModelNumber(CGDirectDisplayID d) { return 0; } uint32_t CGDisplaySerialNumber(CGDirectDisplayID d) { return 0; } uint32_t CGDisplayUnitNumber(CGDirectDisplayID d) { return 0; } uint32_t CGDisplayIDToOpenGLDisplayMask(CGDirectDisplayID d) { return d == MAIN; }
+CGColorSpaceRef CGDisplayCopyColorSpace(CGDirectDisplayID d) { return CGColorSpaceCreateDeviceRGB(); } CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID d, CGRect r) { return NULL; } CGImageRef CGDisplayCreateImage(CGDirectDisplayID d) { return NULL; } // other programs' windows are private
+CGError CGDisplayRegisterReconfigurationCallback(Changed f, void *info) { if (!f) return WRONG; for (int i = 0; i < 16; i++) if (!watchers[i].f) { watchers[i].info = info; watchers[i].f = f; return 0; } return WRONG; }
+CGError CGDisplayRemoveReconfigurationCallback(Changed f, void *info) { for (int i = 0; i < 16; i++) if (watchers[i].f == f && watchers[i].info == info) watchers[i].f = NULL; return 0; }
+// A mode is a dictionary, as only the current one exists.
+typedef const struct CGDisplayMode *CGDisplayModeRef;
+CGDisplayModeRef CGDisplayCopyDisplayMode(CGDirectDisplayID d) { if (d != MAIN) return NULL; int v[3] = {now.width, now.height, now.scale}; return (CGDisplayModeRef)CFDataCreate(NULL, (const UInt8 *)v, sizeof v); }
+CFArrayRef CGDisplayCopyAllDisplayModes(CGDirectDisplayID d, CFDictionaryRef o) { CFTypeRef m = CGDisplayCopyDisplayMode(d); if (!m) return NULL; CFArrayRef a = CFArrayCreate(NULL, &m, 1, &kCFTypeArrayCallBacks); CFRelease(m); return a; }
+static int part(CGDisplayModeRef m, int i) { return m ? ((const int *)CFDataGetBytePtr((CFDataRef)m))[i] : 0; }
+size_t CGDisplayModeGetWidth(CGDisplayModeRef m) { return (size_t)part(m, 0); } size_t CGDisplayModeGetHeight(CGDisplayModeRef m) { return (size_t)part(m, 1); } size_t CGDisplayModeGetPixelWidth(CGDisplayModeRef m) { return (size_t)part(m, 0) * (size_t)part(m, 2) / 100; } size_t CGDisplayModeGetPixelHeight(CGDisplayModeRef m) { return (size_t)part(m, 1) * (size_t)part(m, 2) / 100; }
+double CGDisplayModeGetRefreshRate(CGDisplayModeRef m) { return m ? 60 : 0; } bool CGDisplayModeIsUsableForDesktopGUI(CGDisplayModeRef m) { return m != NULL; } CGDisplayModeRef CGDisplayModeRetain(CGDisplayModeRef m) { return m ? CFRetain(m) : NULL; } void CGDisplayModeRelease(CGDisplayModeRef m) { if (m) CFRelease(m); }
+
+// Programs do not see or control the windows and input of others.
+const CFStringRef kCGWindowNumber = CFSTR("kCGWindowNumber"), kCGWindowLayer = CFSTR("kCGWindowLayer"), kCGWindowName = CFSTR("kCGWindowName"), kCGWindowOwnerName = CFSTR("kCGWindowOwnerName"), kCGWindowOwnerPID = CFSTR("kCGWindowOwnerPID"), kCGWindowBounds = CFSTR("kCGWindowBounds"), kCGWindowIsOnscreen = CFSTR("kCGWindowIsOnscreen"), kCGWindowAlpha = CFSTR("kCGWindowAlpha");
+CFArrayRef CGWindowListCopyWindowInfo(uint32_t o, uint32_t w) { return CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks); }
+CFTypeRef CGEventCreateKeyboardEvent(CFTypeRef s, uint16_t k, bool down) { return NULL; } CFTypeRef CGEventCreateMouseEvent(CFTypeRef s, uint32_t t, CGPoint p, uint32_t b) { return NULL; } void CGEventKeyboardSetUnicodeString(CFTypeRef e, unsigned long n, const UniChar *s) {}
+void CGEventPost(uint32_t t, CFTypeRef e) {} void CGEventSetFlags(CFTypeRef e, uint64_t f) {} CFMachPortRef CGEventTapCreateForPid(int p, uint32_t w, uint32_t o, uint64_t m, void *f, void *i) { return NULL; } CFMachPortRef CGEventTapCreate(uint32_t t, uint32_t w, uint32_t o, uint64_t m, void *f, void *i) { return NULL; } void CGEventTapEnable(CFMachPortRef p, bool y) {} bool CGEventTapIsEnabled(CFMachPortRef p) { return false; }
+CGError CGWarpMouseCursorPosition(CGPoint p) { return WRONG; } CGError CGAssociateMouseAndMouseCursorPosition(uint32_t y) { return 0; }

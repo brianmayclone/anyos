@@ -85,7 +85,7 @@ pub fn lock() -> Guard {
 
 /// Directory with the Mach-O libraries of MXE, laid out like the root of a
 /// macOS system.
-fn library_root() -> String {
+pub fn library_root() -> String {
     std::env::var("MXE_ROOT").unwrap_or_else(|_| {
         let exe = std::env::current_exe().unwrap_or_default();
         let dir = exe.parent().and_then(|d| d.parent()).unwrap_or(std::path::Path::new("/"));

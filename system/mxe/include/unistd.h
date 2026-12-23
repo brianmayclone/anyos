@@ -22,6 +22,7 @@
 #define _POSIX_THREADS 200112L
 #define _POSIX_TIMERS 0
 #define _SC_ARG_MAX 1
+#define _SC_CLK_TCK 3
 #define _SC_OPEN_MAX 5
 #define _SC_PAGESIZE 29
 #define _SC_PAGE_SIZE _SC_PAGESIZE
@@ -44,4 +45,5 @@ ssize_t readlink(const char *, char *, size_t); ssize_t readlinkat(int, const ch
 unsigned sleep(unsigned); int pause(void); int usleep(useconds_t); unsigned alarm(unsigned); int unlink(const char *); int unlinkat(int, const char *, int); int getpagesize(void);
 int getentropy(void *, size_t); int issetugid(void); int getopt(int, char *const *, const char *); size_t confstr(int, char *, size_t);
 extern char *optarg; extern int optind, opterr, optopt;
+pid_t getpgrp(void); int setpgid(pid_t, pid_t); pid_t getpgid(pid_t); pid_t vfork(void); pid_t getsid(pid_t); pid_t tcgetpgrp(int); int tcsetpgrp(int, pid_t);
 __END_DECLS

@@ -123,6 +123,14 @@ unmodified sources of ICU 76 from
 [Unicode License V3](icu/LICENSE), with [reduced data](icu/README.md). MXE
 builds both for macOS programs.
 
+## dash
+
+`dash` holds the sources of [dash 0.5.12](http://gondor.apana.org.au/~herbert/dash/files/dash-0.5.12.tar.gz)
+(SHA-256 `6a474ac46e8b0b32916c4c60df694c82058d3297d8b385b74508030ca4a8f28a`)
+with the files that its build generates, unmodified and under the
+[BSD license](dash/LICENSE). `config.h` and `signames.c` were written for anyOS;
+the generator of the original signal table is under the GPL and not included.
+
 ## curl and zlib
 
 `curl` holds the library sources of [curl 8.11.1](https://curl.se/download/curl-8.11.1.tar.xz)

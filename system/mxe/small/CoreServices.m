@@ -41,3 +41,7 @@ OSStatus LocaleRefGetPartString(void *l, UInt32 parts, unsigned long room, char 
   CFLocaleRef now = CFLocaleCopyCurrent(); CFStringRef a = CFLocaleGetValue(now, kCFLocaleLanguageCode), b = CFLocaleGetValue(now, kCFLocaleCountryCode); NSMutableString *s = [NSMutableString string]; if (parts & 1 && a) [s appendString:(id)a]; if (parts & 4 && b) [s appendFormat:@"%@%@", [s length] ? @"_" : @"", (id)b]; CFRelease(now); return CFStringGetCString((CFStringRef)s, out, (CFIndex)room, kCFStringEncodingUTF8) ? 0 : -50;
 }
 OSStatus AESendMessage(const void *e, void *reply, SInt32 mode, long timeout) { return -600; } // no such process
+CFURLRef LSCopyDefaultApplicationURLForURL(CFURLRef u, UInt32 r, CFErrorRef *e) { if (e) *e = CFErrorCreate(NULL, kCFErrorDomainOSStatus, -10814, NULL); return NULL; } CFURLRef LSCopyDefaultApplicationURLForContentType(CFStringRef t, UInt32 r, CFErrorRef *e) { return LSCopyDefaultApplicationURLForURL(NULL, r, e); } // the desktop opens it
+void FSEventStreamFlushSync(Stream *s) {} void FSEventStreamFlushAsync(Stream *s) {} OSStatus GetIconRef(SInt16 v, UInt32 c, UInt32 t, void **out) { if (out) *out = NULL; return -2580; } OSStatus ReleaseIconRef(void *i) { return 0; }
+OSStatus UCKeyTranslate(const void *l, UInt16 k, UInt16 a, UInt32 m, UInt32 t, UInt32 o, UInt32 *dead, unsigned long room, unsigned long *n, UniChar *out) { if (n) *n = 0; return -50; } // the desktop translates keys
+NAME(kUTTagClassNSPboardType, "com.apple.nspboard-type")

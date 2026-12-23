@@ -46,7 +46,8 @@ static void described(uint32_t kind, uint32_t window, const int32_t *v, size_t c
 void display_add(uint32_t control, uint32_t parent, int kind, int x, int y, int w, int h, const char *text) { described(MESSAGE_ADD, control, (int32_t[]){(int32_t)parent, kind, x, y, w, h}, 6, text); }
 void display_text(uint32_t control, int what, const char *text) { described(MESSAGE_TEXT, control, (int32_t[]){what}, 1, text); }
 
-static void greeting(const Event *e) { const int32_t *v = e->v; if (v[0] == 1) { display.scale = v[1] >= 50 && v[1] <= 400 ? v[1] : 100; display.width = v[2]; display.height = v[3]; display.dark = v[4]; } else { display.x = v[1]; display.y = v[2]; display.w = v[3]; display.h = v[4]; } }
+void MXESetDisplay(int w, int h, int scale); // CoreGraphics
+static void greeting(const Event *e) { const int32_t *v = e->v; if (v[0] == 1) { display.scale = v[1] >= 50 && v[1] <= 400 ? v[1] : 100; display.width = v[2]; display.height = v[3]; display.dark = v[4]; MXESetDisplay(display.width, display.height, display.scale); } else { display.x = v[1]; display.y = v[2]; display.w = v[3]; display.h = v[4]; } }
 bool display_read(void) {
   if (!display.online) return false;
   for (;;) { if (room - have < 4096) { uint8_t *more = realloc(input, room + 65536); if (!more) break; input = more; room += 65536; } ssize_t r = recv(fd, input + have, room - have, MSG_DONTWAIT); if (r > 0) { have += (size_t)r; continue; } if (r < 0 && errno == EINTR) continue; if (r == 0 || errno != EAGAIN) gone(); break; }

@@ -1,8 +1,21 @@
 // Scroll views.
 #import "view.h"
 
-@implementation NSScroller { CGFloat _part; NSInteger _style; }
-- (CGFloat)knobProportion { return _part; } - (void)setKnobProportion:(CGFloat)p { _part = p; } - (NSInteger)scrollerStyle { return _style; } - (void)setScrollerStyle:(NSInteger)s { _style = s; } + (NSInteger)preferredScrollerStyle { return 1; } + (CGFloat)scrollerWidthForControlSize:(NSInteger)s scrollerStyle:(NSInteger)t { return 12; }
+// A bar that a program places itself: a scroll view of the desktop, as wide as the bar, over what the program draws.
+@implementation NSScroller { CGFloat _part; NSInteger _style; NSScrollerPart _hit; uint32_t _scroll, _filler; BOOL _late; }
++ (NSInteger)preferredScrollerStyle { return NSScrollerStyleOverlay; } + (CGFloat)scrollerWidth { return 12; } + (CGFloat)scrollerWidthForControlSize:(NSControlSize)s scrollerStyle:(NSScrollerStyle)t { return 12; } + (BOOL)isCompatibleWithOverlayScrollers { return YES; }
+- (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) _part = 1; return self; }
+- (CGFloat)knobProportion { return _part; } - (void)setKnobProportion:(CGFloat)p { p = fmax(0, fmin(1, p)); if (p == _part) return; _part = p; [self _late]; } - (NSInteger)scrollerStyle { return _style; } - (void)setScrollerStyle:(NSInteger)s { _style = s; } - (NSInteger)knobStyle { return 0; } - (void)setKnobStyle:(NSInteger)s { }
+- (NSScrollerPart)hitPart { return _hit; } - (NSUInteger)usableParts { return _part < 1 ? 2 : 0; } - (NSScrollerPart)testPart:(NSPoint)p { return NSPointInRect([self convertPoint:p fromView:nil], _bounds) ? NSScrollerKnob : NSScrollerNoPart; }
+- (void)drawRect:(NSRect)r { [self drawKnobSlotInRect:_bounds highlight:NO]; } - (void)drawKnobSlotInRect:(NSRect)r highlight:(BOOL)y { } - (void)drawKnob { }
+- (NSRect)rectForPart:(NSScrollerPart)p { if (p == NSScrollerKnobSlot) return _bounds; if (p != NSScrollerKnob) return NSZeroRect; NSRect r = _bounds; double v = fmax(0, fmin(1, [self doubleValue])); if (r.size.width > r.size.height) { r.origin.x += v * (1 - _part) * r.size.width; r.size.width *= _part; } else { r.origin.y += v * (1 - _part) * r.size.height; r.size.height *= _part; } return r; }
+- (void)_late { if (_late) return; _late = YES; [self setNeedsLayout:YES]; } - (void)_show { [self _late]; } - (void)setFrameSize:(NSSize)s { [super setFrameSize:s]; [self _late]; }
+// The view inside is as much longer than the bar as the document is longer than what shows of it.
+- (int)_length { return (int)lround(fmin(1 << 20, fmax(_frame.size.width, _frame.size.height) / fmax(_part, 1e-4))); }
+- (void)layout { [super layout]; if (!_late || !_scroll) return; _late = NO; int w = (int)lround(_frame.size.width), h = (int)lround(_frame.size.height), all = [self _length]; BOOL flat = w > h; display_words(MESSAGE_PLACE, _scroll, 4, 0, 0, w, h); display_words(MESSAGE_PLACE, _filler, 4, 0, 0, flat ? all : 1, flat ? 1 : all); display_words(MESSAGE_SET, _scroll, 2, flat ? SET_SCROLL_X : SET_SCROLL_Y, (int)lround(fmax(0, fmin(1, [self doubleValue])) * (all - (flat ? w : h)))); }
+- (void)_realize { BOOL had = _number != 0; [super _realize]; if (had || !_number) return; int w = (int)lround(_frame.size.width), h = (int)lround(_frame.size.height); _scroll = next_number(); _filler = next_number(); [parts() setObject:self forKey:[NSNumber numberWithUnsignedInt:_scroll]]; display_add(_scroll, _number, KIND_SCROLL, 0, 0, w, h, ""); display_add(_filler, _scroll, KIND_VIEW, 0, 0, 1, 1, ""); [self _late]; }
+- (void)_gone { if (_scroll) CFDictionaryRemoveValue((CFMutableDictionaryRef)parts(), (CFTypeRef)[NSNumber numberWithUnsignedInt:_scroll]); _scroll = _filler = 0; }
+- (void)_used:(const Event *)e text:(NSString *)t { if (e->window != _scroll || e->v[0] != ACTION_CHANGE) return; BOOL flat = _frame.size.width > _frame.size.height; int most = [self _length] - (int)lround(flat ? _frame.size.width : _frame.size.height); if (most <= 0) return; id v = [NSNumber numberWithDouble:fmin(1, (double)e->v[flat ? 3 : 4] / most)]; [_value release]; _value = [v retain]; _hit = NSScrollerKnob; [self sendAction:_action to:_target]; }
 @end
 @implementation NSClipView { NSView *_document; BOOL _told, _behind; }
 // A document that does not scroll by itself lies in a scroll view of the desktop, which has its bars and moves it.
