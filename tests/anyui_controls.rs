@@ -398,6 +398,11 @@ fn docked_content_respects_group_titles_and_expander_hit_bounds() {
     }
 }
 
+#[path = "../libs/libanyui/src/dialogs/layout.rs"]
+mod dialog_layout;
+mod dialogs {
+    pub(crate) use super::dialog_layout as layout;
+}
 #[path = "../libs/libanyui/src/controls/ring.rs"]
 mod ring;
 
