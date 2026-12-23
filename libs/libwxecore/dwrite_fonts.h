@@ -58,21 +58,34 @@ static Hr dw_font_family(Object *obj, unsigned index, void **out) {
     if (index) return BAD_ARG;
     return dw_return_object(&dw_primary, out);
 }
+static int dw_name_is(const uint16_t *name, const uint16_t *known) {
+    for (;; name++, known++) {
+        unsigned a = *name, b = *known;
+        if (a >= 'A' && a <= 'Z') a += 'a' - 'A';
+        if (b >= 'A' && b <= 'Z') b += 'a' - 'A';
+        if (a != b) return 0;
+        if (!a) return 1;
+    }
+}
 static Hr dw_find_name(Object *obj, const uint16_t *name, unsigned *index, int *exists) {
     if (!name || !index || !exists) return BAD_ARG;
-    // Resolve the generic Sans family to the installed system sans face.
-    // Keep its actual family name in the returned localized strings.
-    const uint16_t *expected = obj == &dw_fonts ? L"inter" : L"en-us";
-    if (obj == &dw_fonts && (name[0] == 's' || name[0] == 'S') &&
-        (name[1] == 'a' || name[1] == 'A')) expected = L"sans";
+    // The families of the Windows user interface exist on every Windows
+    // system, and programs rely on finding one of them. They and the generic
+    // Sans resolve to the installed system sans face, which keeps its actual
+    // family name in the returned localized strings. Fixed-pitch families
+    // stay absent: the system face is no substitute for them.
+    static const uint16_t *const families[] = {
+        u"Inter", u"Sans", u"Segoe UI", u"Tahoma", u"Arial", u"Verdana", u"Microsoft Sans Serif",
+    };
     *index = UINT32_MAX;
     *exists = 0;
-    for (; *expected; expected++, name++) {
-        unsigned c = *name;
-        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-        if (c != *expected) return 0;
+    if (obj != &dw_fonts) {
+        *exists = dw_name_is(name, u"en-us");
+    } else {
+        for (unsigned i = 0; i < sizeof families / sizeof *families && !*exists; i++)
+            *exists = dw_name_is(name, families[i]);
     }
-    if (!*name) { *index = 0; *exists = 1; }
+    if (*exists) *index = 0;
     return 0;
 }
 static Hr dw_font_names(Object *obj, void **out) {
