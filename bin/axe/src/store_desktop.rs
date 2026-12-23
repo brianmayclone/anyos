@@ -4,7 +4,7 @@ use super::{directory, info, read, Result, AEGIS, TWO_FAS};
 use anyos_std::{format, fs, println, process, String, Vec};
 
 const LAUNCHER: &str = "/System/bin/axelaunch";
-const BUNDLE_FILES: [&str; 3] = ["Launch", "Info.conf", "Icon.ico"];
+const BUNDLE_FILES: [&str; 4] = ["Launch", "Info.conf", "Icon.ico", "Opens"];
 
 fn applications(store: &str) -> Option<String> {
     if process::getuid() == 0 {
@@ -116,8 +116,9 @@ pub(crate) fn icon_of(store: &str, id: &str) -> Option<String> {
         .map(|path| format!("{path}/Icon.ico"))
 }
 
-/// Create the shortcut of an installed app under its own name and icon.
-pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>) -> core::result::Result<(), String> {
+/// Create the shortcut of an installed app under its own name and icon. The
+/// Finder offers it for files with the extensions in `opens`.
+pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>, opens: &str) -> core::result::Result<(), String> {
     const FAILED: &str = "The app is installed, but its entry in Applications could not be created.";
     let dir = applications(store).ok_or(FAILED)?;
     directory(&dir)?;
@@ -145,6 +146,7 @@ pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>)
         && fs::chmod(&entry, 0xF11) == 0
         && fs::write_bytes(&format!("{stage}/Info.conf"), meta.as_bytes()).is_ok()
         && fs::write_bytes(&format!("{stage}/Icon.ico"), &icon).is_ok()
+        && (opens.is_empty() || fs::write_bytes(&format!("{stage}/Opens"), opens.as_bytes()).is_ok())
         && fs::rename(&stage, &path) == 0
     {
         println!("AXE_FINDER_PUBLISHED {}", app.id);

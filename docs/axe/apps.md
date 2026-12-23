@@ -157,7 +157,7 @@ app was not tried there. 33 apps were.
 | Material Files | 1.7.5 | x86-64 | ✓ |  |
 | mpv-android | 2026-09-17-release | x86-64 | ✓ |  |
 | Mullvad VPN: privacy is a universal right | 2026.14 | x86-64 | ✓ |  |
-| MuPDF viewer | 1.28.5a | ARM64 | ✓ | **✓** Chose a PDF in the file dialog of anyOS and read its first page. |
+| MuPDF viewer | 1.28.5a | ARM64 | ✓ | **✓** Read a PDF, chosen in the file dialog of anyOS and opened from the Finder. |
 | Neo Store | 1.3.3 | x86-64 | ✓ |  |
 | NewPipe | 0.29.3 | x86-64 | ✓ | **✓** Played a live video with picture and used its controls. |
 | Nextcloud | 35.1.1 | x86-64 | ✓ | **?** Opened the start page. No sign-in. |
@@ -184,7 +184,7 @@ app was not tried there. 33 apps were.
 | TrackerControl | 2026.11.01 | x86-64 | ✓ |  |
 | Tusky | 33.1 | x86-64 | ✓ |  |
 | Tuta Mail | 373.261126.0 | x86-64 | ✓ |  |
-| VLC | 3.7.2 | x86-64 | ✓ | **?** Finished the introduction and opened the library. No file was played. |
+| VLC | 3.7.2 | x86-64 | ✓ | **✓** Played a local video that was opened from the Finder. The sound was not checked. |
 | WiFiAnalyzer | 3.3.1 | none | ✓ |  |
 | Wikipedia | r/50625-r-2026-12-14 | x86-64 | ✓ | **?** Went through the first pages of the introduction. No article was opened. |
 | Xtra | 2.61.1 | x86-64 | ✓ |  |

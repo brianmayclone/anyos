@@ -31,6 +31,7 @@ a Google account or an Android virtual machine.
 | Several processes | Apps can start services in processes of their own, as Firefox does. Processes that an app declares as isolated, and the web pages that apps embed (WebView), see neither the app's data nor its other processes and have no network. 21 apps that contain WebView showed their start screen in anyOS, not all of them open a page there. The extra process of a page takes about 50 to 60 MB of memory (measured with three apps on Linux). |
 | Start | The window shows the icon of an app until it has drawn something. A start that takes longer than 12 seconds says so. |
 | Files | When an app asks for a file, or wants to save one, the anyOS file dialog opens. The app receives only the files that you choose, not their location. Choosing a whole folder is not supported, and an app has to ask again after a restart. |
+| Open With | The Finder offers an installed app for the kinds of files that it can show, and opens the file in it. Apps installed with an earlier version have to be installed again for this. |
 | Restart | An app that restarts itself continues in the same window. |
 | [Modern apps and games](apps.md) | Which current releases start, and what was tried with them. |
 | Other Android apps | The Store can list and install verified packages. Opening an app requires a supported launch profile. Google Play services are unavailable. |

@@ -247,6 +247,8 @@ fn publish(path: &str, bytes: &[u8], mode: u16) -> Result<()> {
 /// A checked package in the account's store, ready to replace its predecessor.
 pub struct Prepared {
     record: Record,
+    /// Extensions of the files it can show.
+    opens: String,
     pub icon: Option<Vec<u8>>,
     /// Version that is installed now.
     pub previous: Option<String>,
@@ -313,6 +315,7 @@ pub fn prepare(app: Checked) -> Result<Prepared> {
             id,
         },
         icon: None,
+        opens: String::new(),
         previous: old.map(|o| o.version),
         staged,
         done: false,
@@ -322,11 +325,12 @@ pub fn prepare(app: Checked) -> Result<Prepared> {
     for (i, part) in app.parts.iter().enumerate() {
         publish(&part_file(&prepared.staged, i + 1), part, READABLE)?;
     }
-    let (title, icon) = session::describe(prepared.id(), "staged")?;
+    let session::Description { title, icon, opens } = session::describe(prepared.id(), "staged")?;
     if !title.is_empty() {
         prepared.record.title = title;
     }
     prepared.icon = icon;
+    prepared.opens = opens;
     Ok(prepared)
 }
 
@@ -366,7 +370,7 @@ pub fn finish(mut app: Prepared) -> Result<()> {
         return Err("The app could not be saved. Install it again.".into());
     }
     publish(&record_file(&record.id)?, record.write().as_bytes(), PRIVATE)?;
-    crate::store::desktop::add(&store, record, app.icon.as_deref())
+    crate::store::desktop::add(&store, record, app.icon.as_deref(), &app.opens)
 }
 
 pub fn install(app: Checked) -> Result<()> {
@@ -387,7 +391,7 @@ pub fn installed() -> alloc::collections::BTreeMap<String, Record> {
 }
 
 /// Run an installed app until its window closes.
-pub fn open(id: &str) -> Result<()> {
+pub fn open(id: &str, file: Option<&str>) -> Result<()> {
     let record = find(id).ok_or("This app is not installed.")?;
     let package = native(&package_file(id));
     let read = |path: &str| fs::read_to_vec(path).map_err(|_| String::from("The app could not be read."));
@@ -397,7 +401,7 @@ pub fn open(id: &str) -> Result<()> {
     }
     drop(parts);
     let icon = libaxe::store_dir().and_then(|store| crate::store::desktop::icon_of(&store, id));
-    session::run(id, &record.title, "installed", icon.as_deref())
+    session::run(id, &record.title, "installed", icon.as_deref(), file)
 }
 
 /// Delete a folder without following links out of it.

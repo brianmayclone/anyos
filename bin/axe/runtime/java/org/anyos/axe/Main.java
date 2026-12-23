@@ -34,12 +34,14 @@ public final class Main {
             Misc.install();
             Media.install();
             Keystore.install();
+            // Normally the zygote does this: all known file types.
+            libcore.content.type.MimeMap.setDefaultSupplier(android.content.type.DefaultMimeMapFactory::create);
             if (System.getenv("AXE_DESCRIBE") != null) {
                 // The installer asks for name and icon. No code of the app runs.
                 Host.connect();
                 android.os.Looper.prepareMainLooper();
                 android.content.Context system = ActivityThread.systemMain().getSystemContext();
-                Host.describe(system.createApplicationContext(Packages.info.applicationInfo,
+                Host.introduce(system.createApplicationContext(Packages.info.applicationInfo,
                         android.content.Context.CONTEXT_IGNORE_SECURITY));
                 Runtime.getRuntime().halt(0);
             }
@@ -52,8 +54,6 @@ public final class Main {
                 width = Integer.parseInt(edges[0]);
                 height = Integer.parseInt(edges[1]);
             }
-            // Normally the zygote does this: all known file types.
-            libcore.content.type.MimeMap.setDefaultSupplier(android.content.type.DefaultMimeMapFactory::create);
             Host.size(width, height);
             boolean shown = Host.connect();
             if (turned) Activities.shape(first);

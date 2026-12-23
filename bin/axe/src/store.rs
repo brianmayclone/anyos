@@ -272,7 +272,8 @@ fn render(dir: &str, packages: &[Package]) -> Result<()> {
     );
     Ok(())
 }
-pub fn run(action: &str, id: &str) -> core::result::Result<(), String> {
+/// `file` is a document to open an app with.
+pub fn run(action: &str, id: &str, file: Option<&str>) -> core::result::Result<(), String> {
     if !id.is_empty() && !repo::valid_id(id) {
         return Err("Invalid Android package ID".into());
     }
@@ -284,7 +285,10 @@ pub fn run(action: &str, id: &str) -> core::result::Result<(), String> {
             crate::apps::install(crate::apps::Checked::from_bytes(read(&old, repo::APK_LIMIT)?)?)?;
             fs::unlink(&old);
         }
-        return crate::apps::open(id);
+        return crate::apps::open(id, file);
+    }
+    if file.is_some() {
+        return Err("This app cannot open files.".into());
     }
     transaction(action, id)
 }

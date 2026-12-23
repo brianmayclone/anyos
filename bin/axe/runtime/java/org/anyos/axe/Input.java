@@ -44,7 +44,7 @@ final class Input {
             case CLIP:
                 Misc.clipboard.desktop(words(e));
                 break;
-            case FILE: Documents.chosen((int) e[2], (int) e[4], words(e)); break;
+            case FILE: Documents.chosen((int) e[2], (int) e[4], words(e), e[3] != 0); break;
             case FOCUS: Activities.focus(e[1] != 0); break;
             case CLOSE: Activities.close(); break;
             case NETWORK: Network_.changed((int) e[1]); break;

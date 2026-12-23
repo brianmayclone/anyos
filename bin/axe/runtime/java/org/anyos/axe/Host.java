@@ -42,13 +42,18 @@ final class Host {
     static native void restart(boolean wanted, int width, int height);
 
     static final int TITLE = 2, TOAST = 3, OPEN_URL = 4, CLIPBOARD = 5, IME = 6, READY = 7, FAILED = 8, ICON = 9, ORIENTATION = 10,
-            PICK = 12;
+            PICK = 12, OPENS = 13;
 
     static void send(int type, String text) {
         send(type, text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
     private static boolean described;
     /** Name and icon for the window and the Dock. */
+    /** For the installer: also the kinds of files the app can open. */
+    static void introduce(android.content.Context app) {
+        describe(app);
+        send(OPENS, Documents.viewable());
+    }
     static void describe() {
         if (described) return;
         described = true;

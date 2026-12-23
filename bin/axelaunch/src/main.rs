@@ -1,4 +1,4 @@
-//! Finder launcher. A bundle only names the package to open.
+//! Finder launcher. A bundle only names the package to open, the Finder the file.
 //! The system CLI validates the caller's own installation on every launch.
 #![no_std]
 #![no_main]
@@ -22,7 +22,16 @@ fn main() {
     if id.len() > 220 || !id.contains('.') || !id.split('.').all(part) {
         process::exit(1)
     }
-    let command = anyos_std::format!("axe open {id}");
+    // The Finder passes the file to open the app with. AXE reports a path that
+    // does not fit into the arguments.
+    let mut buf = [0; 256];
+    let file = process::args(&mut buf);
+    let command = if !file.starts_with('/') {
+        anyos_std::format!("axe open {id}")
+    } else {
+        let command = anyos_std::format!("axe open-with {id} {file}");
+        if command.len() <= 255 { command } else { anyos_std::format!("axe open-with {id}") }
+    };
     let tid = process::spawn("/System/bin/axe", &command);
     if tid == 0 || tid == u32::MAX {
         process::exit(1)

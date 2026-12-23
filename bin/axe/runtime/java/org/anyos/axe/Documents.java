@@ -99,8 +99,46 @@ final class Documents extends ContentProvider {
         return String.join(",", found);
     }
 
+    /** The first event with a file belongs to the start of the app. */
+    static void expect() {
+        synchronized (wishes) { wishes.put(0, new Wish(null, null, -1, false)); }
+    }
+
+    /** The intent that shows a document in this app. Null if it cannot. */
+    static Intent view(Uri uri) {
+        String type = instance().getType(uri);
+        Intent i = new Intent(Intent.ACTION_VIEW).addCategory(Intent.CATEGORY_DEFAULT).setDataAndType(uri, type)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        if (!Packages.activities(i, type).isEmpty()) return i;
+        // Some apps only take a file that is shared with them.
+        i.setAction(Intent.ACTION_SEND).setDataAndType(null, type).putExtra(Intent.EXTRA_STREAM, uri);
+        i.setClipData(new ClipData("", new String[] {type}, new ClipData.Item(uri)));
+        return Packages.activities(i, type).isEmpty() ? null : i;
+    }
+
+    /** Extensions of the files that this app can show, "*" for any. */
+    static String viewable() {
+        libcore.content.type.MimeMap map = libcore.content.type.MimeMap.getDefault();
+        Map<String, Boolean> known = new HashMap<>();
+        if (views("bin", "application/octet-stream")) return "*";
+        TreeSet<String> found = new TreeSet<>();
+        for (String e : map.extensions()) {
+            String type = map.guessMimeTypeFromExtension(e);
+            // Filters can also look at the end of the name.
+            if (type != null && (Boolean.TRUE.equals(known.get(type)) || views(e, type))) {
+                known.put(type, true);
+                found.add(e);
+            }
+        }
+        return String.join(",", found);
+    }
+    private static boolean views(String extension, String type) {
+        Uri uri = new Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("document").appendPath("1:file." + extension).build();
+        return !Packages.activities(new Intent(Intent.ACTION_VIEW).addCategory(Intent.CATEGORY_DEFAULT).setDataAndType(uri, type), type).isEmpty();
+    }
+
     /** A chosen file, or the end of the choice without a name. */
-    static void chosen(int id, int fd, String name) {
+    static void chosen(int id, int fd, String name, boolean writable) {
         Wish w;
         synchronized (wishes) { w = name.isEmpty() ? wishes.remove(id) : wishes.get(id); }
         ParcelFileDescriptor file = fd < 0 ? null : ParcelFileDescriptor.adoptFd(fd);
@@ -114,9 +152,13 @@ final class Documents extends ContentProvider {
             String key;
             synchronized (files) {
                 key = files.size() + 1 + ":" + name;
-                files.put(key, new Entry(file, name, w.save));
+                files.put(key, new Entry(file, name, w.save || writable));
             }
             w.chosen.add(new Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("document").appendPath(key).build());
+            return;
+        }
+        if (id == 0) {
+            Activities.begin(w.chosen.isEmpty() ? null : w.chosen.get(0));
             return;
         }
         Intent data = null;
@@ -132,6 +174,11 @@ final class Documents extends ContentProvider {
         }
         android.util.Log.i("AXE", "AXE_PICKED " + w.chosen.size());
         Activities.deliver(w.source, w.who, w.request, data == null ? Activity.RESULT_CANCELED : Activity.RESULT_OK, data);
+    }
+
+    private static Documents instance() {
+        holder();
+        return instance;
     }
 
     static synchronized android.app.ContentProviderHolder holder() {

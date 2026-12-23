@@ -43,6 +43,7 @@ mod message {
     pub const SHAPE: u32 = 10;
     pub const BUFFER: u32 = 11;
     pub const PICK: u32 = 12;
+    pub const OPENS: u32 = 13;
 }
 
 /// The app asks the user for files.
@@ -401,8 +402,42 @@ fn resized() {
     }
 }
 
+/// The file an app is opened with.
+struct Document {
+    fd: u32,
+    name: String,
+    writable: bool,
+}
+
+impl Document {
+    fn open(path: &str) -> Result<Self, String> {
+        // Longer arguments do not reach this program.
+        if path.is_empty() {
+            return Err("The file path is too long. Move the file to a shorter path.".into());
+        }
+        let mut stat = [0; 7];
+        if !path.starts_with('/') || fs::stat(path, &mut stat) != 0 || stat[0] != 0 {
+            return Err("The file could not be opened.".into());
+        }
+        let name = path.rsplit('/').next().unwrap_or("file").into();
+        for (flags, writable) in [(fs::O_WRITE, true), (0, false)] {
+            let fd = fs::open(path, flags);
+            if fd != u32::MAX {
+                return Ok(Self { fd, name, writable });
+            }
+        }
+        Err("The file could not be opened.".into())
+    }
+}
+
+impl Drop for Document {
+    fn drop(&mut self) {
+        fs::close(self.fd);
+    }
+}
+
 /// Pass one chosen file, or the end of the choice.
-fn offer(request: i32, file: Option<(u32, &str)>) {
+fn offer(request: i32, file: Option<(u32, &str)>, writable: bool) {
     // Everything before has to be on its way, a descriptor belongs to its event.
     for _ in 0..400 {
         flush();
@@ -415,7 +450,7 @@ fn offer(request: i32, file: Option<(u32, &str)>) {
     let Some(stream) = a.stream.as_ref().filter(|_| a.output.is_empty()) else { return };
     let name = file.map_or("", |f| f.1);
     let mut bytes = Vec::new();
-    for value in [event::FILE, name.len() as i32, request, 0, 0, 0, 0, 0] {
+    for value in [event::FILE, name.len() as i32, request, writable as i32, 0, 0, 0, 0] {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
     bytes.extend_from_slice(name.as_bytes());
@@ -466,10 +501,10 @@ fn pick(wish: Wish) {
             println!("AXE_FILE_NOT_OPENED");
             continue;
         }
-        offer(wish.request, Some((fd, path.rsplit('/').next().unwrap_or("file"))));
+        offer(wish.request, Some((fd, path.rsplit('/').next().unwrap_or("file"))), wish.save);
         fs::close(fd);
     }
-    offer(wish.request, None);
+    offer(wish.request, None, false);
 }
 
 fn connect_window() {
@@ -510,8 +545,16 @@ fn connect_window() {
     a.window.on_close_request(|_| app().closing = true);
 }
 
-/// Name and icon of a package. Its own code does not run.
-pub fn describe(package: &str, apk: &str) -> Result<(String, Option<Vec<u8>>), String> {
+/// What the installer wants to know about a package.
+pub struct Description {
+    pub title: String,
+    pub icon: Option<Vec<u8>>,
+    /// Extensions of the files it can show, separated by commas, or `*`.
+    pub opens: String,
+}
+
+/// Read name, icon and file types of a package. Its own code does not run.
+pub fn describe(package: &str, apk: &str) -> Result<Description, String> {
     let socket = format!("/tmp/axe-{}", process::getpid());
     let endpoint = format!("{ROOTFS}{socket}");
     fs::unlink(&endpoint);
@@ -557,13 +600,17 @@ pub fn describe(package: &str, apk: &str) -> Result<(String, Option<Vec<u8>>), S
         status = process::try_waitpid(tid);
     }
     fs::unlink(&endpoint);
-    let (mut title, mut icon, mut failure) = (String::new(), None, String::new());
+    let (mut title, mut icon, mut opens, mut failure) = (String::new(), None, String::new(), String::new());
     let mut rest = &input[..];
     while let (Some(kind), Some(length)) = (word(rest, 0), word(rest, 1)) {
         let Some(data) = rest.get(8..).and_then(|r| r.get(..length as usize)) else { break };
         match kind {
             message::TITLE => title = String::from(text(data, 60).trim()),
             message::ICON if data.len() == 128 * 128 * 4 => icon = Some(data.to_vec()),
+            message::OPENS => {
+                opens = data.iter().take(8192).map(|b| *b as char)
+                    .filter(|c| c.is_ascii_alphanumeric() || "*,-_+".contains(*c)).collect();
+            }
             message::FAILED => failure = text(data, 300),
             _ => {}
         }
@@ -573,7 +620,7 @@ pub fn describe(package: &str, apk: &str) -> Result<(String, Option<Vec<u8>>), S
         println!("AXE_DESCRIBE {} {}", status, failure);
         return Err("Android cannot read this app.".into());
     }
-    Ok((title, icon))
+    Ok(Description { title, icon, opens })
 }
 
 /// The name server while there is a connection, 0 without one.
@@ -586,12 +633,14 @@ fn network() -> i32 {
 }
 
 /// Show an app until it ends. The package was verified by the caller. `icon`
-/// is an .ico file for the time until the app shows its own picture.
-pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>) -> Result<(), String> {
+/// is an .ico file for the time until the app shows its own picture. The app
+/// starts with the document `file`, if there is one.
+pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>, file: Option<&str>) -> Result<(), String> {
     let _ = anyos_std::ui::window::compositor_channel();
     if !ui::init() {
         return Err("Display unavailable".into());
     }
+    let mut document = file.map(Document::open).transpose()?;
     let scale = ui::theme::get_scale_factor();
     let area = work_area(scale);
     let ((w, h), wide) = (shape(false, area), shape(true, area));
@@ -623,13 +672,14 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>) -> Result<
     let data = format!("/home/axe-{}", process::getuid());
     let mut online = network();
     let args = format!(
-        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} AXE_WIDE={}x{} AXE_NETWORK={}",
+        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} AXE_WIDE={}x{} AXE_NETWORK={}{}",
         dpi::scale_size(w, scale),
         dpi::scale_size(h, scale),
         160 * scale / 100,
         dpi::scale_size(wide.0, scale),
         dpi::scale_size(wide.1, scale),
-        online
+        online,
+        if document.is_some() { " AXE_OPEN=1" } else { "" }
     );
     let tid = process::lxe_spawn(&format!("{ROOTFS}{BASE}/enter"), &args);
     if tid == 0 || tid == u32::MAX {
@@ -677,6 +727,12 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>) -> Result<
         }
         let gone = a.gone || a.stream.is_some() && receive().map(|busy| if busy { last = sys::uptime_ms() }).is_none();
         flush();
+        if !gone && !a.closing && a.stream.is_some() {
+            if let Some(document) = document.take() {
+                offer(0, Some((document.fd, &document.name)), document.writable);
+                offer(0, None, false);
+            }
+        }
         if !gone && !a.closing && !a.wishes.is_empty() {
             pick(app().wishes.remove(0));
         }

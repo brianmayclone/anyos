@@ -877,6 +877,7 @@ void restart() {
   sigset_t none;
   sigemptyset(&none);
   sigprocmask(SIG_SETMASK, &none, nullptr);
+  unsetenv("AXE_OPEN");  // the document was for the first start
   execve(args[0], args.data(), environ);
   WARN("no restart: %s", strerror(errno));
 }

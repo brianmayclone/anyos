@@ -10,6 +10,7 @@ enum {
   AXE_READY = 7, AXE_FAILED = 8, AXE_ICON = 9, AXE_ORIENTATION = 10,
   AXE_BUFFER = 11,  // width, height; comes with a descriptor of BGRA memory.
   AXE_PICK = 12,    // axe_pick, then extensions separated by commas, 0x1f and a name.
+  AXE_OPENS = 13,   // for the installer: extensions the app can show, or an asterisk.
 };
 struct axe_frame { uint32_t surface_width, surface_height, x, y, width, height; };
 
@@ -28,6 +29,8 @@ enum {
   AXE_NETWORK = 10, // a: address of the name server, 0 without a network.
   // A file the user picked: a: length of the name that follows, b: request.
   // Comes with its descriptor. Without a name the choice is complete.
+  // Request 0 is the document an app starts with, announced by AXE_OPEN=1.
+  // The value after the request says whether the app may change the file.
   AXE_FILE = 11,
   AXE_FRAME_DONE = 100,
 };

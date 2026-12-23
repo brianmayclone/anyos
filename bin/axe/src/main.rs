@@ -124,16 +124,20 @@ fn main() {
         installer::show(raw.strip_prefix("install-local ").unwrap_or(raw));
         return;
     }
+    if let Some(rest) = raw.strip_prefix("open-with ") {
+        let (id, file) = rest.split_once(' ').unwrap_or((rest, ""));
+        return store_command("open", id, Some(file));
+    }
     let args = anyos_std::args::parse(raw, b"");
     match &args.positional[..args.pos_count] {
         ["remove-local", id] => {
-            if let Err(message) = store::run("remove", id) {
+            if let Err(message) = store::run("remove", id, None) {
                 println!("axe: {}", message);
                 process::exit(1)
             }
         }
-        [action @ ("catalog" | "catalog-cache")] => store_command(action, ""),
-        [action @ ("install" | "open" | "remove"), package] => store_command(action, package),
+        [action @ ("catalog" | "catalog-cache")] => store_command(action, "", None),
+        [action @ ("install" | "open" | "remove"), package] => store_command(action, package, None),
         ["inspect", path] => match libaxe::inspect_file(path) {
             Ok(report) => println!(
                 "{}\nSignature unverified. No APK installation or launch.",
@@ -146,7 +150,7 @@ fn main() {
         },
         // A package below the runtime's own folder, for tests.
         ["window", name] => {
-            if let Err(message) = session::run(name, "Android app", &anyos_std::format!("/opt/axe/apps/{name}.apk"), None) {
+            if let Err(message) = session::run(name, "Android app", &anyos_std::format!("/opt/axe/apps/{name}.apk"), None, None) {
                 println!("AXE_FAILED {}", message);
                 installer::stopped(name, &message);
                 process::exit(1)
@@ -248,15 +252,15 @@ fn main() {
         }
         _ => {
             println!(
-                "Usage: axe install-local /PATH.apk | remove-local ID | catalog | catalog-cache | install ID | open ID | remove ID | check-app ID | prepare | doctor | inspect FILE.apk | linker | bionic | binder | dex | art | java | aegis [window|toast] | run NAME | play | sample"
+                "Usage: axe install-local /PATH.apk | remove-local ID | catalog | catalog-cache | install ID | open ID | open-with ID /PATH | remove ID | check-app ID | prepare | doctor | inspect FILE.apk | linker | bionic | binder | dex | art | java | aegis [window|toast] | run NAME | play | sample"
             );
             process::exit(2)
         }
     }
 }
 
-fn store_command(action: &str, id: &str) {
-    if let Err(message) = store::run(action, id) {
+fn store_command(action: &str, id: &str, file: Option<&str>) {
+    if let Err(message) = store::run(action, id, file) {
         println!("axe: {}", message);
         // Started from the Dock or Applications there is no terminal to read.
         if action == "open" {

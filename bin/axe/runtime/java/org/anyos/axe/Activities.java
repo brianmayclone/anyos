@@ -464,6 +464,23 @@ final class Activities {
         }
     }
 
+    /** Start with the main window, or with a document. */
+    static void begin(android.net.Uri document) {
+        if (document != null) {
+            Intent view = Documents.view(document);
+            if (view != null) {
+                start(view, view.getType(), null, null, -1, null);
+                return;
+            }
+            Log.w("AXE", "AXE_NO_VIEWER");
+            Host.send(Host.TOAST, "This app cannot open the file.");
+        }
+        ActivityInfo first = Packages.launcher();
+        if (first == null) throw new IllegalStateException("The app has no window");
+        start(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).setComponent(first.getComponentName()), null, null, null, -1, null);
+    }
+
     static final class ActivityManagerService {
         private final List<Pending> pending = new ArrayList<>();
 
@@ -472,10 +489,9 @@ final class Activities {
             main = new Handler(Looper.getMainLooper());
             bind();
             if (!Processes.first()) { Processes.attached(); return; }
-            ActivityInfo first = Packages.launcher();
-            if (first == null) throw new IllegalStateException("The app has no window");
-            start(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).setComponent(first.getComponentName()), null, null, null, -1, null);
+            // The desktop passes a document to begin with.
+            if (System.getenv("AXE_OPEN") != null) Documents.expect();
+            else begin(null);
         }
         void finishAttachApplication(long seq) {}
         void handleApplicationCrash(IBinder app, ApplicationErrorReport.ParcelableCrashInfo c) {

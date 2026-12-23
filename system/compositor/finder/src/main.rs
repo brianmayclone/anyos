@@ -830,15 +830,11 @@ fn open_entry(idx: usize) {
         };
         if !ext.is_empty() {
             if let Some(app_path) = s.mimetypes.app_for_ext(ext) {
-                let args = anyos_std::format!("\"{}\" {}", app_path, full_path);
                 // spawn_piped has a 256-byte argument buffer. Never silently
                 // launch a different file through a truncated path.
-                if matches!(app_path, "/System/bin/wxe" | "/System/bin/axe" | "/System/bin/mxe") && args.len() > 255 {
-                    ui::MessageBox::show(ui::MessageBoxType::Alert,
-                        i18n::t("The file path is too long. Move the file to a shorter path."), None);
-                    return;
+                if let Some(args) = open_arguments(app_path, &full_path) {
+                    process::launch_app(app_path, &args);
                 }
-                process::launch_app(app_path, &args);
                 return;
             }
         }
@@ -2005,19 +2001,48 @@ fn fmt_mode(mode: u32, is_dir: bool) -> String {
 struct AppInfo {
     display_name: String,
     bundle_path: String,
+    /// Says itself that it opens this kind of file.
+    fits: bool,
 }
 
-fn enumerate_applications() -> Vec<AppInfo> {
+/// Personal apps that say they can open files with this extension.
+fn personal_apps_for(ext: &str) -> Vec<String> {
+    let Some(dir) = personal_applications() else { return Vec::new() };
+    let Ok(items) = fs::read_dir(&dir) else { return Vec::new() };
+    items.into_iter()
+        .filter(|item| item.name.ends_with(".app"))
+        .map(|item| anyos_std::format!("{dir}/{}", item.name))
+        .filter(|path| {
+            fs::read_to_string(&anyos_std::format!("{path}/Opens"))
+                .is_ok_and(|list| list.split(',').any(|e| e == "*" || !ext.is_empty() && e.eq_ignore_ascii_case(ext)))
+        })
+        .collect()
+}
+
+/// Arguments that open a file with an app. None if the path does not fit.
+fn open_arguments(app_path: &str, file: &str) -> Option<String> {
+    let args = anyos_std::format!("\"{}\" {}", app_path, file);
+    if args.len() <= 255 {
+        return Some(args);
+    }
+    ui::MessageBox::show(ui::MessageBoxType::Alert,
+        i18n::t("The file path is too long. Move the file to a shorter path."), None);
+    None
+}
+
+fn enumerate_applications(ext: &str) -> Vec<AppInfo> {
     let mut apps = Vec::new();
-    for bundle_path in icons::collect_app_bundles() {
+    let system = icons::collect_app_bundles().into_iter().map(|path| (path, false));
+    for (bundle_path, fits) in system.chain(personal_apps_for(ext).into_iter().map(|path| (path, true))) {
         let display_name = icons::app_bundle_name(&bundle_path);
         apps.push(AppInfo {
             display_name,
             bundle_path,
+            fits,
         });
     }
 
-    apps.sort_by(|a, b| a.display_name.as_str().cmp(b.display_name.as_str()));
+    apps.sort_by(|a, b| b.fits.cmp(&a.fits).then_with(|| a.display_name.as_str().cmp(b.display_name.as_str())));
     apps
 }
 
@@ -2034,10 +2059,6 @@ fn show_open_with(idx: usize) {
         None => String::new(),
     };
 
-    let apps = enumerate_applications();
-    if apps.is_empty() {
-        return;
-    }
 
     // Find current default for this extension
     let current_default = s
@@ -2045,6 +2066,16 @@ fn show_open_with(idx: usize) {
         .app_for_ext(&ext)
         .map(String::from)
         .unwrap_or_default();
+
+    // The usual app comes first, then those that fit.
+    let mut apps = enumerate_applications(&ext);
+    if apps.is_empty() {
+        return;
+    }
+    if let Some(at) = apps.iter().position(|a| a.bundle_path == current_default) {
+        apps[..=at].rotate_right(1);
+        apps[0].fits = true;
+    }
 
     // ── Build the "Open With" dialog ──
     let tc = ui::theme::colors();
@@ -2098,7 +2129,8 @@ fn show_open_with(idx: usize) {
     win.add(&bottom);
 
     // ── DataGrid listing apps (DOCK_FILL, added last) ──
-    let grid = ui::DataGrid::new(0, 0);
+    // Its size after docking: selecting a row scrolls to it right away.
+    let grid = ui::DataGrid::new(380, 420 - 42 - 70);
     grid.set_dock(ui::DOCK_FILL);
     grid.set_columns(&[ui::ColumnDef::new(i18n::t("Application")).width(340)]);
     grid.set_row_height(28);
@@ -2119,12 +2151,9 @@ fn show_open_with(idx: usize) {
         }
     }
 
-    // Pre-select current default
-    for (i, app_info) in apps.iter().enumerate() {
-        if app_info.bundle_path == current_default {
-            grid.set_selected_row(i as u32);
-            break;
-        }
+    // The usual app, or else the first one that fits
+    if apps[0].fits {
+        grid.set_selected_row(0);
     }
 
     win.add(&grid);
@@ -2151,8 +2180,9 @@ fn show_open_with(idx: usize) {
             }
 
             // Launch the app
-            let args = anyos_std::format!("{} {}", app_path, full_path_ok);
-            process::launch_app(app_path, &args);
+            if let Some(args) = open_arguments(app_path, &full_path_ok) {
+                process::launch_app(app_path, &args);
+            }
         }
         win.destroy();
     });
@@ -2163,8 +2193,9 @@ fn show_open_with(idx: usize) {
     grid.on_submit(move |e| {
         if e.index != u32::MAX && (e.index as usize) < apps_dbl.len() {
             let app_path = apps_dbl[e.index as usize].bundle_path.as_str();
-            let args = anyos_std::format!("{} {}", app_path, full_path_dbl);
-            process::launch_app(app_path, &args);
+            if let Some(args) = open_arguments(app_path, &full_path_dbl) {
+                process::launch_app(app_path, &args);
+            }
         }
         win.destroy();
     });
