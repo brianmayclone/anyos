@@ -156,6 +156,9 @@ fn protect(pd: u64, address: u64, size: u64, protection: u32, old: u64) -> Resul
 fn allocate(pd: u64, address: u64, size: u64, kind: u32, protection: u32) -> Result<u64, u32> {
     const COMMIT: u32 = 0x1000;
     const RESERVE: u32 = 0x2000;
+    const TOP_DOWN: u32 = 0x10_0000;
+    let top_down = kind & TOP_DOWN != 0;
+    let kind = kind & !TOP_DOWN;
     let kind = if address == 0 && kind == COMMIT { COMMIT | RESERVE } else { kind };
     let reserve = kind & RESERVE != 0;
     let start = if reserve { address & !0xffff } else { address & !(PAGE_SIZE - 1) };
@@ -181,7 +184,7 @@ fn allocate(pd: u64, address: u64, size: u64, kind: u32, protection: u32) -> Res
     let space = PhysAddr::new(pd);
     if reserve {
         let wanted = (address != 0).then_some(start);
-        reservation::reserve(space, wanted, end - start, protection, kind & COMMIT != 0, narrow)
+        reservation::reserve(space, wanted, end - start, protection, kind & COMMIT != 0, narrow, top_down)
             .ok_or(if wanted.is_some() { 487 } else { NO_MEMORY })
     } else if reservation::commit(space, start, end, protection) {
         Ok(start)

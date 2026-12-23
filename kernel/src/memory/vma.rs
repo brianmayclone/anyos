@@ -118,6 +118,22 @@ impl Ranges {
         }
         (addr.checked_add(size)? <= limit).then_some(addr)
     }
+
+    /// Highest free start on a boundary of `align`, a power of two.
+    fn gap_down(&self, low: u64, size: u64, mut limit: u64, align: u64) -> Option<u64> {
+        let mut i = self.0.partition_point(|&(lo, _)| lo < limit);
+        loop {
+            let start = limit.checked_sub(size)? & !(align - 1);
+            if start < low {
+                return None;
+            }
+            if i == 0 || self.0[i - 1].1 <= start {
+                return Some(start);
+            }
+            i -= 1;
+            limit = self.0[i].0;
+        }
+    }
 }
 
 /// Per-process VMA state, identified by page directory physical address.

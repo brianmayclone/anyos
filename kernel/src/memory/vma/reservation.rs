@@ -252,6 +252,7 @@ pub(crate) fn map_shared(
         false,
         Some(SharedView { pages, offset }),
         narrow,
+        false,
     )
 }
 
@@ -262,8 +263,9 @@ pub(crate) fn reserve(
     initial: u32,
     commit: bool,
     narrow: bool,
+    top_down: bool,
 ) -> Option<u64> {
-    reserve_region(pd, preferred, size, initial, commit, None, narrow)
+    reserve_region(pd, preferred, size, initial, commit, None, narrow, top_down)
 }
 
 fn reserve_region(
@@ -274,6 +276,7 @@ fn reserve_region(
     commit: bool,
     shared: Option<SharedView>,
     narrow: bool,
+    top_down: bool,
 ) -> Option<u64> {
     if size == 0 || size & 4095 != 0 {
         return None;
@@ -308,6 +311,27 @@ fn reserve_region(
             }
         }
         base
+    } else if top_down {
+        let (low, mut high) = if narrow { proc.low } else { (MMAP64_BASE, MMAP64_LIMIT) };
+        loop {
+            let start = proc.vmas.gap_down(low, size, high, 0x10000)?;
+            // Pages outside the VMA list, such as loader mappings, end the
+            // candidate. Each round searches strictly below the page found.
+            #[cfg(target_arch = "x86_64")]
+            {
+                use crate::memory::virtual_mem::{first_occupied_user_page, foreign};
+                let occupied = if foreign::is_foreign(pd) {
+                    foreign::first_occupied(pd, start, start + size)
+                } else {
+                    first_occupied_user_page(start, start + size)
+                };
+                if occupied != start + size {
+                    high = occupied;
+                    continue;
+                }
+            }
+            break start;
+        }
     } else {
         let padded = size.checked_add(0xf000)?;
         let (low, hint, high) = if narrow {
@@ -347,7 +371,9 @@ fn reserve_region(
             changes: Vec::new(),
         },
     );
-    if narrow {
+    if top_down && preferred.is_none() {
+        // The search from below continues where it was.
+    } else if narrow {
         proc.mmap_hint = end;
     } else if preferred.is_none() {
         proc.mmap64_hint = end;

@@ -1468,8 +1468,10 @@ fn nt_allocate_virtual_memory(
     }
     // A null address leaves placement to the OS. A commit without an
     // address therefore creates a fresh reservation, never a recommit.
+    let top_down = kind & 0x10_0000 != 0; // MEM_TOP_DOWN: placement only
+    let kind = kind & !0x10_0000;
     let kind = if base == 0 && kind == 0x1000 { 0x3000 } else { kind };
-    if kind == 0x80000 { // MEM_RESET is mutually exclusive with allocation flags.
+    if kind == 0x80000 && !top_down { // MEM_RESET is mutually exclusive with allocation flags.
         if !matches!(protect, 1 | 2 | 4 | 8 | 0x10 | 0x20 | 0x40 | 0x80) {
             return STATUS_INVALID_PARAMETER;
         }
@@ -1505,7 +1507,7 @@ fn nt_allocate_virtual_memory(
                 return STATUS_INVALID_PARAMETER;
             }
         }
-        let Some(addr) = reservation::reserve(pd, preferred, aligned, protect, kind & 0x1000 != 0, narrow) else {
+        let Some(addr) = reservation::reserve(pd, preferred, aligned, protect, kind & 0x1000 != 0, narrow, top_down) else {
             return STATUS_NO_MEMORY;
         };
         addr

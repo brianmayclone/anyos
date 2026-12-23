@@ -61,5 +61,17 @@ void mainCRTStartup(void) {
         ExitProcess(12);
     if (!VirtualFree(code, 0, 0x8000) || VirtualProtect(code, 1, 4, &old) || GetLastError() != 487)
         ExitProcess(13);
+    // MEM_TOP_DOWN takes the highest free place, whatever the protection.
+    unsigned char *low = VirtualAlloc(0, 4096, 0x3000, 4), *top = VirtualAlloc(0, 0x50000, 0x102000, 0x40),
+        *next = VirtualAlloc(0, 4096, 0x103000, 4);
+    if (!low || !top || !next || (U)top & 0xffff || top <= low || next <= low || next >= top)
+        ExitProcess(14);
+    if (VirtualAlloc(top, 4096, 0x101000, 0x40) != top) // allowed for a commit, too
+        ExitProcess(15);
+    for (U i = 0; i < sizeof text; ++i) top[i] = text[i];
+    next[0] = 1;
+    if (((int(__cdecl *)(void))top)() != 42 || !VirtualFree(top, 0, 0x8000) ||
+        !VirtualFree(next, 0, 0x8000) || !VirtualFree(low, 0, 0x8000))
+        ExitProcess(16);
     ExitProcess(0);
 }
