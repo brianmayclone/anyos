@@ -34,10 +34,10 @@ pub unsafe fn run(program: dyld::Start, path: &str, args: Vec<CString>) -> ! {
     dyld::run_initializers();
     match program {
         dyld::Start::Main(main) => {
-            let main: unsafe extern "C" fn(c_int, *const *const c_char, *const *const c_char, *const *const c_char) -> c_int =
-                std::mem::transmute(main);
-            libc::exit(main(argc as c_int, argv.as_ptr(), environ, apple.as_ptr()))
+            let r = crate::arm64::call(main, &[argc, argv.as_ptr() as usize, environ as usize, apple.as_ptr() as usize]);
+            libc::exit(r as c_int)
         }
+        dyld::Start::Raw(_) if crate::arm64::active() => crate::fail(format_args!("this kind of program is not supported")),
         dyld::Start::Raw(start) => {
             // argc, argv, NULL, envp, NULL, apple, NULL
             let mut stack = vec![argc as usize];

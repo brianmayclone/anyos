@@ -291,7 +291,9 @@ fn own(t: &mut Table) {
 
         "exit" => misc::exit, "_exit" => libc::_exit, "_Exit" => libc::_exit,
         "__stack_chk_fail" => misc::stack_chk_fail, "__assert_rtn" => misc::assert_rtn,
-        "mmap" => misc::mmap, "_mxe_shared_memory" => misc::shared_memory, "madvise" => misc::madvise, "msync" => misc::msync,
+        "mmap" => misc::mmap, "_mxe_shared_memory" => misc::shared_memory, "mprotect" => misc::mprotect, "sys_icache_invalidate" => misc::code_is_new, "sys_dcache_flush" => misc::zero,
+        "pthread_jit_write_protect_np" => misc::zero, "pthread_jit_write_protect_supported_np" => misc::zero, "__clear_cache" => misc::zero,
+        "__vsprintf_chk" => misc::vsprintf_chk, "mxe_tlv_allocate" => tlv::mxe_tlv_allocate, "madvise" => misc::madvise, "msync" => misc::msync,
         "malloc_size" => misc::malloc_size, "malloc_good_size" => misc::good_size,
         "malloc_default_zone" => misc::malloc_default_zone, "malloc_zone_malloc" => misc::zone_malloc,
         "malloc_zone_calloc" => misc::zone_calloc, "malloc_zone_realloc" => misc::zone_realloc,
@@ -400,6 +402,9 @@ pub fn part_of_system(name: &str) -> Option<&'static str> {
         ("/usr/lib/system/libdispatch.dylib", &["_dispatch_", "__dispatch_", "_os_retain", "_os_release", "_os_log", "__os_log",
             "_os_activity", "__os_activity", "_os_signpost", "__os_signpost", "_OBJC_CLASS_$_OS_", "_OBJC_METACLASS_$_OS_"]),
     ];
+    if crate::arm64::active() && crate::arm64::JUMP_NAMES.contains(&name) {
+        return Some(crate::arm64::JUMP);
+    }
     PARTS.iter().find(|(_, names)| names.iter().any(|n| name.starts_with(n))).map(|(path, _)| *path)
 }
 
@@ -416,8 +421,12 @@ pub fn find(name: &str) -> Option<usize> {
         // For lazy binding. All names are bound at the start, so nobody calls it.
         return Some(keep_registers as *const () as usize);
     }
+    let arm64 = crate::arm64::active();
+    if arm64 && crate::arm64::JUMP_NAMES.contains(&name) {
+        return None;
+    }
     let name = name.strip_prefix('_')?;
     // Variants such as `stat$INODE64` select what is the only behaviour here.
     let plain = name.split_once('$').map_or(name, |(plain, _)| plain);
-    table.get(plain).copied()
+    table.get(if arm64 { crate::arm64::alias(plain) } else { plain }).copied()
 }

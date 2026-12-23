@@ -82,6 +82,17 @@ pub unsafe fn map_main_stack() -> usize {
     base as usize + GUARD + MAIN_STACK
 }
 
+/// For translated programs, whose stack is not that of the host.
+pub fn stack_size() -> usize {
+    unsafe { (*current()).stack.1 }
+}
+pub fn set_stack(base: usize, size: usize) {
+    unsafe { (*current()).stack = (base, size) }
+}
+pub fn block() -> usize {
+    current() as usize
+}
+
 pub fn init_main() {
     unsafe {
         let t = new_thread();
@@ -147,12 +158,14 @@ extern "C" fn run(t: *mut c_void) -> *mut c_void {
         find_stack(t);
         let result = (*t).start.unwrap()((*t).argument);
         finish_thread();
+        crate::arm64::leave();
         result
     }
 }
 
 pub unsafe extern "C" fn pthread_exit(value: *mut c_void) -> ! {
     finish_thread();
+    crate::arm64::leave();
     libc::pthread_exit(value)
 }
 

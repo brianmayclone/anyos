@@ -85,7 +85,12 @@ pub unsafe fn release() {
     }
 }
 
-pub fn register(loaded: &Loaded) -> Result<(), String> {
+/// Finds the variables from translated code, which has no use for the function above.
+pub unsafe extern "C" fn mxe_tlv_allocate(slot: usize) -> usize {
+    allocate(slot)
+}
+
+pub fn register(loaded: &Loaded, get: usize) -> Result<(), String> {
     let of = |kinds: &[u32]| {
         let v: Vec<_> = loaded.image.sections.iter().filter(|s| s.size != 0 && kinds.contains(&s.kind())).collect();
         v
@@ -107,7 +112,7 @@ pub fn register(loaded: &Loaded) -> Result<(), String> {
         let at = loaded.slide.wrapping_add(s.addr as usize) as *mut usize;
         for i in 0..s.size as usize / 24 {
             unsafe {
-                at.add(i * 3).write(mxe_tlv_get as *const () as usize);
+                at.add(i * 3).write(get);
                 at.add(i * 3 + 1).write(slot);
             }
         }

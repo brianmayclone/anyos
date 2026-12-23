@@ -41,8 +41,10 @@ int main(void) {
     // 2 = a slash is matched only by a slash, 1 = no escapes
     CHECK(fnmatch("*.c", "a/b.c", 0) == 0); CHECK(fnmatch("*.c", "a/b.c", 2) == 1); CHECK(fnmatch("\\a", "a", 0) == 0); CHECK(fnmatch("\\a", "a", 1) == 1);
     char name[64] = ""; CHECK(proc_name(getpid(), name, sizeof name) > 0 && name[0]);
+#ifdef __x86_64__
     const char *page = (const char *)0x7fffffe00000; uint64_t can = *(uint64_t *)(page + 16);
     CHECK(!strcmp(page, "commpage 64-bit")); CHECK((can & 0x207) == 0x207); CHECK((uint8_t)page[0x36] == (can >> 16 & 255) && page[0x36]);
+#endif
     printf("share: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

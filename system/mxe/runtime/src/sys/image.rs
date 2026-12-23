@@ -16,7 +16,8 @@ unsafe impl Sync for Arch {}
 
 pub extern "C" fn local_arch() -> *const Arch {
     static ARCH: Arch = Arch { name: c"x86_64".as_ptr(), cpu: X86_64, sub: 3, order: 1, description: c"Intel x86-64".as_ptr() };
-    &ARCH
+    static ARM64: Arch = Arch { name: c"arm64".as_ptr(), cpu: libmacho::CPU_ARM64, sub: 0, order: 1, description: c"ARM64".as_ptr() };
+    if crate::arm64::active() { &ARM64 } else { &ARCH }
 }
 /// Picks from `struct fat_arch` entries in the byte order of the machine.
 pub unsafe extern "C" fn best_fat_arch(cpu: u32, _sub: u32, list: *const [u32; 5], count: u32) -> *const [u32; 5] {

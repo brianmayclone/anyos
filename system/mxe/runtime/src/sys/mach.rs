@@ -31,7 +31,7 @@ pub unsafe extern "C" fn vm_deallocate(_task: u32, address: usize, size: usize) 
 }
 pub unsafe extern "C" fn vm_protect(_task: u32, address: usize, size: usize, _max: c_int, prot: c_int) -> c_int {
     let start = address & !4095;
-    if libc::mprotect(start as *mut c_void, address + size - start, prot & 7) == 0 { 0 } else { 2 }
+    if libc::mprotect(start as *mut c_void, address + size - start, super::misc::protection(prot)) == 0 { 0 } else { 2 }
 }
 /// `task_info` with memory use, other kinds are refused.
 pub unsafe extern "C" fn task_info(_task: u32, kind: u32, out: *mut u8, count: *mut u32) -> c_int {

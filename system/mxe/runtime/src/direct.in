@@ -27,7 +27,7 @@ direct! {
     localtime localtime_r lockf log log10 log10f log10l log1p log1pf log2 log2f log2l logb logbf logf
     logl longjmp lrand48 lrint lrintf lround lroundf lsearch lseek mblen mbrlen mbrtowc mbsinit
     mbsnrtowcs mbsrtowcs mbstowcs mbtowc memccpy memchr memmem mkdir mkdtemp mkfifo mkostemp
-    mkstemp mkstemps mktemp mktime mlock modf modff modfl mprotect mrand48 munlock munmap nan nanf
+    mkstemp mkstemps mktemp mktime mlock modf modff modfl  mrand48 munlock munmap nan nanf
     nanosleep nearbyint nearbyintf nextafter nextafterf nexttoward nftw nice nrand48 open_memstream
     openpty pause pclose pipe poll popen posix_memalign posix_openpt pow powf powl pread printf
     ptsname putc putc_unlocked putchar putenv puts putwc putwchar pwrite qsort quick_exit rand
@@ -45,7 +45,7 @@ direct! {
     tcsetpgrp tdelete tempnam tfind tgamma time timegm tmpfile tmpnam tolower tolower_l toupper
     toupper_l towlower towlower_l towupper towupper_l trunc truncate truncf truncl tsearch ttyname
     ttyname_r twalk tzset umask ungetc ungetwc unlink unlockpt unsetenv uselocale usleep vasprintf
-    vdprintf verr vfprintf vfscanf vprintf vscanf vsnprintf vsprintf vsscanf vswprintf vwarn warn
+    vdprintf verr vfprintf vfscanf vprintf vscanf vsnprintf vsprintf vsscanf vswprintf vwarn vwarnx verrx vsyslog warn
     warnx wcrtomb wcscat wcschr wcscmp wcscoll wcscoll_l wcscpy wcscspn wcsftime wcslen wcsncat
     wcsncmp wcsncpy wcsnlen wcsnrtombs wcspbrk wcsrchr wcsrtombs wcsspn wcsstr wcstod wcstof wcstok
     wcstol wcstold wcstoll wcstombs wcstoul wcstoull wcswidth wcsxfrm wcsxfrm_l wctob wctomb 

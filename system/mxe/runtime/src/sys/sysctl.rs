@@ -45,6 +45,18 @@ fn cpuid(leaves: std::ops::RangeInclusive<u32>) -> String {
 fn by_name(name: &str) -> Option<Value> {
     use std::arch::is_x86_feature_detected as has;
     let feature = |yes: bool| Some(Int(yes as i32));
+    if crate::arm64::active() {
+        // What a program for Apple processors asks before it uses something.
+        match name {
+            "hw.machine" => return Some(Text("arm64".into())),
+            "hw.cputype" => return Some(Int(libmacho::CPU_ARM64 as i32)),
+            "hw.cpusubtype" => return Some(Int(2)),
+            "hw.optional.arm64" | "hw.optional.floatingpoint" | "hw.optional.neon" | "hw.optional.AdvSIMD"
+            | "hw.optional.armv8_crc32" | "hw.optional.armv8_1_atomics" | "hw.optional.arm.FEAT_LSE" | "hw.optional.arm.FEAT_CRC32" => return Some(Int(1)),
+            _ if name.starts_with("hw.optional.") || name.starts_with("machdep.cpu.feature") => return None,
+            _ => {}
+        }
+    }
     Some(match name {
         "kern.ostype" => Text("Darwin".into()),
         "kern.osrelease" => Text(RELEASE.into()),
@@ -182,7 +194,7 @@ pub unsafe extern "C" fn sysconf(name: c_int) -> c_long {
 pub unsafe extern "C" fn uname(out: *mut u8) -> c_int {
     std::ptr::write_bytes(out, 0, 5 * 256);
     let version = format!("Darwin Kernel Version {RELEASE} (MXE on anyOS)");
-    for (i, text) in ["Darwin", &hostname(), RELEASE, &version, "x86_64"].iter().enumerate() {
+    for (i, text) in ["Darwin", &hostname(), RELEASE, &version, if crate::arm64::active() { "arm64" } else { "x86_64" }].iter().enumerate() {
         std::ptr::copy_nonoverlapping(text.as_ptr(), out.add(i * 256), text.len().min(255));
     }
     0

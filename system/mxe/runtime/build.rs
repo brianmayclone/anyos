@@ -15,4 +15,14 @@ fn main() {
         .status().expect("clang is needed to build the allocator");
     assert!(done.success(), "the allocator does not compile");
     println!("cargo:rustc-link-arg-bins={}", object.display());
+
+    // The folder with liba64.a, the translator for ARM64 programs.
+    println!("cargo:rustc-check-cfg=cfg(mxe_arm64)");
+    println!("cargo:rerun-if-env-changed=MXE_A64");
+    if let Some(folder) = env::var_os("MXE_A64").filter(|f| !f.is_empty()) {
+        println!("cargo:rustc-cfg=mxe_arm64");
+        println!("cargo:rustc-link-search=native={}", folder.to_string_lossy());
+        println!("cargo:rustc-link-lib=static=a64");
+        println!("cargo:rerun-if-changed={}/liba64.a", folder.to_string_lossy());
+    }
 }

@@ -45,7 +45,25 @@ fn map_flags(mac: c_int) -> c_int {
 pub unsafe extern "C" fn mmap(at: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut c_void {
     // The descriptor of an anonymous mapping carries a tag on macOS.
     let fd = if flags & ANON != 0 { -1 } else { fd };
-    libc::mmap(at, len, prot & 7, map_flags(flags), fd, offset)
+    libc::mmap(at, len, protection(prot), map_flags(flags), fd, offset)
+}
+/// Translated code is only read, never executed.
+pub fn protection(prot: c_int) -> c_int {
+    if crate::arm64::active() && prot & 4 != 0 { prot & 3 | 1 } else { prot & 7 }
+}
+pub unsafe extern "C" fn mprotect(at: *mut c_void, len: usize, prot: c_int) -> c_int {
+    libc::mprotect(at, len, protection(prot))
+}
+pub extern "C" fn code_is_new(at: usize, len: usize) {
+    if crate::arm64::active() {
+        crate::arm64::discard(at, len);
+    }
+}
+/// The argument list is a pointer here.
+pub unsafe extern "C" fn vsprintf_chk(out: *mut c_char, _flag: c_int, room: usize, format: *const c_char, args: *mut c_void) -> c_int {
+    let n = vsnprintf_chk(out, room.min(i32::MAX as usize), 0, usize::MAX, format, args);
+    check(n.max(0) as usize + 1, room);
+    n
 }
 /// For AppKit: an open file without a name that lies in memory, of a fixed
 /// size. The desktop shows windows from such files.

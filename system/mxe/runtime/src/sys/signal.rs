@@ -89,6 +89,16 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
     if handler <= 1 {
         return;
     }
+    let own_fault = matches!(linux, libc::SIGSEGV | libc::SIGBUS | libc::SIGILL | libc::SIGFPE | libc::SIGTRAP) && (*info).si_code > 0;
+    if crate::arm64::active() && crate::arm64::interrupt() {
+        if own_fault {
+            // The registers of the program are not known here.
+            fault(linux, info);
+        } else {
+            WAITING.with(|w| w.fetch_or(1 << signal, Relaxed));
+        }
+        return;
+    }
     let saved = *libc::__errno_location();
     let context = &mut *(context as *mut libc::ucontext_t);
 
@@ -111,6 +121,12 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
             put(i, 12, (*info).si_pid());
             put(i, 16, (*info).si_uid());
         }
+    }
+
+    if crate::arm64::active() {
+        run_translated(signal, handler, i, set_to_mac(&context.uc_sigmask));
+        *libc::__errno_location() = saved;
+        return;
     }
 
     // Exception state (16 bytes), thread state, floating-point state.
@@ -149,6 +165,52 @@ unsafe extern "C" fn deliver(linux: c_int, info: *mut libc::siginfo_t, context: 
         f(signal);
     }
     *libc::__errno_location() = saved;
+}
+
+thread_local!(static WAITING: AtomicU32 = const { AtomicU32::new(0) });
+
+/// Signals that arrived within translated code. Their handlers run between
+/// two pieces of it, when the registers belong to the program.
+pub unsafe fn deliver_waiting() {
+    let waiting = WAITING.with(|w| if w.load(Relaxed) == 0 { 0 } else { w.swap(0, Relaxed) });
+    for signal in (1..32).filter(|n| waiting >> n & 1 != 0) {
+        let action = &ACTIONS[signal as usize];
+        let handler = action.handler.load(Acquire);
+        if handler > 1 {
+            // As the kernel does, without the signal and those of the action.
+            let block = action.mask.load(Relaxed) | 1 << (signal - 1);
+            let mut old = std::mem::zeroed();
+            libc::pthread_sigmask(libc::SIG_BLOCK, &set_to_linux(block), &mut old);
+            let mut info = [0u64; 13];
+            put(info.as_mut_ptr() as *mut u8, 0, signal);
+            put(info.as_mut_ptr() as *mut u8, 8, 0x10001);
+            run_translated(signal, handler, info.as_mut_ptr() as *mut u8, set_to_mac(&old));
+            libc::pthread_sigmask(libc::SIG_SETMASK, &old, std::ptr::null_mut());
+        }
+    }
+}
+
+unsafe fn run_translated(signal: c_int, handler: usize, info: *mut u8, mask: u32) {
+    if ACTIONS[signal as usize].flags.load(Relaxed) & SIGINFO == 0 {
+        crate::arm64::call(handler, &[signal as usize]);
+        return;
+    }
+    // Exception state (16 bytes), thread state (272), vectors.
+    let mut machine = [0u64; 2 + 34 + 66];
+    machine[2..35].copy_from_slice(&crate::arm64::registers());
+    let mut user = [0u64; 8];
+    let u = user.as_mut_ptr() as *mut u8;
+    put(u, 4, mask);
+    put(u, 40, std::mem::size_of_val(&machine));
+    put(u, 48, machine.as_mut_ptr() as usize);
+    crate::arm64::call(handler, &[signal as usize, info as usize, u as usize]);
+}
+
+unsafe extern "C" fn fault(linux: c_int, info: *mut libc::siginfo_t) {
+    eprintln!("mxe: the program was stopped by signal {linux} at address {:#x}", (*info).si_addr() as usize);
+    crate::arm64::report();
+    // The instruction runs again and ends the process.
+    libc::signal(linux, libc::SIG_DFL);
 }
 
 pub unsafe extern "C" fn sigaction(signal: c_int, new: *const u8, old: *mut u8) -> c_int {

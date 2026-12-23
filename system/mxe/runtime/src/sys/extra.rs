@@ -68,6 +68,11 @@ pub unsafe extern "C" fn listxattr(path: *const c_char, out: *mut c_char, size: 
 
 // ---- The chain of calls
 pub unsafe extern "C" fn backtrace(out: *mut usize, most: c_int) -> c_int {
+    if crate::arm64::active() {
+        let calls = crate::arm64::calls(most.max(0) as usize);
+        std::ptr::copy_nonoverlapping(calls.as_ptr(), out, calls.len());
+        return calls.len() as c_int;
+    }
     let mut frame: *const usize;
     std::arch::asm!("mov {}, rbp", out(reg) frame, options(nomem, nostack, preserves_flags));
     let (mut n, low) = (0, frame as usize);

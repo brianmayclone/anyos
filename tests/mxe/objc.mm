@@ -29,7 +29,8 @@ static std::string order;
 @implementation Derived (Loaded)
 + (void)load { order += "C"; }
 @end
-__attribute__((constructor)) static void constructor() { order += "K"; }
+// The barrier keeps the compiler from running this ahead of time.
+__attribute__((constructor)) static void constructor() { asm volatile("" ::: "memory"); order += "K"; }
 @interface Late : Derived
 @end
 @implementation Late

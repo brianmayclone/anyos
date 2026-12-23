@@ -78,7 +78,7 @@ pub unsafe extern "C" fn dispatch_once_f(predicate: &AtomicI64, context: *mut c_
 }
 /// The function pointer of a block is its third word.
 pub unsafe extern "C" fn dispatch_once(predicate: &AtomicI64, block: *mut c_void) {
-    let invoke = *(block as *const extern "C" fn(*mut c_void)).add(2);
+    let invoke = std::mem::transmute::<usize, extern "C" fn(*mut c_void)>(crate::arm64::callable(*(block as *const usize).add(2)));
     dispatch_once_f(predicate, block, invoke)
 }
 

@@ -90,8 +90,31 @@ pub fn library_root() -> String {
     std::env::var("MXE_ROOT").unwrap_or_else(|_| {
         let exe = std::env::current_exe().unwrap_or_default();
         let dir = exe.parent().and_then(|d| d.parent()).unwrap_or(std::path::Path::new("/"));
-        dir.join("root").to_string_lossy().into_owned()
+        dir.join(if crate::arm64::active() { "root-arm64" } else { "root" }).to_string_lossy().into_owned()
     })
+}
+
+/// The processor whose code this process runs.
+fn processor() -> u32 {
+    if crate::arm64::active() { libmacho::CPU_ARM64 } else { libmacho::CPU_X86_64 }
+}
+
+/// A program that has code for both runs without the translator, unless
+/// `MXE_ARCH=arm64` says otherwise.
+fn choose(slices: &[libmacho::Slice]) -> Result<(), Fail> {
+    let has = |cpu| slices.iter().any(|s| s.cpu == cpu);
+    let native = has(libmacho::CPU_X86_64);
+    if native && !(has(libmacho::CPU_ARM64) && std::env::var("MXE_ARCH").is_ok_and(|a| a == "arm64")) {
+        return Ok(());
+    }
+    if !has(libmacho::CPU_ARM64) {
+        return Err("no code for Intel or Apple processors in this file".into());
+    }
+    if !crate::arm64::AVAILABLE {
+        return Err("this program is only available for Apple processors, and this MXE was built without the translator".into());
+    }
+    crate::arm64::activate();
+    Ok(())
 }
 
 /// The frameworks of MXE have their files at the top and not in `Versions/A`.
@@ -148,6 +171,7 @@ fn read_file(path: &str) -> Result<(std::fs::File, &'static [u8]), Fail> {
 }
 
 fn protection(prot: u32) -> c_int {
+    let prot = if crate::arm64::active() && prot & 4 != 0 { prot & 3 | 1 } else { prot };
     (if prot & 1 != 0 { libc::PROT_READ } else { 0 })
         | (if prot & 2 != 0 { libc::PROT_WRITE } else { 0 })
         | (if prot & 4 != 0 { libc::PROT_EXEC } else { 0 })
@@ -165,13 +189,10 @@ impl Dyld {
         }
         let (file, data) = read_file(path)?;
         let slices = libmacho::slices(data).map_err(text)?;
-        let slice = slices.iter().find(|s| s.cpu == libmacho::CPU_X86_64).ok_or_else(|| {
-            if slices.iter().any(|s| s.cpu == libmacho::CPU_ARM64) {
-                "this program is only available for Apple processors, which MXE does not support yet"
-            } else {
-                "no x86-64 code in this file"
-            }
-        })?;
+        if self.images.is_empty() {
+            choose(&slices)?;
+        }
+        let slice = slices.iter().find(|s| s.cpu == processor()).ok_or("no code for this kind of program in this file")?;
         let image = Image::parse(&data[slice.offset as usize..][..slice.size as usize]).map_err(text)?;
         if image.encrypted {
             return Err("this copy is protected by the App Store and cannot run here".into());
@@ -270,7 +291,13 @@ impl Dyld {
                 Ok(())
             })
             .map_err(text)?;
-        sys::tlv::register(this)?;
+        let get = if crate::arm64::active() && this.image.sections.iter().any(|s| s.kind() == Section::TLV_DESCRIPTORS) {
+            let Ok(Provider::Image(jump)) = self.library(crate::arm64::JUMP, "") else { return Err("a part of MXE is missing".into()) };
+            self.export(jump, "__tlv_bootstrap", 0).unwrap_or(0)
+        } else {
+            sys::tlv::mxe_tlv_get as *const () as usize
+        };
+        sys::tlv::register(this, get)?;
         self.protect(index);
         Ok(())
     }
@@ -360,8 +387,7 @@ impl Dyld {
                 ExportKind::Regular(o) | ExportKind::ThreadLocal(o) => Some(at(o)),
                 ExportKind::Absolute(v) => Some(v as usize),
                 ExportKind::Resolver { resolver, .. } => {
-                    let f: extern "C" fn() -> usize = unsafe { std::mem::transmute(at(resolver)) };
-                    Some(f())
+                    Some(unsafe { crate::arm64::call(at(resolver), &[]) })
                 }
                 ExportKind::Reexport { ordinal, name: other } => {
                     let name = if other.is_empty() { name } else { other };
@@ -411,10 +437,10 @@ impl Dyld {
         const SIZE: usize = 32;
         let (page, used) = self.trap_page;
         let (page, used) = if page == 0 || used + SIZE > 4096 {
-            let page = unsafe {
+            let page = if crate::arm64::active() { crate::arm64::native_pages(1) as *mut c_void } else { unsafe {
                 libc::mmap(std::ptr::null_mut(), 4096, libc::PROT_READ | libc::PROT_WRITE,
                     libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0)
-            };
+            } };
             assert!(page != libc::MAP_FAILED, "out of memory");
             (page as usize, 0)
         } else {
@@ -442,6 +468,18 @@ impl Dyld {
     }
 }
 
+/// Names the place of an address for messages about errors.
+pub fn describe(address: usize) -> Option<String> {
+    let dyld = DYLD.try_lock().ok()?;
+    let dyld = dyld.as_ref()?;
+    let loaded = &dyld.images[dyld.containing(address)?];
+    let offset = address.wrapping_sub(loaded.slide) as u64;
+    let nearest = loaded.image.symbols().filter(|s| !s.is_debug() && s.is_defined() && s.section != 0 && s.value <= offset).max_by_key(|s| s.value);
+    let file = loaded.path.to_string_lossy();
+    let file = file.rsplit('/').next().unwrap_or("");
+    Some(nearest.map_or(format!("{file}+{offset:#x}"), |s| format!("{file} {}+{:#x}", s.name, offset - s.value)))
+}
+
 extern "C" fn missing(name: *const c_char) -> ! {
     let name = unsafe { CStr::from_ptr(name) }.to_string_lossy();
     eprintln!("mxe: this program needs a function that is not available yet: {name}");
@@ -455,10 +493,13 @@ fn map(image: &Image, file: &std::fs::File, slice: u64, low: u64, size: usize) -
     let flags = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE;
     let fixed = if movable { 0 } else { libc::MAP_FIXED_NOREPLACE };
     let hint = if movable { 0 } else { low as usize };
-    let base = unsafe { libc::mmap(hint as *mut c_void, size, libc::PROT_NONE, flags | fixed, -1, 0) };
+    // Pages have 16 KB on Apple processors.
+    let spare = if movable && crate::arm64::active() { 16 << 10 } else { 0 };
+    let base = unsafe { libc::mmap(hint as *mut c_void, size + spare, libc::PROT_NONE, flags | fixed, -1, 0) };
     if base == libc::MAP_FAILED {
         return Err(error());
     }
+    let base = if spare != 0 { (base as usize).next_multiple_of(spare) as *mut c_void } else { base };
     if !movable && base as usize != low as usize {
         return Err("the fixed address of this program is in use".into());
     }
@@ -510,7 +551,7 @@ enum Step {
 pub fn can_load(name: &str) -> bool {
     let path = system_library(name).unwrap_or_else(|| name.to_string());
     symbols::is_host_library(name)
-        || read_file(&path).ok().and_then(|(_, data)| libmacho::slices(data).ok()).is_some_and(|s| s.iter().any(|s| s.cpu == libmacho::CPU_X86_64))
+        || read_file(&path).ok().and_then(|(_, data)| libmacho::slices(data).ok()).is_some_and(|s| s.iter().any(|s| s.cpu == processor()))
 }
 
 /// Runs constructors of all new images, dependencies first.
@@ -570,10 +611,9 @@ pub fn run_initializers() {
                 continue;
             }
         };
-        type Init = unsafe extern "C" fn(c_int, *const *const c_char, *const *const c_char, *const *const c_char);
         unsafe {
             let v = &*crate::entry::vectors();
-            std::mem::transmute::<usize, Init>(f)(v.argc, v.argv, environ, v.apple);
+            crate::arm64::call(f, &[v.argc as usize, v.argv as usize, environ as usize, v.apple as usize]);
         }
     }
 }

@@ -25,6 +25,7 @@ APPKIT_EXTERN NSColorSpaceName const NSCalibratedRGBColorSpace, NSDeviceRGBColor
 - (NSColor *)colorWithAlphaComponent:(CGFloat)a;
 - (nullable NSColor *)blendedColorWithFraction:(CGFloat)f ofColor:(NSColor *)c;
 - (nullable NSColor *)colorUsingColorSpaceName:(nullable NSColorSpaceName)n;
+@property (readonly) NSColorSpaceName colorSpaceName;
 - (void)getRed:(nullable CGFloat *)r green:(nullable CGFloat *)g blue:(nullable CGFloat *)b alpha:(nullable CGFloat *)a;
 - (void)getHue:(nullable CGFloat *)h saturation:(nullable CGFloat *)s brightness:(nullable CGFloat *)b alpha:(nullable CGFloat *)a;
 - (void)set;

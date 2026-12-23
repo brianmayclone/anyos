@@ -7,6 +7,7 @@
 #![allow(clashing_extern_declarations, clippy::missing_safety_doc)]
 
 mod heap;
+mod arm64;
 mod dyld;
 mod entry;
 mod sys;
@@ -65,7 +66,9 @@ unsafe extern "C" fn start(argc: c_int, argv: *const *const c_char) -> ! {
 
     sys::init();
     // The arguments lie at the upper end of the first stack.
-    sys::commpage::map(argv as usize);
     let program = dyld::start(&path).unwrap_or_else(|e| fail(format_args!("{path}: {e}")));
+    if !arm64::active() {
+        sys::commpage::map(argv as usize);
+    }
     entry::run(program, &path, args)
 }

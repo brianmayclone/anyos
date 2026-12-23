@@ -59,6 +59,10 @@ PLAIN(blackColor, 0, 0, 0, 1) PLAIN(whiteColor, 1, 1, 1, 1) PLAIN(grayColor, .5,
 - (CGColorRef)CGColor { @synchronized(self) { if (!_made || _madeFor != display.dark) { CGColorRef old = _made; CGFloat v[4]; values(self, v); _made = CGColorCreateGenericRGB(v[0], v[1], v[2], v[3]); _madeFor = display.dark; if (old) CFAutorelease(old); } return _made; } }
 - (NSColor *)colorWithAlphaComponent:(CGFloat)a { CGFloat v[4]; values(self, v); return made(v[0], v[1], v[2], a); }
 - (NSColor *)blendedColorWithFraction:(CGFloat)f ofColor:(NSColor *)c { if (!c) return nil; CGFloat a[4], b[4]; values(self, a); values(c, b); f = unit(f); for (int i = 0; i < 4; i++) a[i] += (b[i] - a[i]) * f; return made(a[0], a[1], a[2], a[3]); }
+- (NSColorSpaceName)colorSpaceName {
+  if (_system) return NSNamedColorSpace;
+  return CGColorSpaceGetNumberOfComponents(CGColorGetColorSpace([self CGColor])) == 1 ? NSCalibratedWhiteColorSpace : NSCalibratedRGBColorSpace;
+}
 - (NSColor *)colorUsingColorSpaceName:(NSColorSpaceName)n { if ([n isEqual:NSPatternColorSpace]) return nil; CGFloat v[4]; values(self, v); return made(v[0], v[1], v[2], v[3]); }
 - (void)getRed:(CGFloat *)r green:(CGFloat *)g blue:(CGFloat *)b alpha:(CGFloat *)a { CGFloat v[4]; values(self, v); if (r) *r = v[0]; if (g) *g = v[1]; if (b) *b = v[2]; if (a) *a = v[3]; }
 - (void)getHue:(CGFloat *)h saturation:(CGFloat *)s brightness:(CGFloat *)b alpha:(CGFloat *)a { CGFloat v[4]; values(self, v); CGFloat most = fmax(v[0], fmax(v[1], v[2])), least = fmin(v[0], fmin(v[1], v[2])), d = most - least, k = !d ? 0 : most == v[0] ? fmod((v[1] - v[2]) / d + 6, 6) : most == v[1] ? (v[2] - v[0]) / d + 2 : (v[0] - v[1]) / d + 4; if (h) *h = k / 6; if (s) *s = most ? d / most : 0; if (b) *b = most; if (a) *a = v[3]; }
