@@ -33,6 +33,19 @@ int main(void) {
     assert(p != (void *)-1 && q != (void *)-1 && p != q);
     *p = 12;
     assert(*q == 12);
+    struct shmid_ds ds;
+    assert(shmctl(id, IPC_STAT, &ds) == 0);
+    assert(ds.shm_segsz == sizeof(int) && ds.shm_nattch == 2 && ds.shm_cpid == getpid() && ds.shm_lpid == getpid());
+    assert((ds.shm_perm.mode & 0777) == 0600 && ds.shm_perm.uid == geteuid() && ds.shm_ctime && ds.shm_atime && !ds.shm_dtime);
+    assert(shmctl(id + 1000, IPC_STAT, &ds) == -1 && errno == EINVAL);
+    // The way QSharedMemory opens a block: by key, then with the size 0.
+    key_t key = ftok("/tmp", 'Q');
+    int named = shmget(key, 100, 0600 | IPC_CREAT | IPC_EXCL);
+    assert(named >= 0 && shmget(key, 100, 0600 | IPC_CREAT | IPC_EXCL) == -1 && errno == EEXIST);
+    assert(shmget(key, 0, 0600) == named);
+    void *block = shmat(named, NULL, 0);
+    assert(block != (void *)-1 && shmctl(named, IPC_STAT, &ds) == 0 && ds.shm_segsz == 100);
+    assert(shmdt(block) == 0 && shmctl(named, IPC_RMID, NULL) == 0);
     int sem = semget(IPC_PRIVATE, 2, IPC_CREAT | 0600);
     assert(sem >= 0 && semctl(sem, 0, SETVAL, 1) == 0);
     struct sembuf ops[] = {{0, -1, SEM_UNDO}, {1, -1, 0}};

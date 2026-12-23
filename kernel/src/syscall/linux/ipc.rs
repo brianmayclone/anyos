@@ -35,11 +35,35 @@ pub(super) fn linux_shmat(shmid: u64, addr: u64, flags: u64) -> u64 {
 }
 
 #[cfg(target_arch = "x86_64")]
-pub(super) fn linux_shmctl(shmid: u64, cmd: u64, _buf: u64) -> u64 {
+pub(super) fn linux_shmctl(shmid: u64, cmd: u64, buf: u64) -> u64 {
+    if cmd == 2 {
+        return match sysv::status(objects::current(objects::IPC), current_linux_id(true), shmid as u32) {
+            Ok(status) => write_shmid_ds(&status, buf),
+            Err(errno) => linux_err(errno),
+        };
+    }
     if cmd != 0 {
         return linux_err(EINVAL);
     }
     sysv::remove(objects::current(objects::IPC), current_linux_id(true), shmid as u32).map_or_else(linux_err, |_| 0)
+}
+
+/// struct shmid_ds of x86-64. Compat programs have another layout.
+#[cfg(target_arch = "x86_64")]
+fn write_shmid_ds(status: &sysv::Status, buf: u64) -> u64 {
+    let mut out = [0u8; 112];
+    // A segment has one owner, no group and no other creator.
+    let fields = [status.key, status.uid, status.uid, status.uid, status.uid, status.mode];
+    for (at, value) in fields.into_iter().enumerate() {
+        out[at * 4..at * 4 + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    let pids = u64::from(status.creator) | u64::from(status.last) << 32;
+    let [attached, detached, changed] = status.times;
+    let words = [status.bytes as u64, attached, detached, changed, pids, status.mappings as u64];
+    for (at, value) in words.into_iter().enumerate() {
+        out[48 + at * 8..56 + at * 8].copy_from_slice(&value.to_le_bytes());
+    }
+    if handlers::helpers::copy_to_user_bytes(buf, &out, out.len()) { 0 } else { linux_err(EFAULT) }
 }
 
 #[cfg(target_arch = "x86_64")]

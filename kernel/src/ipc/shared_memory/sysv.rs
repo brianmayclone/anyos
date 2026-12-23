@@ -10,6 +10,27 @@ pub(super) struct Segment {
     mode: u32,
     key: u32,
     bytes: usize,
+    creator: u32,
+    last: u32,
+    attached: u64,
+    detached: u64,
+    changed: u64,
+}
+
+/// What IPC_STAT reports. Times are seconds since 1970, 0 for never.
+pub(crate) struct Status {
+    pub key: u32,
+    pub uid: u32,
+    pub mode: u32,
+    pub bytes: usize,
+    pub times: [u64; 3],
+    pub creator: u32,
+    pub last: u32,
+    pub mappings: usize,
+}
+
+fn now() -> u64 {
+    crate::time::wall_clock_unix_secs()
 }
 
 impl Segment {
@@ -56,6 +77,7 @@ pub(crate) fn get(ns: u32, uid: u32, key: u32, bytes: usize, flags: u32) -> Resu
     }
     let pages = bytes.div_ceil(FRAME_SIZE);
     let backing = Arc::new(RegionPages(allocate_zeroed(pages).ok_or(12)?));
+    let (creator, changed) = (crate::task::scheduler::linux_process_id(), now());
     let mut regions = SHARED_REGIONS.lock();
     // Two processes may have concurrently requested IPC_CREAT.
     if let Some(id) = lookup(&regions)? {
@@ -78,6 +100,11 @@ pub(crate) fn get(ns: u32, uid: u32, key: u32, bytes: usize, flags: u32) -> Resu
             mode: flags & 0o777,
             bytes,
             removed: false,
+            creator,
+            last: 0,
+            attached: 0,
+            detached: 0,
+            changed,
         }),
         mappings: Vec::new(),
     });
@@ -101,6 +128,7 @@ pub(crate) fn attach(ns: u32, uid: u32, id: u32, read_only: bool) -> Result<u64,
     if addr == 0 {
         Err(12)
     } else {
+        touch(id, |seg| seg.attached = now());
         Ok(addr)
     }
 }
@@ -114,7 +142,39 @@ pub(crate) fn detach(addr: u64) -> bool {
         .iter()
         .find(|r| r.sysv.is_some() && r.mappings.iter().any(|m| m.pd == pd && m.vaddr == addr))
         .map(|r| r.id);
-    id.is_some_and(|id| unmap(id, Some((addr, u64::MAX))))
+    id.is_some_and(|id| {
+        touch(id, |seg| seg.detached = now());
+        unmap(id, Some((addr, u64::MAX)))
+    })
+}
+
+/// Note the caller as the last one to attach or detach a segment.
+fn touch(id: u32, change: impl FnOnce(&mut Segment)) {
+    let pid = crate::task::scheduler::linux_process_id();
+    let mut regions = SHARED_REGIONS.lock();
+    if let Some(seg) = regions.iter_mut().find(|r| r.id == id).and_then(|r| r.sysv.as_mut()) {
+        seg.last = pid;
+        change(seg);
+    }
+}
+
+pub(crate) fn status(ns: u32, uid: u32, id: u32) -> Result<Status, i32> {
+    let regions = SHARED_REGIONS.lock();
+    let region = regions.iter().find(|r| r.id == id).ok_or(22)?;
+    let seg = region.sysv.as_ref().filter(|seg| seg.ns == ns).ok_or(22)?;
+    if !seg.can_map(ns, uid, true) {
+        return Err(13);
+    }
+    Ok(Status {
+        key: seg.key,
+        uid: seg.uid,
+        mode: seg.mode | if seg.removed { 0o1000 } else { 0 }, // SHM_DEST
+        bytes: seg.bytes,
+        times: [seg.attached, seg.detached, seg.changed],
+        creator: seg.creator,
+        last: seg.last,
+        mappings: region.mappings.len(),
+    })
 }
 
 pub(crate) fn remove(ns: u32, uid: u32, id: u32) -> Result<(), i32> {
