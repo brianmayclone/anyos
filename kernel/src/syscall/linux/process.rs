@@ -2156,19 +2156,6 @@ pub(crate) fn cancel_futex_wait(tid: u32) {
     futex_remove_tid_locked(&mut LINUX_FUTEX_QUEUES.lock(), tid);
 }
 
-fn futex_remove_waiter_locked(queues: &mut Vec<LinuxFutexQueue>, key: FutexKey, tid: u32) -> bool {
-    if let Some(pos) = queues.iter().position(|q| q.key == key) {
-        let before = queues[pos].waiters.len();
-        queues[pos].waiters.retain(|(t, _)| *t != tid);
-        let removed = queues[pos].waiters.len() != before;
-        if queues[pos].waiters.is_empty() {
-            queues.swap_remove(pos);
-        }
-        return removed;
-    }
-    false
-}
-
 pub(crate) fn futex_wake_addr(uaddr: u64, max_waiters: u32) -> u32 {
     futex_wake_masked(uaddr, max_waiters, u32::MAX, false)
 }
@@ -2265,51 +2252,57 @@ fn linux_futex_wait(uaddr: u64, expected: u64, timeout_ptr: u64, op: u64, mask: 
         Ok(deadline) => deadline,
         Err(errno) => return linux_err(errno),
     };
-    let tid = crate::task::scheduler::current_tid();
-
-    {
-        let mut queues = LINUX_FUTEX_QUEUES.lock();
-        futex_add_waiter_locked(&mut queues, key, tid, mask);
-        match futex_read_u32(uaddr) {
-            Ok(value) if value == expected => {
-                if let Some(wake_at) = deadline {
-                    crate::task::scheduler::prepare_to_block_until(wake_at);
-                } else {
-                    // Backstop deadline (~100 ms) even for an untimed FUTEX_WAIT:
-                    // a lost FUTEX_WAKE (wake/state race under heavy load) would
-                    // otherwise hang the waiter forever. The futex API allows
-                    // spurious wakes, so on the backstop the caller simply
-                    // re-checks the word and re-waits. ETIMEDOUT is only
-                    // returned when the CALLER set a timeout (deadline.is_some()).
-                    let hz = crate::arch::hal::timer_frequency_hz();
-                    let backstop = crate::arch::hal::timer_current_ticks()
-                        .wrapping_add((hz / 10).max(1) as u32);
-                    crate::task::scheduler::prepare_to_block_until(backstop);
+    use crate::{arch::hal, task::scheduler};
+    let tid = scheduler::current_tid();
+    let mut waited = false;
+    loop {
+        {
+            let mut queues = LINUX_FUTEX_QUEUES.lock();
+            // Search by tid, not uaddr: FUTEX_REQUEUE may have moved this
+            // waiter to a different futex while it was blocked.
+            let place = if waited {
+                match queues.iter().find(|q| q.waiters.iter().any(|w| w.0 == tid)) {
+                    Some(queue) => Some(queue.key),
+                    None => return 0, // A wake has taken it off the queue.
                 }
-            }
-            Ok(_) => {
-                futex_remove_waiter_locked(&mut queues, key, tid);
-                return linux_err(EAGAIN);
-            }
-            Err(errno) => {
-                futex_remove_waiter_locked(&mut queues, key, tid);
-                return linux_err(errno);
+            } else {
+                None
+            };
+            let now = hal::timer_current_ticks();
+            let result = 'done: {
+                match futex_read_u32(uaddr) {
+                    Ok(value) if value == expected => {}
+                    // The first word no longer matters on another queue.
+                    _ if place.is_some_and(|other| other != key) => {}
+                    // A wake may have missed this thread.
+                    Ok(_) => break 'done if waited { 0 } else { linux_err(EAGAIN) },
+                    Err(errno) => break 'done linux_err(errno),
+                }
+                if deadline.is_some_and(|end| now.wrapping_sub(end) as i32 >= 0) {
+                    break 'done linux_err(ETIMEDOUT);
+                }
+                if place.is_none() {
+                    futex_add_waiter_locked(&mut queues, key, tid, mask);
+                }
+                // Look at the word every 100 ms, but never report that as a
+                // wake. Programs that wait without a loop, as with GLib's
+                // g_cond_wait(), would go on too early.
+                let check = (hal::timer_frequency_hz() / 10).max(1) as u32;
+                let wait = deadline.map_or(check, |end| end.wrapping_sub(now).min(check));
+                if scheduler::arm_signal_sleep(Some(now.wrapping_add(wait))) {
+                    break 'done linux_err(if deadline.is_some() { EINTR } else { ERESTARTSYS });
+                }
+                u64::MAX
+            };
+            if result != u64::MAX {
+                futex_remove_tid_locked(&mut queues, tid);
+                return result;
             }
         }
+        scheduler::schedule();
+        scheduler::arm_signal_sleep(None);
+        waited = true;
     }
-
-    crate::task::scheduler::schedule();
-
-    // Search by tid, not uaddr: FUTEX_REQUEUE may have moved this waiter to
-    // a different futex while it was blocked.
-    let timed_out = {
-        let mut queues = LINUX_FUTEX_QUEUES.lock();
-        futex_remove_tid_locked(&mut queues, tid)
-    };
-    if timed_out && deadline.is_some_and(|d| crate::arch::hal::timer_current_ticks().wrapping_sub(d) as i32 >= 0) {
-        return linux_err(ETIMEDOUT);
-    }
-    0
 }
 
 /// FUTEX_REQUEUE / FUTEX_CMP_REQUEUE: wake up to `max_wake` waiters of

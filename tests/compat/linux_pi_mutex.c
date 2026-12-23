@@ -89,7 +89,7 @@ int main(void) {
     usleep(500000);
     for (int i = 0; i < 3; i++) {
         pthread_kill(t[0], SIGUSR1);
-        usleep(50000);
+        for (int wait = 0; handled <= i && wait < 100; wait++) usleep(10000);
     }
     CHECK("signals", handled, 3);
     CHECK("recursive 4", pthread_mutex_unlock(&mutex), 0);

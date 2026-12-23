@@ -764,7 +764,10 @@ fn dispatch_user_syscall(regs: &mut SyscallRegs) -> u64 {
     {
         let abi = crate::task::scheduler::current_thread_abi();
         if abi == crate::task::abi::AbiPersonality::AndroidX86_64 {
-            return linux::dispatch_android(regs);
+            // No signal delivery follows here that could restart a call.
+            let result = linux::dispatch_android(regs);
+            let restart = [linux::ERESTARTSYS, linux::ERESTARTNOINTR].map(|e| -(e as i64) as u64);
+            return if restart.contains(&result) { -4i64 as u64 } else { result }; // EINTR
         }
         if abi == crate::task::abi::AbiPersonality::MacX86_64 {
             let result = linux::dispatch_mac(regs);
