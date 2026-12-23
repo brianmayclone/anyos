@@ -57,6 +57,11 @@ pub struct AppState {
     pub git_idle: u32,
     /// What the user wants from Git once the running command has ended.
     pub git_next: Option<fn()>,
+    /// The file whose changes are to be discarded.
+    pub git_wanted: Option<git::ChangedFile>,
+    /// A pull left conflicts, show the first one.
+    pub git_pulled: bool,
+    pub git_comparison: Option<crate::logic::source_control::Comparison>,
     /// The view shown beside the editor.
     pub sidebar_view: u32,
 

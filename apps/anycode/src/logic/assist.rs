@@ -563,7 +563,7 @@ fn insert(active: usize, word: Completion) {
 }
 
 /// Changes made by us do not raise the text event of the editor.
-fn changed(index: usize) {
+pub fn changed(index: usize) {
     let s = app();
     s.file_mgr.mark_modified(index);
     s.editor_view

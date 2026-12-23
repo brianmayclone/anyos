@@ -1,0 +1,258 @@
+//! What the Git view and the bar above the editor do with single files.
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use anyos_std::i18n::{t, tf};
+use libanyui_client::Widget;
+
+use super::assist;
+use super::commands;
+use super::conflicts::{self, Choice};
+use super::file_manager;
+use super::git::{self, ChangedFile, FileStatus, GitOp, GitProcess};
+use crate::app;
+use crate::ui::{confirm_dialog, file_actions};
+use crate::util::path;
+
+const DIFF: &str = "/Applications/Diff.app/Diff";
+/// More does not reach a program.
+const LONGEST_ARGUMENTS: usize = 250;
+
+/// Two versions of a file on their way to the diff program.
+pub struct Comparison {
+    /// Contents that Git still has to provide, and where they go.
+    wanted: Vec<(String, String)>,
+    left: String,
+    right: String,
+    labels: [&'static str; 2],
+}
+
+fn full_path(file: &ChangedFile) -> String {
+    path::join(&app().git_state.root, &file.path)
+}
+
+fn chosen() -> Option<ChangedFile> {
+    app().git_panel.chosen().cloned()
+}
+
+fn failed() {
+    app().status.set_analysis_status(t("Git could not do this."));
+}
+
+fn run(command: &str, file: &ChangedFile) {
+    let s = app();
+    let process = GitProcess::for_file(&s.config.git_path, &s.git_state.root, command, &file.path);
+    if !crate::start_git(GitOp::Files, process) {
+        failed();
+    }
+}
+
+pub fn open() {
+    if let Some(file) = chosen() {
+        let file = full_path(&file);
+        if path::exists(&file) && !path::is_directory(&file) {
+            commands::open_file(&file);
+            commands::update_status();
+        }
+    }
+}
+
+/// Stages a file, or takes it back.
+pub fn stage() {
+    crate::when_git_is_free(|| {
+        if let Some(file) = chosen() {
+            run(if file.staged { "reset -q" } else { "add -A" }, &file);
+        }
+    });
+}
+
+pub fn discard() {
+    let Some(file) = chosen().filter(|f| !f.staged && f.status != FileStatus::Conflicted) else { return };
+    let name = String::from(path::basename(file.path.trim_end_matches('/')));
+    if file.status == FileStatus::Untracked {
+        let target = full_path(&file);
+        return file_actions::ask_to_delete(String::from(target.trim_end_matches('/')));
+    }
+    confirm_dialog::show(
+        t("Discard Changes"),
+        &tf("Discard the changes in {}?", &[&name]),
+        t("What is not staged will be lost."),
+        t("Discard"),
+        move || {
+            app().git_wanted = Some(file.clone());
+            crate::when_git_is_free(|| {
+                let Some(file) = app().git_wanted.take() else { return };
+                run("restore --worktree", &file);
+            });
+        },
+    );
+}
+
+// ── Comparing ──────────────────────────────────────────────────
+
+pub fn compare() {
+    let Some(file) = chosen().filter(|f| !f.path.ends_with('/')) else { return };
+    if file.before.is_empty() && file.after.is_empty() {
+        // A new file has nothing to compare with.
+        return open();
+    }
+    let s = app();
+    let folder = s.config.temp_dir.trim_end_matches('/');
+    let mut wanted = Vec::new();
+    let mut version = |id: &str| {
+        let short = id.get(..7).unwrap_or("none");
+        let target = format!("{folder}/{short}-{}", path::basename(&file.path));
+        wanted.push((String::from(id), target.clone()));
+        target
+    };
+    let left = version(&file.before);
+    let working = full_path(&file);
+    let right = if file.staged || !path::exists(&working) { version(&file.after) } else { working };
+    let labels = if file.staged { ["Committed", "Staged"] } else { ["Before", "Now"] };
+    s.git_comparison = Some(Comparison { wanted, left, right, labels: labels.map(t) });
+    crate::when_git_is_free(next_version);
+}
+
+/// Fetches the next version, or shows both.
+fn next_version() {
+    let s = app();
+    loop {
+        let Some(comparison) = &mut s.git_comparison else { return };
+        let Some((id, target)) = comparison.wanted.last().cloned() else { break };
+        if !id.is_empty() {
+            crate::run_git(GitOp::Contents, &format!("cat-file blob {id}"));
+            return;
+        }
+        comparison.wanted.pop();
+        if !file_manager::write_file(&target, b"") {
+            s.git_comparison = None;
+            return failed();
+        }
+    }
+    let Some(done) = s.git_comparison.take() else { return };
+    let files = format!("\"{}\" \"{}\"", done.left, done.right);
+    let labelled = format!("--ll \"{}\" --lr \"{}\" {files}", done.labels[0], done.labels[1]);
+    let arguments = if labelled.len() + DIFF.len() < LONGEST_ARGUMENTS { labelled } else { files };
+    let tid = anyos_std::process::spawn(DIFF, &format!("{DIFF} {arguments}"));
+    if tid == u32::MAX {
+        s.status.set_analysis_status(t("The files cannot be compared"));
+    } else {
+        // It stays open when anyCode ends.
+        anyos_std::process::detach(tid);
+    }
+}
+
+/// Git has answered with a version.
+pub fn version_arrived(data: &[u8], good: bool) {
+    let s = app();
+    let wanted = s.git_comparison.as_mut().and_then(|c| c.wanted.pop());
+    let Some((_, target)) = wanted else { return };
+    if !good || !file_manager::write_file(&target, data) {
+        s.git_comparison = None;
+        return failed();
+    }
+    next_version();
+}
+
+// ── Files changed by others ────────────────────────────────────
+
+/// Loads open files again that Git or another program has changed. What the
+/// user has typed stays.
+pub fn reload_changed_files() {
+    let s = app();
+    for index in 0..s.file_mgr.count() {
+        let file = &mut s.file_mgr.files[index];
+        let stamp = file_manager::stamp(&file.path);
+        if file.modified || file.is_untitled || stamp.is_none() || stamp == file.stamp {
+            continue;
+        }
+        file.stamp = stamp;
+        let new = file_manager::read_file(&file.path).and_then(|data| String::from_utf8(data).ok());
+        let (Some(new), Some(old)) = (new, assist::editor_text(index)) else { continue };
+        let Some(editor) = s.editor_view.editor_widget(index).filter(|_| new != old) else { continue };
+        let (row, column) = editor.cursor();
+        editor.set_text(&new);
+        editor.set_cursor(row, column);
+        s.file_mgr.files[index].version += 1;
+        commands::schedule_live_check(index);
+    }
+}
+
+// ── Conflicts ──────────────────────────────────────────────────
+
+/// Whether the file in the editor has or had conflicts of a merge.
+fn conflicted() -> Option<(usize, ChangedFile)> {
+    let s = app();
+    let open = s.file_mgr.active_file()?;
+    let file = s.git_state.changed_files.iter().find(|f| f.status == FileStatus::Conflicted && full_path(f) == open.path)?;
+    Some((s.file_mgr.active, file.clone()))
+}
+
+/// Shows or hides the bar above the editor.
+pub fn show_conflicts() {
+    let s = app();
+    let places = conflicted().map(|(index, _)| {
+        let found = conflicts::find(&assist::editor_text(index).unwrap_or_default());
+        let line = s.editor_view.get_cursor(index).0 as usize;
+        (conflicts::at(&found, line), found.len())
+    });
+    s.editor_view.conflict_bar.show(places);
+}
+
+pub fn resolve(choice: Choice) {
+    let s = app();
+    let Some((index, _)) = conflicted() else { return };
+    let Some(text) = assist::editor_text(index) else { return };
+    let found = conflicts::find(&text);
+    let line = s.editor_view.get_cursor(index).0 as usize;
+    let Some(place) = conflicts::at(&found, line).map(|i| found[i]) else { return };
+    let new = conflicts::resolve(&text, &place, choice);
+    let Some(editor) = s.editor_view.editor_widget(index) else { return };
+    editor.replace_range((place.start as u32, 0), (place.end as u32 + 1, 0), &new);
+    editor.set_cursor(place.start as u32, 0);
+    assist::changed(index);
+    go_to_conflict(0);
+}
+
+/// To the place at the cursor, the one before (-1) or the next (1).
+pub fn go_to_conflict(step: i32) {
+    let s = app();
+    let Some((index, _)) = conflicted() else { return };
+    let found = conflicts::find(&assist::editor_text(index).unwrap_or_default());
+    if let (Some(at), Some(editor)) = (
+        conflicts::at(&found, s.editor_view.get_cursor(index).0 as usize),
+        s.editor_view.editor_widget(index),
+    ) {
+        let next = (at as i32 + step).rem_euclid(found.len() as i32) as usize;
+        let line = found[next].start as u32;
+        editor.set_cursor(line, 0);
+        editor.ensure_line_visible(line);
+        editor.focus();
+    }
+    show_conflicts();
+}
+
+/// Tells Git that the merge of this file is done.
+pub fn finish_conflicts() {
+    commands::save();
+    crate::when_git_is_free(|| {
+        if let Some((_, file)) = conflicted() {
+            run("add -A", &file);
+        }
+    });
+}
+
+/// Opens the first file that a merge left with conflicts.
+pub fn open_conflict() {
+    let s = app();
+    let file = s.git_state.changed_files.iter().find(|f| f.status == FileStatus::Conflicted).map(full_path);
+    if let Some(file) = file.filter(|f| path::exists(f)) {
+        commands::open_file(&file);
+        commands::update_status();
+        go_to_conflict(0);
+    }
+}
+
+pub fn merging() -> bool {
+    git::is_merging(&app().git_state.root)
+}

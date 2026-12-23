@@ -282,6 +282,9 @@ fn build_and_run(
             git_timer_id: 0,
             git_idle: 0,
             git_next: None,
+            git_wanted: None,
+            git_pulled: false,
+            git_comparison: None,
             sidebar_view: 0,
             editor_view,
             side_editor_view,
@@ -805,9 +808,14 @@ fn poll_git() {
     };
     process.poll();
     let Some(code) = process.check_finished() else { return };
-    let output = String::from(process.output_str());
+    let data = core::mem::take(&mut process.output);
     s.git_process = None;
-    finish_git(code, output);
+    if s.git_pending_op == Some(git::GitOp::Contents) {
+        s.git_pending_op = None;
+        logic::source_control::version_arrived(&data, code == 0);
+    } else {
+        finish_git(code, String::from_utf8_lossy(&data).into_owned());
+    }
     // A refresh is a chain of commands, which has started the next one.
     let s = app();
     if s.git_process.is_none() {
@@ -825,12 +833,17 @@ fn finish_git(code: u32, output: String) {
         git::GitOp::Branch => {
             s.git_state.branch = if failed { String::new() } else { git::parse_branch(&output) };
             s.status.set_branch(&s.git_state.branch);
-            run_git(git::GitOp::Status, "status --porcelain");
+            run_git(git::GitOp::Status, git::status_command(&s.git_state.root));
         }
         git::GitOp::Status => {
             s.git_state.error = if failed { String::from(output.trim()) } else { String::new() };
-            s.git_state.changed_files = if failed { Vec::new() } else { git::parse_status_porcelain(&output) };
+            s.git_state.changed_files = if failed { Vec::new() } else { git::parse_status(&output) };
             s.activity_bar.set_git_change_count(s.git_state.changed_files.len());
+            logic::source_control::reload_changed_files();
+            logic::source_control::show_conflicts();
+            if core::mem::take(&mut s.git_pulled) {
+                logic::source_control::open_conflict();
+            }
             if failed || !run_git(git::GitOp::Timeline, "log --graph --decorate --oneline -n 32") {
                 s.git_panel.update(&s.git_state);
             }
@@ -842,14 +855,21 @@ fn finish_git(code: u32, output: String) {
             }
             s.git_panel.update(&s.git_state);
         }
-        git::GitOp::Init | git::GitOp::Add | git::GitOp::Commit | git::GitOp::Push | git::GitOp::Pull => {
-            if failed && op == git::GitOp::Commit && git::author_missing(&output) {
-                return ui::events::commit_with_author();
-            }
-            if failed || matches!(op, git::GitOp::Push | git::GitOp::Pull) {
+        git::GitOp::Contents => {}
+        git::GitOp::Init | git::GitOp::Add | git::GitOp::Files | git::GitOp::Commit | git::GitOp::Push | git::GitOp::Pull => {
+            if failed && git::author_missing(&output) {
+                ui::events::ask_for_author(op);
+            } else if op == git::GitOp::Pull && failed && output.contains("CONFLICT") {
+                s.git_pulled = true;
+                s.status.set_analysis_status(anyos_std::i18n::t("Some files have conflicts to solve"));
+            } else if failed || matches!(op, git::GitOp::Push | git::GitOp::Pull) {
                 s.output.show_output();
-                s.output.append(&output);
+                s.output.append(&git::readable(&output));
                 s.output.append_line(anyos_std::i18n::t(if failed { "Git could not do this." } else { "Git is done." }));
+            }
+            if !failed {
+                // What was said about an earlier attempt no longer holds.
+                s.status.set_analysis_status("");
             }
             if op == git::GitOp::Commit && !failed {
                 s.git_panel.commit_field.set_text("");

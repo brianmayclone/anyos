@@ -2898,6 +2898,7 @@ struct ProblemTarget {
 }
 
 pub fn schedule_live_check(editor_index: usize) {
+    super::source_control::show_conflicts();
     let s = app();
     if !s.editor_view.is_text_editor(editor_index) {
         if let Some(file) = s.file_mgr.files.get(editor_index) {
@@ -3497,6 +3498,7 @@ fn can_use_legacy_build_fallback(s: &AppState) -> bool {
 // ════════════════════════════════════════════════════════════════
 
 pub fn update_status() {
+    super::source_control::show_conflicts();
     let s = app();
     let editing = s.file_mgr.count() > 0;
     s.welcome.panel.set_visible(!editing);

@@ -6,8 +6,9 @@ use super::workspace;
 use crate::util::path;
 
 /// Status of a file tracked by git.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum FileStatus {
+    #[default]
     Modified,
     Added,
     Deleted,
@@ -16,21 +17,26 @@ pub enum FileStatus {
     Conflicted,
 }
 
-/// A single changed file entry from `git status --porcelain`.
-#[derive(Clone)]
+/// A changed file. One that is staged and changed again is there twice.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChangedFile {
     pub status: FileStatus,
     pub staged: bool,
     pub path: String,
+    /// Names of the contents before and after the change, as far as Git has
+    /// told them. What is not staged is in the file itself.
+    pub before: String,
+    pub after: String,
 }
 
 /// A compact commit entry for the source-control timeline graph.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct GitTimelineEntry {
     pub line: String,
 }
 
 /// Aggregated state of a git repository.
+#[derive(Clone, PartialEq)]
 pub struct GitState {
     pub is_repo: bool,
     pub root: String,
@@ -71,6 +77,10 @@ pub enum GitOp {
     Init,
     Add,
     Commit,
+    /// Stages, unstages or discards single files.
+    Files,
+    /// Fetches an old version for a comparison.
+    Contents,
     Push,
     Pull,
 }
@@ -125,6 +135,16 @@ pub fn set_author(root: &str, name: &str, email: &str) -> bool {
     anyos_std::fs::write_bytes(&file, text.as_bytes()).is_ok()
 }
 
+/// Whether single files can be staged and compared.
+pub fn handles_files(root: &str) -> bool {
+    linux_git(root) && path::is_directory(&path::join(root, ".git"))
+}
+
+/// A merge has begun and waits for its commit.
+pub fn is_merging(root: &str) -> bool {
+    path::exists(&path::join(root, ".git/MERGE_HEAD"))
+}
+
 /// Whether there is a Git for a project in this folder.
 pub fn available(git_path: &str, root: &str) -> bool {
     path::exists(git_path) || linux_git(root)
@@ -142,11 +162,27 @@ impl GitProcess {
         Self::spawn(git_path, args)
     }
 
+    /// Runs a command for one file. Its name may contain spaces, which
+    /// arguments for Linux programs cannot.
+    pub fn for_file(git_path: &str, root: &str, command: &str, file: &str) -> Option<Self> {
+        const LIST: &str = ".git/ANYCODE_FILES";
+        if !handles_files(root) {
+            return None;
+        }
+        anyos_std::fs::write_bytes(&path::join(root, LIST), format!("{file}\0").as_bytes()).ok()?;
+        let args = format!("--literal-pathspecs {command} --pathspec-from-file={LIST} --pathspec-file-nul");
+        Self::run(git_path, root, &args)
+    }
+
     /// Commits what is staged.
     pub fn commit(git_path: &str, root: &str, message: &str) -> Option<Self> {
         // Arguments for Linux programs cannot contain spaces.
         const FILE: &str = ".git/ANYCODE_MESSAGE";
-        if linux_git(root) && path::is_directory(&path::join(root, ".git")) {
+        if handles_files(root) {
+            // Git has prepared a message for a merge.
+            if message.is_empty() {
+                return Self::run(git_path, root, "commit -q --no-edit");
+            }
             anyos_std::fs::write_bytes(&path::join(root, FILE), message.as_bytes()).ok()?;
             return Self::run(git_path, root, &format!("commit -q -F {FILE}"));
         }
@@ -253,8 +289,88 @@ pub fn is_git_repo(root: &str) -> bool {
     find_repository_root(root).is_some()
 }
 
-/// Parse the output of `git status --porcelain` into a list of changed files.
-pub fn parse_status_porcelain(output: &str) -> Vec<ChangedFile> {
+/// What to ask for the changed files. Git in LXE also names the contents.
+pub fn status_command(root: &str) -> &'static str {
+    if linux_git(root) {
+        "status --porcelain=v2 -z"
+    } else {
+        "status --porcelain"
+    }
+}
+
+/// The output as a terminal would show it: Git writes its progress over and
+/// over into the same line, only the last state counts.
+pub fn readable(output: &str) -> String {
+    let mut text = String::new();
+    for line in output.lines() {
+        text.push_str(line.trim_end_matches('\r').rsplit('\r').next().unwrap_or(""));
+        text.push('\n');
+    }
+    text
+}
+
+/// Reads the answer to `status_command`.
+pub fn parse_status(output: &str) -> Vec<ChangedFile> {
+    if output.contains('\0') {
+        parse_contents(output)
+    } else {
+        parse_porcelain(output)
+    }
+}
+
+/// A blob, empty when there is no such file.
+fn blob(id: &str) -> String {
+    String::from(if id.bytes().all(|b| b == b'0') { "" } else { id })
+}
+
+fn parse_contents(output: &str) -> Vec<ChangedFile> {
+    let mut files = Vec::new();
+    let mut entries = output.split('\0');
+    while let Some(entry) = entries.next() {
+        // Warnings arrive on the same way, before the first entry.
+        let known = |e: &str| ["1 ", "2 ", "u ", "? "].iter().any(|kind| e.starts_with(kind));
+        let entry = if known(entry) { entry } else { entry.rsplit('\n').next().unwrap_or("") };
+        if let Some(path) = entry.strip_prefix("? ") {
+            files.push(ChangedFile { status: FileStatus::Untracked, path: path.into(), ..Default::default() });
+            continue;
+        }
+        let fields = match entry.as_bytes().first() {
+            Some(b'1') => 9,
+            Some(b'2') => 10,
+            Some(b'u') => 11,
+            _ => continue,
+        };
+        let parts: Vec<&str> = entry.splitn(fields, ' ').collect();
+        if fields == 10 {
+            // The old name of a renamed file.
+            entries.next();
+        }
+        if parts.len() < fields || parts[1].len() != 2 {
+            continue;
+        }
+        let path = String::from(parts[fields - 1]);
+        if fields == 11 {
+            files.push(ChangedFile { status: FileStatus::Conflicted, before: blob(parts[8]), path, ..Default::default() });
+            continue;
+        }
+        let (index, tree) = (parts[1].as_bytes()[0], parts[1].as_bytes()[1]);
+        if index != b'.' {
+            files.push(ChangedFile {
+                status: char_to_status(index),
+                staged: true,
+                path: path.clone(),
+                before: blob(parts[6]),
+                after: blob(parts[7]),
+            });
+        }
+        if tree != b'.' {
+            files.push(ChangedFile { status: char_to_status(tree), before: blob(parts[7]), path, ..Default::default() });
+        }
+    }
+    files
+}
+
+fn parse_porcelain(output: &str) -> Vec<ChangedFile> {
     let mut files = Vec::new();
     for line in output.split('\n') {
         if line.len() < 4 {
@@ -265,29 +381,18 @@ pub fn parse_status_porcelain(output: &str) -> Vec<ChangedFile> {
         if bytes[2] != b' ' || !bytes[..2].iter().all(|b| b" MTADRCU?!".contains(b)) {
             continue;
         }
-        let index_status = bytes[0];
-        let worktree_status = bytes[1];
-        let file_path = String::from(&line[3..]);
-
-        // Staged change (index column has a non-space, non-? character)
-        if index_status != b' ' && index_status != b'?' {
-            files.push(ChangedFile {
-                status: char_to_status(index_status),
-                staged: true,
-                path: file_path.clone(),
-            });
+        let (index, tree) = (bytes[0], bytes[1]);
+        let file = |status, staged| ChangedFile {
+            status: char_to_status(status),
+            staged,
+            path: String::from(&line[3..]),
+            ..Default::default()
+        };
+        if index != b' ' && index != b'?' {
+            files.push(file(index, true));
         }
-        // Working tree change
-        if worktree_status != b' ' {
-            files.push(ChangedFile {
-                status: if worktree_status == b'?' {
-                    FileStatus::Untracked
-                } else {
-                    char_to_status(worktree_status)
-                },
-                staged: false,
-                path: file_path,
-            });
+        if tree != b' ' {
+            files.push(file(tree, false));
         }
     }
     files
@@ -331,6 +436,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn files_with_contents() {
+        let zero = "0000";
+        let output = format!(
+            "warning: x\n1 .M N... 1 2 3 aa bb src/a b.rs\01 A. N... 1 2 3 {zero} cc new.rs\0\
+             1 MD N... 1 2 3 dd ee two.rs\02 R. N... 1 2 3 ff ff R100 to.rs\0from.rs\0\
+             u UU N... 1 2 3 4 h1 h2 h3 both.rs\0? other/\0"
+        );
+        let files = parse_status(&output);
+        let found: Vec<_> = files.iter().map(|f| (f.path.as_str(), f.staged, f.before.as_str(), f.after.as_str())).collect();
+        assert_eq!(found, [
+            ("src/a b.rs", false, "bb", ""),
+            ("new.rs", true, "", "cc"),
+            ("two.rs", true, "dd", "ee"),
+            ("two.rs", false, "ee", ""),
+            ("to.rs", true, "ff", "ff"),
+            ("both.rs", false, "h2", ""),
+            ("other/", false, "", ""),
+        ]);
+        assert!(files[5].status == FileStatus::Conflicted && files[3].status == FileStatus::Deleted);
+    }
+
+    #[test]
     fn authors() {
         assert!(author_missing("fatal: unable to auto-detect email address (got 'a@b.(none)')"));
         assert!(!author_missing("nothing to commit, working tree clean"));
@@ -339,8 +466,14 @@ mod tests {
 
     #[test]
     fn messages_are_not_files() {
-        let files = parse_status_porcelain("fatal: failed to read index\n M a b.rs\nA  c.rs\n?? d\n");
+        let files = parse_status("fatal: failed to read index\n M a b.rs\nA  c.rs\n?? d\n");
         let found: Vec<_> = files.iter().map(|f| (f.path.as_str(), f.staged)).collect();
         assert_eq!(found, [("a b.rs", false), ("c.rs", true), ("d", false)]);
+    }
+
+    #[test]
+    fn progress_is_one_line() {
+        let output = "To origin\nWriting:  50% (1/2)\rWriting: 100% (2/2), done.\nend\r\n";
+        assert_eq!(readable(output), "To origin\nWriting: 100% (2/2), done.\nend\n");
     }
 }

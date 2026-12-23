@@ -1097,7 +1097,11 @@ fn parse_args(raw: &str) -> CliArgs {
         if rest.is_empty() {
             break;
         }
-        if let Some(pos) = rest.find(' ') {
+        // Quotes keep names with spaces together.
+        if let Some((token, after)) = rest.strip_prefix('"').and_then(|r| r.split_once('"')) {
+            tokens.push(token);
+            rest = after;
+        } else if let Some(pos) = rest.find(' ') {
             tokens.push(&rest[..pos]);
             rest = &rest[pos + 1..];
         } else {
@@ -1143,6 +1147,10 @@ fn parse_args(raw: &str) -> CliArgs {
         i += 1;
     }
     args
+}
+
+fn heading<'a>(label: &'a str, usual: &'a str) -> &'a str {
+    if label.is_empty() { usual } else { label }
 }
 
 // ── App state ───────────────────────────────────────────────────────────────
@@ -3495,14 +3503,14 @@ fn main() {
         anyui::ColumnDef::new("#")
             .width(50)
             .align(anyui::ALIGN_RIGHT),
-        anyui::ColumnDef::new(i18n::t("Left")).width(330),
+        anyui::ColumnDef::new(heading(&cli.left_label, i18n::t("Left"))).width(330),
         anyui::ColumnDef::new(" ")
             .width(50)
             .align(anyui::ALIGN_CENTER),
         anyui::ColumnDef::new("#")
             .width(50)
             .align(anyui::ALIGN_RIGHT),
-        anyui::ColumnDef::new(i18n::t("Right")).width(330),
+        anyui::ColumnDef::new(heading(&cli.right_label, i18n::t("Right"))).width(330),
     ]);
     // ── Context menu on grid ──
     let ctx_menu = anyui::ContextMenu::new(

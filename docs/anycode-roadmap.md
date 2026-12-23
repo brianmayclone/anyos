@@ -54,8 +54,8 @@ was not operated for this list.
 | Profiling | CPU, memory, system calls, kernel events | missing | |
 | Testing | Test list and run | unchecked | |
 | Testing | Coverage | missing | |
-| Git | Status, commit, history | works | asks once for name and email address. Projects in LXE use the Git there. Files can only be staged all together, push and pull are unchecked |
-| Git | Merge view | missing | |
+| Git | Status, commit, history | works | asks once for name and email address. Projects in LXE use the Git there. Single files can be compared, staged, unstaged and discarded. Pull and push work with a repository on the same disk; signing in to a server is unchecked. Open files that Git changes are loaded again unless they hold unsaved text |
+| Git | Merge conflicts | works | a pull opens the first conflict. A bar above the editor keeps mine, theirs or both, then marks the file as resolved. No three-way view |
 
 ## Stages
 

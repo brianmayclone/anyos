@@ -6,6 +6,8 @@ use alloc::vec::Vec;
 /// Data model for an open file (no UI dependencies).
 pub struct OpenFileData {
     pub path: String,
+    /// What was on the disk when it was read or written, see `stamp`.
+    pub stamp: Option<(u32, u32)>,
     pub modified: bool,
     pub is_untitled: bool,
     pub version: u32,
@@ -36,6 +38,7 @@ impl FileManager {
     pub fn add_file(&mut self, file_path: &str) -> usize {
         self.files.push(OpenFileData {
             path: String::from(file_path),
+            stamp: stamp(file_path),
             modified: false,
             is_untitled: false,
             version: 1,
@@ -50,6 +53,7 @@ impl FileManager {
         let idx = self.files.len();
         self.files.push(OpenFileData {
             path: p.clone(),
+            stamp: None,
             modified: false,
             is_untitled: true,
             version: 1,
@@ -92,6 +96,7 @@ impl FileManager {
     pub fn mark_saved(&mut self, index: usize) {
         if let Some(f) = self.files.get_mut(index) {
             f.modified = false;
+            f.stamp = stamp(&f.path);
         }
     }
 
@@ -124,6 +129,12 @@ impl FileManager {
     pub fn has_modified(&self) -> bool {
         self.files.iter().any(|f| f.modified)
     }
+}
+
+/// Size and time of the last change, to notice that a file is another one.
+pub fn stamp(file_path: &str) -> Option<(u32, u32)> {
+    let mut stat = [0u32; 7];
+    (anyos_std::fs::stat(file_path, &mut stat) == 0).then_some((stat[1], stat[6]))
 }
 
 /// Read a file's contents into a Vec<u8>.

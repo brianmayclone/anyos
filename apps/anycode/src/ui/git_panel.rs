@@ -1,5 +1,4 @@
 use alloc::format;
-use alloc::string::String;
 use alloc::vec::Vec;
 use libanyui_client as ui;
 use ui::IconType;
@@ -16,6 +15,13 @@ pub struct GitPanel {
     btn_bar: ui::FlowPanel,
     init_bar: ui::FlowPanel,
     pub changes_label: ui::Label,
+    /// For the chosen file, see `show_actions`.
+    pub btn_compare: ui::PlainButton,
+    pub btn_stage: ui::PlainButton,
+    pub btn_discard: ui::PlainButton,
+    pub changed_menu: ui::ContextMenu,
+    pub staged_menu: ui::ContextMenu,
+    pub conflict_menu: ui::ContextMenu,
     pub commit_field: ui::TextField,
     pub btn_commit: ui::PlainButton,
     pub btn_stage_all: ui::PlainButton,
@@ -25,7 +31,10 @@ pub struct GitPanel {
     pub btn_refresh: ui::PlainButton,
     pub tree: ui::TreeView,
     pub timeline_tree: ui::TreeView,
-    file_paths: Vec<String>,
+    /// The files of the tree, None for other rows.
+    rows: Vec<Option<ChangedFile>>,
+    /// What the panel shows now.
+    shown: Option<GitState>,
 }
 
 impl GitPanel {
@@ -98,12 +107,34 @@ impl GitPanel {
         btn_bar.add(&btn_stage_all);
 
         let changes_label = ui::Label::new(t("CHANGES"));
-        changes_label.set_dock(ui::DOCK_TOP);
-        changes_label.set_size(200, 20);
+        changes_label.set_dock(ui::DOCK_FILL);
         changes_label.set_font_size(10);
         changes_label.set_text_color(tc.text_secondary);
-        changes_label.set_margin(8, 6, 0, 0);
-        panel.add(&changes_label);
+        changes_label.set_margin(8, 9, 0, 0);
+        let changes_bar = ui::View::new();
+        changes_bar.set_dock(ui::DOCK_TOP);
+        changes_bar.set_size(200, 30);
+        changes_bar.set_color(tc.sidebar_bg);
+        panel.add(&changes_bar);
+        // The first one is at the right end.
+        let btn_stage = icon_button("plus", tc.text_secondary, t("Stage"));
+        let btn_discard = icon_button("arrow-back-up", tc.text_secondary, t("Discard Changes"));
+        let btn_compare = icon_button("file-diff", tc.text_secondary, t("Show Changes"));
+        for button in [&btn_stage, &btn_discard, &btn_compare] {
+            button.set_dock(ui::DOCK_RIGHT);
+            button.set_margin(0, 3, 4, 3);
+            button.set_visible(false);
+            changes_bar.add(button);
+        }
+        changes_bar.add(&changes_label);
+        let menu = |items: &str| {
+            let menu = ui::ContextMenu::new(t(items));
+            panel.add(&menu);
+            menu
+        };
+        let changed_menu = menu("Open File|Show Changes|-|Stage|Discard Changes...");
+        let staged_menu = menu("Open File|Show Changes|-|Unstage");
+        let conflict_menu = menu("Open File|Show Changes|-|Mark as Resolved");
 
         let init_bar = ui::FlowPanel::new();
         init_bar.set_dock(ui::DOCK_TOP);
@@ -156,6 +187,12 @@ impl GitPanel {
             btn_bar,
             init_bar,
             changes_label,
+            btn_compare,
+            btn_stage,
+            btn_discard,
+            changed_menu,
+            staged_menu,
+            conflict_menu,
             commit_field,
             btn_commit,
             btn_stage_all,
@@ -165,12 +202,20 @@ impl GitPanel {
             btn_refresh,
             tree,
             timeline_tree,
-            file_paths: Vec::new(),
+            rows: Vec::new(),
+            shown: None,
         }
     }
 
     /// Update the panel from a GitState snapshot.
     pub fn update(&mut self, state: &GitState) {
+        // A new list would lose the chosen row.
+        if self.shown.as_ref() == Some(state) {
+            return;
+        }
+        let chosen = self.chosen().cloned();
+        let scroll = self.tree.scroll();
+        self.shown = Some(state.clone());
         let tc = ui::theme::colors();
         let t = anyos_std::i18n::t;
 
@@ -179,7 +224,7 @@ impl GitPanel {
 
         // Rebuild tree
         self.tree.clear();
-        self.file_paths.clear();
+        self.rows.clear();
 
         let staged: Vec<&ChangedFile> = state.changed_files.iter().filter(|f| f.staged).collect();
         let unstaged: Vec<&ChangedFile> =
@@ -187,55 +232,92 @@ impl GitPanel {
         self.changes_label
             .set_text(&format!("{}  {}", t("CHANGES"), state.changed_files.len()));
 
-        // Staged changes section
-        if !staged.is_empty() {
-            let label = format!("{} ({})", t("Staged Changes"), staged.len());
-            let root = self.tree.add_root(&label);
-            self.tree.set_node_style(root, STYLE_BOLD);
-            self.tree.set_node_text_color(root, tc.text);
-            self.file_paths.push(String::new());
-
-            for f in &staged {
-                let ch = status_char(f.status);
-                let label = format!("{} {}", ch, f.path);
-                let node = self.tree.add_child(root, &label);
-                self.tree.set_node_text_color(node, status_color(f.status));
-                self.file_paths.push(f.path.clone());
-            }
-            self.tree.set_expanded(root, true);
-        }
-
-        // Changes (unstaged) section
-        if !unstaged.is_empty() {
-            let label = format!("{} ({})", t("Changes"), unstaged.len());
-            let root = self.tree.add_root(&label);
-            self.tree.set_node_style(root, STYLE_BOLD);
-            self.tree.set_node_text_color(root, tc.text);
-            self.file_paths.push(String::new());
-
-            for f in &unstaged {
-                let ch = status_char(f.status);
-                let label = format!("{} {}", ch, f.path);
-                let node = self.tree.add_child(root, &label);
-                self.tree.set_node_text_color(node, status_color(f.status));
-                self.file_paths.push(f.path.clone());
-            }
-            self.tree.set_expanded(root, true);
-        }
+        self.add_section(t("Staged Changes"), &staged);
+        self.add_section(t("Changes"), &unstaged);
 
         if !state.error.is_empty() {
             for line in state.error.lines() {
                 let node = self.tree.add_root(line);
                 self.tree.set_node_text_color(node, tc.text_secondary);
-                self.file_paths.push(String::new());
+                self.rows.push(None);
             }
         } else if staged.is_empty() && unstaged.is_empty() {
             let node = self.tree.add_root(t("No changes detected"));
             self.tree.set_node_text_color(node, tc.text_secondary);
-            self.file_paths.push(String::new());
+            self.rows.push(None);
         }
 
+        // The same file, also when it has moved to the other section.
+        let row = chosen.and_then(|old| {
+            let same = |exact: bool| {
+                self.rows.iter().position(|row| {
+                    row.as_ref().is_some_and(|new| new.path == old.path && (!exact || new.staged == old.staged))
+                })
+            };
+            same(true).or_else(|| same(false))
+        });
+        if let Some(row) = row {
+            self.tree.set_selected(row as u32);
+        }
+        self.tree.set_scroll(scroll);
+        self.show_actions();
         self.update_timeline(state);
+    }
+
+    fn add_section(&mut self, title: &str, files: &[&ChangedFile]) {
+        if files.is_empty() {
+            return;
+        }
+        let tc = ui::theme::colors();
+        let root = self.tree.add_root(&format!("{} ({})", title, files.len()));
+        self.tree.set_node_style(root, STYLE_BOLD);
+        self.tree.set_node_text_color(root, tc.text);
+        self.rows.push(None);
+        for file in files {
+            // The name comes first, a long folder may be cut off.
+            let path = file.path.trim_end_matches('/');
+            let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+            let node = self.tree.add_child(root, &format!("{}  {}   {}", status_char(file.status), name, folder));
+            self.tree.set_node_text_color(node, status_color(file.status));
+            let menu = match file.status {
+                FileStatus::Conflicted => &self.conflict_menu,
+                _ if file.staged => &self.staged_menu,
+                _ => &self.changed_menu,
+            };
+            if self.details() {
+                self.tree.set_node_menu(node, menu);
+            }
+            self.rows.push(Some((*file).clone()));
+        }
+        self.tree.set_expanded(root, true);
+    }
+
+    /// Whether this Git can handle single files.
+    fn details(&self) -> bool {
+        self.shown.as_ref().is_some_and(|s| crate::logic::git::handles_files(&s.root))
+    }
+
+    pub fn chosen(&self) -> Option<&ChangedFile> {
+        self.rows.get(self.tree.selected() as usize)?.as_ref()
+    }
+
+    /// Offers what is possible with the chosen file.
+    pub fn show_actions(&self) {
+        let tc = ui::theme::colors();
+        let t = anyos_std::i18n::t;
+        let file = self.chosen().filter(|_| self.details());
+        let conflict = file.is_some_and(|f| f.status == FileStatus::Conflicted);
+        let staged = file.is_some_and(|f| f.staged);
+        self.btn_stage.set_visible(file.is_some());
+        self.btn_compare.set_visible(file.is_some_and(|f| f.status != FileStatus::Untracked));
+        self.btn_discard.set_visible(file.is_some() && !staged && !conflict);
+        let (icon, tooltip) = match (staged, conflict) {
+            (true, _) => ("minus", t("Unstage")),
+            (_, true) => ("check", t("Mark as Resolved")),
+            _ => ("plus", t("Stage")),
+        };
+        self.btn_stage.set_system_icon(icon, IconType::Outline, tc.text_secondary, 17);
+        self.btn_stage.set_tooltip(tooltip);
     }
 
     /// Only what can be used now is there.
@@ -244,14 +326,11 @@ impl GitPanel {
         self.commit_field.set_visible(repository);
         self.btn_bar.set_visible(repository);
         self.init_bar.set_visible(create);
-    }
-
-    /// Get the file path for a tree node index.
-    pub fn path_for_node(&self, index: u32) -> Option<&str> {
-        self.file_paths
-            .get(index as usize)
-            .filter(|s| !s.is_empty())
-            .map(|s| s.as_str())
+        if !repository {
+            for button in [&self.btn_compare, &self.btn_stage, &self.btn_discard] {
+                button.set_visible(false);
+            }
+        }
     }
 
     /// Show a "git not installed" message.
@@ -259,14 +338,15 @@ impl GitPanel {
         let tc = ui::theme::colors();
         let t = anyos_std::i18n::t;
         self.changes_label.set_text(t("CHANGES"));
+        self.shown = None;
         self.show_controls(false, false);
         self.tree.clear();
-        self.file_paths.clear();
+        self.rows.clear();
         let node = self
             .tree
             .add_root(t("Install git to enable source control"));
         self.tree.set_node_text_color(node, tc.text_secondary);
-        self.file_paths.push(String::new());
+        self.rows.push(None);
         self.timeline_tree.clear();
         let tnode = self.timeline_tree.add_root(t("No timeline available"));
         self.timeline_tree
@@ -278,14 +358,15 @@ impl GitPanel {
         let tc = ui::theme::colors();
         let t = anyos_std::i18n::t;
         self.changes_label.set_text(t("CHANGES"));
+        self.shown = None;
         self.show_controls(false, true);
         self.tree.clear();
-        self.file_paths.clear();
+        self.rows.clear();
         let node = self
             .tree
             .add_root(t("Initialize this folder or open a Git repository"));
         self.tree.set_node_text_color(node, tc.text_secondary);
-        self.file_paths.push(String::new());
+        self.rows.push(None);
         self.timeline_tree.clear();
         let tnode = self.timeline_tree.add_root(t("No timeline available"));
         self.timeline_tree

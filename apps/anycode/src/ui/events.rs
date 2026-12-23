@@ -911,28 +911,25 @@ pub fn wire_problems_panel() {
 // ── Git panel ──────────────────────────────────────────────────
 
 pub fn wire_git_panel() {
-    app().git_panel.tree.on_selection_changed(|e| {
-        let s = app();
-        if let Some(rel_path) = s.git_panel.path_for_node(e.index) {
-            if let Some(ref proj) = s.current_project {
-                let root = if s.git_state.root.is_empty() {
-                    proj.root.as_str()
-                } else {
-                    s.git_state.root.as_str()
-                };
-                let full = path::join(root, rel_path);
-                commands::open_file(&full);
-                commands::update_status();
-            }
-        }
-    });
-
-    app()
-        .git_panel
-        .btn_refresh
-        .on_click(|_| crate::trigger_git_refresh());
-
+    use crate::logic::source_control;
     let panel = &app().git_panel;
+    panel.tree.on_selection_changed(|_| {
+        app().git_panel.show_actions();
+        source_control::open();
+    });
+    panel.btn_refresh.on_click(|_| crate::when_git_is_free(crate::trigger_git_refresh));
+    panel.btn_compare.on_click(|_| source_control::compare());
+    panel.btn_stage.on_click(|_| source_control::stage());
+    panel.btn_discard.on_click(|_| source_control::discard());
+    for menu in [&panel.changed_menu, &panel.staged_menu, &panel.conflict_menu] {
+        menu.on_item_click(|e| match e.index {
+            0 => source_control::open(),
+            1 => source_control::compare(),
+            3 => source_control::stage(),
+            4 => source_control::discard(),
+            _ => {}
+        });
+    }
     panel.btn_init.on_click(|_| crate::when_git_is_free(init_repository));
     panel.btn_stage_all.on_click(|_| {
         crate::when_git_is_free(|| {
@@ -941,8 +938,8 @@ pub fn wire_git_panel() {
     });
     panel.commit_field.on_submit(|_| crate::when_git_is_free(commit));
     panel.btn_commit.on_click(|_| crate::when_git_is_free(commit));
-    panel.btn_push.on_click(|_| crate::when_git_is_free(|| exchange(git::GitOp::Push, "push")));
-    panel.btn_pull.on_click(|_| crate::when_git_is_free(|| exchange(git::GitOp::Pull, "pull")));
+    panel.btn_push.on_click(|_| crate::when_git_is_free(push));
+    panel.btn_pull.on_click(|_| crate::when_git_is_free(pull));
 }
 
 fn init_repository() {
@@ -953,6 +950,16 @@ fn init_repository() {
     }
 }
 
+fn push() {
+    exchange(git::GitOp::Push, "push");
+}
+
+fn pull() {
+    // Without these, Git asks how to join both histories.
+    let joins = git::handles_files(&app().git_state.root);
+    exchange(git::GitOp::Pull, if joins { "pull --no-rebase --no-edit" } else { "pull" });
+}
+
 fn exchange(op: git::GitOp, command: &str) {
     if crate::run_git(op, command) {
         app().output.clear();
@@ -960,20 +967,22 @@ fn exchange(op: git::GitOp, command: &str) {
     }
 }
 
-/// Git needs a name for the commit. It is asked for once.
-pub fn commit_with_author() {
+/// Git needs a name for a commit, also for that of a merge. It is asked for
+/// once, then the command runs again.
+pub fn ask_for_author(op: git::GitOp) {
+    let again: fn() = if op == git::GitOp::Pull { pull } else { commit };
     let s = app();
     let (name, email) = (s.config.git_name.clone(), s.config.git_email.clone());
     if !name.is_empty() && !email.is_empty() && git::set_author(&s.git_state.root, &name, &email) {
-        return commit();
+        return crate::when_git_is_free(again);
     }
-    super::author_dialog::show(&name, &email, |name, email| {
+    super::author_dialog::show(&name, &email, move |name, email| {
         let s = app();
         if git::set_author(&s.git_state.root, name, email) {
             s.config.git_name = String::from(name);
             s.config.git_email = String::from(email);
             s.config.save();
-            crate::when_git_is_free(commit);
+            crate::when_git_is_free(again);
         } else {
             s.status.set_analysis_status(anyos_std::i18n::t("The settings of the repository cannot be changed"));
         }
@@ -988,12 +997,17 @@ fn commit() {
     if !s.git_state.is_repo {
         return;
     }
-    if message.is_empty() {
+    let merging = crate::logic::source_control::merging();
+    if merging && s.git_state.changed_files.iter().any(|f| f.status == git::FileStatus::Conflicted) {
+        s.status.set_analysis_status(anyos_std::i18n::t("Some files have conflicts to solve"));
+        return;
+    }
+    if message.is_empty() && !merging {
         s.status.set_analysis_status(anyos_std::i18n::t("Describe the change first"));
         s.git_panel.commit_field.focus();
         return;
     }
-    if s.git_state.staged_count() == 0 {
+    if s.git_state.staged_count() == 0 && !merging {
         s.status.set_analysis_status(anyos_std::i18n::t("Stage the changes first"));
         return;
     }

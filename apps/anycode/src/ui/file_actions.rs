@@ -62,57 +62,31 @@ pub fn rename() {
 }
 
 pub fn delete() {
-    let Some(target) = app().sidebar.selected_path() else {
-        return;
-    };
-    let tc = ui::theme::colors();
-    let win = ui::Window::new(t("Delete"), -1, -1, 428, 148);
-    win.set_modal(&crate::app().main_window());
-    let id = win.id();
-    let panel = ui::View::new();
-    panel.set_dock(ui::DOCK_FILL);
-    panel.set_color(tc.editor_bg);
-    win.add(&panel);
-    let title = ui::Label::new(&tf("Delete {}?", &[&path::basename(&target)]));
-    title.set_position(20, 18);
-    title.set_size(388, 26);
-    title.set_font_size(17);
-    title.set_text_color(tc.text);
-    panel.add(&title);
-    let detail = ui::Label::new(t(if is_folder(&target) {
-        "The folder and everything in it will be lost."
-    } else {
-        "The file will be lost."
-    }));
-    detail.set_position(20, 50);
-    detail.set_size(388, 24);
-    detail.set_text_color(tc.text_secondary);
-    panel.add(&detail);
-    let button = |label: &str, x, color| {
-        let b = ui::Button::new(t(label));
-        b.set_color(color);
-        b.set_position(x, 96);
-        b.set_size(104, 32);
-        panel.add(&b);
-        b
-    };
-    let cancel = button("Cancel", 190, tc.control_bg);
-    let accept = button("Delete", 304, tc.destructive);
-    cancel.on_click(move |_| ui::Window::from_id(id).destroy());
-    win.on_key_down(move |e| {
-        if e.keycode == ui::KEY_ESCAPE {
-            ui::Window::from_id(id).destroy();
-        }
-    });
-    accept.on_click(move |_| {
-        ui::Window::from_id(id).destroy();
-        if remove(&target) {
-            commands::path_deleted(&target);
+    if let Some(target) = app().sidebar.selected_path() {
+        ask_to_delete(target);
+    }
+}
+
+pub fn ask_to_delete(target: String) {
+    super::confirm_dialog::show(
+        t("Delete"),
+        &tf("Delete {}?", &[&path::basename(&target)]),
+        t(if is_folder(&target) {
+            "The folder and everything in it will be lost."
         } else {
-            failed(&target);
-        }
-        commands::refresh_explorer();
-    });
+            "The file will be lost."
+        }),
+        t("Delete"),
+        move || {
+            if remove(&target) {
+                commands::path_deleted(&target);
+            } else {
+                failed(&target);
+            }
+            commands::refresh_explorer();
+            crate::trigger_git_refresh();
+        },
+    );
 }
 
 /// The path of a new entry, if the name can be used.

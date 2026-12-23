@@ -1,0 +1,47 @@
+//! Asks before something is lost.
+use anyos_std::i18n::t;
+use libanyui_client as ui;
+use ui::Widget;
+
+/// `title` is the question, `detail` what happens, `accept` the button.
+pub fn show(window: &str, title: &str, detail: &str, accept: &str, done: impl Fn() + 'static) {
+    let tc = ui::theme::colors();
+    let win = ui::Window::new(window, -1, -1, 428, 148);
+    win.set_modal(&crate::app().main_window());
+    let id = win.id();
+    let panel = ui::View::new();
+    panel.set_dock(ui::DOCK_FILL);
+    panel.set_color(tc.editor_bg);
+    win.add(&panel);
+    let label = |text: &str, y, height| {
+        let label = ui::Label::new(text);
+        label.set_position(20, y);
+        label.set_size(388, height);
+        panel.add(&label);
+        label
+    };
+    let title = label(title, 18, 26);
+    title.set_font_size(17);
+    title.set_text_color(tc.text);
+    label(detail, 50, 24).set_text_color(tc.text_secondary);
+    let button = |label: &str, x, color| {
+        let button = ui::Button::new(label);
+        button.set_color(color);
+        button.set_position(x, 96);
+        button.set_size(104, 32);
+        panel.add(&button);
+        button
+    };
+    let cancel = button(t("Cancel"), 190, tc.control_bg);
+    let accept = button(accept, 304, tc.destructive);
+    cancel.on_click(move |_| ui::Window::from_id(id).destroy());
+    win.on_key_down(move |e| {
+        if e.keycode == ui::KEY_ESCAPE {
+            ui::Window::from_id(id).destroy();
+        }
+    });
+    accept.on_click(move |_| {
+        ui::Window::from_id(id).destroy();
+        done();
+    });
+}

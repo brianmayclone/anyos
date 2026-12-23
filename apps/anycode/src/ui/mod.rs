@@ -36,6 +36,8 @@ pub mod welcome_tab;
 pub mod workloads_dialog;
 pub mod debug_target_dialog;
 pub mod author_dialog;
+pub mod confirm_dialog;
+pub mod conflict_bar;
 pub mod input_dialog;
 pub mod machine_panel;
 

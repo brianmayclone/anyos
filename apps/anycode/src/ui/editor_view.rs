@@ -30,6 +30,7 @@ pub struct EditorView {
     pub completion_detail: ui::Label,
     /// Entries of the open suggestion list, 0 while it is closed.
     completions: core::cell::Cell<u32>,
+    pub conflict_bar: super::conflict_bar::ConflictBar,
     breadcrumb_bar: ui::View,
     breadcrumb_label: ui::Label,
     editors: Vec<EditorTab>,
@@ -77,6 +78,9 @@ impl EditorView {
         breadcrumb_label.set_text_color(tc.text_secondary);
         breadcrumb_bar.add(&breadcrumb_label);
 
+        let conflict_bar = super::conflict_bar::ConflictBar::new();
+        panel.add(&conflict_bar.panel);
+
         let context_menu = ui::ContextMenu::new(
             anyos_std::i18n::t("Complete Word|Go to Definition|Peek Symbol|Fold Block|Cut|Copy|Paste|Select All|Explain with AI"),
         );
@@ -112,6 +116,7 @@ impl EditorView {
             completion_list,
             completions: core::cell::Cell::new(0),
             completion_detail,
+            conflict_bar,
             breadcrumb_bar,
             breadcrumb_label,
             editors: Vec::new(),
