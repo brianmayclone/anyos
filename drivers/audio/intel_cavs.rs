@@ -4,11 +4,24 @@
 //! Codec discovery still decides whether an analog HDA path is available.
 
 pub(crate) fn supports_hda(vendor: u16, device: u16, class: u8, subclass: u8) -> bool {
-    vendor == 0x8086
-        && matches!(device, 0x02c8 | 0x51ca)
-        && class == 0x04
-        && matches!(subclass, 0x01 | 0x03)
+    vendor == 0x8086 && class == 0x04 && matches!(subclass, 0x01 | 0x03) && CONTROLLERS.contains(&device)
 }
+
+/// Chipsets since Skylake, whose signal processor makes the firmware report
+/// class 04:01. The register file at BAR0 stays the one of the HDA standard
+/// while that processor is not started. Numbers as listed by FreeBSD hdac.h.
+const CONTROLLERS: &[u16] = &[
+    0x9d70, 0x9d71, 0xa170, 0xa171, 0xa2f0, // Skylake, Kaby Lake
+    0x9dc8, 0xa348, // Cannon Lake, Coffee Lake
+    0x02c8, 0x06c8, 0xa3f0, // Comet Lake
+    0x34c8, 0x38c8, 0x4dc8, // Ice Lake, Jasper Lake
+    0x3198, 0x5a98, // Gemini Lake, Apollo Lake
+    0x4b55, 0x4b58, // Elkhart Lake
+    0xa0c8, 0x43c8, // Tiger Lake
+    0x51c8, 0x51c9, 0x51cc, 0x51cd, 0x54c8, 0x7ad0, // Alder Lake
+    0x51ca, 0x51cb, 0x7a50, // Raptor Lake
+    0x7e28, 0x7728, 0x7f50, 0xa828, // Meteor, Arrow and Lunar Lake
+];
 
 /// GET_CONNECT_LIST addresses encoded entries, while SET_CONNECT_SEL
 /// indexes the expanded node list. Read each response once and validate the

@@ -814,6 +814,23 @@ A physical adapter and peer remain necessary to validate radio operation.
 
 anyOS includes two audio codec drivers for PCM playback: **AC'97** (legacy) and **Intel HDA** (High Definition Audio).
 
+### HDA Driver
+
+`kernel/src/drivers/audio/hda.rs` drives the controller,
+`drivers/audio/hda_route.rs` finds the way through the codec. For each speaker,
+line output and headphone socket that the firmware describes it follows the
+connections to an analog converter, through mixers and selectors where the codec
+has them, and opens only that way. All of them play the same stream. Of several
+line outputs in one group only the front one is used. The volume sits at the
+converter, mixer or pin that has an adjustable amplifier, and 1 to 100 covers
+40 dB. While something plays, the headphone socket is looked at twice a second,
+and plugged headphones silence the built-in speakers.
+
+Codecs with digital converters only, such as those of graphics cards, are left
+alone, so that the sound card on the board is found behind them.
+`drivers/audio/intel_cavs.rs` lists the Intel chipsets which report class 04:01.
+Speakers on SoundWire or behind smart amplifiers are not supported.
+
 ### AC'97 Driver
 
 | Property | Value |

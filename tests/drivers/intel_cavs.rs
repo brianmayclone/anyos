@@ -4,8 +4,8 @@ mod intel_cavs;
 use intel_cavs::supports_hda;
 
 #[test]
-fn comet_and_alder_lake_use_codec_discovery_in_both_audio_classes() {
-    for device in [0x02c8, 0x51ca] {
+fn chipsets_since_skylake_use_codec_discovery_in_both_audio_classes() {
+    for device in [0x02c8, 0x51ca, 0x9d71, 0xa348, 0xa0c8, 0x7ad0, 0x7e28] {
         for subclass in [1, 3] {
             assert!(supports_hda(0x8086, device, 4, subclass));
         }
