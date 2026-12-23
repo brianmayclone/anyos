@@ -570,6 +570,9 @@ pub struct WebView {
     inline_sheets: Vec<(css::MediaList, css::Stylesheet)>,
     /// Owner, media and text each inline sheet was parsed from.
     inline_sheet_sources: Vec<(usize, String, String)>,
+    /// What the attributes of `<link>` elements say about their sheets. Pages
+    /// change them, for example to let a sheet load without delaying others.
+    link_media: Vec<(usize, String, css::MediaList)>,
     /// Whether inline sheets need re-parsing (set by JS mutations, cleared after parse).
     inline_sheets_dirty: bool,
     /// Whether the keyframes collection needs rebuilding from sheets.
@@ -739,6 +742,7 @@ impl WebView {
             external_sheets: Vec::new(),
             inline_sheets: Vec::new(),
             inline_sheet_sources: Vec::new(),
+            link_media: Vec::new(),
             inline_sheets_dirty: true,
             keyframes_dirty: true,
             inline_style_cache: Vec::new(),
@@ -955,7 +959,10 @@ impl WebView {
     fn ordered_sheets(&self, vw: i32, vh: i32) -> Vec<&css::Stylesheet> {
         let mut sheets = Vec::with_capacity(1 + self.external_sheets.len() + self.inline_sheets.len());
         sheets.push(&self.default_sheet);
-        sheets.extend(self.external_sheets.iter());
+        sheets.extend(self.external_sheets.iter().filter(|sheet| {
+            let link = sheet.source_order.first();
+            self.link_media.iter().all(|(id, _, media)| Some(id) != link || media.matches(vw, vh))
+        }));
         for (media, sheet) in &self.inline_sheets {
             if media.matches(vw, vh) {
                 sheets.push(sheet);
@@ -1070,7 +1077,18 @@ impl WebView {
                 .collect();
         let previous = known.len();
         let mut reused = 0;
+        let known_media = core::mem::take(&mut self.link_media);
         for (i, node) in dom.nodes.iter().enumerate() {
+            if matches!(node.node_type, dom::NodeType::Element { tag: dom::Tag::Link, .. }) {
+                let rel = dom.attr(i, "rel").unwrap_or("").to_ascii_lowercase();
+                let alternate = rel.split_ascii_whitespace().any(|word| word == "alternate")
+                    && dom.attr(i, "title").is_some_and(|title| !title.is_empty());
+                let media = dom.attr(i, "media").unwrap_or("").trim();
+                let media = if alternate || dom.attr(i, "disabled").is_some() { "not all" } else { media };
+                if !media.is_empty() {
+                    self.link_media.push((i, String::from(media), css::MediaList::parse(media)));
+                }
+            }
             if let dom::NodeType::Element {
                 tag: dom::Tag::Style,
                 ..
@@ -1115,7 +1133,9 @@ impl WebView {
             self.inline_sheet_sources.push(source);
         }
         self.inline_sheets_dirty = false;
-        if reused != previous || reused != self.inline_sheets.len() {
+        let same_media = known_media.iter().map(|link| (link.0, &link.1))
+            .eq(self.link_media.iter().map(|link| (link.0, &link.1)));
+        if reused != previous || reused != self.inline_sheets.len() || !same_media {
             self.keyframes_dirty = true;
             self.prepared_stylesheets = None;
         }
@@ -1133,7 +1153,11 @@ impl WebView {
             Some(node) => ids.get(&node).map(|&copy| Some(copy)),
             None => Some(None),
         };
-        let external = page.external_sheets.iter().filter_map(|sheet| Some((owner(sheet)?, None, sheet)));
+        let link_media = |sheet: &css::Stylesheet| {
+            let link = sheet.source_order.first();
+            page.link_media.iter().find(|(id, _, _)| Some(id) == link).map(|(_, _, media)| media)
+        };
+        let external = page.external_sheets.iter().filter_map(|sheet| Some((owner(sheet)?, link_media(sheet), sheet)));
         let inline = page.inline_sheets.iter().filter_map(|(media, sheet)| Some((owner(sheet)?, Some(media), sheet)));
         let sheets: Vec<_> = external.chain(inline).collect();
         self.inline_sheets_dirty = false;
@@ -4742,7 +4766,7 @@ impl WebView {
         use js::DomMutation::*;
         mutations.iter().any(|mutation| {
             if let SetAttribute { name, .. } | RemoveAttribute { name, .. } = mutation {
-                return name.eq_ignore_ascii_case("media");
+                return ["media", "rel", "disabled"].iter().any(|known| name.eq_ignore_ascii_case(known));
             }
             matches!(
                 mutation,

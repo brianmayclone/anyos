@@ -53,53 +53,43 @@ pub struct MediaRule {
     pub rules: Vec<Rule>,
 }
 
+/// `@container` rules around a style rule.
 #[derive(Clone)]
 pub struct ContainerQuery {
     pub name: Option<String>,
-    pub conditions: Vec<ContainerCondition>,
+    pub condition: MediaExpr,
+    /// The next enclosing `@container` rule, which can ask another container.
+    pub outer: Option<Box<ContainerQuery>>,
 }
 
 #[derive(Clone)]
-pub enum ContainerCondition {
-    MinWidth(i32),
-    MaxWidth(i32),
-    MinHeight(i32),
-    MaxHeight(i32),
-    Width(i32),
-    Height(i32),
-    MinInlineSize(i32),
-    MaxInlineSize(i32),
-    MinBlockSize(i32),
-    MaxBlockSize(i32),
-    InlineSize(i32),
-    BlockSize(i32),
-}
+pub struct MediaQuery(pub(crate) MediaExpr);
 
 #[derive(Clone)]
-pub struct MediaQuery {
-    pub conditions: Vec<MediaCondition>,
-    pub media_type: MediaType,
-    pub negated: bool,
-}
-
-#[derive(Clone, PartialEq)]
-pub enum MediaType {
-    All,
-    Screen,
-    Print,
-    Not(Box<MediaType>),
-}
-
-#[derive(Clone)]
-pub enum MediaCondition {
-    MinWidth(i32),
-    MaxWidth(i32),
-    MinHeight(i32),
-    MaxHeight(i32),
-    PrefersColorScheme(String),
-    Landscape(bool),
+pub enum MediaExpr {
     Known(bool),
-    Unsupported,
+    Unknown,
+    Not(Box<MediaExpr>),
+    All(Vec<MediaExpr>),
+    Any(Vec<MediaExpr>),
+    Size(MediaSize, MediaCompare, f32),
+    Scheme { dark: bool },
+}
+
+#[derive(Clone, Copy)]
+pub enum MediaSize {
+    Width,
+    Height,
+    Ratio,
+}
+
+#[derive(Clone, Copy)]
+pub enum MediaCompare {
+    Less,
+    AtMost,
+    Equal,
+    AtLeast,
+    More,
 }
 
 #[derive(Clone)]

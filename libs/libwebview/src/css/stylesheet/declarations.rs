@@ -9,6 +9,12 @@ fn append_declaration(decls: &mut Vec<Declaration>, name: &str, raw: &str, impor
         });
         return;
     }
+    if name.eq_ignore_ascii_case("container") {
+        let (names, kind) = raw.split_once('/').unwrap_or((raw, "normal"));
+        append_declaration(decls, "container-name", names.trim(), important);
+        append_declaration(decls, "container-type", kind.trim(), important);
+        return;
+    }
     let mut expanded = if name.eq_ignore_ascii_case("font") {
         expand_font_shorthand(raw)
     } else {

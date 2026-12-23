@@ -1050,29 +1050,9 @@ fn container_query_matches(query: &ContainerQuery, containers: &[ActiveContainer
             true
         }
     });
-    let Some(container) = container else {
-        return false;
-    };
-    query.conditions.iter().all(|cond| match cond {
-        ContainerCondition::MinWidth(v) | ContainerCondition::MinInlineSize(v) => {
-            container.inline_size >= *v
-        }
-        ContainerCondition::MaxWidth(v) | ContainerCondition::MaxInlineSize(v) => {
-            container.inline_size <= *v
-        }
-        ContainerCondition::Width(v) | ContainerCondition::InlineSize(v) => {
-            container.inline_size == *v
-        }
-        ContainerCondition::MinHeight(v) | ContainerCondition::MinBlockSize(v) => {
-            container.block_size >= *v
-        }
-        ContainerCondition::MaxHeight(v) | ContainerCondition::MaxBlockSize(v) => {
-            container.block_size <= *v
-        }
-        ContainerCondition::Height(v) | ContainerCondition::BlockSize(v) => {
-            container.block_size == *v
-        }
-    })
+    container.is_some_and(|container| {
+        query.condition.evaluate(container.inline_size as f32, container.block_size as f32) == Some(true)
+    }) && query.outer.as_ref().is_none_or(|outer| container_query_matches(outer, containers))
 }
 
 // ---------------------------------------------------------------------------

@@ -15,6 +15,36 @@ fn parse_declaration_list_ast(input: &str) -> Vec<CssDeclarationAst> {
 
 /// Share the CSS scanner with CSSOM updates. A semicolon inside quoted
 /// text or a data URL does not end a declaration.
+/// The position after the block that opens at `at`.
+fn skip_nested_block(bytes: &[u8], mut at: usize) -> usize {
+    let mut depth = 0;
+    let mut quote = 0;
+    while at < bytes.len() {
+        let ch = bytes[at];
+        at += 1;
+        if ch == b'\\' {
+            at += 1;
+        } else if quote != 0 {
+            if ch == quote {
+                quote = 0;
+            }
+        } else {
+            match ch {
+                b'"' | b'\'' => quote = ch,
+                b'{' => depth += 1,
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    at.min(bytes.len())
+}
+
 pub(crate) fn visit_declarations(input: &str, mut visit: impl FnMut(&str, &str)) {
     let bytes = input.as_bytes();
     let mut i = 0usize;
@@ -80,17 +110,18 @@ pub(crate) fn visit_declarations(input: &str, mut visit: impl FnMut(&str, &str))
                 b';' | b'{' | b'}' if paren_depth == 0 => {
                     break;
                 }
+                b'\\' => i = (i + 2).min(bytes.len()),
                 _ => i += 1,
             }
         }
 
         let Some(colon_pos) = colon else {
-            while i < bytes.len() && bytes[i] != b';' {
-                i += 1;
-            }
-            if i < bytes.len() && bytes[i] == b';' {
-                i += 1;
-            }
+            // A nested rule, or something that is no declaration.
+            i = match bytes.get(i) {
+                Some(b'{') => skip_nested_block(bytes, i),
+                Some(_) => i + 1,
+                None => i,
+            };
             continue;
         };
 
@@ -127,9 +158,16 @@ pub(crate) fn visit_declarations(input: &str, mut visit: impl FnMut(&str, &str))
                     i += 1;
                 }
                 b';' if paren_depth == 0 => break,
+                b'{' if paren_depth == 0 && name.starts_with("--") => i = skip_nested_block(bytes, i),
+                b'\\' => i = (i + 2).min(bytes.len()),
                 b'{' | b'}' if paren_depth == 0 => break,
                 _ => i += 1,
             }
+        }
+        if bytes.get(i) == Some(&b'{') {
+            // The colon belonged to the selector of a nested rule.
+            i = skip_nested_block(bytes, i);
+            continue;
         }
 
         visit(name, input[value_start..i].trim());

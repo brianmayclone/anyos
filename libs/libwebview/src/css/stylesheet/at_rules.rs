@@ -1,233 +1,57 @@
-fn lower_at_rule_ast(
-    node: &CssAtRuleNode,
-    layer_stack: &mut Vec<String>,
-    layer_order: &mut Vec<String>,
-    anon_layer_counter: &mut u32,
-    rules: &mut Vec<Rule>,
-    media_rules: &mut Vec<MediaRule>,
-    keyframes: &mut Vec<KeyframeSet>,
-    imports: &mut Vec<String>,
-    font_faces: &mut Vec<FontFaceRule>,
-) {
-    match node.name.as_str() {
-        "import" => {
-            if let Some(url) = parse_import_prelude(&node.prelude) {
-                imports.push(url);
-            }
+fn lower_at_rule_ast(node: &CssAtRuleNode, around: &Surroundings, sheet: &mut Stylesheet) {
+    let Some(block) = &node.block else {
+        match node.name.as_str() {
+            "import" => sheet.imports.extend(parse_import_prelude(&node.prelude)),
+            "layer" => register_layer_statement(&node.prelude, around.layer.as_deref(), &mut sheet.layer_order),
+            _ => {}
         }
+        return;
+    };
+    let mut inner = around.clone();
+    match node.name.as_str() {
         "font-face" => {
-            if let Some(block) = &node.block {
-                if let Some(rule) = parse_font_face_block(&block.source) {
-                    font_faces.push(rule);
-                }
-            }
+            sheet.font_faces.extend(parse_font_face_block(&block.source));
+            return;
+        }
+        "keyframes" | "-webkit-keyframes" => {
+            sheet.keyframes.extend(lower_keyframes_at_rule(node, block));
+            return;
         }
         "media" => {
-            if let Some(block) = &node.block {
-                if let Some(mut mr) = lower_media_at_rule(
-                    node,
-                    block,
-                    layer_stack.last().map(|s| s.as_str()),
-                    layer_order,
-                    anon_layer_counter,
-                ) {
-                    mr.insert_at = rules.len();
-                    media_rules.push(mr);
-                }
-            }
+            let query = MediaQuery::parse(&node.prelude);
+            inner.media = Some(match &around.media {
+                Some(outer) => outer.and(query),
+                None => query,
+            });
+            inner.open_block(sheet);
         }
         "supports" => {
-            if let Some(block) = &node.block {
-                if let Some(sr) = lower_supports_at_rule(
-                    node,
-                    block,
-                    layer_stack.last().map(|s| s.as_str()),
-                    layer_order,
-                    anon_layer_counter,
-                ) {
-                    append_conditional_rules(rules, media_rules, sr);
-                }
+            if !evaluate_supports_condition(&node.prelude) {
+                return;
             }
         }
         "container" => {
-            if let Some(block) = &node.block {
-                if let Some(cr) = lower_container_at_rule(
-                    node,
-                    block,
-                    layer_stack.last().map(|s| s.as_str()),
-                    layer_order,
-                    anon_layer_counter,
-                ) {
-                    append_conditional_rules(rules, media_rules, cr);
-                }
-            }
+            let mut query = parse_container_query(&node.prelude);
+            query.outer = inner.container.take().map(Box::new);
+            inner.container = Some(query);
         }
         "layer" => {
-            if let Some(block) = &node.block {
-                let full_name = resolve_layer_block_name(
-                    &node.prelude,
-                    layer_stack.last().map(|s| s.as_str()),
-                    layer_order,
-                    anon_layer_counter,
-                );
-                layer_stack.push(full_name);
-                lower_ast_items(
-                    &block.items,
-                    layer_stack,
-                    layer_order,
-                    anon_layer_counter,
-                    rules,
-                    media_rules,
-                    keyframes,
-                    imports,
-                    font_faces,
-                );
-                layer_stack.pop();
-            } else {
-                register_layer_statement(
-                    &node.prelude,
-                    layer_stack.last().map(|s| s.as_str()),
-                    layer_order,
-                );
-            }
+            inner.layer = Some(resolve_layer_block_name(&node.prelude, around.layer.as_deref(), &mut sheet.layer_order));
         }
-        "keyframes" | "-webkit-keyframes" => {
-            if let Some(block) = &node.block {
-                if let Some(kf) = lower_keyframes_at_rule(node, block) {
-                    keyframes.push(kf);
-                }
-            }
-        }
-        _ => {}
+        _ => return,
     }
-}
-
-fn append_conditional_rules(
-    rules: &mut Vec<Rule>,
-    media_rules: &mut Vec<MediaRule>,
-    mut block: SupportsResult,
-) {
-    for media in &mut block.media_rules {
-        media.insert_at += rules.len();
-    }
-    rules.extend(block.rules);
-    media_rules.extend(block.media_rules);
-}
-
-fn lower_media_at_rule(
-    node: &CssAtRuleNode,
-    block: &CssBlockNode,
-    current_layer: Option<&str>,
-    layer_order: &mut Vec<String>,
-    anon_layer_counter: &mut u32,
-) -> Option<MediaRule> {
-    let query = parse_media_query(&node.prelude);
-    let mut rules = Vec::new();
-    let mut nested_media_rules = Vec::new();
-    let mut keyframes = Vec::new();
-    let mut imports = Vec::new();
-    let mut font_faces = Vec::new();
-    let mut layer_stack = Vec::new();
-    if let Some(layer) = current_layer {
-        layer_stack.push(String::from(layer));
-    }
-
-    lower_ast_items(
-        &block.items,
-        &mut layer_stack,
-        layer_order,
-        anon_layer_counter,
-        &mut rules,
-        &mut nested_media_rules,
-        &mut keyframes,
-        &mut imports,
-        &mut font_faces,
-    );
-
-    Some(MediaRule {
-        insert_at: 0,
-        query,
-        rules,
-    })
-}
-
-fn lower_supports_at_rule(
-    node: &CssAtRuleNode,
-    block: &CssBlockNode,
-    current_layer: Option<&str>,
-    layer_order: &mut Vec<String>,
-    anon_layer_counter: &mut u32,
-) -> Option<SupportsResult> {
-    if !evaluate_supports_condition(&node.prelude) {
-        return None;
-    }
-
-    let mut rules = Vec::new();
-    let mut media_rules = Vec::new();
-    let mut keyframes = Vec::new();
-    let mut imports = Vec::new();
-    let mut font_faces = Vec::new();
-    let mut layer_stack = Vec::new();
-    if let Some(layer) = current_layer {
-        layer_stack.push(String::from(layer));
-    }
-
-    lower_ast_items(
-        &block.items,
-        &mut layer_stack,
-        layer_order,
-        anon_layer_counter,
-        &mut rules,
-        &mut media_rules,
-        &mut keyframes,
-        &mut imports,
-        &mut font_faces,
-    );
-
-    Some(SupportsResult { rules, media_rules })
-}
-
-fn lower_container_at_rule(
-    node: &CssAtRuleNode,
-    block: &CssBlockNode,
-    current_layer: Option<&str>,
-    layer_order: &mut Vec<String>,
-    anon_layer_counter: &mut u32,
-) -> Option<SupportsResult> {
-    let container_query = parse_container_query_text(&node.prelude);
-
-    let mut rules = Vec::new();
-    let mut media_rules = Vec::new();
-    let mut keyframes = Vec::new();
-    let mut imports = Vec::new();
-    let mut font_faces = Vec::new();
-    let mut layer_stack = Vec::new();
-    if let Some(layer) = current_layer {
-        layer_stack.push(String::from(layer));
-    }
-
-    lower_ast_items(
-        &block.items,
-        &mut layer_stack,
-        layer_order,
-        anon_layer_counter,
-        &mut rules,
-        &mut media_rules,
-        &mut keyframes,
-        &mut imports,
-        &mut font_faces,
-    );
-
-    if let Some(query) = container_query {
-        for rule in &mut rules {
-            apply_container_query_to_rule(rule, &query);
-        }
-        for media_rule in &mut media_rules {
-            apply_container_query_to_media_rule(media_rule, &query);
+    // Inside a style rule the block can also hold plain declarations.
+    if let Some(parent) = &inner.parent {
+        let selectors = lower_selector_list_ast(&parse_selector_list_ast(parent));
+        let declarations = block_declarations(block);
+        if !selectors.is_empty() && !declarations.is_empty() {
+            inner.add(selectors, declarations, sheet);
         }
     }
-
-    Some(SupportsResult { rules, media_rules })
+    lower_ast_items(&block.items, &inner, sheet);
+    if node.name == "media" {
+        around.open_block(sheet);
+    }
 }
 
 fn lower_keyframes_at_rule(node: &CssAtRuleNode, block: &CssBlockNode) -> Option<KeyframeSet> {
@@ -241,27 +65,15 @@ fn lower_keyframes_at_rule(node: &CssAtRuleNode, block: &CssBlockNode) -> Option
 
 fn parse_import_prelude(prelude: &str) -> Option<String> {
     let s = prelude.trim();
-    if s.is_empty() {
-        return None;
-    }
-    if let Some(rest) = s.strip_prefix("url(") {
-        let url = rest
-            .trim_end_matches(')')
-            .trim()
-            .trim_matches('"')
-            .trim_matches('\'')
-            .trim();
-        if !url.is_empty() {
-            return Some(String::from(url));
-        }
-    }
-    if (s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')) {
-        let url = s[1..s.len().saturating_sub(1)].trim();
-        if !url.is_empty() {
-            return Some(String::from(url));
-        }
-    }
-    None
+    let (url, tail) = if s.get(..4).is_some_and(|start| start.eq_ignore_ascii_case("url(")) {
+        s[4..].split_once(')')?
+    } else {
+        let quote = s.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        s[1..].split_once(quote)?
+    };
+    let url = url.trim().trim_matches(['"', '\'']).trim();
+    // Sizes can change later, but a sheet for print is never needed.
+    (!url.is_empty() && !MediaQuery::parse(tail).never_on_screen()).then(|| String::from(url))
 }
 
 fn split_font_src_candidates(raw: &str) -> Vec<&str> {

@@ -1,30 +1,3 @@
-fn parse_px_value(s: &str) -> Option<i32> {
-    let s = s.trim();
-    if s.to_ascii_lowercase().starts_with("calc(") {
-        return eval_media_calc(s);
-    }
-    if s.ends_with("rem") {
-        let n = &s[..s.len() - 3];
-        return parse_float_px(n).map(|v| (v * 16.0) as i32);
-    }
-    if s.ends_with("em") {
-        let n = &s[..s.len() - 2];
-        return parse_float_px(n).map(|v| (v * 16.0) as i32);
-    }
-    let s = s.trim_end_matches("px").trim();
-    let mut val: i32 = 0;
-    for b in s.as_bytes() {
-        if *b >= b'0' && *b <= b'9' {
-            val = val * 10 + (*b - b'0') as i32;
-        } else if *b == b'.' {
-            break;
-        } else {
-            break;
-        }
-    }
-    if val > 0 || s == "0" { Some(val) } else { None }
-}
-
 fn parse_float_px(s: &str) -> Option<f32> {
     let s = s.trim();
     if s.is_empty() {

@@ -1,51 +1,31 @@
-fn lower_qualified_rule_ast(node: &CssQualifiedRuleNode, current_layer: Option<&str>) -> Vec<Rule> {
-    lower_qualified_rule_ast_inner(node, current_layer, None)
-}
-
-fn lower_qualified_rule_ast_inner(
-    node: &CssQualifiedRuleNode,
-    current_layer: Option<&str>,
-    parent_prelude: Option<&str>,
-) -> Vec<Rule> {
-    let prelude = if let Some(parent) = parent_prelude {
-        combine_nested_selector_preludes(parent, &node.prelude)
-    } else {
-        node.prelude.clone()
-    };
-
-    let mut rules = Vec::new();
-    let selectors = lower_selector_list_ast(&parse_selector_list_ast(&prelude));
-    if selectors.is_empty() {
-        return rules;
-    }
+fn block_declarations(block: &CssBlockNode) -> Vec<Declaration> {
     let mut declarations = Vec::new();
-    visit_declarations(&node.block.source, |name, raw| {
+    visit_declarations(&block.source, |name, raw| {
         let (value, important) = strip_important(raw);
         if !name.is_empty() && !value.is_empty() {
             append_declaration(&mut declarations, name, value, important);
         }
     });
+    declarations
+}
+
+fn lower_qualified_rule_ast(node: &CssQualifiedRuleNode, around: &Surroundings, sheet: &mut Stylesheet) {
+    let prelude = match &around.parent {
+        Some(parent) => combine_nested_selector_preludes(parent, &node.prelude),
+        None => node.prelude.clone(),
+    };
+    let selectors = lower_selector_list_ast(&parse_selector_list_ast(&prelude));
+    if selectors.is_empty() {
+        return;
+    }
+    let declarations = block_declarations(&node.block);
     if !declarations.is_empty() {
-        rules.push(Rule {
-            selectors: selectors.into(),
-            declarations: declarations.into(),
-            layer_name: current_layer.map(String::from),
-            layer_index: None,
-            container_query: None,
-        });
+        around.add(selectors, declarations, sheet);
     }
-
-    for item in &node.block.items {
-        if let CssSyntaxNode::QualifiedRule(nested) = item {
-            rules.extend(lower_qualified_rule_ast_inner(
-                nested,
-                current_layer,
-                Some(&prelude),
-            ));
-        }
+    if !node.block.items.is_empty() {
+        let inner = Surroundings { parent: Some(prelude), ..around.clone() };
+        lower_ast_items(&node.block.items, &inner, sheet);
     }
-
-    rules
 }
 
 fn combine_nested_selector_preludes(parent_prelude: &str, nested_prelude: &str) -> String {
@@ -79,37 +59,24 @@ fn combine_nested_selector_preludes(parent_prelude: &str, nested_prelude: &str) 
 
 fn replace_nesting_parent(selector: &str, parent: &str) -> String {
     let mut out = String::new();
-    let bytes = selector.as_bytes();
-    let mut i = 0usize;
-    let mut string_quote = 0u8;
-    while i < bytes.len() {
-        let ch = bytes[i];
-        if string_quote != 0 {
-            out.push(ch as char);
-            if ch == b'\\' && i + 1 < bytes.len() {
-                i += 1;
-                out.push(bytes[i] as char);
-            } else if ch == string_quote {
-                string_quote = 0;
+    let mut quote = None;
+    let mut chars = selector.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                out.push(c);
+                out.extend(chars.next());
+                continue;
             }
-            i += 1;
-            continue;
-        }
-        match ch {
-            b'"' | b'\'' => {
-                string_quote = ch;
-                out.push(ch as char);
-                i += 1;
-            }
-            b'&' => {
+            '"' | '\'' if quote.is_none() => quote = Some(c),
+            _ if quote == Some(c) => quote = None,
+            '&' if quote.is_none() => {
                 out.push_str(parent.trim());
-                i += 1;
+                continue;
             }
-            _ => {
-                out.push(ch as char);
-                i += 1;
-            }
+            _ => {}
         }
+        out.push(c);
     }
     out
 }
@@ -345,6 +312,22 @@ mod stylesheet_selector_tests {
             .declarations
             .iter()
             .any(|d| d.property == Property::FontWeight));
+    }
+
+    #[test]
+    fn conditional_rules_nest_in_style_rules() {
+        let sheet = parse_stylesheet(
+            ".t { color: red; @media (min-width: 1px) { color: lime; &:hover { color: blue } } \
+             @supports (display: grid) { width: 1px } .e & { height: 2px } a:hover { top: 0 } left: 3px } \
+             @media screen { @media (min-width: 5px) { .n { color: red } } .o { color: red } @keyframes k { to { top: 0 } } } \
+             .\\@container\\/x { container: x / inline-size }",
+        );
+        let text = |rule: &Rule| (rule.selectors.len(), rule.declarations.len());
+        assert_eq!(sheet.rules.iter().map(text).collect::<Vec<_>>(), [(1, 2), (1, 1), (1, 1), (1, 1), (1, 2)]);
+        assert!(matches!(&sheet.rules[2].selectors[0], Selector::Descendant(_, last) if last.classes == ["t"]));
+        let blocks: Vec<_> = sheet.media_rules.iter().map(|block| (block.insert_at, block.rules.len())).collect();
+        assert_eq!(blocks, [(1, 2), (4, 0), (4, 1), (4, 1)]);
+        assert_eq!(sheet.keyframes.len(), 1);
     }
 
     #[test]

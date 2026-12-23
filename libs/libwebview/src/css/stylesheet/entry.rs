@@ -17,87 +17,71 @@ fn normalize_stylesheet_input(css: &str) -> &str {
 
 pub fn parse_stylesheet(css: &str) -> Stylesheet {
     crate::debug_surf!("[css] parse_stylesheet: {} bytes", css.len());
-    let css_text = normalize_stylesheet_input(css);
-    let ast = parse_stylesheet_ast(css_text);
-    let mut rules = Vec::new();
-    let mut media_rules = Vec::new();
-    let mut keyframes = Vec::new();
-    let mut imports = Vec::new();
-    let mut font_faces = Vec::new();
-    let mut layer_order = Vec::new();
-    let mut layer_stack: Vec<String> = Vec::new();
-    let mut anon_layer_counter: u32 = 0;
-
-    lower_ast_items(
-        &ast.items,
-        &mut layer_stack,
-        &mut layer_order,
-        &mut anon_layer_counter,
-        &mut rules,
-        &mut media_rules,
-        &mut keyframes,
-        &mut imports,
-        &mut font_faces,
-    );
-
-    crate::debug_surf!(
-        "[css] parse_stylesheet done: {} rules, {} @media, {} @keyframes, {} imports",
-        rules.len(),
-        media_rules.len(),
-        keyframes.len(),
-        imports.len()
-    );
-    Stylesheet {
+    let ast = parse_stylesheet_ast(normalize_stylesheet_input(css));
+    let mut sheet = Stylesheet {
         user_agent: false,
         source_order: Vec::new(),
         owned_by: None,
-        rules,
-        layer_order,
-        media_rules,
-        keyframes,
-        imports,
-        font_faces,
+        rules: Vec::new(),
+        layer_order: Vec::new(),
+        media_rules: Vec::new(),
+        keyframes: Vec::new(),
+        imports: Vec::new(),
+        font_faces: Vec::new(),
+    };
+    lower_ast_items(&ast.items, &Surroundings::default(), &mut sheet);
+    crate::debug_surf!(
+        "[css] parse_stylesheet done: {} rules, {} @media, {} @keyframes, {} imports",
+        sheet.rules.len(),
+        sheet.media_rules.len(),
+        sheet.keyframes.len(),
+        sheet.imports.len()
+    );
+    sheet
+}
+
+/// Everything around a rule that decides whether and how it applies.
+#[derive(Clone, Default)]
+struct Surroundings {
+    layer: Option<String>,
+    media: Option<MediaQuery>,
+    container: Option<ContainerQuery>,
+    /// Selectors of the enclosing style rule.
+    parent: Option<String>,
+}
+
+impl Surroundings {
+    fn add(&self, selectors: Vec<Selector>, declarations: Vec<Declaration>, sheet: &mut Stylesheet) {
+        if sheet.rules.len() >= MAX_CSS_RULES {
+            return;
+        }
+        let rule = Rule {
+            selectors: selectors.into(),
+            declarations: declarations.into(),
+            layer_name: self.layer.clone(),
+            layer_index: None,
+            container_query: self.container.clone(),
+        };
+        if self.media.is_none() {
+            sheet.rules.push(rule);
+        } else if let Some(block) = sheet.media_rules.last_mut() {
+            block.rules.push(rule);
+        }
+    }
+
+    /// Later rules belong to a new block of the current media queries.
+    fn open_block(&self, sheet: &mut Stylesheet) {
+        if let Some(query) = &self.media {
+            sheet.media_rules.push(MediaRule { insert_at: sheet.rules.len(), query: query.clone(), rules: Vec::new() });
+        }
     }
 }
 
-fn lower_ast_items(
-    items: &[CssSyntaxNode],
-    layer_stack: &mut Vec<String>,
-    layer_order: &mut Vec<String>,
-    anon_layer_counter: &mut u32,
-    rules: &mut Vec<Rule>,
-    media_rules: &mut Vec<MediaRule>,
-    keyframes: &mut Vec<KeyframeSet>,
-    imports: &mut Vec<String>,
-    font_faces: &mut Vec<FontFaceRule>,
-) {
+fn lower_ast_items(items: &[CssSyntaxNode], around: &Surroundings, sheet: &mut Stylesheet) {
     for item in items {
         match item {
-            CssSyntaxNode::QualifiedRule(node) => {
-                if rules.len() >= MAX_CSS_RULES {
-                    crate::debug_surf!("[css] RULE LIMIT REACHED: {} rules — stopping", rules.len());
-                    break;
-                }
-                for rule in lower_qualified_rule_ast(node, layer_stack.last().map(|s| s.as_str())) {
-                    if rules.len() >= MAX_CSS_RULES {
-                        break;
-                    }
-                    rules.push(rule);
-                }
-            }
-            CssSyntaxNode::AtRule(node) => {
-                lower_at_rule_ast(
-                    node,
-                    layer_stack,
-                    layer_order,
-                    anon_layer_counter,
-                    rules,
-                    media_rules,
-                    keyframes,
-                    imports,
-                    font_faces,
-                );
-            }
+            CssSyntaxNode::QualifiedRule(node) => lower_qualified_rule_ast(node, around, sheet),
+            CssSyntaxNode::AtRule(node) => lower_at_rule_ast(node, around, sheet),
         }
     }
 }

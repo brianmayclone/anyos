@@ -102,7 +102,8 @@ fn lex_css(input: &str) -> Vec<CssToken> {
                 // Rule parsing consumes spans of ordinary text. Keep one
                 // token per run, including complete UTF-8 sequences. The
                 // prelude and declaration parsers still read the source.
-                i += 1;
+                // An escaped character never has a meaning of its own.
+                i = (i + 1 + usize::from(bytes[i] == b'\\')).min(bytes.len());
                 while i < bytes.len()
                     && !matches!(
                         bytes[i],
@@ -110,6 +111,9 @@ fn lex_css(input: &str) -> Vec<CssToken> {
                             | b'@' | b' ' | b'\t' | b'\n' | b'\r'
                     )
                 {
+                    i = (i + 1 + usize::from(bytes[i] == b'\\')).min(bytes.len());
+                }
+                while !input.is_char_boundary(i) {
                     i += 1;
                 }
                 CssTokenKind::Other

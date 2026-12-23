@@ -1860,7 +1860,7 @@ fn win_prompt(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 fn win_match_media(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let q = arg_string(args, 0);
     let (vw, vh) = current_viewport(vm);
-    let matches = eval_media_query(&q, vw, vh);
+    let matches = crate::css::MediaQuery::parse(&q).matches(vw as i32, vh as i32);
     let mql = JsValue::new_object();
     mql.set_property(String::from("matches"), JsValue::Bool(matches));
     mql.set_property(String::from("media"), JsValue::String(q.into()));
@@ -1924,94 +1924,6 @@ fn current_viewport(vm: &mut Vm) -> (u32, u32) {
         _ => 768,
     };
     (vw, vh)
-}
-
-/// Evaluate common CSS media query patterns against viewport dimensions.
-///
-/// Supports: `(min-width: Npx)`, `(max-width: Npx)`, `(min-height: Npx)`,
-/// `(max-height: Npx)`, `screen`, `all`, `(prefers-color-scheme: light|dark)`,
-/// `(pointer: fine|coarse)`.
-fn eval_media_query(query: &str, vw: u32, vh: u32) -> bool {
-    let q = query.trim().to_ascii_lowercase();
-    // "all" and "screen" always match.
-    if q == "all" || q == "screen" || q.is_empty() {
-        return true;
-    }
-    if q == "print" {
-        return false;
-    }
-
-    // Check individual conditions separated by " and ".
-    let conditions: Vec<&str> = if q.contains(" and ") {
-        q.split(" and ").collect()
-    } else {
-        vec![q.as_str()]
-    };
-
-    for cond in conditions {
-        let c = cond
-            .trim()
-            .trim_start_matches("screen")
-            .trim()
-            .trim_start_matches("all")
-            .trim();
-        if c.is_empty() || c == "screen" || c == "all" {
-            continue;
-        }
-        let inner = c.trim_matches('(').trim_matches(')').trim();
-
-        if inner.starts_with("min-width:") {
-            if let Some(px) = parse_px_value(&inner[10..]) {
-                if (vw as f64) < px {
-                    return false;
-                }
-            }
-        } else if inner.starts_with("max-width:") {
-            if let Some(px) = parse_px_value(&inner[10..]) {
-                if (vw as f64) > px {
-                    return false;
-                }
-            }
-        } else if inner.starts_with("min-height:") {
-            if let Some(px) = parse_px_value(&inner[11..]) {
-                if (vh as f64) < px {
-                    return false;
-                }
-            }
-        } else if inner.starts_with("max-height:") {
-            if let Some(px) = parse_px_value(&inner[11..]) {
-                if (vh as f64) > px {
-                    return false;
-                }
-            }
-        } else if let Some(scheme) = inner.strip_prefix("prefers-color-scheme:") {
-            let preferred = if crate::prefers_dark_color_scheme() { "dark" } else { "light" };
-            if scheme.trim() != preferred {
-                return false;
-            }
-        } else if inner == "pointer: fine" {
-            continue; // desktop = fine pointer
-        } else if inner == "pointer: coarse" {
-            return false;
-        } else if inner == "hover: hover" {
-            continue; // desktop has hover
-        } else if inner == "hover: none" {
-            return false;
-        } else if inner == "prefers-reduced-motion" {
-            return false;
-        } else if inner == "prefers-reduced-motion: reduce" {
-            return false;
-        } else if inner == "prefers-reduced-motion: no-preference" {
-            continue;
-        }
-        // Unknown conditions: treat as matching (lenient).
-    }
-    true
-}
-
-fn parse_px_value(s: &str) -> Option<f64> {
-    let s = s.trim().trim_end_matches("px").trim();
-    s.parse::<f64>().ok()
 }
 
 fn win_resize_observer_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {

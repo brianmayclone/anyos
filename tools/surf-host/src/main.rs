@@ -4186,12 +4186,12 @@ fn load_resources(
         for (i, node) in dom.nodes.iter().enumerate() {
             if let NodeType::Element { tag: Tag::Link, .. } = &node.node_type {
                 let rel = dom.attr(i, "rel").unwrap_or("");
-                if !rel.eq_ignore_ascii_case("stylesheet") {
+                if !rel.split_ascii_whitespace().any(|word| word.eq_ignore_ascii_case("stylesheet")) {
                     continue;
                 }
                 if let Some(href) = dom.attr(i, "href") {
                     if !href.is_empty() {
-                        links.push((resolve_url(base_url, href), String::from(href)));
+                        links.push((resolve_url(base_url, href), i));
                     }
                 }
             }
@@ -4203,12 +4203,13 @@ fn load_resources(
     let mut sync_font_attempts = 0usize;
     let mut sync_font_limit_logged = false;
 
-    for (css_url, _href) in &css_links {
+    for (css_url, link) in &css_links {
         eprintln!("[surf-host] fetching CSS: {}", css_url);
         if let Some(css_body) = fetch_resource(css_url) {
             if let Ok(css_text) = String::from_utf8(css_body) {
                 let css_text = resolve_css_resource_urls(&css_text, css_url);
-                let sheet = libwebview::css::parse_stylesheet(&css_text);
+                let mut sheet = libwebview::css::parse_stylesheet(&css_text);
+                sheet.source_order = vec![*link, usize::MAX];
                 if std::env::var("SURF_DEBUG_HEISE").ok().as_deref() == Some("1") {
                     eprintln!(
                         "[surf-host] parsed CSS: rules={} media={} layers={} imports={}",
@@ -4260,12 +4261,14 @@ fn load_resources(
                     .iter()
                     .map(|u| resolve_url(css_url, u))
                     .collect();
-                for import_url in &imports {
+                for (at, import_url) in imports.iter().enumerate() {
                     eprintln!("[surf-host] fetching @import CSS: {}", import_url);
                     if let Some(import_body) = fetch_resource(import_url) {
                         if let Ok(import_text) = String::from_utf8(import_body) {
                             let import_text = resolve_css_resource_urls(&import_text, import_url);
-                            wv.add_stylesheet(&import_text);
+                            let mut import = libwebview::css::parse_stylesheet(&import_text);
+                            import.source_order = vec![*link, at, usize::MAX];
+                            wv.add_parsed_stylesheet(import);
                         }
                     }
                 }

@@ -214,6 +214,7 @@ impl PreparedStylesheets {
             }
         }
 
+        let global_layer_order = crate::css::arrange_layers(&global_layer_order);
         let mut rules: Vec<(Rule, usize)> = Vec::new();
         let mut rule_owners = Vec::new();
         let mut append = |rule: &Rule, owner: RuleOwner| {

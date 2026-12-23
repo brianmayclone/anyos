@@ -15,7 +15,7 @@ use super::initial::default_style;
 use super::lengths::{parse_transform_translate_component, resolve_length, set_viewport_size};
 use super::types::*;
 use crate::css::{
-    AttrOp, ContainerCondition, ContainerQuery, CssValue, Declaration, Property, PseudoClass,
+    AttrOp, ContainerQuery, CssValue, Declaration, Property, PseudoClass,
     PseudoElement, Rule, Selector, SimpleSelector, Stylesheet, Unit,
 };
 use crate::dom::{Dom, NodeId, NodeType, Tag};
