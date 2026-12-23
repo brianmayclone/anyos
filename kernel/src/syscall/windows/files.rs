@@ -313,14 +313,26 @@ fn attribute_flags(stat: &crate::fs::vfs::StatResult) -> u32 {
     flags(stat.file_type, stat.mode, stat.dos_attrs)
 }
 
+/// Creation, access and write time as FILETIME. Queries by name and by handle
+/// must agree to the tick: programs compare them to detect a changed file.
+fn file_times(times: &crate::fs::timestamps::FileTimes) -> [u8; 24] {
+    let mut data = [0u8; 24];
+    // VFS does not supply an independent creation time.
+    for (offset, seconds, nanos) in [(8, times.atime, 0), (16, times.mtime, times.mtime_nsec)] {
+        if seconds != 0 || nanos != 0 {
+            let ticks = (seconds as u64 + UNIX_TO_WINDOWS_EPOCH_SECS) * WINDOWS_TICK_HZ
+                + u64::from(nanos / 100);
+            data[offset..offset + 8].copy_from_slice(&ticks.to_le_bytes());
+        }
+    }
+    data
+}
+
 // WIN32_FILE_ATTRIBUTE_DATA is also the prefix of WIN32_FIND_DATAW.
 fn attributes(stat: &crate::fs::vfs::StatResult) -> [u8; 36] {
     let mut data = [0u8; 36];
     data[0..4].copy_from_slice(&attribute_flags(stat).to_le_bytes());
-    if stat.times.mtime != 0 {
-        let ticks = (stat.times.mtime as u64 + UNIX_TO_WINDOWS_EPOCH_SECS) * WINDOWS_TICK_HZ;
-        data[20..28].copy_from_slice(&ticks.to_le_bytes());
-    }
+    data[4..28].copy_from_slice(&file_times(&stat.times));
     data[28..32].copy_from_slice(&((stat.size >> 32) as u32).to_le_bytes());
     data[32..36].copy_from_slice(&(stat.size as u32).to_le_bytes());
     data
@@ -393,14 +405,7 @@ fn set_times(handle: u64, created: u64, access: u64, modified: u64) -> Result<u6
 fn handle_basic(id: u32) -> Option<([u8; 40], u64)> {
     let (kind, size, _, times, mode, dos) = crate::fs::vfs::fstat_with_dos(id).ok()?;
     let mut basic = [0u8; 40];
-    // VFS does not supply independent creation and metadata-change times.
-    for (offset, seconds, nanos) in [(8, times.atime, 0), (16, times.mtime, times.mtime_nsec)] {
-        if seconds != 0 || nanos != 0 {
-            let ticks = (seconds as u64 + UNIX_TO_WINDOWS_EPOCH_SECS) * WINDOWS_TICK_HZ
-                + u64::from(nanos / 100);
-            basic[offset..offset + 8].copy_from_slice(&ticks.to_le_bytes());
-        }
-    }
+    basic[..24].copy_from_slice(&file_times(&times));
     let attrs = flags(kind, mode, dos);
     basic[32..36].copy_from_slice(&attrs.to_le_bytes());
     Some((basic, size))
