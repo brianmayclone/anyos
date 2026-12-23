@@ -370,3 +370,66 @@ pub unsafe extern "C" fn inet_pton(family: c_int, text: *const c_char, out: *mut
     extern "C" { fn inet_pton(f: c_int, t: *const c_char, o: *mut c_void) -> c_int; }
     inet_pton(family_to_linux(family), text, out)
 }
+
+/// Same order of fields on both systems.
+#[repr(C)]
+pub struct Interface {
+    next: *mut Interface,
+    name: *mut c_char,
+    flags: u32,
+    addresses: [*mut u8; 3],
+    data: *mut c_void,
+}
+
+/// Each entry, its name and its addresses are one piece of memory.
+pub unsafe extern "C" fn getifaddrs(out: *mut *mut Interface) -> c_int {
+    const ADDRESS: usize = 32;
+    let mut list = std::ptr::null_mut();
+    if libc::getifaddrs(&mut list) != 0 {
+        return -1;
+    }
+    *out = std::ptr::null_mut();
+    let (mut last, mut at) = (out, list);
+    while let Some(i) = at.as_ref() {
+        at = i.ifa_next;
+        let family = i.ifa_addr.as_ref().map_or(0, |a| a.sa_family as c_int);
+        let len = match family {
+            libc::AF_INET => 16,
+            libc::AF_INET6 => 28,
+            // Hardware addresses have another form there.
+            _ => continue,
+        };
+        let name = libc::strlen(i.ifa_name) + 1;
+        let head = std::mem::size_of::<Interface>();
+        let entry = libc::calloc(1, head + 3 * ADDRESS + name) as *mut Interface;
+        if entry.is_null() {
+            break;
+        }
+        let bytes = entry as *mut u8;
+        (*entry).name = bytes.add(head + 3 * ADDRESS) as *mut c_char;
+        std::ptr::copy_nonoverlapping(i.ifa_name, (*entry).name, name);
+        (*entry).flags = i.ifa_flags & 0x5b | if i.ifa_flags & 0x1000 != 0 { 0x8000 } else { 0 };
+        for (n, from) in [i.ifa_addr, i.ifa_netmask, i.ifa_ifu].into_iter().enumerate() {
+            if from.is_null() || (*from).sa_family as c_int != family {
+                continue;
+            }
+            let mut a = Address { bytes: [0; 128], len };
+            std::ptr::copy_nonoverlapping(from as *const u8, a.bytes.as_mut_ptr(), len as usize);
+            let to = bytes.add(head + n * ADDRESS);
+            a.to_mac(to, &mut (ADDRESS as u32));
+            (*entry).addresses[n] = to;
+        }
+        *last = entry;
+        last = &raw mut (*entry).next;
+    }
+    libc::freeifaddrs(list);
+    0
+}
+pub unsafe extern "C" fn freeifaddrs(mut list: *mut Interface) {
+    while !list.is_null() {
+        let next = (*list).next;
+        libc::free(list as *mut c_void);
+        list = next;
+    }
+}
+pub static ANY6: [u8; 16] = [0; 16];

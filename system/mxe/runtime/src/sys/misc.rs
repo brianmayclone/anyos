@@ -303,3 +303,13 @@ pub unsafe extern "C" fn bcmp(a: *const c_void, b: *const c_void, len: usize) ->
 pub extern "C" fn none() -> *const c_void {
     std::ptr::null()
 }
+
+/// The slow way of `putc`, which has counted down a field of its stream before.
+pub unsafe extern "C" fn swbuf(c: c_int, stream: *mut libc::FILE) -> c_int {
+    let room = (stream as *mut c_int).add(3);
+    *room = (*room).wrapping_add(1);
+    libc::fputc(c, stream)
+}
+pub extern "C" fn fd_set_fits(fd: c_int, _set: *const c_void, unlimited: c_int) -> c_int {
+    (fd >= 0 && (fd < 1024 || unlimited != 0)) as c_int
+}

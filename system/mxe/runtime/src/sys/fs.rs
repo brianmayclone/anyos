@@ -477,3 +477,28 @@ pub unsafe extern "C" fn copyfile_state_free(state: *mut c_void) -> c_int {
     libc::free(state);
     0
 }
+pub unsafe extern "C" fn removexattr(path: *const c_char, name: *const c_char, options: c_int) -> c_int {
+    if options & 1 != 0 { libc::lremovexattr(path, name) } else { libc::removexattr(path, name) }
+}
+/// Rights of a symbolic link have no meaning here.
+pub unsafe extern "C" fn lchmod(path: *const c_char, mode: u16) -> c_int {
+    let mut s: libc::stat = std::mem::zeroed();
+    if libc::lstat(path, &mut s) != 0 {
+        return -1;
+    }
+    if s.st_mode & libc::S_IFMT == libc::S_IFLNK { 0 } else { libc::chmod(path, mode as u32) }
+}
+/// anyOS shows all volumes in one tree.
+pub unsafe extern "C" fn getmntinfo(out: *mut *mut u8, _flags: c_int) -> c_int {
+    static VOLUME: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let volume = *VOLUME.get_or_init(|| {
+        let p = libc::calloc(1, 2168) as *mut u8;
+        if !p.is_null() && statfs(c"/".as_ptr(), p) != 0 {
+            libc::free(p as *mut c_void);
+            return 0;
+        }
+        p as usize
+    });
+    *out = volume as *mut u8;
+    (volume != 0) as c_int
+}

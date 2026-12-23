@@ -122,6 +122,15 @@ unmodified sources of ICU 76 from
 [Unicode License V3](icu/LICENSE), with [reduced data](icu/README.md). MXE
 builds both for macOS programs.
 
+## curl and zlib
+
+`curl` holds the library sources of [curl 8.11.1](https://curl.se/download/curl-8.11.1.tar.xz)
+(SHA-256 `c7ca7db48b0909743eaef34250da02c19bc61d4f1dcedd6603f109409536ab56`)
+without the parts for other TLS libraries, under the [curl license](curl/COPYING).
+`zlib` holds the library sources of [zlib 1.3.1](https://github.com/madler/zlib/releases/tag/v1.3.1)
+(SHA-256 `9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23`),
+under the [zlib license](zlib/LICENSE). MXE builds both for macOS programs.
+
 ## NTFS-3G
 
 The NTFS resize helper uses the unmodified Debian

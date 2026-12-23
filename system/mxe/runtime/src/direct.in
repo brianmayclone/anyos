@@ -50,4 +50,5 @@ direct! {
     wcsncmp wcsncpy wcsnlen wcsnrtombs wcspbrk wcsrchr wcsrtombs wcsspn wcsstr wcstod wcstof wcstok
     wcstol wcstold wcstoll wcstombs wcstoul wcstoull wcswidth wcsxfrm wcsxfrm_l wctob wctomb 
     wcwidth wmemchr wmemcmp wmemcpy wmemmove wmemset writev y0 y1 yn
+    getprotobynumber lldiv
 }

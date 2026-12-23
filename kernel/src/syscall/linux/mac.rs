@@ -11,7 +11,7 @@ const THREAD_CALL: u64 = 0x10000; // CLONE_THREAD
 const NEW_NAMESPACES: u64 = 0x7e02_0000;
 
 /// `None` closes the call.
-fn required(nr: u64, a1: u64, a2: u64) -> Option<CapSet> {
+fn required(nr: u64, a1: u64, a2: u64, a3: u64) -> Option<CapSet> {
     Some(match nr {
         // Descriptors, memory, signals, time, identity.
         0 | 1 | 3 | 5 | 7..=20 | 23..=28 | 32..=40 | 63 | 72..=75 | 77 | 79 | 95..=100 | 102 | 104..=121
@@ -28,6 +28,7 @@ fn required(nr: u64, a1: u64, a2: u64) -> Option<CapSet> {
         22 | 53 | 293 => CAP_PIPE,
         41 if a1 == 1 => CAP_PIPE,
         41 if matches!(a1, 2 | 10) => CAP_NETWORK,
+        41 if a1 == 16 && a3 == 0 => CAP_NETWORK, // list of the network interfaces
         42..=52 | 54 | 55 | 288 => 0, // the socket call decided
         56 if a1 & NEW_NAMESPACES != 0 => return None,
         56 if a1 & THREAD_CALL != 0 => CAP_THREAD,
@@ -37,7 +38,7 @@ fn required(nr: u64, a1: u64, a2: u64) -> Option<CapSet> {
 }
 
 pub(crate) fn dispatch_mac(regs: &mut SyscallRegs) -> u64 {
-    match required(regs.rax, regs.rdi, regs.rsi) {
+    match required(regs.rax, regs.rdi, regs.rsi, regs.rdx) {
         None => {
             crate::serial_verbose_println!("mxe: call {} is not available", regs.rax);
             linux_err(ENOSYS)

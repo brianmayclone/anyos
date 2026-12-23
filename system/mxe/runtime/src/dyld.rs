@@ -49,8 +49,8 @@ pub struct Dyld {
     /// Called for each image right before its constructors.
     on_start: Option<AddImage>,
     announced: usize,
-    /// First class that no library provides. A program cannot do without it:
-    /// its own classes may be derived from it.
+    /// First class that no library provides although a class of the program
+    /// is derived from it. Other missing classes are nil.
     missing_class: Option<String>,
 }
 
@@ -288,7 +288,11 @@ impl Dyld {
             Ordinal::Flat => self.flat(bind.name),
             Ordinal::Weak => self.weak(bind.name).or_else(|| self.flat(bind.name)),
             Ordinal::Library(n) => match self.images[index].libraries.get(n) {
-                Some(&p) => self.provided(p, bind.name, 0),
+                // Names have moved between frameworks. Another one may have it here.
+                Some(&p) => self.provided(p, bind.name, 0).or_else(|| match p {
+                    Provider::Host => None,
+                    _ => self.flat(bind.name),
+                }),
                 None => None,
             },
         };
@@ -301,9 +305,14 @@ impl Dyld {
                     _ => "",
                 };
                 debug!("missing {} from {library}", bind.name);
-                if let Some(class) = bind.name.strip_prefix("_OBJC_CLASS_$_") {
-                    let framework = library.rsplit('/').next().unwrap_or(library);
+                let framework = library.rsplit('/').next().unwrap_or(library);
+                if let Some(class) = bind.name.strip_prefix("_OBJC_METACLASS_$_") {
                     self.missing_class.get_or_insert_with(|| format!("{class} ({framework})"));
+                }
+                if let Some(class) = bind.name.strip_prefix("_OBJC_CLASS_$_") {
+                    // As for a class that an older macOS does not have.
+                    eprintln!("mxe: {class} ({framework}) is not available yet");
+                    return 0;
                 }
                 self.trap(bind.name, library)
             }
