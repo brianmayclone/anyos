@@ -93,6 +93,12 @@ impl DataGrid {
         (lib().datagrid_set_columns)(self.ctrl.id, buf.as_ptr(), buf.len() as u32);
     }
 
+    /// Define columns in the encoded form that `set_columns` creates: header,
+    /// width, alignment and sort type separated by 0x1F, columns by 0x1E.
+    pub fn set_columns_raw(&self, data: &[u8]) {
+        (lib().datagrid_set_columns)(self.ctrl.id, data.as_ptr(), data.len() as u32);
+    }
+
     /// Get the number of columns.
     pub fn column_count(&self) -> u32 {
         (lib().datagrid_get_column_count)(self.ctrl.id)
@@ -208,6 +214,16 @@ impl DataGrid {
         (lib().datagrid_is_row_selected)(self.ctrl.id, row) != 0
     }
 
+    /// Add a row to the selection or take it out; the others stay.
+    pub fn set_row_selected(&self, row: u32, on: bool) {
+        match lib().datagrid_set_row_selected {
+            Some(set) => set(self.ctrl.id, row, on as u32),
+            // Older libraries can only select one row.
+            None if on => self.set_selected_row(row),
+            None => {}
+        }
+    }
+
     /// Sort by a column. Direction: SORT_NONE, SORT_ASCENDING, SORT_DESCENDING.
     pub fn sort(&self, column: u32, direction: u32) {
         (lib().datagrid_sort)(self.ctrl.id, column, direction);
@@ -291,6 +307,36 @@ impl DataGrid {
     /// Call this once after creating the grid. E.g., `set_indent_column(1)` for "Process" column.
     pub fn set_indent_column(&self, col: u32) {
         (lib().datagrid_set_indent_column)(self.ctrl.id, col);
+    }
+
+    /// Leave sorting to the program: a click on a header only moves the arrow
+    /// and reports a change. Read the order with `sort_order`, then set the
+    /// rows again.
+    pub fn set_manual_sort(&self, on: bool) {
+        if let Some(set) = lib().datagrid_set_manual_sort {
+            set(self.ctrl.id, on as u32);
+        }
+    }
+
+    /// Logical column and direction (`SORT_ASCENDING`, `SORT_DESCENDING`).
+    pub fn sort_order(&self) -> Option<(u32, u32)> {
+        let order = (lib().datagrid_get_sort?)(self.ctrl.id);
+        (order >= 0).then_some((order as u32 / 4, order as u32 % 4))
+    }
+
+    /// Show rows as a tree, together with `set_row_indents`. One entry per
+    /// row: 0 no triangle, 1 closed, 2 open.
+    pub fn set_disclosure(&self, rows: &[u8]) {
+        if let Some(set) = lib().datagrid_set_disclosure {
+            set(self.ctrl.id, rows.as_ptr(), rows.len() as u32);
+        }
+    }
+
+    /// The row whose triangle was used since the last call. Reported as a
+    /// change; the program opens or closes the row by setting its rows again.
+    pub fn take_toggled(&self) -> Option<u32> {
+        let row = (lib().datagrid_take_toggled?)(self.ctrl.id);
+        (row != u32::MAX).then_some(row)
     }
 
     /// Get the display column index of the last click (-1 if none).

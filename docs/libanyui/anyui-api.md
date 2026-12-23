@@ -787,17 +787,24 @@ fn set_row_height(&self, height: u32)           // Min 16
 fn set_header_height(&self, height: u32)        // Min 16
 
 // Scroll
-fn scroll_offset(&self) -> u32                  // First visible row
-fn set_scroll_offset(&self, offset: u32)        // Set first visible row
+fn scroll_offset(&self) -> u32                  // Vertical position in pixels
+fn set_scroll_offset(&self, offset: u32)
 
 // Selection
 fn set_selection_mode(&self, mode: u32)          // SELECTION_SINGLE or SELECTION_MULTI
 fn selected_row(&self) -> u32                    // u32::MAX if none
 fn set_selected_row(&self, row: u32)             // Also scrolls to row
 fn is_row_selected(&self, row: u32) -> bool
+fn set_row_selected(&self, row: u32, on: bool)   // Leaves the other rows as they are
 
 // Sorting
 fn sort(&self, column: u32, direction: u32)      // SORT_NONE/ASCENDING/DESCENDING
+fn set_manual_sort(&self, on: bool)              // The program sorts; a header click moves the arrow and reports a change
+fn sort_order(&self) -> Option<(u32, u32)>       // Logical column and direction
+
+// Tree (with set_row_indents)
+fn set_disclosure(&self, rows: &[u8])            // Per row: 0 no triangle, 1 closed, 2 open
+fn take_toggled(&self) -> Option<u32>            // Row whose triangle was used; read it in on_selection_changed
 
 // Minimap & Connectors
 fn set_minimap_colors(&self, colors: &[u32])     // Per-row colors in scrollbar track (0=no marker)

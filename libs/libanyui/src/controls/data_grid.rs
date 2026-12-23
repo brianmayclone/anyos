@@ -165,7 +165,16 @@ pub struct DataGrid {
     row_editor_kinds: Vec<u8>,
     /// Per data-row pipe-separated option list for enum-like editors.
     row_editor_options: Vec<Vec<u8>>,
+    /// The program sorts its rows. A click on a header only changes the arrow.
+    manual_sort: bool,
+    /// One entry per data row: 0 no triangle, 1 closed, 2 open. Drawn in
+    /// `indent_column`. Empty for grids without a tree.
+    disclosure: Vec<u8>,
+    toggled: Option<usize>,
 }
+
+/// Width of a triangle, before scaling.
+const DISCLOSURE_WIDTH: i32 = 16;
 
 impl DataGrid {
     pub fn new(base: ControlBase) -> Self {
@@ -209,6 +218,9 @@ impl DataGrid {
             edit_cursor: 0,
             row_editor_kinds: Vec::new(),
             row_editor_options: Vec::new(),
+            manual_sort: false,
+            disclosure: Vec::new(),
+            toggled: None,
         }
     }
 
@@ -416,6 +428,50 @@ impl DataGrid {
     /// Set which logical column receives the per-row indent (default: 0).
     pub fn set_indent_column(&mut self, col: usize) {
         self.indent_column = col;
+    }
+
+    /// Leave the order of the rows to the program. It reads the wanted order
+    /// with `sort_order` and sets its rows again.
+    pub fn set_manual_sort(&mut self, on: bool) {
+        self.manual_sort = on;
+        self.rebuild_sort();
+        self.base.mark_dirty();
+    }
+
+    /// Logical column and direction the user or the program chose.
+    pub fn sort_order(&self) -> Option<(usize, SortDirection)> {
+        if self.sort_direction == SortDirection::None {
+            return None;
+        }
+        let column = *self.display_order.get(self.sort_column?)?;
+        Some((column, self.sort_direction))
+    }
+
+    /// Show rows as a tree. One entry per row: 0 none, 1 closed, 2 open.
+    pub fn set_disclosure(&mut self, rows: &[u8]) {
+        self.disclosure = rows.to_vec();
+        self.base.mark_dirty();
+    }
+
+    /// The row whose triangle was used since the last call. The program opens
+    /// or closes it by setting its rows again.
+    pub fn take_toggled(&mut self) -> Option<usize> {
+        self.toggled.take()
+    }
+
+    fn disclosure_at(&self, lx: i32, ly: i32) -> Option<usize> {
+        let row = self.data_row(self.row_at_y(ly)?);
+        if self.disclosure.get(row).copied().unwrap_or(0) == 0 {
+            return None;
+        }
+        let column = self.column_at_x(lx)?;
+        if self.display_order[column] != self.indent_column {
+            return None;
+        }
+        let before: i32 = self.display_order[..column].iter().map(|&c| self.columns[c].width as i32).sum();
+        let pad = if column == 0 { 12 } else { 8 };
+        let start = before - self.scroll_x + pad + self.row_indents.get(row).copied().unwrap_or(0) as i32;
+        (lx >= start - 4 && lx < start + DISCLOSURE_WIDTH).then_some(row)
     }
 
     /// Get the display column index of the last click (-1 if none).
@@ -820,7 +876,7 @@ impl DataGrid {
     }
 
     fn rebuild_sort(&mut self) {
-        if self.sort_direction == SortDirection::None || self.sort_column.is_none() {
+        if self.manual_sort || self.sort_direction == SortDirection::None || self.sort_column.is_none() {
             self.sorted_rows.clear();
             return;
         }
@@ -1100,7 +1156,23 @@ impl Control for DataGrid {
                             0
                         };
 
-                    // Draw cell icon (if any)
+                    // The triangle of a tree, then the icon. Rows without
+                    // a triangle keep its place, so that texts line up.
+                    let row_indent = if logical_col == self.indent_column && !self.disclosure.is_empty() {
+                        let open = self.disclosure.get(data_row).copied().unwrap_or(0);
+                        if open != 0 {
+                            super::chrome::draw_symbol(
+                                &cell_clip,
+                                col_x + lead_pad(disp_col) + row_indent + crate::theme::scale_i32(DISCLOSURE_WIDTH / 2 - 2),
+                                row_y + rh_s / 2,
+                                if open == 2 { super::chrome::Symbol::Down } else { super::chrome::Symbol::Right },
+                                if selected { 0xFFFFFFFF } else { tc.text_secondary },
+                            );
+                        }
+                        row_indent + crate::theme::scale_i32(DISCLOSURE_WIDTH)
+                    } else {
+                        row_indent
+                    };
                     let mut icon_offset: i32 = row_indent;
                     if cell_idx < self.cell_icons.len() {
                         if let Some(ref icon) = self.cell_icons[cell_idx] {
@@ -1618,6 +1690,13 @@ impl Control for DataGrid {
             }
         }
 
+        if button & 0x01 != 0 {
+            if let Some(row) = self.disclosure_at(lx, ly) {
+                self.toggled = Some(row);
+                return EventResponse::CHANGED;
+            }
+        }
+
         // Right-click on a row: select it so context menu targets the right entry
         if button & 0x02 != 0 {
             if let Some(vis_row) = self.row_at_y(ly) {
@@ -1753,6 +1832,7 @@ impl Control for DataGrid {
                 if self.sort_column == Some(disp_col) {
                     self.sort_direction = match self.sort_direction {
                         SortDirection::Ascending => SortDirection::Descending,
+                        SortDirection::Descending if self.manual_sort => SortDirection::Ascending,
                         SortDirection::Descending => SortDirection::None,
                         SortDirection::None => SortDirection::Ascending,
                     };
@@ -1878,6 +1958,16 @@ impl Control for DataGrid {
             return EventResponse::CONSUMED;
         }
         match keycode {
+            KEY_LEFT | KEY_RIGHT if !self.disclosure.is_empty() => {
+                let wanted = if keycode == KEY_LEFT { 2 } else { 1 };
+                match self.selected_row() {
+                    Some(row) if self.disclosure.get(row) == Some(&wanted) => {
+                        self.toggled = Some(row);
+                        EventResponse::CHANGED
+                    }
+                    _ => EventResponse::CONSUMED,
+                }
+            }
             KEY_ENTER => {
                 if self.selected_row().is_some() {
                     let display_col = if self.last_click_col >= 0 {
@@ -1971,7 +2061,7 @@ impl Control for DataGrid {
 
     fn handle_double_click(&mut self, lx: i32, ly: i32, _button: u32) -> EventResponse {
         // Double-click on a data row → SUBMIT
-        if ly >= self.header_height as i32 {
+        if ly >= self.header_height as i32 && self.disclosure_at(lx, ly).is_none() {
             if let (Some(vis_row), Some(display_col)) = (self.row_at_y(ly), self.column_at_x(lx)) {
                 let data_row = self.data_row(vis_row);
                 if self.start_edit(data_row, display_col) {

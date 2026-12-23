@@ -2585,6 +2585,46 @@ pub extern "C" fn anyui_datagrid_set_row_indents(id: ControlId, indents: *const 
     }
 }
 
+fn with_data_grid<T>(id: ControlId, f: impl FnOnce(&mut controls::data_grid::DataGrid) -> T) -> Option<T> {
+    let ctrl = state().controls.iter_mut().find(|c| c.id() == id)?;
+    as_data_grid(ctrl).map(f)
+}
+
+/// Leave sorting to the program: a click on a header only moves the arrow.
+#[no_mangle]
+pub extern "C" fn anyui_datagrid_set_manual_sort(id: ControlId, on: u32) {
+    with_data_grid(id, |dg| dg.set_manual_sort(on != 0));
+}
+
+/// Logical column * 4 + direction (1 ascending, 2 descending), -1 if unsorted.
+#[no_mangle]
+pub extern "C" fn anyui_datagrid_get_sort(id: ControlId) -> i32 {
+    with_data_grid(id, |dg| dg.sort_order()).flatten().map_or(-1, |(column, d)| column as i32 * 4 + d as i32)
+}
+
+/// Show rows as a tree. One byte per row: 0 no triangle, 1 closed, 2 open.
+#[no_mangle]
+pub extern "C" fn anyui_datagrid_set_disclosure(id: ControlId, rows: *const u8, count: u32) {
+    let rows = if rows.is_null() || count == 0 { &[] } else { unsafe { core::slice::from_raw_parts(rows, count as usize) } };
+    with_data_grid(id, |dg| dg.set_disclosure(rows));
+}
+
+/// Add a row to the selection or take it out, for grids with several rows
+/// selected. The other rows stay as they are.
+#[no_mangle]
+pub extern "C" fn anyui_datagrid_set_row_selected(id: ControlId, row: u32, on: u32) {
+    with_data_grid(id, |dg| {
+        dg.set_row_selected(row as usize, on != 0);
+        dg.base.mark_dirty();
+    });
+}
+
+/// The row whose triangle was used since the last call, or `u32::MAX`.
+#[no_mangle]
+pub extern "C" fn anyui_datagrid_take_toggled(id: ControlId) -> u32 {
+    with_data_grid(id, |dg| dg.take_toggled()).flatten().map_or(u32::MAX, |row| row as u32)
+}
+
 /// Set which logical column receives per-row indentation.
 #[no_mangle]
 pub extern "C" fn anyui_datagrid_set_indent_column(id: ControlId, col: u32) {

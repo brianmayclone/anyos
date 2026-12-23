@@ -267,6 +267,11 @@ anyui_marshal_set_text
     anyui_datagrid_set_minimap
     anyui_datagrid_set_row_indents
     anyui_datagrid_set_indent_column
+    anyui_datagrid_set_manual_sort
+    anyui_datagrid_get_sort
+    anyui_datagrid_set_disclosure
+    anyui_datagrid_take_toggled
+    anyui_datagrid_set_row_selected
     anyui_datagrid_get_click_col
     anyui_datagrid_set_connectors
     anyui_datagrid_set_connector_column
