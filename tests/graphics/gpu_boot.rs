@@ -396,7 +396,7 @@ mod geforce;
 #[test]
 fn geforce_pci_boot_and_register_geometry_must_agree() {
     let count = (0..=u16::MAX).filter_map(geforce::family).count();
-    assert_eq!(count, 201);
+    assert_eq!(count, 215);
     for (device, chip, reg, raw, mib) in [
         (0x1b06, 0x132, 0x100ce0, 11 << 4 | 10, Some(11264)),
         (0x1c20, 0x136, 0x100ce0, 6 << 4 | 10, Some(6144)),
@@ -408,6 +408,7 @@ fn geforce_pci_boot_and_register_geometry_must_agree() {
         (0x2b85, 0x1b2, 0x1183a4, 32768, Some(32768)),
         (0x2c18, 0x1b3, 0x1183a4, 24576, Some(24576)),
         (0x2d98, 0x1b7, 0x1183a4, 8192, Some(8192)),
+        (0x2f06, 0x1b5, 0x1183a4, 8192, Some(8192)),
     ] {
         let boot = chip << 20 | 0xa1;
         let mut size_reads = 0;

@@ -113,8 +113,9 @@ same retail series cannot inherit the desktop firmware path.
 | Ada, RTX 40 | AD102/103/104/106/107 | Firmware | Open | Open | MiB register model and [NVENC object model](../drivers/gpu/nvidia/encode/rm.rs) |
 | Blackwell, RTX 50 | GB202/203/205/206/207 | Firmware | Open | Open | MiB register model, [RTX 5090 Linux shader test and offline GSP model](../tests/graphics/nvidia.md) |
 
-The [driver](../drivers/gpu/nvidia/identity.rs) lists 200 individual desktop
-and notebook IDs from the [PCI database](https://pci-ids.ucw.cz/read/PC/10de).
+The [driver](../drivers/gpu/nvidia/identity.rs) lists 215 individual desktop
+and notebook IDs from the [PCI database](https://pci-ids.ucw.cz/read/PC/10de). On 24 December
+2026 it was compared with the names in NVIDIA's open driver 595.112.07, from Turing on.
 With one matching function, `gpu=nvidia` checks the
 [chipset in BAR0](https://codebrowser.dev/linux/linux/drivers/gpu/drm/nouveau/nvkm/engine/device/base.c.html)
 before and after reading capacity. For example, desktop RTX 5090
