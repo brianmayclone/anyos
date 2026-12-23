@@ -623,6 +623,8 @@ pub(crate) fn clear_device_pages(pd: PhysAddr, start: u64, end: u64) -> bool {
 /// Caller holds PAGE_TABLE_LOCK, including for the preceding presence check
 /// when resolving a demand fault.
 fn map_page_locked(virt: VirtAddr, phys: PhysAddr, flags: u64) -> bool {
+    // The tables above a page without access must let mprotect open it later.
+    let tables = if flags & PTE_USER_NONE != 0 { PAGE_USER } else { flags & PAGE_USER };
     let pml4_ptr = RECURSIVE_PML4_BASE as *mut u64;
     let pml4i = virt.pml4_index();
     let pdpti = virt.pdpt_index();
@@ -633,11 +635,11 @@ fn map_page_locked(virt: VirtAddr, phys: PhysAddr, flags: u64) -> bool {
         // Ensure PDPT exists
         let pml4e = pml4_ptr.add(pml4i).read_volatile();
         if pml4e & PAGE_PRESENT == 0 {
-            if install_empty_table(pml4_ptr.add(pml4i), flags).is_none() {
+            if install_empty_table(pml4_ptr.add(pml4i), tables).is_none() {
                 return false;
             }
             asm!("invlpg [{}]", in(reg) recursive_pdpt_base(virt), options(nostack, preserves_flags));
-        } else if flags & PAGE_USER != 0 && pml4e & PAGE_USER == 0 {
+        } else if tables != 0 && pml4e & PAGE_USER == 0 {
             // Promote existing entry to user-accessible
             pml4_ptr.add(pml4i).write_volatile(pml4e | PAGE_USER);
         }
@@ -646,11 +648,11 @@ fn map_page_locked(virt: VirtAddr, phys: PhysAddr, flags: u64) -> bool {
         let pdpt_ptr = recursive_pdpt_base(virt) as *mut u64;
         let pdpte = pdpt_ptr.add(pdpti).read_volatile();
         if pdpte & PAGE_PRESENT == 0 {
-            if install_empty_table(pdpt_ptr.add(pdpti), flags).is_none() {
+            if install_empty_table(pdpt_ptr.add(pdpti), tables).is_none() {
                 return false;
             }
             asm!("invlpg [{}]", in(reg) recursive_pd_base(virt), options(nostack, preserves_flags));
-        } else if flags & PAGE_USER != 0 && pdpte & PAGE_USER == 0 {
+        } else if tables != 0 && pdpte & PAGE_USER == 0 {
             // Promote existing entry to user-accessible
             pdpt_ptr.add(pdpti).write_volatile(pdpte | PAGE_USER);
         }
@@ -659,11 +661,11 @@ fn map_page_locked(virt: VirtAddr, phys: PhysAddr, flags: u64) -> bool {
         let pd_ptr = recursive_pd_base(virt) as *mut u64;
         let pde = pd_ptr.add(pdi).read_volatile();
         if pde & PAGE_PRESENT == 0 {
-            if install_empty_table(pd_ptr.add(pdi), flags).is_none() {
+            if install_empty_table(pd_ptr.add(pdi), tables).is_none() {
                 return false;
             }
             asm!("invlpg [{}]", in(reg) recursive_pt_base(virt), options(nostack, preserves_flags));
-        } else if flags & PAGE_USER != 0 && pde & PAGE_USER == 0 {
+        } else if tables != 0 && pde & PAGE_USER == 0 {
             // Promote existing entry to user-accessible
             pd_ptr.add(pdi).write_volatile(pde | PAGE_USER);
         }

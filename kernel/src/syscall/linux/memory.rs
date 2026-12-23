@@ -1087,7 +1087,6 @@ pub(super) fn map_shm_object(
     if offset % 4096 != 0 || offset.saturating_add(size) > object.frames().len() as u64 * 4096 {
         return linux_err(EINVAL);
     }
-    if prot & (LINUX_PROT_READ | LINUX_PROT_WRITE) == 0 { return linux_err(EOPNOTSUPP); }
     let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return linux_err(EFAULT) };
     let placed = match place(addr, len, flags) {
         Ok(placed) => placed,
@@ -1112,7 +1111,10 @@ pub(super) fn map_shm_object(
         let Some(base) = region else { return linux_err(ENOMEM) };
         base
     };
-    let mut flags = 0x04 | virtual_mem::PTE_SHARED;
+    // Without any access the pages stay the object's until mprotect opens
+    // them. .NET reserves the memory for its code this way.
+    let access = if prot & 7 == 0 { virtual_mem::PTE_USER_NONE } else { 0x04 };
+    let mut flags = access | virtual_mem::PTE_SHARED;
     if !may_write { flags |= virtual_mem::PTE_SHARED_READONLY; }
     if prot & LINUX_PROT_WRITE != 0 { flags |= 0x02; }
     if prot & LINUX_PROT_EXEC == 0 { flags |= virtual_mem::page_nx_flag(); }

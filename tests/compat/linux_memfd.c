@@ -29,6 +29,13 @@ enum { cloexec = 1, allow_sealing = 2, noexec_seal = 8, seal_exec = 32, getfd = 
 #define CHECK(e) do { if (!(e)) { printf("MEMFD FAIL line=%d errno=%d\n", __LINE__, ERRNO); return 1; } } while (0)
 #define FAILED ((void *)-1)
 
+// Whether reading there ends a process with SIGSEGV.
+static int crashes(const volatile unsigned char *at) {
+    int child = fork(), result = 0;
+    if (!child) { (void)*at; _exit(0); }
+    return child > 0 && waitpid(child, &result, 0) == child && (result & 127) == 11;
+}
+
 static int check(void) {
     char name[251] = {0};
     for (int i = 0; i < 250; ++i) name[i] = 'x';
@@ -59,6 +66,31 @@ static int check(void) {
     CHECK(page != FAILED && *page == 'R' && !close(renderer));
     CHECK(mprotect(page, 4096, rw) == -1 && ERRNO == eacces);
     CHECK(!munmap(page, 4096));
+    // .NET reserves the memory for its code without any access. Later it opens
+    // pages of it, and writes the code through a second view.
+    int code = syscall(memfd_create_nr, "doublemapper", cloexec);
+    CHECK(code >= 0 && !ftruncate(code, 16384));
+    // Far from everything else, so that it gets page tables of its own.
+    unsigned long far_away = sizeof(long) == 8 ? 0x3a6a1f040000ul : 0x50000000ul;
+    unsigned char *closed = mmap((void *)far_away, 16384, 0, shared | 0x10, code, 0);
+    CHECK(closed == (void *)far_away);
+    CHECK(crashes(closed));
+    unsigned char *writer = mmap(0, 4096, rw, shared, code, 4096);
+    CHECK(writer != FAILED);
+    writer[0] = 0xc3; // ret
+    CHECK(!mprotect(closed + 4096, 4096, 5) && closed[4096] == 0xc3);
+    ((void (*)(void))(closed + 4096))();
+    CHECK(!mprotect(closed, 4096, rw) && !closed[0]);
+    closed[0] = 'N';
+    char seen = 0;
+    CHECK(pread(code, &seen, 1, 0) == 1 && seen == 'N');
+    CHECK(crashes(closed + 8192));
+    int reserved = fork(), result = -1;
+    CHECK(reserved >= 0);
+    if (!reserved) _exit(!mprotect(closed + 8192, 4096, rw) && (closed[8192] = 7) == 7 ? 0 : 1);
+    CHECK(waitpid(reserved, &result, 0) == reserved && !result);
+    CHECK(pread(code, &seen, 1, 8192) == 1 && seen == 7);
+    CHECK(!munmap(writer, 4096) && !munmap(closed, 16384) && !close(code));
     int plain = syscall(memfd_create_nr, "lxe", 0);
     CHECK(plain >= 0 && !fcntl(plain, getfd) && fcntl(plain, get) == seal);
     CHECK(fcntl(plain, add, grow) == -1 && ERRNO == eperm);
