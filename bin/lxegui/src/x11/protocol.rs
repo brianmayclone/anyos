@@ -2,6 +2,8 @@
 //! Wire primitives and bounded state for one little-endian X11 connection.
 #[path = "keyboard.rs"]
 mod keyboard;
+#[path = "xkb.rs"]
+pub(crate) mod xkb;
 #[path = "colors.rs"]
 mod colors;
 #[path = "tray.rs"]
@@ -85,12 +87,12 @@ const BAD_REGION: u8 = 180;
 pub(super) fn query_extension(seq: u16, b: &[u8], local: bool) -> Vec<u8> {
     use super::{glx, shared, xi};
     if b[0] == 99 && b.len() == 4 {
-        let mut names = b"\x03GLX\x07Present\x06XFIXES\x0cBIG-REQUESTS\x05RANDR\x0fXInputExtension\x17Generic Event Extension\x08XINERAMA".to_vec();
+        let mut names = b"\x03GLX\x07Present\x06XFIXES\x0cBIG-REQUESTS\x05RANDR\x0fXInputExtension\x17Generic Event Extension\x08XINERAMA\x09XKEYBOARD".to_vec();
         if local {
             names.extend_from_slice(b"\x04DRI3\x04SYNC");
         }
         let mut out = reply(seq, names.len());
-        out[1] = if local { 10 } else { 8 };
+        out[1] = if local { 11 } else { 9 };
         out[32..32 + names.len()].copy_from_slice(&names);
         return out;
     }
@@ -108,6 +110,7 @@ pub(super) fn query_extension(seq: u16, b: &[u8], local: bool) -> Vec<u8> {
         b"RANDR" => out[8..12].copy_from_slice(&[1, randr::OPCODE, randr::EVENT, randr::ERROR]),
         b"DRI3" if local => out[8..12].copy_from_slice(&[1, shared::DRI3, 0, 0]),
         b"SYNC" if local => out[8..12].copy_from_slice(&[1, shared::SYNC, shared::SYNC_EVENT, shared::SYNC_ERROR]),
+        b"XKEYBOARD" => out[8..12].copy_from_slice(&[1, xkb::OPCODE, xkb::EVENT, xkb::ERROR]),
         b"XINERAMA" => out[8..12].copy_from_slice(&[1, XINERAMA, 0, 0]),
         _ => {}
     }
@@ -900,6 +903,7 @@ pub(super) struct State {
     installed: Option<u32>,
     keys: [u8; 32],
     keyboard: Rc<RefCell<keyboard::Controls>>,
+    xkb: xkb::Client,
     pointer_control: Rc<RefCell<PointerControl>>,
     properties: BTreeMap<(u32, u32), Property>,
     settings_serial: u32,

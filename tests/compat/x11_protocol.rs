@@ -669,10 +669,10 @@ fn extended_property_frame_is_bounded_and_survives_fragmentation() {
     let answer = protocol::query_extension(7, &ext, false);
     assert_eq!(&answer[8..12], &[1, protocol::BIG_REQUESTS, 0, 0]);
     let names = protocol::query_extension(8, &req(99, 0, 4), false);
-    assert_eq!(names[1], 8);
+    assert_eq!(names[1], 9);
     assert_eq!(&names[51..70], b"\x0cBIG-REQUESTS\x05RANDR");
     assert_eq!(&names[70..110], b"\x0fXInputExtension\x17Generic Event Extension");
-    assert_eq!(&names[110..119], b"\x08XINERAMA");
+    assert_eq!(&names[110..129], b"\x08XINERAMA\x09XKEYBOARD");
 
     let count = 256 * 256;
     let size = 28 + count * 4;
@@ -2957,7 +2957,7 @@ mod buffers {
             assert_eq!(protocol::query_extension(1, &ext, true)[8..12], answer);
         }
         let names = protocol::query_extension(1, &req(99, 0, 4), true);
-        assert_eq!(names[1], 10);
+        assert_eq!(names[1], 11);
         assert_eq!(names.len(), 32 + id(&names, 4) as usize * 4);
     }
 }
@@ -3039,4 +3039,39 @@ fn fills_follow_the_stipple_that_java_draws_its_text_with() {
     tree.load_pattern(&gc);
     gc.fill(tree.get_mut(4).unwrap(), &all);
     assert_eq!(line(&tree), [7, 7, 7, 7]);
+}
+
+#[test]
+fn xkb_describes_the_core_keymap_and_reports_modifiers_before_keys() {
+    use protocol::xkb::{EVENT, OPCODE};
+    let mut state = State::default();
+    let mut ask = |state: &mut State, minor: u8, len: usize, set: &[(usize, u16)]| {
+        let mut b = req(OPCODE, minor, len);
+        if minor != 0 { put16(&mut b, 4, 0x100); }
+        set.iter().for_each(|&(at, v)| put16(&mut b, at, v));
+        state.xkb_request(9, &b)
+    };
+    let used = ask(&mut state, 0, 8, &[(4, 1)]).unwrap();
+    assert_eq!((used[0], used[1], word(&used, 8)), (1, 1, 1));
+    // Symbols of the key A only, then its modifier map entry for Shift.
+    let map = ask(&mut state, 8, 28, &[(8, 2 | 4), (12, 38 | 1 << 8), (22, 50 | 1 << 8)]).unwrap();
+    assert_eq!(map.len(), 32 + 4 * id(&map, 4) as usize);
+    assert_eq!((word(&map, 18), map[33]), (2, 1));
+    assert_eq!(&map[40..48], &[2, 0, 0, 0, 1, 2, 2, 0]);
+    assert_eq!((id(&map, 48), id(&map, 52)), (0x61, 0x41));
+    assert_eq!(&map[56..58], &[50, 1]);
+    // A range past the last key, a missing device and a short request.
+    assert_eq!(ask(&mut state, 8, 28, &[(8, 2), (12, 250 | 9 << 8)]).unwrap()[..2], [0, 2]);
+    assert_eq!(ask(&mut state, 4, 8, &[(4, 77)]).unwrap()[1], protocol::xkb::ERROR);
+    assert_eq!(ask(&mut state, 8, 8, &[]).unwrap()[1], 16);
+    // Nobody hears of modifiers before selecting StateNotify.
+    assert!(state.xkb_state(1, 5, 1).is_none());
+    assert!(ask(&mut state, 1, 16, &[(6, 4), (10, 4)]).is_none());
+    let event = state.xkb_state(1, 5, 1).unwrap();
+    assert_eq!((event[0], event[1], event[9], event[10]), (EVENT, 2, 1, 1));
+    assert!(state.xkb_state(2, 6, 1).is_none());
+    assert_eq!(state.xkb_state(3, 7, 0).unwrap()[9], 0);
+    // Reading the state restarts the comparison.
+    ask(&mut state, 4, 8, &[]).unwrap();
+    assert!(state.xkb_state(4, 8, 0).is_some());
 }

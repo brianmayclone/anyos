@@ -32,6 +32,14 @@ impl Default for Controls {
 }
 
 impl Controls {
+    pub(super) fn global(&self) -> bool {
+        self.global
+    }
+
+    pub(super) fn keys(&self) -> &[u8; 32] {
+        &self.repeat
+    }
+
     pub(super) fn repeats(&self, key: u8) -> bool {
         self.global && self.repeat[usize::from(key / 8)] & (1 << (key % 8)) != 0
     }

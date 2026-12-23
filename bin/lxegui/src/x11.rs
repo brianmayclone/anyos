@@ -739,6 +739,11 @@ impl Display {
                     } else {
                         (root.0 - self.pointer.0, root.1 - self.pointer.1)
                     };
+                    if kind < 4 {
+                        if let Some(e) = self.state.xkb_state(seq, now, state) {
+                            send(fd, &e)?;
+                        }
+                    }
                     if let Some(e) = self.xi.raw(seq, now, kind, detail, delta) {
                         send(fd, &e)?;
                     }
@@ -1992,6 +1997,11 @@ impl Display {
                 let seq = SEQUENCE.load(Ordering::Relaxed);
                 let result = self.xi.request(seq, b, &self.tree, self.pointer, self.state.modifiers(), self.focus.map_or(ROOT, |f| f.0));
                 if let Some(out) = result {
+                    send(fd, &out)?;
+                }
+            }
+            protocol::xkb::OPCODE => {
+                if let Some(out) = self.state.xkb_request(SEQUENCE.load(Ordering::Relaxed), b) {
                     send(fd, &out)?;
                 }
             }
