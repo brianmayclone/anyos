@@ -7,6 +7,7 @@ use anyos_std::icons;
 use anyos_std::process;
 use anyos_std::String;
 use anyos_std::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 use libconf_schema::{default_string, manifest, RegistryScope, ServiceSchema};
 
 use libanyui_client as ui;
@@ -240,15 +241,14 @@ fn location_name_for_path(path: &str) -> String {
 // ============================================================================
 
 struct FileEntry {
-    name: [u8; 56],
-    name_len: usize,
+    name: String,
     entry_type: u8,
     size: u32,
 }
 
 impl FileEntry {
     fn name_str(&self) -> &str {
-        core::str::from_utf8(&self.name[..self.name_len]).unwrap_or("???")
+        &self.name
     }
 
     fn is_app_bundle(&self) -> bool {
@@ -382,38 +382,36 @@ fn read_directory(path: &str) -> Vec<FileEntry> {
     read_entries(path).unwrap_or_default()
 }
 
+/// Everything in a folder, whatever the number and length of the names.
 fn read_entries(path: &str) -> Option<Vec<FileEntry>> {
-    let mut buf = [0u8; 256 * 64];
-    let count = fs::readdir(path, &mut buf);
-    if count as usize > buf.len() / 64 {
-        return None;
-    }
-
-    let mut entries = Vec::new();
-    for i in 0..count as usize {
-        let off = i * 64;
-        let entry_type = buf[off];
-        let name_len = buf[off + 1] as usize;
-        let size = u32::from_le_bytes([buf[off + 4], buf[off + 5], buf[off + 6], buf[off + 7]]);
-        let mut name = [0u8; 56];
-        let copy_len = name_len.min(55);
-        name[..copy_len].copy_from_slice(&buf[off + 8..off + 8 + copy_len]);
-        entries.push(FileEntry {
-            name,
-            name_len: copy_len,
-            entry_type,
-            size,
-        });
-    }
-
-    entries.sort_by(|a, b| {
-        if a.entry_type != b.entry_type {
-            return a.entry_type.cmp(&b.entry_type).reverse();
-        }
-        a.name[..a.name_len].cmp(&b.name[..b.name_len])
-    });
-
+    let hidden = shows_hidden();
+    let mut entries: Vec<FileEntry> = fs::read_dir(path)
+        .ok()?
+        .filter(|entry| hidden || !entry.name.starts_with('.'))
+        .map(|entry| FileEntry { name: entry.name, entry_type: entry.file_type, size: entry.size })
+        .collect();
+    entries.sort_by(|a, b| b.entry_type.cmp(&a.entry_type).then_with(|| a.name.cmp(&b.name)));
     Some(entries)
+}
+
+const MENU_HIDDEN: u32 = 33;
+static SHOW_HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// Names that start with a dot are settings of programs. The menu "View" shows them.
+fn shows_hidden() -> bool {
+    SHOW_HIDDEN.load(Ordering::Relaxed)
+}
+
+fn hidden_flags() -> u32 {
+    if shows_hidden() { ui::MENU_FLAG_CHECKED } else { 0 }
+}
+
+fn toggle_hidden(menu: &ui::MenuBar) {
+    let show = !shows_hidden();
+    SHOW_HIDDEN.store(show, Ordering::Relaxed);
+    menu.update_item(MENU_HIDDEN, hidden_flags());
+    let _ = finder_schema().write_bool("config/show_hidden", show);
+    refresh_current();
 }
 
 // ============================================================================
@@ -623,49 +621,6 @@ fn move_to_trash_single(source_path: &str) -> bool {
     }
     save_trash_info(&trash_dir, &info);
     true
-}
-
-// ============================================================================
-// Recursive file copy
-// ============================================================================
-
-/// Count files recursively in a path (file=1, dir=recurse).
-#[allow(dead_code)]
-fn count_files_recursive(path: &str) -> u32 {
-    let mut stat_buf = [0u32; 7];
-    if fs::stat(path, &mut stat_buf) != 0 {
-        return 0;
-    }
-    if stat_buf[0] != TYPE_DIR as u32 {
-        return 1;
-    } // single file
-
-    let mut buf = [0u8; 256 * 64];
-    let count = fs::readdir(path, &mut buf);
-    if count == u32::MAX {
-        return 0;
-    }
-
-    let mut total = 0u32;
-    for i in 0..count as usize {
-        let off = i * 64;
-        let entry_type = buf[off];
-        let name_len = buf[off + 1] as usize;
-        let name_bytes = &buf[off + 8..off + 8 + name_len.min(55)];
-        let name = match core::str::from_utf8(name_bytes) {
-            Ok(n) => n,
-            Err(_) => continue,
-        };
-        if name == "." || name == ".." {
-            continue;
-        }
-        if entry_type == TYPE_DIR {
-            total += count_files_recursive(&build_full_path(path, name));
-        } else {
-            total += 1;
-        }
-    }
-    total
 }
 
 /// Get the selected file indices (from grid multi-selection or icon view).
@@ -1856,37 +1811,17 @@ fn count_dir_contents_inner(path: &str, max_depth: u32) -> (u32, u64) {
         return (0, 0);
     }
 
-    let mut buf = [0u8; 256 * 64];
-    let count = fs::readdir(path, &mut buf);
-    if count == u32::MAX {
-        return (0, 0);
-    }
-
+    let Ok(entries) = fs::read_dir(path) else { return (0, 0) };
     let mut files = 0u32;
     let mut bytes = 0u64;
-
-    for i in 0..count as usize {
-        let off = i * 64;
-        let entry_type = buf[off];
-        let name_len = buf[off + 1] as usize;
-        let size = u32::from_le_bytes([buf[off + 4], buf[off + 5], buf[off + 6], buf[off + 7]]);
-        let name = &buf[off + 8..off + 8 + name_len.min(55)];
-
-        // Skip . and ..
-        if name == b"." || name == b".." {
-            continue;
-        }
-
-        if entry_type == TYPE_DIR {
-            if let Ok(name_str) = core::str::from_utf8(name) {
-                let child = build_full_path(path, name_str);
-                let (cf, cb) = count_dir_contents_inner(&child, max_depth - 1);
-                files += cf;
-                bytes += cb;
-            }
+    for entry in entries.filter(|entry| entry.name != "." && entry.name != "..") {
+        if entry.file_type == TYPE_DIR {
+            let (cf, cb) = count_dir_contents_inner(&build_full_path(path, &entry.name), max_depth - 1);
+            files += cf;
+            bytes += cb;
         } else {
             files += 1;
-            bytes += size as u64;
+            bytes += entry.size as u64;
         }
     }
 
@@ -3037,6 +2972,7 @@ fn main() {
 
     // Load sidebar locations from config
     let locations = load_locations();
+    SHOW_HIDDEN.store(finder_schema().read_bool("config/show_hidden").unwrap_or(false), Ordering::Relaxed);
 
     // ── Window ───────────────────────────────────────────────────────────
     let win = ui::Window::new(i18n::t("Finder"), -1, -1, 884, 552);
@@ -3557,10 +3493,12 @@ fn main() {
         .item(30, i18n::t("List"), 0)
         .item(31, i18n::t("Icons"), 0)
         .item(32, i18n::t("Compact view"), 0)
+        .separator()
+        .item(MENU_HIDDEN, i18n::t("Show Hidden Files"), hidden_flags())
         .end_menu();
     let menu_data = mb.build();
-    let menu = ui::MenuBar::set(win.id(), menu_data);
-    menu.on_item(|e| match e.item_id {
+    let menu: &'static ui::MenuBar = anyos_std::Box::leak(anyos_std::Box::new(ui::MenuBar::set(win.id(), menu_data)));
+    menu.on_item(move |e| match e.item_id {
         2 => ui::quit(),
         10 => cut_selected(),
         11 => copy_selected(),
@@ -3579,6 +3517,7 @@ fn main() {
         30 => set_view_mode(VIEW_LIST),
         31 => set_view_mode(VIEW_ICONS),
         32 => set_view_mode(VIEW_COMPACT),
+        MENU_HIDDEN => toggle_hidden(menu),
         15 => transfer_to(false),
         16 => transfer_to(true),
         17 => pin_selection(),
