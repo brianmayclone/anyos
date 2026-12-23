@@ -2,62 +2,46 @@
 
 use anyos_std::{debug::DebugRegs, format, String, Vec};
 
-const GENERAL: [&str; 17] = [
-    "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13",
-    "r14", "r15", "rip",
-];
-
-/// Description of the registers for GDB.
-pub fn description() -> String {
-    let mut x = String::from(
-        "<?xml version=\"1.0\"?><!DOCTYPE target SYSTEM \"gdb-target.dtd\"><target>\
-         <architecture>i386:x86-64</architecture><osabi>GNU/Linux</osabi>\
-         <feature name=\"org.gnu.gdb.i386.core\">",
-    );
-    let mut reg = |name: &str, bits: u32, kind: &str| {
-        x.push_str(&format!("<reg name=\"{}\" bitsize=\"{}\" type=\"{}\"/>", name, bits, kind));
-    };
-    for name in GENERAL {
-        let kind = match name {
-            "rip" => "code_ptr",
-            "rsp" | "rbp" => "data_ptr",
-            _ => "int64",
-        };
-        reg(name, 64, kind);
-    }
-    for name in ["eflags", "cs", "ss", "ds", "es", "fs", "gs"] {
-        reg(name, 32, "int32");
-    }
-    for i in 0..8 {
-        reg(&format!("st{}", i), 80, "i387_ext");
-    }
-    for name in ["fctrl", "fstat", "ftag", "fiseg", "fioff", "foseg", "fooff", "fop"] {
-        reg(name, 32, "int");
-    }
-    x.push_str(
-        "</feature><feature name=\"org.gnu.gdb.i386.sse\">\
-         <vector id=\"v4f\" type=\"ieee_single\" count=\"4\"/><vector id=\"v2d\" type=\"ieee_double\" count=\"2\"/>\
-         <vector id=\"v16i8\" type=\"int8\" count=\"16\"/><vector id=\"v8i16\" type=\"int16\" count=\"8\"/>\
-         <vector id=\"v4i32\" type=\"int32\" count=\"4\"/><vector id=\"v2i64\" type=\"int64\" count=\"2\"/>\
-         <union id=\"vec128\"><field name=\"v4_float\" type=\"v4f\"/><field name=\"v2_double\" type=\"v2d\"/>\
-         <field name=\"v16_int8\" type=\"v16i8\"/><field name=\"v8_int16\" type=\"v8i16\"/>\
-         <field name=\"v4_int32\" type=\"v4i32\"/><field name=\"v2_int64\" type=\"v2i64\"/>\
-         <field name=\"uint128\" type=\"uint128\"/></union>",
-    );
-    let mut reg = |name: &str, bits: u32, kind: &str| {
-        x.push_str(&format!("<reg name=\"{}\" bitsize=\"{}\" type=\"{}\"/>", name, bits, kind));
-    };
-    for i in 0..16 {
-        reg(&format!("xmm{}", i), 128, "vec128");
-    }
-    reg("mxcsr", 32, "int");
-    x.push_str(
-        "</feature><feature name=\"org.gnu.gdb.i386.linux\"><reg name=\"orig_rax\" bitsize=\"64\" type=\"int\"/></feature>\
-         <feature name=\"org.gnu.gdb.i386.segments\"><reg name=\"fs_base\" bitsize=\"64\" type=\"int\"/>\
-         <reg name=\"gs_base\" bitsize=\"64\" type=\"int\"/></feature></target>",
-    );
-    x
+/// Where a register is kept.
+#[derive(Clone, Copy)]
+enum Place {
+    /// Index into `general`.
+    General(usize),
+    CodeSegment,
+    StackSegment,
+    /// Position and size in the FXSAVE area.
+    Float(usize, usize),
+    /// Which of the x87 registers are in use.
+    Tag,
+    ThreadBase,
+    OtherBase,
+    /// Of no meaning to a program.
+    Fixed(u64),
 }
+
+struct Register {
+    name: String,
+    bytes: usize,
+    kind: &'static str,
+    place: Place,
+}
+
+/// The registers of 64-bit or 32-bit programs.
+pub struct Registers {
+    list: Vec<Register>,
+    pub description: String,
+}
+
+/// GDB counts the first eight in the order of the processor for 32-bit
+/// programs, and in its own order for 64-bit ones.
+const WIDE: [&str; 18] = [
+    "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13",
+    "r14", "r15", "rip", "eflags",
+];
+const NARROW: [(&str, usize); 10] = [
+    ("eax", 0), ("ecx", 2), ("edx", 3), ("ebx", 1), ("esp", 7), ("ebp", 6), ("esi", 4), ("edi", 5),
+    ("eip", 16), ("eflags", 17),
+];
 
 fn general(r: &mut DebugRegs) -> [&mut u64; 18] {
     [
@@ -67,70 +51,146 @@ fn general(r: &mut DebugRegs) -> [&mut u64; 18] {
     ]
 }
 
-/// Every register as its bytes, in the order of `description`.
-pub fn all(mut regs: DebugRegs, fpu: &[u8; 512]) -> Vec<Vec<u8>> {
-    let half = |at: usize| u16::from_le_bytes([fpu[at], fpu[at + 1]]) as u32;
-    let word = |at: usize| u32::from_le_bytes([fpu[at], fpu[at + 1], fpu[at + 2], fpu[at + 3]]);
-    let mut out: Vec<Vec<u8>> = general(&mut regs).iter().map(|r| r.to_le_bytes().to_vec()).collect();
-    out[17].truncate(4);
-    for selector in [regs.cs, regs.ss, 0, 0, 0, 0] {
-        out.push((selector as u32).to_le_bytes().to_vec());
-    }
-    for i in 0..8 {
-        out.push(fpu[32 + 16 * i..42 + 16 * i].to_vec());
-    }
-    // FXSAVE keeps one bit for each register in use, GDB wants two.
-    let tag = (0..8).filter(|i| fpu[4] & 1 << i == 0).fold(0, |tag, i| tag | 3 << (2 * i));
-    for value in [half(0), half(2), tag, half(12), word(8), half(20), word(16), half(6)] {
-        out.push(value.to_le_bytes().to_vec());
-    }
-    for i in 0..16 {
-        out.push(fpu[160 + 16 * i..176 + 16 * i].to_vec());
-    }
-    out.push(word(24).to_le_bytes().to_vec());
-    // No system call is waiting to be restarted.
-    out.push(u64::MAX.to_le_bytes().to_vec());
-    out.push(regs.fs_base.to_le_bytes().to_vec());
-    out.push(regs.gs_base.to_le_bytes().to_vec());
-    out
+/// Whether a thread with these registers runs 64-bit code.
+pub fn is_wide(regs: &DebugRegs) -> bool {
+    const USER_CODE_32: u64 = 0x1b;
+    regs.cs != USER_CODE_32
 }
 
-/// Set register `number`. False if it cannot be changed.
-pub fn set(regs: &mut DebugRegs, fpu: &mut [u8; 512], number: usize, data: &[u8]) -> bool {
-    let mut put = |at: usize, size: usize| {
-        fpu[at..at + size].copy_from_slice(&data[..size]);
+impl Registers {
+    pub fn new(wide: bool) -> Self {
+        let mut list = Vec::new();
+        let mut add = |name: &str, bytes: usize, kind: &'static str, place: Place| {
+            list.push(Register { name: String::from(name), bytes, kind, place });
+        };
+        let mut core = |name: &str, index: usize, size: usize| {
+            let (size, kind) = match name {
+                "eflags" => (4, "int32"),
+                "rip" | "eip" => (size, "code_ptr"),
+                "rsp" | "rbp" | "esp" | "ebp" => (size, "data_ptr"),
+                _ => (size, if size == 8 { "int64" } else { "int32" }),
+            };
+            add(name, size, kind, Place::General(index));
+        };
+        if wide {
+            WIDE.iter().enumerate().for_each(|(i, name)| core(name, i, 8));
+        } else {
+            NARROW.iter().for_each(|(name, i)| core(name, *i, 4));
+        }
+        add("cs", 4, "int32", Place::CodeSegment);
+        add("ss", 4, "int32", Place::StackSegment);
+        for name in ["ds", "es", "fs", "gs"] {
+            add(name, 4, "int32", Place::Fixed(0));
+        }
+        for i in 0..8 {
+            add(&format!("st{}", i), 10, "i387_ext", Place::Float(32 + 16 * i, 10));
+        }
+        add("fctrl", 4, "int", Place::Float(0, 2));
+        add("fstat", 4, "int", Place::Float(2, 2));
+        add("ftag", 4, "int", Place::Tag);
+        for (name, at, size) in [("fiseg", 12, 2), ("fioff", 8, 4), ("foseg", 20, 2), ("fooff", 16, 4), ("fop", 6, 2)] {
+            add(name, 4, "int", Place::Float(at, size));
+        }
+        let sse = list.len();
+        let mut add = |name: &str, bytes: usize, kind: &'static str, place: Place| {
+            list.push(Register { name: String::from(name), bytes, kind, place });
+        };
+        for i in 0..if wide { 16 } else { 8 } {
+            add(&format!("xmm{}", i), 16, "vec128", Place::Float(160 + 16 * i, 16));
+        }
+        add("mxcsr", 4, "int", Place::Float(24, 4));
+        // No system call is waiting to be restarted.
+        let (origin, size) = if wide { ("orig_rax", 8) } else { ("orig_eax", 4) };
+        add(origin, size, "int", Place::Fixed(u64::MAX));
+        if wide {
+            add("fs_base", 8, "int", Place::ThreadBase);
+            add("gs_base", 8, "int", Place::OtherBase);
+        }
+        let description = describe(&list, sse, wide);
+        Self { list, description }
+    }
+
+    /// Every register as its bytes, in the order of the description.
+    pub fn all(&self, mut regs: DebugRegs, fpu: &[u8; 512]) -> Vec<Vec<u8>> {
+        self.list.iter().map(|r| {
+            let mut out = [0; 16];
+            let mut put = |value: u64| out[..8].copy_from_slice(&value.to_le_bytes());
+            match r.place {
+                Place::General(i) => put(*general(&mut regs)[i]),
+                Place::CodeSegment => put(regs.cs),
+                Place::StackSegment => put(regs.ss),
+                Place::ThreadBase => put(regs.fs_base),
+                Place::OtherBase => put(regs.gs_base),
+                Place::Fixed(value) => put(value),
+                // FXSAVE keeps one bit for each register in use, GDB wants two.
+                Place::Tag => put((0..8).filter(|i| fpu[4] & 1 << i == 0).fold(0, |tag, i| tag | 3 << (2 * i))),
+                Place::Float(at, size) => out[..size].copy_from_slice(&fpu[at..at + size]),
+            }
+            out[..r.bytes].to_vec()
+        }).collect()
+    }
+
+    /// Set register `number`. False if it cannot be changed.
+    pub fn set(&self, regs: &mut DebugRegs, fpu: &mut [u8; 512], number: usize, data: &[u8]) -> bool {
+        let Some(r) = self.list.get(number).filter(|r| r.bytes == data.len()) else { return false };
+        match r.place {
+            Place::General(i) => {
+                let mut value = [0; 8];
+                value[..data.len()].copy_from_slice(data);
+                *general(regs)[i] = u64::from_le_bytes(value);
+            }
+            Place::Tag => {
+                let tag = u16::from_le_bytes([data[0], data[1]]);
+                fpu[4] = (0..8).filter(|i| tag >> (2 * i) & 3 != 3).fold(0, |tag, i| tag | 1 << i);
+            }
+            // Segments, the last x87 instruction and the interrupted system
+            // call do not matter to a program. GDB writes them back unchanged.
+            Place::Float(6..=23, _) => {}
+            Place::Float(at, size) => fpu[at..at + size].copy_from_slice(&data[..size]),
+            _ => {}
+        }
         true
-    };
-    match (number, data.len()) {
-        (0..=16, 8) | (17, 4) => {
-            let mut value = [0; 8];
-            value[..data.len()].copy_from_slice(data);
-            *general(regs)[number] = u64::from_le_bytes(value);
-            true
-        }
-        (24..=31, 10) => put(32 + 16 * (number - 24), 10),
-        (32, 4) => put(0, 2),
-        (33, 4) => put(2, 2),
-        (34, 4) => {
-            let tag = u16::from_le_bytes([data[0], data[1]]);
-            fpu[4] = (0..8).filter(|i| tag >> (2 * i) & 3 != 3).fold(0, |tag, i| tag | 1 << i);
-            true
-        }
-        (40..=55, 16) => put(160 + 16 * (number - 40), 16),
-        (56, 4) => put(24, 4),
-        // Segments, the last x87 instruction and the interrupted system call
-        // do not matter to a program. GDB writes them back unchanged.
-        (18..=23 | 35..=39 | 57..=59, _) => true,
-        _ => false,
+    }
+
+    /// Set all registers from a `G` packet.
+    pub fn set_all(&self, regs: &mut DebugRegs, fpu: &mut [u8; 512], mut data: &[u8]) -> bool {
+        self.list.iter().enumerate().all(|(i, r)| {
+            let Some((value, rest)) = data.split_at_checked(r.bytes) else { return false };
+            data = rest;
+            self.set(regs, fpu, i, value)
+        })
     }
 }
 
-/// Set all registers from a `G` packet.
-pub fn set_all(regs: &mut DebugRegs, fpu: &mut [u8; 512], mut data: &[u8]) -> bool {
-    let sizes = all(*regs, fpu);
-    sizes.iter().enumerate().all(|(i, old)| {
-        let Some((value, rest)) = data.split_at_checked(old.len()) else { return false };
-        data = rest;
-        set(regs, fpu, i, value)
-    })
+/// Description of the registers for GDB. Those from `sse` to `mxcsr` and the
+/// ones behind it belong to features of their own.
+fn describe(list: &[Register], sse: usize, wide: bool) -> String {
+    let mut x = format!(
+        "<?xml version=\"1.0\"?><!DOCTYPE target SYSTEM \"gdb-target.dtd\"><target>\
+         <architecture>{}</architecture><osabi>GNU/Linux</osabi>\
+         <feature name=\"org.gnu.gdb.i386.core\">",
+        if wide { "i386:x86-64" } else { "i386" }
+    );
+    for (i, r) in list.iter().enumerate() {
+        if i == sse {
+            x.push_str(
+                "</feature><feature name=\"org.gnu.gdb.i386.sse\">\
+                 <vector id=\"v4f\" type=\"ieee_single\" count=\"4\"/><vector id=\"v2d\" type=\"ieee_double\" count=\"2\"/>\
+                 <vector id=\"v16i8\" type=\"int8\" count=\"16\"/><vector id=\"v8i16\" type=\"int16\" count=\"8\"/>\
+                 <vector id=\"v4i32\" type=\"int32\" count=\"4\"/><vector id=\"v2i64\" type=\"int64\" count=\"2\"/>\
+                 <union id=\"vec128\"><field name=\"v4_float\" type=\"v4f\"/><field name=\"v2_double\" type=\"v2d\"/>\
+                 <field name=\"v16_int8\" type=\"v16i8\"/><field name=\"v8_int16\" type=\"v8i16\"/>\
+                 <field name=\"v4_int32\" type=\"v4i32\"/><field name=\"v2_int64\" type=\"v2i64\"/>\
+                 <field name=\"uint128\" type=\"uint128\"/></union>",
+            );
+        }
+        match r.name.as_str() {
+            "orig_rax" | "orig_eax" => x.push_str("</feature><feature name=\"org.gnu.gdb.i386.linux\">"),
+            "fs_base" => x.push_str("</feature><feature name=\"org.gnu.gdb.i386.segments\">"),
+            _ => {}
+        }
+        x.push_str(&format!("<reg name=\"{}\" bitsize=\"{}\" type=\"{}\"/>", r.name, r.bytes * 8, r.kind));
+    }
+    x.push_str("</feature></target>");
+    x
 }

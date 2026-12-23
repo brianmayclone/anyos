@@ -44,7 +44,7 @@ was not operated for this list.
 | Debugger | Breakpoints with conditions, stepping, pause, restart | works | C, C++ and Rust in LXE. Breakpoints belong to a project and are kept |
 | Debugger | Call stack, threads, variables, change values, watches | works | strings and lists of C++ and Rust are readable |
 | Debugger | Registers, instructions, memory, GDB console | works | |
-| Debugger | 32-bit programs | missing | `dbgserver` describes only the 64-bit registers |
+| Debugger | 32-bit programs | works | tested with GDB through `dbgserver`, not from the window of anyCode |
 | Debugger | Attach to a running program of the project, value under the pointer | works | detaching lets the program run on |
 | Debugger | Crash dumps | missing | |
 | Debugger | Native anyOS programs | missing | `dbgserver` starts them, anyCode does not offer it |

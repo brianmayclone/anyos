@@ -3,7 +3,7 @@
 use crate::{
     hex,
     link::{Input, Link},
-    registers,
+    registers::{self, Registers},
     target::Target,
     unhex,
 };
@@ -34,7 +34,7 @@ struct Server {
     /// The current thread stands at a fault of its own.
     fault: bool,
     auxv: Vec<u8>,
-    description: String,
+    registers: Registers,
 }
 
 enum Next {
@@ -63,7 +63,7 @@ pub fn run(link: Link, target: Target) -> u32 {
         reason: String::new(),
         fault: false,
         auxv: Vec::new(),
-        description: registers::description(),
+        registers: Registers::new(true),
     };
     // The first stop, of the start or of `attach`.
     for _ in 0..100 {
@@ -72,7 +72,11 @@ pub fn run(link: Link, target: Target) -> u32 {
             break;
         }
     }
-    s.auxv = s.target.auxv();
+    let wide = s.target.registers(leader).is_none_or(|(regs, _)| registers::is_wide(&regs));
+    if !wide {
+        s.registers = Registers::new(false);
+    }
+    s.auxv = s.target.auxv(wide);
     loop {
         match s.link.next() {
             Input::Packet(p) => {
@@ -133,7 +137,7 @@ impl Server {
             }
             b'g' | b'p' => {
                 let Some((regs, fpu)) = self.target.registers(self.general) else { return self.ok(false) };
-                let all = registers::all(regs, &fpu);
+                let all = self.registers.all(regs, &fpu);
                 let mut out = String::new();
                 if command == b'g' {
                     all.iter().for_each(|r| hex(r, &mut out));
@@ -147,13 +151,13 @@ impl Server {
             }
             b'G' => {
                 let data = unhex(rest.as_bytes()).unwrap_or_default();
-                let ok = self.change(|r, f| registers::set_all(r, f, &data));
+                let ok = self.change(|r, f| self.registers.set_all(r, f, &data));
                 return self.ok(ok);
             }
             b'P' => {
                 let ok = rest.split_once('=').is_some_and(|(n, value)| {
                     let (Some(n), Some(data)) = (number(n), unhex(value.as_bytes())) else { return false };
-                    self.change(|r, f| registers::set(r, f, n as usize, &data))
+                    self.change(|r, f| self.registers.set(r, f, n as usize, &data))
                 });
                 return self.ok(ok);
             }
@@ -266,7 +270,7 @@ impl Server {
             String::from(if self.target.attached { "1" } else { "0" })
         } else if let Some(range) = q.strip_prefix("Xfer:features:read:target.xml:") {
             // Contains none of the characters that need an escape.
-            slice(self.description.as_bytes(), range)
+            slice(self.registers.description.as_bytes(), range)
         } else if let Some(range) = q.strip_prefix("Xfer:auxv:read::") {
             return self.send_binary(range);
         } else if q.starts_with("Symbol") {
