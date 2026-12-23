@@ -153,9 +153,18 @@ void mainCRTStartup(void) {
     *data = 42;
     if (VirtualAllocEx(0, NULL, 4096, 0x3000, 4) || GetLastError() != 6 ||
         VirtualAllocEx(37, NULL, 4096, 0x3000, 4) || GetLastError() != 6 ||
-        VirtualAllocEx(~(H)0, NULL, 4096, 0x3000, 0x40) || GetLastError() != 50 ||
         *data != 42 || !VirtualFree(data, 0, 0x8000))
         ExitProcess(73);
+    volatile U *runnable = VirtualAllocEx(~(H)0, NULL, 4096, 0x3000, 0x40);
+#ifdef _WIN64
+    Info executable;
+    if (!runnable || VirtualQuery(runnable, &executable, sizeof executable) != sizeof executable ||
+        executable.protection != 0x40 || !VirtualFree(runnable, 0, 0x8000))
+        ExitProcess(79);
+#else
+    // Win32 programs get data pages only.
+    if (runnable || GetLastError() != 50) ExitProcess(79);
+#endif
     volatile U *alloc = VirtualAlloc(NULL, 65536, 0x2000, 1);
     Info info;
     if (!alloc || ((H)alloc & 65535) ||
