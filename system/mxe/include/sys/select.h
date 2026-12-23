@@ -6,6 +6,9 @@
 #include <sys/_timespec.h>
 #include <sys/_timeval.h>
 #define FD_SETSIZE 1024
+#define NFDBITS 32
+#define NBBY 8
+typedef __int32_t fd_mask;
 typedef struct { __int32_t fds_bits[32]; } fd_set;
 #define FD_SET(n, p) ((p)->fds_bits[(n) / 32] |= (__int32_t)(1U << ((n) % 32)))
 #define FD_CLR(n, p) ((p)->fds_bits[(n) / 32] &= ~(__int32_t)(1U << ((n) % 32)))

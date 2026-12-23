@@ -3,11 +3,13 @@
 //! hold the ones where constants or structures differ.
 pub mod errno;
 pub mod fs;
+pub mod image;
 pub mod kqueue;
 pub mod locale;
 pub mod mach;
 pub mod misc;
 pub mod net;
+pub mod port;
 pub mod proc;
 pub mod pthread;
 pub mod signal;

@@ -201,6 +201,9 @@ pub extern "C" fn pthread_self() -> *mut Thread {
 pub extern "C" fn pthread_equal(a: *mut Thread, b: *mut Thread) -> c_int {
     (a == b) as c_int
 }
+pub extern "C" fn main_thread() -> u64 {
+    MAIN.load(Acquire)
+}
 pub extern "C" fn pthread_main_np() -> c_int {
     (current() as u64 == MAIN.load(Acquire)) as c_int
 }

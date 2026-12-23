@@ -43,7 +43,7 @@ def main():
     cli = parser()
     cli.add_argument("--host", type=Path, required=True, help="mxe-host executable")
     cli.add_argument("--tests", type=Path, required=True, help="output directory of tests/mxe/build.sh")
-    cli.add_argument("--root", type=Path, help="libraries built by system/mxe/libraries.py: also run the C++, Objective-C, libdispatch and signal tests")
+    cli.add_argument("--root", type=Path, help="libraries built by system/mxe/libraries.py: also run the C++, Objective-C, libdispatch, Foundation and signal tests")
     cli.add_argument("--base", type=Path, default=ROOT / "current", help="published LXE baseline")
     cli.add_argument("--program", action="append", default=[], metavar="NAME=FILE")
     cli.add_argument("--command", type=Path, help="mxe command of anyOS: also run programs as an own process type")
@@ -59,14 +59,14 @@ def main():
     files += [(Path(path).resolve(strict=True), f"{GUEST}/{name}") for name, path in programs.items()]
     libraries = []
     if args.root:
-        libraries = [(p.resolve(strict=True), str(p.relative_to(args.root))) for p in sorted(args.root.rglob("*.dylib"))]
+        libraries = [(p.resolve(strict=True), str(p.relative_to(args.root))) for p in sorted(args.root.rglob("*")) if p.is_file()]
         check(libraries, "no libraries in --root")
         files += [(path, f"{GUEST}/root/{name}") for path, name in libraries]
-        files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("cxx", "libcxx-test.dylib", "objc", "dispatch", "signals")]
+        files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("cxx", "libcxx-test.dylib", "objc", "dispatch", "foundation", "signals")]
     if args.command:
         files += [(path, f"/System/mxe/root/{name}") for path, name in libraries]
         if libraries:
-            files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("cxx", "libcxx-test.dylib", "objc", "dispatch", "signals")]
+            files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("cxx", "libcxx-test.dylib", "objc", "dispatch", "foundation", "signals")]
         files += [(args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"),
                   (args.command.resolve(strict=True), "/System/bin/mxe")]
         files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("abi-chained", "access")]
@@ -80,6 +80,7 @@ def main():
                    ("mac objc | grep -i -e checks -e fail", "objc: 47 checks, 0 failures"),
                    ("mac objc unknown 2>&1 | grep -o 'undefinedOne.: unrecognized selector'", "undefinedOne]: unrecognized selector"),
                    ("mac dispatch | grep -i -e checks -e fail", "dispatch: 44 checks, 0 failures"),
+                   ("mac foundation | grep -i -e checks -e fail", "foundation: 233 checks, 0 failures"),
                    ("mac dispatch deadlock 2>&1 | grep -o 'dispatch_sync waits'", "dispatch_sync waits"),
                    ("mac signals | grep -i -e checks -e fail", "signals: 7 checks, 0 failures")]
     checks += [item for name in programs for item in WORK[name]]
@@ -108,7 +109,7 @@ def main():
                             f"mxe run {NATIVE}/access put {GUEST}/b",
                             "lxe run /bin/sh /opt/mxe/shared.sh has b",
                             f"mxe run {NATIVE}/abi-chained",
-                            *([f"mxe run {NATIVE}/cxx", f"mxe run {NATIVE}/objc", f"mxe run {NATIVE}/dispatch", f"mxe run {NATIVE}/signals"] if libraries else [])):
+                            *([f"mxe run {NATIVE}/cxx", f"mxe run {NATIVE}/objc", f"mxe run {NATIVE}/dispatch", f"mxe run {NATIVE}/foundation", f"mxe run {NATIVE}/signals"] if libraries else [])):
                 start = guest.log.stat().st_size
                 try:
                     native[command] = guest.command(command, 40).decode(errors="replace")

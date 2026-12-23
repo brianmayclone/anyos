@@ -482,6 +482,14 @@ enum Step {
     Run(usize),
 }
 
+/// Whether the file is a library for this processor. Loads nothing.
+pub fn can_load(name: &str) -> bool {
+    let system = name.starts_with("/usr/lib/") || name.starts_with("/System/");
+    let path = if system { format!("{}{name}", library_root()) } else { name.to_string() };
+    symbols::is_host_library(name)
+        || read_file(&path).ok().and_then(|(_, data)| libmacho::slices(data).ok()).is_some_and(|s| s.iter().any(|s| s.cpu == libmacho::CPU_X86_64))
+}
+
 /// Runs constructors of all new images, dependencies first.
 pub fn run_initializers() {
     fn visit(dyld: &mut Dyld, index: usize, order: &mut Vec<usize>) {

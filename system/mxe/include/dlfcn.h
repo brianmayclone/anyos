@@ -14,7 +14,12 @@ typedef struct dl_info { const char *dli_fname; void *dli_fbase; const char *dli
 #define RTLD_DEFAULT ((void *)-2)
 #define RTLD_SELF ((void *)-3)
 #define RTLD_MAIN_ONLY ((void *)-5)
+#ifdef __cplusplus
+#define __DLBOOL bool
+#else
+#define __DLBOOL _Bool
+#endif
 __BEGIN_DECLS
 
-int dlclose(void *); char *dlerror(void); void *dlopen(const char *, int); void *dlsym(void *, const char *); int dladdr(const void *, Dl_info *);
+int dlclose(void *); __DLBOOL dlopen_preflight(const char *); char *dlerror(void); void *dlopen(const char *, int); void *dlsym(void *, const char *); int dladdr(const void *, Dl_info *);
 __END_DECLS

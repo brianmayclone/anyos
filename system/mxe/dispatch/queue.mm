@@ -1,4 +1,5 @@
 // Queues, groups and semaphores of libdispatch, and the threads that work.
+#include <mach/mach.h>
 #include "queue.h"
 #include <objc/NSObject.h>
 #include <unistd.h>
@@ -255,6 +256,22 @@ void change_source(dispatch_object_t, int by, bool activate);
 
 extern "C" {
 void _dispatch_main_queue_callback_4CF(void *) { drain_main(); }
+// A run loop waits for messages at this port. One message is enough to say
+// that the queue has work.
+unsigned _dispatch_get_main_queue_port_4CF(void) {
+  static mach_port_t port; static dispatch_once_t once;
+  dispatch_once_f(&once, nullptr, [](void *) {
+    mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port);
+    mach_port_limits_t limit = {1}; mach_port_set_attributes(mach_task_self(), port, MACH_PORT_LIMITS_INFO, (integer_t *)&limit, MACH_PORT_LIMITS_INFO_COUNT);
+    main_waker = [] {
+      mach_msg_header_t m = {}; m.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MAKE_SEND, 0); m.msgh_size = sizeof m; m.msgh_remote_port = port;
+      mach_msg(&m, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof m, 0, 0, 0, 0);
+    };
+    bool work; { Guard g(_dispatch_main_q.lock); work = !_dispatch_main_q.items->empty(); }
+    if (work) main_waker.load()();
+  });
+  return port;
+}
 void _mxe_dispatch_set_main_waker(void (*f)(void)) { main_waker = f; }
 void dispatch_main(void) {
   if (!pthread_main_np()) misuse("dispatch_main outside of the main thread");

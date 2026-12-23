@@ -7,6 +7,7 @@ The last arguments build the C++ test program against the result.
 
 Clang and ld64.lld are enough. The headers in `include` are our own, so no
 SDK is needed."""
+import lzma
 import os
 import subprocess
 import sys
@@ -62,6 +63,17 @@ SITE = """#pragma once
 
 # Beginnings of names that programs expect in libSystem, see `part_of_system` in the host.
 PARTS = ("__Unwind_", "_unw_", "__Block_", "__NSConcrete", "_dispatch_", "__dispatch_", "_os_", "__os_", "_OBJC_CLASS_$_OS_", "_OBJC_METACLASS_$_OS_")
+ICU = """-DU_ATTRIBUTE_DEPRECATED= -DU_SHOW_CPLUSPLUS_API=1 -DU_SHOW_INTERNAL_API=1 -DUCHAR_TYPE=char16_t
+-DAPPLE_ICU_CHANGES=1 -DU_PLATFORM_IS_DARWIN_BASED=0 -DU_TIMEZONE=timezone -DSTD_INSPIRED
+-DMAC_OS_X_VERSION_MIN_REQUIRED=101500 -DU_HAVE_STRTOD_L=1 -DU_HAVE_XLOCALE_H=1 -DU_HAVE_STRING_VIEW=1
+-DU_COMBINED_IMPLEMENTATION -DU_COMMON_IMPLEMENTATION -DU_I18N_IMPLEMENTATION -DU_IO_IMPLEMENTATION""".split()
+# The open CoreFoundation with the classes that MXE adds. The compiler reads
+# it as Objective-C, so its functions can send messages.
+CF = """-x objective-c -std=gnu11 -fconstant-cfstrings -fdollars-in-identifiers -fno-common -DCF_BUILDING_CF
+-DDEPLOYMENT_RUNTIME_OBJC=1 -DDEPLOYMENT_RUNTIME_SWIFT=0 -DHAVE_STRUCT_TIMESPEC -DINCLUDE_OBJC=1
+-DDEPLOYMENT_ENABLE_LIBDISPATCH""".split()
+CF_CLASSES = "object string format collections value extra place zone loop index".split()
+FRAMEWORKS = "/System/Library/Frameworks"
 TOOLS = {"clang": "MXE_CLANG", "ld64.lld": "MXE_LINKER", "llvm-nm": "MXE_NM"}
 
 
@@ -80,9 +92,20 @@ def write(path, text):
         path.write_text(text)
 
 
+def current(out, uses, how, line):
+    """Whether an object was made with this command from files that are the same."""
+    try:
+        made = out.stat().st_mtime_ns
+        files = uses.read_text().replace("\\\n", " ").split(": ", 1)[1].replace("\\ ", "\0").split()
+        return how.read_text() == line and all(os.stat(f.replace("\0", " ")).st_mtime_ns < made for f in files)
+    except (OSError, IndexError):
+        return False
+
+
 class Builder:
     def __init__(self, llvm, work, root):
         self.llvm, self.work, self.root = llvm, work, root
+        self.icu, self.cf = llvm.parent / "icu", llvm.parent / "corefoundation"
         self.pool = ThreadPoolExecutor(min(os.cpu_count() or 1, 16))
         self.config = work / "config"
         write(self.config / "__config_site", SITE)
@@ -99,9 +122,14 @@ class Builder:
         folder.mkdir(parents=True, exist_ok=True)
 
         def compile(source):
-            out = folder / (source.name + ".o")
+            out, uses, how = (folder / (source.name + end) for end in (".o", ".d", ".cmd"))
             language = flags if source.suffix in (".cpp", ".mm") else [f for f in flags if f != "-std=c++23"]
-            run("clang", *self.common, *language, "-c", source, "-o", out)
+            command = ["clang", *self.common, *language, "-c", source, "-o", out]
+            line = "\n".join(map(str, command))
+            if not current(out, uses, how, line):
+                how.unlink(missing_ok=True)
+                run(*command, "-MMD", "-MF", uses)
+                how.write_text(line)
             return out
         # All errors are worth seeing, not only the first one.
         results = [self.pool.submit(compile, s) for s in sources]
@@ -117,6 +145,16 @@ class Builder:
             "-install_name", install_name, "-compatibility_version", "1.0", "-current_version", "1.0",
             *objects, *arguments, "-o", out)
         return out
+
+    def icu_data(self):
+        """An assembler file that contains the unpacked data."""
+        data, source = self.work / "icudt.dat", self.work / "icudata.S"
+        packed = self.icu / "icudt76l.dat.xz"
+        if not data.exists() or data.stat().st_mtime_ns < packed.stat().st_mtime_ns:
+            data.write_bytes(lzma.decompress(packed.read_bytes()))
+            source.unlink(missing_ok=True)
+        write(source, f'.section __TEXT,__const\n.globl _icudt76_dat\n.balign 16\n_icudt76_dat:\n.incbin "{data}"\n')
+        return source
 
     def libsystem(self, objects, libraries=()):
         """A stub that lists what the objects need. MXE itself has the code.
@@ -145,16 +183,34 @@ class Builder:
                            ["-D_LIBCPP_BUILDING_LIBRARY", "-DLIBCXX_BUILDING_LIBCXXABI",
                             "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES", "-I", llvm / "libcxx/src", "-I", llvm / "libc",
                             "-DLIBC_NAMESPACE=__llvm_libc_common_utils", "-faligned-allocation", *self.cxx])
+        icu = self.objects("icu", sorted(s for d in ("common", "i18n") for s in (self.icu / d).glob("*.cpp")),
+                           [*(f if f != "-std=c++23" else "-std=c++17" for f in self.cxx), *ICU, "-I", self.icu / "include", "-I", self.icu / "common", "-I", self.icu / "i18n"])
+        icu += self.objects("icudata", [self.icu_data()], [])
         blocks = self.objects("blocks", [HERE / "objc/blocks.c"], self.system)
         objc = self.objects("objc", OBJC, [*self.cxx, *OBJECTIVE, "-I", llvm / "libunwind/include"])
         dispatch = self.objects("dispatch", DISPATCH, [*self.cxx, *OBJECTIVE])
-        system = self.libsystem(unwind + abi + cxx + blocks + objc + dispatch)
+        # `<CoreFoundation/...>` means the headers of the open version.
+        frameworks = self.work / "frameworks"
+        frameworks.mkdir(exist_ok=True)
+        if not (frameworks / "CoreFoundation").is_symlink():
+            (frameworks / "CoreFoundation").symlink_to(self.cf / "include")
+        inner = self.cf / "internalInclude"
+        flags = [*CF, *OBJECTIVE, *self.system, "-I", frameworks, "-I", self.cf / "include", "-I", inner,
+                 "-I", self.icu / "include", "-I", HERE / "foundation", "-I", HERE / "foundation/private",
+                 "-include", HERE / "foundation/private/MXEPrefix.h", "-include", inner / "CoreFoundation_Prefix.h"]
+        foundation = self.objects("corefoundation", [*sorted(self.cf.glob("*.c")),
+                                  *(HERE / f"foundation/{s}.m" for s in CF_CLASSES)], flags)
+        foundation += self.objects("corefoundation", [HERE / f"foundation/invoke-{ARCH}.S"], [])
+        system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation)
         self.link("/usr/lib/system/libunwind.dylib", unwind, system)
         abi = self.link("/usr/lib/libc++abi.dylib", abi, system)
         cxx = self.link("/usr/lib/libc++.1.dylib", cxx, "-reexport_library", abi, system)
+        icu = self.link("/usr/lib/libicucore.A.dylib", icu, "-dead_strip", "-syslibroot", self.root, cxx, system)
         self.link("/usr/lib/system/libsystem_blocks.dylib", blocks, system)
         objc = self.link("/usr/lib/libobjc.A.dylib", objc, "-syslibroot", self.root, cxx, system)
-        self.link("/usr/lib/system/libdispatch.dylib", dispatch, "-syslibroot", self.root, objc, cxx, system)
+        dispatch = self.link("/usr/lib/system/libdispatch.dylib", dispatch, "-syslibroot", self.root, objc, cxx, system)
+        self.link(f"{FRAMEWORKS}/CoreFoundation.framework/Versions/A/CoreFoundation", foundation, "-ObjC",
+                  "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
 
     def test(self, source, out):
         out.mkdir(parents=True, exist_ok=True)
@@ -176,6 +232,9 @@ class Builder:
         parts = self.objects("test", [source / "dispatch.mm"], [*flags, *arc])
         system = self.libsystem(parts, [cxx, abi, objc])
         run("ld64.lld", *common, *parts, objc, cxx, system, "-o", out / "dispatch")
+        core = self.root / f"{FRAMEWORKS}/CoreFoundation.framework/Versions/A/CoreFoundation".lstrip("/")
+        parts = self.objects("test", [source / "foundation.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
+        run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / "foundation")
         parts = self.objects("test", [source / "signals.c"], self.system)
         run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / "signals")
 

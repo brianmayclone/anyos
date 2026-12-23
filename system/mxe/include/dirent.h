@@ -15,8 +15,9 @@ typedef struct _dirdesc DIR;
 #define DT_REG 8
 #define DT_LNK 10
 #define DT_SOCK 12
+#define DT_WHT 14
 __BEGIN_DECLS
 
 DIR *opendir(const char *) __DARWIN_INODE64(opendir); DIR *fdopendir(int) __DARWIN_INODE64(fdopendir); struct dirent *readdir(DIR *) __DARWIN_INODE64(readdir);
-int closedir(DIR *); void rewinddir(DIR *) __DARWIN_INODE64(rewinddir); int dirfd(DIR *);
+int closedir(DIR *); void rewinddir(DIR *) __DARWIN_INODE64(rewinddir); int dirfd(DIR *); int readdir_r(DIR *, struct dirent *, struct dirent **) __DARWIN_INODE64(readdir_r);
 __END_DECLS

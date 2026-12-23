@@ -20,6 +20,7 @@ typedef __darwin_mach_port_t mach_port_t;
 #define PTHREAD_MUTEX_DEFAULT 0
 #define PTHREAD_CREATE_JOINABLE 1
 #define PTHREAD_CREATE_DETACHED 2
+#define PTHREAD_SCOPE_SYSTEM 1
 #define PTHREAD_PROCESS_SHARED 1
 #define PTHREAD_PROCESS_PRIVATE 2
 __BEGIN_DECLS
@@ -42,4 +43,5 @@ int pthread_rwlock_wrlock(pthread_rwlock_t *); int pthread_rwlock_tryrdlock(pthr
 int pthread_rwlock_unlock(pthread_rwlock_t *); int pthread_once(pthread_once_t *, void (*)(void)); int pthread_atfork(void (*)(void), void (*)(void), void (*)(void));
 int pthread_key_create(pthread_key_t *, void (*)(void *)); int pthread_key_delete(pthread_key_t); void *pthread_getspecific(pthread_key_t);
 int pthread_setspecific(pthread_key_t, const void *);
+int pthread_is_threaded_np(void); int pthread_attr_setscope(pthread_attr_t *, int); int pthread_getschedparam(pthread_t, int *, struct sched_param *); int pthread_setschedparam(pthread_t, int, const struct sched_param *);
 __END_DECLS

@@ -16,14 +16,15 @@ tracked in issue #2224.
 | Objective-C runtime, ARC, blocks | the Objective-C test passes in the guest, every function that six larger applications import is there |
 | Signals while a program computes | registers, AVX state, FS, GS and the 128 bytes below the stack pointer survive in the guest |
 | libdispatch, `os_log` | the libdispatch test passes in the guest; sources for files, memory pressure and Mach ports never fire |
-| Frameworks (Foundation, AppKit and others), windows | missing |
+| CoreFoundation, basic classes of Foundation (texts, numbers, collections, data, dates, URLs, locales, time zones, timers, run loops) | the Foundation test passes; calendars, streams, archives and key-value observing are missing |
+| Rest of Foundation (files, bundles, threads, notifications, preferences), AppKit and other frameworks, windows | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
 | Installer packages (`.pkg`), ARM64 programs | missing; ARM64 will be translated on the x86-64 kernel |
 
 The image build includes MXE if Rust has the target
 `x86_64-unknown-linux-musl` (see below), and says so if it is missing.
-`-DANYOS_MXE_RUNTIME=OFF` leaves the runtime out. The C++ and Objective-C libraries also
+`-DANYOS_MXE_RUNTIME=OFF` leaves the runtime out. The libraries also
 need `clang`, `ld64.lld` and `llvm-nm`. In a terminal,
 `mxe run PROGRAM [ARGUMENT...]` starts a program.
 
@@ -87,8 +88,8 @@ again. They differ from Linux programs in three points:
 - `system/mxe/runtime`: `mxe-host`, a static Linux ABI program that loads the
   macOS program into its own process.
 - `system/mxe/include`: C headers of the macOS interface, written for MXE.
-- `system/mxe/libraries.py`: builds libunwind, libc++abi and libc++ from
-  `third_party/llvm-runtimes` as Mach-O files for `/System/mxe/root`. The host
+- `system/mxe/libraries.py`: builds libunwind, libc++abi, libc++, ICU and
+  CoreFoundation from `third_party` as Mach-O files for `/System/mxe/root`. The host
   loads libraries that programs name under `/usr/lib` and `/System` from there.
 - `system/mxe/objc`: Objective-C runtime and blocks, written for MXE after the
   structures that Clang generates. `arc.mm` counts references in the first word
@@ -96,6 +97,10 @@ again. They differ from Linux programs in three points:
 - `system/mxe/dispatch`: libdispatch with queues, groups, sources, data and
   input/output, written for MXE. `log.mm` holds `os_log`; messages appear on the
   error output if `MXE_DEBUG` is set.
+- `system/mxe/foundation`: the Objective-C classes on top of CoreFoundation and
+  the parts that the open CoreFoundation leaves out, written for MXE.
+  `MXEBridge.h` lets CoreFoundation call objects of a program. CoreFoundation
+  itself is in `third_party/corefoundation`, ICU in `third_party/icu`.
 - `bin/mxe`: command that starts, installs and removes programs.
 - `tests/mxe`: interface and access tests, built without an Apple SDK.
 
@@ -112,6 +117,7 @@ python3 system/mxe/libraries.py third_party/llvm-runtimes WORK ROOT --test tests
 MXE_ROOT=ROOT mxe-host OUTPUT/cxx
 MXE_ROOT=ROOT mxe-host OUTPUT/objc
 MXE_ROOT=ROOT mxe-host OUTPUT/dispatch
+MXE_ROOT=ROOT mxe-host OUTPUT/foundation
 ```
 
 The host also runs on Linux: `mxe-host PROGRAM [ARGUMENT...]`. `MXE_DEBUG=1`
@@ -125,7 +131,7 @@ python3 tests/compat/mxe_guest.py --host MXE_HOST --tests OUTPUT \
 
 `MXE` is the flat binary of `bin/mxe`. Without `--command` the test uses only
 the Linux environment. `--root ROOT` adds the C++,
-Objective-C, libdispatch and signal tests.
+Objective-C, libdispatch, Foundation and signal tests.
 
 `DMG_SAMPLES=FOLDER` makes the disk image test read local images as well: it
 checks their checksums and damages their metadata for 20 seconds each.

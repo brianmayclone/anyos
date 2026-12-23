@@ -2,12 +2,17 @@
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicI64, AtomicU32, Ordering::*};
 
-unsafe fn futex_wait(word: &AtomicU32, value: u32, timeout: Option<libc::timespec>) -> c_int {
+pub unsafe fn futex_wait(word: &AtomicU32, value: u32, timeout: Option<libc::timespec>) -> c_int {
     let t = timeout.as_ref().map_or(std::ptr::null(), |t| t as *const _);
     libc::syscall(libc::SYS_futex, word, libc::FUTEX_WAIT | libc::FUTEX_PRIVATE_FLAG, value, t) as c_int
 }
-unsafe fn futex_wake(word: &AtomicU32, count: c_int) {
+pub unsafe fn futex_wake(word: &AtomicU32, count: c_int) {
     libc::syscall(libc::SYS_futex, word, libc::FUTEX_WAKE | libc::FUTEX_PRIVATE_FLAG, count);
+}
+
+pub fn after(nanoseconds: i64) -> libc::timespec {
+    let n = nanoseconds.max(0);
+    libc::timespec { tv_sec: n / 1_000_000_000, tv_nsec: n % 1_000_000_000 }
 }
 
 /// 0 free, 1 locked, 2 locked with waiters.
