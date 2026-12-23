@@ -28,6 +28,7 @@ mod event {
     pub const TEXT: i32 = 8;
     pub const CLIP: i32 = 9;
     pub const NETWORK: i32 = 10;
+    pub const FILE: i32 = 11;
     pub const FRAME_DONE: i32 = 100;
 }
 mod message {
@@ -41,6 +42,16 @@ mod message {
     pub const ICON: u32 = 9;
     pub const SHAPE: u32 = 10;
     pub const BUFFER: u32 = 11;
+    pub const PICK: u32 = 12;
+}
+
+/// The app asks the user for files.
+struct Wish {
+    request: i32,
+    save: bool,
+    many: bool,
+    kinds: String,
+    name: String,
 }
 
 struct State {
@@ -67,6 +78,8 @@ struct State {
     pressed: bool,
     typing: bool,
     closing: bool,
+    gone: bool,
+    wishes: Vec<Wish>,
 }
 anyos_std::global_app_state!(State);
 
@@ -284,6 +297,18 @@ fn handle(kind: u32, data: &[u8]) -> Option<()> {
             }
         }
         message::SHAPE => reshape(data == b"wide"),
+        message::PICK if a.wishes.len() < 4 => {
+            let flags = word(data, 1)?;
+            let (kinds, name) = core::str::from_utf8(&data[8..]).ok()?.split_once('\x1f')?;
+            let plain = |c: char| c.is_ascii_alphanumeric() || ",-_+".contains(c);
+            a.wishes.push(Wish {
+                request: word(data, 0)? as i32,
+                save: flags & 1 != 0,
+                many: flags & 2 != 0,
+                kinds: kinds.chars().filter(|c| plain(*c)).take(4096).collect(),
+                name: name.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).take(120).collect(),
+            });
+        }
         _ => {}
     }
     Some(())
@@ -374,6 +399,77 @@ fn resized() {
     if w > 0 && h > 0 {
         send(event::RESIZE, dpi::scale_size(w, a.scale) as i32, dpi::scale_size(h, a.scale) as i32, 0, 0);
     }
+}
+
+/// Pass one chosen file, or the end of the choice.
+fn offer(request: i32, file: Option<(u32, &str)>) {
+    // Everything before has to be on its way, a descriptor belongs to its event.
+    for _ in 0..400 {
+        flush();
+        if app().output.is_empty() {
+            break;
+        }
+        process::sleep(5);
+    }
+    let a = app();
+    let Some(stream) = a.stream.as_ref().filter(|_| a.output.is_empty()) else { return };
+    let name = file.map_or("", |f| f.1);
+    let mut bytes = Vec::new();
+    for value in [event::FILE, name.len() as i32, request, 0, 0, 0, 0, 0] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(name.as_bytes());
+    let fds = file.map(|f| f.0);
+    for _ in 0..400 {
+        match stream.send(&bytes, fds.as_slice()) {
+            n if n > 0 => {
+                a.output.extend_from_slice(&bytes[(n as usize).min(bytes.len())..]);
+                return;
+            }
+            -11 => process::sleep(5),
+            code => {
+                println!("AXE_FILE_NOT_SENT {}", code);
+                return;
+            }
+        }
+    }
+}
+
+/// Let the user choose. The app only ever sees the chosen files.
+fn pick(wish: Wish) {
+    // The app goes on meanwhile, and can end.
+    let timer = ui::set_timer(10, || {
+        if !app().gone && receive().is_none() {
+            app().gone = true;
+        }
+        flush();
+        if app().gone || app().closing {
+            ui::FilePanel::cancel();
+        }
+    });
+    let title = format!("{} for {}", if wish.save { "Save a File" } else { "Open a File" }, app().title);
+    let paths = ui::FilePanel {
+        owner: app().window.id(),
+        files: true,
+        save: wish.save,
+        many: wish.many,
+        name: &wish.name,
+        title: &title,
+        kinds: &wish.kinds,
+        ..Default::default()
+    }.run();
+    ui::kill_timer(timer);
+    for path in paths.iter().take(if wish.many { 256 } else { 1 }) {
+        let flags = if wish.save { fs::O_WRITE | fs::O_CREATE | fs::O_TRUNC } else { 0 };
+        let fd = fs::open(path, flags);
+        if fd == u32::MAX {
+            println!("AXE_FILE_NOT_OPENED");
+            continue;
+        }
+        offer(wish.request, Some((fd, path.rsplit('/').next().unwrap_or("file"))));
+        fs::close(fd);
+    }
+    offer(wish.request, None);
 }
 
 fn connect_window() {
@@ -562,6 +658,8 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>) -> Result<
             pressed: false,
             typing: false,
             closing: false,
+            gone: false,
+            wishes: Vec::new(),
         });
     }
     connect_window();
@@ -577,8 +675,11 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>) -> Result<
         if a.stream.is_none() && status == process::STILL_RUNNING {
             a.stream = listener.accept().ok().flatten();
         }
-        let gone = a.stream.is_some() && receive().map(|busy| if busy { last = sys::uptime_ms() }).is_none();
+        let gone = a.gone || a.stream.is_some() && receive().map(|busy| if busy { last = sys::uptime_ms() }).is_none();
         flush();
+        if !gone && !a.closing && !a.wishes.is_empty() {
+            pick(app().wishes.remove(0));
+        }
         if status == process::STILL_RUNNING {
             status = process::try_waitpid(tid);
         }
@@ -642,5 +743,9 @@ pub fn run(package: &str, title: &str, apk: &str, icon: Option<&str>) -> Result<
     }
     // The message takes the place of the app.
     a.window.destroy();
-    Err(if a.failure.is_empty() { "The app ended unexpectedly.".into() } else { a.failure.clone() })
+    // Its own words are for developers.
+    if !a.failure.is_empty() {
+        println!("AXE_FAILURE {}", a.failure);
+    }
+    Err("The app ended because of an error.".into())
 }

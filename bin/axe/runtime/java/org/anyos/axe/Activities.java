@@ -519,6 +519,7 @@ final class Activities {
         void setServiceForeground(ComponentName n, IBinder t, int id, Notification note, int flags, int type) {}
         ContentProviderHolder getContentProvider(IApplicationThread c, String pkg, String name, int user, boolean stable) {
             if ("settings".equals(name)) return Settings.holder();
+            if (Documents.AUTHORITY.equals(name)) return Documents.holder();
             ProviderInfo p = Packages.authority(name);
             if (p == null) return External.provider(name);
             if (!p.processName.equals(Processes.name()) && !p.multiprocess) return Processes.provider(p);

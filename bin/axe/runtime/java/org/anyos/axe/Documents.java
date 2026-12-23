@@ -1,0 +1,231 @@
+package org.anyos.axe;
+
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ContentProvider;
+import android.content.ContentValues;
+import android.content.Intent;
+import android.content.pm.ProviderInfo;
+import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract.Document;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import android.webkit.MimeTypeMap;
+import java.io.FileDescriptor;
+import java.io.FileNotFoundException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
+
+/**
+ * Files the user has picked in the dialog of anyOS. The app gets the open
+ * file, never its place. A file stays available until the app ends.
+ */
+final class Documents extends ContentProvider {
+    static final String AUTHORITY = "org.anyos.files";
+    private static final int SAVE = 1, MANY = 2;
+
+    private static final class Entry {
+        final ParcelFileDescriptor file;
+        final String name;
+        final boolean write;
+        Entry(ParcelFileDescriptor f, String n, boolean w) { file = f; name = n; write = w; }
+    }
+    private static final class Wish {
+        final Activities.Record source;
+        final String who;
+        final int request;
+        final boolean save;
+        final ArrayList<Uri> chosen = new ArrayList<>();
+        Wish(Activities.Record s, String w, int r, boolean save) { source = s; who = w; request = r; this.save = save; }
+    }
+    private static final Map<String, Entry> files = new HashMap<>();
+    private static final Map<Integer, Wish> wishes = new HashMap<>();
+    private static int next;
+    private static Documents instance;
+
+    /** Show the dialog for this request. False if it does not ask for files. */
+    static boolean ask(Activities.Record source, String who, int request, Intent i, String type) {
+        String action = String.valueOf(i.getAction());
+        boolean save = action.equals(Intent.ACTION_CREATE_DOCUMENT);
+        boolean images = action.equals("android.provider.action.PICK_IMAGES");
+        String[] types = i.getStringArrayExtra(Intent.EXTRA_MIME_TYPES);
+        if (types == null || types.length == 0) types = new String[] {type != null ? type : images ? "image/*" : "*/*"};
+        if (action.equals(Intent.ACTION_PICK)) {
+            // Also used for contacts and the like.
+            if (type == null && i.getData() != null && "media".equals(i.getData().getAuthority()))
+                types = new String[] {i.getData().getPath().contains("/video") ? "video/*"
+                        : i.getData().getPath().contains("/audio") ? "audio/*" : "image/*"};
+            for (String t : types) if (!t.matches("(image|video|audio)/.*")) return false;
+        } else if (!save && !images && !action.equals(Intent.ACTION_OPEN_DOCUMENT) && !action.equals(Intent.ACTION_GET_CONTENT)) return false;
+        if (source == null || request < 0) return false;
+        boolean many = !save && (i.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
+                || i.getIntExtra("android.provider.extra.PICK_IMAGES_MAX", 1) > 1);
+        String name = save ? i.getStringExtra(Intent.EXTRA_TITLE) : null;
+        int id;
+        synchronized (wishes) {
+            id = ++next;
+            wishes.put(id, new Wish(source, who, request, save));
+        }
+        byte[] text = (extensions(types, save) + "\u001f" + (name == null ? "" : name)).getBytes(StandardCharsets.UTF_8);
+        Host.send(Host.PICK, java.nio.ByteBuffer.allocate(8 + text.length).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .putInt(id).putInt((save ? SAVE : 0) | (many ? MANY : 0)).put(text).array());
+        return true;
+    }
+
+    /** The file name extensions of these types. Empty for any file. */
+    private static String extensions(String[] types, boolean save) {
+        TreeSet<String> found = new TreeSet<>();
+        if (save) return "";
+        libcore.content.type.MimeMap map = libcore.content.type.MimeMap.getDefault();
+        for (String t : types) {
+            t = Intent.normalizeMimeType(t);
+            if (t == null || t.startsWith("*") || t.equals("application/octet-stream")) return "";
+            int before = found.size();
+            for (String e : map.extensions()) {
+                String m = map.guessMimeTypeFromExtension(e);
+                if (t.equals(m) || t.endsWith("/*") && m != null && m.startsWith(t.substring(0, t.length() - 1))) found.add(e);
+            }
+            // A type nobody knows must not hide the file from the user.
+            if (found.size() == before) return "";
+        }
+        return String.join(",", found);
+    }
+
+    /** A chosen file, or the end of the choice without a name. */
+    static void chosen(int id, int fd, String name) {
+        Wish w;
+        synchronized (wishes) { w = name.isEmpty() ? wishes.remove(id) : wishes.get(id); }
+        ParcelFileDescriptor file = fd < 0 ? null : ParcelFileDescriptor.adoptFd(fd);
+        if (w == null) {
+            android.os.FileUtils.closeQuietly(file);
+            return;
+        }
+        if (!name.isEmpty()) {
+            if (file == null) return;
+            // The path has one part only, with the name for apps that look for an extension.
+            String key;
+            synchronized (files) {
+                key = files.size() + 1 + ":" + name;
+                files.put(key, new Entry(file, name, w.save));
+            }
+            w.chosen.add(new Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("document").appendPath(key).build());
+            return;
+        }
+        Intent data = null;
+        if (!w.chosen.isEmpty()) {
+            data = new Intent();
+            Uri first = w.chosen.get(0);
+            if (w.chosen.size() == 1) data.setData(first);
+            ClipData clip = new ClipData("", new String[] {"*/*"}, new ClipData.Item(first));
+            for (Uri u : w.chosen.subList(1, w.chosen.size())) clip.addItem(new ClipData.Item(u));
+            data.setClipData(clip);
+            data.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | (w.save ? Intent.FLAG_GRANT_WRITE_URI_PERMISSION : 0)
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        }
+        android.util.Log.i("AXE", "AXE_PICKED " + w.chosen.size());
+        Activities.deliver(w.source, w.who, w.request, data == null ? Activity.RESULT_CANCELED : Activity.RESULT_OK, data);
+    }
+
+    static synchronized android.app.ContentProviderHolder holder() {
+        ProviderInfo info = new ProviderInfo();
+        info.authority = AUTHORITY;
+        info.name = "org.anyos.axe.Documents";
+        info.packageName = "android";
+        info.exported = true;
+        info.grantUriPermissions = true;
+        info.applicationInfo = Packages.system();
+        if (instance == null) {
+            instance = new Documents();
+            instance.attachInfo(android.app.ActivityThread.currentActivityThread().getSystemContext(), info);
+        }
+        android.app.ContentProviderHolder h = new android.app.ContentProviderHolder(info);
+        h.provider = instance.getIContentProvider();
+        h.noReleaseNeeded = true;
+        return h;
+    }
+
+    private static Entry entry(Uri uri) throws FileNotFoundException {
+        List<String> path = uri.getPathSegments();
+        synchronized (files) {
+            Entry e = path.size() == 2 ? files.get(path.get(1)) : null;
+            if (e == null) throw new FileNotFoundException("This file is not available any more.");
+            return e;
+        }
+    }
+    private static String type(String name) {
+        int dot = name.lastIndexOf('.');
+        String t = dot < 0 ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT));
+        return t == null ? "application/octet-stream" : t;
+    }
+
+    @Override public boolean onCreate() { return true; }
+    @Override public String getType(Uri uri) {
+        try {
+            return type(entry(uri).name);
+        } catch (FileNotFoundException e) {
+            return null;
+        }
+    }
+    @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+        Entry e = entry(uri);
+        int flags = ParcelFileDescriptor.parseMode(mode);
+        if ((flags & ParcelFileDescriptor.MODE_WRITE_ONLY) != 0 && !e.write) throw new FileNotFoundException("This file was opened for reading.");
+        FileDescriptor own = e.file.getFileDescriptor();
+        try {
+            // Every reader needs a position of its own.
+            int access = !e.write ? OsConstants.O_RDONLY : OsConstants.O_RDWR;
+            FileDescriptor again = Os.open("/proc/self/fd/" + e.file.getFd(), access | OsConstants.O_CLOEXEC, 0);
+            try {
+                android.system.StructStat a = Os.fstat(again), b = Os.fstat(own);
+                if (a.st_ino != b.st_ino || a.st_dev != b.st_dev) throw new ErrnoException("open", OsConstants.ESTALE);
+                if ((flags & ParcelFileDescriptor.MODE_TRUNCATE) != 0) Os.ftruncate(again, 0);
+                if ((flags & ParcelFileDescriptor.MODE_APPEND) != 0) Os.lseek(again, 0, OsConstants.SEEK_END);
+                return ParcelFileDescriptor.dup(again);
+            } finally {
+                Os.close(again);
+            }
+        } catch (ErrnoException | java.io.IOException x) {
+            android.util.Log.w("AXE", "AXE_NO_REOPEN " + x);
+        }
+        try {
+            if ((flags & ParcelFileDescriptor.MODE_TRUNCATE) != 0) Os.ftruncate(own, 0);
+            Os.lseek(own, 0, (flags & ParcelFileDescriptor.MODE_APPEND) != 0 ? OsConstants.SEEK_END : OsConstants.SEEK_SET);
+            return e.file.dup();
+        } catch (ErrnoException | java.io.IOException x) {
+            throw new FileNotFoundException(x.getMessage());
+        }
+    }
+    @Override public Cursor query(Uri uri, String[] wanted, String s, String[] a, String o) {
+        if (wanted == null) wanted = new String[] {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_SIZE,
+                Document.COLUMN_MIME_TYPE, Document.COLUMN_LAST_MODIFIED, Document.COLUMN_FLAGS};
+        MatrixCursor c = new MatrixCursor(wanted);
+        try {
+            Entry e = entry(uri);
+            android.system.StructStat stat = Os.fstat(e.file.getFileDescriptor());
+            MatrixCursor.RowBuilder row = c.newRow();
+            for (String column : wanted) switch (column) {
+                case Document.COLUMN_DOCUMENT_ID: row.add(uri.getPathSegments().get(1)); break;
+                case Document.COLUMN_DISPLAY_NAME: row.add(e.name); break;
+                case Document.COLUMN_SIZE: row.add(stat.st_size); break;
+                case Document.COLUMN_MIME_TYPE: row.add(type(e.name)); break;
+                case Document.COLUMN_LAST_MODIFIED: row.add(stat.st_mtime * 1000); break;
+                case Document.COLUMN_FLAGS: row.add(e.write ? Document.FLAG_SUPPORTS_WRITE : 0); break;
+                default: row.add(null);
+            }
+        } catch (FileNotFoundException | ErrnoException e) {
+            android.util.Log.w("AXE", "AXE_NO_FILE " + e.getMessage());
+        }
+        return c;
+    }
+    @Override public Uri insert(Uri uri, ContentValues v) { return null; }
+    @Override public int delete(Uri uri, String s, String[] a) { return 0; }
+    @Override public int update(Uri uri, ContentValues v, String s, String[] a) { return 0; }
+}

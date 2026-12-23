@@ -41,7 +41,8 @@ final class Host {
     /** If the app ends now, it wants to start again: it has asked for an activity that is not there yet. */
     static native void restart(boolean wanted, int width, int height);
 
-    static final int TITLE = 2, TOAST = 3, OPEN_URL = 4, CLIPBOARD = 5, IME = 6, READY = 7, FAILED = 8, ICON = 9, ORIENTATION = 10;
+    static final int TITLE = 2, TOAST = 3, OPEN_URL = 4, CLIPBOARD = 5, IME = 6, READY = 7, FAILED = 8, ICON = 9, ORIENTATION = 10,
+            PICK = 12;
 
     static void send(int type, String text) {
         send(type, text.getBytes(java.nio.charset.StandardCharsets.UTF_8));

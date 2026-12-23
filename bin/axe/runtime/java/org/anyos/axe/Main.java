@@ -52,6 +52,8 @@ public final class Main {
                 width = Integer.parseInt(edges[0]);
                 height = Integer.parseInt(edges[1]);
             }
+            // Normally the zygote does this: all known file types.
+            libcore.content.type.MimeMap.setDefaultSupplier(android.content.type.DefaultMimeMapFactory::create);
             Host.size(width, height);
             boolean shown = Host.connect();
             if (turned) Activities.shape(first);

@@ -194,6 +194,29 @@ bool transfer(int fd, void *p, size_t n, bool in) {
   }
   return true;
 }
+// Read an event and the descriptor that may come with it.
+bool receive(axe_event *v, int *file) {
+  *file = -1;
+  for (size_t n = 0; n < sizeof *v;) {
+    iovec io = {(char *)v + n, sizeof *v - n};
+    alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))] = {};
+    msghdr m = {};
+    m.msg_iov = &io;
+    m.msg_iovlen = 1;
+    m.msg_control = control;
+    m.msg_controllen = sizeof control;
+    ssize_t r = recvmsg(in_fd, &m, MSG_CMSG_CLOEXEC);
+    if (r < 0 && errno == EINTR) continue;
+    if (r <= 0) return false;
+    for (cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) {
+      if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS || c->cmsg_len < CMSG_LEN(sizeof(int))) continue;
+      if (*file >= 0) close(*file);
+      memcpy(file, CMSG_DATA(c), sizeof *file);
+    }
+    n += r;
+  }
+  return true;
+}
 std::mutex out_mutex;
 // No message may be cut off in the middle when the program is replaced.
 bool hold_output() {
@@ -685,16 +708,19 @@ void host_size(JNIEnv *, jclass, jint w, jint h) {
 }
 jlongArray host_next(JNIEnv *e, jclass) {
   axe_event v;
+  int file;
   for (;;) {
-    if (!transfer(in_fd, &v, sizeof v, true)) return nullptr;
+    if (!receive(&v, &file)) return nullptr;
+    if (v.type != AXE_FILE && file >= 0) close(file);
     if (v.type != AXE_FRAME_DONE) break;
     std::lock_guard<std::mutex> g(mutex);
     acknowledged = true;
     changed.notify_all();
   }
   if (v.type == AXE_RESIZE) host_size(e, nullptr, v.a, v.b);
+  if (v.type == AXE_FILE) v.d = file;
   std::vector<jlong> values = {v.type, v.a, v.b, v.c, v.d};
-  if (v.type == AXE_CLIP) {
+  if (v.type == AXE_CLIP || v.type == AXE_FILE) {
     std::vector<uint8_t> text(std::clamp(v.a, 0, 1 << 20));
     if (!transfer(in_fd, text.data(), text.size(), true)) return nullptr;
     values.insert(values.end(), text.begin(), text.end());

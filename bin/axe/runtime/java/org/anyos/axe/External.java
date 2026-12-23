@@ -30,6 +30,7 @@ final class External {
             Host.send(Host.CLIPBOARD, i.getStringExtra(Intent.EXTRA_TEXT));
             return ActivityManager.START_SUCCESS;
         }
+        if (Documents.ask(source, who, request, i, type)) return ActivityManager.START_SUCCESS;
         Log.i("AXE", "AXE_NO_ACTIVITY " + action);
         // Android always has these pages. Here the request ends as if the user
         // had gone back without a choice.
