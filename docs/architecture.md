@@ -826,6 +826,12 @@ converter, mixer or pin that has an adjustable amplifier, and 1 to 100 covers
 40 dB. While something plays, the headphone socket is looked at twice a second,
 and plugged headphones silence the built-in speakers.
 
+`drivers/audio/hda_mic.rs` looks in the same way from the recording converters
+to the microphones and line inputs. The source is chosen when a recording
+starts: a plugged microphone first, then the built-in one. Its pin is driven
+only during the recording. Microphones on the audio DSP of the chipset do not
+appear at the codec and are not supported.
+
 Codecs with digital converters only, such as those of graphics cards, are left
 alone, so that the sound card on the board is found behind them.
 `drivers/audio/intel_cavs.rs` lists the Intel chipsets which report class 04:01.

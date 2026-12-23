@@ -16,47 +16,48 @@ pub(crate) trait Codec {
     fn wait(&mut self, microseconds: u64);
 }
 
-const GET_PARAM: u32 = 0xF0000;
-const GET_CONNECTIONS: u32 = 0xF0200;
-const GET_SELECT: u32 = 0xF0100;
-const SET_SELECT: u32 = 0x70100;
-const GET_POWER: u32 = 0xF0500;
-const SET_POWER: u32 = 0x70500;
-const GET_FORMAT: u32 = 0xA0000;
-const SET_FORMAT: u32 = 0x20000;
-const GET_STREAM: u32 = 0xF0600;
-const SET_STREAM: u32 = 0x70600;
-const GET_PIN: u32 = 0xF0700;
-const SET_PIN: u32 = 0x70700;
-const GET_SENSE: u32 = 0xF0900;
-const SET_SENSE: u32 = 0x70900;
-const GET_EAPD: u32 = 0xF0C00;
-const SET_EAPD: u32 = 0x70C00;
-const GET_CONFIG: u32 = 0xF1C00;
-const SET_AMP: u32 = 0x30000;
+pub(super) const GET_PARAM: u32 = 0xF0000;
+pub(super) const GET_CONNECTIONS: u32 = 0xF0200;
+pub(super) const GET_SELECT: u32 = 0xF0100;
+pub(super) const SET_SELECT: u32 = 0x70100;
+pub(super) const GET_POWER: u32 = 0xF0500;
+pub(super) const SET_POWER: u32 = 0x70500;
+pub(super) const GET_FORMAT: u32 = 0xA0000;
+pub(super) const SET_FORMAT: u32 = 0x20000;
+pub(super) const GET_STREAM: u32 = 0xF0600;
+pub(super) const SET_STREAM: u32 = 0x70600;
+pub(super) const GET_PIN: u32 = 0xF0700;
+pub(super) const SET_PIN: u32 = 0x70700;
+pub(super) const GET_SENSE: u32 = 0xF0900;
+pub(super) const SET_SENSE: u32 = 0x70900;
+pub(super) const GET_EAPD: u32 = 0xF0C00;
+pub(super) const SET_EAPD: u32 = 0x70C00;
+pub(super) const GET_CONFIG: u32 = 0xF1C00;
+pub(super) const SET_AMP: u32 = 0x30000;
 
-const WIDGET: u32 = 0x09;
-const PIN: u32 = 0x0C;
-const INPUT_AMP: u32 = 0x0D;
-const CONNECTION_COUNT: u32 = 0x0E;
-const OUTPUT_AMP: u32 = 0x12;
+pub(super) const WIDGET: u32 = 0x09;
+pub(super) const PIN: u32 = 0x0C;
+pub(super) const INPUT_AMP: u32 = 0x0D;
+pub(super) const CONNECTION_COUNT: u32 = 0x0E;
+pub(super) const OUTPUT_AMP: u32 = 0x12;
 
 // Widget capabilities
-const HAS_INPUT_AMP: u32 = 1 << 1;
-const HAS_OUTPUT_AMP: u32 = 1 << 2;
-const OWN_AMP: u32 = 1 << 3;
-const DIGITAL: u32 = 1 << 9;
-const HAS_POWER: u32 = 1 << 10;
+pub(super) const HAS_INPUT_AMP: u32 = 1 << 1;
+pub(super) const HAS_OUTPUT_AMP: u32 = 1 << 2;
+pub(super) const OWN_AMP: u32 = 1 << 3;
+pub(super) const DIGITAL: u32 = 1 << 9;
+pub(super) const HAS_POWER: u32 = 1 << 10;
 
 // Widget types
-const CONVERTER: u32 = 0;
-const MIXER: u32 = 2;
-const SELECTOR: u32 = 3;
-const SOCKET: u32 = 4;
+pub(super) const CONVERTER: u32 = 0;
+pub(super) const RECORDER: u32 = 1;
+pub(super) const MIXER: u32 = 2;
+pub(super) const SELECTOR: u32 = 3;
+pub(super) const SOCKET: u32 = 4;
 
-const MUTE: u32 = 0x80;
-const OUTPUT: u32 = 0xB000; // output amplifier, left and right
-const INPUT: u32 = 0x7000; // input amplifier, left and right
+pub(super) const MUTE: u32 = 0x80;
+pub(super) const OUTPUT: u32 = 0xB000; // output amplifier, left and right
+pub(super) const INPUT: u32 = 0x7000; // input amplifier, left and right
 
 pub(crate) const DEPTH: usize = 6;
 pub(crate) const PINS: usize = 8;
@@ -98,52 +99,49 @@ pub(crate) struct Route {
 }
 
 #[derive(Clone, Copy)]
-struct Step {
-    nid: u16,
-    widget: u32,
-    index: u32,
-    inputs: u32,
+pub(super) struct Step {
+    pub(super) nid: u16,
+    pub(super) widget: u32,
+    pub(super) index: u32,
+    pub(super) inputs: u32,
 }
 
-type Path = ([Step; DEPTH], usize);
+pub(super) type Path = ([Step; DEPTH], usize);
 
-fn param(codec: &mut impl Codec, nid: u16, id: u32) -> Option<u32> {
+pub(super) fn param(codec: &mut impl Codec, nid: u16, id: u32) -> Option<u32> {
     codec.command(nid, GET_PARAM | id)
 }
 
-fn kind_of(widget: u32) -> u32 {
+pub(super) fn kind_of(widget: u32) -> u32 {
     widget >> 20 & 15
 }
 
-/// The shortest way from `nid` down to an analog converter.
+/// A way from `nid` against the signal to a node that `source` accepts by its
+/// number and widget capabilities.
 fn search(
     codec: &mut impl Codec,
     nid: u16,
     limit: usize,
     visits: &mut u32,
     path: &mut Path,
+    source: &impl Fn(u16, u32) -> bool,
 ) -> bool {
     if *visits == 0 {
         return false;
     }
     *visits -= 1;
     let Some(widget) = param(codec, nid, WIDGET) else { return false };
-    if widget & DIGITAL != 0 {
-        return false;
-    }
     let at = path.1;
     let step = Step { nid, widget, index: 0, inputs: 0 };
-    match kind_of(widget) {
-        CONVERTER if at > 0 => {
-            path.0[at] = step;
-            path.1 = at + 1;
-            return true;
-        }
-        SOCKET if at == 0 => {}
-        MIXER | SELECTOR if at > 0 => {}
-        _ => return false,
+    if at > 0 && source(nid, widget) {
+        path.0[at] = step;
+        path.1 = at + 1;
+        return true;
     }
-    if at + 1 >= limit {
+    if at > 0 && !matches!(kind_of(widget), MIXER | SELECTOR)
+        || widget & DIGITAL != 0
+        || at + 1 >= limit
+    {
         return false;
     }
     let Some(length) = param(codec, nid, CONNECTION_COUNT) else { return false };
@@ -158,7 +156,7 @@ fn search(
         }
         path.0[at] = Step { index: index as u32, inputs: list.len() as u32, ..step };
         path.1 = at + 1;
-        if search(codec, u16::from(next), limit, visits, path) {
+        if search(codec, u16::from(next), limit, visits, path, source) {
             return true;
         }
     }
@@ -166,11 +164,16 @@ fn search(
     false
 }
 
-fn find_path(codec: &mut impl Codec, pin: u16) -> Option<Path> {
+/// The shortest such way.
+pub(super) fn find_path(
+    codec: &mut impl Codec,
+    nid: u16,
+    source: impl Fn(u16, u32) -> bool,
+) -> Option<Path> {
     let none = Step { nid: 0, widget: 0, index: 0, inputs: 0 };
     for limit in 2..=DEPTH {
         let mut path = ([none; DEPTH], 0);
-        if search(codec, pin, limit, &mut { VISITS }, &mut path) {
+        if search(codec, nid, limit, &mut { VISITS }, &mut path, &source) {
             return Some(path);
         }
     }
@@ -190,7 +193,7 @@ pub(crate) fn power(codec: &mut impl Codec, nid: u16) -> Option<()> {
 }
 
 /// Open one amplifier at 0 dB. Returns it as volume control if it has steps.
-fn open(
+pub(super) fn open(
     codec: &mut impl Codec,
     group: u16,
     step: &Step,
@@ -275,6 +278,10 @@ fn configure(
     Some(volume)
 }
 
+fn analog(_: u16, widget: u32) -> bool {
+    kind_of(widget) == CONVERTER && widget & DIGITAL == 0
+}
+
 fn drive(kind: Kind) -> u32 {
     if kind == Kind::Headphone { 0xC0 } else { 0x40 }
 }
@@ -325,7 +332,7 @@ pub(crate) fn build(
         {
             continue;
         }
-        let Some(path) = find_path(codec, pin) else { continue };
+        let Some(path) = find_path(codec, pin, analog) else { continue };
         let Some(volume) = configure(codec, group, &path, kind, format, tag) else {
             // Leave no half opened output behind.
             codec.command(pin, SET_PIN);

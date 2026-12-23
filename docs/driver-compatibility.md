@@ -46,7 +46,7 @@ Reference with corrections for many notebook codecs. anyOS has an own HD Audio d
 <a id="driver-audio-hda"></a>
 ### High Definition Audio
 
-Speakers, line output and headphones of analog codecs, including those behind mixers and selectors. Plugged headphones silence the speakers. Recorded in a VM with two emulated codecs, the routing of mainboard codecs is covered by host tests only. No sound over HDMI or DisplayPort. Suspend to RAM: repeated cycles in a VM. A tone was recorded after waking from an emulated codec.
+Speakers, line output and headphones of analog codecs, including those behind mixers and selectors. Plugged headphones silence the speakers. Recorded in a VM with two emulated codecs, the routing of mainboard codecs is covered by host tests only. Recording finds built-in microphones, headset sockets and line inputs behind mixers and selectors: a plugged microphone goes first. A synthetic tone was recorded from an emulated codec, mixers and selectors are covered by host tests only. Microphones that are wired to the audio DSP of the chipset instead of the codec are not supported. No sound over HDMI or DisplayPort. Suspend to RAM: repeated cycles in a VM. A tone was recorded after waking from an emulated codec.
 
 - **Class codes** `04:03`
 - **License** MIT

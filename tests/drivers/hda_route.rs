@@ -3,6 +3,8 @@
 //! through the registers the driver has written.
 #[path = "../../drivers/audio/hda_route.rs"]
 mod hda_route;
+#[path = "../../drivers/audio/hda_mic.rs"]
+mod hda_mic;
 #[allow(dead_code)]
 #[path = "../../drivers/audio/intel_cavs.rs"]
 mod intel_cavs;
@@ -82,6 +84,38 @@ impl Fake {
     }
 }
 
+/// Which pin the converter records, and with how much gain.
+impl Fake {
+    fn recorded(&self) -> Option<(u16, u32)> {
+        let adc = self.nodes.iter().find(|(_, n)| n.widget >> 20 & 15 == 1 && n.stream == 0x20)?;
+        assert_eq!(adc.1.format, u32::from(FORMAT));
+        self.follow(*adc.0, 0)
+    }
+    fn follow(&self, nid: u16, level: u32) -> Option<(u16, u32)> {
+        let node = &self.nodes[&nid];
+        if node.widget & 1 << 10 != 0 && node.power != 0 {
+            return None;
+        }
+        let gain = |index: u32| match node.widget & 2 {
+            0 => Some(0),
+            _ => node.in_amp.get(&index).filter(|&&g| g & 0x80 == 0).copied(),
+        };
+        match node.widget >> 20 & 15 {
+            4 => (node.control & 0x20 != 0).then_some((nid, level + gain(0)?)),
+            2 => {
+                let open: Vec<_> = (0..node.list.len() as u32).filter(|&i| gain(i).is_some()).collect();
+                assert_eq!(open.len(), 1, "mixer {nid:#x} lets something else through");
+                self.follow(node.list[open[0] as usize].into(), level + gain(open[0])?)
+            }
+            kind => {
+                let at = if node.list.len() == 1 { 0 } else { node.select };
+                let level = level + gain(if kind == 1 { 0 } else { at })?;
+                self.follow((*node.list.get(at as usize)?).into(), level)
+            }
+        }
+    }
+}
+
 impl Codec for Fake {
     fn wait(&mut self, _: u64) {}
     fn command(&mut self, nid: u16, verb: u32) -> Option<u32> {
@@ -108,6 +142,9 @@ impl Codec for Fake {
                 }
             }
             0xA => return Some(node.format),
+            0xB if verb & 0x8000 == 0 => {
+                return Some(node.in_amp.get(&(verb & 15)).copied().unwrap_or(0x80))
+            }
             _ => match verb >> 8 {
                 0xF00 => {
                     return Some(match value {
@@ -157,6 +194,11 @@ fn mainboard() -> Fake {
         f.add(nid, 0x20010b, &[dac, 0x0b]).input = amp(0, 0, 0, true);
     }
     f.add(0x12, 0x40040b, &[]).pin = 0x20;
+    let sockets = [0x18, 0x19, 0x1a, 0x1b, 0x1d, 0x14, 0x15, 0x16, 0x17, 0x0b];
+    for (adc, mixer) in [(8, 0x23u8), (9, 0x22)] {
+        f.add(adc, 0x10051b, &[mixer]).input = amp(0x17, 0x3f, 2, true);
+        f.add(mixer.into(), 0x20010b, &sockets).input = amp(0, 0, 0, true);
+    }
     for (nid, list, pin, config) in [
         (0x14, &[0x0c][..], 0x1001c, 0x01014010),
         (0x15, &[0x0d], 0x34, 0x01011012),
@@ -169,6 +211,7 @@ fn mainboard() -> Fake {
     ] {
         let node = f.add(nid, if list.len() == 1 { 0x40058d } else { 0x40058f }, list);
         (node.pin, node.config, node.output) = (pin, config, amp(0, 0, 0, true));
+        node.input = amp(0, 3, 0x27, false);
     }
     let node = f.add(0x1e, 0x400781, &[6]);
     (node.pin, node.config) = (0x10, 0x411111f0);
@@ -309,4 +352,84 @@ fn loops_and_faulty_selectors_end_without_a_route() {
     let route = open(&mut f).unwrap();
     assert_eq!(route.sockets().map(|s| s.pin).collect::<Vec<_>>(), [0x14]);
     assert_eq!(f.nodes[&0x21].control, 0);
+}
+
+fn record(f: &mut Fake) -> Option<hda_mic::Microphones> {
+    let mut found = hda_mic::find(f, 1, 2..0x30)?;
+    assert!(f.recorded().is_none(), "nothing records before it is asked to");
+    found.start(f, 1, FORMAT, 2)?;
+    Some(found)
+}
+
+#[test]
+fn the_plugged_microphone_is_recorded_through_the_mixer() {
+    for (plugged, pin, gain) in [(None, 0x18, 0x17 + 2), (Some(0x19), 0x19, 0x17 + 2), (Some(0x1a), 0x1a, 0x17)] {
+        let mut f = mainboard();
+        if let Some(pin) = plugged {
+            f.nodes.get_mut(&pin).unwrap().sense = 1 << 31;
+        }
+        let microphone = record(&mut f).unwrap();
+        assert_eq!(f.recorded(), Some((pin, gain)));
+        // Supply voltage for a microphone, none for a line input
+        assert_eq!(f.nodes[&pin].control, if pin == 0x1a { 0x20 } else { 0x24 });
+        microphone.stop(&mut f);
+        assert!(f.recorded().is_none());
+        assert_eq!(f.nodes[&pin].control, 0);
+    }
+}
+
+#[test]
+fn recording_leaves_the_playback_alone() {
+    let mut f = mainboard();
+    open(&mut f).unwrap();
+    record(&mut f).unwrap();
+    assert_eq!(f.heard(0x14), Some((2, 0x57)));
+    assert_eq!(f.heard(0x1b), Some((2, 0x57)));
+}
+
+#[test]
+fn a_notebook_uses_its_own_microphone_until_a_headset_is_plugged() {
+    let mut f = notebook();
+    f.add(8, 0x10051b, &[0x23]).input = amp(0x17, 0x3f, 2, true);
+    // A selector, and one that refuses would record something else.
+    f.add(0x23, 0x300101, &[0x18, 0x21, 0x12]);
+    let node = f.add(0x12, 0x40040b, &[]);
+    (node.pin, node.config, node.input) = (0x20, 0x90a60140, amp(0, 3, 0x27, false));
+    let node = f.add(0x18, 0x40048b, &[]);
+    (node.pin, node.config, node.input) = (0x3724, 0x04a11030, amp(0, 3, 0x27, false));
+    let mut microphone = record(&mut f).unwrap();
+    assert_eq!(f.recorded(), Some((0x12, 0x17)), "no boost for a digital microphone");
+    microphone.stop(&mut f);
+    f.nodes.get_mut(&0x18).unwrap().sense = 1 << 31;
+    microphone.start(&mut f, 1, FORMAT, 2).unwrap();
+    assert_eq!(f.recorded().unwrap().0, 0x18);
+    microphone.stop(&mut f);
+    f.nodes.get_mut(&0x18).unwrap().sense = 0;
+    f.stuck = Some(0x23);
+    assert!(microphone.start(&mut f, 1, FORMAT, 2).is_none());
+    assert!(f.recorded().is_none() && f.nodes[&0x18].control == 0);
+}
+
+#[test]
+fn the_recording_level_survives_a_restart() {
+    let mut f = mainboard();
+    let mut microphone = record(&mut f).unwrap();
+    assert_eq!(microphone.level(&mut f, None), Some(37));
+    for level in 0..=100 {
+        let read = microphone.level(&mut f, Some(level)).unwrap();
+        assert!(read.abs_diff(level) <= 1 && (read == 0) == (level == 0));
+    }
+    microphone.level(&mut f, Some(0)).unwrap();
+    microphone.stop(&mut f);
+    microphone.start(&mut f, 1, FORMAT, 2).unwrap();
+    assert!(f.recorded().is_none(), "silent stays silent");
+    assert_eq!(microphone.level(&mut f, None), Some(0));
+}
+
+#[test]
+fn no_microphone_and_no_answer() {
+    assert!(hda_mic::find(&mut notebook(), 1, 2..0x30).is_none());
+    let mut f = mainboard();
+    f.dead = true;
+    assert!(hda_mic::find(&mut f, 1, 2..0x30).is_none());
 }

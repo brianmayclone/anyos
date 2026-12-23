@@ -22,6 +22,9 @@ use alloc::boxed::Box;
 mod intel_cavs;
 #[path = "../../../../drivers/audio/hda_route.rs"]
 mod hda_route;
+#[path = "../../../../drivers/audio/hda_mic.rs"]
+mod hda_mic;
+use hda_mic::{Microphones, Source};
 use hda_route::{Codec, Route};
 
 pub(crate) fn is_cavs(pci: &PciDevice) -> bool {
@@ -161,7 +164,8 @@ struct HdaState {
     volume: u8,                    // 0-100
     playing: bool,
     codec_addr: u8, // Detected codec address (usually 0)
-    input: Option<InputAmp>,
+    input: Option<Microphones>,
+    group: u16, // Audio function group
     route: Option<Route>, // Analog outputs, unless the legacy fallback is used
     jacks_seen: u64, // Last look at the headphone socket, in 100 ns
     dac_nid: u16,   // DAC widget NID
@@ -263,54 +267,6 @@ fn codec_command(state: &mut HdaState, nid: u16, verb: u32) -> Option<u32> {
         return None;
     }
     rirb_read(state)
-}
-
-#[derive(Clone, Copy)]
-struct InputAmp {
-    pin: u16,
-    adc: u16,
-    steps: u32,
-    kind: u8,
-}
-
-// A controller's input-stream count alone does not mean a microphone is
-// attached. Follow only an unambiguous ADC -> pin path. Leave mixers and
-// selectors untouched until we support their full routing topology.
-fn input_amp(state: &mut HdaState, adc: u16, widget: u32, group: u16) -> Option<InputAmp> {
-    if widget & 2 == 0 {
-        return None;
-    }
-    let count = codec_command(state, adc, VERB_GET_PARAM | PARAM_CONN_LIST_LEN)?;
-    if count & 0x7f != 1 {
-        return None;
-    }
-    let pin = codec_command(state, adc, VERB_GET_CONN_LIST)?;
-    let pin = (pin & if count & 0x80 == 0 { 0xff } else { 0xffff }) as u16;
-    if pin == 0 || pin > 127 {
-        return None;
-    }
-    let caps = codec_command(state, pin, VERB_GET_PARAM | PARAM_AUDIO_WIDGET_CAP)?;
-    if (caps >> 20) & 15 != WIDGET_TYPE_PIN_COMPLEX
-        || codec_command(state, pin, VERB_GET_PARAM | PARAM_PIN_CAP)? & 0x20 == 0
-    {
-        return None;
-    }
-    let config = codec_command(state, pin, VERB_GET_CONFIG_DEFAULT)?;
-    if config >> 30 == 1 {
-        return None;
-    }
-    let kind = match (config >> 20) & 15 {
-        10 => 1,
-        8 => 2,
-        _ => return None,
-    };
-    let source = if widget & 8 != 0 { adc } else { group };
-    let amp = codec_command(state, source, VERB_GET_PARAM | PARAM_INPUT_AMP_CAP)?;
-    let steps = (amp >> 8) & 127;
-    if steps == 0 || amp & (1 << 31) == 0 {
-        return None;
-    }
-    Some(InputAmp { pin, adc, steps, kind })
 }
 
 impl Codec for HdaState {
@@ -747,6 +703,7 @@ pub fn init_from_pci(pci: &PciDevice) {
         playing: false,
         codec_addr,
         input: None,
+        group: 0,
         capture: None,
         route: None,
         jacks_seen: 0,
@@ -774,15 +731,14 @@ pub fn init_from_pci(pci: &PciDevice) {
         (group, widgets)
     };
 
+    state.group = afg_nid;
+    state.input = hda_mic::find(&mut state, afg_nid, widgets.clone());
     for nid in widgets {
         if let Some(wcap) = codec_command(&mut state, nid, VERB_GET_PARAM | PARAM_AUDIO_WIDGET_CAP) {
             let wtype = (wcap >> 20) & 0xf;
             match wtype {
                 // Display audio must not take the place of the sound card.
                 WIDGET_TYPE_AUDIO_OUTPUT if legacy && dac_nid == 0 && wcap & (1 << 9) == 0 => dac_nid = nid,
-                WIDGET_TYPE_AUDIO_INPUT if state.input.is_none() => {
-                    state.input = input_amp(&mut state, nid, wcap, afg_nid);
-                }
                 WIDGET_TYPE_PIN_COMPLEX if legacy && pin_nid == 0 && wcap & (1 << 9) == 0 => {
                     if codec_command(&mut state, nid, VERB_GET_PARAM | PARAM_PIN_CAP)
                         .is_some_and(|caps| caps & 0x10 != 0)
@@ -1130,26 +1086,10 @@ impl super::AudioDriver for HdaDriver {
     fn input_gain(&mut self, level: Option<u8>) -> Option<(u8, u8)> {
         let mut guard = HDA.lock();
         let state = guard.as_mut()?;
-        let amp = state.input?;
-        if let Some(level) = level {
-            let value = if level == 0 {
-                0x80
-            } else {
-                ((level as u32 - 1) * amp.steps + 49) / 99
-            };
-            // Input amp, both channels, connection index zero.
-            codec_command(state, amp.adc, VERB_SET_AMP_GAIN | 0x7000 | value)?;
-        }
-        let read = codec_command(state, amp.adc, VERB_GET_INPUT_LEFT)?;
-        if read > 255 || read & 127 > amp.steps {
-            return None;
-        }
-        let level = if read & 128 != 0 {
-            0
-        } else {
-            1 + ((read * 99 + amp.steps / 2) / amp.steps) as u8
-        };
-        Some((amp.kind, level))
+        let mut input = state.input?;
+        let level = input.level(state, level);
+        state.input = Some(input);
+        Some((if input.source() == Source::Line { 2 } else { 1 }, level?))
     }
     fn get_volume(&self) -> u8 {
         get_volume()

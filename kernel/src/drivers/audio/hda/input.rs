@@ -59,10 +59,9 @@ fn control(mmio: u64, value: u32) -> bool {
     false
 }
 
-fn stop_locked(s: &mut HdaState, amp: InputAmp) {
+fn stop_locked(s: &mut HdaState, input: Microphones) {
     control(s.mmio, 0);
-    codec_command(s, amp.adc, VERB_SET_STREAM);
-    codec_command(s, amp.pin, VERB_SET_PIN_WIDGET);
+    input.stop(s);
     if let Some(dma) = &s.capture {
         unsafe {
             core::ptr::write_bytes(dma.buffer(), 0, BYTES);
@@ -73,8 +72,8 @@ fn stop_locked(s: &mut HdaState, amp: InputAmp) {
 pub(crate) fn stop() {
     let mut guard = HDA.lock();
     if let Some(s) = guard.as_mut() {
-        if let Some(amp) = s.input {
-            stop_locked(s, amp);
+        if let Some(input) = s.input {
+            stop_locked(s, input);
         }
     }
 }
@@ -82,7 +81,8 @@ pub(crate) fn stop() {
 pub(crate) fn start(now: u32) -> Option<()> {
     let mut guard = HDA.lock();
     let s = guard.as_mut()?;
-    let amp = s.input?;
+    let mut input = s.input?;
+    let group = s.group;
     let mmio = s.mmio;
     let dma = s.capture.as_mut()?;
     if !control(mmio, 0) || !control(mmio, SD_CTL_SRST) || !control(mmio, 0) {
@@ -100,13 +100,10 @@ pub(crate) fn start(now: u32) -> Option<()> {
         mmio_write32(mmio, SD + SD_BDLPU, (dma.base.as_u64() >> 32) as u32);
         mmio_write8(mmio, SD + SD_CTL + 2, 2 << 4);
     }
-    if codec_command(s, amp.adc, VERB_SET_POWER).is_none()
-        || codec_command(s, amp.pin, VERB_SET_PIN_WIDGET | 0x20).is_none()
-        || codec_command(s, amp.adc, VERB_SET_FORMAT | FMT_48KHZ_16BIT_STEREO as u32).is_none()
-        || codec_command(s, amp.adc, VERB_SET_STREAM | 0x20).is_none()
-        || !control(mmio, SD_CTL_RUN)
-    {
-        stop_locked(s, amp);
+    let opened = input.start(s, group, FMT_48KHZ_16BIT_STEREO, 2);
+    s.input = Some(input);
+    if opened.is_none() || !control(mmio, SD_CTL_RUN) {
+        stop_locked(s, input);
         return None;
     }
     Some(())
