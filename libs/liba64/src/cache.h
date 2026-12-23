@@ -1,0 +1,245 @@
+// Translated blocks for all threads of a process and, in a file, for its next
+// start. A block is only taken over if the ARM64 code it was made from is
+// still the same, byte for byte.
+#pragma once
+
+#include <atomic>
+#include <cpuid.h>
+#include <cstring>
+#include <link.h>
+#include <memory>
+#include <mutex>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+
+#include <dynarmic/interface/A64/config.h>
+
+using Dynarmic::A64::StoredBlock;
+using Dynarmic::A64::StoredFix;
+
+inline std::uint64_t mix(const void* data, size_t size, std::uint64_t h) {
+    const auto* p = static_cast<const unsigned char*>(data);
+    const auto step = [&](std::uint64_t v) {
+        const auto r = static_cast<unsigned __int128>(h ^ v) * 0x9e3779b97f4a7c15u;
+        h = static_cast<std::uint64_t>(r) ^ static_cast<std::uint64_t>(r >> 64);
+    };
+    for (; size >= 8; p += 8, size -= 8) {
+        std::uint64_t v;
+        std::memcpy(&v, p, 8);
+        step(v);
+    }
+    std::uint64_t v = size;
+    std::memcpy(reinterpret_cast<unsigned char*>(&v) + 1, p, size);
+    step(v);
+    return h;
+}
+
+// Translated code fits this build of the library on this kind of processor.
+inline std::uint64_t translator_identity() {
+    static const std::uint64_t identity = [] {
+        struct State { std::uint64_t place, hash; } state{reinterpret_cast<std::uint64_t>(&translator_identity), 1};
+        dl_iterate_phdr([](dl_phdr_info* info, size_t, void* data) {
+            auto& s = *static_cast<State*>(data);
+            for (int pass = 0; pass < 2; pass++) {
+                for (int i = 0; i < info->dlpi_phnum; i++) {
+                    const auto& h = info->dlpi_phdr[i];
+                    const std::uint64_t start = info->dlpi_addr + h.p_vaddr;
+                    if (h.p_type != PT_LOAD || !(h.p_flags & PF_X)) continue;
+                    if (pass) s.hash = mix(reinterpret_cast<const void*>(start), h.p_filesz, s.hash);
+                    else if (s.place >= start && s.place < start + h.p_memsz) goto found;
+                }
+                return 0;
+            found:;
+            }
+            return 1;
+        }, &state);
+        unsigned a, b, c, d;
+        const auto add = [&](std::initializer_list<unsigned> v) { state.hash = mix(v.begin(), v.size() * 4, state.hash); };
+        if (__get_cpuid(1, &a, &b, &c, &d)) add({a, c, d});  // b differs between cores
+        if (__get_cpuid_count(7, 0, &a, &b, &c, &d)) add({b, c, d});
+        if (__get_cpuid(0x80000001, &a, &b, &c, &d)) add({c, d});
+        return state.hash;
+    }();
+    return identity;
+}
+
+struct a64_cache {
+    // In the file: Head, then parts. A part: Part, its entries, their data.
+    struct Head { std::uint64_t magic, translator, owner, unused; };
+    struct Part { std::uint64_t magic, count, size, check; };  // check covers the entries
+    struct Entry {
+        std::uint64_t location;
+        std::uint64_t data;  // from the start of the data; in memory the address
+        std::uint32_t guest_size, code_size, fix_count, check;
+
+        // Guest code, places to fix, translated code
+        size_t fixes_at() const { return (guest_size + 7) & ~size_t{7}; }
+        size_t code_at() const { return fixes_at() + fix_count * sizeof(StoredFix); }
+        size_t size() const { return (code_at() + code_size + 7) & ~size_t{7}; }
+        const unsigned char* bytes() const { return reinterpret_cast<const unsigned char*>(data); }
+    };
+    static constexpr std::uint64_t head_magic = 0x3165686361633461, part_magic = 0x3174726170343661;
+    static constexpr size_t max_block = 1 << 20;
+
+    static std::uint32_t check(const void* p, size_t n, std::uint64_t seed) {
+        const std::uint64_t h = mix(p, n, seed);
+        return static_cast<std::uint32_t>(h ^ h >> 32);
+    }
+
+    // Open addressing. Entries are never removed, only replaced by newer ones.
+    struct Table {
+        std::vector<Entry> slots;
+        size_t used = 0;
+        Entry* place(std::uint64_t location) {
+            const size_t mask = slots.size() - 1;
+            size_t i = (location * 0x9e3779b97f4a7c15u) >> 20 & mask;
+            while (slots[i].data && slots[i].location != location) i = (i + 1) & mask;
+            return &slots[i];
+        }
+        void reserve(size_t more) {
+            size_t size = slots.empty() ? 1 << 10 : slots.size();
+            while ((used + more) * 2 > size) size *= 2;
+            if (size == slots.size()) return;
+            std::vector<Entry> old(size);
+            old.swap(slots);
+            for (const Entry& e : old) if (e.data) *place(e.location) = e;
+        }
+        void put(const Entry& e) {
+            reserve(1);
+            Entry* to = place(e.location);
+            used += !to->data;
+            *to = e;
+        }
+    };
+
+    Table loaded;  // constant once threads run
+    std::mutex lock;
+    Table fresh;
+    std::vector<Entry> unsaved;
+    std::vector<std::unique_ptr<unsigned char[]>> chunks;
+    unsigned char* next = nullptr;
+    size_t left = 0;
+    std::vector<std::pair<void*, size_t>> maps;
+    std::uint64_t file_end = 0, owner = 0;
+    std::atomic<std::uint64_t> reused{0}, added{0};
+
+    ~a64_cache() { for (const auto& [p, n] : maps) munmap(p, n); }
+
+    bool get(std::uint64_t location, Entry& e) {
+        if (!loaded.slots.empty()) {
+            const Entry* found = loaded.place(location);
+            if (found->data) {
+                e = *found;
+                // The file may be damaged. Everything else in it was checked.
+                if (check(e.bytes(), e.code_at() + e.code_size, location) == e.check) return true;
+            }
+        }
+        std::lock_guard guard(lock);
+        if (fresh.slots.empty()) return false;
+        const Entry* found = fresh.place(location);
+        if (!found->data) return false;
+        e = *found;
+        return true;
+    }
+
+    static bool same_code(const Entry& e, std::uint64_t pc) {
+        return !std::memcmp(e.bytes(), reinterpret_cast<const void*>(pc), e.guest_size);
+    }
+
+    void add(const StoredBlock& b, const void* guest) {
+        Entry e{b.location, 0, b.guest_size, b.code_size, b.fix_count, 0};
+        const size_t size = e.size();
+        if (size > max_block) return;
+        std::lock_guard guard(lock);
+        if (left < size) {
+            left = std::max<size_t>(size, 1 << 20);
+            chunks.emplace_back(new unsigned char[left]);
+            next = chunks.back().get();
+        }
+        unsigned char* const to = next;
+        next += size;
+        left -= size;
+        std::memset(to, 0, size);
+        std::memcpy(to, guest, b.guest_size);
+        std::memcpy(to + e.fixes_at(), b.fixes, b.fix_count * sizeof(StoredFix));
+        std::memcpy(to + e.code_at(), b.code, b.code_size);
+        e.data = reinterpret_cast<std::uint64_t>(to);
+        e.check = check(to, e.code_at() + e.code_size, e.location);
+        fresh.put(e);
+        unsaved.push_back(e);
+        added.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // Before threads run. False if the file has to be started anew.
+    bool open(int fd, std::uint64_t owner_) {
+        owner = owner_;
+        struct stat s;
+        Head head;
+        if (fstat(fd, &s) || pread(fd, &head, sizeof head, 0) != sizeof head) return false;
+        if (head.magic != head_magic || head.translator != translator_identity() || head.owner != owner) return false;
+        const size_t length = s.st_size;
+        void* map = mmap(nullptr, length, PROT_READ, MAP_SHARED, fd, 0);
+        if (map == MAP_FAILED) return false;
+        maps.emplace_back(map, length);
+        const auto* base = static_cast<const unsigned char*>(map);
+        size_t at = sizeof head;
+        // The last part may be incomplete. The next one goes in its place.
+        while (length - at >= sizeof(Part)) {
+            Part part;
+            std::memcpy(&part, base + at, sizeof part);
+            const size_t room = length - at - sizeof part;
+            if (part.magic != part_magic || part.count > room / sizeof(Entry) || part.size > room - part.count * sizeof(Entry) || part.size % 8) break;
+            const auto* entries = reinterpret_cast<const Entry*>(base + at + sizeof part);
+            if (mix(entries, part.count * sizeof(Entry), part.count ^ part.size) != part.check) break;
+            const std::uint64_t data = reinterpret_cast<std::uint64_t>(entries + part.count);
+            loaded.reserve(part.count);
+            for (size_t i = 0; i < part.count; i++) {
+                Entry e = entries[i];
+                if (e.guest_size > max_block || e.code_size > max_block || e.fix_count > max_block || e.data % 8 || e.data > part.size || e.size() > part.size - e.data) continue;
+                e.data += data;
+                loaded.put(e);
+            }
+            at += sizeof part + part.count * sizeof(Entry) + part.size;
+        }
+        file_end = at;
+        return true;
+    }
+
+    static bool put(int fd, const void* data, size_t size, std::uint64_t at) {
+        const auto* p = static_cast<const unsigned char*>(data);
+        while (size) {
+            const ssize_t n = pwrite(fd, p, size, at);
+            if (n <= 0) return false;
+            p += n; size -= n; at += n;
+        }
+        return true;
+    }
+
+    // Appends what is new. By one thread of one process at a time.
+    std::int64_t save(int fd) {
+        std::vector<Entry> list;
+        {
+            std::lock_guard guard(lock);
+            list.swap(unsaved);
+        }
+        if (!file_end) {
+            const Head head{head_magic, translator_identity(), owner, 0};
+            if (ftruncate(fd, 0) || !put(fd, &head, sizeof head, 0)) return -1;
+            file_end = sizeof head;
+        }
+        if (list.empty()) return file_end;
+        std::vector<unsigned char> data;
+        for (Entry& e : list) {
+            const auto* from = e.bytes();
+            e.data = data.size();
+            data.insert(data.end(), from, from + e.size());
+        }
+        const size_t entries = list.size() * sizeof(Entry);
+        const Part part{part_magic, list.size(), data.size(), mix(list.data(), entries, list.size() ^ data.size())};
+        // The start last: without it the part does not count.
+        if (!put(fd, list.data(), entries, file_end + sizeof part) || !put(fd, data.data(), data.size(), file_end + sizeof part + entries) || !put(fd, &part, sizeof part, file_end)) return -1;
+        return file_end += sizeof part + entries + data.size();
+    }
+};

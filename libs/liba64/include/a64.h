@@ -17,6 +17,10 @@ extern "C" {
 /* The state of one guest thread. Used by one host thread at a time. */
 typedef struct a64_cpu a64_cpu;
 
+/* Translated code, shared by the threads that name it in their a64_config and
+ * optionally kept in a file. */
+typedef struct a64_cache a64_cache;
+
 /* General registers 0 to 30, then: */
 enum { A64_SP = 31, A64_PC, A64_NZCV, A64_FPCR, A64_FPSR, A64_TPIDR, A64_TPIDRRO };
 
@@ -41,6 +45,11 @@ typedef struct {
      * callback only this thread drops them. */
     void (*code_changed)(void *user, a64_cpu *cpu, uint64_t address, size_t length);
     size_t cache_size; /* bytes for translated code, 0 for the default */
+    a64_cache *cache;  /* optional, has to outlive the cpu */
+    /* Which code goes into the cache: code that is at the same address again
+     * and does not change while it is translated. Required with a cache. */
+    int (*stable)(void *user, uint64_t address);
+    int verify;        /* for tests: abort if a cached block is not what a new translation gives */
 } a64_config;
 
 a64_cpu *a64_create(const a64_config *config); /* NULL without memory */
@@ -65,6 +74,20 @@ uint64_t (*a64_vectors(a64_cpu *cpu))[2];
 /* Drop translations of a range after code there was changed or unmapped.
  * Allowed from any thread. */
 void a64_discard(a64_cpu *cpu, uint64_t address, size_t length);
+
+a64_cache *a64_cache_create(void);
+void a64_cache_destroy(a64_cache *cache);
+/* Read a file written earlier, before the first a64_create with this cache.
+ * owner identifies what the code belongs to. Returns 0 if the file is empty,
+ * damaged, of another owner, translator or processor: then a64_cache_save
+ * starts it anew, which must not happen while another process has it open.
+ * Only the user himself may be able to write the file: it contains code. */
+int a64_cache_open(a64_cache *cache, int fd, uint64_t owner);
+/* Append what was translated since. For one thread of one process at a time,
+ * other threads may run. Returns the size of the file or -1. */
+int64_t a64_cache_save(a64_cache *cache, int fd);
+/* Blocks taken over and blocks added since the start. */
+void a64_cache_counts(a64_cache *cache, uint64_t *reused, uint64_t *added);
 
 #ifdef __cplusplus
 }

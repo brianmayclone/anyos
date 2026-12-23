@@ -90,6 +90,36 @@ ART, libc, graphics and every other system library stay native.
 `tests/axe/bridge` calls a library in both directions. A call out of
 translated code takes about 30 ns, a callback about 230 ns on the machine above.
 
+## Translated code is kept
+
+All threads of an app share their translations, and a file keeps them for the
+next start: `.translated/code` in the private data of the app.
+
+- A block is only taken over if the ARM64 code it was made from is still the
+  same, byte for byte. Only code of libraries is kept, not what an app
+  generates itself.
+- The file belongs to one APK, one build of the translator and one kind of
+  processor. Otherwise it starts anew. Checksums find damaged parts, which are
+  translated again.
+- Every address in a block is recorded and set again when it is loaded, so
+  the translator may be at a different place. Libraries of the app return to
+  the place they had before. It is chosen at random once for every installed
+  app, different for each. The app therefore does not get new library
+  addresses at every start.
+- One low-priority thread appends new blocks every two seconds. One process
+  writes at a time. At 256 MiB the file is full and only read.
+
+`tests/axe/arm64/cache.py` compares more than 500,000 stored blocks with new
+translations in another process, and damages the file in 80 ways.
+
+| Time until the content is there | before | first start | later starts |
+| --- | --- | --- | --- |
+| Kid3, Linux host | 3.3 to 3.8 s | 3.0 s | 1.2 to 1.3 s |
+| Disc Tracker, anyOS in a VM | 19 to 21 s | 7.5 s | 6.2 to 7.4 s |
+
+These are single runs. In anyOS 99 % of the blocks came from the file at the third start, so
+what remains there is not translation.
+
 ## Apps tried
 
 Of 48 ARM64-only apps from F-Droid and IzzyOnDroid, picked at random, 42
@@ -101,10 +131,8 @@ in anyOS itself are in the [compatibility list](../app-compatibility.md).
 
 ## Open
 
-1. Translated code is made again in every thread and at every start. A Godot
-   game runs through half a million places while starting and needs about
-   15 seconds. The plan is to keep the code, bound to the app file and the
-   translator version.
+1. Disc Tracker still needs six seconds in anyOS, on the Linux host one.
+   Kid3 may report a destroyed mutex of a system library while it closes.
 2. Crash handlers of an app are not called for faults in translated code.
 3. C++ exceptions cannot cross native functions, `dlclose` does nothing.
 4. Vulkan games stay black.

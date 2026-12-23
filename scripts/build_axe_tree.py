@@ -195,7 +195,7 @@ def host_library(ndk, root, out):
 def bridge_library(ndk, a64, out):
     """Runs ARM64 app code, see docs/axe/arm64.md."""
     run(ndk / "x86_64-linux-android34-clang++", "-std=c++20", "-O2", "-fPIC", "-shared", "-static-libstdc++",
-        "-fvisibility=hidden", "-Wall", "-Wl,--exclude-libs,ALL", "-Wl,-soname,libaxebridge.so", "-Wl,-z,defs", "-s",
+        "-fvisibility=hidden", "-fno-c++-static-destructors", "-Wall", "-Wl,--exclude-libs,ALL", "-Wl,-soname,libaxebridge.so", "-Wl,-z,defs", "-s",
         f"-I{a64}", "-o", out, *sorted((RUNTIME / "bridge").glob("*.cpp")), a64 / "liba64.a", "-llog", "-lm", "-ldl")
 
 

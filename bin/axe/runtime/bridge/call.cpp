@@ -248,6 +248,9 @@ Thread& start_thread_state(char* stack, size_t size) {
   };
   c.code_changed = [](void*, a64_cpu*, u64 address, size_t length) { discard_code(address, length); };
   c.cache_size = 256 << 20;  // only reserved, large engines fill 32 MiB many times
+  c.cache = code_cache();
+  c.verify = getenv("AXE_VERIFY_CODE") != nullptr;
+  c.stable = [](void*, u64 address) { return int{is_library_code(address)}; };
   t->cpu = a64_create(&c);
   if (!t->cpu) die("no memory for translated code");
   t->registers = a64_registers(t->cpu);

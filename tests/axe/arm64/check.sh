@@ -1,7 +1,7 @@
 #!/bin/sh
 # check.sh LIBRARY WORK QEMU OBJDUMP TABLE [CXX [FLAGS]]
 # LIBRARY is the output of scripts/build_a64.py, TABLE dynarmic's a64.inc.
-# Tests the interface, atomics, threads and random instructions.
+# Tests the interface, atomics, threads, random instructions and kept code.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 lib=$1 work=$2 qemu=$3 objdump=$4 table=$5
@@ -23,3 +23,4 @@ while [ $n -lt 10 ]; do
 done
 echo "threads ok"
 python3 "$here/instructions.py" "$work" "$table" "${SEED:-1}" "${COUNT:-200}" "$objdump" "$qemu -cpu max" "$work/run"
+python3 "$here/cache.py" "$work"

@@ -452,7 +452,7 @@ void at_thread_exit(Thread& t) {
 const std::unordered_map<std::string_view, Special> table = {
   {"abort", [](Thread& t) {
     note("abort called by:");
-    show_place(t.x(30));
+    show_calls(t);
     abort();
   }},
   {"svc", [](Thread& t) {

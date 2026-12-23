@@ -16,6 +16,7 @@
 #include <mutex>
 #include <set>
 #include <shared_mutex>
+#include <string_view>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -49,6 +50,7 @@ thread_local std::string error;
 
 std::shared_mutex code_lock;
 std::map<u64, u64> code;  // start to end
+std::map<u64, u64> library_code;
 
 std::mutex thread_lock;
 std::set<Thread*> threads;
@@ -160,7 +162,17 @@ std::vector<Library*> group(Library* root) {
   return all;
 }
 
+// System libraries offer apps no C++. dlsym would find it in what they need
+// themselves, and an exception must not leave the C++ library of the app.
+bool is_cxx(const char* name) {
+  const std::string_view n = name;
+  if (n == "__cxa_atexit" || n == "__cxa_finalize" || n == "__cxa_thread_atexit_impl") return false;
+  for (const std::string_view start : {"_Z", "__cxa_", "__gxx_", "_Unwind_", "__dynamic_cast"}) if (n.starts_with(start)) return true;
+  return false;
+}
+
 u64 native_symbol(Library& l, const char* name) {
+  if (is_cxx(name)) return 0;
   void* p = dlsym(l.native, name);
   const Special special = special_by_name(name);
   if (p && special) add_special(p, special);
@@ -341,7 +353,18 @@ Library* load_guest(const std::string& path, std::vector<std::pair<Library*, Dyn
     if ((p.p_vaddr - p.p_offset) % kPage) return fail(path + " has a bad layout"), nullptr;
   }
   if (low >= high || high - low > u64{1} << 32) return fail(path + " has a bad size"), nullptr;
-  auto area = reinterpret_cast<u64>(mmap(nullptr, high - low + align, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
+  const auto reserve = [](u64 place, u64 size, int flags) {
+    return reinterpret_cast<u64>(mmap(at(place), size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | flags, -1, 0));
+  };
+  u64 length = high - low, area = reinterpret_cast<u64>(MAP_FAILED);
+  if (const u64 place = usual_place(path, length)) {
+    area = reserve(place, length, MAP_FIXED_NOREPLACE);
+    if (at(area) != MAP_FAILED && area != place) {  // an old kernel takes it as a hint
+      munmap(at(area), length);
+      area = reinterpret_cast<u64>(MAP_FAILED);
+    }
+  }
+  if (at(area) == MAP_FAILED) area = reserve(0, length += align, 0);
   if (at(area) == MAP_FAILED) return fail("no memory for " + path), nullptr;
   auto l = std::make_unique<Library>();
   l->path = path;
@@ -351,7 +374,7 @@ Library* load_guest(const std::string& path, std::vector<std::pair<Library*, Dyn
   l->bias = l->start - low;
   const auto give_up = [&](const std::string& why) {
     set_guest_code(l->start, l->size, false);
-    munmap(at(area), high - low + align);
+    munmap(at(area), length);
     fail(path + why);
     return nullptr;
   };
@@ -372,7 +395,11 @@ Library* load_guest(const std::string& path, std::vector<std::pair<Library*, Dyn
     const u64 zero = p.p_filesz ? (file_end + kPage - 1) & -kPage : page;
     if (p.p_flags & PF_W && p.p_filesz && zero > file_end) memset(at(file_end), 0, std::min(zero, std::max(end, zero)) - file_end);
     if (end > zero && mmap(at(zero), end - zero, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, -1, 0) == MAP_FAILED) return give_up(": no memory");
-    if (p.p_flags & PF_X) set_guest_code(begin, p.p_memsz, true);
+    if (p.p_flags & PF_X) {
+      set_guest_code(begin, p.p_memsz, true);
+      std::unique_lock guard(code_lock);
+      if (!(p.p_flags & PF_W)) library_code[begin] = begin + p.p_filesz;
+    }
   }
   if (!dynamic || !table) return give_up(" has no dynamic section");
   l->phdr = at<Elf64_Phdr>(table);
@@ -532,6 +559,12 @@ bool is_guest(u64 address) {
   return it != code.begin() && address < (--it)->second;
 }
 
+bool is_library_code(u64 address) {
+  std::shared_lock guard(code_lock);
+  auto it = library_code.upper_bound(address);
+  return it != library_code.begin() && address < (--it)->second;
+}
+
 void set_guest_code(u64 start, size_t length, bool executable) {
   const u64 end = start + length;
   std::unique_lock guard(code_lock);
@@ -544,6 +577,8 @@ void set_guest_code(u64 start, size_t length, bool executable) {
     if (to > end) code[end] = to;
   }
   if (executable) code[start] = end;
+  // Another mapping in its place is no longer the library.
+  for (auto l = library_code.begin(); l != library_code.end();) l = l->first < end && l->second > start ? library_code.erase(l) : std::next(l);
 }
 
 void discard_code(u64 start, size_t length) {
@@ -629,6 +664,20 @@ void note(const char* format, ...) {
 void show_place(u64 address) {
   Dl_info i;
   if (find_address(address, &i)) note("  %s+%#llx %s", i.dli_fname, (long long)(address - reinterpret_cast<u64>(i.dli_fbase)), i.dli_sname ? i.dli_sname : "");
+}
+
+// Follows the frame pointers, as far as they stay on the stack.
+void show_calls(Thread& t) {
+  show_place(t.x(A64_PC));
+  show_place(t.x(30));
+  const u64 low = reinterpret_cast<u64>(t.stack), high = low + t.stack_size;
+  u64 frame = t.x(29);
+  for (int i = 0; i < 24 && frame >= low && frame < high - 16 && frame % 8 == 0; i++) {
+    const u64* f = at<u64>(frame);
+    show_place(f[1]);
+    if (f[0] <= frame) break;
+    frame = f[0];
+  }
 }
 
 void die(const char* format, ...) {

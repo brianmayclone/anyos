@@ -1,11 +1,14 @@
 // run FILE [THREADS]: runs a small static ARM64 program with liba64.
 // Knows only write, clock_gettime and exit. Exit code 1 ends one thread.
 // "run self" tests the interface.
+// A64_CACHE=FILE keeps translated code, A64_VERIFY=1 compares it with new
+// translations, A64_COUNTS=1 reports how much was taken over.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <elf.h>
 #include <fcntl.h>
+#include <functional>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <thread>
@@ -16,6 +19,7 @@
 #include "a64.h"
 
 struct Thread { bool ended = false; };
+static std::function<void()> finish;
 
 static void svc(void* user, a64_cpu* cpu, uint32_t) {
     const long n = a64_get(cpu, 8), a = a64_get(cpu, 0), b = a64_get(cpu, 1), c = a64_get(cpu, 2);
@@ -27,6 +31,7 @@ static void svc(void* user, a64_cpu* cpu, uint32_t) {
         ((Thread*)user)->ended = true;
         a64_stop(cpu);
     } else {
+        finish();
         _exit(0);
     }
 }
@@ -109,11 +114,26 @@ int main(int argc, char** argv) {
         if (mmap((void*)lo, hi - lo, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) == MAP_FAILED) return perror("map"), 1;
         memcpy((void*)p[i].p_vaddr, f + p[i].p_offset, p[i].p_filesz);
     }
+    a64_cache* cache = nullptr;
+    int kept = -1;
+    if (const char* name = getenv("A64_CACHE")) {
+        CHECK((kept = open(name, O_RDWR | O_CREAT, 0600)) >= 0);
+        CHECK(cache = a64_cache_create());
+        a64_cache_open(cache, kept, 7);
+    }
+    finish = [=] {
+        if (!cache) return;
+        CHECK(getenv("A64_VERIFY") || a64_cache_save(cache, kept) > 0);
+        uint64_t reused, added;
+        a64_cache_counts(cache, &reused, &added);
+        if (getenv("A64_COUNTS")) fprintf(stderr, "%lu reused, %lu added\n", (long)reused, (long)added);
+    };
     std::vector<std::thread> all;
     for (int id = 0; id < (argc > 2 ? atoi(argv[2]) : 1); id++) all.emplace_back([=] {
         Thread thread;
         a64_config c{};
         c.size = sizeof c; c.user = &thread; c.svc = svc;
+        c.cache = cache; c.stable = [](void*, uint64_t) { return 1; }; c.verify = !!getenv("A64_VERIFY");
         a64_cpu* cpu = a64_create(&c);
         auto* stack = (char*)mmap(0, 8 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         a64_set(cpu, A64_SP, (uint64_t)stack + (8 << 20) - 64);
@@ -130,4 +150,5 @@ int main(int argc, char** argv) {
         a64_destroy(cpu);
     });
     for (auto& t : all) t.join();
+    finish();
 }

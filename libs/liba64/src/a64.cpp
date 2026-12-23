@@ -1,5 +1,7 @@
 #include "a64.h"
 
+#include "cache.h"
+
 #include <cstdlib>
 #include <new>
 
@@ -34,11 +36,13 @@ constexpr std::uint32_t counter_frequency = 1'000'000'000;
 
 }  // namespace
 
-struct a64_cpu final : Direct {
+struct a64_cpu final : Direct, A64::BlockStore {
     a64_config config{};
     std::uint64_t tpidr = 0, tpidrro = 0, fault = 0;
     int reason = A64_STOPPED;
     std::optional<A64::Jit> jit;
+    std::vector<std::uint32_t> words;
+    std::uint64_t words_at = 0;
 
     void halt(int why, std::uint64_t pc) {
         reason = why;
@@ -49,9 +53,19 @@ struct a64_cpu final : Direct {
     std::optional<std::uint32_t> MemoryReadCode(A64::VAddr address) override {
         std::uint32_t word;
         if (!config.fetch) {
-            return *reinterpret_cast<const std::uint32_t*>(address);
+            word = *reinterpret_cast<const std::uint32_t*>(address);
+        } else if (!config.fetch(config.user, address, &word)) {
+            return std::nullopt;
         }
-        return config.fetch(config.user, address, &word) ? std::optional{word} : std::nullopt;
+        if (config.cache) {
+            // What the block is made from, in case the memory changes meanwhile.
+            if (address != words_at + words.size() * 4) {
+                words.clear();
+                words_at = address;
+            }
+            words.push_back(word);
+        }
+        return word;
     }
     void CallSVC(std::uint32_t immediate) override { config.svc(config.user, this, immediate); }
     void InterpreterFallback(A64::VAddr pc, size_t) override { halt(A64_UNDEFINED, pc); }
@@ -68,6 +82,28 @@ struct a64_cpu final : Direct {
             a64_discard(this, start, length);
         }
     }
+    static std::uint64_t pc_of(std::uint64_t location) {
+        // The upper bits hold parts of FPCR.
+        return static_cast<std::uint64_t>(static_cast<std::int64_t>(location << 8) >> 8);
+    }
+    bool Find(std::uint64_t location, StoredBlock& block) override {
+        const std::uint64_t pc = pc_of(location);
+        a64_cache::Entry e;
+        std::uint32_t word;
+        if (!config.stable(config.user, pc) || !config.cache->get(location, e) || !config.stable(config.user, pc + e.guest_size - 1)) return false;
+        if (config.fetch && !config.fetch(config.user, pc, &word)) return false;
+        if (!a64_cache::same_code(e, pc)) return false;
+        block = {location, e.guest_size, e.code_size, e.fix_count, e.bytes() + e.code_at(), reinterpret_cast<const StoredFix*>(e.bytes() + e.fixes_at())};
+        config.cache->reused.fetch_add(1, std::memory_order_relaxed);
+        return true;
+    }
+    void Add(const StoredBlock& block) override {
+        const std::uint64_t pc = pc_of(block.location);
+        if (!config.verify && words_at <= pc && pc + block.guest_size <= words_at + words.size() * 4 && config.stable(config.user, pc) && config.stable(config.user, pc + block.guest_size - 1)) {
+            config.cache->add(block, reinterpret_cast<const unsigned char*>(words.data()) + (pc - words_at));
+        }
+        words.clear();
+    }
     std::uint64_t GetCNTPCT() override {
         timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
@@ -76,7 +112,7 @@ struct a64_cpu final : Direct {
 };
 
 a64_cpu* a64_create(const a64_config* config) try {
-    if (!config || config->size != sizeof(a64_config) || !config->svc) {
+    if (!config || config->size != sizeof(a64_config) || !config->svc || (config->cache && !config->stable)) {
         return nullptr;
     }
     auto* cpu = new a64_cpu;
@@ -96,6 +132,10 @@ a64_cpu* a64_create(const a64_config* config) try {
     c.define_unpredictable_behaviour = true;
     c.enable_cycle_counting = false;
     c.wall_clock_cntpct = true;
+    if (config->cache) {
+        c.block_store = cpu;
+        c.verify_block_store = config->verify;
+    }
     c.code_cache_size = config->cache_size ? config->cache_size : 64 << 20;
     try {
         cpu->jit.emplace(c);
@@ -170,4 +210,17 @@ void a64_discard(a64_cpu* cpu, uint64_t address, size_t length) {
     if (length) {
         cpu->jit->InvalidateCacheRange(address, length);
     }
+}
+
+a64_cache* a64_cache_create(void) { return new (std::nothrow) a64_cache; }
+
+void a64_cache_destroy(a64_cache* cache) { delete cache; }
+
+int a64_cache_open(a64_cache* cache, int fd, uint64_t owner) try { return cache->open(fd, owner); } catch (...) { return 0; }
+
+int64_t a64_cache_save(a64_cache* cache, int fd) try { return cache->save(fd); } catch (...) { return -1; }
+
+void a64_cache_counts(a64_cache* cache, uint64_t* reused, uint64_t* added) {
+    *reused = cache->reused.load(std::memory_order_relaxed);
+    *added = cache->added.load(std::memory_order_relaxed);
 }
