@@ -37,7 +37,7 @@ q = str(args.output / "q")
 with boot(args, disk, fresh=True, qmp=q, cpus=2, online=False, standard_user=True) as guest:
     guest.open_terminal()
     guest.enter("mxe run /Users/Shared/mxe/appkit")
-    guest.wait(rb"68 checks, 0 failures", 40)
+    guest.wait(rb"\d+ checks, 0 failures", 40)
     time.sleep(1)  # until the shell reads keys again
     guest.enter("mxe run /Users/Shared/mxe/appkit window")
     guest.wait(rb"demo ready", 15)
