@@ -1724,30 +1724,38 @@
   },
   {
     "id": "net.rtl8168",
-    "name": "Realtek PCIe Ethernet",
+    "name": "Realtek Gigabit Ethernet",
     "category": "network",
     "bus": "pci",
     "devices": [
       "10EC:8168",
       "10EC:8136",
       "10EC:8161",
-      "10EC:8167"
+      "10EC:8162",
+      "10EC:8167",
+      "10EC:8169",
+      "10EC:2502",
+      "10EC:2600"
     ],
     "classes": [],
     "models": [
       "RTL8168",
+      "RTL8111",
       "RTL810x",
       "RTL8161",
-      "RTL8167"
+      "RTL8162",
+      "RTL8167",
+      "RTL8169",
+      "Killer E2500 V2",
+      "Killer E2600"
     ],
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Simulated descriptor and DMA path. Physical PHY unverified. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver.",
-    "source": "kernel/src/drivers/network/rtl8168.rs",
+    "scope": "Start sequence for every chip version, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver.",
+    "source": "drivers/network/realtek/mod.rs",
     "evidence": [
-      "tests/drivers/ethernet.rs",
-      "tests/network/ethernet_dma.rs"
+      "tests/drivers/realtek.rs"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -1758,25 +1766,34 @@
   },
   {
     "id": "net.rtl8125",
-    "name": "Realtek 2.5 GbE",
+    "name": "Realtek 2.5, 5 and 10 Gigabit Ethernet",
     "category": "network",
     "bus": "pci",
     "devices": [
       "10EC:8125",
-      "10EC:3000"
+      "10EC:8126",
+      "10EC:8127",
+      "10EC:3000",
+      "10EC:5000"
     ],
     "classes": [],
     "models": [
-      "RTL8125"
+      "RTL8125",
+      "RTL8125B",
+      "RTL8125BP",
+      "RTL8125D",
+      "RTL8126",
+      "RTL8127",
+      "Killer E3000",
+      "Killer E5000"
     ],
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Simulated descriptor and DMA path. Physical PHY unverified. Suspend to RAM: implemented, not run on a device yet. Can hand the device to a Windows driver.",
-    "source": "kernel/src/drivers/network/rtl8125.rs",
+    "scope": "Start sequence for eight chip versions, tested against a register model. Works without the maker's extra firmware. Copper ports only. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver.",
+    "source": "drivers/network/realtek/mod.rs",
     "evidence": [
-      "tests/drivers/ethernet.rs",
-      "tests/network/ethernet_dma.rs"
+      "tests/drivers/realtek.rs"
     ],
     "basis": "anyos",
     "shipped": true,
@@ -2822,8 +2839,8 @@
     "scope": "USB host controller probe and enumeration. Device functions require separate interface drivers. Keyboard and mouse with repeated replugging in a VM. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active.",
     "source": "drivers/usb/uhci.rs",
     "evidence": [
-    "tests/drivers/uhci_interrupt.rs"
-   ],
+      "tests/drivers/uhci_interrupt.rs"
+    ],
     "basis": "anyos",
     "shipped": true,
     "license": "MIT",

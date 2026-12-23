@@ -1,4 +1,4 @@
-//! Shared legacy descriptor format used by RTL8139C+, RTL8168 and RTL8125.
+//! Descriptor format of the RTL8139C+, which the RTL8168 shares.
 
 use super::dma::Ring;
 use crate::memory::physical::FrameAllocPolicy;

@@ -330,54 +330,21 @@ pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
         factory: |pci| crate::drivers::network::rtl8139cp::probe(pci),
         specificity: 3,
     },
-    // ── Realtek RTL8125 2.5 Gigabit Ethernet (gaming boards since 2020) ──
+    // ── Realtek network adapters, on most consumer boards ──
     PciDriverEntry {
-        match_rule: PciMatch::VendorDevice {
+        match_rule: PciMatch::Family {
             vendor: 0x10EC,
-            device: 0x8125,
+            devices: crate::drivers::network::realtek::GIGABIT_IDS,
         },
-        factory: |pci| crate::drivers::network::rtl8125::probe(pci),
+        factory: crate::drivers::network::realtek::probe,
         specificity: 2,
     },
     PciDriverEntry {
-        match_rule: PciMatch::VendorDevice {
+        match_rule: PciMatch::Family {
             vendor: 0x10EC,
-            device: 0x3000,
+            devices: crate::drivers::network::realtek::MULTIGIG_IDS,
         },
-        factory: |pci| crate::drivers::network::rtl8125::probe(pci),
-        specificity: 2,
-    },
-    // ── Realtek RTL8168/8111 Gigabit Ethernet (most common consumer NIC) ──
-    PciDriverEntry {
-        match_rule: PciMatch::VendorDevice {
-            vendor: 0x10EC,
-            device: 0x8168,
-        },
-        factory: |pci| crate::drivers::network::rtl8168::probe(pci),
-        specificity: 2,
-    },
-    PciDriverEntry {
-        match_rule: PciMatch::VendorDevice {
-            vendor: 0x10EC,
-            device: 0x8136,
-        },
-        factory: |pci| crate::drivers::network::rtl8168::probe(pci),
-        specificity: 2,
-    },
-    PciDriverEntry {
-        match_rule: PciMatch::VendorDevice {
-            vendor: 0x10EC,
-            device: 0x8161,
-        },
-        factory: |pci| crate::drivers::network::rtl8168::probe(pci),
-        specificity: 2,
-    },
-    PciDriverEntry {
-        match_rule: PciMatch::VendorDevice {
-            vendor: 0x10EC,
-            device: 0x8167,
-        },
-        factory: |pci| crate::drivers::network::rtl8168::probe(pci),
+        factory: crate::drivers::network::realtek::probe,
         specificity: 2,
     },
     // ── Intel I225/I226/I210/I211 Ethernet ──

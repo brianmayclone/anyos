@@ -14,10 +14,6 @@ mod dma;
 mod igc;
 #[path = "../../kernel/src/net/primary_rx.rs"]
 mod primary_rx;
-#[path = "../../kernel/src/drivers/network/rtl8125.rs"]
-mod rtl8125;
-#[path = "../../kernel/src/drivers/network/rtl8168.rs"]
-mod rtl8168;
 #[path = "../../drivers/network/rtl_ring.rs"]
 mod rtl_ring;
 
@@ -94,6 +90,9 @@ mod memory {
 
 mod arch {
     pub mod x86 {
+        pub mod pit {
+            pub fn delay_ms(_: u32) {}
+        }
         pub mod apic {
             pub fn is_initialized() -> bool {
                 true
@@ -109,6 +108,7 @@ mod arch {
             pub fn register_irq(_: u8, handler: fn(u8)) {
                 *crate::IRQ.lock().unwrap() = Some(handler);
             }
+            pub fn unregister_handler(_: u8, _: fn(u8)) {}
         }
     }
 }
@@ -132,6 +132,7 @@ mod drivers {
     }
     pub mod network {
         pub fn refresh_primary_identity() {}
+        pub fn poll_others(_: impl FnMut([u8; 6], &mut Vec<Vec<u8>>)) {}
         pub fn poll_rx_into(out: &mut Vec<Vec<u8>>) {
             crate::driver().as_mut().unwrap().poll_rx_into(out)
         }
@@ -141,7 +142,7 @@ mod net {
     pub(crate) use super::primary_rx::poll_primary_rx;
 }
 mod ethernet {
-    pub fn handle_frame(frame: &[u8]) {
+    pub fn handle_frame_at<T>(frame: &[u8], _: T) {
         // ACKs may re-enter the driver here. No RX lock may be held.
         let _ = crate::driver().as_ref().unwrap().get_mac();
         crate::RECEIVED.lock().unwrap().push(frame.to_vec());
@@ -154,6 +155,7 @@ trait NetworkDriver: Send {
     fn get_mac(&self) -> [u8; 6];
     fn link_up(&self) -> bool;
     fn poll_rx_into(&mut self, out: &mut Vec<Vec<u8>>);
+    fn retire(&mut self) -> bool;
 }
 fn driver() -> MutexGuard<'static, Option<Box<dyn NetworkDriver>>> {
     DRIVER
@@ -163,7 +165,7 @@ fn driver() -> MutexGuard<'static, Option<Box<dyn NetworkDriver>>> {
 fn register(d: Box<dyn NetworkDriver>) {
     *driver() = Some(d);
 }
-fn is_primary_driver(name: &str) -> bool {
+fn serves(name: &str) -> bool {
     driver().as_ref().is_some_and(|d| d.name() == name)
 }
 fn create_hal_driver(_: &str) -> Option<Box<dyn drivers::hal::Driver>> {
@@ -215,8 +217,6 @@ fn mapped_rings_work_in_irqs_and_polling_across_wraparound() {
     type Init = fn(&drivers::pci::PciDevice) -> bool;
     for (probe, intel) in [
         (igc::init_and_register as Init, true),
-        (rtl8168::init_and_register as Init, false),
-        (rtl8125::init_and_register as Init, false),
     ] {
         let start = PAGES.lock().unwrap().len();
         *LIMIT.lock().unwrap() = start + 410;

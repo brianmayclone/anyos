@@ -22,10 +22,10 @@ pub mod igc;
 pub mod iwl_wifi;
 #[path = "../../../../drivers/network/pcnet/mod.rs"]
 pub mod pcnet;
-pub mod rtl8125;
+#[path = "../../../../drivers/network/realtek/mod.rs"]
+pub mod realtek;
 #[path = "../../../../drivers/network/rtl8139cp/mod.rs"]
 pub mod rtl8139cp;
-pub mod rtl8168;
 pub mod rtl8188eu;
 #[path = "../../../../drivers/network/rtl_ring.rs"]
 mod rtl_ring;
