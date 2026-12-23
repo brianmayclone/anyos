@@ -89,6 +89,8 @@ impl CommandPalette {
 
         let hint_label = ui::Label::new(anyos_std::i18n::t("Ctrl+Shift+P for commands"));
         hint_label.set_position(14, 6);
+        // Other texts follow, so the first one must not set the width.
+        hint_label.set_size(600, 16);
         hint_label.set_font_size(11);
         hint_label.set_text_color(tc.text_secondary);
         hint_bar.add(&hint_label);

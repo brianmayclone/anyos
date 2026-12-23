@@ -46,7 +46,7 @@ was not operated for this list.
 | Extensions | Side views | works | tested with Code Spell Checker. No tooltips, no drag and drop |
 | Extensions | Terminals | works | tested with an own extension and Python Debugger |
 | Extensions | Tests | works | tested with an own extension: list, runs, stopping, messages, coverage. Debugging through an extension and extensions of the catalogue are untested |
-| Extensions | Web views | works | tested with Git Graph, VS Code Pets and an own extension, as tabs and in the side bar. Pages have no access to the network |
+| Extensions | Web views | works | tested with Git Graph, VS Code Pets and an own extension, as tabs, beside the text and in the side bar. Pages have no access to the network. Markdown Preview Enhanced follows the text while typing; formulas are set wrongly and Mermaid diagrams fail, both wait for the web engine |
 | Extensions | Custom editors | works | tested with Hex Editor and an own extension: opening, changes, undo, saving, another name, restoring after a crash |
 | Extensions | Comparing texts | works | tested with an own extension that proposes a change and has it accepted. At most 5000 rows are shown |
 | Extensions | Assistants | partly | Claude Code and Codex install, start and open the page of their maker to sign in. Signing in and working with them are untested |

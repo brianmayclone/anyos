@@ -1043,8 +1043,7 @@ pub fn wire_editor() {
         let s = app();
         let idx = e.index as usize;
         if idx < s.side_file_mgr.count() {
-            s.side_file_mgr.set_active(idx);
-            s.side_editor_view.set_active(idx);
+            commands::activate_side_tab(idx);
         }
     });
 
@@ -1146,49 +1145,31 @@ pub fn wire_command_palette() {
         s.command_palette.update_list(&filter);
     });
 
-    // Enter executes selected command
-    app().command_palette.input_field.on_submit(|_| {
-        let s = app();
-        if s.command_palette.is_file_mode() {
-            if let Some(path) = s.command_palette.selected_file_path() {
-                let owned = String::from(path);
-                s.command_palette.hide();
-                commands::open_file(&owned);
-                commands::update_status();
-            }
-        } else if s.command_palette.is_project_mode() {
-            if let Some(path) = s.command_palette.selected_project_path() {
-                let owned = String::from(path);
-                s.command_palette.hide();
-                commands::open_workspace(&owned, true);
-            }
-        } else if let Some(cmd_id) = s.command_palette.selected_command_id() {
-            s.command_palette.hide();
-            execute_palette_command(cmd_id);
-        }
-    });
+    app().command_palette.input_field.on_submit(|_| run_palette_choice());
+    app().command_palette.list.on_enter(|_| run_palette_choice());
+    app().command_palette.list.on_node_clicked(|_| run_palette_choice());
+}
 
-    // Click on list item executes command
-    app().command_palette.list.on_enter(|_| {
-        let s = app();
-        if s.command_palette.is_file_mode() {
-            if let Some(path) = s.command_palette.selected_file_path() {
-                let owned = String::from(path);
-                s.command_palette.hide();
-                commands::open_file(&owned);
-                commands::update_status();
-            }
-        } else if s.command_palette.is_project_mode() {
-            if let Some(path) = s.command_palette.selected_project_path() {
-                let owned = String::from(path);
-                s.command_palette.hide();
-                commands::open_workspace(&owned, true);
-            }
-        } else if let Some(cmd_id) = s.command_palette.selected_command_id() {
+/// Opens or runs what is selected in the palette.
+fn run_palette_choice() {
+    let s = app();
+    if s.command_palette.is_file_mode() {
+        if let Some(path) = s.command_palette.selected_file_path() {
+            let owned = String::from(path);
             s.command_palette.hide();
-            execute_palette_command(cmd_id);
+            commands::open_file(&owned);
+            commands::update_status();
         }
-    });
+    } else if s.command_palette.is_project_mode() {
+        if let Some(path) = s.command_palette.selected_project_path() {
+            let owned = String::from(path);
+            s.command_palette.hide();
+            commands::open_workspace(&owned, true);
+        }
+    } else if let Some(cmd_id) = s.command_palette.selected_command_id() {
+        s.command_palette.hide();
+        execute_palette_command(cmd_id);
+    }
 }
 
 fn execute_palette_command(cmd_id: u32) {

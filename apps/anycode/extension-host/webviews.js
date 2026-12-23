@@ -142,9 +142,20 @@ class WebViews {
       return page && run(page, params);
     });
     to('Message', (page, { message }) => page.received.fire(unpack(message)));
-    to('Look', (page, { visible, active }) => page.look(visible, active));
-    to('Closed', (page) => page.close(true));
+    to('Look', (page, { visible, active }) => {
+      page.look(visible, active);
+      this.host.seen();
+    });
+    to('Closed', (page) => {
+      page.close(true);
+      this.host.seen();
+    });
     to('Link', (page, { address }) => this.follow(page, address));
+  }
+
+  /** Whether a page lies in front of the text in the main editor. */
+  covers() {
+    return [...this.all.values()].some((p) => p.kind === 'panel' && !p.beside && p.visible);
   }
 
   follow(page, address) {
@@ -167,7 +178,10 @@ class WebViews {
   make(extension, type, title, place, options = {}, about = {}) {
     const page = new Page(this, extension, 'panel', type, options);
     const where = typeof place === 'object' && place ? place : { viewColumn: place };
-    let column = where.viewColumn > 0 ? where.viewColumn : 1;
+    // There is one editor beside the main one.
+    const beside = where.viewColumn === -2 || where.viewColumn > 1;
+    const column = beside ? 2 : 1;
+    page.beside = beside;
     let label = String(title ?? '');
     let icon;
     const states = new t.EventEmitter();
@@ -200,7 +214,6 @@ class WebViews {
       onDidChangeViewState: states.event,
       onDidDispose: page.disposed.event,
       reveal(to, preserveFocus) {
-        if (to > 0) column = to;
         page.tell('Reveal', { focus: !preserveFocus });
       },
       dispose: () => page.close(),
@@ -208,7 +221,8 @@ class WebViews {
     page.changed.event(() => states.fire({ webviewPanel: api }));
     page.visible = true;
     page.active = !where.preserveFocus;
-    page.tell('Open', { title: label, focus: !where.preserveFocus, ...about });
+    page.tell('Open', { title: label, focus: !where.preserveFocus, beside, ...about });
+    this.host.seen();
     return { page, api };
   }
 

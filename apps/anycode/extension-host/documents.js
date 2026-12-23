@@ -162,7 +162,7 @@ class TextEditor {
   }
   setDecorations() {}
   revealRange(range) {
-    this.host.reveal(this.document.uri, new t.Selection(range.start, range.start));
+    this.host.scroll(this, range.start.line);
   }
   show() {}
   hide() {}

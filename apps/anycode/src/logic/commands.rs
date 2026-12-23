@@ -2757,10 +2757,7 @@ pub fn open_file_to_side(file_path: &str) {
     ensure_split_visible();
 
     if let Some(idx) = s.side_file_mgr.find_open(file_path) {
-        s.side_file_mgr.set_active(idx);
-        s.side_editor_view.set_active(idx);
-        s.side_editor_view
-            .update_tab_labels(&s.side_file_mgr.tab_labels(), s.side_file_mgr.active);
+        show_side_tab(idx);
         return;
     }
 
@@ -2768,11 +2765,7 @@ pub fn open_file_to_side(file_path: &str) {
     let idx = s.side_file_mgr.add_file(file_path);
     s.side_editor_view
         .create_editor_with_mode(file_path, content.as_deref(), &s.config, true);
-    s.side_file_mgr.set_active(idx);
-    s.side_editor_view.set_active(idx);
-    s.side_editor_view.set_breadcrumb(file_path);
-    s.side_editor_view
-        .update_tab_labels(&s.side_file_mgr.tab_labels(), s.side_file_mgr.active);
+    show_side_tab(idx);
 }
 
 pub fn open_active_file_to_side() {
@@ -2824,8 +2817,30 @@ fn close_confirmed(index: usize) {
 }
 
 /// An extension closes the tab of its page.
-pub fn close_page_tab(index: usize) {
-    close_confirmed(index);
+pub fn close_page_tab(side: bool, index: usize) {
+    if side {
+        close_side_tab(index);
+    } else {
+        close_confirmed(index);
+    }
+}
+
+pub fn activate_side_tab(index: usize) {
+    let s = app();
+    let Some(file) = s.side_file_mgr.files.get(index) else { return };
+    let name = super::webviews::title(&file.path).unwrap_or(&file.path);
+    s.side_editor_view.set_breadcrumb(name);
+    s.side_file_mgr.set_active(index);
+    s.side_editor_view.set_active(index);
+}
+
+/// Shows a tab of the editor beside, also when that is hidden.
+pub fn show_side_tab(index: usize) {
+    ensure_split_visible();
+    activate_side_tab(index);
+    let s = app();
+    s.side_editor_view
+        .update_tab_labels(&s.side_file_mgr.tab_labels(), s.side_file_mgr.active);
 }
 
 /// Reads the project folder again.
@@ -2886,13 +2901,19 @@ pub fn close_side_tab(index: usize) {
     if index >= s.side_file_mgr.count() {
         return;
     }
+    let path = s.side_file_mgr.files[index].path.clone();
     s.side_editor_view.remove_editor(index);
     let new_active = s.side_file_mgr.remove(index);
+    super::webviews::tab_closed(&path);
     if s.side_file_mgr.count() > 0 {
-        s.side_editor_view.set_active(new_active);
+        activate_side_tab(new_active);
         s.side_editor_view
             .update_tab_labels(&s.side_file_mgr.tab_labels(), new_active);
     } else {
+        // An empty editor beside only takes space.
+        if s.split_visible {
+            toggle_editor_split();
+        }
         s.side_editor_view.update_tab_labels("", 0);
         s.side_editor_view
             .set_breadcrumb("Open a file to the side for reference");

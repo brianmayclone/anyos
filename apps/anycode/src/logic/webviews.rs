@@ -11,8 +11,10 @@ use anyos_std::i18n::t;
 use anyos_std::json::Value;
 use libanyui_client as ui;
 
+use super::file_manager::FileManager;
 use super::{commands, extensions, lsp, page_files, page_worker};
 use crate::app;
+use crate::ui::editor_view::EditorView;
 use crate::ui::web_page::{WebPage, Wish};
 
 /// Before the name in the path of a tab.
@@ -133,20 +135,23 @@ pub fn told(method: &str, params: &Value) {
         }
         "anycode/pagePost" => state().all[at].page.post(params["message"].to_json_string()),
         "anycode/pageTitle" => {
-            if let Some(tab) = tab_of(id) {
-                let s = app();
-                s.file_mgr.files[tab].path = tab_path(id, text(&params["title"]));
-                s.editor_view.update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
+            if let Some((side, tab)) = tab_of(id) {
+                let (files, view) = group(side);
+                files.files[tab].path = tab_path(id, text(&params["title"]));
+                view.update_tab_labels(&files.tab_labels(), files.active);
+                if side {
+                    commands::activate_side_tab(files.active);
+                }
                 commands::update_status();
             }
         }
         "anycode/pageDirty" => {
-            if let Some(tab) = tab_of(id) {
-                let s = app();
-                let file = &mut s.file_mgr.files[tab];
+            if let Some((side, tab)) = tab_of(id) {
+                let (files, view) = group(side);
+                let file = &mut files.files[tab];
                 file.modified = params["dirty"].as_bool() == Some(true);
                 file.version = file.version.wrapping_add(1);
-                s.editor_view.update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
+                view.update_tab_labels(&files.tab_labels(), files.active);
                 clean();
             }
         }
@@ -161,13 +166,14 @@ pub fn told(method: &str, params: &Value) {
             }
         }
         "anycode/pageReveal" => match tab_of(id) {
-            Some(tab) => commands::activate_tab(tab),
+            Some((true, tab)) => commands::show_side_tab(tab),
+            Some((false, tab)) => commands::activate_tab(tab),
             None => app().views_panel.show_page(Some(&state().all[at].page.holder)),
         },
         "anycode/pageClose" => match tab_of(id) {
-            Some(tab) => {
+            Some((side, tab)) => {
                 forget(id);
-                commands::close_page_tab(tab);
+                commands::close_page_tab(side, tab);
             }
             None => forget(id),
         },
@@ -176,8 +182,21 @@ pub fn told(method: &str, params: &Value) {
     hurry();
 }
 
-fn tab_of(id: &str) -> Option<usize> {
-    app().file_mgr.files.iter().position(|f| of_tab(&f.path) == Some(id))
+/// The files and tabs of the main editor or of the one beside it.
+fn group(side: bool) -> (&'static mut FileManager, &'static mut EditorView) {
+    let s = app();
+    match side {
+        true => (&mut s.side_file_mgr, &mut s.side_editor_view),
+        false => (&mut s.file_mgr, &mut s.editor_view),
+    }
+}
+
+/// The tab of a page, and whether it is in the editor beside.
+fn tab_of(id: &str) -> Option<(bool, usize)> {
+    [false, true].into_iter().find_map(|side| {
+        let tab = group(side).0.files.iter().position(|f| of_tab(&f.path) == Some(id))?;
+        Some((side, tab))
+    })
 }
 
 fn open(id: &str, number: u32, params: &Value) {
@@ -196,7 +215,14 @@ fn open(id: &str, number: u32, params: &Value) {
     page.edits = !file.is_empty();
     let holder = page.holder.clone();
     state().all.push(Entry { number, page, view: view.clone(), state: String::new(), shown: true, file });
-    if view.is_empty() {
+    // Beside nothing there is no place.
+    let beside = params["beside"].as_bool() == Some(true) && s.file_mgr.count() > 0;
+    if view.is_empty() && beside {
+        let index = s.side_file_mgr.add_page(&tab_path(id, text(&params["title"])));
+        s.side_editor_view.add_page(&holder);
+        s.side_editor_view.update_tab_labels(&s.side_file_mgr.tab_labels(), index);
+        commands::show_side_tab(index);
+    } else if view.is_empty() {
         s.welcome.hide();
         let before = s.file_mgr.active;
         let had = s.file_mgr.count() > 0;
@@ -359,8 +385,8 @@ pub fn ended() {
         let id = entry.page.id.clone();
         let tab = tab_of(&id);
         forget(&id);
-        if let Some(tab) = tab {
-            commands::close_page_tab(tab);
+        if let Some((side, tab)) = tab {
+            commands::close_page_tab(side, tab);
         }
     }
 }
@@ -617,13 +643,16 @@ pub fn turn() {
         state().light = light;
         dress();
     }
-    let tab = s.file_mgr.active_file().and_then(|f| of_tab(&f.path)).map(String::from);
+    let front = |files: &FileManager| files.active_file().and_then(|f| of_tab(&f.path)).map(String::from);
+    let tab = front(&s.file_mgr);
+    let side_tab = front(&s.side_file_mgr).filter(|_| s.split_visible);
     // Pages that are looked at can be resized and scrolled at any time.
     let mut next = u32::MAX;
     for i in 0..state().all.len() {
         let Some(entry) = state().all.get_mut(i) else { break };
         let shown = if entry.view.is_empty() {
-            tab.as_deref() == Some(entry.page.id.as_str())
+            let id = Some(entry.page.id.as_str());
+            tab.as_deref() == id || side_tab.as_deref() == id
         } else {
             s.sidebar_view == 7 && s.views_panel.shown == entry.view
         };
@@ -631,7 +660,8 @@ pub fn turn() {
             entry.shown = shown;
             // Views of the side bar are told by the panel.
             if entry.view.is_empty() {
-                let look = [("visible", Value::Bool(shown)), ("active", Value::Bool(shown))];
+                let active = tab.as_deref() == Some(entry.page.id.as_str());
+                let look = [("visible", Value::Bool(shown)), ("active", Value::Bool(active))];
                 tell("anycode/pageLook", &entry.page.id.clone(), &look);
             }
         }

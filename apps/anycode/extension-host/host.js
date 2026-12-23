@@ -419,6 +419,12 @@ class Host {
     this.connection.notify('window/showDocument', { uri: uri.toString(), selection: range(selection) });
   }
 
+  /** Moves a text that can be seen. The cursor stays. */
+  scroll(editor, line) {
+    if (editor !== this.editor || !this.visible().includes(editor)) return;
+    this.connection.notify('anycode/scroll', { uri: editor.document.uri.toString(), line });
+  }
+
   async save(document) {
     if (document.uri.scheme !== 'file') return false;
     const held = this.editors.own(document.uri.toString());
@@ -549,7 +555,7 @@ class Host {
 
   /** Texts that can be seen, also those in comparisons. */
   visible() {
-    return [this.editor, ...this.compare.editors()].filter(Boolean);
+    return [!this.webviews.covers() && this.editor, ...this.compare.editors()].filter(Boolean);
   }
 
   seen() {

@@ -574,6 +574,16 @@ pub fn told(method: &str, params: &Value) {
         }
         "anycode/viewRows" => s.views_panel.set_rows(params),
         "anycode/editors" => super::webviews::told(method, params),
+        "anycode/scroll" => {
+            let s = app();
+            let file = path_of(params["uri"].as_str().unwrap_or(""));
+            let shown = s.file_mgr.active_file().map(|f| f.path.clone());
+            if let (true, Some(line)) = (file.is_some() && file == shown, params["line"].as_i64()) {
+                if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
+                    editor.ensure_line_visible(line.max(0) as u32);
+                }
+            }
+        }
         method if method.starts_with("anycode/page") => super::webviews::told(method, params),
         method if method.starts_with("anycode/test") => super::testing::told(method, params),
         method if method.starts_with("anycode/terminal") => s.terminals.told(method, params),
