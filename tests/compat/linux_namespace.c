@@ -3424,7 +3424,7 @@ static int private_network_child(void *arg) {
     snprintf(path, sizeof(path), "/proc/%d/task", ctx->parent);
     struct stat hidden;
     CHECK(stat(path, &hidden) == -1 && errno == ENOENT);
-    CHECK(!check_forwarding(0, 0) && !loopback_flags(0));
+    CHECK(!check_forwarding(0, 0) && !loopback_flags(1)); /* The creator owns it. */
     int fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
     CHECK(fd >= 0 && !bind(fd, (struct sockaddr *)&ctx->local, sizeof(ctx->local)));
     struct sockaddr_in dst = ctx->local;
