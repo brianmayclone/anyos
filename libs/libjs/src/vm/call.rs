@@ -818,10 +818,13 @@ impl Vm {
                                 locals,
                                 captured_upvalues.clone(),
                                 effective_this.clone(),
+                                callee.clone(),
+                                args.to_vec(),
                             ) {
                                 Ok((start_ip, locals, stack_snapshot)) => {
                                     let gen_obj = super::native_generator::create_generator_object(
                                         self,
+                                        callee,
                                         chunk,
                                         start_ip,
                                         locals,

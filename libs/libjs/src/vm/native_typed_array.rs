@@ -350,6 +350,18 @@ pub fn create_typed_array(vm: &mut Vm, kind: TypedArrayKind, args: &[JsValue]) -
             }
             (buf, 0, len)
         }
+        Some(list @ (JsValue::Object(_) | JsValue::Function(_))) => {
+            // Any iterable or list with a length.
+            let values = super::native_array::array_from(vm, &[list.clone()]);
+            if vm.pending_exception.is_some() || vm.last_exception.is_some() {
+                return JsValue::Undefined;
+            }
+            return create_typed_array(vm, kind, &[values]);
+        }
+        Some(value) if !matches!(value, JsValue::Undefined) => {
+            let length = to_integer_or_zero(value.to_number());
+            return create_typed_array(vm, kind, &[JsValue::Number(length)]);
+        }
         _ => {
             // new Uint8Array() — empty
             let buf = create_arraybuffer(vm, 0);
@@ -753,30 +765,104 @@ pub fn typed_array_slice(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     create_typed_array(vm, kind, &[new_buf])
 }
 
+/// A relative position argument, counted from the end when negative.
+fn position(vm: &mut Vm, args: &[JsValue], at: usize, length: usize, missing: usize) -> usize {
+    match args.get(at) {
+        None | Some(JsValue::Undefined) => missing,
+        Some(value) => {
+            let value = to_integer_or_zero(super::native_array::to_number_vm(vm, value));
+            if value < 0.0 { (length as f64 + value).max(0.0) as usize } else { value.min(length as f64) as usize }
+        }
+    }
+}
+
+/// The receiver, or a pending TypeError.
+fn receiver(vm: &mut Vm) -> Option<(JsValue, Rc<RefCell<Vec<u8>>>, usize, usize, TypedArrayKind)> {
+    let this = vm.current_this.clone();
+    match get_typed_array_info(&this) {
+        Some((data, start, bytes, kind)) => Some((this, data, start, bytes, kind)),
+        None => {
+            vm.throw_native(vm.make_type_error("TypedArray method called on incompatible receiver"));
+            None
+        }
+    }
+}
+
 /// `TypedArray.prototype.fill(value, start?, end?)`
 pub fn typed_array_fill(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let this = vm.current_this.clone();
-    let (buf, byte_off, byte_len, kind) = match get_typed_array_info(&this) {
-        Some(info) => info,
-        None => return this,
-    };
-    let elem_size = kind.bytes_per_element();
-    let length = byte_len / elem_size;
-    let value = args.first().map(|v| v.to_number()).unwrap_or(0.0);
-    let start = args
-        .get(1)
-        .map(|v| (v.to_number() as usize).min(length))
-        .unwrap_or(0);
-    let end = args
-        .get(2)
-        .map(|v| (v.to_number() as usize).min(length))
-        .unwrap_or(length);
-
-    let mut b = buf.borrow_mut();
+    let Some((this, data, offset, bytes, kind)) = receiver(vm) else { return JsValue::Undefined };
+    let size = kind.bytes_per_element();
+    let length = bytes / size;
+    let value = super::native_array::to_number_vm(vm, args.first().unwrap_or(&JsValue::Undefined));
+    let start = position(vm, args, 1, length, 0);
+    let end = position(vm, args, 2, length, length);
+    if vm.pending_exception.is_some() { return JsValue::Undefined; }
+    let mut data = data.borrow_mut();
     for i in start..end {
-        write_element(&mut b, byte_off + i * elem_size, kind, value);
+        write_element(&mut data, offset + i * size, kind, value);
     }
     this
+}
+
+/// `TypedArray.prototype.reverse()`
+pub(super) fn typed_array_reverse(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let Some((this, data, start, bytes, kind)) = receiver(vm) else { return JsValue::Undefined };
+    let mut data = data.borrow_mut();
+    let view = &mut data[start..start + bytes];
+    view.reverse();
+    view.chunks_exact_mut(kind.bytes_per_element()).for_each(|element| element.reverse());
+    this
+}
+
+/// `TypedArray.prototype.copyWithin(target, start, end?)`
+pub(super) fn typed_array_copy_within(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some((this, data, offset, bytes, kind)) = receiver(vm) else { return JsValue::Undefined };
+    let size = kind.bytes_per_element();
+    let length = bytes / size;
+    let target = position(vm, args, 0, length, 0);
+    let start = position(vm, args, 1, length, 0);
+    let end = position(vm, args, 2, length, length);
+    if vm.pending_exception.is_some() { return JsValue::Undefined; }
+    let count = end.saturating_sub(start).min(length - target);
+    let from = offset + start * size;
+    data.borrow_mut().copy_within(from..from + count * size, offset + target * size);
+    this
+}
+
+/// Runs a method that changes its receiver on a copy.
+fn on_copy(vm: &mut Vm, args: &[JsValue], method: fn(&mut Vm, &[JsValue]) -> JsValue) -> JsValue {
+    let Some((this, _, _, _, kind)) = receiver(vm) else { return JsValue::Undefined };
+    let copy = create_typed_array(vm, kind, &[this.clone()]);
+    vm.current_this = copy;
+    let result = method(vm, args);
+    vm.current_this = this;
+    result
+}
+
+pub(super) fn typed_array_to_reversed(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    on_copy(vm, args, typed_array_reverse)
+}
+
+pub(super) fn typed_array_to_sorted(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    on_copy(vm, args, typed_array_sort)
+}
+
+/// `TypedArray.prototype.with(index, value)`
+pub(super) fn typed_array_with(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some((this, _, _, bytes, kind)) = receiver(vm) else { return JsValue::Undefined };
+    let size = kind.bytes_per_element();
+    let index = to_integer_or_zero(super::native_array::to_number_vm(vm, args.first().unwrap_or(&JsValue::Undefined)));
+    let index = if index < 0.0 { (bytes / size) as f64 + index } else { index };
+    let value = super::native_array::to_number_vm(vm, args.get(1).unwrap_or(&JsValue::Undefined));
+    if vm.pending_exception.is_some() { return JsValue::Undefined; }
+    if index < 0.0 || index >= (bytes / size) as f64 {
+        return invalid_view(vm);
+    }
+    let copy = create_typed_array(vm, kind, &[this]);
+    if let Some((data, start, _, _)) = get_typed_array_info(&copy) {
+        write_element(&mut data.borrow_mut(), start + index as usize * size, kind, value);
+    }
+    copy
 }
 
 /// `TypedArray.prototype.indexOf(value, fromIndex?)`

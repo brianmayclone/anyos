@@ -70,6 +70,7 @@ macro_rules! push_frame {
     }};
 }
 
+mod async_generator;
 pub mod builtins;
 pub mod modules;
 pub mod call;
@@ -298,7 +299,8 @@ pub struct Vm {
     pub string_proto: Rc<RefCell<JsObject>>,
     pub symbol_proto: Rc<RefCell<JsObject>>,
     pub function_proto: Rc<RefCell<JsObject>>,
-    async_function_proto: Option<Rc<RefCell<JsObject>>>,
+    /// Prototypes of async functions, generator functions and both at once.
+    function_classes: [Option<Rc<RefCell<JsObject>>>; 3],
     pub number_proto: Rc<RefCell<JsObject>>,
     pub bigint_proto: Rc<RefCell<JsObject>>,
     pub boolean_proto: Rc<RefCell<JsObject>>,
@@ -312,6 +314,7 @@ pub struct Vm {
     random_state: u64,
     joining_arrays: Vec<usize>,
     pub generator_proto: Rc<RefCell<JsObject>>,
+    pub(super) async_generator_proto: Rc<RefCell<JsObject>>,
     pub typed_array_proto: Rc<RefCell<JsObject>>,
     pub(crate) array_buffer_proto: Rc<RefCell<JsObject>>,
     #[cfg(feature = "host")]
@@ -444,7 +447,7 @@ impl Vm {
     /// destruction. This never invalidates user-visible handles by itself.
     pub fn take_realm_allocations(&mut self, roots: &mut Vec<JsValue>) {
         let Some(allocations) = self.realm_allocations.take() else { return };
-        if let Some(proto) = &self.async_function_proto {
+        for proto in self.function_classes.iter().flatten() {
             roots.push(JsValue::Object(proto.clone()));
         }
         roots.extend(allocations.objects.handles.into_iter().filter_map(|h| h.upgrade()).map(JsValue::Object));
@@ -482,7 +485,7 @@ impl Vm {
             string_proto: Rc::new(RefCell::new(JsObject::new())),
             symbol_proto: Rc::new(RefCell::new(JsObject::new())),
             function_proto: Rc::new(RefCell::new(JsObject::new())),
-            async_function_proto: None,
+            function_classes: [None, None, None],
             number_proto: Rc::new(RefCell::new(JsObject::new())),
             bigint_proto: Rc::new(RefCell::new(JsObject::new())),
             boolean_proto: Rc::new(RefCell::new(JsObject::new())),
@@ -494,6 +497,7 @@ impl Vm {
             next_generator_id: 1,
             random_state: 12345678901234567,
             generator_proto: Rc::new(RefCell::new(JsObject::new())),
+            async_generator_proto: Rc::new(RefCell::new(JsObject::new())),
             typed_array_proto: Rc::new(RefCell::new(JsObject::new())),
             array_buffer_proto: Rc::new(RefCell::new(JsObject::new())),
             #[cfg(feature = "host")]
@@ -562,7 +566,7 @@ impl Vm {
         self.native_constructor_depth > 0
     }
 
-    pub(super) fn make_bound_native_callback(
+    pub fn make_bound_native_callback(
         name: &str,
         native: fn(&mut Vm, &[JsValue]) -> JsValue,
         bound_args: Vec<JsValue>,
@@ -2634,7 +2638,7 @@ impl Vm {
                         }
                     }
                     let frame = self.frames.pop().unwrap();
-                    let is_async_fn = frame.chunk.is_async;
+                    let is_async_fn = frame.chunk.is_async && !frame.chunk.is_generator;
                     self.close_iterators_in_stack_range(frame.stack_base);
                     self.stack.truncate(frame.stack_base);
                     // `new` calls: constructor return value semantics (ES2023 §9.2.2 step 13).
@@ -2741,8 +2745,8 @@ impl Vm {
                         name: chunk.name.clone(),
                         params: Vec::new(),
                         kind: FnKind::Bytecode(chunk.clone()),
-                        object_proto: if chunk.is_async && !chunk.is_generator {
-                            Some(self.async_function_prototype())
+                        object_proto: if chunk.is_async || chunk.is_generator {
+                            Some(self.function_class(chunk.is_async, chunk.is_generator))
                         } else {
                             None
                         },
@@ -4237,6 +4241,12 @@ impl Vm {
                 }
 
                 // ── Async ──
+                Op::Await if self.frames[frame_idx].chunk.is_generator => {
+                    let value = self.stack.pop().unwrap_or(JsValue::Undefined);
+                    self.suspend_generator(value, native_generator::Pause::Await);
+                    return JsValue::Undefined;
+                }
+                Op::AsyncIteration(step) => self.async_iteration(step),
                 Op::Await => {
                     let value = self.stack.pop().unwrap_or(JsValue::Undefined);
                     let promise = native_promise::promise_resolve(self, &[value]);
@@ -4287,10 +4297,14 @@ impl Vm {
 
                 Op::Yield | Op::YieldDelegate => {
                     let value = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    let (value, delegate) = if matches!(op, Op::YieldDelegate) {
-                        use native_generator::{Delegate, Step};
+                    use native_generator::{Delegate, Pause, Step};
+                    let (value, pause) = if !matches!(op, Op::YieldDelegate) {
+                        (value, Pause::Yield)
+                    } else if self.frames[frame_idx].chunk.is_async {
+                        (value, Pause::Delegate(None))
+                    } else {
                         match Delegate::start(self, value) {
-                            Ok((delegate, Step::Yield(result))) => (result, Some(delegate)),
+                            Ok((delegate, Step::Yield(result))) => (result, Pause::Delegate(Some(delegate))),
                             Ok((_, Step::Done(value))) => {
                                 value.push_to(&mut self.stack);
                                 continue;
@@ -4300,22 +4314,8 @@ impl Vm {
                                 continue;
                             }
                         }
-                    } else {
-                        (value, None)
                     };
-                    let frame = self.frames.pop().unwrap();
-                    let stack = self.stack.split_off(frame.stack_base);
-                    // A suspended generator can resume at a different stack
-                    // depth. Its handlers must not catch errors in the caller.
-                    let mut handlers = Vec::new();
-                    while self.try_handlers.last().is_some_and(|h| h.frame_depth > frame_idx) {
-                        let mut handler = self.try_handlers.pop().unwrap();
-                        handler.stack_depth -= frame.stack_base;
-                        handlers.push(handler);
-                    }
-                    self.pending_generator_yield = Some(native_generator::GeneratorResult::Yielded {
-                        value, ip: frame.ip, locals: frame.locals, stack, delegate, handlers,
-                    });
+                    self.suspend_generator(value, pause);
                     return JsValue::Undefined;
                 }
 
@@ -5640,7 +5640,11 @@ impl Vm {
                     return JsValue::Number(len as f64);
                 }
                 if key == "prototype" && !builtin_deleted("prototype") {
-                    if !constructable {
+                    let generator = match &func.kind {
+                        FnKind::Bytecode(chunk) if chunk.is_generator => Some(chunk.is_async),
+                        _ => None,
+                    };
+                    if !constructable && generator.is_none() {
                         return JsValue::Undefined;
                     }
                     // Arrow functions have no .prototype (ES2023 §14.2.17)
@@ -5660,10 +5664,16 @@ impl Vm {
                     // Set constructor back to the function (ES2023 §10.2.4).
                     drop(func);
                     let proto = Rc::new(RefCell::new(JsObject::new()));
-                    proto.borrow_mut().prototype = Some(self.object_proto.clone());
-                    proto
-                        .borrow_mut()
-                        .set_hidden(String::from("constructor"), JsValue::Function(f.clone()));
+                    proto.borrow_mut().prototype = Some(match generator {
+                        Some(true) => self.async_generator_proto.clone(),
+                        Some(false) => self.generator_proto.clone(),
+                        None => self.object_proto.clone(),
+                    });
+                    if generator.is_none() {
+                        proto
+                            .borrow_mut()
+                            .set_hidden(String::from("constructor"), JsValue::Function(f.clone()));
+                    }
                     f.borrow_mut().prototype = Some(proto.clone());
                     return JsValue::Object(proto);
                 }
@@ -5984,7 +5994,7 @@ impl Vm {
             }
         }
 
-        if self.frames.last().is_some_and(|frame| frame.chunk.is_async) {
+        if self.frames.last().is_some_and(|frame| frame.chunk.is_async && !frame.chunk.is_generator) {
             let frame_depth = self.frames.len();
             let stack_base = self
                 .frames
@@ -6017,6 +6027,24 @@ impl Vm {
         ));
         self.last_exception = Some(val);
         false
+    }
+
+    /// Leaves the running generator body so that it can go on later.
+    fn suspend_generator(&mut self, value: JsValue, pause: native_generator::Pause) {
+        let depth = self.frames.len();
+        let frame = self.frames.pop().unwrap();
+        let stack = self.stack.split_off(frame.stack_base);
+        // A suspended generator can resume at a different stack depth. Its
+        // handlers must not catch errors in the caller.
+        let mut handlers = Vec::new();
+        while self.try_handlers.last().is_some_and(|h| h.frame_depth >= depth) {
+            let mut handler = self.try_handlers.pop().unwrap();
+            handler.stack_depth -= frame.stack_base;
+            handlers.push(handler);
+        }
+        self.pending_generator_yield = Some(native_generator::GeneratorResult::Suspended {
+            value, pause, ip: frame.ip, locals: frame.locals, stack, handlers,
+        });
     }
 
     /// Run a generator function's bytecode from a saved state until Yield or Return.
@@ -6101,6 +6129,8 @@ impl Vm {
         locals: Vec<LocalSlot>,
         upvalue_cells: Captures,
         this_val: JsValue,
+        callee: JsValue,
+        all_args: Vec<JsValue>,
     ) -> Result<(usize, Vec<LocalSlot>, Vec<JsValue>), JsValue> {
         let stack_base = self.stack.len();
         let frame = CallFrame {
@@ -6115,8 +6145,8 @@ impl Vm {
             global_this: false,
             is_constructor: false,
             bind_super_receiver: false,
-            all_args: Vec::new(),
-            self_ref: JsValue::Undefined,
+            all_args,
+            self_ref: callee,
             new_target: JsValue::Undefined,
         };
         let frame_depth = self.frames.len();

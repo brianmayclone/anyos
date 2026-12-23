@@ -285,7 +285,7 @@ pub(super) fn adopt(vm: &mut Vm, args: &[JsValue]) {
     use super::{extract_node_id, get_bridge, DomMutation};
     let owner = vm.get_global("document");
     for arg in args {
-        if extract_node_id(arg) != -9999 || super::parsed::adopt(vm, arg) {
+        if extract_node_id(arg) != -9999 {
             continue;
         }
         let Some(bridge) = get_bridge(vm) else { return };

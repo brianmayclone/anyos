@@ -817,6 +817,8 @@ pub fn layout_inline_content_with_pseudo(
         if line_x > 0
             && line_x + fw > available_width + INLINE_WRAP_EPSILON_PX
             && !line.children.is_empty()
+            // A forced break ends the line it stands on, however long.
+            && !(frag.breaks_after && fw == 0)
         {
             finish_line(&mut line, &mut advances, line_h, &strut, styles);
             lines.push(line);

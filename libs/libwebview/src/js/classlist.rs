@@ -26,7 +26,11 @@ pub(super) fn token_list_constructor(vm: &Vm) -> JsValue {
         proto.set("remove".into(), native_fn("remove", cl_remove));
         proto.set("toggle".into(), native_fn("toggle", cl_toggle));
         proto.set("replace".into(), native_fn("replace", cl_replace));
-        proto.set("supports".into(), native_fn("supports", |vm, _| {
+        proto.set("supports".into(), native_fn("supports", |vm, args| {
+            if vm.current_this.get_property(ATTRIBUTE).to_js_string() == "rel" {
+                let token = arg_string(vm, args, 0).to_ascii_lowercase();
+                return JsValue::Bool(matches!(token.as_str(), "stylesheet" | "preload" | "modulepreload" | "icon"));
+            }
             vm.throw_native(vm.make_type_error("DOMTokenList has no supported tokens"));
             JsValue::Undefined
         }));
@@ -95,8 +99,48 @@ pub fn make_class_list(vm: &mut Vm, node_id: i64, initial_class: &str) -> JsValu
     JsValue::Object(Rc::new(RefCell::new(obj)))
 }
 
+/// Names the attribute of a list for something other than classes.
+const ATTRIBUTE: &str = "\0attribute";
+
+/// `part`, `relList` and `sandbox`: views of their attribute.
+pub(super) fn attribute_list_get(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let element = vm.current_this.clone();
+    let name = vm.current_property_name.clone();
+    let key = alloc::format!("\0{name}");
+    let known = element.get_property(&key);
+    if known.is_object() {
+        return known;
+    }
+    let id = super::element::extract_node_id(&element);
+    let list = make_class_list(vm, id, "");
+    let attribute = if name == "relList" { "rel" } else { name.as_str() };
+    list.set_hidden_property(ATTRIBUTE.into(), JsValue::String(attribute.into()));
+    element.set_hidden_property(key, list.clone());
+    list
+}
+
+/// Assigning text replaces the whole list.
+pub(super) fn attribute_list_set(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let value = arg_string(vm, args, 0);
+    let element = vm.current_this.clone();
+    let list = attribute_list_get(vm, &[]);
+    vm.current_this = list;
+    set_class_value(vm, &value);
+    vm.current_this = element;
+    JsValue::Undefined
+}
+
 /// Read the current class string from the classList's __value.
-fn get_class_value(vm: &Vm) -> String {
+fn get_class_value(vm: &mut Vm) -> String {
+    if let name @ JsValue::String(_) = vm.current_this.get_property(ATTRIBUTE) {
+        let id = this_node_id(vm);
+        let element = super::element::make_element(vm, id);
+        let get = vm.get_property_invoking_getter(&element, "getAttribute");
+        return match vm.call_value(&get, &[name], element) {
+            JsValue::String(value) => value.into(),
+            _ => String::new(),
+        };
+    }
     if let JsValue::Object(obj) = &vm.current_this {
         if let Some(p) = obj.borrow().properties.get("__value") {
             return p.value.to_js_string();
@@ -108,6 +152,12 @@ fn get_class_value(vm: &Vm) -> String {
 /// Write class string back and record mutation.
 fn set_class_value(vm: &mut Vm, new_val: &str) {
     let nid = this_node_id(vm);
+    if let name @ JsValue::String(_) = vm.current_this.get_property(ATTRIBUTE) {
+        let element = super::element::make_element(vm, nid);
+        let set = vm.get_property_invoking_getter(&element, "setAttribute");
+        vm.call_value(&set, &[name, JsValue::String(new_val.into())], element);
+        return;
+    }
     if let JsValue::Object(obj) = &vm.current_this {
         obj.borrow_mut().set(
             String::from("__value"),

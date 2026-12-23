@@ -119,7 +119,7 @@ pub(super) fn function_has_own(func: &JsFunction, key: &str) -> bool {
     let builtin = match key {
         "name" | "length" => true,
         "prototype" => match &func.kind {
-            FnKind::Bytecode(chunk) => chunk.is_constructable(),
+            FnKind::Bytecode(chunk) => chunk.is_constructable() || chunk.is_generator,
             FnKind::Native(_) => matches!(
                 func.own_props.get("__constructable__"), Some(JsValue::Bool(true))
             ),
@@ -1488,12 +1488,8 @@ pub fn object_get_own_property_descriptors(vm: &mut Vm, args: &[JsValue]) -> JsV
 fn prop_to_descriptor(prop: &Property) -> JsValue {
     let desc = JsValue::new_object();
     if prop.is_accessor() {
-        if let Some(ref g) = prop.getter {
-            desc.set_property(String::from("get"), g.clone());
-        }
-        if let Some(ref s) = prop.setter {
-            desc.set_property(String::from("set"), s.clone());
-        }
+        desc.set_property(String::from("get"), prop.getter.clone().unwrap_or(JsValue::Undefined));
+        desc.set_property(String::from("set"), prop.setter.clone().unwrap_or(JsValue::Undefined));
     } else {
         desc.set_property(String::from("value"), prop.value.clone());
         desc.set_property(String::from("writable"), JsValue::Bool(prop.writable));

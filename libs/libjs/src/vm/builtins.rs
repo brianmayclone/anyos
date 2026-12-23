@@ -353,6 +353,8 @@ impl Vm {
                 String::from("trimStart"),
                 native_fn("trimStart", native_string::string_trim_start),
             );
+            let trim_start = p.get("trimStart");
+            p.set_hidden(String::from("trimLeft"), trim_start);
             let html = [native_string::html_method::<0>, native_string::html_method::<1>, native_string::html_method::<2>, native_string::html_method::<3>, native_string::html_method::<4>, native_string::html_method::<5>, native_string::html_method::<6>, native_string::html_method::<7>, native_string::html_method::<8>, native_string::html_method::<9>, native_string::html_method::<10>, native_string::html_method::<11>, native_string::html_method::<12>];
             for ((name, _, attribute), method) in native_string::HTML_METHODS.into_iter().zip(html) {
                 p.set_hidden(name.into(), native_fn_with_length(name, method, !attribute.is_empty() as usize));
@@ -570,6 +572,7 @@ impl Vm {
         {
             let mut p = self.regexp_proto.borrow_mut();
             p.prototype = Some(self.object_proto.clone());
+            native_regexp::install_accessors(&mut p);
             p.set_hidden(
                 String::from("test"),
                 native_fn_with_length("test", native_regexp::regexp_test, 1),
@@ -599,6 +602,7 @@ impl Vm {
             }
         }
 
+        self.init_async_generators();
         // ── Generator.prototype ──
         {
             let mut p = self.generator_proto.borrow_mut();
@@ -637,30 +641,40 @@ impl Vm {
             p.set_hidden("map".into(), native_fn("map", native_typed_array::typed_array_map));
             p.set_hidden("filter".into(), native_fn("filter", native_typed_array::typed_array_filter));
             p.prototype = Some(self.object_proto.clone());
-            p.set(
-                String::from("set"),
-                native_fn("set", native_typed_array::typed_array_set),
-            );
-            p.set(
-                String::from("subarray"),
-                native_fn("subarray", native_typed_array::typed_array_subarray),
-            );
-            p.set(
-                String::from("slice"),
-                native_fn("slice", native_typed_array::typed_array_slice),
-            );
-            p.set(
-                String::from("fill"),
-                native_fn("fill", native_typed_array::typed_array_fill),
-            );
-            p.set(
-                String::from("indexOf"),
-                native_fn("indexOf", native_typed_array::typed_array_index_of),
-            );
-            p.set(
-                String::from("forEach"),
-                native_fn("forEach", native_typed_array::typed_array_for_each),
-            );
+            // These only read, through length and index like for any list.
+            type Method = fn(&mut Vm, &[JsValue]) -> JsValue;
+            let readers: [(&str, Method, usize); 14] = [
+                ("at", native_array::array_at, 1),
+                ("every", native_array::array_every, 1),
+                ("find", native_array::array_find, 1),
+                ("findIndex", native_array::array_find_index, 1),
+                ("findLast", native_es2024::array_find_last, 1),
+                ("findLastIndex", native_es2024::array_find_last_index, 1),
+                ("includes", native_array::array_includes, 1),
+                ("join", native_array::array_join, 1),
+                ("lastIndexOf", native_array::array_last_index_of, 1),
+                ("reduce", native_array::array_reduce, 1),
+                ("reduceRight", native_array::array_reduce_right, 1),
+                ("some", native_array::array_some, 1),
+                ("toString", native_array::array_to_string, 0),
+                ("toLocaleString", native_array::array_to_string, 0),
+            ];
+            let own: [(&str, Method, usize); 11] = [
+                ("set", native_typed_array::typed_array_set, 1),
+                ("subarray", native_typed_array::typed_array_subarray, 2),
+                ("slice", native_typed_array::typed_array_slice, 2),
+                ("fill", native_typed_array::typed_array_fill, 1),
+                ("indexOf", native_typed_array::typed_array_index_of, 1),
+                ("forEach", native_typed_array::typed_array_for_each, 1),
+                ("reverse", native_typed_array::typed_array_reverse, 0),
+                ("copyWithin", native_typed_array::typed_array_copy_within, 2),
+                ("toReversed", native_typed_array::typed_array_to_reversed, 0),
+                ("toSorted", native_typed_array::typed_array_to_sorted, 1),
+                ("with", native_typed_array::typed_array_with, 2),
+            ];
+            for (name, method, length) in readers.into_iter().chain(own) {
+                p.set_hidden(name.into(), native_fn_with_length(name, method, length));
+            }
         }
     }
 
@@ -740,7 +754,9 @@ impl Vm {
             "Function",
             native_ctor_fn("Function", native_globals::ctor_function),
         );
-        self.set_global("Error", native_ctor_fn("Error", native_error::ctor_error));
+        let error = native_ctor_fn("Error", native_error::ctor_error);
+        error.set_hidden_property("captureStackTrace".into(), native_fn_with_length("captureStackTrace", native_error::capture_stack_trace, 1));
+        self.set_global("Error", error);
         self.set_global(
             "TypeError",
             native_ctor_fn("TypeError", native_error::ctor_type_error),
@@ -1149,7 +1165,7 @@ impl Vm {
         );
 
         // ── RegExp ──
-        let regexp_ctor = native_ctor_fn("RegExp", native_regexp::regexp_constructor);
+        let regexp_ctor = super::native_ctor_fn_with_length("RegExp", native_regexp::regexp_constructor, 2);
         regexp_ctor.set_property(
             String::from("prototype"),
             JsValue::Object(self.regexp_proto.clone()),
@@ -1839,21 +1855,36 @@ impl Vm {
         }
     }
 
-    // AsyncFunction is an intrinsic reached through async functions, not a
-    // global binding. All async functions in this realm share its prototype.
-    pub(super) fn async_function_prototype(&mut self) -> JsValue {
-        if let Some(proto) = &self.async_function_proto {
+    // These constructors are reached through functions of their kind, not by
+    // a global name. All functions of a kind in this realm share a prototype.
+    pub(super) fn function_class(&mut self, is_async: bool, is_generator: bool) -> JsValue {
+        let index = is_async as usize + 2 * is_generator as usize - 1;
+        if let Some(proto) = &self.function_classes[index] {
             return JsValue::Object(proto.clone());
         }
-        let ctor = super::native_ctor_fn_with_length(
-            "AsyncFunction", native_globals::ctor_async_function, 1,
-        );
+        type Native = fn(&mut Vm, &[JsValue]) -> JsValue;
+        let (name, native): (&str, Native) = [
+            ("AsyncFunction", native_globals::ctor_async_function as Native),
+            ("GeneratorFunction", |vm, args| native_globals::dynamic_function(vm, args, "function*")),
+            ("AsyncGeneratorFunction", |vm, args| native_globals::dynamic_function(vm, args, "async function*")),
+        ][index];
+        let ctor = super::native_ctor_fn_with_length(name, native, 1);
         let JsValue::Function(f) = &ctor else { unreachable!() };
         f.borrow_mut().object_proto = Some(self.globals.borrow().get("Function"));
         let proto = f.borrow().prototype.clone().unwrap();
-        proto.borrow_mut().prototype = Some(self.function_proto.clone());
-        proto.borrow_mut().set_hidden(String::from("constructor"), ctor);
-        self.async_function_proto = Some(proto.clone());
+        {
+            let mut proto = proto.borrow_mut();
+            proto.prototype = Some(self.function_proto.clone());
+            proto.set_hidden(String::from("constructor"), ctor);
+            proto.properties.insert(native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), Property {
+                writable: false, configurable: true, ..Property::hidden(JsValue::String(name.into()))
+            });
+            if is_generator {
+                let instances = if is_async { &self.async_generator_proto } else { &self.generator_proto };
+                proto.set_hidden(String::from("prototype"), JsValue::Object(instances.clone()));
+            }
+        }
+        self.function_classes[index] = Some(proto.clone());
         JsValue::Object(proto)
     }
 }

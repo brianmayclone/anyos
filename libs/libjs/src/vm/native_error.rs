@@ -67,6 +67,30 @@ pub fn ctor_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     JsValue::Object(Rc::new(RefCell::new(obj)))
 }
 
+/// `Error.captureStackTrace(object)` gives any object a `stack`.
+pub(super) fn capture_stack_trace(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let Some(target) = args.first().filter(|target| target.is_object() || target.is_function()) else {
+        vm.throw_native(vm.make_type_error("Error.captureStackTrace needs an object"));
+        return JsValue::Undefined;
+    };
+    let text = |value: JsValue, missing: &str| match value {
+        JsValue::String(text) => String::from(text),
+        _ => String::from(missing),
+    };
+    let mut stack = text(vm.get_property_with_proto(target, "name"), "Error");
+    let message = text(vm.get_property_with_proto(target, "message"), "");
+    if !message.is_empty() {
+        stack.push_str(": ");
+        stack.push_str(&message);
+    }
+    for frame in vm.frames.iter().rev().take(8) {
+        stack.push_str("\n    at ");
+        stack.push_str(frame.chunk.name.as_ref().map_or("<anonymous>", |name| name.as_str()));
+    }
+    target.set_hidden_property(String::from("stack"), JsValue::String(stack.into()));
+    JsValue::Undefined
+}
+
 // ═══════════════════════════════════════════════════════════
 // Error.prototype.toString
 // ═══════════════════════════════════════════════════════════

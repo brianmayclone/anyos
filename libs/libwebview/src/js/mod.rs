@@ -725,7 +725,8 @@ struct DomBridge {
     element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
     parent_messages: Option<element::live_frame::messages::Outbox>,
-    parsed_docs: BTreeMap<usize, element::parsed::ParsedDocument>,
+    /// Documents without a browsing context exist.
+    has_documents: bool,
     /// Pending HTTP requests from XHR / fetch.
     http_get: Option<HttpTransport>,
     pending_http_requests: Vec<PendingHttpRequest>,
@@ -1702,7 +1703,8 @@ pub struct JsRuntime {
     element_wrappers: Wrappers,
     live_frames: BTreeMap<usize, element::live_frame::LiveFrame>,
     parent_messages: Option<element::live_frame::messages::Outbox>,
-    parsed_docs: BTreeMap<usize, element::parsed::ParsedDocument>,
+    /// Documents without a browsing context exist.
+    has_documents: bool,
     pub event_listeners: Vec<EventListener>,
     loading: bool,
     /// Offset of the page in its view, and whether scripts know it.
@@ -2038,7 +2040,7 @@ impl JsRuntime {
             element_wrappers: Wrappers::new(),
             live_frames: BTreeMap::new(),
             parent_messages: None,
-            parsed_docs: BTreeMap::new(),
+            has_documents: false,
             event_listeners: Vec::new(),
             loading: false,
             document_ready_pending: false,
@@ -2375,7 +2377,7 @@ forced: self.forced_turn(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
-            parsed_docs: core::mem::take(&mut self.parsed_docs),
+            has_documents: self.has_documents,
             http_get: self.http_get.clone(),
             pending_http_requests: Vec::new(),
             pending_navigation_requests: Vec::new(),
@@ -2628,7 +2630,7 @@ forced: self.forced_turn(),
         self.real_node_ids = bridge.real_node_ids;
         self.element_wrappers = bridge.element_wrappers;
         self.live_frames = bridge.live_frames;
-        self.parsed_docs = bridge.parsed_docs;
+        self.has_documents = bridge.has_documents;
         // Scripts share one document. Keep handlers registered by earlier slots.
         self.event_listeners.extend(bridge.event_listeners);
         self.apply_remove_listeners(&bridge.remove_listeners);
@@ -2810,6 +2812,8 @@ forced: self.forced_turn(),
             "decodeURIComponent",
             "encodeURI",
             "decodeURI",
+            "escape",
+            "unescape",
             "Infinity",
             "NaN",
             "undefined",
@@ -2828,6 +2832,8 @@ forced: self.forced_turn(),
             "Node",
             "Window",
             "Document",
+            "HTMLDocument",
+            "XMLDocument",
             "DocumentFragment",
             "Range",
             "ShadowRoot",
@@ -3092,7 +3098,7 @@ forced: self.forced_turn(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
-            parsed_docs: core::mem::take(&mut self.parsed_docs),
+            has_documents: self.has_documents,
             http_get: self.http_get.clone(),
             pending_http_requests: Vec::new(),
             pending_navigation_requests: Vec::new(),
@@ -3124,7 +3130,7 @@ forced: self.forced_turn(),
         self.real_node_ids = bridge.real_node_ids;
         self.element_wrappers = bridge.element_wrappers;
         self.live_frames = bridge.live_frames;
-        self.parsed_docs = bridge.parsed_docs;
+        self.has_documents = bridge.has_documents;
         self.event_listeners.extend(bridge.event_listeners);
         self.apply_remove_listeners(&bridge.remove_listeners);
         self.pending_http_requests
@@ -3168,7 +3174,7 @@ forced: self.forced_turn(),
         self.element_wrappers.clear();
         self.live_frames.clear();
         self.parent_messages = None;
-        self.parsed_docs.clear();
+        self.has_documents = false;
         self.event_listeners.clear();
         self.loading = false;
         self.document_ready_pending = false;
@@ -3925,7 +3931,7 @@ forced: self.forced_turn(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
-            parsed_docs: core::mem::take(&mut self.parsed_docs),
+            has_documents: self.has_documents,
             http_get: self.http_get.clone(),
             pending_http_requests: Vec::new(),
             pending_navigation_requests: Vec::new(),
@@ -4010,7 +4016,7 @@ forced: self.forced_turn(),
         self.real_node_ids = bridge.real_node_ids;
         self.element_wrappers = bridge.element_wrappers;
         self.live_frames = bridge.live_frames;
-        self.parsed_docs = bridge.parsed_docs;
+        self.has_documents = bridge.has_documents;
         self.event_listeners.extend(bridge.event_listeners);
         self.apply_remove_listeners(&bridge.remove_listeners);
         self.pending_http_requests
@@ -4165,7 +4171,7 @@ forced: self.forced_turn(),
             element_wrappers: core::mem::take(&mut self.element_wrappers),
             parent_messages: self.parent_messages.clone(),
             live_frames: core::mem::take(&mut self.live_frames),
-            parsed_docs: core::mem::take(&mut self.parsed_docs),
+            has_documents: self.has_documents,
             http_get: self.http_get.clone(),
             pending_http_requests: Vec::new(),
             pending_navigation_requests: Vec::new(),
@@ -4237,7 +4243,7 @@ forced: self.forced_turn(),
         self.real_node_ids = bridge.real_node_ids;
         self.element_wrappers = bridge.element_wrappers;
         self.live_frames = bridge.live_frames;
-        self.parsed_docs = bridge.parsed_docs;
+        self.has_documents = bridge.has_documents;
         self.event_listeners.extend(bridge.event_listeners);
         self.apply_remove_listeners(&bridge.remove_listeners);
         self.pending_http_requests
@@ -4455,7 +4461,7 @@ forced: self.forced_turn(),
                     element_wrappers: core::mem::take(&mut self.element_wrappers),
                     parent_messages: self.parent_messages.clone(),
                     live_frames: core::mem::take(&mut self.live_frames),
-                    parsed_docs: core::mem::take(&mut self.parsed_docs),
+                    has_documents: self.has_documents,
                     http_get: self.http_get.clone(),
                     pending_http_requests: Vec::new(),
                     pending_navigation_requests: Vec::new(),
@@ -4548,7 +4554,7 @@ forced: self.forced_turn(),
                 self.real_node_ids = bridge.real_node_ids;
                 self.element_wrappers = bridge.element_wrappers;
                 self.live_frames = bridge.live_frames;
-                self.parsed_docs = bridge.parsed_docs;
+                self.has_documents = bridge.has_documents;
                 self.event_listeners.extend(bridge.event_listeners);
                 self.pending_http_requests
                     .extend(bridge.pending_http_requests);

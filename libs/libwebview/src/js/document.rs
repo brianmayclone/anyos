@@ -60,7 +60,8 @@ pub fn populate_document_prototype(proto: &JsValue) {
         String::from("createTextNode"),
         native_fn("createTextNode", doc_create_text_node),
     );
-    proto.set_property("importNode".into(),native_fn("importNode",element::components::import_node));
+    proto.set_property("adoptNode".into(), native_fn("adoptNode", element::parsed::adopt_node));
+    proto.set_property("importNode".into(),native_fn("importNode",element::parsed::import_node));
     proto.set_property(
         String::from("createDocumentFragment"),
         native_fn("createDocumentFragment", doc_create_document_fragment),
@@ -331,7 +332,7 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
         parse_location_fields(url);
 
     let mut obj = JsObject::new();
-    if let JsValue::Function(func) = vm.get_global("Document") {
+    if let JsValue::Function(func) = vm.get_global("HTMLDocument") {
         obj.prototype = func.borrow().prototype.clone();
     }
 
@@ -501,16 +502,7 @@ pub fn make_document(vm: &mut Vm, dom: &Dom, url: &str, cookies: &str) -> JsValu
     obj.set(String::from("location"), loc);
 
     // implementation sub-object.
-    let impl_obj = JsValue::new_object();
-    impl_obj.set_property(
-        String::from("hasFeature"),
-        native_fn("hasFeature", |_, _| JsValue::Bool(true)),
-    );
-    impl_obj.set_property(
-        String::from("createHTMLDocument"),
-        native_fn("createHTMLDocument", element::parsed::create_html_document),
-    );
-    obj.set(String::from("implementation"), impl_obj);
+    obj.set(String::from("implementation"), element::parsed::implementation());
 
     obj.set(
         String::from("addEventListener"),
@@ -740,7 +732,10 @@ fn doc_get_images(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
 
 fn doc_get_elements_by_tag_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let name = arg_string(vm, args, 0);
-    element::parsed::by_tag(vm, &name).unwrap_or_else(|| Query::Tag(&name).document(vm, true))
+    if element::parsed::receiver(vm) {
+        return element::el_get_elements_by_tag_name(vm, args);
+    }
+    Query::Tag(&name).document(vm, true)
 }
 
 fn doc_get_elements_by_class_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -808,7 +803,7 @@ fn doc_writeln(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     doc_write(vm, args)
 }
 
-fn doc_create_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn doc_create_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let tag = arg_string(vm, args, 0).to_ascii_uppercase();
     let virtual_id = if let Some(bridge) = get_bridge(vm) {
         let id = bridge.alloc_virtual_id();
@@ -845,7 +840,7 @@ fn doc_create_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// `document.createElementNS(namespaceURI, qualifiedName)` — W3C DOM §4.5.
 /// Creates an element with the given namespace.  We treat all namespaces
 /// identically (HTML) but set `namespaceURI` on the resulting element.
-fn doc_create_element_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn doc_create_element_ns(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let ns = arg_string(vm, args, 0);
     let tag = arg_string(vm, args, 1).to_ascii_uppercase();
     let virtual_id = if let Some(bridge) = get_bridge(vm) {

@@ -857,7 +857,7 @@ pub fn make_window(
     };
     if let Some(proto) = &character_data_proto {
         super::element::populate_character_data_prototype(&mut proto.borrow_mut());
-        super::element::install_node_defaults(&mut proto.borrow_mut(), document.clone());
+        super::element::install_node_defaults(&mut proto.borrow_mut());
     }
     let document_type_ctor =
         make_native_constructor(vm, "DocumentType", win_dom_ctor, node_proto.clone());
@@ -880,7 +880,16 @@ pub fn make_window(
     if let Some(ref proto_rc) = element_proto {
         let proto_val = JsValue::Object(proto_rc.clone());
         super::element::populate_element_prototype(&proto_val);
-        super::element::install_node_defaults(&mut proto_rc.borrow_mut(), document.clone());
+        super::element::install_node_defaults(&mut proto_rc.borrow_mut());
+        for name in ["localName", "tagName"] {
+            proto_rc.borrow_mut().properties.insert(name.into(), Property::accessor(Some(super::element::named_getter(name)), None));
+        }
+        for name in ["part", "relList", "sandbox"] {
+            proto_rc.borrow_mut().properties.insert(name.into(), Property::accessor(
+                Some(native_fn("get", super::classlist::attribute_list_get)),
+                Some(native_fn("set", super::classlist::attribute_list_set)),
+            ));
+        }
         proto_val.set_property("requestFullscreen".into(),
             native_fn("requestFullscreen", super::media::fullscreen::enter));
     }
@@ -923,6 +932,11 @@ pub fn make_window(
 
     obj.set(String::from("Node"), node_ctor);
     obj.set(String::from("Window"), window_ctor);
+    let document_base = document_proto.clone().unwrap_or_else(|| vm.object_proto.clone());
+    for name in ["HTMLDocument", "XMLDocument"] {
+        let ctor = make_native_constructor(vm, name, illegal_constructor, Some(document_base.clone()));
+        obj.set(name.into(), ctor);
+    }
     obj.set(String::from("Document"), document_ctor);
     let fragment_proto = vm.get_property_with_proto(&document_fragment_ctor, "prototype");
     if let JsValue::Object(proto) = fragment_proto {
@@ -2965,7 +2979,7 @@ fn win_dom_parser(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let parser = JsValue::new_object();
     parser.set_property(
         String::from("parseFromString"),
-        native_fn("parseFromString", super::element::parse_detached_document),
+        native_fn("parseFromString", super::element::parsed::parse_from_string),
     );
     parser
 }

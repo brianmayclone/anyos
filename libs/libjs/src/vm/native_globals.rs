@@ -551,7 +551,7 @@ pub(super) fn ctor_async_function(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     dynamic_function(vm, args, "async function")
 }
 
-fn dynamic_function(vm: &mut Vm, args: &[JsValue], kind: &str) -> JsValue {
+pub(super) fn dynamic_function(vm: &mut Vm, args: &[JsValue], kind: &str) -> JsValue {
     // The Function constructor converts each argument to source text, in
     // order. Code generators often pass objects with a custom toString().
     let mut parts = Vec::with_capacity(args.len());

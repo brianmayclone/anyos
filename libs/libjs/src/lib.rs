@@ -345,6 +345,59 @@ mod tests {
     }
 
     #[test]
+    fn asynchronous_generators_queue_requests_and_close_their_sources() {
+        let mut engine = JsEngine::new();
+        engine.eval(r#"
+            globalThis.log = [];
+            async function* count(n) {
+                try { for (let i = 0; i < n; i++) yield Promise.resolve(i); } finally { log.push('closed'); }
+            }
+            async function* outer() { yield 'a'; const r = yield* count(2); log.push(typeof r); return 'end'; }
+            (async () => {
+                for await (const v of count(5)) { log.push(v); if (v === 1) break; }
+                for await (const v of [Promise.resolve('s'), 't']) log.push(v);
+                const it = outer();
+                const all = await Promise.all([it.next(), it.next(), it.next(), it.next(), it.next()]);
+                log.push(all.map(r => r.value + ':' + r.done).join(' '));
+                try { for await (const v of (async function* () { throw new Error('bad'); })()) {} }
+                catch (e) { log.push(e.message); }
+            })();
+        "#);
+        assert_eq!(
+            engine.eval("log.join('|')").to_js_string(),
+            "0|1|closed|s|t|closed|undefined|a:false 0:false 1:false end:true undefined:true|bad"
+        );
+    }
+
+    #[test]
+    fn generators_know_themselves_and_their_arguments() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            const walk = function* self(list, ...rest) {
+                for (const x of list) Array.isArray(x) ? yield* self(x) : yield x;
+                if (rest.length) yield arguments.length;
+            };
+            const G = function* () {}; G.prototype.hi = () => 'hi';
+            [[...walk([1, [2, [3]]], 0, 0)].join(), G().hi(), G() instanceof G].join('|')
+        "#);
+        assert_eq!(value.to_js_string(), "1,2,3,3|hi|true");
+    }
+
+    #[test]
+    fn expression_flags_and_typed_array_copies_follow_the_specification() {
+        let mut engine = JsEngine::new();
+        let value = engine.eval(r#"
+            const flags = Object.getOwnPropertyDescriptor(RegExp.prototype, 'flags').get;
+            const own = Object.getOwnPropertyNames(/a/g).join();
+            const get = Object.getOwnPropertyDescriptor({ get a() { return 1; } }, 'a');
+            const stack = {}; Error.captureStackTrace(stack);
+            [flags.call({ global: true, sticky: true }), /a\/b/gi.source, own, 'set' in get, typeof stack.stack,
+             new Uint8Array([3, 1, 2]).toSorted().join(''), new Int8Array(new Set([1, 2])).with(0, 7).join('')].join('|')
+        "#);
+        assert_eq!(value.to_js_string(), "gy|a\\/b|lastIndex|true|string|123|72");
+    }
+
+    #[test]
     fn uncaught_errors_end_the_script_and_leave_eval_as_exceptions() {
         for bad in ["missing.call()", "undefined_fn()", "nothing()", "new nothing()", "JSON.parse('{')",
                     "null.x", "new (class { constructor() { nothing(); } })()", "({get a() { nothing(); }}).a"] {

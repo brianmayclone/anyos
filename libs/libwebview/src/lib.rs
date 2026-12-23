@@ -78,6 +78,7 @@ pub mod js;
 pub mod layout;
 mod renderer;
 pub mod style;
+mod xml;
 
 use alloc::collections::BTreeMap;
 use alloc::format;

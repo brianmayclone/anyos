@@ -986,6 +986,7 @@ impl Parser {
 
     fn parse_for(&mut self) -> Stmt {
         self.expect(&TokenKind::For);
+        let is_await = self.eat(&TokenKind::Await);
         self.expect(&TokenKind::LParen);
 
         // Check for for-in / for-of
@@ -1032,6 +1033,7 @@ impl Parser {
                     self.expect(&TokenKind::RParen);
                     let body = Box::new(self.parse_statement().unwrap_or(Stmt::Empty));
                     return Stmt::ForOf {
+                        is_await,
                         left: Box::new(ForInit::VarDecl {
                             kind,
                             decls: vec![VarDeclarator { name, init: None }],
@@ -1088,6 +1090,7 @@ impl Parser {
                     self.expect(&TokenKind::RParen);
                     let body = Box::new(self.parse_statement().unwrap_or(Stmt::Empty));
                     return Stmt::ForOf {
+                        is_await,
                         left: Box::new(ForInit::Expr(expr)),
                         right,
                         body,

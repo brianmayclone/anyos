@@ -1,754 +1,301 @@
-//! DOMParser creates an inert document. Keep nodes in a DOM arena and expose
-//! only the handles the script actually touches. The weak cache ensures stable
-//! identity while allowing both wrappers and the document to be reclaimed.
-use super::super::DomBridge;
-use super::{arg_string, get_bridge, make_array, native_fn, selector, DomMutation};
+//! Documents without a browsing context: DOMParser, createHTMLDocument and
+//! createDocument. Their nodes are ordinary detached nodes, so every DOM
+//! method works on them. A private container above the root element stands
+//! for the document; its script object is the document itself.
+use super::super::{document, get_bridge, node_iterator, this_node_id, DomMutation, VirtualNode};
+use super::{arg_string, components, extract_node_id, make_element, native_fn};
 use crate::dom::{Dom, NodeType, Tag};
-use alloc::{
-    collections::BTreeMap,
-    rc::{Rc, Weak},
-    string::String,
-    vec::Vec,
-};
-use core::cell::RefCell;
-use libjs::{
-    value::{JsObject, Property},
-    JsValue, Vm,
-};
+use alloc::{collections::BTreeMap, format, rc::Rc, string::String, vec::Vec};
+use libjs::{value::Property, JsValue, Vm};
 
-/// Prototypes with the members of all other nodes, and of all elements.
-pub(in crate::js) type NodeMembers = Rc<[Rc<RefCell<JsObject>>; 2]>;
-
-pub(in crate::js) struct ParsedDocument {
-    owner: Weak<RefCell<JsObject>>,
-    dom: Dom,
-    wrappers: BTreeMap<usize, Weak<RefCell<JsObject>>>,
-    members: NodeMembers,
-}
-
-fn install_accessors(obj: &mut JsObject, names: &[&str]) {
-    let getter = native_fn("get node", get);
-    for &name in names {
-        obj.properties
-            .insert(name.into(), Property::accessor(Some(getter.clone()), None));
-    }
-}
-
-fn install_queries(obj: &mut JsObject) {
-    obj.set(
-        "getElementsByTagName".into(),
-        native_fn("getElementsByTagName", |vm, args| {
-            let argument = arg_string(vm, args, 0);
-            by_tag(vm, &argument).unwrap_or_else(|| make_array(Vec::new()))
-        }),
-    );
-    obj.set(
-        "querySelector".into(),
-        native_fn("querySelector", |vm, args| query(vm, args, false, false)),
-    );
-    obj.set(
-        "querySelectorAll".into(),
-        native_fn("querySelectorAll", |vm, args| query(vm, args, true, false)),
-    );
-}
-
-pub(in crate::js) fn create_html_document(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let owner = parse(vm, "<html><head></head><body></body></html>");
-    let title = if args.is_empty() {
-        String::new()
-    } else {
-        arg_string(vm, args, 0)
-    };
-    if !args.is_empty() {
-        let Some((key, _)) = lookup(&owner) else {
-            return owner;
-        };
-        if let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) {
-            if let Some(head) =
-                (0..doc.dom.nodes.len()).find(|&n| doc.dom.tag(n) == Some(Tag::Head))
-            {
-                let node = doc.dom.add_node(
-                    NodeType::Element {
-                        tag: Tag::Title,
-                        attrs: Vec::new(),
-                    },
-                    Some(head),
-                );
-                doc.dom.add_node(NodeType::Text(title.clone()), Some(node));
-            }
+/// `new DOMParser().parseFromString(source, type)`
+pub(in crate::js) fn parse_from_string(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let source = arg_string(vm, args, 0);
+    let kind = arg_string(vm, args, 1);
+    match kind.as_str() {
+        "text/html" => parse(vm, &source),
+        "text/xml" | "application/xml" | "application/xhtml+xml" | "image/svg+xml" => {
+            let (dom, comments) = crate::xml::parse(&source).unwrap_or_else(|error| {
+                let mut dom = Dom::new();
+                let root = dom.add_node(crate::xml::element("parsererror", Vec::new()), None);
+                dom.add_node(NodeType::Text(format!("This page contains the following errors: {error}")), Some(root));
+                (dom, BTreeMap::new())
+            });
+            create(vm, &dom, comments, &kind)
+        }
+        _ => {
+            let message = format!("'{kind}' is not a valid value for the type of a document");
+            vm.throw_native(vm.make_type_error(&message));
+            JsValue::Undefined
         }
     }
-    owner.set_property("title".into(), JsValue::String(title.into()));
-    owner
 }
 
 pub(super) fn parse(vm: &mut Vm, source: &str) -> JsValue {
-    let bases = ["Node", "HTMLElement"].map(|name| match vm.get_global(name) {
+    let dom = crate::html::parse(source);
+    create(vm, &dom, BTreeMap::new(), "text/html")
+}
+
+/// `document.implementation.createHTMLDocument(title)`
+pub(in crate::js) fn create_html_document(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let owner = parse(vm, "<!DOCTYPE html><html><head></head><body></body></html>");
+    if args.first().is_some_and(|title| !title.is_undefined()) {
+        let title = arg_string(vm, args, 0);
+        set_title(vm, &owner, title);
+    }
+    owner
+}
+
+/// `document.implementation.createDocument(namespace, name, doctype)`
+fn create_document(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let owner = create(vm, &Dom::new(), BTreeMap::new(), "application/xml");
+    let name = if args.get(1).is_none_or(JsValue::is_nullish) { String::new() } else { arg_string(vm, args, 1) };
+    if !name.is_empty() {
+        let space = args.first().filter(|space| !space.is_nullish()).cloned().unwrap_or(JsValue::Null);
+        let root = call(vm, &owner, "createElementNS", &[space, JsValue::String(name.into())]);
+        call(vm, &owner, "appendChild", &[root]);
+    }
+    owner
+}
+
+/// The `implementation` object of a document.
+pub(in crate::js) fn implementation() -> JsValue {
+    let object = JsValue::new_object();
+    object.set_property("hasFeature".into(), native_fn("hasFeature", |_, _| JsValue::Bool(true)));
+    object.set_property("createHTMLDocument".into(), native_fn("createHTMLDocument", create_html_document));
+    object.set_property("createDocument".into(), native_fn("createDocument", create_document));
+    object
+}
+
+fn call(vm: &mut Vm, target: &JsValue, name: &str, args: &[JsValue]) -> JsValue {
+    let method = vm.get_property_invoking_getter(target, name);
+    vm.call_value(&method, args, target.clone())
+}
+
+const OWNER: &str = "\0owner";
+
+/// Nodes created for another document name it as their owner.
+fn owned(vm: &mut Vm, args: &[JsValue], create: fn(&mut Vm, &[JsValue]) -> JsValue) -> JsValue {
+    let owner = vm.current_this.clone();
+    let node = create(vm, args);
+    if node.is_object() {
+        node.set_hidden_property(OWNER.into(), owner);
+    }
+    node
+}
+
+/// `node` is about to lose its parent or was copied from `source`: it stays
+/// with the document it belongs to.
+pub(super) fn remember(vm: &mut Vm, node: &JsValue, source: &JsValue) {
+    if !node.is_object() || !get_bridge(vm).is_some_and(|bridge| bridge.has_documents) {
+        return;
+    }
+    let this = core::mem::replace(&mut vm.current_this, source.clone());
+    let owner = owner(vm, &[]);
+    vm.current_this = this;
+    node.set_hidden_property(OWNER.into(), owner);
+}
+
+/// `document.importNode(node, deep)`
+pub(in crate::js) fn import_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    owned(vm, args, components::import_node)
+}
+
+/// `document.adoptNode(node)`
+pub(in crate::js) fn adopt_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let owner = vm.current_this.clone();
+    let Some(node) = args.first().filter(|node| node.is_object()).cloned() else {
+        vm.throw_native(vm.make_type_error("adoptNode needs a node"));
+        return JsValue::Undefined;
+    };
+    let remove = vm.get_property_invoking_getter(&node, "remove");
+    if remove.is_function() {
+        vm.call_value(&remove, &[], node.clone());
+    }
+    node.set_hidden_property(OWNER.into(), owner);
+    node
+}
+
+fn create(vm: &mut Vm, dom: &Dom, mut comments: BTreeMap<usize, String>, kind: &str) -> JsValue {
+    let Some(bridge) = get_bridge(vm) else { return JsValue::Null };
+    let id = bridge.alloc_virtual_id();
+    bridge.mutations.push(DomMutation::CreateElement { virtual_id: id, tag: "#document".into() });
+    bridge.virtual_nodes.push(VirtualNode {
+        id, tag: "#document".into(), attrs: Vec::new(), text_content: String::new(),
+        child_ids: Vec::new(), parent_id: None,
+    });
+    bridge.has_documents = true;
+    let owner = make_element(vm, id);
+    if !dom.nodes.is_empty() {
+        components::build(vm, dom, alloc::vec![0], Some(id), &mut comments, kind != "text/html");
+    }
+    let JsValue::Object(object) = &owner else { return owner };
+    let prototype = match vm.get_global(if kind == "text/html" { "HTMLDocument" } else { "XMLDocument" }) {
         JsValue::Function(constructor) => constructor.borrow().prototype.clone(),
         _ => None,
-    });
-    let Some(bridge) = get_bridge(vm) else {
-        return JsValue::Null;
     };
-    bridge.parsed_docs.retain(|_, d| d.owner.strong_count() > 0);
-    let mut doc = JsObject::new();
-    doc.set("nodeType".into(), JsValue::Number(9.));
-    doc.set("defaultView".into(), JsValue::Null);
-    doc.set(
-        "hasChildNodes".into(),
-        native_fn("hasChildNodes", super::has_child_nodes),
-    );
-    doc.set(
-        "createNodeIterator".into(),
-        native_fn("createNodeIterator", super::super::node_iterator::create),
-    );
-    doc.set(
-        "createElement".into(),
-        native_fn("createElement", create_element),
-    );
-    doc.set(
-        "getElementById".into(),
-        native_fn("getElementById", |vm, args| query(vm, args, false, true)),
-    );
-    install_accessors(
-        &mut doc,
-        &[
-            "body",
-            "head",
-            "documentElement",
-            "firstChild",
-            "children",
-            "childNodes",
-        ],
-    );
-    install_queries(&mut doc);
-    let owner = Rc::new(RefCell::new(doc));
-    let members = bridge
-        .element_wrappers
-        .parsed_members(|| {
-            let [node, element] = bases;
-            Rc::new([(false, node), (true, element)].map(|(is_element, base)| {
-                let mut members = node_members(is_element);
-                members.prototype = base;
-                Rc::new(RefCell::new(members))
-            }))
-        });
-    bridge.parsed_docs.insert(
-        Rc::as_ptr(&owner) as usize,
-        ParsedDocument {
-            owner: Rc::downgrade(&owner),
-            dom: crate::html::parse(source),
-            wrappers: BTreeMap::new(),
-            members,
-        },
-    );
-    JsValue::Object(owner)
-}
-
-fn lookup(target: &JsValue) -> Option<(usize, Option<usize>)> {
-    let (doc, id) = match target.get_property("__parsedIndex") {
-        JsValue::Number(id) => (target.get_property("ownerDocument"), Some(id as usize)),
-        _ => (target.clone(), None),
-    };
-    let JsValue::Object(owner) = doc else {
-        return None;
-    };
-    Some((Rc::as_ptr(&owner) as usize, id))
-}
-
-fn node_members(is_element: bool) -> JsObject {
-    let mut obj = JsObject::new();
-    obj.set(
-        "hasChildNodes".into(),
-        native_fn("hasChildNodes", super::has_child_nodes),
-    );
-    obj.set("remove".into(), native_fn("remove", remove));
-    obj.set("cloneNode".into(), native_fn("cloneNode", clone_node));
-    obj.set("contains".into(), native_fn("contains", contains));
-    install_accessors(
-        &mut obj,
-        &[
-            "parentNode",
-            "parentElement",
-            "childNodes",
-            "firstChild",
-            "lastChild",
-            "nextSibling",
-            "previousSibling",
-            "isConnected",
-            "textContent",
-        ],
-    );
-    if is_element {
-        install_accessors(
-            &mut obj,
-            &[
-                "children",
-                "firstElementChild",
-                "lastElementChild",
-                "nextElementSibling",
-                "previousElementSibling",
-                "outerHTML",
-                "attributes",
-            ],
-        );
-        obj.properties.insert(
-            "innerHTML".into(),
-            Property::accessor(
-                Some(native_fn("get innerHTML", get)),
-                Some(native_fn("set innerHTML", set_inner_html)),
-            ),
-        );
-        obj.properties.insert(
-            "style".into(),
-            Property::accessor(Some(native_fn("get style", style)), None),
-        );
-        obj.properties.insert(
-            "classList".into(),
-            Property::accessor(
-                Some(native_fn("get classList", |vm, _| {
-                    let class = get_attr(vm, &[JsValue::String("class".into())]);
-                    let class = if class.is_null() { String::new() } else { class.to_js_string() };
-                    super::super::classlist::make_class_list(vm, -9999, &class)
-                })),
-                None,
-            ),
-        );
-        obj.set("matches".into(), native_fn("matches", |vm, args| {
-            JsValue::Bool(nearest(vm, args, false).is_some())
-        }));
-        obj.set("closest".into(), native_fn("closest", |vm, args| {
-            nearest(vm, args, true).unwrap_or(JsValue::Null)
-        }));
-        obj.set("appendChild".into(), native_fn("appendChild", append_child));
-        install_queries(&mut obj);
-        obj.set("getAttribute".into(), native_fn("getAttribute", get_attr));
-        obj.set(
-            "getAttributeNode".into(),
-            native_fn("getAttributeNode", get_attr_node),
-        );
-        obj.set(
-            "hasAttribute".into(),
-            native_fn("hasAttribute", |vm, args| {
-                JsValue::Bool(!get_attr(vm, args).is_null())
-            }),
-        );
-        obj.set(
-            "removeAttribute".into(),
-            native_fn("removeAttribute", |vm, args| modify_attr(vm, args, false)),
-        );
-        obj.set(
-            "setAttribute".into(),
-            native_fn("setAttribute", |vm, args| modify_attr(vm, args, true)),
-        );
-        obj.set("removeChild".into(), native_fn("removeChild", remove_child));
-    }
-    obj
-}
-
-fn contains(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let (Some((key, Some(root))), Some((other, Some(id)))) =
-        (lookup(&vm.current_this), args.first().and_then(lookup))
-    else {
-        return JsValue::Bool(false);
-    };
-    let doc = get_bridge(vm).and_then(|b| b.parsed_docs.get(&key));
-    JsValue::Bool(key == other && doc.is_some_and(|doc| doc.ancestors(id).any(|id| id == root)))
-}
-
-/// The element itself, or its closest ancestor, that a selector matches.
-fn nearest(vm: &mut Vm, args: &[JsValue], ancestors: bool) -> Option<JsValue> {
-    let (key, id) = lookup(&vm.current_this)?;
-    let query = arg_string(vm, args, 0);
-    let doc = get_bridge(vm)?.parsed_docs.get_mut(&key)?;
-    let found = doc
-        .ancestors(id?)
-        .take(if ancestors { usize::MAX } else { 1 })
-        .find(|&id| doc.dom.tag(id).is_some() && selector::matches_selector(&doc.dom, id, &query))?;
-    Some(doc.node(found))
-}
-
-fn style(vm: &mut Vm, _: &[JsValue]) -> JsValue {
-    let owner = vm.current_this.clone();
-    let known = super::inline_style::cached(&owner);
-    if known.is_object() {
-        return known;
-    }
-    let source = get_attr(vm, &[JsValue::String("style".into())]);
-    let view = super::make_css_style_declaration(vm, -9999);
-    owner.set_hidden_property("\0inlineStyle".into(), view.clone());
-    if let JsValue::String(source) = source {
-        super::inline_style::refresh(&owner, &source);
-    }
-    view
-}
-
-impl ParsedDocument {
-    /// A node followed by its ancestors.
-    fn ancestors(&self, id: usize) -> impl Iterator<Item = usize> + '_ {
-        core::iter::successors(Some(id), |&id| self.dom.nodes.get(id)?.parent)
-    }
-
-    fn node(&mut self, id: usize) -> JsValue {
-        if let Some(obj) = self.wrappers.get(&id).and_then(Weak::upgrade) {
-            return JsValue::Object(obj);
-        }
-        let Some(owner) = self.owner.upgrade() else {
-            return JsValue::Null;
-        };
-        let Some(node) = self.dom.nodes.get(id) else {
-            return JsValue::Null;
-        };
-        let is_element = matches!(node.node_type, NodeType::Element { .. });
-        let mut obj = JsObject::new();
-        obj.prototype = Some(self.members[usize::from(is_element)].clone());
-        obj.set_hidden("__parsedIndex".into(), JsValue::Number(id as f64));
-        obj.set("ownerDocument".into(), JsValue::Object(owner));
-        match &node.node_type {
-            NodeType::Element { tag, .. } => {
-                let name = self
-                    .dom
-                    .raw_tag_name(id)
-                    .unwrap_or(tag.tag_name())
-                    .to_ascii_uppercase();
-                obj.set("nodeType".into(), JsValue::Number(1.));
-                obj.set("tagName".into(), JsValue::String(name.clone().into()));
-                let svg = crate::inline_svg::element_name(&name).filter(|_| {
-                    self.ancestors(id).any(|id| self.dom.tag(id) == Some(Tag::Svg))
-                });
-                let (space, local) = match svg {
-                    Some(name) => ("http://www.w3.org/2000/svg", String::from(name)),
-                    None => ("http://www.w3.org/1999/xhtml", name.to_ascii_lowercase()),
-                };
-                obj.set("namespaceURI".into(), JsValue::String(space.into()));
-                obj.set("localName".into(), JsValue::String(local.into()));
-                obj.set("nodeName".into(), JsValue::String(name.into()));
-                for (property, attr) in [("id", "id"), ("className", "class")] {
-                    obj.set(
-                        property.into(),
-                        JsValue::String(self.dom.attr(id, attr).unwrap_or("").into()),
-                    );
-                }
-            }
-            NodeType::Comment(text) => {
-                obj.set("nodeType".into(), JsValue::Number(8.));
-                obj.set("nodeName".into(), JsValue::String("#comment".into()));
-                obj.set("data".into(), JsValue::String(text.clone().into()));
-                obj.set("nodeValue".into(), JsValue::String(text.clone().into()));
-            }
-            NodeType::Text(text) => {
-                obj.set("nodeType".into(), JsValue::Number(3.));
-                obj.set("nodeName".into(), JsValue::String("#text".into()));
-                obj.set("data".into(), JsValue::String(text.clone().into()));
-                obj.set("nodeValue".into(), JsValue::String(text.clone().into()));
-            }
-        }
-        let handle = Rc::new(RefCell::new(obj));
-        self.wrappers.insert(id, Rc::downgrade(&handle));
-        JsValue::Object(handle)
-    }
-}
-
-fn create_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let Some((key, None)) = lookup(&vm.current_this) else {
-        return JsValue::Null;
-    };
-    let name = arg_string(vm, args, 0).to_ascii_lowercase();
-    let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) else {
-        return JsValue::Null;
-    };
-    let tag = Tag::from_str(&name);
-    let id = doc.dom.add_node(
-        NodeType::Element {
-            tag,
-            attrs: Vec::new(),
-        },
-        None,
-    );
-    doc.node(id)
-}
-
-// A clone belongs to the inert document until it is explicitly adopted.
-// Copy node data only, leaving wrappers, event listeners and the source
-// tree untouched. Iterate rather than recursing through untrusted markup.
-fn clone_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let Some((key, Some(root))) = lookup(&vm.current_this) else {
-        return super::el_clone_node(vm, args);
-    };
-    let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) else {
-        return JsValue::Null;
-    };
-    let Some(original) = doc.dom.nodes.get(root) else {
-        return JsValue::Null;
-    };
-    let copy = doc.dom.add_node(original.node_type.clone(), None);
-    if args.first().is_some_and(JsValue::to_boolean) {
-        let mut pending = alloc::vec![(root, copy)];
-        while let Some((source, dest)) = pending.pop() {
-            for index in 0..doc.dom.nodes[source].children.len() {
-                let id = doc.dom.nodes[source].children[index];
-                let node = doc.dom.nodes[id].node_type.clone();
-                let child = doc.dom.add_node(node, Some(dest));
-                if !doc.dom.nodes[id].children.is_empty() {
-                    pending.push((id, child));
-                }
-            }
-        }
-    }
-    doc.node(copy)
-}
-
-fn append_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let Some((key, Some(parent))) = lookup(&vm.current_this) else {
-        return JsValue::Null;
-    };
-    let Some(child) = args.first() else {
-        return JsValue::Null;
-    };
-    let Some((other, Some(id))) = lookup(child) else {
-        return JsValue::Null;
-    };
-    if key != other {
-        return JsValue::Null;
-    }
-    let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) else {
-        return JsValue::Null;
-    };
-    doc.dom.append_child(parent, id);
-    child.clone()
-}
-
-fn set_inner_html(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let Some((key, Some(id))) = lookup(&vm.current_this) else {
-        return JsValue::Undefined;
-    };
-    let html = arg_string(vm, args, 0);
-    let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) else {
-        return JsValue::Undefined;
-    };
-    for child in doc.dom.nodes[id].children.clone() {
-        doc.dom.remove_child(id, child);
-    }
-    if !html.is_empty() {
-        doc.dom
-            .adopt_children_from(id, &crate::html::parse_fragment(&html));
-    }
-    JsValue::Undefined
-}
-
-fn modify_attr(vm: &mut Vm, args: &[JsValue], set: bool) -> JsValue {
-    if let Some((key, Some(id))) = lookup(&vm.current_this) {
-        let name = arg_string(vm, args, 0);
-        let value = if set { arg_string(vm, args, 1) } else { String::new() };
-        if let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) {
-            if set {
-                doc.dom.set_attr(id, &name, &value);
-            } else {
-                doc.dom.remove_attr(id, &name);
-            }
-        }
-    }
-    JsValue::Undefined
-}
-
-fn remove(vm: &mut Vm, _: &[JsValue]) -> JsValue {
-    if let Some((key, Some(id))) = lookup(&vm.current_this) {
-        if let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) {
-            if let Some(parent) = doc.dom.nodes[id].parent {
-                doc.dom.remove_child(parent, id);
-            }
-        }
-    }
-    JsValue::Undefined
-}
-
-fn remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let Some(child) = args.first() else {
-        return JsValue::Null;
-    };
-    if let (Some((key, Some(parent))), Some((other, Some(id)))) =
-        (lookup(&vm.current_this), lookup(child))
     {
-        if key == other {
-            if let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) {
-                if doc.dom.nodes[id].parent == Some(parent) {
-                    doc.dom.remove_child(parent, id);
-                    return child.clone();
+        let mut doc = object.borrow_mut();
+        // Queries and tree methods of an element also fit its container.
+        // They are copied from the prototype about to be replaced.
+        let mut inherited = Vec::new();
+        let mut class = doc.prototype.clone();
+        while let Some(current) = class {
+            let current = current.borrow();
+            for name in [
+                "querySelector", "querySelectorAll", "getElementsByTagName", "getElementsByTagNameNS",
+                "getElementsByClassName", "appendChild", "append", "prepend", "insertBefore",
+                "replaceChildren", "replaceChild", "removeChild", "contains", "childNodes", "children",
+                "firstChild", "lastChild", "firstElementChild", "lastElementChild", "childElementCount",
+                "hasChildNodes", "normalize", "compareDocumentPosition",
+            ] {
+                if let Some(property) = current.properties.get(name) {
+                    if !doc.properties.contains_key(name) && inherited.iter().all(|(known, _)| *known != name) {
+                        inherited.push((name, property.clone()));
+                    }
                 }
             }
+            class = current.prototype.clone();
         }
+        for (name, mut property) in inherited {
+            property.enumerable = false;
+            doc.properties.insert(name.into(), property);
+        }
+        for name in ["tagName", "localName", "shadowRoot", "namespaceURI", "id", "className", "style"] {
+            doc.delete(name);
+        }
+        if let Some(prototype) = prototype {
+            doc.prototype = Some(prototype);
+        }
+        doc.set("nodeType".into(), JsValue::Number(9.));
+        doc.set("nodeName".into(), JsValue::String("#document".into()));
+        for name in ["defaultView", "ownerDocument", "parentNode", "parentElement", "nodeValue", "textContent", "activeElement", "doctype", "currentScript"] {
+            doc.set(name.into(), JsValue::Null);
+        }
+        doc.set("isConnected".into(), JsValue::Bool(true));
+        doc.set("readyState".into(), JsValue::String("complete".into()));
+        doc.set("contentType".into(), JsValue::String(kind.into()));
+        doc.set("compatMode".into(), JsValue::String(if kind == "text/html" && !dom.has_doctype { "BackCompat" } else { "CSS1Compat" }.into()));
+        for name in ["characterSet", "charset", "inputEncoding"] {
+            doc.set(name.into(), JsValue::String("UTF-8".into()));
+        }
+        doc.set("implementation".into(), implementation());
+        doc.set("getElementById".into(), native_fn("getElementById", by_id));
+        doc.set("createElement".into(), native_fn("createElement", |vm, args| {
+            let node = owned(vm, args, document::doc_create_element);
+            // Nothing in this document runs scripts.
+            node.set_hidden_property("__freshScript".into(), JsValue::Undefined);
+            node
+        }));
+        doc.set("createElementNS".into(), native_fn("createElementNS", |vm, args| owned(vm, args, document::doc_create_element_ns)));
+        doc.set("createTextNode".into(), native_fn("createTextNode", |vm, args| owned(vm, args, document::doc_create_text_node)));
+        doc.set("createComment".into(), native_fn("createComment", |vm, args| owned(vm, args, document::doc_create_comment)));
+        doc.set("createDocumentFragment".into(), native_fn("createDocumentFragment", |vm, args| owned(vm, args, document::doc_create_document_fragment)));
+        doc.set("importNode".into(), native_fn("importNode", import_node));
+        doc.set("adoptNode".into(), native_fn("adoptNode", adopt_node));
+        doc.set("createNodeIterator".into(), native_fn("createNodeIterator", node_iterator::create));
+        let part = native_fn("get part", part);
+        for name in ["documentElement", "head", "body"] {
+            doc.properties.insert(name.into(), Property::accessor(Some(part.clone()), None));
+        }
+        doc.properties.insert("title".into(), Property::accessor(
+            Some(native_fn("get title", |vm, _| {
+                let title = call(vm, &vm.current_this.clone(), "querySelector", &[JsValue::String("title".into())]);
+                if !title.is_object() { return JsValue::String(String::new().into()) }
+                let text = vm.get_property_invoking_getter(&title, "textContent").to_js_string();
+                JsValue::String(text.split_ascii_whitespace().collect::<Vec<_>>().join(" ").into())
+            })),
+            Some(native_fn("set title", |vm, args| {
+                let (owner, title) = (vm.current_this.clone(), arg_string(vm, args, 0));
+                set_title(vm, &owner, title);
+                JsValue::Undefined
+            })),
+        ));
+        doc.invalidate_shape();
+    }
+    owner
+}
+
+fn set_title(vm: &mut Vm, owner: &JsValue, title: String) {
+    let mut element = call(vm, owner, "querySelector", &[JsValue::String("title".into())]);
+    if !element.is_object() {
+        let head = vm.get_property_invoking_getter(owner, "head");
+        if !head.is_object() {
+            return;
+        }
+        element = call(vm, owner, "createElement", &[JsValue::String("title".into())]);
+        call(vm, &head, "appendChild", &[element.clone()]);
+    }
+    let text = call(vm, owner, "createTextNode", &[JsValue::String(title.into())]);
+    call(vm, &element, "replaceChildren", &[text]);
+}
+
+/// documentElement, head and body.
+fn part(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let name = vm.current_property_name.clone();
+    let children = |vm: &mut Vm, id| {
+        super::read_all_child_ids(vm, id).into_iter().map(|child| (child, super::read_tag_name(vm, child))).collect::<Vec<_>>()
+    };
+    let container = this_node_id(vm);
+    let Some(root) = children(vm, container).into_iter().find(|(_, tag)| !tag.starts_with('#')).map(|(id, _)| id) else {
+        return JsValue::Null;
+    };
+    let found = if name == "documentElement" {
+        Some(root)
+    } else {
+        children(vm, root).into_iter().find(|(_, tag)| tag.eq_ignore_ascii_case(&name)).map(|(id, _)| id)
+    };
+    found.map_or(JsValue::Null, |id| make_element(vm, id))
+}
+
+fn by_id(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let wanted = arg_string(vm, args, 0);
+    let mut pending = alloc::vec![this_node_id(vm)];
+    while let Some(id) = pending.pop() {
+        if matches!(super::read_attribute(vm, id, "id"), JsValue::String(value) if value == wanted.as_str() && !wanted.is_empty()) {
+            return make_element(vm, id);
+        }
+        pending.extend(super::read_all_child_ids(vm, id).into_iter().rev());
     }
     JsValue::Null
 }
 
-fn attr_node(a: &crate::dom::Attr, owner: &JsValue) -> JsValue {
-    let attr = JsValue::new_object();
-    for name in ["name", "nodeName", "localName"] {
-        attr.set_property(name.into(), JsValue::String(a.name.clone().into()));
-    }
-    for name in ["value", "nodeValue", "textContent"] {
-        attr.set_property(name.into(), JsValue::String(a.value.clone().into()));
-    }
-    attr.set_property("nodeType".into(), JsValue::Number(2.));
-    attr.set_property("namespaceURI".into(), JsValue::Null);
-    attr.set_property("ownerElement".into(), owner.clone());
-    attr
-}
-
-fn get_attr_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let owner = vm.current_this.clone();
-    let Some((key, Some(id))) = lookup(&owner) else {
-        return JsValue::Null;
-    };
-    let name = arg_string(vm, args, 0);
-    let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get(&key)) else {
-        return JsValue::Null;
-    };
-    let NodeType::Element { attrs, .. } = &doc.dom.nodes[id].node_type else {
-        return JsValue::Null;
-    };
-    attrs
-        .iter()
-        .find(|a| a.name.eq_ignore_ascii_case(&name))
-        .map_or(JsValue::Null, |a| attr_node(a, &owner))
-}
-
-fn get_attr(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let Some((key, Some(id))) = lookup(&vm.current_this) else {
-        return JsValue::Null;
-    };
-    let name = arg_string(vm, args, 0);
-    get_bridge(vm)
-        .and_then(|b| b.parsed_docs.get(&key))
-        .and_then(|doc| doc.dom.attr(id, &name))
-        .map_or(JsValue::Null, |v| JsValue::String(v.into()))
-}
-
-fn get(vm: &mut Vm, _: &[JsValue]) -> JsValue {
-    let Some((key, id)) = lookup(&vm.current_this) else {
-        return JsValue::Null;
-    };
-    let owner = vm.current_this.clone();
-    let name = vm.current_property_name.clone();
-    let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) else {
-        return JsValue::Null;
-    };
-    let Some(id) = id else {
-        return match name.as_str() {
-            "children" | "childNodes" => make_array(alloc::vec![doc.node(0)]),
-            "body" | "head" => {
-                let tag = if name == "body" { Tag::Body } else { Tag::Head };
-                (0..doc.dom.nodes.len())
-                    .find(|&n| doc.dom.tag(n) == Some(tag))
-                    .map_or(JsValue::Null, |n| doc.node(n))
+/// `ownerDocument`: the document at the top of the tree. A detached node
+/// remembers the document that created it.
+pub(super) fn owner(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    if get_bridge(vm).is_some_and(|bridge| bridge.has_documents) {
+        let mut root = vm.current_this.clone();
+        // Limits the walk in case of a broken tree.
+        for _ in 0..100_000 {
+            let parent = super::live_parent(vm, &root);
+            if !parent.is_object() {
+                break;
             }
-            _ => doc.node(0),
-        };
-    };
-    let Some(node) = doc.dom.nodes.get(id) else {
-        return JsValue::Null;
-    };
-    match name.as_str() {
-        "parentNode" | "parentElement" => node.parent.map_or(JsValue::Null, |p| doc.node(p)),
-        "textContent" => JsValue::String(doc.dom.text_content(id).into()),
-        "isConnected" => JsValue::Bool(doc.ancestors(id).any(|id| id == 0)),
-        "nextSibling" | "previousSibling" | "nextElementSibling" | "previousElementSibling" => {
-            let Some(parent) = node.parent else { return JsValue::Null };
-            let siblings = &doc.dom.nodes[parent].children;
-            let Some(at) = siblings.iter().position(|&child| child == id) else {
-                return JsValue::Null;
-            };
-            let fits = |&id: &usize| !name.contains("Element") || doc.dom.tag(id).is_some();
-            let found = if name.starts_with("next") {
-                siblings[at + 1..].iter().copied().find(fits)
-            } else {
-                siblings[..at].iter().rev().copied().find(fits)
-            };
-            found.map_or(JsValue::Null, |id| doc.node(id))
-        }
-        "outerHTML" => {
-            let mut html = String::new();
-            super::markup::serialize(&doc.dom, id, &mut html);
-            JsValue::String(html.into())
-        }
-        "attributes" => {
-            let NodeType::Element { attrs, .. } = &node.node_type else {
-                return JsValue::Null;
-            };
-            make_array(attrs.iter().map(|a| attr_node(a, &owner)).collect())
-        }
-        "innerHTML" => {
-            JsValue::String(super::markup::contents(&doc.dom, id).into())
-        }
-        _ => {
-            let mut ids = node.children.clone();
-            if name == "children" || name.contains("Element") {
-                ids.retain(|&child| doc.dom.tag(child).is_some());
-            }
-            if name.starts_with("first") {
-                ids.first().map_or(JsValue::Null, |&i| doc.node(i))
-            } else if name.starts_with("last") {
-                ids.last().map_or(JsValue::Null, |&i| doc.node(i))
-            } else {
-                make_array(ids.into_iter().map(|n| doc.node(n)).collect())
+            root = parent;
+            if root.get_property("nodeType").to_number() == 9. {
+                return root;
             }
         }
+        let owner = root.get_property(OWNER);
+        if owner.is_object() {
+            return owner;
+        }
     }
+    vm.get_global("document")
 }
 
-/// A saved Document method may be applied to another document. Resolve
-/// the traversal root from the receiver rather than the running script.
-pub(in crate::js) fn by_tag(vm: &mut Vm, name: &str) -> Option<JsValue> {
-    let (key, root) = lookup(&vm.current_this)?;
-    let doc = get_bridge(vm)?.parsed_docs.get_mut(&key)?;
-    let ids: Vec<_> = selector::tree_order(&doc.dom, root.unwrap_or(0), false)
-        .skip(usize::from(root.is_some()))
-        .filter(|&id| {
-            doc.dom.tag(id).is_some_and(|tag| {
-                name == "*"
-                    || doc
-                        .dom
-                        .raw_tag_name(id)
-                        .unwrap_or(tag.tag_name())
-                        .eq_ignore_ascii_case(name)
-            })
-        })
-        .collect();
-    Some(make_array(ids.into_iter().map(|id| doc.node(id)).collect()))
-}
-
-fn query(vm: &mut Vm, args: &[JsValue], all: bool, by_id: bool) -> JsValue {
-    let Some((key, root)) = lookup(&vm.current_this) else {
-        return JsValue::Null;
-    };
-    let selector = arg_string(vm, args, 0);
-    let Some(doc) = get_bridge(vm).and_then(|b| b.parsed_docs.get_mut(&key)) else {
-        return JsValue::Null;
-    };
-    let ids = selector::query_nodes(&doc.dom, root, &selector, all, by_id);
-    if all {
-        make_array(ids.into_iter().map(|n| doc.node(n)).collect())
-    } else {
-        ids.first().map_or(JsValue::Null, |&i| doc.node(i))
-    }
-}
-
-/// Move the subtree in preorder. No JS objects are allocated for descendants
-/// that the caller did not inspect before transferring them.
-pub(super) fn adopt(vm: &mut Vm, arg: &JsValue) -> bool {
-    let mut handles = Vec::new();
-    if !get_bridge(vm).is_some_and(|bridge| transfer(bridge, arg, &mut handles)) {
-        return false;
-    }
-    // Handles the script already holds become ordinary nodes of the page.
-    for (id, handle) in handles {
-        if let JsValue::Object(node) = super::make_element(vm, id) {
-            let mut node = node.borrow().clone();
-            let mut target = handle.borrow_mut();
-            for (name, property) in target.properties.iter() {
-                let own = matches!(name.as_str(), "id" | "className" | "data" | "nodeValue" | "__parsedIndex");
-                if !own && !node.properties.contains_key(name) {
-                    node.properties.insert(name.clone().into(), property.clone());
-                }
-            }
-            node.properties.remove("\0inlineStyle");
-            node.invalidate_shape();
-            *target = node;
-        }
-        if let Some(bridge) = get_bridge(vm) {
-            bridge.element_wrappers.insert(id, JsValue::Object(handle));
-        }
-    }
-    true
-}
-
-fn transfer(
-    bridge: &mut DomBridge,
-    arg: &JsValue,
-    handles: &mut Vec<(i64, Rc<RefCell<JsObject>>)>,
-) -> bool {
-    let Some((key, Some(root))) = lookup(arg) else {
-        return false;
-    };
-    let Some(doc) = bridge.parsed_docs.get(&key) else {
-        return false;
-    };
-    let Some(handle) = doc.wrappers.get(&root).and_then(Weak::upgrade) else {
-        return false;
-    };
-    if !arg.strict_eq(&JsValue::Object(handle)) {
-        return false;
-    }
-    let mut doc = bridge.parsed_docs.remove(&key).unwrap();
-    if let Some(parent) = doc.dom.nodes[root].parent {
-        doc.dom.remove_child(parent, root);
-    }
-    let mut pending = alloc::vec![(root, None)];
-    while let Some((index, parent)) = pending.pop() {
-        let node = &doc.dom.nodes[index];
-        let virtual_id = bridge.alloc_virtual_id();
-        if let Some(obj) = doc.wrappers.remove(&index).and_then(|v| v.upgrade()) {
-            handles.push((virtual_id, obj));
-        }
-        let (name, values, text) = match &node.node_type {
-            NodeType::Element { tag, attrs } => (
-                doc.dom.raw_tag_name(index).unwrap_or(tag.tag_name()).to_ascii_uppercase(),
-                attrs.iter().map(|a| (a.name.clone(), a.value.clone())).collect(),
-                String::new(),
-            ),
-            NodeType::Comment(text) => ("#comment".into(), Vec::new(), text.clone()),
-            NodeType::Text(text) => ("#text".into(), Vec::new(), text.clone()),
-        };
-        bridge.virtual_nodes.push(super::super::VirtualNode {
-            id: virtual_id,
-            tag: name,
-            attrs: values,
-            text_content: text,
-            child_ids: Vec::new(),
-            parent_id: parent,
-        });
-        match &node.node_type {
-            NodeType::Element { tag, attrs } => {
-                let tag = doc.dom.raw_tag_name(index).unwrap_or(tag.tag_name()).into();
-                bridge
-                    .mutations
-                    .push(DomMutation::CreateElement { virtual_id, tag });
-                for attr in attrs {
-                    bridge.mutations.push(DomMutation::SetAttribute {
-                        node_id: virtual_id,
-                        name: attr.name.clone(),
-                        value: attr.value.clone(),
-                    });
-                }
-                for &child in node.children.iter().rev() {
-                    pending.push((child, Some(virtual_id)));
-                }
-            }
-            NodeType::Comment(text) => bridge.mutations.push(DomMutation::CreateComment {
-                virtual_id,
-                text: text.clone(),
-            }),
-            NodeType::Text(text) => bridge.mutations.push(DomMutation::CreateTextNode {
-                virtual_id,
-                text: text.clone(),
-            }),
-        }
-        if let Some(parent_id) = parent {
-            if let Some(node) = bridge.get_virtual_mut(parent_id) {
-                node.child_ids.push(virtual_id);
-            }
-            bridge.mutations.push(DomMutation::AppendChild {
-                parent_id,
-                child_id: virtual_id,
-            });
-        }
-    }
-    bridge.parsed_docs.insert(key, doc);
-    true
+/// The document a borrowed Document method was applied to, if not the page.
+pub(in crate::js) fn receiver(vm: &mut Vm) -> bool {
+    matches!(&vm.current_this, JsValue::Object(object) if {
+        let object = object.borrow();
+        object.properties.get("nodeType").is_some_and(|p| p.value.to_number() == 9.)
+            && object.properties.get("__nodeId").is_some_and(|p| p.value.to_number() < 0.)
+    }) && extract_node_id(&vm.current_this) != -9999
 }
 
 #[test]
 fn inert_styles_can_be_cloned_and_adopted_after_their_content() {
+    use crate::js::selector;
     let mut page = crate::WebView::new_headless(400, 200);
     page.set_html_dom_only("<html><head></head><body><main></main></body></html>");
     page.execute_js(&[String::from(r#"
@@ -783,4 +330,53 @@ fn borrowed_tag_lookup_uses_the_receiving_document() {
             doc.getElementsByTagName('strong').length===1 && get.call(document,'strong').length===0;
     "#)]);
     assert!(page.js_runtime.engine.vm().get_global("pass").to_boolean());
+}
+
+#[cfg(test)]
+fn check(script: &str) {
+    let mut page = crate::WebView::new_headless(400, 200);
+    page.set_html_dom_only("<html><head></head><body><main></main></body></html>");
+    page.execute_js(&[format!("globalThis.result='no result';try{{result=(()=>{{{script}}})()}}catch(e){{result=String(e)}}")]);
+    assert_eq!(page.js_runtime.engine.vm().get_global("result").to_js_string(), "ok");
+}
+
+#[test]
+fn detached_documents_offer_the_whole_dom() {
+    check(r#"
+        const doc=document.implementation.createHTMLDocument('T');
+        doc.body.innerHTML='<p id="a">x<!--c--><b>y</b></p>';
+        const p=doc.getElementById('a'), li=doc.createElement('i');
+        doc.body.insertBefore(li,p);
+        const got=[doc.title,doc.nodeType,doc instanceof HTMLDocument,p.childNodes.length,p.childNodes[1].nodeType,
+            li.ownerDocument===doc,p.ownerDocument===doc,doc.body.firstChild===li,document.getElementById('a'),
+            document.createElement('p').ownerDocument===document].join();
+        p.remove();
+        const kept=p.ownerDocument===doc, copy=document.importNode(p,true);
+        document.body.append(p);
+        const moved=[kept,copy.ownerDocument===document,p.ownerDocument===document,p.cloneNode().ownerDocument===document].join();
+        return got==='T,9,true,3,8,true,true,true,,true'&&moved==='true,true,true,true'?'ok':got+' '+moved;
+    "#);
+}
+
+#[test]
+fn xml_documents_keep_names_and_report_errors() {
+    check(r#"
+        const parse=text=>new DOMParser().parseFromString(text,'text/xml');
+        const doc=parse('<Root><Item k="1"/><Item k="2">t</Item></Root>');
+        const got=[doc.documentElement.nodeName,doc.getElementsByTagName('Item').length,
+            doc.querySelector('[k="2"]').textContent,parse('<a><b></a>').getElementsByTagName('parsererror').length].join();
+        return got==='Root,2,t,1'?'ok':got;
+    "#);
+}
+
+#[test]
+fn node_accessors_and_token_lists_live_on_the_prototypes() {
+    check(r#"
+        const get=(proto,name)=>Object.getOwnPropertyDescriptor(proto,name).get;
+        const e=document.createElement('p');
+        e.part.add('a','b'); e.part.remove('a');
+        const got=[get(Node.prototype,'nodeName').call(e),get(Node.prototype,'nodeType').call(e),
+            get(Element.prototype,'localName').call(e),e.getAttribute('part'),e.part.length].join();
+        return got==='P,1,p,b,1'?'ok':got;
+    "#);
 }

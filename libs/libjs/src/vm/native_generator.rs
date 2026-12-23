@@ -40,8 +40,10 @@ pub struct GeneratorFrame {
     pub stack_snapshot: Vec<JsValue>,
     pub state: GeneratorState,
     pub handlers: Vec<TryHandler>,
-    delegate: Option<Delegate>,
-    started: bool,
+    pub(super) delegate: Option<Delegate>,
+    pub(super) started: bool,
+    /// Calls an asynchronous generator has not answered yet.
+    pub(super) requests: super::async_generator::Queue,
 }
 
 /// Key used to store GeneratorFrame index in hidden property.
@@ -52,6 +54,7 @@ const GEN_FRAME_KEY: &str = "__gen_id__";
 /// Create a generator object from a generator function call.
 pub fn create_generator_object(
     vm: &mut Vm,
+    callee: &JsValue,
     chunk: Rc<Chunk>,
     start_ip: usize,
     locals: Vec<LocalSlot>,
@@ -70,19 +73,25 @@ pub fn create_generator_object(
         handlers: Vec::new(),
         delegate: None,
         started: false,
+        requests: Default::default(),
+    };
+    let prototype = match vm.get_property_with_proto(callee, "prototype") {
+        JsValue::Object(prototype) => prototype,
+        _ if frame.chunk.is_async => vm.async_generator_proto.clone(),
+        _ => vm.generator_proto.clone(),
     };
     let id = vm.next_generator_id;
     vm.next_generator_id += 1;
     vm.generators.insert(id, frame);
 
     let mut obj = JsObject::with_tag(GENERATOR_TAG);
-    obj.prototype = Some(vm.generator_proto.clone());
+    obj.prototype = Some(prototype);
     obj.set_hidden(String::from(GEN_FRAME_KEY), JsValue::Number(id as f64));
 
     JsValue::Object(Rc::new(RefCell::new(obj)))
 }
 
-fn get_gen_id(this: &JsValue) -> Option<u64> {
+pub(super) fn get_gen_id(this: &JsValue) -> Option<u64> {
     if let JsValue::Object(obj) = this {
         let o = obj.borrow();
         if o.internal_tag.as_deref() != Some(GENERATOR_TAG) {
@@ -96,7 +105,7 @@ fn get_gen_id(this: &JsValue) -> Option<u64> {
 }
 
 /// Build `{ value, done }` iterator result.
-fn iter_result(vm: &Vm, value: JsValue, done: bool) -> JsValue {
+pub(super) fn iter_result(vm: &Vm, value: JsValue, done: bool) -> JsValue {
     let mut obj = JsObject::new();
     obj.prototype = Some(vm.object_proto.clone());
     obj.set(String::from("value"), value);
@@ -105,7 +114,7 @@ fn iter_result(vm: &Vm, value: JsValue, done: bool) -> JsValue {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Resume {
+pub(super) enum Resume {
     Next,
     Throw,
     Return,
@@ -115,7 +124,7 @@ enum Resume {
 /// at the time the corresponding abrupt completion is received.
 #[derive(Clone)]
 pub struct Delegate {
-    iterator: JsValue,
+    pub(super) iterator: JsValue,
     next: JsValue,
 }
 
@@ -124,7 +133,7 @@ pub enum Step {
     Done(JsValue),
 }
 
-fn check(vm: &mut Vm) -> Result<(), JsValue> {
+pub(super) fn check(vm: &mut Vm) -> Result<(), JsValue> {
     match vm
         .pending_exception
         .take()
@@ -139,11 +148,15 @@ impl Delegate {
     pub fn start(vm: &mut Vm, iterable: JsValue) -> Result<(Self, Step), JsValue> {
         let iterator = vm.create_iterator(&iterable);
         check(vm)?;
-        let next = vm.get_property_invoking_getter(&iterator, "next");
-        check(vm)?;
-        let delegate = Self { iterator, next };
+        let delegate = Self::over(vm, iterator)?;
         let step = delegate.step(vm, Resume::Next, JsValue::Undefined)?;
         Ok((delegate, step))
+    }
+
+    pub(super) fn over(vm: &mut Vm, iterator: JsValue) -> Result<Self, JsValue> {
+        let next = vm.get_property_invoking_getter(&iterator, "next");
+        check(vm)?;
+        Ok(Self { iterator, next })
     }
 
     fn call(&self, vm: &mut Vm, method: JsValue, args: &[JsValue]) -> Result<JsValue, JsValue> {
@@ -161,14 +174,15 @@ impl Delegate {
         Ok(result)
     }
 
-    fn step(&self, vm: &mut Vm, kind: Resume, value: JsValue) -> Result<Step, JsValue> {
+    /// The method for a request; `None` when a return() ends here.
+    pub(super) fn method(&self, vm: &mut Vm, kind: Resume) -> Result<Option<JsValue>, JsValue> {
         let method = match kind {
             Resume::Next => self.next.clone(),
             Resume::Return => {
                 let method = vm.get_property_invoking_getter(&self.iterator, "return");
                 check(vm)?;
                 if method.is_nullish() {
-                    return Ok(Step::Done(value));
+                    return Ok(None);
                 }
                 method
             }
@@ -186,6 +200,14 @@ impl Delegate {
                 method
             }
         };
+        if !method.is_function() {
+            return Err(vm.make_type_error("Iterator method is not callable"));
+        }
+        Ok(Some(method))
+    }
+
+    fn step(&self, vm: &mut Vm, kind: Resume, value: JsValue) -> Result<Step, JsValue> {
+        let Some(method) = self.method(vm, kind)? else { return Ok(Step::Done(value)) };
         let result = self.call(vm, method, &[value])?;
         let done = vm.get_property_invoking_getter(&result, "done");
         check(vm)?;
@@ -243,23 +265,54 @@ fn resume(vm: &mut Vm, args: &[JsValue], mut kind: Resume) -> JsValue {
                 frame.delegate = Some(delegate);
                 return result;
             }
-            Ok(Step::Done(result)) => value = result,
+            Ok(Step::Done(result)) => {
+                value = result;
+                if kind == Resume::Throw {
+                    kind = Resume::Next;
+                }
+            }
             Err(error) => {
-                vm.pending_exception = Some(error);
-                value = JsValue::Undefined;
+                value = error;
                 kind = Resume::Throw;
             }
         }
     } else if kind == Resume::Return && !frame.started {
         vm.generators.remove(&id);
         return iter_result(vm, value, true);
-    } else if kind == Resume::Throw {
-        vm.pending_exception = Some(value);
-        value = JsValue::Undefined;
-    } else if !frame.started {
-        value = JsValue::Undefined;
+    }
+    match run_body(vm, id, kind, value) {
+        // The result object of the inner iterator passes through unchanged.
+        Outcome::Delegating(result) => result,
+        Outcome::Yielded(value) | Outcome::Awaiting(value) => iter_result(vm, value, false),
+        Outcome::Returned(value) => {
+            vm.generators.remove(&id);
+            iter_result(vm, value, true)
+        }
+        Outcome::Threw(error) => {
+            vm.generators.remove(&id);
+            vm.throw_native(error);
+            JsValue::Undefined
+        }
+    }
+}
+
+pub(super) enum Outcome {
+    Yielded(JsValue),
+    Delegating(JsValue),
+    Awaiting(JsValue),
+    Returned(JsValue),
+    Threw(JsValue),
+}
+
+/// Continues a suspended body with the given completion.
+pub(super) fn run_body(vm: &mut Vm, id: u64, kind: Resume, mut value: JsValue) -> Outcome {
+    if kind == Resume::Throw {
+        vm.pending_exception = Some(core::mem::replace(&mut value, JsValue::Undefined));
     }
     let frame = vm.generators.get_mut(&id).unwrap();
+    if !frame.started {
+        value = JsValue::Undefined;
+    }
     frame.started = true;
     let chunk = frame.chunk.clone();
     // Behind the yield stands a jump over the code that leaves the function.
@@ -269,59 +322,46 @@ fn resume(vm: &mut Vm, args: &[JsValue], mut kind: Resume) -> JsValue {
     let this_val = frame.this_val.clone();
     let stack_snapshot = core::mem::take(&mut frame.stack_snapshot);
     let handlers = core::mem::take(&mut frame.handlers);
-
-    match vm.run_generator_step(
-        chunk,
-        ip,
-        locals,
-        upvalue_cells,
-        this_val,
-        stack_snapshot,
-        value,
-        handlers,
-    ) {
-        GeneratorResult::Yielded {
-            value,
-            ip,
-            locals,
-            stack,
-            delegate,
-            handlers,
-        } => {
+    match vm.run_generator_step(chunk, ip, locals, upvalue_cells, this_val, stack_snapshot, value, handlers) {
+        GeneratorResult::Suspended { value, pause, ip, locals, stack, handlers } => {
             let frame = vm.generators.get_mut(&id).unwrap();
             frame.ip = ip;
             frame.locals = locals;
             frame.stack_snapshot = stack;
             frame.handlers = handlers;
-            frame.state = GeneratorState::Suspended;
-            frame.delegate = delegate;
-            if frame.delegate.is_some() {
-                value
-            } else {
-                iter_result(vm, value, false)
+            if !frame.chunk.is_async {
+                frame.state = GeneratorState::Suspended;
+            }
+            match pause {
+                Pause::Yield => Outcome::Yielded(value),
+                Pause::Await => Outcome::Awaiting(value),
+                Pause::Delegate(delegate) => {
+                    frame.delegate = delegate;
+                    Outcome::Delegating(value)
+                }
             }
         }
-        GeneratorResult::Returned(value) => {
-            vm.generators.remove(&id);
-            iter_result(vm, value, true)
-        }
-        GeneratorResult::Threw(err) => {
-            vm.generators.remove(&id);
-            vm.throw_native(err);
-            JsValue::Undefined
-        }
+        GeneratorResult::Returned(value) => Outcome::Returned(value),
+        GeneratorResult::Threw(error) => Outcome::Threw(error),
     }
+}
+
+/// Why a body stopped.
+pub enum Pause {
+    Yield,
+    Await,
+    /// `yield*`. An asynchronous generator starts the inner iterator itself.
+    Delegate(Option<Delegate>),
 }
 
 /// Result of running a generator step.
 pub enum GeneratorResult {
-    /// Hit a `yield` — save state and return value.
-    Yielded {
+    Suspended {
         value: JsValue,
+        pause: Pause,
         ip: usize,
         locals: Vec<LocalSlot>,
         stack: Vec<JsValue>,
-        delegate: Option<Delegate>,
         handlers: Vec<TryHandler>,
     },
     /// Hit a `return` — generator is done.

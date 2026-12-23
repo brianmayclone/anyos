@@ -12,15 +12,13 @@ use core::cell::RefCell;
 
 use super::Vm;
 use crate::collection::Slot;
-use crate::regexp::Regex;
+use crate::regexp::{Regex, RegexFlags};
 use crate::units;
 use crate::value::*;
 
 /// Internal tag for RegExp objects.
 pub const REGEXP_TAG: &str = "__regexp__";
 
-const REGEX_SRC_KEY: &str = "source";
-const REGEX_FLAGS_KEY: &str = "flags";
 const LAST_INDEX_KEY: &str = "lastIndex";
 
 /// Matchers by source, then by flags. A literal is evaluated every time its
@@ -57,31 +55,7 @@ pub fn create_regexp_object(vm: &Vm, pattern: &str, flags: &str) -> JsValue {
 
     let mut obj = JsObject::with_tag(REGEXP_TAG);
     obj.prototype = Some(vm.regexp_proto.clone());
-    obj.set(
-        String::from(REGEX_SRC_KEY),
-        JsValue::String(String::from(pattern).into()),
-    );
-    obj.set(
-        String::from(REGEX_FLAGS_KEY),
-        JsValue::String(String::from(flags).into()),
-    );
-    obj.set(String::from(LAST_INDEX_KEY), JsValue::Number(0.0));
-
-    // Store flags as individual boolean properties (non-enumerable)
-    obj.set_hidden(String::from("global"), JsValue::Bool(regex.flags.global));
-    obj.set_hidden(
-        String::from("ignoreCase"),
-        JsValue::Bool(regex.flags.ignore_case),
-    );
-    obj.set_hidden(
-        String::from("multiline"),
-        JsValue::Bool(regex.flags.multiline),
-    );
-    obj.set_hidden(String::from("dotAll"), JsValue::Bool(regex.flags.dot_all));
-    obj.set_hidden(String::from("unicode"), JsValue::Bool(regex.flags.unicode && !regex.flags.unicode_sets));
-    obj.set_hidden(String::from("unicodeSets"), JsValue::Bool(regex.flags.unicode_sets));
-    obj.set_hidden(String::from("sticky"), JsValue::Bool(regex.flags.sticky));
-
+    obj.set_hidden(String::from(LAST_INDEX_KEY), JsValue::Number(0.0));
     obj.collection = Some(Slot::Pattern(regex));
 
     JsValue::Object(Rc::new(RefCell::new(obj)))
@@ -116,13 +90,94 @@ fn set_last_index(val: &JsValue, idx: usize) {
 }
 
 fn is_global_or_sticky(val: &JsValue) -> bool {
-    if let JsValue::Object(obj) = val {
-        let o = obj.borrow();
-        let g = matches!(o.get("global"), JsValue::Bool(true));
-        let y = matches!(o.get("sticky"), JsValue::Bool(true));
-        g || y
-    } else {
-        false
+    get_regex(val).is_some_and(|regex| regex.flags.global || regex.flags.sticky)
+}
+
+/// The flags in the order of the specification.
+const FLAGS: [(char, &str, fn(&RegexFlags) -> bool); 7] = [
+    ('g', "global", |f| f.global),
+    ('i', "ignoreCase", |f| f.ignore_case),
+    ('m', "multiline", |f| f.multiline),
+    ('s', "dotAll", |f| f.dot_all),
+    ('u', "unicode", |f| f.unicode && !f.unicode_sets),
+    ('v', "unicodeSets", |f| f.unicode_sets),
+    ('y', "sticky", |f| f.sticky),
+];
+
+fn flag_text(regex: &Regex) -> String {
+    FLAGS.iter().filter(|(_, _, read)| read(&regex.flags)).map(|(letter, _, _)| *letter).collect()
+}
+
+/// The pattern as it can stand between two slashes.
+fn source_text(regex: &Regex) -> String {
+    if regex.source.is_empty() {
+        return String::from("(?:)");
+    }
+    let mut text = String::with_capacity(regex.source.len());
+    let (mut class, mut escaped) = (false, false);
+    for letter in regex.source.chars() {
+        match letter {
+            '/' if !escaped && !class => text.push_str("\\/"),
+            '\n' => text.push_str(if escaped { "n" } else { "\\n" }),
+            '\r' => text.push_str(if escaped { "r" } else { "\\r" }),
+            _ => text.push(letter),
+        }
+        if !escaped && (letter == '[' || letter == ']') {
+            class = letter == '[';
+        }
+        escaped = letter == '\\' && !escaped;
+    }
+    text
+}
+
+/// `source`, `flags` and one accessor for every flag. The prototype itself
+/// answers as well; any other receiver without a pattern is an error.
+pub(super) fn install_accessors(proto: &mut JsObject) {
+    fn read(vm: &mut Vm, on_prototype: &str, get: impl Fn(&Regex) -> JsValue) -> JsValue {
+        let this = vm.current_this.clone();
+        if let Some(regex) = get_regex(&this) {
+            return get(&regex);
+        }
+        if matches!(&this, JsValue::Object(object) if Rc::ptr_eq(object, &vm.regexp_proto)) {
+            return if on_prototype.is_empty() { JsValue::Undefined } else { JsValue::String(String::from(on_prototype).into()) };
+        }
+        vm.throw_native(vm.make_type_error("RegExp accessor called on incompatible receiver"));
+        JsValue::Undefined
+    }
+    /// Reads the single flags from any object, as the specification asks.
+    fn flags(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+        let this = vm.current_this.clone();
+        if !matches!(this, JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)) {
+            vm.throw_native(vm.make_type_error("RegExp.prototype.flags called on incompatible receiver"));
+            return JsValue::Undefined;
+        }
+        let mut text = String::new();
+        for (letter, name, _) in FLAGS {
+            if vm.get_property_invoking_getter(&this, name).to_boolean() {
+                text.push(letter);
+            }
+            if vm.pending_exception.is_some() || vm.last_exception.is_some() {
+                return JsValue::Undefined;
+            }
+        }
+        JsValue::String(text.into())
+    }
+    macro_rules! flag {
+        ($($index:literal)*) => {
+            [$((FLAGS[$index].1, |vm: &mut Vm, _: &[JsValue]| read(vm, "", |regex| JsValue::Bool(FLAGS[$index].2(&regex.flags)))),)*]
+        };
+    }
+    type Getter = fn(&mut Vm, &[JsValue]) -> JsValue;
+    let list: [(&str, Getter); 7] = flag!(0 1 2 3 4 5 6);
+    let texts: [(&str, Getter); 2] = [
+        ("source", |vm, _| read(vm, "(?:)", |regex| JsValue::String(source_text(regex).into()))),
+        ("flags", flags),
+    ];
+    for (name, getter) in list.into_iter().chain(texts) {
+        let mut property = Property::accessor(Some(super::native_fn(&format!("get {name}"), getter)), None);
+        property.enumerable = false;
+        property.configurable = true;
+        proto.properties.insert(name.into(), property);
     }
 }
 
@@ -240,19 +295,9 @@ pub fn regexp_exec(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// `RegExp.prototype.toString()`
 pub fn regexp_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     let this = vm.current_this.clone();
-    if let JsValue::Object(obj) = &this {
-        let o = obj.borrow();
-        let source = match o.get(REGEX_SRC_KEY) {
-            JsValue::String(s) => s,
-            _ => String::from("(?:)").into(),
-        };
-        let flags = match o.get(REGEX_FLAGS_KEY) {
-            JsValue::String(s) => s,
-            _ => String::new().into(),
-        };
-        JsValue::String(format!("/{}/{}", source, flags).into())
-    } else {
-        JsValue::String(String::from("/(?:)/").into())
+    match get_regex(&this) {
+        Some(regex) => JsValue::String(format!("/{}/{}", source_text(&regex), flag_text(&regex)).into()),
+        None => JsValue::String(String::from("/(?:)/").into()),
     }
 }
 
@@ -334,41 +379,23 @@ pub fn regexp_symbol_match_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 /// `RegExp(pattern, flags)` / `new RegExp(pattern, flags)`
 pub fn regexp_constructor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let pattern = match args.first() {
-        Some(JsValue::String(s)) => s.clone(),
-        Some(JsValue::Object(obj)) => {
-            let o = obj.borrow();
-            if o.internal_tag.as_deref() == Some(REGEXP_TAG) {
-                match o.get(REGEX_SRC_KEY) {
-                    JsValue::String(s) => s,
-                    _ => String::new().into(),
-                }
-            } else {
-                args.first().map(|a| a.to_js_string()).unwrap_or_default().into()
-            }
-        }
-        Some(v) => v.to_js_string().into(),
-        None => String::new().into(),
+    let given = |at: usize| args.get(at).filter(|value| !matches!(value, JsValue::Undefined));
+    let template = args.first().and_then(get_regex);
+    let pattern = match (&template, given(0)) {
+        (Some(regex), _) => regex.source.clone(),
+        (None, None) => String::new(),
+        (None, Some(value)) => match vm.string_of(value) {
+            Some(text) => text,
+            None => return JsValue::Undefined,
+        },
     };
-    let flags = match args.get(1) {
-        Some(JsValue::String(s)) => s.clone(),
-        Some(JsValue::Undefined) | None => {
-            // If first arg is a RegExp and no flags given, use its flags
-            if let Some(JsValue::Object(obj)) = args.first() {
-                let o = obj.borrow();
-                if o.internal_tag.as_deref() == Some(REGEXP_TAG) {
-                    match o.get(REGEX_FLAGS_KEY) {
-                        JsValue::String(s) => s,
-                        _ => String::new().into(),
-                    }
-                } else {
-                    String::new().into()
-                }
-            } else {
-                String::new().into()
-            }
-        }
-        Some(v) => v.to_js_string().into(),
+    let flags = match (given(1), &template) {
+        (Some(value), _) => match vm.string_of(value) {
+            Some(text) => text,
+            None => return JsValue::Undefined,
+        },
+        (None, Some(regex)) => flag_text(regex),
+        (None, None) => String::new(),
     };
     create_regexp_object(vm, &pattern, &flags)
 }

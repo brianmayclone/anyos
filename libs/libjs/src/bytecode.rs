@@ -284,6 +284,8 @@ pub enum Op {
     /// If it's a rejected Promise, throw the rejection reason.
     /// If it's a non-Promise value, push it back unchanged.
     Await,
+    /// One part of `for await`.
+    AsyncIteration(AsyncStep),
 
     /// Yield a value from a generator function.
     /// Suspends execution and returns `{ value, done: false }` to the caller.
@@ -384,6 +386,19 @@ pub enum Op {
     /// Throws TypeError if the value on top of stack is null or undefined.
     /// Does not pop the value.
     RequireObjectCoercible,
+}
+
+/// The parts of `for await`; the code awaits after Call and Close.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AsyncStep {
+    /// [iterable] → [iterator]
+    Start,
+    /// [iterator] → [iterator, promise of a result]
+    Call,
+    /// [result] → [value, has_more]
+    Read,
+    /// [iterator] → [iterator, promise of return()]
+    Close,
 }
 
 /// Describes how a compiled function captures one upvalue from its enclosing scope.

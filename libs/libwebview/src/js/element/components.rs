@@ -158,21 +158,20 @@ pub(in crate::js) fn parse_template(vm: &mut Vm, source: &str) -> JsValue {
     parse_within(vm, source, crate::dom::Tag::Template)
 }
 
-/// Markup means different things inside a table or SVG than elsewhere.
-pub(in crate::js) fn parse_within(vm: &mut Vm, source: &str, context: crate::dom::Tag) -> JsValue {
-    let fragment = document::doc_create_document_fragment(vm, &[]);
-    let mut comments = alloc::collections::BTreeMap::new();
-    let dom = crate::html::parse_template_fragment(source, context, &mut comments);
-    let body = 0;
+/// Create detached nodes for parsed markup. Returns those without a parent;
+/// with `parent`, the first level goes there. Names in XML keep their case.
+pub(super) fn build(
+    vm: &mut Vm,
+    dom: &crate::dom::Dom,
+    start: Vec<usize>,
+    parent: Option<i64>,
+    comments: &mut alloc::collections::BTreeMap<usize, String>,
+    xml: bool,
+) -> Vec<i64> {
     let Some(bridge) = get_bridge(vm) else {
-        return fragment;
+        return Vec::new();
     };
-    let mut pending: Vec<_> = dom.nodes[body]
-        .children
-        .iter()
-        .rev()
-        .map(|&n| (n, None, None::<usize>))
-        .collect();
+    let mut pending: Vec<_> = start.into_iter().rev().map(|n| (n, parent, None::<usize>)).collect();
     let mut roots = Vec::new();
     let mut templates: Vec<(i64, Vec<i64>)> = Vec::new();
     while let Some((index, parent, content)) = pending.pop() {
@@ -182,10 +181,8 @@ pub(in crate::js) fn parse_within(vm: &mut Vm, source: &str, context: crate::dom
         let mut text_content = String::new();
         let tag = match &node.node_type {
             NodeType::Element { tag, attrs: values } => {
-                let name = dom
-                    .raw_tag_name(index)
-                    .unwrap_or(tag.tag_name())
-                    .to_ascii_uppercase();
+                let name = dom.raw_tag_name(index).unwrap_or(tag.tag_name());
+                let name = if xml { String::from(name) } else { name.to_ascii_uppercase() };
                 attrs = values
                     .iter()
                     .map(|a| (a.name.clone(), a.value.clone()))
@@ -253,6 +250,15 @@ pub(in crate::js) fn parse_within(vm: &mut Vm, source: &str, context: crate::dom
         }
     }
     attach_template_contents(vm, templates);
+    roots
+}
+
+/// Markup means different things inside a table or SVG than elsewhere.
+pub(in crate::js) fn parse_within(vm: &mut Vm, source: &str, context: crate::dom::Tag) -> JsValue {
+    let fragment = document::doc_create_document_fragment(vm, &[]);
+    let mut comments = alloc::collections::BTreeMap::new();
+    let dom = crate::html::parse_template_fragment(source, context, &mut comments);
+    let roots = build(vm, &dom, dom.nodes[0].children.clone(), None, &mut comments, false);
 
     // Bind sibling links before insertion. A renderer may save the node
     // after a comment as an end marker while the fragment is still inert.

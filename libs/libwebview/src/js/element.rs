@@ -308,11 +308,31 @@ fn has_child_nodes(vm:&mut Vm,_:&[JsValue])->JsValue {
     JsValue::Bool(matches!(children, JsValue::Array(a) if a.borrow().len() != 0))
 }
 
+/// Reads the property a node carries itself. The name is bound, because a
+/// getter called by hand has no property name.
+pub(super) fn named_getter(name: &str) -> JsValue {
+    Vm::make_bound_native_callback("get", |vm, args| {
+        let JsValue::String(name) = &args[0] else { return JsValue::Undefined };
+        match &vm.current_this {
+            JsValue::Object(node) => node.borrow().properties.get(name.as_str()).map_or(JsValue::Undefined, |p| p.value.clone()),
+            _ => JsValue::Undefined,
+        }
+    }, alloc::vec![JsValue::String(name.into())])
+}
+
 pub fn populate_node_prototype(proto: &JsValue) {
     if let JsValue::Object(o) = proto {
         o.borrow_mut().properties.insert("baseURI".into(), Property::accessor(
             Some(native_fn("get baseURI", super::document::base_uri)), None,
         ));
+    }
+    if let JsValue::Object(object) = proto {
+        // Nodes carry these as properties of their own; scripts look the
+        // accessors up on the prototypes and call them on any node.
+        let mut object = object.borrow_mut();
+        for name in ["nodeName", "nodeType"] {
+            object.properties.insert(name.into(), Property::accessor(Some(named_getter(name)), None));
+        }
     }
     proto.set_property("compareDocumentPosition".into(), native_fn("compareDocumentPosition", position::compare));
     proto.set_property("hasChildNodes".into(), native_fn("hasChildNodes", has_child_nodes));
@@ -865,7 +885,7 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
     if !shared_methods {
         install_connection(&mut obj);
         let document = vm.get_global("document");
-        install_node_defaults(&mut obj, document);
+        install_node_defaults(&mut obj);
     }
 
     if svg_name.is_some() {
@@ -2043,11 +2063,6 @@ mod position;
 mod frame_dom;
 pub(super) mod live_frame;
 pub(super) mod parsed;
-
-pub(super) fn parse_detached_document(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let argument = arg_string(vm, args, 0);
-    parsed::parse(vm, &argument)
-}
 
 fn install_iframe_shim(vm: &mut Vm, obj: &mut JsObject, src: &str, srcdoc: &str) {
     let (document, window) = make_synthetic_iframe_context(vm, srcdoc);
@@ -3686,7 +3701,7 @@ fn el_query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     super::lists::make(vm, List::Nodes, Vec::new())
 }
 
-fn el_get_elements_by_tag_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+pub(super) fn el_get_elements_by_tag_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let name = arg_string(vm, args, 0);
     let root = this_node_id(vm);
     let ids = find_descendants(vm, root, ElementQuery::Tag(&name), false);
@@ -3854,6 +3869,7 @@ fn el_remove_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let parent_id = this_node_id(vm);
     let child = args.first().cloned().unwrap_or(JsValue::Null);
     let child_id = extract_node_id(&child);
+    parsed::remember(vm, &child, &child);
 
     if let Some(bridge) = get_bridge(vm) {
         bridge.mutations.push(DomMutation::RemoveChild {
@@ -3947,7 +3963,10 @@ fn el_replace_child(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn el_clone_node(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let nid = this_node_id(vm);
-    components::clone_tree(vm, nid, args.first().is_some_and(JsValue::to_boolean))
+    let source = vm.current_this.clone();
+    let copy = components::clone_tree(vm, nid, args.first().is_some_and(JsValue::to_boolean));
+    parsed::remember(vm, &copy, &source);
+    copy
 }
 
 /// Internal traversal must not call a page's parentNode override. DOM
@@ -3993,6 +4012,7 @@ pub(super) fn el_remove(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
             .push(DomMutation::RemoveNode { node_id: nid });
     }
     let node = vm.current_this.clone();
+    parsed::remember(vm, &node, &node);
     js_detach_from_old_parent(vm, &node);
     components::removed(vm, &node);
     JsValue::Undefined
@@ -4181,9 +4201,11 @@ fn el_dimension(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 
 /// State every node starts with. Script and layout writes create own
 /// properties that take precedence.
-pub(super) fn install_node_defaults(obj: &mut JsObject, document: JsValue) {
+pub(super) fn install_node_defaults(obj: &mut JsObject) {
     // React 19 relies on ownerDocument.defaultView to find the window object.
-    obj.properties.insert("ownerDocument".into(), Property::hidden(document));
+    let mut owner = Property::accessor(Some(native_fn("get ownerDocument", parsed::owner)), None);
+    owner.enumerable = false;
+    obj.properties.insert("ownerDocument".into(), owner);
     obj.properties.insert("offsetParent".into(), Property::hidden(JsValue::Null));
     for name in ["offsetTop", "offsetLeft", "clientTop", "clientLeft", "scrollTop", "scrollLeft"] {
         obj.properties.insert(name.into(), Property::hidden(JsValue::Number(0.0)));
@@ -5142,7 +5164,7 @@ pub fn extract_node_id_pub(val: &JsValue) -> i64 {
 }
 
 /// Extract __nodeId from a JsValue (element object).
-fn extract_node_id(val: &JsValue) -> i64 {
+pub(super) fn extract_node_id(val: &JsValue) -> i64 {
     if let JsValue::Object(obj) = val {
         if let Some(prop) = obj.borrow().properties.get("__nodeId") {
             return prop.value.to_number() as i64;

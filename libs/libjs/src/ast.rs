@@ -58,6 +58,8 @@ pub enum Stmt {
 
     /// For-of loop: `for (left of right) body`
     ForOf {
+        /// `for await`.
+        is_await: bool,
         left: Box<ForInit>,
         right: Expr,
         body: Box<Stmt>,

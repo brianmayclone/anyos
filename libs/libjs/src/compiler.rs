@@ -13,7 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::ast::*;
-use crate::bytecode::{Chunk, Constant, Op, UpvalueRef};
+use crate::bytecode::{AsyncStep, Chunk, Constant, Op, UpvalueRef};
 use crate::lexer::Lexer;
 use crate::parser::Parser;
 use crate::table::Table;
@@ -774,10 +774,10 @@ impl Compiler {
                 self.end_scope();
             }
             Stmt::ForIn { left, right, body } => {
-                self.compile_for_in_of_completion(left, right, body, false);
+                self.compile_for_in_of_completion(left, right, body, false, false);
             }
-            Stmt::ForOf { left, right, body } => {
-                self.compile_for_in_of_completion(left, right, body, true);
+            Stmt::ForOf { left, right, body, is_await } => {
+                self.compile_for_in_of_completion(left, right, body, true, *is_await);
             }
             Stmt::Switch {
                 discriminant,
@@ -1170,6 +1170,7 @@ impl Compiler {
     /// and leaves the function like a return statement would.
     fn emit_return_point(&mut self) {
         let skip = self.emit(Op::Jump(0));
+        self.emit_generator_await();
         self.emit_try_cleanup(0);
         self.emit(Op::Return);
         self.patch_jump(skip);
@@ -1464,14 +1465,15 @@ impl Compiler {
                 self.end_scope();
             }
             Stmt::ForIn { left, right, body } => {
-                self.compile_for_in_of(left, right, body, false);
+                self.compile_for_in_of(left, right, body, false, false);
             }
-            Stmt::ForOf { left, right, body } => {
-                self.compile_for_in_of(left, right, body, true);
+            Stmt::ForOf { left, right, body, is_await } => {
+                self.compile_for_in_of(left, right, body, true, *is_await);
             }
             Stmt::Return(val) => {
                 if let Some(v) = val {
                     self.compile_expr(v);
+                    self.emit_generator_await();
                 } else {
                     self.emit(Op::LoadUndefined);
                 }
@@ -2118,7 +2120,26 @@ impl Compiler {
         }
     }
 
-    fn compile_for_in_of(&mut self, left: &ForInit, right: &Expr, body: &Stmt, is_of: bool) {
+    /// [..., iterator] → [..., iterator, value, has_more]
+    fn emit_iteration(&mut self, is_of: bool, is_await: bool) {
+        if is_await {
+            self.emit(Op::AsyncIteration(AsyncStep::Call));
+            self.emit(Op::Await);
+            self.emit(Op::AsyncIteration(AsyncStep::Read));
+        } else {
+            self.emit(if is_of { Op::IterNext } else { Op::ForInNext });
+        }
+    }
+
+    /// Values an asynchronous generator yields or returns are awaited first.
+    fn emit_generator_await(&mut self) {
+        let chunk = &self.scope().chunk;
+        if chunk.is_async && chunk.is_generator {
+            self.emit(Op::Await);
+        }
+    }
+
+    fn compile_for_in_of(&mut self, left: &ForInit, right: &Expr, body: &Stmt, is_of: bool, is_await: bool) {
         self.begin_scope();
         if let ForInit::VarDecl { kind, decls } = left {
             if *kind != VarKind::Var {
@@ -2139,7 +2160,9 @@ impl Compiler {
         }
         self.compile_expr(right);
 
-        if is_of {
+        if is_await {
+            self.emit(Op::AsyncIteration(AsyncStep::Start));
+        } else if is_of {
             self.emit(Op::GetIterator);
         } else {
             // Enumeration itself produces no keys for null or undefined.
@@ -2150,7 +2173,7 @@ impl Compiler {
         let loop_start = self.offset();
         let old_breaks = self.enter_jump_scope(true);
 
-        self.emit(if is_of { Op::IterNext } else { Op::ForInNext });
+        self.emit_iteration(is_of, is_await);
         // Stack: [..., iterator, value, has_more_bool]
         let exit_jump = self.emit(Op::JumpIfFalse(0)); // done flag
                                                        // Stack: [..., iterator, value]
@@ -2246,7 +2269,11 @@ impl Compiler {
         let exhausted = self.emit(Op::Jump(0));
 
         let break_close_pos = self.offset();
-        if is_of {
+        if is_await {
+            self.emit(Op::AsyncIteration(AsyncStep::Close));
+            self.emit(Op::Await);
+            self.emit(Op::Pop);
+        } else if is_of {
             self.emit(Op::IteratorClose);
         }
         self.patch_jump(exhausted);
@@ -2266,6 +2293,7 @@ impl Compiler {
         right: &Expr,
         body: &Stmt,
         is_of: bool,
+        is_await: bool,
     ) {
         self.begin_scope();
         let slot = self
@@ -2293,7 +2321,9 @@ impl Compiler {
         }
         self.compile_expr(right);
 
-        if is_of {
+        if is_await {
+            self.emit(Op::AsyncIteration(AsyncStep::Start));
+        } else if is_of {
             self.emit(Op::GetIterator);
         } else {
             // Enumeration itself produces no keys for null or undefined.
@@ -2303,7 +2333,7 @@ impl Compiler {
 
         let loop_start = self.offset();
         let old_breaks = self.enter_jump_scope(true);
-        self.emit(if is_of { Op::IterNext } else { Op::ForInNext });
+        self.emit_iteration(is_of, is_await);
         let exit_jump = self.emit(Op::JumpIfFalse(0));
         match left {
             ForInit::VarDecl { kind, decls } => {
@@ -2391,7 +2421,11 @@ impl Compiler {
         self.emit(Op::Pop); // discard value returned alongside done=true
         let exhausted = self.emit(Op::Jump(0));
         let break_close_pos = self.offset();
-        if is_of {
+        if is_await {
+            self.emit(Op::AsyncIteration(AsyncStep::Close));
+            self.emit(Op::Await);
+            self.emit(Op::Pop);
+        } else if is_of {
             self.emit(Op::IteratorClose);
         }
         self.patch_jump(exhausted);
@@ -4370,6 +4404,7 @@ impl Compiler {
                 } else {
                     self.emit(Op::LoadUndefined);
                 }
+                self.emit_generator_await();
                 self.emit(Op::Yield);
                 self.emit_return_point();
             }

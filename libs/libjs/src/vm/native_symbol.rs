@@ -13,6 +13,7 @@ use crate::value::*;
 
 // Well-known symbol keys (use __symbol__0_ prefix so is_symbol_value() recognizes them)
 pub const WELL_KNOWN_ITERATOR: &str = "__symbol__0_Symbol.iterator";
+pub const WELL_KNOWN_ASYNC_ITERATOR: &str = "__symbol__0_Symbol.asyncIterator";
 pub const WELL_KNOWN_TO_PRIMITIVE: &str = "__symbol__0_Symbol.toPrimitive";
 pub const WELL_KNOWN_TO_STRING_TAG: &str = "__symbol__0_Symbol.toStringTag";
 pub const WELL_KNOWN_HAS_INSTANCE: &str = "__symbol__0_Symbol.hasInstance";
