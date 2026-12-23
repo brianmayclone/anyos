@@ -157,6 +157,8 @@ pub struct Menu {
 
 pub struct MenuBarDef {
     pub menus: Vec<Menu>,
+    /// The first menu shows the window title because the program is unknown.
+    pub follows_title: bool,
 }
 
 pub(crate) struct MenuTitleLayout {
@@ -295,7 +297,7 @@ impl MenuBarDef {
             });
         }
 
-        Some(MenuBarDef { menus })
+        Some(MenuBarDef { menus, follows_title: false })
     }
 }
 

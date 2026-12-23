@@ -13,6 +13,7 @@ pub mod ipc;
 mod minipng;
 mod motion;
 mod power;
+mod program_names;
 mod transitions;
 pub mod theme;
 pub mod volume_hud;
@@ -146,6 +147,7 @@ pub struct Desktop {
 
     // Menu bar system
     pub(crate) menu_bar: MenuBar,
+    program_names: program_names::ProgramNames,
     /// Desired global menubar visibility. Fullscreen can temporarily hide the
     /// layer, but must not overwrite this setting.
     pub(crate) menubar_visible: bool,
@@ -308,6 +310,7 @@ impl Desktop {
             app_cursor: None,
             global_drag: None,
             menu_bar: MenuBar::new(width),
+            program_names: Default::default(),
             menubar_visible: true,
             action_hover: None,
             action_press: None,

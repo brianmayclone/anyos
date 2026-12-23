@@ -307,14 +307,13 @@ impl Desktop {
                 }
                 let data = unsafe { core::slice::from_raw_parts(shm_addr as *const u8, 4096) };
                 if let Some(def) = MenuBarDef::parse(data) {
-                    let app_name = self
+                    let (title, owner) = self
                         .windows
                         .iter()
                         .find(|w| w.id == window_id)
-                        .map(|w| w.title.as_str())
-                        .unwrap_or("App");
-                    let app_name_owned = String::from(app_name);
-                    self.menu_bar.set_menu(window_id, def, &app_name_owned);
+                        .map_or(("App", 0), |w| (w.title.as_str(), w.owner_tid));
+                    let program = self.program_names.of_owner(owner);
+                    self.menu_bar.set_menu(window_id, def, program, title);
                     self.redraw_menu_of(window_id);
                 }
                 anyos_std::ipc::shm_unmap(shm_id);

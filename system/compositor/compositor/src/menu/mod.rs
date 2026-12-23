@@ -83,16 +83,28 @@ impl MenuBar {
     // ── Menu Registration ────────────────────────────────────────────────
 
     /// Register/update menu bar for a window.
-    /// Supply the app menu unless the window already defines its own.
-    pub fn set_menu(&mut self, window_id: u32, mut def: MenuBarDef, app_name: &str) {
-        if !def.menus.first().is_some_and(|menu| menu.title == app_name) {
-            def.menus.insert(
+    /// Supply the app menu unless the window already defines its own. It has
+    /// the name of the program. Only a window of an unknown one shows its title.
+    pub fn set_menu(
+        &mut self,
+        window_id: u32,
+        mut def: MenuBarDef,
+        program: Option<&str>,
+        window_title: &str,
+    ) {
+        let app_name = program.unwrap_or(window_title);
+        def.follows_title = program.is_none();
+        match def.menus.first_mut() {
+            Some(menu) if menu.title == app_name || menu.title == window_title => {
+                menu.title = String::from(app_name);
+            }
+            _ => def.menus.insert(
                 0,
                 Menu {
                     title: String::from(app_name),
                     items: Vec::new(),
                 },
-            );
+            ),
         }
         // Keep application-specific commands and IDs such as Shell's Clear.
         // Both "Quit" and "Quit Calculator" already provide the Quit action.
@@ -143,13 +155,13 @@ impl MenuBar {
         }
     }
 
-    /// The first menu follows the title of its window. False if the program
-    /// has named that menu itself.
+    /// The first menu of an unknown program follows the title of its window.
+    /// False if the menu bar stays as it is.
     pub fn rename_app(&mut self, window_id: u32, old: &str, new: &str) -> bool {
         let Some(menu) = self
             .window_menus
             .iter_mut()
-            .find(|(id, _)| *id == window_id)
+            .find(|(id, def)| *id == window_id && def.follows_title)
             .and_then(|(_, def)| def.menus.first_mut())
             .filter(|menu| menu.title == old)
         else {
