@@ -109,6 +109,19 @@ MXE builds them for macOS programs. They are under the
 [Apache License 2.0 with LLVM exceptions](llvm-runtimes/LICENSE.TXT), which
 also names the older licenses of some files.
 
+## CoreFoundation and ICU
+
+`corefoundation` is the open CoreFoundation of
+[swift-corelibs-foundation](https://github.com/swiftlang/swift-corelibs-foundation)
+at `a8b50edda6d730571f491f5889bace2c6d4fece4`, under the
+[Apache License 2.0 with Runtime Library Exception](corefoundation/LICENSE).
+Its [README](corefoundation/README.md) lists the changed files. `icu` holds
+unmodified sources of ICU 76 from
+[swift-foundation-icu](https://github.com/swiftlang/swift-foundation-icu) at
+`314c6208a0d75a8a9865d129322639bb0fe75dca`, under the
+[Unicode License V3](icu/LICENSE), with [reduced data](icu/README.md). MXE
+builds both for macOS programs.
+
 ## NTFS-3G
 
 The NTFS resize helper uses the unmodified Debian
