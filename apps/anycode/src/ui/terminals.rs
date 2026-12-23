@@ -209,6 +209,11 @@ impl Terminals {
         self.dirty = true;
     }
 
+    /// Light or dark has changed.
+    pub fn recolor(&mut self) {
+        self.dirty = true;
+    }
+
     /// The tab is in front. The first look at it starts a shell.
     pub fn shown(&mut self) {
         if self.visible().next().is_none() {

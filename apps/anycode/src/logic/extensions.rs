@@ -15,7 +15,7 @@ use super::lsp;
 use super::workspace::LINUX;
 use super::{assist, commands, debugging, installer};
 use crate::app;
-use crate::ui::editor_view::Theme;
+use crate::ui::editor_view::{self, Theme};
 use crate::ui::notice;
 use crate::util::path;
 
@@ -154,6 +154,13 @@ pub fn options(trusted: bool) -> Value {
         ("locale", anyos_std::i18n::lang().into()),
         ("dark", Value::Bool(!anyui::theme::is_light())),
     ])
+}
+
+/// The system changed between light and dark.
+pub fn appearance_changed() {
+    editor_view::recolor();
+    app().terminals.recolor();
+    send(alloc::vec![("anycode/appearance", lsp::object(&[("dark", Value::Bool(!anyui::theme::is_light()))]))]);
 }
 
 // ── Trust ──
@@ -458,7 +465,7 @@ fn finish(job: Job) {
         Task::List if good => {
             state.installed = job.entries;
             if state.installed.is_empty() {
-                crate::ui::editor_view::set_theme(None);
+                editor_view::set_theme(None);
             }
         }
         Task::Search(words) if good => {
@@ -586,7 +593,7 @@ pub fn told(method: &str, params: &Value) {
         }
         method if method.starts_with("anycode/debug") => debugging::told(method, params),
         "anycode/theme" => {
-            crate::ui::editor_view::set_theme(theme(params));
+            editor_view::set_theme(theme(params));
             super::webviews::set_theme(params);
         }
         "anycode/note" => s.status.set_analysis_status(text(&params["text"])),

@@ -596,6 +596,10 @@ class Host {
     this.tests.listen(on);
     this.webviews.listen(on);
     this.editors.listen(on);
+    on('anycode/appearance', ({ dark }) => {
+      this.dark = dark;
+      this.colors.choose();
+    });
     on('anycode/trusted', () => {
       if (this.trusted) return;
       this.trusted = true;

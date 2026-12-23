@@ -489,6 +489,7 @@ fn build_and_run(
             _ => {}
         }
     });
+    win.on_theme_changed(|_| logic::extensions::appearance_changed());
     win.on_close_request(|_| logic::commands::quit());
     app()
         .sidebar_split

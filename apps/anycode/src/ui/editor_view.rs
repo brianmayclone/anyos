@@ -30,6 +30,11 @@ fn theme() -> &'static mut Option<Theme> {
 /// Shows all open files in other colours.
 pub fn set_theme(new: Option<Theme>) {
     *theme() = new;
+    recolor();
+}
+
+/// Gives the open files the colours that hold now.
+pub fn recolor() {
     let s = crate::app();
     for (i, file) in s.file_mgr.files.iter().enumerate() {
         if let Some(editor) = s.editor_view.editor_widget(i) {

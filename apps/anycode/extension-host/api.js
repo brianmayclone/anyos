@@ -548,8 +548,8 @@ function create(host, extension) {
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-/** Signs like $(check) in labels have no picture here. */
-const icons = (label) => String(label ?? '').replace(/\$\([\w-]+(~spin)?\)\s*/g, '').trim();
+/** Signs like $(check) have no picture here, and the fonts have no ornamental stars. */
+const icons = (label) => String(label ?? '').replace(/\$\([\w-]+(~spin)?\)\s*/g, '').trim().replace(/^[\u2720-\u274b]\s*(?=\S)/, '');
 const show = (value) => (value instanceof Error ? value.stack : typeof value === 'string' ? value : JSON.stringify(value));
 
 const problem = (error, uri) => {
