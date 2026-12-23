@@ -502,3 +502,12 @@ within one process and last until that description closes.
 with QEMU as the reference; its first lines name the arguments. `SEED` and
 `COUNT` choose other and more random instructions. `arm64/compare.py` runs one
 benchmark on x86-64 and ARM64, compares the times and stops at a wrong result.
+
+## Bridge for ARM64 libraries
+
+`bridge/guest.cpp` is built for ARM64, `bridge/host.cpp` for x86-64 Android.
+The host program loads `libaxebridge.so` like ART does, then the guest
+library. Run it inside an unpacked Android tree:
+`host guest.so [GROUP]`. It checks variable arguments, files, callbacks,
+threads, `setjmp`, rounding modes, changed code, signals and `dlopen`, and
+measures both directions of a call.

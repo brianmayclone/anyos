@@ -1,7 +1,8 @@
 # ARM64 code in Android apps
 
-Status: the translator is a tested library, not yet part of AXE. ARM-only
-apps are still refused with a clear message.
+Status: apps that only have ARM64 libraries install and start like any other.
+AXE prefers an x86-64 build where a store offers one. Libraries for 32-bit
+ARM are not supported, and AXE says so.
 
 ## Choice: dynarmic
 
@@ -70,10 +71,40 @@ nothing about apps, which always have several.
 
 This was measured on a Linux host, not in anyOS.
 
-## Work before the first app
+## Bridge: bin/axe/runtime/bridge
 
-1. Android's native bridge: app libraries translated, system libraries
-   native, calls and callbacks converted between both.
-2. Translated code kept between starts, bound to the app file and the
+ART loads `libaxebridge.so` as its native bridge when the APK has libraries
+for ARM64 and none for x86-64. Only the libraries of the app are translated.
+ART, libc, graphics and every other system library stay native.
+
+- Both sides share one address space. A pointer means the same everywhere.
+- Integers, pointers and floating point values follow the same order in both
+  calling conventions, so one conversion fits almost every function without
+  a list of signatures. Special functions exist only where the two differ:
+  variable arguments, structures such as `stat`, signals, threads, `dlopen`
+  and JNI calls with variable arguments.
+- ARM64 code is never executable for the processor. When native code calls
+  an unknown callback, the fault leads into the translator.
+- The app sees an ARM64 device in `Build` and `os.arch`.
+
+`tests/axe/bridge` calls a library in both directions. A call out of
+translated code takes about 30 ns, a callback about 230 ns on the machine above.
+
+## Apps tried
+
+Of 48 ARM64-only apps from F-Droid and IzzyOnDroid, picked at random, 42
+showed their content and stayed alive in the Android tree on a Linux host.
+The others: two have no window to show or end without a document, one needs audio, one
+launcher stays empty, one crashes and one Godot game with Vulkan stays
+black. This says that they start, not that all functions work. Apps operated
+in anyOS itself are in the [compatibility list](../app-compatibility.md).
+
+## Open
+
+1. Translated code is made again in every thread and at every start. A Godot
+   game runs through half a million places while starting and needs about
+   15 seconds. The plan is to keep the code, bound to the app file and the
    translator version.
-3. Faults in translated code reported to the app with its ARM64 registers.
+2. Crash handlers of an app are not called for faults in translated code.
+3. C++ exceptions cannot cross native functions, `dlclose` does nothing.
+4. Vulkan games stay black.

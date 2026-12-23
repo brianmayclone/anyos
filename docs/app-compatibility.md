@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [Report a result](#updating-this-page)
 
-**126 app and platform combinations** · 89 Linux · 31 Windows · 6 Android
+**134 app and platform combinations** · 89 Linux · 31 Windows · 14 Android
 
 Reviewed 22 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -165,7 +165,7 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 
 **AXE · Experimental** · [APK installation and launch profiles](axe/README.md)
 
-AXE needs a matching runtime profile to launch an APK. Google Play services are unavailable. **Use synthetic data only for authenticator tests.** The three F-Droid game tests used software graphics without networking or audio. Closing these games discards saves and settings.
+AXE starts any APK with x86-64 or ARM64 code or without native code. Not every app works. Libraries for ARM64 are translated while they run. Google Play services are unavailable. **Use synthetic data only for authenticator tests.** Tests used software graphics. There is no audio yet.
 
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
@@ -173,6 +173,14 @@ AXE needs a matching runtime profile to launch an APK. Google Play services are 
 | [Aegis 3.4.3](../tests/compat/store_axe.py) | Android · AXE | ✓ | ? | Opened an interactive empty vault. Session data disappears on exit. |
 | [Feudal Tactics 1.5.5](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Recruited units, conquered territory and played a turn against the AI. |
 | [Orbit](../tests/compat/axe_guest.py) | Android · AXE | ? | ✓ | Played the bundled APK, scored with pointer input and restored the window from the Dock. |
+| [Disc Tracker 0.28.1](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. React Native. Showed the empty bag and its first dialog. Nothing was entered. |
+| [Keycard Pal 1.19.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. React Native. Finished the welcome screen and opened the main menu. The app needs a hardware wallet for its purpose. |
+| [Kid3 3.10.2](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. Qt. Opened the tag editor. No file was edited. |
+| [Materializr 1.8.1-beta.1](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. SDL. Showed its start dialogs, which are made for larger windows. Nothing was modelled. |
+| [Phiola 2.16](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. Browsed folders in the explorer. No playback without audio. |
+| [PixEz 0.9.115](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ? | ARM64. Flutter. Went through the first setup pages. No sign-in. |
+| [Retro Drawing 0.0.4](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ? | ✓ | ARM64. libGDX. Drew on the canvas. |
+| [Square Chess 1.9.0](https://github.com/brianmayclone/anyos/issues/2218) | Android · AXE | ✓ | ✓ | ARM64. Installed from an APK on a system set up from the ISO, then opened. Started a game with evaluation and played a move. The ARM64 chess engine answered. |
 | [Shattered Pixel Dungeon 4.0.3](https://github.com/brianmayclone/anyos/issues/965) | Android · AXE | ✓ | ✓ | Selected the warrior, moved and picked up a book. |
 | [Unciv 5.0.6](../tests/compat/store_unciv.py) | Android · AXE | ✓ | ✓ | Selected [Quickstart](../assets/screenshots/anyos-unciv-axe.png), generated a world and reached the tutorial. |
 
