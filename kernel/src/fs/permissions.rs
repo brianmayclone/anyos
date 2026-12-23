@@ -25,6 +25,17 @@ pub(crate) fn may_override(uid: u16, capability: u64) -> bool {
     }
 }
 
+/// What the folder of a file must permit to delete the file. Folders with
+/// Linux modes have no delete bit: there, writing and searching the folder is
+/// enough, as for Linux programs. File systems check the sticky bit.
+pub fn needed_to_delete(folder_mode: u16) -> u16 {
+    if posix::decode(folder_mode).is_some() {
+        PERM_CREATE
+    } else {
+        PERM_DELETE
+    }
+}
+
 /// Check if the current thread can perform `needed` permission on a file/dir.
 ///
 /// `file_uid`/`file_gid` are the owner of the file. `mode` is the 12-bit permission mask.

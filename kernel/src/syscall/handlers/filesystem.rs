@@ -346,7 +346,7 @@ pub fn sys_unlink(path_ptr: u64) -> u32 {
     }
     let path = resolve_path(unsafe { read_user_str(path_ptr) });
 
-    // Permission check: need PERM_DELETE on parent directory
+    // Permission check on the parent directory
     if let Some(parent_end) = path.rfind('/') {
         let parent = if parent_end == 0 {
             "/"
@@ -358,7 +358,7 @@ pub fn sys_unlink(path_ptr: u64) -> u32 {
                 uid,
                 gid,
                 mode,
-                crate::fs::permissions::PERM_DELETE,
+                crate::fs::permissions::needed_to_delete(mode),
             ) {
                 return u32::MAX;
             }

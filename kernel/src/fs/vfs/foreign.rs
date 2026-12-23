@@ -6,7 +6,7 @@
 //! same rules here, below every caller, and to this process type only.
 use super::{stat, FsError, StatResult};
 use crate::fs::file::FileFlags;
-use crate::fs::permissions::{check_permission, posix, PERM_CREATE, PERM_DELETE, PERM_MODIFY, PERM_READ};
+use crate::fs::permissions::{check_permission, needed_to_delete, posix, PERM_CREATE, PERM_MODIFY, PERM_READ};
 use crate::task::{abi::AbiPersonality, scheduler};
 
 fn active() -> bool {
@@ -78,10 +78,7 @@ fn remove(path: &str) -> Result<(), FsError> {
         return Ok(());
     }
     let st = stat(dir)?;
-    if posix::decode(st.mode).is_none() {
-        return allow(&st, PERM_DELETE);
-    }
-    allow(&st, PERM_CREATE)?;
+    allow(&st, needed_to_delete(st.mode))?;
     let uid = scheduler::current_thread_uid();
     if posix::sticky(st.mode) && uid != 0 && st.uid != uid && super::lstat(path)?.uid != uid {
         return Err(FsError::PermissionDenied);
