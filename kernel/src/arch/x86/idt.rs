@@ -791,6 +791,10 @@ fn last_syscall_diag(cpu: usize) -> (u32, &'static str, &'static str) {
 
 fn try_kill_faulting_thread(signal: u32, frame: &mut InterruptFrame) -> bool {
     crate::drivers::module::host::fault(frame);
+    // Signals are numbered from 128 here.
+    if frame.int_no != 3 && crate::drivers::module::host::program_fault(frame, signal - 128) {
+        return true;
+    }
     let rip = frame.rip;
     if frame.int_no != 3 && crate::task::debug::fault(frame, rip) {
         return true;

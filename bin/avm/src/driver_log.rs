@@ -16,6 +16,8 @@ pub struct DriverLog {
     program: bool,
     /// The kernel has printed everything about its crash.
     pub crashed: bool,
+    /// The test program was ended by a signal.
+    pub program_crashed: bool,
     /// The driver did not start, or did not go away cleanly.
     pub failed: bool,
 }
@@ -31,6 +33,7 @@ impl DriverLog {
             panic: false,
             program,
             crashed: false,
+            program_crashed: false,
             failed: false,
         }
     }
@@ -51,7 +54,7 @@ impl DriverLog {
             }
             let line = core::mem::take(&mut self.line);
             let line = String::from_utf8_lossy(&line);
-            let line = line.trim_end_matches('\r');
+            let line = without_marks(line.trim_end_matches('\r'));
             let shown = self.shown(line);
             if self.everything || shown.is_some() {
                 out.push_str(shown.as_deref().filter(|_| !self.everything).unwrap_or(line));
@@ -68,7 +71,7 @@ impl DriverLog {
             _ => line,
         };
         // A panic and a fault of the processor look different.
-        let fault = text.strip_prefix("EXCEPTION: ");
+        let fault = text.strip_prefix("EXCEPTION: ").filter(|fault| !in_program(fault));
         if !self.panic && (fault.is_some() || text.starts_with("=== KERNEL PANIC")) {
             self.panic = true;
             self.failed = true;
@@ -100,6 +103,7 @@ impl DriverLog {
             if let Some(what) = text.strip_prefix("Program: ") {
                 let good = what == "ended with code 0";
                 self.failed |= !good;
+                self.program_crashed = what.starts_with("ended by signal");
                 return Some(if good { "The test program succeeded.".into() } else { format!("error: The test program {what}.") });
             }
         }
@@ -116,6 +120,31 @@ impl DriverLog {
             }
         })
     }
+}
+
+/// Whether a fault of the processor happened in a program and not in the kernel.
+/// The kernel goes on after it.
+fn in_program(fault: &str) -> bool {
+    let number = |name: &str| {
+        let rest = fault.split_once(name)?.1;
+        u64::from_str_radix(rest.split(' ').next()?.strip_prefix("0x")?, 16).ok()
+    };
+    const USER: u64 = 4;
+    match number(" CS=") {
+        Some(cs) => cs & 3 == 3,
+        None => fault.starts_with("Page Fault") && number(" err=").is_some_and(|err| err & USER != 0),
+    }
+}
+
+/// While a thread ends, the kernel writes marks without starting a new line.
+fn without_marks(mut line: &str) -> &str {
+    while let Some((mark, rest)) = line.strip_prefix("[tx:").and_then(|l| l.split_once(']')) {
+        if mark.len() != 1 {
+            break;
+        }
+        line = rest;
+    }
+    line
 }
 
 #[cfg(test)]
@@ -143,6 +172,18 @@ mod tests {
         assert!(!log.failed);
         assert_eq!(log.feed(b"[9] Program: ended by signal 11\n"), "error: The test program ended by signal 11.\n");
         assert!(log.failed);
+    }
+
+    #[test]
+    fn a_crash_of_a_program_is_not_one_of_the_system() {
+        let mut log = DriverLog::new("demo", true);
+        let text = b"[6] EXCEPTION: Page Fault addr=0x0008 RIP=0x0043 err=0x4 TID=100\n[6]   CS=0x2b\n\
+                     [tx:C][tx:D][7] [program] 5! = 120\n[8] Program: ended by signal 11\n";
+        assert_eq!(log.feed(text), "5! = 120\nerror: The test program ended by signal 11.\n");
+        assert!(log.program_crashed && log.failed && !log.crashed);
+        assert!(in_program("Division by zero at RIP=0x0043 CS=0x2b (TID=1)"));
+        assert!(!in_program("Division by zero at RIP=0x0043 CS=0x8 (TID=1)"));
+        assert!(!in_program("Page Fault addr=0x0008 RIP=0x0043 err=0x2"));
     }
 
     #[test]

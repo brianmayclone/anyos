@@ -30,6 +30,13 @@ pub(super) fn run(program: &[u8], stop: fn() -> bool) {
     pipe::close(output);
 }
 
+/// Called for every Linux program before it runs.
+pub fn created(path: &str, space: u64) {
+    if path == FILE {
+        super::host::program_starts(space);
+    }
+}
+
 fn store(program: &[u8]) -> Result<(), crate::fs::vfs::FsError> {
     let flags = FileFlags { write: true, create: true, truncate: true, ..FileFlags::READ_ONLY };
     let file = vfs::open(FILE, flags)?;
@@ -65,6 +72,10 @@ fn follow(id: u32, output: u32, stop: fn() -> bool) {
             }
             return match scheduler::linux_exit_info(code) {
                 _ if ended => crate::serial_println!("Program: was stopped"),
+                // How the kernel ends a thread after a fault.
+                (1, code @ 129..=159) if super::host::program_failed() => {
+                    crate::serial_println!("Program: ended by signal {}", code - 128)
+                }
                 (1, code) => crate::serial_println!("Program: ended with code {}", code),
                 (_, signal) => crate::serial_println!("Program: ended by signal {}", signal),
             };

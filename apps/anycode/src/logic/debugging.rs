@@ -620,15 +620,20 @@ fn poll() {
 
 /// Shows where the program stopped. In a library without source text the
 /// first caller with source is more useful. After a panic, it is the first
-/// one that does not belong to handling it.
+/// one that does not belong to handling it. After any failure, the project's
+/// own code is more useful than a library.
 fn arrive() {
     let s = app();
     let Some(session) = &mut s.debug.session else { return };
     let known = |f: &&super::gdb::Frame| !f.file_path.is_empty() && path::exists(&f.file_path);
     let view = session.engine.view();
+    let root = s.current_project.as_ref().map_or("", |p| p.root.as_str());
+    let own = |f: &&super::gdb::Frame| f.file_path.strip_prefix(root).is_some_and(|rest| !root.is_empty() && rest.starts_with('/'));
+    let failed = view.failed || view.aborted;
+    let ours = view.frames.iter().filter(|f| failed && own(f) && !(view.aborted && f.handles_failure())).find(known);
     let cause = view.frames.iter().filter(|f| view.aborted && !f.handles_failure()).find(known);
     let here = || view.current_frame().filter(known);
-    if let Some(frame) = cause.or_else(here).or_else(|| view.frames.iter().find(known)).cloned() {
+    if let Some(frame) = ours.or(cause).or_else(here).or_else(|| view.frames.iter().find(known)).cloned() {
         if frame.level != view.frame {
             session.engine.select_frame(frame.level);
         }

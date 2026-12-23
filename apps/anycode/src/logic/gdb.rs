@@ -1024,6 +1024,7 @@ impl Gdb {
             return;
         }
         self.aborted = answer.text("signal-name") == "SIGABRT";
+        self.failed = reason == "signal-received" && !interrupted && !self.aborted;
         self.place_breakpoints();
         self.thread = answer.number("thread-id").max(1);
         self.frame = 0;

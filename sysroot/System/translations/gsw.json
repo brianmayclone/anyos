@@ -1750,6 +1750,8 @@
   "{} (in {})": "{} (i {})",
   "The kernel crashed in {}": "De Kernel isch i {} abgstürzt",
   "Where the kernel was:": "Wo de Kernel gsi isch:",
+  "The test program crashed in {}": "S Teschtprogramm isch i {} abgstürzt",
+  "Where the test program was:": "Wo s Teschtprogramm gsi isch:",
   "Where the driver was:": "Stell im Triiber:",
   "Register read": "Register gläse",
   "Register written": "Register gschribe",

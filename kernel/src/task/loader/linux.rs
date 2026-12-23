@@ -947,6 +947,7 @@ fn load_and_run_with_args_x86_64(
         files.install(tid);
     }
 
+    crate::drivers::module::program::created(path, pd_phys.as_u64());
     crate::task::scheduler::wake_thread(tid);
     Ok(tid)
 }

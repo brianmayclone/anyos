@@ -17,6 +17,8 @@ pub struct View {
     pub watches: Vec<Variable>,
     /// The program ended itself after a failure, as a panic does.
     pub aborted: bool,
+    /// An instruction failed, perhaps in a library that was given wrong values.
+    pub failed: bool,
 }
 
 impl Default for View {
@@ -30,6 +32,7 @@ impl Default for View {
             locals: Vec::new(),
             watches: Vec::new(),
             aborted: false,
+            failed: false,
         }
     }
 }
@@ -254,6 +257,7 @@ impl Remote {
             locals: list(&params["locals"]).iter().map(variable).collect(),
             watches: list(&params["watches"]).iter().map(variable).collect(),
             aborted: false,
+            failed: false,
         };
         let stop = number(&params["stop"]);
         self.events.push(match self.view.state {

@@ -201,6 +201,11 @@ impl VmInstance {
         driver::crash_places(&stack, &self.driver_test.libraries)
     }
 
+    /// The same after a crash of the test program.
+    pub fn program_places(&self) -> String {
+        driver::program_places(&self.driver_test.failure, &self.driver_test.returns)
+    }
+
     /// Ask anyOS as the guest to unload the driver and to switch off.
     pub fn finish_driver(&mut self) {
         self.driver_test.finish = true;
@@ -409,6 +414,7 @@ fn start_with_plan(
         IdeController::disabled()
     };
 
+    let mut driver_test = driver::DriverTest::new(options.kernel_test, ("", &[]));
     let firmware = if boot_plan.mode == "firmware-seabios" {
         let video = anyos_std::fs::read_to_vec("/System/firmware/avm/vgabios-stdvga.bin")
             .unwrap_or_default();
@@ -424,6 +430,7 @@ fn start_with_plan(
                 path => anyos_std::fs::read_to_vec(path)
                     .map_err(|_| VmError::InvalidState("cannot read the test program"))?,
             };
+            driver_test = driver::DriverTest::new(true, (options.program, &program));
             driver::DriverTest::files(options.driver, file, program)
         };
         firmware::Firmware::new(cpus, memory_mb, video, extra)
@@ -465,7 +472,7 @@ fn start_with_plan(
         },
         processors,
         firmware,
-        driver_test: driver::DriverTest::new(options.kernel_test || !options.driver.is_empty()),
+        driver_test,
         training: training::Training::default(),
         recorder: None,
     })
@@ -531,6 +538,7 @@ pub fn poll_runtime(
             continue;
         }
         let done = handle_emulated_exit(instance, &vcpu, &exit)?;
+        record::program_failed(instance);
         if debugger.as_mut().is_some_and(|d| d.exited(instance)) {
             return Ok(None);
         }

@@ -4,6 +4,9 @@
 //! means not to continue. Breakpoints are INT3 instructions in guest memory.
 //! One whose address is not mapped yet waits for it, which makes it possible
 //! to choose places in a kernel before the machine has loaded it.
+//!
+//! Many processes use the same addresses in user space. Those of a driver test
+//! belong to its test program, whatever process runs at the moment.
 
 use super::{driver::{Event, Library}, smp, VmError, VmExitInfo, VmInstance};
 use alloc::{format, string::String, vec::Vec};
@@ -22,6 +25,8 @@ const SIGSEGV: u32 = 11;
 const INT3: u8 = 0xcc;
 const DB: u64 = 1;
 const RFLAGS_TF: u64 = 1 << 8;
+/// Behind the last address of user space.
+const USER_END: u64 = 1 << 47;
 /// DR6 bits for the guest's own breakpoints, and for a completed step.
 const DR6_BREAKPOINTS: u64 = 15;
 const DR6_STEP: u64 = 1 << 14;
@@ -40,6 +45,25 @@ struct Step {
     leak: Option<Leak>,
 }
 
+/// Why the machine shall come to a place in the test program.
+#[derive(Clone, Copy)]
+enum Goal {
+    /// It fails there with this signal.
+    Fail(u32),
+    /// The kernel had to do something first. The step begins again.
+    Step(Option<(u64, u64)>),
+    /// The step is over, unless there is more to do within the range.
+    Arrive(Option<(u64, u64)>),
+}
+
+/// An own breakpoint that GDB does not know.
+struct Temporary {
+    addr: u64,
+    place: usize,
+    old: u8,
+    goal: Goal,
+}
+
 /// Instructions that store RFLAGS would keep the trap flag of a step.
 #[derive(Clone, Copy)]
 enum Leak {
@@ -55,6 +79,7 @@ pub struct Debugger {
     /// Only this CPU runs.
     only: Option<usize>,
     step: Option<Step>,
+    temporary: Option<Temporary>,
     /// Some breakpoint has no memory yet.
     waiting: bool,
 }
@@ -66,7 +91,7 @@ impl Debugger {
             Ok(port) => Listener::port(port)?,
             Err(_) => Listener::socket(address, true)?,
         };
-        Some(Self { listener, session: None, breakpoints: Vec::new(), stopped: wait, only: None, step: None, waiting: false })
+        Some(Self { listener, session: None, breakpoints: Vec::new(), stopped: wait, only: None, step: None, temporary: None, waiting: false })
     }
 
     /// Take over a machine that has just been set up. After a reset it is a
@@ -74,6 +99,7 @@ impl Debugger {
     pub fn attach(&mut self, vm: &VmInstance) -> Result<(), VmError> {
         self.only = None;
         self.step = None;
+        self.temporary = None;
         self.breakpoints.iter_mut().for_each(|b| b.place = None);
         self.waiting = !self.breakpoints.is_empty();
         vm.processors.iter().try_for_each(|cpu| guest_debug(&cpu.vcpu(), self.flags()))
@@ -112,6 +138,17 @@ impl Debugger {
                     self.stop(vm, SIGSEGV, "", true);
                 }
                 Event::Panic => self.stop(vm, SIGABRT, "", true),
+                Event::Program => {
+                    if vm.driver_test.space.is_none() {
+                        self.forget_program(vm);
+                    }
+                    self.place_breakpoints(vm);
+                    return false;
+                }
+                Event::Trap { at, signal, .. } => {
+                    self.wait_at(vm, at, Goal::Fail(signal));
+                    return false;
+                }
             }
             return true;
         }
@@ -119,6 +156,34 @@ impl Debugger {
             self.place_breakpoints(vm);
         }
         false
+    }
+
+    /// The memory of the test program is about to be used for something else.
+    fn forget_program(&mut self, vm: &mut VmInstance) {
+        self.end_wait(vm);
+        let mut machine = Machine { vm, breakpoints: &mut self.breakpoints };
+        for i in 0..machine.breakpoints.len() {
+            let b = machine.breakpoints[i];
+            if MachineView(machine.vm).of_program(b.addr) {
+                machine.restore(b);
+                machine.breakpoints[i].place = None;
+            }
+        }
+    }
+
+    /// Lets the machine run until the test program comes to `addr`.
+    fn wait_at(&mut self, vm: &VmInstance, addr: u64, goal: Goal) -> bool {
+        self.end_wait(vm);
+        let view = MachineView(vm);
+        let Some(place) = view.find(vm_cpu(vm), addr).filter(|_| view.of_program(addr)) else { return false };
+        self.temporary = Some(Temporary { addr, place, old: view.exchange(place, INT3), goal });
+        true
+    }
+
+    fn end_wait(&mut self, vm: &VmInstance) -> Option<Goal> {
+        let t = self.temporary.take()?;
+        MachineView(vm).exchange(t.place, t.old);
+        Some(t.goal)
     }
 
     fn show_libraries(&mut self, vm: &VmInstance) {
@@ -200,6 +265,7 @@ impl Debugger {
         self.stopped = false;
         self.only = None;
         self.end_step(vm);
+        self.end_wait(vm);
         self.place_breakpoints(vm);
     }
 
@@ -227,6 +293,13 @@ impl Debugger {
             [0x9c, ..] | [0x66 | 0x48, 0x9c, ..] => Some(Leak::Pushf),
             _ => None,
         };
+        // In the kernel there is nothing to see for somebody in the program.
+        if let (Some(Leak::Syscall), true) = (leak, machine.of_program(from)) {
+            let len = if code[0] == 0x48 { 3 } else { 2 };
+            if self.wait_at(vm, from + len, Goal::Arrive(range)) {
+                return;
+            }
+        }
         self.step = Some(Step { from, range, leak });
         let _ = guest_debug(&vcpu, self.flags() | AVM_DEBUG_STEP);
     }
@@ -259,6 +332,7 @@ impl Debugger {
     /// Stop with the current CPU as the reason.
     fn stop(&mut self, vm: &VmInstance, signal: u32, why: &str, report: bool) {
         self.end_step(vm);
+        self.end_wait(vm);
         self.stopped = true;
         self.only = None;
         if let Some(session) = &mut self.session {
@@ -280,6 +354,15 @@ impl Debugger {
     /// A step has ended at `at`. True if the machine stops.
     fn stepped(&mut self, vm: &VmInstance, at: u64) -> bool {
         let range = self.step.as_ref().and_then(|s| s.range);
+        // A fault, perhaps because memory has to be provided. The program
+        // tries the same instruction again.
+        let view = MachineView(vm);
+        if let Some(from) = self.step.as_ref().map(|s| s.from).filter(|from| view.of_program(*from) && !view.of_program(at)) {
+            self.end_step(vm);
+            if self.wait_at(vm, from, Goal::Step(range)) {
+                return false;
+            }
+        }
         if range.is_some_and(|(start, end)| (start..end).contains(&at)) {
             self.end_step(vm);
             self.begin_step(vm, range);
@@ -295,6 +378,20 @@ impl Debugger {
         let mut sregs = vcpu.sregs().map_err(|_| VmError::BackendUnavailable("avm get_sregs failed"))?;
         let at = sregs.cs_base.wrapping_add(sregs.rip);
         if exit.io_data != DB {
+            if self.temporary.as_ref().is_some_and(|t| t.addr == at) {
+                // The kernel may have kept the trap flag of a step.
+                sregs.rflags &= !RFLAGS_TF;
+                vcpu.set_sregs(&sregs).map_err(|_| VmError::BackendUnavailable("avm set_sregs failed"))?;
+                match self.end_wait(vm) {
+                    Some(Goal::Fail(signal)) => self.stop(vm, signal, "", true),
+                    Some(Goal::Arrive(range)) if !range.is_some_and(|(start, end)| (start..end).contains(&at)) => {
+                        self.stop(vm, SIGTRAP, "", true)
+                    }
+                    Some(Goal::Arrive(range) | Goal::Step(range)) => self.begin_step(vm, range),
+                    None => {}
+                }
+                return Ok(self.stopped);
+            }
             if self.breakpoints.iter().any(|b| b.addr == at) {
                 self.stop(vm, SIGTRAP, "swbreak:;", true);
                 return Ok(true);
@@ -323,7 +420,7 @@ impl Debugger {
         for i in 0..self.breakpoints.len() {
             let mut machine = Machine { vm, breakpoints: &mut self.breakpoints };
             let b = machine.breakpoints[i];
-            let place = b.place.map(|p| p.0).or_else(|| MachineView(machine.vm).locate(vm_cpu(machine.vm), b.addr));
+            let place = b.place.map(|p| p.0).or_else(|| MachineView(machine.vm).find(vm_cpu(machine.vm), b.addr));
             let Some(place) = place else { continue };
             let byte = machine.byte(place);
             if *byte != INT3 || b.place.is_none() {
@@ -331,7 +428,8 @@ impl Debugger {
                 machine.breakpoints[i].place = Some((place, old));
             }
         }
-        let waiting = self.breakpoints.iter().any(|b| b.place.is_none());
+        // The kernel tells when the test program appears.
+        let waiting = self.breakpoints.iter().any(|b| b.place.is_none() && !MachineView(vm).of_program(b.addr));
         if waiting != self.waiting {
             self.waiting = waiting;
             let step = if self.step.is_some() { AVM_DEBUG_STEP } else { 0 };
@@ -357,7 +455,7 @@ fn set_general(vcpu: &AvmVcpu, r: &[u64; 18]) {
 fn libraries(list: &[Library]) -> String {
     let mut out = String::from("<library-list>");
     for library in list {
-        out.push_str(&format!("<library name=\"{}.mod\">", library.name));
+        out.push_str(&format!("<library name=\"{}\">", library.name));
         for at in &library.sections {
             out.push_str(&format!("<section address=\"{:#x}\"/>", at));
         }
@@ -380,12 +478,55 @@ fn pc(vcpu: &AvmVcpu) -> u64 {
     vcpu.sregs().map_or(0, |s| s.cs_base.wrapping_add(s.rip))
 }
 
+/// Follows 64-bit page tables in guest RAM of `size` bytes.
+fn walk(space: u64, addr: u64, size: usize, entry: impl Fn(usize) -> u64) -> Option<usize> {
+    const PLACE: u64 = 0x000f_ffff_ffff_f000;
+    const PRESENT: u64 = 1;
+    const LARGE: u64 = 1 << 7;
+    let mut table = space & PLACE;
+    for shift in [39, 30, 21, 12] {
+        let at = (table + (addr >> shift & 511) * 8) as usize;
+        let e = entry(Some(at).filter(|at| at + 8 <= size)?);
+        if e & PRESENT == 0 {
+            return None;
+        }
+        table = e & PLACE;
+        if shift == 12 || e & LARGE != 0 && shift < 39 {
+            let inside = (1 << shift) - 1;
+            let place = (table & !inside | addr & inside) as usize;
+            return (place < size).then_some(place);
+        }
+    }
+    None
+}
+
 /// Memory as the CPUs see it.
 struct MachineView<'a>(&'a VmInstance);
 
 impl MachineView<'_> {
     fn vcpu(&self, cpu: usize) -> AvmVcpu {
         self.0.processors[cpu.min(self.0.processors.len() - 1)].vcpu()
+    }
+
+    fn of_program(&self, addr: u64) -> bool {
+        self.0.driver_test.program && addr < USER_END
+    }
+
+    /// Position in guest RAM of code, also if another process runs.
+    fn find(&self, cpu: usize, addr: u64) -> Option<usize> {
+        if !self.of_program(addr) {
+            return self.locate(cpu, addr);
+        }
+        // SAFETY: `walk` only asks for places within guest RAM.
+        let entry = |place: usize| unsafe { ((self.0.guest_memory_addr + place) as *const u64).read_unaligned() };
+        walk(self.0.driver_test.space?, addr, self.0.guest_memory_size, entry)
+    }
+
+    /// Puts a byte into guest RAM and returns the old one.
+    fn exchange(&self, place: usize, byte: u8) -> u8 {
+        // SAFETY: places come from `find`, which checks the size of RAM. No
+        // CPU runs.
+        unsafe { core::ptr::replace((self.0.guest_memory_addr + place) as *mut u8, byte) }
     }
 
     /// Position in guest RAM.
@@ -533,7 +674,7 @@ impl Target for Machine<'_> {
         match (known, on) {
             (None, true) => {
                 let cpu = self.cpu(thread).unwrap_or(0);
-                let place = MachineView(self.vm).locate(cpu, addr).map(|place| {
+                let place = MachineView(self.vm).find(cpu, addr).map(|place| {
                     (place, core::mem::replace(self.byte(place), INT3))
                 });
                 self.breakpoints.push(Breakpoint { addr, place });
@@ -550,4 +691,18 @@ impl Target for Machine<'_> {
     fn attached(&self) -> bool {
         true
     }
+}
+
+#[test]
+fn addresses_of_a_process_lead_to_memory() {
+    let mut ram = [0u64; 5 * 512];
+    // 0x401234 with small pages, 0x600000 with a large one
+    (ram[512], ram[2 * 512], ram[3 * 512 + 2], ram[3 * 512 + 3]) = (0x2003, 0x3003, 0x4003, 0x20_0083);
+    ram[4 * 512 + 1] = 0x8000_0000_0000_1003;
+    let find = |addr, size| walk(0x1000, addr, size, |place| ram[place / 8]);
+    assert_eq!(find(0x401234, 0x40_0000), Some(0x1234));
+    assert_eq!(find(0x612345, 0x40_0000), Some(0x21_2345));
+    assert_eq!(find(0x612345, 0x20_0000), None);
+    assert_eq!(find(0x402000, 0x40_0000), None);
+    assert_eq!(find(0x401234, 0x4000), None);
 }

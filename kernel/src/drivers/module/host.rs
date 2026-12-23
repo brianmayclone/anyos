@@ -7,7 +7,8 @@
 //!   the driver runs. When it ends, the test ends as well.
 //! - `driver-port` is an I/O port, as two bytes. The kernel writes a line to it
 //!   for every loaded or unloaded driver, so that a debugger finds the code,
-//!   and for a crash. A byte read from it is a request of the host, 0 is none.
+//!   for a crash, and for the program: where its page tables are, before it
+//!   runs and before they go, and what it is about to fail at. A byte read from it is a request of the host, 0 is none.
 //!
 //! Software in the guest cannot do any of that, and there is no such host on
 //! real hardware, where these ports may belong to another device.
@@ -17,7 +18,7 @@ use crate::arch::x86::{
     port::{inb, outb, outw},
 };
 use alloc::{boxed::Box, format, string::String, vec::Vec};
-use core::sync::atomic::{AtomicBool, AtomicU16, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering::Relaxed};
 
 const SELECT: u16 = 0x510;
 const DATA: u16 = 0x511;
@@ -29,6 +30,10 @@ const FINISH: u8 = 1;
 static PORT: AtomicU16 = AtomicU16::new(0);
 /// Programs can be started.
 static READY: AtomicBool = AtomicBool::new(false);
+/// Page tables of the running program.
+static SPACE: AtomicU64 = AtomicU64::new(0);
+/// Where the program has failed last.
+static FAILED: AtomicU64 = AtomicU64::new(0);
 
 fn select(item: u16) {
     unsafe { outw(SELECT, item) }
@@ -139,6 +144,36 @@ pub fn fault(f: &InterruptFrame) {
     }
     put(b'\n');
 }
+/// The program is in memory and does not run yet.
+pub(super) fn program_starts(space: u64) {
+    SPACE.store(space, Relaxed);
+    tell(&format!("run {space:x}"));
+}
+/// The memory of a process is about to be freed.
+pub fn space_released(space: u64) {
+    if space != 0 && SPACE.compare_exchange(space, 0, Relaxed, Relaxed).is_ok() {
+        tell("end now");
+    }
+}
+/// The program has failed. True if it has to try again, because a debugger
+/// stops it before the same instruction. The second time it fails for good.
+pub fn program_fault(f: &InterruptFrame, signal: u32) -> bool {
+    let space = SPACE.load(Relaxed);
+    if space == 0 || f.cs & 3 == 0 || crate::memory::virtual_mem::current_cr3() & !0xfff != space {
+        return false;
+    }
+    let again = FAILED.swap(f.rip, Relaxed) != f.rip;
+    if again {
+        tell(&format!("trap {:x},{signal:x},{:x},{:x}", f.rip, f.rbp, f.rsp));
+    }
+    again
+}
+
+/// Whether the program has failed at an instruction.
+pub(super) fn program_failed() -> bool {
+    FAILED.load(Relaxed) != 0
+}
+
 /// The same for a panic, which a debugger shows where it happens.
 pub fn panicked() {
     let port = PORT.load(Relaxed);

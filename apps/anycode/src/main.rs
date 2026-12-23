@@ -492,6 +492,8 @@ fn build_and_run(
             _ => {}
         }
     });
+    // Another program may have changed open files in the meantime.
+    win.on_focus(|_| logic::source_control::reload_changed_files());
     win.on_theme_changed(|_| logic::extensions::appearance_changed());
     win.on_close_request(|_| logic::commands::quit());
     app()

@@ -1750,6 +1750,8 @@
   "{} (in {})": "{} (dans {})",
   "The kernel crashed in {}": "Le noyau a planté dans {}",
   "Where the kernel was:": "Où se trouvait le noyau :",
+  "The test program crashed in {}": "Le programme de test a planté dans {}",
+  "Where the test program was:": "Où se trouvait le programme de test :",
   "Where the driver was:": "Position dans le pilote :",
   "Register read": "Registre lu",
   "Register written": "Registre écrit",

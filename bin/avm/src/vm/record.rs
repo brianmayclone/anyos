@@ -48,12 +48,12 @@ fn block(out: &mut Vec<u8>, kind: u32, data: &[u8]) {
 }
 
 /// Follows the frame pointers. `read` returns the caller's frame pointer and
-/// the address after the call.
-fn stack(rip: u64, mut frame: u64, read: impl Fn(u64) -> Option<[u64; 2]>) -> Vec<u64> {
+/// the address after the call. Both are never below `least`.
+fn stack(rip: u64, mut frame: u64, least: u64, read: impl Fn(u64) -> Option<[u64; 2]>) -> Vec<u64> {
     let mut out = alloc::vec![rip];
-    while out.len() < DEEPEST && frame >= KERNEL && frame % 8 == 0 {
+    while out.len() < DEEPEST && frame >= least && frame % 8 == 0 {
         let Some([next, caller]) = read(frame) else { break };
-        if caller < KERNEL {
+        if caller < least {
             break;
         }
         out.push(caller);
@@ -86,12 +86,12 @@ impl Recorder {
 
     /// A driver stays known after it was unloaded, its samples need it.
     pub fn loaded(&mut self, list: &[Library], now: u32) {
-        if self.waiting && !list.is_empty() {
+        if self.waiting && list.iter().any(|l| l.name.ends_with(".mod")) {
             (self.waiting, self.start, self.last) = (false, now, now);
         }
-        for library in list.iter().filter(|l| !self.drivers.contains(l)).cloned().collect::<Vec<_>>() {
+        for library in list.iter().filter(|l| l.name.ends_with(".mod") && !self.drivers.contains(l)).cloned().collect::<Vec<_>>() {
             let places: Vec<_> = library.sections.iter().map(|at| format!("{at:x}")).collect();
-            block(&mut self.blocks, DRIVER, format!("{} {}", library.name, places.join(",")).as_bytes());
+            block(&mut self.blocks, DRIVER, format!("{} {}", library.name.trim_end_matches(".mod"), places.join(",")).as_bytes());
             self.drivers.push(library);
         }
     }
@@ -161,15 +161,32 @@ pub(super) fn position(vm: &VmInstance) -> Vec<u64> {
     chain(vm, sregs.rip, regs.rbp, regs.rsp)
 }
 
+/// Functions of a library often have no frame. Their callers are found among
+/// the words between `top` and the next frame: an address behind a call.
+fn returns(top: u64, frame: u64, read: impl Fn(u64) -> Option<u64>) -> Vec<u64> {
+    const FARTHEST: u64 = 4096;
+    const MOST: usize = 8;
+    let end = if frame >= top { frame.min(top.saturating_add(FARTHEST)) } else { top.saturating_add(FARTHEST) };
+    let behind_call = |at: &u64| {
+        // Five bytes: 0xe8 and a distance.
+        *at >= 4096 && read(at - 5).is_some_and(|code| code as u8 == 0xe8)
+    };
+    (top..end).step_by(8).map_while(&read).filter(behind_call).take(MOST).collect()
+}
+
+/// What `stack` reads.
+#[cfg(not(target_os = "linux"))]
+fn frame(vm: &VmInstance, at: u64) -> Option<[u64; 2]> {
+    let mut data = [0; 16];
+    (debug::read(vm, vm.vcpu_id as usize, at, &mut data) == 16)
+        .then(|| [0, 8].map(|i| u64::from_le_bytes(data[i..i + 8].try_into().unwrap())))
+}
+
 /// The same for given registers.
 #[cfg(not(target_os = "linux"))]
 pub(super) fn chain(vm: &VmInstance, rip: u64, rbp: u64, rsp: u64) -> Vec<u64> {
     let cpu = vm.vcpu_id as usize;
-    let mut out = stack(rip, rbp, |at| {
-        let mut data = [0; 16];
-        (debug::read(vm, cpu, at, &mut data) == 16)
-            .then(|| [0, 8].map(|i| u64::from_le_bytes(data[i..i + 8].try_into().unwrap())))
-    });
+    let mut out = stack(rip, rbp, KERNEL, |at| frame(vm, at));
     let (mut top, mut code) = ([0; 8], [0; 5]);
     if rsp >= KERNEL && debug::read(vm, cpu, rsp, &mut top) == 8 {
         let caller = u64::from_le_bytes(top);
@@ -183,6 +200,24 @@ pub(super) fn chain(vm: &VmInstance, rip: u64, rbp: u64, rsp: u64) -> Vec<u64> {
         }
     }
     out
+}
+
+/// Remembers where the test program fails, while its memory is there.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn program_failed(vm: &mut VmInstance) {
+    let Some(super::driver::Event::Trap { at, frame, top, .. }) = vm.driver_test.event else { return };
+    if vm.driver_test.failure.first() == Some(&at) {
+        return;
+    }
+    // Nothing is ever in the first page.
+    let list = stack(at, frame, 4096, |at| self::frame(vm, at));
+    let cpu = vm.vcpu_id as usize;
+    let returns = returns(top, frame, |at| {
+        let mut data = [0; 8];
+        (debug::read(vm, cpu, at, &mut data) == 8).then(|| u64::from_le_bytes(data))
+    });
+    vm.driver_test.failure = list;
+    vm.driver_test.returns = returns;
 }
 
 /// The host's timer has interrupted the guest. Exits that the guest causes
@@ -215,7 +250,7 @@ pub(super) fn access(vm: &mut VmInstance, now: u32, kind: &str, text: &str) {
 #[test]
 fn a_recording_has_drivers_and_samples() {
     let mut recorder = Recorder::new(100, true);
-    let demo = Library { name: "demo".into(), sections: alloc::vec![0x1000, 0x2000] };
+    let demo = Library { name: "demo.mod".into(), sections: alloc::vec![0x1000, 0x2000] };
     recorder.event(99, "text", &[], "early");
     assert!(!recorder.due(99));
     recorder.loaded(&[], 99);
@@ -255,8 +290,24 @@ fn frames_are_followed_upwards_only() {
         64 => Some([k(32), k(2)]),
         _ => None,
     };
-    assert_eq!(stack(k(9), k(16), read), [k(9), k(1), k(2)]);
-    assert_eq!(stack(k(9), 16, read), [k(9)]);
-    assert_eq!(stack(k(9), k(17), read), [k(9)]);
-    assert_eq!(stack(k(9), k(16), |_| Some([k(64), 7])), [k(9)]);
+    assert_eq!(stack(k(9), k(16), KERNEL, read), [k(9), k(1), k(2)]);
+    assert_eq!(stack(k(9), 16, KERNEL, read), [k(9)]);
+    assert_eq!(stack(k(9), k(17), KERNEL, read), [k(9)]);
+    assert_eq!(stack(k(9), k(16), KERNEL, |_| Some([k(64), 7])), [k(9)]);
+}
+
+#[test]
+fn callers_without_a_frame_are_found() {
+    let memory = |at: u64| match at {
+        0x7000 => Some(0x401105),
+        0x7008 => Some(5),
+        0x7010 => Some(0x401205),
+        0x7018 => Some(0x401305),
+        0x401100 | 0x401300 => Some(0x1122_33e8),
+        0x401200 => Some(0x90),
+        _ => None,
+    };
+    assert_eq!(returns(0x7000, 0x7100, memory), [0x401105, 0x401305]);
+    assert_eq!(returns(0x7000, 0x7010, memory), [0x401105]);
+    assert_eq!(returns(0x6000, 0x7010, memory), []);
 }

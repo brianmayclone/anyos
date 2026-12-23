@@ -175,6 +175,9 @@ fn drive(
             fs::write(1, inst.crash_places().as_bytes());
         }
         if ends {
+            if log.program_crashed {
+                fs::write(1, inst.program_places().as_bytes());
+            }
             return Ok(());
         }
     }

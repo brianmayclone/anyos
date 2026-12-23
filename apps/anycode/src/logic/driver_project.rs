@@ -96,7 +96,7 @@ build/%.o: src/%.c Makefile sdk/commit
 # An ordinary Linux program that uses the driver. It runs without libraries.
 build/$(NAME)-test: $(wildcard test/*.c test/*.h) Makefile
 	@mkdir -p build
-	gcc -std=gnu11 -O1 -g -Wall -Wextra -static -DDEVICE='"/dev/$(NAME)"' $(filter %.c,$^) -o $@
+	gcc -std=gnu11 -O1 -g -fno-omit-frame-pointer -Wall -Wextra -static -DDEVICE='"/dev/$(NAME)"' $(filter %.c,$^) -o $@
 
 ifneq ($(KERNEL),$(shell cat sdk/commit 2>/dev/null))
 .PHONY: sdk/commit

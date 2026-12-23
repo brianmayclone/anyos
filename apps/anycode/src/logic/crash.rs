@@ -9,24 +9,34 @@ use super::profile::Place;
 pub struct Crash {
     /// The code that ran, and its callers from the inside to the outside.
     pub stack: Vec<u64>,
+    /// Where calls may return to that left no trace in the stack.
+    pub returns: Vec<u64>,
     /// Where the sections of the driver were. Empty for a kernel.
     pub sections: Vec<u64>,
     pub null_pointer: bool,
+    /// Not the system has crashed, but the program that tests the driver.
+    pub program: bool,
     /// Why the kernel gave up by itself.
     pub panic: Option<String>,
 }
 
 pub const MESSAGE: &str = "The test system crashed.";
+pub const PROGRAM_MESSAGE: &str = "The test program ended by signal";
 pub const KERNEL_MESSAGE: &str = "The kernel crashed.";
 
 /// `driver` is the name of the driver under test, None for a kernel.
 pub fn parse(output: &str, driver: Option<&str>) -> Option<Crash> {
+    let numbers = |list: &str| -> Vec<u64> {
+        list.split(' ').filter_map(|n| u64::from_str_radix(n.trim().strip_prefix("0x")?, 16).ok()).collect()
+    };
+    if driver.is_some() && !output.contains(MESSAGE) {
+        let stack = numbers(output.lines().rev().find_map(|l| l.strip_prefix("  Program stack:"))?);
+        let returns = output.lines().rev().find_map(|l| l.strip_prefix("  Possible callers:")).map(numbers).unwrap_or_default();
+        return Some(Crash { stack, returns, sections: Vec::new(), null_pointer: false, program: true, panic: None });
+    }
     let report = match driver {
         Some(_) => &output[output.rfind(MESSAGE)?..],
         None => output.rfind(KERNEL_MESSAGE).map(|_| output)?,
-    };
-    let numbers = |list: &str| -> Vec<u64> {
-        list.split(' ').filter_map(|n| u64::from_str_radix(n.trim().strip_prefix("0x")?, 16).ok()).collect()
     };
     let stack = report.lines().find_map(|l| l.strip_prefix("  Call stack:")).map(numbers)?;
     let sections = match driver {
@@ -40,7 +50,7 @@ pub fn parse(output: &str, driver: Option<&str>) -> Option<Crash> {
     let mut lines = report.lines().skip_while(|l| !l.contains("=== KERNEL PANIC")).skip(1);
     let panic = lines.next().filter(|l| l.contains("panicked at ")).and_then(|_| lines.next());
     let null_pointer = report.contains("A null pointer was used");
-    Some(Crash { stack, sections, null_pointer, panic: panic.map(|p| String::from(p.trim())) })
+    Some(Crash { stack, returns: Vec::new(), sections, null_pointer, program: false, panic: panic.map(|p| String::from(p.trim())) })
 }
 
 /// The part of the call stack that belongs to the project, without what Rust
@@ -71,6 +81,13 @@ fn a_crash_report_is_read() {
     assert_eq!(crash.places().collect::<Vec<_>>(), [0x1027, 0x10ff, 0x8fff]);
     assert_eq!(parse("error: The test system crashed.\n", Some("demo")), None);
     assert_eq!(parse(text, Some("other")), None);
+}
+
+#[test]
+fn a_crash_of_the_test_program_is_read() {
+    let text = "error: The test program ended by signal 11.\nThe driver was unloaded.\n  Program stack: 0x401010 0x401100\n  Possible callers: 0x401080\n";
+    let crash = parse(text, Some("demo")).unwrap();
+    assert!(crash.program && crash.stack == [0x401010, 0x401100] && crash.returns == [0x401080]);
 }
 
 #[test]
