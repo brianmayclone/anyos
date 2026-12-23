@@ -5,7 +5,7 @@
 //! `NEWS` belongs to the worker while `STATE` is `BUSY` and to the user
 //! interface while it is `NEWS_READY`.
 use crate::install::{self, Progress};
-use anyos_std::{format, process::{self, Thread}, String, Vec};
+use anyos_std::{format, i18n::{self, t}, process::{self, Thread}, String, Vec};
 use core::sync::atomic::{AtomicU32, Ordering::*};
 use libanyui_client as ui;
 use libmxecore::{signature::Signature, App};
@@ -26,7 +26,8 @@ static mut NEWS: Option<News> = None;
 
 enum News {
     Checked(Vec<(App, Signature)>),
-    Installed,
+    /// The applications as folders.
+    Installed(Vec<String>),
     Failed(String),
 }
 
@@ -37,10 +38,10 @@ fn publish(news: News) {
 
 fn worker() {
     let path = unsafe { &*core::ptr::addr_of!(PATH) };
-    publish(work(path).map_or_else(News::Failed, |()| News::Installed));
+    publish(work(path).map_or_else(News::Failed, News::Installed));
 }
 
-fn work(path: &str) -> Result<(), String> {
+fn work(path: &str) -> Result<Vec<String>, String> {
     let (volume, apps) = install::load(path, &PROGRESS)?;
     if let Some(message) = install::unsuitable(&apps) {
         return Err(message);
@@ -50,7 +51,7 @@ fn work(path: &str) -> Result<(), String> {
         PROGRESS.check()?;
         process::sleep(30);
     }
-    install::install_all(&volume, &apps, &PROGRESS).map(|_| ())
+    install::install_all(&volume, &apps, &PROGRESS)
 }
 
 fn label(v: &ui::View, text: &str, x: i32, y: i32, w: u32, size: u32, color: u32) -> ui::Label {
@@ -120,20 +121,20 @@ fn picture(app: &App) -> Option<ui::Icon> {
 fn failure(v: &ui::View, reason: &str) {
     anyos_std::println!("MXE_IMAGE_STOP {}", reason);
     let c = ui::theme::colors();
-    page(v, symbol("alert-triangle", c.warning), "Not installed", "Nothing was changed.");
-    let mut text = String::from(reason);
+    page(v, symbol("alert-triangle", c.warning), t("Not installed"), t("Nothing was changed."));
+    let mut text = String::from(t(reason));
     if let Some(first) = text.get_mut(..1) {
         first.make_ascii_uppercase();
     }
     text.push('.');
     paragraph(v, &text, 124, c.text);
-    button(v, "Close", 0, true, |_| ui::quit());
+    button(v, t("Close"), 0, true, |_| ui::quit());
 }
 
 fn title(apps: &[(App, Signature)]) -> String {
     match apps {
         [(app, _)] => app.name.clone(),
-        [(app, _), rest @ ..] => format!("{} and {} more", app.name, rest.len()),
+        [(app, _), rest @ ..] => t("{} and {} more").replacen("{}", &app.name, 1).replacen("{}", &format!("{}", rest.len()), 1),
         [] => String::new(),
     }
 }
@@ -142,36 +143,54 @@ fn confirm(v: &ui::View, apps: Vec<(App, Signature)>) {
     let c = ui::theme::colors();
     let (app, signature) = &apps[0];
     let update = install::installed(app);
-    page(v, picture(app), &title(&apps), if update { "Replace the installed macOS app?" } else { "Install this macOS app?" });
+    page(v, picture(app), &title(&apps), t(if update { "Replace the installed macOS app?" } else { "Install this macOS app?" }));
     let row = |name: &str, value: &str, y| {
-        label(v, name, 24, y, 100, 13, c.text_secondary);
+        label(v, t(name), 24, y, 100, 13, c.text_secondary);
         label(v, value, 130, y, WIDTH - 154, 13, c.text);
     };
     let size = apps.iter().map(|a| a.0.size).sum::<u64>() / 100_000;
     row("Version", &app.version, 112);
     row("Size", &format!("{}.{} MB", size / 10, size % 10), 138);
-    row("Identifier", &app.id, 164);
-    row("Signed by", &install::signer(signature), 190);
-    let y = paragraph(v, "Install apps only from sources you trust.", 226, c.text_secondary);
-    paragraph(v, "MXE cannot show windows of macOS apps yet.", y, c.warning);
+    row("Made for", t(install::made_for(app)), 164);
+    row("Signed by", t(&install::signer(signature)), 190);
+    let y = paragraph(v, t("Install apps only from sources you trust."), 226, c.text_secondary);
+    paragraph(v, t("Not every macOS app works in anyOS yet."), y, c.text_secondary);
     anyos_std::println!("MXE_IMAGE_CONFIRM {}", app.id);
-    button(v, "Cancel", 1, false, |_| {
+    button(v, t("Cancel"), 1, false, |_| {
         anyos_std::println!("MXE_IMAGE_CANCEL");
         ui::quit();
     });
     let view = v.id();
-    button(v, if update { "Replace" } else { "Install" }, 0, true, move |_| {
+    button(v, t(if update { "Replace" } else { "Install" }), 0, true, move |_| {
         let v = ui::View::from_id(view);
-        page(&v, picture(&apps[0].0), &title(&apps), "Copying to Applications");
+        page(&v, picture(&apps[0].0), &title(&apps), t("Copying to Applications"));
         PROGRESS.begin(apps.iter().map(|a| a.0.size).sum());
         let bar = ui::ProgressBar::new(0);
         bar.set_position(24, 128);
         bar.set_size(WIDTH - 48, 8);
         v.add(&bar);
         BAR.store(bar.id(), Relaxed);
-        button(&v, "Cancel", 0, false, |_| PROGRESS.cancel());
+        button(&v, t("Cancel"), 0, false, |_| PROGRESS.cancel());
         STATE.store(BUSY, Release);
     });
+}
+
+/// Asks for the start and leaves as soon as the program runs or is refused.
+fn start(view: u32, app: &str) {
+    let v = ui::View::from_id(view);
+    let icon = ui::Icon::load(&format!("{}/Icon.ico", app), 128);
+    let name = app.rsplit('/').next().unwrap_or(app).trim_end_matches(".app");
+    page(&v, icon, name, t("Opening"));
+    match process::launch_app_async(app, "") {
+        Some(launch) => {
+            ui::set_timer(100, move || {
+                if launch.poll().is_some() {
+                    ui::quit();
+                }
+            });
+        }
+        None => ui::quit(),
+    }
 }
 
 /// Tells that an application started from the desktop has stopped.
@@ -179,12 +198,13 @@ pub fn stopped(bundle: &str, name: &str) {
     if !ui::init() {
         return;
     }
+    i18n::init();
     let c = ui::theme::colors();
     let (win, v) = open(name);
     let icon = ui::Icon::load(&format!("{}/Icon.ico", bundle), 128).or_else(|| symbol("alert-triangle", c.warning));
-    page(&v, icon, name, "The app has stopped with an error.");
-    paragraph(&v, "MXE cannot show windows of macOS apps yet.", 124, c.text);
-    button(&v, "Close", 0, true, |_| ui::quit());
+    page(&v, icon, name, t("The app has stopped with an error."));
+    paragraph(&v, t("Not every macOS app works in anyOS yet."), 124, c.text);
+    button(&v, t("Close"), 0, true, |_| ui::quit());
     win.on_close(|_| ui::quit());
     ui::run();
 }
@@ -205,8 +225,9 @@ pub fn show(path: &str) {
     if !ui::init() {
         return;
     }
-    let (win, v) = open("Install macOS App");
-    page(&v, symbol("shield-check", ui::theme::colors().accent), "Checking the disk image", "This can take a moment.");
+    i18n::init();
+    let (win, v) = open(t("Install macOS App"));
+    page(&v, symbol("shield-check", ui::theme::colors().accent), t("Checking the disk image"), t("This can take a moment."));
     unsafe { *core::ptr::addr_of_mut!(PATH) = path.into() };
     let mut thread = Thread::spawn_with_stack(worker, STACK, "mxe-install").ok();
     if thread.is_none() {
@@ -231,10 +252,16 @@ pub fn show(path: &str) {
         BAR.store(0, Relaxed);
         match news {
             Some(News::Checked(apps)) => confirm(&v, apps),
-            Some(News::Installed) => {
+            Some(News::Installed(apps)) => {
                 anyos_std::println!("MXE_IMAGE_SAVED");
-                page(&v, symbol("circle-check", ui::theme::colors().success), "Installed", "You find the app in Applications.");
-                button(&v, "Done", 0, true, |_| ui::quit());
+                page(&v, symbol("circle-check", ui::theme::colors().success), t("Installed"), t("You find the app in Applications."));
+                // One app can be opened from here, the usual way with its question for permission.
+                let single = apps.len() == 1;
+                button(&v, t("Done"), single as i32, !single, |_| ui::quit());
+                if let [app] = &apps[..] {
+                    let app = app.clone();
+                    button(&v, t("Open"), 0, true, move |_| start(view, &app));
+                }
             }
             Some(News::Failed(reason)) => failure(&v, &reason),
             None => {}

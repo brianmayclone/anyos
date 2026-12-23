@@ -134,16 +134,20 @@ pub fn signer(signature: &Signature) -> String {
     }
 }
 
-fn describe((app, signature): &(App, Signature)) {
-    println!("{} {}", app.name, app.version);
-    println!("  Identifier: {}", app.id);
-    println!("  Made for:   {}", match (app.intel, app.arm) {
+pub fn made_for(app: &App) -> &'static str {
+    match (app.intel, app.arm) {
         (true, true) => "Intel and Apple Silicon",
         (true, false) => "Intel",
         (false, true) if translator() => "Apple Silicon",
         (false, true) => "Apple Silicon only, cannot run on this system",
         _ => "an unknown processor, cannot run",
-    });
+    }
+}
+
+fn describe((app, signature): &(App, Signature)) {
+    println!("{} {}", app.name, app.version);
+    println!("  Identifier: {}", app.id);
+    println!("  Made for:   {}", made_for(app));
     println!("  Signed by:  {}", signer(signature));
     println!("  Size:       {} MB in {} files", app.size.div_ceil(1_000_000), app.files);
 }

@@ -43,8 +43,8 @@ def exercise(guest, socket):
         click(*PRIMARY)
         guest.wait(rb"MXE_IMAGE_SAVED", 90)
         guest.screenshot("installed")
-        click(*PRIMARY)
-        # What the installed application says as long as windows are missing.
+        click(*SECOND)
+        # What the installed application says if it cannot run.
         click(84, 120)  # closes the Finder, the terminal is below
         guest.screenshot("terminal")
         guest.enter("open /Applications/Rectangle.app")
