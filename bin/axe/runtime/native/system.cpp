@@ -487,9 +487,20 @@ static void *create(const char *library, const char *constructor, size_t size) {
   init(object);
   return (char *)object + sizeof(void *);  // The Binder part follows the interface part.
 }
-static std::recursive_mutex services_lock;
-static std::map<std::u16string, void *> &services() { static auto *m = new std::map<std::u16string, void *>; return *m; }
-static void *services_find(const std::u16string &name) { auto i = services().find(name); return i == services().end() ? nullptr : i->second; }
+// Never held while a service starts. Starting one takes locks of the media
+// libraries, and holders of those look up services as well.
+static std::mutex services_lock;
+static std::condition_variable services_changed;
+struct Service {
+  void *binder = nullptr;
+  pid_t starting = 0;  // The thread that does it.
+};
+static std::map<std::u16string, Service> &services() { static auto *m = new std::map<std::u16string, Service>; return *m; }
+static void *services_find(const std::u16string &name) {
+  std::lock_guard g(services_lock);
+  auto i = services().find(name);
+  return i == services().end() ? nullptr : i->second.binder;
+}
 static void publish(const char16_t *name, void *binder);
 // Android's own mixer runs in this process. Its driver writes to ALSA, which
 // anyOS connects to the mixer of the desktop.
@@ -542,20 +553,27 @@ static void *start_service(const std::u16string &name) {
   return nullptr;
 }
 static void publish(const char16_t *name, void *binder) {
-  std::lock_guard g(services_lock);
   if (binder) hold(binder);
-  services()[name] = binder;
+  std::lock_guard g(services_lock);
+  services()[name] = {binder, 0};
+  services_changed.notify_all();
 }
 static void lookup(void **out, const char16_t *name) {
-  std::lock_guard g(services_lock);
-  auto i = services().find(name);
-  if (i == services().end()) {
-    services()[name] = nullptr;
+  std::unique_lock g(services_lock);
+  auto [i, first] = services().try_emplace(name);
+  Service &service = i->second;  // Entries stay where they are.
+  if (first) {
+    service.starting = gettid();
+    g.unlock();
     void *binder = start_service(name);
-    i = services().find(name);
-    if (binder && i->second != binder) { publish(name, binder); i = services().find(name); }
+    if (binder && services_find(name) != binder) publish(name, binder);
+    g.lock();
+    service.starting = 0;
+    services_changed.notify_all();
   }
-  if ((*out = i->second)) hold(*out);
+  // A service that asks for itself while it starts gets nothing.
+  services_changed.wait(g, [&] { return !service.starting || service.starting == gettid(); });
+  if ((*out = service.binder)) hold(*out);
 }
 V int service_add(void *, const char16_t **name, void **binder, bool, int) __asm__("_ZN7android18ServiceManagerShim10addServiceERKNS_8String16ERKNS_2spINS_7IBinderEEEbi");
 int service_add(void *, const char16_t **name, void **binder, bool, int) { publish(*name, *binder); return 0; }
@@ -574,10 +592,11 @@ int surface_refresh(void *, int64_t *out) { *out = FRAME; return 0; }
 // Hardware services. The software codecs run in this process, too; Android's
 // own registration publishes them here.
 #include <vector>
+static std::recursive_mutex hardware_lock;
 static std::map<std::string, void *> &hardware() { static auto *m = new std::map<std::string, void *>; return *m; }
 V int hardware_register(void **base, const std::string &name) __asm__("_ZN7android8hardware7details25registerAsServiceInternalERKNS_2spINS_4hidl4base4V1_05IBaseEEERKNSt3__112basic_stringIcNSA_11char_traitsIcEENSA_9allocatorIcEEEE");
 int hardware_register(void **base, const std::string &name) {
-  std::lock_guard g(services_lock);
+  std::lock_guard g(hardware_lock);
   hold(*base);
   hardware()[name] = *base;
   return 0;
@@ -586,7 +605,7 @@ V void **hardware_get(void **out, const std::string &type, const std::string &na
     __asm__("_ZN7android8hardware7details21getRawServiceInternalERKNSt3__112basic_stringIcNS2_11char_traitsIcEENS2_9allocatorIcEEEESA_bb");
 void **hardware_get(void **out, const std::string &type, const std::string &name, bool, bool) {
   *out = nullptr;
-  std::lock_guard g(services_lock);
+  std::lock_guard g(hardware_lock);
   if (type == "android.hardware.audio@7.1::IDevicesFactory") {
     static void *factory = [] {
       // Apps have no search path for the libraries of a driver. Loaded ones are found by name.
