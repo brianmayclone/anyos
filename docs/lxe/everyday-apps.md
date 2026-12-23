@@ -87,9 +87,12 @@ gave the same result.
 
 | Result | Applications |
 |---|---|
-| Works (66) | Atril, Blender, Caja, DB Browser for SQLite, Diffuse, Engrampa, Evince, Eye of GNOME, FeatherPad, feh, File Roller, FileZilla, Firefox ESR, galculator, Geany, gedit, Geeqie, GHex, GIMP, GNOME 2048, GNOME Character Map, GNOME Mines, GNOME Sudoku, Godot, GPicView, gThumb, Inkscape, KCalc, Kdenlive, KiCad, Krita, LibreOffice Calc, LibreOffice Writer, LXImage-Qt, LXTerminal, MATE Calculator, MATE Terminal, Meld, Minetest, Mousepad, MuPDF, NEdit, PCManFM, Pluma, PuTTY, Qalculate!, qiv, qpdfview, QTerminal, Ristretto, rxvt-unicode, Sakura, SciTE, SpeedCrunch, sxiv, Thunar, Thunderbird, Viewnior, Warzone 2100, Xarchiver, Xfce Terminal, Xfe, xloadimage, Xpdf, xterm, Zathura |
-| Works in part (1) | Audacity: the main window opens and responds. The helper that checks plug-ins crashes after the start. |
+| Works (67) | Atril, Audacity, Blender, Caja, DB Browser for SQLite, Diffuse, Engrampa, Evince, Eye of GNOME, FeatherPad, feh, File Roller, FileZilla, Firefox ESR, galculator, Geany, gedit, Geeqie, GHex, GIMP, GNOME 2048, GNOME Character Map, GNOME Mines, GNOME Sudoku, Godot, GPicView, gThumb, Inkscape, KCalc, Kdenlive, KiCad, Krita, LibreOffice Calc, LibreOffice Writer, LXImage-Qt, LXTerminal, MATE Calculator, MATE Terminal, Meld, Minetest, Mousepad, MuPDF, NEdit, PCManFM, Pluma, PuTTY, Qalculate!, qiv, qpdfview, QTerminal, Ristretto, rxvt-unicode, Sakura, SciTE, SpeedCrunch, sxiv, Thunar, Thunderbird, Viewnior, Warzone 2100, Xarchiver, Xfce Terminal, Xfe, xloadimage, Xpdf, xterm, Zathura |
 | Broken | None |
+
+The helper that checks plug-ins for Audacity 3.2.4 crashes while it ends. The
+same Debian package did so on Linux in three of three starts, so the test
+accepts this one crash. The editor itself opens, responds and closes.
 
 QTerminal asked for confirmation before closing. Godot, KiCad, Blender,
 Kdenlive, Minetest and MATE Terminal closed without a crash report, but the

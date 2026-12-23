@@ -263,7 +263,8 @@ See [tested versions, disk requirements and launch limitations](vendor-desktops.
 The x86-64 Debian Bookworm package uses the same desktop path as other
 applications. The first launch scans plug-ins and opens the welcome dialog.
 The main editor can open, play, cut and export PCM WAV audio. The plug-in
-helper can fault during teardown even when the editor runs and exits cleanly.
+helper of version 3.2.4 faults while it ends, even when the editor runs and
+exits cleanly. The same package does so on Linux.
 [Issue #11](https://github.com/brianmayclone/anyos/issues/11) tracks the
 remaining work.
 
