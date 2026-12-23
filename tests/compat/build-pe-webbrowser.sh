@@ -12,7 +12,7 @@ library() {
 }
 library kernel32 ExitProcess Sleep
 library ole32 CoInitialize CoUninitialize CoCreateInstance
-library oleaut32 SysAllocString SysFreeString SysStringLen
+library oleaut32 SysAllocString SysFreeString SysStringLen SafeArrayCreateVector SafeArrayPutElement SafeArrayDestroy
 library user32 PeekMessageW DispatchMessageW
 clang --target=x86_64-pc-windows-msvc -Os -ffreestanding -fno-builtin -fno-stack-protector \
     -Wall -Wextra -Werror -c "$(dirname "$0")/windows_webbrowser.c" -o "$work/test.obj"

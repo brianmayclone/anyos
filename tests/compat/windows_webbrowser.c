@@ -19,6 +19,9 @@ API void Sleep(U);
 API W *SysAllocString(const W *);
 API void SysFreeString(W *);
 API U SysStringLen(const W *);
+API void *SafeArrayCreateVector(W, int, U);
+API U SafeArrayPutElement(void *, const int *, const void *);
+API U SafeArrayDestroy(void *);
 #define CALL(o, slot, ...) ((U (*)(void *, ##__VA_ARGS__))(*(void ***)(o))[slot])
 
 static int seen[64], count, references = 1;
@@ -71,12 +74,33 @@ void mainCRTStartup(void) {
     W *address = SysAllocString(L"about:blank"), *text = 0;
     int state = 0;
     if (CALL(b, 11, W *, void *, void *, void *, void *)(b, address, 0, 0, 0, 0)) ExitProcess(4);
+    void *early = 0; // a blank page has its document at once
+    if (CALL(b, 18, void **)(b, &early) || !early) ExitProcess(19);
     if (!wait_for(259)) ExitProcess(5);
     if (count != 3 || seen[0] != 250 || seen[1] != 252) ExitProcess(6);
     if (CALL(b, 56, int *)(b, &state) || state != 4) ExitProcess(7);
     if (CALL(b, 30, W **)(b, &text) || SysStringLen(text) != 11 || text[6] != 'b') ExitProcess(8);
     SysFreeString(text);
     SysFreeString(address);
+
+    // The page's document takes markup and gives back its title.
+    static const U document2[4] = {0x332c4425, 0x11d026cb, 0xc00083b4, 0x1901d94f};
+    void *page = 0, *document = 0, *values = SafeArrayCreateVector(12, 0, 1);
+    const int first = 0;
+    Variant markup = {.type = 8};
+    markup.p = SysAllocString(L"<html><title>Wait</title><body><p>Please &amp; wait</p></body></html>");
+    if (CALL(b, 18, void **)(b, &page) || page != early || CALL(page, 0, const void *, void **)(page, document2, &document)) ExitProcess(20);
+    if (!values || SafeArrayPutElement(values, &first, &markup)) ExitProcess(21);
+    if (CALL(document, 59, void *)(document, values) || CALL(document, 62)(document)) ExitProcess(22);
+    if (CALL(document, 17, W **)(document, &text) || SysStringLen(text) != 4 || text[0] != 'W') ExitProcess(23);
+    SysFreeString(text);
+    if (CALL(document, 22, W **)(document, &text) || SysStringLen(text) != 8) ExitProcess(24);
+    SysFreeString(text);
+    if (CALL(b, 29, W **)(b, &text) || SysStringLen(text) != 4) ExitProcess(25);
+    SysFreeString(text);
+    SysFreeString(markup.p);
+    SafeArrayDestroy(values);
+    CALL(document, 2)(document);
 
     // An address without a handler is reported, it does not fail the caller.
     count = 0;
@@ -102,6 +126,8 @@ void mainCRTStartup(void) {
     CALL(point, 2)(point);
     CALL(list, 2)(list);
     if (CALL(b, 2)(b)) ExitProcess(17);
+    // The old document outlives its page and the control.
+    if (CALL(page, 2)(page) != 1 || CALL(early, 2)(early)) ExitProcess(26);
     CoUninitialize();
     ExitProcess(0);
 }

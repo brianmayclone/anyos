@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The WebBrowser control (Shell.Explorer.2) for PE32+: an OLE control with the
-// interfaces, the states and the events programs rely on. It shows blank pages
-// itself. Other addresses end in NavigateError and a short notice.
+// interfaces, the states and the events programs rely on. It shows blank pages and the text of a document that the program writes. Other addresses end in
+// NavigateError and a short notice.
 #include "dispatcher.h"
 #include "automation.h"
 typedef uint8_t u8;
@@ -86,7 +86,10 @@ enum { AS_BROWSER, AS_OBJECT, AS_INPLACE, AS_ACTIVE, AS_CONTROL, AS_COMMAND, AS_
 enum { POINT_COUNT = 3, SINKS = 8, HISTORY = 32 };
 enum { LOADING = 1, INTERACTIVE = 3, COMPLETE = 4 };
 enum { ARRIVE = 0x400 + 11 };
-typedef struct Browser {
+typedef struct Browser Browser;
+static int put(u16 **slot, const u16 *text);
+#include "web_document.h"
+struct Browser {
     const void *const *table[INTERFACES]; // one identity, one table pointer for each interface
     int references, state, busy, closing;
     void *site, *place, *frame, *document_frame;
@@ -101,7 +104,8 @@ typedef struct Browser {
         menu_bar;
     int tool_bar;
     u32 safety;
-} Browser;
+    Document *document; // of the page shown
+};
 #define OWNER(self, as) ((Browser *)((u8 *)(self) - sizeof(void *) * (as)))
 #define FACE(b, as) ((void *)&(b)->table[as])
 
@@ -156,6 +160,23 @@ static void command_state(Browser *b, int command, int enabled) {
     fire(b, 105, args, 2);
 }
 
+// ---- the document ----
+static void forget_document(Browser *b) {
+    Document *d = b->document;
+    b->document = NULL;
+    if (d) d->owner = NULL, document_release(d);
+}
+static const u16 *document_address(const Document *d) { return d->owner ? d->owner->url : L"about:blank"; }
+static void document_shown(Document *d) {
+    Browser *b = d->owner;
+    if (!b) return;
+    if (d->title && length(d->title) && put(&b->title, d->title)) {
+        Variant title = text_value(b->title);
+        fire(b, 113, &title, 1); // TitleChange
+    }
+    if (b->window) InvalidateRect(b->window, NULL, 1);
+}
+
 // ---- navigation ----
 // Says which kind of address was refused. The rest of it may be private.
 static void report_address(const u16 *url) {
@@ -189,7 +210,12 @@ static u32 navigate(Browser *b, const u16 *address, const Variant *flags, const 
         SysFreeString(b->url);
         b->url = url;
         b->error = can_show(url);
-        if (b->error) report_address(url);
+        if (b->error) {
+            report_address(url);
+        } else { // programs write to a blank page before its events arrive
+            forget_document(b);
+            b->document = document_create(b);
+        }
         if (entry < 0) {
             // A new address replaces everything that was ahead of the old one.
             while (b->entries > b->entry + 1) SysFreeString(b->history[--b->entries]), b->history[b->entries] = NULL;
@@ -224,7 +250,11 @@ static void arrive(Browser *b, u32 generation) {
                            by_reference(&place), self_value(b)};
         fire(b, 271, args, 5); // NavigateError
     }
-    put(&b->title, b->error ? L"" : b->url);
+    if (b->error || !b->document || !b->document->title) put(&b->title, b->error ? L"" : b->url);
+    if (b->error) {
+        forget_document(b);
+        b->document = document_create(b);
+    }
     command_state(b, 1, b->entry + 1 < b->entries);
     command_state(b, 2, b->entry > 0);
     fire(b, 252, refs, 2); // NavigateComplete2
@@ -262,7 +292,15 @@ static void paint(Browser *b, Hwnd h) {
     uintptr_t dc = BeginPaint(h, ps);
     if (dc && GetClientRect(h, &r)) {
         FillRect(dc, &r, GetSysColorBrush(5));
-        if (b && b->error && !b->busy) {
+        const Document *d = b ? b->document : NULL;
+        if (d && d->touched && d->text) {
+            uintptr_t old = SelectObject(dc, GetStockObject(17));
+            Rect inner = {r.left + 10, r.top + 10, r.right - 10, r.bottom - 10};
+            SetBkMode(dc, 1);
+            SetTextColor(dc, 0);
+            DrawTextW(dc, d->text, -1, &inner, 0x810); // word breaks, no prefix characters
+            SelectObject(dc, old);
+        } else if (b && b->error && !b->busy) {
             uintptr_t old = SelectObject(dc, GetStockObject(17));
             SetBkMode(dc, 1);
             SetTextColor(dc, 0x606060);
@@ -398,6 +436,7 @@ static u32 browser_release(Browser *b) {
     b->references = 1; // callbacks during the end may take and return references
     close_browser(b);
     if (b->helper) DestroyWindow(b->helper);
+    forget_document(b);
     SysFreeString(b->url), SysFreeString(b->title), SysFreeString(b->status);
     while (b->entries) SysFreeString(b->history[--b->entries]);
     free(b);
@@ -461,11 +500,11 @@ static u32 get_container(void *s, void **out) {
     return *out ? 0 : 1;
 }
 static u32 get_parent(void *s, void **out) { return get_container(s, out) ? get_self(s, out) : 0; }
-static u32 get_document(void *s, void **out) { // no object model of the page
-    (void)s;
+static u32 get_document(void *s, void **out) { // none before the first navigation
+    B;
     if (!out) return POINTER;
     *out = NULL;
-    return 1;
+    return b->document ? document_query(b->document, id_dispatch, out) : 1;
 }
 static u32 get_true(void *s, int16_t *out) { return (void)s, out ? (*out = -1, 0) : (u32)POINTER; }
 static u32 get_type_name(void *s, u16 **out) { return (void)s, give_text(out, L""); }
