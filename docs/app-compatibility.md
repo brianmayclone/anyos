@@ -155,7 +155,7 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 | [Steam](https://github.com/brianmayclone/anyos/issues/1175) | Windows · WXE | ✓ | ✗ | Setup completed. SteamWebHelper exits and the client window stays empty. |
 | [SumatraPDF 3.6.1](../tests/compat/windows_pdf.py) | Windows · WXE | ? | ✓ | Rendered two pages and navigated with the keyboard. Toolbar drawing remains incomplete. |
 | [SuperTuxKart 1.5](https://github.com/brianmayclone/anyos/issues/1512) | Windows · WXE | ? | ✗ | The same exception handling problem as Minetest stops startup. |
-| [Visual Studio Community 2026](https://github.com/brianmayclone/anyos/issues/570) | Windows · WXE | ✗ | ✗ | The .NET Framework prerequisite reached a [PE32 allocation failure](https://github.com/brianmayclone/anyos/issues/715). |
+| [Visual Studio Community 2026](https://github.com/brianmayclone/anyos/issues/570) | Windows · WXE | ✗ | ✗ | The bootstrapper opens and stops with its request for .NET Framework 4.7.2 or later, which anyOS does not include. |
 | [VLC 3.0.24](https://github.com/brianmayclone/anyos/issues/1956) | Windows · WXE | ? | ✗ | The Windows player stopped during startup before a local clip could be opened. |
 | [WinMerge 2.16.60.2](https://github.com/brianmayclone/anyos/issues/761) | Windows · WXE | ? | ✗ | OLE type library loading blocks a file comparison. |
 | [X-Plane 12 demo](https://github.com/brianmayclone/anyos/issues/1461) | Windows · WXE | ✓ | ✓ | Reached the SR22 cockpit and opened settings. Ten readings averaged 11 FPS at 1600 × 900 on a guest with [additional Vulkan drivers](https://github.com/brianmayclone/anyos/issues/1514) and an RTX 5090 host. Audio failed to initialize. A full flight remains unverified. |
