@@ -15,7 +15,7 @@
 @interface NSView () {
 @public
   NSRect _frame, _bounds; NSView *_superview; NSWindow *_window; NSMutableArray *_subviews; NSString *_toolTip, *_identifier; NSInteger _tag; NSAutoresizingMaskOptions _mask; NSView *_nextKey;
-  BOOL _hidden, _autoresizes, _dirty, _needsLayout, _wantsLayer, _translates, _posts, _customBounds; uint32_t _number, _canvas; Surface _surface; id _drawable; NSMutableArray *_rules; float _hug[2], _resist[2]; int _index; BOOL _unsettled, _outdated, _island; NSMenu *_context; CALayer *_layer; // `_number` is the control of the desktop, `_canvas` what the view draws
+  BOOL _hidden, _empty, _autoresizes, _dirty, _needsLayout, _wantsLayer, _translates, _posts, _customBounds; uint32_t _number, _canvas; Surface _surface; id _drawable; NSMutableArray *_rules; float _hug[2], _resist[2]; int _index; BOOL _unsettled, _outdated, _island; NSMenu *_context; CALayer *_layer; // `_number` is the control of the desktop, `_canvas` what the view draws
 }
 // The control of libanyui that shows this view, and the text to begin with.
 - (int)_kind;

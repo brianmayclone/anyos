@@ -46,5 +46,7 @@ with tempfile.TemporaryDirectory() as folder:
                              "--run", "mxe run /Applications/VLC.app/Contents/MacOS/VLC /Users/Shared/clip.mp4 &", steps],
                             env={**os.environ, "ANYOS_VM_PREVIEW_LABEL": "MXE/VLC"}).returncode
     if not status:
+        if os.environ.get("SOUND"):
+            Path(os.environ["SOUND"]).write_bytes(sound.read_bytes())
         heard(sound)
     raise SystemExit(status)

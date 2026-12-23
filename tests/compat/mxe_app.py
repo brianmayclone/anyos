@@ -29,6 +29,7 @@ cli.add_argument("--root-arm64", type=Path, help="the same for ARM64, then the A
 cli.add_argument("--app", type=Path, help="application folder")
 cli.add_argument("--file", action="append", default=[], help="SOURCE=TARGET, one more file for the guest")
 cli.add_argument("--run", help="command line; otherwise the program of --app")
+cli.add_argument("--cpus", type=int, default=2)
 cli.add_argument("--online", action="store_true")
 cli.add_argument("--audio-capture", type=Path, help="WAV file for the sound of the guest")
 cli.add_argument("--netdev", help="an isolated network of the test, as QEMU takes it")
@@ -51,7 +52,7 @@ if args.kernel:
     subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
     inject_esp_kernel(base / DISK, disk, flat)
 q = str(args.output / "q")
-with boot(args, disk, fresh=True, qmp=q, cpus=2, online=args.online, standard_user=True) as guest:
+with boot(args, disk, fresh=True, qmp=q, cpus=args.cpus, online=args.online, standard_user=True) as guest:
     if app or args.run:
         guest.open_terminal()
         if args.root_arm64:

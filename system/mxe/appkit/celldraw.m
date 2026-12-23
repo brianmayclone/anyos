@@ -61,6 +61,7 @@ static int look(NSCell *c) { return ([c isHighlighted] ? LOOK_PRESSED : 0) | ([c
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _least = [c decodeDoubleForKey:@"NSMinValue"]; _most = [c containsValueForKey:@"NSMaxValue"] ? [c decodeDoubleForKey:@"NSMaxValue"] : 1; if ([c containsValueForKey:@"NSValue"]) [self setDoubleValue:[c decodeDoubleForKey:@"NSValue"]]; } return self; }
 - (id)init { if ((self = [super init])) _most = 1; return self; }
 - (NSSlider *)_slider { NSControl *o = [self _owner]; return [o isKindOfClass:[NSSlider class]] ? (NSSlider *)o : nil; }
+- (id)objectValue { NSSlider *s = [self _slider]; return s ? [s objectValue] : [super objectValue]; } - (void)setObjectValue:(id)v { NSSlider *s = [self _slider]; if (s) [s setObjectValue:v]; else [super setObjectValue:v]; }
 - (double)minValue { NSSlider *s = [self _slider]; return s ? [s minValue] : _least; } - (void)setMinValue:(double)v { _least = v; [[self _slider] setMinValue:v]; } - (double)maxValue { NSSlider *s = [self _slider]; return s ? [s maxValue] : _most; } - (void)setMaxValue:(double)v { _most = v; [[self _slider] setMaxValue:v]; }
 - (BOOL)isVertical { NSSlider *s = [self _slider]; NSSize z = [s bounds].size; return s ? z.height > z.width : _upright; } - (void)setVertical:(BOOL)y { _upright = y; }
 - (double)_share { NSSlider *s = [self _slider]; double a = [self minValue], b = [self maxValue], v = s ? [s doubleValue] : [[self objectValue] doubleValue]; return b > a ? fmax(0, fmin(1, (v - a) / (b - a))) : 0; }

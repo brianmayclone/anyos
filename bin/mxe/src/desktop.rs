@@ -708,8 +708,8 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
         message::MODAL => {
             // The owner gets no input until this window is gone.
             let owner = word(data, 0)?;
-            if owner != id {
-                p.window.set_modal(&pane(owner)?.window);
+            if let Some(o) = pane(owner).filter(|_| owner != id) {
+                p.window.set_modal(&o.window);
             }
         }
         message::LIMITS => {

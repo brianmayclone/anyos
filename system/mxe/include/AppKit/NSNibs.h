@@ -50,6 +50,10 @@ typedef NSString *NSNibName;
 @interface NSCell : NSObject <NSCoding, NSCopying>
 @property (assign, nullable) NSView *controlView;
 @property (strong, nullable) id objectValue, representedObject;
+@property double doubleValue;
+@property float floatValue;
+@property NSInteger integerValue;
+@property int intValue;
 @property (copy, nullable) NSString *title, *stringValue;
 @property (strong, nullable) NSFont *font;
 @property (strong, nullable) NSMenu *menu;
