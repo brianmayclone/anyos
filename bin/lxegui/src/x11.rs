@@ -371,13 +371,20 @@ impl Display {
         canvas.set_size(lw, lh);
         canvas.clear(surface.bg);
         win.add(&canvas);
+        // Releasing AltGr looks like the release of the other Alt key.
+        let level3 = Rc::new(Cell::new(false));
         let keys = |events: Events, kind| {
+            let level3 = level3.clone();
             move |key: &ui::KeyEvent| {
                 let mapped = keycode(key)
-                    .map(|code| (code, key.modifiers & 1 != 0))
-                    .or_else(|| protocol::ascii_key(key.char_code));
-                if let Some((code, shift)) = mapped {
-                    let state = u16::from(shift) | ((key.modifiers as u16 & 6) << 1);
+                    .map(|code| {
+                        let right = code == 64 && (key.modifiers & 16 != 0 || (kind == 3 && level3.get()));
+                        if right { level3.set(kind == 2); }
+                        (if right { protocol::LEVEL3 } else { code }, key.modifiers as u16 & 1)
+                    })
+                    .or_else(|| protocol::character_key(key.char_code));
+                if let Some((code, level)) = mapped {
+                    let state = level | ((key.modifiers as u16 & 6) << 1);
                     let mask = protocol::modifier_mask(code);
                     // The X11 event describes state before this transition.
                     let before = if kind == 2 {

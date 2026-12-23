@@ -176,8 +176,13 @@ requiring a full GNOME desktop.
 Each LXE display exposes a keyboard and a pointer through core X11 and
 a subset of XInput 2.0. GTK 4 clients can query the device pair and select
 key, button, motion and focus events. The bridge keeps input private to
-the application display. It does not expose host-wide input, touch devices
-or a complete XKB keymap. Visible pointers use the native cursor artwork.
+the application display. It does not expose host-wide input or touch
+devices. Visible pointers use the native cursor artwork.
+
+The desktop applies the keyboard layout. Programs see one fixed keymap,
+through the core requests and XKB alike. Its third and fourth levels hold
+the other characters of the desktop's layouts, such as umlauts and the euro
+sign. AltGr is the key that selects the third level.
 
 Older GDK builds can read an uninitialized modifier table on their first
 XI2 key press without XKB. LXE therefore sets `GDK_CORE_DEVICE_EVENTS=1`

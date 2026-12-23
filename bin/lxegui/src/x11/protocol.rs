@@ -1008,7 +1008,7 @@ impl State {
     }
 
     pub(super) fn modifiers(&self) -> u16 {
-        [50u8, 62, 37, 105, 64, 108].into_iter()
+        [50u8, 62, 37, 105, 64, 108, LEVEL3].into_iter()
             .filter(|&key| self.keys[(key / 8) as usize] & (1 << (key % 8)) != 0)
             .fold(0, |mask, key| mask | modifier_mask(key))
     }
@@ -1738,12 +1738,14 @@ impl State {
                 Ok(Some(out))
             }
             101 if b.len() == 8 => {
-                let mut out = reply(seq, 8 * b[5] as usize);
-                out[1] = 2;
+                // Two groups of two symbols, then the third and fourth level.
+                let mut out = reply(seq, 24 * b[5] as usize);
+                out[1] = 6;
                 for i in 0..b[5] as usize {
-                    let (plain, shift) = keysyms(b[4] as usize + i);
-                    put32(&mut out, 32 + 8 * i, plain);
-                    put32(&mut out, 36 + 8 * i, shift);
+                    let [a, b, c, d] = keysyms(b[4] as usize + i);
+                    for (j, sym) in [a, b, a, b, c, d].into_iter().enumerate() {
+                        put32(&mut out, 32 + 24 * i + 4 * j, sym);
+                    }
                 }
                 Ok(Some(out))
             }
@@ -1775,6 +1777,7 @@ impl State {
                 let mut out = reply(seq, 16);
                 out[1] = 2;
                 out[32..40].copy_from_slice(&[50, 62, 66, 0, 37, 105, 64, 108]);
+                out[46] = LEVEL3;
                 Ok(Some(out))
             }
             _ => Err("invalid X11 property or key request"),
@@ -1789,9 +1792,42 @@ const ASCII_KEYS: &[(usize, &[u8], &[u8])] = &[
     (51, b"\\zxcvbnm,./", b"|ZXCVBNM<>?"),
 ];
 
-// anyUI supplies the character after applying the desktop layout. Translate
-// it back through the same keymap returned by GetKeyboardMapping.
-pub(super) fn ascii_key(ch: u32) -> Option<(u8, bool)> {
+/// The key that selects the third level, AltGr on most keyboards.
+pub(super) const LEVEL3: u8 = 92;
+/// Other characters of the desktop's keyboard layouts besides Latin-1 letters.
+const EXTRA: [(u32, u32); 15] = [
+    (0x105, 0x104), (0x107, 0x106), (0x119, 0x118), (0x142, 0x141),
+    (0x144, 0x143), (0x15b, 0x15a), (0x17a, 0x179), (0x17c, 0x17b),
+    (0x20ac, 0xa2), (0xa7, 0xa3), (0xb0, 0xa6), (0xb2, 0xa8),
+    (0xb3, 0xb4), (0xb5, 0xa1), (0xbf, 0xab),
+];
+
+/// Characters on the third and fourth level of a character key.
+fn extra(slot: usize) -> (u32, u32) {
+    match slot {
+        31 => (0xdf, 0xff),
+        0..=30 => (0xe0 + slot as u32, 0xc0 + slot as u32),
+        _ => EXTRA[slot - 32],
+    }
+}
+
+/// Key code and modifiers that produce a character. anyUI supplies it after
+/// applying the desktop layout. Translate it back through the same keymap
+/// returned by GetKeyboardMapping.
+pub(super) fn character_key(ch: u32) -> Option<(u8, u16)> {
+    if let Some((code, shift)) = ascii_key(ch) {
+        return Some((code, shift as u16));
+    }
+    if ch < 0xa0 { return None; }
+    let codes = ASCII_KEYS.iter().flat_map(|&(base, keys, _)| base..base + keys.len());
+    codes.enumerate().find_map(|(slot, code)| {
+        let (plain, shifted) = extra(slot);
+        let state = if ch == plain { 0x80 } else if ch == shifted { 0x81 } else { return None };
+        Some((code as u8, state))
+    })
+}
+
+fn ascii_key(ch: u32) -> Option<(u8, bool)> {
     let ch = u8::try_from(ch).ok()?;
     for &(base, plain, shifted) in ASCII_KEYS {
         for (keys, shift) in [(plain, false), (shifted, true)] {
@@ -1808,15 +1844,23 @@ pub(super) fn modifier_mask(code: u8) -> u16 {
         50 | 62 => 1,
         37 | 105 => 4,
         64 | 108 => 8,
+        LEVEL3 => 0x80,
         _ => 0,
     }
 }
 
-fn keysyms(code: usize) -> (u32, u32) {
+/// Symbols of the four levels, 0 where a key has none.
+fn keysyms(code: usize) -> [u32; 4] {
+    let mut slot = 0;
     for &(base, lo, hi) in ASCII_KEYS {
         if (base..base + lo.len()).contains(&code) {
-            return (lo[code - base] as u32, hi[code - base] as u32);
+            let i = code - base;
+            let (third, fourth) = extra(slot + i);
+            // Characters above Latin-1 have a symbol of their own range.
+            let symbol = |ch| match ch { 0x20ac => ch, 0x100.. => 0x0100_0000 | ch, _ => ch };
+            return [lo[i] as u32, hi[i] as u32, symbol(third), symbol(fourth)];
         }
+        slot += lo.len();
     }
     let sym = match code {
         9 => 0xff1b,
@@ -1830,6 +1874,7 @@ fn keysyms(code: usize) -> (u32, u32) {
         65 => 32,
         66 => 0xffe5,
         67..=76 => 0xffbe + (code as u32 - 67),
+        92 => 0xfe03,
         95 => 0xffc8,
         96 => 0xffc9,
         105 => 0xffe4,
@@ -1845,7 +1890,7 @@ fn keysyms(code: usize) -> (u32, u32) {
         119 => 0xffff,
         _ => 0,
     };
-    (sym, 0)
+    [sym, 0, 0, 0]
 }
 
 /// Borderless, managed X11 windows bypass the compositor's decorated

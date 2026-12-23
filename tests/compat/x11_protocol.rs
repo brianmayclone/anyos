@@ -328,11 +328,11 @@ fn truecolor_and_keyboard_mapping() {
     k[4] = 8;
     k[5] = 248;
     let mapping = reply(&mut s, &k);
-    assert_eq!(mapping[1], 2);
-    assert_eq!(id(&mapping, 32 + 8 * (57 - 8)), b'n' as u32);
-    assert_eq!(id(&mapping, 36 + 8 * (57 - 8)), b'N' as u32);
+    assert_eq!(mapping[1], 6);
+    assert_eq!(id(&mapping, 32 + 24 * (57 - 8)), b'n' as u32);
+    assert_eq!(id(&mapping, 36 + 24 * (57 - 8)), b'N' as u32);
     for (key, sym) in [(110, 0xff50), (112, 0xff55), (115, 0xff57), (117, 0xff56)] {
-        assert_eq!(id(&mapping, 32 + 8 * (key - 8)), sym);
+        assert_eq!(id(&mapping, 32 + 24 * (key - 8)), sym);
     }
 }
 fn window(xid: u32, parent: u32, w: u16, h: u16) -> Vec<u8> {
@@ -1602,18 +1602,23 @@ fn bell_checks_length_and_signed_percentage_without_closing_the_connection() {
 }
 
 #[test]
-fn ascii_roundtrips_through_the_advertised_keymap() {
+fn characters_roundtrip_through_the_advertised_keymap() {
     let mut s = State::default();
     let mut keys = req(101, 0, 8);
     keys[4] = 8;
     keys[5] = 112;
     let map = reply(&mut s, &keys);
-    for ch in b'!'..=b'~' {
-        let (key, shift) = protocol::ascii_key(ch as u32).unwrap();
-        let pos = 32 + 8 * (key as usize - 8) + 4 * usize::from(shift);
-        assert_eq!(id(&map, pos), ch as u32);
+    // Every character that a keyboard layout of the desktop can produce.
+    let typed = "äöüÄÖÜß€§°²³µ´¨£¢¦éèàçùóÓąĄćĆęĘłŁńŃśŚźŹżŻ";
+    let mut seen = std::collections::HashSet::new();
+    for ch in (b'!'..=b'~').map(char::from).chain(typed.chars()) {
+        let (key, state) = protocol::character_key(ch as u32).unwrap();
+        assert!(seen.insert((key, state)), "{ch}");
+        let column = [0, 1, 4, 5][usize::from(state & 1) + 2 * usize::from(state >> 7)];
+        let sym = id(&map, 32 + 24 * (key as usize - 8) + 4 * column);
+        assert_eq!(sym, match ch { '\u{100}'..='\u{1ff}' => 0x100_0000 | ch as u32, _ => ch as u32 });
     }
-    assert!(protocol::ascii_key(0x20ac).is_none());
+    assert!(protocol::character_key('ж' as u32).is_none());
 }
 
 #[test]
@@ -3056,10 +3061,10 @@ fn xkb_describes_the_core_keymap_and_reports_modifiers_before_keys() {
     // Symbols of the key A only, then its modifier map entry for Shift.
     let map = ask(&mut state, 8, 28, &[(8, 2 | 4), (12, 38 | 1 << 8), (22, 50 | 1 << 8)]).unwrap();
     assert_eq!(map.len(), 32 + 4 * id(&map, 4) as usize);
-    assert_eq!((word(&map, 18), map[33]), (2, 1));
-    assert_eq!(&map[40..48], &[2, 0, 0, 0, 1, 2, 2, 0]);
+    assert_eq!((word(&map, 18), map[33]), (4, 1));
+    assert_eq!(&map[40..48], &[4, 0, 0, 0, 1, 4, 4, 0]);
     assert_eq!((id(&map, 48), id(&map, 52)), (0x61, 0x41));
-    assert_eq!(&map[56..58], &[50, 1]);
+    assert_eq!(&map[64..66], &[50, 1]);
     // A range past the last key, a missing device and a short request.
     assert_eq!(ask(&mut state, 8, 28, &[(8, 2), (12, 250 | 9 << 8)]).unwrap()[..2], [0, 2]);
     assert_eq!(ask(&mut state, 4, 8, &[(4, 77)]).unwrap()[1], protocol::xkb::ERROR);

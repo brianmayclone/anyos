@@ -16,10 +16,11 @@ const LAST: usize = 255;
 /// Virtual modifiers and the real ones that they stand for.
 const VIRTUAL: [(&[u8], u8); 1] = [(b"Alt", 8)];
 /// Name, modifiers and number of levels of the types that every map has.
-const TYPES: [(&[u8], u8, usize); 4] = [
+const TYPES: [(&[u8], u8, usize); 5] = [
     (b"ONE_LEVEL", 0, 1), (b"TWO_LEVEL", 1, 2), (b"ALPHABETIC", 3, 2), (b"KEYPAD", 1, 2),
+    (b"FOUR_LEVEL", 0x81, 4),
 ];
-const MODIFIERS: [(u8, u8); 7] = [(37, 4), (50, 1), (62, 1), (64, 8), (66, 2), (105, 4), (108, 8)];
+const MODIFIERS: [(u8, u8); 8] = [(37, 4), (50, 1), (62, 1), (64, 8), (66, 2), (92, 0x80), (105, 4), (108, 8)];
 
 #[derive(Default)]
 pub(crate) struct Client {
@@ -33,12 +34,9 @@ pub(crate) struct Client {
 /// Type of a key and its symbols, one for each level.
 fn key(code: usize) -> (u8, Vec<u32>) {
     match keysyms(code) {
-        (0, _) => (0, Vec::new()),
-        (sym, 0) => (0, [sym].to_vec()),
-        (lo, hi) => {
-            let letter = u8::try_from(lo).is_ok_and(|c| c.is_ascii_lowercase());
-            (if letter { 2 } else { 1 }, [lo, hi].to_vec())
-        }
+        [0, ..] => (0, Vec::new()),
+        [sym, 0, ..] => (0, [sym].to_vec()),
+        all => (4, all.to_vec()),
     }
 }
 
@@ -62,6 +60,7 @@ fn key_name(code: usize) -> [u8; 4] {
         65 => *b"SPCE",
         66 => *b"CAPS",
         67..=76 => [b'F', b'K', b'0' + ((code - 66) / 10) as u8, b'0' + ((code - 66) % 10) as u8],
+        92 => *b"LVL3",
         95 => *b"FK11",
         96 => *b"FK12",
         105 => *b"RCTL",
@@ -128,10 +127,15 @@ fn get_map(seq: u16, b: &[u8]) -> Option<Vec<u8>> {
     out[35] = vmodmap.1 as u8;
     put16(&mut out, 38, vmods);
     for (_, mask, levels) in &TYPES[types.0..types.0 + types.1] {
-        let entries: &[u8] = match mask { 0 => &[], 3 => &[1, 2], _ => &[1] };
+        let entries: &[(u8, u8)] = match mask {
+            0 => &[],
+            3 => &[(1, 1), (2, 1)],
+            0x81 => &[(1, 1), (0x80, 2), (0x81, 3)],
+            _ => &[(1, 1)],
+        };
         out.extend_from_slice(&[*mask, *mask, 0, 0, *levels as u8, entries.len() as u8, 0, 0]);
-        for &mods in entries {
-            out.extend_from_slice(&[1, mods, 1, mods, 0, 0, 0, 0]);
+        for &(mods, level) in entries {
+            out.extend_from_slice(&[1, mods, level, mods, 0, 0, 0, 0]);
         }
     }
     let mut total = 0;
@@ -186,7 +190,7 @@ impl State {
             pad(&mut out);
             let mut levels = 0;
             for (_, _, n) in TYPES {
-                atoms(&mut out, &[b"Base".as_slice(), b"Shift"][..n]);
+                atoms(&mut out, &[b"Base".as_slice(), b"Shift", b"AltGr", b"Shift AltGr"][..n]);
                 levels += n;
             }
             put16(&mut out, 26, levels as u16);
