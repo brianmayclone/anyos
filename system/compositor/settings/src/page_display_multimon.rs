@@ -418,7 +418,7 @@ fn show_confirm_window(
         -1,
         360,
         150,
-        ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_ALWAYS_ON_TOP,
+        ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_NO_MAXIMIZE | ui::WIN_FLAG_NO_MINIMIZE | ui::WIN_FLAG_ALWAYS_ON_TOP,
     );
     win.set_color(layout::card_bg());
     let title = ui::Label::new(i18n::t("Keep these display settings?"));
@@ -445,6 +445,8 @@ fn show_confirm_window(
     keep.set_color(layout::accent());
     win.add(&keep);
 
+    // Enter takes the safe choice when the picture cannot be read.
+    ui::Control::from_id(revert.id()).focus();
     ui::Control::from_id(revert.id()).on_click_raw(confirm_revert_clicked, 0);
     ui::Control::from_id(keep.id()).on_click_raw(confirm_keep_clicked, 0);
     ui::Control::from_id(win.id()).on_event_raw(ui::EVENT_CLOSE, confirm_revert_clicked, 0);
