@@ -24,6 +24,24 @@ with Lavapipe, which then keeps the shaders.
 GravityMark 1.90 opens its menu in anyOS. Its scene of 100,000 asteroids needs
 more than 30 seconds for the first picture on the processor.
 
+## 3DMark
+
+3DMark 2.5.4969 on the processor alone, without a graphics processor. The virtual
+machine had four processors.
+
+| Test | Draws with | Code | Score | Frames per second | Where |
+| --- | --- | --- | ---: | ---: | --- |
+| Wild Life | Vulkan | x86-64 | 298 | 1.79 | anyOS |
+| Wild Life Extreme | Vulkan | x86-64 | 88 | 0.53 | anyOS |
+| Sling Shot | OpenGL ES 3.0 | x86-64 | 628 | 1.85 and 2.79 | anyOS |
+| Steel Nomad Light | Vulkan | ARM64, translated | 91 | 0.68 | Linux host |
+
+The physics part of Sling Shot, which only measures the processor, ran at 38, 31 and
+19 frames per second. The x86-64 code of Steel Nomad Light ends with an error at the end
+of loading, on the Linux host as well: it stores an object at an address that its
+own instructions do not accept. The ARM64 code of the same package does not have
+this problem. `axe window PACKAGE arm64` starts it for tests.
+
 ## Open
 
 1. No graphics processor is used yet. In a virtual machine Venus could do it.
