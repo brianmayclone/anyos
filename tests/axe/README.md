@@ -512,3 +512,7 @@ library. Run it inside an unpacked Android tree:
 `host guest.so [GROUP]`. It checks variable arguments, files, callbacks,
 threads, `setjmp`, rounding modes, changed code, signals and `dlopen`, and
 measures both directions of a call.
+
+`bridge/program.cpp` is an ARM64 program. `axe-arm64 PROGRAM PROGRAM PROGRAM`, with
+`libaxe.so` preloaded, starts it, and it starts itself through `execve`, `execv`, `execvp`,
+`posix_spawn` and `posix_spawnp`. It ends with `all ok`.

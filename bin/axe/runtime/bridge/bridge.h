@@ -74,6 +74,9 @@ Special special_by_name(const char* name);
 // shorty: of a method, given the environment and its identifier.
 void add_jni(void* env, const char* (*shorty)(void*, void*));
 
+// program.cpp
+void start_main(Thread& t);
+
 // cache.cpp
 a64_cache* code_cache();  // may be null
 u64 usual_place(const std::string& name, u64 size);  // 0 if there is none
@@ -83,6 +86,7 @@ struct Library;
 void add_search_path(const std::string& paths);
 Library* load_library(const char* name);
 u64 find_symbol(Library* library, const char* name);
+u64 entry_point(Library* library);  // 0 if it is not a program
 const char* load_error();
 bool is_guest(u64 address);  // code of the guest
 bool is_library_code(u64 address);  // stays as it is

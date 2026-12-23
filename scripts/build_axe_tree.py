@@ -180,6 +180,12 @@ def bridge_library(ndk, a64, out):
         f"-I{a64}", "-o", out, *sorted((RUNTIME / "bridge").glob("*.cpp")), a64 / "liba64.a", "-llog", "-lm", "-ldl")
 
 
+def translator(ndk, out):
+    """Starts the ARM64 programs of apps."""
+    run(ndk / "x86_64-linux-android34-clang++", "-std=c++20", "-O2", "-fPIE", "-pie", "-nostdlib++", "-Wall", "-s",
+        "-o", out, RUNTIME / "launcher/arm64.cpp", "-ldl")
+
+
 def host_classes(cache, root, work, out):
     with tarfile.open(acquire(cache, JDK)) as archive:
         archive.extractall(work, filter="data")
@@ -298,11 +304,13 @@ def main():
         print("AXE: building the host layer", flush=True)
         ndk, tree = toolchain(work), base / "tree"
         (out / "tree/system/lib64").mkdir(parents=True)
+        (out / "tree/system/bin").mkdir()
         (out / "tree/system/framework").mkdir()
         (out / "tree/linkerconfig").mkdir()
         host_library(ndk, tree, out / "tree/system/lib64/libaxe.so")
         a64 = build_a64.build_a64(cache, ndk, args.jobs)
         bridge_library(ndk, a64, out / "tree/system/lib64/libaxebridge.so")
+        translator(ndk, out / "tree/system/bin/axe-arm64")
         (out / "licenses").mkdir()
         for text in (a64 / "licenses").iterdir():
             shutil.copyfile(text, out / "licenses" / f"liba64-{text.name}")

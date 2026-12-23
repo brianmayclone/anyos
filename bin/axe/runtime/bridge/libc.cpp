@@ -24,6 +24,7 @@
 #include <sys/syscall.h>
 #include <sys/utsname.h>
 #include <ucontext.h>
+#include <spawn.h>
 #include <unistd.h>
 #include <unordered_map>
 
@@ -489,6 +490,12 @@ void at_thread_exit(Thread& t) {
   t.x(0, 0);
 }
 
+template <auto Spawn>
+void start_program(Thread& t) {
+  t.x(0, Spawn(p<pid_t>(t.x(0)), p<char>(t.x(1)), p<const posix_spawn_file_actions_t>(t.x(2)), p<const posix_spawnattr_t>(t.x(3)),
+               p<char*>(t.x(4)), p<char*>(t.x(5))));
+}
+
 const std::unordered_map<std::string_view, Special> table = {
   {"abort", [](Thread& t) {
     note("abort called by:");
@@ -563,6 +570,13 @@ const std::unordered_map<std::string_view, Special> table = {
 
   // The child of vfork would work with the registers of its parent, which are memory here.
   {"vfork", [](Thread& t) { t.x(0, fork()); }},
+  // These start ARM64 programs too, see native/programs.cpp.
+  {"execve", [](Thread& t) { t.x(0, execve(p<char>(t.x(0)), p<char*>(t.x(1)), p<char*>(t.x(2)))); }},
+  {"execv", [](Thread& t) { t.x(0, execv(p<char>(t.x(0)), p<char*>(t.x(1)))); }},
+  {"execvp", [](Thread& t) { t.x(0, execvp(p<char>(t.x(0)), p<char*>(t.x(1)))); }},
+  {"execvpe", [](Thread& t) { t.x(0, execvpe(p<char>(t.x(0)), p<char*>(t.x(1)), p<char*>(t.x(2)))); }},
+  {"posix_spawn", start_program<posix_spawn>}, {"posix_spawnp", start_program<posix_spawnp>},
+  {"__libc_init", start_main},
   {"pthread_create", create_thread}, {"pthread_getattr_np", thread_attributes},
 
   {"dlopen", open_library}, {"android_dlopen_ext", open_library_extended},

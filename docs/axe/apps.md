@@ -8,10 +8,10 @@ and recently updated games. It is not a random sample.
 
 | | Tried | Start on the Linux host |
 |---|---:|---:|
-| All | 142 | 139 |
-| Games | 65 | 63 |
+| All | 142 | 141 |
+| Games | 65 | 65 |
 | Apps | 77 | 76 |
-| Only with ARM64 code, translated | 28 | 25 |
+| Only with ARM64 code, translated | 28 | 27 |
 
 ## What the columns mean
 
@@ -24,7 +24,7 @@ software graphics. Most apps were tested without a network, those that loaded
 something from the Internet with one. **✓** means that the app was used for
 its purpose. **?** means that it opened and reacted, but its main task was not
 tried. **✗** means that it did not get that far. An empty field means that the
-app was not tried there. 29 apps were.
+app was not tried there. 31 apps were.
 
 ## Known limits
 
@@ -45,7 +45,7 @@ app was not tried there. 29 apps were.
 | 2048 (Privacy Friendly) | 1.4.2 | none | ✓ |  |
 | 21Life | 9.3.2 | ARM64 | ✓ |  |
 | 99Managers Futsal Edition | v1.0.0 | ARM64 | ✓ |  |
-| Armbat | 0.2.1 | ARM64 | ✗ Window opens but the app ended during the test |  |
+| Armbat | 0.2.1 | ARM64 | ✓ | **?** Opened its empty start page. No app was added. |
 | Arrow Escape: Infinite Puzzle | 1.0.16 | x86-64 | ✓ |  |
 | Bati: Fitness RPG | 3.1.0 | ARM64 | ✓ |  |
 | Block Blast | 1.0.7 | x86-64 | ✓ |  |
@@ -69,7 +69,7 @@ app was not tried there. 29 apps were.
 | Echo Tiles - Play Your Music | 1.0.2 | x86-64 | ✓ |  |
 | Endless Sky | 0.11.4-64 | ARM64 | ✓ |  |
 | Forkyz | 88 | x86-64 | ✓ |  |
-| GoDroid | 1.6.1 | ARM64 | ✗ Ends, because it runs an ARM64 program of its own as a separate process |  |
+| GoDroid | 1.6.1 | ARM64 | ✓ | **✓** Played moves against GNU Go, which runs as an ARM64 program of its own. |
 | Goose: Tap & Fly Arcade | 1.0.1 | x86-64 | ✓ |  |
 | HyleX (Entropy / Hyle 7) | 1.2.0 | x86-64 | ✓ |  |
 | Idle Fantasy | 2.3.6 | x86-64 | ✓ |  |

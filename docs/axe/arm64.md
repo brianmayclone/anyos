@@ -140,6 +140,10 @@ They needed the following additions:
   and read registers that describe the processor. The bridge answers for these.
 - The child of `vfork` shares the memory of its parent, and with it the registers of
   the translated code. `vfork` is therefore a `fork`. Python uses it to start programs.
+- Apps may bring ARM64 programs and start them as processes. `libaxe.so` notices this
+  in the `exec` and `posix_spawn` functions and starts `/system/bin/axe-arm64` instead,
+  which runs the program in the bridge. GoDroid plays with GNU Go this way.
+  A program that makes the system call itself is not covered.
 
 ## Open
 

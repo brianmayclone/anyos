@@ -37,6 +37,7 @@ struct Library {
   std::vector<Library*> needed;
   std::vector<u64> init, fini;
   size_t tls_module = 0;  // from 1
+  u64 entry = 0;  // of a program
   bool started = false;
 };
 
@@ -372,6 +373,7 @@ Library* load_guest(const std::string& path, std::vector<std::pair<Library*, Dyn
   l->start = (area + align - 1) & -align;
   l->size = high - low;
   l->bias = l->start - low;
+  if (e.e_entry) l->entry = l->bias + e.e_entry;
   const auto give_up = [&](const std::string& why) {
     set_guest_code(l->start, l->size, false);
     munmap(at(area), length);
@@ -545,6 +547,8 @@ u64 find_symbol(Library* library, const char* name) {
   if (!f.address) error = std::string("undefined symbol: ") + name;
   return f.address;
 }
+
+u64 entry_point(Library* library) { return library->entry; }
 
 const char* load_error() {
   static thread_local std::string shown;
