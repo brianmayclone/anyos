@@ -7585,8 +7585,31 @@ pub extern "C" fn writeback_daemon() {
 
         cycle = cycle.wrapping_add(1);
         let flush_hardware = cycle % HARDWARE_FLUSH_EVERY == 0;
-        sync_all_inner(flush_hardware);
+        WRITEBACK_BUSY.store(true, Ordering::SeqCst);
+        if !WRITEBACK_OVER.load(Ordering::SeqCst) {
+            sync_all_inner(flush_hardware);
+        }
+        WRITEBACK_BUSY.store(false, Ordering::SeqCst);
     }
+}
+
+static WRITEBACK_BUSY: AtomicBool = AtomicBool::new(false);
+static WRITEBACK_OVER: AtomicBool = AtomicBool::new(false);
+
+/// No more background writes, and none is under way when this returns. The
+/// shutdown stops all processors, and a write that never ends would keep the
+/// locks its last sync needs. Gives up when a disk no longer answers.
+pub fn end_writeback() {
+    WRITEBACK_OVER.store(true, Ordering::SeqCst);
+    let hz = crate::arch::hal::timer_frequency_hz().max(1);
+    let pause = (hz / 100).max(1) as u32;
+    for _ in 0..6000 {
+        if !WRITEBACK_BUSY.load(Ordering::SeqCst) {
+            return;
+        }
+        crate::task::scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(pause));
+    }
+    crate::serial_println!("kernel: background writes do not end");
 }
 
 pub fn sync_all_data_only() {

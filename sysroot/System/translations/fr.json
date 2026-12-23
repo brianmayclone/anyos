@@ -1741,6 +1741,7 @@
   "Event": "Événement",
   "Only the Driver and What It Calls": "Seulement le pilote et ce qu’il appelle",
   "Duration {}  ·  Processor {}": "Durée {}  ·  Processeur {}",
+  "Open Recent...": "Ouvrir un projet récent…",
   "Register read": "Registre lu",
   "Register written": "Registre écrit",
   "Interrupt": "Interruption",

@@ -3750,6 +3750,7 @@
   "Call Tree": "Aufrufbaum",
   "Only the Driver and What It Calls": "Nur der Treiber und was er aufruft",
   "Duration {}  ·  Processor {}": "Dauer {}  ·  Prozessor {}",
+  "Open Recent...": "Zuletzt geöffnet …",
   "Register read": "Register gelesen",
   "Register written": "Register geschrieben",
   "Interrupt": "Interrupt",

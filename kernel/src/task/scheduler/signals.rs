@@ -879,16 +879,14 @@ pub fn is_thread_stopped(tid: u32) -> bool {
     false
 }
 
-/// Collect TIDs of all live non-idle threads (for system shutdown).
-///
-/// Returns a Vec of TIDs for threads that are not idle and not yet terminated.
-pub fn all_live_tids() -> Vec<u32> {
+/// The threads of all programs that have not ended (for system shutdown).
+pub fn all_user_tids() -> Vec<u32> {
     let guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_ref() {
         sched
             .threads
             .iter()
-            .filter(|t| !t.is_idle && t.state != ThreadState::Terminated)
+            .filter(|t| t.is_user && t.state != ThreadState::Terminated)
             .map(|t| t.tid)
             .collect()
     } else {

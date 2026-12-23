@@ -1060,6 +1060,7 @@ pub fn sys_shutdown(mode: u32) -> u32 {
     // ── Phase 1: First filesystem sync ──
     // Sync while processes are still alive so their pending writes are flushed.
     crate::serial_println!("kernel: syncing filesystems...");
+    crate::fs::vfs::end_writeback();
     crate::fs::vfs::sync_all();
     crate::serial_println!("kernel: filesystems synced");
 
@@ -1078,10 +1079,10 @@ pub fn sys_shutdown(mode: u32) -> u32 {
 
     // ── Phase 4: Kill all remaining user threads ──
     // With other CPUs halted and interrupts off, kill_thread cannot cascade-kill
-    // our own thread via the scheduler. We skip our own TID and idle threads
-    // (all_live_tids already filters idle threads).
+    // our own thread via the scheduler. Threads of the kernel go on, they may
+    // hold what the last sync needs.
     let my_tid = crate::task::scheduler::current_tid();
-    let tids = crate::task::scheduler::all_live_tids();
+    let tids = crate::task::scheduler::all_user_tids();
     let mut killed = 0u32;
     for &tid in &tids {
         if tid == my_tid {

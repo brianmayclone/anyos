@@ -369,6 +369,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         1 => commands::new_file(),
         2 => commands::open_folder(),
         8 => commands::open_manifest(),
+        90 => commands::show_recent_projects(),
         3 => commands::save(),
         4 => commands::save_all(),
         9 => commands::save_as(),
@@ -428,7 +429,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         78 => debugging::remove_all_breakpoints(),
         79 => debugging::choose_target(None),
         80 => debugging::attach(),
-        81 => debugging::start(debugging::Begin::Record),
+        82 => debugging::start(debugging::Begin::Record),
         81 => assist::go_to_line(),
         57 => commands::ai_settings(),
         _ => {}
