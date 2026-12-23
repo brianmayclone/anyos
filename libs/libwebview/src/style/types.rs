@@ -486,6 +486,8 @@ pub enum WhiteSpace {
     Pre,
     Nowrap,
     PreWrap,
+    /// Spaces collapse, line breaks stay.
+    PreLine,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

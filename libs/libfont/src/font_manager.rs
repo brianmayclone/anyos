@@ -284,6 +284,16 @@ impl FontManager {
     // Keep measurement and painting on the same face and outline. Prefer
     // real glyphs, then use a text square for an unavailable empty checkbox.
     fn missing_glyph(&mut self, primary: u16, ch: char) -> (u16, u16) {
+        // Symbols such as arrows and hearts are text unless asked otherwise.
+        if !is_emoji_by_default(ch) {
+            for id in [SYSTEM_FONT_ID, SYSTEM_FONT_MONO] {
+                if id == primary { continue; }
+                if let Some(font) = self.get_font_mut(id) {
+                    let gid = font.char_to_glyph_cached(ch as u32);
+                    if gid != 0 { return (gid, id); }
+                }
+            }
+        }
         if primary != SYSTEM_FONT_EMOJI {
             if let Some(font) = self.get_font_mut(SYSTEM_FONT_EMOJI) {
                 let gid = font.char_to_glyph_cached(ch as u32);
@@ -310,7 +320,13 @@ impl FontManager {
     }
 
     /// Glyph and face that show a character. Measuring and drawing share it.
-    fn resolve(&mut self, primary: u16, ch: char) -> (u16, u16) {
+    fn resolve(&mut self, primary: u16, ch: char, emoji: bool) -> (u16, u16) {
+        if emoji {
+            if let Some(font) = self.get_font_mut(SYSTEM_FONT_EMOJI) {
+                let gid = font.char_to_glyph_cached(ch as u32);
+                if gid != 0 { return (gid, SYSTEM_FONT_EMOJI); }
+            }
+        }
         match self.get_font_mut(primary).map(|f| f.char_to_glyph_cached(ch as u32)) {
             Some(gid) if gid != 0 => (gid, primary),
             _ => self.missing_glyph(primary, ch),
@@ -860,13 +876,31 @@ pub fn caption_center(font_id: u16, size: u16) -> i32 {
     2 * (ascent - g.y_offset) + (first + last + 1) as i32
 }
 
-// Unicode Bidi_Control characters influence ordering but never produce
-// glyphs. Leave the caller's text intact and skip these controls before
-// fallback font lookup in both the measuring and drawing paths.
+/// The characters with the property Emoji_Presentation (UTS #51).
+fn is_emoji_by_default(ch: char) -> bool {
+    matches!(ch,
+        '\u{231a}'..='\u{231b}' | '\u{23e9}'..='\u{23ec}' | '\u{23f0}' | '\u{23f3}'
+        | '\u{25fd}'..='\u{25fe}' | '\u{2614}'..='\u{2615}' | '\u{2648}'..='\u{2653}' | '\u{267f}'
+        | '\u{2693}' | '\u{26a1}' | '\u{26aa}'..='\u{26ab}' | '\u{26bd}'..='\u{26be}'
+        | '\u{26c4}'..='\u{26c5}' | '\u{26ce}' | '\u{26d4}' | '\u{26ea}' | '\u{26f2}'..='\u{26f3}'
+        | '\u{26f5}' | '\u{26fa}' | '\u{26fd}' | '\u{2705}' | '\u{270a}'..='\u{270b}' | '\u{2728}'
+        | '\u{274c}' | '\u{274e}' | '\u{2753}'..='\u{2755}' | '\u{2757}' | '\u{2795}'..='\u{2797}'
+        | '\u{27b0}' | '\u{27bf}' | '\u{2b1b}'..='\u{2b1c}' | '\u{2b50}' | '\u{2b55}' | '\u{1f000}'..
+    )
+}
+
+/// The characters that produce glyphs, and whether a variation selector asks
+/// for the emoji. Controls for order, joining and hyphenation show nothing.
+/// Measuring and drawing both skip them before looking for a font.
 #[inline]
-fn drawable_chars(text: &str) -> impl Iterator<Item = char> + '_ {
-    text.chars().filter(|&ch| !matches!(ch,
-        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+fn drawable_chars(text: &str) -> impl Iterator<Item = (char, bool)> + '_ {
+    let mut chars = text.chars().peekable();
+    core::iter::from_fn(move || {
+        let ch = chars.next()?;
+        Some((ch, ch > '\u{a0}' && chars.peek() == Some(&'\u{fe0f}')))
+    }).filter(|&(ch, _)| ch < '\u{ad}' || !matches!(ch,
+        '\u{ad}' | '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{2069}' | '\u{20e3}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
     ))
 }
 
@@ -879,7 +913,7 @@ pub fn measure_string(text: &str, font_id: u16, size: u16) -> (u32, u32) {
 
     let Some(scale) = mgr.get_font_mut(actual_font_id).map(|f| f.pen_scale(size)) else {
         let char_w = (size as u32 * 6) / 10;
-        let w = drawable_chars(text).filter(|c| *c != '\n').count() as u32 * char_w;
+        let w = drawable_chars(text).filter(|c| c.0 != '\n').count() as u32 * char_w;
         return (w, size as u32);
     };
 
@@ -887,7 +921,7 @@ pub fn measure_string(text: &str, font_id: u16, size: u16) -> (u32, u32) {
     let mut max_pen = 0i32;
     let mut lines = 1u32;
     let mut last = None;
-    for ch in drawable_chars(text) {
+    for (ch, emoji) in drawable_chars(text) {
         if ch == '\n' {
             max_pen = max_pen.max(pen);
             pen = 0;
@@ -901,7 +935,7 @@ pub fn measure_string(text: &str, font_id: u16, size: u16) -> (u32, u32) {
             continue;
         }
         // Nearly all text stays within one face.
-        if let Some(FontSlot::Loaded(font)) = mgr.fonts.get_mut(actual_font_id as usize) {
+        if let Some(FontSlot::Loaded(font)) = mgr.fonts.get_mut(actual_font_id as usize).filter(|_| !emoji) {
             let gid = font.char_to_glyph_cached(ch as u32);
             if gid != 0 {
                 if let Some((left, left_gid, face)) = last {
@@ -912,7 +946,7 @@ pub fn measure_string(text: &str, font_id: u16, size: u16) -> (u32, u32) {
                 continue;
             }
         }
-        let (gid, face) = mgr.missing_glyph(actual_font_id, ch);
+        let (gid, face) = mgr.resolve(actual_font_id, ch, emoji);
         pen += mgr.kern(last, ch, gid, face, size);
         pen += mgr.get_font_mut(face).map_or(0, |f| f.advance(gid, f.pen_scale(size)));
         last = Some((ch, gid, face));
@@ -982,7 +1016,7 @@ pub fn draw_string_buf_clipped(
     let col_g = ((color >> 8) & 0xFF) as u8;
     let col_b = (color & 0xFF) as u8;
 
-    for ch in drawable_chars(text) {
+    for (ch, emoji) in drawable_chars(text) {
         if ch == '\n' {
             pen = 0;
             last = None;
@@ -996,7 +1030,7 @@ pub fn draw_string_buf_clipped(
             continue;
         }
 
-        let (gid, render_font_id) = mgr.resolve(actual_font_id, ch);
+        let (gid, render_font_id) = mgr.resolve(actual_font_id, ch, emoji);
         pen += mgr.kern(last, ch, gid, render_font_id, size);
         last = Some((ch, gid, render_font_id));
         // Nearest quarter pixel. Cells of fixed-pitch fonts are whole pixels.

@@ -112,6 +112,7 @@ impl QueryStyle {
             WhiteSpace::Pre => "pre",
             WhiteSpace::Nowrap => "nowrap",
             WhiteSpace::PreWrap => "pre-wrap",
+            WhiteSpace::PreLine => "pre-line",
         });
         word("boxSizing", if self.sizing == BoxSizing::BorderBox { "border-box" } else { "content-box" });
         let float = match self.float {

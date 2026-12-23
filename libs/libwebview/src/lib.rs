@@ -7960,6 +7960,27 @@ mod tests {
     }
 
     #[test]
+    fn stretched_lines_and_items_place_their_children() {
+        let mut view = WebView::new_headless(600, 400);
+        view.set_html_no_js(r#"<style>body{margin:0}div{display:flex}b{display:block;width:10px;height:10px}</style>
+            <div style="flex-wrap:wrap;height:80px"><b></b><div id=a style="flex-wrap:wrap;align-items:center"><b id=b></b></div></div>
+            <div><b style="height:100px"></b><div id=c style="flex-direction:column"><b></b><b id=d style="margin-top:auto"></b></div></div>
+            <div style="flex-wrap:wrap;height:60px;width:20px;align-content:space-between"><b></b><b></b><b id=e></b></div>
+            <p id=f style="margin:0;white-space:pre-line;line-height:20px">x  y
+            z</p>"#);
+        let rect = |name: &str| {
+            let dom = view.dom().unwrap();
+            view.node_bounds((0..dom.nodes.len()).find(|&id| dom.attr(id, "id") == Some(name)).unwrap()).unwrap()
+        };
+        assert_eq!(rect("a"), (10, 0, 10, 80));
+        assert_eq!(rect("b"), (10, 35, 10, 10));
+        assert_eq!(rect("c"), (10, 80, 10, 100));
+        assert_eq!(rect("d"), (10, 170, 10, 10));
+        assert_eq!(rect("e"), (0, 230, 10, 10));
+        assert_eq!(rect("f").3, 40);
+    }
+
+    #[test]
     fn inline_boxes_ignore_their_width_but_items_take_it() {
         let mut view = WebView::new_headless(600, 200);
         view.set_html_no_js(r#"<style>s{width:7px;height:9px}</style><div style="display:flex">

@@ -232,6 +232,15 @@ fn justify_offset_before_item(
 }
 
 /// Resolve the effective align-items for a child (considering align-self).
+/// Whether the layout inside a box depends on the height it is given.
+fn fills_height(dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, node_id: NodeId) -> bool {
+    dom.tag(node_id).is_some()
+        && (matches!(styles[node_id].display, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
+            || pseudo.children(dom, node_id).iter().any(|&child| {
+                styles[child].height_pct.is_some() || styles[child].height_calc.is_some()
+            }))
+}
+
 fn resolve_align(container_align: AlignItems, child_style: &ComputedStyle) -> AlignItems {
     child_style.align_self.unwrap_or(container_align)
 }
@@ -483,7 +492,7 @@ fn max_content_width(
         if measured.is_empty() {
             return 0;
         }
-        if matches!(st.white_space, WhiteSpace::Pre | WhiteSpace::PreWrap) {
+        if matches!(st.white_space, WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine) {
             return text_max_content(dom, styles, pseudo, &[node_id], images, viewport_w);
         }
         let fs = st.font_size.max(1);
@@ -1158,17 +1167,32 @@ pub fn layout_flex(
             .filter(|&w| w > 0)
     };
 
-    for line in &mut lines {
+    // The least cross size, which is no definite height for descendants.
+    let least_cross = if is_row && parent_style.min_height > 0 {
+        let edges = if matches!(parent_style.box_sizing, BoxSizing::BorderBox) {
+            parent.padding.top + parent.padding.bottom + parent.border_top_width + parent.border_bottom_width
+        } else {
+            0
+        };
+        parent_style.min_height - edges
+    } else {
+        0
+    };
+    let line_main_size = |line: &FlexLine| column_limits
+        .map(|(min, max)| line.total_main.min(max).max(min))
+        .unwrap_or(main_size);
+    // Main sizes of the items and cross size of each line.
+    let mut sized: Vec<(Vec<i32>, i32)> = Vec::with_capacity(lines.len());
+    for line in &lines {
         let count = line.end - line.start;
         if count == 0 {
+            sized.push((Vec::new(), 0));
             continue;
         }
 
         // Distribute free space along main axis.
         let total_gaps = gap * (count as i32 - 1).max(0);
-        let main_size = column_limits
-            .map(|(min, max)| line.total_main.min(max).max(min))
-            .unwrap_or(main_size);
+        let main_size = line_main_size(line);
         let line_items = &mut items[line.start..line.end];
         // CSS Flexbox interop quirk: items that contain percentage-sized
         // tables take up the free space if nothing else in the line does.
@@ -1200,14 +1224,8 @@ pub fn layout_flex(
         // Flexbox §9.4: clamp a single line to the container's inner
         // minimum cross size. This is an alignment constraint, not a
         // definite height for resolving percentages on descendants.
-        if single_line && is_row && parent_style.min_height > 0 {
-            let edges = if matches!(parent_style.box_sizing, BoxSizing::BorderBox) {
-                parent.padding.top + parent.padding.bottom
-                    + parent.border_top_width + parent.border_bottom_width
-            } else {
-                0
-            };
-            cross_max = cross_max.max(parent_style.min_height - edges);
+        if single_line {
+            cross_max = cross_max.max(least_cross);
         }
         for (idx, i) in (line.start..line.end).enumerate() {
             let item_main = main_sizes[idx];
@@ -1414,6 +1432,46 @@ pub fn layout_flex(
             }
             items[i].layout = Some(child_box);
         }
+        sized.push((main_sizes, cross_max));
+    }
+
+    // Free cross space goes to the lines or between them (sections 9.4 and 9.6).
+    let (mut lines_start, mut lines_gap) = (0, 0);
+    if is_row && !single_line {
+        let count = sized.len() as i32;
+        let used = sized.iter().map(|line| line.1).sum::<i32>() + cross_gap * (count - 1);
+        let free = definite_cross.unwrap_or(0).max(least_cross) - used;
+        if free > 0 {
+            match align_content {
+                AlignContent::Stretch => {
+                    for (index, line) in sized.iter_mut().enumerate() {
+                        line.1 += free / count + i32::from((index as i32) < free % count);
+                    }
+                }
+                AlignContent::FlexStart => {}
+                AlignContent::FlexEnd => lines_start = free,
+                AlignContent::Center => lines_start = free / 2,
+                AlignContent::SpaceBetween => lines_gap = free / (count - 1).max(1),
+                AlignContent::SpaceAround => {
+                    lines_gap = free / count;
+                    lines_start = lines_gap / 2;
+                }
+                AlignContent::SpaceEvenly => {
+                    lines_gap = free / (count + 1);
+                    lines_start = lines_gap;
+                }
+            }
+        }
+    }
+    cross_cursor += lines_start;
+
+    for (line, (main_sizes, cross_max)) in lines.iter_mut().zip(sized) {
+        let count = line.end - line.start;
+        if count == 0 {
+            continue;
+        }
+        let total_gaps = gap * (count as i32 - 1).max(0);
+        let main_size = line_main_size(line);
 
         let line_baseline = if is_row {
             let mut max_baseline = 0;
@@ -1540,6 +1598,18 @@ pub fn layout_flex(
                                     stretched_h,
                                 );
                                 *child_box = relaid;
+                            } else if stretched_h > child_box.height
+                                && !is_generated
+                                && fills_height(dom, styles, pseudo, item_node)
+                            {
+                                // Its children line up within the final height.
+                                let (x, width, margin) = (child_box.x, child_box.width, child_box.margin);
+                                *child_box = super::block::build_block_internal(
+                                    dom, styles, pseudo, item_node, width, images, viewport_w,
+                                    definite_container_height.unwrap_or(0), 0, None,
+                                    Some(width), Some(stretched_h), None, None,
+                                );
+                                (child_box.x, child_box.margin) = (x, margin);
                             }
                             child_box.height = stretched_h;
                         }
@@ -1624,128 +1694,11 @@ pub fn layout_flex(
         // even in nested single-line containers.
         cross_cursor += cross_max;
         if line.end < items.len() {
-            cross_cursor += cross_gap;
+            cross_cursor += cross_gap + lines_gap;
         }
         // For flex-col: track max height (used_main) across all flex columns.
         if !is_row {
             max_col_main = max_col_main.max(used_main);
-        }
-    }
-
-    // Apply align-content: redistribute cross-axis space between flex lines.
-    // Only meaningful when wrapping AND there's a definite container height
-    // with extra space to distribute. If height is auto, lines keep natural sizes.
-    if lines.len() > 1 && is_row && parent_style.height.is_some() {
-        let total_lines_cross: i32 = lines.iter().map(|l| l.cross_size).sum();
-        let total_gaps_cross = cross_gap * (lines.len() as i32 - 1).max(0);
-        let total_cross_used = total_lines_cross + total_gaps_cross;
-        let container_cross = parent_style.height.unwrap();
-        let content_cross = container_cross - parent.padding.top - parent.padding.bottom
-            - parent.border_top_width - parent.border_bottom_width;
-        let free = content_cross - total_cross_used;
-
-        if free > 0 {
-            let line_count = lines.len() as i32;
-
-            // Compute per-line offsets based on align-content.
-            let mut line_offsets: Vec<i32> = Vec::with_capacity(lines.len());
-            match align_content {
-                AlignContent::FlexStart => {
-                    for _ in 0..lines.len() {
-                        line_offsets.push(0);
-                    }
-                }
-                AlignContent::FlexEnd => {
-                    let shift = free.max(0);
-                    for _ in 0..lines.len() {
-                        line_offsets.push(shift);
-                    }
-                }
-                AlignContent::Center => {
-                    let shift = free.max(0) / 2;
-                    for _ in 0..lines.len() {
-                        line_offsets.push(shift);
-                    }
-                }
-                AlignContent::SpaceBetween => {
-                    let gap_extra = if line_count > 1 {
-                        free.max(0) / (line_count - 1)
-                    } else {
-                        0
-                    };
-                    for li in 0..lines.len() {
-                        line_offsets.push(gap_extra * li as i32);
-                    }
-                }
-                AlignContent::SpaceAround => {
-                    let per = free.max(0) / line_count.max(1);
-                    for li in 0..lines.len() {
-                        line_offsets.push(per / 2 + per * li as i32);
-                    }
-                }
-                AlignContent::SpaceEvenly => {
-                    let per = free.max(0) / (line_count + 1).max(1);
-                    for li in 0..lines.len() {
-                        line_offsets.push(per * (li as i32 + 1));
-                    }
-                }
-                AlignContent::Stretch => {
-                    // Distribute extra space equally to each line.
-                    let extra_per_line = if line_count > 0 {
-                        free.max(0) / line_count
-                    } else {
-                        0
-                    };
-                    // Each line grows, so subsequent lines shift by accumulated growth.
-                    for li in 0..lines.len() {
-                        line_offsets.push(extra_per_line * li as i32);
-                    }
-                    // Also grow each line's items to the new cross size,
-                    // BUT only items WITHOUT a definite height (per CSS spec).
-                    if extra_per_line > 0 {
-                        let mut child_idx = 0;
-                        for li in 0..lines.len() {
-                            let new_cross = lines[li].cross_size + extra_per_line;
-                            for ii in lines[li].start..lines[li].end {
-                                let item_node = items[ii].node_id;
-                                let item_st = items[ii].style(styles);
-                                // Skip items with definite height — they keep their size.
-                                if item_st.height.is_none() && child_idx < parent.children.len() {
-                                    let child = &mut parent.children[child_idx];
-                                    let item_h =
-                                        child.height + child.margin.top + child.margin.bottom;
-                                    if item_h < new_cross {
-                                        child.height =
-                                            new_cross - child.margin.top - child.margin.bottom;
-                                    }
-                                }
-                                child_idx += 1;
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Apply the computed offsets to children, grouped by line.
-            let mut child_idx = 0;
-            for (li, line) in lines.iter().enumerate() {
-                let item_count = line.end - line.start;
-                let offset = if li < line_offsets.len() {
-                    line_offsets[li]
-                } else {
-                    0
-                };
-                if offset != 0 {
-                    for _ in 0..item_count {
-                        if child_idx < parent.children.len() {
-                            parent.children[child_idx].y += offset;
-                        }
-                        child_idx += 1;
-                    }
-                } else {
-                    child_idx += item_count;
-                }
-            }
         }
     }
 

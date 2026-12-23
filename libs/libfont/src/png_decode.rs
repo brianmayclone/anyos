@@ -34,6 +34,7 @@ pub fn decode_png(data: &[u8]) -> Option<PngImage> {
     let mut width = 0u32;
     let mut height = 0u32;
     let mut color_type = 0u8;
+    let mut bit_depth = 8u8;
     let mut idat_data: Vec<u8> = Vec::new();
     // Palette (PLTE): up to 256 RGB entries
     let mut palette = [(0u8, 0u8, 0u8); 256];
@@ -53,9 +54,11 @@ pub fn decode_png(data: &[u8]) -> Option<PngImage> {
             if length < 13 { return None; }
             width = read_u32_be(chunk, 0);
             height = read_u32_be(chunk, 4);
-            let bit_depth = chunk[8];
+            bit_depth = chunk[8];
             color_type = chunk[9];
-            if bit_depth != 8 || (color_type != 6 && color_type != 2 && color_type != 3) {
+            // Small palettes pack several pixels into a byte.
+            let packed = color_type == 3 && matches!(bit_depth, 1 | 2 | 4);
+            if bit_depth != 8 && !packed || !matches!(color_type, 2 | 3 | 6) {
                 return None;
             }
         } else if ctype == b"PLTE" {
@@ -93,7 +96,7 @@ pub fn decode_png(data: &[u8]) -> Option<PngImage> {
         3 => 1, // Indexed (1 byte per pixel = palette index)
         _ => return None,
     };
-    let row_bytes = width as usize * bpp;
+    let row_bytes = (width as usize * bpp * bit_depth as usize).div_ceil(8);
     let stride = row_bytes + 1; // +1 for filter byte
 
     if raw.len() < height as usize * stride { return None; }
@@ -140,7 +143,9 @@ pub fn decode_png(data: &[u8]) -> Option<PngImage> {
         } else {
             // color_type == 3: indexed
             for px in 0..width as usize {
-                let idx = cur_row[px] as usize;
+                let bits = bit_depth as usize;
+                let shift = 8 - bits - px * bits % 8;
+                let idx = (cur_row[px * bits / 8] >> shift) as usize & ((1 << bits) - 1);
                 let di = out_base + px * 4;
                 if idx < palette_len {
                     let (r, g, b) = palette[idx];

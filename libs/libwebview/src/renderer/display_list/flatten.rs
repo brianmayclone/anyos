@@ -966,7 +966,7 @@ impl DisplayList {
                 let deco_thick = if bx.text_decoration_thickness > 0 {
                     bx.text_decoration_thickness
                 } else {
-                    1
+                    (font_size as i32 / 16).max(1)
                 };
                 let deco_offset = bx.text_underline_offset;
 
@@ -985,7 +985,10 @@ impl DisplayList {
                 // Underline — only if text-decoration says so (not just because it's a link).
                 // Per CSS spec, `text-decoration: none` on a link suppresses the underline.
                 if bx.text_decoration == TextDeco::Underline {
-                    let y_pos = abs_y + draw_h - deco_thick + deco_offset;
+                    // A little below the baseline, as fonts ask for.
+                    let (_, ascent) = crate::layout::font_metrics(bx.font_size, bx.custom_font_id, bx.bold, bx.italic);
+                    let gap = if deco_offset != 0 { deco_offset } else { (font_size as i32 / 9).max(1) };
+                    let y_pos = abs_y + ascent + gap;
                     self.emit_text_deco_line(
                         abs_x,
                         y_pos,

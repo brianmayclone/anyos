@@ -54,6 +54,14 @@ pub(super) fn generated_text_width(ps: &ComputedStyle, available: i32, images: &
         .map_or(0, |(w, _, _, left, right)| w + left + right)
 }
 
+/// Ends a line. The empty run keeps an empty line as high as its font.
+fn forced_break(style: &ComputedStyle) -> InlineFragment {
+    let mut layout_box = LayoutBox::new(None, BoxType::Inline);
+    layout_box.font_size = font_size_px(style);
+    layout_box.text = Some(String::new());
+    InlineFragment { width: 0, height: style.line_height.max(0), layout_box, breaks_after: true }
+}
+
 fn push_generated_fragment(
     ps: &ComputedStyle,
     available: i32,
@@ -85,6 +93,20 @@ fn push_generated_fragment(
         icon.y = icon.margin.top;
         super::apply_transform_translation(&mut icon, ps);
         out.push(InlineFragment { width, height, layout_box: icon, breaks_after: false });
+        return;
+    }
+    let breaks = !matches!(ps.white_space, WhiteSpace::Normal | WhiteSpace::Nowrap);
+    if breaks && ps.display != Display::None && ps.content.as_deref().is_some_and(|text| text.contains('\n')) {
+        for (index, part) in ps.content.as_deref().unwrap_or_default().split('\n').enumerate() {
+            if index > 0 {
+                out.push(forced_break(ps));
+            }
+            // Only `pre` and `pre-wrap` keep the spaces around a break.
+            let part = if ps.white_space == WhiteSpace::PreLine { part.trim_matches(' ') } else { part };
+            let mut style = ps.clone();
+            style.content = Some(String::from(part));
+            push_generated_fragment(&style, available, images, viewport_w, cache, out);
+        }
         return;
     }
     let Some((width, height, font, left, right)) =
@@ -405,18 +427,6 @@ fn inline_box_has_visuals(style: &ComputedStyle) -> bool {
         || style.border_right.width > 0
         || style.border_bottom.width > 0
         || style.border_left.width > 0
-}
-
-fn is_inside_pre(dom: &Dom, node_id: NodeId) -> bool {
-    let mut cur = Some(node_id);
-    while let Some(id) = cur {
-        let node = dom.get(id);
-        if matches!(&node.node_type, NodeType::Element { tag: Tag::Pre, .. }) {
-            return true;
-        }
-        cur = node.parent;
-    }
-    false
 }
 
 fn build_empty_inline_visual_box(node_id: NodeId, style: &ComputedStyle) -> LayoutBox {
@@ -1436,8 +1446,7 @@ fn collect_inline_fragments(
                 .unwrap_or(0);
             let start_idx = out.len();
             let preserve_pre_ws = style.white_space == WhiteSpace::Pre
-                || style.white_space == WhiteSpace::PreWrap
-                || is_inside_pre(dom, node_id);
+                || style.white_space == WhiteSpace::PreWrap;
             if preserve_pre_ws {
                 emit_preformatted_fragments(
                     &transformed,
@@ -1466,19 +1475,26 @@ fn collect_inline_fragments(
                     text_measure_cache,
                 );
             } else {
-                emit_word_fragments(
-                    &transformed,
-                    fs,
-                    custom_font_id,
-                    bold,
-                    italic,
-                    color,
-                    link,
-                    deco,
-                    style.word_spacing,
-                    out,
-                    text_measure_cache,
-                );
+                // Only `pre-line` keeps the line breaks among collapsed spaces.
+                let lines = style.white_space == WhiteSpace::PreLine;
+                for (index, part) in transformed.split(|c| lines && c == '\n').enumerate() {
+                    if index > 0 {
+                        out.push(forced_break(style));
+                    }
+                    emit_word_fragments(
+                        if lines { part.trim_matches([' ', '\t', '\r']) } else { part },
+                        fs,
+                        custom_font_id,
+                        bold,
+                        italic,
+                        color,
+                        link.clone(),
+                        deco,
+                        style.word_spacing,
+                        out,
+                        text_measure_cache,
+                    );
+                }
             }
             // The font's measured height is the paint extent, not the
             // advance to the next line. CSS distributes extra leading

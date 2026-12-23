@@ -1272,7 +1272,7 @@ pub(crate) fn letter_spacing_extent(spacing: i32, text: &str) -> i32 {
 }
 
 /// Height and distance from the top to the baseline of a text run.
-fn font_metrics(font_size: i32, custom_font_id: u32, bold: bool, italic: bool) -> (i32, i32) {
+pub(crate) fn font_metrics(font_size: i32, custom_font_id: u32, bold: bool, italic: bool) -> (i32, i32) {
     let font_id = resolve_font_id(custom_font_id, bold, italic);
     let size = font_size.max(1);
     if crate::is_ahem_font_id(font_id) {

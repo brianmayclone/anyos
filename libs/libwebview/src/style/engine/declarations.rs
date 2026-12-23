@@ -843,7 +843,8 @@ pub fn apply_declaration(
                 style.white_space = match kw.as_str() {
                     "pre" => WhiteSpace::Pre,
                     "nowrap" => WhiteSpace::Nowrap,
-                    "pre-wrap" => WhiteSpace::PreWrap,
+                    "pre-wrap" | "break-spaces" => WhiteSpace::PreWrap,
+                    "pre-line" => WhiteSpace::PreLine,
                     _ => WhiteSpace::Normal,
                 };
             }
