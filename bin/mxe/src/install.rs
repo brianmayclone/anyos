@@ -225,6 +225,10 @@ fn install_app(volume: &Volume, app: &App, progress: &Progress) -> Result<String
     result.map(|()| path)
 }
 
+/// Mode 0755 as the kernel stores POSIX modes: marker, three execute bits and
+/// the native read and modify bits. Other modes of the image are not taken over.
+const PROGRAM: u16 = 0xF311;
+
 fn fill(volume: &Volume, app: &App, plan: &[Entry], stage: &str, progress: &Progress) -> Result<()> {
     let failed = |path: &str| format!("cannot write {}", path);
     let mut buf = anyos_std::vec![0u8; 1 << 20];
@@ -244,6 +248,9 @@ fn fill(volume: &Volume, app: &App, plan: &[Entry], stage: &str, progress: &Prog
                 let result = copy(volume, *node, fd, &mut buf, progress);
                 fs::close(fd);
                 result.map_err(|e| format!("{}: {}", path, e))?;
+                if volume.nodes[*node].mode & 0o100 != 0 && fs::chmod(&format!("{}/{}", stage, path), PROGRAM) != 0 {
+                    return Err(failed(path));
+                }
             }
             Entry::Link(path, target) => {
                 if fs::symlink(target, &format!("{}/{}", stage, path)) != 0 {

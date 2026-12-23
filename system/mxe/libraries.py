@@ -213,7 +213,7 @@ class Builder:
         core = self.link(f"{FRAMEWORKS}/CoreFoundation.framework/Versions/A/CoreFoundation", foundation, "-ObjC",
                          "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
         self.link(f"{FRAMEWORKS}/Foundation.framework/Versions/C/Foundation", kit, "-ObjC", "-reexport_library", core,
-                  "-syslibroot", self.root, objc, dispatch, cxx, system)
+                  "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
 
     def test(self, source, out):
         out.mkdir(parents=True, exist_ok=True)

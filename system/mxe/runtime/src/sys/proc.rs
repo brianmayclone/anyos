@@ -246,7 +246,12 @@ unsafe fn child(c: &Command, argv: Strings, envp: Strings, actions: Option<&Acti
         }
         if a.flags & 0x4000 != 0 {
             // Every descriptor closes unless an action below names it.
-            libc::syscall(libc::SYS_close_range, 3, c_int::MAX, 4);
+            if libc::syscall(libc::SYS_close_range, 3, c_int::MAX, 4) != 0 {
+                // anyOS does not have this call yet.
+                for fd in 3..libc::sysconf(libc::_SC_OPEN_MAX).clamp(256, 4096) as c_int {
+                    libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                }
+            }
         }
     }
     for action in actions.map_or(&[][..], |a| &a.0) {

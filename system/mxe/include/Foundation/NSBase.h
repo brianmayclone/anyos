@@ -170,7 +170,7 @@ FOUNDATION_EXPORT void NSSetUncaughtExceptionHandler(NSUncaughtExceptionHandler 
 @end
 @interface NSInvocation : NSObject {
 @private
-  NSMethodSignature *_signature; void *_frame; NSMutableArray *_kept; BOOL _retained;
+  NSMethodSignature *_signature; void *_frame; NSMutableArray *_kept; id _answer; BOOL _retained;
 }
 + (NSInvocation *)invocationWithMethodSignature:(NSMethodSignature *)s;
 @property (readonly, retain) NSMethodSignature *methodSignature;

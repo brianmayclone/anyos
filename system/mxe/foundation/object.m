@@ -292,7 +292,7 @@ FOUNDATION_EXPORT void _MXEInvoke(Frame *f);
 }
 - (void)dealloc {
   if (_retained) { Layout *l = [_signature _layout]; for (NSUInteger i = 0; i < l->count; i++) if (*skip_qualifiers(l->arguments[i].type) == '*') { char *t; [self getArgument:&t atIndex:(NSInteger)i]; free(t); } }
-  [_kept release]; [_signature release]; free(_frame); [super dealloc];
+  [_kept release]; [_answer release]; [_signature release]; free(_frame); [super dealloc];
 }
 - (NSMethodSignature *)methodSignature { return _signature; }
 - (char *)_result { Layout *l = [_signature _layout]; return (char *)((Frame *)_frame + 1) + ((l->stack + 15) & ~15ul); }
@@ -321,7 +321,7 @@ FOUNDATION_EXPORT void _MXEInvoke(Frame *f);
     if (c == '@') { [self getArgument:&v atIndex:(NSInteger)i]; if (l->arguments[i].type[1] == '?') { v = [[(id)v copy] autorelease]; [self setArgument:&v atIndex:(NSInteger)i]; } if (v) [_kept addObject:(id)v]; }
     else if (c == '*') { [self getArgument:&v atIndex:(NSInteger)i]; v = v ? strdup(v) : NULL; [self setArgument:&v atIndex:(NSInteger)i]; }
   }
-  _retained = YES;
+  _retained = YES; [self _keepAnswer];
 }
 - (BOOL)argumentsRetained { return _retained; }
 - (id)target { id t = nil; [self getArgument:&t atIndex:0]; return t; }
@@ -329,11 +329,16 @@ FOUNDATION_EXPORT void _MXEInvoke(Frame *f);
 - (SEL)selector { SEL s = NULL; [self getArgument:&s atIndex:1]; return s; }
 - (void)setSelector:(SEL)s { [self setArgument:&s atIndex:1]; }
 - (void)getReturnValue:(void *)to { memcpy(to, [self _result], [_signature methodReturnLength]); }
-- (void)setReturnValue:(void *)from { memcpy([self _result], from, [_signature methodReturnLength]); }
+- (void)setReturnValue:(void *)from { memcpy([self _result], from, [_signature methodReturnLength]); [self _keepAnswer]; }
+// With retained arguments the result also lives as long as the invocation.
+- (void)_keepAnswer {
+  if (!_retained || *skip_qualifiers([_signature methodReturnType]) != '@') return;
+  id new = [*(id *)[self _result] retain], old = _answer; _answer = new; [old release];
+}
 - (void)invoke { [self invokeWithTarget:[self target]]; }
 - (void)invokeWithTarget:(id)t {
   [self setTarget:t]; Frame *f = _frame; Place *r = &((Layout *)[_signature _layout])->result; char *to = [self _result];
-  if (!t) { memset(to, 0, r->size); return; }
+  if (!t) { memset(to, 0, r->size); [self _keepAnswer]; return; }
   BOOL memory = r->kind[0] == 'm';
   if (memory) f->integer[0] = (uint64_t)to;
   f->function = (void *)(memory ? class_getMethodImplementation_stret(object_getClass(t), [self selector]) : class_getMethodImplementation(object_getClass(t), [self selector]));
@@ -342,6 +347,7 @@ FOUNDATION_EXPORT void _MXEInvoke(Frame *f);
   if (r->kind[0] == 'x') { memcpy(to, &f->x87, r->size); return; }
   uint64_t integers[2] = {f->rax, f->rdx}; int ni = 0, nf = 0;
   for (int k = 0; k < 2 && r->size > (NSUInteger)k * 8; k++) memcpy(to + k * 8, r->kind[k] == 'f' ? (void *)&f->xmm[nf++] : (void *)&integers[ni++], MIN(r->size - (NSUInteger)k * 8, 8ul));
+  [self _keepAnswer];
 }
 // The answer to a message that was forwarded goes back into its registers.
 - (void)_returnTo:(Frame *)f {

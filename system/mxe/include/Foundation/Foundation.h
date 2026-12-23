@@ -12,4 +12,6 @@
 #include <Foundation/NSNotes.h>
 #include <Foundation/NSProcess.h>
 #include <Foundation/NSKeys.h>
+#include <Foundation/NSFiles.h>
+#include <Foundation/NSQueries.h>
 #endif

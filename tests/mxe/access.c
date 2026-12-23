@@ -130,8 +130,9 @@ static void tree(const char *path, size_t skip) {
     snprintf(full, 1024, "%s/%s", path, e->d_name);
     uint64_t h = mix(0xcbf29ce484222325, full + skip, strlen(full + skip));
     CHECK(lstat(full, &s) == 0);
-    int kind = s.st_mode & 0170000;
+    int kind = s.st_mode & 0170000, program = kind == 0100000 && s.st_mode & 0100;
     h = mix(h, &kind, 4);
+    h = mix(h, &program, 4);
     if (kind == 0120000) {
       ssize_t n = readlink(full, data, sizeof data);
       CHECK(n > 0);
