@@ -117,7 +117,9 @@ static void sample_network(Endpoint *s) {
         SetEvent(w->event);
     }
     armed &= ~FD_ADDRESS_LIST_CHANGE;
-    if (!armed) return;
+    // The kernel reports a stream without a connection as hung up. Programs
+    // select events before they connect; that is no event for them.
+    if (!armed || s->idle) return;
     unsigned interest = (armed & (FD_READ | FD_CLOSE | FD_ACCEPT) ? 1 : 0) |
                         (armed & (FD_WRITE | FD_CONNECT) ? 4 : 0);
     int status = inet_call(18, s->fd, interest, 1, 0, 0);
@@ -826,7 +828,6 @@ struct HostEntry *API gethostbyname(const char *node) {
     return &buffer->entry;
 }
 
-#ifdef _M_IX86
 int API gethostname(char *out, int cap) {
     Unit host[255];
     unsigned count = 255;
@@ -838,6 +839,7 @@ int API gethostname(char *out, int cap) {
     out[count] = 0;
     return 0;
 }
+#ifdef _M_IX86
 // Neither reverse lookups nor a services file exist. Both report the
 // documented "no such record" instead of inventing a name.
 struct HostEntry *API gethostbyaddr(const char *address, int length, int type) {

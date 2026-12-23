@@ -417,6 +417,7 @@ ntdll.dll!RtlRestoreContext=forward:wxegdi.dll!RtlRestoreContext
 ntdll.dll!KiUserExceptionDispatcher=forward:wxegdi.dll!KiUserExceptionDispatcher
 ntdll.dll!RtlCaptureStackBackTrace=forward:wxegdi.dll!RtlCaptureStackBackTrace
 ntdll.dll!RtlPcToFileHeader=forward:wxegdi.dll!RtlPcToFileHeader
+ntdll.dll!RtlGetUnloadEventTraceEx=forward:wxegdi.dll!RtlGetUnloadEventTraceEx
 ntdll.dll!NtTerminateProcess=nt:0x0001
 ntdll.dll!RtlDllShutdownInProgress=forward:wxegdi.dll!RtlDllShutdownInProgress
 ntdll.dll!ZwTerminateProcess=nt:0x0001

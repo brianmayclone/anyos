@@ -1570,7 +1570,10 @@ fn create(pd: u64, regs: &SyscallRegs, wide: bool, s: WindowState) -> Option<u64
     let extended = regs.r10 as u32;
     let standalone_popup = style & 0xc000_0000 == 0x8000_0000 && creation[3] == 0
         && extended & 0x80 == 0 && borderless_window(style, extended);
-    if standalone_popup || embedded != 0 || style & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0 {
+    // A hidden popup can carry a child that another process shows in a window
+    // of any size, see peers.rs. Its frames pass through this buffer.
+    let lender = style & 0xd000_0000 == 0x8000_0000 && creation[3] <= 1; // none or the desktop
+    if standalone_popup || lender || embedded != 0 || style & (WS_THICKFRAME | WS_MAXIMIZEBOX) != 0 {
         if let Some((w, h)) = screen_size() {
             if let Some(full) = surface_size(w.min(4096), h.min(4096)) {
                 size = size.max(full);

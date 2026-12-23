@@ -236,3 +236,20 @@ NTAPI u32 NtUnmapViewOfSection(Handle process, void *base) {
     return 0; // STATUS_NOT_MAPPED_VIEW otherwise
 }
 NTAPI void *RtlDestroyHeap(void *heap) { return HeapDestroy((Handle)heap) ? NULL : heap; }
+// The ring of the last unloaded modules, which crash reporters read from outside.
+// The layout is documented; unloads are not recorded, so every entry is empty.
+typedef struct {
+    void *base;
+    uintptr_t size;
+    u32 sequence, stamp, checksum;
+    u16 name[32];
+    u32 version[2];
+} UnloadEvent;
+_Static_assert(sizeof(UnloadEvent) == 104, "RTL_UNLOAD_EVENT_TRACE");
+NTAPI void RtlGetUnloadEventTraceEx(u32 **size, u32 **count, void **trace) {
+    enum { EVENTS = 64 };
+    static u32 event_size = sizeof(UnloadEvent), event_count = EVENTS;
+    static UnloadEvent events[EVENTS];
+    static void *first = events;
+    *size = &event_size, *count = &event_count, *trace = &first;
+}

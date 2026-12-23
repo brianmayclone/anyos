@@ -178,8 +178,8 @@ int WIN(PostQueuedCompletionStatus, 16)
 }
 
 #ifndef _M_IX86
-__declspec(dllexport) int WxeCancelledSocket(DispatchHandle port, uintptr_t key, uintptr_t ov) {
-    return post_packet(port, 0, key, ov, 995);
+__declspec(dllexport) int WxeSocketPacket(DispatchHandle port, u32 bytes, uintptr_t key, uintptr_t ov, u32 error) {
+    return post_packet(port, bytes, key, ov, error);
 }
 DISPATCH_IMPORT uintptr_t WxeNamedPipe(u32, uintptr_t, uintptr_t, const void *);
 DISPATCH_IMPORT uintptr_t CreateThread(const u32 *, uintptr_t, u32 (*)(void *), void *, u32, u32 *);

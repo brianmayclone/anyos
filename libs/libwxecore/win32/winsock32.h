@@ -25,7 +25,7 @@ typedef struct {
     unsigned fd;
     int kind, nonblock;
     Socket port, key;
-    unsigned modes, listening;
+    unsigned modes, listening, idle; // idle: a stream that nobody connected yet
     NetworkWatch watch;
     unsigned address; // the address when SIO_ADDRESS_LIST_CHANGE was requested
 } Endpoint;
@@ -117,11 +117,12 @@ static int socket_op(Socket h, unsigned op, uintptr_t a, uintptr_t b, uintptr_t 
     if (fd == UINT32_MAX)
         return op == 3 ? 0 : socket_error(10057);
     int status = inet_call(op, fd, a, b, c, d);
-    if (!status && (op == 12 || op == 13)) {
+    if (op == 4 || (!status && (op == 12 || op == 13))) {
         enter_endpoints();
         if (s->handle == h) {
             if (op == 13) s->listening = 1;
-            else s->nonblock = !!a;
+            if (op == 12) s->nonblock = !!a;
+            else s->idle = 0;
         }
         leave_endpoints();
     }
@@ -139,12 +140,14 @@ static int socket_op(Socket h, unsigned op, uintptr_t a, uintptr_t b, uintptr_t 
 IMPORT void Sleep(unsigned);
 static uint8_t accept_lock;
 static void discard_accepts(void);
+static int transfer_cancel(Socket, const uintptr_t *, int);
 static void enter_accept(void) {
     while (__atomic_test_and_set(&accept_lock, __ATOMIC_ACQUIRE)) Sleep(0);
 }
 static void leave_accept(void) { __atomic_clear(&accept_lock, __ATOMIC_RELEASE); }
 #else
 static void discard_accepts(void) {}
+static void transfer_cancel(Socket h, const uintptr_t *ov, int silent) { (void)h, (void)ov, (void)silent; }
 static void enter_accept(void) {}
 static void leave_accept(void) {}
 #endif
@@ -152,6 +155,7 @@ static void leave_accept(void) {}
 static void close_endpoints(void) {
     enter_accept();
     discard_accepts();
+    transfer_cancel(0, NULL, 1);
     unsigned pending[SOCKET_COUNT], n = 0;
     enter_endpoints();
     for (unsigned i = 0; i < SOCKET_COUNT; ++i) {
@@ -169,7 +173,13 @@ Socket API socket(int family, int kind, int protocol) {
     if (family != INET) return socket_error(WSAEAFNOSUPPORT);
     if (kind != STREAM && kind != DGRAM) return socket_error(WSAESOCKTNOSUPPORT);
     if (protocol && protocol != (kind == STREAM ? TCP : UDP)) return socket_error(WSAEPROTONOSUPPORT);
-    return publish_socket(inet_call(23, 0, kind, protocol, 0, 0), kind);
+    Socket h = publish_socket(inet_call(23, 0, kind, protocol, 0, 0), kind);
+    if (h == UINTPTR_MAX || kind != STREAM) return h;
+    enter_endpoints();
+    Endpoint *s = &endpoints[h & (SOCKET_COUNT - 1)];
+    if (s->handle == h) s->idle = 1;
+    leave_endpoints();
+    return h;
 }
 
 // Default provider only. Tagged process-local handles cannot be inherited.
@@ -190,6 +200,7 @@ Socket API WSASocketW(int family, int kind, int protocol, const void *info, unsi
 int API closesocket(Socket h) {
     enter_accept();
     int result = socket_op(h, 3, 0, 0, 0, 0);
+    if (!result) transfer_cancel(h, NULL, 0);
     leave_accept();
     return result;
 }
@@ -388,7 +399,7 @@ static int API disconnect_ex(Socket h, uintptr_t *overlap, unsigned flags, unsig
     enter_endpoints();
     Endpoint *s = &endpoints[h & (SOCKET_COUNT - 1)];
     unsigned old = h == s->handle ? s->fd : UINT32_MAX;
-    if (old != UINT32_MAX) s->fd = replacement;
+    if (old != UINT32_MAX) s->fd = replacement, s->idle = 0;
     leave_endpoints();
     if (old == UINT32_MAX) {
         if (replacement >= 0) inet_call(3, replacement, 0, 0, 0, 0);
@@ -656,7 +667,7 @@ int API __WSAFDIsSet(Socket h, const SocketSet *set) {
     return 0;
 }
 
-// Scatter forms on sockets that complete at once. No overlapped requests.
+// Scatter forms on sockets that complete at once.
 typedef struct {
     unsigned length;
     char *data;
@@ -667,6 +678,8 @@ static int gather(Socket h, WsaBuffer *b, unsigned n, unsigned *done, unsigned *
     if (overlap) return socket_error(10045); // WSAEOPNOTSUPP
     if (!b || !n || !done) return socket_error(WSAEFAULT);
     for (unsigned i = 0; i < n; ++i) {
+        // Once there is a result, no further buffer may block.
+        if (i && !write && socket_op(h, 18, 1, 1, 0, 0) <= 0) break;
         int got = write ? sendto(h, b[i].data, (int)b[i].length, (int)*flags, addr, len ? *len : 0)
                         : recvfrom(h, b[i].data, (int)b[i].length, (int)*flags, addr, len);
         if (got < 0) {
@@ -680,25 +693,31 @@ static int gather(Socket h, WsaBuffer *b, unsigned n, unsigned *done, unsigned *
     *done = total;
     return 0;
 }
+#ifndef _M_IX86
+#include "winsock_transfer.h"
+#define OVERLAPPED_FORM(...) if (overlap) return transfer(__VA_ARGS__)
+#else
+#define OVERLAPPED_FORM(...) (void)routine
+#endif
 int API WSASend(Socket h, WsaBuffer *b, unsigned n, unsigned *done, unsigned flags, const void *overlap, void *routine) {
-    (void)routine;
+    OVERLAPPED_FORM(h, b, n, done, &flags, NULL, NULL, (uintptr_t *)overlap, routine, 1);
     return gather(h, b, n, done, &flags, NULL, NULL, overlap, 1);
 }
 int API WSASendTo(Socket h, WsaBuffer *b, unsigned n, unsigned *done, unsigned flags, const void *addr, int len,
                   const void *overlap, void *routine) {
-    (void)routine;
+    OVERLAPPED_FORM(h, b, n, done, &flags, (void *)addr, &len, (uintptr_t *)overlap, routine, 1);
     if (n > 1) return socket_error(10045);
     return gather(h, b, n, done, &flags, (void *)addr, &len, overlap, 1);
 }
 int API WSARecv(Socket h, WsaBuffer *b, unsigned n, unsigned *done, unsigned *flags, const void *overlap, void *routine) {
-    (void)routine;
     if (!flags) return socket_error(WSAEFAULT);
+    OVERLAPPED_FORM(h, b, n, done, flags, NULL, NULL, (uintptr_t *)overlap, routine, 0);
     return gather(h, b, n, done, flags, NULL, NULL, overlap, 0);
 }
 int API WSARecvFrom(Socket h, WsaBuffer *b, unsigned n, unsigned *done, unsigned *flags, void *addr, int *len,
                     const void *overlap, void *routine) {
-    (void)routine;
     if (!flags) return socket_error(WSAEFAULT);
+    OVERLAPPED_FORM(h, b, n, done, flags, addr, len, (uintptr_t *)overlap, routine, 0);
     if (n > 1) return socket_error(10045);
     return gather(h, b, n, done, flags, addr, len, overlap, 0);
 }

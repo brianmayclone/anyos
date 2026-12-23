@@ -1323,7 +1323,11 @@ pub(crate) fn load_plugin(
     let pd = crate::task::scheduler::current_thread_page_directory().ok_or("wxe: no process")?;
     let (uid, gid, mode) =
         crate::fs::vfs::get_permissions(path).map_err(|_| "wxe: plugin missing")?;
-    if !crate::fs::permissions::check_permission(uid, gid, mode, crate::fs::permissions::PERM_READ)
+    // An API set contract is only a name for a system library. Windows
+    // resolves it without a file, so a restricted token does not matter.
+    let contract = path.rsplit('/').next()
+        .is_some_and(|name| api_set::host(name).is_some() && path == wxe_system32_path(name));
+    if !contract && !crate::fs::permissions::check_permission(uid, gid, mode, crate::fs::permissions::PERM_READ)
     {
         return Err("wxe: plugin permission denied");
     }

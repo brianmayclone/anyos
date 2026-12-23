@@ -1,6 +1,7 @@
 LIBRARY WS2_32.dll
 EXPORTS
     gethostbyname @52
+    gethostname @57
     inet_addr @11
     inet_ntoa @12
     WSAGetLastError @111
@@ -58,3 +59,5 @@ EXPORTS
     WSALookupServiceBeginW
     WSALookupServiceNextW
     WSALookupServiceEnd
+    WSAGetOverlappedResult
+    WxeCancelSocket

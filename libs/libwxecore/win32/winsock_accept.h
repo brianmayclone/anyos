@@ -69,10 +69,10 @@ static unsigned accept_worker(void *arg) {
             if (request.port && !(tag & 1)) {
                 if (!error) PostQueuedCompletionStatus(request.port, 0, request.key, (uintptr_t)request.ov);
                 else {
-                    typedef int (*Cancelled)(Socket, Socket, uintptr_t);
+                    typedef int (*Post)(Socket, unsigned, Socket, uintptr_t, unsigned);
                     uintptr_t module = GetModuleHandleW((const uint16_t *)L"wxegdi.dll");
-                    Cancelled cancel = module ? (Cancelled)GetProcAddress(module, "WxeCancelledSocket") : NULL;
-                    if (cancel) cancel(request.port, request.key, (uintptr_t)request.ov);
+                    Post post = module ? (Post)GetProcAddress(module, "WxeSocketPacket") : NULL;
+                    if (post) post(request.port, 0, request.key, (uintptr_t)request.ov, 995);
                 }
             }
         }

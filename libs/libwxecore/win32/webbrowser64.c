@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // The WebBrowser control (Shell.Explorer.2) for PE32+: an OLE control with the
-// interfaces, the states and the events programs rely on. It shows blank pages and the text of a document that the program writes. Other addresses end in
-// NavigateError and a short notice.
+// interfaces, the states and the events programs rely on. It shows blank pages
+// and the text of a document that the program writes itself, and pages of the
+// web through the WebView2 runtime. Other addresses, and every page without that
+// runtime, end in NavigateError and a short notice.
 #include "dispatcher.h"
 #include "automation.h"
 typedef uint8_t u8;
@@ -105,6 +107,8 @@ struct Browser {
     int tool_bar;
     u32 safety;
     Document *document; // of the page shown
+    struct WebView *web; // the runtime's view, from the first page of the web on
+    int on_web;          // it shows the current page
 };
 #define OWNER(self, as) ((Browser *)((u8 *)(self) - sizeof(void *) * (as)))
 #define FACE(b, as) ((void *)&(b)->table[as])
@@ -187,7 +191,30 @@ static void report_address(const u16 *url) {
     line[at++] = '\n', line[at] = 0;
     say(line);
 }
-static u32 can_show(const u16 *url) { return after(url, "about:") ? 0 : (u32)UNKNOWN_PROTOCOL; }
+static void announce(Browser *b, u16 *url, const Variant *flags, const Variant *target, const Variant *post,
+                     const Variant *headers, int16_t *cancel) {
+    Variant empty = {0}, place = text_value(url);
+    Variant args[7] = {{.type = VT_BYREF | VT_BOOL, .object = cancel},
+                       by_reference((Variant *)(headers ? headers : &empty)), by_reference((Variant *)(post ? post : &empty)),
+                       by_reference((Variant *)(target ? target : &empty)), by_reference((Variant *)(flags ? flags : &empty)),
+                       by_reference(&place), self_value(b)};
+    fire(b, 250, args, 7); // BeforeNavigate2
+}
+// A new address replaces everything that was ahead of the old one.
+static void remember(Browser *b, const u16 *url) {
+    while (b->entries > b->entry + 1) SysFreeString(b->history[--b->entries]), b->history[b->entries] = NULL;
+    if (b->entries == HISTORY) {
+        SysFreeString(b->history[0]);
+        for (int i = 1; i < HISTORY; ++i) b->history[i - 1] = b->history[i];
+        b->history[--b->entries] = NULL;
+    }
+    u16 *copy = SysAllocStringLen(url, length(url));
+    if (copy) b->history[b->entries++] = copy;
+    b->entry = b->entries - 1;
+}
+static u32 stop(Browser *b);
+static void arrive(Browser *b, u32 generation);
+#include "web_view.h"
 static u32 navigate(Browser *b, const u16 *address, const Variant *flags, const Variant *target, const Variant *post,
                     const Variant *headers, int entry) {
     if (!address || !*address) return BAD_ARG;
@@ -195,13 +222,8 @@ static u32 navigate(Browser *b, const u16 *address, const Variant *flags, const 
     u16 *url = SysAllocStringLen(address, length(address));
     if (!url) return NOMEM;
     int16_t cancel = 0;
-    Variant empty = {0}, place = text_value(url);
-    Variant args[7] = {{.type = VT_BYREF | VT_BOOL, .object = &cancel},
-                       by_reference((Variant *)(headers ? headers : &empty)), by_reference((Variant *)(post ? post : &empty)),
-                       by_reference((Variant *)(target ? target : &empty)), by_reference((Variant *)(flags ? flags : &empty)),
-                       by_reference(&place), self_value(b)};
     retain(FACE(b, AS_BROWSER));
-    fire(b, 250, args, 7); // BeforeNavigate2
+    announce(b, url, flags, target, post, headers, &cancel);
     u32 hr = 0;
     if (cancel || b->closing) {
         hr = (u32)ABORTED;
@@ -209,31 +231,31 @@ static u32 navigate(Browser *b, const u16 *address, const Variant *flags, const 
     } else {
         SysFreeString(b->url);
         b->url = url;
-        b->error = can_show(url);
-        if (b->error) {
-            report_address(url);
-        } else { // programs write to a blank page before its events arrive
+        b->error = 0;
+        web_stop(b);
+        b->on_web = is_web(url);
+        if (after(url, "about:")) { // programs write to a blank page before its events arrive
             forget_document(b);
             b->document = document_create(b);
+        } else if (!b->on_web) {
+            b->error = UNKNOWN_PROTOCOL;
+            report_address(url);
         }
-        if (entry < 0) {
-            // A new address replaces everything that was ahead of the old one.
-            while (b->entries > b->entry + 1) SysFreeString(b->history[--b->entries]), b->history[b->entries] = NULL;
-            if (b->entries == HISTORY) {
-                SysFreeString(b->history[0]);
-                for (int i = 1; i < HISTORY; ++i) b->history[i - 1] = b->history[i];
-                b->history[--b->entries] = NULL;
-            }
-            u16 *copy = SysAllocStringLen(url, length(url));
-            if (copy) b->history[b->entries++] = copy;
-            b->entry = b->entries - 1;
-        } else {
-            b->entry = entry;
-        }
+        if (entry < 0) remember(b, url);
+        else b->entry = entry;
         b->busy = 1;
+        u32 generation = ++b->generation;
         set_state(b, LOADING);
         fire(b, 106, NULL, 0); // DownloadBegin
-        if (!PostMessageW(b->helper, ARRIVE, ++b->generation, 0)) hr = FAILED;
+        // An event may have closed the control or started another page.
+        if (!b->closing && generation == b->generation) {
+            if (b->on_web && (b->error = web_navigate(b, url, post, headers))) {
+                report_address(url);
+                b->on_web = 0;
+            }
+            web_layout(b);
+            if (!b->on_web && !PostMessageW(b->helper, ARRIVE, generation, 0)) hr = FAILED;
+        }
     }
     drop(FACE(b, AS_BROWSER));
     return hr;
@@ -251,7 +273,7 @@ static void arrive(Browser *b, u32 generation) {
         fire(b, 271, args, 5); // NavigateError
     }
     if (b->error || !b->document || !b->document->title) put(&b->title, b->error ? L"" : b->url);
-    if (b->error) {
+    if (b->error && !b->on_web) {
         forget_document(b);
         b->document = document_create(b);
     }
@@ -279,6 +301,7 @@ static u32 go(Browser *b, int step) {
 static u32 stop(Browser *b) {
     if (!b->busy) return 0;
     ++b->generation;
+    web_stop(b);
     b->busy = 0;
     fire(b, 104, NULL, 0);
     set_state(b, COMPLETE);
@@ -300,7 +323,7 @@ static void paint(Browser *b, Hwnd h) {
             SetTextColor(dc, 0);
             DrawTextW(dc, d->text, -1, &inner, 0x810); // word breaks, no prefix characters
             SelectObject(dc, old);
-        } else if (b && b->error && !b->busy) {
+        } else if (b && b->error && !b->busy && !b->on_web) {
             uintptr_t old = SelectObject(dc, GetStockObject(17));
             SetBkMode(dc, 1);
             SetTextColor(dc, 0x606060);
@@ -320,6 +343,9 @@ static uintptr_t browser_proc(Hwnd h, u32 message, uintptr_t w, uintptr_t l) {
     switch (message) {
     case ARRIVE:
         if (h == b->helper) arrive(b, (u32)w);
+        return 0;
+    case 0x07: // WM_SETFOCUS
+        if (h == b->window) web_focus(b);
         return 0;
     case 0x0f: paint(b, h); return 0;
     case 0x14: return 1; // WM_ERASEBKGND
@@ -357,7 +383,9 @@ static void deactivate(Browser *b) {
     deactivate_ui(b);
     void *place = b->place, *frame = b->frame, *document = b->document_frame;
     b->place = b->frame = b->document_frame = NULL;
+    web_parent(b, b->helper);
     if (b->window) DestroyWindow(b->window);
+    web_layout(b);
     METHOD(place, 11)(place);
     drop(frame), drop(document), drop(place);
 }
@@ -391,6 +419,8 @@ static u32 activate(Browser *b, void *site, Hwnd parent, const Rect *given, int 
             deactivate(b);
             return FAILED;
         }
+        web_parent(b, b->window);
+        web_layout(b);
         if (b->site) METHOD(b->site, 6)(b->site); // ShowObject
     }
     ShowWindow(b->window, 8);
@@ -404,6 +434,7 @@ static u32 activate(Browser *b, void *site, Hwnd parent, const Rect *given, int 
 static void close_browser(Browser *b) {
     if (b->closing) return;
     b->closing = 1;
+    web_close(b);
     deactivate(b);
     for (int i = 0; i < POINT_COUNT; ++i) release_point(b, i);
     void *site = b->site;
@@ -744,6 +775,7 @@ static u32 place_move(void *s, const Rect *area, const Rect *clip) {
     if (!area) return BAD_ARG;
     b->area = *area;
     if (b->window) SetWindowPos(b->window, 0, area->left, area->top, area->right - area->left, area->bottom - area->top, 0x14);
+    web_layout(b);
     return 0;
 }
 static u32 active_window(void *s, Hwnd *out) { return give_window(OWNER(s, AS_ACTIVE), out); }

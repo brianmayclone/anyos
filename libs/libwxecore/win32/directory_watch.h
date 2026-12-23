@@ -235,6 +235,11 @@ static void finish_watch(Watch *w, u32 bytes, u32 error) {
 }
 
 static int cancel_requests(uintptr_t file, uintptr_t *op, int current_thread_only) {
+    if ((file >> 24) == 0x4e) { // a socket
+        typedef int (*Cancel)(uintptr_t, const uintptr_t *);
+        Cancel cancel = (Cancel)socket_provider("WxeCancelSocket");
+        return (cancel && cancel(file, op)) || current_thread_only ? 1 : fail(1168);
+    }
     u32 kind = GetFileType(file);
     if (kind == 3) return cancel_reads(file, op, current_thread_only);
     if (kind != 1)
