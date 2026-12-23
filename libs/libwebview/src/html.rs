@@ -362,60 +362,28 @@ fn collect_text(bytes: &[u8], pos: &mut usize) -> String {
     out
 }
 
-/// Read raw text content for `<script>` or `<style>` — stops at `</tag_name>`.
+/// Read raw text content for `<script>` or `<style>`. It ends at `</name`
+/// followed by white space, `/` or `>` (HTML §13.2.5.14).
 fn collect_raw_text(bytes: &[u8], pos: &mut usize, tag_name: &str) -> String {
-    let mut out = String::new();
-    let end_tag = {
-        let mut e = String::from("</");
-        e.push_str(tag_name);
-        e
-    };
-    let end_bytes = end_tag.as_bytes();
-
-    while *pos < bytes.len() {
-        // Check for closing tag (case-insensitive)
-        if bytes[*pos] == b'<'
-            && *pos + end_bytes.len() <= bytes.len()
-            && bytes[*pos..*pos + end_bytes.len()]
-                .iter()
-                .zip(end_bytes.iter())
-                .all(|(a, b)| a.to_ascii_lowercase() == b.to_ascii_lowercase())
-        {
-            // Verify next char is '>' or whitespace
-            let after = *pos + end_bytes.len();
-            if after < bytes.len()
-                && (bytes[after] == b'>' || bytes[after] == b' ' || bytes[after] == b'\t')
-            {
-                // Skip past the closing tag
-                *pos = after;
-                while *pos < bytes.len() && bytes[*pos] != b'>' {
-                    *pos += 1;
-                }
-                if *pos < bytes.len() {
-                    *pos += 1; // skip '>'
-                }
-                return out;
-            }
+    let start = *pos;
+    let mut end = bytes.len();
+    while let Some(offset) = bytes[*pos..].iter().position(|&b| b == b'<') {
+        let at = *pos + offset;
+        *pos = at + 1;
+        let after = at + 2 + tag_name.len();
+        let closes = bytes.get(at + 1) == Some(&b'/')
+            && bytes.get(at + 2..after).is_some_and(|name| name.eq_ignore_ascii_case(tag_name.as_bytes()))
+            && bytes.get(after).is_some_and(|&b| b == b'>' || b == b'/' || is_ws(b));
+        if closes {
+            end = at;
+            *pos = bytes[after..].iter().position(|&b| b == b'>').map_or(bytes.len(), |n| after + n + 1);
+            break;
         }
-        // Advance past the full UTF-8 character (1-4 bytes) so multi-byte
-        // sequences in CSS/script content aren't silently dropped.
-        let b = bytes[*pos];
-        let char_len = if b < 0x80 {
-            1
-        } else if b < 0xE0 {
-            2
-        } else if b < 0xF0 {
-            3
-        } else {
-            4
-        };
-        let end = (*pos + char_len).min(bytes.len());
-        if let Ok(s) = core::str::from_utf8(&bytes[*pos..end]) {
-            out.push_str(s);
-        }
+    }
+    if end == bytes.len() {
         *pos = end;
     }
-    out
+    String::from_utf8_lossy(&bytes[start..end]).into_owned()
 }
 
 fn skip_whitespace(bytes: &[u8], pos: &mut usize) {
@@ -1487,6 +1455,22 @@ fn parse_fragment_inner(html: &str, context: Tag, mut comments: Option<&mut allo
 
 #[cfg(test)]
 mod entity_tests {
+    #[test]
+    fn raw_text_ends_at_every_valid_end_tag() {
+        for (source, text, rest) in [
+            ("a<b</style\n >x", "a<b", "x"),
+            ("ä</styles></STYLE/ y='1'>x", "ä</styles>", "x"),
+            ("a</style", "a</style", ""),
+            ("a</style ", "a", ""),
+            ("a</styl", "a</styl", ""),
+            ("</style>", "", ""),
+        ] {
+            let mut pos = 0;
+            assert_eq!(super::collect_raw_text(source.as_bytes(), &mut pos, "style"), text);
+            assert_eq!(&source[pos..], rest);
+        }
+    }
+
     #[test]
     fn attribute_query_parameters_remain_literal() {
         for (attr, expected) in [

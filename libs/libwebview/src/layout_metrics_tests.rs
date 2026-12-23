@@ -1733,6 +1733,26 @@ fn pseudo_content_uses_local_and_inherited_custom_properties() {
 }
 
 #[test]
+fn percentage_height_limits_need_a_container_of_known_height() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(
+        r#"<style>html,body{margin:0;height:100%} main{position:relative;height:200px} #auto{height:auto}
+        #dialog{position:absolute;display:flex;width:100%;min-height:100%;align-items:center}
+        #dialog p{height:50px;margin:0} #dialog p,#least,#most{width:80px}
+        #least{position:absolute;min-height:50%;padding:10px 0} #most{max-height:25%;overflow:hidden}
+        #most i,#free i{display:block;height:90px} #free{max-height:10%;min-height:90%}
+        </style><body><div id=dialog><p id=box></p></div><main><div id=least></div></main>
+        <main><div id=most><i></i></div></main><div id=auto><div id=free><i></i></div></div></body>"#,
+    );
+    for (id, top, height) in [
+        ("dialog", 0, 300), ("box", 125, 50), ("least", 0, 120), ("most", 200, 50), ("free", 400, 90),
+    ] {
+        let found = rect(&view, id);
+        assert_eq!((found.1, found.3), (top, height), "{id}");
+    }
+}
+
+#[test]
 fn opposing_insets_provide_a_height_for_percentage_descendants() {
     let mut view = WebView::new_headless(900, 547);
     view.set_html_no_js(r#"<style>

@@ -1154,13 +1154,16 @@ pub fn layout_flex(
     };
 
     // The least cross size, which is no definite height for descendants.
-    let least_cross = if is_row && parent_style.min_height > 0 {
+    let least_height = parent_style.min_height_calc
+        .and_then(|calc| super::block::resolve_definite_block_calc(calc, parent_height))
+        .unwrap_or(parent_style.min_height);
+    let least_cross = if is_row && least_height > 0 {
         let edges = if matches!(parent_style.box_sizing, BoxSizing::BorderBox) {
             parent.padding.top + parent.padding.bottom + parent.border_top_width + parent.border_bottom_width
         } else {
             0
         };
-        parent_style.min_height - edges
+        least_height - edges
     } else {
         0
     };

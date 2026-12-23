@@ -814,7 +814,8 @@ fn build_block_fresh(
         let resolved_max_h = style.max_height.map(resolve_specified_height).or_else(|| {
             style
                 .max_height_calc
-                .map(|(px100, _)| resolve_specified_height(px100 / 100))
+                .and_then(|calc| resolve_definite_block_calc(calc, parent_height))
+                .map(resolve_specified_height)
         });
         let resolved_max_w = style
             .max_width
@@ -1655,8 +1656,7 @@ fn build_generated_box(
             if pb.height > outer_height(mh) {
                 pb.height = outer_height(mh);
             }
-        } else if let Some((px100, pct100)) = ps.max_height_calc {
-            let _ = pct100;
+        } else if let Some((px100, 0)) = ps.max_height_calc {
             let mh = px100 / 100;
             if pb.height > outer_height(mh) {
                 pb.height = outer_height(mh);

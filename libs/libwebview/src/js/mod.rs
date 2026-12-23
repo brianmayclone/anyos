@@ -9533,6 +9533,11 @@ const ANIMATABLE_PROPERTIES: &[Property] = &[
     Property::Transform,
 ];
 
+/// A size that depends on its container, as hundredths of px and percent.
+fn relative_size((px, percent): (i32, i32)) -> CssValue {
+    if px == 0 { CssValue::Percentage(percent) } else { CssValue::Calc(px, percent) }
+}
+
 /// Extract a `Declaration` from a `ComputedStyle` for a given `Property`.
 ///
 /// Returns `None` for properties we don't track / can't interpolate.
@@ -9557,12 +9562,16 @@ fn computed_style_to_decl(
             Some(v) => CssValue::Length(v * 100, Unit::Px),
             None => return None,
         },
-        Property::MaxHeight => match s.max_height {
-            Some(v) => CssValue::Length(v * 100, Unit::Px),
-            None => return None,
+        Property::MaxHeight => match (s.max_height, s.max_height_calc) {
+            (Some(v), _) => CssValue::Length(v * 100, Unit::Px),
+            (None, Some(calc)) => relative_size(calc),
+            (None, None) => return None,
         },
         Property::MinWidth => CssValue::Length(s.min_width * 100, Unit::Px),
-        Property::MinHeight => CssValue::Length(s.min_height * 100, Unit::Px),
+        Property::MinHeight => match s.min_height_calc {
+            Some(calc) => relative_size(calc),
+            None => CssValue::Length(s.min_height * 100, Unit::Px),
+        },
         Property::MarginTop => CssValue::Length(s.margin_top * 100, Unit::Px),
         Property::MarginRight => CssValue::Length(s.margin_right * 100, Unit::Px),
         Property::MarginBottom => CssValue::Length(s.margin_bottom * 100, Unit::Px),

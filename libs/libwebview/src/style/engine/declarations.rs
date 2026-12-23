@@ -520,6 +520,10 @@ pub fn apply_declaration(
                 style.max_height = Option::None;
                 style.max_height_calc = Some((px, pct));
             }
+            CssValue::Percentage(pct) => {
+                style.max_height = Option::None;
+                style.max_height_calc = Some((0, pct));
+            }
             _ => {
                 if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                     style.max_height = Some(px);
@@ -545,6 +549,10 @@ pub fn apply_declaration(
             } else if let CssValue::Calc(px, pct) = decl.value {
                 style.min_height = 0;
                 style.min_height_calc = Some((px, pct));
+                style.min_height_auto = false;
+            } else if let CssValue::Percentage(pct) = decl.value {
+                style.min_height = 0;
+                style.min_height_calc = Some((0, pct));
                 style.min_height_auto = false;
             } else if let Some(px) = resolve_length(&decl.value, parent_fs, root_fs) {
                 style.min_height = px;

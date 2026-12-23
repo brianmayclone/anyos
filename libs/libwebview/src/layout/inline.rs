@@ -1624,6 +1624,8 @@ fn collect_inline_fragments(
                 let resolved_max_h = style.max_height.map(resolve_specified_height).or_else(|| {
                     style
                         .max_height_calc
+                        // The height of the container is not known here.
+                        .filter(|&(_, percent)| percent == 0)
                         .map(|(px100, _)| resolve_specified_height(px100 / 100))
                 });
                 let resolved_max_w = style

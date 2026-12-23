@@ -1125,7 +1125,7 @@ fn render_iframe_snapshot(
     let width = width.max(1);
     let height = height.max(1);
     let (html, base_url) = fetch_page(url, cookies);
-    let mut frame = libwebview::WebView::new_headless(width, height);
+    let mut frame = libwebview::WebView::new_child_frame(width, height);
     frame.set_url(&base_url);
     if let Some(cookie_hdr) = cookies.cookie_header_for_url(&base_url) {
         frame.js_runtime().set_cookies(&cookie_hdr);
