@@ -916,11 +916,59 @@ pub(super) fn readonly_sysctls(path: &str) -> bool {
         && b.flags & MS_RDONLY != 0 && matches!(b.entry, Some(BindEntry::Proc { .. })))
 }
 
+/// After a pivot, a bind can show all of /proc or a single entry of it. A
+/// sandbox shows a program nothing but itself that way.
 fn bind_proc(ns: &MountNamespace, source: &str, target: &str) -> Result<(), i32> {
-    if source == "/" || target == "/" || pseudo(source) != "/proc" {
+    if source == "/" || target == "/" {
         return Err(EPERM);
     }
-    attach_proc(ns, target)
+    let visible = pseudo(source).into_owned();
+    match visible.strip_prefix("/proc") {
+        Some("") => attach_proc(ns, target),
+        Some("/self") => {
+            // The link is followed now: the mount stays with this process.
+            let own = scheduler::linux_pid_visible(scheduler::linux_process_id());
+            attach_proc_entry(ns, format!("/proc/{}", own), target, true)
+        }
+        Some("/sys") => attach_proc_entry(ns, visible, target, true),
+        Some("/cpuinfo" | "/meminfo" | "/stat" | "/version" | "/uptime" | "/loadavg" | "/filesystems") => {
+            attach_proc_entry(ns, visible, target, false)
+        }
+        Some(name) if name.len() > 1 && name[1..].bytes().all(|c| c.is_ascii_digit()) => {
+            attach_proc_entry(ns, visible, target, true)
+        }
+        Some(_) if visible_proc_node(&visible).is_none() => Err(ENOENT),
+        _ => Err(EPERM),
+    }
+}
+
+fn attach_proc_entry(ns: &MountNamespace, source: String, target: &str, directory: bool) -> Result<(), i32> {
+    use crate::fs::file::FileType;
+    if visible_proc_node(&source).is_none() { return Err(ENOENT); }
+    let covered = crate::fs::vfs::lstat(&canonical(target)?).map_err(fs_errno)?;
+    if covered.is_symlink { return Err(EOPNOTSUPP); }
+    if (covered.file_type == FileType::Directory) != directory { return Err(ENOTDIR); }
+    let mut table = ns.bindings.lock();
+    if table.len() == MAX_BINDS { return Err(ENOMEM); }
+    if !pivoted(&table)
+        || !covering(&table, target).is_some_and(|b| b.ram.is_some())
+        || table.iter().any(|b| linux_path_under_rootfs(target, &b.target))
+    {
+        return Err(EBUSY);
+    }
+    table.push(DirectoryBind {
+        buried: false,
+        pin: Arc::new(()),
+        mount_id: next_mount_id()?,
+        shared: 0,
+        master: 0,
+        source: Arc::from(source),
+        target: Arc::from(target),
+        flags: 0,
+        ram: None,
+        entry: None,
+    });
+    Ok(())
 }
 
 /// Show the processes that the caller sees in a memory tree after a pivot.
@@ -1361,7 +1409,7 @@ fn remount(ns: &MountNamespace, target: u64, flags: u64) -> Result<(), i32> {
         .iter_mut()
         .rfind(|b| *b.target == target)
         .ok_or(EINVAL)?;
-    if entry.ram.is_none() && entry.source.as_ref() == "/proc" {
+    if entry.ram.is_none() && linux_path_under_rootfs("/proc", &entry.source) {
         return Err(EOPNOTSUPP);
     }
     let next = flags & (MS_RDONLY | MS_NOSUID | MS_NODEV);
@@ -1594,7 +1642,7 @@ fn apply(source: u64, target: u64, fs: u64, flags: u64, data: u64) -> Result<(),
         if let Some((LINUX_PROC_NS_NET, id)) = linux_proc_node(&raw_source) {
             return propagation::mount_network(&ns, &bind_path(target)?, id);
         }
-        if pseudo(&raw_source) == "/proc" && pivoted(&ns.bindings.lock()) {
+        if linux_path_under_rootfs("/proc", &pseudo(&raw_source)) && pivoted(&ns.bindings.lock()) {
             return bind_proc(&ns, &raw_source, &mount_path(target)?);
         }
         if bindable_device(&pseudo(&raw_source)) && pivoted(&ns.bindings.lock()) {
