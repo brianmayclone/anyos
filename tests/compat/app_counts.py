@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 PAGE = Path(__file__).resolve().parents[2] / "docs/app-compatibility.md"
-PLATFORMS = ("Linux · LXE", "Windows · WXE", "Android · AXE")
+PLATFORMS = ("Linux · LXE", "Windows · WXE", "Android · AXE", "macOS · MXE")
 
 
 def summarize(text):

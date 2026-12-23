@@ -1,8 +1,8 @@
 # MXE: macOS programs on anyOS
 
 MXE runs unmodified macOS programs. It is in an early stage: command-line
-programs for Intel Macs work. The first windows of own test programs work, larger
-windowed programs do not start yet. The design and the
+programs for Intel Macs work, and Transmission is the first larger program with
+windows that does. Most others do not start yet. The design and the
 rules for contributions are in [architecture.md](architecture.md). Progress is
 tracked in issue #2224.
 
@@ -21,7 +21,7 @@ tracked in issue #2224.
 | CoreGraphics (paths, colours, gradients, patterns, images, shadows, layers, masks, glyphs of TrueType and OpenType fonts) in 8-bit bitmaps | the graphics test passes in the guest; no PDF, no ICC conversion, no variable fonts |
 | CoreText (installed fonts, stand-ins for the fonts of macOS, OpenType rules, both writing directions, line breaks, paragraphs and frames) | the text test passes in the guest; no vertical text, no variable fonts, no colour emoji |
 | ImageIO (PNG, JPEG, GIF, BMP, WebP, ICO, icns, read only) and asset catalogs (`Assets.car`, pictures only) | the image test passes in the guest; catalogs: no vector pictures, colours or dark variants |
-| AppKit (application, windows, interface files, bindings, tables, trees, tabs, steppers, segments, views, events, menus, clipboard, images (also in buttons, segments and table cells), text views, file dialogs, buttons, text fields, sliders, pop-up buttons, progress, boxes, messages, colours, paths, text) | a test program is used by mouse and keyboard in the guest; text views show one font and one colour; file dialogs show no views that a program adds; no toolbars; scroll views have no scroll bars, except around tables; tables show text and check marks, not the views a program makes for its cells; layout rules are kept, not solved; of interface files only the compact format (`NIBArchive`) |
+| AppKit (application, windows, interface files, bindings, tables and trees, also with the views of a program as cells, tabs, steppers, segments, views, events, menus, clipboard, images (also in buttons, segments and table cells), text views, scroll views, toolbars, context menus, layout rules, file dialogs, buttons, text fields, sliders, pop-up buttons, progress, boxes, messages, colours, paths, text) | a test program is used by mouse and keyboard in the guest; text views show one font and one colour; file dialogs show no views that a program adds; submenus of the menu bar are listed in their menu; no drag and drop; of interface files only the compact format (`NIBArchive`) |
 | Rest of Foundation (network) and other frameworks | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
@@ -47,7 +47,7 @@ application and copies it after confirmation. In a terminal,
 `mxe info IMAGE.dmg` shows the applications of an image, `mxe install` copies
 them to `/Applications`. `mxe list`, `mxe open` and `mxe uninstall` work with
 installed ones. That an application can be installed does not mean that it
-runs: windowed programs do not start yet, and a window says so.
+runs: many programs with windows do not start yet.
 
 The bundle keeps its macOS layout. MXE adds `Info.conf`, `Icon.ico` and
 `Launch` beside `Contents`. All checksums of the image are compared first. The
@@ -149,7 +149,10 @@ Objective-C, libdispatch, Foundation and signal tests.
 checks their checksums and damages their metadata for 20 seconds each.
 
 `tests/compat/mxe_appkit.py`, `tests/compat/mxe_table.py` and `tests/compat/mxe_controls.py` open windows of
-macOS programs and use them by mouse and keyboard.
+macOS programs and use them by mouse and keyboard. `tests/compat/mxe_transmission.py`
+downloads a file with Transmission from a server of its own. Its guest has no
+other network, and no IPv6: Transmission would bind its web client to such an
+address and could not reach a server that only has IPv4.
 
 `tests/compat/mxe_dmg.py` installs local images in a guest, compares the
 result with the bundle unpacked on the host, and removes it again.

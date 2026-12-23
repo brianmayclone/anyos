@@ -1,8 +1,8 @@
 # App compatibility on anyOS
 
-[Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [Report a result](#updating-this-page)
+[Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**161 app and platform combinations** · 89 Linux · 32 Windows · 40 Android
+**168 app and platform combinations** · 89 Linux · 32 Windows · 46 Android · 1 macOS
 
 Reviewed 23 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -216,6 +216,14 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [AntennaPod - Podcast Player 3.13.0](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No podcast was added. |
 | [Nextcloud 35.1.1](axe/apps.md) | Android · AXE | ? | ? | Opened the start page. No sign-in. |
 | [Tor VPN Beta 1.10.0Beta](axe/apps.md) | Android · AXE | ? | ? | ARM64. Go and Rust. Opened the welcome page. No connection was made. |
+
+## macOS apps
+
+**MXE · In development** · [State and limits](mxe/README.md)
+
+| Software | Platform | Installable | Usable | What worked or stopped the test |
+|---|---|:---:|:---:|---|
+| [Transmission 4.1.5](../tests/compat/mxe_transmission.py) | macOS · MXE | ? | ✓ | Intel. Added a torrent, downloaded 2 MB from a web seed, paused it from the context menu and quit. The checksum of the file matched. Trackers and peers are untested. |
 
 ## Test environments
 
