@@ -71,3 +71,24 @@ u32 WIN(StrRetToBufW, 16) StrRetToBufW(StrRet *value, const u16 *item, u16 *out,
         return 0x8007007a;
     return MultiByteToWideChar(0, 0, src, n + 1, out, need) ? 0 : 0x80070459;
 }
+
+extern u16 wxe_uppercase(u16);
+u16 *WIN(StrStrIW, 8) StrStrIW(const u16 *s, const u16 *part) {
+    if (!s || !part || !*part) return NULL;
+    for (; *s; ++s) {
+        u32 n = 0;
+        while (part[n] && wxe_uppercase(s[n]) == wxe_uppercase(part[n])) ++n;
+        if (!part[n]) return (u16 *)s;
+    }
+    return NULL;
+}
+static u8 ascii_lower(char c) { return c >= 'A' && c <= 'Z' ? (u8)(c + 32) : (u8)c; }
+char *WIN(StrStrIA, 8) StrStrIA(const char *s, const char *part) {
+    if (!s || !part || !*part) return NULL;
+    for (; *s; ++s) {
+        u32 n = 0;
+        while (part[n] && ascii_lower(s[n]) == ascii_lower(part[n])) ++n;
+        if (!part[n]) return (char *)s;
+    }
+    return NULL;
+}

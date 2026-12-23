@@ -213,6 +213,8 @@ pub struct WxeProcessInit {
     /// DOS path of the main image (e.g. `C:\Windows\System32\cmd.exe`).
     pub image_path: String,
     pub app_dir: String,
+    /// DLL name and native path of files bound by side-by-side manifests.
+    pub assemblies: Vec<(String, String)>,
     pub modules: Vec<WxeProcessModuleInit>,
 }
 
@@ -251,6 +253,7 @@ struct WxeProcessState {
     environment_w: u64,
     image_path: String,
     app_dir: String,
+    assemblies: Vec<(String, String)>,
     package_dirs: Option<Vec<String>>,
     modules: Vec<WxeProcessModule>,
     ui: ui::Desktop,
@@ -335,6 +338,7 @@ pub fn register_process(init: WxeProcessInit) {
         environment_w: init.environment_w,
         image_path: init.image_path,
         app_dir: init.app_dir,
+        assemblies: init.assemblies,
         package_dirs: None,
         ui,
         open_files: Vec::new(),
@@ -583,6 +587,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         #[cfg(target_arch = "x86_64")]
         0x0311 => return handles::object_info(a1, a2),
+        0x0315 => return assembly_file(a1, a2, a3 as u32) as u64,
         0x0312 => return activation::dispatch(a1 as u32, a2, a3 as u32) as u64,
         #[cfg(target_arch = "x86_64")]
         0x0310 => {
@@ -1992,6 +1997,13 @@ fn wxe_load_library(name_ptr: u64, wide: bool, flags: u64, callback: u64) -> u64
 }
 
 #[cfg(target_arch = "x86_64")]
+fn assembly_native(pd: u64, dll: &str) -> Option<String> {
+    let table = WXE_PROCESSES.lock();
+    let process = table.iter().find(|p| p.pd == pd)?;
+    process.assemblies.iter().find(|(name, _)| name == dll).map(|(_, path)| path.clone())
+}
+
+#[cfg(target_arch = "x86_64")]
 fn package_or_local(pd: u64, app: &str, name: &str) -> String {
     let path = alloc::format!("{app}/{name}");
     if matches!(crate::fs::vfs::lstat(&path), Err(crate::fs::vfs::FsError::NotFound)) {
@@ -2030,6 +2042,8 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
         let system = alloc::format!("{}/Windows/System32/{}", WXE_DRIVE_C_ROOT, dll);
         if crate::fs::vfs::stat(&system).is_ok() {
             system
+        } else if let Some(bound) = assembly_native(pd, &dll) {
+            bound
         } else if !app_dir.is_empty() {
             package_or_local(pd, &app_dir, &dll)
         } else {
@@ -2055,20 +2069,33 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
             || !name.contains(['/', '\\']) {
             return None;
         }
+        let (loaded, mut assemblies) = {
+            let table = WXE_PROCESSES.lock();
+            let process = table.iter().find(|p| p.pd == pd)?;
+            let loaded: Vec<(String, u64)> = process.modules.iter()
+                .filter(|m| !m.name.is_empty()).map(|m| (m.name.clone(), m.base)).collect();
+            (loaded, process.assemblies.clone())
+        };
+        let failed = |err| crate::serial_verbose_println!("wxe pe32: LoadLibrary failed ({})", err);
+        let need = crate::task::loader::windows_plugin_dependency32(&path, &app_dir, &mut assemblies, &loaded)
+            .map_err(failed).ok()?;
+        let retry = need.is_some();
+        let (dll, path) = need.unwrap_or((dll, path));
         let (module, entry) = crate::task::loader::load_windows_plugin32(
-            &path, end, &mut imports, slot, records, callback.checked_add(8)?,
-        )
-            .map_err(|err| crate::serial_verbose_println!("wxe pe32: LoadLibrary failed ({})", err))
-            .ok()?;
+            &path, end, &mut imports, slot, records, callback.checked_add(8)?, &loaded,
+        ).map_err(failed).ok()?;
         let base = module.base;
         let mut table = WXE_PROCESSES.lock();
         let process = table.iter_mut().find(|p| p.pd == pd)?;
         process.pe32_imports = Some(imports);
+        process.assemblies = assemblies;
         process.modules.push(WxeProcessModule {
-            explicit_refs: 1, pinned: false, name: dll, path: module.name, size: module.size, base,
+            explicit_refs: u32::from(!retry), pinned: retry,
+            name: dll, path: module.name, size: module.size, base,
         });
         drop(table);
-        return write_user_u64(callback, entry).then_some(base);
+        // The low bit asks the runtime to attach this dependency and call again.
+        return write_user_u64(callback, entry).then_some(base | u64::from(retry));
     }
     // Do not recurse on the kernel stack. Dependencies with initializers
     // must finish in user mode before the importer can be published.
@@ -2143,6 +2170,28 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
         }
     }
     None
+}
+
+/// DOS path of a DLL the process's side-by-side manifests bind, in UTF-16.
+/// Returns its length without the terminator, 0 if the name is not bound.
+fn assembly_file(name: u64, out: u64, capacity: u32) -> u32 {
+    let Some(name) = read_wxe_string(name, true) else { return 0 };
+    let name = normalize_module_name(&name);
+    let path = current_process_pd().and_then(|pd| {
+        let table = WXE_PROCESSES.lock();
+        let process = table.iter().find(|p| p.pd == pd)?;
+        process.assemblies.iter().find(|(dll, _)| *dll == name).map(|(_, path)| path.clone())
+    });
+    let Some(path) = path else { return 0 };
+    let bytes: Vec<u8> = crt::native_to_dos_path(&path).encode_utf16().chain(core::iter::once(0))
+        .flat_map(u16::to_le_bytes).collect();
+    let units = bytes.len() as u32 / 2;
+    if out != 0 && (units > capacity
+        || !crate::syscall::handlers::helpers::copy_to_user_bytes(out, &bytes, bytes.len()))
+    {
+        return 0;
+    }
+    units - 1
 }
 
 fn plugin_failure(base: u64) -> u64 {
@@ -3110,19 +3159,19 @@ fn read_user_export_directory(module_base: u64) -> Option<UserExportDirectory> {
         return None;
     }
     let coff = pe + 4;
-    if read_user_u16(coff)? != 0x8664 {
-        return None;
-    }
     let opt = coff + 20;
-    if read_user_u16(opt)? != 0x20B {
-        return None;
-    }
-    let number_of_rva_and_sizes = read_user_u32(opt + 108)?;
+    // The directory count and the directories move with the optional header.
+    let dirs = match (read_user_u16(coff)?, read_user_u16(opt)?) {
+        (0x8664, 0x20B) => opt + 112,
+        (0x014C, 0x10B) => opt + 96,
+        _ => return None,
+    };
+    let number_of_rva_and_sizes = read_user_u32(dirs - 4)?;
     if number_of_rva_and_sizes == 0 {
         return None;
     }
-    let export_rva = read_user_u32(opt + 112)?;
-    let export_size = read_user_u32(opt + 116)?;
+    let export_rva = read_user_u32(dirs)?;
+    let export_size = read_user_u32(dirs + 4)?;
     if export_rva == 0 || export_size == 0 {
         return None;
     }

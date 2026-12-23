@@ -88,11 +88,15 @@ u32 WIN(NtWriteFile, 36) NtWriteFile(u32 fd, u32 event, void *apc, void *context
     io[1] = (u32)native[1];
     return status;
 }
+int wxe_overlapped(u32, const void *, u32, u32 *, void *, int);
+int wxe_run_apcs(void);
 static int transfer(u32 service, u32 fd, const void *buf, u32 len, u32 *done, void *overlap) {
     if (done)
         *done = 0;
-    if (overlap || !done || (!buf && len)) {
-        SetLastError(overlap ? 50 : 87);
+    if (overlap && (buf || !len))
+        return wxe_overlapped(fd, buf, len, done, overlap, service == 5);
+    if (!done || (!buf && len)) {
+        SetLastError(87);
         return 0;
     }
     uint64_t io[2] = {0};
@@ -231,7 +235,7 @@ int WIN(QueryPerformanceFrequency, 4) QueryPerformanceFrequency(int64_t *f) {
 }
 void WIN(GetSystemTimeAsFileTime, 4) GetSystemTimeAsFileTime(int64_t *t) { wxe_call(7, U(t), 0, 0, 0); }
 u32 WIN(SleepEx, 8) SleepEx(u32 ms, int alertable) {
-    // No user APC queue yet. Preserve alertability at the NT boundary.
+    if (alertable && wxe_run_apcs()) return 0xc0;
     do {
         int64_t interval = -(int64_t)(ms == UINT32_MAX ? 3600000 : ms) * 10000;
         u32 status = wxe_call(6, !!alertable, U(&interval), 0, 0);
@@ -1010,7 +1014,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "shlwapi.dll") || equals(name, "shcore.dll") ||
          equals(name, "api-ms-win-shcore-scaling-l1-1-1.dll") ||
          equals(name, "gdi32.dll") || equals(name, "user32.dll") || equals(name, "shell32.dll") || equals(name, "shfolder.dll") ||
-         equals(name, "powrprof.dll") ||
+         equals(name, "powrprof.dll") || equals(name, "msacm32.dll") || equals(name, "pdh.dll") || equals(name, "psapi.dll") || equals(name, "wsock32.dll") ||
          equals(name, "osppc.dll") || equals(name, "sppc.dll") || equals(name, "slc.dll") || equals(name, "userenv.dll") ||
          equals(name, "ucrtbase.dll") || equals(name, "msvcrt.dll") || equals(name, "wxe32.dll"))) {
         if (equals(name, "dpnhpast.dll")) return U(&past_module);
@@ -1076,7 +1080,9 @@ static u32 map_plugin(const void *s, int wide) {
     if ((wide ? ((const u16 *)s)[0] : ((const u8 *)s)[0]) == 0 ||
         (wide ? ((const u16 *)s)[1] : ((const u8 *)s)[1]) != ':')
         return 0;
-    u32 index = record_count();
+    u32 index, base, dependency;
+again:
+    index = record_count();
     if (index >= MAX_DLL_RECORDS)
         return 0;
     struct {
@@ -1086,7 +1092,10 @@ static u32 map_plugin(const void *s, int wide) {
     init.entry = 0;
     init.tls[0] = NULL;
     u32 available = MAX_DLL_RECORDS - index;
-    u32 base = wxe_call(wide ? 0x104 : 0x103, U(s), 0, available, U(&init));
+    base = wxe_call(wide ? 0x104 : 0x103, U(s), 0, available, U(&init));
+    // The low bit marks a DLL the plug-in imports. Attach it, then retry.
+    dependency = base & 1;
+    base &= ~1u;
     if (!base || application_module(base))
         return base;
     // Publish the full callback group before any user callback can trigger
@@ -1119,6 +1128,7 @@ static u32 map_plugin(const void *s, int wide) {
         return 0;
     }
     if (attached <= index + count) attached = index + count + 1;
+    if (dependency) goto again;
     return base;
 }
 
@@ -1132,6 +1142,17 @@ int wxe_close_datafile(u32);
 static u32 map_sibling(const void *raw, int wide, int datafile) {
     u16 path[512];
     const u32 cap = sizeof path / sizeof *path;
+    u16 name[128];
+    for (u32 i = 0; i < 128; ++i) {
+        name[i] = wide ? ((const u16 *)raw)[i] : ((const u8 *)raw)[i];
+        if (name[i] == '/' || name[i] == '\\' || name[i] == ':') break;
+        // A side-by-side manifest binds the name before any directory.
+        if (!name[i]) {
+            if (i && wxe_call(0x315, U(name), U(path), cap, 0))
+                return datafile ? wxe_open_datafile(path, 1) : map_plugin(path, 1);
+            break;
+        }
+    }
     u32 pos = GetModuleFileNameW(0, path, cap);
     if (!pos || pos >= cap) return 0;
     while (pos && path[pos - 1] != '\\') --pos;
@@ -1889,7 +1910,7 @@ u32 WIN(GetTempFileNameW, 16) GetTempFileNameW(const u16 *dir, const u16 *prefix
 }
 static u32 open_file(u32 service, const void *name, u32 access, u32 share, const u32 *attrs,
                      u32 mode, u32 flags, u32 source) {
-    if ((attrs && (attrs[0] < 12 || attrs[1])) || source || (flags & 0x40000000)) {
+    if ((attrs && (attrs[0] < 12 || attrs[1])) || source) {
         SetLastError(50);
         return UINT32_MAX;
     }

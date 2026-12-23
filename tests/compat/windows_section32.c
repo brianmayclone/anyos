@@ -42,12 +42,12 @@ static void check_inheritance(void) {
             h = h * 10 + *arg - '0';
         U *view = MapViewOfFile(h, 2, 0, 0, 0);
         if (!view) {
-            if (GetHandleInformation(h + 1, &flags))
+            if (GetHandleInformation(h + 4, &flags))
                 ExitProcess(45);
             ExitProcess(42);
         }
         if (!GetHandleInformation(h, &flags) || flags != 1 || !CloseHandle(h) ||
-            MapViewOfFile(h - 1, 4, 0, 0, 0) || *view != 99)
+            MapViewOfFile(h - 4, 4, 0, 0, 0) || *view != 99)
             ExitProcess(43);
         if (!SetEvent(view[1]) || WaitForSingleObject(view[2], 0) != 258 ||
             !CloseHandle(view[1]) || !CloseHandle(view[2]))
@@ -57,7 +57,8 @@ static void check_inheritance(void) {
         if (GetProcessId(view[3]) != view[4] || view[4] == GetCurrentProcessId() ||
             !GetExitCodeProcess(view[3], &code) || code != 259 ||
             WaitForSingleObject(view[3], 0) != 258 ||
-            OpenProcessToken(view[3], 8, &token) || GetLastError() != 5 ||
+            // The same user may read the token of its other processes.
+            !OpenProcessToken(view[3], 8, &token) || !CloseHandle(token) ||
             !CloseHandle(view[3]))
             ExitProcess(47);
         *view = 101;
@@ -67,7 +68,7 @@ static void check_inheritance(void) {
     U first = CreateFileMappingW(UINT32_MAX, 0, 4, 0, 8, 0);
     U h = CreateFileMappingW(UINT32_MAX, sa, 4, 0, 20, 0);
     volatile U *view = MapViewOfFile(h, 2, 0, 0, 0);
-    if (!first || h != first + 1 || !view || !GetHandleInformation(h, &flags) || flags != 1)
+    if (!first || h != first + 4 || !view || !GetHandleInformation(h, &flags) || flags != 1)
         ExitProcess(10);
     U event = CreateEventW(sa, 0, 0, 0);
     U mutex = CreateMutexExW(sa, 0, 1, 0x1f0001);

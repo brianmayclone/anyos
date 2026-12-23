@@ -1,6 +1,8 @@
-//! Static Win64 imports from unsigned, application-private Win32 assemblies.
-//! No probing of arbitrary subdirectories, shared assemblies or search paths.
+//! DLL redirection for the side-by-side assemblies an image's manifest names:
+//! shared ones in C:\Windows\WinSxS, with publisher policy, and private ones
+//! beside the executable. Nothing else is probed.
 use super::*;
+use crate::fs::file::FileType;
 
 const LIMIT: usize = 64 * 1024;
 
@@ -32,7 +34,8 @@ fn embedded<'a>(data: &'a [u8], info: &PeImageInfo) -> Option<&'a str> {
     let start = rva_to_file_offset(data, info, rva, size as usize)?;
     let dir = data.get(start..start + size as usize)?;
     let ty = child(dir, 0, Some(24), true)?;
-    let app = child(dir, ty, Some(1), true)?;
+    // Resource 1 describes a process, 2 an isolation-aware DLL.
+    let app = child(dir, ty, Some(1 + info.is_dll as u32), true)?;
     let leaf = child(dir, app, None, false)?;
     let bytes = read_u32(dir, leaf + 4).ok()? as usize;
     if bytes == 0 || bytes > LIMIT {
@@ -44,36 +47,109 @@ fn embedded<'a>(data: &'a [u8], info: &PeImageInfo) -> Option<&'a str> {
 
 #[path = "manifest.rs"]
 mod manifest;
-use manifest::parse;
+use manifest::Identity;
 
-pub(super) fn imports(dir: &str, data: &[u8], info: &PeImageInfo) -> Vec<(String, String)> {
-    let mut files = Vec::new();
-    if dir.is_empty() {
-        return files;
-    }
-    let Some(deps) = embedded(data, info).and_then(|s| parse(s, None)) else {
-        return files;
-    };
-    for (name, version) in deps {
-        let path = alloc::format!("{dir}/{name}/{name}.manifest");
-        let Some(buf) = image::manifest(&path, LIMIT) else {
-            continue;
-        };
-        let Some(entries) = core::str::from_utf8(&buf)
-            .ok()
-            .and_then(|xml| parse(xml, Some((name, version))))
-        else {
-            continue;
-        };
-        for (dll, _) in entries {
-            if files.len() == 256 {
-                return files;
+const STORE: &str = "/System/var/wxe/drive_c/Windows/WinSxS";
+
+fn text(path: &str) -> Option<String> {
+    String::from_utf8(image::manifest(path, LIMIT)?).ok()
+}
+
+fn names(path: &str, kind: FileType) -> Vec<String> {
+    let entries = crate::fs::vfs::read_dir(path).unwrap_or_default();
+    entries.into_iter().filter(|e| e.file_type == kind && !e.is_symlink).map(|e| e.name).collect()
+}
+
+fn starts(name: &str, prefix: &str) -> bool {
+    name.get(..prefix.len()).is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+}
+
+/// The version a policy assembly in the store selects, or the wanted one.
+fn redirect(id: &Identity, wanted: [u16; 4], arch: &str, dirs: &[String]) -> [u16; 4] {
+    let prefix = alloc::format!("{arch}_policy.{}.{}.{}_{}_", wanted[0], wanted[1], id.name, id.token);
+    let mut chosen = wanted;
+    let policies = alloc::format!("{STORE}/Policies");
+    let old = names(&policies, FileType::Directory);
+    let all = dirs.iter().map(|d| (STORE, d)).chain(old.iter().map(|d| (policies.as_str(), d)));
+    for (root, dir) in all.filter(|(_, d)| starts(d, &prefix)) {
+        let dir = alloc::format!("{root}/{dir}");
+        for file in names(&dir, FileType::Regular) {
+            let lower = file.to_ascii_lowercase();
+            if !lower.ends_with(".policy") && !lower.ends_with(".manifest") {
+                continue;
             }
-            files.push((
-                dll.to_ascii_lowercase(),
-                alloc::format!("{dir}/{name}/{dll}"),
-            ));
+            let ranges = text(&alloc::format!("{dir}/{file}"))
+                .and_then(|xml| manifest::redirects(&xml, id, arch))
+                .unwrap_or_default();
+            for (low, high, new) in ranges {
+                if (low..=high).contains(&wanted) && new > chosen {
+                    chosen = new;
+                }
+            }
         }
     }
-    files
+    chosen
+}
+
+/// Directory and DLL names of a strongly named assembly in the store.
+fn shared(id: &Identity, arch: &str, dirs: &[String]) -> Option<(String, Vec<String>)> {
+    let version = redirect(id, id.version?, arch, dirs);
+    let [a, b, c, d] = version;
+    let prefix = alloc::format!("{arch}_{}_{}_{a}.{b}.{c}.{d}_", id.name, id.token);
+    let id = Identity { version: Some(version), ..*id };
+    for dir in dirs.iter().filter(|d| starts(d, &prefix)) {
+        let path = alloc::format!("{STORE}/{dir}");
+        // Windows keeps manifests in one directory, packages that carry
+        // them as a payload file install them beside the DLLs.
+        let beside = names(&path, FileType::Regular).into_iter()
+            .filter(|f| f.to_ascii_lowercase().ends_with(".manifest"))
+            .map(|f| alloc::format!("{path}/{f}"));
+        for file in core::iter::once(alloc::format!("{STORE}/Manifests/{dir}.manifest")).chain(beside) {
+            let Some(xml) = text(&file) else { continue };
+            if let Some(files) = manifest::files(&xml, &id, arch) {
+                return Some((path, files.into_iter().map(String::from).collect()));
+            }
+        }
+    }
+    None
+}
+
+fn private(id: &Identity, arch: &str, app: &str) -> Option<(String, Vec<String>)> {
+    let name = id.name;
+    for dir in [String::from(app), alloc::format!("{app}/{name}")] {
+        let Some(xml) = text(&alloc::format!("{dir}/{name}.manifest")) else { continue };
+        if let Some(files) = manifest::files(&xml, id, arch) {
+            return Some((dir, files.into_iter().map(String::from).collect()));
+        }
+    }
+    None
+}
+
+/// DLL name (lower case) and native path of every file the image's own
+/// manifest binds to an assembly.
+pub(crate) fn imports(app: &str, data: &[u8], info: &PeImageInfo) -> Vec<(String, String)> {
+    let mut result: Vec<(String, String)> = Vec::new();
+    let arch = if info.i386 { "x86" } else { "amd64" };
+    let Some(deps) = embedded(data, info).and_then(|s| manifest::dependencies(s, arch)) else {
+        return result;
+    };
+    let mut dirs = None;
+    for id in deps {
+        let mut found = None;
+        if !id.token.is_empty() {
+            let dirs = dirs.get_or_insert_with(|| names(STORE, FileType::Directory));
+            found = shared(&id, arch, dirs);
+        }
+        if found.is_none() && !app.is_empty() {
+            found = private(&id, arch, app);
+        }
+        let Some((dir, files)) = found else { continue };
+        for file in files {
+            if result.len() == 256 {
+                return result;
+            }
+            result.push((file.to_ascii_lowercase(), alloc::format!("{dir}/{file}")));
+        }
+    }
+    result
 }

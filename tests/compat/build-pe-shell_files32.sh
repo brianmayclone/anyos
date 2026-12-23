@@ -9,7 +9,7 @@ library() {
     llvm-dlltool -m i386 -k -d "$work/$1.def" -l "$work/$1.lib"
 }
 library kernel32 CreateFileA@28 GetFileAttributesA@4 GetLastError@0 SetFileAttributesA@8 WriteFile@20 CloseHandle@4 \
-    GetFileSize@8 GetCurrentProcess@0 WaitForSingleObject@8 GetModuleFileNameA@12 GetCommandLineA@0 ExitProcess@4
+    GetFileSize@8 GetACP@0 GetCurrentProcess@0 WaitForSingleObject@8 GetModuleFileNameA@12 GetCommandLineA@0 ExitProcess@4
 library user32 CreateMenu@0 DestroyMenu@4 SetMenu@8 GetMenu@4 CreateWindowExA@48 DestroyWindow@4 CharToOemA@8 \
     OemToCharA@8 CharToOemBuffA@12
 library shell32 SHFileOperationA@4 SHCreateDirectoryExA@12 ShellExecuteExA@4

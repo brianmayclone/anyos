@@ -1519,3 +1519,13 @@ StretchDIBits(u32 dc, int x, int y, int w, int h, int sx, int sy, int sw, int sh
     return sh;
 }
 #include "private_fonts.h"
+
+// The display has no hardware ramp. Report the identity and refuse a change,
+// so programs correct brightness in their own shaders.
+int WIN(GetDeviceGammaRamp, 8) GetDeviceGammaRamp(u32 dc, u16 *ramp) {
+    (void)dc;
+    if (!ramp) return 0;
+    for (u32 i = 0; i < 768; ++i) ramp[i] = (u16)((i & 255) * 257);
+    return 1;
+}
+int WIN(SetDeviceGammaRamp, 8) SetDeviceGammaRamp(u32 dc, const u16 *ramp) { return (void)dc, (void)ramp, 0; }

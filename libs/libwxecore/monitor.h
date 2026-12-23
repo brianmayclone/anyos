@@ -69,8 +69,12 @@ typedef struct {
 _Static_assert(sizeof(DisplayModeW) == 188, "DEVMODEW display prefix");
 
 int MONITOR_API(EnumDisplaySettingsW, 12) EnumDisplaySettingsW(const uint16_t *device, uint32_t index, DisplayModeW *mode) {
-  if (!mode || mode->size < sizeof(*mode))
+  if (!mode)
     return 0;
+  // Programs also pass an uninitialized record. Every declaration of the
+  // structure holds the display prefix, so fill exactly that much then.
+  if (mode->size < sizeof(*mode) || mode->size > 220)
+    mode->size = sizeof(*mode);
   static const char name[] = "\\\\.\\DISPLAY1";
   if (device) {
     for (unsigned i = 0; i < sizeof name; ++i) {
@@ -117,8 +121,10 @@ typedef struct {
 _Static_assert(sizeof(DisplayModeA) == 124, "DEVMODEA display prefix");
 
 int MONITOR_API(EnumDisplaySettingsA, 12) EnumDisplaySettingsA(const char *device, uint32_t index, DisplayModeA *mode) {
-  if (!mode || mode->size < sizeof(*mode))
+  if (!mode)
     return 0;
+  if (mode->size < sizeof(*mode) || mode->size > 156)
+    mode->size = sizeof(*mode); // Same rule as the wide form.
   uint16_t name[32];
   if (device) {
     for (unsigned i = 0; i < 32; ++i) {

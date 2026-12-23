@@ -165,11 +165,7 @@ int WIN(OpenProcessToken, 12) OpenProcessToken(uintptr_t process, u32 rights, ui
     } else if (!wxe_process_owner(process, owner)) {
         return 0;
     }
-#ifdef _M_IX86
-    const u32 known = 0x2000f;
-#else
     const u32 known = 0xf01ff; // TOKEN_ALL_ACCESS
-#endif
     rights = requested(rights, known);
     if (!(rights & known) || (rights & ~known))
         return error(5);
@@ -1391,7 +1387,7 @@ int WIN(GetFileSecurityA, 20) GetFileSecurityA(const char *name, u32 info,
     if (!MultiByteToWideChar(0, 0, name, -1, path, 1024)) return 0;
     return GetFileSecurityW(path, info, out, capacity, needed);
 }
-#else
+#endif
 u32 WIN(GetNamedSecurityInfoW, 32) GetNamedSecurityInfoW(const u16 *name, u32 type, u32 info,
         void **owner, void **group, void **dacl, void **sacl, void **descriptor) {
     if (descriptor) *descriptor = NULL;
@@ -1406,7 +1402,6 @@ u32 WIN(GetNamedSecurityInfoW, 32) GetNamedSecurityInfoW(const u16 *name, u32 ty
     if (status) return status;
     return describe_owner(identity, info, owner, group, descriptor);
 }
-#endif
 
 // A pseudo-handle names the current process with full query access.
 // Other handles require an object-specific READ_CONTROL check. Never

@@ -385,5 +385,18 @@ CreateServiceW(Handle manager, const u16 *name, const u16 *display, u32 access, 
     return h;
 }
 
+#ifdef _M_IX86
+int WIN(DeleteService, 4) DeleteService(Handle h) {
+    u16 name[MAX_NAME + 1];
+    ServicePath path;
+    if (!lookup(h, SERVICE, 0x10000, name) || !service_path(name, path)) return 0;
+    u32 live[9];
+    // A running service keeps its registration, there is no deferred removal.
+    if (!WxeService(SC_QUERY, (Handle)name, (Handle)live, 0) && live[1] != 1) return fail(1072);
+    long err = RegDeleteKeyExW(0x80000002u, path, 0x100, 0);
+    return err ? fail((u32)err) : 1;
+}
+#endif
+
 #include "win32/service_config.h"
 #include "win32/service_dispatch.h"

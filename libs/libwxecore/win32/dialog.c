@@ -461,6 +461,20 @@ int WIN(GetWindowPlacement, 8) GetWindowPlacement(u32 hwnd, Placement32 *placeme
                                -1, -1, -1, -1, r[0], r[1], r[2], r[3]};
     return 1;
 }
+int __stdcall SetWindowPos(u32, u32, int, int, int, int, u32);
+int __stdcall ShowWindow(u32, int);
+int WIN(SetWindowPlacement, 8) SetWindowPlacement(u32 hwnd, const Placement32 *placement) {
+    if (!placement || placement->length != sizeof(*placement)) {
+        SetLastError(87);
+        return 0;
+    }
+    const u32 *raw = (const u32 *)placement;
+    const int *r = (const int *)raw + 7; // rcNormalPosition
+    // The caller names the restored rectangle, it applies unless maximized.
+    if (raw[2] != 3 && !SetWindowPos(hwnd, 0, r[0], r[1], r[2] - r[0], r[3] - r[1], 0x14)) return 0;
+    ShowWindow(hwnd, (int)raw[2]);
+    return 1;
+}
 // Keep custom WM_GETTEXTLENGTH handlers on the window owner's thread.
 int WIN(GetWindowTextLengthW, 4) GetWindowTextLengthW(u32 hwnd) {
     return SendMessageW(hwnd, 0x0e, 0, 0);

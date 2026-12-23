@@ -23,12 +23,6 @@ int WIN(SetThreadContext, 8) SetThreadContext(u32 thread, const void *context) {
     (void)context;
     return fail(NOT_IMPLEMENTED);
 }
-u32 WIN(QueueUserAPC, 12) QueueUserAPC(void *callback, u32 thread, u32 data) {
-    (void)callback;
-    (void)thread;
-    (void)data;
-    return fail(NOT_IMPLEMENTED);
-}
 int WIN(TerminateThread, 8) TerminateThread(u32 thread, u32 code) {
     (void)thread;
     (void)code;

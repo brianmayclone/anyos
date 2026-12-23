@@ -2245,8 +2245,10 @@ u32 WIN(MsgWaitForMultipleObjectsEx, 20)
         fail(87);
         return UINT32_MAX;
     }
-    // An alertable wait observes the same empty APC queue as the dispatcher.
-    // Still wait for handles, input and timeout instead of returning WAIT_FAILED.
+#ifdef _M_IX86
+    extern int wxe_run_apcs(void);
+    if ((flags & 2) && wxe_run_apcs()) return 0xc0;
+#endif
     if (n && (flags & 1)) {
         fail(50);
         return UINT32_MAX;
@@ -2325,6 +2327,7 @@ u32 WIN(GetGuiResources, 8) GetGuiResources(uintptr_t process, u32 flags) {
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 #include "oem_text.h"
+#include "keyboard32.h"
 // No WXE token holds SeShutdownPrivilege: programs cannot end the session.
 int WIN(ExitWindowsEx, 8) ExitWindowsEx(u32 flags, u32 reason) {
     (void)flags; (void)reason;

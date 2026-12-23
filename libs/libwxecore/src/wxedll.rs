@@ -539,6 +539,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:system:user-key" => priv_syscall_stub(0x0316),
         "win32:com:activation" => priv_syscall_stub(0x0312),
         "win32:security:principal" => priv_syscall_stub(0x02aa),
+        "win32:loader:bound" => priv_syscall_stub(0x0315),
         "win32:security:random" => priv_syscall_stub(0x02af),
         "win32:system:affinity" => priv_syscall_stub(0x02ef),
         "win32:system:memory" => priv_syscall_stub(0x02b0),

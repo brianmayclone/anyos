@@ -670,20 +670,20 @@ void API freeaddrinfo(struct Info *info) {
     FreeAddrInfoW(info);
 }
 
-#if !defined(_M_IX86) && !defined(WXE_HOST_TEST)
+#ifndef WXE_HOST_TEST
 // Winsock owns this per-thread result until the next legacy lookup. Keep
 // aliases and addresses in the same allocation as the returned HOSTENT.
-IMPORT unsigned FlsAlloc(void (*)(void *));
-IMPORT int FlsFree(unsigned);
-IMPORT void *FlsGetValue(unsigned);
-IMPORT int FlsSetValue(unsigned, void *);
-IMPORT int GetComputerNameW(Unit *, unsigned *);
+IMPORT unsigned API FlsAlloc(void (API *)(void *));
+IMPORT int API FlsFree(unsigned);
+IMPORT void *API FlsGetValue(unsigned);
+IMPORT int API FlsSetValue(unsigned, void *);
+IMPORT int API GetComputerNameW(Unit *, unsigned *);
 struct HostEntry {
     char *name, **aliases;
     int16_t type, length;
     uint8_t **addresses;
 };
-_Static_assert(offsetof(struct HostEntry, addresses) == 24, "HOSTENT64");
+_Static_assert(offsetof(struct HostEntry, addresses) == (sizeof(void *) == 8 ? 24 : 12), "HOSTENT");
 
 struct HostBuffer {
     struct HostEntry entry;
@@ -694,7 +694,7 @@ struct HostBuffer {
     char dotted[16];
 };
 
-static void free_host(void *buffer) {
+static void API free_host(void *buffer) {
     if (buffer)
         HeapFree(GetProcessHeap(), 0, buffer);
 }
@@ -738,7 +738,7 @@ char *API inet_ntoa(uint32_t address) {
     return buffer->dotted;
 }
 
-struct HostEntry *gethostbyname(const char *node) {
+struct HostEntry *API gethostbyname(const char *node) {
     struct Info hints = {.family = INET};
     Unit host[255];
     struct Info *list = NULL;
@@ -779,6 +779,34 @@ struct HostEntry *gethostbyname(const char *node) {
     SetLastError(0);
     return &buffer->entry;
 }
+
+#ifdef _M_IX86
+int API gethostname(char *out, int cap) {
+    Unit host[255];
+    unsigned count = 255;
+    int status = 0;
+    if (!__atomic_load_n(&references, __ATOMIC_RELAXED)) status = WSANOTINITIALISED;
+    else if (!out || cap <= 0 || !GetComputerNameW(host, &count) || (unsigned)cap <= count) status = WSAEFAULT;
+    if (status) return SetLastError(status), -1;
+    for (unsigned i = 0; i < count; ++i) out[i] = (char)host[i];
+    out[count] = 0;
+    return 0;
+}
+// Neither reverse lookups nor a services file exist. Both report the
+// documented "no such record" instead of inventing a name.
+struct HostEntry *API gethostbyaddr(const char *address, int length, int type) {
+    (void)address; (void)length; (void)type;
+    return SetLastError(WSAHOST_NOT_FOUND), NULL;
+}
+void *API getservbyname(const char *name, const char *protocol) {
+    (void)name; (void)protocol;
+    return SetLastError(11004), NULL; // WSANO_DATA
+}
+void *API getservbyport(int port, const char *protocol) {
+    (void)port; (void)protocol;
+    return SetLastError(11004), NULL;
+}
+#endif
 #endif
 
 // Legacy numbers-and-dots syntax. Only the final field may occupy more

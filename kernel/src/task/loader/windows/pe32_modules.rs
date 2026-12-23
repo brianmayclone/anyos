@@ -69,7 +69,7 @@ impl Module {
     }
 }
 
-fn dependencies(data: &[u8], info: &PeImageInfo, provider: bool) -> Result<Vec<String>, &'static str> {
+pub(super) fn dependencies(data: &[u8], info: &PeImageInfo, provider: bool) -> Result<Vec<String>, &'static str> {
     let mut names = Vec::new();
     if info.import_rva == 0 && info.import_size == 0 {
         return Ok(names);
@@ -94,6 +94,25 @@ fn dependencies(data: &[u8], info: &PeImageInfo, provider: bool) -> Result<Vec<S
     Err(BAD)
 }
 
+pub(super) fn assembly_path(assemblies: &[(String, String)], name: &str) -> Option<String> {
+    assemblies.iter().find(|(dll, _)| dll == name).map(|(_, path)| path.clone())
+}
+
+/// Add the assemblies of an image's own manifest. One process keeps one
+/// version of a DLL, the first image that names it decides.
+pub(super) fn bind(
+    assemblies: &mut Vec<(String, String)>,
+    dir: &str,
+    data: &[u8],
+    info: &PeImageInfo,
+) {
+    for (dll, path) in assembly::imports(dir, data, info) {
+        if assemblies.len() < 512 && assembly_path(assemblies, &dll).is_none() {
+            assemblies.push((dll, path));
+        }
+    }
+}
+
 // Use an explicit DFS stack so import chains cannot consume the kernel stack.
 // Register before visiting dependencies (cycles), initialize in postorder.
 pub(super) fn load(
@@ -102,6 +121,7 @@ pub(super) fn load(
     data: &[u8],
     info: &PeImageInfo,
     provider: bool,
+    assemblies: &mut Vec<(String, String)>,
     pages: &mut u32,
 ) -> Result<Vec<Module>, &'static str> {
     use crate::fs::{permissions, vfs};
@@ -109,6 +129,7 @@ pub(super) fn load(
     let Some((dir, _)) = path.rsplit_once('/') else {
         return Ok(result);
     };
+    bind(assemblies, dir, data, info);
     let mut pending = alloc::vec![(dependencies(data, info, provider)?, None)];
     let mut seen = alloc::collections::BTreeSet::new();
     let mut base = align_up(
@@ -126,7 +147,8 @@ pub(super) fn load(
         if !seen.insert(name.clone()) {
             continue;
         }
-        let local = alloc::format!("{}/{}", dir, name);
+        let local = assembly_path(assemblies, &name)
+            .unwrap_or_else(|| alloc::format!("{}/{}", dir, name));
         let Ok(stat) = vfs::lstat(&local) else {
             continue;
         };
@@ -157,6 +179,7 @@ pub(super) fn load(
         }
         *pages += map_pe_module_into_pd(&mut data, pd, &mut info)?;
         let deps = dependencies(&data, &info, provider)?;
+        bind(assemblies, dir, &data, &info);
         let mut module = Module {
             name,
             path: local,

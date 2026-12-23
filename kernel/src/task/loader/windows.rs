@@ -22,7 +22,7 @@ mod tls;
 #[cfg(target_arch = "x86_64")]
 mod pe32;
 #[cfg(target_arch = "x86_64")]
-pub(crate) use pe32::load_plugin32;
+pub(crate) use pe32::{load_plugin32, plugin_dependency32};
 
 use crate::memory::address::{PhysAddr, VirtAddr};
 use crate::memory::virtual_mem;
@@ -668,6 +668,7 @@ fn install_wxe_process_block(
         session: desktop_session_id(),
         nt_build,
         local_d3d11: imports.local_d3d11,
+        assemblies: imports.private.clone(),
         pe32_imports: None,
         pd: pd_phys.as_u64(),
         peb_base: WXE_PEB_BASE,

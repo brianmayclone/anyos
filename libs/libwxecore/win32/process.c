@@ -47,10 +47,11 @@ int WIN(CloseHandle, 4) CloseHandle(u32 h) {
     return close_child(h);
 }
 
-// WXE32 has no queued user APCs yet. Both alertable and non-alertable
-// waits observe the same owned child and deadline.
+// Routines are only queued by the waiting thread itself (async32.c), so
+// one look before the wait is enough.
+int wxe_run_apcs(void);
 u32 WIN(WaitForSingleObjectEx, 12) WaitForSingleObjectEx(u32 h, u32 ms, int alertable) {
-    (void)alertable;
+    if (alertable && wxe_run_apcs()) return 0xc0; // WAIT_IO_COMPLETION
     return WaitForSingleObject(h, ms);
 }
 
@@ -129,6 +130,7 @@ u32 WIN(WaitForMultipleObjectsEx, 20)
         SetLastError(87);
         return UINT32_MAX;
     }
+    if (alertable && wxe_run_apcs()) return 0xc0;
     if (count == 1)
         return WaitForSingleObjectEx(handles[0], ms, alertable);
     if (all)

@@ -2935,6 +2935,7 @@ msvcrt.dll!fabs=forward:wxegdi.dll!fabs
 ucrtbase.dll!_ldclass=forward:wxegdi.dll!_ldclass
 ucrtbase.dll!_ldsign=forward:wxegdi.dll!_ldsign
 kernel32.dll!WxeCurrentPrincipal=win32:security:principal
+kernel32.dll!WxeBoundFile=win32:loader:bound
 kernel32.dll!WxeNamedPrincipal=win32:security:file-owner
 kernel32.dll!WxeRestartList=win32:restart-list
 kernel32.dll!WxeRandomStrong=win32:security:random

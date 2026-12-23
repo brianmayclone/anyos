@@ -1121,7 +1121,7 @@ fn write_user_u16(ptr: u64, value: u16) -> bool {
 }
 
 /// Best-effort native → DOS path mapping (inverse of `dos_path_to_native`).
-fn native_to_dos_path(native: &str) -> String {
+pub(super) fn native_to_dos_path(native: &str) -> String {
     if let Some(rest) = native.strip_prefix(WXE_DRIVE_C_ROOT) {
         let mut out = String::from("C:");
         if rest.is_empty() {

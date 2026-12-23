@@ -14,6 +14,7 @@ API U STD CreateMenu(void);
 API int STD DestroyMenu(U), SetMenu(U, U);
 API U STD GetMenu(U), CreateWindowExA(U, const char *, const char *, U, int, int, int, int, U, U, U, void *);
 API int STD DestroyWindow(U), CharToOemA(const char *, char *), OemToCharA(const char *, char *);
+API U STD GetACP(void);
 API int STD CharToOemBuffA(const char *, char *, U);
 API U STD CreateFileA(const char *, U, U, void *, U, U, U), GetFileAttributesA(const char *), GetLastError(void);
 API int STD SetFileAttributesA(const char *, U), WriteFile(U, const void *, U, U *, void *), CloseHandle(U);
@@ -78,13 +79,16 @@ void mainCRTStartup(void) {
     U child = CreateWindowExA(0, "STATIC", "", 0x40000000, 0, 0, 10, 10, h, 1, 0, 0);
     CHECK(child && !SetMenu(child, 0) && DestroyWindow(h));
 
-    CHECK(CharToOemA("a\xe4", text) && text[0] == 'a' && (unsigned char)text[1] == 0x84 && !text[2]);
-    CHECK(OemToCharA(text, text) && (unsigned char)text[1] == 0xe4 && CharToOemBuffA("\xfc!", text, 1) && (unsigned char)text[0] == 0x81);
+    // The probe has no manifest, its ANSI page is 1252 or UTF-8.
+    int utf8 = GetACP() == 65001;
+    CHECK(CharToOemA(utf8 ? "a\xc3\xa4" : "a\xe4", text) && text[0] == 'a' && (unsigned char)text[1] == 0x84 && !text[2]);
+    CHECK(OemToCharA(text, text) && (unsigned char)text[1] == (utf8 ? '?' : 0xe4) && CharToOemBuffA(utf8 ? "!" : "\xfc!", text, 1) && (unsigned char)text[0] == (utf8 ? '!' : 0x81));
 
     U token, state[4] = {1, 0, 0, 2};
     CHECK(LookupPrivilegeValueA(0, "SeShutdownPrivilege", state + 1) && state[1] == 19 && !state[2]);
     CHECK(!LookupPrivilegeValueA(0, "SeNothing", state + 1) && GetLastError() == 1313);
     CHECK(OpenProcessToken(GetCurrentProcess(), 0x28, &token) && AdjustTokenPrivileges(token, 0, state, 0, 0, 0));
-    CHECK(GetLastError() == 1300 && CloseHandle(token));
+    CHECK(GetLastError() == 1300);
+    CHECK(CloseHandle(token));
     ExitProcess(0);
 }

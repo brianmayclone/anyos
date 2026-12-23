@@ -159,6 +159,10 @@ fn system(dll: &str) -> bool {
             | "comctl32.dll"
             | "version.dll"
             | "winmm.dll"
+            | "msacm32.dll"
+            | "pdh.dll"
+            | "psapi.dll"
+            | "wsock32.dll"
             | "imm32.dll"
             | "secur32.dll"
             | "winhttp.dll"
@@ -181,6 +185,8 @@ fn link(
     mut block: Option<&mut Vec<u8>>,
     exports: &BTreeMap<String, u32>,
     modules: &[modules::Module],
+    // Application DLLs already initialized in the running process.
+    loaded: &[(String, u64)],
     missing: &mut usize,
 ) -> Result<(), &'static str> {
     if info.import_rva == 0 && info.import_size == 0 {
@@ -199,6 +205,11 @@ fn link(
         let local = modules.iter().find(|m| m.name == dll);
         // An application module of a system name was selected explicitly.
         let core = local.is_none() && system(&dll);
+        let mapped = if core || local.is_some() {
+            None
+        } else {
+            loaded.iter().find(|(name, _)| *name == dll).map(|(_, base)| *base)
+        };
         let lookup = if original != 0 { original } else { iat };
         let mut terminated = false;
         for index in 0..MAX_IMPORTS_PER_DLL as u32 {
@@ -222,8 +233,15 @@ fn link(
                     .filter(|_| core && !text.starts_with("Wxe32"))
                     .copied()
                     .or_else(|| local.and_then(|m| m.resolve(Some(&text), 0)))
+                    .or_else(|| {
+                        crate::syscall::windows::resolve_user_export_by_name(mapped?, &text, 0)
+                            .map(|a| a as u32)
+                    })
             } else if let Some(module) = local {
                 module.resolve(None, raw & 0x7fff_ffff)
+            } else if let Some(base) = mapped {
+                crate::syscall::windows::resolve_user_export_by_ordinal(base, raw as u16, 0)
+                    .map(|a| a as u32)
             } else if dll == "comctl32.dll" && raw == 0x8000_0011 {
                 exports.get("InitCommonControls").copied()
             } else if dll == "comctl32.dll" && raw == 0x8000_017d {
@@ -359,7 +377,7 @@ fn link(
                     _ => None,
                 }
                 .copied()
-            } else if dll == "ws2_32.dll" {
+            } else if dll == "ws2_32.dll" || dll == "wsock32.dll" {
                 match raw & 0x7fff_ffff {
                     1 => exports.get("accept"),
                     2 => exports.get("bind"),
@@ -383,6 +401,12 @@ fn link(
                     21 => exports.get("setsockopt"),
                     22 => exports.get("shutdown"),
                     23 => exports.get("socket"),
+                    12 => exports.get("inet_ntoa"),
+                    51 => exports.get("gethostbyaddr"),
+                    52 => exports.get("gethostbyname"),
+                    55 => exports.get("getservbyname"),
+                    56 => exports.get("getservbyport"),
+                    57 => exports.get("gethostname"),
                     111 => exports.get("WSAGetLastError"),
                     112 => exports.get("WSASetLastError"),
                     115 => exports.get("WSAStartup"),
@@ -605,7 +629,8 @@ pub(super) fn load(
     let env = environment.unwrap_or_else(|| default_environment_entries(true));
     let provider =
         env.iter().any(|entry| entry.eq_ignore_ascii_case("WXE_D3D9_PROVIDER=application"));
-    let modules = modules::load(pd, path, &data, &info, provider, &mut pages)?;
+    let mut assemblies = Vec::new();
+    let modules = modules::load(pd, path, &data, &info, provider, &mut assemblies, &mut pages)?;
     let mut missing = 0;
     link(
         pd,
@@ -614,6 +639,7 @@ pub(super) fn load(
         Some(&mut block),
         &symbols,
         &modules,
+        &[],
         &mut missing,
     )?;
     let mut module = ThreadModule::new(info.image_base);
@@ -633,6 +659,7 @@ pub(super) fn load(
             Some(&mut block),
             &symbols,
             &modules,
+            &[],
             &mut missing,
         )?;
         let mut thread = ThreadModule::new(m.image_base);
@@ -735,6 +762,7 @@ pub(super) fn load(
         session: desktop_session_id(),
         nt_build,
         local_d3d11: false,
+        assemblies,
         pe32_imports: Some((alloc::sync::Arc::new(symbols), missing)),
         pd: pd.as_u64(),
         peb_base: TEB + 0x1000,
@@ -793,6 +821,70 @@ pub(super) fn load(
     })
 }
 
+fn read_plugin(path: &str) -> Result<(Vec<u8>, PeImageInfo), &'static str> {
+    use crate::fs::{permissions, vfs};
+    let stat = vfs::lstat(path).map_err(|_| "wxe: plugin missing")?;
+    if stat.is_symlink || stat.file_type != crate::fs::file::FileType::Regular
+        || stat.size > 128 << 20
+        || !permissions::check_permission(stat.uid, stat.gid, stat.mode, permissions::PERM_READ)
+    {
+        return Err("wxe: PE32 plugin access denied");
+    }
+    let data = vfs::read_file_to_vec(path).map_err(|_| BAD)?;
+    let info = inspect_pe(&data, true)?;
+    if !info.i386 || !info.is_dll {
+        return Err("wxe: not an i386 DLL");
+    }
+    if info.size_of_image > 128 << 20 {
+        return Err("wxe: PE32 plugin image exceeds 128 MiB");
+    }
+    Ok((data, info))
+}
+
+/// The first application DLL a plug-in needs that is not loaded yet, with
+/// everything that one needs already present. Only one is returned, since its
+/// DllMain must run in ring 3 before the importer can be mapped.
+pub(crate) fn plugin_dependency32(
+    path: &str,
+    app: &str,
+    assemblies: &mut Vec<(String, String)>,
+    loaded: &[(String, u64)],
+) -> Result<Option<(String, String)>, &'static str> {
+    use crate::fs::vfs;
+    // A dependency cycle ends at the module already on the chain.
+    let mut chain: Vec<(String, String)> = Vec::new();
+    loop {
+        let at = chain.last().map_or(path, |(_, p)| p.as_str());
+        let (data, info) = read_plugin(at)?;
+        modules::bind(assemblies, app, &data, &info);
+        let beside = at.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let mut next = None;
+        for name in modules::dependencies(&data, &info, false)? {
+            if loaded.iter().any(|(n, _)| *n == name)
+                || chain.iter().any(|(n, _)| *n == name)
+                || path.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case(&name))
+            {
+                continue;
+            }
+            // Imports of a DLL that is nowhere to be found stay stubs.
+            next = modules::assembly_path(assemblies, &name)
+                .into_iter()
+                .chain([app, beside].iter().map(|dir| alloc::format!("{dir}/{name}")))
+                .find(|p| vfs::lstat(p).is_ok())
+                .map(|p| (name, p));
+            if next.is_some() {
+                break;
+            }
+        }
+        let Some(next) = next else { break };
+        if chain.len() == 32 {
+            return Err("wxe: DLL dependency chain too deep");
+        }
+        chain.push(next);
+    }
+    Ok(chain.pop())
+}
+
 /// Map a runtime-linked PE32 plug-in. The caller serializes load operations
 /// and invokes the resulting entry point from the Windows thread in ring 3.
 pub(crate) fn load_plugin32(
@@ -802,24 +894,10 @@ pub(crate) fn load_plugin32(
     slot: u32,
     records: u64,
     callbacks: u64,
+    loaded: &[(String, u64)],
 ) -> Result<(WxeProcessModuleInit, u64), &'static str> {
-    use crate::fs::{permissions, vfs};
     let pd = crate::task::scheduler::current_thread_page_directory().ok_or("wxe: no process")?;
-    let stat = vfs::lstat(path).map_err(|_| "wxe: plugin missing")?;
-    if stat.is_symlink || stat.file_type != crate::fs::file::FileType::Regular
-        || stat.size > 128 << 20
-        || !permissions::check_permission(stat.uid, stat.gid, stat.mode, permissions::PERM_READ)
-    {
-        return Err("wxe: PE32 plugin access denied");
-    }
-    let mut data = vfs::read_file_to_vec(path).map_err(|_| BAD)?;
-    let mut info = inspect_pe(&data, true)?;
-    if !info.i386 || !info.is_dll {
-        return Err("wxe: not an i386 DLL");
-    }
-    if info.size_of_image > 128 << 20 {
-        return Err("wxe: PE32 plugin image exceeds 128 MiB");
-    }
+    let (mut data, mut info) = read_plugin(path)?;
     rebase_at(&mut data, &mut info, align_up(end.max(0x3000_0000), 65536))?;
     let base = info.image_base;
     if base + u64::from(info.size_of_image) > RUNTIME
@@ -851,7 +929,7 @@ pub(crate) fn load_plugin32(
     };
     let pages = map_pe_module_into_pd(&mut data, pd, &mut info)?;
     let result = (|| {
-        link(pd, &data, &info, None, &imports.0, &[], &mut imports.1)?;
+        link(pd, &data, &info, None, &imports.0, &[], loaded, &mut imports.1)?;
         if let Some(idx) = index {
             copy_to_user_pd(pd, base + idx as u64, &slot.to_le_bytes());
         }

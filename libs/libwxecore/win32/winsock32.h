@@ -615,3 +615,52 @@ int API __WSAFDIsSet(Socket h, const SocketSet *set) {
         if (set->items[i] == h) return 1;
     return 0;
 }
+
+#ifdef _M_IX86
+// Scatter forms on sockets that complete at once. No overlapped requests.
+typedef struct {
+    unsigned length;
+    char *data;
+} WsaBuffer;
+static int gather(Socket h, WsaBuffer *b, unsigned n, unsigned *done, unsigned *flags, void *addr, int *len,
+                  const void *overlap, int write) {
+    unsigned total = 0;
+    if (overlap) return socket_error(10045); // WSAEOPNOTSUPP
+    if (!b || !n || !done) return socket_error(WSAEFAULT);
+    for (unsigned i = 0; i < n; ++i) {
+        int got = write ? sendto(h, b[i].data, (int)b[i].length, (int)*flags, addr, len ? *len : 0)
+                        : recvfrom(h, b[i].data, (int)b[i].length, (int)*flags, addr, len);
+        if (got < 0) {
+            if (!total) return -1;
+            break; // The bytes so far are the result.
+        }
+        total += (unsigned)got;
+        // A datagram fills one buffer only.
+        if ((unsigned)got < b[i].length || addr) break;
+    }
+    *done = total;
+    return 0;
+}
+int API WSASend(Socket h, WsaBuffer *b, unsigned n, unsigned *done, unsigned flags, const void *overlap, void *routine) {
+    (void)routine;
+    return gather(h, b, n, done, &flags, NULL, NULL, overlap, 1);
+}
+int API WSASendTo(Socket h, WsaBuffer *b, unsigned n, unsigned *done, unsigned flags, const void *addr, int len,
+                  const void *overlap, void *routine) {
+    (void)routine;
+    if (n > 1) return socket_error(10045);
+    return gather(h, b, n, done, &flags, (void *)addr, &len, overlap, 1);
+}
+int API WSARecv(Socket h, WsaBuffer *b, unsigned n, unsigned *done, unsigned *flags, const void *overlap, void *routine) {
+    (void)routine;
+    if (!flags) return socket_error(WSAEFAULT);
+    return gather(h, b, n, done, flags, NULL, NULL, overlap, 0);
+}
+int API WSARecvFrom(Socket h, WsaBuffer *b, unsigned n, unsigned *done, unsigned *flags, void *addr, int *len,
+                    const void *overlap, void *routine) {
+    (void)routine;
+    if (!flags) return socket_error(WSAEFAULT);
+    if (n > 1) return socket_error(10045);
+    return gather(h, b, n, done, flags, addr, len, overlap, 0);
+}
+#endif

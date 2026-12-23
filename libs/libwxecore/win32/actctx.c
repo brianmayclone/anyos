@@ -308,6 +308,17 @@ typedef struct {
 } KeyedData;
 _Static_assert(sizeof(KeyedData) == (sizeof(Handle) == 8 ? 112 : 64), "ACTCTX_SECTION_KEYED_DATA");
 
+// Files of dependent assemblies are resolved by the loader, which knows the
+// store, publisher policy and private assemblies of this process.
+#ifdef _M_IX86
+extern u32 wxe_call(u32, u32, u32, u32, u32);
+static u32 WxeBoundFile(const u16 *name, u16 *out, u32 capacity) {
+    return wxe_call(0x315, (u32)name, (u32)out, capacity, 0);
+}
+#else
+DISPATCH_IMPORT u32 WxeBoundFile(const u16 *, u16 *, u32);
+#endif
+
 // For a root-assembly file the key is already the base file name. Its
 // redirection record has no additional path segments, and the assembly
 // directory is supplied by the roster. No dependency is inferred from
@@ -342,19 +353,18 @@ int WIN(FindActCtxSectionStringW, 20)
         id = from_image(GetModuleHandleW(NULL), (const u16 *)PROCESS_MANIFEST, PROCESS_MANIFEST);
     if (id == UINTPTR_MAX)
         return 0;
-    if (!id)
-        return fail(KEY_NOT_FOUND);
-    Context *ctx = retain(id);
-    if (!ctx)
+    Context *ctx = id ? retain(id) : NULL;
+    if (id && !ctx)
         return 0;
-    if (!declares_file(ctx->tree, key)) {
+    int root = ctx && declares_file(ctx->tree, key);
+    if (!root && !WxeBoundFile(key, NULL, 0)) {
         ReleaseActCtx(id);
         return fail(KEY_NOT_FOUND);
     }
     // Older callers supply the prefix ending at ulAssemblyRosterIndex.
     KeyedData result = {.size = out->size, .version = 1, .data = &local_file,
                         .length = sizeof local_file, .section = &local_file,
-                        .section_length = sizeof local_file, .context = flags ? id : 0, .roster = 1};
+                        .section_length = sizeof local_file, .context = flags ? id : 0, .roster = root ? 1 : 2};
     __builtin_memcpy(out, &result, out->size < sizeof result ? offsetof(KeyedData, flags) : sizeof result);
     if (!flags)
         ReleaseActCtx(id);
