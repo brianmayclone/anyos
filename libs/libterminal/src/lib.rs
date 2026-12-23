@@ -183,6 +183,8 @@ pub struct TerminalBuffer {
     pub cwd_title: Option<String>,
     // Bracketed paste mode
     pub bracketed_paste: bool,
+    /// Text that a program copied (OSC 52). The app takes it to the clipboard.
+    pub copied: Option<String>,
     // Mouse tracking mode: 0=off, 1000=basic, 1002=button, 1003=any, 1006=SGR
     pub mouse_mode: u16,
     pub mouse_sgr: bool,
@@ -253,6 +255,7 @@ impl TerminalBuffer {
             passthrough: false,
             cwd_title: None,
             bracketed_paste: false,
+            copied: None,
             mouse_mode: 0,
             mouse_sgr: false,
             max_scrollback: MAX_SCROLLBACK,
@@ -534,7 +537,7 @@ impl TerminalBuffer {
                     self.dispatch_osc();
                 } else if ch == '\x1B' {
                     self.ansi_state = 6;
-                } else if self.osc_buf.len() < 256 {
+                } else if self.osc_buf.len() < MAX_OSC {
                     self.osc_buf
                         .extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
                 }
@@ -1326,7 +1329,8 @@ impl TerminalBuffer {
     pub fn dispatch_osc(&mut self) {
         // OSC format: "code;data"
         let buf = &self.osc_buf;
-        if buf.is_empty() {
+        // Half a link or half a text is worse than none.
+        if buf.is_empty() || buf.len() >= MAX_OSC {
             return;
         }
         // Find the semicolon separator
@@ -1374,6 +1378,16 @@ impl TerminalBuffer {
                     }
                 }
             }
+            // Only copying. A program that asks for the clipboard ("?") gets no
+            // answer, because it could read what the user copied elsewhere.
+            52 => {
+                let text = data.iter().position(|&b| b == b';').map(|i| &data[i + 1..]);
+                if let Some(text) = text.and_then(decode_base64).and_then(|t| String::from_utf8(t).ok()) {
+                    if !text.is_empty() {
+                        self.copied = Some(text);
+                    }
+                }
+            }
             _ => {} // Unknown OSC
         }
     }
@@ -1384,6 +1398,16 @@ impl TerminalBuffer {
             return None;
         }
         self.hyperlinks.get(link_id as usize).map(|s| s.as_str())
+    }
+
+    /// What a program receives when the user pastes. Programs that ask for it
+    /// get marks around the text, which the text itself cannot end.
+    pub fn paste(&self, text: &str) -> Vec<u8> {
+        if !self.bracketed_paste {
+            return text.as_bytes().to_vec();
+        }
+        let text = text.replace("\r\n", "\n").replace('\n', "\r").replace('\x1b', "");
+        [b"\x1b[200~", text.as_bytes(), b"\x1b[201~"].concat()
     }
 
     /// Handle partial UTF-8 and machine records across arbitrary pipe reads.
@@ -1517,6 +1541,32 @@ impl TerminalBuffer {
     }
 }
 
+/// Longest control string, enough for 64 KiB of copied text
+const MAX_OSC: usize = 90 * 1024;
+
+fn decode_base64(text: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3 + 2);
+    let (mut bits, mut count) = (0u32, 0);
+    for &c in text {
+        let value = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            _ => return None,
+        };
+        bits = bits << 6 | u32::from(value);
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            out.push((bits >> count) as u8);
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1541,6 +1591,38 @@ mod tests {
             assert_eq!(line(&t, 0), "Grüße ok");
             assert_eq!((t.lines[0][0].fg, t.lines[0][4].fg, t.lines[0][6].fg), (2, 2, COLOR_FG));
         }
+    }
+
+    #[test]
+    fn programs_copy_but_do_not_read_the_clipboard() {
+        let copied = |bytes: &[u8]| {
+            let mut t = screen(&[]);
+            t.child_bytes(bytes, false);
+            (t.copied.take(), t.replies.len(), line(&t, 0).trim_end().to_string())
+        };
+        assert_eq!(copied(b"\x1b]52;c;R3LDvMOfZQ==\x07a"), (Some("Grüße".into()), 0, "a".into()));
+        assert_eq!(copied(b"\x1b]52;;aGk\x1b\\a"), (Some("hi".into()), 0, "a".into()));
+        for wrong in [&b"\x1b]52;c;?\x07a"[..], b"\x1b]52;c;a*b=\x07a", b"\x1b]52;c;\x07a", b"\x1b]52\x07a", b"\x1b]52;c;/w==\x07a"] {
+            assert_eq!(copied(wrong), (None, 0, "a".into()));
+        }
+        let long = |n: usize| [b"\x1b]52;c;", "QUFB".repeat(n).as_bytes(), b"\x07a"].concat();
+        assert_eq!(copied(&long(10_000)).0.map(|t| t.len()), Some(30_000));
+        assert_eq!(copied(&long(MAX_OSC)), (None, 0, "a".into()));
+    }
+
+    #[test]
+    fn long_links_stay_complete() {
+        let url = "https://example.org/?q=".to_string() + &"x".repeat(900);
+        let t = screen(&[format!("\x1b]8;;{url}\x07a\x1b]8;;\x07").as_bytes()]);
+        assert_eq!(t.get_hyperlink(t.lines[0][0].link_id), Some(url.as_str()));
+    }
+
+    #[test]
+    fn pasted_text_cannot_end_the_paste() {
+        let mut t = screen(&[]);
+        assert_eq!(t.paste("a\nb"), b"a\nb");
+        t.feed(b"\x1b[?2004h");
+        assert_eq!(t.paste("a\r\nb\x1b[201~c"), b"\x1b[200~a\rb[201~c\x1b[201~");
     }
 
     #[test]

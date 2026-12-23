@@ -4951,6 +4951,27 @@ fn poll_fg_processes(app: &mut TerminalApp) {
     }
 }
 
+/// Paste the clipboard into the running program or into the input line.
+fn paste(sess: &mut Session) {
+    let mut buf = alloc::vec![0u8; 64 * 1024];
+    let len = (anyui::clipboard_get(&mut buf) as usize).min(buf.len());
+    let text = String::from_utf8_lossy(&buf[..len]);
+    if text.is_empty() {
+        return;
+    }
+    if let Some(fp) = &sess.fg_proc {
+        if fp.stdin_pipe != 0 {
+            ipc::pipe_write(fp.stdin_pipe, &sess.buf.paste(&text));
+        }
+    } else if sess.su_pending_user.is_none() {
+        for c in text.chars().filter(|c| !c.is_control()) {
+            sess.shell.insert_char(c);
+        }
+        redraw_input_line(&mut sess.buf, &sess.shell);
+        sess.dirty = true;
+    }
+}
+
 fn read_child(fp: &mut ForegroundProcess, buf: &mut TerminalBuffer, limit: usize) -> bool {
     if fp.pipe_id == 0 {
         return false;
@@ -4969,6 +4990,13 @@ fn read_child(fp: &mut ForegroundProcess, buf: &mut TerminalBuffer, limit: usize
             }
         } else {
             buf.child_bytes(data, fp.filter_progress);
+            let replies = core::mem::take(&mut buf.replies);
+            if fp.stdin_pipe != 0 && !replies.is_empty() {
+                ipc::pipe_write(fp.stdin_pipe, &replies);
+            }
+            if let Some(text) = buf.copied.take() {
+                anyui::clipboard_set(&text);
+            }
             changed = true;
         }
     }
@@ -5167,32 +5195,7 @@ fn handle_session_key(sess: &mut Session, key_code: u32, char_val: u32, mods: u3
     }
 
     if (mods & MOD_CTRL) != 0 && matches!(char_val, 0x56 | 0x76) {
-        let mut clip_buf = [0u8; 4096];
-        let clip_len = anyui::clipboard_get(&mut clip_buf);
-        if clip_len > 0 {
-            if let Ok(text) = core::str::from_utf8(&clip_buf[..clip_len as usize]) {
-                // If foreground process is running, forward paste (with bracketed paste if enabled)
-                if let Some(ref fp) = sess.fg_proc {
-                    if fp.stdin_pipe != 0 {
-                        if sess.buf.bracketed_paste {
-                            ipc::pipe_write(fp.stdin_pipe, b"\x1b[200~");
-                        }
-                        ipc::pipe_write(fp.stdin_pipe, text.as_bytes());
-                        if sess.buf.bracketed_paste {
-                            ipc::pipe_write(fp.stdin_pipe, b"\x1b[201~");
-                        }
-                    }
-                } else if sess.su_pending_user.is_none() {
-                    for c in text.chars() {
-                        if !c.is_control() {
-                            sess.shell.insert_char(c);
-                        }
-                    }
-                    redraw_input_line(&mut sess.buf, &sess.shell);
-                    sess.dirty = true;
-                }
-            }
-        }
+        paste(sess);
         return true;
     }
 
@@ -6931,31 +6934,7 @@ fn main() {
             1 => {
                 // Einfuegen
                 if let Some(sess) = a.active_session_mut() {
-                    let mut clip_buf = [0u8; 4096];
-                    let clip_len = anyui::clipboard_get(&mut clip_buf);
-                    if clip_len > 0 {
-                        if let Ok(text) = core::str::from_utf8(&clip_buf[..clip_len as usize]) {
-                            if let Some(ref fp) = sess.fg_proc {
-                                if fp.stdin_pipe != 0 {
-                                    if sess.buf.bracketed_paste {
-                                        ipc::pipe_write(fp.stdin_pipe, b"\x1b[200~");
-                                    }
-                                    ipc::pipe_write(fp.stdin_pipe, text.as_bytes());
-                                    if sess.buf.bracketed_paste {
-                                        ipc::pipe_write(fp.stdin_pipe, b"\x1b[201~");
-                                    }
-                                }
-                            } else if sess.su_pending_user.is_none() {
-                                for c in text.chars() {
-                                    if !c.is_control() {
-                                        sess.shell.insert_char(c);
-                                    }
-                                }
-                                redraw_input_line(&mut sess.buf, &sess.shell);
-                                sess.dirty = true;
-                            }
-                        }
-                    }
+                    paste(sess);
                 }
                 redraw();
             }
@@ -7244,21 +7223,7 @@ fn main() {
         } else if button == 4 {
             // Middle click paste
             if let Some(sess) = a.active_session_mut() {
-                if sess.fg_proc.is_none() && sess.su_pending_user.is_none() {
-                    let mut clip_buf = [0u8; 4096];
-                    let clip_len = anyui::clipboard_get(&mut clip_buf);
-                    if clip_len > 0 {
-                        if let Ok(text) = core::str::from_utf8(&clip_buf[..clip_len as usize]) {
-                            for c in text.chars() {
-                                if c >= ' ' && (c as u32) < 128 {
-                                    sess.shell.insert_char(c);
-                                }
-                            }
-                            redraw_input_line(&mut sess.buf, &sess.shell);
-                            sess.dirty = true;
-                        }
-                    }
-                }
+                paste(sess);
             }
             redraw();
         }

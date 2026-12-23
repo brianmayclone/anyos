@@ -471,11 +471,7 @@ impl Terminals {
         let length = ui::clipboard_get(&mut buf) as usize;
         if let Some(item) = self.items.get_mut(self.active) {
             let text = String::from_utf8_lossy(&buf[..length.min(buf.len())]).replace("\r\n", "\n").replace('\n', "\r");
-            if item.buf.bracketed_paste {
-                item.send(format!("\x1b[200~{}\x1b[201~", text.replace('\x1b', "")).as_bytes());
-            } else {
-                item.send(text.as_bytes());
-            }
+            item.send(&item.buf.paste(&text));
         }
     }
 
@@ -663,6 +659,9 @@ impl Terminal {
         self.buf.feed(&buf[..n as usize]);
         let replies = core::mem::take(&mut self.buf.replies);
         self.unsent.extend_from_slice(&replies);
+        if let Some(text) = self.buf.copied.take() {
+            ui::clipboard_set(&text);
+        }
         true
     }
 
