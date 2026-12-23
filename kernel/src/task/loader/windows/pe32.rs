@@ -159,6 +159,7 @@ fn system(dll: &str) -> bool {
             | "comctl32.dll"
             | "version.dll"
             | "winmm.dll"
+            | "winspool.drv"
             | "dwrite.dll"
             | "dwmapi.dll"
             | "uxtheme.dll"

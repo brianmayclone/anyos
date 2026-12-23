@@ -513,6 +513,50 @@ fn local_type_info(lib: &[u8], iid: &[u8; 16]) -> Option<Vec<u8>> {
     Some(payload)
 }
 
+// For win32/typelib_own.h. Slot zero marks a method whose signature is not
+// supported there, which leaves the other methods usable.
+fn msft_type_info(lib: &[u8], iid: &[u8; 16]) -> Option<Vec<u8>> {
+    let (id, major, minor, count) = crate::msft::library_summary(lib)?;
+    let mut payload = id.to_vec();
+    payload.extend_from_slice(&major.to_le_bytes());
+    payload.extend_from_slice(&minor.to_le_bytes());
+    if *iid == [0; 16] {
+        payload.extend_from_slice(&count.to_le_bytes());
+        return Some(payload);
+    }
+    let (mut info, results) = crate::msft::lookup_local(lib, iid)?;
+    payload.extend_from_slice(&(info.methods.len() as u32).to_le_bytes());
+    for m in &mut info.methods {
+        // A typed result is an interface pointer that the caller releases.
+        if let Some(p) = m.arguments.last_mut() {
+            if (p.vt, p.pointers, p.flags) == (29, 2, 10) {
+                let target = results.iter().find(|r| Some(r.0) == m.slot)?.1;
+                let dispatch = crate::msft::lookup(lib, &target)
+                    .is_some_and(|i| i.kind == 4 || i.flags & 0x1040 != 0);
+                (p.vt, p.pointers) = (if dispatch { 9 } else { 13 }, 1);
+            }
+        }
+        let known = m.callconv == 4
+            && (m.result.vt, m.result.pointers) == (25, 0)
+            && m.arguments.len() <= 12
+            && m.arguments.iter().all(|p| match p.pointers {
+                0 => matches!(p.vt, 2 | 3 | 6 | 8..=13 | 16..=23) && p.flags & 2 == 0,
+                1 => matches!(p.vt, 2..=13 | 16..=23),
+                _ => false,
+            });
+        let slot = m.slot.filter(|s| known && (7..=255).contains(s)).unwrap_or(0);
+        let arguments: &[_] = if known { &m.arguments } else { &[] };
+        payload.extend_from_slice(&m.dispid.to_le_bytes());
+        payload.extend_from_slice(&[slot as u8, m.invoke, arguments.len() as u8, 0]);
+        for p in arguments {
+            let words = p.stack_bytes.map_or(0, |b| b / 4) as u8;
+            payload.extend_from_slice(&[p.vt as u8, p.flags as u8, p.pointers, words]);
+        }
+        append_method_name(&mut payload, m.name)?;
+    }
+    Some(payload)
+}
+
 fn append_method_name(payload: &mut Vec<u8>, name: &str) -> Option<()> {
     if name.is_empty()
         || !name.as_bytes().iter().all(u8::is_ascii_graphic)
@@ -604,8 +648,13 @@ fn automation(response: &mut Vec<u8>, size: usize, op: u16) -> Result<(), u32> {
         callback_info(lib, &iid, selector)
     } else if op == 12 {
         local_type_info(lib, &iid)
+    } else if op == 15 {
+        msft_type_info(lib, &iid)
     } else if op == 11 && lib.starts_with(b"SLTG") {
         crate::automation_abi::encode_sltg_local(&iid, lib)
+    } else if op == 11 && lib.starts_with(b"MSFT") {
+        crate::msft::lookup_local(lib, &iid)
+            .and_then(|(info, results)| crate::automation_abi::encode_local(&iid, &info, &results))
     } else {
         let info = if lib.starts_with(b"MSFT") {
             crate::msft::lookup(lib, &iid)
@@ -613,11 +662,7 @@ fn automation(response: &mut Vec<u8>, size: usize, op: u16) -> Result<(), u32> {
             crate::sltg::lookup(lib, &iid)
         }
         .ok_or(INVALID)?;
-        if op == 11 {
-            crate::automation_abi::encode_local(&iid, &info)
-        } else {
-            crate::automation_abi::encode(&iid, &info)
-        }
+        crate::automation_abi::encode(&iid, &info)
     }
     .ok_or(INVALID)?;
     response.extend_from_slice(&(abi.len() as u32).to_le_bytes());
@@ -630,11 +675,11 @@ fn request(terminal: &mut Terminal, response: &mut Vec<u8>) -> Result<(), u32> {
     receive(&mut header)?;
     let op = u16::from_le_bytes(header[..2].try_into().unwrap());
     let units = u16::from_le_bytes(header[2..4].try_into().unwrap()) as usize;
-    if units > 8192 || (matches!(op, 3 | 12..=14) && units != 0) {
+    if units > 8192 || (matches!(op, 3 | 12..=15) && units != 0) {
         return Err(INVALID);
     }
     let size = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
-    if matches!(op, 6 | 7 | 11..=14) && units == 0 {
+    if matches!(op, 6 | 7 | 11..=15) && units == 0 {
         return automation(response, size, op);
     }
     let drive = crate::config::WxeConfig::defaults().drive_c;

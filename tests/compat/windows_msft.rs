@@ -1,4 +1,5 @@
 //! rustc --edition 2021 --test tests/compat/windows_msft.rs
+//! Set WXE_TEST_LATE_TLB to late.tlb from build-pe-late.sh for its check.
 //! Set WXE_TEST_ISBEW64_TLB to a private fixture path for the ignored check.
 extern crate alloc;
 #[path = "../../libs/libwxecore/src/automation_abi.rs"]
@@ -215,4 +216,33 @@ fn real_installer_metadata() {
         }]
     );
     assert_eq!(automation_abi::encode(&iid, &info).unwrap().len(), 344);
+}
+
+/// IHeir of windows_late.idl: inherited methods, an enumeration as a LONG and
+/// the interface behind a typed result.
+#[test]
+#[ignore = "requires WXE_TEST_LATE_TLB"]
+fn inherited_methods_and_references() {
+    let b = std::fs::read(std::env::var_os("WXE_TEST_LATE_TLB").unwrap()).unwrap();
+    let iid = |n| {
+        [
+            n, 0x7a, 0x10, 0x5e, 0x1c, 0x93, 0x4b, 0x4d, 0x8f, 0x20, 0x6d, 0x51, 0x0a, 0x7e, 0xc3,
+            0x02,
+        ]
+    };
+    let (id, major, minor, _) = msft::library_summary(&b).unwrap();
+    assert_eq!((id, major, minor), (iid(0x40), 1, 3));
+    let (info, results) = msft::lookup_local(&b, &iid(0x42)).unwrap();
+    let names: Vec<_> = info.methods.iter().map(|m| (m.slot.unwrap(), m.name)).collect();
+    assert_eq!(
+        names,
+        [(7, "Title"), (8, "Join"), (9, "Bump"), (10, "Fail"), (11, "Self")]
+    );
+    assert_eq!(info.methods[1].arguments[2].vt, 3);
+    assert_eq!(results, [(11, iid(0x42))]);
+    // Without its base the table is incomplete.
+    assert_eq!(msft::lookup(&b, &iid(0x42)).unwrap().methods.len(), 3);
+    for end in 0..b.len() {
+        let _ = msft::lookup_local(&b[..end], &iid(0x42));
+    }
 }

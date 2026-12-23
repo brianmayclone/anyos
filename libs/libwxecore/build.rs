@@ -42,6 +42,7 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/authenticode_legacy.h");
     println!("cargo:rerun-if-changed=win32/shlwapi_urls.h");
     println!("cargo:rerun-if-changed=win32/typeinfo.h");
+    println!("cargo:rerun-if-changed=win32/typelib_own.h");
     println!("cargo:rerun-if-changed=win32/msft_library.h");
     println!("cargo:rerun-if-changed=win32/msft_registration.h");
     println!("cargo:rerun-if-changed=win32/bitmap32.h");
@@ -58,7 +59,7 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/process_heap.h");
     println!("cargo:rerun-if-changed=running_table.h");
     println!("cargo:rerun-if-changed=automation_server.h");
-    for header in ["automation_abi.h", "automation_lookup.h", "automation_wire.h", "automation_proxy.h", "automation_callback.h", "automation_reader.h"] {
+    for header in ["automation_abi.h", "automation_late.h", "automation_lookup.h", "automation_wire.h", "automation_proxy.h", "automation_callback.h", "automation_reader.h"] {
         println!("cargo:rerun-if-changed={header}");
     }
     println!("cargo:rerun-if-changed=local_activation.h");
@@ -564,6 +565,7 @@ fn build_graphics() {
                 println!("cargo:rerun-if-changed=msi_cost.h");
                 println!("cargo:rerun-if-changed=msi_dirs.h");
                 println!("cargo:rerun-if-changed=msi_install.h");
+                println!("cargo:rerun-if-changed=msi_interactive.h");
                 println!("cargo:rerun-if-changed=msi_legacy.h");
                 println!("cargo:rerun-if-changed=msi_selfreg.h");
                 println!("cargo:rerun-if-changed=msi_readonly.h");
@@ -692,7 +694,7 @@ fn build_msiexec(dir: &std::path::Path) {
         let mut args = vec![object.clone()];
         for (dll, names) in [
             ("kernel32", "GetCommandLineW ExitProcess CreateThread CloseHandle CreateFileW WriteFile WideCharToMultiByte"),
-            ("msi", "MsiInstallProductW MsiConfigureProductExW MsiOpenPackageW MsiGetPropertyW MsiCloseHandle"),
+            ("msi", "MsiInstallProductW MsiSetInternalUI MsiConfigureProductExW MsiOpenPackageW MsiGetPropertyW MsiCloseHandle"),
             ("user32", "RegisterClassExW CreateWindowExW DefWindowProcW GetMessageW DispatchMessageW PostMessageW DestroyWindow MessageBoxW GetSystemMetrics BeginPaint EndPaint FillRect DrawTextW InvalidateRect SetTimer"),
             ("gdi32", "CreateSolidBrush SetBkMode SetTextColor"),
         ] {

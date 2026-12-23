@@ -106,3 +106,17 @@ int WIN(LogicalToPhysicalPointForPerMonitorDPI, 8) LogicalToPhysicalPointForPerM
 int WIN(PhysicalToLogicalPointForPerMonitorDPI, 8) PhysicalToLogicalPointForPerMonitorDPI(u32 h, int *point) {
     return LogicalToPhysicalPointForPerMonitorDPI(h, point);
 }
+
+// Base units belong to the system font: average width and character height.
+int WIN(GetDialogBaseUnits, 0) GetDialogBaseUnits(void) { return 16 << 16 | 8; }
+int WIN(ShowScrollBar, 12) ShowScrollBar(u32 h, int bar, int show) {
+    if (!IsWindow(h)) return fail(1400);
+    if (bar < 0 || bar > 3) return fail(87);
+    if (bar == 2) return ShowWindow(h, show ? 5 : 0), 1; // SB_CTL
+    u32 bits = bar == 0 ? 0x100000 : bar == 1 ? 0x200000 : 0x300000;
+    u32 style = (u32)GetWindowLongW(h, -16), next = show ? style | bits : style & ~bits;
+    if (style == next) return 1;
+    SetWindowLongW(h, -16, next);
+    SetWindowPos(h, 0, 0, 0, 0, 0, 0x37); // SWP_FRAMECHANGED
+    return 1;
+}

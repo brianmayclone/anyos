@@ -54,9 +54,15 @@ pub fn encode(iid: &[u8; 16], info: &TypeInfo<'_>) -> Option<Vec<u8>> {
 
 /// Metadata for PE32 in-process STA calls. Distinct magic prevents
 /// accidental use by the broker even for otherwise compatible signatures.
-pub fn encode_local(iid: &[u8; 16], info: &TypeInfo<'_>) -> Option<Vec<u8>> {
-    let first = if service_provider(info) { 3 } else { FIRST };
-    encode_for(iid, info, Format::Sta, first, &[])
+pub fn encode_local(
+    iid: &[u8; 16],
+    info: &TypeInfo<'_>,
+    results: &[(u16, [u8; 16])],
+) -> Option<Vec<u8>> {
+    // Without inherited methods the table tells which interface it extends.
+    // encode_for accepts IUnknown only for complete Automation interfaces.
+    let first = (info.vtable_slots as usize).checked_sub(info.methods.len())?;
+    encode_for(iid, info, Format::Sta, first, results)
 }
 
 pub fn encode_sltg_local(iid: &[u8; 16], image: &[u8]) -> Option<Vec<u8>> {
@@ -86,7 +92,7 @@ pub fn encode_sltg_typeinfo(iid: &[u8; 16], image: &[u8]) -> Option<Vec<u8>> {
 // VT_USERDEFINED alone does not identify a GUID. Only interpret these inputs
 // as GUIDs in a complete IServiceProvider contract on a three-slot IUnknown
 // base. The optional registration extension must include its matching revoke.
-fn service_provider(info: &TypeInfo<'_>) -> bool {
+pub(crate) fn service_provider(info: &TypeInfo<'_>) -> bool {
     if info.kind != 3 || !matches!(info.methods.len(), 1 | 3) {
         return false;
     }
@@ -253,7 +259,7 @@ mod local_tests {
         let t = shape(alloc::vec![param(8, 1, 2), param(3, 1, 3)]);
         let bytes = encode(&IID, &t).unwrap();
         assert_eq!(&bytes[HEADER + 8..HEADER + 16], &[8, 2, 1, 1, 3, 3, 1, 1]);
-        assert!(encode_local(&IID, &t).is_none());
+        assert!(encode_local(&IID, &t, &[]).is_none());
         for p in [param(3, 0, 3), param(3, 2, 3), param(8, 1, 3), param(2, 1, 3)] {
             assert!(encode(&IID, &shape(alloc::vec![p])).is_none());
         }
@@ -264,13 +270,13 @@ mod local_tests {
         for p in [param(13, 0, 1), param(12, 1, 17)] {
             let t = shape(alloc::vec![p]);
             assert!(encode(&IID, &t).is_none());
-            let local = encode_local(&IID, &t).unwrap();
+            let local = encode_local(&IID, &t, &[]).unwrap();
             assert_eq!(&local[..4], b"WXL\x02");
             assert_eq!(local.len(), HEADER + METHOD);
         }
         let t = shape(alloc::vec![param(8, 0, 1)]);
         let wire = encode(&IID, &t).unwrap();
-        let local = encode_local(&IID, &t).unwrap();
+        let local = encode_local(&IID, &t, &[]).unwrap();
         assert_eq!(&wire[..4], b"WXA\x01");
         assert_eq!(&wire[4..], &local[4..]);
     }
@@ -284,7 +290,7 @@ mod local_tests {
         ] {
             let t = shape(args);
             assert!(encode(&IID, &t).is_none());
-            assert!(encode_local(&IID, &t).is_none());
+            assert!(encode_local(&IID, &t, &[]).is_none());
             let blob = encode_for(&IID, &t, Format::TypeInfo, FIRST, &[]).unwrap();
             assert_eq!(&blob[..4], b"WXT\x02");
             for (p, bytes) in t.methods[0]
@@ -298,7 +304,7 @@ mod local_tests {
         let t = shape(alloc::vec![param(3, 0, 1)]);
         let blob = encode_for(&IID, &t, Format::TypeInfo, FIRST, &[]).unwrap();
         assert_eq!(&blob[..4], b"WXT\x02");
-        assert_eq!(&blob[4..], &encode_local(&IID, &t).unwrap()[4..]);
+        assert_eq!(&blob[4..], &encode_local(&IID, &t, &[]).unwrap()[4..]);
     }
 
     #[test]
@@ -323,7 +329,7 @@ mod local_tests {
     fn typed_result_requires_matching_iid() {
         let t = shape(alloc::vec![param(29, 2, 10)]);
         assert!(encode(&IID, &t).is_none());
-        assert!(encode_local(&IID, &t).is_none());
+        assert!(encode_local(&IID, &t, &[]).is_none());
         assert!(encode_for(&IID, &t, Format::Sta, 7, &[(8, IID)]).is_none());
         assert!(encode_for(&IID, &t, Format::Sta, 7, &[(7, [0; 16])]).is_none());
         let blob = encode_for(&IID, &t, Format::Sta, 7, &[(7, IID)]).unwrap();
@@ -344,7 +350,7 @@ mod local_tests {
         t.methods[0].name = "QueryService";
         assert!(encode(&IID, &t).is_none());
         let blob = encode_for(&IID, &t, Format::Sta, 3, &[]).unwrap();
-        assert_eq!(encode_local(&IID, &t).unwrap(), blob);
+        assert_eq!(encode_local(&IID, &t, &[]).unwrap(), blob);
         assert_eq!(&blob[32..44], &[72, 1, 1, 1, 72, 1, 1, 1, 24, 2, 2, 1]);
         let m = &mut t.methods[0];
         m.arguments[2].flags = 10;
@@ -367,8 +373,9 @@ mod local_tests {
         t.methods[0].slot = Some(3);
         t.vtable_slots = 4;
         assert!(encode(&IID, &t).is_none());
-        assert!(encode_local(&IID, &t).is_none());
-        let blob = encode_for(&IID, &t, Format::Sta, 3, &[]).unwrap();
+        // msft::lookup_local has checked that the base is IUnknown.
+        let blob = encode_local(&IID, &t, &[]).unwrap();
+        assert_eq!(blob, encode_for(&IID, &t, Format::Sta, 3, &[]).unwrap());
         assert_eq!(blob[20] - blob[21], 3);
         t.methods[0].slot = Some(4);
         assert!(encode_for(&IID, &t, Format::Sta, 3, &[]).is_none());
@@ -388,12 +395,12 @@ mod local_tests {
             param(29, 3, 10),
             param(3, 2, 10),
         ] {
-            assert!(encode_local(&IID, &shape(alloc::vec![p])).is_none());
+            assert!(encode_local(&IID, &shape(alloc::vec![p]), &[]).is_none());
         }
         let t = shape(alloc::vec![param(29, 2, 10), param(13, 0, 1)]);
-        assert!(encode_local(&IID, &t).is_none());
+        assert!(encode_local(&IID, &t, &[]).is_none());
         let mut bad_width = shape(alloc::vec![param(13, 0, 1)]);
         bad_width.methods[0].arguments[0].stack_bytes = Some(8);
-        assert!(encode_local(&IID, &bad_width).is_none());
+        assert!(encode_local(&IID, &bad_width, &[]).is_none());
     }
 }

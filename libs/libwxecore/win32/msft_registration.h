@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Load a raw type library or the default TYPELIB resource without executing
 // the image. Keep the validated metadata separate from local SLTG dispatch.
+// Only the library of a module of this process describes slots to call.
 #pragma once
 #include "msft_library.h"
 #include "resource.h"
@@ -16,7 +17,17 @@ long API RegCloseKey(u32);
 typedef struct {
     LocalTypeLib base;
     MsftMetadata metadata;
+    u32 module;
 } MsftLibrary;
+u32 API GetModuleHandleW(const u16 *);
+u32 wxe_module_type_info(u32, const void *, const void *, void **);
+static u32 API msft_info(MsftLibrary *lib, const Guid *iid, void **out) {
+    if (!out) return BAD_PTR;
+    *out = NULL;
+    // GUID and both versions, as they start the metadata.
+    struct { Guid id; u16 major, minor; } key = {lib->base.id, lib->base.major, lib->base.minor};
+    return lib->module ? wxe_module_type_info(lib->module, &key, iid, out) : NOT_IMPL;
+}
 static u32 API msft_kind(MsftLibrary *lib, u32 i, u32 *kind) {
     if (!kind) return BAD_PTR;
     if (i >= lib->base.count) return 0x8002802b;
@@ -48,7 +59,7 @@ static u32 API msft_docs(MsftLibrary *lib, int index, u16 **name, u16 **doc, u32
     return 0;
 }
 static void *const msft_methods[13] = {
-    tl_query, tl_add, tl_release, tl_count, tl_no3, msft_kind, tl_no3, msft_attr, tl_no2,
+    tl_query, tl_add, tl_release, tl_count, tl_no3, msft_kind, msft_info, msft_attr, tl_no2,
     msft_docs, tl_no4, tl_no6, msft_release_attr
 };
 
@@ -103,6 +114,7 @@ u32 WIN(LoadTypeLib, 8) LoadTypeLib(const u16 *path, void **out) {
     if (hr) { free(lib); return hr; }
     LibraryAttr *a = &lib->metadata.attr;
     lib->base = (LocalTypeLib){msft_methods, 1, a->id, a->major, a->minor, lib->metadata.count};
+    lib->module = GetModuleHandleW(path);
     *out = lib;
     return 0;
 }

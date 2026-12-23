@@ -1188,6 +1188,45 @@ int WIN(Rectangle, 20) Rectangle(u32 dc, int l, int t, int r, int b) {
     return 1;
 }
 
+int WIN(LineTo, 12) LineTo(u32 dc, int x, int y) {
+    Context *d = context(dc);
+    if (!d) return 0;
+    Point start = d->position, end = {x, y};
+    if (!limited(start.x) || !limited(start.y) || !limited(x) || !limited(y) ||
+        !device_point(d, &start.x, &start.y) || !device_point(d, &end.x, &end.y) ||
+        !limited(start.x) || !limited(start.y) || !limited(end.x) || !limited(end.y)) return 0;
+    const Pen *p = pen_object(d->pen);
+    int w, h;
+    u32 *pixels = p ? wxe_dc_pixels(dc, &w, &h) : NULL;
+    if (!pixels) return 0;
+    Image im = {pixels, w, h, 0};
+    // A one pixel line of an inside frame pen is an ordinary solid line.
+    raster_stroke(&im, image_bounds(&im), start, end, p->style == 6 ? 0 : p->style, max_i(p->width, 1),
+                  opaque_color(d->pen == STOCK + 19 ? d->dc_pen : p->color), 13);
+    d->position = (Point){x, y};
+    if (!d->local_pixels) wxe_dc_dirty(dc);
+    return 1;
+}
+// Alternate pixels are inverted, so a second call removes the rectangle.
+int WIN(DrawFocusRect, 8) DrawFocusRect(u32 dc, const Rect *r) {
+    Context *d = context(dc);
+    if (!d || !r) return 0;
+    Rect box = *r;
+    if (!device_point(d, &box.left, &box.top) || !device_point(d, &box.right, &box.bottom)) return 0;
+    int w, h;
+    u32 *pixels = wxe_dc_pixels(dc, &w, &h);
+    if (!pixels) return 0;
+    Image im = {pixels, w, h, 0};
+    for (int y = max_i(box.top, 0); y < min_i(box.bottom, h); ++y) {
+        u32 *line = row(&im, y);
+        int edge = y == box.top || y == box.bottom - 1;
+        for (int x = max_i(box.left, 0); x < min_i(box.right, w); ++x)
+            if ((edge || x == box.left || x == box.right - 1) && !((x + y) & 1)) line[x] ^= 0xffffff;
+    }
+    if (!d->local_pixels) wxe_dc_dirty(dc);
+    return 1;
+}
+
 static int request_text(u32 surface, const u16 *s, int n, void *request) {
     return wxe_call(0x152, surface, U(s), n, U(request));
 }
@@ -1344,6 +1383,9 @@ u32 WIN(CreateDCW, 16) CreateDCW(const u16 *driver, const u16 *device, const u16
 // An information context answers questions about the display.
 u32 WIN(CreateICW, 16) CreateICW(const u16 *driver, const u16 *device, const u16 *output, const void *mode) {
     return CreateDCW(driver, device, output, mode);
+}
+u32 WIN(CreateICA, 16) CreateICA(const char *driver, const char *device, const char *output, const void *mode) {
+    return CreateDCA(driver, device, output, mode);
 }
 // No display driver offers private escapes.
 int WIN(DrawEscape, 16) DrawEscape(u32 dc, int escape, int bytes, const char *in) {

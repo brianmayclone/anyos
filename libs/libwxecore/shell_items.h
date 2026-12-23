@@ -192,6 +192,18 @@ SHGetPathFromIDListA(const uint16_t *list, char *path) {
     return 1;
 }
 
+#ifdef _M_IX86
+// There is no folder dialog for i386 programs yet. No choice is the only
+// result without a folder that callers know, so leave a trace of it.
+void API OutputDebugStringA(const char *);
+void *WIN(SHBrowseForFolderW, 4) SHBrowseForFolderW(void *info) {
+    (void)info;
+    OutputDebugStringA("WXE32: SHBrowseForFolder is not supported, no folder chosen\n");
+    return NULL;
+}
+void *WIN(SHBrowseForFolderA, 4) SHBrowseForFolderA(void *info) { return SHBrowseForFolderW(info); }
+#endif
+
 uint32_t API SHGetFolderPathW(uintptr_t, uint32_t, uintptr_t, uint32_t, uint16_t *);
 #ifndef _M_IX86
 uint32_t WIN(SHGetKnownFolderIDList, 16)

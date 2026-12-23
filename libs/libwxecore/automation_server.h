@@ -39,3 +39,4 @@ static u32 automation_invoke(Object *o, const WxeMethod *m, uintptr_t *a) {
     default: return INVALID_ARG;
     }
 }
+#include "automation_late.h"

@@ -1888,8 +1888,10 @@ fn wxe_get_module_handle(name_ptr: u64, wide: bool) -> u64 {
     proc.modules
         .iter()
         .find(|module| {
+            // The program itself is listed by its file name alone.
+            let file = if module.base == proc.main_image_base { &proc.image_path } else { &module.path };
             module.name.eq_ignore_ascii_case(&wanted)
-                && qualified.as_ref().is_none_or(|path| module.path.eq_ignore_ascii_case(path))
+                && qualified.as_ref().is_none_or(|path| file.eq_ignore_ascii_case(path))
         })
         .map(|module| module.base)
         .unwrap_or(0)

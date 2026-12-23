@@ -123,6 +123,10 @@ int WIN(GetTextExtentPointW, 16) GetTextExtentPointW(u32 dc, const u16 *s, int n
     return GetTextExtentPoint32W(dc, s, n, out);
 }
 
+int WIN(GetTextExtentPointA, 16) GetTextExtentPointA(u32 dc, const char *s, int n, int *out) {
+    return GetTextExtentPoint32A(dc, s, n, out);
+}
+
 int WIN(MoveToEx, 16) MoveToEx(u32 dc, int x, int y, Point *old) {
     Context *d = context(dc);
     if (!d) return 0;

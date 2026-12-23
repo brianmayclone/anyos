@@ -30,7 +30,8 @@ static u32 automation_exchange(LocalProxy *p, LocalQuery *req, LocalResult *repl
         // only after the server has actually taken this invocation.
         u32 elapsed = GetTickCount() - start;
         if (elapsed >= limit) {
-            if (limit != 30000 || (req->operation != LOCAL_INVOKE && req->operation != LOCAL_CALLBACK) ||
+            if (limit != 30000 || (req->operation != LOCAL_INVOKE && req->operation != LOCAL_CALLBACK &&
+                                    req->operation != LOCAL_DISPATCH) ||
                 local_call(17, ticket, 0) != 0)
                 break;
             limit = 30u * 60u * 1000u;
@@ -64,16 +65,118 @@ static u32 API automation_info(AutomationProxy *self, u32 index, u32 locale, voi
     *out = NULL;
     return 0x8002000b; // DISP_E_BADINDEX
 }
-static u32 API automation_names(AutomationProxy *self, const Guid *id, void *names,
-                                u32 n, u32 locale, void *ids) {
-    (void)self; (void)id; (void)names; (void)n; (void)locale; (void)ids;
-    return NOT_IMPL;
+// One late-bound call. The reply is parsed from the same allocation.
+static LocalQuery *late_request(AutomationProxy *self, u32 operation, LateBuffer *b) {
+    LocalQuery *req = malloc(LOCAL_CAP + 4);
+    if (!req) return NULL;
+    req->operation = operation;
+    req->iid = self->iid;
+    *b = (LateBuffer){req->payload, (u8 *)req + LOCAL_CAP + 4, 0};
+    return req;
+}
+static u32 late_exchange(AutomationProxy *self, LocalQuery *req, LateBuffer *b) {
+    if (b->error) return b->error;
+    req->size = (u32)(b->at - (u8 *)req) - 4;
+    LocalResult *reply = (LocalResult *)req;
+    u32 hr = automation_exchange(self->root, req, reply, LOCAL_CAP);
+    *b = (LateBuffer){reply->payload, (u8 *)reply + 4 + reply->size, 0};
+    return hr;
+}
+static u32 API automation_names(AutomationProxy *self, const Guid *id, u16 **names,
+                                u32 n, u32 locale, int32_t *ids) {
+    (void)id;
+    if (!self->root) return NOT_IMPL;
+    if (!names || !ids) return BAD_PTR;
+    if (!n || n > LATE_ARGS) return INVALID_ARG;
+    LateBuffer b;
+    LocalQuery *req = late_request(self, LOCAL_NAMES, &b);
+    if (!req) return 0x8007000e;
+    late_word(&b, locale);
+    late_word(&b, n);
+    for (u32 i = 0; i < n; ++i) {
+        u32 units = 0;
+        while (names[i] && units <= LATE_NAME && names[i][units]) ++units;
+        if (!units || units > LATE_NAME) b.error = INVALID_ARG;
+        late_word(&b, units * 2);
+        if (!b.error) late_put(&b, names[i], units * 2);
+    }
+    automation_add(self);
+    u32 hr = late_exchange(self, req, &b);
+    if (!hr) {
+        int32_t found[LATE_ARGS];
+        hr = late_number(&b);
+        late_get(&b, found, n * 4);
+        if (b.error || b.at != b.end) hr = 0x8001000f;
+        else for (u32 i = 0; i < n; ++i) ids[i] = found[i];
+    }
+    automation_release(self);
+    free(req);
+    return hr;
 }
 static u32 API automation_dispatch(AutomationProxy *self, u32 memid, const Guid *id, u32 locale,
-                                   u16 flags, void *args, void *result, void *ex, u32 *bad) {
-    (void)self; (void)memid; (void)id; (void)locale; (void)flags;
-    (void)args; (void)result; (void)ex; (void)bad;
-    return NOT_IMPL;
+                                   u16 flags, LateParams *args, Variant *result, LateError *ex, u32 *bad) {
+    static const Guid none = {{0}};
+    if (!self->root) return NOT_IMPL;
+    if (id && !equal_id(id, &none)) return 0x80020001; // DISP_E_UNKNOWNINTERFACE
+    if (!args) return BAD_PTR;
+    if (args->count > LATE_ARGS || args->names > args->count ||
+        (args->count && !args->args) || (args->names && !args->named)) return INVALID_ARG;
+    LateBuffer b;
+    LocalQuery *req = late_request(self, LOCAL_DISPATCH, &b);
+    if (!req) return 0x8007000e;
+    late_word(&b, memid);
+    late_word(&b, locale);
+    late_word(&b, flags);
+    late_word(&b, args->count);
+    late_word(&b, args->names);
+    late_word(&b, result != NULL);
+    late_put(&b, args->named, args->names * 4);
+    for (u32 i = 0; i < args->count; ++i) late_put_variant(&b, &args->args[i]);
+    automation_add(self);
+    u32 hr = late_exchange(self, req, &b);
+    if (!hr) {
+        Variant values[LATE_ARGS], value = {0};
+        u32 made = 0, index[LATE_ARGS];
+        LateError error = {0};
+        hr = late_number(&b);
+        u32 wrong = late_number(&b);
+        if (hr == 0x80020009) {
+            error.code = (u16)late_number(&b);
+            error.status = late_number(&b);
+            error.source = late_get_text(&b);
+            error.text = late_get_text(&b);
+        } else if (!(hr >> 31)) {
+            for (u32 i = 0; i < args->count && !b.error; ++i) {
+                if (!(args->args[i].type & VT_BYREF)) continue;
+                index[made] = i;
+                u32 type = late_get_variant(&b, &values[made++]);
+                if (type != args->args[i].type && !b.error) b.error = 0x8001000f;
+            }
+            if (result && !b.error && (late_get_variant(&b, &value) & VT_BYREF)) b.error = 0x8001000f;
+        }
+        // Change nothing of the caller before the whole reply is checked.
+        if (b.error || b.at != b.end) {
+            hr = b.error ? b.error : 0x8001000f;
+        } else {
+            for (u32 i = 0; i < made; ++i) late_commit(&args->args[index[i]], &values[i]);
+            if (result && !(hr >> 31)) {
+                *result = value;
+                value.type = VT_EMPTY;
+            }
+            if (bad) *bad = wrong;
+            if (ex && hr == 0x80020009) {
+                *ex = error;
+                error.source = error.text = NULL;
+            }
+        }
+        SysFreeString(error.source);
+        SysFreeString(error.text);
+        VariantClear(&value);
+        while (made) VariantClear(&values[--made]);
+    }
+    automation_release(self);
+    free(req);
+    return hr;
 }
 
 // Single typed callback per invocation. The ordinary wire format continues
@@ -166,7 +269,7 @@ static u32 automation_attach(LocalProxy *p, const Guid *iid, LocalResult *reply,
     AutomationProxy *self = malloc(sizeof(*self));
     if (!self) return 0x8007000e;
     if (expected) self->shape = *expected;
-    if (p->automation || (!expected && !wxe_abi_lookup(&self->shape, iid, 0)) ||
+    if (p->automation || (!expected && !late_shape(&self->shape, iid) && !wxe_abi_lookup(&self->shape, iid, 0)) ||
         reply->size != 4 + shape_bytes(&self->shape)) goto unsupported;
     const u8 *bytes = (const u8 *)&self->shape;
     for (u32 i = 0; i < reply->size - 4; ++i)
@@ -195,7 +298,8 @@ unsupported:
 
 static u32 proxy_bound_query(LocalProxy *p, const Guid *iid, void **out, const WxeInterface *expected) {
     AutomationProxy *self = p->automation;
-    if (self && equal_id(&self->iid, iid)) {
+    // A bound dual interface is the object's IDispatch as well.
+    if (self && (equal_id(&self->iid, iid) || equal_id(iid, &late_dispatch))) {
         proxy_add(&p->base);
         *out = self;
         return 0;

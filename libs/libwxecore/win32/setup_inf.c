@@ -671,4 +671,8 @@ int WIN(Wow64RevertWow64FsRedirection, 4) Wow64RevertWow64FsRedirection(u32 old)
     INF_NATIVE = old == 1;
     return 1;
 }
+u8 WIN(Wow64EnableWow64FsRedirection, 4) Wow64EnableWow64FsRedirection(u8 enable) {
+    INF_NATIVE = !enable;
+    return 1;
+}
 #endif

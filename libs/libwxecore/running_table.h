@@ -171,7 +171,8 @@ static u32 rot_query_interface(RotLease held, RotLease *current, const Guid *iid
         if (hr >> 31) return hr;
         if (!result) return LOCAL_NO_IID;
         server = malloc(sizeof(*server));
-        if (!server || !wxe_abi_lookup(&server->shape, iid, 1)) {
+        if (!server || (!late_shape(&server->shape, iid) &&
+                        !wxe_abi_lookup(&server->shape, iid, 1))) {
             hr = server ? LOCAL_NO_IID : 0x8007000e;
             free(server);
             result->vt->release(result);
@@ -264,6 +265,9 @@ static u32 dispatch_automation_request(RotLease held, RotLease *current) {
         reply->status = INVALID_ARG;
         if (req->size == sizeof(LocalQuery)-4 && req->operation == LOCAL_QUERY)
             reply->status = rot_query_interface(held, current, &req->iid, reply);
+        else if (req->size > sizeof(LocalQuery)-4 &&
+                 (req->operation == LOCAL_NAMES || req->operation == LOCAL_DISPATCH))
+            reply->status = late_serve(held.automation, req, reply);
         else if (req->size > sizeof(LocalQuery)-4 && (req->operation == LOCAL_INVOKE
 #ifdef _M_IX86
                  || req->operation == LOCAL_CALLBACK

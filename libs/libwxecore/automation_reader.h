@@ -135,19 +135,47 @@ int wxe_callback_read(const void *iid, int server, unsigned slot, unsigned index
     return n > 16 ? n : 0;
 }
 
+// Use only TYPELIB resources of modules in this process. No registry lookup,
+// sibling files or peer-supplied metadata are allowed for direct calls.
+static const Byte *module_library(uintptr_t module, unsigned *len) {
+    *len = 0;
+#ifdef _M_X64
+    return (const Byte *)WxeFindResource(module, (uintptr_t)L"TYPELIB", 1, len);
+#else
+    return (const Byte *)wxe_call(0x2a2, module, (uintptr_t)L"TYPELIB", 1, (uintptr_t)len);
+#endif
+}
+int wxe_module_type_metadata(uintptr_t module, const void *iid, void *target, unsigned capacity) {
+    unsigned len;
+    const Byte *resource = module_library(module, &len);
+    return read_automation_metadata(iid, 15u, target, capacity, resource, len, NULL);
+}
+
 #ifdef _M_IX86
-// Use only the currently loaded PE's TYPELIB resource. No registry lookup,
-// sibling files or peer-supplied metadata are allowed for direct STA calls.
 int wxe_type_metadata(const void *iid, void *target, unsigned capacity) {
-    unsigned len = 0;
-    const Byte *resource = (const Byte *)wxe_call(0x2a2, 0, (uintptr_t)L"TYPELIB", 1, (uintptr_t)&len);
+    unsigned len;
+    const Byte *resource = module_library(0, &len);
     return read_automation_metadata(iid, 12u, target, capacity, resource, len, NULL);
 }
 
+// A component loaded into this process describes its own interfaces, also
+// when the program that loaded it has a type library or none at all.
+unsigned wxe_module_at(unsigned index);
 int wxe_automation_read_local(const void *iid, void *target, unsigned capacity) {
     if (!iid || !target || !capacity) return 0;
-    unsigned len = 0;
-    const Byte *resource = (const Byte *)wxe_call(0x2a2, 0, (uintptr_t)L"TYPELIB", 1, (uintptr_t)&len);
-    return read_automation_metadata(iid, 11u, target, capacity, resource, len, NULL);
+    const Byte *asked = NULL;
+    unsigned asked_len = 0;
+    for (unsigned i = 0, module = 0;; module = wxe_module_at(i++)) {
+        if (i && !module) return 0;
+        unsigned len;
+        const Byte *resource = module_library(module, &len);
+        // Installers load the same component again and again.
+        int same = asked && len == asked_len;
+        for (unsigned j = 0; same && resource && j < len; ++j) same = resource[j] == asked[j];
+        if (same) continue;
+        if (resource) asked = resource, asked_len = len;
+        int n = resource ? read_automation_metadata(iid, 11u, target, capacity, resource, len, NULL) : 0;
+        if (n) return n;
+    }
 }
 #endif

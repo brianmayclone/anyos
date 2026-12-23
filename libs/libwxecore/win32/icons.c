@@ -313,7 +313,6 @@ int WIN(ImageList_GetImageCount, 4) ImageList_GetImageCount(uintptr_t h) {
     unlock();
     return count;
 }
-#ifdef _M_X64
 // A bitmap strip contributes one image per complete cell. Build the
 // chain off-list so an allocation failure cannot leave a partial strip.
 int WIN(ImageList_AddMasked, 12) ImageList_AddMasked(uintptr_t h, uintptr_t bitmap, u32 mask) {
@@ -334,7 +333,7 @@ int WIN(ImageList_AddMasked, 12) ImageList_AddMasked(uintptr_t h, uintptr_t bitm
             free_entries(first);
             return -1;
         }
-        *i = (Icon){w, v, 1, 0};
+        *i = (Icon){w, v, 1, {0}};
         for (int y = 0; y < v; y++) {
             for (int x = 0; x < w; x++) {
                 u32 rgb = pixels[y * pitch + k * w + x] & 0xffffffu;
@@ -357,7 +356,6 @@ int WIN(ImageList_AddMasked, 12) ImageList_AddMasked(uintptr_t h, uintptr_t bitm
     if (start < 0) free_entries(first);
     return start;
 }
-#endif
 
 int WIN(ImageList_ReplaceIcon, 12) ImageList_ReplaceIcon(uintptr_t h, int index, uintptr_t icon) {
     int w, v;
@@ -436,7 +434,6 @@ int WIN(DrawIconEx, 36) DrawIconEx(uintptr_t dc, int x, int y, uintptr_t h, int 
 int WIN(DrawIcon, 16) DrawIcon(uintptr_t dc, int x, int y, uintptr_t h) {
     return DrawIconEx(dc, x, y, h, 0, 0, 0, 0, 3 | 8);
 }
-#ifdef _M_X64
 int WIN(ImageList_Draw, 24) ImageList_Draw(uintptr_t list, int index, uintptr_t dc,
                                           int x, int y, u32 style) {
     uintptr_t h = ImageList_GetIcon(list, index, style);
@@ -445,7 +442,6 @@ int WIN(ImageList_Draw, 24) ImageList_Draw(uintptr_t list, int index, uintptr_t 
     DestroyIcon(h);
     return ok;
 }
-#endif
 int WIN(ImageList_Remove, 8) ImageList_Remove(uintptr_t h, int index) {
     lock();
     ImageList *list = lookup_list(h);

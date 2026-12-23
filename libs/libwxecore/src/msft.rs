@@ -32,6 +32,59 @@ fn name(names: &[u8], offset: u32) -> Option<&str> {
 /// Resolve a Windows-order GUID from the raw library or a TYPELIB resource
 /// already extracted by the caller. Win64 layouts need different slot sizes.
 pub fn lookup<'a>(image: &'a [u8], iid: &[u8; 16]) -> Option<TypeInfo<'a>> {
+    resolve(image, iid, None)
+}
+
+/// References from an interface to other interfaces.
+#[derive(Default)]
+struct Links {
+    base: Option<[u8; 16]>,
+    /// Interfaces behind typed results, by vtable slot.
+    results: Vec<(u16, [u8; 16])>,
+}
+
+/// The complete table with inherited methods, and the interface behind every
+/// typed result by vtable slot. Each base must end where its heir starts.
+pub fn lookup_local<'a>(
+    image: &'a [u8],
+    iid: &[u8; 16],
+) -> Option<(TypeInfo<'a>, Vec<(u16, [u8; 16])>)> {
+    let mut links = Links::default();
+    let mut info = resolve(image, iid, Some(&mut links))?;
+    let mut results = links.results;
+    for _ in 0..16 {
+        let first = (info.vtable_slots as usize).checked_sub(info.methods.len())?;
+        // IDispatch and IUnknown are described by their users. A table after
+        // three slots needs IUnknown as its base or a contract known in full.
+        if first <= 7 {
+            let known = first == 7
+                || first == 3
+                    && (links.base == Some(IUNKNOWN)
+                        || crate::automation_abi::service_provider(&info));
+            if !known {
+                return None;
+            }
+            info.methods.sort_unstable_by_key(|m| m.slot);
+            results.sort_unstable_by_key(|r| r.0);
+            return Some((info, results));
+        }
+        let mut next = Links::default();
+        let base = resolve(image, &links.base?, Some(&mut next))?;
+        if base.vtable_slots as usize != first {
+            return None;
+        }
+        info.methods.extend(base.methods);
+        results.extend(next.results);
+        links.base = next.base;
+    }
+    None
+}
+
+fn resolve<'a>(
+    image: &'a [u8],
+    iid: &[u8; 16],
+    links: Option<&mut Links>,
+) -> Option<TypeInfo<'a>> {
     if image.len() > 16 * 1024 * 1024
         || image.get(..4)? != b"MSFT"
         || long(image, 4)? != 0x0001_0002
@@ -72,6 +125,12 @@ pub fn lookup<'a>(image: &'a [u8], iid: &[u8; 16]) -> Option<TypeInfo<'a>> {
         end = end.max(stop);
     }
     let (types, guids, names, descs) = (segments[0], segments[5], segments[7], segments[9]);
+    let refs = References {
+        types,
+        imports: segments[1],
+        guids,
+        descs,
+    };
     if types.len() != count * 100 || guids.len() % 24 != 0 || descs.len() % 8 != 0 {
         return None;
     }
@@ -131,26 +190,56 @@ pub fn lookup<'a>(image: &'a [u8], iid: &[u8; 16]) -> Option<TypeInfo<'a>> {
             if start < end || start % 4 != 0 {
                 return None;
             }
+            let mut typed = Vec::new();
             info.methods = methods(
                 image.get(start..)?,
                 names,
-                descs,
+                &refs,
                 funcs,
                 funcs + vars,
                 info.vtable_slots,
+                &mut typed,
             )?;
+            if let Some(links) = links {
+                for (slot, href) in typed {
+                    links.results.push((slot, refs.interface(href)?));
+                }
+                links.base = refs.interface(long(ty, 84)?);
+            }
         }
     }
     Some(info)
 }
 
+/// Identity, version and number of types, as in `sltg::library_summary`.
+pub fn library_summary(image: &[u8]) -> Option<([u8; 16], u16, u16, u32)> {
+    if image.get(..4)? != b"MSFT" || long(image, 4)? != 0x0001_0002 {
+        return None;
+    }
+    let count = long(image, 32)?;
+    let index = 84 + if long(image, 20)? & 0x100 != 0 { 4 } else { 0 };
+    if !(1..=4096).contains(&count) {
+        return None;
+    }
+    let guids = index + count as usize * 4 + 5 * 16;
+    let (start, len) = (long(image, guids)? as usize, long(image, guids + 4)? as usize);
+    let segment = image.get(start..start.checked_add(len)?)?;
+    let id: [u8; 16] = segment
+        .get(long(image, 8)? as usize..)?
+        .get(..16)?
+        .try_into()
+        .ok()?;
+    (id != [0; 16]).then_some((id, word(image, 24)?, word(image, 26)?, count))
+}
+
 fn methods<'a>(
     data: &[u8],
     names: &'a [u8],
-    descs: &[u8],
+    refs: &References<'_>,
     funcs: usize,
     total: usize,
     slots: u16,
+    typed: &mut Vec<(u16, u32)>,
 ) -> Option<Vec<Method<'a>>> {
     let len = long(data, 0)? as usize;
     let (records, tables) = data.get(4..)?.split_at_checked(len)?;
@@ -207,7 +296,13 @@ fn methods<'a>(
             if index >= params - optional {
                 flags |= 16;
             }
-            let arg = parameter(descs, long(p, 0)?, flags)?;
+            let (arg, href) = refs.parameter(long(p, 0)?, flags)?;
+            // [out, retval] with a pointer to an interface pointer.
+            if let (29, 2, 10, Some(slot), Some(href)) =
+                (arg.vt, arg.pointers, arg.flags, slot, href)
+            {
+                typed.push((slot, href));
+            }
             if arg.vt == 24 && arg.pointers == 0 {
                 return None;
             }
@@ -232,44 +327,146 @@ fn methods<'a>(
             params: params as u8,
             callconv: ((fkccic >> 8) & 15) as u8,
             arguments,
-            result: parameter(descs, long(f, 4)?, 0)?,
+            result: refs.parameter(long(f, 4)?, 0)?.0,
         });
     }
     Some(out)
 }
 
-fn parameter(descs: &[u8], mut code: u32, flags: u16) -> Option<Param> {
-    // The high bit selects an immediate VARTYPE. Otherwise follow a bounded
-    // chain of VT_PTR descriptors. Cyclic chains exhaust the same budget.
-    for pointers in 0..=8 {
-        let vt = if code & 0x8000_0000 != 0 {
-            code as u16
+/// The segments needed to follow a type reference.
+struct References<'a> {
+    types: &'a [u8],
+    imports: &'a [u8],
+    guids: &'a [u8],
+    descs: &'a [u8],
+}
+
+const IUNKNOWN: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46];
+
+/// OLE_COLOR of the standard library, an alias for a DWORD.
+const OLE_COLOR: [u8; 16] = [
+    0x01, 0x43, 0x50, 0x66, 0x0f, 0xbe, 0x1a, 0x10, 0x8b, 0xbb, 0x00, 0xaa, 0x00, 0x30, 0x0c, 0xab,
+];
+
+impl References<'_> {
+    fn guid(&self, offset: u32) -> Option<[u8; 16]> {
+        if offset % 24 != 0 {
+            return None;
+        }
+        self.guids
+            .get(offset as usize..)?
+            .get(..16)?
+            .try_into()
+            .ok()
+    }
+
+    /// A type of this library, named by its offset.
+    fn local(&self, href: u32) -> Option<&[u8]> {
+        if href % 100 != 0 {
+            return None;
+        }
+        self.types.get(href as usize..)?.get(..100)
+    }
+
+    /// The low bits mark a type of another library. Only a record with a GUID
+    /// tells which one it is. Returns the kind and that GUID.
+    fn imported(&self, href: u32) -> Option<(u32, [u8; 16])> {
+        let offset = href as usize & !3;
+        if offset % 12 != 0 {
+            return None;
+        }
+        let import = self.imports.get(offset..)?.get(..12)?;
+        let info = long(import, 0)?;
+        if info & 0x1_0000 == 0 {
+            return None;
+        }
+        Some((info >> 24 & 15, self.guid(long(import, 8)?)?))
+    }
+
+    fn interface(&self, href: u32) -> Option<[u8; 16]> {
+        let (kind, iid) = if href & 3 == 0 {
+            let ty = self.local(href)?;
+            (long(ty, 0)? & 15, self.guid(long(ty, 44)?)?)
         } else {
+            self.imported(href)?
+        };
+        (matches!(kind, 3 | 4) && iid != [0; 16]).then_some(iid)
+    }
+
+    /// The VARTYPE that carries an enumeration or an alias of a simple type.
+    fn simple(&self, mut href: u32) -> Option<u16> {
+        for _ in 0..8 {
+            if href & 3 != 0 {
+                return match self.imported(href)? {
+                    (0, _) => Some(3),
+                    (6, OLE_COLOR) => Some(19),
+                    _ => None,
+                };
+            }
+            let ty = self.local(href)?;
+            match long(ty, 0)? & 15 {
+                0 => return Some(3),
+                6 => {}
+                _ => return None,
+            }
+            let code = long(ty, 84)?;
+            if code & 0x8000_0000 != 0 {
+                return Some(code as u16);
+            }
             if code % 8 != 0 {
                 return None;
             }
-            let desc = descs.get(code as usize..)?.get(..8)?;
-            let vt = word(desc, 0)?;
-            if vt == 26 {
-                code = long(desc, 4)?;
-                continue;
+            let desc = self.descs.get(code as usize..)?.get(..8)?;
+            if word(desc, 0)? != 29 {
+                return None;
             }
-            vt
-        };
-        let width = match vt {
-            24 => Some(0),
-            5..=7 | 20 | 21 => Some(8),
-            12 | 14 => Some(16),
-            2..=4 | 8..=11 | 13 | 16..=19 | 22 | 23 | 25 | 30 | 31 => Some(4),
-            29 if code & 0x8000_0000 == 0 => None,
-            _ => return None,
-        };
-        return Some(Param {
-            vt,
-            pointers,
-            flags,
-            stack_bytes: if pointers > 0 { Some(4) } else { width },
-        });
+            href = long(desc, 4)?;
+        }
+        None
     }
-    None
+
+    /// The second value is the reference of a user-defined type.
+    fn parameter(&self, mut code: u32, flags: u16) -> Option<(Param, Option<u32>)> {
+        // The high bit selects an immediate VARTYPE. Otherwise follow a bounded
+        // chain of VT_PTR descriptors. Cyclic chains exhaust the same budget.
+        let mut href = None;
+        for pointers in 0..=8 {
+            let vt = if code & 0x8000_0000 != 0 {
+                code as u16
+            } else {
+                if code % 8 != 0 {
+                    return None;
+                }
+                let desc = self.descs.get(code as usize..)?.get(..8)?;
+                let vt = word(desc, 0)?;
+                if vt == 26 {
+                    code = long(desc, 4)?;
+                    continue;
+                }
+                if vt == 29 {
+                    href = Some(long(desc, 4)?);
+                }
+                href.and_then(|h| self.simple(h)).unwrap_or(vt)
+            };
+            let width = match vt {
+                24 => Some(0),
+                5..=7 | 20 | 21 => Some(8),
+                12 | 14 => Some(16),
+                2..=4 | 8..=11 | 13 | 16..=19 | 22 | 23 | 25 | 30 | 31 => Some(4),
+                29 if code & 0x8000_0000 == 0 => None,
+                _ => return None,
+            };
+            let stack_bytes = if pointers > 0 { Some(4) } else { width };
+            return Some((
+                Param {
+                    vt,
+                    pointers,
+                    flags,
+                    stack_bytes,
+                },
+                href,
+            ));
+        }
+        None
+    }
 }
