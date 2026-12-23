@@ -2,7 +2,7 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [macOS](#macos-apps) · [Report a result](#updating-this-page)
 
-**175 app and platform combinations** · 89 Linux · 32 Windows · 50 Android · 4 macOS
+**176 app and platform combinations** · 89 Linux · 32 Windows · 50 Android · 5 macOS
 
 Reviewed 23 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
@@ -233,6 +233,7 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 | [KeePassXC 2.8.0](../tests/compat/mxe_keepassxc.py) | macOS · MXE | ? | ✓ | ARM64 (translated) and Intel. Created a database, added an entry, saved, locked and opened it again. Browser integration, automatic typing and security keys are untested. |
 | [MacVim 9.2.1252](../tests/compat/mxe_macvim.py) | macOS · MXE | ? | ✓ | ARM64 (translated) and Intel. Wrote, replaced and saved text, read the output of a shell command and scrolled a longer file. Update checks were off. Tabs, printing and plug-ins are untested. |
 | [Transmission 4.1.5](../tests/compat/mxe_transmission.py) | macOS · MXE | ? | ✓ | ARM64 (translated) and Intel. Added a torrent, downloaded 2 MB from a web seed, paused it from the context menu and quit. The checksum of the file matched. Trackers and peers are untested. |
+| [VLC 3.0.24](../tests/compat/mxe_vlc.py) | macOS · MXE | ? | ✓ | ARM64 (translated). Played an MPEG-4 video with AAC sound: the picture moved and the sound card recorded the tone without a gap. Full screen, streams, discs and the browser for media servers are untested. |
 
 ## Test environments
 

@@ -128,6 +128,7 @@ Affected files:
 - `docs/librender-api.md` -- 2D rendering API
 - `docs/libdb-api.md` -- Key-value database API
 - `docs/libzip-api.md` -- ZIP/TAR/GZIP archive API
+- `docs/libpdf-api.md` -- Pages of PDF files as drawing commands
 - `docs/libsvg-api.md` -- SVG rasterizer API
 - `docs/libjs-api.md` -- JavaScript engine API
 - `docs/libwebview-api.md` -- HTML/CSS/JS rendering engine API

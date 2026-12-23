@@ -1,7 +1,7 @@
 # MXE: macOS programs on anyOS
 
 MXE runs unmodified macOS programs. It is in an early stage: command-line
-programs for Intel Macs work, and so do Transmission, MacVim, KeePassXC and
+programs for Intel Macs work, and so do VLC, Transmission, MacVim, KeePassXC and
 Audacity as the first larger programs with windows. Most others do not start yet. The design and the
 rules for contributions are in [architecture.md](architecture.md). Progress is
 tracked in issue #2224.
@@ -18,7 +18,7 @@ tracked in issue #2224.
 | Signals while a program computes | registers, AVX state, FS, GS and the 128 bytes below the stack pointer survive in the guest |
 | libdispatch, `os_log` | the libdispatch test passes in the guest; sources for files, memory pressure and Mach ports never fire |
 | CoreFoundation, basic classes of Foundation (texts, numbers, collections, data, dates, URLs, locales, time zones, calendars, timers, run loops, streams, notifications, preferences, threads, locks, key-value coding and observing, files, bundles, starting other programs, regular expressions, predicates, JSON, operation queues, property lists, keyed archives, formatters for numbers, dates, durations and sizes, attributed texts) | the Foundation test passes in the guest; predicates cannot be archived |
-| CoreGraphics (paths, colours, gradients, patterns, images, shadows, layers, masks, glyphs of TrueType and OpenType fonts) in 8-bit bitmaps | the graphics test passes in the guest; no PDF, no ICC conversion, no variable fonts |
+| CoreGraphics (paths, colours, gradients, patterns, images, shadows, layers, masks, glyphs of TrueType and OpenType fonts) in 8-bit bitmaps | the graphics test passes in the guest; pages of PDF files are drawn without their text; no ICC conversion, no variable fonts |
 | CoreText (installed fonts, stand-ins for the fonts of macOS, OpenType rules, both writing directions, line breaks, paragraphs and frames) | the text test passes in the guest; no vertical text, no variable fonts, no colour emoji |
 | ImageIO (PNG, JPEG, GIF, BMP, WebP, ICO, icns, read only) and asset catalogs (`Assets.car`, pictures only) | the image test passes in the guest; catalogs: no vector pictures, colours or dark variants |
 | AppKit (application, windows, interface files, bindings, tables and trees, also with the views of a program as cells, tabs, steppers, segments, views, events, menus, clipboard, images (also in buttons, segments and table cells), text views, scroll views, toolbars, context menus, layout rules, file dialogs, buttons, text fields, sliders, pop-up buttons, progress, boxes, messages, colours, paths, text) | a test program is used by mouse and keyboard in the guest; text views show one font and one colour; file dialogs show no views that a program adds; no drag and drop; of interface files only the compact format (`NIBArchive`) |
@@ -26,12 +26,12 @@ tracked in issue #2224.
 | Keyboard layout (Carbon) | programs see the layout of anyOS in the documented format and get the right characters; no dead keys, no global hot keys |
 | Memory of a program | [mimalloc](../../third_party/mimalloc); as on macOS, a freed block is filled with zeros |
 | Controls that a program draws itself (`NSCell`, `cacheDisplayInRect:`) | buttons, lists, sliders, steppers, fields, progress bars and boxes as pictures from libanyui |
-| OpenGL (`NSOpenGLView`, `NSOpenGLContext`, CGL) | drawn by the processor with Mesa's llvmpipe, OpenGL 4.x core and 2.1; the test program passes in the guest on both processors; not on the graphics card |
+| OpenGL (`NSOpenGLView`, `NSOpenGLContext`, CGL) | also in layers (`CAOpenGLLayer`); drawn by the processor with Mesa's llvmpipe, OpenGL 4.x core and 2.1; the test program passes in the guest on both processors; not on the graphics card |
 | Metal | missing |
 | Rest of Foundation (network) and other frameworks | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
-| Programs for Apple processors (ARM64) | the test programs, MacVim, KeePassXC, Audacity and Transmission pass in the guest; the code is translated, see below |
+| Programs for Apple processors (ARM64) | the test programs, VLC, MacVim, KeePassXC, Audacity and Transmission pass in the guest; the code is translated, see below |
 | Installer packages (`.pkg`) | missing |
 
 Windows and controls belong to the `mxe` command, which is an ordinary program
@@ -92,7 +92,8 @@ application and copies it after confirmation. In a terminal,
 `mxe info IMAGE.dmg` shows the applications of an image, `mxe install` copies
 them to `/Applications`. `mxe list`, `mxe open` and `mxe uninstall` work with
 installed ones. That an application can be installed does not mean that it
-runs: many programs with windows do not start yet.
+runs: many programs with windows do not start yet. The window also says
+whether an application is made for Intel, for Apple Silicon or for both.
 
 The bundle keeps its macOS layout. MXE adds `Info.conf`, `Icon.ico` and
 `Launch` beside `Contents`. All checksums of the image are compared first. The
@@ -115,7 +116,7 @@ signature is checked once, during installation, not when a program starts.
 
 MXE refuses images with links that leave the bundle, names that differ only in
 case or contain characters that anyOS does not allow, too long paths, and
-applications without Intel code. An existing application is replaced only if it
+applications without code for Intel or Apple processors. An existing application is replaced only if it
 has the same identifier.
 
 ## Process type
