@@ -20,6 +20,7 @@ const { TextDocument, TextEditor, Languages, plain, readText } = require('./docu
 const languages = require('./languages.js');
 const { Settings, parse } = require('./settings.js');
 const { installed } = require('./catalog.js');
+const { Colors } = require('./colors.js');
 
 const { Providers, readable, range, location, textEdit, workspaceEdit } = languages;
 
@@ -48,6 +49,7 @@ class Host {
         'trust', 'created', 'deleted', 'taskStart', 'taskExit', 'taskEnd'].map((n) => [n, new t.EventEmitter()]),
     );
     this.providers = new Providers(this);
+    this.colors = new Colors(this);
     this.settings = new Settings(path.join(home, 'settings.json'), null);
     this.extensions = [];
     this.serve();
@@ -88,6 +90,7 @@ class Host {
     for (const e of this.extensions) this.settings.contribute(e.manifest.contributes?.configuration);
     for (const e of this.extensions) this.settings.override(e.manifest.contributes?.configurationDefaults);
     this.tellCommands();
+    this.colors.start();
   }
 
   add(id, folder, raw) {
@@ -335,6 +338,7 @@ class Host {
 
   settingsChanged(names) {
     if (!names.length) return;
+    if (names.some((n) => n.startsWith('workbench'))) this.colors.choose();
     this.events.settings.fire({
       affectsConfiguration: (section) =>
         names.some((n) => n === section || n.startsWith(section + '.') || section.startsWith(n + '.') || n.startsWith('[')),
@@ -443,6 +447,7 @@ class Host {
     const uri = t.Uri.parse(name);
     const document = new TextDocument(this, uri, this.languages.of(uri, text), version, text);
     this.documents.set(uri.toString(), document);
+    this.colors.opened(document);
     this.events.open.fire(document);
     this.events.tabs.fire({ opened: [], closed: [], changed: [] });
     await this.activate(`onLanguage:${document.languageId}`);
@@ -453,6 +458,7 @@ class Host {
     const document = this.document(uri);
     const changes = document.update(version, contentChanges.at(-1).text);
     document.isDirty = true;
+    this.colors.changed(document, changes);
     if (changes.length) this.events.change.fire({ document, contentChanges: changes, reason: undefined });
   }
 
@@ -468,6 +474,7 @@ class Host {
   closed({ textDocument: { uri } }) {
     const document = this.document(uri);
     this.documents.delete(document.uri.toString());
+    this.colors.closed(document);
     document.isClosed = true;
     if (this.editor?.document === document) this.focus({});
     this.events.close.fire(document);
@@ -767,6 +774,7 @@ const BUILT_IN = {
     if (typeof id === 'string') host.connection.notify('anycode/install', { id });
   },
   'workbench.extensions.search': (host, words) => host.connection.notify('anycode/search', { words: String(words ?? '') }),
+  'workbench.action.selectTheme': (host) => host.colors.pick(),
   'workbench.action.reloadWindow': (host) => host.connection.notify('anycode/restart', {}),
 };
 

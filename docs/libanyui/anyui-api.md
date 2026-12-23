@@ -870,6 +870,10 @@ fn select_all(&self)                     // Select all text
 fn highlight_line(&self, line: u32, color: u32)  // Highlight a line with ARGB background color
 fn clear_highlights(&self)               // Remove all line highlights
 
+// Colours from outside
+fn set_line_colors(&self, first: u32, gone: u32, data: &[u32]) // Text colours of lines in place of the syntax definition
+fn set_palette(&self, colors: [u32; 5])  // Background, text, selection, current line, line numbers; 0 = system
+
 // Marks beside the line numbers, such as breakpoints. MARK_* can be combined
 fn set_marks(&self, marks: &[(u32, u32)])        // (line, MARK_*), replaces all marks
 fn on_mark_clicked(&self, f: impl FnMut(u32) + 'static)  // Line. Needs set_marks, an empty list is enough

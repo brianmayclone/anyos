@@ -232,7 +232,9 @@ function create(host, extension) {
     activeTerminal: undefined,
     terminals: [],
     state: { focused: true, active: true },
-    activeColorTheme: { kind: host.dark ? 2 : 1 },
+    get activeColorTheme() {
+      return { kind: host.shownDark ?? host.dark ? 2 : 1 };
+    },
     tabGroups: complete(host, 'window.tabGroups', {
       get all() {
         return [this.activeTabGroup];

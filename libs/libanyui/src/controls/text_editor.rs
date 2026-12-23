@@ -42,6 +42,18 @@ struct ColorSpan {
     color: u32,
 }
 
+/// Colours of a line from outside. They belong to the text they were made for.
+struct LineColors {
+    text: u64,
+    /// End in bytes and colour, 0 for the usual one.
+    spans: Vec<(u32, u32)>,
+}
+
+fn text_key(line: &[u8]) -> u64 {
+    line.iter()
+        .fold(0xcbf29ce484222325, |h, b| (h ^ *b as u64).wrapping_mul(0x100000001b3))
+}
+
 // ── Syntax definition ────────────────────────────────────────────────
 
 pub(crate) struct SyntaxDef {
@@ -235,6 +247,9 @@ pub struct TextEditor {
     /// Where the last typed character ended, and its kind. Typing on there
     /// belongs to the same undo step.
     typed: Option<(usize, usize, u8)>,
+    line_colors: Vec<LineColors>,
+    /// Background, text, selection, current line, line numbers. 0 is unset.
+    palette: [u32; 5],
 }
 
 impl TextEditor {
@@ -268,6 +283,8 @@ impl TextEditor {
             pointer: (0, 0),
             goal: None,
             typed: None,
+            line_colors: Vec::new(),
+            palette: [0; 5],
             marks: None,
             clicked_mark: None,
         }
@@ -574,6 +591,44 @@ impl TextEditor {
             crate::log!("[SYNTAX-SERVER] parse returned None");
         }
         self.base.mark_dirty();
+    }
+
+    pub fn set_palette(&mut self, colors: [u32; 5]) {
+        self.palette = colors;
+        self.base.mark_dirty();
+    }
+
+    pub fn set_line_colors(&mut self, first: usize, gone: usize, data: &[u32]) {
+        let first = first.min(self.line_colors.len());
+        let end = first.saturating_add(gone).min(self.line_colors.len());
+        let mut fresh = Vec::new();
+        let mut rest = data;
+        while let Some((&count, tail)) = rest.split_first() {
+            let Some(line) = self.lines.get(first + fresh.len()) else { break };
+            let (pairs, tail) = tail.split_at((count as usize).saturating_mul(2).min(tail.len()));
+            fresh.push(LineColors {
+                text: text_key(line),
+                spans: pairs.chunks_exact(2).map(|p| (p[0], p[1])).collect(),
+            });
+            rest = tail;
+        }
+        self.line_colors.splice(first..end, fresh);
+        self.base.mark_dirty();
+    }
+
+    /// The colours of a row if they were made for its text. Rows below an edit
+    /// have moved by the number of lines it added.
+    fn colors_of(&self, row: usize) -> Option<&LineColors> {
+        if self.line_colors.is_empty() {
+            return None;
+        }
+        let key = text_key(&self.lines[row]);
+        let moved = (row + self.line_colors.len()).checked_sub(self.lines.len());
+        [Some(row), moved]
+            .into_iter()
+            .flatten()
+            .filter_map(|at| self.line_colors.get(at))
+            .find(|c| c.text == key)
     }
 
     pub fn set_cursor(&mut self, row: usize, col: usize) {
@@ -1074,7 +1129,23 @@ impl Control for TextEditor {
         let b = self.base();
         let ctx = crate::control::prepare_render(b, ax, ay);
         let (x, y, w, h) = (ctx.x, ctx.y, ctx.w, ctx.h);
-        let tc = crate::theme::colors();
+        let mut tc = *crate::theme::colors();
+        let [background, text, selection, line, numbers] = self.palette;
+        let usual = tc.text;
+        for (color, wanted) in [
+            (&mut tc.editor_bg, background),
+            (&mut tc.text, text),
+            (&mut tc.editor_selection, selection),
+            (&mut tc.editor_line_hl, line),
+            (&mut tc.text_disabled, numbers),
+        ] {
+            if wanted != 0 {
+                *color = wanted;
+            }
+        }
+        if numbers != 0 {
+            tc.text_secondary = tc.text;
+        }
 
         // Scaled metrics for the monospace editor
         let s_font_size = crate::draw::scale_font(self.font_size);
@@ -1227,14 +1298,32 @@ impl Control for TextEditor {
             let line = &self.lines[row];
             let text_at = (text_x_base - s_scroll_x, row_y + s_text_pad);
             if !line.is_empty() {
+                let mut spans = Vec::new();
                 if let Some(ref syn) = self.syntax {
-                    let (spans, still_in) = tokenize_line(line, in_block_comment, syn);
+                    let (found, still_in) = tokenize_line(line, in_block_comment, syn);
                     in_block_comment = still_in;
-                    for span in &spans {
-                        self.draw_run(&clipped, row, span.start..span.end, text_at, s_char_w, s_font_size, span.color);
+                    spans = found;
+                }
+                {
+                    if let Some(colors) = self.colors_of(row) {
+                        let mut start = 0;
+                        let rest = (line.len() as u32, 0);
+                        for &(end, color) in colors.spans.iter().chain([&rest]) {
+                            let end = (end as usize).min(line.len());
+                            if start < end {
+                                let color = if color == 0 { tc.text } else { color };
+                                self.draw_run(&clipped, row, start..end, text_at, s_char_w, s_font_size, color);
+                                start = end;
+                            }
+                        }
+                    } else if self.syntax.is_none() {
+                        self.draw_run(&clipped, row, 0..line.len(), text_at, s_char_w, s_font_size, tc.text);
+                    } else {
+                        for span in &spans {
+                            let color = if span.color == usual { tc.text } else { span.color };
+                            self.draw_run(&clipped, row, span.start..span.end, text_at, s_char_w, s_font_size, color);
+                        }
                     }
-                } else {
-                    self.draw_run(&clipped, row, 0..line.len(), text_at, s_char_w, s_font_size, tc.text);
                 }
                 if let Some(range) = self.folded_range_at_start(row) {
                     let suffix = b"  ...";

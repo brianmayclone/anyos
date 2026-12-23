@@ -158,7 +158,8 @@ fn fill(state: &RefCell<State>, tree: u32, words: &str) {
         }
     }
     if !shown.is_empty() {
-        tree.set_selected(0);
+        let now = shown.iter().position(|i| !s.many && s.rows[*i].picked);
+        tree.set_selected(now.unwrap_or(0) as u32);
     }
     s.shown = shown;
 }

@@ -41,7 +41,8 @@ was not operated for this list.
 | Projects | New anyOS kernel | works | the first build loads the sources of the running kernel, about 3 minutes in a virtual machine. Run starts the own kernel in a small virtual machine and shows its output. There is no command that installs it |
 | Extensions | Find, install and remove | works | from Open VSX or a `.vsix` file. The file dialog is unchecked. See [extensions](anycode-extensions.md) |
 | Extensions | Languages, formatters, checks, commands, messages, settings, snippets | works | seven extensions tested on a host, Prettier, Pyrefly and Code Spell Checker in anyCode |
-| Extensions | Colour themes, grammars, debuggers, side views, terminals, tests, web views | missing | |
+| Extensions | Colour themes and grammars | works | tested with Dracula and the JavaScript grammar. Colours only, no italic or bold text |
+| Extensions | Debuggers, side views, terminals, tests, web views | missing | |
 | Tool setup | See which tools exist | works | |
 | Tool setup | Install tools from anyCode | partly | building or debugging offers what is missing. C and C++ as well as Rust installed as administrator, a download cancelled. A full disk, no network and a standard account are untested. On exFAT `libc6-dev` cannot be unpacked, so C and linking need the prebuilt Linux |
 | Tool setup | Sources matching the running system | partly | the kernel names its commit (`/System/bin/uname -v`). The first build of a driver project fetches exactly this commit through Git and says so when it is not published. An app project loads the libraries of the same commit, about 2 MB, a kernel project the kernel with its drivers and CoreFS |

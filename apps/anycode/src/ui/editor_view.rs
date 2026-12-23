@@ -13,6 +13,56 @@ use crate::util::{path, syntax_map};
 const ROW_HEIGHT: u32 = 26;
 
 /// UI wrapper for a single open editor tab.
+/// Colours that an extension brings.
+pub struct Theme {
+    /// Background, text, selection, current line, line numbers. 0 is ours.
+    pub editor: [u32; 5],
+    /// Lines for a syntax file.
+    pub kinds: String,
+}
+
+static mut THEME: Option<Theme> = None;
+
+fn theme() -> &'static mut Option<Theme> {
+    unsafe { &mut *core::ptr::addr_of_mut!(THEME) }
+}
+
+/// Shows all open files in other colours.
+pub fn set_theme(new: Option<Theme>) {
+    *theme() = new;
+    let s = crate::app();
+    for (i, file) in s.file_mgr.files.iter().enumerate() {
+        if let Some(editor) = s.editor_view.editor_widget(i) {
+            color(editor, &file.path, &s.config.syntax_dir);
+        }
+    }
+    for (i, file) in s.side_file_mgr.files.iter().enumerate() {
+        if let Some(editor) = s.side_editor_view.editor_widget(i) {
+            color(editor, &file.path, &s.config.syntax_dir);
+        }
+    }
+}
+
+fn color(editor: &ui::TextEditor, file_path: &str, syntax_dir: &str) {
+    let theme = theme().as_ref();
+    // Those of the old theme. The extension host sends new ones.
+    editor.set_line_colors(0, u32::MAX, &[]);
+    editor.set_palette(theme.map_or([0; 5], |x| x.editor));
+    let Some(file) = syntax_map::syntax_for_filename(syntax_dir, path::basename(file_path)) else {
+        return;
+    };
+    if let Ok(mut syntax) = anyos_std::fs::read_to_vec(&file) {
+        // Syntax files are shared with dark-only tools. The parser honors the
+        // last assignment, so colours of our own follow.
+        syntax.extend_from_slice(match theme {
+            Some(theme) => theme.kinds.as_bytes(),
+            None if ui::get_theme() == 1 => b"\nkeyword_color=0xFF7D329C\ntype_color=0xFF086F83\nbuiltin_color=0xFF965315\nstring_color=0xFF9B401F\ncomment_color=0xFF4F785B\nnumber_color=0xFF2255B8\noperator_color=0xFF4A5E75\n",
+            None => b"\nkeyword_color=0xFFC9A3FF\ntype_color=0xFF75D4CB\nbuiltin_color=0xFFFFCC83\nstring_color=0xFFAEDE91\ncomment_color=0xFF86A395\nnumber_color=0xFFFFAC7F\noperator_color=0xFF92C7F5\n",
+        });
+        editor.load_syntax_from_bytes(&syntax);
+    }
+}
+
 enum EditorTab {
     Text { editor: ui::TextEditor },
     Designer { surface: DesignerSurface },
@@ -185,20 +235,7 @@ impl EditorView {
             editor.set_text_bytes(data);
         }
 
-        // Load syntax highlighting
-        let filename = path::basename(file_path);
-        if let Some(syn_path) = syntax_map::syntax_for_filename(&config.syntax_dir, filename) {
-            if let Ok(mut syntax) = anyos_std::fs::read_to_vec(&syn_path) {
-                // Syntax files are shared with dark-only tools. The parser
-                // honors the last assignment, so use a separate light palette.
-                syntax.extend_from_slice(if ui::get_theme()==1 {
-                    b"\nkeyword_color=0xFF7D329C\ntype_color=0xFF086F83\nbuiltin_color=0xFF965315\nstring_color=0xFF9B401F\ncomment_color=0xFF4F785B\nnumber_color=0xFF2255B8\noperator_color=0xFF4A5E75\n"
-                } else {
-                    b"\nkeyword_color=0xFFC9A3FF\ntype_color=0xFF75D4CB\nbuiltin_color=0xFFFFCC83\nstring_color=0xFFAEDE91\ncomment_color=0xFF86A395\nnumber_color=0xFFFFAC7F\noperator_color=0xFF92C7F5\n"
-                });
-                editor.load_syntax_from_bytes(&syntax);
-            }
-        }
+        color(&editor, file_path, &config.syntax_dir);
 
         self.panel.add(&editor);
 

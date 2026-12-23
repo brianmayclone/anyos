@@ -28,6 +28,7 @@ pub struct ExtensionsPanel {
     search: ui::SearchField,
     btn_file: ui::PlainButton,
     btn_settings: ui::PlainButton,
+    btn_theme: ui::PlainButton,
     trust: ui::View,
     trust_text: ui::Label,
     btn_trust: ui::Button,
@@ -61,6 +62,7 @@ impl ExtensionsPanel {
             button
         };
         let btn_settings = tool("settings", t("Extension Settings"));
+        let btn_theme = tool("palette", t("Colour Theme"));
         let btn_file = tool("file-import", t("Install from File..."));
         let title = ui::Label::new(t("EXTENSIONS"));
         title.set_position(12, 9);
@@ -108,6 +110,7 @@ impl ExtensionsPanel {
             search,
             btn_file,
             btn_settings,
+            btn_theme,
             trust,
             trust_text,
             btn_trust,
@@ -125,6 +128,7 @@ impl ExtensionsPanel {
             extensions::typed(core::str::from_utf8(&buf[..n.min(buf.len())]).unwrap_or(""));
         });
         self.btn_file.on_click(|_| extensions::install_file());
+        self.btn_theme.on_click(|_| extensions::choose_theme());
         self.btn_settings.on_click(|_| extensions::open_settings());
         self.btn_trust.on_click(|_| extensions::trust());
     }
@@ -152,6 +156,7 @@ impl ExtensionsPanel {
         self.search.set_visible(ready);
         self.btn_file.set_visible(ready);
         self.btn_settings.set_visible(ready);
+        self.btn_theme.set_visible(ready);
         self.header.set_visible(true);
         if ready {
             self.fill(width);

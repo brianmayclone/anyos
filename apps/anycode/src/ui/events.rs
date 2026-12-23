@@ -1204,6 +1204,7 @@ fn execute_palette_command(cmd_id: u32) {
         202 => extensions::choose_log(),
         203 => extensions::install_file(),
         204 => assist::restart_extensions(),
+        205 => extensions::choose_theme(),
         100 => commands::new_file(),
         99 => commands::new_text_file(),
         101 => commands::open_folder(),

@@ -139,6 +139,22 @@ impl TextEditor {
         (lib().texteditor_highlight_line)(self.ctrl.id, line, color);
     }
 
+    /// Colours the text of lines in place of the syntax definition.
+    ///
+    /// Replaces the colours of `gone` lines from `first` on. For each new line
+    /// `data` holds a count, then as many pairs of an end in bytes and a colour
+    /// (ARGB, 0 for the usual one). A line that is edited later uses the syntax
+    /// definition until it gets new colours.
+    pub fn set_line_colors(&self, first: u32, gone: u32, data: &[u32]) {
+        (lib().texteditor_set_line_colors)(self.ctrl.id, first, gone, data.as_ptr(), data.len() as u32);
+    }
+
+    /// Background, text, selection, current line and line numbers (ARGB).
+    /// 0 uses the colour of the system.
+    pub fn set_palette(&self, colors: [u32; 5]) {
+        (lib().texteditor_set_palette)(self.ctrl.id, colors.as_ptr());
+    }
+
     /// Remove all line highlights.
     pub fn clear_highlights(&self) {
         (lib().texteditor_clear_highlights)(self.ctrl.id);

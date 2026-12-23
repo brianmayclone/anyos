@@ -13,6 +13,7 @@ use super::lsp;
 use super::workspace::LINUX;
 use super::{assist, commands, installer};
 use crate::app;
+use crate::ui::editor_view::Theme;
 use crate::ui::notice;
 use crate::util::path;
 
@@ -24,6 +25,7 @@ const LOG: usize = 64 * 1024;
 const HOST: &[(&str, &str)] = &[
     ("api.js", include_str!("../../extension-host/api.js")),
     ("catalog.js", include_str!("../../extension-host/catalog.js")),
+    ("colors.js", include_str!("../../extension-host/colors.js")),
     ("documents.js", include_str!("../../extension-host/documents.js")),
     ("glob.js", include_str!("../../extension-host/glob.js")),
     ("host.js", include_str!("../../extension-host/host.js")),
@@ -448,7 +450,12 @@ fn finish(job: Job) {
         };
     }
     match job.task {
-        Task::List if good => state.installed = job.entries,
+        Task::List if good => {
+            state.installed = job.entries;
+            if state.installed.is_empty() {
+                crate::ui::editor_view::set_theme(None);
+            }
+        }
         Task::Search(words) if good => {
             state.found = job.entries;
             state.query = words;
@@ -501,6 +508,7 @@ pub fn told(method: &str, params: &Value) {
             text(&params["text"]),
             text(&params["tooltip"]),
         ),
+        "anycode/theme" => crate::ui::editor_view::set_theme(theme(params)),
         "anycode/note" => s.status.set_analysis_status(text(&params["text"])),
         "anycode/output" => output(params),
         "anycode/text" => commands::show_text(text(&params["text"])),
@@ -556,6 +564,40 @@ fn level(params: &Value) -> notice::Level {
     }
 }
 
+/// The colours of a theme, None for our own.
+fn theme(params: &Value) -> Option<Theme> {
+    let color = |v: &Value| v.as_i64().unwrap_or(0) as u32;
+    params["editor"].as_object()?;
+    let editor = ["background", "text", "selection", "line", "numbers"].map(|k| color(&params["editor"][k]));
+    let mut kinds = String::from("\n");
+    for kind in ["keyword", "type", "builtin", "string", "comment", "number", "operator"] {
+        kinds.push_str(&format!("{kind}_color=0x{:08X}\n", color(&params["kinds"][kind])));
+    }
+    Some(Theme { editor, kinds })
+}
+
+/// Colours the lines of an open file. False if its text is another one now.
+fn color_lines(params: &Value) -> bool {
+    let s = app();
+    let number = |v: &Value| v.as_i64().unwrap_or(0) as u32;
+    let Some(place) = s.assist.servers.of(Kind::Extensions).and_then(|h| h.client.place(params)) else {
+        return false;
+    };
+    let Some(index) = s.file_mgr.find_open(&place.path) else { return false };
+    if s.file_mgr.files[index].version != number(&params["version"]) {
+        return false;
+    }
+    let Some(editor) = s.editor_view.editor_widget(index) else { return false };
+    let mut data = Vec::new();
+    for line in params["lines"].as_array().map_or(&[][..], |a| &a[..]) {
+        let line = line.as_array().map_or(&[][..], |a| &a[..]);
+        data.push(line.len() as u32 / 2);
+        data.extend(line[..line.len() / 2 * 2].iter().map(number));
+    }
+    editor.set_line_colors(number(&params["first"]), number(&params["gone"]), &data);
+    true
+}
+
 /// Answers a request of the host, unless it was started again meanwhile.
 fn answer(id: &Value, result: Value) {
     if let Some(host) = app().assist.servers.of(Kind::Extensions) {
@@ -589,6 +631,10 @@ pub fn asked(id: Value, method: &str, params: &Value) {
                 },
             );
         }
+        "anycode/colors" => {
+            let taken = color_lines(params);
+            answer(&id, Value::Bool(taken));
+        }
         "anycode/pick" => {
             let rows = params["items"]
                 .as_array()
@@ -601,7 +647,11 @@ pub fn asked(id: Value, method: &str, params: &Value) {
                 })
                 .collect();
             let many = params["many"].as_bool() == Some(true);
-            crate::ui::pick_dialog::show(text(&params["title"]), rows, many, move |chosen| {
+            let title = match text(&params["title"]) {
+                "theme" => t("Colour Theme"),
+                other => other,
+            };
+            crate::ui::pick_dialog::show(title, rows, many, move |chosen| {
                 let result = chosen.map_or(Value::Null, |list| {
                     Value::Array(list.iter().map(|i| (*i as u32).into()).collect())
                 });
@@ -749,6 +799,20 @@ pub fn choose_log() {
             show_log(name);
         }
     });
+}
+
+pub fn choose_theme() {
+    match app().assist.servers.of(Kind::Extensions) {
+        Some(host) if host.client.ready() => {
+            host.client.execute("workbench.action.selectTheme");
+            host.flush();
+            assist::hurry();
+        }
+        _ => {
+            commands::switch_sidebar_view(6);
+            app().extensions_panel.search("theme");
+        }
+    }
 }
 
 pub fn open_settings() {

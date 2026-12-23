@@ -170,6 +170,7 @@ async function install(home, wanted) {
       manifest = unpack(home, data, name);
     }
     const id = `${manifest.publisher}.${manifest.name}`;
+    if (manifest.contributes?.grammars || manifest.contributes?.themes) await engine(home);
     say({ installed: id, title: names(path.join(home, 'extensions', id.toLowerCase()), manifest)[0] });
     // Others that this one needs, or a collection brings along.
     for (const other of [...(manifest.extensionDependencies ?? []), ...(manifest.extensionPack ?? [])]) {
@@ -179,6 +180,43 @@ async function install(home, wanted) {
       asked.add(key);
       queue.push(other);
     }
+  }
+}
+
+/** What the grammars of extensions run in. */
+const ENGINE = [
+  ['vscode-textmate', '9.4.1', 'af75054e838d6157ee7b51a5318ffe3f0247bdde5e5c52db51571e4984c53e75'],
+  ['vscode-oniguruma', '2.0.1', '3b42911fd9609f2cc3b9c6dd52236b3da73780e633aa7dc381267006b7e7da21'],
+];
+async function engine(home) {
+  for (const [name, version, expected] of ENGINE) {
+    const folder = path.join(home, 'engine', name);
+    try {
+      if (JSON.parse(fs.readFileSync(path.join(folder, 'package.json'), 'utf8')).version === version) continue;
+    } catch {
+      // Not there yet.
+    }
+    const file = await download(`https://registry.npmjs.org/${name}/-/${name}-${version}.tgz`, () => {});
+    if (crypto.createHash('sha256').update(file).digest('hex') !== expected) {
+      throw new Error('The download is damaged. Nothing was installed.');
+    }
+    const fresh = `${folder}.new`;
+    fs.rmSync(fresh, { recursive: true, force: true });
+    const tar = zlib.gunzipSync(file);
+    for (let at = 0; at + 512 <= tar.length && tar[at]; ) {
+      const field = (from, size) => tar.toString('utf8', at + from, at + from + size).replace(/\0.*$/s, '');
+      const [entry, size, kind] = [field(0, 100), parseInt(field(124, 12), 8), field(156, 1)];
+      const inside = entry.replace(/^package\//, '');
+      // The checksum above fixes the content. This only keeps to files.
+      if ((kind === '0' || kind === '') && !inside.split('/').includes('..')) {
+        const target = path.join(fresh, inside);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, tar.subarray(at + 512, at + 512 + size));
+      }
+      at += 512 + Math.ceil(size / 512) * 512;
+    }
+    fs.rmSync(folder, { recursive: true, force: true });
+    fs.renameSync(fresh, folder);
   }
 }
 

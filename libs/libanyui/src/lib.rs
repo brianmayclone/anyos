@@ -2912,6 +2912,45 @@ pub extern "C" fn anyui_texteditor_highlight_line(id: ControlId, line: u32, colo
     }
 }
 
+/// Replace the text colours of `gone` lines from `first` on. For each new line
+/// `data` holds a count, then as many pairs of an end in bytes and a colour.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_set_line_colors(
+    id: ControlId,
+    first: u32,
+    gone: u32,
+    data: *const u32,
+    len: u32,
+) {
+    let data = if data.is_null() || len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(data, len as usize) }
+    };
+    let st = state();
+    if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
+        if let Some(te) = as_text_editor(ctrl) {
+            te.set_line_colors(first as usize, gone as usize, data);
+        }
+    }
+}
+
+/// Set background, text, selection, current line and line numbers, five
+/// colours. 0 uses the colour of the system.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_set_palette(id: ControlId, colors: *const u32) {
+    if colors.is_null() {
+        return;
+    }
+    let colors = unsafe { *(colors as *const [u32; 5]) };
+    let st = state();
+    if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
+        if let Some(te) = as_text_editor(ctrl) {
+            te.set_palette(colors);
+        }
+    }
+}
+
 /// Remove all line highlights.
 #[no_mangle]
 pub extern "C" fn anyui_texteditor_clear_highlights(id: ControlId) {
