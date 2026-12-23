@@ -10,9 +10,11 @@ import sys
 import tempfile
 
 STEPS = os.environ.get("STEPS") or r"""
-wait 40
+wait 20
+click 444 403
+wait 5
 shot first
-wait 1
+wait 3
 shot second
 wait 12
 shot third

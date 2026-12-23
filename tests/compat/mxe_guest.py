@@ -107,7 +107,7 @@ def main():
                    ("mac appkit | grep -i -e checks -e fail", "88 checks, 0 failures"),
                    ("mac nib | grep -i -e checks -e fail", "87 checks, 0 failures"),
                    ("mac table | grep -i -e checks -e fail", "57 checks, 0 failures"),
-                   ("mac image | grep -i -e checks -e fail", "image: 53 checks, 0 failures"),
+                   ("mac image | grep -i -e checks -e fail", "image: 59 checks, 0 failures"),
                    ("mac editor | grep -i -e checks -e fail", "editor: 31 checks, 0 failures"),
                    ("mac panel | grep -i -e checks -e fail", "panel: 13 checks, 0 failures"),
                    ("mac layout | grep -i -e checks -e fail", "layout: 62 checks, 0 failures"),
@@ -119,7 +119,7 @@ def main():
                    ("mac share | grep -i -e checks -e fail", "share: 17 checks, 0 failures"),
                    ("mac sound | grep -i -e checks -e fail", "sound: 53 checks, 0 failures"),
                    ("mac signals | grep -i -e checks -e fail", "signals: 7 checks, 0 failures"),
-                   ("mac more | grep -i -e checks -e fail", "more: 52 checks, 0 failures"),
+                   ("mac more | grep -i -e checks -e fail", "more: 54 checks, 0 failures"),
                    ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
     checks += [item for name in programs for item in WORK[name]]
     # One script in the guest: typed commands are slow and lose quotes.
