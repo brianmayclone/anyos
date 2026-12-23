@@ -1723,6 +1723,45 @@
     "firmware": ""
   },
   {
+    "id": "net.atheros",
+    "name": "Qualcomm Atheros and Killer Gigabit Ethernet",
+    "category": "network",
+    "bus": "pci",
+    "devices": [
+      "1969:1090",
+      "1969:1091",
+      "1969:10A0",
+      "1969:10A1",
+      "1969:E091",
+      "1969:E0A1",
+      "1969:E0B1"
+    ],
+    "classes": [],
+    "models": [
+      "AR8161",
+      "AR8162",
+      "AR8171",
+      "AR8172",
+      "Killer E2200",
+      "Killer E2400",
+      "Killer E2500"
+    ],
+    "present": true,
+    "tested": "host",
+    "stable": null,
+    "scope": "Start sequence, link changes, sending and receiving, tested against a register model. Not run on a device yet, also not suspend to RAM. Can hand the device to a Windows driver.",
+    "source": "drivers/network/atheros/mod.rs",
+    "evidence": [
+      "tests/drivers/atheros.rs"
+    ],
+    "basis": "anyos",
+    "shipped": true,
+    "license": "MIT AND BSD-2-Clause",
+    "redistributable": true,
+    "origin": "https://github.com/freebsd/freebsd-src/blob/main/sys/dev/alc/if_alc.c",
+    "firmware": ""
+  },
+  {
     "id": "net.rtl8168",
     "name": "Realtek Gigabit Ethernet",
     "category": "network",

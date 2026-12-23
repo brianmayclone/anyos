@@ -85,6 +85,7 @@ static KNOWN: &[Ops] = &[
     Ops { name: WIRED_NAMES[2].0, ..WIRED },
     Ops { name: WIRED_NAMES[3].0, ..WIRED },
     Ops { name: WIRED_NAMES[4].0, ..WIRED },
+    Ops { name: WIRED_NAMES[5].0, ..WIRED },
     Ops { name: "VirtIO Net", stop: network::virtio_net::stop, start: network::virtio_net::start, ..PASSIVE },
     Ops { name: "Intel HDA Audio", stop: audio::hda::power_off, late: audio::hda::power_back, ..PASSIVE },
     Ops {
@@ -147,12 +148,13 @@ fn known(name: &str) -> Option<&'static Ops> {
 /// These adapters start from the beginning. The network stack treats them like
 /// ones that were unplugged, so it asks for a new address. Name in the device
 /// list and in the network stack
-const WIRED_NAMES: [(&str, &str); 5] = [
+const WIRED_NAMES: [(&str, &str); 6] = [
     ("Intel E1000", "Intel E1000"),
     ("Intel 82574L", "Intel 82574L"),
     ("Intel I225/I210 Ethernet", "Intel I225"),
-    ("Realtek RTL8168 Gigabit Ethernet", "Realtek RTL8168"),
-    ("Realtek RTL8125 2.5GbE", "Realtek RTL8125"),
+    (network::realtek::GIGABIT_NAME, "Realtek RTL8168"),
+    (network::realtek::MULTIGIG_NAME, "Realtek RTL8125"),
+    (network::atheros::NAME, network::atheros::NAME),
 ];
 static RELEASED: Spinlock<Vec<pci::PciDevice>> = Spinlock::new(Vec::new());
 fn release_wired() {

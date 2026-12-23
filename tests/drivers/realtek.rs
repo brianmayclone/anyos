@@ -2,7 +2,7 @@
 //! rustc --edition 2021 --test tests/drivers/realtek.rs && ./realtek
 #![allow(dead_code)]
 extern crate alloc;
-#[path = "../../drivers/network/realtek/bus.rs"]
+#[path = "../../drivers/network/bus.rs"]
 mod bus;
 #[path = "../../drivers/network/realtek/gigabit.rs"]
 mod gigabit;
@@ -10,6 +10,8 @@ mod gigabit;
 mod layout;
 #[path = "../../drivers/network/realtek/multigig.rs"]
 mod multigig;
+#[path = "../../drivers/network/realtek/registers.rs"]
+mod registers;
 #[path = "../../drivers/network/realtek/tables.rs"]
 mod tables;
 
@@ -95,7 +97,8 @@ fn rings_wrap_in_every_format() {
     network::realtek::exercise(layout::multigig(true, true), 0x3000_0000);
 }
 
-use bus::{Bus, Result, MAC, RX_RING, TX_RING};
+use bus::{Bus, Result};
+use registers::{MAC, RX_RING, TX_RING};
 use std::collections::BTreeMap;
 
 const RX: u64 = 0x1_2345_6000;
@@ -262,7 +265,7 @@ fn multigig_receives_sends_and_reports() {
         assert_eq!(m.read32(0x3c), 0);
         assert_eq!((m.read32(RX_RING), m.read32(RX_RING + 4)), (RX as u32, (RX >> 32) as u32));
         assert_eq!((m.read32(TX_RING), m.read32(TX_RING + 4)), (TX as u32, (TX >> 32) as u32));
-        assert_eq!(bus::read_mac(&m, MAC), ADDRESS);
+        assert_eq!(registers::read_mac(&m, MAC), ADDRESS);
         assert_eq!(m.read8(0xf2) & 0x08, 0, "gate still closed");
         assert_eq!(m.read8(0xd3) & 0x80, 0, "still in the firmware's hands");
         assert_eq!(m.read32(0x44) & 0x3f, 0x0e);

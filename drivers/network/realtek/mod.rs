@@ -1,59 +1,31 @@
 //! Realtek network adapters: RTL8168, RTL8111, RTL810x and RTL8169 with up to
 //! 1 Gbit/s, RTL8125, RTL8126 and RTL8127 with 2.5, 5 and 10 Gbit/s.
-mod bus;
 mod gigabit;
 mod layout;
 mod multigig;
+mod registers;
 mod rings;
 #[rustfmt::skip]
 mod tables;
 
+use super::{
+    bus::{self, Bus},
+    pcie::{self, Mmio},
+};
 use crate::{
-    arch::x86::pit,
-    drivers::pci::{self, PciDevice},
+    drivers::pci::PciDevice,
     memory::{address::PhysAddr, virtual_mem},
     sync::spinlock::Spinlock,
 };
 use alloc::{boxed::Box, vec::Vec};
-use bus::Bus;
 use core::sync::atomic::{AtomicU64, Ordering};
 use rings::{Rings, BUFFER};
 
 pub const GIGABIT_IDS: &[u16] = &[0x8168, 0x8136, 0x8161, 0x8162, 0x8167, 0x8169, 0x2502, 0x2600];
+/// Names in the device list, where sleep looks for them
+pub const GIGABIT_NAME: &str = "Realtek Gigabit Ethernet";
+pub const MULTIGIG_NAME: &str = "Realtek Multi-Gigabit Ethernet";
 pub const MULTIGIG_IDS: &[u16] = &[0x8125, 0x8126, 0x8127, 0x3000, 0x5000];
-
-#[derive(Clone, Copy)]
-struct Mmio(u64);
-
-impl Bus for Mmio {
-    fn read8(&self, reg: u32) -> u8 {
-        unsafe { ((self.0 + u64::from(reg)) as *const u8).read_volatile() }
-    }
-    fn read16(&self, reg: u32) -> u16 {
-        unsafe { ((self.0 + u64::from(reg)) as *const u16).read_volatile() }
-    }
-    fn read32(&self, reg: u32) -> u32 {
-        unsafe { ((self.0 + u64::from(reg)) as *const u32).read_volatile() }
-    }
-    fn write8(&mut self, reg: u32, value: u8) {
-        unsafe { ((self.0 + u64::from(reg)) as *mut u8).write_volatile(value) }
-    }
-    fn write16(&mut self, reg: u32, value: u16) {
-        unsafe { ((self.0 + u64::from(reg)) as *mut u16).write_volatile(value) }
-    }
-    fn write32(&mut self, reg: u32, value: u32) {
-        unsafe { ((self.0 + u64::from(reg)) as *mut u32).write_volatile(value) }
-    }
-    fn wait_us(&self, us: u64) {
-        let start = pit::elapsed_100ns();
-        for _ in 0..us * 1000 {
-            if pit::elapsed_100ns().wrapping_sub(start) >= us * 10 {
-                break;
-            }
-            core::hint::spin_loop();
-        }
-    }
-}
 
 #[derive(Clone, Copy)]
 enum Chip {
@@ -123,39 +95,10 @@ fn interrupt(slot: &Slot, events: fn(&mut Mmio) -> Option<bool>) {
 /// Memory window with the registers. Old chips have it in the second slot,
 /// PCI Express ones in the third.
 fn registers(bars: &[u32; 6]) -> Option<u64> {
-    let (low, high) = (bars[2], bars[3]);
-    if low & 1 == 0 && low & !0xf != 0 {
-        let upper = if low & 6 == 4 { u64::from(high) << 32 } else { 0 };
-        return Some(upper | u64::from(low & !0xf));
-    }
-    (bars[1] & 1 == 0 && bars[1] & !0xf != 0).then_some(u64::from(bars[1] & !0xf))
+    pcie::window(bars, 2).or_else(|| pcie::window(bars, 1))
 }
 
-/// Full power, memory access on, no sleep states on the PCI Express link:
-/// these chips lose frames or hang with them on many boards.
-fn wake(p: &PciDevice) {
-    let read = |at| pci::pci_config_read32(p.bus, p.device, p.function, at);
-    let write = |at, value| pci::pci_config_write32(p.bus, p.device, p.function, at, value);
-    let mut at = if read(4) >> 20 & 1 == 1 { read(0x34) as u8 & 0xfc } else { 0 };
-    for _ in 0..48 {
-        if at < 0x40 {
-            break;
-        }
-        let head = read(at);
-        match head as u8 {
-            0x01 if at <= 0xf8 && read(at + 4) & 3 != 0 => {
-                write(at + 4, read(at + 4) & !0x8003);
-                pit::delay_ms(10);
-            }
-            0x10 if at <= 0xe8 => write(at + 0x10, read(at + 0x10) & 0xffff & !0x0103),
-            _ => {}
-        }
-        at = (head >> 8) as u8 & 0xfc;
-    }
-    write(4, read(4) & 0xffff & !0x400 | 0x06);
-}
-
-fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<&'static str> {
+fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<()> {
     if slot.device.lock().is_some() {
         return Err("another adapter of this family is in use");
     }
@@ -170,9 +113,9 @@ fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<&'stat
             base
         }
     };
-    wake(p);
+    pcie::wake(p);
     let regs = Mmio(base);
-    let version = regs.read32(bus::TX_CONFIG);
+    let version = regs.read32(registers::TX_CONFIG);
     if version == u32::MAX {
         return Err("the chip does not answer");
     }
@@ -181,7 +124,7 @@ fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<&'stat
         let layout = layout::multigig(chip.short_rx(), chip.short_tx());
         (Chip::Multigig(chip), layout, chip.name())
     } else {
-        (Chip::Gigabit(gigabit::Chip::identify(version)), layout::GIGABIT, "Realtek Gigabit Ethernet")
+        (Chip::Gigabit(gigabit::Chip::identify(version)), layout::GIGABIT, GIGABIT_NAME)
     };
     let rings = Rings::allocate(layout).ok_or("out of memory")?;
     let mut device = Device { chip, regs, rings, mac: [0; 6], irq: p.interrupt_line };
@@ -205,7 +148,7 @@ fn attach(slot: &'static Slot, p: &PciDevice, multi: bool) -> bus::Result<&'stat
     }
     crate::serial_println!("[OK] {} (version {:08x}, IRQ {})", name, version & 0x7cf0_0000, irq);
     super::register(Box::new(Handle(slot)));
-    Ok(name)
+    Ok(())
 }
 
 struct Handle(&'static Slot);
@@ -235,7 +178,7 @@ impl super::NetworkDriver for Handle {
         self.0.device.lock().as_ref().map_or([0; 6], |d| d.mac)
     }
     fn link_up(&self) -> bool {
-        self.0.device.lock().as_ref().is_some_and(|d| d.regs.read8(bus::LINK) & 2 != 0)
+        self.0.device.lock().as_ref().is_some_and(|d| d.regs.read8(registers::LINK) & 2 != 0)
     }
     fn retire(&mut self) -> bool {
         let Some(mut old) = self.0.device.lock().take() else { return false };
@@ -254,7 +197,7 @@ impl super::NetworkDriver for Handle {
 pub fn probe(p: &PciDevice) -> Option<Box<dyn crate::drivers::hal::Driver>> {
     let multi = MULTIGIG_IDS.contains(&p.device_id);
     match attach(if multi { &MULTIGIG } else { &GIGABIT }, p, multi) {
-        Ok(name) => super::create_hal_driver(name),
+        Ok(()) => super::create_hal_driver(if multi { MULTIGIG_NAME } else { GIGABIT_NAME }),
         Err(why) => {
             crate::serial_println!("  Realtek network {:04x}: {}", p.device_id, why);
             None

@@ -709,6 +709,7 @@ anyOS includes 8 NIC drivers, covering Ethernet and WiFi:
 |--------|------|---------|-------|
 | **Intel E1000** | Ethernet | 82540EM (8086:100E), 82545EM (8086:100F) | 1 GbE |
 | **Intel IGC** | Ethernet | I225/I226-V/LM, I210, I211, I219 | 1/2.5 GbE |
+| **Atheros and Killer** | Ethernet | AR8161, AR8162, AR8171, AR8172, Killer E2200, E2400, E2500 | 1 GbE |
 | **Realtek RTL8168** | Ethernet | RTL8168, RTL8111, RTL810x, RTL8169 | 1 GbE |
 | **Realtek RTL8125** | Ethernet | RTL8125, RTL8126, RTL8127 | 2.5, 5 and 10 GbE |
 | **VirtIO Net** | Ethernet | VirtIO modern/transitional (1AF4:1000/1041) | Virtual |

@@ -11,6 +11,7 @@ the register layout.
 | Intel 82540EM and 82574L | [E1000](e1000/mod.rs) | Isolated guest, MAC, DHCP, link down and up |
 | Realtek RTL8139C+ | [8139cp](rtl8139cp/mod.rs) | Isolated guest with PCI I/O BAR, DMA descriptors, DHCP and link events |
 | Intel I210, I211, I225, I226 and chipset candidates | [Intel IDs](igc.rs) | Host checks of the ID list and simulated DMA only |
+| Atheros AR816x, AR817x and Killer E2x00 | [Atheros driver](atheros/mod.rs) | Start sequence, link changes, errors, RX, TX and ring wrap against a register model |
 | Realtek RTL8168, RTL8125, RTL8126 and RTL8127 | [Realtek driver](realtek/mod.rs) | Start sequence of every chip version against a register model, RX, TX and ring wrap in every descriptor format |
 
 The C+ path requires revision 0x20 or later and uses the primary wired slot

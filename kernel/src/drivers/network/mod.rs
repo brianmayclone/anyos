@@ -8,6 +8,10 @@
 //! Ethernet IRQs and syscall polling share the primary driver’s ordered RX path.
 
 pub mod ath_wifi;
+#[path = "../../../../drivers/network/atheros/mod.rs"]
+pub mod atheros;
+#[path = "../../../../drivers/network/bus.rs"]
+mod bus;
 mod dma;
 #[path = "../../../../drivers/network/dma_domain.rs"]
 pub(crate) mod dma_domain;
@@ -20,6 +24,8 @@ pub mod i219;
 pub mod igc;
 #[path = "../../../../drivers/network/iwl_wifi/mod.rs"]
 pub mod iwl_wifi;
+#[path = "../../../../drivers/network/pcie.rs"]
+mod pcie;
 #[path = "../../../../drivers/network/pcnet/mod.rs"]
 pub mod pcnet;
 #[path = "../../../../drivers/network/realtek/mod.rs"]

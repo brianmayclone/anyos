@@ -1,5 +1,5 @@
 //! RTL8168, RTL8111 and RTL810x. Order of steps after OpenBSD's re.c.
-use super::bus::*;
+use super::registers::*;
 
 const TX_POLL: u32 = 0x38;
 const MASK: u32 = 0x3c;

@@ -330,6 +330,15 @@ pub(super) static PCI_DRIVER_TABLE: &[PciDriverEntry] = &[
         factory: |pci| crate::drivers::network::rtl8139cp::probe(pci),
         specificity: 3,
     },
+    // ── Atheros and Killer wired network, on gaming boards ──
+    PciDriverEntry {
+        match_rule: PciMatch::Family {
+            vendor: 0x1969,
+            devices: crate::drivers::network::atheros::IDS,
+        },
+        factory: crate::drivers::network::atheros::probe,
+        specificity: 2,
+    },
     // ── Realtek network adapters, on most consumer boards ──
     PciDriverEntry {
         match_rule: PciMatch::Family {

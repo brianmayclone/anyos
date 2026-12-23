@@ -1,6 +1,6 @@
 //! RTL8125, RTL8126 and RTL8127. Order of steps after OpenBSD's if_rge.c.
 //! The maker's extra firmware is not loaded, the chips work with their own.
-use super::{bus::*, tables::*};
+use super::{registers::*, tables::*};
 
 const INT_CONFIG0: u32 = 0x34;
 const MASK: u32 = 0x38;
