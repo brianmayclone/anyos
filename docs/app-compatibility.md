@@ -2,9 +2,9 @@
 
 [Back to anyOS](../README.md) · [Linux](#linux-apps) · [Developer tools](#developer-and-container-tools) · [Windows](#windows-apps) · [Android](#android-apps) · [Report a result](#updating-this-page)
 
-**134 app and platform combinations** · 89 Linux · 31 Windows · 14 Android
+**135 app and platform combinations** · 89 Linux · 32 Windows · 14 Android
 
-Reviewed 22 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
+Reviewed 23 December 2026 on x86-64 development builds. See [native anyOS apps](applications.md) for software that ships with the desktop.
 
 Find the **edition** you want to run. The same application can have very different results on Linux and Windows. Each row describes the task tested in an anyOS guest. Some tests used a newer driver or runtime than the latest release.
 
@@ -135,6 +135,7 @@ The Office installation marks refer to the **German x64 offline deployment**. [C
 | [Age of Empires III Trial](wxe/everyday-apps.md#additional-applications-and-games) | Windows · WXE | ✓ | ✓ | Installed with Express setup, then fought in the campaign with mouse, keyboard and sound at up to 1920×1080 with high detail. Smooth play needs a [VirGL graphics device](wxe/directx.md#direct3d-9-for-pe32-on-virgl). |
 | [AirSim Blocks 1.8.1](wxe/directx.md) | Windows · WXE | ? | ✓ | Drove the car using DXVK 2.7.1 and Venus with separate Visual C++ libraries. Audio disabled. |
 | [Blender 4.5.18 LTS](../tests/compat/windows_blender.py) | Windows · WXE | ? | ✓ | The portable build rendered with Cycles on the CPU and reopened an edited project in background mode. [OpenGL 4.3 with VirGL](wxe/ui.md#blender-4518-lts-for-windows) displayed the editor and default cube. [Keyboard interaction](https://github.com/brianmayclone/anyos/issues/10) remains under test. |
+| [Crysis single-player demo](wxe/everyday-apps.md#additional-applications-and-games) | Windows · WXE | ✗ | ✓ | Played the start of the first level at 1920×1080 with mouse, keyboard and sound, mostly at 30 to 48 FPS on VirGL with an RTX 5090. Its [installer](https://github.com/brianmayclone/anyos/issues/2222) does not work yet, so the files were laid out by hand. |
 | [Geekbench 7.1.2](wxe/cli.md) | Windows · WXE | ? | ? | WXE checks for the Visual C++ runtime. A complete benchmark run remains unverified. |
 | [GIMP 2.10.34](wxe/cli.md) | Windows · WXE | ? | ✗ | The console reports its version. The GUI stops at DirectWrite initialization. |
 | [Godot 4.8](wxe/everyday-apps.md) | Windows · WXE | ? | ✓ | Selected a Label in the 2D scene and read its text in the Inspector. Missing icons, a blank alignment menu and shader errors remain. Saving is unverified. |
