@@ -43,7 +43,9 @@ static u32 status_error(u32 status) {
     case 0xc0000005: return 998;
     case 0xc000000d: return 87;
     case 0xc0000008: return 6;
-    default: return 1117;
+    case 0xc000014b: return 109;   // ERROR_BROKEN_PIPE
+    case 0x80000005: return 234;   // ERROR_MORE_DATA
+    default: return status >> 16 == 0xc007 ? status & 0xffff : 1117;
     }
 }
 static int positioned(u32 h, const void *data, u32 n, u32 *done, Overlapped *ov, int write) {
@@ -85,20 +87,24 @@ int WIN(WriteFileEx, 20) WriteFileEx(u32 h, const void *data, u32 n, Overlapped 
 int WIN(GetOverlappedResult, 16) GetOverlappedResult(u32 h, Overlapped *ov, u32 *bytes, int wait) {
     (void)h;
     if (!ov || !bytes) return fail(87);
-    u32 status = __atomic_load_n(&ov->status, __ATOMIC_ACQUIRE);
-    if (status == 0x103 && wait) {
-        if (!ov->event) return fail(50);
-        if (WaitForSingleObject(ov->event, UINT32_MAX)) return 0;
-        status = __atomic_load_n(&ov->status, __ATOMIC_ACQUIRE);
-    }
-    if (status) return fail(status_error(status));
-    *bytes = ov->bytes;
-    return 1;
+    u32 status, event = ov->event & ~1u;
+    // Only requests on named pipes stay pending. A manual event may still be
+    // set from outside, so the status decides.
+    while ((status = __atomic_load_n(&ov->status, __ATOMIC_ACQUIRE)) == 0x103 && wait)
+        if (!event) Sleep(1);
+        else if (WaitForSingleObject(event, 100) == UINT32_MAX) return 0;
+    if (status != 0x103) *bytes = ov->bytes;
+    return status ? fail(status_error(status)) : 1;
 }
-// Nothing is ever left pending on a file.
-int WIN(CancelIo, 4) CancelIo(u32 h) { return !h || h == UINT32_MAX ? fail(6) : 1; }
+// Nothing is ever left pending on a file, unlike on a named pipe.
+int wxe_cancel_reads(u32, u32 *, int);
+static int overlapped_pipe(u32 h) { return wxe_call(0x30d, 8, h, 0, 0) != 0; }
+int WIN(CancelIo, 4) CancelIo(u32 h) {
+    if (overlapped_pipe(h)) return wxe_cancel_reads(h, NULL, 1);
+    return !h || h == UINT32_MAX ? fail(6) : 1;
+}
 int WIN(CancelIoEx, 8) CancelIoEx(u32 h, void *ov) {
-    (void)ov;
+    if (overlapped_pipe(h)) return wxe_cancel_reads(h, ov, 0);
     return !h || h == UINT32_MAX ? fail(6) : fail(1168); // ERROR_NOT_FOUND
 }
 

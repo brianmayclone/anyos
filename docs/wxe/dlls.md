@@ -633,7 +633,17 @@ Not implemented: `WRITE_RESTRICTED`, and limits for messages and the clipboard w
 programs are limited too, but cannot create such tokens.
 Test: `tests/compat/windows_restricted_token.c`.
 
-## Reads of named pipes (PE32+)
+## Named pipes
+
+PE32 and PE32+ programs share one implementation, and both can talk to each other.
+`PIPE_NOWAIT` is supported: `ConnectNamedPipe` then reports `ERROR_PIPE_LISTENING`
+until a client comes, which is how WiX setup programs wait for their elevated half.
+Overlapped reads and `ConnectNamedPipe` stay pending with an event, a completion port or
+neither; `GetOverlappedResult` waits for each of them and `CancelIo(Ex)` ends them. In PE32
+programs completion ports accept named pipes, but no files yet. The
+[pipe test](../../tests/compat/windows_pipe_wait.c) covers this for both.
+
+### Reads
 
 A read of no bytes waits until there is data and takes none of it, so an event loop such
 as libuv can wait at its completion port. `PeekNamedPipe` works on both ends of a named

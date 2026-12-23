@@ -9,6 +9,11 @@ void *malloc(size_t);
 void free(void *);
 #define packet_alloc malloc
 #define packet_free free
+#define WxeDescriptor(fd, op, flags) wxe_call(0x2a4, fd, op, flags, 0)
+#define WxeNamedPipe(op, h, arg, attrs) wxe_call(0x30d, op, h, arg, U(attrs))
+u32 __stdcall CreateThread(const u32 *, u32, u32 (__stdcall *)(void *), void *, u32, u32 *);
+u32 __stdcall GetCurrentThreadId(void);
+u32 __stdcall GetLastError(void);
 #else
 DISPATCH_IMPORT uintptr_t GetModuleHandleW(const u16 *);
 DISPATCH_IMPORT void *GetProcAddress(uintptr_t, const char *);
@@ -78,7 +83,17 @@ DispatchHandle WIN(CreateIoCompletionPort, 16)
     (void)concurrency; // This implementation does not throttle worker threads.
     if (file != UINTPTR_MAX) {
 #ifdef _M_IX86
-        return fail(50);
+        // Only named pipes complete at a port here.
+        if (!WxeNamedPipe(15, file, 0, NULL)) return fail(50);
+        DispatchHandle h = existing ? existing : CreateIoCompletionPort(UINTPTR_MAX, 0, 0, concurrency);
+        if (!h) return 0;
+        uint64_t binding[2] = {h, key};
+        enter();
+        u32 error = ports[h % COUNT].handle == h ? WxeDescriptor(file, 3, U(binding)) : 6;
+        leave();
+        if (!error) return h;
+        if (!existing) close_port(h);
+        return fail(error);
 #else
         if ((file & ~DISPATCH_ID_MASK) == DISPATCH_AFD) {
             DispatchHandle h = existing ? existing : CreateIoCompletionPort(UINTPTR_MAX, 0, 0, concurrency);
@@ -170,6 +185,7 @@ DISPATCH_IMPORT uintptr_t WxeNamedPipe(u32, uintptr_t, uintptr_t, const void *);
 DISPATCH_IMPORT uintptr_t CreateThread(const u32 *, uintptr_t, u32 (*)(void *), void *, u32, u32 *);
 DISPATCH_IMPORT u32 GetCurrentThreadId(void);
 DISPATCH_IMPORT u32 GetLastError(void);
+#endif
 
 // Keep caller memory in the issuing process. One worker services all reads,
 // including when the client waits on an event instead of dequeuing a packet.
@@ -177,9 +193,10 @@ typedef struct {
     uintptr_t file, ticket;
     uintptr_t request; // Waits for a client and reads nothing, or 0.
     uintptr_t port, key, *ov, event;
-    uintptr_t args[2];
+    uint64_t args[2];
     u32 owner;
 } PipeRead;
+enum { OV_EVENT = sizeof(void *) == 4 ? 4 : 3 }; // hEvent of OVERLAPPED
 static PipeRead pending[128];
 static unsigned pending_count, worker_active;
 static u32 pending_lock;
@@ -198,16 +215,18 @@ static void finish_read(PipeRead *r, u32 bytes, u32 error) {
     if (r->port) post_packet(r->port, bytes, r->key, (uintptr_t)r->ov, error);
 }
 
-static u32 service_reads(void *unused) {
+static u32 __stdcall service_reads(void *unused) {
     (void)unused;
     for (;;) {
         lock_reads();
         unsigned keep = 0;
         for (unsigned i = 0; i < pending_count; ++i) {
             PipeRead *r = &pending[i];
+            // An error next to a result is ERROR_MORE_DATA.
+            SetLastError(0);
             uintptr_t result = r->request ? WxeNamedPipe(2, r->file, r->request, NULL)
                                           : WxeNamedPipe(9, r->file, r->ticket, r->args);
-            u32 error = result ? (result >> 33 ? 234 : 0) : GetLastError();
+            u32 error = GetLastError();
             if (r->request) result = 0;
             if (error == (r->request ? 997 : 232)) {
                 pending[keep++] = *r;
@@ -256,28 +275,29 @@ static int admit(const uintptr_t *ov) {
     return fail(error);
 }
 
-int submit_pipe_read(uintptr_t file, uintptr_t ticket, const uintptr_t *binding,
+int submit_pipe_read(uintptr_t file, uintptr_t ticket, const uint64_t *binding,
                      void *data, u32 len, uintptr_t *ov, u32 *count) {
     if (!admit(ov)) return 0;
     int queued = 0;
     for (unsigned i = 0; i < pending_count; i++)
         if (pending[i].ticket == ticket) queued = 1;
-    PipeRead r = {file, ticket, 0, binding[0], binding[1], ov, ov[3],
+    PipeRead r = {file, ticket, 0, (uintptr_t)binding[0], (uintptr_t)binding[1], ov, ov[OV_EVENT],
                   {(uintptr_t)data, len}, GetCurrentThreadId()};
     if (!prepare(&r)) {
         unlock_reads();
         return 0;
     }
     if (!queued) {
+        SetLastError(0);
         uintptr_t result = WxeNamedPipe(9, file, ticket, r.args);
-        if (result) {
-            u32 error = result >> 33 ? 234 : 0;
+        u32 error = GetLastError();
+        if (!error || error == 234) {
             if (count) *count = (u32)result;
             finish_read(&r, (u32)result, error);
             unlock_reads();
             return error ? fail(error) : 1;
         }
-        if (GetLastError() != 232) {
+        if (error != 232) {
             unlock_reads();
             return 0;
         }
@@ -289,10 +309,10 @@ int submit_pipe_read(uintptr_t file, uintptr_t ticket, const uintptr_t *binding,
 // ConnectNamedPipe on an overlapped pipe: request is the kernel's number for
 // this wait, binding the completion port or NULL.
 int submit_pipe_connection(uintptr_t file, uintptr_t ticket, uintptr_t request,
-                           const uintptr_t *binding, uintptr_t *ov) {
+                           const uint64_t *binding, uintptr_t *ov) {
     if (!admit(ov)) return 0;
-    PipeRead r = {file, ticket, request, binding ? binding[0] : 0, binding ? binding[1] : 0,
-                  ov, ov[3], {0, 0}, GetCurrentThreadId()};
+    PipeRead r = {file, ticket, request, binding ? (uintptr_t)binding[0] : 0, binding ? (uintptr_t)binding[1] : 0,
+                  ov, ov[OV_EVENT], {0, 0}, GetCurrentThreadId()};
     if (!prepare(&r)) {
         unlock_reads();
         return 0;
@@ -300,7 +320,7 @@ int submit_pipe_connection(uintptr_t file, uintptr_t ticket, uintptr_t request,
     return enqueue(&r);
 }
 
-static int cancel_reads(uintptr_t file, uintptr_t *ov, int current_thread_only) {
+int wxe_cancel_reads(uintptr_t file, uintptr_t *ov, int current_thread_only) {
     uintptr_t ticket = WxeNamedPipe(8, file, 0, NULL);
     if (!ticket) return fail(6);
     u32 owner = GetCurrentThreadId();
@@ -321,6 +341,8 @@ static int cancel_reads(uintptr_t file, uintptr_t *ov, int current_thread_only) 
     return found || current_thread_only ? 1 : fail(1168);
 }
 
+#ifndef _M_IX86
+#define cancel_reads wxe_cancel_reads
 #include "directory_watch.h"
 int valid_job_port(DispatchHandle h) {
     enter();

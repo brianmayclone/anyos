@@ -521,6 +521,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             } else {
                 Err(5)
             };
+            // PE32 programs only get the lower half of the result.
+            if matches!((a1, &result), (9 | 12, Ok(value)) if value >> 33 & 1 != 0) {
+                write_user_u32(last_error_address(), 234); // ERROR_MORE_DATA
+            }
             return result.unwrap_or_else(|error| {
                 write_user_u32(last_error_address(), error);
                 0

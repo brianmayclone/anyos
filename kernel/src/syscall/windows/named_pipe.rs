@@ -45,6 +45,8 @@ pub(super) struct End {
     direction: u32,
     // Read mode of this end. A message pipe may also be read as bytes.
     read_messages: AtomicBool,
+    // PIPE_NOWAIT: nothing on this end waits.
+    nowait: AtomicBool,
     sizes: [u32; 2],
     timeout: u32,
     server: Option<Weak<End>>,
@@ -106,7 +108,7 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
     if direction == 0 || mode & 6 == 2 {
         return Err(87); // Byte pipes cannot be read as messages.
     }
-    if flags & !(WRITE_THROUGH | OVERLAPPED | FIRST_INSTANCE | DESCRIPTOR_RIGHTS | 3) != 0 || mode & !(8 | 6) != 0 {
+    if flags & !(WRITE_THROUGH | OVERLAPPED | FIRST_INSTANCE | DESCRIPTOR_RIGHTS | 3) != 0 || mode & !(8 | 7) != 0 {
         crate::serial_println!("wxe: pipe flags {:#x} mode {:#x} are not supported", flags, mode);
         return Err(50);
     }
@@ -128,6 +130,7 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
         byte_stream: mode & 4 == 0,
         direction,
         read_messages: AtomicBool::new(mode & 2 != 0),
+        nowait: AtomicBool::new(mode & 1 != 0),
         sizes: [size(arg(3)), size(arg(4))],
         timeout: if arg(5) == 0 { 50 } else { arg(5) },
         server: None,
@@ -216,6 +219,7 @@ pub(super) fn client(path: &str, access: u32, mode: u64, overlapped: bool) -> Re
                 byte_stream: server.byte_stream,
                 direction: direction,
                 read_messages: AtomicBool::new(!server.byte_stream),
+                nowait: AtomicBool::new(false),
                 sizes: server.sizes,
                 timeout: server.timeout,
                 server: Some(Arc::downgrade(&server)),
@@ -312,17 +316,15 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
         return Ok((1 << 32) | ((more as u64) << 33) | u64::from(bytes));
     }
     if op == 10 {
-        // SetNamedPipeHandleState. PIPE_NOWAIT has no implementation.
+        // SetNamedPipeHandleState
         if arg & !3 != 0 {
             return Err(87);
-        }
-        if arg & 1 != 0 {
-            return Err(50);
         }
         if arg & 2 != 0 && end.byte_stream {
             return Err(87);
         }
         end.read_messages.store(arg & 2 != 0, Ordering::Release);
+        end.nowait.store(arg & 1 != 0, Ordering::Release);
         return Ok(1);
     }
     if op == 11 {
@@ -333,7 +335,8 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
         let info = [
             u32::from(end.server.is_none()) | u32::from(!end.byte_stream) << 2,
             end.sizes[0], end.sizes[1], end.limit,
-            u32::from(end.read_messages.load(Ordering::Acquire)) << 1, instances,
+            u32::from(end.read_messages.load(Ordering::Acquire)) << 1
+                | u32::from(end.nowait.load(Ordering::Acquire)), instances,
         ];
         let mut bytes = [0u8; 24];
         for (out, value) in bytes.chunks_exact_mut(4).zip(info) {
@@ -379,6 +382,9 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
                 return Err(if client.strong_count() == 0 { 232 } else { 535 });
             }
             ch.listening = true;
+            if end.nowait.load(Ordering::Acquire) {
+                return Err(536); // ERROR_PIPE_LISTENING
+            }
             ch.request = REQUEST.fetch_add(1, Ordering::Relaxed);
             Ok(ch.request)
         }
@@ -429,6 +435,10 @@ impl End {
         self.waiting.fetch_add(u32::from(!write), Ordering::AcqRel);
         let result = loop {
             match self.transfer(buffer, len, write) {
+                // A full pipe takes nothing without waiting, which is no error.
+                Err(232) if self.nowait.load(Ordering::Acquire) => {
+                    break if write { Ok((0, false)) } else { Err(232) };
+                }
                 Err(232) if !user_retirement_requested() => {
                     sys_sleep(1);
                 }

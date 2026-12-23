@@ -8,14 +8,23 @@ typedef struct {
     void *descriptor;
     int inherit;
 } SecurityAttributes;
+int __stdcall PostQueuedCompletionStatus(DispatchHandle, u32, uintptr_t, uintptr_t);
+int submit_pipe_read(uintptr_t, uintptr_t, const uint64_t *, void *, u32, uintptr_t *, u32 *);
+int submit_pipe_connection(uintptr_t, uintptr_t, uintptr_t, const uint64_t *, uintptr_t *);
+// The hEvent member of OVERLAPPED in pointer-sized steps
+enum { OV_EVENT = sizeof(void *) == 4 ? 4 : 3 };
 _Static_assert(sizeof(SecurityAttributes) == (sizeof(void *) == 4 ? 12 : 24), "SECURITY_ATTRIBUTES");
 #ifdef _M_IX86
 #define WxePipe(fds, flags) wxe_call(0x2a3, U(fds), flags, 0, 0)
 #define WxeDescriptor(fd, op, flags) wxe_call(0x2a4, fd, op, flags, 0)
 #define WxePeek(fd, buffer, length) wxe_call(0x2a6, fd, U(buffer), length, 0)
+#define WxeNamedPipe(op, h, arg, attrs) wxe_call(0x30d, op, h, arg, U(attrs))
+u32 __stdcall CreateThread(const u32 *, u32, u32 (__stdcall *)(void *), void *, u32, u32 *);
+int __stdcall SetEvent(uintptr_t);
+int __stdcall ResetEvent(uintptr_t);
+u32 __stdcall GetLastError(void);
 #else
 DISPATCH_IMPORT u32 WxeDescriptor(uintptr_t, u32, uintptr_t);
-int PostQueuedCompletionStatus(DispatchHandle, u32, uintptr_t, uintptr_t);
 DISPATCH_IMPORT u32 WxePipe(u32 *, u32);
 DISPATCH_IMPORT u32 WxePeek(u32, void *, u32);
 DISPATCH_IMPORT u32 GetFileType(uintptr_t);
@@ -24,18 +33,17 @@ DISPATCH_IMPORT int WxeReadFile(uintptr_t, void *, u32, u32 *, void *);
 DISPATCH_IMPORT int WxeWriteFile(uintptr_t, const void *, u32, u32 *, void *);
 
 DISPATCH_IMPORT uintptr_t WxeNamedPipe(u32, uintptr_t, uintptr_t, const void *);
-int submit_pipe_read(uintptr_t, uintptr_t, const uintptr_t *, void *, u32, uintptr_t *, u32 *);
-int submit_pipe_connection(uintptr_t, uintptr_t, uintptr_t, const uintptr_t *, uintptr_t *);
 
 // Regular Win64 file transfers complete inline. Publish a packet only after
 // the kernel has validated OVERLAPPED and made InternalHigh visible.
 static int transfer(uintptr_t h, void *data, u32 len, u32 *count, void *overlap, int write) {
-    uintptr_t binding[2];
-    int attached = !WxeDescriptor(h, 4, (uintptr_t)binding);
-    if (attached && !write && GetFileType(h) == 3) {
+    uint64_t binding[2] = {0};
+    int attached = !WxeDescriptor(h, 4, (uintptr_t)binding) && binding[0];
+    // Handles of kernel objects are the only ones of named pipes. Their reads
+    // stay pending with a port, an event or neither.
+    if (!write && h - 0x52000000u < 0x1000000u && WxeNamedPipe(15, h, 0, NULL)) {
         uintptr_t ticket = WxeNamedPipe(8, h, 0, NULL);
-        if (!ticket) return 0;
-        return submit_pipe_read(h, ticket, binding, data, len, overlap, count);
+        if (ticket) return submit_pipe_read(h, ticket, binding, data, len, overlap, count);
     }
     int ok = write ? WxeWriteFile(h, data, len, count, overlap)
                    : WxeReadFile(h, data, len, count, overlap);
@@ -133,9 +141,8 @@ int WIN(PeekNamedPipe, 24)
         *available = 0;
     if (left)
         *left = 0;
-#ifndef _M_IX86
     if (WxeNamedPipe(15, handle, 0, NULL)) {
-        uintptr_t to[2] = {(uintptr_t)buf, buf ? capacity : 0};
+        uint64_t to[2] = {(uintptr_t)buf, buf ? capacity : 0};
         u32 seen[3];
         if (!WxeNamedPipe(14, handle, (uintptr_t)to, seen)) return 0;
         if (copied) *copied = seen[0];
@@ -143,7 +150,6 @@ int WIN(PeekNamedPipe, 24)
         if (left) *left = seen[2];
         return 1;
     }
-#endif
     u32 count = handle > UINT32_MAX ? UINT32_MAX : WxePeek((u32)handle, buf, buf ? capacity : 0);
     if ((int)count < 0) {
         SetLastError(count == UINT32_MAX - 1 ? 109 : 6);
@@ -156,13 +162,44 @@ int WIN(PeekNamedPipe, 24)
     return 1;
 }
 
-#ifndef _M_IX86
+#ifdef _M_IX86
+// ReadFile and WriteFile on a named pipe, called by the runtime for handles
+// of kernel objects. Without an OVERLAPPED structure the kernel waits.
+int wxe_pipe_transfer(u32 h, void *data, u32 len, u32 *done, void *overlap, int write) {
+    if (!WxeNamedPipe(15, h, 0, NULL)) return -1;
+    u32 count = 0;
+    uintptr_t *ov = overlap;
+    if (done) *done = 0;
+    if (ov && !write) {
+        uint64_t binding[2] = {0};
+        WxeDescriptor(h, 4, U(binding));
+        uintptr_t ticket = WxeNamedPipe(8, h, 0, NULL);
+        if (ticket) return submit_pipe_read(h, ticket, binding, data, len, ov, done);
+    }
+    // The service signals an event of the Win64 structure.
+    uint64_t record[4] = {0};
+    int ok = (int)wxe_call8(write ? 0x2ba : 0x2b9, h, U(data), len, U(&count), ov ? U(record) : 0, 0, 0, 0);
+    u32 error = ok ? 0 : GetLastError();
+    if (done) *done = count;
+    if (ov && (ok || error == 234)) {
+        ov[1] = count;
+        ov[0] = ok ? 0 : 0x80000005u;
+        uint64_t binding[2] = {0};
+        if (!WxeDescriptor(h, 4, U(binding)) && binding[0] && !(ov[OV_EVENT] & 1))
+            PostQueuedCompletionStatus((u32)binding[0], count, (u32)binding[1], U(ov));
+        if (ov[OV_EVENT] & ~1u) SetEvent(ov[OV_EVENT] & ~1u);
+    }
+    if (!ok) SetLastError(error);
+    return ok;
+}
+#else
 DISPATCH_IMPORT uintptr_t CreateThread(const u32 *, uintptr_t, u32 (*)(void *), void *, u32, u32 *);
 DISPATCH_IMPORT int SetEvent(uintptr_t);
 DISPATCH_IMPORT int ResetEvent(uintptr_t);
 DISPATCH_IMPORT u32 GetLastError(void);
 extern void *malloc(size_t);
 extern void free(void *);
+#endif
 
 uintptr_t WIN(CreateNamedPipeW, 32) CreateNamedPipeW(const u16 *name, u32 open, u32 mode,
     u32 count, u32 out, u32 in, u32 timeout, const SecurityAttributes *attrs) {
@@ -191,11 +228,11 @@ int WIN(ConnectNamedPipe, 8) ConnectNamedPipe(uintptr_t server, uintptr_t *overl
         if (overlap) {
             overlap[1] = 0;
             overlap[0] = ok ? 0 : 0xc0000120u;
-            if (overlap[3] & ~(uintptr_t)1) SetEvent(overlap[3] & ~(uintptr_t)1);
+            if (overlap[OV_EVENT] & ~(uintptr_t)1) SetEvent(overlap[OV_EVENT] & ~(uintptr_t)1);
         }
         return ok;
     }
-    uintptr_t binding[2];
+    uint64_t binding[2];
     int attached = !WxeDescriptor(server, 4, (uintptr_t)binding);
     int ok = submit_pipe_connection(server, ticket, request, attached ? binding : NULL, overlap);
     if (GetLastError() != 997) {
@@ -270,13 +307,10 @@ TransactNamedPipe(uintptr_t h, const void *in, u32 in_bytes, void *out, u32 out_
         return 0;
     }
     uint64_t request[] = {(uintptr_t)in, in_bytes, (uintptr_t)out, out_bytes};
+    // An error next to a result is ERROR_MORE_DATA.
+    SetLastError(0);
     uintptr_t result = WxeNamedPipe(12, h, (uintptr_t)request, NULL);
-    if (!result) return 0;
-    if (read) *read = (u32)result;
-    if (result >> 33 & 1) {
-        SetLastError(234); // ERROR_MORE_DATA
-        return 0;
-    }
-    return 1;
+    u32 error = GetLastError();
+    if (read && (!error || error == 234)) *read = (u32)result;
+    return !error;
 }
-#endif

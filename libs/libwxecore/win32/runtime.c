@@ -89,10 +89,15 @@ u32 WIN(NtWriteFile, 36) NtWriteFile(u32 fd, u32 event, void *apc, void *context
     return status;
 }
 int wxe_overlapped(u32, const void *, u32, u32 *, void *, int);
+int wxe_pipe_transfer(u32, void *, u32, u32 *, void *, int);
 int wxe_run_apcs(void);
 static int transfer(u32 service, u32 fd, const void *buf, u32 len, u32 *done, void *overlap) {
     if (done)
         *done = 0;
+    if (fd - 0x52000000u < 0x1000000u) { // Kernel objects, like named pipes
+        int result = wxe_pipe_transfer(fd, (void *)buf, len, done, overlap, service == 5);
+        if (result >= 0) return result;
+    }
     if (overlap && (buf || !len))
         return wxe_overlapped(fd, buf, len, done, overlap, service == 5);
     if (!done || (!buf && len)) {

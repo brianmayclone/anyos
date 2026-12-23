@@ -29,6 +29,8 @@ fn status_error(status: u32) -> u32 {
         0x80000005 => 234,
         0xc0000120 => 995,
         0xc000014b => 109,
+        // FACILITY_NTWIN32: the Win32 error itself
+        n if n >> 16 == 0xc007 => n & 0xffff,
         _ => 1117,
     }
 }
@@ -272,32 +274,46 @@ pub(super) fn result(handle: u64, ov: u64, out: u64, wait: bool) -> u64 {
         let Some(event) = read_user_u64(ov + 24) else {
             return fail(998);
         };
-        if event == 0 {
-            return fail(50); // No wait on an unsignalled file object.
+        if event & !3 == 0 {
+            // Windows signals the file object itself, so watch the status.
+            loop {
+                status = match read_user_u32(ov) {
+                    Some(status) => status,
+                    None => return fail(998),
+                };
+                if status != PENDING {
+                    break;
+                }
+                if crate::task::scheduler::user_retirement_requested() {
+                    return fail(995);
+                }
+                crate::syscall::handlers::sys_sleep(1);
+            }
+        } else {
+            if !matches!(handles::lookup(event), Some(handles::Object::Event { .. })) {
+                return fail(6);
+            }
+            if handles::wait(event, u32::MAX) != 0 {
+                return 0;
+            }
+            let Some(completed) = read_user_u32(ov) else {
+                return fail(998);
+            };
+            status = completed;
         }
-        if !matches!(handles::lookup(event), Some(handles::Object::Event { .. })) {
-            return fail(6);
-        }
-        if handles::wait(event, u32::MAX) != 0 {
-            return 0;
-        }
-        let Some(completed) = read_user_u32(ov) else {
-            return fail(998);
-        };
-        status = completed;
-    }
-    if status != STATUS_SUCCESS {
-        return fail(status_error(status));
     }
     fence(Ordering::Acquire);
+    if status == PENDING {
+        return fail(status_error(status));
+    }
     let Some(n) = read_user_u32(ov + 8) else {
         return fail(998);
     };
-    if write_user_u32(out, n) {
-        1
-    } else {
-        fail(998)
+    if !write_user_u32(out, n) {
+        return fail(998);
     }
+    // The count also belongs to a partial result, as for ERROR_MORE_DATA.
+    if status == STATUS_SUCCESS { 1 } else { fail(status_error(status)) }
 }
 
 pub(super) fn flush(handle: u64) -> u64 {
