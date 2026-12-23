@@ -10,3 +10,4 @@
 #import <AppKit/NSControls.h>
 #import <AppKit/NSNibs.h>
 #import <AppKit/NSLayouts.h>
+#import <AppKit/NSTables.h>

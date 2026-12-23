@@ -16,6 +16,7 @@ cli = parser()
 cli.add_argument("--base", type=Path, default=ROOT / "current")
 cli.add_argument("--host", type=Path, required=True, help="mxe-host executable")
 cli.add_argument("--command", type=Path, required=True, help="mxe command of anyOS")
+cli.add_argument("--anyui", type=Path, help="libanyui.so, if the image has an older one")
 cli.add_argument("--root", type=Path, required=True, help="libraries built by system/mxe/libraries.py")
 cli.add_argument("--tests", type=Path, required=True, help="programs built from tests/mxe")
 args = cli.parse_args()
@@ -25,6 +26,7 @@ args.output.mkdir(parents=True)
 disk = args.output / "test.qcow2"
 overlay(base, disk, [
     (args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"), (args.command.resolve(strict=True), "/System/bin/mxe"),
+    *([(args.anyui.resolve(strict=True), "/Libraries/libanyui.so")] if args.anyui else []),
     *((args.tests.resolve() / name, f"/Users/Shared/mxe/{name}") for name in ("appkit",)),
     *((p.resolve(), f"/System/mxe/root/{p.relative_to(args.root)}") for p in sorted(args.root.rglob("*")) if p.is_file())])
 if args.kernel:

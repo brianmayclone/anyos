@@ -257,7 +257,7 @@ class Builder:
         parts = self.objects("test", [source / "window.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, text, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text]), "-o", out / "window")
         appkit = self.root / f"{FRAMEWORKS}/AppKit.framework/Versions/C/AppKit".lstrip("/")
-        for name in ("appkit", "nib"):
+        for name in ("appkit", "nib", "table"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, appkit, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, appkit]), "-o", out / name)
         parts = self.objects("test", [source / "signals.c"], self.system)

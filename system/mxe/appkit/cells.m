@@ -34,8 +34,6 @@ PASSED(NSControlStateValue, state, setState, _state, "state") PASSED(NSTextAlign
 @end
 @implementation NSSearchFieldCell
 @end
-@interface NSTableHeaderCell : NSTextFieldCell
-@end
 @implementation NSTableHeaderCell
 @end
 @implementation NSButtonCell { @public NSString *_key; int _kind; }

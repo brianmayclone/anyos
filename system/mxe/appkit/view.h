@@ -52,6 +52,26 @@ PRIVATE void control_text(NSView *v, int what, NSString *t);
 - (void)_show;
 - (void)_adopt:(NSCell *)c;
 @end
+@interface NSClipView ()
+- (void)_fit;
+@end
 @interface NSControl (MXEBindings)
 - (void)_store; // to the values it is bound to
+@end
+@interface NSTableView () {
+@public
+  NSMutableArray *_columns, *_shown; id _source, _watcher; NSMutableIndexSet *_chosen; NSMutableDictionary *_nibs; NSArray *_sorts; NSTableHeaderView *_header; NSView *_corner; NSColor *_back, *_grid; NSString *_saved; SEL _double; CGFloat _height; NSSize _spacing;
+  NSInteger _count, _clickedRow, _clickedColumn, _light, _sizes, _look; NSTableViewColumnAutoresizingStyle _style; NSUInteger _lines; int _order;
+  BOOL _stale, _newColumns, _header_used, _many, _emptyAllowed, _reorders, _resizes, _columnsChosen, _types, _stripes, _floats, _saves;
+}
+- (void)_columnsChanged;
+- (int)_pitch;
+- (NSInteger)_rows;
+- (void)_send;
+- (void)_sendTree;
+- (void)_sendChosen;
+- (void)_told;
+- (void)_sorted:(NSArray *)old;
+- (void)_toggle:(NSInteger)r;
+- (BOOL)_edits:(NSTableColumn *)c;
 @end

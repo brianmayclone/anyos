@@ -2,6 +2,12 @@
    documentation. */
 #pragma once
 #import <AppKit/NSControls.h>
+#ifndef IBOutlet
+#define IBOutlet
+#define IBAction void
+#define IBInspectable
+#define IB_DESIGNABLE
+#endif
 NS_ASSUME_NONNULL_BEGIN
 typedef NSString *NSNibName;
 @interface NSNib : NSObject <NSCoding>

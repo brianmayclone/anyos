@@ -20,7 +20,7 @@ tracked in issue #2224.
 | CoreFoundation, basic classes of Foundation (texts, numbers, collections, data, dates, URLs, locales, time zones, calendars, timers, run loops, streams, notifications, preferences, threads, locks, key-value coding and observing, files, bundles, starting other programs, regular expressions, predicates, JSON, operation queues, property lists, keyed archives, formatters for numbers, dates, durations and sizes, attributed texts) | the Foundation test passes in the guest; predicates cannot be archived |
 | CoreGraphics (paths, colours, gradients, patterns, images, shadows, layers, masks, glyphs of TrueType and OpenType fonts) in 8-bit bitmaps | the graphics test passes in the guest; no PDF, no ICC conversion, no variable fonts |
 | CoreText (installed fonts, stand-ins for the fonts of macOS, OpenType rules, both writing directions, line breaks, paragraphs and frames) | the text test passes in the guest; no vertical text, no variable fonts, no colour emoji |
-| AppKit (application, windows, interface files, bindings, tabs, steppers, segments, views, events, menus, clipboard, buttons, text fields, sliders, pop-up buttons, progress, boxes, messages, colours, paths, text) | a test program is used by mouse and keyboard in the guest; no tables, images, toolbars, text views, file dialogs; scroll views have no scroll bars; layout rules are kept, not solved; of interface files only the compact format (`NIBArchive`) rules or interface files (`.nib`) |
+| AppKit (application, windows, interface files, bindings, tables, trees, tabs, steppers, segments, views, events, menus, clipboard, buttons, text fields, sliders, pop-up buttons, progress, boxes, messages, colours, paths, text) | a test program is used by mouse and keyboard in the guest; no images, toolbars, text views, file dialogs; scroll views have no scroll bars, except around tables; tables show text and check marks, not the views a program makes for its cells; layout rules are kept, not solved; of interface files only the compact format (`NIBArchive`) rules or interface files (`.nib`) |
 | Rest of Foundation (network) and other frameworks | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
@@ -147,7 +147,7 @@ Objective-C, libdispatch, Foundation and signal tests.
 `DMG_SAMPLES=FOLDER` makes the disk image test read local images as well: it
 checks their checksums and damages their metadata for 20 seconds each.
 
-`tests/compat/mxe_appkit.py` and `tests/compat/mxe_controls.py` open windows of
+`tests/compat/mxe_appkit.py`, `tests/compat/mxe_table.py` and `tests/compat/mxe_controls.py` open windows of
 macOS programs and use them by mouse and keyboard.
 
 `tests/compat/mxe_dmg.py` installs local images in a guest, compares the

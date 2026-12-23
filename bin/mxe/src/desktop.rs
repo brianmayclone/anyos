@@ -50,10 +50,21 @@ mod property {
     pub const FRONT: u32 = 11;
     pub const SELECTION: u32 = 12;
     pub const FONT: u32 = 13;
+    pub const ROW_HEIGHT: u32 = 14;
+    pub const HEADER_HEIGHT: u32 = 15;
+    pub const MULTIPLE: u32 = 16;
+    pub const EDITABLE: u32 = 17;
+    pub const SHOW_ROW: u32 = 18;
     pub const TEXT: u32 = 1;
     pub const PLACEHOLDER: u32 = 2;
     pub const ITEMS: u32 = 3;
     pub const TOOLTIP: u32 = 4;
+    /// Tables: header, width, alignment of each column, as libanyui takes them.
+    pub const COLUMNS: u32 = 5;
+    /// Two characters per row: `0` + level, `0` + triangle (none, closed, open).
+    pub const TREE: u32 = 6;
+    /// Selected rows, such as `0-2,5`.
+    pub const ROWS: u32 = 7;
 }
 mod action {
     pub const CLICK: i32 = 1;
@@ -244,7 +255,7 @@ fn add(id: u32, data: &[u8]) -> Option<()> {
         | ui::KIND_CHECKBOX | ui::KIND_SLIDER | ui::KIND_RADIO_BUTTON | ui::KIND_PROGRESS_BAR | ui::KIND_STEPPER
         | ui::KIND_SEGMENTED | ui::KIND_SCROLL_VIEW | ui::KIND_TAB_BAR | ui::KIND_GROUP_BOX | ui::KIND_DIVIDER
         | ui::KIND_COLOR_WELL | ui::KIND_SEARCH_FIELD | ui::KIND_TEXT_AREA | ui::KIND_CANVAS | ui::KIND_DROP_DOWN
-        | ui::KIND_SPINNER | ui::KIND_COMBO_BOX);
+        | ui::KIND_SPINNER | ui::KIND_COMBO_BOX | ui::KIND_DATA_GRID);
     if !known || id == 0 || w > 4 * MAX_EDGE || h > 1 << 20 || text.len() > MAX_TEXT
         || pane(id).is_some() || part(id).is_some() || app().parts.len() >= MAX_PARTS {
         return None;
@@ -267,6 +278,8 @@ fn add(id: u32, data: &[u8]) -> Option<()> {
                 text = vec![0; MAX_TEXT];
                 let length = p.control.get_text(&mut text) as usize;
                 text.truncate(length);
+            } else if p.kind == ui::KIND_DATA_GRID {
+                text = table_state(&ui::DataGrid::from_id(p.control.id()), p.control.get_state(), what).into_bytes();
             }
             send(event::CONTROL, id, [what, p.control.get_state() as i32, ui::get_modifiers() as i32, 0, 0, text.len() as i32]);
             app().output.extend_from_slice(&text);
@@ -280,10 +293,46 @@ fn add(id: u32, data: &[u8]) -> Option<()> {
             control.on_event(ui::EVENT_SUBMIT, used(action::SUBMIT));
             control.on_event(ui::EVENT_FOCUS, used(action::FOCUS));
             control.on_event(ui::EVENT_BLUR, used(action::BLUR));
+            if kind == ui::KIND_DATA_GRID {
+                control.on_event(ui::EVENT_CLICK, used(action::CLICK));
+                // Only the program knows how to compare its values.
+                ui::DataGrid::from_id(control.id()).set_manual_sort(true);
+            }
         }
     }
     app().parts.push(Part { id, parent, kind, control, picture });
     Some(())
+}
+
+/// What the user did to a table: order, triangle, column, selected rows and
+/// the text of the cell last used. Numbers are -1 if there is none.
+fn table_state(grid: &ui::DataGrid, row: u32, what: i32) -> String {
+    let sort = grid.sort_order().map_or(-1, |(column, direction)| (column * 4 + direction) as i32);
+    // Told once, and the focus arrives before the change.
+    let toggled = if what == action::CHANGE { grid.take_toggled() } else { None }.map_or(-1, |row| row as i32);
+    let column = u32::try_from(grid.click_column()).map_or(-1, |c| grid.display_column(c));
+    let mut out = format!("{sort} {toggled} {column} ");
+    let count = grid.row_count();
+    let mut row_from = 0;
+    while row_from < count {
+        if !grid.is_row_selected(row_from) {
+            row_from += 1;
+            continue;
+        }
+        let mut end = row_from;
+        while end + 1 < count && grid.is_row_selected(end + 1) {
+            end += 1;
+        }
+        out.push_str(&format!("{row_from}-{end},"));
+        row_from = end + 1;
+    }
+    out.push('\u{1e}');
+    if column >= 0 && row < count {
+        let mut cell = vec![0; 4096];
+        let length = grid.get_cell(row, column as u32, &mut cell) as usize;
+        out.push_str(&String::from_utf8_lossy(&cell[..length.min(4096)]));
+    }
+    out
 }
 
 /// Forgets a control or window together with all that is in it.
@@ -301,7 +350,16 @@ fn forget(id: u32) {
 fn set(p: &Part, what: u32, value: u32) {
     let c = &p.control;
     let field = matches!(p.kind, ui::KIND_TEXTFIELD | ui::KIND_SEARCH_FIELD);
+    let table = p.kind == ui::KIND_DATA_GRID;
+    let grid = ui::DataGrid::from_id(c.id());
     match what {
+        property::STATE if table => {}
+        property::ROW_HEIGHT if table => grid.set_row_height(value.clamp(16, 1024)),
+        property::HEADER_HEIGHT if table => grid.set_header_height(value.min(256)),
+        property::MULTIPLE if table => grid.set_selection_mode((value != 0) as u32),
+        property::EDITABLE if table => grid.set_editable_columns(value),
+        // Scrolls there. The program sends its selection again afterwards.
+        property::SHOW_ROW if table => grid.set_selected_row(value),
         property::STATE => c.set_state(value),
         property::ENABLED => c.set_enabled(value != 0),
         property::VISIBLE => c.set_visible(value != 0),
@@ -321,8 +379,37 @@ fn set(p: &Part, what: u32, value: u32) {
     }
 }
 
+fn set_table(grid: &ui::DataGrid, what: u32, text: &str) {
+    match what {
+        property::COLUMNS => grid.set_columns_raw(text.as_bytes()),
+        property::ITEMS if text.is_empty() => grid.set_row_count(0),
+        property::ITEMS => {
+            // Keep the place in a table that only got new values.
+            let place = grid.scroll_offset();
+            grid.set_data_raw(text.as_bytes());
+            grid.set_scroll_offset(place);
+        }
+        property::TREE => {
+            let rows = text.as_bytes().chunks_exact(2);
+            let level = |c: u8| c.saturating_sub(b'0') as u16;
+            grid.set_row_indents(&rows.clone().map(|r| level(r[0]) * 16).collect::<Vec<_>>());
+            grid.set_disclosure(&rows.map(|r| level(r[1]).min(2) as u8).collect::<Vec<_>>());
+        }
+        property::ROWS => {
+            grid.set_selected_row(u32::MAX);
+            for range in text.split(',') {
+                let Some((from, to)) = range.split_once('-') else { continue };
+                let (Ok(from), Ok(to)) = (from.parse::<u32>(), to.parse::<u32>()) else { continue };
+                (from..=to.min(grid.row_count().saturating_sub(1))).for_each(|row| grid.set_row_selected(row, true));
+            }
+        }
+        _ => {}
+    }
+}
+
 fn set_text(p: &Part, what: u32, text: &str) {
     match (what, p.kind) {
+        (_, ui::KIND_DATA_GRID) if what != property::TOOLTIP => set_table(&ui::DataGrid::from_id(p.control.id()), what, text),
         (property::TEXT, _) => p.control.set_text(text),
         (property::TOOLTIP, _) => p.control.set_tooltip(text),
         (property::PLACEHOLDER, ui::KIND_COMBO_BOX) => p.control.set_combobox_placeholder(text),
@@ -406,7 +493,7 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
                 p.control.set_size(w, h);
             }
             message::SET => set(p, word(data, 0)?, word(data, 1)?),
-            message::TEXT if data.len() <= MAX_TEXT => set_text(p, word(data, 0)?, core::str::from_utf8(data.get(4..)?).ok()?),
+            message::TEXT if data.len() <= MAX_TEXT || p.kind == ui::KIND_DATA_GRID => set_text(p, word(data, 0)?, core::str::from_utf8(data.get(4..)?).ok()?),
             _ => {}
         }
         return Some(());
