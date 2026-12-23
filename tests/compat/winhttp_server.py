@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""HTTP peer for windows_winhttp.c. Run on the host: winhttp_server.py [PORT]"""
+"""HTTP peer for windows_winhttp.c and windows_internet.c. Run on the host: winhttp_server.py [PORT]"""
 import sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -40,6 +40,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.answer(200, b"open")
             else:
                 self.answer(401, WWW_Authenticate=['Digest realm="a, Basic b"', 'Negotiate, Basic realm="x"'])
+        elif path == "/cookies/set":
+            self.answer(302, Location="/cookies/show", Set_Cookie=[
+                "sid=1; Path=/cookies; HttpOnly", "root=2; Path=/", "gone=3; Max-Age=0",
+                "late=4; Expires=Sunday, 09-Nov-94 08:49:37 GMT", "safe=5; Secure", "alien=6; Domain=example.com"])
+        elif path == "/cookies/show" or path == "/show":
+            self.answer(200, self.headers.get("Cookie", "none").encode())
         elif path == "/slow":
             time.sleep(1)
             self.answer(200, b"late")

@@ -811,6 +811,11 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
   proxies, client certificates and NTLM, Negotiate, Digest or Passport
   sign-in are not available. `tests/compat/windows_winhttp.c` checks both
   ABIs against `winhttp_server.py` on the host.
+- WinINet uses the same objects. In a session with `INTERNET_FLAG_ASYNC`,
+  calls with a context return `ERROR_IO_PENDING` and finish with
+  `INTERNET_STATUS_REQUEST_COMPLETE`. Cookies follow RFC 6265 and are kept
+  per process; nothing is stored on disk. There is no cache, dialog, proxy,
+  FTP or Gopher session. `tests/compat/windows_internet.c` checks both ABIs.
 - [Volatile registry keys](https://github.com/brianmayclone/anyos/issues/234)
   use bounded in-memory storage. A PE32 parent exchanged values with a
   Win64 child. After rebooting the same disk the persistent reply remained

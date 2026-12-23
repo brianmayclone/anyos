@@ -30,10 +30,11 @@ static void __stdcall on_internet(uintptr_t h, uintptr_t ctx, unsigned status, v
     else if (events == 1 && ctx == request_ctx && status == 60 && h == connection_id && id)
         request_id = id;
     else if (events == 2 && status == 30 && ctx == request_ctx && h == request_id && !data && !len) {}
-    else if (events == 3 && status == 40 && ctx == request_ctx && h == request_id && !data && !len) {}
-    else if (events == 4 && status == 41 && ctx == request_ctx && h == request_id &&
+    else if (events == 3 && status == 31 && ctx == request_ctx && h == request_id && data && len == 4) {}
+    else if (events == 4 && status == 40 && ctx == request_ctx && h == request_id && !data && !len) {}
+    else if (events == 5 && status == 41 && ctx == request_ctx && h == request_id &&
              data && len == 4 && *(unsigned *)data) {}
-    else if (events == 5 && status == 70 && ctx == request_ctx && h == request_id && h == id) {}
+    else if (events == 6 && status == 70 && ctx == request_ctx && h == request_id && h == id) {}
     else {
         events = 100;
         return;
@@ -104,7 +105,7 @@ static int wininet_test(void) {
     if (!total || total > 4096 || !InternetCloseHandle(r) || !InternetCloseHandle(c) ||
         !InternetCloseHandle(h) || InternetCloseHandle(h))
         return 86;
-    if (events != 6 || InternetSetStatusCallbackW(r, 0) != (InetCallback)UINTPTR_MAX || GetLastError() != 6)
+    if (events != 7 || InternetSetStatusCallbackW(r, 0) != (InetCallback)UINTPTR_MAX || GetLastError() != 6)
         return 91;
     return 0;
 }

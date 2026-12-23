@@ -261,6 +261,12 @@ static u32 shu_finish(u16 *url, u32 n, u16 *out, u32 *size, u32 flags) {
     u32 root = shu_root(url);
     int opaque = UrlIsW(url, 1);
     if (!opaque) {
+        // Scheme and host ignore case. User information does not.
+        u32 host = shu_protocol(url);
+        for (u32 i = host; i < root; ++i)
+            if (url[i] == '@') host = i;
+        for (u32 i = 0; i < root; ++i)
+            if ((i < shu_protocol(url) || i >= host) && url[i] >= 'A' && url[i] <= 'Z') url[i] += 32;
         u32 end = shu_find(url, root, "?#");
         for (u32 i = shu_protocol(url); i < end; ++i)
             if (url[i] == '\\') url[i] = '/';

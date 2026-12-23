@@ -3,13 +3,19 @@
 // Http.pending claimed: on the caller's thread for a synchronous session,
 // on the request's own thread for WINHTTP_FLAG_ASYNC.
 enum { ASYNC = 0x10000000 };
-enum { API_RECEIVE = 1, API_AVAILABLE, API_READ, API_WRITE, API_SEND };
+enum { API_RECEIVE = 1, API_AVAILABLE, API_READ, API_WRITE, API_SEND,
+       // WinINet: fill the whole buffer, and send together with receive.
+       API_FILL, API_INTERNET };
 typedef struct {
     uintptr_t api;
     u32 error;
 } AsyncResult;
 _Static_assert(sizeof(AsyncResult) == 2 * sizeof(void *), "WINHTTP_ASYNC_RESULT");
 
+// WinINet runs a call without a context synchronously in every session.
+static int deferred(const Http *p) { return (p->flags & ASYNC) && (!p->internet || p->context); }
+static u32 challenges(const Http *p, u32 *first);
+static u32 authorize(Http *p, const char *user, const char *password);
 static void notice(Http *p, u32 event, void *data, u32 n) {
     if (p->notify && (p->mask & event))
         p->notify(p->id, p->context, event, data, n);
@@ -65,7 +71,11 @@ static int start(Http *p, const void *data, u32 count) {
     u32 tid = WxeHttpStart((u32)in, (u32)out);
     CloseHandle(in);
     CloseHandle(out);
-    u32 secure = (p->flags & 0x800000) != 0, extra = (u32)length(p->authorization);
+    u32 secure = (p->flags & 0x800000) != 0, extra = (u32)length(p->authorization), skip = 0;
+    char *jar = (p->disabled & 1) || header(p->headers, "Cookie", 0, &skip)
+                    ? NULL : cookies_for(p->jar, p->host, p->path, (int)secure, 0, NULL);
+    if (jar)
+        extra += (u32)length(jar) + 10;
     u32 info[] = {0x31504857,
                   (u32)length(p->host),
                   p->port  ? p->port
@@ -82,8 +92,12 @@ static int start(Http *p, const void *data, u32 count) {
                   p->timeouts[3]};
     int ok = tid && write_all(tx, info, sizeof info) && write_all(tx, p->host, info[1]) &&
              write_all(tx, p->method, info[4]) && write_all(tx, p->path, info[5]) &&
-             write_all(tx, p->headers, info[6] - extra) && write_all(tx, p->authorization, extra) &&
+             write_all(tx, p->headers, info[6] - extra) &&
+             write_all(tx, p->authorization, (u32)length(p->authorization)) &&
+             (!jar || (write_all(tx, "Cookie: ", 8) && write_all(tx, jar, (u32)length(jar)) &&
+                       write_all(tx, "\r\n", 2))) &&
              write_all(tx, data, count);
+    free(jar);
     p->tx = tx;
     p->rx = rx;
     p->written = count;
@@ -103,7 +117,7 @@ static u32 send_core(Http *p, const void *body, u32 size) {
     free(p->saved);
     p->saved = NULL;
     p->saved_size = 0;
-    if (size && size == p->total && p->redirect && !(p->disabled & 2)) {
+    if (size && size == p->total && (p->user || (p->redirect && !(p->disabled & 2)))) {
         if (!(p->saved = malloc(size)))
             return 8;
         __builtin_memcpy(p->saved, body, size);
@@ -111,8 +125,11 @@ static u32 send_core(Http *p, const void *body, u32 size) {
     }
     notice(p, 0x10, NULL, 0);
     u32 e = (u32)start(p, body, size);
-    if (!e)
+    if (!e) {
         notice(p, 0x20, &size, sizeof size);
+        if (!progress(p, INET_SENT, &size, sizeof size))
+            e = 12017;
+    }
     return e;
 }
 static u32 write_core(Http *p, const void *data, u32 size) {
@@ -143,6 +160,10 @@ static u32 one_response(Http *p) {
     raw[n] = 0;
     free(p->response);
     p->response = raw;
+    u32 count;
+    const char *cookie;
+    for (u32 i = 0; !(p->disabled & 1) && (cookie = header(raw, "Set-Cookie", i, &count)); i++)
+        store_cookie(p->jar, p->host, p->path, (p->flags & 0x800000) != 0, 0, cookie, count);
     notice(p, 0x80, &n, sizeof n);
     return progress(p, INET_RECEIVED, &n, sizeof n) ? 0 : 12017;
 }
@@ -170,7 +191,11 @@ static u32 receive_core(Http *p) {
         const char *target = header(p->response, "Location", 0, &n);
         if (!target || !n)
             break;
-        // The default policy returns a redirect from HTTPS to HTTP.
+        // WinINet reports a redirect from HTTPS to HTTP unless told otherwise.
+        if (p->internet && !(p->inet_flags & 0x8000) && (p->flags & 0x800000) && n > 7 &&
+            same("http://", target, 7))
+            return 12040; // ERROR_INTERNET_HTTPS_TO_HTTP_ON_REDIR
+        // The default WinHTTP policy returns such a response.
         if (p->redirect == 2 && (p->flags & 0x800000) && n > 7 && same("http://", target, 7))
             break;
         if (hops == p->redirects)
@@ -195,12 +220,16 @@ static u32 receive_core(Http *p) {
         char *url = request_url(p);
         u32 count = UINT32_MAX;
         u16 *wide = url ? widen_ascii(url, &count, MAX_HEADERS) : NULL;
+        int alive = 1;
+        if (wide) {
+            notice(p, 0x4000, wide, count + 1);
+            alive = progress(p, INET_REDIRECT, p->ansi ? (void *)url : wide, count + 1);
+        }
         free(url);
+        free(wide);
         if (!wide)
             return 8;
-        notice(p, 0x4000, wide, count + 1);
-        free(wide);
-        if (p->closed)
+        if (!alive || p->closed)
             return 12017;
         hang_up(p);
         if ((e = (u32)start(p, p->saved, p->saved_size)))
@@ -237,8 +266,35 @@ static u32 read_core(Http *p, void *data, u32 cap, u32 *done) {
     *done = n;
     return 0;
 }
+static u32 fill_core(Http *p, void *data, u32 cap, u32 *done) {
+    u32 e = 0, n = 1;
+    for (*done = 0; !e && n && *done < cap; *done += n)
+        e = read_core(p, (char *)data + *done, cap - *done, &n);
+    return e;
+}
+static u32 internet_core(Http *p, const void *data, u32 size) {
+    u32 first, e = send_core(p, data, size);
+    if (!e)
+        e = receive_core(p);
+    // Answer one Basic challenge with the credentials of the handle.
+    if (e || p->status != 401 || !p->user || p->authorization || (p->inet_flags & 0x40000) ||
+        !(challenges(p, &first) & 1) || (p->total && !p->saved))
+        return e;
+    if ((e = authorize(p, p->user, p->password ? p->password : "")))
+        return e;
+    hang_up(p);
+    p->sent = p->received = p->eof = 0;
+    p->remaining = 0;
+    e = (u32)start(p, p->saved, p->saved_size);
+    return e ? e : receive_core(p);
+}
 static u32 perform(Http *p, u32 op, void *data, u32 size, u32 *n) {
+    *n = 0;
     switch (op) {
+    case API_INTERNET:
+        return internet_core(p, data, size);
+    case API_FILL:
+        return fill_core(p, data, size, n);
     case API_SEND:
         return send_core(p, data, size);
     case API_RECEIVE:
@@ -257,7 +313,7 @@ static u32 perform(Http *p, u32 op, void *data, u32 size, u32 *n) {
 }
 // Release the operation before the callback, which may start the next one.
 static void announce(Http *p, u32 op, u32 error, void *data, u32 n) {
-    static const u32 events[] = {0, 0x20000, 0x40000, 0x80000, 0x100000, 0x400000};
+    static const u32 events[] = {0, 0x20000, 0x40000, 0x80000, 0x100000, 0x400000, 0, 0};
     enter();
     Notify cb = p->notify;
     u32 mask = p->mask, flags = 0x80000000u; // SECURITY_CHANNEL_ERROR
@@ -265,6 +321,19 @@ static void announce(Http *p, u32 op, u32 error, void *data, u32 n) {
     Handle id = p->id;
     p->calls++;
     leave();
+    if (p->internet) {
+        // The result is the new handle for InternetOpenUrl, otherwise a BOOL.
+        AsyncResult result = {error ? 0 : p->op_handle ? id : 1, error};
+        int later = deferred(p), opened = p->op_handle;
+        p->op_handle = 0;
+        drop(p, &p->pending);
+        if (later)
+            progress(p, INET_COMPLETE, &result, sizeof result);
+        drop(p, &p->calls);
+        if (later && opened && error)
+            WinHttpCloseHandle(id);
+        return;
+    }
     drop(p, &p->pending);
     if (cb && error) {
         AsyncResult result = {op, error};
@@ -298,7 +367,10 @@ static u32 __stdcall request_thread(void *parameter) {
         if (op) {
             u32 n = 0;
             void *data = p->op_data;
+            u32 *out = p->op_out;
             u32 error = closing ? 12017 : perform(p, op, data, p->op_size, &n);
+            if (out && !error)
+                *out = n;
             announce(p, op, p->closed ? 12017 : error, data, n);
         }
     }
@@ -307,13 +379,14 @@ static u32 __stdcall request_thread(void *parameter) {
 }
 // The caller has claimed the operation with begin().
 static int operate(Http *p, u32 op, void *data, u32 size, u32 *n) {
-    if (!(p->flags & ASYNC)) {
+    if (!deferred(p)) {
         u32 count = 0, e = perform(p, op, data, size, &count);
         if (n && !e)
             *n = count;
         announce(p, op, e, data, count);
         return e ? fail(e) : 1;
     }
+    int internet = p->internet;
     if (!p->threaded) {
         if (!p->wake)
             p->wake = CreateEventW(NULL, 0, 0, NULL);
@@ -334,17 +407,18 @@ static int operate(Http *p, u32 op, void *data, u32 size, u32 *n) {
     }
     p->op_data = data;
     p->op_size = size;
+    p->op_out = internet ? n : NULL; // WinHTTP reports counts by callback only.
     enter();
     p->op = op;
     SetEvent(p->wake);
     leave();
-    return 1;
+    return internet ? fail(997) : 1; // ERROR_IO_PENDING
 }
-int WIN(WinHttpSendRequest, 28) WinHttpSendRequest(Handle h, const u16 *headers, u32 n, const void *body,
-                                                   u32 size, u32 total, uintptr_t ctx) {
+static int submit(Handle h, const u16 *headers, u32 n, const void *body, u32 size, u32 total, uintptr_t ctx,
+                  u32 op) {
     if ((!body && size) || (!headers && n) || (total && size > total) || total > 16777216 || size > 16777216)
         return fail(87);
-    if (headers && n && !WinHttpAddRequestHeaders(h, headers, n, ADD))
+    if (headers && n && !WinHttpAddRequestHeaders(h, headers, n, op == API_INTERNET ? ADD | REPLACE : ADD))
         return 0;
     Http *p = begin(h);
     if (!p)
@@ -373,7 +447,11 @@ int WIN(WinHttpSendRequest, 28) WinHttpSendRequest(Handle h, const u16 *headers,
             total = value;
     }
     p->total = total > size ? total : size;
-    return operate(p, API_SEND, (void *)(uintptr_t)body, size, NULL);
+    return operate(p, op, (void *)(uintptr_t)body, size, NULL);
+}
+int WIN(WinHttpSendRequest, 28) WinHttpSendRequest(Handle h, const u16 *headers, u32 n, const void *body,
+                                                   u32 size, u32 total, uintptr_t ctx) {
+    return submit(h, headers, n, body, size, total, ctx, API_SEND);
 }
 int WIN(WinHttpWriteData, 16) WinHttpWriteData(Handle h, const void *data, u32 size, u32 *written) {
     if (!data && size)
@@ -421,13 +499,6 @@ int WIN(WinHttpReadData, 16) WinHttpReadData(Handle h, void *data, u32 cap, u32 
         return end(p, 12019);
     return operate(p, API_READ, data, cap, done);
 }
-static void no_redirect(Handle h) {
-    Http *p = get(h, REQUEST);
-    if (p) {
-        p->disabled |= 2;
-        finish(p, 0);
-    }
-}
 
 // WINHTTP_QUERY_*, indexed by number. Entries without a name are handled
 // separately or are not header fields.
@@ -443,39 +514,6 @@ static const char *const fields[] = {
     "If-Match", "If-None-Match", "If-Range", "If-Unmodified-Since", "Max-Forwards",
     "Proxy-Authorization", "Range", "Transfer-Encoding", "Upgrade", "Vary", "Via", "Warning", "Expect",
     "Proxy-Connection", "Unless-Modified-Since"};
-static int number(const char *s, u32 n, u32 *at, u32 *out) {
-    u32 v = 0, i = *at;
-    while (i < n && s[i] >= '0' && s[i] <= '9' && v < 100000)
-        v = v * 10 + (u32)(s[i++] - '0');
-    int ok = i != *at;
-    *at = i;
-    *out = v;
-    return ok;
-}
-// RFC 9110 section 5.6.7: "Sun, 06 Nov 1994 08:49:37 GMT" as SYSTEMTIME.
-static int http_date(const char *s, u32 n, u16 out[8]) {
-    static const char days[] = "SunMonTueWedThuFriSat", months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
-    u32 day = 0, month = 0, v[5], i = 5;
-    if (n < 29 || s[3] != ',' || s[4] != ' ')
-        return 0;
-    while (day < 7 && __builtin_memcmp(days + day * 3, s, 3))
-        day++;
-    if (!number(s, n, &i, &v[0]) || s[i++] != ' ' || i + 4 > n)
-        return 0;
-    while (month < 12 && __builtin_memcmp(months + month * 3, s + i, 3))
-        month++;
-    i += 4;
-    for (u32 k = 1; k < 5; k++) {
-        if (!number(s, n, &i, &v[k]) || i >= n || s[i] != (k == 1 || k == 4 ? ' ' : ':'))
-            return 0;
-        i++;
-    }
-    if (day == 7 || month == 12 || !v[0] || v[0] > 31 || v[2] > 23 || v[3] > 59 || v[4] > 60)
-        return 0;
-    const u16 time[8] = {(u16)v[1], (u16)(month + 1), (u16)day, (u16)v[0], (u16)v[2], (u16)v[3], (u16)v[4], 0};
-    __builtin_memcpy(out, time, sizeof time);
-    return 1;
-}
 int WIN(WinHttpQueryHeaders, 24)
     WinHttpQueryHeaders(Handle h, u32 code, const u16 *name, void *out, u32 *size, u32 *index) {
     enum { NUMBER = 0x20000000, TIME = 0x40000000 };
@@ -554,7 +592,7 @@ int WIN(WinHttpQueryHeaders, 24)
             err = copy_out(&v, 4, out, size);
     } else if (form == TIME) {
         u16 time[8];
-        err = http_date(value, n, time) ? copy_out(time, sizeof time, out, size) : 12152;
+        err = parse_date(value, n, time) ? copy_out(time, sizeof time, out, size) : 12152;
     } else
         err = wide_out(value, n, out, size);
     free(text);
@@ -576,18 +614,11 @@ static u32 scheme_at(const char *s, u32 n) {
             return known[i].id;
     return 0;
 }
-int WIN(WinHttpQueryAuthSchemes, 16)
-    WinHttpQueryAuthSchemes(Handle h, u32 *supported, u32 *first, u32 *target) {
-    if (!supported || !first || !target)
-        return fail(87);
-    Http *p = get(h, REQUEST);
-    if (!p)
-        return 0;
-    if (!p->received)
-        return finish(p, 12019);
-    u32 all = 0, top = 0, n = 0;
+static u32 challenges(const Http *p, u32 *first) {
+    u32 all = 0, n = 0;
     int proxy = p->status == 407;
     const char *value;
+    *first = 0;
     for (u32 i = 0; (p->status == 401 || proxy) &&
                     (value = header(p->response, proxy ? "Proxy-Authenticate" : "WWW-Authenticate", i, &n));
          i++)
@@ -598,19 +629,55 @@ int WIN(WinHttpQueryAuthSchemes, 16)
                 continue;
             u32 id = scheme_at(value + at, n - at);
             all |= id;
-            if (!top)
-                top = id;
+            if (!*first)
+                *first = id;
         }
+    return all;
+}
+int WIN(WinHttpQueryAuthSchemes, 16)
+    WinHttpQueryAuthSchemes(Handle h, u32 *supported, u32 *first, u32 *target) {
+    if (!supported || !first || !target)
+        return fail(87);
+    Http *p = get(h, REQUEST);
+    if (!p)
+        return 0;
+    if (!p->received)
+        return finish(p, 12019);
+    u32 top, all = challenges(p, &top);
     if (!all)
         return finish(p, 4317); // ERROR_INVALID_OPERATION
     *supported = all;
     *first = top;
-    *target = proxy ? 1 : 0;
+    *target = p->status == 407;
     return finish(p, 0);
+}
+static u32 authorize(Http *p, const char *a, const char *b) {
+    static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    static const char prefix[] = "Authorization: Basic ";
+    size_t m = length(a), n = m + 1 + length(b), out = sizeof prefix - 1;
+    char *line = malloc(sizeof prefix + (n + 2) / 3 * 4 + 3);
+    if (!line)
+        return 8;
+    __builtin_memcpy(line, prefix, out);
+#define AT(i) ((u32)(unsigned char)((i) < m ? a[i] : (i) == m ? ':' : (i) < n ? b[(i) - m - 1] : 0))
+    for (size_t i = 0; i < n; i += 3) {
+        u32 bits = AT(i) << 16 | AT(i + 1) << 8 | AT(i + 2);
+        line[out++] = digits[bits >> 18];
+        line[out++] = digits[bits >> 12 & 63];
+        line[out++] = i + 1 < n ? digits[bits >> 6 & 63] : '=';
+        line[out++] = i + 2 < n ? digits[bits & 63] : '=';
+    }
+#undef AT
+    line[out++] = '\r';
+    line[out++] = '\n';
+    line[out] = 0;
+    free(p->authorization);
+    p->authorization = line;
+    discard(p->headers, "Authorization");
+    return 0;
 }
 int WIN(WinHttpSetCredentials, 24)
     WinHttpSetCredentials(Handle h, u32 target, u32 scheme, const u16 *user, const u16 *password, void *params) {
-    static const char digits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     if (params || target > 1 || !scheme || (scheme & (scheme - 1)) || scheme > 16)
         return fail(87);
     if (target || scheme != 1)
@@ -621,31 +688,10 @@ int WIN(WinHttpSetCredentials, 24)
     if (!p)
         return 0;
     char *a = ascii(user, UINT32_MAX, 256, 0), *b = ascii(password, UINT32_MAX, 4096, 0);
-    size_t m = length(a), n = m + 1 + length(b);
-    static const char prefix[] = "Authorization: Basic ";
-    char *line = a && b ? malloc(sizeof prefix + (n + 2) / 3 * 4 + 3) : NULL;
-    if (line) {
-        size_t out = sizeof prefix - 1;
-        __builtin_memcpy(line, prefix, out);
-#define AT(i) ((u32)(unsigned char)((i) < m ? a[i] : (i) == m ? ':' : (i) < n ? b[(i) - m - 1] : 0))
-        for (size_t i = 0; i < n; i += 3) {
-            u32 bits = AT(i) << 16 | AT(i + 1) << 8 | AT(i + 2);
-            line[out++] = digits[bits >> 18];
-            line[out++] = digits[bits >> 12 & 63];
-            line[out++] = i + 1 < n ? digits[bits >> 6 & 63] : '=';
-            line[out++] = i + 2 < n ? digits[bits & 63] : '=';
-        }
-#undef AT
-        line[out++] = '\r';
-        line[out++] = '\n';
-        line[out] = 0;
-        free(p->authorization);
-        p->authorization = line;
-        discard(p->headers, "Authorization");
-    }
+    u32 e = a && b ? authorize(p, a, b) : 87;
     free(a);
     free(b);
-    return finish(p, line ? 0 : 87);
+    return finish(p, e);
 }
 
 // There is no WPAD lookup and no script engine for proxy configuration.
