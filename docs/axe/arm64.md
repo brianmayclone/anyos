@@ -124,9 +124,9 @@ what remains there is not translation.
 
 Of 48 ARM64-only apps from F-Droid and IzzyOnDroid, picked at random, 42
 showed their content and stayed alive in the Android tree on a Linux host.
-The others: two have no window to show or end without a document, one needs audio, one
-launcher stays empty, one crashes and one Godot game with Vulkan stays
-black. This says that they start, not that all functions work. Apps operated
+The others: two have no window to show or end without a document, one needs
+audio and one launcher stays empty. Two show their content, but too late or
+with too few colors for the automatic check. This says that they start, not that all functions work. Apps operated
 in anyOS itself are in the [compatibility list](../app-compatibility.md).
 
 ## Open
@@ -135,4 +135,5 @@ in anyOS itself are in the [compatibility list](../app-compatibility.md).
    Kid3 may report a destroyed mutex of a system library while it closes.
 2. Crash handlers of an app are not called for faults in translated code.
 3. C++ exceptions cannot cross native functions, `dlclose` does nothing.
-4. Vulkan games stay black.
+4. Vulkan games run on the processor and are slow: Flicky Bee (Godot, 3D)
+   shows two or three frames per second on the Linux host.
