@@ -100,6 +100,15 @@ pub fn unversioned(path: &str) -> Cow<'_, str> {
     version.map_or(Cow::Borrowed(path), |(at, rest)| Cow::Owned(format!("{at}.framework/{rest}")))
 }
 
+/// Where a library of the system lies. anyOS has a /System of its own, which
+/// contains these libraries, so a path may already be complete.
+fn system_library(name: &str) -> Option<String> {
+    let root = library_root();
+    let inside = name.strip_prefix(&*root).is_some_and(|rest| rest.starts_with('/'));
+    let system = name.starts_with("/usr/lib/") || name.starts_with("/System/");
+    (system && !inside).then(|| format!("{root}{}", unversioned(name)))
+}
+
 fn dirname(path: &str) -> &str {
     path.rsplit_once('/').map_or(".", |(dir, _)| dir)
 }
@@ -220,9 +229,8 @@ impl Dyld {
         let mut candidates = Vec::new();
         if let Some(rest) = name.strip_prefix("@rpath") {
             candidates.extend(self.rpaths.iter().rev().map(|r| format!("{r}{rest}")));
-        } else if name.starts_with("/usr/lib/") || name.starts_with("/System/") {
-            // anyOS has its own /System. Only libraries of MXE apply here.
-            candidates.push(format!("{}{}", library_root(), unversioned(name)));
+        } else if let Some(path) = system_library(name) {
+            candidates.push(path);
         } else {
             candidates.push(self.expand(name, dir));
         }
@@ -500,8 +508,7 @@ enum Step {
 
 /// Whether the file is a library for this processor. Loads nothing.
 pub fn can_load(name: &str) -> bool {
-    let system = name.starts_with("/usr/lib/") || name.starts_with("/System/");
-    let path = if system { format!("{}{name}", library_root()) } else { name.to_string() };
+    let path = system_library(name).unwrap_or_else(|| name.to_string());
     symbols::is_host_library(name)
         || read_file(&path).ok().and_then(|(_, data)| libmacho::slices(data).ok()).is_some_and(|s| s.iter().any(|s| s.cpu == libmacho::CPU_X86_64))
 }

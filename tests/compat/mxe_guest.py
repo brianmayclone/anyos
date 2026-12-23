@@ -52,6 +52,11 @@ def heard(path):
     print("PASS sound recorded by the sound card", counts, flush=True)
 
 
+def whole(text):
+    """A message of the kernel can cut a line of the program in two."""
+    return re.sub(r"(?<=[^\n\r])\[\d{4,}\] [^\n]*\n", "", text)
+
+
 def main():
     cli = parser()
     cli.add_argument("--host", type=Path, required=True, help="mxe-host executable")
@@ -153,13 +158,13 @@ def main():
     for n, (command, wanted) in enumerate(checks):
         text = out.partition(f"MXE-BEGIN {n}\n")[2].partition(f"MXE-END {n}\n")[0]
         # Kernel messages share the serial port and start with a time stamp.
-        lines = [line.strip() for line in text.splitlines() if not re.match(r"\s*(\[(\d+\] |cursor-hb)|GPU-|MGMT-)", line)]
+        lines = [line.strip() for line in whole(text).splitlines() if not re.match(r"\s*(\[(\d+\] |cursor-hb)|GPU-|MGMT-)", line)]
         good = wanted in lines
         print("PASS" if good else "FAIL", command, "" if good else lines[-6:], flush=True)
         if not good:
             failures.append(command)
     for command, text in native.items():
-        lines = [line.strip() for line in text.splitlines()]
+        lines = [line.strip() for line in whole(text).splitlines()]
         found = [line for line in lines if re.search(r"\d+ failures$", line) or line.startswith(("FAIL", "mxe:"))]
         good = command.startswith("chmod") or any(re.search(r"\d checks, 0 failures$", line) for line in lines)
         print("PASS" if good else "FAIL", command, found, flush=True)
