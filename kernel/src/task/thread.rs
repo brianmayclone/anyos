@@ -314,6 +314,8 @@ pub struct Thread {
     pub linux_retired_ticks: u64,
     /// The part of `linux_retired_ticks` spent in user mode.
     pub linux_retired_user: u64,
+    /// CPU ticks and their user part of the children a Linux process waited for.
+    pub linux_children_ticks: (u64, u64),
     /// Reaped PE32+ workers' kernel and user samples, held by their leader.
     #[cfg(target_arch = "x86_64")]
     pub windows_retired_ticks: (u64, u64),
@@ -621,6 +623,7 @@ impl Thread {
             kernel_ticks: 0,
             linux_retired_ticks: 0,
             linux_retired_user: 0,
+            linux_children_ticks: (0, 0),
             #[cfg(target_arch = "x86_64")]
             windows_retired_ticks: (0, 0),
             fpu_state: FxState::new_default(),

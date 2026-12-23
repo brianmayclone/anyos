@@ -777,6 +777,17 @@ pub(crate) fn linux_owns_fds(tid: u32) -> bool {
     pd.is_some() && pd == sched.threads[target].page_directory
 }
 
+/// CPU ticks and their user part of the children the calling process waited for.
+pub(crate) fn linux_children_cpu_ticks() -> (u64, u64) {
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return (0, 0) };
+    let Some(me) = sched.current_idx(get_cpu_id()) else { return (0, 0) };
+    let pd = sched.threads[me].page_directory;
+    sched.threads.iter()
+        .find(|t| pd.is_some() && t.page_directory == pd && !t.pd_shared)
+        .map_or((0, 0), |t| t.linux_children_ticks)
+}
+
 /// CLOCK_THREAD_CPUTIME_ID and CLOCK_PROCESS_CPUTIME_ID use scheduler
 /// accounting. Sleeping or waiting for I/O must not advance these clocks.
 /// `user` leaves out the time in the kernel.

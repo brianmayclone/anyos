@@ -38,10 +38,13 @@ pub(super) fn set(pid: i32, policy: Option<i32>, param: u64) -> u64 {
         return linux_err(EFAULT);
     };
     let priority = i32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    let tid = match target(pid) {
-        Ok(tid) => tid,
-        Err(errno) => return linux_err(errno),
-    };
+    match target(pid) {
+        Ok(tid) => set_policy(tid, policy, priority),
+        Err(errno) => linux_err(errno),
+    }
+}
+
+fn set_policy(tid: u32, policy: Option<i32>, priority: i32) -> u64 {
     let op = match policy {
         Some(OTHER | BATCH) if priority == 0 => LinuxSchedule::SetBatch(policy == Some(BATCH)),
         None if priority == 0 => LinuxSchedule::SetParameters,
@@ -103,4 +106,46 @@ pub(super) fn getattr(pid: i32, ptr: u64, size: u32, flags: u32) -> u64 {
         return linux_err(EFAULT);
     }
     0
+}
+
+/// GLib passes on the values of `getattr` to the threads it creates.
+pub(super) fn setattr(pid: i32, ptr: u64, flags: u32) -> u64 {
+    const RESET_ON_FORK: u64 = 1;
+    const KEEP_POLICY: u64 = 8;
+    const KEEP_PARAMS: u64 = 0x10;
+    const E2BIG: i32 = 7;
+    if ptr == 0 || pid < 0 || flags != 0 {
+        return linux_err(EINVAL);
+    }
+    let Some(size) = handlers::helpers::copy_user_bytes(ptr, 4, 4) else { return linux_err(EFAULT) };
+    let size = match u32::from_ne_bytes(size[..4].try_into().unwrap()) {
+        0 => 48,
+        size => size,
+    };
+    if !(48..=4096).contains(&size) {
+        return linux_err(E2BIG);
+    }
+    let Some(attr) = handlers::helpers::copy_user_bytes(ptr, size as usize, 4096) else { return linux_err(EFAULT) };
+    if attr.iter().skip(56).any(|&byte| byte != 0) {
+        return linux_err(E2BIG);
+    }
+    let word = |at: usize| u32::from_ne_bytes(attr[at..at + 4].try_into().unwrap());
+    let options = u64::from(word(8)) | u64::from(word(12)) << 32;
+    // The policies here are all inherited. Utilization clamps do not exist.
+    if options & !(RESET_ON_FORK | KEEP_POLICY | KEEP_PARAMS) != 0 {
+        return linux_err(if options & !0x7f != 0 { EINVAL } else { EOPNOTSUPP });
+    }
+    let (tid, (current, nice)) = match (target(pid), attributes(pid)) {
+        (Ok(tid), Ok(value)) => (tid, value),
+        (Err(errno), _) => return linux_err(errno),
+        (_, Err(error)) => return error,
+    };
+    let policy = if options & KEEP_POLICY != 0 { current as i32 } else { word(4) as i32 };
+    let keep = options & KEEP_PARAMS != 0;
+    let result = set_policy(tid, Some(policy), if keep { 0 } else { word(20) as i32 });
+    let wanted = (word(16) as i32).clamp(-20, 19);
+    if result == 0 && !keep && wanted != nice {
+        return linux_setpriority(0, pid, wanted);
+    }
+    result
 }

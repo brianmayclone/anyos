@@ -832,12 +832,14 @@ pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) 
     };
     let keep = opts & WNOWAIT != 0;
     let mut info = [0u8; 128];
+    let mut used = (0, 0);
     let changes = scheduler::LinuxChanges::from_options(opts, opts & WEXITED != 0);
     let (reason, pid, uid, value) = match scheduler::linux_wait_child(target, changes, opts & WNOHANG != 0, keep) {
         LinuxChildStatus::Missing => return linux_err(ECHILD),
         LinuxChildStatus::Interrupted => return linux_err(ERESTARTSYS),
         LinuxChildStatus::Running => (0, 0, 0, 0),
-        LinuxChildStatus::Exited { pid, uid, code } => {
+        LinuxChildStatus::Exited { pid, uid, code, ticks } => {
+            used = ticks;
             let (reason, value) = scheduler::linux_exit_info(code);
             (reason, pid, uid, value)
         }
@@ -852,7 +854,7 @@ pub(super) fn linux_waitid(kind: u64, id: u64, ptr: u64, opts: u64, usage: u64) 
         }
     }
     if !handlers::helpers::copy_to_user_bytes(ptr, &info, 128)
-        || (usage != 0 && !handlers::helpers::copy_to_user_bytes(usage, &[0; 144][..usage_size as usize], 144))
+        || (usage != 0 && !put_rusage(usage, used))
     {
         return linux_err(EFAULT);
     }
@@ -903,6 +905,7 @@ pub(super) fn linux_wait4(
 
     let wnohang = (options & WNOHANG) != 0;
     let changes = crate::task::scheduler::LinuxChanges::from_options(options, true);
+    let mut used = (0, 0);
     let (child_tid, code, status_value) = match linux_wait_child(target, changes, wnohang, false) {
         LinuxChildStatus::Missing => {
             if log_wait4 {
@@ -913,7 +916,10 @@ pub(super) fn linux_wait4(
         }
         LinuxChildStatus::Interrupted => return linux_err(ERESTARTSYS),
         LinuxChildStatus::Running => return 0,
-        LinuxChildStatus::Exited { pid, code, .. } => (pid, code, linux_wait_status(code)),
+        LinuxChildStatus::Exited { pid, code, ticks, .. } => {
+            used = ticks;
+            (pid, code, linux_wait_status(code))
+        }
         LinuxChildStatus::Job { pid, event, .. } => (pid, event, linux_job_status(event)),
     };
 
@@ -922,10 +928,8 @@ pub(super) fn linux_wait4(
             write_u32(status_ptr, 0, status_value);
         }
     }
-    if rusage_ptr != 0 {
-        unsafe {
-            core::ptr::write_bytes(rusage_ptr as *mut u8, 0, 144);
-        }
+    if rusage_ptr != 0 && !put_rusage(rusage_ptr, used) {
+        return linux_err(EFAULT);
     }
     crate::serial_verbose_println!(
         "lxe linux wait4: ok tid={} child={} code={} status_ptr={:#x} status={:#x} ret={:#x} hw_fs={:#x}",
@@ -1296,26 +1300,53 @@ pub(super) fn linux_setpriority(which: u64, who: i32, prio: i32) -> u64 {
     0
 }
 
-pub(super) fn linux_getrusage(_who: u64, usage_ptr: u64) -> u64 {
-    if usage_ptr == 0 {
-        return linux_err(EFAULT);
+/// CPU ticks and their user part, for the calling process or thread.
+fn own_ticks(thread_only: bool) -> (u64, u64) {
+    use crate::task::scheduler::{current_tid, linux_task_cpu_ticks};
+    let ticks = |user| linux_task_cpu_ticks(current_tid(), thread_only, user).unwrap_or(0);
+    let user = ticks(true);
+    (ticks(false).max(user), user)
+}
+
+/// Write a struct rusage for these CPU ticks and their user part. The kernel
+/// counts nothing else, these fields are 0.
+pub(super) fn put_rusage(ptr: u64, (total, user): (u64, u64)) -> bool {
+    let hz = crate::arch::hal::timer_frequency_hz().max(1);
+    let mut bytes = [0u8; 144];
+    let (word, size) = if compat32() { (4, 72) } else { (8, 144) };
+    for (at, ticks) in [(0, user), (2, total.saturating_sub(user))] {
+        for (at, value) in [(at, ticks / hz), (at + 1, ticks % hz * 1_000_000 / hz)] {
+            bytes[at * word..][..word].copy_from_slice(&value.to_le_bytes()[..word]);
+        }
     }
-    unsafe {
-        core::ptr::write_bytes(usage_ptr as *mut u8, 0, 144);
-    }
-    0
+    handlers::helpers::copy_to_user_bytes(ptr, &bytes[..size], 144)
+}
+
+pub(super) fn linux_getrusage(who: i32, usage_ptr: u64) -> u64 {
+    let ticks = match who {
+        0 | 1 => own_ticks(who == 1), // RUSAGE_SELF, RUSAGE_THREAD
+        -1 => crate::task::scheduler::linux_children_cpu_ticks(),
+        _ => return linux_err(EINVAL),
+    };
+    if usage_ptr == 0 || !put_rusage(usage_ptr, ticks) { linux_err(EFAULT) } else { 0 }
 }
 
 pub(super) fn linux_times(tms_ptr: u64) -> u64 {
+    // Programs divide by sysconf(_SC_CLK_TCK), which is 100.
+    let hz = crate::arch::hal::timer_frequency_hz().max(1);
+    let clock = |ticks: u64| ticks * 100 / hz;
     if tms_ptr != 0 {
-        if !handlers::helpers::is_user_range_accessible(tms_ptr, 32) {
+        let word = if compat32() { 4 } else { 8 };
+        let (own, children) = (own_ticks(false), crate::task::scheduler::linux_children_cpu_ticks());
+        let mut bytes = [0u8; 32];
+        for (at, ticks) in [own.1, own.0 - own.1, children.1, children.0.saturating_sub(children.1)].into_iter().enumerate() {
+            bytes[at * word..][..word].copy_from_slice(&clock(ticks).to_le_bytes()[..word]);
+        }
+        if !handlers::helpers::copy_to_user_bytes(tms_ptr, &bytes[..4 * word], 32) {
             return linux_err(EFAULT);
         }
-        unsafe {
-            core::ptr::write_bytes(tms_ptr as *mut u8, 0, 32);
-        }
     }
-    crate::arch::hal::timer_current_ticks() as u64
+    clock(crate::arch::hal::timer_current_ticks64())
 }
 
 /// The kernel of Debian bookworm, whose programs LXE runs. Chromium for example

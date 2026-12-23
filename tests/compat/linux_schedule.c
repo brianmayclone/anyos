@@ -12,9 +12,9 @@ extern void _exit(int) __attribute__((noreturn));
 extern void exit(int) __attribute__((noreturn));
 
 #ifdef __i386__
-enum { setparam = 154, getparam, setpolicy, getpolicy, max_nr = 159, min_nr, gettid_nr = 224, getattr_nr = 352 };
+enum { setparam = 154, getparam, setpolicy, getpolicy, max_nr = 159, min_nr, gettid_nr = 224, setattr_nr = 351, getattr_nr = 352 };
 #else
-enum { setparam = 142, getparam, setpolicy, getpolicy, max_nr, min_nr, gettid_nr = 186, getattr_nr = 315 };
+enum { setparam = 142, getparam, setpolicy, getpolicy, max_nr, min_nr, gettid_nr = 186, setattr_nr = 314, getattr_nr = 315 };
 #endif
 
 enum { OTHER = 0, FIFO = 1, BATCH = 3 };
@@ -36,6 +36,24 @@ static int attributes(int pid, unsigned policy, unsigned size) {
     if (size == 48)
         return a.minimum == 7 && a.maximum == 7;
     return !a.minimum && a.maximum == 1024;
+}
+
+// Passing on the own attributes has to work, as GLib does it for each thread.
+static int set_attributes(int pid) {
+    unsigned a[16] = {0}, b[16] = {0};
+    if (syscall(getattr_nr, pid, a, 56, 0)) return 0;
+    a[14] = 0;
+    if (syscall(setattr_nr, pid, a, 0)) return 0;
+    a[1] = BATCH; a[4] = 5;
+    if (syscall(setattr_nr, 0, a, 0) || syscall(getattr_nr, 0, b, 56, 0) || b[1] != BATCH || b[4] != 5) return 0;
+    a[1] = FIFO; a[5] = 1;
+    if (!FAILS(syscall(setattr_nr, 0, a, 0), 1)) return 0;
+    a[0] = 64; a[1] = OTHER; a[5] = 0; a[14] = 1;
+    if (!FAILS(syscall(setattr_nr, 0, a, 0), 7)) return 0;
+    a[0] = 56;
+    return FAILS(syscall(setattr_nr, 0, a, 1), 22) && FAILS(syscall(setattr_nr, 0, (void *)-1, 0), 14)
+        && FAILS(syscall(setattr_nr, 0x7fffffff, a, 0), 3) && !syscall(setattr_nr, 0, a, 0)
+        && syscall(getpolicy, 0) == OTHER;
 }
 
 static void *worker(void *token) {
@@ -96,6 +114,11 @@ static int check(void) {
         syscall(getpolicy, 0) != BATCH || syscall(setpolicy, pid, OTHER, &zero) ||
         syscall(getpolicy, pid) != OTHER || !attributes(pid, OTHER, 56))
         return 5;
+    child = fork();
+    if (!child)
+        _exit(!set_attributes(getpid()));
+    if (child < 0 || waitpid(child, &status, 0) != child || status)
+        return 7;
     puts("LXE_SCHEDULE_OK");
     return 0;
 }

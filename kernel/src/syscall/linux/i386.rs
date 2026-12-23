@@ -288,6 +288,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         331 => LINUX_SYS_PIPE2,
         340 => LINUX_SYS_PRLIMIT64,
         345 => LINUX_SYS_SENDMMSG,
+        351 => LINUX_SYS_SCHED_SETATTR,
         352 => LINUX_SYS_SCHED_GETATTR,
         353 => LINUX_SYS_RENAMEAT2,
         354 => LINUX_SYS_SECCOMP,
@@ -381,8 +382,6 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
 }
 
 // waitpid and wait4 share the same child selection and reaping rules.
-// The i386 rusage has 18 four-byte fields. As with waitid, accounting
-// fields unavailable from the scheduler remain zero.
 fn waitpid(pid: i32, status: u64, options: u64, usage: u64) -> u64 {
     use scheduler::LinuxChildStatus;
     const WNOHANG: u64 = 1;
@@ -398,18 +397,22 @@ fn waitpid(pid: i32, status: u64, options: u64, usage: u64) -> u64 {
         return linux_err(ECHILD);
     };
     let changes = scheduler::LinuxChanges::from_options(options, true);
+    let mut used = (0, 0);
     let (pid, value) = match scheduler::linux_wait_child(target, changes, options & WNOHANG != 0, false) {
         LinuxChildStatus::Missing => return linux_err(ECHILD),
         LinuxChildStatus::Interrupted => return linux_err(ERESTARTSYS),
         LinuxChildStatus::Running => return 0,
-        LinuxChildStatus::Exited { pid, code, .. } => (pid, linux_wait_status(code)),
+        LinuxChildStatus::Exited { pid, code, ticks, .. } => {
+            used = ticks;
+            (pid, linux_wait_status(code))
+        }
         LinuxChildStatus::Job { pid, event, .. } => (pid, linux_job_status(event)),
     };
     if status != 0 {
         unsafe { write_u32(status, 0, value) };
     }
-    if usage != 0 {
-        unsafe { core::ptr::write_bytes(usage as *mut u8, 0, 72) };
+    if usage != 0 && !put_rusage(usage, used) {
+        return linux_err(EFAULT);
     }
     pid as u64
 }

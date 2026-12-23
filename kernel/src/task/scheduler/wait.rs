@@ -184,7 +184,8 @@ pub(crate) enum LinuxChildStatus {
     Running,
     /// A signal has to be handled first. The call may be restarted after it.
     Interrupted,
-    Exited { pid: u32, uid: u32, code: u32 },
+    /// `ticks`: CPU time of the child and of its own children, and the user part.
+    Exited { pid: u32, uid: u32, code: u32, ticks: (u64, u64) },
     /// Stopped by this signal, or LINUX_CONTINUED
     Job { pid: u32, uid: u32, event: u32 },
 }
@@ -297,10 +298,20 @@ pub(crate) fn linux_wait_child(
                     let uid = sched.threads[me]
                         .linux_identity
                         .shown(true, t.linux_real_uid);
+                    let child = &sched.threads[i];
+                    let ticks = (
+                        child.cpu_ticks as u64 + child.linux_retired_ticks + child.linux_children_ticks.0,
+                        child.user_ticks() + child.linux_retired_user + child.linux_children_ticks.1,
+                    );
                     if !keep {
                         consume_exit_status(&mut sched.threads[i]);
+                        let leader = sched.threads.iter()
+                            .position(|t| pd.is_some() && t.page_directory == pd && !t.pd_shared)
+                            .unwrap_or(me);
+                        let sum = &mut sched.threads[leader].linux_children_ticks;
+                        *sum = (sum.0 + ticks.0, sum.1 + ticks.1);
                     }
-                    return Exited { pid, uid, code };
+                    return Exited { pid, uid, code, ticks };
                 }
                 if changes.include(t.linux_job_event) {
                     let (pid, event) = (t.tid, t.linux_job_event);
