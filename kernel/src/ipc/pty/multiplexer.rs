@@ -68,6 +68,9 @@ pub(super) struct State {
     // Unix98 packet mode belongs to the master, including all its copies.
     packet: bool,
     control: u8,
+    /// Successful transfers of both ends, for edge-triggered pollers.
+    writes: u64,
+    reads: u32,
     // Native session and foreground process group IDs. The master owns
     // the lifetime of the controlling terminal, independent of slave fds.
     controlling: Option<(u32, u32)>,
@@ -169,6 +172,8 @@ impl Endpoint {
                 eof: false,
                 packet: false,
                 control: 0,
+                writes: 0,
+                reads: 0,
                 controlling: None,
             }),
         });
@@ -357,6 +362,14 @@ impl Endpoint {
         }
     }
 
+    /// Values that change with every write and every read. Read them before
+    /// the status itself.
+    pub(crate) fn sequence(self) -> (u64, u32) {
+        let ptys = PTYS.lock();
+        let state = ptys.iter().find(|p| p.id == self.id).and_then(|p| p.dynamic.as_ref());
+        state.map_or((0, 0), |s| (s.writes, s.reads))
+    }
+
     pub(crate) fn read(self, buf: &mut [u8]) -> Result<usize, Error> {
         let mut ptys = PTYS.lock();
         let p = ptys
@@ -386,11 +399,13 @@ impl Endpoint {
                 buf[0] = 0;
             }
             let n = s.output.len().min(buf.len() - prefix);
+            s.reads = s.reads.wrapping_add(1);
             for b in &mut buf[prefix..prefix + n] {
                 *b = s.output.pop_front().unwrap();
             }
             Ok(prefix + n)
         } else if !p.read_buf.is_empty() {
+            s.reads = s.reads.wrapping_add(1);
             let n = if p.termios.lflag & ICANON != 0 {
                 p.read_buf
                     .iter()
@@ -461,6 +476,9 @@ impl Endpoint {
         if n == 0 {
             Err(Error::WouldBlock)
         } else {
+            if let Some(s) = p.dynamic.as_mut() {
+                s.writes += 1;
+            }
             Ok(n)
         }
     }

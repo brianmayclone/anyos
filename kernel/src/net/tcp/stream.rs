@@ -53,6 +53,8 @@ pub(crate) struct Stream {
     last_probe: u32,
     probes: u32,
     timeout_pending: bool,
+    /// Writes that found too little room, for edge-triggered pollers.
+    refused: u32,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -103,6 +105,19 @@ pub(crate) fn configure(id: u32, key: u64, options: Options) -> bool {
     true
 }
 
+/// Values that change with new input and with the end of a full send buffer.
+/// An edge-triggered poller sees by them that a buffer was drained and filled
+/// again between two waits. Read them before the readiness itself.
+pub(crate) fn sequence(id: u32) -> (u64, u32) {
+    let stack = &*namespace::current();
+    let connections = stack.tcp.lock();
+    connections
+        .as_ref()
+        .and_then(|v| v.get(id as usize))
+        .and_then(Option::as_ref)
+        .map_or((0, 0), |t| (t.rcv_nxt as u64 | (t.fin_received as u64) << 32, t.stream.refused))
+}
+
 pub(crate) fn writable(id: u32, key: u64) -> Result<bool, SendError> {
     let stack = &*namespace::current();
     let connections = stack.tcp.lock();
@@ -135,6 +150,9 @@ pub(crate) fn write(id: u32, key: u64, data: &[u8], wait_ticks: u32) -> Result<u
             let n = data
                 .len()
                 .min((t.stream.options.send_capacity as usize).saturating_sub(t.send_buf.len()));
+            if n < data.len() {
+                t.stream.refused = t.stream.refused.wrapping_add(1);
+            }
             if n > 0 {
                 t.send_buf.try_reserve(n).map_err(|_| SendError::NoMemory)?;
                 if t.send_buf.is_empty() {

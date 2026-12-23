@@ -701,6 +701,11 @@ fn udp4_destination(id: u32, name: u64, namelen: u64) -> Result<(Ipv4Addr, u16),
     }
 }
 
+/// Unlike other user data, a datagram may be empty.
+fn datagram_bytes(ptr: u64, len: usize, max: usize) -> Option<Vec<u8>> {
+    if len == 0 { Some(Vec::new()) } else { handlers::helpers::copy_user_bytes(ptr, len, max) }
+}
+
 pub(super) fn linux_sendto(
     fd: u32,
     buf_ptr: u64,
@@ -759,9 +764,7 @@ pub(super) fn linux_sendto(
                 Ok(port) => port,
                 Err(errno) => return linux_err(errno),
             };
-            let data = match handlers::helpers::copy_user_bytes(
-                buf_ptr, len as usize, ipv4_errors::MAX_PAYLOAD,
-            ) {
+            let data = match datagram_bytes(buf_ptr, len as usize, ipv4_errors::MAX_PAYLOAD) {
                 Some(data) => data,
                 None => return linux_err(EFAULT),
             };
@@ -794,7 +797,7 @@ pub(super) fn linux_sendto(
                 Err(errno) => return linux_err(errno),
             };
             let copy_len = (len as usize).min(1452);
-            let data = match handlers::helpers::copy_user_bytes(buf_ptr, copy_len, 1452) {
+            let data = match datagram_bytes(buf_ptr, copy_len, 1452) {
                 Some(data) => data,
                 None => return linux_err(EFAULT),
             };
@@ -1783,6 +1786,7 @@ pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
         LinuxSocketState::TcpConnectFailed { .. } => (events & POLLOUT) | POLLERR,
         LinuxSocketState::TcpConnected { tcp_id, .. }
         | LinuxSocketState::TcpConnectedV6 { tcp_id, .. } => {
+            let (input, output) = stream::sequence(tcp_id);
             let mut revents = 0;
             if events & POLLOUT != 0 {
                 match stream::writable(tcp_id, entry.stream_key) {
@@ -1799,20 +1803,18 @@ pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
                     _ => {}
                 }
             }
-            revents
+            return (revents, input, output);
         }
         LinuxSocketState::Udp { local_port, .. } | LinuxSocketState::UdpV6 { local_port, .. } => {
             let mut revents = if entry.errors.pending() { POLLERR } else { 0 };
             if events & POLLOUT != 0 {
                 revents |= POLLOUT;
             }
-            if events & POLLIN != 0
-                && local_port != 0
-                && crate::net::udp::recv_available(local_port) > 0
-            {
-                revents |= POLLIN;
+            let (readable, arrivals) = crate::net::udp::readiness(local_port);
+            if readable && local_port != 0 {
+                revents |= events & POLLIN;
             }
-            revents
+            return (revents, arrivals, 0);
         }
         LinuxSocketState::TcpListener { listener_id, .. } => {
             let v6 = entry.kind == LinuxSocketKind::Inet6Stream;

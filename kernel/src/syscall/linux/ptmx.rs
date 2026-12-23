@@ -379,7 +379,7 @@ pub(super) fn ioctl(fd: u32, req: u64, arg: u64) -> Option<u64> {
             };
             return (!handlers::helpers::is_user_range_writable(arg, n)).then(|| linux_err(EFAULT));
         }
-        0x5402..=0x5404 | 0x5414 if arg == 0 => return Some(linux_err(EFAULT)),
+        0x5402..=0x5404 | 0x402c542b..=0x402c542d | 0x5414 if arg == 0 => return Some(linux_err(EFAULT)),
         _ => return None,
     };
     Some(

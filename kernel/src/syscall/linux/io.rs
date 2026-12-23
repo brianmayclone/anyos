@@ -1432,7 +1432,10 @@ pub(super) fn fd_readiness(kind: crate::fs::fd_table::FdKind, events: i16) -> (i
         crate::fs::fd_table::FdKind::LinuxSocket { socket_id } => {
             return socket::socket_readiness(socket_id, events);
         }
-        crate::fs::fd_table::FdKind::UnixPty { end } => ptmx::poll(end, events),
+        crate::fs::fd_table::FdKind::UnixPty { end } => {
+            let (writes, reads) = end.sequence();
+            return (ptmx::poll(end, events), writes, reads);
+        }
         crate::fs::fd_table::FdKind::LinuxPath { .. } => 0x20, // POLLNVAL
         crate::fs::fd_table::FdKind::LinuxEvent { id } => event::poll(id, events),
         crate::fs::fd_table::FdKind::PipeRead { pipe_id } => {
@@ -1562,6 +1565,9 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
     const TCSETSW: u64 = 0x5403;
     const TCSETSF: u64 = 0x5404;
     const TCGETS2: u64 = 0x802c542a;
+    // The C library uses these since glibc 2.42. Speeds have no effect here.
+    const TCSETS2: u64 = 0x402c542b;
+    const TCSETSF2: u64 = 0x402c542d;
     const TIOCGPGRP: u64 = 0x540F;
     const TIOCSPGRP: u64 = 0x5410;
     const TIOCGWINSZ: u64 = 0x5413;
@@ -1608,11 +1614,11 @@ pub(super) fn linux_ioctl(fd: u32, request: u64, arg: u64) -> u64 {
             crate::serial_verbose_println!("lxe linux ioctl: TCGETS2 fd={} -> ok", fd);
             0
         }
-        TCSETS | TCSETSW | TCSETSF => {
+        TCSETS | TCSETSW | TCSETSF | TCSETS2..=TCSETSF2 => {
             if !linux_fd_is_tty(fd) {
                 return linux_err(EBADF);
             }
-            if arg != 0 && !handlers::helpers::is_user_range_accessible(arg, 36) {
+            if arg != 0 && !handlers::helpers::is_user_range_accessible(arg, if request >= TCSETS2 { 44 } else { 36 }) {
                 return linux_err(EFAULT);
             }
             if arg != 0 {

@@ -27,6 +27,8 @@ pub struct UdpDatagram {
 /// Per-port configuration and receive queue.
 pub(super) struct PortConfig {
     queue: VecDeque<UdpDatagram>,
+    /// Datagrams queued so far, for edge-triggered pollers.
+    arrivals: u64,
     broadcast: bool,
     timeout_ms: u32,
     owner_tid: u32,
@@ -36,6 +38,7 @@ impl PortConfig {
     fn new(tid: u32) -> Self {
         PortConfig {
             queue: VecDeque::new(),
+            arrivals: 0,
             broadcast: false,
             timeout_ms: 0,
             owner_tid: tid,
@@ -240,6 +243,16 @@ pub fn recv(port: u16) -> Option<UdpDatagram> {
     None
 }
 
+/// Whether a datagram is queued, even an empty one, and how many ever were.
+pub fn readiness(port: u16) -> (bool, u64) {
+    let stack = &*namespace::current();
+    let ports = stack.udp.lock();
+    ports
+        .as_ref()
+        .and_then(|map| map.get(&port))
+        .map_or((false, 0), |cfg| (!cfg.queue.is_empty(), cfg.arrivals))
+}
+
 /// Return the number of bytes in the first queued datagram for a bound port.
 pub fn recv_available(port: u16) -> u32 {
     let stack = &*namespace::current();
@@ -304,6 +317,7 @@ pub fn handle_udp(stack: &NetworkNamespace, pkt: &Ipv4Packet<'_>) {
     if let Some(map) = ports.as_mut() {
         if let Some(cfg) = map.get_mut(&dst_port) {
             if cfg.queue.len() < MAX_QUEUE_LEN {
+                cfg.arrivals += 1;
                 cfg.queue.push_back(UdpDatagram {
                     interface: 0,
                     src_ip: IpAddr::V4(pkt.src),
@@ -401,6 +415,7 @@ pub fn handle_udp_v6(stack: &NetworkNamespace, pkt: &super::ipv6::Ipv6Packet<'_>
     if let Some(map) = ports.as_mut() {
         if let Some(cfg) = map.get_mut(&dst_port) {
             if cfg.queue.len() < MAX_QUEUE_LEN {
+                cfg.arrivals += 1;
                 cfg.queue.push_back(UdpDatagram {
                     interface: pkt.interface,
                     src_ip: IpAddr::V6(pkt.src),
