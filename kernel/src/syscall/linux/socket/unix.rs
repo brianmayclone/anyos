@@ -380,6 +380,25 @@ pub(in crate::syscall::linux) fn node(path: &str) -> Option<Arc<SocketNode>> {
         .map(|b| b.node.clone())
 }
 
+/// Names of the sockets directly in a directory, with their inodes. They
+/// have no entry in the backing filesystem.
+pub(in crate::syscall::linux) fn children(path: &str) -> Vec<(String, u32)> {
+    let Some(Address::Name(parent, volume)) = Address::lookup(path) else { return Vec::new() };
+    let Ok(parent) = core::str::from_utf8(&parent) else { return Vec::new() };
+    let parent = parent.trim_end_matches('/');
+    let mut names: Vec<(String, u32)> = BINDINGS.lock().iter().filter_map(|b| {
+        let Some(Address::Name(name, dev)) = &b.address else { return None };
+        if *dev != volume { return None; }
+        let name = core::str::from_utf8(name).ok()?.strip_prefix(parent)?.strip_prefix('/')?;
+        if name.is_empty() || name.contains('/') { return None; }
+        Some((String::from(name), b.node.token))
+    }).collect();
+    // Bindings move when another one ends. A listing in several parts
+    // counts entries, so their order has to stay.
+    names.sort_unstable_by_key(|n| n.1);
+    names
+}
+
 pub(in crate::syscall::linux) fn metadata(path: &str) -> Option<(u32, u32, u32, u32)> {
     node(path).map(|socket| socket.metadata())
 }

@@ -57,7 +57,8 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
                 "linux_exec_shared", "linux_crash_wait", "linux_foreground", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
                 "linux_wait_signal", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge",
-                "linux_blocking_socket", "linux_dual_stack", "linux_hard_link"):
+                "linux_blocking_socket", "linux_dual_stack", "linux_hard_link",
+                "linux_socket_names"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
     subprocess.run(["cc", "-m32", "-static", "-O2", "-nostdlib", "-ffreestanding", "-fno-pie", "-no-pie",
                     "-fno-stack-protector", HERE / "linux_wait_signal32.c", "-o", opt / "linux_wait_signal32"], check=True)
@@ -530,6 +531,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     check(b"libs found in cache" in out and b"libc.so.6" in out, "ld.so.cache")
                     out = guest.command("lxe run /bin/bash /opt/check.sh", 300)
                     check(b"LXE_OK" in out and b"exited with status" not in out, "Linux commands")
+                    if b"NO_COMPILER" in out:
+                        print("C compiler not checked: the base system has none", flush=True)
                 guest.linux_status()
                 check(b"EVENTS_OK" in guest.command("lxe run /opt/events"), "epoll/eventfd")
                 check(b"EXIT_GROUP_OK rounds=64" in guest.command("lxe run /opt/exitgroup", 240),
@@ -598,6 +601,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     check(b"linux_hard_link: PASS" in guest.command("lxe run /opt/linux_hard_link " + mode),
                           "hard links: " + mode)
                 guest.command("sync")
+                check(b"linux_socket_names: PASS" in guest.command("lxe run /opt/linux_socket_names"),
+                      "bound sockets in directory listings")
                 check(b"exited with status 32" in guest.command("lxe run /opt/linux_wait_signal32", expected_status=32),
                       "signals during waitpid on i386")
                 errors = guest_diagnostics(data)

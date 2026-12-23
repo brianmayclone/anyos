@@ -1897,7 +1897,8 @@ pub(super) fn linux_getdents64(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
     let mut written = 0usize;
     let mut next_index = start;
     let pipes = fifo::children(&path);
-    for (idx, (name, dtype, ino)) in directory_entries(&entries, &pipes).enumerate().skip(start) {
+    let sockets = socket::unix::children(&path);
+    for (idx, (name, dtype, ino)) in directory_entries(&entries, &pipes, &sockets).enumerate().skip(start) {
         let reclen = align_up(19 + name.len() + 1, 8);
         if written + reclen > count as usize {
             break;
@@ -1968,7 +1969,8 @@ pub(super) fn linux_getdents(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
     let mut written = 0usize;
     let mut next_index = start;
     let pipes = fifo::children(&path);
-    for (idx, (name, dtype, ino)) in directory_entries(&entries, &pipes).enumerate().skip(start) {
+    let sockets = socket::unix::children(&path);
+    for (idx, (name, dtype, ino)) in directory_entries(&entries, &pipes, &sockets).enumerate().skip(start) {
         let reclen = align_up(18 + name.len() + 2, 8);
         if written + reclen > count as usize {
             break;
@@ -2001,6 +2003,7 @@ pub(super) fn linux_getdents(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
 fn directory_entries<'a>(
     entries: &'a [crate::fs::file::DirEntry],
     pipes: &'a [(String, u32)],
+    sockets: &'a [(String, u32)],
 ) -> impl Iterator<Item = (&'a str, u8, Option<u64>)> {
     // Some native filesystems omit dot entries, while others store them.
     // Normalize before applying the shared getdents/getdents64 offset.
@@ -2009,6 +2012,7 @@ fn directory_entries<'a>(
             .filter(|e| !matches!(e.name.as_str(), "." | ".."))
             .map(|e| (e.name.as_str(), linux_dir_type(e), None)))
         .chain(pipes.iter().map(|(name, ino)| (name.as_str(), 1, Some(*ino as u64)))) // DT_FIFO
+        .chain(sockets.iter().map(|(name, ino)| (name.as_str(), 12, Some(*ino as u64)))) // DT_SOCK
 }
 
 fn linux_dirent_inode(parent: &str, name: &str) -> u64 {

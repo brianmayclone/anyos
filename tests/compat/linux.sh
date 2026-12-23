@@ -7,13 +7,19 @@ test -L /lib/x86_64-linux-gnu/libz.so.1
 uname -a
 id
 apt --version
-make --version
-gcc --version
-cc --version
 cd /tmp
-echo 'int main(void) { return 0; }' > compat.c
-gcc -c compat.c -o compat.o
-test -s compat.o
+# Only the offline base brings a compiler. Debian's kernel headers cannot be
+# installed later on a file system that ignores case, see docs/lxe/cli.md.
+if command -v gcc; then
+    make --version
+    gcc --version
+    cc --version
+    echo 'int main(void) { return 0; }' > compat.c
+    gcc -c compat.c -o compat.o
+    test -s compat.o
+else
+    echo NO_COMPILER
+fi
 printf 'alpha\nbeta\n' > compat.txt
 tar -czf compat.tar.gz compat.txt
 rm compat.txt
