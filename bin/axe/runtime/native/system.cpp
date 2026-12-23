@@ -4,7 +4,6 @@
 // system libraries, whose calls resolve here first.
 #include <errno.h>
 #include <fcntl.h>
-#include <linux/android/binder.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -121,88 +120,6 @@ EXPORT bool __system_property_wait(const prop_info *, uint32_t old, uint32_t *se
   nanosleep(timeout ? timeout : &t, nullptr);
   if (serial) *serial = old;
   return !timeout;
-}
-
-// A Binder endpoint without other processes. The service manager answers
-// pings and reports every service as absent. All other targets are dead.
-static int binder = -1;
-#define __openat(d, p, f, m) syscall(__NR_openat, d, p, f, m)
-
-static bool is_binder(const char *path) {
-  return path && (!strcmp(path, "/dev/binder") || !strcmp(path, "/dev/hwbinder") || !strcmp(path, "/dev/vndbinder"));
-}
-static int open_binder() {
-  int fd = syscall(__NR_memfd_create, "binder", 1);
-  if (fd >= 0) ftruncate(fd, 2 << 20);
-  return binder = fd;
-}
-EXPORT int open(const char *path, int flags, ...) {
-  mode_t mode = 0;
-  if (flags & (O_CREAT | O_TMPFILE)) { va_list a; va_start(a, flags); mode = va_arg(a, int); va_end(a); }
-  if (is_binder(path)) return open_binder();
-  return __openat(AT_FDCWD, path, flags, mode);
-}
-EXPORT int __open_2(const char *path, int flags) {
-  if (is_binder(path)) return open_binder();
-  return __openat(AT_FDCWD, path, flags, 0);
-}
-
-static int transact(binder_write_read *b) {
-  static const struct __attribute__((packed)) { int32_t status; flat_binder_object object; int32_t stability; } none = {
-      0, {{BINDER_TYPE_BINDER}, 0, {0}, 0}, 0};
-  auto *in = (const uint8_t *)b->write_buffer + b->write_consumed;
-  auto *end = (const uint8_t *)b->write_buffer + b->write_size;
-  static thread_local uint8_t pending[256];
-  static thread_local size_t queued;
-  while (in + 4 <= end) {
-    uint32_t cmd;
-    memcpy(&cmd, in, 4);
-    in += 4;
-    if (cmd == BC_TRANSACTION || cmd == BC_TRANSACTION_SG) {
-      binder_transaction_data t;
-      memcpy(&t, in, sizeof t);
-      uint8_t *out = pending;
-      auto word = [&](uint32_t v) { memcpy(out, &v, 4); out += 4; };
-      if (t.target.handle == 0) {
-        word(BR_TRANSACTION_COMPLETE);
-        if (!(t.flags & TF_ONE_WAY)) {
-          binder_transaction_data r = {};
-          if (t.code != 0x5f504e47) {  // PING
-            r.data_size = sizeof none;
-            r.data.ptr.buffer = (binder_uintptr_t)&none;
-          }
-          word(BR_REPLY);
-          memcpy(out, &r, sizeof r);
-          out += sizeof r;
-        }
-      } else {
-        word(BR_DEAD_REPLY);
-      }
-      queued = out - pending;
-    }
-    in += _IOC_SIZE(cmd);
-  }
-  b->write_consumed = b->write_size;
-  if (b->read_size) {
-    if (!queued) for (;;) pause();  // Pool threads wait for work that never comes.
-    size_t n = queued < b->read_size ? queued : b->read_size;
-    memcpy((void *)b->read_buffer, pending, n);
-    b->read_consumed = n;
-    queued = 0;
-  }
-  return 0;
-}
-EXPORT int ioctl(int fd, int op, ...) {
-  va_list a;
-  va_start(a, op);
-  void *arg = va_arg(a, void *);
-  va_end(a);
-  if (fd == binder && fd >= 0 && ((op >> 8) & 255) == 'b') {
-    if ((unsigned)op == BINDER_VERSION) { ((binder_version *)arg)->protocol_version = 8; return 0; }
-    if ((unsigned)op == BINDER_WRITE_READ) return transact((binder_write_read *)arg);
-    return 0;
-  }
-  return syscall(__NR_ioctl, fd, op, arg);
 }
 
 // Graphics buffers are ordinary shared memory. A handle carries one

@@ -27,7 +27,9 @@ final class Packages {
             | PackageManager.GET_PROVIDERS | PackageManager.GET_RECEIVERS | PackageManager.GET_META_DATA
             | PackageManager.GET_PERMISSIONS | PackageManager.GET_SIGNATURES
             | PackageManager.GET_SIGNING_CERTIFICATES | PackageManager.GET_SHARED_LIBRARY_FILES
-            | PackageManager.MATCH_DISABLED_COMPONENTS | PackageManager.GET_CONFIGURATIONS;
+            | PackageManager.MATCH_DISABLED_COMPONENTS | PackageManager.GET_CONFIGURATIONS
+            // Without these two no component matches.
+            | PackageManager.MATCH_DIRECT_BOOT_AWARE | PackageManager.MATCH_DIRECT_BOOT_UNAWARE;
 
     static void install(File apk) throws Exception {
         PackageParser parser = new PackageParser();

@@ -26,7 +26,7 @@ final class Misc {
         Services.add("android.content.IClipboard", clipboard);
         Services.add("android.content.IContentService", new Content());
         Services.add("android.media.IAudioService", new Audio());
-        Services.add("android.net.IConnectivityManager", new Network_());
+        Services.add("android.net.IConnectivityManager", Network_.install());
         Services.add("android.app.INotificationManager", new Notifications());
         Services.add("android.os.IUserManager", new Users());
         Services.add("android.os.IPowerManager", new Power());
@@ -156,62 +156,6 @@ final class Misc {
         int requestAudioFocus(AudioAttributes a, int hint, IBinder b, IAudioFocusDispatcher d, String id, String pkg,
                 String tag, int flags, android.media.audiopolicy.IAudioPolicyCallback p, int sdk) { return AudioManager.AUDIOFOCUS_REQUEST_GRANTED; }
         int abandonAudioFocus(IAudioFocusDispatcher d, String id, AudioAttributes a, String pkg) { return AudioManager.AUDIOFOCUS_REQUEST_GRANTED; }
-    }
-
-    /** One network that mirrors the desktop connection when it is allowed. */
-    static final class Network_ {
-        private int id = 1;
-        private static final int NET = 100;
-        private boolean online() { return Packages.granted.contains("android.permission.INTERNET") && SystemProperties.getBoolean("axe.online", false); }
-        private NetworkCapabilities caps() {
-            return new NetworkCapabilities.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                    .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-                    .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED).build();
-        }
-        private LinkProperties link() {
-            LinkProperties l = new LinkProperties();
-            l.setInterfaceName("eth0");
-            return l;
-        }
-        private NetworkInfo info() {
-            NetworkInfo i = new NetworkInfo(ConnectivityManager.TYPE_WIFI, 0, "WIFI", "");
-            i.setDetailedState(NetworkInfo.DetailedState.CONNECTED, null, null);
-            i.setIsAvailable(true);
-            return i;
-        }
-        Network getActiveNetwork() { return online() ? new Network(NET) : null; }
-        NetworkInfo getActiveNetworkInfo() { return online() ? info() : null; }
-        NetworkInfo getNetworkInfo(int type) { return online() && type == ConnectivityManager.TYPE_WIFI ? info() : null; }
-        NetworkInfo getNetworkInfoForUid(Network n, int uid, boolean b) { return online() ? info() : null; }
-        NetworkInfo[] getAllNetworkInfo() { return online() ? new NetworkInfo[] {info()} : new NetworkInfo[0]; }
-        Network[] getAllNetworks() { return online() ? new Network[] {new Network(NET)} : new Network[0]; }
-        NetworkCapabilities getNetworkCapabilities(Network n, String p, String a) { return online() ? caps() : null; }
-        LinkProperties getLinkProperties(Network n) { return online() ? link() : null; }
-        LinkProperties getActiveLinkProperties() { return online() ? link() : null; }
-        ProxyInfo getProxyForNetwork(Network n) { return null; }
-        NetworkRequest requestNetwork(int uid, NetworkCapabilities c, int type, Messenger m, int timeout, IBinder b,
-                int legacy, int flags, String p, String a) { return offer(c, legacy, NetworkRequest.Type.values()[type], m); }
-        NetworkRequest listenForNetwork(NetworkCapabilities c, Messenger m, IBinder b, int flags, String p, String a) {
-            return offer(c, -1, NetworkRequest.Type.LISTEN, m);
-        }
-        private NetworkRequest offer(NetworkCapabilities c, int legacy, NetworkRequest.Type type, Messenger m) {
-            NetworkRequest r = new NetworkRequest(c == null ? new NetworkCapabilities() : c, legacy, ++id, type);
-            if (online() && m != null) {
-                Bundle b = new Bundle();
-                b.putParcelable("NetworkRequest", r);
-                b.putParcelable("Network", new Network(NET));
-                b.putParcelable("NetworkCapabilities", caps());
-                b.putParcelable("LinkProperties", link());
-                Message msg = Message.obtain(null, ConnectivityManager.CALLBACK_AVAILABLE, 0, 0);
-                msg.setData(b);
-                // The caller registers the returned request under its own lock
-                // before the handler can process this message.
-                try { m.send(msg); } catch (RemoteException e) { /* closed */ }
-            }
-            return r;
-        }
     }
 
     static final class Notifications {

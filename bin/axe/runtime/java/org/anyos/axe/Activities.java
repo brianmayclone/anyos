@@ -69,10 +69,10 @@ final class Activities {
     private static void bind() throws RemoteException {
         ArrayList<ProviderInfo> providers = new ArrayList<>();
         for (PackageParser.Provider p : Packages.pkg.providers)
-            if (Packages.enabled(p.info) && p.info.processName.equals(Packages.app.processName)) providers.add(p.info);
+            if (Packages.enabled(p.info) && p.info.processName.equals(Processes.name())) providers.add(p.info);
         providers.sort((a, b) -> Integer.compare(b.initOrder, a.initOrder));
         long now = SystemClock.elapsedRealtime();
-        thread.bindApplication(Packages.app.processName, Packages.app, null, null,
+        thread.bindApplication(Processes.name(), Packages.app, null, null,
                 ProviderInfoList.fromList(providers), null, null, null, null, null, 0, false, false,
                 false, false, Display.configuration(), CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO,
                 new HashMap<String, IBinder>(), new Bundle(), Build.SERIAL, null, null, Compat.disabled(Packages.app.targetSdkVersion), null,
@@ -95,6 +95,8 @@ final class Activities {
     }
 
     private static void launch(Record r) {
+        // An activity of another process that ends the app is there to restart it.
+        Host.restart(!r.info.processName.equals(Packages.app.processName), Main.width, Main.height);
         r.state = State.RESUMED;
         ArrayList<ResultInfo> results = r.results;
         r.results = null;
@@ -193,6 +195,7 @@ final class Activities {
 
     static void quit(int status) {
         Log.i("AXE", "AXE_EXIT " + status);
+        Host.restart(false, 0, 0);
         Runtime.getRuntime().halt(status);
     }
 
@@ -246,6 +249,7 @@ final class Activities {
 
     static int start(Intent intent, String type, IBinder resultTo, String who, int request, Bundle options) {
         intent = new Intent(intent);
+        if (!Processes.first()) return Processes.activity(intent, type);
         List<ResolveInfo> found = Packages.activities(intent, type);
         Record source = find(resultTo);
         if ("android.content.pm.action.REQUEST_PERMISSIONS".equals(intent.getAction())) {
@@ -300,6 +304,7 @@ final class Activities {
             stack.add(r);
         }
         Log.i("AXE", "AXE_ACTIVITY " + name(info));
+        Host.restart(true, Main.width, Main.height);
         main.post(Activities::settle);
         return ActivityManager.START_SUCCESS;
     }
@@ -466,6 +471,7 @@ final class Activities {
             thread = t;
             main = new Handler(Looper.getMainLooper());
             bind();
+            if (!Processes.first()) { Processes.attached(); return; }
             ActivityInfo first = Packages.launcher();
             if (first == null) throw new IllegalStateException("The app has no window");
             start(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -505,7 +511,7 @@ final class Activities {
         int bindService(IApplicationThread c, IBinder t, Intent i, String type, IServiceConnection s, long flags,
                 String pkg, int user) { return Components.bind(i, s, flags); }
         int bindServiceInstance(IApplicationThread c, IBinder t, Intent i, String type, IServiceConnection s, long flags,
-                String name, String pkg, int user) { return Components.bind(i, s, flags); }
+                String name, String pkg, int user) { return Components.bind(i, name, s, flags); }
         boolean unbindService(IServiceConnection s) { return Components.unbind(s); }
         void publishService(IBinder t, Intent i, IBinder s) { Components.publish(t, i, s); }
         void unbindFinished(IBinder t, Intent i, boolean rebind) {}
@@ -515,6 +521,7 @@ final class Activities {
             if ("settings".equals(name)) return Settings.holder();
             ProviderInfo p = Packages.authority(name);
             if (p == null) return External.provider(name);
+            if (!p.processName.equals(Processes.name()) && !p.multiprocess) return Processes.provider(p);
             ContentProviderHolder h = new ContentProviderHolder(p);
             h.noReleaseNeeded = true;
             h.mLocal = true;
@@ -549,7 +556,7 @@ final class Activities {
         boolean isIntentSenderAnActivity(IIntentSender s) { return ((Pending) s).kind == ActivityManager.INTENT_SENDER_ACTIVITY; }
         List<ActivityManager.RunningAppProcessInfo> getRunningAppProcesses() {
             ActivityManager.RunningAppProcessInfo i = new ActivityManager.RunningAppProcessInfo(
-                    Packages.app.processName, android.os.Process.myPid(), new String[] {Packages.app.packageName});
+                    Processes.name(), android.os.Process.myPid(), new String[] {Packages.app.packageName});
             i.uid = Packages.app.uid;
             i.importance = ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
             return new ArrayList<>(Arrays.asList(i));

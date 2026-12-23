@@ -1,6 +1,7 @@
 // Calls between translated and native code.
 #include "bridge.h"
 
+#include <cerrno>
 #include <cstring>
 #include <mutex>
 #include <pthread.h>
@@ -151,6 +152,8 @@ void run(Thread& t, u64 pc) {
     __atomic_signal_fence(__ATOMIC_SEQ_CST);
     t.running = false;
     __atomic_signal_fence(__ATOMIC_SEQ_CST);
+    // The app may look at errno later. Nothing in between may change it.
+    const int error = errno;
     while (__atomic_load_n(&t.pending, __ATOMIC_RELAXED)) {
       const u64 pending = __atomic_exchange_n(&t.pending, 0, __ATOMIC_SEQ_CST);
       for (int s = 1; s < 64; s++) if (pending >> s & 1) deliver_signal(t, s, nullptr);
@@ -162,9 +165,11 @@ void run(Thread& t, u64 pc) {
       if (const Special special = known_special(t, pc)) {
         t.x(A64_PC, back);
         t.called = pc;
+        errno = error;
         special(t);
       } else {
         if (pc < 4096) die("jump to %#llx from %#llx", (long long)pc, (long long)back);
+        errno = error;
         call_native(t, reinterpret_cast<void*>(pc));
         t.x(A64_PC, back);
       }
@@ -173,6 +178,7 @@ void run(Thread& t, u64 pc) {
       memcpy(&word, reinterpret_cast<void*>(pc), 4);
       if (why == A64_UNDEFINED && processor_register(t, word)) {
         t.x(A64_PC, pc + 4);
+        errno = error;
         continue;
       }
       die("%s at %#llx (%08x)", why == A64_BREAKPOINT ? "breakpoint" : "unknown instruction", (long long)pc, word);

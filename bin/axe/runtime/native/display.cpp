@@ -1,5 +1,6 @@
 // The layer tree of one app and its connection to an anyOS window. JNI entry
 // points replace those that would contact a separate SurfaceFlinger process.
+#include <dlfcn.h>
 #include <android/hardware_buffer.h>
 #include <android/log.h>
 #include <android/native_window_jni.h>
@@ -166,6 +167,11 @@ bool transfer(int fd, void *p, size_t n, bool in) {
   return true;
 }
 std::mutex out_mutex;
+// No message may be cut off in the middle when the program is replaced.
+bool hold_output() {
+  for (int i = 0; i < 100; i++, usleep(5000)) if (out_mutex.try_lock()) return true;
+  return false;
+}
 // Both sides see the same pixels. The app only writes after AXE_FRAME_DONE.
 uint32_t *share(int w, int h) {
   size_t bytes = (size_t)w * h * 4;
@@ -585,12 +591,77 @@ void host_send(JNIEnv *e, jclass, jint type, jbyteArray data) {
 }  // namespace
 
 JavaVM *axe_vm() { return vm; }
+bool axe_hold_output() { return hold_output(); }
+void axe_images(JNIEnv *e);  // images.cpp
+// binder.cpp
+void axe_binder_root(uint64_t object, uint64_t cookie);
+int axe_binder_parent();
+int axe_binder_spawn(const char *name);
+void axe_restart(bool wanted, int width, int height);
+namespace {
+template <class F> F find(const char *library, const char *name) {
+  void *h = dlopen(library, RTLD_NOW);
+  return h ? (F)dlsym(h, name) : nullptr;
+}
+// Offer an object of this process to the others.
+void host_offer(JNIEnv *e, jclass, jobject object) {
+  auto native = find<void *(*)(void **, JNIEnv *, jobject)>("libandroid_runtime.so", "_ZN7android20ibinderForJavaObjectEP7_JNIEnvP8_jobject");
+  auto local = find<void *(*)(void *)>("libbinder.so", "_ZN7android7BBinder11localBinderEv");
+  auto weak = find<void *(*)(const void *)>("libutils.so", "_ZNK7android7RefBase11getWeakRefsEv");
+  auto hold = find<void (*)(const void *, const void *)>("libutils.so", "_ZNK7android7RefBase9incStrongEPKv");
+  if (!native || !local || !weak || !hold) return;
+  void *binder = nullptr;
+  native(&binder, e, object);
+  if (!binder) return;
+  // RefBase is a virtual base, its place is in the table of functions.
+  auto base = [](void *o) { return (char *)o + (*(ptrdiff_t **)o)[-3]; };
+  hold(base(binder), nullptr);
+  axe_binder_root((uint64_t)weak(base(binder)), (uint64_t)binder);
+}
+// What the first process offers. Null in that process.
+jobject host_parent(JNIEnv *e, jclass) {
+  const int handle = axe_binder_parent();
+  if (handle < 0) return nullptr;
+  auto state = find<void (*)(void **)>("libbinder.so", "_ZN7android12ProcessState4selfEv");
+  auto proxy = find<void (*)(void **, void *, int)>("libbinder.so", "_ZN7android12ProcessState23getStrongProxyForHandleEi");
+  auto java = find<jobject (*)(JNIEnv *, void *const *)>("libandroid_runtime.so", "_ZN7android20javaObjectForIBinderEP7_JNIEnvRKNS_2spINS_7IBinderEEE");
+  auto mark = find<void (*)(void *)>("libbinder.so", "_ZN7android8internal9Stability19markCompilationUnitEPNS_7IBinderE");
+  if (!state || !proxy || !java || !mark) return nullptr;
+  void *process = nullptr, *binder = nullptr;
+  state(&process);
+  proxy(&binder, process, handle);
+  if (!binder) return nullptr;
+  mark(binder);  // An object that did not come in a parcel says nothing about its stability.
+  return java(e, &binder);
+}
+// The C library asks the name server itself, there is no daemon for it.
+void host_network(JNIEnv *, jclass, jint server) {
+  using Set = int (*)(unsigned, const char **, int, const char *, const void *);
+  static const auto set = (Set)dlsym(RTLD_DEFAULT, "_resolv_set_nameservers_for_net");
+  char text[16], number[16];
+  const auto *b = (const unsigned char *)&server;
+  snprintf(text, sizeof text, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+  snprintf(number, sizeof number, "%d", server);
+  setenv("AXE_NETWORK", number, 1);  // for processes that start later
+  const char *servers[] = {text};
+  // Without a network an app names 0, with one that of Network_.
+  for (unsigned net : {0u, 100u}) if (set) set(net, servers, server ? 1 : 0, "", nullptr);
+}
+void host_restart(JNIEnv *, jclass, jboolean wanted, jint w, jint h) { axe_restart(wanted, w, h); }
+jint host_spawn(JNIEnv *e, jclass, jstring name) {
+  const char *n = e->GetStringUTFChars(name, nullptr);
+  const int pid = axe_binder_spawn(n);
+  e->ReleaseStringUTFChars(name, n);
+  return pid;
+}
+}  // namespace
 void keep_log();
 extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, void *) {
   keep_log();
   vm = v;
   JNIEnv *e;
   if (v->GetEnv((void **)&e, JNI_VERSION_1_6)) return -1;
+  axe_images(e);
   bind(e, "org/anyos/axe/Host", {
       {"bind", "()V", (void *)host_bind},
       {"stub", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/String;)V", (void *)stub},
@@ -598,6 +669,11 @@ extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, voi
       {"next", "()[J", (void *)host_next},
       {"send", "(I[B)V", (void *)host_send},
       {"size", "(II)V", (void *)host_size},
-      {"setRoot", "(J)V", (void *)host_root}});
+      {"setRoot", "(J)V", (void *)host_root},
+      {"offer", "(Landroid/os/IBinder;)V", (void *)host_offer},
+      {"parent", "()Landroid/os/IBinder;", (void *)host_parent},
+      {"spawn", "(Ljava/lang/String;)I", (void *)host_spawn},
+      {"network", "(I)V", (void *)host_network},
+      {"restart", "(ZII)V", (void *)host_restart}});
   return e->ExceptionCheck() ? -1 : JNI_VERSION_1_6;
 }

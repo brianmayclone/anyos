@@ -23,6 +23,7 @@ public final class Main {
                 }
             }
             Host.install();
+            Processes.install();
             Services.install();
             Display.install();
             Packages.install(new File(args[0]));
@@ -43,7 +44,7 @@ public final class Main {
                 Runtime.getRuntime().halt(0);
             }
             // An app made for landscape starts that way.
-            android.content.pm.ActivityInfo first = Packages.launcher();
+            android.content.pm.ActivityInfo first = Processes.first() ? Packages.launcher() : null;
             String wide = System.getenv("AXE_WIDE");
             boolean turned = first != null && wide != null && Activities.shape(first.screenOrientation) > 0 && width < height;
             if (turned) {
@@ -56,7 +57,7 @@ public final class Main {
             if (turned) Activities.shape(first);
             if (shown) Input.start();
             if (System.getenv("AXE_WATCH") != null) watch(Thread.currentThread());
-            Log.i("AXE", "AXE_BIND " + Packages.info.packageName + " " + (System.nanoTime() - start) / 1000000 + " ms");
+            Log.i("AXE", "AXE_BIND " + Processes.name() + " " + (System.nanoTime() - start) / 1000000 + " ms");
             ActivityThread.main(new String[] {"seq=1"});
         } catch (Throwable t) {
             Log.e("AXE", "AXE_START_FAILED", t);

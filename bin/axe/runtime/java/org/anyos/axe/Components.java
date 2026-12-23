@@ -51,7 +51,22 @@ final class Components {
         return s;
     }
 
-    static synchronized ComponentName startService(Intent i, boolean foreground) {
+    /** The process a service belongs to. Null if it is this one or there is no such service. */
+    private static String elsewhere(Intent i, String instance) {
+        List<ResolveInfo> found = Packages.services(i, null);
+        if (found.isEmpty()) return null;
+        String process = Processes.of(found.get(0).serviceInfo, instance);
+        return process.equals(Processes.name()) ? null : process;
+    }
+
+    static ComponentName startService(Intent i, boolean foreground) {
+        String other = elsewhere(i, null);
+        if (other == null) return startHere(i);
+        Processes.call(other, Processes.START, i, null, 0);
+        return Packages.services(i, null).get(0).serviceInfo.getComponentName();
+    }
+
+    static synchronized ComponentName startHere(Intent i) {
         Service s = service(i);
         if (s == null) return null;
         s.started = true;
@@ -73,7 +88,14 @@ final class Components {
         } catch (RemoteException e) { throw e.rethrowAsRuntimeException(); }
     }
 
-    static synchronized int stopService(Intent i) {
+    static int stopService(Intent i) {
+        String other = elsewhere(i, null);
+        if (other == null) return stopHere(i);
+        Processes.call(other, Processes.STOP, i, null, 0);
+        return 1;
+    }
+
+    static synchronized int stopHere(Intent i) {
         List<ResolveInfo> found = Packages.services(i, null);
         Service s = found.isEmpty() ? null : services.get(found.get(0).serviceInfo.name);
         if (s == null) return 0;
@@ -92,7 +114,14 @@ final class Components {
         return false;
     }
 
-    static synchronized int bind(Intent i, IServiceConnection client, long flags) {
+    static int bind(Intent i, IServiceConnection client, long flags) { return bind(i, null, client, flags); }
+    static int bind(Intent i, String instance, IServiceConnection client, long flags) {
+        String other = elsewhere(i, instance);
+        if (other == null) return bindHere(i, client, flags);
+        return Processes.bind(other, i, client, flags) ? 1 : 0;
+    }
+
+    static synchronized int bindHere(Intent i, IServiceConnection client, long flags) {
         Service s = service(i);
         if (s == null) return 0;
         Intent.FilterComparison key = new Intent.FilterComparison(new Intent(i));
@@ -123,7 +152,8 @@ final class Components {
         }
     }
 
-    static synchronized boolean unbind(IServiceConnection c) {
+    static boolean unbind(IServiceConnection c) { return Processes.unbind(c) || unbindHere(c); }
+    static synchronized boolean unbindHere(IServiceConnection c) {
         for (Service s : new ArrayList<>(services.values())) for (Binding b : s.bindings.values())
             if (b.clients.removeIf(o -> o.asBinder() == c.asBinder())) { release(s); return true; }
         return false;

@@ -31,6 +31,15 @@ final class Host {
     static native long[] next();
     static native void send(int type, byte[] data);
     static native void setRoot(long layer);
+    /** Offer an object to the other processes of the app. */
+    static native void offer(android.os.IBinder object);
+    /** What the first process of the app offers. Null in that one. */
+    static native android.os.IBinder parent();
+    static native int spawn(String process);
+    /** Use this name server, 0 for none. */
+    static native void network(int server);
+    /** If the app ends now, it wants to start again: it has asked for an activity that is not there yet. */
+    static native void restart(boolean wanted, int width, int height);
 
     static final int TITLE = 2, TOAST = 3, OPEN_URL = 4, CLIPBOARD = 5, IME = 6, READY = 7, FAILED = 8, ICON = 9, ORIENTATION = 10;
 

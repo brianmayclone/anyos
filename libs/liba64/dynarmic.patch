@@ -602,10 +602,18 @@ index 450b16d..db07211 100644
          EmitExclusiveWriteMemory<128, &A64::UserCallbacks::MemoryWriteExclusive128>(ctx, inst);
      }
 diff --git a/src/dynarmic/backend/x64/a64_interface.cpp b/src/dynarmic/backend/x64/a64_interface.cpp
-index b9373f7..16cc08a 100644
+index b9373f7..931f581 100644
 --- a/src/dynarmic/backend/x64/a64_interface.cpp
 +++ b/src/dynarmic/backend/x64/a64_interface.cpp
-@@ -167,6 +167,9 @@ public:
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: 0BSD
+  */
+ 
++#include <cerrno>
+ #include <cstring>
+ #include <memory>
+ #include <mutex>
+@@ -167,6 +168,9 @@ public:
          jit_state.reg.at(index) = value;
      }
  
@@ -615,7 +623,20 @@ index b9373f7..16cc08a 100644
      std::array<u64, 31> GetRegisters() const {
          return jit_state.reg;
      }
-@@ -268,10 +271,26 @@ private:
+@@ -260,6 +264,12 @@ private:
+         if (auto block = emitter.GetBasicBlock(current_location))
+             return block->entrypoint;
+ 
++        // Translated code may have set errno and look at it next.
++        const int error = errno;
++        SCOPE_EXIT {
++            errno = error;
++        };
++
+         constexpr size_t MINIMUM_REMAINING_CODESIZE = 1 * 1024 * 1024;
+         if (block_of_code.SpaceRemaining() < MINIMUM_REMAINING_CODESIZE) {
+             // Immediately evacuate cache
+@@ -268,10 +278,26 @@ private:
          }
          block_of_code.EnsureMemoryCommitted(MINIMUM_REMAINING_CODESIZE);
  
@@ -643,7 +664,7 @@ index b9373f7..16cc08a 100644
          Optimization::PolyfillPass(ir_block, polyfill_options);
          Optimization::A64CallbackConfigPass(ir_block, conf);
          Optimization::NamingPass(ir_block);
-@@ -287,8 +306,13 @@ private:
+@@ -287,8 +313,13 @@ private:
              Optimization::A64MergeInterpretBlocksPass(ir_block, conf.callbacks);
          }
          Optimization::IdentityRemovalPass(ir_block);
@@ -659,7 +680,7 @@ index b9373f7..16cc08a 100644
      }
  
      void PerformRequestedCacheInvalidation(HaltReason hr) {
-@@ -383,6 +407,14 @@ void Jit::SetRegister(size_t index, u64 value) {
+@@ -383,6 +414,14 @@ void Jit::SetRegister(size_t index, u64 value) {
      impl->SetRegister(index, value);
  }
  

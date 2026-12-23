@@ -21,6 +21,7 @@ mod event {
     pub const BACK: i32 = 7;
     pub const TEXT: i32 = 8;
     pub const CLIP: i32 = 9;
+    pub const NETWORK: i32 = 10;
     pub const FRAME_DONE: i32 = 100;
 }
 mod message {
@@ -439,6 +440,15 @@ pub fn describe(package: &str, apk: &str) -> Result<(String, Option<Vec<u8>>), S
     Ok((title, icon))
 }
 
+/// The name server while there is a connection, 0 without one.
+fn network() -> i32 {
+    let mut config = [0; 24];
+    if anyos_std::net::get_config(&mut config) != 0 || config[..4] == [0; 4] || config[22] == 0 {
+        return 0;
+    }
+    i32::from_le_bytes([config[12], config[13], config[14], config[15]])
+}
+
 /// Show an app until it ends. The package was verified by the caller.
 pub fn run(package: &str, title: &str, apk: &str) -> Result<(), String> {
     let _ = anyos_std::ui::window::compositor_channel();
@@ -464,13 +474,15 @@ pub fn run(package: &str, title: &str, apk: &str) -> Result<(), String> {
     fs::unlink(&endpoint);
     let listener = LxeStream::listen(&socket).map_err(|code| format!("Window connection failed ({code})"))?;
     let data = format!("/home/axe-{}", process::getuid());
+    let mut online = network();
     let args = format!(
-        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} AXE_WIDE={}x{}",
+        "{BASE}/tree {data}/{package} {apk} {socket} {} {} {} AXE_WIDE={}x{} AXE_NETWORK={}",
         dpi::scale_size(w, scale),
         dpi::scale_size(h, scale),
         160 * scale / 100,
         dpi::scale_size(wide.0, scale),
-        dpi::scale_size(wide.1, scale)
+        dpi::scale_size(wide.1, scale),
+        online
     );
     let tid = process::lxe_spawn(&format!("{ROOTFS}{BASE}/enter"), &args);
     if tid == 0 || tid == u32::MAX {
@@ -503,6 +515,7 @@ pub fn run(package: &str, title: &str, apk: &str) -> Result<(), String> {
     let mut status = process::STILL_RUNNING;
     let mut last = sys::uptime_ms();
     let mut asked = None;
+    let mut checked = last;
     loop {
         let open = ui::run_once();
         let a = app();
@@ -518,6 +531,14 @@ pub fn run(package: &str, title: &str, apk: &str) -> Result<(), String> {
             break;
         }
         let now = sys::uptime_ms();
+        if a.stream.is_some() && now.wrapping_sub(checked) > 2000 {
+            checked = now;
+            let server = network();
+            if server != online {
+                online = server;
+                send(event::NETWORK, server, 0, 0, 0);
+            }
+        }
         if (a.closing || !open) && asked.is_none() {
             // The app saves its state before it ends by itself.
             send(event::CLOSE, 0, 0, 0, 0);
