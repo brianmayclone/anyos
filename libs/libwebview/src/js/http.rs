@@ -1,11 +1,16 @@
 //! Fetch/XHR bridge. The host supplies transport, never origin policy.
 //! Only opt-in same-origin requests may access the host cookie store.
-//! Preflight and scripted redirects fail closed.
+//! Preflights and redirects follow the Fetch standard; anything a server does
+//! not allow stays a network error.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering};
 use libjs::{JsValue, Vm};
+#[cfg(not(feature = "host"))]
+use libstd::sync::Mutex;
+#[cfg(feature = "host")]
+use std::sync::Mutex;
 
 use super::element::live_frame::{origin, same_origin};
 use super::{get_bridge, PendingHttpRequest, ScriptRequest, ScriptResponse};
@@ -70,11 +75,13 @@ pub(super) struct RequestOptions<'a> {
     pub omit_credentials: bool,
     pub allow_cache: bool,
     pub needs_response_headers: bool,
+    pub redirect: Redirect,
 }
 
 pub(super) struct Reply {
     pub url: String,
     pub kind: &'static str,
+    pub redirected: bool,
     pub response: ScriptResponse,
 }
 
@@ -240,7 +247,7 @@ fn simple_header(name: &str, value: &str) -> bool {
 
 fn request_headers(
     value: &JsValue,
-    simple_only: bool,
+    no_cors: bool,
     inferred: Option<String>,
 ) -> Option<Vec<(String, String)>> {
     let mut headers: Vec<(String, String)> = Vec::new();
@@ -264,8 +271,8 @@ fn request_headers(
         {
             return None;
         }
-        // Keep framing, credentials, origin and browser-controlled fields
-        // out of script-provided headers even for same-origin requests.
+        // Fields under the control of the browser are left out silently
+        // (Fetch 2.2.2, forbidden request-headers).
         if name.starts_with("sec-")
             || name.starts_with("proxy-")
             || matches!(
@@ -274,7 +281,6 @@ fn request_headers(
                     | "accept-encoding"
                     | "access-control-request-headers"
                     | "access-control-request-method"
-                    | "authorization"
                     | "connection"
                     | "content-length"
                     | "cookie"
@@ -292,15 +298,15 @@ fn request_headers(
                     | "upgrade"
                     | "user-agent"
                     | "via"
-                    | "x-http-method"
-                    | "x-http-method-override"
-                    | "x-method-override"
             )
         {
-            return None;
+            continue;
+        }
+        if no_cors && (name == "range" || !simple_header(&name, value)) {
+            continue;
         }
         if let Some((_, combined)) = headers.iter_mut().find(|(k, _)| *k == name) {
-            if name == "content-type" || combined.len() + 2 + value.len() > 8192 {
+            if combined.len() + 2 + value.len() > 8192 {
                 return None;
             }
             combined.push_str(", ");
@@ -309,14 +315,140 @@ fn request_headers(
             headers.push((name, String::from(value)));
         }
     }
-    if simple_only
-        && headers
-            .iter()
-            .any(|(name, value)| !simple_header(name, value))
-    {
-        return None;
-    }
     Some(headers)
+}
+
+fn has_body(method: &str) -> bool {
+    !matches!(method, "GET" | "HEAD")
+}
+
+fn header<'a>(headers: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, value)| value.trim())
+}
+
+/// Request headers a server has to allow by name.
+fn unsafe_headers(request: &ScriptRequest) -> Vec<&str> {
+    let mut names: Vec<&str> = request.headers.iter()
+        .filter(|(name, value)| !simple_header(name, value))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// Answers of servers that allow a request, until they expire.
+static PREFLIGHTS: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
+
+/// Ask the server before sending something a plain form could not send
+/// (Fetch 4.8, CORS-preflight fetch).
+fn preflight(
+    load: fn(&ScriptRequest) -> Option<ScriptResponse>,
+    request: &ScriptRequest,
+    source: &str,
+    include: bool,
+) -> bool {
+    let names = unsafe_headers(request);
+    if names.is_empty() && matches!(request.method.as_str(), "GET" | "HEAD" | "POST") {
+        return true;
+    }
+    let names = names.join(",");
+    let key = alloc::format!("{source} {include} {} {names} {}", request.method, request.url);
+    let now = anyos_std::sys::uptime_ms();
+    if let Ok(mut known) = PREFLIGHTS.lock() {
+        known.retain(|(_, until)| until.wrapping_sub(now) as i32 > 0);
+        if known.iter().any(|(k, _)| *k == key) {
+            return true;
+        }
+    }
+    let mut headers: Vec<(String, String)> = Vec::new();
+    headers.push(("accept".into(), "*/*".into()));
+    headers.push(("access-control-request-method".into(), request.method.clone()));
+    if !names.is_empty() {
+        headers.push(("access-control-request-headers".into(), names.clone()));
+    }
+    let Some(answer) = load(&ScriptRequest {
+        method: "OPTIONS".into(),
+        url: request.url.clone(),
+        headers,
+        body: Vec::new(),
+        origin: Some(source.into()),
+        origin_referrer: request.origin_referrer,
+        first_party: None,
+        cross_origin: true,
+        no_cors: false,
+        classic_script: false,
+    }) else { return false };
+    if !(200..300).contains(&answer.status) || !cors_allows(&answer.headers, source, include) {
+        return false;
+    }
+    let allows = |field: &str, wanted: &str| answer.headers.iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case(field))
+        .flat_map(|(_, list)| list.split(','))
+        .map(str::trim)
+        .any(|item| item.eq_ignore_ascii_case(wanted) || item == "*" && !include && wanted != "authorization");
+    if !matches!(request.method.as_str(), "GET" | "HEAD" | "POST")
+        && !allows("access-control-allow-methods", &request.method)
+        || !names.is_empty() && !names.split(',').all(|name| allows("access-control-allow-headers", name))
+    {
+        return false;
+    }
+    let seconds = header(&answer.headers, "access-control-max-age").and_then(|v| v.parse::<u32>().ok()).unwrap_or(5);
+    if let Ok(mut known) = PREFLIGHTS.lock() {
+        if known.len() >= 64 {
+            known.remove(0);
+        }
+        known.push((key, now.wrapping_add(seconds.min(7200) * 1000)));
+    }
+    true
+}
+
+enum Hop {
+    Follow,
+    Finished,
+    Blocked,
+}
+
+/// Turn the request into the one a redirect asks for (Fetch 4.5).
+fn follow(request: &mut ScriptRequest, response: &ScriptResponse, source: &mut String, include: bool, mode: Redirect) -> Hop {
+    if !matches!(response.status, 301 | 302 | 303 | 307 | 308) {
+        return Hop::Finished;
+    }
+    let Some(location) = header(&response.headers, "location") else { return Hop::Finished };
+    if mode != Redirect::Follow
+        || request.cross_origin && !request.no_cors && !cors_allows(&response.headers, source, include)
+    {
+        return Hop::Blocked;
+    }
+    let mut url = resolve_from_base(&request.url, location);
+    if let Some(fragment) = url.find('#') {
+        url.truncate(fragment);
+    }
+    let Some((scheme, _, port)) = origin(&url) else { return Hop::Blocked };
+    if port == 0 || request.url.starts_with("https://") && scheme == "http"
+        || url.bytes().any(|b| b.is_ascii_control() || matches!(b, b' ' | b'\\'))
+    {
+        return Hop::Blocked;
+    }
+    if matches!(response.status, 301 | 302) && request.method == "POST"
+        || response.status == 303 && has_body(&request.method)
+    {
+        request.method = "GET".into();
+        request.body.clear();
+        request.headers.retain(|(name, _)| !name.starts_with("content-"));
+    }
+    if !same_origin(&request.url, &url) {
+        request.headers.retain(|(name, _)| name != "authorization");
+        request.first_party = None;
+        // After a second foreign server the origin is no longer disclosed.
+        if request.cross_origin {
+            *source = "null".into();
+            request.origin_referrer = false;
+        }
+        request.cross_origin = true;
+    }
+    request.origin = (request.cross_origin && !request.no_cors || has_body(&request.method)).then(|| source.clone());
+    request.url = url;
+    Hop::Follow
 }
 
 // Fetch §3.3.5. Even when the isolated transport has no credentials, the
@@ -349,7 +481,15 @@ pub(super) enum Prepared {
         stream: Option<super::StreamTransport>,
         source: String,
         include_credentials: bool,
+        redirect: Redirect,
     },
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Redirect {
+    Follow,
+    /// Every redirect is a network error.
+    Error,
 }
 
 pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Option<Prepared> {
@@ -358,7 +498,7 @@ pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Optio
         url.truncate(i);
     }
     let method = options.method.to_ascii_uppercase();
-    if !matches!(method.as_str(), "GET" | "POST")
+    if !matches!(method.as_str(), "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS")
         || !matches!(options.mode, "cors" | "no-cors" | "same-origin")
         || url
             .bytes()
@@ -366,7 +506,7 @@ pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Optio
     {
         return None;
     }
-    let body = if method == "POST" {
+    let body = if has_body(&method) {
         options.body
     } else {
         Body::default()
@@ -396,16 +536,12 @@ pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Optio
     if port == 0
         || (source.starts_with("https://") && scheme == "http")
         || (cross_origin && options.mode == "same-origin")
+        || (no_cors && !matches!(method.as_str(), "GET" | "HEAD" | "POST"))
         || (cross_origin && no_cors && options.include_credentials)
     {
         return None;
     }
-    let headers = request_headers(options.headers, cross_origin || no_cors, body.content_type)?;
-    // Range is a privileged no-CORS header. Do not grant scripts that
-    // privilege when they request an opaque response.
-    if no_cors && headers.iter().any(|(name, _)| name == "range") {
-        return None;
-    }
+    let headers = request_headers(options.headers, no_cors, body.content_type)?;
     let first_party = if !cross_origin && !options.omit_credentials {
         handler.first_party.clone()
     } else {
@@ -429,7 +565,7 @@ pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Optio
     let request = ScriptRequest {
         first_party,
         origin_referrer: false,
-        origin: ((cross_origin && !no_cors) || method == "POST").then(|| source.clone()),
+        origin: ((cross_origin && !no_cors) || has_body(&method)).then(|| source.clone()),
         body: body.bytes,
         method,
         url,
@@ -444,6 +580,7 @@ pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Optio
         stream: handler.streaming,
         source,
         include_credentials: options.include_credentials,
+        redirect: if options.mode == "same-origin" { Redirect::Error } else { options.redirect },
     })
 }
 
@@ -466,6 +603,7 @@ impl Prepared {
                 Some(Reply {
                     url,
                     kind: "basic",
+                    redirected: false,
                     response: ScriptResponse {
                         status,
                         body,
@@ -474,8 +612,15 @@ impl Prepared {
                     },
                 })
             }
-            Self::Full { request, load, source, include_credentials, stream } => {
-                let response = if let (Some(load), Some(publish)) = (stream, progress) {
+            Self::Full { mut request, load, mut source, include_credentials, stream, redirect } => {
+                let mut progress = progress;
+                for hop in 0..21 {
+                if request.cross_origin && !request.no_cors
+                    && !preflight(load, &request, &source, include_credentials)
+                {
+                    return None;
+                }
+                let response = if let (Some(load), Some(publish)) = (stream, progress.as_deref_mut()) {
                     load(&request, &mut |head, bytes| {
                         // Never expose partial data from an opaque, denied,
                         // redirected or bodyless response.
@@ -490,7 +635,16 @@ impl Prepared {
                 } else {
                     load(&request)
                 }?;
-                filter_response(&request, response, source, include_credentials)
+                match follow(&mut request, &response, &mut source, include_credentials, redirect) {
+                    Hop::Follow => continue,
+                    Hop::Blocked => return None,
+                    Hop::Finished => return filter_response(&request, response, source, include_credentials).map(|mut reply| {
+                        reply.redirected = hop > 0 && !request.no_cors;
+                        reply
+                    }),
+                }
+                }
+                None
             }
         }
     }
@@ -504,9 +658,7 @@ fn filter_response(
 ) -> Option<Reply> {
     let cross_origin = request.cross_origin;
     let no_cors = request.no_cors;
-    if !(200..600).contains(&response.status)
-        || matches!(response.status, 301 | 302 | 303 | 307 | 308)
-    {
+    if !(200..600).contains(&response.status) {
         return None;
     }
     if cross_origin {
@@ -514,6 +666,7 @@ fn filter_response(
             return Some(Reply {
                 url: String::new(),
                 kind: "opaque",
+                redirected: false,
                 response: ScriptResponse::default(),
             });
         }
@@ -559,6 +712,7 @@ fn filter_response(
     Some(Reply {
         url: request.url.clone(),
         kind: if cross_origin { "cors" } else { "basic" },
+        redirected: false,
         response,
     })
 }
@@ -924,9 +1078,14 @@ mod tests {
         let mut runtime = JsRuntime::new();
         let base = "https://example.test/";
         runtime.set_script_transport(base, |req| {
-            assert!(req.cross_origin && !req.no_cors);
-            assert_eq!(req.origin.as_deref(), Some("https://example.test"));
-            assert_eq!(req.headers, vec![("range".into(), "bytes=1-2".into())]);
+            assert!(req.cross_origin);
+            if req.no_cors {
+                // Only a visible response may be asked for in parts.
+                assert!(req.headers.is_empty());
+            } else if req.method != "OPTIONS" {
+                assert_eq!(req.origin.as_deref(), Some("https://example.test"));
+                assert_eq!(req.headers, vec![("range".into(), "bytes=1-2".into())]);
+            }
             let headers = if req.url.ends_with("/allowed") {
                 vec![("Access-Control-Allow-Origin".into(), "https://example.test".into())]
             } else {
@@ -940,12 +1099,13 @@ mod tests {
             const headers = {Range:"bytes=1-2"};
             fetch(url, {headers}).then(r => window.partial = r.status);
             fetch("https://media.test/denied", {headers}).catch(() => window.rejected++);
-            fetch(url, {mode:"no-cors",headers}).catch(() => window.rejected++);
+            fetch(url, {mode:"no-cors",headers}).then(r => window.opaque = r.type);
             fetch(url, {headers:{Range:"bytes=2-1"}}).catch(() => window.rejected++);
         "#)]);
         let win = runtime.engine.vm().get_global("window");
         assert_eq!(win.get_property("partial").to_number(), 206.);
-        assert_eq!(win.get_property("rejected").to_number(), 3.);
+        assert_eq!(win.get_property("rejected").to_number(), 2.);
+        assert_eq!(win.get_property("opaque").to_js_string(), "opaque");
     }
 
     #[test]
@@ -1086,11 +1246,76 @@ mod tests {
     }
 
     #[test]
+    fn preflights_and_redirects_reach_only_what_servers_allow() {
+        let dom = html::parse("<body></body>");
+        let mut runtime = JsRuntime::new();
+        let base = "https://page.test/";
+        runtime.set_script_transport(base, |req| {
+            let field = |name: &str| req.headers.iter().find(|(k, _)| k == name).map_or("", |(_, v)| v.as_str());
+            let mut headers = vec![("Access-Control-Allow-Origin".into(), "*".into())];
+            let path = req.url.split_once(".test/").unwrap().1;
+            if req.method == "OPTIONS" {
+                assert_eq!(req.origin.as_deref(), Some("https://page.test"));
+                assert!(req.body.is_empty() && req.first_party.is_none());
+                if path == "json" {
+                    assert_eq!(field("access-control-request-method"), "PUT");
+                    assert_eq!(field("access-control-request-headers"), "content-type,x-key");
+                    headers.push(("Access-Control-Allow-Methods".into(), "GET, PUT".into()));
+                    headers.push(("Access-Control-Allow-Headers".into(), "X-Key, Content-Type".into()));
+                }
+                if path == "star" {
+                    headers.push(("Access-Control-Allow-Headers".into(), "*".into()));
+                }
+                return Some(ScriptResponse { status: 204, headers, ..ScriptResponse::default() });
+            }
+            let next = match path {
+                "a" => "/b", "b" => "https://other.test/c", "loop" => "/loop", "down" => "http://page.test/x", _ => "",
+            };
+            let status = if next.is_empty() { 200 } else { 302 };
+            headers.push(("Location".into(), next.into()));
+            if next.is_empty() {
+                headers.pop();
+            }
+            let origin = req.origin.clone().unwrap_or_default();
+            let body = alloc::format!("{} {} {} {origin}", req.method, path, String::from_utf8_lossy(&req.body));
+            Some(ScriptResponse { status, headers, body: body.into_bytes(), ..ScriptResponse::default() })
+        });
+        runtime.execute_script_sources(&dom, base, &[String::from(r#"
+            window.log = {};
+            const api = "https://api.test/", note = (name, promise) =>
+                promise.then(async r => log[name] = r.redirected + " " + await r.text(), () => log[name] = "error");
+            note("json", fetch(api + "json", {method: "PUT", body: "{}", headers: {"Content-Type": "application/json", "X-Key": "1"}}));
+            note("method", fetch(api + "star", {method: "DELETE"}));
+            note("token", fetch(api + "star", {headers: {Authorization: "x"}}));
+            note("star", fetch(api + "star", {headers: {"X-Any": "x"}}));
+            note("post", fetch("/a", {method: "POST", body: "data"}));
+            note("loop", fetch("/loop"));
+            note("down", fetch("/down"));
+            note("stop", fetch("/a", {redirect: "error"}));
+        "#)]);
+        let log = runtime.engine.vm().get_global("window").get_property("log");
+        for (name, expected) in [
+            ("json", "false PUT json {} https://page.test"),
+            ("method", "error"), ("token", "error"), ("star", "false GET star  https://page.test"),
+            ("post", "true GET c  https://page.test"), ("loop", "error"), ("down", "error"), ("stop", "error"),
+        ] {
+            assert_eq!(log.get_property(name).to_js_string(), expected, "{name}");
+        }
+    }
+
+    #[test]
     fn cors_uses_document_origin_filters_headers_and_keeps_opaque_responses_empty() {
         let dom = html::parse("<body></body>");
         let mut runtime = JsRuntime::new();
         let base = "https://example.test/index.html";
         runtime.set_script_transport(base, |req| {
+            if req.url == "https://example.test/origin" {
+                assert!(!req.cross_origin && req.headers.is_empty());
+                return Some(ScriptResponse { status: 200, ..ScriptResponse::default() });
+            }
+            if req.method == "OPTIONS" {
+                return Some(ScriptResponse { status: 200, ..ScriptResponse::default() });
+            }
             assert!(req.cross_origin);
             assert_eq!(
                 req.origin.as_deref(),
@@ -1138,7 +1363,7 @@ mod tests {
         assert_eq!(win.get_property("visible").to_js_string(), "cors/200/false");
         assert_eq!(win.get_property("opaque").to_js_string(), "opaque/0//true");
         assert_eq!(win.get_property("opaqueBody").to_js_string(), "");
-        assert_eq!(win.get_property("rejected").to_number(), 10.);
+        assert_eq!(win.get_property("rejected").to_number(), 9.);
     }
 }
 

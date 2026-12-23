@@ -3553,8 +3553,9 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         obj.borrow_mut().internal_tag = Some("URLSearchParams".into());
     }
     set_search_param_pairs(&params, entries);
+    let Some(methods) = super::shared_methods(vm, &params, "URLSearchParams", "append") else { return params };
 
-    params.set_hidden_property(
+    methods.set_hidden_property(
         String::from("get"),
         native_fn("get", |vm, args| {
             let key = super::arg_string(vm, args, 0);
@@ -3573,7 +3574,7 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }),
     );
 
-    params.set_hidden_property(
+    methods.set_hidden_property(
         String::from("has"),
         native_fn("has", |vm, args| {
             let key = super::arg_string(vm, args, 0);
@@ -3586,7 +3587,7 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }),
     );
 
-    params.set_hidden_property(
+    methods.set_hidden_property(
         String::from("getAll"),
         native_fn("getAll", |vm, args| {
             let key = super::arg_string(vm, args, 0);
@@ -3606,57 +3607,24 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         }),
     );
 
-    params.set_hidden_property(
+    methods.set_hidden_property(
         String::from("toString"),
         native_fn("toString", |vm, _| {
             JsValue::String(serialize_search_params(&vm.current_this).unwrap_or_default().into())
         }),
     );
 
-    params.set_hidden_property(
-        String::from("forEach"),
-        native_fn("forEach", |vm, args| {
-            let cb = args.first().cloned().unwrap_or(JsValue::Undefined);
-            if !cb.is_function() {
-                return JsValue::Undefined;
-            }
-            let entries = vm.current_this.get_property("__entries");
-            if let JsValue::Array(arr) = &entries {
-                for (_k, e) in arr.borrow().elements.clone() {
-                    if let JsValue::Array(pair) = &e {
-                        let p = pair.borrow();
-                        let val = p.get(1);
-                        let key = p.get(0);
-                        vm.call_value(&cb, &[val, key], JsValue::Undefined);
-                    }
-                }
-            }
-            JsValue::Undefined
-        }),
-    );
+    methods.set_hidden_property("forEach".into(), native_fn("forEach", |vm, args| {
+        let callback = args.first().cloned().unwrap_or(JsValue::Undefined);
+        let params = vm.current_this.clone();
+        super::each_pair(vm, search_param_pairs(&params).unwrap_or_default(), &callback, args.get(1), &params)
+    }));
+    super::install_pair_iterators(&methods,
+        |vm, _| super::pair_iterator(vm, |params| search_param_pairs(params).unwrap_or_default(), true, true),
+        |vm, _| super::pair_iterator(vm, |params| search_param_pairs(params).unwrap_or_default(), true, false),
+        |vm, _| super::pair_iterator(vm, |params| search_param_pairs(params).unwrap_or_default(), false, true));
 
-    params.set_hidden_property(
-        String::from("entries"),
-        native_fn("entries", |vm, _| {
-            let entries = vm.current_this.get_property("__entries");
-            if let JsValue::Array(arr) = entries {
-                return vm.make_internal_iterator(arr.borrow().to_dense_vec());
-            }
-            vm.make_internal_iterator(Vec::new())
-        }),
-    );
-    params.set_hidden_property(
-        String::from(native_symbol::WELL_KNOWN_ITERATOR),
-        native_fn("[Symbol.iterator]", |vm, _| {
-            let entries = vm.current_this.get_property("__entries");
-            if let JsValue::Array(arr) = entries {
-                return vm.make_internal_iterator(arr.borrow().to_dense_vec());
-            }
-            vm.make_internal_iterator(Vec::new())
-        }),
-    );
-
-    params.set_hidden_property(
+    methods.set_hidden_property(
         "append".into(),
         native_fn("append", |vm, args| {
             let mut entries = search_param_pairs(&vm.current_this).unwrap_or_default();
@@ -3665,7 +3633,7 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             JsValue::Undefined
         }),
     );
-    params.set_hidden_property(
+    methods.set_hidden_property(
         "set".into(),
         native_fn("set", |vm, args| {
             let mut entries = search_param_pairs(&vm.current_this).unwrap_or_default();
@@ -3688,7 +3656,7 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             JsValue::Undefined
         }),
     );
-    params.set_hidden_property(
+    methods.set_hidden_property(
         "delete".into(),
         native_fn("delete", |vm, args| {
             let mut entries = search_param_pairs(&vm.current_this).unwrap_or_default();
@@ -3702,7 +3670,7 @@ fn win_url_search_params(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             JsValue::Undefined
         }),
     );
-    params.set_hidden_property(
+    methods.set_hidden_property(
         "sort".into(),
         native_fn("sort", |vm, _| {
             let mut entries = search_param_pairs(&vm.current_this).unwrap_or_default();

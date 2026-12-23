@@ -5631,6 +5631,7 @@ fn prepare_external_script(vm: &mut Vm, url: &JsValue) -> Option<super::http::Pr
         include_credentials: false,
         omit_credentials: true,
         allow_cache: false,
+        redirect: super::http::Redirect::Follow,
     })?;
     if let super::http::Prepared::Full { request, .. } = &mut prepared {
         request.classic_script = true;

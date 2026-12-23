@@ -506,29 +506,6 @@ pub fn object_to_locale_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     result
 }
 
-pub fn object_keys_method(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    match &vm.current_this {
-        JsValue::Object(obj) => {
-            let keys: Vec<JsValue> = obj
-                .borrow()
-                .keys()
-                .into_iter()
-                .map(JsValue::string)
-                .collect();
-            JsValue::new_array(keys)
-        }
-        _ => JsValue::new_array(Vec::new()),
-    }
-}
-
-pub fn object_values_method(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    object_values(vm, &[vm.current_this.clone()])
-}
-
-pub fn object_entries_method(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    object_entries(vm, &[vm.current_this.clone()])
-}
-
 // ═══════════════════════════════════════════════════════════
 // Object static methods (Object.keys, Object.values, etc.)
 // ═══════════════════════════════════════════════════════════

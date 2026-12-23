@@ -2995,14 +2995,24 @@ forced: self.forced_turn(),
         let event_source = event_source::constructor(vm);
         win.set_property("EventSource".into(), event_source.clone());
         vm.set_global("EventSource", event_source);
-        vm.set_global("Headers", fetch::make_headers_constructor());
+        let headers = win.get_property("Headers");
+        vm.set_global("Headers", headers);
         vm.set_global("Request", fetch::make_request_constructor());
         vm.set_global(
             "Image",
             native_ctor_fn("Image", document::native_image_ctor),
         );
         let form_data = window::make_native_constructor(vm, "FormData", native_formdata_ctor, None);
+        win.set_property("FormData".into(), form_data.clone());
         vm.set_global("FormData", form_data);
+        // The first object of each kind fills the shared prototype.
+        for name in ["URLSearchParams", "Headers", "FormData"] {
+            let JsValue::Function(constructor) = vm.get_global(name) else { continue };
+            let kind = constructor.borrow().kind.clone();
+            if let libjs::value::FnKind::Native(create) = kind {
+                create(vm, &[]);
+            }
+        }
         js_trace!("[js] setup native api: top-level globals done");
 
         // Timer globals.
@@ -5715,32 +5725,87 @@ fn form_entries(vm: &mut Vm, form: Option<&JsValue>, submitter: Option<&JsValue>
 /// `new FormData()` or `new FormData(formElement)`.
 /// Stores entries as an internal `__entries` array of [name, value] pairs on the object.
 fn native_formdata_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let mut obj = JsObject::new();
-    if let JsValue::Function(ctor) = vm.get_global("FormData") {
-        obj.prototype = ctor.borrow().prototype.clone();
-    }
+    let form = JsValue::new_object();
     // Store entries as __entries: [[name, value], ...]
     let entries = form_entries(vm, args.first(), args.get(1));
-    obj.set_hidden(String::from("__entries"), JsValue::new_array(entries));
-    obj.set(String::from("append"), native_fn("append", formdata_append));
-    obj.set(String::from("set"), native_fn("set", formdata_set));
-    obj.set(String::from("get"), native_fn("get", formdata_get));
-    obj.set(
+    form.set_hidden_property(String::from("__entries"), JsValue::new_array(entries));
+    let Some(methods) = shared_methods(vm, &form, "FormData", "append") else { return form };
+    methods.set_hidden_property(String::from("append"), native_fn("append", formdata_append));
+    methods.set_hidden_property(String::from("set"), native_fn("set", formdata_set));
+    methods.set_hidden_property(String::from("get"), native_fn("get", formdata_get));
+    methods.set_hidden_property(
         String::from("getAll"),
         native_fn("getAll", formdata_get_all),
     );
-    obj.set(String::from("has"), native_fn("has", formdata_has));
-    obj.set(String::from("delete"), native_fn("delete", formdata_delete));
+    methods.set_hidden_property(String::from("has"), native_fn("has", formdata_has));
+    methods.set_hidden_property(String::from("delete"), native_fn("delete", formdata_delete));
     let entries = native_fn("entries", formdata_entries);
-    obj.set_hidden(libjs::vm::native_symbol::WELL_KNOWN_ITERATOR.into(), entries.clone());
-    obj.set(String::from("entries"), entries);
-    obj.set(String::from("keys"), native_fn("keys", formdata_keys));
-    obj.set(String::from("values"), native_fn("values", formdata_values));
-    obj.set(
+    methods.set_hidden_property(libjs::vm::native_symbol::WELL_KNOWN_ITERATOR.into(), entries.clone());
+    methods.set_hidden_property(String::from("entries"), entries);
+    methods.set_hidden_property(String::from("keys"), native_fn("keys", formdata_keys));
+    methods.set_hidden_property(String::from("values"), native_fn("values", formdata_values));
+    methods.set_hidden_property(
         String::from("forEach"),
         native_fn("forEach", formdata_foreach),
     );
-    JsValue::Object(Rc::new(RefCell::new(obj)))
+    form
+}
+
+/// Methods of a class live once on its prototype. Links `object` to it and
+/// answers where to put the methods while it does not have them yet.
+fn shared_methods(vm: &mut Vm, object: &JsValue, class: &str, method: &str) -> Option<JsValue> {
+    let JsValue::Function(constructor) = vm.get_global(class) else { return Some(object.clone()) };
+    let Some(proto) = constructor.borrow().prototype.clone() else { return Some(object.clone()) };
+    if let JsValue::Object(object) = object {
+        object.borrow_mut().prototype = Some(proto.clone());
+    }
+    if proto.borrow().properties.contains_key(method) {
+        return None;
+    }
+    if proto.borrow().prototype.is_none() {
+        proto.borrow_mut().prototype = Some(vm.object_proto.clone());
+    }
+    let proto = JsValue::Object(proto);
+    proto.set_hidden_property(libjs::vm::native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), JsValue::String(class.into()));
+    proto.set_hidden_property("constructor".into(), JsValue::Function(constructor));
+    Some(proto)
+}
+
+type NativeMethod = fn(&mut Vm, &[JsValue]) -> JsValue;
+
+fn install_pair_iterators(methods: &JsValue, entries: NativeMethod, keys: NativeMethod, values: NativeMethod) {
+    let entries = native_fn("entries", entries);
+    methods.set_hidden_property(libjs::vm::native_symbol::WELL_KNOWN_ITERATOR.into(), entries.clone());
+    methods.set_hidden_property("entries".into(), entries);
+    methods.set_hidden_property("keys".into(), native_fn("keys", keys));
+    methods.set_hidden_property("values".into(), native_fn("values", values));
+}
+
+fn pair_iterator(vm: &mut Vm, pairs: fn(&JsValue) -> Vec<(String, String)>, key: bool, value: bool) -> JsValue {
+    let items = pairs(&vm.current_this).into_iter().map(|(k, v)| {
+        let (k, v) = (JsValue::String(k.into()), JsValue::String(v.into()));
+        match (key, value) {
+            (true, true) => JsValue::new_array(vec![k, v]),
+            (true, false) => k,
+            _ => v,
+        }
+    }).collect();
+    vm.make_internal_iterator(items)
+}
+
+fn each_pair(vm: &mut Vm, pairs: Vec<(String, String)>, callback: &JsValue, this: Option<&JsValue>, list: &JsValue) -> JsValue {
+    if !callback.is_function() {
+        vm.throw_native(vm.make_type_error("forEach needs a function"));
+        return JsValue::Undefined;
+    }
+    let this = this.cloned().unwrap_or(JsValue::Undefined);
+    for (name, value) in pairs {
+        vm.call_value(callback, &[JsValue::String(value.into()), JsValue::String(name.into()), list.clone()], this.clone());
+        if vm.last_exception.is_some() {
+            break;
+        }
+    }
+    JsValue::Undefined
 }
 
 #[cfg(test)]
@@ -6381,6 +6446,30 @@ mod tests {
             ),
             "browser global functions were not visible through window/globalThis"
         );
+    }
+
+    #[test]
+    fn pair_lists_share_their_methods_and_plain_objects_have_none() {
+        let dom = html::parse("<html><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        runtime.execute_script_sources(&dom, "https://example.test/", &[String::from(r#"
+            const out = [];
+            out.push(["keys", "values", "entries"].filter(name => name in {}).length);
+            const {keys} = {}; out.push(typeof keys);
+            for (const C of [URLSearchParams, Headers, FormData]) {
+                const list = new C(); list.append("b", "1"); list.append("a", "2");
+                const seen = []; list.forEach((v, k, l) => seen.push(k + v + (l === list)));
+                out.push([C.name, list instanceof C, list.append === C.prototype.append, Object.keys(list).length,
+                    [...list].join("/"), [...list.keys()].join(""), [...C.prototype.values.call(list)].join(""),
+                    seen.join(","), String(list).slice(0, 16)].join(" "));
+            }
+            out.push(new Headers([["x-a", "1"], ["X-A", "2"]]).get("x-a"), new URL("https://a.b/?q=1").searchParams.get("q"));
+            globalThis.report = out.join("|");
+        "#)]);
+        assert_eq!(runtime.engine.vm().get_global("report").to_js_string(),
+            "0|undefined|URLSearchParams true true 0 b,1/a,2 ba 12 b1true,a2true b=1&a=2\
+             |Headers true true 0 a,2/b,1 ab 21 a2true,b1true [object Headers]\
+             |FormData true true 0 b,1/a,2 ba 12 b1true,a2true [object FormData|1, 2|1");
     }
 
     #[test]
@@ -8790,16 +8879,9 @@ fn formdata_values(vm: &mut Vm, _: &[JsValue]) -> JsValue {
 }
 
 fn formdata_foreach(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let cb = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let entries = formdata_read_entries(vm);
-    for (n, v) in entries {
-        vm.call_value(
-            &cb,
-            &[JsValue::String(v.into()), JsValue::String(n.into())],
-            JsValue::Undefined,
-        );
-    }
-    JsValue::Undefined
+    let callback = args.first().cloned().unwrap_or(JsValue::Undefined);
+    let (form, entries) = (vm.current_this.clone(), formdata_read_entries(vm));
+    each_pair(vm, entries, &callback, args.get(1), &form)
 }
 
 fn reinstall_schedule_js_work(vm: &mut Vm) {

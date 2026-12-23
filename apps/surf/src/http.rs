@@ -914,7 +914,7 @@ fn script_load(
     );
     pool.close_all();
     let response = result.ok()?;
-    if request.method == "POST" && (200..400).contains(&response.status) {
+    if !matches!(request.method.as_str(), "GET" | "HEAD" | "OPTIONS") && (200..400).contains(&response.status) {
         invalidate_script(&key);
     }
     if classic && response.status == 200 {
@@ -994,7 +994,7 @@ fn fetch_inner(
         timing.reused_connection = timing.reused_connection || from_pool;
 
         // 2. Build and send the request.
-        let body = script.filter(|_| method == "POST").map(|s| s.body.as_slice());
+        let body = script.filter(|_| !matches!(method, "GET" | "HEAD" | "OPTIONS")).map(|s| s.body.as_slice());
         let request = build_request_with_method(
             &current, method, body, cookies, destination, script, retry_body,
         );
@@ -1006,7 +1006,7 @@ fn fetch_inner(
         let mut retried_stale_pool = false;
 
         // Retry on stale pooled connection.
-        if !send_ok && from_pool && method == "GET" {
+        if !send_ok && from_pool && matches!(method, "GET" | "HEAD" | "OPTIONS") {
             close_conn(sock, tls_handle);
             let (new_sock, new_tls_handle) =
                 connect_fresh(pool, &current.host, current.port, is_https, &mut timing)?;
@@ -1033,7 +1033,7 @@ fn fetch_inner(
         loop {
             let n = recv_some(sock, tls_handle, &mut recv_buf);
             if n == 0 {
-                if from_pool && !retried_stale_pool && response_buf.is_empty() && method == "GET" {
+                if from_pool && !retried_stale_pool && response_buf.is_empty() && matches!(method, "GET" | "HEAD" | "OPTIONS") {
                     anyos_std::println!("[http] pooled connection stale while waiting");
                     close_conn(sock, tls_handle);
                     let (new_sock, new_tls_handle) =
@@ -1079,7 +1079,7 @@ fn fetch_inner(
 
         if destination != FetchDestination::SameOriginGet {
             cookies.store_from_headers(header_str, &current);
-        } else if let Some(request) = script.filter(|r| !r.cross_origin && !r.classic_script && !is_redirect(status)) {
+        } else if let Some(request) = script.filter(|r| !r.cross_origin && !r.classic_script) {
             if let Some(first_party) = &request.first_party {
                 first_party.response(&request.url, header_str);
             }
@@ -1089,7 +1089,15 @@ fn fetch_inner(
         if is_redirect(status) {
             close_conn(sock, tls_handle);
             if script.is_some() {
-                return Err(FetchError::InvalidUrl);
+                // The engine decides whether a script may follow.
+                timing.fetch_done_ms = anyos_std::sys::uptime_ms();
+                return Ok(Response {
+                    status,
+                    headers,
+                    body: Vec::new(),
+                    final_url: Some(clone_url(&current)),
+                    timing: RequestTiming { response_status: status, ..timing },
+                });
             }
             if let Some(location) = find_header_value(header_str, "location") {
                 current = resolve_url(&current, location);

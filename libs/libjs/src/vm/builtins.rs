@@ -80,18 +80,6 @@ impl Vm {
                 String::from("valueOf"),
                 native_fn_with_length("valueOf", native_object::object_value_of, 0),
             );
-            p.set_hidden(
-                String::from("keys"),
-                native_fn("keys", native_object::object_keys_method),
-            );
-            p.set_hidden(
-                String::from("values"),
-                native_fn("values", native_object::object_values_method),
-            );
-            p.set_hidden(
-                String::from("entries"),
-                native_fn("entries", native_object::object_entries_method),
-            );
         }
 
         // ── Iterator.prototype ──

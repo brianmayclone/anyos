@@ -4857,7 +4857,7 @@ fn script_request(
     if let Some(cookie) = request.first_party.as_ref().and_then(|jar| jar.request(&request.url)) {
         send = send.set("Cookie", &cookie);
     }
-    let result = if request.method == "POST" {
+    let result = if !request.body.is_empty() || matches!(request.method.as_str(), "POST" | "PUT" | "PATCH") {
         send.send_bytes(&request.body)
     } else {
         send.call()

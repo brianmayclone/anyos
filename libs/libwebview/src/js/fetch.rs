@@ -88,6 +88,7 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             include_credentials: credentials == "include",
             omit_credentials: credentials == "omit",
             allow_cache: headers.is_undefined() && option("cache", "default") == "default",
+            redirect: if option("redirect", "follow") == "follow" { http::Redirect::Follow } else { http::Redirect::Error },
         },
     );
     if let Some(http::Prepared::Full { request, .. }) = &mut request {
@@ -124,6 +125,7 @@ fn response(vm: &mut Vm, reply: Option<http::Reply>) -> Result<JsValue, JsValue>
         vm, reply.response.status as f64, &reply.response.status_text, &reply.url, bytes,
     );
     response.set_property("type".into(), JsValue::String(reply.kind.into()));
+    response.set_property("redirected".into(), JsValue::Bool(reply.redirected));
     let headers = JsValue::new_object();
     for (name, value) in reply.response.headers {
         append_header(&headers, name.to_ascii_lowercase(), value);
@@ -681,20 +683,21 @@ pub(super) fn append_header(data: &JsValue, name: String, value: String) {
 }
 
 /// `new Headers(init)` constructor.
-pub fn native_headers_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let mut obj = JsObject::new();
+pub fn native_headers_ctor(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let headers = JsValue::new_object();
     let data = JsValue::new_object();
     if let Some(init) = args.first() {
         for (name, value) in header_pairs(init) {
             append_header(&data, name, value);
         }
     }
-    obj.set(String::from("_headers"), data);
+    headers.set_hidden_property("_headers".into(), data);
+    let Some(methods) = super::shared_methods(vm, &headers, "Headers", "append") else { return headers };
 
-    obj.set(String::from("get"), native_fn("get", headers_get));
-    obj.set(String::from("set"), native_fn("set", headers_set));
-    obj.set(String::from("has"), native_fn("has", headers_has));
-    obj.set(
+    methods.set_hidden_property(String::from("get"), native_fn("get", headers_get));
+    methods.set_hidden_property(String::from("set"), native_fn("set", headers_set));
+    methods.set_hidden_property(String::from("has"), native_fn("has", headers_has));
+    methods.set_hidden_property(
         String::from("append"),
         native_fn("append", |vm, args| {
             append_header(
@@ -705,31 +708,24 @@ pub fn native_headers_ctor(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
             JsValue::Undefined
         }),
     );
-    obj.set(String::from("delete"), native_fn("delete", headers_delete));
-    obj.set(
-        String::from("forEach"),
-        native_fn("forEach", |vm, args| {
-            let Some(callback) = args.first() else {
-                return JsValue::Undefined;
-            };
-            let receiver = args.get(1).cloned().unwrap_or(JsValue::Undefined);
-            let headers = vm.current_this.clone();
-            for (name, value) in header_pairs(&headers) {
-                vm.call_value(
-                    callback,
-                    &[
-                        JsValue::String(value.into()),
-                        JsValue::String(name.into()),
-                        headers.clone(),
-                    ],
-                    receiver.clone(),
-                );
-            }
-            JsValue::Undefined
-        }),
-    );
+    methods.set_hidden_property(String::from("delete"), native_fn("delete", headers_delete));
+    methods.set_hidden_property("forEach".into(), native_fn("forEach", |vm, args| {
+        let callback = args.first().cloned().unwrap_or(JsValue::Undefined);
+        let headers = vm.current_this.clone();
+        super::each_pair(vm, sorted_headers(&headers), &callback, args.get(1), &headers)
+    }));
+    super::install_pair_iterators(&methods,
+        |vm, _| super::pair_iterator(vm, sorted_headers, true, true),
+        |vm, _| super::pair_iterator(vm, sorted_headers, true, false),
+        |vm, _| super::pair_iterator(vm, sorted_headers, false, true));
+    headers
+}
 
-    JsValue::Object(Rc::new(RefCell::new(obj)))
+/// Headers are listed by name.
+fn sorted_headers(headers: &JsValue) -> alloc::vec::Vec<(String, String)> {
+    let mut pairs = header_pairs(headers);
+    pairs.sort();
+    pairs
 }
 
 fn get_headers_data(vm: &Vm) -> JsValue {
