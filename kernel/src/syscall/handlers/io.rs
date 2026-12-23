@@ -149,7 +149,9 @@ pub fn sys_write(fd: u32, buf_ptr: u64, len: u32) -> u32 {
                                 off += n as usize;
                                 continue;
                             }
-                            if crate::ipc::pipe::is_reader_gone(pipe_id) {
+                            if crate::ipc::pipe::is_reader_gone(pipe_id)
+                                || crate::task::scheduler::user_retirement_requested()
+                            {
                                 break;
                             }
                             let wake_at =
@@ -477,7 +479,9 @@ fn read_tty_pipe(pipe: u32, buf: &mut [u8], blocking: bool) -> u32 {
         if crate::ipc::pipe::is_eof_drained(pipe) {
             return 0;
         }
-        if !blocking {
+        // A thread of a process that ends must not wait here. It would keep
+        // the memory of the whole process.
+        if !blocking || crate::task::scheduler::user_retirement_requested() {
             return EAGAIN_SENTINEL;
         }
         let wake_at = crate::arch::hal::timer_current_ticks().wrapping_add(1);

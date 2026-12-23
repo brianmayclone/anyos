@@ -6,6 +6,10 @@
  * program still writes. An echo of the input must not appear.
  * Without a pipeline the program expects a terminal:
  *   lxe run /tmp/linux_streams tty
+ * A thread that waits for input must not outlive its process. After
+ *   sleep 9 | lxe run /tmp/linux_streams leave | cat
+ *   lxe run /tmp/linux_streams leave
+ * "ps" lists no thread "input_waiter", also while the sleep goes on.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -16,6 +20,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/prctl.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -56,7 +61,25 @@ static void thread(void) {
     nanosleep(&pause, NULL);
 }
 
+static void *input_waiter(void *arg) {
+    char c;
+    prctl(PR_SET_NAME, "input_waiter");
+    while (read(0, &c, 1) > 0) {}
+    return arg;
+}
+
+static int leave(void) {
+    pthread_t t;
+    struct timespec pause = { 0, 200000000 };
+    check(pthread_create(&t, NULL, input_waiter, NULL) == 0, "pthread_create");
+    nanosleep(&pause, NULL);
+    printf("linux_streams: %s\n", failures ? "failed" : "left");
+    fflush(stdout);
+    _exit(failures != 0);
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "leave")) return leave();
     int terminal = argc > 1 && !strcmp(argv[1], "tty");
     streams(terminal);
     thread();

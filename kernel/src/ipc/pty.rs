@@ -209,7 +209,7 @@ pub fn read_slave(id: u32, buf: &mut [u8], blocking: bool) -> u32 {
         if n != 0 {
             return n;
         }
-        if !blocking {
+        if !blocking || crate::task::scheduler::user_retirement_requested() {
             return EAGAIN_SENTINEL;
         }
 
