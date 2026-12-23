@@ -69,6 +69,7 @@ mod deflate {
     pub(crate) use libzip::zlib::zlib_decompress as decompress_zlib;
 }
 mod devtools;
+mod disk_writer;
 mod debugger;
 mod http;
 mod js_worker;

@@ -454,7 +454,12 @@ fn request_worker_class(req: &FetchRequest) -> WorkerClass {
     }
 }
 
+pub(crate) fn requests_in_flight() -> bool {
+    REQUESTS_IN_FLIGHT.load(Ordering::SeqCst) != 0
+}
+
 fn ensure_worker(class: WorkerClass) {
+    crate::disk_writer::ensure();
     let target = worker_lane_target(class);
     let active = worker_active_count(class);
     let pending = queued_request_count(class);
@@ -1018,7 +1023,9 @@ fn cache_put(url_key: String, body: Vec<u8>, headers: String) {
     if body.is_empty() || !headers_cacheable(&headers) {
         return;
     }
-    disk_cache_put(&url_key, &body, &headers);
+    if body.len() <= MAX_DISK_CACHEABLE_BODY_BYTES {
+        crate::disk_writer::put(&url_key, &body, &headers);
+    }
     cache_put_memory_only(url_key, body, headers);
 }
 
@@ -1045,7 +1052,7 @@ fn disk_cache_get(url_key: &str) -> Option<(Vec<u8>, String)> {
     Some((body, headers))
 }
 
-fn disk_cache_put(url_key: &str, body: &[u8], headers: &str) {
+pub(crate) fn disk_cache_put(url_key: &str, body: &[u8], headers: &str) {
     if body.is_empty() || body.len() > MAX_DISK_CACHEABLE_BODY_BYTES || !headers_cacheable(headers)
     {
         return;
