@@ -152,6 +152,7 @@
   "Debug": "Debug",
   "Decrease Font Size": "Riduci dimensione carattere",
   "Delete": "Elimina",
+  "anyOS needs this item. It cannot be deleted, moved or renamed.": "anyOS ha bisogno di questo elemento. Non può essere eliminato, spostato o rinominato.",
   "This cannot be undone.": "L’operazione non può essere annullata.",
   "Delete \"{}\" permanently?": "Eliminare definitivamente «{}»?",
   "Delete {} items permanently?": "Eliminare definitivamente {} elementi?",

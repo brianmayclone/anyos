@@ -1483,6 +1483,10 @@ fn confirm_delete() {
     if paths.is_empty() {
         return;
     }
+    if paths.iter().any(|path| transfers::protected(path)) {
+        show_protected();
+        return;
+    }
     if transfers::in_directory(&paths[0], &get_trash_dir()) {
         confirm_permanent_delete(paths, i18n::t("This cannot be undone."));
         return;
@@ -1537,9 +1541,21 @@ fn confirm_permanent_delete(paths: Vec<String>, detail: &str) {
     );
 }
 
+fn show_protected() {
+    ui::MessageBox::show(
+        ui::MessageBoxType::Info,
+        i18n::t("anyOS needs this item. It cannot be deleted, moved or renamed."),
+        None,
+    );
+}
+
 fn start_rename(idx: usize) {
     let s = app();
     if idx >= s.entries.len() {
+        return;
+    }
+    if transfers::protected(&build_full_path(&s.cwd, s.entries[idx].name_str())) {
+        show_protected();
         return;
     }
     let name = s.entries[idx].name_str();
@@ -3036,19 +3052,19 @@ fn main() {
     rename_panel.add(&rename_lbl);
 
     let rename_field = ui::TextField::new();
-    rename_field.set_position(70, 4);
-    rename_field.set_size(500, 26);
+    rename_field.set_position(100, 4);
+    rename_field.set_size(400, 26);
     rename_panel.add(&rename_field);
 
-    let btn_rename_ok = ui::Button::new("OK");
-    btn_rename_ok.set_position(580, 4);
-    btn_rename_ok.set_size(40, 26);
-    rename_panel.add(&btn_rename_ok);
-
-    let btn_rename_cancel = ui::Button::new("X");
-    btn_rename_cancel.set_position(626, 4);
-    btn_rename_cancel.set_size(28, 26);
+    let btn_rename_cancel = ui::Button::new(i18n::t("Cancel"));
+    btn_rename_cancel.set_position(510, 4);
+    btn_rename_cancel.set_size(90, 26);
     rename_panel.add(&btn_rename_cancel);
+
+    let btn_rename_ok = ui::Button::new(i18n::t("Rename"));
+    btn_rename_ok.set_position(608, 4);
+    btn_rename_ok.set_size(116, 26);
+    rename_panel.add(&btn_rename_ok);
 
     win.add(&rename_panel);
 

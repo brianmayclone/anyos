@@ -16,6 +16,19 @@ pub fn in_directory(path: &str, dir: &str) -> bool {
         .is_some_and(|(p, _)| p.eq_ignore_ascii_case(dir))
 }
 
+/// anyOS does not start or work without these. They stay where they are, also
+/// for an administrator.
+pub fn protected(path: &str) -> bool {
+    let mut parts = path.split('/').filter(|part| !part.is_empty());
+    let Some(top) = parts.next() else {
+        return true;
+    };
+    let is = |names: &[&str]| names.iter().any(|name| name.eq_ignore_ascii_case(top));
+    is(&["System", "boot", "dev"])
+        || parts.next().is_none()
+            && is(&["Applications", "Desktop", "Libraries", "Users", "Volumes", "media", "mnt", "swap", "tmp"])
+}
+
 fn allowed(src: &str, dst: &str) -> bool {
     valid_path(src)
         && valid_path(dst)
@@ -47,7 +60,7 @@ pub fn available(dir: &str, name: &str) -> Option<String> {
 
 #[cfg(not(test))]
 pub fn move_to(src: &str, dir: &str) -> bool {
-    if in_directory(src, dir) || !valid_path(src) {
+    if in_directory(src, dir) || !valid_path(src) || protected(src) {
         return false;
     }
     let Some(dst) = available(dir, src.rsplit('/').next().unwrap_or("")) else {
@@ -246,10 +259,21 @@ mod tests {
     fn no_recursive_drop_or_path_truncation() {
         assert!(!allowed("/Users/Ann", "/users/ann/Desktop/Ann"));
         assert!(!allowed("/Desktop", "/Desktop"));
+        // Copying from the system is fine, only moving is not.
+        assert!(allowed("/System/fonts/a.ttf", "/Desktop/a.ttf"));
         assert!(!allowed("/Users/../Ann", "/Desktop/Ann"));
         assert!(!allowed("/", "/Desktop/Volume"));
         assert!(!allowed("/doc", &format!("/Desktop/{}", "a".repeat(248))));
         assert!(allowed("/Users/Ann", "/Users/Anna/Desktop/Ann"));
+    }
+    #[test]
+    fn folders_of_the_system_stay() {
+        for path in ["/", "/System", "/system/", "/System/bin/sh", "/users", "//Applications", "/swap"] {
+            assert!(protected(path), "{path}");
+        }
+        for path in ["/Users/Ann", "/Applications/Game.app", "/Systems", "/Desktop/System", "/tmp/a"] {
+            assert!(!protected(path), "{path}");
+        }
     }
     #[test]
     fn mount_boundaries() {

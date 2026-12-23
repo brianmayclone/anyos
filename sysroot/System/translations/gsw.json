@@ -152,6 +152,7 @@
   "Debug": "Debug",
   "Decrease Font Size": "Schrift verklinere",
   "Delete": "Lösche",
+  "anyOS needs this item. It cannot be deleted, moved or renamed.": "anyOS bruucht das Objekt. Me chas nid lösche, verschiebe oder umbenänne.",
   "This cannot be undone.": "Das cha me nid rückgängig mache.",
   "Delete \"{}\" permanently?": "«{}» ändgültig lösche?",
   "Delete {} items permanently?": "{} Objekt ändgültig lösche?",
