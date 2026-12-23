@@ -7964,6 +7964,10 @@ mod tests {
         let cut = lines("white-space:nowrap;overflow:hidden;text-overflow:ellipsis", "<a>eins zwei drei </a><b>vier fünf</b>");
         assert!(cut.len() == 1 && cut[0].ends_with('…') && cut[0].starts_with("eins"), "{cut:?}");
         assert_eq!(lines("overflow:hidden;text-overflow:ellipsis", "kurz"), ["kurz"]);
+        // Spaces at the ends take no room.
+        for text in ["\n kurz\n ", "<i> kurz</i> ", "kurz <!-- --> "] {
+            assert_eq!(lines("float:left;width:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis", text), ["kurz"]);
+        }
     }
 
     #[test]

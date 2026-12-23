@@ -1868,17 +1868,26 @@ fn emit_nowrap_fragments(
         italic,
         text_measure_cache,
     );
-    let (w, h) = text_measure_cache.measure(&collapsed, font_size, custom_font_id, bold, italic);
-    let mut wbox = LayoutBox::new_text(collapsed, font_size, bold, italic, color);
-    wbox.custom_font_id = custom_font_id;
-    wbox.link_url = link;
-    wbox.text_decoration = deco;
-    out.push(InlineFragment {
-        width: w,
-        height: h,
-        layout_box: wbox,
-        breaks_after: false,
-    });
+    // Spaces at the ends stay apart from the text, as they vanish at the
+    // edges of a line and next to other spaces.
+    let words = collapsed.trim_matches(' ');
+    let start = if words.is_empty() { 0 } else { collapsed.len() - collapsed.trim_start_matches(' ').len() };
+    for part in [&collapsed[..start], words, &collapsed[start + words.len()..]] {
+        if part.is_empty() {
+            continue;
+        }
+        let (w, h) = text_measure_cache.measure(part, font_size, custom_font_id, bold, italic);
+        let mut wbox = LayoutBox::new_text(String::from(part), font_size, bold, italic, color);
+        wbox.custom_font_id = custom_font_id;
+        wbox.link_url = link.clone();
+        wbox.text_decoration = deco;
+        out.push(InlineFragment {
+            width: w,
+            height: h,
+            layout_box: wbox,
+            breaks_after: false,
+        });
+    }
 }
 
 fn usable_text_font_id(
