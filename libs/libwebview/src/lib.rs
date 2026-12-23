@@ -7960,6 +7960,34 @@ mod tests {
     }
 
     #[test]
+    fn positioned_boxes_refer_to_their_inline_element() {
+        let html = r#"<style>body{margin:0;font:16px/20px Ahem} i{position:absolute} s{text-decoration:none}</style>
+            <p style="margin:0">ab<span style="position:relative">cd<i id=a style="left:0;top:100%;width:100%;height:3px"></i
+            ></span><span style="position:relative"><i id=b style="right:-10px;top:2px;width:5px;height:5px"></i></span
+            >ef<s><i id=c style="display:block;width:4px;height:4px"></i></s>gh</p>"#;
+        fn place(bx: &LayoutBox, id: usize, x: i32, y: i32) -> Option<[i32; 4]> {
+            let (x, y) = (x + bx.x, y + bx.y);
+            if bx.node_id == Some(id) {
+                return Some([x, y, bx.width, bx.height]);
+            }
+            bx.children.iter().find_map(|child| place(child, id, x, y))
+        }
+        let mut view = WebView::new_headless(400, 200);
+        view.set_html_no_js(html);
+        let rect = |view: &WebView, name: &str| {
+            let dom = view.dom().unwrap();
+            let id = (0..dom.nodes.len()).find(|&id| dom.attr(id, "id") == Some(name)).unwrap();
+            place(view.layout_root_ref().unwrap(), id, 0, 0).unwrap()
+        };
+        let [x, y, width, height] = rect(&view, "a");
+        assert!(x > 0 && width > 0 && (14..=22).contains(&y), "{x} {y} {width}");
+        assert_eq!(height, 3);
+        assert_eq!(rect(&view, "b")[0], x + width + 10 - 5);
+        // The static position of a block is below the text before it.
+        assert_eq!(rect(&view, "c"), [0, 20, 4, 4]);
+    }
+
+    #[test]
     fn logical_sizes_and_edges_follow_the_physical_ones() {
         let mut view = WebView::new_headless(600, 200);
         view.set_html_no_js("<style>body{margin:0}#a{inline-size:10px;min-inline-size:50%;padding-inline:8px 16px;\

@@ -771,8 +771,6 @@ pub fn layout_inline_content_with_pseudo(
     for (frag_index, frag) in fragments.drain(..).enumerate() {
         let fw = frag.width;
         let fh = frag.height;
-        let is_oof_block_like =
-            frag.layout_box.is_out_of_flow && !matches!(frag.layout_box.box_type, BoxType::Inline);
         let is_collapsible_space = matches!(frag.layout_box.text.as_deref(), Some(" "));
         let _cur_avail = if lines.is_empty() {
             first_line_width
@@ -784,7 +782,7 @@ pub fn layout_inline_content_with_pseudo(
         // even if its specified width fits beside the preceding content.
         let interrupts_flow =
             frag.breaks_after && matches!(frag.layout_box.box_type, BoxType::InlineBlock);
-        if (interrupts_flow || is_oof_block_like) && !line.children.is_empty() {
+        if interrupts_flow && !line.children.is_empty() {
             finish_line(&mut line, &mut advances, line_h, &strut, styles);
             origins.push(core::mem::take(&mut origin));
             starts.clear();
@@ -814,8 +812,8 @@ pub fn layout_inline_content_with_pseudo(
         // of a line. This keeps line layout aligned with CSS whitespace
         // collapsing and prevents shrink-to-fit width mismatches.
         if is_collapsible_space
-            && (line.children.is_empty()
-                || line.children.last().and_then(|b| b.text.as_deref()) == Some(" "))
+            && line.children.iter().rev().find(|child| !child.is_out_of_flow)
+                .is_none_or(|child| child.text.as_deref() == Some(" "))
         {
             continue;
         }
@@ -1019,7 +1017,9 @@ pub fn layout_inline_content_with_pseudo(
     }
 
     annotate_text_clip_gradient_runs(&mut lines);
+    place_below_text(&mut lines, styles);
     if !boxes.is_empty() {
+        anchor_positioned(&mut lines, &origins, &boxes, styles, pseudo);
         for (line, origin) in lines.iter_mut().zip(&origins) {
             insert_inline_boxes(line, origin, &boxes, styles);
         }
@@ -1040,44 +1040,169 @@ fn paints_inline_box(style: &ComputedStyle) -> bool {
                 .iter().any(|side| side.width > 0))
 }
 
+/// The border box of an inline element on one line, and whether it begins
+/// and ends there.
+fn inline_part(
+    line: &LayoutBox,
+    origin: &[usize],
+    inline_box: &InlineBox,
+    style: &ComputedStyle,
+) -> Option<(LayoutBox, bool, bool)> {
+    let mut span: Option<(i32, i32)> = None;
+    // Top of the content area: from text of the element, or else from
+    // the text around it.
+    let (mut top, mut other) = (None, None);
+    let size = font_size_px(style);
+    let mut bx = build_empty_inline_visual_box(inline_box.node_id, style);
+    let (height, ascent) = super::font_metrics(size, bx.custom_font_id, bx.bold, bx.italic);
+    let (mut first, mut last) = (false, false);
+    for (child, &index) in line.children.iter().zip(origin) {
+        let inside = (inline_box.start..inline_box.end).contains(&index);
+        first |= index == inline_box.start;
+        last |= index + 1 == inline_box.end;
+        if child.is_out_of_flow {
+            continue;
+        }
+        let text = child.text.is_some() && child.form_field.is_none();
+        if text && other.is_none() {
+            other = Some(child.y + super::font_metrics(
+                child.font_size, child.custom_font_id, child.bold, child.italic,
+            ).1 - ascent);
+        }
+        if !inside {
+            continue;
+        }
+        let right = child.x + child.width + child.margin.right.max(0);
+        let left = if matches!(child.box_type, BoxType::InlineBlock) { child.x - child.margin.left } else { child.x };
+        span = Some(span.map_or((left, right), |(a, b)| (a.min(left), b.max(right))));
+        if text && child.font_size == size && top.is_none() {
+            top = Some(child.y);
+        }
+    }
+    let Some((left, right)) = span else { return None };
+    let top = top.or(other).unwrap_or(line.baseline - ascent);
+    bx.x = left;
+    bx.width = (right - left).max(0);
+    bx.y = top - bx.padding.top - bx.border_top_width;
+    bx.height = height + bx.padding.top + bx.padding.bottom + bx.border_top_width + bx.border_bottom_width;
+    Some((bx, first, last))
+}
+
+/// A positioned block would start below the text that comes before it.
+fn place_below_text(lines: &mut [LayoutBox], styles: &[ComputedStyle]) {
+    for line in lines {
+        let height = line.height;
+        let mut text = false;
+        for child in &mut line.children {
+            if !child.is_out_of_flow {
+                text |= child.width > 0;
+                continue;
+            }
+            let block = child.node_id.is_some_and(|id| !matches!(
+                styles[id].display,
+                Display::Inline | Display::InlineBlock | Display::InlineFlex | Display::InlineGrid
+            ));
+            if block {
+                child.static_position_x = Some(0);
+                if text {
+                    child.static_position_y = Some(height);
+                }
+            }
+        }
+    }
+}
+
+fn has_positioned_pseudo(pseudo: &PseudoStyles, node_id: NodeId) -> bool {
+    [&pseudo.before, &pseudo.after].iter().any(|styles| {
+        styles.get(node_id).and_then(Option::as_deref).is_some_and(super::block::is_positioned_pseudo)
+    })
+}
+
+/// Positioned descendants of an inline element refer to its first and last
+/// box (CSS 2, section 10.1). Gather them in a box of that extent.
+fn anchor_positioned(
+    lines: &mut [LayoutBox],
+    origins: &[Vec<usize>],
+    boxes: &[InlineBox],
+    styles: &[ComputedStyle],
+    pseudo: &PseudoStyles,
+) {
+    // Innermost first: what an inner element holds no longer moves.
+    for inline_box in boxes.iter().rev() {
+        let style = &styles[inline_box.node_id];
+        let positioned = style.position != Position::Static;
+        let range = inline_box.start..inline_box.end;
+        let held = |child: &LayoutBox, index: &usize| child.is_out_of_flow && !child.is_fixed
+            && child.node_id.is_some() && range.contains(index);
+        let holds = positioned && lines.iter().zip(origins)
+            .any(|(line, origin)| line.children.iter().zip(origin).any(|(child, index)| held(child, index)));
+        if !holds && !has_positioned_pseudo(pseudo, inline_box.node_id) {
+            continue;
+        }
+        let mut anchor: Option<(usize, LayoutBox)> = None;
+        // Distance of each line from the first one of the element.
+        let mut down = 0;
+        for index in 0..lines.len().min(origins.len()) {
+            if let Some((part, _, _)) = inline_part(&lines[index], &origins[index], inline_box, style) {
+                match &mut anchor {
+                    None => {
+                        let mut bx = LayoutBox::new(Some(inline_box.node_id), BoxType::Inline);
+                        (bx.x, bx.y, bx.width, bx.height) = (part.x, part.y, part.width, part.height);
+                        bx.padding = part.padding;
+                        bx.border_left_width = part.border_left_width;
+                        bx.border_right_width = part.border_right_width;
+                        bx.border_top_width = part.border_top_width;
+                        bx.border_bottom_width = part.border_bottom_width;
+                        bx.is_positioned = positioned;
+                        bx.inline_role = super::InlineRole::Anchor;
+                        anchor = Some((index, bx));
+                    }
+                    Some((_, bx)) => {
+                        bx.width = (part.x + part.width - bx.x).max(0);
+                        bx.height = down + part.y + part.height - bx.y;
+                    }
+                }
+            }
+            if anchor.is_some() {
+                down += lines[index].height;
+            }
+        }
+        let Some((first, mut anchor)) = anchor else { continue };
+        if positioned {
+            let mut down = 0;
+            for (line, origin) in lines.iter_mut().zip(origins).skip(first) {
+                for (child, index) in line.children.iter_mut().zip(origin) {
+                    if !held(child, index) {
+                        continue;
+                    }
+                    // An empty box keeps the places of the others.
+                    let mut empty = LayoutBox::new(None, BoxType::Inline);
+                    empty.is_out_of_flow = true;
+                    let mut child = core::mem::replace(child, empty);
+                    let (dx, dy) = (-anchor.x, down - anchor.y);
+                    child.x += dx;
+                    child.y += dy;
+                    child.static_position_x = child.static_position_x.map(|x| x + dx);
+                    child.static_position_y = child.static_position_y.map(|y| y + dy);
+                    anchor.children.push(child);
+                }
+                down += line.height;
+            }
+        }
+        lines[first].children.push(anchor);
+    }
+}
+
 /// Put the part of each inline box that lies on this line behind its content.
 /// Vertical padding and borders do not change the line (CSS 2.1, 10.6.1).
 fn insert_inline_boxes(line: &mut LayoutBox, origin: &[usize], boxes: &[InlineBox], styles: &[ComputedStyle]) {
     let mut made: Vec<LayoutBox> = Vec::new();
     for inline_box in boxes {
         let style = &styles[inline_box.node_id];
-        let mut span: Option<(i32, i32)> = None;
-        // Top of the content area: from text of the element, or else from
-        // the text around it.
-        let (mut top, mut other) = (None, None);
-        let size = font_size_px(style);
-        let mut bx = build_empty_inline_visual_box(inline_box.node_id, style);
-        let (height, ascent) = super::font_metrics(size, bx.custom_font_id, bx.bold, bx.italic);
-        let (mut first, mut last) = (false, false);
-        for (child, &index) in line.children.iter().zip(origin) {
-            if child.is_out_of_flow {
-                continue;
-            }
-            let text = child.text.is_some() && child.form_field.is_none();
-            if text && other.is_none() {
-                other = Some(child.y + super::font_metrics(
-                    child.font_size, child.custom_font_id, child.bold, child.italic,
-                ).1 - ascent);
-            }
-            if !(inline_box.start..inline_box.end).contains(&index) {
-                continue;
-            }
-            first |= index == inline_box.start;
-            last |= index + 1 == inline_box.end;
-            let right = child.x + child.width + child.margin.right.max(0);
-            let left = if matches!(child.box_type, BoxType::InlineBlock) { child.x - child.margin.left } else { child.x };
-            span = Some(span.map_or((left, right), |(a, b)| (a.min(left), b.max(right))));
-            if text && child.font_size == size && top.is_none() {
-                top = Some(child.y);
-            }
+        if !paints_inline_box(style) {
+            continue;
         }
-        let Some((left, right)) = span else { continue };
-        let top = top.or(other).unwrap_or(line.baseline - ascent);
+        let Some((mut bx, first, last)) = inline_part(line, origin, inline_box, style) else { continue };
         if !first {
             (bx.border_left_width, bx.padding.left) = (0, 0);
             (bx.border_top_left_radius, bx.border_bottom_left_radius) = (0, 0);
@@ -1087,10 +1212,7 @@ fn insert_inline_boxes(line: &mut LayoutBox, origin: &[usize], boxes: &[InlineBo
             (bx.border_top_right_radius, bx.border_bottom_right_radius) = (0, 0);
         }
         bx.text_shadows.clear();
-        bx.x = left;
-        bx.width = (right - left).max(0);
-        bx.y = top - bx.padding.top - bx.border_top_width;
-        bx.height = height + bx.padding.top + bx.padding.bottom + bx.border_top_width + bx.border_bottom_width;
+        bx.inline_role = super::InlineRole::Part;
         made.push(bx);
     }
     if !made.is_empty() {
@@ -1255,33 +1377,20 @@ fn collect_inline_fragments(
     let style = &styles[node_id];
 
     if matches!(style.position, Position::Absolute | Position::Fixed) {
-        let mut oof_box = if matches!(
-            style.display,
-            Display::Block
-                | Display::FlowRoot
-                | Display::Flex
-                | Display::Grid
-                | Display::ListItem
-                | Display::InlineBlock
-                | Display::InlineFlex
-                | Display::InlineGrid
-        ) {
-            super::block::build_block(
-                dom,
-                styles,
-                pseudo,
-                node_id,
-                available_width,
-                images,
-                viewport_w,
-                0,
-            )
+        // Positioned boxes are blocks whatever their display (CSS 2, 9.7).
+        let anchored = |a: Option<i32>, b: Option<(i32, i32)>| a.is_some() || b.is_some();
+        let stretched = anchored(style.left_offset, style.left_calc) && anchored(style.right_offset, style.right_calc);
+        let auto = style.width.is_none() && style.width_pct.is_none() && style.width_calc.is_none();
+        let shrink = auto && !stretched;
+        let width = if shrink {
+            super::measure_abs_auto_width(dom, styles, pseudo, node_id, images, viewport_w, available_width)
         } else {
-            let mut bx = LayoutBox::new(Some(node_id), BoxType::Inline);
-            bx.width = 0;
-            bx.height = 0;
-            bx
+            available_width
         };
+        let mut oof_box = super::block::build_block(dom, styles, pseudo, node_id, width, images, viewport_w, 0);
+        if shrink {
+            super::shrink_abs_box_to_contents(&mut oof_box);
+        }
         oof_box.is_out_of_flow = true;
         oof_box.is_fixed = style.position == Position::Fixed;
         oof_box.is_positioned = true;
@@ -2351,7 +2460,8 @@ fn collect_inline_fragments(
                     });
                 }
             };
-            let own_box = paints_inline_box(style).then(|| text_measure_cache.boxes.len());
+            let own_box = (paints_inline_box(style) || style.position != Position::Static
+                || has_positioned_pseudo(pseudo, node_id)).then(|| text_measure_cache.boxes.len());
             edge(ml, true, out, text_measure_cache);
             if own_box.is_some() {
                 let start = out.len();
@@ -2364,7 +2474,7 @@ fn collect_inline_fragments(
             }
 
             let children = pseudo.children(dom, node_id);
-            let child_bg = if style.background_color != 0 && own_box.is_none() {
+            let child_bg = if style.background_color != 0 && !paints_inline_box(style) {
                 style.background_color
             } else {
                 inherited_bg
@@ -2462,7 +2572,8 @@ fn collect_inline_fragments(
             edge(style.border_right.width.max(0) + pr, false, out, text_measure_cache);
             if let Some(index) = own_box {
                 // An empty element still has its box.
-                if out.len() == text_measure_cache.boxes[index].start {
+                let start = text_measure_cache.boxes[index].start;
+                if out[start..].iter().all(|fragment| fragment.layout_box.is_out_of_flow) {
                     out.push(InlineFragment {
                         width: 0,
                         height: 0,

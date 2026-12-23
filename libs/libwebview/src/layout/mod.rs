@@ -45,6 +45,17 @@ use inline::{layout_inline_content, layout_inline_content_with_pseudo};
 // Public data structures
 // ---------------------------------------------------------------------------
 
+/// Boxes that an inline element makes on top of its content.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum InlineRole {
+    #[default]
+    None,
+    /// Paints the background and border on one line.
+    Part,
+    /// Paints nothing: the containing block of positioned descendants.
+    Anchor,
+}
+
 #[derive(Clone, PartialEq)]
 pub struct LayoutBox {
     pub node_id: Option<NodeId>,
@@ -150,6 +161,8 @@ pub struct LayoutBox {
     /// `is_out_of_flow`: position:relative/sticky stay in flow but participate
     /// in the positioned auto-z paint phase.
     pub is_positioned: bool,
+    /// What this box stands for if an inline element made it.
+    pub inline_role: InlineRole,
     /// Hypothetical in-flow static-position rectangle for abs/fixed alignment.
     pub static_position_x: Option<i32>,
     pub static_position_y: Option<i32>,
@@ -687,6 +700,7 @@ impl LayoutBox {
             is_fixed: false,
             is_out_of_flow: false,
             is_positioned: false,
+            inline_role: InlineRole::None,
             static_position_x: None,
             static_position_y: None,
             static_position_width: None,
@@ -1850,6 +1864,11 @@ fn constrained_outer_size(
     size.max(outer(min_calc.map(calc_px).unwrap_or_else(|| limit(min))))
 }
 
+/// Generated boxes of inline elements hang on the anchor.
+fn holds_generated_boxes(bx: &LayoutBox) -> bool {
+    bx.inline_role != InlineRole::Part
+}
+
 /// Generate out-of-flow content once, after normal layout. This also handles
 /// block containers with no inline run and the body, which has no build_block().
 fn insert_positioned_pseudo<'a>(
@@ -1868,8 +1887,13 @@ fn insert_positioned_pseudo<'a>(
     generated.is_out_of_flow = true;
     generated.is_fixed = fixed;
     generated.creates_stacking_context = fixed || !style.z_index_auto || style.opacity != 255;
-    generated.static_position_x = Some(bx.border_left_width + bx.padding.left);
-    generated.static_position_y = Some(if before {
+    let follows = !before && bx.inline_role == InlineRole::Anchor;
+    generated.static_position_x = Some(if follows {
+        bx.width - bx.border_right_width - bx.padding.right
+    } else {
+        bx.border_left_width + bx.padding.left
+    });
+    generated.static_position_y = Some(if before || follows {
         bx.border_top_width + bx.padding.top
     } else {
         bx.height - bx.border_bottom_width - bx.padding.bottom
@@ -1919,7 +1943,7 @@ fn resolve_absolute_alignment_rec(
     let parent_border_h = bx.height;
     let mut before = None;
     let mut after = None;
-    if let Some(id) = bx.node_id {
+    if let Some(id) = bx.node_id.filter(|_| holds_generated_boxes(bx)) {
         before = insert_positioned_pseudo(
             bx,
             pseudo.before.get(id).and_then(|s| s.as_deref()),
@@ -1938,6 +1962,7 @@ fn resolve_absolute_alignment_rec(
         );
     }
     let child_count = bx.children.len();
+    let in_anchor = bx.inline_role == InlineRole::Anchor;
     for (index, child) in bx.children.iter_mut().enumerate() {
         let mut child_abs_x = if child.is_fixed {
             child.x
@@ -2085,7 +2110,7 @@ fn resolve_absolute_alignment_rec(
                     if let Some(id) = child.node_id.filter(|_| {
                         !is_fixed && style.width.is_none() && style.width_pct.is_none()
                             && style.width_calc.is_none()
-                            && matches!(style.display, Display::Flex | Display::InlineFlex)
+                            && (in_anchor || matches!(style.display, Display::Flex | Display::InlineFlex))
                             && (left.is_some() != right.is_some())
                             && horizontal_cb_size != parent_border_w
                     }) {
@@ -2139,6 +2164,17 @@ fn resolve_absolute_alignment_rec(
                             + child.border_left_width
                             + child.border_right_width,
                     );
+                    // The children were laid out for the width known then.
+                    if width != child.width && in_anchor && !child.children.is_empty() {
+                        if let Some(id) = child.node_id {
+                            let relaid = block::build_block_internal(
+                                dom, styles, pseudo, id, horizontal_cb_size, images, viewport_w,
+                                vertical_cb_size, 0, None, Some(width), None, None, None,
+                            );
+                            child.height = relaid.height;
+                            child.children = relaid.children;
+                        }
+                    }
                     child.width = width;
                     child.margin.left = ml;
                     child.margin.right = mr;
@@ -2265,7 +2301,7 @@ pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox, pseudo: Option<&PseudoS
             compute_subtree_bottom(child, pseudo);
         }
     }
-    let mut needs_alignment = pseudo.zip(bx.node_id).is_some_and(|(pseudo, id)| {
+    let mut needs_alignment = holds_generated_boxes(bx) && pseudo.zip(bx.node_id).is_some_and(|(pseudo, id)| {
         [&pseudo.before, &pseudo.after].iter().any(|styles| {
             styles.get(id).and_then(Option::as_deref).is_some_and(block::is_positioned_pseudo)
         })
