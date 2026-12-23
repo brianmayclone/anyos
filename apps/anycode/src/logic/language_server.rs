@@ -51,9 +51,12 @@ impl Kind {
                 .then(|| {
                     // A project's Cargo settings may name programs to run in
                     // place of the compiler. These variables win over them.
+                    // The last one lets the Rust library load for the kernel's
+                    // own target. The settings of a project do not reach it.
                     format!(
                         "PATH={RUST}/bin:/usr/bin:/bin RUSTC={RUST}/bin/rustc RUSTC_WRAPPER= \
-                         RUSTC_WORKSPACE_WRAPPER= {RUST}/bin/rust-analyzer"
+                         RUSTC_WORKSPACE_WRAPPER= CARGO_UNSTABLE_JSON_TARGET_SPEC=true \
+                         {RUST}/bin/rust-analyzer"
                     )
                 }),
             Self::Python => exists("/usr/bin/pylsp").then(|| String::from("/usr/bin/pylsp")),
@@ -105,6 +108,12 @@ fn rust_options(root: &str, allowed: bool) -> Value {
         ),
         ("procMacro", enable()),
         ("checkOnSave", Value::Bool(allowed)),
+        // Code for other systems is no problem of this one.
+        ("diagnostics", lsp::object(&[("disabled", {
+            let mut names = Value::new_array();
+            names.push("inactive-code".into());
+            names
+        })])),
     ])
 }
 
