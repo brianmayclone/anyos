@@ -242,7 +242,7 @@ fn populate_grid(a: &App) {
     let shown = a.filtered.len();
     if a.filter_level == 0 && a.search_text.is_empty() {
         a.status
-            .set_text(&format!("{} {}", total, i18n::t("events")));
+            .set_text(&format!("{} {}", total, i18n::t(if total == 1 { "event" } else { "events" })));
     } else {
         a.status.set_text(&format!(
             "{} {} {} {}",

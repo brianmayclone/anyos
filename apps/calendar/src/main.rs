@@ -264,7 +264,18 @@ impl App {
                 let cx = 10 + col as i32 * cell_w + cell_w / 2;
                 let cy = 62 + r as i32 * 26;
                 if day >= sel_start && day < sel_start + sel_len {
-                    c.fill_rect(10 + col as i32 * cell_w, cy - 11, cell_w as u32, 22, blend(tc.sidebar_bg, tc.accent, 40));
+                    let mark = blend(tc.sidebar_bg, tc.accent, 40);
+                    if sel_len == 1 {
+                        c.fill_circle(cx, cy, 11, mark);
+                    } else {
+                        // The week is one strip with round ends.
+                        let left = if col == 0 { cx } else { 10 + col as i32 * cell_w };
+                        let right = if col == 6 { cx } else { 10 + (col as i32 + 1) * cell_w };
+                        c.fill_rect(left, cy - 11, (right - left) as u32, 23, mark);
+                        if col == 0 || col == 6 {
+                            c.fill_circle(cx, cy, 11, mark);
+                        }
+                    }
                 }
                 let mut col_txt = if dm == m { tc.text } else { tc.text_disabled };
                 if day == today {

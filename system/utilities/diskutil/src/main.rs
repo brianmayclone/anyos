@@ -575,7 +575,7 @@ impl Window {
             } else {
                 self.selected.set_text(tr("New partition"));
                 self.detail
-                    .set_text(&tf("Up to {} MiB available here.", &[&(r.sectors / 2048)]));
+                    .set_text(&tf("Up to {} available here.", &[&capacity(r.sectors)]));
                 self.resize.set_text(tr("Create…"));
                 self.mount.set_text(tr("Mount"));
                 status = tr("Create a partition here, then format it separately.");
