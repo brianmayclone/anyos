@@ -1475,6 +1475,8 @@ pub(crate) fn render_iframe_snapshot_pixels(
     frame.js_runtime().set_same_origin_get(&document_url, crate::http::script_get);
     frame.js_runtime().set_cacheable_same_origin_get(crate::http::cached_script_get);
     frame.js_runtime().set_script_transport(&document_url, crate::http::script_request);
+    // Scripts and fetches of the frame must not hold up the whole page.
+    frame.js_runtime().set_xhr_worker(crate::net_worker::submit_xhr);
     for stylesheet in stylesheets {
         frame.add_parsed_stylesheet(stylesheet);
     }
@@ -1501,6 +1503,13 @@ pub(crate) fn render_iframe_snapshot_pixels(
         };
         Some((image.pixels, image.width, image.height))
     }));
+    frame.set_frame_loaders(|data| {
+        let image = if looks_like_svg(data) { decode_svg_to_image(data) } else { decode_raster_to_image(data, None, None) }.ok()?;
+        Some((image.pixels, image.width, image.height))
+    }, |face, data| match data {
+        Some(data) => load_valid_web_font_data(&face.family, data),
+        None => load_valid_web_font_data(&face.family, &decode_font_data_uri(&face.src_url)?),
+    });
     frame.refresh_frame_svgs();
 
     let mut pending = true;
@@ -1990,6 +1999,13 @@ fn escape_xml_attr(value: &str) -> String {
 
 /// Returns `true` when the fetched resource is an SVG document, detected
 /// either by the URL extension or the `Content-Type` response header.
+/// Tell a vector picture by its content alone.
+fn looks_like_svg(data: &[u8]) -> bool {
+    let head = &data[..data.len().min(1024)];
+    head.iter().find(|byte| !byte.is_ascii_whitespace() && !matches!(byte, 0xEF | 0xBB | 0xBF)) == Some(&b'<')
+        && head.windows(4).any(|word| word.eq_ignore_ascii_case(b"<svg"))
+}
+
 pub(crate) fn is_svg(src: &str, headers: &str) -> bool {
     // URL extension check (fast path, strips query string first).
     let path = src.split('?').next().unwrap_or(src);

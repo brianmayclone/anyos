@@ -29,6 +29,7 @@ mod selection;
 mod storage;
 mod wrappers;
 use wrappers::Wrappers;
+mod late;
 mod transport;
 mod errors;
 mod images;
@@ -63,7 +64,8 @@ use crate::css::{Declaration, KeyframeSet};
 use crate::dom::{Dom, NodeId, NodeType, Tag};
 use crate::style::{apply_timing, TimingFunction, TransitionDef};
 
-pub use transport::{FirstPartyCookies, Referrer, ReferrerPolicy, ScriptRequest, ScriptResponse};
+pub(crate) use late::LateReply;
+pub use transport::{Destination, FirstPartyCookies, Referrer, ReferrerPolicy, ScriptRequest, ScriptResponse};
 
 /// Optional progressive Fetch transport. The callback receives the
 /// response head and an immutable, cumulative prefix of the decoded body.
@@ -1775,6 +1777,7 @@ pub struct JsRuntime {
     image_events: alloc::collections::VecDeque<usize>,
     image_outcomes: BTreeMap<usize, (String, &'static str)>,
     image_sizes: images::Sizes,
+    late: late::Late,
     http_get: Option<HttpTransport>,
     pub pending_http_requests: Vec<PendingHttpRequest>,
     pub pending_navigation_requests: Vec<PendingNavigationRequest>,
@@ -2142,6 +2145,7 @@ impl JsRuntime {
             image_outcomes: BTreeMap::new(),
             image_sizes: images::Sizes::default(),
             http_get: None,
+            late: Default::default(),
             pending_http_requests: Vec::new(),
             pending_navigation_requests: Vec::new(),
             timers: Vec::new(),
@@ -3188,7 +3192,7 @@ impl JsRuntime {
         self.run_with_dom(dom, |engine| engine.eval(source))
     }
 
-    fn run_with_dom(
+    pub(super) fn run_with_dom(
         &mut self,
         dom: &Dom,
         action: impl FnOnce(&mut JsEngine) -> JsValue,
@@ -3295,6 +3299,7 @@ impl JsRuntime {
         self.canvases.borrow_mut().clear();
         self.element_wrappers.clear();
         self.live_frames.clear();
+        self.late = Default::default();
         self.parent_messages = None;
         self.has_documents = false;
         self.event_listeners.clear();
@@ -4257,7 +4262,7 @@ impl JsRuntime {
     }
 
     pub fn has_pending_js_work(&self) -> bool {
-        self.intersections.borrow().dirty || self.xhr_queue().is_some_and(|queue| queue.pending())
+        self.intersections.borrow().dirty || self.late.pending() || self.xhr_queue().is_some_and(|queue| queue.pending())
             || !self.scroll_events.is_empty()
             || self.document_ready_pending || self.page_scroll_pending || self.window_load_pending || self.has_pending_media_events() || !self.image_events.is_empty() || !self.timers.is_empty() || self.has_pending_microtasks()
             || self.live_frames.values().any(|frame| frame.has_pending_js_work())
@@ -4406,6 +4411,7 @@ impl JsRuntime {
         document.get_property("timeline").set_property(
             "currentTime".into(), JsValue::Number(self.total_elapsed_ms as f64),
         );
+        self.submit_late(dom);
         for frame in self.live_frames.values_mut() {
             if frame.has_pending_js_work() {
                 frame.run_timers(delta_ms, max_callbacks);
@@ -4427,6 +4433,11 @@ impl JsRuntime {
                     break;
                 }
                 let Some((target, reply)) = queue.next() else { break };
+                if let xhr_async::Target::Late(serial) = target {
+                    self.late.finish(serial, reply);
+                    fired += 1;
+                    continue;
+                }
                 self.run_with_dom(dom, |engine| target.complete(engine.vm(), reply));
                 fired += 1;
             }
@@ -4741,7 +4752,7 @@ impl JsRuntime {
     }
 
     pub fn next_timer_delay_ms(&self) -> Option<u64> {
-        if self.intersections.borrow().dirty || self.window_load_pending || self.has_pending_media_events()
+        if self.intersections.borrow().dirty || self.late.pending() || self.window_load_pending || self.has_pending_media_events()
             || !self.image_events.is_empty() || !self.scroll_events.is_empty() {
             return Some(0);
         }

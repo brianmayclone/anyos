@@ -1163,6 +1163,19 @@ fn render_iframe_snapshot(
         ImageBackend::Anyos => |data: &[u8]| decode_svg(data, ImageBackend::Anyos),
     };
     frame.set_frame_svg_renderer(frame_svg_markup, decode);
+    if live::enabled() {
+        frame.js_runtime().set_xhr_worker(|job| {
+            std::thread::spawn(move || job.run());
+        });
+    }
+    let picture = match image_backend {
+        ImageBackend::Host => |data: &[u8]| decode_image_scaled(data, None, None, ImageBackend::Host),
+        ImageBackend::Anyos => |data: &[u8]| decode_image_scaled(data, None, None, ImageBackend::Anyos),
+    };
+    frame.set_frame_loaders(picture, |face, data| match data {
+        Some(data) => load_valid_web_font_data(&face.family, data),
+        None => load_valid_web_font_data(&face.family, &decode_font_data_uri(&face.src_url)?),
+    });
     frame.refresh_frame_svgs();
     let mut pending_tiles = true;
     let mut passes = 0usize;

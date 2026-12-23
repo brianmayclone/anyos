@@ -52,11 +52,12 @@ impl WebView {
         };
         let mut next = BTreeMap::new();
         let mut changed = false;
+        let mut missing = Vec::new();
         // Lists repeat one icon many times.
         let mut by_markup: BTreeMap<u64, usize> =
             handler.hashes.iter().map(|(&id, &hash)| (hash, id)).collect();
         for id in super::selector::tree_order(dom, 0, true) {
-            if let Some(decode) = handler.data_image {
+            if handler.data_image.is_some() || self.loads_late() {
                 let generated = &self.resolved_pseudo_styles;
                 let styles = [
                     self.resolved_styles_cache.get(id),
@@ -67,10 +68,14 @@ impl WebView {
                     .flat_map(|style| style.image_urls(None).map(|(src, _)| src))
                     .chain(dom.image_source(id).map(|src| src.url))
                 {
+                    if !source.starts_with("data:") {
+                        missing.push(String::from(source));
+                        continue;
+                    }
                     if !source.starts_with("data:image/") || self.images.has_pixels_for(source) {
                         continue;
                     }
-                    if let Some((pixels, w, h)) = decode(source) {
+                    if let Some((pixels, w, h)) = handler.data_image.and_then(|decode| decode(source)) {
                         self.images.add(String::from(source), pixels, w, h);
                         changed = true;
                     }
@@ -114,6 +119,11 @@ impl WebView {
         }
         handler.hashes = next;
         self.frame_svg = Some(handler);
+        for source in missing {
+            if !self.images.has_pixels_for(&source) {
+                self.want_late_image(&source);
+            }
+        }
         if changed {
             self.relayout();
         }

@@ -226,6 +226,7 @@ fn xhr_send(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             include_credentials,
             omit_credentials: false,
             allow_cache,
+            destination: Default::default(),
             redirect: http::Redirect::Follow,
         },
     );

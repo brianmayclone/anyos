@@ -13,7 +13,7 @@ use libstd::sync::Mutex;
 use std::sync::Mutex;
 
 use super::element::live_frame::{origin, same_origin};
-use super::{get_bridge, PendingHttpRequest, ScriptRequest, ScriptResponse};
+use super::{get_bridge, Destination, PendingHttpRequest, ScriptRequest, ScriptResponse};
 
 static NEXT_HTTP_REQ_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -76,6 +76,7 @@ pub(super) struct RequestOptions<'a> {
     pub allow_cache: bool,
     pub needs_response_headers: bool,
     pub redirect: Redirect,
+    pub destination: Destination,
 }
 
 pub(super) struct Reply {
@@ -376,7 +377,7 @@ fn preflight(
         first_party: None,
         cross_origin: true,
         no_cors: false,
-        classic_script: false,
+        destination: Default::default(),
     }) else { return false };
     if !(200..300).contains(&answer.status) || !cors_allows(&answer.headers, source, include) {
         return false;
@@ -570,7 +571,7 @@ pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Optio
         url,
         headers,
         cross_origin,
-        classic_script: false,
+        destination: options.destination,
         no_cors,
     };
     Some(Prepared::Full {
@@ -660,8 +661,9 @@ fn filter_response(
     if !(200..600).contains(&response.status) {
         return None;
     }
+    let for_page = request.destination == Destination::Page;
     if cross_origin {
-        if no_cors {
+        if no_cors && for_page {
             return Some(Reply {
                 url: String::new(),
                 kind: "opaque",
@@ -669,7 +671,7 @@ fn filter_response(
                 response: ScriptResponse::default(),
             });
         }
-        if !cors_allows(&response.headers, &source, include_credentials) {
+        if !no_cors && !cors_allows(&response.headers, &source, include_credentials) {
             return None;
         }
     }
@@ -695,6 +697,7 @@ fn filter_response(
         let name = key.to_ascii_lowercase();
         !matches!(name.as_str(), "set-cookie" | "set-cookie2")
             && (!cross_origin
+                || !for_page
                 || wildcard
                 || exposed.contains(&name)
                 || matches!(
@@ -710,7 +713,11 @@ fn filter_response(
     });
     Some(Reply {
         url: request.url.clone(),
-        kind: if cross_origin { "cors" } else { "basic" },
+        kind: match (cross_origin, no_cors) {
+            (false, _) => "basic",
+            (true, false) => "cors",
+            (true, true) => "opaque",
+        },
         redirected: false,
         response,
     })

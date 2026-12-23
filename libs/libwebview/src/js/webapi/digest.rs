@@ -2,6 +2,28 @@
 
 use alloc::vec::Vec;
 
+/// https://www.w3.org/TR/SRI/#does-response-match-metadatalist
+///
+/// Only the strongest listed algorithm counts. Text without any known hash
+/// demands nothing, but a response the page may not read never matches.
+pub(in crate::js) fn integrity_matches(metadata: &str, body: &[u8], readable: bool) -> bool {
+    let hashes = || metadata.split_ascii_whitespace().filter_map(|item| {
+        let (name, value) = item.split_once('-')?;
+        let strength = ["sha256", "sha384", "sha512"].iter().position(|known| name.eq_ignore_ascii_case(known))?;
+        Some((strength, value.split('?').next().unwrap_or("")))
+    });
+    let Some(strongest) = hashes().map(|(strength, _)| strength).max() else { return true };
+    if !readable {
+        return false;
+    }
+    let Some(actual) = digest(["SHA-256", "SHA-384", "SHA-512"][strongest], body) else { return false };
+    let actual = crate::js::websocket::base64_encode(&actual);
+    hashes().any(|(strength, value)| {
+        strength == strongest
+            && value.replace('-', "+").replace('_', "/").trim_end_matches('=') == actual.trim_end_matches('=')
+    })
+}
+
 pub(super) fn digest(name: &str, data: &[u8]) -> Option<Vec<u8>> {
     Some(match name {
         "SHA-1" => sha1(data),
@@ -176,4 +198,9 @@ mod tests {
             }
         }
     }
+}
+
+#[cfg(test)]
+pub(in crate::js) fn sha256_of(data: &[u8]) -> Vec<u8> {
+    sha256(data)
 }

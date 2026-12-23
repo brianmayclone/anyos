@@ -91,6 +91,7 @@ pub fn native_fetch(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             include_credentials: credentials == "include",
             omit_credentials: credentials == "omit",
             allow_cache: headers.is_undefined() && option("cache", "default") == "default",
+            destination: Default::default(),
             redirect: if option("redirect", "follow") == "follow" { http::Redirect::Follow } else { http::Redirect::Error },
         },
     );

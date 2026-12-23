@@ -11,6 +11,7 @@ use anyos_std::net;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::deflate;
+use libwebview::js::Destination;
 
 #[path = "http/target.rs"]
 mod target;
@@ -884,12 +885,12 @@ fn script_load(
     let url = parse_url(&request.url).ok()?;
     // Only the engine marks classic script fetches. An author-specified
     // Accept header on fetch/XHR cannot opt in or reuse this response.
-    let classic = request.classic_script && request.method == "GET"
-        && !request.no_cors && request.body.is_empty()
-        && request.cross_origin == request.origin.is_some()
+    let classic = request.destination == Destination::Script && request.method == "GET"
+        && request.body.is_empty()
+        && (request.cross_origin && !request.no_cors) == request.origin.is_some()
         && matches!(request.headers.as_slice(), [(name, value)]
             if name.eq_ignore_ascii_case("accept") && value == "text/javascript, application/javascript");
-    let origin = request.origin.as_deref().unwrap_or("");
+    let origin = request.origin.as_deref().unwrap_or(if request.cross_origin { "no-cors" } else { "" });
     let key = script_key(&url);
     let mut epoch = 0;
     if classic {
@@ -1083,7 +1084,7 @@ fn fetch_inner(
 
         if destination != FetchDestination::SameOriginGet {
             cookies.store_from_headers(header_str, &current);
-        } else if let Some(request) = script.filter(|r| !r.cross_origin && !r.classic_script) {
+        } else if let Some(request) = script.filter(|r| !r.cross_origin && r.destination == Destination::Page) {
             if let Some(first_party) = &request.first_party {
                 first_party.response(&request.url, header_str);
             }
@@ -1774,7 +1775,7 @@ fn build_request_with_method(
         req.push_str("\r\nUpgrade-Insecure-Requests: 1");
     }
     req.push_str("\r\nSec-Fetch-Dest: ");
-    req.push_str(destination.sec_fetch_dest());
+    req.push_str(script.map_or(destination.sec_fetch_dest(), |script| script.destination.header()));
     req.push_str("\r\nSec-Fetch-Mode: ");
     if let Some(script) = script {
         req.push_str(if script.no_cors { "no-cors" } else { "cors" });
@@ -1825,7 +1826,7 @@ fn build_request_with_method(
     let is_secure = url.scheme == "https";
     let header = if let Some(request) = script {
         request.first_party.as_ref()
-            .filter(|_| !request.cross_origin && !request.classic_script)
+            .filter(|_| !request.cross_origin && request.destination == Destination::Page)
             .and_then(|jar| jar.request(&request.url))
     } else if destination == FetchDestination::Document {
         cookies.navigation_header(url, method)

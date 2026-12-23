@@ -298,6 +298,27 @@ fn isolated_frame_round_trip() {
 }
 
 #[test]
+fn a_frame_no_script_has_touched_comes_alive() {
+    let mut owner = WebView::new_headless(600, 400);
+    owner.set_url("https://site.test/");
+    owner.set_html_dom_only("<body><iframe src=input.html></iframe></body>");
+    owner.execute_js(&[String::from("addEventListener('message',e=>{globalThis.answer=e.data})")]);
+    let id = selector::find_first(owner.dom().unwrap(), "iframe").unwrap();
+    let mut child = WebView::new_headless(300, 150);
+    let url = "https://other.test/input.html";
+    child.set_url(url);
+    child.set_html_dom_only("<body></body>");
+    child.enable_frame_messaging();
+    child.execute_js(&[String::from("setTimeout(()=>Promise.resolve().then(()=>parent.postMessage('ready','*')))")]);
+    assert!(owner.complete_frame_navigation(id, "input.html", url, Box::new(child)));
+    for _ in 0..4 {
+        assert!(owner.has_pending_js_work() || owner.next_js_task_delay_ms().is_none());
+        owner.run_timers_with_budget(16, 8);
+    }
+    assert_eq!(owner.js_runtime.engine.vm().get_global("answer").to_js_string(), "ready");
+}
+
+#[test]
 fn click_in_visible_child_reaches_parent_as_a_message() {
     let (mut owner, id) = super::tests::parent();
     owner.eval_js_for_devtools(

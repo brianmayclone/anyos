@@ -72,6 +72,7 @@ mod animation;
 pub mod css;
 pub mod dom;
 mod fonts;
+mod late;
 mod hit_test;
 mod fragment;
 pub mod html;
@@ -601,6 +602,9 @@ pub struct WebView {
     /// Pre-parsed external stylesheets — parsed once in `add_stylesheet()` and cached.
     /// Eliminates the need to re-parse up to several hundred KB of CSS on every image load.
     external_sheets: Vec<Arc<css::Stylesheet>>,
+    late: late::Late,
+    /// A late image arrived that only needs painting.
+    late_paint: bool,
     /// A layout copy of a page with a scrollbar.
     scroll_gutter: bool,
     offered_images: Option<Arc<js::forced::ImageSizes>>,
@@ -788,6 +792,8 @@ impl WebView {
             dom_val: None,
             default_sheet,
             external_sheets: Vec::new(),
+            late: Default::default(),
+            late_paint: false,
             scroll_gutter: false,
             offered_images: None,
             inline_sheets: Vec::new(),
@@ -1083,6 +1089,7 @@ impl WebView {
         self.scroll_offsets.clear();
         self.smooth_scrolls.clear();
         self.waiting_frames.clear();
+        self.clear_late();
         self.frame_svg = None;
         self.selection_drag = None;
         self.last_press = (0, 0, 0, 0);
@@ -1145,7 +1152,7 @@ impl WebView {
         let mut reused = 0;
         let known_media = core::mem::take(&mut self.link_media);
         for (i, node) in dom.nodes.iter().enumerate() {
-            if matches!(node.node_type, dom::NodeType::Element { tag: dom::Tag::Link, .. }) {
+            if matches!(node.node_type, dom::NodeType::Element { tag: dom::Tag::Link, .. }) && dom.is_connected(i) {
                 let rel = dom.attr(i, "rel").unwrap_or("").to_ascii_lowercase();
                 let alternate = rel.split_ascii_whitespace().any(|word| word == "alternate")
                     && dom.attr(i, "title").is_some_and(|title| !title.is_empty());
@@ -1160,6 +1167,9 @@ impl WebView {
                 ..
             } = &node.node_type
             {
+                if !dom.is_connected(i) {
+                    continue;
+                }
                 let mut css_text = dom.text_content(i);
                 self.js_runtime.apply_sheet_edits(i, &mut css_text);
                 if !css_text.is_empty() {
@@ -1199,6 +1209,7 @@ impl WebView {
             self.inline_sheet_sources.push(source);
         }
         self.inline_sheets_dirty = false;
+        self.want_late_sheets(dom);
         let same_media = known_media.iter().map(|link| (link.0, &link.1))
             .eq(self.link_media.iter().map(|link| (link.0, &link.1)));
         if reused != previous || reused != self.inline_sheets.len() || !same_media {
@@ -1839,6 +1850,7 @@ impl WebView {
         for (id, src, requested, frame) in core::mem::take(&mut self.waiting_frames) {
             self.complete_frame_navigation(id, &src, &requested, frame);
         }
+        changed |= self.apply_late();
         self.update_child_pixels() || changed
     }
 
@@ -1898,7 +1910,8 @@ impl WebView {
         }
 
         self.dom_val = Some(dom);
-        self.update_child_pixels() || fired > 0
+        let changed = self.apply_late();
+        self.update_child_pixels() || changed || fired > 0
     }
 
     /// Take pending HTTP requests from JavaScript (fetch/XHR).
@@ -2632,6 +2645,7 @@ impl WebView {
     pub fn clear(&mut self) {
         self.renderer.clear_all();
         self.waiting_frames.clear();
+        self.clear_late();
         self.frame_svg = None;
         self.images.clear();
         self.dom_val = None;
@@ -4782,7 +4796,6 @@ impl WebView {
                         return impact;
                     }
                 }
-                js::DomMutation::RemoveNode { .. } => impact = MutationImpact::LayoutReuseStyles,
                 _ => return MutationImpact::LayoutRestyle,
             }
         }

@@ -1016,6 +1016,19 @@ impl Dom {
     // -- private helpers ----------------------------------------------------
 
     /// The private container of a shadow tree, never a child to scripts.
+    /// Whether the node belongs to the document itself. Removed nodes keep
+    /// their place in the arena, and a template only holds a pattern.
+    pub(crate) fn is_connected(&self, mut id: NodeId) -> bool {
+        while id != 0 {
+            let Some(parent) = self.nodes.get(id).and_then(|node| node.parent) else { return false };
+            if self.tag(parent) == Some(Tag::Template) && !self.is_shadow_root(parent) {
+                return false;
+            }
+            id = parent;
+        }
+        true
+    }
+
     pub(crate) fn is_shadow_root(&self, id: NodeId) -> bool {
         self.attr(id, "\0shadow").is_some()
     }

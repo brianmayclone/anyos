@@ -17,6 +17,9 @@ use super::native_fn;
 use libjs::vm::accessor_fn;
 
 mod digest;
+pub(super) use digest::integrity_matches;
+#[cfg(test)]
+pub(super) use digest::sha256_of;
 pub(in crate::js) mod modules;
 #[cfg(all(test, feature = "host"))]
 mod tests;

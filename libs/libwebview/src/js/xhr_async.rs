@@ -111,6 +111,8 @@ pub(super) enum Target {
     Script { script: JsValue, ordered: bool },
     Fetch { promise: JsValue, signal: JsValue, delivery: Delivery },
     Chunk { promise: JsValue, delivery: Delivery },
+    /// A subresource of the document, not of a script.
+    Late(u32),
 }
 
 impl Target {
@@ -119,6 +121,7 @@ impl Target {
             Self::Xhr(xhr) => super::xhr::complete_on(vm, xhr, reply),
             Self::Script { script, .. } => super::element::complete_external_script(vm, script, reply),
             Self::Fetch { promise, delivery, .. } => delivery.finish(vm, promise, reply),
+            Self::Late(_) => JsValue::Undefined,
             Self::Chunk { promise, delivery } => delivery.chunk(vm, promise, reply.unwrap()),
         }
     }
@@ -251,7 +254,7 @@ mod tests {
             let dom = html::parse("<html><head></head><body></body></html>");
             let mut rt = JsRuntime::new();
             rt.set_script_transport(url, |req| {
-                assert!(req.classic_script && req.cross_origin);
+                assert!(req.destination == crate::js::Destination::Script && req.cross_origin);
                 assert_eq!(req.origin.as_deref(), Some("https://example.test"));
                 let origin = if req.url.ends_with("/denied") { "https://other.test" } else { "*" };
                 let mime = if req.url.ends_with("/html") { "text/html" } else { "text/javascript" };
@@ -260,6 +263,7 @@ mod tests {
                     headers: vec![
                         ("content-type".into(), mime.into()),
                         ("access-control-allow-origin".into(), origin.into()),
+                        ("x-content-type-options".into(), "nosniff".into()),
                     ],
                     body: b"location.replace('/images/search?first=1&q=rust')".to_vec(),
                     ..Default::default()
@@ -268,6 +272,7 @@ mod tests {
             rt.set_xhr_worker(XhrJob::run);
             rt.execute_script_sources(&dom, url, &[format!(r#"
                 var s = document.createElement('script');
+                s.crossOrigin = 'anonymous';
                 s.src = 'https://cdn.test/{path}';
                 document.head.appendChild(s);
             "#)]);

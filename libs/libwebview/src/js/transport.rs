@@ -23,9 +23,37 @@ pub struct ScriptRequest {
     pub first_party: Option<alloc::sync::Arc<dyn FirstPartyCookies>>,
     pub cross_origin: bool,
     pub no_cors: bool,
-    /// Only external classic scripts use the executable resource cache.
-    /// This flag cannot be set by author-supplied request headers.
-    pub classic_script: bool,
+    /// Set by the engine only, never by author-supplied request headers.
+    pub destination: Destination,
+}
+
+/// https://fetch.spec.whatwg.org/#concept-request-destination
+///
+/// The engine consumes everything but [`Destination::Page`] itself. Such a response
+/// keeps its body without a CORS permission, and pages never get to read it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Destination {
+    /// `fetch()` and XMLHttpRequest.
+    #[default]
+    Page,
+    /// Classic scripts, which use the executable resource cache.
+    Script,
+    Style,
+    Image,
+    Font,
+}
+
+impl Destination {
+    /// The value of the `Sec-Fetch-Dest` header.
+    pub fn header(self) -> &'static str {
+        match self {
+            Self::Page => "empty",
+            Self::Script => "script",
+            Self::Style => "style",
+            Self::Image => "image",
+            Self::Font => "font",
+        }
+    }
 }
 
 #[derive(Default)]

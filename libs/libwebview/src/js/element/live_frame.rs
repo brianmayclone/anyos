@@ -259,9 +259,7 @@ impl WebView {
         if !valid_frame_target(dom, id, src) {
             return false;
         }
-        let Some(target) = self.js_runtime.element_wrappers.get(&(id as i64)).cloned() else {
-            return false;
-        };
+        let Some(target) = self.frame_element(id) else { return false };
         self.js_runtime.live_frames.remove(&id);
         if child.js_runtime.parent_messages.is_some() {
             self.install_isolated_frame(id, src, target.clone(), child);
@@ -296,9 +294,7 @@ impl WebView {
         if !valid_frame_target(dom, id, src) {
             return false;
         }
-        let Some(target) = self.js_runtime.element_wrappers.get(&(id as i64)).cloned() else {
-            return false;
-        };
+        let Some(target) = self.frame_element(id) else { return false };
         let document = target.get_property("contentDocument");
         let Some(child_dom) = child.dom() else {
             return false;
@@ -346,6 +342,17 @@ impl WebView {
         self.js_runtime.live_frames.insert(id, frame);
         self.queue_frame_load(target, document, src);
         true
+    }
+
+    /// The element object of frame `id`, which no script may have used yet.
+    fn frame_element(&mut self, id: usize) -> Option<JsValue> {
+        if let Some(element) = self.js_runtime.element_wrappers.get(&(id as i64)) {
+            return Some(element.clone());
+        }
+        let dom = self.dom_val.take()?;
+        let element = self.js_runtime.run_with_dom(&dom, |engine| super::make_element(engine.vm(), id as i64));
+        self.dom_val = Some(dom);
+        matches!(element, JsValue::Object(_)).then_some(element)
     }
 
     fn queue_frame_load(&mut self, target: JsValue, document: JsValue, src: &str) {
@@ -468,12 +475,18 @@ impl LiveFrame {
     }
 
     pub(in crate::js) fn next_timer_delay_ms(&self) -> Option<u64> {
-        if self.has_outgoing_messages() { return Some(0); }
+        if self.has_outgoing_messages() || self.page.js_runtime.has_pending_microtasks() {
+            return Some(0);
+        }
         self.page.js_runtime.next_timer_delay_ms()
     }
 
     pub(in crate::js) fn run_timers(&mut self, delta_ms: u64, max_callbacks: usize) {
         self.dirty |= self.page.run_timers_with_budget(delta_ms, max_callbacks);
+        if self.page.take_late() {
+            self.layout_pending = true;
+        }
+        self.dirty |= self.layout_pending || core::mem::take(&mut self.page.late_paint);
     }
 
     pub(in crate::js) fn is_current(&self) -> bool {
@@ -519,6 +532,9 @@ impl LiveFrame {
             }
             if self.projection.is_none() {
                 self.page.refresh_frame_svgs();
+                if self.page.want_late_fonts() {
+                    self.page.relayout();
+                }
             }
         }
     }

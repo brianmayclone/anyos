@@ -5640,7 +5640,7 @@ fn prepare_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
             }
             return;
         }
-        let mut args = if requires_integrity || credentials || url.trim().is_empty() {
+        let mut args = if credentials || url.trim().is_empty() {
             Vec::new()
         } else {
             alloc::vec![JsValue::String(url)]
@@ -5657,7 +5657,7 @@ fn prepare_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
         if let Some(queue) = super::xhr_async::queue(vm) {
             let ordered = !script.get_property("__forceAsync").to_boolean() && attr("async").is_null();
             let target = super::xhr_async::Target::Script { script: script.clone(), ordered };
-            let request = args.first().and_then(|url| prepare_external_script(vm, url));
+            let request = args.first().and_then(|url| prepare_external_script(vm, script, url));
             if queue.submit(target, request) {
                 return;
             }
@@ -5719,46 +5719,77 @@ fn execute_classic_script(vm: &mut Vm, script: &JsValue, text: &str) {
     }
 }
 
-fn prepare_external_script(vm: &mut Vm, url: &JsValue) -> Option<super::http::Prepared> {
-    // Use the full transport so MIME type and CORS are checked before execution.
+fn prepare_external_script(vm: &mut Vm, script: &JsValue, url: &JsValue) -> Option<super::http::Prepared> {
     get_bridge(vm)?.http_get.as_ref()?.request?;
     let headers = JsValue::new_object();
     headers.set_property("Accept".into(), JsValue::String("text/javascript, application/javascript".into()));
-    let mut prepared = super::http::prepare_request(vm, super::http::RequestOptions {
+    // Without the attribute a script from elsewhere runs unseen by the page.
+    let cors = !reflected_attribute(vm, script, "crossOrigin", "crossorigin").is_null();
+    super::http::prepare_request(vm, super::http::RequestOptions {
         needs_response_headers: true,
         method: String::from("GET"),
         url: url.to_js_string(),
         headers: &headers,
         body: Default::default(),
-        mode: "cors",
+        mode: if cors { "cors" } else { "no-cors" },
         include_credentials: false,
         omit_credentials: true,
         allow_cache: false,
         redirect: super::http::Redirect::Follow,
-    })?;
-    if let super::http::Prepared::Full { request, .. } = &mut prepared {
-        request.classic_script = true;
+        destination: super::Destination::Script,
+    })
+}
+
+/// The content attribute, or what a script stored in the property. Null if
+/// neither is set.
+fn reflected_attribute(vm: &mut Vm, element: &JsValue, property: &str, attribute: &str) -> JsValue {
+    let stored = element.get_property(&reflected_storage_name(property));
+    if !stored.is_undefined() {
+        return stored;
     }
-    Some(prepared)
+    let own = element.get_property(property);
+    if !own.is_undefined() && !own.is_null() && !own.is_function() {
+        let text = own.to_js_string();
+        if !text.is_empty() {
+            return JsValue::String(text.into());
+        }
+    }
+    let saved = core::mem::replace(&mut vm.current_this, element.clone());
+    let value = el_get_attribute(vm, &[JsValue::String(attribute.into())]);
+    vm.current_this = saved;
+    value
 }
 
 fn load_external_script(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let script = vm.current_this.clone();
-    let reply = args.first().and_then(|url| prepare_external_script(vm, url)?.run());
+    let reply = args.first().and_then(|url| prepare_external_script(vm, &script, url)?.run());
     complete_external_script(vm, script, reply)
+}
+
+/// https://fetch.spec.whatwg.org/#should-response-to-request-be-blocked-due-to-mime-type?
+/// and the check for `nosniff`. Classic scripts run with any other type.
+fn runs_as_script(headers: &[(String, String)]) -> bool {
+    let field = |name: &str| headers.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str());
+    let mime = field("content-type").and_then(|value| value.split(';').next()).unwrap_or("").trim_ascii().to_ascii_lowercase();
+    if field("x-content-type-options").is_some_and(|value| {
+        value.split(',').next().is_some_and(|first| first.trim().eq_ignore_ascii_case("nosniff"))
+    }) {
+        return super::javascript_mime_essence(&mime);
+    }
+    !(["audio/", "image/", "video/"].iter().any(|kind| mime.starts_with(kind)) || mime == "text/csv")
 }
 
 pub(super) fn complete_external_script(vm: &mut Vm, script: JsValue, reply: Option<super::http::Reply>) -> JsValue {
     let saved = core::mem::replace(&mut vm.current_this, script.clone());
+    let integrity = reflected_attribute(vm, &script, "integrity", "integrity");
+    let integrity = if integrity.is_null() { String::new() } else { integrity.to_js_string() };
     let source = reply.and_then(|reply| {
+        let kind = reply.kind;
         let response = reply.response;
-        let (_, value) = response.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type"))?;
-        let mime = value.split(';').next()?.trim_ascii();
-        if (200..300).contains(&response.status) && super::javascript_mime_essence(mime) {
-            Some(response.body)
-        } else {
-            None
-        }
+        ((200..300).contains(&response.status)
+            && runs_as_script(&response.headers)
+            && super::webapi::integrity_matches(&integrity, &response.body, kind != "opaque"))
+            .then_some(response.body)
     });
     let event = if let Some(source) = source {
         execute_classic_script(vm, &script, &String::from_utf8_lossy(&source));
@@ -6093,7 +6124,7 @@ mod external_script_tests {
             let mime = if req.url.ends_with("bad.js") { "text/html" } else { "text/javascript" };
             Some(ScriptResponse {
                 status: 200,
-                headers: vec![("Content-Type".into(), mime.into())],
+                headers: vec![("Content-Type".into(), mime.into()), ("X-Content-Type-Options".into(), "nosniff".into())],
                 body: code.into(),
                 ..Default::default()
             })
@@ -6139,7 +6170,7 @@ mod external_script_tests {
         let mut runtime = JsRuntime::new();
         let url = "https://example.test/";
         runtime.set_script_transport(url, |req| {
-            assert!(req.url.ends_with("/ok.js") || req.url.ends_with("/bad.js"));
+            assert!(["/ok.js", "/bad.js", "/protected.js"].iter().any(|name| req.url.ends_with(name)));
             let mime = if req.url.ends_with("/bad.js") {
                 "text/html"
             } else {
@@ -6147,7 +6178,7 @@ mod external_script_tests {
             };
             Some(ScriptResponse {
                 status: 200,
-                headers: vec![("Content-Type".into(), mime.into())],
+                headers: vec![("Content-Type".into(), mime.into()), ("X-Content-Type-Options".into(), "nosniff".into())],
                 body: "window.log += 'B'".into(),
                 ..Default::default()
             })
@@ -6168,7 +6199,7 @@ mod external_script_tests {
             good.src = '/ok.js';
             good.src = '/repeat.js';
             bad.setAttribute('src', '/bad.js');
-            integrity.setAttribute('integrity', 'required');
+            integrity.setAttribute('integrity', 'sha256-AAAA');
             integrity.src = '/protected.js';
         "#, &dom);
         runtime.apply_mutations(&mut dom);
@@ -6257,6 +6288,51 @@ mod external_script_tests {
     }
 
     #[test]
+    fn foreign_scripts_need_a_permission_only_when_the_page_wants_to_look() {
+        let mut dom = html::parse("<html><head></head><body></body></html>");
+        let mut runtime = JsRuntime::new();
+        let url = "https://example.test/";
+        runtime.set_script_transport(url, |req| {
+            assert_eq!(req.origin.is_some(), !req.no_cors);
+            let field = |name: &str, value: &str| (String::from(name), String::from(value));
+            let mut headers = match req.url.rsplit('/').next()? {
+                "untyped.js" => vec![],
+                "html.js" => vec![field("content-type", "text/html")],
+                "sniff.js" => vec![field("content-type", "text/html"), field("x-content-type-options", "nosniff")],
+                "image.js" => vec![field("content-type", "image/png")],
+                _ => vec![field("content-type", "text/javascript")],
+            };
+            if req.url.contains("open") {
+                headers.push(field("access-control-allow-origin", "*"));
+            }
+            Some(ScriptResponse { status: 200, headers, body: "ran.push(1)".into(), ..Default::default() })
+        });
+        runtime.execute_script_sources(&dom, url, &[String::from(r#"
+            window.ran = []; window.log = [];
+            const add = (name, cors, integrity) => {
+                const s = document.createElement('script');
+                if (cors) s.crossOrigin = 'anonymous';
+                if (integrity) s.integrity = integrity;
+                s.src = 'https://cdn.test/' + name;
+                s.onload = () => log.push('+' + ran.splice(0).length); s.onerror = () => log.push('-' + ran.length);
+                document.head.append(s);
+            };
+            const good = 'sha256-HASH', bad = 'sha256-AAAA';
+            add('a.js'); add('untyped.js'); add('html.js'); add('sniff.js'); add('image.js');
+            add('a.js', true); add('open.js', true);
+            add('open.js', true, bad + ' ' + good); add('open.js', true, bad); add('open.js', false, good);
+            add('open.js', true, bad + ' sha999-x sha512-AAAA'); add('a.js', false, 'nonsense');
+            fetch('https://cdn.test/a.js', {mode: 'no-cors'}).then(r => r.text()).then(t => window.seen = [t]);
+        "#).replace("HASH", &crate::js::websocket::base64_encode(&crate::js::webapi::sha256_of(b"ran.push(1)")))]);
+        runtime.apply_mutations(&mut dom);
+        for _ in 0..12 {
+            runtime.tick_with_budget(&dom, 16, 10);
+        }
+        assert_eq!(runtime.eval_with_dom("log.join()", &dom).to_js_string(), "+1,+1,+1,-0,-0,-0,+1,+1,-0,-0,-0,+1");
+        assert_eq!(runtime.eval_with_dom("JSON.stringify(seen)", &dom).to_js_string(), r#"[""]"#);
+    }
+
+    #[test]
     fn head_inner_html_replacement_is_queryable_before_commit() {
         let mut dom = html::parse("<html><head><link rel=icon href='old'></head><body></body></html>");
         let mut runtime = JsRuntime::new();
@@ -6280,21 +6356,21 @@ mod external_script_tests {
         let url = "https://example.test/";
         runtime.set_script_transport(url, |req: &ScriptRequest| {
             assert_eq!(req.method, "GET");
-            assert!(!req.url.contains("integrity"));
             let mime = if req.url.ends_with("bad.js") { "text/html" } else { "text/javascript; charset=utf-8" };
             Some(ScriptResponse {
                 status: 200,
-                headers: vec![("content-type".into(), mime.into())],
+                headers: vec![("content-type".into(), mime.into()), ("x-content-type-options".into(), "nosniff".into())],
                 body: "window.log += document.currentScript === active ? 'B' : 'unexpected'".into(),
                 ..Default::default()
             })
         });
         runtime.execute_script_sources(&dom, url, &[String::from(r#"
             window.log = "";
-            function attach(url, sri) {
+            function attach(url, sri, cors) {
                 const node = document.createElement('script');
                 node.src = url;
-                if (sri) node.integrity = 'required';
+                if (sri) node.integrity = 'sha384-AAAA';
+                if (cors) node.crossOrigin = 'anonymous';
                 node.text = "window.log += 'inline'";
                 node.onload = () => window.log += 'C';
                 node.onerror = () => window.log += 'E';
@@ -6304,7 +6380,7 @@ mod external_script_tests {
             }
             var active = attach('/good.js', false);
             attach('/bad.js', false);
-            attach('https://elsewhere.test/other.js', false);
+            attach('https://elsewhere.test/other.js', false, true);
             attach('/integrity.js', true);
             document.body.innerHTML = '<script src="/inert.js"></script>';
             window.log += 'A';
