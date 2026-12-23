@@ -18,7 +18,10 @@ static int bad(const volatile uint32_t *p, size_t bytes)
 }
 static uint32_t *map(int fd, int prot)
 {
-	long p = call(__NR_mmap, 0, BYTES, prot, MAP_SHARED, fd, 0);
+	long p;
+	/* The module has 16 places. Mappings of a reader can still be on their way out. */
+	for (int i = 0; (p = call(__NR_mmap, 0, BYTES, prot, MAP_SHARED, fd, 0)) == -12 && i < 1000; i++)
+		sleep_ms(1);
 	check("map", p < 0 ? p : 0, p > 0);
 	return p > 0 ? (uint32_t *)p : NULL;
 }
@@ -89,6 +92,8 @@ __attribute__((force_align_arg_pointer)) void _start(void)
 	volatile int *step = (int *)call(__NR_mmap, 0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 	for (int touched = 0; touched < 2; touched++) {
 		uint32_t *q = map(fd, PROT_READ);
+		if (q == NULL)
+			finish();
 		if (touched)
 			check("read", *q, !bad(q, 4));
 		*step = 0;
