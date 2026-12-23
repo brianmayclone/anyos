@@ -679,7 +679,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 check(b"crontab: removed" in guest.command("crontab -r"), "settings next to 500 threads")
                 check(b"No process found" in guest.command("killall no_such_program"), "killall next to 500 threads")
                 guest.wait(b"linux_many_threads: PASS", 90)
-                time.sleep(1)
+                guest.wait(guest.done, 30)
+                time.sleep(.65)
                 # The second boot also reads what the first one stored.
                 hard_links = ["check /var/tmp keep"] if reboot else ["run /var/tmp", "keep /var/tmp keep"]
                 for mode in hard_links:
