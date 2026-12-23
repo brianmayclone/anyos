@@ -149,6 +149,7 @@ trait GpuDriver {
     fn accel_copy_rect(&mut self, sx: u32, sy: u32, dx: u32, dy: u32, w: u32, h: u32) -> bool;
     fn compute_caps(&self) -> u32;
     fn compute_info(&self) -> ComputeInfo;
+    fn attach_blitter(&mut self, blitter: Box<dyn firmware::Blitter>) -> bool;
     fn attach_glass(&mut self, _engine: Box<dyn native::GlassEngine>) -> bool { false }
 
     fn render_glass(&mut self, _job: &libgpu_abi::glass::Job, _scene: &[u32], _frost: &mut [u32]) -> bool {
