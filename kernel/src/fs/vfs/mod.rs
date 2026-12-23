@@ -3699,96 +3699,15 @@ pub fn preferred_write_chunk(slot_id: FileDescriptor) -> usize {
     }
 }
 
-/// Decrement the reference count on a global open file slot (for close/exit).
-/// Frees the slot if refcount drops to 0. On last close of a writable exFAT
-/// file, flushes deferred metadata to disk.
+/// Drop a reference on an open file slot when nobody can receive an error:
+/// a descriptor replaced by dup2, a failed call or the end of a process.
+/// As with `close_deferred` nobody waits for the disk. Each file that a shell
+/// redirects its output to would otherwise cost several milliseconds.
 pub fn decref(slot_id: u32) {
-    let Ok(writer) = slot_writer(slot_id) else { return };
-    let _ = flush_exfat_append_locked(slot_id, &writer);
-    let mut do_writeback = false;
-    let mut disks_to_flush: Vec<u8> = Vec::new();
-    let mut exfat_commit: Option<DetachedExFatCommit> = None;
-    let mut corefs_to_flush: Option<Arc<crate::fs::corefs::CoreFsDriver>> = None;
-    let mut fuse_release: Option<(Arc<crate::fs::fuse::FuseSession>, fuse_proto::Request)> = None;
-    let mut free_after_commit = false;
-    let mut vfs = vfs_lock();
-    if let Some(state) = vfs.as_mut() {
-        let snapshot = state
-            .open_files
-            .get(slot_id as usize)
-            .and_then(|e| e.as_ref())
-            .map(|file| (file.refcount, file.fs_id, file.flags.write));
-        if let Some((refcount, fs_id, was_writable)) = snapshot {
-            if refcount > 1 {
-                if let Some(Some(file)) = state.open_files.get_mut(slot_id as usize) {
-                    file.refcount -= 1;
-                }
-            } else {
-                if was_writable && (fs_id == 3 || fs_id == 6) {
-                    exfat_commit = snapshot_open_exfat_commit(state, slot_id as usize, true)
-                        .ok()
-                        .flatten();
-                    do_writeback = true;
-                }
-                if was_writable && fs_id == 8 {
-                    if let Some(path) = state
-                        .open_files
-                        .get(slot_id as usize)
-                        .and_then(|e| e.as_ref())
-                        .map(|f| f.path.clone())
-                    {
-                        if let Some(driver) = state.corefs_handle_for_path(&path) {
-                            corefs_to_flush = Some(driver);
-                        }
-                    }
-                }
-                if fs_id == 9 {
-                    if let Some(Some(file)) = state.open_files.get(slot_id as usize) {
-                        if let Ok((sid, session)) = fuse_session_of(file) {
-                            if let Some(ino_u64) =
-                                crate::fs::fuse::inode_map::to_u64(sid, file.inode)
-                            {
-                                let fh = fuse_fh_of(file);
-                                fuse_release = Some((
-                                    session,
-                                    fuse_proto::Request::Release { ino: ino_u64, fh },
-                                ));
-                            }
-                        }
-                    }
-                }
-                free_after_commit = true;
-            }
+    if let Err(err) = close_deferred(slot_id) {
+        if !matches!(err, FsError::BadFd) {
+            crate::serial_println!("[vfs] close failed slot={} err={:?}", slot_id, err);
         }
-    }
-    drop(vfs);
-    if let Some(commit) = exfat_commit {
-        match finish_detached_exfat_commit(&commit) {
-            Ok(disk_id) => queue_disk_flush(&mut disks_to_flush, disk_id),
-            Err(err) => {
-                crate::serial_println!(
-                    "[vfs] exfat close commit failed path={} err={:?}",
-                    commit.path,
-                    err
-                );
-            }
-        }
-    }
-    if free_after_commit {
-        let mut vfs = vfs_lock();
-        if let Some(state) = vfs.as_mut() {
-            state.free_slot(slot_id);
-        }
-    }
-    drop(writer);
-    if let Some((session, req)) = fuse_release {
-        let _ = crate::fs::fuse::fuse_call(&session, &req);
-    }
-    if do_writeback {
-        flush_blockcache_for_disks(&disks_to_flush);
-    }
-    if let Some(driver) = corefs_to_flush {
-        let _ = driver.flush();
     }
 }
 
