@@ -35,6 +35,32 @@ impl CellAlign {
     }
 }
 
+const DOTS: &[u8] = "…".as_bytes();
+
+/// How much of a line stays in front of "…" if it is wider than `width`.
+fn shortened(line: &[u8], font: u16, size: u16, width: u32) -> Option<usize> {
+    if crate::draw::measure_text_ex(line, font, size).0 <= width {
+        return None;
+    }
+    let dots = crate::draw::measure_text_ex(DOTS, font, size).0;
+    let (mut lo, mut hi) = (0, line.len());
+    while lo < hi {
+        let mut mid = (lo + hi + 1) / 2;
+        while mid > lo && mid < line.len() && line[mid] & 0xc0 == 0x80 {
+            mid -= 1;
+        }
+        if mid == lo {
+            break;
+        }
+        if crate::draw::measure_text_ex(&line[..mid], font, size).0 + dots <= width {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    Some(lo)
+}
+
 /// Half the way to white, with the same transparency.
 fn lighter(pixel: u32) -> u32 {
     pixel & 0xFF00_0000 | 0x0080_8080 + ((pixel >> 1) & 0x007F_7F7F)
@@ -1379,38 +1405,30 @@ impl Control for DataGrid {
                                 let size = if i == 0 { crate::draw::scale_font(15) } else { fs };
                                 let width = (end - left).max(0) as u32;
                                 // Fit only visible rows, retaining the original data on resize.
-                                if crate::draw::measure_text_ex(line, font, size).0 > width {
-                                    let dots = "…".as_bytes();
-                                    let dw = crate::draw::measure_text_ex(dots, font, size).0;
-                                    let mut lo = 0;
-                                    let mut hi = line.len();
-                                    while lo < hi {
-                                        let mut mid = (lo + hi + 1) / 2;
-                                        while mid > lo && mid < line.len() && line[mid] & 0xc0 == 0x80 {
-                                            mid -= 1;
-                                        }
-                                        if mid == lo { break; }
-                                        if crate::draw::measure_text_ex(&line[..mid], font, size).0 + dw <= width {
-                                            lo = mid;
-                                        } else {
-                                            hi = mid - 1;
-                                        }
-                                    }
-                                    line = &line[..lo];
+                                if let Some(cut) = shortened(line, font, size, width) {
+                                    line = &line[..cut];
                                     let dx = crate::draw::measure_text_ex(line, font, size).0 as i32;
-                                    crate::draw::draw_text_ex(&clip, left + dx, ty, color, dots, font, size);
+                                    crate::draw::draw_text_ex(&clip, left + dx, ty, color, DOTS, font, size);
                                 }
                                 crate::draw::draw_text_ex(&clip, left, ty, color, line, font, size);
                             }
                         } else {
+                            let room = col_x + col_w_s as i32 - cell_pad - decorator_offset - text_x;
+                            let cut = if col.align == CellAlign::Left && !editing_this_cell {
+                                shortened(text, 0, fs, room.max(0) as u32)
+                            } else {
+                                None
+                            };
+                            let shown = &text[..cut.unwrap_or(text.len())];
                             crate::draw::draw_text_sized(
-                                &cell_clip,
-                                text_x,
-                                text_y,
-                                default_color,
-                                text,
-                                fs,
+                                &cell_clip, text_x, text_y, default_color, shown, fs,
                             );
+                            if cut.is_some() {
+                                let dx = crate::draw::text_size_at(shown, fs).0 as i32;
+                                crate::draw::draw_text_sized(
+                                    &cell_clip, text_x + dx, text_y, default_color, DOTS, fs,
+                                );
+                            }
                         }
 
                         if editing_this_cell {
