@@ -366,6 +366,7 @@ pub const EVENT_DRAG_END: u32 = 19;
 pub const EVENT_WINDOW_MOVED: u32 = 20;
 pub const EVENT_TITLE_ACTION: u32 = 21;
 pub const EVENT_FOCUS_GAINED: u32 = 22;
+pub const EVENT_WINDOW_MAXIMIZED: u32 = 23;
 
 // ── Hit Test ───────────────────────────────────────────────────────────────
 
@@ -630,15 +631,6 @@ impl WindowInfo {
         }
 
         if self.is_borderless() {
-            if client_caption && wy < title_bar_height() as i32 {
-                let slot = (fw - 1 - wx) / crate::desktop::theme::scale_i32(32).max(1);
-                match slot {
-                    0 if self.flags & WIN_FLAG_NO_CLOSE == 0 => return HitTest::CloseButton,
-                    1 if self.flags & WIN_FLAG_NO_MAXIMIZE == 0 => return HitTest::MaxButton,
-                    2 if self.flags & WIN_FLAG_NO_MINIMIZE == 0 => return HitTest::MinButton,
-                    _ => {}
-                }
-            }
             return if self.alpha_accepts_hit(wx, wy) {
                 HitTest::Content
             } else {
@@ -1235,6 +1227,16 @@ impl Desktop {
         }
     }
 
+    /// The window's owner learns about the state before its new size.
+    fn set_maximized(&mut self, idx: usize, maximized: bool) {
+        let win = &mut self.windows[idx];
+        if win.maximized != maximized {
+            win.maximized = maximized;
+            let id = win.id;
+            self.push_event(id, [EVENT_WINDOW_MAXIMIZED, maximized as u32, 0, 0, 0]);
+        }
+    }
+
     // ── Window Rendering ───────────────────────────────────────────────
 
     /// Render a window's surface (decorations + content area).
@@ -1609,7 +1611,7 @@ impl Desktop {
         // simplest path is to drop the maximize flag; users can hit
         // the maximize button again on the new monitor if they want.
         if self.windows[win_idx].maximized {
-            self.windows[win_idx].maximized = false;
+            self.set_maximized(win_idx, false);
             self.windows[win_idx].saved_bounds = None;
         }
 
@@ -1643,7 +1645,7 @@ impl Desktop {
                     self.windows[idx].y = sy;
                     self.windows[idx].content_width = sw;
                     self.windows[idx].content_height = sh;
-                    self.windows[idx].maximized = false;
+                    self.set_maximized(idx, false);
 
                     let full_h = self.windows[idx].full_height();
                     self.compositor.move_layer(layer_id, sx, sy);
@@ -1658,27 +1660,33 @@ impl Desktop {
                 let cw = self.windows[idx].content_width;
                 let ch = self.windows[idx].content_height;
                 self.windows[idx].saved_bounds = Some((x, y, cw, ch));
-                self.windows[idx].maximized = true;
+                self.set_maximized(idx, true);
 
-                // Multi-monitor: maximize on the output under the window's
-                // titlebar centre (matching wlroots / Windows / macOS
-                // semantics). For pure single-output setups output_at()
-                // always returns the primary, so this collapses to the
-                // legacy 0,0,screen_width,screen_height path.
-                let titlebar_cx = x + (cw as i32 / 2);
-                let titlebar_cy = y;
-                let (out_x, out_y, out_w, out_h) = {
-                    let o = self.compositor.output_at(titlebar_cx, titlebar_cy);
-                    (o.virtual_x, o.virtual_y, o.fb_width, o.fb_height)
-                };
-                let area = if out_x == 0 && out_y == 0 {
-                    self.work_area()
-                } else {
-                    Rect::new(out_x, out_y, out_w, out_h)
-                };
-                self.fit_window_to_area(idx, area);
+                self.fit_maximized(idx);
             }
         }
+    }
+
+    /// Give a maximized window the work area of the output it is on.
+    pub(crate) fn fit_maximized(&mut self, idx: usize) {
+        let (x, y, cw) = (self.windows[idx].x, self.windows[idx].y, self.windows[idx].content_width);
+        // Multi-monitor: maximize on the output under the window's
+        // titlebar centre (matching wlroots / Windows / macOS
+        // semantics). For pure single-output setups output_at()
+        // always returns the primary, so this collapses to the
+        // legacy 0,0,screen_width,screen_height path.
+        let titlebar_cx = x + (cw as i32 / 2);
+        let titlebar_cy = y;
+        let (out_x, out_y, out_w, out_h) = {
+            let o = self.compositor.output_at(titlebar_cx, titlebar_cy);
+            (o.virtual_x, o.virtual_y, o.fb_width, o.fb_height)
+        };
+        let area = if out_x == 0 && out_y == 0 {
+            self.work_area()
+        } else {
+            Rect::new(out_x, out_y, out_w, out_h)
+        };
+        self.fit_window_to_area(idx, area);
     }
 
     /// Keep client-owned SHM dimensions untouched until the client
@@ -1783,7 +1791,7 @@ impl Desktop {
                 self.windows[idx].y = wy;
                 self.windows[idx].content_width = content_w;
                 self.windows[idx].content_height = content_h;
-                self.windows[idx].maximized = false;
+                self.set_maximized(idx, false);
                 self.windows[idx].saved_bounds = None;
 
                 let layer_id = self.windows[idx].layer_id;
@@ -1881,7 +1889,7 @@ impl Desktop {
             self.windows[idx].y = wy;
             self.windows[idx].content_width = cw;
             self.windows[idx].content_height = ch;
-            self.windows[idx].maximized = false;
+            self.set_maximized(idx, false);
 
             let layer_id = self.windows[idx].layer_id;
             let full_h = self.windows[idx].full_height();

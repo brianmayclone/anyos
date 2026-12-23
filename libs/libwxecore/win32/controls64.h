@@ -616,7 +616,14 @@ int WIN(GetWindowPlacement, 8) GetWindowPlacement(uintptr_t h, Placement64 *plac
         leave();
         return saved ? 1 : fail(1400);
     }
-    *placement = (Placement64){sizeof(*placement), 0, IsWindowVisible(h) ? 1 : 0,
+    int zoomed = IsZoomed(h);
+    if (zoomed) { // rcNormalPosition is the place after a restore.
+        enter();
+        Window64 *b = binding(h);
+        if (b && b->popup_restore[2] > b->popup_restore[0]) __builtin_memcpy(r, b->popup_restore, sizeof r);
+        leave();
+    }
+    *placement = (Placement64){sizeof(*placement), 0, zoomed ? 3 : IsWindowVisible(h) ? 1 : 0,
                                -1, -1, -1, -1, r[0], r[1], r[2], r[3]};
     return 1;
 }
@@ -651,8 +658,15 @@ int WIN(SetWindowPlacement, 8) SetWindowPlacement(uintptr_t h, const Placement64
     int64_t width = (int64_t)p->right - p->left, height = (int64_t)p->bottom - p->top;
     if (width <= 0 || height <= 0 || width > INT32_MAX || height > INT32_MAX)
         return fail(87);
-    // Do not silently convert minimized, maximized or asynchronous placement
-    // into an ordinary resize. All supported modes use the native host.
+    if (p->show == 3) {
+        // A window that is maximized already keeps its size.
+        if (!IsZoomed(h) && !SetWindowPos(h, 0, p->left, p->top, (int)width, (int)height, 0x14)) return 0;
+        if (!IsWindow(h)) return fail(1400);
+        ShowWindow(h, 3);
+        return 1;
+    }
+    // Do not silently convert minimized or asynchronous placement into an
+    // ordinary resize. All supported modes use the native host.
     if (p->flags || (p->show != 0 && p->show != 1 && p->show != 4 && p->show != 5 &&
                      p->show != 8 && p->show != 9 && p->show != 10))
         return fail(50);

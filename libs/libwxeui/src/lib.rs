@@ -418,6 +418,8 @@ pub struct Surface {
     pub embedded: AtomicU32,
     /// The child that is there in place of its hidden top-level window.
     pub lent: AtomicU32,
+    /// The compositor shows the window maximized.
+    pub maximized: AtomicU32,
 }
 const _: () = assert!(core::mem::size_of::<Surface>() <= PIXELS);
 pub const FRAME_ROOT: u32 = 1;

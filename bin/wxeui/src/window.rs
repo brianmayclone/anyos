@@ -7,8 +7,6 @@ use libanyui_client::{self as ui, dpi, Widget};
 use libwxeui::*;
 
 #[path = "caption.rs"]
-mod caption;
-use caption::caption_buttons;
 
 // anyUI numbers its buttons 1 to 3. Win32 uses VK codes and MK flags.
 fn virtual_button(button: u32) -> u32 {
@@ -304,6 +302,12 @@ pub fn run(args: &str) {
         let signal = resized.clone();
         win.on_resize(move |_| signal.set(true));
     }
+    let zoomed = Rc::new(core::cell::Cell::new(false));
+    let signal = zoomed.clone();
+    win.on_maximized(move |on| {
+        surface.maximized.store(on as u32, Ordering::Release);
+        signal.set(true);
+    });
     let fullscreen_event = Rc::new(core::cell::Cell::new(None));
     let entered = fullscreen_event.clone();
     let exited = fullscreen_event.clone();
@@ -378,10 +382,16 @@ pub fn run(args: &str) {
             }
             true
         };
+        // Report the state even when the size stays the same.
+        if zoomed.replace(false) && !resized.get() && !fullscreen {
+            surface.push(NATIVE_RESIZE, 0, current.0 | (current.1 << 16));
+        }
         let next = surface.client_frame.load(Ordering::Acquire);
         if next > 1 && !custom_frame {
             let (w,h) = (next & 0xffff, next >> 16);
-            if resize(w,h,false,false) {
+            // A maximized window keeps its size here. The compositor fits it
+            // to the work area again when the native frame goes away.
+            if surface.maximized.load(Ordering::Acquire) != 0 || resize(w,h,false,false) {
                 custom_frame = true;
                 let mode = if surface.caption_height.load(Ordering::Acquire) != 0 { 3 } else { 2 };
                 ipc::evt_chan_emit(ui::get_compositor_channel(),
@@ -483,6 +493,7 @@ pub fn run(args: &str) {
         }
         if show {
             let request = surface.show_request.swap(0, Ordering::AcqRel);
+            if request == 6 { win.minimize(); }
             let action = match request { 3 => 2, 9 => 1, 0xf012 => 3, 0xf030 => 4, _ => 0 };
             if action != 0 {
                 ipc::evt_chan_emit(ui::get_compositor_channel(),
@@ -583,17 +594,6 @@ pub fn run(args: &str) {
                         child_pixels.push(unsafe { src.add(i).read_volatile() } | 0xff000000);
                     }
                     surface.frame_ready.store(0, Ordering::Release);
-                    // A client may paint its title in a nested window, above the root canvas.
-                    let caption = surface.caption_height.load(Ordering::Acquire);
-                    if custom_frame && caption != 0 {
-                        if let Some([x, y, cw, ch]) = surface.child_rect(target) {
-                            if (cw, ch) == (w, h) && (y as i32) < caption as i32 {
-                                let zoomed = dimensions.0 == dpi::scale_size(ui::work_area().2, scale);
-                                caption_buttons(&mut child_pixels, w, (x as i32, y as i32),
-                                    dimensions.0, caption, scale, style, zoomed);
-                            }
-                        }
-                    }
                     controls.present_child(target, &child_pixels, w, h);
                     return;
                 }
@@ -618,11 +618,6 @@ pub fn run(args: &str) {
         }
         surface.frame_ready.store(0, Ordering::Release);
         if !pixels.is_empty() {
-            let caption = surface.caption_height.load(Ordering::Acquire);
-            if custom_frame && caption != 0 {
-                let zoomed = dimensions.0 == dpi::scale_size(ui::work_area().2,scale);
-                caption_buttons(&mut pixels, dimensions.0, (0, 0), dimensions.0, caption, scale, style, zoomed);
-            }
             controls.match_label_contrast(&pixels, dimensions.0, true);
             controls.pointer.present(&canvas, &mut pixels, dimensions.0, pointer.get(), true);
         }

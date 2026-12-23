@@ -390,6 +390,10 @@ pub const EVT_FULLSCREEN_EXIT: u32 = 0x300E;
 /// stale post-create position.
 pub const EVT_WINDOW_MOVED: u32 = 0x300F;
 
+/// The window became maximized or left that state: [EVT, window_id, maximized, 0, 0]
+/// Sent before the matching EVT_RESIZE, and also when the size stays the same.
+pub const EVT_WINDOW_MAXIMIZED: u32 = 0x3014;
+
 /// Window opened (broadcast): [EVT, app_tid, win_id, 0, 0]
 /// Emitted when any app creates a window. Used by dock for filtering.
 pub const EVT_WINDOW_OPENED: u32 = 0x0060;

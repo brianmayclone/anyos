@@ -66,9 +66,12 @@ pub const EVENT_THEME_CHANGED: u32 = 28;
 
 pub const EVENT_TITLE_ACTION: u32 = 29;
 pub const EVENT_NEW_TAB: u32 = 30;
+/// The compositor maximized the window, or ended that state.
+pub const EVENT_MAXIMIZED: u32 = 31;
+pub const EVENT_RESTORED: u32 = 32;
 
 /// One-based event IDs map to zero-based slots.
-const NUM_CALLBACK_SLOTS: usize = EVENT_NEW_TAB as usize;
+const NUM_CALLBACK_SLOTS: usize = EVENT_RESTORED as usize;
 
 // ── Key codes (must match compositor's encode_scancode output) ───────
 

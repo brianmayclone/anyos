@@ -1515,6 +1515,26 @@ static void lent_mouse(uint64_t *event) {
     event[0] = child;
 }
 
+// The window under the pointer answers WM_NCHITTEST first. Its parent is
+// asked only when it calls itself transparent at this place.
+static uintptr_t frame_window(uintptr_t root, const u32 *at, u32 pos, int *hit) {
+    uintptr_t path[17] = {root};
+    u32 point[2] = {at[0], at[1]};
+    unsigned n = 1;
+    while (n < 17) {
+        uintptr_t h = path[n - 1];
+        uintptr_t child = ChildWindowFromPointEx(h, point[0] | ((uint64_t)point[1] << 32), 7);
+        if (!child || child == h) break;
+        MapWindowPoints(h, child, point, 1);
+        path[n++] = child;
+    }
+    while (n--) {
+        *hit = (int)SendMessageW(path[n], 0x84, 0, pos);
+        if (*hit != -1) return path[n]; // HTTRANSPARENT
+    }
+    return 0;
+}
+
 // Redirect native events delivered to this thread. Wheel coordinates are
 // already in screen space. Posted messages deliberately bypass capture.
 static void capture_mouse(uint64_t *event) {
@@ -1529,7 +1549,8 @@ static void capture_mouse(uint64_t *event) {
         MapWindowPoints(event[0], h, point, 1);
     } else {
         h = event[0];
-        if (event[1] == 0x201) {
+        if (event[1] == 0x201 || event[1] == 0x202) {
+            int down = event[1] == 0x201;
             enter();
             Window64 *window = h ? binding(h) : NULL;
             u32 serial = window && window->caption && point[1] < window->caption ? window->serial : 0;
@@ -1537,22 +1558,26 @@ static void capture_mouse(uint64_t *event) {
             int screen[2] = {(int)point[0],(int)point[1]};
             if (serial && ClientToScreen(h,screen)) {
                 u32 pos = (u16)screen[0] | ((u32)screen[1] << 16);
-                if (call_bound(h,serial,0x84,0,pos) == 2) { // HTCAPTION
+                int hit = 0;
+                uintptr_t target = frame_window(h, point, pos, &hit);
+                if (target && hit > 1) { // not HTNOWHERE or HTCLIENT
                     u32 now = GetTickCount();
                     enter();
                     window = binding(h);
-                    if (window && window->serial == serial) {
+                    int twice = 0;
+                    if (down && window && window->serial == serial) {
                         u32 last = window->caption_point;
-                        int twice = window->caption_press && now - window->caption_press <= 500 &&
+                        twice = window->caption_press && now - window->caption_press <= 500 &&
                             (u32)screen[0] - (int16_t)last + 2 < 4 &&
                             (u32)screen[1] - (int16_t)(last>>16) + 2 < 4;
                         window->caption_press = twice ? 0 : now;
                         window->caption_point = pos;
-                        event[1] = twice ? 0xa3 : 0xa1;
-                        event[2] = 2;
-                        event[3] = pos;
                     }
                     leave();
+                    event[0] = target;
+                    event[1] = twice ? 0xa3 : down ? 0xa1 : 0xa2;
+                    event[2] = (u32)hit;
+                    event[3] = pos;
                     return;
                 }
             }
@@ -1567,6 +1592,34 @@ static void capture_mouse(uint64_t *event) {
     }
     event[3] = (point[0] & 0xffff) | (point[1] << 16);
     event[0] = h;
+}
+#endif
+
+#ifdef _M_X64
+// Takes over the state that a native size message reports. The program
+// hears of a change before the new size, as after ShowWindow on Windows.
+static int root_zoom(uintptr_t h, int zoomed) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    // A maximized borderless popup keeps its own state, see ShowWindow.
+    if (!b || child_parent(b) || (b->style & 0x80c00000u) == 0x80000000u) {
+        leave();
+        return 0;
+    }
+    int changed = b->zoomed != zoomed;
+    u32 serial = b->serial;
+    b->zoomed = zoomed;
+    if (b->zoom_request == (zoomed ? 2u : 1u)) b->zoom_request = 0;
+    if (b->zoom_request) zoomed = b->zoom_request == 2;
+    b->style = (b->style & ~0x01000000u) | (zoomed ? 0x01000000u : 0);
+    leave();
+    int r[4];
+    if (changed && GetWindowRect(h, r)) {
+        // SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE | SWP_STATECHANGED
+        WindowPos64 p = {h, 0, r[0], r[1], r[2] - r[0], r[3] - r[1], 0x8034};
+        call_bound(h, serial, 0x47, 0, (uintptr_t)&p);
+    }
+    return changed;
 }
 #endif
 
@@ -1648,6 +1701,9 @@ static int poll_native(uintptr_t painting) {
         if (event[1] != 0x20a && event[1] != 0x20e)
             mouse = ClientToScreen(event[0], point);
     }
+#ifdef _M_X64
+    int zoom_changed = status == 1 && event[1] == 5 && root_zoom((uintptr_t)event[0], event[2] == 2);
+#endif
     enter();
     --reserved;
     if (status < 0 || status == 2) {
@@ -1658,7 +1714,7 @@ static int poll_native(uintptr_t painting) {
 #ifdef _M_X64
     if (msg == 5 && event[0]) {
         Window64 *window = binding(event[0]);
-        if (window && window->initial_size) {
+        if (window && window->initial_size && !zoom_changed) {
             // ShowWindow delivered this native size synchronously. A
             // different size is a real resize and must still be queued.
             u32 delivered = window->initial_size;
@@ -1692,6 +1748,14 @@ static int poll_native(uintptr_t painting) {
         }
     }
     u32 start = count;
+#ifdef _M_X64
+    // The frame changes before the window does. Programs that paint their
+    // own caption take its colors from this message.
+    if (msg == 6 && count + reserved + 1 < LIMIT)
+        queue[count++] = (Message){.tid = me(), .category = 0x108,
+                                   .data = {.h = event[0], .msg = 0x86, .w = (u16)event[2] != 0,
+                                            .ticks = GetTickCount()}};
+#endif
     raw_event(event[0], msg, event[2], event[3]);
     u32 category = msg == 15                      ? 32
                    : msg == 0x113                 ? 16
@@ -2199,6 +2263,8 @@ int WIN(ShowWindow, 8) ShowWindow(uintptr_t h, int mode) {
             }
         }
     }
+    if (mode == 3) keep_normal(h);
+    if (mode == 3 || mode == 9) zoom_now(h, mode == 3);
     int was_visible = WxeShowWindow(h, mode);
     if (!mode || was_visible)
         return was_visible;

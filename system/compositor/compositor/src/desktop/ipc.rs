@@ -79,6 +79,7 @@ impl Desktop {
                     EVENT_DRAG_END => proto::EVT_DRAG_END,
                     EVENT_TITLE_ACTION => EVT_TITLE_ACTION,
                     EVENT_WINDOW_MOVED => proto::EVT_WINDOW_MOVED,
+                    EVENT_WINDOW_MAXIMIZED => proto::EVT_WINDOW_MAXIMIZED,
                     _ => continue,
                 };
                 out.push((target_sub, [ipc_type, win.id, evt[1], evt[2], evt[3]]));
@@ -465,6 +466,7 @@ impl Desktop {
                     if frame >= 2 { win.flags |= WIN_FLAG_BORDERLESS; }
                     else { win.flags &= !WIN_FLAG_BORDERLESS; }
                     self.compositor.resize_layer(win.layer_id, win.content_width, win.full_height());
+                    if win.maximized { self.fit_maximized(index); }
                     self.render_window(id);
                 }
                 let win = &self.windows[index];

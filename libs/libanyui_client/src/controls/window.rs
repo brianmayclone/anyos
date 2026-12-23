@@ -129,6 +129,17 @@ impl Window {
         (lib().on_event_fn)(self.container.ctrl.id, EVENT_RESIZE, thunk, ud);
     }
 
+    /// Runs when the user or the program maximizes the window or ends that
+    /// state. A changed size is reported afterwards by on_resize.
+    pub fn on_maximized(&self, f: impl FnMut(bool) + 'static) {
+        let f = alloc::rc::Rc::new(core::cell::RefCell::new(f));
+        for event in [crate::EVENT_MAXIMIZED, crate::EVENT_RESTORED] {
+            let f = f.clone();
+            let (thunk, ud) = events::register(move |_, _| (f.borrow_mut())(event == crate::EVENT_MAXIMIZED));
+            (lib().on_event_fn)(self.container.ctrl.id, event, thunk, ud);
+        }
+    }
+
     /// Reapply explicit colors after the compositor publishes the new palette.
     pub fn on_theme_changed(&self, mut f: impl FnMut(&EventArgs) + 'static) {
         let (thunk, ud) = events::register(move |id, _| f(&EventArgs { id }));

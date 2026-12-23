@@ -2182,6 +2182,11 @@ pub fn run_once() -> u32 {
                     }
                 }
 
+                compositor::EVT_WINDOW_MAXIMIZED => {
+                    let event = if ev[2] != 0 { control::EVENT_MAXIMIZED } else { control::EVENT_RESTORED };
+                    fire_event_callback(&st.controls, win_id, event, &mut pending_cbs);
+                }
+
                 compositor::EVT_FULLSCREEN_ENTER => {
                     // Fullscreen entered: ev[2] = (width<<16)|height, ev[3] = stride, ev[4] = fb_ptr
                     crate::FULLSCREEN_INFO.store(

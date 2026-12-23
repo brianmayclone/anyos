@@ -315,6 +315,10 @@ DISPATCH_IMPORT int GetWindowTextA(uintptr_t, void *, int);
 DISPATCH_IMPORT int GetWindowTextLengthW(uintptr_t);
 DISPATCH_IMPORT int GetWindowTextLengthA(uintptr_t);
 static int caption_hit(uintptr_t h, uintptr_t point);
+static void keep_normal(uintptr_t h);
+static uintptr_t caption_button(uintptr_t h, int down, uintptr_t hit, uintptr_t point);
+int WIN(ShowWindow, 8) ShowWindow(uintptr_t, int);
+uintptr_t WIN(SendMessageW, 16) SendMessageW(uintptr_t, u32, uintptr_t, uintptr_t);
 static void focus_activation(uintptr_t, uintptr_t);
 uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t w, uintptr_t l) {
     (void)w;
@@ -338,12 +342,25 @@ uintptr_t WIN(DefWindowProcW, 16) DefWindowProcW(uintptr_t h, u32 msg, uintptr_t
     if (msg == 6)
         focus_activation(h, w);
     if ((msg == 0xa1 || msg == 0xa3) && w == 2) {
+        if (msg == 0xa3) keep_normal(h);
         WxeClientFrame(h,msg == 0xa1 ? 2 : 3,0,0);
         return 0;
     }
+    if (msg == 0xa1 || msg == 0xa2)
+        return caption_button(h, msg == 0xa1, w, l);
+    if (msg == 0x112) { // WM_SYSCOMMAND
+        switch (w & 0xfff0) {
+        case 0xf010: WxeClientFrame(h, 2, 0, 0); break;
+        case 0xf020: ShowWindow(h, 6); break;
+        case 0xf030: ShowWindow(h, 3); break;
+        case 0xf120: ShowWindow(h, 9); break;
+        case 0xf060: SendMessageW(h, 0x10, 0, 0); break;
+        }
+        return 0;
+    }
     if (msg == 0x84 && caption_hit(h,l)) return 2;
-    if (msg == 0x81 || msg == 0x84)
-        return 1; // WM_NCCREATE, HTCLIENT
+    if (msg == 0x81 || msg == 0x84 || msg == 0x86)
+        return 1; // WM_NCCREATE, HTCLIENT, WM_NCACTIVATE
     if (msg == 0xff)
         wxe_finish_input(h, l);
     if (msg == 0x10)

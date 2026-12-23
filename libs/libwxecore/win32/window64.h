@@ -21,7 +21,9 @@ typedef struct {
     u32 style, extended, tid, serial, size;
     u32 layer_flags, color_key, alpha;
     void *composition[2];
-    u32 caption, caption_press;
+    u32 caption, caption_press, caption_button;
+    int zoomed;       // the last state reported by the desktop
+    u32 zoom_request; // 1 restore, 2 maximize: asked for, not yet confirmed
     uintptr_t caption_point;
     int owner_button, drawing, reparented, edit;
     void *list_rows;
@@ -518,6 +520,42 @@ static int caption_hit(uintptr_t h, uintptr_t point) {
     return x >= r[0] && x < r[2] && (u32)y - r[1] < height;
 }
 
+// WS_MAXIMIZE changes with the call. The desktop follows and confirms it
+// with a size message, earlier sizes on the way do not take it back.
+static void zoom_now(uintptr_t h, int on) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    if (b && !child_parent(b) && (b->style & 0x80c50000u) == 0x00c50000u) {
+        b->style = (b->style & ~0x01000000u) | (on ? 0x01000000u : 0);
+        b->zoom_request = b->zoomed == on ? 0 : on ? 2 : 1;
+    }
+    leave();
+}
+
+// Remember the place of a root window before it becomes maximized.
+static void keep_normal(uintptr_t h) {
+    int r[4];
+    if (IsZoomed(h) || !GetWindowRect(h, r)) return;
+    enter();
+    Window64 *b = binding(h);
+    if (b && !child_parent(b)) __builtin_memcpy(b->popup_restore, r, sizeof r);
+    leave();
+}
+
+// A caption button works when the pointer is released over it again.
+static uintptr_t caption_button(uintptr_t h, int down, uintptr_t hit, uintptr_t point) {
+    enter();
+    Window64 *b = h ? binding(h) : NULL;
+    u32 pressed = b ? b->caption_button : 0;
+    if (b) b->caption_button = down ? (u32)hit : 0;
+    leave();
+    if (down || !hit || pressed != hit) return 0;
+    uintptr_t command = hit == 20 ? 0xf060 : hit == 8 ? 0xf020 : hit != 9 ? 0 : IsZoomed(h) ? 0xf120 : 0xf030;
+    if (command) SendMessageW(h, 0x112, command, point);
+    return 0;
+}
+
+int WIN(GetSystemMetrics, 4) GetSystemMetrics(int);
 static void client_frame(uintptr_t h, u32 serial, u32 style) {
     // Resizable, captioned, non-popup root. The proposed outer rectangle
     // becomes the entire client only when the class leaves it unchanged.
@@ -536,6 +574,12 @@ static void client_frame(uintptr_t h, u32 serial, u32 style) {
     uint64_t inset = (u16)((u32)r[0] - pos.x) | (uint64_t)(u16)((u32)r[1] - pos.y) << 16 |
         (uint64_t)(u16)((u32)pos.x + pos.width - r[2]) << 32 |
         (uint64_t)(u16)((u32)pos.y + pos.height - r[3]) << 48;
+    // On Windows the frame of a maximized window lies outside the work area.
+    // A program with its own caption takes this border off all four sides,
+    // which leaves the whole visible area as its client.
+    uint64_t border = (u16)(GetSystemMetrics(33) + GetSystemMetrics(92));
+    if (IsZoomed(h) && border && inset == border * 0x0001000100010001u)
+        inset = (border + (u16)GetSystemMetrics(4)) << 16;
     if (WxeClientFrame(h, !result && !inset, inset, style)) {
         enter();
         Window64 *b = binding(h);

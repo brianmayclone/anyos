@@ -120,6 +120,8 @@ pub const EVENT_MOUSE_DELTA: u32 = 27;
 pub const EVENT_THEME_CHANGED: u32 = 28;
 const EVENT_TITLE_ACTION: u32 = 29;
 const EVENT_NEW_TAB: u32 = 30;
+pub const EVENT_MAXIMIZED: u32 = 31;
+pub const EVENT_RESTORED: u32 = 32;
 
 /// Callback type: extern "C" fn(control_id: u32, event_type: u32, userdata: u64)
 pub type Callback = extern "C" fn(u32, u32, u64);

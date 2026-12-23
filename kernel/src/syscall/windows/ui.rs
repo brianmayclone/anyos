@@ -668,6 +668,11 @@ fn stream(surface: &Surface, nr: u32, regs: &SyscallRegs) -> Option<u64> {
     }
 }
 
+/// SIZE_MAXIMIZED or SIZE_RESTORED for a native size change.
+fn size_state(surface: &Surface) -> u32 {
+    if surface.maximized.load(Ordering::Acquire) != 0 { 2 } else { 0 }
+}
+
 fn show_window(surface: &Surface, visible: bool) -> u64 {
     let old = if visible {
         surface.window_style.fetch_or(WS_VISIBLE, Ordering::AcqRel)
@@ -1727,7 +1732,7 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
                 let Some(size) = state(pd, s.shm, |owner| owner.width | (owner.height << 16)) else {
                     continue;
                 };
-                break (WM_SIZE, 0, size);
+                break (WM_SIZE, size_state(surface), size);
             }
             if message == NATIVE_RESIZE {
                 let (width, height) = (l & 0xffff, l >> 16);
@@ -1739,7 +1744,7 @@ fn poll_window(pd: u64, s: WindowState, ptr: u64, blocking: bool, consume: bool)
                     owner.height = height;
                     owner.fullscreen = w != 0;
                 });
-                break (WM_SIZE, 0, l);
+                break (WM_SIZE, size_state(surface), l);
             }
             if matches!(message, WM_KEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
                 record_input(pd);
@@ -2759,8 +2764,9 @@ pub(super) fn dispatch(nr: u32, regs: &SyscallRegs) -> u64 {
             }
             SHOW => {
                 let mode = regs.rdx as u32;
-                if matches!(mode, 3 | 9) {
-                    surface.show_request.store(mode, Ordering::Release);
+                let request = if matches!(mode, 2 | 6 | 7 | 11) { 6 } else { mode };
+                if matches!(request, 3 | 6 | 9) {
+                    surface.show_request.store(request, Ordering::Release);
                 }
                 return show_window(surface, mode != 0);
             }

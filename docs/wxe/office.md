@@ -897,3 +897,23 @@ Previews go through WIC: `wic_transform.h` has the scaler, the format
 converter and the clipper for 24 and 32 bit formats in BGR and RGB order.
 Each reads only the source rows that a `CopyPixels` call needs. The flip
 rotator and formats with a palette are missing.
+
+## Windows with their own caption
+
+Office paints the title bar and its buttons itself. WXE gives such a window
+no native frame and draws nothing over it:
+
+- `WM_NCCALCSIZE` tells whether the program takes the caption. For a maximized
+  window the program removes the sizing border on all four sides, because on
+  Windows this border lies outside the work area.
+- A click in the caption area sends `WM_NCHITTEST` to the innermost window
+  first and to its parents while the answer is `HTTRANSPARENT`. The window
+  that answers gets the nonclient message.
+- `DefWindowProc` carries out `WM_SYSCOMMAND` for move, minimize, maximize,
+  restore and close.
+- `WS_MAXIMIZE` changes within `ShowWindow`. The compositor confirms it with
+  `EVT_WINDOW_MAXIMIZED`, which arrives as `WM_WINDOWPOSCHANGED` and `WM_SIZE`.
+- `WM_NCACTIVATE` precedes `WM_ACTIVATE`.
+
+A minimized window is hidden by the desktop, `IsIconic` does not report it yet.
+`tests/compat/windows_caption.c` covers the calls and messages, not the clicks.

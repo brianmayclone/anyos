@@ -167,6 +167,7 @@ pub const EVT_FULLSCREEN_ENTER: u32 = 0x300D;
 pub const RESP_FULLSCREEN_EXITED: u32 = 0x2021;
 pub const EVT_FULLSCREEN_EXIT: u32 = 0x300E;
 pub const EVT_WINDOW_MOVED: u32 = 0x300F;
+pub const EVT_WINDOW_MAXIMIZED: u32 = 0x3014;
 pub const EVT_DRAG_ENTER: u32 = 0x3020;
 pub const EVT_DRAG_OVER: u32 = 0x3021;
 pub const EVT_DRAG_LEAVE: u32 = 0x3022;
