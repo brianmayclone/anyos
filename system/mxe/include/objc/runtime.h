@@ -51,7 +51,7 @@ OBJC_EXPORT objc_property_t protocol_getProperty(Protocol *, const char *, BOOL,
 OBJC_EXPORT Protocol *__unsafe_unretained *protocol_copyProtocolList(Protocol *, unsigned *);
 OBJC_EXPORT void objc_enumerationMutation(id); OBJC_EXPORT void objc_setEnumerationMutationHandler(void (*)(id)); OBJC_EXPORT void objc_setForwardHandler(void *, void *);
 OBJC_EXPORT IMP imp_implementationWithBlock(id); OBJC_EXPORT id imp_getBlock(IMP); OBJC_EXPORT BOOL imp_removeBlock(IMP);
-OBJC_EXPORT id objc_loadWeak(id *); OBJC_EXPORT id objc_storeWeak(id *, id);
+OBJC_EXPORT id objc_loadWeak(id *); OBJC_EXPORT void objc_destroyWeak(id *); OBJC_EXPORT id objc_storeWeak(id *, id);
 OBJC_EXPORT void objc_setAssociatedObject(id, const void *, id, objc_AssociationPolicy); OBJC_EXPORT id objc_getAssociatedObject(id, const void *); OBJC_EXPORT void objc_removeAssociatedObjects(id);
 #define _C_ID '@'
 #define _C_CLASS '#'

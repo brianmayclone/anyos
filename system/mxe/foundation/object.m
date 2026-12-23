@@ -66,10 +66,12 @@ FOUNDATION_EXPORT void _CFAutoreleasePoolPop(uintptr_t p) { objc_autoreleasePool
 - (CFTypeID)_cfTypeID { return CFTypeGetTypeID(); }
 + (void)doesNotRecognizeSelector:(SEL)s { _MXERaise(NSInvalidArgumentException, @"+[%s %s]: unrecognized selector sent to class %p", class_getName(self), sel_getName(s), self); }
 - (void)doesNotRecognizeSelector:(SEL)s { _MXERaise(NSInvalidArgumentException, @"-[%s %s]: unrecognized selector sent to instance %p", object_getClassName(self), sel_getName(s), self); }
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)s { Method m = class_getInstanceMethod(object_getClass(self), s); return m ? [NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(m)] : nil; }
-+ (NSMethodSignature *)methodSignatureForSelector:(SEL)s { Method m = class_getClassMethod(self, s); return m ? [NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(m)] : nil; }
+// To look for everything that a program needs in one run: MXE_TOLERANT=1 names missing methods and goes on with nil.
+static BOOL tolerant(void) { static int y = -1; if (y < 0) y = getenv("MXE_TOLERANT") != NULL; return y; }
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)s { Method m = class_getInstanceMethod(object_getClass(self), s); return m ? [NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(m)] : tolerant() ? [NSMethodSignature signatureWithObjCTypes:"@@:"] : nil; }
++ (NSMethodSignature *)methodSignatureForSelector:(SEL)s { Method m = class_getClassMethod(self, s); return m ? [NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(m)] : tolerant() ? [NSMethodSignature signatureWithObjCTypes:"@@:"] : nil; }
 + (NSMethodSignature *)instanceMethodSignatureForSelector:(SEL)s { Method m = class_getInstanceMethod(self, s); return m ? [NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(m)] : nil; }
-- (void)forwardInvocation:(NSInvocation *)i { [self doesNotRecognizeSelector:[i selector]]; }
+- (void)forwardInvocation:(NSInvocation *)i { if (tolerant()) { fprintf(stderr, "mxe: no method %c[%s %s]\n", class_isMetaClass(object_getClass(self)) ? '+' : '-', class_getName([self class]), sel_getName([i selector])); id none = nil; [i setReturnValue:&none]; return; } [self doesNotRecognizeSelector:[i selector]]; }
 @end
 
 id NSAllocateObject(Class c, NSUInteger extra, NSZone *z) { return class_createInstance(c, extra); }

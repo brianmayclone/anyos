@@ -17,4 +17,6 @@
 #include <Foundation/NSCoder.h>
 #include <Foundation/NSFormats.h>
 #include <Foundation/NSAttributed.h>
+#include <Foundation/NSNetwork.h>
+#import <Foundation/NSScanner.h>
 #endif
