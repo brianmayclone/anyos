@@ -429,7 +429,7 @@ fn open_selected() {
         let url = parent[idx].url.clone();
         if !url.is_empty() {
             st.tabs[st.active_tab].url_text = url.clone();
-            st.url_field.set_text(&url);
+            ui::show_address(&url);
             tab::navigate(&url);
         }
     }
@@ -453,7 +453,7 @@ fn open_selected_in_new_tab() {
             ui::add_tab();
             let st = state();
             st.tabs[st.active_tab].url_text = url.clone();
-            st.url_field.set_text(&url);
+            ui::show_address(&url);
             tab::navigate(&url);
         }
     }

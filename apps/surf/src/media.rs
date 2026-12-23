@@ -686,7 +686,8 @@ pub fn open(index: usize, url: http::Url, source: Source<'_>) {
         tab.status_text = String::from("Unsupported video");
     }
     if index == st.active_tab {
-        st.url_field.set_text(&tab.url_text);
+        let text = tab.url_text.clone();
+        ui::follow_address(&text);
         ui::update_title();
         ui::update_status();
     }

@@ -287,6 +287,9 @@ struct AppState {
     btn_reload: ui_lib::IconButton,
     btn_menu: ui_lib::IconButton,
     url_field: ui_lib::TextField,
+    /// What Surf itself put into the address field. Any other text there is
+    /// an address that is being typed.
+    url_shown: String,
     /// Loading progress bar below the toolbar.
     url_progress: ui_lib::ProgressBar,
     tab_bar_view: ui_lib::TabBar,
@@ -788,7 +791,8 @@ fn apply_history_changes(index: usize) {
         tab.url_text = libwebview::url_privacy::display_url(&change.url);
     }
     if index == st.active_tab {
-        st.url_field.set_text(&tab.url_text);
+        let text = tab.url_text.clone();
+        ui::follow_address(&text);
         ui::update_status();
     }
     ui::update_tab_labels();
@@ -1731,7 +1735,8 @@ fn run_pending_start_navigation() {
     if let Some(url) = start_url {
         let st = state();
         st.tabs[st.active_tab].url_text = libwebview::url_privacy::display_url(&url);
-        st.url_field.set_text(&st.tabs[st.active_tab].url_text);
+        let text = st.tabs[st.active_tab].url_text.clone();
+        ui::show_address(&text);
         crate::surf_log!("[surf] startup navigation after initial viewport resize");
         tab::navigate(&url);
     }
@@ -2602,7 +2607,7 @@ fn handle_nav_done(
     // Update chrome UI.
     if st.active_tab == tab_idx {
         let url_for_field = st.tabs[tab_idx].url_text.clone();
-        st.url_field.set_text(&url_for_field);
+        ui::follow_address(&url_for_field);
         ui::update_title();
         ui::update_status();
     }
@@ -3618,6 +3623,7 @@ fn main() {
             btn_reload,
             btn_menu,
             url_field,
+            url_shown: String::new(),
             url_progress,
             tab_bar_view,
             content_view,

@@ -366,6 +366,9 @@ impl DomBridge {
                 copy.images = Some(images.clone());
             }
         }
+        // The last result is replaced below. While both sides hold it, the
+        // layout would have to fill a copy.
+        self.geometry = Default::default();
         // SAFETY: see above.
         let lender = match owner {
             Owner::Frame(frame) => Some(unsafe { &mut *frame }),

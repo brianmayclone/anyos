@@ -29,7 +29,7 @@ pub(super) struct Input {
 }
 
 /// Smaller subtrees are built faster than they are compared and stored.
-const MIN_NODES: u32 = 6;
+const MIN_NODES: u32 = 3;
 /// Flex and grid measure an item before its final layout.
 const KEPT_PER_NODE: usize = 3;
 
@@ -89,7 +89,7 @@ impl LayoutReuse {
     /// Compare the page with the last pass and forget the boxes of every
     /// changed subtree. `restyled` lists the nodes with other styles than in
     /// `previous`, `altered` those with temporary values on top.
-    pub fn begin(
+    pub fn begin<'a>(
         &mut self,
         dom: &Dom,
         images: &ImageCache,
@@ -97,36 +97,31 @@ impl LayoutReuse {
         pass: u64,
         restyled: impl Iterator<Item = NodeId>,
         altered: Vec<NodeId>,
+        generated: impl Iterator<Item = (NodeId, &'a str)>,
     ) {
         let count = dom.nodes.len();
-        let mut surroundings = mix(0x51, crate::font_generation());
-        // An inline SVG only concerns its own element. Anything may refer to
-        // other images.
-        let mut drawings = BTreeMap::new();
-        for image in &images.entries {
-            let size = u64::from(image.width) << 32 | u64::from(image.height);
-            if image.src.starts_with("__svg_") {
-                drawings.insert(image.src.as_str(), size);
-                continue;
-            }
-            surroundings = mix(mix_text(surroundings, &image.src), size);
-        }
+        let surroundings = mix(0x51, crate::font_generation());
+        // An image only concerns the elements that show it as their content.
+        // Backgrounds have no influence on the size of a box.
+        let sizes: BTreeMap<&str, (u32, u32)> =
+            images.entries.iter().map(|image| (image.src.as_str(), (image.width, image.height))).collect();
+        let size = |src: &str| sizes.get(src).map_or(0, |size| u64::from(size.0) << 32 | u64::from(size.1));
         let mut prints: Vec<u64> = (0..count).map(|id| print(dom, id)).collect();
-        if !drawings.is_empty() {
-            for id in (0..count).filter(|&id| dom.tag(id) == Some(Tag::Svg)) {
-                let size = drawings.get(super::svg_inline_key(id).as_str());
-                prints[id] = mix(prints[id], size.copied().unwrap_or(0));
+        for id in 0..count {
+            if dom.tag(id) == Some(Tag::Svg) {
+                prints[id] = mix(prints[id], size(&super::svg_inline_key(id)));
+            } else if let Some(source) = dom.image_source(id) {
+                // The density of the source decides about the size as well.
+                let shown = source.css_px(1000) as u64;
+                prints[id] = mix(mix(mix_text(prints[id], source.url), shown), size(source.url));
             }
+        }
+        for (id, src) in generated.filter(|&(id, _)| id < count) {
+            prints[id] = mix(prints[id], size(src));
         }
         let slots = super::flat::Slots::new(dom);
         for (slot, nodes) in slots.assigned() {
             prints[slot] = nodes.iter().fold(mix(prints[slot], 5), |print, &node| mix(print, node as u64));
-        }
-        // Descendants show the target of a link around them.
-        for id in 0..count {
-            if dom.tag(id) == Some(Tag::A) {
-                surroundings = mix_text(mix(surroundings, id as u64), dom.attr(id, "href").unwrap_or(""));
-            }
         }
         if surroundings != self.surroundings || previous != self.pass {
             self.boxes.clear();
@@ -145,6 +140,15 @@ impl LayoutReuse {
             order.extend(dom.nodes[id].children.iter().copied()
                 .filter(|&child| child < count && slots.parent(dom, child) == Some(id)));
             order.extend(assigned.get(&id).copied().unwrap_or_default());
+        }
+        // Boxes know the target of the link around them.
+        let mut links = alloc::vec![0u64; count];
+        for &id in &order {
+            links[id] = match super::link_href(dom, id) {
+                Some(href) => mix_text(7, &href),
+                None => dom.nodes[id].parent.map_or(0, |parent| links[parent]),
+            };
+            prints[id] = mix(prints[id], links[id]);
         }
         let mut own: Vec<bool> =
             (0..count).map(|id| self.prints.get(id) == Some(&prints[id])).collect();
@@ -310,5 +314,50 @@ mod tests {
             page.relayout();
         }
         assert!(page.layout_reuse.as_ref().is_some_and(|reuse| reuse.found.get() > 100));
+    }
+
+    // Pictures arrive one by one and links move around their contents.
+    #[test]
+    fn pictures_and_links_only_concern_their_own_boxes() {
+        let mut page = WebView::new_headless(500, 400);
+        page.set_html(
+            "<style>.b::before{content:url(3.png)}.c{content:url(4.png)}.f{display:flex}</style><body><div id=r></div>\
+             <script>var r=document.getElementById('r'),seed=3,all=[];\
+             function rnd(n){seed=(seed*1103515245+12345)%2147483648;return Math.floor(seed/65536)%n}\
+             function make(d){var e=document.createElement(['div','a','a','img','span','picture'][rnd(d?6:4)]);\
+               if(e.tagName=='IMG'){if(rnd(2))e.src=rnd(5)+'.png';else e.srcset=rnd(5)+'.png '+(1+rnd(2))+'x'}\
+               else{e.className=['','b','c','f'][rnd(4)];if(e.tagName=='A')e.href='/'+rnd(4);\
+                 if(e.tagName=='PICTURE'){var s=document.createElement('source');s.srcset=rnd(5)+'.png 2x';e.append(s,make(0))}\
+                 else e.append('w'.repeat(rnd(9)));for(var i=0;d&&i<3;i++)e.append(make(d-1))}\
+               all.push(e);return e}\
+             for(var i=0;i<6;i++)r.append(make(3));\
+             function step(){var a=all[rnd(all.length)],b=all[rnd(all.length)];switch(rnd(4)){\
+               case 0:if(a.tagName=='A')a.href='/'+rnd(9);break;case 1:if(!a.contains(b)&&a.tagName!='IMG')a.append(b);break;\
+               case 2:if(a.tagName=='IMG')a.src=rnd(5)+'.png';break;case 3:a.className=['','b','c','f'][rnd(4)]}}</script>",
+        );
+        page.relayout();
+        let mut seed = 5u32;
+        for round in 0..400 {
+            seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+            if round % 2 == 0 {
+                let (w, h) = (1 + (seed >> 8) % 60, 1 + (seed >> 16) % 40);
+                page.add_image(&alloc::format!("{}.png", (seed >> 24) % 5), alloc::vec![0; (w * h) as usize], w, h);
+            } else {
+                page.eval_js_for_devtools("step()");
+            }
+            page.relayout();
+        }
+        assert!(page.layout_reuse.as_ref().is_some_and(|reuse| reuse.found.get() > 100));
+    }
+
+    #[test]
+    fn a_new_link_target_reaches_all_text_inside() {
+        let mut page = WebView::new_headless(500, 400);
+        page.set_html("<body><a href=/1><div><p>one <b>two</b> three</p><p>four</p></div></a><script>var a=document.links[0]</script>");
+        page.relayout();
+        page.eval_js_for_devtools("a.href='/2'");
+        page.relayout();
+        page.eval_js_for_devtools("a.removeAttribute('href')");
+        page.relayout();
     }
 }

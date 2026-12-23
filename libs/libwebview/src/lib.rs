@@ -6238,7 +6238,8 @@ impl WebView {
             // of the last cascade.
             let (pass, _) = self.style_reuse.last_pass();
             let known = if self.style_reuse.holds(&self.resolved_styles_cache) { pass } else { 0 };
-            reuse.begin(d, &self.images, known, known, core::iter::empty(), self.altered_nodes());
+            reuse.begin(d, &self.images, known, known, core::iter::empty(), self.altered_nodes(),
+                Self::generated_image_sources(&styles, &pseudo_styles));
             pseudo_styles.reuse.put(reuse);
         } else {
             self.layout_reuse = None;
@@ -6857,7 +6858,8 @@ impl WebView {
             let (pass, replaced) = self.style_reuse.last_pass();
             let previous = if replaced.is_some() { pass - 1 } else { 0 };
             let restyled = replaced.unwrap_or_default().iter().map(|(id, _)| *id);
-            reuse.begin(d, &self.images, previous, pass, restyled, self.altered_nodes());
+            reuse.begin(d, &self.images, previous, pass, restyled, self.altered_nodes(),
+                Self::generated_image_sources(&styles, &pseudo_styles));
             pseudo_styles.reuse.put(reuse);
         } else {
             self.layout_reuse = None;

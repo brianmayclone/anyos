@@ -235,7 +235,7 @@ pub(crate) fn add_tab() {
     st.active_tab = st.tabs.len() - 1;
     update_devtools();
     crate::resize_active_webview_now();
-    st.url_field.set_text("");
+    show_address("");
     st.url_field.focus();
     update_status();
     update_title();
@@ -308,8 +308,34 @@ pub(crate) fn switch_tab(idx: usize) {
         crate::schedule_active_webview_resize(0);
     }
     let url_text = st.tabs[st.active_tab].url_text.clone();
-    st.url_field.set_text(&url_text);
+    show_address(&url_text);
     update_title();
     update_status();
     update_tab_labels();
+}
+
+/// Put an address into the address field.
+pub(crate) fn show_address(text: &str) {
+    let st = crate::state();
+    st.url_field.set_text(text);
+    // The field may hold less than a very long address.
+    st.url_shown = address();
+}
+
+/// Show where the page went, unless the user is typing another address.
+pub(crate) fn follow_address(text: &str) {
+    if address() == crate::state().url_shown {
+        show_address(text);
+    }
+}
+
+/// A new page is on its way. What was typed until now is no longer needed.
+pub(crate) fn accept_address() {
+    crate::state().url_shown = address();
+}
+
+fn address() -> String {
+    let mut buf = [0u8; 2048];
+    let len = (crate::state().url_field.get_text(&mut buf) as usize).min(buf.len());
+    String::from(core::str::from_utf8(&buf[..len]).unwrap_or(""))
 }

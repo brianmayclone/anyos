@@ -737,6 +737,7 @@ impl TabState {
 /// For `http://` and `https://` URLs the fetch is submitted to the
 /// background network worker and returns immediately.
 pub(crate) fn navigate(url_str: &str) {
+    crate::ui::accept_address();
     navigate_with_history(url_str, false);
 }
 
@@ -830,6 +831,7 @@ pub(crate) fn navigate_with_history(url_str: &str, replace: bool) {
 /// Submits the fetch to the background network worker and returns
 /// immediately, just like `navigate()`.
 pub(crate) fn navigate_post(url_str: &str, body: &str) {
+    crate::ui::accept_address();
     let st = crate::state();
     st.tabs[st.active_tab].script_navigation = None;
 
@@ -1092,7 +1094,7 @@ fn navigate_file(path: &str, replace: bool) {
 
     // Update chrome UI.
     let url_for_field = st.tabs[tab_idx].url_text.clone();
-    st.url_field.set_text(&url_for_field);
+    crate::ui::follow_address(&url_for_field);
     crate::ui::update_title();
     crate::ui::update_status();
     crate::ui::update_tab_labels();
@@ -1139,6 +1141,7 @@ fn traverse(forward: bool) {
         st.tabs[st.active_tab].history_pos = pos;
         // A redirect during traversal updates the selected history entry.
         // Appending its final URL would discard the remaining forward path.
+        crate::ui::accept_address();
         navigate_with_history(&url, true);
     }
 }
@@ -1159,7 +1162,8 @@ pub(crate) fn move_within_document(index: usize, offset: isize) -> bool {
     tab.history_pos = pos;
     tab.current_url = Some(parsed);
     tab.url_text = libwebview::url_privacy::display_url(url);
-    st.url_field.set_text(&tab.url_text);
+    let text = tab.url_text.clone();
+    crate::ui::show_address(&text);
     crate::ui::update_status();
     crate::schedule_js_runtime_timer();
     true
@@ -1170,6 +1174,7 @@ pub(crate) fn reload() {
     let st = crate::state();
     let url = st.tabs[st.active_tab].url_text.clone();
     if !url.is_empty() {
+        crate::ui::accept_address();
         navigate_with_history(&url, true);
     }
 }
