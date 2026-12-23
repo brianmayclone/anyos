@@ -1,5 +1,5 @@
-//! Install the pinned Rust toolchain below /opt/rust. The new version is
-//! unpacked beside it and only takes its place when it is complete.
+//! Install pinned toolchains below /opt. A new version is unpacked beside the
+//! old one and only takes its place when it is complete.
 use super::{daemon, ensure_rootfs_layout};
 use crate::{
     config::LxeConfig,
@@ -8,7 +8,7 @@ use crate::{
         ensure_dir_recursive, file_size, linux_path_in_rootfs, path_exists_no_follow,
         path_is_symlink, write_bytes_atomic,
     },
-    toolchain::{self, Archive, ARCHIVES, DATE, FOLDER, PROGRAMS, STAMP},
+    toolchain::{self, Archive, Toolchain, ALL, STAMP},
 };
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{
@@ -19,7 +19,7 @@ use libtls::crypto::sha256::Sha256;
 
 type Result<T> = core::result::Result<T, &'static str>;
 
-const USAGE: &str = "expected <plan | install> rust";
+const USAGE: &str = "expected <plan | install> <rust | node>";
 const FULL: &str = "Not enough disk space";
 /// Files also take room for the rest of their last cluster.
 const SPARE: u64 = 200 * 1024 * 1024;
@@ -31,33 +31,37 @@ impl Drop for Staged {
     }
 }
 
-fn complete(folder: &str) -> bool {
-    fs::read_to_string(&format!("{folder}/{STAMP}")).is_ok_and(|s| s.trim() == DATE)
-        && PROGRAMS.iter().all(|p| file_size(&format!("{folder}/bin/{p}")) != 0)
+fn complete(toolchain: &Toolchain, folder: &str) -> bool {
+    fs::read_to_string(&format!("{folder}/{STAMP}")).is_ok_and(|s| s.trim() == toolchain.version)
+        && toolchain.programs.iter().all(|p| file_size(&format!("{folder}/bin/{p}")) != 0)
 }
 
 pub(super) fn command(config: &mut LxeConfig, args: &[&str], verbose: bool) -> Result<()> {
-    let folder = linux_path_in_rootfs(&config.rootfs, FOLDER);
-    match args {
-        ["plan", "rust"] => {
-            if complete(&folder) {
+    let [verb, name] = args else {
+        return Err(USAGE);
+    };
+    let toolchain = ALL.iter().find(|t| t.name == *name).ok_or(USAGE)?;
+    let folder = linux_path_in_rootfs(&config.rootfs, toolchain.folder);
+    match *verb {
+        "plan" => {
+            if complete(toolchain, &folder) {
                 println!("LXE-PLAN 0 0 0 0");
             } else {
                 println!(
                     "LXE-PLAN {} {} 0 {}",
-                    ARCHIVES.len(),
-                    toolchain::download_size(),
-                    toolchain::installed_size()
+                    toolchain.archives.len(),
+                    toolchain.download_size(),
+                    toolchain.installed_size()
                 );
             }
             Ok(())
         }
-        ["install", "rust"] => install(config, &folder, verbose),
+        "install" => install(config, toolchain, &folder, verbose),
         _ => Err(USAGE),
     }
 }
 
-fn install(config: &mut LxeConfig, folder: &str, verbose: bool) -> Result<()> {
+fn install(config: &mut LxeConfig, toolchain: &Toolchain, folder: &str, verbose: bool) -> Result<()> {
     if config.apt_arch != "amd64" {
         return Err("only x86-64 is available");
     }
@@ -70,15 +74,15 @@ fn install(config: &mut LxeConfig, folder: &str, verbose: bool) -> Result<()> {
         return Err("unexpected link in place of the toolchain folder");
     }
     // Interrupted between the two renames at the end of an earlier run.
-    if !path_exists_no_follow(folder) && complete(&old) && fs::rename(&old, folder) != 0 {
+    if !path_exists_no_follow(folder) && complete(toolchain, &old) && fs::rename(&old, folder) != 0 {
         return Err("could not restore the previous toolchain");
     }
-    if complete(folder) {
-        println!("Rust {} is already installed.", DATE);
+    if complete(toolchain, folder) {
+        println!("{} {} is already installed.", toolchain.title, toolchain.version);
         return Ok(());
     }
     if path_exists_no_follow(folder) && !path_exists_no_follow(&format!("{folder}/{STAMP}")) {
-        return Err("/opt/rust exists and was not installed by lxe");
+        return Err("the folder of the toolchain exists and was not installed by lxe");
     }
     for rest in [&new, &old] {
         if path_exists_no_follow(rest) && !remove_tree(rest) {
@@ -86,15 +90,15 @@ fn install(config: &mut LxeConfig, folder: &str, verbose: bool) -> Result<()> {
         }
     }
     ensure_dir_recursive(parent);
-    let largest = ARCHIVES.iter().map(|a| a.size as u64).max().unwrap_or(0);
-    let needed = toolchain::installed_size() + largest + SPARE;
+    let largest = toolchain.archives.iter().map(|a| a.size as u64).max().unwrap_or(0);
+    let needed = toolchain.installed_size() + largest + SPARE;
     if fs::statfs(parent).is_some_and(|disk| disk.free_bytes < needed) {
         return Err(FULL);
     }
     if fs::mkdir(&new) != 0 {
         return Err("could not create the toolchain folder");
     }
-    let result = fill(config, &new, verbose);
+    let result = fill(config, toolchain, &new, verbose);
     if result.is_err() {
         remove_tree(&new);
         return result;
@@ -108,24 +112,25 @@ fn install(config: &mut LxeConfig, folder: &str, verbose: bool) -> Result<()> {
     }
     remove_tree(&old);
     fs::sync();
-    println!("Rust {} is ready in {}.", DATE, FOLDER);
+    println!("{} {} is ready in {}.", toolchain.title, toolchain.version, toolchain.folder);
     Ok(())
 }
 
-fn fill(config: &LxeConfig, new: &str, verbose: bool) -> Result<()> {
+fn fill(config: &LxeConfig, toolchain: &Toolchain, new: &str, verbose: bool) -> Result<()> {
     // Reported like packages: first all downloads, then unpacking.
     let mut staged = Vec::new();
-    let mut progress = InstallProgress::new(verbose, ARCHIVES.len() as u32, "archives");
-    let total = toolchain::download_size();
+    let mut progress = InstallProgress::new(verbose, toolchain.archives.len() as u32, "archives");
+    let total = toolchain.download_size();
     let mut done = 0;
     package::report_progress("fetch", 0, total as usize);
-    for archive in ARCHIVES {
+    for archive in toolchain.archives {
         let path = Staged(format!("{}/lxe-{}-{}.xz", config.cache, process::getpid(), archive.name));
         if path_exists_no_follow(&path.0) {
             return Err("occupied staging path");
         }
-        println!("Get: {} ({} bytes)", archive.url(), archive.size);
-        if !package::download_url(config, &archive.url(), &path.0, &mut progress) {
+        let url = toolchain.url(archive);
+        println!("Get: {url} ({} bytes)", archive.size);
+        if !package::download_url(config, &url, &path.0, &mut progress) {
             return Err(if progress.space_error.is_some() { FULL } else { "download failed" });
         }
         read_verified(archive, &path.0, false)?;
@@ -134,15 +139,15 @@ fn fill(config: &LxeConfig, new: &str, verbose: bool) -> Result<()> {
         package::report_progress("fetch", done as usize, total as usize);
     }
     progress.finish();
-    let total = toolchain::installed_size();
+    let total = toolchain.installed_size();
     let mut done = 0;
     package::report_progress("unpack", 0, total as usize);
-    for (archive, path) in ARCHIVES.iter().zip(staged) {
+    for (archive, path) in toolchain.archives.iter().zip(staged) {
         println!("Unpacking {} ...", archive.name);
         // Checked again: these are exactly the bytes that get unpacked.
         let data = read_verified(archive, &path.0, true)?;
         drop(path);
-        unpack(&data, new, &mut |bytes| {
+        unpack(toolchain, &data, new, &mut |bytes| {
             let before = done / (4 << 20);
             done += bytes;
             if done / (4 << 20) != before {
@@ -151,7 +156,7 @@ fn fill(config: &LxeConfig, new: &str, verbose: bool) -> Result<()> {
         })
         .ok_or("could not unpack a verified archive")?;
     }
-    if !write_bytes_atomic(&format!("{new}/{STAMP}"), DATE.as_bytes()) || !complete(new) {
+    if !write_bytes_atomic(&format!("{new}/{STAMP}"), toolchain.version.as_bytes()) || !complete(toolchain, new) {
         return Err("the toolchain is incomplete");
     }
     package::report_progress("finish", 0, 0);
@@ -194,8 +199,8 @@ fn read_verified(archive: &Archive, path: &str, keep: bool) -> Result<Vec<u8>> {
 
 /// The folder is new and only written here under the lease, so there are no
 /// links to follow. The archives cannot contain any.
-fn unpack(data: &[u8], folder: &str, written: &mut dyn FnMut(u64)) -> Option<()> {
-    toolchain::visit(data, |rel, file, input| {
+fn unpack(toolchain: &Toolchain, data: &[u8], folder: &str, written: &mut dyn FnMut(u64)) -> Option<()> {
+    toolchain::visit(toolchain, data, |rel, file, input| {
         let path = format!("{folder}/{rel}");
         if path.len() > 250 {
             return None;

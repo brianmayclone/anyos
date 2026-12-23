@@ -28,12 +28,12 @@ lxe snap ls <file.snap> [directory]
 lxe desktop-install <claude-desktop|chatgpt> [local.deb]
 lxe apt install <package> [package...]
 lxe apt plan <package> [package...]
-lxe toolchain <plan|install> rust
+lxe toolchain <plan|install> <rust|node>
 ```
 
 ## Sizes before an installation
 
-`lxe apt plan` and `lxe toolchain plan rust` print one line for frontends:
+`lxe apt plan` and `lxe toolchain plan` print one line for frontends:
 `LXE-PLAN <packages> <download> <cached> <installed>`, with sizes in bytes.
 They neither download nor write and need no approval. `LXE-PLAN unknown`
 means that there is no complete package list yet or a size is missing.
@@ -47,6 +47,12 @@ SHA-256 of the official archives are part of lxe. The new version is unpacked
 beside the old one and replaces it only when complete. An existing `/opt/rust`
 from another source is left alone. Linking needs `gcc` and `libc6-dev`.
 Add `/opt/rust/bin` to `PATH` to use it in a shell.
+
+## Node.js for extensions
+
+`lxe toolchain install node` installs a pinned Node.js in `/opt/node` in the
+same way. anyCode runs extensions with it. It holds only the program itself.
+For projects use `lxe apt install nodejs npm`.
 
 ## Inspect a local Snap
 

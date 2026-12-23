@@ -1,16 +1,59 @@
-//! Pinned Rust toolchain for LXE. The archives are the official ones of the
-//! nightly which scripts/build.sh builds anyOS with. To change the version,
-//! take size and digest from the same dist folder and run the ignored test
-//! below with the downloaded files.
+//! Pinned toolchains for LXE, from the official archives of their makers. The
+//! Rust version is the nightly which scripts/build.sh builds anyOS with. To
+//! change a version, take size and digest from the same dist folder and run
+//! the ignored test below with the downloaded files.
 use alloc::{format, string::String};
 use libzip::{tar::TarEntry, xz::XzStream};
 
-pub(crate) const DATE: &str = "2026-06-11";
-/// Place in the Linux system, shared by all users.
-pub(crate) const FOLDER: &str = "/opt/rust";
 /// Records which version is complete.
 pub(crate) const STAMP: &str = "lxe-toolchain";
 const DICTIONARY: usize = 128 * 1024 * 1024;
+
+pub(crate) struct Toolchain {
+    /// The word for it on the command line.
+    pub name: &'static str,
+    pub title: &'static str,
+    pub version: &'static str,
+    /// Place in the Linux system, shared by all users.
+    pub folder: &'static str,
+    /// Address of the folder with the archives.
+    source: &'static str,
+    pub archives: &'static [Archive],
+    /// Programs which must be there afterwards.
+    pub programs: &'static [&'static str],
+    /// Only these files are installed. Empty means all but manuals.
+    only: &'static [&'static str],
+}
+
+pub(crate) const RUST: Toolchain = Toolchain {
+    name: "rust",
+    title: "Rust",
+    version: "2026-06-11",
+    folder: "/opt/rust",
+    source: "https://static.rust-lang.org/dist/2026-06-11",
+    archives: RUST_ARCHIVES,
+    programs: &["rustc", "cargo", "rust-analyzer", "rustfmt", "cargo-clippy"],
+    only: &[],
+};
+
+/// Runs the extensions of anyCode. The one of Debian is too old for many.
+pub(crate) const NODE: Toolchain = Toolchain {
+    name: "node",
+    title: "Node.js",
+    version: "24.24.0",
+    folder: "/opt/node",
+    source: "https://nodejs.org/dist/v24.24.0",
+    archives: &[Archive {
+        name: "node-v24.24.0-linux-x64",
+        size: 32331820,
+        checksum: "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17",
+        installed: 127112569,
+    }],
+    programs: &["node"],
+    only: &["bin/node", "LICENSE"],
+};
+
+pub(crate) const ALL: &[&Toolchain] = &[&RUST, &NODE];
 
 pub(crate) struct Archive {
     pub name: &'static str,
@@ -20,7 +63,7 @@ pub(crate) struct Archive {
     pub installed: u64,
 }
 
-pub(crate) const ARCHIVES: &[Archive] = &[
+const RUST_ARCHIVES: &[Archive] = &[
     Archive {
         name: "rustc-nightly-x86_64-unknown-linux-gnu",
         size: 81002776,
@@ -65,15 +108,7 @@ pub(crate) const ARCHIVES: &[Archive] = &[
     },
 ];
 
-/// Programs which must be there afterwards.
-pub(crate) const PROGRAMS: &[&str] =
-    &["rustc", "cargo", "rust-analyzer", "rustfmt", "cargo-clippy"];
-
 impl Archive {
-    pub fn url(&self) -> String {
-        format!("https://static.rust-lang.org/dist/{DATE}/{}.tar.xz", self.name)
-    }
-
     pub fn verify(&self, bytes: u64, hash: &[u8; 32]) -> bool {
         let mut hex = String::with_capacity(64);
         for b in hash {
@@ -83,33 +118,43 @@ impl Archive {
     }
 }
 
-pub(crate) fn download_size() -> u64 {
-    ARCHIVES.iter().map(|a| a.size as u64).sum()
-}
-
-pub(crate) fn installed_size() -> u64 {
-    ARCHIVES.iter().map(|a| a.installed).sum()
-}
-
-/// "<archive>/<component>/lib/x" becomes "lib/x". Files about the archive
-/// itself and manuals give None in the inner option. The outer one is None for
-/// names which could leave the target folder.
-fn target(name: &str) -> Option<Option<&str>> {
-    let name = name.trim_end_matches('/');
-    if name.starts_with('/')
-        || name.contains(['\\', '\0', '\n', '\r'])
-        || name.split('/').any(|part| matches!(part, "" | "." | ".."))
-    {
-        return None;
+impl Toolchain {
+    pub fn url(&self, archive: &Archive) -> String {
+        format!("{}/{}.tar.xz", self.source, archive.name)
     }
-    let mut parts = name.splitn(3, '/');
-    let rel = parts.nth(2).unwrap_or("");
-    let skip = matches!(rel, "" | "manifest.in")
-        || ["share/doc", "share/man"].iter().any(|dir| {
-            rel.strip_prefix(dir)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        });
-    Some((!skip).then_some(rel))
+
+    pub fn download_size(&self) -> u64 {
+        self.archives.iter().map(|a| a.size as u64).sum()
+    }
+
+    pub fn installed_size(&self) -> u64 {
+        self.archives.iter().map(|a| a.installed).sum()
+    }
+
+    /// "<archive>/<component>/lib/x" becomes "lib/x", or "<archive>/bin/x"
+    /// becomes "bin/x" where only some files are wanted. Everything that is
+    /// not installed gives None in the inner option. The outer one is None for
+    /// names which could leave the target folder.
+    fn target<'a>(&self, name: &'a str) -> Option<Option<&'a str>> {
+        let name = name.trim_end_matches('/');
+        if name.starts_with('/')
+            || name.contains(['\\', '\0', '\n', '\r'])
+            || name.split('/').any(|part| matches!(part, "" | "." | ".."))
+        {
+            return None;
+        }
+        if !self.only.is_empty() {
+            let rel = name.split_once('/').map_or("", |parts| parts.1);
+            return Some(self.only.contains(&rel).then_some(rel));
+        }
+        let rel = name.splitn(3, '/').nth(2).unwrap_or("");
+        let skip = matches!(rel, "" | "manifest.in")
+            || ["share/doc", "share/man"].iter().any(|dir| {
+                rel.strip_prefix(dir)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            });
+        Some((!skip).then_some(rel))
+    }
 }
 
 fn skip(input: &mut XzStream<'_>, mut size: usize) -> Option<()> {
@@ -125,8 +170,10 @@ fn skip(input: &mut XzStream<'_>, mut size: usize) -> Option<()> {
 
 /// Calls `entry` for every folder and file to install. It has to consume
 /// exactly the size of the file. Anything else than folders and regular
-/// files, above all links, makes the archive invalid.
+/// files, above all links, makes the archive invalid. Only where few files are
+/// wanted, links with other names are passed over.
 pub(crate) fn visit(
+    toolchain: &Toolchain,
     archive: &[u8],
     mut entry: impl FnMut(&str, &TarEntry, &mut XzStream<'_>) -> Option<()>,
 ) -> Option<()> {
@@ -160,9 +207,15 @@ pub(crate) fn visit(
             }
             b'0' | 0 | b'5' if file.typeflag != b'5' || size == 0 => {
                 let name = long_name.take().unwrap_or_else(|| file.name.clone());
-                match target(&name)? {
+                match toolchain.target(&name)? {
                     Some(rel) => entry(rel, &file, &mut input)?,
                     None => skip(&mut input, size)?,
+                }
+            }
+            b'2' if size == 0 && !toolchain.only.is_empty() => {
+                let name = long_name.take().unwrap_or_else(|| file.name.clone());
+                if toolchain.target(&name)?.is_some() {
+                    return None;
                 }
             }
             _ => return None,
@@ -177,6 +230,10 @@ mod tests {
 
     #[test]
     fn paths_stay_in_the_folder() {
+        let target = |name| RUST.target(name);
+        assert_eq!(NODE.target("node/bin/node"), Some(Some("bin/node")));
+        assert_eq!(NODE.target("node/bin/npm"), Some(None));
+        assert_eq!(NODE.target("node/../bin/node"), None);
         assert_eq!(target("a/rustc/bin/rustc"), Some(Some("bin/rustc")));
         assert_eq!(target("a/rustc/lib/"), Some(Some("lib")));
         for ignored in [
@@ -197,16 +254,18 @@ mod tests {
 
     #[cfg(feature = "host")]
     #[test]
-    #[ignore = "requires the archives in RUST_ARCHIVES"]
+    #[ignore = "requires the archives of TOOLCHAIN in ARCHIVES"]
     fn pinned_archives() {
         use libtls::crypto::sha256::sha256;
-        let dir = std::path::PathBuf::from(std::env::var_os("RUST_ARCHIVES").unwrap());
-        let mut programs: alloc::vec::Vec<_> = PROGRAMS.to_vec();
-        for archive in ARCHIVES {
+        let dir = std::path::PathBuf::from(std::env::var_os("ARCHIVES").unwrap());
+        let name = std::env::var("TOOLCHAIN").unwrap();
+        let toolchain = ALL.iter().find(|t| t.name == name).unwrap();
+        let mut programs = toolchain.programs.to_vec();
+        for archive in toolchain.archives {
             let data = std::fs::read(dir.join(format!("{}.tar.xz", archive.name))).unwrap();
             assert!(archive.verify(data.len() as u64, &sha256(&data)), "{}", archive.name);
             let mut size = 0;
-            visit(&data, |rel, file, input| {
+            visit(toolchain, &data, |rel, file, input| {
                 programs.retain(|p| rel != format!("bin/{p}") || file.mode & 0o111 == 0);
                 assert!(rel.len() < 170, "{rel}");
                 size += file.size;
@@ -215,7 +274,7 @@ mod tests {
             .unwrap();
             assert_eq!(size, archive.installed, "{}", archive.name);
             let half = &data[..data.len() / 2];
-            assert!(visit(half, |_, f, i| skip(i, f.size as usize)).is_none());
+            assert!(visit(toolchain, half, |_, f, i| skip(i, f.size as usize)).is_none());
         }
         assert!(programs.is_empty(), "{programs:?}");
     }
