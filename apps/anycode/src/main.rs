@@ -398,6 +398,9 @@ fn build_and_run(
         .item_with_keys(12, t("Paste"), &crate::ui::keys("Ctrl+V"), 0)
         .separator()
         .item_with_keys(13, t("Select All"), &crate::ui::keys("Ctrl+A"), 0)
+        .separator()
+        .item_with_keys(16, t("Find..."), &crate::ui::keys("Ctrl+F"), 0)
+        .item_with_keys(17, t("Replace..."), &crate::ui::keys("Ctrl+H"), 0)
         .item_with_keys(14, t("Find in Files..."), &crate::ui::keys("Ctrl+Shift+F"), 0)
         .end_menu()
         .menu(t("Code"))
@@ -481,6 +484,7 @@ fn build_and_run(
 
     // ── Wire all events ──
     events::wire_keyboard(&win);
+    events::wire_find_bar();
     events::wire_menu(&menu);
     events::wire_toolbar(&app().toolbar);
     win.on_resize(|_| {

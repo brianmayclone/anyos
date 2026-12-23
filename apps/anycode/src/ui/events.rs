@@ -97,6 +97,11 @@ pub fn wire_keyboard(win: &anyui::Window) {
             return;
         }
 
+        // Find and replace: Ctrl+F, Ctrl+H, F3
+        if s.editor_view.find_bar.handle_key(e) {
+            return;
+        }
+
         // Save: Ctrl+S
         if e.ctrl() && !e.shift() && key == b'S' as u32 {
             commands::save();
@@ -381,6 +386,8 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         12 => commands::editor_paste(),
         13 => commands::editor_select_all(),
         14 => commands::switch_sidebar_view(2),
+        16 => app().editor_view.find_bar.open(false),
+        17 => app().editor_view.find_bar.open(true),
         15 => commands::show_new_ui_form_dialog(),
         20 => commands::switch_sidebar_view(0),
         21 => commands::switch_sidebar_view(1),
@@ -1107,34 +1114,53 @@ pub fn wire_editor_text_changed(editor_index: usize) {
             }
         });
         editor.on_text_changed(move |_| {
-            let s = app();
-            let Some(editor_index) = s.editor_view.index_of(editor_id) else {
-                return;
-            };
-            let Some(file) = s.file_mgr.files.get(editor_index) else {
-                return;
-            };
-            let first_edit = !file.modified;
-            s.file_mgr.mark_modified(editor_index);
-            debugging::text_changed(editor_index);
-            crate::logic::testing::edited(editor_index);
-            if first_edit {
-                s.editor_view
-                    .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
+            if let Some(index) = text_edited(editor_id) {
+                commands::maybe_show_auto_completion(index);
             }
-            if editor_index == s.file_mgr.active && s.activity_bar.shows_outline() {
-                commands::refresh_symbols();
-            }
-            if s.config.auto_save {
-                commands::autosave_editor(editor_index);
-            }
-            commands::schedule_live_check(editor_index);
-            if !s.assist.servers.active() {
-                s.editor_view.hide_completions();
-            }
-            commands::maybe_show_auto_completion(editor_index);
         });
     }
+}
+
+/// Follows up on a change of the text. Returns the index of the tab.
+fn text_edited(editor_id: u32) -> Option<usize> {
+    let s = app();
+    let Some(editor_index) = s.editor_view.index_of(editor_id) else {
+        return None;
+    };
+    let Some(file) = s.file_mgr.files.get(editor_index) else {
+        return None;
+    };
+    let first_edit = !file.modified;
+    s.file_mgr.mark_modified(editor_index);
+    debugging::text_changed(editor_index);
+    crate::logic::testing::edited(editor_index);
+    if first_edit {
+        s.editor_view
+            .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
+    }
+    if editor_index == s.file_mgr.active && s.activity_bar.shows_outline() {
+        commands::refresh_symbols();
+    }
+    if s.config.auto_save {
+        commands::autosave_editor(editor_index);
+    }
+    commands::schedule_live_check(editor_index);
+    if !s.assist.servers.active() {
+        s.editor_view.hide_completions();
+    }
+    if editor_index == s.file_mgr.active {
+        s.editor_view.find_bar.refresh();
+    }
+    Some(editor_index)
+}
+
+pub fn wire_find_bar() {
+    app().editor_view.find_bar.on_replaced(|| {
+        let s = app();
+        if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
+            text_edited(anyui::Widget::id(editor));
+        }
+    });
 }
 
 // ── Command palette ────────────────────────────────────────────
@@ -1278,6 +1304,8 @@ fn execute_palette_command(cmd_id: u32) {
         143 => commands::rebuild_symbol_index(),
         160 => commands::open_settings(),
         161 => commands::ai_settings(),
+        215 => app().editor_view.find_bar.open(false),
+        216 => app().editor_view.find_bar.open(true),
         176 => crate::ui::workloads_dialog::show(),
         177 => crate::ui::drivers_dialog::show(),
         199 => commands::about(),

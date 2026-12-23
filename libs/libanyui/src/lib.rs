@@ -3228,6 +3228,66 @@ pub extern "C" fn anyui_texteditor_replace_range(
     }
 }
 
+/// Mark all matches of a text, or none if `len` is 0. Only the first line of
+/// it counts. `flags`: 1 upper and lower case differ, 2 whole words only.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_set_find(id: ControlId, data: *const u8, len: u32, flags: u32) {
+    if data.is_null() && len > 0 {
+        return;
+    }
+    let text = if len == 0 { &[] } else { unsafe { core::slice::from_raw_parts(data, len as usize) } };
+    if let Some(te) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor) {
+        te.set_find(text, flags);
+    }
+}
+
+/// Select a match. `step`: 0 only tell the state, 1 the nearest from the
+/// selection on, 2 the next one, 3 the previous one. `out` receives the number
+/// of the selected match from 1 on, or 0, and how many there are.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_find(id: ControlId, step: u32, out: *mut u32) {
+    use controls::text_find::Step;
+    let step = match step {
+        1 => Step::Here,
+        2 => Step::Next,
+        3 => Step::Previous,
+        _ => Step::Stay,
+    };
+    if let Some(te) = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor) {
+        let (number, count) = te.find(step);
+        if !out.is_null() {
+            unsafe {
+                *out = number as u32;
+                *out.add(1) = count as u32;
+            }
+        }
+    }
+}
+
+/// Replace the selected match and select the next one, or replace all matches
+/// as one undoable step. Returns how many were replaced.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_replace_found(id: ControlId, data: *const u8, len: u32, all: u32) -> u32 {
+    if data.is_null() && len > 0 {
+        return 0;
+    }
+    let text = if len == 0 { &[] } else { unsafe { core::slice::from_raw_parts(data, len as usize) } };
+    let editor = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor);
+    editor.map_or(0, |te| te.replace_found(text, all != 0) as u32)
+}
+
+/// Copy the selected text into `buf`. Returns its whole length.
+#[no_mangle]
+pub extern "C" fn anyui_texteditor_get_selected_text(id: ControlId, buf: *mut u8, max_len: u32) -> u32 {
+    let editor = state().controls.iter_mut().find(|c| c.id() == id).and_then(as_text_editor);
+    let Some(text) = editor.and_then(|te| te.extract_selected_text()) else { return 0 };
+    if !buf.is_null() {
+        let len = text.len().min(max_len as usize);
+        unsafe { core::ptr::copy_nonoverlapping(text.as_ptr(), buf, len) };
+    }
+    text.len() as u32
+}
+
 // ── TreeView ──────────────────────────────────────────────────────────
 
 fn as_tree_view(

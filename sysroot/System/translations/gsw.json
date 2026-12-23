@@ -1980,5 +1980,16 @@
   "Every hour": "Jedi Stund",
   "Every minute": "Jedi Minute",
   "Forever": "Für immer",
-  "Unlimited": "Unbegränzt"
+  "Unlimited": "Unbegränzt",
+  "Find...": "Sueche …",
+  "Replace...": "Ersetze …",
+  "Replace All": "Alli ersetze",
+  "Whole words": "Ganzi Wörter",
+  "Previous match (Shift+Enter)": "Vorherige Träffer (Umschalt+Iigab)",
+  "Next match (Enter)": "Nöchschte Träffer (Iigab)",
+  "Replace this match": "Dä Träffer ersetze",
+  "No matches": "Kei Träffer",
+  "{} matches": "{} Träffer",
+  "{} of {}": "{} vo {}",
+  "{} replaced": "{} ersetzt"
 }

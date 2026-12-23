@@ -1980,5 +1980,16 @@
   "Every hour": "Ogni ora",
   "Every minute": "Ogni minuto",
   "Forever": "Per sempre",
-  "Unlimited": "Illimitato"
+  "Unlimited": "Illimitato",
+  "Find...": "Trova…",
+  "Replace...": "Sostituisci…",
+  "Replace All": "Sostituisci tutto",
+  "Whole words": "Parole intere",
+  "Previous match (Shift+Enter)": "Risultato precedente (Maiusc+Invio)",
+  "Next match (Enter)": "Risultato successivo (Invio)",
+  "Replace this match": "Sostituisci questo risultato",
+  "No matches": "Nessun risultato",
+  "{} matches": "{} risultati",
+  "{} of {}": "{} di {}",
+  "{} replaced": "{} sostituiti"
 }

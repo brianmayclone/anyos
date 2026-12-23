@@ -3979,5 +3979,13 @@
   "Every hour": "Jede Stunde",
   "Every minute": "Jede Minute",
   "Forever": "Für immer",
-  "Unlimited": "Unbegrenzt"
+  "Unlimited": "Unbegrenzt",
+  "Find...": "Suchen …",
+  "Whole words": "Ganze Wörter",
+  "Previous match (Shift+Enter)": "Vorheriger Treffer (Umschalt+Eingabe)",
+  "Next match (Enter)": "Nächster Treffer (Eingabe)",
+  "Replace this match": "Diesen Treffer ersetzen",
+  "No matches": "Keine Treffer",
+  "{} matches": "{} Treffer",
+  "{} replaced": "{} ersetzt"
 }

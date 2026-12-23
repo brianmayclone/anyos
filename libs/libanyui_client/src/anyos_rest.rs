@@ -382,6 +382,10 @@ struct AnyuiLib {
     texteditor_get_caret_position: Option<extern "C" fn(u32, *mut i32)>,
     texteditor_get_hovered: Option<extern "C" fn(u32, *mut u32) -> u32>,
     texteditor_replace_range: Option<extern "C" fn(u32, *const u32, *const u8, u32)>,
+    texteditor_set_find: Option<extern "C" fn(u32, *const u8, u32, u32)>,
+    texteditor_find: Option<extern "C" fn(u32, u32, *mut u32)>,
+    texteditor_replace_found: Option<extern "C" fn(u32, *const u8, u32, u32) -> u32>,
+    texteditor_get_selected_text: Option<extern "C" fn(u32, *mut u8, u32) -> u32>,
     texteditor_set_marks: Option<extern "C" fn(u32, *const u32, u32)>,
     texteditor_take_clicked_mark: Option<extern "C" fn(u32) -> u32>,
     // TreeView
@@ -797,6 +801,13 @@ pub fn init() -> bool {
                 "anyui_texteditor_get_caret_position",
             ),
             texteditor_get_hovered: resolve_optional(&handle, "anyui_texteditor_get_hovered"),
+            texteditor_set_find: resolve_optional(&handle, "anyui_texteditor_set_find"),
+            texteditor_find: resolve_optional(&handle, "anyui_texteditor_find"),
+            texteditor_replace_found: resolve_optional(&handle, "anyui_texteditor_replace_found"),
+            texteditor_get_selected_text: resolve_optional(
+                &handle,
+                "anyui_texteditor_get_selected_text",
+            ),
             texteditor_replace_range: resolve_optional(
                 &handle,
                 "anyui_texteditor_replace_range",

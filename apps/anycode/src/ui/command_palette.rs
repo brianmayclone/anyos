@@ -160,6 +160,8 @@ impl CommandPalette {
             (114, "Clean", "Build", ""),
             (115, "Stop", "Build", "Shift+F5"),
             (150, "Manage Packages", "Build", ""),
+            (215, "Find...", "Code", "Ctrl+F"),
+            (216, "Replace...", "Code", "Ctrl+H"),
             (170, "Quick Actions...", "Code", "Ctrl+."),
             (171, "Go to Definition", "Code", "F12"),
             (207, "Go to Line...", "Code", "Ctrl+G"),

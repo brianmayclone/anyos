@@ -88,6 +88,7 @@ pub struct EditorView {
     /// Entries of the open suggestion list, 0 while it is closed.
     completions: core::cell::Cell<u32>,
     pub conflict_bar: super::conflict_bar::ConflictBar,
+    pub find_bar: ui::FindBar,
     breadcrumb_bar: ui::View,
     breadcrumb_label: ui::Label,
     editors: Vec<EditorTab>,
@@ -138,6 +139,9 @@ impl EditorView {
         let conflict_bar = super::conflict_bar::ConflictBar::new();
         panel.add(&conflict_bar.panel);
 
+        let find_bar = ui::FindBar::new();
+        panel.add(&find_bar);
+
         let context_menu = ui::ContextMenu::new(
             anyos_std::i18n::t("Complete Word|Go to Definition|Peek Symbol|Fold Block|Cut|Copy|Paste|Select All|Explain with AI"),
         );
@@ -174,6 +178,7 @@ impl EditorView {
             completions: core::cell::Cell::new(0),
             completion_detail,
             conflict_bar,
+            find_bar,
             breadcrumb_bar,
             breadcrumb_label,
             editors: Vec::new(),
@@ -317,6 +322,7 @@ impl EditorView {
             tab.set_visible(i == index);
         }
         self.tab_bar.set_state(index as u32);
+        self.find_bar.attach(self.editor_widget(index));
         if let Some(EditorTab::Text { editor }) = self.editors.get(index) {
             editor.focus();
         }
@@ -325,6 +331,7 @@ impl EditorView {
     /// Remove an editor tab at the given index.
     pub fn remove_editor(&mut self, index: usize) {
         if index < self.editors.len() {
+            self.find_bar.attach(None);
             self.editors[index].remove();
             self.editors.remove(index);
         }

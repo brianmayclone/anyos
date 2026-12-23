@@ -1027,6 +1027,12 @@ pub fn update_completion_detail(index: usize) {
 
 pub fn maybe_show_auto_completion(editor_index: usize) {
     let s = app();
+    // Undoing or pasting is no typing.
+    let key = crate::anyui::get_key_info();
+    if key.ctrl() && (key.char_code as u8).is_ascii_alphabetic() {
+        assist::hide_offer();
+        return;
+    }
     if editor_index != s.file_mgr.active || assist::typed() {
         return;
     }

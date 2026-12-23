@@ -14,6 +14,22 @@ pub const MARK_HERE: u32 = 8;
 /// The line of a caller on the stack.
 pub const MARK_CALLER: u32 = 16;
 
+/// Upper and lower case count as different.
+pub const FIND_CASE: u32 = 1;
+/// Only whole words.
+pub const FIND_WORD: u32 = 2;
+
+/// Which match `TextEditor::find` selects.
+#[derive(Clone, Copy, PartialEq)]
+pub enum FindStep {
+    /// None, only tell the state.
+    Stay,
+    /// The nearest one from the start of the selection on.
+    Here,
+    Next,
+    Previous,
+}
+
 impl TextEditor {
     /// Create a new empty TextEditor with the given display size.
     pub fn new(w: u32, h: u32) -> Self {
@@ -235,6 +251,38 @@ impl TextEditor {
             let range = [start.0, start.1, end.0, end.1];
             replace(self.ctrl.id, range.as_ptr(), text.as_ptr(), text.len() as u32);
         }
+    }
+
+    /// Marks all matches of a text, none if it is empty. Only its first line
+    /// counts. For `flags` see `FIND_CASE` and `FIND_WORD`.
+    pub fn set_find(&self, text: &str, flags: u32) {
+        if let Some(set) = lib().texteditor_set_find {
+            set(self.ctrl.id, text.as_ptr(), text.len() as u32, flags);
+        }
+    }
+
+    /// Selects a match. Returns its number from 1 on, 0 without one, and how
+    /// many there are.
+    pub fn find(&self, step: FindStep) -> (u32, u32) {
+        let mut out = [0u32; 2];
+        if let Some(find) = lib().texteditor_find {
+            find(self.ctrl.id, step as u32, out.as_mut_ptr());
+        }
+        (out[0], out[1])
+    }
+
+    /// Replaces the selected match and selects the next one, or replaces all
+    /// of them as one undoable step. Returns how many were replaced.
+    pub fn replace_found(&self, text: &str, all: bool) -> u32 {
+        lib().texteditor_replace_found.map_or(0, |f| f(self.ctrl.id, text.as_ptr(), text.len() as u32, all as u32))
+    }
+
+    pub fn selected_text(&self) -> alloc::string::String {
+        let Some(get) = lib().texteditor_get_selected_text else { return Default::default() };
+        let len = get(self.ctrl.id, core::ptr::null_mut(), 0);
+        let mut text = alloc::vec![0u8; len as usize];
+        get(self.ctrl.id, text.as_mut_ptr(), len);
+        alloc::string::String::from_utf8_lossy(&text).into_owned()
     }
 
     /// Shows marks (line, kind) beside the line numbers, see `MARK_SET`.

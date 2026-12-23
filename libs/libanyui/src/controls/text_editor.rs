@@ -4,6 +4,7 @@
 use super::text_columns::{
     byte_at, class, indentation, next_char, next_word, previous_char, previous_word, screen_column,
 };
+use super::text_find::{Place, Query, Search, Step};
 use crate::control::{Control, ControlBase, ControlKind, EventResponse};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -250,6 +251,8 @@ pub struct TextEditor {
     line_colors: Vec<LineColors>,
     /// Background, text, selection, current line, line numbers. 0 is unset.
     palette: [u32; 5],
+    /// All matches of this are marked.
+    find: Option<Query>,
 }
 
 impl TextEditor {
@@ -285,6 +288,7 @@ impl TextEditor {
             typed: None,
             line_colors: Vec::new(),
             palette: [0; 5],
+            find: None,
             marks: None,
             clicked_mark: None,
         }
@@ -415,6 +419,76 @@ impl TextEditor {
             self.set_cursor(start.0, start.1);
         }
         self.insert_text_at_cursor(text);
+    }
+
+    /// Marks all matches of a text, none if it is empty.
+    pub fn set_find(&mut self, text: &[u8], flags: u32) {
+        self.find = Query::new(text, flags);
+        self.base.mark_dirty();
+    }
+
+    /// Selects a match. Returns its number from 1 on, 0 without one, and how
+    /// many there are.
+    pub(crate) fn find(&mut self, step: Step) -> (usize, usize) {
+        let Some(query) = &self.find else { return (0, 0) };
+        let caret = (self.cursor_row, self.cursor_col);
+        let at = self.selection.as_ref().map(Selection::ordered).map_or((caret, caret), |s| ((s.0, s.1), (s.2, s.3)));
+        let mut search = Search::new(at, step);
+        for (row, line) in self.lines.iter().enumerate() {
+            query.all(line).for_each(|found| search.add(row, found));
+        }
+        let (count, place) = (search.count, search.result());
+        if let Some(place) = place.filter(|_| step != Step::Stay) {
+            self.select_match(place);
+        }
+        (place.map_or(0, |p| p.0), count)
+    }
+
+    fn select_match(&mut self, (_, row, start, end): Place) {
+        self.folded_ranges.retain(|fold| row <= fold.start || row > fold.end);
+        self.ensure_line_visible(row as u32);
+        self.set_cursor(row, start);
+        self.set_cursor(row, end);
+        self.selection = Some(Selection { start_row: row, start_col: start, end_row: row, end_col: end });
+    }
+
+    /// Replaces the selected match and selects the next one, or replaces all
+    /// of them as one undoable step. Returns how many were replaced.
+    pub fn replace_found(&mut self, text: &[u8], all: bool) -> usize {
+        if self.read_only {
+            return 0;
+        }
+        if !all {
+            let chosen = self.find(Step::Stay).0 != 0;
+            if let (true, Some(s)) = (chosen, &self.selection) {
+                let (row, start, _, end) = s.ordered();
+                self.replace_range((row, start), (row, end), text);
+            }
+            self.find(Step::Here);
+            return chosen as usize;
+        }
+        let count = self.find(Step::Stay).1;
+        if count == 0 {
+            return 0;
+        }
+        self.push_undo();
+        if let Some(query) = &self.find {
+            for line in &mut self.lines {
+                let (mut new, mut done) = (Vec::new(), 0);
+                for (start, end) in query.all(line) {
+                    new.extend_from_slice(&line[done..start]);
+                    new.extend_from_slice(text);
+                    done = end;
+                }
+                if done > 0 {
+                    new.extend_from_slice(&line[done..]);
+                    *line = new;
+                }
+            }
+        }
+        self.selection = None;
+        self.set_cursor(self.cursor_row, self.cursor_col);
+        count
     }
 
     /// Snapshot current state onto the undo stack before a mutation.
@@ -1213,6 +1287,16 @@ impl Control for TextEditor {
                     s_line_h,
                     tc.editor_line_hl,
                 );
+            }
+
+            if let Some(query) = &self.find {
+                for (start, end) in query.all(&self.lines[row]) {
+                    let from = self.screen_column(row, start);
+                    let columns = self.screen_column(row, end) - from;
+                    let sx = text_x_base + from as i32 * s_char_w as i32 - s_scroll_x;
+                    let color = tc.warning & 0xFF_FFFF | 0x5000_0000;
+                    crate::draw::fill_rect(&clipped, sx, row_y, columns as u32 * s_char_w, s_line_h, color);
+                }
             }
 
             // Selection highlight

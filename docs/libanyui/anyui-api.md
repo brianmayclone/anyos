@@ -41,6 +41,7 @@ The **anyui** framework is a Windows Forms-inspired UI toolkit providing 44 cont
   - [Canvas](#canvas)
   - [DataGrid](#datagrid)
   - [TextEditor](#texteditor)
+  - [FindBar](#findbar)
   - [TreeView](#treeview)
   - [ImageButton](#imagebutton)
   - [DropDown](#dropdown)
@@ -895,6 +896,12 @@ fn caret_position(&self) -> (i32, i32)   // Lower left corner of the caret in th
 fn hovered(&self) -> Option<(u32, u32)>  // Row and column under the pointer
 fn replace_range(&self, start: (u32, u32), end: (u32, u32), text: &str) // One undo step
 
+// Finding text. All matches are marked. FindBar offers this to the user
+fn set_find(&self, text: &str, flags: u32)       // FIND_CASE, FIND_WORD. Empty text ends it
+fn find(&self, step: FindStep) -> (u32, u32)     // Selects a match: its number from 1, and how many
+fn replace_found(&self, text: &str, all: bool) -> u32  // The selected match or all, one undo step
+fn selected_text(&self) -> String
+
 // Clipboard
 fn copy(&self) -> bool                   // Copy selection to system clipboard
 fn cut(&self) -> bool                    // Cut selection to system clipboard
@@ -923,6 +930,25 @@ fn on_key_down(&self, f: impl FnMut(&KeyEvent) + 'static)   // Key events on thi
 ```
 
 **Keyboard:** Arrow keys, Home/End, Page Up/Down, Backspace, Delete, Tab (inserts spaces), Enter (auto-indent), Ctrl+C/X/V (copy/cut/paste), Ctrl+A (select all).
+
+### FindBar
+
+A bar to find and replace text in a `TextEditor`. It counts the matches, goes
+through them and replaces one or all. It is closed at first.
+
+```rust
+FindBar::new() -> Self
+fn attach(&self, editor: Option<&TextEditor>) // Another editor is in front now
+fn handle_key(&self, e: &KeyEvent) -> bool    // Ctrl+F, Ctrl+H, F3, Shift+F3, Escape
+fn open(&self, replacing: bool)               // Takes over the selected text
+fn close(&self)
+fn is_open(&self) -> bool
+fn refresh(&self)                             // Count again after the text has changed
+fn on_replaced(&self, f: impl FnMut() + 'static)
+```
+
+Add it with `DOCK_TOP` before the editor and pass the keys of the window to
+`handle_key`.
 
 ### TreeView
 
