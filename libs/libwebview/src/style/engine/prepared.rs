@@ -130,6 +130,10 @@ impl AttrRecalcFeatures {
             self.uses_id = true;
         }
         for a in &s.attrs {
+            // Component libraries repeat a few names in thousands of rules.
+            if self.attr_names.contains(&a.name) && !matches!(a.name.as_str(), "class" | "id" | "style") {
+                continue;
+            }
             let name = a.name.to_ascii_lowercase();
             match name.as_str() {
                 "class" => self.uses_class = true,
@@ -197,6 +201,9 @@ fn references(value: &CssValue) -> u64 {
         _ => return 0,
     };
     let mut bits = 0;
+    if !rest.as_bytes().contains(&b'(') {
+        return 0;
+    }
     while let Some(start) = rest.find("var(") {
         rest = &rest[start + 4..];
         let end = rest.find([',', ')']).unwrap_or(rest.len());
@@ -391,7 +398,7 @@ impl PreparedStylesheets {
         }
         let missing = |list: &Variables, other: &Variables| {
             list.iter()
-                .filter(|(name, value)| !other.iter().any(|(key, known)| key == name && known == value))
+                .filter(|(name, value)| own_custom_property(other, name) != Some(value.as_str()))
                 .fold(0, |bits, (name, _)| bits | variable_bit(name))
         };
         let mut bits = missing(old, new) | missing(new, old);
@@ -538,7 +545,7 @@ impl RuleIndex {
         };
 
         for (rule_idx, (rule, _order)) in all_rules.iter().enumerate() {
-            if !relevant(rule_idx) {
+            if !rule.selectors.iter().any(&wanted) || !relevant(rule_idx) {
                 continue;
             }
             // Match one required key per selector. A rule with a selector

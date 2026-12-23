@@ -487,7 +487,7 @@ fn resolve_styles_prepared_impl(
             let mut around = slots.slot(id);
             while let Some(above) = around.filter(|&above| above < resolved_count && !dom.is_shadow_root(above)) {
                 for (name, value) in custom_props[above].iter() {
-                    if !own_props.iter().any(|(known, _): &(String, String)| known == name) {
+                    if own_custom_property(&own_props, name).is_none() {
                         store_custom_prop(&mut own_props, name, value);
                     }
                 }
@@ -820,6 +820,10 @@ fn resolve_styles_prepared_impl(
     if let (Some(plan), Some(old)) = (plan, reuse) {
         old.viewport = (viewport_width, viewport_height);
         old.state = *selector_state;
+        old.hosts = rule_scopes.iter().filter_map(|scope| match *scope {
+            RuleScope::Shadow(root) => Some((root, dom.nodes[root].parent?)),
+            _ => None,
+        }).collect();
         old.scopes = rule_scopes;
         old.replaced = plan.usable.then_some(replaced);
         old.prints = plan.prints;
@@ -1673,6 +1677,16 @@ fn unit_suffix(unit: Unit) -> &'static str {
 // Small local lists stay linear to avoid sorting overhead.
 const SORTED_CUSTOM_PROPERTIES: usize = 32;
 
+/// Look up a custom property in a list made by `store_custom_prop`.
+fn own_custom_property<'a>(list: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    let found = if list.len() >= SORTED_CUSTOM_PROPERTIES {
+        list.binary_search_by(|(key, _)| key.as_str().cmp(name)).ok().map(|index| &list[index])
+    } else {
+        list.iter().find(|(key, _)| key == name)
+    };
+    found.map(|(_, value)| value.as_str())
+}
+
 /// Look up a custom property by walking the DOM parent chain.
 ///
 /// Checks the current node's own custom properties first, then walks up
@@ -1685,22 +1699,15 @@ fn lookup_custom_property<'a>(
     ancestors_cp: &'a [Variables],
 ) -> Option<&'a str> {
     // Check this node's own custom properties first.
-    if let Some((_, val)) = node_cp.iter().find(|(k, _)| k == name) {
-        return Some(val.as_str());
+    if let Some(value) = own_custom_property(node_cp, name) {
+        return Some(value);
     }
     // Walk up the parent chain.
     let mut cur = dom.nodes[node_id].parent;
     while let Some(pid) = cur {
         if let Some(props) = ancestors_cp.get(pid) {
-            let found = if props.len() >= SORTED_CUSTOM_PROPERTIES {
-                props.binary_search_by(|(key, _)| key.as_str().cmp(name))
-                    .ok()
-                    .map(|index| &props[index])
-            } else {
-                props.iter().find(|(key, _)| key == name)
-            };
-            if let Some((_, val)) = found {
-                return Some(val.as_str());
+            if let Some(value) = own_custom_property(props, name) {
+                return Some(value);
             }
         }
         cur = dom.nodes.get(pid).and_then(|node| node.parent);

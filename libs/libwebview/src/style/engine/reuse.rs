@@ -14,6 +14,8 @@ pub struct StyleReuse {
     viewport: (i32, i32),
     state: SelectorState,
     scopes: Vec<RuleScope>,
+    /// Shadow roots with style sheets and their hosts.
+    hosts: BTreeMap<NodeId, NodeId>,
     prints: Vec<Fingerprint>,
     styles: alloc::sync::Arc<Vec<ComputedStyle>>,
     flags: Vec<u32>,
@@ -199,6 +201,8 @@ struct SheetDelta<'a> {
     added_scopes: Vec<RuleScope>,
     removed: [RuleIndex; 2],
     removed_scopes: Vec<RuleScope>,
+    /// Hosts of the trees that lost rules. The document may no longer tell.
+    removed_hosts: BTreeSet<NodeId>,
 }
 
 impl<'a> SheetDelta<'a> {
@@ -206,6 +210,7 @@ impl<'a> SheetDelta<'a> {
     fn new(
         old: &'a PreparedStylesheets,
         old_scopes: &[RuleScope],
+        old_hosts: &BTreeMap<NodeId, NodeId>,
         new: &'a PreparedStylesheets,
         new_scopes: &[RuleScope],
     ) -> Option<Self> {
@@ -262,6 +267,10 @@ impl<'a> SheetDelta<'a> {
             added_rules,
             added_scopes,
             removed: [RuleIndex::build(&removed_rules, false), RuleIndex::build(&removed_rules, true)],
+            removed_hosts: removed_scopes.iter().filter_map(|scope| match scope {
+                RuleScope::Shadow(root) => old_hosts.get(root).copied(),
+                _ => None,
+            }).collect(),
             removed_scopes,
         })
     }
@@ -276,6 +285,20 @@ impl<'a> SheetDelta<'a> {
         let NodeType::Element { tag, attrs } = &dom.nodes[id].node_type else {
             return false;
         };
+        // `:host` and `::slotted()` reach the host and what is in its slots.
+        let near = |id: Option<NodeId>| id.is_some_and(|id| self.removed_hosts.contains(&id));
+        if !self.removed_hosts.is_empty() {
+            let mut slotted = context.slots.slot(id);
+            if near(Some(id)) || near(dom.nodes[id].parent) {
+                return true;
+            }
+            while let Some(slot) = slotted {
+                if near(dom.nodes[slot].parent) {
+                    return true;
+                }
+                slotted = context.slots.slot(slot);
+            }
+        }
         for index in &self.removed {
             if !index.selectors.is_empty() {
                 context.candidates(dom, id, index, &self.removed_scopes, candidates);
@@ -381,7 +404,7 @@ impl StyleReuse {
             .prepared
             .as_deref()
             .filter(|_| usable)
-            .and_then(|old| SheetDelta::new(old, &self.scopes, prepared, scopes));
+            .and_then(|old| SheetDelta::new(old, &self.scopes, &self.hosts, prepared, scopes));
         let Some(delta) = delta else {
             return plan;
         };
@@ -552,6 +575,40 @@ mod reuse_tests {
             );
             reuse.keep(&Arc::new(styles));
         }
+    }
+
+    #[test]
+    fn a_replaced_shadow_tree_takes_its_host_rules_along() {
+        let mut dom = crate::html::parse("<body><p>x</p><div></div>");
+        let find = |dom: &Dom, tag| (0..dom.nodes.len()).find(|&id| dom.tag(id) == Some(tag)).unwrap();
+        let host = find(&dom, Tag::Div);
+        let attach = |dom: &mut Dom| {
+            let shadow = crate::dom::Attr { name: "\0shadow".into(), value: "open".into() };
+            let root = dom.add_node(NodeType::Element { tag: Tag::Div, attrs: vec![shadow] }, Some(host));
+            let style = dom.add_node(NodeType::Element { tag: Tag::Style, attrs: Vec::new() }, Some(root));
+            (root, style)
+        };
+        let sheet = |css: &str, style| {
+            let mut sheet = crate::css::parse_stylesheet(css);
+            sheet.source_order = vec![style, usize::MAX];
+            sheet
+        };
+        let (root, style) = attach(&mut dom);
+        let first = sheet(":host { width: 9px }", style);
+        let mut reuse = StyleReuse::default();
+        let mut pass = |dom: &Dom, sheet: &Stylesheet| {
+            let prepared = Arc::new(PreparedStylesheets::prepare(&[sheet], 800, 600));
+            let state = SelectorState::default();
+            let (styles, _) = resolve_styles_reusing(dom, &prepared, 800, 600, &mut Vec::new(), &state, &mut reuse);
+            let width = styles[host].width;
+            reuse.keep(&Arc::new(styles));
+            width
+        };
+        assert_eq!(pass(&dom, &first), Some(9));
+        dom.remove_child(host, root);
+        let (_, style) = attach(&mut dom);
+        let second = sheet(":host { height: 4px }", style);
+        assert_eq!(pass(&dom, &second), None);
     }
 
     #[test]
