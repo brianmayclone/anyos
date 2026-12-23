@@ -29,13 +29,13 @@ pub fn ctor_promise(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if let JsValue::Object(obj_rc) = &vm.current_this {
         let mut o = obj_rc.borrow_mut();
         o.internal_tag = Some(String::from("__promise__"));
-        o.set(
+        o.set_hidden(
             String::from("__state"),
             JsValue::String(String::from("pending").into()),
         );
-        o.set(String::from("__value"), JsValue::Undefined);
-        o.set(String::from("__then_cbs"), JsValue::new_array(Vec::new()));
-        o.set(String::from("__catch_cbs"), JsValue::new_array(Vec::new()));
+        o.set_hidden(String::from("__value"), JsValue::Undefined);
+        o.set_hidden(String::from("__then_cbs"), JsValue::new_array(Vec::new()));
+        o.set_hidden(String::from("__catch_cbs"), JsValue::new_array(Vec::new()));
     }
 
     let promise = vm.current_this.clone();
@@ -67,13 +67,13 @@ fn attach_promise_shape(
 ) {
     obj.internal_tag = Some(String::from("__promise__"));
     obj.prototype = proto;
-    obj.set(
+    obj.set_hidden(
         String::from("__state"),
         JsValue::String(String::from(state).into()),
     );
-    obj.set(String::from("__value"), value);
-    obj.set(String::from("__then_cbs"), JsValue::new_array(Vec::new()));
-    obj.set(String::from("__catch_cbs"), JsValue::new_array(Vec::new()));
+    obj.set_hidden(String::from("__value"), value);
+    obj.set_hidden(String::from("__then_cbs"), JsValue::new_array(Vec::new()));
+    obj.set_hidden(String::from("__catch_cbs"), JsValue::new_array(Vec::new()));
 }
 
 fn make_promise(vm: &Vm, state: &str, value: JsValue) -> JsValue {

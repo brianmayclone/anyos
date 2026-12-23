@@ -125,7 +125,7 @@ fn ctor_error_with_name(vm: &mut Vm, args: &[JsValue], type_name: &str) -> JsVal
     if let JsValue::Object(obj_rc) = &vm.current_this.clone() {
         let mut o = obj_rc.borrow_mut();
         o.set_hidden(String::from("message"), JsValue::String(message.into()));
-        o.set(
+        o.set_hidden(
             String::from("name"),
             JsValue::String(String::from(type_name).into()),
         );
@@ -137,7 +137,7 @@ fn ctor_error_with_name(vm: &mut Vm, args: &[JsValue], type_name: &str) -> JsVal
             o.prototype = Some(vm.error_proto.clone());
         }
         if !matches!(ctor, JsValue::Undefined) {
-            o.set(String::from("constructor"), ctor);
+            o.set_hidden(String::from("constructor"), ctor);
         }
         drop(o);
         return vm.current_this.clone();

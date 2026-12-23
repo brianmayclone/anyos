@@ -173,7 +173,7 @@ pub fn ctor_weakref(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if let JsValue::Object(obj) = &vm.current_this {
         let mut o = obj.borrow_mut();
         o.internal_tag = Some(String::from(WEAKREF_TAG));
-        o.set(String::from("__target"), target);
+        o.set_hidden(String::from("__target"), target);
     }
     JsValue::Undefined
 }

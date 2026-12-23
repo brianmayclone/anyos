@@ -34,6 +34,21 @@ fn check_pixels(pixels: &[u32], inside: impl Fn(i32, i32) -> bool) {
 }
 
 #[test]
+fn sides_of_a_round_border_meet_on_the_diagonals() {
+    let mut root = block(0, 0, 40, 40, 0);
+    root.border_top_left_radius = 20;
+    root.border_top_right_radius = 20;
+    root.border_bottom_right_radius = 20;
+    root.border_bottom_left_radius = 20;
+    (root.border_top_width, root.border_right_width, root.border_bottom_width, root.border_left_width) = (6, 6, 6, 6);
+    (root.border_top_color, root.border_left_color) = (COLOR, 0xff0000ff);
+    (root.border_right_color, root.border_bottom_color) = (0xff00ff00, 0);
+    let pixels = tile(&mut root, 0, false);
+    let at = |x: usize, y: usize| pixels[y * 64 + x];
+    assert_eq!([at(20, 2), at(37, 20), at(20, 37), at(2, 20), at(20, 20), at(1, 1)], [COLOR, 0xff00ff00, 0, 0xff0000ff, 0, 0]);
+}
+
+#[test]
 fn nested_opposite_rotations_about_distinct_origins_translate_the_child() {
     let mut parent = block(20, 20, 24, 24, 90);
     let mut child = block(12, 4, 10, 4, -90);

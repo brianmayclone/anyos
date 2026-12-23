@@ -1,6 +1,7 @@
 //! Solid boxes and borders. Only the two edges of a row need circle tests.
 //! Subtract the inner span before touching any pixels of a hollow border.
 use super::{apply_alpha_to_argb, blend_src_over, isqrt_i64, DrawKind};
+use crate::renderer::types::BorderSides;
 
 type Rect = (i32, i32, i32, i32);
 
@@ -145,6 +146,72 @@ impl SolidColor {
 #[inline]
 fn div_255(pair: u32) -> u32 {
     ((pair + 0x00010001 + ((pair >> 8) & LANES)) >> 8) & LANES
+}
+
+/// Paint a border side by side. Every pixel belongs to the side it is
+/// nearest to, measured in widths of that side.
+pub(super) fn paint_sides(buf: *mut u32, stride: u32, buf_h: u32, rect: Rect, clip: Rect, sides: &BorderSides) {
+    let (x, y, w, h) = rect;
+    let (x0, y0) = (x.max(clip.0).max(0), y.max(clip.1).max(0));
+    let x1 = x.saturating_add(w).min(clip.0.saturating_add(clip.2)).min(stride as i32);
+    let y1 = y.saturating_add(h).min(clip.1.saturating_add(clip.3)).min(buf_h as i32);
+    if x0 >= x1 || y0 >= y1 || buf.is_null() {
+        return;
+    }
+    let outer = RoundedBox { rect, radii: sides.radii.map(|r| r.clamp(0, w.min(h) / 2)) };
+    let inner = outer.inner(sides.widths);
+    let paints = sides.colors.map(|color| SolidColor::new(color, None));
+    for row in y0..y1 {
+        let shape = outer.span(row);
+        let [start, _, _, end] = shape.limits();
+        let hole = inner.as_ref().filter(|b| row >= b.rect.1 && row < b.rect.1.saturating_add(b.rect.3)).map(|b| b.span(row));
+        let [_, b, c, _] = hole.as_ref().map_or([end; 4], Span::limits);
+        let mut column = start.max(x0);
+        while column < end.min(x1) {
+            if column >= b && column < c {
+                column = c;
+                continue;
+            }
+            let n = shape.coverage(column).saturating_sub(hole.as_ref().map_or(0, |h| h.coverage(column)));
+            // Twice the distance of the pixel centre from each edge.
+            let (dx, dy) = (2 * (column - x) + 1, 2 * (row - y) + 1);
+            let distance = [dy, 2 * w - dx, 2 * h - dy, dx];
+            let mut side = 4;
+            for i in 0..4 {
+                if sides.widths[i] > 0 && (side == 4 || i64::from(distance[i]) * i64::from(sides.widths[side])
+                    < i64::from(distance[side]) * i64::from(sides.widths[i])) {
+                    side = i;
+                }
+            }
+            if n > 0 && side < 4 && sides.colors[side] >> 24 != 0 && sides.shows(side, column - x, row - y, w, h) {
+                let color = sides.colors[side];
+                let pixel = unsafe { &mut *buf.add(row as usize * stride as usize + column as usize) };
+                if n == 64 {
+                    paints[side].fill(core::slice::from_mut(pixel));
+                } else {
+                    let edge = (color & 0x00ffffff) | ((((color >> 24) * n + 32) / 64) << 24);
+                    SolidColor::new(edge, None).fill(core::slice::from_mut(pixel));
+                }
+            }
+            column += 1;
+        }
+    }
+}
+
+impl BorderSides {
+    /// Whether a dash, rather than a gap, covers this point of a side. The
+    /// pattern starts and ends with a dash.
+    fn shows(&self, side: usize, x: i32, y: i32, w: i32, h: i32) -> bool {
+        let (dash, gap) = self.dashes[side];
+        if dash <= 0 {
+            return true;
+        }
+        let (at, length) = if side % 2 == 0 { (x, w) } else { (y, h) };
+        // Stretch the gaps so that a whole number of periods fits.
+        let (rest, period) = (i64::from(length - dash), i64::from(dash + gap));
+        let count = (rest + period / 2) / period;
+        count <= 0 || i64::from(at) * count % rest < i64::from(dash) * count
+    }
 }
 
 /// Source geometry and clip are in destination coordinates. Preserve the

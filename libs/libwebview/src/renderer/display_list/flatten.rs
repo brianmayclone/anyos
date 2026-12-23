@@ -663,6 +663,31 @@ impl DisplayList {
                 && bx.border_top_color != 0
                 && bx.border_top_color != 0x00000000;
 
+            // Square corners show no difference unless two sides of
+            // different colours meet there.
+            use crate::style::BorderStyleVal as Side;
+            let colors = [bx.border_top_color, bx.border_right_color, bx.border_bottom_color, bx.border_left_color];
+            let styles = [ts, rs, bs, ls];
+            let dashes: [Option<(i32, i32)>; 4] = core::array::from_fn(|i| match (styles[i], widths[i]) {
+                (Side::Solid | Side::None | Side::Hidden, _) | (_, 0) => Some((0, 0)),
+                (Side::Dashed, width @ 3..) => Some((width * 2, width)),
+                (Side::Dashed, width) => Some((width * 3, width * 2)),
+                (Side::Dotted, width) => Some((width, width)),
+                _ => None,
+            });
+            let mitred = (0..4).any(|i| {
+                let next = (i + 1) % 4;
+                widths[i].min(widths[next]) > 0 && widths[i].max(widths[next]) > 1 && colors[i] != colors[next]
+            });
+            let sides = (dashes.iter().all(Option::is_some) && (has_radius || mitred || dashes.iter().flatten().any(|dash| dash.0 > 0))).then(|| {
+                DrawKind::BorderSides(alloc::boxed::Box::new(crate::renderer::types::BorderSides {
+                    colors: core::array::from_fn(|i| if matches!(styles[i], Side::None | Side::Hidden) { 0 } else { colors[i] }),
+                    widths,
+                    radii,
+                    dashes: dashes.map(Option::unwrap_or_default),
+                }))
+            });
+
             if content_w == 0 && content_h == 0 {
                 self.emit_collapsed_border_triangles(abs_x, abs_y, bx, widths, ts, rs, bs, ls);
             } else if solid_rounded {
@@ -677,6 +702,8 @@ impl DisplayList {
                         widths,
                     },
                 );
+            } else if let Some(sides) = sides {
+                self.push(abs_x, abs_y, w, h, sides);
             } else {
                 // Top border
                 if top > 0 && bx.border_top_color != 0 {

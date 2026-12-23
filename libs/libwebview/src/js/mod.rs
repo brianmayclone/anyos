@@ -3000,7 +3000,8 @@ forced: self.forced_turn(),
         vm.set_global("EventSource", event_source);
         let headers = win.get_property("Headers");
         vm.set_global("Headers", headers);
-        vm.set_global("Request", fetch::make_request_constructor());
+        let request = win.get_property("Request");
+        vm.set_global("Request", request);
         vm.set_global(
             "Image",
             native_ctor_fn("Image", document::native_image_ctor),

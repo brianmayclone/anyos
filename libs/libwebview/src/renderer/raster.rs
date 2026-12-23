@@ -313,6 +313,9 @@ fn rasterize_draw_cmd_basic(
                 buf, stride, buf_h, (draw_x, draw_y, cmd.src_w, cmd.src_h), clip, &cmd.kind, None,
             );
         }
+        DrawKind::BorderSides(sides) => {
+            spans::paint_sides(buf, stride, buf_h, (draw_x, draw_y, cmd.src_w, cmd.src_h), clip, sides);
+        }
         DrawKind::Triangle { color, p0, p1, p2 } => {
             fill_triangle_buf(buf, stride, buf_h, draw_x, draw_y, *color, *p0, *p1, *p2);
         }

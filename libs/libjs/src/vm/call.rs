@@ -243,6 +243,22 @@ impl Vm {
         handled
     }
 
+    /// Native constructors often build a plain object of their own. It is an
+    /// instance of the called class all the same.
+    fn adopt_instance(&self, result: &JsValue, instance: &JsValue) {
+        let (JsValue::Object(result), JsValue::Object(instance)) = (result, instance) else { return };
+        if Rc::ptr_eq(result, instance) {
+            return;
+        }
+        let Some(class) = instance.borrow().prototype.clone() else { return };
+        let mut result = result.borrow_mut();
+        let plain = result.prototype.as_ref().is_some_and(|proto| Rc::ptr_eq(proto, &self.object_proto));
+        let unset = result.prototype.is_none() && result.internal_tag.is_none();
+        if (plain || unset) && !Rc::ptr_eq(&class, &self.object_proto) {
+            result.prototype = Some(class);
+        }
+    }
+
     fn construct_with_receiver(
         &mut self,
         ctor: &JsValue,
@@ -360,6 +376,7 @@ impl Vm {
                                 // ES2015 9.2.2: a constructor returning an
                                 // Object (functions included — `new Function`
                                 // relies on this) overrides the fresh `this`.
+                                self.adopt_instance(&result, &new_obj);
                                 self.stack.push(result);
                             } else {
                                 self.stack.push(new_obj);

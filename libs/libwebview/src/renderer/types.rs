@@ -128,6 +128,16 @@ pub(super) struct RoundedClip {
     pub(super) radii: [i32; 4],
 }
 
+/// Sides in the order top, right, bottom, left.
+#[derive(Clone)]
+pub(super) struct BorderSides {
+    pub colors: [u32; 4],
+    pub widths: [i32; 4],
+    pub radii: [i32; 4],
+    /// Lengths of a dash and of the gap after it, 0 for a solid side.
+    pub dashes: [(i32, i32); 4],
+}
+
 pub(super) enum DrawKind {
     /// A background image that repeats or has its own positioning area.
     Layer(alloc::boxed::Box<MaskLayer>),
@@ -143,6 +153,9 @@ pub(super) enum DrawKind {
         radii: [i32; 4],
         widths: [i32; 4], // [top, right, bottom, left]
     },
+    /// A border whose sides differ in colour or are dashed. Sides meet on
+    /// the line from the outer to the inner corner.
+    BorderSides(alloc::boxed::Box<BorderSides>),
     /// Fill a triangle with local coordinates relative to the draw command rect.
     Triangle {
         color: u32,

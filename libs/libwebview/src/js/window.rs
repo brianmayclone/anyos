@@ -56,6 +56,24 @@ pub(super) fn illegal_constructor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
     JsValue::Undefined
 }
 
+/// A class made without a parent still is an ordinary object with a name.
+pub(super) fn name_class(vm: &Vm, name: &str, class: &JsValue) {
+    let JsValue::Function(ctor) = class else { return };
+    let Some(proto) = ctor.borrow().prototype.clone() else { return };
+    let tag = libjs::vm::native_symbol::WELL_KNOWN_TO_STRING_TAG;
+    let mut proto = proto.borrow_mut();
+    if proto.prototype.is_some() || name == "Object" {
+        return;
+    }
+    proto.prototype = Some(vm.object_proto.clone());
+    if !proto.properties.contains_key(tag) {
+        proto.properties.insert(tag.into(), Property::readonly(JsValue::String(name.into())));
+    }
+    if !proto.properties.contains_key("constructor") {
+        proto.set_hidden("constructor".into(), class.clone());
+    }
+}
+
 pub(super) fn make_native_constructor(
     vm: &Vm,
     name: &str,
@@ -1121,6 +1139,10 @@ pub fn make_window(
         "message", "messageerror", "offline", "online", "pagehide", "pageshow", "popstate", "rejectionhandled", "storage",
         "unhandledrejection", "unload"] {
         obj.set(alloc::format!("on{name}"), JsValue::Null);
+    }
+
+    for (name, property) in obj.properties.iter() {
+        name_class(vm, name.as_str(), &property.value);
     }
 
     // Set document.defaultView = window (after creation).

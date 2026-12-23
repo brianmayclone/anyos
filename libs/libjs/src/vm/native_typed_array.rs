@@ -106,8 +106,7 @@ pub fn create_arraybuffer(vm: &mut Vm, byte_length: usize) -> JsValue {
     let mut obj = JsObject::with_tag(ARRAYBUFFER_TAG);
     obj.prototype = Some(vm.array_buffer_proto.clone());
     obj.buffer_data = Some(buf_rc);
-    obj.set(
-        String::from("byteLength"),
+    obj.set_hidden(String::from("byteLength"),
         JsValue::Number(byte_length as f64),
     );
 
@@ -385,16 +384,14 @@ pub fn create_typed_array(vm: &mut Vm, kind: TypedArrayKind, args: &[JsValue]) -
         JsValue::Number(byte_length as f64),
     );
     obj.set_hidden(String::from(KIND_KEY), JsValue::Number(kind.to_u8() as f64));
-    obj.set(String::from("length"), JsValue::Number(length as f64));
-    obj.set(
-        String::from("byteLength"),
+    obj.set_hidden(String::from("length"), JsValue::Number(length as f64));
+    obj.set_hidden(String::from("byteLength"),
         JsValue::Number(byte_length as f64),
     );
-    obj.set(
-        String::from("byteOffset"),
+    obj.set_hidden(String::from("byteOffset"),
         JsValue::Number(byte_offset as f64),
     );
-    obj.set(String::from("buffer"), buf_val);
+    obj.set_hidden(String::from("buffer"), buf_val);
     obj.set_hidden(
         String::from("BYTES_PER_ELEMENT"),
         JsValue::Number(elem_size as f64),
@@ -485,15 +482,13 @@ pub fn ctor_dataview(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     obj.set_hidden(BYTE_OFF_KEY.into(), JsValue::Number(byte_offset as f64));
     obj.set_hidden(BYTE_LEN_KEY.into(), JsValue::Number(byte_length as f64));
     obj.buffer_data = get_buffer(&buf_val);
-    obj.set(
-        String::from("byteOffset"),
+    obj.set_hidden(String::from("byteOffset"),
         JsValue::Number(byte_offset as f64),
     );
-    obj.set(
-        String::from("byteLength"),
+    obj.set_hidden(String::from("byteLength"),
         JsValue::Number(byte_length as f64),
     );
-    obj.set(String::from("buffer"), buf_val);
+    obj.set_hidden(String::from("buffer"), buf_val);
 
     JsValue::Object(Rc::new(RefCell::new(obj)))
 }
@@ -688,7 +683,7 @@ pub fn typed_array_subarray(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         _ => Some(vm.typed_array_proto.clone()),
     };
     obj.buffer_data = Some(buf);
-    obj.set(String::from("buffer"), this.get_property("buffer"));
+    obj.set_hidden(String::from("buffer"), this.get_property("buffer"));
     obj.set_hidden(
         String::from("BYTES_PER_ELEMENT"),
         JsValue::Number(elem_size as f64),
@@ -702,13 +697,11 @@ pub fn typed_array_subarray(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         JsValue::Number(new_byte_len as f64),
     );
     obj.set_hidden(String::from(KIND_KEY), JsValue::Number(kind.to_u8() as f64));
-    obj.set(String::from("length"), JsValue::Number(new_len as f64));
-    obj.set(
-        String::from("byteLength"),
+    obj.set_hidden(String::from("length"), JsValue::Number(new_len as f64));
+    obj.set_hidden(String::from("byteLength"),
         JsValue::Number(new_byte_len as f64),
     );
-    obj.set(
-        String::from("byteOffset"),
+    obj.set_hidden(String::from("byteOffset"),
         JsValue::Number(new_offset as f64),
     );
 

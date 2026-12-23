@@ -618,6 +618,19 @@ fn static_accessors_leave_nothing_behind_and_class_names_stay_inside() {
 }
 
 #[test]
+fn builtin_objects_convert_to_strings_and_hide_their_insides() {
+    let result = eval_str(r#"
+        const all = [new Map, new Set, new WeakMap, new WeakSet, new WeakRef({}), Promise.resolve(1),
+            new FinalizationRegistry(() => {}), new Intl.NumberFormat];
+        [all.map(String).join(), all.slice(0, 7).map(o => Object.keys(o).length).join(''),
+            JSON.stringify({ ...new TypeError('x') }), /a/.constructor === RegExp,
+            Object.keys(new DataView(new ArrayBuffer(4))).length, new Intl.NumberFormat instanceof Intl.NumberFormat].join(' ')
+    "#);
+    assert_eq!(result, "[object Map],[object Set],[object WeakMap],[object WeakSet],[object WeakRef],[object Promise],\
+        [object FinalizationRegistry],[object Intl.NumberFormat] 0000000 {} true 0 true");
+}
+
+#[test]
 fn class_basic() {
     assert_eq!(
         eval_str(

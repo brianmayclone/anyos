@@ -15,6 +15,12 @@ pub(super) fn install(vm: &mut Vm) {
             "supportedLocalesOf".into(),
             native_fn("supportedLocalesOf", supported_locales),
         );
+        if let JsValue::Object(proto) = vm.get_property_with_proto(&ctor, "prototype") {
+            let mut proto = proto.borrow_mut();
+            proto.prototype = Some(vm.object_proto.clone());
+            proto.set_hidden("constructor".into(), ctor.clone());
+            proto.set_hidden(super::native_symbol::WELL_KNOWN_TO_STRING_TAG.into(), JsValue::String(alloc::format!("Intl.{name}").into()));
+        }
         intl.set_property(name.into(), ctor);
     }
     vm.set_global("Intl", intl);

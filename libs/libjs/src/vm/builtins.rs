@@ -1624,11 +1624,15 @@ impl Vm {
                 writable: false, configurable: true, ..Property::hidden(JsValue::String(name.into()))
             });
         };
-        for name in ["BigInt", "DataView", "Map", "Promise", "Set", "Symbol", "WeakMap", "WeakRef", "WeakSet"] {
+        for name in ["BigInt", "DataView", "FinalizationRegistry", "Map", "Promise", "RegExp", "Set", "Symbol",
+            "WeakMap", "WeakRef", "WeakSet"] {
             let ctor = self.globals.borrow().get(name);
             if let JsValue::Object(proto) = self.get_property_with_proto(&ctor, "prototype") {
-                tag(&proto, name);
+                if name != "RegExp" {
+                    tag(&proto, name);
+                }
                 let mut proto = proto.borrow_mut();
+                proto.prototype.get_or_insert_with(|| self.object_proto.clone());
                 for property in proto.properties.values_mut() {
                     property.enumerable = false;
                 }
@@ -1638,6 +1642,9 @@ impl Vm {
         for name in ["Intl", "Reflect"] {
             if let JsValue::Object(object) = self.globals.borrow().get(name) {
                 tag(&object, name);
+                for property in object.borrow_mut().properties.values_mut() {
+                    property.enumerable = false;
+                }
             }
         }
         tag(&self.generator_proto, "Generator");

@@ -4265,7 +4265,7 @@ fn el_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     if matches!(this.get_property("localName").to_js_string().as_str(), "a" | "area") {
         return vm.get_property_invoking_getter(&this, "href");
     }
-    let interface = vm.get_property_with_proto(&this, "constructor").get_property("name");
+    let interface = vm.get_property_with_proto(&this, libjs::vm::native_symbol::WELL_KNOWN_TO_STRING_TAG);
     let interface = match interface {
         JsValue::String(name) if !name.is_empty() => name.into(),
         _ => String::from("HTMLElement"),
