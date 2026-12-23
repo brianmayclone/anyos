@@ -1382,7 +1382,8 @@ pub(super) fn linux_rt_sigaction(sig: u64, act: u64, oldact: u64, sigsetsize: u6
     if sigsetsize != 8 {
         return linux_err(EINVAL);
     }
-    if sig == 0 || sig > 64 || sig == SIGKILL as u64 || sig == SIGSTOP as u64 {
+    // Their actions can be read. posix_spawn of bionic does so for all signals.
+    if sig == 0 || sig > 64 || (act != 0 && (sig == SIGKILL as u64 || sig == SIGSTOP as u64)) {
         return linux_err(EINVAL);
     }
     // Both ABIs have three machine words and an eight-byte kernel mask.
@@ -1462,7 +1463,7 @@ pub(super) fn linux_old_signal(sig: u64, handler: u64) -> u64 {
 
 pub(super) fn linux_old_sigaction(sig: u64, act: u64, oldact: u64) -> u64 {
     use crate::{ipc::signal::{SIGKILL, SIGSTOP}, task::scheduler};
-    if !(1..=31).contains(&sig) || sig == SIGKILL as u64 || sig == SIGSTOP as u64 {
+    if !(1..=31).contains(&sig) || (act != 0 && (sig == SIGKILL as u64 || sig == SIGSTOP as u64)) {
         return linux_err(EINVAL);
     }
     if act.max(oldact) > (1u64 << 32) - 16 {

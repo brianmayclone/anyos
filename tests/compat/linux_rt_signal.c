@@ -57,6 +57,13 @@ int main(void) {
     sigaction(SIGUSR1, &sa, 0);
     check(sigaction(SIGRTMIN, 0, &got) == 0 && got.sa_sigaction == note && sigismember(&got.sa_mask, SIGRTMAX)
           && !sigismember(&got.sa_mask, 32 + 1), "action reads back");
+    /* posix_spawn of bionic reads the action of every signal. */
+    for (int sig = 1; sig <= 64; sig++) {
+        struct { void *handler; unsigned long flags; void *restorer; unsigned long mask; } raw = {&raw, 0, 0, 0};
+        check(syscall(SYS_rt_sigaction, sig, 0, &raw, 8) == 0, "read action");
+        if (sig == SIGKILL || sig == SIGSTOP)
+            check(raw.handler == 0 && syscall(SYS_rt_sigaction, sig, &raw, 0, 8) == -1 && errno == EINVAL, "fixed action");
+    }
 
     /* Direct delivery, also of the highest signal. */
     check(raise(SIGRTMIN) == 0 && count == 1 && order[0] == SIGRTMIN && codes[0] == SI_TKILL, "raise");
