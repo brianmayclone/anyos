@@ -57,6 +57,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     opt.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(HERE / "linux.sh", opt / "check.sh")
     shutil.copyfile(HERE / "tools.sh", opt / "tools.sh")
+    shutil.copyfile(HERE / "linux_case_names.pl", opt / "linux_case_names.pl")
     subprocess.run(["cc", "-static", "-O2", HERE / "x11.c", "-lxcb", "-lXau",
                     "-lXdmcp", "-o", opt / "x11"], check=True)
     for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
@@ -197,8 +198,17 @@ class Guest:
         # and tolerate interleaved kernel output on the shared serial port.
         self.wait(rb"first_present tid=[\s\S]{0,256}?\bsize=580x64\b")
         time.sleep(.2)
-        self.enter("terminal")
-        result = self.wait(rb"spawn: '/Applications/Terminal.app' -> T\d+ ")
+        # The field can appear before it has the keyboard. Type again then.
+        for attempt in range(3):
+            if attempt:
+                self.key("ctrl-a")
+            self.enter("terminal")
+            try:
+                result = self.wait(rb"spawn: '/Applications/Terminal.app' -> T\d+ ", 10 if attempt < 2 else 40)
+                break
+            except TimeoutError:
+                if attempt == 2:
+                    raise
         tid = re.search(rb"-> T(\d+) $", result)[1]
         try:
             self.wait(rb"first_present tid=" + tid + rb"\b|win=\d+ size=640x400", 5)
@@ -613,10 +623,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 check(b"linux_job_control: PASS" in guest.command("lxe run /opt/linux_job_control"),
                       "stopping and continuing processes")
                 # The base has directories and headers that differ only in letter case.
-                names = guest.command("lxe run /usr/bin/perl -e 'use Sys::Hostname; use Pod::Usage; "
-                                      "print -s q(/usr/lib/x86_64-linux-gnu/perl/5.36.0/sys/ioctl.ph) ? "
-                                      "qq(case names ) : (), qq(PASS\\n)'")
-                check(b"case names PASS" in names, "directories that differ in letter case")
+                check(b"linux_case_names.pl: PASS" in guest.command("lxe run /usr/bin/perl /opt/linux_case_names.pl"),
+                      "directories that differ in letter case")
                 check(b"linux_exit_threads: PASS" in guest.command("lxe run /opt/linux_exit_threads"),
                       "wait after the end of a program with threads")
                 check(b"linux_chown: PASS" in guest.command("lxe run /opt/linux_chown"),

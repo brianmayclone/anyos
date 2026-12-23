@@ -124,10 +124,16 @@ fn acquire(
     command: &str,
     mut waiting: Option<&mut dyn FnMut() -> bool>,
 ) -> Result<RuntimeLease, String> {
+    // lxed answers late while it prepares the root on a slow disk after a
+    // system start. Its first answer may take as long as a lease.
     let mut retry_ms = 100;
     let deadline = sys::uptime_ms().wrapping_add(LEASE_TIMEOUT_MS);
     loop {
-        match request(command, REQUEST_TIMEOUT_MS) {
+        let response = match waiting.as_mut() {
+            Some(pump) => request_while(command, LEASE_TIMEOUT_MS, &mut **pump),
+            None => request(command, LEASE_TIMEOUT_MS),
+        };
+        match response {
             Ok(response) => {
                 if response.starts_with("OK") {
                     apply_config_fields(config, &response);
@@ -169,6 +175,14 @@ fn acquire(
 }
 
 fn request(command: &str, timeout_ms: u32) -> Result<String, String> {
+    request_while(command, timeout_ms, &mut || true)
+}
+
+fn request_while(
+    command: &str,
+    timeout_ms: u32,
+    pump: &mut dyn FnMut() -> bool,
+) -> Result<String, String> {
     ensure_daemon()?;
 
     let tid = process::getpid();
@@ -182,7 +196,7 @@ fn request(command: &str, timeout_ms: u32) -> Result<String, String> {
         return Err(String::from("failed to create lxed reply pipe"));
     }
 
-    let result = request_with_reply_pipe(tid, command, reply_pipe, timeout_ms);
+    let result = request_with_reply_pipe(tid, command, reply_pipe, timeout_ms, pump);
     let _ = ipc::pipe_close(reply_pipe);
     result
 }
@@ -192,6 +206,7 @@ fn request_with_reply_pipe(
     command: &str,
     reply_pipe: u32,
     timeout_ms: u32,
+    pump: &mut dyn FnMut() -> bool,
 ) -> Result<String, String> {
     let daemon_pipe = ipc::pipe_open(PIPE_NAME);
     if daemon_pipe == 0 || daemon_pipe == u32::MAX {
@@ -203,6 +218,7 @@ fn request_with_reply_pipe(
         return Err(String::from("failed to write lxed request"));
     }
 
+    let notice = sys::uptime_ms().wrapping_add(1_000);
     let deadline = sys::uptime_ms().wrapping_add(timeout_ms);
     let mut buf = [0u8; 512];
     loop {
@@ -214,6 +230,10 @@ fn request_with_reply_pipe(
         }
         if deadline_reached(sys::uptime_ms(), deadline) {
             return Err(String::from("timeout waiting for lxed response"));
+        }
+        // Callers show a notice. Leave it out for an answer within a second.
+        if deadline_reached(sys::uptime_ms(), notice) && !pump() {
+            return Err(String::from("launch cancelled"));
         }
         process::sleep(20);
     }
