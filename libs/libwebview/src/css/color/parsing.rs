@@ -443,3 +443,16 @@ fn hue_to_rgb_channel(p: i64, q: i64, mut h: i64) -> i64 {
     };
     (val * 255 / 1000).max(0).min(255)
 }
+
+/// A color of an HTML attribute, which may lack the `#`.
+pub(crate) fn legacy_color(value: &str) -> Option<u32> {
+    let value = to_ascii_lower(value.trim());
+    if value.is_empty() || value == "transparent" {
+        return None;
+    }
+    named_color(&value).or_else(|| try_parse_color(&value)).or_else(|| {
+        let hex = value.trim_start_matches('#');
+        (matches!(hex.len(), 3 | 6) && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| try_parse_color(&alloc::format!("#{hex}"))).flatten()
+    })
+}

@@ -303,7 +303,7 @@ impl DisplayList {
                 self.cull_y_range
             );
         }
-        if bx.visibility_hidden || bx.opacity <= 0 {
+        if bx.subtree_hidden || bx.opacity <= 0 || bx.transform_sx == 0 || bx.transform_sy == 0 {
             #[cfg(feature = "host")]
             if debug_trace_node {
                 eprintln!(
@@ -465,6 +465,11 @@ impl DisplayList {
             }
         }
 
+        // Visible descendants of a hidden box are still painted.
+        'own: {
+        if bx.visibility_hidden {
+            break 'own;
+        }
         // Box shadows (behind the background, outer shadows only).
         for shadow in &bx.box_shadows {
             if !shadow.inset {
@@ -649,6 +654,13 @@ impl DisplayList {
             let h = draw_h;
             // Determine border styles from the node style (fallback: Solid).
             let (ts, rs, bs, ls) = self.border_styles_for(bx);
+            // The light falls from the top left on borders with depth.
+            let far = |side| match side {
+                crate::style::BorderStyleVal::Inset => crate::style::BorderStyleVal::Outset,
+                crate::style::BorderStyleVal::Outset => crate::style::BorderStyleVal::Inset,
+                side => side,
+            };
+            let (rs, bs) = (far(rs), far(bs));
             let content_w = (w - left - right).max(0);
             let content_h = (h - top - bottom).max(0);
             let solid_rounded = has_radius
@@ -783,7 +795,7 @@ impl DisplayList {
                 // padding.left, so inline content starts 20px further right.
                 // Draw the marker at the start of the ORIGINAL content area:
                 //   abs_x + border + padding.left - 20
-                let border = bx.border_width;
+                let border = bx.border_left_width;
                 let marker_x = abs_x + border + bx.padding.left - 20;
                 self.push(
                     marker_x,
@@ -1145,6 +1157,8 @@ impl DisplayList {
             );
         }
 
+        }
+
         // Recurse into children, with optional clip rect for overflow:hidden.
         // Note: draw_h == 0 is intentionally allowed here (height: 0; overflow: hidden
         // must clip ALL child content — a zero-height clip rect achieves this).
@@ -1154,9 +1168,9 @@ impl DisplayList {
         }
 
         let next_sticky_ctx = if bx.overflow_hidden {
-            let content_top = abs_y + bx.border_width + bx.padding.top;
+            let content_top = abs_y + bx.border_top_width + bx.padding.top;
             let content_h =
-                (draw_h - bx.padding.top - bx.padding.bottom - bx.border_width * 2).max(0);
+                (draw_h - bx.padding.top - bx.padding.bottom - bx.border_top_width - bx.border_bottom_width).max(0);
             Some(StickyContext {
                 top: content_top,
                 height: content_h,

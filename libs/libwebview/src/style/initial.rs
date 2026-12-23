@@ -5,6 +5,7 @@ use super::*;
 pub(super) fn default_style() -> ComputedStyle {
     ComputedStyle {
         display: Display::Block,
+        table_part: TablePart::None,
         color: 0xFF000000,
         background_color: 0,
         background_color_is_current: false,
@@ -16,6 +17,7 @@ pub(super) fn default_style() -> ComputedStyle {
         direction: Direction::Ltr,
         writing_mode: WritingMode::HorizontalTb,
         text_align: TextAlignVal::Left,
+        text_align_set: false,
         text_decoration: TextDeco::None,
         line_height: 0,
         line_height_factor: Some(120),
@@ -104,8 +106,8 @@ pub(super) fn default_style() -> ComputedStyle {
         grid_row_end: GridLine::Auto,
         box_sizing: BoxSizing::ContentBox,
         border_collapse: false,
-        border_spacing_x: 2,
-        border_spacing_y: 2,
+        border_spacing_x: 0,
+        border_spacing_y: 0,
         table_layout_fixed: false,
         float: FloatVal::None,
         clear: ClearVal::None,

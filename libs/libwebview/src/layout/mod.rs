@@ -22,8 +22,8 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::dom::{Dom, NodeId, Tag};
-use crate::style::{
+use crate::dom::{NodeType, Dom, NodeId, Tag};
+use crate::style::{TablePart, 
     resolve_inset, resolve_margins, AlignItems, BoxSizing, ClearVal, ComputedStyle, Direction,
     Display, FlexDirection, FloatVal, FontStyleVal, FontWeight, InlineAxisAlignment, ListStyle,
     ListStylePosition, OverflowVal, Position, PseudoStyles, TextAlignVal, TextDeco, TextTransform,
@@ -131,7 +131,10 @@ pub struct LayoutBox {
     /// If true, children that extend outside this box should be clipped.
     pub overflow_hidden: bool,
     /// If true, this box is invisible but still takes up space.
+    /// The box itself is not painted. Descendants may still be visible.
     pub visibility_hidden: bool,
+    /// Neither the box nor anything inside it is painted.
+    pub subtree_hidden: bool,
     /// If true, this box is skipped as a mouse/pointer event target.
     pub pointer_events_none: bool,
     /// Opacity: 0..255 (255 = fully opaque).
@@ -420,7 +423,7 @@ impl LayoutBox {
     // retain their own coordinate system and their positioned descendants.
     fn splits_flow(&self) -> bool {
         !self.isolates_fixed_layers() && !self.overflow_hidden && !self.is_positioned
-            && !self.is_out_of_flow && !self.visibility_hidden
+            && !self.is_out_of_flow && !self.subtree_hidden
     }
 
     // Out-of-flow children are appended after layout. Recover their order
@@ -443,7 +446,7 @@ impl LayoutBox {
         y: i32,
         split: bool,
     ) {
-        if !self.subtree_has_positioned || self.visibility_hidden || self.isolates_fixed_layers()
+        if !self.subtree_has_positioned || self.subtree_hidden || self.isolates_fixed_layers()
             || (!split && !self.subtree_has_viewport_positioned)
         {
             return;
@@ -623,6 +626,7 @@ impl LayoutBox {
             form_datalist: None,
             overflow_hidden: false,
             visibility_hidden: false,
+            subtree_hidden: false,
             pointer_events_none: false,
             opacity: 255,
             is_fixed: false,
@@ -1851,15 +1855,15 @@ fn resolve_absolute_alignment_rec(
 
     if let Some(node_id) = bx.node_id {
         if styles[node_id].position != Position::Static {
-            next_cb_abs_x = abs_x + bx.border_width;
-            next_cb_abs_y = abs_y + bx.border_width;
-            next_cb_w = (bx.width - bx.border_width * 2).max(0);
-            next_cb_h = (bx.height - bx.border_width * 2).max(0);
+            next_cb_abs_x = abs_x + bx.border_left_width;
+            next_cb_abs_y = abs_y + bx.border_top_width;
+            next_cb_w = (bx.width - bx.border_left_width - bx.border_right_width).max(0);
+            next_cb_h = (bx.height - bx.border_top_width - bx.border_bottom_width).max(0);
         }
     }
 
-    let parent_content_abs_x = abs_x + bx.border_width + bx.padding.left;
-    let parent_content_abs_y = abs_y + bx.border_width + bx.padding.top;
+    let parent_content_abs_x = abs_x + bx.border_left_width + bx.padding.left;
+    let parent_content_abs_y = abs_y + bx.border_top_width + bx.padding.top;
     let parent_border_abs_x = abs_x;
     let parent_border_abs_y = abs_y;
     let parent_border_w = bx.width;
@@ -1907,7 +1911,7 @@ fn resolve_absolute_alignment_rec(
         let static_size_x = child.static_position_width.unwrap_or(parent_border_w);
         let static_size_y = child
             .static_position_height
-            .unwrap_or(bx.border_width.max(0) * 2);
+            .unwrap_or(bx.border_top_width + bx.border_bottom_width);
 
         if child.is_out_of_flow {
             // Generated boxes do not own a DOM node and occupy the two
@@ -2127,7 +2131,7 @@ fn resolve_absolute_alignment_rec(
                         if let Some(id) = child.node_id {
                             let relaid = block::build_block_internal(
                                 dom, styles, pseudo, id, horizontal_cb_size, images, viewport_w,
-                                vertical_cb_size, 0, None, Some(width), Some(height), None,
+                                vertical_cb_size, 0, None, Some(width), Some(height), None, None,
                             );
                             child.children = relaid.children;
                         }
@@ -2203,6 +2207,10 @@ pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox, pseudo: Option<&PseudoS
     let mut has_viewport_positioned = bx.is_fixed || bx.is_sticky;
     let mut has_positioned = has_viewport_positioned || bx.is_positioned || bx.is_out_of_flow;
     let mut has_rotation = bx.transform_rotate != 0;
+    // Generated wrappers such as lines paint nothing themselves.
+    let mut hidden = bx.visibility_hidden || (bx.node_id.is_none() && bx.text.is_none()
+        && bx.image_src.is_none() && bx.bg_color == 0 && bx.border_width == 0
+        && !bx.children.is_empty() && matches!(bx.box_type, BoxType::LineBox | BoxType::Anonymous));
     if !bx.children.settled {
         for child in &mut bx.children {
             compute_subtree_bottom(child, pseudo);
@@ -2226,12 +2234,15 @@ pub(crate) fn compute_subtree_bottom(bx: &mut LayoutBox, pseudo: Option<&PseudoS
         has_viewport_positioned |= child.subtree_has_viewport_positioned;
         has_positioned |= child.subtree_has_positioned;
         has_rotation |= child.subtree_has_rotation;
+        hidden &= child.subtree_hidden;
     }
     bx.subtree_top = min_t;
     bx.subtree_bottom = max_b;
     bx.subtree_has_viewport_positioned = has_viewport_positioned;
     bx.subtree_has_positioned = has_positioned;
     bx.subtree_has_rotation = has_rotation;
+    // A scale of zero leaves nothing of the descendants either.
+    bx.subtree_hidden = hidden || bx.transform_sx == 0 || bx.transform_sy == 0;
     bx.subtree_needs_alignment = needs_alignment;
     bx.children.settled = true;
 }
@@ -2280,6 +2291,22 @@ pub(super) fn layout_children(
     )
 }
 
+/// `<center>` and the `align` attribute also move blocks, `text-align` only
+/// moves lines, https://html.spec.whatwg.org/#align-descendants
+fn legacy_alignment(dom: &Dom, node: NodeId, align: TextAlignVal) -> TextAlignVal {
+    let mut above = (align != TextAlignVal::Left).then_some(node);
+    while let Some(id) = above {
+        if dom.tag(id) == Some(Tag::Center) || dom.attr(id, "align").is_some() {
+            return align;
+        }
+        if matches!(dom.tag(id), Some(Tag::Table | Tag::Body)) {
+            break;
+        }
+        above = dom.nodes[id].parent;
+    }
+    TextAlignVal::Left
+}
+
 fn establishes_block_formatting_context(style: &ComputedStyle) -> bool {
     style.overflow_x != OverflowVal::Visible
         || style.overflow_y != OverflowVal::Visible
@@ -2287,6 +2314,7 @@ fn establishes_block_formatting_context(style: &ComputedStyle) -> bool {
             style.display,
             Display::InlineBlock
                 | Display::FlowRoot
+                | Display::TableCell
                 | Display::Flex
                 | Display::InlineFlex
                 | Display::Grid
@@ -2331,27 +2359,22 @@ pub(super) fn layout_children_ex_with_budget(
     layout_budget_bottom: Option<i32>,
 ) -> i32 {
     // Children start after the border and padding on the top-left.
-    let bw = parent.border_width;
-    let parent_horizontal_border =
-        if parent.border_left_width != 0 || parent.border_right_width != 0 {
-            parent.border_left_width + parent.border_right_width
-        } else {
-            bw * 2
-        };
+    let bw = parent.border_left_width;
+    let top_border = parent.border_top_width;
+    let parent_horizontal_border = parent.border_left_width + parent.border_right_width;
     let flow_width = if parent.width > 0 {
         (parent.width - parent.padding.left - parent.padding.right - parent_horizontal_border)
             .max(0)
     } else {
         available_width.max(0)
     };
-    let mut cursor_y: i32 = bw + parent.padding.top;
+    let mut cursor_y: i32 = top_border + parent.padding.top;
     let mut prev_margin_bottom: i32 = 0;
     let mut float_ctx = FloatContext::new(flow_width);
     let parent_is_bfc = establishes_block_formatting_context(&styles[_parent_node]);
     let mut can_collapse_top = !parent_is_bfc
-        && bw == 0
+        && top_border == 0
         && parent.padding.top == 0
-        && styles[_parent_node].border_top.width == 0
         && parent.children.is_empty()
         && before_block.is_none()
         && parent.node_id == Some(_parent_node);
@@ -2467,9 +2490,7 @@ pub(super) fn layout_children_ex_with_budget(
                 let has_definite_float_width = style.width.is_some()
                     || style.width_pct.is_some()
                     || style.width_calc.is_some();
-                let mut placed = if is_table_element(dom, cid) {
-                    table::layout_table(dom, styles, pseudo, cid, stf_width, images, viewport_w)
-                } else if has_definite_float_width {
+                let mut placed = if has_definite_float_width {
                     build_block_with_forced_outer_width(
                         dom,
                         styles,
@@ -2592,8 +2613,25 @@ pub(super) fn layout_children_ex_with_budget(
                 effective_avail
             };
 
-            let child_box = if is_table_element(dom, cid) {
-                table::layout_table(dom, styles, pseudo, cid, child_avail, images, viewport_w)
+            let child_box = if table::is_internal(child_style) {
+                // Rows and cells outside of a table form one of their own.
+                let from = i;
+                while i + 1 < child_ids.len() && {
+                    let next = child_ids[i + 1];
+                    table::is_internal(&styles[next]) || match &dom.get(next).node_type {
+                        NodeType::Text(text) => text.trim().is_empty(),
+                        NodeType::Comment(_) => true,
+                        _ => false,
+                    }
+                } {
+                    i += 1;
+                }
+                let space = table::Space {
+                    available_width: effective_avail, parent_height, forced_width: None, forced_height: None,
+                };
+                table::layout_anonymous_table(
+                    dom, styles, pseudo, _parent_node, &child_ids[from..=i], space, images, viewport_w,
+                )
             } else {
                 let child_margin_top = child_style.margin_top;
                 let (collapsed, _) = adjoining_margins(prev_margin_bottom, 0, child_margin_top, 0);
@@ -2627,6 +2665,7 @@ pub(super) fn layout_children_ex_with_budget(
                     None,
                     None,
                     ordinal,
+                    None,
                 )
             };
 
@@ -2702,8 +2741,7 @@ pub(super) fn layout_children_ex_with_budget(
             placed.x =
                 bw + parent.padding.left + li + placed.margin.left + justify_offset + relative_x;
 
-            // Keep legacy `text-align` fallback when self-alignment remains at start.
-            let parent_align = parent_style.text_align;
+            let parent_align = legacy_alignment(dom, _parent_node, parent_style.text_align);
             if justify == AlignItems::Stretch || justify == AlignItems::FlexStart {
                 if parent_align == TextAlignVal::Center {
                     if total_child_w < effective_avail {
@@ -2727,7 +2765,7 @@ pub(super) fn layout_children_ex_with_budget(
             // siblings may fit alongside a float, need to drop, or clear it.
             if !placed.escaping_floats.is_empty() {
                 let x = placed.x - relative_x - bw - parent.padding.left
-                    + placed.border_width + placed.padding.left;
+                    + placed.border_left_width + placed.padding.left;
                 for mut f in core::mem::take(&mut placed.escaping_floats).into_vec() {
                     f.x = f.x.saturating_add(x);
                     f.y = f.y.saturating_add(placed_y);
@@ -2964,10 +3002,10 @@ pub(super) fn layout_children_ex_with_budget(
         // content already laid out in flow, so containers whose height comes
         // from in-flow content (e.g. the classic Next.js `padding-bottom: %`
         // aspect-ratio trick) still expose a non-zero containing block.
-        let parent_pad_box_w = (parent.width - bw * 2).max(0);
+        let parent_pad_box_w = (parent.width - parent_horizontal_border).max(0);
         let pad_top = parent.padding.top;
         let pad_bot = parent.padding.bottom;
-        let in_flow_content_h = (cursor_y - bw - pad_top).max(0);
+        let in_flow_content_h = (cursor_y - top_border - pad_top).max(0);
         let parent_content_h = parent_height.max(in_flow_content_h);
         let parent_pad_box_h = parent_content_h + pad_top + pad_bot;
         let cb_width = if is_fixed_pos || uses_initial_abs_cb {
@@ -3002,18 +3040,7 @@ pub(super) fn layout_children_ex_with_budget(
             cb_width
         };
 
-        let mut abs_box = if is_table_element(dom, abs_id) {
-            table::layout_table(
-                dom,
-                styles,
-                pseudo,
-                abs_id,
-                sizing_width,
-                images,
-                viewport_w,
-            )
-        } else {
-            build_block(
+        let mut abs_box = build_block(
                 dom,
                 styles,
                 pseudo,
@@ -3022,8 +3049,7 @@ pub(super) fn layout_children_ex_with_budget(
                 images,
                 viewport_w,
                 cb_height,
-            )
-        };
+            );
 
         if abs_style.width.is_none()
             && abs_style.width_pct.is_none()
@@ -3087,7 +3113,7 @@ pub(super) fn layout_children_ex_with_budget(
             } else {
                 // Absolute containing blocks are established by the padding box,
                 // so the origin is after the border, not after border+padding.
-                (bw, bw)
+                (bw, top_border)
             };
 
             abs_box.x = content_x + left.unwrap_or(0) + abs_box.margin.left;
@@ -3228,8 +3254,11 @@ fn is_block_level(dom: &Dom, node_id: NodeId, style: &ComputedStyle) -> bool {
     ) {
         return true;
     }
+    if table::is_internal(style) {
+        return true;
+    }
     if let Some(tag) = dom.tag(node_id) {
-        if tag == Tag::Hr || tag == Tag::Table {
+        if tag == Tag::Hr {
             return true;
         }
         if tag.is_block()
@@ -3242,10 +3271,6 @@ fn is_block_level(dom: &Dom, node_id: NodeId, style: &ComputedStyle) -> bool {
         }
     }
     false
-}
-
-fn is_table_element(dom: &Dom, node_id: NodeId) -> bool {
-    matches!(dom.tag(node_id), Some(Tag::Table))
 }
 
 /// Check whether `node_id` has an `<svg>` ancestor.  SVG inner markup is
@@ -3465,8 +3490,14 @@ fn min_content_width(
         return 0;
     }
 
-    // An explicit width is the min-content width.
-    if let Some(w) = st.width.filter(|&w| w > 0) {
+    match table::part(st) {
+        TablePart::Table => return table::intrinsic_width(dom, styles, pseudo, node_id, images, viewport_w, true),
+        TablePart::Column | TablePart::ColumnGroup => return 0,
+        _ => {}
+    }
+
+    // An explicit width is the min-content width. Cells combine both.
+    if let Some(w) = st.width.filter(|&w| w > 0 && st.table_part != TablePart::Cell) {
         let edges = st.padding_left + st.padding_right + st.border_left.width + st.border_right.width;
         return if st.box_sizing == BoxSizing::BorderBox { w.max(edges) } else { w.saturating_add(edges) };
     }
@@ -3623,8 +3654,8 @@ fn shrink_abs_box_to_contents(abs_box: &mut LayoutBox) {
         return;
     }
 
-    let left_border = abs_box.border_left_width.max(abs_box.border_width);
-    let right_border = abs_box.border_right_width.max(abs_box.border_width);
+    let left_border = abs_box.border_left_width;
+    let right_border = abs_box.border_right_width;
     let trailing_non_content = abs_box.padding.right + right_border;
     let horizontal_non_content =
         left_border + abs_box.padding.left + abs_box.padding.right + right_border;

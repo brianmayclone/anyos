@@ -39,6 +39,8 @@ fn reset_all(style: &mut ComputedStyle, keyword: WideKeyword, parent: Option<&Co
             inherit_unset(style, parent, SET_TEXT_DECO);
             style.text_indent = parent.text_indent;
             style.tab_size = parent.tab_size;
+            style.border_collapse = parent.border_collapse;
+            (style.border_spacing_x, style.border_spacing_y) = (parent.border_spacing_x, parent.border_spacing_y);
             style.text_shadows.clone_from(&parent.text_shadows);
         }
     }
@@ -56,7 +58,7 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         ($($longhand:ident),+ $(,)?) => {{ $(copy_property(style, from, &Property::$longhand);)+ }};
     }
     match property {
-        Property::Display => copy!(display, legacy_box),
+        Property::Display => copy!(display, legacy_box, table_part),
         Property::Color => copy!(color),
         Property::BackgroundColor => copy!(background_color, background_color_is_current, background_color_specified),
         Property::Background => each!(
@@ -70,7 +72,7 @@ fn copy_property(style: &mut ComputedStyle, from: &ComputedStyle, property: &Pro
         Property::LineHeight => copy!(line_height, line_height_factor),
         Property::Direction => copy!(direction),
         Property::WritingMode => copy!(writing_mode),
-        Property::TextAlign => copy!(text_align),
+        Property::TextAlign => copy!(text_align, text_align_set),
         Property::TextDecoration => copy!(
             text_decoration, text_decoration_color, text_decoration_style, text_decoration_thickness,
         ),

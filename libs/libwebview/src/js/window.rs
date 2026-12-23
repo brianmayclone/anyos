@@ -1669,11 +1669,20 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if obj.get("display").is_undefined() {
         let display = get_bridge(vm).and_then(|bridge| {
             let id = bridge.resolve_node_id(node_id)?;
-            bridge.geometry.displays.get(id).copied()
+            Some((bridge.geometry.displays.get(id).copied()?, bridge.geometry.table_parts.get(id).copied()?))
         });
-        if let Some(display) = display {
+        if let Some((display, part)) = display {
             use crate::style::Display;
+            use crate::style::TablePart;
             let name = match display {
+                Display::InlineBlock if part == TablePart::Table => "inline-table",
+                _ if part == TablePart::Table => "table",
+                _ if part == TablePart::Caption => "table-caption",
+                _ if part == TablePart::ColumnGroup => "table-column-group",
+                _ if part == TablePart::Column => "table-column",
+                _ if part == TablePart::HeaderGroup => "table-header-group",
+                _ if part == TablePart::RowGroup => "table-row-group",
+                _ if part == TablePart::FooterGroup => "table-footer-group",
                 Display::Block => "block",
                 Display::Inline => "inline",
                 Display::InlineBlock => "inline-block",

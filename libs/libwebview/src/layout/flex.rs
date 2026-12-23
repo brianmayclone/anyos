@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::dom::{Dom, NodeId, NodeType, Tag};
-use crate::style::{
+use crate::style::{TablePart, 
     AlignContent, AlignItems, BoxSizing, ComputedStyle, Display, FlexDirection, FlexWrap,
     JustifyContent, Position, PseudoStyles, WhiteSpace,
 };
@@ -417,9 +417,15 @@ fn max_content_width(
 ) -> i32 {
     let st = &styles[node_id];
 
-    // Explicit width → use it.
+    match super::table::part(st) {
+        TablePart::Table => return super::table::intrinsic_width(dom, styles, pseudo, node_id, images, viewport_w, false),
+        TablePart::Column | TablePart::ColumnGroup => return 0,
+        _ => {}
+    }
+
+    // Explicit width → use it. Tables combine that of a cell with its content.
     if let Some(w) = st.width {
-        if w > 0 {
+        if w > 0 && st.table_part != TablePart::Cell {
             let pad_border = super::inline_edges(st);
             let outer_w = if matches!(st.box_sizing, BoxSizing::BorderBox) {
                 w
@@ -562,7 +568,7 @@ fn max_content_width(
 
     // Mixed flow generates anonymous blocks around each run of inline
     // siblings. Measure each run unwrapped, then take the widest block.
-    let mixed = matches!(st.display, Display::Block | Display::InlineBlock | Display::FlowRoot);
+    let mixed = matches!(st.display, Display::Block | Display::InlineBlock | Display::FlowRoot | Display::TableCell);
     if !is_flex && has_inline_run(dom, styles, children, mixed) {
         let mut widest = 0i32;
         let generated = |ps: &ComputedStyle| super::inline::generated_text_width(ps, viewport_w);
@@ -697,7 +703,7 @@ fn max_content_width(
     clamp_intrinsic_outer_width(st, max_w + pad_border, pad_border, viewport_w)
 }
 
-fn inline_fragment(display: Display) -> bool {
+pub(super) fn inline_fragment(display: Display) -> bool {
     matches!(
         display,
         Display::Inline | Display::InlineBlock | Display::InlineFlex | Display::InlineGrid | Display::Contents
@@ -1076,8 +1082,8 @@ pub fn layout_flex(
 
     // Phase 3: Resolve flexible lengths and position items.
     let cross_gap = if is_row { row_gap } else { col_gap };
-    let bw = parent.border_width;
-    let mut cross_cursor: i32 = bw + parent.padding.top;
+    let bw = parent.border_left_width;
+    let mut cross_cursor: i32 = parent.border_top_width + parent.padding.top;
     // For flex-col: track the max vertical (main-axis) extent across all lines.
     // cross_cursor tracks X position for flex-col, NOT height.
     // The container height = bw + padding.top + max_col_main_extent.
@@ -1090,10 +1096,10 @@ pub fn layout_flex(
         // For row flex, cross axis is vertical. Use the resolved definite container height.
         // The layout hint already excludes padding and borders.
         container_height_hint.or_else(|| definite_container_height
-            .map(|h| h - parent.padding.top - parent.padding.bottom - 2 * bw))
+            .map(|h| h - parent.padding.top - parent.padding.bottom - parent.border_top_width - parent.border_bottom_width))
             .filter(|&h| h > 0)
     } else {
-        Some(available_width - parent.padding.left - parent.padding.right - 2 * bw)
+        Some(available_width - parent.padding.left - parent.padding.right - bw - parent.border_right_width)
             .filter(|&w| w > 0)
     };
 
@@ -1192,7 +1198,7 @@ pub fn layout_flex(
                 super::block::build_block_internal(
                     dom, styles, pseudo, items[i].node_id, child_avail, images, viewport_w,
                     definite_container_height.unwrap_or(0), 0, None,
-                    forced_child_outer_width, Some(outer), None,
+                    forced_child_outer_width, Some(outer), None, None,
                 )
             } else if let Some(mut existing) = items[i].layout.take() {
                 let existing_main = if is_row {
@@ -1568,7 +1574,8 @@ pub fn layout_flex(
         let total_gaps_cross = cross_gap * (lines.len() as i32 - 1).max(0);
         let total_cross_used = total_lines_cross + total_gaps_cross;
         let container_cross = parent_style.height.unwrap();
-        let content_cross = container_cross - parent.padding.top - parent.padding.bottom - 2 * bw;
+        let content_cross = container_cross - parent.padding.top - parent.padding.bottom
+            - parent.border_top_width - parent.border_bottom_width;
         let free = content_cross - total_cross_used;
 
         if free > 0 {
@@ -1684,7 +1691,7 @@ pub fn layout_flex(
             .iter()
             .map(|child| child.y + child.height + child.margin.bottom)
             .max()
-            .unwrap_or(bw + parent.padding.top)
+            .unwrap_or(parent.border_top_width + parent.padding.top)
     };
     result
 }

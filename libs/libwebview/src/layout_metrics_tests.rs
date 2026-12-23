@@ -2643,3 +2643,39 @@ fn flex_items_keep_their_content_and_share_the_rest() {
     assert_eq!((rect(&view, "h").2, rect(&view, "k").2, rect(&view, "l").2), (100, 200, 400));
     assert_eq!(rect(&view, "m").2, 36);
 }
+
+#[test]
+fn tables_follow_the_grid_of_their_visible_cells() {
+    let mut view = WebView::new_headless(800, 600);
+    view.set_html_no_js(r#"<!doctype html><style>body{margin:0}table{border-spacing:0}td,th{padding:0}
+        i{display:block;height:10px}.t{display:table;width:200px}.t p{display:table-cell;margin:0;width:50px}</style>
+        <table id=a style="width:300px"><tr><td id=b style="width:100px"><i></i><td style="display:none">x<td id=c></table>
+        <table id=d><tr><td rowspan=2 id=e><i style="width:40px;height:50px"></i><td><i style="width:30px"></i>
+            <tr id=f><td><i></i></table>
+        <div class=t id=g><p id=h><i></i></p><p id=k></p></div>
+        <table id=l style="width:20px"><tr><td><i style="width:90px"></i></table>
+        <table id=m style="border-collapse:collapse"><tr><td id=n style="border:4px solid"><i style="width:20px"></i>
+            <td id=o style="border:2px solid"><i style="width:20px"></i></table>"#);
+    assert_eq!((rect(&view, "a").2, rect(&view, "b").2, rect(&view, "c").2), (300, 100, 200));
+    assert_eq!((rect(&view, "c").0, rect(&view, "d").3, rect(&view, "e").3), (100, 50, 50));
+    assert_eq!(rect(&view, "f").2, 70);
+    assert_eq!((rect(&view, "g").2, rect(&view, "h").2, rect(&view, "k").0), (200, 100, 100));
+    assert_eq!(rect(&view, "l").2, 90);
+    // The wider of two borders separates the cells.
+    assert_eq!(rect(&view, "o").0 - rect(&view, "n").0, 24);
+    // Attributes count as long as no style sheet says otherwise.
+    view.set_html_no_js(r#"<!doctype html><style>i{display:block;width:20px;height:10px}#r td{padding:0}</style>
+        <table id=p cellpadding=5 cellspacing=3><tr><td id=q><i></i></table>
+        <table id=r cellpadding=5 cellspacing=3><tr><td><i></i></table>"#);
+    assert_eq!((rect(&view, "p").2, rect(&view, "q").2, rect(&view, "r").2), (36, 30, 26));
+}
+
+#[test]
+fn a_border_on_one_side_moves_the_content_on_that_side_only() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(r#"<!doctype html><style>body{margin:0}</style>
+        <div id=a style="border-top:6px solid;width:100px"><p id=b style="margin:0;height:10px"></p></div>
+        <div id=c style="border-left:8px solid;height:10px"><p id=d style="margin:0;height:10px"></p></div>"#);
+    assert_eq!((rect(&view, "a").3, rect(&view, "b").0, rect(&view, "b").1, rect(&view, "b").2), (16, 0, 6, 100));
+    assert_eq!((rect(&view, "d").0, rect(&view, "d").1 - rect(&view, "c").1, rect(&view, "d").2), (8, 0, 392));
+}

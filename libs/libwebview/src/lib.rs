@@ -4081,7 +4081,7 @@ impl WebView {
     ) -> Option<(usize, bool)> {
         // A hidden overlay must not intercept clicks on visible siblings.
         // Opacity alone, unlike visibility, does not disable pointer events.
-        if bx.visibility_hidden {
+        if bx.subtree_hidden {
             return None;
         }
         let abs_x = if bx.is_fixed { bx.x } else { offset_x + bx.x };
@@ -4103,7 +4103,7 @@ impl WebView {
         });
         let (id, fixed) = if let Some(hit) = child_hit {
             hit
-        } else if inside && !bx.pointer_events_none {
+        } else if inside && !bx.pointer_events_none && !bx.visibility_hidden {
             (bx.node_id?, false)
         } else {
             return None;
@@ -7423,7 +7423,7 @@ fn document_paint_width(
         return available.max(1);
     }
     fn visit(b: &LayoutBox, parent_x: i32, available: i32, right: &mut i32) {
-        if b.is_out_of_flow || b.is_fixed || b.visibility_hidden {
+        if b.is_out_of_flow || b.is_fixed || b.subtree_hidden {
             return;
         }
         let x = parent_x.saturating_add(b.x);
@@ -8511,8 +8511,7 @@ pre, code, kbd, samp, tt { font-family: monospace; }
 pre { margin: 1em 0; }
 blockquote, figure { margin: 1em 40px; }
 hr { margin: 0.5em auto; border: 1px inset gray; }
-td, th { padding: 1px; }
-strong, b, th { font-weight: bold; }
+strong, b { font-weight: bold; }
 em, i, cite, dfn, var, address { font-style: italic; }
 marquee { display: inline-block; overflow: hidden; white-space: nowrap; }
 ";

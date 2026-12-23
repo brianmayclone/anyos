@@ -21,6 +21,22 @@ pub enum Display {
     None,
 }
 
+/// The role of a box in a table. The outer display type is separate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TablePart {
+    #[default]
+    None,
+    Table,
+    Caption,
+    ColumnGroup,
+    Column,
+    HeaderGroup,
+    RowGroup,
+    FooterGroup,
+    Row,
+    Cell,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TextDecorationStyle {
     Solid,
@@ -526,6 +542,8 @@ pub enum VerticalAlign {
     Sub,
     Super,
     Length(i32),
+    /// HTML cells and rows take the value of what surrounds them.
+    FromRow,
 }
 
 #[derive(Clone, PartialEq)]
@@ -647,6 +665,7 @@ pub enum UserSelectVal {
 #[derive(Clone, PartialEq)]
 pub struct ComputedStyle {
     pub display: Display,
+    pub table_part: TablePart,
     pub color: u32,
     pub background_color: u32,
     pub background_color_is_current: bool,
@@ -659,6 +678,8 @@ pub struct ComputedStyle {
     pub direction: Direction,
     pub writing_mode: WritingMode,
     pub text_align: TextAlignVal,
+    /// Not the initial value. Header cells center their text otherwise.
+    pub text_align_set: bool,
     pub text_decoration: TextDeco,
     pub line_height: i32,
     /// Unitless line-height (hundredths) inherits as a factor. Lengths

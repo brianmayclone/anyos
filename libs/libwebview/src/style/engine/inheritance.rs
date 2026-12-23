@@ -39,6 +39,7 @@ fn inherit_unset(child: &mut ComputedStyle, parent: &ComputedStyle, set: u32) {
     }
     if set & SET_TEXT_ALIGN == 0 {
         child.text_align = parent.text_align;
+        child.text_align_set = parent.text_align_set;
     }
     if set & SET_LINE_HEIGHT == 0 {
         child.line_height_factor = parent.line_height_factor;

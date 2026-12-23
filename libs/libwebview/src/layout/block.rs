@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::dom::{Dom, NodeId, Tag};
-use crate::style::{
+use crate::style::{BorderSide, TablePart, 
     resolve_inset, resolve_margins, AlignContent, BoxSizing, ComputedStyle, Direction, Display,
     FontStyleVal, FontWeight, ListStylePosition, OverflowVal, Position, PseudoStyles, TextDeco,
     Visibility,
@@ -53,11 +53,7 @@ fn clamp_auto_width_children_to_parent_content(parent: &mut LayoutBox, styles: &
     }
     let parent_tracks_inline_positions =
         matches!(display, Some(Display::Flex | Display::InlineFlex));
-    let horizontal_border = if parent.border_left_width != 0 || parent.border_right_width != 0 {
-        parent.border_left_width + parent.border_right_width
-    } else {
-        parent.border_width * 2
-    };
+    let horizontal_border = parent.border_left_width + parent.border_right_width;
     let content_w =
         (parent.width - parent.padding.left - parent.padding.right - horizontal_border).max(0);
     // Child coordinates start at the outer edge. Compare with the
@@ -79,7 +75,9 @@ fn clamp_auto_width_children_to_parent_content(parent: &mut LayoutBox, styles: &
                                     .width_calc
                                     .map(|(_, pct)| pct > 0 && pct <= 10_000)
                                     .unwrap_or(false));
+                        // Tables overflow rather than cut off their columns.
                         auto_or_parent_relative_width
+                            && style.table_part == TablePart::None
                             && !style.width_max_content
                             && !style.width_min_content
                             && !style.width_fit_content
@@ -200,6 +198,7 @@ pub fn build_block_with_budget(
         None,
         None,
         None,
+        None,
     )
 }
 
@@ -227,6 +226,7 @@ pub(super) fn build_block_with_forced_outer_height(
         None,
         None,
         Some(forced_outer_height),
+        None,
         None,
     )
 }
@@ -256,6 +256,7 @@ pub(super) fn build_block_with_forced_outer_width(
         Some(forced_outer_width),
         None,
         None,
+        None,
     )
 }
 
@@ -273,18 +274,19 @@ pub(super) fn build_block_internal(
     forced_outer_width: Option<i32>,
     forced_outer_height: Option<i32>,
     ordinal: Option<u32>,
+    cell_borders: Option<[BorderSide; 4]>,
 ) -> LayoutBox {
     let fresh = || {
         build_block_fresh(
             dom, styles, pseudo, node_id, available_width, images, viewport_w, parent_height,
-            abs_y, layout_budget_bottom, forced_outer_width, forced_outer_height, ordinal,
+            abs_y, layout_budget_bottom, forced_outer_width, forced_outer_height, ordinal, cell_borders,
         )
     };
     if layout_budget_bottom.is_some() || !pseudo.reuse.accepts(node_id) {
         return fresh();
     }
     let input = super::reuse::Input {
-        available_width, viewport_w, parent_height, forced_outer_width, forced_outer_height, ordinal,
+        available_width, viewport_w, parent_height, forced_outer_width, forced_outer_height, ordinal, cell_borders,
     };
     if let Some(known) = pseudo.reuse.find(node_id, &input) {
         #[cfg(feature = "host")]
@@ -301,24 +303,8 @@ pub(super) fn build_block_internal(
     made
 }
 
-fn build_block_fresh(
-    dom: &Dom,
-    styles: &[ComputedStyle],
-    pseudo: &PseudoStyles,
-    node_id: NodeId,
-    available_width: i32,
-    images: &ImageCache,
-    viewport_w: i32,
-    parent_height: i32,
-    abs_y: i32,
-    layout_budget_bottom: Option<i32>,
-    forced_outer_width: Option<i32>,
-    forced_outer_height: Option<i32>,
-    ordinal: Option<u32>,
-) -> LayoutBox {
-    let style = &styles[node_id];
-    let tag = dom.tag(node_id);
-
+/// A box with everything about its look that does not depend on its size.
+pub(super) fn styled_box(dom: &Dom, node_id: NodeId, style: &ComputedStyle, ordinal: Option<u32>) -> LayoutBox {
     let mut bx = LayoutBox::new(Some(node_id), BoxType::Block);
     bx.color = style.color;
     bx.background_color_specified = style.background_color_specified;
@@ -438,6 +424,43 @@ fn build_block_fresh(
     bx.text_decoration_style = style.text_decoration_style;
     bx.text_decoration_thickness = style.text_decoration_thickness;
     bx.text_underline_offset = style.text_underline_offset;
+    bx
+}
+
+fn build_block_fresh(
+    dom: &Dom,
+    styles: &[ComputedStyle],
+    pseudo: &PseudoStyles,
+    node_id: NodeId,
+    available_width: i32,
+    images: &ImageCache,
+    viewport_w: i32,
+    parent_height: i32,
+    abs_y: i32,
+    layout_budget_bottom: Option<i32>,
+    forced_outer_width: Option<i32>,
+    forced_outer_height: Option<i32>,
+    ordinal: Option<u32>,
+    cell_borders: Option<[BorderSide; 4]>,
+) -> LayoutBox {
+    let style = &styles[node_id];
+    let tag = dom.tag(node_id);
+
+    if super::table::part(style) == TablePart::Table {
+        let space = super::table::Space {
+            available_width, parent_height, forced_width: forced_outer_width, forced_height: forced_outer_height,
+        };
+        return super::table::layout_table(dom, styles, pseudo, node_id, space, images, viewport_w);
+    }
+
+    let mut bx = styled_box(dom, node_id, style, ordinal);
+    if let Some([top, right, bottom, left]) = cell_borders {
+        bx.border_width = top.width;
+        (bx.border_top_width, bx.border_top_color, bx.border_top_style) = (top.width, top.color, top.style);
+        (bx.border_right_width, bx.border_right_color, bx.border_right_style) = (right.width, right.color, right.style);
+        (bx.border_bottom_width, bx.border_bottom_color, bx.border_bottom_style) = (bottom.width, bottom.color, bottom.style);
+        (bx.border_left_width, bx.border_left_color, bx.border_left_style) = (left.width, left.color, left.style);
+    }
     let (margin_top, margin_right, margin_bottom, margin_left) =
         resolve_margins(style, available_width);
     bx.margin = edges_from(margin_top, margin_right, margin_bottom, margin_left);
@@ -479,18 +502,12 @@ fn build_block_fresh(
             images,
             viewport_w,
         );
-        let pad_border = bx.padding.left + bx.padding.right + horizontal_border;
-        Some(if is_border_box {
-            content_w + pad_border
-        } else {
-            content_w + pad_border
-        })
+        Some(content_w)
     } else if style.width_min_content {
         // min-content: use the minimum (longest unbreakable word).
         let content_w =
             super::intrinsic_min_width(dom, styles, pseudo, node_id, images, viewport_w);
-        let pad_border = bx.padding.left + bx.padding.right + horizontal_border;
-        Some(content_w + pad_border)
+        Some(content_w)
     } else if style.width_fit_content {
         // fit-content: min(max-content, max(min-content, available)).
         let max_w = super::intrinsic_width(
@@ -504,8 +521,7 @@ fn build_block_fresh(
         );
         let min_w = super::intrinsic_min_width(dom, styles, pseudo, node_id, images, viewport_w);
         let avail = available_width - bx.margin.left - bx.margin.right;
-        let pad_border = bx.padding.left + bx.padding.right + horizontal_border;
-        Some(max_w.min(avail - pad_border).max(min_w) + pad_border)
+        Some(max_w.min(avail).max(min_w))
     } else {
         None
     };
@@ -1405,9 +1421,9 @@ fn build_block_fresh(
             && forced_outer_height.is_none();
         if !super::establishes_block_formatting_context(style)
             && height_is_auto
-            && bx.border_width == 0
+            && cell_borders.is_none()
             && bx.padding.bottom == 0
-            && style.border_bottom.width == 0
+            && bx.border_bottom_width == 0
         {
             if let Some(last_child) = bx.children.iter().rev().find(|c| !c.is_out_of_flow) {
                 let last_margin = last_child.margin.bottom.max(0);
@@ -1444,6 +1460,10 @@ fn build_block_fresh(
 
     if let Some(h) = forced_outer_height {
         bx.height = h.max(0);
+    } else if cell_borders.is_some() {
+        // The height of a cell is a minimum.
+        let h = explicit_h.map_or(0, |h| if is_border_box { h } else { h + vertical_non_content });
+        bx.height = h.max(content_h + bx.padding.bottom + bx.border_bottom_width);
     } else if let Some(h) = explicit_h {
         if is_border_box {
             bx.height = h;
@@ -1462,7 +1482,7 @@ fn build_block_fresh(
     } else {
         // content_h from layout_children already includes border_width (top) + padding.top.
         // Add padding.bottom + border_width (bottom) to get the full outer height.
-        bx.height = content_h + bx.padding.bottom + bx.border_width;
+        bx.height = content_h + bx.padding.bottom + bx.border_bottom_width;
     }
 
     // Apply min-height / max-height.
@@ -1515,6 +1535,12 @@ fn build_block_fresh(
     }
     clamp_auto_width_children_to_parent_content(&mut bx, styles);
 
+    finish_position(&mut bx, style, available_width, parent_height);
+    bx
+}
+
+/// Offsets and transforms, which leave the layout of the surroundings alone.
+pub(super) fn finish_position(bx: &mut LayoutBox, style: &ComputedStyle, available_width: i32, parent_height: i32) {
     // Apply position:relative offset (does not affect child layout).
     if style.position == Position::Relative {
         let top = resolve_inset(style.top, style.top_calc, parent_height, parent_height > 0);
@@ -1541,14 +1567,13 @@ fn build_block_fresh(
     }
 
     // Apply CSS transform: translate offsets.
-    apply_transform_translation(&mut bx, style);
+    apply_transform_translation(bx, style);
 
     // Apply CSS transform: scale.
     bx.transform_tx_pct = style.transform_tx_pct;
     bx.transform_ty_pct = style.transform_ty_pct;
     bx.transform_sx = style.transform_sx;
     bx.transform_sy = style.transform_sy;
-    bx
 }
 
 pub(super) fn append_out_of_flow_children(
@@ -1574,13 +1599,13 @@ pub(super) fn append_out_of_flow_children(
 
         // Absolute descendants are positioned relative to the parent's
         // padding box, whose origin is directly after the border.
-        let content_x = parent.border_width;
-        let content_y = parent.border_width;
+        let content_x = parent.border_left_width;
+        let content_y = parent.border_top_width;
         let content_w =
-            (parent.width - parent.padding.left - parent.padding.right - parent.border_width * 2)
+            (parent.width - parent.padding.left - parent.padding.right - parent.border_left_width - parent.border_right_width)
                 .max(0);
         let content_h =
-            (parent.height - parent.padding.top - parent.padding.bottom - parent.border_width * 2)
+            (parent.height - parent.padding.top - parent.padding.bottom - parent.border_top_width - parent.border_bottom_width)
                 .max(0);
 
         // An absolutely positioned flex group anchored on only one
@@ -1706,7 +1731,7 @@ fn apply_block_align_content(bx: &mut LayoutBox, style: &ComputedStyle, vertical
         return;
     }
     let group_h = (group_bottom - group_top).max(0);
-    let content_top = bx.border_width + bx.padding.top;
+    let content_top = bx.border_top_width + bx.padding.top;
     let content_h = (bx.height - bx.padding.top - bx.padding.bottom - vertical_border).max(0);
     let free = content_h - group_h;
     let unsafe_align = !matches!(style.overflow_y, OverflowVal::Visible);
@@ -1820,7 +1845,8 @@ pub(super) fn build_pseudo_element_box(
                 super::apply_transform_rotation(&mut ib, ps);
                 ib.transform_sx = ps.transform_sx;
                 ib.transform_sy = ps.transform_sy;
-                ib.visibility_hidden = ps.transform_sx == 0 || ps.transform_sy == 0;
+                ib.visibility_hidden = ps.visibility != Visibility::Visible
+                    || ps.transform_sx == 0 || ps.transform_sy == 0;
             }
             return Some(ib);
         }
@@ -1833,7 +1859,8 @@ pub(super) fn build_pseudo_element_box(
     if is_block {
         // Build a block-level pseudo-element box.
         let mut pb = LayoutBox::new(None, BoxType::Block);
-        pb.visibility_hidden = ps.transform_sx == 0 || ps.transform_sy == 0;
+        pb.visibility_hidden = ps.visibility != Visibility::Visible;
+        (pb.transform_sx, pb.transform_sy) = (ps.transform_sx, ps.transform_sy);
         pb.color = ps.color;
         pb.bg_color = if ps.background_color_is_current {
             ps.color
@@ -1949,6 +1976,7 @@ pub(super) fn build_pseudo_element_box(
                 .and_then(|family| crate::lookup_web_font_variant(family, ps.font_weight.0, italic))
                 .unwrap_or(0);
             tb.bg_color = 0;
+            tb.visibility_hidden = pb.visibility_hidden;
             tb.text_decoration = ps.text_decoration;
             tb.x = pb.padding.left + pb.border_left_width;
             tb.y = pb.padding.top + pb.border_top_width;
@@ -2003,6 +2031,7 @@ pub(super) fn build_pseudo_element_box(
             .and_then(|family| crate::lookup_web_font_variant(family, ps.font_weight.0, italic))
             .unwrap_or(0);
         tb.bg_color = ps.background_color;
+        tb.visibility_hidden = ps.visibility != Visibility::Visible;
         tb.text_decoration = ps.text_decoration;
         tb.letter_spacing = ps.letter_spacing;
         Some(tb)

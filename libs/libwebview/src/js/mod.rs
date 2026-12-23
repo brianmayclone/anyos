@@ -1815,6 +1815,7 @@ pub(super) struct Geometry {
     rects: Vec<Option<[i32; 4]>>,
     fixed: Vec<bool>,
     displays: Vec<crate::style::Display>,
+    table_parts: Vec<crate::style::TablePart>,
     controls: Vec<computed::QueryStyle>,
     /// CSS pixel dimensions of unboxed nodes (e.g. behind display:none).
     /// These are computed values, never bounds for offset* or hit testing.
@@ -1960,6 +1961,8 @@ impl JsRuntime {
         self.intersections.borrow_mut().invalidate();
         let snapshot = Arc::make_mut(&mut self.geometry);
         snapshot.displays.clear();
+        snapshot.table_parts.clear();
+        snapshot.table_parts.extend(styles.iter().map(|style| style.table_part));
         snapshot.displays.extend(styles.iter().map(|style| style.display));
         snapshot.controls.clear();
         snapshot.controls.extend(styles.iter().map(computed::QueryStyle::new));

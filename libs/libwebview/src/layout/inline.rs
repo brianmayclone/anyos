@@ -85,6 +85,7 @@ fn push_generated_fragment(
     text.width = width;
     text.custom_font_id = font;
     text.bg_color = ps.background_color;
+    text.visibility_hidden = ps.visibility != Visibility::Visible;
     text.text_decoration = ps.text_decoration;
     text.letter_spacing = ps.letter_spacing;
     out.push(InlineFragment {
@@ -241,6 +242,7 @@ fn hash_text_measure_key(text: &str) -> u64 {
 }
 
 fn apply_inline_control_style(bx: &mut LayoutBox, style: Option<&ComputedStyle>) {
+    bx.visibility_hidden = style.is_some_and(|style| style.visibility != Visibility::Visible);
     let Some(style) = style else {
         return;
     };

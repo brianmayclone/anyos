@@ -88,12 +88,11 @@ impl DisplayList {
                 }
             }
             BorderStyleVal::Inset => {
-                let dark = darken_color(color, 80);
+                let dark = darken_color(color, 40);
                 self.push(x, y, w, h, DrawKind::Rect { color: dark });
             }
             BorderStyleVal::Outset => {
-                let light = lighten_color(color, 80);
-                self.push(x, y, w, h, DrawKind::Rect { color: light });
+                self.push(x, y, w, h, DrawKind::Rect { color });
             }
             BorderStyleVal::None | BorderStyleVal::Hidden => {}
             _ => {

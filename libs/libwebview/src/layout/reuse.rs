@@ -23,6 +23,7 @@ pub(super) struct Input {
     pub forced_outer_width: Option<i32>,
     pub forced_outer_height: Option<i32>,
     pub ordinal: Option<u32>,
+    pub cell_borders: Option<[crate::style::BorderSide; 4]>,
 }
 
 /// Smaller subtrees are built faster than they are compared and stored.

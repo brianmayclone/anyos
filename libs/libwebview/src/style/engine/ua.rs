@@ -75,15 +75,37 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
         Tag::Input | Tag::Select | Tag::Textarea => {
             s.display = Display::InlineBlock;
         }
-        Tag::Table => {}
+        Tag::Table => {
+            s.table_part = TablePart::Table;
+            s.box_sizing = BoxSizing::BorderBox;
+            (s.border_spacing_x, s.border_spacing_y) = (2, 2);
+        }
+        Tag::Thead | Tag::Tbody | Tag::Tfoot => {
+            s.display = Display::TableRow;
+            s.vertical_align = VerticalAlign::Middle;
+            s.table_part = match tag {
+                Tag::Thead => TablePart::HeaderGroup,
+                Tag::Tbody => TablePart::RowGroup,
+                _ => TablePart::FooterGroup,
+            };
+        }
+        Tag::Col | Tag::Colgroup => {
+            s.display = Display::None;
+            s.table_part = if tag == Tag::Col { TablePart::Column } else { TablePart::ColumnGroup };
+        }
         Tag::Tr => {
             s.display = Display::TableRow;
+            s.table_part = TablePart::Row;
+            s.vertical_align = VerticalAlign::FromRow;
         }
-        Tag::Td => {
+        Tag::Td | Tag::Th => {
             s.display = Display::TableCell;
-        }
-        Tag::Th => {
-            s.display = Display::TableCell;
+            s.table_part = TablePart::Cell;
+            s.vertical_align = VerticalAlign::FromRow;
+            (s.padding_top, s.padding_right, s.padding_bottom, s.padding_left) = (1, 1, 1, 1);
+            if tag == Tag::Td {
+                return (s, flags);
+            }
             s.font_weight = FontWeight::BOLD;
             flags |= SET_FONT_WEIGHT;
         }
@@ -165,11 +187,8 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
         }
         // Sectioning
         Tag::Aside | Tag::Hgroup | Tag::Address => {}
-        // Table extensions
-        Tag::Tfoot => {
-            s.display = Display::TableRow;
-        }
         Tag::Caption => {
+            s.table_part = TablePart::Caption;
             s.text_align = TextAlignVal::Center;
             flags |= SET_TEXT_ALIGN;
         }

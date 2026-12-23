@@ -114,8 +114,22 @@ pub fn apply_declaration(
                 if let Some(parent) = parent_style {
                     style.display = parent.display;
                     style.legacy_box = parent.legacy_box;
+                    style.table_part = parent.table_part;
                 }
             } else if let CssValue::Keyword(ref kw) = decl.value {
+                let part = match kw.as_str() {
+                    "table" | "inline-table" => TablePart::Table,
+                    "table-caption" => TablePart::Caption,
+                    "table-column-group" => TablePart::ColumnGroup,
+                    "table-column" => TablePart::Column,
+                    "table-header-group" => TablePart::HeaderGroup,
+                    "table-row-group" => TablePart::RowGroup,
+                    "table-footer-group" => TablePart::FooterGroup,
+                    "table-row" => TablePart::Row,
+                    "table-cell" => TablePart::Cell,
+                    _ => TablePart::None,
+                };
+                let before = style.display;
                 style.display = match kw.as_str() {
                     "block" => Display::Block,
                     "-webkit-box" => Display::Block,
@@ -125,7 +139,9 @@ pub fn apply_declaration(
                     "list-item" => Display::ListItem,
                     "table" => Display::Block,
                     "inline-table" => Display::InlineBlock,
-                    "table-row" => Display::TableRow,
+                    "table-caption" => Display::Block,
+                    "table-row" | "table-row-group" | "table-header-group" | "table-footer-group" => Display::TableRow,
+                    "table-column" | "table-column-group" => Display::None,
                     "table-cell" => Display::TableCell,
                     "flex" => Display::Flex,
                     "inline-flex" => Display::InlineFlex,
@@ -136,9 +152,14 @@ pub fn apply_declaration(
                     "contents" => Display::Contents,
                     _ => style.display,
                 };
+                // Unknown keywords leave the declaration without effect.
+                if part != TablePart::None || style.display != before || kw == "block" || kw == "inline-block" {
+                    style.table_part = part;
+                }
             }
             if matches!(decl.value, CssValue::None) {
                 style.display = Display::None;
+                style.table_part = TablePart::None;
             }
         }
         Property::Color => match decl.value {
@@ -263,6 +284,7 @@ pub fn apply_declaration(
         }
         Property::TextAlign => {
             if let CssValue::Keyword(ref kw) = decl.value {
+                style.text_align_set = kw != "start";
                 style.text_align = match kw.as_str() {
                     "center" => TextAlignVal::Center,
                     "right" => TextAlignVal::Right,
@@ -286,6 +308,7 @@ pub fn apply_declaration(
             } else if matches!(decl.value, CssValue::Inherit) {
                 if let Some(parent) = parent_style {
                     style.text_align = parent.text_align;
+                    style.text_align_set = parent.text_align_set;
                 }
             }
         }

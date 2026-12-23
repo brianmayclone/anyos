@@ -27,7 +27,7 @@ impl Renderer {
         submit_cb: Option<ui::Callback>,
         submit_cb_ud: u64,
     ) {
-        if self.headless || bx.visibility_hidden {
+        if self.headless || bx.subtree_hidden {
             return;
         }
 
@@ -38,7 +38,7 @@ impl Renderer {
             (offset_x + bx.x, offset_y + bx.y)
         };
 
-        if let Some(kind) = bx.form_field {
+        if let Some(kind) = bx.form_field.filter(|_| !bx.visibility_hidden) {
             self.emit_form_control(kind, bx, transparent, abs_x, abs_y, parent, submit_cb, submit_cb_ud);
         }
 
@@ -60,7 +60,7 @@ impl Renderer {
         visible_y_start: i32,
         visible_y_end: i32,
     ) {
-        if self.headless || bx.visibility_hidden {
+        if self.headless || bx.subtree_hidden {
             return;
         }
 
@@ -83,7 +83,7 @@ impl Renderer {
             abs_y < visible_y_end && abs_y + bx.height.max(1) > visible_y_start;
 
         if overlaps_visible_band {
-            if let Some(kind) = bx.form_field {
+            if let Some(kind) = bx.form_field.filter(|_| !bx.visibility_hidden) {
                 self.emit_form_control(kind, bx, transparent, abs_x, abs_y, parent, submit_cb, submit_cb_ud);
             }
         }

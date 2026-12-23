@@ -312,6 +312,11 @@ fn resolve_styles_prepared_impl(
             }
             if set_flags & SET_TEXT_ALIGN == 0 {
                 style.text_align = parent.text_align;
+                style.text_align_set = parent.text_align_set;
+                if dom.tag(id) == Some(Tag::Th) && !parent.text_align_set {
+                    style.text_align = TextAlignVal::Center;
+                    set_flags |= SET_TEXT_ALIGN;
+                }
             }
             if set_flags & SET_WHITE_SPACE == 0 {
                 style.white_space = parent.white_space;
@@ -333,6 +338,10 @@ fn resolve_styles_prepared_impl(
             }
             style.text_indent = parent.text_indent;
             style.tab_size = parent.tab_size;
+            if dom.tag(id) != Some(Tag::Table) {
+                style.border_collapse = parent.border_collapse;
+                (style.border_spacing_x, style.border_spacing_y) = (parent.border_spacing_x, parent.border_spacing_y);
+            }
             style.text_shadows.clone_from(&parent.text_shadows);
         }
 
@@ -392,6 +401,10 @@ fn resolve_styles_prepared_impl(
             // article, aside, hgroup, address, center, p, h1-h6, blockquote,
             // figure, figcaption, details, summary, dialog, search.
             // Maps to text-align (HTML spec §15.3.3).
+            apply_table_attributes(&mut style, dom, id, *tag);
+            if matches!(tag, Tag::Td | Tag::Th) && dom.attr(id, "nowrap").is_some() {
+                set_flags |= SET_WHITE_SPACE;
+            }
             let supports_align = matches!(
                 tag,
                 Tag::Div
@@ -439,6 +452,7 @@ fn resolve_styles_prepared_impl(
                         };
                         if let Some(ta) = align {
                             style.text_align = ta;
+                            style.text_align_set = true;
                             set_flags |= SET_TEXT_ALIGN;
                         }
                         break;
@@ -961,6 +975,89 @@ struct SharedRule {
     after: ComputedStyle,
     custom: Vec<(String, String)>,
     set_flags: u32,
+}
+
+/// Presentational hints of table elements,
+/// https://html.spec.whatwg.org/#tables-2
+fn apply_table_attributes(style: &mut ComputedStyle, dom: &Dom, id: NodeId, tag: Tag) {
+    let cell = matches!(tag, Tag::Td | Tag::Th);
+    let row = matches!(tag, Tag::Tr | Tag::Thead | Tag::Tbody | Tag::Tfoot);
+    if !cell && !row && !matches!(tag, Tag::Table | Tag::Col | Tag::Colgroup) {
+        return;
+    }
+    let number = |node: NodeId, name: &str| -> Option<i32> {
+        let text = dom.attr(node, name)?.trim();
+        let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+        text[..digits].parse().ok().filter(|&value| value < 1 << 20)
+    };
+    let percent = |name: &str| dom.attr(id, name).is_some_and(|text| text.trim().ends_with('%'));
+    if let Some(width) = number(id, "width").filter(|&width| width > 0 && !row) {
+        if percent("width") {
+            style.width_pct = Some(width * 100);
+        } else {
+            style.width = Some(width);
+        }
+    }
+    if let Some(height) = number(id, "height").filter(|&height| height > 0) {
+        if percent("height") {
+            style.height_pct = Some(height * 100);
+        } else {
+            style.height = Some(height);
+        }
+    }
+    if let Some(color) = dom.attr(id, "bgcolor").and_then(crate::css::legacy_color) {
+        style.background_color = color;
+        style.background_color_specified = true;
+    }
+    match dom.attr(id, "valign").map(str::trim) {
+        Some(value) if value.eq_ignore_ascii_case("top") => style.vertical_align = VerticalAlign::Top,
+        Some(value) if value.eq_ignore_ascii_case("middle") => style.vertical_align = VerticalAlign::Middle,
+        Some(value) if value.eq_ignore_ascii_case("bottom") => style.vertical_align = VerticalAlign::Bottom,
+        Some(value) if value.eq_ignore_ascii_case("baseline") => style.vertical_align = VerticalAlign::Baseline,
+        _ => {}
+    }
+    let line = |width, line_style| BorderSide { width, style: line_style, color: 0xFF808080 };
+    let mut frame = None;
+    if tag == Tag::Table {
+        if let Some(spacing) = number(id, "cellspacing") {
+            (style.border_spacing_x, style.border_spacing_y) = (spacing, spacing);
+        }
+        // Without a number the attribute means one pixel.
+        if let Some(border) = dom.attr(id, "border") {
+            let width = if border.trim().is_empty() { 1 } else { number(id, "border").unwrap_or(1) };
+            frame = (width > 0).then(|| line(width, BorderStyleVal::Outset));
+        }
+        match dom.attr(id, "align").map(str::trim) {
+            Some(value) if value.eq_ignore_ascii_case("center") =>
+                (style.margin_left_auto, style.margin_right_auto) = (true, true),
+            Some(value) if value.eq_ignore_ascii_case("left") => style.float = FloatVal::Left,
+            Some(value) if value.eq_ignore_ascii_case("right") => style.float = FloatVal::Right,
+            _ => {}
+        }
+    }
+    if cell {
+        if dom.attr(id, "nowrap").is_some() {
+            style.white_space = WhiteSpace::Nowrap;
+        }
+        let mut above = dom.nodes[id].parent;
+        for _ in 0..3 {
+            above = above.filter(|&node| dom.tag(node) != Some(Tag::Table)).and_then(|node| dom.nodes[node].parent).or(above);
+        }
+        if let Some(table) = above.filter(|&node| dom.tag(node) == Some(Tag::Table)) {
+            if let Some(padding) = number(table, "cellpadding") {
+                (style.padding_top, style.padding_right) = (padding, padding);
+                (style.padding_bottom, style.padding_left) = (padding, padding);
+            }
+            if dom.attr(table, "border").is_some() && number(table, "border") != Some(0) {
+                frame = Some(line(1, BorderStyleVal::Inset));
+            }
+        }
+    }
+    if let Some(side) = frame {
+        (style.border_width, style.border_color) = (side.width, side.color);
+        (style.border_top, style.border_right) = (side, side);
+        (style.border_bottom, style.border_left) = (side, side);
+    }
 }
 
 /// The nearest ancestor that defines custom properties. All of its
