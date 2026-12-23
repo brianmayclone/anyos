@@ -1113,6 +1113,23 @@ API void *FreeSid(void *);
 API int DuplicateToken(u32, u32, u32 *);
 API u32 CreateEventExW(void *, const uint16_t *, u32, u32);
 API int SetEvent(u32);
+
+// A single-threaded apartment waits for events and consumes each one once.
+static int test_com_wait(void) {
+    u32 ole = LoadLibraryExA("ole32.dll", 0, 0x800), index, events[2];
+    u32 (__stdcall *init)(void *, u32) = GetProcAddress(ole, "CoInitializeEx");
+    void (__stdcall *uninit)(void) = GetProcAddress(ole, "CoUninitialize");
+    u32 (__stdcall *wait)(u32, u32, u32, const u32 *, u32 *) = GetProcAddress(ole, "CoWaitForMultipleHandles");
+    for (unsigned i = 0; i < 2; i++)
+        if (!(events[i] = CreateEventExW(0, 0, 0, 0x100002))) return 0;
+    if (!init || !uninit || !wait || init(0, 2) > 1) return 0;
+    int ok = wait(32, 0, 2, events, &index) == 0x80070057 && wait(0, 0, 0, events, &index) == 0x80010120 &&
+             wait(0, 5, 2, events, &index) == 0x80010115 && SetEvent(events[1]) &&
+             !wait(0, 100, 2, events, &index) && index == 1 && wait(2, 0, 2, events, &index) == 0x80010115 &&
+             SetEvent(events[0]) && SetEvent(events[1]) && !wait(1, 100, 2, events, &index) && !index;
+    uninit();
+    return ok && CloseHandle(events[0]) && CloseHandle(events[1]);
+}
 API int ResetEvent(u32);
 #include "windows_timer_queue.h"
 API u32 WaitForMultipleObjects(u32, u32 *, int, u32);
@@ -2226,6 +2243,8 @@ int mainCRTStartup(void) {
         return 19;
     if (!test_shell_launch())
         return 159;
+    if (!test_com_wait())
+        return 158;
     u32 si[17], pi[4], status = 0;
     for (unsigned i = 0; i < 17; i++)
         si[i] = 0;

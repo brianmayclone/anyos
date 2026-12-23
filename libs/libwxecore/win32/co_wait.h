@@ -2,8 +2,13 @@
 // COM waits use the regular dispatcher so auto-reset objects are consumed
 // exactly once. An STA must also service synchronous calls while it waits.
 extern u32 wxe_com_ro_settings(void);
-extern u32 CoGetApartmentType(int *, int *);
+extern u32 __stdcall CoGetApartmentType(int *, int *);
+#ifdef _M_IX86
+u32 __stdcall GetLastError(void);
+intptr_t __stdcall DispatchMessageW(const WinMessage *);
+#else
 DISPATCH_IMPORT u32 GetLastError(void);
+#endif
 
 u32 WIN(CoWaitForMultipleHandles, 20)
     CoWaitForMultipleHandles(u32 flags, u32 ms, u32 n, const uintptr_t *handles, u32 *index) {

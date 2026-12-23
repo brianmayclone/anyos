@@ -2399,9 +2399,7 @@ u32 WIN(GetGuiResources, 8) GetGuiResources(uintptr_t process, u32 flags) {
 }
 #endif
 
-#ifdef _M_X64
 #include "co_wait.h"
-#endif
 #ifdef _M_X64
 #include "focus64.h"
 #include "window_info64.h"
