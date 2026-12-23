@@ -9,6 +9,7 @@
 use anyos_std::{env, format, fs, println, process, String, Vec};
 
 mod desktop;
+mod dock;
 mod install;
 mod window;
 
@@ -93,7 +94,7 @@ fn run(words: &[&str]) -> u32 {
         println!("mxe: cannot start {}", words[0]);
         return 126;
     }
-    desktop::serve(tid, listener)
+    desktop::serve(tid, words[0], listener)
 }
 
 /// For `Launch` inside a bundle: the bundle and the files to open. The loader

@@ -109,6 +109,11 @@ pub fn announced(a: &mut DockApp, event: [u32; 5]) {
         return;
     }
     let Some(found) = picture(&path, &args) else { return };
+    let records = crate::events::processes().unwrap_or_default();
+    // A runtime names its application as well, after the start from the desktop.
+    if a.looks.iter().any(|l| l.bin_path == found.bin_path && identity::descends(&records, tid, l.tid)) {
+        return;
+    }
     let load = |size| {
         found.data.as_ref().and_then(|d| icon_from(d, size)).or_else(|| load_ico_icon(&found.path, size))
     };
@@ -123,7 +128,6 @@ pub fn announced(a: &mut DockApp, event: [u32; 5]) {
         icon: icon.clone(), icon_hires: icon_hires.clone(),
     });
     // The window can be faster than this message.
-    let records = crate::events::processes().unwrap_or_default();
     if a.items.iter().flat_map(DockItem::owners).any(|t| identity::descends(&records, t, tid)) {
         return;
     }

@@ -34,6 +34,8 @@ Finder, desktop, Dock, launcher, Quick Search, App Store or the `open` command.
 
 - Pinned programs hop in their own place. Others get an icon at the end.
 - A Windows program shows the icon and name stored in its file from the start.
+- A macOS program shows the icon and name of its application, also if it was
+  started in the Terminal or is not installed with MXE.
 - If the program ends or crashes, its icon disappears at once. Pinned icons stay
   and lose their dot.
 - To cancel a start that hangs, right-click the icon and choose **Quit**.

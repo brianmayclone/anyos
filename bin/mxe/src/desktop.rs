@@ -828,10 +828,11 @@ pub fn listen() -> Option<(LxeStream, String)> {
 }
 
 /// Serve the program until it ends. Returns its status.
-pub fn serve(tid: u32, listener: Option<LxeStream>) -> u32 {
+pub fn serve(tid: u32, program: &str, listener: Option<LxeStream>) -> u32 {
     let Some(listener) = listener else { return process::waitpid(tid) };
     let mut last = sys::uptime_ms();
     let mut connected = false;
+    let mut _shown = None;
     loop {
         let status = process::try_waitpid(tid);
         if status != process::STILL_RUNNING {
@@ -844,6 +845,7 @@ pub fn serve(tid: u32, listener: Option<LxeStream>) -> u32 {
                     return process::waitpid(tid);
                 }
                 connected = true;
+                _shown = crate::dock::announce(program);
                 continue;
             }
             // Most command line programs end soon, the others can wait a little.
