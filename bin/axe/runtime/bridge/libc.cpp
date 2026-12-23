@@ -244,12 +244,12 @@ int protect(u64 at, size_t size, int protection) {
 }
 
 int unmap(u64 at, size_t size) {
-  const int r = munmap(p<void>(at), size);
-  if (r == 0) {
+  // First, because another thread may get the same place at once.
+  if (at % 4096 == 0 && size && at + size > at) {
     set_guest_code(at, size, false);
     discard_code(at, size);
   }
-  return r;
+  return munmap(p<void>(at), size);
 }
 
 // Signals

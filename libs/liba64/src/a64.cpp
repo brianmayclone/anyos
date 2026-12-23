@@ -212,9 +212,28 @@ void a64_discard(a64_cpu* cpu, uint64_t address, size_t length) {
     }
 }
 
-a64_cache* a64_cache_create(void) { return new (std::nothrow) a64_cache; }
+// A thread may be adding a block while another one forks. The child has only the
+// thread that forked, nobody would ever release the lock there.
+static std::atomic<a64_cache*> process_cache;
 
-void a64_cache_destroy(a64_cache* cache) { delete cache; }
+a64_cache* a64_cache_create(void) {
+    auto* cache = new (std::nothrow) a64_cache;
+    a64_cache* none = nullptr;
+    if (cache && process_cache.compare_exchange_strong(none, cache)) {
+        static const int guard = pthread_atfork(
+            [] { if (auto* c = process_cache.load()) c->lock.lock(); },
+            [] { if (auto* c = process_cache.load()) c->lock.unlock(); },
+            [] { if (auto* c = process_cache.load()) c->lock.unlock(); });
+        (void)guard;
+    }
+    return cache;
+}
+
+void a64_cache_destroy(a64_cache* cache) {
+    a64_cache* mine = cache;
+    process_cache.compare_exchange_strong(mine, nullptr);
+    delete cache;
+}
 
 int a64_cache_open(a64_cache* cache, int fd, uint64_t owner) try { return cache->open(fd, owner); } catch (...) { return 0; }
 

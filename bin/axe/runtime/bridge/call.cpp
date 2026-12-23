@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <cstring>
 #include <mutex>
+#include <new>
 #include <pthread.h>
 #include <shared_mutex>
 #include <signal.h>
@@ -241,7 +242,11 @@ void run_thread_exit(Thread& t) {
 
 Thread& start_thread_state(char* stack, size_t size) {
   static std::once_flag once;
-  std::call_once(once, [] { pthread_key_create(&thread_key, end_thread); });
+  std::call_once(once, [] {
+    pthread_key_create(&thread_key, end_thread);
+    pthread_atfork([] { special_lock.lock(); hold_for_fork(); }, [] { release_after_fork(false, current); special_lock.unlock(); },
+                   [] { release_after_fork(true, current); new (&special_lock) std::shared_mutex; });
+  });
   auto* t = new Thread;
   t->own_stack = !stack;
   t->stack_size = stack ? size : kStack;

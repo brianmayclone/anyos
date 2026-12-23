@@ -94,6 +94,8 @@ void set_guest_code(u64 start, size_t length, bool executable);
 void discard_code(u64 start, size_t length);
 void add_thread(Thread* t);
 void remove_thread(Thread* t);
+void hold_for_fork();
+void release_after_fork(bool child, Thread* only);  // only: what is left in the child
 void* tls_block(Thread& t, size_t module);
 extern const u64 guest_return;  // where guest functions return to
 

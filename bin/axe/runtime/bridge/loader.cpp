@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <set>
 #include <shared_mutex>
 #include <string_view>
@@ -598,6 +599,24 @@ void add_thread(Thread* t) {
 void remove_thread(Thread* t) {
   std::lock_guard guard(thread_lock);
   threads.erase(t);
+}
+
+// Another thread may be translating while one forks. The child has only the
+// thread that forked: nobody would release the locks of the others there.
+void hold_for_fork() {
+  code_lock.lock();
+  thread_lock.lock();
+}
+
+void release_after_fork(bool child, Thread* only) {
+  if (child) {
+    std::erase_if(threads, [&](Thread* t) { return t != only; });
+    // Only the thread that locked it can unlock it, and that one has a new number.
+    new (&code_lock) std::shared_mutex;
+  } else {
+    code_lock.unlock();
+  }
+  thread_lock.unlock();
 }
 
 void* tls_block(Thread& t, size_t module) {

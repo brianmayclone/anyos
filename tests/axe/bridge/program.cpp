@@ -1,9 +1,12 @@
 // An ARM64 program that starts itself in every way an app might use.
+#include <atomic>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <spawn.h>
 #include <string>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -14,6 +17,46 @@ __attribute__((constructor)) static void construct() { constructed = true; }
 static bool ended(pid_t pid, int wanted) {
   int status = 0;
   return waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == wanted;
+}
+
+// Code that no thread has run before.
+static int fresh_code(int value) {
+  auto* page = static_cast<unsigned*>(mmap(nullptr, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+  if (page == MAP_FAILED) return -1;
+  page[0] = 0x52800000u | (value & 0xffff) << 5;  // mov w0, value
+  page[1] = 0xd65f03c0;  // ret
+  __builtin___clear_cache(reinterpret_cast<char*>(page), reinterpret_cast<char*>(page + 2));
+  const int result = reinterpret_cast<int (*)()>(page)();
+  munmap(page, 4096);
+  return result;
+}
+
+// Forks while other threads need translations all the time.
+static bool fork_while_translating() {
+  // The C++ library of this program sets itself up with the first thread. A child
+  // born meanwhile would wait forever, on every system.
+  std::thread([] {}).join();
+  std::atomic<bool> done{false};
+  std::thread busy[3];
+  for (auto& t : busy) t = std::thread([&] { for (int i = 0; !done; i++) fresh_code(i); });
+  int good = 0;
+  for (int i = 0; i < 400; i++) {
+    fflush(stdout);
+    const pid_t pid = fork();
+    if (!pid) {
+      alarm(5);
+      bool right = true;
+      for (int k = 0; k < 5; k++) right &= fresh_code(k + 7) == k + 7;
+      std::thread([&] { right &= fresh_code(3) == 3; }).join();
+      _exit(right ? 42 : 1);
+    }
+    good += ended(pid, 42);
+    if (good != i + 1) break;
+  }
+  done = true;
+  for (auto& t : busy) t.join();
+  printf("fork while translating: %s\n", good == 400 ? "ok" : "FAILED");
+  return good == 400;
 }
 
 int main(int argc, char** argv) {
@@ -47,6 +90,7 @@ int main(int argc, char** argv) {
   check("execvp", [&](char** a) { return forked([&] { execvp(name, a); }); });
   check("posix_spawn", [&](char** a) { pid_t p = -1; posix_spawn(&p, self, nullptr, nullptr, a, environ); return p; });
   check("posix_spawnp", [&](char** a) { pid_t p = -1; posix_spawnp(&p, name, nullptr, nullptr, a, environ); return p; });
+  failed += !fork_while_translating();
   int sum = 0;
   std::thread([&] { sum = argc; }).join();
   puts(failed || sum != argc || !constructed ? "FAILED" : "all ok");

@@ -515,7 +515,8 @@ measures both directions of a call.
 
 `bridge/program.cpp` is an ARM64 program. `axe-arm64 PROGRAM PROGRAM PROGRAM`, with
 `libaxe.so` preloaded, starts it, and it starts itself through `execve`, `execv`, `execvp`,
-`posix_spawn` and `posix_spawnp`. It ends with `all ok`.
+`posix_spawn` and `posix_spawnp`. Then it forks 400 times while three threads create
+and run new code at places in memory that change hands. It ends with `all ok`.
 
 ## Isolated processes
 
