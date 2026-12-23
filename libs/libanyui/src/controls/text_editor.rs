@@ -1584,6 +1584,12 @@ impl Control for TextEditor {
             self.delete_selection();
             let line = &mut self.lines[self.cursor_row];
             let mut next = line[..indentation(line).min(self.cursor_col)].to_vec();
+            // The content of a block stands further in than the line that opens it.
+            let before = line[..self.cursor_col].trim_ascii_end();
+            if matches!(before.last(), Some(b'{' | b'[' | b'(')) {
+                let tab = next.first() == Some(&b'\t');
+                next.extend_from_slice(if tab { b"\t" } else { b"    " });
+            }
             self.cursor_col = {
                 let rest = line.split_off(self.cursor_col);
                 let col = next.len();

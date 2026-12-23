@@ -790,13 +790,6 @@ pub fn run_once() -> u32 {
                     st.pressed_button = button;
                     st.press_mouse_x = mx;
                     st.press_mouse_y = my;
-                    crate::log!(
-                        "[dnd] MOUSE_DOWN hit={} button={} mx={} my={}",
-                        hit_id.unwrap_or(0),
-                        button,
-                        mx,
-                        my
-                    );
 
                     if let Some(target_id) = hit_id {
                         if let Some(idx) = control::find_idx(&st.controls, target_id) {
@@ -3172,7 +3165,6 @@ fn maybe_begin_drag(
     let pressed_id = match st.pressed {
         Some(id) => id,
         None => {
-            crate::log!("[dnd] maybe_begin_drag: no pressed");
             return;
         }
     };
@@ -3181,13 +3173,6 @@ fn maybe_begin_drag(
     if !crate::dnd::drag_threshold_exceeded(dx, dy) {
         return;
     }
-    crate::log!(
-        "[dnd] threshold crossed pressed={} dx={} dy={} btn={}",
-        pressed_id,
-        dx,
-        dy,
-        st.pressed_button
-    );
     // Resolve the actual drag source: walk up from the pressed control
     // until we find a draggable ancestor. Lets a child widget (e.g. a
     // Label painted inside a draggable Card) initiate the drag on its
@@ -3195,11 +3180,9 @@ fn maybe_begin_drag(
     let source_id = match nearest_draggable(&st.controls, Some(pressed_id)) {
         Some(id) => id,
         None => {
-            crate::log!("[dnd] no draggable ancestor for pressed={}", pressed_id);
             return;
         }
     };
-    crate::log!("[dnd] starting drag source={}", source_id);
 
     st.drag = Some(crate::DragSession {
         source_id,
