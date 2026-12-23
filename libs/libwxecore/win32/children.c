@@ -831,6 +831,19 @@ static int shell_equal(const void *p, unsigned pos, int wide, const char *litera
     }
     return !unit(p, pos, wide);
 }
+// "runas" starts a program with the rights of an administrator. A process
+// that has them already starts it directly, as on Windows. Nobody can be
+// asked for them here, so any other process is refused.
+int __stdcall OpenProcessToken(uintptr_t, u32, uintptr_t *);
+int __stdcall GetTokenInformation(uintptr_t, u32, void *, u32, u32 *);
+static int elevated(void) {
+    uintptr_t token;
+    u32 state = 0, used;
+    if (!OpenProcessToken(UINTPTR_MAX, 8, &token)) return 0;
+    int ok = GetTokenInformation(token, 20, &state, sizeof state, &used); // TokenElevation
+    dispatch_close(token);
+    return ok && state;
+}
 static int shell_error(ShellInfo *info, u32 error, u32 legacy) {
     info->instance = legacy;
     SetLastError(error);
@@ -843,15 +856,19 @@ static int execute(ShellInfo *info, int wide) {
     }
     info->process = 0;
     // Direct executable launches are synchronous up to process creation.
-    // No implicit association, elevation, class activation or URL handler.
+    // No implicit association, class activation or URL handler.
     enum { KEEP_PROCESS = 0x40, CONNECT_DRIVE = 0x80, NO_ASYNC = 0x100, EXPAND_ENV = 0x200, NO_UI = 0x400, UNICODE_INFO = 0x4000,
            NO_CONSOLE = 0x8000, ASYNC_OK = 0x100000 };
     // Shares are reached by their path and need no drive letter first.
     if (info->mask & ~(KEEP_PROCESS | CONNECT_DRIVE | NO_ASYNC | NO_UI | UNICODE_INFO | NO_CONSOLE | ASYNC_OK |
                        (wide ? EXPAND_ENV : 0)))
         return shell_error(info, 50, 31);
-    if (info->verb && unit(info->verb, 0, wide) && !shell_equal(info->verb, 0, wide, "open"))
-        return shell_error(info, 1155, 31);
+    if (info->verb && unit(info->verb, 0, wide) && !shell_equal(info->verb, 0, wide, "open")) {
+        if (!shell_equal(info->verb, 0, wide, "runas"))
+            return shell_error(info, 1155, 31);
+        if (!elevated())
+            return shell_error(info, 5, 5);
+    }
     if (!info->file || !unit(info->file, 0, wide))
         return shell_error(info, 2, 2);
     const void *file = info->file, *dir = info->directory;
@@ -873,6 +890,23 @@ static int execute(ShellInfo *info, int wide) {
         n++;
     if (n == 4096)
         return shell_error(info, 206, 3);
+    // Blanks around the name and a pair of quotes are not part of it.
+    unsigned first = 0, end = n;
+    while (first < end && unit(file, first, wide) == ' ') first++;
+    while (end > first && unit(file, end - 1, wide) == ' ') end--;
+    if (end - first > 1 && unit(file, first, wide) == '"' && unit(file, end - 1, wide) == '"') first++, end--;
+    union { u16 wide[512]; char narrow[1024]; } name;
+    if (end - first != n) {
+        n = end - first;
+        if (n >= (wide ? 512u : 1024u))
+            return shell_error(info, 206, 3);
+        for (unsigned i = 0; i < n; i++)
+            if (wide) name.wide[i] = unit(file, first + i, 1);
+            else name.narrow[i] = unit(file, first + i, 0);
+        if (wide) name.wide[n] = 0;
+        else name.narrow[n] = 0;
+        file = &name;
+    }
     if (n < 4 || !shell_equal(file, n - 4, wide, ".exe"))
         return shell_error(info, 1155, 31);
     Result child;
