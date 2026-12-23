@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Builds the system libraries that macOS programs load, as Mach-O files.
+
+Usage: libraries.py LLVM_SOURCE WORK_DIRECTORY ROOT_DIRECTORY [--test SOURCE OUTPUT]
+
+The last arguments build the C++ test program against the result.
+
+Clang and ld64.lld are enough. The headers in `include` are our own, so no
+SDK is needed."""
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ARCH = "x86_64"
+TARGET = f"{ARCH}-apple-macos11"
+
+UNWIND = "libunwind.cpp UnwindLevel1.c UnwindLevel1-gcc-ext.c UnwindRegistersRestore.S UnwindRegistersSave.S".split()
+ABI = """cxa_aux_runtime cxa_default_handlers cxa_demangle cxa_exception cxa_exception_storage cxa_guard cxa_handlers
+cxa_personality cxa_vector cxa_virtual stdlib_exception stdlib_new_delete stdlib_stdexcept stdlib_typeinfo abort_message
+fallback_malloc private_typeinfo""".split()
+CXX = """algorithm any atomic barrier bind call_once charconv chrono condition_variable condition_variable_destructor
+error_category exception expected filesystem/directory_entry filesystem/directory_iterator
+filesystem/filesystem_clock filesystem/filesystem_error filesystem/int128_builtins filesystem/operations
+filesystem/path fstream functional future hash ios ios.instantiations iostream locale memory memory_resource mutex
+mutex_destructor new_handler new_helpers optional ostream print random random_shuffle regex ryu/d2fixed
+ryu/d2s ryu/f2s shared_mutex stdexcept string strstream system_error thread typeinfo valarray variant vector
+verbose_abort""".split()
+
+# What CMake would find out about the target.
+SITE = """#pragma once
+#define _LIBCPP_ABI_VERSION 1
+#define _LIBCPP_ABI_NAMESPACE __1
+#define _LIBCPP_ABI_FORCE_ITANIUM 0
+#define _LIBCPP_ABI_FORCE_MICROSOFT 0
+#define _LIBCPP_HAS_THREADS 1
+#define _LIBCPP_HAS_MONOTONIC_CLOCK 1
+#define _LIBCPP_HAS_TERMINAL 1
+#define _LIBCPP_HAS_MUSL_LIBC 0
+#define _LIBCPP_HAS_THREAD_API_PTHREAD 1
+#define _LIBCPP_HAS_THREAD_API_EXTERNAL 0
+#define _LIBCPP_HAS_THREAD_API_WIN32 0
+#define _LIBCPP_HAS_THREAD_API_C11 0
+#define _LIBCPP_HAS_VENDOR_AVAILABILITY_ANNOTATIONS 0
+#define _LIBCPP_HAS_FILESYSTEM 1
+#define _LIBCPP_HAS_RANDOM_DEVICE 1
+#define _LIBCPP_HAS_LOCALIZATION 1
+#define _LIBCPP_HAS_UNICODE 1
+#define _LIBCPP_HAS_WIDE_CHARACTERS 1
+#define _LIBCPP_HAS_TIME_ZONE_DATABASE 0
+#define _LIBCPP_INSTRUMENTED_WITH_ASAN 0
+#define _LIBCPP_PSTL_BACKEND_STD_THREAD
+#define _LIBCPP_HARDENING_MODE_DEFAULT 2
+"""
+
+
+TOOLS = {"clang": "MXE_CLANG", "ld64.lld": "MXE_LINKER", "llvm-nm": "MXE_NM"}
+
+
+def run(*command):
+    command = (os.environ.get(TOOLS[command[0]], command[0]), *command[1:])
+    done = subprocess.run([str(c) for c in command], capture_output=True, text=True)
+    if done.returncode:
+        raise RuntimeError(f"{' '.join(map(str, command))}\n{done.stdout}{done.stderr}")
+    return done.stdout
+
+
+def write(path, text):
+    """Keeps the time stamp of a file that would not change."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists() or path.read_text() != text:
+        path.write_text(text)
+
+
+class Builder:
+    def __init__(self, llvm, work, root):
+        self.llvm, self.work, self.root = llvm, work, root
+        self.pool = ThreadPoolExecutor(min(os.cpu_count() or 1, 16))
+        self.config = work / "config"
+        write(self.config / "__config_site", SITE)
+        write(self.config / "__assertion_handler", (llvm / "libcxx/vendor/llvm/default_assertion_handler.in").read_text())
+        self.common = ["-target", TARGET, "-O2", "-fPIC", "-fvisibility-inlines-hidden", "-nostdlibinc",
+                       f"-ffile-prefix-map={llvm}=llvm", f"-ffile-prefix-map={HERE}=mxe", "-DNDEBUG", "-w"]
+        self.system = ["-isystem", HERE / "include"]
+        # The C++ headers wrap those of the C library and come first.
+        self.cxx = ["-std=c++23", "-nostdinc++", "-isystem", self.config, "-isystem", llvm / "libcxx/include",
+                    "-isystem", llvm / "libcxxabi/include", *self.system]
+
+    def objects(self, name, sources, flags):
+        folder = self.work / name
+        folder.mkdir(parents=True, exist_ok=True)
+
+        def compile(source):
+            out = folder / (source.name + ".o")
+            language = flags if source.suffix == ".cpp" else [f for f in flags if f != "-std=c++23"]
+            run("clang", *self.common, *language, "-c", source, "-o", out)
+            return out
+        # All errors are worth seeing, not only the first one.
+        results = [self.pool.submit(compile, s) for s in sources]
+        errors = [str(e) for e in (r.exception() for r in results) if e]
+        if errors:
+            raise SystemExit("\n".join(errors))
+        return [r.result() for r in results]
+
+    def link(self, install_name, objects, *arguments):
+        out = self.root / install_name.lstrip("/")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        run("ld64.lld", "-dylib", "-arch", ARCH, "-platform_version", "macos", "11.0", "11.0", "-fixup_chains",
+            "-install_name", install_name, "-compatibility_version", "1.0", "-current_version", "1.0",
+            *objects, *arguments, "-o", out)
+        return out
+
+    def libsystem(self, objects, libraries=()):
+        """A stub that lists what the objects need. MXE itself has the code.
+        The unwinder is a part of libSystem too."""
+        used = set(run("llvm-nm", "-u", "-j", *objects).split())
+        own = set(run("llvm-nm", "-gU", "-j", *objects, *libraries).split())
+        own = {n for n in own if not n.startswith(("__Unwind_", "_unw_"))}
+        used = sorted(n for n in used - own - {"___dso_handle"} if n.startswith("_"))
+        stub = self.work / "libSystem.tbd"
+        stub.write_text("--- !tapi-tbd\ntbd-version: 4\n" f"targets: [ {ARCH}-macos ]\n"
+                        "install-name: '/usr/lib/libSystem.B.dylib'\nexports:\n"
+                        f"  - targets: [ {ARCH}-macos ]\n    symbols: [ " + ", ".join(f"'{n}'" for n in used) +
+                        ", dyld_stub_binder ]\n...\n")
+        return stub
+
+    def build(self):
+        llvm = self.llvm
+        unwind = self.objects("unwind", [llvm / "libunwind/src" / s for s in UNWIND],
+                              ["-std=c++23", "-fno-rtti", "-fexceptions", "-I", llvm / "libunwind/include",
+                               "-nostdinc++", "-D_LIBUNWIND_IS_NATIVE_ONLY", *self.system])
+        abi = self.objects("abi", [llvm / f"libcxxabi/src/{s}.cpp" for s in ABI],
+                           ["-D_LIBCXXABI_BUILDING_LIBRARY", "-D_LIBCPP_BUILDING_LIBRARY",
+                            "-D_LIBCPP_DISABLE_EXTERN_TEMPLATE", "-fstrict-aliasing", "-I", llvm / "libcxx/src",
+                            *self.cxx, "-I", llvm / "libunwind/include"])
+        cxx = self.objects("cxx", [llvm / f"libcxx/src/{s}.cpp" for s in CXX],
+                           ["-D_LIBCPP_BUILDING_LIBRARY", "-DLIBCXX_BUILDING_LIBCXXABI",
+                            "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES", "-I", llvm / "libcxx/src", "-I", llvm / "libc",
+                            "-DLIBC_NAMESPACE=__llvm_libc_common_utils", "-faligned-allocation", *self.cxx])
+        system = self.libsystem(unwind + abi + cxx)
+        self.link("/usr/lib/system/libunwind.dylib", unwind, system)
+        abi = self.link("/usr/lib/libc++abi.dylib", abi, system)
+        self.link("/usr/lib/libc++.1.dylib", cxx, "-reexport_library", abi, system)
+
+    def test(self, source, out):
+        flags = [*self.cxx, "-fexceptions"]
+        library, program = self.objects("test", [source / "cxx-library.cpp", source / "cxx.cpp"], flags)
+        cxx = self.root / "usr/lib/libc++.1.dylib"
+        system = self.libsystem([library, program], [cxx, self.root / "usr/lib/libc++abi.dylib"])
+        out.mkdir(parents=True, exist_ok=True)
+        common = ["-arch", ARCH, "-platform_version", "macos", "11.0", "11.0", "-syslibroot", self.root]
+        run("ld64.lld", "-dylib", *common, "-install_name", "@rpath/libcxx-test.dylib", library, cxx, system,
+            "-o", out / "libcxx-test.dylib")
+        run("ld64.lld", *common, "-rpath", "@executable_path", program, out / "libcxx-test.dylib", cxx, system,
+            "-o", out / "cxx")
+
+
+if __name__ == "__main__":
+    arguments = [Path(a).resolve() for a in sys.argv[1:] if a != "--test"]
+    if len(arguments) not in (3, 5):
+        raise SystemExit(__doc__)
+    builder = Builder(*arguments[:3])
+    builder.build()
+    if len(arguments) == 5:
+        builder.test(*arguments[3:])

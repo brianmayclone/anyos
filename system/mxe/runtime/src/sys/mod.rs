@@ -16,7 +16,6 @@ pub mod sysctl;
 pub mod time;
 pub mod tlv;
 pub mod tty;
-pub mod unwind;
 
 /// Prepares the calling thread as the main thread.
 pub fn init() {

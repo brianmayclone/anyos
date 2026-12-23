@@ -83,7 +83,11 @@ pub extern "C" fn to_upper(c: c_int) -> c_int {
 const CATEGORY: [c_int; 7] = [6, 3, 0, 4, 1, 2, 5];
 pub unsafe extern "C" fn setlocale(category: c_int, name: *const c_char) -> *mut c_char {
     match CATEGORY.get(category as usize) {
-        Some(&c) => libc::setlocale(c, name),
+        Some(&c) => {
+            let result = libc::setlocale(c, name);
+            MB_CUR_MAX = mb_cur_max_now();
+            result
+        }
         None => std::ptr::null_mut(),
     }
 }
@@ -91,4 +95,188 @@ pub unsafe extern "C" fn setlocale(category: c_int, name: *const c_char) -> *mut
 pub unsafe extern "C" fn newlocale(mask: c_int, name: *const c_char, base: *mut libc::c_void) -> *mut libc::c_void {
     let mask = super::bits(mask as u32, &[(1, 1 << 3), (2, 1), (4, 1 << 5), (8, 1 << 4), (16, 1 << 1), (32, 1 << 2)]);
     libc::newlocale(mask as c_int, name, base.cast()).cast()
+}
+
+type Locale = *mut libc::c_void;
+
+/// Selects a locale for one call. No locale stands for the C locale.
+struct Using(libc::locale_t);
+impl Using {
+    unsafe fn new(locale: Locale) -> Using {
+        static C: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        let locale = match locale as usize {
+            0 => *C.get_or_init(|| libc::newlocale(0x3f, c"C".as_ptr(), std::ptr::null_mut()) as usize),
+            l => l,
+        };
+        Using(libc::uselocale(locale as libc::locale_t))
+    }
+}
+impl Drop for Using {
+    fn drop(&mut self) {
+        // The program sees the error of the call, not of this one.
+        unsafe {
+            let e = *libc::__errno_location();
+            libc::uselocale(self.0);
+            *libc::__errno_location() = e;
+        }
+    }
+}
+
+macro_rules! localized {
+    ($($name:ident = $plain:ident($($a:ident: $t:ty),*) -> $r:ty;)*) => { $(
+        pub unsafe extern "C" fn $name($($a: $t,)* locale: Locale) -> $r {
+            extern "C" { fn $plain($($a: $t),*) -> $r; }
+            let _using = Using::new(locale);
+            $plain($($a),*)
+        }
+    )* };
+}
+// `State` is 128 bytes on macOS and 8 bytes in musl, so it fits.
+type State = *mut libc::c_void;
+type Wide = *mut u32;
+localized! {
+    btowc_l = btowc(c: c_int) -> u32;
+    wctob_l = wctob(c: u32) -> c_int;
+    mbrlen_l = mbrlen(s: *const c_char, n: usize, state: State) -> usize;
+    mbtowc_l = mbtowc(out: Wide, s: *const c_char, n: usize) -> c_int;
+    mbrtowc_l = mbrtowc(out: Wide, s: *const c_char, n: usize, state: State) -> usize;
+    mbsrtowcs_l = mbsrtowcs(out: Wide, s: *mut *const c_char, n: usize, state: State) -> usize;
+    mbsnrtowcs_l = mbsnrtowcs(out: Wide, s: *mut *const c_char, bytes: usize, n: usize, state: State) -> usize;
+    mbstowcs_l = mbstowcs(out: Wide, s: *const c_char, n: usize) -> usize;
+    wcstombs_l = wcstombs(out: *mut c_char, s: *const u32, n: usize) -> usize;
+    wctomb_l = wctomb(out: *mut c_char, c: u32) -> c_int;
+    wcrtomb_l = wcrtomb(out: *mut c_char, c: u32, state: State) -> usize;
+    wcsrtombs_l = wcsrtombs(out: *mut c_char, s: *mut *const u32, n: usize, state: State) -> usize;
+    wcsnrtombs_l = wcsnrtombs(out: *mut c_char, s: *mut *const u32, wide: usize, n: usize, state: State) -> usize;
+    strtol_l = strtol(s: *const c_char, end: *mut *mut c_char, base: c_int) -> i64;
+    strtoul_l = strtoul(s: *const c_char, end: *mut *mut c_char, base: c_int) -> u64;
+    strtoll_l = strtoll(s: *const c_char, end: *mut *mut c_char, base: c_int) -> i64;
+    strtoull_l = strtoull(s: *const c_char, end: *mut *mut c_char, base: c_int) -> u64;
+    atof_l = atof(s: *const c_char) -> f64;
+}
+
+pub unsafe extern "C" fn mb_cur_max(locale: Locale) -> c_int {
+    extern "C" {
+        fn __ctype_get_mb_cur_max() -> usize;
+    }
+    let _using = Using::new(locale);
+    __ctype_get_mb_cur_max() as c_int
+}
+pub unsafe extern "C" fn mb_cur_max_now() -> c_int {
+    mb_cur_max(usize::MAX as Locale)
+}
+/// The same number for programs that read it directly.
+pub static mut MB_CUR_MAX: c_int = 1;
+
+/// `wctype` names a mask here, the same one that `isalpha` uses.
+pub unsafe extern "C" fn wctype(name: *const c_char) -> u32 {
+    match std::ffi::CStr::from_ptr(name).to_bytes() {
+        b"alnum" => 0x500,
+        b"alpha" => 0x100,
+        b"blank" => 0x20000,
+        b"cntrl" => 0x200,
+        b"digit" => 0x400,
+        b"graph" => 0x800,
+        b"lower" => 0x1000,
+        b"print" => 0x40000,
+        b"punct" => 0x2000,
+        b"space" => 0x4000,
+        b"upper" => 0x8000,
+        b"xdigit" => 0x10000,
+        _ => 0,
+    }
+}
+pub unsafe extern "C" fn wctype_l(name: *const c_char, _locale: Locale) -> u32 {
+    wctype(name)
+}
+pub extern "C" fn iswctype(c: c_int, class: u32) -> c_int {
+    istype(c, class as u64)
+}
+pub extern "C" fn iswctype_l(c: c_int, class: u32, _locale: Locale) -> c_int {
+    istype(c, class as u64)
+}
+
+/// `struct lconv`. The last six numbers have another order than in musl.
+#[repr(C)]
+pub struct Conventions {
+    text: [*const c_char; 10],
+    numbers: [c_char; 14],
+}
+pub unsafe extern "C" fn localeconv() -> *const Conventions {
+    thread_local!(static RESULT: std::cell::UnsafeCell<Conventions> =
+        const { std::cell::UnsafeCell::new(Conventions { text: [std::ptr::null(); 10], numbers: [0; 14] }) });
+    let s = &*libc::localeconv();
+    RESULT.with(|r| {
+        *r.get() = Conventions {
+            text: [
+                s.decimal_point, s.thousands_sep, s.grouping, s.int_curr_symbol, s.currency_symbol,
+                s.mon_decimal_point, s.mon_thousands_sep, s.mon_grouping, s.positive_sign, s.negative_sign,
+            ].map(|p| p as *const c_char),
+            numbers: [
+                s.int_frac_digits, s.frac_digits, s.p_cs_precedes, s.p_sep_by_space, s.n_cs_precedes,
+                s.n_sep_by_space, s.p_sign_posn, s.n_sign_posn, s.int_p_cs_precedes, s.int_n_cs_precedes,
+                s.int_p_sep_by_space, s.int_n_sep_by_space, s.int_p_sign_posn, s.int_n_sign_posn,
+            ],
+        };
+        r.get() as *const Conventions
+    })
+}
+pub unsafe extern "C" fn localeconv_l(locale: Locale) -> *const Conventions {
+    let _using = Using::new(locale);
+    localeconv()
+}
+
+// An argument list is a pointer when it is passed on.
+type List = *mut libc::c_void;
+mod raw {
+    use super::*;
+    extern "C" {
+        pub fn vsnprintf(out: *mut c_char, len: usize, format: *const c_char, args: List) -> c_int;
+        pub fn vasprintf(out: *mut *mut c_char, format: *const c_char, args: List) -> c_int;
+        pub fn vsscanf(text: *const c_char, format: *const c_char, args: List) -> c_int;
+        pub fn vfprintf(file: List, format: *const c_char, args: List) -> c_int;
+    }
+}
+/// The same functions for the list of a variadic function in Rust.
+mod list {
+    use super::*;
+    use std::ffi::VaList;
+    extern "C" {
+        pub fn vsnprintf(out: *mut c_char, len: usize, format: *const c_char, args: VaList) -> c_int;
+        pub fn vasprintf(out: *mut *mut c_char, format: *const c_char, args: VaList) -> c_int;
+        pub fn vsscanf(text: *const c_char, format: *const c_char, args: VaList) -> c_int;
+        pub fn vfprintf(file: List, format: *const c_char, args: VaList) -> c_int;
+    }
+}
+pub unsafe extern "C" fn vsnprintf_l(out: *mut c_char, len: usize, locale: Locale, format: *const c_char, args: List) -> c_int {
+    let _using = Using::new(locale);
+    raw::vsnprintf(out, len, format, args)
+}
+pub unsafe extern "C" fn vasprintf_l(out: *mut *mut c_char, locale: Locale, format: *const c_char, args: List) -> c_int {
+    let _using = Using::new(locale);
+    raw::vasprintf(out, format, args)
+}
+pub unsafe extern "C" fn vsscanf_l(text: *const c_char, locale: Locale, format: *const c_char, args: List) -> c_int {
+    let _using = Using::new(locale);
+    raw::vsscanf(text, format, args)
+}
+pub unsafe extern "C" fn vfprintf_l(file: List, locale: Locale, format: *const c_char, args: List) -> c_int {
+    let _using = Using::new(locale);
+    raw::vfprintf(file, format, args)
+}
+pub unsafe extern "C" fn snprintf_l(out: *mut c_char, len: usize, locale: Locale, format: *const c_char, args: ...) -> c_int {
+    let _using = Using::new(locale);
+    list::vsnprintf(out, len, format, args)
+}
+pub unsafe extern "C" fn asprintf_l(out: *mut *mut c_char, locale: Locale, format: *const c_char, args: ...) -> c_int {
+    let _using = Using::new(locale);
+    list::vasprintf(out, format, args)
+}
+pub unsafe extern "C" fn sscanf_l(text: *const c_char, locale: Locale, format: *const c_char, args: ...) -> c_int {
+    let _using = Using::new(locale);
+    list::vsscanf(text, format, args)
+}
+pub unsafe extern "C" fn fprintf_l(file: List, locale: Locale, format: *const c_char, args: ...) -> c_int {
+    let _using = Using::new(locale);
+    list::vfprintf(file, format, args)
 }

@@ -1,4 +1,6 @@
 direct! {
+    __divti3 __modti3 __udivti3 __umodti3
+    catclose catgets catopen fwprintf fwscanf swprintf swscanf vfwprintf vwprintf wprintf wcsdup wcscasecmp
     __cxa_atexit __cxa_finalize a64l abort abs access acos acosf acosh acoshf alarm alphasort
     asctime asctime_r asin asinf asinh asinhf asprintf atan atan2 atan2f atan2l atanf atanh atanhf
     atexit atof atoi atol atoll basename bcopy bsearch btowc bzero calloc cbrt cbrtf ceil ceilf
@@ -18,7 +20,7 @@ direct! {
     iconv iconv_close iconv_open if_indextoname if_nametoindex ilogb inet_addr inet_aton
     inet_network inet_ntoa initgroups insque isalnum isalpha isalpha_l isascii isatty isblank
     iscntrl isdigit isdigit_l isgraph islower islower_l isprint ispunct isspace isspace_l isupper
-    isupper_l iswalnum iswalpha iswalpha_l iswblank_l iswcntrl_l iswctype iswdigit iswdigit_l
+    isupper_l iswalnum iswalpha iswalpha_l iswblank_l iswcntrl_l iswdigit iswdigit_l
     iswlower iswlower_l iswprint iswprint_l iswpunct iswpunct_l iswspace iswspace_l iswupper
     iswupper_l iswxdigit_l isxdigit isxdigit_l j0 j1 jn jrand48 l64a labs lchown lcong48 ldexp
     ldexpf ldexpl lfind lgamma lgamma_r lgammaf link listen llabs llrint llrintf llround llroundf
@@ -46,6 +48,6 @@ direct! {
     vdprintf verr vfprintf vfscanf vprintf vscanf vsnprintf vsprintf vsscanf vswprintf vwarn warn
     warnx wcrtomb wcscat wcschr wcscmp wcscoll wcscoll_l wcscpy wcscspn wcsftime wcslen wcsncat
     wcsncmp wcsncpy wcsnlen wcsnrtombs wcspbrk wcsrchr wcsrtombs wcsspn wcsstr wcstod wcstof wcstok
-    wcstol wcstold wcstoll wcstombs wcstoul wcstoull wcswidth wcsxfrm wcsxfrm_l wctob wctomb wctype
+    wcstol wcstold wcstoll wcstombs wcstoul wcstoull wcswidth wcsxfrm wcsxfrm_l wctob wctomb 
     wcwidth wmemchr wmemcmp wmemcpy wmemmove wmemset writev y0 y1 yn
 }

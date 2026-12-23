@@ -401,3 +401,79 @@ pub unsafe extern "C" fn getxattr(path: *const c_char, name: *const c_char, valu
 pub unsafe extern "C" fn listxattr(path: *const c_char, out: *mut c_char, size: usize, options: c_int) -> isize {
     if options & 1 != 0 { libc::llistxattr(path, out, size) } else { libc::listxattr(path, out, size) }
 }
+
+unsafe fn put_statvfs(out: *mut u8, s: &libc::statvfs) {
+    // The block counts have 32 bits here. Larger file systems report the
+    // largest number.
+    let count = |n: u64| n.min(u32::MAX as u64) as u32;
+    put(out, 0, s.f_bsize);
+    put(out, 8, s.f_frsize);
+    for (i, n) in [s.f_blocks, s.f_bfree, s.f_bavail, s.f_files, s.f_ffree, s.f_favail].into_iter().enumerate() {
+        put(out, 16 + i * 4, count(n));
+    }
+    put(out, 40, s.f_fsid);
+    put(out, 48, s.f_flag & 3);
+    put(out, 56, s.f_namemax);
+}
+pub unsafe extern "C" fn statvfs(path: *const c_char, out: *mut u8) -> c_int {
+    let mut s = std::mem::zeroed();
+    let r = libc::statvfs(path, &mut s);
+    if r == 0 {
+        put_statvfs(out, &s);
+    }
+    r
+}
+pub unsafe extern "C" fn fstatvfs(fd: c_int, out: *mut u8) -> c_int {
+    let mut s = std::mem::zeroed();
+    let r = libc::fstatvfs(fd, &mut s);
+    if r == 0 {
+        put_statvfs(out, &s);
+    }
+    r
+}
+
+const COPY_STAT: u32 = 2;
+const COPY_DATA: u32 = 8;
+
+/// Copies contents, and the mode if asked to. Access lists and extended
+/// attributes stay behind.
+pub unsafe extern "C" fn fcopyfile(from: c_int, to: c_int, _state: *mut c_void, flags: u32) -> c_int {
+    if flags & COPY_DATA != 0 {
+        let mut buffer = vec![0u8; 128 * 1024];
+        loop {
+            let n = libc::read(from, buffer.as_mut_ptr().cast(), buffer.len());
+            if n == 0 {
+                break;
+            }
+            if n < 0 {
+                if *libc::__errno_location() == libc::EINTR {
+                    continue;
+                }
+                return -1;
+            }
+            let mut left = &buffer[..n as usize];
+            while !left.is_empty() {
+                let n = libc::write(to, left.as_ptr().cast(), left.len());
+                if n < 0 && *libc::__errno_location() != libc::EINTR {
+                    return -1;
+                }
+                left = &left[n.max(0) as usize..];
+            }
+        }
+    }
+    if flags & COPY_STAT != 0 {
+        let mut s: libc::stat = std::mem::zeroed();
+        if libc::fstat(from, &mut s) != 0 || libc::fchmod(to, s.st_mode & 0o7777) != 0 {
+            return -1;
+        }
+    }
+    0
+}
+/// Nothing asks for the progress of a copy yet, so the state is empty.
+pub unsafe extern "C" fn copyfile_state_alloc() -> *mut c_void {
+    libc::calloc(1, 16)
+}
+pub unsafe extern "C" fn copyfile_state_free(state: *mut c_void) -> c_int {
+    libc::free(state);
+    0
+}

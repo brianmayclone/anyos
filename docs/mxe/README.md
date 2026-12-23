@@ -12,14 +12,16 @@ tracked in issue #2224.
 | Mach-O loading, C level of libSystem, threads, signals, kqueue | works for the programs below |
 | jq, ripgrep, fd, bat (x86-64) | run in an anyOS guest |
 | GitHub CLI (x86-64) | starts, network access needs CoreFoundation and Security |
-| C++ exceptions, Objective-C, frameworks, windows | missing |
+| C++ library, exceptions (libc++, libc++abi, libunwind) | the C++ test passes in the guest, no larger program uses them yet |
+| Objective-C, frameworks, windows | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
-| Installer packages (`.pkg`), ARM64 programs | missing |
+| Installer packages (`.pkg`), ARM64 programs | missing; ARM64 will be translated on the x86-64 kernel |
 
 The image build includes MXE if Rust has the target
 `x86_64-unknown-linux-musl` (see below), and says so if it is missing.
-`-DANYOS_MXE_RUNTIME=OFF` leaves the runtime out. In a terminal,
+`-DANYOS_MXE_RUNTIME=OFF` leaves the runtime out. The C++ libraries also
+need `clang`, `ld64.lld` and `llvm-nm`. In a terminal,
 `mxe run PROGRAM [ARGUMENT...]` starts a program.
 
 ## Installation
@@ -85,6 +87,10 @@ a pending `SIGCHLD`. The interface test reports them as failures.
   to create, converts the icon.
 - `system/mxe/runtime`: `mxe-host`, a static Linux ABI program that loads the
   macOS program into its own process.
+- `system/mxe/include`: C headers of the macOS interface, written for MXE.
+- `system/mxe/libraries.py`: builds libunwind, libc++abi and libc++ from
+  `third_party/llvm-runtimes` as Mach-O files for `/System/mxe/root`. The host
+  loads libraries that programs name under `/usr/lib` and `/System` from there.
 - `bin/mxe`: command that starts, installs and removes programs.
 - `tests/mxe`: interface and access tests, built without an Apple SDK.
 
@@ -97,6 +103,8 @@ rustup target add x86_64-unknown-linux-musl
 (cd libs/libmxecore && cargo +stable test --features host)
 (cd system/mxe/runtime && cargo +stable build --release)
 sh tests/mxe/build.sh OUTPUT
+python3 system/mxe/libraries.py third_party/llvm-runtimes WORK ROOT --test tests/mxe OUTPUT
+MXE_ROOT=ROOT mxe-host OUTPUT/cxx
 ```
 
 The host also runs on Linux: `mxe-host PROGRAM [ARGUMENT...]`. `MXE_DEBUG=1`
@@ -109,7 +117,7 @@ python3 tests/compat/mxe_guest.py --host MXE_HOST --tests OUTPUT \
 ```
 
 `MXE` is the flat binary of `bin/mxe`. Without `--command` the test uses only
-the Linux environment.
+the Linux environment. `--root ROOT` adds the C++ test.
 
 `DMG_SAMPLES=FOLDER` makes the disk image test read local images as well: it
 checks their checksums and damages their metadata for 20 seconds each.

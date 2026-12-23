@@ -89,6 +89,8 @@ fn own(t: &mut Table) {
         "opendir" => fs::opendir, "fdopendir" => fs::fdopendir, "closedir" => fs::closedir, "dirfd" => fs::dirfd,
         "readdir" => fs::readdir, "readdir_r" => fs::readdir_r, "rewinddir" => fs::rewinddir,
         "telldir" => fs::telldir, "seekdir" => fs::seekdir, "sendfile" => fs::sendfile,
+        "statvfs" => fs::statvfs, "fstatvfs" => fs::fstatvfs, "fcopyfile" => fs::fcopyfile,
+        "copyfile_state_alloc" => fs::copyfile_state_alloc, "copyfile_state_free" => fs::copyfile_state_free,
         "getxattr" => fs::getxattr, "listxattr" => fs::listxattr,
 
         "clock_gettime" => time::clock_gettime, "clock_getres" => time::clock_getres,
@@ -145,6 +147,7 @@ fn own(t: &mut Table) {
 
         "os_unfair_lock_lock" => sync::os_unfair_lock_lock, "os_unfair_lock_trylock" => sync::os_unfair_lock_trylock,
         "os_unfair_lock_unlock" => sync::os_unfair_lock_unlock,
+        "__ulock_wait" => sync::ulock_wait, "__ulock_wake" => sync::ulock_wake,
         "OSSpinLockLock" => sync::os_unfair_lock_lock, "OSSpinLockUnlock" => sync::os_unfair_lock_unlock,
         "dispatch_semaphore_create" => sync::dispatch_semaphore_create,
         "dispatch_semaphore_signal" => sync::dispatch_semaphore_signal,
@@ -199,6 +202,36 @@ fn own(t: &mut Table) {
         "__maskrune" => locale::maskrune, "__istype" => locale::istype,
         "__tolower" => locale::to_lower, "__toupper" => locale::to_upper,
         "setlocale" => locale::setlocale, "newlocale" => locale::newlocale,
+        "localeconv" => locale::localeconv, "localeconv_l" => locale::localeconv_l,
+        "___mb_cur_max" => locale::mb_cur_max_now, "___mb_cur_max_l" => locale::mb_cur_max,
+        "wctype" => locale::wctype, "wctype_l" => locale::wctype_l,
+        "iswctype" => locale::iswctype, "iswctype_l" => locale::iswctype_l,
+        "btowc_l" => locale::btowc_l,
+        "wctob_l" => locale::wctob_l,
+        "mbrlen_l" => locale::mbrlen_l,
+        "mbtowc_l" => locale::mbtowc_l,
+        "mbrtowc_l" => locale::mbrtowc_l,
+        "mbsrtowcs_l" => locale::mbsrtowcs_l,
+        "mbsnrtowcs_l" => locale::mbsnrtowcs_l,
+        "mbstowcs_l" => locale::mbstowcs_l,
+        "wcstombs_l" => locale::wcstombs_l,
+        "wctomb_l" => locale::wctomb_l,
+        "wcrtomb_l" => locale::wcrtomb_l,
+        "wcsrtombs_l" => locale::wcsrtombs_l,
+        "wcsnrtombs_l" => locale::wcsnrtombs_l,
+        "strtol_l" => locale::strtol_l,
+        "strtoul_l" => locale::strtoul_l,
+        "strtoll_l" => locale::strtoll_l,
+        "strtoull_l" => locale::strtoull_l,
+        "atof_l" => locale::atof_l,
+        "snprintf_l" => locale::snprintf_l,
+        "asprintf_l" => locale::asprintf_l,
+        "sscanf_l" => locale::sscanf_l,
+        "fprintf_l" => locale::fprintf_l,
+        "vsnprintf_l" => locale::vsnprintf_l,
+        "vasprintf_l" => locale::vasprintf_l,
+        "vsscanf_l" => locale::vsscanf_l,
+        "vfprintf_l" => locale::vfprintf_l,
 
         "exit" => misc::exit, "_exit" => libc::_exit, "_Exit" => libc::_exit,
         "__stack_chk_fail" => misc::stack_chk_fail, "__assert_rtn" => misc::assert_rtn,
@@ -234,11 +267,13 @@ fn own(t: &mut Table) {
         "dladdr" => api::dladdr, "_dyld_image_count" => api::image_count,
         "_dyld_get_image_header" => api::image_header, "_dyld_get_image_name" => api::image_name,
         "_dyld_get_image_vmaddr_slide" => api::image_slide, "_NSGetExecutablePath" => api::executable_path,
-
-        "_Unwind_Backtrace" => unwind::backtrace, "_Unwind_RaiseException" => unwind::raise,
+        "_dyld_find_unwind_sections" => api::find_unwind_sections,
+        "_dyld_register_func_for_add_image" => api::on_add_image,
+        "_dyld_register_func_for_remove_image" => misc::none,
     }
     variables! { t:
         "__stdinp" => misc::STDIN, "__stdoutp" => misc::STDOUT, "__stderrp" => misc::STDERR,
+        "__mb_cur_max" => locale::MB_CUR_MAX,
         "__stack_chk_guard" => misc::STACK_GUARD,
         "_DefaultRuneLocale" => locale::DEFAULT, "_CurrentRuneLocale" => locale::CURRENT,
         "mach_task_self_" => mach::TASK_SELF, "vm_page_size" => mach::PAGE_SIZE,
@@ -258,6 +293,12 @@ extern "C" {
     fn keep_registers();
 }
 
+/// libSystem contains the unwinder. It is a library of its own in MXE.
+pub fn is_unwinder(name: &str) -> bool {
+    ["__Unwind_", "_unw_", "___register_frame", "___deregister_frame"].iter().any(|p| name.starts_with(p))
+}
+pub const UNWINDER: &str = "/usr/lib/system/libunwind.dylib";
+
 /// Looks up a name as it appears in the symbol table, with its underscore.
 pub fn find(name: &str) -> Option<usize> {
     static TABLE: OnceLock<Table> = OnceLock::new();
@@ -267,6 +308,10 @@ pub fn find(name: &str) -> Option<usize> {
         own(&mut table);
         table
     });
+    if name == "dyld_stub_binder" {
+        // For lazy binding. All names are bound at the start, so nobody calls it.
+        return Some(keep_registers as *const () as usize);
+    }
     let name = name.strip_prefix('_')?;
     // Variants such as `stat$INODE64` select what is the only behaviour here.
     let plain = name.split_once('$').map_or(name, |(plain, _)| plain);

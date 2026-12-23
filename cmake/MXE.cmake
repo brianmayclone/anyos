@@ -41,6 +41,34 @@ if(MXE_READY)
   )
   add_custom_target(mxe-host DEPENDS "${MXE_HOST}")
   list(APPEND RUST_USER_BINS "${MXE_HOST}")
+
+  # Libraries that macOS programs load. They are Mach-O files.
+  find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+  find_program(MXE_CLANG clang)
+  find_program(MXE_LINKER ld64.lld)
+  find_program(MXE_NM llvm-nm)
+  set(MXE_ROOT "${SYSROOT_DIR}/System/mxe/root")
+  set(MXE_LIBRARIES "${MXE_ROOT}/usr/lib/libc++.1.dylib" "${MXE_ROOT}/usr/lib/libc++abi.dylib"
+                    "${MXE_ROOT}/usr/lib/system/libunwind.dylib")
+  if(MXE_CLANG AND MXE_LINKER AND MXE_NM)
+    set(MXE_LLVM "${CMAKE_SOURCE_DIR}/third_party/llvm-runtimes")
+    file(GLOB_RECURSE MXE_LIBRARY_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/system/mxe/include/*.h"
+         "${MXE_LLVM}/*.cpp" "${MXE_LLVM}/*.c" "${MXE_LLVM}/*.S" "${MXE_LLVM}/*.h" "${MXE_LLVM}/*.hpp")
+    add_custom_command(
+      OUTPUT ${MXE_LIBRARIES}
+      COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "MXE_LINKER=${MXE_LINKER}" "MXE_NM=${MXE_NM}"
+              "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/system/mxe/libraries.py"
+              "${MXE_LLVM}" "${CMAKE_BINARY_DIR}/mxe-libraries" "${MXE_ROOT}"
+      DEPENDS ${MXE_LIBRARY_FILES} "${CMAKE_SOURCE_DIR}/system/mxe/libraries.py"
+      COMMENT "Building the C++ libraries for macOS programs"
+      VERBATIM
+    )
+    add_custom_target(mxe-libraries DEPENDS ${MXE_LIBRARIES})
+    list(APPEND RUST_USER_BINS ${MXE_LIBRARIES})
+  else()
+    message(STATUS "MXE: no C++ libraries for macOS programs, missing: clang, ld64.lld or llvm-nm")
+    file(REMOVE ${MXE_LIBRARIES})
+  endif()
 elseif(EXISTS "${MXE_HOST}")
   # A build tree that had the runtime before must not ship an old one.
   file(REMOVE "${MXE_HOST}")

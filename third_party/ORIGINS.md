@@ -99,6 +99,16 @@ The [license text](ffmpeg/COPYING.LGPLv2.1) accompanies the loadable
 [video provider](../docs/video-codecs.md). Its build options are in
 [`build-codecs.sh`](../libs/libvideo/build-codecs.sh).
 
+## LLVM runtimes
+
+`llvm-runtimes` holds unmodified parts of the official
+[LLVM 21.1.8 source archive](https://github.com/llvm/llvm-project/releases/tag/llvmorg-21.1.8)
+(SHA-256 `4633a23617fa31a3ea51242586ea7fb1da7140e426bd62fc164261fe036aa142`):
+libunwind, libc++abi, libc++ and the files of LLVM libc that libc++ includes.
+MXE builds them for macOS programs. They are under the
+[Apache License 2.0 with LLVM exceptions](llvm-runtimes/LICENSE.TXT), which
+also names the older licenses of some files.
+
 ## NTFS-3G
 
 The NTFS resize helper uses the unmodified Debian

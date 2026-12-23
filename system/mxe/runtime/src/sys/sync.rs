@@ -138,3 +138,51 @@ pub unsafe extern "C" fn dispatch_once(predicate: &AtomicI64, block: *mut c_void
     let invoke = *(block as *const extern "C" fn(*mut c_void)).add(2);
     dispatch_once_f(predicate, block, invoke)
 }
+
+const ULOCK_64: u32 = 5;
+const ULOCK_64_SHARED: u32 = 6;
+const ULOCK_NO_ERRNO: u32 = 0x100_0000;
+
+unsafe fn ulock_result(operation: u32, error: c_int) -> c_int {
+    if error == 0 {
+        0
+    } else if operation & ULOCK_NO_ERRNO != 0 {
+        -super::errno::to_mac(error)
+    } else {
+        super::errno::fail(error)
+    }
+}
+
+/// `__ulock_wait(operation, address, value, microseconds)`: sleeps while the
+/// address holds the value. Callers check it again after every return.
+pub unsafe extern "C" fn ulock_wait(operation: u32, address: *const c_void, value: u64, timeout: u32) -> c_int {
+    let mut time = (timeout != 0).then(|| libc::timespec {
+        tv_sec: (timeout / 1_000_000) as i64,
+        tv_nsec: (timeout % 1_000_000) as i64 * 1000,
+    });
+    if matches!(operation & 0xff, ULOCK_64 | ULOCK_64_SHARED) {
+        if (*(address as *const std::sync::atomic::AtomicU64)).load(SeqCst) != value {
+            return 0;
+        }
+        // The kernel compares 32 bits. A change of the upper half between
+        // the check and the sleep is noticed after a short time.
+        const SLICE: u32 = 20_000;
+        if timeout == 0 || timeout > SLICE {
+            time = Some(libc::timespec { tv_sec: 0, tv_nsec: SLICE as i64 * 1000 });
+            futex_wait(&*(address as *const AtomicU32), value as u32, time);
+            return 0;
+        }
+    }
+    if futex_wait(&*(address as *const AtomicU32), value as u32, time) == 0 {
+        return 0;
+    }
+    match *libc::__errno_location() {
+        libc::EAGAIN => 0,
+        e => ulock_result(operation, e),
+    }
+}
+pub unsafe extern "C" fn ulock_wake(operation: u32, address: *const c_void, _value: u64) -> c_int {
+    const ALL: u32 = 0x100;
+    futex_wake(&*(address as *const AtomicU32), if operation & ALL != 0 { c_int::MAX } else { 1 });
+    0
+}

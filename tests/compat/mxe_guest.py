@@ -43,6 +43,7 @@ def main():
     cli = parser()
     cli.add_argument("--host", type=Path, required=True, help="mxe-host executable")
     cli.add_argument("--tests", type=Path, required=True, help="output directory of tests/mxe/build.sh")
+    cli.add_argument("--root", type=Path, help="libraries built by system/mxe/libraries.py: also run the C++ test")
     cli.add_argument("--base", type=Path, default=ROOT / "current", help="published LXE baseline")
     cli.add_argument("--program", action="append", default=[], metavar="NAME=FILE")
     cli.add_argument("--command", type=Path, help="mxe command of anyOS: also run programs as an own process type")
@@ -56,7 +57,16 @@ def main():
     files = [(args.host.resolve(strict=True), f"{GUEST}/bin/mxe-host")]
     files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("abi-chained", "abi-opcodes")]
     files += [(Path(path).resolve(strict=True), f"{GUEST}/{name}") for name, path in programs.items()]
+    libraries = []
+    if args.root:
+        libraries = [(p.resolve(strict=True), str(p.relative_to(args.root))) for p in sorted(args.root.rglob("*.dylib"))]
+        check(libraries, "no libraries in --root")
+        files += [(path, f"{GUEST}/root/{name}") for path, name in libraries]
+        files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("cxx", "libcxx-test.dylib")]
     if args.command:
+        files += [(path, f"/System/mxe/root/{name}") for path, name in libraries]
+        if libraries:
+            files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("cxx", "libcxx-test.dylib")]
         files += [(args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"),
                   (args.command.resolve(strict=True), "/System/bin/mxe")]
         files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("abi-chained", "access")]
@@ -64,6 +74,9 @@ def main():
         shared.write_text(SHARED)
         files.append((shared, f"{GUEST}/shared.sh"))
     checks = [(f"mac {name} | grep -i -e checks -e fail", "141 checks, 0 failures") for name in ("abi-chained", "abi-opcodes")]
+    if libraries:
+        checks += [("mac cxx | grep -i -e checks -e fail", "cxx: 55 checks, 0 failures"),
+                   ("mac cxx throw 2>&1 | grep -o 'std::runtime_error: nobody.*'", "std::runtime_error: nobody catches this")]
     checks += [item for name in programs for item in WORK[name]]
     # One script in the guest: typed commands are slow and lose quotes.
     script = args.output / "run.sh"
@@ -89,7 +102,8 @@ def main():
                             "lxe run /bin/sh /opt/mxe/shared.sh lacks b",
                             f"mxe run {NATIVE}/access put {GUEST}/b",
                             "lxe run /bin/sh /opt/mxe/shared.sh has b",
-                            f"mxe run {NATIVE}/abi-chained"):
+                            f"mxe run {NATIVE}/abi-chained",
+                            *([f"mxe run {NATIVE}/cxx"] if libraries else [])):
                 start = guest.log.stat().st_size
                 try:
                     native[command] = guest.command(command, 40).decode(errors="replace")

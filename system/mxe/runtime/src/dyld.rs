@@ -44,7 +44,12 @@ pub struct Dyld {
     rpaths: Vec<String>,
     traps: HashMap<String, usize>,
     trap_page: (usize, usize),
+    /// Functions of the program that want to know about new images.
+    on_add: Vec<AddImage>,
+    announced: usize,
 }
+
+type AddImage = unsafe extern "C" fn(usize, usize);
 
 static DYLD: Mutex<Option<Dyld>> = Mutex::new(None);
 
@@ -258,6 +263,12 @@ impl Dyld {
     }
 
     fn bind(&mut self, index: usize, bind: &Bind) -> usize {
+        if symbols::is_unwinder(bind.name) {
+            // Loaded with the first program that needs it, then found below.
+            if let Err(e) = self.library(symbols::UNWINDER, "") {
+                debug!("{}: {e}", symbols::UNWINDER);
+            }
+        }
         let found = match bind.ordinal {
             Ordinal::This => self.export(index, bind.name, 0),
             Ordinal::MainExecutable => self.export(0, bind.name, 0),
@@ -284,10 +295,18 @@ impl Dyld {
 
     fn provided(&self, provider: Provider, name: &str, depth: u32) -> Option<usize> {
         match provider {
-            Provider::Host => symbols::find(name),
+            Provider::Host => symbols::find(name).or_else(|| self.unwinder(name)),
             Provider::Image(i) => self.export(i, name, depth),
             Provider::Missing => None,
         }
+    }
+
+    fn unwinder(&self, name: &str) -> Option<usize> {
+        if !symbols::is_unwinder(name) {
+            return None;
+        }
+        let index = self.images.iter().position(|l| l.path.to_bytes().ends_with(symbols::UNWINDER.as_bytes()))?;
+        self.export(index, name, 0)
     }
 
     /// Finds a name exported by an image or by a library it re-exports.
@@ -476,8 +495,14 @@ pub fn run_initializers() {
             }
         }
     }
+    let news: Vec<_> = dyld.images[dyld.announced..].iter().map(|l| (l.header, l.slide)).collect();
+    dyld.announced = dyld.images.len();
+    let listeners = dyld.on_add.clone();
     // Constructors may call dlopen, so the lock must be free.
     drop(dyld);
+    for (header, slide) in news {
+        listeners.iter().for_each(|f| unsafe { f(header, slide) });
+    }
     extern "C" {
         static environ: *const *const c_char;
     }
@@ -549,7 +574,7 @@ pub mod api {
         let name = format!("_{}", CStr::from_ptr(name).to_string_lossy());
         let dyld = lock();
         let found = match handle {
-            HOST => symbols::find(&name),
+            HOST => dyld.provided(Provider::Host, &name, 0),
             DEFAULT | NEXT | SELF => dyld.flat(&name),
             MAIN_ONLY => dyld.export(0, &name, 0),
             h if h >= 2 && h - 2 < dyld.images.len() => dyld.export(h - 2, &name, 0).or_else(|| {
@@ -562,6 +587,34 @@ pub mod api {
             set_error(format!("dlsym({}): symbol not found", &name[1..]));
             0
         })
+    }
+
+    /// `struct dyld_unwind_sections`
+    #[repr(C)]
+    pub struct UnwindSections {
+        header: usize,
+        dwarf: (usize, usize),
+        compact: (usize, usize),
+    }
+
+    pub unsafe extern "C" fn find_unwind_sections(address: usize, out: *mut UnwindSections) -> bool {
+        let dyld = lock();
+        let Some(loaded) = dyld.containing(address).map(|i| &dyld.images[i]) else { return false };
+        let find = |name| {
+            let s = loaded.image.sections.iter().find(|s| s.segment == "__TEXT" && s.name == name);
+            s.map_or((0, 0), |s| (loaded.section_addr(s), s.size as usize))
+        };
+        *out = UnwindSections { header: loaded.header, dwarf: find("__eh_frame"), compact: find("__unwind_info") };
+        true
+    }
+
+    /// Calls the function for all images that are there and for later ones.
+    pub unsafe extern "C" fn on_add_image(f: AddImage) {
+        let mut dyld = lock();
+        dyld.on_add.push(f);
+        let known: Vec<_> = dyld.images[..dyld.announced].iter().map(|l| (l.header, l.slide)).collect();
+        drop(dyld);
+        known.into_iter().for_each(|(header, slide)| f(header, slide));
     }
 
     #[repr(C)]
