@@ -603,9 +603,7 @@ static u32 local_class(const Guid *id, const Guid *iid, void **out, u32 apt, u32
 }
 #endif
 
-#ifdef _M_IX86
 static u32 inproc_class(const Guid *, const Guid *, void **, u32);
-#endif
 
 #ifdef _M_IX86
 #include "win32/dxdiag.h"
@@ -726,11 +724,11 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return wxe_netlist_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &acc_props))
         return wxe_acc_factory(iid->bytes, out);
-#ifdef _M_IX86
     if (!match && hr == (u32)CLASS_NOT_REG && (context & INPROC_SERVER) && !(context & ~0x17u)) {
         hr = inproc_class(id, iid, out, apt);
         if (hr != (u32)CLASS_NOT_REG) return hr;
     }
+#ifdef _M_IX86
     // CLSCTX_SERVER and CLSCTX_ALL allow local activation too. Prefer in-process
     // classes and preserve denials, apartment errors and unsupported modifiers.
     // Try a same-user factory, then a registered local service via SCM.
@@ -922,8 +920,22 @@ static int progid_char(uint16_t c, unsigned at) {
 int API StringFromGUID2(const uint8_t *, uint16_t *, int);
 #ifdef _M_IX86
 #include "win32/com_service.h"
+#else
+static long class_string(const uint16_t *key, const uint16_t *name, uint16_t *out, u32 cap) {
+    u32 bytes = cap * 2;
+    long err = RegGetValueW(0x80000000u, key, name, 2, NULL, out, &bytes);
+    if (err) return err;
+    if (!bytes || bytes > cap * 2 || bytes % 2 || out[bytes / 2 - 1]) return 13;
+    for (u32 i = 0; i + 1 < bytes / 2; ++i)
+        if (!out[i]) return 13;
+    return 0;
+}
+static u32 activation_error(u32 code) {
+    return code ? 0x80070000u | (code & 0xffffu) : 0x80080005u;
+}
+#endif
 
-void *API GetProcAddress(u32, const char *);
+void *API GetProcAddress(uintptr_t, const char *);
 
 static int model_is(const uint16_t *value, const char *lower) {
     while (*value && *lower) {
@@ -978,7 +990,6 @@ static u32 inproc_class(const Guid *id, const Guid *iid, void **out, u32 apt) {
     *out = result;
     return 0;
 }
-#endif
 uint32_t API SHStrDupW(const uint16_t *, uint16_t **);
 
 // Look up the class's versioned ProgID, without activating a server,

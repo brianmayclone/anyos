@@ -578,6 +578,7 @@ fn build_graphics() {
     build_msi_service(&dir);
     build_service_starter(&dir);
     build_dism(&dir);
+    build_mscoree(&dir);
     // Export-only DLL. Forwarding to WS2_32 keeps one startup count and
     // socket table when an application mixes both generations of Winsock.
     println!("cargo:rerun-if-changed=win32/winsock32.h");
@@ -695,6 +696,62 @@ fn build_msi_service(dir: &std::path::Path) {
                "/timestamp:0", "/out:wxeinst.exe", "msi_service.obj",
                "service-msi.lib", "service-advapi32.lib", "kernel32.lib"])
         .status().expect("linking Installer service").success());
+}
+
+// mscoree.dll for both widths. The ordinals are part of the interface.
+fn build_mscoree(dir: &std::path::Path) {
+    println!("cargo:rerun-if-changed=win32/mscoree.c");
+    println!("cargo:rerun-if-changed=win32/mscoree_exports.h");
+    let linker = env::var_os("LLD_LINK").unwrap_or_else(|| "lld-link".into());
+    let list = std::fs::read_to_string("win32/mscoree_exports.h").unwrap();
+    for (bits, target, machine) in [
+        (64, "x86_64-pc-windows-msvc", "/machine:x64"),
+        (32, "i686-pc-windows-msvc", "/machine:x86"),
+    ] {
+        let mut def = String::from("LIBRARY mscoree.dll\nEXPORTS\n");
+        for line in list.lines().filter_map(|l| l.strip_prefix("X(")?.strip_suffix(')')) {
+            let mut fields = line.split(", ");
+            let (ordinal, name) = (fields.next().unwrap(), fields.next().unwrap());
+            let hidden = if ordinal == "24" { " NONAME" } else { "" };
+            def.push_str(&format!("{name}=shim_{name} @{ordinal}{hidden}\n"));
+        }
+        def.push_str(if bits == 32 { "ordinal_142=_shim_version@4 @142 NONAME\n" }
+                     else { "ordinal_142=shim_version @142 NONAME\n" });
+        let sizes: [&str; 4] = if bits == 32 { ["@0", "@20", "@8", "@4"] } else { [""; 4] };
+        for (i, name) in ["ExeMain", "ExeMain2", "ValidateImage", "ImageUnloading"].iter().enumerate() {
+            let lead = if bits == 32 { "_" } else { "" };
+            def.push_str(&format!("_Cor{name}={lead}shim_Cor{name}{} @{}\n", sizes[i], 143 + i));
+        }
+        let object = format!("mscoree{bits}.obj");
+        std::fs::write(dir.join(format!("mscoree{bits}.def")), def).unwrap();
+        let mut link = Command::new(&linker);
+        link.current_dir(dir).args([machine, "/dll", "/nodefaultlib", "/entry:DllMain", "/timestamp:0",
+            &format!("/def:mscoree{bits}.def"), &format!("/out:mscoree{bits}.dll"), &object]);
+        if bits == 32 {
+            link.arg("/safeseh:no");
+        }
+        for (dll, names) in [
+            ("kernel32", "LoadLibraryExW@12 GetProcAddress@8 GetCurrentThreadId@0 Sleep@4 GetVersionExW@4 GetStdHandle@4 WriteFile@20 ExitProcess@4"),
+            ("advapi32", "RegOpenKeyExW@20 RegQueryValueExW@24 RegEnumValueW@32 RegCloseKey@4"),
+        ] {
+            let names = names.split(' ').map(|n| if bits == 32 { n } else { n.split('@').next().unwrap() })
+                .collect::<Vec<_>>().join("\n");
+            let def = format!("mscoree{bits}-{dll}.def");
+            let lib = format!("mscoree{bits}-{dll}.lib");
+            std::fs::write(dir.join(&def), format!("LIBRARY {dll}.dll\nEXPORTS\n{names}\n")).unwrap();
+            assert!(Command::new(env::var_os("LLVM_DLLTOOL").unwrap_or_else(|| "llvm-dlltool".into()))
+                .current_dir(dir)
+                .args(["-k", "-m", if bits == 32 { "i386" } else { "i386:x86-64" }, "-d", &def, "-l", &lib])
+                .status().expect("creating runtime shim imports").success());
+            link.arg(lib);
+        }
+        assert!(Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
+            .args([&format!("--target={target}"), "-Os", "-ffreestanding", "-fshort-wchar", "-fms-extensions",
+                   "-fno-stack-protector", "-Wall", "-Wextra", "-Werror", "-c", "win32/mscoree.c", "-o"])
+            .arg(dir.join(&object))
+            .status().expect("compiling runtime shim").success());
+        assert!(link.status().expect("linking runtime shim").success());
+    }
 }
 
 fn build_dism(dir: &std::path::Path) {

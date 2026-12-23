@@ -890,7 +890,7 @@ pub(crate) fn plugin_dependency32(
             // Imports of a DLL that is nowhere to be found stay stubs.
             next = modules::assembly_path(assemblies, &name)
                 .into_iter()
-                .chain([app, beside].iter().map(|dir| alloc::format!("{dir}/{name}")))
+                .chain([app, beside, modules::SYSTEM].iter().map(|dir| alloc::format!("{dir}/{name}")))
                 .find(|p| vfs::lstat(p).is_ok())
                 .map(|p| (name, p));
             if next.is_some() {

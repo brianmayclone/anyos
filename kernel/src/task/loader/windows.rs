@@ -207,15 +207,24 @@ pub(crate) fn load_and_run_with_args_x86_64(
         return Err("wxe: DLL is not a process image");
     }
 
-    // A validated IL-only AnyCPU EXE starts in the Win64 embedding host.
-    // Preserve the original image name and command line in the PEB. Never
-    // dispatch a mixed-mode assembly or 32BITREQUIRED image through this path.
-    if info.i386 && managed::validate(&data, &info).is_ok() {
-        let host = alloc::format!("{WXE_SYSTEM32}/wxemanaged.exe");
-        data = image::program(&host)?;
-        info = inspect_pe_inner(&data, false, false)?;
-        if info.is_dll || info.i386 {
-            return Err("wxe: invalid managed startup host");
+    // An IL-only program has no native 64-bit code of its own. As in Windows
+    // it becomes the main image, and the thread starts in the shim of the
+    // installed .NET Framework. Never dispatch a mixed-mode assembly or a
+    // 32BITREQUIRED image through this path.
+    let mut managed = managed::needs_shim(&data, &info);
+    if managed {
+        if managed::installed() {
+            managed::as_main_image(&mut info);
+        } else {
+            // Without it an optional Mono runtime serves in an embedding
+            // host. The PEB keeps the original image name and command line.
+            managed = false;
+            let host = alloc::format!("{WXE_SYSTEM32}/wxemanaged.exe");
+            data = image::program(&host)?;
+            info = inspect_pe_inner(&data, false, false)?;
+            if info.is_dll || info.i386 {
+                return Err("wxe: invalid managed startup host");
+            }
         }
     }
 
@@ -256,7 +265,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     let loaded = if info.i386 {
         pe32::load(data, pd_phys, info, path, args, environment)
     } else {
-        load_pe_image_into_pd(&data, pd_phys, &info, path, name, args, environment)
+        load_pe_image_into_pd(&data, pd_phys, &info, path, name, args, environment, managed)
     };
     // Transfer only explicitly inheritable Windows objects, before the
     // child is published. An ordinary launch never receives these slots.
@@ -412,6 +421,7 @@ fn load_pe_image_into_pd(
     name: &str,
     args: &str,
     environment: Option<Vec<String>>,
+    managed: bool,
 ) -> Result<super::LoadResult, &'static str> {
     let image_start = align_down(info.image_base, PAGE_SIZE);
     let image_delta = info.image_base - image_start;
@@ -484,6 +494,12 @@ fn load_pe_image_into_pd(
             "main",
         )?;
     }
+    let shim = if managed {
+        let module = ensure_wxe_module_loaded(&mut imports, pd_phys, managed::SHIM)?;
+        Some(resolve_export_by_name(&mut imports, pd_phys, module, managed::ENTRY, 0)?)
+    } else {
+        None
+    };
     // The RichEdit class implementation itself lives in the native UI host.
     if find_loaded_module(&imports, "user32.dll").is_some() {
         let _ = ensure_wxe_module_loaded(&mut imports, pd_phys, "riched20.dll");
@@ -510,10 +526,13 @@ fn load_pe_image_into_pd(
         runtime.environment_w
     );
 
-    let entry = info
-        .image_base
-        .checked_add(info.entry_rva as u64)
-        .ok_or("wxe: entry address overflow")?;
+    let entry = match shim {
+        Some(entry) => entry,
+        None => info
+            .image_base
+            .checked_add(info.entry_rva as u64)
+            .ok_or("wxe: entry address overflow")?,
+    };
     let (entry, tls_pages) = tls::install(pd_phys, data, info, entry, &imports, path)?;
     for module in &imports.modules {
         protect_pe_image(pd_phys, &module.data, &module.info)?;

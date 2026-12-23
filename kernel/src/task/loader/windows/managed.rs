@@ -5,6 +5,49 @@ use super::*;
 
 const BAD: &str = "wxe: invalid or incompatible managed image";
 
+/// The startup library of .NET Framework and the function that runs the main
+/// image of the process.
+pub(super) const SHIM: &str = "mscoree.dll";
+pub(super) const ENTRY: &str = "_CorExeMain";
+
+/// The shim is always there. It needs an installed runtime behind it.
+pub(super) fn installed() -> bool {
+    let runtime = alloc::format!(
+        "{}/Windows/Microsoft.NET/Framework64/v4.0.30319/mscoreei.dll",
+        super::WXE_DRIVE_C_ROOT
+    );
+    [super::wxe_system32_path(SHIM), runtime].iter().all(|path| crate::fs::vfs::get_permissions(path).is_ok())
+}
+
+/// True for a program that cannot start by itself in a 64-bit process: AnyCPU
+/// images in PE32 format, and 64-bit ones without a native entry point.
+pub(super) fn needs_shim(data: &[u8], info: &PeImageInfo) -> bool {
+    if info.i386 {
+        return validate(data, info).is_ok();
+    }
+    let cli = || -> Option<u32> {
+        let optional = read_u32(data, 0x3c).ok()? as usize + 24;
+        let count = read_u32(data, optional + 108).ok()?;
+        let (rva, bytes) = read_data_dir(data, optional + 112, count, 14).ok()?;
+        if rva == 0 || bytes < 72 {
+            return None;
+        }
+        read_u32(data, rva_to_file_offset(data, info, rva, 72)? + 16).ok()
+    };
+    info.entry_rva == 0 && cli().is_some_and(|flags| flags & 1 != 0)
+}
+
+/// Place the image like a 64-bit program. The runtime reads the unchanged
+/// headers and metadata. Nothing in it is imported, relocated or executed.
+pub(super) fn as_main_image(info: &mut PeImageInfo) {
+    if info.i386 {
+        info.i386 = false;
+        info.image_base = 0x1_4000_0000;
+    }
+    (info.import_rva, info.import_size) = (0, 0);
+    (info.reloc_rva, info.reloc_size) = (0, 0);
+}
+
 pub(super) fn validate(data: &[u8], info: &PeImageInfo) -> Result<(), &'static str> {
     let optional = read_u32(data, 0x3c)? as usize + 24;
     let count = read_u32(data, optional + 92)?;

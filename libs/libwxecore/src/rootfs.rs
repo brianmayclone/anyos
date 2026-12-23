@@ -4577,6 +4577,7 @@ pub fn automatic_services(config: &WxeConfig) -> Option<String> {
 /// complete generated set so an interrupted first installation can resume.
 pub fn runtime_ready(config: &WxeConfig) -> bool {
     if !crate::msi::service::present(&config.drive_c)
+        || !crate::clr_registry::present(&config.drive_c)
         || !fs::read_to_vec(&join(&config.system32(), "wxeinst.exe"))
         .is_ok_and(|bytes| bytes.as_slice() == MSI_SERVICE) {
         return false;
@@ -4588,6 +4589,11 @@ pub fn runtime_ready(config: &WxeConfig) -> bool {
     if !fs::read_to_vec(&join(&config.system32(), "wxemanaged.exe"))
         .is_ok_and(|bytes| bytes.as_slice() == MANAGED_HOST) {
         return false;
+    }
+    for (path, image) in MSCOREE {
+        if !fs::read_to_vec(&join(&config.drive_c, path)).is_ok_and(|bytes| bytes.as_slice() == image) {
+            return false;
+        }
     }
     for path in DISM_PATHS {
         if !fs::read_to_vec(&join(&config.drive_c, path))
@@ -4783,6 +4789,11 @@ pub fn expected_dlls() -> &'static [&'static str] {
 const MSI_SERVICE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxeinst.exe"));
 const SERVICES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/services.exe"));
 const MANAGED_HOST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wxemanaged.exe"));
+/// The part of .NET Framework that Windows itself provides.
+const MSCOREE: [(&str, &[u8]); 2] = [
+    ("Windows/System32/mscoree.dll", include_bytes!(concat!(env!("OUT_DIR"), "/mscoree64.dll"))),
+    ("Windows/SysWOW64/mscoree.dll", include_bytes!(concat!(env!("OUT_DIR"), "/mscoree32.dll"))),
+];
 const DISM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dism.exe"));
 /// 32-bit setups find the same program through their own system directory.
 const DISM_PATHS: [&str; 2] = ["Windows/System32/dism.exe", "Windows/SysWOW64/dism.exe"];
@@ -4857,6 +4868,9 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
     ok &= fs::write_bytes(&join(&config.system32(), "services.exe"), SERVICES).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "wxemanaged.exe"), MANAGED_HOST).is_ok();
     ok &= fs::write_bytes(&join(&config.system32(), "schtasks.exe"), SCHTASKS).is_ok();
+    for (path, image) in MSCOREE {
+        ok &= fs::write_bytes(&join(&config.drive_c, path), image).is_ok();
+    }
     for path in DISM_PATHS {
         ok &= fs::write_bytes(&join(&config.drive_c, path), DISM).is_ok();
     }
@@ -4922,7 +4936,7 @@ pub fn install_wxe_dlls(config: &WxeConfig) -> bool {
             ok = false;
         }
     }
-    ok && crate::msi::service::seed(&config.drive_c)
+    ok && crate::msi::service::seed(&config.drive_c) && crate::clr_registry::seed(&config.drive_c)
 }
 
 /// Copy `contrib/cmd.exe` into System32 so `wxe shell` (COMSPEC) can launch it.

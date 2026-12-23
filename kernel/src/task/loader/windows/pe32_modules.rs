@@ -3,6 +3,9 @@
 //! Only an explicit provider selection maps an application's own d3d9.dll.
 use super::*;
 
+/// System directory of 32-bit programs.
+pub(super) const SYSTEM: &str = "/System/var/wxe/drive_c/Windows/SysWOW64";
+
 pub(super) struct Module {
     pub name: String,
     pub path: String,
@@ -147,8 +150,11 @@ pub(super) fn load(
         if !seen.insert(name.clone()) {
             continue;
         }
-        let local = assembly_path(assemblies, &name)
-            .unwrap_or_else(|| alloc::format!("{}/{}", dir, name));
+        // Beside the program first, then installed system libraries.
+        let local = assembly_path(assemblies, &name).unwrap_or_else(|| {
+            let beside = alloc::format!("{}/{}", dir, name);
+            if vfs::lstat(&beside).is_ok() { beside } else { alloc::format!("{SYSTEM}/{name}") }
+        });
         let Ok(stat) = vfs::lstat(&local) else {
             continue;
         };
