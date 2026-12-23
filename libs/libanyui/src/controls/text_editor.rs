@@ -2,7 +2,7 @@
 //! auto-indent, and smooth scrolling.
 
 use super::text_columns::{
-    byte_at, class, indentation, next_char, next_word, previous_char, previous_word, screen_column,
+    byte_at, class, indentation, next_char, next_word, opening_row, previous_char, previous_word, screen_column,
 };
 use super::text_find::{Place, Query, Search, Step};
 use crate::control::{Control, ControlBase, ControlKind, EventResponse};
@@ -1246,6 +1246,8 @@ impl Control for TextEditor {
             .min(self.visible_line_count() as i32) as usize;
 
         let text_x_base = x + 1 + s_gutter_w as i32;
+        // Text moved sideways ends at the line numbers.
+        let inside = clipped.with_clip(text_x_base, y + 1, w.saturating_sub(s_gutter_w + 2), h.saturating_sub(2));
 
         // Track block comment state: pre-scan lines before visible_start
         let mut in_block_comment = false;
@@ -1295,7 +1297,7 @@ impl Control for TextEditor {
                     let columns = self.screen_column(row, end) - from;
                     let sx = text_x_base + from as i32 * s_char_w as i32 - s_scroll_x;
                     let color = tc.warning & 0xFF_FFFF | 0x5000_0000;
-                    crate::draw::fill_rect(&clipped, sx, row_y, columns as u32 * s_char_w, s_line_h, color);
+                    crate::draw::fill_rect(&inside, sx, row_y, columns as u32 * s_char_w, s_line_h, color);
                 }
             }
 
@@ -1323,7 +1325,7 @@ impl Control for TextEditor {
                             };
                             if sw > 0 {
                                 crate::draw::fill_rect(
-                                    &clipped,
+                                    &inside,
                                     sx,
                                     row_y,
                                     sw,
@@ -1396,16 +1398,16 @@ impl Control for TextEditor {
                             let end = (end as usize).min(line.len());
                             if start < end {
                                 let color = if color == 0 { tc.text } else { color };
-                                self.draw_run(&clipped, row, start..end, text_at, s_char_w, s_font_size, color);
+                                self.draw_run(&inside, row, start..end, text_at, s_char_w, s_font_size, color);
                                 start = end;
                             }
                         }
                     } else if self.syntax.is_none() {
-                        self.draw_run(&clipped, row, 0..line.len(), text_at, s_char_w, s_font_size, tc.text);
+                        self.draw_run(&inside, row, 0..line.len(), text_at, s_char_w, s_font_size, tc.text);
                     } else {
                         for span in &spans {
                             let color = if span.color == usual { tc.text } else { span.color };
-                            self.draw_run(&clipped, row, span.start..span.end, text_at, s_char_w, s_font_size, color);
+                            self.draw_run(&inside, row, span.start..span.end, text_at, s_char_w, s_font_size, color);
                         }
                     }
                 }
@@ -1415,7 +1417,7 @@ impl Control for TextEditor {
                         + self.screen_column(row, line.len()) as i32 * s_char_w as i32
                         - s_scroll_x;
                     crate::draw::draw_text_ex(
-                        &clipped,
+                        &inside,
                         suffix_x,
                         row_y + s_text_pad,
                         tc.text_secondary,
@@ -1432,7 +1434,7 @@ impl Control for TextEditor {
                     };
                     let folded_x = suffix_x + (suffix.len() as i32) * s_char_w as i32;
                     crate::draw::draw_text_ex(
-                        &clipped,
+                        &inside,
                         folded_x,
                         row_y + s_text_pad,
                         tc.text_disabled,
@@ -1468,7 +1470,7 @@ impl Control for TextEditor {
                 let mark_w = (to - from) as u32 * s_char_w;
                 let mark_h = crate::theme::scale(2);
                 let mark_y = row_y + s_line_h as i32 - mark_h as i32 - 1;
-                crate::draw::fill_rect(&clipped, mark_x, mark_y, mark_w, mark_h, mark_color);
+                crate::draw::fill_rect(&inside, mark_x, mark_y, mark_w, mark_h, mark_color);
 
                 if row == diag.line && self.show_line_numbers && s_gutter_w > 0 {
                     let marker_size = crate::theme::scale(5);
@@ -1491,7 +1493,7 @@ impl Control for TextEditor {
                 let cursor_x = text_x_base + column as i32 * s_char_w as i32 - s_scroll_x;
                 let cursor_w = crate::theme::scale(2);
                 crate::draw::fill_rect(
-                    &clipped,
+                    &inside,
                     cursor_x,
                     row_y + 1,
                     cursor_w,
@@ -1745,6 +1747,16 @@ impl Control for TextEditor {
                 self.push_undo();
             }
             self.delete_selection();
+            // A closing bracket at the start of a line stands below the line it ends.
+            if indentation(&self.lines[self.cursor_row]) >= self.cursor_col {
+                if let Some(row) = opening_row(&self.lines, self.cursor_row, text[0]) {
+                    let line = &self.lines[row];
+                    let space = line[..indentation(line)].to_vec();
+                    let col = space.len();
+                    self.lines[self.cursor_row].splice(..self.cursor_col, space);
+                    self.cursor_col = col;
+                }
+            }
             let at = self.cursor_col;
             self.lines[self.cursor_row].splice(at..at, text.iter().copied());
             self.cursor_col += text.len();

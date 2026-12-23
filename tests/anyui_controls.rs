@@ -37,6 +37,8 @@ mod split_view;
 mod list_box;
 #[path = "../libs/libanyui/src/controls/timeline/mod.rs"]
 mod timeline;
+#[path = "../libs/libanyui/src/controls/text_columns.rs"]
+mod text_columns;
 #[path = "../libs/libanyui/src/controls/text_find.rs"]
 mod text_find;
 #[path = "../libs/libanyui/src/controls/checkbox.rs"]

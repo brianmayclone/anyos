@@ -1,5 +1,7 @@
 //! Where a byte of a UTF-8 line stands on screen in a fixed-width font.
 
+use alloc::vec::Vec;
+
 /// Screen column of the byte `col`. Tabs reach to the next multiple of `tab`.
 pub(crate) fn screen_column(line: &[u8], col: usize, tab: usize) -> usize {
     let end = col.min(line.len());
@@ -76,9 +78,43 @@ pub(crate) fn indentation(line: &[u8]) -> usize {
     line.iter().take_while(|b| class(**b) == 0).count()
 }
 
+/// The row whose bracket `close` ends, looking up from the line above `row`.
+pub(crate) fn opening_row(lines: &[Vec<u8>], row: usize, close: u8) -> Option<usize> {
+    let open = match close {
+        b'}' => b'{',
+        b']' => b'[',
+        b')' => b'(',
+        _ => return None,
+    };
+    let mut depth = 0;
+    for row in (0..row).rev() {
+        for b in lines[row].iter().rev() {
+            if *b == close {
+                depth += 1;
+            } else if *b == open {
+                if depth == 0 {
+                    return Some(row);
+                }
+                depth -= 1;
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closing_bracket_finds_its_line() {
+        let lines: Vec<Vec<u8>> =
+            ["fn a() {", "    if b {", "        c(1);", "    }", "    ", "}"].iter().map(|l| l.as_bytes().to_vec()).collect();
+        assert_eq!(opening_row(&lines, 3, b'}'), Some(1));
+        assert_eq!(opening_row(&lines, 4, b'}'), Some(0));
+        assert_eq!(opening_row(&lines, 4, b')'), None);
+        assert_eq!(opening_row(&lines, 4, b'x'), None);
+    }
 
     #[test]
     fn tabs_and_umlauts_have_their_width() {
