@@ -65,6 +65,7 @@ fn parse_config(text: &str) -> Vec<DockItem> {
             icon_hires: None,
             running: false,
             tid: 0,
+            others: Vec::new(),
             pinned: true,
         });
     }
@@ -114,6 +115,7 @@ fn ensure_installer_on_live_cd(items: &mut Vec<DockItem>) {
         icon_hires: None,
         running: false,
         tid: 0,
+        others: Vec::new(),
         pinned: true,
     });
 }
@@ -181,6 +183,7 @@ pub fn ensure_finder(items: &mut Vec<DockItem>) {
             icon_hires: None,
             running: false,
             tid: 0,
+            others: Vec::new(),
             pinned: true,
         });
     }

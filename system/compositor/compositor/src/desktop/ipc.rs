@@ -8,6 +8,8 @@ use crate::ipc_protocol as proto;
 use proto::title_actions::{ActionPage, CMD_SET_TITLE_ACTIONS, EVT_TITLE_ACTION};
 use crate::menu::MenuBarDef;
 
+#[path = "../../../shared/src/window_previews.rs"]
+mod window_previews;
 use super::window::*;
 use super::{AppIpcTarget, Desktop};
 
@@ -412,6 +414,25 @@ impl Desktop {
                 if self.owns_window(cmd[1], dock_id) && cmd[2] <= 2 && cmd[3] <= 192 {
                     self.dock_area = (cmd[3] != 0).then_some((dock_id, cmd[2], cmd[3]));
                     self.publish_work_area();
+                }
+                None
+            }
+            window_previews::CMD_WINDOW_PREVIEWS => {
+                // Pictures of other programs are for the Dock only.
+                let dock_id = self.find_dock_window()?;
+                if self.owns_window(cmd[1], dock_id) {
+                    // The list is in order of use, and this request follows a click on the Dock.
+                    let front = self.windows.iter().rev()
+                        .find(|w| w.listed_in_dock() && w.minimized_at.is_none()
+                            && w.owner_tid != cmd[1] && w.flags & WIN_FLAG_DESKTOP == 0)
+                        .map_or(0, |w| w.owner_tid);
+                    window_previews::answer(*cmd, front, |tid| {
+                        let listed = || self.windows.iter().rev().filter(|w| w.owner_tid == tid && w.listed_in_dock());
+                        let win = listed().find(|w| w.modal_owner == 0).or_else(|| listed().next())?;
+                        let layer = self.compositor.get_layer(win.layer_id)?;
+                        let pixels = if layer.is_vram { &[][..] } else { layer.pixel_slice() };
+                        Some((win.title.as_str(), layer.width, layer.height, pixels))
+                    });
                 }
                 None
             }

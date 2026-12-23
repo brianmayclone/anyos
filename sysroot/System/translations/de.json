@@ -3788,5 +3788,10 @@
   "It can read and change your Linux files.": "Sie kann deine Linux-Dateien lesen und ändern.",
   "One file changed": "Eine Datei geändert",
   "This computer does not allow new extensions.": "Dieser Computer erlaubt keine neuen Erweiterungen.",
-  "Colour Theme": "Farbschema"
+  "Colour Theme": "Farbschema",
+  "Show Windows": "Fenster zeigen",
+  "Quit All": "Alle beenden",
+  "Group instances": "Instanzen gruppieren",
+  "From three open instances on, a program uses one icon. Click it to choose a window.": "Ab drei offenen Instanzen nutzt ein Programm ein Symbol. Klick darauf, um ein Fenster zu wählen.",
+  "Open windows": "Offene Fenster"
 }

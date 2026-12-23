@@ -3,6 +3,8 @@
 use crate::types::DockItem;
 use alloc::collections::BTreeSet;
 use alloc::string::String;
+#[cfg(test)]
+use alloc::vec::Vec;
 
 pub enum Target {
     Pinned(usize),
@@ -78,6 +80,7 @@ mod tests {
             icon_hires: None,
             running: tid != 0,
             tid,
+            others: Vec::new(),
             pinned: true,
         }
     }

@@ -23,6 +23,65 @@ mod identity;
 mod types;
 #[path = "../system/compositor/dock/src/tracking.rs"]
 mod tracking;
+#[path = "../system/compositor/dock/src/grouping.rs"]
+mod grouping;
+#[path = "../system/compositor/dock/src/fan_layout.rs"]
+mod fan_layout;
+#[path = "../system/compositor/shared/src/window_previews.rs"]
+mod window_previews;
+/// One shared region per number, mapped below 4 GiB like in the guest.
+pub mod ipc {
+    use std::sync::Mutex;
+    extern "C" {
+        fn mmap(at: usize, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> usize;
+    }
+    static REGIONS: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+    pub static SENT: Mutex<Vec<[u32; 5]>> = Mutex::new(Vec::new());
+    pub fn shm_create(size: u32) -> u32 {
+        // Read, write; private, anonymous, 32 bit.
+        let at = unsafe { mmap(0, size as usize, 3, 0x62, -1, 0) };
+        assert!(at != usize::MAX && at >> 32 == 0);
+        let mut all = REGIONS.lock().unwrap();
+        all.push((at as u32, size));
+        all.len() as u32
+    }
+    pub fn shm_map(shm: u32) -> u32 { REGIONS.lock().unwrap()[shm as usize - 1].0 }
+    pub fn shm_map_transfer(shm: u32, owner: u32, bytes: u32) -> u32 {
+        let (at, size) = REGIONS.lock().unwrap()[shm as usize - 1];
+        if owner == crate::process::getpid() && size == bytes { at } else { 0 }
+    }
+    pub fn shm_unmap(_: u32) -> u32 { 0 }
+    pub fn shm_destroy(_: u32) -> u32 { 0 }
+    pub fn evt_chan_emit(_: u32, event: &[u32; 5]) { SENT.lock().unwrap().push(*event) }
+}
+pub mod process {
+    pub fn getpid() -> u32 { 77 }
+}
+
+#[test]
+fn the_dock_receives_titles_and_pictures_in_the_order_it_asked() {
+    use window_previews::{answer, Request};
+    let request = Request::send(1, &[8, 5, 6], 40, 20).unwrap();
+    assert!(request.poll().is_none());
+    let sent = ipc::SENT.lock().unwrap().pop().unwrap();
+    let pixels = vec![0xff102030; 400 * 100];
+    // A region of another size or owner stays untouched.
+    answer([sent[0], 78, sent[2], sent[3], sent[4]], 5, |_| panic!());
+    answer([sent[0], sent[1], sent[2], sent[3], sent[4] + 1], 5, |_| panic!());
+    assert!(request.poll().is_none());
+    answer(sent, 5, |tid| match tid {
+        8 => Some(("Größe", 400, 100, &pixels)),
+        5 => Some(("no pixels", 400, 100, &[])),
+        _ => None,
+    });
+    let (got, front) = request.poll().unwrap();
+    assert_eq!(front, 5);
+    assert_eq!(got.len(), 3);
+    assert_eq!((got[0].title.as_str(), got[0].width, got[0].height), ("Größe", 40, 10));
+    assert!(got[0].pixels.len() == 400 && got[0].pixels.iter().all(|p| *p == 0xff102030));
+    assert_eq!((got[1].title.as_str(), got[1].width), ("no pixels", 0));
+    assert!(got[2].title.is_empty() && got[2].pixels.is_empty());
+}
 
 #[path = "../libs/librender/src/sampling.rs"]
 mod sampling;

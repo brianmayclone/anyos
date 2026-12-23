@@ -75,6 +75,16 @@ fn slider_row(card: &ui::Card, title: &str, value: u32, position: u32, first: bo
     (slider, label.id())
 }
 
+fn hint_line(card: &ui::Card, text: &str) {
+    let hint = ui::Label::new(text);
+    hint.set_dock(ui::DOCK_TOP);
+    hint.set_size(500, 20);
+    hint.set_margin(20, 0, 20, 12);
+    hint.set_text_color(layout::text_dim());
+    hint.set_font_size(12);
+    card.add(&hint);
+}
+
 pub fn build(parent: &ui::ScrollView) -> u32 {
     let panel = ui::View::new();
     panel.set_dock(ui::DOCK_TOP);
@@ -102,13 +112,16 @@ pub fn build(parent: &ui::ScrollView) -> u32 {
     toggle.on_checked_changed(move |e| {
         notify_dock(preferences::schema("settings").write_bool("config/auto_hide", e.checked).is_ok());
     });
-    let hint = ui::Label::new(t("Move the pointer to the screen edge to show the Dock."));
-    hint.set_dock(ui::DOCK_TOP);
-    hint.set_size(500, 20);
-    hint.set_margin(20, 0, 20, 12);
-    hint.set_text_color(layout::text_dim());
-    hint.set_font_size(12);
-    card.add(&hint);
+    hint_line(&card, t("Move the pointer to the screen edge to show the Dock."));
+
+    layout::section_title(&panel, t("Open windows"));
+    let card = layout::build_auto_card(&panel);
+    let row = layout::build_setting_row(&card, t("Group instances"), true);
+    let toggle = layout::add_toggle_to_row(&row, settings.group_instances);
+    toggle.on_checked_changed(move |e| {
+        notify_dock(preferences::schema("settings").write_bool("config/group_instances", e.checked).is_ok());
+    });
+    hint_line(&card, t("From three open instances on, a program uses one icon. Click it to choose a window."));
 
     layout::section_title(&panel, t("Icons"));
     let icons = layout::build_auto_card(&panel);

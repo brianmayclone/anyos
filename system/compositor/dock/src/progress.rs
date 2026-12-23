@@ -14,6 +14,11 @@ impl Tasks {
             .map_or(Progress::Hidden, |t| t.2)
     }
 
+    /// A group shows the first of its owners that has something to report.
+    pub fn of(&self, item: &crate::types::DockItem) -> Progress {
+        item.owners().map(|t| self.visible(t)).find(|p| *p != Progress::Hidden).unwrap_or(Progress::Hidden)
+    }
+
     pub fn update(&mut self, owner: u32, task: u32, kind: u32, value: u32) -> bool {
         let Some(next) = Progress::from_parts(kind, value) else {
             return false;

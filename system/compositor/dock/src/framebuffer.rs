@@ -230,6 +230,42 @@ impl Framebuffer {
         }
     }
 
+    /// Draw a picture over the whole rectangle and round its corners.
+    pub fn draw_picture(&mut self, icon: &Icon, x: i32, y: i32, w: u32, h: u32, r: i32) {
+        use crate::raster::{distance, inside, weaken};
+        let (x, w) = dpi::span(x, w, self.scale);
+        let (y, h) = dpi::span(y, h, self.scale);
+        let r = dpi::edge(r, self.scale);
+        let exact = w == icon.width && h == icon.height;
+        for dy in (-y).max(0)..(h as i32).min(self.rows as i32 - y) {
+            let row = Span::new(dy as u32, icon.height, h);
+            let to = (y + dy) as usize * self.stride as usize;
+            for dx in (-x).max(0)..(w as i32).min(self.stride as i32 - x) {
+                let pixel = if exact {
+                    icon.pixels[dy as usize * w as usize + dx as usize]
+                } else {
+                    sample(&icon.pixels, icon.width, Span::new(dx as u32, icon.width, w), row)
+                };
+                let pixel = weaken(pixel, inside(distance(dx, dy, w as i32, h as i32, r)));
+                let dest = &mut self.pixels[to + (x + dx) as usize];
+                *dest = alpha_blend(pixel, *dest);
+            }
+        }
+    }
+
+    /// Fade the finished image. `share` counts in thousandths.
+    pub fn fade(&mut self, share: i32) {
+        if share >= 1000 { return; }
+        let share = share.max(0) as u32;
+        for p in &mut self.pixels {
+            *p = *p & 0xffffff | ((*p >> 24) * share / 1000) << 24;
+        }
+    }
+
+    /// Logical pixels to device pixels of this surface.
+    pub fn device(&self, v: u32) -> u32 { dpi::scale_size(v, self.scale) }
+    pub fn logical(&self, v: u32) -> u32 { (v * 100 / self.scale).max(1) }
+
     /// Render text into the framebuffer via the system font renderer.
     pub fn draw_text(&mut self, x: i32, y: i32, text: &str, color: u32) {
         anyos_std::ui::window::font_render_buf(

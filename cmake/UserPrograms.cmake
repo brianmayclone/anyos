@@ -1677,6 +1677,14 @@ list(APPEND SYSTEM_BINS ${SYSROOT_DIR}/System/compositor/compositor)
 
 # Dock (uses kernel target, built separately)
 set(DOCK_SRC_DIR ${CMAKE_SOURCE_DIR}/system/compositor/dock)
+# The compositor and the Dock exchange data in formats from shared/.
+file(GLOB_RECURSE DOCK_RS CONFIGURE_DEPENDS
+  "${DOCK_SRC_DIR}/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/system/compositor/shared/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libanyui_client/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/libconf_schema/src/*.rs"
+  "${CMAKE_SOURCE_DIR}/libs/librender/src/*.rs"
+)
 set(DOCK_ELF "${CMAKE_BINARY_DIR}/kernel/${KERNEL_TARGET_TRIPLE}/release/dock.elf")
 add_custom_command(
   OUTPUT ${DOCK_ELF}
@@ -1689,8 +1697,7 @@ add_custom_command(
   DEPENDS
     ${DOCK_SRC_DIR}/Cargo.toml
     ${DOCK_SRC_DIR}/build.rs
-    ${DOCK_SRC_DIR}/src/main.rs
-    ${DOCK_SRC_DIR}/src/identity.rs
+    ${DOCK_RS}
     ${STDLIB_DEPS}
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Building system program: dock"

@@ -4,6 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// A decoded icon image ready for blitting.
+#[derive(Clone)]
 pub struct Icon {
     pub width: u32,
     pub height: u32,
@@ -21,6 +22,8 @@ pub struct DockItem {
     pub running: bool,
     /// TID of spawned process (0 = not running).
     pub tid: u32,
+    /// Owners of the further instances when the program is grouped.
+    pub others: Vec<u32>,
     /// true = from config file, false = transient (running only).
     pub pinned: bool,
 }

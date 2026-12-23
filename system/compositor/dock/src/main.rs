@@ -16,8 +16,13 @@ mod artwork;
 mod config;
 #[path = "../../shared/src/dock_icon.rs"]
 mod dock_icon;
+#[path = "../../shared/src/window_previews.rs"]
+mod window_previews;
 mod events;
+mod fan;
+mod fan_layout;
 mod framebuffer;
+mod grouping;
 mod identity;
 mod motion;
 mod progress;
@@ -61,6 +66,16 @@ fn translated_menu(items: &str) -> String {
         out.push_str(anyos_std::i18n::t(item));
     }
     out
+}
+
+/// The same positions, but the labels of a group name all its windows.
+fn group_menu(items: &str) -> String {
+    let named: Vec<&str> = items.split('|').map(|item| match item {
+        "Show Window" => "Show Windows",
+        "Quit" => "Quit All",
+        other => other,
+    }).collect();
+    named.join("|")
 }
 
 /// IPC channel name for dock reload notifications.
@@ -121,6 +136,11 @@ struct DockApp {
     ctx_menu_id: u32,
     ctx_menu_idx: Option<usize>,
     last_menu_text: &'static str,
+    last_menu_group: bool,
+    fan: Option<fan::Fan>,
+    fan_request: Option<fan::Pending>,
+    /// This press closed the fan of its own icon.
+    press_closed_fan: bool,
     // Drag-and-drop
     drag_mouse_down: bool,
     drag_start_x: i32,
@@ -232,6 +252,8 @@ fn desired_slide_target() -> i32 {
         || a.drag_active
         || a.drag_mouse_down
         || a.kb_focus
+        || a.fan.is_some()
+        || a.fan_request.is_some()
         || a.auto_hide_hot
         || a.trigger_hot
         || hold_open
@@ -375,7 +397,7 @@ fn mouse_in_dock_zone(lx: i32, ly: i32) -> bool {
 
 /// Returns true when the dock needs the fast 16ms timer.
 fn busy_visible(a: &DockApp) -> bool {
-    a.items.iter().any(|item| item.running && a.progress.visible(item.tid) == anyos_std::dock::Progress::Busy)
+    a.items.iter().any(|item| item.running && a.progress.of(item) == anyos_std::dock::Progress::Busy)
 }
 
 fn needs_fast_timer() -> bool {
@@ -384,6 +406,8 @@ fn needs_fast_timer() -> bool {
         || a.drag_mouse_down
         || !a.bounce_items.is_empty()
         || !a.launching.is_empty()
+        || a.fan_request.is_some()
+        || a.fan.as_ref().is_some_and(fan::Fan::busy)
         || busy_visible(a)
         || a.mouse_in_dock
         || a.following
@@ -513,6 +537,10 @@ fn main() {
             ctx_menu_id,
             ctx_menu_idx: None,
             last_menu_text: MENU_EMPTY,
+            last_menu_group: false,
+            fan: None,
+            fan_request: None,
+            press_closed_fan: false,
             drag_mouse_down: false,
             drag_start_x: 0,
             drag_start_y: 0,
@@ -624,6 +652,7 @@ fn main() {
                 &a.items, &a.settings, mouse_along, a.mag_progress,
             ) {
                 a.drag_mouse_down = true;
+                a.press_closed_fan = fan::belongs_to(a, idx);
                 a.needs_redraw = true;
                 a.screen_mouse_x = a.win_x + x;
                 a.screen_mouse_y = a.win_y + y;
@@ -633,8 +662,16 @@ fn main() {
                 a.drag_idx = idx;
                 ensure_fast_timer();
             }
+        } else {
+            // anyui measures and opens the menu on release.
+            a.screen_mouse_x = a.win_x + x;
+            a.screen_mouse_y = a.win_y + y;
+            a.hovered_idx = dock_hit_test(
+                x, y, a.screen_width, a.screen_height,
+                &a.items, &a.settings, a.focus.position(), a.mag_progress,
+            );
+            update_context_menu();
         }
-        // Right-click context menu is handled automatically by anyui
     });
 
     // Mouse up — finalize drag or handle click
@@ -644,7 +681,11 @@ fn main() {
             finalize_drag(x, y);
         } else if a.drag_mouse_down {
             // Window churn can change icon geometry between down and up.
-            activate_dock_item(a.drag_idx);
+            if a.press_closed_fan {
+                fan::close(a);
+            } else {
+                activate_dock_item(a.drag_idx);
+            }
         }
         a.drag_mouse_down = false;
         a.drag_active = false;
@@ -709,6 +750,7 @@ fn tick() {
     let hz = anyos_std::sys::tick_hz().max(1);
 
     poll_launches(a);
+    fan::tick(now, hz);
     poll_compositor_cursor();
     update_auto_hide_hot_from_cursor();
 
@@ -730,6 +772,7 @@ fn tick() {
         && a.settings.magnification
         && !a.drag_active
         && !a.kb_focus
+        && a.fan.is_none()
         && a.auto_hide_hot;
 
     if in_zone != a.mouse_in_dock {
@@ -774,8 +817,6 @@ fn tick() {
     if new_hover != a.hovered_idx {
         a.hovered_idx = new_hover;
         a.needs_redraw = true;
-        // Update context menu text for the hovered item
-        update_context_menu();
     }
 
     // Auto-hide slide animation
@@ -863,7 +904,7 @@ fn tick() {
         let rs = RenderState {
             window: &a.win,
             last_glass: &a.last_glass,
-            hover_idx: a.hovered_idx,
+            hover_idx: a.hovered_idx.filter(|_| a.fan.is_none()),
             bounce_items: &a.bounce_items,
             progress: &a.progress,
             now,
@@ -887,7 +928,8 @@ fn tick() {
     }
 }
 
-/// Update context menu text based on the currently hovered dock item.
+/// Bind the context menu to the item under the pointer when the button goes down.
+/// It keeps that item while the pointer passes other icons on its way.
 fn update_context_menu() {
     let a = app();
     let new_text = match a.hovered_idx {
@@ -923,9 +965,12 @@ fn update_context_menu() {
         }
     };
 
-    if !core::ptr::eq(new_text, a.last_menu_text) {
+    let group = a.ctx_menu_idx.and_then(|i| a.items.get(i)).is_some_and(DockItem::is_group);
+    if !core::ptr::eq(new_text, a.last_menu_text) || group != a.last_menu_group {
         a.last_menu_text = new_text;
-        anyui::Control::from_id(a.ctx_menu_id).set_text(&translated_menu(new_text));
+        a.last_menu_group = group;
+        let text = if group { translated_menu(&group_menu(new_text)) } else { translated_menu(new_text) };
+        anyui::Control::from_id(a.ctx_menu_id).set_text(&text);
     }
 }
 
@@ -996,6 +1041,10 @@ fn handle_dock_key(keycode: u32) {
 /// Activate a dock item by index — launch if not running, focus if running.
 fn activate_dock_item(idx: usize) {
     let a = app();
+    if a.items.get(idx).is_some_and(DockItem::is_group) {
+        fan::open(a, idx);
+        return;
+    }
     let item = match a.items.get_mut(idx) {
         Some(i) => i,
         None => return,
@@ -1110,6 +1159,10 @@ fn handle_context_menu_click(index: u32) {
 
 fn action_focus(idx: usize) {
     let a = app();
+    if a.items.get(idx).is_some_and(DockItem::is_group) {
+        fan::open_after_menu(a, idx);
+        return;
+    }
     if let Some(item) = a.items.get(idx) {
         if item.tid != 0 {
             let cmd: [u32; 5] = [0x100A, item.tid, 0, 0, 0]; // CMD_FOCUS_BY_TID
@@ -1121,8 +1174,8 @@ fn action_focus(idx: usize) {
 fn action_hide(idx: usize) {
     let a = app();
     if let Some(item) = a.items.get(idx) {
-        if item.tid != 0 {
-            let cmd: [u32; 5] = [0x1014, item.tid, 0, 0, 0]; // CMD_HIDE_BY_TID
+        for tid in item.owners() {
+            let cmd: [u32; 5] = [0x1014, tid, 0, 0, 0]; // CMD_HIDE_BY_TID
             anyos_std::ipc::evt_chan_emit(anyui::get_compositor_channel(), &cmd);
         }
     }
@@ -1131,8 +1184,8 @@ fn action_hide(idx: usize) {
 fn action_quit(idx: usize) {
     let a = app();
     if let Some(item) = a.items.get(idx) {
-        if item.tid != 0 {
-            process::kill(item.tid);
+        for tid in item.owners() {
+            process::kill(tid);
         }
     }
 }
@@ -1194,7 +1247,7 @@ fn handle_window_opened(app_tid: u32) {
 }
 
 fn track_window(app_tid: u32, animate: bool) {
-    if app().items.iter().any(|it| it.tid == app_tid) {
+    if app_tid == 0 || app().items.iter().any(|it| it.owners().any(|t| t == app_tid)) {
         return;
     }
     let Some((mut name, launch)) = window_owner(app_tid) else {
@@ -1238,6 +1291,7 @@ fn track_window(app_tid: u32, animate: bool) {
             item.running = true;
             a.needs_redraw = true;
             apply_live_icon(a, app_tid);
+            regroup(a);
             return;
         }
         Target::Transient(path) => path,
@@ -1267,6 +1321,7 @@ fn track_window(app_tid: u32, animate: bool) {
         icon_hires,
         running: true,
         tid: app_tid,
+        others: Vec::new(),
         pinned: false,
     });
     apply_live_icon(a, app_tid);
@@ -1274,7 +1329,49 @@ fn track_window(app_tid: u32, animate: bool) {
         let idx = a.items.len() - 1;
         a.bounce_items.push((idx, anyos_std::sys::uptime()));
     }
+    regroup(a);
     a.needs_redraw = true;
+}
+
+/// Join and split slots after the set of instances or the setting changed.
+fn regroup(a: &mut DockApp) {
+    let mut changed = false;
+    for index in 0..a.items.len() {
+        for tid in grouping::expand(&mut a.items[index], a.settings.group_instances) {
+            let from = &a.items[index];
+            let single = DockItem {
+                name: from.name.clone(),
+                bin_path: from.bin_path.clone(),
+                icon: from.icon.clone(),
+                icon_hires: from.icon_hires.clone(),
+                running: true,
+                tid,
+                others: Vec::new(),
+                pinned: false,
+            };
+            a.items.push(single);
+            apply_live_icon(a, tid);
+            changed = true;
+        }
+    }
+    while let Some((mut keep, members)) = a.settings.group_instances
+        .then(|| grouping::collapse(&a.items)).flatten()
+    {
+        let mut owners: Vec<u32> = a.items[keep].owners().collect();
+        owners.extend(members.iter().flat_map(|i| a.items[*i].owners()));
+        for index in members.into_iter().rev() {
+            remove_item(a, index);
+            keep -= (index < keep) as usize;
+        }
+        let item = &mut a.items[keep];
+        item.running = true;
+        item.tid = owners.remove(0);
+        item.others = owners;
+        changed = true;
+    }
+    if changed {
+        a.needs_redraw = true;
+    }
 }
 
 /// Keep keyboard, pointer, menu and animation indices tied to their owner.
@@ -1306,26 +1403,28 @@ fn remove_item(a: &mut DockApp, index: usize) {
     a.needs_redraw = true;
 }
 
-fn retire_item(a: &mut DockApp, index: usize) {
-    a.progress.forget(a.items[index].tid);
-    if a.items[index].pinned {
-        a.items[index].running = false;
-        a.items[index].tid = 0;
+/// Take a finished owner out of its slot. Unpinned slots end with their last.
+fn retire_owner(a: &mut DockApp, tid: u32) {
+    a.progress.forget(tid);
+    let mut found = false;
+    for index in (0..a.items.len()).rev() {
+        if a.items[index].release(tid) {
+            found = true;
+            if !a.items[index].running && !a.items[index].pinned {
+                remove_item(a, index);
+            }
+        }
+    }
+    if found {
+        fan::forget(a, tid);
+        regroup(a);
         a.needs_redraw = true;
-    } else {
-        remove_item(a, index);
     }
 }
 
 /// Remove a transient item when its owner's last window closes.
 fn handle_window_closed(app_tid: u32) {
-    let a = app();
-    a.progress.forget(app_tid);
-    for index in (0..a.items.len()).rev() {
-        if a.items[index].tid == app_tid {
-            retire_item(a, index);
-        }
-    }
+    retire_owner(app(), app_tid);
 }
 
 /// Keep the latest owner-bound transfer descriptor, never a borrowed
@@ -1334,7 +1433,7 @@ fn apply_live_icon(a: &mut DockApp, tid: u32) {
     let Some(event) = a.live_icons.iter().find(|e| e[1] == tid).copied() else {
         return;
     };
-    let Some(item) = a.items.iter_mut().find(|item| item.tid == tid) else {
+    let Some(item) = a.items.iter_mut().find(|item| item.owners().any(|t| t == tid)) else {
         return;
     };
     // A package-provided icon is stable across dialogs and splash windows.
@@ -1435,6 +1534,7 @@ fn reload_dock_items() {
             icon_hires,
             running: false,
             tid: 0,
+            others: Vec::new(),
             pinned: true,
         });
         a.needs_redraw = true;
@@ -1454,6 +1554,8 @@ fn reload_settings() {
     let mag_changed = new_settings.magnification != a.settings.magnification;
 
     a.settings = new_settings;
+    fan::dismiss(a);
+    regroup(a);
 
     // Update geometry
     set_geometry(DockGeometry::from_settings(&a.settings));
@@ -1516,6 +1618,7 @@ fn refresh_display_geometry() {
     {
         return;
     }
+    fan::dismiss(a);
     a.screen_width = screen_w;
     a.screen_height = screen_h;
     if a.scale_factor != scale {
@@ -1588,11 +1691,10 @@ fn reconcile_window_list(count: u32) {
         return;
     };
     let a = app();
-    for index in (0..a.items.len()).rev() {
-        let item = &a.items[index];
-        if item.tid != 0 && item.running && !owners.contains(&item.tid) {
-            retire_item(a, index);
-        }
+    let gone: Vec<u32> = a.items.iter().filter(|i| i.running)
+        .flat_map(DockItem::owners).filter(|t| !owners.contains(t)).collect();
+    for tid in gone {
+        retire_owner(a, tid);
     }
     for &tid in actual_tids {
         track_window(tid, false);

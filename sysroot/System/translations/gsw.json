@@ -1777,5 +1777,10 @@
   "It can read and change your Linux files.": "Si cha dini Linux-Dateie läse und ändere.",
   "One file changed": "E Datei gänderet",
   "This computer does not allow new extensions.": "Dä Computer erloubt kei nöii Erwiterige.",
-  "Colour Theme": "Farbschema"
+  "Colour Theme": "Farbschema",
+  "Show Windows": "Fänschter zeige",
+  "Quit All": "Alli beände",
+  "Group instances": "Instanze gruppiere",
+  "From three open instances on, a program uses one icon. Click it to choose a window.": "Ab drü offene Instanze bruucht es Programm eis Symbol. Klick druf zum es Fänschter uswähle.",
+  "Open windows": "Offeni Fänschter"
 }

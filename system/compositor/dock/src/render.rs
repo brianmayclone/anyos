@@ -37,7 +37,7 @@ pub struct RenderState<'a> {
 fn draw_progress(fb: &mut Framebuffer, rs: &RenderState, item: &DockItem, x: i32, y: i32, size: u32) {
     use anyos_std::dock::Progress;
     if !item.running { return; }
-    let progress = rs.progress.visible(item.tid);
+    let progress = rs.progress.of(item);
     let color = match progress {
         Progress::Hidden => return,
         Progress::Error(_) => 0xffff6259,
@@ -136,8 +136,31 @@ fn tone(rs: &RenderState, i: usize) -> Tone {
     if rs.pressed && !rs.kb_focus && rs.hover_idx == Some(i) { Tone::Pressed } else { Tone::Normal }
 }
 
-fn draw_running(fb: &mut Framebuffer, x: i32, y: i32) {
-    fb.fill_rounded_rect(x - 2, y - 2, 4, 4, 2, running_color());
+/// One dot for a running program, three along the edge for a group.
+fn draw_running(fb: &mut Framebuffer, item: &DockItem, x: i32, y: i32) {
+    let upright = geometry().position != POS_BOTTOM;
+    let reach = if item.is_group() { 1 } else { 0 };
+    for i in -reach..=reach {
+        let (dx, dy) = if upright { (0, i * 7) } else { (i * 7, 0) };
+        fb.fill_rounded_rect(x + dx - 2, y + dy - 2, 4, 4, 2, running_color());
+    }
+}
+
+fn tooltip_name(item: &DockItem) -> alloc::string::String {
+    let name = anyos_std::i18n::t(&item.name);
+    if item.is_group() { alloc::format!("{} ({})", name, item.owners().count()) } else { name.into() }
+}
+
+/// Centre of a slot along the Dock without magnification, and the space the
+/// Dock takes at its screen edge.
+pub fn slot_centre(index: usize, count: usize, screen_w: u32, screen_h: u32) -> (i32, i32) {
+    let g = geometry();
+    let length = if g.position == POS_BOTTOM { screen_w } else { screen_h };
+    let n = count.max(1) as u32;
+    let (size, spacing) = fit_icon_size(n, g.icon_size, g.icon_spacing, g.h_padding, length.saturating_sub(40));
+    let total = n * size + (n - 1) * spacing + g.h_padding * 2;
+    let first = (length as i32 - total as i32) / 2 + (g.h_padding + size / 2) as i32;
+    (first + index as i32 * (size + spacing) as i32, size as i32 + 16 + EDGE_GAP)
 }
 
 fn draw_tooltip(fb: &mut Framebuffer, x: i32, y: i32, w: u32, h: u32, text_h: u32, name: &str) {
@@ -304,7 +327,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
             if item.running {
                 let dot_x = ix + icon_size as i32 / 2;
                 let dot_y = icon_baseline_y + 4;
-                draw_running(fb, dot_x, dot_y);
+                draw_running(fb, item, dot_x, dot_y);
             }
 
             // Keyboard focus highlight
@@ -353,7 +376,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
             if item.running {
                 let dot_x = ix + draw_size as i32 / 2;
                 let dot_y = icon_baseline_y + 4;
-                draw_running(fb, dot_x, dot_y);
+                draw_running(fb, item, dot_x, dot_y);
             }
 
             // Advance by THIS icon's magnified width + spacing
@@ -365,7 +388,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
     if rs.drag.is_none() {
         if let Some(idx) = rs.hover_idx {
             if let Some(item) = items.get(idx) {
-                let name = anyos_std::i18n::t(&item.name);
+                let name = &tooltip_name(item);
                 let (tw, th) = anyos_std::ui::window::font_measure(FONT_ID, FONT_SIZE, name);
                 let pill_w = tw + TOOLTIP_PAD * 2;
                 let pill_tooltip_h = th + 8;
@@ -472,10 +495,10 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
             let dot_y = iy + draw_size as i32 / 2;
             if is_left {
                 let dot_x = dock_x + pill_w as i32 - 4;
-                draw_running(fb, dot_x, dot_y);
+                draw_running(fb, item, dot_x, dot_y);
             } else {
                 let dot_x = dock_x + 4;
-                draw_running(fb, dot_x, dot_y);
+                draw_running(fb, item, dot_x, dot_y);
             }
         }
 
@@ -487,7 +510,7 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
     if rs.drag.is_none() {
         if let Some(idx) = rs.hover_idx {
             if let Some(item) = items.get(idx) {
-                let name = anyos_std::i18n::t(&item.name);
+                let name = &tooltip_name(item);
                 let (tw, th) = anyos_std::ui::window::font_measure(FONT_ID, FONT_SIZE, name);
                 let pill_tw = tw + TOOLTIP_PAD * 2;
                 let pill_th = th + 8;

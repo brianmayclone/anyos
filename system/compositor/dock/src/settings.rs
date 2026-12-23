@@ -19,6 +19,8 @@ pub struct DockSettings {
     pub position: u32,
     /// Whether the dock should slide out of view until the mouse reaches the edge zone.
     pub auto_hide: bool,
+    /// Three or more instances of a program share one icon.
+    pub group_instances: bool,
 }
 
 impl DockSettings {
@@ -30,6 +32,7 @@ impl DockSettings {
             mag_size: 80,
             position: POS_BOTTOM,
             auto_hide: false,
+            group_instances: true,
         }
     }
 
@@ -55,6 +58,7 @@ const DOCK_SETTINGS_DEFAULTS: &[libconf_schema::DefaultEntry<'static>] = &[
     default_int("config/mag_size", 80),
     default_int("config/position", 0),
     default_bool("config/auto_hide", false),
+    default_bool("config/group_instances", true),
 ];
 const DOCK_SETTINGS_MIGRATIONS: &[libconf_schema::MigrationStep<'static>] = &[];
 const DOCK_SETTINGS_MANIFEST: libconf_schema::RegistryManifest<'static> = manifest(
@@ -81,6 +85,7 @@ pub fn load_dock_settings(client: &'static str) -> DockSettings {
     dock.mag_size = integer("config/mag_size", dock.mag_size);
     dock.position = integer("config/position", dock.position);
     dock.auto_hide = conf.read_bool("config/auto_hide").unwrap_or(dock.auto_hide);
+    dock.group_instances = conf.read_bool("config/group_instances").unwrap_or(dock.group_instances);
     dock.magnification = conf.read_bool("config/magnification").unwrap_or(dock.magnification);
     dock.validate();
     dock
