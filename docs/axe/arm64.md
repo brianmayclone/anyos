@@ -129,6 +129,14 @@ audio and one launcher stays empty. Two show their content, but too late or
 with too few colors for the automatic check. This says that they start, not that all functions work. Apps operated
 in anyOS itself are in the [compatibility list](../app-compatibility.md).
 
+Later the same day 28 ARM64-only apps were among the [modern apps and games](apps.md).
+They needed the following additions:
+
+- Go programs install signal handlers with direct system calls, use a signal stack
+  and read registers that describe the processor. The bridge answers for these.
+- The child of `vfork` shares the memory of its parent, and with it the registers of
+  the translated code. `vfork` is therefore a `fork`. Python uses it to start programs.
+
 ## Open
 
 1. Disc Tracker still needs six seconds in anyOS, on the Linux host one.

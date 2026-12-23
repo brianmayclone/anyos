@@ -21,10 +21,12 @@ a Google account or an Android virtual machine.
 | Android 14 ART and Binder | AXE runs Android bytecode and selected framework services. The Binder test exchanges messages and read-only file descriptors between two processes. |
 | Aegis 3.4.3 | The signed F-Droid build opens an empty interactive vault. Session data disappears on exit. |
 | [2FAS Auth 6.1.0](2fas.md) | The upstream Android release supports onboarding, manual pairing with a synthetic account and an encrypted local test profile. |
-| Unciv 5.0.6 | The signed F-Droid build runs offline with software graphics. Tested language selection, Quickstart, map and tutorial. No audio or persistent saves. |
+| Unciv 5.0.6 | The signed F-Droid build runs offline with software graphics. Tested language selection, Quickstart, map and tutorial. Persistent saves were not tested. |
 | Feudal Tactics 1.5.5 | Tested the F-Droid tutorial, recruitment, conquest and a turn against the AI. |
 | Shattered Pixel Dungeon 4.0.3 | Tested the F-Droid introduction, warrior selection, movement and picking up a book. |
 | Local APK | Open a signed APK in Finder to inspect and install it for your account. Apps that consist of several APKs come as one `.apks`, `.apkm` or `.xapk` file: AXE checks that all parts have the same publisher and version and installs those for this processor. Encrypted packages and separate data files (OBB) are not supported. The separate `axe inspect FILE.apk` command reads metadata only. |
+| Sound | Apps and games play sound through the anyOS mixer. Recording is not available. |
+| [Modern apps and games](apps.md) | Which current releases start, and what was tried with them. |
 | Other Android apps | The Store can list and install verified packages. Opening an app requires a supported launch profile. Google Play services are unavailable. |
 
 **Use synthetic accounts only.** Open the Android section in App Store to
@@ -52,7 +54,7 @@ red book to walk over and collect it.
 
 **Closing the window discards the game and settings for all three games.** Even an in-game
 save lasts only for this session. AXE runs the Android app locally with
-a single software-rendered GLES 2 surface. Sound, multiplayer and online
+a single software-rendered GLES 2 surface. Multiplayer and online
 downloads are unavailable. Longer games have not been tested.
 
 ## F-Droid downloads
