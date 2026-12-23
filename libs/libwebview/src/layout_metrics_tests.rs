@@ -363,6 +363,23 @@ fn compact_document_cached_reflow_keeps_the_unstyled_tail_pending() {
 }
 
 #[test]
+fn fixed_banner_at_the_end_of_a_long_document_needs_no_scrolling() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js(&format!(
+        "<style>body{{margin:0}}p{{height:10px;margin:0}}#outer{{position:fixed;width:100%;height:100%}}
+        #outer div{{position:fixed;top:15px;left:8px;width:210px;height:110px}}</style><body>{}<main><section id=outer><div id=panel></div></section></main></body>",
+        "<p></p>".repeat(2400)
+    ));
+    assert!(view.has_deferred_layout());
+    assert!(view.complete_deferred_layout());
+    assert!(!view.has_deferred_layout() && !view.complete_deferred_layout());
+    assert_eq!(view.total_height(), 24000);
+    assert_eq!(rect(&view, "panel"), (8, 15, 210, 110));
+    let panel = view.hit_test_node_viewport(20, 20, 0).unwrap();
+    assert_eq!(view.dom().unwrap().attr(panel, "id"), Some("panel"));
+}
+
+#[test]
 fn height_only_progressive_reflow_reuses_a_complete_cascade() {
     let mut view = WebView::new_headless(400, 300);
     view.set_html_no_js(&format!(
@@ -1729,6 +1746,20 @@ fn pseudo_content_uses_local_and_inherited_custom_properties() {
     for (name, before, after) in [("line", "Ä•動画Ω", "≠"), ("next", "∅", "Ω")] {
         assert_eq!(pseudo.before[id(name)].as_ref().and_then(|s| s.content.as_deref()), Some(before));
         assert_eq!(pseudo.after[id(name)].as_ref().and_then(|s| s.content.as_deref()), Some(after));
+    }
+}
+
+#[test]
+fn grid_columns_ignore_the_content_of_items_with_an_explicit_minimum_width() {
+    for (minimum, width) in [("100%", 400), ("0", 400), ("500px", 500), ("auto", 900)] {
+        let mut view = WebView::new_headless(400, 300);
+        view.set_html_no_js(&format!(
+            "<style>body{{margin:0}} #grid{{display:grid;max-width:100%}} #grid>*{{min-width:{minimum}}}
+            #clip{{overflow:hidden}} #cards{{display:flex}} #cards i{{flex:none;width:450px;height:20px}}
+            </style><div id=grid><div id=item><div id=clip><div id=cards><i></i><i></i></div></div></div></div>"
+        ));
+        assert_eq!(rect(&view, "item").2, width, "{minimum}");
+        assert_eq!(rect(&view, "clip").2, width, "{minimum}");
     }
 }
 

@@ -2189,6 +2189,32 @@ impl WebView {
         self.should_upgrade_deferred_layout(scroll_y)
     }
 
+    /// Whether only the start of a long document has been laid out so far.
+    pub fn has_deferred_layout(&self) -> bool {
+        self.deferred_full_layout_pending
+    }
+
+    /// Lay out the rest of a long document after its first picture. Fixed
+    /// dialogs and banners usually stand at the very end of the markup, and
+    /// later passes can only reuse finished boxes of a complete layout.
+    pub fn complete_deferred_layout(&mut self) -> bool {
+        if !self.deferred_full_layout_pending {
+            return false;
+        }
+        // A script worker may own the document at the moment.
+        let Some(dom) = self.dom_val.take() else { return false };
+        let complete_cascade = self.style_budget_for_document(&dom).is_none()
+            && self.can_reuse_cached_styles_for_full_relayout(&dom);
+        self.clear_deferred_layout_state();
+        if complete_cascade {
+            self.do_layout_and_render_with_cached_styles(&dom, None);
+        } else {
+            self.do_layout_and_render(&dom, None);
+        }
+        self.dom_val = Some(dom);
+        true
+    }
+
     fn pass_viewport(&mut self) {
         if let Some(dom) = &mut self.dom_val {
             dom.viewport = (self.viewport_width, self.viewport_height as i32);

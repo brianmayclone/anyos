@@ -2228,6 +2228,7 @@ fn main() {
             }
             // Final relayout after timers
             wv.relayout();
+            wv.complete_deferred_layout();
             let bottom = if args.fullpage || args.bottom || args.audit_scroll || args.y_range.is_some() {
                 i32::MAX
             } else {

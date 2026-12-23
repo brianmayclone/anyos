@@ -489,12 +489,21 @@ impl<'a> Item<'a> {
         let (_, right, _, left) = self.margins(basis);
         let mut width = width;
         if kind == Contribution::Minimum {
-            // Section 6.6: scroll containers may shrink to nothing.
+            // Sections 6.6 and 12.5: the content only counts for an automatic
+            // minimum width, and never for a scroll container. A percentage
+            // of the track that is being sized counts as nothing.
             if let Some(style) = self.own() {
                 let sized = style.width.is_some_and(|width| width > 0);
-                if !matches!(style.overflow_x, OverflowVal::Visible) && !sized {
-                    width = style.min_width.max(0) + style.padding_left + style.padding_right
+                let automatic = style.min_width_auto && matches!(style.overflow_x, OverflowVal::Visible);
+                if !automatic && !sized {
+                    let edges = style.padding_left + style.padding_right
                         + style.border_left.width + style.border_right.width;
+                    let least = style.min_width_calc.map_or(style.min_width, |(px, _)| px / 100).max(0);
+                    width = if matches!(style.box_sizing, crate::style::BoxSizing::BorderBox) {
+                        least.max(edges)
+                    } else {
+                        least + edges
+                    };
                 }
             }
         }

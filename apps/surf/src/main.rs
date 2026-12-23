@@ -519,6 +519,8 @@ pub(crate) fn start_anim_timer() {
             }
             st.scroll_render_pending = false;
             refresh_active_viewport_tiles();
+        } else if !scrolling && complete_layout_after_first_paint(st.active_tab) {
+            refresh_active_viewport_tiles();
             unsafe {
                 IDLE_TICKS = 0;
             }
@@ -695,6 +697,29 @@ fn extend_layout_near_end(tab: &mut tab::TabState, tab_index: usize, scroll_y: i
     );
 }
 
+/// The first picture of a long page only covers its start. Lay out the rest
+/// once nothing more urgent is waiting, without a scroll: dialogs and banners
+/// fixed to the window often stand at the end of the document.
+fn complete_layout_after_first_paint(tab_index: usize) -> bool {
+    let Some(tab) = state().tabs.get_mut(tab_index) else { return false };
+    if !tab.webview.has_deferred_layout() || tab.js_worker_busy
+        || tab.load_state.pending_stylesheet_count > 0
+    {
+        return false;
+    }
+    let started = anyos_std::sys::uptime_ms();
+    let before = tab.webview.total_height();
+    let done = tab.webview.complete_deferred_layout();
+    if done {
+        crate::surf_log!(
+            "[surf] completed layout: tab={} height={} -> {} in {} ms",
+            tab_index, before, tab.webview.total_height(),
+            anyos_std::sys::uptime_ms().wrapping_sub(started)
+        );
+    }
+    done
+}
+
 pub(crate) fn refresh_active_viewport_tiles() {
     let st = state();
     let tab_index = st.active_tab;
@@ -738,9 +763,7 @@ fn resume_viewport_after_js(tab_index: usize) {
     if state().active_tab != tab_index || scroll_interaction_hot() {
         return;
     }
-    let Some(tab) = state().tabs.get(tab_index) else { return };
-    let y = tab.webview.scroll_view().get_state() as i32;
-    if y > 0 && tab.webview.deferred_layout_upgrade_needed(y) {
+    if complete_layout_after_first_paint(tab_index) {
         refresh_active_viewport_tiles();
     }
 }
