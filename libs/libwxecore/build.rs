@@ -22,6 +22,10 @@ fn main() {
     println!("cargo:rerun-if-changed=win32/private_security.h");
     println!("cargo:rerun-if-changed=win32/http_headers.h");
     println!("cargo:rerun-if-changed=win32/http_transfer.h");
+    println!("cargo:rerun-if-changed=win32/web_services.h");
+    println!("cargo:rerun-if-changed=win32/web_reader.h");
+    println!("cargo:rerun-if-changed=win32/web_writer.h");
+    println!("cargo:rerun-if-changed=win32/web_types.h");
     println!("cargo:rerun-if-changed=win32/http_cookies.h");
     println!("cargo:rerun-if-changed=win32/http_internet.h");
     println!("cargo:rerun-if-changed=win32/session.h");
@@ -400,6 +404,7 @@ fn build_graphics() {
         "accprop",
         "xml_parser",
         "xmllite",
+        "web_services",
         "xml_dom",
         "automation64",
         "shlwapi64",
@@ -417,7 +422,7 @@ fn build_graphics() {
             | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "netlist" | "urls" | "winrt" | "packages" | "format"
             | "crypt" | "authenticode" | "wintrust" | "schannel" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl"
-            | "xml_parser" | "xmllite" | "xml_dom" | "automation" | "automation64" | "window_class" | "accprop" => {
+            | "xml_parser" | "xmllite" | "web_services" | "xml_dom" | "automation" | "automation64" | "window_class" | "accprop" => {
                 format!("win32/{source}.c")
             }
             _ => format!("{source}.c"),
