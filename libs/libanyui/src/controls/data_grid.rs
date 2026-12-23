@@ -1,5 +1,6 @@
 //! DataGrid — full-featured data grid with sorting, resizing, reordering.
 
+use super::text_columns::{next_char, previous_char};
 use crate::control::{Control, ControlBase, ControlKind, EventResponse};
 use alloc::vec::Vec;
 
@@ -1898,8 +1899,9 @@ impl Control for DataGrid {
                 }
                 KEY_BACKSPACE => {
                     if self.edit_cursor > 0 {
-                        self.edit_cursor -= 1;
-                        self.edit_buffer.remove(self.edit_cursor);
+                        let start = previous_char(&self.edit_buffer, self.edit_cursor);
+                        self.edit_buffer.drain(start..self.edit_cursor);
+                        self.edit_cursor = start;
                         self.base.mark_dirty();
                         return EventResponse::CHANGED;
                     }
@@ -1907,7 +1909,8 @@ impl Control for DataGrid {
                 }
                 KEY_DELETE => {
                     if self.edit_cursor < self.edit_buffer.len() {
-                        self.edit_buffer.remove(self.edit_cursor);
+                        let end = next_char(&self.edit_buffer, self.edit_cursor);
+                        self.edit_buffer.drain(self.edit_cursor..end);
                         self.base.mark_dirty();
                         return EventResponse::CHANGED;
                     }
@@ -1915,14 +1918,14 @@ impl Control for DataGrid {
                 }
                 KEY_LEFT => {
                     if self.edit_cursor > 0 {
-                        self.edit_cursor -= 1;
+                        self.edit_cursor = previous_char(&self.edit_buffer, self.edit_cursor);
                         self.base.mark_dirty();
                     }
                     return EventResponse::CONSUMED;
                 }
                 KEY_RIGHT => {
                     if self.edit_cursor < self.edit_buffer.len() {
-                        self.edit_cursor += 1;
+                        self.edit_cursor = next_char(&self.edit_buffer, self.edit_cursor);
                         self.base.mark_dirty();
                     }
                     return EventResponse::CONSUMED;
@@ -1939,7 +1942,8 @@ impl Control for DataGrid {
                 }
                 _ => {}
             }
-            if (32..=126).contains(&_char_code) {
+            let ctrl = _modifiers & MOD_CTRL != 0;
+            if let Some(ch) = char::from_u32(_char_code).filter(|c| !ctrl && !c.is_control()) {
                 if self
                     .editing_row
                     .map(|row| self.row_editor_kind(row) == 3 && !is_argb_editor_char(_char_code))
@@ -1947,11 +1951,10 @@ impl Control for DataGrid {
                 {
                     return EventResponse::CONSUMED;
                 }
-                self.edit_buffer.insert(
-                    self.edit_cursor.min(self.edit_buffer.len()),
-                    _char_code as u8,
-                );
-                self.edit_cursor = (self.edit_cursor + 1).min(self.edit_buffer.len());
+                let at = self.edit_cursor.min(self.edit_buffer.len());
+                let mut bytes = [0; 4];
+                self.edit_buffer.splice(at..at, ch.encode_utf8(&mut bytes).bytes());
+                self.edit_cursor = at + ch.len_utf8();
                 self.base.mark_dirty();
                 return EventResponse::CHANGED;
             }
