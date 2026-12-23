@@ -194,6 +194,14 @@ fn open_tty(linux_flags: u64) -> u64 {
 pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> u64 {
     let abs = lookup_path!(path);
     if !devices::may_open(&mounts::pseudo(&abs), linux_flags) { return linux_err(EPERM); }
+    if linux_flags & opath::O_PATH != 0 {
+        // A sandbox asks /proc for the name of a device it has just bound.
+        let device = mounts::pseudo(&abs);
+        if device != abs.as_str() && matches!(device.as_ref(), "/dev/null" | "/dev/zero" | "/dev/tty") {
+            return opath::open_as(&linux_translate_absolute_path(&abs), linux_flags, Some(abs.clone()))
+                .map_or_else(linux_err, u64::from);
+        }
+    }
     if let Some(result) = ptmx::open(&abs, linux_flags) {
         return result;
     }

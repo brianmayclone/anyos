@@ -67,7 +67,18 @@ static void loopback(void) {
 
 /* Tighten a bind as listed in mountinfo. */
 static void restrict_bind(const char *at, unsigned long flags) {
-    char line[1024], point[512];
+    char line[1024], point[512], link[64], name[512];
+    int held = open(at, O_PATH | O_CLOEXEC);
+    CHECK(held >= 0);
+    snprintf(link, sizeof link, "/oldroot/proc/self/fd/%d", held);
+    int n = readlink(link, name, sizeof name - 1);
+    CHECK(n > 0);
+    name[n] = 0;
+    if (strcmp(name, at)) {
+        printf("linux_sandbox: FAIL %s is shown as %s\n", at, name);
+        _exit(1);
+    }
+    close(held);
     int found = 0, fd = openat(proc, "self/mountinfo", O_RDONLY | O_CLOEXEC);
     CHECK(fd >= 0);
     FILE *f = fdopen(fd, "r");
@@ -89,7 +100,7 @@ static void bind_to(const char *from, const char *to, unsigned long flags) {
 static int inside(void) {
     struct stat st;
     char name[64];
-    static const char *devices[] = {"null", "zero", "full", "random", "urandom"};
+    static const char *devices[] = {"null", "zero", "full", "random", "urandom", "tty"};
     CHECK(getpid() == 1);
     loopback();
     CHECK(put("self/uid_map", "0 1000 1\n") == 9);
@@ -107,7 +118,7 @@ static int inside(void) {
     CHECK(mount("proc", "/newroot/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) == 0);
     CHECK(mkdir("/newroot/dev", 0755) == 0);
     CHECK(mount("tmpfs", "/newroot/dev", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755") == 0);
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 6; i++) {
         char from[64];
         snprintf(from, sizeof from, "/oldroot/dev/%s", devices[i]);
         snprintf(name, sizeof name, "/newroot/dev/%s", devices[i]);

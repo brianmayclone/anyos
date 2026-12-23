@@ -38,6 +38,8 @@ struct PathFile {
     stat: PathStat,
     target: Option<String>,
     identity: (u64, u64),
+    /// Name of a device bound to another place, whose node is not there.
+    alias: Option<String>,
 }
 
 static NEXT: AtomicU32 = AtomicU32::new(1);
@@ -74,6 +76,10 @@ pub(crate) fn path_decref(id: u32) {
 }
 
 pub(super) fn open(path: &str, flags: u64) -> Result<u32, i32> {
+    open_as(path, flags, None)
+}
+
+pub(super) fn open_as(path: &str, flags: u64, alias: Option<String>) -> Result<u32, i32> {
     let path = linux_resolve_translated_path(path, flags & O_NOFOLLOW == 0, false)?;
     let (stat, times) = match (socket::unix::node(&path), fifo::metadata(&path)) {
         (Some(node), _) => (PathStat::Socket(node), Default::default()),
@@ -100,6 +106,7 @@ pub(super) fn open(path: &str, flags: u64) -> Result<u32, i32> {
         stat,
         target,
         flags: flags & (O_PATH | O_DIRECTORY | O_NOFOLLOW),
+        alias,
     });
     {
         let mut files = FILES.lock();
@@ -138,6 +145,7 @@ pub(crate) fn open_symlink(path: &str, stat: crate::fs::vfs::StatResult) -> Opti
         stat: PathStat::Vfs(stat),
         target: Some(target),
         flags: O_PATH | O_NOFOLLOW,
+        alias: None,
     });
     {
         let mut files = FILES.lock();
@@ -170,6 +178,11 @@ pub(super) fn path(id: u32) -> Option<String> {
         .iter()
         .find(|f| f.id == id)
         .map(|f| f.path.clone())
+}
+
+/// The name that /proc shows for the descriptor.
+pub(super) fn shown(id: u32) -> Option<String> {
+    get(id)?.alias.clone().or_else(|| path(id).map(|p| linux_strip_rootfs(&p)))
 }
 
 pub(super) fn attached_path(id: u32, directory: bool) -> Result<String, i32> {
