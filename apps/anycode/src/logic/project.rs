@@ -829,6 +829,19 @@ pub fn valid_entry(path: &str) -> bool {
         || (super::workspace::manifest(path::basename(path)) && path::exists(path))
 }
 
+/// The project that a file belongs to: the nearest folder that can be built.
+pub fn around(file: &str) -> Option<String> {
+    let mut folder = path::parent(file);
+    while path::is_directory(folder) && !matches!(folder, "" | "/" | ".") {
+        let names = ["Cargo.toml", "CMakeLists.txt", "Makefile", "package.json"];
+        if names.iter().any(|name| path::exists(&path::join(folder, name))) {
+            return Some(String::from(folder));
+        }
+        folder = path::parent(folder);
+    }
+    None
+}
+
 fn classify(root: &str, entry: &str) -> (ProjectType, Option<super::workspace::DotnetTargets>) {
     let selected = (root != entry).then(|| {
         entry

@@ -58,8 +58,9 @@ fn main() {
     let mut args_buf = [0u8; 256];
     let args = anyos_std::process::args(&mut args_buf);
     let args = args.trim_matches('"');
+    let open_file = (path::exists(args) && !project::valid_entry(args)).then(|| String::from(args));
     let open_folder = if !args.is_empty() {
-        project::valid_entry(args).then(|| String::from(args))
+        if project::valid_entry(args) { Some(String::from(args)) } else { project::around(args) }
     } else if config.reopen_last_project
         && !config.last_project.is_empty()
         && project::valid_entry(&config.last_project)
@@ -70,7 +71,7 @@ fn main() {
     };
 
     // ── Build UI, init state, wire events, run ──
-    build_and_run(config, plugin_mgr, open_folder);
+    build_and_run(config, plugin_mgr, open_folder, open_file);
 }
 
 /// Build the full UI, initialize state, wire events, and run.
@@ -78,6 +79,7 @@ fn build_and_run(
     config: config::Config,
     plugin_mgr: plugin::PluginManager,
     open_folder: Option<String>,
+    open_file: Option<String>,
 ) {
     let t = anyos_std::i18n::t;
     let tc = anyui::theme::colors();
@@ -516,6 +518,9 @@ fn build_and_run(
             logic::commands::restore_session();
         }
 
+        if let Some(file) = &open_file {
+            logic::commands::open_file(file);
+        }
         if s.file_mgr.count() == 0 {
             s.welcome.show();
         }
@@ -611,6 +616,9 @@ fn poll_build_output() {
                 s.output.show_problems();
             }
 
+            if s.active_task_category == Some(tasks::TaskCategory::Run) && !s.debug.active() {
+                s.status.set_analysis_status(&anyos_std::i18n::tf("The program ended with code {}", &[&exit_code]));
+            }
             logic::debugging::exited(exit_code);
 
             s.build_process = None;

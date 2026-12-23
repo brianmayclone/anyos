@@ -3672,5 +3672,9 @@
   "The program runs on without the debugger": "Das Programm läuft ohne Debugger weiter",
   "Go to Line...": "Gehe zu Zeile...",
   "Go to Line": "Gehe zu Zeile",
-  "Line, 1 to {}": "Zeile, 1 bis {}"
+  "Line, 1 to {}": "Zeile, 1 bis {}",
+  "Test Driver": "Treiber testen",
+  "Unloading the driver": "Treiber wird entladen",
+  "Starting the test machine": "Testmaschine startet",
+  "Compiler, debugger, code assistance and Git for the matching sources": "Compiler, Debugger, Codehilfe und Git für die passenden Quellen"
 }

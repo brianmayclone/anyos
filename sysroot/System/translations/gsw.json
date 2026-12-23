@@ -1656,5 +1656,9 @@
   "The program runs on without the debugger": "S Programm lauft ohni Debugger wyter",
   "Go to Line...": "Gang zu Zyle...",
   "Go to Line": "Gang zu Zyle",
-  "Line, 1 to {}": "Zyle, 1 bis {}"
+  "Line, 1 to {}": "Zyle, 1 bis {}",
+  "Test Driver": "Triber teste",
+  "Unloading the driver": "Triber wird entlade",
+  "Starting the test machine": "Testmaschine startet",
+  "Compiler, debugger, code assistance and Git for the matching sources": "Compiler, Debugger, Codehilf und Git für di passende Quelle"
 }

@@ -1,3 +1,4 @@
+use super::driver_project::TESTER;
 use crate::logic::config::Config;
 use crate::logic::project::BuildType;
 use crate::logic::tasks::Task;
@@ -7,9 +8,18 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// A running build/run process with pipe output capture.
+fn close_input(pipe: u32) {
+    if pipe != 0 {
+        anyos_std::ipc::pipe_close(pipe);
+    }
+}
+
 pub struct BuildProcess {
     pub tid: u32,
     pub pipe_id: u32,
+    /// Input of a driver test, else 0.
+    input: u32,
+    asked: bool,
     pub finished: bool,
     pub windows: bool,
     pub output_filter: super::ansi::PlainOutput,
@@ -23,14 +33,22 @@ impl BuildProcess {
             return None;
         }
         let full_args = full_argv_string(cmd, args);
-        let tid = anyos_std::process::spawn_piped(cmd, &full_args, pipe_id);
+        // Only the test of a driver listens to requests.
+        let input = if cmd == TESTER { anyos_std::ipc::pipe_create("anycode:input") } else { 0 };
+        let tid = match input {
+            0 => anyos_std::process::spawn_piped(cmd, &full_args, pipe_id),
+            _ => anyos_std::process::spawn_streams(cmd, &full_args, pipe_id, input),
+        };
         if tid == u32::MAX {
             anyos_std::ipc::pipe_close(pipe_id);
+            close_input(input);
             return None;
         }
         Some(Self {
             tid,
             pipe_id,
+            input,
+            asked: false,
             finished: false,
             windows: cmd == "/System/bin/wxe",
             output_filter: Default::default(),
@@ -66,10 +84,22 @@ impl BuildProcess {
         if status != anyos_std::process::STILL_RUNNING && status != u32::MAX {
             self.finished = true;
             anyos_std::ipc::pipe_close(self.pipe_id);
+            close_input(core::mem::take(&mut self.input));
             Some(status)
         } else {
             None
         }
+    }
+
+    /// Lets a driver test unload the driver. False if there is nothing to ask,
+    /// or it was asked already.
+    pub fn ask_to_end(&mut self) -> bool {
+        if self.input == 0 || self.asked || self.finished {
+            return false;
+        }
+        // The input stays open, or the request could be lost.
+        self.asked = anyos_std::ipc::pipe_write(self.input, &[3]) == 1;
+        self.asked
     }
 
     /// Kill the running process.
@@ -77,6 +107,7 @@ impl BuildProcess {
         if !self.finished {
             anyos_std::process::kill(self.tid);
             self.finished = true;
+            close_input(core::mem::take(&mut self.input));
             anyos_std::ipc::pipe_close(self.pipe_id);
         }
     }

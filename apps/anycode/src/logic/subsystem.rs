@@ -1,5 +1,6 @@
 //! Toolchain probes are read-only and use the same locations as launch.
 use super::{
+    driver_project,
     language_server::RUST,
     project::{BuildConfiguration, Project, ProjectType, TargetKind},
     tasks::{Task, TaskCategory},
@@ -9,6 +10,7 @@ use super::{
 use crate::util::path;
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 
+pub const TEST_DRIVER: &str = "Test Driver";
 pub const LOAD_DRIVER: &str = "Load driver";
 const UNLOAD_DRIVER: &str = "Unload driver";
 const MAX_PROGRAMS: usize = 16;
@@ -181,10 +183,20 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             add(Build, "Build", "make", &format!("KERNEL={kernel}"));
             add(Clean, "Clean", "make", "clean");
             let name = project.driver.as_deref().unwrap_or_default();
+            if driver_project::can_test() {
+                let args = format!("driver {} -", driver_project::module(root, name));
+                let mut task = Task::new(TEST_DRIVER, Run, driver_project::TESTER, &args, root);
+                task.display_label = format!("avm driver ./build/{name}.mod");
+                tasks.push(task);
+            }
+            // Only the host of a virtual machine can allow this. Everywhere
+            // else the commands could do nothing but fail.
+            const INVALID_NAME: i32 = -22;
+            let live = anyos_std::sys::load_driver_module("") == INVALID_NAME;
             for (label, args) in [
-                (LOAD_DRIVER, format!("load {root}/build/{name}.mod")),
+                (LOAD_DRIVER, format!("load {}", driver_project::module(root, name))),
                 (UNLOAD_DRIVER, format!("unload {name}")),
-            ] {
+            ].into_iter().filter(|_| live) {
                 let mut task = Task::new(label, Run, "/System/bin/driverctl", &args, root);
                 task.display_label = format!("driverctl {}", args.replace(root.as_str(), "."));
                 tasks.push(task);

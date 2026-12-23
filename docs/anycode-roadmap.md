@@ -36,7 +36,7 @@ was not operated for this list.
 | Projects | Node.js in LXE | unchecked | |
 | Projects | Choose the program to run and its arguments | works | the same for running and debugging, kept for the next start |
 | Projects | New app from a template | unchecked | |
-| Projects | New driver | works | Run builds, loads and shows the output. The system must be a virtual machine whose host allows it, so far QEMU |
+| Projects | New driver | works | Run builds the driver, starts it in a small virtual machine and shows its output. Stop unloads it and reports what is left. Loading into the running system is offered only where the host of a virtual machine allows it |
 | Projects | New kernel workspace | missing | |
 | Tool setup | See which tools exist | works | |
 | Tool setup | Install tools from anyCode | partly | building or debugging offers what is missing. C and C++ as well as Rust installed as administrator, a download cancelled. A full disk, no network and a standard account are untested. On exFAT `libc6-dev` cannot be unpacked, so C and linking need the prebuilt Linux |
@@ -48,7 +48,8 @@ was not operated for this list.
 | Debugger | Attach to a running program of the project, value under the pointer | works | detaching lets the program run on |
 | Debugger | Crash dumps | missing | |
 | Debugger | Native anyOS programs | missing | `dbgserver` starts them, anyCode does not offer it |
-| Debugger | Drivers and kernel in a test VM | missing | AVM has no debug port |
+| Debugger | Drivers in a test VM | works | breakpoints from the first line of the driver, steps, variables, names of kernel functions, stop at the faulty line of a crash. Tested on AMD-V |
+| Debugger | Kernel in a test VM | partly | GDB can connect to AVM, anyCode does not offer it yet |
 | Profiling | CPU, memory, system calls, kernel events | missing | |
 | Testing | Test list and run | unchecked | |
 | Testing | Coverage | missing | |
@@ -106,6 +107,7 @@ thread, interrupt or DMA, leaks, failed init and exit, and a wrong or missing
 commit. `--test closed` checks a system without the host's consent.
 
 The anyCode part works in a QEMU guest: new project, sources, suggestions from
-`anyos_module.h`, build, load, load again after a change, unload. Open: start
-such a virtual machine with AVM from anyCode, so that a real computer can
-develop drivers without loading them itself.
+`anyos_module.h`, build, load, load again after a change, unload. Testing and
+debugging start a small virtual machine with AVM (`avm driver`), so that the
+computer never loads the driver itself. Nested in a QEMU guest this works.
+On real hardware it has not been tried yet.

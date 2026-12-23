@@ -52,13 +52,14 @@ pub const ALL: &[Workload] = &[
     },
     Workload {
         title: "anyOS Drivers",
-        detail: "Compiler, code assistance and Git for the matching sources",
+        detail: "Compiler, debugger, code assistance and Git for the matching sources",
         icon: "cpu",
         // Drivers do not use the C library, so its headers are not needed.
         packages: &[
             ("gcc", "/usr/bin/gcc"),
             ("make", "/usr/bin/make"),
             ("clangd", "/usr/bin/clangd"),
+            ("gdb", "/usr/bin/gdb"),
             ("git", "/usr/bin/git"),
             ("ca-certificates", "/etc/ssl/certs/ca-certificates.crt"),
         ],

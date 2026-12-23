@@ -139,9 +139,11 @@ pub fn start(stop_at_main: bool) {
     if commands::offer_missing_tools() {
         return;
     }
-    if !debugger::available() {
+    if !debugger::available(project) {
         status(t("Install the debugger first"));
-        workloads_dialog::offer(if project.project_type == super::project::ProjectType::Cargo {
+        workloads_dialog::offer(if project.driver.is_some() {
+            workloads::DRIVERS
+        } else if project.project_type == super::project::ProjectType::Cargo {
             workloads::RUST_TOOLS
         } else {
             workloads::C_TOOLS
@@ -223,11 +225,15 @@ fn run(program: &str, stop_at_main: bool) {
         return;
     }
     let Some(project) = s.current_project.as_ref() else { return };
-    let target = Target::Launch {
-        program,
-        arguments: s.debug.arguments(program),
-        folder: &project.root,
-        stop_at_main,
+    let target = if project.driver.is_some() {
+        Target::Driver { module: program, stop_at_init: stop_at_main }
+    } else {
+        Target::Launch {
+            program,
+            arguments: s.debug.arguments(program),
+            folder: &project.root,
+            stop_at_main,
+        }
     };
     begin(target);
 }
@@ -243,7 +249,7 @@ pub fn attach() {
         status(t("Debugging is not available for this project yet"));
         return;
     };
-    if !debugger::available() {
+    if !debugger::available(project) {
         start(false);
         return;
     }
@@ -271,6 +277,8 @@ pub fn attach() {
 fn begin(target: Target) {
     let s = app();
     let attaching = matches!(target, Target::Attach { .. });
+    let server = target.server();
+    let driver = matches!(target, Target::Driver { .. });
     let Some((session, arguments)) = Debugger::start(target, &s.debug.breakpoints) else {
         status(t("The debugger cannot start. The path or the arguments may be too long."));
         return;
@@ -278,7 +286,7 @@ fn begin(target: Target) {
     s.output.clear();
     s.output.clear_debug_console();
     s.build_output_buffer.clear();
-    s.build_process = build::BuildProcess::spawn(Debugger::SERVER, &arguments);
+    s.build_process = build::BuildProcess::spawn(server, &arguments);
     if s.build_process.is_none() {
         session.close();
         status(t("The debugger cannot start"));
@@ -297,7 +305,11 @@ fn begin(target: Target) {
     crate::start_build_timer();
     s.output.show_output();
     commands::switch_sidebar_view(3);
-    status(if attaching { t("Attaching to the program") } else { t("Starting the program") });
+    status(match (attaching, driver) {
+        (true, _) => t("Attaching to the program"),
+        (_, true) => t("Starting the test machine"),
+        _ => t("Starting the program"),
+    });
     refresh();
 }
 

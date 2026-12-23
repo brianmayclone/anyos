@@ -2,6 +2,7 @@
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::process;
 
+use super::driver_project;
 use super::gdb::{Breakpoint, Event, Gdb};
 use super::language_server::RUST;
 use super::linux_tool::LinuxTool;
@@ -22,13 +23,14 @@ pub struct Debugger {
     waiting: bool,
 }
 
-pub fn available() -> bool {
-    path::exists(SERVER) && path::exists(&format!("{}{GDB}", workspace::LINUX))
+pub fn available(project: &Project) -> bool {
+    let server = if project.driver.is_some() { driver_project::TESTER } else { SERVER };
+    path::exists(server) && path::exists(&format!("{}{GDB}", workspace::LINUX))
 }
 
 /// Projects whose programs GDB understands.
 pub fn supports(project: &Project) -> bool {
-    project.driver.is_none()
+    (project.driver.is_none() || driver_project::can_test())
         && project.dotnet.is_none()
         && workspace::relative(&project.root, workspace::LINUX).is_some()
         && matches!(
@@ -40,6 +42,10 @@ pub fn supports(project: &Project) -> bool {
 /// Built programs of the project, the most likely one first.
 pub fn programs(project: &Project) -> Vec<String> {
     let root = project.root.as_str();
+    if let Some(name) = &project.driver {
+        let module = driver_project::module(root, name);
+        return if path::exists(&module) { alloc::vec![module] } else { Vec::new() };
+    }
     let folders: &[(&str, u32)] = match project.project_type {
         ProjectType::Cargo if project.active_configuration == BuildConfiguration::Release => &[("target/release", 0)],
         ProjectType::Cargo => &[("target/debug", 0)],
@@ -129,6 +135,18 @@ pub fn running(project: &Project) -> Vec<(u32, String)> {
 pub enum Target<'a> {
     Launch { program: &'a str, arguments: &'a str, folder: &'a str, stop_at_main: bool },
     Attach { id: u32, program: &'a str },
+    /// In a virtual machine, which starts for this.
+    Driver { module: &'a str, stop_at_init: bool },
+}
+
+impl Target<'_> {
+    /// The program that GDB connects to.
+    pub fn server(&self) -> &'static str {
+        match self {
+            Self::Driver { .. } => driver_project::TESTER,
+            _ => SERVER,
+        }
+    }
 }
 
 impl Debugger {
@@ -138,6 +156,7 @@ impl Debugger {
         let socket = format!("/home/lxe-{}/.anycode-{}", process::getuid(), process::getpid());
         let native = match target {
             Target::Launch { program, .. } | Target::Attach { program, .. } => program,
+            Target::Driver { module, .. } => module,
         };
         let program = workspace::relative(native, workspace::LINUX)?;
         if program.contains(' ') {
@@ -157,6 +176,7 @@ impl Debugger {
                 }
             }
             Target::Attach { id, .. } => arguments.push_str(&format!("--attach {id}")),
+            Target::Driver { module, .. } => arguments = format!("driver {module} {socket}"),
         }
         // The name of the server comes on top.
         if arguments.len() > 240 {
@@ -164,8 +184,12 @@ impl Debugger {
         }
         // A project must not bring its own commands for GDB.
         let tool = LinuxTool::start("gdb", &format!("run --user {GDB} -q -nx --interpreter=mi3"))?;
-        let mut gdb = Gdb::new(workspace::LINUX, program, &socket, breakpoints);
+        let mut gdb = match target {
+            Target::Driver { .. } => Gdb::driver(workspace::LINUX, path::parent(program), &socket, breakpoints),
+            _ => Gdb::new(workspace::LINUX, program, &socket, breakpoints),
+        };
         match target {
+            Target::Driver { stop_at_init: true, .. } => gdb = gdb.stop_at_main(),
             Target::Launch { stop_at_main: true, .. } => gdb = gdb.stop_at_main(),
             Target::Attach { .. } => gdb = gdb.attached(),
             _ => {}
@@ -176,8 +200,6 @@ impl Debugger {
         }
         Some((Self { gdb, tool, name: String::from(name), waiting: false }, arguments))
     }
-
-    pub const SERVER: &'static str = SERVER;
 
     /// Looks for the server's own line in the output and takes it out.
     pub fn filter(&mut self, text: &mut String) {

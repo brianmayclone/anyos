@@ -1656,5 +1656,9 @@
   "The program runs on without the debugger": "Il programma continua senza debugger",
   "Go to Line...": "Vai alla riga...",
   "Go to Line": "Vai alla riga",
-  "Line, 1 to {}": "Riga, da 1 a {}"
+  "Line, 1 to {}": "Riga, da 1 a {}",
+  "Test Driver": "Prova driver",
+  "Unloading the driver": "Scaricamento del driver",
+  "Starting the test machine": "Avvio della macchina di prova",
+  "Compiler, debugger, code assistance and Git for the matching sources": "Compilatore, debugger, assistenza al codice e Git per i sorgenti corrispondenti"
 }

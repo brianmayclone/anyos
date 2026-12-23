@@ -1,6 +1,8 @@
 //! Projects for anyOS drivers: the template and what its build needs.
 use alloc::{format, string::String};
 
+use crate::util::path;
+
 /// Only the driver template sets this in its Makefile.
 const MARK: &str = "ANYOS_KERNEL";
 
@@ -11,6 +13,20 @@ pub fn driver_name(makefile: &str) -> Option<String> {
 }
 fn valid(name: &str) -> bool {
     (1..=64).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// Runs a driver in a small anyOS of its own, a virtual machine.
+pub const TESTER: &str = "/System/bin/avm";
+const TEST_SYSTEM: &str = "/System/share/avm/driver-test.img.gz";
+
+/// Whether this anyOS brings the system that drivers are tested in.
+pub fn can_test() -> bool {
+    path::exists(TESTER) && path::exists(TEST_SYSTEM)
+}
+
+/// The driver file that a build makes, below the project folder.
+pub fn module(root: &str, name: &str) -> String {
+    format!("{root}/build/{name}.mod")
 }
 
 /// "MyDriver 2" becomes "mydriver-2".
@@ -49,7 +65,10 @@ NAME := @NAME@
 KERNEL ?= $(shell cat sdk/commit 2>/dev/null)
 SOURCES := https://github.com/brianmayclone/anyos.git
 
-CFLAGS := -std=gnu11 -O2 -g -Wall -Wextra -ffreestanding -fno-pic -mno-red-zone \
+# -Og keeps every step visible for the debugger. Use -O2 for the finished driver.
+OPTIMIZE ?= -Og
+
+CFLAGS := -std=gnu11 $(OPTIMIZE) -g -Wall -Wextra -ffreestanding -fno-pic -mno-red-zone \
 	-mgeneral-regs-only -mcmodel=kernel -fno-stack-protector \
 	-Isdk/drivers/module/include \
 	-DANYOS_KERNEL='"$(KERNEL)"' -DANYOS_MODULE='"$(NAME)"'

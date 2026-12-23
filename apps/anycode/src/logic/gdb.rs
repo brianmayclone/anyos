@@ -359,14 +359,56 @@ pub struct Gdb {
     register_names: Vec<String>,
     pub attached: bool,
     stop_at_main: bool,
+    /// The first function, with options for its breakpoint.
+    entry: &'static str,
+    /// Symbols of a kernel, which the machine provides before it waits.
+    kernel: Option<String>,
     socket: String,
     symbols: bool,
     waiting: bool,
 }
 
+/// Function names of the kernel without what only the compiler needs.
+/// "anyos_kernel[85ffd465cda5e294]::task::run" becomes "task::run".
+fn readable(name: &str) -> String {
+    let mut out = String::new();
+    let mut rest = name;
+    while let Some((before, after)) = rest.split_once('[') {
+        out.push_str(before);
+        match after.split_once(']') {
+            Some((id, after)) if id.len() >= 14 && id.bytes().all(|b| b.is_ascii_hexdigit()) => rest = after,
+            _ => {
+                out.push('[');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.replace("anyos_kernel::", "")
+}
+
 impl Gdb {
     /// `program` and `socket` are paths in the Linux environment.
     pub fn new(mount: &str, program: &str, socket: &str, breakpoints: &[Breakpoint]) -> Self {
+        let mut gdb = Self::prepared(mount, socket, breakpoints);
+        gdb.send(Ask::Program, &format!("-file-exec-and-symbols {}", quote(program)));
+        gdb
+    }
+
+    /// A machine whose kernel loads the driver from `folder`. The machine
+    /// reports where, so GDB finds it before it runs.
+    pub fn driver(mount: &str, folder: &str, socket: &str, breakpoints: &[Breakpoint]) -> Self {
+        let mut gdb = Self::prepared(mount, socket, breakpoints);
+        // Else GDB would look for the libraries of a Linux process.
+        gdb.send(Ask::Ignore, "-gdb-set osabi none");
+        gdb.send(Ask::Ignore, "-gdb-set architecture i386:x86-64");
+        gdb.send(Ask::Program, &format!("-gdb-set solib-search-path {folder}"));
+        gdb.entry = "-f anyos_module_init";
+        gdb.kernel = Some(format!("{folder}/kernel.sym"));
+        gdb
+    }
+
+    fn prepared(mount: &str, socket: &str, breakpoints: &[Breakpoint]) -> Self {
         let mut gdb = Self {
             outgoing: Vec::new(),
             state: State::Starting,
@@ -396,6 +438,8 @@ impl Gdb {
             register_names: Vec::new(),
             attached: false,
             stop_at_main: false,
+            entry: "main",
+            kernel: None,
             socket: String::from(socket),
             symbols: false,
             waiting: false,
@@ -414,7 +458,6 @@ impl Gdb {
             gdb.send(Ask::Ignore, &format!("-gdb-set {option}"));
         }
         gdb.send(Ask::Ignore, "-enable-pretty-printing");
-        gdb.send(Ask::Program, &format!("-file-exec-and-symbols {}", quote(program)));
         gdb
     }
 
@@ -456,9 +499,13 @@ impl Gdb {
             return;
         }
         self.waiting = false;
+        if let Some(file) = self.kernel.take() {
+            self.send(Ask::Ignore, &format!("-file-symbol-file {}", quote(&file)));
+        }
         self.place_breakpoints();
         if self.stop_at_main {
-            self.send(Ask::Ignore, "-break-insert -t main");
+            let command = format!("-break-insert -t {}", self.entry);
+            self.send(Ask::Ignore, &command);
         }
         let command = format!("-target-select remote {}", self.socket);
         self.send(Ask::Connect, &command);
@@ -987,6 +1034,10 @@ impl Gdb {
             }
             Ask::Frames => {
                 self.frames = answer.list("stack").iter().map(|f| self.read_frame(f)).collect();
+                // The stack of a kernel thread begins with an empty entry.
+                if self.frames.len() > 1 && self.frames.last().is_some_and(|f| f.address.trim_start_matches("0x").trim_matches('0').is_empty()) {
+                    self.frames.pop();
+                }
             }
             Ask::Locals => {
                 let mut names: Vec<String> = Vec::new();
@@ -1109,7 +1160,7 @@ impl Gdb {
             level: info.number("level"),
             function: match info.text("func") {
                 "" | "??" => info.string("addr"),
-                name => String::from(name),
+                name => readable(name),
             },
             file_path: if file.is_empty() { String::new() } else { format!("{}{file}", self.mount) },
             line: info.number("line").saturating_sub(1),
@@ -1220,6 +1271,13 @@ mod tests {
         assert_eq!(item.get("b").unwrap().number("c"), 1);
         assert_eq!(item.list("e")[1].text("g"), "3");
         assert_eq!(texts(item.list("h")), ["p", "q"]);
+    }
+
+    #[test]
+    fn names_of_kernel_functions() {
+        assert_eq!(readable("anyos_kernel[85ffd465cda5e294]::task::run"), "task::run");
+        assert_eq!(readable("<[u8; 4] as core[85ffd465cda5e294]::fmt::Debug>::fmt"), "<[u8; 4] as core::fmt::Debug>::fmt");
+        assert_eq!(readable("operator[]"), "operator[]");
     }
 
     #[test]

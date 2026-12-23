@@ -420,7 +420,7 @@ pub fn run() {
         repair_node_generated_files_on_open();
         // Loading an old driver after a change would only be confusing.
         let build = s.task_mgr.selected_build().cloned();
-        if let Some(build) = build.filter(|_| task_clone.name == subsystem::LOAD_DRIVER) {
+        if let Some(build) = build.filter(|_| matches!(task_clone.name.as_str(), subsystem::LOAD_DRIVER | subsystem::TEST_DRIVER)) {
             execute_task_direct(&build);
             s.run_after_build = s.build_process.is_some().then_some(task_clone);
             return;
@@ -559,6 +559,11 @@ pub fn clean() {
 
 pub fn stop() {
     let s = app();
+    // A driver may clean up. Stopping again ends its machine at once.
+    if !s.debug.active() && s.build_process.as_mut().is_some_and(|p| p.ask_to_end()) {
+        s.status.set_analysis_status(anyos_std::i18n::t("Unloading the driver"));
+        return;
+    }
     let had_debug = s.debug.active();
     let attached = s.debug.session.as_ref().is_some_and(|d| d.gdb.attached);
     let had_build = s.build_process.is_some();
