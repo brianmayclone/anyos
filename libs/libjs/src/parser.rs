@@ -4,7 +4,7 @@
 
 use alloc::boxed::Box;
 use alloc::format;
-use alloc::string::String;
+use crate::name::Name as String;
 use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -16,9 +16,9 @@ pub struct Parser {
     pub(crate) debug_script: Option<u32>,
     tokens: Vec<Token>,
     source: Option<alloc::rc::Rc<str>>,
-    matching_rbrace: Vec<Option<usize>>,
+    matching_rbrace: Vec<u32>,
     pos: usize,
-    pub errors: Vec<String>,
+    pub errors: Vec<alloc::string::String>,
     /// When true, the `in` keyword is NOT treated as a binary operator in
     /// relational expressions.  This implements the [~In] grammar parameter
     /// required by the ECMAScript spec for `for` loop initializers.
@@ -40,7 +40,7 @@ const OUTLINE_TOKENS: usize = 32;
 #[derive(Default)]
 struct References {
     ids: crate::table::Table<u32>,
-    names: Vec<alloc::rc::Rc<str>>,
+    names: Vec<String>,
     /// Per name, the last pass that met it.
     seen: Vec<u32>,
     pass: u32,
@@ -53,7 +53,7 @@ impl References {
             return *id;
         }
         let id = self.names.len() as u32;
-        self.ids.insert(String::from(name), id);
+        self.ids.insert(name.into(), id);
         self.names.push(name.into());
         self.seen.push(0);
         id
@@ -115,15 +115,16 @@ struct FunctionStart {
 /// input exhausting the VM stack.
 const MAX_PARSER_DEPTH: usize = 1024;
 
-fn build_matching_rbrace(tokens: &[Token]) -> Vec<Option<usize>> {
-    let mut matches = vec![None; tokens.len()];
+/// Per opening brace the token of the closing one, zero without one.
+fn build_matching_rbrace(tokens: &[Token]) -> Vec<u32> {
+    let mut matches = vec![0; tokens.len()];
     let mut stack = Vec::new();
     for (idx, token) in tokens.iter().enumerate() {
         match token.kind {
             TokenKind::LBrace => stack.push(idx),
             TokenKind::RBrace => {
                 if let Some(open_idx) = stack.pop() {
-                    matches[open_idx] = Some(idx);
+                    matches[open_idx] = idx as u32;
                 }
             }
             TokenKind::Eof => break,
@@ -167,10 +168,13 @@ impl Parser {
     }
 
     /// Parse a function again, now to compile it.
-    pub(crate) fn function(outline: &crate::ast::Outline) -> (Vec<Param>, Vec<Stmt>) {
-        let tokens = crate::lexer::Lexer::tokenize_part(&outline.source, outline.start, outline.end, outline.line);
+    pub(crate) fn function(text: &SourceText) -> (Vec<Param>, Vec<Stmt>) {
+        let (Some(source), Some(outline)) = (text.whole(), text.outline()) else {
+            return Default::default();
+        };
+        let tokens = crate::lexer::Lexer::tokenize_part(source, outline.start, outline.end, outline.line);
         let mut parser = Self::new(tokens);
-        parser.source = Some(outline.source.clone());
+        parser.source = Some(source.clone());
         parser.module_url = outline.module_url.clone();
         parser.allow_super = outline.allow_super;
         if outline.is_arrow {
@@ -206,23 +210,21 @@ impl Parser {
     /// compiled before its first call.
     fn function_source(&mut self, start: FunctionStart, name: Option<&str>, params: &[Param], body: &[Stmt], is_arrow: bool) -> SourceText {
         self.references.leave(start.refs, start.body_refs, name, params, body);
-        let mut text = self.source_since(start.first);
-        let Some(source) = &self.source else { return text };
+        let Some(source) = &self.source else { return SourceText::default() };
         if self.pos - start.params < OUTLINE_TOKENS || self.debug_script.is_some() || self.called_at_once(start.first) {
-            return text;
+            return self.source_since(start.first);
         }
         let (from, to) = (self.tokens[start.params].span, self.tokens[self.pos - 1].span);
-        text.1 = Some(alloc::rc::Rc::new(crate::ast::Outline {
-            source: source.clone(),
+        let free = self.references.list[start.refs..].iter().map(|&id| self.references.names[id as usize].clone());
+        SourceText::new(source, self.tokens[start.first].span.start, to.end, Some(crate::ast::Outline {
             start: from.start,
             end: to.end,
             line: from.line,
             is_arrow,
             allow_super: self.allow_super,
             module_url: self.module_url.clone(),
-            free: self.references.list[start.refs..].iter().map(|&id| self.references.names[id as usize].clone()).collect(),
-        }));
-        text
+            free: free.collect(),
+        }))
     }
 
     /// Whether the function expression at `first` looks like `(function…)()`
@@ -244,7 +246,7 @@ impl Parser {
     fn source_since(&self, first: usize) -> SourceText {
         match (&self.source, self.tokens.get(first), self.tokens.get(self.pos.saturating_sub(1))) {
             (Some(source), Some(first), Some(last)) => {
-                SourceText::new(source, first.span.start, last.span.end)
+                SourceText::new(source, first.span.start, last.span.end, None)
             }
             _ => SourceText::default(),
         }
@@ -270,7 +272,7 @@ impl Parser {
     }
 
     fn syntax_error(&mut self, msg: &str) {
-        self.errors.push(String::from(msg));
+        self.errors.push(msg.into());
     }
 
     /// Parse a complete JavaScript program.
@@ -778,11 +780,12 @@ impl Parser {
                 self.pos += 1;
             }
         }
+        stmts.shrink_to_fit();
         stmts
     }
 
     fn find_matching_rbrace(&self, open_pos: usize) -> Option<usize> {
-        self.matching_rbrace.get(open_pos).copied().flatten()
+        self.matching_rbrace.get(open_pos).filter(|&&close| close != 0).map(|&close| close as usize)
     }
 
     fn find_recoverable_function_rbrace(&self, open_pos: usize) -> Option<usize> {
@@ -928,6 +931,7 @@ impl Parser {
                 self.pos += 1;
             }
         }
+        stmts.shrink_to_fit();
         stmts
     }
 
@@ -965,6 +969,7 @@ impl Parser {
             }
         }
         self.eat_semicolon();
+        decls.shrink_to_fit();
         Stmt::VarDecl { kind, decls }
     }
 
@@ -1077,7 +1082,7 @@ impl Parser {
                 } else {
                     alloc::format!("{}", n)
                 };
-                (key, None)
+                (key.into(), None)
             }
             _ => (self.ident_str(), None),
         }
@@ -1262,8 +1267,8 @@ impl Parser {
         let body = Box::new(self.parse_statement().unwrap_or(Stmt::Empty));
         Stmt::For {
             init,
-            test,
-            update,
+            test: test.map(Box::new),
+            update: update.map(Box::new),
             body,
         }
     }
@@ -1613,7 +1618,7 @@ impl Parser {
         let body = self.parse_class_body();
         Stmt::ClassDecl {
             name,
-            super_class,
+            super_class: super_class.map(Box::new),
             body,
             source: self.source_since(first),
         }
@@ -1877,6 +1882,7 @@ impl Parser {
             }
         }
         self.expect(&TokenKind::RParen);
+        params.shrink_to_fit();
         params
     }
 
@@ -1943,7 +1949,7 @@ impl Parser {
                             t.span.end
                         )
                     })
-                    .unwrap_or_else(|| String::from("Eof"));
+                    .unwrap_or_else(|| "Eof".into());
                 let previous = self
                     .tokens
                     .get(self.pos.saturating_sub(1))
@@ -2592,6 +2598,7 @@ impl Parser {
             }
         }
         self.expect(&TokenKind::RParen);
+        args.shrink_to_fit();
         args
     }
 
@@ -2658,8 +2665,9 @@ impl Parser {
                     expressions: self.parse_template_expressions(&template),
                 }
             }
-            TokenKind::RegExp(pattern, flags) => {
+            TokenKind::RegExp(parts) => {
                 self.pos += 1;
+                let (pattern, flags) = *parts;
                 Expr::RegExp { pattern, flags }
             }
             TokenKind::Bool(b) => {
@@ -2792,6 +2800,7 @@ impl Parser {
             }
         }
         self.expect(&TokenKind::RBracket);
+        elements.shrink_to_fit();
         Expr::Array(elements)
     }
 
@@ -2996,6 +3005,7 @@ impl Parser {
             }
         }
         self.expect(&TokenKind::RBrace);
+        props.shrink_to_fit();
         Expr::Object(props)
     }
 

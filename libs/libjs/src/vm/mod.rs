@@ -1678,7 +1678,7 @@ impl Vm {
                             .local_names
                             .get(slot as usize)
                             .cloned()
-                            .unwrap_or_else(|| format!("<local:{}>", slot));
+                            .unwrap_or_else(|| format!("<local:{}>", slot).into());
                         let err = self.make_reference_error(&format!(
                             "Cannot access '{}' before initialization",
                             name
@@ -1738,7 +1738,7 @@ impl Vm {
                         let empty = locals[slot as usize].is_empty();
                         if (starts_tdz && empty) || (!mutable && !empty) {
                             let name = self.frames[frame_idx].chunk.local_names
-                                .get(slot as usize).map(String::as_str).unwrap_or("<local>");
+                                .get(slot as usize).map(|name| name.as_str()).unwrap_or("<local>");
                             let err = if empty {
                                 self.make_reference_error(&format!(
                                     "Cannot access '{}' before initialization", name
@@ -2257,7 +2257,7 @@ impl Vm {
                             .upvalue_names
                             .get(idx as usize)
                             .cloned()
-                            .unwrap_or_else(|| format!("<upvalue:{}>", idx));
+                            .unwrap_or_else(|| format!("<upvalue:{}>", idx).into());
                         let err = self.make_reference_error(&format!(
                             "Cannot access '{}' before initialization",
                             name
@@ -2290,7 +2290,7 @@ impl Vm {
                             .upvalue_names
                             .get(idx as usize)
                             .cloned()
-                            .unwrap_or_else(|| format!("<upvalue:{}>", idx));
+                            .unwrap_or_else(|| format!("<upvalue:{}>", idx).into());
                         let err = self.make_reference_error(&format!(
                             "Cannot access '{}' before initialization",
                             name
@@ -2306,7 +2306,7 @@ impl Vm {
                             .upvalue_names
                             .get(idx as usize)
                             .cloned()
-                            .unwrap_or_else(|| format!("<upvalue:{}>", idx));
+                            .unwrap_or_else(|| format!("<upvalue:{}>", idx).into());
                         let err = self.make_type_error(&format!(
                             "Assignment to constant variable '{}'",
                             name

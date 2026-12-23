@@ -1,7 +1,8 @@
 //! JavaScript token types for the lexer.
 
+use alloc::boxed::Box;
 use alloc::rc::Rc;
-use alloc::string::String;
+use crate::name::Name as String;
 use alloc::vec::Vec;
 
 /// Source position for error reporting.
@@ -37,7 +38,8 @@ pub enum TokenKind {
     BigInt(String),
     String(String),
     Template(Rc<Template>),
-    RegExp(String, String), // pattern, flags
+    /// Pattern and flags.
+    RegExp(Box<(String, String)>),
     Bool(bool),
     Null,
     Undefined,

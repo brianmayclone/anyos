@@ -39,7 +39,9 @@ impl<'a> Lexer<'a> {
     /// Read tokens up to the end. An expression inside a template ends at
     /// its closing brace, which is skipped and reported as `Eof`.
     fn scan(&mut self, in_template: bool) -> Vec<Token> {
-        let mut tokens = Vec::new();
+        // Dense scripts come close to one token for every two bytes. Growing
+        // the list would copy it again and again.
+        let mut tokens = Vec::with_capacity(if in_template { 8 } else { (self.src.len() - self.pos) / 2 + 8 });
         let mut depth = 0usize;
         loop {
             // Before reading the next token, check if `/` should start a regex.
@@ -90,7 +92,7 @@ impl<'a> Lexer<'a> {
                 }
             }
             RBracket | PlusPlus | MinusMinus | Number(_) | BigInt(_) | String(_)
-            | Template(_) | RegExp(_, _) | Ident(_) | PrivateIdent(_) | Bool(_)
+            | Template(_) | RegExp(_) | Ident(_) | PrivateIdent(_) | Bool(_)
             | Null | Undefined | This | Super => false,
             _ => true,
         }
@@ -312,7 +314,7 @@ impl<'a> Lexer<'a> {
         }
 
         Token {
-            kind: TokenKind::String(s),
+            kind: TokenKind::String(s.into()),
             span: Span {
                 start,
                 end: self.pos as u32,
@@ -333,7 +335,7 @@ impl<'a> Lexer<'a> {
             if self.src[self.pos] == b'\\' {
                 self.read_cooked_escape(&mut text);
             } else if self.src[self.pos..].starts_with(b"${") {
-                template.texts.push((core::mem::take(&mut text), self.raw_text(from)));
+                template.texts.push((core::mem::take(&mut text).into(), self.raw_text(from).into()));
                 self.pos += 2;
                 template.expressions.push(self.scan(true));
                 from = self.pos;
@@ -354,7 +356,7 @@ impl<'a> Lexer<'a> {
                 }
             }
         }
-        template.texts.push((text, self.raw_text(from)));
+        template.texts.push((text.into(), self.raw_text(from).into()));
         if self.pos < self.src.len() {
             self.pos += 1; // skip closing `
         }
@@ -414,7 +416,7 @@ impl<'a> Lexer<'a> {
         }
 
         Token {
-            kind: TokenKind::RegExp(pattern, flags),
+            kind: TokenKind::RegExp(alloc::boxed::Box::new((pattern.into(), flags.into()))),
             span: Span {
                 start,
                 end: self.pos as u32,
@@ -445,7 +447,7 @@ impl<'a> Lexer<'a> {
                 }
                 let kind = if self.peek() == b'n' {
                     self.pos += 1;
-                    TokenKind::BigInt(s)
+                    TokenKind::BigInt(s.into())
                 } else {
                     TokenKind::Number(parse_js_float(&s))
                 };
@@ -474,7 +476,7 @@ impl<'a> Lexer<'a> {
                 }
                 let kind = if self.peek() == b'n' {
                     self.pos += 1;
-                    TokenKind::BigInt(digits)
+                    TokenKind::BigInt(digits.into())
                 } else {
                     TokenKind::Number(val)
                 };
@@ -504,7 +506,7 @@ impl<'a> Lexer<'a> {
                 }
                 let kind = if self.peek() == b'n' {
                     self.pos += 1;
-                    TokenKind::BigInt(digits)
+                    TokenKind::BigInt(digits.into())
                 } else {
                     TokenKind::Number(val)
                 };
@@ -563,7 +565,7 @@ impl<'a> Lexer<'a> {
         if self.pos < self.src.len() && self.src[self.pos] == b'n' {
             self.pos += 1;
             return Token {
-                kind: TokenKind::BigInt(s),
+                kind: TokenKind::BigInt(s.into()),
                 span: Span {
                     start,
                     end: self.pos as u32,
@@ -586,6 +588,14 @@ impl<'a> Lexer<'a> {
     fn read_ident(&mut self) -> Token {
         let start = self.pos as u32;
         let line = self.line;
+        // Nearly every name is plain ASCII and can be taken as it stands.
+        let rest = &self.src[self.pos..];
+        let plain = rest.iter().position(|&ch| !is_ident_continue(ch)).unwrap_or(rest.len());
+        if !matches!(rest.get(plain), Some(b'\\' | 0x80..)) {
+            self.pos += plain;
+            let name = core::str::from_utf8(&rest[..plain]).unwrap_or_default();
+            return Token { kind: Self::word(name), span: Span { start, end: self.pos as u32, line } };
+        }
         let mut name = String::new();
 
         while self.pos < self.src.len() {
@@ -611,7 +621,20 @@ impl<'a> Lexer<'a> {
             }
         }
 
-        let kind = match name.as_str() {
+        let kind = Self::word(&name);
+
+        Token {
+            kind,
+            span: Span {
+                start,
+                end: self.pos as u32,
+                line,
+            },
+        }
+    }
+
+    fn word(name: &str) -> TokenKind {
+        match name {
             "var" => TokenKind::Var,
             "let" => TokenKind::Let,
             "const" => TokenKind::Const,
@@ -655,16 +678,7 @@ impl<'a> Lexer<'a> {
             "of" => TokenKind::Of,
             "with" => TokenKind::With,
             "debugger" => TokenKind::Debugger,
-            _ => TokenKind::Ident(name),
-        };
-
-        Token {
-            kind,
-            span: Span {
-                start,
-                end: self.pos as u32,
-                line,
-            },
+            _ => TokenKind::Ident(name.into()),
         }
     }
 
@@ -956,7 +970,7 @@ impl<'a> Lexer<'a> {
             self.pos += 1;
         }
         Token {
-            kind: TokenKind::PrivateIdent(name),
+            kind: TokenKind::PrivateIdent(name.into()),
             span: Span {
                 start,
                 end: self.pos as u32,
@@ -1013,6 +1027,6 @@ mod regex_context_tests {
     #[test]
     fn regex_source_preserves_utf8() {
         let tokens = Lexer::tokenize(r"/ä[ö\/]+/gu");
-        assert_eq!(tokens[0].kind, TokenKind::RegExp("ä[ö\\/]+".into(), "gu".into()));
+        assert_eq!(tokens[0].kind, TokenKind::RegExp(alloc::boxed::Box::new(("ä[ö\\/]+".into(), "gu".into()))));
     }
 }

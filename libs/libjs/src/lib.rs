@@ -49,6 +49,7 @@ pub mod compiler;
 pub mod lexer;
 #[cfg(target_arch = "x86_64")]
 mod native;
+pub(crate) mod name;
 pub mod parser;
 pub mod regexp;
 pub mod table;

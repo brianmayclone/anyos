@@ -9,7 +9,7 @@ use alloc::collections::BTreeMap;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::rc::Rc;
-use alloc::string::String;
+use crate::name::Name as String;
 use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -37,7 +37,7 @@ impl NameSink for Vec<String> {
 impl NameSink for Table<()> {
     fn add(&mut self, name: &String) {
         if !self.contains_key(name) {
-            self.insert(name.clone(), ());
+            self.insert(name.clone().into(), ());
         }
     }
 }
@@ -311,7 +311,7 @@ impl Compiler {
     }
 
     fn mangle_private_name(name: &str) -> String {
-        alloc::format!("__private_slot_{}", name)
+        alloc::format!("__private_slot_{}", name).into()
     }
 
     pub fn new() -> Self {
@@ -404,7 +404,7 @@ impl Compiler {
             self.emit(Op::StoreGlobal(ci));
             self.emit(Op::Pop);
         } else {
-            let slot = self.scope_mut().add_local(name.to_string());
+            let slot = self.scope_mut().add_local(name.into());
             self.emit(Op::StoreLocal(slot));
             self.emit(Op::Pop);
         }
@@ -432,7 +432,7 @@ impl Compiler {
             let slot = self
                 .scope()
                 .resolve_local(name)
-                .unwrap_or_else(|| self.scope_mut().add_local(name.to_string()));
+                .unwrap_or_else(|| self.scope_mut().add_local(name.into()));
             self.emit(Op::StoreLocal(slot));
             self.emit(Op::Pop);
         }
@@ -520,7 +520,7 @@ impl Compiler {
                     let ci = self.add_const(Constant::String(name.clone()));
                     self.emit(Op::DeclareGlobal(ci));
                 } else if self.scope().resolve_local(name).is_none() {
-                    self.scope_mut().add_local(name.clone().into());
+                    self.scope_mut().add_local(name.as_str().into());
                 }
             }
         }
@@ -1658,7 +1658,7 @@ impl Compiler {
                 source,
             } => {
                 self.pending_source = source.clone();
-                self.compile_class(Some(name), super_class, body, true);
+                self.compile_class(Some(name), super_class.as_deref(), body, true);
                 if self.is_global_scope() && self.top_level_bindings_global {
                     let ci = self.add_const(Constant::String(name.clone().into()));
                     self.emit(Op::StoreGlobal(ci));
@@ -2002,7 +2002,7 @@ impl Compiler {
                 PropKey::Number(number) => {
                     let name = crate::JsValue::Number(*number).to_js_string();
                     self.compile_public_property_read(&name);
-                    taken.push(TakenKey::Name(name));
+                    taken.push(TakenKey::Name(name.into()));
                 }
             }
             let Expr::Assign { op: AssignOp::Assign, left, right: default } = &prop.value else {
@@ -2831,9 +2831,8 @@ impl Compiler {
                 source,
             } => {
                 let n = String::from(inferred_name);
-                let sc = super_class.as_ref().map(|b| *b.clone());
                 self.pending_source = source.clone();
-                self.compile_class(Some(&n), &sc, body, false);
+                self.compile_class(Some(&n), super_class.as_deref(), body, false);
             }
             _ => {
                 self.compile_expr(expr);
@@ -2923,19 +2922,19 @@ impl Compiler {
     }
 
     /// Leave a function for its first call. It captures its surroundings now.
-    fn postpone_function(&mut self, mut chunk: Chunk, outline: Rc<crate::ast::Outline>, named_expr: bool) {
+    fn postpone_function(&mut self, mut chunk: Chunk, named_expr: bool) {
         self.scopes.push(Scope::new());
         let current = self.scopes.len() - 1;
-        for name in &outline.free {
+        let source = chunk.source.clone();
+        for name in source.outline().iter().flat_map(|outline| &outline.free) {
             self.resolve_upvalue_in_scope(current, name);
-            if &**name == "super" {
+            if name == "super" {
                 self.resolve_upvalue_in_scope(current, "$$super$$");
             }
         }
         let upvalues = self.scopes.pop().unwrap().upvalues;
         Self::describe_upvalues(&mut chunk, &upvalues);
         chunk.pending = Some(Rc::new(Pending {
-            outline,
             named_expr,
             is_strict: self.is_strict,
             static_super: self.static_super,
@@ -2947,7 +2946,7 @@ impl Compiler {
 
     /// Compile a function that waited for its first call.
     pub(crate) fn compile_pending(chunk: &Chunk, pending: &Pending) -> Rc<Chunk> {
-        let (params, body) = crate::parser::Parser::function(&pending.outline);
+        let (params, body) = crate::parser::Parser::function(&chunk.source);
         let mut compiler = Compiler::new();
         compiler.is_strict = pending.is_strict;
         compiler.static_super = pending.static_super;
@@ -2991,8 +2990,8 @@ impl Compiler {
         is_generator: bool,
         is_arrow: bool,
     ) {
-        let mut source = core::mem::take(&mut self.pending_source);
-        let outline = source.1.take().filter(|_| self.with_depth == 0 && !self.eager);
+        let source = core::mem::take(&mut self.pending_source);
+        let postponed = source.outline().is_some() && self.with_depth == 0 && !self.eager;
         // Detect strict mode early (before param validation) — check if body
         // starts with "use strict" directive (ES2023 §10.2.1 step 4).
         let fn_strict = self.is_strict
@@ -3053,9 +3052,9 @@ impl Compiler {
             .take_while(|p| !p.is_rest && p.default.is_none())
             .count();
         func_scope.chunk.param_count = formal_length as u16;
-        if let Some(outline) = outline {
+        if postponed {
             func_scope.chunk.strict = fn_strict;
-            self.postpone_function(func_scope.chunk, outline, named_expr);
+            self.postpone_function(func_scope.chunk, named_expr);
             self.binding_is_global = prev_binding_is_global;
             return;
         }
@@ -3079,11 +3078,11 @@ impl Compiler {
                     func_scope.add_local(n.clone());
                 }
                 pat @ (Pattern::Array(_) | Pattern::Object(_) | Pattern::Assign(_, _)) => {
-                    let slot = func_scope.add_local(format!("__destr_{}", destr_params.len()));
+                    let slot = func_scope.add_local(format!("__destr_{}", destr_params.len()).into());
                     destr_params.push((slot, pat.clone()));
                 }
                 _ => {
-                    func_scope.add_local(format!("__destr_{}", destr_params.len()));
+                    func_scope.add_local(format!("__destr_{}", destr_params.len()).into());
                 }
             }
         }
@@ -3207,7 +3206,7 @@ impl Compiler {
             for name in hoisted.keys() {
                 // Only add if not already a local (e.g. param with the same name).
                 if self.scope().resolve_local(name).is_none() {
-                    self.scope_mut().add_local(name.clone().into());
+                    self.scope_mut().add_local(name.as_str().into());
                 }
             }
         }
@@ -3370,7 +3369,7 @@ impl Compiler {
     fn compile_class(
         &mut self,
         name: Option<&String>,
-        super_class: &Option<Expr>,
+        super_class: Option<&Expr>,
         body: &[ClassMember],
         bind_class_name: bool,
     ) {
@@ -3396,7 +3395,7 @@ impl Compiler {
         // Step 0: If there's a super class, evaluate it and stash it in a local named
         // "$$super$$" so that constructor/method closures can capture it as an upvalue
         // and emit correct `super()` / `super.method()` calls.
-        let super_local: Option<u16> = if let Some(ref super_expr) = super_class {
+        let super_local: Option<u16> = if let Some(super_expr) = super_class {
             self.compile_expr(super_expr); // → [SuperClass]
             let slot = self.scope_mut().add_local(String::from("$$super$$"));
             class_bindings.push(slot);
@@ -3417,12 +3416,12 @@ impl Compiler {
                 self.compile_expr(expr);
                 self.emit(Op::ToPropertyKey);
                 let local_name = alloc::format!("__class_key_{}", member_idx);
-                let slot = self.scope_mut().add_local(local_name.clone());
+                let slot = self.scope_mut().add_local(local_name.as_str().into());
                 class_bindings.push(slot);
                 self.emit(Op::ResetLocal(slot));
                 self.emit(Op::StoreLocal(slot));
                 self.emit(Op::Pop);
-                computed_key_locals[member_idx] = Some(local_name);
+                computed_key_locals[member_idx] = Some(local_name.into());
             }
         }
 
@@ -3556,7 +3555,7 @@ impl Compiler {
                     if s.ends_with(".0") {
                         s.truncate(s.len() - 2);
                     }
-                    Some(s)
+                    Some(s.into())
                 }
                 PropKey::Computed(_) => None,
             };
@@ -3631,7 +3630,7 @@ impl Compiler {
                             self.compile_expr(&Expr::Ident(slot_name));
                         }
                         let getter_name = alloc::format!("get {}", fn_name);
-                        self.compile_function(Some(&getter_name), &[], body, false);
+                        self.compile_function(Some(&getter_name.into()), &[], body, false);
                         if is_computed {
                             self.emit(Op::DefineGetterComputed);
                         } else if let Some(ref kn) = key_name {
@@ -3654,7 +3653,7 @@ impl Compiler {
                             default: None,
                             is_rest: false,
                         }];
-                        self.compile_function(Some(&setter_name), &p, body, false);
+                        self.compile_function(Some(&setter_name.into()), &p, body, false);
                         if is_computed {
                             self.emit(Op::DefineSetterComputed);
                         } else if let Some(ref kn) = key_name {
@@ -3710,7 +3709,7 @@ impl Compiler {
                             self.compile_expr(&Expr::Ident(slot_name));
                         }
                         let getter_name = alloc::format!("get {}", fn_name);
-                        self.compile_function(Some(&getter_name), &[], body, false);
+                        self.compile_function(Some(&getter_name.into()), &[], body, false);
                         if is_computed {
                             self.emit(Op::DefineGetterComputed);
                         } else if let Some(ref kn) = key_name {
@@ -3735,7 +3734,7 @@ impl Compiler {
                             default: None,
                             is_rest: false,
                         }];
-                        self.compile_function(Some(&setter_name), &p, body, false);
+                        self.compile_function(Some(&setter_name.into()), &p, body, false);
                         if is_computed {
                             self.emit(Op::DefineSetterComputed);
                         } else if let Some(ref kn) = key_name {
@@ -4525,9 +4524,8 @@ impl Compiler {
                 body,
                 source,
             } => {
-                let sc = super_class.as_ref().map(|b| b.as_ref().clone());
                 self.pending_source = source.clone();
-                self.compile_class(name.as_ref(), &sc, body, name.is_some());
+                self.compile_class(name.as_ref(), super_class.as_deref(), body, name.is_some());
             }
             // Handled above, as is any chain that contains one of these.
             Expr::OptionalChain { .. } | Expr::OptionalIndex { .. } | Expr::OptionalCall { .. } => {}
@@ -4566,7 +4564,7 @@ impl Compiler {
                     let mut prop = Property::hidden(raw);
                     prop.writable = false;
                     prop.configurable = false;
-                    a.borrow_mut().properties.insert(String::from("raw"), prop);
+                    a.borrow_mut().properties.insert("raw".into(), prop);
                 }
                 crate::vm::native_object::freeze_value(Some(&strings));
                 let site = self.add_const(Constant::Template(strings));

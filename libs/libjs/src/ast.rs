@@ -1,7 +1,7 @@
 //! JavaScript Abstract Syntax Tree (AST) node types.
 
 use alloc::boxed::Box;
-use alloc::string::String;
+use crate::name::Name as String;
 use alloc::vec::Vec;
 
 /// A complete JavaScript program (list of statements).
@@ -44,8 +44,8 @@ pub enum Stmt {
     /// For loop: `for (init; test; update) body`
     For {
         init: Option<Box<ForInit>>,
-        test: Option<Expr>,
-        update: Option<Expr>,
+        test: Option<Box<Expr>>,
+        update: Option<Box<Expr>>,
         body: Box<Stmt>,
     },
 
@@ -103,7 +103,7 @@ pub enum Stmt {
     /// Class declaration
     ClassDecl {
         name: String,
-        super_class: Option<Expr>,
+        super_class: Option<Box<Expr>>,
         body: Vec<ClassMember>,
         source: SourceText,
     },
@@ -445,12 +445,18 @@ pub struct CatchClause {
 
 /// Source range of a function or class, for Function.prototype.toString.
 #[derive(Clone, Default)]
-pub struct SourceText(Option<(alloc::rc::Rc<str>, u32, u32)>, pub(crate) Option<alloc::rc::Rc<Outline>>);
+pub struct SourceText(Option<alloc::rc::Rc<SourceRange>>);
+
+pub(crate) struct SourceRange {
+    pub source: alloc::rc::Rc<str>,
+    pub start: u32,
+    pub end: u32,
+    pub outline: Option<Outline>,
+}
 
 /// What is needed to compile a function when it is first called. Its text has
 /// been parsed once, so all syntax errors are known.
 pub(crate) struct Outline {
-    pub source: alloc::rc::Rc<str>,
     /// From the parameters to the end of the body.
     pub start: u32,
     pub end: u32,
@@ -459,17 +465,25 @@ pub(crate) struct Outline {
     pub allow_super: usize,
     pub module_url: Option<String>,
     /// Names the function may take from the code around it.
-    pub free: Vec<alloc::rc::Rc<str>>,
+    pub free: Vec<String>,
 }
 
 impl SourceText {
-    pub fn new(source: &alloc::rc::Rc<str>, start: u32, end: u32) -> Self {
-        SourceText(Some((source.clone(), start, end)), None)
+    pub(crate) fn new(source: &alloc::rc::Rc<str>, start: u32, end: u32, outline: Option<Outline>) -> Self {
+        SourceText(Some(alloc::rc::Rc::new(SourceRange { source: source.clone(), start, end, outline })))
     }
 
     pub fn text(&self) -> Option<&str> {
-        let (source, start, end) = self.0.as_ref()?;
-        source.get(*start as usize..*end as usize)
+        let range = self.0.as_ref()?;
+        range.source.get(range.start as usize..range.end as usize)
+    }
+
+    pub(crate) fn outline(&self) -> Option<&Outline> {
+        self.0.as_ref()?.outline.as_ref()
+    }
+
+    pub(crate) fn whole(&self) -> Option<&alloc::rc::Rc<str>> {
+        Some(&self.0.as_ref()?.source)
     }
 }
 
@@ -594,16 +608,16 @@ pub enum AssignOp {
 }
 
 /// Return a summary of an expression tree (for diagnostics). Depth-limited.
-pub fn expr_summary(expr: &Expr, depth: usize) -> String {
+pub fn expr_summary(expr: &Expr, depth: usize) -> alloc::string::String {
     if depth > 5 {
-        return String::from("...");
+        return alloc::string::String::from("...");
     }
     match expr {
         Expr::Number(n) => alloc::format!("Number({})", n),
         Expr::String(s) => alloc::format!("String({:?})", &s[..s.len().min(30)]),
         Expr::Bool(b) => alloc::format!("Bool({})", b),
-        Expr::Null => String::from("Null"),
-        Expr::Undefined => String::from("Undefined"),
+        Expr::Null => alloc::string::String::from("Null"),
+        Expr::Undefined => alloc::string::String::from("Undefined"),
         Expr::Ident(name) => alloc::format!("Ident({})", name),
         Expr::Unary { op, argument, .. } => {
             alloc::format!("Unary({:?}, {})", op, expr_summary(argument, depth + 1))

@@ -3,7 +3,7 @@
 //! Opcodes for a stack-based virtual machine.
 
 use alloc::rc::{Rc, Weak};
-use alloc::string::String;
+use crate::name::Name as String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
@@ -501,7 +501,6 @@ pub struct Chunk {
 
 /// A function that is compiled when it is first called.
 pub(crate) struct Pending {
-    pub outline: Rc<crate::ast::Outline>,
     pub named_expr: bool,
     pub is_strict: bool,
     pub static_super: bool,
