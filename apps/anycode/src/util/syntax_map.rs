@@ -6,6 +6,7 @@ fn syntax_filename_for_extension(ext: &str) -> Option<&'static str> {
     match ext {
         "c" | "h" => Some("c.syn"),
         "cpp" | "cc" | "cxx" | "hpp" | "hxx" | "hh" => Some("c.syn"),
+        "cs" | "csx" => Some("csharp.syn"),
         "rs" => Some("rust.syn"),
         "json" | "jsonc" => Some("json.syn"),
         "py" | "pyw" | "pyi" => Some("python.syn"),
@@ -67,6 +68,7 @@ pub fn language_for_filename(filename: &str) -> &'static str {
     match ext {
         "c" | "h" => "C",
         "cpp" | "cc" | "cxx" | "hpp" | "hxx" | "hh" => "C++",
+        "cs" | "csx" => "C#",
         "rs" => "Rust",
         "json" | "jsonc" => "JSON",
         "py" | "pyw" | "pyi" => "Python",
@@ -76,7 +78,9 @@ pub fn language_for_filename(filename: &str) -> &'static str {
         "md" | "markdown" => "Markdown",
         "toml" => "TOML",
         "yaml" | "yml" => "YAML",
-        "xml" | "xsl" | "xslt" | "svg" => "XML",
+        "xml" | "xsl" | "xslt" | "svg" | "csproj" | "props" | "targets" | "slnx" | "xaml"
+        | "config" | "resx" => "XML",
+        "sln" => "Solution",
         "html" | "htm" | "xhtml" => "HTML",
         "css" | "scss" | "less" => "CSS",
         "js" | "mjs" | "cjs" | "jsx" => "JavaScript",

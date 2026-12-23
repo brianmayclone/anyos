@@ -1,0 +1,15 @@
+keywords=abstract,as,async,await,base,break,case,catch,checked,class,const,continue,default,delegate,do,else,enum,event,explicit,extern,false,finally,fixed,for,foreach,get,global,goto,if,implicit,in,init,interface,internal,is,lock,namespace,new,not,null,operator,or,out,override,params,partial,private,protected,public,readonly,record,ref,required,return,sealed,set,sizeof,stackalloc,static,struct,switch,this,throw,true,try,typeof,unchecked,unsafe,using,value,virtual,volatile,when,where,while,with,yield
+types=bool,byte,char,decimal,double,dynamic,float,int,long,nint,nuint,object,sbyte,short,string,uint,ulong,ushort,var,void,Action,Array,ArgumentException,Boolean,CancellationToken,DateTime,Dictionary,Encoding,Enumerable,Exception,File,Func,Guid,HashSet,HttpClient,IDisposable,IEnumerable,IList,InvalidOperationException,Int32,Int64,List,Math,Memory,Object,Path,Queue,Random,ReadOnlySpan,Span,Stack,Stream,String,StringBuilder,Task,Thread,TimeSpan,Tuple,Type,Uri,ValueTask
+builtins=Console,nameof
+line_comment=//
+block_comment_start=/*
+block_comment_end=*/
+string_delimiters="
+char_delimiter='
+keyword_color=0xFFC586C0
+type_color=0xFF4EC9B0
+builtin_color=0xFFDCDCAA
+string_color=0xFFCE9178
+comment_color=0xFF6A9955
+number_color=0xFFB5CEA8
+operator_color=0xFFD4D4D4

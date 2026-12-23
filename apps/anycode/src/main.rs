@@ -598,8 +598,11 @@ fn poll_build_output() {
                     .filter(|l| !(l.starts_with("[ERROR]") && l.contains("lxe run: ") && l.contains(" exited with status ")))
                     .collect();
             }
-            s.output.append(&text);
             s.build_output_buffer.push_str(&text);
+            if proc.windows {
+                text = proc.launcher.filter(&text);
+            }
+            s.output.append(&text);
         }
         // Checking completion closes the pipe. A full buffer can mean more
         // output remains, so resume at the next tick before reaping the job.
@@ -642,6 +645,9 @@ fn poll_build_output() {
 
             if s.active_task_category == Some(tasks::TaskCategory::Run) && !s.debug.active() {
                 s.status.set_analysis_status(&anyos_std::i18n::tf("The program ended with code {}", &[&exit_code]));
+            }
+            if s.active_task_category == Some(tasks::TaskCategory::Build) {
+                s.status.set_analysis_status(anyos_std::i18n::t(if exit_code == 0 { "Build succeeded" } else { "Build failed" }));
             }
             logic::debugging::exited(exit_code);
             logic::profiling::ended();

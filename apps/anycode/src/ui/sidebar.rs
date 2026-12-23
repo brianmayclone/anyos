@@ -986,7 +986,12 @@ pub fn file_symbol(name: &str) -> Option<(&'static str, u32)> {
     let mint = if light { 0xFF08765E } else { 0xFF58CEBF };
     Some(match syntax_map::language_for_filename(name) {
         "Rust" => ("code", amber),
-        "C" | "TypeScript" => ("code", accent),
+        "C" | "C++" | "TypeScript" => ("code", accent),
+        "C#" => ("code", violet),
+        "Solution" => ("sitemap", violet),
+        "XML" if !name.ends_with(".svg") => ("code", amber),
+        "YAML" | "INI" => ("settings", violet),
+        "Assembly" | "Linker Script" => ("cpu", amber),
         "Python" => ("code", mint),
         "JavaScript" => ("braces", amber),
         "JSON" | "TOML" => ("braces", violet),

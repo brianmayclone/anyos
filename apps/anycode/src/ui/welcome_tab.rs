@@ -17,14 +17,16 @@ pub fn action(icon: &str, color: u32, title: &str, hint: &str) -> ui::View {
         image.set_margin(13, 12, 12, 12);
         row.add(&image);
     }
-    let right = ui::Label::new(hint);
-    right.set_dock(ui::DOCK_RIGHT);
-    right.set_size(106, 20);
-    right.set_margin(0, 12, 16, 12);
-    right.set_text_color(tc.text_secondary);
-    right.set_text_align(ui::TEXT_ALIGN_RIGHT);
-    right.set_font_size(12);
-    row.add(&right);
+    if !hint.is_empty() {
+        let right = ui::Label::new(hint);
+        right.set_dock(ui::DOCK_RIGHT);
+        right.set_size(106, 20);
+        right.set_margin(0, 12, 16, 12);
+        right.set_text_color(tc.text_secondary);
+        right.set_text_align(ui::TEXT_ALIGN_RIGHT);
+        right.set_font_size(12);
+        row.add(&right);
+    }
 
     let label = ui::Label::new(title);
     label.set_dock(ui::DOCK_FILL);

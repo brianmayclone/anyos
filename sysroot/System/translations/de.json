@@ -3801,5 +3801,7 @@
   "No extension can debug the open file": "Keine Erweiterung kann die offene Datei debuggen",
   "VIEWS": "ANSICHTEN",
   "Views of Extensions": "Ansichten der Erweiterungen",
-  "Nothing to show": "Nichts anzuzeigen"
+  "Nothing to show": "Nichts anzuzeigen",
+  "Build succeeded": "Erfolgreich erstellt",
+  "Build failed": "Erstellen fehlgeschlagen"
 }

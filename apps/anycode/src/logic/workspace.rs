@@ -184,15 +184,58 @@ pub fn dotnet_command(root: &str, project: &str, run: bool) -> Option<String> {
         return None;
     }
     let action = if run { "run --project" } else { "build" };
+    // Problems on one line, however long.
+    let style = if run { "" } else { " -clp:ForceNoAlign" };
     let project = format!("C:{dir}/{project}").replace('/', "\\");
     limited(format!(
-        "run -- {WINDOWS}{DOTNET} -- {action} \"{project}\""
+        "run -- {WINDOWS}{DOTNET} -- {action} \"{project}\"{style}"
     ))
 }
 
 // spawn_piped includes "lxe " / "wxe " in its 256-byte buffer.
 fn limited(args: String) -> Option<String> {
     (args.len() < 252).then_some(args)
+}
+
+/// The path in anyOS of a file on the C: drive of Windows programs.
+pub fn from_windows(file: &str) -> Option<String> {
+    let rest = file.strip_prefix("C:\\").or_else(|| file.strip_prefix("c:\\"))?;
+    Some(format!("{WINDOWS}/{}", rest.replace('\\', "/")))
+}
+
+/// Hides what the launcher says about the program file and its end.
+#[derive(Default)]
+pub struct LauncherLines {
+    held: String,
+    header: bool,
+}
+
+impl LauncherLines {
+    /// The text to show. The start of a line that may still turn out to be
+    /// one of the launcher waits for the rest.
+    pub fn filter(&mut self, text: &str) -> String {
+        const START: &str = "PE32";
+        const LAST: &str = "  wxe-tier0:";
+        const END: &str = "wxe run: process ";
+        self.held.push_str(text);
+        let held = core::mem::take(&mut self.held);
+        let mut shown = String::new();
+        for line in held.split_inclusive('\n') {
+            let whole = line.ends_with('\n');
+            let ours = line.starts_with(END)
+                || (line.starts_with(START) && line.trim_end().ends_with(" image"));
+            if !whole && (self.header || [START, END].iter().any(|s| s.starts_with(line) || line.starts_with(s))) {
+                self.held = String::from(line);
+            } else if self.header {
+                self.header = !line.starts_with(LAST);
+            } else if ours {
+                self.header = line.starts_with(START);
+            } else {
+                shown.push_str(line);
+            }
+        }
+        shown
+    }
 }
 
 // WXE reports the child status separately from its launcher result.
@@ -209,6 +252,19 @@ pub fn windows_status(output: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn launcher_lines_stay_out_of_the_output() {
+        let all = "PE32+ image\n  machine: amd64\n  wxe-tier0: candidate\nName? PE\nwxe\nwxe run: process 5 exited with 0\n";
+        for at in 0..=all.len() {
+            let mut lines = LauncherLines::default();
+            let shown = lines.filter(&all[..at]) + &lines.filter(&all[at..]);
+            assert_eq!(shown, "Name? PE\nwxe\n", "{at}");
+        }
+        assert_eq!(LauncherLines::default().filter("Name? "), "Name? ");
+        assert_eq!(from_windows("C:\\My App\\a.cs").as_deref(), Some("/System/var/wxe/drive_c/My App/a.cs"));
+        assert_eq!(from_windows("src/a.cs"), None);
+    }
+
     #[test]
     fn solution_references_are_local_projects_only() {
         let text = r#"Project("{abc}") = "App", "src\App\App.csproj", "{id}"

@@ -94,6 +94,10 @@ impl DiagnosticSet {
     /// Compilers name files relative to the project or as LXE sees them.
     pub fn resolve_paths(&mut self, root: &str, exists: impl Fn(&str) -> bool) {
         for d in self.diagnostics.iter_mut().filter(|d| !d.file_path.is_empty()) {
+            if let Some(path) = super::workspace::from_windows(&d.file_path) {
+                d.file_path = path;
+                continue;
+            }
             let linux = d.file_path.starts_with('/');
             let base = if linux { super::workspace::LINUX } else { root };
             let relative = d.file_path.trim_start_matches("./").trim_start_matches('/');
@@ -185,22 +189,23 @@ impl DiagnosticSet {
                 self.diagnostics.push(diag);
                 pending_rust = None;
                 pending_python = None;
+            } else if let Some(diag) = try_parse_msbuild(trimmed) {
+                self.diagnostics.push(diag);
+                pending_rust = None;
+                pending_python = None;
+            } else if let Some(idx) = pending_python.filter(|_| is_python_error_line(trimmed)) {
+                self.diagnostics[idx].message = String::from(trimmed);
+                pending_python = None;
             } else if let Some(diag) = try_parse_python(trimmed) {
                 let is_trace_location = diag.message.is_empty() && diag.has_location();
-                self.diagnostics.push(diag);
-                pending_python = if is_trace_location {
-                    Some(self.diagnostics.len() - 1)
+                // The last frame of a traceback is the place of the error.
+                if let Some(idx) = pending_python.filter(|_| is_trace_location) {
+                    self.diagnostics[idx] = diag;
                 } else {
-                    None
-                };
-                pending_rust = None;
-            } else if let Some(idx) = pending_python {
-                if is_python_error_line(trimmed) {
-                    if let Some(diag) = self.diagnostics.get_mut(idx) {
-                        diag.message = String::from(trimmed);
-                    }
-                    pending_python = None;
+                    self.diagnostics.push(diag);
+                    pending_python = is_trace_location.then(|| self.diagnostics.len() - 1);
                 }
+                pending_rust = None;
             }
         }
         self.drop_closing_lines();
@@ -433,6 +438,47 @@ fn try_parse_gcc(line: &str) -> Option<Diagnostic> {
 }
 
 // ════════════════════════════════════════════════════════════════
+//  Parser: MSBuild and C#
+// ════════════════════════════════════════════════════════════════
+
+/// `C:\App\Program.cs(5,13): error CS0029: message [C:\App\App.csproj]`, or
+/// `MSBUILD : error MSB1003: message` without a place.
+fn try_parse_msbuild(line: &str) -> Option<Diagnostic> {
+    let (at, severity, skip) = [(": error ", Severity::Error), (": warning ", Severity::Warning)]
+        .iter()
+        .find_map(|(mark, severity)| line.find(mark).map(|at| (at, *severity, mark.len())))?;
+    let (code, message) = line[at + skip..].split_once(": ")?;
+    if !code.starts_with(|c: char| c.is_ascii_uppercase())
+        || !code.ends_with(|c: char| c.is_ascii_digit())
+        || !code.bytes().all(|c| c.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    let message = match message.rfind(" [") {
+        Some(end) if message.ends_with("proj]") => &message[..end],
+        _ => message,
+    };
+    let place = || {
+        let (file, numbers) = line[..at].trim_end().strip_suffix(')')?.rsplit_once('(')?;
+        let mut numbers = numbers.split(',').map(parse_u32);
+        let first = numbers.next()??;
+        Some((file, first, numbers.next().flatten().unwrap_or(0)))
+    };
+    let (file, line_no, column) = place().unwrap_or(("", 0, 0));
+    Some(Diagnostic {
+        severity,
+        file_path: String::from(file),
+        line: line_no,
+        column,
+        end_line: line_no,
+        end_column: column,
+        message: String::from(message.trim()),
+        code: Some(String::from(code)),
+        source: String::from("dotnet"),
+    })
+}
+
+// ════════════════════════════════════════════════════════════════
 //  Parser: Python tracebacks
 // ════════════════════════════════════════════════════════════════
 
@@ -588,6 +634,21 @@ mod tests {
         assert_eq!(diag.file_path.as_str(), "/tmp/foo:bar/main.c");
         assert_eq!(diag.line, 22);
         assert_eq!(diag.column, 9);
+    }
+
+    #[test]
+    fn msbuild_problems_get_place_code_and_anyos_path() {
+        let mut set = DiagnosticSet::new();
+        set.parse_output("C:\\Hello\\Program.cs(5,13): error CS0029: Cannot convert: 'a' [C:\\Hello\\Hello.csproj]\r\nMSBUILD : error MSB1003: Specify a project.\nx(1): warning: no\n");
+        set.resolve_paths("/none", |_| false);
+
+        assert_eq!(set.diagnostics.len(), 2);
+        let diag = &set.diagnostics[0];
+        assert_eq!(diag.file_path.as_str(), "/System/var/wxe/drive_c/Hello/Program.cs");
+        assert_eq!((diag.line, diag.column, diag.code.as_deref()), (5, 13, Some("CS0029")));
+        assert_eq!(diag.message.as_str(), "Cannot convert: 'a'");
+        assert_eq!(set.diagnostics[1].message.as_str(), "Specify a project.");
+        assert!(!set.diagnostics[1].has_location());
     }
 
     #[test]

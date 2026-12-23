@@ -1,0 +1,15 @@
+keywords=important,from,to,and,not,only,screen,print,media,import,keyframes,supports,charset
+types=auto,none,inherit,initial,unset,block,inline,flex,grid,absolute,relative,fixed,sticky,static,solid,dashed,dotted,center,left,right,top,bottom,hidden,visible,bold,normal,italic,transparent
+builtins=rgb,rgba,hsl,hsla,var,calc,url,min,max,clamp,repeat,minmax
+line_comment=
+block_comment_start=/*
+block_comment_end=*/
+string_delimiters="
+char_delimiter='
+keyword_color=0xFFC586C0
+type_color=0xFF4EC9B0
+builtin_color=0xFFDCDCAA
+string_color=0xFFCE9178
+comment_color=0xFF6A9955
+number_color=0xFFB5CEA8
+operator_color=0xFFD4D4D4

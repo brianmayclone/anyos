@@ -23,6 +23,7 @@ pub struct BuildProcess {
     pub finished: bool,
     pub windows: bool,
     pub output_filter: super::ansi::PlainOutput,
+    pub launcher: super::workspace::LauncherLines,
 }
 
 impl BuildProcess {
@@ -33,6 +34,12 @@ impl BuildProcess {
             return None;
         }
         let full_args = full_argv_string(cmd, args);
+        if cmd == "/System/bin/wxe" {
+            // One line per problem instead of a display drawn for terminals.
+            for (name, value) in [("MSBUILDTERMINALLOGGER", "off"), ("DOTNET_NOLOGO", "1"), ("DOTNET_CLI_TELEMETRY_OPTOUT", "1")] {
+                anyos_std::env::set(name, value);
+            }
+        }
         // Only the test of a driver listens to requests.
         let input = if cmd == TESTER { anyos_std::ipc::pipe_create("anycode:input") } else { 0 };
         let tid = match input {
@@ -52,6 +59,7 @@ impl BuildProcess {
             finished: false,
             windows: cmd == "/System/bin/wxe",
             output_filter: Default::default(),
+            launcher: Default::default(),
         })
     }
 

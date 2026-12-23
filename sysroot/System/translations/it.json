@@ -1791,5 +1791,7 @@
   "VIEWS": "VISTE",
   "Views of Extensions": "Viste delle estensioni",
   "Nothing to show": "Niente da mostrare",
-  "More": "Altro"
+  "More": "Altro",
+  "Build succeeded": "Compilazione riuscita",
+  "Build failed": "Compilazione non riuscita"
 }

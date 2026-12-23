@@ -870,8 +870,7 @@ pub fn around(file: &str) -> Option<String> {
         outer = parent;
     }
     while path::is_directory(folder) && !matches!(folder, "" | "/" | ".") {
-        let names = ["Cargo.toml", "CMakeLists.txt", "Makefile", "package.json"];
-        if names.iter().any(|name| path::exists(&path::join(folder, name))) {
+        if has_project_marker(folder) {
             return Some(String::from(folder));
         }
         folder = path::parent(folder);

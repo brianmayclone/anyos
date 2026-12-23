@@ -8,6 +8,7 @@ pub enum LanguageId {
     Rust,
     C,
     Cpp,
+    CSharp,
     Python,
     JavaScript,
     TypeScript,
@@ -33,6 +34,7 @@ impl LanguageId {
             Self::Rust => "Rust",
             Self::C => "C",
             Self::Cpp => "C++",
+            Self::CSharp => "C#",
             Self::Python => "Python",
             Self::JavaScript => "JavaScript",
             Self::TypeScript => "TypeScript",
@@ -57,6 +59,7 @@ impl LanguageId {
         match self {
             Self::Rust => 0xFFDEA584,          // Rust orange
             Self::C | Self::Cpp => 0xFF569CD6, // Blue
+            Self::CSharp => 0xFFBE96F7,        // Violet
             Self::Python => 0xFF4EC9B0,        // Teal
             Self::JavaScript => 0xFFDCDCAA,    // Yellow
             Self::TypeScript => 0xFF569CD6,    // Blue
@@ -77,7 +80,7 @@ impl LanguageId {
     /// Whether this language supports comment toggling (line comment prefix).
     pub fn line_comment(&self) -> Option<&'static str> {
         match self {
-            Self::Rust | Self::C | Self::Cpp | Self::JavaScript | Self::TypeScript => Some("//"),
+            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::JavaScript | Self::TypeScript => Some("//"),
             Self::Python | Self::Shell => Some("#"),
             Self::Makefile => Some("#"),
             Self::Toml | Self::Yaml | Self::Ini => Some("#"),
@@ -90,7 +93,7 @@ impl LanguageId {
     /// Block comment delimiters.
     pub fn block_comment(&self) -> Option<(&'static str, &'static str)> {
         match self {
-            Self::Rust | Self::C | Self::Cpp | Self::JavaScript | Self::TypeScript | Self::Css => {
+            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::JavaScript | Self::TypeScript | Self::Css => {
                 Some(("/*", "*/"))
             }
             Self::Html | Self::Xml => Some(("<!--", "-->")),
@@ -102,7 +105,7 @@ impl LanguageId {
     /// Auto-close bracket pairs for this language.
     pub fn bracket_pairs(&self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Self::Rust | Self::C | Self::Cpp | Self::JavaScript | Self::TypeScript | Self::Css => {
+            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::JavaScript | Self::TypeScript | Self::Css => {
                 &[("{", "}"), ("(", ")"), ("[", "]"), ("\"", "\""), ("'", "'")]
             }
             Self::Python => &[("{", "}"), ("(", ")"), ("[", "]"), ("\"", "\""), ("'", "'")],
@@ -250,6 +253,29 @@ static LANG_CPP: LanguageInfo = LanguageInfo {
         ),
     ],
     syntax_file: Some("c.syn"),
+};
+
+static LANG_CSHARP: LanguageInfo = LanguageInfo {
+    id: LanguageId::CSharp,
+    extensions: &["cs", "csx"],
+    filenames: &[],
+    keywords: &[
+        "abstract", "as", "async", "await", "base", "break", "case", "catch", "checked", "class",
+        "const", "continue", "default", "delegate", "do", "else", "enum", "event", "explicit", "extern",
+        "false", "finally", "fixed", "for", "foreach", "get", "global", "goto", "if", "implicit",
+        "in", "init", "interface", "internal", "is", "lock", "namespace", "new", "not", "null",
+        "operator", "or", "out", "override", "params", "partial", "private", "protected", "public", "readonly",
+        "record", "ref", "required", "return", "sealed", "set", "sizeof", "stackalloc", "static", "struct",
+        "switch", "this", "throw", "true", "try", "typeof", "unchecked", "unsafe", "using", "value",
+        "virtual", "volatile", "when", "where", "while", "with", "yield",
+    ],
+    snippets: &[
+        ("class", "class ${1:Name}\n{\n    ${0}\n}"),
+        ("foreach", "foreach (var ${1:item} in ${2:items})\n{\n    ${0}\n}"),
+        ("cw", "Console.WriteLine(${0});"),
+        ("prop", "public ${1:int} ${2:Name} { get; set; }"),
+    ],
+    syntax_file: Some("csharp.syn"),
 };
 
 static LANG_PYTHON: LanguageInfo = LanguageInfo {
@@ -573,7 +599,7 @@ static LANG_YAML: LanguageInfo = LanguageInfo {
 
 static LANG_XML: LanguageInfo = LanguageInfo {
     id: LanguageId::Xml,
-    extensions: &["xml", "xsl", "xslt", "svg"],
+    extensions: &["xml", "xsl", "xslt", "svg", "csproj", "props", "targets", "slnx", "xaml", "config", "resx"],
     filenames: &[],
     keywords: &[],
     snippets: &[],
@@ -723,6 +749,7 @@ static ALL_LANGUAGES: &[&LanguageInfo] = &[
     &LANG_RUST,
     &LANG_C,
     &LANG_CPP,
+    &LANG_CSHARP,
     &LANG_PYTHON,
     &LANG_JAVASCRIPT,
     &LANG_TYPESCRIPT,
