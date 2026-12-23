@@ -1644,5 +1644,7 @@
   "Change Value...|Copy Value|Add to Watch": "Modifier la valeur...|Copier la valeur|Surveiller",
   "Change Value...|Copy Value|Remove": "Modifier la valeur...|Copier la valeur|Supprimer",
   "Go to Source": "Aller au code source",
-  "Nothing is running": "Rien n’est en cours d’exécution"
+  "Nothing is running": "Rien n’est en cours d’exécution",
+  "Program and Arguments": "Programme et arguments",
+  "The path or the arguments are too long.": "Le chemin ou les arguments sont trop longs."
 }

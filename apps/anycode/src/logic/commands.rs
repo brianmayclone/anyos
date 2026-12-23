@@ -325,6 +325,15 @@ fn save_project_files() -> bool {
     saved
 }
 
+/// Without its tools, a project has no tasks. Shows how to get them.
+pub fn offer_missing_tools() -> bool {
+    let s = app();
+    let missing = s.current_project.as_ref().and_then(super::subsystem::missing_for);
+    let Some(index) = missing.filter(|_| s.task_mgr.hint.is_some()) else { return false };
+    crate::ui::workloads_dialog::offer(index);
+    true
+}
+
 pub fn build() {
     let s = app();
     if s.current_project.is_none() {
@@ -334,8 +343,10 @@ pub fn build() {
         return;
     }
     if let Some(hint) = s.task_mgr.hint {
-        s.output.show_output();
-        s.output.append_line(anyos_std::i18n::t(hint));
+        if !offer_missing_tools() {
+            s.output.show_output();
+            s.output.append_line(anyos_std::i18n::t(hint));
+        }
         return;
     }
     // Try task manager first
@@ -385,6 +396,18 @@ pub fn build() {
     }
 }
 
+/// The arguments that the user gave for this program.
+fn with_arguments(mut task: tasks::Task) -> tasks::Task {
+    let own = task.program.as_ref().map_or("", |p| app().debug.arguments(p).trim());
+    if !own.is_empty() {
+        let cargo = task.display_label.contains(" cargo ");
+        let own = format!("{}{own}", if cargo { " -- " } else { " " });
+        task.args.push_str(&own);
+        task.display_label.push_str(&own);
+    }
+    task
+}
+
 pub fn run() {
     let s = app();
     if s.current_project.is_none() {
@@ -402,7 +425,10 @@ pub fn run() {
             s.run_after_build = s.build_process.is_some().then_some(task_clone);
             return;
         }
-        execute_task_direct(&task_clone);
+        execute_task_direct(&with_arguments(task_clone));
+        return;
+    }
+    if offer_missing_tools() {
         return;
     }
     s.status.set_analysis_status("No run target selected");
@@ -547,6 +573,7 @@ pub fn stop() {
     }
     s.build_process = None;
     s.run_after_build = None;
+    s.next_step = None;
     s.active_task_category = None;
     s.live_check_process = None;
     s.live_check.reset();
@@ -585,6 +612,14 @@ pub fn open_settings() {
 }
 
 pub fn configure_run_profiles() {
+    // Profiles belong to Cargo. Other Linux programs only take arguments.
+    let s = app();
+    if s.current_project.as_ref().is_some_and(|p| {
+        p.project_type != project::ProjectType::Cargo && super::debugger::supports(p)
+    }) {
+        debugging::choose_target(None);
+        return;
+    }
     crate::ui::run_config_dialog::show();
 }
 
@@ -3227,7 +3262,7 @@ pub fn execute_task(task_idx: usize) {
 }
 
 /// Goes on with what waited for the build.
-pub fn build_finished(good: bool) {
+pub fn build_finished(mut good: bool) {
     // The first build of a driver brings the anyOS sources. The language
     // server has to look for them again.
     if app().driver_sources_wanted {
@@ -3236,6 +3271,15 @@ pub fn build_finished(good: bool) {
             refresh_project_metadata();
             super::assist::restart();
         }
+    }
+    if let Some(task) = app().next_step.take().filter(|_| good) {
+        let run = app().run_after_build.take();
+        execute(&task, true);
+        if app().build_process.is_some() {
+            app().run_after_build = run;
+            return;
+        }
+        good = false;
     }
     if let Some(task) = app().run_after_build.take().filter(|_| good) {
         execute(&task, true);
@@ -3250,12 +3294,18 @@ fn driver_sources_present() -> bool {
 }
 
 pub fn execute_task_direct(task: &tasks::Task) {
-    execute(task, false);
+    if let Some(first) = &task.before {
+        execute(first, false);
+        app().next_step = app().build_process.is_some().then(|| tasks::Task { before: None, ..task.clone() });
+    } else {
+        execute(task, false);
+    }
 }
 
 fn execute(task: &tasks::Task, keep_output: bool) {
     let s = app();
     s.run_after_build = None;
+    s.next_step = None;
     if s.build_process.is_some() || !save_project_files() {
         return;
     }
@@ -3276,6 +3326,12 @@ fn execute(task: &tasks::Task, keep_output: bool) {
             .set_analysis_status("Task has no command; configure the toolchain");
         s.output
             .append_line("[Task] Command is empty. Open Settings > Toolchains.");
+        return;
+    }
+
+    // The kernel would cut the rest off.
+    if task.args.len() > 250 {
+        s.output.append_line(anyos_std::i18n::t("The path or the arguments are too long."));
         return;
     }
 
@@ -3360,7 +3416,7 @@ pub fn update_action_state() {
     let has_files = s.file_mgr.count() > 0;
     let process_running = s.build_process.is_some();
     let has_build =
-        has_project && (s.task_mgr.selected_build().is_some() || can_use_legacy_build_fallback(s));
+        has_project && (s.task_mgr.selected_build().is_some() || s.task_mgr.hint.is_some() || can_use_legacy_build_fallback(s));
     let has_run = has_project
         && (s.task_mgr.selected_run().is_some()
             || (s.task_mgr.tasks.is_empty() && can_use_legacy_build_fallback(s)));
@@ -3687,6 +3743,7 @@ fn open_confirmed(folder: &str, should_restore_session: bool) {
 
     s.solution = Some(solution);
     s.current_project = Some(proj);
+    debugging::restore();
     repair_node_generated_files_on_open();
     refresh_run_config_selector();
     s.git_state = git::GitState::empty();

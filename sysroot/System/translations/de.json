@@ -3660,5 +3660,7 @@
   "Change Value...|Copy Value|Add to Watch": "Wert ändern...|Wert kopieren|Überwachen",
   "Change Value...|Copy Value|Remove": "Wert ändern...|Wert kopieren|Entfernen",
   "Go to Source": "Zum Quelltext",
-  "Nothing is running": "Es läuft nichts"
+  "Nothing is running": "Es läuft nichts",
+  "Program and Arguments": "Programm und Argumente",
+  "The path or the arguments are too long.": "Der Pfad oder die Argumente sind zu lang."
 }

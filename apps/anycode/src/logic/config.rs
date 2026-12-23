@@ -43,6 +43,9 @@ pub struct Config {
     pub session_project: String,
     pub session_files: Vec<String>,
     pub session_active_file: String,
+    /// Written and read by `debugging`.
+    pub breakpoints: Vec<String>,
+    pub run_arguments: Vec<String>,
     pub rust_check_on_save: bool,
     pub rust_format_on_save: bool,
     pub rust_use_anyrc_library: bool,
@@ -212,6 +215,8 @@ impl Config {
             session_project: json_str(&val, "session_project", ""),
             session_files: json_str_array(&val, "session_files"),
             session_active_file: json_str(&val, "session_active_file", ""),
+            breakpoints: json_str_array(&val, "breakpoints"),
+            run_arguments: json_str_array(&val, "run_arguments"),
             rust_check_on_save: json_bool(&val, "rust_check_on_save", defaults.rust_check_on_save),
             rust_format_on_save: json_bool(
                 &val,
@@ -317,6 +322,8 @@ impl Config {
             "session_active_file",
             Value::String(self.session_active_file.clone()),
         );
+        obj.set("breakpoints", json_string_array(&self.breakpoints));
+        obj.set("run_arguments", json_string_array(&self.run_arguments));
         obj.set("rust_check_on_save", Value::Bool(self.rust_check_on_save));
         obj.set("rust_format_on_save", Value::Bool(self.rust_format_on_save));
         obj.set(
@@ -389,6 +396,8 @@ impl Config {
             session_project: String::new(),
             session_files: Vec::new(),
             session_active_file: String::new(),
+            breakpoints: Vec::new(),
+            run_arguments: Vec::new(),
             rust_check_on_save: true,
             rust_format_on_save: false,
             rust_use_anyrc_library: true,

@@ -265,6 +265,7 @@ fn build_and_run(
             ai_client: ai::AiClient::new(),
             build_process: None,
             run_after_build: None,
+            next_step: None,
             driver_sources_wanted: false,
             active_task_category: None,
             build_rules,
@@ -508,6 +509,7 @@ fn build_and_run(
             anyos_std::fs::chdir("/Users/Shared");
         }
 
+        logic::debugging::restore();
         if s.current_project.is_some() && s.config.reopen_last_project {
             logic::commands::restore_session();
         }
@@ -610,14 +612,15 @@ fn poll_build_output() {
             logic::debugging::exited(exit_code);
 
             s.build_process = None;
-            let cmake_built = exit_code == 0
+            // The build may have made programs to run.
+            let programs_built = exit_code == 0
                 && s.active_task_category == Some(tasks::TaskCategory::Build)
                 && s.current_project
                     .as_ref()
-                    .is_some_and(|p| p.project_type == project::ProjectType::CMake);
+                    .is_some_and(|p| p.project_type != project::ProjectType::Cargo && logic::subsystem::managed(p));
             s.active_task_category = None;
             stop_build_timer();
-            if cmake_built {
+            if programs_built {
                 logic::commands::refresh_project_metadata();
             }
             logic::commands::update_status();

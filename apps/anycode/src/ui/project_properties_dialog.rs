@@ -250,12 +250,12 @@ fn run_text() -> String {
 
 fn debug_text() -> String {
     let s = app();
-    let choice = s.current_project.as_ref().and_then(|p| s.debug.choice(&p.root));
+    let program = s.task_mgr.selected_run().and_then(|task| task.program.as_deref());
     format!(
         "Breakpoints: {}\nProgram: {}\nArguments: {}\n",
         s.debug.breakpoints.len(),
-        choice.map_or("The built program", |c| c.program.as_str()),
-        choice.map_or("", |c| c.arguments.as_str()),
+        program.unwrap_or("The built program"),
+        program.map_or("", |p| s.debug.arguments(p)),
     )
 }
 

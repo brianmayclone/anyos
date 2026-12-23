@@ -1644,5 +1644,7 @@
   "Change Value...|Copy Value|Add to Watch": "Wert ändere...|Wert kopiere|Überwache",
   "Change Value...|Copy Value|Remove": "Wert ändere...|Wert kopiere|Entferne",
   "Go to Source": "Zum Quälltext",
-  "Nothing is running": "Es lauft nüt"
+  "Nothing is running": "Es lauft nüt",
+  "Program and Arguments": "Programm und Argument",
+  "The path or the arguments are too long.": "Dr Pfad oder d Argument sind z lang."
 }

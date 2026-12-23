@@ -282,6 +282,11 @@ fn finished(message: &str, installed: bool) {
         s.chosen.clear();
         super::toolchain::refresh();
     }
+    if installed {
+        // The open project may be ready to build now.
+        crate::logic::commands::refresh_project_metadata();
+        crate::logic::commands::update_status();
+    }
     assist::restart();
     crate::app().status.set_analysis_status(message);
     refresh(message);

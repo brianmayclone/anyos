@@ -4,17 +4,16 @@ use anyos_std::i18n::t;
 use libanyui_client as ui;
 use ui::Widget;
 
-use crate::logic::debugging::Choice;
 
 pub fn show(
     root: &str,
     programs: Vec<String>,
-    old: Option<Choice>,
+    old: Option<String>,
     start: bool,
     accept: impl Fn(String, String) + 'static,
 ) {
     let tc = ui::theme::colors();
-    let win = ui::Window::new(t("Program to Debug"), -1, -1, 460, 236);
+    let win = ui::Window::new(t("Program and Arguments"), -1, -1, 460, 236);
     let id = win.id();
     let content = ui::View::new();
     content.set_dock(ui::DOCK_FILL);
@@ -36,8 +35,8 @@ pub fn show(
     let list = ui::DropDown::new(&names.join("|"));
     list.set_position(20, 40);
     list.set_size(420, 32);
-    let marked = old.as_ref().and_then(|c| programs.iter().position(|p| *p == c.program));
-    list.set_selected_index(marked.unwrap_or(0) as u32);
+    let marked = old.and_then(|old| programs.iter().position(|p| *p == old)).unwrap_or(0);
+    list.set_selected_index(marked as u32);
     content.add(&list);
 
     label(t("Arguments"), 88);
@@ -45,10 +44,17 @@ pub fn show(
     field.set_position(20, 110);
     field.set_size(420, 32);
     field.set_placeholder(t("None"));
-    if let Some(choice) = &old {
-        field.set_text(&choice.arguments);
+    if let Some(program) = programs.get(marked) {
+        field.set_text(crate::app().debug.arguments(program));
     }
     content.add(&field);
+    // Each program has its own arguments.
+    let (input, known) = (field.id(), programs.clone());
+    list.on_selection_changed(move |e| {
+        if let Some(program) = known.get(e.index as usize) {
+            ui::Control::from_id(input).set_text(crate::app().debug.arguments(program));
+        }
+    });
 
     let button = |text: &str, x, w, color| {
         let button = ui::Button::new(text);

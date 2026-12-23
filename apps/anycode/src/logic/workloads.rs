@@ -68,6 +68,7 @@ pub const ALL: &[Workload] = &[
 
 pub const C_TOOLS: usize = 0;
 pub const RUST_TOOLS: usize = 1;
+pub const NODE_TOOLS: usize = 2;
 /// Index of the tools for anyOS drivers.
 pub const DRIVERS: usize = 3;
 

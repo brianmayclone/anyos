@@ -114,6 +114,10 @@ pub struct Task {
     pub toolchain: ToolchainKind,
     /// Display label for the UI (e.g. "cargo run --bin myapp").
     pub display_label: String,
+    /// Has to succeed first.
+    pub before: Option<alloc::boxed::Box<Task>>,
+    /// What a run task starts, if it is a program of the project.
+    pub program: Option<String>,
 }
 
 impl Task {
@@ -145,6 +149,8 @@ impl Task {
             auto_detected: true,
             toolchain: ToolchainKind::from_command(command),
             display_label,
+            before: None,
+            program: None,
         }
     }
 
@@ -180,6 +186,7 @@ impl TaskManager {
 
     /// Detect tasks from the project and populate the list.
     pub fn detect_from_project(&mut self, project: &Project, config: &Config) {
+        let chosen = self.tasks.get(self.selected_run_task).map(|task| task.name.clone());
         self.tasks.clear();
         self.selected_run_task = 0;
         self.selected_build_task = 0;
@@ -188,6 +195,9 @@ impl TaskManager {
         if super::subsystem::managed(project) {
             self.hint = super::subsystem::detect(project, &mut self.tasks);
             self.normalize_selection();
+            if let Some(name) = chosen {
+                self.select_run_by_name(&name);
+            }
             return;
         }
         match project.project_type {

@@ -1,15 +1,17 @@
 //! Toolchain probes are read-only and use the same locations as launch.
 use super::{
     language_server::RUST,
-    project::{Project, ProjectType},
+    project::{BuildConfiguration, Project, ProjectType, TargetKind},
     tasks::{Task, TaskCategory},
+    workloads::{ALL, C_TOOLS, DRIVERS, NODE_TOOLS, RUST_TOOLS},
     workspace::*,
 };
 use crate::util::path;
-use alloc::{format, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec::Vec};
 
 pub const LOAD_DRIVER: &str = "Load driver";
 const UNLOAD_DRIVER: &str = "Unload driver";
+const MAX_PROGRAMS: usize = 16;
 
 fn file(p: &str) -> bool {
     path::exists(p) && !path::is_directory(p)
@@ -89,13 +91,14 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
     if linux_command(root, "cargo", "build").is_none() {
         return Some("LXE needs a short project path without spaces.");
     }
-    let mut add = |category, label: &str, program: &str, arguments: &str| {
+    let release = project.active_configuration == BuildConfiguration::Release;
+    let task = |category, label: &str, program: &str, arguments: &str| {
         let command = if program == "cargo" && own_rust() {
             cargo_command(root, RUST, arguments)
         } else {
             linux_command(root, program, arguments)
         };
-        if let Some(args) = command {
+        command.map(|args| {
             let mut task = Task::new(
                 &format!("{label} · LXE"),
                 category,
@@ -104,23 +107,69 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
                 root,
             );
             task.display_label = format!("LXE · {program} {arguments}");
-            tasks.push(task);
-        }
+            task
+        })
+    };
+    let mut add = |category, label: &str, program: &str, arguments: &str| {
+        tasks.extend(task(category, label, program, arguments));
     };
     let missing = match project.project_type {
         ProjectType::Cargo if rust() => {
-            add(Build, "Build", "cargo", "build");
-            add(Run, "Run", "cargo", "run");
-            add(Test, "Test", "cargo", "test");
+            let profile = if release { " --release" } else { "" };
+            add(Build, "Build", "cargo", &format!("build{profile}"));
+            for config in &project.run_configs {
+                let kind = match config.kind {
+                    TargetKind::Example => "example",
+                    TargetKind::Bench => "bench",
+                    TargetKind::Test => "test",
+                    _ => "bin",
+                };
+                let own = if config.profile == BuildConfiguration::Release { " --release" } else { "" };
+                let arguments = match config.args.trim() {
+                    "" => String::new(),
+                    text => format!(" -- {text}"),
+                };
+                add(Run, &config.name, "cargo", &format!("run{own} --{kind} {}{arguments}", config.target));
+            }
+            let programs: Vec<_> = project.cargo_targets.iter().filter(|t| t.kind == TargetKind::Binary).collect();
+            let folder = path::join(root, if release { "target/release" } else { "target/debug" });
+            for target in &programs {
+                let (label, choice) = match programs.len() {
+                    1 => ("Run", String::new()),
+                    _ => (target.name.as_str(), format!(" --bin {}", target.name)),
+                };
+                let mut run = task(Run, label, "cargo", &format!("run{profile}{choice}"));
+                if let Some(run) = &mut run {
+                    run.program = Some(path::join(&folder, &target.name));
+                }
+                tasks.extend(run);
+            }
+            if programs.is_empty() {
+                tasks.extend(task(Run, "Run", "cargo", &format!("run{profile}")));
+            }
+            let mut add = |category, label: &str, program: &str, arguments: &str| {
+                tasks.extend(task(category, label, program, arguments));
+            };
+            add(Test, "Test", "cargo", &format!("test{profile}"));
             add(Check, "Check", "cargo", "check");
             None
         }
         ProjectType::Cargo => Some("Rust is missing. Choose Build > Install Tools."),
         ProjectType::CMake if linux("cmake") && linux("make") => {
-            if !file(&path::join(root, "build/CMakeCache.txt")) {
-                add(Build, "Configure", "cmake", "-S . -B build");
+            let kind = if release { "Release" } else { "Debug" };
+            let mut build = task(Build, "Build", "cmake", "--build build");
+            if let Some(build) = &mut build {
+                let cache = anyos_std::fs::read_to_string(&path::join(root, "build/CMakeCache.txt"));
+                let ready = cache.is_ok_and(|c| {
+                    c.lines().any(|l| l.strip_prefix("CMAKE_BUILD_TYPE:").and_then(|l| l.split_once('=')).is_some_and(|l| l.1 == kind))
+                });
+                if !ready {
+                    let setup = format!("-S . -B build -DCMAKE_BUILD_TYPE={kind}");
+                    build.before = task(Build, "Configure", "cmake", &setup).map(Box::new);
+                }
             }
-            add(Build, "Build", "cmake", "--build build");
+            tasks.extend(build);
+            built_programs(project, tasks, &task);
             None
         }
         ProjectType::CMake => Some("CMake is missing. Choose Build > Install Tools."),
@@ -150,6 +199,8 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
                 .any(|target| target.name == "run")
             {
                 add(Run, "Run", "make", "run");
+            } else {
+                built_programs(project, tasks, &task);
             }
             None
         }
@@ -183,9 +234,13 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
                         Build,
                         "Build",
                         compiler,
-                        &format!("{file_name} -o anycode-app"),
+                        &format!("{file_name} {} -Wall -o anycode-app", if release { "-O2" } else { "-g -O0" }),
                     );
-                    add(Run, "Run", "env", "./anycode-app");
+                    let mut run = task(Run, "Run", "env", "./anycode-app");
+                    if let Some(run) = &mut run {
+                        run.program = Some(path::join(root, "anycode-app"));
+                    }
+                    tasks.extend(run);
                     break;
                 }
             }
@@ -197,6 +252,41 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
     } else {
         None
     }
+}
+
+/// One way to run each program that the build has made.
+fn built_programs(
+    project: &Project,
+    tasks: &mut Vec<Task>,
+    task: &dyn Fn(TaskCategory, &str, &str, &str) -> Option<Task>,
+) {
+    for program in super::debugger::programs(project).iter().take(MAX_PROGRAMS) {
+        let Some(name) = program.strip_prefix(project.root.as_str()) else { continue };
+        if !name.contains(' ') {
+            let mut run = task(TaskCategory::Run, path::basename(program), "env", &format!(".{name}"));
+            if let Some(run) = &mut run {
+                run.program = Some(program.clone());
+            }
+            tasks.extend(run);
+        }
+    }
+}
+
+/// The workload without which this project cannot be built.
+pub fn missing_for(project: &Project) -> Option<usize> {
+    if !managed(project) || project.dotnet.is_some() {
+        return None;
+    }
+    let has = |name: &str| path::exists(&path::join(&project.root, name));
+    let index = match project.project_type {
+        _ if project.driver.is_some() => DRIVERS,
+        ProjectType::Cargo => RUST_TOOLS,
+        ProjectType::NodeJS => NODE_TOOLS,
+        ProjectType::CMake | ProjectType::Make => C_TOOLS,
+        _ if has("main.c") || has("main.cpp") => C_TOOLS,
+        _ => return None,
+    };
+    (!ALL[index].installed()).then_some(index)
 }
 
 pub fn libc_dev() -> bool {

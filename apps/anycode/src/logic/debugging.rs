@@ -14,13 +14,8 @@ const TICK: u32 = 40;
 /// Data of one stop is shown together, unless an answer takes this many ticks.
 const PATIENCE: u32 = 12;
 
-/// What to debug in a project.
-#[derive(Clone)]
-pub struct Choice {
-    pub root: String,
-    pub program: String,
-    pub arguments: String,
-}
+/// How many entries of each kind are kept for the next start of anyCode.
+const REMEMBERED: usize = 60;
 
 #[derive(Default)]
 pub struct Debugging {
@@ -29,7 +24,8 @@ pub struct Debugging {
     pub session: Option<Debugger>,
     /// Why the program stands still.
     pub reason: String,
-    choices: Vec<Choice>,
+    /// Programs and the arguments they get, the last one at the end.
+    arguments: Vec<(String, String)>,
     /// Start when the build is done. True stops at the first line.
     after_build: Option<bool>,
     timer: u32,
@@ -62,8 +58,8 @@ impl Debugging {
         }
     }
 
-    pub fn choice(&self, root: &str) -> Option<&Choice> {
-        self.choices.iter().find(|c| c.root == root)
+    pub fn arguments(&self, program: &str) -> &str {
+        self.arguments.iter().find(|a| a.0 == program).map_or("", |a| a.1.as_str())
     }
 }
 
@@ -73,6 +69,50 @@ fn status(text: &str) {
 
 fn note(text: &str) {
     app().output.append_debug_line(text);
+}
+
+// ── Next start of anyCode ──────────────────────────────────────
+
+/// Loads what belongs to the open project.
+pub fn restore() {
+    let s = app();
+    s.debug.breakpoints = s.config.breakpoints.iter().filter(|text| in_project(text)).filter_map(|text| {
+        let mut parts = text.splitn(4, '\t');
+        Some(Breakpoint {
+            file_path: String::from(parts.next()?),
+            line: parts.next()?.parse().ok()?,
+            enabled: parts.next()? == "1",
+            condition: String::from(parts.next()?),
+        })
+    }).collect();
+    s.debug.arguments = s.config.run_arguments.iter()
+        .filter_map(|text| text.split_once('\t'))
+        .map(|(program, arguments)| (String::from(program), String::from(arguments)))
+        .collect();
+    refresh();
+}
+
+fn in_project(file: &str) -> bool {
+    app().current_project.as_ref().is_none_or(|p| {
+        file.strip_prefix(p.root.as_str()).is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
+fn remember() {
+    let s = app();
+    let own = s.debug.breakpoints.iter().map(|b| {
+        format!("{}\t{}\t{}\t{}", b.file_path, b.line, u32::from(b.enabled), b.condition)
+    });
+    // The oldest ones of other projects go first.
+    let mut all: Vec<String> = s.config.breakpoints.iter().filter(|b| !in_project(b)).cloned().chain(own).collect();
+    all.drain(..all.len().saturating_sub(REMEMBERED));
+    s.config.breakpoints = all;
+    let programs = &s.debug.arguments;
+    s.config.run_arguments = programs[programs.len().saturating_sub(REMEMBERED)..]
+        .iter()
+        .map(|a| format!("{}\t{}", a.0, a.1))
+        .collect();
+    s.config.save_workspace();
 }
 
 // ── Start and end ──────────────────────────────────────────────
@@ -92,6 +132,9 @@ pub fn start(stop_at_main: bool) {
     };
     if !debugger::supports(project) {
         status(t("Debugging is not available for this project yet"));
+        return;
+    }
+    if commands::offer_missing_tools() {
         return;
     }
     if !debugger::available() {
@@ -128,22 +171,15 @@ fn launch(stop_at_main: bool) {
     let s = app();
     let Some(project) = s.current_project.as_ref() else { return };
     let programs = debugger::programs(project);
-    let chosen = s.debug.choice(&project.root).filter(|c| programs.contains(&c.program));
-    match (chosen.cloned(), programs.len()) {
-        (Some(choice), _) => run(&choice, stop_at_main),
+    let selected = s.task_mgr.selected_run().and_then(|task| task.program.clone());
+    match (selected.filter(|p| programs.contains(p)), programs.len()) {
+        (Some(program), _) => run(&program, stop_at_main),
         (None, 0) => {
             status(t("No program found to debug"));
-            note(t("The build made no Linux program in this project."));
             s.output.show_debug_console();
+            note(t("The build made no Linux program in this project."));
         }
-        (None, 1) => {
-            let choice = Choice {
-                root: project.root.clone(),
-                program: programs[0].clone(),
-                arguments: String::new(),
-            };
-            run(&choice, stop_at_main);
-        }
+        (None, 1) => run(&programs[0], stop_at_main),
         _ => choose_target(Some(stop_at_main)),
     }
 }
@@ -160,28 +196,35 @@ pub fn choose_target(start: Option<bool>) {
         status(t("Build the project first"));
         return;
     }
-    let old = s.debug.choice(&project.root).cloned();
-    let root = project.root.clone();
-    debug_target_dialog::show(&root.clone(), programs, old, start.is_some(), move |program, arguments| {
-        let choice = Choice { root: root.clone(), program, arguments };
-        let choices = &mut app().debug.choices;
-        choices.retain(|c| c.root != choice.root);
-        choices.push(choice.clone());
+    let old = s.task_mgr.selected_run().and_then(|task| task.program.clone());
+    debug_target_dialog::show(&project.root, programs, old, start.is_some(), move |program, arguments| {
+        let s = app();
+        let task = s.task_mgr.tasks.iter().position(|t| t.program.as_ref() == Some(&program));
+        if let Some(task) = task {
+            s.task_mgr.selected_run_task = task;
+            commands::refresh_run_config_selector();
+        }
+        s.debug.arguments.retain(|a| a.0 != program);
+        if !arguments.trim().is_empty() {
+            s.debug.arguments.push((program.clone(), arguments));
+        }
+        remember();
         if let Some(stop_at_main) = start {
-            run(&choice, stop_at_main);
+            run(&program, stop_at_main);
         }
     });
 }
 
-fn run(choice: &Choice, stop_at_main: bool) {
+fn run(program: &str, stop_at_main: bool) {
     let s = app();
     if s.build_process.is_some() || s.debug.active() {
         return;
     }
+    let Some(project) = s.current_project.as_ref() else { return };
     let target = Target::Launch {
-        program: &choice.program,
-        arguments: &choice.arguments,
-        folder: &choice.root,
+        program,
+        arguments: s.debug.arguments(program),
+        folder: &project.root,
         stop_at_main,
     };
     let Some((session, arguments)) = Debugger::start(target, &s.debug.breakpoints) else {
@@ -456,6 +499,7 @@ fn breakpoints_changed() {
     if let Some(session) = &mut s.debug.session {
         session.gdb.set_breakpoints(&s.debug.breakpoints);
     }
+    remember();
     refresh();
 }
 

@@ -5,7 +5,7 @@ use anyos_std::process;
 use super::gdb::{Breakpoint, Event, Gdb};
 use super::language_server::RUST;
 use super::linux_tool::LinuxTool;
-use super::project::{Project, ProjectType};
+use super::project::{BuildConfiguration, Project, ProjectType};
 use super::workspace;
 use crate::util::path;
 
@@ -41,7 +41,8 @@ pub fn supports(project: &Project) -> bool {
 pub fn programs(project: &Project) -> Vec<String> {
     let root = project.root.as_str();
     let folders: &[(&str, u32)] = match project.project_type {
-        ProjectType::Cargo => &[("target/debug", 0), ("target/release", 0)],
+        ProjectType::Cargo if project.active_configuration == BuildConfiguration::Release => &[("target/release", 0)],
+        ProjectType::Cargo => &[("target/debug", 0)],
         ProjectType::CMake => &[("build", 5)],
         _ => &[("", 0), ("build", 3), ("bin", 2), ("out", 2)],
     };
@@ -52,7 +53,7 @@ pub fn programs(project: &Project) -> Vec<String> {
     }
     found.sort_by_key(|p: &String| {
         let name = path::basename(p);
-        (name != path::basename(root) && name != "anycode-app", p.clone())
+        (name != project.name && name != path::basename(root) && name != "anycode-app", p.clone())
     });
     found
 }

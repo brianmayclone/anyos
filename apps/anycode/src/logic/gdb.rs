@@ -947,7 +947,9 @@ impl Gdb {
                 for variable in answer.list("variables") {
                     // Inner variables hide outer ones of the same name.
                     let name = variable.string("name");
-                    if !names.contains(&name) {
+                    // The compiler makes these for a loop over a range.
+                    let made = ["__for_range", "__for_begin", "__for_end"].contains(&name.as_str());
+                    if !made && !names.contains(&name) {
                         names.push(name);
                     }
                 }
