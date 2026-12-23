@@ -255,6 +255,27 @@ pub fn unlink(path: &str) -> u32 {
     sys_err(syscall1(SYS_UNLINK, buf.as_ptr() as u64))
 }
 
+/// Deletes a file, or a folder with everything in it. Links are deleted, not
+/// followed. Goes on after an error and returns false if something is left.
+pub fn remove_tree(path: &str) -> bool {
+    // Longer paths are cut off and would name something else.
+    let mut stat = [0u32; 7];
+    if path.len() > 255 || lstat(path, &mut stat) != 0 {
+        return false;
+    }
+    if stat[0] == 1 && stat[2] & 1 == 0 {
+        let Ok(entries) = read_dir(path) else {
+            return false;
+        };
+        for entry in entries {
+            if entry.name != "." && entry.name != ".." {
+                remove_tree(&alloc::format!("{}/{}", path.trim_end_matches('/'), entry.name));
+            }
+        }
+    }
+    unlink(path) == 0
+}
+
 /// Rename (move) a file or directory. Returns 0 on success, u32::MAX on error.
 pub fn rename(old_path: &str, new_path: &str) -> u32 {
     let mut old_buf = [0u8; 257];

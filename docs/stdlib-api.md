@@ -371,6 +371,7 @@ Combine with `|`: `fs::open("file.txt", fs::O_WRITE | fs::O_CREATE | fs::O_TRUNC
 | `ftruncate` | `fn ftruncate(fd: u32, length: u32) -> u32` | Resize an open file to `length` bytes. 0 on success. |
 | `mkdir` | `fn mkdir(path: &str) -> u32` | Create directory. 0 on success. |
 | `unlink` | `fn unlink(path: &str) -> u32` | Delete file. 0 on success. |
+| `remove_tree` | `fn remove_tree(path: &str) -> bool` | Delete a file or a folder with its content. Does not follow links. False if something is left. |
 | `truncate` | `fn truncate(path: &str) -> u32` | Truncate file to zero. 0 on success. |
 | `getcwd` | `fn getcwd(buf: &mut [u8]) -> u32` | Get current working directory. |
 | `chdir` | `fn chdir(path: &str) -> u32` | Change working directory. 0 on success. |

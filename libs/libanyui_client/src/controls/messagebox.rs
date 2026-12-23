@@ -1,4 +1,7 @@
-use crate::lib;
+use crate::{
+    dpi, lib, theme, Button, Icon, Label, Widget, Window, KEY_ESCAPE, WIN_FLAG_ALWAYS_ON_TOP,
+    WIN_FLAG_NOT_RESIZABLE, WIN_FLAG_NO_MAXIMIZE, WIN_FLAG_NO_MINIMIZE,
+};
 
 /// Message box type — determines the icon and accent color.
 #[derive(Clone, Copy)]
@@ -30,5 +33,72 @@ impl MessageBox {
             btn.as_ptr(),
             btn.len() as u32,
         );
+    }
+
+    /// Ask before something is deleted. Returns at once; `on_accept` runs only
+    /// if the user clicks `action`. Cancel, Escape and closing the window
+    /// leave everything as it is.
+    ///
+    /// * `question` - one line, for example `Move "a.txt" to Trash?`
+    /// * `detail` - a second line in a quieter color, may be empty
+    /// * `action` - names what happens, for example `Move to Trash`
+    pub fn confirm(question: &str, detail: &str, action: &str, on_accept: impl FnOnce() + 'static) {
+        const W: u32 = 420;
+        const H: u32 = 144;
+        let tc = theme::colors();
+        let win = Window::new_with_flags(
+            action,
+            -1,
+            -1,
+            W,
+            H,
+            WIN_FLAG_NOT_RESIZABLE | WIN_FLAG_NO_MINIMIZE | WIN_FLAG_NO_MAXIMIZE | WIN_FLAG_ALWAYS_ON_TOP,
+        );
+        win.set_color(tc.window_bg);
+
+        let size = dpi::scale_size(32, theme::get_scale_factor());
+        if let Some(icon) = Icon::load_scaled(anyos_std::icons::WARNING_ICON, size) {
+            let icon = icon.into_image_view(32, 32);
+            icon.set_position(20, 22);
+            win.add(&icon);
+        }
+        let line = |text: &str, y: i32, color: u32, font_size: u32| {
+            let label = Label::new(text);
+            label.set_position(66, y);
+            label.set_size(W - 86, 20);
+            label.set_font_size(font_size);
+            label.set_text_color(color);
+            win.add(&label);
+        };
+        line(question, if detail.is_empty() { 28 } else { 20 }, tc.text, 14);
+        if !detail.is_empty() {
+            line(detail, 44, tc.text_secondary, 12);
+        }
+
+        let accept = Button::new(action);
+        let width = (crate::measure_text(action, 0, 13).0 + 32).max(100);
+        accept.set_size(width, 30);
+        accept.set_position((W - 20 - width) as i32, H as i32 - 50);
+        accept.set_color(tc.destructive);
+        let mut on_accept = Some(on_accept);
+        accept.on_click(move |_| {
+            win.destroy();
+            if let Some(run) = on_accept.take() {
+                run();
+            }
+        });
+
+        let cancel = Button::new(anyos_std::i18n::t("Cancel"));
+        cancel.set_size(100, 30);
+        cancel.set_position((W - 30 - width - 100) as i32, H as i32 - 50);
+        cancel.on_click(move |_| win.destroy());
+        win.add(&cancel);
+        win.add(&accept);
+
+        win.on_key_down(move |key| {
+            if key.keycode == KEY_ESCAPE {
+                win.destroy();
+            }
+        });
     }
 }
