@@ -5017,6 +5017,7 @@ fn poll_session(sess: &mut Session, focused: bool, now: u32) {
         if pipe_id != 0 {
             ipc::pipe_close(pipe_id);
         }
+        let unread = unread_input(stdin_pipe_id);
         if stdin_pipe_id != 0 {
             ipc::pipe_close(stdin_pipe_id);
         }
@@ -5046,15 +5047,48 @@ fn poll_session(sess: &mut Session, focused: bool, now: u32) {
                 sess.show_prompt();
             }
             sess.dirty = true;
+            type_ahead(sess, &unread);
             return;
         }
 
         sess.show_prompt();
         sess.dirty = true;
+        type_ahead(sess, &unread);
 
         // Notify when command finishes (only when window is in background)
         if !focused {
             anyui::show_notification("Terminal", anyos_std::i18n::t("Command finished"), None, 3000);
+        }
+    }
+}
+
+/// What was typed while a program ran, or just as it ended, and what it did
+/// not read. The next command line gets it, as from the input queue of a tty.
+fn unread_input(pipe: u32) -> Vec<u8> {
+    let mut input = Vec::new();
+    let mut bytes = [0u8; 256];
+    while pipe != 0 && input.len() < 4096 {
+        let n = ipc::pipe_read(pipe, &mut bytes);
+        if n == 0 || n == u32::MAX {
+            break;
+        }
+        input.extend_from_slice(&bytes[..n as usize]);
+    }
+    input
+}
+
+fn type_ahead(sess: &mut Session, input: &[u8]) {
+    let Ok(text) = core::str::from_utf8(input) else { return };
+    for c in text.chars() {
+        let key = match c {
+            '\n' => KEY_ENTER,
+            '\x7f' => KEY_BACKSPACE,
+            // Cursor keys and mouse reports were meant for the program.
+            c if c.is_control() => return,
+            _ => 0,
+        };
+        if !handle_session_key(sess, key, if key == 0 { c as u32 } else { 0 }, 0) {
+            return;
         }
     }
 }
