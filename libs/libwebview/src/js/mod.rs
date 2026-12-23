@@ -4525,7 +4525,7 @@ impl JsRuntime {
         // callback. Ignore an obsolete completion after a source change.
         let mut fired = 0usize;
         // A burst of completed HTTP requests must leave time for timers and images.
-        let extra = if max_callbacks > 2 { extra_http.min(6) } else { 0 };
+        let extra = if max_callbacks > 2 { extra_http } else { 0 };
         let burst_limit = max_callbacks.saturating_add(extra);
         let start = if extra > 0 { anyos_std::sys::uptime_ms() } else { 0 };
         if let Some(queue) = self.xhr_queue().filter(|queue| queue.pending()).cloned() {

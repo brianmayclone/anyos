@@ -370,6 +370,7 @@ fn preflight(
         headers.push(("access-control-request-headers".into(), names.clone()));
     }
     let Some(answer) = load(&ScriptRequest {
+        allow_cache: false,
         method: "OPTIONS".into(),
         url: request.url.clone(),
         headers,
@@ -573,6 +574,7 @@ pub(super) fn prepare_request(vm: &mut Vm, options: RequestOptions<'_>) -> Optio
         url,
         headers,
         cross_origin,
+        allow_cache: options.allow_cache,
         destination: options.destination,
         no_cors,
     };

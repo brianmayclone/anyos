@@ -251,7 +251,9 @@ impl JsExecutionState {
     /// Process up to six additional HTTP, image or overdue timer tasks on a detached
     /// worker before handing the document back to layout.
     pub fn run_worker_tasks(&mut self, delta_ms: u64, callback_budget: usize) -> usize {
-        self.runtime.tick_with_http_burst(&self.dom, delta_ms, callback_budget, 6)
+        // Each turn ends with a layout. Icons arrive by the dozen, so
+        // take what the time limit of the burst allows.
+        self.runtime.tick_with_http_burst(&self.dom, delta_ms, callback_budget, 32)
     }
 
     pub fn has_pending_js_work(&self) -> bool {

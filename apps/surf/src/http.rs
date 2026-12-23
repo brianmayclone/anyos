@@ -215,8 +215,12 @@ static mut GLOBAL_CONN_POOL: Option<Vec<PoolEntry>> = None;
 static mut GLOBAL_DNS_CACHE: Option<Vec<DnsCacheEntry>> = None;
 // Protected by GLOBAL_POOL_LOCK. Only reference-counted text is cloned
 // under the lock. Header parsing, clocks and text copies run outside.
-static mut CLASSIC_CACHE: script_cache::Cache = script_cache::Cache::new();
-static mut SCRIPT_CACHE: script_cache::Cache = script_cache::Cache::new();
+static mut CLASSIC_CACHE: script_cache::Cache =
+    script_cache::Cache::new(script_cache::CLASSIC_ENTRIES, script_cache::CLASSIC_BYTES);
+static mut SCRIPT_CACHE: script_cache::Cache =
+    script_cache::Cache::new(script_cache::MAX_ENTRIES, script_cache::MAX_BYTES);
+static mut FETCH_CACHE: script_cache::Cache =
+    script_cache::Cache::new(script_cache::MAX_ENTRIES, script_cache::MAX_BYTES);
 
 /// Maximum number of cached DNS entries.
 const MAX_DNS_CACHE: usize = 64;
@@ -808,6 +812,7 @@ fn invalidate_script(key: &str) {
     unsafe {
         SCRIPT_CACHE.invalidate(key);
         CLASSIC_CACHE.invalidate(key);
+        FETCH_CACHE.invalidate(key);
     }
     release_global_pool();
 }
@@ -893,12 +898,16 @@ fn script_load(
     let origin = request.origin.as_deref().unwrap_or(if request.cross_origin { script_cache::NO_CORS } else { "" });
     let key = script_key(&url);
     let mut epoch = 0;
-    if classic {
+    // No cookies went out with it, so everyone gets the same answer.
+    let fetched = request.allow_cache && request.destination == Destination::Page
+        && request.method == "GET" && request.cross_origin && request.headers.is_empty();
+    let cache = if fetched { core::ptr::addr_of_mut!(FETCH_CACHE) } else { core::ptr::addr_of_mut!(CLASSIC_CACHE) };
+    if classic || fetched {
         let now = crate::net_worker::current_unix_secs();
         let now_ms = anyos_std::sys::uptime_ms();
         acquire_global_pool();
-        epoch = unsafe { CLASSIC_CACHE.epoch() };
-        let hit = unsafe { CLASSIC_CACHE.get_classic(&key, origin, now, now_ms) };
+        epoch = unsafe { (*cache).epoch() };
+        let hit = unsafe { (*cache).get_classic(&key, origin, now, now_ms) };
         release_global_pool();
         if let Some((text, headers)) = hit {
             return Some(script_response(200, &headers, text.as_bytes().to_vec()));
@@ -921,17 +930,18 @@ fn script_load(
     if !matches!(request.method.as_str(), "GET" | "HEAD" | "OPTIONS") && (200..400).contains(&response.status) {
         invalidate_script(&key);
     }
-    if classic && response.status == 200 {
+    if (classic || fetched) && response.status == 200 {
         let now_ms = anyos_std::sys::uptime_ms();
         if let Some(entry) = response.timing.cacheable_bytes.and_then(|size| {
-            script_cache::Entry::classic(
+            let make = if fetched { script_cache::Entry::fetched } else { script_cache::Entry::classic };
+            make(
                 &key, origin, &response.body, &response.headers, size,
                 crate::net_worker::current_unix_secs(), now_ms,
                 now_ms.wrapping_sub(response.timing.start_ms),
             )
         }) {
             acquire_global_pool();
-            unsafe { CLASSIC_CACHE.put_if_current(epoch, entry) };
+            unsafe { (*cache).put_if_current(epoch, entry) };
             release_global_pool();
         }
     }

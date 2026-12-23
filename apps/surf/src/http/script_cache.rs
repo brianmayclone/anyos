@@ -4,15 +4,15 @@
 extern crate alloc;
 use alloc::{boxed::Box, sync::Arc, vec::Vec};
 
-const MAX_ENTRIES: usize = 64;
-const MAX_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const MAX_ENTRIES: usize = 512;
+pub(super) const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_BODY: usize = 1024 * 1024;
 const MAX_KEY: usize = 4096;
 const MAX_SECS: u32 = 300;
 // A news page loads several hundred script files. They have to survive the
 // next page view, or every module of the graph costs a round trip again.
-const CLASSIC_ENTRIES: usize = 1024;
-const CLASSIC_BYTES: usize = 64 * 1024 * 1024;
+pub(super) const CLASSIC_ENTRIES: usize = 1024;
+pub(super) const CLASSIC_BYTES: usize = 64 * 1024 * 1024;
 // The main script of YouTube alone has ten megabytes.
 const CLASSIC_BODY: usize = 16 * 1024 * 1024;
 const CLASSIC_SECS: u32 = 24 * 60 * 60;
@@ -80,6 +80,7 @@ impl Entry {
         {
             return None;
         }
+        let entry = Self::with_headers(key, origin, body, headers, wire_len, now, now_ms, request_ms)?;
         let mut mime = None;
         let mut allow_origin = None;
         for (name, value) in headers.lines().filter_map(|line| line.split_once(':')) {
@@ -101,6 +102,27 @@ impl Entry {
         {
             return None;
         }
+        Some(entry)
+    }
+
+    /// What a script fetches from elsewhere without cookies, say icons. The
+    /// engine checks CORS on each use. Only text is kept.
+    pub(super) fn fetched(
+        key: &str, origin: &str, body: &[u8], headers: &str, wire_len: usize,
+        now: u32, now_ms: u32, request_ms: u32,
+    ) -> Option<Self> {
+        if key.len() > MAX_KEY || origin.len() > MAX_KEY || headers.len() > 32768
+            || body.is_empty() || body.len() > MAX_BODY || wire_len > MAX_BODY
+        {
+            return None;
+        }
+        Self::with_headers(key, origin, body, headers, wire_len, now, now_ms, request_ms)
+    }
+
+    fn with_headers(
+        key: &str, origin: &str, body: &[u8], headers: &str, wire_len: usize,
+        now: u32, now_ms: u32, request_ms: u32,
+    ) -> Option<Self> {
         Some(Self {
             key: key.into(),
             text: core::str::from_utf8(body).ok()?.into(),
@@ -129,16 +151,20 @@ pub(super) struct Cache {
     /// Requests from before this epoch may have missed an invalidation.
     known_since: u64,
     bytes: usize,
+    max_entries: usize,
+    max_bytes: usize,
 }
 
 impl Cache {
-    pub(super) const fn new() -> Self {
+    pub(super) const fn new(max_entries: usize, max_bytes: usize) -> Self {
         Self {
             entries: Vec::new(),
             epoch: 0,
             changed: Vec::new(),
             known_since: 0,
             bytes: 0,
+            max_entries,
+            max_bytes,
         }
     }
 
@@ -209,12 +235,9 @@ impl Cache {
 
     pub(super) fn put(&mut self, entry: Entry) {
         self.remove_key(&entry.key);
-        let (limit, bytes) = if entry.classic.is_some() {
-            (CLASSIC_ENTRIES, CLASSIC_BYTES)
-        } else {
-            (MAX_ENTRIES, MAX_BYTES)
-        };
-        while self.entries.len() >= limit || self.bytes + entry.bytes() > bytes {
+        while !self.entries.is_empty()
+            && (self.entries.len() >= self.max_entries || self.bytes + entry.bytes() > self.max_bytes)
+        {
             self.remove(0);
         }
         self.bytes += entry.bytes();

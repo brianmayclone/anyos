@@ -1,7 +1,14 @@
 //! rustc --edition 2021 --test tests/browser/script_cache.rs -o /tmp/script-cache && /tmp/script-cache
 #[path = "../../apps/surf/src/http/script_cache.rs"]
 mod script_cache;
-use script_cache::{Cache, Entry};
+use script_cache::{Entry, CLASSIC_BYTES, CLASSIC_ENTRIES, MAX_BYTES, MAX_ENTRIES};
+
+struct Cache;
+impl Cache {
+    #[allow(clippy::new_ret_no_self)]
+    fn new() -> script_cache::Cache { script_cache::Cache::new(MAX_ENTRIES, MAX_BYTES) }
+    fn classic() -> script_cache::Cache { script_cache::Cache::new(CLASSIC_ENTRIES, CLASSIC_BYTES) }
+}
 
 const NOW: u32 = 1_797_415_200;
 const DATE: &str = "Wed, 16 Dec 2026 10:00:00 GMT";
@@ -79,14 +86,14 @@ fn reject_forbidden_ambiguous_partial_and_unvalidated_responses() {
 #[test]
 fn count_byte_limits_and_invalidation() {
     let mut c = Cache::new();
-    for n in 0..65 {
+    for n in 0..=MAX_ENTRIES {
         c.put(entry(&n.to_string(), "small", "").unwrap());
     }
     assert!(c.get("0", NOW, 1000).is_none());
     assert!(c.get("1", NOW, 1000).is_some());
     let body = "x".repeat(1024 * 1024);
     assert!(entry("oversized", &(body.clone() + "y"), "").is_none());
-    for key in ["a", "b", "c", "d"] {
+    for key in ["a", "b", "c", "d", "e", "f", "g", "h"] {
         c.put(entry(key, &body, "").unwrap());
     }
     assert!(c.get("a", NOW, 1000).is_none());
@@ -154,14 +161,14 @@ fn large_scripts_from_elsewhere_survive_unrelated_changes() {
     let entry = |origin: &str| Entry::classic(url, origin, &body, &headers, 21, NOW, 1000, 40);
     // Without a CORS permission the page may run the script, not read it.
     assert!(entry("https://example.test").is_none());
-    let mut c = Cache::new();
+    let mut c = Cache::classic();
     let miss = c.epoch();
     c.invalidate("https://example.test/log");
     c.put_if_current(miss, entry("no-cors").unwrap());
     assert!(c.get_classic(url, "https://example.test", NOW, 1000).is_none());
     assert!(c.get_classic(url, "no-cors", NOW, 1000).is_some());
     // An address that is no longer remembered counts as changed.
-    let mut c = Cache::new();
+    let mut c = Cache::classic();
     let miss = c.epoch();
     c.invalidate(url);
     for n in 0..64 {
@@ -171,4 +178,19 @@ fn large_scripts_from_elsewhere_survive_unrelated_changes() {
     assert!(c.get_classic(url, "no-cors", NOW, 1000).is_none());
     c.put_if_current(c.epoch(), entry("no-cors").unwrap());
     assert!(c.get_classic(url, "no-cors", NOW, 1000).is_some());
+}
+
+#[test]
+fn fetched_icons_are_kept_for_the_origin_that_asked() {
+    let url = "https://fonts.test/icon.svg";
+    let headers = format!("HTTP/1.1 200 OK\r\nDate: {DATE}\r\nContent-Type: image/svg+xml\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: public, max-age=60\r\nContent-Length: 21\r\n");
+    let entry = |body: &[u8], headers: &str| Entry::fetched(url, "https://example.test", body, headers, 21, NOW, 1000, 40);
+    let mut c = Cache::new();
+    c.put(entry(b"<svg/>", &headers).unwrap());
+    assert_eq!(c.get_classic(url, "https://example.test", NOW, 1000).unwrap().0.as_ref(), "<svg/>");
+    assert!(c.get_classic(url, "https://other.test", NOW, 1000).is_none());
+    assert!(entry(&[0xff, 0xfe], &headers).is_none());
+    assert!(entry(b"{}", &headers.replace("public, max-age=60", "no-store")).is_none());
+    assert!(entry(b"{}", &headers.replace("Cache-Control: public, max-age=60\r\n", "")).is_none());
+    assert!(entry(b"{}", &format!("{headers}Vary: Cookie\r\n")).is_none());
 }

@@ -23,6 +23,8 @@ pub struct ScriptRequest {
     pub first_party: Option<alloc::sync::Arc<dyn FirstPartyCookies>>,
     pub cross_origin: bool,
     pub no_cors: bool,
+    /// The page asked for nothing special, so a fresh copy will do.
+    pub allow_cache: bool,
     /// Set by the engine only, never by author-supplied request headers.
     pub destination: Destination,
 }
