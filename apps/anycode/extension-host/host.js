@@ -16,6 +16,8 @@ const t = require('./types.js');
 const glob = require('./glob.js');
 const { Connection } = require('./protocol.js');
 const { create, icons } = require('./api.js');
+const { Backups } = require('./backups.js');
+const { Compare } = require('./compare.js');
 const { TextDocument, TextEditor, Languages, plain, readText } = require('./documents.js');
 const languages = require('./languages.js');
 const { Settings, parse } = require('./settings.js');
@@ -45,6 +47,7 @@ class Host {
     this.languages = new Languages();
     this.documents = new Map();
     this.contents = new Map();
+    this.files = new Map();
     this.watchers = new Set();
     this.commands = new Map();
     this.missed = new Set();
@@ -57,11 +60,13 @@ class Host {
     this.providers = new Providers(this);
     this.colors = new Colors(this);
     this.debug = new Debug(this);
+    this.compare = new Compare(this);
     this.views = new Views(this);
     this.terminals = new Terminals(this);
     this.tests = new Tests(this);
     this.webviews = new WebViews(this);
     this.editors = new Editors(this);
+    this.backups = new Backups(this);
     this.settings = new Settings(path.join(home, 'settings.json'), null);
     this.extensions = [];
     this.serve();
@@ -301,6 +306,11 @@ class Host {
     return new t.Disposable(() => this.commands.delete(name));
   }
 
+  /** Runs something nobody waits for. */
+  report(work) {
+    return this.editors.report(Promise.resolve(work));
+  }
+
   async execute(name, ...args) {
     if (!this.commands.has(name)) await this.activate(`onCommand:${name}`);
     const run = this.commands.get(name);
@@ -383,8 +393,10 @@ class Host {
       text = await readText(uri);
     } else {
       const provider = this.contents.get(uri.scheme);
-      if (!provider) throw new Error(`cannot open ${uri}`);
-      text = (await provider.provideTextDocumentContent(uri, new t.CancellationTokenSource().token)) ?? '';
+      const files = this.files.get(uri.scheme)?.provider;
+      if (files) text = Buffer.from(await files.readFile(uri)).toString('utf8').replace(/^\ufeff/, '');
+      else if (provider) text = (await provider.provideTextDocumentContent(uri, new t.CancellationTokenSource().token)) ?? '';
+      else throw new Error(`cannot open ${uri}`);
     }
     return new TextDocument(this, uri, this.languages.of(uri, text), 1, text);
   }
@@ -471,6 +483,7 @@ class Host {
 
   fileEvent(kind, uri) {
     if (kind === 'changed') this.editors.reread(uri);
+    this.compare.touched(uri);
     for (const { pattern, emitters, off } of this.watchers) {
       if (!off[kind] && glob.matches(pattern, uri.fsPath)) emitters[kind].fire(uri);
     }
@@ -521,7 +534,7 @@ class Host {
     const before = this.editor;
     if (before?.document !== document) {
       this.editor = document ? new TextEditor(this, document) : undefined;
-      this.events.visible.fire(this.editor ? [this.editor] : []);
+      this.seen();
       this.events.editor.fire(this.editor);
       this.debug.tellChoices();
     }
@@ -532,6 +545,15 @@ class Host {
       this.editor.place = [place];
       this.events.selection.fire({ textEditor: this.editor, selections: [place], kind: 1 });
     }
+  }
+
+  /** Texts that can be seen, also those in comparisons. */
+  visible() {
+    return [this.editor, ...this.compare.editors()].filter(Boolean);
+  }
+
+  seen() {
+    this.events.visible.fire(this.visible());
   }
 
   document(uri) {
@@ -560,7 +582,10 @@ class Host {
       this.activate('*');
       this.wakeForFiles();
       // The first files come right after this message.
-      setTimeout(() => this.activate('onStartupFinished'), 1500);
+      setTimeout(() => {
+        this.activate('onStartupFinished');
+        this.report(this.backups.offer());
+      }, 1500);
     });
     on('textDocument/didOpen', this.opened);
     on('textDocument/didChange', this.changed);
@@ -588,7 +613,10 @@ class Host {
       if (typeof command === 'string') return this.execute(command);
       if (command) return this.execute(command.command, ...(command.arguments ?? []));
     });
-    on('exit', () => process.exit(0));
+    on('exit', () => {
+      this.backups.end();
+      process.exit(0);
+    });
     connection.requests.set('shutdown', () => this.stop());
 
     answer('textDocument/completion', (document, at, token, { context }) => {
@@ -790,6 +818,7 @@ const BUILT_IN = {
     if (target.scheme === 'file') return host.show(target, typeof options === 'object' ? options : undefined);
     host.connection.notify('window/showDocument', { uri: target.toString(), external: true });
   },
+  'vscode.diff': (host, left, right, title, options) => host.compare.show(left, right, title, options),
   'vscode.openWith': (host, uri, type) => {
     const target = typeof uri === 'string' ? t.Uri.parse(uri) : uri;
     return type === 'default' ? host.show(target) : host.editors.show(target, type);
@@ -824,6 +853,8 @@ const BUILT_IN = {
     if (typeof id === 'string') host.connection.notify('anycode/install', { id });
   },
   'workbench.extensions.search': (host, words) => host.connection.notify('anycode/search', { words: String(words ?? '') }),
+  // There is one group of tabs.
+  'workbench.action.lockEditorGroup': () => {},
   'workbench.action.selectTheme': (host) => host.colors.pick(),
   'workbench.action.reloadWindow': (host) => host.connection.notify('anycode/restart', {}),
 };

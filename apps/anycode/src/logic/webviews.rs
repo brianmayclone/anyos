@@ -269,6 +269,21 @@ pub fn save(path: &str) {
     }
 }
 
+/// Saves a page with a file under another name. False if it has no file.
+pub fn save_as(path: &str) -> bool {
+    let Some(id) = of_tab(path) else { return false };
+    let Some(file) = state().all.iter().find(|e| e.page.id == id && !e.file.is_empty()).map(|e| e.file.clone()) else {
+        return false;
+    };
+    let id = String::from(id);
+    commands::ask_new_path(&file, move |to| {
+        if let Some(uri) = extensions::uri_of(to) {
+            tell("anycode/pageSaveAs", &id, &[("to", uri.as_str().into())]);
+        }
+    });
+    true
+}
+
 /// Calls `go_on` once the pages are saved. False if none is being saved.
 pub fn when_saved(go_on: impl Fn() + 'static) -> bool {
     let waits = unsaved();

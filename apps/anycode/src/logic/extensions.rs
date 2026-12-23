@@ -691,13 +691,19 @@ pub fn asked(id: Value, method: &str, params: &Value) {
                 .iter()
                 .map(|a| String::from(text(&a["title"])))
                 .collect();
-            let names: Vec<&str> = titles.iter().map(String::as_str).collect();
+            // Texts of anyCode itself come with their values.
+            let own = params["values"].as_array();
+            let names: Vec<&str> = titles.iter().map(|n| if own.is_some() { t(n) } else { n.as_str() }).collect();
+            let message = match own.and_then(|v| v.first()) {
+                Some(value) => tf(text(&params["message"]), &[&text(value)]),
+                None => String::from(text(&params["message"])),
+            };
             let titles = titles.clone();
             notice::show(
                 "",
                 level(params),
                 text(&params["source"]),
-                text(&params["message"]),
+                &message,
                 &names,
                 move |choice| {
                     let title = choice.and_then(|i| titles.get(i));
@@ -804,7 +810,8 @@ fn show_document(params: &Value) {
 fn open_page(address: &str) {
     let web = address.starts_with("https://") || address.starts_with("http://");
     if web && address.len() < 240 && !address.contains(|c: char| c.is_whitespace() || c.is_control()) {
-        anyos_std::process::launch_app("/Applications/Surf.app", &format!("Surf {address}"));
+        // The answer may take a while, nobody waits for it.
+        anyos_std::process::launch_app_async("/Applications/Surf.app", &format!("Surf {address}"));
     }
 }
 

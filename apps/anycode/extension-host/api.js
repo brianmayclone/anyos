@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const t = require('./types.js');
+const { short } = require('./links.js');
 const glob = require('./glob.js');
 const { score } = require('./languages.js');
 const { TextDocument } = require('./documents.js');
@@ -225,9 +226,15 @@ function create(host, extension) {
       return host.editor;
     },
     get visibleTextEditors() {
-      return host.editor ? [host.editor] : [];
+      return host.visible();
     },
     activeNotebookEditor: undefined,
+    // Nothing leads from a browser back into an extension; sign-ins use a local address or a code.
+    registerUriHandler: () => new t.Disposable(),
+    // The shells in anyCode do not tell what runs in them.
+    onDidChangeTerminalShellIntegration: new t.EventEmitter().event,
+    onDidStartTerminalShellExecution: new t.EventEmitter().event,
+    onDidEndTerminalShellExecution: new t.EventEmitter().event,
     visibleNotebookEditors: [],
     get activeTerminal() {
       return host.terminals.active;
@@ -251,7 +258,7 @@ function create(host, extension) {
         const tabs = [...host.documents.values()].map((d) => ({
           label: path.basename(d.fileName), input: new t.TabInputText(d.uri), isActive: d === host.editor?.document, isDirty: d.isDirty,
         }));
-        tabs.push(...host.editors.tabs());
+        tabs.push(...host.editors.tabs(), ...host.compare.tabs());
         return { isActive: true, viewColumn: 1, tabs, activeTab: tabs.find((x) => x.isActive) };
       },
       onDidChangeTabs: events.tabs.event,
@@ -323,6 +330,11 @@ function create(host, extension) {
     onDidCreateFiles: events.created.event,
     onDidDeleteFiles: events.deleted.event,
     onDidRenameFiles: new t.EventEmitter().event,
+    // anyCode has no notebooks.
+    onDidOpenNotebookDocument: new t.EventEmitter().event,
+    onDidCloseNotebookDocument: new t.EventEmitter().event,
+    onDidChangeNotebookDocument: new t.EventEmitter().event,
+    onDidSaveNotebookDocument: new t.EventEmitter().event,
     onWillCreateFiles: new t.EventEmitter().event,
     onWillDeleteFiles: new t.EventEmitter().event,
     onWillRenameFiles: new t.EventEmitter().event,
@@ -355,9 +367,24 @@ function create(host, extension) {
     createFileSystemWatcher: (pattern, noCreate, noChange, noDelete) => host.watch(pattern, { noCreate, noChange, noDelete }),
     registerTextDocumentContentProvider(scheme, provider) {
       host.contents.set(scheme, provider);
-      return new t.Disposable(() => host.contents.delete(scheme));
+      const heard = provider.onDidChange?.((uri) => host.compare.touched(uri));
+      return new t.Disposable(() => {
+        heard?.dispose();
+        host.contents.delete(scheme);
+      });
     },
-    fs: fileSystem,
+    fs: fileSystem(host),
+    registerFileSystemProvider(scheme, provider, options = {}) {
+      if (scheme === 'file' || host.files.has(scheme)) throw new Error(`a file system for ${scheme} exists already`);
+      host.files.set(scheme, { provider, options });
+      const heard = provider.onDidChangeFile?.((all) => {
+        for (const { uri } of all) host.compare.touched(uri);
+      });
+      return new t.Disposable(() => {
+        heard?.dispose();
+        host.files.delete(scheme);
+      });
+    },
     encode: async (text) => new Uint8Array(Buffer.from(text, 'utf8')),
     decode: async (bytes) => Buffer.from(bytes).toString('utf8'),
   });
@@ -439,7 +466,7 @@ function create(host, extension) {
       writeText: (text) => connection.request('anycode/clipboard', { text }),
     },
     openExternal: async (uri) => {
-      connection.notify('window/showDocument', { uri: uri.toString(), external: true });
+      connection.notify('window/showDocument', { uri: await short(uri.toString()), external: true });
       return true;
     },
     asExternalUri: async (uri) => uri,
@@ -530,35 +557,40 @@ const problem = (error, uri) => {
   const kind = { ENOENT: 'FileNotFound', EEXIST: 'FileExists', ENOTDIR: 'FileNotADirectory', EISDIR: 'FileIsADirectory', EACCES: 'NoPermissions', EPERM: 'NoPermissions' }[error.code];
   return kind ? E[kind](uri) : new E(error.message);
 };
-const guard = (run) => async (uri, ...rest) => {
-  if (uri.scheme !== 'file') throw t.FileSystemError.Unavailable(uri);
-  try {
-    return await run(uri.fsPath, ...rest);
-  } catch (error) {
-    throw problem(error, uri);
-  }
-};
 const kindOf = (e) => (e.isDirectory() ? 2 : e.isFile() ? 1 : 0) | (e.isSymbolicLink() ? 64 : 0);
-const fileSystem = {
-  readFile: guard(async (file) => new Uint8Array(await fs.promises.readFile(file))),
-  writeFile: guard(async (file, data) => {
-    await fs.promises.mkdir(path.dirname(file), { recursive: true });
-    await fs.promises.writeFile(file, data);
-  }),
-  stat: guard(async (file) => {
-    const s = await fs.promises.stat(file);
-    return { type: kindOf(s), ctime: s.ctimeMs, mtime: s.mtimeMs, size: s.size };
-  }),
-  readDirectory: guard(async (folder) => (await fs.promises.readdir(folder, { withFileTypes: true })).map((e) => [e.name, kindOf(e)])),
-  createDirectory: guard((folder) => fs.promises.mkdir(folder, { recursive: true }).then(() => {})),
-  delete: guard((file, options) => fs.promises.rm(file, { recursive: !!options?.recursive })),
-  rename: guard(async (file, to, options) => {
-    if (!options?.overwrite && fs.existsSync(to.fsPath)) throw t.FileSystemError.FileExists(to);
-    await fs.promises.rename(file, to.fsPath);
-  }),
-  copy: guard((file, to, options) => fs.promises.cp(file, to.fsPath, { recursive: true, force: !!options?.overwrite, errorOnExist: true })),
-  isWritableFileSystem: (scheme) => (scheme === 'file' ? true : undefined),
-};
+/** Files of the project, and those that extensions make up (`registerFileSystemProvider`). */
+function fileSystem(host) {
+  const guard = (name, run) => async (uri, ...rest) => {
+    const { provider } = host.files.get(uri.scheme) ?? {};
+    if (provider) return name === 'copy' && !provider.copy ? provider.writeFile(rest[0], await provider.readFile(uri), { create: true, overwrite: true }) : provider[name](uri, ...(rest.length ? rest : [{}]));
+    if (uri.scheme !== 'file') throw t.FileSystemError.Unavailable(uri);
+    try {
+      return await run(uri.fsPath, ...rest);
+    } catch (error) {
+      throw problem(error, uri);
+    }
+  };
+  return {
+    readFile: guard('readFile', async (file) => new Uint8Array(await fs.promises.readFile(file))),
+    writeFile: guard('writeFile', async (file, data) => {
+      await fs.promises.mkdir(path.dirname(file), { recursive: true });
+      await fs.promises.writeFile(file, data);
+    }),
+    stat: guard('stat', async (file) => {
+      const s = await fs.promises.stat(file);
+      return { type: kindOf(s), ctime: s.ctimeMs, mtime: s.mtimeMs, size: s.size };
+    }),
+    readDirectory: guard('readDirectory', async (folder) => (await fs.promises.readdir(folder, { withFileTypes: true })).map((e) => [e.name, kindOf(e)])),
+    createDirectory: guard('createDirectory', (folder) => fs.promises.mkdir(folder, { recursive: true }).then(() => {})),
+    delete: guard('delete', (file, options) => fs.promises.rm(file, { recursive: !!options?.recursive })),
+    rename: guard('rename', async (file, to, options) => {
+      if (!options?.overwrite && fs.existsSync(to.fsPath)) throw t.FileSystemError.FileExists(to);
+      await fs.promises.rename(file, to.fsPath);
+    }),
+    copy: guard('copy', (file, to, options) => fs.promises.cp(file, to.fsPath, { recursive: true, force: !!options?.overwrite, errorOnExist: true })),
+    isWritableFileSystem: (scheme) => (scheme === 'file' ? true : host.files.has(scheme) ? !host.files.get(scheme).options.isReadonly : undefined),
+  };
+}
 
 /** Commands of extensions run here, their output goes to the output view. */
 function launch(host, name, program, args, options) {

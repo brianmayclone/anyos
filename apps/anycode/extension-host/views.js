@@ -482,7 +482,7 @@ class Views {
   }
 
   /** Commands for a menu, those of its first group first. */
-  menu(place, more) {
+  menu(place, more, fits = () => true) {
     const key = JSON.stringify([place, more]);
     this.menus ??= new Map();
     if (this.menus.has(key)) return this.menus.get(key);
@@ -491,7 +491,7 @@ class Views {
       const { menus = {}, commands = [] } = manifest.contributes ?? {};
       for (const entry of menus[place] ?? []) {
         // An entry with a menu of its own is left out.
-        if (!entry.command || !this.holds(entry.when, more)) continue;
+        if (!entry.command || !fits(entry) || !this.holds(entry.when, more)) continue;
         const command = [commands].flat().find((c) => c.command === entry.command);
         if (!command) continue;
         const [group, order = 0] = String(entry.group ?? '').split('@');
@@ -508,6 +508,15 @@ class Views {
       .map(({ command, title, first, icon }) => ({ command, title, first, icon }));
     this.menus.set(key, list);
     return list;
+  }
+
+  /** Buttons above a comparison: the entries made for such a tab. */
+  titleButtons(uri) {
+    const made = (entry) => /\b(resourceScheme|isInDiffEditor|resource)\b/.test(entry.when ?? '');
+    const more = { resourceScheme: uri.scheme, resource: uri.toString(), resourcePath: uri.path, isInDiffEditor: true };
+    return this.menu('editor/title', more, made)
+      .filter((e) => e.first)
+      .map(({ command, title }) => ({ command, title: title.replace(/^[^:]{1,30}: /, '') }));
   }
 
   /** What an empty view says: texts, and links that run a command. */
@@ -536,6 +545,7 @@ class Views {
   /** A condition may have another result now. */
   changed() {
     this.menus = undefined;
+    this.host.compare.refresh();
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       const views = [...this.all].filter(([, v]) => this.offered(v)).map(([id, v]) => ({ id, name: words(v.title ?? v.about.name), group: words(v.about.group), page: v.about.page }));

@@ -676,6 +676,47 @@ module.exports = {
   NotebookRange: record('NotebookRange', 'start', 'end'),
   NotebookCellData: record('NotebookCellData', 'kind', 'value', 'languageId'),
   NotebookData: record('NotebookData', 'cells'),
+  NotebookCellOutput: record('NotebookCellOutput', 'items', 'metadata'),
+  NotebookCellOutputItem: class NotebookCellOutputItem {
+    constructor(data, mime) {
+      Object.assign(this, { data, mime });
+    }
+    static text(value, mime = 'text/plain') {
+      return new NotebookCellOutputItem(new Uint8Array(Buffer.from(String(value))), mime);
+    }
+    static json(value, mime = 'text/x-json') {
+      return NotebookCellOutputItem.text(JSON.stringify(value, undefined, '\t'), mime);
+    }
+    static stdout(value) {
+      return NotebookCellOutputItem.text(value, 'application/vnd.code.notebook.stdout');
+    }
+    static stderr(value) {
+      return NotebookCellOutputItem.text(value, 'application/vnd.code.notebook.stderr');
+    }
+    static error({ name, message, stack }) {
+      return NotebookCellOutputItem.json({ name, message, stack }, 'application/vnd.code.notebook.error');
+    }
+  },
+  NotebookEdit: class NotebookEdit {
+    constructor(range, newCells) {
+      Object.assign(this, { range, newCells });
+    }
+    static replaceCells(range, newCells) {
+      return new NotebookEdit(range, newCells);
+    }
+    static insertCells(index, newCells) {
+      return new NotebookEdit({ start: index, end: index }, newCells);
+    }
+    static deleteCells(range) {
+      return new NotebookEdit(range, []);
+    }
+    static updateCellMetadata(index, newCellMetadata) {
+      return Object.assign(new NotebookEdit({ start: index, end: index }, []), { newCellMetadata });
+    }
+    static updateNotebookMetadata(newNotebookMetadata) {
+      return Object.assign(new NotebookEdit({ start: 0, end: 0 }, []), { newNotebookMetadata });
+    }
+  },
   TestTag: record('TestTag', 'id'),
   TestMessage: class TestMessage {
     constructor(message) {

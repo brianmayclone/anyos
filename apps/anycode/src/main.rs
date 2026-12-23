@@ -376,6 +376,7 @@ fn build_and_run(
         .item(8, t("Open Project..."), 0)
         .separator()
         .item_with_keys(3, t("Save"), &crate::ui::keys("Ctrl+S"), 0)
+        .item(9, t("Save As..."), 0)
         .item_with_keys(4, t("Save All"), &crate::ui::keys("Ctrl+Shift+S"), 0)
         .separator()
         .item(5, t("Quit"), 0)

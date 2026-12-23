@@ -990,6 +990,18 @@ enum DialogType {
     CreateFolder,
 }
 
+/// A default name with a path starts in its folder. Returns the name alone.
+fn begin_in_folder(name: &[u8]) -> &[u8] {
+    let Some(at) = name.iter().rposition(|&b| b == b'/') else { return name };
+    let folder = &name[..at.max(1)];
+    let mut stat = [0; 7];
+    let is_folder = core::str::from_utf8(folder).is_ok_and(|f| anyos_std::fs::stat(f, &mut stat) == 0 && stat[0] == 1);
+    if name[0] == b'/' && folder.len() <= 256 && is_folder {
+        copy_path_to_dialog(folder);
+    }
+    &name[at + 1..]
+}
+
 fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &[u8]) -> usize {
     use crate::{anyui_set_color, anyui_set_margin, anyui_set_padding};
     // A timer can request another picker while a nested UI loop is active.
@@ -1043,6 +1055,7 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &
     }
     crate::anyui_set_min_size(win, w.min(460), h.min(280));
     init_dialog_dir();
+    let default_name = begin_in_folder(default_name);
     load_recent_places();
     unsafe {
         DIALOG_RESULT_LEN = 0;

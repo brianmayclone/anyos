@@ -42,6 +42,10 @@ class Editors {
   listen(on) {
     on('anycode/editorOpen', ({ uri, editor }) => this.report(this.show(t.Uri.parse(uri), editor)));
     on('anycode/pageUndo', ({ id, redo }) => this.report(this.step(id, !!redo)));
+    on('anycode/pageSaveAs', async ({ id, to }) => {
+      const done = await this.report(this.saveAs(id, t.Uri.parse(to)));
+      this.host.connection.notify('anycode/pageSaved', { id, done: !!done });
+    });
     on('anycode/pageSave', async ({ id }) => {
       const done = await this.report(this.save(id));
       this.host.connection.notify('anycode/pageSaved', { id, done: !!done });
@@ -92,7 +96,21 @@ class Editors {
     });
   }
 
-  async show(uri, type) {
+  /** Opens a file with the changes of a backup. */
+  async restore(uri, { type, text, id }, backup) {
+    const one = await this.show(uri, type, text ? undefined : id);
+    if (!one) return;
+    one.backup = backup;
+    this.host.backups.pulse();
+    if (text) {
+      const held = this.own(uri.toString());
+      const lost = await fs.promises.readFile(id, 'utf8');
+      if (held) this.change(held, lost);
+    }
+    this.mark(one);
+  }
+
+  async show(uri, type, backupId) {
     for (const [, one] of this.open) {
       if (one.type === type && one.uri.toString() === uri.toString()) return one.api.reveal();
     }
@@ -101,11 +119,11 @@ class Editors {
     if (!found) throw new Error(`No extension offers the editor ${type}`);
     const { provider, extension, options } = found;
     const text = typeof provider.resolveCustomTextEditor === 'function';
-    const document = text ? await this.take(uri) : await provider.openCustomDocument(uri, {}, token());
+    const document = text ? await this.take(uri) : await provider.openCustomDocument(uri, { backupId }, token());
     const { page, api } = this.host.webviews.make(extension, type, path.basename(uri.path), {}, options.webviewOptions ?? {}, {
       file: uri.toString(),
     });
-    const one = { uri, type, page, api, provider, document, text, steps: [], at: 0, savedAt: 0, told: false, work: Promise.resolve() };
+    const one = { uri, type, page, api, provider, document, text, steps: [], at: 0, savedAt: backupId ? -1 : 0, told: false, work: Promise.resolve() };
     this.open.set(page.id, one);
     page.disposed.event(() => this.closed(page.id));
     // Nobody reports changes from outside, so look again.
@@ -119,12 +137,13 @@ class Editors {
       page.close();
       throw error;
     }
-    return undefined;
+    return one;
   }
 
   closed(id) {
     const one = this.open.get(id);
     this.open.delete(id);
+    this.host.backups.drop(one).catch(() => {});
     this.host.events.tabs.fire({ opened: [], closed: [this.tab(one)], changed: [] });
     if (!one.text) {
       one.document.dispose?.();
@@ -170,6 +189,7 @@ class Editors {
 
   mark(one) {
     const dirty = this.dirty(one);
+    if (dirty || one.backup) this.host.backups.note(one);
     if (dirty === one.told) return;
     one.told = dirty;
     one.page.tell('Dirty', { dirty });
@@ -234,6 +254,21 @@ class Editors {
     });
   }
 
+  /** Writes the contents to another file, which is opened then. */
+  async saveAs(id, to) {
+    const one = this.open.get(id);
+    if (!one) return false;
+    await this.queue(one, async () => {
+      if (one.text) await fs.promises.writeFile(to.fsPath, one.document.getText());
+      else if (typeof one.provider.saveCustomDocumentAs === 'function') await one.provider.saveCustomDocumentAs(one.document, to, token());
+      else throw new Error('This editor cannot save under another name');
+    });
+    this.host.fileEvent('created', to);
+    one.page.close();
+    await this.show(to, one.type);
+    return true;
+  }
+
   // ── Texts ──
 
   async take(uri) {
@@ -291,12 +326,16 @@ class Editors {
       at = to;
     }
     text += before.slice(at);
-    if (text === before) return true;
-    held.past.push(before);
+    if (text !== before) this.change(held, text);
+    return true;
+  }
+
+  /** A change that can be taken back. */
+  change(held, text) {
+    held.past.push(held.document.getText());
     if (held.past.length > MOST_STEPS) held.past.shift();
     held.future = [];
     this.replace(held, text);
-    return true;
   }
 
   async write(held) {

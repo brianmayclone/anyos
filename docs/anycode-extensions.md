@@ -101,7 +101,23 @@ open on a click, and `workbench.editorAssociations` changes the choice.
 shares with the text tab of the same file, or as steps reported by the
 extension for bytes. Undo, redo, saving and the question about unsaved changes
 work as in text tabs. Extensions restart only when nothing in such a page is
-unsaved. Backups after a crash and "Save As" are missing.
+unsaved. "Save As..." writes to another file and opens it.
+
+`backups.js` copies unsaved changes in such editors to `~/.anycode/backups`
+shortly after the last change. If anyCode or the host ends without asking, the
+next start with the same project offers to restore them. Text tabs of anyCode
+itself have no such copies.
+
+`compare.js` shows two texts side by side (`vscode.diff`). The sides can be
+files or come from an extension (`registerFileSystemProvider`,
+`registerTextDocumentContentProvider`). Entries of an extension for
+`editor/title` that name the scheme of the text are buttons above it, for
+example to accept a proposed change.
+
+Programs of anyOS get at most 256 bytes of arguments. For a longer address, such
+as that of a sign-in, `links.js` gives the browser a local address that leads
+there once. Links from a browser back into an extension (`registerUriHandler`)
+do not work.
 
 Grammars run in `vscode-textmate` and `vscode-oniguruma` (MIT licence). They are
 loaded with the first extension that needs them, checked against a fixed
@@ -110,8 +126,7 @@ colouring.
 
 ## Missing
 
-Italic and bold text of themes, icon themes, semantic colours and custom
-editors. In terminals: links and shell integration. In debuggers: function and
+Italic and bold text of themes, icon themes, semantic colours. In terminals: links and shell integration. In debuggers: function and
 data breakpoints, log points, and the choice at which errors to stop. In side views: tooltips, badges, drag and drop, pictures from SVG files. An extension that only offers these installs but
 shows nothing. Progress is recorded in
 [issue 2219](https://github.com/brianmayclone/anyos/issues/2219).

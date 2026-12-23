@@ -83,6 +83,11 @@ pub fn wire_keyboard(win: &anyui::Window) {
             return;
         }
 
+        if s.command_palette.visible && matches!(e.keycode, anyui::KEY_UP | anyui::KEY_DOWN) {
+            s.command_palette.step(e.keycode == anyui::KEY_DOWN);
+            return;
+        }
+
         // Close command palette on Escape
         if e.keycode == anyui::KEY_ESCAPE && s.command_palette.visible {
             s.command_palette.hide();
@@ -366,6 +371,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         8 => commands::open_manifest(),
         3 => commands::save(),
         4 => commands::save_all(),
+        9 => commands::save_as(),
         5 => commands::quit(),
         6 => commands::show_new_project_dialog(),
         7 => commands::show_new_storyboard_dialog(),
@@ -1196,7 +1202,8 @@ fn execute_palette_command(cmd_id: u32) {
         203 => extensions::install_file(),
         204 => assist::restart_extensions(),
         205 => extensions::choose_theme(),
-        207 => {
+        214 => commands::save_as(),
+        213 => {
             if let Some(file) = crate::logic::webviews::current_file() {
                 crate::logic::webviews::choose_editor(&file);
             }

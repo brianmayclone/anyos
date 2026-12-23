@@ -242,6 +242,16 @@ impl WebPage {
         format!("https://{}.invalid/", self.id)
     }
 
+    /// Where relative links of the document start: its `<base>`, if it has one.
+    fn base(&self) -> String {
+        let own = self.address();
+        let Some(dom) = self.view.dom() else { return own };
+        let link = (0..dom.nodes.len())
+            .filter(|&id| dom.tag(id) == Some(Tag::Base) && dom.nodes[id].parent.is_some())
+            .find_map(|id| dom.attr(id, "href"));
+        link.map_or(own.clone(), |link| page_files::resolve(&own, link))
+    }
+
     /// Shows new text. Scripts of the old text end.
     pub fn load(&mut self, html: &str, scripts: bool, colors: &[(String, String)], state: &str) {
         if self.busy {
@@ -313,7 +323,7 @@ impl WebPage {
     // ── What the document needs ──
 
     fn load_styles(&mut self) {
-        let base = self.address();
+        let base = self.base();
         let mut wanted = Vec::new();
         if let Some(dom) = self.view.dom() {
             for id in 0..dom.nodes.len() {
@@ -370,7 +380,7 @@ impl WebPage {
     /// The files of the fonts in use. One that does not work makes room for
     /// the next choice.
     fn load_fonts(&mut self) {
-        let base = self.address();
+        let base = self.base();
         for _ in 0..4 {
             let wanted = self.view.wanted_fonts();
             if wanted.is_empty() {
@@ -391,7 +401,7 @@ impl WebPage {
     }
 
     fn load_pictures(&mut self) -> bool {
-        let base = self.address();
+        let base = self.base();
         let mut wanted: Vec<(String, Option<(i32, i32)>)> = Vec::new();
         if let Some(dom) = self.view.dom() {
             for id in 0..dom.nodes.len() {
@@ -477,7 +487,7 @@ impl WebPage {
     // ── Scripts ──
 
     fn queue_scripts(&mut self) {
-        let base = self.address();
+        let base = self.base();
         let (mut now, mut later) = (Vec::new(), Vec::new());
         let mut known = Vec::new();
         for (place, entry) in self.view.script_entries().into_iter().enumerate() {
@@ -509,7 +519,7 @@ impl WebPage {
         if depth > 32 {
             return;
         }
-        let base = self.address();
+        let base = self.base();
         for name in libwebview::js::extract_module_specifiers_for_page(text, &base) {
             let mapped = self.view.mapped_module(&base, &name);
             let address = page_files::resolve(from, mapped.as_deref().unwrap_or(&name));
@@ -716,7 +726,7 @@ impl WebPage {
     }
 
     fn follow(&mut self, link: &str) {
-        let address = page_files::resolve(&self.address(), link);
+        let address = page_files::resolve(&self.base(), link);
         let own = self.address();
         match address.strip_prefix(own.as_str()) {
             Some(rest) if rest.starts_with('#') => {

@@ -1,3 +1,4 @@
+use anyos_std::i18n::{t, tf};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -281,6 +282,54 @@ pub fn save_tab(active: usize) {
     update_status();
     s.git_idle = u32::MAX / 2;
     schedule_live_check(active);
+}
+
+/// Lets the user choose another name. A file that is there is not replaced
+/// without asking.
+pub fn ask_new_path(old: &str, done: impl Fn(&str) + 'static) {
+    let Some(to) = libanyui_client::FileDialog::save_file(old) else { return };
+    if to == old || app().file_mgr.find_open(&to).is_some() {
+        app().status.set_analysis_status(t("File is already open"));
+        return;
+    }
+    if file_manager::stamp(&to).is_none() {
+        return done(&to);
+    }
+    let title = tf("Replace {}?", &[&path::basename(&to)]);
+    crate::ui::confirm_dialog::show(t("Save As"), &title, t("What is in the file now is lost."), t("Replace"), move || done(&to));
+}
+
+pub fn save_as() {
+    let s = app();
+    let index = s.file_mgr.active;
+    let Some(file) = s.file_mgr.files.get(index) else { return };
+    if super::webviews::title(&file.path).is_some() {
+        if !super::webviews::save_as(&file.path) {
+            s.status.set_analysis_status(t("This tab cannot be saved."));
+        }
+        return;
+    }
+    if file.is_untitled {
+        return save();
+    }
+    if !s.editor_view.is_text_editor(index) {
+        s.status.set_analysis_status(t("This tab cannot be saved."));
+        return;
+    }
+    let old = file.path.clone();
+    ask_new_path(&old.clone(), move |to| {
+        let s = app();
+        let Some(index) = s.file_mgr.find_open(&old) else { return };
+        let Some(text) = editor_text(s, index) else { return };
+        if !file_manager::write_file(to, &text) {
+            s.status.set_analysis_status(t("Unable to save file"));
+            return;
+        }
+        // The new file has its own language, checks and marks.
+        close_confirmed(index);
+        open_file(to);
+        refresh_explorer();
+    });
 }
 
 pub fn save_all() {
@@ -2882,6 +2931,23 @@ pub fn save_path(file: &str) -> bool {
     s.file_mgr.files.get(index).is_some_and(|f| !f.modified)
 }
 
+fn editor_text(s: &mut AppState, index: usize) -> Option<Vec<u8>> {
+    // get_text returns the copied length. Grow until the entire document fits.
+    let mut buf = vec![0u8; 32 * 1024];
+    loop {
+        let n = s.editor_view.get_editor_text(index, &mut buf) as usize;
+        if n < buf.len() {
+            buf.truncate(n);
+            return Some(buf);
+        }
+        if buf.try_reserve_exact(buf.len()).is_err() {
+            s.status.set_analysis_status(t("Not enough memory to save this file"));
+            return None;
+        }
+        buf.resize(buf.len() * 2, 0);
+    }
+}
+
 fn save_index(s: &mut AppState, index: usize) {
     if let Some(page) = s.file_mgr.files.get(index).filter(|f| super::webviews::title(&f.path).is_some()) {
         return super::webviews::save(&page.path);
@@ -2906,21 +2972,8 @@ fn save_index(s: &mut AppState, index: usize) {
     } else {
         f.path.clone()
     };
-    // get_text returns the copied length. Grow until the entire document fits.
-    let mut buf = vec![0u8; 32 * 1024];
-    let len = loop {
-        let n = s.editor_view.get_editor_text(index, &mut buf) as usize;
-        if n < buf.len() {
-            break n;
-        }
-        if buf.try_reserve_exact(buf.len()).is_err() {
-            s.status
-                .set_analysis_status("Not enough memory to save this file");
-            return;
-        }
-        buf.resize(buf.len() * 2, 0);
-    };
-    if file_manager::write_file(&path, &buf[..len]) {
+    let Some(text) = editor_text(s, index) else { return };
+    if file_manager::write_file(&path, &text) {
         s.file_mgr.files[index].is_untitled = false;
         s.file_mgr.files[index].path = path;
         s.file_mgr.mark_saved(index);

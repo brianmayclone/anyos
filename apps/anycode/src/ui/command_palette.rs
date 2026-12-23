@@ -140,8 +140,9 @@ impl CommandPalette {
             (108, "New Project", "File", ""),
             (109, "New Storyboard / Workflow", "File", ""),
             (101, "Open Folder", "File", "Ctrl+O"),
-            (207, "Open With...", "File", ""),
+            (213, "Open With...", "File", ""),
             (102, "Save", "File", "Ctrl+S"),
+            (214, "Save As...", "File", ""),
             (103, "Save All", "File", "Ctrl+Shift+S"),
             (104, "Close Tab", "File", "Ctrl+W"),
             (105, "Split Editor Right", "View", "Ctrl+\\"),
@@ -306,17 +307,15 @@ impl CommandPalette {
         let filter_lower = ascii_lower(filter);
         match self.mode {
             PaletteMode::Commands => {
+                let mut found: Vec<(u8, usize)> = Vec::new();
                 for (i, cmd) in self.commands.iter().enumerate() {
-                    if !filter.is_empty() {
-                        let label_lower = ascii_lower(&cmd.label);
-                        let cat_lower = ascii_lower(&cmd.category);
-                        if !label_lower.contains(&filter_lower)
-                            && !cat_lower.contains(&filter_lower)
-                        {
-                            continue;
-                        }
+                    if let Some(rank) = rank(&filter_lower, &cmd.category, &cmd.label) {
+                        found.push((rank, i));
                     }
-
+                }
+                found.sort();
+                for (_, i) in found {
+                    let cmd = &self.commands[i];
                     // Some names begin with their group already.
                     let named = cmd.label.strip_prefix(cmd.category.as_str()).is_some_and(|l| l.starts_with(':'));
                     let display = if named {
@@ -369,6 +368,17 @@ impl CommandPalette {
         if !self.filtered.is_empty() {
             self.list.set_selected(0);
         }
+    }
+
+    /// The arrow keys move through the list while the text field has the focus.
+    pub fn step(&self, down: bool) {
+        let Some(last) = self.filtered.len().checked_sub(1).map(|n| n as u32) else { return };
+        let at = self.list.selected();
+        self.list.set_selected(match (at, down) {
+            (u32::MAX, _) => 0,
+            (at, true) => (at + 1).min(last),
+            (at, false) => at.saturating_sub(1),
+        });
     }
 
     pub fn selected_command_id(&self) -> Option<u32> {
@@ -480,6 +490,20 @@ fn relativize(root: &str, path: &str) -> String {
     String::from(path)
 }
 
+/// How well a command fits: 0 is best, None if a word is missing.
+fn rank(filter: &str, category: &str, label: &str) -> Option<u8> {
+    let label = ascii_lower(label);
+    let whole = format!("{}: {label}", ascii_lower(category));
+    if !filter.split_whitespace().all(|word| whole.contains(word)) {
+        return None;
+    }
+    let filter = filter.trim();
+    Some(match label.starts_with(filter) || whole.starts_with(filter) {
+        true => 0,
+        false => 1 + !label.split(' ').any(|word| word.starts_with(filter)) as u8,
+    })
+}
+
 fn ascii_lower(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -490,4 +514,20 @@ fn ascii_lower(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rank;
+
+    #[test]
+    fn commands_are_found_by_their_words() {
+        assert_eq!(rank("", "File", "Save"), Some(0));
+        assert_eq!(rank("start", "compare", "Start"), Some(0));
+        assert_eq!(rank("compare: start", "compare", "Start"), Some(0));
+        assert_eq!(rank("start", "Code", "Restart Language Server"), Some(2));
+        assert_eq!(rank("server", "Code", "Restart Language Server"), Some(1));
+        assert_eq!(rank("git graph view", "Git Graph", "View Git Graph"), Some(2));
+        assert_eq!(rank("save x", "File", "Save"), None);
+    }
 }

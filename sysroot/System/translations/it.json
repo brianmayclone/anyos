@@ -1859,5 +1859,14 @@
   "Configure Run Profiles...": "Configura profili di avvio...",
   "Connected Services...": "Servizi connessi...",
   "Manage Connected Services...": "Gestisci servizi connessi...",
-  "Refresh Dependencies": "Aggiorna dipendenze"
+  "Refresh Dependencies": "Aggiorna dipendenze",
+  "Save As...": "Salva con nome…",
+  "Replace {}?": "Sostituire {}?",
+  "What is in the file now is lost.": "Il contenuto attuale del file andrà perso.",
+  "This tab cannot be saved.": "Questa scheda non può essere salvata.",
+  "File is already open": "Il file è già aperto",
+  "Unable to save file": "Impossibile salvare il file",
+  "Not enough memory to save this file": "Memoria insufficiente per salvare il file",
+  "{} has changes that were not saved.": "{} contiene modifiche non salvate.",
+  "Restore": "Ripristina"
 }

@@ -1859,5 +1859,14 @@
   "Configure Run Profiles...": "Startprofil iirichte...",
   "Connected Services...": "Verbundeni Dienscht...",
   "Manage Connected Services...": "Verbundeni Dienscht verwalte...",
-  "Refresh Dependencies": "Abhängigkeite aktualisiere"
+  "Refresh Dependencies": "Abhängigkeite aktualisiere",
+  "Save As...": "Speichere als …",
+  "Replace {}?": "{} ersetze?",
+  "What is in the file now is lost.": "De jetzig Inhalt vo de Datei gaht verlore.",
+  "This tab cannot be saved.": "De Tab chan mer nöd speichere.",
+  "File is already open": "D Datei isch scho offe",
+  "Unable to save file": "D Datei het nöd chöne gspeicheret werde",
+  "Not enough memory to save this file": "Nöd gnueg Speicher zum d Datei speichere",
+  "{} has changes that were not saved.": "{} het Änderige, wo nöd gspeicheret sind.",
+  "Restore": "Wiederherstelle"
 }

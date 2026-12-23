@@ -1859,5 +1859,14 @@
   "Configure Run Profiles...": "Configurer les profils de lancement...",
   "Connected Services...": "Services connectés...",
   "Manage Connected Services...": "Gérer les services connectés...",
-  "Refresh Dependencies": "Actualiser les dépendances"
+  "Refresh Dependencies": "Actualiser les dépendances",
+  "Save As...": "Enregistrer sous…",
+  "Replace {}?": "Remplacer {} ?",
+  "What is in the file now is lost.": "Le contenu actuel du fichier sera perdu.",
+  "This tab cannot be saved.": "Cet onglet ne peut pas être enregistré.",
+  "File is already open": "Le fichier est déjà ouvert",
+  "Unable to save file": "Impossible d’enregistrer le fichier",
+  "Not enough memory to save this file": "Mémoire insuffisante pour enregistrer le fichier",
+  "{} has changes that were not saved.": "{} contient des modifications non enregistrées.",
+  "Restore": "Restaurer"
 }

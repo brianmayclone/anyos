@@ -3864,5 +3864,13 @@
   "Configure Run Profiles...": "Startprofile einrichten...",
   "Connected Services...": "Verbundene Dienste...",
   "Manage Connected Services...": "Verbundene Dienste verwalten...",
-  "Refresh Dependencies": "Abhängigkeiten aktualisieren"
+  "Refresh Dependencies": "Abhängigkeiten aktualisieren",
+  "Replace {}?": "{} ersetzen?",
+  "What is in the file now is lost.": "Der jetzige Inhalt der Datei geht verloren.",
+  "This tab cannot be saved.": "Dieser Tab lässt sich nicht speichern.",
+  "File is already open": "Die Datei ist schon geöffnet",
+  "Unable to save file": "Die Datei konnte nicht gespeichert werden",
+  "Not enough memory to save this file": "Nicht genug Speicher, um die Datei zu speichern",
+  "{} has changes that were not saved.": "{} hat Änderungen, die nicht gespeichert wurden.",
+  "Restore": "Wiederherstellen"
 }
