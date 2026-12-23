@@ -13,3 +13,4 @@
 #import <AppKit/NSLayouts.h>
 #import <AppKit/NSTables.h>
 #import <AppKit/NSTexts.h>
+#import <AppKit/NSPanels.h>

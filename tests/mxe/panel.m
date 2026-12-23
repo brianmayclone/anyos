@@ -1,0 +1,34 @@
+// File dialogs. Without arguments: checks that need no desktop. With "window":
+// buttons that open them, used by tests/compat/mxe_panel.py.
+#import <AppKit/AppKit.h>
+#include <stdio.h>
+
+static int checks, failures;
+#define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
+@interface NSSavePanel (Private)
+- (NSArray *)_extensions; - (uint32_t)_wishes;
+@end
+
+@interface Opener : NSObject { @public NSString *folder; NSWindow *window; int turns; }
+@end
+@implementation Opener
+- (void)tell:(NSString *)what panel:(NSSavePanel *)p code:(NSModalResponse)r { NSArray *u = r != NSModalResponseOK ? @[] : [p isKindOfClass:NSOpenPanel.class] ? ((NSOpenPanel *)p).URLs : @[p.URL]; printf("%s %ld: %s.\n", what.UTF8String, (long)r, [[u valueForKey:@"lastPathComponent"] componentsJoinedByString:@" "].UTF8String); fflush(stdout); }
+- (void)open:(id)s { NSOpenPanel *p = NSOpenPanel.openPanel; p.directoryURL = [NSURL fileURLWithPath:folder]; p.allowsMultipleSelection = YES; p.allowedFileTypes = @[@"public.png"]; p.message = @"Take some pictures"; p.prompt = @"Take"; [self tell:@"open" panel:p code:[p runModal]]; }
+- (void)folder:(id)s { NSOpenPanel *p = NSOpenPanel.openPanel; p.directoryURL = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:@"in"]]; p.canChooseFiles = NO; p.canChooseDirectories = YES; [p beginSheetModalForWindow:window completionHandler:^(NSModalResponse r) { [self tell:@"folder" panel:p code:r]; }]; }
+- (void)save:(id)s { NSSavePanel *p = NSSavePanel.savePanel; p.directoryURL = [NSURL fileURLWithPath:folder]; p.allowedFileTypes = @[@"png"]; p.nameFieldStringValue = @"a"; [self tell:@"save" panel:p code:[p runModal]]; }
+- (void)close:(id)s { NSOpenPanel *p = NSOpenPanel.openPanel; turns = 0; NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:.1 repeats:YES block:^(NSTimer *x) { if (++self->turns < 25) return; [x invalidate]; printf("closed by the program after %d turns\n", self->turns); [p cancel:nil]; }]; (void)t; [p beginSheetModalForWindow:window completionHandler:^(NSModalResponse r) { [self tell:@"sheet" panel:p code:r]; }]; }
+@end
+
+int main(int argc, char **argv) { @autoreleasepool {
+  if (argc > 1) {
+    [NSApplication sharedApplication]; Opener *o = [Opener new]; o->folder = [NSTemporaryDirectory() stringByAppendingPathComponent:@"panel"]; NSFileManager *f = NSFileManager.defaultManager; [f createDirectoryAtPath:[o->folder stringByAppendingPathComponent:@"in"] withIntermediateDirectories:YES attributes:nil error:NULL]; for (NSString *n in @[@"a.png", @"b.PNG", @"c.txt", @".d.png"]) [[NSData dataWithBytes:"x" length:1] writeToFile:[o->folder stringByAppendingPathComponent:n] atomically:NO];
+    NSWindow *w = o->window = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 290, 420, 120) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO]; w.title = @"Files"; w.releasedWhenClosed = NO; NSString *titles[] = {@"Open", @"Folder", @"Save", @"Close"}; SEL what[] = {@selector(open:), @selector(folder:), @selector(save:), @selector(close:)};
+    for (int i = 0; i < 4; i++) { NSButton *b = [NSButton buttonWithTitle:titles[i] target:o action:what[i]]; b.frame = NSMakeRect(15 + 100 * i, 16, 90, 28); [w.contentView addSubview:b]; } [w makeKeyAndOrderFront:nil]; printf("panels ready\n"); fflush(stdout); [NSApp run]; return 0;
+  }
+  NSOpenPanel *p = NSOpenPanel.openPanel; CHECK(p.canChooseFiles && !p.canChooseDirectories && !p.allowsMultipleSelection && p.URLs.count == 0 && !p.URL && p.resolvesAliases && p.canCreateDirectories && [p.prompt isEqual:@""]); CHECK(p._wishes == 1); p.canChooseDirectories = p.allowsMultipleSelection = YES; CHECK(p._wishes == 7); p.canChooseFiles = NO; CHECK(p._wishes == 6);
+  CHECK(p._extensions.count == 0); p.allowedFileTypes = @[@"org.bittorrent.torrent", @"torrent", @"public.jpeg", @".x", @"public.unknown"]; CHECK([p._extensions isEqual:(@[@"torrent", @"jpg", @"jpeg", @"x"])]); p.allowedFileTypes = nil; CHECK(!p.allowedFileTypes && p._extensions.count == 0);
+  NSSavePanel *s = NSSavePanel.savePanel; CHECK(s._wishes == 9 && ![s isKindOfClass:NSOpenPanel.class]); s.nameFieldStringValue = @"a"; s.requiredFileType = @"png"; CHECK([s._extensions isEqual:@[@"png"]] && [s.requiredFileType isEqual:@"png"] && [s.nameFieldStringValue isEqual:@"a"]); s.allowsOtherFileTypes = YES; CHECK(s._extensions.count == 0);
+  // Nobody can answer without a desktop.
+  [NSApplication sharedApplication]; CHECK([s runModal] == NSModalResponseCancel && !s.visible && !s.URL); __block int answers = 0; [p beginWithCompletionHandler:^(NSModalResponse r) { answers += r == NSModalResponseCancel ? 1 : 100; }]; CHECK(p.visible && !answers); [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]]; CHECK(answers == 1 && !p.visible);
+  printf("panel: %d checks, %d failures\n", checks, failures); return failures != 0;
+} }

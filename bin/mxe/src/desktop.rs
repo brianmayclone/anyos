@@ -37,6 +37,7 @@ mod event {
     pub const CLIPBOARD: i32 = 10;
     /// A control was used: what happened, its state.
     pub const CONTROL: i32 = 11;
+    pub const PICKED: i32 = 12;
 }
 /// What `SET` and `TEXT` change.
 mod property {
@@ -98,6 +99,8 @@ mod message {
     pub const TEXT: u32 = 16;
     pub const MODAL: u32 = 17;
     pub const PICTURE: u32 = 18;
+    /// A file dialog. Owner, wishes (0 closes it), then texts.
+    pub const PICK: u32 = 19;
 }
 
 struct Pane {
@@ -133,6 +136,11 @@ struct State {
     clipboard: String,
     scale: u32,
     closing: Option<u32>,
+    /// Number, owner, wishes and texts of a file dialog to open.
+    pick: Option<(u32, u32, u32, String)>,
+    /// The one that is open.
+    picking: u32,
+    gone: bool,
 }
 anyos_std::global_app_state!(State);
 
@@ -562,6 +570,21 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
         }
         return Some(());
     }
+    if kind == message::PICK {
+        let (owner, wishes) = (word(data, 0)?, word(data, 1)?);
+        let text = String::from(core::str::from_utf8(data.get(8..)?).ok()?);
+        if wishes == 0 {
+            if app().picking == id {
+                ui::FilePanel::cancel();
+            } else if app().pick.as_ref().is_some_and(|p| p.0 == id) {
+                app().pick = None;
+                picked(id, "");
+            }
+        } else if let Some(old) = app().pick.replace((id, owner, wishes, text)) {
+            picked(old.0, "");
+        }
+        return Some(());
+    }
     let p = pane(id)?;
     let size = || Some((word(data, 0)?, word(data, 1)?)).filter(|(w, h)| (1..=MAX_EDGE).contains(w) && (1..=MAX_EDGE).contains(h));
     match kind {
@@ -641,6 +664,48 @@ fn receive() -> Option<bool> {
     Some(busy)
 }
 
+/// Show the file dialog of libanyui. The program goes on meanwhile.
+fn pick((id, owner, wishes, text): (u32, u32, u32, String)) {
+    app().picking = id;
+    let timer = ui::set_timer(10, || {
+        let a = app();
+        if !a.gone && receive().is_none() {
+            a.gone = true;
+        }
+        if a.gone {
+            ui::FilePanel::cancel();
+        }
+        flush();
+    });
+    let mut texts = text.split('\x1F');
+    let mut next = || texts.next().unwrap_or("");
+    let paths = ui::FilePanel {
+        owner: pane(owner).map_or(0, |p| p.window.id()),
+        files: wishes & 1 != 0,
+        folders: wishes & 2 != 0,
+        many: wishes & 4 != 0,
+        save: wishes & 8 != 0,
+        hidden: wishes & 16 != 0,
+        packages: wishes & 32 != 0,
+        folder: next(),
+        name: next(),
+        title: next(),
+        action: next(),
+        kinds: next(),
+    }
+    .run()
+    .join("\x1E");
+    ui::kill_timer(timer);
+    app().picking = 0;
+    picked(id, &paths);
+}
+
+/// Every request gets exactly one answer.
+fn picked(id: u32, paths: &str) {
+    send(event::PICKED, id, [0, 0, 0, 0, 0, paths.len() as i32]);
+    app().output.extend_from_slice(paths.as_bytes());
+}
+
 fn connect(stream: LxeStream) -> bool {
     let _ = anyos_std::ui::window::compositor_channel();
     if !ui::init() {
@@ -663,6 +728,9 @@ fn connect(stream: LxeStream) -> bool {
             clipboard: String::new(),
             scale,
             closing: None,
+            pick: None,
+            picking: 0,
+            gone: false,
         });
     }
     // Two events: the screen, and the part of it that windows may use.
@@ -703,7 +771,7 @@ pub fn serve(tid: u32, listener: Option<LxeStream>) -> u32 {
         // Without windows the toolkit reports the end, but the program can open one later.
         let ended = !app().panes.is_empty() && !ui::run_once();
         let now = sys::uptime_ms();
-        match receive() {
+        match receive().filter(|_| !app().gone) {
             Some(true) => last = now,
             Some(false) => {}
             None => {
@@ -714,6 +782,10 @@ pub fn serve(tid: u32, listener: Option<LxeStream>) -> u32 {
                 ui::run_once();
                 return process::waitpid(tid);
             }
+        }
+        if let Some(wishes) = app().pick.take() {
+            pick(wishes);
+            continue;
         }
         let a = app();
         if ended && a.closing.is_none() && !a.panes.is_empty() {

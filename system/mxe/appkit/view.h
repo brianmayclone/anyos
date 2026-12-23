@@ -38,6 +38,9 @@
 - (void)_event:(const Event *)e;
 - (void)_key:(BOOL)on;
 @end
+@interface NSSavePanel ()
+- (void)_picked:(NSString *)paths; // separated by 0x1E, empty after "Cancel"
+@end
 PRIVATE NSMutableDictionary *parts(void); // number -> view, not retained
 PRIVATE NSMutableArray *open_windows(void); // all windows, not retained
 PRIVATE void redraw_later(void);
