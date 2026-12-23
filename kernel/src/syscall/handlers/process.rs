@@ -1315,6 +1315,8 @@ pub(crate) fn sys_fork_scoped(
     use crate::task::scheduler;
 
     // 1. Capture parent state in a single lock
+    // The other threads change neither pages nor mappings until all is copied.
+    let gate = scheduler::current_thread_page_directory().map(virtual_mem::ForkGate::close);
     let snap = match scheduler::current_thread_fork_snapshot() {
         Some(s) => s,
         None => {
@@ -1346,6 +1348,7 @@ pub(crate) fn sys_fork_scoped(
 
     // Clone VMA table from parent to child process.
     crate::memory::vma::clone_for_fork(snap.pd, child_pd);
+    drop(gate);
 
     // 3. Build child name: "parent_name(fork)"
     let name_len = snap
@@ -1523,6 +1526,8 @@ pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
     use crate::task::loader::{fork_child_trampoline, ForkChildRegs};
     use crate::task::scheduler;
 
+    // The other threads change neither pages nor mappings until all is copied.
+    let gate = scheduler::current_thread_page_directory().map(virtual_mem::ForkGate::close);
     let snap = match scheduler::current_thread_fork_snapshot() {
         Some(s) => s,
         None => {
@@ -1544,6 +1549,7 @@ pub fn sys_fork(frame: &crate::arch::arm64::exceptions::ExceptionFrame) -> u32 {
     let t_fork_cloned = crate::arch::hal::timer_current_ticks();
 
     crate::memory::vma::clone_for_fork(snap.pd, child_pd);
+    drop(gate);
 
     let name_len = snap
         .name

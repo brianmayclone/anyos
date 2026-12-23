@@ -512,6 +512,12 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         }
     }
 
+    // A fork of another thread copies the memory layout before or after this.
+    #[cfg(target_arch = "x86_64")]
+    let _layout = matches!(nr, LINUX_SYS_BRK | LINUX_SYS_MMAP | LINUX_SYS_MPROTECT | LINUX_SYS_MUNMAP
+        | LINUX_SYS_MREMAP | LINUX_SYS_MADVISE | LINUX_SYS_SHMAT | LINUX_SYS_SHMDT)
+        .then(crate::memory::virtual_mem::LayoutChange::begin);
+
     let result = match nr {
         // ALSA output: 48 kHz stereo S16_LE. No global stop, capture or
         // volume controls are exposed to Linux clients.

@@ -1716,6 +1716,7 @@ pub const PTE_COW: u64 = 1 << 10;
 const PTE_FILE_COW: u64 = 1 << 55;
 pub(crate) mod file_cow;
 mod forking;
+pub use forking::{ForkGate, LayoutChange};
 pub(crate) mod debug_access;
 pub(crate) mod foreign;
 /// A genuinely read-only user mapping (for example ELF text). Share and
@@ -2870,7 +2871,7 @@ fn clone_user_page_directory_inner(
         return None;
     };
 
-    forking::begin(parent_pd, child_pd);
+    let unannounced = forking::attach(parent_pd, child_pd);
 
     // Native processes share the first 64 MiB with the kernel. Linux ET_EXEC
     // may use these same addresses for normal, private text and data.
@@ -2892,7 +2893,9 @@ fn clone_user_page_directory_inner(
     if current_cr3() & ADDR_MASK == parent_pd.as_u64() {
         flush_user_translations();
     }
-    forking::end(parent_pd);
+    if unannounced {
+        forking::end(parent_pd);
+    }
     if base != end || !shm.complete() {
         destroy_user_page_directory(child_pd);
         return None;

@@ -571,6 +571,15 @@ pub fn create_user_page_directory_no_low_identity() -> Option<PhysAddr> {
     create_user_page_directory()
 }
 
+/// See `virtual_mem::ForkGate`. This copy does not share pages.
+pub struct ForkGate;
+
+impl ForkGate {
+    pub fn close(_parent: PhysAddr) -> Self {
+        Self
+    }
+}
+
 /// Deep-copy a user page directory (all levels + page contents).
 pub fn clone_user_page_directory(src_pd: PhysAddr) -> Option<PhysAddr> {
     let src_l0 = src_pd.as_u64();

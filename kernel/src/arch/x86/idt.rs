@@ -1862,6 +1862,16 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 crate::task::scheduler::stop_retired_user_thread();
             }
 
+            // While another thread forks, wait and run the instruction again.
+            let change = if is_user_mode {
+                let Some(change) = crate::memory::virtual_mem::LayoutChange::for_user_fault() else {
+                    return;
+                };
+                Some(change)
+            } else {
+                None
+            };
+
             // Copy-on-write: a write to a present but write-protected CoW page
             // (from user mode, or from kernel mode writing into a user buffer
             // with CR0.WP=1) resolves the share and retries the instruction.
@@ -1880,6 +1890,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
             if err_present && err_write && !reserved_bit
                 && crate::memory::virtual_mem::handle_cow_fault(cr2, frame.rflags & 0x200 != 0)
             {
+                drop(change);
                 if is_user_mode {
                     crate::task::scheduler::stop_retired_user_thread();
                 }
@@ -1904,8 +1915,9 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 crate::memory::pager::reclaim_if_low(cr2);
                 let handled = crate::memory::virtual_mem::handle_user_mmap_demand_page(cr2);
                 crate::arch::hal::disable_interrupts();
-                crate::task::scheduler::stop_retired_user_thread();
                 if handled {
+                    drop(change);
+                    crate::task::scheduler::stop_retired_user_thread();
                     return;
                 }
             }
@@ -1924,6 +1936,9 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
             if err_not_present && is_user_mode && try_handle_linux_vsyscall_fault(frame, cr2) {
                 return;
             }
+
+            // The thread may end from here on.
+            drop(change);
 
             // User-mode page fault: print diagnostics and kill the thread
             if is_user_mode {

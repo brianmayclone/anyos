@@ -67,7 +67,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
                 "linux_wait_signal", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge",
                 "linux_blocking_socket", "linux_dual_stack", "linux_hard_link",
                 "linux_sysv", "linux_shared_files", "linux_release", "linux_random", "linux_proc_threads", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_terminal_input", "linux_mlock", "linux_pi_mutex", "linux_futex_wait", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate",
-                "linux_socket_names", "linux_many_sockets", "linux_fork_threads", "linux_fork_order",
+                "linux_socket_names", "linux_many_sockets", "linux_fork_threads", "linux_fork_order", "linux_fork_snapshot",
                 "linux_chown", "linux_record_lock", "linux_job_control", "linux_exit_threads", "linux_many_threads"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
     # The memory layout of position-independent programs is another one.
@@ -677,6 +677,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                       "memory of a program with threads that forks")
                 check(b"linux_fork_order: PASS" in guest.command("lxe run /opt/linux_fork_order 4"),
                       "all threads see a write to a page copied after a fork")
+                check(b"linux_fork_snapshot: PASS" in guest.command("lxe run /opt/linux_fork_snapshot 4"),
+                      "the child of a fork sees one moment of all threads")
                 for app in ("linux_sysv", "linux_sysv_pie", "linux_shared_files", "linux_release", "linux_random", "linux_proc_threads", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_mlock", "linux_pi_mutex", "linux_futex_wait", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate"):
                     # They return 0 only on success. Kernel messages can split
                     # the printed result on the shared serial port.
