@@ -61,6 +61,7 @@ pub struct Install {
 type Result = core::result::Result<(), &'static str>;
 pub enum Job {
     Linux(Install),
+    LinuxRemove(Entry),
     Android {
         id: String,
         remove: bool,
@@ -160,6 +161,9 @@ pub fn failure_reason() -> Option<String> {
                 .or_else(|| text.strip_prefix("axe:"))
                 .or_else(|| text.strip_prefix("[FATAL]"))?
                 .trim();
+            let reason = reason
+                .strip_prefix("lxe desktop-remove: ")
+                .unwrap_or(reason);
             (!reason.is_empty() && !reason.starts_with("Administrator approval"))
                 .then(|| reason.chars().take(180).collect())
         })
@@ -205,6 +209,7 @@ pub fn start(request: Job) -> Option<process::Thread> {
             id
         )),
         Job::Linux(r) => log_line(&format!("Installing {}", r.app.name)),
+        Job::LinuxRemove(app) => log_line(&format!("Removing {}", app.name)),
         Job::Native {
             package, remove, ..
         } => log_line(&format!(
@@ -221,7 +226,7 @@ pub fn start(request: Job) -> Option<process::Thread> {
             };
             commands + u32::from(r.setup)
         }
-        Job::Native { .. } | Job::Android { .. } => 1,
+        Job::LinuxRemove(_) | Job::Native { .. } | Job::Android { .. } => 1,
     };
     progress::begin(stages);
     SETUP.store(
@@ -230,7 +235,9 @@ pub fn start(request: Job) -> Option<process::Thread> {
     );
     progress::busy(match &request {
         Job::Linux(r) if r.setup => Phase::Setup,
-        Job::Native { remove: true, .. } | Job::Android { remove: true, .. } => Phase::Remove,
+        Job::LinuxRemove(_)
+        | Job::Native { remove: true, .. }
+        | Job::Android { remove: true, .. } => Phase::Remove,
         Job::Native { .. } => Phase::Download,
         _ => Phase::Install,
     });
@@ -248,6 +255,7 @@ fn worker() {
     };
     let result = match *request {
         Job::Linux(request) => install(&request),
+        Job::LinuxRemove(app) => remove(&app),
         Job::Android { id, remove } => {
             if !crate::android::valid_id(&id) {
                 Err("Invalid Android package name.")
@@ -408,6 +416,16 @@ fn install(request: &Install) -> Result {
     if !installed(&cfg, &request.app.id) {
         log_line("Expected files are missing after installation.");
         return Err("LXE could not verify the installed files.");
+    }
+    Ok(())
+}
+
+fn remove(app: &Entry) -> Result {
+    let command = app.remove_command().ok_or("Failed to remove")?;
+    // The messages of an installation do not fit here.
+    run(&command).map_err(|_| "Failed to remove")?;
+    if installed(&LxeConfig::load(), &app.id) {
+        return Err("Failed to remove");
     }
     Ok(())
 }

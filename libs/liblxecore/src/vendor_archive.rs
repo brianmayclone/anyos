@@ -57,7 +57,7 @@ pub(crate) fn ar_entry<'a>(data: &'a [u8], wanted: &str) -> Option<&'a [u8]> {
     None
 }
 
-fn valid_path(name: &str) -> Option<&str> {
+pub(crate) fn valid_path(name: &str) -> Option<&str> {
     let rel = name
         .strip_prefix("./")
         .unwrap_or(name)

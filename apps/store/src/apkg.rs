@@ -21,6 +21,8 @@ pub struct PackageInfo {
     pub android: Option<crate::android::Android>,
     pub linux: Option<crate::catalog::Entry>,
     pub present: bool,
+    /// Linux only: the store knows another version than the installed one.
+    pub outdated: bool,
     pub bundle: Option<String>,
     pub name: String,
     pub version: String,
@@ -48,6 +50,7 @@ impl PackageInfo {
             android: None,
             linux: Some(app),
             present,
+            outdated: false,
             bundle: None,
         }
     }
@@ -108,6 +111,7 @@ pub fn load_index() -> Vec<PackageInfo> {
             android: None,
             linux: None,
             present: false,
+            outdated: false,
             bundle: None,
             name,
             version,
@@ -157,7 +161,7 @@ pub fn load_installed() -> Vec<InstalledEntry> {
 pub fn get_status(pkg: &PackageInfo, installed: &[InstalledEntry]) -> PkgStatus {
     if pkg.android.is_some() || pkg.linux.is_some() || pkg.bundle.is_some() && !installed.iter().any(|i| i.name == pkg.name)
     {
-        return if pkg.present && pkg.android.as_ref().is_some_and(|app| app.update) {
+        return if pkg.present && (pkg.outdated || pkg.android.as_ref().is_some_and(|app| app.update)) {
             PkgStatus::Updatable
         } else if pkg.present {
             PkgStatus::Installed
@@ -422,6 +426,7 @@ pub fn discover(
             android: None,
             linux: None,
             present: true,
+            outdated: false,
             bundle: Some(path),
         });
     }

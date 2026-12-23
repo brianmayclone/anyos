@@ -750,6 +750,18 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
                     tc.text_secondary,
                 );
             }
+            // Without a launcher the text above takes the first place.
+            let y = if pkg.bundle.is_some() { 312 } else { 398 };
+            let mut x = if pkg.bundle.is_some() { x + 140 } else { x };
+            if pkg.outdated {
+                pill(view, x, y, 130, t("Update"), tc.control_hover, link(),
+                    move |_| crate::install_linux(index, false));
+                x += 146;
+            }
+            if entry.remove_command().is_some() {
+                pill(view, x, y, 130, t("Remove"), tc.control_hover, tc.destructive,
+                    move |_| crate::remove_linux(index));
+            }
             return;
         }
         let choice = if !ready {

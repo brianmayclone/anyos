@@ -11,7 +11,7 @@ use crate::{
     },
     vendor::{self, Package},
 };
-use alloc::{format, string::String};
+use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
 use anyos_std::{
     fs::{self, Read, Write},
     println, process,
@@ -72,12 +72,15 @@ fn verify(app: &Package, path: &str) -> Result<alloc::vec::Vec<u8>> {
     Ok(payload)
 }
 
-fn extract(config: &LxeConfig, data: &[u8]) -> Result<()> {
+/// Returns the paths of all files and folders, as they are in the package.
+fn extract(config: &LxeConfig, data: &[u8]) -> Result<Vec<String>> {
     use crate::rootfs::{path_is_symlink, replace_with_temp_file};
 
     // Only the native installer writes files under its existing grant.
     // Do not follow pre-existing symlinks, including parent directories.
+    let mut paths = Vec::new();
     crate::vendor_archive::visit(data, |rel, file, input| {
+        paths.push(String::from(rel));
         let path = linux_path_in_rootfs(&config.rootfs, &format!("/{rel}"));
         // Native file calls cut longer paths off without an error.
         if path.len() > 255 || file.size > u32::MAX as u64 {
@@ -124,7 +127,8 @@ fn extract(config: &LxeConfig, data: &[u8]) -> Result<()> {
         let _ = fs::chmod(&path, mode);
         Some(())
     })
-    .ok_or("could not extract the verified desktop archive")
+    .ok_or("could not extract the verified desktop archive")?;
+    Ok(paths)
 }
 
 pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> Result<()> {
@@ -195,7 +199,8 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
     }
     // The approval covers this program, not the Linux tools it could start.
     // Maintainer scripts and the APT source setup of the vendor are not used.
-    extract(config, &payload)?;
+    let previous = files(config, name);
+    let mut paths = extract(config, &payload)?;
     drop(staged);
     let mut manifest = String::new();
     let payload = app.payload();
@@ -212,6 +217,7 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
             app.executable, app.icon
         );
         write_entry(config, app.desktop, &entry)?;
+        paths.push(format!("usr/share/applications/{}", app.desktop));
     } else {
         // Some packages normally create the CLI alias in a maintainer script.
         if !path_exists_no_follow(&link) {
@@ -220,6 +226,7 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
         if !symlink_points_to(&link, &target) {
             return Err("unexpected desktop command link");
         }
+        paths.push(format!("usr/bin/{}", app.command()));
     }
     if desktop::lookup(config, app.desktop).is_none() {
         return Err("desktop command is unavailable");
@@ -251,8 +258,131 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
     if !package::package_installed(config, name, &config.rootfs) {
         return Err("could not record installation");
     }
+    // The record above names the files that are checked. Removing the
+    // application and the next update need all of them.
+    let mut list = String::new();
+    for path in &paths {
+        list.push_str(&format!("/{path}\n"));
+    }
+    if !crate::rootfs::write_bytes_atomic(&list_file(config, name), list.as_bytes()) {
+        return Err("could not record the installed files");
+    }
+    let kept: BTreeSet<&String> = paths.iter().collect();
+    let mut old: Vec<String> = previous.into_iter().filter(|p| !kept.contains(p)).collect();
+    if !old.is_empty() {
+        keep_shared(config, name, &mut old)?;
+    }
+    if !delete(config, app, &old) {
+        println!("lxe: some files of the previous version are left");
+    }
     fs::sync();
     println!("lxe: desktop package {} {} ready", name, app.version);
+    Ok(())
+}
+
+fn list_file(config: &LxeConfig, name: &str) -> String {
+    linux_path_in_rootfs(&config.rootfs, &format!("/var/lib/dpkg/info/{name}.list"))
+}
+
+/// Paths of an installed package. Linux programs could have changed the list,
+/// so accept only what a vendor package can contain.
+fn files(config: &LxeConfig, name: &str) -> Vec<String> {
+    fs::read_to_string(&list_file(config, name))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| crate::vendor_archive::valid_path(line.strip_prefix('/')?))
+        .map(String::from)
+        .collect()
+}
+
+/// Leaves out the paths that another package lists as well.
+fn keep_shared(config: &LxeConfig, name: &str, paths: &mut Vec<String>) -> Result<()> {
+    let folder = linux_path_in_rootfs(&config.rootfs, "/var/lib/dpkg/info");
+    let own = format!("{name}.list");
+    let mut left: BTreeSet<String> = paths.drain(..).collect();
+    for entry in fs::read_dir(&folder).map_err(|_| "could not read the list of packages")? {
+        if entry.name == own || !entry.name.ends_with(".list") {
+            continue;
+        }
+        let text = fs::read_to_string(&format!("{folder}/{}", entry.name))
+            .map_err(|_| "could not read the list of packages")?;
+        for line in text.lines() {
+            left.remove(line.trim_start_matches('/'));
+        }
+    }
+    paths.extend(left);
+    Ok(())
+}
+
+/// Deletes files, then the folders of this application that are empty.
+fn delete(config: &LxeConfig, app: &Package, paths: &[String]) -> bool {
+    use crate::rootfs::path_is_symlink;
+    let mut ok = true;
+    let mut folders = Vec::new();
+    for rel in paths {
+        // Do not follow links in parent folders.
+        let mut path = config.rootfs.clone();
+        let mut parts = rel.split('/').peekable();
+        let mut linked = false;
+        while let Some(part) = parts.next() {
+            path.push('/');
+            path.push_str(part);
+            linked |= parts.peek().is_some() && path_is_symlink(&path);
+        }
+        if linked || path.len() > 255 || !path_exists_no_follow(&path) {
+            continue;
+        }
+        let mut stat = [0u32; 7];
+        if !path_is_symlink(&path) && fs::stat(&path, &mut stat) == 0 && stat[0] == 1 {
+            if app.owns_folder(rel) {
+                folders.push(path);
+            }
+        } else if fs::unlink(&path) != 0 {
+            println!("lxe: could not delete /{rel}");
+            ok = false;
+        }
+    }
+    folders.sort_unstable_by_key(|path| core::cmp::Reverse(path.len()));
+    for path in folders {
+        let empty = fs::read_dir(&path)
+            .is_ok_and(|mut list| list.all(|e| matches!(e.name.as_str(), "." | "..")));
+        if empty {
+            let _ = fs::unlink(&path);
+        }
+    }
+    ok
+}
+
+/// Removes an application. Debian packages it needed and the files in the
+/// home folders, such as settings and sign-ins, stay.
+pub(super) fn remove(config: &mut LxeConfig, args: &[&str]) -> Result<()> {
+    let usage = "expected <claude-desktop | claude-code | chatgpt | code | slack-desktop>";
+    let [name] = args else {
+        return Err(usage);
+    };
+    let app = vendor::lookup(name).ok_or(usage)?;
+    // Ask nobody to approve a change that cannot start.
+    if daemon::status().is_ok_and(|now| now.active_processes != 0 || now.active_runs != 0) {
+        return Err("LXE is busy. Close Linux apps and try again.");
+    }
+    let _lease = lease(config)?;
+    let mut paths = files(config, name);
+    if paths.is_empty() {
+        return Err("the application is not installed");
+    }
+    keep_shared(config, name, &mut paths)?;
+    if !desktop::unpublish(config, app.desktop) {
+        return Err("could not remove the application from Applications");
+    }
+    // Keep the record if something is left, so that removing can be repeated.
+    if !delete(config, app, &paths) {
+        return Err("some files could not be deleted, close the application and try again");
+    }
+    if !package::mark_removed(config, name, &config.rootfs) {
+        return Err("could not update the list of packages");
+    }
+    fs::sync();
+    println!("lxe: removed {}", name);
     Ok(())
 }
 

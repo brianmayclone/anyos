@@ -107,6 +107,12 @@ pub fn run_cli(raw: &str) {
                 process::exit(1);
             }
         }
+        Some("desktop-remove") => {
+            if let Err(message) = vendor_install::remove(&mut config, &argv[1..]) {
+                log_error!("lxe desktop-remove: {}", message);
+                process::exit(1);
+            }
+        }
         Some("desktop-run") => {
             let Some(entry) = argv
                 .get(1)
@@ -192,6 +198,7 @@ fn usage() {
     println!("  lxe [--verbose] init    (also configure the Linux root password)");
     println!("  lxe [--verbose] repair");
     println!("  lxe desktop-install <claude-desktop | claude-code | chatgpt | code | slack-desktop | teams-web> [verified.deb]");
+    println!("  lxe desktop-remove <claude-desktop | claude-code | chatgpt | code | slack-desktop>");
     println!("  lxe apps                    (refresh Finder applications)");
     println!("  lxe gui <program> [args...] (start an installed program as user)");
     println!("  lxe [--verbose] run [--user] <linux-elf> [args...]");

@@ -26,6 +26,7 @@ lxe pkg install <file.deb>
 lxe snap info <file.snap>
 lxe snap ls <file.snap> [directory]
 lxe desktop-install <claude-desktop|claude-code|chatgpt|code|slack-desktop|teams-web> [local.deb]
+lxe desktop-remove <claude-desktop|claude-code|chatgpt|code|slack-desktop>
 lxe apt install <package> [package...]
 lxe apt plan <package> [package...]
 lxe toolchain <plan|install> <rust|node|coverage>
@@ -277,6 +278,7 @@ With version `4:5.103.0-1` the target is
 Run `lxe desktop-install claude-desktop` or `lxe desktop-install chatgpt`.
 LXE checks the package hash and registers the application in Finder.
 See [tested versions, disk requirements and launch limitations](vendor-desktops.md).
+`lxe desktop-remove` followed by the same name [removes the application](vendor-desktops.md#update-and-remove).
 
 ### Claude Code
 

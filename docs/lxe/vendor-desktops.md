@@ -39,6 +39,18 @@ lxe desktop-install chatgpt /Downloads/chatgpt.deb
 | [Claude Code 2.1.352](https://downloads.claude.ai/claude-code/apt/stable/pool/main/c/claude-code/claude-code_2.1.352-1_amd64.deb) | 157 MiB | 305 MiB | `Claude Code.app` |
 | [ChatGPT 26.1212.42035](https://persistent.oaistatic.com/codex-app-prod/linux/deb/pool/main/c/chatgpt/chatgpt_26.1212.42035_amd64.deb) | 510 MiB | 1,574 MiB | `ChatGPT.app` |
 
+## Update and remove
+
+The Store lists an application under **Updates** when anyOS knows another reviewed version than the installed one. **Update** installs it and deletes files that only the old version had.
+
+**Remove** on the page of an application, or `lxe desktop-remove claude-code` in Terminal, deletes the files of the package and its entry in **Applications**. An administrator has to approve it, and all Linux programs must be closed. These stay on the disk:
+
+- settings, sign-ins and documents in the home folders
+- Debian packages that were installed with it, because other programs can use them
+- files that another package lists as well
+
+If removing stops halfway, repeat it. Applications installed with `lxe apt install` cannot be removed this way yet.
+
 ## Compatibility
 
 **Visual Studio Code** is available in Discover under Development. The [online Store test](https://github.com/brianmayclone/anyos/issues/700) installed LXE and the Microsoft package under a standard account on a fresh 6 GiB guest disk. A separate test used a local copy of the same archive. Finder received the `com.microsoft.VSCode.desktop` launcher and a 128-pixel icon from the package. The original `code --version` CLI reported 1.151.0 x64 as a non-root Linux user and exited successfully.

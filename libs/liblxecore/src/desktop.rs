@@ -184,7 +184,8 @@ fn publish(config: &LxeConfig, id: &str, app: &Entry) -> bool {
     false
 }
 
-fn existing(dir: &str, depth: usize, ids: &mut Vec<String>) {
+/// Applications made from desktop entries, as pairs of entry and bundle path.
+fn existing(dir: &str, depth: usize, found: &mut Vec<(String, String)>) {
     if depth > 12 || dir.len() > 220 {
         return;
     }
@@ -197,7 +198,7 @@ fn existing(dir: &str, depth: usize, ids: &mut Vec<String>) {
         }
         let path = format!("{dir}/{}", item.name);
         if !item.name.ends_with(".app") {
-            existing(&path, depth + 1, ids);
+            existing(&path, depth + 1, found);
             continue;
         }
         let info = format!("{path}/Info.conf");
@@ -210,11 +211,30 @@ fn existing(dir: &str, depth: usize, ids: &mut Vec<String>) {
                 .find_map(|line| line.strip_prefix("lxe_desktop="))
             {
                 if entry::valid_id(id) {
-                    ids.push(id.into());
+                    found.push((id.into(), path));
                 }
             }
         }
     }
+}
+
+/// Removes the application of a desktop entry, wherever it was moved to.
+pub(crate) fn unpublish(config: &LxeConfig, id: &str) -> bool {
+    let mut present = Vec::new();
+    existing(APPLICATIONS, 0, &mut present);
+    for (_, path) in present.iter().filter(|(name, _)| name == id) {
+        for file in ["Launch", "Icon.ico", "Info.conf"] {
+            let _ = fs::unlink(&format!("{path}/{file}"));
+        }
+        if fs::unlink(path) != 0 {
+            return false;
+        }
+    }
+    let registry = format!("{}/desktop-apps", config.db);
+    let previous = fs::read_to_string(&registry).unwrap_or_default();
+    let ids: Vec<&str> = previous.lines().filter(|name| *name != id).collect();
+    let current = ids.join("\n");
+    previous == current || write_bytes_atomic(&registry, current.as_bytes())
 }
 
 /// Called under the package write lease or during lxed startup. A manual
@@ -246,7 +266,7 @@ pub(crate) fn sync(config: &LxeConfig, restore: bool) -> bool {
     existing(APPLICATIONS, 0, &mut present);
     let mut ok = true;
     for id in names {
-        if !present.contains(&id) {
+        if !present.iter().any(|(name, _)| *name == id) {
             let Some(app) = lookup(config, &id) else {
                 continue;
             };

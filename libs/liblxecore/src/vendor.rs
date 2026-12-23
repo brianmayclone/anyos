@@ -127,6 +127,16 @@ impl Package {
         self.launcher.is_empty()
     }
 
+    /// Folders that no other package uses. They go when the application goes.
+    pub fn owns_folder(&self, rel: &str) -> bool {
+        let below = |folder: &str| {
+            rel.strip_prefix(folder)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        (!self.is_command() && below(&format!("usr/{}", self.folder)))
+            || below(&format!("usr/share/doc/{}", self.name))
+    }
+
     pub fn command(&self) -> &'static str {
         match self.name {
             "slack-desktop" => "slack",
@@ -248,6 +258,19 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn shared_folders_stay() {
+        let claude = lookup("claude-desktop").unwrap();
+        assert!(claude.owns_folder("usr/lib/claude-desktop"));
+        assert!(claude.owns_folder("usr/lib/claude-desktop/resources"));
+        assert!(!claude.owns_folder("usr/lib/claude-desktop-other"));
+        assert!(!claude.owns_folder("usr/lib"));
+        let code = lookup("claude-code").unwrap();
+        assert!(!code.owns_folder("usr/bin"));
+        assert!(code.owns_folder("usr/share/doc/claude-code"));
+        assert!(!lookup("code").unwrap().owns_folder("usr/share"));
     }
 
     #[test]

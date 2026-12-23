@@ -41,6 +41,7 @@ pub fn catalog() -> Option<Vec<PackageInfo>> {
                 linux: None,
                 bundle: None,
                 present,
+                outdated: false,
                 category: "android".into(),
                 pkg_type: "AXE".into(),
                 size: 0,

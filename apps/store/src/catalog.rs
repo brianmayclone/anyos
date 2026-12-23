@@ -166,6 +166,16 @@ impl Entry {
         }
     }
 
+    /// Applications that LXE unpacks itself. Debian packages stay for now,
+    /// because other programs can need them.
+    pub fn remove_command(&self) -> Option<String> {
+        matches!(
+            self.id.as_str(),
+            "chatgpt" | "claude-desktop" | "claude-code" | "code" | "slack-desktop"
+        )
+        .then(|| format!("lxe desktop-remove {}", self.id))
+    }
+
     pub fn command(&self) -> Option<String> {
         match self.id.as_str() {
             "blender" | "libreoffice" | "gimp" => Some(format!("lxe {} --setup", self.id)),

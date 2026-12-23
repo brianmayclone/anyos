@@ -2493,6 +2493,30 @@ pub(crate) fn mark_installed(
     write_dpkg_info_list(rootfs, &body);
 }
 
+/// Forgets a package whose files are deleted.
+pub(crate) fn mark_removed(config: &LxeConfig, package: &str, rootfs: &str) -> bool {
+    let status_path = linux_path_in_rootfs(rootfs, "/var/lib/dpkg/status");
+    let Ok(status) = fs::read_to_string(&status_path) else {
+        return false;
+    };
+    let mut next = String::new();
+    for paragraph in status.split("\n\n") {
+        if !paragraph.trim().is_empty() && marker_field(paragraph, "Package") != Some(package) {
+            next.push_str(paragraph.trim_end());
+            next.push_str("\n\n");
+        }
+    }
+    if !write_bytes_atomic(&status_path, next.as_bytes()) {
+        return false;
+    }
+    let _ = fs::unlink(&installed_package_path(config, package, rootfs));
+    let _ = fs::unlink(&linux_path_in_rootfs(
+        rootfs,
+        &alloc::format!("/var/lib/dpkg/info/{package}.list"),
+    ));
+    true
+}
+
 fn update_dpkg_status_from_marker(config: &LxeConfig, rootfs: &str, marker: &str) {
     let Some(package) = marker_field(marker, "Package") else {
         return;

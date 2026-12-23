@@ -89,3 +89,17 @@ fn desktop_companions_are_local_package_names() {
     let other = catalog::search_debian("example\tXBoard\tgames\n", &[], "example");
     assert_eq!(other[0].command().as_deref(), Some("lxe apt install -y example"));
 }
+
+#[test]
+fn only_apps_unpacked_by_lxe_can_be_removed() {
+    let known = catalog::merge(TESTED, None);
+    let mut count = 0;
+    for app in &known {
+        if let Some(command) = app.remove_command() {
+            assert_eq!(command, format!("lxe desktop-remove {}", app.id));
+            assert_eq!(app.command().unwrap(), format!("lxe desktop-install {}", app.id));
+            count += 1;
+        }
+    }
+    assert_eq!(count, 5);
+}

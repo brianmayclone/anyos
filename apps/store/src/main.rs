@@ -169,10 +169,12 @@ impl AppState {
             })
             .collect();
         for entry in &self.known {
-            self.packages.push(PackageInfo::linux(
+            let mut package = PackageInfo::linux(
                 entry.clone(),
                 !self.incomplete.contains(&entry.id) && lxe::installed(&config, &entry.id),
-            ));
+            );
+            package.outdated = package.present && liblxecore::runtime::update_available(&config, &entry.id);
+            self.packages.push(package);
         }
         self.bundles.clear();
         apkg::discover(&mut self.packages, &mut self.bundles, "/Applications", 0);
@@ -356,7 +358,9 @@ fn action(index: usize) {
         }
     }
     if let Some(path) = &pkg.bundle {
-        if apkg::get_status(pkg, &state.installed) != PkgStatus::Updatable
+        // The page of an app offers to open it next to the update.
+        if (apkg::get_status(pkg, &state.installed) != PkgStatus::Updatable
+            || pkg.linux.is_some() && state.detail == Some(index))
             && pkg.present
             && (pkg.linux.is_none() || lxe::ready(&LxeConfig::load()))
         {
@@ -404,6 +408,27 @@ fn install_linux(index: usize, allow_setup: bool) {
         setup,
         local,
     }));
+    if state.install.is_none() {
+        state.status.set_text(t("The installer could not start."));
+        return;
+    }
+    state.active = Some(state.packages[index].key());
+    state.detail = None;
+    state.render();
+    poll();
+}
+
+fn remove_linux(index: usize) {
+    let state = app();
+    if state.install.is_some() || state.detail != Some(index) {
+        return;
+    }
+    let Some(entry) = state.packages[index].linux.clone() else {
+        return;
+    };
+    state.removing = true;
+    state.installing = entry.name.clone();
+    state.install = lxe::start(lxe::Job::LinuxRemove(entry));
     if state.install.is_none() {
         state.status.set_text(t("The installer could not start."));
         return;
@@ -628,7 +653,7 @@ fn poll() {
             }
         }
         if let Some(PackageKey::Linux(id)) = active {
-            if result.is_err() {
+            if result.is_err() && !state.removing {
                 state.incomplete.insert(id);
             } else {
                 state.incomplete.remove(&id);
