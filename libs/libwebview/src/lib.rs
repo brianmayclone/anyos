@@ -1608,6 +1608,7 @@ impl WebView {
         }
 
         // Store DOM for title queries etc.
+        parsed_dom.viewport = (self.viewport_width, self.viewport_height as i32);
         self.dom_val = Some(parsed_dom);
         debug_surf!("[webview] set_html complete");
     }
@@ -1638,6 +1639,7 @@ impl WebView {
         self.do_layout_and_render(&parsed_dom, None);
 
         // Store DOM.
+        parsed_dom.viewport = (self.viewport_width, self.viewport_height as i32);
         self.dom_val = Some(parsed_dom);
     }
 
@@ -1653,7 +1655,7 @@ impl WebView {
             html_text.len()
         );
 
-        let parsed_dom = html::parse(html_text);
+        let mut parsed_dom = html::parse(html_text);
 
         self.inline_sheets.clear();
         self.inline_sheets_dirty = true;
@@ -1671,6 +1673,7 @@ impl WebView {
         self.dom_only_initial_render_pending = true;
 
         self.prime_inline_stylesheets_from_dom(&parsed_dom);
+        parsed_dom.viewport = (self.viewport_width, self.viewport_height as i32);
         self.dom_val = Some(parsed_dom);
     }
 
@@ -1772,6 +1775,7 @@ impl WebView {
             self.js_runtime.notify_images(&state.dom, |url| (url == src).then_some(ok));
         }
         self.dom_val = Some(state.dom);
+        self.pass_viewport();
         if !self.pending_image_updates.is_empty() {
             let mut needs_layout = false;
             for src in core::mem::take(&mut self.pending_image_updates) {
@@ -2145,6 +2149,12 @@ impl WebView {
         self.should_upgrade_deferred_layout(scroll_y)
     }
 
+    fn pass_viewport(&mut self) {
+        if let Some(dom) = &mut self.dom_val {
+            dom.viewport = (self.viewport_width, self.viewport_height as i32);
+        }
+    }
+
     /// Resize the viewport and re-layout.
     pub fn resize(&mut self, w: u32, h: u32) {
         // Skip if dimensions haven't changed — avoids redundant relayouts.
@@ -2158,6 +2168,7 @@ impl WebView {
         self.prepared_stylesheets = None;
         self.keyframes_dirty = true;
         self.js_runtime.set_viewport(w, h);
+        self.pass_viewport();
         if !self.headless {
             self.scroll_view.set_size(w, h);
         }
@@ -6610,7 +6621,7 @@ impl WebView {
         self.rebuild_keyframes_if_dirty();
 
         // Register new @keyframe animations for nodes that request them.
-        self.js_runtime.start_animations(&styles);
+        self.js_runtime.start_animations(d, &styles);
 
         // Detect CSS property changes and start transitions.
         match self.style_reuse.last_pass() {
@@ -7438,7 +7449,7 @@ fn document_height(
 /// Fixed-position boxes are excluded — they are viewport-anchored and do not
 /// contribute to the scrollable document height.
 fn calc_total_height(root: &LayoutBox) -> i32 {
-    let bottom = root.y + root.height;
+    let bottom = root.y + root.height + root.margin.bottom.max(0);
     let mut max = bottom;
     for child in &root.children {
         if child.is_fixed {

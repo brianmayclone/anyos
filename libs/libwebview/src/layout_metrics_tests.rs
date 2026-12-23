@@ -2101,8 +2101,9 @@ fn stretched_flex_field_centers_the_editor_in_its_final_height() {
     );
     let (_, y, _, h) = rect(&view, "field");
     let (_, input_y, _, input_h) = rect(&view, "query");
-    assert_eq!((h, input_h), (52, 24));
-    assert_eq!(input_y - y, 14);
+    // Padding and border need 28 px, more than the specified height.
+    assert_eq!((h, input_h), (52, 28));
+    assert_eq!(input_y - y, 12);
 }
 
 #[test]
@@ -2822,4 +2823,81 @@ fn layers_of_different_wrappers_share_one_order() {
     assert_eq!(hit(&view, 150, 10), "b");
     // The clip lies between the box and its containing block.
     assert_eq!(hit(&view, 70, 65), "e");
+}
+
+#[test]
+fn elements_that_are_not_rendered_run_no_animation() {
+    let page = |style: &str| {
+        let mut view = WebView::new_headless(200, 100);
+        view.set_html_no_js(&format!("<style>@keyframes x{{to{{opacity:0}}}}\
+            #box{{animation:x 1s linear infinite;height:9px}}</style><div id=p style='{style}'><div id=box></div></div>"));
+        view
+    };
+    assert!(page("").has_visual_work());
+    assert!(!page("display:none").has_visual_work());
+    let mut view = page("");
+    view.execute_js(&[String::from("document.getElementById('p').innerHTML = 'gone'")]);
+    view.relayout();
+    assert!(!view.has_visual_work());
+}
+
+#[test]
+fn generated_boxes_are_placed_and_sized_like_elements() {
+    // White marks: a relative offset on a generated block, a text of size 0.
+    let mut view = WebView::new_headless(100, 60);
+    view.set_html_no_js("<style>body{margin:0;background:#000;color:#fff}\
+        #a{height:20px}#a:after{content:'';display:block;position:relative;left:30px;top:5px;width:10px;height:10px;background:#fff}\
+        #b{font-size:0}</style><div id=a></div><div id=b>XXXX</div>");
+    let mut pixels = vec![0; 100 * 60];
+    view.snapshot_viewport_pixels(&mut pixels, 100, 60, 0);
+    let white: Vec<usize> = (0..6000).filter(|&i| pixels[i] != 0xff000000).collect();
+    assert_eq!((white.len(), white.first(), white.last()), (100, Some(&530), Some(&1439)));
+}
+
+#[test]
+fn flex_items_keep_offsets_and_translations() {
+    let mut view = WebView::new_headless(300, 200);
+    view.set_html_no_js("<style>body{margin:0}div{display:flex}i{width:30px;height:20px}\
+        #a{transform:translate(50%,8px)}#b{position:relative;left:5px;top:-3px}\
+        #c div{flex-direction:column}</style><div><i id=a></i><i id=b></i></div>");
+    let at = |id| {
+        let node = (0..view.dom().unwrap().nodes.len())
+            .find(|&n| view.dom().unwrap().attr(n, "id") == Some(id)).unwrap();
+        view.node_bounds(node).unwrap()
+    };
+    assert_eq!(at("a"), (15, 8, 30, 20));
+    assert_eq!(at("b"), (35, -3, 30, 20));
+}
+
+#[test]
+fn only_the_html_element_is_the_root() {
+    let mut view = WebView::new_headless(100, 60);
+    view.set_html("<style>:root{--b:#800000;border-left:7px solid}body{margin:0;background:var(--b)}</style>\
+        <p id=p>x</p>");
+    let color = |view: &WebView| {
+        let mut pixels = vec![0; 100 * 60];
+        view.snapshot_viewport_pixels(&mut pixels, 100, 60, 0);
+        pixels[50 * 100 + 50]
+    };
+    let p = (0..view.dom().unwrap().nodes.len())
+        .find(|&n| view.dom().unwrap().attr(n, "id") == Some("p")).unwrap();
+    assert_eq!(view.node_bounds(p).unwrap().0, 7);
+    assert_eq!(color(&view), 0xff800000);
+    view.execute_js(&[String::from("document.documentElement.style.setProperty('--b', '#008000')")]);
+    view.relayout();
+    assert_eq!(color(&view), 0xff008000);
+}
+
+#[test]
+fn padding_limits_a_small_border_box() {
+    let mut view = WebView::new_headless(400, 300);
+    view.set_html_no_js("<style>*{box-sizing:border-box}body{margin:0}\
+        #a{height:0;padding-top:50%}#b{width:10px;padding:0 20px;height:9px}</style><div id=a></div><div id=b></div>");
+    let at = |id| {
+        let node = (0..view.dom().unwrap().nodes.len())
+            .find(|&n| view.dom().unwrap().attr(n, "id") == Some(id)).unwrap();
+        view.node_bounds(node).unwrap()
+    };
+    assert_eq!(at("a"), (0, 0, 400, 200));
+    assert_eq!(at("b"), (0, 200, 40, 9));
 }

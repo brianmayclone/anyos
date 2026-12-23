@@ -500,7 +500,7 @@ pub(super) fn max_content_width(
         if matches!(st.white_space, WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::PreLine) {
             return text_max_content(dom, styles, pseudo, &[node_id], images, viewport_w);
         }
-        let fs = st.font_size.max(1);
+        let fs = st.font_size;
         let bold = st.font_weight.is_bold();
         let italic = matches!(st.font_style, crate::style::FontStyleVal::Italic);
         let custom_font_id = st
@@ -628,7 +628,7 @@ pub(super) fn max_content_width(
                         .as_ref()
                         .and_then(|family| crate::lookup_web_font_variant(family, space.font_weight.0, italic))
                         .unwrap_or(0);
-                    total += super::measure_text(" ", space.font_size.max(1), font, bold, italic).0
+                    total += super::measure_text(" ", space.font_size, font, bold, italic).0
                         + space.word_spacing;
                 }
             }
@@ -754,6 +754,7 @@ pub fn layout_flex(
     viewport_w: i32,
     container_height_hint: Option<i32>,
 ) -> i32 {
+    let mut placed: Vec<(usize, &ComputedStyle)> = Vec::new();
     let parent_style_idx = parent.node_id.unwrap_or(0);
     let parent_style = &styles[parent_style_idx];
     let direction = parent_style.flex_direction;
@@ -1670,6 +1671,10 @@ pub fn layout_flex(
         // Move items into parent.
         for i in line.start..line.end {
             if let Some(child_box) = items[i].layout.take() {
+                let text = matches!(dom.get(items[i].node_id).node_type, NodeType::Text(_));
+                if let Some(style) = items[i].generated.or_else(|| (!text).then(|| &styles[items[i].node_id])) {
+                    placed.push((parent.children.len(), style));
+                }
                 parent.children.push(child_box);
             }
         }
@@ -1697,6 +1702,13 @@ pub fn layout_flex(
             .max()
             .unwrap_or(parent.border_top_width + parent.padding.top)
     };
+    // Offsets and transforms start from the final place and size, and leave
+    // everything else where it is.
+    for (index, style) in placed {
+        super::block::finish_position(
+            &mut parent.children[index], style, available_width, definite_container_height.unwrap_or(0),
+        );
+    }
     result
 }
 

@@ -783,10 +783,13 @@ pub(super) fn measure_text(
     let font_id = resolve_font_id(custom_font_id, bold, italic);
     if crate::is_ahem_font_id(font_id) {
         let glyph_count = text.chars().count() as i32;
-        let size = font_size.max(1);
+        let size = font_size.max(0);
         return (glyph_count * size, size);
     }
-    let (w, h) = libfont_client::measure(font_id, font_size.max(1) as u16, text);
+    if font_size <= 0 {
+        return (0, 0);
+    }
+    let (w, h) = libfont_client::measure(font_id, font_size as u16, text);
     let mut w = w as i32;
     let scale = crate::synthetic_font_width_scale_percent(custom_font_id);
     if scale != 100 {
@@ -801,12 +804,7 @@ pub(super) fn measure_text(
 }
 
 pub(super) fn font_size_px(style: &ComputedStyle) -> i32 {
-    let s = style.font_size;
-    if s <= 0 {
-        16
-    } else {
-        s
-    }
+    style.font_size.max(0)
 }
 
 pub(super) fn is_bold(style: &ComputedStyle) -> bool {
@@ -1196,7 +1194,10 @@ pub(crate) fn letter_spacing_extent(spacing: i32, text: &str) -> i32 {
 /// Height and distance from the top to the baseline of a text run.
 pub(crate) fn font_metrics(font_size: i32, custom_font_id: u32, bold: bool, italic: bool) -> (i32, i32) {
     let font_id = resolve_font_id(custom_font_id, bold, italic);
-    let size = font_size.max(1);
+    if font_size <= 0 {
+        return (0, 0);
+    }
+    let size = font_size;
     if crate::is_ahem_font_id(font_id) {
         return (size, (size * 4 + 2) / 5);
     }
@@ -1386,10 +1387,16 @@ pub fn layout_with_budget(
     root.accent_color = style.accent_color;
     root.uses_dark_color_scheme = style.color_scheme == crate::style::ColorSchemeVal::Dark;
     root.appearance_none = style.appearance == crate::style::AppearanceVal::None;
+    // The box of <html> is not part of the tree. It only moves and narrows
+    // the containing block of the body.
+    let (html_x, html_y, html_bottom, html_width) = html_style
+        .filter(|_| dom.find_html() != Some(body_id))
+        .map_or((0, 0, 0, viewport_width), |html| html_content_box(html, viewport_width));
     let padding = |px: i32, pct: Option<i32>| {
-        pct.map(|v| (viewport_width as i64 * v as i64 / 10000) as i32)
+        pct.map(|v| (html_width as i64 * v as i64 / 10000) as i32)
             .unwrap_or(px)
     };
+    block::copy_borders(&mut root, style);
     root.padding = edges_from(
         padding(style.padding_top, style.padding_top_pct),
         padding(style.padding_right, style.padding_right_pct),
@@ -1397,19 +1404,19 @@ pub fn layout_with_budget(
         padding(style.padding_left, style.padding_left_pct),
     );
     let (margin_top, margin_right, margin_bottom, margin_left) =
-        resolve_margins(style, viewport_width);
+        resolve_margins(style, html_width);
     root.margin = edges_from(margin_top, margin_right, margin_bottom, margin_left);
 
     // The tree starts at body. Its border box can be narrower than the
     // viewport even though the canvas background covers the entire page.
-    let edges = root.padding.left + root.padding.right;
-    let available = viewport_width - margin_left - margin_right;
+    let edges = root.padding.left + root.padding.right + root.border_left_width + root.border_right_width;
+    let available = html_width - margin_left - margin_right;
     let measured = match style.width {
         Some(w) if style.box_sizing == BoxSizing::ContentBox => w + edges,
         Some(w) => w,
         None => available,
     };
-    root.width = constrained_outer_size(style, true, viewport_width, edges, measured);
+    root.width = constrained_outer_size(style, true, html_width, edges, measured);
     let remaining = (available - root.width).max(0);
     if style.margin_left_auto && style.margin_right_auto {
         root.margin.left = remaining / 2;
@@ -1419,7 +1426,7 @@ pub fn layout_with_budget(
     } else if style.margin_right_auto {
         root.margin.right = remaining;
     }
-    root.x = root.margin.left;
+    root.x = html_x + root.margin.left;
     let content_width = (root.width - edges).max(0);
 
     let body_definite_h = if let Some(h) = style.height {
@@ -1487,16 +1494,17 @@ pub fn layout_with_budget(
 
     // A block flow cursor already includes the top padding. The first
     // in-flow child may have collapsed its margin into the body.
-    root.y = root.margin.top;
+    root.y = html_y + root.margin.top;
     let top = if matches!(
         style.display,
         Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
     ) {
-        root.padding.top
+        root.padding.top + root.border_top_width
     } else {
         0
     };
-    root.height = (height + top + root.padding.bottom).max(body_definite_h);
+    root.height = (height + top + root.padding.bottom + root.border_bottom_width).max(body_definite_h);
+    root.margin.bottom += html_bottom;
 
     resolve_absolute_alignment(
         dom,
@@ -1525,6 +1533,40 @@ pub fn layout_with_budget(
         crate::debug_heap_pos()
     );
     root
+}
+
+/// Content box of the root element: left and top edge, the space below it and
+/// the width.
+fn html_content_box(style: &ComputedStyle, viewport_width: i32) -> (i32, i32, i32, i32) {
+    let [x, y, width, bottom] = html_border_box(style, viewport_width);
+    let padding = block::resolve_box_padding(style, viewport_width);
+    (
+        x + style.border_left.width + padding.left,
+        y + style.border_top.width + padding.top,
+        bottom + style.border_bottom.width + padding.bottom,
+        width - padding.left - padding.right - style.border_left.width - style.border_right.width,
+    )
+}
+
+/// Left and top edge and width of the root element, and its bottom margin.
+pub(crate) fn html_border_box(style: &ComputedStyle, viewport_width: i32) -> [i32; 4] {
+    let (top, right, bottom, left) = resolve_margins(style, viewport_width);
+    let padding = block::resolve_box_padding(style, viewport_width);
+    let edges = padding.left + padding.right + style.border_left.width + style.border_right.width;
+    let available = viewport_width - left - right;
+    let measured = match style.width {
+        Some(w) if style.box_sizing == BoxSizing::ContentBox => w + edges,
+        Some(w) => w,
+        None => available,
+    };
+    let width = constrained_outer_size(style, true, viewport_width, edges, measured).max(edges);
+    let free = (available - width).max(0);
+    let shift = match (style.margin_left_auto, style.margin_right_auto) {
+        (true, true) => free / 2,
+        (true, false) => free,
+        _ => 0,
+    };
+    [left + shift, top, width, bottom]
 }
 
 /// Promote each visible modal and its own backdrop in opening order. Removing
@@ -1697,7 +1739,7 @@ fn insert_positioned_pseudo<'a>(
     generated.is_positioned = true;
     generated.is_out_of_flow = true;
     generated.is_fixed = fixed;
-    generated.creates_stacking_context = fixed || !style.z_index_auto || style.opacity != 255;
+    generated.creates_stacking_context |= fixed;
     let follows = !before && bx.inline_role == InlineRole::Anchor;
     generated.static_position_x = Some(if follows {
         bx.width - bx.border_right_width - bx.padding.right
@@ -2294,8 +2336,8 @@ pub(super) fn layout_children_ex_with_budget(
         }
         let mt = b.margin.top;
         let mb = b.margin.bottom;
-        b.x = bw + parent.padding.left + b.margin.left;
-        b.y = cursor_y + mt;
+        b.x += bw + parent.padding.left + b.margin.left;
+        b.y += cursor_y + mt;
         cursor_y += b.height + mt + mb;
         prev_margin_bottom = mb;
         parent.children.push(b);
@@ -3072,8 +3114,8 @@ pub(super) fn layout_children_ex_with_budget(
     if let Some(mut b) = after_block {
         let mt = b.margin.top;
         let mb = b.margin.bottom;
-        b.x = bw + parent.padding.left + b.margin.left;
-        b.y = cursor_y + mt;
+        b.x += bw + parent.padding.left + b.margin.left;
+        b.y += cursor_y + mt;
         cursor_y += b.height + mt + mb;
         parent.children.push(b);
     }
@@ -3445,7 +3487,7 @@ fn min_content_width(
             return flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w);
         }
         // Find the longest word (non-breaking run).
-        let fs = st.font_size.max(1);
+        let fs = st.font_size;
         let bold = st.font_weight.is_bold();
         let italic = matches!(st.font_style, crate::style::FontStyleVal::Italic);
         let mut max_w = 0i32;
@@ -3630,7 +3672,7 @@ fn measure_abs_auto_width(
                 .unwrap_or(0);
             let tw = measure_collapsed_text_width(
                 measured,
-                style.font_size.max(1),
+                style.font_size,
                 font_id,
                 bold,
                 italic,

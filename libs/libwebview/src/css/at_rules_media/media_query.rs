@@ -310,6 +310,35 @@ fn keyword_media_feature(name: &str, value: &str) -> Option<MediaExpr> {
     Some(MediaExpr::Known(value == expected))
 }
 
+/// CSS pixels of the first entry of a `sizes` attribute that applies
+/// (HTML, 4.8.4.2.2: parse a sizes attribute).
+pub(crate) fn source_size(sizes: &str, viewport: (i32, i32)) -> i32 {
+    let basis = MathBasis { viewport, font_size: 16, root_font_size: 16 };
+    for entry in split_selector_list_text(sizes) {
+        let entry = entry.trim();
+        let start = if entry.ends_with(')') {
+            let mut depth = 0;
+            let open = entry.char_indices().rev().find(|(_, c)| {
+                depth += match c { ')' => 1, '(' => -1, _ => 0 };
+                depth == 0
+            }).map_or(0, |(at, _)| at);
+            entry[..open].rfind(|c: char| c.is_ascii_whitespace() || c == ')').map_or(0, |at| at + 1)
+        } else {
+            entry.rfind(|c: char| c.is_ascii_whitespace() || c == ')').map_or(0, |at| at + 1)
+        };
+        let (condition, size) = (entry[..start].trim(), entry[start..].to_ascii_lowercase());
+        if !condition.is_empty() && !MediaQuery::parse(condition).matches(viewport.0, viewport.1) {
+            continue;
+        }
+        if let CssValue::Length(px, Unit::Px) = resolve_math(&alloc::format!("calc({size})"), basis) {
+            if px >= 0 {
+                return px / 100;
+            }
+        }
+    }
+    viewport.0
+}
+
 fn parse_media_length(value: &str) -> Option<f32> {
     if value.contains('(') {
         // Font relative units refer to the initial font size.

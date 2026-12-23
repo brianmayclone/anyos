@@ -1890,7 +1890,7 @@ impl core::ops::Deref for Geometry {
 }
 
 impl Geometry {
-    fn measure(&mut self, root: &crate::LayoutBox, dom: &Dom) {
+    fn measure(&mut self, root: &crate::LayoutBox, dom: &Dom, styles: &[crate::style::ComputedStyle], viewport: (i32, i32)) {
         type Fragments = Vec<(usize, [i32; 4], bool)>;
         fn visit(b: &crate::LayoutBox, ox: i32, oy: i32, fixed: bool, out: &mut Geometry, inline: &mut Fragments) -> (i32, i32) {
             let fixed = fixed || b.is_fixed;
@@ -1904,6 +1904,9 @@ impl Geometry {
             if let Some(id) = first {
                 out.rects[id] = Some([x, y, b.width.max(0), b.height.max(0)]);
                 out.fixed[id] = fixed;
+                if let Some(style) = out.controls.get_mut(id).filter(|_| b.box_type != crate::layout::BoxType::Inline) {
+                    style.take_used(b);
+                }
             }
             let width = b.width.saturating_sub(b.border_left_width).saturating_sub(b.border_right_width).max(0);
             let height = b.height.saturating_sub(b.border_top_width).saturating_sub(b.border_bottom_width).max(0);
@@ -1941,9 +1944,14 @@ impl Geometry {
         let (right, bottom) = visit(root, 0, 0, false, self, &mut inline);
         self.join_fragments(dom, &inline);
         self.extent = [root.x.saturating_add(right), root.y.saturating_add(bottom)];
-        // The root element's box is the one the layout starts from.
-        if let Some(first @ None) = self.rects.first_mut() {
-            *first = Some([root.x, root.y, root.width.max(0), root.height.max(0)]);
+        // The layout starts from the body. The root element contains it.
+        if let (Some(first @ None), Some(style)) = (self.rects.first_mut(), styles.first()) {
+            let [x, y, width, below] = crate::layout::html_border_box(style, viewport.0);
+            let end = root.y + root.height + root.margin.bottom - below;
+            let share = |pct: i32| (viewport.1 as i64 * pct as i64 / 10000) as i32;
+            let height = style.height.or(style.height_pct.map(share)).unwrap_or(end - y)
+                .max(style.min_height.max(0));
+            *first = Some([x, y, width, height.max(0)]);
         }
     }
 }
@@ -2025,7 +2033,7 @@ impl JsRuntime {
         snapshot.variables.extend_from_slice(variables);
         snapshot.controls.clear();
         snapshot.controls.extend(styles.iter().map(computed::QueryStyle::new));
-        snapshot.measure(root, dom);
+        snapshot.measure(root, dom, styles, (self.viewport_width as i32, self.viewport_height as i32));
         snapshot.unboxed_sizes.clear();
         for (id, (rect, style)) in snapshot.rects.iter().zip(styles).enumerate() {
             if rect.is_none() && (style.width.is_some() || style.height.is_some()) {
@@ -4819,12 +4827,26 @@ forced: self.forced_turn(),
     /// style requests an animation that is not already running.
     ///
     /// Call this after `execute_scripts()` / relayout when styles change.
-    pub fn start_animations(&mut self, styles: &[crate::style::ComputedStyle]) {
+    pub fn start_animations(&mut self, dom: &crate::dom::Dom, styles: &[crate::style::ComputedStyle]) {
+        // Only rendered elements run animations: `display: none` on the
+        // element or around it ends them, and so does removal.
+        let rendered = |mut node: usize| loop {
+            if styles.get(node).is_none_or(|s| s.display == crate::style::Display::None) {
+                return false;
+            }
+            match dom.nodes[node].parent {
+                Some(parent) => node = parent,
+                None => return node == 0,
+            }
+        };
         let present = |node: usize, name: &str| styles.get(node).is_some_and(|s|
-            s.animations.iter().any(|a| a.name == name && a.duration_ms > 0));
+            s.animations.iter().any(|a| a.name == name && a.duration_ms > 0)) && rendered(node);
         self.active_animations.retain(|a| present(a.node_id, &a.keyframe_name));
         self.completed_animations.retain(|(node, name, _)| present(*node, name));
         for (node_id, style) in styles.iter().enumerate() {
+            if style.animations.is_empty() || !rendered(node_id) {
+                continue;
+            }
             'anim: for adef in &style.animations {
                 if adef.name.is_empty() || adef.duration_ms == 0 {
                     continue;

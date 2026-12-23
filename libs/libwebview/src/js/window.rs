@@ -1717,7 +1717,25 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if obj.get("display").is_undefined() {
         let display = get_bridge(vm).and_then(|bridge| {
             let id = bridge.resolve_node_id(node_id)?;
-            Some((bridge.geometry.displays.get(id).copied()?, bridge.geometry.table_parts.get(id).copied()?))
+            use crate::style::Display;
+            let geometry = &bridge.geometry;
+            let mut display = geometry.displays.get(id).copied()?;
+            let mut parent = bridge.dom().nodes[id].parent;
+            while let Some(above) = parent.filter(|&above| geometry.displays.get(above) == Some(&Display::Contents)) {
+                parent = bridge.dom().nodes[above].parent;
+            }
+            let item = parent.and_then(|parent| geometry.displays.get(parent)).is_some_and(|parent| {
+                matches!(parent, Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
+            });
+            if parent.is_none() || item || geometry.controls.get(id).is_some_and(|style| style.is_blockified()) {
+                display = match display {
+                    Display::Inline | Display::InlineBlock => Display::Block,
+                    Display::InlineFlex => Display::Flex,
+                    Display::InlineGrid => Display::Grid,
+                    other => other,
+                };
+            }
+            Some((display, geometry.table_parts.get(id).copied()?))
         }).or_else(|| get_bridge(vm)?.new_style(node_id).map(|style| style.display));
         if let Some((display, part)) = display {
             use crate::style::Display;

@@ -911,7 +911,7 @@ impl DisplayList {
 
         // Text fragment.
         if let Some(ref text) = bx.text {
-            if !text.is_empty() && bx.form_field.is_none() {
+            if !text.is_empty() && bx.font_size > 0 && bx.form_field.is_none() {
                 let font_id = crate::layout::resolve_font_id(bx.custom_font_id, bx.bold, bx.italic);
                 let scale_x_percent = crate::synthetic_font_width_scale_percent(bx.custom_font_id);
                 let font_size = bx.font_size.max(1) as u16;

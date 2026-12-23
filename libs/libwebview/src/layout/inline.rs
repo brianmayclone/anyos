@@ -26,7 +26,7 @@ fn generated_text_metrics(
     if text.is_empty() || ps.display == Display::None {
         return None;
     }
-    let size = if ps.font_size > 0 { ps.font_size } else { 16 };
+    let size = font_size_px(ps);
     let bold = is_bold(ps);
     let italic = is_italic(ps);
     let font = ps.font_family.as_ref()
@@ -88,9 +88,8 @@ fn push_generated_fragment(
             _ => inline_shift(ps, Some(ps)),
         };
         let width = icon.width + icon.margin.left + icon.margin.right;
-        icon.x = icon.margin.left;
-        icon.y = icon.margin.top;
-        super::apply_transform_translation(&mut icon, ps);
+        icon.x += icon.margin.left;
+        icon.y += icon.margin.top;
         out.push(InlineFragment { width, height, layout_box: icon, breaks_after: false });
         return;
     }
@@ -110,11 +109,12 @@ fn push_generated_fragment(
     }
     let Some((width, height, font, left, right)) =
         generated_text_metrics(ps, available, Some(cache)) else { return };
-    let size = if ps.font_size > 0 { ps.font_size } else { 16 };
+    let size = font_size_px(ps);
     let mut text = LayoutBox::new_text(
         ps.content.clone().unwrap_or_default(), size, is_bold(ps), is_italic(ps), ps.color,
     );
     text.x = left;
+    super::block::apply_relative_offset(&mut text, ps, available, 0);
     text.width = width;
     text.custom_font_id = font;
     text.bg_color = ps.background_color;
@@ -2298,7 +2298,7 @@ fn emit_preformatted_fragments(
             let brk = LayoutBox::new(None, BoxType::Inline);
             out.push(InlineFragment {
                 width: 0,
-                height: if font_size > 0 { font_size } else { 16 },
+                height: font_size,
                 layout_box: brk,
                 breaks_after: true,
             });

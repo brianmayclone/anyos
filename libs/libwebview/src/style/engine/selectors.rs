@@ -502,8 +502,8 @@ fn pseudo_class_matches(
         // `simple_matches` already went on to the slot.
         PseudoClass::Slotted(_) => true,
         PseudoClass::Root => {
-            // Root is the <html> element (no parent or parent is document root)
-            dom.nodes[node_id].parent.is_none() || dom.nodes[node_id].parent == Some(0)
+            // The tree starts with <html>. There is no node for the document.
+            dom.nodes[node_id].parent.is_none()
         }
         PseudoClass::FirstChild => {
             if let Some(pid) = dom.nodes[node_id].parent {

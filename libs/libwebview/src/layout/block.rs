@@ -305,7 +305,38 @@ pub(super) fn build_block_internal(
 
 /// A box with everything about its look that does not depend on its size.
 pub(super) fn styled_box(dom: &Dom, node_id: NodeId, style: &ComputedStyle, ordinal: Option<u32>) -> LayoutBox {
-    let mut bx = LayoutBox::new(Some(node_id), BoxType::Block);
+    let mut bx = look(Some(node_id), style);
+    if matches!(dom.tag(node_id), Some(Tag::Button | Tag::Input | Tag::Select | Tag::Textarea))
+        && style.keeps_native_look()
+    {
+        bx.native_look = true;
+        bx.border_radius = 3;
+        (bx.border_top_left_radius, bx.border_top_right_radius) = (3, 3);
+        (bx.border_bottom_left_radius, bx.border_bottom_right_radius) = (3, 3);
+    }
+    bx.link_url = link_href(dom, node_id);
+    bx.list_marker = list_marker_for(dom, node_id, style, ordinal);
+    bx
+}
+
+pub(super) fn copy_borders(bx: &mut LayoutBox, style: &ComputedStyle) {
+    bx.border_top_width = style.border_top.width;
+    bx.border_right_width = style.border_right.width;
+    bx.border_bottom_width = style.border_bottom.width;
+    bx.border_left_width = style.border_left.width;
+    bx.border_top_color = style.border_top.color;
+    bx.border_right_color = style.border_right.color;
+    bx.border_bottom_color = style.border_bottom.color;
+    bx.border_left_color = style.border_left.color;
+    bx.border_top_style = style.border_top.style;
+    bx.border_right_style = style.border_right.style;
+    bx.border_bottom_style = style.border_bottom.style;
+    bx.border_left_style = style.border_left.style;
+}
+
+/// The part of `styled_box` that generated boxes share with elements.
+fn look(node_id: Option<NodeId>, style: &ComputedStyle) -> LayoutBox {
+    let mut bx = LayoutBox::new(node_id, BoxType::Block);
     bx.color = style.color;
     bx.background_color_specified = style.background_color_specified;
     bx.control_text_indent = style.text_indent;
@@ -317,8 +348,6 @@ pub(super) fn styled_box(dom: &Dom, node_id: NodeId, style: &ComputedStyle, ordi
     bx.accent_color = style.accent_color;
     bx.uses_dark_color_scheme = style.color_scheme == crate::style::ColorSchemeVal::Dark;
     bx.appearance_none = style.appearance == crate::style::AppearanceVal::None;
-    bx.native_look = matches!(dom.tag(node_id), Some(Tag::Button | Tag::Input | Tag::Select | Tag::Textarea))
-        && style.keeps_native_look();
     bx.border_width = style.border_width;
     bx.border_color = style.border_color;
     bx.border_radius = style.border_radius;
@@ -333,8 +362,6 @@ pub(super) fn styled_box(dom: &Dom, node_id: NodeId, style: &ComputedStyle, ordi
         }
     }
     bx.text_align = style.text_align;
-    bx.link_url = link_href(dom, node_id);
-    bx.list_marker = list_marker_for(dom, node_id, style, ordinal);
     bx.list_marker_inside = style.list_style_position == ListStylePosition::Inside;
     // Overflow clipping: `hidden` and `scroll` always clip.
     // `auto` clips too (a scrollbar would hide overflow; since we don't render
@@ -349,24 +376,11 @@ pub(super) fn styled_box(dom: &Dom, node_id: NodeId, style: &ComputedStyle, ordi
     bx.opacity = style.opacity;
     bx.backdrop_filter_blur = style.backdrop_filter.blur_px;
     bx.is_positioned = style.position != Position::Static;
-    // Per-side borders (litehtml-style)
-    bx.border_top_width = style.border_top.width;
-    bx.border_right_width = style.border_right.width;
-    bx.border_bottom_width = style.border_bottom.width;
-    bx.border_left_width = style.border_left.width;
-    bx.border_top_color = style.border_top.color;
-    bx.border_right_color = style.border_right.color;
-    bx.border_bottom_color = style.border_bottom.color;
-    bx.border_left_color = style.border_left.color;
+    copy_borders(&mut bx, style);
     bx.border_top_left_radius = style.border_top_left_radius;
     bx.border_top_right_radius = style.border_top_right_radius;
     bx.border_bottom_right_radius = style.border_bottom_right_radius;
     bx.border_bottom_left_radius = style.border_bottom_left_radius;
-    if bx.native_look {
-        bx.border_radius = 3;
-        (bx.border_top_left_radius, bx.border_top_right_radius) = (3, 3);
-        (bx.border_bottom_left_radius, bx.border_bottom_right_radius) = (3, 3);
-    }
     // Outline
     bx.outline_width = style.outline_width;
     bx.outline_style = style.outline_style;
@@ -401,11 +415,6 @@ pub(super) fn styled_box(dom: &Dom, node_id: NodeId, style: &ComputedStyle, ordi
         || style.transform_sx != 1000
         || style.transform_sy != 1000;
     super::apply_transform_rotation(&mut bx, style);
-    // Per-side border styles
-    bx.border_top_style = style.border_top.style;
-    bx.border_right_style = style.border_right.style;
-    bx.border_bottom_style = style.border_bottom.style;
-    bx.border_left_style = style.border_left.style;
     // Filter & clip-path
     bx.filter = style.filter.clone();
     bx.clip_path = style.clip_path.clone();
@@ -638,6 +647,7 @@ fn build_block_fresh(
     if bx.width > max_allowed && max_allowed > 0 && !preserve_explicit_width {
         bx.width = max_allowed;
     }
+    bx.width = bx.width.max(bx.padding.left + bx.padding.right + horizontal_border);
 
     // Handle margin:auto for in-flow boxes. Absolutely/fixed positioned boxes
     // resolve auto margins later together with inset constraints.
@@ -1072,7 +1082,9 @@ fn build_block_fresh(
             && bx.padding.bottom == 0
             && bx.border_bottom_width == 0
         {
-            if let Some(last_child) = bx.children.iter().rev().find(|c| !c.is_out_of_flow) {
+            if let Some(last_child) = bx.children.iter().rev().find(|c| {
+                !c.is_out_of_flow && c.node_id.and_then(|id| styles.get(id)).map_or(true, |style| style.float == crate::style::FloatVal::None)
+            }) {
                 let last_margin = last_child.margin.bottom.max(0);
                 // Only collapse when that margin actually forms the bottom
                 // edge of the content (nothing else — e.g. a float or a later
@@ -1159,6 +1171,8 @@ fn build_block_fresh(
             bx.height = min_h;
         }
     }
+    // The content is never smaller than nothing (CSS Sizing 3, 3.3).
+    bx.height = bx.height.max(vertical_non_content);
 
     // A block button centers its in-flow contents in the available
     // height by default. Explicit alignment and flex/grid rules still win.
@@ -1185,9 +1199,8 @@ fn build_block_fresh(
     bx
 }
 
-/// Offsets and transforms, which leave the layout of the surroundings alone.
-pub(super) fn finish_position(bx: &mut LayoutBox, style: &ComputedStyle, available_width: i32, parent_height: i32) {
-    // Apply position:relative offset (does not affect child layout).
+/// `position: relative`, which does not affect the layout of the content.
+pub(super) fn apply_relative_offset(bx: &mut LayoutBox, style: &ComputedStyle, available_width: i32, parent_height: i32) {
     if style.position == Position::Relative {
         let top = resolve_inset(style.top, style.top_calc, parent_height, parent_height > 0);
         let left = resolve_inset(style.left_offset, style.left_calc, available_width, true);
@@ -1203,6 +1216,11 @@ pub(super) fn finish_position(bx: &mut LayoutBox, style: &ComputedStyle, availab
         bx.y += dy;
         bx.x += dx;
     }
+}
+
+/// Offsets and transforms, which leave the layout of the surroundings alone.
+pub(super) fn finish_position(bx: &mut LayoutBox, style: &ComputedStyle, available_width: i32, parent_height: i32) {
+    apply_relative_offset(bx, style, available_width, parent_height);
 
     // position:sticky — behaves like position:relative in layout (in-flow),
     // but the renderer clamps the element to sticky_top when scrolled past.
@@ -1470,7 +1488,7 @@ pub(super) fn generated_outer_width(
                 let font = ps.font_family.as_ref()
                     .and_then(|family| crate::lookup_web_font_variant(family, ps.font_weight.0, italic))
                     .unwrap_or(0);
-                super::measure_text(text, ps.font_size.max(1), font, ps.font_weight.is_bold(), italic).0
+                super::measure_text(text, ps.font_size, font, ps.font_weight.is_bold(), italic).0
                     + super::letter_spacing_extent(ps.letter_spacing, text)
             };
             text + edges
@@ -1505,6 +1523,7 @@ pub(super) fn build_generated_item(
     let (top, right, bottom, left) = resolve_margins(ps, available_w);
     bx.margin = super::edges_from(top, right, bottom, left);
     super::apply_transform_rotation(&mut bx, ps);
+    finish_position(&mut bx, ps, available_w, 0);
     bx
 }
 
@@ -1541,7 +1560,11 @@ pub(super) fn build_pseudo_element_box(
     images: &crate::ImageCache,
     viewport_w: i32,
 ) -> Option<LayoutBox> {
-    build_generated_box(ps, available_w, None, images, viewport_w)
+    let mut bx = build_generated_box(ps, available_w, None, images, viewport_w)?;
+    if is_block_pseudo(ps) && !is_positioned_pseudo(ps) {
+        finish_position(&mut bx, ps, available_w, 0);
+    }
+    Some(bx)
 }
 
 /// `outer_width` is the width of the border box if the container decides it.
@@ -1583,55 +1606,18 @@ fn build_generated_box(
         }
     }
 
-    let fs = if ps.font_size > 0 { ps.font_size } else { 16 };
+    let fs = font_size_px(ps);
     let bold = ps.font_weight.is_bold();
     let italic = matches!(ps.font_style, FontStyleVal::Italic);
 
     if is_block {
         // Build a block-level pseudo-element box.
-        let mut pb = LayoutBox::new(None, BoxType::Block);
-        pb.visibility_hidden = ps.visibility != Visibility::Visible;
+        let mut pb = look(None, ps);
         (pb.transform_sx, pb.transform_sy) = (ps.transform_sx, ps.transform_sy);
-        pb.color = ps.color;
-        pb.bg_color = if ps.background_color_is_current {
-            ps.color
-        } else {
-            ps.background_color
-        };
-        pb.font_size = fs;
-        pb.bold = bold;
-        pb.italic = italic;
-        pb.appearance_none = ps.appearance == crate::style::AppearanceVal::None;
-        pb.text_decoration = ps.text_decoration;
-        pb.border_width = ps.border_width;
-        pb.border_color = ps.border_color;
-        pb.border_top_width = ps.border_top.width;
-        pb.border_right_width = ps.border_right.width;
-        pb.border_bottom_width = ps.border_bottom.width;
-        pb.border_left_width = ps.border_left.width;
-        pb.border_top_color = ps.border_top.color;
-        pb.border_right_color = ps.border_right.color;
-        pb.border_bottom_color = ps.border_bottom.color;
-        pb.border_left_color = ps.border_left.color;
-        pb.border_top_style = ps.border_top.style;
-        pb.border_right_style = ps.border_right.style;
-        pb.border_bottom_style = ps.border_bottom.style;
-        pb.border_left_style = ps.border_left.style;
-        pb.border_top_left_radius = ps.border_top_left_radius;
-        pb.border_top_right_radius = ps.border_top_right_radius;
-        pb.border_bottom_right_radius = ps.border_bottom_right_radius;
-        pb.border_bottom_left_radius = ps.border_bottom_left_radius;
-        pb.border_radius = ps.border_radius;
         pb.padding = resolve_box_padding(ps, available_w.max(0));
         let (pmargin_top, pmargin_right, pmargin_bottom, pmargin_left) =
             resolve_margins(ps, available_w);
         pb.margin = super::edges_from(pmargin_top, pmargin_right, pmargin_bottom, pmargin_left);
-        pb.set_image_layers(ps, ps);
-        pb.opacity = ps.opacity;
-        pb.z_index = ps.z_index;
-        pb.z_index_auto = ps.z_index_auto;
-        pb.letter_spacing = ps.letter_spacing;
-        pb.text_align = ps.text_align;
 
         // Determine box width
         let border2 = pb.border_top_width + pb.border_bottom_width;

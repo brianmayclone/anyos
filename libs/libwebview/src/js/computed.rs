@@ -77,6 +77,18 @@ impl QueryStyle {
         }
     }
 
+    /// Margins and paddings of a box report what the layout made of them
+    /// (CSSOM, 9: resolved values).
+    pub(super) fn take_used(&mut self, bx: &crate::LayoutBox) {
+        self.margin = [bx.margin.top, bx.margin.right, bx.margin.bottom, bx.margin.left];
+        self.padding = [bx.padding.top, bx.padding.right, bx.padding.bottom, bx.padding.left];
+    }
+
+    /// Floats, positioned boxes and the root are block-level (CSS Display 3, 2.7).
+    pub(super) fn is_blockified(&self) -> bool {
+        matches!(self.position, Position::Absolute | Position::Fixed) || self.float != FloatVal::None
+    }
+
     pub(super) fn expose(&self, mut set: impl FnMut(&str, String)) {
         let mut word = |key: &str, value: &str| set(key, String::from(value));
         word("position", match self.position {

@@ -30,6 +30,8 @@ pub struct Dom {
     // Keep an existing request alive after revocation, without allowing
     // other nodes to reuse its decoded pixels via the shared image cache.
     pub(crate) blob_sources: alloc::collections::BTreeMap<NodeId, String>,
+    /// `<picture>`, `srcset` and `sizes` choose by the size of the viewport.
+    pub(crate) viewport: (i32, i32),
 }
 
 /// Private mark of a custom element that has been upgraded.
@@ -596,7 +598,7 @@ impl Tag {
 impl Dom {
     /// Create an empty DOM with no nodes.
     pub fn new() -> Dom {
-        Dom { nodes: Vec::new(), has_doctype: false, html_clicks: false, modal_dialogs: Vec::new(), blob_sources: Default::default() }
+        Dom { nodes: Vec::new(), has_doctype: false, html_clicks: false, modal_dialogs: Vec::new(), blob_sources: Default::default(), viewport: (1024, 768) }
     }
 
     /// Append a node to the arena, wiring up the parent/child link.
@@ -708,6 +710,11 @@ impl Dom {
         Some(source)
     }
 
+    /// Width in CSS pixels that the page announces for an image.
+    fn source_size(&self, id: NodeId) -> i32 {
+        crate::css::source_size(self.attr(id, "sizes").unwrap_or(""), self.viewport)
+    }
+
     pub(crate) fn requested_image_source(&self, id: NodeId) -> Option<ImageSource<'_>> {
         if self.tag(id) != Some(Tag::Img) && !self.has_tag_name(id, "a-img") {
             return None;
@@ -722,6 +729,11 @@ impl Dom {
                     if self.tag(child_id) != Some(Tag::Source) {
                         continue;
                     }
+                    if self.attr(child_id, "media").is_some_and(|media| {
+                        !crate::css::MediaQuery::parse(media).matches(self.viewport.0, self.viewport.1)
+                    }) {
+                        continue;
+                    }
                     if let Some(mime) = self.attr(child_id, "type") {
                         if !supports_image_mime(mime) {
                             continue;
@@ -730,7 +742,7 @@ impl Dom {
                     if let Some(srcset) =
                         first_non_empty_non_data_attr(self, child_id, &["srcset", "data-srcset"])
                     {
-                        if let Some(candidate) = pick_srcset_candidate(srcset, None) {
+                        if let Some(candidate) = pick_srcset_candidate(srcset, None, || self.source_size(child_id)) {
                             return Some(candidate);
                         }
                     }
@@ -758,7 +770,7 @@ impl Dom {
         {
             let fallback = first_non_empty_non_data_attr(self, id, &["src"])
                 .filter(|url| supports_image_url(url) && self.attr(id, "srcset").is_some());
-            if let Some(candidate) = pick_srcset_candidate(srcset, fallback) {
+            if let Some(candidate) = pick_srcset_candidate(srcset, fallback, || self.source_size(id)) {
                 return Some(candidate);
             }
         }
@@ -1094,9 +1106,10 @@ pub(crate) fn density_rank(density: i32) -> (bool, i32) {
 fn pick_srcset_candidate<'a>(
     mut srcset: &'a str,
     fallback: Option<&'a str>,
+    size: impl Fn() -> i32,
 ) -> Option<ImageSource<'a>> {
     let mut best: Option<ImageSource> = None;
-    let mut widest = 0;
+    let mut slot = None;
     while !srcset.is_empty() {
         srcset = srcset.trim_start_matches(|c: char| c == ',' || c.is_ascii_whitespace());
         // URL tokens may contain commas. Only discard a trailing comma
@@ -1117,14 +1130,13 @@ fn pick_srcset_candidate<'a>(
         if url.is_empty() || !supports_image_url(url) {
             continue;
         }
-        if let Some(width) = desc.strip_suffix('w').and_then(parse_positive_int) {
-            // Width lists retain the existing largest-source policy until
-            // layout can supply a source size from the sizes attribute.
-            if width > widest {
-                best = Some(ImageSource::normal(url));
-                widest = width;
+        if let Some(width) = desc.split_ascii_whitespace().find_map(|part| part.strip_suffix('w')).and_then(parse_positive_int) {
+            let slot = *slot.get_or_insert_with(|| size().max(1));
+            let density = (width as i64 * 1000 / slot as i64).clamp(1, i32::MAX as i64) as i32;
+            if best.is_none_or(|b| density_rank(density) < density_rank(b.density)) {
+                best = Some(ImageSource { url, density });
             }
-        } else if widest == 0 {
+        } else {
             let density = match desc {
                 "" => 1000,
                 _ => match desc.strip_suffix('x').and_then(parse_density_score) {
@@ -1138,7 +1150,7 @@ fn pick_srcset_candidate<'a>(
         }
     }
     // HTML treats an ordinary src as implicit 1x for a density list.
-    if widest == 0 && best.is_some_and(|b| b.density != 1000) {
+    if slot.is_none() && best.is_some_and(|b| b.density != 1000) {
         if let Some(url) = fallback {
             return Some(ImageSource::normal(url));
         }
@@ -1670,7 +1682,7 @@ mod tests {
         let srcset = "https://images.bild.de/article/hash,fc63157?w=320 320w, https://images.bild.de/article/hash,abc123?w=992 992w";
 
         assert_eq!(
-            pick_srcset_candidate(srcset, None).map(|src| src.url),
+            pick_srcset_candidate(srcset, None, || 1024).map(|src| src.url),
             Some("https://images.bild.de/article/hash,abc123?w=992")
         );
     }
@@ -1690,8 +1702,23 @@ mod tests {
             ("a.png 1x, b.png 1x", None, "a.png"),
             ("a.avif 1x, b.png 2x", None, "b.png"),
         ] {
-            let sel = pick_srcset_candidate(srcset, fallback).unwrap();
+            let sel = pick_srcset_candidate(srcset, fallback, || 1024).unwrap();
             assert_eq!(sel.url, expected);
+        }
+    }
+
+    #[test]
+    fn image_sources_follow_media_and_sizes() {
+        let mut dom = crate::html::parse(r#"<picture>
+            <source media="(max-width: 700px)" srcset="small.png">
+            <source media="(min-width: 701px)" sizes="(max-width: 900px) 50vw, calc(100vw - 200px)"
+                srcset="a.png 400w, b.png 800w 600h, c.png 1600w"><img src=d.png></picture>"#);
+        let image = dom.nodes.iter()
+            .position(|node| matches!(node.node_type, NodeType::Element { tag: Tag::Img, .. })).unwrap();
+        for (width, url, intrinsic) in [(600, "small.png", 800), (800, "a.png", 800), (1000, "b.png", 800), (1200, "c.png", 500)] {
+            dom.viewport = (width, 600);
+            let source = dom.image_source(image).unwrap();
+            assert_eq!((source.url, source.css_px(800)), (url, intrinsic), "{width}");
         }
     }
 

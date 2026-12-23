@@ -223,7 +223,7 @@ pub fn apply_declaration(
                     Some(((root_fs as i64 * v as i64 + 50) / 100) as i32),
                 _ => resolve_length(&decl.value, parent_fs, root_fs),
             };
-            if let Some(size) = px.filter(|&size| size > 0) {
+            if let Some(size) = px.filter(|&size| size >= 0) {
                 style.font_size = size;
             }
             if let CssValue::Keyword(ref kw) = decl.value {
