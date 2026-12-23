@@ -68,36 +68,13 @@ fn compute_sibling_ids(
         if let Some(parent_id) = dom.nodes.get(node_id).and_then(|n| n.parent) {
             let siblings = &dom.nodes[parent_id].children;
             if let Some(pos) = siblings.iter().position(|&id| id == node_id) {
-                // prev/next for *any* node type
-                let prev_any = if pos > 0 {
-                    Some(siblings[pos - 1])
-                } else {
-                    None
-                };
-                let next_any = if pos + 1 < siblings.len() {
-                    Some(siblings[pos + 1])
-                } else {
-                    None
-                };
-
-                // prev/next for element nodes only (nodeType == 1)
-                let prev_el = (0..pos)
-                    .rev()
-                    .find(|&i| {
-                        matches!(
-                            &dom.nodes[siblings[i]].node_type,
-                            crate::dom::NodeType::Element { .. }
-                        )
-                    })
-                    .map(|i| siblings[i]);
-                let next_el = (pos + 1..siblings.len())
-                    .find(|&i| {
-                        matches!(
-                            &dom.nodes[siblings[i]].node_type,
-                            crate::dom::NodeType::Element { .. }
-                        )
-                    })
-                    .map(|i| siblings[i]);
+                // A shadow root hangs below its host here, but is no sibling.
+                let mut before = siblings[..pos].iter().rev().copied().filter(|&id| !dom.is_shadow_root(id));
+                let mut after = siblings[pos + 1..].iter().copied().filter(|&id| !dom.is_shadow_root(id));
+                let element = |id: &usize| dom.tag(*id).is_some();
+                let prev_el = before.clone().find(element);
+                let next_el = after.clone().find(element);
+                let (prev_any, next_any) = (before.next(), after.next());
 
                 return (prev_el, next_el, prev_any, next_any);
             }
@@ -445,6 +422,24 @@ fn tree_getters_are_callable_on_parsed_and_live_nodes() {
     assert_eq!(page.js_console().join(" "), "true true true true true true true");
 }
 
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn shadow_roots_are_no_children_in_later_turns() {
+    let mut page = crate::WebView::new(300, 200);
+    page.set_html_no_js("<div id=a><b></b>t<i></i></div><div id=e></div>");
+    page.execute_js(&[String::from(r#"
+        window.a = document.getElementById("a"); window.e = document.getElementById("e");
+        a.attachShadow({ mode: "open" }).innerHTML = "<u></u><slot></slot>";
+        e.attachShadow({ mode: "open" }).innerHTML = "<s></s>";
+    "#)]);
+    page.eval_js_for_devtools(r#"[a.firstChild, a.lastChild, a.firstElementChild, a.lastElementChild,
+        a.lastChild.nextSibling, a.lastElementChild.nextElementSibling, e.firstChild, e.lastChild,
+        e.firstElementChild, e.lastElementChild, a.shadowRoot.previousSibling, a.shadowRoot.nextSibling]
+        .map(n => n && n.nodeName).join() + a.childElementCount + e.childElementCount"#);
+    let last = page.js_console().last().cloned().unwrap_or_default();
+    assert!(last.ends_with("B,I,B,I,,,,,,,,20"), "{last}");
+}
+
 const CHILD_PROPERTIES: &[&str] = &[
     "children", "childNodes", "childElementCount", "firstChild", "lastChild",
     "firstElementChild", "lastElementChild",
@@ -501,10 +496,13 @@ fn el_lazy_children(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         let id = extract_node_id(&parent);
         if let Some(dom) = get_bridge(vm).map(|bridge| bridge.dom()) {
             if let Some(node) = usize::try_from(id).ok().and_then(|id| dom.nodes.get(id)) {
-                let mut elements = node.children.iter().copied().filter(|&id| dom.tag(id).is_some());
+                // A shadow root hangs below its host here, but is no child.
+                let template = dom.tag(id as usize) == Some(crate::dom::Tag::Template);
+                let mut nodes = node.children.iter().copied().filter(|&id| !template && !dom.is_shadow_root(id));
+                let mut elements = nodes.clone().filter(|&id| dom.tag(id).is_some());
                 let child = match name.as_str() {
-                    "firstChild" => node.children.first().copied(),
-                    "lastChild" => node.children.last().copied(),
+                    "firstChild" => nodes.next(),
+                    "lastChild" => nodes.next_back(),
                     "firstElementChild" => elements.next(),
                     "lastElementChild" => elements.next_back(),
                     _ => return JsValue::Number(elements.count() as f64),
@@ -552,6 +550,9 @@ fn el_tree_link(vm: &mut Vm, _: &[JsValue]) -> JsValue {
             ids[index + 1..].iter().find(&mut accept)
         };
         return sibling.map(|&child| make_element(vm, child)).unwrap_or(JsValue::Null);
+    }
+    if get_bridge(vm).is_some_and(|bridge| bridge.dom().is_shadow_root(id as usize)) {
+        return JsValue::Null;
     }
     let (pe, ne, pa, na) = compute_sibling_ids(vm, id as usize);
     let sibling = match name.as_str() {
