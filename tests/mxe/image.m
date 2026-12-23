@@ -47,8 +47,16 @@ static NSImage *halves(BOOL flipped) { return [NSImage imageWithSize:NSMakeSize(
 @end
 static NSButton *button(NSView *in, NSRect r, NSString *t, NSImage *i, id o, SEL a) { NSButton *b = [NSButton buttonWithTitle:t image:i target:o action:a]; b.frame = r; if (!t.length) b.imagePosition = NSImageOnly; [in addSubview:b]; return b; }
 
+// A page of 10 by 20 points: red below, a green picture with half its opacity above, a blue line on the left.
+static void pdf(void) {
+  NSString *code = @"1 0 0 rg 0 0 10 10 re f /A gs q 10 0 0 10 0 10 cm /P Do Q 0 0 1 RG 2 w 0 0 m 0 20 l S";
+  NSString *file = [NSString stringWithFormat:@"%%PDF-1.4\n1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj 2 0 obj <</Kids[3 0 R]/Count 1>> endobj 3 0 obj <</Type/Page/MediaBox[0 0 10 20]/Contents 4 0 R/Resources<</ExtGState<</A<</ca 0.5>>>>/XObject<</P 5 0 R>>>>>> endobj\n4 0 obj <</Length %lu>> stream\n%@\nendstream endobj\n5 0 obj <</Subtype/Image/Width 1/Height 1/BitsPerComponent 8/ColorSpace/DeviceRGB/Filter/ASCIIHexDecode/Length 7>> stream\n00ff00>\nendstream endobj\ntrailer <</Root 1 0 R>>", (unsigned long)code.length, code];
+  NSData *d = [file dataUsingEncoding:NSASCIIStringEncoding]; NSImage *i = [[NSImage alloc] initWithData:d]; CHECK(i && NSEqualSizes(i.size, NSMakeSize(10, 20))); CHECK([i.representations.firstObject isKindOfClass:[NSPDFImageRep class]] && [(NSPDFImageRep *)i.representations.firstObject pageCount] == 1);
+  NSBitmapImageRep *r = drawn(20, 40, NO, ^{ [i drawInRect:NSMakeRect(0, 0, 20, 40)]; }); CHECK(at(r, 12, 30) == 0xff0000ff); CHECK(at(r, 0, 30) == 0x0000ffff); uint32_t g = at(r, 12, 5); CHECK((g & 0xff) == 0x80 && g >> 24 == 0 && (g >> 16 & 0xff) > 0x7e); CHECK(![[NSImage alloc] initWithData:[d subdataWithRange:NSMakeRange(0, 20)]]);
+}
 int main(int argc, char **argv) { @autoreleasepool {
   NSData *data = [NSData dataWithBytes:png length:sizeof png]; NSImage *i = [[NSImage alloc] initWithData:data]; NSRect all = NSMakeRect(0, 0, 4, 2);
+  if (argc < 2) pdf();
   if (argc > 1) {
     [NSApplication sharedApplication]; NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 80, 420, 330) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO]; w.title = @"Images"; w.releasedWhenClosed = NO;
     NSArray *list = @[i, halves(NO), [NSImage imageNamed:NSImageNameAddTemplate], [NSImage imageNamed:NSImageNameMenuOnStateTemplate], [NSImage imageNamed:NSImageNameStatusAvailable], [NSImage imageNamed:NSImageNameStatusUnavailable]];

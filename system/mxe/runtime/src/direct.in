@@ -41,7 +41,7 @@ direct! {
     strcoll_l strcpy strcspn strdup strftime strftime_l strlcat strlcpy strncasecmp strncat strncmp
     strncpy strndup strnlen strpbrk strptime strrchr strsep strspn strstr strtod strtod_l strtof
     strtof_l strtoimax strtok strtok_r strtol strtold strtold_l strtoll strtoul strtoull strtoumax
-    strxfrm strxfrm_l swab symlink sync system tan tanf tanh tanhf tanl tcdrain tcflush tcgetpgrp
+    strxfrm strxfrm_l swab symlink sync tan tanf tanh tanhf tanl tcdrain tcflush tcgetpgrp
     tcsetpgrp tdelete tempnam tfind tgamma time timegm tmpnam tolower tolower_l toupper
     toupper_l towlower towlower_l towupper towupper_l trunc truncate truncf truncl tsearch ttyname
     ttyname_r twalk tzset umask ungetc ungetwc unlink unlockpt unsetenv uselocale usleep vasprintf

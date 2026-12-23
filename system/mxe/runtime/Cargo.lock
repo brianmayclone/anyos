@@ -36,6 +36,13 @@ name = "libmacho"
 version = "0.1.0"
 
 [[package]]
+name = "libpdf"
+version = "0.1.0"
+dependencies = [
+ "libimage",
+]
+
+[[package]]
 name = "libsyscall"
 version = "0.1.0"
 dependencies = [
@@ -58,4 +65,5 @@ dependencies = [
  "libdmg",
  "libimage",
  "libmacho",
+ "libpdf",
 ]

@@ -383,6 +383,93 @@ pub unsafe extern "C" fn posix_spawn(
     libc::close(pipe[0]);
     errno::returned(error)
 }
+/// Starts the shell of MXE. `system` and `popen` of the C library take that of the host.
+unsafe fn shell(line: *const c_char, actions: &mut Actions, attributes: &mut Attributes) -> Result<c_int, c_int> {
+    let argv = [c"sh".as_ptr(), c"-c".as_ptr(), line, std::ptr::null()];
+    let (actions, attributes) = (&raw const *actions, &raw const *attributes);
+    let mut pid = 0;
+    match posix_spawn(&mut pid, c"/bin/sh".as_ptr(), &actions, &attributes, argv.as_ptr().cast(), std::ptr::null()) {
+        0 => Ok(pid),
+        error => Err(error),
+    }
+}
+pub unsafe extern "C" fn system(line: *const c_char) -> c_int {
+    if line.is_null() {
+        return 1;
+    }
+    let (mut quiet, mut old): (libc::sigaction, [libc::sigaction; 2]) = std::mem::zeroed();
+    quiet.sa_sigaction = libc::SIG_IGN;
+    let signals = [libc::SIGINT, libc::SIGQUIT];
+    for (signal, old) in signals.iter().zip(&mut old) {
+        libc::sigaction(*signal, &quiet, old);
+    }
+    let (mut block, mut mask): (libc::sigset_t, libc::sigset_t) = std::mem::zeroed();
+    libc::sigaddset(&mut block, libc::SIGCHLD);
+    libc::pthread_sigmask(libc::SIG_BLOCK, &block, &mut mask);
+    // The shell gets the two signals and an empty mask again.
+    const DEFAULTS_AND_MASK: i16 = 4 | 8;
+    let mut attributes = Attributes { flags: DEFAULTS_AND_MASK, defaults: 1 << 1 | 1 << 2, ..Attributes::default() };
+    let mut status = 127 << 8;
+    let error = match shell(line, &mut Actions::default(), &mut attributes) {
+        Ok(pid) => loop {
+            let r = waitpid(pid, &mut status, 0);
+            if r == pid {
+                break 0;
+            }
+            let error = *libc::__errno_location();
+            if error != libc::EINTR {
+                status = -1;
+                break error;
+            }
+        },
+        Err(_) => 0,
+    };
+    libc::pthread_sigmask(libc::SIG_SETMASK, &mask, std::ptr::null_mut());
+    for (signal, old) in signals.iter().zip(&old) {
+        libc::sigaction(*signal, old, std::ptr::null_mut());
+    }
+    if error != 0 {
+        *libc::__errno_location() = error;
+    }
+    status
+}
+/// Streams of `popen` with their processes.
+static PIPES: std::sync::Mutex<Vec<(usize, c_int)>> = std::sync::Mutex::new(Vec::new());
+pub unsafe fn popen(line: *const c_char, mode: *const c_char) -> *mut libc::FILE {
+    let reads = *mode as u8 == b'r';
+    let mut ends = [0; 2];
+    if libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
+        return std::ptr::null_mut();
+    }
+    let (mine, theirs) = if reads { (ends[0], ends[1]) } else { (ends[1], ends[0]) };
+    let started = shell(line, &mut Actions(vec![FileAction::Dup(theirs, reads as c_int)]), &mut Attributes::default());
+    libc::close(theirs);
+    let stream = match started {
+        Ok(_) => libc::fdopen(mine, if reads { c"r".as_ptr() } else { c"w".as_ptr() }),
+        Err(_) => std::ptr::null_mut(),
+    };
+    if stream.is_null() {
+        libc::close(mine);
+    } else if let Ok(pid) = started {
+        PIPES.lock().unwrap().push((stream as usize, pid));
+    }
+    stream
+}
+pub unsafe extern "C" fn pclose(stream: *mut libc::FILE) -> c_int {
+    let found = {
+        let mut pipes = PIPES.lock().unwrap();
+        pipes.iter().position(|p| p.0 == stream as usize).map(|n| pipes.swap_remove(n).1)
+    };
+    let Some(pid) = found else { return errno::fail(libc::ECHILD) };
+    libc::fclose(stream);
+    let mut status = 0;
+    while waitpid(pid, &mut status, 0) < 0 {
+        if *libc::__errno_location() != libc::EINTR {
+            return -1;
+        }
+    }
+    status
+}
 pub unsafe extern "C" fn posix_spawnp(
     pid: *mut c_int, file: *const c_char, actions: *const *const Actions,
     attr: *const *const Attributes, argv: Strings, envp: Strings,

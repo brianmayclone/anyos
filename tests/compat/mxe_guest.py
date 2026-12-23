@@ -82,11 +82,11 @@ def main():
         files += [(path, f"{GUEST}/root/{name}") for path, name in libraries]
         # Linux programs do not see the fonts of anyOS.
         files += [(font, f"{GUEST}/fonts/{font.name}") for font in sorted((Path(__file__).resolve().parents[2] / "sysroot/System/fonts").glob("[ij]*.ttf"))]
-        files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("cxx", "libcxx-test.dylib", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image", "editor", "panel", "layout", "layers", "network", "remote", "curl", "signals", "share", "sound")]
+        files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("cxx", "libcxx-test.dylib", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image", "editor", "panel", "layout", "layers", "network", "remote", "curl", "signals", "share", "sound", "more", "video")]
     if args.command:
         files += [(path, f"/System/mxe/root/{name}") for path, name in libraries]
         if libraries:
-            files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("cxx", "libcxx-test.dylib", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image", "editor", "panel", "layout", "layers", "network", "remote", "curl", "signals", "share", "sound")]
+            files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("cxx", "libcxx-test.dylib", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image", "editor", "panel", "layout", "layers", "network", "remote", "curl", "signals", "share", "sound", "more", "video")]
             files.append((Path(__file__).resolve().parents[1] / "mxe/shell.sh", f"{NATIVE}/shell.sh"))
         files += [(args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"),
                   (args.command.resolve(strict=True), "/System/bin/mxe")]
@@ -106,7 +106,7 @@ def main():
                    ("mac text | grep -i -e checks -e fail", "text: 87 checks, 0 failures"),
                    ("mac appkit | grep -i -e checks -e fail", "88 checks, 0 failures"),
                    ("mac nib | grep -i -e checks -e fail", "87 checks, 0 failures"),
-                   ("mac table | grep -i -e checks -e fail", "47 checks, 0 failures"),
+                   ("mac table | grep -i -e checks -e fail", "57 checks, 0 failures"),
                    ("mac image | grep -i -e checks -e fail", "image: 53 checks, 0 failures"),
                    ("mac editor | grep -i -e checks -e fail", "editor: 31 checks, 0 failures"),
                    ("mac panel | grep -i -e checks -e fail", "panel: 13 checks, 0 failures"),
@@ -118,7 +118,9 @@ def main():
                    ("mac dispatch deadlock 2>&1 | grep -o 'dispatch_sync waits'", "dispatch_sync waits"),
                    ("mac share | grep -i -e checks -e fail", "share: 17 checks, 0 failures"),
                    ("mac sound | grep -i -e checks -e fail", "sound: 53 checks, 0 failures"),
-                   ("mac signals | grep -i -e checks -e fail", "signals: 7 checks, 0 failures")]
+                   ("mac signals | grep -i -e checks -e fail", "signals: 7 checks, 0 failures"),
+                   ("mac more | grep -i -e checks -e fail", "more: 52 checks, 0 failures"),
+                   ("mac video | grep -i -e checks -e fail", "video: 13 checks, 0 failures")]
     checks += [item for name in programs for item in WORK[name]]
     # One script in the guest: typed commands are slow and lose quotes.
     script = args.output / "run.sh"

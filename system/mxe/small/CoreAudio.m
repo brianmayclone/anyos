@@ -20,7 +20,7 @@ static int value(UInt32 o, const Address *a, const void *key, UInt8 *out, bool g
     case 'lchn': text = true; case 'chnm': if (in || a->element < 1 || a->element > 2) return UNKNOWN; t = a->element == 1 ? "Left" : "Right"; break;
     case 'nsrt': case 'asrt': d[0] = RATE; return 8; case 'nsr#': d[0] = d[1] = RATE; return 16; case 'fsiz': return NUMBER(atomic_load(&frames)); case 'fsz#': d[0] = 64; d[1] = SLICE; return 16;
     case 'ltnc': return NUMBER(in ? 0 : QUEUE); case 'saft': case 'hidn': return NUMBER(0); case 'tran': return NUMBER('bltn'); case 'livn': return NUMBER(1); case 'dflt': case 'sflt': return NUMBER(!in); case 'goin': case 'gone': return NUMBER(atomic_load(&playing) > 0); case 'oink': return NUMBER(-1); case 'akin': return NUMBER(DEVICE);
-    case 'stm#': case 'ownd': return in ? 0 : NUMBER(STREAM); case 'dch2': u[0] = 1; u[1] = 2; return 8; case 'sfmt': if (in) return UNKNOWN; memcpy(out, &f, sizeof f); return sizeof f;
+    case 'cntl': return 0; case 'stm#': case 'ownd': return in ? 0 : NUMBER(STREAM); case 'dch2': u[0] = 1; u[1] = 2; return 8; case 'sfmt': if (in) return UNKNOWN; memcpy(out, &f, sizeof f); return sizeof f;
     case 'slay': { Buffers *b = (Buffers *)out; memset(b, 0, sizeof *b); b->count = !in; if (in) return 8; b->buffers[0] = (Buffer){2, atomic_load(&frames) * 8, NULL}; return sizeof *b; } }
   else switch (a->selector) {
     case 'sdir': return NUMBER(0); case 'schn': return NUMBER(1); case 'term': return NUMBER('spkr'); case 'ltnc': return NUMBER(0); case 'sact': return NUMBER(1);

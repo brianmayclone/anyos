@@ -13,6 +13,7 @@ pub mod locale;
 pub mod mach;
 pub mod misc;
 pub mod net;
+pub mod pdf;
 pub mod picture;
 pub mod place;
 pub mod port;

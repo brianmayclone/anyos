@@ -24,6 +24,10 @@ APPKIT_EXTERN NSImageName const NSImageNameApplicationIcon, NSImageNameCaution, 
 + (nullable NSArray<NSImageRep *> *)imageRepsWithContentsOfURL:(NSURL *)u;
 @end
 typedef NS_OPTIONS(NSUInteger, NSBitmapFormat) { NSBitmapFormatAlphaFirst = 1, NSBitmapFormatAlphaNonpremultiplied = 2, NSBitmapFormatFloatingPointSamples = 4 };
+@interface NSPDFImageRep : NSImageRep
++ (nullable instancetype)imageRepWithData:(NSData *)d; - (nullable instancetype)initWithData:(NSData *)d;
+@property (readonly, copy) NSData *PDFRepresentation; @property (readonly) NSRect bounds; @property NSInteger currentPage; @property (readonly) NSInteger pageCount;
+@end
 @interface NSBitmapImageRep : NSImageRep
 + (nullable NSArray<NSImageRep *> *)imageRepsWithData:(NSData *)d;
 + (nullable instancetype)imageRepWithData:(NSData *)d;

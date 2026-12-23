@@ -80,7 +80,7 @@ pub unsafe extern "C" fn fdopen(fd: c_int, mode: *const c_char) -> *mut FILE {
     made(libc::fdopen(fd, mode), mode)
 }
 pub unsafe extern "C" fn popen(command: *const c_char, mode: *const c_char) -> *mut FILE {
-    made(libc::popen(command, mode), mode)
+    made(super::proc::popen(command, mode), mode)
 }
 pub unsafe extern "C" fn tmpfile() -> *mut FILE {
     made(libc::tmpfile(), c"w".as_ptr())
@@ -104,7 +104,7 @@ pub unsafe extern "C" fn fclose(stream: *mut FILE) -> c_int {
     close(stream, libc::fclose)
 }
 pub unsafe extern "C" fn pclose(stream: *mut FILE) -> c_int {
-    close(stream, libc::pclose)
+    close(stream, super::proc::pclose)
 }
 /// The memory of the program is not used, see above.
 pub unsafe extern "C" fn setvbuf(stream: *mut FILE, _memory: *mut c_char, mode: c_int, _size: usize) -> c_int {

@@ -25,6 +25,10 @@ pub fn active() -> bool {
 pub const AVAILABLE: bool = cfg!(mxe_arm64);
 pub fn activate() {
     ACTIVE.store(true, Relaxed);
+    // The translator has a handler as well, which takes the lock of the cache.
+    // The one registered last runs first: other threads must have stopped by
+    // then, they may need that lock to come to an end.
+    cache();
     // Before any handler of the program, so that this comes last and first.
     unsafe { libc::pthread_atfork(Some(before_fork), Some(after_fork), Some(after_fork_in_child)) };
 }

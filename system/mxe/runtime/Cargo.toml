@@ -10,6 +10,7 @@ description = "Loads and runs macOS programs on the Linux system call ABI"
 libc = "0.2"
 libmacho = { path = "../../../libs/libmacho" }
 libimage = { path = "../../../libs/libimage", features = ["host"] }
+libpdf = { path = "../../../libs/libpdf", features = ["host"] }
 libdmg = { path = "../../../libs/libdmg", features = ["host"] }
 
 [profile.dev]

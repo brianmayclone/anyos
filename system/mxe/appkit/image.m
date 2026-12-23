@@ -1,11 +1,23 @@
 // Images, and the view that shows one. A picture is drawn with CoreGraphics;
 // files are read by ImageIO.
 #import "view.h"
+#include <CoreGraphics/CGPDFDocument.h>
 #include <objc/runtime.h>
 NAMED(NSImageHintCTM, "NSImageHintCTM") NAMED(NSImageHintInterpolation, "NSImageHintInterpolation") NAMED(NSImageHintUserInterfaceLayoutDirection, "NSImageHintUserInterfaceLayoutDirection")
 NAMED(NSImageNameApplicationIcon, "NSApplicationIcon") NAMED(NSImageNameCaution, "NSCaution") NAMED(NSImageNameFolder, "NSFolder") NAMED(NSImageNameMultipleDocuments, "NSMultipleDocuments") NAMED(NSImageNameInfo, "NSInfo") NAMED(NSImageNameAdvanced, "NSAdvanced") NAMED(NSImageNamePreferencesGeneral, "NSPreferencesGeneral") NAMED(NSImageNameColorPanel, "NSColorPanel") NAMED(NSImageNameQuickLookTemplate, "NSQuickLookTemplate") NAMED(NSImageNameShareTemplate, "NSShareTemplate")
 NAMED(NSImageNameStatusAvailable, "NSStatusAvailable") NAMED(NSImageNameStatusPartiallyAvailable, "NSStatusPartiallyAvailable") NAMED(NSImageNameStatusUnavailable, "NSStatusUnavailable") NAMED(NSImageNameStatusNone, "NSStatusNone") NAMED(NSImageNameAddTemplate, "NSAddTemplate") NAMED(NSImageNameRemoveTemplate, "NSRemoveTemplate") NAMED(NSImageNameMenuOnStateTemplate, "NSMenuCheckmark") NAMED(NSImageNameMenuMixedStateTemplate, "NSMenuMixedState") NAMED(NSImageNameGoLeftTemplate, "NSGoLeftTemplate") NAMED(NSImageNameGoRightTemplate, "NSGoRightTemplate") NAMED(NSImageNameStopProgressTemplate, "NSStopProgressTemplate")
 static CGContextRef now(void) { return [[NSGraphicsContext currentContext] CGContext]; }
+
+// The first page of a PDF file, which stays sharp in each size.
+@implementation NSPDFImageRep { NSData *_data; CGPDFDocumentRef _file; NSInteger _page; }
++ (id)imageRepWithData:(NSData *)d { return [[[self alloc] initWithData:d] autorelease]; }
+- (id)initWithData:(NSData *)d { if (!(self = [super init])) return nil; CGDataProviderRef p = d ? CGDataProviderCreateWithCFData((CFDataRef)d) : NULL; _file = CGPDFDocumentCreateWithProvider(p); CGDataProviderRelease(p); if (!CGPDFDocumentGetNumberOfPages(_file)) { [self release]; return nil; } _data = [d copy]; [self setAlpha:YES]; [self setSize:[self bounds].size]; return self; }
+- (void)dealloc { [_data release]; CGPDFDocumentRelease(_file); [super dealloc]; } - (id)copyWithZone:(NSZone *)z { NSPDFImageRep *r = [super copyWithZone:z]; r->_data = [_data retain]; r->_file = CGPDFDocumentRetain(_file); r->_page = _page; return r; }
+- (NSData *)PDFRepresentation { return _data; } - (NSInteger)pageCount { return (NSInteger)CGPDFDocumentGetNumberOfPages(_file); } - (NSInteger)currentPage { return _page; } - (void)setCurrentPage:(NSInteger)n { if (n >= 0 && n < [self pageCount]) _page = n; }
+- (NSRect)bounds { return CGPDFPageGetBoxRect(CGPDFDocumentGetPage(_file, (size_t)_page + 1), kCGPDFCropBox); }
+- (BOOL)draw { CGContextRef c = now(); NSRect b = [self bounds]; NSSize s = [self size]; if (!c || NSIsEmptyRect(b)) return NO; CGContextSaveGState(c); CGContextScaleCTM(c, s.width / b.size.width, s.height / b.size.height); CGContextTranslateCTM(c, -b.origin.x, -b.origin.y); CGContextDrawPDFPage(c, CGPDFDocumentGetPage(_file, (size_t)_page + 1)); CGContextRestoreGState(c); return YES; }
+@end
+static NSArray *data_reps(NSData *d) { if ([d length] > 8 && !memcmp([d bytes], "%PDF-", 5)) { id r = [NSPDFImageRep imageRepWithData:d]; return r ? [NSArray arrayWithObject:r] : nil; } return [NSBitmapImageRep imageRepsWithData:d]; }
 
 @implementation NSImageRep
 @synthesize size = _size, pixelsWide = _wide, pixelsHigh = _high, bitsPerSample = _bits, alpha = _alpha, opaque = _opaque, colorSpaceName = _space;
@@ -19,8 +31,8 @@ static CGContextRef now(void) { return [[NSGraphicsContext currentContext] CGCon
   NSSize s = r ? r->size : _size; size_t w = (size_t)ceil(s.width), t = (size_t)ceil(s.height); if (!w || !t || w > 16384 || t > 16384) return NULL; CGColorSpaceRef k = CGColorSpaceCreateDeviceRGB(); CGContextRef c = CGBitmapContextCreate(NULL, w, t, 8, 0, k, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little); CGColorSpaceRelease(k); if (!c) return NULL;
   [NSGraphicsContext saveGraphicsState]; [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:c flipped:NO]]; @try { [self drawInRect:NSMakeRect(0, 0, w, t)]; } @finally { [NSGraphicsContext restoreGraphicsState]; } CGImageRef i = CGBitmapContextCreateImage(c); CGContextRelease(c); return (CGImageRef)[(id)i autorelease];
 }
-+ (NSArray *)imageRepsWithContentsOfFile:(NSString *)p { NSData *d = p ? [NSData dataWithContentsOfFile:p] : nil; return d ? [NSBitmapImageRep imageRepsWithData:d] : nil; }
-+ (NSArray *)imageRepsWithContentsOfURL:(NSURL *)u { NSData *d = u ? [NSData dataWithContentsOfURL:u] : nil; return d ? [NSBitmapImageRep imageRepsWithData:d] : nil; }
++ (NSArray *)imageRepsWithContentsOfFile:(NSString *)p { NSData *d = p ? [NSData dataWithContentsOfFile:p] : nil; return d ? data_reps(d) : nil; }
++ (NSArray *)imageRepsWithContentsOfURL:(NSURL *)u { NSData *d = u ? [NSData dataWithContentsOfURL:u] : nil; return d ? data_reps(d) : nil; }
 @end
 
 // Either a finished picture, or memory that the program writes to.
@@ -79,7 +91,7 @@ static NSMutableDictionary *names(void) { static NSMutableDictionary *n; static 
 - (void)dealloc { [_reps release]; [_name release]; [_canvas release]; [_words release]; [_back release]; [super dealloc]; }
 - (id)copyWithZone:(NSZone *)z { NSImage *i = [[[self class] alloc] initWithSize:_size]; for (NSImageRep *r in _reps) { NSImageRep *k = [r copy]; [i->_reps addObject:k]; [k release]; } i->_template = _template; i->_flipped = _flipped; i->_caps = _caps; i->_mode = _mode; i->_words = [_words copy]; i->_back = [_back copy]; return i; }
 - (id)_with:(NSArray *)r { if (![r count]) { [self release]; return nil; } if ((self = [self initWithSize:NSZeroSize])) [_reps addObjectsFromArray:r]; return self; }
-- (id)initWithData:(NSData *)d { return [self _with:[NSBitmapImageRep imageRepsWithData:d]]; }
+- (id)initWithData:(NSData *)d { return [self _with:data_reps(d)]; }
 - (id)initWithContentsOfURL:(NSURL *)u { return [u isFileURL] ? [self initWithContentsOfFile:[u path]] : [self initWithData:[NSData dataWithContentsOfURL:u]]; }
 // "name@2x.png" holds the same picture with twice the pixels.
 static NSArray *reps_of(NSString *p) {
@@ -98,14 +110,14 @@ static NSArray *reps_of(NSString *p) {
 static BOOL line(NSRect r, const CGFloat *p, int n) { CGContextRef c = now(); CGContextSetStrokeColorWithColor(c, [[NSColor blackColor] CGColor]); CGContextSetLineWidth(c, r.size.width * .12); CGContextSetLineCap(c, kCGLineCapRound); CGContextSetLineJoin(c, kCGLineJoinRound); for (int i = 0; i < n; i++) { CGFloat x = p[i * 3 + 1] * r.size.width, y = p[i * 3 + 2] * r.size.height; if (p[i * 3]) CGContextAddLineToPoint(c, x, y); else CGContextMoveToPoint(c, x, y); } CGContextStrokePath(c); return YES; }
 // Simple signs of our own; the names are those that programs ask for.
 static NSImage *sign(NSString *n) {
-  static const struct { const char *name; int count; CGFloat p[12]; } signs[] = {{"NSAddTemplate", 4, {0, .5, .15, 1, .5, .85, 0, .15, .5, 1, .85, .5}}, {"NSRemoveTemplate", 2, {0, .15, .5, 1, .85, .5}}, {"NSMenuMixedState", 2, {0, .2, .5, 1, .8, .5}}, {"NSMenuCheckmark", 3, {0, .15, .5, 1, .4, .22, 1, .85, .8}}, {"NSGoLeftTemplate", 3, {0, .65, .15, 1, .3, .5, 1, .65, .85}}, {"NSGoRightTemplate", 3, {0, .35, .15, 1, .7, .5, 1, .35, .85}}, {"NSStopProgressTemplate", 4, {0, .2, .2, 1, .8, .8, 0, .2, .8, 1, .8, .2}}};
+  static const struct { const char *name; int count; CGFloat p[12]; } signs[] = {{"NSAddTemplate", 4, {0, .5, .15, 1, .5, .85, 0, .15, .5, 1, .85, .5}}, {"NSRemoveTemplate", 2, {0, .15, .5, 1, .85, .5}}, {"NSMenuMixedState", 2, {0, .2, .5, 1, .8, .5}}, {"NSMenuCheckmark", 3, {0, .15, .5, 1, .4, .22, 1, .85, .8}}, {"NSAscendingSortIndicator", 3, {0, .2, .35, 1, .5, .65, 1, .8, .35}}, {"NSDescendingSortIndicator", 3, {0, .2, .65, 1, .5, .35, 1, .8, .65}}, {"NSGoLeftTemplate", 3, {0, .65, .15, 1, .3, .5, 1, .65, .85}}, {"NSGoRightTemplate", 3, {0, .35, .15, 1, .7, .5, 1, .35, .85}}, {"NSStopProgressTemplate", 4, {0, .2, .2, 1, .8, .8, 0, .2, .8, 1, .8, .2}}};
   static const struct { const char *name; CGFloat c[3]; } dots[] = {{"NSStatusAvailable", {.2, .75, .3}}, {"NSStatusPartiallyAvailable", {.95, .7, .1}}, {"NSStatusUnavailable", {.9, .25, .2}}, {"NSStatusNone", {.6, .6, .6}}}; const char *u = [n UTF8String];
   for (size_t i = 0; i < sizeof signs / sizeof *signs; i++) if (!strcmp(u, signs[i].name)) { const CGFloat *p = signs[i].p; int k = signs[i].count; NSImage *m = [NSImage imageWithSize:NSMakeSize(12, 12) flipped:NO drawingHandler:^(NSRect r) { return line(r, p, k); }]; [m setTemplate:YES]; return m; }
   for (size_t i = 0; i < sizeof dots / sizeof *dots; i++) if (!strcmp(u, dots[i].name)) { const CGFloat *k = dots[i].c; return [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^(NSRect r) { CGContextRef c = now(); CGContextSetRGBFillColor(c, k[0], k[1], k[2], 1); CGContextFillEllipseInRect(c, NSInsetRect(r, 3, 3)); return YES; }]; }
   return nil;
 }
 static NSImage *file(NSBundle *b, NSString *n) {
-  NSString *e = [n pathExtension]; NSArray *types = [NSArray arrayWithObjects:@"png", @"icns", @"jpg", @"jpeg", @"gif", @"webp", @"bmp", @"ico", nil]; NSString *p = [types containsObject:[e lowercaseString]] ? [b pathForResource:[n stringByDeletingPathExtension] ofType:e] : nil;
+  NSString *e = [n pathExtension]; NSArray *types = [NSArray arrayWithObjects:@"png", @"icns", @"jpg", @"jpeg", @"gif", @"webp", @"bmp", @"ico", @"pdf", nil]; NSString *p = [types containsObject:[e lowercaseString]] ? [b pathForResource:[n stringByDeletingPathExtension] ofType:e] : nil;
   for (NSString *t in types) { if (p) break; p = [b pathForResource:n ofType:t]; if (!p) p = [b pathForResource:[n stringByAppendingString:@"@2x"] ofType:t]; } return p ? [[[NSImage alloc] initWithContentsOfFile:p] autorelease] : nil;
 }
 // Most programs keep their pictures in one catalog.
@@ -121,7 +133,7 @@ static NSImage *from_catalog(NSBundle *b, NSString *n) {
 }
 + (NSImage *)imageNamed:(NSString *)n {
   if (![n length]) return nil; NSBundle *b = [NSBundle mainBundle]; NSMutableDictionary *d = names(); @synchronized(d) {
-    NSImage *i = [d objectForKey:n]; if (i) return [[i retain] autorelease]; if ([n isEqual:NSImageNameApplicationIcon]) { NSString *k = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleIconFile"]; i = [k length] ? file(b, k) : nil; } else i = file(b, n); if (!i) i = from_catalog(b, n); if (!i) i = sign(n); if (!i && [n isEqual:@"NSShareTemplate"]) i = [self imageWithSystemSymbolName:@"square.and.arrow.up" accessibilityDescription:nil]; if (!i && [n isEqual:@"NSQuickLookTemplate"]) i = [self imageWithSystemSymbolName:@"eye" accessibilityDescription:nil]; if (!i && [n isEqual:@"NSFolder"]) i = [[NSWorkspace sharedWorkspace] iconForFileType:@"public.folder"];
+    NSImage *i = [d objectForKey:n]; if (i) return [[i retain] autorelease]; if ([n isEqual:NSImageNameApplicationIcon]) { NSString *k = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleIconFile"]; i = [k length] ? file(b, k) : nil; } else i = file(b, n); if (!i) i = from_catalog(b, n); if (!i) i = sign(n); if (!i && [n isEqual:@"NSShareTemplate"]) i = [self imageWithSystemSymbolName:@"square.and.arrow.up" accessibilityDescription:nil]; if (!i && [n isEqual:@"NSActionTemplate"]) i = [self imageWithSystemSymbolName:@"gearshape" accessibilityDescription:nil]; if (!i && [n isEqual:@"NSQuickLookTemplate"]) i = [self imageWithSystemSymbolName:@"eye" accessibilityDescription:nil]; if (!i && [n isEqual:@"NSFolder"]) i = [[NSWorkspace sharedWorkspace] iconForFileType:@"public.folder"];
     if (!i) { if (getenv("MXE_DEBUG")) NSLog(@"no image %@", n); return nil; } if ([[n stringByDeletingPathExtension] hasSuffix:@"Template"]) [i setTemplate:YES]; i->_name = [n copy]; [d setObject:i forKey:n]; return [[i retain] autorelease]; }
 }
 // Symbols are pictures of anyOS with a similar meaning, see symbols.txt.
@@ -144,7 +156,7 @@ extern const unsigned char mxe_symbols[];
 - (void)setSize:(NSSize)s { _size = s; } - (BOOL)isValid { return [_reps count] > 0; } - (void)recache { }
 - (NSArray *)representations { return [[_reps copy] autorelease]; } - (void)addRepresentation:(NSImageRep *)r { if (r) [_reps addObject:r]; } - (void)addRepresentations:(NSArray *)r { [_reps addObjectsFromArray:r]; } - (void)removeRepresentation:(NSImageRep *)r { [_reps removeObjectIdenticalTo:r]; }
 // The smallest picture with enough pixels, or else the largest.
-- (NSImageRep *)_best:(CGFloat)w { NSImageRep *b = nil; for (NSImageRep *r in _reps) { if ([r isKindOfClass:[MXEBlockRep class]]) return r; if (!b) { b = r; continue; } NSInteger p = [r pixelsWide], q = [b pixelsWide]; if (q + .5 < w ? p > q : p + .5 >= w && p < q) b = r; } return b; }
+- (NSImageRep *)_best:(CGFloat)w { NSImageRep *b = nil; for (NSImageRep *r in _reps) { if ([r isKindOfClass:[MXEBlockRep class]] || [r isKindOfClass:[NSPDFImageRep class]]) return r; if (!b) { b = r; continue; } NSInteger p = [r pixelsWide], q = [b pixelsWide]; if (q + .5 < w ? p > q : p + .5 >= w && p < q) b = r; } return b; }
 static CGFloat pixels(NSRect r, NSGraphicsContext *g) { CGContextRef c = [g CGContext]; if (!c) return r.size.width; CGSize s = CGContextConvertSizeToDeviceSpace(c, CGSizeMake(r.size.width, 0)); return hypot(s.width, s.height); }
 - (NSImageRep *)bestRepresentationForRect:(NSRect)r context:(NSGraphicsContext *)c hints:(NSDictionary *)h { return [self _best:pixels(r, c ? c : [NSGraphicsContext currentContext])]; }
 - (CGImageRef)CGImageForProposedRect:(NSRect *)r context:(NSGraphicsContext *)c hints:(NSDictionary *)h { NSRect a = {NSZeroPoint, [self size]}; if (r) a = *r; return [[self bestRepresentationForRect:a context:c hints:h] CGImageForProposedRect:&a context:c hints:h]; }

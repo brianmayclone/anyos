@@ -42,7 +42,7 @@ static void streams(void) {
   for (int i = 0; i < 40; i++) if (open[i]) { if (own_getc(open[i]) != EOF || !feof(open[i])) bad++; rewind(open[i]); if (getc(open[i]) != i) bad++; fclose(open[i]); snprintf(path, sizeof path, "%s/s%d", folder, i); unlink(path); }
   CHECK(bad == 0);
   FILE *p = popen("echo one; echo two", "r"); char text[32] = ""; int n = 0, c; while (p && (c = own_getc(p)) != EOF && n < 31) text[n++] = (char)c;
-  CHECK(!strcmp(text, "one\ntwo\n")); CHECK(p && pclose(p) == 0);
+  CHECK(!strcmp(text, "one\ntwo\n")); CHECK(p && pclose(p) == 0); CHECK(system("exit 3") == 3 << 8 && system("kill -9 $$") == 9 && system(NULL)); p = popen("read a; exit $a", "w"); CHECK(p && fputs("7\n", p) >= 0 && pclose(p) == 7 << 8);
   char mine[64]; put("b", "0123456789"); snprintf(path, sizeof path, "%s/b", folder); FILE *f = fopen(path, "r");
   CHECK(!setvbuf(f, mine, _IOFBF, sizeof mine) && own_getc(f) == '0'); setvbuf(f, NULL, _IONBF, 0); CHECK(own_getc(f) == '1' && fgets(text, 4, f) && !strcmp(text, "234")); fclose(f); unlink(path);
 }

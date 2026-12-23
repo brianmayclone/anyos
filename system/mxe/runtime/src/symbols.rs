@@ -128,11 +128,13 @@ fn own(t: &mut Table) {
         "getifaddrs" => net::getifaddrs, "freeifaddrs" => net::freeifaddrs, "getmntinfo" => fs::getmntinfo,
         "removexattr" => extra::removexattr, "lchmod" => fs::lchmod, "quotactl" => misc::unsupported,
         "__swbuf" => stream::swbuf, "__srget" => stream::srget, "fopen" => stream::fopen, "fdopen" => stream::fdopen, "freopen" => stream::freopen,
-        "popen" => stream::popen, "pclose" => stream::pclose, "tmpfile" => stream::tmpfile, "fclose" => stream::fclose, "setvbuf" => stream::setvbuf,
+        "popen" => stream::popen, "system" => proc::system, "pclose" => stream::pclose, "tmpfile" => stream::tmpfile, "fclose" => stream::fclose, "setvbuf" => stream::setvbuf,
         "setbuf" => stream::setbuf, "setbuffer" => stream::setbuffer, "setlinebuf" => stream::setlinebuf, "__darwin_check_fd_set_overflow" => misc::fd_set_fits,
         "getxattr" => extra::getxattr, "listxattr" => extra::listxattr,
 
         "mxe_catalog_picture" => catalog::mxe_catalog_picture,
+        "mxe_pdf_open" => pdf::mxe_pdf_open, "mxe_pdf_close" => pdf::mxe_pdf_close, "mxe_pdf_about" => pdf::mxe_pdf_about, "mxe_pdf_page" => pdf::mxe_pdf_page,
+        "mxe_pdf_draw" => pdf::mxe_pdf_draw, "mxe_pdf_picture" => pdf::mxe_pdf_picture, "mxe_pdf_drawn" => pdf::mxe_pdf_drawn,
         "mxe_picture_size" => picture::mxe_picture_size, "mxe_picture_decode" => picture::mxe_picture_decode,
 
         "clock_gettime" => time::clock_gettime, "clock_getres" => time::clock_getres,
