@@ -88,6 +88,55 @@ pub(crate) fn fd_info(slot: FileDescriptor) -> Option<(u32, u32)> {
     Some((id, count))
 }
 
+/// Names that an open file still has, if that is not simply one.
+pub(crate) fn fd_names(slot: FileDescriptor) -> Option<u32> {
+    // Files that live in memory were removed or never had a name.
+    #[cfg(target_arch = "x86_64")]
+    if super::shm::get(slot).is_some() {
+        return Some(0);
+    }
+    fd_info(slot).map(|(_, names)| names)
+}
+
+/// Let open descriptions follow a file that `move_to_store` made an object.
+fn object_moved(old: &str, id: u32, shard: u32) -> Result<(), FsError> {
+    let mut vfs = vfs_lock();
+    let state = vfs.as_mut().ok_or(FsError::IoError)?;
+    let (mut object, _) = volume(state, old).ok_or(FsError::IoError)?;
+    object.push_str(&store::object_path(id));
+    #[cfg(target_arch = "x86_64")]
+    file_pages::renamed(old, &object);
+    for file in state.open_files.iter_mut().flatten() {
+        if matches!(file.fs_id, 3 | 6) && !file.path_retired && file.link.is_none()
+            && file.path.eq_ignore_ascii_case(old)
+        {
+            let name = core::mem::replace(&mut file.path, object.clone());
+            file.link = Some(LinkName { path: name, gone: false });
+            file.parent_cluster = shard;
+        }
+    }
+    Ok(())
+}
+
+/// Make an open file outlive its name, which the caller deletes next. The
+/// object without names is released by `maintain` after the last close.
+/// `NotSupported` means that the volume has no such objects.
+pub(super) fn keep_open(path: &str) -> Result<(), FsError> {
+    sync_open_exfat_path(path, false)?;
+    let Some(DetachedStat { backend: DetachedStatBackend::ExFat(driver), path: relative, .. })
+        = prepare_detached_stat(path, false) else { return Err(FsError::NotSupported) };
+    let (parent, name) = split_parent_name(relative)?;
+    let moved = {
+        let mut fs = driver.lock_inner();
+        let dir = path::write_parent(&fs, parent, name)?;
+        fs.move_to_store(crate::fs::exfat::decode_inode(dir.inode).0, name)?
+    };
+    match moved {
+        Some((id, shard)) => object_moved(path, id, shard),
+        None => Ok(()),
+    }
+}
+
 /// Give a file one more name. `NotSupported` means that these two paths can
 /// not share a file: other volumes and formats, or different protection.
 pub(crate) fn create(old: &str, new: &str) -> Result<(), FsError> {
@@ -138,21 +187,7 @@ pub(crate) fn create(old: &str, new: &str) -> Result<(), FsError> {
         fs.move_to_store(source, old_name)?
     };
     if let Some((id, shard)) = moved {
-        let mut vfs = vfs_lock();
-        let state = vfs.as_mut().ok_or(FsError::IoError)?;
-        let (mut object, _) = volume(state, old).ok_or(FsError::IoError)?;
-        object.push_str(&store::object_path(id));
-        #[cfg(target_arch = "x86_64")]
-        file_pages::renamed(old, &object);
-        for file in state.open_files.iter_mut().flatten() {
-            if matches!(file.fs_id, 3 | 6) && !file.path_retired && file.link.is_none()
-                && file.path.eq_ignore_ascii_case(old)
-            {
-                let name = core::mem::replace(&mut file.path, object.clone());
-                file.link = Some(LinkName { path: name, gone: false });
-                file.parent_cluster = shard;
-            }
-        }
+        object_moved(old, id, shard)?;
     }
     let mut fs = driver.lock_inner();
     let source = parent(&fs, old_parent, old_name)?;

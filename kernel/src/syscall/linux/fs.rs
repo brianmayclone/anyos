@@ -591,7 +591,7 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
                         linux_visible_mode(anyos_file_type(file_type), mode as u32),
                         times,
                     );
-                    if let Some((_, names)) = crate::fs::vfs::links::fd_info(global_id) {
+                    if let Some(names) = crate::fs::vfs::links::fd_names(global_id) {
                         write_link_count(stat_ptr, names, false);
                     }
                     if anyos_file_type(file_type) == 2 {
@@ -722,7 +722,7 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
                         linux_visible_mode(anyos_file_type(file_type), mode as u32),
                         times,
                     );
-                    if let Some((_, names)) = crate::fs::vfs::links::fd_info(global_id) {
+                    if let Some(names) = crate::fs::vfs::links::fd_names(global_id) {
                         write_link_count(statx_ptr, names, true);
                     }
                     if anyos_file_type(file_type) == 2 {

@@ -7,6 +7,8 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 const PAGE: usize = 4096;
 pub(crate) const MAX_SHM_BYTES: u64 = 128 << 20;
+/// Larger files stay on the disk when they are removed while open.
+const MAX_UNLINKED_COPY: u64 = 16 << 20;
 /// Anonymous files may be longer than what they occupy: programs reserve room
 /// that they rarely fill.
 const MAX_SPARSE_BYTES: u64 = 1 << 40;
@@ -297,6 +299,14 @@ pub(crate) fn unlink(path: &str) -> Result<(), FsError> {
     };
     let Some((id, size)) = source else { return delete(path); };
     let result = (|| {
+        // Copying a large file would take long and need as much memory.
+        if size > MAX_UNLINKED_COPY {
+            match super::links::keep_open(backing) {
+                Ok(()) => return delete(path),
+                Err(FsError::NotSupported) => {}
+                Err(e) => return Err(e),
+            }
+        }
         let object = Anonymous::new(Object::load(id, size)?, Label::Unlinked(String::from(path)), false);
         delete(path)?;
         let mut vfs = vfs_lock();
