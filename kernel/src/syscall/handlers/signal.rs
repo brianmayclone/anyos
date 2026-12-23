@@ -284,6 +284,11 @@ pub fn deliver_linux_page_fault(
         trap: 14,
         error: frame.err_code,
     };
+    let (_, entries) = crate::memory::virtual_mem::fault_walk(addr);
+    crate::serial_verbose_println!(
+        "lxe linux fault: tid={} rip={:#x} addr={:#x} err={:#x} pde={:#x} pte={:#x}",
+        crate::task::scheduler::current_tid(), frame.rip, addr, frame.err_code, entries[2], entries[3]
+    );
     deliver_linux_fault(frame, crate::ipc::signal::SIGSEGV, fault)
 }
 

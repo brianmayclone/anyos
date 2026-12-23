@@ -1706,6 +1706,7 @@ pub const PTE_COW: u64 = 1 << 10;
 /// private-file index. Never transfer this bit onto a writable copy.
 const PTE_FILE_COW: u64 = 1 << 55;
 pub(crate) mod file_cow;
+mod forking;
 pub(crate) mod debug_access;
 pub(crate) mod foreign;
 /// A genuinely read-only user mapping (for example ELF text). Share and
@@ -2127,6 +2128,9 @@ fn handle_cow_fault_locked(virt: VirtAddr, defer: bool) -> Option<u64> {
         0 => None,
         1 => claim_exclusive_cow_locked(virt, pte).then_some(0),
         _ => {
+            if let Some(separated) = forking::separate_child(virt, old_phys) {
+                return (separated && claim_exclusive_cow_locked(virt, pte)).then_some(0);
+            }
             // Keep our original reference until after the copy and PTE
             // replacement. A simultaneous exit can drop every OTHER share.
             // Allocation failure leaves the old PTE and count untouched.
@@ -2739,14 +2743,17 @@ fn fork_page_table(
             && cow_refcount_inc_for_fork(phys)
         {
             // Preserve all permissions, including NX and true read-only text.
-            let mut protected = (pte & !PAGE_WRITABLE) | PTE_COW;
+            let mut added = PTE_COW;
             if pte & (PAGE_WRITABLE | PTE_COW) == 0 {
-                protected |= PTE_COW_READONLY;
+                added |= PTE_COW_READONLY;
             }
-            if protected != pte {
-                unsafe { slot.write_volatile(protected) };
+            if pte & (PAGE_WRITABLE | added) != added {
+                // Another CPU can set the Dirty bit at the same time.
+                let entry = unsafe { AtomicU64::from_ptr(slot) };
+                entry.fetch_or(added, Ordering::AcqRel);
+                entry.fetch_and(!PAGE_WRITABLE, Ordering::AcqRel);
             }
-            protected
+            (pte & !PAGE_WRITABLE) | added
         } else {
             // Saturation and unavailable refcounts fall back to a
             // privately owned copy of private pages only. A copy of
@@ -2774,6 +2781,8 @@ fn clone_user_page_directory_inner(
         return None;
     };
 
+    forking::begin(parent_pd, child_pd);
+
     // Native processes share the first 64 MiB with the kernel. Linux ET_EXEC
     // may use these same addresses for normal, private text and data.
     let mut base = if map_low_identity { 0x0400_0000 } else { 0 };
@@ -2794,6 +2803,7 @@ fn clone_user_page_directory_inner(
     if current_cr3() & ADDR_MASK == parent_pd.as_u64() {
         flush_user_translations();
     }
+    forking::end(parent_pd);
     if base != end || !shm.complete() {
         destroy_user_page_directory(child_pd);
         return None;
@@ -3020,6 +3030,7 @@ pub(crate) fn set_range_flags_in_pd(
 pub fn destroy_user_page_directory(pml4_phys: PhysAddr) {
     debug_assert_ne!(current_cr3() & ADDR_MASK, pml4_phys.as_u64());
     crate::task::debug::space_released(pml4_phys);
+    forking::end(pml4_phys);
     crate::drivers::gpu::release_process(pml4_phys.as_u64());
     crate::arch::x86::virt::release_process(pml4_phys.as_u64());
     let mut batch = physical::FrameRelease::new();
