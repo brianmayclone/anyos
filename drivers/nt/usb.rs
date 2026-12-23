@@ -398,17 +398,22 @@ unsafe fn output(e: &Engine, op: &Op, page: Option<&Run>) -> Result<usize, &'sta
         What::Control(setup) if op.len <= 4096 => e.control(setup, op.data, op.len),
         What::Transfer(ep) if op.len <= MOST => {
             let page = page.ok_or("not enough memory")?;
-            let all = e.device.interfaces.iter().flat_map(|i| &i.endpoints);
-            let size = all.filter(|x| x.address == ep).map(|x| x.max_packet_size).max();
-            let size = size.ok_or("unknown endpoint")?;
+            let mut all = e.device.interfaces.iter().flat_map(|i| &i.endpoints);
+            if !all.any(|x| x.address == ep) {
+                return Err("unknown endpoint");
+            }
             // Full pieces end with a full packet, so the device sees one transfer.
             let mut sent = 0;
             loop {
-                let len = (op.len - sent).min(PIECE);
+                let len = (op.len - sent).min(PIECE - (page.physical() & 0xffff) as usize);
                 page.ptr.copy_from_nonoverlapping((op.data as *const u8).add(sent), len);
-                let done = xhci::bulk_transfer(
-                    e.device.address, e.device.speed, ep, size, &mut 0, page.physical(), len,
-                )?;
+                let done = xhci::send(e.device.address, ep, page.physical(), len, |ticks| {
+                    if ticks < 2 {
+                        (0..200).for_each(|_| core::hint::spin_loop());
+                    } else {
+                        context::pause(1);
+                    }
+                })?;
                 sent += done;
                 if done < len || sent == op.len {
                     return Ok(sent);

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Emulated Bluetooth radio for vendor drivers, attached to QEMU over usbredir.
 
-    bt_radio.py [--port 18090] [--operational] intel|mediatek|qualcomm|broadcom
+    bt_radio.py [--port 18090] [--operational] [--slow MS] intel|mediatek|qualcomm|broadcom
     qemu ... -device qemu-xhci,id=xh -chardev socket,id=red,host=127.0.0.1,port=18090 \\
              -device usb-redir,chardev=red,bus=xh.0
 
@@ -346,6 +346,7 @@ class Radio:
                 self.waiting.append((number, size))
                 self.flush()
             else:
+                time.sleep(self.slow)
                 self.send(BULK, struct.pack("<BBHIH", ep, 0, size, 0, high), number)
                 data = body[10:]
                 # Before the firmware runs, commands arrive here.
@@ -390,7 +391,10 @@ def main():
     cli.add_argument("chip", choices=CHIPS)
     cli.add_argument("--port", type=int, default=18090)
     cli.add_argument("--operational", action="store_true", help="firmware runs already")
+    cli.add_argument("--slow", type=int, default=0, metavar="MS",
+                     help="accept each packet after this time, as a chip that writes its firmware")
     args = cli.parse_args()
+    Radio.slow = args.slow / 1000
     with socket.create_server(("127.0.0.1", args.port)) as server:
         while True:
             sock, _ = server.accept()

@@ -1168,6 +1168,73 @@ fn bulk_for_slot(
     ctrl.transfer(idx, dci, &td[..count], len)
 }
 
+/// Send from physical memory without holding the controller meanwhile: a radio
+/// that writes its firmware accepts packets slowly, and the lock keeps
+/// interrupts of this processor off. `pause` runs between the looks.
+/// `len` must not cross 64 KiB.
+pub(crate) fn send(addr: u8, ep: u8, phys: u64, len: usize, mut pause: impl FnMut(u32)) -> ResultHC<usize> {
+    if ep & 0x80 != 0 || len == 0 || (phys & 0xffff) as usize + len > 65536 {
+        return Err("invalid output");
+    }
+    let dci = endpoint_dci(ep)?;
+    let attachment = {
+        let mut guard = XHCI_CTRL.lock();
+        let ctrl = guard.owner_mut(addr).ok_or("xHCI unavailable")?;
+        if ctrl.halted {
+            return Err("xHCI halted");
+        }
+        let idx = ctrl.slot(addr)?;
+        let slot = &mut ctrl.slots[idx];
+        let (id, attachment) = (slot.id, slot.attachment);
+        let ring = slot.endpoints[dci].as_mut().ok_or("missing output endpoint")?;
+        if ring.rx_page.is_some() || ring.playback.is_some() || ring.stream_contexts.is_some()
+            || !matches!(ring.receive, Receive::Idle)
+        {
+            return Err("output endpoint unavailable");
+        }
+        let trb = ring.submit(&[Trb {
+            param: phys,
+            status: len as u32,
+            ctrl: TRB_NORMAL << 10 | TRB_IOC,
+        }]);
+        ring.receive = Receive::Waiting { trb, bytes: len };
+        ctrl.doorbell(id, dci as u32);
+        attachment
+    };
+    let start = get_ticks();
+    loop {
+        {
+            let mut guard = XHCI_CTRL.lock();
+            let ctrl = guard.owner_mut(addr).ok_or("xHCI unavailable")?;
+            for _ in 0..RING_SIZE {
+                if ctrl.next_event().is_none() {
+                    break;
+                }
+            }
+            let idx = ctrl.slot(addr)?;
+            if ctrl.slots[idx].attachment != attachment {
+                return Err("xHCI: attachment changed");
+            }
+            let ring = ctrl.slots[idx].endpoints[dci].as_mut().ok_or("missing output endpoint")?;
+            match ring.receive {
+                Receive::Ready(n) => {
+                    ring.receive = Receive::Idle;
+                    return Ok(n);
+                }
+                Receive::Failed => return Err("xHCI: output transfer failed"),
+                _ => {}
+            }
+            // The controller may still read the memory. Take the device away.
+            if get_ticks().wrapping_sub(start) >= SEND_TICKS || ctrl.halted {
+                ctrl.disable(idx);
+                return Err("xHCI: completion timeout");
+            }
+        }
+        pause(get_ticks().wrapping_sub(start));
+    }
+}
+const SEND_TICKS: u32 = 5000;
+
 /// Submit one packet on an exclusively owned bulk OUT endpoint.
 /// Use the same per-endpoint DMA and completion tracking as poll_in.
 /// Never block keyboard polling while the radio NAKs.
