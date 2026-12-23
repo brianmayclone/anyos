@@ -96,6 +96,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: scheduler::scheduling_tests::explicit_peer_yield,
         },
         TestCase {
+            name: "background_turn",
+            run: scheduler::scheduling_tests::background_turn,
+        },
+        TestCase {
             name: "lone_runnable",
             run: scheduler::scheduling_tests::lone_runnable,
         },

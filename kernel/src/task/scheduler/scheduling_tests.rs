@@ -528,6 +528,32 @@ pub(crate) fn explicit_peer_yield(ctx: &mut TestContext) {
     }
 }
 
+pub(crate) fn background_turn(ctx: &mut TestContext) {
+    // Two busy normal threads and a background thread, which may hold what
+    // one of them waits for.
+    let mut queue = RunQueue::new();
+    let normal = crate::task::abi::NORMAL_USER_PRIORITY;
+    let mut turns = |queue: &mut RunQueue, wanted: u32| {
+        (0..1000).filter(|_| {
+            let (priority, offset, tid) = queue.find_candidate(Some).unwrap();
+            queue.take_candidate(priority, offset);
+            queue.record_dispatch(priority);
+            queue.enqueue(tid, priority as u8);
+            tid == wanted
+        }).count()
+    };
+    queue.enqueue(1, normal);
+    queue.enqueue(2, normal);
+    queue.enqueue(3, 50);
+    let background = turns(&mut queue, 3);
+    ctx.expect_true((8..=20).contains(&background), "background work gets a small, steady share");
+    queue.enqueue(4, 20);
+    queue.remove(3);
+    ctx.expect_true(turns(&mut queue, 4) >= 8, "at every level below normal");
+    queue.enqueue(5, 110);
+    ctx.expect_eq(turns(&mut queue, 5), 1000, "time-critical work is never displaced");
+}
+
 pub(crate) fn busy_user_handoff(ctx: &mut TestContext) {
     let mut sched = Scheduler::new();
     if sched.num_cpus() < 2 {

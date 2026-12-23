@@ -69,7 +69,13 @@ pub(super) fn start_userspace(boot_info: &BootInfo, nogui: bool) -> ! {
     {
         task::scheduler::spawn(crate::arch::x86::pad_aml::firmware_worker, 50, "acpi_aml");
     }
-    task::scheduler::spawn(crate::fs::vfs::writeback_daemon, 50, "fs_writeback");
+    // It holds the write gate of a disk while it waits for the drive. Below
+    // the applications, a busy CPU would keep it from releasing the gate.
+    task::scheduler::spawn(
+        crate::fs::vfs::writeback_daemon,
+        task::abi::NORMAL_USER_PRIORITY,
+        "fs_writeback",
+    );
     // Opt-in (boot param `schedstress`): concurrent SMP scheduler stress test,
     // the safety net for the Phase 4b run-queue lock split. Prints
     // SCHEDSTRESS: PASS/FAIL to serial. Never runs by default.

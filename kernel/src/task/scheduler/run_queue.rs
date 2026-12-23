@@ -16,6 +16,8 @@ const TID_BUCKETS: usize = 1024;
 const NORMAL_MIN: usize = 98;
 const NORMAL_MAX: usize = 102;
 const FAIR_INTERVAL: usize = 16;
+// One reserved turn each for 98..=101, and one for everything below.
+const FAIR_CLASSES: usize = NORMAL_MAX - NORMAL_MIN + 1;
 
 #[inline]
 fn bucket(tid: u32) -> usize {
@@ -138,7 +140,9 @@ impl RunQueue {
     }
 
     pub(super) fn record_dispatch(&mut self, priority: usize) {
-        if (NORMAL_MIN..=NORMAL_MAX).contains(&priority) {
+        // A reserved turn below the normal band must end as well, or
+        // background work would keep it.
+        if (1..=NORMAL_MAX).contains(&priority) {
             self.turn = self.turn.wrapping_add(1);
         }
         // A dispatch at a different priority cannot repay a skipped peer.
@@ -146,21 +150,37 @@ impl RunQueue {
         *delay = (*delay - 1).max(-2);
     }
 
-    /// Inspect each queued TID at most once, preserving FIFO within a level. A skipped
+    /// Inspect the queued TIDs, preserving FIFO within a level. A skipped
     /// entry stays in its original position until its context is safe to use.
     pub(super) fn find_candidate<T>(
         &self,
         mut inspect: impl FnMut(u32) -> Option<T>,
     ) -> Option<(usize, usize, T)> {
+        let reserved_turn = self.turn as usize % FAIR_INTERVAL == FAIR_INTERVAL - 1;
+        let class = (self.turn as usize / FAIR_INTERVAL) % FAIR_CLASSES;
+        // Background work can hold a resource that normal threads poll for.
+        // If those keep this CPU busy, nobody would ever release it. The
+        // time-critical classes above the normal band still come first.
+        if reserved_turn && class == FAIR_CLASSES - 1 && self.bits[1] >> (NORMAL_MAX + 1 - 64) == 0 {
+            for priority in (1..NORMAL_MIN).rev() {
+                if self.bits[priority / 64] & (1u64 << (priority % 64)) == 0 {
+                    continue;
+                }
+                for (offset, &tid) in self.levels[priority].iter().enumerate() {
+                    if let Some(candidate) = inspect(tid) {
+                        return Some((priority, offset, candidate));
+                    }
+                }
+            }
+        }
         for word_index in (0..2).rev() {
             let mut word = self.bits[word_index];
             // On a continuously busy CPU, a pair of above-normal workers
             // can otherwise alternate forever while depending on a pinned
             // normal-priority worker. Reserve one in 16 dispatches, rotating
-            // through 98..=101. Keep priorities above 102 strictly ordered.
+            // through 98..=101 and the background classes. Keep priorities above 102 strictly ordered.
             let mut reserved = 0;
-            if word_index == 1 && self.turn as usize % FAIR_INTERVAL == FAIR_INTERVAL - 1 {
-                let class = (self.turn as usize / FAIR_INTERVAL) % (NORMAL_MAX - NORMAL_MIN);
+            if word_index == 1 && reserved_turn && class < FAIR_CLASSES - 1 {
                 let bit = NORMAL_MIN - 64 + class;
                 reserved = word & (1u64 << bit);
             }
