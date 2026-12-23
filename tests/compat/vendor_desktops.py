@@ -14,6 +14,7 @@ from selfhost.extract import extract
 APPS = {
     "code": ("Visual Studio Code", "com.microsoft.VSCode.desktop"),
     "claude-desktop": ("Claude", "com.anthropic.Claude.desktop"),
+    "claude-code": ("Claude Code", "claude-code.desktop"),
     "chatgpt": ("ChatGPT", "chatgpt.desktop"),
 }
 
@@ -53,6 +54,8 @@ def main():
     args.output = args.output.resolve()
     args.output.mkdir(parents=True, exist_ok=True)
     name, desktop_id = APPS[args.package]
+    if args.launch and args.package == "claude-code":
+        cli.error("claude-code opens in Terminal, --launch checks for an X11 window")
     if args.online and not args.launch:
         cli.error("--online requires --launch")
     if args.image and (not args.launch or args.deb):

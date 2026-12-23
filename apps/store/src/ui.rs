@@ -702,6 +702,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
             "audacity"=>"A plug-in helper can close unexpectedly on exit.",
             "teams-web"=>"Installs Firefox ESR and a Teams web shortcut. Firefox reports reduced protection on LXE. Avoid sensitive accounts.",
             "chatgpt"|"claude-desktop"|"code"|"slack-desktop"=>"LXE downloads the official Linux package and verifies it before installation.",
+            "claude-code"=>"Opens in Terminal. LXE downloads the official Linux package and verifies it. Requires an Anthropic account.",
             "geekbench"=>"Downloaded from Primate Labs. Use lxe geekbench in Terminal. Benchmarks may upload system details.",
             "google-chrome-stable"=>"Select your original Linux x64 package. Use Chrome for local files in an isolated environment.",
             "minecraft-launcher"=>"Choose the official Minecraft.deb package. Playing requires an account and a game license.",

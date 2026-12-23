@@ -7,6 +7,8 @@ pub(crate) struct Entry {
     pub name: String,
     pub icon: String,
     pub argv: Vec<String>,
+    /// The program needs a terminal window.
+    pub terminal: bool,
 }
 
 pub(crate) fn valid_id(id: &str) -> bool {
@@ -64,6 +66,7 @@ pub(crate) fn parse(
         return None;
     }
     let mut inside = false;
+    let mut terminal = false;
     let (mut name, mut icon, mut exec, mut kind) = ("", "", "", "");
     for line in text.lines().map(str::trim) {
         if line.starts_with('[') {
@@ -85,9 +88,8 @@ pub(crate) fn parse(
             "Icon" if leaf(v) || valid_path(v) => icon = v,
             "Type" => kind = v,
             "Exec" => exec = v,
-            "Hidden" | "NoDisplay" | "Terminal" if v.eq_ignore_ascii_case("true") || v == "1" => {
-                return None
-            }
+            "Hidden" | "NoDisplay" if v.eq_ignore_ascii_case("true") || v == "1" => return None,
+            "Terminal" => terminal = v.eq_ignore_ascii_case("true") || v == "1",
             "OnlyShowIn" if !v.split(';').any(|s| s.eq_ignore_ascii_case("anyOS")) => return None,
             "NotShowIn" if v.split(';').any(|s| s.eq_ignore_ascii_case("anyOS")) => return None,
             "TryExec" if !v.is_empty() => {
@@ -141,6 +143,7 @@ pub(crate) fn parse(
         name: name.into(),
         icon: icon.into(),
         argv: result,
+        terminal,
     })
 }
 
@@ -257,9 +260,14 @@ mod tests {
     }
 
     #[test]
+    fn terminal_programs_are_marked() {
+        assert!(entry("Exec=editor\nTerminal=true").unwrap().terminal);
+        assert!(!entry("Exec=editor\nTerminal=false").unwrap().terminal);
+    }
+
+    #[test]
     fn skip_helpers_and_invalid_commands() {
         for line in [
-            "Terminal=true",
             "Hidden=true",
             "NoDisplay=true",
             "TryExec=missing",

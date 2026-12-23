@@ -115,6 +115,14 @@ pub fn run_cli(raw: &str) {
                 log_error!("lxe: missing or unsupported desktop entry");
                 process::exit(1);
             };
+            if entry.terminal {
+                let command = alloc::format!("Terminal --run lxe run --user {}", entry.argv.join(" "));
+                if process::launch_app("/Applications/Terminal.app", &command) == u32::MAX {
+                    log_error!("lxe: could not open Terminal");
+                    process::exit(1);
+                }
+                return;
+            }
             let mut command = alloc::vec!["--user"];
             command.extend(entry.argv.iter().map(String::as_str));
             if !gui(&config, &command) {
@@ -183,7 +191,7 @@ fn usage() {
     println!("  lxe [--verbose] setup    (unattended Debian installation)");
     println!("  lxe [--verbose] init    (also configure the Linux root password)");
     println!("  lxe [--verbose] repair");
-    println!("  lxe desktop-install <claude-desktop | chatgpt | code | slack-desktop | teams-web> [verified.deb]");
+    println!("  lxe desktop-install <claude-desktop | claude-code | chatgpt | code | slack-desktop | teams-web> [verified.deb]");
     println!("  lxe apps                    (refresh Finder applications)");
     println!("  lxe gui <program> [args...] (start an installed program as user)");
     println!("  lxe [--verbose] run [--user] <linux-elf> [args...]");

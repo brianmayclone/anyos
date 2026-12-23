@@ -24,6 +24,7 @@ limited	minecraft-launcher	Minecraft Launcher	games	Minecraft game launcher. Lau
 limited	default-jre	OpenJDK 17	dev	Java runtime. Command-line smoke test.	java,openjdk-17-jre,openjdk17,default-jre-headless,openjdk-17-jre-headless
 limited	chatgpt	ChatGPT	office	OpenAI desktop app. Sign-in screen verified. Account access untested.	chatgpt-desktop,openai-chatgpt
 limited	claude-desktop	Claude	office	Anthropic desktop app. Welcome screen verified. Sign-in untested.	claude,anthropic-claude,com.anthropic.Claude
+limited	claude-code	Claude Code	dev	Coding assistant by Anthropic. Runs in the Terminal. Sign-in and questions tested. Work on projects is unverified.	claude-cli,anthropic-claude-code
 limited	podman	Podman	dev	Debian container CLI. VFS image pulls work. Local containers fail during startup.	libpod
 limited	docker.io	Docker Engine	dev	Debian Docker CLI. The daemon requires a newer Linux ABI. Local pulls and runs fail.	docker,dockerd
 limited	slack-desktop	Slack	office	Team chat and channels. Official Linux package installs. Slack exits before sign-in.	slack,Slack Desktop

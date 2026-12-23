@@ -116,7 +116,7 @@ fn extract(config: &LxeConfig, data: &[u8]) -> Result<()> {
 
 pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> Result<()> {
     let usage =
-        "expected <claude-desktop | chatgpt | code | slack-desktop | teams-web> [local.deb]";
+        "expected <claude-desktop | claude-code | chatgpt | code | slack-desktop | teams-web> [local.deb]";
     let (name, source) = match args {
         [name] => (*name, None),
         [name, path] if path.len() < 240 => (*name, Some(*path)),
@@ -170,14 +170,14 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
     }) {
         return Err("insufficient free space for desktop files");
     }
-    let command = if name == "slack-desktop" {
-        "slack"
-    } else {
-        name
-    };
-    let link = linux_path_in_rootfs(&config.rootfs, &format!("/usr/bin/{command}"));
+    let link = linux_path_in_rootfs(&config.rootfs, &format!("/usr/bin/{}", app.command()));
     let target = format!("../{}/{}", app.folder, app.launcher);
-    if path_exists_no_follow(&link) && !symlink_points_to(&link, &target) {
+    let occupied = if app.is_command() {
+        !package::package_installed(config, name, &config.rootfs)
+    } else {
+        !symlink_points_to(&link, &target)
+    };
+    if path_exists_no_follow(&link) && occupied {
         return Err("desktop command is already occupied");
     }
     // The approval covers this program, not the Linux tools it could start.
@@ -193,12 +193,20 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
         }
         manifest.push_str(&format!("Path: {rel}\n"));
     }
-    // Some packages normally create the CLI alias in a maintainer script.
-    if !path_exists_no_follow(&link) {
-        let _ = fs::symlink(&target, &link);
-    }
-    if !symlink_points_to(&link, &target) {
-        return Err("unexpected desktop command link");
+    if app.is_command() {
+        let entry = format!(
+            "[Desktop Entry]\nType=Application\nName=Claude Code\nExec=/usr/bin/{}\nIcon={}\nTerminal=true\nCategories=Development;\n",
+            app.executable, app.icon
+        );
+        write_entry(config, app.desktop, &entry)?;
+    } else {
+        // Some packages normally create the CLI alias in a maintainer script.
+        if !path_exists_no_follow(&link) {
+            let _ = fs::symlink(&target, &link);
+        }
+        if !symlink_points_to(&link, &target) {
+            return Err("unexpected desktop command link");
+        }
     }
     if desktop::lookup(config, app.desktop).is_none() {
         return Err("desktop command is unavailable");
@@ -235,9 +243,32 @@ pub(super) fn install(config: &mut LxeConfig, args: &[&str], verbose: bool) -> R
     Ok(())
 }
 
+/// Adds a desktop entry of our own. Never replaces one of another package.
+fn write_entry(config: &LxeConfig, id: &str, entry: &str) -> Result<()> {
+    use crate::rootfs::{path_is_symlink, write_bytes_atomic};
+    let mut path = config.rootfs.clone();
+    for component in ["usr", "share", "applications", id] {
+        path.push('/');
+        path.push_str(component);
+        if path_is_symlink(&path) {
+            return Err("unexpected desktop path");
+        }
+        if component != id && !path_exists_no_follow(&path) && fs::mkdir(&path) != 0 {
+            return Err("could not create the folder for desktop entries");
+        }
+    }
+    if path_exists_no_follow(&path) {
+        if fs::read_to_string(&path).ok().as_deref() != Some(entry) {
+            return Err("desktop entry already occupied");
+        }
+    } else if !write_bytes_atomic(&path, entry.as_bytes()) {
+        return Err("could not write desktop entry");
+    }
+    Ok(())
+}
+
 // No external URL, flags or package name can be supplied by a catalog.
 fn install_teams_web(config: &mut LxeConfig, verbose: bool) -> Result<()> {
-    use crate::rootfs::{path_is_symlink, write_bytes_atomic};
     const ID: &str = "teams-web.desktop";
     const ENTRY: &str = "[Desktop Entry]\nType=Application\nName=Microsoft Teams (Web)\nExec=/usr/bin/firefox-esr https://teams.microsoft.com/\nIcon=firefox-esr\nCategories=Network;Office;\n";
     let _lease = daemon::acquire_write(config, "desktop-install").map_err(|_| "Linux base busy")?;
@@ -250,21 +281,7 @@ fn install_teams_web(config: &mut LxeConfig, verbose: bool) -> Result<()> {
     ) {
         return Err("Firefox ESR installation failed");
     }
-    let mut path = config.rootfs.clone();
-    for component in ["usr", "share", "applications", ID] {
-        path.push('/');
-        path.push_str(component);
-        if path_is_symlink(&path) {
-            return Err("unexpected desktop path");
-        }
-    }
-    if path_exists_no_follow(&path) {
-        if fs::read_to_string(&path).ok().as_deref() != Some(ENTRY) {
-            return Err("Teams desktop entry already occupied");
-        }
-    } else if !write_bytes_atomic(&path, ENTRY.as_bytes()) {
-        return Err("could not write Teams desktop entry");
-    }
+    write_entry(config, ID, ENTRY)?;
     if desktop::lookup(config, ID).is_none() || !desktop::sync(config, true) {
         return Err("could not publish Teams web shortcut");
     }

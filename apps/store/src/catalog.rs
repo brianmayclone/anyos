@@ -169,7 +169,7 @@ impl Entry {
     pub fn command(&self) -> Option<String> {
         match self.id.as_str() {
             "blender" | "libreoffice" | "gimp" => Some(format!("lxe {} --setup", self.id)),
-            "chatgpt" | "claude-desktop" | "code" | "slack-desktop" | "teams-web" => Some(format!("lxe desktop-install {}", self.id)),
+            "chatgpt" | "claude-desktop" | "claude-code" | "code" | "slack-desktop" | "teams-web" => Some(format!("lxe desktop-install {}", self.id)),
             "vulkan-tools" => Some(String::from("lxe vulkan --setup")),
             "google-chrome-stable" | "minecraft-launcher" | "geekbench" | "mosaic" => None,
             id if valid_package(id) => {
@@ -491,6 +491,8 @@ mod tests {
             ("Claude Desktop", "claude-desktop"),
             ("anthropic-claude", "claude-desktop"),
             ("com.anthropic.Claude.desktop", "claude-desktop"),
+            ("Claude Code", "claude-code"),
+            ("claude-code.desktop", "claude-code"),
         ] {
             let app = apps.iter().find(|app| app.matches(query)).unwrap();
             assert_eq!(app.command(), Some(format!("lxe desktop-install {id}")));

@@ -15,10 +15,11 @@ The Store and Terminal use the same installer. On x86-64 with LXE installed, run
 ```text
 lxe desktop-install code
 lxe desktop-install claude-desktop
+lxe desktop-install claude-code
 lxe desktop-install chatgpt
 ```
 
-LXE fetches the pinned amd64 package over HTTPS, verifies its exact length and SHA-256, and installs Debian dependencies. LXE itself unpacks the verified payload one XZ block at a time, so one approval covers the whole installation and other Linux programs get no access to the shared files. The installations skip vendor maintainer scripts and leave the configured APT sources alone. No vendor binaries ship with anyOS. A version change requires a new reviewed pin.
+LXE fetches the pinned amd64 package over HTTPS, verifies its exact length and SHA-256, and installs Debian dependencies. LXE itself unpacks the verified payload piece by piece, so one approval covers the whole installation and other Linux programs get no access to the shared files. The installations skip vendor maintainer scripts and leave the configured APT sources alone. No vendor binaries ship with anyOS. A version change requires a new reviewed pin.
 
 The resulting applications appear in Finder under **Applications** alongside native apps. The launcher uses the Linux desktop entry and starts as a non-root Linux user. No sandbox-disabling flags are added.
 
@@ -27,6 +28,7 @@ A local download also works. Use the matching file from the table and pass its a
 ```text
 lxe desktop-install code /Downloads/code.deb
 lxe desktop-install claude-desktop /Downloads/claude-desktop.deb
+lxe desktop-install claude-code /Downloads/claude-code.deb
 lxe desktop-install chatgpt /Downloads/chatgpt.deb
 ```
 
@@ -34,6 +36,7 @@ lxe desktop-install chatgpt /Downloads/chatgpt.deb
 | --- | ---: | ---: | --- |
 | [Visual Studio Code 1.151.0](https://update.code.visualstudio.com/1.151.0/linux-deb-x64/stable) | 251 MiB | 956 MiB | `Visual Studio Code.app` |
 | [Claude 19.28495.1](https://downloads.claude.ai/claude-desktop/apt/stable/pool/main/c/claude-desktop/claude-desktop_19.28495.1_amd64.deb) | 191 MiB | 679 MiB | `Claude.app` |
+| [Claude Code 2.1.352](https://downloads.claude.ai/claude-code/apt/stable/pool/main/c/claude-code/claude-code_2.1.352-1_amd64.deb) | 157 MiB | 305 MiB | `Claude Code.app` |
 | [ChatGPT 26.1212.42035](https://persistent.oaistatic.com/codex-app-prod/linux/deb/pool/main/c/chatgpt/chatgpt_26.1212.42035_amd64.deb) | 510 MiB | 1,574 MiB | `ChatGPT.app` |
 
 ## Compatibility
@@ -59,6 +62,22 @@ The Claude and ChatGPT local package installations passed on disposable anyOS gu
 
 Both apps are marked **Tested, limited**. Claude reached the welcome screen and cookie choices after fixes to [local socket messages](https://github.com/brianmayclone/anyos/issues/1795) and [D-Bus signal handling](https://github.com/brianmayclone/anyos/issues/1799). ChatGPT reached the sign-in screen with guest networking enabled after the [LXE thread creation fix](https://github.com/brianmayclone/anyos/issues/1784). No account, sign-in or chat data was used. Follow [issue #20](https://github.com/brianmayclone/anyos/issues/20) for the remaining compatibility work.
 
+## Claude Code
+
+The package holds one program without a desktop entry or an icon. LXE adds an
+entry with `Terminal=true` and publishes `Claude Code.app`, which opens a
+Terminal window and runs the program as the Linux user. Entries of other
+packages with `Terminal=true` stay out of Finder.
+
+The program belongs to the Linux base, so it cannot update itself. A new
+version comes with a new reviewed pin. The APT channel of Anthropic is signed
+with the same key as the one for Claude Desktop.
+
+With the installer of Anthropic, version 2.1.357 was signed in and answered
+questions with `-p` and in its own interface. Work on projects is unverified. See
+[issue #2241](https://github.com/brianmayclone/anyos/issues/2241) for what had
+to change in LXE and the Terminal.
+
 ## Checking shell startup
 
 Run `python3 tests/compat/shell_wakeup.py --output build/check-shell-wakeup`
@@ -69,10 +88,10 @@ shared UEFI image and removes its disposable disk when finished.
 
 ## Updating the reviewed packages
 
-1. Check the stable APT metadata from [Microsoft](https://packages.microsoft.com/repos/code/dists/stable/InRelease), [Anthropic](https://downloads.claude.ai/claude-desktop/apt/stable/dists/stable/Release) and [OpenAI](https://persistent.oaistatic.com/codex-app-prod/linux/deb/dists/stable/InRelease). Verify the detached Release.gpg or inline InRelease signature with `gpgv`. The Microsoft [signing key](https://packages.microsoft.com/keys/microsoft.asc) used here has fingerprint `BC528686B50D79E339D3721CEB3E94ADBE1229CF`. The Anthropic [signing key](https://downloads.claude.ai/claude-desktop/key.asc) used here has fingerprint `31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE`. The OpenAI key has fingerprint `3BFA0E4AE8B8CC16A2D9BA684A3B4A566C4660E4`. The initial OpenAI key came from the official package over HTTPS, so that first signature check shares the package's trust source. Check key changes with the vendor independently.
+1. Check the stable APT metadata from [Microsoft](https://packages.microsoft.com/repos/code/dists/stable/InRelease), Anthropic for [Claude Desktop](https://downloads.claude.ai/claude-desktop/apt/stable/dists/stable/Release) and [Claude Code](https://downloads.claude.ai/claude-code/apt/stable/dists/stable/Release) and [OpenAI](https://persistent.oaistatic.com/codex-app-prod/linux/deb/dists/stable/InRelease). Verify the detached Release.gpg or inline InRelease signature with `gpgv`. The Microsoft [signing key](https://packages.microsoft.com/keys/microsoft.asc) used here has fingerprint `BC528686B50D79E339D3721CEB3E94ADBE1229CF`. The Anthropic [signing key](https://downloads.claude.ai/claude-desktop/key.asc) used here has fingerprint `31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE`. The OpenAI key has fingerprint `3BFA0E4AE8B8CC16A2D9BA684A3B4A566C4660E4`. The initial OpenAI key came from the official package over HTTPS, so that first signature check shares the package's trust source. Check key changes with the vendor independently.
 2. Verify `main/binary-amd64/Packages` against the signed SHA-256 and size. Check its selected package stanza against the downloaded archive. Inspect control metadata, files and desktop entries without executing maintainer scripts. Update [the package table](../../libs/liblxecore/src/vendor.rs), selecting dependencies available on the configured base.
    For VS Code, resolve the versioned Microsoft download URL in the table above and record the stable release directory on `vscode.download.prss.microsoft.com`. The Store uses this CDN because the anyOS HTTPS client failed to negotiate TLS with the Microsoft APT host during [the Store test](https://github.com/brianmayclone/anyos/issues/700). The CDN file must match both the length and SHA-256 from the signed APT index.
-3. Put the reviewed originals in a private directory as `code.deb`, `claude-desktop.deb` and `chatgpt.deb`. Run the optional host test with `dpkg-deb` available, then exercise the installed anyOS image in a fresh output directory for each app. Omit `--deb` to test the guest's direct download. Add `--launch` to check for a visible X11 window in a separate offline boot.
+3. Put the reviewed originals in a private directory as `code.deb`, `claude-desktop.deb`, `claude-code.deb` and `chatgpt.deb`. Run the optional host test with `dpkg-deb` available, then exercise the installed anyOS image in a fresh output directory for each app. Omit `--deb` to test the guest's direct download. Add `--launch` to check for a visible X11 window in a separate offline boot.
 
 ```sh
 export LXE_VENDOR_DIR=/path/to/private/packages

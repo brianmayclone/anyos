@@ -140,8 +140,13 @@ impl Artwork {
                 return icon;
             }
         }
-        if pkg.linux.is_none() && pkg.name == "doom" {
-            icon.load_ico("/System/media/icons/apps/doom.ico", size);
+        let own = match &pkg.linux {
+            None if pkg.name == "doom" => Some("/System/media/icons/apps/doom.ico"),
+            Some(entry) if entry.id == "claude-code" => Some("/System/media/icons/apps/claude-code.ico"),
+            _ => None,
+        };
+        if let Some(path) = own {
+            icon.load_ico(path, size);
             if icon.image_size().0 > 0 {
                 return icon;
             }

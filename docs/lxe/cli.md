@@ -25,7 +25,7 @@ lxe chrome [--virgl] [<absolute-linux-file> | file:///path/to/file]
 lxe pkg install <file.deb>
 lxe snap info <file.snap>
 lxe snap ls <file.snap> [directory]
-lxe desktop-install <claude-desktop|chatgpt> [local.deb]
+lxe desktop-install <claude-desktop|claude-code|chatgpt|code|slack-desktop|teams-web> [local.deb]
 lxe apt install <package> [package...]
 lxe apt plan <package> [package...]
 lxe toolchain <plan|install> <rust|node|coverage>
@@ -277,6 +277,14 @@ With version `4:5.103.0-1` the target is
 Run `lxe desktop-install claude-desktop` or `lxe desktop-install chatgpt`.
 LXE checks the package hash and registers the application in Finder.
 See [tested versions, disk requirements and launch limitations](vendor-desktops.md).
+
+### Claude Code
+
+Run `lxe desktop-install claude-code`, or choose **Get** in the App Store.
+Open **Claude Code** in Finder, or type `lxe run --user /usr/bin/claude` in
+Terminal. The program shows a link for the sign-in. Open it in any browser and
+paste the code into the Terminal. Press Ctrl+C twice to quit.
+See [tested versions and updates](vendor-desktops.md#claude-code).
 
 ### Audacity
 

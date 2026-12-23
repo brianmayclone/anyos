@@ -74,6 +74,22 @@ const PACKAGES: &[Package] = &[
             xdg-desktop-portal xdg-desktop-portal-gtk libasound2 libx11-xcb1 \
             libgl1 libglx-mesa0 libgl1-mesa-dri",
     },
+    // A single program for the Terminal. The installer adds the desktop entry.
+    Package {
+        name: "claude-code",
+        folder: "bin",
+        icon: "claude-code",
+        resource: "",
+        version: "2.1.352-1",
+        directory: "https://downloads.claude.ai/claude-code/apt/stable/pool/main/c/claude-code",
+        size: 164429632,
+        installed_kib: 312420,
+        checksum: "a3cfc126e65a54bf9ff75e6bbe186d98d26a863c8167f9f6d86251b14a2c4707",
+        desktop: "claude-code.desktop",
+        executable: "claude",
+        launcher: "",
+        dependencies: "libc6",
+    },
     Package {
         name: "chatgpt",
         folder: "lib/chatgpt",
@@ -100,7 +116,25 @@ pub(crate) fn lookup(name: &str) -> Option<&'static Package> {
     PACKAGES.iter().find(|p| p.name == name)
 }
 
+/// Only these programs get an icon that opens the Terminal.
+pub(crate) fn runs_in_terminal(desktop: &str) -> bool {
+    PACKAGES.iter().any(|p| p.is_command() && p.desktop == desktop)
+}
+
 impl Package {
+    /// The archive holds the command itself, no desktop entry and no icon.
+    pub fn is_command(&self) -> bool {
+        self.launcher.is_empty()
+    }
+
+    pub fn command(&self) -> &'static str {
+        match self.name {
+            "slack-desktop" => "slack",
+            _ if self.is_command() => self.executable,
+            name => name,
+        }
+    }
+
     pub fn url(&self) -> String {
         if self.name == "slack-desktop" {
             return format!(
@@ -115,6 +149,9 @@ impl Package {
     }
 
     pub fn payload(&self) -> Vec<String> {
+        if self.is_command() {
+            return alloc::vec![format!("usr/{}/{}", self.folder, self.executable)];
+        }
         let mut files = alloc::vec![
             format!("usr/{}/{}", self.folder, self.executable),
             format!("usr/{}/{}", self.folder, self.resource),
@@ -222,6 +259,15 @@ mod tests {
     }
 
     #[test]
+    fn only_commands_run_in_terminal() {
+        assert!(runs_in_terminal("claude-code.desktop"));
+        assert!(!runs_in_terminal("com.anthropic.Claude.desktop"));
+        assert_eq!(lookup("claude-code").unwrap().command(), "claude");
+        assert_eq!(lookup("slack-desktop").unwrap().command(), "slack");
+        assert_eq!(lookup("code").unwrap().command(), "code");
+    }
+
+    #[test]
     fn vendor_download_locations() {
         let code = lookup("code").unwrap();
         let url = code.url();
@@ -233,7 +279,7 @@ mod tests {
         assert_eq!(release.0.len(), 40);
         assert!(release.0.bytes().all(|c| c.is_ascii_hexdigit()));
         assert_eq!(release.1, format!("code_{}_amd64.deb", code.version));
-        for id in ["claude-desktop", "chatgpt"] {
+        for id in ["claude-desktop", "claude-code", "chatgpt"] {
             let app = lookup(id).unwrap();
             assert!(app
                 .url()

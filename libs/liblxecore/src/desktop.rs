@@ -57,6 +57,10 @@ pub(crate) fn lookup(config: &LxeConfig, id: &str) -> Option<Entry> {
     let file = guest_file(&config.rootfs, &format!("{SOURCE}/{id}"), 128 * 1024)?;
     let source = fs::read_to_string(&file).ok()?;
     let app = entry::parse(&source, id, |cmd| executable(&config.rootfs, cmd))?;
+    // Debian marks many tools and helpers this way. Do not fill Finder with them.
+    if app.terminal && !crate::vendor::runs_in_terminal(id) {
+        return None;
+    }
     // Allow space for DISPLAY and the private user launcher in lxegui's argv.
     (app.argv.join(" ").len() <= 200).then_some(app)
 }
@@ -160,7 +164,12 @@ fn publish(config: &LxeConfig, id: &str, app: &Entry) -> bool {
     let ready = copy_file(LAUNCHER, &format!("{stage}/Launch"))
         && fs::write_bytes(&format!("{stage}/Info.conf"), info.as_bytes()).is_ok();
     if ready {
-        if let Some(data) = icon(&config.rootfs, &app.icon) {
+        // Programs for the Terminal ship no icon. The system has one for them.
+        let own = app.terminal.then(|| format!("/System/media/icons/apps/{}.ico", app.icon));
+        let data = own
+            .and_then(|path| fs::read_to_vec(&path).ok())
+            .or_else(|| icon(&config.rootfs, &app.icon));
+        if let Some(data) = data {
             let _ = fs::write_bytes(&format!("{stage}/Icon.ico"), &data);
         }
         if !path_exists_no_follow(&path) && fs::rename(&stage, &path) == 0 {

@@ -1,7 +1,37 @@
-//! Extract a reviewed data.tar.xz without giving external archive tools
-//! access to the shared runtime. Keep only one decompressed XZ block.
+//! Extract a reviewed data.tar.xz or data.tar.gz without giving external
+//! archive tools access to the shared runtime. Keep only one decompressed XZ
+//! block or gzip piece.
 use alloc::string::String;
-use libzip::{tar::TarEntry, xz::XzReader};
+use libzip::{gzip::GzipReader, tar::TarEntry, xz::XzReader};
+
+pub(crate) enum Data<'a> {
+    Xz(XzReader<'a>),
+    Gzip(GzipReader<'a>),
+}
+
+impl<'a> Data<'a> {
+    fn open(deb: &'a [u8]) -> Option<Self> {
+        if let Some(data) = ar_entry(deb, "data.tar.gz") {
+            return GzipReader::new(data).map(Self::Gzip);
+        }
+        XzReader::new(ar_entry(deb, "data.tar.xz")?, 64 * 1024 * 1024).map(Self::Xz)
+    }
+
+    /// Returns at most `len` bytes, an empty slice at EOF or None on error.
+    pub fn take(&mut self, len: usize) -> Option<&[u8]> {
+        match self {
+            Self::Xz(input) => input.take(len),
+            Self::Gzip(input) => input.take(len),
+        }
+    }
+
+    pub fn read_exact(&mut self, buf: &mut [u8]) -> Option<()> {
+        match self {
+            Self::Xz(input) => input.read_exact(buf),
+            Self::Gzip(input) => input.read_exact(buf),
+        }
+    }
+}
 
 pub(crate) fn ar_entry<'a>(data: &'a [u8], wanted: &str) -> Option<&'a [u8]> {
     let mut rest = data.strip_prefix(b"!<arch>\n")?;
@@ -49,7 +79,7 @@ fn settings(name: &str) -> bool {
 /// contain directories and regular files only, plus GNU long-name records.
 pub(crate) fn visit(
     deb: &[u8],
-    entry: impl FnMut(&str, &TarEntry, &mut XzReader<'_>) -> Option<()>,
+    entry: impl FnMut(&str, &TarEntry, &mut Data<'_>) -> Option<()>,
 ) -> Option<()> {
     visit_data(deb, true, entry)
 }
@@ -57,9 +87,9 @@ pub(crate) fn visit(
 pub(crate) fn visit_data(
     deb: &[u8],
     vendor: bool,
-    mut entry: impl FnMut(&str, &TarEntry, &mut XzReader<'_>) -> Option<()>,
+    mut entry: impl FnMut(&str, &TarEntry, &mut Data<'_>) -> Option<()>,
 ) -> Option<()> {
-    let mut input = XzReader::new(ar_entry(deb, "data.tar.xz")?, 64 * 1024 * 1024)?;
+    let mut input = Data::open(deb)?;
     let mut long_name = None::<String>;
     let mut long_link = None::<String>;
     let mut header = [0; 512];
@@ -172,6 +202,12 @@ mod tests {
     #[ignore = "requires a reviewed chatgpt.deb in LXE_VENDOR_DIR"]
     fn read_chatgpt_blocks() {
         read_blocks("chatgpt", 3000);
+    }
+
+    #[test]
+    #[ignore = "requires a reviewed claude-code.deb in LXE_VENDOR_DIR"]
+    fn read_claude_code_pieces() {
+        read_blocks("claude-code", 1);
     }
 
     fn read_blocks(id: &str, minimum: usize) {
