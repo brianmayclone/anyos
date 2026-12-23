@@ -3101,8 +3101,9 @@ impl Compiler {
             None
         };
 
-        // Reserve a local for `arguments` (array of all call args).
-        let arguments_slot = func_scope.add_local(String::from("arguments"));
+        // Reserve a local for `arguments` (array of all call args). Arrow
+        // functions see the one around them: no script can name their slot.
+        let arguments_slot = func_scope.add_local(String::from(if is_arrow { "" } else { "arguments" }));
 
         // Reserve a local for the function's own name (named function expressions).
         let self_name_slot: Option<u16> = if named_expr {
@@ -3302,22 +3303,23 @@ impl Compiler {
         // the arguments object and retaining an extra copy of every argument
         // when no instruction or closure can observe it. Keep offsets intact
         // for branches, exception handlers and source locations.
-        if !is_generator
-            && rest_slot.is_none()
-            && after_arguments == 3
-            && !func_chunk.captured_locals[arguments_slot as usize]
+        let unobserved = after_arguments == 3
+            && (is_arrow || !func_chunk.captured_locals[arguments_slot as usize]
             && !func_chunk.code[after_arguments..].iter().any(|op| match op {
                 Op::LoadLocal(s) | Op::LoadUpdateLocal { slot: s, .. }
                 | Op::StoreLocal(s) | Op::InitLocal(s)
                 | Op::CloneLocal(s) | Op::ResetLocal(s) => *s == arguments_slot,
-                Op::EnterWith | Op::LoadArgumentsObject | Op::LoadArgsArray(_) => true,
+                Op::EnterWith | Op::LoadArgumentsObject => true,
                 _ => false,
             })
             && !func_chunk.constants.iter().any(|c| {
                 matches!(c, Constant::String(name) if name == "eval" || name == "arguments")
-            })
-        {
+            }));
+        if unobserved && !is_generator && rest_slot.is_none() {
             func_chunk.call_entry = after_arguments;
+        } else if unobserved {
+            // Only the rest array reads the arguments: nothing sees the object.
+            func_chunk.code[0] = Op::LoadUndefined;
         }
         func_chunk.local_mutable = func_scope.locals.iter().map(|l| l.mutable).collect();
         func_chunk.local_starts_tdz = func_scope.locals.iter().map(|l| l.starts_tdz).collect();

@@ -223,6 +223,11 @@ impl<V> Table<V> {
     }
 
     #[inline]
+    /// The entry stored as number `index`.
+    pub(crate) fn at(&self, index: usize) -> Option<(&JsStr, &V)> {
+        self.entries.get(index).map(|entry| (&entry.key, &entry.value))
+    }
+
     pub fn contains_key(&self, key: &str) -> bool {
         self.find(key).is_some()
     }

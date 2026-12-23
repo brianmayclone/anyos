@@ -1230,6 +1230,23 @@ impl JsArray {
         v
     }
 
+    /// Move all elements to the end of `out`, holes as undefined.
+    pub(crate) fn move_to(mut self, out: &mut Vec<JsValue>) {
+        out.reserve(self.length.min(4096));
+        for i in 0..self.length {
+            out.push(self.elements.get_mut(&i).map_or(JsValue::Undefined, |value| {
+                core::mem::replace(value, JsValue::Undefined)
+            }));
+        }
+    }
+
+    /// Append all elements of another array, holes as undefined.
+    pub(crate) fn extend_from(&mut self, other: &JsArray) {
+        for i in 0..other.length {
+            self.push(other.elements.get(&i).cloned().unwrap_or(JsValue::Undefined));
+        }
+    }
+
     /// Collect only the actually-set values in index order (no holes).
     pub fn values_vec(&self) -> Vec<JsValue> {
         self.elements.values().cloned().collect()

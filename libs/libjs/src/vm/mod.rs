@@ -291,6 +291,7 @@ pub struct Vm {
     pub object_proto: Rc<RefCell<JsObject>>,
     /// A script has created a Proxy, so prototype chains may contain one.
     pub(crate) proxies: bool,
+    index_names: Vec<JsStr>,
     /// Some object has an array or a function as its prototype.
     pub(crate) foreign_prototypes: bool,
     pub array_proto: Rc<RefCell<JsObject>>,
@@ -484,6 +485,7 @@ impl Vm {
             joining_arrays: Vec::new(),
             object_proto: Rc::new(RefCell::new(JsObject::new())),
             proxies: false,
+            index_names: Vec::new(),
             foreign_prototypes: false,
             array_proto: Rc::new(RefCell::new(JsObject::new())),
             initial_array_shapes: (0, 0),
@@ -848,6 +850,17 @@ impl Vm {
         let kind = FnKind::Bytecode(waiting.ready());
         function.borrow_mut().kind = kind.clone();
         kind
+    }
+
+    /// The property name of an index. The small ones are made once.
+    fn index_name(&mut self, index: usize) -> JsStr {
+        if index >= 32 {
+            return alloc::format!("{index}").into();
+        }
+        while self.index_names.len() <= index {
+            self.index_names.push(alloc::format!("{}", self.index_names.len()).into());
+        }
+        self.index_names[index].clone()
     }
 
     fn call_prologue(chunk: &Chunk, args: &[JsValue]) -> (usize, Vec<JsValue>) {
@@ -2786,6 +2799,9 @@ impl Vm {
                         if matches!(&obj, JsValue::Object(o)
                             if o.borrow().internal_tag.as_deref() == Some(native_proxy::PROXY_TAG))
                         {
+                            if self.enter_proxy_get(&obj, &key_str.clone().into(), &obj) {
+                                continue;
+                            }
                             let val = native_proxy::proxy_get(self, &obj, &key_str)
                                 .unwrap_or(JsValue::Undefined);
                             val.push_to(&mut self.stack);
@@ -3219,6 +3235,9 @@ impl Vm {
                         val.push_to(&mut self.stack);
                     } else if let JsValue::Object(ref o) = obj {
                         if o.borrow().internal_tag.as_deref() == Some(native_proxy::PROXY_TAG) {
+                            if self.enter_proxy_get(&obj, &name, &obj) {
+                                continue;
+                            }
                             let val = native_proxy::proxy_get(self, &obj, &name)
                                 .unwrap_or(JsValue::Undefined);
                             val.push_to(&mut self.stack);
@@ -3940,9 +3959,7 @@ impl Vm {
                             JsValue::Array(src_rc) => {
                                 let src_a = src_rc.borrow();
                                 let mut tgt_a = tgt_rc.borrow_mut();
-                                for el in src_a.to_dense_vec() {
-                                    tgt_a.push(el);
-                                }
+                                tgt_a.extend_from(&src_a);
                             }
                             JsValue::String(s) => {
                                 for ch in s.chars() {
@@ -3958,7 +3975,8 @@ impl Vm {
                                         src.get_property("length").to_number().max(0.0) as usize;
                                     let mut tgt_a = tgt_rc.borrow_mut();
                                     for idx in 0..len {
-                                        tgt_a.push(src.get_property(&alloc::format!("{}", idx)));
+                                        let name = self.index_name(idx);
+                                        tgt_a.push(src.get_property(&name));
                                     }
                                     drop(tgt_a);
                                     tgt.push_to(&mut self.stack);
@@ -4092,8 +4110,8 @@ impl Vm {
                 }
                 Op::LoadArgsArray(start) => {
                     // Create an Array containing all call arguments from index `start` onward.
-                    let all = self.frames[frame_idx].all_args.clone();
-                    let elems: Vec<JsValue> = all.into_iter().skip(start as usize).collect();
+                    let all = &self.frames[frame_idx].all_args;
+                    let elems = all.get(start as usize..).unwrap_or_default().to_vec();
                     JsValue::new_array(elems).push_to(&mut self.stack);
                 }
                 Op::LoadArgumentsObject => {
@@ -4108,8 +4126,7 @@ impl Vm {
                             o.set_hidden(String::from("callee"), self.frames[frame_idx].self_ref.clone());
                         }
                         for (idx, arg) in all.into_iter().enumerate() {
-                            o.properties
-                                .insert(alloc::format!("{}", idx), Property::data(arg));
+                            o.properties.insert_key(self.index_name(idx), Property::data(arg));
                         }
                     }
                     obj.push_to(&mut self.stack);
@@ -4159,30 +4176,16 @@ impl Vm {
                     target.push_to(&mut self.stack);
                 }
                 Op::CallSpread => {
-                    // Stack: [..., callee, args_array]
-                    let args_val = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    let callee = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    let args: Vec<JsValue> = match &args_val {
-                        JsValue::Array(arr) => arr.borrow().to_dense_vec(),
-                        _ => Vec::new(),
-                    };
-                    self.current_this = JsValue::Undefined;
-                    self.invoke_function(&callee, &args, JsValue::Undefined);
+                    let count = self.unpack_arguments();
+                    self.call_function(count);
                     if core::mem::take(&mut self.unwinding) {
                         return JsValue::Undefined;
                     }
                 }
                 Op::CallMethodSpread => {
                     // Stack: [..., this_obj, method_fn, args_array]
-                    let args_val = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    let callee = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    let this_val = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    let args: Vec<JsValue> = match &args_val {
-                        JsValue::Array(arr) => arr.borrow().to_dense_vec(),
-                        _ => Vec::new(),
-                    };
-                    self.current_this = this_val.clone();
-                    self.invoke_function(&callee, &args, this_val);
+                    let count = self.unpack_arguments();
+                    self.call_method(count);
                     if core::mem::take(&mut self.unwinding) {
                         return JsValue::Undefined;
                     }

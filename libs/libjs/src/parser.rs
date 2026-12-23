@@ -67,9 +67,11 @@ impl References {
     /// Leave a function whose references begin at `start`, those of its body
     /// at `body_start`. Only the names it does not declare itself remain.
     /// Names of inner blocks may remain as well.
-    fn leave(&mut self, start: usize, body_start: usize, name: Option<&str>, params: &[Param], body: &[Stmt]) {
+    fn leave(&mut self, start: usize, body_start: usize, name: Option<&str>, params: &[Param], body: &[Stmt], is_arrow: bool) {
         self.pass += 1;
-        self.mark("arguments");
+        if !is_arrow {
+            self.mark("arguments");
+        }
         if let Some(name) = name {
             self.mark(name);
         }
@@ -212,7 +214,7 @@ impl Parser {
     /// Source of the function just parsed, with an outline if it need not be
     /// compiled before its first call.
     fn function_source(&mut self, start: FunctionStart, name: Option<&str>, params: &[Param], body: &[Stmt], is_arrow: bool) -> SourceText {
-        self.references.leave(start.refs, start.body_refs, name, params, body);
+        self.references.leave(start.refs, start.body_refs, name, params, body, is_arrow);
         let Some(source) = &self.source else { return SourceText::default() };
         if self.pos - start.params < OUTLINE_TOKENS || self.debug_script.is_some() || self.called_at_once(start.first) {
             return self.source_since(start.first);

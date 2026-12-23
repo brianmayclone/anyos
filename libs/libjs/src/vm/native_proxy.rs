@@ -45,14 +45,19 @@ fn invoke_trap(
     Ok(Some(result))
 }
 
-fn get_target_handler(this: &JsValue) -> Option<(JsValue, JsValue)> {
+pub(super) fn get_target_handler(this: &JsValue) -> Option<(JsValue, JsValue)> {
     if let JsValue::Object(obj) = this {
         let o = obj.borrow();
         if o.internal_tag.as_deref() != Some(PROXY_TAG) {
             return None;
         }
-        let target = o.get("__target");
-        let handler = o.get("__handler");
+        // The constructor stores them first.
+        let slot = |at: usize, name: &str| match o.properties.at(at) {
+            Some((key, property)) if &**key == name => property.value.clone(),
+            _ => o.get(name),
+        };
+        let target = slot(0, "__target");
+        let handler = slot(1, "__handler");
         if target.is_null() {
             return None;
         } // revoked
@@ -423,6 +428,11 @@ fn target_prototype_value(target: &JsValue) -> JsValue {
 }
 
 pub fn reflect_get(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if let [target, JsValue::String(key), ..] = args {
+        if let super::lookup::Found::Value(value) = vm.find_key(target, key) {
+            return value;
+        }
+    }
     let target = args.first().cloned().unwrap_or(JsValue::Undefined);
     let key = match args.get(1) {
         Some(JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_)) => {

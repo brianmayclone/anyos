@@ -440,7 +440,7 @@ impl Vm {
         let FnKind::Bytecode(chunk) = &function.kind else {
             return false;
         };
-        if chunk.call_entry == 0 || !function.bound_args.is_empty()
+        if chunk.pending.is_some() || !function.bound_args.is_empty()
             || chunk.is_generator || chunk.is_class_constructor
         {
             return false;
@@ -462,6 +462,12 @@ impl Vm {
             return true;
         }
         let chunk = chunk.clone();
+        // `arguments` and rest parameters read all of them.
+        let all_args = if chunk.call_entry == 0 {
+            self.stack[callee_index + 1..].to_vec()
+        } else {
+            Vec::new()
+        };
         let bound_this = function.this_binding.clone();
         let mut locals = self.spare_locals.pop().unwrap_or_default();
         let upvalue_cells = function.upvalues.clone();
@@ -516,13 +522,51 @@ impl Vm {
             global_this: global_this,
             is_constructor: false,
             bind_super_receiver: false,
-            all_args: Vec::new(),
+            all_args: all_args,
             self_ref: self_ref,
             new_target: JsValue::Undefined,
         });
         self.last_exception = None;
         self.control_flow_restored = false;
         true
+    }
+
+    /// Read `proxy[key]` by a script trap that runs as a frame of its own: the
+    /// loop goes on in it and finds the value on the stack. False if nothing
+    /// was started, as for proxies without such a trap.
+    pub(super) fn enter_proxy_get(&mut self, proxy: &JsValue, key: &JsStr, receiver: &JsValue) -> bool {
+        let Some((target, handler)) = super::native_proxy::get_target_handler(proxy) else { return false };
+        let super::lookup::Found::Value(trap) = self.find_named(&handler, "get") else { return false };
+        if !matches!(&trap, JsValue::Function(function)
+            if matches!(function.borrow().kind, FnKind::Bytecode(_)))
+        {
+            return false;
+        }
+        let base = self.stack.len();
+        self.stack.extend([handler, trap, target, JsValue::String(key.clone()), receiver.clone()]);
+        if self.enter_stack_call(base + 1, true) {
+            return true;
+        }
+        self.stack.truncate(base);
+        false
+    }
+
+    /// Call with the arguments of `f(...list)`: Stack = [..., callee, list].
+    /// Returns how many arguments replaced the list.
+    pub(super) fn unpack_arguments(&mut self) -> usize {
+        let Some(JsValue::Array(list)) = self.stack.pop() else { return 0 };
+        // The list was built for this call only.
+        let list = match Rc::try_unwrap(list) {
+            Ok(list) => list.into_inner(),
+            Err(shared) => {
+                let values = shared.borrow().to_dense_vec();
+                self.stack.extend(values.iter().cloned());
+                return values.len();
+            }
+        };
+        let count = list.len();
+        list.move_to(&mut self.stack);
+        count
     }
 
     /// Regular function call: Stack = [..., callee, arg1..argN]

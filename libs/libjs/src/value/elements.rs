@@ -71,6 +71,16 @@ impl Elements {
         }
     }
 
+    pub fn get_mut(&mut self, index: &usize) -> Option<&mut JsValue> {
+        match &mut self.0 {
+            Storage::Packed(run) => {
+                let offset = index.checked_sub(run.front()?.0)?;
+                Some(&mut run.get_mut(offset)?.1)
+            }
+            Storage::Sparse(map) => map.get_mut(index),
+        }
+    }
+
     pub fn contains_key(&self, index: &usize) -> bool {
         self.get(index).is_some()
     }
