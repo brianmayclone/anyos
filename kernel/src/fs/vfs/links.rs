@@ -51,6 +51,11 @@ pub(super) fn following<T>(
     }
 }
 
+/// Whether the path is a file in the hidden store.
+pub(super) fn object(path: &str) -> bool {
+    store::hidden(path) && store::object_id(path).is_some()
+}
+
 /// Number of the object and its names, if this path is a hard link.
 pub(crate) fn info(path: &str) -> Option<(u32, u32)> {
     if !store::any() {

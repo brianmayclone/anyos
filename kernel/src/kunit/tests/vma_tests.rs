@@ -324,7 +324,7 @@ fn test_shared_file_fork_and_hole(ctx: &mut TestContext) {
     {
         let right = shared_files::snapshot(child, start + 2 * page, start + 3 * page);
         ctx.expect_true(
-            right.len() == 1 && right[0].file_offset == 7 * page && right[0].path() == "/tmp/sample"
+            right.len() == 1 && right[0].file_offset == 7 * page && right[0].path().as_deref() == Some("/tmp/sample")
                 && right[0].readonly_prot() == Some(1),
             "fork retains the original right-hand file offset after parent retirement",
         );

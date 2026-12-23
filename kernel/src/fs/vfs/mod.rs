@@ -2679,6 +2679,13 @@ pub fn open(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
     open_routed(path, flags, None, 0)
 }
 
+/// Open the file behind a shared mapping to write its pages back. The path
+/// comes from an open file, which has passed all checks, and can name the
+/// hidden object of a hard link.
+pub(crate) fn open_mapped(path: &str, flags: FileFlags) -> Result<FileDescriptor, FsError> {
+    if links::object(path) { open_backing(path, flags, None, 0) } else { open(path, flags) }
+}
+
 /// Use the requested mode only in the filesystem's create branch. An
 /// O_CREAT open of an existing entry must leave its permissions untouched.
 pub(crate) fn open_posix(

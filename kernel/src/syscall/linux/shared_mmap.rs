@@ -152,7 +152,7 @@ fn writeback_entry(
     };
     // Nobody can open a file that is gone. Its pages go with the mappings.
     let Some(path) = entry.path() else { return Ok(()) };
-    let global_id = crate::fs::vfs::open(&path, flags).map_err(|_| EIO)?;
+    let global_id = crate::fs::vfs::open_mapped(&path, flags).map_err(|_| EIO)?;
     let result = write_dirty_pages(entry, &dirty_pages, global_id, durable);
     let _ = crate::fs::vfs::close(global_id);
 
