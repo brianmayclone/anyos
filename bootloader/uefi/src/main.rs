@@ -34,6 +34,7 @@ const _: () = assert!(lpss::OFFSET + core::mem::size_of::<lpss::Snapshot>() <= p
 mod pci;
 
 use core::{arch::asm, fmt::Write, time::Duration};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use uefi::boot::{self, AllocateType, MemoryType};
 use uefi::mem::memory_map::{MemoryAttribute, MemoryMap};
 use uefi::prelude::*;
@@ -90,6 +91,11 @@ const LOW_IDENTITY_MAP_SIZE: u64 = 128 * 1024 * 1024;
 
 /// Size of the kernel higher-half physical window.
 const KERNEL_HIGH_MAP_SIZE: u64 = 128 * 1024 * 1024;
+
+/// Small enough to show progress
+const READ_SIZE: usize = 256 * 1024;
+/// In a row without any progress
+const READ_ATTEMPTS: u64 = 12;
 
 /// Candidate load addresses. They are all congruent to 1 MiB modulo 2 MiB so
 /// the higher-half 2 MiB page mapping can preserve the kernel's 1 MiB LMA.
@@ -300,6 +306,9 @@ unsafe fn inb(port: u16) -> u8 {
 
 // -- Panic handler (serial output, works after ExitBootServices) --------------
 
+/// Set as soon as there is a picture
+static mut SCREEN: Option<screen::Screen> = None;
+
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
     serial_print("\n[UEFI] PANIC: ");
@@ -309,6 +318,9 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
         serial_print_hex(loc.line() as u64);
     }
     serial_print("\n");
+    if let Some(screen) = unsafe { SCREEN } {
+        screen.failure("anyOS could not start", "Turn the computer off and on again");
+    }
     loop {
         unsafe {
             asm!("cli; hlt");
@@ -346,13 +358,15 @@ fn main() -> Status {
     serial_print_hex(u32::from_be_bytes([0, gop_pci[0], gop_pci[1], gop_pci[2]]) as u64);
     serial_print("\n");
 
-    let selected_entry = run_boot_menu(screen::Screen {
+    let screen = screen::Screen {
         addr: fb_addr,
         width: fb_width,
         height: fb_height,
         pitch: fb_pitch,
         format: fb_format,
-    });
+    };
+    unsafe { SCREEN = Some(screen) };
+    let selected_entry = run_boot_menu(screen);
     serial_print("[UEFI] Boot entry: ");
     serial_print(BOOT_ENTRIES[selected_entry].title);
     if !BOOT_ENTRIES[selected_entry].params.is_empty() {
@@ -366,7 +380,7 @@ fn main() -> Status {
 
     // -- Step 2: Load kernel from data partition ------------------------------
     serial_print("[UEFI] Loading kernel...\n");
-    let (kernel, boot_media) = load_kernel();
+    let (kernel, boot_media) = load_kernel(screen);
     serial_print("[UEFI] Kernel loaded, size=");
     serial_print_hex(kernel.size as u64);
     serial_print(" addr=");
@@ -963,7 +977,7 @@ enum BootMedia {
     PrivateEsp([u8; 16]),
 }
 
-fn load_kernel() -> (KernelImage, BootMedia) {
+fn load_kernel(screen: screen::Screen) -> (KernelImage, BootMedia) {
     use uefi::proto::device_path::{DevicePath, DeviceSubType, DeviceType};
     use uefi::proto::device_path::media::{HardDrive, PartitionSignature};
 
@@ -996,14 +1010,7 @@ fn load_kernel() -> (KernelImage, BootMedia) {
             (false, partition) => BootMedia::Installed(partition.map(HardDrive::partition_start)),
         }
     };
-    let mut fs = boot::get_image_file_system(handle).expect("Boot filesystem");
-    let mut root = fs.open_volume().expect("Boot volume");
-    for path in &[KERNEL_PATH, KERNEL_FALLBACK] {
-        if let Some(kernel) = try_load_kernel_from(&mut root, path) {
-            return (kernel, boot_media);
-        }
-    }
-    panic!("Kernel not found on boot volume");
+    (read_kernel(screen), boot_media)
 }
 
 /// Some firmware discovers the El Torito image before the MBR partition
@@ -1067,72 +1074,186 @@ fn installer_disk_esp(boot_device: Handle, path: &uefi::proto::device_path::Devi
     None
 }
 
-fn try_load_kernel_from(
-    root: &mut uefi::proto::media::file::Directory,
-    path: &str,
-) -> Option<KernelImage> {
-    // Convert path to UCS-2
-    let mut path_buf = [0u16; 64];
-    for (i, b) in path.bytes().enumerate() {
-        if i >= path_buf.len() - 1 {
-            break;
+enum LoadError {
+    Missing,
+    Unreadable,
+}
+
+/// How far loading has come. Kept while the drive is opened again.
+#[derive(Default)]
+struct Loading {
+    path: Option<&'static str>,
+    addr: u64,
+    size: usize,
+    done: usize,
+}
+
+impl Loading {
+    /// One attempt with everything opened anew. Goes on where the last one failed.
+    fn attempt(&mut self, wait: &Patience) -> Result<KernelImage, LoadError> {
+        let mut fs = boot::get_image_file_system(boot::image_handle()).map_err(|_| LoadError::Unreadable)?;
+        let mut root = fs.open_volume().map_err(|_| LoadError::Unreadable)?;
+        let mut result = Err(LoadError::Missing);
+        for path in [KERNEL_PATH, KERNEL_FALLBACK] {
+            if self.path.is_some_and(|started| started != path) {
+                continue;
+            }
+            result = self.read(&mut root, path, wait);
+            // The other file only stands in for one that is not there.
+            if !matches!(result, Err(LoadError::Missing)) {
+                break;
+            }
         }
-        path_buf[i] = b as u16;
+        result
     }
 
-    let path_cstr = uefi::CStr16::from_u16_with_nul(&path_buf[..path.len() + 1]).ok()?;
-
-    let file_handle = root
-        .open(path_cstr, FileMode::Read, FileAttribute::empty())
-        .ok()?;
-
-    let mut file = match file_handle.into_type().ok()? {
-        uefi::proto::media::file::FileType::Regular(f) => f,
-        _ => return None,
-    };
-
-    // Get file size
-    let mut info_buf = [0u8; 256];
-    let info = file.get_info::<FileInfo>(&mut info_buf).ok()?;
-    let file_size = info.file_size() as usize;
-
-    if file_size == 0 || file_size > MAX_KERNEL_SIZE {
-        return None;
-    }
-
-    serial_print("[UEFI] Found kernel: ");
-    serial_print(path);
-    serial_print(" (");
-    serial_print_hex(file_size as u64);
-    serial_print(" bytes)\n");
-
-    let load_addr = allocate_kernel_region(file_size)?;
-    serial_print("[UEFI] Kernel load address: ");
-    serial_print_hex(load_addr);
-    serial_print("\n");
-
-    // Read kernel into memory
-    let kernel_buf = unsafe { core::slice::from_raw_parts_mut(load_addr as *mut u8, file_size) };
-
-    let mut total_read = 0;
-    while total_read < file_size {
-        let n = file
-            .read(&mut kernel_buf[total_read..])
-            .expect("Failed to read kernel");
-        if n == 0 {
-            break;
+    fn read(
+        &mut self,
+        root: &mut uefi::proto::media::file::Directory,
+        path: &'static str,
+        wait: &Patience,
+    ) -> Result<KernelImage, LoadError> {
+        let mut name = [0u16; 64];
+        for (to, from) in name[..63].iter_mut().zip(path.bytes()) {
+            *to = from as u16;
         }
-        total_read += n;
-    }
+        let name = uefi::CStr16::from_u16_with_nul(&name[..path.len() + 1]).map_err(|_| LoadError::Missing)?;
+        let file = root.open(name, FileMode::Read, FileAttribute::empty()).map_err(|e| {
+            if e.status() == Status::NOT_FOUND { LoadError::Missing } else { LoadError::Unreadable }
+        })?;
+        let Ok(uefi::proto::media::file::FileType::Regular(mut file)) = file.into_type() else {
+            return Err(LoadError::Missing);
+        };
+        let mut info = [0u8; 256];
+        let size = file.get_info::<FileInfo>(&mut info).map_err(|_| LoadError::Unreadable)?.file_size() as usize;
+        if size == 0 || size > MAX_KERNEL_SIZE {
+            return Err(LoadError::Missing);
+        }
+        if self.path.is_none() {
+            self.addr = allocate_kernel_region(size).expect("Memory for the kernel");
+            (self.path, self.size) = (Some(path), size);
+            serial_print("[UEFI] Found kernel: ");
+            serial_print(path);
+            serial_print(" (");
+            serial_print_hex(size as u64);
+            serial_print(" bytes)\n[UEFI] Kernel load address: ");
+            serial_print_hex(self.addr);
+            serial_print("\n");
+        } else if self.size != size {
+            return Err(LoadError::Unreadable);
+        }
 
-    if total_read != file_size {
-        serial_print("[UEFI] WARNING: short read!\n");
+        let buffer = unsafe { core::slice::from_raw_parts_mut(self.addr as *mut u8, size) };
+        file.set_position(self.done as u64).map_err(|_| LoadError::Unreadable)?;
+        while self.done < size {
+            let end = size.min(self.done + READ_SIZE);
+            // Part of a kernel must never start.
+            match file.read(&mut buffer[self.done..end]) {
+                Ok(n) if n > 0 => self.done += n,
+                _ => return Err(LoadError::Unreadable),
+            }
+            wait.progress(self.done, size);
+        }
+        Ok(KernelImage { phys_start: self.addr, size })
     }
+}
 
-    Some(KernelImage {
-        phys_start: load_addr,
-        size: file_size,
-    })
+/// Tells the user when loading takes unusually long. A timer does it, because
+/// the firmware may stay in a single read for a long time.
+struct Patience {
+    screen: screen::Screen,
+    timer: Option<uefi::Event>,
+}
+static SLOW: AtomicBool = AtomicBool::new(false);
+static PERCENT: AtomicU32 = AtomicU32::new(0);
+
+impl Patience {
+    fn new(screen: screen::Screen) -> Self {
+        SLOW.store(false, Ordering::Relaxed);
+        PERCENT.store(0, Ordering::Relaxed);
+        // Visible from the start: some drives block timers during a read.
+        screen.advance(0);
+        // Above the level at which file systems and drives work
+        let timer = unsafe {
+            boot::create_event(boot::EventType::TIMER | boot::EventType::NOTIFY_SIGNAL, boot::Tpl::NOTIFY,
+                Some(loading_is_slow), None)
+        }.ok();
+        if let Some(timer) = &timer {
+            // In units of 100 ns
+            let _ = boot::set_timer(timer, boot::TimerTrigger::Relative(5 * 10_000_000));
+        }
+        Self { screen, timer }
+    }
+    fn progress(&self, done: usize, size: usize) {
+        PERCENT.store((done * 100 / size.max(1)) as u32, Ordering::Relaxed);
+        let percent = PERCENT.load(Ordering::Relaxed);
+        if SLOW.load(Ordering::Relaxed) {
+            self.screen.slow(percent);
+        } else {
+            self.screen.advance(percent);
+        }
+    }
+    fn show(&self, done: usize, size: usize) {
+        SLOW.store(true, Ordering::Relaxed);
+        self.progress(done, size);
+    }
+}
+impl Drop for Patience {
+    fn drop(&mut self) {
+        if let Some(timer) = self.timer.take() {
+            let _ = boot::close_event(timer);
+        }
+        self.screen.leave();
+    }
+}
+unsafe extern "efiapi" fn loading_is_slow(_: uefi::Event, _: Option<core::ptr::NonNull<core::ffi::c_void>>) {
+    SLOW.store(true, Ordering::Relaxed);
+    if let Some(screen) = unsafe { SCREEN } {
+        screen.slow(PERCENT.load(Ordering::Relaxed));
+    }
+}
+
+fn read_kernel(screen: screen::Screen) -> KernelImage {
+    let mut loading = Loading::default();
+    loop {
+        let wait = Patience::new(screen);
+        let mut failures = 0;
+        let error = loop {
+            let before = loading.done;
+            let error = match loading.attempt(&wait) {
+                Ok(kernel) => return kernel,
+                Err(error) => error,
+            };
+            // A drive that still delivers something gets all the time it needs.
+            failures = if loading.done > before { 1 } else { failures + 1 };
+            serial_print("[UEFI] Reading the kernel failed at ");
+            serial_print_hex(loading.done as u64);
+            serial_print(", trying again\n");
+            if failures >= READ_ATTEMPTS {
+                break error;
+            }
+            wait.show(loading.done, loading.size);
+            boot::stall(core::time::Duration::from_millis(250 * failures.min(8)));
+        };
+        drop(wait);
+        serial_print("[UEFI] Kernel not loaded\n");
+        screen.failure(
+            match error {
+                LoadError::Missing => "anyOS was not found on this drive",
+                LoadError::Unreadable => "The startup drive cannot be read",
+            },
+            "Check the drive, then press Enter to try again or Esc to restart",
+        );
+        flush_keyboard();
+        loop {
+            match wait_for_menu_key() {
+                MenuKey::Select => break,
+                MenuKey::Cancel => uefi::runtime::reset(uefi::runtime::ResetType::COLD, Status::SUCCESS, None),
+                _ => (),
+            }
+        }
+        screen.leave();
+    }
 }
 
 fn allocate_kernel_region(file_size: usize) -> Option<u64> {

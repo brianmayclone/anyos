@@ -122,6 +122,19 @@ impl Screen {
         self.logo();
     }
 
+    /// Reading is slower than it should be. Goes away with `leave`.
+    pub fn slow(&self, percent: u32) {
+        self.advance(percent);
+        self.centered(self.height.saturating_sub(56), "This is taking longer than usual", QUIET, BLACK);
+    }
+    /// What went wrong and what to do about it
+    pub fn failure(&self, title: &str, advice: &str) {
+        self.clear();
+        let y = self.logo() + 38;
+        self.centered(y, title, TEXT, BLACK);
+        self.centered(y + ROW, advice, QUIET, BLACK);
+    }
+
     /// Complete menu. Only two rows change when the selection moves.
     pub fn menu(&self, titles: &[&str], selected: usize) {
         self.clear();
