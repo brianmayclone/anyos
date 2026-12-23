@@ -30,6 +30,14 @@ impl<'a> Query<'a> {
         Some(query)
     }
 
+    /// None after raising a SyntaxError.
+    pub(super) fn parse(vm: &mut Vm, selector: &'a str) -> Option<Self> {
+        match Self::simple(selector) {
+            Some(query) => Some(query),
+            None => element::parse_selector(vm, selector).map(Self::Css),
+        }
+    }
+
     fn attribute(&self) -> Option<&'static str> {
         match self {
             Self::Id(_) => Some("id"),
@@ -53,7 +61,7 @@ impl<'a> Query<'a> {
         }
     }
 
-    fn matches(&self, dom: &Dom, node: usize, scratch: &mut selector::Query) -> bool {
+    fn matches(&self, dom: &Dom, node: usize, scratch: &selector::Query) -> bool {
         match self {
             Self::Tag("*") => dom.tag(node).is_some(),
             Self::Css(css) => css.matches(dom, node, scratch),
@@ -117,15 +125,12 @@ impl<'a> Query<'a> {
         mut emit: impl FnMut(i64) -> bool,
     ) {
         let dom = bridge.dom();
-        let mut scratch = selector::Query::default();
+        let scratch = selector::Query::live(bridge, 0);
         let mut matches = BTreeMap::new();
         let mut parents = BTreeMap::new();
         let mut cleared = BTreeMap::new();
         let attr = self.attribute();
         for (index, change) in bridge.mutations.iter().enumerate() {
-            if matches!(self, Self::Css(_)) {
-                scratch.observe(bridge, change);
-            }
             match change {
                 DomMutation::SetAttribute {
                     node_id,
@@ -174,7 +179,7 @@ impl<'a> Query<'a> {
         }
         if roots.is_none() && matches.is_empty() && parents.is_empty() && cleared.is_empty() {
             for node in selector::document_order(dom) {
-                if self.matches(dom, node, &mut scratch) && !emit(node as i64) {
+                if self.matches(dom, node, &scratch) && !emit(node as i64) {
                     break;
                 }
             }
@@ -204,7 +209,10 @@ impl<'a> Query<'a> {
                     continue;
                 }
                 (
-                    self.matches(dom, real, &mut scratch),
+                    match self {
+                        Self::Css(css) => css.matches_live(bridge, node, &scratch),
+                        _ => self.matches(dom, real, &scratch),
+                    },
                     dom.tag(real) == Some(Tag::Template),
                 )
             } else if let Some(v) = bridge.get_virtual(node) {
@@ -220,7 +228,7 @@ impl<'a> Query<'a> {
                         name.eq_ignore_ascii_case(a) && self.matches_value(value)
                     }),
                     None => match self {
-                        Self::Css(css) => css.matches_live(bridge, node, &mut scratch),
+                        Self::Css(css) => css.matches_live(bridge, node, &scratch),
                         _ => self.matches_value(&v.tag),
                     },
                 };

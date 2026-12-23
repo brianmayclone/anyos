@@ -404,6 +404,7 @@ fn parse_pseudo_class_ast_from_name(
         "focus-visible" => Some(CssPseudoClassAst::FocusVisible),
         "focus-within" => Some(CssPseudoClassAst::FocusWithin),
         "placeholder-shown" => Some(CssPseudoClassAst::PlaceholderShown),
+        "defined" => Some(CssPseudoClassAst::Defined),
         "required" => Some(CssPseudoClassAst::Required),
         "optional" => Some(CssPseudoClassAst::Optional),
         "read-only" => Some(CssPseudoClassAst::ReadOnly),

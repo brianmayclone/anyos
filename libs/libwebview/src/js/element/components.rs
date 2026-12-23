@@ -272,44 +272,32 @@ pub(in crate::js) fn parse_within(vm: &mut Vm, source: &str, context: crate::dom
 pub(in crate::js) fn query_fragment(vm: &mut Vm, selector: &str, all: bool) -> JsValue {
     // A shadow root has an internal layout node. Query its live DOM, including
     // pending mutations, even for a borrowed DocumentFragment method.
+    let Some(query) = super::parse_selector(vm, selector) else { return JsValue::Undefined };
+    let mut found = Vec::new();
     if vm.current_this.get_property("__shadowHost").is_object() {
         let id = this_node_id(vm);
-        return if all {
-            let ids = super::find_descendants_matching(vm, id, selector);
-            {
-                let nodes = ids.into_iter().map(|id| make_element(vm, id)).collect();
-                crate::js::lists::make(vm, crate::js::lists::List::Nodes, nodes)
-            }
-        } else {
-            super::find_first_descendant_matching(vm, id, selector)
-                .map(|id| make_element(vm, id)).unwrap_or(JsValue::Null)
-        };
-    }
-    let children = super::fragment_children(&vm.current_this).unwrap_or_default();
-    let mut matches = Vec::new();
-    for child in children {
-        let id = extract_node_id(&child);
-        if super::super::document::frag_matches_selector(&child, selector)
-            || super::element_matches_simple_selector(vm, id, selector)
-        {
-            if !all {
-                return child;
-            }
-            matches.push(child);
-        }
-        if all {
-            for id in super::find_descendants_matching(vm, id, selector) {
-                matches.push(make_element(vm, id));
-            }
-        } else if let Some(id) = super::find_first_descendant_matching(vm, id, selector) {
-            return make_element(vm, id);
-        }
-    }
-    if all {
-        make_array(matches)
+        found = super::find_descendants(vm, id, super::ElementQuery::Selector(&query), !all);
     } else {
-        JsValue::Null
+        for child in super::fragment_children(&vm.current_this).unwrap_or_default() {
+            let id = extract_node_id(&child);
+            if get_bridge(vm).is_some_and(|bridge| {
+                query.matches_live(bridge, id, &super::selector::Query::live(bridge, id))
+            }) {
+                found.push(id);
+            }
+            if all || found.is_empty() {
+                found.extend(super::find_descendants(vm, id, super::ElementQuery::Selector(&query), !all));
+            }
+            if !all && !found.is_empty() {
+                break;
+            }
+        }
     }
+    if !all {
+        return found.first().map_or(JsValue::Null, |&id| make_element(vm, id));
+    }
+    let nodes = found.into_iter().map(|id| make_element(vm, id)).collect();
+    crate::js::lists::make(vm, crate::js::lists::List::Nodes, nodes)
 }
 
 /// The base HTMLElement constructor runs both for a registry upgrade and
@@ -373,11 +361,21 @@ pub(in crate::js) fn html_constructor(vm: &mut Vm, _: &[JsValue]) -> JsValue {
         let hooks = registry.get_property("__lifecycle").get_property(&name);
         dst.set_hidden("__lifecycle".into(), hooks);
         dst.set_hidden("__upgraded".into(), JsValue::Bool(true));
+        mark_defined(vm, id);
         if let Some(bridge) = get_bridge(vm) {
             bridge.element_wrappers.insert(id, target.clone());
         }
     }
     target
+}
+
+/// Lets style sheets match `:defined`.
+fn mark_defined(vm: &mut Vm, node_id: i64) {
+    if let Some(bridge) = get_bridge(vm) {
+        bridge.mutations.push(DomMutation::SetAttribute {
+            node_id, name: crate::dom::DEFINED.into(), value: String::new(),
+        });
+    }
 }
 
 pub(super) fn attribute_changed(vm: &mut Vm, name: &str, old: JsValue, value: JsValue) {
@@ -475,6 +473,7 @@ pub(in crate::js) fn upgrade(vm: &mut Vm, node: &JsValue, tag: &str) {
     };
     node.set_hidden_property("__lifecycle".into(), hooks);
     node.set_hidden_property("__upgraded".into(), JsValue::Bool(true));
+    mark_defined(vm, extract_node_id(node));
     // HTML construction stack: one current element per definition, with the
     // outer one restored after a nested upgrade.
     let mut constructing = registry.get_property("__constructing");

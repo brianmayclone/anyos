@@ -782,16 +782,16 @@ fn doc_element_from_point(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 
 fn doc_query_selector(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let sel = arg_string(vm, args, 0);
-    Query::simple(&sel)
-        .unwrap_or_else(|| Query::Css(selector::Selector::new(&sel)))
-        .document(vm, false)
+    match Query::parse(vm, &sel) {
+        Some(query) => query.document(vm, false),
+        None => JsValue::Undefined,
+    }
 }
 
 fn doc_query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let sel = arg_string(vm, args, 0);
-    let nodes = Query::simple(&sel)
-        .unwrap_or_else(|| Query::Css(selector::Selector::new(&sel)))
-        .document(vm, true);
+    let Some(query) = Query::parse(vm, &sel) else { return JsValue::Undefined };
+    let nodes = query.document(vm, true);
     super::lists::retag(vm, super::lists::List::Nodes, nodes)
 }
 
@@ -1208,27 +1208,6 @@ fn frag_replace_children(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         frag_remove_child(vm, &[old]);
     }
     frag_append(vm, args)
-}
-
-/// Simple selector matching for DocumentFragment children.
-/// Supports: tag name, #id, .class (shallow, single-level only).
-pub(super) fn frag_matches_selector(el: &JsValue, sel: &str) -> bool {
-    let sel = sel.trim();
-    if sel.is_empty() {
-        return false;
-    }
-    if sel.starts_with('#') {
-        let id = el.get_property("id").to_js_string();
-        return id == &sel[1..];
-    }
-    if sel.starts_with('.') {
-        let class = el.get_property("className").to_js_string();
-        let target = &sel[1..];
-        return class.split_whitespace().any(|c| c == target);
-    }
-    // Tag name match (case-insensitive).
-    let tag = el.get_property("tagName").to_js_string();
-    tag.eq_ignore_ascii_case(sel)
 }
 
 /// Image constructor: `new Image()` → `document.createElement('img')`.

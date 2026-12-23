@@ -6,12 +6,16 @@
 //!   - Adjacent sibling (`+`): `h1 + p`
 //!   - General sibling (`~`): `h1 ~ p`
 //!
-//! Simple selectors: `#id`, `.class`, `tag`, `tag.class`, `tag#id`,
-//! `[attr]`, `[attr=val]`, `*`, and comma-separated groups.
+//! Simple selectors: `#id`, `.class`, `tag`, `[attr=val]`, `*`, states such
+//! as `:checked`, positions, `:is()`, `:not()`, `:has()`, and groups. Texts
+//! outside the grammar are errors, which libraries rely on to try their own.
 
-use crate::css::AttrOp;
+use crate::css::{AttrOp, Nth};
 use crate::dom::{Dom, NodeType, Tag};
+use alloc::borrow::Cow;
+use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 /// Combinator between two compound selectors.
 #[derive(Clone, Copy, PartialEq)]
@@ -77,14 +81,17 @@ pub(super) fn tree_order(
 /// the index. Never reuse positions after a move, attribute edit or removal.
 #[derive(Default)]
 pub(super) struct Query {
-    scope: usize,
-    positions: Vec<[u32; 2]>,
+    scope: i64,
+    focus: Option<i64>,
+    /// Nodes were inserted, moved or removed since the last commit.
+    moved: bool,
+    positions: RefCell<Vec<[u32; 2]>>,
     attributes: alloc::collections::BTreeMap<usize, Vec<crate::dom::Attr>>,
 }
 
 impl Query {
     pub(super) fn live(bridge: &super::DomBridge, scope: i64) -> Self {
-        let mut query = Self { scope: bridge.resolve_node_id(scope).unwrap_or(usize::MAX), ..Self::default() };
+        let mut query = Self { scope, focus: bridge.focus, ..Self::default() };
         for change in &bridge.mutations {
             query.observe(bridge, change);
         }
@@ -98,6 +105,11 @@ impl Query {
         let (id, name, value) = match change {
             SetAttribute { node_id, name, value } => (*node_id, name, Some(value)),
             RemoveAttribute { node_id, name } => (*node_id, name, None),
+            AppendChild { .. } | InsertBefore { .. } | RemoveChild { .. } | ReplaceChild { .. }
+            | RemoveNode { .. } | SetOuterHTML { .. } | SetInnerHTML { .. } | SetTextContent { .. } => {
+                self.moved = true;
+                return;
+            }
             _ => return,
         };
         let Some(real) = bridge.resolve_node_id(id) else { return };
@@ -109,158 +121,615 @@ impl Query {
             attrs.push(crate::dom::Attr { name: name.to_ascii_lowercase(), value: value.clone() });
         }
     }
+}
 
-    fn position(&mut self, dom: &Dom, node: usize, reverse: bool) -> Option<i64> {
-        let children = &dom.get(dom.get(node).parent?).children;
-        let element = |&id: &usize| {
-            dom.tag(id).is_some() && dom.attr(id, super::element::components::SHADOW).is_none()
+/// The document as scripts see it: committed nodes with their pending
+/// attribute writes and, while nodes are on the move, the live links.
+struct Tree<'t> {
+    dom: &'t Dom,
+    bridge: Option<&'t super::DomBridge>,
+    query: &'t Query,
+    live: bool,
+}
+
+/// Why a chain failed, so that callers do not repeat hopeless searches.
+#[derive(Clone, Copy, PartialEq)]
+enum Outcome {
+    Match,
+    Local,
+    Siblings,
+    Completely,
+}
+
+impl<'t> Tree<'t> {
+    fn real(&self, id: i64) -> Option<usize> {
+        let real = match self.bridge {
+            Some(bridge) => bridge.resolve_node_id(id)?,
+            None => usize::try_from(id).ok()?,
         };
+        (real < self.dom.nodes.len()).then_some(real)
+    }
+
+    fn node(&self, id: i64) -> Option<&'t super::VirtualNode> {
+        self.bridge?.get_virtual(id)
+    }
+
+    /// Committed nodes keep the handle scripts created them with.
+    fn same(&self, a: i64, b: i64) -> bool {
+        a == b || self.live && self.real(a).is_some_and(|real| self.real(b) == Some(real))
+    }
+
+    fn any_attr(&self, id: i64, mut test: impl FnMut(&str, &str) -> bool) -> bool {
+        let mut visible = |name: &str, value: &str| !name.starts_with('\0') && test(name, value);
+        match self.real(id) {
+            Some(real) => match self.query.attributes.get(&real) {
+                Some(attrs) => attrs.iter().any(|a| visible(&a.name, &a.value)),
+                None => matches!(&self.dom.nodes[real].node_type, NodeType::Element { attrs, .. }
+                    if attrs.iter().any(|a| visible(&a.name, &a.value))),
+            },
+            None => self.node(id).is_some_and(|node| node.attrs.iter().any(|(k, v)| visible(k, v))),
+        }
+    }
+
+    fn attr(&self, id: i64, name: &str) -> Option<&'t str> {
+        match self.real(id) {
+            Some(real) => match self.query.attributes.get(&real) {
+                Some(attrs) => attrs.iter().find(|a| a.name.eq_ignore_ascii_case(name)).map(|a| a.value.as_str()),
+                None => self.dom.attr(real, name),
+            },
+            None => self.node(id)?.attrs.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str()),
+        }
+    }
+
+    fn has(&self, id: i64, name: &str) -> bool {
+        self.attr(id, name).is_some()
+    }
+
+    fn is_tag(&self, id: i64, name: &str) -> bool {
+        match self.real(id) {
+            Some(real) => self.dom.has_tag_name(real, name),
+            None => self.node(id).is_some_and(|node| node.tag.eq_ignore_ascii_case(name)),
+        }
+    }
+
+    fn one_of(&self, id: i64, names: &[&str]) -> bool {
+        names.iter().any(|name| self.is_tag(id, name))
+    }
+
+    fn name(&self, id: i64) -> &'t str {
+        match self.real(id) {
+            Some(real) => self.dom.raw_tag_name(real)
+                .or_else(|| self.dom.tag(real).map(|tag| tag.tag_name())).unwrap_or(""),
+            None => self.node(id).map_or("", |node| node.tag.as_str()),
+        }
+    }
+
+    /// Shadow containers are no elements of the page.
+    fn is_element(&self, id: i64) -> bool {
+        match self.real(id) {
+            Some(real) => self.dom.tag(real).is_some() && !self.dom.is_shadow_root(real),
+            None => self.node(id).is_some_and(|node| !node.tag.starts_with('#')
+                && node.attrs.iter().all(|(name, _)| name != super::element::components::SHADOW)),
+        }
+    }
+
+    fn parent(&self, id: i64) -> Option<i64> {
+        let parent = self.live.then(|| self.bridge?.element_wrappers.get(&id)).flatten()
+            .map(|handle| handle.get_property("parentNode"))
+            .filter(|link| !link.is_undefined())
+            .map(|link| super::element::extract_node_id_pub(&link));
+        let parent = match (parent, self.real(id)) {
+            (Some(parent), _) => parent,
+            (None, Some(real)) => self.dom.nodes[real].parent? as i64,
+            (None, None) => self.node(id)?.parent_id?,
+        };
+        self.is_element(parent).then_some(parent)
+    }
+
+    /// Child elements in document order, until `each` returns false.
+    fn children(&self, id: i64, mut each: impl FnMut(i64) -> bool) {
+        if self.live {
+            let nodes = self.bridge.and_then(|bridge| bridge.element_wrappers.get(&id))
+                .map(|handle| handle.get_property("childNodes"));
+            if let Some(super::JsValue::Array(nodes)) = nodes {
+                for child in nodes.borrow().elements.values() {
+                    let child = super::element::extract_node_id_pub(child);
+                    if self.is_element(child) && !each(child) {
+                        return;
+                    }
+                }
+                return;
+            }
+        }
+        if let Some(real) = self.real(id) {
+            for &child in &self.dom.nodes[real].children {
+                if self.is_element(child as i64) && !each(child as i64) {
+                    return;
+                }
+            }
+        } else if let Some(node) = self.node(id) {
+            for &child in &node.child_ids {
+                if self.is_element(child) && !each(child) {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// The element among its siblings, in order. Fragments have no node of
+    /// their own; their children are connected by links only.
+    fn siblings(&self, id: i64, mut each: impl FnMut(i64) -> bool) {
+        if let Some(parent) = self.parent(id) {
+            return self.children(parent, each);
+        }
+        let step = |id: i64, link: &str| {
+            let next = self.bridge?.element_wrappers.get(&id)?.get_property(link);
+            next.is_object().then(|| super::element::extract_node_id_pub(&next)).filter(|&id| self.is_element(id))
+        };
+        let mut first = id;
+        for _ in 0..4096 {
+            let Some(before) = step(first, "previousElementSibling") else { break };
+            first = before;
+        }
+        let mut at = Some(first);
+        while let Some(id) = at {
+            if !each(id) {
+                return;
+            }
+            at = step(id, "nextElementSibling");
+        }
+    }
+
+    /// Preceding siblings, nearest first.
+    fn preceding(&self, id: i64) -> Vec<i64> {
+        let mut found = Vec::new();
+        self.siblings(id, |sibling| {
+            let before = !self.same(sibling, id);
+            if before { found.push(sibling); }
+            before
+        });
+        found.reverse();
+        found
+    }
+
+    fn previous(&self, id: i64) -> Option<i64> {
+        if self.live || self.real(id).is_none() {
+            return self.preceding(id).first().copied();
+        }
+        let node = id as usize;
+        let siblings = &self.dom.nodes[self.dom.nodes[node].parent?].children;
+        let at = siblings.iter().position(|&child| child == node)?;
+        siblings[..at].iter().rev().map(|&child| child as i64).find(|&child| self.is_element(child))
+    }
+
+    fn position(&self, id: i64, nth: &Nth, of: Option<&Selector>, scope: i64) -> Option<u32> {
+        let parent = self.parent(id);
+        if parent.is_none() || of.is_some() || nth.of_type || self.live || self.real(id).is_none() {
+            let (mut before, mut after, mut found) = (0u32, 0u32, false);
+            self.siblings(id, |child| {
+                let own = self.same(child, id);
+                found |= own;
+                if own || (!nth.of_type || self.name(child).eq_ignore_ascii_case(self.name(id)))
+                    && of.map_or(true, |of| of.matches_in(self, child, scope))
+                {
+                    before += u32::from(!found);
+                    after += u32::from(found && !own);
+                }
+                true
+            });
+            return (found || parent.is_none()).then_some(1 + if nth.from_end { after } else { before });
+        }
+        let node = id as usize;
+        let children = &self.dom.nodes[parent? as usize].children;
+        let element = |&id: &usize| self.is_element(id as i64);
         if children.len() <= 16 {
             let ids = children.iter().copied().filter(element);
-            let pos = if reverse {
-                ids.rev().position(|id| id == node)
-            } else {
-                ids.into_iter().position(|id| id == node)
-            };
-            return pos.map(|n| n as i64 + 1);
+            let at = if nth.from_end { ids.rev().position(|id| id == node) } else { ids.into_iter().position(|id| id == node) };
+            return at.map(|at| at as u32 + 1);
         }
-        if self.positions.is_empty() {
-            self.positions.resize(dom.nodes.len(), [0; 2]);
+        let mut positions = self.query.positions.borrow_mut();
+        if positions.is_empty() {
+            positions.resize(self.dom.nodes.len(), [0; 2]);
         }
-        if self.positions[node][0] == 0 {
+        if positions[node][0] == 0 {
             let mut count = 0;
             for id in children.iter().copied().filter(element) {
                 count += 1;
-                self.positions[id][0] = count;
+                positions[id][0] = count;
             }
             for &id in children {
-                self.positions[id][1] = count;
+                positions[id][1] = count;
             }
         }
-        let [n, count] = self.positions[node];
-        (n > 0).then(|| if reverse { count - n + 1 } else { n } as i64)
-    }
-}
-
-/// Keep compiled groups local to this query. Nested selectors in :not(),
-/// :is() and :where() are parsed once, even on large lists.
-pub(super) struct Selector<'a>(Vec<Vec<SelectorPart<'a>>>);
-
-impl<'a> Selector<'a> {
-    pub(super) fn new(selector: &'a str) -> Self {
-        Self::compile(selector, 0)
+        let [n, count] = positions[node];
+        (n > 0).then(|| if nth.from_end { count - n + 1 } else { n })
     }
 
-    fn compile(mut selector: &'a str, depth: u8) -> Self {
-        let mut groups = Vec::new();
-        while !selector.is_empty() {
-            let n = boundary(selector, |b| b == b',');
-            let parts = parse_selector(selector[..n].trim(), depth);
-            if !parts.is_empty() {
-                groups.push(parts);
-            }
-            selector = selector.get(n + 1..).unwrap_or("");
+    fn chain(&self, parts: &[SelectorPart<'_>], id: i64, scope: i64) -> Outcome {
+        let Some((part, left)) = parts.split_last() else { return Outcome::Completely };
+        if !part.compound.iter().all(|test| self.compound(test, id, scope)) {
+            return Outcome::Local;
         }
-        Self(groups)
-    }
-
-    /// Reuse the compiled groups when traversing a mixture of committed
-    /// nodes and detached components still held by the JS bridge.
-    pub(super) fn matches_live(&self, bridge: &super::DomBridge, id: i64, scratch: &mut Query) -> bool {
-        if let Some(real) = bridge.resolve_node_id(id) {
-            return self.matches(bridge.dom(), real, scratch);
+        if left.is_empty() {
+            return Outcome::Match;
         }
-        bridge.get_virtual(id).is_some_and(|node| self.matches_virtual(bridge, node))
+        match part.combinator.unwrap_or(Combinator::Descendant) {
+            Combinator::Descendant => {
+                let mut at = id;
+                while let Some(parent) = self.parent(at) {
+                    let found = self.chain(left, parent, scope);
+                    if matches!(found, Outcome::Match | Outcome::Completely) {
+                        return found;
+                    }
+                    at = parent;
+                }
+                Outcome::Completely
+            }
+            Combinator::Child => self.parent(id)
+                .map_or(Outcome::Siblings, |parent| self.chain(left, parent, scope)),
+            Combinator::Adjacent => self.previous(id)
+                .map_or(Outcome::Siblings, |before| self.chain(left, before, scope)),
+            Combinator::General => {
+                for before in self.preceding(id) {
+                    let found = self.chain(left, before, scope);
+                    if found != Outcome::Local {
+                        return found;
+                    }
+                }
+                Outcome::Siblings
+            }
+        }
     }
 
-    fn matches_virtual(&self, bridge: &super::DomBridge, node: &super::VirtualNode) -> bool {
-        self.0.iter().any(|parts| {
-            let Some((right, left)) = parts.split_last() else { return false };
-            if !matches_virtual_compound(bridge, node, right) {
-                return false;
+    fn compound(&self, test: &CompoundPart<'_>, id: i64, scope: i64) -> bool {
+        match test {
+            CompoundPart::Universal => true,
+            CompoundPart::Tag(name) => self.is_tag(id, name),
+            CompoundPart::Id(value) => self.attr(id, "id") == Some(&**value),
+            CompoundPart::Class(class) => self.attr(id, "class")
+                .is_some_and(|value| value.split_ascii_whitespace().any(|c| c == &**class)),
+            CompoundPart::Attr(test) => self.any_attr(id, |name, value| test.matches(name, value)),
+            CompoundPart::Scope => self.same(id, scope),
+            CompoundPart::Position(nth, of) => {
+                of.as_ref().map_or(true, |of| of.matches_in(self, id, scope))
+                    && self.position(id, nth, of.as_ref(), scope).is_some_and(|at| nth.matches(at))
             }
-            if left.is_empty() {
-                return true;
+            CompoundPart::List(inner, negated) => inner.matches_in(self, id, scope) != *negated,
+            CompoundPart::Has(inner) => self.has_relative(inner, id),
+            CompoundPart::Lang(ranges) => {
+                let mut at = Some(id);
+                while let Some(node) = at {
+                    if let Some(lang) = self.attr(node, "lang") {
+                        return ranges.iter().any(|range| range == "*" && !lang.is_empty()
+                            || lang.get(..range.len()).is_some_and(|start| start.eq_ignore_ascii_case(range))
+                                && matches!(lang.as_bytes().get(range.len()), None | Some(b'-')));
+                    }
+                    at = self.parent(node);
+                }
+                false
             }
-            // Detached nodes are absent from the committed DOM. Walk only
-            // their virtual links and keep alternative ancestors for chains
-            // such as "section > .group span" with nested groups.
-            let mut pending = alloc::vec![(node, left.len())];
-            let mut seen = alloc::collections::BTreeSet::new();
-            while let Some((current, i)) = pending.pop() {
-                if i == 0 { return true; }
-                if !seen.insert((current.id, i)) { continue; }
-                // Moves and fragment transfers update wrapper links
-                // immediately. Unmaterialized nodes use the parser links.
-                let wrapper = bridge.element_wrappers.get(&current.id);
-                let live_link = |key| wrapper.and_then(|obj| {
-                    let link = obj.get_property(key);
-                    (!link.is_undefined()).then(|| super::element::extract_node_id_pub(&link))
+            CompoundPart::State(state) => self.state(*state, id),
+        }
+    }
+
+    /// `:has()`: some descendant or following sibling matches, anchored here.
+    fn has_relative(&self, inner: &Selector<'_>, anchor: i64) -> bool {
+        inner.0.iter().any(|parts| {
+            let beside = matches!(parts.get(1).and_then(|part| part.combinator),
+                Some(Combinator::Adjacent | Combinator::General));
+            let mut pending = Vec::new();
+            if beside {
+                let mut after = false;
+                self.siblings(anchor, |child| {
+                    if after { pending.push(child); }
+                    after |= self.same(child, anchor);
+                    true
                 });
-                let relation = parts[i].combinator.unwrap_or(Combinator::Descendant);
-                let candidate = match relation {
-                    Combinator::Descendant | Combinator::Child => {
-                        live_link("parentNode").or(current.parent_id).and_then(|id| bridge.get_virtual(id))
-                    }
-                    Combinator::Adjacent | Combinator::General => {
-                        if let Some(id) = live_link("previousElementSibling") {
-                            bridge.get_virtual(id)
-                        } else {
-                            let Some(parent) = current.parent_id.and_then(|id| bridge.get_virtual(id)) else {
-                                continue;
-                            };
-                            let Some(pos) = parent.child_ids.iter().position(|&id| id == current.id) else {
-                                continue;
-                            };
-                            parent.child_ids[..pos].iter().rev()
-                                .filter_map(|&id| bridge.get_virtual(id))
-                                .find(|n| !n.tag.starts_with('#'))
-                        }
-                    }
-                };
-                let Some(candidate) = candidate else { continue };
-                if matches!(relation, Combinator::Descendant | Combinator::General) {
-                    pending.push((candidate, i));
+            } else {
+                self.children(anchor, |child| { pending.push(child); true });
+            }
+            pending.reverse();
+            while let Some(id) = pending.pop() {
+                if self.chain(parts, id, anchor) == Outcome::Match {
+                    return true;
                 }
-                if matches_virtual_compound(bridge, candidate, &parts[i - 1]) {
-                    pending.push((candidate, i - 1));
-                }
+                let from = pending.len();
+                self.children(id, |child| { pending.push(child); true });
+                pending[from..].reverse();
             }
             false
         })
     }
 
-    pub(super) fn matches(&self, dom: &Dom, node: usize, query: &mut Query) -> bool {
-        self.0
-            .iter()
-            .any(|parts| matches_parsed(dom, node, parts, query))
+    fn input_type(&self, id: i64) -> &'t str {
+        self.attr(id, "type").unwrap_or("text")
+    }
+
+    fn typed(&self, id: i64, kinds: &[&str]) -> bool {
+        self.is_tag(id, "input") && kinds.iter().any(|kind| self.input_type(id).eq_ignore_ascii_case(kind))
+    }
+
+    /// HTML 4.10.18.5: own attribute, optgroup, or a disabled fieldset
+    /// unless the control sits in that fieldset's first legend.
+    fn disabled(&self, id: i64) -> bool {
+        if !self.one_of(id, &["button", "input", "select", "textarea", "fieldset", "option", "optgroup"]) {
+            return false;
+        }
+        if self.has(id, "disabled") {
+            return true;
+        }
+        if self.is_tag(id, "optgroup") {
+            return false;
+        }
+        if self.is_tag(id, "option") {
+            return self.parent(id).is_some_and(|parent| self.is_tag(parent, "optgroup") && self.has(parent, "disabled"));
+        }
+        let mut at = id;
+        while let Some(parent) = self.parent(at) {
+            if self.is_tag(parent, "fieldset") && self.has(parent, "disabled") {
+                let mut legend = None;
+                self.children(parent, |child| {
+                    if self.is_tag(child, "legend") { legend = Some(child); }
+                    legend.is_none()
+                });
+                if !legend.is_some_and(|legend| self.same(legend, at)) {
+                    return true;
+                }
+            }
+            at = parent;
+        }
+        false
+    }
+
+    fn selected(&self, id: i64) -> bool {
+        if self.has(id, "selected") {
+            return true;
+        }
+        let Some(mut select) = self.parent(id) else { return false };
+        if self.is_tag(select, "optgroup") {
+            let Some(parent) = self.parent(select) else { return false };
+            select = parent;
+        }
+        if !self.is_tag(select, "select") || self.has(select, "multiple")
+            || self.attr(select, "size").and_then(|size| size.trim().parse::<u32>().ok()).is_some_and(|size| size > 1)
+        {
+            return false;
+        }
+        // A drop-down without a choice shows its first enabled option.
+        let (mut first, mut chosen) = (None, false);
+        let mut visit = |option: i64| if self.is_tag(option, "option") {
+            chosen |= self.has(option, "selected");
+            if first.is_none() && !self.disabled(option) { first = Some(option); }
+        };
+        self.children(select, |child| {
+            if self.is_tag(child, "optgroup") {
+                self.children(child, |option| { visit(option); true });
+            } else {
+                visit(child);
+            }
+            true
+        });
+        !chosen && first.is_some_and(|first| self.same(first, id))
+    }
+
+    fn editable(&self, id: i64) -> bool {
+        const PLAIN: [&str; 11] = ["hidden", "range", "color", "checkbox", "radio", "file", "submit",
+            "image", "reset", "button", "\0"];
+        if self.is_tag(id, "textarea") || self.is_tag(id, "input") && !self.typed(id, &PLAIN) {
+            return !self.has(id, "readonly") && !self.disabled(id);
+        }
+        let mut at = Some(id);
+        while let Some(node) = at {
+            if let Some(value) = self.attr(node, "contenteditable") {
+                if !value.eq_ignore_ascii_case("inherit") {
+                    return !value.eq_ignore_ascii_case("false");
+                }
+            }
+            at = self.parent(node);
+        }
+        false
+    }
+
+    fn is_empty(&self, id: i64) -> bool {
+        let live = if self.live { self.bridge.and_then(|b| b.element_wrappers.get(&id)) } else { None };
+        if let Some(super::JsValue::Array(nodes)) = live.map(|handle| handle.get_property("childNodes")) {
+            return nodes.borrow().elements.values().all(|child| {
+                let id = super::element::extract_node_id_pub(child);
+                !self.is_element(id) && match self.real(id) {
+                    Some(real) => self.blank(real),
+                    None => self.node(id).map_or(true, |node| node.tag != "#text" || node.text_content.is_empty()),
+                }
+            });
+        }
+        match self.real(id) {
+            Some(real) => self.dom.nodes[real].children.iter().all(|&child| self.blank(child)),
+            None => self.node(id).map_or(true, |node| node.text_content.is_empty() && node.child_ids.iter().all(|&child| {
+                self.node(child).is_some_and(|node| node.tag == "#comment" || node.tag == "#text" && node.text_content.is_empty())
+            })),
+        }
+    }
+
+    /// Comments, empty text and shadow roots do not fill an element.
+    fn blank(&self, node: usize) -> bool {
+        match &self.dom.nodes[node].node_type {
+            NodeType::Comment(_) => true,
+            NodeType::Text(text) => text.is_empty(),
+            NodeType::Element { .. } => self.dom.is_shadow_root(node),
+        }
+    }
+
+    fn state(&self, state: State, id: i64) -> bool {
+        const FIELDS: [&str; 3] = ["input", "select", "textarea"];
+        match state {
+            State::Never => false,
+            State::Root => self.is_tag(id, "html") && self.parent(id).is_none(),
+            State::Empty => self.is_empty(id),
+            State::Link => self.one_of(id, &["a", "area"]) && self.has(id, "href"),
+            State::Checked => if self.is_tag(id, "option") { self.selected(id) } else {
+                self.typed(id, &["checkbox", "radio"]) && self.has(id, "checked")
+            },
+            State::Disabled => self.disabled(id),
+            State::Enabled => self.one_of(id, &["button", "input", "select", "textarea", "fieldset", "option", "optgroup"])
+                && !self.disabled(id),
+            State::Required => self.one_of(id, &FIELDS) && self.has(id, "required"),
+            State::Optional => self.one_of(id, &FIELDS) && !self.has(id, "required"),
+            State::ReadWrite => self.editable(id),
+            State::ReadOnly => !self.editable(id),
+            State::PlaceholderShown => self.one_of(id, &["input", "textarea"]) && self.has(id, "placeholder")
+                && match self.attr(id, "value") {
+                    Some(value) => value.is_empty(),
+                    None => !self.is_tag(id, "textarea") || self.is_empty(id),
+                },
+            State::Defined => !self.name(id).contains('-') || self.has(id, crate::dom::DEFINED),
+            State::Focus => self.query.focus.is_some_and(|focus| self.same(focus, id)),
+            State::FocusWithin => {
+                let mut at = self.query.focus;
+                while let Some(node) = at {
+                    if self.same(node, id) {
+                        return true;
+                    }
+                    at = self.parent(node);
+                }
+                false
+            }
+            State::Modal => self.real(id).is_some_and(|real| self.dom.modal_dialogs.contains(&real)),
+            State::Indeterminate => self.is_tag(id, "progress") && !self.has(id, "value")
+                || self.typed(id, &["checkbox"]) && self.has(id, "indeterminate"),
+            State::Default => self.is_tag(id, "option") && self.has(id, "selected")
+                || self.typed(id, &["checkbox", "radio"]) && self.has(id, "checked"),
+            State::Valid | State::Invalid | State::InRange | State::OutOfRange => {
+                let Some(real) = self.real(id) else { return false };
+                let field = |id: usize| matches!(self.dom.tag(id), Some(Tag::Input | Tag::Select | Tag::Textarea));
+                if field(real) {
+                    let result = crate::dom::validate_form_control(self.dom, real);
+                    let outside = result.range_underflow || result.range_overflow;
+                    return match state {
+                        State::Valid => result.is_valid(),
+                        State::Invalid => !result.is_valid(),
+                        State::InRange => self.dom.tag(real) == Some(Tag::Input) && !outside,
+                        _ => outside,
+                    };
+                }
+                if !matches!(state, State::Valid | State::Invalid) || !self.one_of(id, &["form", "fieldset"]) {
+                    return false;
+                }
+                let valid = tree_order(self.dom, real, false)
+                    .filter(|&id| field(id)).all(|id| crate::dom::validate_form_control(self.dom, id).is_valid());
+                valid == (state == State::Valid)
+            }
+        }
     }
 }
 
-fn matches_virtual_compound(
-    bridge: &super::DomBridge,
-    node: &super::VirtualNode,
-    part: &SelectorPart<'_>,
-) -> bool {
-    if node.tag.starts_with('#') {
-        return false;
-    }
-    let attr = |name: &str| node.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
-    !part.compound.is_empty() && part.compound.iter().all(|test| match test {
-        CompoundPart::Universal => true,
-        CompoundPart::Tag(name) => node.tag.eq_ignore_ascii_case(name),
-        CompoundPart::Id(id) => attr("id") == Some(*id),
-        CompoundPart::Class(class) => attr("class").is_some_and(|s| {
-            s.split_ascii_whitespace().any(|c| c == *class)
-        }),
-        CompoundPart::Attr(test) => node.attrs.iter().any(|(k, v)| test.matches(k, v)),
-        CompoundPart::List(inner, negated) => inner.matches_virtual(bridge, node) != *negated,
-        CompoundPart::Position(..) | CompoundPart::Scope => false,
+/// Conditions that depend on the element rather than on its markup.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum State {
+    Root,
+    Empty,
+    Link,
+    Checked,
+    Disabled,
+    Enabled,
+    Required,
+    Optional,
+    ReadOnly,
+    ReadWrite,
+    PlaceholderShown,
+    Defined,
+    Focus,
+    FocusWithin,
+    Modal,
+    Indeterminate,
+    Default,
+    Valid,
+    Invalid,
+    InRange,
+    OutOfRange,
+    /// Understood, but no element is ever in this state here.
+    Never,
+}
+
+/// Style sheets and scripts agree on the state of committed elements.
+pub(crate) fn in_state(dom: &Dom, node: usize, state: State) -> bool {
+    let query = Query::default();
+    Tree { dom, bridge: None, query: &query, live: false }.state(state, node as i64)
+}
+
+fn state_named(name: &str) -> Option<State> {
+    Some(match name {
+        "root" => State::Root,
+        "empty" => State::Empty,
+        "link" | "any-link" | "-webkit-any-link" => State::Link,
+        "checked" => State::Checked,
+        "disabled" => State::Disabled,
+        "enabled" => State::Enabled,
+        "required" => State::Required,
+        "optional" => State::Optional,
+        "read-only" => State::ReadOnly,
+        "read-write" => State::ReadWrite,
+        "placeholder-shown" => State::PlaceholderShown,
+        "defined" => State::Defined,
+        "focus" | "focus-visible" => State::Focus,
+        "focus-within" => State::FocusWithin,
+        "modal" => State::Modal,
+        "indeterminate" => State::Indeterminate,
+        "default" => State::Default,
+        "valid" => State::Valid,
+        "invalid" => State::Invalid,
+        "in-range" => State::InRange,
+        "out-of-range" => State::OutOfRange,
+        "visited" | "hover" | "active" | "target" | "host" | "autofill" | "-webkit-autofill"
+        | "fullscreen" | "-webkit-full-screen" | "before" | "after" | "first-line" | "first-letter" => State::Never,
+        _ => return None,
     })
 }
 
+/// Compiled groups of a selector list. Nested lists in :not(), :is() and
+/// :has() are parsed once, even on large documents. No groups at all means
+/// that the text is not a valid selector.
+pub(super) struct Selector<'a>(Vec<Vec<SelectorPart<'a>>>);
+
+impl<'a> Selector<'a> {
+    pub(super) fn new(selector: &'a str) -> Self {
+        Self::compile(selector, 0, false).unwrap_or(Self(Vec::new()))
+    }
+
+    pub(super) fn is_valid(&self) -> bool {
+        !self.0.is_empty()
+    }
+
+    fn compile(selector: &'a str, depth: u8, relative: bool) -> Option<Self> {
+        let mut groups = Vec::new();
+        for group in split_groups(selector) {
+            groups.push(parse_selector(group, depth, relative)?);
+        }
+        Some(Self(groups))
+    }
+
+    /// :is() and :where() skip what they do not understand.
+    fn forgiving(selector: &'a str, depth: u8) -> Self {
+        Self(split_groups(selector).into_iter().filter_map(|group| parse_selector(group, depth, false)).collect())
+    }
+
+    /// Match a node in its live position, committed or still detached.
+    pub(super) fn matches_live(&self, bridge: &super::DomBridge, id: i64, query: &Query) -> bool {
+        let live = query.moved || bridge.resolve_node_id(id).is_none();
+        let tree = Tree { dom: bridge.dom(), bridge: Some(bridge), query, live };
+        tree.is_element(id) && self.matches_in(&tree, id, query.scope)
+    }
+
+    pub(super) fn matches(&self, dom: &Dom, node: usize, query: &Query) -> bool {
+        let tree = Tree { dom, bridge: None, query, live: false };
+        node < dom.nodes.len() && dom.tag(node).is_some() && self.matches_in(&tree, node as i64, query.scope)
+    }
+
+    fn matches_in(&self, tree: &Tree<'_>, id: i64, scope: i64) -> bool {
+        self.0.iter().any(|parts| tree.chain(parts, id, scope) == Outcome::Match)
+    }
+}
+
 /// A scoped query starts at the receiver's children. Document queries
-/// include the root itself. Literal IDs never go through the CSS parser.
+/// include every connected element.
 pub(super) fn query_nodes(
     dom: &Dom,
     root: Option<usize>,
@@ -268,27 +737,16 @@ pub(super) fn query_nodes(
     all: bool,
     by_id: bool,
 ) -> Vec<usize> {
-    query_with_scratch(dom, root, sel, all, by_id, Query::default())
-}
-
-pub(super) fn query_with_scratch(
-    dom: &Dom,
-    root: Option<usize>,
-    sel: &str,
-    all: bool,
-    by_id: bool,
-    mut scratch: Query,
-) -> Vec<usize> {
     let selector = (!by_id).then(|| Selector::new(sel));
-    if selector.as_ref().is_some_and(|query| query.0.is_empty()) {
+    if selector.as_ref().is_some_and(|selector| !selector.is_valid()) {
         return Vec::new();
     }
     let limit = if all { usize::MAX } else { 1 };
-    scratch.scope = root.unwrap_or(0);
-    tree_order(dom, scratch.scope, false)
+    let query = Query { scope: root.unwrap_or(0) as i64, ..Query::default() };
+    tree_order(dom, root.unwrap_or(0), false)
         .skip(usize::from(root.is_some()))
         .filter(|&id| match &selector {
-            Some(query) => query.matches(dom, id, &mut scratch),
+            Some(selector) => selector.matches(dom, id, &query),
             None => dom.attr(id, "id") == Some(sel),
         })
         .take(limit)
@@ -296,45 +754,91 @@ pub(super) fn query_with_scratch(
 }
 
 pub fn find_first(dom: &Dom, selector: &str) -> Option<usize> {
-    let query = Selector::new(selector);
-    if query.0.is_empty() {
-        return None;
-    }
-    let mut scratch = Query::default();
-    document_order(dom).find(|&id| query.matches(dom, id, &mut scratch))
+    query_nodes(dom, None, selector, false, false).into_iter().next()
 }
 
 pub fn find_all(dom: &Dom, selector: &str) -> Vec<usize> {
     query_nodes(dom, None, selector, true, false)
 }
 
+#[cfg(test)]
 pub fn matches_selector(dom: &Dom, node_id: usize, selector: &str) -> bool {
-    Selector::new(selector).matches(
-        dom,
-        node_id,
-        &mut Query {
-            scope: node_id,
-            ..Query::default()
-        },
-    )
+    Selector::new(selector).matches(dom, node_id, &Query { scope: node_id as i64, ..Query::default() })
 }
 
 // ---------------------------------------------------------------------------
 // Selector parser
 // ---------------------------------------------------------------------------
 
+/// Bytes of the escape sequence at `at`: a backslash with one character, or
+/// with up to six hexadecimal digits and a space that ends them.
+fn escape_len(text: &str, at: usize) -> usize {
+    let rest = &text[at + 1..];
+    let digits = rest.bytes().take(6).take_while(u8::is_ascii_hexdigit).count();
+    if digits > 0 {
+        return 1 + digits + usize::from(rest.as_bytes().get(digits).is_some_and(u8::is_ascii_whitespace));
+    }
+    1 + rest.chars().next().map_or(0, char::len_utf8)
+}
+
+fn unescape(text: &str) -> Cow<'_, str> {
+    if !text.contains('\\') {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        if c != '\\' {
+            out.push(c);
+            at += c.len_utf8();
+            continue;
+        }
+        let end = at + escape_len(text, at);
+        let body = &text[at + 1..end];
+        if body.as_bytes().first().is_some_and(u8::is_ascii_hexdigit) {
+            let code = u32::from_str_radix(body.trim_end(), 16).unwrap_or(0);
+            out.push(char::from_u32(code).filter(|&c| c != '\0').unwrap_or('\u{FFFD}'));
+        } else {
+            out.push_str(body);
+        }
+        at = end;
+    }
+    Cow::Owned(out)
+}
+
+/// The CSS identifier at `at` and where it ends.
+fn ident(text: &str, at: usize) -> Option<(Cow<'_, str>, usize)> {
+    let bytes = text.as_bytes();
+    let mut end = at;
+    while let Some(&b) = bytes.get(end) {
+        end += match b {
+            b'\\' if end + 1 < bytes.len() => escape_len(text, end),
+            b'-' | b'_' | 0x80.. => 1,
+            b if b.is_ascii_alphanumeric() => 1,
+            _ => break,
+        };
+    }
+    let raw = text.get(at..end)?;
+    let first = raw.strip_prefix('-').unwrap_or(raw);
+    if first.is_empty() || first.as_bytes()[0].is_ascii_digit() {
+        return None;
+    }
+    Some((unescape(raw), end))
+}
+
 /// Find the first delimiter outside attribute values and pseudo-class
 /// arguments. Delimiters are ASCII, so every returned offset is a UTF-8 boundary.
 fn boundary(text: &str, stop: impl Fn(u8) -> bool) -> usize {
+    let bytes = text.as_bytes();
     let mut depth = 0usize;
     let mut quote = None;
-    let mut escaped = false;
-    for (i, b) in text.bytes().enumerate() {
-        if escaped {
-            escaped = false;
-        } else if b == b'\\' {
-            escaped = true;
-        } else if let Some(q) = quote {
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        if b == b'\\' {
+            i += escape_len(text, i);
+            continue;
+        }
+        if let Some(q) = quote {
             if b == q {
                 quote = None;
             }
@@ -348,301 +852,110 @@ fn boundary(text: &str, stop: impl Fn(u8) -> bool) -> usize {
                 _ => {}
             }
         }
+        i += 1;
     }
     text.len()
 }
 
-fn parse_selector(mut sel: &str, depth: u8) -> Vec<SelectorPart<'_>> {
-    let mut parts = Vec::new();
-    let mut combinator = None;
-    while !sel.is_empty() {
-        let n = boundary(sel, |b| {
-            b.is_ascii_whitespace() || matches!(b, b'>' | b'+' | b'~')
-        });
-        if n == 0 {
-            return Vec::new();
+fn split_groups(mut text: &str) -> Vec<&str> {
+    let mut groups = Vec::new();
+    loop {
+        let n = boundary(text, |b| b == b',');
+        groups.push(text[..n].trim());
+        match text.get(n + 1..) {
+            Some(rest) => text = rest,
+            None => return groups,
         }
-        parts.push(SelectorPart {
-            combinator,
-            compound: tokenize_compound(&sel[..n], depth),
-        });
-        sel = sel[n..].trim_start();
-        let op = match sel.as_bytes().first() {
-            None => break,
-            Some(b'>') => Combinator::Child,
-            Some(b'+') => Combinator::Adjacent,
-            Some(b'~') => Combinator::General,
-            _ => Combinator::Descendant,
+    }
+}
+
+/// None if the text is not a complex selector. Relative selectors, as in
+/// :has(), are anchored by a leading :scope.
+fn parse_selector(mut sel: &str, depth: u8, relative: bool) -> Option<Vec<SelectorPart<'_>>> {
+    fn combinator(sel: &mut &str) -> Option<Combinator> {
+        let op = match sel.as_bytes().first()? {
+            b'>' => Combinator::Child,
+            b'+' => Combinator::Adjacent,
+            b'~' => Combinator::General,
+            _ => return Some(Combinator::Descendant),
         };
-        combinator = Some(op);
-        if op == Combinator::Descendant {
-            continue;
+        *sel = sel[1..].trim_start();
+        Some(op)
+    }
+    let mut parts = Vec::new();
+    let mut before = None;
+    if relative {
+        parts.push(SelectorPart { combinator: None, compound: alloc::vec![CompoundPart::Scope] });
+        before = combinator(&mut sel);
+    }
+    loop {
+        let n = boundary(sel, |b| b.is_ascii_whitespace() || matches!(b, b'>' | b'+' | b'~'));
+        if n == 0 {
+            return None;
         }
-        sel = sel[1..].trim_start();
-        if sel.is_empty() {
-            return Vec::new();
-        }
-    }
-    parts
-}
-
-// ---------------------------------------------------------------------------
-// Matching engine (right-to-left)
-// ---------------------------------------------------------------------------
-
-/// Match a node against a parsed selector chain.
-fn matches_parsed(
-    dom: &Dom,
-    node_id: usize,
-    parts: &[SelectorPart<'_>],
-    query: &mut Query,
-) -> bool {
-    if parts.is_empty() {
-        return false;
-    }
-
-    // The rightmost part must match the candidate node itself.
-    let last = parts.len() - 1;
-    if !matches_compound(dom, node_id, &parts[last].compound, query) {
-        return false;
-    }
-
-    // Walk left through the chain, verifying each combinator. The combinator is
-    // stored on the right-hand part because it describes how that part connects
-    // to the previous one (`div > p` => `p.combinator = Child`).
-    let mut current = node_id;
-    let mut right_idx = last;
-
-    while right_idx > 0 {
-        let left_idx = right_idx - 1;
-        let part = &parts[left_idx];
-        let comb = parts[right_idx]
-            .combinator
-            .unwrap_or(Combinator::Descendant);
-
-        match comb {
-            Combinator::Descendant => {
-                // Walk up ancestors until one matches.
-                let mut found = false;
-                let mut ancestor = dom.nodes[current].parent;
-                while let Some(anc_id) = ancestor {
-                    if matches_compound(dom, anc_id, &part.compound, query) {
-                        current = anc_id;
-                        found = true;
-                        break;
-                    }
-                    ancestor = dom.nodes[anc_id].parent;
-                }
-                if !found {
-                    return false;
-                }
-            }
-            Combinator::Child => {
-                // Direct parent must match.
-                match dom.nodes[current].parent {
-                    Some(pid) if matches_compound(dom, pid, &part.compound, query) => {
-                        current = pid;
-                    }
-                    _ => return false,
-                }
-            }
-            Combinator::Adjacent => {
-                // Previous element sibling must match.
-                match prev_element_sibling(dom, current) {
-                    Some(sib) if matches_compound(dom, sib, &part.compound, query) => {
-                        current = sib;
-                    }
-                    _ => return false,
-                }
-            }
-            Combinator::General => {
-                // Any earlier element sibling must match.
-                let mut found = false;
-                let mut sib = prev_element_sibling(dom, current);
-                while let Some(sid) = sib {
-                    if matches_compound(dom, sid, &part.compound, query) {
-                        current = sid;
-                        found = true;
-                        break;
-                    }
-                    sib = prev_element_sibling(dom, sid);
-                }
-                if !found {
-                    return false;
-                }
-            }
-        }
-        right_idx = left_idx;
-    }
-
-    true
-}
-
-/// Find the previous element sibling of a node (skipping text nodes).
-fn prev_element_sibling(dom: &Dom, node_id: usize) -> Option<usize> {
-    let parent_id = dom.nodes[node_id].parent?;
-    let siblings = &dom.nodes[parent_id].children;
-    let pos = siblings.iter().position(|&c| c == node_id)?;
-    // Walk backwards from pos-1 to find an element.
-    let mut j = pos;
-    while j > 0 {
-        j -= 1;
-        if matches!(&dom.nodes[siblings[j]].node_type, NodeType::Element { .. }) {
-            return Some(siblings[j]);
+        parts.push(SelectorPart { combinator: before, compound: tokenize_compound(&sel[..n], depth)? });
+        sel = sel[n..].trim_start();
+        before = combinator(&mut sel);
+        if before.is_none() {
+            return Some(parts);
         }
     }
-    None
-}
-
-// ---------------------------------------------------------------------------
-// Compound selector matching (handles tag, #id, .class, [attr], :not(...), *)
-// ---------------------------------------------------------------------------
-
-/// Match a single compound selector against a node.
-/// A compound selector is e.g. `div.cls#id[attr=val]:not([hidden])`.
-fn matches_compound(
-    dom: &Dom,
-    node_id: usize,
-    parts: &[CompoundPart<'_>],
-    query: &mut Query,
-) -> bool {
-    if node_id >= dom.nodes.len() {
-        return false;
-    }
-
-    let node = &dom.nodes[node_id];
-    let initial = match &node.node_type {
-        NodeType::Element { attrs, .. } => attrs,
-        _ => return false,
-    };
-
-    if parts.is_empty() {
-        return false;
-    }
-
-    for part in parts {
-        let attrs = query.attributes.get(&node_id).unwrap_or(initial);
-        match part {
-            CompoundPart::Universal => continue,
-            CompoundPart::Tag(name) => {
-                if !dom.has_tag_name(node_id, name) {
-                    return false;
-                }
-            }
-            CompoundPart::Id(id_val) => {
-                if !attrs.iter().any(|a| a.name == "id" && a.value == *id_val) {
-                    return false;
-                }
-            }
-            CompoundPart::Class(cls) => {
-                if !attrs
-                    .iter()
-                    .any(|a| a.name == "class" && a.value.split_whitespace().any(|c| c == *cls))
-                {
-                    return false;
-                }
-            }
-            CompoundPart::Attr(test) => {
-                if !attrs.iter().any(|a| test.matches(&a.name, &a.value)) {
-                    return false;
-                }
-            }
-            CompoundPart::Scope => {
-                if node_id != query.scope {
-                    return false;
-                }
-            }
-            CompoundPart::Position(formula, reverse) => {
-                if !query
-                    .position(dom, node_id, *reverse)
-                    .is_some_and(|n| nth_matches(n, formula))
-                {
-                    return false;
-                }
-            }
-            CompoundPart::List(inner, negated) => {
-                if inner.matches(dom, node_id, query) == *negated {
-                    return false;
-                }
-            }
-        }
-    }
-    true
-}
-
-/// CSS An+B, with n restricted to non-negative integers.
-fn nth_matches(index: i64, formula: &str) -> bool {
-    let formula = formula.trim();
-    if formula.eq_ignore_ascii_case("odd") {
-        return index % 2 == 1;
-    }
-    if formula.eq_ignore_ascii_case("even") {
-        return index % 2 == 0;
-    }
-    let Some((a, b)) = formula.split_once(['n', 'N']) else {
-        return formula.parse::<i64>() == Ok(index);
-    };
-    let a = match a {
-        "" | "+" => 1,
-        "-" => -1,
-        text => match text.parse::<i32>() {
-            Ok(value) => value as i64,
-            Err(_) => return false,
-        },
-    };
-    let b = match b.trim() {
-        "" => 0,
-        text => {
-            let sign = match text.as_bytes()[0] {
-                b'-' => -1,
-                b'+' => 1,
-                _ => return false,
-            };
-            let Ok(value) = text[1..].trim().parse::<u32>() else {
-                return false;
-            };
-            sign * value as i64
-        }
-    };
-    a == 0 && b == index || a != 0 && (index - b) % a == 0 && (index - b) / a >= 0
 }
 
 /// Parse once for both the committed DOM and pending JS-created nodes.
 struct AttributeTest<'a> {
-    name: &'a str,
+    name: Cow<'a, str>,
     op: AttrOp,
-    value: &'a str,
+    value: Cow<'a, str>,
     insensitive: bool,
 }
 
+/// Attribute values that HTML compares without regard to case in selectors.
+const CASELESS: [&str; 18] = ["align", "charset", "checked", "dir", "disabled", "enctype", "hreflang", "http-equiv",
+    "lang", "media", "method", "multiple", "readonly", "rel", "scope", "selected", "shape", "type"];
+
 impl<'a> AttributeTest<'a> {
-    fn parse(inner: &'a str) -> Self {
-        let Some((lhs, rhs)) = inner.split_once('=') else {
-            return Self { name: inner.trim(), op: AttrOp::Exists, value: "", insensitive: false };
+    fn parse(inner: &'a str) -> Option<Self> {
+        let inner = inner.trim();
+        // Attributes in HTML documents have no namespace.
+        let inner = inner.strip_prefix("*|").or_else(|| inner.strip_prefix('|')).unwrap_or(inner);
+        let (name, end) = ident(inner, 0)?;
+        let rest = inner[end..].trim_start();
+        if rest.is_empty() {
+            return Some(Self { name, op: AttrOp::Exists, value: Cow::Borrowed(""), insensitive: false });
+        }
+        let (op, len) = match rest.as_bytes() {
+            [b'=', ..] => (AttrOp::Exact, 1),
+            [b'*', b'=', ..] => (AttrOp::Substring, 2),
+            [b'^', b'=', ..] => (AttrOp::Prefix, 2),
+            [b'$', b'=', ..] => (AttrOp::Suffix, 2),
+            [b'~', b'=', ..] => (AttrOp::Contains, 2),
+            [b'|', b'=', ..] => (AttrOp::DashMatch, 2),
+            _ => return None,
         };
-        let op = match lhs.as_bytes().last() {
-            Some(b'*') => AttrOp::Substring,
-            Some(b'^') => AttrOp::Prefix,
-            Some(b'$') => AttrOp::Suffix,
-            Some(b'~') => AttrOp::Contains,
-            Some(b'|') => AttrOp::DashMatch,
-            _ => AttrOp::Exact,
-        };
-        let name = if op == AttrOp::Exact { lhs } else { &lhs[..lhs.len()-1] };
-        let mut value = rhs.trim();
-        let mut insensitive = false;
-        if let Some((raw, flag)) = value.rsplit_once(char::is_whitespace) {
-            if flag.eq_ignore_ascii_case("i") || flag.eq_ignore_ascii_case("s") {
-                insensitive = flag.eq_ignore_ascii_case("i");
-                value = raw.trim_end();
+        let rest = rest[len..].trim_start();
+        let (value, flag) = match rest.as_bytes().first()? {
+            &quote @ (b'"' | b'\'') => {
+                let bytes = rest.as_bytes();
+                let mut end = 1;
+                while end < bytes.len() && bytes[end] != quote {
+                    end += if bytes[end] == b'\\' { escape_len(rest, end) } else { 1 };
+                }
+                let end = end.min(bytes.len());
+                (unescape(&rest[1..end]), rest.get(end + 1..).unwrap_or(""))
             }
-        }
-        if value.len() >= 2 && matches!(value.as_bytes()[0], b'"' | b'\'')
-            && value.as_bytes().first() == value.as_bytes().last()
-        {
-            value = &value[1..value.len()-1];
-        }
-        Self { name: name.trim(), op, value, insensitive }
+            _ => {
+                let (value, end) = ident(rest, 0)?;
+                (value, &rest[end..])
+            }
+        };
+        let insensitive = match flag.trim() {
+            "" => CASELESS.iter().any(|known| known.eq_ignore_ascii_case(&name)),
+            "i" | "I" => true,
+            "s" | "S" => false,
+            _ => return None,
+        };
+        Some(Self { name, op, value, insensitive })
     }
 
     fn matches(&self, name: &str, actual: &str) -> bool {
@@ -659,7 +972,7 @@ impl<'a> AttributeTest<'a> {
             AttrOp::Contains => actual.split_ascii_whitespace().any(|word| eq(word.as_bytes())),
             AttrOp::Prefix => eq(&bytes[..expected.len()]),
             AttrOp::Suffix => eq(&bytes[bytes.len()-expected.len()..]),
-            AttrOp::Substring if !self.insensitive => actual.contains(self.value),
+            AttrOp::Substring if !self.insensitive => actual.contains(&*self.value),
             AttrOp::Substring => bytes.windows(expected.len()).any(eq),
         }
     }
@@ -668,137 +981,119 @@ impl<'a> AttributeTest<'a> {
 /// Sub-parts of a compound selector.
 enum CompoundPart<'a> {
     Universal,
-    Tag(&'a str),
-    Id(&'a str),
-    Class(&'a str),
+    Tag(Cow<'a, str>),
+    Id(Cow<'a, str>),
+    Class(Cow<'a, str>),
     Attr(AttributeTest<'a>),
     Scope,
     List(Selector<'a>, bool),
-    Position(&'a str, bool),
+    Has(Selector<'a>),
+    Position(Nth, Option<Selector<'a>>),
+    Lang(Vec<String>),
+    State(State),
 }
 
 /// Tokenize a compound selector like `div.cls#id[href]` into parts.
-fn tokenize_compound(s: &str, depth: u8) -> Vec<CompoundPart<'_>> {
+fn tokenize_compound(s: &str, depth: u8) -> Option<Vec<CompoundPart<'_>>> {
     let mut parts = Vec::new();
     let bytes = s.as_bytes();
-    let len = bytes.len();
-    let mut i = 0;
-
-    // Leading tag name (if doesn't start with #, ., [, :, or *).
-    if i < len
-        && bytes[i] != b'#'
-        && bytes[i] != b'.'
-        && bytes[i] != b'['
-        && bytes[i] != b':'
-        && bytes[i] != b'*'
-    {
-        let start = i;
-        while i < len
-            && bytes[i] != b'#'
-            && bytes[i] != b'.'
-            && bytes[i] != b'['
-            && bytes[i] != b':'
-        {
-            i += 1;
-        }
-        parts.push(CompoundPart::Tag(&s[start..i]));
-    } else if i < len && bytes[i] == b'*' {
-        if len == 1 {
-            parts.push(CompoundPart::Universal);
-        }
+    let mut i = match bytes {
+        [b'*', b'|', ..] => 2,
+        [b'|', ..] => 1,
+        _ => 0,
+    };
+    if bytes.get(i) == Some(&b'*') {
         i += 1;
+        parts.push(CompoundPart::Universal);
+    } else if let Some((name, end)) = ident(s, i) {
+        i = end;
+        parts.push(CompoundPart::Tag(name));
+    } else if i > 0 {
+        return None;
     }
-
-    while i < len {
-        match bytes[i] {
-            b'#' => {
-                i += 1;
-                let start = i;
-                while i < len
-                    && bytes[i] != b'#'
-                    && bytes[i] != b'.'
-                    && bytes[i] != b'['
-                    && bytes[i] != b':'
-                {
-                    i += 1;
-                }
-                if i > start {
-                    parts.push(CompoundPart::Id(&s[start..i]));
-                }
-            }
-            b'.' => {
-                i += 1;
-                let start = i;
-                while i < len
-                    && bytes[i] != b'#'
-                    && bytes[i] != b'.'
-                    && bytes[i] != b'['
-                    && bytes[i] != b':'
-                {
-                    i += 1;
-                }
-                if i > start {
-                    parts.push(CompoundPart::Class(&s[start..i]));
-                }
+    while let Some(&b) = bytes.get(i) {
+        i += 1;
+        match b {
+            b'#' | b'.' => {
+                let (name, end) = ident(s, i)?;
+                i = end;
+                parts.push(if b == b'#' { CompoundPart::Id(name) } else { CompoundPart::Class(name) });
             }
             b'[' => {
-                i += 1;
-                let start = i;
-                i += boundary(&s[i..], |b| b == b']');
-                let inner = &s[start..i];
-                if i < len {
-                    i += 1;
-                } // skip ']'
-                parts.push(CompoundPart::Attr(AttributeTest::parse(inner)));
+                let end = i + boundary(&s[i..], |b| b == b']');
+                parts.push(CompoundPart::Attr(AttributeTest::parse(&s[i..end])?));
+                i = end + 1;
             }
             b':' => {
-                i += 1;
-                let name_start = i;
-                while i < len && is_ident_byte(bytes[i]) {
-                    i += 1;
-                }
-                let name = &s[name_start..i];
-                if matches!(name, "first-child" | "last-child") {
-                    parts.push(CompoundPart::Position("1", name == "last-child"));
-                } else if name == "scope" {
-                    parts.push(CompoundPart::Scope);
-                } else if i < len && bytes[i] == b'(' {
+                let element = bytes.get(i) == Some(&b':');
+                let (name, end) = ident(s, i + usize::from(element))?;
+                let name = name.to_ascii_lowercase();
+                i = end;
+                let argument = (bytes.get(i) == Some(&b'(')).then(|| {
                     let start = i + 1;
-                    i = start + boundary(&s[start..], |b| b == b')');
-                    if i == len || start == i {
-                        return Vec::new();
-                    }
-                    let inner = &s[start..i];
-                    i += 1;
-                    if matches!(name, "not" | "is" | "where") {
-                        if depth >= 16 {
-                            return Vec::new();
-                        }
-                        let list = Selector::compile(inner, depth + 1);
-                        if list.0.is_empty() {
-                            return Vec::new();
-                        }
-                        parts.push(CompoundPart::List(list, name == "not"));
-                    } else if matches!(name, "nth-child" | "nth-last-child") {
-                        parts.push(CompoundPart::Position(inner, name == "nth-last-child"));
-                    } else {
-                        return Vec::new();
-                    }
+                    let end = start + boundary(&s[start..], |b| b == b')');
+                    i = end + 1;
+                    s[start..end].trim()
+                });
+                parts.extend(if element {
+                    pseudo_element(&name, argument.is_some()).then(|| alloc::vec![CompoundPart::State(State::Never)])?
                 } else {
-                    return Vec::new();
-                }
+                    pseudo_class(&name, argument, depth)?
+                });
             }
-            _ => {
-                i += 1; // skip unexpected characters
-            }
+            _ => return None,
         }
     }
-
-    parts
+    (!parts.is_empty()).then_some(parts)
 }
 
-fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
+/// Elements never match a pseudo-element, yet asking for one is no error.
+fn pseudo_element(name: &str, function: bool) -> bool {
+    if function {
+        return matches!(name, "part" | "slotted" | "highlight" | "cue");
+    }
+    name.starts_with("-webkit-") || matches!(name, "before" | "after" | "first-line" | "first-letter" | "marker"
+        | "placeholder" | "selection" | "backdrop" | "file-selector-button" | "cue")
+}
+
+fn pseudo_class<'a>(name: &str, argument: Option<&'a str>, depth: u8) -> Option<Vec<CompoundPart<'a>>> {
+    let place = |from_end, of_type| CompoundPart::Position(Nth { a: 0, b: 1, from_end, of_type }, None);
+    let Some(argument) = argument else {
+        return Some(match name {
+            "scope" => alloc::vec![CompoundPart::Scope],
+            "first-child" | "last-child" => alloc::vec![place(name == "last-child", false)],
+            "first-of-type" | "last-of-type" => alloc::vec![place(name == "last-of-type", true)],
+            "only-child" => alloc::vec![place(false, false), place(true, false)],
+            "only-of-type" => alloc::vec![place(false, true), place(true, true)],
+            _ => alloc::vec![CompoundPart::State(state_named(name)?)],
+        });
+    };
+    if argument.is_empty() && !matches!(name, "is" | "where") || depth >= 16 {
+        return None;
+    }
+    let part = match name {
+        "not" => CompoundPart::List(Selector::compile(argument, depth + 1, false)?, true),
+        "is" | "where" | "matches" | "-webkit-any" => CompoundPart::List(Selector::forgiving(argument, depth + 1), false),
+        "has" => CompoundPart::Has(Selector::compile(argument, depth + 1, true)?),
+        "lang" => CompoundPart::Lang(argument.split(',')
+            .map(|range| String::from(range.trim().trim_matches(['"', '\'']))).collect()),
+        "host" | "host-context" => CompoundPart::State(State::Never),
+        "nth-child" | "nth-last-child" => {
+            // An+B may be followed by "of" and a selector list.
+            let lower = argument.to_ascii_lowercase();
+            let of = lower.match_indices("of").map(|(at, _)| at).find(|&at| {
+                at > 0 && lower.as_bytes()[at - 1].is_ascii_whitespace()
+                    && lower.as_bytes().get(at + 2).is_some_and(|b| b.is_ascii_whitespace() || matches!(b, b'.' | b'#' | b'[' | b':' | b'*'))
+            });
+            let list = match of {
+                Some(at) => Some(Selector::compile(&argument[at + 2..], depth + 1, false)?),
+                None => None,
+            };
+            CompoundPart::Position(Nth::parse(name, &argument[..of.unwrap_or(argument.len())])?, list)
+        }
+        _ => CompoundPart::Position(Nth::parse(name, argument)?, None),
+    };
+    Some(alloc::vec![part])
 }
 
 #[cfg(test)]
@@ -988,6 +1283,31 @@ mod tests {
             find_all(&dom, "li:first-child, li:last-child"),
             vec![rows[39], rows[0]]
         );
+    }
+
+    #[test]
+    fn states_relations_and_errors_follow_the_selectors_standard() {
+        let dom = crate::html::parse(r#"<body><form id=f><fieldset disabled><legend><input id=l></legend><input id=i0></fieldset>
+            <input type=checkbox id=c checked><input id=t required placeholder=x><select id=s><option id=o1>1<option id=o2>2</select>
+            <button id=b disabled>x</button></form><div id=e><!-- --></div>
+            <div id=p><span id=s1>a</span><b id=b1>b</b><span id=s2><i id=i1>c</i></span><a id="a:1" href=x>l</a></div>"#);
+        let ids = |selector: &str| -> Vec<&str> {
+            find_all(&dom, selector).into_iter().filter_map(|id| dom.attr(id, "id")).collect()
+        };
+        for (selector, expected) in [
+            (":checked", "c,o1"), ("input:disabled", "i0"), ("input:enabled", "l,c,t"), (":required", "t"),
+            (":placeholder-shown", "t"), ("div:empty", "e"), (":any-link", "a:1"), ("div:has(> span > i)", "p"),
+            ("#p :has(> i)", "s2"), ("span:has(+ b)", "s1"), ("div:not(:has(i))", "e"),
+            ("#p > :nth-child(2 of span)", "s2"), ("#p span:nth-of-type(2)", "s2"), ("#p > :only-of-type", "b1,a:1"),
+            ("#a\\:1", "a:1"), ("#\\61 \\:1", "a:1"), ("[id='a:1']", "a:1"), ("[type=CHECKBOX]", "c"), ("*|div", "e,p"),
+            ("#p:is(:unknown, div)", "p"), ("b ~ span i", "i1"), (".x::before", ""),
+        ] {
+            assert_eq!(ids(selector).join(","), expected, "{selector}");
+        }
+        for selector in ["", " ", "[", "a,,b", "a,", "div >", "#1", "p:visible", "div:eq(0)", "a[href=#x]", ":not()", "a:nth-child(x)", "$a"] {
+            assert!(!super::Selector::new(selector).is_valid(), "{selector}");
+        }
+        assert_eq!(ids("section b, form > fieldset input:not([id=l])"), ["i0"]);
     }
 
     #[test]

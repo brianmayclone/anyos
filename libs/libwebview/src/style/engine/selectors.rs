@@ -543,32 +543,16 @@ fn pseudo_class_matches(
         PseudoClass::OnlyOfType => [false, true]
             .iter()
             .all(|&end| sibling_place(dom, node_id, end, true) == Some(1)),
-        PseudoClass::Empty => dom.nodes[node_id].children.is_empty(),
+        PseudoClass::Empty => in_state(dom, node_id, State::Empty),
         PseudoClass::Not(selectors) => {
             // :not(a, b, c) — matches if NONE of the listed selectors match.
             !selectors
                 .iter()
                 .any(|sel| selector_matches(sel, dom, node_id, selector_state))
         }
-        PseudoClass::Checked | PseudoClass::Disabled | PseudoClass::Enabled => {
-            // Check for corresponding HTML attributes
-            if let NodeType::Element { attrs, .. } = &dom.nodes[node_id].node_type {
-                match pc {
-                    PseudoClass::Checked => attrs
-                        .iter()
-                        .any(|a| eq_ignore_ascii_case(&a.name, "checked")),
-                    PseudoClass::Disabled => attrs
-                        .iter()
-                        .any(|a| eq_ignore_ascii_case(&a.name, "disabled")),
-                    PseudoClass::Enabled => !attrs
-                        .iter()
-                        .any(|a| eq_ignore_ascii_case(&a.name, "disabled")),
-                    _ => false,
-                }
-            } else {
-                false
-            }
-        }
+        PseudoClass::Checked => in_state(dom, node_id, State::Checked),
+        PseudoClass::Disabled => in_state(dom, node_id, State::Disabled),
+        PseudoClass::Enabled => in_state(dom, node_id, State::Enabled),
         // :is() — matches if any selector in the list matches.
         PseudoClass::Is(selectors) | PseudoClass::Where(selectors) => selectors
             .iter()
@@ -581,17 +565,8 @@ fn pseudo_class_matches(
             selector_state.state.focused_node == Some(node_id)
                 || has_descendant_node(dom, node_id, selector_state.state.focused_node)
         }
-        // :placeholder-shown — check if input has no value.
-        PseudoClass::PlaceholderShown => {
-            if let NodeType::Element { attrs, .. } = &dom.nodes[node_id].node_type {
-                let has_value = attrs
-                    .iter()
-                    .any(|a| eq_ignore_ascii_case(&a.name, "value") && !a.value.is_empty());
-                !has_value
-            } else {
-                false
-            }
-        }
+        PseudoClass::Defined => in_state(dom, node_id, State::Defined),
+        PseudoClass::PlaceholderShown => in_state(dom, node_id, State::PlaceholderShown),
         PseudoClass::Hover => {
             selector_state.state.hovered_node == Some(node_id)
                 || has_descendant_node(dom, node_id, selector_state.state.hovered_node)
@@ -605,65 +580,10 @@ fn pseudo_class_matches(
         // history model, treat it as not matched.
         PseudoClass::Visited => false,
         // ── Form validation pseudo-classes (HTML §4.10.21) ──────────────────
-        PseudoClass::Required => {
-            if let NodeType::Element { attrs, .. } = &dom.nodes[node_id].node_type {
-                attrs
-                    .iter()
-                    .any(|a| eq_ignore_ascii_case(&a.name, "required"))
-            } else {
-                false
-            }
-        }
-        PseudoClass::Optional => {
-            let tag = dom.tag(node_id);
-            let is_form_el = matches!(
-                tag,
-                Some(Tag::Input) | Some(Tag::Select) | Some(Tag::Textarea)
-            );
-            if !is_form_el {
-                return false;
-            }
-            if let NodeType::Element { attrs, .. } = &dom.nodes[node_id].node_type {
-                !attrs
-                    .iter()
-                    .any(|a| eq_ignore_ascii_case(&a.name, "required"))
-            } else {
-                false
-            }
-        }
-        PseudoClass::ReadOnly => {
-            if let NodeType::Element { attrs, .. } = &dom.nodes[node_id].node_type {
-                let tag = dom.tag(node_id);
-                if matches!(tag, Some(Tag::Input) | Some(Tag::Textarea)) {
-                    attrs
-                        .iter()
-                        .any(|a| eq_ignore_ascii_case(&a.name, "readonly"))
-                        || attrs
-                            .iter()
-                            .any(|a| eq_ignore_ascii_case(&a.name, "disabled"))
-                } else {
-                    // Non-editable elements are :read-only by default.
-                    true
-                }
-            } else {
-                true
-            }
-        }
-        PseudoClass::ReadWrite => {
-            let tag = dom.tag(node_id);
-            if matches!(tag, Some(Tag::Input) | Some(Tag::Textarea)) {
-                if let NodeType::Element { attrs, .. } = &dom.nodes[node_id].node_type {
-                    !attrs.iter().any(|a| {
-                        eq_ignore_ascii_case(&a.name, "readonly")
-                            || eq_ignore_ascii_case(&a.name, "disabled")
-                    })
-                } else {
-                    false
-                }
-            } else {
-                false
-            }
-        }
+        PseudoClass::Required => in_state(dom, node_id, State::Required),
+        PseudoClass::Optional => in_state(dom, node_id, State::Optional),
+        PseudoClass::ReadOnly => in_state(dom, node_id, State::ReadOnly),
+        PseudoClass::ReadWrite => in_state(dom, node_id, State::ReadWrite),
         PseudoClass::Valid => {
             let tag = dom.tag(node_id);
             if !matches!(

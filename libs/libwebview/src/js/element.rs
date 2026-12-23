@@ -2910,7 +2910,8 @@ fn node_attributes(vm: &mut Vm, id: i64) -> Vec<(String, String)> {
     // Script can remove attributes in a loop before the next commit.
     for mutation in &bridge.mutations {
         match mutation {
-            DomMutation::SetAttribute {node_id, name, value} if bridge.resolve_node_id(*node_id) == Some(real) => {
+            DomMutation::SetAttribute {node_id, name, value} if !name.starts_with('\0')
+                && bridge.resolve_node_id(*node_id) == Some(real) => {
                 if let Some((_, current)) = list.iter_mut().find(|(key,_)| key==name) {
                     *current = value.clone();
                 } else {
@@ -3655,42 +3656,38 @@ fn find_form_owner_id(vm: &mut Vm, node_id: i64) -> Option<usize> {
 
 // ── Query methods ──
 
+/// Compile a selector for a script. None after raising a SyntaxError.
+pub(super) fn parse_selector<'a>(vm: &mut Vm, text: &'a str) -> Option<selector::Selector<'a>> {
+    let parsed = selector::Selector::new(text);
+    if !parsed.is_valid() {
+        let message = alloc::format!("'{text}' is not a valid selector.");
+        let error = super::window::exception::make(vm, &message, "SyntaxError");
+        vm.throw_native(error);
+        return None;
+    }
+    if text.contains(":focus") {
+        let active = vm.get_global("document").get_property("__activeElement");
+        let focus = active.is_object().then(|| extract_node_id(&active));
+        if let Some(bridge) = get_bridge(vm) { bridge.focus = focus; }
+    }
+    Some(parsed)
+}
+
 fn el_query_selector(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let sel = arg_string(vm, args, 0);
-    if sel.is_empty() {
-        return JsValue::Null;
-    }
-    let root_id = this_node_id(vm);
-    if root_id != -9999 {
-        if let Some(id) = find_first_descendant_matching(vm, root_id, &sel) {
-            return make_element(vm, id);
-        }
-    } else if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        if let Some(id) = selector::find_first(dom, &sel) {
-            return make_element(vm, id as i64);
-        }
-    }
-    JsValue::Null
+    let Some(query) = parse_selector(vm, &sel) else { return JsValue::Undefined };
+    let root = this_node_id(vm);
+    let found = find_descendants(vm, root, ElementQuery::Selector(&query), true);
+    found.first().map_or(JsValue::Null, |&id| make_element(vm, id))
 }
 
 fn el_query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let sel = arg_string(vm, args, 0);
-    if sel.is_empty() {
-        return super::lists::make(vm, List::Nodes, Vec::new());
-    }
-    let root_id = this_node_id(vm);
-    if root_id != -9999 {
-        let ids = find_descendants_matching(vm, root_id, &sel);
-        let elements: Vec<JsValue> = ids.iter().map(|&id| make_element(vm, id)).collect();
-        return super::lists::make(vm, List::Nodes, elements);
-    } else if let Some(bridge) = get_bridge(vm) {
-        let dom = bridge.dom();
-        let ids = selector::find_all(dom, &sel);
-        let elements: Vec<JsValue> = ids.iter().map(|&id| make_element(vm, id as i64)).collect();
-        return super::lists::make(vm, List::Nodes, elements);
-    }
-    super::lists::make(vm, List::Nodes, Vec::new())
+    let Some(query) = parse_selector(vm, &sel) else { return JsValue::Undefined };
+    let root = this_node_id(vm);
+    let found = find_descendants(vm, root, ElementQuery::Selector(&query), false);
+    let elements = found.into_iter().map(|id| make_element(vm, id)).collect();
+    super::lists::make(vm, List::Nodes, elements)
 }
 
 pub(super) fn el_get_elements_by_tag_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -3704,17 +3701,13 @@ pub(super) fn el_get_elements_by_tag_name(vm: &mut Vm, args: &[JsValue]) -> JsVa
 }
 
 pub(super) fn find_first_descendant_matching(vm: &mut Vm, root_id: i64, sel: &str) -> Option<i64> {
-    find_descendants(vm, root_id, ElementQuery::Selector(sel), true).into_iter().next()
-}
-
-fn find_descendants_matching(vm: &mut Vm, root_id: i64, sel: &str) -> Vec<i64> {
-    find_descendants(vm, root_id, ElementQuery::Selector(sel), false)
+    find_descendants(vm, root_id, ElementQuery::Selector(&selector::Selector::new(sel)), true).into_iter().next()
 }
 
 enum ElementQuery<'a> {
     Tag(&'a str),
     Classes(&'a str),
-    Selector(&'a str),
+    Selector(&'a selector::Selector<'a>),
 }
 
 fn matches_classes(classes: &str, required: &str) -> bool {
@@ -3728,18 +3721,27 @@ fn matches_classes(classes: &str, required: &str) -> bool {
 fn find_descendants(vm: &mut Vm, root: i64, query: ElementQuery, first: bool) -> Vec<i64> {
     let mut ids = Vec::new();
     if let Some(bridge) = get_bridge(vm) {
+        // Committed links hold while no pending edit reaches into the subtree.
+        let within = |id: i64| id == root || match (bridge.resolve_node_id(id), bridge.resolve_node_id(root)) {
+            (Some(id), Some(root)) => bridge.dom().within(id, root),
+            _ => false,
+        };
         let changed = bridge.mutations.iter().rev().any(|mutation| match mutation {
             DomMutation::AppendChild{parent_id,..} | DomMutation::InsertBefore{parent_id,..}
-            | DomMutation::RemoveChild{parent_id,..} | DomMutation::ReplaceChild{parent_id,..} =>
-                *parent_id == root || bridge.resolve_node_id(root).is_some_and(|id|bridge.resolve_node_id(*parent_id)==Some(id)),
+            | DomMutation::RemoveChild{parent_id,..} | DomMutation::ReplaceChild{parent_id,..} => within(*parent_id),
+            DomMutation::RemoveNode{node_id} | DomMutation::SetOuterHTML{node_id,..}
+            | DomMutation::SetInnerHTML{node_id,..} | DomMutation::SetTextContent{node_id,..} => within(*node_id),
             _ => false,
         });
-        if let Some(root) = bridge.resolve_node_id(root).filter(|_|!changed) {
+        if let Some(real) = bridge.resolve_node_id(root).filter(|_|!changed) {
             let dom = bridge.dom();
-            if let ElementQuery::Selector(sel) = query {
-                return selector::query_with_scratch(dom, Some(root), sel, !first, false, selector::Query::live(bridge, root as i64))
-                    .into_iter().map(|id| id as i64).collect();
+            if let ElementQuery::Selector(query) = query {
+                let scratch = selector::Query::live(bridge, root);
+                return selector::tree_order(dom, real, false).skip(1)
+                    .filter(|&id| query.matches_live(bridge, id as i64, &scratch))
+                    .take(if first { 1 } else { usize::MAX }).map(|id| id as i64).collect();
             }
+            let root = real;
             for id in selector::tree_order(dom, root, false).skip(1) {
                 if dom.tag(id).is_none() {
                     continue;
@@ -3761,12 +3763,7 @@ fn find_descendants(vm: &mut Vm, root: i64, query: ElementQuery, first: bool) ->
 
     // Before the next DOM commit virtual child links may change several
     // times, so traverse iteratively and guard against cycles.
-    let compiled = match query {
-        ElementQuery::Selector(sel) => Some(selector::Selector::new(sel)),
-        _ => None,
-    };
-    let mut scratch = compiled.as_ref().and_then(|_| get_bridge(vm))
-        .map(|bridge| selector::Query::live(bridge, root)).unwrap_or_default();
+    let scratch = get_bridge(vm).map(|bridge| selector::Query::live(bridge, root)).unwrap_or_default();
     let mut pending = read_all_child_ids(vm, root);
     pending.reverse();
     let mut seen = alloc::collections::BTreeSet::new();
@@ -3779,8 +3776,8 @@ fn find_descendants(vm: &mut Vm, root: i64, query: ElementQuery, first: bool) ->
             ElementQuery::Tag(name) => name == "*" || read_tag_name(vm, id).eq_ignore_ascii_case(name),
             ElementQuery::Classes(required) => matches!(read_attribute(vm, id, "class"),
                 JsValue::String(classes) if matches_classes(&classes, required)),
-            ElementQuery::Selector(_) => get_bridge(vm)
-                .is_some_and(|bridge| compiled.as_ref().unwrap().matches_live(bridge, id, &mut scratch)),
+            ElementQuery::Selector(query) => get_bridge(vm)
+                .is_some_and(|bridge| query.matches_live(bridge, id, &scratch)),
         };
         if matches {
             ids.push(id);
@@ -3789,10 +3786,6 @@ fn find_descendants(vm: &mut Vm, root: i64, query: ElementQuery, first: bool) ->
         pending.extend(read_all_child_ids(vm, id).into_iter().rev());
     }
     ids
-}
-
-fn element_matches_simple_selector(vm: &mut Vm, node_id: i64, sel: &str) -> bool {
-    get_bridge(vm).is_some_and(|bridge| selector::Selector::new(sel).matches_live(bridge, node_id, &mut selector::Query::live(bridge, node_id)))
 }
 
 fn el_get_elements_by_class_name(vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -4624,25 +4617,27 @@ fn el_insert_adjacent_text(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // ── matches / closest (W3C DOM §4.4) ──
 
 fn el_matches(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let nid = this_node_id(vm);
+    let id = this_node_id(vm);
     let sel = arg_string(vm, args, 0);
-    JsValue::Bool(nid != -9999 && !sel.is_empty() && element_matches_simple_selector(vm, nid, &sel))
+    let Some(query) = parse_selector(vm, &sel) else { return JsValue::Undefined };
+    JsValue::Bool(get_bridge(vm)
+        .is_some_and(|bridge| query.matches_live(bridge, id, &selector::Query::live(bridge, id))))
 }
 
 fn el_closest(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let sel = arg_string(vm, args, 0);
-    if sel.is_empty() {
-        return JsValue::Null;
-    }
+    let Some(query) = parse_selector(vm, &sel) else { return JsValue::Undefined };
     // Newly created nodes can have negative IDs. Walk their live parent
     // links so detached subtrees work before the next layout commit.
     let mut node = vm.current_this.clone();
+    let start = extract_node_id(&node);
+    let scratch = get_bridge(vm).map(|bridge| selector::Query::live(bridge, start)).unwrap_or_default();
     for _ in 0..4096 {
         let id = extract_node_id(&node);
         if id == -9999 || read_node_type(vm, id) != 1.0 || node.get_property("__shadowHost").is_object() {
             break;
         }
-        if element_matches_simple_selector(vm, id, &sel) {
+        if get_bridge(vm).is_some_and(|bridge| query.matches_live(bridge, id, &scratch)) {
             return node;
         }
         node = live_parent(vm, &node);

@@ -339,6 +339,7 @@ fn bump_font_generation() {
 const STYLE_AFFECTING_ATTRS: &[&str] = &[
     "align",
     "checked",
+    "\0defined",
     "contenteditable",
     "controls",
     "dir",
@@ -350,6 +351,7 @@ const STYLE_AFFECTING_ATTRS: &[&str] = &[
     "multiple",
     "name",
     "open",
+    "placeholder",
     "readonly",
     "required",
     "selected",

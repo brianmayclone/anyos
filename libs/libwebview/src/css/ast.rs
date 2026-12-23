@@ -110,6 +110,7 @@ enum CssPseudoClassAst {
     FocusVisible,
     FocusWithin,
     PlaceholderShown,
+    Defined,
     Required,
     Optional,
     ReadOnly,

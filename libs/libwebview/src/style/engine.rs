@@ -16,6 +16,7 @@ use super::gradient::Gradient;
 use super::initial::default_style;
 use super::lengths::{parse_transform_translate_component, resolve_fine_length, resolve_length, resolve_line_width, set_viewport_size};
 use super::types::*;
+use crate::js::selector::{in_state, State};
 use crate::css::{
     AttrOp, ContainerQuery, CssValue, Declaration, Property, PseudoClass,
     PseudoElement, Rule, Selector, SimpleSelector, Stylesheet, Unit,

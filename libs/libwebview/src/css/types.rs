@@ -259,6 +259,8 @@ pub enum PseudoClass {
     FocusVisible,
     FocusWithin,
     PlaceholderShown,
+    /// Built-in, or a custom element whose definition has arrived.
+    Defined,
     Required,
     Optional,
     ReadOnly,

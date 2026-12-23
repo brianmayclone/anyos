@@ -23,7 +23,7 @@ mod fetch;
 mod referrer;
 mod http;
 pub(crate) mod frame_svg;
-mod selector;
+pub(crate) mod selector;
 pub use selector::find_first as query_selector;
 mod selection;
 mod storage;
@@ -689,6 +689,8 @@ struct DomBridge {
     mutations: Vec<DomMutation>,
     event_listeners: Vec<EventListener>,
     installed_event_listeners: *const Vec<EventListener>,
+    /// document.activeElement, noted for queries that ask for the focus.
+    focus: Option<i64>,
     /// Counter for virtual (createElement'd) node IDs: -1, -2, -3, …
     next_virtual_id: i64,
     /// Virtual nodes created by createElement.
@@ -2348,6 +2350,7 @@ impl JsRuntime {
             dom: dom as *const Dom,
             mutations: Vec::new(),
             event_listeners: Vec::new(),
+            focus: None,
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
             next_virtual_id: self.next_virtual_id,
             virtual_nodes: core::mem::take(&mut self.virtual_nodes),
@@ -3079,6 +3082,7 @@ forced: self.forced_turn(),
             dom: dom as *const Dom,
             mutations: Vec::new(),
             event_listeners: Vec::new(),
+            focus: None,
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
             next_virtual_id: self.next_virtual_id,
             virtual_nodes: core::mem::take(&mut self.virtual_nodes),
@@ -3912,6 +3916,7 @@ forced: self.forced_turn(),
             dom: dom as *const Dom,
             mutations: Vec::new(),
             event_listeners: Vec::new(),
+            focus: None,
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
             next_virtual_id: self.next_virtual_id,
             virtual_nodes: core::mem::take(&mut self.virtual_nodes),
@@ -4152,6 +4157,7 @@ forced: self.forced_turn(),
             dom: dom as *const Dom,
             mutations: Vec::new(),
             event_listeners: Vec::new(),
+            focus: None,
             installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
             next_virtual_id: self.next_virtual_id,
             virtual_nodes: core::mem::take(&mut self.virtual_nodes),
@@ -4442,6 +4448,7 @@ forced: self.forced_turn(),
                     dom: dom as *const Dom,
                     mutations: Vec::new(),
                     event_listeners: Vec::new(),
+                    focus: None,
                     installed_event_listeners: &self.event_listeners as *const Vec<EventListener>,
                     next_virtual_id: self.next_virtual_id,
                     virtual_nodes: core::mem::take(&mut self.virtual_nodes),

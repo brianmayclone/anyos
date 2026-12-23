@@ -32,6 +32,9 @@ pub struct Dom {
     pub(crate) blob_sources: alloc::collections::BTreeMap<NodeId, String>,
 }
 
+/// Private mark of a custom element that has been upgraded.
+pub(crate) const DEFINED: &str = "\0defined";
+
 pub struct DomNode {
     pub node_type: NodeType,
     pub parent: Option<NodeId>,
