@@ -286,8 +286,7 @@ impl RunPanel {
 
         // Update run config label
         if let Some(run_task) = task_mgr.selected_run() {
-            self.run_config_label
-                .set_text(&anyos_std::i18n::tf("Run: {}", &[&t(&run_task.name)]));
+            self.run_config_label.set_text(t(&run_task.name));
             self.run_command_label.set_text(&run_task.display_label);
             self.toolchain_label.set_text(&toolchain(run_task));
         } else {

@@ -3684,12 +3684,10 @@ pub fn update_status() {
     if !editing {
         s.welcome.set_workspace(
             s.current_project.as_ref().map(|p| p.root.as_str()),
-            s.task_mgr.hint.or_else(|| {
-                s.task_mgr
-                    .selected_build()
-                    .or_else(|| s.task_mgr.selected_run())
-                    .map(|task| task.display_label.as_str())
-            }),
+            s.task_mgr.hint.or(s.current_project.as_ref().map(|p| {
+                // Projects of the Linux environment have their path there.
+                super::workspace::relative(&p.root, super::workspace::LINUX).unwrap_or(&p.root)
+            })),
         );
     }
     if let Some(title) = s.file_mgr.active_file().and_then(|f| super::webviews::title(&f.path)) {

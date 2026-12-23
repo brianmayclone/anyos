@@ -353,7 +353,7 @@ fn handle(kind: Kind, event: Event) {
             s.editor_view.show_completions(s.file_mgr.active, &rows, "");
             s.assist.offer = Offer::Actions(context, list);
         }
-        Event::Symbols(_) => {}
+        Event::Symbols(list) => s.command_palette.set_symbols(kind, list),
         Event::Failed(request, message) => {
             // Servers refuse questions while a text is still changing.
             if !matches!(
@@ -441,6 +441,24 @@ fn ask(everyone: bool, mut run: impl FnMut(&mut lsp::Client, &str, Position) -> 
 
 pub fn request(what: Request) -> bool {
     ask(what == Request::Completion, |client, file, at| client.request(what, file, at))
+}
+
+/// Asks for the symbols of the project with this name. False without a server.
+pub fn find_symbols(name: &str) -> bool {
+    let mut asked = false;
+    for server in app().assist.servers.each().filter(|s| s.kind != Kind::Extensions) {
+        asked |= server.client.find_symbols(name);
+        server.flush();
+    }
+    asked
+}
+
+/// Lets the user jump to a symbol by its name.
+pub fn show_symbols() {
+    let s = app();
+    let ready = s.assist.servers.each().any(|x| x.kind != Kind::Extensions && x.client.ready());
+    let root = s.current_project.as_ref().map_or("", |p| p.root.as_str());
+    s.command_palette.show_symbols(root, ready);
 }
 
 /// Quick fixes and refactorings for the caret.

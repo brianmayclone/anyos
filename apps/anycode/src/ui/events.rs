@@ -97,6 +97,12 @@ pub fn wire_keyboard(win: &anyui::Window) {
             return;
         }
 
+        // Go to Symbol: Ctrl+T
+        if e.ctrl() && !e.shift() && key == b'T' as u32 {
+            assist::show_symbols();
+            return;
+        }
+
         // Find and replace: Ctrl+F, Ctrl+H, F3
         if s.editor_view.find_bar.handle_key(e) {
             return;
@@ -438,6 +444,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         80 => debugging::attach(),
         82 => debugging::start(debugging::Begin::Record),
         81 => assist::go_to_line(),
+        83 => assist::show_symbols(),
         57 => commands::ai_settings(),
         _ => {}
     });
@@ -1170,6 +1177,13 @@ pub fn wire_command_palette() {
     app().command_palette.input_field.on_text_changed(|_| {
         let s = app();
         let filter = s.command_palette.get_filter();
+        if s.command_palette.is_symbol_mode() {
+            match filter.trim() {
+                "" => s.command_palette.clear_symbols(),
+                name => drop(assist::find_symbols(name)),
+            }
+            return;
+        }
         s.command_palette.update_list(&filter);
     });
 
@@ -1193,6 +1207,11 @@ fn run_palette_choice() {
             let owned = String::from(path);
             s.command_palette.hide();
             commands::open_workspace(&owned, true);
+        }
+    } else if s.command_palette.is_symbol_mode() {
+        if let Some(place) = s.command_palette.selected_symbol().cloned() {
+            s.command_palette.hide();
+            assist::open_at(&place.path, place.range.start);
         }
     } else if let Some(cmd_id) = s.command_palette.selected_command_id() {
         s.command_palette.hide();
@@ -1304,6 +1323,7 @@ fn execute_palette_command(cmd_id: u32) {
         143 => commands::rebuild_symbol_index(),
         160 => commands::open_settings(),
         161 => commands::ai_settings(),
+        217 => assist::show_symbols(),
         215 => app().editor_view.find_bar.open(false),
         216 => app().editor_view.find_bar.open(true),
         176 => crate::ui::workloads_dialog::show(),

@@ -156,7 +156,7 @@ impl WelcomeTab {
             "folder-open",
             tc.accent,
             t("Open Folder"),
-            "Ctrl + O",
+            &super::keys("Ctrl+O"),
         );
         tile(
             &open,
@@ -173,7 +173,7 @@ impl WelcomeTab {
             "apps",
             tc.accent,
             t("New Project"),
-            t("App or driver"),
+            t("Program, app or driver"),
         );
         tile(
             &create,
@@ -181,7 +181,7 @@ impl WelcomeTab {
             "file-plus",
             tc.accent,
             t("New File"),
-            "Ctrl + N",
+            &super::keys("Ctrl+N"),
         );
 
         let recent: alloc::vec::Vec<_> = config
@@ -218,7 +218,7 @@ impl WelcomeTab {
         }
         if recent.is_empty() {
             for (id, icon, label, key) in [
-                (4, "command", t("Command Palette"), "Ctrl + Shift + P"),
+                (4, "command", t("Command Palette"), &super::keys("Ctrl+Shift+P")[..]),
                 (7, "adjustments", t("Toolchains"), ""),
             ] {
                 let item = action(icon, tc.accent, label, key);

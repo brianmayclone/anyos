@@ -30,7 +30,7 @@ was not operated for this list.
 | Editing | Find and replace in the open file | works | upper and lower case, whole words. No patterns |
 | Navigation | Go to definition, across files | works | |
 | Navigation | Find all references | works | results use the search panel |
-| Navigation | Find a symbol in the project | missing | server support is prepared |
+| Navigation | Find a symbol in the project | works | Ctrl+T. Needs an open source file, whose language service knows the symbols |
 | Refactoring | Rename across files | works | open files stay undoable, others are written |
 | Projects | Build a Cargo project in LXE | works | saves changed files first |
 | Projects | CMake, Make and single C files in LXE | works | CMake sets itself up. Debug and Release apply to CMake, Cargo and single files, a Makefile decides itself |

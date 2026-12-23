@@ -108,6 +108,8 @@ fn rust_options(root: &str, allowed: bool) -> Value {
         ),
         ("procMacro", enable()),
         ("checkOnSave", Value::Bool(allowed)),
+        // Functions belong to the symbols of a project, too.
+        ("workspace", lsp::object(&[("symbol", lsp::object(&[("search", lsp::object(&[("kind", "all_symbols".into())]))]))])),
         // Code for other systems is no problem of this one.
         ("diagnostics", lsp::object(&[("disabled", {
             let mut names = Value::new_array();

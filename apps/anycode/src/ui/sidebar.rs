@@ -750,7 +750,7 @@ impl Sidebar {
     fn add_target_nodes(&mut self, project_node: u32, project: &Project) {
         let tc = ui::theme::colors();
         let count = project.target_count();
-        let label = format!("Targets ({})", count);
+        let label = anyos_std::i18n::tf("Targets ({})", &[&count]);
         let root = self.tree.add_child(project_node, &label);
         self.remember_path(root, "anycode://targets", true);
         self.tree.set_node_text_color(root, tc.text);
@@ -816,7 +816,7 @@ impl Sidebar {
 
     fn add_task_nodes(&mut self, project_node: u32, task_mgr: &TaskManager) {
         let tc = ui::theme::colors();
-        let label = format!("Build & Run ({})", task_mgr.tasks.len());
+        let label = anyos_std::i18n::tf("Build & Run ({})", &[&task_mgr.tasks.len()]);
         let root = self.tree.add_child(project_node, &label);
         self.remember_path(root, "anycode://build-run", true);
         self.tree.set_node_text_color(root, tc.text);
@@ -847,7 +847,7 @@ impl Sidebar {
             );
             self.tree.set_expanded(cat_node, false);
             for task in tasks {
-                let node = self.tree.add_child(cat_node, &task.display_label);
+                let node = self.tree.add_child(cat_node, anyos_std::i18n::t(&task.name));
                 self.remember_virtual(node);
                 self.set_system_icon(node, icon_for_task_category(category), tc.text_secondary);
                 self.tree.set_node_text_color(node, tc.text_secondary);

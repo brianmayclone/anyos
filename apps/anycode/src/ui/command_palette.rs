@@ -1,6 +1,8 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use crate::logic::language_server::Kind;
+use crate::logic::lsp::{Location, Symbol};
 use libanyui_client as ui;
 
 /// Numbers from here on belong to extensions.
@@ -13,6 +15,8 @@ pub struct PaletteCommand {
     pub label: String,
     pub category: String,
     pub shortcut: String,
+    /// Found by its English name in any language, too.
+    english: String,
 }
 
 #[derive(Clone)]
@@ -26,6 +30,7 @@ pub enum PaletteMode {
     Commands,
     Files,
     Projects,
+    Symbols,
 }
 
 pub struct CommandPalette {
@@ -40,6 +45,9 @@ pub struct CommandPalette {
     projects: Vec<String>,
     /// So many of them were used recently, the next one was typed.
     recent: usize,
+    /// The last answer of each language server.
+    symbols: Vec<(Kind, Vec<Symbol>)>,
+    root: String,
     filtered: Vec<usize>,
     mode: PaletteMode,
     pub visible: bool,
@@ -120,6 +128,8 @@ impl CommandPalette {
             files: Vec::new(),
             projects: Vec::new(),
             recent: 0,
+            symbols: Vec::new(),
+            root: String::new(),
             filtered: Vec::new(),
             mode: PaletteMode::Commands,
             visible: false,
@@ -165,6 +175,7 @@ impl CommandPalette {
             (170, "Quick Actions...", "Code", "Ctrl+."),
             (171, "Go to Definition", "Code", "F12"),
             (207, "Go to Line...", "Code", "Ctrl+G"),
+            (217, "Go to Symbol...", "Code", "Ctrl+T"),
             (172, "Find All References", "Code", "Shift+F12"),
             (173, "Rename...", "Code", "F2"),
             (174, "Format Document", "Code", ""),
@@ -174,29 +185,29 @@ impl CommandPalette {
             (177, "Drivers on This Computer...", "Build", ""),
             (141, "Configuration: Debug", "Build", ""),
             (142, "Configuration: Release", "Build", ""),
-            (144, "Debug: Start Debugging", "Debug", "F5"),
-            (145, "Debug: Toggle Breakpoint", "Debug", "F9"),
-            (146, "Debug: Continue", "Debug", "F5"),
-            (147, "Debug: Pause", "Debug", ""),
-            (148, "Debug: Step Over", "Debug", "F10"),
-            (180, "Debug: Step Into", "Debug", "F11"),
-            (181, "Debug: Step Out", "Debug", "Shift+F11"),
-            (182, "Debug: Run to Cursor", "Debug", "Ctrl+F10"),
-            (186, "Debug: Restart", "Debug", "Ctrl+Shift+F5"),
-            (183, "Debug: Breakpoint Condition...", "Debug", ""),
-            (184, "Debug: Remove All Breakpoints", "Debug", ""),
-            (185, "Debug: Program and Arguments...", "Debug", ""),
-            (187, "Debug: Attach to Running Program...", "Debug", ""),
-            (188, "Debug: Record Performance", "Debug", ""),
+            (144, "Start Debugging", "Debug", "F5"),
+            (145, "Toggle Breakpoint", "Debug", "F9"),
+            (146, "Continue", "Debug", "F5"),
+            (147, "Pause", "Debug", ""),
+            (148, "Step Over", "Debug", "F10"),
+            (180, "Step Into", "Debug", "F11"),
+            (181, "Step Out", "Debug", "Shift+F11"),
+            (182, "Run to Cursor", "Debug", "Ctrl+F10"),
+            (186, "Restart", "Debug", "Ctrl+Shift+F5"),
+            (183, "Breakpoint Condition...", "Debug", ""),
+            (184, "Remove All Breakpoints", "Debug", ""),
+            (185, "Program and Arguments...", "Debug", ""),
+            (187, "Attach to Running Program...", "Debug", ""),
+            (188, "Record Performance", "Debug", ""),
             (116, "Analyze Active File", "Analyze", ""),
             (117, "Restart Live Analysis", "Analyze", ""),
             (118, "Clear Problems", "Analyze", ""),
             (119, "Next Problem", "Analyze", "F8"),
-            (143, "IntelliSense: Rebuild Symbol Index", "Analyze", ""),
-            (137, "Error List: Show All", "Analyze", ""),
-            (138, "Error List: Errors Only", "Analyze", ""),
-            (139, "Error List: Warnings Only", "Analyze", ""),
-            (140, "Error List: Current File", "Analyze", ""),
+            (143, "Rebuild Symbol Index", "Analyze", ""),
+            (137, "Show All Problems", "Analyze", ""),
+            (138, "Show Only Errors", "Analyze", ""),
+            (139, "Show Only Warnings", "Analyze", ""),
+            (140, "Show Problems of This File", "Analyze", ""),
             (120, "Show Explorer", "View", ""),
             (121, "Show Source Control", "View", ""),
             (122, "Show Search", "View", "Ctrl+Shift+F"),
@@ -213,30 +224,31 @@ impl CommandPalette {
             (211, "Run All Tests with Coverage", "Test", ""),
             (212, "Hide Coverage", "Test", ""),
             (149, "Show Debug Console", "View", ""),
-            (130, "AI: Explain Code", "AI", ""),
-            (131, "AI: Refactor Code", "AI", ""),
-            (132, "AI: Fix Code", "AI", ""),
-            (133, "AI: Generate Code", "AI", ""),
-            (134, "AI: Generate Tests", "AI", ""),
-            (135, "AI: Review Code", "AI", ""),
+            (130, "Explain Code", "AI", ""),
+            (131, "Refactor Code", "AI", ""),
+            (132, "Fix Code", "AI", ""),
+            (133, "Generate Code", "AI", ""),
+            (134, "Generate Tests", "AI", ""),
+            (135, "Review Code", "AI", ""),
             (136, "Previous Problem", "Analyze", "Shift+F8"),
-            (160, "Preferences: Open Settings", "Settings", "Ctrl+,"),
-            (161, "Preferences: AI Settings", "Settings", ""),
-            (201, "Extensions: Settings", "Extensions", ""),
-            (202, "Extensions: Show Output...", "Extensions", ""),
-            (203, "Extensions: Install from File...", "Extensions", ""),
+            (160, "Open Settings", "Settings", "Ctrl+,"),
+            (161, "AI Settings", "Settings", ""),
+            (201, "Extension Settings", "Extensions", ""),
+            (202, "Show Output...", "Extensions", ""),
+            (203, "Install from File...", "Extensions", ""),
             (206, "Debug with Extension...", "Debug", ""),
-            (205, "Extensions: Colour Theme...", "Extensions", ""),
-            (204, "Extensions: Restart", "Extensions", ""),
+            (205, "Colour Theme...", "Extensions", ""),
+            (204, "Restart Extensions", "Extensions", ""),
             (199, "About anyOS Code", "Help", ""),
         ];
 
         for (id, label, category, shortcut) in cmds {
             self.commands.push(PaletteCommand {
                 id,
-                label: String::from(label),
-                category: String::from(category),
-                shortcut: String::from(shortcut),
+                label: String::from(anyos_std::i18n::t(label)),
+                category: String::from(anyos_std::i18n::t(category)),
+                shortcut: if shortcut.is_empty() { String::new() } else { super::keys(shortcut) },
+                english: format!("{category}: {label}"),
             });
         }
     }
@@ -250,6 +262,7 @@ impl CommandPalette {
                 label,
                 category,
                 shortcut: String::new(),
+                english: String::new(),
             });
         }
     }
@@ -285,6 +298,52 @@ impl CommandPalette {
         self.update_list("");
     }
 
+    /// The language servers look for the symbols while a name is typed.
+    pub fn show_symbols(&mut self, root: &str, ready: bool) {
+        self.mode = PaletteMode::Symbols;
+        self.visible = true;
+        self.overlay.set_visible(true);
+        self.title_label.set_text(anyos_std::i18n::t("Go to Symbol"));
+        self.hint_label.set_text(anyos_std::i18n::t(match ready {
+            true => "Functions, types and constants of the project",
+            false => "Open a source file first. Its language service finds the symbols.",
+        }));
+        self.input_field.set_placeholder(anyos_std::i18n::t("Type a name..."));
+        self.input_field.set_text("");
+        self.root = String::from(root);
+        self.symbols.clear();
+        self.input_field.focus();
+        self.update_list("");
+    }
+
+    pub fn is_symbol_mode(&self) -> bool {
+        self.visible && self.mode == PaletteMode::Symbols
+    }
+
+    pub fn set_symbols(&mut self, from: Kind, mut list: Vec<Symbol>) {
+        let wanted = ascii_lower(self.get_filter().trim());
+        if self.is_symbol_mode() && !wanted.is_empty() {
+            // The very name first, then names that begin with it.
+            list.sort_by_key(|s| {
+                let name = ascii_lower(&s.name);
+                (name != wanted, !name.starts_with(&wanted), name.len())
+            });
+            self.symbols.retain(|s| s.0 != from);
+            self.symbols.push((from, list));
+            self.update_list("");
+        }
+    }
+
+    pub fn clear_symbols(&mut self) {
+        self.symbols.clear();
+        self.update_list("");
+    }
+
+    pub fn selected_symbol(&self) -> Option<&Location> {
+        let at = self.list.selected() as usize;
+        self.symbols.iter().flat_map(|s| &s.1).nth(at).map(|s| &s.location)
+    }
+
     pub fn show_recent_projects(&mut self, projects: &[String]) {
         self.mode = PaletteMode::Projects;
         self.visible = true;
@@ -318,7 +377,8 @@ impl CommandPalette {
             PaletteMode::Commands => {
                 let mut found: Vec<(u8, usize)> = Vec::new();
                 for (i, cmd) in self.commands.iter().enumerate() {
-                    if let Some(rank) = rank(&filter_lower, &cmd.category, &cmd.label) {
+                    let names = [(cmd.category.as_str(), cmd.label.as_str()), cmd.english.split_once(": ").unwrap_or_default()];
+                    if let Some(rank) = names.iter().filter_map(|n| rank(&filter_lower, n.0, n.1)).min() {
                         found.push((rank, i));
                     }
                 }
@@ -356,6 +416,19 @@ impl CommandPalette {
 
                     let node = self.list.add_root(&file.display);
                     self.list.set_node_text_color(node, tc.text);
+                    self.filtered.push(i);
+                }
+            }
+            PaletteMode::Symbols => {
+                for (i, symbol) in self.symbols.iter().flat_map(|s| &s.1).enumerate() {
+                    let at = &symbol.location;
+                    let place = format!("{}:{}", relativize(&self.root, &at.path), at.range.start.line + 1);
+                    let node = self.list.add_root(&format!("{}    {}", symbol.name, place));
+                    self.list.set_node_text_color(node, tc.text);
+                    let (icon, color) = crate::logic::suggest::symbol_icon(symbol.kind);
+                    if let Some(icon) = ui::Icon::system(icon, ui::IconType::Outline, color, 16) {
+                        self.list.set_node_icon(node, &icon.pixels, icon.width, icon.height);
+                    }
                     self.filtered.push(i);
                 }
             }

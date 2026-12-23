@@ -62,6 +62,22 @@ pub fn icon(kind: u32) -> (&'static str, u32) {
     }
 }
 
+/// The same for the symbols of a project, which the protocol numbers in
+/// another way.
+pub fn symbol_icon(kind: u32) -> (&'static str, u32) {
+    icon(match kind {
+        2..=4 => 9,        // module, namespace, package
+        5 | 11 | 23 => 7,  // class, interface, struct
+        6 | 9 | 12 => 3,   // method, constructor, function
+        7 | 8 => 5,        // property, field
+        10 => 13,          // enum
+        13 => 6,           // variable
+        14 | 22 => 21,     // constant, enum member
+        26 => 25,          // type parameter
+        _ => 0,
+    })
+}
+
 /// Start of the word that ends at `column`, in bytes.
 pub fn word_start(line: &str, column: usize) -> usize {
     let head = line.get(..column).unwrap_or(line);

@@ -80,6 +80,10 @@ impl Control for SplitView {
     }
 
     fn render(&self, surface: &crate::draw::Surface, ax: i32, ay: i32) {
+        // Fixed panes only share the space. A line would promise more.
+        if !self.resizable {
+            return;
+        }
         let b = self.base();
         let p = crate::draw::scale_bounds(ax, ay, b.x, b.y, b.w, b.h);
         let (x, y, w, h) = (p.x, p.y, p.w, p.h);
@@ -90,22 +94,18 @@ impl Control for SplitView {
             Orientation::Horizontal => {
                 let line = crate::draw::scale_bounds(ax, ay, b.x + div, b.y, 1, b.h);
                 crate::draw::fill_rect(surface, line.x, y, line.w, h, tc.separator);
-                if self.resizable {
-                    // Grip dots so the divider is recognisable as draggable.
-                    let cy = y + h as i32 / 2;
-                    for k in -1..=1 {
-                        crate::draw::fill_rect(surface, line.x - 1, cy + k * 6, 3, 3, tc.text_disabled);
-                    }
+                // Grip dots so the divider is recognisable as draggable.
+                let cy = y + h as i32 / 2;
+                for k in -1..=1 {
+                    crate::draw::fill_rect(surface, line.x - 1, cy + k * 6, 3, 3, tc.text_disabled);
                 }
             }
             Orientation::Vertical => {
                 let line = crate::draw::scale_bounds(ax, ay, b.x, b.y + div, b.w, 1);
                 crate::draw::fill_rect(surface, x, line.y, w, line.h, tc.separator);
-                if self.resizable {
-                    let cx = x + w as i32 / 2;
-                    for k in -1..=1 {
-                        crate::draw::fill_rect(surface, cx + k * 6, line.y - 1, 3, 3, tc.text_disabled);
-                    }
+                let cx = x + w as i32 / 2;
+                for k in -1..=1 {
+                    crate::draw::fill_rect(surface, cx + k * 6, line.y - 1, 3, 3, tc.text_disabled);
                 }
             }
         }

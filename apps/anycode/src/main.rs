@@ -408,6 +408,7 @@ fn build_and_run(
         .item_with_keys(61, t("Quick Actions..."), &crate::ui::keys("Ctrl+."), 0)
         .separator()
         .item_with_keys(62, t("Go to Definition"), &crate::ui::keys("F12"), 0)
+        .item_with_keys(83, t("Go to Symbol..."), &crate::ui::keys("Ctrl+T"), 0)
         .item_with_keys(81, t("Go to Line..."), &crate::ui::keys("Ctrl+G"), 0)
         .item_with_keys(63, t("Find All References"), &crate::ui::keys("Shift+F12"), 0)
         .separator()

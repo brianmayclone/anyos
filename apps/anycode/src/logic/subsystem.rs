@@ -302,7 +302,9 @@ fn add_make(project: &Project, tasks: &mut Vec<Task>) {
     ] {
         let Some(args) = rust_command(root, RUST, &format!("make {arguments}")) else { continue };
         let mut task = Task::new(label, category, "/System/bin/lxe", &args, root);
-        task.display_label = format!("LXE · make {arguments}");
+        // Nobody reads the whole number of the version.
+        let short = arguments.replace(&*version, version.get(..9).unwrap_or(&version));
+        task.display_label = format!("LXE · make {short}");
         tasks.push(task);
     }
 }
