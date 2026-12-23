@@ -64,8 +64,19 @@ fn request(started: &mut bool) -> Result<()> {
     {
         return Err("Invalid request");
     }
+    // A caller may name another virtual host. The connection stays the same.
+    let named = headers
+        .split_terminator("\r\n")
+        .filter_map(|line| line.split_once(':'))
+        .find(|(key, _)| key.eq_ignore_ascii_case("host"))
+        .map(|(_, value)| String::from(value.trim()));
+    let authority = match named {
+        Some(name) => name,
+        None if port == if secure != 0 { 443 } else { 80 } => host.clone(),
+        None => format!("{host}:{port}"),
+    };
     let mut wire =
-        format!("{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n");
+        format!("{method} {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n");
     for line in headers.split_terminator("\r\n") {
         let (key, value) = line.split_once(':').ok_or("Invalid request")?;
         if key.is_empty()
@@ -74,18 +85,22 @@ fn request(started: &mut bool) -> Result<()> {
                 .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
             || value.bytes().any(|b| (b < 32 && b != 9) || b == 127)
             || [
-                "host",
                 "content-length",
                 "transfer-encoding",
-                "connection",
                 "proxy-authorization",
                 "upgrade",
-                "expect",
             ]
             .iter()
             .any(|k| k.eq_ignore_ascii_case(key))
         {
             return Err("Invalid request");
+        }
+        // Every exchange uses its own connection and sends the whole body.
+        if ["host", "connection", "proxy-connection", "keep-alive", "expect"]
+            .iter()
+            .any(|k| k.eq_ignore_ascii_case(key))
+        {
+            continue;
         }
         wire.push_str(line);
         wire.push_str("\r\n");

@@ -103,6 +103,10 @@ int WxeDispatchRead(Handle, void *, u32, u32 *, void *);
 DISPATCH_IMPORT int __stdcall WriteFile(Handle, const void *, u32, u32 *, void *);
 DISPATCH_IMPORT int __stdcall CloseHandle(Handle);
 DISPATCH_IMPORT u32 __stdcall GetLastError(void);
+DISPATCH_IMPORT Handle __stdcall CreateEventW(void *, int, int, const u16 *);
+DISPATCH_IMPORT int __stdcall SetEvent(Handle);
+DISPATCH_IMPORT u32 __stdcall WaitForSingleObject(Handle, u32);
+DISPATCH_IMPORT Handle __stdcall CreateThread(void *, size_t, u32(__stdcall *)(void *), void *, u32, u32 *);
 
 typedef void(__stdcall *Notify)(Handle, uintptr_t, u32, void *, u32);
 enum { SESSION = 1, CONNECTION, REQUEST, SLOTS = 128, MAX_HEADERS = 65536 };
@@ -112,9 +116,22 @@ typedef struct {
     Notify notify, internet_notify;
     uintptr_t context;
     unsigned short port;
-    int busy, closed, sent, received, eof;
-    char *agent, *host, *method, *path, *headers, *response;
+    // busy is a short lock for properties. pending covers one network
+    // operation and calls a completion callback. Each keeps the object alive.
+    int busy, pending, calls, closed, sent, received, eof;
+    char *agent, *host, *method, *path, *headers, *response, *authorization;
     u32 status, remaining;
+    u32 security, logon, retries, passport, protocols, redirect, redirects;
+    // Request body: tx stays open until all of total has been written.
+    Handle tx;
+    u32 total, written, saved_size;
+    unsigned char *saved;
+    // An asynchronous request owns one thread. It runs the operations in
+    // order, makes every completion callback and finally frees the object.
+    Handle wake;
+    int threaded;
+    u32 op, op_size;
+    void *op_data;
 } Http;
 static Http *table[SLOTS];
 static u32 generation, lock;
@@ -139,9 +156,17 @@ static int progress(Http *p, u32 status, void *data, u32 bytes) {
     leave();
     return alive;
 }
-static void dispose(Http *p) {
+static void hang_up(Http *p) {
+    if (p->tx)
+        CloseHandle(p->tx);
     if (p->rx)
         CloseHandle(p->rx);
+    p->tx = p->rx = 0;
+}
+static void dispose(Http *p) {
+    hang_up(p);
+    if (p->wake)
+        CloseHandle(p->wake);
     if (p->notify && (p->mask & 0x800))
         p->notify(p->id, p->context, 0x800, NULL, 0);
     if (p->id && p->internet_notify && p->context) {
@@ -154,29 +179,63 @@ static void dispose(Http *p) {
     free(p->path);
     free(p->headers);
     free(p->response);
+    free(p->authorization);
+    free(p->saved);
     free(p);
 }
 static Http *get(Handle h, u32 kind) {
-    enter();
-    Http *p = table[h % SLOTS];
-    u32 e = (!p || p->id != h) ? 6 : (kind && kind != p->kind) ? 12018 : p->busy ? 12019 : 0;
-    if (!e)
-        p->busy = 1;
-    leave();
-    if (e) {
-        fail(e);
-        return NULL;
+    for (;;) {
+        enter();
+        Http *p = table[h % SLOTS];
+        u32 e = (!p || p->id != h) ? 6 : (kind && kind != p->kind) ? 12018 : 0;
+        int wait = !e && p->busy;
+        if (!e && !wait)
+            p->busy = 1;
+        leave();
+        if (e) {
+            fail(e);
+            return NULL;
+        }
+        if (!wait)
+            return p;
+        Sleep(0);
     }
-    return p;
+}
+// Whoever clears the last claim on a closed object frees it. The thread of
+// an asynchronous request does that itself.
+static void drop(Http *p, int *claim) {
+    enter();
+    --*claim;
+    int last = p->closed && !p->busy && !p->pending && !p->calls && !p->threaded;
+    leave();
+    if (last)
+        dispose(p);
 }
 static int finish(Http *p, u32 error) {
-    enter();
-    p->busy = 0;
-    int closed = p->closed;
-    leave();
-    if (closed)
-        dispose(p);
+    drop(p, &p->busy);
     return error ? fail(error) : 1;
+}
+static Http *begin(Handle h) {
+    Http *p = get(h, REQUEST);
+    if (!p)
+        return NULL;
+    if (p->pending) {
+        finish(p, 12019);
+        return NULL;
+    }
+    p->pending = 1;
+    drop(p, &p->busy);
+    return p;
+}
+static int end(Http *p, u32 error) {
+    drop(p, &p->pending);
+    return error ? fail(error) : 1;
+}
+static void created(Http *p) {
+    Notify cb = (p->mask & 0x400) ? p->notify : NULL; // STATUS_HANDLE_CREATED
+    Handle id = p->id;
+    if (cb && p->parent)
+        cb(p->parent, p->context, 0x400, &id, sizeof id);
 }
 static Handle publish(Http *p) {
     enter();
@@ -186,6 +245,7 @@ static Handle publish(Http *p) {
             p->id = h;
             table[i] = p;
             leave();
+            created(p);
             return h;
         }
     leave();
@@ -202,9 +262,11 @@ int WIN(WinHttpCloseHandle, 4) WinHttpCloseHandle(Handle h) {
     }
     table[h % SLOTS] = NULL;
     p->closed = 1;
-    int busy = p->busy;
+    int last = !p->busy && !p->pending && !p->calls && !p->threaded;
+    if (p->threaded)
+        SetEvent(p->wake);
     leave();
-    if (!busy)
+    if (last)
         dispose(p);
     return 1;
 }
@@ -245,7 +307,8 @@ static Http *create(u32 kind, Http *parent) {
     Http *p = malloc(sizeof *p);
     if (!p)
         return NULL;
-    *p = (Http){.kind = kind, .timeouts = {UINT32_MAX, 60000, 30000, 30000}, .secure_protocols = 0x800};
+    *p = (Http){.kind = kind, .timeouts = {UINT32_MAX, 60000, 30000, 30000}, .secure_protocols = 0x800,
+                 .logon = 0, .retries = 5, .redirect = 2, .redirects = 10};
     if (parent) {
         p->parent = parent->id;
         p->port = parent->port;
@@ -257,6 +320,13 @@ static Http *create(u32 kind, Http *parent) {
         p->context = parent->context;
         p->disabled = parent->disabled;
         p->secure_protocols = parent->secure_protocols;
+        p->security = parent->security;
+        p->logon = parent->logon;
+        p->retries = parent->retries;
+        p->passport = parent->passport;
+        p->protocols = parent->protocols;
+        p->redirect = parent->redirect;
+        p->redirects = parent->redirects;
         __builtin_memcpy(p->timeouts, parent->timeouts, sizeof p->timeouts);
         if (parent->agent)
             p->agent = duplicate(parent->agent);
@@ -326,18 +396,11 @@ static int append(Http *p, const char *prefix, const char *value) {
     p->headers = s;
     return 0;
 }
-static int add(Http *p, const u16 *s, u32 n) {
-    char *line = ascii(s, n, MAX_HEADERS, 1);
-    if (!line)
-        return 87;
-    int e = append(p, NULL, line);
-    free(line);
-    return e;
-}
 Handle WIN(WinHttpOpenRequest, 28)
     WinHttpOpenRequest(Handle h, const u16 *verb, const u16 *path, const u16 *version, const u16 *referer,
                        const u16 *const *accept, u32 flags) {
-    if (flags & ~0x8001c0u)
+    // SECURE, REFRESH and the escape flags. Paths are sent as given.
+    if (flags & ~0x8001ccu)
         return fail(50);
     Http *parent = get(h, CONNECTION);
     if (!parent)
@@ -349,7 +412,18 @@ Handle WIN(WinHttpOpenRequest, 28)
     p->flags |= flags;
     p->method = ascii(verb ? verb : L"GET", UINT32_MAX, 32, 0);
     p->path = ascii(path && *path ? path : L"/", UINT32_MAX, 16384, 0);
-    int e = (!p->method || !p->path || p->path[0] != '/') ? 87 : 0;
+    int e = (!p->method || !p->path) ? 87 : 0;
+    if (!e && p->path[0] != '/') {
+        size_t n = length(p->path) + 1;
+        char *rooted = malloc(n + 1);
+        if (rooted) {
+            rooted[0] = '/';
+            __builtin_memcpy(rooted + 1, p->path, n);
+            free(p->path);
+            p->path = rooted;
+        } else
+            e = 8;
+    }
     if (version) {
         const u16 *v = L"HTTP/1.1";
         while (*v && *version == *v) {
@@ -397,14 +471,7 @@ int WIN(WinHttpSetTimeouts, 20)
         p->timeouts[i] = t[i] <= 0 ? UINT32_MAX : (u32)t[i];
     return finish(p, 0);
 }
-int WIN(WinHttpAddRequestHeaders, 16) WinHttpAddRequestHeaders(Handle h, const u16 *s, u32 n, u32 flags) {
-    if (flags & ~0x20000000u)
-        return fail(50);
-    Http *p = get(h, REQUEST);
-    if (!p)
-        return 0;
-    return finish(p, p->sent ? 12019 : add(p, s, n));
-}
+#include "http_headers.h"
 WIN(WinHttpSetStatusCallback, 16)
 Notify WinHttpSetStatusCallback(Handle h, Notify proc, u32 mask, uintptr_t reserved) {
     if (reserved) {
@@ -436,11 +503,13 @@ static u32 *timeout(Http *p, u32 opt) {
     }
 }
 int WIN(WinHttpSetOption, 16) WinHttpSetOption(Handle h, u32 opt, const void *data, u32 n) {
-    if (!data)
+    if (!data && opt != 47)
         return fail(87);
     Http *p = get(h, 0);
     if (!p)
         return 0;
+    if (opt == 47) // No client certificate is ever sent.
+        return finish(p, data ? 50 : p->kind == REQUEST ? 0 : 12018);
     if (opt == 45 && n == sizeof(uintptr_t)) {
         __builtin_memcpy(&p->context, data, n);
         return finish(p, 0);
@@ -462,8 +531,22 @@ int WIN(WinHttpSetOption, 16) WinHttpSetOption(Handle h, u32 opt, const void *da
         p->disabled |= value;
     else if (opt == 84 && (value & 0x800))
         p->secure_protocols = 0x800;
-    else if (opt != 88 || value != 0)
-        return finish(p, 12009);
+    else if (opt == 4)
+        p->retries = value;
+    else if (opt == 31 && !(value & ~0x3300u))
+        p->security = value; // The native worker always validates fully.
+    else if (opt == 77 && value <= 2)
+        p->logon = value;
+    else if (opt == 83 && (!value || value == 0x10000000))
+        p->passport = value;
+    else if (opt == 88 && value <= 2)
+        p->redirect = value;
+    else if (opt == 89 && value)
+        p->redirects = value;
+    else if (opt == 133 && !(value & ~3u))
+        p->protocols = value; // HTTP/2 and 3 are offers. HTTP/1.1 is used.
+    else
+        return finish(p, opt == 31 || opt == 77 || opt == 83 || opt == 88 || opt == 89 ? 87 : 12009);
     return finish(p, 0);
 }
 static u32 copy_out(const void *src, u32 needed, void *out, u32 *size) {
@@ -498,307 +581,66 @@ int WIN(WinHttpQueryOption, 16) WinHttpQueryOption(Handle h, u32 opt, void *out,
         field = &p->kind;
     if (opt == 84)
         field = &p->secure_protocols;
+    if (opt == 4)
+        field = &p->retries;
+    if (opt == 77)
+        field = &p->logon;
+    if (opt == 83)
+        field = &p->passport;
+    if (opt == 88)
+        field = &p->redirect;
+    if (opt == 89)
+        field = &p->redirects;
+    u32 value;
+    if (opt == 31) {
+        value = p->security | ((p->flags & 0x800000) ? 1 : 0); // SECURITY_FLAG_SECURE
+        field = &value;
+    }
+    if (opt == 134) {
+        value = 0; // The response came over HTTP/1.1.
+        field = &value;
+    }
     if (field)
         return finish(p, copy_out(field, 4, out, size));
     if (opt == 41)
         return finish(p, wide_out(p->agent, (u32)length(p->agent), out, size));
+    if (opt == 34) {
+        char *url = p->kind == REQUEST ? request_url(p) : NULL;
+        if (!url)
+            return finish(p, p->kind == REQUEST ? 8 : 12018);
+        u32 e = wide_out(url, (u32)length(url), out, size);
+        free(url);
+        return finish(p, e);
+    }
     if (opt == 21 || opt == 45)
         return finish(p, copy_out(opt == 21 ? &p->parent : &p->context, sizeof(Handle), out, size));
     return finish(p, 12009);
 }
-static int write_all(Handle fd, const void *data, u32 bytes) {
-    const unsigned char *src = data;
-    while (bytes) {
-        u32 n = 0;
-        if (!WriteFile(fd, src, bytes, &n, NULL) || !n || n > bytes)
-            return 0;
-        src += n;
-        bytes -= n;
+// The shared worker accepts ASCII wire values, including IDNA A-labels.
+static u16 *widen_ascii(const char *data, u32 *n, u32 limit) {
+    if (!data)
+        return NULL;
+    if (*n == UINT32_MAX) {
+        *n = 0;
+        while (*n < limit && data[*n])
+            (*n)++;
     }
-    return 1;
-}
-static int read_all(Handle fd, void *data, u32 bytes) {
-    unsigned char *dst = data;
-    while (bytes) {
-        u32 n = 0;
-        if (!ReadFile(fd, dst, bytes, &n, NULL) || !n || n > bytes)
-            return 0;
-        dst += n;
-        bytes -= n;
-    }
-    return 1;
-}
-static int start(Http *p, const void *data, u32 count) {
-    if (p->access != 1) {
-        Config cfg;
-        if (WinHttpGetIEProxyConfigForCurrentUser(&cfg)) {
-            int need = cfg.detect || cfg.url || cfg.proxy;
-            GlobalFree(cfg.url);
-            GlobalFree(cfg.proxy);
-            GlobalFree(cfg.bypass);
-            if (need)
-                return 50;
-        } else if (GetLastError() != 2)
-            return 12078;
-    }
-    Handle in, tx, rx, out;
-    if (!CreatePipe(&in, &tx, NULL, 0))
-        return 8;
-    if (!CreatePipe(&rx, &out, NULL, 0)) {
-        CloseHandle(in);
-        CloseHandle(tx);
-        return 8;
-    }
-    u32 tid = WxeHttpStart((u32)in, (u32)out);
-    CloseHandle(in);
-    CloseHandle(out);
-    u32 secure = (p->flags & 0x800000) != 0;
-    u32 info[] = {0x31504857,
-                  (u32)length(p->host),
-                  p->port  ? p->port
-                  : secure ? 443u
-                           : 80u,
-                  secure,
-                  (u32)length(p->method),
-                  (u32)length(p->path),
-                  (u32)length(p->headers),
-                  count,
-                  p->timeouts[0],
-                  p->timeouts[1],
-                  p->timeouts[2],
-                  p->timeouts[3]};
-    int ok = tid && write_all(tx, info, sizeof info) && write_all(tx, p->host, info[1]) &&
-             write_all(tx, p->method, info[4]) && write_all(tx, p->path, info[5]) &&
-             write_all(tx, p->headers, info[6]) && write_all(tx, data, count);
-    CloseHandle(tx);
-    if (!ok) {
-        CloseHandle(rx);
-        return tid ? 12030 : 5;
-    }
-    p->rx = rx;
-    p->sent = 1;
-    return 0;
-}
-static int complete(Http *p, u32 event, void *data, u32 n) {
-    Handle h = p->id;
-    Notify cb = (p->mask & event) ? p->notify : NULL;
-    uintptr_t ctx = p->context;
-    finish(p, 0);
-    if (cb)
-        cb(h, ctx, event, data, n);
-    return 1;
-}
-int WIN(WinHttpSendRequest, 28) WinHttpSendRequest(Handle h, const u16 *headers, u32 n, const void *body,
-                                                   u32 size, u32 total, uintptr_t ctx) {
-    if ((!body && size) || (!headers && n) || size > total || size > 16777216)
-        return fail(87);
-    if (size != total)
-        return fail(50);
-    Http *p = get(h, REQUEST);
-    if (!p)
-        return 0;
-    if (p->sent)
-        return finish(p, 12019);
-    int e = headers && n ? add(p, headers, n) : 0;
-    if (ctx)
-        p->context = ctx;
-    if (!e && !progress(p, INET_SENDING, NULL, 0))
-        e = 12017; // ERROR_INTERNET_OPERATION_CANCELLED
-    if (!e)
-        e = start(p, body, size);
-    if (e)
-        return finish(p, e);
-    return complete(p, 0x400000, NULL, 0);
-}
-int WIN(WinHttpReceiveResponse, 8) WinHttpReceiveResponse(Handle h, void *reserved) {
-    if (reserved)
-        return fail(87);
-    Http *p = get(h, REQUEST);
-    if (!p)
-        return 0;
-    if (!p->sent || p->received || !p->rx)
-        return finish(p, 12019);
-    if (!progress(p, INET_RECEIVING, NULL, 0))
-        return finish(p, 12017);
-    u32 error = 0, n = 0;
-    if (!read_all(p->rx, &error, 4) || error)
-        return finish(p, error ? error : 12030);
-    if (!read_all(p->rx, &p->status, 4) || !read_all(p->rx, &n, 4) || n > MAX_HEADERS || !n)
-        return finish(p, 12152);
-    char *raw = malloc(n + 1);
-    if (!raw)
-        return finish(p, 8);
-    if (!read_all(p->rx, raw, n)) {
-        free(raw);
-        return finish(p, 12030);
-    }
-    raw[n] = 0;
-    p->response = raw;
-    p->received = 1;
-    if (!progress(p, INET_RECEIVED, &n, sizeof n))
-        return finish(p, 12017);
-    return complete(p, 0x20000, NULL, 0);
-}
-static u32 available(Http *p) {
-    if (!p->received)
-        return 12019;
-    if (!p->remaining && !p->eof) {
-        u32 count;
-        if (!read_all(p->rx, &count, 4) || count > 8192)
-            return 12030;
-        if (!count) {
-            p->eof = 1;
-            CloseHandle(p->rx);
-            p->rx = 0;
+    if (*n >= limit)
+        return NULL;
+    u16 *s = malloc((1 + *n) * 2);
+    if (!s)
+        return NULL;
+    for (u32 i = 0; i < *n; i++) {
+        if (!data[i] || (unsigned char)data[i] > 127) {
+            free(s);
+            return NULL;
         }
-        p->remaining = count;
+        s[i] = (unsigned char)data[i];
     }
-    return 0;
+    s[*n] = 0;
+    return s;
 }
-int WIN(WinHttpQueryDataAvailable, 8) WinHttpQueryDataAvailable(Handle h, u32 *out) {
-    Http *p = get(h, REQUEST);
-    if (!p)
-        return 0;
-    if (!out && !(p->flags & 0x10000000))
-        return finish(p, 87);
-    u32 err = available(p);
-    if (err)
-        return finish(p, err);
-    u32 n = p->remaining;
-    if (out)
-        *out = n;
-    return complete(p, 0x40000, &n, 4);
-}
-int WIN(WinHttpReadData, 16) WinHttpReadData(Handle h, void *data, u32 cap, u32 *done) {
-    if (!data && cap)
-        return fail(87);
-    if (done)
-        *done = 0;
-    Http *p = get(h, REQUEST);
-    if (!p)
-        return 0;
-    if (!done && !(p->flags & 0x10000000))
-        return finish(p, 87);
-    u32 err = available(p);
-    if (err)
-        return finish(p, err);
-    u32 n = p->remaining < cap ? p->remaining : cap;
-    if (!read_all(p->rx, data, n))
-        return finish(p, 12030);
-    p->remaining -= n;
-    if (done)
-        *done = n;
-    return complete(p, 0x80000, data, n);
-}
-
-static int same(const char *field, const char *s, size_t n) {
-    for (size_t i = 0; i < n; i++) {
-        unsigned a = (unsigned char)field[i], b = (unsigned char)s[i];
-        if (!a)
-            return 0;
-        if (a >= 'A' && a <= 'Z')
-            a += 32;
-        if (b >= 'A' && b <= 'Z')
-            b += 32;
-        if (a != b)
-            return 0;
-    }
-    return !field[n];
-}
-static const char *header(const char *raw, const char *key, u32 index, u32 *len) {
-    const char *s = raw;
-    while (*s) {
-        const char *start = s, *colon = NULL;
-        while (*s && *s != '\r') {
-            if (*s == ':' && !colon)
-                colon = s;
-            s++;
-        }
-        if (colon && same(key, start, (size_t)(colon - start)) && !index--) {
-            start = colon + 1;
-            while (start < s && (*start == ' ' || *start == '\t'))
-                start++;
-            while (s > start && (s[-1] == ' ' || s[-1] == '\t'))
-                s--;
-            *len = (u32)(s - start);
-            return start;
-        }
-        if (!*s)
-            break;
-        s += 2;
-    }
-    return NULL;
-}
-int WIN(WinHttpQueryHeaders, 24)
-    WinHttpQueryHeaders(Handle h, u32 code, const u16 *name, void *out, u32 *size, u32 *index) {
-    if (!size || (code & ~0x2000ffffu))
-        return fail(87);
-    Http *p = get(h, REQUEST);
-    if (!p)
-        return 0;
-    if (!p->received)
-        return finish(p, 12019);
-    u32 item = index ? *index : 0, n = 0;
-    const char *key = NULL, *value = NULL;
-    char *custom = NULL;
-    switch (code & 65535) {
-    case 1:
-        key = "Content-Type";
-        break;
-    case 5:
-        key = "Content-Length";
-        break;
-    case 9:
-        key = "Date";
-        break;
-    case 11:
-        key = "Last-Modified";
-        break;
-    case 19:
-        if (!item) {
-            value = p->response + 9;
-            n = 3;
-        }
-        break;
-    case 22:
-        if (!item) {
-            value = p->response;
-            n = (u32)length(value);
-        }
-        break;
-    case 33:
-        key = "Location";
-        break;
-    case 65535:
-        custom = ascii(name, UINT32_MAX, 256, 0);
-        key = custom;
-        break;
-    default:
-        return finish(p, 50);
-    }
-    if (key)
-        value = header(p->response, key, item, &n);
-    free(custom);
-    if (!value)
-        return finish(p, 12150);
-    u32 err;
-    if (code & 0x20000000) {
-        u32 v = 0;
-        if (!n)
-            return finish(p, 12152);
-        for (u32 i = 0; i < n; i++) {
-            u32 digit = (u32)value[i] - '0';
-            if (digit > 9 || v > (UINT32_MAX - digit) / 10)
-                return finish(p, 12152);
-            v = v * 10 + digit;
-        }
-        err = copy_out(&v, 4, out, size);
-    } else
-        err = wide_out(value, n, out, size);
-    if (!err && index)
-        (*index)++;
-    return finish(p, err);
-}
+#include "http_transfer.h"
 
 // Synchronous WinINet uses the existing HTTP objects and native worker. Only
 // support direct or current-profile connections. Keep WinINet's option IDs,
@@ -911,30 +753,6 @@ static Handle set_context(Handle h, uintptr_t context) {
     int alive = progress(p, INET_CREATED, &id, sizeof id);
     return finish(p, alive ? 0 : 12017) ? h : 0;
 }
-// The shared worker accepts ASCII wire values, including IDNA A-labels.
-static u16 *widen_ascii(const char *data, u32 *n, u32 limit) {
-    if (!data)
-        return NULL;
-    if (*n == UINT32_MAX) {
-        *n = 0;
-        while (*n < limit && data[*n])
-            (*n)++;
-    }
-    if (*n >= limit)
-        return NULL;
-    u16 *s = malloc((1 + *n) * 2);
-    if (!s)
-        return NULL;
-    for (u32 i = 0; i < *n; i++) {
-        if (!data[i] || (unsigned char)data[i] > 127) {
-            free(s);
-            return NULL;
-        }
-        s[i] = (unsigned char)data[i];
-    }
-    s[*n] = 0;
-    return s;
-}
 Handle WIN(InternetConnectA, 32)
     InternetConnectA(Handle h, const char *host, u16 port, const char *user, const char *password,
                      u32 service, u32 flags, uintptr_t context) {
@@ -952,7 +770,7 @@ Handle WIN(InternetConnectA, 32)
 Handle WIN(HttpOpenRequestA, 32)
     HttpOpenRequestA(Handle h, const char *verb, const char *path, const char *version, const char *referer,
                      const char *const *accept, u32 flags, uintptr_t context) {
-    // No implicit cookies, automatic authentication, UI, redirects or cache.
+    // No implicit cookies, automatic authentication, UI or cache.
     // In particular, never accept flags that disable certificate checks.
     if (flags &
         ~(0x80000000u | 0x04000000u | 0x00800000u | 0x00200000u | 0x80000u | 0x40000u | 0x200u | 0x100u))
@@ -980,6 +798,8 @@ Handle WIN(HttpOpenRequestA, 32)
         r = WinHttpOpenRequest(h, s[0], s[1], s[2], s[3], (const u16 *const *)(s + 4), flags & 0x800100);
         if (!r)
             err = GetLastError();
+        else if (flags & 0x200000)
+            no_redirect(r);
     }
     for (u32 i = 0; i < count; i++)
         if (s[i])
@@ -1032,6 +852,8 @@ Handle WIN(InternetOpenUrlW, 24)
                                      (secure ? 0x800000u : 0) | (flags & 0x100));
         if (!request)
             err = GetLastError();
+        else if (flags & 0x200000)
+            no_redirect(request);
         WinHttpCloseHandle(connection);
     }
     free(path);

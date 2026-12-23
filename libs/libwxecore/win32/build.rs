@@ -31,6 +31,8 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     println!("cargo:rerun-if-changed={bear}/inc");
     println!("cargo:rerun-if-changed={bear}/src");
     println!("cargo:rerun-if-changed=win32/bcrypt_aes.h");
+    println!("cargo:rerun-if-changed=win32/http_headers.h");
+    println!("cargo:rerun-if-changed=win32/http_transfer.h");
     let mut verification = Vec::new();
     for unit in [
         "symcipher/aes_ct", "symcipher/aes_ct_dec", "symcipher/aes_ct_cbcdec",

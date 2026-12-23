@@ -20,6 +20,8 @@ mod anchors;
 fn main() {
     println!("cargo:rerun-if-changed=win32/private_fonts.h");
     println!("cargo:rerun-if-changed=win32/private_security.h");
+    println!("cargo:rerun-if-changed=win32/http_headers.h");
+    println!("cargo:rerun-if-changed=win32/http_transfer.h");
     println!("cargo:rerun-if-changed=win32/session.h");
     println!("cargo:rerun-if-changed=win32/absolute_sd.h");
     println!("cargo:rerun-if-changed=win32/user_environment.h");

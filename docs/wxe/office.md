@@ -803,6 +803,14 @@ software, including failure paths. The [PE32 probe](pe32.md#tests) covers the i3
   status. Both ABIs check [WinHTTP #66](https://github.com/brianmayclone/anyos/issues/66)
   using the local guest HTTP server and a missing path. The probe verifies
   the 404 response, headers and body without external network access.
+- WinHTTP sessions opened with `WINHTTP_FLAG_ASYNC` return at once. Each
+  request has one thread that runs its operations and reports completion,
+  errors and cancellation through the status callback. Requests follow
+  redirects by policy, accept a body in pieces and can be sent again with
+  Basic credentials. Certificates are always validated in full. HTTP/2,
+  proxies, client certificates and NTLM, Negotiate, Digest or Passport
+  sign-in are not available. `tests/compat/windows_winhttp.c` checks both
+  ABIs against `winhttp_server.py` on the host.
 - [Volatile registry keys](https://github.com/brianmayclone/anyos/issues/234)
   use bounded in-memory storage. A PE32 parent exchanged values with a
   Win64 child. After rebooting the same disk the persistent reply remained
