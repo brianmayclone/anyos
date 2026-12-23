@@ -53,6 +53,17 @@ Node-Timer und Dateizugriff, lokale CLI-Hilfe von gh sowie ein offline mit
 Cargo gebautes und gestartetes Rust-Projekt. Die Tests benötigen kein
 GitHub-Konto. Sie prüfen keine angemeldeten GitHub-Operationen.
 
+## Debugger
+
+`debugger.py` startet `dbgserver` im Gast und verbindet den GDB des Hosts. Ein
+64-Bit- und ein 32-Bit-Programm prüfen Haltepunkte mit Bedingung, Threads,
+Einzelschritte, `fork`, Register, abgefangene Fehler und den Rückgabewert.
+Der Host braucht dazu `gdb`.
+
+```bash
+python3 tests/compat/debugger.py --output build/debugger
+```
+
 ## USB-Hubs unter xHCI
 
 `xhci_hub.py` startet die gemeinsame UEFI-Basis mit KVM und einem privaten

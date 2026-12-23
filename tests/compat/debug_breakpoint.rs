@@ -1,56 +1,58 @@
 // SPDX-License-Identifier: MIT
+//! Debugs a second instance of itself, which runs into a breakpoint of its own.
 #![no_std]
 #![no_main]
 use anyos_std::{debug, println, process};
-use core::sync::atomic::{AtomicBool, Ordering};
 anyos_std::entry!(main);
 
-static ARMED: AtomicBool = AtomicBool::new(false);
 core::arch::global_asm!(".global breakpoint_site", "breakpoint_site:", "int3", "ret",);
 extern "C" {
     fn breakpoint_site();
 }
 
-fn child() {
-    while !ARMED.load(Ordering::Acquire) {
-        process::sleep(5);
-    }
-    unsafe { breakpoint_site() }
-    println!("DEBUG_FAIL continued");
+fn fail(text: &str, code: u32) -> ! {
+    println!("DEBUG_FAIL {}", text);
+    process::exit(code)
 }
 
 fn main() {
-    let child = process::Thread::spawn(child, "breakpoint").unwrap();
-    let tid = child.tid();
-    process::sleep(20);
-    if !debug::attach(tid) {
-        println!("DEBUG_FAIL attach");
-        process::exit(1);
+    let mut buf = [0u8; 256];
+    if process::args(&mut buf).contains("child") {
+        unsafe { breakpoint_site() }
+        fail("continued", 5);
     }
-    ARMED.store(true, Ordering::Release);
-    if !debug::resume(tid) {
-        println!("DEBUG_FAIL resume");
-        process::exit(2);
+    if !debug::await_program("debugbp", false) {
+        fail("not allowed", 1);
     }
-    for _ in 0..200 {
-        let mut event = debug::DebugEvent::default();
-        if debug::wait_event(tid, &mut event) == debug::EVENT_BREAKPOINT {
-            let expected = breakpoint_site as *const () as u64;
-            println!(
-                "DEBUG_BREAKPOINT addr={:#x} expected={:#x}",
-                event.addr, expected
-            );
-            // Exit the whole test process, including its suspended worker.
-            process::exit(
-                if event.addr == expected && event.event_type == debug::EVENT_BREAKPOINT {
-                    0
-                } else {
-                    3
-                },
-            );
+    if process::spawn_here("/System/bin/debugbp", "debugbp child") == u32::MAX {
+        fail("start", 1);
+    }
+    let mut child = None;
+    for _ in 0..400 {
+        child = debug::awaited();
+        if child.is_some() {
+            break;
         }
-        process::sleep(10);
+        process::sleep(5);
     }
-    println!("DEBUG_FAIL timeout");
-    process::exit(4);
+    let Some(tid) = child else { fail("not caught", 2) };
+    for _ in 0..100 {
+        let mut event = debug::DebugEvent::default();
+        match debug::wait_event(tid, &mut event, 100) {
+            0 => {}
+            debug::EVENT_TRAP => {
+                let expected = breakpoint_site as *const () as u64;
+                println!("DEBUG_BREAKPOINT addr={:#x} expected={:#x}", event.addr, expected);
+                debug::detach(tid);
+                process::kill(tid);
+                process::exit(if event.addr == expected { 0 } else { 3 });
+            }
+            debug::EVENT_EXIT | u32::MAX => fail("ended", 4),
+            // The stop before the first instruction.
+            _ => {
+                debug::resume(tid, 0);
+            }
+        }
+    }
+    fail("timeout", 4);
 }

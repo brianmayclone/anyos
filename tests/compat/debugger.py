@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Debug 64-bit and 32-bit Linux programs in anyOS with the GDB of the host."""
+import re
+import socket
+import subprocess
+import time
+
+from linux_gui import HERE, boot, parser, stage
+from run import check
+
+PORT = 2345
+
+
+def prepare(root, opt):
+    build(opt)
+
+
+def build(folder):
+    subprocess.run(["cc", "-g", "-O0", "-static", "-pthread", HERE / "debuggee.c",
+                    "-o", folder / "debug64"], check=True)
+    subprocess.run(["cc", "-m32", "-msse2", "-mfpmath=sse", "-g", "-O0", "-static", "-nostdlib",
+                    "-ffreestanding", "-fno-stack-protector", "-fno-pie", "-no-pie",
+                    HERE / "debuggee32.c", "-o", folder / "debug32"], check=True)
+
+
+def gdb(program, port, commands):
+    """Every command prints its number first, so that answers can be told apart."""
+    line = ["gdb", "-nx", "-batch", "-ex", "set confirm off", "-ex", "set pagination off",
+            "-ex", "set debuginfod enabled off", "-ex", f"target remote 127.0.0.1:{port}"]
+    for number, command in enumerate(commands):
+        line += ["-ex", f"echo \\n@{number}@", "-ex", command]
+    done = subprocess.run([*line, program], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, timeout=90)
+    parts = re.split(r"\n@\d+@", done.stdout)
+    check(len(parts) == len(commands) + 1, "GDB stopped early:\n" + done.stdout)
+    return list(zip(commands, parts[1:]))
+
+
+def expect(steps, program, port):
+    answers = gdb(program, port, [command for command, _ in steps])
+    for (command, answer), (_, pattern) in zip(answers, steps):
+        check(re.search(pattern, answer, re.S),
+              f"{command}: expected {pattern!r}, got {answer!r}")
+
+
+def serve(guest, options):
+    guest.enter(f"dbgserver --port {PORT} {options}")
+    guest.wait(rb"lxe run|dbgserver", 20)
+    # The program is stopped before its first instruction once this is reached.
+    time.sleep(3)
+
+
+def main():
+    args = parser().parse_args()
+    args.output = args.output.resolve()
+    args.output.mkdir(parents=True, exist_ok=True)
+    disk = args.image or stage(args, prepare)
+    build(args.output)
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+
+    def forward(command):
+        command[command.index("-netdev") + 1] += f",hostfwd=tcp:127.0.0.1:{port}-:{PORT}"
+        return command
+
+    args.adjust_qemu = forward
+    with boot(args, disk, fresh=not args.image) as guest:
+        serve(guest, "--linux debug64 /System/bin/lxe run /opt/debug64 word")
+        expect([
+            ("info registers rip cs", r"rip .*<_start>.*cs +0x2b"),
+            ("break compute if b == 10", r"Breakpoint 1 at"),
+            ("continue", r"compute \(a=2, b=10\)"),
+            ("bt", r"#1 .* in main \(argc=2"),
+            ("info threads", r"\* 1 .*\n +2 .*\n +3 "),
+            ("next", r"int sum = 0"),
+            ("next", r"for \(int i"),
+            ("print p", r'x = 2, y = 10, name = 0x\w+ "corner"'),
+            ("finish", r"Value returned is .* = 39"),
+            ("delete", r""),
+            # The child is not debugged and must not meet the breakpoint.
+            ("break compute", r"Breakpoint \d"),
+            ("continue", r"compute \(a=39, b=7\)"),
+            ("continue", r"SIGSEGV.*volatile int \*\)16 = 1"),
+            ("continue", r"exited with code 052"),
+        ], args.output / "debug64", port)
+        print("PASS x86-64 breakpoints, conditions, threads, fork, caught fault and exit code", flush=True)
+        time.sleep(1)
+        serve(guest, "--linux debug32 /System/bin/lxe run /opt/debug32")
+        expect([
+            ("info registers eip esp cs", r"eip .*<_start>.*cs +0x1b"),
+            ("info auxv", r"AT_ENTRY .*AT_RANDOM "),
+            ("break compute", r"Breakpoint 1 at"),
+            ("continue", r"compute \(a=1, b=10\)"),
+            ("bt", r"#1 .* in _start \(\)"),
+            ("next", r"int sum = 0"),
+            ("next", r"for \(int i"),
+            ("print p", r'x = 1, y = 10, name = 0x\w+ "corner"'),
+            ("set var $xmm3.v4_int32[1] = 77", r""),
+            ("print $xmm3.v4_int32[1]", r"= 77"),
+            ("finish", r"Value returned is .* = 36"),
+            ("print $ecx = 5", r"= 5"),
+            ("print $ecx", r"= 5"),
+            ("next", r"done"),
+            ("set var code = 100", r""),
+            ("continue", r"SIGSEGV.*volatile int \*\)16 = 1"),
+            ("kill", r"killed"),
+        ], args.output / "debug32", port)
+        print("PASS i386 registers, auxiliary vector, breakpoints, SSE, stepping and fault", flush=True)
+
+
+if __name__ == "__main__":
+    main()
