@@ -409,12 +409,6 @@ pub unsafe extern "C" fn sendfile(fd: c_int, socket: c_int, offset: i64, len: *m
 }
 
 // Extended attributes: names pass through, macOS adds a position argument.
-pub unsafe extern "C" fn getxattr(path: *const c_char, name: *const c_char, value: *mut c_void, size: usize, _position: u32, options: c_int) -> isize {
-    if options & 1 != 0 { libc::lgetxattr(path, name, value, size) } else { libc::getxattr(path, name, value, size) }
-}
-pub unsafe extern "C" fn listxattr(path: *const c_char, out: *mut c_char, size: usize, options: c_int) -> isize {
-    if options & 1 != 0 { libc::llistxattr(path, out, size) } else { libc::listxattr(path, out, size) }
-}
 
 unsafe fn put_statvfs(out: *mut u8, s: &libc::statvfs) {
     // The block counts have 32 bits here. Larger file systems report the
@@ -490,9 +484,6 @@ pub unsafe extern "C" fn copyfile_state_alloc() -> *mut c_void {
 pub unsafe extern "C" fn copyfile_state_free(state: *mut c_void) -> c_int {
     libc::free(state);
     0
-}
-pub unsafe extern "C" fn removexattr(path: *const c_char, name: *const c_char, options: c_int) -> c_int {
-    if options & 1 != 0 { libc::lremovexattr(path, name) } else { libc::removexattr(path, name) }
 }
 /// Rights of a symbolic link have no meaning here.
 pub unsafe extern "C" fn lchmod(path: *const c_char, mode: u16) -> c_int {

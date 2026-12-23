@@ -12,7 +12,8 @@ NAME(kIOSurfaceAllocSize) NAME(kIOSurfaceWidth) NAME(kIOSurfaceHeight) NAME(kIOS
 static size_t value(CFDictionaryRef d, CFStringRef k, size_t other) { NSNumber *n = [(NSDictionary *)d objectForKey:(id)k]; if (![n isKindOfClass:[NSNumber class]]) return other; long long v = [n longLongValue]; return v < 0 || (size_t)v > MOST ? MOST + 1 : (size_t)v; }
 @implementation IOSurface
 - (id)initWithProperties:(NSDictionary *)p {
-  if (!(self = [super init])) return nil; CFDictionaryRef d = (CFDictionaryRef)p; _width = value(d, kIOSurfaceWidth, 0); _height = value(d, kIOSurfaceHeight, 0); _element = value(d, kIOSurfaceBytesPerElement, 4); _format = (uint32_t)value(d, kIOSurfacePixelFormat, 'BGRA');
+  if (!(self = [super init])) return nil; CFDictionaryRef d = (CFDictionaryRef)p; _width = value(d, kIOSurfaceWidth, 0); _height = value(d, kIOSurfaceHeight, 0); _element = value(d, kIOSurfaceBytesPerElement, 4); { NSNumber *f = [p objectForKey:(id)kIOSurfacePixelFormat]; _format = [f isKindOfClass:[NSNumber class]] ? (uint32_t)[f longLongValue] : 'BGRA'; } // four letters, not a size
+ 
   if (!_width || !_height || !_element || _width > 1 << 16 || _height > 1 << 16 || _element > 16) { [self release]; return nil; }
   _row = value(d, kIOSurfaceBytesPerRow, IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, _width * _element)); size_t need = _row > MOST ? MOST + 1 : _row * _height; _size = value(d, kIOSurfaceAllocSize, need); if (_row < _width * _element || need > MOST || _size < need || _size > MOST) { [self release]; return nil; }
   _memory = mmap(NULL, _size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); if (_memory == MAP_FAILED) { _memory = NULL; [self release]; return nil; } static _Atomic uint32_t last; _number = atomic_fetch_add(&last, 1) + 1; _values = [[NSMutableDictionary alloc] init]; return self;

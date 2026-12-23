@@ -37,7 +37,7 @@ overlay(base, disk, [
     (args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"), (args.command.resolve(strict=True), "/System/bin/mxe"),
     *([(args.anyui.resolve(strict=True), "/Libraries/libanyui.so")] if args.anyui else []),
     *((Path(source).resolve(strict=True), target) for source, target in (f.split("=", 1) for f in args.file)),
-    *((p.resolve(), f"/Applications/{app.name}/{p.relative_to(app)}") for p in sorted(app.rglob("*")) if p.is_file()),
+    (app, f"/Applications/{app.name}"),
     *((p.resolve(), f"/System/mxe/root/{p.relative_to(args.root)}") for p in sorted(args.root.rglob("*")) if p.is_file())])
 if args.kernel:
     flat = args.output / "kernel.bin"

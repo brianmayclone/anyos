@@ -1,0 +1,199 @@
+//! Attributes of files, call chains, numbers for names, and older functions
+//! that larger programs still use.
+use super::{errno, place, share::Pair32};
+use std::ffi::{c_char, c_int, c_long, c_ulong, c_void, CStr, CString};
+use std::sync::atomic::{fence, AtomicU32, Ordering::SeqCst};
+
+// ---- Attributes. Linux wants to know whose they are: those of users.
+const OWNER: &[u8] = b"user.";
+unsafe fn owned(name: *const c_char) -> CString {
+    CString::new([OWNER, CStr::from_ptr(name).to_bytes()].concat()).unwrap_or_default()
+}
+/// A missing attribute has a number of its own on macOS, which the table of
+/// errors keeps under ENOKEY.
+unsafe fn found<T: PartialEq + From<i8>>(r: T) -> T {
+    if r == T::from(-1) && *libc::__errno_location() == libc::ENODATA {
+        errno::fail(libc::ENOKEY);
+    }
+    r
+}
+const NO_FOLLOW: c_int = 1;
+fn write_flags(options: c_int) -> c_int {
+    (options >> 1 & 1) * libc::XATTR_CREATE | (options >> 2 & 1) * libc::XATTR_REPLACE
+}
+pub unsafe extern "C" fn setxattr(path: *const c_char, name: *const c_char, value: *const c_void, size: usize, _position: u32, options: c_int) -> c_int {
+    let (name, f) = (owned(name), write_flags(options));
+    place::with(path, |path| {
+        if options & NO_FOLLOW != 0 { libc::lsetxattr(path, name.as_ptr(), value, size, f) } else { libc::setxattr(path, name.as_ptr(), value, size, f) }
+    })
+}
+pub unsafe extern "C" fn fsetxattr(fd: c_int, name: *const c_char, value: *const c_void, size: usize, _position: u32, options: c_int) -> c_int {
+    libc::fsetxattr(fd, owned(name).as_ptr(), value, size, write_flags(options))
+}
+pub unsafe extern "C" fn getxattr(path: *const c_char, name: *const c_char, value: *mut c_void, size: usize, _position: u32, options: c_int) -> isize {
+    let name = owned(name);
+    found(if options & NO_FOLLOW != 0 { libc::lgetxattr(path, name.as_ptr(), value, size) } else { libc::getxattr(path, name.as_ptr(), value, size) })
+}
+pub unsafe extern "C" fn fgetxattr(fd: c_int, name: *const c_char, value: *mut c_void, size: usize, _position: u32, _options: c_int) -> isize {
+    found(libc::fgetxattr(fd, owned(name).as_ptr(), value, size))
+}
+pub unsafe extern "C" fn removexattr(path: *const c_char, name: *const c_char, options: c_int) -> c_int {
+    let name = owned(name);
+    found(if options & NO_FOLLOW != 0 { libc::lremovexattr(path, name.as_ptr()) } else { libc::removexattr(path, name.as_ptr()) })
+}
+pub unsafe extern "C" fn listxattr(path: *const c_char, out: *mut c_char, size: usize, options: c_int) -> isize {
+    let ask = |b: *mut c_char, n| if options & NO_FOLLOW != 0 { libc::llistxattr(path, b, n) } else { libc::listxattr(path, b, n) };
+    let n = ask(std::ptr::null_mut(), 0);
+    if n <= 0 {
+        return n;
+    }
+    let mut all = vec![0u8; n as usize];
+    let n = ask(all.as_mut_ptr() as *mut c_char, all.len());
+    if n < 0 {
+        return n;
+    }
+    let mut names = Vec::new();
+    for name in all[..n as usize].split(|b| *b == 0).filter_map(|n| n.strip_prefix(OWNER)) {
+        names.extend_from_slice(name);
+        names.push(0);
+    }
+    if !out.is_null() {
+        if names.len() > size {
+            return errno::fail(libc::ERANGE) as isize;
+        }
+        std::ptr::copy_nonoverlapping(names.as_ptr(), out as *mut u8, names.len());
+    }
+    names.len() as isize
+}
+
+// ---- The chain of calls
+pub unsafe extern "C" fn backtrace(out: *mut usize, most: c_int) -> c_int {
+    let mut frame: *const usize;
+    std::arch::asm!("mov {}, rbp", out(reg) frame, options(nomem, nostack, preserves_flags));
+    let (mut n, low) = (0, frame as usize);
+    // A chain only leads up the stack.
+    while n < most && !frame.is_null() && frame as usize & 7 == 0 && (frame as usize).wrapping_sub(low) < 8 << 20 {
+        let (next, back) = (*frame, *frame.add(1));
+        if back == 0 {
+            break;
+        }
+        *out.add(n as usize) = back;
+        n += 1;
+        if next <= frame as usize {
+            break;
+        }
+        frame = next as *const usize;
+    }
+    n
+}
+pub unsafe extern "C" fn backtrace_symbols(chain: *const usize, count: c_int) -> *mut *mut c_char {
+    let lines: Vec<String> = (0..count.max(0) as usize).map(|i| format!("{i:<4}{:#018x}", *chain.add(i))).collect();
+    let table = lines.len() * 8;
+    let all = libc::malloc(table + lines.iter().map(|l| l.len() + 1).sum::<usize>() + 1) as *mut u8;
+    if all.is_null() {
+        return std::ptr::null_mut();
+    }
+    let mut at = all.add(table);
+    for (i, line) in lines.iter().enumerate() {
+        *(all as *mut *mut u8).add(i) = at;
+        std::ptr::copy_nonoverlapping(line.as_ptr(), at, line.len());
+        *at.add(line.len()) = 0;
+        at = at.add(line.len() + 1);
+    }
+    all as *mut *mut c_char
+}
+/// Another program cannot take over the errors of this one.
+pub extern "C" fn no_exception_ports() -> c_int {
+    5 // KERN_FAILURE
+}
+
+// ---- Numbers for names
+type Uuid = *mut u8;
+pub unsafe extern "C" fn uuid_generate(out: Uuid) {
+    libc::getrandom(out as *mut c_void, 16, 0);
+    *out.add(6) = *out.add(6) & 15 | 0x40;
+    *out.add(8) = *out.add(8) & 63 | 0x80;
+}
+unsafe fn unparse(id: *const u8, out: *mut c_char, upper: bool) {
+    let mut text = String::new();
+    for i in 0..16 {
+        if matches!(i, 4 | 6 | 8 | 10) {
+            text.push('-');
+        }
+        text += &format!("{:02x}", *id.add(i));
+    }
+    if upper {
+        text.make_ascii_uppercase();
+    }
+    std::ptr::copy_nonoverlapping(text.as_ptr(), out as *mut u8, 36);
+    *out.add(36) = 0;
+}
+pub unsafe extern "C" fn uuid_unparse(id: *const u8, out: *mut c_char) {
+    unparse(id, out, true)
+}
+pub unsafe extern "C" fn uuid_unparse_lower(id: *const u8, out: *mut c_char) {
+    unparse(id, out, false)
+}
+pub unsafe extern "C" fn uuid_parse(text: *const c_char, out: Uuid) -> c_int {
+    let text = CStr::from_ptr(text).to_bytes();
+    let digits: Vec<u8> = text.iter().filter_map(|c| (*c as char).to_digit(16)).map(|d| d as u8).collect();
+    if text.len() != 36 || digits.len() != 32 || [8, 13, 18, 23].iter().any(|i| text[*i] != b'-') {
+        return -1;
+    }
+    for i in 0..16 {
+        *out.add(i) = digits[i * 2] << 4 | digits[i * 2 + 1];
+    }
+    0
+}
+pub unsafe extern "C" fn uuid_copy(to: Uuid, from: *const u8) {
+    std::ptr::copy(from, to, 16)
+}
+pub unsafe extern "C" fn uuid_clear(id: Uuid) {
+    std::ptr::write_bytes(id, 0, 16)
+}
+pub unsafe extern "C" fn uuid_compare(a: *const u8, b: *const u8) -> c_int {
+    libc::memcmp(a as *const c_void, b as *const c_void, 16)
+}
+pub unsafe extern "C" fn uuid_is_null(id: *const u8) -> c_int {
+    (0..16).all(|i| *id.add(i) == 0) as c_int
+}
+
+// ---- Older functions
+pub unsafe extern "C" fn atomic_and(mask: u32, at: *const AtomicU32) -> u32 {
+    (*at).fetch_and(mask, SeqCst) & mask
+}
+pub unsafe extern "C" fn atomic_or(mask: u32, at: *const AtomicU32) -> u32 {
+    (*at).fetch_or(mask, SeqCst) | mask
+}
+pub extern "C" fn barrier() {
+    fence(SeqCst)
+}
+pub unsafe extern "C" fn srandomdev() {
+    let mut seed = 0u32;
+    libc::getrandom(&raw mut seed as *mut c_void, 4, 0);
+    srandom(seed)
+}
+pub unsafe extern "C" fn vm_map(task: u32, address: *mut usize, size: usize, _mask: usize, flags: c_int, object: u32) -> c_int {
+    if object != 0 { 5 } else { super::mach::vm_allocate(task, address, size, flags) }
+}
+extern "C" {
+    fn srandom(seed: u32);
+    fn wcstod(text: *const i32, end: *mut *mut i32) -> f64;
+    fn wcstol(text: *const i32, end: *mut *mut i32, base: c_int) -> c_long;
+    fn wcstoul(text: *const i32, end: *mut *mut i32, base: c_int) -> c_ulong;
+}
+pub unsafe extern "C" fn wcstod_l(text: *const i32, end: *mut *mut i32, _: usize) -> f64 {
+    wcstod(text, end)
+}
+pub unsafe extern "C" fn wcstol_l(text: *const i32, end: *mut *mut i32, base: c_int, _: usize) -> c_long {
+    wcstol(text, end, base)
+}
+pub unsafe extern "C" fn wcstoul_l(text: *const i32, end: *mut *mut i32, base: c_int, _: usize) -> c_ulong {
+    wcstoul(text, end, base)
+}
+/// Product of two complex numbers.
+pub extern "C" fn mulsc3(a: f32, b: f32, c: f32, d: f32) -> Pair32 {
+    Pair32(a * c - b * d, a * d + b * c)
+}
+/// Numbers are little-endian, text is ASCII.
+pub static NDR_RECORD: [u8; 8] = [0, 0, 0, 0, 1, 0, 0, 0];

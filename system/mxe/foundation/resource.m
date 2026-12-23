@@ -19,3 +19,10 @@ Boolean CFURLStartAccessingSecurityScopedResource(CFURLRef u) { return true; } v
 // An enumerator is a list of the addresses and the number of the next one.
 CFTypeRef CFURLEnumeratorCreateForMountedVolumes(CFAllocatorRef a, CFOptionFlags o, CFArrayRef k) { CFTypeRef v = (CFTypeRef)[[(id)objc_getClass("NSFileManager") defaultManager] mountedVolumeURLsIncludingResourceValuesForKeys:(id)k options:0]; int zero = 0; CFNumberRef n = CFNumberCreate(a, kCFNumberIntType, &zero); CFMutableArrayRef m = CFArrayCreateMutable(a, 2, &kCFTypeArrayCallBacks); CFArrayAppendValue(m, v); CFArrayAppendValue(m, n); CFRelease(n); return m; }
 CFIndex CFURLEnumeratorGetNextURL(CFTypeRef e, CFURLRef *u, CFErrorRef *x) { CFMutableArrayRef m = (CFMutableArrayRef)e; CFArrayRef v = CFArrayGetValueAtIndex(m, 0); int i = 0; CFNumberGetValue(CFArrayGetValueAtIndex(m, 1), kCFNumberIntType, &i); if (i >= CFArrayGetCount(v)) return 2; if (u) *u = CFArrayGetValueAtIndex(v, i); i++; CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &i); CFArraySetValueAtIndex(m, 1, n); CFRelease(n); return 1; }
+
+// `LANG` holds the language of the desktop, like "de_DE.UTF-8".
+__attribute__((visibility("hidden"))) CFPropertyListRef _MXECopySystemPreference(CFStringRef key) {
+  bool all = CFEqual(key, CFSTR("AppleLanguages")); if (!all && !CFEqual(key, CFSTR("AppleLocale"))) return NULL; const char *l = getenv("LANG"); size_t n = l ? strcspn(l, ".@") : 0; if (n < 2 || n > 16 || !strncmp(l, "POSIX", 5)) { l = "en_US"; n = 5; }
+  CFMutableStringRef s = CFStringCreateMutable(NULL, 0); for (size_t i = 0; i < n; i++) { UniChar c = all && l[i] == '_' ? '-' : (UniChar)l[i]; CFStringAppendCharacters(s, &c, 1); } if (!all) return s;
+  const void *v[] = {s, CFSTR("en")}; CFArrayRef a = CFArrayCreate(NULL, v, l[0] == 'e' && l[1] == 'n' ? 1 : 2, &kCFTypeArrayCallBacks); CFRelease(s); return a;
+}

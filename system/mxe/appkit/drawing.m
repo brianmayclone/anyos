@@ -31,6 +31,8 @@ LOOKS(X)
 #undef X
 #define PLAIN(n, r, g, b, a) + (NSColor *)n { static NSColor *c; static dispatch_once_t o; dispatch_once(&o, ^{ c = [made(r, g, b, a) retain]; }); return c; }
 PLAIN(blackColor, 0, 0, 0, 1) PLAIN(whiteColor, 1, 1, 1, 1) PLAIN(grayColor, .5, .5, .5, 1) PLAIN(darkGrayColor, 1 / 3., 1 / 3., 1 / 3., 1) PLAIN(lightGrayColor, 2 / 3., 2 / 3., 2 / 3., 1) PLAIN(redColor, 1, 0, 0, 1) PLAIN(greenColor, 0, 1, 0, 1) PLAIN(blueColor, 0, 0, 1, 1) PLAIN(cyanColor, 0, 1, 1, 1) PLAIN(yellowColor, 1, 1, 0, 1) PLAIN(magentaColor, 1, 0, 1, 1) PLAIN(orangeColor, 1, .5, 0, 1) PLAIN(purpleColor, .5, 0, .5, 1) PLAIN(brownColor, .6, .4, .2, 1) PLAIN(clearColor, 0, 0, 0, 0)
+// Colours of the desktop are looked up by their name, the others have components.
+- (NSInteger)type { return _system ? 2 : 0; } - (NSString *)catalogNameComponent { return _system ? @"System" : nil; } - (NSString *)colorNameComponent { return _system ? [NSString stringWithUTF8String:table[_system].name] : nil; } - (NSString *)localizedColorNameComponent { return [self colorNameComponent]; } - (NSString *)localizedCatalogNameComponent { return [self catalogNameComponent]; }
 + (NSColor *)colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a { return made(r, g, b, a); }
 + (NSColor *)colorWithCalibratedRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a { return made(r, g, b, a); }
 + (NSColor *)colorWithDeviceRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a { return made(r, g, b, a); }

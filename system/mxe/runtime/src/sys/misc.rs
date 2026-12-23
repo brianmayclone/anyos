@@ -79,9 +79,43 @@ pub unsafe extern "C" fn msync(at: *mut c_void, len: usize, flags: c_int) -> c_i
 pub unsafe extern "C" fn malloc_size(p: *mut c_void) -> usize {
     if p.is_null() { 0 } else { libc::malloc_usable_size(p) }
 }
+/// Programs call these functions through the zone, too (SQLite does).
+#[repr(C)]
+struct Zone {
+    reserved: [usize; 2],
+    size: unsafe extern "C" fn(usize, *mut c_void) -> usize,
+    malloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
+    calloc: unsafe extern "C" fn(usize, usize, usize) -> *mut c_void,
+    valloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
+    free: unsafe extern "C" fn(usize, *mut c_void),
+    realloc: unsafe extern "C" fn(usize, *mut c_void, usize) -> *mut c_void,
+    destroy: unsafe extern "C" fn(usize),
+    name: &'static std::ffi::CStr,
+    batch: [usize; 2],
+    introspect: &'static [usize; 24],
+    version: usize,
+    memalign: unsafe extern "C" fn(usize, usize, usize) -> *mut c_void,
+    free_sized: unsafe extern "C" fn(usize, *mut c_void, usize),
+    rest: [usize; 8],
+}
+unsafe extern "C" fn zone_size(_zone: usize, p: *mut c_void) -> usize {
+    malloc_size(p)
+}
+unsafe extern "C" fn zone_valloc(zone: usize, size: usize) -> *mut c_void {
+    zone_memalign(zone, 4096, size)
+}
+unsafe extern "C" fn zone_destroy(_zone: usize) {}
+unsafe extern "C" fn zone_free_sized(_zone: usize, p: *mut c_void, _size: usize) {
+    libc::free(p)
+}
+static ZONE: Zone = Zone {
+    reserved: [0; 2], size: zone_size, malloc: zone_malloc, calloc: zone_calloc, valloc: zone_valloc, free: zone_free, realloc: zone_realloc,
+    destroy: zone_destroy, name: c"DefaultMallocZone", batch: [0; 2], introspect: &[0; 24], version: 6, memalign: zone_memalign,
+    free_sized: zone_free_sized, rest: [0; 8],
+};
+/// All zones are the one of the C library.
 pub extern "C" fn malloc_default_zone() -> usize {
-    static ZONE: [usize; 32] = [0; 32];
-    ZONE.as_ptr() as usize
+    &ZONE as *const Zone as usize
 }
 pub unsafe extern "C" fn zone_malloc(_zone: usize, size: usize) -> *mut c_void {
     libc::malloc(size)

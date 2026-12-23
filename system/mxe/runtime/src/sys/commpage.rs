@@ -39,17 +39,25 @@ pub unsafe fn map(stack: usize) {
         -1,
         0,
     );
-    if page as usize != PAGE {
+    // anyOS keeps the range of the first stack for itself. All of it is there
+    // from the beginning, so the page can be used as it is. The kernel tells
+    // whether it can be written.
+    let own = page == libc::MAP_FAILED
+        && stack > PAGE + 2 * SIZE
+        && libc::syscall(libc::SYS_clock_gettime, libc::CLOCK_MONOTONIC, PAGE) == 0;
+    if page as usize != PAGE && !own {
         if page != libc::MAP_FAILED {
             libc::munmap(page, SIZE);
         }
         crate::debug!("no page for the description of the processor");
         return;
     }
+    let page = PAGE as *mut c_void;
     let count = libc::sysconf(libc::_SC_NPROCESSORS_ONLN).max(1) as usize;
     let memory = libc::sysconf(libc::_SC_PHYS_PAGES).max(0) as u64 * SIZE as u64;
     let c = capabilities(count);
     let p = page as *mut u8;
+    std::ptr::write_bytes(p, 0, SIZE);
     std::ptr::copy_nonoverlapping(c"commpage 64-bit".as_ptr() as *const u8, p, 16);
     put(p, 0x10, c);
     put(p, 0x1e, VERSION);

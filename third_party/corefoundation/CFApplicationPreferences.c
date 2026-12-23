@@ -46,13 +46,16 @@ CF_PRIVATE _CFApplicationPreferences *_CFStandardApplicationPreferences(CFString
 
 // Right now, nothing is getting destroyed pretty much ever.  We probably don't want this to be the case, but it's very tricky - domains live in the cache as well as a given application's preferences, and since they're not CFTypes, there's no reference count.  Also, it's not clear we ever want domains destroyed.  When they're synchronized, they clear their internal state (to force reading from the disk again), so they're not very big.... REW, 12/17/98
 
+// The language of the system, for a user who has set none for macOS programs.
+CF_PRIVATE CFPropertyListRef _MXECopySystemPreference(CFStringRef key);
 CFPropertyListRef CFPreferencesCopyAppValue(CFStringRef key, CFStringRef appName) {
     _CFApplicationPreferences *standardPrefs;
     CFAssert1(appName != NULL, __kCFLogAssertion, "%s(): Cannot access application preferences with a NULL application name", __PRETTY_FUNCTION__);
     CFAssert1(key != NULL, __kCFLogAssertion, "%s(): Cannot access preferences with a NULL key", __PRETTY_FUNCTION__);
     
     standardPrefs = _CFStandardApplicationPreferences(appName);
-    return standardPrefs ? _CFApplicationPreferencesCreateValueForKey2(standardPrefs, key) : NULL;
+    CFPropertyListRef value = standardPrefs ? _CFApplicationPreferencesCreateValueForKey2(standardPrefs, key) : NULL;
+    return value ? value : _MXECopySystemPreference(key);
 }
 
 CF_EXPORT Boolean CFPreferencesAppBooleanValue(CFStringRef key, CFStringRef appName, Boolean *keyExistsAndHasValidFormat) {

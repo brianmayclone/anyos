@@ -264,7 +264,7 @@ class Builder:
         core = self.link(f"{FRAMEWORKS}/CoreFoundation.framework/Versions/A/CoreFoundation", foundation, "-ObjC",
                          "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
         graphics = self.link(f"{FRAMEWORKS}/CoreGraphics.framework/Versions/A/CoreGraphics", graphics, core, "-syslibroot", self.root, objc, icu, cxx, system)
-        imageio = self.link(f"{FRAMEWORKS}/ImageIO.framework/Versions/A/ImageIO", imageio, graphics, core, "-syslibroot", self.root, objc, icu, cxx, system)
+        imageio = self.link(f"{FRAMEWORKS}/ImageIO.framework/Versions/A/ImageIO", imageio, zlib, graphics, core, "-syslibroot", self.root, objc, icu, cxx, system)
         kit = self.link(f"{FRAMEWORKS}/Foundation.framework/Versions/C/Foundation", kit, "-ObjC", "-reexport_library", core,
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
         lower = [graphics, kit, core, "-syslibroot", self.root, objc, dispatch, icu, cxx, system]

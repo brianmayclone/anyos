@@ -62,7 +62,7 @@ void CFMachPortInvalidate(CFMachPortRef p) {
 static mach_port_t source_port(void *info) { return ((CFMachPortRef)info)->port; }
 static void *source_perform(void *message, CFIndex size, CFAllocatorRef allocator, void *info) { CFMachPortRef p = info; if (p->valid && p->callout) { CFRetain(p); p->callout(p, message, size, p->context.info); CFRelease(p); } return NULL; }
 CFRunLoopSourceRef CFMachPortCreateRunLoopSource(CFAllocatorRef allocator, CFMachPortRef p, CFIndex order) {
-  if (!p->valid) return NULL;
+  if (!p || !p->valid) return NULL;
   pthread_mutex_lock(&p->lock);
   if (p->source && !CFRunLoopSourceIsValid(p->source)) { CFRelease(p->source); p->source = NULL; }
   if (!p->source) { CFRunLoopSourceContext1 c = {1, p, NULL, NULL, NULL, NULL, NULL, source_port, source_perform}; p->source = CFRunLoopSourceCreate(allocator, order, (CFRunLoopSourceContext *)&c); }

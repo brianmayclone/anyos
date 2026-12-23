@@ -64,6 +64,7 @@ typedef NS_ENUM(NSInteger, NSApplicationActivationPolicy) { NSApplicationActivat
 typedef NSInteger NSModalResponse;
 enum { NSTerminateCancel, NSTerminateNow, NSTerminateLater };
 enum { NSModalResponseStop = -1000, NSModalResponseAbort = -1001, NSModalResponseContinue = -1002, NSModalResponseOK = 1, NSModalResponseCancel = 0 };
+typedef struct _NSModalSession *NSModalSession;
 @interface NSApplication : NSResponder
 @property (class, readonly, strong) NSApplication *sharedApplication;
 @property (assign, nullable) id<NSApplicationDelegate> delegate;
@@ -78,6 +79,7 @@ enum { NSModalResponseStop = -1000, NSModalResponseAbort = -1001, NSModalRespons
 - (nullable NSEvent *)nextEventMatchingMask:(NSEventMask)m untilDate:(nullable NSDate *)d inMode:(NSRunLoopMode)mode dequeue:(BOOL)y;
 - (void)sendEvent:(NSEvent *)e; - (void)postEvent:(NSEvent *)e atStart:(BOOL)y;
 - (BOOL)sendAction:(SEL)a to:(nullable id)t from:(nullable id)s; - (nullable id)targetForAction:(SEL)a;
+- (NSModalSession)beginModalSessionForWindow:(NSWindow *)w; - (NSModalResponse)runModalSession:(NSModalSession)m; - (void)endModalSession:(NSModalSession)m;
 - (NSModalResponse)runModalForWindow:(NSWindow *)w; - (void)stopModalWithCode:(NSModalResponse)c; - (void)stopModal; - (void)abortModal;
 - (nullable NSWindow *)windowWithWindowNumber:(NSInteger)n; - (void)updateWindows;
 - (void)hide:(nullable id)s; - (void)unhide:(nullable id)s; - (void)orderFrontStandardAboutPanel:(nullable id)s;

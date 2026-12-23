@@ -1,0 +1,14 @@
+// Sound devices. None is offered yet, so programs start without sound.
+#import <Foundation/Foundation.h>
+#include <mach/mach_time.h>
+typedef struct { UInt32 selector, scope, element; } Address; enum { UNKNOWN = 'who?', NO_OBJECT = '!obj' };
+static OSStatus list(UInt32 o, const Address *a, UInt32 *size) { if (!a) return -50; if (o != 1) return NO_OBJECT; switch (a->selector) { case 'dev#': case 'plg#': case 'box#': case 'grup': case 'dOut': case 'dIn ': case 'sOut': *size = 0; return 0; } return UNKNOWN; }
+Boolean AudioObjectHasProperty(UInt32 o, const Address *a) { UInt32 n; return list(o, a, &n) == 0; } OSStatus AudioObjectIsPropertySettable(UInt32 o, const Address *a, Boolean *y) { if (y) *y = false; return 0; }
+OSStatus AudioObjectGetPropertyDataSize(UInt32 o, const Address *a, UInt32 q, const void *k, UInt32 *size) { UInt32 n = 0; OSStatus r = list(o, a, &n); if (!r && size) *size = a->selector == 'dOut' || a->selector == 'dIn ' || a->selector == 'sOut' ? 4 : 0; return r; }
+// The default device is number 0: there is none.
+OSStatus AudioObjectGetPropertyData(UInt32 o, const Address *a, UInt32 q, const void *k, UInt32 *size, void *out) { UInt32 n = 0; OSStatus r = list(o, a, &n); if (r) return r; if ((a->selector == 'dOut' || a->selector == 'dIn ' || a->selector == 'sOut') && size && *size >= 4) { memset(out, 0, 4); *size = 4; } else if (size) *size = 0; return 0; }
+OSStatus AudioObjectSetPropertyData(UInt32 o, const Address *a, UInt32 q, const void *k, UInt32 size, const void *in) { return o == 1 ? UNKNOWN : NO_OBJECT; }
+OSStatus AudioObjectAddPropertyListener(UInt32 o, const Address *a, void *f, void *x) { return 0; } OSStatus AudioObjectRemovePropertyListener(UInt32 o, const Address *a, void *f, void *x) { return 0; } OSStatus AudioObjectAddPropertyListenerBlock(UInt32 o, const Address *a, id q, id b) { return 0; } OSStatus AudioObjectRemovePropertyListenerBlock(UInt32 o, const Address *a, id q, id b) { return 0; }
+OSStatus AudioDeviceCreateIOProcID(UInt32 d, void *f, void *x, void **out) { if (out) *out = NULL; return NO_OBJECT; } OSStatus AudioDeviceDestroyIOProcID(UInt32 d, void *p) { return NO_OBJECT; } OSStatus AudioDeviceStart(UInt32 d, void *p) { return NO_OBJECT; } OSStatus AudioDeviceStop(UInt32 d, void *p) { return NO_OBJECT; }
+static uint64_t scaled(uint64_t v, bool back) { static mach_timebase_info_data_t t; if (!t.denom) mach_timebase_info(&t); return back ? (uint64_t)((__uint128_t)v * t.denom / t.numer) : (uint64_t)((__uint128_t)v * t.numer / t.denom); }
+UInt64 AudioGetCurrentHostTime(void) { return mach_absolute_time(); } UInt64 AudioConvertHostTimeToNanos(UInt64 t) { return scaled(t, false); } UInt64 AudioConvertNanosToHostTime(UInt64 t) { return scaled(t, true); } double AudioGetHostClockFrequency(void) { return scaled(1000000000, true); }

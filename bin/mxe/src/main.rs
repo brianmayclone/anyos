@@ -30,6 +30,19 @@ fn variable(name: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.into())
 }
 
+/// The usual country of a language, as macOS programs expect both.
+fn locale(language: &str) -> String {
+    if language.contains('_') {
+        return language.into();
+    }
+    let country = match language {
+        "" | "en" => return "en_US".into(),
+        "cs" => "CZ", "da" => "DK", "el" => "GR", "ja" => "JP", "ko" => "KR", "sv" => "SE", "uk" => "UA", "zh" => "CN",
+        _ => return format!("{}_{}", language, language.to_uppercase()),
+    };
+    format!("{}_{}", language, country)
+}
+
 /// The environment that a macOS shell would give to a program.
 fn environment() -> Vec<String> {
     let mut name = [0u8; 64];
@@ -48,7 +61,9 @@ fn environment() -> Vec<String> {
         "SHELL=/bin/sh".into(),
         "PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".into(),
         "TMPDIR=/tmp/".into(),
-        "LANG=en_US.UTF-8".into(),
+        // Without OpenGL and Metal, Qt has to draw with the processor.
+        "QT_QUICK_BACKEND=software".into(),
+        format!("LANG={}.UTF-8", locale(anyos_std::i18n::lang())),
     ]);
     list.push(format!("TERM={}", variable("TERM").unwrap_or_else(|| "xterm-256color".into())));
     for name in ["MXE_DEBUG", "MXE_ROOT", "NO_COLOR"] {

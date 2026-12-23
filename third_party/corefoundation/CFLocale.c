@@ -717,7 +717,9 @@ static CFLocaleRef _CFLocaleCopyCurrentGuts(CFStringRef name, Boolean useCache, 
     __CFLocaleSetType(locale, __kCFLocaleUser);
     
     if (!ident) {
-        ident = (CFStringRef)CFRetain(FALLBACK_LOCALE_NAME);
+        extern CFPropertyListRef _MXECopySystemPreference(CFStringRef key);
+        ident = (CFStringRef)_MXECopySystemPreference(CFSTR("AppleLocale"));
+        if (!ident) ident = (CFStringRef)CFRetain(FALLBACK_LOCALE_NAME);
 
         // <rdar://problem/51409572> CFLocaleCopyCurrent() failed to look up current locale -- gpsd daemon is not localized, does not interact directly with users
         // This log was added to try to catch scenarios in which apps fail to look up the current locale thanks to sandboxing issues or CFPreferences issues. It turns out that in its current formulation, this log has a high false positive rate and is very confusing.

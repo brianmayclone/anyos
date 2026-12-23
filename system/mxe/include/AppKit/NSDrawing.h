@@ -12,6 +12,7 @@ typedef NSString *NSColorSpaceName;
 APPKIT_EXTERN NSColorSpaceName const NSCalibratedRGBColorSpace, NSDeviceRGBColorSpace, NSCalibratedWhiteColorSpace, NSDeviceWhiteColorSpace, NSPatternColorSpace, NSNamedColorSpace;
 
 @interface NSColor : NSObject <NSCopying, NSSecureCoding>
+@property (readonly) NSInteger type;
 + (NSColor *)colorWithSRGBRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a;
 + (NSColor *)colorWithCalibratedRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a;
 + (NSColor *)colorWithDeviceRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a;

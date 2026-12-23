@@ -24,7 +24,7 @@ direct! {
     iswlower iswlower_l iswprint iswprint_l iswpunct iswpunct_l iswspace iswspace_l iswupper
     iswupper_l iswxdigit_l isxdigit isxdigit_l j0 j1 jn jrand48 l64a labs lchown lcong48 ldexp
     ldexpf ldexpl lfind lgamma lgamma_r lgammaf link listen llabs llrint llrintf llround llroundf
-    localtime localtime_r lockf log log10 log10f log10l log1p log1pf log2 log2f logb logbf logf
+    localtime localtime_r lockf log log10 log10f log10l log1p log1pf log2 log2f log2l logb logbf logf
     logl longjmp lrand48 lrint lrintf lround lroundf lsearch lseek mblen mbrlen mbrtowc mbsinit
     mbsnrtowcs mbsrtowcs mbstowcs mbtowc memccpy memchr memmem mkdir mkdtemp mkfifo mkostemp
     mkstemp mkstemps mktemp mktime mlock modf modff modfl mprotect mrand48 munlock munmap nan nanf

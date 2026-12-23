@@ -83,7 +83,8 @@ static CGAffineTransform between(CALayer *a, CALayer *b) { return a == b ? CGAff
 - (void)removeAnimationForKey:(NSString *)k { } - (void)removeAllAnimations { } - (NSArray *)animationKeys { return nil; } - (id)animationForKey:(NSString *)k { return nil; } - (id)actionForKey:(NSString *)k { return nil; } - (id)presentationLayer { return self; } - (id)modelLayer { return self; }
 
 // Contents
-- (void)setNeedsDisplay { _dirty = YES; [self _changed]; } - (void)setNeedsDisplayInRect:(CGRect)r { [self setNeedsDisplay]; } - (BOOL)needsDisplay { return _dirty; } - (void)displayIfNeeded { if (_dirty) [self display]; }
+// Subclasses may call either one from the other.
+- (void)setNeedsDisplay { _dirty = YES; [self _changed]; } - (void)setNeedsDisplayInRect:(CGRect)r { _dirty = YES; [self _changed]; } - (BOOL)needsDisplay { return _dirty; } - (void)displayIfNeeded { if (_dirty) [self display]; }
 - (void)setNeedsLayout { _unplaced = YES; [self _changed]; } - (BOOL)needsLayout { return _unplaced; } - (void)layoutIfNeeded { if (_unplaced) { _unplaced = NO; [self layoutSublayers]; } for (CALayer *l in [self sublayers]) [l layoutIfNeeded]; }
 - (void)layoutSublayers { id d = [self delegate]; if ([d respondsToSelector:@selector(layoutSublayersOfLayer:)]) [d layoutSublayersOfLayer:self]; }
 - (void)drawInContext:(CGContextRef)c { id d = [self delegate]; if ([d respondsToSelector:@selector(drawLayer:inContext:)]) [d drawLayer:self inContext:c]; }

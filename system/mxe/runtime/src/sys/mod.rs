@@ -5,6 +5,7 @@ pub mod commpage;
 pub mod catalog;
 pub mod digest;
 pub mod errno;
+pub mod extra;
 pub mod fs;
 pub mod image;
 pub mod kqueue;

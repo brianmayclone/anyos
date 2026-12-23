@@ -25,6 +25,7 @@ fn required(nr: u64, a1: u64, a2: u64, a3: u64) -> Option<CapSet> {
         }
         133 if a2 & 0o170000 == 0o010000 => CAP_FILESYSTEM, // named pipe
         319 => CAP_SHM, // memory without a name, for windows
+        29..=31 | 64..=67 => CAP_SHM, // memory and semaphores by number, limited to the user
         22 | 53 | 293 => CAP_PIPE,
         41 if a1 == 1 => CAP_PIPE,
         41 if matches!(a1, 2 | 10) => CAP_NETWORK,

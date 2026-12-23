@@ -126,9 +126,9 @@ fn own(t: &mut Table) {
         "CC_SHA512_Final" => digest::finish::<digest::Sha512>, "CC_SHA512" => digest::whole::<digest::Sha512>,
         "CCHmac" => digest::hmac,
         "getifaddrs" => net::getifaddrs, "freeifaddrs" => net::freeifaddrs, "getmntinfo" => fs::getmntinfo,
-        "removexattr" => fs::removexattr, "lchmod" => fs::lchmod, "quotactl" => misc::unsupported,
+        "removexattr" => extra::removexattr, "lchmod" => fs::lchmod, "quotactl" => misc::unsupported,
         "__swbuf" => misc::swbuf, "__darwin_check_fd_set_overflow" => misc::fd_set_fits,
-        "getxattr" => fs::getxattr, "listxattr" => fs::listxattr,
+        "getxattr" => extra::getxattr, "listxattr" => extra::listxattr,
 
         "mxe_catalog_picture" => catalog::mxe_catalog_picture,
         "mxe_picture_size" => picture::mxe_picture_size, "mxe_picture_decode" => picture::mxe_picture_decode,
@@ -333,6 +333,16 @@ fn own(t: &mut Table) {
         "strncasecmp_l" => image::strncasecmp_l, "nl_langinfo" => image::langinfo, "strcasecmp_l" => image::strcasecmp_l,
         "qos_class_main" => image::default_qos, "qos_class_self" => image::default_qos,
         "pthread_is_threaded_np" => image::one, "pthread_main_thread_np" => pthread::main_thread,
+        "setxattr" => extra::setxattr, "fsetxattr" => extra::fsetxattr, "fgetxattr" => extra::fgetxattr,
+        "backtrace" => extra::backtrace, "backtrace_symbols" => extra::backtrace_symbols, "host_get_exception_ports" => extra::no_exception_ports, "host_set_exception_ports" => extra::no_exception_ports, "host_swap_exception_ports" => extra::no_exception_ports, "task_get_exception_ports" => extra::no_exception_ports, "task_set_exception_ports" => extra::no_exception_ports, "task_swap_exception_ports" => extra::no_exception_ports, "thread_get_exception_ports" => extra::no_exception_ports, "thread_set_exception_ports" => extra::no_exception_ports, "thread_swap_exception_ports" => extra::no_exception_ports,
+        "uuid_generate" => extra::uuid_generate, "uuid_generate_random" => extra::uuid_generate, "uuid_unparse" => extra::uuid_unparse,
+        "uuid_unparse_upper" => extra::uuid_unparse, "uuid_unparse_lower" => extra::uuid_unparse_lower, "uuid_parse" => extra::uuid_parse,
+        "uuid_copy" => extra::uuid_copy, "uuid_clear" => extra::uuid_clear, "uuid_compare" => extra::uuid_compare, "uuid_is_null" => extra::uuid_is_null,
+        "OSAtomicAnd32" => extra::atomic_and, "OSAtomicAnd32Barrier" => extra::atomic_and, "OSAtomicOr32" => extra::atomic_or, "OSAtomicOr32Barrier" => extra::atomic_or,
+        "OSMemoryBarrier" => extra::barrier, "srandomdev" => extra::srandomdev, "vm_map" => extra::vm_map, "fsctl" => misc::unsupported,
+        "wcstod_l" => extra::wcstod_l, "wcstol_l" => extra::wcstol_l, "wcstoul_l" => extra::wcstoul_l, "__mulsc3" => extra::mulsc3,
+        "malloc_create_zone" => misc::malloc_default_zone, "malloc_set_zone_name" => share::nothing, "malloc_destroy_zone" => share::nothing,
+        "task_threads" => share::no_remap, "task_suspend" => share::no_remap, "task_resume" => share::no_remap, "pid_for_task" => share::no_remap,
         "semget" => libc::semget, "semop" => libc::semop, "semctl" => share::semctl, "shmget" => libc::shmget,
         "shmat" => libc::shmat, "shmdt" => libc::shmdt, "shmctl" => share::shmctl, "shm_open" => share::shm_open,
         "ftok" => share::ftok, "waitid" => share::waitid, "proc_name" => share::proc_name,
@@ -367,7 +377,7 @@ fn own(t: &mut Table) {
         "bootstrap_port" => port::BOOTSTRAP,
         "mach_task_self_" => mach::TASK_SELF, "vm_page_size" => mach::PAGE_SIZE,
         "vm_page_mask" => mach::PAGE_MASK, "vm_page_shift" => mach::PAGE_SHIFT,
-        "environ" => musl::environ, "_res" => share::RESOLVER, "optarg" => musl::optarg, "optind" => musl::optind,
+        "environ" => musl::environ, "_res" => share::RESOLVER, "NDR_record" => extra::NDR_RECORD, "optarg" => musl::optarg, "optind" => musl::optind,
         "opterr" => musl::opterr, "optopt" => musl::optopt, "signgam" => musl::signgam,
         "timezone" => musl::timezone, "daylight" => musl::daylight, "tzname" => musl::tzname,
     }
@@ -386,7 +396,7 @@ extern "C" {
 pub fn part_of_system(name: &str) -> Option<&'static str> {
     const PARTS: [(&str, &[&str]); 3] = [
         ("/usr/lib/system/libunwind.dylib", &["__Unwind_", "_unw_", "___register_frame", "___deregister_frame"]),
-        ("/usr/lib/system/libsystem_blocks.dylib", &["__Block_", "__NSConcrete", "_Block_size"]),
+        ("/usr/lib/system/libsystem_blocks.dylib", &["__Block_", "__NSConcrete", "_Block_size", "_atexit_b"]),
         ("/usr/lib/system/libdispatch.dylib", &["_dispatch_", "__dispatch_", "_os_retain", "_os_release", "_os_log", "__os_log",
             "_os_activity", "__os_activity", "_os_signpost", "__os_signpost", "_OBJC_CLASS_$_OS_", "_OBJC_METACLASS_$_OS_"]),
     ];

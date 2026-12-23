@@ -59,6 +59,7 @@ typedef NS_OPTIONS(NSUInteger, NSTrackingAreaOptions) { NSTrackingMouseEnteredAn
 @property (readonly, assign, nullable) id owner;
 - (void)display;
 @end
+typedef struct _NSModalSession *NSModalSession;
 @interface NSApplication (NSServices)
 @property (readonly, strong) NSDockTile *dockTile;
 @property (strong, null_unspecified) NSImage *applicationIconImage;

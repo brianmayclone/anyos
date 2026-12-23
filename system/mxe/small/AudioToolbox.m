@@ -1,0 +1,4 @@
+#include "AudioUnit.m"
+OSStatus AUEventListenerCreate(void *f, void *x, void *l, void *m, Float32 i, Float32 g, void **out) { if (out) *out = NULL; return NO_PART; } OSStatus AUEventListenerAddEventType(void *l, void *o, const void *e) { return NO_PART; } OSStatus AUListenerDispose(void *l) { return 0; } OSStatus AUParameterListenerNotify(void *l, void *o, const void *p) { return 0; }
+// Changing between formats of sound is not built yet.
+OSStatus AudioConverterNew(const void *a, const void *b, void **out) { if (out) *out = NULL; return 'fmt?'; } OSStatus AudioConverterDispose(void *c) { return -50; } OSStatus AudioConverterReset(void *c) { return -50; } OSStatus AudioConverterSetProperty(void *c, UInt32 p, UInt32 n, const void *v) { return -50; } OSStatus AudioConverterGetProperty(void *c, UInt32 p, UInt32 *n, void *v) { return -50; } OSStatus AudioConverterFillComplexBuffer(void *c, void *f, void *x, UInt32 *n, void *l, void *d) { return -50; }

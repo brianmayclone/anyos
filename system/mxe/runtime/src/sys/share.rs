@@ -15,15 +15,15 @@ pub unsafe extern "C" fn semctl(id: c_int, index: c_int, command: c_int, argumen
         9 => 17,
         _ => return errno::fail(libc::EINVAL), // IPC_STAT has another layout
     };
-    errno::returned(libc::semctl(id, index, native, argument))
+    libc::semctl(id, index, native, argument)
 }
 pub unsafe extern "C" fn shmctl(id: c_int, command: c_int, data: *mut u8) -> c_int {
     match command {
-        0 => errno::returned(libc::shmctl(id, 0, std::ptr::null_mut())),
+        0 => libc::shmctl(id, 0, std::ptr::null_mut()),
         2 => {
             let mut s: libc::shmid_ds = std::mem::zeroed();
             if libc::shmctl(id, 2, &mut s) != 0 {
-                return errno::fail(*libc::__errno_location());
+                return -1;
             }
             // struct ipc_perm takes 24 bytes there.
             std::ptr::write_bytes(data, 0, 72);
@@ -125,7 +125,7 @@ pub unsafe extern "C" fn no_resolver() -> c_int {
 pub static RESOLVER: [u64; 80] = [0; 80];
 
 #[repr(C)]
-pub struct Pair32(f32, f32);
+pub struct Pair32(pub f32, pub f32);
 pub extern "C" fn sincosf_stret(x: f32) -> Pair32 {
     let (s, c) = x.sin_cos();
     Pair32(s, c)
