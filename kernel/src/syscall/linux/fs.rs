@@ -602,10 +602,6 @@ pub(super) fn linux_fstat(fd: u32, stat_ptr: u64) -> u64 {
             FdKind::LinuxFramebuffer { .. } => linux_fb_stat(stat_ptr),
             FdKind::None => linux_err(EBADF),
         },
-        None if fd < 3 => {
-            write_linux_stat(stat_ptr, 0, 2, 2, 0, 0, 0, 0o666, 0);
-            0
-        }
         None => linux_err(EBADF),
     }
 }
@@ -729,10 +725,6 @@ fn linux_fstatx(fd: u32, statx_ptr: u64) -> u64 {
             FdKind::LinuxFramebuffer { .. } => linux_fb_statx(statx_ptr),
             FdKind::None => linux_err(EBADF),
         },
-        None if fd < 3 => {
-            write_linux_statx(statx_ptr, 0, 2, 2, 0, 0, 0, 0o666, 0);
-            0
-        }
         None => linux_err(EBADF),
     }
 }

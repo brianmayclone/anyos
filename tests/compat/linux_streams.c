@@ -61,6 +61,18 @@ static void thread(void) {
     nanosleep(&pause, NULL);
 }
 
+/* Git finds out that way whether its output is still open. */
+static void closed(void) {
+    struct stat st;
+    struct statx sx;
+    int copy = dup(0);
+    close(0);
+    check(fstat(0, &st) == -1 && errno == EBADF, "fstat of closed input");
+    check(statx(0, "", AT_EMPTY_PATH, STATX_TYPE, &sx) == -1 && errno == EBADF, "statx of closed input");
+    check(dup(copy) == 0, "dup takes the free place");
+    close(copy);
+}
+
 static void *input_waiter(void *arg) {
     char c;
     prctl(PR_SET_NAME, "input_waiter");
@@ -81,6 +93,7 @@ static int leave(void) {
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "leave")) return leave();
     int terminal = argc > 1 && !strcmp(argv[1], "tty");
+    closed();
     streams(terminal);
     thread();
     if (argc > 1 && !strcmp(argv[1], "child")) {
