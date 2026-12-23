@@ -334,16 +334,18 @@ impl WebPage {
                 if !rel.split_ascii_whitespace().any(|r| r.eq_ignore_ascii_case("stylesheet")) {
                     continue;
                 }
-                let link = (id, page_files::resolve(&base, dom.attr(id, "href").unwrap_or("")));
+                let href = dom.attr(id, "href").unwrap_or("");
+                let link = (id, page_files::resolve(&base, href));
                 if !self.links.contains(&link) {
-                    wanted.push(link);
+                    wanted.push((link, String::from(href)));
                 }
             }
         }
-        for (id, address) in wanted {
+        for ((id, address), href) in wanted {
             self.links.push((id, address.clone()));
             let loaded = self.add_style(&address, alloc::vec![id, usize::MAX], 0);
-            self.view.queue_stylesheet_event(id, &address, loaded);
+            // The page knows the link by what stands in it.
+            self.view.queue_stylesheet_event(id, &href, loaded);
         }
     }
 
@@ -817,6 +819,10 @@ impl WebPage {
         if self.paint || scroll != self.scroll || self.view.has_pending_tiles() {
             self.scroll = scroll;
             self.paint = self.view.render_viewport_at(scroll);
+        }
+        // A long page shows its start first, the rest follows.
+        if !self.busy && !self.paint && self.view.complete_deferred_layout() {
+            self.paint = true;
         }
     }
 
