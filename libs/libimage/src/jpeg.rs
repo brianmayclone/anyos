@@ -91,6 +91,10 @@ impl HuffTable {
                 if sym_idx >= symbols.len() || self.num_codes >= 256 {
                     return;
                 }
+                // Damaged tables can hold more codes than fit into the length.
+                if code as u32 >= 1u32 << length {
+                    return;
+                }
                 let sym = symbols[sym_idx];
                 self.codes[self.num_codes] = (code, length, sym);
                 self.num_codes += 1;
@@ -108,7 +112,7 @@ impl HuffTable {
                 }
 
                 sym_idx += 1;
-                code += 1;
+                code = code.wrapping_add(1);
             }
             code <<= 1;
         }
@@ -459,7 +463,7 @@ pub fn decode(data: &[u8], out: &mut [u32], scratch: &mut [u8]) -> i32 {
                 fail!(ERR_INVALID_DATA, "");
             }
             let ns = data[pos + 2] as usize;
-            if ns == 0 || ns > MAX_COMP {
+            if ns == 0 || ns > MAX_COMP || seg_len < 6 + 2 * ns {
                 fail!(ERR_INVALID_DATA, "");
             }
             for i in 0..ns {
@@ -538,6 +542,9 @@ pub fn decode(data: &[u8], out: &mut [u32], scratch: &mut [u8]) -> i32 {
                     frame.comp[i].h_samples = hv >> 4;
                     frame.comp[i].v_samples = hv & 0x0F;
                     frame.comp[i].qt_id = data[off + 2];
+                    if frame.comp[i].qt_id as usize >= MAX_QTABLES {
+                        fail!(ERR_INVALID_DATA, "quantization table");
+                    }
                     if frame.comp[i].h_samples == 0 || frame.comp[i].h_samples > 4
                         || frame.comp[i].v_samples == 0 || frame.comp[i].v_samples > 4
                     {
@@ -1136,7 +1143,7 @@ fn decode_progressive(
                         fail!(ERR_INVALID_DATA, "");
                     }
                     let n = data[pos + 2] as usize;
-                    if n == 0 || n > MAX_COMP {
+                    if n == 0 || n > MAX_COMP || seg_len < 6 + 2 * n {
                         fail!(ERR_INVALID_DATA, "");
                     }
                     let mut new_comp = [0usize; MAX_COMP];
@@ -1321,6 +1328,10 @@ fn decode_progressive_block(
     let ac_id = frame.comp[c].ac_table as usize;
     if dc_id >= 4 || ac_id >= 4 {
         fail!(ERR_INVALID_DATA, "");
+    }
+    // The limits of ITU T.81, G.1.1.1.1.
+    if se > 63 || ss > se || al > 13 {
+        fail!(ERR_INVALID_DATA, "scan parameters");
     }
 
     if ss == 0 {
@@ -1626,6 +1637,32 @@ pub fn idct_p(block: &mut [i32; 64], precision: u8) {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    /// Damaged files must be refused, not stop the program.
+    #[test]
+    fn huffman_table_with_too_many_codes() {
+        let mut table = HuffTable::new();
+        for bits in 0..16 {
+            let mut counts = [0u8; 16];
+            counts[bits] = 255;
+            table.build(&counts, &[7; 255]);
+            assert!(table.num_codes <= 1 << (bits + 1).min(8));
+        }
+    }
+
+    #[test]
+    fn scan_parameters_out_of_range() {
+        let tables = || core::array::from_fn::<_, 4, _>(|_| HuffTable::new());
+        let mut frame = FrameInfo::new();
+        for (ss, se, ah, al) in [(1, 64, 0, 0), (1, 255, 1, 0), (9, 3, 0, 0), (0, 0, 0, 14)] {
+            let mut bits = BitReader::new(&[0; 64], 0);
+            let result = decode_progressive_block(
+                &mut bits, &mut 0, &mut frame, 0, &tables(), &tables(),
+                &mut [0; 1024], 0, 0, ss, se, ah, al,
+            );
+            assert_eq!(result, ERR_INVALID_DATA);
+        }
+    }
 
     fn load_file(path: &str) -> Vec<u8> {
         std::fs::read(path).unwrap_or_else(|e| {
