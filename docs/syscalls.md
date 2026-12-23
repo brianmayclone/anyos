@@ -700,26 +700,34 @@ Terminal "bg" → send_signal(tid, SIGCONT=18)
 | 282 | `shutdown` | cmd | — | Power management. cmd: 0=shutdown, 1=reboot |
 | 283 | `set_serial_verbose` | enable | 0 | Enable (1) or disable (0) verbose serial output. When enabled, driver and subsystem debug messages are printed to serial console |
 
-## Debug / Trace (anyTrace)
+## Debug / Trace
 
-Debugging syscalls for the anyTrace debugger. Allows attaching to processes, reading/writing memory and registers, setting breakpoints, and single-stepping.
+A debugger controls a whole process, with all of its threads. Threads stop only
+where they would return to user mode, so a stopped thread holds no kernel lock.
+`tid` may be any thread of the process. All calls need `CAP_DEBUG`, and a
+process can have one debugger. When the debugger ends, the process runs on.
+`dbgserver` offers this interface to GDB; without arguments it explains its use.
 
 | # | Name | Args | Return | Description |
 |---|------|------|--------|-------------|
-| 300 | `debug_attach` | tid | 0 or error | Attach debugger to target thread |
-| 301 | `debug_detach` | tid | 0 or error | Detach debugger from target thread |
-| 302 | `debug_suspend` | tid | 0 or error | Suspend target thread execution |
-| 303 | `debug_resume` | tid | 0 or error | Resume suspended target thread |
-| 304 | `debug_get_regs` | tid, buf_ptr, size | 0 or error | Read target thread register state into buffer |
-| 305 | `debug_set_regs` | tid, buf_ptr, size | 0 or error | Write target thread register state from buffer |
-| 306 | `debug_read_mem` | tid, addr, buf_ptr, len | bytes_read | Read memory from target process address space |
-| 307 | `debug_write_mem` | tid, addr, buf_ptr, len | bytes_written | Write memory to target process address space |
-| 308 | `debug_set_breakpoint` | tid, addr | 0 or error | Set hardware breakpoint at address |
-| 309 | `debug_clr_breakpoint` | tid, addr | 0 or error | Clear hardware breakpoint at address |
-| 310 | `debug_single_step` | tid | 0 or error | Single-step target thread (execute one instruction) |
-| 311 | `debug_get_mem_map` | tid, buf_ptr, buf_size | entry_count | Get memory map of target process |
-| 312 | `debug_wait_event` | tid, buf_ptr, timeout_ms | event_type or 0 | Wait for debug event (breakpoint hit, single-step complete) |
+| 300 | `debug_attach` | tid | first thread or error | Take control and ask the process to stop. The stop is reported as event 5 |
+| 301 | `debug_detach` | tid | 0 or error | Remove all breakpoints and let the process run |
+| 302 | `debug_suspend` | tid | 0 or error | Ask the process to stop, also while one thread is stepped |
+| 303 | `debug_resume` | tid, flags | 0 or error | Go on. Flag 1: only this thread. Flag 2: retry after a fault instead of handing it to the program |
+| 304 | `debug_get_regs` | tid, buf_ptr, size | 0 or error | Registers of a thread that is stopped or waits in a system call |
+| 305 | `debug_set_regs` | tid, buf_ptr, size | 0 or error | Change the registers of a stopped thread. Segments and system flags stay |
+| 306 | `debug_read_mem` | tid, addr, len, buf_ptr | bytes_read | Read memory. Breakpoints show the original bytes |
+| 307 | `debug_write_mem` | tid, addr, len, buf_ptr | bytes_written | Write memory, also program code. Shared pages are copied first |
+| 308 | `debug_set_breakpoint` | tid, addr | 0 or error | Set a software breakpoint |
+| 309 | `debug_clr_breakpoint` | tid, addr | 0 or error | Remove a breakpoint |
+| 310 | `debug_single_step` | tid, flags | 0 or error | Like `debug_resume`, but this thread stops after one instruction |
+| 311 | `debug_get_mem_map` | tid, buf_ptr, buf_size | entry_count | Memory map of the process |
+| 312 | `debug_wait_event` | tid, buf_ptr, timeout_ms | event type or 0 | Next event: 1 breakpoint, 2 step, 3 exit, 4 program start, 5 paused, 6 fault, 7 breakpoint of the program itself |
 | 313 | `thread_info_ex` | tid, buf_ptr, buf_size | bytes_written | Get extended thread information (name, state, priority, CPU time) |
+| 316 | `debug_threads` | tid, buf_ptr, buf_size | count | Pairs of thread and state: 0 running, 1 stopped, 2 waiting in the kernel |
+| 317 | `debug_get_fpu` | tid, buf_ptr | 0 or error | x87 and SSE registers, 512 bytes as FXSAVE stores them |
+| 318 | `debug_await` | op, name_ptr, name_len, linux | 0, thread or error | Op 0: catch the next program of this name that a descendant starts, before its first instruction. Op 1: the caught thread |
+| 319 | `debug_set_fpu` | tid, buf_ptr | 0 or error | Counterpart of 317, for a stopped thread |
 
 ## GPU 3D Acceleration (SVGA3D / virgl)
 

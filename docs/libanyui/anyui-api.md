@@ -870,6 +870,10 @@ fn select_all(&self)                     // Select all text
 fn highlight_line(&self, line: u32, color: u32)  // Highlight a line with ARGB background color
 fn clear_highlights(&self)               // Remove all line highlights
 
+// Marks beside the line numbers, such as breakpoints. MARK_* can be combined
+fn set_marks(&self, marks: &[(u32, u32)])        // (line, MARK_*), replaces all marks
+fn on_mark_clicked(&self, f: impl FnMut(u32) + 'static)  // Line. Needs set_marks, an empty list is enough
+
 // Read-Only & Navigation
 fn set_read_only(&self, read_only: bool) // Disable editing (navigation/selection/copy still work)
 fn ensure_line_visible(&self, line: u32) // Scroll so the given line is visible (centered if possible)
@@ -897,6 +901,9 @@ fn set_node_icon(&self, index: u32, pixels: &[u32], w: u32, h: u32)
 fn set_node_icon_from_file(&self, index: u32, path: &str, size: u32)
 fn set_node_style(&self, index: u32, style: u32)    // STYLE_NORMAL or STYLE_BOLD
 fn set_node_text_color(&self, index: u32, color: u32)  // 0=default
+fn set_node_menu(&self, node: u32, menu: &impl Widget)  // Context menu of this row, before that of the tree
+fn scroll(&self) -> i32                             // To restore the place after filling the tree anew
+fn set_scroll(&self, scroll: i32)
 fn clear(&self)
 fn node_count(&self) -> u32
 
@@ -1210,6 +1217,11 @@ MenuBar::set(win_id: u32, data: &[u8]) -> Self          // Attach menu bar to wi
 fn on_item(&self, f: impl FnMut(&MenuItemEvent) + 'static)  // Menu item click callback
 fn update_item(&self, item_id: u32, new_flags: u32)      // Update item flags at runtime
 ```
+
+`item_with_keys(id, label, keys, flags)` shows the keys of a command at the right
+of its item. The program handles the keys itself. The desktop opens the menu bar
+with F10; if a menu names F10, that key goes to the program and Alt+F10 opens the
+menu bar. Ctrl+F1 to F12 choose a window, with Shift they go to the program.
 
 **Builder:**
 

@@ -1584,12 +1584,38 @@ pub struct PipelineResult {
 
 ## `debug` -- Debugger API
 
-Userspace wrappers for the debug syscalls. All functions require `CAP_DEBUG` capability. Used by the anyTrace debugger.
+Wrappers for the [debug system calls](syscalls.md#debug--trace), which describe
+the behaviour. All functions need `CAP_DEBUG`. Used by `dbgserver` and anyTrace.
+A debugger controls a whole process; `tid` may be any of its threads.
 
-### Event Constants
+| Item | Description |
+|------|-------------|
+| `EVENT_BREAKPOINT` ... `EVENT_TRAP` | Event types 1 to 7 of `wait_event` |
+| `ONLY`, `DISCARD_FAULT` | Flags for `resume` and `single_step` |
+| `DebugRegs` | General registers, `rip`, `rflags`, `cs`, `ss`, `fs_base`, `gs_base` |
+| `DebugEvent` | `event_type`, `tid`, `addr`, `code` (exit status or vector of the fault) |
+| `ThreadState` | `Running`, `Stopped`, `Waiting` (registers can be read, not changed) |
+| `MemoryRegion`, `ThreadInfoEx` | Results of `get_memory_map` and `thread_info_ex` |
 
-| Constant | Value | Description |
-|----------|-------|-------------|
+| Function | Description |
+|----------|-------------|
+| `attach(tid) -> Option<u32>` | Take control and ask for a stop. Returns the first thread |
+| `await_program(name, linux) -> bool` | Catch the next program of this name that a descendant starts. Empty: any |
+| `awaited() -> Option<u32>` | The caught program, stopped before its first instruction |
+| `detach(tid) -> bool` | Remove all breakpoints and let the process run |
+| `suspend(tid) -> bool` | Ask for a stop |
+| `resume(tid, flags) -> bool` | Go on |
+| `single_step(tid, flags) -> bool` | Go on, `tid` stops after one instruction |
+| `get_regs`, `set_regs`, `get_fpu`, `set_fpu` | Registers of one thread |
+| `read_mem(tid, addr, buf) -> usize` | Up to 64 KiB in one call. Returns the bytes read |
+| `write_mem(tid, addr, data) -> usize` | Also writes program code |
+| `set_breakpoint`, `clear_breakpoint` | Software breakpoint at an address |
+| `wait_event(tid, event, timeout) -> u32` | Event type, 0 if nothing happened, `u32::MAX` without a session |
+| `threads(tid) -> Vec<(u32, ThreadState)>` | Threads of the process |
+| `get_memory_map(tid, regions) -> usize` | Number of regions |
+| `thread_info_ex(tid, info) -> bool` | Also for processes that are not debugged |
+
+----------|-------|-------------|
 | `EVENT_BREAKPOINT` | `1` | Thread hit a software breakpoint (INT3) |
 | `EVENT_SINGLE_STEP` | `2` | Thread completed a single-step (#DB with TF) |
 | `EVENT_EXIT` | `3` | Thread exited while debug-attached |
