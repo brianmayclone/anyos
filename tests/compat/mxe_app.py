@@ -21,6 +21,7 @@ cli.add_argument("--host", type=Path, required=True, help="mxe-host executable")
 cli.add_argument("--command", type=Path, required=True, help="mxe command of anyOS")
 cli.add_argument("--anyui", type=Path, help="libanyui.so, if the image has an older one")
 cli.add_argument("--root", type=Path, required=True, help="libraries built by system/mxe/libraries.py")
+cli.add_argument("--root-arm64", type=Path, help="the same for ARM64, then the ARM64 code of the application runs")
 cli.add_argument("--app", type=Path, required=True, help="application folder")
 cli.add_argument("--file", action="append", default=[], help="SOURCE=TARGET, one more file for the guest")
 cli.add_argument("--run", help="command line; otherwise the program of --app")
@@ -39,7 +40,8 @@ overlay(base, disk, [
     *([(args.anyui.resolve(strict=True), "/Libraries/libanyui.so")] if args.anyui else []),
     *((Path(source).resolve(strict=True), target) for source, target in (f.split("=", 1) for f in args.file)),
     (app, f"/Applications/{app.name}"),
-    *((p.resolve(), f"/System/mxe/root/{p.relative_to(args.root)}") for p in sorted(args.root.rglob("*")) if p.is_file())])
+    *((p.resolve(), f"/System/mxe/root/{p.relative_to(args.root)}") for p in sorted(args.root.rglob("*")) if p.is_file()),
+    *((p.resolve(), f"/System/mxe/root-arm64/{p.relative_to(args.root_arm64)}") for p in sorted(args.root_arm64.rglob("*") if args.root_arm64 else []) if p.is_file())])
 if args.kernel:
     flat = args.output / "kernel.bin"
     subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
@@ -47,6 +49,8 @@ if args.kernel:
 q = str(args.output / "q")
 with boot(args, disk, fresh=True, qmp=q, cpus=2, online=args.online, standard_user=True) as guest:
     guest.open_terminal()
+    if args.root_arm64:
+        guest.enter("export MXE_ARCH=arm64")
     guest.enter(args.run or f"mxe run /Applications/{app.name}/Contents/MacOS/{app.stem}")
     with pointer(guest, q) as mouse:
         for line in args.steps.read_text().splitlines():

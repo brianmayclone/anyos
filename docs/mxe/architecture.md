@@ -35,13 +35,38 @@ the kernel. This is not implemented.
 
 ### ARM64
 
-Our libraries exist as source, so they can also be compiled for ARM64. The
-translator then runs the program together with these libraries. The crossing
-to native code lies at the C level, where signatures are known. Crossing at
-Objective-C level would need the signature of every message.
+Our libraries exist as source, so they are also compiled for ARM64
+(`MXE_ARCH=arm64 system/mxe/libraries.py`). The translator runs the program
+together with these libraries. The crossing to native code lies at the C level,
+where signatures are known. Crossing at Objective-C level would need the
+signature of every message.
 
-The translator itself is shared with AXE
-([#2218](https://github.com/brianmayclone/anyos/issues/2218)).
+The translator, `libs/liba64`, is shared with AXE
+([#2218](https://github.com/brianmayclone/anyos/issues/2218)). The crossing is
+`system/mxe/runtime/src/arm64.rs`:
+
+- Both sides share one address space. Code of the program is mapped readable but
+  never executable, so a jump to a function of the host ends the translated code.
+- Integers and floating point values go in order through registers on both
+  sides, so one conversion fits most functions. `special` lists the others:
+  unnamed arguments, which are always on the stack on ARM64, argument lists,
+  functions as arguments, `long double` and pairs of floats.
+- A function of the program that native code calls gets a small native function
+  in its place (`callable`). Never store an address of the program where native
+  code calls it without this step.
+- Each thread has a second stack for the program. TPIDRRO_EL0 points to the block
+  with its thread-local variables.
+- A signal that arrives within translated code waits until the current piece of
+  code ends, because the registers of the program are only known there.
+- Translated code is shared by the threads and kept for the next start in
+  `~/Library/Caches/org.anyos.mxe` (`MXE_KEEP=0` turns the file off). It holds
+  native code, so only a file that belongs to the user and that nobody else can
+  write is used. Images of translated programs have the same addresses in each
+  start, or the kept code would not fit.
+- Before a `fork`, all other threads leave translated code. The child would
+  otherwise inherit locks of the translator that nobody releases.
+- `setjmp`, thread-local variables and the messenger of Objective-C are written
+  in ARM64 assembly, since they work with registers of the program.
 
 ## Alternatives and licences
 

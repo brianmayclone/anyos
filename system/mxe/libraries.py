@@ -357,7 +357,7 @@ class Builder:
         net = [self.root / "usr/lib/libcurl.4.dylib", self.root / "usr/lib/libz.1.dylib"]
         parts = self.objects("test", [source / "curl.c"], ["-I", party / "curl/include", "-I", party / "zlib", *self.system])
         run("ld64.lld", *common, *parts, *net, self.libsystem(parts, net), "-o", out / "curl")
-        for name in ("signals", "share")[ARCH != "x86_64":]: # signals.c looks at registers of x86-64
+        for name in ("signals", "share", "fork")[ARCH != "x86_64":]: # signals.c looks at registers of x86-64
             parts = self.objects("test", [source / f"{name}.c"], self.system)
             run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / name)
 

@@ -68,7 +68,7 @@ fn environment() -> Vec<String> {
         format!("LANG={}.UTF-8", locale(anyos_std::i18n::lang())),
     ]);
     list.push(format!("TERM={}", variable("TERM").unwrap_or_else(|| "xterm-256color".into())));
-    for name in ["MXE_DEBUG", "MXE_ROOT", "NO_COLOR"] {
+    for name in ["MXE_ARCH", "MXE_DEBUG", "MXE_ROOT", "NO_COLOR"] {
         if let Some(value) = variable(name) {
             list.push(format!("{}={}", name, value));
         }

@@ -140,7 +140,8 @@ fn describe((app, signature): &(App, Signature)) {
     println!("  Made for:   {}", match (app.intel, app.arm) {
         (true, true) => "Intel and Apple Silicon",
         (true, false) => "Intel",
-        (false, true) => "Apple Silicon only, cannot run yet",
+        (false, true) if translator() => "Apple Silicon",
+        (false, true) => "Apple Silicon only, cannot run on this system",
         _ => "an unknown processor, cannot run",
     });
     println!("  Signed by:  {}", signer(signature));
@@ -152,8 +153,16 @@ pub fn info(image: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn no_intel(app: &App) -> String {
-    format!("{} has no version for Intel processors", app.name)
+/// Whether this system has what programs for Apple processors need.
+fn translator() -> bool {
+    fs::stat("/System/mxe/root-arm64", &mut [0u32; 7]) == 0
+}
+
+/// The first program that has no code for this system, as a message.
+pub fn unsuitable(apps: &[(App, Signature)]) -> Option<String> {
+    let arm = translator();
+    let (app, _) = apps.iter().find(|(a, _)| !a.intel && !(a.arm && arm))?;
+    Some(format!("{} has no version for the processor of this computer", app.name))
 }
 
 pub fn install(image: &str) -> Result<()> {
@@ -168,8 +177,8 @@ pub fn install(image: &str) -> Result<()> {
 
 /// Returns the new bundles.
 pub fn install_all(volume: &Volume, apps: &[(App, Signature)], progress: &Progress) -> Result<Vec<String>> {
-    if let Some((app, _)) = apps.iter().find(|a| !a.0.intel) {
-        return Err(no_intel(app));
+    if let Some(message) = unsuitable(apps) {
+        return Err(message);
     }
     let paths = apps.iter().map(|(app, _)| install_app(volume, app, progress)).collect();
     fs::sync();

@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Runs the test programs of tests/mxe for ARM64 as processes of anyOS. Their
+code and that of the frameworks goes through the translator."""
+import os
+from pathlib import Path
+import re
+import subprocess
+
+os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "MXE/arm64")
+from common_base import DISK, ROOT, overlay
+from linux_gui import boot, check, parser
+from mxe_guest import whole
+from overlay_files import inject_esp_kernel
+
+TESTS = "cxx objc dispatch foundation graphics text appkit nib table image editor panel layout layers network remote curl share fork sound".split()
+PLACE = "/Users/Shared/mxe-arm64"
+
+
+def main():
+    cli = parser()
+    cli.add_argument("--host", type=Path, required=True, help="mxe-host executable with the translator")
+    cli.add_argument("--command", type=Path, required=True, help="mxe command of anyOS")
+    cli.add_argument("--root", type=Path, required=True, help="libraries that libraries.py built with MXE_ARCH=arm64")
+    cli.add_argument("--tests", type=Path, required=True, help="programs that it built with --test")
+    cli.add_argument("--base", type=Path, default=ROOT / "current")
+    cli.add_argument("only", nargs="*", help="names of tests")
+    args = cli.parse_args()
+    base = args.base.resolve(strict=True)
+    args.output = args.output.resolve()
+    args.output.mkdir(parents=True)
+    disk = args.output / "test.qcow2"
+    overlay(base, disk, [
+        (args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"), (args.command.resolve(strict=True), "/System/bin/mxe"),
+        *((p.resolve(), f"/System/mxe/root-arm64/{p.relative_to(args.root)}") for p in sorted(args.root.rglob("*")) if p.is_file()),
+        *((args.tests / name).resolve(strict=True) and ((args.tests / name).resolve(), f"{PLACE}/{name}") for name in (*TESTS, "libcxx-test.dylib"))])
+    if args.kernel:
+        flat = args.output / "kernel.bin"
+        subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
+        inject_esp_kernel(base / DISK, disk, flat)
+    args.audio_capture = args.output / "sound.wav"
+    failed = []
+    with boot(args, disk, fresh=True) as guest:
+        for name in args.only or TESTS:
+            start = guest.log.stat().st_size
+            try:
+                text = guest.command(f"mxe run {PLACE}/{name}", 60).decode(errors="replace")
+            except (RuntimeError, AssertionError, TimeoutError, SystemExit) as error:
+                text = f"{guest.log.read_bytes()[start:].decode(errors='replace')}\n{error}"
+            lines = [line.strip() for line in whole(text).splitlines()]
+            good = any(re.search(r"\d checks, 0 failures$", line) for line in lines)
+            shown = [line for line in lines if re.search(r"\d+ failures$", line) or line.startswith(("FAIL", "mxe:"))]
+            print("PASS" if good else "FAIL", name, shown if good else shown or lines[-6:], flush=True)
+            if not good:
+                failed.append(name)
+    check(not failed, f"failed: {', '.join(failed)}")
+
+
+if __name__ == "__main__":
+    main()

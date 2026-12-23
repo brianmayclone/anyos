@@ -24,14 +24,36 @@ if(ANYOS_MXE_RUNTIME AND ANYOS_ARCH STREQUAL "x86_64")
     message(STATUS "MXE: no macOS runtime, missing: rustup target add --toolchain stable ${MXE_TARGET}")
   endif()
 endif()
+# Programs for Apple processors need the translator, whose sources are
+# downloaded once.
+option(ANYOS_MXE_ARM64 "Run macOS programs for Apple processors" ON)
 if(MXE_READY)
+  find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
+  set(MXE_A64)
+  set(MXE_A64_FILE)
+  if(ANYOS_MXE_ARM64)
+    set(MXE_A64 "${CMAKE_BINARY_DIR}/mxe-a64")
+    set(MXE_A64_FILE "${MXE_A64}/liba64.a")
+    file(GLOB_RECURSE MXE_A64_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/libs/liba64/*")
+    add_custom_command(
+      OUTPUT "${MXE_A64_FILE}"
+      COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "PYTHONDONTWRITEBYTECODE=1"
+              "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/build_a64.py" "${MXE_A64}" --musl
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${SYSROOT_DIR}/System/mxe/licenses"
+      COMMAND ${CMAKE_COMMAND} -E copy_directory "${MXE_A64}/licenses" "${SYSROOT_DIR}/System/mxe/licenses"
+      COMMAND ${CMAKE_COMMAND} -E touch "${MXE_A64_FILE}"
+      DEPENDS "${CMAKE_SOURCE_DIR}/scripts/build_a64.py" "${CMAKE_SOURCE_DIR}/system/mxe/libraries.py" ${MXE_A64_SOURCES}
+      COMMENT "Building the ARM64 translator for macOS programs"
+      VERBATIM
+    )
+  endif()
   file(GLOB_RECURSE MXE_FILES CONFIGURE_DEPENDS
        "${MXE_SOURCE}/src/*" "${CMAKE_SOURCE_DIR}/libs/libmacho/src/*.rs"
        "${CMAKE_SOURCE_DIR}/libs/libimage/src/*.rs" "${CMAKE_SOURCE_DIR}/third_party/mimalloc/*.[ch]")
   add_custom_command(
     OUTPUT "${MXE_HOST}"
     # Paths of the builder do not belong into the image.
-    COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}"
+    COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "MXE_A64=${MXE_A64}"
             "RUSTFLAGS=--remap-path-prefix=${CMAKE_SOURCE_DIR}=/src --remap-path-prefix=$ENV{HOME}=/home"
             "${MXE_RUSTUP}" run stable cargo build --release --locked --target ${MXE_TARGET}
             --config profile.release.strip=true
@@ -39,7 +61,7 @@ if(MXE_READY)
     COMMAND ${CMAKE_COMMAND} -E make_directory "${SYSROOT_DIR}/System/mxe/bin"
     COMMAND ${CMAKE_COMMAND} -E copy
             "${CMAKE_BINARY_DIR}/mxe-host/${MXE_TARGET}/release/mxe-host" "${MXE_HOST}"
-    DEPENDS ${MXE_FILES} "${MXE_SOURCE}/build.rs" "${MXE_SOURCE}/Cargo.toml" "${MXE_SOURCE}/Cargo.lock"
+    DEPENDS ${MXE_FILES} ${MXE_A64_FILE} "${MXE_SOURCE}/build.rs" "${MXE_SOURCE}/Cargo.toml" "${MXE_SOURCE}/Cargo.lock"
             "${MXE_SOURCE}/.cargo/config.toml" "${CMAKE_SOURCE_DIR}/libs/libmacho/Cargo.toml"
     WORKING_DIRECTORY "${MXE_SOURCE}"
     COMMENT "Building the MXE runtime for macOS programs"
@@ -49,41 +71,50 @@ if(MXE_READY)
   list(APPEND RUST_USER_BINS "${MXE_HOST}")
 
   # Libraries that macOS programs load. They are Mach-O files.
-  find_package(Python3 3.9 REQUIRED COMPONENTS Interpreter)
   find_program(MXE_LINKER ld64.lld)
   find_program(MXE_NM llvm-nm)
-  set(MXE_ROOT "${SYSROOT_DIR}/System/mxe/root")
-  set(MXE_LIBRARIES "${MXE_ROOT}/usr/lib/libc++.1.dylib" "${MXE_ROOT}/usr/lib/libc++abi.dylib"
-                    "${MXE_ROOT}/usr/lib/libobjc.A.dylib" "${MXE_ROOT}/usr/lib/system/libunwind.dylib"
-                    "${MXE_ROOT}/usr/lib/system/libsystem_blocks.dylib" "${MXE_ROOT}/usr/lib/system/libdispatch.dylib"
-                    "${MXE_ROOT}/usr/lib/libicucore.A.dylib"
-                    "${MXE_ROOT}/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
-                    "${MXE_ROOT}/System/Library/Frameworks/Foundation.framework/Foundation"
-                    "${MXE_ROOT}/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
-                    "${MXE_ROOT}/System/Library/Frameworks/CoreText.framework/CoreText"
-                    "${MXE_ROOT}/System/Library/Frameworks/AppKit.framework/AppKit")
+  set(MXE_PARTS usr/lib/libc++.1.dylib usr/lib/libc++abi.dylib usr/lib/libobjc.A.dylib usr/lib/libicucore.A.dylib
+                usr/lib/system/libunwind.dylib usr/lib/system/libsystem_blocks.dylib usr/lib/system/libdispatch.dylib)
+  foreach(NAME CoreFoundation Foundation CoreGraphics CoreText AppKit)
+    list(APPEND MXE_PARTS "System/Library/Frameworks/${NAME}.framework/${NAME}")
+  endforeach()
+  # One tree for each processor that programs are made for.
+  set(MXE_ROOT_x86_64 "${SYSROOT_DIR}/System/mxe/root")
+  set(MXE_ROOT_arm64 "${SYSROOT_DIR}/System/mxe/root-arm64")
+  set(MXE_PROCESSORS x86_64)
+  if(ANYOS_MXE_ARM64)
+    list(APPEND MXE_PROCESSORS arm64)
+  else()
+    # A build tree that had it before must not ship an old one.
+    file(REMOVE_RECURSE "${MXE_ROOT_arm64}")
+  endif()
   if(MXE_CLANG AND MXE_LINKER AND MXE_NM)
     set(MXE_LLVM "${CMAKE_SOURCE_DIR}/third_party/llvm-runtimes")
     file(GLOB_RECURSE MXE_LIBRARY_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/system/mxe/include/*.h"
-         "${CMAKE_SOURCE_DIR}/system/mxe/objc/*"
+         "${CMAKE_SOURCE_DIR}/system/mxe/objc/*" "${CMAKE_SOURCE_DIR}/system/mxe/system/*"
          "${CMAKE_SOURCE_DIR}/system/mxe/dispatch/*" "${CMAKE_SOURCE_DIR}/system/mxe/foundation/*" "${CMAKE_SOURCE_DIR}/system/mxe/graphics/*" "${CMAKE_SOURCE_DIR}/system/mxe/imageio/*" "${CMAKE_SOURCE_DIR}/system/mxe/text/*" "${CMAKE_SOURCE_DIR}/system/mxe/appkit/*" "${CMAKE_SOURCE_DIR}/system/mxe/small/*"
          "${CMAKE_SOURCE_DIR}/system/mxe/curl/*" "${CMAKE_SOURCE_DIR}/third_party/curl/*" "${CMAKE_SOURCE_DIR}/third_party/zlib/*" "${CMAKE_SOURCE_DIR}/third_party/bearssl/src/*" "${CMAKE_SOURCE_DIR}/third_party/bearssl/inc/*"
          "${CMAKE_SOURCE_DIR}/third_party/icu/*" "${CMAKE_SOURCE_DIR}/third_party/corefoundation/*"
          "${MXE_LLVM}/*.cpp" "${MXE_LLVM}/*.c" "${MXE_LLVM}/*.S" "${MXE_LLVM}/*.h" "${MXE_LLVM}/*.hpp")
-    add_custom_command(
-      OUTPUT ${MXE_LIBRARIES}
-      COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "MXE_LINKER=${MXE_LINKER}" "MXE_NM=${MXE_NM}"
-              "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/system/mxe/libraries.py"
-              "${MXE_LLVM}" "${CMAKE_BINARY_DIR}/mxe-libraries" "${MXE_ROOT}"
-      DEPENDS ${MXE_LIBRARY_FILES} "${CMAKE_SOURCE_DIR}/system/mxe/libraries.py"
-      COMMENT "Building the C++ and Objective-C libraries for macOS programs"
-      VERBATIM
-    )
+    set(MXE_LIBRARIES)
+    foreach(PROCESSOR IN LISTS MXE_PROCESSORS)
+      list(TRANSFORM MXE_PARTS PREPEND "${MXE_ROOT_${PROCESSOR}}/" OUTPUT_VARIABLE MXE_PROCESSOR_LIBRARIES)
+      add_custom_command(
+        OUTPUT ${MXE_PROCESSOR_LIBRARIES}
+        COMMAND ${CMAKE_COMMAND} -E env "MXE_CLANG=${MXE_CLANG}" "MXE_LINKER=${MXE_LINKER}" "MXE_NM=${MXE_NM}" "MXE_ARCH=${PROCESSOR}"
+                "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/system/mxe/libraries.py"
+                "${MXE_LLVM}" "${CMAKE_BINARY_DIR}/mxe-libraries-${PROCESSOR}" "${MXE_ROOT_${PROCESSOR}}"
+        DEPENDS ${MXE_LIBRARY_FILES} "${CMAKE_SOURCE_DIR}/system/mxe/libraries.py"
+        COMMENT "Building the system libraries for macOS programs (${PROCESSOR})"
+        VERBATIM
+      )
+      list(APPEND MXE_LIBRARIES ${MXE_PROCESSOR_LIBRARIES})
+    endforeach()
     add_custom_target(mxe-libraries DEPENDS ${MXE_LIBRARIES})
     list(APPEND RUST_USER_BINS ${MXE_LIBRARIES})
   else()
     message(STATUS "MXE: no libraries for macOS programs, missing: clang, ld64.lld or llvm-nm")
-    file(REMOVE ${MXE_LIBRARIES})
+    file(REMOVE_RECURSE "${MXE_ROOT_x86_64}" "${MXE_ROOT_arm64}")
   endif()
 elseif(EXISTS "${MXE_HOST}")
   # A build tree that had the runtime before must not ship an old one.

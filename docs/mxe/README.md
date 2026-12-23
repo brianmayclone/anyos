@@ -29,7 +29,8 @@ tracked in issue #2224.
 | Rest of Foundation (network) and other frameworks | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
-| Installer packages (`.pkg`), ARM64 programs | missing; ARM64 will be translated on the x86-64 kernel |
+| Programs for Apple processors (ARM64) | the test programs pass in the guest; the code is translated, see below |
+| Installer packages (`.pkg`) | missing |
 
 Windows and controls belong to the `mxe` command, which is an ordinary program
 of anyOS. AppKit describes them over a local socket (`system/mxe/appkit/display.c`,
@@ -49,6 +50,24 @@ The image build includes MXE if Rust has the target
 `-DANYOS_MXE_RUNTIME=OFF` leaves the runtime out. The libraries also
 need `clang`, `ld64.lld` and `llvm-nm`. In a terminal,
 `mxe run PROGRAM [ARGUMENT...]` starts a program.
+
+### Programs for Apple processors
+
+Their code, together with the frameworks of MXE compiled for ARM64
+(`/System/mxe/root-arm64`), runs through liba64, the translator that AXE uses as
+well. The C level below stays native. See
+[architecture](architecture.md#arm64).
+
+A program that has code for both processors runs its Intel code, which needs no
+translation. `MXE_ARCH=arm64` in the environment chooses the other one.
+
+The image build includes this unless `-DANYOS_MXE_ARM64=OFF` is set. The first
+build downloads the pinned sources of the translator to `~/.cache/anyos/axe`
+(`scripts/build_a64.py --musl`).
+
+Not supported: system calls of a program without libSystem, code for the
+pointer authentication of `arm64e`, and pages of 16 KB (`getpagesize` answers
+4096).
 
 ## Installation
 

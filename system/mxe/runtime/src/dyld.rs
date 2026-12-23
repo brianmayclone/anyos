@@ -101,7 +101,7 @@ fn processor() -> u32 {
 
 /// A program that has code for both runs without the translator, unless
 /// `MXE_ARCH=arm64` says otherwise.
-fn choose(slices: &[libmacho::Slice]) -> Result<(), Fail> {
+fn choose(slices: &[libmacho::Slice], path: &str) -> Result<(), Fail> {
     let has = |cpu| slices.iter().any(|s| s.cpu == cpu);
     let native = has(libmacho::CPU_X86_64);
     if native && !(has(libmacho::CPU_ARM64) && std::env::var("MXE_ARCH").is_ok_and(|a| a == "arm64")) {
@@ -114,6 +114,7 @@ fn choose(slices: &[libmacho::Slice]) -> Result<(), Fail> {
         return Err("this program is only available for Apple processors, and this MXE was built without the translator".into());
     }
     crate::arm64::activate();
+    crate::arm64::keep(path);
     Ok(())
 }
 
@@ -190,7 +191,7 @@ impl Dyld {
         let (file, data) = read_file(path)?;
         let slices = libmacho::slices(data).map_err(text)?;
         if self.images.is_empty() {
-            choose(&slices)?;
+            choose(&slices, path)?;
         }
         let slice = slices.iter().find(|s| s.cpu == processor()).ok_or("no code for this kind of program in this file")?;
         let image = Image::parse(&data[slice.offset as usize..][..slice.size as usize]).map_err(text)?;
@@ -492,7 +493,11 @@ fn map(image: &Image, file: &std::fs::File, slice: u64, low: u64, size: usize) -
     let error = || std::io::Error::last_os_error().to_string();
     let flags = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE;
     let fixed = if movable { 0 } else { libc::MAP_FIXED_NOREPLACE };
-    let hint = if movable { 0 } else { low as usize };
+    let hint = match movable {
+        true if crate::arm64::active() => crate::arm64::image_place(size),
+        true => 0,
+        false => low as usize,
+    };
     // Pages have 16 KB on Apple processors.
     let spare = if movable && crate::arm64::active() { 16 << 10 } else { 0 };
     let base = unsafe { libc::mmap(hint as *mut c_void, size + spare, libc::PROT_NONE, flags | fixed, -1, 0) };
@@ -527,6 +532,9 @@ fn map(image: &Image, file: &std::fs::File, slice: u64, low: u64, size: usize) -
             if tail != 0 && prot & libc::PROT_WRITE != 0 {
                 unsafe { std::ptr::write_bytes((start + s.filesize as usize) as *mut u8, 0, tail) };
             }
+        }
+        if s.initprot & 4 != 0 && crate::arm64::active() {
+            crate::arm64::add_image(start, s.filesize as usize);
         }
         let total = page_up(s.vmsize as usize);
         if total > in_file {

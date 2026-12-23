@@ -53,8 +53,8 @@ def heard(path):
 
 
 def whole(text):
-    """A message of the kernel can cut a line of the program in two."""
-    return re.sub(r"(?<=[^\n\r])\[\d{4,}\] [^\n]*\n", "", text)
+    """Messages of the kernel can cut a line of the program in two."""
+    return re.sub(r"(?<=[^\n\r])(\[\d{4,}\] [^\n]*\n)+", "", text)
 
 
 def main():

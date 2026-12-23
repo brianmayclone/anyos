@@ -12,8 +12,8 @@ use crate::symbols;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void};
-use std::sync::atomic::{compiler_fence, AtomicBool, AtomicUsize, Ordering::*};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
+use std::sync::{Mutex, MutexGuard, OnceLock, RwLock};
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Whether the program of this process is one for Apple processors.
@@ -25,6 +25,8 @@ pub fn active() -> bool {
 pub const AVAILABLE: bool = cfg!(mxe_arm64);
 pub fn activate() {
     ACTIVE.store(true, Relaxed);
+    // Before any handler of the program, so that this comes last and first.
+    unsafe { libc::pthread_atfork(Some(before_fork), Some(after_fork), Some(after_fork_in_child)) };
 }
 
 /// Functions that need registers of the program, written in its machine code.
@@ -43,11 +45,15 @@ struct Config {
     code_changed: extern "C" fn(*mut c_void, *mut Cpu, u64, usize),
     cache_size: usize,
     cache: *mut c_void,
-    stable: usize,
+    stable: extern "C" fn(*mut c_void, u64) -> c_int,
     verify: c_int,
 }
 #[cfg(mxe_arm64)]
 extern "C" {
+    fn a64_cache_create() -> *mut c_void;
+    fn a64_cache_open(cache: *mut c_void, fd: c_int, owner: u64) -> c_int;
+    fn a64_cache_save(cache: *mut c_void, fd: c_int) -> i64;
+    fn a64_cache_counts(cache: *mut c_void, reused: *mut u64, added: *mut u64);
     fn a64_create(config: *const Config) -> *mut Cpu;
     fn a64_destroy(cpu: *mut Cpu);
     fn a64_run(cpu: *mut Cpu) -> c_int;
@@ -60,6 +66,10 @@ extern "C" {
 #[cfg(not(mxe_arm64))]
 mod none {
     use super::*;
+    pub unsafe fn a64_cache_create() -> *mut c_void { std::ptr::null_mut() }
+    pub unsafe fn a64_cache_open(_: *mut c_void, _: c_int, _: u64) -> c_int { 0 }
+    pub unsafe fn a64_cache_save(_: *mut c_void, _: c_int) -> i64 { -1 }
+    pub unsafe fn a64_cache_counts(_: *mut c_void, _: *mut u64, _: *mut u64) {}
     pub unsafe fn a64_create(_: *const Config) -> *mut Cpu { std::ptr::null_mut() }
     pub unsafe fn a64_destroy(_: *mut Cpu) {}
     pub unsafe fn a64_run(_: *mut Cpu) -> c_int { 2 }
@@ -87,7 +97,8 @@ struct Thread {
     v: *mut [u64; 2],
     stack: (usize, usize),
     /// Inside translated code. Only signal handlers of this thread look at it.
-    running: Cell<bool>,
+    /// Before a fork other threads do as well.
+    running: AtomicBool,
     known: [Cell<(usize, Option<&'static Special>)>; 256],
 }
 impl Thread {
@@ -98,7 +109,8 @@ impl Thread {
 thread_local! {
     static CURRENT: Cell<*mut Thread> = const { Cell::new(std::ptr::null_mut()) };
 }
-static CPUS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+/// Addresses of all `Thread`s.
+static THREADS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
 extern "C" {
     static __executable_start: u8;
@@ -122,17 +134,97 @@ extern "C" fn system_call(_: *mut c_void, _: *mut Cpu, _: u32) {
 extern "C" fn code_changed(_: *mut c_void, _: *mut Cpu, address: u64, length: usize) {
     discard(address as usize, length)
 }
+/// What one thread translated, others take over. That is only for the code of
+/// images, which stays as it is, and not for what a program writes at run time.
+static CACHE: OnceLock<usize> = OnceLock::new();
+fn cache() -> *mut c_void {
+    *CACHE.get_or_init(|| unsafe { a64_cache_create() } as usize) as *mut c_void
+}
+
+/// The largest file of translated code. Beyond that it starts anew.
+const MOST: u64 = 512 << 20;
+/// Process and file, if this process may add to the file.
+static KEEPER: OnceLock<(u32, std::fs::File)> = OnceLock::new();
+
+/// Translated code is kept for the next start of the program. The file holds
+/// native code, so it has to belong to the user and nobody else may write it.
+pub fn keep(program: &str) {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+    if std::env::var("MXE_KEEP").is_ok_and(|v| v == "0") {
+        return;
+    }
+    let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) else { return };
+    let folder = std::path::Path::new(&home).join("Library/Caches/org.anyos.mxe");
+    let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder);
+    let owner = BuildHasherDefault::<DefaultHasher>::default().hash_one(program);
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW).open(folder.join(format!("{owner:016x}.a64")));
+    let Ok(file) = file else { return };
+    let Ok(about) = file.metadata() else { return };
+    if !about.is_file() || about.uid() != unsafe { libc::geteuid() } || about.mode() & 0o022 != 0 {
+        return;
+    }
+    // Only one process adds to the file or starts it anew.
+    let alone = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    if alone && about.len() > MOST && file.set_len(0).is_err() {
+        return;
+    }
+    unsafe { a64_cache_open(cache(), file.as_raw_fd(), owner) };
+    if alone && KEEPER.set((std::process::id(), file)).is_ok() {
+        unsafe { libc::atexit(save_at_end) };
+        let _ = std::thread::Builder::new().stack_size(64 << 10).spawn(|| {
+            for pause in [3, 7, 20].into_iter().chain(std::iter::repeat(60)) {
+                std::thread::sleep(std::time::Duration::from_secs(pause));
+                save();
+            }
+        });
+    }
+}
+extern "C" fn save_at_end() {
+    save();
+    if std::env::var_os("MXE_DEBUG").is_some() {
+        let (mut reused, mut added) = (0, 0);
+        unsafe { a64_cache_counts(cache(), &mut reused, &mut added) };
+        eprintln!("mxe: {reused} pieces of code reused, {added} translated");
+    }
+}
+fn save() {
+    use std::os::fd::AsRawFd;
+    static BUSY: Mutex<()> = Mutex::new(());
+    // A child of the process has the file as well, but not the right to it.
+    let Some((_, file)) = KEEPER.get().filter(|k| k.0 == std::process::id()) else { return };
+    let _busy = BUSY.lock();
+    unsafe { a64_cache_save(cache(), file.as_raw_fd()) };
+}
+
+/// Where the next image goes. The addresses are the same in each start, or the
+/// kept code would not fit.
+static NEXT: AtomicUsize = AtomicUsize::new(0x20_0000_0000);
+pub fn image_place(size: usize) -> usize {
+    NEXT.fetch_add(size.next_multiple_of(16 << 10) + (16 << 10), Relaxed)
+}
+static IMAGES: RwLock<Vec<(u64, u64)>> = RwLock::new(Vec::new());
+extern "C" fn stable(_: *mut c_void, address: u64) -> c_int {
+    IMAGES.read().unwrap().iter().any(|(from, to)| (*from..*to).contains(&address)) as c_int
+}
+/// The code of an image that stays loaded.
+pub fn add_image(from: usize, size: usize) {
+    IMAGES.write().unwrap().push((from as u64, (from + size) as u64));
+}
+
 /// Code in this range is new.
 pub fn discard(address: usize, length: usize) {
-    for &cpu in CPUS.lock().unwrap().iter() {
-        unsafe { a64_discard(cpu as *mut Cpu, address as u64, length) };
+    for &thread in THREADS.lock().unwrap().iter() {
+        unsafe { a64_discard((*(thread as *const Thread)).cpu, address as u64, length) };
     }
 }
 
 unsafe fn create() -> &'static Thread {
     let config = Config {
         size: size_of::<Config>(), user: std::ptr::null_mut(), svc: system_call, fetch, code_changed,
-        cache_size: 256 << 20, cache: std::ptr::null_mut(), stable: 0, verify: 0,
+        cache_size: 256 << 20, cache: cache(), stable, verify: 0,
     };
     let cpu = a64_create(&config);
     if cpu.is_null() {
@@ -147,12 +239,12 @@ unsafe fn create() -> &'static Thread {
     }
     let t = Box::leak(Box::new(Thread {
         cpu, x: a64_registers(cpu), v: a64_vectors(cpu), stack: (base as usize, size + GUARD),
-        running: Cell::new(false), known: [const { Cell::new((0, None)) }; 256],
+        running: AtomicBool::new(false), known: [const { Cell::new((0, None)) }; 256],
     }));
     crate::sys::pthread::set_stack(base as usize + GUARD, size);
     a64_set(cpu, TPIDRRO, crate::sys::pthread::block() as u64);
     t.set(SP, (base as usize + GUARD + size - 64) as u64);
-    CPUS.lock().unwrap().push(cpu as usize);
+    THREADS.lock().unwrap().push(t as *const Thread as usize);
     CURRENT.set(t);
     t
 }
@@ -166,11 +258,55 @@ fn current() -> &'static Thread {
 pub unsafe fn leave() {
     let t = CURRENT.replace(std::ptr::null_mut());
     if !t.is_null() {
-        CPUS.lock().unwrap().retain(|c| *c != (*t).cpu as usize);
+        THREADS.lock().unwrap().retain(|o| *o != t as usize);
         a64_destroy((*t).cpu);
         libc::munmap((*t).stack.0 as *mut c_void, (*t).stack.1);
         drop(Box::from_raw(t));
     }
+}
+
+// ---- fork
+
+/// The child has only the thread that forks. Whatever another one had locked
+/// in that moment, in the translator above all, would stay locked in it. So
+/// the others leave translated code first and wait.
+static FORKING: AtomicBool = AtomicBool::new(false);
+type Held = (MutexGuard<'static, ()>, MutexGuard<'static, Vec<usize>>, MutexGuard<'static, Thunks>, MutexGuard<'static, usize>);
+static mut HELD: Option<Held> = None;
+
+extern "C" fn before_fork() {
+    static ONE: Mutex<()> = Mutex::new(());
+    let one = ONE.lock().unwrap();
+    FORKING.store(true, SeqCst);
+    let own = CURRENT.get() as usize;
+    loop {
+        let threads = THREADS.lock().unwrap();
+        let mut busy = false;
+        for &other in threads.iter().filter(|t| **t != own) {
+            let other = unsafe { &*(other as *const Thread) };
+            if other.running.load(SeqCst) {
+                unsafe { a64_stop(other.cpu) };
+                busy = true;
+            }
+        }
+        if !busy {
+            unsafe { HELD = Some((one, threads, thunks().lock().unwrap(), ARENA_USED.lock().unwrap())) };
+            return;
+        }
+        drop(threads);
+        std::thread::sleep(std::time::Duration::from_micros(20));
+    }
+}
+extern "C" fn after_fork() {
+    #[allow(static_mut_refs)]
+    drop(unsafe { HELD.take() });
+    FORKING.store(false, SeqCst);
+}
+extern "C" fn after_fork_in_child() {
+    after_fork();
+    // The others are gone.
+    let own = CURRENT.get() as usize;
+    THREADS.lock().unwrap().retain(|t| *t == own);
 }
 
 // ---- from the program to the host
@@ -243,12 +379,14 @@ fn end() -> u64 {
 unsafe fn run(t: &Thread, function: u64) {
     t.set(PC, function);
     loop {
-        t.running.set(true);
-        compiler_fence(SeqCst);
+        t.running.store(true, SeqCst);
+        if FORKING.load(SeqCst) {
+            t.running.store(false, SeqCst);
+            std::thread::sleep(std::time::Duration::from_micros(50));
+            continue;
+        }
         let why = a64_run(t.cpu);
-        compiler_fence(SeqCst);
-        t.running.set(false);
-        compiler_fence(SeqCst);
+        t.running.store(false, SeqCst);
         let errno = *libc::__errno_location();
         crate::sys::signal::deliver_waiting();
         *libc::__errno_location() = errno;
@@ -348,14 +486,17 @@ struct Thunks {
     made: HashMap<usize, usize>,
     free: Vec<usize>,
 }
-static THUNKS: OnceLock<Mutex<Thunks>> = OnceLock::new();
+fn thunks() -> &'static Mutex<Thunks> {
+    static THUNKS: OnceLock<Mutex<Thunks>> = OnceLock::new();
+    THUNKS.get_or_init(Default::default)
+}
 
 /// A native function that runs this one of the program.
 pub fn callable(function: usize) -> usize {
     if !active() || function < 4096 || is_host(function) {
         return function;
     }
-    let mut thunks = THUNKS.get_or_init(Default::default).lock().unwrap();
+    let mut thunks = thunks().lock().unwrap();
     if let Some(&at) = thunks.made.get(&function) {
         return at;
     }
@@ -529,7 +670,7 @@ pub fn alias(name: &str) -> &str {
 /// registers are not those of the program. Then it stops at the next chance.
 pub fn interrupt() -> bool {
     let t = CURRENT.get();
-    if t.is_null() || unsafe { !(*t).running.get() } {
+    if t.is_null() || unsafe { !(*t).running.load(Relaxed) } {
         return false;
     }
     unsafe { a64_stop((*t).cpu) };

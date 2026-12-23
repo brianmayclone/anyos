@@ -42,8 +42,8 @@ fn worker() {
 
 fn work(path: &str) -> Result<(), String> {
     let (volume, apps) = install::load(path, &PROGRESS)?;
-    if let Some((app, _)) = apps.iter().find(|a| !a.0.intel) {
-        return Err(install::no_intel(app));
+    if let Some(message) = install::unsuitable(&apps) {
+        return Err(message);
     }
     publish(News::Checked(apps.clone()));
     while STATE.load(Acquire) != BUSY {
