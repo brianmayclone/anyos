@@ -16,4 +16,5 @@
 #include <Foundation/NSQueries.h>
 #include <Foundation/NSCoder.h>
 #include <Foundation/NSFormats.h>
+#include <Foundation/NSAttributed.h>
 #endif
