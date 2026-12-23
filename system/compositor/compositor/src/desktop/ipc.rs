@@ -302,7 +302,8 @@ impl Desktop {
                     anyos_std::println!("[ipc] SET_MENU shm_map failed for shm_id={}", shm_id);
                     return None;
                 }
-                let data = unsafe { core::slice::from_raw_parts(shm_addr as *const u8, 4096) };
+                let bytes = (anyos_std::ipc::shm_size(shm_id) as usize).min(crate::menu::MENU_BYTES);
+                let data = unsafe { core::slice::from_raw_parts(shm_addr as *const u8, bytes) };
                 if let Some(def) = MenuBarDef::parse(data) {
                     let (title, owner) = self
                         .windows
@@ -311,7 +312,10 @@ impl Desktop {
                         .map_or(("App", 0), |w| (w.title.as_str(), w.owner_tid));
                     let program = self.program_names.of_owner(owner);
                     self.menu_bar.set_menu(window_id, def, program, title);
+                    self.menu_bar.refresh_open(window_id, &mut self.compositor);
                     self.redraw_menu_of(window_id);
+                } else {
+                    anyos_std::println!("[ipc] SET_MENU rejected: win={}", window_id);
                 }
                 anyos_std::ipc::shm_unmap(shm_id);
                 let owner_tid = self

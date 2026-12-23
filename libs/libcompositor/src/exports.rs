@@ -636,7 +636,7 @@ extern "C" fn export_set_menu(
     menu_data: *const u8,
     menu_len: u32,
 ) {
-    if menu_data.is_null() || menu_len == 0 || menu_len > 4096 {
+    if menu_data.is_null() || menu_len == 0 || menu_len > 64 * 1024 {
         return;
     }
 

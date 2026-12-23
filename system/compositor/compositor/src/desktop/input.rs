@@ -484,9 +484,7 @@ impl Desktop {
         if self.menu_bar.is_dropdown_open() && self.menubar_effective_visible() {
             if self.menu_bar.system_menu_open {
                 // System menu hover update
-                if self.menu_bar.update_hover(self.mouse_x, self.mouse_y) {
-                    self.menu_bar.render_dropdown(&mut self.compositor);
-                }
+                self.menu_bar.update_hover(self.mouse_x, self.mouse_y, &mut self.compositor);
                 // Slide from system menu to app menus
                 if self.mouse_y < menubar_height() as i32 {
                     if let MenuBarHit::MenuTitle { menu_idx } =
@@ -508,9 +506,7 @@ impl Desktop {
                 }
             } else {
                 // App menu hover update
-                if self.menu_bar.update_hover(self.mouse_x, self.mouse_y) {
-                    self.menu_bar.render_dropdown(&mut self.compositor);
-                }
+                self.menu_bar.update_hover(self.mouse_x, self.mouse_y, &mut self.compositor);
                 // Slide between app menus or to system menu
                 if self.mouse_y < menubar_height() as i32 {
                     match self.menu_bar.hit_test_menubar(self.mouse_x, self.mouse_y) {
@@ -852,6 +848,9 @@ impl Desktop {
             // Check if clicking within open dropdown
             if self.menu_bar.is_dropdown_open() && self.menubar_effective_visible() {
                 if self.menu_bar.is_in_dropdown(self.mouse_x, self.mouse_y) {
+                    if self.menu_bar.is_on_submenu(self.mouse_x, self.mouse_y) {
+                        return;
+                    }
                     if self.menu_bar.system_menu_open {
                         // System menu dropdown click
                         if let Some(item_id) = self
@@ -1218,6 +1217,11 @@ impl Desktop {
     }
 
     fn handle_scroll(&mut self, dz: i32) {
+        if self.menu_bar.is_dropdown_open()
+            && self.menu_bar.scroll_dropdown(self.mouse_x, self.mouse_y, dz, &mut self.compositor)
+        {
+            return;
+        }
         if let Some(win_id) = self.focused_window {
             // MouseEvent uses positive-down like PS/2 and the remote input
             // edges below. AnyUI and captured-wheel callbacks use positive-up.
@@ -2026,10 +2030,7 @@ impl Desktop {
             let owner_wid = self.focused_window.unwrap_or(0);
             self.menu_bar.open_menu(0, owner_wid, &mut self.compositor);
             // Set hover to first non-separator item
-            if let Some(ref mut dd) = self.menu_bar.open_dropdown {
-                dd.hover_idx = Some(0);
-            }
-            self.menu_bar.render_dropdown(&mut self.compositor);
+            self.menu_bar.select_item(Some(0), &mut self.compositor);
             self.draw_menubar();
             self.compositor
                 .add_damage(Rect::new(0, 0, self.screen_width, menubar_height() + 1));
@@ -2046,7 +2047,7 @@ impl Desktop {
             .menu_bar
             .open_dropdown
             .as_ref()
-            .and_then(|dd| dd.hover_idx)
+            .and_then(|dd| dd.rows.iter().position(|r| Some(*r) == dd.hover_idx))
             .unwrap_or(item_count.wrapping_sub(1));
         let mut next = (cur + 1) % item_count;
         for _ in 0..item_count {
@@ -2055,10 +2056,7 @@ impl Desktop {
             }
             next = (next + 1) % item_count;
         }
-        if let Some(ref mut dd) = self.menu_bar.open_dropdown {
-            dd.hover_idx = Some(next);
-        }
-        self.menu_bar.render_dropdown(&mut self.compositor);
+        self.menu_bar.select_item(self.menu_row(next), &mut self.compositor);
     }
 
     /// Navigate up in the open dropdown menu.
@@ -2071,7 +2069,7 @@ impl Desktop {
             .menu_bar
             .open_dropdown
             .as_ref()
-            .and_then(|dd| dd.hover_idx)
+            .and_then(|dd| dd.rows.iter().position(|r| Some(*r) == dd.hover_idx))
             .unwrap_or(0);
         let mut prev = if cur == 0 { item_count - 1 } else { cur - 1 };
         for _ in 0..item_count {
@@ -2080,14 +2078,14 @@ impl Desktop {
             }
             prev = if prev == 0 { item_count - 1 } else { prev - 1 };
         }
-        if let Some(ref mut dd) = self.menu_bar.open_dropdown {
-            dd.hover_idx = Some(prev);
-        }
-        self.menu_bar.render_dropdown(&mut self.compositor);
+        self.menu_bar.select_item(self.menu_row(prev), &mut self.compositor);
     }
 
     /// Navigate left to previous menu.
     fn menu_navigate_left(&mut self) {
+        if self.menu_bar.close_submenu(&mut self.compositor) {
+            return;
+        }
         let menu_idx = match self.menu_bar.open_dropdown {
             Some(ref dd) => dd.menu_idx,
             None => return,
@@ -2107,10 +2105,7 @@ impl Desktop {
             .close_dropdown_with_compositor(&mut self.compositor);
         self.menu_bar
             .open_menu(prev, owner_wid, &mut self.compositor);
-        if let Some(ref mut dd) = self.menu_bar.open_dropdown {
-            dd.hover_idx = Some(0);
-        }
-        self.menu_bar.render_dropdown(&mut self.compositor);
+        self.menu_bar.select_item(Some(0), &mut self.compositor);
         self.draw_menubar();
         self.compositor
             .add_damage(Rect::new(0, 0, self.screen_width, menubar_height() + 1));
@@ -2118,6 +2113,9 @@ impl Desktop {
 
     /// Navigate right to next menu.
     fn menu_navigate_right(&mut self) {
+        if self.menu_enter_submenu() {
+            return;
+        }
         let menu_idx = match self.menu_bar.open_dropdown {
             Some(ref dd) => dd.menu_idx,
             None => return,
@@ -2137,10 +2135,7 @@ impl Desktop {
             .close_dropdown_with_compositor(&mut self.compositor);
         self.menu_bar
             .open_menu(next, owner_wid, &mut self.compositor);
-        if let Some(ref mut dd) = self.menu_bar.open_dropdown {
-            dd.hover_idx = Some(0);
-        }
-        self.menu_bar.render_dropdown(&mut self.compositor);
+        self.menu_bar.select_item(Some(0), &mut self.compositor);
         self.draw_menubar();
         self.compositor
             .add_damage(Rect::new(0, 0, self.screen_width, menubar_height() + 1));
@@ -2148,6 +2143,9 @@ impl Desktop {
 
     /// Activate the currently hovered menu item.
     fn menu_activate_item(&mut self) {
+        if self.menu_enter_submenu() {
+            return;
+        }
         let (hover_idx, menu_idx, is_system) = match self.menu_bar.open_dropdown {
             Some(ref dd) => (dd.hover_idx, dd.menu_idx, self.menu_bar.system_menu_open),
             None => return,
@@ -2203,20 +2201,32 @@ impl Desktop {
         }
     }
 
-    /// Get the number of items in the currently open dropdown.
+    /// Get the number of rows in the currently open dropdown.
     fn menu_dropdown_item_count(&self) -> usize {
-        self.menu_bar
-            .open_dropdown
-            .as_ref()
-            .and_then(|dd| self.menu_bar.menu_items(dd.menu_idx))
-            .map_or(0, |items| items.len())
+        self.menu_bar.open_dropdown.as_ref().map_or(0, |dd| dd.rows.len())
     }
 
-    fn menu_item_available(&self, idx: usize) -> bool {
-        self.menu_bar
-            .open_dropdown
-            .as_ref()
-            .and_then(|dd| self.menu_bar.get_menu_item_id(dd.menu_idx, idx))
-            .is_some()
+    /// The item in a row of the open dropdown.
+    fn menu_row(&self, row: usize) -> Option<usize> {
+        self.menu_bar.open_dropdown.as_ref()?.rows.get(row).copied()
+    }
+
+    fn menu_item_available(&self, row: usize) -> bool {
+        self.menu_row(row)
+            .and_then(|i| {
+                let dd = self.menu_bar.open_dropdown.as_ref()?;
+                self.menu_bar.menu_items(dd.menu_idx)?.get(i)
+            })
+            .is_some_and(|item| !item.is_separator() && !item.is_disabled())
+    }
+
+    /// Open the submenu of the highlighted item and highlight its first one.
+    fn menu_enter_submenu(&mut self) -> bool {
+        if !self.menu_bar.open_submenu(&mut self.compositor) {
+            return false;
+        }
+        let first = (0..self.menu_dropdown_item_count()).find(|row| self.menu_item_available(*row));
+        self.menu_bar.select_item(first.and_then(|row| self.menu_row(row)), &mut self.compositor);
+        true
     }
 }

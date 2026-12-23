@@ -8,7 +8,7 @@ pub(crate) mod rendering;
 pub(crate) mod types;
 
 pub use types::{
-    Menu, MenuBarDef, MenuBarHit, MenuItem, OpenDropdown, StatusIcon, APP_MENU_ABOUT,
+    MENU_BYTES, Menu, MenuBarDef, MenuBarHit, MenuItem, OpenDropdown, StatusIcon, APP_MENU_ABOUT,
     APP_MENU_HIDE, APP_MENU_QUIT, MENU_FLAG_SEPARATOR, SYS_MENU_ABOUT, SYS_MENU_LOGOUT,
     SYS_MENU_RESTART, SYS_MENU_SETTINGS, SYS_MENU_SHUTDOWN, SYS_MENU_SLEEP,
 };
@@ -34,6 +34,10 @@ pub struct MenuBar {
 
     /// Currently open dropdown (if any)
     pub open_dropdown: Option<OpenDropdown>,
+    /// The menus that lead to it, if it is a submenu.
+    pub(crate) parents: Vec<OpenDropdown>,
+    /// Last place of the pointer, for the way into a submenu.
+    pointer: (i32, i32),
 
     /// Registered status icons (right side of menubar, left of clock)
     pub(crate) status_icons: Vec<StatusIcon>,
@@ -57,6 +61,8 @@ impl MenuBar {
             screen_width,
             system_items: Self::system_menu_items(),
             open_dropdown: None,
+            parents: Vec::new(),
+            pointer: (0, 0),
             status_icons: Vec::with_capacity(8),
             status_icon_x: Vec::new(),
             active_window_id: None,
@@ -92,9 +98,11 @@ impl MenuBar {
         program: Option<&str>,
         window_title: &str,
     ) {
+        let own = def.menus.first().and_then(|menu| menu.items.first()).is_some_and(|item| item.flags & MENU_FLAG_PROGRAM != 0);
         let app_name = program.unwrap_or(window_title);
-        def.follows_title = program.is_none();
+        def.follows_title = program.is_none() && !own;
         match def.menus.first_mut() {
+            Some(_) if own => {}
             Some(menu) if menu.title == app_name || menu.title == window_title => {
                 menu.title = String::from(app_name);
             }
@@ -114,6 +122,9 @@ impl MenuBar {
             ("Hide", APP_MENU_HIDE),
             ("Quit", APP_MENU_QUIT),
         ] {
+            if own {
+                break;
+            }
             let translated = anyos_std::i18n::t(command);
             if items.iter().any(|item| {
                 item.item_id == item_id
@@ -193,6 +204,7 @@ impl MenuBar {
         {
             for menu in &mut entry.1.menus {
                 if let Some(item) = menu.items.iter_mut().find(|i| i.item_id == item_id) {
+                    let new_flags = item.flags & !MENU_FLAGS_STATE | new_flags & MENU_FLAGS_STATE;
                     if item.flags != new_flags {
                         item.flags = new_flags;
                         return true;

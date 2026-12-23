@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Starts an installed macOS application and follows a list of steps:
   wait SECONDS | expect REGEX | click X Y | right X Y | double X Y | move X Y | key NAME...
-  type TEXT | shot NAME | log
+  type TEXT | text TEXT (without return) | shot NAME
 Coordinates are pixels of the 1024x768 screen."""
 import os
 from pathlib import Path
@@ -65,6 +65,8 @@ with boot(args, disk, fresh=True, qmp=q, cpus=2, online=args.online, standard_us
                     guest.key(k)
             elif what == "type":
                 guest.enter(rest[0])
+            elif what == "text":
+                guest.text(rest[0])
             elif what == "shot":
                 guest.screenshot(rest[0])
             else:

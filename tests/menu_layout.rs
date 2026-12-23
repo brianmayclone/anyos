@@ -1,4 +1,5 @@
 //! Host tests for the compositor menu bar's shared paint and hit bounds.
+extern crate alloc;
 #[path = "../system/compositor/compositor/src/menu/layout.rs"]
 mod layout;
 
@@ -62,4 +63,33 @@ fn status_icon_padding_does_not_change_visual_scale() {
             assert_eq!(dw * h as u32, dh * w as u32);
         }
     }
+}
+
+#[test]
+fn submenus_follow_their_item() {
+    // File, Recent > (a, b > (c)), Quit
+    let flags = [0, 8, 0x100, 0x108, 0x200, 0];
+    assert_eq!(layout::rows(&flags, None), [0, 1, 5]);
+    assert_eq!(layout::rows(&flags, Some(1)), [2, 3]);
+    assert_eq!(layout::rows(&flags, Some(3)), [4]);
+    assert!(layout::rows(&flags, Some(5)).is_empty());
+    assert!(layout::rows(&[], None).is_empty());
+}
+
+#[test]
+fn submenus_stay_on_the_screen() {
+    let screen = (1024, 768);
+    assert_eq!(layout::beside((100, 200), 60, (180, 300), screen, 28, 4), (296, 60));
+    assert_eq!(layout::beside((800, 200), 60, (180, 300), screen, 28, 4), (624, 60));
+    assert_eq!(layout::beside((100, 200), 700, (180, 300), screen, 28, 4), (296, 468));
+    assert_eq!(layout::beside((100, 200), 700, (180, 800), screen, 28, 4), (296, 28));
+}
+
+#[test]
+fn keyboard_brings_rows_into_view() {
+    assert_eq!(layout::reveal(0, 10, 40, 200, 1000), 0);
+    assert_eq!(layout::reveal(0, 300, 330, 200, 1000), 130);
+    assert_eq!(layout::reveal(400, 300, 330, 200, 1000), 300);
+    assert_eq!(layout::reveal(0, 990, 1020, 200, 1000), 800);
+    assert_eq!(layout::reveal(0, -10, 20, 300, 200), 0);
 }

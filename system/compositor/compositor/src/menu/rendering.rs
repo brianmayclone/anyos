@@ -92,10 +92,12 @@ impl MenuBar {
 
     /// Render the dropdown layer content.
     pub fn render_dropdown(&self, compositor: &mut Compositor) {
-        let dd = match &self.open_dropdown {
-            Some(d) => d,
-            None => return,
-        };
+        if let Some(dd) = &self.open_dropdown {
+            self.render_level(dd, compositor);
+        }
+    }
+
+    pub(super) fn render_level(&self, dd: &OpenDropdown, compositor: &mut Compositor) {
         let Some(items) = self.menu_items(dd.menu_idx) else {
             return;
         };
@@ -109,7 +111,18 @@ impl MenuBar {
             super::panel::paint(pixels, w, h, radius, color_dropdown_bg(), color_dropdown_border());
 
             // Render each item
-            for (i, (item, &iy)) in items.iter().zip(&dd.items_y).enumerate() {
+            let more = (dd.scroll > 0, dd.scroll + (h as i32) < dd.content);
+            let edge = scale(16) as i32;
+            for (&i, &top) in dd.rows.iter().zip(&dd.items_y) {
+                let Some(item) = items.get(i) else {
+                    break;
+                };
+                let iy = top - dd.scroll;
+                if iy < if more.0 { edge } else { 0 }
+                    || iy + item.height() as i32 > h as i32 - if more.1 { edge } else { 0 }
+                {
+                    continue;
+                }
                 if item.is_separator() {
                     let line_y = iy + item.height() as i32 / 2;
                     if line_y >= 0 && (line_y as u32) < h {
@@ -188,6 +201,10 @@ impl MenuBar {
                     text_color,
                     item.text(),
                 );
+                if item.is_submenu() {
+                    let (x, y) = (w as i32 - scale(20) as i32, iy + item.height() as i32 / 2);
+                    chevron(pixels, w, h, x, y, (1, 0), text_color);
+                }
                 if let Some(keys) = item.keys() {
                     let (tw, _) = anyos_std::ui::window::font_measure(FONT_ID, scaled_font_size(), keys);
                     let quiet = dd.hover_idx != Some(i) || item.is_disabled();
@@ -206,8 +223,37 @@ impl MenuBar {
             }
         }
 
+        if let Some(pixels) = compositor.layer_pixels(dd.layer_id) {
+            let (w, h) = (dd.width, dd.height);
+            let (x, step) = (w as i32 / 2, scale(8) as i32);
+            if dd.scroll > 0 {
+                chevron(pixels, w, h, x, step, (0, -1), color_menubar_text());
+            }
+            if dd.scroll + (h as i32) < dd.content {
+                chevron(pixels, w, h, x, h as i32 - step, (0, 1), color_menubar_text());
+            }
+        }
+
         compositor.mark_layer_dirty(dd.layer_id);
         let bounds = Rect::new(dd.x, dd.y, dd.width, dd.height);
         compositor.add_damage(bounds);
+    }
+}
+
+/// A small arrow around (`x`, `y`) that points to `(dx, dy)`.
+fn chevron(pixels: &mut [u32], w: u32, h: u32, x: i32, y: i32, (dx, dy): (i32, i32), color: u32) {
+    let arm = scale(4) as i32;
+    let thick = scale(2) as i32;
+    for along in -arm..=arm {
+        for t in 0..thick {
+            let back = arm / 2 - along.abs() - t;
+            let (px, py) = if dx != 0 { (x + dx * back, y + along) } else { (x + along, y + dy * back) };
+            if px >= 0 && py >= 0 && (px as u32) < w && (py as u32) < h {
+                let idx = (py as u32 * w + px as u32) as usize;
+                if idx < pixels.len() {
+                    pixels[idx] = color;
+                }
+            }
+        }
     }
 }

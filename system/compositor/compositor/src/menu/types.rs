@@ -95,6 +95,16 @@ pub(crate) const SYSTEM_MENU_INDEX: usize = usize::MAX;
 pub const MENU_FLAG_DISABLED: u32 = 0x01;
 pub const MENU_FLAG_SEPARATOR: u32 = 0x02;
 pub const MENU_FLAG_CHECKED: u32 = 0x04;
+/// The items after this one with a greater depth (bits 8 to 11) are its submenu.
+pub const MENU_FLAG_SUBMENU: u32 = 0x08;
+/// On the first item of the first menu: it is the menu of the program, with
+/// its own commands to hide and to quit.
+pub(super) const MENU_FLAG_PROGRAM: u32 = 0x10;
+/// What a program may change later. The rest is the structure of the menu.
+pub(super) const MENU_FLAGS_STATE: u32 = MENU_FLAG_DISABLED | MENU_FLAG_CHECKED;
+
+/// Largest description of a menu bar, in bytes.
+pub const MENU_BYTES: usize = 64 * 1024;
 
 // ── Well-known App Menu Item IDs ─────────────────────────────────────────────
 
@@ -145,6 +155,9 @@ impl MenuItem {
     pub fn is_separator(&self) -> bool {
         self.flags & MENU_FLAG_SEPARATOR != 0
     }
+    pub fn is_submenu(&self) -> bool {
+        self.flags & MENU_FLAG_SUBMENU != 0
+    }
     pub fn is_checked(&self) -> bool {
         self.flags & MENU_FLAG_CHECKED != 0
     }
@@ -177,8 +190,16 @@ pub struct OpenDropdown {
     pub y: i32,
     pub width: u32,
     pub height: u32,
+    /// Index into the items of the menu, as in `rows`.
     pub hover_idx: Option<usize>,
+    /// The items of this level, and their top edges in the unscrolled content.
+    pub(crate) rows: Vec<usize>,
     pub(crate) items_y: Vec<i32>,
+    /// Item that opened this submenu.
+    pub(crate) opener: Option<usize>,
+    /// Hidden part above, if the content is taller than the screen.
+    pub(crate) scroll: i32,
+    pub(crate) content: i32,
 }
 
 pub struct StatusIcon {
@@ -239,7 +260,7 @@ impl MenuBarDef {
         }
 
         let num_menus = read_u32(data, 4) as usize;
-        if num_menus > 16 {
+        if num_menus > 32 {
             return None;
         }
 
@@ -252,7 +273,7 @@ impl MenuBarDef {
             }
             let title_len = read_u32(data, offset) as usize;
             offset += 4;
-            if offset + title_len > data.len() || title_len > 64 {
+            if offset + title_len > data.len() || title_len > 256 {
                 return None;
             }
             let title = core::str::from_utf8(&data[offset..offset + title_len]).ok()?;
@@ -264,7 +285,7 @@ impl MenuBarDef {
             }
             let num_items = read_u32(data, offset) as usize;
             offset += 4;
-            if num_items > 32 {
+            if num_items > 512 {
                 return None;
             }
 
@@ -277,7 +298,7 @@ impl MenuBarDef {
                 let flags = read_u32(data, offset + 4);
                 let label_len = read_u32(data, offset + 8) as usize;
                 offset += 12;
-                if offset + label_len > data.len() || label_len > 64 {
+                if offset + label_len > data.len() || label_len > 512 {
                     return None;
                 }
                 let label = core::str::from_utf8(&data[offset..offset + label_len]).ok()?;
