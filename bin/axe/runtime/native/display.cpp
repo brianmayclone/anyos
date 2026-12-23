@@ -39,6 +39,7 @@ struct Layer {
   std::atomic<int> refs{1};
   Layer *parent = nullptr, *relative = nullptr;
   std::vector<Layer *> children;
+  std::vector<Layer *> relatives;  // Drawn in the order of this layer, but placed by their parents.
   int z = 0;
   float x = 0, y = 0, a = 1, b = 0, c = 0, d = 1, alpha = 1;
   float color[3] = {-1, -1, -1};
@@ -57,11 +58,23 @@ void attach(Layer *l, Layer *parent) {
   l->parent = parent;
   if (parent) parent->children.push_back(l);
 }
+void release(Layer *l);
+void order_by(Layer *l, Layer *other) {  // Caller holds the mutex. Null: by the parent.
+  for (Layer *o = other; o; o = o->relative ? o->relative : o->parent) if (o == l) return;
+  retain(other);
+  if (Layer *old = l->relative) {
+    auto &v = old->relatives;
+    v.erase(std::remove(v.begin(), v.end(), l), v.end());
+    release(old);
+  }
+  l->relative = other;
+  if (other) other->relatives.push_back(l);
+}
 void release(Layer *l) {  // Caller holds the mutex.
   if (!l || --l->refs) return;
   for (Layer *c : l->children) c->parent = nullptr;
   attach(l, nullptr);
-  release(l->relative);
+  order_by(l, nullptr);
   if (l->buffer) AHardwareBuffer_release(l->buffer);
   delete l;
 }
@@ -137,22 +150,37 @@ void draw(const Target &t, Layer *l, const Matrix &m, Rect clip, float alpha) {
   AHardwareBuffer_unlock(l->buffer, nullptr);
 }
 
-void paint(const Target &t, Layer *l, Matrix m, Rect clip, float alpha) {
-  if (l->hidden) return;
-  Matrix n;
+struct Place { Matrix m; Rect clip; float alpha; };
+bool enter(Layer *l, Place &p) {  // From the place of the parent to that of l.
+  if (l->hidden) return false;
+  const Matrix m = p.m;
+  Matrix &n = p.m;
   n.a = m.a * l->a + m.c * l->c; n.c = m.a * l->b + m.c * l->d;
   n.b = m.b * l->a + m.d * l->c; n.d = m.b * l->b + m.d * l->d;
   n.x = m.x + m.a * l->x + m.c * l->y;
   n.y = m.y + m.b * l->x + m.d * l->y;
-  if (l->crop.valid()) clip = intersect(clip, bounds(n, l->crop.l, l->crop.t, l->crop.r, l->crop.b));
-  if (!clip.valid()) return;
-  alpha *= l->alpha;
-  std::vector<Layer *> order(l->children);
+  if (l->crop.valid()) p.clip = intersect(p.clip, bounds(n, l->crop.l, l->crop.t, l->crop.r, l->crop.b));
+  p.alpha *= l->alpha;
+  return p.clip.valid();
+}
+bool locate(const Target &t, Layer *l, Place &p) {  // The place of the parent of l.
+  if (l == root) { p = {{}, {0, 0, t.width, t.height}, 1}; return true; }
+  return l->parent && locate(t, l->parent, p) && enter(l->parent, p);
+}
+void paint(const Target &t, Layer *l, Place p) {
+  if (!enter(l, p)) return;
+  std::vector<Layer *> order;
+  for (Layer *c : l->children) if (!c->relative) order.push_back(c);
+  order.insert(order.end(), l->relatives.begin(), l->relatives.end());
   std::stable_sort(order.begin(), order.end(), [](Layer *a, Layer *b) { return a->z < b->z; });
+  auto one = [&](Layer *c) {
+    Place from = p;
+    if (!c->relative || locate(t, c, from)) paint(t, c, from);
+  };
   size_t i = 0;
-  for (; i < order.size() && order[i]->z < 0; i++) paint(t, order[i], n, clip, alpha);
-  if (alpha > 0) draw(t, l, n, clip, alpha);
-  for (; i < order.size(); i++) paint(t, order[i], n, clip, alpha);
+  for (; i < order.size() && order[i]->z < 0; i++) one(order[i]);
+  if (p.alpha > 0) draw(t, l, p.m, p.clip, p.alpha);
+  for (; i < order.size(); i++) one(order[i]);
 }
 
 bool transfer(int fd, void *p, size_t n, bool in) {
@@ -225,7 +253,7 @@ void present() {
       clock_gettime(CLOCK_MONOTONIC, &previous);
       dirty = false;
       frame.assign((size_t)w * h, 0xff000000u);
-      if (root) paint({frame.data(), w, h}, root, {}, {0, 0, w, h}, 1);
+      if (root) paint({frame.data(), w, h}, root, {{}, {0, 0, w, h}, 1});
     }
     int top = 0, bottom = h, left = 0, right = w;
     if (w == lw && h == lh) {
@@ -330,8 +358,11 @@ void t_merge(JNIEnv *, jclass, jlong t, jlong o) {
 }
 void t_clear(JNIEnv *, jclass, jlong t) { T(t)->steps.clear(); }
 void t_committed(JNIEnv *e, jclass, jlong t, jobject l) { T(t)->committed.push_back(e->NewGlobalRef(l)); }
-void t_layer(JNIEnv *, jclass, jlong t, jlong l, jint z) { step(t, l, [=](Layer *o) { o->z = z; }); }
-void t_relative(JNIEnv *, jclass, jlong t, jlong l, jlong, jint z) { step(t, l, [=](Layer *o) { o->z = z; }); }
+void t_layer(JNIEnv *, jclass, jlong t, jlong l, jint z) { step(t, l, [=](Layer *o) { o->z = z; order_by(o, nullptr); }); }
+void t_relative(JNIEnv *, jclass, jlong t, jlong l, jlong other, jint z) {
+  retain((Layer *)other);
+  step(t, l, [=](Layer *o) { o->z = z; order_by(o, (Layer *)other); release((Layer *)other); });
+}
 void t_position(JNIEnv *, jclass, jlong t, jlong l, jfloat x, jfloat y) { step(t, l, [=](Layer *o) { o->x = x; o->y = y; }); }
 void t_scale(JNIEnv *, jclass, jlong t, jlong l, jfloat x, jfloat y) { step(t, l, [=](Layer *o) { o->a = x; o->d = y; o->b = o->c = 0; }); }
 void t_matrix(JNIEnv *, jclass, jlong t, jlong l, jfloat a, jfloat b, jfloat c, jfloat d) {
@@ -374,11 +405,102 @@ struct Queue {
   bool fit, closed = false;
   int64_t frames = 0;
   std::function<void()> wake;
+  AHardwareBuffer *converted[2] = {};
 };
+
+// Video decoders and some games send other formats than RGBA. The reader
+// refuses those, so they are converted while it picks them up.
+struct Item {  // Start of android::BufferItem.
+  AHardwareBuffer *buffer;
+  void *fence, *fence_time[2];
+  Rect crop;
+  uint32_t transform, scaling;
+  int64_t time;
+  bool automatic;
+  int32_t dataspace;
+};
+template <int step> void yuv_row(const uint8_t *y, const uint8_t *cb, const uint8_t *cr, uint32_t *out, int width, const int *k) {
+  auto part = [](int v) { return (uint32_t)std::clamp(v >> 16, 0, 255); };
+  for (int x = 0; x < width; x++) {
+    int l = (y[x] - k[0]) * k[1] + 32768, b = cb[x / 2 * step] - 128, r = cr[x / 2 * step] - 128;
+    out[x] = 0xff000000u | part(l + b * k[5]) << 16 | part(l - b * k[3] - r * k[4]) << 8 | part(l + r * k[2]);
+  }
+}
+bool convert(const Item &item, AHardwareBuffer *to, int width, int height, const AHardwareBuffer_Desc &from) {
+  AHardwareBuffer_Desc desc;
+  AHardwareBuffer_describe(to, &desc);
+  AHardwareBuffer_Planes p = {};
+  uint32_t *out;
+  if (AHardwareBuffer_lockPlanes(item.buffer, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, nullptr, &p)) return false;
+  if (AHardwareBuffer_lock(to, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, nullptr, (void **)&out)) {
+    AHardwareBuffer_unlock(item.buffer, nullptr);
+    return false;
+  }
+  // Without a statement by the decoder: BT.709 for HD, BT.601 below, limited range.
+  // The low numbers are names from before Android 7.
+  int space = item.dataspace, standard = space == 0x104 ? 1 : space >= 0x101 && space <= 0x103 ? 2 : space >> 16 & 63;
+  bool full = space == 0x101 || (space >> 27 & 7) == 1, hd = standard ? standard == 1 : height >= 720;
+  float s = 65536 * (full ? 1 : 255 / 224.f);
+  static const float weights[3][4] = {{1.402f, .3441f, .7141f, 1.772f}, {1.5748f, .1873f, .4681f, 1.8556f}, {1.4746f, .1646f, .5714f, 1.8814f}};
+  const float *c = weights[standard == 6 || standard == 7 ? 2 : hd];
+  const int k[] = {full ? 0 : 16, full ? 65536 : (int)(65536 * 255 / 219.f), (int)(c[0] * s), (int)(c[1] * s), (int)(c[2] * s), (int)(c[3] * s)};
+  for (int y = 0; y < height; y++) {
+    int sy = y + item.crop.t, sx = item.crop.l;
+    uint32_t *d = out + (size_t)y * desc.stride;
+    auto line = [&](int n, int row) { return (const uint8_t *)p.planes[n].data + (size_t)row * p.planes[n].rowStride; };
+    if (p.planeCount >= 3) {
+      int step = p.planes[1].pixelStride;
+      const uint8_t *cb = line(1, sy / 2) + sx / 2 * step, *cr = line(2, sy / 2) + sx / 2 * step;
+      if (step == 1) yuv_row<1>(line(0, sy) + sx, cb, cr, d, width, k);
+      else yuv_row<2>(line(0, sy) + sx, cb, cr, d, width, k);
+    } else if (from.format == AHARDWAREBUFFER_FORMAT_R5G6B5_UNORM) {
+      auto *q = (const uint16_t *)line(0, sy) + sx;
+      for (int x = 0; x < width; x++) d[x] = 0xff000000u | (q[x] >> 11) * 255 / 31 | (q[x] >> 5 & 63) * 255 / 63 << 8 | (q[x] & 31) * 255 / 31 << 16;
+    } else {
+      auto *q = (const uint32_t *)line(0, sy) + sx;
+      for (int x = 0; x < width; x++) d[x] = q[x] | 0xff000000u;
+    }
+  }
+  AHardwareBuffer_unlock(to, nullptr);
+  AHardwareBuffer_unlock(item.buffer, nullptr);
+  return true;
+}
+void show(Queue *q, Item item, const AHardwareBuffer_Desc &from) {
+  Rect whole = {0, 0, (int)from.width, (int)from.height};
+  item.crop = intersect(item.crop, whole);
+  if (!item.crop.valid()) item.crop = whole;
+  int width = item.crop.r - item.crop.l, height = item.crop.b - item.crop.t;
+  AHardwareBuffer *shown;
+  {
+    std::lock_guard<std::mutex> g(mutex);
+    shown = q->layer ? q->layer->buffer : nullptr;
+  }
+  AHardwareBuffer *&to = q->converted[q->converted[0] && q->converted[0] == shown];
+  AHardwareBuffer_Desc desc = {};
+  if (to) AHardwareBuffer_describe(to, &desc);
+  if ((int)desc.width != width || (int)desc.height != height) {
+    if (to) AHardwareBuffer_release(to);
+    to = nullptr;
+    desc = {(uint32_t)width, (uint32_t)height, 1, AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM,
+            AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, 0, 0, 0};
+    if (AHardwareBuffer_allocate(&desc, &to)) { to = nullptr; return; }
+  }
+  if (!convert(item, to, width, height, from)) return;
+  std::lock_guard<std::mutex> g(mutex);
+  q->frames++;
+  if (!q->layer || q->closed) return;
+  AHardwareBuffer_acquire(to);
+  set_buffer(q->layer, to);
+  invalidate();
+}
+thread_local Queue *receiving;
 void available(void *context, AImageReader *reader) {
   auto *q = (Queue *)context;
   AImage *image = nullptr;
-  if (AImageReader_acquireLatestImage(reader, &image) != AMEDIA_OK || !image) return;
+  receiving = q;
+  media_status_t status = AImageReader_acquireLatestImage(reader, &image);
+  receiving = nullptr;
+  if (status != AMEDIA_OK || !image) return;
   AHardwareBuffer *b = nullptr;
   AImage_getHardwareBuffer(image, &b);
   AImage *old;
@@ -440,6 +562,7 @@ void q_destroy(JNIEnv *, jclass, jlong p) {
     if (old) AImage_delete(old);
     AImageReader_delete(q->reader);
   }
+  for (AHardwareBuffer *b : q->converted) if (b) AHardwareBuffer_release(b);
   delete q;
 }
 jlong q_frame(JNIEnv *, jclass, jlong p) { return ((Queue *)p)->frames; }
@@ -655,6 +778,25 @@ jint host_spawn(JNIEnv *e, jclass, jstring name) {
   return pid;
 }
 }  // namespace
+// The reader calls this for each frame of a window surface.
+#define EXPORTED extern "C" __attribute__((visibility("default")))
+EXPORTED int axe_acquire(void *consumer, void *frame, int64_t when, bool wait) __asm__("_ZN7android18BufferItemConsumer13acquireBufferEPNS_10BufferItemElb");
+int axe_acquire(void *consumer, void *frame, int64_t when, bool wait) {
+  static const auto acquire = (int (*)(void *, void *, int64_t, bool))dlsym(RTLD_NEXT, "_ZN7android18BufferItemConsumer13acquireBufferEPNS_10BufferItemElb");
+  static const auto release = (int (*)(void *, const void *, const void *))dlsym(RTLD_NEXT, "_ZN7android18BufferItemConsumer13releaseBufferERKNS_10BufferItemERKNS_2spINS_5FenceEEE");
+  static const void *no_fence = dlsym(RTLD_DEFAULT, "_ZN7android5Fence8NO_FENCE" "E");
+  Queue *q = receiving;
+  int error = acquire(consumer, frame, when, wait);
+  if (error || !q || !release || !no_fence) return error;
+  const Item &item = *(const Item *)frame;
+  if (!item.buffer) return error;
+  AHardwareBuffer_Desc desc;
+  AHardwareBuffer_describe(item.buffer, &desc);
+  if (desc.format == AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM) return error;
+  show(q, item, desc);
+  release(consumer, frame, no_fence);
+  return 2;  // No buffer available: nothing is left for the reader.
+}
 void keep_log();
 extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, void *) {
   keep_log();
