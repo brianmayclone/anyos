@@ -45,7 +45,7 @@ mod intersection;
 mod resize;
 mod xhr;
 mod xhr_async;
-pub use xhr_async::XhrJob;
+pub use xhr_async::{Loaded, XhrJob};
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;

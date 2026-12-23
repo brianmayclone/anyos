@@ -482,6 +482,10 @@ impl SourceText {
         self.0.as_ref()?.outline.as_ref()
     }
 
+    pub(crate) fn range(&self) -> Option<(u32, u32)> {
+        self.0.as_ref().map(|range| (range.start, range.end))
+    }
+
     pub(crate) fn whole(&self) -> Option<&alloc::rc::Rc<str>> {
         Some(&self.0.as_ref()?.source)
     }

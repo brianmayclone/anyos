@@ -118,7 +118,16 @@ pub(crate) fn install(wv: &mut libwebview::WebView, document: &str, cookies: &Ho
         document: document.into(),
     }));
     runtime.set_xhr_worker(|job: XhrJob| {
-        std::thread::spawn(move || job.run());
+        // The parser needs the deep stack.
+        let worker = std::thread::Builder::new().stack_size(8 << 20);
+        worker.spawn(move || {
+            if let Some(mut loaded) = job.load() {
+                if loaded.is_large_script() {
+                    loaded.prepare();
+                }
+                loaded.deliver();
+            }
+        }).unwrap();
     });
 }
 

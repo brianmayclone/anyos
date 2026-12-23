@@ -1887,12 +1887,12 @@ fn global_eval(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 /// pending microtasks. Errors are reported to the host, not thrown by the
 /// DOM insertion method. Script code does not inherit caller strictness.
 pub fn run_inserted_script(vm: &mut Vm, src: &str) -> Result<(), String> {
-    let mut parser = crate::parser::Parser::from_source(src);
-    let program = parser.parse_program();
-    if let Some(message) = parser.errors.first() {
-        return Err(message.clone());
-    }
-    let chunk = crate::compiler::Compiler::new().compile(&program);
+    run_prepared_script(vm, crate::prepared::Prepared::compile(src, false))
+}
+
+/// The same for a script that was compiled ahead.
+pub fn run_prepared_script(vm: &mut Vm, script: crate::prepared::Prepared) -> Result<(), String> {
+    let chunk = script.into_chunk()?;
     let outer = vm.last_exception.take();
     let handler_depth = vm.try_handlers.len();
     run_global_chunk(vm, chunk, "<script>");

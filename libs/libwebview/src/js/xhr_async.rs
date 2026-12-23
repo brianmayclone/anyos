@@ -70,8 +70,17 @@ impl XhrJob {
         self.response.strong_count() != 0
     }
 
-    pub fn run(mut self) {
+    pub fn run(self) {
+        if let Some(loaded) = self.load() {
+            loaded.deliver();
+        }
+    }
+
+    /// Load the response. A thread with a stack of 8 MiB may call
+    /// [`Loaded::prepare`] before [`Loaded::deliver`].
+    pub fn load(mut self) -> Option<Loaded> {
         if self.is_live() {
+            let script = self.request.as_ref().unwrap().loads_script();
             let request = self.request.take().unwrap();
             let reply = if self.streaming {
                 let mut sent = 0;
@@ -88,10 +97,36 @@ impl XhrJob {
             } else {
                 request.run()
             };
-            if let (Some(slot), Some(reply)) = (self.response.upgrade(), reply) {
-                slot.reply
-                    .store(Box::into_raw(Box::new(reply)), Ordering::Release);
-            }
+            return Some(Loaded { reply: reply?, script, job: self });
+        }
+        None
+    }
+}
+
+/// A response on its way to the document.
+pub struct Loaded {
+    reply: Reply,
+    script: bool,
+    /// Dropped last, which announces the response.
+    job: XhrJob,
+}
+
+impl Loaded {
+    /// Whether preparing saves the document more than handing over costs.
+    pub fn is_large_script(&self) -> bool {
+        self.script && self.reply.response.body.len() >= 32 * 1024 && (200..300).contains(&self.reply.response.status)
+    }
+
+    pub fn prepare(&mut self) {
+        if self.job.is_live() {
+            self.reply.script = Some(libjs::prepared::Prepared::new(&alloc::string::String::from_utf8_lossy(&self.reply.response.body)));
+        }
+    }
+
+    pub fn deliver(self) {
+        let Self { reply, job, .. } = self;
+        if let Some(slot) = job.response.upgrade() {
+            slot.reply.store(Box::into_raw(Box::new(reply)), Ordering::Release);
         }
     }
 }

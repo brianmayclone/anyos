@@ -8,6 +8,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
+use libjs::prepared::Prepared;
 use libjs::value::{JsObject, Property};
 use libjs::vm::{accessor_fn, native_fn};
 use libjs::JsValue;
@@ -5716,14 +5717,14 @@ fn prepare_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
         super::webapi::modules::start(vm, script, &address, Some(text));
         return;
     }
-    execute_classic_script(vm, script, &text);
+    execute_classic_script(vm, script, Prepared::new(&text));
 }
 
-fn execute_classic_script(vm: &mut Vm, script: &JsValue, text: &str) {
+fn execute_classic_script(vm: &mut Vm, script: &JsValue, source: Prepared) {
     let doc = vm.get_global("document");
     let previous = doc.get_property("currentScript");
     doc.set_property("currentScript".into(), script.clone());
-    let result = libjs::vm::builtins::run_inserted_script(vm, text);
+    let result = libjs::vm::builtins::run_prepared_script(vm, source);
     doc.set_property("currentScript".into(), previous);
     if let Err(message) = result {
         anyos_std::println!("[js] inserted script: {}", message);
@@ -5800,10 +5801,10 @@ pub(super) fn complete_external_script(vm: &mut Vm, script: JsValue, reply: Opti
         ((200..300).contains(&response.status)
             && runs_as_script(&response.headers)
             && super::webapi::integrity_matches(&integrity, &response.body, kind != "opaque"))
-            .then_some(response.body)
+            .then(|| reply.script.unwrap_or_else(|| Prepared::new(&String::from_utf8_lossy(&response.body))))
     });
     let event = if let Some(source) = source {
-        execute_classic_script(vm, &script, &String::from_utf8_lossy(&source));
+        execute_classic_script(vm, &script, source);
         "load"
     } else {
         "error"

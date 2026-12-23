@@ -84,6 +84,8 @@ pub(super) struct Reply {
     pub kind: &'static str,
     pub redirected: bool,
     pub response: ScriptResponse,
+    /// The body of a classic script, compiled by the thread that loaded it.
+    pub script: Option<libjs::prepared::Prepared>,
 }
 
 fn has_url_scheme(url: &str) -> bool {
@@ -592,6 +594,10 @@ impl Prepared {
         }
     }
 
+    pub(super) fn loads_script(&self) -> bool {
+        matches!(self, Self::Full { request, .. } if request.destination == super::Destination::Script)
+    }
+
     pub(super) fn run(self) -> Option<Reply> {
         self.run_with_progress(None)
     }
@@ -601,6 +607,7 @@ impl Prepared {
             Self::Simple { url, load } => {
                 let (status, body) = load(&url)?;
                 Some(Reply {
+                    script: None,
                     url,
                     kind: "basic",
                     redirected: false,
@@ -665,6 +672,7 @@ fn filter_response(
     if cross_origin {
         if no_cors && for_page {
             return Some(Reply {
+                script: None,
                 url: String::new(),
                 kind: "opaque",
                 redirected: false,
@@ -712,6 +720,7 @@ fn filter_response(
                 ))
     });
     Some(Reply {
+        script: None,
         url: request.url.clone(),
         kind: match (cross_origin, no_cors) {
             (false, _) => "basic",

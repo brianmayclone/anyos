@@ -51,6 +51,7 @@ pub mod lexer;
 mod native;
 pub(crate) mod name;
 pub mod parser;
+pub mod prepared;
 pub mod regexp;
 pub mod table;
 pub mod text;
@@ -104,6 +105,15 @@ impl JsEngine {
     }
 
     fn execute_source(&mut self, source: &str, name: Option<&str>, is_eval: bool) -> JsValue {
+        if name.is_none() && self.vm.debug_hook.is_none() && prepared::is_kept(source) {
+            return match prepared::Prepared::with_result(source, is_eval).into_chunk() {
+                Ok(chunk) => self.vm.execute(chunk),
+                Err(message) => {
+                    self.vm.last_exception = Some(self.vm.make_syntax_error(&message));
+                    JsValue::Undefined
+                }
+            };
+        }
         // Tokenize
         let mut parser = parser::Parser::from_source(source);
         #[cfg(feature = "host")]

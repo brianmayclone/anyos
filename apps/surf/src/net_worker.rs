@@ -1884,6 +1884,43 @@ fn instant_timing(request_id: u32, submitted_ms: u32, dequeued_ms: u32) -> http:
     }
 }
 
+static PREPARE_LOCK: AtomicBool = AtomicBool::new(false);
+static mut PREPARE: Vec<libwebview::js::Loaded> = Vec::new();
+
+fn next_to_prepare() -> Option<libwebview::js::Loaded> {
+    acquire(&PREPARE_LOCK);
+    let next = unsafe { (*core::ptr::addr_of_mut!(PREPARE)).pop() };
+    release(&PREPARE_LOCK);
+    next
+}
+
+/// Large scripts are compiled here, so that the document does not stand still
+/// for it. That takes a deeper stack than the network needs.
+fn deliver_xhr(loaded: libwebview::js::Loaded) {
+    if !loaded.is_large_script() {
+        return loaded.deliver();
+    }
+    acquire(&PREPARE_LOCK);
+    unsafe { (*core::ptr::addr_of_mut!(PREPARE)).push(loaded) };
+    release(&PREPARE_LOCK);
+    let prepare = || {
+        if let Some(mut loaded) = next_to_prepare() {
+            loaded.prepare();
+            loaded.deliver();
+        }
+    };
+    match anyos_std::process::Thread::spawn_with_stack(prepare, 8 * 1024 * 1024, "surf-prepare") {
+        Ok(thread) => {
+            thread.join();
+        }
+        Err(_) => {
+            if let Some(loaded) = next_to_prepare() {
+                loaded.deliver();
+            }
+        }
+    }
+}
+
 /// Process a single fetch request.
 fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut ConnPool) {
     let current_gen = GENERATION.load(Ordering::Relaxed);
@@ -1893,7 +1930,11 @@ fn process_request(queued: QueuedFetchRequest, dequeued_ms: u32, pool: &mut Conn
     let req = queued.req;
 
     match req {
-        FetchRequest::Xhr { job, .. } => job.run(),
+        FetchRequest::Xhr { job, .. } => {
+            if let Some(loaded) = job.load() {
+                deliver_xhr(loaded);
+            }
+        }
         FetchRequest::Navigate {
             tab_index,
             url,
