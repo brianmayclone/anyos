@@ -31,6 +31,11 @@ impl Legacy {
     }
 }
 
+/// Skylake to Comet Lake, whose planes share one display buffer.
+pub(super) fn gen9(id: u16) -> bool {
+    Encoding::for_id(id).is_some() && matches!(id >> 8, 0x19 | 0x59 | 0x3e | 0x9b)
+}
+
 impl Encoding {
     // Only documented integrated variants. Never infer a packet format
     // from an arbitrary prefix, especially not for Xe and discrete devices.

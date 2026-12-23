@@ -13,6 +13,9 @@ mod legacy;
 #[path = "execlists.rs"]
 mod execlists;
 #[cfg(target_arch = "x86_64")]
+#[path = "cursor.rs"]
+mod cursor;
+#[cfg(target_arch = "x86_64")]
 #[path = "trial.rs"]
 mod trial;
 #[cfg(all(target_arch = "x86_64", not(test)))]

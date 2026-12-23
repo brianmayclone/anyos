@@ -21,7 +21,16 @@ pub trait Blitter: Send {
     fn copy(&mut self, sx: u32, sy: u32, dx: u32, dy: u32, w: u32, h: u32) -> bool;
 }
 
+/// Mouse pointer that the display engine lays over the firmware picture.
+pub trait Pointer: Send {
+    /// Pixels are ARGB with straight alpha, `hot` is the point that points.
+    fn define(&mut self, width: u32, height: u32, hot: (u32, u32), pixels: &[u32]);
+    fn place(&mut self, x: i32, y: i32);
+    fn show(&mut self, visible: bool);
+}
+
 struct FirmwareGpu {
+    pointer: Option<Box<dyn Pointer>>,
     #[cfg(target_arch = "x86_64")]
     ports: Option<super::intel_port::Ports>,
     queue: Queue,
@@ -80,6 +89,7 @@ impl FirmwareGpu {
             ports: super::intel_port::Ports::map(pci, fb.gop_owner),
             queue: Queue::new(adapter),
             blitter: None,
+            pointer: None,
             completed_blits: 0,
             fb_phys: fb.addr,
             modes: [(fb.width, fb.height)],
@@ -175,6 +185,36 @@ impl GpuDriver for FirmwareGpu {
 
     fn accel_copy_rect(&mut self, sx: u32, sy: u32, dx: u32, dy: u32, w: u32, h: u32) -> bool {
         self.blit(|b| b.copy(sx, sy, dx, dy, w, h))
+    }
+
+    fn has_hw_cursor(&self) -> bool {
+        self.pointer.is_some()
+    }
+
+    fn define_cursor(&mut self, w: u32, h: u32, hotx: u32, hoty: u32, pixels: &[u32]) {
+        if let Some(pointer) = &mut self.pointer {
+            pointer.define(w, h, (hotx, hoty), pixels);
+        }
+    }
+
+    fn move_cursor(&mut self, x: u32, y: u32) {
+        if let Some(pointer) = &mut self.pointer {
+            pointer.place(x as i32, y as i32);
+        }
+    }
+
+    fn show_cursor(&mut self, visible: bool) {
+        if let Some(pointer) = &mut self.pointer {
+            pointer.show(visible);
+        }
+    }
+
+    fn attach_pointer(&mut self, pointer: Box<dyn Pointer>) -> bool {
+        let free = self.pointer.is_none();
+        if free {
+            self.pointer = Some(pointer);
+        }
+        free
     }
 
     fn compute_caps(&self) -> u32 {

@@ -3,6 +3,7 @@
 //! reconfigure a DMA remapper, or enable bus mastering behind firmware's back.
 use super::{
     blt::Encoding,
+    cursor,
     execlists,
     legacy::{self, Hardware},
     trial,
@@ -19,13 +20,13 @@ use crate::{
     },
     sync::spinlock::Spinlock,
 };
-use alloc::vec::Vec;
+use alloc::{sync::Arc, vec::Vec};
 use core::sync::atomic::{fence, Ordering};
 
 const MMIO: usize = 0x210000; // 2 MiB of registers followed by 16384 GGTT PTEs
 const PAGE: usize = 4096;
 pub(super) static FALLBACK: Spinlock<Option<&'static str>> = Spinlock::new(None);
-static PENDING: Spinlock<Option<Admission>> = Spinlock::new(None);
+static PENDING: Spinlock<Option<Arc<Admission>>> = Spinlock::new(None);
 
 fn eligible(dev: &PciDevice) -> bool {
     dev.vendor_id == 0x8086
@@ -93,7 +94,7 @@ pub(crate) fn prepare(acpi: Option<&AcpiInfo>) {
     match admit(&dev, acpi) {
         Ok(admission) => {
             *FALLBACK.lock() = Some("GOP display not bound");
-            *PENDING.lock() = Some(admission);
+            *PENDING.lock() = Some(Arc::new(admission));
         }
         Err(reason) => {
             *FALLBACK.lock() = Some(reason);
@@ -135,7 +136,7 @@ fn admit(dev: &PciDevice, acpi: Option<&AcpiInfo>) -> Result<Admission, &'static
 }
 
 struct Device {
-    grant: Admission,
+    grant: Arc<Admission>,
     regs: DeviceMapping,
     ggtt64: Option<DeviceMapping>,
     ggtt_upper: Option<DeviceMapping>,
@@ -152,6 +153,7 @@ fn mapped(base: u64, phys: u64, len: usize) -> bool {
 }
 
 impl Device {
+    /// The engine for copies has a single owner.
     fn take(dev: &PciDevice) -> Result<Self, &'static str> {
         if !eligible(dev) {
             return Err("not the eligible GOP adapter");
@@ -159,6 +161,11 @@ impl Device {
         let pending = PENDING.lock().take();
         let grant =
             pending.ok_or_else(|| super::fallback_reason().unwrap_or("no DMA admission"))?;
+        let logical = Encoding::for_id(dev.device_id) == Some(Encoding::Wide);
+        Self::open(dev, grant, if logical { execlists::PAGES } else { 3 })
+    }
+
+    fn open(dev: &PciDevice, grant: Arc<Admission>, pages: usize) -> Result<Self, &'static str> {
         if dev.bars != grant.bars || dev.device_id != grant.id {
             return Err("adapter changed");
         }
@@ -192,7 +199,6 @@ impl Device {
         } else {
             None
         };
-        let pages = if logical { execlists::PAGES } else { 3 };
         let phys = physical::alloc_contiguous(pages)
             .ok_or("no contiguous DMA memory")?
             .as_u64();
@@ -360,6 +366,9 @@ impl execlists::LogicalIo for Device {
 
 /// Holds the number of starts that did not get through, see `trial`.
 const NOTE: &str = "/System/etc/gpu-start";
+/// Asks for the pointer of the display engine, which no real computer has shown
+/// yet. A pointer that stays invisible does not look like a failed start.
+const POINTER: &str = "gpu=pointer";
 /// How long the system has to run before an attempt counts as a success.
 const PROVEN: u32 = 20; // seconds
 
@@ -402,7 +411,8 @@ pub(crate) fn start(params: &str) {
         *FALLBACK.lock() = Some(why);
         crate::serial_println!("Intel {:04x} 2D acceleration: {}", dev.device_id, why);
     };
-    if params.split_whitespace().any(|p| p == "setup" || p.starts_with("gpu=")) {
+    let pointer = params.split_whitespace().any(|p| p == POINTER);
+    if params.split_whitespace().any(|p| p == "setup" || p.starts_with("gpu=") && p != POINTER) {
         return refuse("not wanted at this start");
     }
     if crate::drivers::module::power::covers((0, 2, 0)) {
@@ -414,6 +424,21 @@ pub(crate) fn start(params: &str) {
     };
     if !note(&[b'0' + attempt, b'\n']) {
         return refuse("the disk cannot note the attempt");
+    }
+    if pointer {
+        let grant = PENDING.lock().clone();
+        let found = grant
+            .ok_or("no DMA admission")
+            .and_then(|grant| Device::open(&dev, grant, cursor::PAGES))
+            .and_then(|io| cursor::probe(&dev, fb, io));
+        let state = match found {
+            Ok(p) => match crate::drivers::gpu::with_gpu(|gpu| gpu.attach_pointer(p)) {
+                Some(true) => "running",
+                _ => "no display",
+            },
+            Err(why) => why,
+        };
+        crate::serial_println!("Intel {:04x} hardware pointer: {}", dev.device_id, state);
     }
     if let Some(blitter) = logical(&dev, fb) {
         let taken = crate::drivers::gpu::with_gpu(|gpu| gpu.attach_blitter(blitter));

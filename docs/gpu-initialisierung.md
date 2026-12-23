@@ -98,8 +98,17 @@ Der Treiber übernimmt das Bild der Firmware auch mit Skalierung, Gammatabelle,
 anderer Farbreihenfolge oder um 180 Grad gedreht, denn er schreibt dieselben Bytes
 an dieselbe Stelle wie der Prozessor. Gekachelte, komprimierte oder verschobene
 Bilder lehnt er ab. Pixel schreibt er am Cache vorbei, weil die Anzeige ihn nicht
-mitliest. Die Zeilen `Intel pipe`, `Intel wanted` und `Intel firmware picture not
+mitliest. Die Zeilen `Intel pipe`, `Intel buffer`, `Intel wanted` und `Intel firmware picture not
 usable` im Protokoll nennen die gelesenen Register und den Grund.
+
+Von Skylake bis Comet Lake kann die Anzeige den Mauszeiger selbst einblenden. Beim
+Bewegen muss der Prozessor dann keine Bildteile neu zeichnen. Der
+[Zeigertreiber](../drivers/gpu/intel/cursor.rs) startet nur über den Startmenüpunkt
+„Intel hardware pointer test“ (`gpu=pointer`), denn ein unsichtbarer Zeiger fiele beim
+Start nicht als Fehler auf. Er braucht genau einen aktiven Bildschirm und 32 Blöcke im
+Anzeigepuffer. Hat das Bild den ganzen Puffer, gibt es diese am Ende ab, sofern es mehr
+behält, als seine Pegel verlangen. Zeigt die Anzeige nach zwei Bildern nicht auf den
+neuen Zeiger, stellt der Treiber alles zurück und der Desktop zeichnet ihn selbst.
 
 Die [Registertests](../tests/graphics/intel_blt.md) liefen im Modell.
 [`intel_boot.py`](../tests/drivers/intel_boot.py) startet dazu ein ganzes System mit

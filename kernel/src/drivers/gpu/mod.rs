@@ -385,6 +385,9 @@ pub trait GpuDriver: Send {
     /// Fill and copy for a picture that the firmware set up.
     fn attach_blitter(&mut self, _blitter: Box<dyn firmware::Blitter>) -> bool { false }
 
+    /// Mouse pointer over a picture that the firmware set up.
+    fn attach_pointer(&mut self, _pointer: Box<dyn firmware::Pointer>) -> bool { false }
+
     fn render_glass(&mut self, _job: &libgpu_abi::glass::Job, _scene: &[u32], _frost: &mut [u32]) -> bool {
         false
     }

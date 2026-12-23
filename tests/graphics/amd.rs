@@ -150,6 +150,11 @@ trait GpuDriver {
     fn compute_caps(&self) -> u32;
     fn compute_info(&self) -> ComputeInfo;
     fn attach_blitter(&mut self, blitter: Box<dyn firmware::Blitter>) -> bool;
+    fn attach_pointer(&mut self, pointer: Box<dyn firmware::Pointer>) -> bool;
+    fn has_hw_cursor(&self) -> bool;
+    fn define_cursor(&mut self, w: u32, h: u32, hotx: u32, hoty: u32, pixels: &[u32]);
+    fn move_cursor(&mut self, x: u32, y: u32);
+    fn show_cursor(&mut self, visible: bool);
     fn attach_glass(&mut self, _engine: Box<dyn native::GlassEngine>) -> bool { false }
 
     fn render_glass(&mut self, _job: &libgpu_abi::glass::Job, _scene: &[u32], _frost: &mut [u32]) -> bool {

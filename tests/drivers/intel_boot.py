@@ -8,9 +8,10 @@ The kernel takes the model's picture as the one of the firmware. Checked are a
 normal start, a plane with other harmless settings, a tiled one, an engine that
 never answers or stops later, and a computer that freezes at each attempt: after two of those
 the system has to start without the card. The last entry of the
-start menu leaves the card alone. One guest runs at a time.
+start menu leaves the card alone. With --desktop the pointer is tested too. One guest runs at a time.
 """
 import argparse
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -29,11 +30,8 @@ GOOD = r"fill, copy and CSB verified"
 DRAWN = GOOD + r"[\s\S]*pattern: 60 fills, copied true, 4800 of 4800 pixels, 0 outside"
 
 
-def choose_last(path, log, picture):
-    """Opens the start menu and takes its last entry, "No graphics acceleration" """
-    while "Querying GOP" not in log.read_text(errors="replace"):
-        time.sleep(.05)
-    time.sleep(1)
+@contextlib.contextmanager
+def monitor_of(path):
     with socket.socket(socket.AF_UNIX) as sock:
         sock.connect(str(path))
         stream = sock.makefile("rw")
@@ -45,7 +43,26 @@ def choose_last(path, log, picture):
                 pass
         stream.readline()
         ask("qmp_capabilities")
-        for key in ["esc"] + ["down"] * 20 + ["ret"]:
+        yield ask
+
+
+def move_mouse(path):
+    """Up and to the left"""
+    with monitor_of(path) as ask:
+        for _ in range(20):
+            ask("input-send-event", events=[{"type": "rel", "data": {"axis": a, "value": -5}} for a in "xy"])
+            time.sleep(.05)
+    time.sleep(2)
+
+
+def choose(path, log, picture, up):
+    """Opens the start menu and takes the entry `up` lines above the last one,
+    "No graphics acceleration". """
+    while "Querying GOP" not in log.read_text(errors="replace"):
+        time.sleep(.05)
+    time.sleep(1)
+    with monitor_of(path) as ask:
+        for key in ["esc"] + ["down"] * 20 + ["up"] * up + ["ret"]:
             if key == "ret":
                 time.sleep(1)  # until the menu is drawn
                 ask("screendump", filename=str(picture), format="png")
@@ -53,7 +70,7 @@ def choose_last(path, log, picture):
             time.sleep(.15)
 
 
-def run(args, work, image, name, expect, model=(), stop=None, limit=45):
+def run(args, work, image, name, expect, model=(), stop=None):
     """One start of the guest. `stop`: pull the plug at this line."""
     log, sock = args.output / f"{name}.log", work / "gpu.sock"
     log.write_bytes(b"")
@@ -68,18 +85,19 @@ def run(args, work, image, name, expect, model=(), stop=None, limit=45):
                        "-object", "memory-backend-memfd,id=ram,size=2048M,share=on", "-no-reboot",
                        "-serial", f"file:{log.resolve()}",
                        "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
-                       "-drive", f"if=none,id=os,format=raw,file={image}", "-device", "ide-hd,drive=os,bus=ide.0",
+                       "-drive", f"if=none,id=os,format=raw,cache=unsafe,file={image}", "-device", "ide-hd,drive=os,bus=ide.0",
                        "-device", '{"driver":"vfio-user-pci","addr":"2.0","socket":{"type":"unix","path":"%s"}}' % sock]
             monitor = work / "qmp"
-            if name == "menu":
+            up = {"menu": 0, "pointer": 1}.get(name)
+            if up is not None:
                 command += ["-qmp", f"unix:{monitor},server=on,wait=off"]
             attach = vm_preview.standalone_monitor(command)
             start, result = time.monotonic(), "timeout"
             with vm_process(command) as vm:
                 attach(vm, log)
-                if name == "menu":
-                    choose_last(monitor, log, (args.output / "start-menu.png").resolve())
-                while time.monotonic() - start < limit and vm.poll() is None:
+                if up is not None:
+                    choose(monitor, log, (args.output / f"{name}-menu.png").resolve(), up)
+                while time.monotonic() - start < args.limit and vm.poll() is None:
                     text = log.read_text(errors="replace")
                     if re.search("KERNEL PANIC|FATAL|No bootable option|End Crash Report", text):
                         result = "panic"
@@ -88,6 +106,8 @@ def run(args, work, image, name, expect, model=(), stop=None, limit=45):
                         result = "PASS"
                         break
                     time.sleep(.02)
+                if result == "PASS" and name == "pointer":
+                    move_mouse(monitor)
                 if stop:
                     vm.kill()
         finally:
@@ -99,6 +119,11 @@ def run(args, work, image, name, expect, model=(), stop=None, limit=45):
     print(f"{result:8} {name}, {time.monotonic() - start:.0f} s", flush=True)
     if result != "PASS":
         print("\n".join(log.read_text(errors="replace").splitlines()[-25:]))
+    if result == "PASS" and name == "pointer":
+        shown = [l for l in (args.output / "pointer-model.log").read_text().splitlines() if l.startswith("pointer:")]
+        print("        ", *shown)
+        place = re.search(r"pixels at (\d+),(\d+)", "".join(shown))
+        return bool(place) and int(place[1]) < 512 and int(place[2]) < 384  # it started in the middle
     return result == "PASS"
 
 
@@ -108,6 +133,7 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     p.add_argument("--desktop", type=Path, metavar="SYSROOT", help="compare the desktop with and without the card")
+    p.add_argument("--limit", type=float, default=60, help="seconds for each start")
     p.add_argument("--only", help="regular expression for the names of the checks")
     args = p.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
@@ -128,7 +154,9 @@ def main():
         ("again", off, ["--firmware"], None),
     ]
     if args.desktop:
-        checks = [("with", DRAWN + ran + "running", ["--firmware"], None),
+        checks = [("pointer", r"gpu=pointer[\s\S]*hardware pointer: running" + ran + "running",
+                   ["--firmware"], None),
+                  ("with", DRAWN + ran + "running", ["--firmware"], None),
                   ("without", "tiled or compressed" + ran, ["--firmware", "84000400"], None)]
     good = True
     with tempfile.TemporaryDirectory(prefix="anyos-intel-") as work:

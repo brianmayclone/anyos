@@ -307,6 +307,17 @@ impl<H: LogicalIo> Logical<H> {
                 );
             }
         }
+        // Values for the pointer: levels of the first plane, frames, self refresh
+        let levels = [0x70240, 0x70244, 0x7025c, 0x70268].map(|reg| self.io.read(reg));
+        crate::serial_println!(
+            "Intel buffer: levels={:08x?} y={:08x} frame={:x} refresh={:08x}/{:08x} control={:08x}",
+            levels,
+            self.io.read(0x70278),
+            self.io.read(0x70040),
+            self.io.read(0x6f800),
+            self.io.read(0x6f900),
+            self.io.read(0x45008)
+        );
         crate::serial_println!(
             "Intel wanted: start={:x} pitch={} size={:08x}, edp={:08x} pat={:08x}/{:08x} mocs={:08x}",
             self.start,
@@ -856,7 +867,7 @@ pub(super) fn probe<H: LogicalIo + 'static>(
     }
     // SKL universal plane registers are spaced 0x100 per plane, 0x1000
     // per pipe. Prefer the original primary plane on every pipe first.
-    let gen9 = matches!(dev.device_id >> 8, 0x19 | 0x59 | 0x3e | 0x9b);
+    let gen9 = super::blt::gen9(dev.device_id);
     q.describe();
     let mut refused = "no plane is on";
     for candidate in 0..if gen9 { 6 } else { 3 } {

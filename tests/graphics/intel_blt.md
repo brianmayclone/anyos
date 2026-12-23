@@ -93,6 +93,10 @@ rustc --edition 2021 --test -O tests/graphics/amd.rs -o build/gpu-probe-tests
 build/gpu-probe-tests intel
 ```
 
+The [pointer tests](intel_cursor.rs) use a scripted display engine. They cover
+colours, position, every way to share the display buffer, screens that must
+stay untouched and a display that does not answer.
+
 [intel_boot.py](../drivers/intel_boot.py) starts a guest with the emulated card
 and a kernel built with `intel-boot-guest-test`. It covers visible pixels, a
 refused layout, an engine that hangs or stops later, and two frozen starts.

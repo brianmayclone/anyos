@@ -123,7 +123,8 @@ class Registers:
         """A picture of 1024x768 on the first screen, as after a UEFI start"""
         self.values |= {0x70008: 3 << 30, 0x7F008: 3 << 30, 0x6001C: 1023 << 16 | 767, 0x70180: control,
                         0x70188: 4096 // 64, 0x70190: 767 << 16 | 1023, 0x40E0: 0x00020107, 0x40E4: 0x37271707,
-                        0x2209C: 0x200, 0xCC00: 0x3B}
+                        0x2209C: 0x200, 0xCC00: 0x3B,
+                        0x7027C: 891 << 16, 0x70240: 1 << 31 | 60}  # the plane has the whole display buffer
         self.started[PIPES[0]], self.frames[PIPES[0]] = time.monotonic(), 0
 
     def tick(self):
@@ -137,6 +138,7 @@ class Registers:
                 continue
             self.frames[pipe] = frame
             events = VBLANK
+            v[pipe + 0xAC] = v.get(pipe + 0x84, 0)  # address of the pointer
             if pipe in self.flips:
                 self.flips.discard(pipe)
                 v[pipe + 0x1AC] = v.get(pipe + 0x19C, 0)
@@ -379,6 +381,7 @@ class Graphics:
                 if part is None:
                     return print(f"picture: page {page:x} is not in memory, entry {entry:x}")
                 data += part
+            self.pointer(pipe, data, stride, width, height)
             rows = b""
             for y in range(height):
                 row = data[y * stride:y * stride + 4 * width]
@@ -393,6 +396,42 @@ class Graphics:
                         + chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b""))
             return print(f"picture: {width}x{height}")
         print("picture: no screen is on")
+
+    def pointer(self, pipe, data, stride, width, height):
+        """Lays the 64x64 pointer over the picture, if the display could fetch it"""
+        v = self.registers.values
+        if v.get(pipe + 0x80, 0) & 0x27 != 0x27:
+            return print("pointer: off")
+
+        def blocks(at):
+            value = v.get(pipe + at, 0)
+            return value & 0xFFF, (value >> 16 & 0xFFF) + 1
+        (first, last), (start, end) = blocks(0x17C), blocks(0x27C)
+        level = v.get(pipe + 0x140, 0)
+        if first < end and start < last or last > 892 or not level >> 31 or (level & 0xFFF) >= last - first:
+            return print(f"pointer: display buffer {first}-{last} against {start}-{end}, level {level:x}")
+        at, shape = v.get(pipe + 0xAC, 0), b""
+        for page in range(at >> 12, (at >> 12) + 4):
+            entry = struct.unpack_from("<Q", self.table, REGISTERS + 8 * page)[0]
+            part = self.memory(entry & 0x7FFFFFF000, 4096) if entry & 1 else None
+            if part is None:
+                return print(f"pointer: page {page:x} is not in memory, entry {entry:x}")
+            shape += bytes(part)
+        where = v.get(pipe + 0x88, 0)
+        left, top = ((n & 0x7FFF) * (-1 if n & 0x8000 else 1) for n in (where, where >> 16))
+        drawn = 0
+        for i in range(64 * 64):
+            x, y = left + i % 64, top + i // 64
+            b, g, r, a = shape[4 * i:4 * i + 4]
+            if not a or not (0 <= x < width and 0 <= y < height):
+                continue
+            if max(b, g, r) > a:
+                return print("pointer: colours are not multiplied with alpha")
+            under = y * stride + 4 * x
+            for n, value in enumerate((b, g, r)):  # premultiplied
+                data[under + n] = value + data[under + n] * (255 - a) // 255
+            drawn += 1
+        print(f"pointer: {drawn} pixels at {left},{top}")
 
     def message(self, command, body, fds):
         if command == VERSION:
