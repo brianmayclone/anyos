@@ -300,6 +300,7 @@ const LINUX_SYS_CAPGET: u64 = 125;
 const LINUX_SYS_CAPSET: u64 = 126;
 const LINUX_SYS_RT_SIGPENDING: u64 = 127;
 const LINUX_SYS_RT_SIGTIMEDWAIT: u64 = 128;
+const LINUX_SYS_RT_SIGQUEUEINFO: u64 = 129;
 const LINUX_SYS_RT_SIGSUSPEND: u64 = 130;
 const LINUX_SYS_SIGALTSTACK: u64 = 131;
 const LINUX_SYS_UTIME: u64 = 132;
@@ -349,7 +350,9 @@ const LINUX_SYS_CLOCK_GETTIME: u64 = 228;
 const LINUX_SYS_CLOCK_GETRES: u64 = 229;
 const LINUX_SYS_CLOCK_NANOSLEEP: u64 = 230;
 const LINUX_SYS_EXIT_GROUP: u64 = 231;
+const LINUX_SYS_TKILL: u64 = 200;
 const LINUX_SYS_TGKILL: u64 = 234;
+const LINUX_SYS_RT_TGSIGQUEUEINFO: u64 = 297;
 const LINUX_SYS_WAITID: u64 = 247;
 const LINUX_SYS_UTIMES: u64 = 235;
 const LINUX_SYS_INOTIFY_INIT: u64 = 253;
@@ -812,6 +815,9 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
             }
             handlers::sys_exit(code) as u64
         }
+        LINUX_SYS_TKILL => linux_tgkill(0, linux_i32_arg(a1), a2),
+        LINUX_SYS_RT_SIGQUEUEINFO => linux_sigqueue(linux_i32_arg(a1), a2, a3),
+        LINUX_SYS_RT_TGSIGQUEUEINFO => linux_sigqueue(linux_i32_arg(a2), a3, a4),
         LINUX_SYS_TGKILL => linux_tgkill(linux_i32_arg(a1), linux_i32_arg(a2), a3),
         LINUX_SYS_UTIMES => linux_futimesat(LINUX_AT_FDCWD, a1, a2),
         LINUX_SYS_MKDIRAT => linux_mkdirat(linux_i32_arg(a1), a2, a3),

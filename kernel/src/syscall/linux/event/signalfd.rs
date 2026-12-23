@@ -1,12 +1,12 @@
-//! signalfd and signalfd4 share the native classic signal queue. A duplicated
+//! signalfd and signalfd4 share the native signal queue. A duplicated
 //! descriptor shares its mask and status flags, never the reader's pending set.
 use super::*;
-use core::sync::atomic::AtomicBool;
+use core::sync::atomic::{AtomicBool, AtomicU64};
 
 const RECORD: usize = 128;
 
 pub(super) struct SignalFd {
-    mask: AtomicU32,
+    mask: AtomicU64,
     pub(super) nonblock: AtomicBool,
 }
 
@@ -21,7 +21,7 @@ pub(in crate::syscall::linux) fn configure(fd: i32, ptr: u64, len: u64, flags: u
     let mask = linux_signal_mask(u64::from_le_bytes(bytes[..].try_into().unwrap()));
     if fd == -1 {
         return install(Arc::new(Object::Signal(SignalFd {
-            mask: AtomicU32::new(mask),
+            mask: AtomicU64::new(mask),
             nonblock: AtomicBool::new(flags & NONBLOCK != 0),
         })), flags);
     }
@@ -62,11 +62,13 @@ impl SignalFd {
             if info.code == crate::ipc::signal::SI_TIMER {
                 record[24..28].copy_from_slice(&info.pid.to_le_bytes()); // timer ID
                 record[32..36].copy_from_slice(&info.uid.to_le_bytes()); // overruns
-                record[44..48].copy_from_slice(&(info.value as u32).to_le_bytes());
-                record[48..56].copy_from_slice(&info.value.to_le_bytes());
             } else {
                 record[12..16].copy_from_slice(&info.pid.to_le_bytes());
                 record[16..20].copy_from_slice(&info.uid.to_le_bytes());
+            }
+            if info.has_value() {
+                record[44..48].copy_from_slice(&(info.value as u32).to_le_bytes());
+                record[48..56].copy_from_slice(&info.value.to_le_bytes());
             }
             if sig == crate::ipc::signal::SIGCHLD && info.code > 0 {
                 record[40..44].copy_from_slice(&(info.status & 0xff).to_le_bytes());

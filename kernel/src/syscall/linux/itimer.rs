@@ -87,13 +87,15 @@ struct Timer {
     value: u64,
     /// Periods without a signal of their own since the last one.
     missed: u32,
+    /// The same for the signal before that one.
+    before: u32,
     /// Expired while another timer's signal of the same number was queued.
     waiting: bool,
 }
 
 impl Timer {
     fn new(clock: Clock, target: u32, sig: u32, value: u64) -> Self {
-        Self { clock, deadline: 0, interval: 0, target, sig, value, missed: 0, waiting: false }
+        Self { clock, deadline: 0, interval: 0, target, sig, value, missed: 0, before: 0, waiting: false }
     }
 
     /// The number of elapsed periods. Stays armed only with an interval.
@@ -131,18 +133,21 @@ impl Timer {
         } else {
             SignalInfo { code: SI_TIMER, pid: id as u32, uid: first, value: self.value, status: 0 }
         };
-        match scheduler::offer_timer_signal(self.target, self.sig, info) {
+        let more = if self.waiting { 0 } else { count(periods) };
+        match scheduler::offer_timer_signal(self.target, self.sig, info, more) {
             TimerSignal::Gone => return false,
             TimerSignal::Queued => {
+                if !self.waiting { self.before = self.missed; }
                 self.missed = first;
                 self.waiting = false;
             }
             // One queued signal covers all expirations of the same timer.
             TimerSignal::Pending(old) if id < 0 || (old.code == SI_TIMER && old.pid == id as u32) => {
-                self.missed = count(self.missed as u128 + if self.waiting { 0 } else { periods });
+                self.missed = count(self.missed as u128 + more as u128);
                 self.waiting = false;
             }
             TimerSignal::Pending(_) => {
+                if !self.waiting { self.before = self.missed; }
                 self.missed = first;
                 self.waiting = true;
             }
@@ -366,8 +371,7 @@ pub(super) fn create(clock: i32, event: u64, out: u64) -> u64 {
             }
             _ => return linux_err(EINVAL),
         }
-        // Real-time signals above 32 cannot be delivered yet.
-        if int(word + 4) != 1 && !(1..=32).contains(&timer.sig) {
+        if int(word + 4) != 1 && !(1..=64).contains(&timer.sig) {
             return linux_err(EINVAL);
         }
     }
@@ -416,6 +420,7 @@ pub(super) fn settime(id: i32, flags: u32, new: u64, old: u64, short: bool) -> u
         let previous = timer.values(now);
         timer.interval = interval;
         timer.missed = 0;
+        timer.before = 0;
         timer.waiting = false;
         timer.deadline = match value {
             0 => 0,
@@ -438,10 +443,15 @@ pub(super) fn gettime(id: i32, out: u64, short: bool) -> u64 {
     event::timerfd::store(out, short, values)
 }
 
+/// Overruns of the signal that the program received last, not of a queued one.
 pub(super) fn getoverrun(id: i32) -> u64 {
     let timers = TIMERS.lock();
     match timers.get(&(scheduler::linux_process_id(), id)).filter(|_| id >= 0) {
-        Some(timer) => timer.missed as u64,
+        Some(timer) => {
+            let queued = timer.waiting
+                || scheduler::timer_signal_queued(timer.target, timer.sig, id as u32);
+            (if queued { timer.before } else { timer.missed }) as u64
+        }
         None => linux_err(EINVAL),
     }
 }

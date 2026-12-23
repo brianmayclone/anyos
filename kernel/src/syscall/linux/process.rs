@@ -969,7 +969,33 @@ fn linux_send_signal(pid: i64, sig: u64, code: i32) -> u64 {
     }
 }
 
+/// rt_sigqueueinfo and rt_tgsigqueueinfo: kill with a value.
+pub(super) fn linux_sigqueue(pid: i32, sig: u64, info: u64) -> u64 {
+    use crate::task::scheduler;
+    // Read only the used part of the 128 bytes: si_code and si_value. The
+    // receiver sees the real sender, which is also what sigqueue fills in.
+    let at = if compat32() { 20 } else { 24 };
+    let Some(bytes) = handlers::helpers::copy_user_bytes(info, 32, 32) else {
+        return linux_err(EFAULT);
+    };
+    if sig > 64 || pid <= 0 { return linux_err(EINVAL); }
+    let code = i32::from_le_bytes(bytes[8..12].try_into().unwrap());
+    let value = signal_word(&bytes[at..], if compat32() { 4 } else { 8 });
+    let Some(tid) = scheduler::linux_pid_native(pid as u32) else { return linux_err(ESRCH) };
+    // Nobody may pose as the kernel or as kill() towards another process.
+    if (code >= 0 || code == crate::ipc::signal::SI_TKILL)
+        && !scheduler::linux_task_ids(scheduler::linux_process_id()).contains(&tid)
+    {
+        return linux_err(EPERM);
+    }
+    signal_with_value(tid, sig, code, value)
+}
+
 fn signal_process(tid: u32, sig: u64, code: i32) -> u64 {
+    signal_with_value(tid, sig, code, 0)
+}
+
+fn signal_with_value(tid: u32, sig: u64, code: i32, value: u64) -> u64 {
     match crate::task::scheduler::linux_signal_allowed(tid) {
         None => return linux_err(ESRCH),
         Some(false) => return linux_err(EPERM),
@@ -981,10 +1007,11 @@ fn signal_process(tid: u32, sig: u64, code: i32) -> u64 {
         pid: crate::task::scheduler::linux_process_id(),
         uid: crate::task::scheduler::current_thread_linux_ids(true).0 as u32,
         status: 0,
-        value: 0,
+        value,
     };
     if handlers::sys_kill_with_info(tid, sig as u32, info) == u32::MAX {
-        linux_err(ESRCH)
+        // An existing receiver has no room for another real-time signal.
+        linux_err(if crate::task::scheduler::thread_exists(tid) { EAGAIN } else { ESRCH })
     } else {
         0
     }
@@ -1303,14 +1330,14 @@ pub(super) fn linux_getrandom(buf_ptr: u64, len: u64) -> u64 {
 }
 
 #[inline]
-pub(super) fn linux_signal_mask(mask: u64) -> u32 {
+pub(super) fn linux_signal_mask(mask: u64) -> u64 {
     use crate::ipc::signal::{SIGKILL, SIGSTOP};
-    (mask as u32).rotate_left(1) & !((1u32 << SIGKILL) | (1u32 << SIGSTOP))
+    mask.rotate_left(1) & !((1 << SIGKILL) | (1 << SIGSTOP))
 }
 
 #[inline]
-fn internal_signal_mask(mask: u32) -> u64 {
-    mask.rotate_right(1) as u64
+fn internal_signal_mask(mask: u64) -> u64 {
+    mask.rotate_right(1)
 }
 
 fn signal_word(bytes: &[u8], width: usize) -> u64 {
@@ -1357,8 +1384,7 @@ pub(super) fn linux_rt_sigaction(sig: u64, act: u64, oldact: u64, sigsetsize: u6
         for (i, value) in [old_handler, old_flags, old_restorer].into_iter().enumerate() {
             old[i * word..(i + 1) * word].copy_from_slice(&value.to_le_bytes()[..word]);
         }
-        let mask = internal_signal_mask(old_mask as u32) | (old_mask & !0xffff_ffff);
-        old[3 * word..size].copy_from_slice(&mask.to_le_bytes());
+        old[3 * word..size].copy_from_slice(&internal_signal_mask(old_mask).to_le_bytes());
         if !handlers::helpers::copy_to_user_bytes(oldact, &old[..size], 32) {
             return linux_err(EFAULT);
         }
@@ -1371,7 +1397,7 @@ pub(super) fn linux_rt_sigaction(sig: u64, act: u64, oldact: u64, sigsetsize: u6
             handler,
             flags,
             restorer,
-            mask as u64 | (raw_mask & !0xffff_ffff),
+            mask,
         );
         if super::trace::enabled() {
             crate::serial_verbose_println!(
@@ -1423,7 +1449,7 @@ pub(super) fn linux_old_sigaction(sig: u64, act: u64, oldact: u64) -> u64 {
     let (handler, flags, restorer, mask) = scheduler::current_signal_action(sig as u32);
     if oldact != 0 {
         let mut old = [0; 16];
-        let fields = [handler, internal_signal_mask(mask as u32), flags, restorer];
+        let fields = [handler, internal_signal_mask(mask), flags, restorer];
         for (i, value) in fields.into_iter().enumerate() {
             old[4 * i..4 * i + 4].copy_from_slice(&value.to_le_bytes()[..4]);
         }
@@ -1432,7 +1458,7 @@ pub(super) fn linux_old_sigaction(sig: u64, act: u64, oldact: u64) -> u64 {
         }
     }
     if let Some([handler, mask, flags, restorer]) = new {
-        let mask = linux_signal_mask(mask) as u64;
+        let mask = linux_signal_mask(mask);
         scheduler::current_signal_set_action(sig as u32, handler, flags, restorer, mask);
     }
     0
@@ -1473,6 +1499,8 @@ pub(super) fn linux_sigprocmask(how: u64, set: u64, oldset: u64, width: usize) -
         let new_mask = match how {
             SIG_BLOCK => old_mask | set_mask,
             SIG_UNBLOCK => old_mask & !set_mask,
+            // The old i386 call only replaces the classic signals.
+            SIG_SETMASK if width == 4 => old_mask & !linux_signal_mask(u32::MAX as u64) | set_mask,
             SIG_SETMASK => set_mask,
             _ => old_mask,
         };

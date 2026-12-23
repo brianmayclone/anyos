@@ -531,7 +531,7 @@ pub fn create_linux_clone_thread(
                 // Snapshot actions under the publication lock so a concurrent
                 // rt_sigaction cannot miss a new CLONE_SIGHAND peer.
                 thread.signals = parent.signals.clone();
-                thread.signals.clear_pending(u32::MAX);
+                thread.signals.clear_pending(u64::MAX);
                 thread.signals.altstack = (0, 0);
                 let tid = sched.add_thread_blocked(thread);
                 if !share_sighand {

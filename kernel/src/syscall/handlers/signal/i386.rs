@@ -5,7 +5,7 @@
 use super::{linux_mask_from_internal, transfer_fpstate, LINUX_SA_NODEFER};
 use crate::{
     arch::x86::{gdt, idt::InterruptFrame},
-    ipc::signal::{SIGKILL, SIGSEGV, SIGSTOP},
+    ipc::signal::{signal_bit, SIGKILL, SIGSEGV, SIGSTOP},
     syscall::handlers::helpers,
     task::{scheduler, thread::FPU_STATE_SIZE},
 };
@@ -125,8 +125,8 @@ fn install(
     frame: &mut InterruptFrame,
     sig: u32,
     (handler, flags, restorer, mask): super::LinuxAction,
-    active: u32,
-    blocked: u32,
+    active: u64,
+    blocked: u64,
     fault: Option<super::LinuxFault>,
 ) -> bool {
     let rt = flags & SA_SIGINFO != 0;
@@ -172,8 +172,7 @@ fn install(
             put(&mut buf, INFO + 8, info.code as u64);
             put(&mut buf, INFO + 12, info.pid as u64);
             put(&mut buf, INFO + 16, info.uid as u64);
-            let timer = info.code == crate::ipc::signal::SI_TIMER;
-            put(&mut buf, INFO + 20, if timer { info.value } else { info.status as u64 });
+            put(&mut buf, INFO + 20, if info.has_value() { info.value } else { info.status as u64 });
         }
         put(&mut buf, UC + 8, alt);
         put(
@@ -183,6 +182,7 @@ fn install(
         );
         put(&mut buf, UC + 16, len);
         put(&mut buf, RT_MASK, old);
+        put(&mut buf, RT_MASK + 4, old >> 32);
         buf[RT_MASK + 8..RT_MASK + 16].copy_from_slice(&I386_SIGRETURN_CODE[8..]);
         RT_SC
     } else {
@@ -231,9 +231,9 @@ fn install(
     if flags & SA_RESETHAND != 0 {
         scheduler::current_signal_set_action(sig, 0, 0, 0, 0);
     }
-    let mut next = active | mask as u32;
+    let mut next = active | mask;
     if flags & LINUX_SA_NODEFER == 0 {
-        next |= 1u32.rotate_left(sig);
+        next |= signal_bit(sig);
     }
     scheduler::current_signal_set_blocked(next);
     frame.rsp = base;
@@ -268,8 +268,8 @@ pub(crate) fn linux_sigreturn32(frame: &mut InterruptFrame, rt: bool) -> u64 {
     if ip == 0 || sp == 0 || word(19) != base + FP as u64 {
         return fault;
     }
-    let mask = if rt { get(&buf, RT_MASK) } else { word(20) };
-    let blocked = (mask as u32).rotate_left(1) & !((1 << SIGKILL) | (1 << SIGSTOP));
+    let (low, high) = if rt { (get(&buf, RT_MASK), RT_MASK + 4) } else { (word(20), OLD_EXTRA_MASK) };
+    let blocked = (low | get(&buf, high) << 32).rotate_left(1) & !((1 << SIGKILL) | (1 << SIGSTOP));
     scheduler::current_signal_set_blocked(blocked);
     frame.rdi = word(4);
     frame.rsi = word(5);

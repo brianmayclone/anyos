@@ -29,7 +29,8 @@ pub fn sys_sigaction(sig: u32, handler_addr: u64) -> u32 {
 /// Returns the old blocked mask.
 pub fn sys_sigprocmask(how: u32, set: u32) -> u32 {
     use crate::ipc::signal::{SIGKILL, SIGSTOP};
-    let old_mask = crate::task::scheduler::current_signal_get_blocked();
+    let old = crate::task::scheduler::current_signal_get_blocked();
+    let old_mask = old as u32;
     // SIGKILL and SIGSTOP can never be blocked
     let sanitized = set & !((1 << SIGKILL) | (1 << SIGSTOP));
     let new_mask = match how {
@@ -38,7 +39,7 @@ pub fn sys_sigprocmask(how: u32, set: u32) -> u32 {
         2 => sanitized,             // SIG_SETMASK
         _ => return old_mask,       // Invalid how — just return old mask
     };
-    crate::task::scheduler::current_signal_set_blocked(new_mask);
+    crate::task::scheduler::current_signal_set_blocked(old & !(u32::MAX as u64) | new_mask as u64);
     old_mask
 }
 
@@ -160,8 +161,8 @@ const LINUX_SA_NODEFER: u64 = 0x4000_0000;
 const LINUX_UC_SIGCONTEXT_SS: u64 = 0x2;
 const LINUX_UC_STRICT_RESTORE_SS: u64 = 0x4;
 
-fn linux_mask_from_internal(mask: u32) -> u64 {
-    mask.rotate_right(1) as u64
+fn linux_mask_from_internal(mask: u64) -> u64 {
+    mask.rotate_right(1)
 }
 
 unsafe fn write_siginfo(base: u64, sig: u32, info: crate::ipc::signal::SignalInfo) {
@@ -171,7 +172,7 @@ unsafe fn write_siginfo(base: u64, sig: u32, info: crate::ipc::signal::SignalInf
     *((base + 8) as *mut i32) = info.code;
     *((base + 16) as *mut u32) = info.pid;
     *((base + 20) as *mut u32) = info.uid;
-    if info.code == crate::ipc::signal::SI_TIMER {
+    if info.has_value() {
         *((base + 24) as *mut u64) = info.value;
     } else {
         *((base + 24) as *mut u32) = info.status;
@@ -186,7 +187,7 @@ unsafe fn write_ucontext(
     base: u64,
     regs: &super::super::SyscallRegs,
     result: u64,
-    old_blocked: u32,
+    old_blocked: u64,
 ) {
     core::ptr::write_bytes(base as *mut u8, 0, LINUX_UCONTEXT_SIZE as usize);
 
@@ -363,7 +364,7 @@ fn deliver_linux_fault(
 type LinuxAction = (u64, u64, u64, u64);
 const SA_RESTART: u64 = 0x1000_0000;
 
-fn next_linux_handler() -> Option<(u32, LinuxAction, u32, u32)> {
+fn next_linux_handler() -> Option<(u32, LinuxAction, u64, u64)> {
     use crate::ipc::signal::{SignalState, SIG_DFL, SIG_IGN};
 
     let (sig, active_mask, old_blocked) = crate::task::scheduler::linux_signal_for_return()?;
@@ -456,8 +457,8 @@ fn install_linux_signal(
     result: u64,
     sig: u32,
     (handler, flags, restorer, mask): (u64, u64, u64, u64),
-    active_mask: u32,
-    old_blocked: u32,
+    active_mask: u64,
+    old_blocked: u64,
     fault: Option<LinuxFault>,
 ) -> bool {
     if !is_valid_user_ptr(handler, 1) || !is_valid_user_ptr(restorer, 1) {
@@ -521,9 +522,9 @@ fn install_linux_signal(
     if flags & LINUX_SA_RESETHAND != 0 {
         crate::task::scheduler::current_signal_set_action(sig, 0, 0, 0, 0);
     }
-    let mut new_blocked = active_mask | (mask as u32);
+    let mut new_blocked = active_mask | mask;
     if (flags & LINUX_SA_NODEFER) == 0 {
-        new_blocked |= 1u32.rotate_left(sig);
+        new_blocked |= crate::ipc::signal::signal_bit(sig);
     }
     crate::task::scheduler::current_signal_set_blocked(new_blocked);
 
@@ -587,7 +588,7 @@ pub fn linux_rt_sigreturn(regs: &mut super::super::SyscallRegs) -> u64 {
     }
     let mask = unsafe { *((uc + LINUX_UCONTEXT_SIGMASK_OFFSET) as *const u64) };
     use crate::ipc::signal::{SIGKILL, SIGSTOP};
-    let old_blocked = (mask as u32).rotate_left(1) & !((1 << SIGKILL) | (1 << SIGSTOP));
+    let old_blocked = mask.rotate_left(1) & !((1 << SIGKILL) | (1 << SIGSTOP));
     crate::task::scheduler::current_signal_set_blocked(old_blocked);
 
     regs.r8 = get(0);

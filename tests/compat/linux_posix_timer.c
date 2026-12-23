@@ -16,6 +16,8 @@
 
 static int failures;
 static volatile sig_atomic_t caught, code, value, overrun;
+static timer_t watched;
+static volatile int late, watching;
 static volatile int threads_a, threads_b;
 
 static void check(int ok, const char *what) {
@@ -31,6 +33,9 @@ static void note(int sig, siginfo_t *info, void *context) {
     code = info->si_code;
     value = info->si_value.sival_int;
     overrun = info->si_overrun;
+    /* The next expiration, already queued, must not change the count. */
+    if (caught == 1 && watching) usleep(50000);
+    if (caught == 1 && watching) late = timer_getoverrun(watched) == overrun ? overrun : -1;
 }
 
 static void on_a(union sigval v) { __sync_fetch_and_add(&threads_a, v.sival_int); }
@@ -112,8 +117,11 @@ int main(int argc, char **argv) {
     sigprocmask(SIG_BLOCK, &block, &old);
     arm(t, 20, 20);
     rest(500);
+    watched = t;
+    watching = 1;
     sigprocmask(SIG_SETMASK, &old, 0);
-    check(timer_getoverrun(t) >= 10 && timer_getoverrun(t) <= 30, "overrun");
+    watching = 0;
+    check(late >= 10 && late <= 30, "overrun");
     arm(t, 0, 0);
     rest(100);
     check(caught == 0, "cancel");

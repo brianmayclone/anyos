@@ -191,6 +191,9 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
             args[5] = u64::from(number == 177);
             LINUX_SYS_RT_SIGTIMEDWAIT
         }
+        178 => LINUX_SYS_RT_SIGQUEUEINFO,
+        238 => LINUX_SYS_TKILL,
+        335 => LINUX_SYS_RT_TGSIGQUEUEINFO,
         179 => LINUX_SYS_RT_SIGSUSPEND,
         180 | 181 => {
             // i386 passes the signed 64-bit offset in esi (low), edi (high).

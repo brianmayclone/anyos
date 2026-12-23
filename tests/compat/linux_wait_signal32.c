@@ -1,8 +1,8 @@
 /* The i386 side of linux_wait_signal.c. It needs no 32-bit libc:
  *   cc -m32 -O2 -static -nostdlib -ffreestanding -fno-pie -no-pie -fno-stack-protector
  * Exits with 32 if waitpid returns EINTR and restarts with SA_RESTART, and
- * alarm, setitimer, getitimer, pause, timer_create and the old signal and
- * sigaction work.
+ * alarm, setitimer, getitimer, pause, timer_create, real-time signals and the
+ * old signal, sigaction and sigprocmask work.
  */
 static volatile int caught, fourth = 8;
 
@@ -71,6 +71,38 @@ static int old_signal(void) {
         && call(48, 14, 0, 0) == 0 && call(48, 9, note, 0) == -22;
 }
 
+/* Real-time signals 40 and 64: queued, with a value, and part of every mask. */
+static int real_time(void) {
+    struct { void (*handler)(int, const int *); unsigned long flags; void *restorer; unsigned long mask[2]; } sa =
+        {details, 4, 0, {0, 0}};
+    unsigned both[2] = {0, 1u << 7 | 1u << 31}, only_40[2] = {0, 1u << 7}, got[2] = {0, 0};
+    unsigned word = 1u << 9, before = 0;
+    int info[32] = {0, 0, -1}, me = call(20, 0, 0, 0);              /* SI_QUEUE */
+    caught = 0;
+    int ok = call(174, 40, &sa, 0) == 0 && call(174, 64, &sa, 0) == 0
+        && call(175, 0, both, 0) == 0                               /* SIG_BLOCK */
+        && call(126, 2, &word, &before) == 0 && before == 0         /* the old call leaves them alone */
+        && call(175, 0, 0, got) == 0 && got[0] == word && got[1] == both[1];
+    for (int i = 0; i < 3; i++) {
+        info[3] = me;                                               /* as sigqueue does */
+        info[5] = 0x11223340 + i;
+        ok = ok && call(178, me, (void *)40, info) == 0;            /* rt_sigqueueinfo */
+    }
+    ok = ok && call(238, me, (void *)64, 0) == 0 && caught == 0     /* tkill */
+        && call(177, (int)only_40, info, 0) == 40 && info[0] == 40 && info[2] == -1 && info[5] == 0x11223340
+        && call(175, 1, only_40, 0) == 0 && caught == 2             /* SIG_UNBLOCK */
+        && record[0] == 40 && record[2] == -1 && record[3] == me && record[5] == 0x11223342
+        && call(175, 0, 0, got) == 0 && got[0] == word && got[1] == 1u << 31 /* restored after the handler */
+        && call(126, 2, &before, 0) == 0 && caught == 2
+        && call(175, 2, &(unsigned[2]){0, 0}, 0) == 0 && caught == 3 && record[0] == 64 && record[2] == -6;
+    /* The frame of a handler without SA_SIGINFO keeps the upper half too. */
+    struct { void (*handler)(int); unsigned long flags; void *restorer; unsigned long mask[2]; } plain =
+        {note, 0, 0, {0, 0}};
+    return ok && call(174, 14, &plain, 0) == 0 && call(175, 2, both, 0) == 0
+        && call(37, me, (void *)14, 0) == 0 && caught == 4
+        && call(175, 2, &(unsigned[2]){0, 0}, got) == 0 && got[0] == 0 && got[1] == both[1];
+}
+
 static int timers(void) {
     struct { void (*handler)(int); unsigned long mask, flags; void *restorer; } old = {note, 0, 0, 0}, got = {0, 0, 0, 0};
     int once[4] = {0, 0, 0, 50000}, left[4] = {1, 1, 1, 1};
@@ -84,6 +116,6 @@ static int timers(void) {
 }
 
 __attribute__((force_align_arg_pointer, noreturn)) void _start(void) {
-    int ok = round_trip(0) && round_trip(0x10000000) && timers() && posix_timer() && old_signal();
+    int ok = round_trip(0) && round_trip(0x10000000) && timers() && posix_timer() && old_signal() && real_time();
     for (;;) call(1, ok ? 32 : 1, 0, 0);
 }

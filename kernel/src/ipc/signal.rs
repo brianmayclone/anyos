@@ -1,7 +1,8 @@
 //! POSIX-style process signals with bitmask-based pending/blocked tracking.
 //!
-//! Native signals use bits 1..=31. Linux signal 32 occupies the otherwise
-//! unused bit zero. This adds the NPTL cancellation slot, not a queued RT range.
+//! Native signals use bits 1..=31. Linux adds the real-time signals 32..=64,
+//! where signal 64 occupies the otherwise unused bit zero. Real-time signals
+//! queue: each instance arrives on its own, in the order of sending.
 //! Each thread has a [`SignalState`] with pending/blocked bitmasks and a handler table.
 //!
 //! Handler types:
@@ -31,6 +32,7 @@ pub const SIGSTOP: u32 = 19;
 pub const SIGTSTP: u32 = 20;
 pub const SIGTTIN: u32 = 21;
 pub const SIGTTOU: u32 = 22;
+pub const SIGURG: u32 = 23;
 pub const SIGWINCH: u32 = 28;
 
 /// Sentinel value meaning "default action" (matches libc SIG_DFL = 0).
@@ -44,13 +46,20 @@ pub struct SignalInfo {
     pub pid: u32,
     pub uid: u32,
     pub status: u32,
-    /// Linux sigval. Only SI_TIMER uses it: `pid` then holds the timer ID and
-    /// `uid` the number of overruns, as in the union of siginfo_t.
+    /// Linux sigval, see `has_value`. With SI_TIMER `pid` holds the timer ID
+    /// and `uid` the number of overruns, as in the union of siginfo_t.
     pub value: u64,
 }
 
 /// Linux si_code of a signal sent by a timer_create timer.
 pub const SI_TIMER: i32 = -2;
+/// Linux si_code of a signal sent to one thread.
+pub const SI_TKILL: i32 = -6;
+
+/// The mask bit of a signal.
+pub const fn signal_bit(sig: u32) -> u64 {
+    1u64.rotate_left(sig)
+}
 
 impl SignalInfo {
     pub const fn empty() -> Self {
@@ -62,6 +71,22 @@ impl SignalInfo {
             value: 0,
         }
     }
+
+    /// Codes below zero come from sigqueue or a timer and carry a value.
+    pub fn has_value(&self) -> bool {
+        self.code < 0 && self.code != SI_TKILL
+    }
+}
+
+/// Real-time signals that one thread can hold (_POSIX_SIGQUEUE_MAX). The queue
+/// is part of the thread, as signals are sent with the scheduler locked.
+const QUEUE: usize = 32;
+
+#[derive(Clone, Copy)]
+struct Queued {
+    sig: u32,
+    private: bool,
+    info: SignalInfo,
 }
 
 /// Per-process signal state: pending mask, blocked mask, and handler table.
@@ -73,20 +98,21 @@ pub struct SignalState {
     /// A clone with private dispositions starts its own group.
     pub disposition_group: u32,
     /// Bitmask of signals that have been sent but not yet delivered.
-    pending: u32,
+    pending: u64,
     // Linux SI_TKILL coalesces independently from process signals.
-    private_pending: u32,
+    private_pending: u64,
     private_infos: [SignalInfo; 32],
+    /// Records of the pending real-time signals, oldest first.
+    queue: [Queued; QUEUE],
+    queued: usize,
     // Keep handler metadata stable if a new signal arrives after dequeue.
     delivered: (u32, SignalInfo),
     /// Per-thread Linux sigaltstack (base, length). A zero length disables it.
     pub altstack: (u64, u64),
     /// Bitmask of signals that are currently blocked from delivery.
-    pub blocked: u32,
+    pub blocked: u64,
     /// Mask to restore on return from an interrupted Linux masked wait.
-    pub wait_restore_mask: Option<u32>,
-    /// Linux permits installing dispositions for 1..=64. Delivery
-    /// currently covers 1..=32 for Linux and 1..=31 for native callers.
+    pub wait_restore_mask: Option<u64>,
     /// Handler address for each signal (0=SIG_DFL, 1=SIG_IGN, else user addr).
     pub handlers: [u64; 65],
     /// Per-signal action flags, as passed by Linux rt_sigaction.
@@ -95,11 +121,11 @@ pub struct SignalState {
     pub restorers: [u64; 65],
     /// Per-signal handler mask.
     pub masks: [u64; 65],
-    /// Last queued siginfo payload for each pending signal.
+    /// Siginfo payload of each pending classic signal.
     pub infos: [SignalInfo; 32],
     /// Count new arrivals per signal so epoll can distinguish a drain
     /// and refill between waits, without counting unrelated signals.
-    pub arrivals: [u32; 32],
+    pub arrivals: [u32; 64],
 }
 
 impl SignalState {
@@ -110,6 +136,8 @@ impl SignalState {
             pending: 0,
             private_pending: 0,
             private_infos: [SignalInfo::empty(); 32],
+            queue: [Queued { sig: 0, private: false, info: SignalInfo::empty() }; QUEUE],
+            queued: 0,
             delivered: (0, SignalInfo::empty()),
             altstack: (0, 0),
             blocked: 0,
@@ -119,7 +147,7 @@ impl SignalState {
             restorers: [0; 65],
             masks: [0; 65],
             infos: [SignalInfo::empty(); 32],
-            arrivals: [0; 32],
+            arrivals: [0; 64],
         }
     }
 
@@ -128,51 +156,78 @@ impl SignalState {
         self.send_with_info(sig, SignalInfo::empty());
     }
 
-    pub fn pending(&self) -> u32 {
+    pub fn pending(&self) -> u64 {
         self.pending | self.private_pending
     }
 
-    /// The queued record of a signal sent to the process, if there is one.
-    pub fn process_pending(&self, sig: u32) -> Option<SignalInfo> {
-        let slot = (sig % 32) as usize;
-        (self.pending & (1 << slot) != 0).then(|| self.infos[slot])
+    /// The queued signal that keeps a Linux timer from queueing its own. Timers
+    /// share a classic signal. Of a real-time signal each timer has its own.
+    pub fn timer_blocker(&mut self, sig: u32, timer: SignalInfo) -> Option<&mut SignalInfo> {
+        if sig < 32 {
+            let pending = self.pending & signal_bit(sig) != 0;
+            return pending.then_some(&mut self.infos[sig as usize]);
+        }
+        let own = |q: &Queued| q.sig == sig && q.info.code == timer.code && q.info.pid == timer.pid;
+        let queue = &mut self.queue[..self.queued];
+        let at = queue.iter().position(own).or((queue.len() == QUEUE).then_some(0))?;
+        Some(&mut queue[at].info)
     }
 
-    pub fn clear_pending(&mut self, mask: u32) {
+    pub fn clear_pending(&mut self, mask: u64) {
         self.pending &= !mask;
         self.private_pending &= !mask;
+        let mut kept = 0;
+        for i in 0..self.queued {
+            if signal_bit(self.queue[i].sig) & mask == 0 {
+                self.queue[kept] = self.queue[i];
+                kept += 1;
+            }
+        }
+        self.queued = kept;
     }
 
     pub fn send_with_info(&mut self, sig: u32, info: SignalInfo) {
         self.enqueue(sig, info, false);
     }
 
-    pub fn enqueue(&mut self, sig: u32, info: SignalInfo, linux: bool) {
-        if !(1..32).contains(&sig) && !(linux && sig == 32) {
-            return;
+    /// Returns false if the queue of real-time signals is full.
+    pub fn enqueue(&mut self, sig: u32, info: SignalInfo, linux: bool) -> bool {
+        if !(1..32).contains(&sig) && !(linux && (32..=64).contains(&sig)) {
+            return true;
         }
-        let slot = (sig % 32) as usize;
-        let bit = 1 << slot;
-        let (pending, infos) = if linux && info.code == -6 {
-            (&mut self.private_pending, &mut self.private_infos)
-        } else {
-            (&mut self.pending, &mut self.infos)
-        };
+        let bit = signal_bit(sig);
+        let private = linux && info.code == SI_TKILL;
+        let arrivals = &mut self.arrivals[(sig % 64) as usize];
+        let pending = if private { &mut self.private_pending } else { &mut self.pending };
+        if sig >= 32 {
+            if self.queued < QUEUE {
+                self.queue[self.queued] = Queued { sig, private, info };
+                self.queued += 1;
+            } else if info.code != 0 {
+                return false;
+            }
+            // Like Linux, kill() succeeds without room for its record.
+            *pending |= bit;
+            *arrivals = arrivals.wrapping_add(1);
+            return true;
+        }
         if *pending & bit == 0 {
-            let seq = &mut self.arrivals[slot];
-            *seq = seq.wrapping_add(1);
+            *arrivals = arrivals.wrapping_add(1);
         } else if linux {
             // Preserve the first sender and status within this queue.
-            return;
+            return true;
         }
         *pending |= bit;
-        infos[slot] = info;
+        let infos = if private { &mut self.private_infos } else { &mut self.infos };
+        infos[sig as usize] = info;
+        true
     }
 
     /// Linux checks the private queue first, then the process queue.
     /// Each queue independently selects its lowest eligible number.
-    pub fn take_matching(&mut self, mask: u32) -> Option<(u32, SignalInfo)> {
-        let (pending, infos) = if self.private_pending & mask != 0 {
+    pub fn take_matching(&mut self, mask: u64) -> Option<(u32, SignalInfo)> {
+        let private = self.private_pending & mask != 0;
+        let (pending, infos) = if private {
             (&mut self.private_pending, &self.private_infos)
         } else {
             (&mut self.pending, &self.infos)
@@ -181,11 +236,23 @@ impl SignalState {
         if eligible == 0 {
             return None;
         }
-        // Select in Linux numbering so signal 32 follows all classic signals.
+        // Select in Linux numbering so signal 64 follows all others.
         let sig = eligible.rotate_right(1).trailing_zeros() + 1;
-        let slot = (sig % 32) as usize;
-        *pending &= !(1 << slot);
-        Some((sig, infos[slot]))
+        if sig < 32 {
+            *pending &= !signal_bit(sig);
+            return Some((sig, infos[sig as usize]));
+        }
+        let matches = |q: &Queued| q.sig == sig && q.private == private;
+        let mut info = SignalInfo::empty();
+        if let Some(i) = self.queue[..self.queued].iter().position(matches) {
+            info = self.queue[i].info;
+            self.queue.copy_within(i + 1..self.queued, i);
+            self.queued -= 1;
+        }
+        if !self.queue[..self.queued].iter().any(matches) {
+            *pending &= !signal_bit(sig);
+        }
+        Some((sig, info))
     }
 
     pub fn dequeue(&mut self) -> Option<u32> {
@@ -205,7 +272,7 @@ impl SignalState {
     pub fn interrupts_io(&self) -> bool {
         let mut pending = self.pending() & (!self.blocked | (1 << SIGKILL) | (1 << SIGSTOP));
         while pending != 0 {
-            let sig = (pending.trailing_zeros().wrapping_sub(1) & 31) + 1;
+            let sig = (pending.trailing_zeros().wrapping_sub(1) & 63) + 1;
             pending &= pending - 1;
             match self.get_handler(sig) {
                 SIG_IGN => continue,
@@ -323,13 +390,14 @@ impl SignalState {
                 | SIGPIPE
                 | SIGALRM
                 | SIGTERM
-                | 32
+                // STKFLT, XCPU, XFSZ, VTALRM, PROF, IO, PWR, SYS, real-time signals
+                | 16 | 24..=27 | 29..=64
         )
     }
 
     /// Returns true if the default action for this signal is to ignore it.
     pub fn default_is_ignore(sig: u32) -> bool {
-        matches!(sig, SIGCHLD | SIGCONT | SIGWINCH)
+        matches!(sig, SIGCHLD | SIGCONT | SIGURG | SIGWINCH)
     }
 
     /// Returns true if the default action for this signal is to stop the process.

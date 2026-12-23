@@ -1,7 +1,7 @@
 //! Signal helpers, parent/child TID management, thread existence checks.
 
 use super::{get_cpu_id, schedule, SCHEDULER};
-use crate::ipc::signal::{SignalInfo, SI_TIMER};
+use crate::ipc::signal::{signal_bit, SignalInfo, SI_TIMER};
 use crate::task::thread::{Thread, ThreadState, WorkerStart};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -35,7 +35,8 @@ fn remember_empty(tid: u32, state: &crate::ipc::signal::SignalState) {
     }
 }
 
-pub(super) fn queue_signal(thread: &mut Thread, sig: u32, mut info: SignalInfo) {
+/// Returns false if the receiver's queue of real-time signals is full.
+pub(super) fn queue_signal(thread: &mut Thread, sig: u32, mut info: SignalInfo) -> bool {
     if thread.abi.is_linux() && info.code != SI_TIMER {
         if info.pid != 0 && thread.linux_identity.is_init(info.pid) {
             info.pid = 1;
@@ -43,12 +44,13 @@ pub(super) fn queue_signal(thread: &mut Thread, sig: u32, mut info: SignalInfo) 
         info.uid = thread.linux_identity.display(true, info.uid as u16) as u32;
     }
     slot(thread.tid).store(0, Ordering::Release);
-    thread.signals.enqueue(sig, info, thread.abi.is_linux());
+    let queued = thread.signals.enqueue(sig, info, thread.abi.is_linux());
     // The next timer tick wakes the sleeper. No CPU has to be interrupted
     // here, where some callers hold further state of the scheduler.
     if thread.signal_wake && thread.state == ThreadState::Blocked && thread.signals.interrupts_io() {
         super::arm_sleeper(thread, crate::arch::hal::timer_current_ticks());
     }
+    queued
 }
 
 impl super::Scheduler {
@@ -223,7 +225,8 @@ impl super::Scheduler {
     }
 }
 
-/// Send a signal to a thread by TID. Returns true if the thread exists.
+/// Send a signal to a thread by TID. Returns false if the thread does not
+/// exist or has no room for another real-time signal.
 pub fn send_signal_to_thread(tid: u32, sig: u32) -> bool {
     send_signal_to_thread_with_info(tid, sig, SignalInfo::empty())
 }
@@ -236,21 +239,34 @@ pub(crate) enum TimerSignal {
     /// The thread ended.
     Gone,
     Queued,
-    /// The same signal is already queued, with this record.
+    /// This queued signal leaves no room for the timer's own.
     Pending(SignalInfo),
 }
 
-/// Queue the signal of a Linux timer unless the same signal is still queued.
-pub(crate) fn offer_timer_signal(tid: u32, sig: u32, info: SignalInfo) -> TimerSignal {
+/// Whether the last signal of a Linux timer has not been received yet.
+pub(crate) fn timer_signal_queued(tid: u32, sig: u32, id: u32) -> bool {
+    let info = SignalInfo { code: SI_TIMER, pid: id, ..SignalInfo::empty() };
+    let mut guard = SCHEDULER.lock();
+    let Some(thread) = guard.as_mut().and_then(|sched| sched.thread_by_tid_mut(tid)) else { return false };
+    sig != 0 && thread.signals.timer_blocker(sig, info)
+        .is_some_and(|queued| queued.code == SI_TIMER && queued.pid == id)
+}
+
+/// Queue the signal of a Linux timer unless another one is in its way. If that
+/// is the timer's own, count the `periods` that elapsed since then in it.
+pub(crate) fn offer_timer_signal(tid: u32, sig: u32, info: SignalInfo, periods: u32) -> TimerSignal {
     let mut guard = SCHEDULER.lock();
     let Some(sched) = guard.as_mut() else { return TimerSignal::Gone };
     let Some(idx) = sched.find_idx(tid) else { return TimerSignal::Gone };
-    let thread = &sched.threads[idx];
+    let thread = &mut sched.threads[idx];
     if thread.state == ThreadState::Terminated || thread.retirement_requested() {
         return TimerSignal::Gone;
     }
-    if let Some(queued) = thread.signals.process_pending(sig) {
-        return TimerSignal::Pending(queued);
+    if let Some(queued) = thread.signals.timer_blocker(sig, info) {
+        if info.code == SI_TIMER && queued.code == SI_TIMER && queued.pid == info.pid {
+            queued.uid = queued.uid.saturating_add(periods).min(i32::MAX as u32);
+        }
+        return TimerSignal::Pending(*queued);
     }
     sched.deliver_thread_signal(tid, sig, info);
     TimerSignal::Queued
@@ -359,8 +375,7 @@ impl super::Scheduler {
                 info.pid = 0;
             }
         }
-        queue_signal(&mut sched.threads[idx], sig, info);
-        true
+        queue_signal(&mut sched.threads[idx], sig, info)
     }
 }
 
@@ -438,7 +453,7 @@ pub fn current_signal_clear_pending(sig: u32) {
     if let Some(sched) = guard.as_mut() {
         let cpu = get_cpu_id();
         if let Some(idx) = sched.current_idx(cpu) {
-            sched.threads[idx].signals.clear_pending(1u32 << sig);
+            sched.threads[idx].signals.clear_pending(signal_bit(sig));
         }
     }
 }
@@ -541,7 +556,7 @@ pub fn current_altstack(new: Option<(u64, u64)>) -> (u64, u64) {
 }
 
 /// Get the current thread's blocked signal mask.
-pub fn current_signal_get_blocked() -> u32 {
+pub fn current_signal_get_blocked() -> u64 {
     let guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_ref() {
         let cpu = get_cpu_id();
@@ -553,7 +568,7 @@ pub fn current_signal_get_blocked() -> u32 {
 }
 
 /// Set the current thread's blocked signal mask. Returns the old mask.
-pub fn current_signal_set_blocked(new_mask: u32) -> u32 {
+pub fn current_signal_set_blocked(new_mask: u64) -> u64 {
     let mut guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_mut() {
         let cpu = get_cpu_id();
@@ -568,7 +583,7 @@ pub fn current_signal_set_blocked(new_mask: u32) -> u32 {
 
 /// Linux rt_sigpending exposes the blocked subset, including signals which
 /// have not yet been consumed by a masked wait.
-pub fn current_signal_pending_blocked() -> u32 {
+pub fn current_signal_pending_blocked() -> u64 {
     let guard = SCHEDULER.lock();
     let Some(sched) = guard.as_ref() else { return 0 };
     let Some(i) = sched.current_idx(get_cpu_id()) else { return 0 };
@@ -578,7 +593,7 @@ pub fn current_signal_pending_blocked() -> u32 {
 
 /// signalfd is a view of the calling task's pending set, never a queue
 /// owned by the descriptor's creator. Do not mix in other parents' SIGCHLD.
-pub(crate) fn current_signalfd_ready(mask: u32) -> (bool, u64) {
+pub(crate) fn current_signalfd_ready(mask: u64) -> (bool, u64) {
     let guard = SCHEDULER.lock();
     let Some(sched) = guard.as_ref() else { return (false, 0) };
     let Some(i) = sched.current_idx(get_cpu_id()) else { return (false, 0) };
@@ -596,7 +611,7 @@ pub(crate) fn current_signalfd_ready(mask: u32) -> (bool, u64) {
 }
 
 /// Select, copy metadata, and remove one signal under a single lock.
-pub(crate) fn current_signalfd_dequeue(mask: u32) -> Option<(u32, SignalInfo)> {
+pub(crate) fn current_signalfd_dequeue(mask: u64) -> Option<(u32, SignalInfo)> {
     let mut guard = SCHEDULER.lock();
     let sched = guard.as_mut()?;
     let i = sched.current_idx(get_cpu_id())?;
@@ -606,12 +621,12 @@ pub(crate) fn current_signalfd_dequeue(mask: u32) -> Option<(u32, SignalInfo)> {
     Some(record)
 }
 
-fn defer_mask_restore(thread: &mut Thread, mask: u32) {
+fn defer_mask_restore(thread: &mut Thread, mask: u64) {
     slot(thread.tid).store(0, Ordering::Release);
     thread.signals.wait_restore_mask = Some(mask);
 }
 
-pub fn restore_mask_after_linux_wait(mask: u32) {
+pub fn restore_mask_after_linux_wait(mask: u64) {
     let mut guard = SCHEDULER.lock();
     if let Some(sched) = guard.as_mut() {
         if let Some(i) = sched.current_idx(get_cpu_id()) {
@@ -622,7 +637,7 @@ pub fn restore_mask_after_linux_wait(mask: u32) {
 
 /// Select under the temporary mask before restoring the original mask for
 /// the signal frame. Reversing this order can lose the interrupt in ppoll.
-pub fn linux_signal_for_return() -> Option<(u32, u32, u32)> {
+pub fn linux_signal_for_return() -> Option<(u32, u64, u64)> {
     if cached_empty(super::accessors::pinned_current_tid()) {
         return None;
     }
@@ -632,7 +647,7 @@ pub fn linux_signal_for_return() -> Option<(u32, u32, u32)> {
     select_return_signal(&mut sched.threads[i])
 }
 
-fn select_return_signal(thread: &mut Thread) -> Option<(u32, u32, u32)> {
+fn select_return_signal(thread: &mut Thread) -> Option<(u32, u64, u64)> {
     if thread.linux_retire_requested {
         return None;
     }
@@ -746,7 +761,7 @@ pub fn set_thread_signals(tid: u32, signals: crate::ipc::signal::SignalState) {
             thread.signals.restorers = signals.restorers;
             thread.signals.masks = signals.masks;
             thread.signals.blocked = signals.blocked;
-            thread.signals.clear_pending(u32::MAX);
+            thread.signals.clear_pending(u64::MAX);
         }
     }
 }
@@ -856,7 +871,7 @@ pub fn kunit_signal_return_cache(ctx: &mut crate::kunit::TestContext) {
     let mut t = super::kunit_make_movable_user_thread(ThreadState::Running, 0, 0);
     let tid = t.tid;
     let collision = tid + SIGNAL_CACHE_SLOTS as u32;
-    let mask = 1u32 << SIGUSR1;
+    let mask = signal_bit(SIGUSR1);
     let _guard = SCHEDULER.lock();
     ctx.expect_true(select_return_signal(&mut t).is_none(), "empty return");
     ctx.expect_true(cached_empty(tid), "remembered empty queue");

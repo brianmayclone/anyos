@@ -402,6 +402,9 @@ pub(super) fn restricted(nr: u64, a: u64, b: u64, c: u64, d: u64) -> Option<u64>
         | LINUX_SYS_RT_SIGSUSPEND
         | LINUX_SYS_KILL
         | LINUX_SYS_TGKILL
+        | LINUX_SYS_TKILL
+        | LINUX_SYS_RT_SIGQUEUEINFO
+        | LINUX_SYS_RT_TGSIGQUEUEINFO
         | LINUX_SYS_SCHED_YIELD
         | LINUX_SYS_NANOSLEEP
         | LINUX_SYS_PAUSE
