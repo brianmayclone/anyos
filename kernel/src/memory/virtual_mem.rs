@@ -822,6 +822,13 @@ pub fn unmap_page(virt: VirtAddr) {
     let _ = take_page(virt);
 }
 
+/// From now on every use of a null pointer in the kernel is a fault. The lowest
+/// page belongs to the identity map, whose tables all processes share.
+pub fn guard_null() {
+    unmap_page(VirtAddr::new(0));
+    crate::arch::x86::smp::tlb_shootdown_full();
+}
+
 /// Return the PTE actually removed while holding the same lock as fork and
 /// CoW faults. A read_pte() before unmap could refer to a different frame.
 pub fn take_page(virt: VirtAddr) -> u64 {

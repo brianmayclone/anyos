@@ -36,11 +36,11 @@ LIVE = {"live": 0, "keeps-irq": 1, "keeps-thread": 2, "keeps-dma": 3, "keeps-mem
         "other-kernel": 0, "unnamed": 0}
 
 
-def compile_live(work):
+def compile_live(work, variants=LIVE):
     source = subprocess.run([sys.executable, ROOT / "scripts/with_source.py"], check=True, capture_output=True,
                             text=True).stdout.strip()
     modules = []
-    for name, fault in LIVE.items():
+    for name, fault in variants.items():
         kernel = {"other-kernel": "0123", "unnamed": None}.get(name, source)
         modules.append(work / f"{name}.mod")
         subprocess.run(["clang", *FLAGS, "-I", ROOT / "drivers/module/include", f"-DFAULT={fault}",
@@ -124,8 +124,9 @@ def main():
     parser.add_argument("--build", type=Path, default=ROOT / "build")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     parser.add_argument("--module", type=Path, action="append", default=[])
-    parser.add_argument("--test", choices=[*TESTS, "live", "closed"], default="services",
-                        help="live loads and unloads at run time, closed tries that without the host's consent")
+    parser.add_argument("--test", choices=[*TESTS, "live", "closed", "null"], default="services",
+                        help="live loads and unloads at run time, closed tries that without the host's consent, "
+                             "null lets a driver of the host use a null pointer")
     parser.add_argument("--file", action="append", default=[], metavar="SOURCE=TARGET")
     parser.add_argument("--device", action="append", default=[], help="Extra QEMU device")
     parser.add_argument("--acpi", type=Path, action="append", default=[], help="Extra ACPI table")
@@ -147,6 +148,9 @@ def main():
         args.device += ["edu", "pci-testdev,membar=32G"]
         args.client = args.client or ROOT / "tests/drivers/files_client.c"
     live = args.test if not args.module and args.test in ("live", "closed") else None
+    null = not args.module and args.test == "null"
+    if null:
+        args.expect = r"writes to a null pointer[\s\S]*Page Fault addr=0x0*8 [\s\S]*A null pointer was used, 8 bytes"
     if live:
         args.device += ["edu"] * 7
         args.client = ROOT / "tests/drivers/live_client.c"
@@ -164,7 +168,7 @@ def main():
     args.log.write_bytes(b"")
     with tempfile.TemporaryDirectory(prefix="anyos-module-") as work:
         work = Path(work)
-        modules = args.module or (compile_live(work) if live else [compile_test(work, args.test)])
+        modules = args.module or (compile_live(work) if live else [] if null else [compile_test(work, args.test)])
         image = build_image(work, args.build, modules, args.file, args.brightness, args.client,
                             args.root, args.run, args.sleep, args.bits, live)
         command = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4",
@@ -178,6 +182,11 @@ def main():
             command += ["-object", f"memory-backend-memfd,id=ram,size={args.memory}M,share=on"]
         if live == "live":
             command += ["-fw_cfg", "name=opt/org.anyos/driver-development,string=1"]
+        if null:
+            driver, = compile_live(work, {"null": 8})
+            command += ["-fw_cfg", "name=opt/org.anyos/driver-development,string=1",
+                        "-fw_cfg", "name=opt/org.anyos/driver-name,string=null",
+                        "-fw_cfg", f"name=opt/org.anyos/driver,file={driver}"]
         for device in args.device:
             command += ["-device", device]
         for table in args.acpi:
@@ -196,7 +205,7 @@ def main():
                 text = args.log.read_text(errors="replace")
                 if re.search(args.expect, text):
                     result = "PASS"
-                elif re.search("KERNEL PANIC|MODTEST FAIL|CLIENT FAIL|LIVE-FAIL" + ("" if live else "|Module [a-z0-9-]+: "), text):
+                elif re.search("KERNEL PANIC|MODTEST FAIL|CLIENT FAIL|LIVE-FAIL|nobody noticed" + ("" if live else "|Module [a-z0-9-]+: "), text):
                     result = "FAIL"
                 elif vm.poll() is not None:
                     result = "guest stopped"

@@ -4,7 +4,7 @@
  * loads them all. */
 #include "anyos_module.h"
 
-enum { NONE, KEEPS_IRQ, KEEPS_THREAD, KEEPS_DMA, KEEPS_MEMORY, BAD_INIT, BAD_EXIT, HEAP_TABLE };
+enum { NONE, KEEPS_IRQ, KEEPS_THREAD, KEEPS_DMA, KEEPS_MEMORY, BAD_INIT, BAD_EXIT, HEAP_TABLE, NULL_POINTER };
 #ifndef FAULT
 #define FAULT NONE
 #endif
@@ -89,6 +89,13 @@ int anyos_module_init(void)
 {
 	if (FAULT == BAD_INIT)
 		return -7;
+	if (FAULT == NULL_POINTER) {
+		ak_log("writes to a null pointer");
+		volatile int *volatile nothing = 0;
+		nothing[2] = 1;
+		ak_log("nobody noticed");
+		return 0;
+	}
 	if (!find())
 		return -19;
 	ak_pci_bars(&card);

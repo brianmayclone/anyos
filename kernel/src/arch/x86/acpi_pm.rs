@@ -357,7 +357,9 @@ fn find_root_table(hint: u32) -> Option<(u64, u64, usize)> {
 
     // Search the first KiB of EBDA, then the legacy BIOS ROM range.
     // Both are identity-mapped during boot.
-    let ebda = unsafe { (0x040e as *const u16).read_unaligned() } as usize * 16;
+    // The lowest page itself is not, once driver development guards it.
+    let segment = crate::memory::physmap::phys_to_virt_or_identity(crate::memory::address::PhysAddr::new(0x040e));
+    let ebda = unsafe { (segment as *const u16).read_unaligned() } as usize * 16;
     let ebda_start = if ebda > 0 && ebda < 0xa0000 { ebda } else { 0 };
     let ebda_end = if ebda_start != 0 {
         core::cmp::min(ebda_start + 1024, 0xa0000)

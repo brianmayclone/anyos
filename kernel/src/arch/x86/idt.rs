@@ -2044,6 +2044,9 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                 frame.rip,
                 frame.err_code
             );
+            if cr2 < 4096 {
+                crate::serial_println!("  A null pointer was used, {} bytes from its start.", cr2);
+            }
             crate::serial_println!(
                 "  CS={:#x} RAX={:#018x} RBX={:#018x} RCX={:#018x} RDX={:#018x}",
                 frame.cs,

@@ -255,6 +255,8 @@ pub(super) fn prepare() -> bool {
     let on = host::allows_development() && window::prepare();
     if on {
         crate::serial_println!("Module: driver development is on, drivers can be loaded at any time");
+        // Otherwise a driver that writes there would seem to work.
+        crate::memory::virtual_mem::guard_null();
         ENABLED.store(true, SeqCst);
     }
     on

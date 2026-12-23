@@ -9,6 +9,8 @@ pub struct DriverLog {
     module: String,
     detail: String,
     line: Vec<u8>,
+    /// Where in the driver it failed. The kernel says so before the rest.
+    place: String,
     panic: bool,
     /// The kernel has printed everything about its crash.
     pub crashed: bool,
@@ -23,6 +25,7 @@ impl DriverLog {
             module: format!("[module {name}] "),
             detail: format!("Module {name}: "),
             line: Vec::new(),
+            place: String::new(),
             panic: false,
             crashed: false,
             failed: false,
@@ -66,12 +69,16 @@ impl DriverLog {
         if !self.panic && (fault.is_some() || text.starts_with("=== KERNEL PANIC")) {
             self.panic = true;
             self.failed = true;
-            let first = "error: The test system crashed.";
-            return Some(fault.map_or(first.into(), |fault| format!("{first}\n{fault}")));
+            let first = format!("error: The test system crashed.{}", core::mem::take(&mut self.place));
+            return Some(fault.map_or(first.clone(), |fault| format!("{first}\n{fault}")));
         }
         if self.panic {
             self.crashed |= text.starts_with("=== END PANIC") || text.starts_with("  FATAL:");
             return (!self.crashed).then(|| text.into());
+        }
+        if text.starts_with("  In the driver: ") {
+            self.place = format!("\n{text}");
+            return None;
         }
         if let Some(own) = text.strip_prefix(self.module.as_str()) {
             return Some(own.into());
@@ -132,8 +139,8 @@ mod tests {
         assert_eq!(text, "error: The test system crashed.\npanicked\n  RIP: 1\n");
         assert!(log.crashed && log.failed);
         let mut log = DriverLog::new("demo");
-        let text = log.feed(b"[5] EXCEPTION: Page Fault err=0x2\n[6]   RAX=1\n[7]   FATAL: halting\n");
-        assert_eq!(text, "error: The test system crashed.\nPage Fault err=0x2\n  RAX=1\n");
+        let text = log.feed(b"[4]   In the driver: demo + 0x27\n[5] EXCEPTION: Page Fault err=0x2\n[6]   RAX=1\n[7]   FATAL: halting\n");
+        assert_eq!(text, "error: The test system crashed.\n  In the driver: demo + 0x27\nPage Fault err=0x2\n  RAX=1\n");
         assert!(log.crashed && log.failed);
     }
 }

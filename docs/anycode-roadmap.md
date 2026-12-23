@@ -123,6 +123,10 @@ device `edu`: 30 rounds under interrupt load, an open file, a mapping, a left
 thread, interrupt or DMA, leaks, failed init and exit, and a wrong or missing
 commit. `--test closed` checks a system without the host's consent.
 
+Where drivers can be loaded at any time, the lowest page of memory is not
+mapped. A driver that uses a null pointer stops there, and the crash report says
+so (`--test null`). Elsewhere the kernel still maps this page.
+
 The anyCode part works in a QEMU guest: new project, sources, suggestions from
 `anyos_module.h`, build, load, load again after a change, unload. Testing and
 debugging start a small virtual machine with AVM (`avm driver`), so that the

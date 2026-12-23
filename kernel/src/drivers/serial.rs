@@ -177,6 +177,10 @@ pub fn enter_panic_mode() {
 
     // Halt all other CPUs via IPI so they stop outputting
     crate::arch::hal::halt_other_cpus();
+
+    // What was said right before the crash explains it best.
+    #[cfg(target_arch = "x86_64")]
+    write_waiting();
 }
 
 // ── Direct UART I/O helpers ────────────────────────────────────────────────
@@ -276,6 +280,24 @@ fn tx_pop() -> Option<u8> {
     let byte = TX_BUF[tail].load(Ordering::Relaxed);
     TX_TAIL.store((tail + 1) & (TX_BUF_SIZE - 1), Ordering::Release);
     Some(byte)
+}
+
+/// Write the end of what still waits. A slow line must not hold up the
+/// crash screen for long, so older text is left out.
+#[cfg(target_arch = "x86_64")]
+fn write_waiting() {
+    const MOST: usize = 8 * 1024;
+    let head = TX_HEAD.load(Ordering::Acquire);
+    let waiting = head.wrapping_sub(TX_TAIL.load(Ordering::Acquire)) & (TX_BUF_SIZE - 1);
+    if waiting > MOST {
+        TX_TAIL.store(head.wrapping_sub(MOST) & (TX_BUF_SIZE - 1), Ordering::Release);
+    }
+    // Bounded, should another processor still add to it.
+    for _ in 0..MOST {
+        let Some(byte) = tx_pop() else { break };
+        // SAFETY: this processor alone writes to the port from now on.
+        unsafe { uart_direct_write_byte(byte) };
+    }
 }
 
 /// COM1 can be an 8250 with no FIFO. Only use 16-byte bursts if a
