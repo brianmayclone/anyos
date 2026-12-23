@@ -31,10 +31,15 @@ pub(crate) fn host(name: &str) -> Option<&'static str> {
     let contract = name.strip_prefix("api-ms-win-")?.strip_suffix(".dll")?;
     let (family, level) = contract.rsplit_once("-l")?;
     let mut parts = level.split('-');
-    let number = |part: Option<&str>| {
-        part.is_some_and(|n| (1..=2).contains(&n.len()) && n.bytes().all(|c| c.is_ascii_digit()))
+    let mut number = || {
+        parts.next().filter(|n| (1..=2).contains(&n.len()) && n.bytes().all(|c| c.is_ascii_digit()))?
+            .parse::<u32>().ok()
     };
-    if !(number(parts.next()) && number(parts.next()) && number(parts.next())) || parts.next().is_some() {
+    // As on Windows, the last number does not matter. The C runtime only has
+    // l1-1 contracts, no other family goes beyond l3 or a minor version of 4.
+    let (major, minor) = if family.starts_with("crt-") { (1, 1) } else { (3, 4) };
+    let known = (1..=major).contains(&number()?) && (1..=minor).contains(&number()?) && number().is_some();
+    if !known || parts.next().is_some() {
         return None;
     }
     HOSTS.iter().find(|(prefix, _)| {
