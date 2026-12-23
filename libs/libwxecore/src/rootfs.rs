@@ -59,6 +59,7 @@ comdlg32.dll
 secur32.dll
 d2d1.dll
 dxgi.dll
+dcomp.dll
 d3d11.dll
 d3d9.dll
 d3d10_1.dll
@@ -745,6 +746,9 @@ d3d9.dll!Direct3DCreate9=forward:wxegdi.dll!Direct3DCreate9
 d3d10_1.dll!D3D10CreateDevice1=forward:wxegdi.dll!D3D10CreateDevice1
 dxgi.dll!CreateDXGIFactory=forward:wxegdi.dll!CreateDXGIFactory1
 dxgi.dll!CreateDXGIFactory1=forward:wxegdi.dll!CreateDXGIFactory1
+dcomp.dll!DCompositionCreateDevice=forward:wxegdi.dll!DCompositionCreateDevice
+dcomp.dll!DCompositionCreateDevice2=forward:wxegdi.dll!DCompositionCreateDevice2
+dcomp.dll!DCompositionCreateDevice3=forward:wxegdi.dll!DCompositionCreateDevice2
 d2d1.dll!D2D1MakeRotateMatrix=crt:leaf
 windowscodecs.dll!WICCreateImagingFactory_Proxy=forward:wxegdi.dll!WICCreateImagingFactory_Proxy
 windowscodecs.dll!WICConvertBitmapSource=forward:wxegdi.dll!WICConvertBitmapSource
@@ -4253,6 +4257,7 @@ const BASE_DLLS: &[&str] = &[
     "secur32.dll",
     "d2d1.dll",
     "dxgi.dll",
+    "dcomp.dll",
     "d3d11.dll",
     "d3d9.dll",
     "d3d10_1.dll",

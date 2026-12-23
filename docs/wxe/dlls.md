@@ -236,6 +236,22 @@ to an anyOS window through GDI. Presentation uses a CPU copy and does
 not synchronize to vertical blank. The guest test checks the window
 pixels and frame count before and after a test-only present and a resize.
 
+`IDXGIFactory2` creates `IDXGISwapChain1` objects for windows and for
+DirectComposition. The flip models rotate 2 to 16 buffers. Buffer 0 is the
+one to draw, the last buffer holds the frame just shown. `Present1` accepts
+dirty rectangles and fills the rest from the previous frame. Scroll
+rectangles, stereo, occlusion messages and shared resources are missing.
+Synchronized flip presents keep a 60 Hz distance by the clock, since there is
+no retrace signal. The older models still reject a sync interval.
+
+`dcomp.dll` implements the first DirectComposition generation: targets,
+visual trees, offsets, 2D matrices, rectangular clips, composition swap
+chains and one atomic `Commit`. Surfaces, effects, animations and
+`IDCompositionDevice2` are missing. The composition is drawn on the CPU, and
+GDI output over a composed window stays visible until its next frame. The
+[composition test](../../tests/compat/windows_dcomp.c) checks window pixels,
+buffer rotation and dirty rectangles.
+
 The [guest test](../../tests/compat/windows_gpu.py) checks every output
 pixel. Standard VGA exercises the software path. Separate AMD and NVIDIA
 host GPU runs via VirGL verified 2048 × 2048 hardware clears in four

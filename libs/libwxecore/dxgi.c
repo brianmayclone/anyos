@@ -43,6 +43,7 @@ static const Guid unknown = {0,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const Guid object = {0xaec22fb8,0x76f3,0x4639,{0x9b,0xe0,0x28,0xeb,0x43,0xa6,0x7a,0x2e}};
 static const Guid factory = {0x7b7166ec,0x21c7,0x44ae,{0xb2,0x1a,0xc9,0xae,0x32,0x1a,0xe3,0x69}};
 static const Guid factory1 = {0x770aae78,0xf26f,0x4dba,{0xa8,0x29,0x25,0x3c,0x83,0xd1,0xb3,0x87}};
+static const Guid factory2 = {0x50c83a1c,0xe072,0x4c48,{0x87,0xb0,0x36,0x30,0xfa,0x36,0xa6,0xd0}};
 static int matches(const Guid *a, const Guid *b) {
     return !__builtin_memcmp(a, b, sizeof(*a));
 }
@@ -63,7 +64,7 @@ static Hr query(Object *f, const Guid *iid, void **out) {
     *out = NULL;
     if (!iid) return POINTER;
     if (!matches(iid, &unknown) && !matches(iid, &object) &&
-        !matches(iid, &factory) && !matches(iid, &factory1))
+        !matches(iid, &factory) && !matches(iid, &factory1) && !matches(iid, &factory2))
         return NO_INTERFACE;
     retain(f);
     *out = f;
@@ -177,4 +178,5 @@ __declspec(dllexport) Hr WxeCreateSoftwareSurface(const SurfaceDesc *desc, void 
 
 #include "d3d_device.h"
 #include "d3d_swap.h"
+#include "dcomp.h"
 #include "d3d10.h"

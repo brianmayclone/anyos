@@ -3,6 +3,16 @@
 // Venus discovery does not imply a Direct3D backend on that device.
 #pragma once
 
+// IDXGIFactory2. No stereo display, no shared resources and no occlusion
+// notifications. An application then has to present without them.
+static Hr d3d_unsupported(Object *, ...);
+static int factory_stereo(Object *);
+static void factory_ignore(Object *, unsigned);
+static Hr swap_for_window(), swap_for_composition();
+#define FACTORY2_METHODS factory_stereo, swap_for_window, d3d_unsupported, d3d_unsupported, \
+    d3d_unsupported, d3d_unsupported, factory_ignore, d3d_unsupported, d3d_unsupported, \
+    factory_ignore, swap_for_composition
+
 static const Guid dx_device1 = {0x77db970f,0x6276,0x48ba,{0xba,0x28,7,1,0x43,0xb4,0x39,0x2c}};
 static const Guid dx_device2 = {0x05008617,0xfbfd,0x4051,{0xa7,0x90,0x14,0x48,0x84,0xb4,0xf6,0xa9}};
 static const Guid dx_device3 = {0x6007896c,0x3244,0x4afd,{0xbf,0x18,0xa6,0xd3,0xbe,0xda,0x50,0x23}};
@@ -30,7 +40,7 @@ typedef struct {
     const AdapterDesc *venus;
 } DxBackend;
 static const void *const dx_adapter_methods[11];
-static const void *const dx_factory_methods[14];
+static const void *const dx_factory_methods[25];
 static DxBackend dx_backends[] = {
     {{dx_adapter_methods, 0}, {dx_factory_methods, 0}, 0},
     {{dx_adapter_methods, 0}, {dx_factory_methods, 0}, 1},
@@ -105,7 +115,8 @@ static const void *const dx_adapter_methods[] = {
 };
 static const void *const dx_factory_methods[] = {
     query, retain, dx_backend_release, private_data, private_interface, read_data, parent,
-    dx_factory_enum, associate, association, swapchain, software, dx_factory_enum, current
+    dx_factory_enum, associate, association, swapchain, software, dx_factory_enum, current,
+    FACTORY2_METHODS
 };
 
 // A process may use several Venus instances on the same virtual GPU.
@@ -152,7 +163,8 @@ static Hr list_adapter(AdapterList *list, unsigned index, void **out) {
 }
 static const void *const list_methods[] = {
     query, retain, release, private_data, private_interface, read_data, parent,
-    list_adapter, associate, association, swapchain, software, list_adapter, current
+    list_adapter, associate, association, swapchain, software, list_adapter, current,
+    FACTORY2_METHODS
 };
 int d3d_gpu_available(void);
 // Use the first registered adapter in the same order as EnumAdapters1.
