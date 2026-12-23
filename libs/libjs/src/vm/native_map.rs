@@ -56,7 +56,7 @@ fn construct(vm: &mut Vm, name: &str, args: &[JsValue]) -> JsValue {
 
 /// Collect all values from an iterable (Array, Set, Map, generator, etc.)
 /// using the iterator protocol (Symbol.iterator → .next()).
-fn collect_iterable_entries(vm: &mut Vm, iterable: &JsValue) -> Vec<JsValue> {
+pub(super) fn collect_iterable_entries(vm: &mut Vm, iterable: &JsValue) -> Vec<JsValue> {
     // Fast path: if it's a plain Array, just clone elements directly.
     if let JsValue::Array(arr) = iterable {
         return arr.borrow().to_dense_vec();

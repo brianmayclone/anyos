@@ -349,20 +349,17 @@ pub fn object_group_by(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let callback = args.get(1).cloned().unwrap_or(JsValue::Undefined);
 
     let result = JsValue::new_object();
-    if let JsValue::Array(arr) = &items {
-        let entries: Vec<(usize, JsValue)> = arr
-            .borrow()
-            .elements
-            .iter()
-            .map(|(&k, v)| (k, v.clone()))
-            .collect();
-        for (i, item) in entries.iter().map(|(k, v)| (*k, v)) {
-            vm.invoke_function(
-                &callback,
-                &[item.clone(), JsValue::Number(i as f64)],
-                JsValue::Undefined,
-            );
-            let key = vm.stack.pop().unwrap_or(JsValue::Undefined).to_js_string();
+    if let JsValue::Object(result) = &result {
+        result.borrow_mut().prototype = None;
+    }
+    let entries = super::native_map::collect_iterable_entries(vm, &items);
+    {
+        for (i, item) in entries.iter().enumerate() {
+            let key = vm.call_value(&callback, &[item.clone(), JsValue::Number(i as f64)], JsValue::Undefined);
+            if vm.pending_exception.is_some() {
+                return JsValue::Undefined;
+            }
+            let key = key.to_js_string();
             let group = result.get_property(&key);
             if let JsValue::Array(grp) = &group {
                 grp.borrow_mut().push(item.clone());

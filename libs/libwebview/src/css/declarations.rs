@@ -418,8 +418,18 @@ pub fn parse_property(name: &str) -> Option<Property> {
         "translate" => Some(Property::Translate),
         "scale" => Some(Property::Scale),
         "rotate" => Some(Property::Rotate),
-        _ => Option::None,
+        _ => lower.strip_prefix("-webkit-").filter(|name| is_webkit_alias(name)).and_then(parse_property),
     }
+}
+
+/// Whether `-webkit-` in front of a property names the same property
+/// (Compatibility Standard, 3.1).
+pub(crate) fn is_webkit_alias(name: &str) -> bool {
+    matches!(name, "align-content" | "align-items" | "align-self" | "appearance" | "background-clip"
+        | "background-origin" | "background-size" | "backdrop-filter" | "border-radius" | "border-top-left-radius"
+        | "border-top-right-radius" | "border-bottom-left-radius" | "border-bottom-right-radius" | "box-shadow"
+        | "box-sizing" | "clip-path" | "filter" | "flex" | "justify-content" | "order")
+        || ["animation", "transition", "transform", "mask", "flex-"].iter().any(|start| name.starts_with(start))
 }
 
 #[cfg(test)]

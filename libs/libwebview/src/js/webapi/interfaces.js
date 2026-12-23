@@ -73,16 +73,6 @@
   shape('MediaList', function (v) { return 'mediaText' in v; });
   define('StaticRange', class StaticRange { constructor(init) { Object.assign(this, init); } get collapsed() { return this.startContainer === this.endContainer && this.startOffset === this.endOffset; } });
 
-  // Prototype of every built-in iterator (ECMAScript 27.1.4).
-  var proto = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
-  var Iterator = function Iterator() { if (new.target === undefined || new.target === Iterator) throw new TypeError('Abstract class Iterator not directly constructable'); };
-  if (proto && proto !== Object.prototype) Iterator.prototype = proto;
-  Iterator.from = function (value) {
-    var it = value && typeof value[Symbol.iterator] === 'function' ? value[Symbol.iterator]() : value;
-    return it instanceof Iterator ? it : (function* () { for (var r; !(r = it.next()).done;) yield r.value; })();
-  };
-  define('Iterator', Iterator);
-
   class FontFace {
     constructor(family, source, descriptors) {
       this.family = String(family); descriptors = descriptors || {};

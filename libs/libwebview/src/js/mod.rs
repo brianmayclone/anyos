@@ -2571,12 +2571,20 @@ forced: self.forced_turn(),
             if let Some((_, mode, _)) = slot.and_then(|slot| nodes.get(slot)) {
                 ready::before_script(self.engine.vm(), mode);
             }
+            // Only a script the parser waits for can add to the source text.
+            let blocking = matches!(slot.and_then(|slot| nodes.get(slot)), Some((_, ScriptMode::Blocking, _)));
+            doc.set_hidden_property("__parserScript".into(), if blocking { current.clone() } else { JsValue::Null });
             doc.set_property(String::from("currentScript"), current);
             let result = match (hook.take(), slot) {
                 (Some(callback), Some(index)) => self.engine.eval_debug(script, index as u32, callback),
                 _ => self.engine.eval(script),
             };
             doc.set_property(String::from("currentScript"), JsValue::Null);
+            let finish = self.engine.vm().get_property_with_proto(&doc, "__endWrite");
+            if blocking && finish.is_function() {
+                self.engine.vm().call_value(&finish, &[], doc.clone());
+            }
+            doc.set_hidden_property("__parserScript".into(), JsValue::Null);
 
             // --- Per-script diagnostics ---
             let steps_used = self.engine.vm().steps;
@@ -2871,6 +2879,7 @@ forced: self.forced_turn(),
             "decodeURI",
             "escape",
             "unescape",
+            "Iterator",
             "Infinity",
             "NaN",
             "undefined",
@@ -2878,6 +2887,14 @@ forced: self.forced_turn(),
             let val = vm.get_global(key);
             if !val.is_undefined() || *key == "undefined" {
                 win.set_property(String::from(*key), val);
+            }
+        }
+        // Interfaces and namespaces are not enumerable on the global object.
+        if let JsValue::Object(win) = &win {
+            for (name, property) in win.borrow_mut().properties.iter_mut() {
+                if name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    property.enumerable = false;
+                }
             }
         }
 

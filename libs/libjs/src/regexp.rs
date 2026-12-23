@@ -1479,7 +1479,7 @@ fn is_word_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-fn is_whitespace(c: char) -> bool {
+pub(crate) fn is_whitespace(c: char) -> bool {
     matches!(
         c,
         ' ' | '\t'..='\r' | '\u{00A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}'

@@ -22,7 +22,7 @@ use crate::value::*;
 pub fn global_parse_int(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let s = args.first().map(|v| v.to_js_string()).unwrap_or_default();
     let radix = args.get(1).map(|v| v.to_number() as u32).unwrap_or(0);
-    let s = s.trim();
+    let s = s.trim_matches(crate::regexp::is_whitespace);
 
     if s.is_empty() {
         return JsValue::Number(f64::NAN);
@@ -84,7 +84,7 @@ pub fn global_parse_float(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
 }
 
 fn parse_js_float_prefix(s: &str) -> f64 {
-    let s = s.trim_start();
+    let s = s.trim_start_matches(crate::regexp::is_whitespace);
     if s.is_empty() {
         return f64::NAN;
     }

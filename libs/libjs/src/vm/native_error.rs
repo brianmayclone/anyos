@@ -7,64 +7,119 @@ use core::cell::RefCell;
 use super::Vm;
 use crate::value::*;
 
-// ═══════════════════════════════════════════════════════════
-// Error constructor
-// ═══════════════════════════════════════════════════════════
+/// Names of the error classes derived from `Error`.
+const CLASSES: &[(&str, Native)] = &[
+    ("TypeError", |vm, args| construct(vm, args, "TypeError")),
+    ("RangeError", |vm, args| construct(vm, args, "RangeError")),
+    ("ReferenceError", |vm, args| construct(vm, args, "ReferenceError")),
+    ("SyntaxError", |vm, args| construct(vm, args, "SyntaxError")),
+    ("URIError", |vm, args| construct(vm, args, "URIError")),
+    ("EvalError", |vm, args| construct(vm, args, "EvalError")),
+    ("AggregateError", |vm, args| construct(vm, args, "AggregateError")),
+];
 
-/// `new Error(message)` or `Error(message)` — creates an error object.
-///
-/// When called as `super(msg)` from a derived class constructor, `vm.current_this`
-/// is already the derived instance; we set `message`/`name` on it and return it.
-/// For a plain `new Error(msg)`, we set up the pre-created `new_obj` (which is
-/// `vm.current_this`) and return it so `new_object` uses it.
-pub fn ctor_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let message = args.first().map(|v| v.to_js_string()).unwrap_or_default();
-    // ES2022: second argument can be { cause: value }
-    let cause = args.get(1).and_then(|opts| {
-        if let JsValue::Object(obj) = opts {
-            let c = obj.borrow().get("cause");
-            if c.is_undefined() {
-                None
-            } else {
-                Some(c)
-            }
-        } else {
-            None
-        }
-    });
+type Native = fn(&mut Vm, &[JsValue]) -> JsValue;
 
-    // Build a minimal stack trace string (V8-style).
-    let stack_str = {
-        let mut s = alloc::format!("Error: {}", message);
-        for frame in vm.frames.iter().rev().take(8) {
-            let fname = frame.chunk.name.as_ref().map_or("<anonymous>", |n| n.as_str());
-            s.push_str("\n    at ");
-            s.push_str(fname);
+/// Define `Error` and the classes derived from it.
+pub(super) fn install(vm: &mut Vm) {
+    let link = |constructor: &JsValue, proto: &Rc<RefCell<JsObject>>, name: &str| {
+        if let JsValue::Function(function) = constructor {
+            let mut function = function.borrow_mut();
+            function.prototype = Some(proto.clone());
+            function.own_props.insert("prototype".into(), JsValue::Object(proto.clone()));
         }
-        s
+        let mut proto = proto.borrow_mut();
+        proto.set_hidden("constructor".into(), constructor.clone());
+        proto.set_hidden("name".into(), JsValue::String(name.into()));
+        proto.set_hidden("message".into(), JsValue::String("".into()));
     };
+    let base = super::native_ctor_fn("Error", |vm, args| construct(vm, args, "Error"));
+    base.set_hidden_property(
+        "captureStackTrace".into(),
+        super::native_fn_with_length("captureStackTrace", capture_stack_trace, 1),
+    );
+    link(&base, &vm.error_proto, "Error");
+    vm.set_global("Error", base.clone());
+    for &(name, native) in CLASSES {
+        let constructor = super::native_ctor_fn(name, native);
+        let mut proto = JsObject::new();
+        proto.prototype = Some(vm.error_proto.clone());
+        let proto = Rc::new(RefCell::new(proto));
+        link(&constructor, &proto, name);
+        if let JsValue::Function(function) = &constructor {
+            function.borrow_mut().object_proto = Some(base.clone());
+        }
+        vm.error_classes.push((name, proto));
+        vm.set_global(name, constructor);
+    }
+}
 
-    if let JsValue::Object(obj_rc) = &vm.current_this.clone() {
-        let mut o = obj_rc.borrow_mut();
-        o.set_hidden(String::from("message"), JsValue::String(message.into()));
-        o.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
-        if let Some(cause_val) = cause {
-            o.set_hidden(String::from("cause"), cause_val);
+fn prototype(vm: &Vm, class: &str) -> Rc<RefCell<JsObject>> {
+    vm.error_classes.iter().find(|(name, _)| *name == class)
+        .map_or_else(|| vm.error_proto.clone(), |(_, proto)| proto.clone())
+}
+
+/// An error raised by the engine itself.
+pub(super) fn make(vm: &Vm, class: &str, message: &str) -> JsValue {
+    let mut error = JsObject::new();
+    error.prototype = Some(prototype(vm, class));
+    error.set_hidden("stack".into(), JsValue::String(vm.make_stack_trace(class, message).into()));
+    error.set_hidden("message".into(), JsValue::String(message.into()));
+    JsValue::Object(Rc::new(RefCell::new(error)))
+}
+
+/// `new RangeError(message, options)`, the same without `new`, and `super()`
+/// in a derived class.
+fn construct(vm: &mut Vm, args: &[JsValue], class: &str) -> JsValue {
+    let aggregate = class == "AggregateError";
+    let rest = args.get(aggregate as usize..).unwrap_or(&[]);
+    let message = match rest.first() {
+        None | Some(JsValue::Undefined) => None,
+        Some(message) => match super::native_string::arg_to_text_checked(vm, message) {
+            Some(message) => Some(message),
+            None => return JsValue::Undefined,
+        },
+    };
+    let proto = prototype(vm, class);
+    // Only a new object of this class or of a derived one is still empty.
+    let error = match &vm.current_this {
+        JsValue::Object(this) if this.borrow().properties.is_empty() && descends(this, &proto) => this.clone(),
+        _ => {
+            let mut error = JsObject::new();
+            error.prototype = Some(proto);
+            Rc::new(RefCell::new(error))
         }
-        if o.prototype.is_none() {
-            o.prototype = Some(vm.error_proto.clone());
+    };
+    let result = JsValue::Object(error.clone());
+    let name = vm.get_property_with_proto(&result, "name");
+    let name = if let JsValue::String(name) = name { String::from(name) } else { String::from(class) };
+    let stack = vm.make_stack_trace(&name, message.as_ref().map_or("", |text| text.as_str()));
+    error.borrow_mut().set_hidden("stack".into(), JsValue::String(stack.into()));
+    if let Some(message) = message {
+        error.borrow_mut().set_hidden("message".into(), JsValue::String(message));
+    }
+    if let Some(options @ JsValue::Object(_)) = rest.get(1) {
+        if vm.has_property(options, "cause") == Some(true) {
+            let cause = vm.get_property_invoking_getter(options, "cause");
+            error.borrow_mut().set_hidden("cause".into(), cause);
         }
-        drop(o);
-        return vm.current_this.clone();
     }
-    let mut obj = JsObject::new();
-    obj.prototype = Some(vm.error_proto.clone());
-    obj.set_hidden(String::from("message"), JsValue::String(message.into()));
-    obj.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
-    if let Some(cause_val) = cause {
-        obj.set_hidden(String::from("cause"), cause_val);
+    if aggregate {
+        let list = super::native_map::collect_iterable_entries(vm, args.first().unwrap_or(&JsValue::Undefined));
+        error.borrow_mut().set_hidden("errors".into(), JsValue::new_array(list));
     }
-    JsValue::Object(Rc::new(RefCell::new(obj)))
+    result
+}
+
+fn descends(object: &Rc<RefCell<JsObject>>, ancestor: &Rc<RefCell<JsObject>>) -> bool {
+    let mut current = object.borrow().prototype.clone();
+    while let Some(proto) = current {
+        if Rc::ptr_eq(&proto, ancestor) {
+            return true;
+        }
+        current = proto.borrow().prototype.clone();
+    }
+    false
 }
 
 /// `Error.captureStackTrace(object)` gives any object a `stack`.
@@ -95,142 +150,28 @@ pub(super) fn capture_stack_trace(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 // Error.prototype.toString
 // ═══════════════════════════════════════════════════════════
 
-// Helper: create a typed error
-fn ctor_error_with_name(vm: &mut Vm, args: &[JsValue], type_name: &str) -> JsValue {
-    let message = args.first().map(|v| v.to_js_string()).unwrap_or_default();
-    let cause = args.get(1).and_then(|opts| {
-        if let JsValue::Object(obj) = opts {
-            let c = obj.borrow().get("cause");
-            if c.is_undefined() {
-                None
-            } else {
-                Some(c)
-            }
-        } else {
-            None
-        }
-    });
-
-    let stack_str = {
-        let mut s = alloc::format!("{}: {}", type_name, message);
-        for frame in vm.frames.iter().rev().take(8) {
-            let fname = frame.chunk.name.as_ref().map_or("<anonymous>", |n| n.as_str());
-            s.push_str("\n    at ");
-            s.push_str(fname);
-        }
-        s
-    };
-
-    let ctor = vm.globals.borrow().get(type_name);
-    if let JsValue::Object(obj_rc) = &vm.current_this.clone() {
-        let mut o = obj_rc.borrow_mut();
-        o.set_hidden(String::from("message"), JsValue::String(message.into()));
-        o.set_hidden(
-            String::from("name"),
-            JsValue::String(String::from(type_name).into()),
-        );
-        o.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
-        if let Some(cause_val) = cause {
-            o.set_hidden(String::from("cause"), cause_val);
-        }
-        if o.prototype.is_none() {
-            o.prototype = Some(vm.error_proto.clone());
-        }
-        if !matches!(ctor, JsValue::Undefined) {
-            o.set_hidden(String::from("constructor"), ctor);
-        }
-        drop(o);
-        return vm.current_this.clone();
-    }
-    let mut obj = JsObject::new();
-    obj.prototype = Some(vm.error_proto.clone());
-    obj.set_hidden(String::from("message"), JsValue::String(message.into()));
-    obj.set(
-        String::from("name"),
-        JsValue::String(String::from(type_name).into()),
-    );
-    obj.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
-    if let Some(cause_val) = cause {
-        obj.set_hidden(String::from("cause"), cause_val);
-    }
-    JsValue::Object(Rc::new(RefCell::new(obj)))
-}
-
-pub fn ctor_type_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    ctor_error_with_name(vm, args, "TypeError")
-}
-pub fn ctor_range_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    ctor_error_with_name(vm, args, "RangeError")
-}
-pub fn ctor_reference_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    ctor_error_with_name(vm, args, "ReferenceError")
-}
-pub fn ctor_syntax_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    ctor_error_with_name(vm, args, "SyntaxError")
-}
-pub fn ctor_uri_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    ctor_error_with_name(vm, args, "URIError")
-}
-pub fn ctor_eval_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    ctor_error_with_name(vm, args, "EvalError")
-}
-
-/// `new AggregateError(errors, message)` — creates an error with an `errors` array.
-pub fn ctor_aggregate_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    let errors = args.first().cloned().unwrap_or(JsValue::Undefined);
-    let message = args.get(1).map(|v| v.to_js_string()).unwrap_or_default();
-
-    let errors_arr = match &errors {
-        JsValue::Array(_) => errors.clone(),
-        _ => JsValue::new_array(alloc::vec::Vec::new()),
-    };
-
-    if let JsValue::Object(obj_rc) = &vm.current_this.clone() {
-        let mut o = obj_rc.borrow_mut();
-        o.set_hidden(String::from("message"), JsValue::String(message.into()));
-        o.set(
-            String::from("name"),
-            JsValue::String(String::from("AggregateError").into()),
-        );
-        o.set(String::from("errors"), errors_arr);
-        if o.prototype.is_none() {
-            o.prototype = Some(vm.error_proto.clone());
-        }
-        drop(o);
-        return vm.current_this.clone();
-    }
-    let mut obj = JsObject::new();
-    obj.prototype = Some(vm.error_proto.clone());
-    obj.set_hidden(String::from("message"), JsValue::String(message.into()));
-    obj.set(
-        String::from("name"),
-        JsValue::String(String::from("AggregateError").into()),
-    );
-    obj.set(String::from("errors"), errors_arr);
-    JsValue::Object(Rc::new(RefCell::new(obj)))
-}
-
+/// `Error.prototype.toString` (ECMAScript, 20.5.3.4).
 pub fn error_to_string(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    match &vm.current_this {
-        JsValue::Object(obj) => {
-            let o = obj.borrow();
-            let name = match o.properties.get("name") {
-                Some(p) => p.value.to_js_string(),
-                None => String::from("Error"),
-            };
-            let message = match o.properties.get("message") {
-                Some(p) => p.value.to_js_string(),
-                None => String::new(),
-            };
-            if message.is_empty() {
-                JsValue::String(name.into())
-            } else {
-                let mut s = name;
-                s.push_str(": ");
-                s.push_str(&message);
-                JsValue::String(s.into())
-            }
-        }
-        _ => JsValue::String(String::from("Error").into()),
+    let this = vm.current_this.clone();
+    if !this.is_object() && !this.is_function() {
+        vm.throw_native(vm.make_type_error("Error.prototype.toString requires that 'this' be a JSReceiver"));
+        return JsValue::Undefined;
     }
+    let mut parts = [String::from("Error"), String::new()];
+    for (part, key) in parts.iter_mut().zip(["name", "message"]) {
+        let value = vm.get_property_invoking_getter(&this, key);
+        if value.is_undefined() {
+            continue;
+        }
+        match super::native_string::arg_to_text_checked(vm, &value) {
+            Some(text) => *part = text.into(),
+            None => return JsValue::Undefined,
+        }
+    }
+    let [name, message] = parts;
+    JsValue::String(match (name.is_empty(), message.is_empty()) {
+        (true, _) => message.into(),
+        (_, true) => name.into(),
+        _ => alloc::format!("{name}: {message}").into(),
+    })
 }

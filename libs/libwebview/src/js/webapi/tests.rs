@@ -176,3 +176,40 @@ fn svg_links_are_animated_strings() {
     "##);
     assert!(out.contains("A true true #a #a") && out.contains("B #b null") && out.contains("C false"), "{out}");
 }
+
+#[test]
+fn written_markup_lands_behind_its_script_and_scripts_wait() {
+    let mut page = crate::WebView::new(400, 300);
+    page.set_url("https://site.test/");
+    page.set_html(r#"<body><p id=a>a</p><script>
+        document.write('<div id=w>'); document.write('one</div>');
+        console.log('A', document.getElementById('w').textContent, document.getElementById('w').previousElementSibling.tagName);
+        document.write('<script>window.late = 5; document.write("<b id=in>x</b>")<\/script><i id=after>y</i>');
+        console.log('B', typeof late, document.getElementById('after'));
+    </script><p id=z>z</p><script>console.log('C', late, [...document.body.children].map(e => e.id || e.tagName).join());</script>"#);
+    let out = page.js_console().join("\n");
+    assert!(out.contains("A one SCRIPT"), "{out}");
+    assert!(out.contains("B undefined null"), "{out}");
+    assert!(out.contains("C 5 a,SCRIPT,w,SCRIPT,in,after,z,SCRIPT"), "{out}");
+}
+
+#[test]
+fn text_nodes_split_and_ranges_move_content() {
+    let out = run(r#"
+        const p = document.getElementById('p'), rest = p.firstChild.splitText(2);
+        console.log('A', p.childNodes.length, rest.data, rest.wholeText); p.normalize();
+        console.log('B', p.childNodes.length, p.firstChild.substringData(1, 2));
+        p.innerHTML = 'one <b>two</b> three';
+        const range = document.createRange();
+        range.setStart(p.querySelector('b').firstChild, 1); range.setEnd(p.lastChild, 3);
+        const box = document.createElement('div'); box.append(range.extractContents());
+        console.log('C', box.innerHTML + '|' + p.innerHTML, range.collapsed);
+        let order = ''; new Uint8Array([1, 2, 3]).forEach(x => { order += x; }); console.log('D', order);
+        console.log('E', JSON.stringify(Object.groupBy([1, 2, 3], x => x % 2 ? 'odd' : 'even')));
+    "#);
+    assert!(out.contains("A 2 xt text"), "{out}");
+    assert!(out.contains("B 1 ex"), "{out}");
+    assert!(out.contains("C <b>wo</b> th|one <b>t</b>ree true"), "{out}");
+    assert!(out.contains("D 123"), "{out}");
+    assert!(out.contains(r#"E {"odd":[1,3],"even":[2]}"#), "{out}");
+}

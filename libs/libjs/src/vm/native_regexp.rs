@@ -201,6 +201,41 @@ fn subject(vm: &mut Vm, text: &JsStr, regex: &crate::regexp::Regex) -> Rc<crate:
     }
 }
 
+/// Remember a match for the static members of `RegExp`.
+fn remember(vm: &mut Vm, input: &JsStr, groups: Vec<Option<(usize, usize)>>) {
+    vm.last_match = Some((input.clone(), groups));
+}
+
+/// `RegExp.$1` and its relatives (proposal-regexp-legacy-features).
+pub(super) fn install_last_match(vm: &mut Vm) {
+    let JsValue::Function(constructor) = vm.get_global("RegExp") else { return };
+    let mut constructor = constructor.borrow_mut();
+    let names = [("lastMatch", 0), ("$&", 0), ("input", 10), ("$_", 10), ("lastParen", 11), ("$+", 11),
+        ("leftContext", 12), ("$`", 12), ("rightContext", 13), ("$'", 13)];
+    let groups = ["$1", "$2", "$3", "$4", "$5", "$6", "$7", "$8", "$9"].into_iter().zip(1..);
+    for (name, part) in names.into_iter().chain(groups) {
+        let getter = super::native_fn(name, last_match_part);
+        if let JsValue::Function(getter) = &getter {
+            getter.borrow_mut().bound_args.push(JsValue::Number(part as f64));
+        }
+        constructor.own_props.insert(format!("__get_{name}"), getter);
+    }
+}
+
+fn last_match_part(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let part = args.first().map_or(0, |part| part.to_number() as usize);
+    let Some((input, groups)) = &vm.last_match else { return JsValue::String("".into()) };
+    let whole = groups.first().copied().flatten().unwrap_or_default();
+    let range = match part {
+        10 => return JsValue::String(input.clone()),
+        11 => groups.iter().skip(1).last().copied().flatten(),
+        12 => Some((0, whole.0)),
+        13 => Some((whole.1, usize::MAX)),
+        _ => groups.get(part).copied().flatten(),
+    };
+    JsValue::String(range.map_or_else(String::new, |(start, end)| input.unit_slice(start, end)).into())
+}
+
 /// Build a match result array (like `exec` returns).
 fn build_exec_result(_vm: &Vm, m: &crate::regexp::Match, input: &JsStr) -> JsValue {
     let mut elems = Vec::new();
@@ -258,7 +293,11 @@ pub fn regexp_test(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if is_global_or_sticky(&this) {
         set_last_index(&this, found.as_ref().map_or(0, |m| m.end));
     }
-    JsValue::Bool(found.is_some())
+    let matched = found.is_some();
+    if let Some(found) = found {
+        remember(vm, &input, found.groups);
+    }
+    JsValue::Bool(matched)
 }
 
 /// `RegExp.prototype.exec(string)`
@@ -281,7 +320,9 @@ pub fn regexp_exec(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             if is_global_or_sticky(&this) {
                 set_last_index(&this, m.end);
             }
-            build_exec_result(vm, &m, &input)
+            let result = build_exec_result(vm, &m, &input);
+            remember(vm, &input, m.groups);
+            result
         }
         None => {
             if is_global_or_sticky(&this) {
@@ -467,7 +508,11 @@ pub fn string_match(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     } else {
         // Non-global: return first exec result
         match regex.exec(&this_str, 0) {
-            Some(m) => build_exec_result(vm, &m, &this_str),
+            Some(m) => {
+                let result = build_exec_result(vm, &m, &this_str);
+                remember(vm, &this_str, m.groups);
+                result
+            }
             None => JsValue::Null,
         }
     }
@@ -538,6 +583,9 @@ pub fn string_replace_regexp(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     };
     if matches.is_empty() {
         return JsValue::String(this_str.into());
+    }
+    if let Some(last) = matches.last() {
+        remember(vm, &this_str, last.groups.clone());
     }
     let chars = units::unit_vec(&this_str);
     let mut result = String::with_capacity(this_str.len());

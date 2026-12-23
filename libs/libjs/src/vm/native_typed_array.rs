@@ -896,11 +896,14 @@ pub fn typed_array_for_each(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             let b = buf.borrow();
             read_element(&b, byte_off + i * elem_size, kind)
         };
-        vm.invoke_function(
+        vm.call_value(
             &callback,
             &[JsValue::Number(v), JsValue::Number(i as f64), this.clone()],
-            this.clone(),
+            args.get(1).cloned().unwrap_or(JsValue::Undefined),
         );
+        if vm.pending_exception.is_some() {
+            break;
+        }
     }
     JsValue::Undefined
 }

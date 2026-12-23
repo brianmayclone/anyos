@@ -1171,6 +1171,7 @@ const NODE_REFLECTED_PROPERTIES: &[&str] = &["textContent"];
 // dataset are never read. Instantiate each live view on first use and keep
 // the same object on subsequent reads, even after a virtual node is committed.
 pub(super) mod inline_style;
+mod style_names;
 
 fn install_element_views(obj: &mut JsObject) {
     let get = native_fn("get element view", el_view);
@@ -4873,6 +4874,7 @@ pub(super) fn css_declaration_constructor(vm: &mut Vm) -> JsValue {
         None,
     );
     let prototype = vm.get_property_with_proto(&ctor, "prototype");
+    style_names::install(&prototype);
     prototype.set_property(
         "setProperty".into(),
         native_fn("setProperty", style_set_property),
@@ -4997,12 +4999,8 @@ fn style_get_property_value(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if !check_style_receiver(vm, false) {
         return JsValue::Undefined;
     }
-    let prop = arg_string(vm, args, 0);
-    let camel = if prop.starts_with("--") {
-        prop.clone()
-    } else {
-        camel_case(&prop)
-    };
+    let prop = css_prop_from_camel(&arg_string(vm, args, 0));
+    let camel = camel_case(&prop);
     if prop.starts_with("--") {
         if let JsValue::Number(node) = vm.current_this.get_property(COMPUTED_NODE) {
             if let Some(value) = super::get_bridge(vm).and_then(|bridge| bridge.variable(node as i64, &prop)) {
@@ -5013,8 +5011,8 @@ fn style_get_property_value(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     if let JsValue::Object(obj) = &vm.current_this {
         let obj = obj.borrow();
         for key in [&camel, &prop] {
-            if let JsValue::String(value) = obj.get(key) {
-                return JsValue::String(value);
+            if let Some(JsValue::String(value)) = obj.properties.get(key).map(|property| &property.value) {
+                return JsValue::String(value.clone());
             }
         }
     }
@@ -5115,19 +5113,23 @@ fn css_prop_from_camel(name: &str) -> String {
     if name == "cssFloat" {
         return String::from("float");
     }
-    if name.contains('-') {
+    if name.starts_with("--") {
         return String::from(name);
-    } // already kebab
-    let mut out = String::with_capacity(name.len() + 4);
-    for ch in name.chars() {
-        if ch.is_ascii_uppercase() {
-            out.push('-');
-            out.push(ch.to_ascii_lowercase());
-        } else {
-            out.push(ch);
-        }
     }
-    out
+    let mut out = String::with_capacity(name.len() + 4);
+    if name.strip_prefix("webkit").is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase())) {
+        out.push('-');
+    }
+    for ch in name.chars() {
+        if ch.is_ascii_uppercase() && !name.contains('-') {
+            out.push('-');
+        }
+        out.push(ch.to_ascii_lowercase());
+    }
+    match out.strip_prefix("-webkit-") {
+        Some(plain) if crate::css::is_webkit_alias(plain) => String::from(plain),
+        _ => out,
+    }
 }
 
 /// Convert kebab-case CSS property to camelCase.
@@ -5553,6 +5555,13 @@ fn prepare_classic_script(vm: &mut Vm, parent: &JsValue, script: &JsValue) {
         } else {
             alloc::vec![JsValue::String(url)]
         };
+        // document.write: the next script of the page waits for this one.
+        if script.get_property("__written").to_boolean() {
+            let saved = core::mem::replace(&mut vm.current_this, script.clone());
+            load_external_script(vm, &args);
+            vm.current_this = saved;
+            return;
+        }
         // Start fetching at insertion. A slow script must not occupy the
         // document worker while it waits for DNS, TLS or the response body.
         if let Some(queue) = super::xhr_async::queue(vm) {

@@ -245,7 +245,6 @@ pub fn make_window(
         String::from("sendBeacon"),
         native_fn("sendBeacon", navigator_send_beacon),
     );
-    nav.set_property(String::from("share"), native_fn("share", navigator_share));
     let media_capabilities = JsValue::new_object();
     media_capabilities.set_property(
         String::from("decodingInfo"),
@@ -1878,8 +1877,7 @@ fn win_get_computed_style(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         ("verticalAlign", "baseline"),
     ];
     for &(prop, default) in defaults {
-        let existing = obj.get(prop);
-        if existing.is_undefined() || existing.is_null() {
+        if !obj.has_own(prop) {
             obj.set(String::from(prop), JsValue::String(String::from(default).into()));
         }
     }
@@ -2107,9 +2105,6 @@ fn navigator_send_beacon(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
     JsValue::Bool(false)
 }
 
-fn navigator_share(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    promise_resolve_value(vm, JsValue::Undefined)
-}
 
 fn navigator_media_capabilities_decoding_info(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let supported = args.first().is_some_and(|config| {

@@ -686,7 +686,7 @@ pub fn string_trim(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    JsValue::String(String::from(s.trim()).into())
+    JsValue::String(String::from(s.trim_matches(crate::regexp::is_whitespace)).into())
 }
 
 pub fn string_trim_start(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -694,7 +694,7 @@ pub fn string_trim_start(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    JsValue::String(String::from(s.trim_start()).into())
+    JsValue::String(String::from(s.trim_start_matches(crate::regexp::is_whitespace)).into())
 }
 
 pub fn string_trim_end(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
@@ -702,7 +702,7 @@ pub fn string_trim_end(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
         Some(s) => s,
         None => return JsValue::Undefined,
     };
-    JsValue::String(String::from(s.trim_end()).into())
+    JsValue::String(String::from(s.trim_end_matches(crate::regexp::is_whitespace)).into())
 }
 
 pub fn string_split(vm: &mut Vm, args: &[JsValue]) -> JsValue {

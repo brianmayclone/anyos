@@ -20,6 +20,8 @@ mod modules;
 #[cfg(all(test, feature = "host"))]
 mod tests;
 
+const MAP: &str = "getOrInsert getOrInsertComputed";
+
 /// Script source, then the owners and names it defines.
 const MODULES: &[(&str, &[(&str, &str)])] = &[
     (include_str!("events.js"), &[("", "ErrorEvent ProgressEvent SubmitEvent CloseEvent PageTransitionEvent \
@@ -46,7 +48,7 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         CSSSupportsRule CSSFontFaceRule CSSImportRule CSSGroupingRule CSSConditionRule CSSLayerBlockRule \
         CSSContainerRule CSSPropertyRule HTMLDocument XMLDocument HTMLFormControlsCollection HTMLOptionsCollection \
         RadioNodeList FontFace FontFaceSet CanvasRenderingContext2D CanvasGradient CanvasPattern \
-        PerformanceMark PerformanceMeasure PerformanceTiming PerformancePaintTiming VisualViewport Iterator \
+        PerformanceMark PerformanceMeasure PerformanceTiming PerformancePaintTiming VisualViewport \
         AbstractRange StaticRange DOMStringList DOMRectList TextMetrics MediaList Clipboard Permissions \
         PermissionStatus NetworkInformation StorageManager IdleDeadline SVGAnimatedString"),
         ("SVGUseElement.prototype", "href"), ("SVGAElement.prototype", "href target"),
@@ -55,6 +57,25 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         ("Promise", "withResolvers try"), ("Object", "groupBy"), ("Map", "groupBy"), ("Array", "fromAsync"),
         ("Intl", "Collator PluralRules RelativeTimeFormat ListFormat DisplayNames Locale Segmenter \
             getCanonicalLocales supportedValuesOf"),
+    ]),
+    (include_str!("nodes.js"), &[
+        ("CharacterData.prototype", "substringData appendData insertData deleteData replaceData"),
+        ("Text.prototype", "splitText wholeText"),
+        ("Node.prototype", "normalize lookupNamespaceURI isDefaultNamespace lookupPrefix"),
+        ("Element.prototype", "getElementsByTagNameNS getAttributeNodeNS scrollIntoViewIfNeeded getHTML moveBefore"),
+        ("HTMLElement.prototype", "outerText tabIndex draggable spellcheck translate"),
+        ("Document.prototype", "write writeln open close createAttribute createAttributeNS getElementsByTagNameNS \
+            lastModified charset inputEncoding dir designMode prerendering wasDiscarded"),
+    ]),
+    (include_str!("range.js"), &[("Range.prototype", "commonAncestorContainer setStartBefore setStartAfter setEndBefore \
+        setEndAfter detach compareBoundaryPoints comparePoint isPointInRange intersectsNode cloneContents extractContents \
+        deleteContents insertNode surroundContents")]),
+    (include_str!("builtins.js"), &[
+        ("Object.prototype", "__defineGetter__ __defineSetter__ __lookupGetter__ __lookupSetter__"),
+        ("Array.prototype", "toLocaleString"), ("String.prototype", "trimRight"), ("Date.prototype", "setYear"),
+        ("RegExp", "escape"), ("Error", "isError"), ("Iterator", "concat"),
+        ("Math", "sumPrecise f16round"), ("Map.prototype", MAP), ("WeakMap.prototype", MAP),
+        ("Uint8Array", "fromBase64 fromHex"), ("Uint8Array.prototype", "toBase64 toHex setFromHex"),
     ]),
     (include_str!("forms.js"), &[
         ("", "ValidityState"),
@@ -305,6 +326,7 @@ fn define_missing(vm: &mut Vm, window: &JsValue, path: &str, name: &str, accesso
                     stub.bound_args.push(JsValue::String(name.into()));
                 }
                 function.own_props.insert(name.into(), stub);
+                function.own_props.insert(alloc::format!("__desc_enumerable_{name}"), JsValue::Bool(false));
             }
         }
         _ => {}

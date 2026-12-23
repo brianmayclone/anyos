@@ -83,8 +83,6 @@ pub fn populate_document_prototype(proto: &JsValue) {
         String::from("createRange"),
         native_fn("createRange", super::selection::create_range),
     );
-    proto.set_property(String::from("write"), native_fn("write", doc_write));
-    proto.set_property(String::from("writeln"), native_fn("writeln", doc_writeln));
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -847,14 +845,6 @@ fn doc_query_selector_all(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     let Some(query) = Query::parse(vm, &sel) else { return JsValue::Undefined };
     let nodes = query.document(vm, true);
     super::lists::retag(vm, super::lists::List::Nodes, nodes)
-}
-
-fn doc_write(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    JsValue::Undefined
-}
-
-fn doc_writeln(vm: &mut Vm, args: &[JsValue]) -> JsValue {
-    doc_write(vm, args)
 }
 
 pub(super) fn doc_create_element(vm: &mut Vm, args: &[JsValue]) -> JsValue {

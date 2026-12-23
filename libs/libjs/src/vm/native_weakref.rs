@@ -25,14 +25,31 @@ use crate::value::*;
 pub const WEAKMAP_TAG: &str = "__weakmap__";
 
 /// `new WeakMap()`
-pub fn ctor_weakmap(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    // Tag `this` as a WeakMap so that set/get/has/delete can identify it.
-    // The `new_object` mechanism already set the correct prototype chain
-    // (WeakMap.prototype with set/get/has/delete methods).
-    if let JsValue::Object(obj) = &vm.current_this {
-        obj.borrow_mut().internal_tag = Some(String::from(WEAKMAP_TAG));
+pub fn ctor_weakmap(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    construct(vm, WEAKMAP_TAG, args)
+}
+
+/// Tag the instance `new` has made and add the initial entries.
+fn construct(vm: &mut Vm, tag: &str, args: &[JsValue]) -> JsValue {
+    let this = vm.current_this.clone();
+    if let JsValue::Object(object) = &this {
+        object.borrow_mut().internal_tag = Some(String::from(tag));
     }
-    // Return undefined so `new_object` uses `this` (which has the right prototype).
+    let Some(entries) = args.first().filter(|value| !value.is_nullish()) else { return JsValue::Undefined };
+    for entry in super::native_map::collect_iterable_entries(vm, entries) {
+        let (key, value) = if tag == WEAKSET_TAG {
+            (entry, JsValue::Bool(true))
+        } else {
+            (vm.get_property_invoking_getter(&entry, "0"), vm.get_property_invoking_getter(&entry, "1"))
+        };
+        if obj_ptr(&key).is_none() && vm.pending_exception.is_none() {
+            vm.throw_native(vm.make_type_error("Invalid value used as weak key"));
+        }
+        if vm.pending_exception.is_some() {
+            break;
+        }
+        insert(&this, Some(&key), value);
+    }
     JsValue::Undefined
 }
 
@@ -108,11 +125,8 @@ pub fn weakmap_delete(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 pub const WEAKSET_TAG: &str = "__weakset__";
 
 /// `new WeakSet()`
-pub fn ctor_weakset(vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    if let JsValue::Object(obj) = &vm.current_this {
-        obj.borrow_mut().internal_tag = Some(String::from(WEAKSET_TAG));
-    }
-    JsValue::Undefined
+pub fn ctor_weakset(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    construct(vm, WEAKSET_TAG, args)
 }
 
 /// `WeakSet.prototype.add(value)`

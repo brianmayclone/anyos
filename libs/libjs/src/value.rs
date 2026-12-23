@@ -1952,7 +1952,7 @@ fn parse_index(s: &str) -> Option<usize> {
 
 /// Parse a string to f64 (no_std compatible).
 pub fn parse_js_float(s: &str) -> f64 {
-    let s = s.trim();
+    let s = s.trim_matches(crate::regexp::is_whitespace);
     if s.is_empty() {
         return 0.0;
     }

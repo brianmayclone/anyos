@@ -105,6 +105,7 @@ pub mod native_symbol;
 pub mod native_timer;
 pub mod native_typed_array;
 pub mod native_weakref;
+mod shape;
 pub mod uca;
 mod uca_latin_table;
 
@@ -305,6 +306,10 @@ pub struct Vm {
     pub bigint_proto: Rc<RefCell<JsObject>>,
     pub boolean_proto: Rc<RefCell<JsObject>>,
     pub error_proto: Rc<RefCell<JsObject>>,
+    /// Prototypes of the other error classes, by name.
+    error_classes: Vec<(&'static str, Rc<RefCell<JsObject>>)>,
+    /// Subject and groups of the newest match, see `RegExp.$1`.
+    last_match: Option<(crate::text::JsStr, Vec<Option<(usize, usize)>>)>,
     pub regexp_proto: Rc<RefCell<JsObject>>,
     pub iterator_proto: Rc<RefCell<JsObject>>,
     /// Prototypes of the built-in iterators, see `iterators::Class`.
@@ -490,6 +495,8 @@ impl Vm {
             bigint_proto: Rc::new(RefCell::new(JsObject::new())),
             boolean_proto: Rc::new(RefCell::new(JsObject::new())),
             error_proto: Rc::new(RefCell::new(JsObject::new())),
+            error_classes: Vec::new(),
+            last_match: None,
             regexp_proto: Rc::new(RefCell::new(JsObject::new())),
             iterator_proto: Rc::new(RefCell::new(JsObject::new())),
             iterator_classes: core::array::from_fn(|_| Rc::new(RefCell::new(JsObject::new()))),
@@ -891,99 +898,26 @@ impl Vm {
 
     /// Create a `TypeError` object (for use in native function throws).
     pub fn make_syntax_error(&self, message: &str) -> JsValue {
-        let stack_str = self.make_stack_trace("SyntaxError", message);
-        let mut obj = JsObject::new();
-        obj.prototype = Some(self.error_proto.clone());
-        obj.set_hidden(
-            String::from("name"),
-            JsValue::String(String::from("SyntaxError").into()),
-        );
-        obj.set_hidden(
-            String::from("message"),
-            JsValue::String(String::from(message).into()),
-        );
-        obj.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
-        let ctor = self.globals.borrow().get("SyntaxError");
-        if !matches!(ctor, JsValue::Undefined) {
-            obj.set_hidden(String::from("constructor"), ctor);
-        }
-        JsValue::Object(Rc::new(RefCell::new(obj)))
+        native_error::make(self, "SyntaxError", message)
     }
 
     pub fn make_type_error(&self, message: &str) -> JsValue {
-        let stack_str = self.make_stack_trace("TypeError", message);
-        let mut obj = JsObject::new();
-        obj.prototype = Some(self.error_proto.clone());
-        obj.set_hidden(
-            String::from("name"),
-            JsValue::String(String::from("TypeError").into()),
-        );
-        obj.set_hidden(
-            String::from("message"),
-            JsValue::String(String::from(message).into()),
-        );
-        obj.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
-        let ctor = self.globals.borrow().get("TypeError");
-        if !matches!(ctor, JsValue::Undefined) {
-            obj.set_hidden(String::from("constructor"), ctor);
-        }
-        JsValue::Object(Rc::new(RefCell::new(obj)))
+        native_error::make(self, "TypeError", message)
     }
 
     /// Create a generic `Error` object.
     pub fn make_error(&self, message: &str) -> JsValue {
-        let stack_str = self.make_stack_trace("Error", message);
-        let mut obj = JsObject::new();
-        obj.prototype = Some(self.error_proto.clone());
-        obj.set_hidden(String::from("name"), JsValue::String(String::from("Error").into()));
-        obj.set_hidden(
-            String::from("message"),
-            JsValue::String(String::from(message).into()),
-        );
-        obj.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
-        JsValue::Object(Rc::new(RefCell::new(obj)))
+        native_error::make(self, "Error", message)
     }
 
     /// Create a `RangeError` object.
     pub fn make_range_error(&self, message: &str) -> JsValue {
-        let stack_str = self.make_stack_trace("RangeError", message);
-        let mut obj = JsObject::new();
-        obj.prototype = Some(self.error_proto.clone());
-        obj.set_hidden(
-            String::from("name"),
-            JsValue::String(String::from("RangeError").into()),
-        );
-        obj.set_hidden(
-            String::from("message"),
-            JsValue::String(String::from(message).into()),
-        );
-        obj.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
-        let ctor = self.globals.borrow().get("RangeError");
-        if !matches!(ctor, JsValue::Undefined) {
-            obj.set_hidden(String::from("constructor"), ctor);
-        }
-        JsValue::Object(Rc::new(RefCell::new(obj)))
+        native_error::make(self, "RangeError", message)
     }
 
     /// Create a `ReferenceError` object.
     pub fn make_reference_error(&self, message: &str) -> JsValue {
-        let stack_str = self.make_stack_trace("ReferenceError", message);
-        let mut obj = JsObject::new();
-        obj.prototype = Some(self.error_proto.clone());
-        obj.set_hidden(
-            String::from("name"),
-            JsValue::String(String::from("ReferenceError").into()),
-        );
-        obj.set_hidden(
-            String::from("message"),
-            JsValue::String(String::from(message).into()),
-        );
-        obj.set_hidden(String::from("stack"), JsValue::String(stack_str.into()));
-        let ctor = self.globals.borrow().get("ReferenceError");
-        if !matches!(ctor, JsValue::Undefined) {
-            obj.set_hidden(String::from("constructor"), ctor);
-        }
-        JsValue::Object(Rc::new(RefCell::new(obj)))
+        native_error::make(self, "ReferenceError", message)
     }
 
     /// Build a V8-style stack trace string from the current call frames.
@@ -1517,6 +1451,8 @@ impl Vm {
             let check = self.steps >= self.next_check;
             if check {
                 self.next_check = self.steps + STEP_CHECK_INTERVAL;
+                #[cfg(feature = "host")]
+                self.sample_frames();
             }
             if check && self.cancelled() {
                 return JsValue::Undefined;
@@ -4599,6 +4535,29 @@ impl Vm {
                 }
             }
         }
+    }
+
+    /// `LIBJS_SAMPLE=<ms>` prints the running functions at that interval.
+    #[cfg(feature = "host")]
+    fn sample_frames(&self) {
+        use std::sync::{Mutex, OnceLock};
+        use std::time::{Duration, Instant};
+        static INTERVAL: OnceLock<Option<Duration>> = OnceLock::new();
+        static NEXT: Mutex<Option<Instant>> = Mutex::new(None);
+        let interval = INTERVAL.get_or_init(|| std::env::var("LIBJS_SAMPLE").ok()?.parse().ok().map(Duration::from_millis));
+        let Some(interval) = *interval else { return };
+        let Ok(mut next) = NEXT.lock() else { return };
+        let now = Instant::now();
+        if next.is_some_and(|next| now < next) {
+            return;
+        }
+        *next = Some(now + interval);
+        let frames: Vec<String> = self.frames.iter().rev().take(10).map(|frame| {
+            let name = frame.chunk.name.as_ref().map_or("<script>", |n| n.as_str());
+            let text = frame.chunk.source.text().unwrap_or("");
+            alloc::format!("{name}@{} `{}`", frame.ip, text.chars().take(160).collect::<String>().replace('\n', " "))
+        }).collect();
+        std::eprintln!("[libjs-sample] {}", frames.join(" <- "));
     }
 
     #[cfg(feature = "host")]

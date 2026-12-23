@@ -548,8 +548,6 @@ impl Vm {
         {
             let mut p = self.error_proto.borrow_mut();
             p.prototype = Some(self.object_proto.clone());
-            p.set_hidden(String::from("name"), JsValue::String(String::from("Error").into()));
-            p.set_hidden(String::from("message"), JsValue::String(String::new().into()));
             p.set_hidden(
                 String::from("toString"),
                 native_fn("toString", native_error::error_to_string),
@@ -742,37 +740,7 @@ impl Vm {
             "Function",
             native_ctor_fn("Function", native_globals::ctor_function),
         );
-        let error = native_ctor_fn("Error", native_error::ctor_error);
-        error.set_hidden_property("captureStackTrace".into(), native_fn_with_length("captureStackTrace", native_error::capture_stack_trace, 1));
-        self.set_global("Error", error);
-        self.set_global(
-            "TypeError",
-            native_ctor_fn("TypeError", native_error::ctor_type_error),
-        );
-        self.set_global(
-            "RangeError",
-            native_ctor_fn("RangeError", native_error::ctor_range_error),
-        );
-        self.set_global(
-            "ReferenceError",
-            native_ctor_fn("ReferenceError", native_error::ctor_reference_error),
-        );
-        self.set_global(
-            "SyntaxError",
-            native_ctor_fn("SyntaxError", native_error::ctor_syntax_error),
-        );
-        self.set_global(
-            "URIError",
-            native_ctor_fn("URIError", native_error::ctor_uri_error),
-        );
-        self.set_global(
-            "EvalError",
-            native_ctor_fn("EvalError", native_error::ctor_eval_error),
-        );
-        self.set_global(
-            "AggregateError",
-            native_ctor_fn("AggregateError", native_error::ctor_aggregate_error),
-        );
+        native_error::install(self);
 
         // ── console ──
         self.init_console();
@@ -850,7 +818,6 @@ impl Vm {
         self.init_number_statics();
 
         // ── Error prototype link ──
-        self.init_error_statics();
 
         // ── Boolean prototype link ──
         self.init_boolean_statics();
@@ -1262,6 +1229,8 @@ impl Vm {
         self.set_global("NaN", JsValue::Number(f64::NAN));
         self.set_global("undefined", JsValue::Undefined);
 
+        native_regexp::install_last_match(self);
+        super::shape::finish(self);
         self.log_engine("[libjs] globals initialized OK");
     }
 
@@ -1743,28 +1712,6 @@ impl Vm {
         }
     }
 
-    fn init_error_statics(&mut self) {
-        // Link Error.prototype so that `new Error()` gets error_proto as its prototype.
-        for name in [
-            "Error",
-            "TypeError",
-            "RangeError",
-            "ReferenceError",
-            "SyntaxError",
-            "URIError",
-            "EvalError",
-            "AggregateError",
-        ] {
-            if let JsValue::Function(f) = self.globals.borrow().get(name) {
-                let ctor = JsValue::Function(f.clone());
-                ctor.set_property(
-                    String::from("prototype"),
-                    JsValue::Object(self.error_proto.clone()),
-                );
-            }
-        }
-    }
-
     fn init_promise_statics(&mut self) {
         if let JsValue::Function(f) = self.globals.borrow().get("Promise") {
             let ctor = JsValue::Function(f.clone());
@@ -1825,8 +1772,6 @@ impl Vm {
                 String::from("prototype"),
                 JsValue::Object(self.boolean_proto.clone()),
             );
-            // Boolean.length = 1 (accepts one parameter)
-            ctor.set_property(String::from("length"), JsValue::Number(1.0));
             // Boolean.prototype.constructor → Boolean
             self.boolean_proto
                 .borrow_mut()
