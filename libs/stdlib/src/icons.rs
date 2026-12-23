@@ -51,6 +51,7 @@ bmp|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
 gif|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
 ico|/Applications/Image Viewer.app|/System/media/icons/image.ico\n\
 apk|/System/bin/axe|/System/media/icons/package.ico\n\
+dmg|/System/bin/mxe|/System/media/icons/package.ico\n\
 exe|/System/bin/wxe|/System/media/icons/program.ico\n\
 msi|/System/bin/wxe|/System/media/icons/package.ico\n\
 dlib||/System/media/icons/dll.ico\n\

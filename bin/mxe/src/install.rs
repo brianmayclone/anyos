@@ -5,11 +5,42 @@
 //! `Info.conf`, `Icon.ico` and `Launch`. It is prepared in a hidden folder
 //! and appears under its name only when it is complete.
 use anyos_std::{format, fs, println, process, Box, String, Vec};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use libdmg::{udif, Error, Source, Volume};
 use libmxecore::{App, Entry};
 
 const APPLICATIONS: &str = "/Applications";
 const MARK: &str = "mxe_exec=";
+/// Shared by the copying thread and its window.
+pub struct Progress {
+    done: AtomicU64,
+    total: AtomicU64,
+    stop: AtomicBool,
+}
+
+impl Progress {
+    pub const fn new() -> Self {
+        Progress { done: AtomicU64::new(0), total: AtomicU64::new(0), stop: AtomicBool::new(false) }
+    }
+    pub fn begin(&self, total: u64) {
+        self.done.store(0, Relaxed);
+        self.total.store(total, Relaxed);
+    }
+    pub fn cancel(&self) {
+        self.stop.store(true, Relaxed);
+    }
+    pub fn percent(&self) -> u32 {
+        (self.done.load(Relaxed) * 100 / self.total.load(Relaxed).max(1)).min(100) as u32
+    }
+    fn step(&self, bytes: u64) -> Result<()> {
+        self.done.fetch_add(bytes, Relaxed);
+        self.check()
+    }
+    pub fn check(&self) -> Result<()> {
+        if self.stop.load(Relaxed) { Err("the installation was cancelled".into()) } else { Ok(()) }
+    }
+}
+
 type Result<T> = core::result::Result<T, String>;
 
 struct Image {
@@ -65,7 +96,7 @@ fn exists(path: &str) -> bool {
 }
 
 /// Checks the image before anything of it is used.
-fn load(path: &str) -> Result<(Volume, Vec<App>)> {
+pub fn load(path: &str) -> Result<(Volume, Vec<App>)> {
     if let udif::Opened::Image(image) = udif::Image::open(Image::open(path)?).map_err(text)? {
         image.verify().map_err(text)?;
     }
@@ -101,23 +132,39 @@ pub fn info(image: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn no_intel(app: &App) -> String {
+    format!("{} has no version for Intel processors", app.name)
+}
+
 pub fn install(image: &str) -> Result<()> {
     let (volume, apps) = load(image)?;
-    for app in &apps {
-        describe(app);
-        if !app.intel {
-            return Err(format!("{} has no version for Intel processors", app.name));
-        }
-    }
-    for app in &apps {
-        let path = install_app(&volume, app)?;
+    apps.iter().for_each(describe);
+    for path in install_all(&volume, &apps, &Progress::new())? {
         println!("Installed {}", path);
     }
-    fs::sync();
     Ok(())
 }
 
-fn install_app(volume: &Volume, app: &App) -> Result<String> {
+/// Returns the new bundles.
+pub fn install_all(volume: &Volume, apps: &[App], progress: &Progress) -> Result<Vec<String>> {
+    if let Some(app) = apps.iter().find(|a| !a.intel) {
+        return Err(no_intel(app));
+    }
+    let paths = apps.iter().map(|app| install_app(volume, app, progress)).collect();
+    fs::sync();
+    paths
+}
+
+fn target(app: &App) -> String {
+    format!("{}/{}.app", APPLICATIONS, app.name)
+}
+
+/// Whether this application is there already, in any version.
+pub fn installed(app: &App) -> bool {
+    value(&target(app), "mxe_id=").as_deref() == Some(app.id.as_str())
+}
+
+fn install_app(volume: &Volume, app: &App, progress: &Progress) -> Result<String> {
     if app.name.is_empty() || app.name.starts_with('.') {
         return Err("the application has no usable name".into());
     }
@@ -127,9 +174,9 @@ fn install_app(volume: &Volume, app: &App) -> Result<String> {
     if app.size + app.files as u64 * 8192 > free {
         return Err(format!("not enough space for {}", app.name));
     }
-    let path = format!("{}/{}.app", APPLICATIONS, app.name);
+    let path = target(app);
     let replace = exists(&path);
-    if replace && value(&path, "mxe_id=").as_deref() != Some(app.id.as_str()) {
+    if replace && !installed(app) {
         return Err(format!("{} exists and is a different application", path));
     }
     let stage = format!("{}/.mxe-{}", APPLICATIONS, process::getpid());
@@ -137,7 +184,7 @@ fn install_app(volume: &Volume, app: &App) -> Result<String> {
     if exists(&stage) || fs::mkdir(&stage) != 0 {
         return Err(format!("no permission to write to {}", APPLICATIONS));
     }
-    let result = fill(volume, app, &plan, &stage).and_then(|()| {
+    let result = fill(volume, app, &plan, &stage, progress).and_then(|()| {
         if replace && fs::rename(&path, &old) != 0 {
             return Err(format!("cannot replace {}", path));
         }
@@ -157,10 +204,11 @@ fn install_app(volume: &Volume, app: &App) -> Result<String> {
     result.map(|()| path)
 }
 
-fn fill(volume: &Volume, app: &App, plan: &[Entry], stage: &str) -> Result<()> {
+fn fill(volume: &Volume, app: &App, plan: &[Entry], stage: &str, progress: &Progress) -> Result<()> {
     let failed = |path: &str| format!("cannot write {}", path);
     let mut buf = anyos_std::vec![0u8; 1 << 20];
     for entry in plan {
+        progress.step(0)?;
         match entry {
             Entry::Folder(path) => {
                 if fs::mkdir(&format!("{}/{}", stage, path)) != 0 {
@@ -172,7 +220,7 @@ fn fill(volume: &Volume, app: &App, plan: &[Entry], stage: &str) -> Result<()> {
                 if fd == u32::MAX {
                     return Err(failed(path));
                 }
-                let result = copy(volume, *node, fd, &mut buf);
+                let result = copy(volume, *node, fd, &mut buf, progress);
                 fs::close(fd);
                 result.map_err(|e| format!("{}: {}", path, e))?;
             }
@@ -200,7 +248,7 @@ fn fill(volume: &Volume, app: &App, plan: &[Entry], stage: &str) -> Result<()> {
     Ok(())
 }
 
-fn copy(volume: &Volume, node: usize, fd: u32, buf: &mut [u8]) -> Result<()> {
+fn copy(volume: &Volume, node: usize, fd: u32, buf: &mut [u8], progress: &Progress) -> Result<()> {
     let size = volume.nodes[node].size;
     let mut at = 0;
     while at < size {
@@ -214,6 +262,7 @@ fn copy(volume: &Volume, node: usize, fd: u32, buf: &mut [u8]) -> Result<()> {
             }
         }
         at += part.len() as u64;
+        progress.step(part.len() as u64)?;
     }
     Ok(())
 }

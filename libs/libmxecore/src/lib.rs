@@ -15,6 +15,7 @@ const PATH: usize = 255;
 /// Room for the folder in which a bundle is prepared.
 const PREFIX: usize = 64;
 
+#[derive(Clone)]
 pub struct App {
     /// Folder of the bundle in the image.
     pub node: usize,

@@ -14,7 +14,7 @@ tracked in issue #2224.
 | GitHub CLI (x86-64) | starts, network access needs CoreFoundation and Security |
 | C++ exceptions, Objective-C, frameworks, windows | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
-| Installation from `.dmg` in a terminal | works; signatures are not checked yet |
+| Installation from `.dmg`, by double click or in a terminal | works; signatures are not checked yet |
 | Installer packages (`.pkg`), ARM64 programs | missing |
 
 MXE is not part of the system image yet. The guest test copies it to
@@ -23,10 +23,12 @@ MXE is not part of the system image yet. The guest test copies it to
 
 ## Installation
 
+A double click on a `.dmg` opens a window that checks the image, shows the
+application and copies it after confirmation. In a terminal,
 `mxe info IMAGE.dmg` shows the applications of an image, `mxe install` copies
 them to `/Applications`. `mxe list`, `mxe open` and `mxe uninstall` work with
 installed ones. That an application can be installed does not mean that it
-runs: windowed programs do not start yet.
+runs: windowed programs do not start yet, and a window says so.
 
 The bundle keeps its macOS layout. MXE adds `Info.conf`, `Icon.ico` and
 `Launch` beside `Contents`. All checksums of the image are compared first. The
@@ -99,5 +101,7 @@ checks their checksums and damages their metadata for 20 seconds each.
 
 `tests/compat/mxe_dmg.py` installs local images in a guest, compares the
 result with the bundle unpacked on the host, and removes it again.
+`tests/compat/mxe_window.py` does the same with the mouse, with a Finder built
+from the same source.
 
 Programs under test are not part of the repository.

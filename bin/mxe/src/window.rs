@@ -1,0 +1,251 @@
+//! Window for a disk image opened in the Finder.
+//!
+//! One worker thread checks, waits for the decision and copies. It keeps the
+//! image to itself, because an open file belongs to the thread that opened it.
+//! `NEWS` belongs to the worker while `STATE` is `BUSY` and to the user
+//! interface while it is `NEWS_READY`.
+use crate::install::{self, Progress};
+use anyos_std::{format, process::{self, Thread}, String, Vec};
+use core::sync::atomic::{AtomicU32, Ordering::*};
+use libanyui_client as ui;
+use libmxecore::App;
+use ui::Widget;
+
+const WIDTH: u32 = 480;
+const HEIGHT: u32 = 360;
+const STACK: usize = 512 * 1024;
+
+const BUSY: u32 = 0;
+const NEWS_READY: u32 = 1;
+/// The user has seen the news and decides.
+const WAITING: u32 = 2;
+static STATE: AtomicU32 = AtomicU32::new(BUSY);
+static PROGRESS: Progress = Progress::new();
+static mut PATH: String = String::new();
+static mut NEWS: Option<News> = None;
+
+enum News {
+    Checked(Vec<App>),
+    Installed,
+    Failed(String),
+}
+
+fn publish(news: News) {
+    unsafe { *core::ptr::addr_of_mut!(NEWS) = Some(news) };
+    STATE.store(NEWS_READY, Release);
+}
+
+fn worker() {
+    let path = unsafe { &*core::ptr::addr_of!(PATH) };
+    publish(work(path).map_or_else(News::Failed, |()| News::Installed));
+}
+
+fn work(path: &str) -> Result<(), String> {
+    let (volume, apps) = install::load(path)?;
+    if let Some(app) = apps.iter().find(|a| !a.intel) {
+        return Err(install::no_intel(app));
+    }
+    publish(News::Checked(apps.clone()));
+    while STATE.load(Acquire) != BUSY {
+        PROGRESS.check()?;
+        process::sleep(30);
+    }
+    install::install_all(&volume, &apps, &PROGRESS).map(|_| ())
+}
+
+fn label(v: &ui::View, text: &str, x: i32, y: i32, w: u32, size: u32, color: u32) -> ui::Label {
+    let l = ui::Label::new(text);
+    l.set_position(x, y);
+    l.set_size(w, size + 10);
+    l.set_color(0);
+    l.set_font_size(size);
+    l.set_text_color(color);
+    v.add(&l);
+    l
+}
+
+/// Buttons count from the right edge.
+fn button(v: &ui::View, text: &str, place: i32, primary: bool, click: impl FnMut(&ui::ClickEvent) + 'static) {
+    let b = ui::Button::new(text);
+    b.set_size(116, 34);
+    b.set_position(WIDTH as i32 - 24 - 116 - place * 126, HEIGHT as i32 - 54);
+    if primary {
+        b.set_color(ui::theme::colors().accent);
+    }
+    b.on_click(click);
+    v.add(&b);
+}
+
+/// Picture, title and one line of explanation.
+fn page(v: &ui::View, picture: Option<ui::Icon>, title: &str, detail: &str) {
+    let c = ui::theme::colors();
+    v.clear();
+    if let Some(icon) = picture {
+        let view = ui::ImageView::new(64, 64);
+        view.set_position(24, 24);
+        view.set_scale_mode(ui::SCALE_FIT);
+        view.set_pixels(&icon.pixels, icon.width, icon.height);
+        v.add(&view);
+    }
+    label(v, title, 108, 28, WIDTH - 132, 20, c.text).set_font(1);
+    label(v, detail, 108, 60, WIDTH - 132, 13, c.text_secondary);
+}
+
+/// Text broken at spaces. Returns the position below it.
+fn paragraph(v: &ui::View, text: &str, mut y: i32, color: u32) -> i32 {
+    let mut line = String::new();
+    for word in text.split(' ').chain([""]) {
+        if word.is_empty() || line.chars().count() + word.chars().count() > 60 {
+            label(v, &line, 24, y, WIDTH - 48, 13, color);
+            y += 22;
+            line.clear();
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    y
+}
+
+fn symbol(name: &str, color: u32) -> Option<ui::Icon> {
+    ui::Icon::system(name, ui::IconType::Outline, color, 64)
+}
+
+fn picture(app: &App) -> Option<ui::Icon> {
+    app.icon.as_ref().and_then(|data| ui::Icon::from_ico_bytes(data, 128))
+        .or_else(|| symbol("package", ui::theme::colors().accent))
+}
+
+fn failure(v: &ui::View, reason: &str) {
+    anyos_std::println!("MXE_IMAGE_STOP {}", reason);
+    let c = ui::theme::colors();
+    page(v, symbol("alert-triangle", c.warning), "Not installed", "Nothing was changed.");
+    let mut text = String::from(reason);
+    if let Some(first) = text.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    text.push('.');
+    paragraph(v, &text, 124, c.text);
+    button(v, "Close", 0, true, |_| ui::quit());
+}
+
+fn title(apps: &[App]) -> String {
+    match apps {
+        [app] => app.name.clone(),
+        [app, rest @ ..] => format!("{} and {} more", app.name, rest.len()),
+        [] => String::new(),
+    }
+}
+
+fn confirm(v: &ui::View, apps: Vec<App>) {
+    let c = ui::theme::colors();
+    let app = &apps[0];
+    let update = install::installed(app);
+    page(v, picture(app), &title(&apps), if update { "Replace the installed macOS app?" } else { "Install this macOS app?" });
+    let row = |name: &str, value: &str, y| {
+        label(v, name, 24, y, 100, 13, c.text_secondary);
+        label(v, value, 130, y, WIDTH - 154, 13, c.text);
+    };
+    let size = apps.iter().map(|a| a.size).sum::<u64>() / 100_000;
+    row("Version", &app.version, 112);
+    row("Size", &format!("{}.{} MB", size / 10, size % 10), 138);
+    row("Identifier", &app.id, 164);
+    row("Signature", "Not checked", 190);
+    let y = paragraph(v, "Install apps only from sources you trust.", 226, c.text_secondary);
+    paragraph(v, "MXE cannot show windows of macOS apps yet.", y, c.warning);
+    anyos_std::println!("MXE_IMAGE_CONFIRM {}", app.id);
+    button(v, "Cancel", 1, false, |_| {
+        anyos_std::println!("MXE_IMAGE_CANCEL");
+        ui::quit();
+    });
+    let view = v.id();
+    button(v, if update { "Replace" } else { "Install" }, 0, true, move |_| {
+        let v = ui::View::from_id(view);
+        page(&v, picture(&apps[0]), &title(&apps), "Copying to Applications");
+        PROGRESS.begin(apps.iter().map(|a| a.size).sum());
+        let bar = ui::ProgressBar::new(0);
+        bar.set_position(24, 128);
+        bar.set_size(WIDTH - 48, 8);
+        v.add(&bar);
+        BAR.store(bar.id(), Relaxed);
+        button(&v, "Cancel", 0, false, |_| PROGRESS.cancel());
+        STATE.store(BUSY, Release);
+    });
+}
+
+/// Tells that an application started from the desktop has stopped.
+pub fn stopped(bundle: &str, name: &str) {
+    if !ui::init() {
+        return;
+    }
+    let c = ui::theme::colors();
+    let (win, v) = open(name);
+    let icon = ui::Icon::load(&format!("{}/Icon.ico", bundle), 128).or_else(|| symbol("alert-triangle", c.warning));
+    page(&v, icon, name, "The app has stopped with an error.");
+    paragraph(&v, "MXE cannot show windows of macOS apps yet.", 124, c.text);
+    button(&v, "Close", 0, true, |_| ui::quit());
+    win.on_close(|_| ui::quit());
+    ui::run();
+}
+
+fn open(title: &str) -> (ui::Window, ui::View) {
+    let win = ui::Window::new_with_flags(title, -1, -1, WIDTH, HEIGHT, ui::WIN_FLAG_NOT_RESIZABLE);
+    let v = ui::View::new();
+    v.set_dock(ui::DOCK_FILL);
+    v.set_color(ui::theme::colors().window_bg);
+    win.add(&v);
+    (win, v)
+}
+
+/// Progress bar of the page, 0 if it has none.
+static BAR: AtomicU32 = AtomicU32::new(0);
+
+pub fn show(path: &str) {
+    if !ui::init() {
+        return;
+    }
+    let (win, v) = open("Install macOS App");
+    page(&v, symbol("shield-check", ui::theme::colors().accent), "Checking the disk image", "This can take a moment.");
+    unsafe { *core::ptr::addr_of_mut!(PATH) = path.into() };
+    let mut thread = Thread::spawn_with_stack(worker, STACK, "mxe-install").ok();
+    if thread.is_none() {
+        failure(&v, "not enough memory");
+    }
+    let view = v.id();
+    let timer = ui::set_timer(100, move || {
+        let v = ui::View::from_id(view);
+        match STATE.load(Acquire) {
+            NEWS_READY => {}
+            BUSY => {
+                let bar = BAR.load(Relaxed);
+                if bar != 0 {
+                    ui::Control::from_id(bar).set_state(PROGRESS.percent());
+                }
+                return;
+            }
+            _ => return,
+        }
+        let news = unsafe { (*core::ptr::addr_of_mut!(NEWS)).take() };
+        STATE.store(WAITING, Release);
+        BAR.store(0, Relaxed);
+        match news {
+            Some(News::Checked(apps)) => confirm(&v, apps),
+            Some(News::Installed) => {
+                anyos_std::println!("MXE_IMAGE_SAVED");
+                page(&v, symbol("circle-check", ui::theme::colors().success), "Installed", "You find the app in Applications.");
+                button(&v, "Done", 0, true, |_| ui::quit());
+            }
+            Some(News::Failed(reason)) => failure(&v, &reason),
+            None => {}
+        }
+    });
+    win.on_close(|_| ui::quit());
+    ui::run();
+    ui::kill_timer(timer);
+    // Closing the window stops copying. The worker removes what it wrote.
+    PROGRESS.cancel();
+    while thread.as_mut().is_some_and(|t| t.try_join().is_none()) {
+        process::sleep(20);
+    }
+}

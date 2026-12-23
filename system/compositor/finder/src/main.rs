@@ -833,7 +833,7 @@ fn open_entry(idx: usize) {
                 let args = anyos_std::format!("\"{}\" {}", app_path, full_path);
                 // spawn_piped has a 256-byte argument buffer. Never silently
                 // launch a different file through a truncated path.
-                if matches!(app_path, "/System/bin/wxe" | "/System/bin/axe") && args.len() > 255 {
+                if matches!(app_path, "/System/bin/wxe" | "/System/bin/axe" | "/System/bin/mxe") && args.len() > 255 {
                     ui::MessageBox::show(ui::MessageBoxType::Alert,
                         i18n::t("The file path is too long. Move the file to a shorter path."), None);
                     return;

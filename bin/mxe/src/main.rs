@@ -1,7 +1,7 @@
 //! Command line of MXE. See `USAGE`.
 //!
 //! An installed bundle contains a copy of this program named `Launch`. Its
-//! only task is to call `mxe open` for the folder it lies in, so that copies
+//! only task is to call `mxe launch` for the folder it lies in, so that copies
 //! need no update.
 #![no_std]
 #![no_main]
@@ -9,6 +9,7 @@
 use anyos_std::{env, format, fs, println, process, String, Vec};
 
 mod install;
+mod window;
 
 anyos_std::entry!(main);
 
@@ -51,12 +52,12 @@ fn environment() -> Vec<String> {
     list
 }
 
-fn run(words: &[&str]) -> ! {
+fn run(words: &[&str]) -> u32 {
     let mut stat = [0u32; 7];
     for (path, message) in [(HOST, "the macOS runtime is not installed"), (words[0], "no such file")] {
         if fs::stat(path, &mut stat) != 0 {
             println!("mxe: {}: {}", path, message);
-            process::exit(127)
+            return 127;
         }
     }
     let env = environment();
@@ -64,46 +65,78 @@ fn run(words: &[&str]) -> ! {
     let tid = process::mxe_spawn(words, &env);
     if tid == 0 || tid == u32::MAX {
         println!("mxe: cannot start {}", words[0]);
-        process::exit(126)
+        return 126;
     }
-    process::exit(process::waitpid(tid))
+    process::waitpid(tid)
 }
 
-/// `Launch` inside a bundle. The loader has made the bundle the working folder.
-fn launch() -> ! {
+/// For `Launch` inside a bundle: the bundle and the files to open. The loader
+/// makes the bundle the working folder. Without files the command line is empty,
+/// otherwise it begins with the path of the bundle, with or without quotes.
+fn launched(line: &str) -> Option<(String, String)> {
     let mut dir = [0u8; 256];
     let len = fs::getcwd(&mut dir) as usize;
-    let dir = dir.get(..len).and_then(|d| core::str::from_utf8(d).ok()).unwrap_or("").trim_end_matches('\0');
-    let mut buf = [0u8; 512];
-    let args = format!("mxe open \"{}\" {}", dir, process::args(&mut buf));
-    let tid = process::spawn_here("/System/bin/mxe", &args);
+    let dir = core::str::from_utf8(dir.get(..len)?).ok()?.trim_end_matches('\0');
+    if !dir.ends_with(".app") {
+        return None;
+    }
+    if line.is_empty() {
+        return Some((dir.into(), String::new()));
+    }
+    let rest = match line.strip_prefix('"') {
+        Some(quoted) => quoted.strip_prefix(dir)?.trim_start_matches("/Launch").strip_prefix('"')?,
+        None => line.strip_prefix(dir)?.trim_start_matches("/Launch"),
+    };
+    (rest.is_empty() || rest.starts_with(' ')).then(|| (dir.into(), rest.trim().into()))
+}
+
+/// Hands over to the installed `mxe`, so that copies need no update.
+fn launch(dir: &str, files: &str) -> ! {
+    let tid = process::spawn_here("/System/bin/mxe", &format!("mxe launch \"{}\" {}", dir, files));
     process::exit(if tid == 0 || tid == u32::MAX { 126 } else { process::waitpid(tid) })
+}
+
+/// Starts an installed application from the desktop, where nobody can read
+/// what it prints.
+fn start(app: &str, files: &[&str]) -> Result<u32, String> {
+    let program = install::program(app)?;
+    let mut args = Vec::from([program.as_str()]);
+    args.extend_from_slice(files);
+    let status = run(&args);
+    if status != 0 {
+        let bundle = app.trim_end_matches('/');
+        let name = bundle.rsplit('/').next().unwrap_or(bundle).trim_end_matches(".app");
+        println!("MXE_LAUNCH_FAILED {} {}", status, name);
+        window::stopped(bundle, name);
+    }
+    Ok(status)
 }
 
 fn main() {
     let mut buf = [0u8; 512];
     let len = process::getargs(&mut buf);
-    let name = core::str::from_utf8(&buf[..len]).unwrap_or("");
-    let name = match name.strip_prefix('"') {
-        Some(rest) => rest.split('"').next(),
-        None => name.split(' ').next(),
-    };
-    if name.is_some_and(|n| n.rsplit('/').next() == Some("Launch")) {
-        launch()
+    if let Some((dir, files)) = launched(core::str::from_utf8(&buf[..len]).unwrap_or("")) {
+        launch(&dir, &files)
+    }
+    // The Finder passes one whole path after argv[0], spaces included.
+    let raw = process::args(&mut buf);
+    if raw.starts_with('/') {
+        return window::show(raw);
     }
     // The tokenizer returns one char for each byte of the command line.
-    let words: Vec<String> = anyos_std::args::tokenize(process::args(&mut buf))
+    let words: Vec<String> = anyos_std::args::tokenize(raw)
         .iter()
         .map(|w| String::from_utf8_lossy(&w.chars().map(|c| c as u8).collect::<Vec<u8>>()).into_owned())
         .collect();
     let words: Vec<&str> = words.iter().map(|w| w.as_str()).collect();
     let result = match words[..] {
-        ["run", _, ..] => run(&words[1..]),
+        ["run", _, ..] => process::exit(run(&words[1..])),
         ["open", app, ..] => install::program(app).map(|program| {
             let mut args = Vec::from([program.as_str()]);
             args.extend_from_slice(&words[2..]);
-            run(&args)
+            process::exit(run(&args))
         }),
+        ["launch", app, ..] => start(app, &words[2..]).map(|status| process::exit(status)),
         ["install", image] => install::install(image),
         ["info", image] => install::info(image),
         ["uninstall", app] => install::uninstall(app),
