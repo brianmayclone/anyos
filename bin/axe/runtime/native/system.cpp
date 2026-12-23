@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <android/log.h>
 #include <time.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -418,14 +419,16 @@ NO_AUDIO(no_policy, "24get_audio_policy_serviceEv")
 // Frame clock. Android receives display events through a descriptor that
 // SurfaceFlinger writes to. Here a timer descriptor takes that place. Android's
 // libraries inline parts of the channel, so a genuine object holds the timer.
+#include <sys/socket.h>
 #include <sys/timerfd.h>
+#include <stddef.h>
 #include <new>
 #include <time.h>
 struct timeline { int64_t id, deadline, present; };
 struct vsync_data { int64_t interval; uint32_t preferred, length; timeline lines[7]; };
 struct tube { void *table; int send, receive; };
 struct receiver { void *connection; tube *channel; uint64_t error; };
-struct dispatcher { void *table, *looper; receiver input; };
+struct dispatcher { void *table, *looper; receiver input; bool waiting; };
 enum : int64_t { FRAME = 16666667 };
 static int64_t now() {
   timespec t;
@@ -443,21 +446,8 @@ static void fill(vsync_data *v, int64_t at) {
 #define RC(name) __asm__("_ZNK7android20DisplayEventReceiver" name)
 #define INIT "ENS_3gui16ISurfaceComposer11VsyncSourceENS_3ftl5FlagsINS2_17EventRegistrationEEERKNS_2spINS_7IBinderEEE"
 extern "C" void tube_init(tube *, uint32_t) __asm__("_ZN7android3gui7BitTubeC1ENS1_15DefaultSizeTypeE");
-V void receiver_init(receiver *r, int, uint32_t, void *) R("C1" INIT);
-void receiver_init(receiver *r, int, uint32_t, void *) {
-  *r = {nullptr, (tube *)::operator new(64), 0};
-  tube_init(r->channel, 0);
-  int fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
-  dup3(fd, r->channel->receive, O_CLOEXEC);
-  close(fd);
-}
-V void receiver_init2(receiver *r, int a, uint32_t b, void *c) R("C2" INIT);
-void receiver_init2(receiver *r, int a, uint32_t b, void *c) { receiver_init(r, a, b, c); }
-
-#define D(name) __asm__("_ZN7android22DisplayEventDispatcher" name)
-V int dispatcher_schedule(dispatcher *) D("13scheduleVsyncEv");
-int dispatcher_schedule(dispatcher *d) {
-  int fd = d->input.channel->receive;
+static int arm(tube *channel) {
+  int fd = channel->receive;
   itimerspec t = {};
   timerfd_gettime(fd, &t);
   if (t.it_value.tv_sec || t.it_value.tv_nsec) return 0;
@@ -465,12 +455,54 @@ int dispatcher_schedule(dispatcher *d) {
   t.it_value = {at / 1000000000, at % 1000000000};
   return timerfd_settime(fd, TFD_TIMER_ABSTIME, &t, nullptr);
 }
+// Inlined code requests a frame from the connection object directly. This one
+// has the layout of a RefBase object with a single working method.
+extern "C" void ref_init(void *) __asm__("_ZN7android7RefBaseC2Ev");
+extern "C" void ref_acquire(const void *base, const void *owner) __asm__("_ZNK7android7RefBase9incStrongEPKv");
+extern "C" void string8_init(void *) __asm__("_ZN7android7String8C1Ev");
+struct connection { void **table; tube *channel; void *base[2]; };
+struct status { int exception, code; void *message; };
+static status *connection_request(status *s, connection *c) {
+  s->exception = s->code = 0;
+  string8_init(&s->message);
+  arm(c->channel);
+  return s;
+}
+static connection *connect(tube *channel) {
+  static void *table[3 + 16] = {(void *)offsetof(connection, base)};
+  table[3 + 6] = (void *)connection_request;
+  auto *c = new connection{table + 3, channel, {}};
+  ref_init(c->base);
+  ref_acquire(c->base, c);
+  return c;
+}
+EXPORT ssize_t recvfrom(int fd, void *data, size_t size, int flags, sockaddr *from, socklen_t *length) {
+  ssize_t n = syscall(__NR_recvfrom, fd, data, size, flags, from, length);
+  if (n < 0 && errno == ENOTSOCK && size == 0x5460) errno = EAGAIN;  // The frame timer holds no events.
+  return n;
+}
+V void receiver_init(receiver *r, int, uint32_t, void *) R("C1" INIT);
+void receiver_init(receiver *r, int, uint32_t, void *) {
+  *r = {nullptr, (tube *)::operator new(64), 0};
+  tube_init(r->channel, 0);
+  int fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+  dup3(fd, r->channel->receive, O_CLOEXEC);
+  close(fd);
+  r->connection = connect(r->channel);
+}
+V void receiver_init2(receiver *r, int a, uint32_t b, void *c) R("C2" INIT);
+void receiver_init2(receiver *r, int a, uint32_t b, void *c) { receiver_init(r, a, b, c); }
+
+#define D(name) __asm__("_ZN7android22DisplayEventDispatcher" name)
+V int dispatcher_schedule(dispatcher *) D("13scheduleVsyncEv");
+int dispatcher_schedule(dispatcher *d) { return arm(d->input.channel); }
 V int dispatcher_handle(dispatcher *, int, int, void *) D("11handleEventEiiPv");
 int dispatcher_handle(dispatcher *d, int, int events, void *) {
   static uint32_t count;
   uint64_t fired;
   if (events & 0xc) return 0;  // The descriptor was closed.
   if (read(d->input.channel->receive, &fired, sizeof fired) != sizeof fired) return 1;
+  d->waiting = false;
   int64_t at = now() / FRAME * FRAME;
   vsync_data v;
   fill(&v, at);
@@ -484,42 +516,78 @@ int dispatcher_latest(const dispatcher *, void **out) { fill((vsync_data *)(out 
 V int receiver_latest(const receiver *, void **) RC("23getLatestVsyncEventDataEPNS_3gui24ParcelableVsyncEventDataE");
 int receiver_latest(const receiver *, void **out) { return dispatcher_latest(nullptr, out); }
 
-// Native services. No other process will ever publish one, so every lookup ends
-// at once. SurfaceFlinger's clients expect an object: a plain Binder object
-// refuses each request as unknown, which they handle.
+// Native services. Those an app needs run inside its own process and start with
+// their first lookup. No other process will ever publish one, so every other
+// lookup ends at once.
+#include <dlfcn.h>
+#include <mutex>
+#include <string>
+#include <map>
 extern "C" void ref_acquire(const void *base, const void *owner) __asm__("_ZNK7android7RefBase9incStrongEPKv");
 extern "C" void binder_init(void *) __asm__("_ZN7android7BBinderC1Ev");
 static void hold(void *object) {  // RefBase is a virtual base; its offset precedes the virtual methods.
   ref_acquire((char *)object + (*(intptr_t **)object)[-3], object);
 }
-static void lookup(void **out, const char16_t *name) {
-  static const char16_t prefix[] = u"SurfaceFlinger";
-  *out = nullptr;
-  for (int i = 0; prefix[i]; i++) if (name[i] != prefix[i]) return;
-  static void *flinger = [] {
+static void *symbol(const char *library, const char *name) {
+  void *lib = dlopen(library, RTLD_NOW);
+  void *s = lib ? dlsym(lib, name) : nullptr;
+  if (!s) __android_log_print(ANDROID_LOG_ERROR, "AXE", "missing %s in %s: %s", name, library, dlerror());
+  return s;
+}
+static void *create(const char *library, const char *constructor, size_t size) {
+  auto init = (void (*)(void *))symbol(library, constructor);
+  if (!init) return nullptr;
+  void *object = calloc(1, size);
+  init(object);
+  return (char *)object + sizeof(void *);  // The Binder part follows the interface part.
+}
+static void *start_service(const std::u16string &name) {
+  // SurfaceFlinger's clients expect an object. A plain Binder object refuses
+  // each request as unknown, which they handle.
+  if (name == u"SurfaceFlinger" || name == u"SurfaceFlingerAIDL") {
     void *b = calloc(1, 256);
     binder_init(b);
-    hold(b);
     return b;
-  }();
-  hold(flinger);
-  *out = flinger;
+  }
+  if (name == u"media.player") return create("libmediaplayerservice.so", "_ZN7android18MediaPlayerServiceC1Ev", 4096);
+  if (name == u"media.extractor") return create("libmediaextractorservice.so", "_ZN7android21MediaExtractorServiceC1Ev", 4096);
+  return nullptr;
 }
+static std::recursive_mutex services_lock;
+static std::map<std::u16string, void *> &services() { static auto *m = new std::map<std::u16string, void *>; return *m; }
+static void publish(const char16_t *name, void *binder) {
+  std::lock_guard g(services_lock);
+  if (binder) hold(binder);
+  services()[name] = binder;
+}
+static void lookup(void **out, const char16_t *name) {
+  std::lock_guard g(services_lock);
+  auto i = services().find(name);
+  if (i == services().end()) {
+    publish(name, start_service(name));
+    i = services().find(name);
+  }
+  if ((*out = i->second)) hold(*out);
+}
+V int service_add(void *, const char16_t **name, void **binder, bool, int) __asm__("_ZN7android18ServiceManagerShim10addServiceERKNS_8String16ERKNS_2spINS_7IBinderEEEbi");
+int service_add(void *, const char16_t **name, void **binder, bool, int) { publish(*name, *binder); return 0; }
 #define LOOKUP(n, sym) V void **n(void **out, void *, const char16_t **name) __asm__(sym "ServiceERKNS_8String16E"); \
   void **n(void **out, void *, const char16_t **name) { lookup(out, *name); return out; }
 LOOKUP(service_get, "_ZNK7android18ServiceManagerShim10get")
 LOOKUP(service_check, "_ZNK7android18ServiceManagerShim12check")
 LOOKUP(service_wait, "_ZN7android18ServiceManagerShim14waitFor")
-V int no_sensors(void *) __asm__("_ZN7android13SensorManager20waitForSensorServiceEPNS_2spINS_13ISensorServerEEE");
+V int no_sensor_service(void *) __asm__("_ZN7android13SensorManager20waitForSensorServiceEPNS_2spINS_13ISensorServerEEE");
+int no_sensor_service(void *) { return -2; }
+V int no_sensors(void *) __asm__("_ZN7android13SensorManager17assertStateLockedEv");
 int no_sensors(void *) { return -2; }
+V int surface_refresh(void *, int64_t *) __asm__("_ZN7android7Surface30getDisplayRefreshCycleDurationEPl");
+int surface_refresh(void *, int64_t *out) { *out = FRAME; return 0; }
 
 // Without a media service the list of codecs is empty, not absent.
-#include <dlfcn.h>
 V void **codecs(void **out) __asm__("_ZN7android14MediaCodecList11getInstanceEv");
 void **codecs(void **out) {
   static void *list = [] {
-    void *lib = dlopen("libstagefright.so", RTLD_NOW);
-    auto init = (void (*)(void *, void **))dlsym(lib, "_ZN7android14MediaCodecListC1ENSt3__16vectorIPNS_25MediaCodecListBuilderBaseENS1_9allocatorIS4_EEEE");
+    auto init = (void (*)(void *, void **))symbol("libstagefright.so", "_ZN7android14MediaCodecListC1ENSt3__16vectorIPNS_25MediaCodecListBuilderBaseENS1_9allocatorIS4_EEEE");
     void *none[3] = {}, *l = calloc(1, 1024);
     init(l, none);
     hold(l);
