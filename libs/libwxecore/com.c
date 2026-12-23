@@ -656,6 +656,8 @@ uint32_t wxe_netlist_factory(const void *iid, void **out);
 #ifdef _WIN64
 int wxe_mlang_class(const void *id);
 uint32_t wxe_mlang_factory(const void *iid, void **out);
+int wxe_browser_class(const void *id);
+uint32_t wxe_browser_factory(const void *iid, void **out);
 #endif
 #ifndef _M_IX86
 // The debugger output names the class, like the loader names missing DLLs.
@@ -763,6 +765,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return file_dialog_factory(iid, out, 1);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_mlang_class(id))
         return wxe_mlang_factory(iid, out);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_browser_class(id))
+        return wxe_browser_factory(iid, out);
 #endif
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &wic_class))
         return wxe_wic_factory(iid->bytes, out);
