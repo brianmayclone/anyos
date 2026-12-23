@@ -4193,5 +4193,11 @@
   "This folder has no repository yet": "Hier gibt es noch kein Repository",
   "Roots Scanned": "Projekt wird eingelesen",
   "Indexing": "Projekt wird eingelesen",
-  "cargo check": "Quelltext wird geprüft"
+  "cargo check": "Quelltext wird geprüft",
+  "Feedback": "Rückmeldung",
+  "Common Controls": "Häufige Elemente",
+  "Data": "Daten",
+  "Menus & Toolbars": "Menüs und Leisten",
+  "Containers": "Bereiche",
+  "Media": "Medien"
 }

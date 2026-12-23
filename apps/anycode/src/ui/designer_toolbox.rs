@@ -14,6 +14,9 @@ pub struct ToolboxNode {
     pub control_name: String,
 }
 
+/// Groups in the order they are shown, the most used ones first.
+const CATEGORIES: [&str; 7] = ["General", "Common Controls", "Containers", "Data", "Menus & Toolbars", "Media", "Feedback"];
+
 pub const TOOLBOX_CONTROLS: &[ToolboxControl] = &[
     ToolboxControl {
         name: "Pointer",
@@ -226,10 +229,11 @@ pub fn populate_toolbox_tree(tree: &ui::TreeView, root: u32) -> Vec<ToolboxNode>
     let mut current_category = "";
     let mut category_node = 0;
     let mut nodes = Vec::new();
-    for item in TOOLBOX_CONTROLS {
+    let groups = CATEGORIES.iter().flat_map(|c| TOOLBOX_CONTROLS.iter().filter(move |item| item.category == *c));
+    for item in groups {
         if item.category != current_category {
             current_category = item.category;
-            category_node = tree.add_child(root, current_category);
+            category_node = tree.add_child(root, anyos_std::i18n::t(current_category));
             tree.set_node_text_color(category_node, tc.text_secondary);
             tree.set_expanded(category_node, true);
         }

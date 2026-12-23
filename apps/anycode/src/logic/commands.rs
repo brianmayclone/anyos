@@ -1330,6 +1330,7 @@ pub fn designer_drop_tool_at(file_path: &str, x: i32, y: i32, payload: &str) {
         None => return,
     };
     let before = doc.clone();
+    let (x, y) = if x == i32::MIN { crate::ui::designer_surface::free_place(&doc) } else { (x, y) };
     let (form_x, form_y) = crate::ui::designer_surface::canvas_to_form(x, y);
     let parent_name = crate::ui::designer_surface::hit_test_container(&doc, x, y);
     let page_index = parent_name
@@ -1360,7 +1361,7 @@ pub fn designer_drop_tool_at(file_path: &str, x: i32, y: i32, payload: &str) {
             return;
         }
     };
-    if let Err(err) = designer::save_designer(file_path, &doc) {
+    if let Err(err) = save_form(file_path, &doc) {
         s.status.set_analysis_status(err);
         return;
     }
@@ -1441,7 +1442,7 @@ fn update_designer_drag(file_path: &str, x: i32, y: i32, persist: bool) {
         return;
     }
     if persist {
-        if let Err(err) = designer::save_designer(file_path, &doc) {
+        if let Err(err) = save_form(file_path, &doc) {
             s.status.set_analysis_status(err);
             return;
         }
@@ -1576,6 +1577,24 @@ pub fn designer_double_click_at(file_path: &str, x: i32, y: i32) {
     open_event(file_path, doc, &control_name, event, &handler);
 }
 
+/// Writes the form and its code. What the user typed there is saved first, as
+/// new functions are added to that file.
+fn save_form(file_path: &str, doc: &designer::DesignerDocument) -> Result<(), &'static str> {
+    save_form_code(file_path);
+    let result = designer::save_designer(file_path, doc);
+    super::source_control::reload_changed_files();
+    result
+}
+
+fn save_form_code(file_path: &str) {
+    let s = app();
+    if let Some(index) = s.file_mgr.find_open(&designer::events_file_for_designer(file_path)) {
+        if s.file_mgr.files[index].modified {
+            save_tab(index);
+        }
+    }
+}
+
 /// Connects the control's event to its function and opens the function.
 fn open_event(
     file_path: &str,
@@ -1594,6 +1613,7 @@ fn open_event(
             .set_analysis_status(anyos_std::i18n::t("This control does not have this event"));
         return;
     }
+    save_form_code(file_path);
     let events_path = match designer::ensure_named_event_handler(file_path, handler) {
         Ok(path) => path,
         Err(err) => {
@@ -1604,7 +1624,7 @@ fn open_event(
     let before = doc.clone();
     if let Err(err) = doc
         .update_control_property(control_name, event, handler)
-        .and_then(|_| designer::save_designer(file_path, &doc))
+        .and_then(|_| save_form(file_path, &doc))
     {
         s.status.set_analysis_status(err);
         return;
@@ -1646,18 +1666,21 @@ fn jump_to_text_in_active_editor(needle: &str) {
     let Ok(text) = core::str::from_utf8(&buf[..len as usize]) else {
         return;
     };
-    let mut line = 0u32;
-    for current in text.split('\n') {
-        if current.contains(needle) {
-            if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
-                editor.set_cursor(line, 0);
-                editor.ensure_line_visible(line);
-            }
-            s.status.set_cursor(line, 0);
-            return;
+    let mut lines = text.split('\n').enumerate();
+    if let Some((mut line, _)) = lines.find(|(_, l)| l.contains(needle)) {
+        // Ready to type when the function is empty.
+        let mut column = 0;
+        if let Some((_, empty)) = lines.next().filter(|(_, l)| l.trim().is_empty()) {
+            line += 1;
+            column = empty.len() as u32;
         }
-        line = line.saturating_add(1);
+        if let Some(editor) = s.editor_view.editor_widget(s.file_mgr.active) {
+            editor.set_cursor(line as u32, column);
+            editor.ensure_line_visible(line as u32);
+            editor.focus();
+        }
     }
+    update_status();
 }
 
 pub fn designer_property_selection_changed() {
@@ -1831,7 +1854,7 @@ pub fn apply_designer_property_value(value: String) -> bool {
             s.status.set_analysis_status(err);
             return false;
         }
-        if let Err(err) = designer::save_designer(&file_path, &doc) {
+        if let Err(err) = save_form(&file_path, &doc) {
             s.status.set_analysis_status(err);
             return false;
         }
@@ -1873,7 +1896,7 @@ pub fn apply_designer_property_value(value: String) -> bool {
         s.status.set_analysis_status(err);
         return false;
     }
-    if let Err(err) = designer::save_designer(&file_path, &doc) {
+    if let Err(err) = save_form(&file_path, &doc) {
         s.status.set_analysis_status(err);
         return false;
     }
@@ -1943,7 +1966,7 @@ pub fn delete_selected_designer_control() {
         s.status.set_analysis_status(err);
         return;
     }
-    if let Err(err) = designer::save_designer(&file_path, &doc) {
+    if let Err(err) = save_form(&file_path, &doc) {
         s.status.set_analysis_status(err);
         return;
     }
@@ -2018,7 +2041,7 @@ pub fn designer_paste_control() -> bool {
             return false;
         }
     };
-    if let Err(err) = designer::save_designer(&file_path, &doc) {
+    if let Err(err) = save_form(&file_path, &doc) {
         s.status.set_analysis_status(err);
         return false;
     }
@@ -2098,7 +2121,7 @@ fn clear_storyboard_source_event_hook(
     {
         return None;
     }
-    if designer::save_designer(&scene.designer_path, &form).is_err() {
+    if save_form(&scene.designer_path, &form).is_err() {
         return None;
     }
     Some((scene.designer_path.clone(), form))
@@ -2186,7 +2209,7 @@ fn apply_designer_history_document(
     selected_control: &str,
 ) -> bool {
     let s = app();
-    if designer::save_designer(file_path, doc).is_err() {
+    if save_form(file_path, doc).is_err() {
         return false;
     }
     s.selected_storyboard_file.clear();

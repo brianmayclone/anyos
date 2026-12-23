@@ -60,15 +60,15 @@ pub fn before(only: Option<usize>, done: impl Fn() + Clone + 'static) {
         let b = ui::Button::new(t(label));
         b.set_color(color);
         b.set_position(x, 96);
-        b.set_size(104, 32);
+        b.set_size(124, 32);
         panel.add(&b);
         b
     };
     let discard = button("Discard", 20, tc.control_bg);
-    let cancel = button("Cancel", 190, tc.control_bg);
+    let cancel = button("Cancel", 150, tc.control_bg);
     let save = button(
         if only.is_some() { "Save" } else { "Save All" },
-        304,
+        284,
         tc.accent,
     );
     cancel.on_click(move |_| ui::Window::from_id(id).destroy());

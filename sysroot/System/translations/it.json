@@ -2081,5 +2081,11 @@
   "This folder has no repository yet": "Questa cartella non ha ancora un repository",
   "Roots Scanned": "Lettura del progetto",
   "Indexing": "Lettura del progetto",
-  "cargo check": "Controllo del codice"
+  "cargo check": "Controllo del codice",
+  "Feedback": "Riscontro",
+  "Common Controls": "Elementi comuni",
+  "Data": "Dati",
+  "Menus & Toolbars": "Menu e barre",
+  "Containers": "Contenitori",
+  "Media": "Media"
 }

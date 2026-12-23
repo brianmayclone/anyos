@@ -37,12 +37,12 @@ fn open(window: &str, title: &str, detail: &str, accept: &str, color: u32, done:
         let button = ui::Button::new(label);
         button.set_color(color);
         button.set_position(x, 96);
-        button.set_size(104, 32);
+        button.set_size(124, 32);
         panel.add(&button);
         button
     };
-    let cancel = button(t("Cancel"), 190, tc.control_bg);
-    let accept = button(accept, 304, color);
+    let cancel = button(t("Cancel"), 150, tc.control_bg);
+    let accept = button(accept, 284, color);
     cancel.on_click(move |_| ui::Window::from_id(id).destroy());
     let confirm = alloc::rc::Rc::new(move || {
         ui::Window::from_id(id).destroy();

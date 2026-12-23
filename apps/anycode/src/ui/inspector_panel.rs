@@ -133,7 +133,7 @@ impl InspectorPanel {
 
         let property_value = ui::TextField::new();
         property_value.set_position(12, 30);
-        property_value.set_size(216, 28);
+        property_value.set_size(176, 28);
         property_value.set_color(tc.control_bg);
         property_value.set_text_color(tc.text);
         property_value.set_visible(false);
@@ -154,9 +154,9 @@ impl InspectorPanel {
         btn_pick_color.set_visible(false);
         property_editor.add(&btn_pick_color);
 
-        let btn_delete_control = ui::Button::new(anyos_std::i18n::t("Delete Control"));
+        let btn_delete_control = ui::Button::new(anyos_std::i18n::t("Delete"));
         btn_delete_control.set_position(46, 7);
-        btn_delete_control.set_size(182, 28);
+        btn_delete_control.set_size(120, 28);
         btn_delete_control.set_color(0xff7f1d1d);
         property_editor.add(&btn_delete_control);
 
@@ -193,7 +193,7 @@ impl InspectorPanel {
         self.property_grid.set_visible(false);
         self.property_editor.set_visible(false);
         self.btn_pick_color.set_visible(false);
-        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete Control"));
+        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete"));
         self.btn_delete_control.set_visible(false);
         self.tree.set_dock(ui::DOCK_FILL);
         self.tree.set_visible(true);
@@ -217,7 +217,7 @@ impl InspectorPanel {
         self.property_grid.set_visible(false);
         self.property_editor.set_visible(false);
         self.btn_pick_color.set_visible(false);
-        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete Control"));
+        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete"));
         self.btn_delete_control.set_visible(false);
         self.tree.set_dock(ui::DOCK_FILL);
         self.tree.set_visible(true);
@@ -240,7 +240,7 @@ impl InspectorPanel {
         self.property_grid.set_visible(true);
         self.btn_delete_control.set_visible(false);
         self.btn_pick_color.set_visible(false);
-        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete Control"));
+        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete"));
         self.property_dropdown.set_items(&doc.form_property_items());
         self.property_dropdown.set_state(0);
         self.property_value
@@ -300,7 +300,7 @@ impl InspectorPanel {
         self.property_grid.set_visible(true);
         self.btn_delete_control.set_text(anyos_std::i18n::t("Delete Segue"));
         self.btn_delete_control.set_position(12, 7);
-        self.btn_delete_control.set_size(216, 28);
+        self.btn_delete_control.set_size(176, 28);
         self.btn_delete_control.set_visible(true);
         self.btn_pick_color.set_visible(false);
         self.tree.set_dock(ui::DOCK_BOTTOM);
@@ -336,7 +336,7 @@ impl InspectorPanel {
         self.event_page.set_visible(self.tabs.get_state() == 1);
         self.property_editor.set_visible(true);
         self.property_grid.set_visible(true);
-        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete Control"));
+        self.btn_delete_control.set_text(anyos_std::i18n::t("Delete"));
         self.btn_delete_control.set_visible(true);
         self.tree.set_dock(ui::DOCK_BOTTOM);
         self.tree.set_size(240, 150);
@@ -458,7 +458,7 @@ impl InspectorPanel {
             self.btn_delete_control
                 .set_position(if is_color { 46 } else { 12 }, 7);
             self.btn_delete_control
-                .set_size(if is_color { 182 } else { 216 }, 28);
+                .set_size(if is_color { 142 } else { 176 }, 28);
         }
     }
 

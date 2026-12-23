@@ -82,6 +82,23 @@ impl DesignerSurface {
         toolbox.set_expanded(toolbox_root, true);
         let toolbox_nodes = designer_toolbox::populate_toolbox_tree(&toolbox, toolbox_root);
 
+        // The first control of the list only selects.
+        let pointer = toolbox_root + 2;
+        toolbox.set_selected(pointer);
+        let add_nodes = toolbox_nodes.clone();
+        let add_path = String::from(file_path);
+        let add_selected = move || {
+            if let Some(name) = designer_toolbox::control_name_for_node(&add_nodes, toolbox.selected()) {
+                let payload = alloc::format!("anycode-control:{}", name);
+                toolbox.set_selected(pointer);
+                crate::queue_designer_drop(&add_path, i32::MIN, i32::MIN, &payload);
+            }
+        };
+        let add_on_enter = add_selected.clone();
+        toolbox.on_enter(move |_| add_on_enter());
+        toolbox.on_double_click(move |_| add_selected());
+
+        let click_nodes = toolbox_nodes.clone();
         let drag_nodes = toolbox_nodes.clone();
         toolbox.on_drag_start(move |_| {
             let selected = toolbox.selected();
@@ -139,7 +156,8 @@ impl DesignerSurface {
         zoom_bar.set_color(tc.toolbar_bg);
         work_area.add(&zoom_bar);
 
-        let btn_zoom_out = ui::PlainButton::new("-");
+        let btn_zoom_out = ui::PlainButton::new("");
+        btn_zoom_out.set_system_icon("minus", ui::IconType::Outline, tc.text, 16);
         btn_zoom_out.set_position(10, 4);
         btn_zoom_out.set_size(28, 24);
         btn_zoom_out.set_tooltip(anyos_std::i18n::t("Zoom out"));
@@ -148,19 +166,21 @@ impl DesignerSurface {
         let zoom_label = ui::Label::new("100%");
         zoom_label.set_position(44, 7);
         zoom_label.set_size(52, 18);
-        zoom_label.set_font_size(11);
+        zoom_label.set_font_size(12);
         zoom_label.set_text_color(tc.text_secondary);
         zoom_bar.add(&zoom_label);
 
-        let btn_zoom_in = ui::PlainButton::new("+");
+        let btn_zoom_in = ui::PlainButton::new("");
+        btn_zoom_in.set_system_icon("plus", ui::IconType::Outline, tc.text, 16);
         btn_zoom_in.set_position(102, 4);
         btn_zoom_in.set_size(28, 24);
         btn_zoom_in.set_tooltip(anyos_std::i18n::t("Zoom in"));
         zoom_bar.add(&btn_zoom_in);
 
-        let btn_zoom_reset = ui::PlainButton::new("100");
+        let btn_zoom_reset = ui::PlainButton::new("");
+        btn_zoom_reset.set_system_icon("zoom-reset", ui::IconType::Outline, tc.text, 16);
         btn_zoom_reset.set_position(136, 4);
-        btn_zoom_reset.set_size(42, 24);
+        btn_zoom_reset.set_size(28, 24);
         btn_zoom_reset.set_tooltip(anyos_std::i18n::t("Reset zoom"));
         zoom_bar.add(&btn_zoom_reset);
 
@@ -225,11 +245,17 @@ impl DesignerSurface {
                 return;
             }
             if button & 0x01 != 0 {
-                crate::queue_designer_click(
-                    &click_path,
-                    unscale_i32(x, zoom_value(&event_zoom)),
-                    unscale_i32(y, zoom_value(&event_zoom)),
-                );
+                let x = unscale_i32(x, zoom_value(&event_zoom));
+                let y = unscale_i32(y, zoom_value(&event_zoom));
+                match designer_toolbox::control_name_for_node(&click_nodes, toolbox.selected()) {
+                    // The chosen control goes where the user clicks.
+                    Some(name) => {
+                        let payload = alloc::format!("anycode-control:{}", name);
+                        toolbox.set_selected(pointer);
+                        crate::queue_designer_drop(&click_path, x, y, &payload);
+                    }
+                    None => crate::queue_designer_click(&click_path, x, y),
+                }
             }
         });
 
@@ -599,6 +625,13 @@ pub fn hit_test_page_index(doc: &DesignerDocument, x: i32, y: i32) -> Option<u32
         }
     }
     None
+}
+
+/// Where a control goes that was added without a place: below the others.
+pub fn free_place(doc: &DesignerDocument) -> (i32, i32) {
+    let bottom = doc.controls.iter().map(|c| c.y + c.height as i32).max().unwrap_or(8);
+    let y = if bottom + 56 > doc.height as i32 { 24 } else { bottom + 16 };
+    (FORM_X + 24, FORM_CONTENT_Y + y)
 }
 
 pub fn canvas_to_form(x: i32, y: i32) -> (i32, i32) {
