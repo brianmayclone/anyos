@@ -77,6 +77,10 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn foreground(&self) -> Option<u32> {
+        self.controlling.map(|(_, group)| group)
+    }
+
     pub(super) fn termios_changed(&mut self, before: &Termios, after: &Termios) {
         if !self.packet {
             return;
@@ -159,6 +163,8 @@ impl Endpoint {
             read_buf,
             line_buf,
             foreground: 0,
+            signals: true,
+            typed_signals: 0,
             dynamic: Some(State {
                 output,
                 uid,
@@ -425,6 +431,12 @@ impl Endpoint {
     }
 
     pub(crate) fn write(self, buf: &[u8]) -> Result<usize, Error> {
+        let (result, typed) = self.write_locked(buf)?;
+        typed.send();
+        Ok(result)
+    }
+
+    fn write_locked(self, buf: &[u8]) -> Result<(usize, Typed), Error> {
         let mut ptys = PTYS.lock();
         let p = ptys
             .iter_mut()
@@ -479,7 +491,7 @@ impl Endpoint {
             if let Some(s) = p.dynamic.as_mut() {
                 s.writes += 1;
             }
-            Ok(n)
+            Ok((n, p.take_typed()))
         }
     }
 }

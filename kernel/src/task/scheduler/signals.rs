@@ -402,6 +402,31 @@ pub fn send_sigchld_to_thread(tid: u32, child_pid: u32, status: u32) -> bool {
     false
 }
 
+/// Send a signal typed at a terminal to the processes of its foreground
+/// group. While no shell has set one, or that group is gone, all Linux
+/// processes of the terminal `pty_id` get it, except those that left it with
+/// setsid.
+pub(crate) fn send_terminal_signal(pty_id: u32, group: u32, sig: u32) {
+    const SI_KERNEL: i32 = 0x80;
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return };
+    let live = |t: &Thread| t.abi.is_linux() && !t.pd_shared && t.state != ThreadState::Terminated;
+    let member = |t: &Thread| group != 0 && t.linux_job.pgid == group;
+    let by_group = sched.threads.iter().any(|t| live(t) && member(t));
+    let mut last = 0;
+    // Walking by TID needs no allocation under the lock.
+    while let Some(tid) = sched.threads.iter().filter(|t| {
+        t.tid > last && live(t) && if by_group {
+            member(t)
+        } else {
+            pty_id != 0 && t.pty_id == pty_id && !t.linux_job.detached
+        }
+    }).map(|t| t.tid).min() {
+        last = tid;
+        sched.deliver_thread_signal(tid, sig, SignalInfo { code: SI_KERNEL, ..SignalInfo::empty() });
+    }
+}
+
 /// Send a signal to every live thread attached to the given PTY.
 pub fn send_signal_to_pty(pty_id: u32, sig: u32) -> u32 {
     if pty_id == 0 {

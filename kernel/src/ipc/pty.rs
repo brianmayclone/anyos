@@ -12,10 +12,16 @@ use core::sync::atomic::{AtomicU32, Ordering};
 const ICRNL: u32 = 0x0100;
 const OPOST: u32 = 0x0001;
 const ONLCR: u32 = 0x0004;
+const ISIG: u32 = 0x0001;
 const ICANON: u32 = 0x0002;
 const ECHO: u32 = 0x0008;
+const NOFLSH: u32 = 0x0080;
+const ECHOCTL: u32 = 0x0200;
 
 const EAGAIN_SENTINEL: u32 = u32::MAX - 10;
+/// A signal ended the wait of a Linux program. Its delivery restarts the read
+/// or turns this into EINTR.
+pub const INTERRUPTED: u32 = -crate::syscall::linux::ERESTARTSYS as u32;
 
 #[derive(Clone, Copy)]
 pub struct Termios {
@@ -58,7 +64,33 @@ struct Pty {
     /// Foreground process group set by a shell, 0 until then. Terminals
     /// with a Linux master keep it with their session in `dynamic`.
     foreground: u32,
+    /// Linux programs expect signals from the keyboard. Native ones read the
+    /// keys, and their terminal ends them.
+    signals: bool,
+    /// Signals typed since they were last sent, a bit for each number.
+    typed_signals: u32,
     dynamic: Option<multiplexer::State>,
+}
+
+/// Signals from the keyboard with their receivers. Sent once PTYS is free,
+/// as delivery takes the scheduler lock.
+#[must_use]
+struct Typed {
+    /// 0 for a terminal with a Linux master, where only the session counts.
+    pty: u32,
+    group: u32,
+    signals: u32,
+}
+
+impl Typed {
+    fn send(self) {
+        let mut left = self.signals;
+        while left != 0 {
+            let sig = left.trailing_zeros();
+            left &= left - 1;
+            crate::task::scheduler::send_terminal_signal(self.pty, self.group, sig);
+        }
+    }
 }
 
 static PTYS: Spinlock<Vec<Pty>> = Spinlock::new(Vec::new());
@@ -79,6 +111,8 @@ pub fn create(input_pipe: u32, output_pipe: u32) -> u32 {
         read_buf: VecDeque::new(),
         line_buf: Vec::new(),
         foreground: 0,
+        signals: false,
+        typed_signals: 0,
         dynamic: None,
     });
     id
@@ -91,6 +125,13 @@ pub fn foreground(id: u32) -> u32 {
 pub fn set_foreground(id: u32, group: u32) {
     if let Some(pty) = PTYS.lock().iter_mut().find(|pty| pty.id == id) {
         pty.foreground = group;
+    }
+}
+
+/// A Linux program starts in this terminal.
+pub fn enable_signals(id: u32) {
+    if let Some(pty) = PTYS.lock().iter_mut().find(|pty| pty.id == id && id != 0) {
+        pty.signals = true;
     }
 }
 
@@ -185,10 +226,14 @@ pub fn notify_input_pipe_written(input_pipe: u32) {
         return;
     }
 
-    let mut ptys = PTYS.lock();
-    for pty in ptys.iter_mut().filter(|pty| pty.input_pipe == input_pipe) {
+    let typed = {
+        let mut ptys = PTYS.lock();
+        // Each pipe is the input of one terminal.
+        let Some(pty) = ptys.iter_mut().find(|pty| pty.input_pipe == input_pipe) else { return };
         pty.pump_master_input();
-    }
+        pty.take_typed()
+    };
+    typed.send();
 }
 
 pub fn read_slave(id: u32, buf: &mut [u8], blocking: bool) -> u32 {
@@ -197,20 +242,26 @@ pub fn read_slave(id: u32, buf: &mut [u8], blocking: bool) -> u32 {
     }
 
     loop {
-        let n = {
+        let (n, typed) = {
             let mut ptys = PTYS.lock();
             let Some(pty) = ptys.iter_mut().find(|pty| pty.id == id) else {
                 return 0;
             };
             pty.pump_master_input();
-            pty.copy_ready(buf)
+            (pty.copy_ready(buf), pty.take_typed())
         };
+        typed.send();
 
         if n != 0 {
             return n;
         }
         if !blocking || crate::task::scheduler::user_retirement_requested() {
             return EAGAIN_SENTINEL;
+        }
+        if crate::task::scheduler::current_thread_abi().is_linux()
+            && crate::task::scheduler::current_signal_interrupts_io()
+        {
+            return INTERRUPTED;
         }
 
         let wake_at = crate::arch::hal::timer_current_ticks().wrapping_add(1);
@@ -219,12 +270,16 @@ pub fn read_slave(id: u32, buf: &mut [u8], blocking: bool) -> u32 {
 }
 
 pub fn bytes_available(id: u32) -> u32 {
-    let mut ptys = PTYS.lock();
-    let Some(pty) = ptys.iter_mut().find(|pty| pty.id == id) else {
-        return 0;
+    let (n, typed) = {
+        let mut ptys = PTYS.lock();
+        let Some(pty) = ptys.iter_mut().find(|pty| pty.id == id) else {
+            return 0;
+        };
+        pty.pump_master_input();
+        (pty.read_buf.len().min(u32::MAX as usize) as u32, pty.take_typed())
     };
-    pty.pump_master_input();
-    pty.read_buf.len().min(u32::MAX as usize) as u32
+    typed.send();
+    n
 }
 
 pub fn write_slave(id: u32, data: &[u8]) -> u32 {
@@ -286,6 +341,9 @@ impl Pty {
         if byte == b'\r' && (self.termios.iflag & ICRNL) != 0 {
             byte = b'\n';
         }
+        if self.accept_signal(byte) {
+            return;
+        }
 
         if (self.termios.lflag & ICANON) != 0 {
             match byte {
@@ -314,6 +372,36 @@ impl Pty {
                 self.echo(&[byte]);
             }
         }
+    }
+
+    /// Ctrl+C and Ctrl+\, unless the program reads them itself. Ctrl+Z has to
+    /// wait until wait4 reports stopped children: the shell would hang.
+    fn accept_signal(&mut self, byte: u8) -> bool {
+        use crate::ipc::signal::{SIGINT, SIGQUIT};
+        let cc = &self.termios.cc;
+        if !self.signals || self.termios.lflag & ISIG == 0 || byte == 0 {
+            return false;
+        }
+        let Some((_, sig)) = [(cc[0], SIGINT), (cc[1], SIGQUIT)]
+            .into_iter().find(|(key, _)| *key == byte)
+        else { return false };
+        self.typed_signals |= 1 << sig;
+        if self.termios.lflag & NOFLSH == 0 {
+            self.line_buf.clear();
+            self.read_buf.clear();
+        }
+        if self.termios.lflag & (ECHO | ECHOCTL) == ECHO | ECHOCTL && byte < 32 {
+            self.echo(&[b'^', byte + b'@']);
+        }
+        true
+    }
+
+    fn take_typed(&mut self) -> Typed {
+        let (pty, group) = match self.dynamic.as_ref() {
+            Some(state) => (0, state.foreground().unwrap_or(0)),
+            None => (self.id, self.foreground),
+        };
+        Typed { pty, group, signals: core::mem::take(&mut self.typed_signals) }
     }
 
     fn echo(&mut self, bytes: &[u8]) {

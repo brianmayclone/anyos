@@ -320,7 +320,7 @@ fn read_pty_to_user(pty_id: u32, buf_ptr: u64, len: usize, blocking: bool) -> u3
     let copy_len = len.min(PIPE_READ_COPY_CHUNK);
     let mut chunk = alloc::vec![0u8; copy_len];
     let n = crate::ipc::pty::read_slave(pty_id, &mut chunk, blocking);
-    if n == 0 || n == EAGAIN_SENTINEL {
+    if n == 0 || n == EAGAIN_SENTINEL || n == crate::ipc::pty::INTERRUPTED {
         return n;
     }
     let n_usize = n as usize;

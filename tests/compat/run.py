@@ -55,7 +55,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     subprocess.run(["cc", "-static", "-O2", HERE / "x11.c", "-lxcb", "-lXau",
                     "-lXdmcp", "-o", opt / "x11"], check=True)
     for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
-                "linux_exec_shared", "linux_crash_wait", "linux_foreground", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
+                "linux_exec_shared", "linux_crash_wait", "linux_foreground", "linux_terminal_keys", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
                 "linux_wait_signal", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge",
                 "linux_blocking_socket", "linux_dual_stack", "linux_hard_link",
                 "linux_socket_names", "linux_many_sockets", "linux_fork_threads"):
@@ -575,6 +575,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                     print(f"SWAP_RECOVERY_OK lba={swap_error_lba}", flush=True)
                 check(b"linux_foreground: PASS" in guest.command("lxe run /opt/linux_foreground"),
                       "foreground process group of the terminal")
+                check(b"linux_terminal_keys: PASS" in guest.command("lxe run /opt/linux_terminal_keys"),
+                      "LXE keys that send signals")
                 check(b"linux_kill_group: PASS" in guest.command("lxe run /opt/linux_kill_group"),
                       "signals for a process group")
                 check(b"linux_wait_group: PASS" in guest.command("lxe run /opt/linux_wait_group"),

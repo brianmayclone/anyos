@@ -306,7 +306,7 @@ pub(super) fn transfer(end: Endpoint, ptr: u64, len: u64, nonblock: bool, write:
             }
             Err(EndpointError::WouldBlock) if !nonblock => {
                 if scheduler::current_signal_interrupts_io() {
-                    return linux_err(EINTR);
+                    return linux_err(super::ERESTARTSYS);
                 }
                 scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(1));
             }

@@ -940,6 +940,7 @@ fn load_and_run_with_args_x86_64(
         super::inherit_environment(pd_phys);
     }
     super::apply_spawn_stdio(tid, stdio);
+    crate::ipc::pty::enable_signals(stdio.pty_id);
     if let Some(files) = files {
         files.install(tid);
     }
