@@ -323,8 +323,8 @@ struct FoundEntry {
     times: FileTimes,
 }
 
-const DIR_LOOKUP_CACHE_LIMIT: usize = 4096;
-const DIR_LOOKUP_BUCKETS: usize = 512;
+const DIR_LOOKUP_CACHE_LIMIT: usize = 32768;
+const DIR_LOOKUP_BUCKETS: usize = 4096;
 
 struct DirLookupCacheEntry {
     dir_cluster: u32,
@@ -380,8 +380,8 @@ impl DirLookupCache {
             self.buckets.resize_with(DIR_LOOKUP_BUCKETS, Vec::new);
         }
         let hash = Self::name_hash(name);
-        let bucket = &mut self.buckets[Self::bucket(dir_cluster, hash)];
-        for entry in bucket.iter_mut() {
+        let slot = Self::bucket(dir_cluster, hash);
+        for entry in self.buckets[slot].iter_mut() {
             if entry.dir_cluster == dir_cluster
                 && entry.name_hash == hash
                 && entry.name.eq_ignore_ascii_case(name)
@@ -391,10 +391,13 @@ impl DirLookupCache {
             }
         }
         if self.count >= DIR_LOOKUP_CACHE_LIMIT {
-            self.indexed_dirs.clear();
-            return false;
+            self.keep_only(dir_cluster);
+            if self.count >= DIR_LOOKUP_CACHE_LIMIT {
+                self.indexed_dirs.clear();
+                return false;
+            }
         }
-        bucket.push(DirLookupCacheEntry {
+        self.buckets[slot].push(DirLookupCacheEntry {
             dir_cluster,
             name_hash: hash,
             name: String::from(name),
@@ -416,6 +419,17 @@ impl DirLookupCache {
                 self.count -= 1;
             }
         }
+    }
+
+    /// Make room for a directory in use. The others are indexed again when
+    /// needed, each as a whole, so no index is ever incomplete.
+    fn keep_only(&mut self, dir_cluster: u32) {
+        for bucket in &mut self.buckets {
+            let old = bucket.len();
+            bucket.retain(|entry| entry.dir_cluster == dir_cluster);
+            self.count -= old - bucket.len();
+        }
+        self.indexed_dirs.retain(|&cluster| cluster == dir_cluster);
     }
 
     fn clear_dir(&mut self, dir_cluster: u32) {
@@ -3820,7 +3834,13 @@ impl ExFatFs {
             return Err(FsError::IoError);
         }
         let cs = self.cluster_size() as usize;
-        let mut cur = parent_cluster;
+        // A new file is usually where the last entry was added.
+        let hint = match self.dir_insert_hint(parent_cluster) {
+            Some(hint) if self.dir_cluster_chain(parent_cluster)?.contains(&hint) => Some(hint),
+            _ => None,
+        };
+        let mut at_hint = hint.is_some();
+        let mut cur = hint.unwrap_or(parent_cluster);
 
         loop {
             let mut cbuf = vec![0u8; cs];
@@ -3881,6 +3901,11 @@ impl ExFatFs {
                 return Ok(());
             }
 
+            if at_hint {
+                at_hint = false;
+                cur = parent_cluster;
+                continue;
+            }
             match self.next_cluster(cur) {
                 Some(next) => cur = next,
                 None => return Err(FsError::NotFound),

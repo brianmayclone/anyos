@@ -583,7 +583,7 @@ pub fn sys_open(path_ptr: u64, flags: u32, _arg3: u32) -> u32 {
 
 /// sys_close - Close a file descriptor (local FD from per-process table).
 pub fn sys_close(fd: u32) -> u32 {
-    sys_close_with_kind(fd).0
+    close_fd(fd, crate::fs::vfs::close).0
 }
 
 /// Close a local FD and return the kind that was actually removed.
@@ -591,8 +591,10 @@ pub fn sys_close(fd: u32) -> u32 {
 /// LXE uses this for precise diagnostics: logging a separately sampled FD kind
 /// before `close()` made repeated-close traces look successful even when the
 /// second syscall should be EBADF.
+///
+/// As on Linux, closing does not wait for the disk; fsync does.
 pub fn sys_close_with_kind(fd: u32) -> (u32, Option<crate::fs::fd_table::FdKind>) {
-    close_fd(fd, crate::fs::vfs::close)
+    close_fd(fd, crate::fs::vfs::close_deferred)
 }
 
 /// CloseHandle does not promise that written data has reached the disk.
