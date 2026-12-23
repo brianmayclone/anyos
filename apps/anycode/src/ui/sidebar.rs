@@ -424,7 +424,7 @@ impl Sidebar {
         }
         self.context_kind = self.context_kind_for_node(node);
         self.context_menu
-            .set_text(context_menu_items(self.context_kind));
+            .set_text(&menu_text(context_menu_items(self.context_kind)));
     }
 
     fn context_kind_for_node(&self, index: u32) -> SidebarContextKind {
@@ -872,9 +872,15 @@ impl Sidebar {
     }
 }
 
+/// The entries in the language of the user.
+fn menu_text(items: &str) -> String {
+    let entries: Vec<&str> = items.split('|').map(anyos_std::i18n::t).collect();
+    entries.join("|")
+}
+
 fn context_menu_items(kind: SidebarContextKind) -> &'static str {
     match kind {
-        SidebarContextKind::File => "Open|-|Rename|Delete",
+        SidebarContextKind::File => "Open|Open With...|-|Rename|Delete",
         SidebarContextKind::Directory => {
             "New File|New UI Form...|New Storyboard / Workflow...|New Folder|-|Rename|Delete"
         }

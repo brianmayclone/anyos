@@ -473,7 +473,7 @@ pub fn wire_sidebar() {
         if file_idx != u32::MAX && s.sidebar.is_file_node(file_idx) {
             if let Some(p) = s.sidebar.path_for_node(file_idx) {
                 let owned = String::from(p);
-                commands::open_file(&owned);
+                crate::logic::webviews::open_file(&owned);
                 commands::update_status();
                 // The next key belongs to the list. Enter goes on to the text.
                 s.sidebar.tree.focus();
@@ -506,8 +506,13 @@ pub fn wire_sidebar() {
         match s.sidebar.context_kind {
             SidebarContextKind::File => match e.index {
                 0 => open_selected_sidebar_file(),
-                2 => file_actions::rename(),
-                3 => file_actions::delete(),
+                1 => {
+                    if let Some(file) = s.sidebar.path_for_node(s.sidebar.tree.selected()).map(String::from) {
+                        crate::logic::webviews::choose_editor(&file);
+                    }
+                }
+                3 => file_actions::rename(),
+                4 => file_actions::delete(),
                 _ => {}
             },
             SidebarContextKind::Directory => match e.index {
@@ -586,7 +591,7 @@ fn open_selected_sidebar_file() {
     }
     if let Some(p) = s.sidebar.path_for_node(sel) {
         let owned = String::from(p);
-        commands::open_file(&owned);
+        crate::logic::webviews::open_file(&owned);
         commands::update_status();
     }
 }
@@ -1191,6 +1196,11 @@ fn execute_palette_command(cmd_id: u32) {
         203 => extensions::install_file(),
         204 => assist::restart_extensions(),
         205 => extensions::choose_theme(),
+        207 => {
+            if let Some(file) = crate::logic::webviews::current_file() {
+                crate::logic::webviews::choose_editor(&file);
+            }
+        }
         206 => debugging::choose_profile(debugging::Begin::Debug, true),
         100 => commands::new_file(),
         99 => commands::new_text_file(),

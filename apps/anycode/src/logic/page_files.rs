@@ -149,6 +149,43 @@ fn base64_decode(text: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Whether a file is meant by a pattern such as `*.{md,txt}`. Patterns
+/// without a slash look at the name only.
+pub fn meant(pattern: &str, path: &str) -> bool {
+    let pattern = pattern.to_lowercase();
+    let path = path.to_lowercase();
+    let subject = if pattern.contains('/') { path.as_str() } else { path.rsplit('/').next().unwrap_or("") };
+    let mut budget = 20_000;
+    fits(&pattern, subject, &mut budget)
+}
+
+/// `budget` ends patterns that would take forever.
+fn fits(pattern: &str, text: &str, budget: &mut u32) -> bool {
+    if *budget == 0 {
+        return false;
+    }
+    *budget -= 1;
+    if let Some(rest) = pattern.strip_prefix("**") {
+        let rest = rest.strip_prefix('/').unwrap_or(rest);
+        return text.char_indices().map(|x| x.0).chain([text.len()]).any(|at| fits(rest, &text[at..], budget));
+    }
+    let mut letters = pattern.chars();
+    match letters.next() {
+        None => text.is_empty(),
+        Some('*') => {
+            let end = text.find('/').unwrap_or(text.len());
+            let rest = letters.as_str();
+            text[..end].char_indices().map(|x| x.0).chain([end]).any(|at| fits(rest, &text[at..], budget))
+        }
+        Some('?') => text.chars().next().is_some_and(|c| c != '/' && fits(letters.as_str(), &text[c.len_utf8()..], budget)),
+        Some('{') => match pattern.split_once('}') {
+            Some((choices, rest)) => choices[1..].split(',').any(|c| fits(&alloc::format!("{c}{rest}"), text, budget)),
+            None => false,
+        },
+        Some(c) => text.strip_prefix(c).is_some_and(|rest| fits(letters.as_str(), rest, budget)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,5 +238,16 @@ mod tests {
         assert_eq!(data("data:image/svg+xml,%3Csvg/%3E"), Some(("image/svg+xml", b"<svg/>".to_vec())));
         assert_eq!(data("https://x"), None);
         assert_eq!(kind("/a/b.SVG"), "image/svg+xml");
+    }
+
+    #[test]
+    fn patterns_choose_files() {
+        assert!(meant("*", "/home/a/x"));
+        assert!(meant("*.{md,markdown}", "/home/a/Read.MD"));
+        assert!(!meant("*.{md,markdown}", "/home/a/read.mdx"));
+        assert!(meant("**/src/*.r?", "/home/src/a.rs") && meant("**/a.rs", "a.rs"));
+        assert!(!meant("**/src/*.rs", "/home/src/b/a.rs"));
+        assert!(!meant("*.{md", "a.md"));
+        assert!(!meant(&"*a".repeat(40), &"a".repeat(200).replace("aa", "ab")));
     }
 }

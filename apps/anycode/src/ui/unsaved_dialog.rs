@@ -1,5 +1,5 @@
 //! Shared close, quit and workspace-switch confirmation.
-use crate::{app, logic::{commands, debugging}, util::path};
+use crate::{app, logic::{commands, debugging, webviews}, util::path};
 use alloc::vec::Vec;
 use anyos_std::i18n::t;
 use libanyui_client as ui;
@@ -17,7 +17,11 @@ fn modified(only: Option<usize>) -> Vec<(u32, u32)> {
             if !f.modified || only.is_some_and(|one| one != i) {
                 return None;
             }
-            Some((s.editor_view.editor_widget(i)?.id(), f.version))
+            let id = match webviews::identity(&f.path) {
+                Some(page) => page,
+                None => s.editor_view.editor_widget(i)?.id(),
+            };
+            Some((id, f.version))
         })
         .collect()
 }
@@ -44,7 +48,8 @@ pub fn before(only: Option<usize>, done: impl Fn() + Clone + 'static) {
     title.set_text_color(tc.text);
     panel.add(&title);
     let detail = ui::Label::new(match only {
-        Some(i) => path::basename(&app().file_mgr.files[i].path),
+        Some(i) => webviews::title(&app().file_mgr.files[i].path)
+            .unwrap_or_else(|| path::basename(&app().file_mgr.files[i].path)),
         None => t("Unsaved changes will be lost if you discard them."),
     });
     detail.set_position(20, 50);
@@ -99,6 +104,14 @@ pub fn before(only: Option<usize>, done: impl Fn() + Clone + 'static) {
         // Cancelling Save As or encountering a write error keeps the tabs.
         if modified(only).is_empty() {
             done();
+            return;
         }
+        // Extensions save on their own and take a moment.
+        let done = done.clone();
+        webviews::when_saved(move || {
+            if modified(only).is_empty() {
+                done();
+            }
+        });
     });
 }

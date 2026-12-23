@@ -140,6 +140,7 @@ impl CommandPalette {
             (108, "New Project", "File", ""),
             (109, "New Storyboard / Workflow", "File", ""),
             (101, "Open Folder", "File", "Ctrl+O"),
+            (207, "Open With...", "File", ""),
             (102, "Save", "File", "Ctrl+S"),
             (103, "Save All", "File", "Ctrl+Shift+S"),
             (104, "Close Tab", "File", "Ctrl+W"),

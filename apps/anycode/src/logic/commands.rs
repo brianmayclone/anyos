@@ -303,6 +303,9 @@ fn save_project_files() -> bool {
     let mut saved = true;
     for index in 0..s.file_mgr.count() {
         let changed = |f: &super::file_manager::OpenFileData| f.modified && !f.is_untitled;
+        if s.file_mgr.files[index].modified && super::webviews::title(&s.file_mgr.files[index].path).is_some() {
+            save_index(s, index);
+        }
         if changed(&s.file_mgr.files[index]) {
             save_index(s, index);
             saved &= !changed(&s.file_mgr.files[index]);
@@ -2880,8 +2883,8 @@ pub fn save_path(file: &str) -> bool {
 }
 
 fn save_index(s: &mut AppState, index: usize) {
-    if s.file_mgr.files.get(index).is_some_and(|f| super::webviews::title(&f.path).is_some()) {
-        return;
+    if let Some(page) = s.file_mgr.files.get(index).filter(|f| super::webviews::title(&f.path).is_some()) {
+        return super::webviews::save(&page.path);
     }
     if !s.editor_view.is_text_editor(index) {
         s.status

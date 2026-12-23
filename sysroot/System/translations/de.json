@@ -3856,5 +3856,13 @@
   "The Windows key always opens the launcher.": "Die Windows-Taste öffnet den Starter immer.",
   "Search apps": "Programme suchen",
   "No apps found": "Keine Programme gefunden",
-  "Page": "Seite"
+  "Page": "Seite",
+  "Open With": "Öffnen mit",
+  "Extensions restart when all changes are saved": "Erweiterungen starten neu, sobald alles gespeichert ist",
+  "Add Existing Project...": "Vorhandenes Projekt hinzufügen...",
+  "Add New Project...": "Neues Projekt hinzufügen...",
+  "Configure Run Profiles...": "Startprofile einrichten...",
+  "Connected Services...": "Verbundene Dienste...",
+  "Manage Connected Services...": "Verbundene Dienste verwalten...",
+  "Refresh Dependencies": "Abhängigkeiten aktualisieren"
 }

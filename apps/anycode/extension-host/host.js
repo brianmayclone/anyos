@@ -26,6 +26,7 @@ const { Terminals } = require('./terminals.js');
 const { Tests } = require('./tests.js');
 const { Views } = require('./views.js');
 const { WebViews } = require('./webviews.js');
+const { Editors } = require('./editors.js');
 
 const { Providers, readable, range, location, textEdit, workspaceEdit } = languages;
 
@@ -60,6 +61,7 @@ class Host {
     this.terminals = new Terminals(this);
     this.tests = new Tests(this);
     this.webviews = new WebViews(this);
+    this.editors = new Editors(this);
     this.settings = new Settings(path.join(home, 'settings.json'), null);
     this.extensions = [];
     this.serve();
@@ -324,6 +326,7 @@ class Host {
       }
     }
     this.connection.notify('anycode/commands', { commands: list });
+    this.editors.tell();
   }
 
   status(id, item) {
@@ -357,7 +360,10 @@ class Host {
   settingsChanged(names) {
     if (!names.length) return;
     this.views.changed();
-    if (names.some((n) => n.startsWith('workbench'))) this.colors.choose();
+    if (names.some((n) => n.startsWith('workbench'))) {
+      this.colors.choose();
+      this.editors.tell();
+    }
     this.events.settings.fire({
       affectsConfiguration: (section) =>
         names.some((n) => n === section || n.startsWith(section + '.') || section.startsWith(n + '.') || n.startsWith('[')),
@@ -370,7 +376,7 @@ class Host {
       return new TextDocument(this, uri, what.language ?? 'plaintext', 1, what.content ?? '');
     }
     const uri = typeof what === 'string' ? t.Uri.file(what) : what;
-    const known = this.documents.get(uri.toString());
+    const known = this.documents.get(uri.toString()) ?? this.editors.own(uri.toString())?.document;
     if (known) return known;
     let text;
     if (uri.scheme === 'file') {
@@ -403,6 +409,8 @@ class Host {
 
   async save(document) {
     if (document.uri.scheme !== 'file') return false;
+    const held = this.editors.own(document.uri.toString());
+    if (held) return this.editors.write(held);
     return !!(await this.connection.request('anycode/save', { uri: document.uri.toString() }));
   }
 
@@ -430,6 +438,12 @@ class Host {
       return false;
     }
     const { changes } = workspaceEdit(edit);
+    for (const uri of Object.keys(changes)) {
+      const held = this.editors.own(t.Uri.parse(uri).toString());
+      if (!held) continue;
+      if (!this.editors.apply(held, changes[uri])) return false;
+      delete changes[uri];
+    }
     if (!Object.values(changes).some((c) => c.length)) return true;
     // anyCode refuses the edit if the user has typed since.
     const versions = {};
@@ -456,6 +470,7 @@ class Host {
   }
 
   fileEvent(kind, uri) {
+    if (kind === 'changed') this.editors.reread(uri);
     for (const { pattern, emitters, off } of this.watchers) {
       if (!off[kind] && glob.matches(pattern, uri.fsPath)) emitters[kind].fire(uri);
     }
@@ -464,7 +479,7 @@ class Host {
 
   async opened({ textDocument: { uri: name, version, text } }) {
     const uri = t.Uri.parse(name);
-    const document = new TextDocument(this, uri, this.languages.of(uri, text), version, text);
+    const document = this.editors.share(uri.toString(), version, text) ?? new TextDocument(this, uri, this.languages.of(uri, text), version, text);
     this.documents.set(uri.toString(), document);
     this.colors.opened(document);
     this.events.open.fire(document);
@@ -495,8 +510,9 @@ class Host {
     const document = this.document(uri);
     this.documents.delete(document.uri.toString());
     this.colors.closed(document);
-    document.isClosed = true;
     if (this.editor?.document === document) this.focus({});
+    if (this.editors.release(document.uri.toString())) return;
+    document.isClosed = true;
     this.events.close.fire(document);
   }
 
@@ -554,12 +570,14 @@ class Host {
     this.terminals.listen(on);
     this.tests.listen(on);
     this.webviews.listen(on);
+    this.editors.listen(on);
     on('anycode/trusted', () => {
       if (this.trusted) return;
       this.trusted = true;
       this.projectSettings();
       this.events.trust.fire();
       this.debug.tellChoices();
+      this.editors.tell();
       for (const document of this.documents.values()) this.activate(`onLanguage:${document.languageId}`);
       this.activate('*');
       this.wakeForFiles();
@@ -711,6 +729,7 @@ function wakes({ main, activationEvents = [], contributes = {} }) {
   if (!main) return new Set();
   for (const c of [contributes.commands ?? []].flat()) all.add(`onCommand:${c.command}`);
   for (const l of contributes.languages ?? []) if (l.configuration || l.extensions) all.add(`onLanguage:${l.id}`);
+  for (const e of contributes.customEditors ?? []) all.add(`onCustomEditor:${e.viewType}`);
   return all;
 }
 
@@ -770,6 +789,10 @@ const BUILT_IN = {
     const target = typeof uri === 'string' ? t.Uri.parse(uri) : uri;
     if (target.scheme === 'file') return host.show(target, typeof options === 'object' ? options : undefined);
     host.connection.notify('window/showDocument', { uri: target.toString(), external: true });
+  },
+  'vscode.openWith': (host, uri, type) => {
+    const target = typeof uri === 'string' ? t.Uri.parse(uri) : uri;
+    return type === 'default' ? host.show(target) : host.editors.show(target, type);
   },
   'vscode.executeDocumentSymbolProvider': provide('DocumentSymbols', 'provideDocumentSymbols'),
   'vscode.executeDefinitionProvider': provide('Definition', 'provideDefinition'),

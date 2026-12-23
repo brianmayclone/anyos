@@ -90,7 +90,18 @@ thread of their own, so that a slow page never stops the window.
 `ui/web_page.js` gives the page `acquireVsCodeApi`; what it posts travels to
 `webviews.js` in the host, and answers come back as `message` events. Bytes are
 packed as base64. The page knows the colours of the current theme as
-`--vscode-…`. Pages have no access to the network.
+`--vscode-…`, in the `style` attribute of `<html>` as well, where many pages
+look for them. Pages have no access to the network.
+
+An extension can also bring an editor for certain files (`customEditors`). It
+is a page that belongs to a file. "Open With..." in the explorer and in the
+command palette lists the editors that fit; those with the priority `default`
+open on a click, and `workbench.editorAssociations` changes the choice.
+`editors.js` in the host keeps the contents: as a document for text, which it
+shares with the text tab of the same file, or as steps reported by the
+extension for bytes. Undo, redo, saving and the question about unsaved changes
+work as in text tabs. Extensions restart only when nothing in such a page is
+unsaved. Backups after a crash and "Save As" are missing.
 
 Grammars run in `vscode-textmate` and `vscode-oniguruma` (MIT licence). They are
 loaded with the first extension that needs them, checked against a fixed

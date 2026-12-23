@@ -494,6 +494,15 @@ pub fn ended() {
     s.terminals.host_ended();
 }
 
+/// How the extensions call a file. None while they do not run.
+pub fn uri_of(path: &str) -> Option<String> {
+    app().assist.servers.of(Kind::Extensions).map(|host| host.client.uri(path))
+}
+
+pub fn path_of(uri: &str) -> Option<String> {
+    app().assist.servers.of(Kind::Extensions)?.client.native(uri)
+}
+
 /// Messages for the host, which starts soon if it does not run yet.
 pub fn send(messages: Vec<(&'static str, Value)>) {
     if messages.is_empty() {
@@ -552,6 +561,7 @@ pub fn told(method: &str, params: &Value) {
             }
         }
         "anycode/viewRows" => s.views_panel.set_rows(params),
+        "anycode/editors" => super::webviews::told(method, params),
         method if method.starts_with("anycode/page") => super::webviews::told(method, params),
         method if method.starts_with("anycode/test") => super::testing::told(method, params),
         method if method.starts_with("anycode/terminal") => s.terminals.told(method, params),

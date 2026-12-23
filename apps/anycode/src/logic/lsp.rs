@@ -881,7 +881,7 @@ impl Client {
         object(&[("uri", self.uri(path).into())])
     }
 
-    fn uri(&self, path: &str) -> String {
+    pub fn uri(&self, path: &str) -> String {
         let mut out = String::from("file://");
         for b in path.strip_prefix(&self.mount).unwrap_or(path).bytes() {
             if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
@@ -893,7 +893,7 @@ impl Client {
         out
     }
 
-    fn native(&self, uri: &str) -> Option<String> {
+    pub fn native(&self, uri: &str) -> Option<String> {
         let path = uri.strip_prefix("file://")?;
         let mut bytes = Vec::from(self.mount.as_bytes());
         let mut rest = path.as_bytes();

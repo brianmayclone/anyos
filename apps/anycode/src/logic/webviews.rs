@@ -11,7 +11,7 @@ use anyos_std::i18n::t;
 use anyos_std::json::Value;
 use libanyui_client as ui;
 
-use super::{commands, extensions, lsp, page_worker};
+use super::{commands, extensions, lsp, page_files, page_worker};
 use crate::app;
 use crate::ui::web_page::{WebPage, Wish};
 
@@ -28,6 +28,18 @@ struct Entry {
     view: String,
     state: String,
     shown: bool,
+    /// The file that it edits. Empty for other pages.
+    file: String,
+}
+
+/// An editor of an extension for certain files.
+struct Editor {
+    id: String,
+    name: String,
+    by: String,
+    patterns: Vec<String>,
+    /// Files that it opens unless the user wants another.
+    chosen: Vec<String>,
 }
 
 #[derive(Default)]
@@ -39,6 +51,11 @@ pub struct WebViews {
     /// Colours of the theme that an extension brings.
     theme: Vec<(String, String)>,
     light: bool,
+    editors: Vec<Editor>,
+    /// Goes on when all pages are saved.
+    after: Option<Box<dyn Fn()>>,
+    /// The extensions start again when nothing is unsaved.
+    restart: bool,
 }
 
 fn state() -> &'static mut WebViews {
@@ -85,6 +102,21 @@ fn log(line: &str) {
 }
 
 pub fn told(method: &str, params: &Value) {
+    if method == "anycode/editors" {
+        let words = |v: &Value| v.as_array().map_or(Vec::new(), |a| a.iter().map(|x| String::from(text(x))).collect());
+        state().editors = params["editors"].as_array().map_or(Vec::new(), |a| {
+            a.iter()
+                .map(|e| Editor {
+                    id: text(&e["id"]).into(),
+                    name: text(&e["name"]).into(),
+                    by: text(&e["by"]).into(),
+                    patterns: words(&e["patterns"]),
+                    chosen: words(&e["chosen"]),
+                })
+                .collect()
+        });
+        return;
+    }
     let id = text(&params["id"]);
     let Some(number) = number(id) else { return };
     if method == "anycode/pageOpen" {
@@ -106,6 +138,26 @@ pub fn told(method: &str, params: &Value) {
                 s.file_mgr.files[tab].path = tab_path(id, text(&params["title"]));
                 s.editor_view.update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
                 commands::update_status();
+            }
+        }
+        "anycode/pageDirty" => {
+            if let Some(tab) = tab_of(id) {
+                let s = app();
+                let file = &mut s.file_mgr.files[tab];
+                file.modified = params["dirty"].as_bool() == Some(true);
+                file.version = file.version.wrapping_add(1);
+                s.editor_view.update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
+                clean();
+            }
+        }
+        "anycode/pageSaved" => {
+            if params["done"].as_bool() != Some(true) {
+                state().after = None;
+                app().status.set_analysis_status("Unable to save file");
+            } else if !unsaved() {
+                if let Some(go_on) = state().after.take() {
+                    go_on();
+                }
             }
         }
         "anycode/pageReveal" => match tab_of(id) {
@@ -138,10 +190,12 @@ fn open(id: &str, number: u32, params: &Value) {
     if state().all.len() >= MOST || by_number(number).is_some() {
         return tell("anycode/pageClosed", id, &[]);
     }
-    let page = WebPage::new(id, number);
+    let mut page = WebPage::new(id, number);
     let view = String::from(text(&params["view"]));
+    let file = extensions::path_of(text(&params["file"])).unwrap_or_default();
+    page.edits = !file.is_empty();
     let holder = page.holder.clone();
-    state().all.push(Entry { number, page, view: view.clone(), state: String::new(), shown: true });
+    state().all.push(Entry { number, page, view: view.clone(), state: String::new(), shown: true, file });
     if view.is_empty() {
         s.welcome.hide();
         let before = s.file_mgr.active;
@@ -174,7 +228,104 @@ pub fn tab_closed(path: &str) {
         if state().all.iter().any(|e| e.page.id == id) {
             forget(id);
             tell("anycode/pageClosed", id, &[]);
+            clean();
         }
+    }
+}
+
+// ── Editors of extensions ──
+
+/// Changes in a page would be lost with the extension. True if it has to wait.
+pub fn hold_restart() -> bool {
+    let wait = unsaved();
+    state().restart = wait;
+    if wait {
+        app().status.set_analysis_status(t("Extensions restart when all changes are saved"));
+    }
+    wait
+}
+
+fn clean() {
+    if state().restart && !unsaved() {
+        super::assist::restart_extensions();
+    }
+}
+
+fn unsaved() -> bool {
+    app().file_mgr.files.iter().any(|f| f.modified && of_tab(&f.path).is_some())
+}
+
+/// The number that tells a page from others.
+pub fn identity(path: &str) -> Option<u32> {
+    number(of_tab(path)?)
+}
+
+/// The extension saves on its own and tells when it is done.
+pub fn save(path: &str) {
+    if let Some(id) = of_tab(path) {
+        if state().all.iter().any(|e| e.page.id == id && !e.file.is_empty()) {
+            tell("anycode/pageSave", id, &[]);
+        }
+    }
+}
+
+/// Calls `go_on` once the pages are saved. False if none is being saved.
+pub fn when_saved(go_on: impl Fn() + 'static) -> bool {
+    let waits = unsaved();
+    if waits {
+        state().after = Some(Box::new(go_on));
+    }
+    waits
+}
+
+fn edit(path: &str, editor: &str) {
+    if let Some(uri) = extensions::uri_of(path) {
+        extensions::send(alloc::vec![(
+            "anycode/editorOpen",
+            lsp::object(&[("uri", uri.as_str().into()), ("editor", editor.into())]),
+        )]);
+    }
+}
+
+/// Opens a file the way the user chose it, as text or in another editor.
+pub fn open_file(path: &str) {
+    let chosen = state().editors.iter().find(|e| e.chosen.iter().any(|p| page_files::meant(p, path)));
+    match chosen.filter(|_| extensions::uri_of(path).is_some()) {
+        Some(editor) => edit(path, &editor.id),
+        None => commands::open_file(path),
+    }
+}
+
+/// Asks which editor a file is opened with.
+pub fn choose_editor(path: &str) {
+    let fitting = |e: &&Editor| e.patterns.iter().any(|p| page_files::meant(p, path));
+    let editors: Vec<&Editor> = match extensions::uri_of(path) {
+        Some(_) => state().editors.iter().filter(fitting).collect(),
+        None => Vec::new(),
+    };
+    let row = |label: &str, detail: &str| crate::ui::pick_dialog::Row { label: label.into(), detail: detail.into(), picked: false };
+    let mut rows = alloc::vec![row(t("Text Editor"), "")];
+    rows.extend(editors.iter().map(|e| row(&e.name, if e.by == e.name { "" } else { &e.by })));
+    let ids: Vec<String> = editors.iter().map(|e| e.id.clone()).collect();
+    let path = String::from(path);
+    crate::ui::pick_dialog::show(t("Open With"), rows, false, move |picked| {
+        match picked.as_deref() {
+            Some([0]) => {
+                commands::open_file(&path);
+                commands::update_status();
+            }
+            Some([n, ..]) => edit(&path, &ids[n - 1]),
+            _ => {}
+        }
+    });
+}
+
+/// The file of the tab in front, also when an extension shows it.
+pub fn current_file() -> Option<String> {
+    let file = app().file_mgr.active_file()?;
+    match of_tab(&file.path) {
+        Some(id) => state().all.iter().find(|e| e.page.id == id).map(|e| e.file.clone()).filter(|f| !f.is_empty()),
+        None => (!file.is_untitled).then(|| file.path.clone()),
     }
 }
 
@@ -187,6 +338,8 @@ pub fn look_at(view: &str) {
 
 /// The extensions have ended, and with them whoever fills the pages.
 pub fn ended() {
+    state().editors.clear();
+    state().after = None;
     while let Some(entry) = state().all.last() {
         let id = entry.page.id.clone();
         let tab = tab_of(&id);
@@ -473,6 +626,7 @@ pub fn turn() {
             match wish {
                 Wish::Link(address) => tell("anycode/pageLink", &id, &[("address", address.as_str().into())]),
                 Wish::Log(line) => log(&line),
+                Wish::Undo { redo } => tell("anycode/pageUndo", &id, &[("redo", redo.into())]),
             }
         }
     }

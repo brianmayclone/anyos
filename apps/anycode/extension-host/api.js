@@ -251,11 +251,16 @@ function create(host, extension) {
         const tabs = [...host.documents.values()].map((d) => ({
           label: path.basename(d.fileName), input: new t.TabInputText(d.uri), isActive: d === host.editor?.document, isDirty: d.isDirty,
         }));
+        tabs.push(...host.editors.tabs());
         return { isActive: true, viewColumn: 1, tabs, activeTab: tabs.find((x) => x.isActive) };
       },
       onDidChangeTabs: events.tabs.event,
       onDidChangeTabGroups: new t.EventEmitter().event,
-      close: async () => false,
+      close: async (tabs) => {
+        const pages = [tabs].flat().filter((tab) => tab.page);
+        for (const { page } of pages) page.close();
+        return pages.length > 0;
+      },
     }),
     onDidChangeActiveTextEditor: events.editor.event,
     onDidChangeVisibleTextEditors: events.visible.event,
@@ -284,6 +289,7 @@ function create(host, extension) {
     createTreeView: (name, options) => host.views.register(extension, name, options.treeDataProvider).api(),
     registerWebviewViewProvider: (name, provider) => host.webviews.provide(extension, name, provider),
     createWebviewPanel: (type, title, place, options) => host.webviews.panel(extension, type, title, place, options),
+    registerCustomEditorProvider: (type, provider, options) => host.editors.register(extension, type, provider, options),
     // Pages are not opened again after a restart.
     registerWebviewPanelSerializer: () => new t.Disposable(),
   });
@@ -300,7 +306,7 @@ function create(host, extension) {
     },
     workspaceFile: undefined,
     get textDocuments() {
-      return [...host.documents.values()];
+      return [...host.documents.values(), ...host.editors.documents()];
     },
     notebookDocuments: [],
     get isTrusted() {

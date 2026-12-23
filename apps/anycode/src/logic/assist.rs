@@ -94,6 +94,9 @@ pub fn attend(index: usize) -> bool {
 
 /// Extensions were installed or removed, or the user wants a new start.
 pub fn restart_extensions() {
+    if super::webviews::hold_restart() {
+        return;
+    }
     let s = app();
     s.assist.servers.end(Kind::Extensions);
     forget(Kind::Extensions);

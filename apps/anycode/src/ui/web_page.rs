@@ -37,6 +37,8 @@ const LARGEST_GRAPHIC: u32 = 2048;
 pub enum Wish {
     Link(String),
     Log(String),
+    /// Steps of an editor are known to the extension.
+    Undo { redo: bool },
 }
 
 enum Input {
@@ -51,6 +53,8 @@ enum Input {
 pub struct WebPage {
     pub id: String,
     pub holder: ui::View,
+    /// It edits a file.
+    pub edits: bool,
     view: WebView,
     worker: Worker,
     /// A script has the document right now.
@@ -62,8 +66,6 @@ pub struct WebPage {
     messages: VecDeque<String>,
     inputs: VecDeque<Input>,
     font_ids: Vec<u32>,
-    /// New colours, not yet applied.
-    base: Option<String>,
     links: Vec<(usize, String)>,
     pictures: Vec<String>,
     drawings: Vec<(usize, u64)>,
@@ -84,9 +86,13 @@ fn hash(text: &str) -> u64 {
 
 /// Text for a script, quoted.
 /// What a page gets from us: the colours and plain controls.
-fn base_style(colors: &[(String, String)]) -> String {
-    let list: String = colors.iter().map(|(name, value)| format!("{name}:{value};")).collect();
-    format!(":root{{{list}}}{CONTROLS}")
+fn declarations(colors: &[(String, String)]) -> String {
+    colors.iter().map(|(name, value)| format!("{name}:{value};")).collect()
+}
+
+/// The letter in the layout of the user.
+fn letter(key: &ui::KeyEvent) -> char {
+    char::from_u32(key.char_code).unwrap_or_default().to_ascii_uppercase()
 }
 
 fn quoted(text: &str) -> String {
@@ -214,7 +220,7 @@ impl WebPage {
             messages: VecDeque::new(),
             inputs: VecDeque::new(),
             font_ids: Vec::new(),
-            base: None,
+            edits: false,
             links: Vec::new(),
             pictures: Vec::new(),
             drawings: Vec::new(),
@@ -260,8 +266,8 @@ impl WebPage {
         let light = ui::theme::is_light();
         libwebview::set_preferred_color_scheme(!light);
         self.view.set_url(&address);
-        self.base = None;
-        self.view.add_stylesheet(&base_style(colors));
+        let colors = declarations(colors);
+        self.view.add_stylesheet(&format!(":root{{{colors}}}{CONTROLS}"));
         self.view.set_html_dom_only(html);
         let runtime = self.view.js_runtime();
         runtime.own_document_realm();
@@ -272,8 +278,8 @@ impl WebPage {
         let theme = if light { "vscode-light" } else { "vscode-dark" };
         let state = if state.is_empty() { "null" } else { state };
         let page = format!(
-            "{{address:{},theme:{},state:JSON.parse({})}}",
-            quoted(&address), quoted(theme), quoted(state)
+            "{{address:{},theme:{},colors:{},state:JSON.parse({})}}",
+            quoted(&address), quoted(theme), quoted(&colors), quoted(state)
         );
         self.scripts.push_back((None, PRELUDE.replacen("(PAGE)", &format!("({page})"), 1)));
         if scripts {
@@ -295,9 +301,8 @@ impl WebPage {
         }
         let light = ui::theme::is_light();
         libwebview::set_preferred_color_scheme(!light);
-        self.base = Some(base_style(colors));
         let theme = if light { "vscode-light" } else { "vscode-dark" };
-        self.scripts.push_back((None, format!("__anycodeDress({})", quoted(theme))));
+        self.scripts.push_back((None, format!("__anycodeDress({},{})", quoted(theme), quoted(&declarations(colors)))));
     }
 
     /// A message of the extension, as JSON.
@@ -578,7 +583,7 @@ impl WebPage {
             (ui::EVENT_MOUSE_UP, Some(at)) => Input::Pointer { at, down: Some(false), control },
             (ui::EVENT_KEY | ui::EVENT_KEY_UP, _) => {
                 let key = ui::get_key_info();
-                let letter = char::from_u32(key.keycode).unwrap_or_default().to_ascii_uppercase();
+                let letter = letter(&key);
                 if event == ui::EVENT_KEY && key.ctrl() && !key.shift() && matches!(letter, 'A' | 'C') {
                     if letter == 'A' {
                         self.view.select_all();
@@ -586,6 +591,9 @@ impl WebPage {
                     } else if let Some(text) = self.view.selected_text().filter(|t| !t.is_empty()) {
                         ui::clipboard_set(&text);
                     }
+                    return;
+                }
+                if event == ui::EVENT_KEY && self.undo_key() {
                     return;
                 }
                 Input::Key(key, event == ui::EVENT_KEY)
@@ -597,7 +605,34 @@ impl WebPage {
         self.take(input);
     }
 
+    /// Takes the keys for undo and redo in pages that edit a file.
+    fn undo_key(&mut self) -> bool {
+        let key = ui::get_key_info();
+        let letter = letter(&key);
+        let ours = self.edits && key.ctrl() && matches!(letter, 'Z' | 'Y');
+        if ours {
+            self.wishes.push(Wish::Undo { redo: letter == 'Y' || key.shift() });
+            crate::logic::webviews::hurry();
+        }
+        ours
+    }
+
+    /// Fields with text have steps of their own, buttons and boxes do not.
+    fn takes_text(&self, control: u32) -> bool {
+        let Some(node) = self.view.node_id_for_control(control) else { return true };
+        self.view.dom().is_none_or(|dom| match dom.tag(node) {
+            Some(Tag::Button | Tag::Select) => false,
+            Some(Tag::Input) => {
+                !matches!(dom.attr(node, "type").unwrap_or(""), "button" | "submit" | "reset" | "checkbox" | "radio" | "range")
+            }
+            _ => true,
+        })
+    }
+
     fn form_event(&mut self, control: u32, event: u32) {
+        if event == ui::EVENT_KEY && !self.takes_text(control) && self.undo_key() {
+            return;
+        }
         let input = match event {
             ui::EVENT_FOCUS => ControlInput::Focus,
             ui::EVENT_BLUR => ControlInput::Blur,
@@ -730,14 +765,6 @@ impl WebPage {
             }
             if visible {
                 self.fit(false);
-            }
-            if let Some(base) = self.base.take() {
-                self.view.clear_stylesheets();
-                self.view.add_stylesheet(&base);
-                self.links.clear();
-                self.load_styles();
-                self.view.relayout();
-                self.look = true;
             }
             if core::mem::take(&mut self.look) {
                 self.load_styles();

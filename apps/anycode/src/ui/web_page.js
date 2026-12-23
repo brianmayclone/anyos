@@ -61,7 +61,11 @@
       window.dispatchEvent(new MessageEvent('message', { data: unpack(parse(text)), origin: page.address.slice(0, -1) }));
     }
   });
-  function dress(theme) {
+  function dress(theme, colors) {
+    // Pages also read the colours from this attribute.
+    var root = document.documentElement;
+    var own = (root.getAttribute('style') || '').replace(/--(vscode|anycode)-[^:;]*:[^;]*;?/g, '');
+    root.setAttribute('style', colors + own);
     var body = document.body;
     if (!body) return;
     body.classList.remove('vscode-light', 'vscode-dark');
@@ -70,5 +74,5 @@
     body.setAttribute('data-vscode-theme-name', theme === 'vscode-dark' ? 'Dark' : 'Light');
   }
   Object.defineProperty(window, '__anycodeDress', { value: dress });
-  dress(page.theme);
+  dress(page.theme, page.colors);
 })(PAGE);

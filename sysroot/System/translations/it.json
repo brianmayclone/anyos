@@ -1850,5 +1850,14 @@
   "The Windows key always opens the launcher.": "Il tasto Windows apre sempre il launcher.",
   "Search apps": "Cerca app",
   "No apps found": "Nessuna app trovata",
-  "Page": "Pagina"
+  "Page": "Pagina",
+  "Open With": "Apri con",
+  "Text Editor": "Editor di testo",
+  "Extensions restart when all changes are saved": "Le estensioni si riavviano quando tutto è salvato",
+  "Add Existing Project...": "Aggiungi progetto esistente...",
+  "Add New Project...": "Aggiungi nuovo progetto...",
+  "Configure Run Profiles...": "Configura profili di avvio...",
+  "Connected Services...": "Servizi connessi...",
+  "Manage Connected Services...": "Gestisci servizi connessi...",
+  "Refresh Dependencies": "Aggiorna dipendenze"
 }

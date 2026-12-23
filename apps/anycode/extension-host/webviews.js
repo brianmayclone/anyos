@@ -159,7 +159,12 @@ class WebViews {
     return this.host.execute(name, ...(link[2] ? [JSON.parse(decodeURIComponent(link[2]))].flat() : []));
   }
 
-  panel(extension, type, title, place, options = {}) {
+  panel(...what) {
+    return this.make(...what).api;
+  }
+
+  /** `about`: what anyCode has to know besides. */
+  make(extension, type, title, place, options = {}, about = {}) {
     const page = new Page(this, extension, 'panel', type, options);
     const where = typeof place === 'object' && place ? place : { viewColumn: place };
     let column = where.viewColumn > 0 ? where.viewColumn : 1;
@@ -203,8 +208,8 @@ class WebViews {
     page.changed.event(() => states.fire({ webviewPanel: api }));
     page.visible = true;
     page.active = !where.preserveFocus;
-    page.tell('Open', { title: label, focus: !where.preserveFocus });
-    return api;
+    page.tell('Open', { title: label, focus: !where.preserveFocus, ...about });
+    return { page, api };
   }
 
   provide(extension, name, provider) {
