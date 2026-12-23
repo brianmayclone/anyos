@@ -8,7 +8,8 @@
 //! - TLS_AES_128_GCM_SHA256 (0x1301)
 //! - TLS_AES_256_GCM_SHA384 (0x1302)
 //! - TLS_CHACHA20_POLY1305_SHA256 (0x1303)
-//! - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 (0xC02F) -- TLS 1.2
+//! - TLS 1.2: ECDHE with RSA or ECDSA and AES-128-GCM, AES-256-GCM or
+//!   ChaCha20-Poly1305
 //!
 //! Key exchange: X25519 (primary), ECDHE-P256 (fallback)
 
@@ -358,6 +359,38 @@ mod tests {
         assert_tls_roundtrip(config);
     }
 
+    #[test]
+    fn tls12_roundtrip_with_every_suite_and_group() {
+        use rustls::crypto::aws_lc_rs::{cipher_suite as suites, kx_group};
+        let _guard = TEST_LOCK.lock().unwrap();
+        install_test_transport();
+        for group in [kx_group::X25519, kx_group::SECP256R1] {
+            for (suite, rsa) in [
+                (suites::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, false),
+                (suites::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, false),
+                (suites::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, false),
+                (suites::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, true),
+                (suites::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, true),
+                (suites::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256, true),
+            ] {
+                let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+                provider.kx_groups = vec![group];
+                provider.cipher_suites = vec![suite];
+                let algorithm = if rsa { &rcgen::PKCS_RSA_SHA256 } else { &rcgen::PKCS_ECDSA_P256_SHA256 };
+                let key = rcgen::KeyPair::generate_for(algorithm).unwrap();
+                let cert = rcgen::CertificateParams::new(vec!["localhost".into()]).unwrap().self_signed(&key).unwrap();
+                let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
+                let config = ServerConfig::builder_with_provider(std::sync::Arc::new(provider))
+                    .with_protocol_versions(&[&rustls::version::TLS12])
+                    .unwrap()
+                    .with_no_client_auth()
+                    .with_single_cert(vec![cert.der().clone()], key)
+                    .unwrap();
+                assert_tls_roundtrip(config);
+            }
+        }
+    }
+
     fn assert_tls_roundtrip(server_cfg: ServerConfig) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -489,21 +522,29 @@ mod tests {
 
     #[test]
     #[ignore]
-    fn tls_connects_to_google() {
+    fn public_servers_answer() {
         let _guard = TEST_LOCK.lock().unwrap();
         install_test_transport();
-
-        let tcp = TcpStream::connect(("www.google.de", 443)).unwrap();
-        tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-        tcp.set_write_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        let fd = register_stream(tcp);
-
-        let handle = connect(fd, "www.google.de");
-        assert!(handle > 0, "connect failed with {}", handle);
-
-        close(handle as u32);
-        unregister_stream(fd);
+        // LIBTLS_HOSTS names other servers, separated by commas.
+        let hosts = std::env::var("LIBTLS_HOSTS").unwrap_or("www.google.de".into());
+        for host in hosts.split(',') {
+            let tcp = TcpStream::connect((host, 443)).unwrap();
+            tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            tcp.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
+            let fd = register_stream(tcp);
+            let handle = connect(fd, host);
+            assert!(handle > 0, "{host}: connect failed with {handle}");
+            let request = alloc::format!("HEAD / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+            assert_eq!(send(handle as u32, request.as_bytes()), request.len() as i32);
+            let mut buf = [0u8; 512];
+            let n = recv(handle as u32, &mut buf);
+            assert!(n > 12, "{host}: recv returned {n}");
+            assert!(buf.starts_with(b"HTTP/1.1 "), "{host}");
+            let suite = with_conn(handle as u32, |conn| conn.negotiated()).unwrap();
+            std::println!("{host}: {suite} {}", core::str::from_utf8(&buf[9..12]).unwrap());
+            close(handle as u32);
+            unregister_stream(fd);
+        }
     }
 }
 

@@ -59,7 +59,18 @@ impl TlsConnection {
         send_plaintext_record(fd, ContentType::Handshake as u8, &client_hello)?;
 
         // Receive ServerHello
-        let server_hello = recv_plaintext_record(fd)?;
+        let (content_type, mut server_hello) = recv_record(fd)?;
+        if content_type == ContentType::Alert as u8 {
+            return Err(TlsError::AlertReceived);
+        }
+        // A long ServerHello may continue in the next record.
+        while tls12::message_length(&server_hello).is_none_or(|length| server_hello.len() < length) {
+            let (content_type, more) = recv_record(fd)?;
+            if content_type != ContentType::Handshake as u8 || more.is_empty() {
+                return Err(TlsError::UnexpectedMessage);
+            }
+            server_hello.extend_from_slice(&more);
+        }
         if server_hello.is_empty() || server_hello[0] != 0x02 {
             return Err(TlsError::UnexpectedMessage);
         }
@@ -95,15 +106,7 @@ impl TlsConnection {
                 // Parse cipher suite from ServerHello
                 let cipher_suite = parse_cipher_suite(&server_hello)?;
 
-                let hs = tls12::continue_tls12_handshake(
-                    fd,
-                    &client_hello,
-                    &server_hello,
-                    cipher_suite,
-                    transport_send,
-                    transport_recv,
-                    transport_random,
-                )?;
+                let hs = tls12::continue_handshake(fd, &shares, &client_hello, server_hello, cipher_suite)?;
 
                 Ok(Self {
                     fd,
@@ -111,14 +114,14 @@ impl TlsConnection {
                     peer_chain: hs.peer_chain,
                     state: ConnState::Application,
                     version: NegotiatedVersion::Tls12,
-                    cipher_suite: hs.cipher_suite,
+                    cipher_suite,
                     error: TlsError::None,
-                    client_key: hs.client_write_key,
-                    client_iv: hs.client_write_iv,
-                    server_key: hs.server_write_key,
-                    server_iv: hs.server_write_iv,
-                    send_seq: 0,
-                    recv_seq: 0,
+                    client_key: hs.client_key,
+                    client_iv: hs.client_iv,
+                    server_key: hs.server_key,
+                    server_iv: hs.server_iv,
+                    send_seq: hs.next_seq,
+                    recv_seq: hs.next_seq,
                     plaintext_buf: Vec::new(),
                     plaintext_pos: 0,
                 })
@@ -151,11 +154,12 @@ impl TlsConnection {
                     chunk,
                     ContentType::ApplicationData as u8,
                 ),
-                NegotiatedVersion::Tls12 => encrypt_tls12_app_record(
+                NegotiatedVersion::Tls12 => tls12::protect(
                     self.cipher_suite,
                     &self.client_key,
                     &self.client_iv,
                     self.send_seq,
+                    ContentType::ApplicationData as u8,
                     chunk,
                 ),
             };
@@ -293,15 +297,15 @@ impl TlsConnection {
                     let _ = transport_send(self.fd, &record);
                 }
                 NegotiatedVersion::Tls12 => {
-                    // Send unencrypted close_notify for simplicity
-                    let header = RecordHeader {
-                        content_type: ContentType::Alert as u8,
-                        version: ProtocolVersion::TLS12,
-                        length: 2,
-                    };
-                    let hdr = header.to_bytes();
-                    let _ = transport_send(self.fd, &hdr);
-                    let _ = transport_send(self.fd, &alert);
+                    let record = tls12::protect(
+                        self.cipher_suite,
+                        &self.client_key,
+                        &self.client_iv,
+                        self.send_seq,
+                        ContentType::Alert as u8,
+                        &alert,
+                    );
+                    let _ = transport_send(self.fd, &record);
                 }
             }
         }
@@ -375,7 +379,7 @@ fn parse_cipher_suite(server_hello: &[u8]) -> Result<CipherSuite, TlsError> {
 /// than requested when the send buffer is under pressure (many concurrent
 /// connections). Without this, the server would receive a truncated TLS
 /// record and either hang or send a fatal alert.
-fn send_all(fd: u32, data: &[u8]) -> Result<(), TlsError> {
+pub(crate) fn send_all(fd: u32, data: &[u8]) -> Result<(), TlsError> {
     let mut offset = 0;
     while offset < data.len() {
         let n = transport_send(fd, &data[offset..]);
@@ -404,13 +408,17 @@ fn send_plaintext_record(fd: u32, content_type: u8, data: &[u8]) -> Result<(), T
     Ok(())
 }
 
-fn recv_plaintext_record(fd: u32) -> Result<Vec<u8>, TlsError> {
+/// The next record as it came: content type and body.
+pub(crate) fn recv_record(fd: u32) -> Result<(u8, Vec<u8>), TlsError> {
     let mut hdr = [0u8; RECORD_HEADER_SIZE];
     recv_exact_raw(fd, &mut hdr)?;
     let header = RecordHeader::parse(&hdr);
+    if header.length as usize > MAX_RECORD_PAYLOAD + 2048 {
+        return Err(TlsError::RecordOverflow);
+    }
     let mut body = alloc::vec![0u8; header.length as usize];
     recv_exact_raw(fd, &mut body)?;
-    Ok(body)
+    Ok((header.content_type, body))
 }
 
 fn recv_exact_raw(fd: u32, buf: &mut [u8]) -> Result<(), TlsError> {
@@ -810,83 +818,18 @@ fn decrypt_tls12_record(
     content_type: u8,
     record_body: &[u8],
 ) -> Result<Vec<u8>, TlsError> {
-    // TLS 1.2 GCM: explicit_nonce(8) + ciphertext + tag(16)
-    if record_body.len() < 8 + 16 {
-        return Err(TlsError::DecryptionFailed);
+    let data = tls12::unprotect(suite, key, iv, seq, content_type, record_body)?;
+    if content_type == ContentType::ApplicationData as u8 {
+        Ok(data)
+    } else if content_type == ContentType::Alert as u8 {
+        Err(if data.last() == Some(&0) { TlsError::ConnectionClosed } else { TlsError::AlertReceived })
+    } else {
+        // Requests to renegotiate are ignored (RFC 5246 section 7.4.1.1).
+        Ok(Vec::new())
     }
-    let explicit_nonce = &record_body[..8];
-    let ct_and_tag = &record_body[8..];
-    let tag_start = ct_and_tag.len() - 16;
-    let mut data = ct_and_tag[..tag_start].to_vec();
-    let mut tag = [0u8; 16];
-    tag.copy_from_slice(&ct_and_tag[tag_start..]);
-
-    let mut nonce = [0u8; 12];
-    nonce[..4].copy_from_slice(&iv[..iv.len().min(4)]);
-    nonce[4..12].copy_from_slice(explicit_nonce);
-
-    let pt_len = data.len() as u16;
-    let mut aad = [0u8; 13];
-    aad[..8].copy_from_slice(&seq.to_be_bytes());
-    aad[8] = content_type;
-    aad[9] = 0x03;
-    aad[10] = 0x03;
-    aad[11] = (pt_len >> 8) as u8;
-    aad[12] = pt_len as u8;
-
-    let ok = aead_decrypt(suite, key, &nonce, &aad, &mut data, &tag)?;
-    if !ok {
-        return Err(TlsError::DecryptionFailed);
-    }
-    if content_type == ContentType::Alert as u8 {
-        return Err(if data.as_slice() == [1, 0] {
-            TlsError::ConnectionClosed
-        } else {
-            TlsError::AlertReceived
-        });
-    }
-    Ok(data)
 }
 
-fn encrypt_tls12_app_record(
-    suite: CipherSuite,
-    key: &[u8],
-    iv: &[u8],
-    seq: u64,
-    plaintext: &[u8],
-) -> Vec<u8> {
-    let explicit_nonce = seq.to_be_bytes();
-    let mut nonce = [0u8; 12];
-    nonce[..4].copy_from_slice(&iv[..iv.len().min(4)]);
-    nonce[4..12].copy_from_slice(&explicit_nonce);
-
-    let pt_len = plaintext.len() as u16;
-    let mut aad = [0u8; 13];
-    aad[..8].copy_from_slice(&seq.to_be_bytes());
-    aad[8] = ContentType::ApplicationData as u8;
-    aad[9] = 0x03;
-    aad[10] = 0x03;
-    aad[11] = (pt_len >> 8) as u8;
-    aad[12] = pt_len as u8;
-
-    let mut data = plaintext.to_vec();
-    let mut tag = [0u8; 16];
-    aead_encrypt(suite, key, &nonce, &aad, &mut data, &mut tag);
-
-    let record_len = 8 + data.len() + 16;
-    let mut record = Vec::with_capacity(5 + record_len);
-    record.push(ContentType::ApplicationData as u8);
-    record.push(0x03);
-    record.push(0x03);
-    record.push((record_len >> 8) as u8);
-    record.push(record_len as u8);
-    record.extend_from_slice(&explicit_nonce);
-    record.extend_from_slice(&data);
-    record.extend_from_slice(&tag);
-    record
-}
-
-fn aead_decrypt(
+pub(crate) fn aead_decrypt(
     suite: CipherSuite,
     key: &[u8],
     nonce: &[u8; 12],
@@ -895,7 +838,9 @@ fn aead_decrypt(
     tag: &[u8; 16],
 ) -> Result<bool, TlsError> {
     Ok(match suite {
-        CipherSuite::Chacha20Poly1305Sha256 | CipherSuite::EcdheRsaChacha20Poly1305Sha256 => {
+        CipherSuite::Chacha20Poly1305Sha256
+        | CipherSuite::EcdheRsaChacha20Poly1305Sha256
+        | CipherSuite::EcdheEcdsaChacha20Poly1305Sha256 => {
             let mut k = [0u8; 32];
             k.copy_from_slice(key);
             chacha20poly1305::decrypt(&k, nonce, aad, data, tag)
@@ -907,16 +852,17 @@ fn aead_decrypt(
             k.copy_from_slice(key);
             gcm::AesGcm::new_128(&k).decrypt(nonce, aad, data, tag)
         }
-        CipherSuite::Aes256GcmSha384 => {
+        CipherSuite::Aes256GcmSha384
+        | CipherSuite::EcdheRsaAes256GcmSha384
+        | CipherSuite::EcdheEcdsaAes256GcmSha384 => {
             let mut k = [0u8; 32];
             k.copy_from_slice(key);
             gcm::AesGcm::new_256(&k).decrypt(nonce, aad, data, tag)
         }
-        _ => return Err(TlsError::NoCipherSuite),
     })
 }
 
-fn aead_encrypt(
+pub(crate) fn aead_encrypt(
     suite: CipherSuite,
     key: &[u8],
     nonce: &[u8; 12],
@@ -925,7 +871,9 @@ fn aead_encrypt(
     tag: &mut [u8; 16],
 ) {
     match suite {
-        CipherSuite::Chacha20Poly1305Sha256 | CipherSuite::EcdheRsaChacha20Poly1305Sha256 => {
+        CipherSuite::Chacha20Poly1305Sha256
+        | CipherSuite::EcdheRsaChacha20Poly1305Sha256
+        | CipherSuite::EcdheEcdsaChacha20Poly1305Sha256 => {
             let mut k = [0u8; 32];
             k.copy_from_slice(key);
             chacha20poly1305::encrypt(&k, nonce, aad, data, tag);
@@ -937,11 +885,12 @@ fn aead_encrypt(
             k.copy_from_slice(key);
             gcm::AesGcm::new_128(&k).encrypt(nonce, aad, data, tag);
         }
-        CipherSuite::Aes256GcmSha384 => {
+        CipherSuite::Aes256GcmSha384
+        | CipherSuite::EcdheRsaAes256GcmSha384
+        | CipherSuite::EcdheEcdsaAes256GcmSha384 => {
             let mut k = [0u8; 32];
             k.copy_from_slice(key);
             gcm::AesGcm::new_256(&k).encrypt(nonce, aad, data, tag);
         }
-        _ => {}
     }
 }

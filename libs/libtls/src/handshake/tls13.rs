@@ -74,6 +74,17 @@ impl ClientShares {
         )
     }
 
+    /// Our public key for a group the server chose.
+    pub(crate) fn public(&self, group: u16) -> Result<Vec<u8>, TlsError> {
+        if group == NamedGroup::X25519 as u16 {
+            Ok(x25519::x25519_base(&self.x25519).to_vec())
+        } else if group == NamedGroup::Secp256r1 as u16 {
+            Ok(self.p256.public_key().to_sec1_point(false).as_bytes().to_vec())
+        } else {
+            Err(TlsError::KeyExchangeFailed)
+        }
+    }
+
     pub(crate) fn agree(&self, group: u16, data: &[u8]) -> Result<[u8; 32], TlsError> {
         if group == NamedGroup::X25519 as u16 {
             let peer = data.try_into().map_err(|_| TlsError::KeyExchangeFailed)?;

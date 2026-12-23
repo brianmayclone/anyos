@@ -11,7 +11,7 @@ host = []
 p256 = { version = "0.14", default-features = false, features = ["ecdh"] }
 
 [dev-dependencies]
-rcgen = "0.13"
+rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs", "pem"] }
 rustls = "0.23"
 
 [profile.dev]

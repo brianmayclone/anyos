@@ -16,6 +16,12 @@ pub enum CipherSuite {
     EcdheEcdsaAes128GcmSha256 = 0xC02B,
     /// TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256 (TLS 1.2)
     EcdheRsaChacha20Poly1305Sha256 = 0xCCA8,
+    /// TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 (TLS 1.2)
+    EcdheEcdsaChacha20Poly1305Sha256 = 0xCCA9,
+    /// TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 (TLS 1.2)
+    EcdheRsaAes256GcmSha384 = 0xC030,
+    /// TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 (TLS 1.2)
+    EcdheEcdsaAes256GcmSha384 = 0xC02C,
 }
 
 impl CipherSuite {
@@ -28,9 +34,12 @@ impl CipherSuite {
 
     /// Ordered list of TLS 1.2 cipher suites we support (preferred first).
     pub const TLS12_SUITES: &'static [CipherSuite] = &[
+        CipherSuite::EcdheEcdsaChacha20Poly1305Sha256,
         CipherSuite::EcdheRsaChacha20Poly1305Sha256,
-        CipherSuite::EcdheRsaAes128GcmSha256,
         CipherSuite::EcdheEcdsaAes128GcmSha256,
+        CipherSuite::EcdheRsaAes128GcmSha256,
+        CipherSuite::EcdheEcdsaAes256GcmSha384,
+        CipherSuite::EcdheRsaAes256GcmSha384,
     ];
 
     /// AEAD key size in bytes.
@@ -39,8 +48,7 @@ impl CipherSuite {
             CipherSuite::Aes128GcmSha256
             | CipherSuite::EcdheRsaAes128GcmSha256
             | CipherSuite::EcdheEcdsaAes128GcmSha256 => 16,
-            CipherSuite::Aes256GcmSha384 => 32,
-            CipherSuite::Chacha20Poly1305Sha256 | CipherSuite::EcdheRsaChacha20Poly1305Sha256 => 32,
+            _ => 32,
         }
     }
 
@@ -57,7 +65,9 @@ impl CipherSuite {
     /// Hash digest size used by this cipher suite's key schedule.
     pub fn hash_len(&self) -> usize {
         match self {
-            CipherSuite::Aes256GcmSha384 => 48, // SHA-384
+            CipherSuite::Aes256GcmSha384
+            | CipherSuite::EcdheRsaAes256GcmSha384
+            | CipherSuite::EcdheEcdsaAes256GcmSha384 => 48, // SHA-384
             _ => 32,                            // SHA-256
         }
     }
@@ -76,6 +86,9 @@ impl CipherSuite {
             0xC02F => Some(CipherSuite::EcdheRsaAes128GcmSha256),
             0xC02B => Some(CipherSuite::EcdheEcdsaAes128GcmSha256),
             0xCCA8 => Some(CipherSuite::EcdheRsaChacha20Poly1305Sha256),
+            0xCCA9 => Some(CipherSuite::EcdheEcdsaChacha20Poly1305Sha256),
+            0xC030 => Some(CipherSuite::EcdheRsaAes256GcmSha384),
+            0xC02C => Some(CipherSuite::EcdheEcdsaAes256GcmSha384),
             _ => None,
         }
     }

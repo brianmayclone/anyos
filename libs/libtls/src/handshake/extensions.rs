@@ -8,9 +8,13 @@ use alloc::vec::Vec;
 // Extension types
 const EXT_SERVER_NAME: u16 = 0;
 const EXT_SUPPORTED_GROUPS: u16 = 10;
+const EXT_EC_POINT_FORMATS: u16 = 11;
 const EXT_SIGNATURE_ALGORITHMS: u16 = 13;
+const EXT_EXTENDED_MASTER_SECRET: u16 = 23;
 const EXT_SUPPORTED_VERSIONS: u16 = 43;
 const EXT_KEY_SHARE: u16 = 51;
+/// Secure renegotiation (RFC 5746). We never renegotiate.
+const EXT_RENEGOTIATION_INFO: u16 = 0xff01;
 
 /// Build the extensions block for a TLS 1.3 ClientHello.
 ///
@@ -36,7 +40,30 @@ fn build_extensions(host: &str, x25519_public: &[u8; 32], p256: Option<&[u8; 65]
 
     append_key_share(&mut extensions, x25519_public, p256);
 
+    // TLS 1.2 only: uncompressed points, a bound master secret, no renegotiation.
+    extensions.extend_from_slice(&[0, EXT_EC_POINT_FORMATS as u8, 0, 2, 1, 0]);
+    extensions.extend_from_slice(&[0, EXT_EXTENDED_MASTER_SECRET as u8, 0, 0]);
+    push_u16(&mut extensions, EXT_RENEGOTIATION_INFO);
+    extensions.extend_from_slice(&[0, 1, 0]);
+
     extensions
+}
+
+/// Whether a TLS 1.2 ServerHello accepted the extended master secret.
+pub(crate) fn server_binds_master_secret(server_hello: &[u8]) -> bool {
+    fn find(hello: &[u8]) -> Option<bool> {
+        // Header, version and random, then session id, suite and compression.
+        let session = usize::from(*hello.get(38)?);
+        let mut rest = hello.get(39 + session + 3 + 2..)?;
+        while let [a, b, c, d, tail @ ..] = rest {
+            if u16::from_be_bytes([*a, *b]) == EXT_EXTENDED_MASTER_SECRET {
+                return Some(true);
+            }
+            rest = tail.get(usize::from(u16::from_be_bytes([*c, *d]))..)?;
+        }
+        Some(false)
+    }
+    find(server_hello).unwrap_or(false)
 }
 
 /// SNI extension: server_name type=0.
