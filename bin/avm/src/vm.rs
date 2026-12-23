@@ -127,6 +127,9 @@ pub struct MachineOptions<'a> {
     pub read_only: bool,
     /// Driver file that anyOS as the guest loads at its start.
     pub driver: &'a str,
+    /// The disk holds an anyOS kernel under development, which reports its
+    /// crashes to the debugger.
+    pub kernel_test: bool,
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -356,7 +359,9 @@ fn start_with_plan(
     let firmware = if boot_plan.mode == "firmware-seabios" {
         let video = anyos_std::fs::read_to_vec("/System/firmware/avm/vgabios-stdvga.bin")
             .unwrap_or_default();
-        let extra = if options.driver.is_empty() {
+        let extra = if options.kernel_test {
+            driver::DriverTest::reports()
+        } else if options.driver.is_empty() {
             Vec::new()
         } else {
             let file = anyos_std::fs::read_to_vec(options.driver)
@@ -402,7 +407,7 @@ fn start_with_plan(
         },
         processors,
         firmware,
-        driver_test: driver::DriverTest::new(!options.driver.is_empty()),
+        driver_test: driver::DriverTest::new(options.kernel_test || !options.driver.is_empty()),
     })
 }
 
@@ -597,6 +602,11 @@ fn handle_serial_io_exit(
     vcpu: &libavm::AvmVcpu,
     exit: &VmExitInfo,
 ) -> Result<bool, VmError> {
+    if serial::is_com1_port(exit.io_port) && exit.is_read == 0 {
+        if let Some(string_io) = io_string_info(exit) {
+            return handle_string_write_exit(instance, vcpu, exit, string_io);
+        }
+    }
     let Some(action) = serial_io_action(&mut instance.serial, exit) else {
         return Ok(false);
     };
@@ -669,7 +679,7 @@ fn handle_ide_string_io_exit(
         return Ok(false);
     }
     if exit.is_read == 0 {
-        return handle_ide_string_write_exit(instance, vcpu, exit, string_io);
+        return handle_string_write_exit(instance, vcpu, exit, string_io);
     }
 
     let mut regs = vcpu
@@ -740,7 +750,7 @@ fn handle_ide_string_io_exit(
 }
 
 #[cfg(not(target_os = "linux"))]
-fn handle_ide_string_write_exit(
+fn handle_string_write_exit(
     instance: &mut VmInstance,
     vcpu: &libavm::AvmVcpu,
     exit: &VmExitInfo,
@@ -797,16 +807,24 @@ fn handle_ide_string_write_exit(
             };
         }
     }
-    let Some(copied) = instance
-        .ide
-        .data_string_write_from(exit, &buffer[..byte_count])
-    else {
+    let bytes = &buffer[..byte_count];
+    let copied = if serial::is_com1_port(exit.io_port) {
+        for unit in bytes.chunks_exact(exit.access_size as usize) {
+            let single = VmExitInfo { io_data: unit[0] as u64, ..*exit };
+            if let Some(action) = serial_io_action(&mut instance.serial, &single) {
+                instance.direct_console.extend_from_slice(&action.output);
+            }
+        }
+        byte_count
+    } else if let Some(copied) = instance.ide.data_string_write_from(exit, bytes) {
+        copied
+    } else {
         return Ok(false);
     };
     let copied_units = copied / exit.access_size as usize;
 
     if copied == 0 {
-        return Err(VmError::InvalidState("short IDE write"));
+        return Err(VmError::InvalidState("short string write"));
     }
     let index = if sregs.rflags & (1 << 10) != 0 {
         regs.rsi.wrapping_sub(copied as u64)

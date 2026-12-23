@@ -7,6 +7,7 @@ anyos_std::entry!(main);
 
 mod display;
 mod driver_test;
+mod kernel_test;
 mod profile;
 mod transfer;
 use avm::vm::MachineOptions;
@@ -203,6 +204,7 @@ fn boot(input: &str) -> Result<()> {
         boot_iso: profile.boot_iso,
         read_only: false,
         driver: profile.driver,
+        kernel_test: false,
     };
     let debugger = if profile.debug.is_empty() {
         None
@@ -311,7 +313,7 @@ fn run() -> Result<()> {
     let mut args = [0; 1024];
     let input = process::args(&mut args);
     let cmd = input.split_whitespace().next().unwrap_or("");
-    let info = probe(cmd == "driver")?;
+    let info = probe(matches!(cmd, "driver" | "kernel"))?;
     if cmd == "info" {
         return Ok(());
     }
@@ -330,16 +332,25 @@ fn run() -> Result<()> {
                 _ => Err("usage: avm driver FILE.mod [SOCKET | -]"),
             }
         }
-        _=>Err("usage: avm info | test | boot --config PATH | driver FILE.mod | linux --kernel FILE [--memory MiB] [--initrd FILE] [--disk FILE] [--append OPTIONS]"),
+        "kernel"=>{
+            let tokens = anyos_std::args::tokenize(input);
+            match &tokens[1..] {
+                [disk] => kernel_test::run(disk, None),
+                [disk, socket] => kernel_test::run(disk, Some(socket)),
+                _ => Err("usage: avm kernel DISK.img [SOCKET | -]"),
+            }
+        }
+        _=>Err("usage: avm info | test | boot --config PATH | driver FILE.mod | kernel DISK.img | linux --kernel FILE [--memory MiB] [--initrd FILE] [--disk FILE] [--append OPTIONS]"),
     }
 }
 
 fn main() {
     if let Err(message) = run() {
-        // `driver` speaks to developers, the others also to test scripts.
+        // These speak to developers, the others also to test scripts.
         let mut args = [0; 1024];
-        let driver = process::args(&mut args).starts_with("driver");
-        println!("{} {}", if driver { "error:" } else { "AVM ERROR" }, message);
+        let args = process::args(&mut args);
+        let developer = args.starts_with("driver") || args.starts_with("kernel");
+        println!("{} {}", if developer { "error:" } else { "AVM ERROR" }, message);
         process::exit(1);
     }
 }

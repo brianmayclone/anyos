@@ -164,6 +164,6 @@ fn serial_read(state: &mut SerialPortState, port: u16) -> u32 {
     }
 }
 
-fn is_com1_port(port: u16) -> bool {
+pub(super) fn is_com1_port(port: u16) -> bool {
     (COM1_BASE..=UART_SCR).contains(&port)
 }

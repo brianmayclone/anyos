@@ -42,7 +42,8 @@ fn array<const N: usize>() -> [u8; N] {
     data
 }
 
-fn file(name: &str) -> Option<Vec<u8>> {
+/// Selects a file and returns its size.
+fn open(name: &str) -> Option<usize> {
     if core::arch::x86_64::__cpuid(1).ecx >> 31 == 0 {
         return None;
     }
@@ -58,17 +59,29 @@ fn file(name: &str) -> Option<Vec<u8>> {
         if found.strip_prefix(b"opt/org.anyos/") != Some(name.as_bytes()) {
             continue;
         }
-        let size = u32::from_be_bytes([entry[0], entry[1], entry[2], entry[3]]) as usize;
-        let mut data = Vec::new();
-        if size > LARGEST || data.try_reserve_exact(size).is_err() {
-            return None;
-        }
-        data.resize(size, 0);
         select(u16::from_be_bytes([entry[4], entry[5]]));
-        read(&mut data);
-        return Some(data);
+        return Some(u32::from_be_bytes([entry[0], entry[1], entry[2], entry[3]]) as usize);
     }
     None
+}
+
+fn file(name: &str) -> Option<Vec<u8>> {
+    let size = open(name)?;
+    let mut data = Vec::new();
+    if size > LARGEST || data.try_reserve_exact(size).is_err() {
+        return None;
+    }
+    data.resize(size, 0);
+    read(&mut data);
+    Some(data)
+}
+
+/// Called first of all, before there is memory to allocate. A debugger then
+/// learns of every crash, also of one while the system starts.
+pub fn init() {
+    if open("driver-port") == Some(2) {
+        PORT.store(u16::from_le_bytes(array()), Relaxed);
+    }
 }
 
 pub(super) fn allows_development() -> bool {
@@ -77,9 +90,6 @@ pub(super) fn allows_development() -> bool {
 
 /// The driver to start with the system, and its name.
 pub(super) fn driver() -> Option<(String, Vec<u8>)> {
-    if let Some(port) = file("driver-port").and_then(|p| p.try_into().ok()) {
-        PORT.store(u16::from_le_bytes(port), Relaxed);
-    }
     let name = String::from_utf8(file("driver-name")?).ok()?;
     Some((name, file("driver")?))
 }

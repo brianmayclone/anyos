@@ -11,6 +11,7 @@ mod userspace;
 
 pub(super) fn kernel_main(boot_info_addr: u64) -> ! {
     crate::drivers::serial::init();
+    crate::drivers::module::host::init();
 
     early::early_output();
     let boot_info = early::read_boot_info(boot_info_addr);

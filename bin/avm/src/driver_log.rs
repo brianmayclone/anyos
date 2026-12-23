@@ -1,9 +1,11 @@
-//! What a driver developer wants to see of the kernel log of a test system.
+//! What a driver or kernel developer wants to see of the kernel log of a test system.
 use alloc::{format, string::String, vec::Vec};
 
 const LINE: usize = 4096;
 
 pub struct DriverLog {
+    /// Show every line, because the kernel itself is under development.
+    everything: bool,
     module: String,
     detail: String,
     line: Vec<u8>,
@@ -17,6 +19,7 @@ pub struct DriverLog {
 impl DriverLog {
     pub fn new(name: &str) -> Self {
         Self {
+            everything: false,
             module: format!("[module {name}] "),
             detail: format!("Module {name}: "),
             line: Vec::new(),
@@ -24,6 +27,10 @@ impl DriverLog {
             crashed: false,
             failed: false,
         }
+    }
+
+    pub fn kernel() -> Self {
+        Self { everything: true, ..Self::new("") }
     }
 
     /// Takes the next output of the system and returns the part to show.
@@ -38,8 +45,10 @@ impl DriverLog {
             }
             let line = core::mem::take(&mut self.line);
             let line = String::from_utf8_lossy(&line);
-            if let Some(text) = self.shown(line.trim_end_matches('\r')) {
-                out.push_str(&text);
+            let line = line.trim_end_matches('\r');
+            let shown = self.shown(line);
+            if self.everything || shown.is_some() {
+                out.push_str(shown.as_deref().filter(|_| !self.everything).unwrap_or(line));
                 out.push('\n');
             }
         }
@@ -104,6 +113,16 @@ mod tests {
         let text = log.feed(b"[991] Module demo: unloaded, not released: 2 memory blocks\n");
         assert_eq!(text, "warning: The driver was unloaded, not released: 2 memory blocks.\n");
         assert!(log.failed);
+    }
+
+    #[test]
+    fn everything_of_a_kernel_is_shown() {
+        let mut log = DriverLog::kernel();
+        let text = "[1] booting\n[5] === KERNEL PANIC ===\n[6] why\n";
+        assert_eq!(log.feed(text.as_bytes()), text);
+        assert!(log.failed && !log.crashed);
+        log.feed(b"[6] === END PANIC ===\n");
+        assert!(log.crashed);
     }
 
     #[test]

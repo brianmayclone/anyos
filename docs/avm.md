@@ -134,6 +134,17 @@ GDB learns where the driver is before its first instruction runs. When kernel
 code fails, the machine stops at the faulty instruction. The names of the
 kernel's functions are in `kernel.sym`, next to the driver.
 
+### Testing a kernel
+
+`avm kernel DISK.img` starts a disk with an anyOS kernel in a machine with one
+processor and 512 MB of memory. The terminal shows everything that the kernel
+writes, and `DISK.log` keeps it. Enter switches the machine off. If the kernel
+crashes or restarts the machine, the test ends with an error.
+
+`avm kernel DISK.img SOCKET` waits for GDB at a socket of the Linux environment.
+The machine stops where the kernel fails, also while it starts. After that,
+GDB can continue, and the kernel prints its report.
+
 Tested on AMD-V with an anyOS guest and two processors: breakpoints with and
 without conditions, steps across emulated devices, and early boot. The VT-x
 part has not run on hardware yet.

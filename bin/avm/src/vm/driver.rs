@@ -45,13 +45,19 @@ impl DriverTest {
         Self { active, ..Self::default() }
     }
 
-    pub fn files(path: &str, data: Vec<u8>) -> Vec<(&'static str, Vec<u8>)> {
+    /// Makes the guest's kernel report loaded drivers and its own crashes.
+    pub fn reports() -> Vec<(&'static str, Vec<u8>)> {
         alloc::vec![
             ("opt/org.anyos/driver-development", b"1".to_vec()),
-            ("opt/org.anyos/driver-name", name(path).unwrap_or_default().into()),
             ("opt/org.anyos/driver-port", PORT.to_le_bytes().to_vec()),
-            ("opt/org.anyos/driver", data),
         ]
+    }
+
+    pub fn files(path: &str, data: Vec<u8>) -> Vec<(&'static str, Vec<u8>)> {
+        let mut files = Self::reports();
+        files.push(("opt/org.anyos/driver-name", name(path).unwrap_or_default().into()));
+        files.push(("opt/org.anyos/driver", data));
+        files
     }
 
     pub fn active(&self) -> bool {
