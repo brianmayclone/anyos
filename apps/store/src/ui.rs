@@ -465,7 +465,7 @@ pub fn browse(state: &mut AppState, w: u32, h: u32) {
     if state.tab == crate::ANDROID && state.catalog_job.is_some()
         && state.search.is_empty() && rows.is_empty()
     {
-        loading(state, w, h, t("Loading Android apps from F-Droid…"));
+        loading(state, w, h, t("Loading Android apps…"));
         return;
     }
     if discover {
@@ -628,7 +628,7 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
     view.add(&text(&fit(summary(pkg), width, 14), x + 110, 123, width, 14, tc.text_secondary, false));
     badge(view, pkg, x + 110, 154, width);
     let metadata = if let Some(app) = &pkg.android {
-        let source = if app.upstream { t("Official release") } else { "F-Droid" };
+        let source = libaxe::source(app.source).map_or_else(|| t("Official release"), |s| s.name);
         format!("{}  ·  {}  ·  {}", source, pkg.version, app.id)
     } else if let Some(app) = &pkg.linux {
         app.id.clone()

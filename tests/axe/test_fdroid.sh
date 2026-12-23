@@ -6,7 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/src"
 cp "$root/tests/axe/fdroid.rs" "$scratch/src/main.rs"
-cp "$root/bin/axe/src/repo.rs" "$scratch/src/"
+cp "$root/bin/axe/src/repo.rs" "$root/bin/axe/src/signature.rs" "$scratch/src/"
 cat >"$scratch/Cargo.toml" <<MANIFEST
 [workspace]
 [package]

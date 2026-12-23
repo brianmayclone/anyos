@@ -1,4 +1,4 @@
-//! Install only signed APKs bound to F-Droid metadata or a pinned release. A catalog
+//! Install only signed APKs bound to a signed catalog or a pinned release. A catalog
 //! row is display data and is never an authority for a download or launch.
 extern crate alloc;
 #[path = "store_cache.rs"]
@@ -8,14 +8,14 @@ pub(crate) mod desktop;
 #[path = "store_profile.rs"]
 pub(crate) mod profile;
 use crate::repo::{self, original, Entry, Package, TWO_FAS};
-use alloc::{format, string::String, vec::Vec};
+use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
+use libaxe::{Source, SOURCES};
 use anyos_std::{fs, println, sys};
 use core::{
     fmt::Write,
     sync::atomic::{AtomicU32, Ordering},
 };
 use libtls::crypto::sha256::sha256;
-const BASE: &str = "https://f-droid.org/repo";
 #[path = "store_game.rs"]
 pub(crate) mod game;
 const AEGIS: &str = "com.beemdevelopment.aegis";
@@ -131,7 +131,7 @@ fn fetch(url: &str, target: &str, size: usize) -> Result<Temp> {
         url,
         &stage.0,
         downloaded,
-        if target.ends_with("/entry.jar") {
+        if target.ends_with("entry.jar") {
             0
         } else {
             size as u64
@@ -141,44 +141,47 @@ fn fetch(url: &str, target: &str, size: usize) -> Result<Temp> {
     }
     Ok(stage)
 }
-fn snapshot(dir: &str, online: bool) -> Result<(Entry, Vec<u8>)> {
-    let index_path = format!("{dir}/index-v2.json");
-    let entry_path = format!("{dir}/entry.jar");
+/// F-Droid keeps the file names of the first AXE versions.
+fn stored(dir: &str, source: &Source, name: &str) -> String {
+    if source.key == SOURCES[0].key {
+        format!("{dir}/{name}")
+    } else {
+        format!("{dir}/{}-{name}", source.key)
+    }
+}
+fn snapshot(dir: &str, source: &Source, online: bool) -> Result<(Entry, Vec<u8>)> {
+    let index_path = stored(dir, source, "index-v2.json");
+    let entry_path = stored(dir, source, "entry.jar");
     let now = now()?;
     let cached = read(&entry_path, 65536)
         .ok()
-        .and_then(|b| repo::entry(b, now));
-    let entry = if online {
-        println!("AXE-PROGRESS 1 Checking F-Droid signature");
-        let stage = fetch("https://f-droid.org/repo/entry.jar", &entry_path, 65536)?;
-        let signed = repo::entry(read(&stage.0, 65536)?, now)
-            .ok_or("Invalid or expired F-Droid signature")?;
-        if cached.is_some_and(|e| e.timestamp > signed.timestamp) {
-            return Err("F-Droid index rollback");
+        .and_then(|b| repo::entry(b, now, source));
+    if !online {
+        let entry = cached.ok_or("Refresh the app catalog first")?;
+        let index = read(&index_path, entry.size)?;
+        return Ok((entry, index));
+    }
+    println!("AXE-PROGRESS 1 Checking the signature of {}", source.name);
+    let stage = fetch(&format!("{}/entry.jar", source.base), &entry_path, 65536)?;
+    let signed = repo::entry(read(&stage.0, 65536)?, now, source)
+        .ok_or("Invalid or expired catalog signature")?;
+    if cached.is_some_and(|e| e.timestamp > signed.timestamp) {
+        return Err("The catalog is older than the stored one");
+    }
+    if let Ok(index) = read(&index_path, signed.size) {
+        if index.len() == signed.size && repo::hex(&sha256(&index)) == signed.digest {
+            stage.publish(&entry_path)?;
+            return Ok((signed, index));
         }
-        if let Ok(index) = read(&index_path, signed.size) {
-            if index.len() == signed.size && repo::hex(&sha256(&index)) == signed.digest {
-                stage.publish(&entry_path)?;
-                return Ok((signed, index));
-            }
-        }
-        let download = fetch(
-            "https://f-droid.org/repo/index-v2.json",
-            &index_path,
-            signed.size,
-        )?;
-        let index = read(&download.0, signed.size)?;
-        if index.len() != signed.size || repo::hex(&sha256(&index)) != signed.digest {
-            return Err("F-Droid index digest mismatch");
-        }
-        download.publish(&index_path)?;
-        stage.publish(&entry_path)?;
-        return Ok((signed, index));
-    } else {
-        cached.ok_or("Refresh the F-Droid catalog first")?
-    };
-    let index = read(&index_path, entry.size)?;
-    Ok((entry, index))
+    }
+    let download = fetch(&format!("{}/index-v2.json", source.base), &index_path, signed.size)?;
+    let index = read(&download.0, signed.size)?;
+    if index.len() != signed.size || repo::hex(&sha256(&index)) != signed.digest {
+        return Err("The catalog does not match its signature");
+    }
+    download.publish(&index_path)?;
+    stage.publish(&entry_path)?;
+    Ok((signed, index))
 }
 fn path(dir: &str, id: &str) -> String {
     if id == AEGIS {
@@ -245,14 +248,14 @@ fn render(dir: &str, packages: &[Package]) -> Result<()> {
         }
         let _ = writeln!(
             tsv,
-            "{}\t{}\t{}\t{}\t{}\t{}{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
             p.id,
             name,
             p.version,
             p.summary,
             present as u8,
             supported as u8,
-            if p.id == TWO_FAS { "\tupstream" } else { "" }
+            p.source
         );
     }
     if tsv.len() > 8 * 1024 * 1024 {
@@ -262,7 +265,7 @@ fn render(dir: &str, packages: &[Package]) -> Result<()> {
     publish(&format!("{dir}/catalog.tsv"), tsv.as_bytes())?;
     println!("AXE-PROGRESS 100 Android catalog ready");
     println!(
-        "AXE catalog: {} authenticated F-Droid packages, 1 pinned upstream release",
+        "AXE catalog: {} authenticated packages, 1 pinned upstream release",
         packages.len() - 1
     );
     Ok(())
@@ -283,20 +286,56 @@ pub fn run(action: &str, id: &str) -> core::result::Result<(), String> {
     }
     transaction(action, id)
 }
-/// Every package of the stored catalog.
-fn catalog(entry: &Entry, index: &[u8]) -> Result<Vec<Package>> {
-    let mut packages = Vec::new();
-    repo::catalog(index, entry, |p| packages.push(p)).ok_or("Invalid F-Droid catalog")?;
-    // Reserve the identity even if a future repo carries a different 2FAS build.
-    packages.retain(|p| p.id != TWO_FAS);
+/// The packages of all sources, each app once. One source that cannot be
+/// reached does not hide the others: its last verified catalog stays in use.
+fn catalog(dir: &str, online: bool) -> Result<Vec<Package>> {
+    let apps = crate::apps::installed();
+    let mut packages: Vec<Package> = Vec::new();
+    let mut known: BTreeMap<String, usize> = BTreeMap::new();
+    let mut problem = None;
+    for source in &SOURCES {
+        let found = match snapshot(dir, source, online) {
+            Err(message) if online => {
+                println!("axe: {}: {}", source.name, message);
+                problem = problem.or(Some(message));
+                snapshot(dir, source, false)
+            }
+            found => found,
+        };
+        let (entry, index) = match found {
+            Ok(found) => found,
+            Err(message) => {
+                problem = problem.or(Some(message));
+                continue;
+            }
+        };
+        let mut add = |p: Package| match known.get(&p.id) {
+            // Reserve the identity even if a source carries a different 2FAS build.
+            _ if p.id == TWO_FAS => (),
+            Some(&at) => {
+                // Only the publisher of the installed app can update it.
+                let signer = apps.get(&p.id).map(|app| &app.signer);
+                if signer == Some(&p.signer) && signer != Some(&packages[at].signer) {
+                    packages[at] = p;
+                }
+            }
+            None => {
+                known.insert(p.id.clone(), packages.len());
+                packages.push(p);
+            }
+        };
+        if repo::catalog(&index, &entry, source, &mut add).is_none() {
+            problem = problem.or(Some("Invalid app catalog"));
+        }
+    }
+    if packages.is_empty() {
+        return Err(problem.unwrap_or("Invalid app catalog"));
+    }
     packages.push(original());
     Ok(packages)
 }
 fn transaction_list(dir: &str) -> Result<()> {
-    let (entry, index) = snapshot(dir, false)?;
-    let packages = catalog(&entry, &index)?;
-    drop(index);
-    render(dir, &packages)
+    render(dir, &catalog(dir, false)?)
 }
 fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
     if !id.is_empty() && !repo::valid_id(id) {
@@ -343,13 +382,8 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
         let _ = transaction_list(&dir);
         return Ok(());
     }
-    let (entry, index) = snapshot(&dir, action == "catalog")?;
-    println!(
-        "AXE-PROGRESS {} Verifying Android catalog",
-        if id.is_empty() { 82 } else { 5 }
-    );
-    let packages = catalog(&entry, &index)?;
-    drop(index);
+    let packages = catalog(&dir, action == "catalog")?;
+    println!("AXE-PROGRESS {} Verifying Android catalog", if id.is_empty() { 82 } else { 5 });
     if id.is_empty() {
         cache::prune(&dir, &packages, None);
         return Ok(render(&dir, &packages)?);
@@ -361,8 +395,7 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
     match action {
         "install" if general(&dir, id) => {
             if crate::apps::find(id).is_none_or(|app| app.digest != p.digest) {
-                let url = if p.id == TWO_FAS { p.path.clone() } else { format!("{BASE}{}", p.path) };
-                let download = fetch(&url, &file, p.size)?;
+                let download = fetch(&p.url(), &file, p.size)?;
                 println!("AXE-PROGRESS 82 Checking the publisher");
                 let verified = repo::verify_apk(read(&download.0, p.size)?, p)?;
                 drop(download);
@@ -376,12 +409,7 @@ fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
                     println!("AXE-PROGRESS 87 Restoring verified Android package");
                     publish(&file, &bytes)?;
                 } else {
-                    let url = if p.id == TWO_FAS {
-                        p.path.clone()
-                    } else {
-                        format!("{BASE}{}", p.path)
-                    };
-                    let download = fetch(&url, &file, p.size)?;
+                    let download = fetch(&p.url(), &file, p.size)?;
                     println!("AXE-PROGRESS 87 Checking Android signer");
                     let verified = repo::verify_apk(read(&download.0, p.size)?, p)?;
                     download.publish(&file)?;

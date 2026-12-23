@@ -5,7 +5,8 @@ use alloc::{collections::BTreeSet, string::String, vec::Vec};
 pub struct Android {
     pub id: String,
     pub runnable: bool,
-    pub upstream: bool,
+    /// Key of the catalog, see `libaxe::SOURCES`.
+    pub source: &'static str,
 }
 
 impl Android {
@@ -24,6 +25,14 @@ pub fn valid_id(id: &str) -> bool {
             bytes.next().is_some_and(|c| c.is_ascii_alphabetic())
                 && bytes.all(|c| c.is_ascii_alphanumeric() || c == b'_')
         })
+}
+
+/// The fixed name of a source. Anything else is refused.
+fn source(key: &str) -> Option<&'static str> {
+    if key == libaxe::UPSTREAM {
+        return Some(libaxe::UPSTREAM);
+    }
+    libaxe::source(key).map(|s| s.key)
 }
 
 pub fn parse(input: &str) -> Option<Vec<(Android, &str, &str, &str, bool)>> {
@@ -45,11 +54,7 @@ pub fn parse(input: &str) -> Option<Vec<(Android, &str, &str, &str, bool)>> {
         };
         let present = flag(parts.next()?)?;
         let runnable = flag(parts.next()?)?;
-        let upstream = match parts.next() {
-            None => false,
-            Some("upstream") => true,
-            _ => return None,
-        };
+        let source = source(parts.next()?)?;
         if parts.next().is_some()
             || !valid_id(id)
             || !ids.insert(id)
@@ -68,7 +73,7 @@ pub fn parse(input: &str) -> Option<Vec<(Android, &str, &str, &str, bool)>> {
             Android {
                 id: id.into(),
                 runnable,
-                upstream,
+                source,
             },
             name,
             version,
@@ -81,14 +86,14 @@ pub fn parse(input: &str) -> Option<Vec<(Android, &str, &str, &str, bool)>> {
 
 #[test]
 fn catalog_is_data_only() {
-    let line = "org.example.App2\tExample\t1.2\tKöln\t1\t0\n";
+    let line = "org.example.App2\tExample\t1.2\tKöln\t1\t0\tfdroid\n";
     let rows = parse(line).unwrap();
     assert!(rows[0].4 && !rows[0].0.runnable);
-    assert!(!rows[0].0.upstream);
-    let release = String::from(line.trim_end()) + "\tupstream";
-    assert!(parse(&release).unwrap()[0].0.upstream);
+    assert_eq!(rows[0].0.source, "fdroid");
+    let release = line.trim_end().replace("fdroid", "upstream");
+    assert_eq!(parse(&release).unwrap()[0].0.source, "upstream");
     assert!(parse(&(release + "\tmore")).is_none());
-    assert!(parse(&line.replace("1\t0", "1\t0\tunknown")).is_none());
+    assert!(parse(&line.replace("fdroid", "unknown")).is_none());
     assert!(parse(&line.repeat(2)).is_none());
     for id in ["--help", "../a.b", "a..b", "com.foo bar", "org.a;cmd", "a."] {
         assert!(parse(&line.replace("org.example.App2", id)).is_none());
@@ -102,6 +107,7 @@ pub struct Icon {
     pub path: String,
     pub digest: String,
     pub size: u32,
+    pub source: &'static str,
 }
 
 pub fn icon(line: &str) -> Option<(&str, Icon)> {
@@ -110,6 +116,7 @@ pub fn icon(line: &str) -> Option<(&str, Icon)> {
     let path = fields.next()?;
     let digest = fields.next()?;
     let size = fields.next()?.parse::<u32>().ok()?;
+    let source = libaxe::source(fields.next()?)?.key;
     let mut parts = path.strip_prefix('/')?.split('/');
     if fields.next().is_some()
         || !valid_id(id)
@@ -133,6 +140,7 @@ pub fn icon(line: &str) -> Option<(&str, Icon)> {
             path: path.into(),
             digest: digest.into(),
             size,
+            source,
         },
     ))
 }
@@ -140,7 +148,7 @@ pub fn icon(line: &str) -> Option<(&str, Icon)> {
 #[test]
 fn artwork_stays_in_package_directory() {
     let row = alloc::format!(
-        "org.app\t/org.app/en-US/icon_x=.png\t{}\t120",
+        "org.app\t/org.app/en-US/icon_x=.png\t{}\t120\tizzy",
         "a".repeat(64)
     );
     assert!(icon(&row).is_some());
@@ -153,7 +161,7 @@ fn artwork_stays_in_package_directory() {
 
 #[test]
 fn hide_unsupported_preserves_runnable_experimental_apps() {
-    let rows = parse("org.example.one\tOne\t1\tExample\t0\t1\norg.example.two\tTwo\t1\tExample\t0\t0").unwrap();
+    let rows = parse("org.example.one\tOne\t1\tExample\t0\t1\tizzy\norg.example.two\tTwo\t1\tExample\t0\t0\tkde").unwrap();
     assert_eq!(rows.iter().filter(|row| row.0.visible(false)).count(), 2);
     assert!(rows[0].0.visible(true));
     assert!(!rows[1].0.visible(true));

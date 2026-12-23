@@ -307,7 +307,7 @@ fn matches(section: &[(String, String)], suffix: &str, data: &[u8]) -> bool {
 }
 
 /// The certificate and signature of a detached PKCS #7 message over `data`.
-fn cms(message: &[u8], data: &[u8]) -> Option<Result<String>> {
+pub(crate) fn cms(message: &[u8], data: &[u8]) -> Option<Result<String>> {
     let hash = |algorithm: &[u8]| {
         Some(match der(&mut &algorithm[..])?.1 {
             b"\x06\x05\x2b\x0e\x03\x02\x1a" => Hash::Sha1,

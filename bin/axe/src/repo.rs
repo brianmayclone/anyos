@@ -1,15 +1,10 @@
-//! F-Droid's signed entry.jar authenticates index-v2.json, including the
+//! The signed entry.jar of a source authenticates index-v2.json, including the
 //! digest, manifest package ID and expected signing certificate of each APK.
 extern crate alloc;
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::json::Value;
-use libtls::{
-    crypto::{
-        rsa::{verify_pkcs1_v15, HashAlgorithm},
-        sha256::sha256,
-    },
-    x509::{parse_certificate, PublicKey},
-};
+use libaxe::{Source, SOURCES, UPSTREAM};
+use libtls::crypto::sha256::sha256;
 use libzip::zip::ZipReader;
 pub const INDEX_LIMIT: usize = 112 * 1024 * 1024;
 pub const APK_LIMIT: usize = 512 * 1024 * 1024;
@@ -62,7 +57,7 @@ pub struct Entry {
     pub size: usize,
     pub digest: String,
 }
-pub fn entry(jar: Vec<u8>, now: u64) -> Option<Entry> {
+pub fn entry(jar: Vec<u8>, now: u64, source: &Source) -> Option<Entry> {
     if jar.len() > 65536 {
         return None;
     }
@@ -70,26 +65,18 @@ pub fn entry(jar: Vec<u8>, now: u64) -> Option<Entry> {
     if zip.entries.len() != 4 {
         return None;
     }
-    let cms = member(&zip, "META-INF/CIARANG.RSA", 1350)?;
-    let sf = member(&zip, "META-INF/CIARANG.SF", 512)?;
-    let manifest = member(&zip, "META-INF/MANIFEST.MF", 512)?;
-    let data = member(&zip, "entry.json", 65536)?;
-    // Only the official deterministic single-signer CMS layout is supported.
-    // Pin the entire DER prefix, including the algorithms, signer, signature
-    // length and certificate. Reject any other encoding or signed attributes.
-    // https://f-droid.org/en/docs/Release_Channels_and_Signing_Keys/
-    if cms.len() != 1350
-        || hex(&sha256(&cms[..1094]))
-            != "ebf2234db900f60eb4d107680b9db7045e73c313c7144979b5de04ea775c7eda"
-        || hex(&sha256(&cms[60..926]))
-            != "43238d512c1e5eb2d6569f4a3afbf5523418b82e0a3ed1552770abb9a9c9ccab"
-    {
+    // One signature file with its message next to the list and the entry.
+    let mut lists = zip.entries.iter().map(|e| e.name.as_str()).filter(|n| n.ends_with(".SF"));
+    let name = lists.next()?;
+    let stem = name.strip_prefix("META-INF/")?.strip_suffix(".SF")?;
+    if lists.next().is_some() || stem.is_empty() || stem.contains('/') {
         return None;
     }
-    let PublicKey::Rsa(key) = parse_certificate(&cms[60..926])?.public_key else {
-        return None;
-    };
-    if !verify_pkcs1_v15(&key, &cms[1094..], &sha256(&sf), HashAlgorithm::Sha256) {
+    let cms = member(&zip, &format!("META-INF/{stem}.RSA"), 8192)?;
+    let sf = member(&zip, name, 512)?;
+    let manifest = member(&zip, "META-INF/MANIFEST.MF", 512)?;
+    let data = member(&zip, "entry.json", 65536)?;
+    if crate::signature::cms(&cms, &sf)?.ok()? != source.signer {
         return None;
     }
     let section = format!(
@@ -105,7 +92,12 @@ pub fn entry(jar: Vec<u8>, now: u64) -> Option<Entry> {
     }
     let doc = Value::parse(core::str::from_utf8(&data).ok()?).ok()?;
     let timestamp = doc["timestamp"].as_u64()?;
-    let days = doc["maxAge"].as_u64()?.min(14);
+    // F-Droid names a limit. A source without one is only kept from going back.
+    let days = match doc["maxAge"].as_u64() {
+        Some(days) => days.min(14),
+        None if source.key == SOURCES[0].key => return None,
+        None => u64::MAX / 86400000,
+    };
     let index = &doc["index"];
     let size = index["size"].as_u64()? as usize;
     let digest = index["sha256"].as_str()?;
@@ -146,6 +138,8 @@ pub struct Package {
     pub signer: String,
     pub path: String,
     pub size: usize,
+    /// Key of the source.
+    pub source: &'static str,
 }
 fn clean(text: &str, max: usize) -> String {
     text.chars()
@@ -153,7 +147,7 @@ fn clean(text: &str, max: usize) -> String {
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
 }
-fn icon_row(id: &str, icon: &Value) -> Option<String> {
+fn icon_row(id: &str, icon: &Value, source: &Source) -> Option<String> {
     let path = icon["name"].as_str()?;
     let hash = icon["sha256"].as_str()?;
     let size = icon["size"].as_u64()?;
@@ -172,9 +166,9 @@ fn icon_row(id: &str, icon: &Value) -> Option<String> {
     {
         return None;
     }
-    Some(format!("{id}\t{path}\t{hash}\t{size}\n"))
+    Some(format!("{id}\t{path}\t{hash}\t{size}\t{}\n", source.key))
 }
-fn package(id: &str, doc: &Value) -> Option<Package> {
+fn package(id: &str, doc: &Value, source: &'static Source) -> Option<Package> {
     let meta = &doc["metadata"];
     let title = meta["name"]["en-US"].as_str().unwrap_or(id);
     let summary = meta["summary"]["en-US"].as_str().unwrap_or("");
@@ -217,11 +211,12 @@ fn package(id: &str, doc: &Value) -> Option<Package> {
             title: clean(title, 80),
             summary: clean(summary, 180),
             version: clean(m["versionName"].as_str()?, 32),
-            icon: icon_row(id, &meta["icon"]["en-US"]),
+            icon: icon_row(id, &meta["icon"]["en-US"], source),
             digest: digest.into(),
             signer: preferred.into(),
             path: path.into(),
             size,
+            source: source.key,
         });
     }
     best
@@ -262,7 +257,7 @@ fn object(data: &str) -> Option<(&str, &str)> {
     }
     None
 }
-pub fn catalog(index: &[u8], entry: &Entry, mut emit: impl FnMut(Package)) -> Option<usize> {
+pub fn catalog(index: &[u8], entry: &Entry, source: &'static Source, mut emit: impl FnMut(Package)) -> Option<usize> {
     if index.len() != entry.size || hex(&sha256(index)) != entry.digest {
         return None;
     }
@@ -290,7 +285,7 @@ pub fn catalog(index: &[u8], entry: &Entry, mut emit: impl FnMut(Package)) -> Op
         let (id, tail) = rest.strip_prefix('"')?.split_once('"')?;
         let (body, next) = object(tail.trim_start().strip_prefix(':')?.trim_start())?;
         if valid_id(id) && body.len() <= 2 * 1024 * 1024 {
-            if let Some(p) = Value::parse(body).ok().and_then(|v| package(id, &v)) {
+            if let Some(p) = Value::parse(body).ok().and_then(|v| package(id, &v, source)) {
                 emit(p);
                 count += 1;
             }
@@ -336,6 +331,16 @@ pub const TWO_FAS: &str = "com.twofasapp";
 const TWO_FAS_URL: &str =
     "https://github.com/twofas/2fas-android/releases/download/6.1.0/TwoFas-6.1.0-41.apk";
 
+impl Package {
+    /// Address of the package file.
+    pub fn url(&self) -> String {
+        match libaxe::source(self.source) {
+            Some(source) => format!("{}{}", source.base, self.path),
+            None => self.path.clone(),
+        }
+    }
+}
+
 pub fn original() -> Package {
     Package {
         id: TWO_FAS.into(),
@@ -347,5 +352,6 @@ pub fn original() -> Package {
         signer: "b1950ed556e13602771138c935a143d128d020af62cb06fe7e411eed39890c0b".into(),
         path: TWO_FAS_URL.into(),
         size: 61_500_372,
+        source: UPSTREAM,
     }
 }

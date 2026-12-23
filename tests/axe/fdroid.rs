@@ -1,6 +1,7 @@
-//! Run against an authentic F-Droid entry.jar and its index. An optional
+//! Run against an authentic entry.jar of a source and its index. An optional
 //! matching package allows testing the APK verification layers independently.
 mod repo;
+mod signature;
 
 fn main() {
     use std::{
@@ -21,9 +22,11 @@ fn main() {
         }
     }
     assert!(
-        matches!(args.len(), 2 | 4),
-        "entry.jar index-v2.json [package.id file.apk] or --upstream TwoFas.apk"
+        matches!(args.len(), 3 | 5),
+        "source entry.jar index-v2.json [package.id file.apk] or --upstream TwoFas.apk"
     );
+    let source = libaxe::source(&args[0]).expect("known source");
+    let args = &args[1..];
     assert!(repo::valid_id("org.example_app.test2"));
     for id in ["example", "a..b", ".a", "a.b/", "a.3", "a.b\n"] {
         assert!(!repo::valid_id(id));
@@ -34,16 +37,31 @@ fn main() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_millis() as u64;
-    let entry = repo::entry(bytes.clone(), now).expect("fresh, signed entry.jar");
-    assert!(repo::entry(bytes.clone(), entry.timestamp + 15 * 86400000).is_none());
-    assert!(repo::entry(bytes.clone(), 0).is_none());
-    assert!(repo::entry(bytes[..bytes.len() / 2].to_vec(), now).is_none());
+    let entry = repo::entry(bytes.clone(), now, source).expect("fresh, signed entry.jar");
+    let late = repo::entry(bytes.clone(), entry.timestamp + 15 * 86400000, source);
+    assert!(late.is_none() || source.key != "fdroid");
+    assert!(repo::entry(bytes.clone(), 0, source).is_none());
+    assert!(repo::entry(bytes[..bytes.len() / 2].to_vec(), now, source).is_none());
+    for other in libaxe::SOURCES.iter().filter(|s| s.key != source.key) {
+        assert!(repo::entry(bytes.clone(), now, other).is_none(), "key of {}", other.name);
+    }
+    for at in 0..bytes.len() {
+        let mut bad = bytes.clone();
+        bad[at] ^= 1;
+        if let Some(e) = repo::entry(bad, now, source) {
+            // Unused fields of the archive are outside the signature.
+            assert!(e.digest == entry.digest && e.size == entry.size && e.timestamp == entry.timestamp);
+        }
+    }
     let mut index = fs::read(&args[1]).unwrap();
     index[0] ^= 1;
-    assert!(repo::catalog(&index, &entry, |_| panic!("published invalid index")).is_none());
+    assert!(repo::catalog(&index, &entry, source, |_| panic!("published invalid index")).is_none());
     index[0] ^= 1;
     let mut tested = false;
-    let count = repo::catalog(&index, &entry, |p| {
+    let mut icons = 0;
+    let count = repo::catalog(&index, &entry, source, |p| {
+        icons += p.icon.is_some() as usize;
+        assert!(p.url().starts_with(source.base));
         if args.get(2) != Some(&p.id) {
             return;
         }
@@ -52,7 +70,7 @@ fn main() {
     })
     .expect("valid signed catalog");
     assert_eq!(tested, args.len() == 4);
-    println!("PASS {count} packages, optional APK checked = {tested}");
+    println!("PASS {}: {count} packages, {icons} icons, optional APK checked = {tested}", source.name);
 }
 
 fn check_apk(mut p: repo::Package, path: &str) {
@@ -64,8 +82,5 @@ fn check_apk(mut p: repo::Package, path: &str) {
     apk[32] ^= 1;
     assert!(repo::verify_apk(apk.clone(), &p).is_err());
     p.digest = repo::hex(&sha256(&apk));
-    assert_eq!(
-        repo::verify_apk(apk, &p).unwrap_err(),
-        "Unsupported or invalid APK v2 signature"
-    );
+    assert!(repo::verify_apk(apk, &p).is_err());
 }

@@ -374,29 +374,31 @@ resolves to SplashActivity. These tests stop before Application.attach
 and onCreate. A constructor result alone does not establish a working
 UI, Google Play independence, account support or network access.
 
-### Optional F-Droid repository and Aegis Store profile
+### Free app catalogs
 
-The CLI fetches the [official repository](https://f-droid.org/en/docs/All_our_APIs/)
-over HTTPS. Authenticity requires a fresh signed entry.jar with the pinned
-[F-Droid certificate](https://f-droid.org/en/docs/Release_Channels_and_Signing_Keys/),
-the index digest, the APK digest, the expected signer and the binary manifest
-package ID. The narrow entry verifier supports the current deterministic
-CIARANG CMS/JAR format only. APK verification supports the single RSA/SHA-256
-signer layout of [APK Signature Scheme v2](https://source.android.com/docs/security/features/apksigning/v2).
-Other formats fail closed. Keep all test downloads outside the checkout.
+`libs/libaxe/src/source.rs` lists the sources: F-Droid, IzzyOnDroid, Guardian
+Project, KDE and Molly. All use the
+[F-Droid format](https://f-droid.org/en/docs/All_our_APIs/). The certificate
+that signs a catalog is pinned there. Before adding a source, compare its
+certificate with the page of the project, not only with the downloaded file.
 
-Run the offline host test with a matching fresh snapshot and its APK.
+A catalog counts only with a valid signature of the pinned certificate over
+entry.jar and with the digest named there. An older catalog than the stored one
+is refused. An app comes from the first source that has it, but an installed app
+is only updated by its own publisher. If a source cannot be reached, its last
+verified catalog stays in use. Keep all test downloads outside the checkout.
+
+Run the offline host test with a matching snapshot of one source and, if
+wanted, one of its packages. It tries the keys of the other sources, changes
+every byte of the signed file and checks the package with a wrong identity.
 
 ```sh
-sh tests/axe/test_fdroid.sh "$out/entry.jar" "$out/index-v2.json" \
+sh tests/axe/test_fdroid.sh izzy "$out/entry.jar" "$out/index-v2.json"
+sh tests/axe/test_fdroid.sh fdroid "$out/entry.jar" "$out/index-v2.json" \
     com.beemdevelopment.aegis "$out/com.beemdevelopment.aegis_82.apk"
 ```
 
-This checks expiry, IDs, an invalid index, a wrong signer, a wrong manifest
-identity and changed APK content, including a test with a matching outer digest.
-Omit the last two arguments to exercise only the repository.
-
-On an online anyOS guest with the optional Android 14 Aegis runtime, run
+In an online guest run
 
 ```sh
 axe catalog
@@ -409,12 +411,11 @@ axe remove com.beemdevelopment.aegis
 The account owns its repository under `.axe-store` in its configured home.
 Root uses `/System/axe/store`. The Store reads atomically replaced catalog.tsv
 and icons.tsv. Run `axe catalog-cache` to recheck cached metadata offline.
-Catalog entries target Android API 34 or earlier, support x86-64 or declare
-no native libraries, and use APKs up to 64 MiB with a preferred signer.
-Installation stages a verified APK. A separate launch profile is required
-for each supported release. The runtime validates the pinned APK digest again
-before loading any DEX.
+Listed are apps for Android 14 or earlier that support x86-64 or contain no
+native libraries. An app installed this way runs in the general runtime and
+keeps its data in the account.
 
+The older fixed profile, used only without the general runtime:
 Expect `AXE_EMPTY_VAULT_OK` and an empty Aegis window. The Store profile
 uses a new encrypted RAM vault for each launch. The synthetic account
 belongs to the separate `axe aegis` diagnostic. Real credentials, persistent
@@ -461,7 +462,7 @@ report unsupported operations. Do not rely on multiplayer or durable saves.
 
 The separate [2FAS Auth 6.1.0 release](https://github.com/twofas/2fas-android/releases/tag/6.1.0)
 uses an independent download URL, byte count, SHA-256 and signing certificate
-pinned in AXE. Its row has a seventh field `upstream` and no F-Droid icon.
+pinned in AXE. The last field of its row is `upstream`. It has no icon.
 Only the package install and removal paths are enabled.
 
 ```sh

@@ -219,7 +219,8 @@ archive length in `src/art.rs`. The Blender feature uses the project's
 ## Checks
 
 ```sh
-rustc +stable --edition 2021 --test tests/compat/store.rs -o /tmp/store-test
+rustc +stable --edition 2021 --crate-type rlib --crate-name libaxe -o /tmp/liblibaxe.rlib libs/libaxe/src/source.rs
+rustc +stable --edition 2021 --test tests/compat/store.rs --extern libaxe=/tmp/liblibaxe.rlib -o /tmp/store-test
 /tmp/store-test
 python3 tests/compat/store_lxe.py build/anyos-uefi.img
 python3 tests/compat/store_lxe.py build/anyos-uefi.img --package code

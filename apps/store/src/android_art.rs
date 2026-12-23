@@ -1,4 +1,4 @@
-//! Fetch only visible F-Droid artwork. The AXE index supplies the digests.
+//! Fetch only visible artwork of Android apps. The AXE index supplies the digests.
 use crate::android::{self, Icon};
 use alloc::{
     collections::{BTreeMap, BTreeSet},
@@ -82,10 +82,8 @@ impl Icons {
             process::getpid(),
             self.sequence
         );
-        let args = format!(
-            "wget -q -O {temp} https://f-droid.org/repo{}",
-            expected.path
-        );
+        let base = libaxe::source(expected.source)?.base;
+        let args = format!("wget -q -O {temp} {base}{}", expected.path);
         if args.len() > 255 {
             return None;
         }

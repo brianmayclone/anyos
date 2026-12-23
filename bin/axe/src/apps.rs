@@ -246,14 +246,14 @@ pub fn install(app: Checked) -> Result<()> {
     finish(prepare(app)?)
 }
 
-/// Digest of every installed package by its name.
-pub fn installed() -> alloc::collections::BTreeMap<String, String> {
+/// Every installed package by its name.
+pub fn installed() -> alloc::collections::BTreeMap<String, Record> {
     let mut out = alloc::collections::BTreeMap::new();
     let Some(store) = libaxe::store_dir() else { return out };
     let Ok(items) = fs::read_dir(&format!("{store}/apps")) else { return out };
     for item in items {
         if let Some(record) = item.name.strip_suffix(".conf").and_then(find) {
-            out.insert(record.id, record.digest);
+            out.insert(record.id.clone(), record);
         }
     }
     out

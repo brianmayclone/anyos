@@ -1,4 +1,5 @@
-//! rustc +stable --edition 2021 --test tests/compat/store.rs -o /tmp/store-test
+//! rustc +stable --edition 2021 --crate-type rlib --crate-name libaxe -o /tmp/liblibaxe.rlib libs/libaxe/src/source.rs
+//! rustc +stable --edition 2021 --test tests/compat/store.rs --extern libaxe=/tmp/liblibaxe.rlib -o /tmp/store-test
 extern crate alloc;
 #[path = "../../apps/store/src/catalog.rs"]
 mod catalog;
