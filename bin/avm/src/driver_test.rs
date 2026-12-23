@@ -165,6 +165,9 @@ fn drive(
             println!("The test system stopped: {}", event.summary);
             return Err("unsupported device or CPU state");
         }
+        if over {
+            fs::write(1, inst.crash_places().as_bytes());
+        }
         if ends {
             return Ok(());
         }

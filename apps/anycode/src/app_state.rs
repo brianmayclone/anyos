@@ -31,6 +31,7 @@ pub struct AppState {
     pub performance_panel: crate::ui::performance_panel::PerformancePanel,
     pub terminals: crate::ui::terminals::Terminals,
     pub profiling: Option<crate::logic::profiling::Profiling>,
+    pub crash_report: Option<crate::logic::crash_report::CrashReport>,
     pub extensions: crate::logic::extensions::Extensions,
     pub webviews: crate::logic::webviews::WebViews,
     pub ai_client: ai::AiClient,

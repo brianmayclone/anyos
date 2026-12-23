@@ -155,21 +155,29 @@ fn called_from(rip: u64, caller: u64, code: [u8; 5]) -> bool {
 
 /// Where the processor is, and who has called that.
 #[cfg(not(target_os = "linux"))]
-fn position(vm: &VmInstance) -> Vec<u64> {
+pub(super) fn position(vm: &VmInstance) -> Vec<u64> {
     let vcpu = libavm::AvmVcpu::from_raw_handle(vm.vcpu_handle);
     let (Ok(regs), Ok(sregs)) = (vcpu.regs(), vcpu.sregs()) else { return Vec::new() };
+    chain(vm, sregs.rip, regs.rbp, regs.rsp)
+}
+
+/// The same for given registers.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn chain(vm: &VmInstance, rip: u64, rbp: u64, rsp: u64) -> Vec<u64> {
     let cpu = vm.vcpu_id as usize;
-    let mut out = stack(sregs.rip, regs.rbp, |at| {
+    let mut out = stack(rip, rbp, |at| {
         let mut data = [0; 16];
         (debug::read(vm, cpu, at, &mut data) == 16)
             .then(|| [0, 8].map(|i| u64::from_le_bytes(data[i..i + 8].try_into().unwrap())))
     });
     let (mut top, mut code) = ([0; 8], [0; 5]);
-    if regs.rsp >= KERNEL && debug::read(vm, cpu, regs.rsp, &mut top) == 8 {
+    if rsp >= KERNEL && debug::read(vm, cpu, rsp, &mut top) == 8 {
         let caller = u64::from_le_bytes(top);
         if caller > KERNEL
             && debug::read(vm, cpu, caller - 5, &mut code) == 5
-            && called_from(sregs.rip, caller, code)
+            // A call to a null pointer has not got anywhere.
+            && (rip < KERNEL || called_from(rip, caller, code))
+            && out.get(1) != Some(&caller)
         {
             out.insert(1, caller);
         }

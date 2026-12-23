@@ -127,6 +127,10 @@ Where drivers can be loaded at any time, the lowest page of memory is not
 mapped. A driver that uses a null pointer stops there, and the crash report says
 so (`--test null`). Elsewhere the kernel still maps this page.
 
+After a crash without a debugger, `avm driver` writes the call stack and the
+addresses of the driver's sections. anyCode finds the source lines
+(`logic/names.rs`, shared with recordings) and shows the crash under Problems.
+
 The anyCode part works in a QEMU guest: new project, sources, suggestions from
 `anyos_module.h`, build, load, load again after a change, unload. Testing and
 debugging start a small virtual machine with AVM (`avm driver`), so that the

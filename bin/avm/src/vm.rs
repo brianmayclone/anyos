@@ -186,6 +186,19 @@ impl VmInstance {
         text.lines().for_each(|line| recorder.event(now, kind, &[], line));
     }
 
+    /// After a crash of the guest's kernel: which code ran and who had called
+    /// it, and where the sections of the drivers are. A debugger's symbols
+    /// turn that into source lines.
+    #[cfg(not(target_os = "linux"))]
+    pub fn crash_places(&self) -> String {
+        let stack = match &self.driver_test.event {
+            Some(driver::Event::Fault(r)) => record::chain(self, r[16], r[6], r[7]),
+            Some(driver::Event::Panic) => record::position(self),
+            _ => return String::new(),
+        };
+        driver::crash_places(&stack, &self.driver_test.libraries)
+    }
+
     /// Ask anyOS as the guest to unload the driver and to switch off.
     pub fn finish_driver(&mut self) {
         self.driver_test.finish = true;

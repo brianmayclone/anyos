@@ -11,8 +11,8 @@ use super::assist;
 use super::build::BuildProcess;
 use super::commands;
 use super::driver_project::{self, TESTER};
-use super::linux_tool::LinuxTool;
 use super::lsp::Position;
+use super::names::{self, Finder, Search, FINDER};
 use super::profile::{self, Function, Place, Places, Profile};
 use super::project::Project;
 use super::tasks::TaskCategory;
@@ -21,18 +21,7 @@ use crate::app;
 use crate::util::path;
 
 const PROFILER: &str = "/System/bin/profiler";
-/// Finds function and line of an address. Every compiler brings it along.
-const FINDER: &str = "/usr/bin/addr2line";
 const TICK: u32 = 50;
-
-/// Addresses of one file that wait for their names.
-struct Search {
-    file: String,
-    /// For drivers, whose sections all begin at zero.
-    section: Option<String>,
-    /// The address in the file and in memory.
-    addresses: Vec<(u64, u64)>,
-}
 
 pub struct Profiling {
     recording: String,
@@ -40,9 +29,7 @@ pub struct Profiling {
     kind: Kind,
     pub profile: Option<Profile>,
     places: Places,
-    searches: Vec<Search>,
-    tool: Option<LinuxTool>,
-    answer: Vec<u8>,
+    finder: Option<Finder>,
     timer: u32,
     pub functions: Vec<Function>,
 }
@@ -69,10 +56,6 @@ fn status(text: &str) {
 }
 
 /// The list of addresses, in the home folder that only this user may enter.
-fn list() -> String {
-    format!("/home/lxe-{}/.anycode-{}.addresses", process::getuid(), process::getpid())
-}
-
 pub fn run(program: &str, arguments: &str) {
     let s = app();
     if s.build_process.is_some() || s.debug.active() {
@@ -126,9 +109,7 @@ pub fn run(program: &str, arguments: &str) {
         kind,
         profile: None,
         places: Places::new(),
-        searches: Vec::new(),
-        tool: None,
-        answer: Vec::new(),
+        finder: None,
         timer: 0,
         functions: Vec::new(),
     });
@@ -153,7 +134,7 @@ pub fn ended() -> bool {
         status(t("Nothing was recorded"));
         return true;
     };
-    profiling.searches = if profiling.kind == Kind::Driver {
+    let searches = if profiling.kind == Kind::Driver {
         driver_searches(&mut profile, &profiling.program, &mut profiling.places)
     } else {
         if profiling.kind == Kind::Kernel {
@@ -161,6 +142,8 @@ pub fn ended() -> bool {
         }
         searches(&profile, &profiling.program, profiling.kind != Kind::Linux, &mut profiling.places)
     };
+    let places = core::mem::take(&mut profiling.places);
+    profiling.finder = Some(Finder::new("profile", searches, places, profiling.kind == Kind::Linux));
     s.performance_panel.offer_driver(profile.driver_ticks((0, u64::MAX)) > 0);
     profiling.profile = Some(profile);
     profiling.timer = ui::set_timer(TICK, find_names);
@@ -176,9 +159,6 @@ pub fn forget() {
     if let Some(profiling) = s.profiling.take() {
         if profiling.timer != 0 {
             ui::kill_timer(profiling.timer);
-        }
-        if let Some(tool) = &profiling.tool {
-            tool.kill();
         }
         fs::unlink(&profiling.recording);
         s.performance_panel.wait("");
@@ -227,16 +207,10 @@ fn driver_searches(profile: &mut Profile, module: &str, places: &mut Places) -> 
     let symbols = format!("{}/kernel.sym", path::parent(module));
     let mut out = alloc::vec![Search { file: symbols.clone(), section: None, addresses: Vec::new() }];
     let kernel = profile::segments(&head(&symbols));
-    let sections = super::file_manager::read_file(module).and_then(|f| profile::sections(&f)).unwrap_or_default();
     // Loaded again, a driver is somewhere else.
-    let mut parts = Vec::new();
-    for driver in profile.drivers.iter().filter(|d| path::basename(module).strip_suffix(".mod") == Some(d.name.as_str())) {
-        for ((name, size), start) in sections.iter().zip(&driver.sections) {
-            if name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
-                parts.push((name.clone(), *start, *size));
-            }
-        }
-    }
+    let name = path::basename(module).strip_suffix(".mod");
+    let loads: Vec<_> = profile.drivers.iter().filter(|d| name == Some(d.name.as_str())).map(|d| d.sections.clone()).collect();
+    let parts = names::parts(module, &loads);
     let part = |address: u64| parts.iter().find(|p| address.checked_sub(p.1).is_some_and(|at| at < p.2));
     profile.mark_driver(|address| part(address).is_some());
     for address in profile.addresses() {
@@ -282,45 +256,12 @@ fn head(file: &str) -> Vec<u8> {
 fn find_names() {
     let s = app();
     let Some(profiling) = &mut s.profiling else { return };
-    if let Some(tool) = &profiling.tool {
-        let ended = tool.ended();
-        let mut data = tool.read();
-        while ended && !data.is_empty() {
-            profiling.answer.append(&mut data);
-            data = tool.read();
-        }
-        profiling.answer.append(&mut data);
-        if !ended {
-            return;
-        }
-        profiling.tool = None;
-        let found = profile::places(&String::from_utf8_lossy(&core::mem::take(&mut profiling.answer)));
-        if let Some(search) = profiling.searches.pop() {
-            for (inside, address) in search.addresses {
-                if let Some(place) = found.get(&inside) {
-                    profiling.places.insert(address, place.clone());
-                }
-            }
-        }
+    if !profiling.finder.as_mut().is_none_or(Finder::poll) {
+        return;
     }
-    while let Some(search) = profiling.searches.last() {
-        let section = search.section.as_ref().map_or(String::new(), |s| format!("-j {s} "));
-        let file = if profiling.kind != Kind::Linux {
-            workspace::relative(&search.file, workspace::LINUX).map(String::from)
-        } else {
-            Some(search.file.clone())
-        };
-        let text: Vec<String> = search.addresses.iter().map(|a| format!("{:x}", a.0)).collect();
-        let written = super::file_manager::write_file(&format!("{}{}", workspace::LINUX, list()), text.join("\n").as_bytes());
-        profiling.tool = file.filter(|_| written).and_then(|file| {
-            LinuxTool::start("names", &format!("run --user {FINDER} -a -i -f -C {section}-e {file} @{}", list()))
-        });
-        if profiling.tool.is_some() {
-            return;
-        }
-        profiling.searches.pop();
+    if let Some(mut finder) = profiling.finder.take() {
+        profiling.places = core::mem::take(&mut finder.places);
     }
-    fs::unlink(&format!("{}{}", workspace::LINUX, list()));
     ui::kill_timer(profiling.timer);
     profiling.timer = 0;
     show();

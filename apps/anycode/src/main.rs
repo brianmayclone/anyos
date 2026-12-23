@@ -284,6 +284,7 @@ fn build_and_run(
             performance_panel,
             terminals,
             profiling: None,
+            crash_report: None,
             extensions: Default::default(),
             webviews: Default::default(),
             ai_client: ai::AiClient::new(),
@@ -667,6 +668,9 @@ fn poll_build_output() {
             }
             logic::debugging::exited(exit_code);
             logic::profiling::ended();
+            if s.active_task_category == Some(tasks::TaskCategory::Run) {
+                logic::crash_report::ended(&s.build_output_buffer);
+            }
 
             s.build_process = None;
             // The build may have made programs to run.

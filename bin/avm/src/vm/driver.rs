@@ -1,7 +1,7 @@
 //! A driver under development that anyOS as the guest starts with the system.
 //! The guest's kernel gets it in firmware files and answers at an I/O port.
 //! The other side is `kernel/src/drivers/module/host.rs`.
-use alloc::{string::String, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 
 /// What a debugger has to learn before the guest goes on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +33,16 @@ pub(super) struct DriverTest {
     /// Not yet seen by the debugger.
     pub event: Option<Event>,
     pub finish: bool,
+}
+
+/// Two kinds of lines, which anyCode reads, too.
+pub(super) fn crash_places(stack: &[u64], libraries: &[Library]) -> String {
+    let list = |places: &[u64]| places.iter().map(|at| format!(" {at:#x}")).collect::<String>();
+    let mut out = format!("  Call stack:{}\n", list(stack));
+    for library in libraries {
+        out.push_str(&format!("  Sections of {}:{}\n", library.name, list(&library.sections)));
+    }
+    out
 }
 
 /// `/a/b/name.mod` is the driver `name`.
@@ -120,6 +130,8 @@ fn the_guest_reports_its_drivers() {
     (1..=18).for_each(|n| line.push_str(&alloc::format!("{n:016x},")));
     line.bytes().chain([b'\n']).for_each(|b| test.write(b));
     assert_eq!(test.event, Some(Event::Fault(core::array::from_fn(|i| i as u64 + 1))));
+    let text = crash_places(&[0x1027, 5], &[Library { name: "demo".into(), sections: alloc::vec![0x1000, 0x2000] }]);
+    assert_eq!(text, "  Call stack: 0x1027 0x5\n  Sections of demo: 0x1000 0x2000\n");
     assert_eq!(name("/a/b.c/my-driver.mod"), Some("my-driver"));
     assert_eq!(name("/a/.mod"), None);
 }

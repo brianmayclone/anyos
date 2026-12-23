@@ -129,6 +129,9 @@ what the driver did not release. After a crash it prints the registers. The
 complete kernel log is next to the driver, in `FILE.log`. The exit code is 0 if
 the driver was started and unloaded without errors.
 
+After a crash it writes the call stack and the addresses of the driver's
+sections, which `addr2line -j SECTION` turns into source lines.
+
 `avm driver FILE.mod SOCKET` waits for GDB at a socket of the Linux environment.
 GDB learns where the driver is before its first instruction runs. When kernel
 code fails, the machine stops at the faulty instruction. The names of the
