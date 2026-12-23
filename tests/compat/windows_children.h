@@ -285,7 +285,13 @@ static int test_exit_children(void) {
             !DuplicateHandle(self, child.process, self, &copy, 0, 0, 2) ||
             id(copy) != child.pid || !CloseHandle(child.process) ||
             DuplicateHandle(self, child.process, self, &ignored, 0, 0, 2) || GetLastError() != 6 ||
+#ifdef _WIN64
+            // A running process accepts handles, an ended one refuses them.
+            (!DuplicateHandle(self, copy, copy, &ignored, 0, 0, 2) && GetLastError() != 5 &&
+             GetLastError() != 6) ||
+#else
             DuplicateHandle(self, copy, copy, &ignored, 0, 0, 2) || GetLastError() != 50 ||
+#endif
             !DuplicateHandle(self, child.thread, self, &thread, 0, 0, 3) ||
             CloseHandle(child.thread) || WaitForSingleObject(thread, 10000) ||
             WaitForSingleObject(copy, 10000) || !GetExitCodeProcess(copy, &status) ||

@@ -481,3 +481,39 @@ u32 WIN(SHCreateThreadRef, 0) SHCreateThreadRef(int32_t *count, void **out) {
     return 0;
 }
 #include "shell_drop64.h"
+
+// ---- Exports without a public name: ordinals 14 and 172
+int GetUserDefaultLocaleName(u16 *, int);
+// The languages for HTTP requests: the user's own list, else the language
+// of the user's regional settings. `units` counts the terminator on entry.
+u32 WIN(SHGetAcceptLanguagesW, 0) SHGetAcceptLanguagesW(u16 *out, u32 *units) {
+    if (!out || !units || !*units) return 0x80004005u;
+    u16 value[256];
+    u32 bytes = sizeof value, n = 0;
+    if (RegGetValueW(0xffffffff80000001u, L"Software\\Microsoft\\Internet Explorer\\International", L"AcceptLanguage",
+                     2, NULL, value, &bytes) || !*value) {
+        if (!GetUserDefaultLocaleName(value, 256)) return 0x80004005u;
+    }
+    while (value[n]) ++n;
+    if (n >= *units) {
+        *units = 0;
+        return SMALL;
+    }
+    for (u32 i = 0; i <= n; ++i) out[i] = value[i];
+    *units = n;
+    return 0;
+}
+
+// The window of an object that implements IOleWindow.
+u32 WIN(IUnknown_GetWindow, 0) IUnknown_GetWindow(void *object, uintptr_t *window) {
+    static const u32 ole_window[4] = {0x114, 0, 0xc0, 0x46000000};
+    typedef u32 (*Method)(void *, ...);
+    void *site = NULL;
+    if (window) *window = 0;
+    if (!object || !window) return 0x80004005u;
+    u32 status = (*(Method **)object)[0](object, ole_window, &site);
+    if (status >> 31) return status;
+    status = (*(Method **)site)[3](site, window);
+    (*(Method **)site)[2](site);
+    return status;
+}

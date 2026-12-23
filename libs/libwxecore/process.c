@@ -339,3 +339,38 @@ EXPORT char *getenv(const char *name) {
     }
     return NULL;
 }
+
+IMPORT uintptr_t WxeObjectInfo(uintptr_t, uintptr_t);
+IMPORT unsigned GetLastError(void);
+// The program comes first, then its libraries in the order of loading.
+EXPORT int K32EnumProcessModules(uintptr_t process, uintptr_t *out, unsigned bytes, unsigned *needed) {
+    if (!needed || (bytes && !out)) return reject(998);
+    unsigned count = 0;
+    for (;; ++count) {
+        uintptr_t base = WxeObjectInfo(process, 3 + 256ull * count);
+        if (!base) break;
+        if (count < bytes / sizeof *out) out[count] = base;
+    }
+    if (!count || GetLastError() != 259) return 0;
+    *needed = count * (unsigned)sizeof *out;
+    return 1;
+}
+EXPORT int K32EnumProcessModulesEx(uintptr_t process, uintptr_t *out, unsigned bytes, unsigned *needed, unsigned filter) {
+    if (filter > 3) return reject(87);
+    if (filter != 1) return K32EnumProcessModules(process, out, bytes, needed);
+    if (!needed) return reject(998);
+    *needed = 0; // LIST_MODULES_32BIT, of which a Win64 process has none
+    return 1;
+}
+EXPORT unsigned K32GetModuleBaseNameW(uintptr_t process, uintptr_t module, uint16_t *out, unsigned cap) {
+    if (!out || !cap) return reject(87);
+    uint16_t path[1024];
+    unsigned n = module_path(process, module, path, 1024, 1), start = 0;
+    if (!n || n >= 1024) return n ? reject(122) : 0;
+    for (unsigned i = 0; i < n; ++i)
+        if (path[i] == '\\') start = i + 1;
+    unsigned i = 0;
+    for (; i + 1 < cap && start + i < n; ++i) out[i] = path[start + i];
+    out[i] = 0;
+    return i;
+}

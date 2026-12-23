@@ -73,6 +73,14 @@ static void check_received(void) {
     volatile H *data = MapViewOfFile(h, 4, 0, 0, 0);
     if (!data || !CloseHandle(h) || *data != 0x1234abcd || !UnmapViewOfFile(data)) ExitProcess(12);
 }
+// Copy a handle into the child and close the copy from here. Files move
+// in one direction only, and a pipe bound to a completion port stays.
+static int passes(H child, H object, int inherit) {
+    H target = 0;
+    return DuplicateHandle(UINTPTR_MAX, object, child, &target, 0, inherit, 2) && target &&
+           DuplicateHandle(child, target, 0, NULL, 0, 0, 1) &&
+           !DuplicateHandle(child, target, 0, NULL, 0, 0, 1) && GetLastError() == 6;
+}
 static H send_readonly(H child, H event, const W *file_path) {
     H channel = CreateFileMappingW(UINTPTR_MAX, NULL, 4, 0, 4096, exchange);
     H full = CreateFileMappingW(UINTPTR_MAX, NULL, 4, 0, 4096, NULL);
@@ -82,7 +90,7 @@ static H send_readonly(H child, H event, const W *file_path) {
     *data = 0x1234abcd;
     H reduced, target;
     if (!UnmapViewOfFile(data) || !DuplicateHandle(UINTPTR_MAX, full, UINTPTR_MAX, &reduced, 4, 0, 0) ||
-        !CloseHandle(full) || DuplicateHandle(UINTPTR_MAX, event, child, &target, 0, 0, 2) ||
+        !CloseHandle(full) || !passes(child, event, 0) ||
         DuplicateHandle(child, reduced, UINTPTR_MAX, &target, 0, 0, 2) ||
         DuplicateHandle(UINTPTR_MAX, reduced, child, &target, 2, 0, 0) ||
         !DuplicateHandle(UINTPTR_MAX, reduced, child, &target, 0, 0, 3) || CloseHandle(reduced))
@@ -194,11 +202,11 @@ void mainCRTStartup(void) {
     if (!notify || !done || WaitForSingleObject(notify, 5000)) ExitProcess(34);
     volatile H *box = MapViewOfFile(channel, 4, 0, 0, 0);
     H received;
-    if (!box || DuplicateHandle(process[0], box[8], UINTPTR_MAX, &received, 0, 0, 3) ||
-        DuplicateHandle(process[0], box[7], UINTPTR_MAX, &received, 0, 0, 3) ||
-        DuplicateHandle(process[0], box[6], UINTPTR_MAX, &received, 0, 1, 3) ||
-        DuplicateHandle(process[0], box[6], UINTPTR_MAX, &received, 2, 0, 1) ||
-        DuplicateHandle(process[0], box[6], UINTPTR_MAX, &received, 0, 0, 2) ||
+    if (!box) ExitProcess(35);
+    for (unsigned i = 6; i <= 7; ++i)
+        if (!DuplicateHandle(process[0], box[i], UINTPTR_MAX, &received, 0, i & 1, 2) || !CloseHandle(received))
+            ExitProcess(39);
+    if (DuplicateHandle(process[0], box[6], UINTPTR_MAX, &received, 2, 0, 0) ||
         !DuplicateHandle(process[0], box[6], UINTPTR_MAX, &received, 0, 0, 3)) ExitProcess(35);
     if (!UnmapViewOfFile(box) || MapViewOfFile(received, 2, 0, 0, 0) || GetLastError() != 5)
         ExitProcess(36);

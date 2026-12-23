@@ -15,7 +15,7 @@ use alloc::{
     sync::{Arc, Weak},
     vec::Vec,
 };
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 const MAX: usize = 256 * 1024;
 static SERVERS: Spinlock<Vec<Weak<End>>> = Spinlock::new(Vec::new());
@@ -34,13 +34,23 @@ pub(super) struct End {
     uid: u16,
     pid: u32,
     name: String,
+    // As given by the server, for FileNameInfo.
+    title: String,
     limit: u32,
     pub(super) overlapped: bool,
     ticket: u64,
     byte_stream: bool,
+    // PIPE_ACCESS_INBOUND (1) lets data in, PIPE_ACCESS_OUTBOUND (2) out.
+    direction: u32,
+    // Read mode of this end. A message pipe may also be read as bytes.
+    read_messages: AtomicBool,
     sizes: [u32; 2],
     timeout: u32,
     server: Option<Weak<End>>,
+    // Reads of this end that wait in the kernel, and data that outlives the
+    // connection: replies to such reads, or the rest after a server closed.
+    waiting: AtomicU32,
+    delivered: Spinlock<VecDeque<Vec<u8>>>,
     channel: Spinlock<Channel>,
 }
 
@@ -74,7 +84,8 @@ fn name(s: &str) -> Result<String, u32> {
 }
 
 fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
-    let path = name(&read_user_utf16_z(ptr, 257).ok_or(123u32)?)?;
+    let full = read_user_utf16_z(ptr, 257).ok_or(123u32)?;
+    let path = name(&full)?;
     let (sd, inherit) = security::attributes(attrs)?;
     let policy = security::Policy::capture(sd, security::Kind::Pipe)?;
     let bytes = copy_user_bytes(options, 24, 24).ok_or(998u32)?;
@@ -83,9 +94,17 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
     if limit == 0 || limit > 255 {
         return Err(87);
     }
-    // Duplex byte streams or duplex message pipes in message-read mode.
     // PIPE_REJECT_REMOTE_CLIENTS is implicit for all local endpoints.
-    if flags & !0x4008_0000 != 3 || !matches!(mode & !8, 0 | 6) {
+    // The rights to change the descriptor have no use, as it is fixed.
+    const OVERLAPPED: u32 = 0x4000_0000;
+    const FIRST_INSTANCE: u32 = 0x0008_0000;
+    const DESCRIPTOR_RIGHTS: u32 = 0x010c_0000;
+    let direction = flags & 3;
+    if direction == 0 || mode & 6 == 2 {
+        return Err(87); // Byte pipes cannot be read as messages.
+    }
+    if flags & !(OVERLAPPED | FIRST_INSTANCE | DESCRIPTOR_RIGHTS | 3) != 0 || mode & !(8 | 6) != 0 {
+        crate::serial_println!("wxe: pipe flags {:#x} mode {:#x} are not supported", flags, mode);
         return Err(50);
     }
     let uid = current_thread_uid();
@@ -98,13 +117,18 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
         uid,
         pid,
         name: path,
+        title: String::from(&full[8..]),
         limit,
         overlapped: flags & 0x4000_0000 != 0,
         ticket: REQUEST.fetch_add(1, Ordering::Relaxed),
-        byte_stream: mode & !8 == 0,
+        byte_stream: mode & 4 == 0,
+        direction,
+        read_messages: AtomicBool::new(mode & 2 != 0),
         sizes: [size(arg(3)), size(arg(4))],
         timeout: if arg(5) == 0 { 50 } else { arg(5) },
         server: None,
+        waiting: AtomicU32::new(0),
+        delivered: Spinlock::new(VecDeque::new()),
         channel: Spinlock::new(Channel {
             listening: true,
             ..Channel::default()
@@ -125,7 +149,7 @@ fn create(ptr: u64, options: u64, attrs: u64) -> Result<u64, u32> {
             // may narrow the same-user namespace, never widen it.
             if !other.policy.permits_sync(uid, gid, logged_in, 4)
                 || flags & 0x80000 != 0 || other.limit != limit || other.timeout != end.timeout
-                || other.byte_stream != end.byte_stream {
+                || other.byte_stream != end.byte_stream || other.direction != end.direction {
                 return Err(5);
             }
             count += 1;
@@ -142,7 +166,7 @@ pub(super) fn client(path: &str, access: u32, mode: u64, overlapped: bool) -> Re
     if !super::super::syscall_capability_allowed(super::super::SYS_PIPE2) {
         return Err(5);
     }
-    if mode != 3 || access != 0xc0000000 {
+    if mode != 3 {
         return Err(50);
     }
     let key = name(path)?;
@@ -151,6 +175,7 @@ pub(super) fn client(path: &str, access: u32, mode: u64, overlapped: bool) -> Re
     let gid = crate::task::scheduler::current_thread_gid();
     let logged_in = security::authenticated(uid);
     let required = security::Kind::Pipe.access(access).ok_or(5u32)?;
+    let direction = u32::from(required & 1 != 0) | u32::from(required & 2 != 0) << 1;
     let mut error = 2u32;
     let endpoint = {
         let list = SERVERS.lock();
@@ -160,6 +185,12 @@ pub(super) fn client(path: &str, access: u32, mode: u64, overlapped: bool) -> Re
                 continue;
             }
             if !server.policy.permits_sync(uid, gid, logged_in, required) {
+                error = 5;
+                continue;
+            }
+            // The client reads what goes out of the server and vice versa.
+            let offered = server.direction >> 1 | (server.direction & 1) << 1;
+            if direction & !offered != 0 {
                 error = 5;
                 continue;
             }
@@ -173,13 +204,18 @@ pub(super) fn client(path: &str, access: u32, mode: u64, overlapped: bool) -> Re
                 uid,
                 pid,
                 name: String::new(),
+                title: server.title.clone(),
                 limit: server.limit,
                 overlapped,
                 ticket: REQUEST.fetch_add(1, Ordering::Relaxed),
                 byte_stream: server.byte_stream,
+                direction: direction,
+                read_messages: AtomicBool::new(!server.byte_stream),
                 sizes: server.sizes,
                 timeout: server.timeout,
                 server: Some(Arc::downgrade(&server)),
+                waiting: AtomicU32::new(0),
+                delivered: Spinlock::new(VecDeque::new()),
                 channel: Spinlock::new(Channel::default()),
             });
             chan.client = Some(Arc::downgrade(&peer));
@@ -243,6 +279,50 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
         let (bytes, more) = end.transfer(buf, len, false)?;
         return Ok((1 << 32) | ((more as u64) << 33) | u64::from(bytes));
     }
+    if op == 12 {
+        // TransactNamedPipe: one message out, then its reply.
+        let field = |i: u64| arg.checked_add(i * 8).and_then(super::read_user_u64).ok_or(998u32);
+        let (out, out_len, reply, reply_len) = (field(0)?, field(1)? as u32, field(2)?, field(3)? as u32);
+        if !end.read_messages.load(Ordering::Acquire) {
+            return Err(230); // ERROR_BAD_PIPE
+        }
+        end.waiting.fetch_add(1, Ordering::AcqRel);
+        let result = end.wait_transfer(out, out_len, true)
+            .and_then(|_| end.wait_transfer(reply, reply_len, false));
+        end.waiting.fetch_sub(1, Ordering::AcqRel);
+        let (bytes, more) = result?;
+        return Ok((1 << 32) | ((more as u64) << 33) | u64::from(bytes));
+    }
+    if op == 10 {
+        // SetNamedPipeHandleState. PIPE_NOWAIT has no implementation.
+        if arg & !3 != 0 {
+            return Err(87);
+        }
+        if arg & 1 != 0 {
+            return Err(50);
+        }
+        if arg & 2 != 0 && end.byte_stream {
+            return Err(87);
+        }
+        end.read_messages.store(arg & 2 != 0, Ordering::Release);
+        return Ok(1);
+    }
+    if op == 11 {
+        // Type, both buffer sizes, instance limit, state and instance count.
+        let server = end.owner()?;
+        let instances = SERVERS.lock().iter().filter_map(Weak::upgrade)
+            .filter(|s| s.uid == server.uid && s.name == server.name).count() as u32;
+        let info = [
+            u32::from(end.server.is_none()) | u32::from(!end.byte_stream) << 2,
+            end.sizes[0], end.sizes[1], end.limit,
+            u32::from(end.read_messages.load(Ordering::Acquire)) << 1, instances,
+        ];
+        let mut bytes = [0u8; 24];
+        for (out, value) in bytes.chunks_exact_mut(4).zip(info) {
+            out.copy_from_slice(&value.to_le_bytes());
+        }
+        return if copy_to_user_bytes(arg, &bytes, 24) { Ok(1) } else { Err(998) };
+    }
     if op == 5 || op == 6 {
         let server = end.owner()?;
         let chan = server.channel.lock();
@@ -290,6 +370,11 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
             if ch.client.is_none() && ch.request == 0 {
                 return Err(233);
             }
+            // Unread data is lost, except for reads that already wait.
+            if let Some(client) = ch.client.as_ref().and_then(Weak::upgrade) {
+                let count = ch.queue[1].len().min(client.waiting.load(Ordering::Acquire) as usize);
+                client.delivered.lock().extend(ch.queue[1].drain(..count));
+            }
             *ch = Channel::default();
             Ok(1)
         }
@@ -297,7 +382,34 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
     }
 }
 
+impl Drop for End {
+    fn drop(&mut self) {
+        let mut ch = self.channel.lock();
+        if let Some(client) = ch.client.as_ref().and_then(Weak::upgrade) {
+            client.delivered.lock().append(&mut ch.queue[1]);
+        }
+    }
+}
+
 impl End {
+    /// Transfer on a synchronous handle, waiting for data or for room.
+    pub(super) fn wait_transfer(self: &Arc<Self>, buffer: u64, len: u32, write: bool) -> Result<(u32, bool), u32> {
+        self.waiting.fetch_add(u32::from(!write), Ordering::AcqRel);
+        let result = loop {
+            match self.transfer(buffer, len, write) {
+                Err(232) if !user_retirement_requested() => {
+                    sys_sleep(1);
+                }
+                result => break result,
+            }
+        };
+        self.waiting.fetch_sub(u32::from(!write), Ordering::AcqRel);
+        result
+    }
+    /// The name below the pipe device, with its leading backslash.
+    pub(super) fn title(&self) -> &str {
+        &self.title
+    }
     fn owner(self: &Arc<Self>) -> Result<Arc<Self>, u32> {
         match &self.server {
             Some(server) => server.upgrade().ok_or(109),
@@ -322,6 +434,15 @@ impl End {
         len: u32,
         write: bool,
     ) -> Result<(u32, bool), u32> {
+        if self.direction & if write { 2 } else { 1 } == 0 {
+            return Err(5);
+        }
+        if !write && len != 0 {
+            let mut rest = self.delivered.lock();
+            if !rest.is_empty() {
+                return self.take(&mut rest, buffer, len);
+            }
+        }
         let server = self.owner()?;
         let side = usize::from(self.server.is_some());
         if len as usize > MAX {
@@ -355,7 +476,10 @@ impl End {
             }
             return Ok((len, false));
         }
-        let queue = &mut ch.queue[side];
+        self.take(&mut ch.queue[side], buffer, len)
+    }
+
+    fn take(&self, queue: &mut VecDeque<Vec<u8>>, buffer: u64, len: u32) -> Result<(u32, bool), u32> {
         let msg = queue.front_mut().ok_or(232u32)?;
         let n = msg.len().min(len as usize);
         if !copy_to_user_bytes(buffer, &msg[..n], MAX) {
@@ -367,6 +491,6 @@ impl End {
         } else {
             queue.pop_front();
         }
-        Ok((n as u32, more && !server.byte_stream))
+        Ok((n as u32, more && self.read_messages.load(Ordering::Acquire)))
     }
 }

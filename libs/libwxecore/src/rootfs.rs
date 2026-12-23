@@ -38,6 +38,7 @@ slc.dll
 ktmw32.dll
 powrprof.dll
 api-ms-win-power-base-l1-1-0.dll
+api-ms-win-power-setting-l1-1-0.dll
 sppc.dll
 osppc.dll
 userenv.dll
@@ -82,6 +83,7 @@ wevtapi.dll
 httpapi.dll
 winhttp.dll
 iphlpapi.dll
+dnsapi.dll
 urlmon.dll
 xmllite.dll
 mlang.dll
@@ -391,23 +393,23 @@ ntdll.dll!WxeNtClose=nt:0x0003
 ntdll.dll!LdrLockLoaderLock=forward:wxegdi.dll!LdrLockLoaderLock
 ntdll.dll!LdrUnlockLoaderLock=forward:wxegdi.dll!LdrUnlockLoaderLock
 ntdll.dll!NtCancelIoFileEx=forward:wxegdi.dll!NtCancelIoFileEx
-ntdll.dll!NtClose=forward:wxegdi.dll!NtClose
-ntdll.dll!NtCreateKey=forward:wxegdi.dll!NtCreateKey
+ntdll.dll!NtClose=forward:wxegdi.dll!WxeKeyNtClose
+ntdll.dll!NtCreateKey=forward:wxegdi.dll!WxeKeyNtCreateKey
 ntdll.dll!NtOpenKey=forward:wxegdi.dll!NtOpenKey
-ntdll.dll!NtOpenKeyEx=forward:wxegdi.dll!NtOpenKeyEx
-ntdll.dll!NtQueryValueKey=forward:wxegdi.dll!NtQueryValueKey
-ntdll.dll!NtSetValueKey=forward:wxegdi.dll!NtSetValueKey
-ntdll.dll!NtDeleteKey=forward:wxegdi.dll!NtDeleteKey
-ntdll.dll!NtQueryKey=forward:wxegdi.dll!NtQueryKey
-ntdll.dll!NtEnumerateKey=forward:wxegdi.dll!NtEnumerateKey
-ntdll.dll!NtEnumerateValueKey=forward:wxegdi.dll!NtEnumerateValueKey
+ntdll.dll!NtOpenKeyEx=forward:wxegdi.dll!WxeKeyNtOpenKeyEx
+ntdll.dll!NtQueryValueKey=forward:wxegdi.dll!WxeKeyNtQueryValueKey
+ntdll.dll!NtSetValueKey=forward:wxegdi.dll!WxeKeyNtSetValueKey
+ntdll.dll!NtDeleteKey=forward:wxegdi.dll!WxeKeyNtDeleteKey
+ntdll.dll!NtQueryKey=forward:wxegdi.dll!WxeKeyNtQueryKey
+ntdll.dll!NtEnumerateKey=forward:wxegdi.dll!WxeKeyNtEnumerateKey
+ntdll.dll!NtEnumerateValueKey=forward:wxegdi.dll!WxeKeyNtEnumerateValueKey
 ntdll.dll!NtQueryMultipleValueKey=forward:wxegdi.dll!NtQueryMultipleValueKey
-ntdll.dll!NtDeleteValueKey=forward:wxegdi.dll!NtDeleteValueKey
-ntdll.dll!NtFlushKey=forward:wxegdi.dll!NtFlushKey
+ntdll.dll!NtDeleteValueKey=forward:wxegdi.dll!WxeKeyNtDeleteValueKey
+ntdll.dll!NtFlushKey=forward:wxegdi.dll!WxeKeyNtFlushKey
 ntdll.dll!NtRenameKey=forward:wxegdi.dll!NtRenameKey
 ntdll.dll!NtSetInformationKey=forward:wxegdi.dll!NtSetInformationKey
 ntdll.dll!NtNotifyChangeMultipleKeys=forward:wxegdi.dll!NtNotifyChangeMultipleKeys
-ntdll.dll!NtNotifyChangeKey=forward:wxegdi.dll!NtNotifyChangeKey
+ntdll.dll!NtNotifyChangeKey=forward:wxegdi.dll!WxeKeyNtNotifyChangeKey
 ntdll.dll!NtSetEvent=forward:wxegdi.dll!NtSetEvent
 ntdll.dll!NtDuplicateObject=forward:wxegdi.dll!NtDuplicateObject
 ntdll.dll!NtQueryObject=forward:wxegdi.dll!NtQueryObject
@@ -442,6 +444,36 @@ ntdll.dll!NtCreateKeyedEvent=forward:wxegdi.dll!NtCreateKeyedEvent
 ntdll.dll!NtReleaseKeyedEvent=forward:wxegdi.dll!NtReleaseKeyedEvent
 ntdll.dll!NtWaitForKeyedEvent=forward:wxegdi.dll!NtWaitForKeyedEvent
 ntdll.dll!NtDeviceIoControlFile=forward:wxegdi.dll!NtDeviceIoControlFile
+ntdll.dll!NtSetInformationProcess=forward:wxegdi.dll!NtSetInformationProcess
+ntdll.dll!ZwSetInformationProcess=forward:wxegdi.dll!NtSetInformationProcess
+ntdll.dll!NtSetInformationThread=forward:wxegdi.dll!NtSetInformationThread
+ntdll.dll!ZwSetInformationThread=forward:wxegdi.dll!NtSetInformationThread
+ntdll.dll!NtWaitForSingleObject=forward:wxegdi.dll!NtWaitForSingleObject
+ntdll.dll!ZwWaitForSingleObject=forward:wxegdi.dll!NtWaitForSingleObject
+ntdll.dll!NtWaitForMultipleObjects=forward:wxegdi.dll!NtWaitForMultipleObjects
+ntdll.dll!ZwWaitForMultipleObjects=forward:wxegdi.dll!NtWaitForMultipleObjects
+ntdll.dll!NtSignalAndWaitForSingleObject=forward:wxegdi.dll!NtSignalAndWaitForSingleObject
+ntdll.dll!ZwSignalAndWaitForSingleObject=forward:wxegdi.dll!NtSignalAndWaitForSingleObject
+ntdll.dll!NtOpenProcess=forward:wxegdi.dll!NtOpenProcess
+ntdll.dll!ZwOpenProcess=forward:wxegdi.dll!NtOpenProcess
+ntdll.dll!NtOpenThread=forward:wxegdi.dll!NtOpenThread
+ntdll.dll!ZwOpenThread=forward:wxegdi.dll!NtOpenThread
+ntdll.dll!NtOpenProcessToken=forward:wxegdi.dll!NtOpenProcessToken
+ntdll.dll!ZwOpenProcessToken=forward:wxegdi.dll!NtOpenProcessToken
+ntdll.dll!NtOpenProcessTokenEx=forward:wxegdi.dll!NtOpenProcessTokenEx
+ntdll.dll!ZwOpenProcessTokenEx=forward:wxegdi.dll!NtOpenProcessTokenEx
+ntdll.dll!NtOpenThreadToken=forward:wxegdi.dll!NtOpenThreadToken
+ntdll.dll!ZwOpenThreadToken=forward:wxegdi.dll!NtOpenThreadToken
+ntdll.dll!NtOpenThreadTokenEx=forward:wxegdi.dll!NtOpenThreadTokenEx
+ntdll.dll!ZwOpenThreadTokenEx=forward:wxegdi.dll!NtOpenThreadTokenEx
+ntdll.dll!NtQueryVirtualMemory=forward:wxegdi.dll!NtQueryVirtualMemory
+ntdll.dll!NtCreateSection=forward:wxegdi.dll!NtCreateSection
+ntdll.dll!NtMapViewOfSection=forward:wxegdi.dll!NtMapViewOfSection
+ntdll.dll!NtUnmapViewOfSection=forward:wxegdi.dll!NtUnmapViewOfSection
+ntdll.dll!ZwQueryVirtualMemory=forward:wxegdi.dll!NtQueryVirtualMemory
+ntdll.dll!RtlDestroyHeap=forward:wxegdi.dll!RtlDestroyHeap
+kernelbase.dll!SignalObjectAndWait=forward:wxegdi.dll!SignalObjectAndWait
+kernel32.dll!SignalObjectAndWait=forward:kernelbase.dll!SignalObjectAndWait
 ntdll.dll!RtlNtStatusToDosError=forward:wxegdi.dll!RtlNtStatusToDosError
 ntdll.dll!NtCreateFile=forward:wxegdi.dll!NtCreateFile
 ntdll.dll!ZwCreateFile=nt:0x000e
@@ -1690,6 +1722,103 @@ kernel32.dll!GetProcessShutdownParameters=forward:wxegdi.dll!GetProcessShutdownP
 kernel32.dll!SetProcessShutdownParameters=forward:wxegdi.dll!SetProcessShutdownParameters
 kernel32.dll!GetExitCodeProcess=forward:wxegdi.dll!GetExitCodeProcess
 kernel32.dll!WxePipe=win32:pipe:create
+kernel32.dll!WxeObjectInfo=win32:object:info
+advapi32.dll!CreateProcessAsUserW=forward:wxegdi.dll!CreateProcessAsUserW
+kernelbase.dll!SetNamedPipeHandleState=forward:wxegdi.dll!SetNamedPipeHandleState
+kernel32.dll!SetNamedPipeHandleState=forward:kernelbase.dll!SetNamedPipeHandleState
+kernelbase.dll!GetNamedPipeInfo=forward:wxegdi.dll!GetNamedPipeInfo
+kernel32.dll!GetNamedPipeInfo=forward:kernelbase.dll!GetNamedPipeInfo
+kernelbase.dll!GetNamedPipeHandleStateW=forward:wxegdi.dll!GetNamedPipeHandleStateW
+kernel32.dll!GetNamedPipeHandleStateW=forward:kernelbase.dll!GetNamedPipeHandleStateW
+kernelbase.dll!TransactNamedPipe=forward:wxegdi.dll!TransactNamedPipe
+kernel32.dll!TransactNamedPipe=forward:kernelbase.dll!TransactNamedPipe
+kernelbase.dll!GetThreadId=forward:wxegdi.dll!GetThreadId
+kernel32.dll!GetThreadId=forward:kernelbase.dll!GetThreadId
+kernelbase.dll!GetProcessIdOfThread=forward:wxegdi.dll!GetProcessIdOfThread
+kernel32.dll!GetProcessIdOfThread=forward:kernelbase.dll!GetProcessIdOfThread
+kernelbase.dll!GetProcessHandleCount=forward:wxegdi.dll!GetProcessHandleCount
+kernel32.dll!GetProcessHandleCount=forward:kernelbase.dll!GetProcessHandleCount
+userenv.dll!RegisterGPNotification=forward:wxegdi.dll!RegisterGPNotification
+userenv.dll!UnregisterGPNotification=forward:wxegdi.dll!UnregisterGPNotification
+userenv.dll!EnterCriticalPolicySection=forward:wxegdi.dll!EnterCriticalPolicySection
+userenv.dll!LeaveCriticalPolicySection=forward:wxegdi.dll!LeaveCriticalPolicySection
+user32.dll!RegisterPowerSettingNotification=forward:wxegdi.dll!RegisterPowerSettingNotification
+user32.dll!UnregisterPowerSettingNotification=forward:wxegdi.dll!UnregisterPowerSettingNotification
+advapi32.dll!LookupPrivilegeValueW=forward:wxegdi.dll!LookupPrivilegeValueW
+advapi32.dll!AdjustTokenPrivileges=forward:wxegdi.dll!AdjustTokenPrivileges
+powrprof.dll!PowerSettingRegisterNotification=forward:wxegdi.dll!PowerSettingRegisterNotification
+powrprof.dll!PowerSettingUnregisterNotification=forward:wxegdi.dll!PowerSettingUnregisterNotification
+api-ms-win-power-setting-l1-1-0.dll!PowerSettingRegisterNotification=forward:wxegdi.dll!PowerSettingRegisterNotification
+api-ms-win-power-setting-l1-1-0.dll!PowerSettingUnregisterNotification=forward:wxegdi.dll!PowerSettingUnregisterNotification
+kernelbase.dll!SetThreadDescription=forward:wxegdi.dll!SetThreadDescription
+kernel32.dll!SetThreadDescription=forward:kernelbase.dll!SetThreadDescription
+kernelbase.dll!GetThreadDescription=forward:wxegdi.dll!GetThreadDescription
+kernel32.dll!GetThreadDescription=forward:kernelbase.dll!GetThreadDescription
+kernelbase.dll!GetThreadPriorityBoost=forward:wxegdi.dll!GetThreadPriorityBoost
+kernel32.dll!GetThreadPriorityBoost=forward:kernelbase.dll!GetThreadPriorityBoost
+kernelbase.dll!SetThreadPriorityBoost=forward:wxegdi.dll!SetThreadPriorityBoost
+kernel32.dll!SetThreadPriorityBoost=forward:kernelbase.dll!SetThreadPriorityBoost
+iphlpapi.dll!NotifyAddrChange=forward:wxegdi.dll!NotifyAddrChange
+iphlpapi.dll!CancelIPChangeNotify=forward:wxegdi.dll!CancelIPChangeNotify
+user32.dll!SetProcessDpiAwarenessInternal=forward:wxegdi.dll!SetProcessDpiAwareness
+dnsapi.dll!DnsQuery_A=forward:wxegdi.dll!DnsQuery_A
+dnsapi.dll!DnsQuery_W=forward:wxegdi.dll!DnsQuery_W
+dnsapi.dll!DnsQuery_UTF8=forward:wxegdi.dll!DnsQuery_UTF8
+dnsapi.dll!DnsFree=forward:wxegdi.dll!DnsFree
+dnsapi.dll!DnsRecordListFree=forward:wxegdi.dll!DnsRecordListFree
+user32.dll!GetRawInputDeviceList=forward:wxegdi.dll!GetRawInputDeviceList
+user32.dll!GetRawInputDeviceInfoW=forward:wxegdi.dll!GetRawInputDeviceInfoW
+user32.dll!IsHungAppWindow=forward:wxegdi.dll!IsHungAppWindow
+user32.dll!GetWindowDisplayAffinity=forward:wxegdi.dll!GetWindowDisplayAffinity
+user32.dll!SetWindowDisplayAffinity=forward:wxegdi.dll!SetWindowDisplayAffinity
+dwmapi.dll!DwmExtendFrameIntoClientArea=forward:wxegdi.dll!DwmExtendFrameIntoClientArea
+dwmapi.dll!DwmDefWindowProc=forward:wxegdi.dll!DwmDefWindowProc
+shcore.dll!GetScaleFactorForMonitor=forward:wxegdi.dll!GetScaleFactorForMonitor
+api-ms-win-shcore-scaling-l1-1-1.dll!GetScaleFactorForMonitor=forward:wxegdi.dll!GetScaleFactorForMonitor
+gdi32.dll!GetICMProfileW=forward:wxegdi.dll!GetICMProfileW
+advapi32.dll!LookupAccountNameW=forward:wxegdi.dll!LookupAccountNameW
+crypt32.dll!CryptProtectMemory=forward:wxegdi.dll!CryptProtectMemory
+crypt32.dll!CryptUnprotectMemory=forward:wxegdi.dll!CryptUnprotectMemory
+netapi32.dll!NetUserGetInfo=forward:wxegdi.dll!NetUserGetInfo
+kernelbase.dll!K32EnumProcessModules=forward:wxegdi.dll!K32EnumProcessModules
+kernel32.dll!K32EnumProcessModules=forward:wxegdi.dll!K32EnumProcessModules
+kernelbase.dll!K32EnumProcessModulesEx=forward:wxegdi.dll!K32EnumProcessModulesEx
+kernel32.dll!K32EnumProcessModulesEx=forward:wxegdi.dll!K32EnumProcessModulesEx
+kernelbase.dll!K32GetModuleBaseNameW=forward:wxegdi.dll!K32GetModuleBaseNameW
+kernel32.dll!K32GetModuleBaseNameW=forward:wxegdi.dll!K32GetModuleBaseNameW
+kernelbase.dll!GetDllDirectoryW=forward:wxegdi.dll!GetDllDirectoryW
+kernel32.dll!GetDllDirectoryW=forward:wxegdi.dll!GetDllDirectoryW
+kernelbase.dll!GetGeoInfoW=forward:wxegdi.dll!GetGeoInfoW
+kernel32.dll!GetGeoInfoW=forward:wxegdi.dll!GetGeoInfoW
+psapi.dll!EnumProcessModules=forward:kernel32.dll!K32EnumProcessModules
+psapi.dll!EnumProcessModulesEx=forward:kernel32.dll!K32EnumProcessModulesEx
+psapi.dll!GetModuleBaseNameW=forward:kernel32.dll!K32GetModuleBaseNameW
+kernelbase.dll!GetActiveProcessorCount=forward:wxegdi.dll!GetActiveProcessorCount
+kernel32.dll!GetActiveProcessorCount=forward:kernelbase.dll!GetActiveProcessorCount
+kernelbase.dll!GetMaximumProcessorCount=forward:wxegdi.dll!GetMaximumProcessorCount
+kernel32.dll!GetMaximumProcessorCount=forward:kernelbase.dll!GetMaximumProcessorCount
+kernelbase.dll!GetActiveProcessorGroupCount=forward:wxegdi.dll!GetActiveProcessorGroupCount
+kernel32.dll!GetActiveProcessorGroupCount=forward:kernelbase.dll!GetActiveProcessorGroupCount
+kernelbase.dll!GetMaximumProcessorGroupCount=forward:wxegdi.dll!GetMaximumProcessorGroupCount
+kernel32.dll!GetMaximumProcessorGroupCount=forward:kernelbase.dll!GetMaximumProcessorGroupCount
+kernelbase.dll!GetCurrentProcessorNumber=forward:wxegdi.dll!GetCurrentProcessorNumber
+kernel32.dll!GetCurrentProcessorNumber=forward:kernelbase.dll!GetCurrentProcessorNumber
+kernelbase.dll!PrefetchVirtualMemory=forward:wxegdi.dll!PrefetchVirtualMemory
+kernel32.dll!PrefetchVirtualMemory=forward:kernelbase.dll!PrefetchVirtualMemory
+imm32.dll!ImmGetIMEFileNameW=forward:wxegdi.dll!ImmGetIMEFileNameW
+ole32.dll!CoAllowSetForegroundWindow=forward:wxegdi.dll!CoAllowSetForegroundWindow
+ole32.dll!ReleaseStgMedium=forward:wxegdi.dll!ReleaseStgMedium
+shell32.dll!SHChangeNotify=forward:wxegdi.dll!SHChangeNotify
+user32.dll!IsWindowArranged=forward:wxegdi.dll!IsWindowArranged
+advapi32.dll!PerfStartProviderEx=forward:wxegdi.dll!PerfStartProviderEx
+advapi32.dll!PerfStartProvider=forward:wxegdi.dll!PerfStartProvider
+advapi32.dll!PerfStopProvider=forward:wxegdi.dll!PerfStopProvider
+advapi32.dll!PerfSetCounterSetInfo=forward:wxegdi.dll!PerfSetCounterSetInfo
+advapi32.dll!PerfCreateInstance=forward:wxegdi.dll!PerfCreateInstance
+advapi32.dll!PerfDeleteInstance=forward:wxegdi.dll!PerfDeleteInstance
+advapi32.dll!PerfSetCounterRefValue=forward:wxegdi.dll!PerfSetCounterRefValue
+shlwapi.dll!SHGetAcceptLanguagesW=forward:wxegdi.dll!SHGetAcceptLanguagesW
+shlwapi.dll!IUnknown_GetWindow=forward:wxegdi.dll!IUnknown_GetWindow
 kernel32.dll!WxeNamedPipe=win32:pipe:named
 kernel32.dll!WxeLicenseStart=win32:license:start
 kernel32.dll!WxeMsiStart=win32:msi:start
@@ -2098,7 +2227,6 @@ kernelbase.dll!SetEvent=win32:event:set
 kernelbase.dll!ResetEvent=win32:event:reset
 kernelbase.dll!DuplicateHandle=forward:wxegdi.dll!WxeDispatchDuplicate
 kernel32.dll!WxeNativeDuplicate=win32:handle:duplicate
-kernel32.dll!WxeSendSection=win32:child:send-section
 kernel32.dll!WxeWaitForSingleObject=win32:handle:wait
 kernel32.dll!WxeWaitAll=win32:handle:wait-all
 kernelbase.dll!WaitForSingleObject=forward:wxegdi.dll!WaitForSingleObject
@@ -4074,6 +4202,7 @@ const BASE_DLLS: &[&str] = &[
     "httpapi.dll",
     "winhttp.dll",
     "iphlpapi.dll",
+    "dnsapi.dll",
     "rasapi32.dll",
     "urlmon.dll",
     "xmllite.dll",
@@ -4101,6 +4230,7 @@ const BASE_DLLS: &[&str] = &[
     "ktmw32.dll",
     "powrprof.dll",
     "api-ms-win-power-base-l1-1-0.dll",
+    "api-ms-win-power-setting-l1-1-0.dll",
     "sppc.dll",
     "osppc.dll",
     "shcore.dll",
@@ -4244,6 +4374,19 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
         join(&config.drive_c, "Users/Public/Documents"),
         join(&config.drive_c, "Users/Default/Desktop"),
         join(&config.drive_c, "Users/Default/Documents"),
+        join(&config.drive_c, "Windows/System32/drivers"),
+        join(&config.drive_c, "Windows/System32/drivers/etc"),
+        join(&config.drive_c, "Windows/WXERegistry"),
+        join(&config.drive_c, "Windows/WXERegistry/800000026"),
+        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM"),
+        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM/KCURRENTCONTROLSET"),
+        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM/KCURRENTCONTROLSET/KSERVICES"),
+        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM/KCURRENTCONTROLSET/KSERVICES/KTCPIP"),
+        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM/KCURRENTCONTROLSET/KSERVICES/KTCPIP/KPARAMETERS"),
+        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM/KCURRENTCONTROLSET/KSERVICES/KTCPIP6"),
+        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM/KCURRENTCONTROLSET/KSERVICES/KTCPIP6/KPARAMETERS"),
+        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM/KCURRENTCONTROLSET/KSERVICES/KDNSCACHE"),
+        join(&config.drive_c, "Windows/WXERegistry/800000026/KSYSTEM/KCURRENTCONTROLSET/KSERVICES/KDNSCACHE/KPARAMETERS"),
         join(&config.drive_c, "Program Files"),
         join(&config.drive_c, "Program Files/Common Files"),
         join(&config.drive_c, "Program Files (x86)"),
@@ -4261,6 +4404,12 @@ pub(crate) fn ensure_layout_for_drive(config: &WxeConfig, drive: &str) -> bool {
     if path_exists(native_font) && !path_exists(&guest_font) {
         ok &= fs::read_to_vec(native_font)
             .is_ok_and(|bytes| fs::write_bytes(&guest_font, &bytes).is_ok());
+    }
+
+    // Name resolvers read this file and watch it for changes.
+    let hosts = join(&config.drive_c, "Windows/System32/drivers/etc/hosts");
+    if !path_exists(&hosts) {
+        ok &= fs::write_bytes(&hosts, b"# Static host names, one address and its names per line\r\n").is_ok();
     }
 
     let manifest = join(&config.db, "dll-manifest");

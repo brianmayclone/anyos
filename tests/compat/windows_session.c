@@ -122,7 +122,7 @@ static void other_process(u32 mine) {
     CHECK(CloseHandle(child.process) && CloseHandle(child.thread));
     CHECK(GetProcessId(process) == child.pid);
     CHECK(GetExitCodeProcess(process, &value) && value == 259);
-    CHECK(!OpenProcessToken(process, 0x20, &token) && GetLastError() == 5);
+    CHECK(!OpenProcessToken(process, 0x200, &token) && GetLastError() == 5);
     CHECK(OpenProcessToken(process, 15, &token));
     CHECK(GetTokenInformation(token, 8, &value, 4, &size) && value == 1);
     CHECK(GetTokenInformation(token, 12, &value, 4, &size) && value == mine);

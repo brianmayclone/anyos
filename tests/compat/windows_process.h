@@ -193,9 +193,13 @@ static void test_process(void) {
     if (!open_process || !process_id || process_id(self) != pid ||
         open_process(0x400, 0, 0) || GetLastError() != 87 ||
         open_process(0x400, 0, 0x7ffffffc) || GetLastError() != 87 ||
-        open_process(0x410, 0, pid) || GetLastError() != 5 ||
-        open_process(0x400, 1, pid) || GetLastError() != 50)
+        open_process(0x00800000, 0, pid)) // No such right
         ExitProcess(211);
+    // Reading memory and inheriting are rights of their own on Win64.
+    for (unsigned i = 0; i < 2; ++i) {
+        uintptr_t own = open_process(i ? 0x400 : 0x410, (int)i, pid);
+        if (!own || process_id(own) != pid || !CloseHandle(own)) ExitProcess(211);
+    }
     uintptr_t handle = open_process(0x1000, 0, pid);
     test_process_memory(module, self, handle);
     if (!handle || process_id(handle) != pid || !CloseHandle(handle) ||
@@ -467,7 +471,7 @@ static void test_tokens(void) {
         ExitProcess(203);
     // The WXE principal can be queried but cannot be changed through these handles.
     if (OpenProcessToken(0xffffffff, 8, &token) || token || GetLastError() != 6 ||
-        OpenProcessToken(UINTPTR_MAX, 0x20, &token) || token || GetLastError() != 5 ||
+        OpenProcessToken(UINTPTR_MAX, 0x200, &token) || token || GetLastError() != 5 ||
         OpenThreadToken(UINTPTR_MAX - 1, 8, 1, &token) || token || GetLastError() != 1008 ||
         !OpenProcessToken(UINTPTR_MAX, 10, &token) || !token)
         ExitProcess(203);

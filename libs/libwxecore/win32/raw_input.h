@@ -123,6 +123,50 @@ u32 WIN(GetRegisteredRawInputDevices, 12) GetRegisteredRawInputDevices(RawDevice
     return n;
 }
 
+#ifndef _M_IX86
+// anyOS merges all pointers and all keyboards into one device each.
+enum { RAW_MOUSE = 1, RAW_KEYBOARD = 2 };
+typedef struct { uintptr_t device; u32 type; } RawDeviceEntry;
+u32 WIN(GetRawInputDeviceList, 12) GetRawInputDeviceList(RawDeviceEntry *out, u32 *count, u32 size) {
+    if (!count || size != sizeof *out) return fail(87), UINT32_MAX;
+    u32 room = *count;
+    *count = 2;
+    if (!out) return 0;
+    if (room < 2) return fail(122), UINT32_MAX;
+    out[0] = (RawDeviceEntry){RAW_MOUSE, 0};
+    out[1] = (RawDeviceEntry){RAW_KEYBOARD, 1};
+    return 2;
+}
+u32 WIN(GetRawInputDeviceInfoW, 16) GetRawInputDeviceInfoW(uintptr_t device, u32 command, void *out, u32 *size) {
+    enum { DEVICE_NAME = 0x20000007, DEVICE_INFO = 0x2000000b, PREPARSED = 0x20000005 };
+    static const u16 mouse[] = L"\\\\?\\HID#ANYOS_MOUSE#0#{378de44c-56ef-11d1-bc8c-00a0c91405dd}";
+    static const u16 keyboard[] = L"\\\\?\\HID#ANYOS_KEYBOARD#0#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}";
+    if (!size) return fail(87), UINT32_MAX;
+    if (device != RAW_MOUSE && device != RAW_KEYBOARD) return fail(6), UINT32_MAX;
+    int keys = device == RAW_KEYBOARD;
+    // RID_DEVICE_INFO: mouse id, buttons, rate and wheel, or the enhanced
+    // 101/102 key layout with 12 function keys and 3 indicators.
+    const u32 info[8] = {32, (u32)keys, keys ? 4 : 256, keys ? 0 : 5, keys ? 1 : 0, keys ? 12 : 0, keys ? 3 : 0,
+                         keys ? 102 : 0};
+    const void *data = info;
+    u32 need = sizeof info, bytes = sizeof info;
+    if (command == DEVICE_NAME) {
+        data = keys ? keyboard : mouse;
+        bytes = keys ? sizeof keyboard : sizeof mouse;
+        need = bytes / 2; // Characters for this command only
+    } else if (command == PREPARSED) {
+        *size = 0; // No HID report descriptor
+        return 0;
+    } else if (command != DEVICE_INFO) return fail(87), UINT32_MAX;
+    u32 room = *size;
+    *size = need;
+    if (!out) return 0;
+    if (room < need) return UINT32_MAX;
+    __builtin_memcpy(out, data, bytes);
+    return need;
+}
+#endif
+
 static RawSlot *raw_slot(uintptr_t token) {
     RawSlot *s = &raw_slots[token & 1023];
     return token && s->token == token && s->tid == me() ? s : NULL;

@@ -142,7 +142,12 @@ int WIN(OpenProcessToken, 12) OpenProcessToken(uintptr_t process, u32 rights, ui
     } else if (!wxe_process_owner(process, owner)) {
         return 0;
     }
-    if (!(rights & 15) || (rights & ~0x2000fu))
+#ifdef _M_IX86
+    const u32 known = 0x2000f;
+#else
+    const u32 known = 0xf01ff; // TOKEN_ALL_ACCESS
+#endif
+    if (!(rights & known) || (rights & ~known))
         return error(5);
     return allocate(owner[0], rights, 1, 0, owner[1], out);
 }
@@ -164,6 +169,18 @@ int WIN(DuplicateToken, 12) DuplicateToken(uintptr_t handle, u32 level, uintptr_
         return error(5);
     return allocate(current, 8, 2, level, token.session, out);
 }
+#ifndef _M_IX86
+// CreateProcessAsUser needs TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY.
+int wxe_own_primary_token(uintptr_t handle) {
+    Token token;
+    u32 current;
+    if (!lookup(handle, &token)) return error(6);
+    if ((token.rights & 9) != 9) return error(5);
+    if (token.type != 1) return error(1309); // ERROR_BAD_TOKEN_TYPE
+    if (!WxeCurrentPrincipal(&current) || current != token.principal) return error(1314);
+    return 1;
+}
+#endif
 int close_token(uintptr_t handle) {
     unsigned idx = handle % MAX_TOKENS;
     enter();
@@ -533,6 +550,19 @@ DISPATCH_IMPORT int GetUserNameW(u16 *, u32 *);
 DISPATCH_IMPORT int GetComputerNameW(u16 *, u32 *);
 #endif
 
+// Well-known accounts that exist on every system.
+typedef struct {
+    u32 sid[4];
+    const u16 *account, *authority;
+    u32 type;
+} KnownAccount;
+static const KnownAccount known_accounts[] = {
+    {{0x101, 1u << 24, 0, 0}, L"Everyone", L"", 5},
+    {{0x101, 5u << 24, 18, 0}, L"SYSTEM", L"NT AUTHORITY", 5},
+    {{0x201, 5u << 24, 32, 544}, L"Administrators", L"BUILTIN", 4},
+    {{0x201, 5u << 24, 32, 545}, L"Users", L"BUILTIN", 4},
+};
+
 // Resolve only identities that WXE can establish locally. Reporting a
 // well-known SID's name does not make the caller a member of that group.
 int WIN(LookupAccountSidW, 28)
@@ -559,21 +589,11 @@ LookupAccountSidW(const u16 *system, const u8 *id, u16 *name, u32 *name_len,
         authority = host;
         type = 1; // SidTypeUser
     } else {
-        static const struct {
-            u32 sid[4];
-            const u16 *account, *authority;
-            u32 type;
-        } names[] = {
-            {{0x101, 1u << 24, 0, 0}, L"Everyone", L"", 5},
-            {{0x101, 5u << 24, 18, 0}, L"SYSTEM", L"NT AUTHORITY", 5},
-            {{0x201, 5u << 24, 32, 544}, L"Administrators", L"BUILTIN", 4},
-            {{0x201, 5u << 24, 32, 545}, L"Users", L"BUILTIN", 4},
-        };
-        for (u32 i = 0; i < sizeof names / sizeof names[0]; ++i) {
-            if (EqualSid(id, (const u8 *)names[i].sid)) {
-                account = names[i].account;
-                authority = names[i].authority;
-                type = names[i].type;
+        for (u32 i = 0; i < sizeof known_accounts / sizeof *known_accounts; ++i) {
+            if (EqualSid(id, (const u8 *)known_accounts[i].sid)) {
+                account = known_accounts[i].account;
+                authority = known_accounts[i].authority;
+                type = known_accounts[i].type;
                 break;
             }
         }
@@ -599,6 +619,59 @@ LookupAccountSidW(const u16 *system, const u8 *id, u16 *name, u32 *name_len,
     *use = type;
     return 1;
 }
+
+#ifndef _M_IX86
+// The name part of an account, without regard to ASCII case.
+static int same_name(const u16 *a, const u16 *b, u32 n) {
+    for (u32 i = 0; i < n; ++i) {
+        u16 x = a[i], y = b[i];
+        if (x >= 'a' && x <= 'z') x -= 32;
+        if (y >= 'a' && y <= 'z') y -= 32;
+        if (x != y || !y) return 0;
+    }
+    return !b[n];
+}
+int WIN(LookupAccountNameW, 28)
+LookupAccountNameW(const u16 *system, const u16 *name, void *out, u32 *bytes, u16 *domain, u32 *domain_len, u32 *use) {
+    if (!name || !bytes || !domain_len || !use) return error(87);
+    if (system && *system && !(system[0] == '.' && !system[1])) return error(50);
+    u16 user[257], host[257];
+    u32 identity, own[4], n = 257, m = 257, split = 0, length = 0;
+    if (!WxeCurrentPrincipal(&identity) || !GetUserNameW(user, &n) || !GetComputerNameW(host, &m)) return error(5);
+    for (; name[length]; ++length)
+        if (name[length] == '\\') split = length + 1;
+    const u16 *account = name + split, *authority = NULL;
+    const u32 *id = NULL;
+    u32 type = 1;
+    sid(own, 22, 1, identity & 65535);
+    if (same_name(account, user, length - split) &&
+        (!split || same_name(name, host, split - 1) || (split == 2 && *name == '.'))) {
+        id = own;
+        authority = host;
+    }
+    for (u32 i = 0; !id && i < sizeof known_accounts / sizeof *known_accounts; ++i) {
+        const KnownAccount *k = &known_accounts[i];
+        if (!same_name(account, k->account, length - split) || (split && !same_name(name, k->authority, split - 1))) continue;
+        id = k->sid;
+        authority = k->authority;
+        type = k->type;
+    }
+    if (!id) return error(1332); // ERROR_NONE_MAPPED
+    u32 size = 8 + 4 * ((const u8 *)id)[1], units = 0;
+    while (authority[units]) ++units;
+    if (!out || *bytes < size || !domain || *domain_len <= units) {
+        *bytes = size;
+        *domain_len = units + 1;
+        return error(122);
+    }
+    for (u32 i = 0; i < size / 4; ++i) ((u32 *)out)[i] = id[i];
+    for (u32 i = 0; i <= units; ++i) domain[i] = authority[i];
+    *bytes = size;
+    *domain_len = units;
+    *use = type;
+    return 1;
+}
+#endif
 
 // Binary SID, ACL and security descriptor builders for both Windows ABIs.
 // All data belongs to the caller. These APIs never modify anyOS permissions.
@@ -710,18 +783,80 @@ typedef struct {
 } ExplicitAccess;
 _Static_assert(sizeof(ExplicitAccess) == (sizeof(void *) == 4 ? 32 : 48), "EXPLICIT_ACCESS_W");
 
+enum { ACE_ALLOW, ACE_DENY, ACE_INHERITED = 0x10, GRANT = 1, SET, DENY, REVOKE };
+static u32 ace_bytes(const u8 *ace) { return ace[2] | ((u32)ace[3] << 8); }
+
+// The rights an explicit entry of the old list keeps after the changes.
+// Returns 0 for an entry that goes away.
+static int keep_ace(const u8 *ace, u32 count, const ExplicitAccess *entries, u32 *mask) {
+    u32 length = ace_bytes(ace);
+    if (ace[0] > ACE_DENY || (ace[1] & ACE_INHERITED)) return 1; // Object and inherited entries stay.
+    if (length < 16) return 1;
+    *mask = *(const u32 *)(ace + 4);
+    for (u32 i = 0; i < count; ++i) {
+        const ExplicitAccess *e = &entries[i];
+        if (!EqualSid(ace + 8, e->sid)) continue;
+        if (e->mode == SET || (e->mode == REVOKE && ace[0] == ACE_ALLOW)) return 0;
+        if (e->mode == GRANT && ace[0] == ACE_DENY) {
+            *mask &= ~e->permissions;
+            if (!*mask) return 0;
+        }
+    }
+    return 1;
+}
+static void copy_aces(WxeAcl *acl, u8 **out, const WxeAcl *old, u32 from, u32 to,
+                      u32 count, const ExplicitAccess *entries) {
+    for (u32 i = from; i < to; ++i) {
+        const u8 *ace = acl_position((WxeAcl *)old, i);
+        u32 mask = *(const u32 *)(ace + 4), length = ace_bytes(ace);
+        if (!keep_ace(ace, count, entries, &mask)) continue;
+        for (u32 n = 0; n < length; ++n) (*out)[n] = ace[n];
+        *(u32 *)(*out + 4) = mask;
+        *out += length;
+        ++acl->count;
+    }
+}
+static void add_aces(WxeAcl *acl, u8 **out, int deny, u32 count, const ExplicitAccess *entries) {
+    for (u32 i = 0; i < count; ++i) {
+        const ExplicitAccess *e = &entries[i];
+        if (e->mode == REVOKE || (e->mode == DENY) != deny) continue;
+        u32 length = 8 + GetLengthSid(e->sid);
+        u8 *ace = *out;
+        ace[0] = deny ? ACE_DENY : ACE_ALLOW;
+        ace[1] = (u8)e->inheritance;
+        ace[2] = (u8)length;
+        ace[3] = 0;
+        *(u32 *)(ace + 4) = e->permissions;
+        for (u32 n = 8; n < length; ++n) ace[n] = e->sid[n - 8];
+        *out += length;
+        ++acl->count;
+    }
+}
+
 // Construct a new discretionary ACL in caller memory. No principal lookup
-// or mutation of native file permissions takes place here.
+// or mutation of native file permissions takes place here. New denials come
+// first, then the old ones, new grants and the rest of the old list.
 u32 WIN(SetEntriesInAclW, 16)
 SetEntriesInAclW(u32 count, const ExplicitAccess *entries, const WxeAcl *old, WxeAcl **result) {
     if (!result) return 87;
     *result = NULL;
-    if (old) return 50; // Merging with an existing ACL is not implemented.
-    if (!entries || !count || count > (65535 - sizeof(WxeAcl)) / 16) return 87;
-    u32 bytes = sizeof(WxeAcl);
+    if ((count && !entries) || (!count && !old) || count > (65535 - sizeof(WxeAcl)) / 16) return 87;
+    u32 bytes = sizeof(WxeAcl), denials = 0;
+    if (old) {
+        const u8 *end = acl_position((WxeAcl *)old, old->count);
+        if (!end) return 1336;
+        bytes = (u32)(end - (const u8 *)old);
+        for (u32 i = 0; i < old->count; ++i) {
+            const u8 *ace = acl_position((WxeAcl *)old, i);
+            u32 length = ace_bytes(ace);
+            if (length < 8 || (ace[0] <= ACE_DENY &&
+                (length < 16 || !IsValidSid(ace + 8) || length < 8 + GetLengthSid(ace + 8)))) return 1336;
+            if (denials == i && ace[0] == ACE_DENY && !(ace[1] & ACE_INHERITED)) ++denials;
+        }
+    }
     for (u32 i = 0; i < count; ++i) {
         const ExplicitAccess *e = &entries[i];
-        if (e->multiple || e->operation || e->form || e->mode < 1 || e->mode > 3)
+        if (e->multiple || e->operation || e->form || e->mode < GRANT || e->mode > REVOKE)
             return 50;
         if (e->inheritance & ~0x1fu) return 87;
         if (!IsValidSid(e->sid)) return 1337;
@@ -730,27 +865,62 @@ SetEntriesInAclW(u32 count, const ExplicitAccess *entries, const WxeAcl *old, Wx
     }
     WxeAcl *acl = sid_alloc(bytes);
     if (!acl) return 8;
-    if (!InitializeAcl(acl, bytes, 2)) {
-        sid_free(acl);
-        return 87;
-    }
-    // Deny entries precede grants. Preserve input order within each group.
-    for (int deny = 1; deny >= 0; --deny) {
-        for (u32 i = 0; i < count; ++i) {
-            const ExplicitAccess *e = &entries[i];
-            if ((e->mode == 3) != deny) continue;
-            u8 *ace = acl_position(acl, acl->count);
-            if (!ace || !AddAccessAllowedAce(acl, 2, e->permissions, e->sid)) {
-                sid_free(acl);
-                return 1336;
-            }
-            ace[0] = (u8)deny;
-            ace[1] = (u8)e->inheritance;
-        }
-    }
+    *acl = (WxeAcl){old ? old->revision : 2, 0, 0, 0, 0};
+    u8 *out = (u8 *)(acl + 1);
+    add_aces(acl, &out, 1, count, entries);
+    copy_aces(acl, &out, old, 0, denials, count, entries);
+    add_aces(acl, &out, 0, count, entries);
+    copy_aces(acl, &out, old, denials, old ? old->count : 0, count, entries);
+    acl->bytes = (u16)(out - (u8 *)acl);
     *result = acl;
     return 0;
 }
+
+#ifndef _M_IX86
+// Privileges have their documented values. No WXE token holds one, so
+// enabling one succeeds with ERROR_NOT_ALL_ASSIGNED, as on Windows.
+int WIN(LookupPrivilegeValueW, 12) LookupPrivilegeValueW(const u16 *system, const u16 *name, u32 *luid) {
+    static const char names[] = "CreateToken\0AssignPrimaryToken\0LockMemory\0IncreaseQuota\0MachineAccount\0Tcb\0"
+        "Security\0TakeOwnership\0LoadDriver\0SystemProfile\0Systemtime\0ProfileSingleProcess\0"
+        "IncreaseBasePriority\0CreatePagefile\0CreatePermanent\0Backup\0Restore\0Shutdown\0Debug\0Audit\0"
+        "SystemEnvironment\0ChangeNotify\0RemoteShutdown\0Undock\0SyncAgent\0EnableDelegation\0ManageVolume\0"
+        "Impersonate\0CreateGlobal\0TrustedCredManAccess\0Relabel\0IncreaseWorkingSet\0TimeZone\0"
+        "CreateSymbolicLink\0DelegateSessionUserImpersonate\0";
+    if (!name || !luid) return error(87);
+    if (system && *system) return error(50);
+    u32 value = 2;
+    for (const char *p = names; *p; ++value) {
+        const u16 *s = name;
+        const char *parts[] = {"Se", p, "Privilege"};
+        int same = 1;
+        for (unsigned i = 0; i < 3; ++i)
+            for (const char *q = parts[i]; *q && same; ++q, ++s)
+                same = *s < 128 && (*s | 32) == (*q | 32);
+        if (same && !*s) {
+            luid[0] = value;
+            luid[1] = 0;
+            return 1;
+        }
+        while (*p++) {}
+    }
+    return error(1313); // ERROR_NO_SUCH_PRIVILEGE
+}
+int WIN(AdjustTokenPrivileges, 24)
+AdjustTokenPrivileges(uintptr_t handle, int disable_all, const u32 *next, u32 bytes, u32 *previous, u32 *needed) {
+    Token token;
+    if (!lookup(handle, &token)) return error(6);
+    if (!(token.rights & 0x20)) return error(5); // TOKEN_ADJUST_PRIVILEGES
+    if (!disable_all && !next) return error(87);
+    if (previous) {
+        if (!needed) return error(998);
+        *needed = 4;
+        if (bytes < 4) return error(122);
+        *previous = 0;
+    }
+    SetLastError(!disable_all && next[0] ? 1300 : 0);
+    return 1;
+}
+#endif
 
 int WIN(GetAce, 12) GetAce(WxeAcl *acl, u32 index, void **out) {
     if (!out || !acl || index >= acl->count) return error(87);
@@ -909,16 +1079,40 @@ static int current_user_name(const u16 *name) {
     return 1;
 }
 
-// Construct a new DACL with the existing ACL builder. Unsupported trustees,
-// merging, ownership changes and audit rules must never become null grants.
+static u32 descriptor_length(const WxeDescriptor *);
+// An absolute view of a descriptor. The parts stay in the original.
+static int descriptor_view(const WxeDescriptor *d, WxeDescriptor *view) {
+    if (!descriptor_length(d)) return 0;
+    *view = (WxeDescriptor){.revision = 1, .control = d->control & 0x7fff};
+    if (d->control & 0x8000) {
+        const u32 *at = (const u32 *)d + 1;
+        u8 *base = (u8 *)d;
+        view->owner = at[0] ? base + at[0] : NULL;
+        view->group = at[1] ? base + at[1] : NULL;
+        view->sacl = at[2] ? (WxeAcl *)(base + at[2]) : NULL;
+        view->dacl = at[3] ? (WxeAcl *)(base + at[3]) : NULL;
+    } else {
+        view->owner = d->owner, view->group = d->group;
+        view->sacl = d->sacl, view->dacl = d->dacl;
+    }
+    if (!(d->control & 16)) view->sacl = NULL;
+    if (!(d->control & 4)) view->dacl = NULL;
+    return 1;
+}
+
+// Change the DACL of a new or an existing descriptor, whose other parts
+// stay. Unsupported trustees, ownership changes and audit rules must never
+// become null grants.
 u32 WIN(BuildSecurityDescriptorW, 36)
 BuildSecurityDescriptorW(const void *owner, const void *group, u32 count, const ExplicitAccess *entries,
                          u32 audits, const void *audit, const void *old, u32 *size, void **result) {
     if (!size || !result) return 87;
     *size = 0;
     *result = NULL;
-    if (owner || group || old || audits || audit) return 50;
+    if (owner || group || audits || audit) return 50;
     if (!entries || !count || count > 256) return 87;
+    WxeDescriptor sd = {.revision = 1};
+    if (old && !descriptor_view(old, &sd)) return 1338;
     ExplicitAccess *copy = sid_alloc(count * sizeof(*copy));
     if (!copy) return 8;
     u32 identity, user[4], status = 0;
@@ -938,11 +1132,13 @@ BuildSecurityDescriptorW(const void *owner, const void *group, u32 count, const 
         copy[i].sid = (const u8 *)user;
     }
     WxeAcl *acl = NULL;
-    if (!status) status = SetEntriesInAclW(count, copy, NULL, &acl);
+    if (!status) status = SetEntriesInAclW(count, copy, sd.dacl, &acl);
     sid_free(copy);
     if (status) return status;
-    WxeDescriptor sd = {.revision = 1, .control = 4, .dacl = acl};
-    u32 bytes = 20 + acl->bytes;
+    sd.control = (sd.control & ~8u) | 4;
+    sd.dacl = acl;
+    u32 bytes = 0;
+    MakeSelfRelativeSD(&sd, NULL, &bytes); // Only measures.
     u32 *relative = sid_alloc(bytes);
     if (!relative) status = 8;
     else if (!MakeSelfRelativeSD(&sd, relative, &bytes)) {

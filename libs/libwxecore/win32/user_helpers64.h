@@ -402,3 +402,18 @@ int WIN(UnpackDDElParam, 16) UnpackDDElParam(u32 msg, intptr_t value, uintptr_t 
 int WIN(FreeDDElParam, 8) FreeDDElParam(u32 msg, intptr_t value) {
     return !dde_packed(msg) || !GlobalFree((void *)value);
 }
+
+// WXE has no watchdog that replaces an unresponsive window.
+int IsWindow(uintptr_t);
+int WIN(IsHungAppWindow, 4) IsHungAppWindow(uintptr_t h) { return (void)h, 0; }
+// Every window can be captured.
+int WIN(GetWindowDisplayAffinity, 8) GetWindowDisplayAffinity(uintptr_t h, u32 *out) {
+    if (!out) return fail(87);
+    if (!IsWindow(h)) return fail(1400);
+    *out = 0;
+    return 1;
+}
+int WIN(SetWindowDisplayAffinity, 8) SetWindowDisplayAffinity(uintptr_t h, u32 affinity) {
+    if (!IsWindow(h)) return fail(1400);
+    return affinity ? fail(50) : 1;
+}

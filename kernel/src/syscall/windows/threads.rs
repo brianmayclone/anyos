@@ -478,7 +478,8 @@ fn fail(code: u32, result: u64) -> u64 {
 // Scope opens to the calling process. Workers are pinned independently of
 // the original CreateThread handle, including during normal termination.
 pub(super) fn open(access: u32, inherit: bool, tid: u32) -> u64 {
-    if inherit {
+    let native = scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386;
+    if inherit && !native {
         return fail(50, 0);
     }
     let Some(access) = security::Kind::Thread.access(access) else {
@@ -500,7 +501,7 @@ pub(super) fn open(access: u32, inherit: bool, tid: u32) -> u64 {
     if tid == 0 || (worker.is_none() && tid != scheduler::process_leader_tid()) {
         return fail(87, 0);
     }
-    let handle = handles::open(handles::Object::Thread { tid, access, worker });
+    let handle = handles::open_slot(handles::Object::Thread { tid, access, worker }, native.then_some(inherit));
     if handle == 0 { fail(8, 0) } else { handle }
 }
 

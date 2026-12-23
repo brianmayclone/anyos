@@ -43,6 +43,28 @@ static H make_server(U mode) {
     return h;
 }
 
+API int ConvertStringSecurityDescriptorToSecurityDescriptorW(const W *, U, void **, U *);
+// A grant to the caller joins the entries, and the label stays.
+static void merged_descriptor(void) {
+    void *base = NULL;
+    U *sd = NULL, bytes = 0;
+    Entry entry;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:(D;;GW;;;WD)(A;;GA;;;SY)(A;;GWGR;;;S-1-15-2-1)S:(ML;;;;;S-1-16-0)", 1, &base, NULL))
+        ExitProcess(20);
+    BuildExplicitAccessWithNameW(&entry, L"CURRENT_USER", 0x10000000, 1, 0);
+    if (BuildSecurityDescriptorW(NULL, NULL, 1, &entry, 0, NULL, base, &bytes, (void **)&sd) || !sd)
+        ExitProcess(21);
+    // Header 20, label ACL 28, DACL 8 + 20 + 24 + 20 + 24.
+    const U *acl = (const U *)((const char *)sd + sd[4]);
+    if (bytes != 144 || sd[0] != 0x80140001 || sd[1] || sd[2] || !sd[3] || acl[0] != 0x600002 || acl[1] != 4)
+        ExitProcess(22);
+    if (acl[2] != 0x140001 || acl[7] != 0x180000 || acl[8] != 0x10000000 || acl[11] != 1 ||
+        acl[13] != 0x140000 || acl[18] != 0x180000)
+        ExitProcess(23);
+    if (LocalFree((H)base) || LocalFree((H)sd)) ExitProcess(24);
+}
+
 static void mandatory_label(U level, int allow) {
     // Self-relative SACL containing one mandatory NO_WRITE_UP ACE.
     U descriptor[] = {0x80100001, 0, 0, 20, 0,
@@ -138,6 +160,7 @@ void mainCRTStartup(void) {
     BuildExplicitAccessWithNameW(&unknown, L"WXE-unknown-user", 0xc0000000, 1, 0);
     if (BuildSecurityDescriptorW(NULL, NULL, 1, &unknown, 0, NULL, NULL, &n, &out) != 1332 ||
         out || n) ExitProcess(3);
+    merged_descriptor();
     H server = make_server(3);
     if (CreateFileW(name, 0xc0000000, 0, NULL, 3, 0, 0) != UINTPTR_MAX ||
         GetLastError() != 5 || !CloseHandle(server)) ExitProcess(4);

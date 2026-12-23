@@ -2890,3 +2890,10 @@ unsigned wxe_gdi_count(void) {
   return n;
 }
 #include "gdi_extra.h"
+
+// No device context has a color profile. Colors are sRGB.
+__declspec(dllexport) int GetICMProfileW(uintptr_t dc, unsigned *units, uint16_t *name) {
+    (void)dc, (void)name;
+    SetLastError(units ? 2 : 87); // ERROR_FILE_NOT_FOUND
+    return 0;
+}

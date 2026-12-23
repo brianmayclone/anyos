@@ -71,6 +71,48 @@ unsigned JOIN_API(NetApiBufferFree, 4) NetApiBufferFree(void *buffer) {
 }
 
 #ifdef _WIN64
+IMPORT int GetUserNameW(uint16_t *, unsigned *);
+IMPORT int WxeCurrentPrincipal(unsigned *);
+// The local account of the caller. Other accounts are not visible to it.
+unsigned JOIN_API(NetUserGetInfo, 16)
+NetUserGetInfo(const uint16_t *server, const uint16_t *user, unsigned level, void **out) {
+    enum { NAME = 257, NOT_FOUND = 2221, NORMAL = 0x201, USER_PRIV = 1, ADMIN_PRIV = 2 };
+    if (!user || !out) return 87;
+    *out = NULL;
+    if (!local_machine(server)) return 50;
+    uint16_t name[NAME];
+    unsigned n = NAME, uid;
+    if (!GetUserNameW(name, &n) || !WxeCurrentPrincipal(&uid)) return 5;
+    n = 0;
+    for (; name[n] && user[n]; ++n) {
+        uint16_t a = name[n], b = user[n];
+        if (a >= 'a' && a <= 'z') a -= 32;
+        if (b >= 'a' && b <= 'z') b -= 32;
+        if (a != b) return NOT_FOUND;
+    }
+    if (name[n] || user[n]) return NOT_FOUND;
+    if (level > 1 && level != 10) return 124; // ERROR_INVALID_LEVEL
+    // USER_INFO_0, _1 and _10 with the texts behind them
+    enum { FIXED = 64 };
+    uint8_t *data = malloc(FIXED + (n + 2) * 2);
+    if (!data) return 8;
+    for (unsigned i = 0; i < FIXED; ++i) data[i] = 0;
+    uint16_t *text = (uint16_t *)(data + FIXED), *empty = text + n + 1;
+    for (unsigned i = 0; i <= n; ++i) text[i] = name[i];
+    *empty = 0;
+    uint16_t **field = (uint16_t **)data;
+    field[0] = text;
+    if (level == 1) {
+        ((unsigned *)data)[5] = uid & 65535 ? USER_PRIV : ADMIN_PRIV; // behind password and its age
+        field[3] = field[4] = field[6] = empty; // home, comment, script
+        ((unsigned *)data)[10] = NORMAL;
+    } else if (level == 10) {
+        field[1] = field[2] = field[3] = empty;
+    }
+    *out = data;
+    return 0;
+}
+
 static int dav_separator(uint16_t c) { return c == '\\' || c == '/'; }
 
 // Only translate the WebDAV redirector's UNC syntax. No network request.

@@ -122,13 +122,19 @@ typedef struct {
     unsigned flags;
     void *security, *qos;
 } NtKeyAttributes;
-unsigned DECLARE NtOpenKeyEx(Handle *, unsigned, const NtKeyAttributes *, unsigned);
-unsigned DECLARE NtCreateKey(Handle *, unsigned, const NtKeyAttributes *, unsigned, const NtKeyString *, unsigned,
+// The registry functions of Advapi32 stand on those of ntdll. On Win64 the
+// calls take the way through its exports, where a program may place a hook.
+#ifdef _WIN64
+#define NTDLL __declspec(dllimport)
+#else
+#define NTDLL DECLARE
+#endif
+unsigned NTDLL NtOpenKeyEx(Handle *, unsigned, const NtKeyAttributes *, unsigned);
+unsigned NTDLL NtCreateKey(Handle *, unsigned, const NtKeyAttributes *, unsigned, const NtKeyString *, unsigned,
                                unsigned *);
-unsigned DECLARE NtClose(Handle);
-unsigned DECLARE NtDeleteKey(Handle);
+unsigned NTDLL NtClose(Handle);
+unsigned NTDLL NtDeleteKey(Handle);
 unsigned __stdcall RtlNtStatusToDosError(unsigned);
-// The registry functions of Advapi32 stand on those of ntdll.
 static long key_error(unsigned status) { return (long)RtlNtStatusToDosError(status); }
 
 static int principal(unsigned *out) {
@@ -1576,9 +1582,45 @@ long API(RegEnumValueA, 32)
 
 #include "registry_hive.h"
 #include "win32/sip_registry.h"
+#ifdef _WIN64 // ntdll.dll exports these under their own names.
+#define NtOpenKeyEx WxeKeyNtOpenKeyEx
+#define NtCreateKey WxeKeyNtCreateKey
+#define NtClose WxeKeyNtClose
+#define NtDeleteKey WxeKeyNtDeleteKey
+#define NtFlushKey WxeKeyNtFlushKey
+#define NtSetValueKey WxeKeyNtSetValueKey
+#define NtDeleteValueKey WxeKeyNtDeleteValueKey
+#define NtQueryValueKey WxeKeyNtQueryValueKey
+#define NtQueryKey WxeKeyNtQueryKey
+#define NtEnumerateValueKey WxeKeyNtEnumerateValueKey
+#define NtEnumerateKey WxeKeyNtEnumerateKey
+#define NtNotifyChangeKey WxeKeyNtNotifyChangeKey
+#endif
 #include "win32/nt_registry.h"
 #ifndef _M_IX86
 #include "registry_transaction.h"
 #include "win32/nt_object.h"
+#endif
+#ifdef _WIN64
+#undef NtOpenKeyEx
+#undef NtCreateKey
+#undef NtClose
+#undef NtDeleteKey
+#undef NtFlushKey
+#undef NtSetValueKey
+#undef NtDeleteValueKey
+#undef NtQueryValueKey
+#undef NtQueryKey
+#undef NtEnumerateValueKey
+#undef NtEnumerateKey
+#undef NtNotifyChangeKey
+NTDLL unsigned NtFlushKey(Handle);
+NTDLL unsigned NtSetValueKey(Handle, const NtKeyString *, unsigned, unsigned, const void *, unsigned);
+NTDLL unsigned NtDeleteValueKey(Handle, const NtKeyString *);
+NTDLL unsigned NtQueryValueKey(Handle, const NtKeyString *, unsigned, void *, unsigned, unsigned *);
+NTDLL unsigned NtQueryKey(Handle, unsigned, void *, unsigned, unsigned *);
+NTDLL unsigned NtEnumerateValueKey(Handle, unsigned, unsigned, void *, unsigned, unsigned *);
+NTDLL unsigned NtEnumerateKey(Handle, unsigned, unsigned, void *, unsigned, unsigned *);
+NTDLL unsigned NtNotifyChangeKey(Handle, Handle, void *, void *, uintptr_t *, unsigned, uint8_t, void *, unsigned, uint8_t);
 #endif
 #include "win32/registry_api.h"

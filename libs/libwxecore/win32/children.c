@@ -76,37 +76,46 @@ static Child *lookup(uintptr_t h) {
 }
 
 #ifdef _WIN64
-DISPATCH_IMPORT uintptr_t WxeSendSection(uintptr_t, uintptr_t, uintptr_t);
 DISPATCH_IMPORT int WxeNativeDuplicate(uintptr_t, uintptr_t, uintptr_t, uintptr_t *, u32, int, u32);
+DISPATCH_IMPORT uintptr_t OpenProcess(u32, int, u32);
+static int is_child(uintptr_t h) { return (h & ~DISPATCH_ID_MASK) == DISPATCH_CHILD; }
+// CreateProcess handles belong to this module. The kernel needs one of its
+// own to reach the process, valid while the child runs.
+uintptr_t wxe_child_process(uintptr_t h, u32 access, int inherit) {
+    enter();
+    Child *child = lookup(h);
+    u32 pid = child && !child->done && !(h & 1) ? child->tid : 0;
+    uintptr_t process = pid ? OpenProcess(access, inherit, pid) : 0;
+    leave();
+    if (!process) SetLastError(child && child->done ? 5 : 6);
+    return process;
+}
 __declspec(dllexport) int WxeDispatchDuplicate(uintptr_t src, uintptr_t object, uintptr_t dst,
                                               uintptr_t *out, u32 access, int inherit, u32 flags) {
-    int returning = (src & ~DISPATCH_ID_MASK) == DISPATCH_CHILD;
-    if (returning || (dst & ~DISPATCH_ID_MASK) == DISPATCH_CHILD) {
-        uintptr_t peer = returning ? src : dst;
-        if ((returning ? dst : src) != UINTPTR_MAX || inherit ||
-            (returning ? flags != 3 : (flags & ~1u) != 2) ||
-            (object & ~DISPATCH_ID_MASK) == DISPATCH_CHILD) {
-            SetLastError(50);
+    enum { DUP_HANDLE = 0x40, ALL_ACCESS = 0x1fffff, CLOSE_SOURCE = 1, SAME_ACCESS = 2 };
+    if (is_child(src) || is_child(dst)) {
+        uintptr_t from = is_child(src) ? wxe_child_process(src, DUP_HANDLE, 0) : src;
+        uintptr_t to = from && is_child(dst) ? wxe_child_process(dst, DUP_HANDLE, 0) : dst;
+        int ok = from && (to || !dst) && WxeDispatchDuplicate(from, object, to, out, access, inherit, flags);
+        u32 error = ok ? 0 : GetLastError();
+        if (from && from != src) dispatch_close(from);
+        if (to && to != dst) dispatch_close(to);
+        if (!ok) SetLastError(error);
+        return ok;
+    }
+    if (is_child(object) && !(object & 1) && src == UINTPTR_MAX &&
+        (dst != UINTPTR_MAX || inherit || !(flags & SAME_ACCESS))) {
+        if (dst == UINTPTR_MAX && !out) {
+            SetLastError(87);
             return 0;
         }
-        if (!out || (peer & 1)) {
-            SetLastError(out ? 6 : 87);
-            return 0;
-        }
-        enter();
-        Child *child = lookup(peer);
-        if (!child || child->done) {
-            leave();
-            SetLastError(6);
-            return 0;
-        }
-        // The private transfer service reserves bit 31 for moves back to
-        // the creator. Older kernels reject unknown flags without mutation.
-        uintptr_t h = WxeSendSection(child->tid, object, returning ? 0x80000003u : flags);
-        leave();
-        if (!h) return 0;
-        *out = h;
-        return 1;
+        uintptr_t process = wxe_child_process(object, flags & SAME_ACCESS ? ALL_ACCESS : access, inherit);
+        if (!process) return 0;
+        int ok = 1;
+        if (dst == UINTPTR_MAX) *out = process;
+        else ok = WxeNativeDuplicate(src, process, dst, out, access, inherit, SAME_ACCESS | CLOSE_SOURCE);
+        if (ok && (flags & CLOSE_SOURCE)) dispatch_close(object);
+        return ok;
     }
     if ((object & ~DISPATCH_ID_MASK) != DISPATCH_CHILD)
         return WxeNativeDuplicate(src, object, dst, out, access, inherit, flags);
@@ -159,7 +168,6 @@ static int has_process_handle(Child *c) {
 extern u32 __stdcall OpenProcess(u32, int, u32);
 int wxe_process_owner(uintptr_t process, u32 *out) { return wxe_call(0x2dd, process, 3, U(out), 0); }
 #else
-DISPATCH_IMPORT uintptr_t OpenProcess(u32, int, u32);
 DISPATCH_IMPORT int WxeProcessPrincipal(uintptr_t, u32 *);
 DISPATCH_IMPORT int WxeNativeExitCode(uintptr_t, u32 *);
 int wxe_process_owner(uintptr_t process, u32 *out) { return WxeProcessPrincipal(process, out); }
@@ -519,6 +527,42 @@ int WIN(CreateProcessA, 40) CreateProcessA(const char *app, char *line, void *pa
                                            u32 flags, void *env, const char *cwd, Startup *si, Result *out) {
     return spawn(app, line, pa, ta, inherit, flags, env, cwd, si, out, 0);
 }
+
+#ifdef _WIN64
+// Processes always run as their creator. A token of another user or a
+// restricted one is refused, never replaced by the caller's rights.
+int wxe_own_primary_token(uintptr_t token);
+int WIN(CreateProcessAsUserW, 44)
+CreateProcessAsUserW(uintptr_t token, const u16 *app, u16 *line, void *pa, void *ta, int inherit,
+                     u32 flags, void *env, const u16 *cwd, Startup *si, Result *out) {
+    if (token && !wxe_own_primary_token(token)) return 0;
+    return spawn(app, line, pa, ta, inherit, flags, env, cwd, si, out, 1);
+}
+
+DISPATCH_IMPORT u32 WxeObjectInfo(uintptr_t, u32);
+static u32 thread_info(uintptr_t h, u32 op) {
+    if (!is_child(h)) return WxeObjectInfo(h, op);
+    enter();
+    Child *child = h & 1 ? lookup(h) : NULL;
+    u32 tid = child ? child->tid : 0; // The first thread shares the id of its process.
+    leave();
+    if (!tid) SetLastError(6);
+    return tid;
+}
+u32 WIN(GetThreadId, 4) GetThreadId(uintptr_t h) { return thread_info(h, 0); }
+u32 WIN(GetProcessIdOfThread, 4) GetProcessIdOfThread(uintptr_t h) { return thread_info(h, 1); }
+int WIN(GetProcessHandleCount, 8) GetProcessHandleCount(uintptr_t h, u32 *out) {
+    if (!out) {
+        SetLastError(87);
+        return 0;
+    }
+    uintptr_t process = is_child(h) ? wxe_child_process(h, 0x1000, 0) : h;
+    u32 count = process ? WxeObjectInfo(process, 2) : 0;
+    if (process && process != h) dispatch_close(process);
+    if (count) *out = count;
+    return count != 0;
+}
+#endif
 
 typedef struct {
     u32 size, mask;

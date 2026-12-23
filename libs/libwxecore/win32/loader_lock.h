@@ -92,6 +92,24 @@ int WIN(SetDllDirectoryW, 4) SetDllDirectoryW(const u16 *name) {
     return 1;
 }
 
+u32 WIN(GetDllDirectoryW, 8) GetDllDirectoryW(u32 cap, u16 *out) {
+    uintptr_t cookie;
+    if (LdrLockLoaderLock(0, NULL, &cookie)) {
+        SetLastError(8);
+        return 0;
+    }
+    u32 n = directory_length;
+    if (out && cap > n) {
+        for (u32 i = 0; i < n; ++i) out[i] = dll_directory[i];
+        out[n] = 0;
+    } else {
+        ++n; // The space it needs
+    }
+    LdrUnlockLoaderLock(0, cookie);
+    SetLastError(0);
+    return n;
+}
+
 int WIN(SetDllDirectoryA, 4) SetDllDirectoryA(const char *name) {
     u16 path[1024];
     if (!name || !*name) return SetDllDirectoryW(NULL);

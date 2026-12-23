@@ -62,8 +62,14 @@ static int test_semaphore_acl(void) {
         return 265;
     h = CreateSemaphoreExW(&sa, 0, 1, name, 0, full);
     if (!h || LocalFree(sa.descriptor) || OpenSemaphoreW(modify, 0, name) ||
-        GetLastError() != 5 || CreateMutexW(NULL, 0, name) || GetLastError() != 6 ||
-        OpenSemaphoreW(sync, 1, name) || GetLastError() != 50)
+        GetLastError() != 5 || CreateMutexW(NULL, 0, name) || GetLastError() != 6)
+        return 266;
+    uintptr_t inherited = OpenSemaphoreW(sync, 1, name);
+#ifdef _WIN64
+    if (!inherited || !CloseHandle(inherited))
+#else
+    if (inherited || GetLastError() != 50)
+#endif
         return 266;
     uintptr_t waiter = OpenSemaphoreA(sync, 0, "WxeRestrictedSemaphore");
     uintptr_t again = CreateSemaphoreExA(NULL, 5, 5, "WxeRestrictedSemaphore", 0, sync);
@@ -168,7 +174,12 @@ static int test_mutex_acl(void) {
         return 255;
     sa.descriptor = NULL;
     sa.inherit = 1;
-    if (CreateMutexW(&sa, 0, name) || GetLastError() != 50)
+    other = CreateMutexW(&sa, 0, name);
+#ifdef _WIN64
+    if (!other || !CloseHandle(other)) // PE32 has no inheritable mutexes yet.
+#else
+    if (other || GetLastError() != 50)
+#endif
         return 255;
     return 0;
 }

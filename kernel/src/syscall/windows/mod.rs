@@ -539,9 +539,10 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         0x0314 => return crate::arch::x86::smbios::copy_raw(a1, a2 as u32) as u64,
         #[cfg(target_arch = "x86_64")]
+        #[cfg(target_arch = "x86_64")]
+        0x0311 => return handles::object_info(a1, a2),
         0x0312 => return activation::dispatch(a1 as u32, a2, a3 as u32) as u64,
         #[cfg(target_arch = "x86_64")]
-        0x0311 => return handles::send_section(a1, a2, a3),
         0x0310 => {
             if !super::syscall_capability_allowed(super::SYS_STAT) {
                 return 5;
@@ -2090,6 +2091,12 @@ fn wxe_get_proc_address(module_base: u64, proc_name_or_ordinal: u64) -> u64 {
     };
     address.unwrap_or_else(|| {
         // Delay loaders report this thread error if an optional import is absent.
+        #[cfg(target_arch = "x86_64")]
+        if proc_name_or_ordinal <= 0xFFFF {
+            crate::serial_println!("wxe: no export #{} in module {:#x}", proc_name_or_ordinal, module_base);
+        } else if let Some(name) = read_user_cstr_owned(proc_name_or_ordinal, MAX_WXE_SYMBOL_BYTES) {
+            crate::serial_println!("wxe: no export {} in module {:#x}", name, module_base);
+        }
         write_user_u32(last_error_address(), 127); // ERROR_PROC_NOT_FOUND
         0
     })

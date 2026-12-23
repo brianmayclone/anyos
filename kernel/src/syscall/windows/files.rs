@@ -559,6 +559,25 @@ pub(super) fn handle_info_ex(handle: u64, class: u32, out: u64, bytes: u32) -> R
         if !helpers::copy_to_user_bytes(out, &data, data.len()) { return Err(998); }
         return Ok(1);
     }
+    if class == 2 { // FileNameInfo, without the volume or the pipe device
+        if bytes < 8 { return Err(24); }
+        let name = match super::named_pipe::lookup(handle) {
+            Some(pipe) => String::from(pipe.title()),
+            None => {
+                let id = map_fd_handle(handle).and_then(regular_file).ok_or(6u32)?;
+                let path = crate::fs::vfs::get_fd_path(id).map_err(file_error)?;
+                let relative = path.strip_prefix(WXE_DRIVE_C_ROOT)
+                    .filter(|s| s.is_empty() || s.starts_with('/')).ok_or(50u32)?;
+                if relative.is_empty() { String::from("\\") } else { relative.replace('/', "\\") }
+            }
+        };
+        let name: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let fits = name.len().min(bytes as usize - 4) & !1;
+        let mut data = (name.len() as u32).to_le_bytes().to_vec();
+        data.extend_from_slice(&name[..fits]);
+        if !helpers::copy_to_user_bytes(out, &data, data.len()) { return Err(998); }
+        return if fits == name.len() { Ok(1) } else { Err(234) };
+    }
     if class != 18 { return Err(87); } // FileIdInfo
     if bytes < 24 { return Err(24); } // ERROR_BAD_LENGTH
     let id = map_fd_handle(handle).and_then(regular_file).ok_or(6u32)?;

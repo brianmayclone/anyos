@@ -246,9 +246,11 @@ fn dump_reentrant_fault_context(frame: &InterruptFrame, cr2: Option<u64>) {
 /// Check if the instruction at `rip` is IRETQ (0x48 0xCF) and dump the 5-value
 /// return frame from the stack. When IRETQ faults, the CPU restores RSP to the
 /// pre-IRETQ value, so `saved_rsp` points to: [RIP, CS, RFLAGS, RSP, SS].
-fn dump_iretq_frame(rip: u64, saved_rsp: u64) {
-    // Only check kernel-space addresses
-    if rip < 0xFFFF_FFFF_8000_0000 {
+fn dump_iretq_frame(frame: &InterruptFrame) {
+    let (rip, saved_rsp) = (frame.rip, frame.rsp);
+    // Only kernel code may be read here. A user program can jump to any
+    // kernel address, and the read would then fault in the kernel.
+    if frame.cs & 3 != 0 || rip < 0xFFFF_FFFF_8000_0000 {
         return;
     }
     // Read the 2-byte opcode at fault RIP: REX.W prefix (0x48) + IRET (0xCF)
@@ -942,7 +944,7 @@ fn try_kill_faulting_thread(signal: u32, frame: &mut InterruptFrame) -> bool {
             crate::serial_println!("  CR2:    {:#018x} ({} {}, {})", cr2, access, mapping, mode);
         }
         // Detect IRETQ fault and dump the return frame
-        dump_iretq_frame(frame.rip, frame.rsp);
+        dump_iretq_frame(frame);
         if frame.err_code != 0 && frame.int_no != 14 {
             crate::serial_println!("  Error:  {:#x}", frame.err_code);
         }
@@ -1670,7 +1672,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                     let (last_sc, last_abi, last_name) = last_syscall_diag(crash_cpu);
                     crate::serial_println!("  LastSC: {}:{} ({})", last_abi, last_sc, last_name);
                 }
-                dump_iretq_frame(frame.rip, frame.rsp);
+                dump_iretq_frame(frame);
                 crate::serial_println!("  User process fault — terminating thread");
                 crate::task::crash_info::store_crash(tid, 139, frame);
                 if try_kill_faulting_thread(139, frame) {
@@ -1762,7 +1764,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                     let (last_sc, last_abi, last_name) = last_syscall_diag(crash_cpu);
                     crate::serial_println!("  LastSC: {}:{} ({})", last_abi, last_sc, last_name);
                 }
-                dump_iretq_frame(frame.rip, frame.rsp);
+                dump_iretq_frame(frame);
                 crate::serial_println!("  User process fault — terminating thread");
                 let gpf_tid = crate::task::scheduler::debug_current_tid();
                 crate::task::crash_info::store_crash(gpf_tid, 139, frame);
@@ -1829,7 +1831,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                     crate::serial_println!("  CRITICAL: Frame is OUTSIDE kernel stack bounds!");
                 }
             }
-            dump_iretq_frame(frame.rip, frame.rsp);
+            dump_iretq_frame(frame);
             crate::serial_println!("  FATAL: unrecoverable kernel fault — halting");
             loop {
                 unsafe {
@@ -1979,6 +1981,13 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                     frame.r8
                 );
                 crate::serial_println!("  User RSP={:#018x} SS={:#x}", frame.rsp, frame.ss);
+                // Return addresses near the top name the caller of a bad jump.
+                if let Some(top) = crate::syscall::handlers::helpers::copy_user_bytes(frame.rsp, 128, 128) {
+                    for row in top.chunks_exact(32) {
+                        let word = |i: usize| u64::from_le_bytes(row[i * 8..i * 8 + 8].try_into().unwrap());
+                        crate::serial_println!("  stack {:#x} {:#x} {:#x} {:#x}", word(0), word(1), word(2), word(3));
+                    }
+                }
                 crate::serial_println!("  User process fault — terminating thread (TID={})", tid);
                 crate::task::crash_info::store_crash(tid, 139, frame);
                 if try_kill_faulting_thread(139, frame) {
@@ -2125,7 +2134,7 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
                     pti
                 );
             }
-            dump_iretq_frame(frame.rip, frame.rsp);
+            dump_iretq_frame(frame);
             crate::serial_println!("  FATAL: unrecoverable kernel fault — halting");
             loop {
                 unsafe {

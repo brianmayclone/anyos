@@ -52,6 +52,8 @@ struct ExportDef {
 enum ExportKind {
     Code(Vec<u8>),
     Forward(String),
+    /// Code that jumps through the import table: library and function.
+    Import(String, String),
 }
 
 pub fn build_profile_dll(dll_name: &str, manifests: &[&str], ordinal_seed: u32) -> Vec<u8> {
@@ -77,6 +79,10 @@ pub fn build_profile_dll(dll_name: &str, manifests: &[&str], ordinal_seed: u32) 
                 function_rvas.push(TEXT_RVA + off);
             }
             ExportKind::Forward(_) => function_rvas.push(0),
+            ExportKind::Import(..) => {
+                function_rvas.push(TEXT_RVA + text.len() as u32);
+                text.extend_from_slice(&[0xff, 0x25, 0, 0, 0, 0, 0xcc, 0xcc]); // jmp [rip + slot]
+            }
         }
     }
     if text.is_empty() {
@@ -107,6 +113,9 @@ pub fn build_profile_dll(dll_name: &str, manifests: &[&str], ordinal_seed: u32) 
         append_profile_version(&mut edata, rva);
         resources = (rva, edata.len() as u32 - start);
     }
+    let start = align_up_u32(edata.len() as u32, 8);
+    edata.resize(start as usize, 0);
+    let imports = append_imports(&mut edata, edata_rva, &exports, &function_rvas, &mut text);
     let edata_virtual_size = edata.len() as u32;
     let edata_raw_size = align_up_u32(edata_virtual_size, FILE_ALIGNMENT);
     let size_of_image = align_up_u32(edata_rva + edata_virtual_size, SECTION_ALIGNMENT);
@@ -125,10 +134,58 @@ pub fn build_profile_dll(dll_name: &str, manifests: &[&str], ordinal_seed: u32) 
         size_of_image,
         export_size,
         resources,
+        imports,
     );
     copy_at(&mut image, TEXT_RAW as usize, &text);
     copy_at(&mut image, edata_raw as usize, &edata);
     image
+}
+
+/// Write the import tables of all `Import` exports behind the export data and
+/// point their jumps at the address slots. Returns the directory entry. The
+/// loader fills the slots before it applies the section protection.
+fn append_imports(
+    out: &mut Vec<u8>,
+    base_rva: u32,
+    exports: &[ExportDef],
+    function_rvas: &[u32],
+    text: &mut [u8],
+) -> (u32, u32) {
+    let mut libraries: Vec<(&str, Vec<(&str, u32)>)> = Vec::new();
+    for (export, &rva) in exports.iter().zip(function_rvas) {
+        let ExportKind::Import(dll, name) = &export.kind else { continue };
+        match libraries.iter_mut().find(|(known, _)| known == dll) {
+            Some((_, names)) => names.push((name, rva)),
+            None => libraries.push((dll, vec![(name, rva)])),
+        }
+    }
+    if libraries.is_empty() {
+        return (0, 0);
+    }
+    let directory = out.len();
+    let size = (libraries.len() + 1) * 20;
+    out.resize(directory + size, 0);
+    for (index, (dll, names)) in libraries.iter().enumerate() {
+        let table = align_up_u32(out.len() as u32, 8) as usize;
+        let bytes = (names.len() + 1) * 8;
+        out.resize(table + bytes * 2, 0); // lookup table, then address slots
+        for (i, (name, thunk)) in names.iter().enumerate() {
+            let hint = align_up_u32(out.len() as u32, 2) as usize;
+            out.resize(hint + 2, 0);
+            push_cstr(out, name);
+            let slot = table + bytes + i * 8;
+            put_u64(out, table + i * 8, base_rva as u64 + hint as u64);
+            put_u64(out, slot, base_rva as u64 + hint as u64);
+            let jump = (thunk - TEXT_RVA) as usize;
+            put_u32(text, jump + 2, base_rva + slot as u32 - (thunk + 6));
+        }
+        let name = push_cstr(out, dll);
+        let entry = directory + index * 20;
+        put_u32(out, entry, base_rva + table as u32);
+        put_u32(out, entry + 12, base_rva + name as u32);
+        put_u32(out, entry + 16, base_rva + (table + bytes) as u32);
+    }
+    (base_rva + directory as u32, size as u32)
 }
 
 /// llvm-rc produces a null header followed by one ordinal resource.
@@ -210,6 +267,13 @@ fn getmainargs(wide: bool) -> Vec<u8> {
 }
 
 fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
+    // Windows implements ntdll itself. Programs that walk its export table
+    // on their own reject forwarders there.
+    if dll_name.eq_ignore_ascii_case("ntdll.dll") {
+        if let Some((dll, export)) = route.strip_prefix("forward:").and_then(|t| split_once(t, '!')) {
+            return ExportKind::Import(dll.to_string(), export.to_string());
+        }
+    }
     if let Some(target) = forwarder_target(route) {
         return ExportKind::Forward(target);
     }
@@ -297,6 +361,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:msi:start" => priv_syscall_stub(0x0303),
         "win32:http:start" => priv_syscall_stub(0x02ad),
         "win32:pipe:create" => priv_syscall_stub(0x02a3),
+        "win32:object:info" => priv_syscall_stub(0x0311),
         "win32:pipe:named" => priv_syscall_stub(0x030d),
         "win32:pipe:descriptor" => priv_syscall_stub(0x02a4),
         "win32:pipe:peek" => priv_syscall_stub(0x02a6),
@@ -461,7 +526,6 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:net:info" => priv_syscall_stub(0x02ae),
         "win32:resource:find" => priv_syscall_stub(0x02a2),
         "win32:keyboard:layout" => priv_syscall_stub(0x02a5),
-        "win32:child:send-section" => priv_syscall_stub(0x0311),
         "win32:security:file-owner" => priv_syscall_stub(0x0310),
         "win32:system:smbios" => priv_syscall_stub(0x0314),
         "win32:system:user-key" => priv_syscall_stub(0x0316),
@@ -1149,7 +1213,9 @@ fn build_export_section(
         for (idx, export) in exports.iter().enumerate() {
             slots[idx] = match export.name.as_str() {
                 "SHCreateMemStream" => 12,
+                "SHGetAcceptLanguagesW" => 14,
                 "ConnectToConnectionPoint" => 168,
+                "IUnknown_GetWindow" => 172,
                 "IUnknown_QueryService" => 176,
                 "QISearch" => 219,
                 "IsOS" => 437,
@@ -1223,6 +1289,7 @@ fn write_headers(
     size_of_image: u32,
     export_size: u32,
     resources: (u32, u32),
+    imports: (u32, u32),
 ) {
     put_u16(out, 0, IMAGE_DOS_SIGNATURE);
     put_u32(out, 0x3C, PE_OFFSET as u32);
@@ -1268,6 +1335,9 @@ fn write_headers(
     let resource_dir = opt + 112 + 2 * 8;
     put_u32(out, resource_dir, resources.0);
     put_u32(out, resource_dir + 4, resources.1);
+    let import_dir = opt + 112 + 8;
+    put_u32(out, import_dir, imports.0);
+    put_u32(out, import_dir + 4, imports.1);
 
     let section = opt + OPTIONAL_HEADER_SIZE;
     write_section_name(out, section, ".text");

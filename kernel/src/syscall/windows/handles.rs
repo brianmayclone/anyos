@@ -131,7 +131,7 @@ pub(super) fn pipe_completion(end: &Arc<named_pipe::End>, bind: Option<[u64; 2]>
 }
 
 pub(super) fn open(obj: Object) -> u64 {
-    open_slot(obj, None)
+    open_slot(obj, (base() == BASE64).then_some(false))
 }
 
 pub(super) fn open_slot(object: Object, inherit: Option<bool>) -> u64 {
@@ -221,6 +221,8 @@ pub(super) const OPEN_PROCESS: u32 = 0x02dc;
 pub(super) const GET_PROCESS_ID: u32 = 0x02dd;
 const QUERY: u32 = 0x400;
 const LIMITED_QUERY: u32 = 0x1000;
+const PROCESS_DUP_HANDLE: u32 = 0x40;
+const PROCESS_ALL: u32 = 0x1f_ffff;
 
 // A process handle retains the original identity and completion state,
 // not the current caller's PID. Never resolve a reused numeric PID.
@@ -248,6 +250,16 @@ pub(super) fn current_identity() -> Option<(u32, Arc<AtomicU64>)> {
 }
 
 fn process_access(request: u32) -> Option<u32> {
+    if base() == BASE64 {
+        // Each operation checks its own bit, as in Windows.
+        let mut mask = request & 0x0fff_ffff;
+        if request & 0x1000_0000 != 0 { mask |= PROCESS_ALL; }
+        if request & 0x8000_0000 != 0 { mask |= 0x2_0410; } // QUERY_INFORMATION | VM_READ
+        if request & 0x4000_0000 != 0 { mask |= 0x2_0bea; }
+        if request & 0x2000_0000 != 0 { mask |= 0x12_1001; }
+        if mask & QUERY != 0 { mask |= LIMITED_QUERY; }
+        return (mask & !PROCESS_ALL == 0).then_some(mask);
+    }
     if request & !(QUERY | LIMITED_QUERY | SYNCHRONIZE) != 0 {
         return None;
     }
@@ -276,11 +288,11 @@ pub(super) fn open_process(rights: u32, inherit: bool, pid: u32) -> u64 {
         Some(None) => return fail(5),
         Some(Some(status)) => status,
     };
-    if inherit {
+    if inherit && base() == BASE32 {
         return fail(50);
     }
     let Some(access) = process_access(rights) else { return fail(5) };
-    let handle = open(Object::Process { access, pid, status });
+    let handle = open_slot(Object::Process { access, pid, status }, (base() == BASE64).then_some(inherit));
     if handle == 0 { fail(4) } else { handle }
 }
 
@@ -331,73 +343,186 @@ pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {
     }
 }
 
-/// Transfer a section, regular file or local pipe to a direct Win64 child.
-/// Only a same-access move of page-backed memory can go the other way.
+/// Identity queries on thread and process handles: 0 the thread, 1 its
+/// process, 2 the number of open handles of a process, 3 + 256 * n the base
+/// of the module n of this process.
 #[cfg(target_arch = "x86_64")]
-pub(super) fn send_section(target: u64, handle: u64, flags: u64) -> u64 {
-    let Ok(pid) = u32::try_from(target) else { return fail(87) };
-    // WxeSendSection encodes child-to-parent direction in the high bit.
-    let returning = flags == 0x8000_0003;
-    if base() != BASE64 || (!returning && !matches!(flags, 2 | 3)) {
-        return fail(50);
-    }
-    let file = u32::try_from(handle).ok().filter(|&n| (3..crate::fs::fd_table::MAX_FDS as u32).contains(&n));
-    let Some(pd) = current_process_pd() else { return fail(6) };
-    let uid = crate::task::scheduler::current_thread_uid();
-    let identity = Some((pid, uid));
-    let child = {
-        let table = WXE_PROCESSES.lock();
-        table.iter().find(|p| p.identity == identity && p.pd != pd)
-            .map(|p| (p.pd, p.handles.status.clone()))
-    };
-    let Some((child_pd, token)) = child else { return fail(5) };
-    let Some((files, caps)) = crate::task::scheduler::windows64_child_resources(pid, child_pd) else {
-        return fail(5);
-    };
-    if returning && (file.is_some() || !super::super::syscall_capability_allowed(super::super::SYS_SHM_MAP)) {
-        return fail(5);
-    }
-    if let Some(fd) = file {
-        if caps & crate::task::capabilities::CAP_FILESYSTEM == 0 { return fail(5); }
-        return match sharing::send_file(fd, flags & 1 != 0, child_pd, &token, &files) {
-            Ok(copy) => copy as u64,
-            Err(error) => fail(error),
+pub(super) fn object_info(handle: u64, op: u64) -> u64 {
+    const THREAD_QUERY: u32 = 0x0040 | 0x0800;
+    let own = || current_identity().map(|(pid, _)| pid);
+    if op & 0xff == 3 {
+        let own = match (handle, lookup(handle)) {
+            (NT_CURRENT_PROCESS, _) => true,
+            (_, Some(Object::Process { access, status, .. })) =>
+                access & QUERY != 0 && current_identity().is_some_and(|(_, s)| Arc::ptr_eq(&s, &status)),
+            _ => return fail(6),
+        };
+        let pd = current_process_pd();
+        let base = WXE_PROCESSES.lock().iter().find(|p| own && Some(p.pd) == pd)
+            .map(|p| p.modules.get((op >> 8) as usize).map(|m| m.base));
+        return match base {
+            Some(base) => base.unwrap_or_else(|| fail(259)), // ERROR_NO_MORE_ITEMS
+            None => fail(5),
         };
     }
-    let Some(index) = handle.checked_sub(BASE64).filter(|i| *i < MAX_SLOTS as u64) else {
-        return fail(6);
+    let result = match (op, handle, lookup(handle)) {
+        (0, NT_CURRENT_THREAD, _) => Ok(crate::task::scheduler::current_tid()),
+        (1, NT_CURRENT_THREAD, _) => own().ok_or(6),
+        // Thread handles only refer to threads of the calling process.
+        (0 | 1, _, Some(Object::Thread { tid, access, .. })) if access & THREAD_QUERY != 0 =>
+            if op == 0 { Ok(tid) } else { own().ok_or(6) },
+        (0 | 1, _, Some(Object::Thread { .. })) => Err(5),
+        (2, NT_CURRENT_PROCESS, _) => count_handles(None),
+        (2, _, Some(Object::Process { access, status, .. })) if access & (QUERY | LIMITED_QUERY) != 0 =>
+            count_handles(Some(&status)),
+        (2, _, Some(Object::Process { .. })) => Err(5),
+        _ => Err(6),
     };
-    // Never call into the scheduler, copy to userspace, or release a
-    // file-backed section's last reference under WXE_PROCESSES.
-    let transfer = || -> Result<_, u32> {
+    result.map_or_else(fail, u64::from)
+}
+
+#[cfg(target_arch = "x86_64")]
+fn count_handles(status: Option<&Arc<AtomicU64>>) -> Result<u32, u32> {
+    let pd = current_process_pd();
+    WXE_PROCESSES.lock().iter()
+        .find(|p| status.map_or(Some(p.pd) == pd, |s| Arc::ptr_eq(&p.handles.status, s)))
+        .map(|p| (p.handles.slots.iter().flatten().count() + p.open_files.iter().flatten().count()) as u32)
+        .ok_or(5)
+}
+
+/// The process behind a handle that may duplicate handles, by its own state.
+#[cfg(target_arch = "x86_64")]
+fn duplicating(handle: u64) -> Result<(u32, Arc<AtomicU64>), u32> {
+    if handle == NT_CURRENT_PROCESS {
+        return current_identity().ok_or(6);
+    }
+    match lookup(handle) {
+        Some(Object::Process { access, pid, status }) if access & PROCESS_DUP_HANDLE != 0 => Ok((pid, status)),
+        Some(Object::Process { .. }) => Err(5),
+        _ => Err(6),
+    }
+}
+
+/// Reduce a copied handle to the requested rights. A copy never gains any.
+fn restrict(object: &mut Object, desired: u32) -> Result<(), u32> {
+    let (access, wanted) = match object {
+        Object::Process { access, .. } => (access, process_access(desired)),
+        #[cfg(target_arch = "x86_64")]
+        Object::Section(_, access) => (access, Kind::Section.access(desired)),
+        Object::Thread { access, .. } => (access, Kind::Thread.access(desired)),
+        Object::Mutex { access, .. } => (access, Kind::Mutex.access(desired)),
+        Object::Event { access, .. } => (access, Kind::Event.access(desired)),
+        Object::Semaphore { access, .. } => (access, Kind::Semaphore.access(desired)),
+        _ => return Err(50),
+    };
+    let wanted = wanted.ok_or(87u32)?;
+    if wanted & !*access != 0 {
+        return Err(5);
+    }
+    *access = wanted;
+    Ok(())
+}
+
+/// DuplicateHandle with another PE32+ process as the source or target.
+#[cfg(target_arch = "x86_64")]
+fn duplicate_between(
+    src: u64, handle: u64, dst: u64, out: u64, desired: u32, inherit: bool, flags: u32,
+) -> Result<(), u32> {
+    if flags & !3 != 0 {
+        return Err(87);
+    }
+    let from = duplicating(src)?;
+    // Without a target, DUPLICATE_CLOSE_SOURCE only closes the handle.
+    let to = if dst == 0 && flags & 1 != 0 { None } else { Some(duplicating(dst)?) };
+    let find = |table: &[WxeProcessState], status: &Arc<AtomicU64>| {
+        table.iter().position(|p| Arc::ptr_eq(&p.handles.status, status) && p.pe32_imports.is_none())
+    };
+    let resources = |(pid, status): &(u32, Arc<AtomicU64>)| {
+        let pd = {
+            let table = WXE_PROCESSES.lock();
+            find(&table, status).map(|i| table[i].pd)
+        }.ok_or(5u32)?;
+        let (files, caps) = crate::task::scheduler::windows64_resources(*pid, pd).ok_or(5u32)?;
+        Ok::<_, u32>((pd, files, caps))
+    };
+    let descriptor = u32::try_from(handle).ok()
+        .filter(|&n| (3..crate::fs::fd_table::MAX_FDS as u32).contains(&n));
+    if let Some(fd) = descriptor {
+        // Files travel from the caller to the target with unchanged rights.
+        let to = to.as_ref().filter(|_| src == NT_CURRENT_PROCESS).ok_or(50u32)?;
+        if flags & 2 == 0 || inherit {
+            return Err(50);
+        }
+        let (pd, files, caps) = resources(to)?;
+        if caps & crate::task::capabilities::CAP_FILESYSTEM == 0 {
+            return Err(5);
+        }
+        let copy = sharing::send_file(fd, flags & 1 != 0, pd, &to.1, &files)?;
+        return if out == 0 || write_user_u64(out, u64::from(copy)) { Ok(()) } else { Err(998) };
+    }
+    let mut object = match handle {
+        NT_CURRENT_PROCESS => Some(Object::Process { access: PROCESS_ALL, pid: from.0, status: from.1.clone() }),
+        NT_CURRENT_THREAD => return Err(50),
+        _ => None,
+    };
+    let index = handle.checked_sub(BASE64).filter(|i| *i < MAX_SLOTS as u64);
+    if object.is_none() && index.is_none() {
+        return Err(6);
+    }
+    let caps = match &to {
+        Some(to) => resources(to)?.2,
+        None => 0,
+    };
+    // Never copy to user space or drop a last reference under WXE_PROCESSES.
+    let mut transfer = || -> Result<(u64, Option<Slot>), u32> {
         let mut table = WXE_PROCESSES.lock();
-        let parent = table.iter().position(|p| p.pd == pd).ok_or(6u32)?;
-        let child = table.iter().position(|p| p.identity == identity && p.pd == child_pd
-            && Arc::ptr_eq(&p.handles.status, &token)).ok_or(5u32)?;
-        let (src, dst) = if returning { (child, parent) } else { (parent, child) };
-        let slot = table[src].handles.slots.get(index as usize)
-            .and_then(Option::as_ref).ok_or(6u32)?;
-        match &slot.object {
-            Object::Section(section, _) if !returning || section.page_backed() => {}
-            Object::Pipe(end) if !returning => {
-                if caps & crate::task::capabilities::CAP_PIPE == 0 { return Err(5); }
-                // A completion port belongs to the source process. Only share
-                // the endpoint when no local alias has associated a port.
-                if table[src].handles.pipe_ports.iter().any(|(pipe, _)| pipe.as_ptr() == Arc::as_ptr(end)) {
+        let source = find(&table, &from.1).ok_or(5u32)?;
+        if let Some(index) = index {
+            let slot = table[source].handles.slots.get(index as usize).and_then(Option::as_ref).ok_or(6u32)?;
+            if let Object::Pipe(end) = &slot.object {
+                // A completion port belongs to the runtime of its process.
+                if to.is_some() && table[source].handles.pipe_ports.iter()
+                    .any(|(pipe, _)| pipe.as_ptr() == Arc::as_ptr(end))
+                {
                     return Err(50);
                 }
             }
-            _ => return Err(50),
+            object = Some(slot.object.clone());
         }
-        let copy = Slot { object: slot.object.clone(), inherit: Some(false) };
-        let id = insert(&mut table[dst].handles.slots, copy, MAX_SLOTS).ok_or(4u32)?;
-        let removed = if flags & 1 != 0 { table[src].handles.slots[index as usize].take() } else { None };
-        Ok((BASE64 + id as u64, removed))
+        let mut copy = object.take().ok_or(6u32)?;
+        let mut id = 0;
+        let mut result = Ok(());
+        if let Some(to) = &to {
+            use crate::task::capabilities::{CAP_PIPE, CAP_SHM};
+            let target = find(&table, &to.1).ok_or(5u32)?;
+            let needed = match &copy {
+                Object::Pipe(_) => CAP_PIPE,
+                Object::Section(..) => CAP_SHM,
+                // These refer to state of the source process alone.
+                Object::VenusMemory { .. } => return Err(50),
+                _ => 0,
+            };
+            result = if caps & needed != needed { Err(5) }
+                else if flags & 2 == 0 { restrict(&mut copy, desired) } else { Ok(()) };
+            if result.is_ok() {
+                match insert(&mut table[target].handles.slots, Slot { object: copy, inherit: Some(inherit) }, MAX_SLOTS) {
+                    Some(i) => id = BASE64 + i as u64,
+                    None => result = Err(4),
+                }
+            }
+        }
+        // The source closes even if the copy fails, as documented.
+        let removed = index.filter(|_| flags & 1 != 0)
+            .and_then(|i| table[source].handles.slots[i as usize].take());
+        drop(table);
+        if let Err(error) = result {
+            drop(removed);
+            return Err(error);
+        }
+        Ok((id, removed))
     };
-    match transfer() {
-        Ok((h, _)) => h,
-        Err(error) => fail(error),
-    }
+    let (id, _removed) = transfer()?;
+    if to.is_none() || out == 0 || write_user_u64(out, id) { Ok(()) } else { Err(998) }
 }
 
 pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u64) -> u64 {
@@ -407,12 +532,20 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         _ => h,
     };
     let (src, obj, dst) = (pseudo(src), pseudo(obj), pseudo(dst));
-    if src != NT_CURRENT_PROCESS || dst != NT_CURRENT_PROCESS {
-        return 0;
-    }
     let Some(flags) = stack_arg(regs, 7).map(|v| v as u32) else {
         return 0;
     };
+    if src != NT_CURRENT_PROCESS || dst != NT_CURRENT_PROCESS {
+        #[cfg(target_arch = "x86_64")]
+        if base() == BASE64 {
+            let (Some(desired), Some(inherit)) = (stack_arg(regs, 5), stack_arg(regs, 6)) else { return fail(87) };
+            return match duplicate_between(src, obj, dst, out, desired as u32, inherit as u32 != 0, flags) {
+                Ok(()) => 1,
+                Err(error) => fail(error),
+            };
+        }
+        return 0;
+    }
     if let Some(fd) = map_fd_handle(obj).filter(|fd| sharing::io(*fd).is_some()) {
         // This path supports only same-access, noninheritable file handles.
         if flags != 2 || stack_arg(regs, 6).map(|v| v as u32) != Some(0) {
@@ -437,7 +570,8 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         },
         NT_CURRENT_PROCESS => {
             let Some((pid, status)) = current_identity() else { return fail(6) };
-            Object::Process { access: QUERY | LIMITED_QUERY | SYNCHRONIZE, pid, status }
+            let access = if base() == BASE64 { PROCESS_ALL } else { QUERY | LIMITED_QUERY | SYNCHRONIZE };
+            Object::Process { access, pid, status }
         }
         _ => match lookup(obj) {
             Some(object) => object,
@@ -450,10 +584,10 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
     let mut inheritance = None;
     if let Object::Process { access, .. } = &mut copy {
         let Some(inherit) = stack_arg(regs, 6).map(|v| v as u32) else { return fail(87) };
-        if flags & !3 != 0 || (inherit != 0 && base() != BASE32) {
+        if flags & !3 != 0 {
             return fail(50);
         }
-        inheritance = (base() == BASE32).then_some(inherit != 0);
+        inheritance = Some(inherit != 0);
         if flags & 2 == 0 {
             let Some(desired) = stack_arg(regs, 5).and_then(|n| process_access(n as u32)) else {
                 return fail(5);
@@ -484,7 +618,7 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
             return fail(87);
         }
         let Some(inherit) = stack_arg(regs, 6) else { return fail(87) };
-        if matches!(kind, Kind::Thread | Kind::Section) {
+        if base() == BASE64 || matches!(kind, Kind::Thread | Kind::Section) {
             // Same-ABI children retain the object and the reduced access mask.
             inheritance = Some(inherit as u32 != 0);
         } else if inherit as u32 != 0 {
@@ -499,6 +633,9 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
             }
             *access = desired;
         }
+    }
+    if inheritance.is_none() && base() == BASE64 {
+        inheritance = Some(stack_arg(regs, 6).is_some_and(|v| v as u32 != 0));
     }
     let handle = open_slot(copy, inheritance);
     if handle == 0 || !write_user_u64(out, handle) {
@@ -648,9 +785,7 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
     let mut descriptor = 0;
     let mut inherit = false;
     let (ptr, flags, desired) = if opening {
-        if a2 as u32 != 0 {
-            return fail(50); // Inheritance is not implemented.
-        }
+        inherit = a2 as u32 != 0;
         if a3 == 0 {
             return fail(87);
         }
@@ -674,7 +809,7 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
             _ => (a2, a3 as u32, a4 as u32),
         }
     };
-    let transferable = ptr == 0 && base() == BASE32 && matches!(kind, Kind::Mutex | Kind::Event);
+    let transferable = base() == BASE64 || ptr == 0 && matches!(kind, Kind::Mutex | Kind::Event);
     if inherit && !transferable {
         return fail(50);
     }
@@ -740,7 +875,7 @@ fn sync_handle(regs: &SyscallRegs, nr: u32, a1: u64, a2: u64, a3: u64, a4: u64) 
         Err(error) => return fail(error),
     };
     let error = if existed && !opening { 183 } else { 0 };
-    let handle = open(object);
+    let handle = open_slot(object, (base() == BASE64).then_some(inherit));
     write_user_u32(
         last_error_address(),
         if handle == 0 { 8 } else { error },

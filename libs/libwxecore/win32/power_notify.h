@@ -7,15 +7,15 @@ typedef struct { PowerCallback callback; void *context; } PowerParameters;
 typedef struct {
     uintptr_t token, window;
     PowerParameters parameters;
+    int setting; // One power setting instead of suspend and resume
 } PowerRecipient;
 enum { POWER_SLOTS = 64 };
 static PowerRecipient power_slots[POWER_SLOTS];
 static uintptr_t power_generation;
 
-uintptr_t WIN(RegisterSuspendResumeNotification, 8)
-RegisterSuspendResumeNotification(uintptr_t recipient, u32 flags) {
+static uintptr_t power_register(uintptr_t recipient, u32 flags, int setting) {
     if (!recipient || (flags && flags != 2)) return fail(87);
-    PowerRecipient item = {0};
+    PowerRecipient item = {.setting = setting};
     if (flags == 2) {
         item.parameters = *(const PowerParameters *)recipient;
         if (!item.parameters.callback) return fail(87);
@@ -34,6 +34,11 @@ RegisterSuspendResumeNotification(uintptr_t recipient, u32 flags) {
     }
     leave();
     return fail(8);
+}
+
+uintptr_t WIN(RegisterSuspendResumeNotification, 8)
+RegisterSuspendResumeNotification(uintptr_t recipient, u32 flags) {
+    return power_register(recipient, flags, 0);
 }
 
 int WIN(UnregisterSuspendResumeNotification, 4)
@@ -66,9 +71,27 @@ static int power_deliver(u32 type, int wide) {
         enter();
         PowerRecipient item = power_slots[i];
         leave();
-        if (item.token != tokens[i]) continue;
+        if (item.token != tokens[i] || item.setting) continue;
         if (item.window) control_message(item.window, 0x218, type, 0, wide);
         else item.parameters.callback(item.parameters.context, type, NULL);
     }
     return 1;
+}
+
+// anyOS has no source for power settings yet, like for the battery values of
+// GetSystemPowerStatus. A registration is valid and reports no change.
+uintptr_t WIN(RegisterPowerSettingNotification, 12)
+RegisterPowerSettingNotification(uintptr_t recipient, const void *setting, u32 flags) {
+    return setting && !(flags & ~1u) ? power_register(recipient, 0, 1) : fail(87);
+}
+int WIN(UnregisterPowerSettingNotification, 4)
+UnregisterPowerSettingNotification(uintptr_t token) { return UnregisterSuspendResumeNotification(token); }
+u32 WIN(PowerSettingRegisterNotification, 16)
+PowerSettingRegisterNotification(const void *setting, u32 flags, uintptr_t recipient, uintptr_t *out) {
+    if (!setting || !out || flags != 2) return 87; // Service handles have no messages here.
+    *out = power_register(recipient, flags, 1);
+    return *out ? 0 : 8;
+}
+u32 WIN(PowerSettingUnregisterNotification, 4) PowerSettingUnregisterNotification(uintptr_t token) {
+    return UnregisterSuspendResumeNotification(token) ? 0 : 6;
 }

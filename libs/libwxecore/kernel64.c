@@ -134,3 +134,74 @@ EXPORT int IsDBCSLeadByteEx(u32 page, unsigned char value) {
     default: return 0;
     }
 }
+
+// No domain or local group policy reaches WXE. A registration is valid and
+// its event never becomes signaled, as on a computer without changes.
+__declspec(dllimport) int ResetEvent(uintptr_t);
+EXPORT int RegisterGPNotification(uintptr_t event, int machine) { return (void)machine, ResetEvent(event); }
+EXPORT int UnregisterGPNotification(uintptr_t event) { return event ? 1 : (SetLastError(87), 0); }
+__declspec(dllimport) uintptr_t CreateMutexW(const void *, int, const u16 *);
+__declspec(dllimport) int CloseHandle(uintptr_t);
+// There is no writer to exclude. Each section only needs its own handle.
+EXPORT uintptr_t EnterCriticalPolicySection(int machine) { return (void)machine, CreateMutexW(NULL, 0, NULL); }
+EXPORT int LeaveCriticalPolicySection(uintptr_t section) { return CloseHandle(section); }
+
+// Names of threads, for diagnostics. Entries of ended threads are reused last.
+enum { THREAD_NAMES = 256 };
+static struct { u32 tid; u16 *text; } thread_names[THREAD_NAMES];
+static u32 thread_name_lock, thread_name_next;
+__declspec(dllimport) u32 GetCurrentThreadId(void);
+__declspec(dllimport) void *LocalAlloc(u32, uintptr_t);
+u32 GetThreadId(uintptr_t);
+static void names_enter(void) { while (__atomic_exchange_n(&thread_name_lock, 1, __ATOMIC_ACQUIRE)) Sleep(0); }
+static void names_leave(void) { __atomic_store_n(&thread_name_lock, 0, __ATOMIC_RELEASE); }
+static uintptr_t units(const u16 *text) {
+    uintptr_t n = 0;
+    while (text[n]) ++n;
+    return n;
+}
+static void copy(u16 *out, const u16 *in, uintptr_t n) { while (n--) *out++ = *in++; }
+EXPORT u32 SetThreadDescription(uintptr_t thread, const u16 *text) {
+    u32 tid = GetThreadId(thread);
+    if (!tid) return 0xd0000008u; // HRESULT_FROM_NT(STATUS_INVALID_HANDLE)
+    uintptr_t n = text ? units(text) : 0;
+    if (n > 32767) return 0x80070057u;
+    u16 *next = HeapAlloc(GetProcessHeap(), 0, 2 * n + 2), *old;
+    if (!next) return 0x8007000eu;
+    copy(next, text, n);
+    next[n] = 0;
+    names_enter();
+    unsigned slot = 0;
+    while (slot < THREAD_NAMES && thread_names[slot].tid != tid) ++slot;
+    if (slot == THREAD_NAMES) slot = thread_name_next++ % THREAD_NAMES;
+    old = thread_names[slot].text;
+    thread_names[slot].tid = tid;
+    thread_names[slot].text = next;
+    names_leave();
+    drop(old);
+    return 0;
+}
+EXPORT u32 GetThreadDescription(uintptr_t thread, u16 **out) {
+    if (!out) return 0x80070057u;
+    *out = NULL;
+    u32 tid = GetThreadId(thread);
+    if (!tid) return 0xd0000008u;
+    names_enter();
+    const u16 *text = L"";
+    for (unsigned i = 0; i < THREAD_NAMES; ++i)
+        if (thread_names[i].tid == tid) text = thread_names[i].text;
+    uintptr_t n = units(text) + 1;
+    u16 *result = LocalAlloc(0, 2 * n);
+    if (result) copy(result, text, n);
+    names_leave();
+    *out = result;
+    return result ? 0x10000000u : 0x8007000eu; // HRESULT_FROM_NT(STATUS_SUCCESS)
+}
+// The scheduler never boosts a thread dynamically, whatever the preference.
+EXPORT int GetThreadPriorityBoost(uintptr_t thread, int *disabled) {
+    if (!disabled) return SetLastError(87), 0;
+    if (!GetThreadId(thread)) return 0;
+    *disabled = 1;
+    return 1;
+}
+EXPORT int SetThreadPriorityBoost(uintptr_t thread, int disable) { return (void)disable, GetThreadId(thread) != 0; }

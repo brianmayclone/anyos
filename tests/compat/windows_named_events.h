@@ -23,7 +23,11 @@ static int test_named_events(void) {
     static const uint16_t name[] = L"WxeRestrictedEvent";
     const unsigned sync = 0x100000, change = 2, full = 0x1f0003;
     if (OpenEventW(sync, 0, name) || GetLastError() != 2 ||
+#ifdef _WIN64
+        OpenEventW(sync, 1, name) || GetLastError() != 2 ||
+#else
         OpenEventW(sync, 1, name) || GetLastError() != 50 ||
+#endif
         CreateEventExA(NULL, "Global\\", 0, full) || GetLastError() != 123)
         return 2321;
 

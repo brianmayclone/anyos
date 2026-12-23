@@ -234,4 +234,53 @@ int WIN(GetNamedPipeServerProcessId, 8) GetNamedPipeServerProcessId(uintptr_t h,
 int WIN(GetNamedPipeClientProcessId, 8) GetNamedPipeClientProcessId(uintptr_t h, u32 *out) {
     return pipe_pid(6, h, out);
 }
+
+int WIN(SetNamedPipeHandleState, 16)
+SetNamedPipeHandleState(uintptr_t h, const u32 *mode, const u32 *collect, const u32 *timeout) {
+    if (collect || timeout) { // Only for clients of a remote pipe.
+        SetLastError(87);
+        return 0;
+    }
+    return !mode || WxeNamedPipe(10, h, *mode, NULL);
+}
+int WIN(GetNamedPipeInfo, 20) GetNamedPipeInfo(uintptr_t h, u32 *flags, u32 *out, u32 *in, u32 *limit) {
+    u32 info[6];
+    if (!WxeNamedPipe(11, h, (uintptr_t)info, NULL)) return 0;
+    if (flags) *flags = info[0];
+    if (out) *out = info[1];
+    if (in) *in = info[2];
+    if (limit) *limit = info[3];
+    return 1;
+}
+int WIN(GetNamedPipeHandleStateW, 28)
+GetNamedPipeHandleStateW(uintptr_t h, u32 *state, u32 *count, u32 *collect, u32 *timeout, u16 *user, u32 chars) {
+    u32 info[6];
+    (void)chars;
+    if (collect || timeout || user) {
+        SetLastError(user ? 50 : 87);
+        return 0;
+    }
+    if (!WxeNamedPipe(11, h, (uintptr_t)info, NULL)) return 0;
+    if (state) *state = info[4];
+    if (count) *count = info[5];
+    return 1;
+}
+// One request and its reply on a pipe that reads messages.
+int WIN(TransactNamedPipe, 28)
+TransactNamedPipe(uintptr_t h, const void *in, u32 in_bytes, void *out, u32 out_bytes, u32 *read, void *overlap) {
+    if (read) *read = 0;
+    if (overlap) {
+        SetLastError(50);
+        return 0;
+    }
+    uint64_t request[] = {(uintptr_t)in, in_bytes, (uintptr_t)out, out_bytes};
+    uintptr_t result = WxeNamedPipe(12, h, (uintptr_t)request, NULL);
+    if (!result) return 0;
+    if (read) *read = (u32)result;
+    if (result >> 33 & 1) {
+        SetLastError(234); // ERROR_MORE_DATA
+        return 0;
+    }
+    return 1;
+}
 #endif

@@ -493,6 +493,43 @@ int WIN(GetUserGeoID, 4) GetUserGeoID(u32 kind) {
     return -1;
 }
 
+#ifndef _M_IX86
+// GEOIDs of the countries with known names
+static const struct { u16 id; u16 iso2[3], iso3[4]; const u16 *name; } places[] = {
+    {12, L"AU", L"AUS", L"Australia"}, {14, L"AT", L"AUT", L"Austria"}, {21, L"BE", L"BEL", L"Belgium"},
+    {32, L"BR", L"BRA", L"Brazil"}, {39, L"CA", L"CAN", L"Canada"}, {45, L"CN", L"CHN", L"China"},
+    {61, L"DK", L"DNK", L"Denmark"}, {68, L"IE", L"IRL", L"Ireland"}, {75, L"CZ", L"CZE", L"Czechia"},
+    {77, L"FI", L"FIN", L"Finland"}, {84, L"FR", L"FRA", L"France"}, {94, L"DE", L"DEU", L"Germany"},
+    {113, L"IN", L"IND", L"India"}, {118, L"IT", L"ITA", L"Italy"}, {122, L"JP", L"JPN", L"Japan"},
+    {145, L"LI", L"LIE", L"Liechtenstein"}, {147, L"LU", L"LUX", L"Luxembourg"},
+    {176, L"NL", L"NLD", L"Netherlands"}, {177, L"NO", L"NOR", L"Norway"}, {191, L"PL", L"POL", L"Poland"},
+    {193, L"PT", L"PRT", L"Portugal"}, {217, L"ES", L"ESP", L"Spain"}, {221, L"SE", L"SWE", L"Sweden"},
+    {223, L"CH", L"CHE", L"Switzerland"}, {235, L"TR", L"TUR", L"Turkey"},
+    {242, L"GB", L"GBR", L"United Kingdom"}, {244, L"US", L"USA", L"United States"},
+};
+int WIN(GetGeoInfoW, 20) GetGeoInfoW(int id, u32 kind, u16 *out, int cap, u16 language) {
+    enum { ISO2 = 4, ISO3 = 5, FRIENDLY = 8 };
+    (void)language;
+    const u16 *text = NULL;
+    for (u32 i = 0; i < sizeof places / sizeof *places; ++i)
+        if (places[i].id == id) text = kind == ISO2 ? places[i].iso2 : kind == ISO3 ? places[i].iso3 :
+                                       kind == FRIENDLY ? places[i].name : NULL;
+    if (!text || cap < 0) {
+        SetLastError(kind != ISO2 && kind != ISO3 && kind != FRIENDLY ? 1004 : 87);
+        return 0;
+    }
+    int n = 0;
+    while (text[n++]) {}
+    if (!cap) return n;
+    if (cap < n || !out) {
+        SetLastError(122);
+        return 0;
+    }
+    for (int i = 0; i < n; ++i) out[i] = text[i];
+    return n;
+}
+#endif
+
 int WIN(IsValidLocale, 8) IsValidLocale(u32 id, u32 flags) {
     if ((flags != 1 && flags != 2) || id <= 0x400 || id == 0x800)
         return 0;

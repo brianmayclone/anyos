@@ -323,7 +323,7 @@ u32 WIN(GetAdaptersAddresses, 20)
 GetAdaptersAddresses(u32 family, u32 flags, void *reserved, AdapterResult *out, u32 *bytes) {
     if (!bytes || reserved || (family && family != 2 && family != 23)) return 87;
     if (family == 23) return 232; // no IPv6 adapter on this bridge
-    if (flags & ~0x3ffu) return 50;
+    if (flags & ~0xbffu) return 50; // 0x800 skips the DNS suffix, which is empty
     Adapter info;
     uint8_t live[24];
     u32 size = sizeof info;
@@ -469,5 +469,87 @@ DhcpRequestParams(u32 flags, void *reserved, const uint16_t *name, void *class_i
         buffer += 4;
     }
     return 0;
+}
+#endif
+
+#ifndef _M_IX86
+// Address changes. One thread compares the live address while somebody waits.
+DISPATCH_IMPORT uintptr_t CreateThread(const void *, uintptr_t, u32 (*)(void *), void *, u32, u32 *);
+DISPATCH_IMPORT int SetEvent(uintptr_t);
+DISPATCH_IMPORT int ResetEvent(uintptr_t);
+enum { ADDRESS_WAITS = 32, PENDING = 0x103, CANCELLED = (int)0xc0000120, IO_PENDING = 997 };
+static uintptr_t *address_waits[ADDRESS_WAITS]; // OVERLAPPED of each request
+static u32 address_lock, address_watcher;
+static void address_enter(void) { while (__atomic_exchange_n(&address_lock, 1, __ATOMIC_ACQUIRE)) Sleep(0); }
+static void address_leave(void) { __atomic_store_n(&address_lock, 0, __ATOMIC_RELEASE); }
+static u32 live_address(void) {
+    unsigned char live[24];
+    u32 address = 0;
+    if (!WxeNetworkInfo(0, live))
+        for (unsigned i = 0; i < 4; ++i) address |= (u32)live[i] << (8 * i);
+    return address;
+}
+static void address_finish(unsigned slot, u32 status) {
+    uintptr_t *overlap = address_waits[slot], event = overlap[3];
+    address_waits[slot] = NULL;
+    __atomic_store_n(overlap, (uintptr_t)status, __ATOMIC_RELEASE);
+    if (event) SetEvent(event);
+}
+static u32 watch_address(void *arg) {
+    u32 before = (u32)(uintptr_t)arg;
+    for (;;) {
+        Sleep(500);
+        u32 now = live_address();
+        int waiting = 0;
+        address_enter();
+        for (unsigned i = 0; i < ADDRESS_WAITS; ++i) {
+            if (!address_waits[i]) continue;
+            if (now != before) address_finish(i, 0);
+            else waiting = 1;
+        }
+        before = now;
+        if (!waiting) address_watcher = 0;
+        address_leave();
+        if (!waiting) return 0;
+    }
+}
+u32 WIN(NotifyAddrChange, 8) NotifyAddrChange(uintptr_t *handle, uintptr_t *overlap) {
+    if (!overlap) { // Synchronous form
+        for (u32 before = live_address(); live_address() == before;) Sleep(500);
+        return 0;
+    }
+    if (!handle) return 87;
+    if (overlap[3] && !ResetEvent(overlap[3])) return 6;
+    u32 result = 8;
+    address_enter();
+    for (unsigned i = 0; i < ADDRESS_WAITS; ++i) {
+        if (address_waits[i]) continue;
+        if (!address_watcher) {
+            uintptr_t thread = CreateThread(NULL, 0, watch_address, (void *)(uintptr_t)live_address(), 0, NULL);
+            if (!thread) break;
+            dispatch_close(thread);
+            address_watcher = 1;
+        }
+        overlap[1] = 0;
+        overlap[0] = PENDING;
+        address_waits[i] = overlap;
+        *handle = (uintptr_t)overlap; // Only names this request.
+        result = IO_PENDING;
+        break;
+    }
+    address_leave();
+    return result;
+}
+int WIN(CancelIPChangeNotify, 4) CancelIPChangeNotify(const uintptr_t *overlap) {
+    int found = 0;
+    address_enter();
+    for (unsigned i = 0; i < ADDRESS_WAITS && overlap; ++i) {
+        if (address_waits[i] != overlap) continue;
+        address_finish(i, (u32)CANCELLED);
+        found = 1;
+    }
+    address_leave();
+    if (!found) SetLastError(87);
+    return found;
 }
 #endif

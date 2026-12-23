@@ -51,3 +51,6 @@ EXPORTS
     WxeBindCompletionPort
     WxeSocketCompletionModes
     WxePollSocket
+    WSALookupServiceBeginW
+    WSALookupServiceNextW
+    WSALookupServiceEnd

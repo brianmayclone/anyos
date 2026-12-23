@@ -819,3 +819,7 @@ uint32_t API inet_addr(const char *text) {
     }
     return UINT32_MAX;
 }
+
+#if !defined(_M_IX86) && !defined(WXE_HOST_TEST)
+#include "win32/winsock_lookup.h"
+#endif
