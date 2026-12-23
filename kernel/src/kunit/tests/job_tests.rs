@@ -4,7 +4,10 @@ use crate::task::jobs::*;
 
 pub static SUITE: TestSuite = TestSuite {
     name: "task::jobs",
-    cases: &[TestCase { name: "nested_limits", run: nested_limits }],
+    cases: &[
+        TestCase { name: "nested_limits", run: nested_limits },
+        TestCase { name: "released_children", run: released_children },
+    ],
 };
 
 fn nested_limits(ctx: &mut TestContext) {
@@ -34,4 +37,18 @@ fn nested_limits(ctx: &mut TestContext) {
     let last = create(owner, &[]).unwrap();
     cleanup(owner);
     ctx.expect_true(contains(last, last) && !contains(next, next), "step 16");
+}
+
+fn released_children(ctx: &mut TestContext) {
+    let owner = u64::MAX - 2;
+    let outer = create(owner, &[]).unwrap();
+    let inner = create(owner, &[]).unwrap();
+    ctx.expect_true(join(owner, inner, outer, &[outer]) == Ok(()), "step 1");
+    ctx.expect_true(for_child(inner) == inner && for_child(NO_JOB) == NO_JOB, "step 2");
+    ctx.expect_true(!release_children(owner - 1, inner, true) && release_children(owner, inner, true), "step 3");
+    // Only the job that lets it go loses the child.
+    ctx.expect_true(for_child(inner) == outer, "step 4");
+    ctx.expect_true(release_children(owner, outer, true) && for_child(inner) == NO_JOB, "step 5");
+    ctx.expect_true(release_children(owner, inner, false) && for_child(inner) == inner, "step 6");
+    cleanup(owner);
 }

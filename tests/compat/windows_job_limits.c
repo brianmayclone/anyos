@@ -133,6 +133,7 @@ void mainCRTStartup(void) {
         for (u32 i = n - 16; i < n; ++i) window = window << 4 | (s[i] - 'a');
         if (s[n - 17] == 'x') ExitProcess(44);
         if (s[n - 17] == 'w') Sleep(60000);
+        if (s[n - 17] == 'q') ExitProcess(start('w', 0, 0, 0, &(Child){0}) ? 42 : 49);
         if (s[n - 17] == 'p') { // room for one more, which stays
             step = 200;
             CHECK(start('w', 0, 0, 0, &(Child){0}));
@@ -250,6 +251,20 @@ void mainCRTStartup(void) {
     limits.active = 3;
     CHECK(SetInformationJobObject(job, 9, &limits, sizeof limits));
     CHECK(TerminateJobObject(job, 9) && finish(&child) == 9);
+    CHECK(GetQueuedCompletionStatus(port, &size, &key, &pid, 5000) && size == 6);
+    CHECK(GetQueuedCompletionStatus(port, &size, &key, &pid, 5000) && size == 7);
+    CHECK(GetQueuedCompletionStatus(port, &size, &key, &pid, 5000) && size == 4 && !pid);
+    CHECK(CloseHandle(job));
+
+    // SILENT_BREAKAWAY_OK, as a run time library sets it up for its children:
+    // the job is empty although the process of its member still runs.
+    struct { u32 size; void *security; int inherit; } own = {sizeof own, 0, 0};
+    CHECK((job = CreateJobObjectW(&own, 0)));
+    limits = (Limits){.flags = 0x3c00};
+    CHECK(SetInformationJobObject(job, 9, &limits, sizeof limits) && SetInformationJobObject(job, 7, bind, sizeof bind));
+    CHECK(QueryInformationJobObject(job, 9, &now, sizeof now, &size) && now.flags == 0x3c00);
+    CHECK(start('q', 0, 4, 0, &child) && AssignProcessToJobObject(job, child.process));
+    CHECK(ResumeThread(child.thread) == 1 && finish(&child) == 42);
     CHECK(GetQueuedCompletionStatus(port, &size, &key, &pid, 5000) && size == 6);
     CHECK(GetQueuedCompletionStatus(port, &size, &key, &pid, 5000) && size == 7);
     CHECK(GetQueuedCompletionStatus(port, &size, &key, &pid, 5000) && size == 4 && !pid);

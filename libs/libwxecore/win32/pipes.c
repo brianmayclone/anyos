@@ -123,8 +123,8 @@ int WIN(SetHandleInformation, 12) SetHandleInformation(uintptr_t h, u32 mask, u3
     return 1;
 }
 
-// WXE currently creates byte-mode pipes, so bytes left in the current
-// message is always zero. The available count includes the copied prefix.
+// Anonymous pipes carry bytes, so nothing is left of a message there.
+// The available count includes the copied prefix.
 int WIN(PeekNamedPipe, 24)
     PeekNamedPipe(uintptr_t handle, void *buf, u32 capacity, u32 *copied, u32 *available, u32 *left) {
     if (copied)
@@ -133,6 +133,17 @@ int WIN(PeekNamedPipe, 24)
         *available = 0;
     if (left)
         *left = 0;
+#ifndef _M_IX86
+    if (WxeNamedPipe(15, handle, 0, NULL)) {
+        uintptr_t to[2] = {(uintptr_t)buf, buf ? capacity : 0};
+        u32 seen[3];
+        if (!WxeNamedPipe(14, handle, (uintptr_t)to, seen)) return 0;
+        if (copied) *copied = seen[0];
+        if (available) *available = seen[1];
+        if (left) *left = seen[2];
+        return 1;
+    }
+#endif
     u32 count = handle > UINT32_MAX ? UINT32_MAX : WxePeek((u32)handle, buf, buf ? capacity : 0);
     if ((int)count < 0) {
         SetLastError(count == UINT32_MAX - 1 ? 109 : 6);

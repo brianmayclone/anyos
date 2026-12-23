@@ -31,6 +31,7 @@ const ACTING_SHIFT: u32 = 20;
 ///
 /// 15 adds the `RULE_` bits to this process and returns all of its rules. They cannot be
 /// taken back.
+/// 16 decides whether processes that members of the job `handle` start stay outside.
 pub(super) fn dispatch(op: u32, handle: u64, bits: u64) -> u64 {
     match run(op, handle, bits) {
         Ok(value) => value,
@@ -110,6 +111,7 @@ fn run(op: u32, handle: u64, bits: u64) -> Result<u64, u32> {
             scheduler::terminate_job(handle as u32, bits as u32);
             Ok(1)
         }
+        16 => if jobs::release_children(space()?, handle as u32, bits != 0) { Ok(1) } else { Err(6) },
         14 => if jobs::close(space()?, handle as u32) { Ok(1) } else { Err(6) },
         _ => Err(87),
     }

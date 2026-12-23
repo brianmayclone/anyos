@@ -3,7 +3,7 @@
 // membership and keeps process exit observation serialized with CloseHandle.
 // A job holds a child slot even after both public handles have been closed.
 enum { JOB_COUNT = 32, JOB_REF = 8, LIMIT_ACTIVE = 8, LIMIT_MEMORY = 0x100, LIMIT_DIE = 0x400,
-       LIMIT_BREAKAWAY_OK = 0x800, KILL_ON_CLOSE = 0x2000 };
+       LIMIT_BREAKAWAY_OK = 0x800, LIMIT_SILENT = 0x1000, KILL_ON_CLOSE = 0x2000 };
 typedef struct {
     uintptr_t handle, port, key;
     u32 flags, active;
@@ -16,7 +16,7 @@ typedef struct {
 DISPATCH_IMPORT uint64_t WxeRestrict(u32, uintptr_t, uint64_t);
 static Job jobs[JOB_COUNT];
 static u32 job_sequence;
-enum { JOIN_LIMITS = 6, LIMIT_COMMIT = 7, JOB_NEW = 9, JOB_JOIN, JOB_MOST, JOB_ACTIVE, JOB_END, JOB_CLOSE };
+enum { JOIN_LIMITS = 6, LIMIT_COMMIT = 7, JOB_NEW = 9, JOB_JOIN, JOB_MOST, JOB_ACTIVE, JOB_END, JOB_CLOSE, JOB_RELEASE = 16 };
 
 DISPATCH_IMPORT int WxeTerminateChild(uintptr_t, u32);
 int PostQueuedCompletionStatus(uintptr_t, u32, uintptr_t, uintptr_t);
@@ -43,7 +43,9 @@ static int enforce_all(const Job *j) {
 }
 
 uintptr_t WIN(CreateJobObjectW, 8) CreateJobObjectW(const void *attrs, const u16 *name) {
-    if (attrs || name) {
+    // Handles of jobs are not inherited and there is no access control on them.
+    const struct { u32 size; const void *security; int inherit; } *a = attrs;
+    if (name || (a && (a->security || a->inherit))) {
         SetLastError(50);
         return 0;
     }
@@ -107,7 +109,7 @@ SetInformationJobObject(uintptr_t handle, u32 cls, const void *input, u32 size) 
         const u32 *fields = input;
         u32 flags = fields[4];
         // LIMIT_DIE asks for no error dialog after a crash. WXE never shows one.
-        u32 known = LIMIT_ACTIVE | LIMIT_DIE | LIMIT_BREAKAWAY_OK | KILL_ON_CLOSE | (cls == 9 ? LIMIT_MEMORY : 0);
+        u32 known = LIMIT_ACTIVE | LIMIT_DIE | LIMIT_BREAKAWAY_OK | LIMIT_SILENT | KILL_ON_CLOSE | (cls == 9 ? LIMIT_MEMORY : 0);
         if (flags & ~known) return job_failure(50);
         Job next = *j;
         next.flags = flags;
@@ -121,6 +123,8 @@ SetInformationJobObject(uintptr_t handle, u32 cls, const void *input, u32 size) 
         // An older kernel or a sandbox without process control cannot
         // enforce this policy. Never arm it based on a nonzero NTSTATUS.
         if ((flags & KILL_ON_CLOSE) && WxeTerminateChild(0, 0) != 2) return job_failure(50);
+        if (((j->flags ^ flags) & LIMIT_SILENT) && !WxeRestrict(JOB_RELEASE, j->id, (flags & LIMIT_SILENT) != 0))
+            return job_failure(GetLastError());
         if (!WxeRestrict(JOB_MOST, j->id, flags & LIMIT_ACTIVE ? next.most : ~0u) || !enforce_all(&next)) return job_failure(GetLastError());
         *j = next;
     } else if (cls == 4) { // JobObjectBasicUIRestrictions

@@ -105,3 +105,68 @@ __declspec(dllexport) u32 NtSetInformationFile(uintptr_t file, IoStatus *io, con
     if (!status) *io = (IoStatus){0, 0};
     return status;
 }
+
+DISPATCH_IMPORT int GetFileInformationByHandle(uintptr_t, void *);
+DISPATCH_IMPORT u32 GetFinalPathNameByHandleW(uintptr_t, u16 *, u32, u32);
+DISPATCH_IMPORT int GetDiskFreeSpaceExW(const u16 *, uint64_t *, uint64_t *, uint64_t *);
+DISPATCH_IMPORT u32 GetFileType(uintptr_t);
+// Information on the volume that holds an open file.
+static u32 query_volume(uintptr_t file, u8 *out, u32 length, u32 class, u32 *used) {
+    enum { UNIT = 4096, SECTOR = 512 };
+    static const u16 system[] = L"NTFS";
+    u32 type = GetFileType(file), info[13];
+    if (!type && GetLastError()) return 0xc0000008u; // STATUS_INVALID_HANDLE
+    if (class == 4) { // FileFsDeviceInformation
+        if (length < 8) return MISMATCH;
+        put(out, 0, type == 1 ? 7 : type == 2 ? 0x50 : type == 3 ? 0x11 : 0x22, 4); // disk, console, pipe, unknown
+        put(out, 4, type == 1 ? 0x20 : 0, 4);                                       // mounted
+        *used = 8;
+        return 0;
+    }
+    if (type != 1) return 0xc0000010u; // STATUS_INVALID_DEVICE_REQUEST
+    switch (class) {
+    case 1: // FileFsVolumeInformation, the volume has no name
+        if (length < 24) return MISMATCH;
+        if (!GetFileInformationByHandle(file, info)) return file_status(GetLastError());
+        put(out, 0, 0, 8);
+        put(out, 8, info[7], 4);
+        put(out, 12, 0, 4);
+        put(out, 16, 0, 8);
+        *used = 18;
+        return 0;
+    case 3: case 7: { // FileFsSizeInformation, FileFsFullSizeInformation
+        u32 size = class == 3 ? 24 : 32, at = 0;
+        u16 path[1024];
+        uint64_t mine, total, all;
+        if (length < size) return MISMATCH;
+        u32 n = GetFinalPathNameByHandleW(file, path, 1024, 0);
+        if (!n || n >= 1024) return file_status(GetLastError());
+        if (n > 7 && path[0] == '\\' && path[5] == ':') path[7] = 0; // \\?\C:\.
+        if (!GetDiskFreeSpaceExW(path, &mine, &total, &all)) return file_status(GetLastError());
+        put(out, at, total / UNIT, 8), at += 8;
+        put(out, at, mine / UNIT, 8), at += 8;
+        if (class == 7) put(out, at, all / UNIT, 8), at += 8;
+        put(out, at, UNIT / SECTOR, 4);
+        put(out, at + 4, SECTOR, 4);
+        *used = size;
+        return 0;
+    }
+    case 5: { // FileFsAttributeInformation
+        if (length < 16) return MISMATCH;
+        u32 bytes = sizeof system - 2, fits = length - 12 < bytes ? (length - 12) & ~1u : bytes;
+        put(out, 0, 7, 4); // case sensitive search, preserved case, Unicode
+        put(out, 4, 255, 4);
+        put(out, 8, bytes, 4);
+        for (u32 i = 0; i < fits / 2; ++i) put(out, 12 + 2 * i, system[i], 2);
+        *used = 12 + fits;
+        return fits < bytes ? 0x80000005u : 0; // STATUS_BUFFER_OVERFLOW
+    }
+    default: return 0xc0000003u; // STATUS_INVALID_INFO_CLASS
+    }
+}
+__declspec(dllexport) u32 NtQueryVolumeInformationFile(uintptr_t file, IoStatus *io, void *out, u32 length, u32 class) {
+    if (!io || !out) return 0xc0000005u;
+    u32 used = 0, status = query_volume(file, out, length, class, &used);
+    if (status < 0xc0000000u) *io = (IoStatus){status, used};
+    return status;
+}

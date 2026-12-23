@@ -284,6 +284,19 @@ pub(super) fn command(op: u64, h: u64, arg: u64, attrs: u64) -> Result<u64, u32>
         let (bytes, more) = end.transfer(buf, len, false)?;
         return Ok((1 << 32) | ((more as u64) << 33) | u64::from(bytes));
     }
+    if op == 15 {
+        return Ok(1); // It is a named pipe.
+    }
+    if op == 14 {
+        // PeekNamedPipe: address and size of the buffer, then the results
+        let buf = super::read_user_u64(arg).ok_or(998u32)?;
+        let room = arg.checked_add(8).and_then(super::read_user_u32).ok_or(998u32)?;
+        let mut bytes = [0u8; 12];
+        for (out, value) in bytes.chunks_exact_mut(4).zip(end.peek(buf, room)?) {
+            out.copy_from_slice(&value.to_le_bytes());
+        }
+        return if copy_to_user_bytes(attrs, &bytes, 12) { Ok(1) } else { Err(998) };
+    }
     if op == 12 {
         // TransactNamedPipe: one message out, then its reply.
         let field = |i: u64| arg.checked_add(i * 8).and_then(super::read_user_u64).ok_or(998u32);
@@ -456,7 +469,7 @@ impl End {
         if self.direction & if write { 2 } else { 1 } == 0 {
             return Err(5);
         }
-        if !write && len != 0 {
+        if !write {
             let mut rest = self.delivered.lock();
             if !rest.is_empty() {
                 return self.take(&mut rest, buffer, len);
@@ -475,10 +488,10 @@ impl End {
                 return Err(109);
             }
         }
-        if len == 0 {
-            return Ok((0, false));
-        }
         if write {
+            if len == 0 {
+                return Ok((0, false));
+            }
             let queue = &mut ch.queue[1 - side];
             if queue.len() >= 128 || queue.iter().map(Vec::len).sum::<usize>() + len as usize > MAX
             {
@@ -498,10 +511,42 @@ impl End {
         self.take(&mut ch.queue[side], buffer, len)
     }
 
+    /// PeekNamedPipe: copy without taking. Returns the bytes copied, all bytes
+    /// that wait and those left of the first message.
+    fn peek(self: &Arc<Self>, buffer: u64, room: u32) -> Result<[u32; 3], u32> {
+        if self.direction & 1 == 0 {
+            return Err(5);
+        }
+        let look = |queue: &VecDeque<Vec<u8>>| {
+            let Some(first) = queue.front() else { return Ok([0; 3]) };
+            let n = first.len().min(room as usize);
+            if n != 0 && !copy_to_user_bytes(buffer, &first[..n], MAX) {
+                return Err(998);
+            }
+            let left = if self.byte_stream { 0 } else { first.len() - n };
+            Ok([n as u32, queue.iter().map(Vec::len).sum::<usize>() as u32, left as u32])
+        };
+        let rest = self.delivered.lock();
+        if !rest.is_empty() {
+            return look(&rest);
+        }
+        drop(rest);
+        let server = self.owner()?;
+        let ch = server.channel.lock();
+        self.validate(&ch)?;
+        let queue = &ch.queue[usize::from(self.server.is_some())];
+        let client = ch.client.as_ref().ok_or(230u32)?;
+        if queue.is_empty() && client.strong_count() == 0 {
+            return Err(109);
+        }
+        look(queue)
+    }
+
+    // A read of no bytes waits for data like any other and takes none.
     fn take(&self, queue: &mut VecDeque<Vec<u8>>, buffer: u64, len: u32) -> Result<(u32, bool), u32> {
         let msg = queue.front_mut().ok_or(232u32)?;
         let n = msg.len().min(len as usize);
-        if !copy_to_user_bytes(buffer, &msg[..n], MAX) {
+        if n != 0 && !copy_to_user_bytes(buffer, &msg[..n], MAX) {
             return Err(998);
         }
         let more = n < msg.len();

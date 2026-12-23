@@ -25,6 +25,7 @@ API int GetQueuedCompletionStatus(H, U *, H *, H *, U);
 API int CancelIoEx(H, H *);
 API int WriteFile(H, const void *, U, U *, void *);
 API int ReadFile(H, void *, U, U *, void *);
+API int PeekNamedPipe(H, void *, U, U *, U *, U *);
 API void BuildExplicitAccessWithNameW(Entry *, const W *, U, U, U);
 API U BuildSecurityDescriptorW(void *, void *, U, const Entry *, U, void *, void *, U *, void **);
 
@@ -150,8 +151,41 @@ static void completions(void) {
         !CloseHandle(server) || !CloseHandle(client) || !CloseHandle(port)) ExitProcess(26);
 }
 
+// Event loops wait for data with a read of no bytes, then ask how much there is.
+static void empty_reads(void) {
+    H server = CreateNamedPipeW(name, 0x40080003, 0, 1, 4096, 4096, 0, NULL);
+    H client = CreateFileW(name, 0xc0000000, 0, NULL, 3, 0, 0);
+    H port = CreateIoCompletionPort(server, 0, 7, 0);
+    H ov[4] = {0}, key, result;
+    char data[8] = {0};
+    U n, copied = 9, all = 9, left = 9;
+    if (server == UINTPTR_MAX || client == UINTPTR_MAX || !port) ExitProcess(30);
+    if (!PeekNamedPipe(server, NULL, 0, NULL, &all, NULL) || all) ExitProcess(31);
+    if (ReadFile(server, data, 0, NULL, ov) || GetLastError() != 997) ExitProcess(32);
+    if (GetQueuedCompletionStatus(port, &n, &key, &result, 50) || GetLastError() != 258) ExitProcess(33);
+    if (!WriteFile(client, "hello", 5, &n, NULL)) ExitProcess(34);
+    if (!GetQueuedCompletionStatus(port, &n, &key, &result, 2000) || n || key != 7 || result != (H)ov) ExitProcess(35);
+    if (!PeekNamedPipe(server, data, 2, &copied, &all, &left) || copied != 2 || all != 5 || left || data[1] != 'e')
+        ExitProcess(36);
+    if (!ReadFile(server, data, 8, NULL, ov) || ov[1] != 5 || data[0] != 'h' || data[4] != 'o') ExitProcess(37);
+    if (!GetQueuedCompletionStatus(port, &n, &key, &result, 2000) || n != 5) ExitProcess(38);
+    // The end of the other side also ends the wait.
+    if (ReadFile(server, data, 0, NULL, ov) || GetLastError() != 997 || !CloseHandle(client)) ExitProcess(39);
+    if (GetQueuedCompletionStatus(port, &n, &key, &result, 2000) || GetLastError() != 109) ExitProcess(40);
+    if (PeekNamedPipe(server, NULL, 0, NULL, &all, NULL) || GetLastError() != 109) ExitProcess(41);
+    if (!CloseHandle(server)) ExitProcess(42);
+    // Messages: the first one counts for what is left.
+    server = CreateNamedPipeW(name, 0x80003, 6, 1, 4096, 4096, 0, NULL);
+    client = CreateFileW(name, 0xc0000000, 0, NULL, 3, 0, 0);
+    if (!WriteFile(client, "abc", 3, &n, NULL) || !WriteFile(client, "de", 2, &n, NULL)) ExitProcess(43);
+    if (!PeekNamedPipe(server, data, 1, &copied, &all, &left) || copied != 1 || all != 5 || left != 2) ExitProcess(44);
+    if (!ReadFile(server, data, 8, &n, NULL) || n != 3 || !CloseHandle(client) || !CloseHandle(server) ||
+        !CloseHandle(port)) ExitProcess(45);
+}
+
 void mainCRTStartup(void) {
     completions();
+    empty_reads();
     mandatory_label(0x4000, 0);
     mandatory_label(0x1000, 1);
     Entry unknown;

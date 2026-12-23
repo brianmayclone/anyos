@@ -623,6 +623,13 @@ Not implemented: `WRITE_RESTRICTED`, and limits for messages and the clipboard w
 programs are limited too, but cannot create such tokens.
 Test: `tests/compat/windows_restricted_token.c`.
 
+## Reads of named pipes (PE32+)
+
+A read of no bytes waits until there is data and takes none of it, so an event loop such
+as libuv can wait at its completion port. `PeekNamedPipe` works on both ends of a named
+pipe and reports what is left of the first message.
+Test: `tests/compat/windows_secure_pipe.c`.
+
 ## Jobs and creation attributes (PE32+)
 
 The kernel knows each job, its members and the job around it (`kernel/src/task/jobs.rs`).
@@ -633,13 +640,14 @@ Processes that a member starts belong to the job too.
 | `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` | Counts all processes of the job. One too many ends with `ERROR_NOT_ENOUGH_QUOTA`. A limit below the current number keeps the members and stops new ones |
 | `JOB_OBJECT_LIMIT_PROCESS_MEMORY` | Limits the committed private memory of each process |
 | `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, `TerminateJobObject` | End all processes, including those started by members |
+| `JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK` | Processes that members start stay outside the job, but inside the jobs around it |
 | `JOB_OBJECT_UILIMIT_HANDLES`, `_GLOBALATOMS` | No access to windows of other processes, also not of other members, and none to global atoms |
 | Other `JOB_OBJECT_UILIMIT_*` | Accepted. A WXE program cannot do these things to others anyway |
 
 The completion port reports `ACTIVE_PROCESS_ZERO` when the last process has gone, but
 `NEW_PROCESS` and `EXIT_PROCESS` only for processes that the creator assigned itself.
-Limits set later reach these processes only. Other limits, named jobs and breaking away
-report `ERROR_NOT_SUPPORTED`.
+Limits set later reach these processes only. Other limits, named jobs and
+`CREATE_BREAKAWAY_FROM_JOB` report `ERROR_NOT_SUPPORTED`.
 
 `UpdateProcThreadAttribute` accepts the job list, the child process policy (enforced by the
 kernel, `ERROR_CHILD_PROCESS_BLOCKED`), mitigation options that

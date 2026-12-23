@@ -34,6 +34,23 @@ int _fltused = 1;
 #define CALL(o, n, ...) ((U(*)(void *, ##__VA_ARGS__))(*(void ***)(o))[n])
 
 static int near(double a, double b) { double d = a - b; return d < 1e-12 && d > -1e-12; }
+IMPORT H CreateFileW(const W *, U, U, void *, U, U, H);
+IMPORT int CloseHandle(H), GetFileInformationByHandle(H, U *);
+IMPORT U NtQueryVolumeInformationFile(H, uint64_t *, void *, U, U);
+static U volume(void) {
+    U data[16] = {0}, info[13];
+    uint64_t io[2];
+    H f = CreateFileW(L"C:\\Windows\\System32\\kernel32.dll", 0x80000000u, 1, NULL, 3, 0, 0);
+    if (f == UINTPTR_MAX || !GetFileInformationByHandle(f, info)) return 60;
+    if (NtQueryVolumeInformationFile(f, io, data, sizeof data, 1) || data[2] != info[7]) return 61;
+    if (NtQueryVolumeInformationFile(f, io, data, 8, 4) || data[0] != 7 || io[1] != 8) return 62;
+    uint64_t size[3];
+    if (NtQueryVolumeInformationFile(f, io, size, sizeof size, 3) || !size[0] || size[1] > size[0]) return 63;
+    if (NtQueryVolumeInformationFile(f, io, data, 16, 5) != 0x80000005u || data[2] != 8) return 64;
+    if (NtQueryVolumeInformationFile(f, io, data, 4, 1) != 0xc0000004u) return 65;
+    CloseHandle(f);
+    return NtQueryVolumeInformationFile(f, io, data, sizeof data, 1) >> 30 == 3 ? 0 : 66;
+}
 static U runtime(void) {
     char text[] = "one, two;three", number[36];
     W wide[8];
@@ -198,6 +215,7 @@ static U menus(void) {
 }
 void mainCRTStartup(void) {
     U bad = runtime();
+    if (!bad) bad = volume();
     if (!bad) bad = management();
     if (!bad) bad = dialog();
     if (!bad) bad = menus();

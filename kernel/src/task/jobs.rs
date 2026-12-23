@@ -22,9 +22,11 @@ struct Job {
     /// Most processes at once, or `ANY`. May be below the current number:
     /// 0 lets the members run but nothing new start.
     most: u32,
+    /// Processes that members start do not belong to the job.
+    released: bool,
 }
 
-const FREE: Job = Job { id: NO_JOB, owner: 0, parent: NO_JOB, most: ANY };
+const FREE: Job = Job { id: NO_JOB, owner: 0, parent: NO_JOB, most: ANY, released: false };
 
 struct Table {
     jobs: [Job; COUNT],
@@ -78,7 +80,7 @@ pub fn create(owner: u64, members: &[u32]) -> Option<u32> {
             break;
         }
     }
-    table.jobs[free] = Job { id: table.last, owner, parent: NO_JOB, most: ANY };
+    table.jobs[free] = Job { id: table.last, owner, parent: NO_JOB, most: ANY, released: false };
     Some(table.last)
 }
 
@@ -108,6 +110,23 @@ pub fn contains(id: u32, member: u32) -> bool {
 /// Limit the number of processes.
 pub fn limit(owner: u64, id: u32, most: u32) -> bool {
     TABLE.lock().owned(owner, id).map(|job| job.most = most).is_some()
+}
+
+/// Say whether processes that members start stay outside the job.
+pub fn release_children(owner: u64, id: u32, on: bool) -> bool {
+    TABLE.lock().owned(owner, id).map(|job| job.released = on).is_some()
+}
+
+/// Innermost job of a process that a member of `member` starts
+pub fn for_child(mut member: u32) -> u32 {
+    let table = TABLE.lock();
+    for _ in 0..COUNT {
+        match table.slot(member) {
+            Some(i) if table.jobs[i].released => member = table.jobs[i].parent,
+            _ => break,
+        }
+    }
+    member
 }
 
 /// May a process whose innermost job is `current` enter the job `id`?

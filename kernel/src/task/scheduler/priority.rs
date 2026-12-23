@@ -346,8 +346,14 @@ pub(crate) fn join_job(owner: u64, id: u32, tid: u32) -> Result<(), u32> {
     }).unwrap_or(Err(8))
 }
 
-/// Do the jobs that a new process was born into have room for it?
+/// Take a new process out of jobs that let it go. Do the others have room for it?
 pub(crate) fn job_admits(tid: u32) -> bool {
+    if let Some(sched) = SCHEDULER.lock().as_mut() {
+        if let Some(i) = sched.find_idx(tid) {
+            let limits = &mut sched.threads[i].limits;
+            limits.member = jobs::for_child(limits.member);
+        }
+    }
     with_job_members(0, |sched, members| {
         sched.find_idx(tid).is_some_and(|i| match sched.threads[i].limits.member {
             0 => true,
