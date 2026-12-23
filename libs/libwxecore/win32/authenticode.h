@@ -39,6 +39,9 @@ typedef struct {
     // Accept the SHA-1 profile of authenticode_legacy.h. It has no revocation
     // check, so set this only for a caller that asked for none.
     int legacy;
+    // Lists of the code signing authorities of 2024: Microsoft Code Signing
+    // below root2011, Microsoft Windows Code Signing below root.
+    Bytes signing2024_crl[2];
 } AuthStore;
 int wxe_catalog_v2(Bytes fields, Bytes *attrs, Bytes *members);
 uint32_t auth_file(void *file, AuthRead read, uint32_t size, const AuthStore *store);

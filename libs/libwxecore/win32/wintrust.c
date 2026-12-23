@@ -417,6 +417,8 @@ static void load_store(AuthStore *store) {
     store->root2011 = load(L"C:\\Windows\\WXETrust\\msroot2011.crt", 16384);
     store->root2011_crl = load(L"C:\\Windows\\WXETrust\\root2011.crl", 1024 * 1024);
     store->signing2011_crl = load(L"C:\\Windows\\WXETrust\\codesign2011.crl", 1024 * 1024);
+    store->signing2024_crl[0] = load(L"C:\\Windows\\WXETrust\\codesign2024.crl", 1024 * 1024);
+    store->signing2024_crl[1] = load(L"C:\\Windows\\WXETrust\\wincodesign2024.crl", 1024 * 1024);
 }
 
 static void free_store(AuthStore *store) {
@@ -426,6 +428,8 @@ static void free_store(AuthStore *store) {
     free((void *)store->root2011_crl.p);
     free((void *)store->signing_crl.p);
     free((void *)store->signing2011_crl.p);
+    free((void *)store->signing2024_crl[0].p);
+    free((void *)store->signing2024_crl[1].p);
     free((void *)store->timestamp_crl.p);
 }
 

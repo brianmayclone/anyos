@@ -212,4 +212,3 @@ int WIN(GetRandomRgn, 12) GetRandomRgn(u32 dc, u32 h, int which) {
     }
     return SetRectRgn(h, box.left, box.top, box.right, box.bottom) ? 1 : -1;
 }
-

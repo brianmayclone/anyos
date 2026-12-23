@@ -17,6 +17,7 @@ static const uint8_t image_oid[] = {43, 6, 1, 4, 1, 130, 55, 2, 1, 15};
 static const uint8_t sha256_oid[] = {96, 134, 72, 1, 101, 3, 4, 2, 1};
 static const uint8_t rsa_oid[] = {42, 134, 72, 134, 247, 13, 1, 1, 1};
 static const uint8_t rsa256_oid[] = {42, 134, 72, 134, 247, 13, 1, 1, 11};
+static const uint8_t rsa384_oid[] = {42, 134, 72, 134, 247, 13, 1, 1, 12};
 static const uint8_t type_oid[] = {42, 134, 72, 134, 247, 13, 1, 9, 3};
 static const uint8_t digest_oid[] = {42, 134, 72, 134, 247, 13, 1, 9, 4};
 static const uint8_t timestamp_oid[] = {43, 6, 1, 4, 1, 130, 55, 3, 3, 1};
@@ -52,6 +53,13 @@ static int algorithm_id(Bytes fields, Bytes *id) {
     Bytes param;
     return oid(&fields, id) &&
            (!fields.n || (der(&fields, 5, &param, NULL) && !param.n && !fields.n));
+}
+
+// Certificates and revocation lists are signed with SHA-256 or SHA-384. File
+// digests, signers and timestamps stay with SHA-256.
+static int authority_algorithm(Bytes fields) {
+    Bytes id;
+    return algorithm_id(fields, &id) && (IS_OID(id, rsa256_oid) || IS_OID(id, rsa384_oid));
 }
 
 static int is_sha256(Bytes fields) {
@@ -291,11 +299,11 @@ typedef AuthCertificate Certificate;
 // Narrow X.509 v3 profile for code signing. No alternative names as
 // issuer IDs, cross-certificates, policy mapping or path construction.
 static int certificate(Bytes bytes, Certificate *cert) {
-    Bytes outer, tbs, alg, id, bits, wrapper, version, inner_alg, validity, extensions;
+    Bytes outer, tbs, alg, bits, wrapper, version, inner_alg, validity, extensions;
     cert->encoded = bytes;
     cert->key_id = cert->authority_id = (Bytes){0};
     if (!der(&bytes, 0x30, &outer, NULL) || bytes.n || !der(&outer, 0x30, &tbs, &cert->tbs) ||
-        !der(&outer, 0x30, &alg, NULL) || !algorithm_id(alg, &id) || !IS_OID(id, rsa256_oid) ||
+        !der(&outer, 0x30, &alg, NULL) || !authority_algorithm(alg) ||
         !der(&outer, 3, &bits, NULL) || outer.n || bits.n < 2 || bits.p[0] ||
         !der(&tbs, 0xa0, &wrapper, NULL) || !der(&wrapper, 2, &version, NULL) || wrapper.n ||
         version.n != 1 || version.p[0] != 2 || !serial_number(&tbs, &cert->serial) ||
@@ -381,7 +389,7 @@ static int usage(Certificate *cert, int timestamp, int authority) {
     return basic && (authority ? key && cert->key_id.n : extended);
 }
 
-static int verify_authority(const Certificate *parent, Bytes tbs, Bytes signature) {
+static int verify_authority(const Certificate *parent, Bytes tbs, Bytes algorithm, Bytes signature) {
     br_x509_decoder_context dec;
     br_x509_decoder_init(&dec, NULL, NULL);
     br_x509_decoder_push(&dec, parent->encoded.p, parent->encoded.n);
@@ -389,16 +397,32 @@ static int verify_authority(const Certificate *parent, Bytes tbs, Bytes signatur
     if (!key || !br_x509_decoder_isCA(&dec) || key->key_type != BR_KEYTYPE_RSA ||
         key->key.rsa.nlen < 256)
         return 0;
-    uint8_t expected[32], actual[32];
-    hash(tbs, expected);
-    return br_rsa_i31_pkcs1_vrfy(signature.p, signature.n, BR_HASH_OID_SHA256,
-                                 32, &key->key.rsa, actual) && !memcmp(expected, actual, 32);
+    uint8_t expected[48], actual[48];
+    Bytes id;
+    const uint8_t *name = BR_HASH_OID_SHA256;
+    size_t size = 32;
+    if (!algorithm_id(algorithm, &id))
+        return 0;
+    if (IS_OID(id, rsa384_oid)) {
+        br_sha384_context ctx;
+        br_sha384_init(&ctx);
+        br_sha384_update(&ctx, tbs.p, tbs.n);
+        br_sha384_out(&ctx, expected);
+        name = BR_HASH_OID_SHA384;
+        size = 48;
+    } else if (IS_OID(id, rsa256_oid)) {
+        hash(tbs, expected);
+    } else {
+        return 0;
+    }
+    return br_rsa_i31_pkcs1_vrfy(signature.p, signature.n, name, size, &key->key.rsa, actual) &&
+           !memcmp(expected, actual, size);
 }
 
 static int certificate_signature(const Certificate *child, const Certificate *parent) {
     return equal(child->issuer, parent->subject) &&
            (child == parent || equal(child->authority_id, parent->key_id)) &&
-           verify_authority(parent, child->tbs, child->signature);
+           verify_authority(parent, child->tbs, child->algorithm, child->signature);
 }
 
 typedef struct {
@@ -472,13 +496,13 @@ static uint32_t check_crl(Bytes bytes, AuthTime now, const Certificate *ca,
     Bytes outer, tbs, encoded, alg, id, bits, version, inner_alg, issuer;
     AuthTime issued, next;
     if (!der(&bytes, 0x30, &outer, NULL) || bytes.n || !der(&outer, 0x30, &tbs, &encoded) ||
-        !der(&outer, 0x30, &alg, NULL) || !algorithm_id(alg, &id) || !IS_OID(id, rsa256_oid) ||
+        !der(&outer, 0x30, &alg, NULL) || !authority_algorithm(alg) ||
         !der(&outer, 3, &bits, NULL) || outer.n || bits.n < 2 || bits.p[0] ||
         !der(&tbs, 2, &version, NULL) || version.n != 1 || version.p[0] != 1 ||
         !der(&tbs, 0x30, &inner_alg, NULL) || !equal(alg, inner_alg) ||
         !der(&tbs, 0x30, NULL, &issuer) || !equal(issuer, ca->subject) ||
         !certificate_time(&tbs, &issued) || !valid_at(ca, issued) || before(now, issued) ||
-        !verify_authority(ca, encoded, (Bytes){bits.p + 1, bits.n - 1}))
+        !verify_authority(ca, encoded, alg, (Bytes){bits.p + 1, bits.n - 1}))
         return AUTH_OFFLINE;
     if (tbs.n && (tbs.p[0] == 0x17 || tbs.p[0] == 0x18)) {
         if (!certificate_time(&tbs, &next) || !before(now, next))
@@ -630,8 +654,13 @@ static uint32_t verify_message(Bytes signature, const uint8_t digest[32], const 
                                  &timestamp.issuer, anchor == &root ? &signing.issuer : NULL);
     if (!status && anchor != &root)
         status = revocation(store->root2011_crl, store->now, anchor, &signing.issuer, NULL);
-    if (!status)
+    if (!status) {
+        // Several authorities below a root sign code. Each list counts only
+        // for the authority that issued and signed it.
         status = revocation(signing_crl, store->now, &signing.issuer, &signing.signer, NULL);
+        for (unsigned i = 0; i < 2 && status == (uint32_t)AUTH_OFFLINE; i++)
+            status = revocation(store->signing2024_crl[i], store->now, &signing.issuer, &signing.signer, NULL);
+    }
     if (!status)
         status = revocation(store->timestamp_crl, store->now, &timestamp.issuer, &timestamp.signer, NULL);
     const Certificate *chain[] = {&signing.signer, &signing.issuer, anchor};

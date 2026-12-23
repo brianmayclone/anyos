@@ -34,14 +34,14 @@ class Store(c.Structure):
                 ("root_crl", Bytes), ("signing_crl", Bytes), ("timestamp_crl", Bytes),
                 ("record", c.c_void_p), ("context", c.c_void_p),
                 ("root2011", Bytes), ("root2011_crl", Bytes), ("signing2011_crl", Bytes),
-                ("legacy", c.c_int)]
+                ("legacy", c.c_int), ("signing2024_crl", Bytes * 2)]
 
 
 def build(folder):
     bear = REPO / "third_party/bearssl"
     wx = REPO / "libs/libwxecore/win32"
     sources = [
-        "hash/sha2small", "hash/sha1", "codec/ccopy", "codec/dec32be", "codec/enc32be",
+        "hash/sha2small", "hash/sha2big", "hash/sha1", "codec/dec64be", "codec/enc64be", "codec/ccopy", "codec/dec32be", "codec/enc32be",
         "rsa/rsa_i31_pkcs1_vrfy", "rsa/rsa_i31_pub", "rsa/rsa_pkcs1_sig_unpad",
         "int/i31_decode", "int/i31_decmod", "int/i31_encode", "int/i31_ninv31",
         "int/i31_modpow2", "int/i31_montmul", "int/i31_tmont", "int/i31_fmont",
@@ -292,6 +292,58 @@ def check_legacy(auth, path):
     print(f"{path.name}: SHA-1 signature and rejection checks passed")
 
 
+def check_second_authority(auth, path, root, crls, listed, root2011=b"", root2011_crl=b""):
+    """A file of a code signing authority of 2024: SHA-384 certificates.
+
+    The authority is below the root of 2011 if that is given, else of 2010.
+    """
+    original = path.read_bytes()
+    now = datetime.now(timezone.utc)
+
+    def check(label, expected, *, extra=listed, lists=crls, flip=None, second_crl=root2011_crl):
+        data = bytearray(original)
+        if flip is not None:
+            data[flip] ^= 1
+        cursor = 0
+
+        @READ
+        def read(_, target, count):
+            nonlocal cursor
+            if count > len(data) - cursor:
+                return 0
+            c.memmove(target, bytes(data[cursor:cursor + count]), count)
+            cursor += count
+            return 1
+
+        store = Store(Bytes(root, len(root)), int(now.strftime("%Y%m%d")), int(now.strftime("%H%M%S")),
+                      *(Bytes(x, len(x)) for x in lists))
+        store.root2011 = Bytes(root2011, len(root2011))
+        store.root2011_crl = Bytes(second_crl, len(second_crl))
+        store.signing2024_crl[bool(root2011) ^ 1] = Bytes(extra, len(extra))
+        status = auth(None, read, len(data), c.byref(store))
+        if status != expected:
+            raise RuntimeError(f"{path.name} {label}: {status:#x}, expected {expected:#x}")
+
+    check("both chains verified and not revoked", 0)
+    check("missing list", OFFLINE, extra=b"")
+    check("list of another authority", OFFLINE, extra=crls[1])
+    check("list signature", OFFLINE, extra=listed[:-1] + bytes([listed[-1] ^ 1]))
+    check("truncated list", OFFLINE, extra=listed[:-1])
+    check("missing root list", OFFLINE, lists=[b"", *crls[1:]])
+    if root2011:
+        check("missing root list of 2011", OFFLINE, second_crl=b"")
+    pe = struct.unpack_from("<I", original, 60)[0]
+    wide = struct.unpack_from("<H", original, pe + 24)[0] == 0x20b
+    start = struct.unpack_from("<I", original, pe + 24 + (112 if wide else 96) + 32)[0]
+    # BIT STRING values that follow the outer algorithm of the certificates.
+    pattern, pos = bytes.fromhex("300d06092a864886f70d01010c05000382020100"), start
+    for _ in range(1 if root2011 else 2):
+        pos = original.index(pattern, pos) + len(pattern)
+        check("certificate signature", BAD_CHAIN, flip=pos)
+    check("file contents", BAD_DIGEST, flip=start - 1)
+    print(f"{path.name}: SHA-384 certificate and rejection checks passed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--retail-root", type=Path)
@@ -299,6 +351,10 @@ def main():
                         help="Cabinets with a SHA-1 signature, such as a 2007 DirectX redistributable")
     parser.add_argument("--trust-root", type=Path, help="Microsoft Root CA 2010 in DER form")
     parser.add_argument("--trust-crls", type=Path, help="Current DER revocation lists, as for windows_office.py")
+    parser.add_argument("--windows-pca2024", type=Path, nargs="+", default=[], metavar="FILE",
+                        help="The DER list of Microsoft Windows Code Signing PCA 2024, then PE files it covers")
+    parser.add_argument("--pca2024", type=Path, nargs="+", default=[], metavar="FILE",
+                        help="The DER list of Microsoft Code Signing PCA 2024, Root CA 2011, its list, then PE files")
     parser.add_argument("--payload-cabs", action="store_true",
                         help="Also inspect signed timestamp bindings on pinned x64 media and fail on any rejection")
     args = parser.parse_args()
@@ -306,8 +362,11 @@ def main():
         parser.error("--payload-cabs requires --trust-root and --trust-crls")
     if args.trust_crls and not args.trust_root:
         parser.error("--trust-crls requires --trust-root")
-    if not args.retail_root and not args.legacy:
-        parser.error("--retail-root or --legacy is required")
+    for given, least in ((args.windows_pca2024, 2), (args.pca2024, 4)):
+        if given and (len(given) < least or not args.trust_crls):
+            parser.error("the checks of 2024 require a PE file, --trust-root and --trust-crls")
+    if not (args.retail_root or args.legacy or args.pca2024 or args.windows_pca2024):
+        parser.error("--retail-root, --legacy, --pca2024 or --windows-pca2024 is required")
     crls = [data for _, data in trust_crls(args.trust_crls)] if args.trust_crls else []
     root = b""
     if args.trust_root:
@@ -317,6 +376,10 @@ def main():
         auth = build(folder)
         for path in args.legacy:
             check_legacy(auth, path)
+        for path in args.windows_pca2024[1:]:
+            check_second_authority(auth, path, root, crls, args.windows_pca2024[0].read_bytes())
+        for path in args.pca2024[3:]:
+            check_second_authority(auth, path, root, crls, *(p.read_bytes() for p in args.pca2024[:3]))
         if not args.retail_root:
             return
         for relative, kind in RETAIL_FILES.items():
