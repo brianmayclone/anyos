@@ -244,11 +244,11 @@ pub(crate) fn load_and_run_with_args_x86_64(
     let pd_phys = virtual_mem::create_user_page_directory_no_low_identity()
         .ok_or("Failed to create user page directory")?;
     let mmap_rand = random_page_offset(ASLR_MMAP_MAX_PAGES);
-    use crate::memory::user_vmap::{MMAP_LIMIT, PE32_BASE, PE32_LIMIT};
+    use crate::memory::user_vmap::{MMAP_LIMIT, PE32_LIMIT, PE32_LOW};
     let low = match (info.i386, info.large_address) {
         (false, _) => (MMAP_BASE, MMAP_LIMIT),
-        (true, true) => (PE32_BASE, MMAP_LIMIT),
-        (true, false) => (PE32_BASE, PE32_LIMIT),
+        (true, true) => (PE32_LOW, MMAP_LIMIT),
+        (true, false) => (PE32_LOW, PE32_LIMIT),
     };
     let mmap_start = low.0 + mmap_rand as u64 * PAGE_SIZE;
     crate::memory::vma::init_process_in(pd_phys, mmap_start, low);

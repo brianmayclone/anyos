@@ -919,7 +919,11 @@ pub(crate) fn load_plugin32(
 ) -> Result<(WxeProcessModuleInit, u64), &'static str> {
     let pd = crate::task::scheduler::current_thread_page_directory().ok_or("wxe: no process")?;
     let (mut data, mut info) = read_plugin(path)?;
-    rebase_at(&mut data, &mut info, align_up(end.max(0x3000_0000), 65536))?;
+    let size = align_up(info.size_of_image as u64, PAGE_SIZE);
+    let from = end.max(0x3000_0000);
+    let free = |from| crate::memory::vma::image_gap(pd, from, size, RUNTIME);
+    let base = free(from).or_else(|| free(PROGRAM_LOAD_ADDR)).ok_or("wxe: no space for DLL")?;
+    rebase_at(&mut data, &mut info, base)?;
     let base = info.image_base;
     if base + u64::from(info.size_of_image) > RUNTIME
         || (info.entry_rva != 0

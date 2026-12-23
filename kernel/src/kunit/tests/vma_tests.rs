@@ -340,12 +340,14 @@ fn test_shared_file_fork_and_hole(ctx: &mut TestContext) {
 }
 
 fn test_pe32_window(ctx: &mut TestContext) {
-    use crate::memory::user_vmap::{PE32_BASE, PE32_LIMIT};
+    use crate::memory::user_vmap::{MMAP_LIMIT, PE32_BASE, PE32_LIMIT, PE32_LOW};
     let (pd, child) = (PhysAddr::new(0xDEAD_0001_1000), PhysAddr::new(0xDEAD_0001_2000));
-    vma::init_process_in(pd, PE32_BASE, (PE32_BASE, PE32_LIMIT));
+    vma::init_process_in(pd, PE32_LOW, (PE32_LOW, PE32_LIMIT));
+    ctx.expect_true(vma::alloc_fixed_region64(pd, 0x3000_0000, 0x12_3000), "library image reserved");
     ctx.expect_true(vma::alloc_fixed_region64(pd, 0x6100_0000, 0x100_0000), "runtime image reserved");
     ctx.expect_true(!vma::alloc_fixed_region64(pd, PE32_LIMIT, 4096), "nothing above the window");
-    // The lowest free address comes first, also after many short mappings.
+    ctx.expect_eq(vma::image_gap(pd, 0x3000_0000, 0x5000, 0x6100_0000), Some(0x3013_0000), "next library is aligned");
+    // The start of the main range comes first, also after many short mappings.
     let first = vma::alloc_region(pd, 0x100_0000);
     for _ in 0..100 {
         let stack = vma::alloc_region(pd, 0x100_0000);
@@ -357,16 +359,27 @@ fn test_pe32_window(ctx: &mut TestContext) {
     if let Some(first) = first {
         vma::free_region(pd, first, 0x100_0000);
     }
+    ctx.expect_eq(first.map(u64::from), Some(PE32_BASE), "the range of the images stays free");
     vma::clone_for_fork(pd, child);
     for pd in [pd, child] {
         let mut total = 0;
         while let Some(addr) = vma::alloc_region(pd, 0x100_0000).map(u64::from) {
             let end = addr + 0x100_0000;
-            ctx.expect_true(addr >= PE32_BASE && end <= PE32_LIMIT, "mapping has a positive 32-bit address");
+            ctx.expect_true(addr >= PE32_LOW && end <= PE32_LIMIT, "mapping has a positive 32-bit address");
             ctx.expect_true(end <= 0x6100_0000 || addr >= 0x6200_0000, "mapping avoids the runtime");
             total += 1;
         }
-        ctx.expect_true(total >= 60, "most of the window is usable");
+        ctx.expect_true(total >= 110, "most of the window is usable");
         vma::destroy_process(pd);
     }
+    // A large-address aware program gets high addresses last.
+    vma::init_process_in(pd, PE32_LOW, (PE32_LOW, MMAP_LIMIT));
+    let (mut below, mut high) = (0, false);
+    while let Some(addr) = vma::alloc_region(pd, 0x100_0000) {
+        ctx.expect_true(!high || addr >= 0x8000_0000, "no low address after a high one");
+        high |= addr >= 0x8000_0000;
+        below += u32::from(!high);
+    }
+    ctx.expect_true(high && below >= 118, "everything below 2 GiB is used first");
+    vma::destroy_process(pd);
 }

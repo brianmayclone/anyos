@@ -51,6 +51,11 @@ pub const LXE_PIE_BASE: u64 = 0x1000_0000;
 /// inside the window are reserved by the loader. Clients may treat
 /// pointers as signed values, so the window ends below 2 GiB unless the
 /// executable is marked large-address aware.
+///
+/// Mappings start at `PE32_BASE`. The range from `PE32_LOW`, which also holds
+/// the images, is used once the range up to 2 GiB is full, and only then
+/// addresses above it.
+pub const PE32_LOW: u64 = PROGRAM_LOAD_ADDR;
 pub const PE32_BASE: u64 = 0x4000_0000;
 pub const PE32_LIMIT: u64 = 0x7FFF_0000;
 

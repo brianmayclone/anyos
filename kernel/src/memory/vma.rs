@@ -7,7 +7,7 @@
 #[cfg(target_arch = "x86_64")]
 use super::pager::SwapMap;
 use crate::memory::address::PhysAddr;
-use crate::memory::user_vmap::{MMAP64_BASE, MMAP_BASE, MMAP_LIMIT};
+use crate::memory::user_vmap::{MMAP64_BASE, MMAP_BASE, MMAP_LIMIT, PE32_BASE, PE32_LOW};
 use crate::sync::spinlock::Spinlock;
 use alloc::vec::Vec;
 
@@ -275,6 +275,22 @@ pub fn alloc_low_2g(pd: PhysAddr, size: u64) -> Option<u64> {
     proc.vmas.insert(addr, addr + size).then_some(addr)
 }
 
+/// Lowest free 64 KiB aligned range for an image, without reserving it.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn image_gap(pd: PhysAddr, from: u64, size: u64, limit: u64) -> Option<u64> {
+    const ALIGN: u64 = 0x1_0000;
+    let reg = VMA_REGISTRY.lock();
+    let proc = reg.iter().find(|p| p.pd == pd)?;
+    let mut addr = from.next_multiple_of(ALIGN);
+    loop {
+        let found = proc.vmas.gap(addr, size, limit)?;
+        addr = found.next_multiple_of(ALIGN);
+        if addr == found {
+            return Some(addr);
+        }
+    }
+}
+
 fn alloc_region_in(pd: PhysAddr, size: u64, high: bool) -> Option<u64> {
     if size == 0 {
         return None;
@@ -284,12 +300,19 @@ fn alloc_region_in(pd: PhysAddr, size: u64, high: bool) -> Option<u64> {
     let (base, limit, hint) = if high {
         (MMAP64_BASE, MMAP64_LIMIT, proc.mmap64_hint)
     } else {
-        // Windows hands out the lowest free address. Old programs rely on
-        // it: with a moving hint, many short-lived thread stacks push later
-        // blocks above 2 GiB while the range below is almost empty.
-        let lowest_first = proc.low.0 == crate::memory::user_vmap::PE32_BASE;
-        (proc.low.0, proc.low.1, if lowest_first { proc.low.0 } else { proc.mmap_hint })
+        (proc.low.0, proc.low.1, proc.mmap_hint)
     };
+    if !high && base == PE32_LOW {
+        // Old programs rely on low addresses, as D3DX does with handles that
+        // are negated pointers. Go above 2 GiB only when all below is taken,
+        // and never let short-lived thread stacks move the search forward.
+        let addr = proc
+            .vmas
+            .gap(PE32_BASE, size, limit.min(LOW_2G))
+            .or_else(|| proc.vmas.gap(PE32_LOW, size, limit.min(LOW_2G)))
+            .or_else(|| proc.vmas.gap(PE32_BASE, size, limit))?;
+        return proc.vmas.insert(addr, addr + size).then_some(addr);
+    }
 
     let hint = hint.clamp(base, limit);
     let addr = proc

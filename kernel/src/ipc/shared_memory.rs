@@ -303,6 +303,7 @@ fn map_region(region_id: u32, transfer: Option<(u32, usize)>, linux: Option<(u32
             for j in 0..i {
                 virtual_mem::unmap_page(VirtAddr::new(vaddr + (j * FRAME_SIZE) as u64));
             }
+            release_window(pd, vaddr, (pages * FRAME_SIZE) as u64);
             return 0;
         }
     }
@@ -332,7 +333,7 @@ fn unmap(region_id: u32, range: Option<(u64, u64)>) -> bool {
     let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
         return false;
     };
-    {
+    let (vaddr, size) = {
         let mut regions = SHARED_REGIONS.lock();
         let Some(region) = regions.iter_mut().find(|r| r.id == region_id) else {
             return false;
@@ -355,9 +356,11 @@ fn unmap(region_id: u32, range: Option<(u64, u64)>) -> bool {
         for i in 0..region.physical_frames.0.len() {
             virtual_mem::unmap_page(VirtAddr::new(mapping.vaddr + (i * FRAME_SIZE) as u64));
         }
-    }
+        (mapping.vaddr, (region.physical_frames.0.len() * FRAME_SIZE) as u64)
+    };
     #[cfg(target_arch = "x86_64")]
     virtual_mem::flush_user_translations();
+    release_window(pd, vaddr, size);
     let mut regions = SHARED_REGIONS.lock();
     if let Some(idx) = regions.iter().position(|r| r.id == region_id) {
         regions[idx].mappings.retain(|m| {
@@ -586,11 +589,28 @@ pub fn is_shm_locked() -> bool {
     SHARED_REGIONS.is_locked()
 }
 
+/// Give the range of a removed mapping back to the window of an i386 Windows
+/// process (see [`find_free_shm_addr`]).
+fn release_window(pd: PhysAddr, start: u64, size: u64) {
+    use crate::memory::{user_vmap, vma};
+    if vma::low_window(pd).0 == user_vmap::PE32_LOW {
+        vma::free_region64(pd, start, size);
+    }
+}
+
 /// SHM addresses are shared by all threads using the same page table.
 /// Try the high end first. After exhausting the arena, reuse holes. Inspect
 /// PTEs too (a fork may have made private copies at these addresses).
 fn find_free_shm_addr(pd: PhysAddr, regions: &[SharedRegion], size: u64) -> Option<u64> {
-    let limit = crate::memory::vma::low_window(pd).0;
+    use crate::memory::{user_vmap, vma};
+    let limit = vma::low_window(pd).0;
+    // An i386 Windows process has one window for images, heaps and SHM. Every
+    // user of it is on record there, so the mapping is reserved as well.
+    #[cfg(target_arch = "x86_64")]
+    if limit == user_vmap::PE32_LOW {
+        let start = vma::image_gap(pd, SHM_BASE, size, user_vmap::PE32_LIMIT)?;
+        return vma::alloc_fixed_region64(pd, start, size).then_some(start);
+    }
     let mappings = || {
         regions.iter().flat_map(|r| {
             r.mappings
