@@ -2,6 +2,7 @@
 // MLang: names of character sets, conversion between code pages and detection.
 // Double-byte pages, UTF-7 and font linking are not available.
 #include "dispatcher.h"
+#include "codepages.h"
 typedef uint8_t u8;
 extern void *malloc(size_t);
 extern void free(void *);
@@ -16,8 +17,6 @@ enum { ENTITIES = 6, USE_DEFAULT = 8, ASCII = 20127, UTF8 = 65001, UTF16 = 1200,
 #define API __declspec(dllexport) u32
 #define COUNT(a) (sizeof(a) / sizeof *(a))
 
-typedef struct { u32 number, family; u8 charset; int table; const char *web, *mail, *text; } CodePage;
-#include "codepages.inc"
 typedef struct { const char *name; u32 page; } Alias;
 static const Alias aliases[] = {
     {"utf8", UTF8}, {"unicode-1-1-utf-8", UTF8}, {"unicode-2-0-utf-8", UTF8}, {"x-unicode-2-0-utf-8", UTF8},
@@ -74,11 +73,6 @@ static u32 length(const u16 *s) {
 }
 
 // Names
-static const CodePage *find_page(u32 number) {
-    for (u32 j = 0; j < COUNT(code_pages); ++j)
-        if (code_pages[j].number == number) return code_pages + j;
-    return NULL;
-}
 static int same_name(const u16 *a, u32 n, const char *b) {
     for (; n && *b; --n, ++a, ++b) {
         u16 x = *a, y = (u8)*b;
@@ -89,8 +83,8 @@ static int same_name(const u16 *a, u32 n, const char *b) {
     return !n && !*b;
 }
 static u32 page_by_name(const u16 *s, u32 n) {
-    for (u32 j = 0; j < COUNT(code_pages); ++j)
-        if (same_name(s, n, code_pages[j].web)) return code_pages[j].number;
+    for (u32 j = 0; j < wxe_code_page_count; ++j)
+        if (same_name(s, n, wxe_code_pages[j].web)) return wxe_code_pages[j].number;
     for (u32 j = 0; j < COUNT(aliases); ++j)
         if (same_name(s, n, aliases[j].name)) return aliases[j].page;
     return 0;
@@ -126,7 +120,7 @@ static int decode(const CodePage *p, const u8 *s, u32 n, u32 *cp) {
     }
     if (c < 0x80) return *cp = c, 1;
     if (p->number == ASCII) return *cp = c & 0x7f, 1;
-    if (p->number != UTF8) return *cp = upper_halves[p->table][c - 0x80], 1;
+    if (p->number != UTF8) return *cp = wxe_upper_halves[p->table][c - 0x80], 1;
     u32 more = c >= 0xf0 && c < 0xf5 ? 3 : c >= 0xe0 && c < 0xf0 ? 2 : c >= 0xc2 && c < 0xe0 ? 1 : 0;
     *cp = 0xfffd;
     if (!more) return 1;
@@ -154,7 +148,7 @@ static u32 encode(const CodePage *p, u32 c, u8 *o) {
     if (p->number == ASCII) return 0;
     if (p->number != UTF8) {
         for (u32 j = 0; j < 128 && c != 0xfffd; ++j)
-            if (upper_halves[p->table][j] == c) return *o = j + 0x80, 1;
+            if (wxe_upper_halves[p->table][j] == c) return *o = j + 0x80, 1;
         return 0;
     }
     if (c - 0xd800 < 0x800u) c = 0xfffd;
@@ -175,7 +169,7 @@ static u32 number_entity(u32 c, u8 *o) {
 // Sizes are in bytes. Without a target only the needed size is returned.
 // An incomplete character at the end stays with the caller.
 static u32 convert(u32 from, u32 to, u32 flags, const u16 *fallback, const u8 *src, u32 *used, u8 *dst, u32 *size) {
-    const CodePage *a = find_page(from), *b = find_page(to);
+    const CodePage *a = wxe_code_page(from), *b = wxe_code_page(to);
     u32 done = 0, n = 0;
     if (!a || !b) return 1;
     while (done < *used) {
@@ -211,7 +205,7 @@ static u32 byte_length(const u8 *s, u32 page) {
 static u32 convert_bytes(u32 from, u32 to, u32 flags, const u16 *fallback, const u8 *src, u32 *used, u8 *dst, u32 *size) {
     u32 count, room = size && dst ? *size : 0;
     if (from == AUTO) from = 1252;
-    if (!find_page(from) || !find_page(to)) {
+    if (!wxe_code_page(from) || !wxe_code_page(to)) {
         if (used) *used = 0;
         if (size) *size = 0;
         return 1;
@@ -246,7 +240,7 @@ API ConvertINetMultiByteToUnicode(u32 *mode, u32 from, const u8 *src, u32 *used,
 API ConvertINetUnicodeToMultiByte(u32 *mode, u32 to, const u16 *src, u32 *used, u8 *dst, u32 *size) {
     return from_wide(to, 0, NULL, src, used, dst, size);
 }
-API IsConvertINetStringAvailable(u32 from, u32 to) { return (from != AUTO && !find_page(from)) || !find_page(to); }
+API IsConvertINetStringAvailable(u32 from, u32 to) { return (from != AUTO && !wxe_code_page(from)) || !wxe_code_page(to); }
 static u32 read_all(Stream *s, u8 **out, u32 *n) {
     u32 cap = 0, hr = 0, got;
     u8 *data = NULL;
@@ -360,7 +354,7 @@ static u32 detect(u32 flags, u32 preferred, const u8 *s, u32 n, Detected *out, i
     else if (flags & 8) page = declared_page(s, n);
     if (!page) {
         for (u32 j = 0; j < n; ++j) high += s[j] > 127, (j & 1 ? &odd : &even)[0] += !s[j];
-        const CodePage *utf8 = find_page(UTF8);
+        const CodePage *utf8 = wxe_code_page(UTF8);
         for (u32 j = 0, c; j < n && high;) {
             int step = decode(utf8, s + j, n - j, &c);
             if (!step) break;
@@ -371,7 +365,7 @@ static u32 detect(u32 flags, u32 preferred, const u8 *s, u32 n, Detected *out, i
         else if (even > n / 8 && !odd) page = UTF16BE;
         else if (!high) page = ASCII;
         else if (!bad) page = UTF8;
-        else page = find_page(preferred) ? preferred : 1252, sure = 50;
+        else page = wxe_code_page(preferred) ? preferred : 1252, sure = 50;
     }
     out->language = 0;
     out->page = page;
@@ -405,8 +399,8 @@ static u32 list_clone(List *l, List **out) { return make_list(l->kind, l->pos, o
 // Without a target the entry is only passed over.
 static int list_step(List *l, void *out, u32 index) {
     if (l->kind == PAGES) {
-        if (l->pos >= COUNT(code_pages)) return 0;
-        if (out) page_info(code_pages + l->pos, (PageInfo *)out + index);
+        if (l->pos >= wxe_code_page_count) return 0;
+        if (out) page_info(wxe_code_pages + l->pos, (PageInfo *)out + index);
     } else if (l->kind == SCRIPTS) {
         if (l->pos >= COUNT(scripts)) return 0;
         if (out) {
@@ -496,15 +490,15 @@ static u32 object_query(void *o, const void *iid, void **out) {
     *out = same(iid, id_v1) ? &version1 : same(iid, id_unknown) || same(iid, id_v2) || same(iid, id_v3) ? &version3 : NULL;
     return *out ? 0 : NO_INTERFACE;
 }
-static u32 page_count(void *o, u32 *out) { return out ? *out = COUNT(code_pages), 0 : BAD_ARG; }
+static u32 page_count(void *o, u32 *out) { return out ? *out = wxe_code_page_count, 0 : BAD_ARG; }
 static u32 get_page(void *o, u32 number, u32 language, PageInfo *out) {
-    const CodePage *p = find_page(number);
+    const CodePage *p = wxe_code_page(number);
     if (!out) return BAD_ARG;
     return p ? page_info(p, out), 0 : FAILED;
 }
 static u32 get_page1(void *o, u32 number, PageInfo *out) { return get_page(o, number, 0, out); }
 static u32 get_family(void *o, u32 number, u32 *out) {
-    const CodePage *p = find_page(number);
+    const CodePage *p = wxe_code_page(number);
     if (!out) return BAD_ARG;
     *out = p ? p->family : 0;
     return p ? 0 : FAILED;
@@ -516,7 +510,7 @@ static u32 get_charset(void *o, const u16 *name, CharsetInfo *out) {
     u32 n = length(name), page = n < 50 ? page_by_name(name, n) : 0;
     if (!page) return FAILED;
     __builtin_memset(out, 0, sizeof *out);
-    out->page = find_page(page)->family;
+    out->page = wxe_code_page(page)->family;
     out->internet = page;
     __builtin_memcpy(out->name, name, n * 2);
     return 0;
@@ -582,10 +576,10 @@ static u32 detect_bytes(void *o, u32 flags, u32 preferred, const u8 *src, int *s
     if (!src || !size) return BAD_ARG;
     return detect(flags, preferred, src, *size < 0 ? byte_length(src, UTF8) : (u32)*size, out, count);
 }
-static u32 validate(void *o, u32 page, uintptr_t window) { return !find_page(page); }
-static u32 validate2(void *o, u32 page, uintptr_t window, u32 flags) { return !find_page(page); }
+static u32 validate(void *o, u32 page, uintptr_t window) { return !wxe_code_page(page); }
+static u32 validate2(void *o, u32 page, uintptr_t window, u32 flags) { return !wxe_code_page(page); }
 static u32 describe(void *o, u32 page, u32 lcid, u16 *out, int room) {
-    const CodePage *p = find_page(page);
+    const CodePage *p = wxe_code_page(page);
     int n = 0;
     if (!p) return FAILED;
     while (p->text[n]) ++n;
@@ -593,7 +587,7 @@ static u32 describe(void *o, u32 page, u32 lcid, u16 *out, int room) {
     fill(out, p->text);
     return 0;
 }
-static u32 installable(void *o, u32 page) { return !find_page(page); }
+static u32 installable(void *o, u32 page) { return !wxe_code_page(page); }
 static u32 set_source(void *o, u32 source) { return 0; }
 static u32 script_count(void *o, u32 *out) { return out ? *out = COUNT(scripts), 0 : BAD_ARG; }
 static u32 list_scripts(void *o, u32 flags, u32 language, List **out) { return make_list(SCRIPTS, 0, out); }
@@ -602,14 +596,14 @@ static u32 outbound(void *o, u32 flags, const u16 *text, u32 n, const u32 *prefe
     u32 found = 0;
     if (!text || !n || !out || !count || (preferred_count && !preferred)) return BAD_ARG;
     if (n == ~0u) n = length(text);
-    for (u32 j = 0; j < preferred_count + COUNT(code_pages) && found < *count; ++j) {
+    for (u32 j = 0; j < preferred_count + wxe_code_page_count && found < *count; ++j) {
         if (j >= preferred_count && flags & 0x20) break;
-        const CodePage *p = j < preferred_count ? find_page(preferred[j]) : code_pages + j - preferred_count;
+        const CodePage *p = j < preferred_count ? wxe_code_page(preferred[j]) : wxe_code_pages + j - preferred_count;
         int fits = p != NULL;
         for (u32 k = 0; k < found; ++k) fits &= out[k] != p->number;
         for (u32 k = 0, c; fits && k < n;) {
             u8 piece[4];
-            int step = decode(find_page(UTF16), (const u8 *)(text + k), (n - k) * 2, &c);
+            int step = decode(wxe_code_page(UTF16), (const u8 *)(text + k), (n - k) * 2, &c);
             int filtered = 0;
             for (const u16 *s = flags & 0x40 ? special : NULL; s && *s; ++s) filtered |= *s == c;
             if (!step) break;

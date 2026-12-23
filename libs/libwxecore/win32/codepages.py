@@ -58,13 +58,13 @@ def upper(codec):
             yield byte if byte < 160 and codec.startswith("cp125") else 0xFFFD
 
 
-out = ["static const u16 upper_halves[][128] = {"]
+out = ["const uint16_t wxe_upper_halves[][128] = {"]
 for page in PAGES:
     values = list(upper(page[1]))
     out.append(f"    {{  // {page[0]}")
     out += ["        " + ", ".join(f"0x{v:04x}" for v in values[i:i + 16]) + "," for i in range(0, 128, 16)]
     out.append("    },")
-out += ["};", "static const CodePage code_pages[] = {"]
+out += ["};", "const CodePage wxe_code_pages[] = {"]
 rows = [(p[0], p[2], p[3], i, *p[4:]) for i, p in enumerate(PAGES)] + [(r[0], r[1], r[2], -1, *r[3:]) for r in RULES]
 out += [f'    {{{n}, {family}, {charset}, {table}, "{web}", "{mail}", "{text}"}},' for n, family, charset, table, web, mail, text in rows]
 out.append("};")

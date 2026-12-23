@@ -1515,19 +1515,6 @@ function GetDefaultPrinterW
     ret
 endfunction
 
-; Keep these in sync with kernel/src/syscall/windows/codepage.rs.
-function IsValidCodePage
-    cmp ecx,1252
-    je .yes
-    cmp ecx,65001
-    sete al
-    movzx eax,al
-    ret
-.yes:
-    mov eax,1
-    ret
-endfunction
-
 function GetCPInfo
     test rdx,rdx
     jz .bad

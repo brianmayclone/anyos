@@ -8,6 +8,10 @@ typedef uint16_t W;
 typedef uint8_t B;
 #define IMPORT __declspec(dllimport)
 IMPORT void ExitProcess(U);
+IMPORT U GetLastError(void);
+IMPORT int IsValidCodePage(U);
+IMPORT int MultiByteToWideChar(U, U, const char *, int, W *, int);
+IMPORT int WideCharToMultiByte(U, U, const W *, int, char *, int, const char *, int *);
 IMPORT int CoInitializeEx(void *, U);
 IMPORT int CoCreateInstance(const U *, void *, U, const U *, void **);
 IMPORT int CreateStreamOnHGlobal(void *, int, void **);
@@ -67,6 +71,20 @@ static void text(void *ml) {
     used = 2, size = 1;
     CHECK(26, CALL(ml, 9, &mode, 1251, 65001, "\xcf\xf0", &used, bytes, &size) < 0);
 }
+static void kernel(void) {
+    W wide[8] = {0};
+    char bytes[8] = {0};
+    int used = 7;
+    CHECK(60, IsValidCodePage(28591) && IsValidCodePage(437) && !IsValidCodePage(1200) && !IsValidCodePage(42));
+    CHECK(61, MultiByteToWideChar(28592, 0, "\xa3x", -1, 0, 0) == 3 && MultiByteToWideChar(28592, 0, "\xa3x", 2, wide, 8) == 2);
+    CHECK(62, wide[0] == 0x141 && wide[1] == 'x' && !wide[2]);
+    CHECK(63, !MultiByteToWideChar(1251, 0, "abc", 3, wide, 2) && GetLastError() == 122 && wide[1] == 'b');
+    CHECK(64, !MultiByteToWideChar(28596, 8, "\xa1", 1, wide, 8) && GetLastError() == 1113);
+    CHECK(65, WideCharToMultiByte(1251, 0, L"\u041f\u0141\xd83d\xde00z", -1, bytes, 8, "*", &used) == 5 && used == 1);
+    CHECK(66, bytes[0] == (char)0xcf && bytes[1] == '*' && bytes[2] == '*' && bytes[3] == 'z' && !bytes[4]);
+    CHECK(67, WideCharToMultiByte(65001, 0, L"\u20ac", 1, bytes, 8, 0, 0) == 3 && MultiByteToWideChar(0, 0, "\x80", 1, wide, 8) == 1 && wide[0] == 0x20ac);
+    CHECK(68, !WideCharToMultiByte(4711, 0, L"a", 1, bytes, 8, 0, 0) && GetLastError() == 87);
+}
 static void detection(void *ml) {
     Detected d;
     int size = 5, count = 1;
@@ -121,6 +139,7 @@ void start(void) {
     names(ml);
     text(ml);
     detection(ml);
+    kernel();
     lists(ml);
     xml(ml);
     CALL(ml, 2);

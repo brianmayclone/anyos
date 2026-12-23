@@ -9,7 +9,7 @@ imports() {
     printf '%s\n' "LIBRARY $1.dll" EXPORTS "${@:2}" >"$work/$1.def"
     llvm-dlltool -m i386:x86-64 -d "$work/$1.def" -l "$work/$1.lib"
 }
-imports kernel32 ExitProcess
+imports kernel32 ExitProcess GetLastError IsValidCodePage MultiByteToWideChar WideCharToMultiByte
 imports ole32 CoInitializeEx CoCreateInstance CreateStreamOnHGlobal
 imports oleaut32 SysFreeString
 imports xmllite CreateXmlReader

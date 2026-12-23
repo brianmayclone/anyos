@@ -30,7 +30,6 @@ u32 WIN(GetVersion, 0) GetVersion(void) {
 }
 u32 WIN(GetACP, 0) GetACP(void) { return 65001; }
 u32 WIN(GetOEMCP, 0) GetOEMCP(void) { return GetACP(); }
-#include "codepage_info.h"
 
 // The MSVCRT C locale represents unspecified monetary attributes with
 // CHAR_MAX. /J clients request the unsigned-char variant during startup.
@@ -61,28 +60,8 @@ CRT int __initialize_lconv_for_unsigned_char(void) {
 CRT Locale *localeconv(void) { return &locale; }
 CRT u32 ___lc_codepage_func(void) { return 0; }
 
-// Both Windows ABIs share the kernel's UTF-8/1252 conversion functions.
-int WIN(MultiByteToWideChar, 24)
-    MultiByteToWideChar(u32 cp, u32 flags, const char *src, int len, u16 *dst, int cap) {
-    cp = code_page(cp);
-    if (!IsValidCodePage(cp) || !src || !len || len < -1 || cap < 0 || (cap && !dst)) {
-        SetLastError(87);
-        return 0;
-    }
-    // The converter records the precise failure in this thread's TEB.
-    return wxe_call8(0x264, cp, flags, U(src), len, U(dst), cap, 0, 0);
-}
-int WIN(WideCharToMultiByte, 32) WideCharToMultiByte(u32 cp, u32 flags, const u16 *src, int len, char *dst,
-                                                     int cap, const char *def, int *used) {
-    u32 resolved = code_page(cp);
-    if (!IsValidCodePage(resolved) || !src || !len || len < -1 || cap < 0 || (cap && !dst)) {
-        SetLastError(87);
-        return 0;
-    }
-    // The converter reports substitutions and failures for both explicit
-    // CP_UTF8 and the PE32 ACP aliases, including unpaired surrogates.
-    return wxe_call8(0x265, resolved, flags, U(src), len, U(dst), cap, U(def), U(used));
-}
+int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
 CRT char *setlocale(int category, const char *name) {
     if (category < 0 || category > 5)
         return NULL;
