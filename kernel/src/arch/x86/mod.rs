@@ -22,6 +22,7 @@ pub mod power;
 pub(crate) mod s3;
 pub mod smp;
 pub mod syscall_msr;
+pub mod threednow;
 pub mod tss;
 pub mod virt;
 pub(crate) mod vtd;

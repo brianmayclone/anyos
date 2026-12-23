@@ -1446,6 +1446,10 @@ pub extern "C" fn isr_handler(frame: &mut InterruptFrame) {
         6 => {
             let dbg_tid = crate::task::scheduler::debug_current_tid();
             if is_user_mode {
+                #[cfg(not(test))]
+                if super::threednow::emulate(frame) {
+                    return;
+                }
                 let rip = frame.rip;
                 if crate::task::debug::fault(frame, rip) {
                     return;
