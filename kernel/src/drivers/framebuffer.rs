@@ -69,6 +69,27 @@ pub fn init(boot_info: &BootInfo) {
     );
 }
 
+/// Take the picture of the emulated card at 00:02.0, which has no UEFI driver.
+/// See tests/drivers/intel_boot.py.
+#[cfg(feature = "intel-boot-guest-test")]
+pub fn take_emulated_intel() {
+    use super::pci::{pci_config_read32, pci_config_write32};
+    use crate::memory::{address::{PhysAddr, VirtAddr}, virtual_mem};
+    let read = |at| pci_config_read32(0, 2, 0, at);
+    pci_config_write32(0, 2, 0, 4, read(4) & 0xffff | 6);
+    let addr = u64::from(read(0x1c)) << 32 | u64::from(read(0x18) & !15);
+    for at in (addr..addr + 4096 * 768).step_by(4096) {
+        // Writable, uncached. The boot loader maps only a real GOP.
+        assert!(virtual_mem::map_page(VirtAddr::new(at), PhysAddr::new(at), 0x12));
+    }
+    update(addr, 4096, 1024, 768, 32);
+    unsafe {
+        if let Some(info) = (*core::ptr::addr_of_mut!(FB_INFO)).as_mut() {
+            info.gop_owner = Some((0, 2, 0));
+        }
+    }
+}
+
 /// Update framebuffer parameters at runtime (e.g. GPU driver changed resolution
 /// or switched to a different backing buffer). Notifies registered hooks.
 pub fn update(addr: u64, pitch: u32, width: u32, height: u32, bpp: u8) {

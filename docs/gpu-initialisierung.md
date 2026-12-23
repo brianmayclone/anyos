@@ -87,9 +87,26 @@ Bildhälften kopieren. Dafür prüft er sämtliche betroffenen Pixel. Bei
 belegter GPU oder einem Fehler schreibt die CPU den vollständigen Bereich.
 Bei dauerhaftem Ausfall schaltet der Compositor diesen Pfad ab.
 
-Die [Registertests](../tests/graphics/intel_blt.md) liefen im Modell. In der VM blieb die Beschleunigung bei
-Bochs VGA erwartungsgemäß aus. Ein erfolgreicher Test auf echter Intel-HD-
-Hardware steht aus.
+Ab Gen8 startet die Beschleunigung erst, wenn die Datenträger eingebunden sind.
+Vorher legt der Treiber `/System/etc/gpu-start` an und löscht die Datei, wenn das
+System danach 20 Sekunden läuft. Endet der Start zweimal hintereinander
+vorzeitig, bleibt es beim Zeichnen mit dem Prozessor, bis jemand die Datei löscht.
+Der Startmenüpunkt „No graphics acceleration“ (`gpu=off`) schaltet den Blitter für
+einen Start ab. Bei der Installation bleibt er immer aus.
+
+Der Treiber übernimmt das Bild der Firmware auch mit Skalierung, Gammatabelle,
+anderer Farbreihenfolge oder um 180 Grad gedreht, denn er schreibt dieselben Bytes
+an dieselbe Stelle wie der Prozessor. Gekachelte, komprimierte oder verschobene
+Bilder lehnt er ab. Pixel schreibt er am Cache vorbei, weil die Anzeige ihn nicht
+mitliest. Die Zeilen `Intel pipe`, `Intel wanted` und `Intel firmware picture not
+usable` im Protokoll nennen die gelesenen Register und den Grund.
+
+Die [Registertests](../tests/graphics/intel_blt.md) liefen im Modell.
+[`intel_boot.py`](../tests/drivers/intel_boot.py) startet dazu ein ganzes System mit
+einer nachgebildeten Karte und prüft gezeichnete Bildpunkte, ein gekacheltes Bild,
+eine Karte, die nie antwortet oder später ausfällt, und Abstürze beim Start. Ein
+erfolgreicher Test auf echter Intel-Hardware steht aus. Viel schneller wird der
+Desktop dadurch nicht: Bis zum Anmeldebild nutzte er den Blitter im Test nie.
 Diese Tests treffen keine Aussage über 3D oder Videokodierung.
 
 Mit `gpuinfo --adapters` lassen sich Anzeige und Renderer getrennt prüfen.

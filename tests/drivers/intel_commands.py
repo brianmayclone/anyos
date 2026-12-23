@@ -35,6 +35,7 @@ class Engine:
         self.device, self.base = device, base
         self.name, self.interrupt, self.shift = ENGINES[base]
         self.port, self.queue, self.write_index = [], [], 5
+        self.read_index = 5
         self.done, self.skipped = 0, collections.Counter()
 
     # Memory
@@ -109,6 +110,8 @@ class Engine:
             self.event(PREEMPTED | (LITE_RESTORE if same else 0), old)
         else:
             self.event(IDLE_ACTIVE, None)
+        if self.name == "copy" and (self.device.fault == "hang" or self.device.fault == "lose" and self.done >= 50):
+            return  # it never says a word again
         self.queue = new
         self.run()
 
@@ -131,7 +134,7 @@ class Engine:
             self.event(COMPLETE | (ELEMENT_SWITCH if self.queue else ACTIVE_IDLE), context)
 
     def reset(self):
-        self.port, self.queue, self.write_index = [], [], 5
+        self.port, self.queue, self.write_index, self.read_index = [], [], 5, 5
 
     # Commands
 
@@ -164,7 +167,7 @@ class Engine:
                 self.memory_interface(context, code, words)
             elif first >> 16 == 0x7A00:
                 self.pipe_control(context, words)
-            elif kind == 2 and first & {0x42: 0x306000, 0x50: 0x800}.get(first >> 22 & 127, first) == 0:
+            elif kind == 2 and first & {0x42: 0x306000, 0x50: 0x800, 0x53: 0x8800}.get(first >> 22 & 127, first) == 0:
                 self.blit(context, words)
             else:
                 self.skipped[f"{first >> 16:04x}"] += 1
@@ -178,7 +181,7 @@ class Engine:
 
     def blit(self, context, words):
         """Fills a rectangle or copies one"""
-        copy = words[0] >> 22 & 127 == 0x42
+        copy = words[0] >> 22 & 127 in (0x42, 0x53)
         if words[1] >> 24 & 3 != 3:
             raise Fault("picture without 32 bits per pixel")
         left, top, right, bottom = words[2] & 0xFFFF, words[2] >> 16, words[3] & 0xFFFF, words[3] >> 16

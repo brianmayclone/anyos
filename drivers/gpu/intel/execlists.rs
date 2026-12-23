@@ -44,6 +44,13 @@ const CSB: u32 = BCS + 0x3a0;
 const RUN: u32 = 1 << 15;
 const INVALIDATE: u32 = 0x101008;
 const PRIVATE_PAT: u32 = 0x40e0;
+/// Cache policy of the blitter's first surface class (GEN9_BLT_MOCS(0)).
+const BLT_MOCS: u32 = 0xcc00;
+/// Uncached, as i915 programs this entry on Gen9 (LE_1_UC | LE_TC_2_LLC_ELLC).
+const MOCS_UNCACHED: u32 = 9;
+/// Registers of a plane that must not change while we own the blitter:
+/// CTL, STRIDE, POS, SIZE, SURF, OFFSET and SURFLIVE.
+const PLANE: [u32; 7] = [0, 8, 0xc, 0x10, 0x1c, 0x24, 0x2c];
 const WAKE: [(u32, u32); 3] = [(0xa188, 0x130044), (0xa278, 0xd84), (0xa270, 0xd88)];
 
 // Ice Lake splits Forcewake by media instance. Never address a fused-off
@@ -63,6 +70,8 @@ pub(super) trait LogicalIo: Hardware {
     fn map(&mut self, index: usize, value: u64);
     fn store(&mut self, page: usize, i: usize, value: u32);
     fn load(&self, page: usize, i: usize) -> u32;
+    /// Writes a private page back to memory and drops it from every CPU cache.
+    fn flush(&self, page: usize);
 }
 
 struct Logical<H: LogicalIo> {
@@ -75,6 +84,12 @@ struct Logical<H: LogicalIo> {
     size: u32,
     length: u32,
     plane: u32,
+    seen: [u32; PLANE.len()],
+    /// The GPU sees CPU caches through PAT entry 0.
+    coherent: bool,
+    /// PTE bits that select an uncached PAT entry.
+    uncached: u64,
+    old_mocs: Option<u32>,
     ring: u32,
     wake: usize,
     mapped: usize,
@@ -171,44 +186,160 @@ impl<H: LogicalIo> Logical<H> {
             })
     }
 
+    fn plane_state(&self) -> [u32; PLANE.len()] {
+        PLANE.map(|offset| self.io.read(self.plane + offset))
+    }
+
+    /// The plane still shows the picture it showed at admission.
     fn panel(&self) -> bool {
-        let p = self.plane;
-        // Gen9 universal plane 2 can carry the firmware image too. Do not
-        // mistake a positioned or keyed overlay for a full GOP surface.
-        // Repeat this check on every ownership check, even after probing.
-        let secondary = p & 0xfff == 0x280;
-        if secondary && (self.io.read(p - 0x100) & (1 << 31) != 0 || self.io.read(p + 0xc) != 0) {
-            return false;
+        // Gen9 universal plane 2 can carry the firmware image too, as long
+        // as plane 1 stays off.
+        (self.plane & 0xfff != 0x280 || self.io.read(self.plane - 0x100) & (1 << 31) == 0)
+            && self.plane_state() == self.seen
+    }
+
+    /// Whether this plane shows the GOP surface as plain rows of pixels. We
+    /// write the same bytes to the same memory as the CPU, so colour order,
+    /// alpha, gamma, scaling and 180 degree rotation do not matter.
+    fn admit(&mut self) -> Result<(), &'static str> {
+        self.seen = self.plane_state();
+        let [ctl, stride, pos, size, surf, offset, live] = self.seen;
+        if ctl & (1 << 31) == 0 || ctl == u32::MAX {
+            return Err("off");
         }
-        // SURF may hold a pending flip. SURFLIVE is the current fetch
-        // address. Refuse asynchronous flips and non-zero panning.
-        if self.io.read(p + 0x1c) != self.start
-            || self.io.read(p + 0x2c) != self.start
-            || self.io.read(p + 0x24) != 0
-        {
-            return false;
+        if self.plane & 0xfff == 0x280 {
+            // Do not mistake a positioned or keyed overlay for the picture.
+            if self.io.read(self.plane - 0x100) & (1 << 31) != 0
+                || pos != 0
+                || ctl & (3 << 21) != 0
+                || size != self.size
+            {
+                return Err("overlay");
+            }
         }
-        let ctl = self.io.read(p);
-        if ctl & (1 << 9) != 0 || (secondary && ctl & (3 << 21) != 0) {
-            return false;
+        // SURF may hold a pending flip, SURFLIVE is the address in use.
+        if surf != live || surf & 4 != 0 {
+            return Err("pending or protected flip");
+        }
+        if offset != 0 {
+            return Err("panned");
+        }
+        if ctl & (1 << 9) != 0 {
+            return Err("asynchronous flips");
         }
         if self.bdw {
-            let mask = (1 << 31) | (15 << 26) | (1 << 20) | (1 << 15) | (1 << 10);
-            ctl & mask == (1 << 31) | (6 << 26) && self.io.read(p + 8) == self.pitch
+            let mask = (15 << 26) | (1 << 20) | (1 << 15) | (1 << 10);
+            if ctl & mask != 6 << 26 {
+                return Err("format, rotation or tiling");
+            }
+            if stride != self.pitch {
+                return Err("stride");
+            }
         } else {
-            let mask = (1 << 31)
-                | (15 << 24)
-                | if self.icl { 1 << 23 } else { 0 }
-                | (1 << 20)
-                | (1 << 15)
-                | (7 << 10)
-                | (1 << 8)
-                | (3 << 4)
-                | 3;
-            ctl & mask == (1 << 31) | (4 << 24)
-                && self.pitch % 64 == 0
-                && self.io.read(p + 8) == self.pitch / 64
-                && self.io.read(p + 0x10) == self.size
+            if ctl & (15 << 24 | if self.icl { 1 << 23 } else { 0 }) != 4 << 24 {
+                return Err("pixel format");
+            }
+            if ctl & (7 << 10 | 1 << 15) != 0 {
+                return Err("tiled or compressed");
+            }
+            if ctl & 1 != 0 {
+                return Err("rotated by 90 degrees");
+            }
+            if self.pitch % 64 != 0 || stride & 0x3ff != self.pitch / 64 {
+                return Err("stride");
+            }
+        }
+        if !self.shows(surf & !(PAGE - 1)) {
+            return Err("address");
+        }
+        Ok(())
+    }
+
+    /// The firmware can map its picture twice, once for the display and once
+    /// for the CPU. Both are fine if they lead to the same memory.
+    fn shows(&self, surf: u32) -> bool {
+        let (shown, ours) = ((surf / PAGE) as usize, (self.start / PAGE) as usize);
+        let count = self.length.div_ceil(PAGE) as usize;
+        shown == ours
+            || shown + count <= PTE_COUNT
+                && (0..count).all(|i| {
+                    let (a, b) = (self.io.pte(shown + i), self.io.pte(ours + i));
+                    a & b & 1 != 0 && a != u64::MAX && a & !4095 == b & !4095
+                })
+    }
+
+    /// Everything needed to understand a refusal from a photo of the log.
+    fn describe(&self) {
+        for pipe in 0..3 {
+            let at = pipe * 0x1000;
+            let ps = 0x68180 + pipe * 0x800;
+            let conf = self.io.read(0x70008 + at);
+            let planes = [0x70180, 0x70280, 0x70380].map(|p| p + at);
+            let on = |p: &u32| self.io.read(*p) & (1 << 31) != 0;
+            if conf & (1 << 31) == 0 && !planes.iter().any(on) {
+                continue;
+            }
+            crate::serial_println!(
+                "Intel pipe {}: conf={:08x} src={:08x} scaler={:08x}/{:08x} cursor={:08x} buffers={:08x}/{:08x}",
+                pipe,
+                conf,
+                self.io.read(0x6001c + pipe * 0x1000),
+                self.io.read(ps),
+                self.io.read(ps + 0x100),
+                self.io.read(0x70080 + at),
+                self.io.read(0x7017c + at),
+                self.io.read(0x7027c + at)
+            );
+            for (n, p) in planes.iter().enumerate().filter(|(_, p)| on(p)) {
+                let [ctl, stride, pos, size, surf, offset, live] =
+                    PLANE.map(|offset| self.io.read(p + offset));
+                crate::serial_println!(
+                    "Intel pipe {} plane {}: ctl={:08x} stride={:x} pos={:x} size={:08x} surf={:x} live={:x} offset={:x}",
+                    pipe,
+                    n + 1,
+                    ctl,
+                    stride,
+                    pos,
+                    size,
+                    surf,
+                    live,
+                    offset
+                );
+            }
+        }
+        crate::serial_println!(
+            "Intel wanted: start={:x} pitch={} size={:08x}, edp={:08x} pat={:08x}/{:08x} mocs={:08x}",
+            self.start,
+            self.pitch,
+            self.size,
+            self.io.read(0x7f008),
+            self.io.read(PRIVATE_PAT),
+            self.io.read(PRIVATE_PAT + 4),
+            self.io.read(BLT_MOCS)
+        );
+    }
+
+    /// The display does not read CPU caches, so pixels have to go to memory.
+    /// Finds a PAT entry for that instead of changing the table.
+    fn find_uncached(&mut self) -> bool {
+        let entry = |i: u32| {
+            if self.icl {
+                self.io.read(PRIVATE_PAT + 4 * i)
+            } else {
+                self.io.read(PRIVATE_PAT + (i & 4)) >> (8 * (i & 3))
+            }
+        };
+        // i915 keeps entry 3 for this.
+        let found = [3, 1, 2, 4, 5, 6, 7].into_iter().find(|&i| entry(i) & 3 == 0);
+        let Some(i) = found else { return false };
+        self.uncached = u64::from((i & 1) << 3 | (i & 2) << 3 | (i & 4) << 5);
+        true
+    }
+
+    /// For pages the GPU reads or writes while the CPU may cache them.
+    fn sync(&self, page: usize) {
+        if !self.coherent {
+            self.io.flush(page);
         }
     }
 
@@ -266,6 +397,7 @@ impl<H: LogicalIo> Logical<H> {
         self.io.store(page, index * 2 + 1, (phys >> 32) as u32);
     }
     fn map_pixel(&mut self, i: usize, phys: u64) {
+        // The low half carries the cache bits next to the address.
         self.table(PT + i / 512, i % 512, phys);
     }
 
@@ -279,10 +411,14 @@ impl<H: LogicalIo> Logical<H> {
     }
 
     fn reserve(&mut self) -> Result<u64, &'static str> {
-        // Never change global PAT on a live display. Require coherent LLC WB.
+        // Never change global PAT on a live display.
         let pat = self.io.read(PRIVATE_PAT);
-        if pat == u32::MAX || !matches!(pat & 15, 7 | 15) {
-            return Err("incompatible private PAT");
+        if pat == u32::MAX {
+            return Err("unreadable private PAT");
+        }
+        self.coherent = matches!(pat & 15, 7 | 15);
+        if !self.find_uncached() {
+            return Err("no uncached PAT entry");
         }
         let first = (self.start / PAGE) as usize;
         let count = self.length.div_ceil(PAGE) as usize;
@@ -318,7 +454,7 @@ impl<H: LogicalIo> Logical<H> {
                     return Err("invalid scanout GGTT entry");
                 }
                 frames.push(phys);
-                self.map_pixel(i, phys);
+                self.map_pixel(i, phys | self.uncached);
             }
             if i >= 256 && pte == 0 {
                 free += 1;
@@ -351,6 +487,7 @@ impl<H: LogicalIo> Logical<H> {
             self.table(PD, scratch / 512, self.phys(SCRATCH_PT));
             self.table(SCRATCH_PT, scratch % 512, self.phys(SCRATCH));
         }
+        (0..PAGES).for_each(|page| self.io.flush(page));
         fence(Ordering::SeqCst);
         for p in 0..ROOT {
             let i = self.ring as usize / 4096 + p;
@@ -387,6 +524,19 @@ impl<H: LogicalIo> Logical<H> {
             return false;
         }
         self.enabled = true;
+        if !self.bdw && !self.icl {
+            let mocs = self.io.read(BLT_MOCS);
+            if mocs == u32::MAX {
+                return false;
+            }
+            if mocs & 3 != 1 {
+                self.old_mocs = Some(mocs);
+                self.io.write(BLT_MOCS, MOCS_UNCACHED);
+                if self.io.read(BLT_MOCS) != MOCS_UNCACHED {
+                    return false;
+                }
+            }
+        }
         // The execlist registers are undefined until RUN_LIST_ENABLE is set.
         let csb = self.io.read(CSB);
         if csb == u32::MAX {
@@ -403,6 +553,7 @@ impl<H: LogicalIo> Logical<H> {
             .write(CSB, (self.ptr_mask() << 16 | self.head) * 0x101);
         self.io
             .store(STATUS, if self.icl { 47 } else { 31 }, self.head);
+        self.sync(STATUS);
         fence(Ordering::SeqCst);
         self.io.write(HWS, self.address(STATUS));
         self.status_set = true;
@@ -476,6 +627,7 @@ impl<H: LogicalIo> Logical<H> {
         // active -> idle entry contains a defined context identifier.
         let start = self.io.micros();
         for _ in 0..100_000 {
+            self.sync(STATUS);
             fence(Ordering::Acquire);
             if self.io.load(STATUS, 16 + first as usize * 2) & 1 != 0
                 && self.io.load(STATUS, 16 + last as usize * 2) & 31 == 0x18
@@ -533,6 +685,9 @@ impl<H: LogicalIo> Logical<H> {
                 self.io
                     .write(CSB, (self.ptr_mask() * 0x101 << 16) | self.old_csb);
             }
+            if let Some(mocs) = self.old_mocs.take() {
+                self.io.write(BLT_MOCS, mocs);
+            }
             self.io.write(MODE, self.mode() << 16);
             self.io.write(MASK, self.old_mask);
             if self.io.read(MODE) & self.mode() != 0 {
@@ -588,6 +743,8 @@ impl<H: LogicalIo> Queue for Logical<H> {
         // Valid privileged kernel ring, legacy 48-bit PPGTT, reload the
         // directory and context. Broadwell additionally needs L3/LLC coherence.
         let desc = self.address(LRCA) | 0x11f | if self.bdw { 1 << 5 } else { 0 };
+        self.sync(RING);
+        self.sync(REGS);
         fence(Ordering::SeqCst);
         if !self.idle() {
             return false;
@@ -612,9 +769,12 @@ impl<H: LogicalIo> Queue for Logical<H> {
         self.retire()
     }
     fn completed(&self) -> u32 {
+        self.sync(SCRATCH);
         self.io.scratch(16)
     }
     fn scratch_pixel(&self, x: u32) -> u32 {
+        // Pixels bypass the caches, see find_uncached.
+        self.io.flush(SCRATCH);
         self.io.scratch(x as usize)
     }
     fn micros(&self) -> u64 {
@@ -673,6 +833,10 @@ pub(super) fn probe<H: LogicalIo + 'static>(
         size: (fb.height - 1) << 16 | (fb.width - 1),
         length: fb.pitch.checked_mul(fb.height).ok_or("scanout too large")?,
         plane: 0,
+        seen: [0; PLANE.len()],
+        coherent: false,
+        uncached: 0,
+        old_mocs: None,
         ring: 0,
         wake: 0,
         mapped: 0,
@@ -693,9 +857,16 @@ pub(super) fn probe<H: LogicalIo + 'static>(
     // SKL universal plane registers are spaced 0x100 per plane, 0x1000
     // per pipe. Prefer the original primary plane on every pipe first.
     let gen9 = matches!(dev.device_id >> 8, 0x19 | 0x59 | 0x3e | 0x9b);
+    q.describe();
+    let mut refused = "no plane is on";
     for candidate in 0..if gen9 { 6 } else { 3 } {
         q.plane = 0x70180 + (candidate % 3) * 0x1000 + (candidate / 3) * 0x100;
-        if q.panel() {
+        let admitted = q.admit();
+        if let Err(why) = admitted {
+            if why != "off" {
+                refused = why;
+            }
+        } else {
             let scratch_limit = q.reserve()?;
             if !q.enable() {
                 return Err("BCS enable or status buffer failed");
@@ -705,6 +876,7 @@ pub(super) fn probe<H: LogicalIo + 'static>(
             return Ok(Box::new(engine));
         }
     }
+    crate::serial_println!("Intel firmware picture not usable: {}", refused);
     Err("no matching stable linear plane")
 }
 

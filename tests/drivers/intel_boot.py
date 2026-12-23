@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Start of the built-in 2D driver for Intel cards on the model intel_gpu.py.
+
+    cargo ... --features intel-boot-guest-test  (kernel, into BUILD/kernel)
+    python3 tests/drivers/intel_boot.py --build BUILD --output DIR
+
+The kernel takes the model's picture as the one of the firmware. Checked are a
+normal start, a plane with other harmless settings, a tiled one, an engine that
+never answers or stops later, and a computer that freezes at each attempt: after two of those
+the system has to start without the card. The last entry of the
+start menu leaves the card alone. One guest runs at a time.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "tests/compat"), str(ROOT / "tests/drivers")]
+from module_boot import build_image, vm_preview, vm_process
+
+GOOD = r"fill, copy and CSB verified"
+DRAWN = GOOD + r"[\s\S]*pattern: 60 fills, copied true, 4800 of 4800 pixels, 0 outside"
+
+
+def choose_last(path, log, picture):
+    """Opens the start menu and takes its last entry, "No graphics acceleration" """
+    while "Querying GOP" not in log.read_text(errors="replace"):
+        time.sleep(.05)
+    time.sleep(1)
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.connect(str(path))
+        stream = sock.makefile("rw")
+
+        def ask(command, **arguments):
+            stream.write(json.dumps({"execute": command, "arguments": arguments}) + "\n")
+            stream.flush()
+            while not {"return", "error"} & json.loads(stream.readline()).keys():
+                pass
+        stream.readline()
+        ask("qmp_capabilities")
+        for key in ["esc"] + ["down"] * 20 + ["ret"]:
+            if key == "ret":
+                time.sleep(1)  # until the menu is drawn
+                ask("screendump", filename=str(picture), format="png")
+            ask("send-key", keys=[{"type": "qcode", "data": key}])
+            time.sleep(.15)
+
+
+def run(args, work, image, name, expect, model=(), stop=None, limit=45):
+    """One start of the guest. `stop`: pull the plug at this line."""
+    log, sock = args.output / f"{name}.log", work / "gpu.sock"
+    log.write_bytes(b"")
+    with (args.output / f"{name}-model.log").open("w") as out:
+        card = subprocess.Popen([sys.executable, ROOT / "tests/drivers/intel_gpu.py", "--socket", sock, "--picture",
+                                 args.output / f"{name}.png", *model], stdout=out, stderr=out)
+        try:
+            while not sock.exists():
+                time.sleep(.05)
+            command = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "2048",
+                       "-machine", "q35,memory-backend=ram", "-global", "q35-pcihost.pci-hole64-size=0", "-fw_cfg", "name=opt/ovmf/X-PciMmio64Mb,string=0", "-display", "none", "-vga", "std", "-nic", "none",
+                       "-object", "memory-backend-memfd,id=ram,size=2048M,share=on", "-no-reboot",
+                       "-serial", f"file:{log.resolve()}",
+                       "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
+                       "-drive", f"if=none,id=os,format=raw,file={image}", "-device", "ide-hd,drive=os,bus=ide.0",
+                       "-device", '{"driver":"vfio-user-pci","addr":"2.0","socket":{"type":"unix","path":"%s"}}' % sock]
+            monitor = work / "qmp"
+            if name == "menu":
+                command += ["-qmp", f"unix:{monitor},server=on,wait=off"]
+            attach = vm_preview.standalone_monitor(command)
+            start, result = time.monotonic(), "timeout"
+            with vm_process(command) as vm:
+                attach(vm, log)
+                if name == "menu":
+                    choose_last(monitor, log, (args.output / "start-menu.png").resolve())
+                while time.monotonic() - start < limit and vm.poll() is None:
+                    text = log.read_text(errors="replace")
+                    if re.search("KERNEL PANIC|FATAL|No bootable option|End Crash Report", text):
+                        result = "panic"
+                        break
+                    if re.search(stop or expect, text):
+                        result = "PASS"
+                        break
+                    time.sleep(.02)
+                if stop:
+                    vm.kill()
+        finally:
+            try:
+                card.wait(5)
+            except subprocess.TimeoutExpired:
+                card.kill()
+            sock.unlink(missing_ok=True)
+    print(f"{result:8} {name}, {time.monotonic() - start:.0f} s", flush=True)
+    if result != "PASS":
+        print("\n".join(log.read_text(errors="replace").splitlines()[-25:]))
+    return result == "PASS"
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--build", type=Path, required=True)
+    p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
+    p.add_argument("--desktop", type=Path, metavar="SYSROOT", help="compare the desktop with and without the card")
+    p.add_argument("--only", help="regular expression for the names of the checks")
+    args = p.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("ANYOS_VM_PREVIEW_LABEL", "GPU/Intel 2D start")
+    ran = r"[\s\S]*2D acceleration after 20 s: "
+    off = "off after failed starts"
+    checks = [
+        ("normal", DRAWN + ran + "running", ["--firmware"], None),
+        ("settings", DRAWN + ran + "running", ["--firmware", "c4902030"], None),
+        ("tiled", r"ctl=84000400[\s\S]*tiled or compressed" + ran + "no matching", ["--firmware", "84000400"], None),
+        ("hang", "scratch fill did not complete" + ran + "scratch fill", ["--firmware", "--fault", "hang"], None),
+        ("lose", GOOD + r"[\s\S]*pattern: (?!60)\d+ fills, copied false" + ran + "BCS submission or completion lost",
+         ["--firmware", "--fault", "lose"], None),
+        ("menu", r"gpu=off[\s\S]*2D acceleration: not wanted at this start", ["--firmware"], None),
+        ("freeze1", "", ["--firmware"], GOOD),
+        ("freeze2", "", ["--firmware"], GOOD),
+        ("after", off, ["--firmware"], None),
+        ("again", off, ["--firmware"], None),
+    ]
+    if args.desktop:
+        checks = [("with", DRAWN + ran + "running", ["--firmware"], None),
+                  ("without", "tiled or compressed" + ran, ["--firmware", "84000400"], None)]
+    good = True
+    with tempfile.TemporaryDirectory(prefix="anyos-intel-") as work:
+        work = Path(work)
+        if args.desktop:
+            image = args.output / "disk.img"
+            subprocess.run([args.build / "buildsystem/mkimage", "--uefi", "--bootloader", args.build / "bootx64.efi",
+                            "--kernel", args.build / "kernel/x86_64-anyos/release/anyos_kernel.elf", "--output", image,
+                            "--image-size", "4096", "--sysroot", args.desktop, "--reset"],
+                           check=True, stdout=subprocess.DEVNULL)
+        else:
+            image = build_image(work, args.build, [], [])
+        for name, expect, model, stop in checks:
+            if not args.only or re.search(args.only, name):
+                good &= run(args, work, image, name, expect, model, stop)
+        if args.desktop:
+            image.unlink()
+    return 0 if good else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

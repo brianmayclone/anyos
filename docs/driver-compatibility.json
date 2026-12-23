@@ -306,11 +306,12 @@
     "present": true,
     "tested": "host",
     "stable": null,
-    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. With the separate i915 module, which is not part of the image: checked against a model only.",
+    "scope": "Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Models only, never confirmed on hardware. Off after two failed starts in a row. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. With the separate i915 module, which is not part of the image: checked against a model only.",
     "source": "drivers/gpu/intel/blt.rs",
     "evidence": [
       "tests/graphics/intel_blt.rs",
       "tests/graphics/intel_execlists.rs",
+      "tests/drivers/intel_boot.py",
       "tests/power/README.md"
     ],
     "basis": "anyos",

@@ -333,8 +333,13 @@ def answer(sock, function):
     head += receive(sock, 16 - len(head))
     number, command, size, flags, _ = struct.unpack("<HHIII", head)
     body = function.message(command, receive(sock, size - 16), fds)
+    body, *files = body if isinstance(body, tuple) else (body,)
     if not flags & 16:
-        sock.sendall(struct.pack("<HHIII", number, command, 16 + len(body), 1, 0) + body)
+        reply = struct.pack("<HHIII", number, command, 16 + len(body), 1, 0) + body
+        if files:
+            socket.send_fds(sock, [reply], files)
+        else:
+            sock.sendall(reply)
     return True
 
 

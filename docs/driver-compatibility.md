@@ -391,13 +391,13 @@ Firmware display mode. Execlists probe for 2D copy and fill requires a matching 
 <a id="driver-gpu-intel-gen9-comet"></a>
 ### Intel Comet Lake integrated graphics
 
-Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Register models only. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. With the separate i915 module, which is not part of the image: checked against a model only.
+Firmware display mode. Execlists probe for 2D copy and fill requires a matching linear display, exclusive engine access and successful pixel readback. Models only, never confirmed on hardware. Off after two failed starts in a row. Suspend to RAM: not supported. The computer uses its lighter sleep while this driver is active. With the separate i915 module, which is not part of the image: checked against a model only.
 
 - **Models** `Comet Lake`, `UHD Graphics`, `ThinkPad P15s Gen 1`
 - **Device IDs** `8086:9B21`, `8086:9B41`, `8086:9BA2`, `8086:9BA4`, `8086:9BA5`, `8086:9BA8`, `8086:9BC2`, `8086:9BC4`, `8086:9BC5`, `8086:9BC6`, `8086:9BC8`, `8086:9BE6`, `8086:9BF6`
 - **License** MIT
 - **Source** [drivers/gpu/intel/blt.rs](../drivers/gpu/intel/blt.rs)
-- **Evidence** [tests/graphics/intel_blt.rs](../tests/graphics/intel_blt.rs), [tests/graphics/intel_execlists.rs](../tests/graphics/intel_execlists.rs), [tests/power/README.md](../tests/power/README.md)
+- **Evidence** [tests/graphics/intel_blt.rs](../tests/graphics/intel_blt.rs), [tests/graphics/intel_execlists.rs](../tests/graphics/intel_execlists.rs), [tests/drivers/intel_boot.py](../tests/drivers/intel_boot.py), [tests/power/README.md](../tests/power/README.md)
 
 <a id="driver-gpu-intel-gen75"></a>
 ### Intel Haswell integrated graphics

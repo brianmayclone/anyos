@@ -8,6 +8,8 @@ default = []
 debug_verbose = []
 # Synthetic QEMU firmware fixture for the ACPI touchpad path.
 acpi-pad-guest-test = []
+# Take the first MiB of an emulated Intel card as the firmware's picture.
+intel-boot-guest-test = []
 # Enable in-kernel KUnit self-tests.  Tests run during boot after heap init
 # and report results via serial output.  Never enable in production builds.
 kunit = []

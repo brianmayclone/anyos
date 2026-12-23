@@ -45,7 +45,11 @@ Seven consecutive empty entries reserve five pages and two unmapped guards.
 The pages contain the ring, global status, scratch, per-process status and
 register context. A private four-level page table maps only the scratch page
 and validated scanout. The page tables themselves stay out of the GGTT.
-Firmware PAT settings must already allow coherent access. Only the logical
+The PAT is never changed. If its first entry is not coherent, the driver
+writes its pages back to memory around each job. Pixels need an uncached entry
+because the display does not read CPU caches; without one the driver refuses.
+On Gen9 it also sets the blitter's first cache policy to uncached, as i915
+does, and restores it on release. Only the logical
 context contains the head and tail. The driver never submits by writing the
 legacy tail register on these chips.
 
@@ -88,6 +92,10 @@ Run the host register and packet tests from the project root.
 rustc --edition 2021 --test -O tests/graphics/amd.rs -o build/gpu-probe-tests
 build/gpu-probe-tests intel
 ```
+
+[intel_boot.py](../drivers/intel_boot.py) starts a guest with the emulated card
+and a kernel built with `intel-boot-guest-test`. It covers visible pixels, a
+refused layout, an engine that hangs or stops later, and two frozen starts.
 
 These tests model registers and memory. A standard VGA guest verifies the
 software fallback. Neither check demonstrates real Intel acceleration.

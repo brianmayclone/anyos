@@ -5,6 +5,7 @@ use super::{
     blt::Encoding,
     execlists,
     legacy::{self, Hardware},
+    trial,
 };
 use crate::{
     arch::x86::{acpi::AcpiInfo, pad_host::DeviceMapping, pit, vtd},
@@ -87,6 +88,8 @@ pub(crate) fn prepare(acpi: Option<&AcpiInfo>) {
     }) else {
         return;
     };
+    #[cfg(feature = "intel-boot-guest-test")]
+    framebuffer::take_emulated_intel();
     match admit(&dev, acpi) {
         Ok(admission) => {
             *FALLBACK.lock() = Some("GOP display not bound");
@@ -298,6 +301,17 @@ impl Device {
 }
 
 impl execlists::LogicalIo for Device {
+    fn flush(&self, page: usize) {
+        assert!(page < self.pages);
+        fence(Ordering::SeqCst);
+        for line in (0..PAGE).step_by(64) {
+            let at = self.cpu + page * PAGE + line;
+            unsafe {
+                core::arch::asm!("clflush [{}]", in(reg) at, options(nostack, preserves_flags));
+            }
+        }
+        fence(Ordering::SeqCst);
+    }
     fn extend_ggtt(&mut self) -> bool {
         // Only the admitted 64-bit GGTT layout places the table at BAR0+8 MiB.
         // Recheck hardware ownership and configured table size before extending.
@@ -344,7 +358,92 @@ impl execlists::LogicalIo for Device {
     }
 }
 
-pub(super) fn logical(
+/// Holds the number of starts that did not get through, see `trial`.
+const NOTE: &str = "/System/etc/gpu-start";
+/// How long the system has to run before an attempt counts as a success.
+const PROVEN: u32 = 20; // seconds
+
+fn note(text: &[u8]) -> bool {
+    use crate::fs::{file::FileFlags, vfs};
+    let Ok(fd) = vfs::open(NOTE, FileFlags::CREATE_WRITE) else {
+        return false;
+    };
+    let written = vfs::write(fd, text).is_ok_and(|n| n == text.len());
+    let closed = vfs::close(fd).is_ok();
+    vfs::sync_all();
+    written && closed && vfs::read_file_to_vec(NOTE).is_ok_and(|found| found == text)
+}
+
+extern "C" fn proven() {
+    let ticks = PROVEN * crate::arch::hal::timer_frequency_hz() as u32;
+    let until = crate::arch::hal::timer_current_ticks().wrapping_add(ticks);
+    crate::task::scheduler::sleep_until(until);
+    let _ = crate::fs::vfs::delete(NOTE);
+    crate::fs::vfs::sync_all();
+    let state = super::fallback_reason().unwrap_or("running");
+    crate::serial_println!("Intel 2D acceleration after {} s: {}", PROVEN, state);
+    crate::task::scheduler::exit_current(0);
+}
+
+/// Starts the blitter of Gen8 to Gen11. Runs after the disks are mounted and
+/// before the first process, so the picture has no other user yet.
+pub(crate) fn start(params: &str) {
+    let Some(dev) = pci::devices().into_iter().find(|p| {
+        (p.bus, p.device, p.function) == (0, 2, 0)
+            && Encoding::for_id(p.device_id) == Some(Encoding::Wide)
+    }) else {
+        return;
+    };
+    let Some(fb) = framebuffer::info() else { return };
+    if fb.gop_owner != Some((0, 2, 0)) || PENDING.lock().is_none() {
+        return;
+    }
+    let refuse = |why: &'static str| {
+        *FALLBACK.lock() = Some(why);
+        crate::serial_println!("Intel {:04x} 2D acceleration: {}", dev.device_id, why);
+    };
+    if params.split_whitespace().any(|p| p == "setup" || p.starts_with("gpu=")) {
+        return refuse("not wanted at this start");
+    }
+    if crate::drivers::module::power::covers((0, 2, 0)) {
+        return refuse("another driver has the card");
+    }
+    let last = crate::fs::vfs::read_file_to_vec(NOTE).ok();
+    let Some(attempt) = trial::next(last.as_deref()) else {
+        return refuse("off after failed starts, delete /System/etc/gpu-start to try again");
+    };
+    if !note(&[b'0' + attempt, b'\n']) {
+        return refuse("the disk cannot note the attempt");
+    }
+    if let Some(blitter) = logical(&dev, fb) {
+        let taken = crate::drivers::gpu::with_gpu(|gpu| gpu.attach_blitter(blitter));
+        if taken != Some(true) {
+            refuse("no display to accelerate");
+        }
+        #[cfg(feature = "intel-boot-guest-test")]
+        crate::drivers::gpu::with_gpu(|gpu| {
+            // A visible pattern, more jobs than a failing model completes.
+            let done = (0..60).take_while(|i| gpu.accel_fill_rect(900 + i, 700, 1, 40, 0xff00_80ff)).count();
+            let copied = gpu.accel_copy_rect(900, 700, 900, 650, 60, 40);
+            let pixel = |x: u32, y: u32| unsafe {
+                ((fb.addr + u64::from(y * fb.pitch + x * 4)) as *const u32).read_volatile()
+            };
+            let right = (900..960)
+                .flat_map(|x| (650..690).chain(700..740).map(move |y| (x, y)))
+                .filter(|&(x, y)| pixel(x, y) == 0xff00_80ff)
+                .count();
+            let around = [(899, 700), (960, 700), (900, 699), (900, 740), (899, 650), (960, 689)];
+            let spilled = around.iter().filter(|&&(x, y)| pixel(x, y) == 0xff00_80ff).count();
+            crate::serial_println!(
+                "Intel test pattern: {} fills, copied {}, {} of 4800 pixels, {} outside",
+                done, copied, right, spilled
+            );
+        });
+    }
+    crate::task::scheduler::spawn(proven, 50, "gpu_proven");
+}
+
+fn logical(
     dev: &PciDevice,
     fb: &FramebufferInfo,
 ) -> Option<alloc::boxed::Box<dyn super::super::firmware::Blitter>> {

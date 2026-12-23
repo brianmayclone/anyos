@@ -33,6 +33,7 @@ from i2c_pad import CONFIG, DMA_MAP, INFO, IRQ, READ, REGION, RESET, SET_IRQS, V
 
 MIB = 1 << 20
 REGISTERS, GTT = 8 * MIB, 8 * MIB
+STOLEN = 0x70_0000_0000  # address of the memory behind the firmware's picture
 BARS = {0: REGISTERS + GTT, 2: 256 * MIB, 4: 64}
 FORCEWAKE = {0xA278: 0xD84, 0xA188: 0x130044, 0xA270: 0xD88}
 # Registers of an engine whose upper half selects the bits to change
@@ -118,6 +119,13 @@ class Registers:
         bits |= (v.get(0xC4008, 0) & v.get(0xC400C, 0) != 0) << 23
         return bits
 
+    def firmware(self, control):
+        """A picture of 1024x768 on the first screen, as after a UEFI start"""
+        self.values |= {0x70008: 3 << 30, 0x7F008: 3 << 30, 0x6001C: 1023 << 16 | 767, 0x70180: control,
+                        0x70188: 4096 // 64, 0x70190: 767 << 16 | 1023, 0x40E0: 0x00020107, 0x40E4: 0x37271707,
+                        0x2209C: 0x200, 0xCC00: 0x3B}
+        self.started[PIPES[0]], self.frames[PIPES[0]] = time.monotonic(), 0
+
     def tick(self):
         """Start of a new frame on each screen that is on"""
         v = self.values
@@ -142,6 +150,9 @@ class Registers:
         if pipe in self.started and at - pipe in (0, 0x40):
             t = (time.monotonic() - self.started[pipe]) * 60
             return int(t % 1 * 1125) if at == pipe else int(t)
+        if at & ~0xFFF in self.engines and at & 0xFFF == 0x3A0:
+            engine = self.engines[at & ~0xFFF]
+            return engine.read_index << 8 | engine.write_index
         if at == 0x44200:
             return v.get(at, 0) & 1 << 31 | self.pending()
         return v.get(at, 0)
@@ -161,7 +172,11 @@ class Registers:
         elif at & ~0xFFF in self.engines and at & 0xFFF == 0x230:
             self.engines[at & ~0xFFF].submit(value)
         elif at & ~0xFFF in self.engines and at & 0xFFF == 0x3A0:  # event ring
-            self.engines[at & ~0xFFF].write_index = value & 7
+            engine = self.engines[at & ~0xFFF]
+            if value >> 16 & 7:
+                engine.write_index = value & 7
+            if value >> 24 & 7:
+                engine.read_index = value >> 8 & 7
         elif at in (0x45400, 0x45404, 0x45408, 0x4540C):  # power wells: request, state
             v[at] = value & 0xAAAAAAAA | (value & 0xAAAAAAAA) >> 1
         elif at in (0x45008, 0x44FE8):  # display buffer
@@ -228,7 +243,8 @@ class Registers:
 
 class Graphics:
     """The PCI function"""
-    def __init__(self, ident, trace, panel):
+    def __init__(self, ident, trace, panel, firmware=None, fault=None):
+        self.firmware, self.fault, self.stolen = firmware, fault, None
         self.trace, self.panel, self.resets = trace, panel, 0
         self.registers = Registers(panel)
         self.shared = {}
@@ -253,6 +269,18 @@ class Graphics:
         c[0x40:0x4E] = struct.pack("<BBHIIH", 5, 0xD0, 0x80, 0, 0, 0)  # MSI, 64-bit address
         c[0xD0:0xD8] = struct.pack("<BBHHH", 1, 0, 3, 8, 0)  # power management
         self.config = c
+        self.power_on()
+
+    def power_on(self):
+        """The firmware's picture lies in memory that only the card knows"""
+        if self.firmware is None:
+            return
+        self.registers.firmware(self.firmware)
+        if self.stolen is None:
+            self.stolen = mmap.mmap(self.shared[2], 4 * MIB)
+            self.ram.append((STOLEN, 4 * MIB, self.stolen))
+        for page in range(768):
+            struct.pack_into("<Q", self.table, REGISTERS + 8 * page, STOLEN + 4096 * page | 1)
 
     def reset(self):
         """The power was gone. Only what the model counts for its report stays."""
@@ -269,6 +297,7 @@ class Graphics:
         self.config[0x42:0x4E] = struct.pack("<HIIH", 0x80, 0, 0, 0)
         self.config[0xD4:0xD6] = struct.pack("<H", 8)
         self.config_write(0x10, bytes(0x14))
+        self.power_on()
         self.raised = False
 
     def config_write(self, at, data):
@@ -339,7 +368,7 @@ class Graphics:
                 continue
             size, stride = v.get(pipe + 0x190, 0), v.get(pipe + 0x188, 0)
             width, height = (size & 0xFFFF) + 1, (size >> 16) + 1
-            if control >> 10 & 7:
+            if control >> 10 & 7 and self.firmware is None:  # the guest drew plain rows anyway
                 return print("picture: tiled, not read")
             stride *= 64
             start = v.get(pipe + 0x1AC, 0) & ~0xFFF
@@ -374,6 +403,8 @@ class Graphics:
         if command == REGION:
             index = struct.unpack_from("<I", body, 8)[0]
             size = {**BARS, CONFIG: 4096}.get(index, 0)
+            if index == 2 and self.firmware is not None:  # the guest draws there itself
+                return struct.pack("<IIIIQQ", 32, 7, index, 0, size, 0), self.shared[2]
             return struct.pack("<IIIIQQ", 32, 3 if size else 0, index, 0, size, 0)
         if command == IRQ:
             index = struct.unpack_from("<I", body, 8)[0]
@@ -406,6 +437,9 @@ def main():
     p.add_argument("--socket", required=True)
     p.add_argument("--picture", help="save the picture on the screen at the end")
     p.add_argument("--panel", action="store_true", help="built-in display instead of a monitor")
+    p.add_argument("--firmware", type=lambda v: int(v, 16), metavar="CONTROL", nargs="?", const=0x84000000,
+                   help="start with a picture, whose plane has this control word")
+    p.add_argument("--fault", choices=("hang", "lose"), help="the copy engine never finishes, or stops after 50 jobs")
     p.add_argument("--trace", type=argparse.FileType("w"))
     args = p.parse_args()
     if os.path.exists(args.socket):
@@ -414,7 +448,7 @@ def main():
     listener.bind(args.socket)
     listener.listen(1)
     print("ready", flush=True)
-    device = Graphics(args.id, args.trace, args.panel)
+    device = Graphics(args.id, args.trace, args.panel, args.firmware, args.fault)
     connection = listener.accept()[0]
     try:
         while True:

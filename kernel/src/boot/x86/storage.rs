@@ -105,6 +105,11 @@ pub(super) fn init_storage_and_userspace(
     // Modules set up data for every processor, so all of them run by now.
     #[cfg(not(test))]
     drivers::module::start(params);
+    // Before the desktop asks for acceleration, after modules took their cards.
+    #[cfg(not(test))]
+    if !SETUP_MODE.load(Ordering::Relaxed) {
+        drivers::gpu::intel_fb::native::start(params);
+    }
 
     if !NOGUI.load(Ordering::Relaxed) {
         crate::drivers::rsod::stage(&"System libraries");

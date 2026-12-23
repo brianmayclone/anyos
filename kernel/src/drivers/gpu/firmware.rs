@@ -15,7 +15,7 @@ use libgpu_abi::{
 
 /// Optional vendor engine operating on the fixed, live firmware surface.
 /// The GPU lock serializes submissions. Each call waits for completion.
-pub(super) trait Blitter: Send {
+pub trait Blitter: Send {
     fn ready(&self) -> bool;
     fn fill(&mut self, x: u32, y: u32, w: u32, h: u32, color: u32) -> bool;
     fn copy(&mut self, sx: u32, sy: u32, dx: u32, dy: u32, w: u32, h: u32) -> bool;
@@ -183,6 +183,14 @@ impl GpuDriver for FirmwareGpu {
 
     fn compute_info(&self) -> ComputeInfo {
         self.queue.info()
+    }
+
+    fn attach_blitter(&mut self, blitter: Box<dyn Blitter>) -> bool {
+        if self.blitter.is_some() || !blitter.ready() {
+            return false;
+        }
+        self.blitter = Some(blitter);
+        true
     }
 
     fn attach_glass(&mut self, engine: Box<dyn super::native::GlassEngine>) -> bool {

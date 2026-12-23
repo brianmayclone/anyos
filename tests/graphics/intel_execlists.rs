@@ -20,7 +20,6 @@ const FB: FramebufferInfo = FramebufferInfo {
     ..SCREEN
 };
 
-#[derive(Default)]
 struct State {
     regs: BTreeMap<u32, u32>,
     mem: Vec<u32>,
@@ -35,6 +34,7 @@ struct State {
     micros: u64,
     writes: usize,
     expected_ring: u32,
+    flushed: [u32; PAGES],
 }
 
 #[derive(Clone)]
@@ -60,7 +60,16 @@ impl Mock {
             expected_ring: 0x101000,
             mem: vec![0; PAGES * 1024],
             gtt,
-            ..State::default()
+            fifo: Vec::new(),
+            submissions: 0,
+            lost_ack: false,
+            wrong_context: false,
+            timeout: false,
+            bad_readback: false,
+            retained: false,
+            micros: 0,
+            writes: 0,
+            flushed: [0; PAGES],
         })))
     }
 }
@@ -86,6 +95,10 @@ impl Hardware for Mock {
                 let old = *m.regs.get(&reg).unwrap_or(&0);
                 let mask = v >> 16;
                 m.regs.insert(reg, (old & !mask) | (v & mask));
+            }
+            BLT_MOCS => {
+                assert_ne!(*m.regs.get(&MODE).unwrap_or(&0), 0);
+                m.regs.insert(reg, v);
             }
             MASK | HWS | INVALIDATE => {
                 m.regs.insert(reg, v);
@@ -199,6 +212,9 @@ impl LogicalIo for Mock {
     fn load(&self, page: usize, i: usize) -> u32 {
         self.0.lock().unwrap().mem[page * 1024 + i]
     }
+    fn flush(&self, page: usize) {
+        self.0.lock().unwrap().flushed[page] += 1;
+    }
 }
 
 #[test]
@@ -222,7 +238,7 @@ fn desktop_mobile_and_uhd_use_logical_rings_and_private_translations() {
         assert_eq!(io.load(ROOT, 0), 0x40006003);
         assert_eq!(io.load(PT, 257 * 2), 0);
         assert_eq!(io.load(PT, 259 * 2), 0x40002003);
-        assert_eq!(io.load(PT + 1, 0), 0x200003);
+        assert_eq!(io.load(PT + 1, 0), 0x20001b);
         assert_eq!(io.load(PT + 1, 1), 2);
         for _ in 0..16 {
             assert!(blit.copy(10, 10, 20, 20, 5, 5));
@@ -274,7 +290,7 @@ fn rejects_active_engine_foreign_mappings_bad_pixels_and_bad_power_before_accele
                 4 => m.gtt[513] = m.gtt[512],
                 5 => m.gtt[0] = 0x40000001,
                 6 => {
-                    m.regs.insert(PRIVATE_PAT, 0);
+                    m.regs.insert(PRIVATE_PAT, u32::MAX);
                 }
                 _ => m.bad_readback = true,
             }
@@ -289,7 +305,7 @@ fn rejects_active_engine_foreign_mappings_bad_pixels_and_bad_power_before_accele
                 "invalid scanout GGTT entry",
                 "duplicate scanout frames",
                 "GGTT unreadable or aliases DMA pages",
-                "incompatible private PAT",
+                "unreadable private PAT",
                 "scratch fill readback mismatch",
             ][fault]
         );
@@ -499,7 +515,7 @@ fn comet_lake_reports_refusal_stage_without_submitting_work() {
         (0x7019c, 0x400000, "no matching stable linear plane"),
         (0x7019c, 0x200004, "no matching stable linear plane"),
         (MI, 0x300, "engine busy or already configured"),
-        (PRIVATE_PAT, 0, "incompatible private PAT"),
+        (PRIVATE_PAT, u32::MAX, "unreadable private PAT"),
     ] {
         let io = Mock::new(false);
         io.0.lock().unwrap().regs.insert(reg, value);
@@ -672,8 +688,8 @@ fn comet_lake_panel_extents_stride_and_high_gop() {
             let index = 2 * (i % 512);
             u64::from(io.load(page, index)) | (u64::from(io.load(page, index + 1)) << 32)
         };
-        assert_eq!(entry(first), before[first] | 2);
-        assert_eq!(entry(end - 1), before[end - 1] | 2);
+        assert_eq!(entry(first), before[first] | 0x1a);
+        assert_eq!(entry(end - 1), before[end - 1] | 0x1a);
         assert_eq!(entry(end), 0);
         assert!(engine.fill(0, 0, width, height, 0xff012345));
         assert_eq!(io.load(RING, 1) & 0xffff, pitch);
@@ -728,5 +744,104 @@ fn gen9_secondary_scanout_rejects_overlays_and_pending_flips() {
         io.0.lock().unwrap().regs.insert(0x70180, 0);
         assert!(!engine.fill(0, 0, 1, 1, 0));
         assert_eq!(io.0.lock().unwrap().submissions, 4);
+    }
+}
+
+#[test]
+fn plane_bits_that_do_not_move_pixels_are_accepted() {
+    // Pipe gamma and CSC, RGBX order, alpha, gamma off, 180 degrees; then a
+    // scaled picture and a flip source bit next to the address.
+    for (reg, value) in [
+        (0x70180, 0xc4902032),
+        (0x70190, 719 << 16 | 1279),
+        (0x7019c, 0x200008),
+    ] {
+        let io = Mock::new(false);
+        io.0.lock().unwrap().regs.insert(reg, value);
+        if reg == 0x7019c {
+            io.0.lock().unwrap().regs.insert(0x701ac, value);
+        }
+        let mut engine = probe(&COMET, &FB, io.clone()).unwrap();
+        assert!(engine.fill(1, 1, 4, 4, 1));
+        // Whatever was accepted has to stay.
+        io.0.lock().unwrap().regs.insert(reg, value ^ 0x10);
+        assert!(!engine.ready());
+    }
+    // Other layouts of the pixels in memory never pass.
+    for (reg, value) in [
+        (0x70180, 0x84000400),
+        (0x70180, 0x84001000),
+        (0x70180, 0x84008000),
+        (0x70180, 0x84000001),
+        (0x70180, 0x84000200),
+        (0x70180, 0x82000000),
+        (0x70180, 0x04000000),
+        (0x70180, u32::MAX),
+        (0x70188, 1),
+        (0x701a4, 1),
+    ] {
+        let io = Mock::new(false);
+        io.0.lock().unwrap().regs.insert(reg, value);
+        assert!(probe(&COMET, &FB, io.clone()).is_err(), "{reg:x}={value:x}");
+        assert_eq!(io.0.lock().unwrap().submissions, 0);
+    }
+}
+
+#[test]
+fn a_second_mapping_counts_only_with_the_same_memory() {
+    for good in [true, false] {
+        let io = Mock::new(false);
+        {
+            let mut m = io.0.lock().unwrap();
+            let count = (FB.height * FB.pitch).div_ceil(PAGE) as usize;
+            for i in 0..count {
+                m.gtt[8192 + i] = m.gtt[512 + i];
+            }
+            if !good {
+                m.gtt[8192 + count - 1] += 4096;
+            }
+            m.regs.insert(0x7019c, 8192 * PAGE);
+            m.regs.insert(0x701ac, 8192 * PAGE);
+        }
+        // Two entries for one frame are refused inside the picture only.
+        assert_eq!(probe(&COMET, &FB, io.clone()).is_ok(), good);
+    }
+}
+
+#[test]
+fn pixels_bypass_caches_and_the_policy_is_restored() {
+    for (pat, high, bits) in [(7, 0, 0x18), (0x0700_0007, 0, 8), (0x0707_0707, 0x0700_0707, 0x90)] {
+        let io = Mock::new(false);
+        {
+            let mut m = io.0.lock().unwrap();
+            m.regs.insert(PRIVATE_PAT, pat);
+            m.regs.insert(PRIVATE_PAT + 4, high);
+            m.regs.insert(BLT_MOCS, 0x3b);
+        }
+        let engine = probe(&COMET, &FB, io.clone()).unwrap();
+        assert_eq!(io.load(PT + 1, 0), 0x200003 | bits);
+        assert_eq!(io.0.lock().unwrap().regs[&BLT_MOCS], MOCS_UNCACHED);
+        drop(engine);
+        assert_eq!(io.0.lock().unwrap().regs[&BLT_MOCS], 0x3b);
+    }
+    let io = Mock::new(false);
+    io.0.lock().unwrap().regs.extend([(PRIVATE_PAT, 0x0707_0707), (PRIVATE_PAT + 4, 0x0707_0707)]);
+    assert_eq!(probe(&COMET, &FB, io.clone()).err(), Some("no uncached PAT entry"));
+    assert_eq!(io.0.lock().unwrap().submissions, 0);
+}
+
+#[test]
+fn without_shared_caches_every_job_is_written_back() {
+    for (pat, coherent) in [(7, true), (0, false)] {
+        let io = Mock::new(false);
+        io.0.lock().unwrap().regs.insert(PRIVATE_PAT, pat);
+        let mut engine = probe(&COMET, &FB, io.clone()).unwrap();
+        let before = io.0.lock().unwrap().flushed;
+        assert!(before.iter().all(|&n| n > 0));
+        assert!(engine.fill(1, 1, 4, 4, 1));
+        let after = io.0.lock().unwrap().flushed;
+        for page in [RING, REGS, STATUS, SCRATCH] {
+            assert_eq!(after[page] == before[page], coherent, "page {page}");
+        }
     }
 }
