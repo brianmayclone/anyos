@@ -2,7 +2,11 @@
 """Starts an installed macOS application and follows a list of steps:
   wait SECONDS | expect REGEX | click X Y | right X Y | double X Y | move X Y | key NAME...
   type TEXT | text TEXT (without return) | shot NAME
-Coordinates are pixels of the 1024x768 screen."""
+Coordinates are pixels of the 1024x768 screen.
+
+Without --host, --command and --root the guest uses what its image contains, and
+without --app and --run nothing is started, so the steps can go the way of a user:
+open a disk image in Finder, install it, start it from the Dock."""
 import os
 from pathlib import Path
 import shlex
@@ -17,12 +21,12 @@ from qmp_mouse import pointer
 
 cli = parser()
 cli.add_argument("--base", type=Path, default=ROOT / "current")
-cli.add_argument("--host", type=Path, required=True, help="mxe-host executable")
-cli.add_argument("--command", type=Path, required=True, help="mxe command of anyOS")
+cli.add_argument("--host", type=Path, help="mxe-host executable")
+cli.add_argument("--command", type=Path, help="mxe command of anyOS")
 cli.add_argument("--anyui", type=Path, help="libanyui.so, if the image has an older one")
-cli.add_argument("--root", type=Path, required=True, help="libraries built by system/mxe/libraries.py")
+cli.add_argument("--root", type=Path, help="libraries built by system/mxe/libraries.py")
 cli.add_argument("--root-arm64", type=Path, help="the same for ARM64, then the ARM64 code of the application runs")
-cli.add_argument("--app", type=Path, required=True, help="application folder")
+cli.add_argument("--app", type=Path, help="application folder")
 cli.add_argument("--file", action="append", default=[], help="SOURCE=TARGET, one more file for the guest")
 cli.add_argument("--run", help="command line; otherwise the program of --app")
 cli.add_argument("--online", action="store_true")
@@ -33,25 +37,26 @@ args = cli.parse_args()
 base = args.base.resolve(strict=True)
 args.output = args.output.resolve()
 args.output.mkdir(parents=True)
-app = args.app.resolve(strict=True)
+app = args.app and args.app.resolve(strict=True)
 disk = args.output / "test.qcow2"
 overlay(base, disk, [
-    (args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"), (args.command.resolve(strict=True), "/System/bin/mxe"),
-    *([(args.anyui.resolve(strict=True), "/Libraries/libanyui.so")] if args.anyui else []),
+    *((p.resolve(strict=True), target) for p, target in ((args.host, "/System/mxe/bin/mxe-host"), (args.command, "/System/bin/mxe"),
+                                                         (args.anyui, "/Libraries/libanyui.so")) if p),
     *((Path(source).resolve(strict=True), target) for source, target in (f.split("=", 1) for f in args.file)),
-    (app, f"/Applications/{app.name}"),
-    *((p.resolve(), f"/System/mxe/root/{p.relative_to(args.root)}") for p in sorted(args.root.rglob("*")) if p.is_file()),
-    *((p.resolve(), f"/System/mxe/root-arm64/{p.relative_to(args.root_arm64)}") for p in sorted(args.root_arm64.rglob("*") if args.root_arm64 else []) if p.is_file())])
+    *([(app, f"/Applications/{app.name}")] if app else []),
+    *((p.resolve(), f"/System/mxe/{name}/{p.relative_to(root)}") for root, name in ((args.root, "root"), (args.root_arm64, "root-arm64")) if root
+      for p in sorted(root.rglob("*")) if p.is_file())])
 if args.kernel:
     flat = args.output / "kernel.bin"
     subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
     inject_esp_kernel(base / DISK, disk, flat)
 q = str(args.output / "q")
 with boot(args, disk, fresh=True, qmp=q, cpus=2, online=args.online, standard_user=True) as guest:
-    guest.open_terminal()
-    if args.root_arm64:
-        guest.enter("export MXE_ARCH=arm64")
-    guest.enter(args.run or f"mxe run /Applications/{app.name}/Contents/MacOS/{app.stem}")
+    if app or args.run:
+        guest.open_terminal()
+        if args.root_arm64:
+            guest.enter("export MXE_ARCH=arm64")
+        guest.enter(args.run or f"mxe run /Applications/{app.name}/Contents/MacOS/{app.stem}")
     with pointer(guest, q) as mouse:
         for line in args.steps.read_text().splitlines():
             step = shlex.split(line, comments=True)
