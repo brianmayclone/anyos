@@ -1800,7 +1800,7 @@
   "A test program ended early. The output shows why.": "Es Testprogramm het z früeh ufghört. D Uusgab zeigt werum.",
   "All tests that ran passed": "Alli usgfüerte Tests bestande",
   "Build the project or run all tests to find them.": "Projekt erstelle oder alli Tests usfüere, zum si z finde.",
-  "Choose a test to see its result": "Test uswähle, zum s Ergebnis z gseh",
+  "No test selected": "Kei Test uusgwählt",
   "Coverage   {} %": "Abdeckig   {} %",
   "Debug this test": "Dä Test debugge",
   "Examples in the documentation cannot be debugged": "Bispiil i de Dokumentation chönd nöd debuggt werde",

@@ -164,7 +164,7 @@ impl TestingPanel {
         let source = tool(&head, "file-arrow-right", tc.text_secondary, t("Go to source"));
         let debug_one = tool(&head, "bug", tc.warning, t("Debug this test"));
         let run_one = tool(&head, "player-play", tc.success, t("Run this test"));
-        let name = ui::Label::new(t("Choose a test to see its result"));
+        let name = ui::Label::new(t("No test selected"));
         name.set_dock(ui::DOCK_FILL);
         name.set_margin(12, 8, 4, 0);
         name.set_font_size(12);
@@ -525,7 +525,7 @@ impl TestingPanel {
                 let share = share.map_or(String::new(), |s| tf("{} of {} lines reached", &[&s.reached, &s.all]));
                 (String::from(path::basename(file)), share, String::new())
             }
-            _ => (String::from(t("Choose a test to see its result")), String::new(), String::new()),
+            _ => (String::from(t("No test selected")), String::new(), String::new()),
         };
         self.name.set_text(&name);
         self.result.set_text(&result);

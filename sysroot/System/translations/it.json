@@ -1800,7 +1800,7 @@
   "A test program ended early. The output shows why.": "Un programma di test è terminato in anticipo. L'output ne mostra il motivo.",
   "All tests that ran passed": "Tutti i test eseguiti sono riusciti",
   "Build the project or run all tests to find them.": "Compila il progetto o esegui tutti i test per trovarli.",
-  "Choose a test to see its result": "Scegli un test per vederne il risultato",
+  "No test selected": "Nessun test selezionato",
   "Coverage   {} %": "Copertura   {} %",
   "Debug this test": "Esegui il debug di questo test",
   "Examples in the documentation cannot be debugged": "Non è possibile eseguire il debug degli esempi nella documentazione",

@@ -3807,7 +3807,7 @@
   "A test program ended early. The output shows why.": "Ein Testprogramm brach vorzeitig ab. Die Ausgabe zeigt den Grund.",
   "All tests that ran passed": "Alle ausgeführten Tests bestanden",
   "Build the project or run all tests to find them.": "Projekt erstellen oder alle Tests ausführen, um sie zu finden.",
-  "Choose a test to see its result": "Test wählen, um das Ergebnis zu sehen",
+  "No test selected": "Kein Test ausgewählt",
   "Coverage   {} %": "Abdeckung   {} %",
   "Debug this test": "Diesen Test debuggen",
   "Examples in the documentation cannot be debugged": "Beispiele in der Dokumentation lassen sich nicht debuggen",
