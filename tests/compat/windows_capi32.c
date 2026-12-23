@@ -73,7 +73,10 @@ typedef U HANDLE;
 typedef U DWORD;
 #define IMPORT API
 #include "windows_session_key.h"
+#include "windows_crypto_provider.h"
 void mainCRTStartup(void) {
+    int crypto = test_crypto_provider();
+    if (crypto) ExitProcess(20 + crypto);
     if (!test_session_keys()) ExitProcess(17);
     check_descriptor();
     check_acl();

@@ -26,7 +26,7 @@ pub fn inflater(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
 
 pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     // Compile the existing BearSSL verification primitives for the PE's
-    // own ABI. No host library, TLS transport or private-key operation.
+    // own ABI. No host library and no TLS transport.
     let bear = "../../third_party/bearssl";
     println!("cargo:rerun-if-changed={bear}/inc");
     println!("cargo:rerun-if-changed={bear}/src");
@@ -38,6 +38,10 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
     let mut verification = Vec::new();
     for unit in [
         "symcipher/aes_ct", "symcipher/aes_ct_dec", "symcipher/aes_ct_cbcdec",
+        "symcipher/aes_ct_enc", "symcipher/aes_ct_cbcenc", "symcipher/des_ct", "symcipher/des_support",
+        "symcipher/des_ct_cbcenc", "symcipher/des_ct_cbcdec", "rsa/rsa_i31_priv", "rsa/rsa_i31_keygen",
+        "rsa/rsa_i31_keygen_inner", "rsa/rsa_i31_privexp", "rsa/rsa_i31_oaep_encrypt", "rsa/rsa_i31_oaep_decrypt",
+        "rsa/rsa_oaep_pad", "rsa/rsa_oaep_unpad", "hash/mgf1", "int/i31_mulacc",
         "hash/md5", "hash/sha1", "codec/dec32le", "codec/enc32le",
         "hash/sha2small", "codec/ccopy", "codec/dec32be", "codec/enc32be",
         "rsa/rsa_i31_pkcs1_vrfy", "rsa/rsa_i31_pub", "rsa/rsa_pkcs1_sig_unpad",
@@ -52,9 +56,8 @@ pub fn verification(dir: &Path, target: &str, suffix: &str) -> Vec<String> {
         "ec/ec_secp521r1", "int/i31_reduce", "int/i31_decred", "int/i31_iszero",
         "int/i31_rshift", "int/i31_modpow", "int/i31_moddiv",
     ] {
-        if suffix != "64" && unit.starts_with("symcipher/") { continue; }
-        // PE32+ already links SHA-1 for its TLS client.
-        if suffix == "64" && unit == "hash/sha1" { continue; }
+        // PE32+ already links SHA-1 and DES for its TLS client.
+        if suffix == "64" && (unit == "hash/sha1" || unit.starts_with("symcipher/des_")) { continue; }
         let name = format!("bear_{}{suffix}.obj", unit.replace('/', "_"));
         let status = Command::new(env::var_os("CLANG").unwrap_or_else(|| "clang".into()))
             .args([

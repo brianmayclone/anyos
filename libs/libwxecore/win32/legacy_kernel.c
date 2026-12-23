@@ -292,16 +292,6 @@ NO_BUFFER(waveOutUnprepareHeader)
 NO_BUFFER(waveOutWrite)
 u32 WIN(waveOutSetVolume, 8) waveOutSetVolume(u32 h, u32 volume) { return (void)h, (void)volume, 5; }
 
-// The provider holds no persistent user keys, and has no cipher context.
-int WIN(CryptGetUserKey, 12) CryptGetUserKey(u32 provider, u32 spec, u32 *out) {
-    (void)provider; (void)spec;
-    if (out) *out = 0;
-    return fail(0x8009000d); // NTE_NO_KEY
-}
-int WIN(CryptDecrypt, 24) CryptDecrypt(u32 key, u32 hash, int final, u32 flags, void *data, u32 *bytes) {
-    (void)key; (void)hash; (void)final; (void)flags; (void)data; (void)bytes;
-    return fail(0x80090003); // NTE_BAD_KEY
-}
 int WIN(ImpersonateSelf, 4) ImpersonateSelf(u32 level) { return (void)level, fail(120); }
 int WIN(AccessCheck, 32) AccessCheck(void *descriptor, u32 token, u32 access, void *map, void *set, u32 *bytes,
                                      u32 *granted, int *status) {
