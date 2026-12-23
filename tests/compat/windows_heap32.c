@@ -29,6 +29,28 @@ API __declspec(noreturn) void ExitProcess(U);
 API U LoadLibraryA(const char *);
 API void *GetProcAddress(U, const char *);
 
+// A heap for code must really run what it holds, also after it moved.
+static void check_code_heap(void) {
+    static const unsigned char code[] = {0xb8, 42, 0, 0, 0, 0xc3}; // mov eax, 42; ret
+    U heap = HeapCreate(0x40000, 0, 0);
+    unsigned char *p = heap ? HeapAlloc(heap, 8, 64) : 0, *q;
+    if (!heap) ExitProcess(57);
+    if (!p) ExitProcess(GetLastError() + 1000);
+    if (p[0] || p[63]) ExitProcess(58);
+    if (((U)p & 7) || HeapSize(heap, 0, p) != 64) ExitProcess(50);
+    for (U i = 0; i < sizeof code; ++i) p[i] = code[i];
+    if (((int(__cdecl *)(void))p)() != 42) ExitProcess(51);
+    p = HeapReAlloc(heap, 8, p, 100000);
+    if (!p || p[99999] || ((int(__cdecl *)(void))p)() != 42) ExitProcess(52);
+    if (!HeapFree(heap, 0, p) || HeapFree(heap, 0, p)) ExitProcess(53);
+    // Freed neighbours merge and serve a larger request at the same place.
+    p = HeapAlloc(heap, 0, 1000);
+    q = HeapAlloc(heap, 0, 1000);
+    if (!p || !q || p == q || !HeapFree(heap, 0, p) || !HeapFree(heap, 0, q)) ExitProcess(54);
+    if (HeapAlloc(heap, 0, 1900) != p || !HeapDestroy(heap)) ExitProcess(55);
+    if (HeapCreate(4, 0, 0) || GetLastError() != 50) ExitProcess(56);
+}
+
 static void check_operators(void) {
     U crt = LoadLibraryA("msvcrt.dll");
     for (U array = 0; array <= 1; ++array) {
@@ -45,6 +67,7 @@ static void check_operators(void) {
 
 void mainCRTStartup(void) {
     check_operators();
+    check_code_heap();
     U heap = GetProcessHeap(), mode = 2;
     if (!heap || !HeapSetInformation(heap, 0, &mode, sizeof mode))
         ExitProcess(1);

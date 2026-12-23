@@ -223,9 +223,12 @@ CRT int _seh_filter_exe(u32 code, void *info) {
 // RtlUnwind receives four DWORD arguments in the same stack slots as
 // RaiseException. Unlink each visited registration after its handler has
 // run. A target frame stays installed for the language-specific catch.
+// i386 always returns to the caller. The target address, which other
+// architectures jump to, is only a hint here, and some callers pass an
+// address that must never run.
 void dispatch_unwind(Saved *s) {
     Frame *target = PTR(s->code);
-    u32 ip = s->options, value = U(s->args);
+    u32 value = U(s->args);
     Record local = {0xc0000027, 0, 0, s->ret, 0, {0}};
     Record *record = s->count ? PTR(s->count) : &local;
     Context c = capture(s);
@@ -264,8 +267,6 @@ void dispatch_unwind(Saved *s) {
         ExitProcess(0xc0000029);
     }
     s->eax = value;
-    if (ip)
-        s->ret = ip;
 }
 
 // MSVC x86 SEH3. The registration starts at EBP-16. The word immediately

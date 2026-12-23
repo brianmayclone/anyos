@@ -1007,7 +1007,7 @@ static int unwind_test(void) {
     reg[1] = cleanup_frame;
     reg[3] = handle_raise;
     __asm__ volatile("movl %0,%%fs:0" ::"r"(reg) : "memory");
-    u32 value = RtlUnwind(&reg[2], 0, 0, 42);
+    u32 value = RtlUnwind(&reg[2], (void *)1, 0, 42);
     __asm__ volatile("movl %%fs:0,%0" : "=r"(top)::"memory");
     __asm__ volatile("movl %0,%%fs:0" ::"r"(reg[2]) : "memory");
     return top == &reg[2] && value == 42 && dispatch_count == 2;

@@ -2158,9 +2158,11 @@ int WIN(PeekMessageW, 20) PeekMessageW(WinMessage *out, uintptr_t h, u32 low, u3
 }
 #ifdef _M_X64
 DISPATCH_IMPORT int WxeShowWindow(uintptr_t, int);
+int wxe_startup_show(u32 style, int mode);
 int WIN(ShowWindow, 8) ShowWindow(uintptr_t h, int mode) {
     int done;
     if (by_owner(h, SHOW_WINDOW, (uintptr_t)(unsigned)mode, NULL, &done)) return done;
+    if (mode == 1 || mode == 5 || mode == 10) mode = wxe_startup_show((u32)GetWindowLongPtrW(h, -16), mode);
     mdi_show(h, mode);
     // A borderless top-level popup covers its whole monitor when maximized.
     // Reuse SetWindowPos so the kernel validates the monitor and surface size.

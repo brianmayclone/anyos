@@ -60,21 +60,7 @@ EXPORT int FindStringOrdinal(u32 mode, const u16 *s, int n, const u16 *v, int m,
     return search(0, mode, ignore != 0, s, units(s, n), v, units(v, m), 1);
 }
 
-typedef struct {
-    u32 size, version, defined, effective;
-    uint8_t custom[16];
-} NlsVersion;
-EXPORT int GetNLSVersionEx(u32 function, const u16 *locale, NlsVersion *out) {
-    if (function != 1 || !out || (out->size != 12 && out->size != 32)) return fail(87, 0);
-    u32 id = locale && *locale ? LocaleNameToLCID(locale, 0x08000000) : 0x7f;
-    if (!id) return fail(87, 0);
-    out->version = out->defined = 1;
-    if (out->size == 32) {
-        out->effective = id;
-        for (int i = 0; i < 16; ++i) out->custom[i] = 0;
-    }
-    return 1;
-}
+typedef struct NlsVersion NlsVersion;
 // Every assigned character has at least one type.
 EXPORT int IsNLSDefinedString(u32 function, u32 flags, NlsVersion *version, const u16 *s, int n) {
     if (function != 1 || flags || !version || !s || n < -1) return fail(87, 0);
@@ -87,27 +73,6 @@ EXPORT int IsNLSDefinedString(u32 function, u32 flags, NlsVersion *version, cons
         u16 type;
         if ((s[i] >= 0xd800 && s[i] < 0xe000) || !GetStringTypeW(1, s + i, 1, &type) || !type) return fail(0, 0);
     }
-    return 1;
-}
-
-typedef int (*TimeFormat)(const u16 *, intptr_t);
-EXPORT int EnumTimeFormatsEx(TimeFormat each, const u16 *locale, u32 flags, intptr_t param) {
-    u16 format[80];
-    if (!each) return fail(87, 0);
-    if (flags & ~0x80000002u) return fail(1004, 0);
-    if (!GetLocaleInfoEx(locale, flags & 2 ? 0x79 : 0x1003, format, 80)) return 0;
-    each(format, param);
-    return 1;
-}
-typedef int (*CalendarInfo)(const u16 *, u32, const u16 *, intptr_t);
-EXPORT int EnumCalendarInfoExEx(CalendarInfo each, const u16 *locale, u32 calendar, const u16 *reserved, u32 type,
-                                intptr_t param) {
-    u16 text[256];
-    if (!each || reserved) return fail(87, 0);
-    if (calendar == UINT32_MAX) calendar = 1; // only the Gregorian calendar exists
-    if (type & 0x20000000) return fail(1004, 0);
-    if (!GetCalendarInfoEx(locale, calendar, 0, type, text, 256, 0)) return 0;
-    each(text, calendar, 0, param);
     return 1;
 }
 
@@ -131,14 +96,6 @@ EXPORT int GetThreadIOPendingFlag(uintptr_t thread, int *pending) {
 EXPORT int CancelSynchronousIo(uintptr_t thread) {
     return GetThreadId(thread) ? fail(1168, 0) : 0; // ERROR_NOT_FOUND
 }
-EXPORT u32 SetThreadIdealProcessor(uintptr_t thread, u32 number) {
-    struct { u16 group; uint8_t number, reserved; } next = {0, (uint8_t)number, 0}, old;
-    // 64 only asks for the current one.
-    int done = number == 64 ? GetThreadIdealProcessorEx(thread, &old)
-             : number < 64 ? SetThreadIdealProcessorEx(thread, &next, &old) : fail(87, 0);
-    return done ? old.number : UINT32_MAX;
-}
-
 EXPORT u32 VerLanguageNameW(u32 language, u16 *out, u32 room) {
     u16 text[80] = L"Language Neutral";
     language &= 0xffff;

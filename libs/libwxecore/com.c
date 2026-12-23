@@ -296,7 +296,6 @@ static uint32_t caller(uint32_t *apt, uint32_t *owner) {
     return hr;
 }
 
-#ifdef _WIN64
 // The current context is shared by the process MTA, and per-thread for
 // STAs. The apartment owns one reference until final uninitialization.
 // A detached context must not call into a later STA reusing the thread.
@@ -308,15 +307,15 @@ typedef struct ComContext {
 static ComContext *contexts;
 static const Guid context_callback_id = {{0xda, 1, [8] = 0xc0, [15] = 0x46}};
 static const Guid context_unknown_id = {{[8] = 0xc0, [15] = 0x46}};
-static uint32_t context_add(ComContext *ctx) {
+static uint32_t API context_add(ComContext *ctx) {
     return __atomic_add_fetch(&ctx->refs, 1, __ATOMIC_RELAXED);
 }
-static uint32_t context_release(ComContext *ctx) {
+static uint32_t API context_release(ComContext *ctx) {
     uint32_t refs = __atomic_sub_fetch(&ctx->refs, 1, __ATOMIC_ACQ_REL);
     if (!refs) free(ctx);
     return refs;
 }
-static uint32_t context_query(ComContext *ctx, const Guid *iid, void **out) {
+static uint32_t API context_query(ComContext *ctx, const Guid *iid, void **out) {
     if (!out) return BAD_PTR;
     *out = NULL;
     if (!iid) return INVALID_ARG;
@@ -326,7 +325,7 @@ static uint32_t context_query(ComContext *ctx, const Guid *iid, void **out) {
     *out = ctx;
     return 0;
 }
-static uint32_t context_invoke(ComContext *ctx, uint32_t (*invoke)(void *), void *data,
+static uint32_t API context_invoke(ComContext *ctx, uint32_t (API *invoke)(void *), void *data,
                                const Guid *iid, int method, void *target) {
     (void)target;
     if (!invoke || !data || !iid || method < 3 || equal_id(iid, &context_unknown_id))
@@ -374,7 +373,6 @@ uint32_t WIN(CoGetObjectContext, 8) CoGetObjectContext(const Guid *iid, void **o
     if (fresh) free(fresh);
     return hr;
 }
-#endif
 
 static Object *detach(Registration *r);
 #ifdef _M_IX86
@@ -514,9 +512,8 @@ static void marshal_leave(unsigned apartment);
 static void rot_leave(uint32_t apt);
 void wxe_com_leave(int mta) {
     uint32_t apt = mta ? 0 : GetCurrentThreadId();
-#ifdef _WIN64
     context_leave(apt);
-#else
+#ifdef _M_IX86
     marshal_leave(apt);
 #endif
     rot_leave(apt);

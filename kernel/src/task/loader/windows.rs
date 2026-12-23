@@ -172,7 +172,7 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, 0, None, false, None)
+    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, 0, None, false, None, None)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -189,6 +189,8 @@ pub(crate) fn load_and_run_with_args_x86_64(
     handle: Option<&mut u64>,
     suspended: bool,
     limits: Option<crate::task::restriction::Limits>,
+    // How the creator wants the first window to appear.
+    show: Option<u8>,
 ) -> Result<u32, &'static str> {
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(path) {
         if !crate::fs::permissions::check_permission(
@@ -384,6 +386,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
         crate::memory::vma::reservation::inherit_limit(parent, pd_phys);
     }
     crate::syscall::windows::bind_process_identity(pd_phys.as_u64(), tid, uid, info.console, boost);
+    crate::syscall::windows::set_startup_show(pd_phys.as_u64(), show);
     // The child may end at once. Only a handle from before its start is certain.
     if let Some(handle) = handle {
         *handle = crate::syscall::windows::open_child(pd_phys.as_u64());

@@ -20,6 +20,7 @@ pub(super) const MAP_AT: u32 = 0x0315;
 pub(super) const UNMAP: u32 = 0x026f;
 const GRANULARITY: u64 = 65536;
 const SEC_FILE: u32 = 0x0080_0000;
+const SEC_IMAGE: u32 = 0x0100_0000;
 const PAGE_WRITECOPY: u32 = 8;
 const FILE_MAP_COPY: u32 = 1;
 const FILE_MAP_READ: u32 = 4;
@@ -37,6 +38,11 @@ impl ViewMode {
         // requires map-read rights and cannot grant writes to the section.
         if requested == FILE_MAP_COPY {
             return (attributes == SEC_FILE && access & FILE_MAP_READ != 0).then_some(Self::Copy);
+        }
+        // The pages of an image take their protection from the file, so its
+        // caller need not ask for any. Such views are only for reading here.
+        if requested == 0 && attributes & SEC_IMAGE != 0 {
+            return Some(Self::Read);
         }
         match requested & 6 {
             4 if access & 4 != 0 => Some(Self::Read),
@@ -128,7 +134,6 @@ pub(super) fn open(regs: &SyscallRegs, nr: u32) -> Result<u64, u32> {
 fn create(regs: &SyscallRegs, wide: bool) -> Result<u64, u32> {
     const SEC_RESERVE: u32 = 0x0400_0000;
     const SEC_COMMIT: u32 = 0x0800_0000;
-    const SEC_IMAGE: u32 = 0x0100_0000;
     const SEC_IMAGE_NO_EXECUTE: u32 = 0x1100_0000;
     let flags = regs.r8 as u32;
     let image = matches!(flags & !2, SEC_IMAGE | SEC_IMAGE_NO_EXECUTE) && flags & 2 != 0;
@@ -335,7 +340,7 @@ pub(super) fn query_fixed(pd: u64, page: u64) -> Option<(u64, u64, u32, u32, u32
     let protection = v.mode.protection();
     // SEC_IMAGE_NO_EXECUTE also contains SEC_IMAGE. VirtualQuery
     // reports both as MEM_IMAGE, independent of page protections.
-    let kind = if v.section.attributes & 0x0100_0000 != 0 { 0x0100_0000 } else { 0x40000 };
+    let kind = if v.section.attributes & SEC_IMAGE != 0 { SEC_IMAGE } else { 0x40000 };
     Some((v.base, v.base + v.size, protection, protection, kind))
 }
 
@@ -602,6 +607,16 @@ mod tests {
             }
         }
         assert_eq!(ViewMode::Copy.protection(), PAGE_WRITECOPY);
+    }
+
+    #[test]
+    fn only_an_image_can_be_mapped_without_rights() {
+        for kind in [SEC_IMAGE, 0x1100_0000] {
+            assert_eq!(ViewMode::select(0, 0xf001f, kind, false), Some(ViewMode::Read));
+        }
+        for kind in [SEC_FILE, 0x0400_0000, 0x0800_0000] {
+            assert_eq!(ViewMode::select(0, 0xf001f, kind, true), None);
+        }
     }
 
     #[test]

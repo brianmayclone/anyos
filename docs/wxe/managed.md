@@ -75,6 +75,12 @@ what Windows itself brings along: `mscoree.dll` for both widths and the
 registration of its classes. A program for .NET Framework then starts in the
 installed runtime. Without one, the Mono host above is used.
 
-The 64-bit C# compiler starts and reports errors in the source. It does not
-write a program yet, because it cannot start `cvtres.exe`. Programs, 32-bit
-processes, WPF and Windows Forms have not been checked with this runtime.
+The 64-bit C# compiler of that runtime writes programs, including the
+resources that it hands to `cvtres.exe`. A 32-bit console program made with it
+runs completely: P/Invoke, exceptions, tasks, regular expressions, files and
+garbage collection. The same program does not start as a 64-bit process yet.
+WPF, Windows Forms and native images made by `ngen` have not been checked with
+this runtime.
+
+A runtime maps its assemblies with `SEC_IMAGE`. Such views are read-only here
+and cannot run native code.

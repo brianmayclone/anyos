@@ -69,6 +69,11 @@ void mainCRTStartup(void) {
     if (!m || SetFilePointer(h,0,0,1) != sizeof image) ExitProcess(3);
     if (MapViewOfFile(m,2,0,0,0) || GetLastError() != 5 || MapViewOfFile(m,0x24,0,0,0))
         ExitProcess(4);
+    // An image needs no access right, a plain file does.
+    const U *bare = MapViewOfFile(m,0,0,0,0);
+    if (!bare || bare[0] != 0x5a4d || bare[1024] != 0x1234abcd || !UnmapViewOfFile(bare)) ExitProcess(12);
+    H plain = CreateFileMappingW(h,0,2,0,0,0);
+    if (!plain || MapViewOfFile(plain,0,0,0,0) || !CloseHandle(plain)) ExitProcess(13);
     const U *view = MapViewOfFile(m,4,0,0,0);
     if (!view || !CloseHandle(m)) ExitProcess(5);
     image[0x19c/4] = 1024;

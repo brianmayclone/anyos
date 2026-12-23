@@ -7,12 +7,8 @@ static u32 fail(u32 error) {
     return 0;
 }
 
-// No kernel service suspends a running thread or changes its registers.
-u32 WIN(SuspendThread, 4) SuspendThread(u32 thread) {
-    (void)thread;
-    fail(NOT_IMPLEMENTED);
-    return UINT32_MAX;
-}
+u32 WIN(SuspendThread, 4) SuspendThread(u32 thread) { return wxe_call(0x318, thread, 0, 0, 0); }
+// No kernel service reads or changes the registers of another thread.
 int WIN(GetThreadContext, 8) GetThreadContext(u32 thread, void *context) {
     (void)thread;
     (void)context;
@@ -31,9 +27,26 @@ int WIN(TerminateThread, 8) TerminateThread(u32 thread, u32 code) {
 int WIN(IsThreadAFiber, 0) IsThreadAFiber(void) { return 0; }
 u32 __stdcall GetCurrentThreadId(void);
 u32 WIN(GetThreadId, 4) GetThreadId(u32 thread) {
-    if (thread == UINT32_MAX - 1) return GetCurrentThreadId();
-    return fail(NOT_IMPLEMENTED);
+    return thread == UINT32_MAX - 1 ? GetCurrentThreadId() : wxe_call(0x311, thread, 0, 0, 0);
 }
+u32 WIN(GetProcessIdOfThread, 4) GetProcessIdOfThread(u32 thread) { return wxe_call(0x311, thread, 1, 0, 0); }
+
+// As on i386 Windows the frame of the caller is left out: the stored position
+// is the return address of the function that calls this one.
+__asm__(".text\n.globl _RtlCaptureContext@4\n_RtlCaptureContext@4:\n"
+        "pushl %eax\n movl 8(%esp), %eax\n"
+        "movl %ebx, 0xa4(%eax)\n movl %ecx, 0xac(%eax)\n movl %edx, 0xa8(%eax)\n"
+        "movl %esi, 0xa0(%eax)\n movl %edi, 0x9c(%eax)\n"
+        "popl %ecx\n movl %ecx, 0xb0(%eax)\n"
+        "pushfl\n popl 0xc0(%eax)\n"
+        "movl %cs, %ecx\n movl %ecx, 0xbc(%eax)\n movl %ds, %ecx\n movl %ecx, 0x98(%eax)\n movl %es, %ecx\n movl %ecx, 0x94(%eax)\n"
+        "movl %fs, %ecx\n movl %ecx, 0x90(%eax)\n movl %gs, %ecx\n movl %ecx, 0x8c(%eax)\n movl %ss, %ecx\n movl %ecx, 0xc8(%eax)\n"
+        "movl 4(%ebp), %ecx\n movl %ecx, 0xb8(%eax)\n"
+        "movl (%ebp), %ecx\n movl %ecx, 0xb4(%eax)\n"
+        "leal 8(%ebp), %ecx\n movl %ecx, 0xc4(%eax)\n"
+        "movl $0x10007, (%eax)\n" // CONTEXT_FULL
+        "movl 0xac(%eax), %ecx\n retl $4\n");
+#pragma comment(linker, "/export:RtlCaptureContext=_RtlCaptureContext@4")
 
 u32 WIN(GetConsoleWindow, 0) GetConsoleWindow(void) { return 0; }
 int WIN(SetConsoleCtrlHandler, 8) SetConsoleCtrlHandler(void *handler, int add) {

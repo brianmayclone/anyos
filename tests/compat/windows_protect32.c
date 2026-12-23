@@ -46,5 +46,20 @@ void mainCRTStartup(void) {
         GetLastError() != 6 || FlushInstructionCache(self, (void *)0xfffffff0u, 32) ||
         GetLastError() != 87 || VirtualQuery(page, info, sizeof info) != 28 || info[5] != 4)
         ExitProcess(6);
+    // A compiler writes code into private pages and then runs it.
+    unsigned char *code = VirtualAlloc(0, 8192, 0x1000, 0x40); // a commit also reserves
+    if (!code || IsBadCodePtr(code) || VirtualQuery(code, info, sizeof info) != 28 || info[5] != 0x40)
+        ExitProcess(9);
+    static const unsigned char text[] = {0xb8, 42, 0, 0, 0, 0xc3}; // mov eax, 42; ret
+    for (U i = 0; i < sizeof text; ++i) code[i] = text[i];
+    if (((int(__cdecl *)(void))code)() != 42)
+        ExitProcess(10);
+    if (!VirtualProtect(code, 1, 0x20, &old) || old != 0x40 || !IsBadWritePtr(code, 1) ||
+        IsBadWritePtr(code + 4096, 1) || ((int(__cdecl *)(void))code)() != 42)
+        ExitProcess(11);
+    if (!VirtualProtect(code, 8192, 4, &old) || old != 0x20 || !IsBadCodePtr(code) || code[1] != 42)
+        ExitProcess(12);
+    if (!VirtualFree(code, 0, 0x8000) || VirtualProtect(code, 1, 4, &old) || GetLastError() != 487)
+        ExitProcess(13);
     ExitProcess(0);
 }

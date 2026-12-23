@@ -74,6 +74,20 @@ u32 WIN(StrRetToBufW, 16) StrRetToBufW(StrRet *value, const u16 *item, u16 *out,
 }
 
 extern u16 wxe_uppercase(u16);
+u16 *WIN(StrChrW, 8) StrChrW(const u16 *s, u16 c) {
+    for (; s && *s; ++s)
+        if (*s == c) return (u16 *)s;
+    return NULL;
+}
+u16 *WIN(StrStrW, 8) StrStrW(const u16 *s, const u16 *part) {
+    if (!part || !*part) return NULL;
+    for (; s && *s; ++s) {
+        u32 n = 0;
+        while (part[n] && s[n] == part[n]) ++n;
+        if (!part[n]) return (u16 *)s;
+    }
+    return NULL;
+}
 u16 *WIN(StrStrIW, 8) StrStrIW(const u16 *s, const u16 *part) {
     if (!s || !part || !*part) return NULL;
     for (; *s; ++s) {

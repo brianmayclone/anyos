@@ -338,7 +338,10 @@ int WIN(SetDlgItemTextA, 12) SetDlgItemTextA(u32 hwnd, int id, const char *s) {
 }
 int WIN(EnableWindow, 8) EnableWindow(u32 hwnd, int value) { return wxe_call(0x147, hwnd, value, 0, 0); }
 int WIN(IsWindowEnabled, 4) IsWindowEnabled(u32 hwnd) { return wxe_call(0x148, hwnd, 0, 0, 0); }
-int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) { return wxe_call(0x117, hwnd, show, 0, 0); }
+int wxe_startup_show(u32 style, int mode);
+int WIN(ShowWindow, 8) ShowWindow(u32 hwnd, int show) {
+    return wxe_call(0x117, hwnd, wxe_startup_show(GetWindowLongW(hwnd, -16), show), 0, 0);
+}
 u32 WIN(GetFocus, 0) GetFocus(void) { return wxe_call(0x156, 0, 0, 0, 0); }
 u32 WIN(SetFocus, 4) SetFocus(u32 hwnd) {
     u32 old = wxe_call(0x126, hwnd, 0, 0, 0);

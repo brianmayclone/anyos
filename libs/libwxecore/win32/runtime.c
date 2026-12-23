@@ -363,6 +363,11 @@ static void startup_info(u32 *out) {
         out[i] = 0;
     out[0] = 68;
     out[11] = 0x100;
+    u32 show = wxe_call(0x220, 0, 0, 0, 0);
+    if (show) {
+        out[11] |= 1;
+        out[12] = show & 255;
+    }
     for (int i = 0; i < 3; i++)
         out[14 + i] = GetStdHandle(-10 - i);
 }
@@ -708,12 +713,12 @@ int WIN(VirtualProtect, 16) VirtualProtect(void *address, u32 size, u32 protecti
         SetLastError(87);
         return 0;
     }
-    // WXE currently enforces protection changes only on registered images.
-    // Reject unsupported mappings instead of reporting a simulated success.
+    // WXE enforces protection changes on images and on private memory.
+    // Reject other mappings instead of reporting a simulated success.
     u32 region[12];
     // VirtualQuery succeeds for MEM_FREE and MEM_RESERVE too.
     if (!wxe_call(0x228, U(address), U(region), sizeof region, 0) ||
-        region[8] != 0x1000 || region[10] != 0x1000000) {
+        region[8] != 0x1000 || (region[10] != 0x1000000 && region[10] != 0x20000)) {
         SetLastError(487);
         return 0;
     }
@@ -2296,3 +2301,4 @@ CRT __declspec(noreturn) void terminate(void) { abort(); }
 
 #include "advpack.h"
 #include "shlwapi_urls.h"
+#include "url_parts.h"

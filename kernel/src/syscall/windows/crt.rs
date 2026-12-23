@@ -298,19 +298,29 @@ pub(super) fn wxe_get_console_screen_info(handle: u64, info_ptr: u64) -> u64 {
     1
 }
 
-/// GetStartupInfoW: zero the STARTUPINFOW and set its cb field.
+/// GetStartupInfoW: size and requested window state, everything else is zero.
+/// Returns that state plus 0x100, or 0 without one. A NULL pointer only asks.
 pub(super) fn wxe_get_startup_info_w(ptr: u64) -> u64 {
     const STARTUPINFOW_SIZE: u64 = 104;
-    if ptr == 0
-        || !crate::syscall::handlers::helpers::is_user_range_accessible(ptr, STARTUPINFOW_SIZE)
+    let show = current_process_pd()
+        .and_then(|pd| WXE_PROCESSES.lock().iter().find(|p| p.pd == pd)?.startup_show);
+    let state = show.map_or(0, |show| 0x100 | show as u64);
+    if ptr == 0 {
+        return state;
+    }
+    if !crate::syscall::handlers::helpers::is_user_range_accessible(ptr, STARTUPINFOW_SIZE)
     {
         return 0;
     }
     unsafe {
         core::ptr::write_bytes(ptr as *mut u8, 0, STARTUPINFOW_SIZE as usize);
         write_u32_raw(ptr, 0, STARTUPINFOW_SIZE as u32); // cb
+        if let Some(show) = show {
+            write_u32_raw(ptr, 60, 1); // dwFlags: STARTF_USESHOWWINDOW
+            write_u32_raw(ptr, 64, show as u32); // wShowWindow
+        }
     }
-    0
+    state
 }
 
 // Reserved PE32 TEB word shared with msi_schedule.h. This is only an

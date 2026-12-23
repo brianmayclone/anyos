@@ -234,6 +234,8 @@ struct WxeProcessModule {
 
 struct WxeProcessState {
     execution_temp: crate::task::loader::windows_temp::ExecutionTemp,
+    /// wShowWindow of the STARTUPINFO, if the creator set it.
+    startup_show: Option<u8>,
     // Import indices belong to one process and reset on process creation.
     stub_counts: Vec<core::sync::atomic::AtomicU32>,
     nt_build: u32,
@@ -326,6 +328,7 @@ pub fn register_process(init: WxeProcessInit) {
     let previous = table.iter().position(|proc| proc.pd == init.pd).map(|i| table.swap_remove(i));
     table.push(WxeProcessState {
         execution_temp,
+        startup_show: None,
         stub_counts,
         nt_build: init.nt_build,
         local_d3d11: init.local_d3d11,
@@ -1460,13 +1463,12 @@ fn nt_allocate_virtual_memory(
     };
     let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return STATUS_INVALID_HANDLE };
     let narrow = crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
-    if narrow && (base > u32::MAX as u64 || size > (1u64 << 32) - base ||
-        !matches!(protect, 1 | 2 | 4)) {
+    if narrow && (base > u32::MAX as u64 || size > (1u64 << 32) - base) {
         return STATUS_INVALID_PARAMETER;
     }
-    // A null address leaves placement to the OS. A Win64 commit without
-    // an address therefore creates a fresh reservation, never a recommit.
-    let kind = if !narrow && base == 0 && kind == 0x1000 { 0x3000 } else { kind };
+    // A null address leaves placement to the OS. A commit without an
+    // address therefore creates a fresh reservation, never a recommit.
+    let kind = if base == 0 && kind == 0x1000 { 0x3000 } else { kind };
     if kind == 0x80000 { // MEM_RESET is mutually exclusive with allocation flags.
         if !matches!(protect, 1 | 2 | 4 | 8 | 0x10 | 0x20 | 0x40 | 0x80) {
             return STATUS_INVALID_PARAMETER;
@@ -1478,15 +1480,12 @@ fn nt_allocate_virtual_memory(
             STATUS_SUCCESS
         } else { STATUS_ACCESS_VIOLATION };
     }
-    // Win64 runtimes can seal initialized private pages by re-committing
-    // them as PAGE_READONLY. The reservation layer updates both resident
-    // page permissions and the policy used on subsequent demand faults.
-    let supported = if narrow {
-        protect == 4 || (kind == 0x2000 || kind == 0x3000) && protect == 1 || kind == 0x2000 && protect == 2
-    } else {
-        // PAGE_WRITECOPY belongs to mapped views, not to private memory.
-        matches!(protect, 1 | 2 | 4 | 0x10 | 0x20 | 0x40)
-    };
+    // Runtimes seal initialized private pages by re-committing them as
+    // PAGE_READONLY, and compilers of both widths need pages for code. The
+    // reservation layer updates both resident page permissions and the policy
+    // used on subsequent demand faults. PAGE_WRITECOPY belongs to mapped
+    // views, not to private memory.
+    let supported = matches!(protect, 1 | 2 | 4 | 0x10 | 0x20 | 0x40);
     if size == 0 || !matches!(kind, 0x1000 | 0x2000 | 0x3000) || !supported {
         return STATUS_INVALID_PARAMETER;
     }
@@ -1788,8 +1787,9 @@ fn nt_protect_virtual_memory(
         if !crate::memory::virtual_mem::protect_user_pages(start, end, prot) {
             return STATUS_ACCESS_DENIED;
         }
-    } else if crate::task::scheduler::current_thread_abi() != crate::task::abi::AbiPersonality::WindowsI386 {
+    } else {
         use crate::memory::vma::reservation;
+        let narrow = crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
         let start = addr & !(PAGE_SIZE - 1);
         let Some(end) = addr.checked_add(size).filter(|&v| v <= 1 << 47) else {
             return STATUS_INVALID_PARAMETER;
@@ -1810,11 +1810,12 @@ fn nt_protect_virtual_memory(
             if !write_user_u32(old_protect_ptr, old) {
                 return STATUS_ACCESS_VIOLATION;
             }
+        } else if narrow {
+            // Neither an image nor private memory, such as a thread stack.
+            return STATUS_ACCESS_DENIED;
         } else if old_protect_ptr != 0 && !write_user_u32(old_protect_ptr, 0x04) {
             return STATUS_ACCESS_VIOLATION;
         }
-    } else if old_protect_ptr != 0 && !write_user_u32(old_protect_ptr, 0x04) {
-        return STATUS_ACCESS_VIOLATION;
     }
     STATUS_SUCCESS
 }
@@ -2927,7 +2928,8 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
     // Bit 6 adds a handle with all rights in the upper half of the result.
     // Bit 7 leaves the first thread suspended.
     // Bit 8 starts the process with the limits of a restricted token.
-    if mode & !511 != 0 || !super::syscall_capability_allowed(super::SYS_SPAWN)
+    // Bit 9 marks a requested window state in bits 10 to 13.
+    if mode & !0x3fff != 0 || !super::syscall_capability_allowed(super::SYS_SPAWN)
         || restrict::spawn_forbidden()
     {
         return 0;
@@ -3054,7 +3056,8 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
         };
         loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref(), environment,
             if mode & 8 != 0 { 2 } else { priority_boost(current_process_pd()).min(0) },
-            (mode & 64 != 0).then_some(&mut handle), mode & 128 != 0, limits)
+            (mode & 64 != 0).then_some(&mut handle), mode & 128 != 0, limits,
+            (mode & 512 != 0).then_some((mode >> 10 & 15) as u8))
     };
     #[cfg(not(target_arch = "x86_64"))]
     let result = loader::load_and_run_windows_with_args_stdio(&path, name, &args, stdio);
@@ -3070,6 +3073,13 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
             }
             0
         }
+    }
+}
+
+/// Remember how the creator of a process wants its first window to appear.
+pub(crate) fn set_startup_show(pd: u64, show: Option<u8>) {
+    if let Some(process) = WXE_PROCESSES.lock().iter_mut().find(|p| p.pd == pd) {
+        process.startup_show = show;
     }
 }
 

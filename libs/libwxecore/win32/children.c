@@ -226,6 +226,9 @@ int WIN(ProcessIdToSessionId, 8) ProcessIdToSessionId(u32 pid, u32 *session) {
 #include "jobs.h"
 #endif
 
+#ifndef _M_IX86
+DISPATCH_IMPORT void GetStartupInfoW(void *);
+#endif
 static u32 unit(const void *p, unsigned pos, int wide) {
     return wide ? ((const u16 *)p)[pos] : ((const uint8_t *)p)[pos];
 }
@@ -469,7 +472,7 @@ UpdateProcThreadAttribute(StartupAttributes *list, u32 flags, uintptr_t key, con
 
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
                   const void *environment, Result *out, int wide, u32 flags,
-                  const StartupAttributes *attributes, const uint64_t *limits);
+                  const StartupAttributes *attributes, const uint64_t *limits, u32 show);
 // Attributes that ask for nothing beyond the default: no access list and a
 // handle that is not inherited. As in Windows the length does not matter.
 static int default_security(const void *attributes) {
@@ -483,9 +486,6 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
         SetLastError(87);
         return 0;
     }
-    // WXE opens windows in their normal state. STARTF_USESHOWWINDOW
-    // with SW_SHOWNORMAL requests exactly that, without inheriting any
-    // handles. Keep rejecting hidden, minimized and maximized startup.
     // WXE never starts a busy cursor, matching STARTF_FORCEOFFFEEDBACK.
     const u32 use_show = 0x1, no_feedback = 0x80, use_std = 0x100;
     const u32 unicode_environment = 0x400;
@@ -513,13 +513,10 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
         SetLastError(87);
         return 0;
     }
-#ifdef _M_IX86
-    // A fresh PE32 process already initializes its error mode to zero.
+    // A fresh process already initializes its error mode to zero.
     allowed |= 0x04000000u; // CREATE_DEFAULT_ERROR_MODE
-#endif
     if (!default_security(pa) || !default_security(ta) || (flags & ~allowed) || (env && !(flags & unicode_environment)) ||
-        (startup->flags & ~(use_show | no_feedback | use_std)) ||
-        ((startup->flags & use_show) && startup->show != 1)) {
+        (startup->flags & ~(use_show | no_feedback | use_std))) {
         SetLastError(50);
         return 0;
     }
@@ -594,7 +591,8 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
             attributes = &only;
         }
     }
-    int started = launch(app, tail, cwd, inherit || null ? streams : NULL, env, out, wide, flags, attributes, limits);
+    int started = launch(app, tail, cwd, inherit || null ? streams : NULL, env, out, wide, flags, attributes, limits,
+                         startup->flags & use_show ? 512 | (startup->show & 15u) << 10 : 0);
     if (null) {
         u32 error = started ? 0 : GetLastError();
         CloseHandle(null);
@@ -604,7 +602,7 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
 }
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
                   const void *environment, Result *out, int wide, u32 flags,
-                  const StartupAttributes *attributes, const uint64_t *limits) {
+                  const StartupAttributes *attributes, const uint64_t *limits, u32 show) {
     int above = !!(flags & 0x8000);
 #ifdef _WIN64
     poll_jobs(0);
@@ -631,7 +629,7 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
     uint64_t options[6] = {(uintptr_t)streams, (uintptr_t)cwd, (uintptr_t)environment,
                            attributes ? (uintptr_t)attributes->handles : 0,
                            attributes ? attributes->count : 0, limits ? *limits : 0};
-    u32 mode = wide | (cwd ? 2 : 0) | (environment ? 4 : 0) | (above ? 8 : 0);
+    u32 mode = wide | (cwd ? 2 : 0) | (environment ? 4 : 0) | (above ? 8 : 0) | show;
     if (options[3])
         mode |= 16;
     if (attributes && attributes->require_no_shadow_stack)
@@ -676,6 +674,26 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
 #endif
     return 1;
 }
+// The first show of a main window follows the creator of the process, and so
+// does SW_SHOWDEFAULT later on.
+int wxe_startup_show(u32 style, int mode) {
+    static uint8_t used;
+    if (mode != 1 && mode != 5 && mode != 10) return mode;
+#ifdef _M_IX86
+    u32 state = wxe_call(0x220, 0, 0, 0, 0);
+    int show = state ? (int)(state & 255) : -1;
+#else
+    struct { u32 size, more[14], flags; u16 show, rest[19]; } info;
+    GetStartupInfoW(&info);
+    int show = info.flags & 1 ? info.show : -1;
+#endif
+    // An overlapped window, or a popup with a title bar
+    int main = !(style & 0x40000000u) && (!(style & 0x80000000u) || (style & 0xc00000u) == 0xc00000u);
+    if (show < 0 || show == 10) return mode;
+    if (main && !__atomic_test_and_set(&used, __ATOMIC_RELAXED)) return show;
+    return mode == 10 ? show : mode;
+}
+
 int WIN(CreateProcessW, 40) CreateProcessW(const u16 *app, u16 *line, void *pa, void *ta, int inherit,
                                            u32 flags, void *env, const u16 *cwd, Startup *si, Result *out) {
     return spawn(app, line, pa, ta, inherit, flags, env, cwd, si, out, 1, NULL);
@@ -816,7 +834,7 @@ static int execute(ShellInfo *info, int wide) {
         return shell_error(info, 1155, 31);
     Result child;
     if (!launch(file, info->parameters, dir && unit(dir, 0, wide) ? dir : NULL,
-                NULL, NULL, &child, wide, 0, NULL, NULL)) {
+                NULL, NULL, &child, wide, 0, NULL, NULL, 512 | ((u32)info->show & 15) << 10)) {
         u32 err = GetLastError();
         return shell_error(info, err, err == 2 ? 2 : 8);
     }
