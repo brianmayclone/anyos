@@ -1336,12 +1336,23 @@ pub(super) fn linux_uname(buf_ptr: u64) -> u64 {
 }
 
 pub(super) fn linux_getrandom(buf_ptr: u64, len: u64) -> u64 {
-    let n = len.min(256) as u32;
-    if n == 0 { return 0; }
-    match handlers::sys_random(buf_ptr, n) {
-        0 => linux_err(EFAULT),
-        written => written as u64,
+    // Linux fills large requests as well. Chromium treats a short answer as a
+    // failure and then opens /dev/urandom, which its sandbox forbids.
+    const LIMIT: u64 = i32::MAX as u64 & !0xFFF;
+    let len = len.min(LIMIT);
+    let mut done = 0;
+    while done < len {
+        let n = (len - done).min(256) as u32;
+        let Some(at) = buf_ptr.checked_add(done) else { break };
+        let written = handlers::sys_random(at, n) as u64;
+        if written == 0 { break; }
+        done += written;
+        // Only requests above 256 bytes may end early for a signal.
+        if done % 4096 == 0 && done < len && crate::task::scheduler::current_has_pending_signal() {
+            break;
+        }
     }
+    if done == 0 && len != 0 { linux_err(EFAULT) } else { done }
 }
 
 #[inline]
