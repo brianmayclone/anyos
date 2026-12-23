@@ -55,6 +55,96 @@ fn is_distant(selector: &Selector) -> bool {
     }
 }
 
+/// Which elements a change elsewhere can concern, named by the key their
+/// selectors require. The key 0 stands for any element.
+#[derive(Clone, Default)]
+struct Invalidation {
+    /// Class, ID or attribute of an element with the key of another element
+    /// further down or behind it.
+    tokens: Vec<(u64, u64)>,
+    /// Elements whose selectors count or follow siblings.
+    structure: Vec<u64>,
+}
+
+impl Invalidation {
+    fn collect(&mut self, selector: &Selector) {
+        let slotted = |leaf: &&SimpleSelector| {
+            leaf.pseudo_classes.iter().any(|class| matches!(class, PseudoClass::Slotted(_)))
+        };
+        let leaf = leaf_simple(selector).filter(|leaf| !slotted(leaf)).and_then(required_key).unwrap_or(0);
+        self.walk(selector, true, leaf);
+    }
+
+    fn walk(&mut self, selector: &Selector, subject: bool, leaf: u64) {
+        match selector {
+            Selector::Universal => {}
+            Selector::Simple(part) => self.compound(part, subject, leaf),
+            Selector::Descendant(rest, part) | Selector::Child(rest, part) => {
+                self.walk(rest, false, leaf);
+                self.compound(part, subject, leaf);
+            }
+            Selector::AdjacentSibling(rest, part) | Selector::GeneralSibling(rest, part) => {
+                self.structure.push(leaf);
+                self.walk(rest, false, leaf);
+                self.compound(part, subject, leaf);
+            }
+        }
+    }
+
+    fn compound(&mut self, part: &SimpleSelector, subject: bool, leaf: u64) {
+        // What stands next to `::slotted()` describes the slot.
+        let slot = part.pseudo_classes.iter().any(|class| matches!(class, PseudoClass::Slotted(_)));
+        if !subject || slot {
+            self.tokens.extend(part.id.iter().map(|id| (mix_text(BY_ID, id), leaf)));
+            self.tokens.extend(part.classes.iter().map(|class| (mix_text(BY_CLASS, class), leaf)));
+            self.tokens.extend(part.attrs.iter().map(|attr| (mix_folded(BY_ATTRIBUTE, &attr.name), leaf)));
+        }
+        for class in &part.pseudo_classes {
+            match class {
+                PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) | PseudoClass::HostMatches(list) => {
+                    list.iter().for_each(|inner| self.walk(inner, subject && !slot, leaf));
+                }
+                PseudoClass::Slotted(list) => list.iter().for_each(|inner| self.walk(inner, subject, leaf)),
+                PseudoClass::FirstChild | PseudoClass::LastChild | PseudoClass::Nth(_) | PseudoClass::OnlyChild
+                | PseudoClass::OnlyOfType | PseudoClass::FirstOfType | PseudoClass::LastOfType | PseudoClass::Empty => {
+                    self.structure.push(leaf);
+                }
+                // `:has()` and form states are looked up in every pass. All
+                // others follow from attributes that concern the whole subtree.
+                _ => {}
+            }
+        }
+    }
+
+    fn finish(&mut self) {
+        self.tokens.sort_unstable();
+        self.tokens.dedup();
+        self.structure.sort_unstable();
+        self.structure.dedup();
+    }
+
+    /// The keys of the elements that a token of another one concerns.
+    fn concerned(&self, token: u64) -> impl Iterator<Item = u64> + '_ {
+        let first = self.tokens.partition_point(|entry| entry.0 < token);
+        self.tokens[first..].iter().take_while(move |entry| entry.0 == token).map(|entry| entry.1)
+    }
+}
+
+/// Everything about an element that `required_key` can ask for.
+fn element_keys(tag: Tag, attrs: &[crate::dom::Attr], keys: &mut Vec<u64>) {
+    keys.clear();
+    keys.push(mix(BY_TAG, tag as u64));
+    for attr in attrs {
+        if attr.name.eq_ignore_ascii_case("id") {
+            keys.push(mix_text(BY_ID, &attr.value));
+        } else if attr.name.eq_ignore_ascii_case("class") {
+            keys.extend(attr.value.split_ascii_whitespace().map(|class| mix_text(BY_CLASS, class)));
+        }
+        keys.push(mix_folded(BY_ATTRIBUTE, &attr.name));
+        keys.push(mix_folded(mix_folded(BY_VALUE, &attr.name), &attr.value));
+    }
+}
+
 /// The selectors by what an element needs at least to match them.
 #[derive(Clone, Default)]
 struct RuleIndex {
@@ -293,6 +383,7 @@ pub struct PreparedStylesheets {
     paint_index: RuleIndex,
     hide_index: RuleIndex,
     layer_count: usize,
+    invalidation: Invalidation,
     attr_features: AttrRecalcFeatures,
 }
 
@@ -313,6 +404,7 @@ struct SheetParts {
     references: Vec<u64>,
     definitions: Vec<(u64, u64)>,
     attr_features: AttrRecalcFeatures,
+    invalidation: Invalidation,
 }
 
 /// Address of the first rule, extent, and which media blocks apply.
@@ -351,6 +443,7 @@ impl SheetParts {
             references: rules.iter().map(|rule| references_of(&rule.declarations)).collect(),
             definitions: rules.iter().flat_map(|rule| rule.declarations.iter()).filter_map(definition).collect(),
             attr_features: AttrRecalcFeatures::default(),
+            invalidation: Invalidation::default(),
             rules: Vec::new(),
         };
         for (at, rule) in rules.iter().enumerate() {
@@ -378,8 +471,10 @@ impl SheetParts {
             // keeps the set tight without losing correctness.
             for selector in rule.selectors.iter() {
                 parts.attr_features.collect_selector(selector);
+                parts.invalidation.collect(selector);
             }
         }
+        parts.invalidation.finish();
         parts.rules = rules;
         parts
     }
@@ -452,6 +547,7 @@ impl PreparedStylesheets {
             hide_index: RuleIndex::default(),
             layer_count: global_layer_order.len(),
             attr_features: AttrRecalcFeatures::default(),
+            invalidation: Invalidation::default(),
         };
         let mut pseudo_index = RuleIndex::default();
         let mut generates = false;
@@ -494,12 +590,15 @@ impl PreparedStylesheets {
                 prepared.has_svg_paint |= parts.has_svg_paint;
                 prepared.definitions.extend_from_slice(&parts.definitions);
                 prepared.attr_features.extend(&parts.attr_features);
+                prepared.invalidation.tokens.extend_from_slice(&parts.invalidation.tokens);
+                prepared.invalidation.structure.extend_from_slice(&parts.invalidation.structure);
                 cache.0.insert(key, parts);
             }
         }
         for index in [&mut prepared.rule_index, &mut prepared.distant_index, &mut prepared.paint_index, &mut prepared.hide_index] {
             index.finish();
         }
+        prepared.invalidation.finish();
         prepared.pseudo_index = generates.then(|| {
             pseudo_index.finish();
             alloc::boxed::Box::new(pseudo_index)
@@ -726,24 +825,15 @@ impl RuleIndex {
         if self.keyed.is_empty() {
             return;
         }
-        let mut append = |hash: u64| {
+        let append = |hash: u64| {
             let group = (hash >> (64 - GROUP_BITS)) as usize;
             let entries = &self.keyed[self.starts[group] as usize..self.starts[group + 1] as usize];
             let first = entries.partition_point(|entry| entry.0 < hash);
             buf.extend(entries[first..].iter().take_while(|entry| entry.0 == hash).map(|entry| entry.1 as usize));
         };
-        append(mix(BY_TAG, tag as u64));
-        for attr in attrs {
-            if attr.name.eq_ignore_ascii_case("id") {
-                append(mix_text(BY_ID, &attr.value));
-            } else if attr.name.eq_ignore_ascii_case("class") {
-                for class in attr.value.split_ascii_whitespace() {
-                    append(mix_text(BY_CLASS, class));
-                }
-            }
-            append(mix_folded(BY_ATTRIBUTE, &attr.name));
-            append(mix_folded(mix_folded(BY_VALUE, &attr.name), &attr.value));
-        }
+        let mut keys = Vec::with_capacity(16);
+        element_keys(tag, attrs, &mut keys);
+        keys.into_iter().for_each(append);
     }
 
     /// Whether a node has what some selector requires.

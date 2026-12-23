@@ -3,10 +3,11 @@
 //
 // A selector looks at an element, its ancestors and the preceding siblings
 // of both. Each node therefore gets a fingerprint of everything selectors
-// and presentational hints read from it. A changed fingerprint restyles the
-// node, its following siblings and all their descendants. The selectors that
-// look elsewhere, such as :has(), are evaluated in every pass and restyle a
-// node only if one of them changed its answer.
+// and presentational hints read from it. A changed class, ID or attribute
+// restyles the node, and of its descendants and following siblings those that
+// a selector with this name further up can match, see `Invalidation`. The
+// selectors that look elsewhere, such as :has(), are evaluated in every pass
+// and restyle a node only if one of them changed its answer.
 
 #[derive(Default)]
 pub struct StyleReuse {
@@ -17,6 +18,7 @@ pub struct StyleReuse {
     /// Shadow roots with style sheets and their hosts.
     hosts: BTreeMap<NodeId, NodeId>,
     prints: Vec<Fingerprint>,
+    tokens: Vec<Tokens>,
     /// Nodes without anything the `distant_index` asks for.
     near: Vec<bool>,
     styles: alloc::sync::Arc<Vec<ComputedStyle>>,
@@ -37,12 +39,63 @@ pub struct StyleReuse {
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Fingerprint {
-    /// Seen by selectors for this node, later siblings and descendants.
+    /// What selectors see of this node itself.
     own: u64,
-    /// The inline style only takes effect through this node's own style.
+    /// The parent and attributes that may concern all descendants.
+    wide: u64,
+    /// The position among the siblings, and whether there is any content.
+    place: u64,
+    /// The inline style and the slot only take effect through this node's
+    /// own style.
     inline: u64,
     /// Which selectors matched because of nodes elsewhere in the tree.
     distant: u64,
+}
+
+/// Classes, ID and attributes of a node, each with a hash of its value.
+type Tokens = Vec<(u64, u64)>;
+
+fn tokens(dom: &Dom, id: NodeId) -> Tokens {
+    let NodeType::Element { attrs, .. } = &dom.nodes[id].node_type else { return Tokens::new() };
+    let mut found = Tokens::with_capacity(attrs.len());
+    for attr in attrs {
+        if attr.name.eq_ignore_ascii_case("id") {
+            found.push((mix_text(BY_ID, &attr.value), 0));
+        } else if attr.name.eq_ignore_ascii_case("class") {
+            found.extend(attr.value.split_ascii_whitespace().map(|class| (mix_text(BY_CLASS, class), 0)));
+        }
+        found.push((mix_folded(BY_ATTRIBUTE, &attr.name), mix_text(0, &attr.value)));
+    }
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
+/// Whether an attribute only acts through the selectors that name it. Others
+/// have a meaning of their own, for some of them in the whole subtree.
+fn acts_by_name(dom: &Dom, id: NodeId, name: &str) -> bool {
+    matches!(name, "class" | "id" | "role" | "title" | "tabindex" | "alt" | "src" | "srcset")
+        || name.starts_with("data-") || name.starts_with("aria-")
+        || !matches!(name, "dir" | "lang" | "hidden") && !name.starts_with('\0')
+            && dom.raw_tag_name(id).is_some_and(|tag| tag.contains('-'))
+}
+
+/// The elements concerned by the changes above and before them. None are all.
+type Concerned = Option<alloc::rc::Rc<Vec<u64>>>;
+
+fn also(set: &Concerned, keys: impl Iterator<Item = u64>) -> Concerned {
+    let known = set.as_ref()?;
+    let mut more: Vec<u64> = keys.filter(|key| known.binary_search(key).is_err()).collect();
+    if more.contains(&0) {
+        return None;
+    }
+    if more.is_empty() {
+        return Some(alloc::rc::Rc::clone(known));
+    }
+    more.extend_from_slice(known);
+    more.sort_unstable();
+    more.dedup();
+    Some(alloc::rc::Rc::new(more))
 }
 
 /// What this pass has to do for each node.
@@ -57,6 +110,7 @@ struct ReusePlan {
     /// Custom properties that changed for the subtree.
     variables: Vec<u64>,
     prints: Vec<Fingerprint>,
+    tokens: Vec<Tokens>,
     near: Vec<bool>,
 }
 
@@ -76,7 +130,8 @@ fn mix_text(mut hash: u64, text: &str) -> u64 {
 
 fn fingerprint(dom: &Dom, id: NodeId, features: &AttrRecalcFeatures) -> Fingerprint {
     let node = &dom.nodes[id];
-    let mut own = mix(0x51, node.parent.map_or(u64::MAX, |parent| parent as u64));
+    let mut own = 0x51;
+    let mut wide = mix(0x51, node.parent.map_or(u64::MAX, |parent| parent as u64));
     let mut inline = 0;
     match &node.node_type {
         NodeType::Element { tag, attrs } => {
@@ -87,7 +142,7 @@ fn fingerprint(dom: &Dom, id: NodeId, features: &AttrRecalcFeatures) -> Fingerpr
                     inline = mix_text(mix(inline, 7), &attr.value);
                     for (at, test) in features.style_tests.iter().enumerate() {
                         if attribute_matches(test, Some(&attr.value)) {
-                            own = mix(own, 0x5e00 + at as u64);
+                            wide = mix(wide, 0x5e00 + at as u64);
                         }
                     }
                     continue;
@@ -102,16 +157,19 @@ fn fingerprint(dom: &Dom, id: NodeId, features: &AttrRecalcFeatures) -> Fingerpr
                     continue;
                 }
                 own = mix_text(mix_text(own, name), &attr.value);
+                if !acts_by_name(dom, id, name) {
+                    wide = mix_text(mix_text(wide, name), &attr.value);
+                }
             }
         }
         NodeType::Text(_) => own = mix(own, u64::MAX),
         NodeType::Comment(_) => own = mix(own, u64::MAX - 1),
     }
     if dom.modal_dialogs.contains(&id) {
-        own = mix(own, 3);
+        wide = mix(wide, 3);
     }
     if dom.is_closed_details_content(id) {
-        own = mix(own, 5);
+        wide = mix(wide, 5);
     }
     // The parent's child list decides :empty here and the position of each
     // child in `place_children`. A textarea also reads its own text.
@@ -129,7 +187,7 @@ fn fingerprint(dom: &Dom, id: NodeId, features: &AttrRecalcFeatures) -> Fingerpr
             _ => {}
         }
     }
-    Fingerprint { own: mix(own, empty as u64), inline, distant: 0 }
+    Fingerprint { own, wide, place: empty as u64, inline, distant: 0 }
 }
 
 /// Add what sibling selectors can see of each child's position. Everything
@@ -143,7 +201,7 @@ fn place_children(dom: &Dom, parent: NodeId, features: &AttrRecalcFeatures, prin
     // their old position. Otherwise every item restyles the whole list.
     let reach = features.reverse.max(1);
     let mut place = |child: NodeId, previous: Option<NodeId>, behind: u64, of_type: u64| {
-        let print = &mut prints[child].own;
+        let print = &mut prints[child].place;
         *print = mix(*print, previous.map_or(u64::MAX, |id| id as u64));
         *print = mix(mix(*print, behind.min(reach)), of_type);
     };
@@ -387,7 +445,7 @@ impl StyleReuse {
     }
 
     fn plan(
-        &self,
+        &mut self,
         dom: &Dom,
         prepared: &PreparedStylesheets,
         viewport: (i32, i32),
@@ -401,6 +459,19 @@ impl StyleReuse {
         let mut prints: Vec<_> = (0..count).map(|id| fingerprint(dom, id, features)).collect();
         for id in 0..count {
             place_children(dom, id, features, &mut prints);
+            // A node in a slot inherits from there.
+            if let Some(slot) = context.slots.slot(id) {
+                prints[id].inline = mix(prints[id].inline, slot as u64);
+            }
+        }
+        let mut old_tokens = core::mem::take(&mut self.tokens);
+        old_tokens.resize_with(count, Tokens::new);
+        // Those of the last pass only differ where the node does.
+        let mut new_tokens = BTreeMap::new();
+        for id in 0..count {
+            if self.prints.get(id).is_none_or(|old| old.own != prints[id].own) {
+                new_tokens.insert(id, tokens(dom, id));
+            }
         }
         let mut near = vec![true; count];
         let distant = &prepared.distant_index;
@@ -426,6 +497,7 @@ impl StyleReuse {
             subtree: vec![false; count],
             variables: vec![0; count],
             prints,
+            tokens: Vec::new(),
             near,
         };
         let known = self.styles.len();
@@ -442,31 +514,68 @@ impl StyleReuse {
             .filter(|_| usable)
             .and_then(|old| SheetDelta::new(old, &self.scopes, &self.hosts, prepared, scopes));
         let Some(delta) = delta else {
+            for (id, tokens) in new_tokens {
+                old_tokens[id] = tokens;
+            }
+            plan.tokens = old_tokens;
             return plan;
         };
         plan.usable = true;
-        // (node, every selector result may differ)
-        let mut stack: Vec<(NodeId, bool)> = (0..count)
+        let rules = &prepared.invalidation;
+        // What the change of a node means for those below and behind it.
+        let spread = |id: NodeId, set: &Concerned| -> Concerned {
+            let new = plan.prints[id];
+            let Some(old) = self.prints.get(id) else {
+                return also(set, rules.structure.iter().copied());
+            };
+            let mut set = set.clone();
+            if old.wide != new.wide || old.place != new.place {
+                set = also(&set, rules.structure.iter().copied());
+            }
+            if let Some(now) = new_tokens.get(&id) {
+                let before = &old_tokens[id];
+                let gone = before.iter().filter(|token| now.binary_search(token).is_err());
+                let came = now.iter().filter(|token| before.binary_search(token).is_err());
+                set = also(&set, gone.chain(came).flat_map(|token| rules.concerned(token.0)));
+            }
+            set
+        };
+        let nobody: Concerned = Some(Default::default());
+        let mut stack: Vec<(NodeId, Concerned)> = (0..count)
             .filter(|&id| dom.nodes[id].parent.is_none())
-            .map(|id| (id, false))
+            .map(|id| (id, nobody.clone()))
             .collect();
-        while let Some((id, inherited)) = stack.pop() {
+        let mut keys = Vec::new();
+        while let Some((id, concerned)) = stack.pop() {
             let old = self.prints.get(id).copied();
             let new = plan.prints[id];
-            let hard = inherited || old.is_none_or(|old| old.own != new.own);
-            let soft = hard
-                || old.is_none_or(|old| old.inline != new.inline || old.distant != new.distant)
+            // A new or moved node has other ancestors, and so have all below.
+            let anew = old.is_none_or(|old| old.wide != new.wide);
+            let named = match (&concerned, &dom.nodes[id].node_type) {
+                (None, _) => true,
+                (Some(set), NodeType::Element { tag, attrs }) if !set.is_empty() => {
+                    element_keys(*tag, attrs, &mut keys);
+                    keys.iter().any(|key| set.binary_search(key).is_ok())
+                }
+                _ => false,
+            };
+            plan.restyle[id] = anew || named || old != Some(new)
                 || delta.affects(dom, id, context, &mut candidates);
-            plan.restyle[id] = soft;
-            let mut siblings = hard;
+            let mut below = if anew { None } else { spread(id, &concerned) };
             for &child in &dom.nodes[id].children {
                 if child >= count || dom.nodes[child].parent != Some(id) {
                     continue;
                 }
-                siblings |= self.prints.get(child).is_none_or(|old| old.own != plan.prints[child].own);
-                stack.push((child, siblings));
+                stack.push((child, below.clone()));
+                if self.prints.get(child) != Some(&plan.prints[child]) {
+                    below = spread(child, &below);
+                }
             }
         }
+        for (id, tokens) in new_tokens {
+            old_tokens[id] = tokens;
+        }
+        plan.tokens = old_tokens;
         plan
     }
 }
@@ -516,7 +625,7 @@ mod reuse_tests {
     use super::*;
     use alloc::sync::Arc;
 
-    const SHEETS: [&str; 8] = [
+    const SHEETS: [&str; 10] = [
         ".a { color: red } .b .c { width: 7px } li:last-child { height: 3px } \
          li:nth-last-child(2) { height: 4px } .a ~ .b { margin-left: 5px } \
          .c + li { padding-left: 2px } ul:empty { height: 9px } \
@@ -530,13 +639,17 @@ mod reuse_tests {
         ".c { --y: var(--x, 3px) } ul { --z: calc(var(--y) * 2) } li { width: var(--z, 4px); color: var(--y) } \
          .b::after { content: 'y'; color: var(--y); width: var(--z) }",
         "[style*=em] .c { height: 12px } .a { --x: 9px !important } [style] + li { left: 6px } .b { padding-left: var(--w, 2px) }",
+        ".a:not(.b) > li { margin-top: 1px } :is(.b, #r) .c:not([data-on]) { margin-top: 2px } ul:where(.c .a) * { left: 4px } \
+         :not(.a .b) > .c { bottom: 3px } #r li { text-indent: 5px } #r ~ * > * { text-indent: 6px }",
+        "li:empty + .b { bottom: 1px } ul:first-child .a { bottom: 2px } .c:nth-child(2) ~ li ul { bottom: 4px } \
+         [data-on=n] ~ [data-on] li { top: 5px } ul:not(:has(.a)) .b { top: 6px } [class=a] > :last-child::before { content: 'z' }",
     ];
 
     /// Every pass below is compared with a full cascade inside
     /// `resolve_styles_reusing`, for all nodes and pseudo-elements.
     #[test]
     fn random_changes_match_a_full_cascade() {
-        for seed in 1..=12 {
+        for seed in 1..=24 {
             change_at_random(seed * 7919);
         }
     }
@@ -549,9 +662,10 @@ mod reuse_tests {
         };
         let mut dom = crate::html::parse("<body><ul class=a><li class=b></ul><ul class=b><li><li class=c></ul>");
         let mut active = vec![0usize];
-        let prepare = |active: &[usize]| {
+        let mut known = SheetCache::default();
+        let mut prepare = |active: &[usize]| {
             let list: Vec<_> = active.iter().map(|&sheet| &sheets[sheet]).collect();
-            Arc::new(PreparedStylesheets::prepare(&list, 800, 600))
+            Arc::new(PreparedStylesheets::prepare_with(&mut known, &list, 800, 600))
         };
         let mut prepared = prepare(&active);
         let mut reuse = StyleReuse::default();
@@ -560,12 +674,13 @@ mod reuse_tests {
             let element = dom.tag(id).is_some();
             let class = ["a", "b", "c", "a b", "b c", ""][random(6)];
             let mut inline = Vec::new();
-            match random(9) {
+            match random(10) {
                 // The place of a removed node is used again.
                 8 if id > 3 && element && dom.nodes[id].children.is_empty() && random(4) == 0 => {
                     dom.nodes[id].node_type = NodeType::Text(String::from("t"));
                 }
                 0 | 1 if element => dom.set_attr(id, "class", class),
+                9 if element => dom.set_attr(id, "id", ["r", ""][random(2)]),
                 2 if element => dom.set_attr(id, "style", ["", "--x: red", "width: 3em", "--x: 5px; width: var(--y)", "--w: var(--x)", "--y: 8px"][random(6)]),
                 3 if element => dom.set_attr(id, "data-on", ["y", "n"][random(2)]),
                 4 | 5 if element && dom.nodes.len() < 160 => {

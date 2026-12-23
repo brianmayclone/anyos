@@ -184,7 +184,7 @@ fn resolve_styles_prepared_impl(
         prepared.rule_index.keyed.len()
     );
 
-    let mut plan = reuse.as_ref().map(|old| {
+    let mut plan = reuse.as_mut().map(|old| {
         old.plan(dom, prepared, (viewport_width, viewport_height), selector_state, &rule_scopes, &selector_context)
     });
 
@@ -830,6 +830,7 @@ fn resolve_styles_prepared_impl(
         old.replaced = plan.usable.then_some(replaced);
         old.prints = plan.prints;
         old.near = plan.near;
+        old.tokens = plan.tokens;
         old.flags = set_flags_by_node;
         old.custom = custom_props;
         old.uses = uses;
