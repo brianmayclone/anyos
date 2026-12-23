@@ -161,8 +161,14 @@ pub(super) fn linux_open_proc_file(abs: &str, file: u16, pid: u32, linux_flags: 
     #[cfg(target_arch = "x86_64")]
     if module_dev::owns(file) { return module_dev::open(pid, linux_flags); }
     if loopdev::is_device(file) { return loopdev::open(file, pid, linux_flags); }
-    let flags = map_open_flags(linux_flags);
-    let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS);
+    let mut flags = map_open_flags(linux_flags);
+    if file == LINUX_DEV_URANDOM {
+        // As for every device, creating or truncating it has no effect.
+        if linux_flags & 0o300 == 0o300 { return linux_err(EEXIST); }
+        if linux_flags & 0o200000 != 0 { return linux_err(ENOTDIR); }
+        flags &= !(4 | 8);
+    }
+    let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS | LINUX_DEV_URANDOM);
     if file == OOM_ADJ {
         if linux_flags & 3 == 3 { return linux_err(EINVAL); }
         if linux_flags & 0o300 == 0o300 { return linux_err(EEXIST); }
@@ -421,7 +427,7 @@ pub(super) fn linux_read_proc_file(
         return linux_err(EISDIR);
     }
     if file == LINUX_DEV_URANDOM {
-        return linux_getrandom(buf_ptr, len as u64);
+        return read_memory_device(pid, buf_ptr, len as u64);
     }
     let copied = linux_copy_proc_content(file, pid, position, buf_ptr, len);
     if (copied as i64) < 0 {
@@ -619,8 +625,8 @@ pub(super) fn visible_proc_node(path: &str) -> Option<(u16, u32)> {
         return linux_proc_self_node(&path["/dev/".len()..]);
     }
     let path = dev_fd_link(path).map_or(path, |(_, target)| target);
-    if path == "/dev/urandom" {
-        return Some((LINUX_DEV_URANDOM, 0));
+    if let Some(minor) = memory_device(path) {
+        return Some((LINUX_DEV_URANDOM, minor));
     }
     if path == "/proc" {
         return Some((LINUX_PROC_ROOT_DIR, 0));
@@ -788,7 +794,7 @@ pub(super) fn proc_access(path: &str, file: u16, mode: u64) -> u64 {
     #[cfg(target_arch = "x86_64")]
     if module_dev::owns(file) { return module_dev::access(path, mode); }
     if loopdev::is_device(file) { return if mode & 1 == 0 { 0 } else { linux_err(EACCES) }; }
-    let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS);
+    let mapping = matches!(file, LINUX_PROC_UID_MAP | LINUX_PROC_GID_MAP | LINUX_PROC_SETGROUPS | LINUX_DEV_URANDOM);
     if mode & 2 != 0 && !mapping && !proc_is_link(file) {
         return linux_err(EACCES);
     }
@@ -798,7 +804,38 @@ pub(super) fn proc_access(path: &str, file: u16, mode: u64) -> u64 {
     0
 }
 
+const MEMORY_DEVICES: [(&str, u32); 3] = [("/dev/full", 7), ("/dev/random", 8), ("/dev/urandom", 9)];
+
+fn memory_device(path: &str) -> Option<u32> {
+    MEMORY_DEVICES.iter().find(|d| d.0 == path).map(|d| d.1)
+}
+
+pub(super) fn read_memory_device(minor: u32, ptr: u64, len: u64) -> u64 {
+    if minor != 7 { return linux_getrandom(ptr, len); }
+    let len = len.min(0x7fff_f000);
+    let mut done = 0;
+    while done < len {
+        let part = (len - done).min(4096);
+        if !handlers::helpers::copy_to_user_bytes(ptr + done, &[0; 4096][..part as usize], 4096) {
+            return if done == 0 { linux_err(EFAULT) } else { done };
+        }
+        done += part;
+    }
+    len
+}
+
+/// Programs may stir the random devices. /dev/full has no space.
+pub(super) fn write_memory_device(minor: u32, ptr: u64, len: u64) -> u64 {
+    if len == 0 { return 0; }
+    if minor == 7 { return linux_err(28); } // ENOSPC
+    if !handlers::helpers::is_user_range_accessible(ptr, len) { return linux_err(EFAULT); }
+    len
+}
+
 pub(super) fn linux_proc_fd_path(file: u16, pid: u32) -> Option<String> {
+    if file & !(PROC_WRITABLE | PROC_WRITEONLY) == LINUX_DEV_URANDOM {
+        return MEMORY_DEVICES.iter().find(|d| d.1 == pid).map(|d| String::from(d.0));
+    }
     if matches!(file, mqueue::FD | mqueue::DIR) { return mqueue::path(file, pid); }
     if devices::mounted(file) { return devices::path(file & !(PROC_WRITABLE | PROC_WRITEONLY), pid); }
     #[cfg(target_arch = "x86_64")]
@@ -1085,8 +1122,8 @@ pub(super) fn linux_write_proc_stat(stat_ptr: u64, file: u16, pid: u32) -> u64 {
         return linux_stat_translated(&current_linux_rootfs(), stat_ptr, false);
     }
     if file == LINUX_DEV_URANDOM {
-        write_linux_stat(stat_ptr, 1, 9, 2, 0, 0, 0, 0o444, 0);
-        unsafe { write_u64(stat_ptr, if compat32() { 32 } else { 40 }, 0x109); }
+        write_linux_stat(stat_ptr, 1, pid as u64, 2, 0, 0, 0, 0o666, 0);
+        unsafe { write_u64(stat_ptr, if compat32() { 32 } else { 40 }, 0x100 | pid as u64); }
         return 0;
     }
     let is_dir = linux_proc_is_dir(file);
@@ -1162,8 +1199,8 @@ pub(super) fn linux_write_proc_statx(statx_ptr: u64, file: u16, pid: u32) -> u64
         return linux_statx_translated(&current_linux_rootfs(), statx_ptr, false);
     }
     if file == LINUX_DEV_URANDOM {
-        write_linux_statx(statx_ptr, 1, 9, 2, 0, 0, 0, 0o444, 0);
-        unsafe { write_u32(statx_ptr, 128, 1); write_u32(statx_ptr, 132, 9); }
+        write_linux_statx(statx_ptr, 1, pid as u64, 2, 0, 0, 0, 0o666, 0);
+        unsafe { write_u32(statx_ptr, 128, 1); write_u32(statx_ptr, 132, pid); }
         return 0;
     }
     let is_dir = linux_proc_is_dir(file);
@@ -2423,7 +2460,7 @@ fn linux_proc_fd_link_target(packed: u32) -> Option<String> {
         crate::fs::fd_table::FdKind::LinuxSocket { .. } => {
             proc_socket_inode(packed).map(|ino| format!("socket:[{}]", ino))
         }
-        crate::fs::fd_table::FdKind::LinuxPath { id } => opath::path(id).map(|p| linux_strip_rootfs(&p)),
+        crate::fs::fd_table::FdKind::LinuxPath { id } => opath::shown(id),
         crate::fs::fd_table::FdKind::LinuxEvent { id } => Some(String::from(event::name(id))),
         crate::fs::fd_table::FdKind::LinuxFramebuffer { .. } => Some(String::from("/dev/fb0")),
         crate::fs::fd_table::FdKind::None => None,

@@ -456,6 +456,8 @@ const LINUX_PROC_NS_USER: u16 = 121;
 const LINUX_PROC_UID_MAP: u16 = 122;
 const LINUX_PROC_GID_MAP: u16 = 123;
 const LINUX_PROC_SETGROUPS: u16 = 124;
+/// /dev/full, /dev/random and /dev/urandom. The number in place of a process
+/// is the minor number of the device: 7, 8 or 9.
 const LINUX_DEV_URANDOM: u16 = 125;
 const LINUX_PROC_NS_PID: u16 = 126;
 const LINUX_PROC_WATCHES: u16 = 127;

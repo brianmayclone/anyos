@@ -528,6 +528,7 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
         if file == procfs::PING_RANGE { return procfs::write_ping(pid, buf_ptr, len); }
         if file == procfs::OOM_ADJ { return procfs::write_oom(pid, buf_ptr, len); }
         if file == IP_FORWARD { return procfs::write_forwarding(buf_ptr, len); }
+        if file == LINUX_DEV_URANDOM { return procfs::write_memory_device(pid, buf_ptr, len); }
         if devices::mounted(file) { return devices::write(file, pid, buf_ptr, len); }
         return namespace::write_map(file, pid, buf_ptr, len);
     }
@@ -685,6 +686,7 @@ pub(super) fn linux_pread64(fd: u32, buf_ptr: u64, len: u64, offset: u64) -> u64
             if offset > u32::MAX as u64 || len > u32::MAX as u64 {
                 return linux_err(EINVAL);
             }
+            if file & !PROC_WRITABLE == LINUX_DEV_URANDOM { return procfs::read_memory_device(pid, buf_ptr, len); }
             return linux_copy_proc_content(file, pid, offset as u32, buf_ptr, len as u32);
         }
         Some(FdKind::LinuxFramebuffer { .. }) => return linux_fb_pread(buf_ptr, len, offset),

@@ -311,6 +311,8 @@ fn blocked_device(flags: u64, source: &str) -> bool {
                 | "/dev/zero"
                 | "/dev/console"
                 | "/dev/tty"
+                | "/dev/full"
+                | "/dev/random"
                 | "/dev/urandom"
                 | "/dev/kvm"
                 | "/dev/fb0"
@@ -378,6 +380,11 @@ pub(crate) fn private_mount(path: &str) -> Option<tmpfs::Route> {
     // A missing procfs entry must never fall back to a covering disk path.
     if linux_path_under_rootfs("/proc", &source) || blocked_device(bind.flags, &source) {
         return Some(tmpfs::Route::Hidden);
+    }
+    // The disk has only an empty directory where the tree shows /sys.
+    if linux_path_under_rootfs("/sys", &source) && !linux_path_under_rootfs(devices::MOUNT, &source) {
+        drop(table);
+        return devices::route(&source);
     }
     let readonly = bind.flags & MS_RDONLY != 0;
     let backing = rebase(&source, "/", &root);
