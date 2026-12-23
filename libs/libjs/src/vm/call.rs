@@ -296,7 +296,7 @@ impl Vm {
         loop {
             match ctor {
                 JsValue::Function(func_rc) => {
-                    let kind = func_rc.borrow().kind.clone();
+                    let kind = Self::callable_kind(&func_rc);
                     let constructable = {
                         let f = func_rc.borrow();
                         match &f.kind {
@@ -746,7 +746,7 @@ impl Vm {
                     return;
                 }
                 // Extract what we need before any mutable VM operations
-                let kind = func_rc.borrow().kind.clone();
+                let kind = Self::callable_kind(&func_rc);
                 let this_bind = func_rc.borrow().this_binding.clone();
                 let captured_upvalues = func_rc.borrow().upvalues.clone();
                 let bound_args = func_rc.borrow().bound_args.clone();
@@ -1335,7 +1335,7 @@ impl Vm {
 
         match super_ctor {
             JsValue::Function(func_rc) => {
-                let kind = func_rc.borrow().kind.clone();
+                let kind = Self::callable_kind(&func_rc);
                 let captured_upvalues = func_rc.borrow().upvalues.clone();
 
                 self.current_this = this_val.clone();

@@ -30,6 +30,81 @@ pub struct Parser {
     /// Address of the module being parsed, for `import.meta` and `import()`.
     module_url: Option<String>,
     exports: Vec<ExportSpecifier>,
+    references: References,
+}
+
+/// Functions with fewer tokens are compiled together with their surroundings.
+const OUTLINE_TOKENS: usize = 32;
+
+/// Names used by the functions being parsed.
+#[derive(Default)]
+struct References {
+    ids: crate::table::Table<u32>,
+    names: Vec<alloc::rc::Rc<str>>,
+    /// Per name, the last pass that met it.
+    seen: Vec<u32>,
+    pass: u32,
+    list: Vec<u32>,
+}
+
+impl References {
+    fn id(&mut self, name: &str) -> u32 {
+        if let Some(id) = self.ids.get(name) {
+            return *id;
+        }
+        let id = self.names.len() as u32;
+        self.ids.insert(String::from(name), id);
+        self.names.push(name.into());
+        self.seen.push(0);
+        id
+    }
+
+    fn mark(&mut self, name: &str) {
+        let id = self.id(name) as usize;
+        self.seen[id] = self.pass;
+    }
+
+    /// Leave a function whose references begin at `start`, those of its body
+    /// at `body_start`. Only the names it does not declare itself remain.
+    /// Names of inner blocks may remain as well.
+    fn leave(&mut self, start: usize, body_start: usize, name: Option<&str>, params: &[Param], body: &[Stmt]) {
+        self.pass += 1;
+        self.mark("arguments");
+        if let Some(name) = name {
+            self.mark(name);
+        }
+        for param in params {
+            crate::compiler::Compiler::collect_pattern_names(&param.pattern, self);
+        }
+        let mut kept = start;
+        for at in start..self.list.len() {
+            if at == body_start {
+                // Defaults do not see the declarations of the body.
+                crate::compiler::Compiler::collect_function_names(body, self);
+            }
+            let id = self.list[at];
+            if self.seen[id as usize] != self.pass {
+                self.seen[id as usize] = self.pass;
+                self.list[kept] = id;
+                kept += 1;
+            }
+        }
+        self.list.truncate(kept);
+    }
+}
+
+impl crate::compiler::NameSink for References {
+    fn add(&mut self, name: &String) {
+        self.mark(name);
+    }
+}
+
+/// Where the parts of a function begin.
+struct FunctionStart {
+    first: usize,
+    params: usize,
+    refs: usize,
+    body_refs: usize,
 }
 
 /// Maximum parser recursion depth before bailing out with a SyntaxError.
@@ -73,6 +148,7 @@ impl Parser {
             allow_super: 0,
             module_url: None,
             exports: Vec::new(),
+            references: References::default(),
         }
     }
 
@@ -88,6 +164,76 @@ impl Parser {
         let mut parser = Self::from_source(source);
         parser.module_url = Some(url.into());
         parser
+    }
+
+    /// Parse a function again, now to compile it.
+    pub(crate) fn function(outline: &crate::ast::Outline) -> (Vec<Param>, Vec<Stmt>) {
+        let tokens = crate::lexer::Lexer::tokenize_part(&outline.source, outline.start, outline.end, outline.line);
+        let mut parser = Self::new(tokens);
+        parser.source = Some(outline.source.clone());
+        parser.module_url = outline.module_url.clone();
+        parser.allow_super = outline.allow_super;
+        if outline.is_arrow {
+            return match parser.parse_arrow_function(false) {
+                Expr::Arrow { params, body: ArrowBody::Block(body), .. } => (params, body),
+                Expr::Arrow { params, body: ArrowBody::Expr(value), .. } => (params, vec![Stmt::Return(Some(*value))]),
+                _ => Default::default(),
+            };
+        }
+        let params = parser.parse_params();
+        parser.expect(&TokenKind::LBrace);
+        let body = parser.parse_block_body();
+        (params, body)
+    }
+
+    fn refer(&mut self, name: &str) {
+        let id = self.references.id(name);
+        self.references.list.push(id);
+    }
+
+    fn function_start(&self, first: usize) -> FunctionStart {
+        let refs = self.references.list.len();
+        FunctionStart { first, params: self.pos, refs, body_refs: refs }
+    }
+
+    fn function_params(&mut self, start: &mut FunctionStart) -> Vec<Param> {
+        let params = self.parse_params();
+        start.body_refs = self.references.list.len();
+        params
+    }
+
+    /// Source of the function just parsed, with an outline if it need not be
+    /// compiled before its first call.
+    fn function_source(&mut self, start: FunctionStart, name: Option<&str>, params: &[Param], body: &[Stmt], is_arrow: bool) -> SourceText {
+        self.references.leave(start.refs, start.body_refs, name, params, body);
+        let mut text = self.source_since(start.first);
+        let Some(source) = &self.source else { return text };
+        if self.pos - start.params < OUTLINE_TOKENS || self.debug_script.is_some() || self.called_at_once(start.first) {
+            return text;
+        }
+        let (from, to) = (self.tokens[start.params].span, self.tokens[self.pos - 1].span);
+        text.1 = Some(alloc::rc::Rc::new(crate::ast::Outline {
+            source: source.clone(),
+            start: from.start,
+            end: to.end,
+            line: from.line,
+            is_arrow,
+            allow_super: self.allow_super,
+            module_url: self.module_url.clone(),
+            free: self.references.list[start.refs..].iter().map(|&id| self.references.names[id as usize].clone()).collect(),
+        }));
+        text
+    }
+
+    /// Whether the function expression at `first` looks like `(function…)()`
+    /// or `!function…()`, rather than an argument.
+    fn called_at_once(&self, first: usize) -> bool {
+        let before = |back: usize| first.checked_sub(back).map(|at| &self.tokens[at].kind);
+        match before(1) {
+            Some(TokenKind::Bang | TokenKind::Plus | TokenKind::Minus | TokenKind::Tilde | TokenKind::Void) => true,
+            Some(TokenKind::LParen) => !matches!(before(2), Some(TokenKind::Ident(_) | TokenKind::RParen | TokenKind::RBracket)),
+            _ => false,
+        }
     }
 
     pub fn tokens(&self) -> &[Token] {
@@ -1441,15 +1587,17 @@ impl Parser {
         self.expect(&TokenKind::Function);
         let is_generator = self.eat(&TokenKind::Star);
         let name = self.ident_str();
-        let params = self.parse_params();
+        let mut start = self.function_start(first);
+        let params = self.function_params(&mut start);
         let body = self.parse_function_block_body();
+        let source = self.function_source(start, None, &params, &body, false);
         Stmt::FunctionDecl {
             name,
             params,
             body,
             is_async,
             is_generator,
-            source: self.source_since(first),
+            source,
         }
     }
 
@@ -1520,10 +1668,12 @@ impl Parser {
                 self.pos += 1;
                 if matches!(self.peek(), TokenKind::LParen) {
                     // Private method: #method() { } or * #method() { }
-                    let params = self.parse_params();
+                    let mut start = self.function_start(first);
+                    let params = self.function_params(&mut start);
                     self.expect(&TokenKind::LBrace);
                     let body = self.parse_block_body();
                     self.expect(&TokenKind::RBrace);
+                    let source = self.function_source(start, None, &params, &body, false);
                     members.push(ClassMember {
                         key: PropKey::Ident(priv_name),
                         kind: ClassMemberKind::Method {
@@ -1533,7 +1683,7 @@ impl Parser {
                             is_async: false,
                         },
                         is_static,
-                        source: self.source_since(first),
+                        source,
                     });
                 } else {
                     // Private field: #name = value
@@ -1564,17 +1714,19 @@ impl Parser {
             {
                 self.pos += 1; // skip 'get'/'set'
                 let key = self.parse_prop_key();
+                let start = self.function_start(first);
                 if is_get {
                     self.expect(&TokenKind::LParen);
                     self.expect(&TokenKind::RParen);
                     self.expect(&TokenKind::LBrace);
                     let body = self.parse_block_body();
                     self.expect(&TokenKind::RBrace);
+                    let source = self.function_source(start, None, &[], &body, false);
                     members.push(ClassMember {
                         key,
                         kind: ClassMemberKind::Getter { body },
                         is_static,
-                        source: self.source_since(first),
+                        source,
                     });
                 } else {
                     self.expect(&TokenKind::LParen);
@@ -1583,11 +1735,13 @@ impl Parser {
                     self.expect(&TokenKind::LBrace);
                     let body = self.parse_block_body();
                     self.expect(&TokenKind::RBrace);
+                    let params = [Param { pattern: Pattern::Ident(param.clone()), default: None, is_rest: false }];
+                    let source = self.function_source(start, None, &params, &body, false);
                     members.push(ClassMember {
                         key,
                         kind: ClassMemberKind::Setter { param, body },
                         is_static,
-                        source: self.source_since(first),
+                        source,
                     });
                 }
                 continue;
@@ -1616,10 +1770,12 @@ impl Parser {
 
             if matches!(self.peek(), TokenKind::LParen) {
                 // Method
-                let params = self.parse_params();
+                let mut start = self.function_start(first);
+                let params = self.function_params(&mut start);
                 self.expect(&TokenKind::LBrace);
                 let body = self.parse_block_body();
                 self.expect(&TokenKind::RBrace);
+                let source = self.function_source(start, None, &params, &body, false);
 
                 let is_ctor = matches!(&key, PropKey::Ident(s) if s == "constructor") && !is_static;
                 let kind = if is_ctor {
@@ -1636,7 +1792,7 @@ impl Parser {
                     key,
                     kind,
                     is_static,
-                    source: self.source_since(first),
+                    source,
                 });
             } else {
                 // Property
@@ -1896,7 +2052,7 @@ impl Parser {
     }
 
     fn parse_arrow_function(&mut self, is_async: bool) -> Expr {
-        let first = self.pos.saturating_sub(is_async as usize);
+        let mut start = self.function_start(self.pos.saturating_sub(is_async as usize));
         let params = if matches!(self.peek(), TokenKind::Ident(_))
             && matches!(self.peek2(), TokenKind::Arrow)
         {
@@ -1911,6 +2067,7 @@ impl Parser {
         };
 
         self.expect(&TokenKind::Arrow);
+        start.body_refs = self.references.list.len();
 
         let body = if matches!(self.peek(), TokenKind::LBrace) {
             self.expect(&TokenKind::LBrace);
@@ -1921,11 +2078,16 @@ impl Parser {
             ArrowBody::Expr(Box::new(self.parse_assignment_expr()))
         };
 
+        let statements: &[Stmt] = match &body {
+            ArrowBody::Block(statements) => statements,
+            ArrowBody::Expr(_) => &[],
+        };
+        let source = self.function_source(start, None, &params, statements, true);
         Expr::Arrow {
             params,
             body,
             is_async,
-            source: self.source_since(first),
+            source,
         }
     }
 
@@ -2360,6 +2522,7 @@ impl Parser {
         let mut expressions = Vec::with_capacity(template.expressions.len());
         for tokens in &template.expressions {
             let mut inner = Self::new(tokens.clone());
+            inner.references = core::mem::take(&mut self.references);
             inner.source = self.source.clone();
             inner.module_url = self.module_url.clone();
             inner.allow_super = self.allow_super;
@@ -2369,6 +2532,7 @@ impl Parser {
                 inner.syntax_error("Missing } in template expression");
             }
             self.errors.append(&mut inner.errors);
+            self.references = inner.references;
         }
         expressions
     }
@@ -2516,6 +2680,7 @@ impl Parser {
             }
             TokenKind::Ident(s) => {
                 self.pos += 1;
+                self.refer(&s);
                 Expr::Ident(s)
             }
             TokenKind::As
@@ -2535,6 +2700,7 @@ impl Parser {
                     // parsed in statement position before we get here.
                     self.parse_import_expr()
                 } else {
+                    self.refer(&name);
                     Expr::Ident(name)
                 }
             }
@@ -2560,6 +2726,7 @@ impl Parser {
                     self.parse_function_expr(true)
                 } else {
                     self.pos += 1;
+                    self.refer("async");
                     Expr::Ident(String::from("async"))
                 }
             }
@@ -2572,6 +2739,7 @@ impl Parser {
                     );
                     Expr::Undefined
                 } else {
+                    self.refer("super");
                     Expr::Ident(String::from("super"))
                 }
             }
@@ -2657,12 +2825,14 @@ impl Parser {
                 self.pos += 1; // skip 'async'
                 let is_generator = self.eat(&TokenKind::Star);
                 let key = self.parse_prop_key();
-                let params = self.parse_params();
+                let mut start = self.function_start(first);
+                let params = self.function_params(&mut start);
                 self.expect(&TokenKind::LBrace);
                 self.allow_super += 1;
                 let body = self.parse_block_body();
-                self.allow_super = self.allow_super.saturating_sub(1);
                 self.expect(&TokenKind::RBrace);
+                let source = self.function_source(start, None, &params, &body, false);
+                self.allow_super = self.allow_super.saturating_sub(1);
                 props.push(ObjProp {
                     key,
                     value: Expr::FunctionExpr {
@@ -2671,7 +2841,7 @@ impl Parser {
                         body,
                         is_async: true,
                         is_generator,
-                        source: self.source_since(first),
+                        source,
                     },
                     kind: PropKind::Method,
                     shorthand: false,
@@ -2686,12 +2856,14 @@ impl Parser {
             if matches!(self.peek(), TokenKind::Star) {
                 self.pos += 1; // skip '*'
                 let key = self.parse_prop_key();
-                let params = self.parse_params();
+                let mut start = self.function_start(first);
+                let params = self.function_params(&mut start);
                 self.expect(&TokenKind::LBrace);
                 self.allow_super += 1;
                 let body = self.parse_block_body();
-                self.allow_super = self.allow_super.saturating_sub(1);
                 self.expect(&TokenKind::RBrace);
+                let source = self.function_source(start, None, &params, &body, false);
+                self.allow_super = self.allow_super.saturating_sub(1);
                 props.push(ObjProp {
                     key,
                     value: Expr::FunctionExpr {
@@ -2700,7 +2872,7 @@ impl Parser {
                         body,
                         is_async: false,
                         is_generator: true,
-                        source: self.source_since(first),
+                        source,
                     },
                     kind: PropKind::Method,
                     shorthand: false,
@@ -2723,12 +2895,14 @@ impl Parser {
                 let accessor_kind = if is_get { PropKind::Get } else { PropKind::Set };
                 self.pos += 1; // skip 'get' or 'set'
                 let key = self.parse_prop_key();
-                let params = self.parse_params();
+                let mut start = self.function_start(first);
+                let params = self.function_params(&mut start);
                 self.expect(&TokenKind::LBrace);
                 self.allow_super += 1;
                 let body = self.parse_block_body();
-                self.allow_super = self.allow_super.saturating_sub(1);
                 self.expect(&TokenKind::RBrace);
+                let source = self.function_source(start, None, &params, &body, false);
+                self.allow_super = self.allow_super.saturating_sub(1);
                 props.push(ObjProp {
                     key,
                     value: Expr::FunctionExpr {
@@ -2737,7 +2911,7 @@ impl Parser {
                         body,
                         is_async: false,
                         is_generator: false,
-                        source: self.source_since(first),
+                        source,
                     },
                     kind: accessor_kind,
                     shorthand: false,
@@ -2757,6 +2931,7 @@ impl Parser {
                 TokenKind::Comma | TokenKind::RBrace | TokenKind::Eq
             ) {
                 if let PropKey::Ident(ref name) = key {
+                    self.refer(name);
                     let value = if self.eat(&TokenKind::Eq) {
                         // { x = default } — shorthand with default (destructuring pattern)
                         let default = self.parse_assignment_expr();
@@ -2781,12 +2956,14 @@ impl Parser {
 
             // Method shorthand: { foo() { } }
             if matches!(self.peek(), TokenKind::LParen) {
-                let params = self.parse_params();
+                let mut start = self.function_start(first);
+                let params = self.function_params(&mut start);
                 self.expect(&TokenKind::LBrace);
                 self.allow_super += 1;
                 let body = self.parse_block_body();
-                self.allow_super = self.allow_super.saturating_sub(1);
                 self.expect(&TokenKind::RBrace);
+                let source = self.function_source(start, None, &params, &body, false);
+                self.allow_super = self.allow_super.saturating_sub(1);
                 props.push(ObjProp {
                     key,
                     value: Expr::FunctionExpr {
@@ -2795,7 +2972,7 @@ impl Parser {
                         body,
                         is_async: false,
                         is_generator: false,
-                        source: self.source_since(first),
+                        source,
                     },
                     kind: PropKind::Method,
                     shorthand: false,
@@ -2832,8 +3009,10 @@ impl Parser {
         } else {
             None
         };
-        let params = self.parse_params();
+        let mut start = self.function_start(first);
+        let params = self.function_params(&mut start);
         let body = self.parse_function_expr_block_body(function_pos);
+        let source = self.function_source(start, name.as_deref(), &params, &body, false);
         #[cfg(feature = "host")]
         if std::env::var_os("LIBJS_DEBUG_PARSER_FUNCTION_END").is_some()
             && (body.len() > 100 || params.len() == 1)
@@ -2852,7 +3031,7 @@ impl Parser {
             body,
             is_async,
             is_generator,
-            source: self.source_since(first),
+            source,
         }
     }
 

@@ -492,12 +492,40 @@ pub struct Chunk {
     pub current_line: u32,
     /// Text of the function, reported by Function.prototype.toString.
     pub source: crate::ast::SourceText,
+    /// Set for a function without code, see `Chunk::ready`.
+    pub(crate) pending: Option<Rc<Pending>>,
     /// Machine code, once the function has run often enough.
     #[cfg(target_arch = "x86_64")]
     pub(crate) native: crate::native::Slot,
 }
 
+/// A function that is compiled when it is first called.
+pub(crate) struct Pending {
+    pub outline: Rc<crate::ast::Outline>,
+    pub named_expr: bool,
+    pub is_strict: bool,
+    pub static_super: bool,
+    pub compiled: core::cell::OnceCell<Rc<Chunk>>,
+}
+
+impl core::fmt::Debug for Pending {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Pending")
+    }
+}
+
 impl Chunk {
+    /// The function with its code, compiled now if this is the first call.
+    pub(crate) fn ready(self: &Rc<Self>) -> Rc<Chunk> {
+        match &self.pending {
+            None => self.clone(),
+            Some(pending) => pending
+                .compiled
+                .get_or_init(|| crate::compiler::Compiler::compile_pending(self, pending))
+                .clone(),
+        }
+    }
+
     pub(crate) fn is_constructable(&self) -> bool {
         !self.is_async && !self.is_arrow && !self.is_generator
     }
@@ -530,6 +558,7 @@ impl Chunk {
             line_map: Vec::new(),
             current_line: 0,
             source: Default::default(),
+            pending: None,
             #[cfg(target_arch = "x86_64")]
             native: Default::default(),
         }

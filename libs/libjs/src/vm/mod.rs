@@ -839,6 +839,17 @@ impl Vm {
     }
 
     /// Keep a full copy only if the compiler retained the arguments prologue.
+    /// What to run for this function. Compiles it before its first call.
+    fn callable_kind(function: &Rc<RefCell<JsFunction>>) -> FnKind {
+        let waiting = match &function.borrow().kind {
+            FnKind::Bytecode(chunk) if chunk.pending.is_some() => chunk.clone(),
+            kind => return kind.clone(),
+        };
+        let kind = FnKind::Bytecode(waiting.ready());
+        function.borrow_mut().kind = kind.clone();
+        kind
+    }
+
     fn call_prologue(chunk: &Chunk, args: &[JsValue]) -> (usize, Vec<JsValue>) {
         if chunk.call_entry == 0 {
             (0, args.to_vec())
@@ -2638,7 +2649,10 @@ impl Vm {
                 }
                 Op::Closure(idx) => {
                     let chunk = match &self.frames[frame_idx].chunk.constants[idx as usize] {
-                        Constant::Function(c) => c.clone(),
+                        Constant::Function(c) => match &c.pending {
+                            Some(pending) => pending.compiled.get().unwrap_or(c).clone(),
+                            None => c.clone(),
+                        },
                         _ => Rc::new(Chunk::new()),
                     };
                     // Capture upvalue cells as described by the chunk's upvalue_refs.

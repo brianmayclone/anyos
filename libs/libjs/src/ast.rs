@@ -445,11 +445,26 @@ pub struct CatchClause {
 
 /// Source range of a function or class, for Function.prototype.toString.
 #[derive(Clone, Default)]
-pub struct SourceText(Option<(alloc::rc::Rc<str>, u32, u32)>);
+pub struct SourceText(Option<(alloc::rc::Rc<str>, u32, u32)>, pub(crate) Option<alloc::rc::Rc<Outline>>);
+
+/// What is needed to compile a function when it is first called. Its text has
+/// been parsed once, so all syntax errors are known.
+pub(crate) struct Outline {
+    pub source: alloc::rc::Rc<str>,
+    /// From the parameters to the end of the body.
+    pub start: u32,
+    pub end: u32,
+    pub line: u32,
+    pub is_arrow: bool,
+    pub allow_super: usize,
+    pub module_url: Option<String>,
+    /// Names the function may take from the code around it.
+    pub free: Vec<alloc::rc::Rc<str>>,
+}
 
 impl SourceText {
     pub fn new(source: &alloc::rc::Rc<str>, start: u32, end: u32) -> Self {
-        SourceText(Some((source.clone(), start, end)))
+        SourceText(Some((source.clone(), start, end)), None)
     }
 
     pub fn text(&self) -> Option<&str> {

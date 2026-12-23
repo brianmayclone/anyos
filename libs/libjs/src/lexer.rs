@@ -23,6 +23,14 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// Tokenize a part of the source. Positions refer to the whole.
+    pub(crate) fn tokenize_part(source: &str, start: u32, end: u32, line: u32) -> Vec<Token> {
+        let mut lexer = Lexer::new(&source[..end as usize]);
+        lexer.pos = start as usize;
+        lexer.line = line;
+        lexer.scan(false)
+    }
+
     /// Tokenize the entire source into a Vec of tokens.
     pub fn tokenize(source: &str) -> Vec<Token> {
         Lexer::new(source).scan(false)

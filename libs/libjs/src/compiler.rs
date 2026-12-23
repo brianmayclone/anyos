@@ -1,6 +1,8 @@
 //! Compiles JavaScript AST into bytecode.
 
 mod chain;
+#[cfg(all(test, feature = "host"))]
+mod lazy_tests;
 pub(crate) mod modules;
 
 use alloc::collections::BTreeMap;
@@ -13,14 +15,14 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::ast::*;
-use crate::bytecode::{AsyncStep, Chunk, Constant, Op, UpvalueRef};
+use crate::bytecode::{AsyncStep, Chunk, Constant, Op, Pending, UpvalueRef};
 use crate::lexer::Lexer;
 use crate::parser::Parser;
 use crate::table::Table;
 
 /// Collects declared names once each, in source order. Bundles declare
 /// thousands of variables in one function and need the indexed form.
-trait NameSink {
+pub(crate) trait NameSink {
     fn add(&mut self, name: &String);
 }
 
@@ -296,6 +298,11 @@ pub struct Compiler {
     pending_source: SourceText,
     /// Names used so far. All functions share one copy of each.
     names: Table<()>,
+    /// What a function compiled on its own takes from its surroundings.
+    /// Its first scope then stands for all of them.
+    outer: Option<Vec<UpvalueDesc>>,
+    /// Compile every function at once.
+    pub(crate) eager: bool,
 }
 
 impl Compiler {
@@ -317,6 +324,8 @@ impl Compiler {
             static_super: false,
             pending_source: SourceText::default(),
             names: Table::new(),
+            outer: None,
+            eager: false,
         }
     }
 
@@ -1098,6 +1107,9 @@ impl Compiler {
     fn resolve_upvalue_in_scope(&mut self, scope_idx: usize, name: &str) -> Option<u16> {
         if scope_idx == 0 {
             return None; // nothing above global scope
+        }
+        if scope_idx == 1 && self.outer.is_some() {
+            return self.scopes[1].upvalues.iter().position(|uv| uv.name == name).map(|at| at as u16);
         }
         // Try as a direct local in the immediately enclosing scope.
         if let Some(local_slot) = self.scopes[scope_idx - 1].resolve_local(name) {
@@ -2895,6 +2907,80 @@ impl Compiler {
         self.compile_function_impl(None, params, body, is_async, false, false, true);
     }
 
+    /// Names a function declares at the top of its body.
+    pub(crate) fn collect_function_names(body: &[Stmt], out: &mut impl NameSink) {
+        // Strict rules, as they hoist fewer functions out of blocks.
+        Self::collect_var_names(body, out, false, true);
+        for stmt in body {
+            match stmt {
+                Stmt::VarDecl { kind: VarKind::Let | VarKind::Const, decls } => {
+                    decls.iter().for_each(|decl| Self::collect_pattern_names(&decl.name, out));
+                }
+                Stmt::ClassDecl { name, .. } => out.add(name),
+                _ => {}
+            }
+        }
+    }
+
+    /// Leave a function for its first call. It captures its surroundings now.
+    fn postpone_function(&mut self, mut chunk: Chunk, outline: Rc<crate::ast::Outline>, named_expr: bool) {
+        self.scopes.push(Scope::new());
+        let current = self.scopes.len() - 1;
+        for name in &outline.free {
+            self.resolve_upvalue_in_scope(current, name);
+            if &**name == "super" {
+                self.resolve_upvalue_in_scope(current, "$$super$$");
+            }
+        }
+        let upvalues = self.scopes.pop().unwrap().upvalues;
+        Self::describe_upvalues(&mut chunk, &upvalues);
+        chunk.pending = Some(Rc::new(Pending {
+            outline,
+            named_expr,
+            is_strict: self.is_strict,
+            static_super: self.static_super,
+            compiled: Default::default(),
+        }));
+        let ci = self.add_const(Constant::Function(Rc::new(chunk)));
+        self.emit(Op::Closure(ci));
+    }
+
+    /// Compile a function that waited for its first call.
+    pub(crate) fn compile_pending(chunk: &Chunk, pending: &Pending) -> Rc<Chunk> {
+        let (params, body) = crate::parser::Parser::function(&pending.outline);
+        let mut compiler = Compiler::new();
+        compiler.is_strict = pending.is_strict;
+        compiler.static_super = pending.static_super;
+        compiler.scopes.push(Scope::new());
+        compiler.outer = Some((0..chunk.upvalues.len()).map(|at| UpvalueDesc {
+            name: chunk.upvalue_names[at].clone(),
+            is_local: chunk.upvalues[at].is_local,
+            index: chunk.upvalues[at].index,
+            mutable: chunk.upvalue_mutable[at],
+            starts_tdz: chunk.upvalue_starts_tdz[at],
+        }).collect());
+        let name = chunk.name.as_ref().map(|name| String::from(name.as_str()));
+        compiler.compile_function_impl(
+            name.as_ref(), &params, &body, chunk.is_async, pending.named_expr, chunk.is_generator, chunk.is_arrow,
+        );
+        let function = compiler.scopes.pop().unwrap().chunk.constants.into_iter().rev().find_map(|constant| match constant {
+            Constant::Function(function) => Some(function),
+            _ => None,
+        });
+        let mut function = function.unwrap_or_else(|| Rc::new(Chunk::new()));
+        if let Some(chunk_mut) = Rc::get_mut(&mut function) {
+            chunk_mut.source = chunk.source.clone();
+        }
+        function
+    }
+
+    fn describe_upvalues(chunk: &mut Chunk, upvalues: &[UpvalueDesc]) {
+        chunk.upvalue_names = upvalues.iter().map(|uv| uv.name.clone()).collect();
+        chunk.upvalue_mutable = upvalues.iter().map(|uv| uv.mutable).collect();
+        chunk.upvalue_starts_tdz = upvalues.iter().map(|uv| uv.starts_tdz).collect();
+        chunk.upvalues = upvalues.iter().map(|uv| UpvalueRef { is_local: uv.is_local, index: uv.index }).collect();
+    }
+
     fn compile_function_impl(
         &mut self,
         name: Option<&String>,
@@ -2905,7 +2991,8 @@ impl Compiler {
         is_generator: bool,
         is_arrow: bool,
     ) {
-        let source = core::mem::take(&mut self.pending_source);
+        let mut source = core::mem::take(&mut self.pending_source);
+        let outline = source.1.take().filter(|_| self.with_depth == 0 && !self.eager);
         // Detect strict mode early (before param validation) — check if body
         // starts with "use strict" directive (ES2023 §10.2.1 step 4).
         let fn_strict = self.is_strict
@@ -2966,6 +3053,15 @@ impl Compiler {
             .take_while(|p| !p.is_rest && p.default.is_none())
             .count();
         func_scope.chunk.param_count = formal_length as u16;
+        if let Some(outline) = outline {
+            func_scope.chunk.strict = fn_strict;
+            self.postpone_function(func_scope.chunk, outline, named_expr);
+            self.binding_is_global = prev_binding_is_global;
+            return;
+        }
+        if self.scopes.len() == 1 {
+            func_scope.upvalues = self.outer.as_mut().map(core::mem::take).unwrap_or_default();
+        }
 
         // Find the rest parameter (last param with is_rest=true), if any.
         let rest_param_idx = params.iter().position(|p| p.is_rest);
@@ -3230,22 +3326,7 @@ impl Compiler {
             !func_chunk.captured_locals.contains(&true) && !func_chunk.local_starts_tdz.contains(&true);
         func_chunk.local_names = func_scope.locals.iter().map(|l| l.name.clone()).collect();
         // Copy upvalue descriptors into the chunk so the VM knows how to capture them.
-        func_chunk.upvalue_names = func_scope
-            .upvalues
-            .iter()
-            .map(|uv| uv.name.clone())
-            .collect();
-        func_chunk.upvalue_mutable = func_scope.upvalues.iter().map(|uv| uv.mutable).collect();
-        func_chunk.upvalue_starts_tdz =
-            func_scope.upvalues.iter().map(|uv| uv.starts_tdz).collect();
-        func_chunk.upvalues = func_scope
-            .upvalues
-            .iter()
-            .map(|uv| UpvalueRef {
-                is_local: uv.is_local,
-                index: uv.index,
-            })
-            .collect();
+        Self::describe_upvalues(&mut func_chunk, &func_scope.upvalues);
         let ci = self.add_const(Constant::Function(Rc::new(func_chunk)));
         self.emit(Op::Closure(ci));
 
