@@ -96,6 +96,13 @@ void mainCRTStartup(void) {
     CHECK(file != ~0u && _lwrite(file, P("0123456789"), 10) == 10 && !_lclose(file));
     file = _lopen(P("C:\\setup32.tmp"), 0);
     CHECK(file != ~0u && _llseek(file, (U)-4, 2) == 6 && _lread(file, P(text), 32) == 4 && text[0] == '6');
+    // Archives set all three times. Only two of them can be stored.
+    GET(F4, kernel, SetFileTime);
+    GET(F4, kernel, GetFileTime);
+    U writable = _lopen(P("C:\\setup32.tmp"), 2), stamp[2] = {0x256d4000, 0x01bf53eb}, read[2] = {0, 0};
+    CHECK(SetFileTime(writable, P(stamp), P(stamp), P(stamp)) && GetFileTime(writable, 0, 0, P(read)));
+    CHECK(read[0] == stamp[0] && read[1] == stamp[1]);
+    CHECK(!SetFileTime(writable, P(stamp), 0, 0) && GetLastError() == 50 && !_lclose(writable));
     CHECK(_lwrite(file, P("x"), 1) == ~0u && !_lclose(file) && _lopen(P("C:\\setup32.no"), 0) == ~0u);
     GET(F1, kernel, DeleteFileA);
     CHECK(DeleteFileA(P("C:\\setup32.tmp")));

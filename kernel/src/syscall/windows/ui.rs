@@ -454,7 +454,9 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
         "richedit20a" | "richedit20w" | "richedit50w" => RICHEDIT,
         "rebarwindow32" => REBAR,
         "combobox" | "comboboxex32" => COMBO,
-        "static" => STATIC,
+        // Animations of setup programs stay an empty area. Refusing the control
+        // would fail the whole dialog.
+        "static" | "sysanimate32" => STATIC,
         "button" => BUTTON,
         "msctls_statusbar32" => STATUS,
         "msctls_progress32" => PROGRESS,
@@ -478,7 +480,11 @@ fn control(pd: u64, s: WindowState, surface: &Surface, regs: &SyscallRegs, wide:
     } else {
         read_wxe_string(regs.r8, wide)?
     };
-    let mut flags = class | ((regs.r9 as u32 & 0xffff) << 16);
+    let animation = name == "sysanimate32";
+    let text = if animation { String::new() } else { text };
+    // The low style bits of an animation have another meaning.
+    let style = regs.r9 as u32 & if animation { 0xffe0 } else { 0xffff };
+    let mut flags = class | (style << 16);
     if regs.r9 & 0x0001_0000 != 0 {
         flags |= CHILD_TABSTOP;
     }

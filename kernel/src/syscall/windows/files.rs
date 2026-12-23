@@ -356,15 +356,17 @@ fn set_times(handle: u64, created: u64, access: u64, modified: u64) -> Result<u6
     if !io.write_attributes {
         return Err(5);
     }
-    // anyOS exFAT stores GID and mode at the creation-time offset.
-    // Reject the whole request before changing any field.
-    if time_value(created)?.is_some() {
-        return Err(50);
-    }
+    // anyOS exFAT stores GID and mode at the creation-time offset. As on
+    // Windows file systems without that field, the time is checked and dropped
+    // when it comes with others. Alone it would have no effect at all.
+    let created = time_value(created)?.is_some();
     let change = TimeUpdate {
         atime: time_value(access)?.map(|t| t.0),
         mtime: time_value(modified)?,
     };
+    if created && change.atime.is_none() && change.mtime.is_none() {
+        return Err(50);
+    }
     let _guard = io.position.lock();
     if !sharing::io(fd).is_some_and(|s| alloc::sync::Arc::ptr_eq(&s, &io)) {
         return Err(6);
