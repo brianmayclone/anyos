@@ -67,6 +67,13 @@
 PRIVATE NSMutableDictionary *parts(void); // number -> view, not retained
 PRIVATE NSMutableArray *open_windows(void); // all windows, not retained
 PRIVATE void redraw_later(void);
+PRIVATE void control_paint(NSRect r, int kind, int value, int look, uint32_t color, BOOL upright); // into the current context
+@interface NSCell (Parts)
+- (nullable NSControl *)_owner; - (int)_look; - (int)_sort; - (BOOL)_edged; - (nullable NSButton *)_button;
+@end
+@interface NSButton (Parts)
+- (BOOL)_stays;
+@end
 PRIVATE BOOL own(NSView *v, SEL s, Class base); // whether a subclass has its own method
 PRIVATE void menu_changed(void);
 PRIVATE NSEventModifierFlags modifiers(int m);

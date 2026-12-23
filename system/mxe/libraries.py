@@ -344,7 +344,7 @@ class Builder:
         appkit = self.root / f"{FRAMEWORKS}/AppKit.framework/AppKit".lstrip("/")
         imageio = self.root / f"{FRAMEWORKS}/ImageIO.framework/ImageIO".lstrip("/")
         layers, surface = (self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("QuartzCore", "IOSurface"))
-        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "layers"):
+        for name in ("appkit", "nib", "table", "image", "editor", "panel", "layout", "layers", "cells"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, appkit, layers, surface, imageio, graphics, core, objc, self.libsystem(parts, [cxx, abi, objc, core, graphics, text, imageio, layers, surface, appkit]), "-o", out / name)
         sound = [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("CoreAudio", "AudioToolbox")]

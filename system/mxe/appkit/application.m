@@ -187,7 +187,12 @@ static void send_menu(BOOL always) {
 // ---- Clipboard
 NAMED(NSPasteboardTypeString, "public.utf8-plain-text") NAMED(NSStringPboardType, "NSStringPboardType") NAMED(NSPasteboardTypeURL, "public.url") NAMED(NSPasteboardTypeFileURL, "public.file-url") NAMED(NSPasteboardURLReadingFileURLsOnlyKey, "NSPasteboardURLReadingFileURLsOnlyKey") NAMED(NSPasteboardURLReadingContentsConformToTypesKey, "NSPasteboardURLReadingContentsConformToTypesKey")
 @implementation NSPasteboard { NSMutableDictionary *_data; BOOL _general; NSInteger _changes; }
-static NSString *type(NSString *t) { return [t isEqual:NSStringPboardType] ? NSPasteboardTypeString : t; }
+// The names that types had before they were type identifiers.
+NAMED(NSFilenamesPboardType, "NSFilenamesPboardType") NAMED(NSTIFFPboardType, "NeXT TIFF v4.0 pasteboard type") NAMED(NSRTFPboardType, "NeXT Rich Text Format v1.0 pasteboard type") NAMED(NSRTFDPboardType, "NeXT RTFD pasteboard type") NAMED(NSHTMLPboardType, "Apple HTML pasteboard type") NAMED(NSPDFPboardType, "Apple PDF pasteboard type") NAMED(NSPostScriptPboardType, "NeXT Encapsulated PostScript v1.2 pasteboard type") NAMED(NSColorPboardType, "NSColor pasteboard type") NAMED(NSFontPboardType, "NeXT font pasteboard type") NAMED(NSRulerPboardType, "NeXT ruler pasteboard type") NAMED(NSTabularTextPboardType, "NeXT tabular text pasteboard type") NAMED(NSMultipleTextSelectionPboardType, "NSMultipleTextSelectionPboardType") NAMED(NSVCardPboardType, "NeXT VCard pasteboard type") NAMED(NSInkTextPboardType, "NeXT Ink Text pasteboard type") NAMED(NSURLPboardType, "Apple URL pasteboard type") NAMED(NSFilesPromisePboardType, "Apple files promise pasteboard type")
+static NSString *type(NSString *t) {
+  static NSDictionary *now; if (!now) now = [[NSDictionary alloc] initWithObjectsAndKeys:NSPasteboardTypeString, NSStringPboardType, @"public.tiff", NSTIFFPboardType, @"public.rtf", NSRTFPboardType, @"com.apple.flat-rtfd", NSRTFDPboardType, @"public.html", NSHTMLPboardType, @"com.adobe.pdf", NSPDFPboardType, @"com.apple.cocoa.pasteboard.color", NSColorPboardType, NSPasteboardTypeURL, NSURLPboardType, nil];
+  NSString *n = [now objectForKey:t]; return n ? n : t;
+}
 + (NSPasteboard *)generalPasteboard { static NSPasteboard *p; if (!p) { p = [[NSPasteboard alloc] init]; p->_general = YES; } return p; }
 + (NSPasteboard *)pasteboardWithName:(NSString *)n { static NSMutableDictionary *all; if (!all) all = [[NSMutableDictionary alloc] init]; NSPasteboard *p = [all objectForKey:n]; if (!p) { p = [[[NSPasteboard alloc] init] autorelease]; [all setObject:p forKey:n]; } return p; }
 - (id)init { if ((self = [super init])) _data = [[NSMutableDictionary alloc] init]; return self; } - (void)dealloc { [_data release]; [super dealloc]; }

@@ -1,0 +1,39 @@
+// Controls that a program draws into a picture of its own. `cells show` puts the
+// picture into a window.
+#import <AppKit/AppKit.h>
+#include <stdio.h>
+#include <string.h>
+
+static int checks, failures;
+#define CHECK(x) do { checks++; if (!(x)) { failures++; printf("cells: line %d: %s\n", __LINE__, #x); } } while (0)
+@interface NSView (Pictures)
+- (NSBitmapImageRep *)bitmapImageRepForCachingDisplayInRect:(NSRect)r;
+- (void)cacheDisplayInRect:(NSRect)r toBitmapImageRep:(NSBitmapImageRep *)b;
+@end
+static NSBitmapImageRep *drawn(NSView *v) { NSBitmapImageRep *b = [v bitmapImageRepForCachingDisplayInRect:v.bounds]; [v cacheDisplayInRect:v.bounds toBitmapImageRep:b]; return b; }
+// How many pixels show something.
+static long seen(NSBitmapImageRep *b) { long n = 0; const unsigned char *p = b.bitmapData; for (long i = 0; i < b.pixelsWide * b.pixelsHigh; i++) n += p[4 * i + 3] > 8; return n; }
+static BOOL differ(NSView *a, NSView *b) { NSBitmapImageRep *x = drawn(a), *y = drawn(b); return memcmp(x.bitmapData, y.bitmapData, (size_t)(x.pixelsWide * x.pixelsHigh * 4)) != 0; }
+
+@interface Flipped : NSView
+@end
+@implementation Flipped
+- (BOOL)isFlipped { return YES; }
+@end
+
+int main(int argc, char **argv) {
+  @autoreleasepool {
+    [NSApplication sharedApplication]; NSView *all = [[Flipped alloc] initWithFrame:NSMakeRect(0, 0, 300, 260)]; CGFloat y = 10;
+    NSButton *push = [NSButton buttonWithTitle:@"Push" target:nil action:NULL], *main = [NSButton buttonWithTitle:@"Default" target:nil action:NULL], *check = [NSButton checkboxWithTitle:@"Checked" target:nil action:NULL], *radio = [NSButton radioButtonWithTitle:@"Radio" target:nil action:NULL];
+    main.keyEquivalent = @"\r"; check.state = NSControlStateValueOn; NSPopUpButton *list = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 160, 28) pullsDown:NO]; [list addItemsWithTitles:@[@"One", @"Two"]]; [list selectItemAtIndex:1];
+    NSSlider *slide = [NSSlider sliderWithValue:30 minValue:0 maxValue:100 target:nil action:NULL]; NSProgressIndicator *bar = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0, 0, 160, 12)]; bar.indeterminate = NO; bar.doubleValue = 60; NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 160, 28)]; field.stringValue = @"Text"; ((NSCell *)field.cell).bezeled = YES;
+    NSArray *views = @[push, main, check, radio, list, slide, bar, field];
+    for (NSView *v in views) { NSRect f = v.frame; f.origin = NSMakePoint(10, y); v.frame = f; y += f.size.height + 4; long n = seen(drawn(v)); if (n < 40) printf("cells: %s shows %ld pixels\n", object_getClassName(v), n); CHECK(n >= 40); [all addSubview:v]; }
+    NSButton *off = [NSButton checkboxWithTitle:@"Checked" target:nil action:NULL]; off.frame = check.frame; CHECK(differ(off, check)); off.state = NSControlStateValueOn; CHECK(!differ(off, check)); off.enabled = NO; CHECK(differ(off, check));
+    NSSlider *other = [NSSlider sliderWithValue:80 minValue:0 maxValue:100 target:nil action:NULL]; other.frame = slide.frame; CHECK(differ(other, slide)); other.doubleValue = 30; CHECK(!differ(other, slide));
+    NSSliderCell *c = (NSSliderCell *)slide.cell; CHECK([c isKindOfClass:[NSSliderCell class]]); NSRect k = [c knobRectFlipped:NO]; CHECK(NSMidX(k) > 20 && NSMidX(k) < slide.bounds.size.width / 2); CHECK(!c.vertical);
+    NSBitmapImageRep *b = drawn(all); CHECK(seen(b) > 2000); printf("cells: %d checks, %d failures\n", checks, failures); fflush(stdout);
+    if (argc > 1 && !strcmp(argv[1], "show")) { NSImage *i = [[NSImage alloc] initWithSize:all.frame.size]; [i addRepresentation:b]; NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(200, 200, 300, 260) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO]; NSImageView *v = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 0, 300, 260)]; v.image = i; w.title = @"Cells"; w.contentView = v; [w makeKeyAndOrderFront:nil]; [NSApp run]; }
+  }
+  return failures != 0;
+}

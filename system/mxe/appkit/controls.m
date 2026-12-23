@@ -27,6 +27,7 @@ VALUE(id, target, setTarget, _target) VALUE(SEL, action, setAction, _action) VAL
 - (void)_type { if (!_font) return; CTFontSymbolicTraits t = CTFontGetSymbolicTraits((CTFontRef)_font); control_set(self, SET_FONT, t & kCTFontTraitMonoSpace ? 4 : t & kCTFontTraitBold ? 1 : t & kCTFontTraitItalic ? 3 : 0); control_set(self, SET_FONT_SIZE, lround([_font pointSize])); }
 - (int)_part { return KIND_VIEW; } - (void)_show { }
 - (int)_kind { return [self _draws] ? KIND_VIEW : [self _part]; }
+- (BOOL)_draws { return own(self, @selector(drawRect:), [NSControl class]); } - (void)drawRect:(NSRect)r { [[self cell] drawWithFrame:_bounds inView:self]; }
 - (void)_describe { if (_disabled) control_set(self, SET_ENABLED, 0); [self _type]; [self _show]; }
 @end
 
@@ -123,6 +124,13 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (double)minValue { return _least; } - (void)setMinValue:(double)v { _least = v; [self _show]; } - (double)maxValue { return _most; } - (void)setMaxValue:(double)v { _most = v; [self _show]; } - (void)setDoubleValue:(double)d { [super setDoubleValue:fmax(_least, fmin(_most, d))]; }
 - (int)_part { return KIND_SLIDER; } - (void)_show { if (_most > _least) control_set(self, SET_STATE, lround(([self doubleValue] - _least) / (_most - _least) * 100)); } - (NSSize)intrinsicContentSize { return NSMakeSize(-1, 24); }
 - (void)_used:(const Event *)e text:(NSString *)t { if (e->v[0] != ACTION_CHANGE) return; double d = _least + (_most - _least) * e->v[1] / 100.; [_value autorelease]; _value = [[NSNumber alloc] initWithDouble:d]; [self sendAction:_action to:_target]; }
+@end
+@implementation NSProgressIndicator (Drawing)
+- (BOOL)_draws { return own(self, @selector(drawRect:), [NSProgressIndicator class]); } - (void)drawRect:(NSRect)r { if ([self style] == 1) return; double a = [self minValue], b = [self maxValue]; control_paint([self bounds], KIND_PROGRESS, b > a && ![self isIndeterminate] ? (int)lround(([self doubleValue] - a) / (b - a) * 100) : 0, 0, 0, NO); }
+@end
+@implementation NSBox (Drawing)
+- (BOOL)_draws { return own(self, @selector(drawRect:), [NSBox class]); }
+- (void)drawRect:(NSRect)r { NSUInteger t = [self boxType]; if (t == 4) { [[self fillColor] set]; if (![self isTransparent]) [[NSBezierPath bezierPathWithRoundedRect:[self bounds] xRadius:[self cornerRadius] yRadius:[self cornerRadius]] fill]; } else control_paint([self bounds], t == 2 ? KIND_DIVIDER : KIND_GROUP, 0, 0, 0, NO); }
 @end
 @implementation NSProgressIndicator { double _least, _most, _now; BOOL _endless, _stays, _runs; NSUInteger _style; }
 - (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _most = 100; _endless = _stays = YES; } return self; }

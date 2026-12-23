@@ -229,10 +229,10 @@ AXE starts any APK with x86-64 or ARM64 code or without native code. Not every a
 
 | Software | Platform | Installable | Usable | What worked or stopped the test |
 |---|---|:---:|:---:|---|
-| [Audacity 4.0.2](../tests/compat/mxe_audacity.py) | macOS · MXE | ? | ✓ | Intel. Generated a tone, played it without gaps and exported it as AIFF. The waveform of a clip stays empty, because graphics through Metal and OpenGL are missing. Recording and plug-ins do not work, the update and account functions are untested. |
-| [KeePassXC 2.8.0](../tests/compat/mxe_keepassxc.py) | macOS · MXE | ? | ✓ | Intel. Created a database, added an entry, saved, locked and opened it again. Browser integration, automatic typing and security keys are untested. |
-| [MacVim 9.2.1252](../tests/compat/mxe_macvim.py) | macOS · MXE | ? | ✓ | Intel. Wrote, replaced and saved text, read the output of a shell command and scrolled a longer file. Update checks were off. Tabs, printing and plug-ins are untested. |
-| [Transmission 4.1.5](../tests/compat/mxe_transmission.py) | macOS · MXE | ? | ✓ | Intel. Added a torrent, downloaded 2 MB from a web seed, paused it from the context menu and quit. The checksum of the file matched. Trackers and peers are untested. |
+| [Audacity 4.0.2](../tests/compat/mxe_audacity.py) | macOS · MXE | ? | ✓ | ARM64 (translated) and Intel. Generated a tone, played it without gaps and exported it as AIFF. The waveform of a clip stays empty, because graphics through Metal and OpenGL are missing. Recording and plug-ins do not work, the update and account functions are untested. |
+| [KeePassXC 2.8.0](../tests/compat/mxe_keepassxc.py) | macOS · MXE | ? | ✓ | ARM64 (translated) and Intel. Created a database, added an entry, saved, locked and opened it again. Browser integration, automatic typing and security keys are untested. |
+| [MacVim 9.2.1252](../tests/compat/mxe_macvim.py) | macOS · MXE | ? | ✓ | ARM64 (translated) and Intel. Wrote, replaced and saved text, read the output of a shell command and scrolled a longer file. Update checks were off. Tabs, printing and plug-ins are untested. |
+| [Transmission 4.1.5](../tests/compat/mxe_transmission.py) | macOS · MXE | ? | ✓ | ARM64 (translated) and Intel. Added a torrent, downloaded 2 MB from a web seed, paused it from the context menu and quit. The checksum of the file matched. Trackers and peers are untested. |
 
 ## Test environments
 

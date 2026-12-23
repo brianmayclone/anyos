@@ -20,6 +20,8 @@ const MAX_PARTS: usize = 16384;
 const MAX_TEXT: usize = 1 << 18;
 const MAX_AREA: usize = (1 << 20) - 64;
 const MAX_ICON: u32 = 256;
+/// Pixels of a picture of a control.
+const MAX_DRAWN: u32 = 1 << 22;
 const MAX_COLUMNS: u32 = 256;
 /// Time to end after the desktop asked for it, for example to save a document.
 const PATIENCE_MS: u32 = 5_000;
@@ -113,6 +115,9 @@ mod message {
     pub const NOTE: u32 = 21;
     /// A menu at a place of a window: x, y, items as libanyui takes them.
     pub const POPUP: u32 = 22;
+    /// Draw a control into the memory that comes along: kind, value, look, colour,
+    /// width and height, pixels across and down, then the text.
+    pub const DRAW: u32 = 23;
 }
 
 struct Pane {
@@ -291,17 +296,20 @@ fn canvas(id: u32, w: u32, h: u32) -> ui::Canvas {
     canvas
 }
 
+fn known(kind: u32) -> bool {
+    matches!(kind, ui::KIND_VIEW | ui::KIND_LABEL | ui::KIND_BUTTON | ui::KIND_TEXTFIELD | ui::KIND_TOGGLE
+        | ui::KIND_CHECKBOX | ui::KIND_SLIDER | ui::KIND_RADIO_BUTTON | ui::KIND_PROGRESS_BAR | ui::KIND_STEPPER
+        | ui::KIND_SEGMENTED | ui::KIND_SCROLL_VIEW | ui::KIND_TAB_BAR | ui::KIND_GROUP_BOX | ui::KIND_DIVIDER
+        | ui::KIND_COLOR_WELL | ui::KIND_SEARCH_FIELD | ui::KIND_TEXT_AREA | ui::KIND_CANVAS | ui::KIND_DROP_DOWN
+        | ui::KIND_SPINNER | ui::KIND_COMBO_BOX | ui::KIND_DATA_GRID | ui::KIND_ICON_BUTTON | ui::KIND_DATE_TIME_PICKER)
+}
+
 /// Every control of the program is an ordinary one of the desktop.
 fn add(id: u32, data: &[u8]) -> Option<()> {
     let value = |i| word(data, i);
     let (parent, kind, x, y, w, h) = (value(0)?, value(1)?, value(2)? as i32, value(3)? as i32, value(4)?, value(5)?);
     let text = core::str::from_utf8(data.get(24..)?).ok()?;
-    let known = matches!(kind, ui::KIND_VIEW | ui::KIND_LABEL | ui::KIND_BUTTON | ui::KIND_TEXTFIELD | ui::KIND_TOGGLE
-        | ui::KIND_CHECKBOX | ui::KIND_SLIDER | ui::KIND_RADIO_BUTTON | ui::KIND_PROGRESS_BAR | ui::KIND_STEPPER
-        | ui::KIND_SEGMENTED | ui::KIND_SCROLL_VIEW | ui::KIND_TAB_BAR | ui::KIND_GROUP_BOX | ui::KIND_DIVIDER
-        | ui::KIND_COLOR_WELL | ui::KIND_SEARCH_FIELD | ui::KIND_TEXT_AREA | ui::KIND_CANVAS | ui::KIND_DROP_DOWN
-        | ui::KIND_SPINNER | ui::KIND_COMBO_BOX | ui::KIND_DATA_GRID | ui::KIND_ICON_BUTTON | ui::KIND_DATE_TIME_PICKER);
-    if !known || id == 0 || w > 4 * MAX_EDGE || h > 1 << 20 || text.len() > MAX_TEXT
+    if !known(kind) || id == 0 || w > 4 * MAX_EDGE || h > 1 << 20 || text.len() > MAX_TEXT
         || pane(id).is_some() || part(id).is_some() || app().parts.len() >= MAX_PARTS {
         return None;
     }
@@ -547,6 +555,42 @@ fn buffer(id: u32, data: &[u8]) -> Option<()> {
     p.canvas.set_pixel_size(w, h).then_some(())
 }
 
+/// A picture of a control for cells. The program waits for the word behind the
+/// pixels: 1 is a picture, 2 none.
+fn draw(data: &[u8]) -> Option<()> {
+    let a = app();
+    if a.descriptors.is_empty() {
+        return None;
+    }
+    let fd = a.descriptors.remove(0);
+    let sizes = || {
+        let [w, h, width, height] = [word(data, 4)?, word(data, 5)?, word(data, 6)?, word(data, 7)?];
+        let fits = |v: u32| (1..=MAX_EDGE).contains(&v);
+        (fits(w) && fits(h) && fits(width) && fits(height) && width * height <= MAX_DRAWN).then_some([w, h, width, height])
+    };
+    let Some([w, h, width, height]) = sizes() else {
+        fs::close(fd);
+        return None;
+    };
+    let count = width as usize * height as usize;
+    let buffer = LxeBuffer::memory(fd, (count + 1) * 4).ok()?;
+    let text = core::str::from_utf8(data.get(32..)?).ok()?;
+    let mut pixels = anyos_std::vec![0; count];
+    let (kind, look) = (word(data, 0)?, [word(data, 1)?, word(data, 2)?, word(data, 3)?]);
+    let drawn = known(kind) && ui::draw_control(kind, look, (w, h), text, &mut pixels, width, height);
+    for (target, pixel) in buffer.words().iter().zip(&pixels) {
+        target.store(multiplied(*pixel), Ordering::Relaxed);
+    }
+    buffer.words()[count].store(if drawn { 1 } else { 2 }, Ordering::Release);
+    Some(())
+}
+
+fn multiplied(pixel: u32) -> u32 {
+    let alpha = pixel >> 24;
+    let part = |shift: u32| (((pixel >> shift & 255) * alpha + 127) / 255) << shift;
+    alpha << 24 | part(16) | part(8) | part(0)
+}
+
 /// Colours of a macOS program are multiplied by their alpha, those of a canvas are not.
 fn straight(pixel: u32) -> u32 {
     let alpha = pixel >> 24;
@@ -595,6 +639,7 @@ fn handle(kind: u32, id: u32, data: &[u8]) -> Option<()> {
     }
     match kind {
         message::BUFFER => return buffer(id, data),
+        message::DRAW => return draw(data),
         message::FRAME => return frame(id, data),
         message::ADD => return add(id, data),
         _ => {}

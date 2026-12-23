@@ -24,6 +24,7 @@ SAME(NSApplicationWillBecomeActiveNotification) SAME(NSApplicationWillResignActi
 // Nobody reads the screen to the user yet, so announcements go nowhere.
 void NSAccessibilityPostNotification(id e, NSString *n) { } void NSAccessibilityPostNotificationWithUserInfo(id e, NSString *n, NSDictionary *d) { } NSString *NSAccessibilityRoleDescription(NSString *r, NSString *s) { return [(s ? s : r) hasPrefix:@"AX"] ? [[(s ? s : r) substringFromIndex:2] lowercaseString] : @""; }
 id NSAccessibilityUnignoredAncestor(id e) { return e; } id NSAccessibilityUnignoredDescendant(id e) { return e; } NSArray *NSAccessibilityUnignoredChildren(NSArray *a) { return a; } NSArray *NSAccessibilityUnignoredChildrenForOnlyChild(id e) { return e ? [NSArray arrayWithObject:e] : [NSArray array]; }
+int NSBestDepth(NSString *s, NSInteger bits, NSInteger all, BOOL flat, BOOL *exact) { if (exact) *exact = bits == 8; return 520; } NSString *NSColorSpaceFromDepth(int d) { return NSCalibratedRGBColorSpace; } NSString *const NSDeviceCMYKColorSpace = @"NSDeviceCMYKColorSpace", *const NSViewGlobalFrameDidChangeNotification = @"NSViewGlobalFrameDidChangeNotification";
 NSInteger NSBitsPerPixelFromDepth(int d) { return 24; } NSInteger NSBitsPerSampleFromDepth(int d) { return 8; }
 
 // Glass: the desktop has no part of a window that shows through, so it is a plain area.

@@ -1841,6 +1841,54 @@ pub extern "C" fn anyui_canvas_get_buffer(id: ControlId) -> *mut u32 {
     core::ptr::null_mut()
 }
 
+/// Draw a control that belongs to no window into `pixels`, for programs that
+/// paint their controls themselves. `w` and `h` are logical, `width` and `height`
+/// the size of the memory in physical pixels. `look`: 1 pressed, 2 disabled,
+/// 4 focused, 8 under the pointer. A `color` of 0 keeps the usual one.
+/// Colours are not multiplied by their alpha. Returns 1 if something was drawn.
+#[no_mangle]
+pub extern "C" fn anyui_draw_control(
+    kind: u32,
+    value: u32,
+    look: u32,
+    color: u32,
+    w: u32,
+    h: u32,
+    text: *const u8,
+    text_len: u32,
+    pixels: *mut u32,
+    width: u32,
+    height: u32,
+) -> u32 {
+    let kind = ControlKind::from_u32(kind);
+    if pixels.is_null() || w == 0 || h == 0 || width == 0 || height == 0 || kind == ControlKind::Window {
+        return 0;
+    }
+    let text = if text.is_null() || text_len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(text, text_len as usize) }
+    };
+    let mut control = controls::create_control(kind, 0, 0, 0, 0, w, h, text);
+    if color != 0 {
+        control.set_color(color);
+    }
+    if look & 1 != 0 {
+        control.handle_mouse_down(w as i32 / 2, h as i32 / 2, 1);
+    }
+    let base = control.base_mut();
+    (base.w, base.h) = (w, h);
+    base.disabled = look & 2 != 0;
+    base.focused = look & 4 != 0;
+    base.hovered = look & 9 != 0;
+    control.set_state(value);
+    // The first step takes over the state, the second one ends a motion.
+    control.advance_motion(0);
+    control.advance_motion(10_000);
+    control.render(&draw::Surface::new(pixels, width, height), 0, 0);
+    1
+}
+
 /// Set a fixed pixel buffer without changing the logical widget bounds.
 /// (0, 0) resumes automatic sizing. The previous buffer survives a failure.
 #[no_mangle]

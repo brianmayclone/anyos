@@ -9,3 +9,22 @@ Boolean SCNetworkReachabilitySetCallback(CFTypeRef t, Changed c, void *x) { retu
 Boolean SCNetworkReachabilityScheduleWithRunLoop(CFTypeRef t, CFRunLoopRef l, CFStringRef m) { return true; }
 Boolean SCNetworkReachabilityUnscheduleFromRunLoop(CFTypeRef t, CFRunLoopRef l, CFStringRef m) { return true; }
 CFDictionaryRef SCDynamicStoreCopyProxies(CFTypeRef s) { return CFDictionaryCreate(NULL, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks); }
+// Keys of the proxies. anyOS has none, so the dictionary above stays empty.
+const CFStringRef kSCPropNetProxiesExceptionsList = CFSTR("ExceptionsList");
+const CFStringRef kSCPropNetProxiesExcludeSimpleHostnames = CFSTR("ExcludeSimpleHostnames");
+const CFStringRef kSCPropNetProxiesFTPEnable = CFSTR("FTPEnable");
+const CFStringRef kSCPropNetProxiesFTPPort = CFSTR("FTPPort");
+const CFStringRef kSCPropNetProxiesFTPProxy = CFSTR("FTPProxy");
+const CFStringRef kSCPropNetProxiesHTTPEnable = CFSTR("HTTPEnable");
+const CFStringRef kSCPropNetProxiesHTTPPort = CFSTR("HTTPPort");
+const CFStringRef kSCPropNetProxiesHTTPProxy = CFSTR("HTTPProxy");
+const CFStringRef kSCPropNetProxiesHTTPSEnable = CFSTR("HTTPSEnable");
+const CFStringRef kSCPropNetProxiesHTTPSPort = CFSTR("HTTPSPort");
+const CFStringRef kSCPropNetProxiesHTTPSProxy = CFSTR("HTTPSProxy");
+const CFStringRef kSCPropNetProxiesProxyAutoConfigEnable = CFSTR("ProxyAutoConfigEnable");
+const CFStringRef kSCPropNetProxiesProxyAutoConfigURLString = CFSTR("ProxyAutoConfigURLString");
+const CFStringRef kSCPropNetProxiesSOCKSEnable = CFSTR("SOCKSEnable");
+const CFStringRef kSCPropNetProxiesSOCKSPort = CFSTR("SOCKSPort");
+const CFStringRef kSCPropNetProxiesSOCKSProxy = CFSTR("SOCKSProxy");
+CFTypeRef SCNetworkReachabilityCreateWithAddressPair(CFAllocatorRef a, const void *s, const void *t) { return SCNetworkReachabilityCreateWithAddress(a, t); }
+Boolean SCNetworkReachabilitySetDispatchQueue(CFTypeRef t, void *q) { return true; }

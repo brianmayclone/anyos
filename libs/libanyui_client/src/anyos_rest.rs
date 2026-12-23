@@ -200,6 +200,7 @@ struct AnyuiLib {
     canvas_draw_circle: extern "C" fn(u32, i32, i32, i32, u32),
     canvas_fill_circle: extern "C" fn(u32, i32, i32, i32, u32),
     canvas_get_buffer: extern "C" fn(u32) -> *mut u32,
+    draw_control: Option<extern "C" fn(u32, u32, u32, u32, u32, u32, *const u8, u32, *mut u32, u32, u32) -> u32>,
     canvas_get_stride: extern "C" fn(u32) -> u32,
     canvas_get_height: extern "C" fn(u32) -> u32,
     canvas_set_pixel_size: Option<extern "C" fn(u32, u32, u32) -> u32>,
@@ -603,6 +604,7 @@ pub fn init() -> bool {
             canvas_draw_circle: resolve(&handle, "anyui_canvas_draw_circle"),
             canvas_fill_circle: resolve(&handle, "anyui_canvas_fill_circle"),
             canvas_get_buffer: resolve(&handle, "anyui_canvas_get_buffer"),
+            draw_control: resolve_optional(&handle, "anyui_draw_control"),
             canvas_get_stride: resolve(&handle, "anyui_canvas_get_stride"),
             canvas_get_height: resolve(&handle, "anyui_canvas_get_height"),
             canvas_set_pixel_size: resolve_optional(&handle, "anyui_canvas_set_pixel_size"),
@@ -1815,6 +1817,16 @@ pub fn marshal_set_size(id: u32, w: u32, h: u32) {
 /// Dispatch a callback to be executed on the UI thread.
 pub fn marshal_dispatch(cb: extern "C" fn(u64), userdata: u64) {
     (lib().marshal_dispatch)(cb, userdata);
+}
+
+/// Draw a control that belongs to no window. `look` holds its value, the bits
+/// 1 pressed, 2 disabled, 4 focused, 8 under the pointer, and a colour or 0.
+/// `size` is logical, `width` and `height` are the pixels. False with an older libanyui.
+pub fn draw_control(kind: u32, look: [u32; 3], size: (u32, u32), text: &str, pixels: &mut [u32], width: u32, height: u32) -> bool {
+    pixels.len() as u64 >= width as u64 * height as u64
+        && lib().draw_control.is_some_and(|draw| {
+            draw(kind, look[0], look[1], look[2], size.0, size.1, text.as_ptr(), text.len() as u32, pixels.as_mut_ptr(), width, height) != 0
+        })
 }
 
 // ── Timer API ────────────────────────────────────────────────────────

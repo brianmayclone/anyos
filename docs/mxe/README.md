@@ -25,11 +25,12 @@ tracked in issue #2224.
 | Sound output (CoreAudio device and I/O procedures, output units, queues, conversion of PCM) | the sound test passes in the guest, the sound card records the right tones; no recording, no compressed formats, no effect units |
 | Keyboard layout (Carbon) | programs see the layout of anyOS in the documented format and get the right characters; no dead keys, no global hot keys |
 | Memory of a program | [mimalloc](../../third_party/mimalloc); as on macOS, a freed block is filled with zeros |
+| Controls that a program draws itself (`NSCell`, `cacheDisplayInRect:`) | buttons, lists, sliders, steppers, fields, progress bars and boxes as pictures from libanyui |
 | Metal and OpenGL | missing; Qt programs draw in software, without what they give to the graphics card directly |
 | Rest of Foundation (network) and other frameworks | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
-| Programs for Apple processors (ARM64) | the test programs pass in the guest; the code is translated, see below |
+| Programs for Apple processors (ARM64) | the test programs, MacVim, KeePassXC, Audacity and Transmission pass in the guest; the code is translated, see below |
 | Installer packages (`.pkg`) | missing |
 
 Windows and controls belong to the `mxe` command, which is an ordinary program

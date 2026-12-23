@@ -43,6 +43,7 @@ PASSED(NSControlStateValue, state, setState, _state, "state") PASSED(NSTextAlign
 @implementation NSTableHeaderCell
 @end
 @implementation NSButtonCell { @public NSString *_key; int _kind; NSUInteger _bezel; NSImage *_image, *_second; NSCellImagePosition _position; }
+- (int)_sort { return _kind; }
 static NSImage *image_in(NSCoder *c, NSString *k) { id i = [c decodeObjectForKey:k]; return [i isKindOfClass:[NSImage class]] ? i : nil; }
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _key = [[c decodeObjectForKey:@"NSKeyEquivalent"] copy]; _kind = [c decodeIntForKey:@"NSAuxButtonType"]; _bezel = (NSUInteger)[c decodeIntegerForKey:@"NSBezelStyle"]; uint32_t f = (uint32_t)[c decodeIntForKey:@"NSButtonFlags"]; _bordered = f >> 23 & 1; _image = [image_in(c, @"NSNormalImage") retain]; _second = [image_in(c, @"NSAlternateImage") retain];
   BOOL start = f >> 20 & 1; _position = !(f >> 19 & 1) ? _image ? NSImageOnly : NSNoImage : f >> 22 & 1 ? NSImageOverlaps : f >> 21 & 1 ? start ? NSImageLeft : NSImageRight : start ? NSImageBelow : NSImageAbove; } return self; } - (void)dealloc { [_key release]; [_image release]; [_second release]; [super dealloc]; } KEEP(NSString *, keyEquivalent, setKeyEquivalent, _key) - (void)setHighlightsBy:(NSUInteger)m { } - (void)setShowsStateBy:(NSUInteger)m { }
@@ -98,12 +99,16 @@ static char cell_key;
 - (void)_adopt:(NSCell *)c { if (c->_font) [self setFont:c->_font]; if (c->_disabled) [self setEnabled:NO]; if (c->_action) [self setAction:c->_action]; if (c->_target) [self setTarget:c->_target]; if ([c isKindOfClass:[NSPopUpButtonCell class]]) { [self setPullsDown:((NSPopUpButtonCell *)c)->_down]; [self setBordered:c->_bordered]; [self setBezelStyle:((NSButtonCell *)c)->_bezel]; } if (c->_menu) [self setMenu:c->_menu]; if ([c isKindOfClass:[NSPopUpButtonCell class]] && ((NSPopUpButtonCell *)c)->_chosen) [self selectItem:((NSPopUpButtonCell *)c)->_chosen]; }
 @end
 @implementation NSSlider (NSCells)
++ (Class)cellClass { return [NSSliderCell class]; }
 - (id)initWithCoder:(NSCoder *)c { NSCell *k = [c decodeObjectForKey:@"NSCell"]; (void)k; if ((self = [super initWithCoder:c])) if (![self maxValue]) [self setMaxValue:100]; return self; }
 @end
 @implementation NSProgressIndicator (NSCells)
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { uint32_t f = (uint32_t)[c decodeIntForKey:@"NSpiFlags"]; [self setMaxValue:[c containsValueForKey:@"NSMaxValue"] ? [c decodeDoubleForKey:@"NSMaxValue"] : 100]; [self setMinValue:[c decodeDoubleForKey:@"NSMinValue"]]; [self setIndeterminate:f >> 1 & 1]; [self setDisplayedWhenStopped:!(f >> 13 & 1)]; [self setStyle:f >> 12 & 1]; } return self; }
 @end
 
+@implementation NSStepper (NSCells)
++ (Class)cellClass { return [NSStepperCell class]; }
+@end
 @implementation NSStepper { double _least, _most, _step; BOOL _wraps, _repeats; int _seen; }
 - (id)initWithFrame:(NSRect)r { if ((self = [super initWithFrame:r])) { _most = 59; _step = 1; _wraps = _repeats = YES; } return self; }
 PLAIN(double, minValue, setMinValue, _least) PLAIN(double, maxValue, setMaxValue, _most) PLAIN(double, increment, setIncrement, _step) PLAIN(BOOL, valueWraps, setValueWraps, _wraps) PLAIN(BOOL, autorepeat, setAutorepeat, _repeats)

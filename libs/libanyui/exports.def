@@ -50,6 +50,7 @@ EXPORTS
     anyui_canvas_draw_circle
     anyui_canvas_fill_circle
     anyui_canvas_get_buffer
+    anyui_draw_control
     anyui_canvas_get_stride
     anyui_canvas_get_height
     anyui_canvas_set_pixel_size

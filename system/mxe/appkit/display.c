@@ -87,3 +87,14 @@ bool surface_resize(Surface *s, uint32_t window, int width, int height) {
   void *p = mmap(NULL, n, PROT_READ | PROT_WRITE, f < 0 ? MAP_PRIVATE | MAP_ANON : MAP_SHARED, f, 0); if (p == MAP_FAILED) { if (f >= 0) close(f); return false; } surface_free(s); *s = (Surface){p, width, height, n};
   if (f >= 0) { int32_t v[2] = {width, height}; message(MESSAGE_BUFFER, window, v, sizeof v, f); close(f); } return true;
 }
+
+// The desktop draws into memory of both and sets the word behind it. Its answer
+// does not go through the events, so nothing of the program runs meanwhile.
+uint32_t *display_picture(int kind, int value, int look, uint32_t color, int w, int h, int width, int height, const char *text) {
+  if (!display.online || w < 1 || h < 1 || width < 1 || height < 1 || width > 8192 || height > 8192 || width * height > 1 << 22) return NULL;
+  size_t count = (size_t)width * (size_t)height, n = (count + 1) * 4, t = strnlen(text, 1024); if (t == 1024) t = 0; int f = _mxe_shared_memory(n); if (f < 0) return NULL;
+  uint32_t *p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED, f, 0), *r = NULL; if (p == MAP_FAILED) { close(f); return NULL; }
+  char b[32 + 1024]; int32_t v[8] = {kind, value, look, (int32_t)color, w, h, width, height}; memcpy(b, v, sizeof v); memcpy(b + sizeof v, text, t); message(MESSAGE_DRAW, 0, b, sizeof v + t, f); close(f);
+  uint32_t done = 0; for (int i = 0; i < 20000 && display.online && !(done = __atomic_load_n(p + count, __ATOMIC_ACQUIRE)); i++) usleep(100);
+  if (done == 1 && (r = malloc(count * 4))) memcpy(r, p, count * 4); munmap(p, n); return r;
+}

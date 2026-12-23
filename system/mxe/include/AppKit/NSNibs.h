@@ -79,6 +79,26 @@ typedef NSString *NSNibName;
 @end
 @interface NSPopUpButtonCell : NSButtonCell
 @end
+@interface NSSliderCell : NSActionCell
+@property double minValue, maxValue;
+@property (getter=isVertical) BOOL vertical;
+- (NSRect)barRectFlipped:(BOOL)f; - (NSRect)knobRectFlipped:(BOOL)f;
+- (void)drawBarInside:(NSRect)r flipped:(BOOL)f; - (void)drawKnob:(NSRect)r; - (void)drawKnob;
+- (NSInteger)numberOfTickMarks; - (NSRect)rectOfTickMarkAtIndex:(NSInteger)i; - (void)drawTickMarks;
+@end
+@interface NSCell (Drawing)
+@property (getter=isHighlighted) BOOL highlighted;
+@property (readonly) NSSize cellSize;
+- (NSSize)cellSizeForBounds:(NSRect)r;
+- (NSRect)drawingRectForBounds:(NSRect)r; - (NSRect)titleRectForBounds:(NSRect)r; - (NSRect)imageRectForBounds:(NSRect)r;
+- (void)drawWithFrame:(NSRect)r inView:(nullable NSView *)v; - (void)drawInteriorWithFrame:(NSRect)r inView:(nullable NSView *)v;
+- (void)highlight:(BOOL)y withFrame:(NSRect)r inView:(nullable NSView *)v;
+- (BOOL)startTrackingAt:(NSPoint)p inView:(nullable NSView *)v; - (BOOL)continueTracking:(NSPoint)p at:(NSPoint)q inView:(nullable NSView *)v;
+- (void)stopTracking:(NSPoint)p at:(NSPoint)q inView:(nullable NSView *)v mouseIsUp:(BOOL)y;
+@end
+@interface NSButtonCell (Drawing)
+- (void)drawBezelWithFrame:(NSRect)r inView:(nullable NSView *)v;
+@end
 @interface NSControl (NSCells)
 @property (strong, nullable) NSCell *cell;
 + (nullable Class)cellClass;
