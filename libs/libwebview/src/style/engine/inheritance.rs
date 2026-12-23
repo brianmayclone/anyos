@@ -86,35 +86,26 @@ fn inherit_unset(child: &mut ComputedStyle, parent: &ComputedStyle, set: u32) {
     }
 }
 
-fn inherit_unset_in_dom_order(dom: &Dom, styles: &mut [ComputedStyle], set_flags: &[u32]) {
-    fn walk(dom: &Dom, styles: &mut [ComputedStyle], set_flags: &[u32], node_id: usize) {
-        if node_id >= styles.len() {
-            return;
-        }
-        if let Some(parent_id) = dom.nodes[node_id]
-            .parent
-            .filter(|&p| p < styles.len() && p != node_id)
-        {
-            let (child, parent) = if parent_id < node_id {
-                let (left, right) = styles.split_at_mut(node_id);
-                (&mut right[0], &left[parent_id])
-            } else {
-                let (left, right) = styles.split_at_mut(parent_id);
-                (&mut left[node_id], &right[0])
-            };
-            let flags = set_flags.get(node_id).copied().unwrap_or(0);
-            inherit_unset(child, parent, flags);
-            resolve_line_height(child);
-        }
-        for &child_id in &dom.nodes[node_id].children {
-            walk(dom, styles, set_flags, child_id);
-        }
-    }
-
-    for (node_id, node) in dom.nodes.iter().enumerate() {
-        if node.parent.is_none() {
-            walk(dom, styles, set_flags, node_id);
-        }
+fn inherit_unset_in_dom_order(
+    dom: &Dom,
+    slots: &crate::layout::flat::Slots,
+    styles: &mut [ComputedStyle],
+    set_flags: &[u32],
+) {
+    for id in tree_order(dom, slots, styles.len()) {
+        // Nodes in a slot inherit from the slot.
+        let Some(parent_id) = slots.parent(dom, id).filter(|&parent| parent < styles.len() && parent != id) else {
+            continue;
+        };
+        let (child, parent) = if parent_id < id {
+            let (left, right) = styles.split_at_mut(id);
+            (&mut right[0], &left[parent_id])
+        } else {
+            let (left, right) = styles.split_at_mut(parent_id);
+            (&mut left[id], &right[0])
+        };
+        inherit_unset(child, parent, set_flags.get(id).copied().unwrap_or(0));
+        resolve_line_height(child);
     }
 }
 

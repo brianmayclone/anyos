@@ -673,7 +673,7 @@ fn resolve_styles_prepared_impl(
         hidden.display = Display::None;
         styles.resize(count, hidden);
         // The unresolved tail can contain parents of resolved nodes.
-        inherit_unset_in_dom_order(dom, &mut styles, &set_flags_by_node);
+        inherit_unset_in_dom_order(dom, &slots, &mut styles, &set_flags_by_node);
     }
 
     crate::debug_surf!("[style] resolve_styles done: {} styles", styles.len());

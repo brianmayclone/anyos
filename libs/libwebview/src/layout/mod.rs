@@ -3558,6 +3558,33 @@ fn measure_min_content(
     })
 }
 
+/// Sizes do not apply to inline boxes, unless they are replaced or act as
+/// blocks: floats, positioned boxes and the items of flex and grid
+/// containers (CSS 2, section 10.3.1, and CSS Display 3, section 2.7).
+fn takes_width(dom: &Dom, styles: &[ComputedStyle], pseudo: &PseudoStyles, node_id: NodeId) -> bool {
+    let style = &styles[node_id];
+    let is_item = || {
+        let mut above = pseudo.flat.slots.parent(dom, node_id);
+        while let Some(style) = above.and_then(|id| styles.get(id)) {
+            match style.display {
+                Display::Contents => above = above.and_then(|id| pseudo.flat.slots.parent(dom, id)),
+                Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid => return true,
+                _ => return false,
+            }
+        }
+        false
+    };
+    style.display != Display::Inline
+        || style.float != crate::style::FloatVal::None
+        || matches!(style.position, Position::Absolute | Position::Fixed)
+        || style.content_url.is_some()
+        || matches!(dom.tag(node_id), Some(
+            Tag::Img | Tag::Svg | Tag::Canvas | Tag::Video | Tag::Iframe | Tag::Input
+                | Tag::Textarea | Tag::Select | Tag::Button
+        ))
+        || is_item()
+}
+
 fn min_content_width(
     dom: &Dom,
     styles: &[ComputedStyle],
@@ -3579,7 +3606,7 @@ fn min_content_width(
     }
 
     // An explicit width is the min-content width. Cells combine both.
-    if let Some(w) = st.width.filter(|&w| w > 0 && st.table_part != TablePart::Cell) {
+    if let Some(w) = st.width.filter(|&w| w > 0 && st.table_part != TablePart::Cell && takes_width(dom, styles, pseudo, node_id)) {
         let edges = st.padding_left + st.padding_right + st.border_left.width + st.border_right.width;
         return if st.box_sizing == BoxSizing::BorderBox { w.max(edges) } else { w.saturating_add(edges) };
     }

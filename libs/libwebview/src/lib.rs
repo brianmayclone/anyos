@@ -7960,6 +7960,21 @@ mod tests {
     }
 
     #[test]
+    fn inline_boxes_ignore_their_width_but_items_take_it() {
+        let mut view = WebView::new_headless(600, 200);
+        view.set_html_no_js(r#"<style>s{width:7px;height:9px}</style><div style="display:flex">
+            <div id=a><a style="display:inline-block"><s>long label</s></a></div><s id=b>x</s>
+            <div id=c><p style="display:inline-flex"><s>x</s></p></div></div>"#);
+        let width = |name: &str| {
+            let dom = view.dom().unwrap();
+            let id = (0..dom.nodes.len()).find(|&id| dom.attr(id, "id") == Some(name)).unwrap();
+            find_layout_box_by_node(view.layout_root_ref().unwrap(), id).unwrap().width
+        };
+        assert!(width("a") > 40, "{}", width("a"));
+        assert_eq!((width("b"), width("c")), (7, 7));
+    }
+
+    #[test]
     fn positioned_boxes_refer_to_their_inline_element() {
         let html = r#"<style>body{margin:0;font:16px/20px Ahem} i{position:absolute} s{text-decoration:none}</style>
             <p style="margin:0">ab<span style="position:relative">cd<i id=a style="left:0;top:100%;width:100%;height:3px"></i

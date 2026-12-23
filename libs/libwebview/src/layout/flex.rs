@@ -431,7 +431,7 @@ fn max_content_width(
     }
 
     // Explicit width → use it. Tables combine that of a cell with its content.
-    if let Some(w) = st.width {
+    if let Some(w) = st.width.filter(|_| super::takes_width(dom, styles, pseudo, node_id)) {
         if w > 0 && st.table_part != TablePart::Cell {
             let pad_border = super::inline_edges(st);
             let outer_w = if matches!(st.box_sizing, BoxSizing::BorderBox) {
