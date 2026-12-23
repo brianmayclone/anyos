@@ -181,8 +181,72 @@ static void streams(void) {
   NSDate *end = [NSDate dateWithTimeIntervalSinceNow:3]; while (!(l->events & NSStreamEventEndEncountered) && end.timeIntervalSinceNow > 0) [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]]; SAME(l->got, [@"through" dataUsingEncoding:NSUTF8StringEncoding]); CHECK(l->events == (NSStreamEventOpenCompleted | NSStreamEventHasBytesAvailable | NSStreamEventEndEncountered)); [i close];
 }
 
+@interface Ear : NSObject { @public int heard; NSMutableArray *log; }
+@end
+@implementation Ear
+- (void)hear:(NSNotification *)n { heard++; [log addObject:n.userInfo[@"n"] ?: @"-"]; }
+- (void)work:(NSMutableArray *)a { [a addObject:[NSThread currentThread]]; [a addObject:@([NSThread isMainThread])]; }
+- (void)cache:(NSCache *)c willEvictObject:(id)o { [log addObject:o]; }
+@end
+static void heard(CFNotificationCenterRef c, void *o, CFStringRef n, const void *from, CFDictionaryRef i) { ++*(int *)o; }
+static void notes(void) {
+  NSNotificationCenter *c = [NSNotificationCenter defaultCenter]; NSObject *a = [[NSObject alloc] init], *b = [[NSObject alloc] init]; Ear *e = [[Ear alloc] init]; e->log = [NSMutableArray array];
+  [c addObserver:e selector:@selector(hear:) name:@"one" object:nil]; [c addObserver:e selector:@selector(hear:) name:nil object:a]; __block int blocks = 0; id token = [c addObserverForName:@"one" object:b queue:nil usingBlock:^(NSNotification *n) { blocks++; }];
+  [c postNotificationName:@"one" object:b userInfo:@{@"n": @1}]; CHECK(e->heard == 1 && blocks == 1); [c postNotificationName:@"two" object:a]; CHECK(e->heard == 2); [c postNotificationName:@"one" object:a]; CHECK(e->heard == 4); SAME(e->log, (@[@1, @"-", @"-", @"-"]));
+  [c removeObserver:token]; [c postNotificationName:@"one" object:b]; CHECK(blocks == 1 && e->heard == 5); [c removeObserver:e name:@"one" object:nil]; [c postNotificationName:@"one" object:a]; CHECK(e->heard == 6); [c removeObserver:e]; [c postNotificationName:@"one" object:a]; CHECK(e->heard == 6);
+  @autoreleasepool { Ear *gone = [[Ear alloc] init]; [c addObserver:gone selector:@selector(hear:) name:@"one" object:nil]; } [c postNotificationName:@"one" object:nil];
+  int calls = 0; CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), &calls, heard, CFSTR("one"), NULL, CFNotificationSuspensionBehaviorDeliverImmediately); [c postNotificationName:@"one" object:nil]; CHECK(calls == 1); CFNotificationCenterRemoveEveryObserver(CFNotificationCenterGetLocalCenter(), &calls); [c postNotificationName:@"one" object:nil]; CHECK(calls == 1);
+  NSCache *k = [[NSCache alloc] init]; k.countLimit = 2; k.delegate = e; [e->log removeAllObjects]; [k setObject:@"A" forKey:@1]; [k setObject:@"B" forKey:@2]; [k setObject:@"C" forKey:@3]; SAME(e->log, @[@"A"]); CHECK([k objectForKey:@1] == nil); SAME([k objectForKey:@3], @"C"); [k removeAllObjects]; CHECK([k objectForKey:@3] == nil);
+  NSUserDefaults *d = [NSUserDefaults standardUserDefaults]; [d removeObjectForKey:@"mxe"]; [d registerDefaults:@{@"mxe": @7, @"list": @[@"x"]}]; CHECK([d integerForKey:@"mxe"] == 7); [d setObject:@"12" forKey:@"mxe"]; CHECK([d integerForKey:@"mxe"] == 12); SAME([d stringForKey:@"mxe"], @"12"); SAME([d stringArrayForKey:@"list"], @[@"x"]);
+  RAISES(NSInvalidArgumentException, [d setObject:a forKey:@"mxe"]); [d setBool:YES forKey:@"mxe"]; CHECK([d boolForKey:@"mxe"]); CHECK([d synchronize]); SAME([d dictionaryRepresentation][@"mxe"], @YES); [d removeObjectForKey:@"mxe"]; CHECK([d integerForKey:@"mxe"] == 7);
+  NSUserDefaults *suite = [[NSUserDefaults alloc] initWithSuiteName:@"org.anyos.mxe.test"]; [suite setObject:@{@"a": @[@1, [NSDate dateWithTimeIntervalSince1970:0]]} forKey:@"deep"]; CHECK([suite synchronize]); SAME([d persistentDomainForName:@"org.anyos.mxe.test"][@"deep"][@"a"][0], @1); [d removePersistentDomainForName:@"org.anyos.mxe.test"]; CHECK([d persistentDomainForName:@"org.anyos.mxe.test"] == nil);
+}
+static void threads(void) {
+  CHECK([NSThread isMainThread] && [NSThread currentThread] == [NSThread mainThread]); Ear *e = [[Ear alloc] init]; NSMutableArray *a = [NSMutableArray array];
+  NSConditionLock *step = [[NSConditionLock alloc] initWithCondition:0]; __block BOOL ran = NO, main = YES; __block NSString *name = nil;
+  NSThread *t = [[NSThread alloc] initWithBlock:^{ [step lockWhenCondition:1]; main = [NSThread isMainThread]; name = [NSThread currentThread].name; ran = YES; [e performSelectorOnMainThread:@selector(work:) withObject:a waitUntilDone:YES]; [step unlockWithCondition:2]; }]; t.name = @"worker"; CHECK(!t.isExecuting && !t.isFinished); [t start];
+  CHECK(!ran); [step lock]; [step unlockWithCondition:1]; NSDate *end = [NSDate dateWithTimeIntervalSinceNow:5]; while (a.count < 2 && end.timeIntervalSinceNow > 0) [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+  CHECK([step lockWhenCondition:2 beforeDate:end]); [step unlock]; CHECK(ran && !main); SAME(name, @"worker"); SAME(a, (@[[NSThread mainThread], @YES])); while (!t.isFinished && end.timeIntervalSinceNow > 0) usleep(1000); CHECK(t.isFinished); RAISES(NSInvalidArgumentException, [t start]); CHECK(![step lockWhenCondition:9 beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]]);
+  __block BOOL stop = NO; NSThread *looping = [[NSThread alloc] initWithBlock:^{ [[NSRunLoop currentRunLoop] addTimer:[NSTimer timerWithTimeInterval:100 repeats:YES block:^(NSTimer *x) {}] forMode:NSDefaultRunLoopMode]; while (!stop) [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]]; }]; [looping start];
+  [a removeAllObjects]; [e performSelector:@selector(work:) onThread:looping withObject:a waitUntilDone:YES]; SAME(a, (@[looping, @NO])); stop = YES;
+  NSLock *l = [[NSLock alloc] init]; [l lock]; CHECK(![l tryLock]); CHECK(![l lockBeforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]]); [l unlock]; CHECK([l tryLock]); [l unlock]; NSRecursiveLock *r = [[NSRecursiveLock alloc] init]; [r lock]; CHECK([r tryLock]); [r unlock]; [r unlock];
+  __block int sum = 0; dispatch_apply(8, dispatch_get_global_queue(0, 0), ^(size_t n) { for (int i = 0; i < 2000; i++) { [l lock]; sum++; [l unlock]; } }); CHECK(sum == 16000);
+  NSProcessInfo *p = [NSProcessInfo processInfo]; SAME(p.processName, @"foundation"); CHECK(p.processIdentifier == getpid() && p.processorCount >= 1 && p.physicalMemory > 1 << 20 && p.systemUptime > 0); CHECK(p.operatingSystemVersion.majorVersion >= 11); CHECK(([p isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){10, 15, 0}])); CHECK(p.environment.count > 0 && p.arguments.count >= 1); CHECK(![p.globallyUniqueString isEqual:p.globallyUniqueString]);
+  CHECK([NSHomeDirectory() hasPrefix:@"/"] && [NSTemporaryDirectory() hasSuffix:@"/"] && NSUserName().length);
+  NSRect x = NSMakeRect(0, 0, 10, 10), y = NSMakeRect(5, 5, 10, 10), s, rest; CHECK(NSEqualRects(NSIntersectionRect(x, y), NSMakeRect(5, 5, 5, 5)) && NSEqualRects(NSUnionRect(x, y), NSMakeRect(0, 0, 15, 15))); NSDivideRect(x, &s, &rest, 3, NSMaxXEdge); CHECK(NSEqualRects(s, NSMakeRect(7, 0, 3, 10)) && NSEqualRects(rest, NSMakeRect(0, 0, 7, 10)));
+  SAME(NSStringFromRect(NSMakeRect(1, 2.5, 3, 4)), @"{{1, 2.5}, {3, 4}}"); CHECK(NSEqualRects(NSRectFromString(@"{{1, 2.5}, {-3, 4}}"), NSMakeRect(1, 2.5, -3, 4))); CHECK(NSEqualRects([NSValue valueWithRect:y].rectValue, y)); CHECK(NSPointInRect(NSMakePoint(0, 0), x) && !NSPointInRect(NSMakePoint(10, 5), x));
+}
+
+@interface Person : NSObject { @public int secret; } @property (copy) NSString *name; @property (copy) NSString *family; @property int age; @property NSPoint place; @property (strong) Person *boss; @property (copy) NSArray *pets; @property (copy) NSSet *tags; @property (readonly) NSString *full; @property (getter=isGood) BOOL good; @end
+@implementation Person
+- (NSString *)full { return [NSString stringWithFormat:@"%@ %@", self.name, self.family]; }
++ (NSSet *)keyPathsForValuesAffectingFull { return [NSSet setWithObjects:@"name", @"family", nil]; }
+@end
+@interface Watcher : NSObject { @public NSMutableArray *seen; }
+@end
+@implementation Watcher
+- (void)observeValueForKeyPath:(NSString *)p ofObject:(id)o change:(NSDictionary *)c context:(void *)x { [seen addObject:@[p, c[NSKeyValueChangeKindKey], c[NSKeyValueChangeOldKey] ?: @"-", c[NSKeyValueChangeNewKey] ?: @"-"]]; }
+@end
+static Person *person(NSString *n, int age) { Person *p = [[Person alloc] init]; p.name = n; p.family = @"F"; p.age = age; return p; }
+static void keys(void) {
+  Person *a = person(@"Ann", 30), *b = person(@"Bob", 20), *c = person(@"Cid", 40); a.boss = c; NSArray *all = @[a, b, c]; NSNull *none = [NSNull null];
+  SAME([a valueForKey:@"age"], @30); [a setValue:@31 forKey:@"age"]; CHECK(a.age == 31); SAME([a valueForKeyPath:@"boss.name"], @"Cid"); [a setValue:@"Cyd" forKeyPath:@"boss.name"]; SAME(c.name, @"Cyd"); [a setValue:@9 forKey:@"secret"]; CHECK(a->secret == 9); SAME([a valueForKey:@"secret"], @9); [a setValue:@YES forKey:@"good"]; CHECK(a.good); SAME([a valueForKey:@"good"], @YES);
+  [a setValue:[NSValue valueWithPoint:NSMakePoint(1, 2)] forKey:@"place"]; CHECK(a.place.y == 2); CHECK([[a valueForKey:@"place"] pointValue].x == 1); RAISES(NSUndefinedKeyException, [a valueForKey:@"nothing"]); RAISES(NSUndefinedKeyException, [a setValue:@1 forKey:@"nothing"]); RAISES(NSInvalidArgumentException, [a setValue:nil forKey:@"age"]);
+  SAME([all valueForKey:@"age"], (@[@31, @20, @40])); SAME([all valueForKeyPath:@"@sum.age"], @91); SAME([all valueForKeyPath:@"@max.age"], @40); SAME([all valueForKeyPath:@"@min.name"], @"Ann"); SAME([all valueForKeyPath:@"@count"], @3); SAME([all valueForKeyPath:@"@distinctUnionOfObjects.family"], @[@"F"]); SAME([all valueForKeyPath:@"boss.name"], (@[@"Cyd", none, none])); CHECK([[all valueForKeyPath:@"@avg.age"] doubleValue] == 91 / 3.0); SAME([a dictionaryWithValuesForKeys:(@[@"age", @"pets"])], (@{@"age": @31, @"pets": none})); SAME([@{@"x": @{@"y": @5}} valueForKeyPath:@"x.y"], @5);
+  SAME([[all sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"age" ascending:NO]]] valueForKey:@"age"], (@[@40, @31, @20])); SAME([[all sortedArrayUsingDescriptors:(@[[NSSortDescriptor sortDescriptorWithKey:@"family" ascending:YES], [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES selector:@selector(caseInsensitiveCompare:)]])] valueForKey:@"name"], (@[@"Ann", @"Bob", @"Cyd"]));
+  Watcher *w = [[Watcher alloc] init]; w->seen = [NSMutableArray array]; NSUInteger both = NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld;
+#define SEEN(...) do { SAME(w->seen, (@[__VA_ARGS__])); [w->seen removeAllObjects]; } while (0)
+  [a addObserver:w forKeyPath:@"age" options:both context:NULL]; a.age = 32; SEEN(@[@"age", @1, @31, @32]); SAME([a class], [Person class]); SAME(NSStringFromClass([a class]), @"Person"); [a setValue:@33 forKey:@"age"]; SEEN(@[@"age", @1, @32, @33]); [a removeObserver:w forKeyPath:@"age"]; a.age = 1; SEEN(); RAISES(NSRangeException, [a removeObserver:w forKeyPath:@"age"]);
+  [a addObserver:w forKeyPath:@"full" options:both context:NULL]; a.family = @"G"; SEEN(@[@"full", @1, @"Ann F", @"Ann G"]); [a removeObserver:w forKeyPath:@"full"];
+  [a addObserver:w forKeyPath:@"boss.name" options:both | NSKeyValueObservingOptionInitial context:NULL]; SEEN(@[@"boss.name", @1, @"-", @"Cyd"]); c.name = @"C"; SEEN(@[@"boss.name", @1, @"Cyd", @"C"]); a.boss = b; SEEN(@[@"boss.name", @1, @"C", @"Bob"]); c.name = @"D"; SEEN(); b.name = @"B"; SEEN(@[@"boss.name", @1, @"Bob", @"B"]); a.boss = nil; SEEN(@[@"boss.name", @1, @"B", none]); [a removeObserver:w forKeyPath:@"boss.name"];
+  a.pets = @[@"cat"]; [a addObserver:w forKeyPath:@"pets" options:both context:NULL]; [[a mutableArrayValueForKey:@"pets"] addObject:@"dog"]; SAME(a.pets, (@[@"cat", @"dog"])); SEEN(@[@"pets", @2, @"-", @[@"dog"]]); [[a mutableArrayValueForKey:@"pets"] removeObjectAtIndex:0]; SEEN(@[@"pets", @3, @[@"cat"], @"-"]); [[a mutableArrayValueForKey:@"pets"] replaceObjectAtIndex:0 withObject:@"cow"]; SEEN(@[@"pets", @4, @[@"dog"], @[@"cow"]]); [a removeObserver:w forKeyPath:@"pets"];
+  [a addObserver:w forKeyPath:@"tags" options:both context:NULL]; [[a mutableSetValueForKey:@"tags"] addObject:@"t"]; SEEN(@[@"tags", @2, @"-", [NSSet setWithObject:@"t"]]); [a removeObserver:w forKeyPath:@"tags"]; [a addObserver:w forKeyPath:@"place" options:NSKeyValueObservingOptionNew context:NULL]; a.place = NSMakePoint(3, 4); SEEN(@[@"place", @1, @"-", [NSValue valueWithPoint:NSMakePoint(3, 4)]]);
+  __weak Person *gone; @autoreleasepool { Person *p = person(@"P", 1); gone = p; [p addObserver:w forKeyPath:@"boss.name" options:0 context:NULL]; p.boss = c; } CHECK(gone == nil); [w->seen removeAllObjects]; c.name = @"E"; SEEN();
+  NSUserDefaults *d = [NSUserDefaults standardUserDefaults]; [d removeObjectForKey:@"kv"]; [d addObserver:w forKeyPath:@"kv" options:NSKeyValueObservingOptionNew context:NULL]; [d setObject:@"v" forKey:@"kv"]; SEEN(@[@"kv", @1, @"-", @"v"]); [d removeObserver:w forKeyPath:@"kv"]; [d removeObjectForKey:@"kv"];
+}
+
 int main(void) {
   setvbuf(stdout, NULL, _IONBF, 0);
-  @autoreleasepool { strings(); puts("strings"); collections(); puts("collections"); values(); puts("values"); objects(); puts("objects"); run_loop(); puts("run loop"); places(); puts("places"); loops(); puts("loops"); calendars(); puts("calendars"); streams(); }
+  @autoreleasepool { strings(); puts("strings"); collections(); puts("collections"); values(); puts("values"); objects(); puts("objects"); run_loop(); puts("run loop"); places(); puts("places"); loops(); puts("loops"); calendars(); puts("calendars"); streams(); puts("streams"); notes(); puts("notes"); keys(); puts("keys"); threads(); }
   printf("foundation: %d checks, %d failures\n", passed + failed, failed); return failed != 0;
 }

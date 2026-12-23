@@ -65,3 +65,5 @@ static inline NSRange ns_range(CFRange r) { return r.location == kCFNotFound ? N
 FOUNDATION_EXPORT void *objc_autoreleasePoolPush(void);
 FOUNDATION_EXPORT void objc_autoreleasePoolPop(void *);
 FOUNDATION_EXPORT Boolean CFDictionaryGetKeyIfPresent(CFDictionaryRef, const void *key, const void **actual);
+FOUNDATION_EXPORT id objc_initWeak(id *at, id o), objc_loadWeakRetained(id *at);
+FOUNDATION_EXPORT void objc_destroyWeak(id *at);

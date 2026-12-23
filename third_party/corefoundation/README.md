@@ -13,6 +13,7 @@ replace each other. These files were changed; most changes are marked with
 - `CFArray.c`, `CFData.c`, `CFNumber.c`, `CFString.c`, `CFRuntime.c`: classes and messages
 - `CFTimeZone.c`: zones from the data of ICU
 - `CFLocaleKeys.c`: older names of constants
+- `CFKnownLocations.c`: preferences in the home folder
 - `CFRunLoop.c`, `CFSocketStream.c`, `CFStream.c`, `CFURLAccess.c`, `CFUtilities.c`: parts of macOS that MXE does not have
 - `include/ForFoundationOnly.h`, `internalInclude/CFInternal.h`, `internalInclude/CFRuntime_Internal.h`
 

@@ -80,7 +80,7 @@ def main():
                    ("mac objc | grep -i -e checks -e fail", "objc: 47 checks, 0 failures"),
                    ("mac objc unknown 2>&1 | grep -o 'undefinedOne.: unrecognized selector'", "undefinedOne]: unrecognized selector"),
                    ("mac dispatch | grep -i -e checks -e fail", "dispatch: 44 checks, 0 failures"),
-                   ("mac foundation | grep -i -e checks -e fail", "foundation: 280 checks, 0 failures"),
+                   ("mac foundation | grep -i -e checks -e fail", "foundation: 381 checks, 0 failures"),
                    ("mac dispatch deadlock 2>&1 | grep -o 'dispatch_sync waits'", "dispatch_sync waits"),
                    ("mac signals | grep -i -e checks -e fail", "signals: 7 checks, 0 failures")]
     checks += [item for name in programs for item in WORK[name]]

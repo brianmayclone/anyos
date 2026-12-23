@@ -34,7 +34,12 @@ fn environment() -> Vec<String> {
     let mut name = [0u8; 64];
     let len = process::getusername(process::getuid(), &mut name) as usize;
     let user = name.get(..len).and_then(|n| core::str::from_utf8(n).ok()).unwrap_or("root").trim_end_matches('\0');
-    let home = variable("HOME").unwrap_or_else(|| if process::getuid() == 0 { "/".into() } else { format!("/Users/{}", user) });
+    // The home folder of root is `/`. macOS programs need another one: settings of
+    // a user and those of all users would be the same files in `/Library`.
+    let home = variable("HOME").filter(|h| h != "/").unwrap_or_else(|| format!("/Users/{}", user));
+    if fs::stat(&home, &mut [0u32; 7]) != 0 {
+        fs::mkdir(&home);
+    }
     let mut list = Vec::from([
         format!("HOME={}", home),
         format!("USER={}", user),

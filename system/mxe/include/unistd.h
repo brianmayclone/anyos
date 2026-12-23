@@ -41,7 +41,7 @@ int link(const char *, const char *); int linkat(int, const char *, int, const c
 off_t lseek(int, off_t, int); long pathconf(const char *, int); long fpathconf(int, int); int pipe(int *); ssize_t pread(int, void *, size_t, off_t);
 ssize_t pwrite(int, const void *, size_t, off_t); ssize_t read(int, void *, size_t); ssize_t write(int, const void *, size_t);
 ssize_t readlink(const char *, char *, size_t); ssize_t readlinkat(int, const char *, char *, size_t); int rmdir(const char *); long sysconf(int);
-unsigned sleep(unsigned); int usleep(useconds_t); unsigned alarm(unsigned); int unlink(const char *); int unlinkat(int, const char *, int); int getpagesize(void);
+unsigned sleep(unsigned); int pause(void); int usleep(useconds_t); unsigned alarm(unsigned); int unlink(const char *); int unlinkat(int, const char *, int); int getpagesize(void);
 int getentropy(void *, size_t); int issetugid(void); int getopt(int, char *const *, const char *); size_t confstr(int, char *, size_t);
 extern char *optarg; extern int optind, opterr, optopt;
 __END_DECLS

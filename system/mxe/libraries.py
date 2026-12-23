@@ -72,7 +72,7 @@ ICU = """-DU_ATTRIBUTE_DEPRECATED= -DU_SHOW_CPLUSPLUS_API=1 -DU_SHOW_INTERNAL_AP
 CF = """-x objective-c -std=gnu11 -fconstant-cfstrings -fdollars-in-identifiers -fno-common -DCF_BUILDING_CF
 -DDEPLOYMENT_RUNTIME_OBJC=1 -DDEPLOYMENT_RUNTIME_SWIFT=0 -DHAVE_STRUCT_TIMESPEC -DINCLUDE_OBJC=1
 -DDEPLOYMENT_ENABLE_LIBDISPATCH""".split()
-CF_CLASSES = "object string format collections value extra place zone loop index calendar stream".split()
+CF_CLASSES = "object string format collections value extra place zone loop index calendar stream notify settings".split()
 FRAMEWORKS = "/System/Library/Frameworks"
 TOOLS = {"clang": "MXE_CLANG", "ld64.lld": "MXE_LINKER", "llvm-nm": "MXE_NM"}
 
@@ -201,7 +201,8 @@ class Builder:
         foundation = self.objects("corefoundation", [*sorted(self.cf.glob("*.c")),
                                   *(HERE / f"foundation/{s}.m" for s in CF_CLASSES)], flags)
         foundation += self.objects("corefoundation", [HERE / f"foundation/invoke-{ARCH}.S"], [])
-        system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation)
+        kit = self.objects("foundation", sorted((HERE / "foundation/kit").glob("*.m")), flags)
+        system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit)
         self.link("/usr/lib/system/libunwind.dylib", unwind, system)
         abi = self.link("/usr/lib/libc++abi.dylib", abi, system)
         cxx = self.link("/usr/lib/libc++.1.dylib", cxx, "-reexport_library", abi, system)
@@ -209,8 +210,10 @@ class Builder:
         self.link("/usr/lib/system/libsystem_blocks.dylib", blocks, system)
         objc = self.link("/usr/lib/libobjc.A.dylib", objc, "-syslibroot", self.root, cxx, system)
         dispatch = self.link("/usr/lib/system/libdispatch.dylib", dispatch, "-syslibroot", self.root, objc, cxx, system)
-        self.link(f"{FRAMEWORKS}/CoreFoundation.framework/Versions/A/CoreFoundation", foundation, "-ObjC",
-                  "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
+        core = self.link(f"{FRAMEWORKS}/CoreFoundation.framework/Versions/A/CoreFoundation", foundation, "-ObjC",
+                         "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
+        self.link(f"{FRAMEWORKS}/Foundation.framework/Versions/C/Foundation", kit, "-ObjC", "-reexport_library", core,
+                  "-syslibroot", self.root, objc, dispatch, cxx, system)
 
     def test(self, source, out):
         out.mkdir(parents=True, exist_ok=True)
@@ -232,7 +235,7 @@ class Builder:
         parts = self.objects("test", [source / "dispatch.mm"], [*flags, *arc])
         system = self.libsystem(parts, [cxx, abi, objc])
         run("ld64.lld", *common, *parts, objc, cxx, system, "-o", out / "dispatch")
-        core = self.root / f"{FRAMEWORKS}/CoreFoundation.framework/Versions/A/CoreFoundation".lstrip("/")
+        core = self.root / f"{FRAMEWORKS}/Foundation.framework/Versions/C/Foundation".lstrip("/")
         parts = self.objects("test", [source / "foundation.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / "foundation")
         parts = self.objects("test", [source / "signals.c"], self.system)

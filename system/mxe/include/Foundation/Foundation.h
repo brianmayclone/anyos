@@ -4,9 +4,12 @@
 #ifdef __OBJC__
 #include <Foundation/NSBase.h>
 #include <Foundation/NSCollections.h>
-#include <Foundation/NSCalendar.h>
-#include <Foundation/NSPlaces.h>
-#include <Foundation/NSStream.h>
 #include <Foundation/NSString.h>
 #include <Foundation/NSValues.h>
+#include <Foundation/NSPlaces.h>
+#include <Foundation/NSCalendar.h>
+#include <Foundation/NSStream.h>
+#include <Foundation/NSNotes.h>
+#include <Foundation/NSProcess.h>
+#include <Foundation/NSKeys.h>
 #endif

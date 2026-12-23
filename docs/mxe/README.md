@@ -16,8 +16,8 @@ tracked in issue #2224.
 | Objective-C runtime, ARC, blocks | the Objective-C test passes in the guest, every function that six larger applications import is there |
 | Signals while a program computes | registers, AVX state, FS, GS and the 128 bytes below the stack pointer survive in the guest |
 | libdispatch, `os_log` | the libdispatch test passes in the guest; sources for files, memory pressure and Mach ports never fire |
-| CoreFoundation, basic classes of Foundation (texts, numbers, collections, data, dates, URLs, locales, time zones, calendars, timers, run loops, streams) | the Foundation test passes in the guest; archives and key-value observing are missing |
-| Rest of Foundation (files, bundles, threads, notifications, preferences), AppKit and other frameworks, windows | missing |
+| CoreFoundation, basic classes of Foundation (texts, numbers, collections, data, dates, URLs, locales, time zones, calendars, timers, run loops, streams, notifications, preferences, threads, locks, key-value coding and observing) | the Foundation test passes in the guest; archives and predicates are missing |
+| Rest of Foundation (files, bundles, other programs, formatters, network), AppKit and other frameworks, windows | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |
 | Installer packages (`.pkg`), ARM64 programs | missing; ARM64 will be translated on the x86-64 kernel |

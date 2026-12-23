@@ -360,14 +360,41 @@ unsafe fn keep(p: *mut libc::passwd) -> *mut Passwd {
     slot.write(passwd(&*p));
     slot
 }
+/// The user of this process as the environment describes it. A program that anyOS
+/// starts itself finds no `/etc/passwd`. The texts are never freed.
+unsafe fn myself() -> Option<&'static libc::passwd> {
+    struct Entry(Option<libc::passwd>);
+    unsafe impl Send for Entry {}
+    unsafe impl Sync for Entry {}
+    static ENTRY: std::sync::OnceLock<Entry> = std::sync::OnceLock::new();
+    ENTRY.get_or_init(|| {
+        let text = |name: &str| std::env::var(name).ok().and_then(|v| std::ffi::CString::new(v).ok()).map(|v| v.into_raw());
+        let (Some(name), Some(dir)) = (text("USER"), text("HOME")) else { return Entry(None) };
+        let mut p: libc::passwd = std::mem::zeroed();
+        (p.pw_name, p.pw_gecos, p.pw_dir) = (name, name, dir);
+        (p.pw_passwd, p.pw_shell) = (c"*".as_ptr().cast_mut(), c"/bin/sh".as_ptr().cast_mut());
+        (p.pw_uid, p.pw_gid) = (libc::getuid(), libc::getgid());
+        Entry(Some(p))
+    }).0.as_ref()
+}
+unsafe fn is_named(p: &libc::passwd, name: *const c_char) -> bool {
+    libc::strcmp(p.pw_name, name) == 0
+}
 pub unsafe extern "C" fn getpwnam(name: *const c_char) -> *mut Passwd {
-    keep(libc::getpwnam(name))
+    let p = libc::getpwnam(name);
+    keep(if p.is_null() { myself().filter(|p| is_named(p, name)).map_or(p, |p| std::ptr::from_ref(p).cast_mut()) } else { p })
 }
 pub unsafe extern "C" fn getpwuid(uid: u32) -> *mut Passwd {
-    keep(libc::getpwuid(uid))
+    let p = libc::getpwuid(uid);
+    keep(if p.is_null() { myself().filter(|p| p.pw_uid == uid).map_or(p, |p| std::ptr::from_ref(p).cast_mut()) } else { p })
 }
-unsafe fn finish(r: c_int, native: &libc::passwd, found: *mut libc::passwd, out: *mut Passwd, result: *mut *mut Passwd) -> c_int {
+unsafe fn finish(r: c_int, native: &libc::passwd, found: *mut libc::passwd, own: Option<&libc::passwd>, out: *mut Passwd, result: *mut *mut Passwd) -> c_int {
     *result = std::ptr::null_mut();
+    if let (true, Some(own)) = (found.is_null(), own) {
+        *out = passwd(own);
+        *result = out;
+        return 0;
+    }
     if !found.is_null() {
         *out = passwd(native);
         *result = out;
@@ -377,10 +404,10 @@ unsafe fn finish(r: c_int, native: &libc::passwd, found: *mut libc::passwd, out:
 pub unsafe extern "C" fn getpwnam_r(name: *const c_char, out: *mut Passwd, buffer: *mut c_char, len: usize, result: *mut *mut Passwd) -> c_int {
     let (mut native, mut found) = (std::mem::zeroed(), std::ptr::null_mut());
     let r = libc::getpwnam_r(name, &mut native, buffer, len, &mut found);
-    finish(r, &native, found, out, result)
+    finish(r, &native, found, myself().filter(|p| is_named(p, name)), out, result)
 }
 pub unsafe extern "C" fn getpwuid_r(uid: u32, out: *mut Passwd, buffer: *mut c_char, len: usize, result: *mut *mut Passwd) -> c_int {
     let (mut native, mut found) = (std::mem::zeroed(), std::ptr::null_mut());
     let r = libc::getpwuid_r(uid, &mut native, buffer, len, &mut found);
-    finish(r, &native, found, out, result)
+    finish(r, &native, found, myself().filter(|p| p.pw_uid == uid), out, result)
 }
