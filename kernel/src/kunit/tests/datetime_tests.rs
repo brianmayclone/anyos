@@ -38,6 +38,10 @@ pub static SUITE: TestSuite = TestSuite {
             run: crate::arch::x86::pit::test_stated_rate,
         },
         TestCase {
+            name: "keyboard_number_pad",
+            run: crate::drivers::input::keyboard::test_keypad,
+        },
+        TestCase {
             name: "epoch_1980_roundtrip",
             run: test_epoch_1980,
         },

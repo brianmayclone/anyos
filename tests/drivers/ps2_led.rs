@@ -78,6 +78,16 @@ fn late_ack_or_device_error_ends_exchange_without_payload() {
 }
 
 #[test]
+fn both_lights_are_sent_together() {
+    let mut led = State::new();
+    led.request_num(true);
+    led.request(true);
+    assert_eq!(led.poll(0, 0), Some(0xed));
+    assert!(led.reply(1, 0xfa, 1));
+    assert_eq!(led.poll(0, 1), Some(6));
+}
+
+#[test]
 fn latest_request_wins_after_current_payload() {
     let mut led = State::new();
     led.request(true);
@@ -113,11 +123,15 @@ mod sync {
         }
     }
 }
+/// The driver has one state for all tests.
+static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 mod legacy {
     pub static REQUESTS: std::sync::Mutex<Vec<bool>> = std::sync::Mutex::new(Vec::new());
     pub fn caps_lock(enabled: bool) {
         REQUESTS.lock().unwrap().push(enabled);
     }
+    pub fn num_lock(_: bool) {}
     pub fn watchdog() {}
     pub fn service() {}
 }
@@ -143,6 +157,9 @@ mod syscall {
     }
 }
 mod layout {
+    pub fn decimal_separator() -> char {
+        '.'
+    }
     pub fn translate(_: u8, _: bool, _: bool, _: bool) -> char {
         '\0'
     }
@@ -151,6 +168,7 @@ mod layout {
 #[test]
 #[cfg(target_arch = "x86_64")]
 fn repeated_make_does_not_toggle_or_enqueue_more_caps_events() {
+    let _turn = TURN.lock().unwrap();
     for scan in [0x3a, 0x3a, 0x3a] {
         keyboard::handle_scancode(scan);
     }
@@ -213,4 +231,34 @@ fn late_enable_times_out_or_rejects_without_sending_further_commands() {
         assert!(led.reply(1, 0xfa, 51));
         assert_eq!(led.poll(0, 52), None);
     }
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn pause_and_wrapped_cursor_keys_change_no_state() {
+    let _turn = TURN.lock().unwrap();
+    while keyboard::read_event().is_some() {}
+    let before = keyboard::modifiers();
+    for byte in [0xe1, 0x1d, 0x45, 0xe1, 0x9d, 0xc5] {
+        keyboard::handle_scancode(byte);
+    }
+    assert!(!keyboard::has_event());
+    assert_eq!(keyboard::modifiers().num_lock, before.num_lock);
+    assert!(!keyboard::modifiers().ctrl);
+    // Home as sent with the Num Lock light on
+    for byte in [0xe0, 0x2a, 0xe0, 0x47, 0xe0, 0xc7, 0xe0, 0xaa] {
+        keyboard::handle_scancode(byte);
+    }
+    for _ in 0..2 {
+        assert_eq!(keyboard::read_event().unwrap().key, keyboard::Key::Home);
+    }
+    assert!(!keyboard::has_event());
+    // A held Num Lock key switches once.
+    for byte in [0x45, 0x45, 0xc5] {
+        keyboard::handle_scancode(byte);
+    }
+    assert_eq!(keyboard::modifiers().num_lock, !before.num_lock);
+    keyboard::handle_scancode(0x45);
+    keyboard::handle_scancode(0xc5);
+    while keyboard::read_event().is_some() {}
 }

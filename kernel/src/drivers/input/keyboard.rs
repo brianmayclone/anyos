@@ -9,7 +9,7 @@
 
 use crate::sync::spinlock::Spinlock;
 use alloc::collections::VecDeque;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// Keyboard event
 #[derive(Debug, Clone, Copy)]
@@ -73,6 +73,8 @@ pub struct Modifiers {
     pub alt: bool,
     pub altgr: bool,
     pub caps_lock: bool,
+    /// The number pad enters digits. On from the start.
+    pub num_lock: bool,
 }
 
 /// Ring buffer of pending keyboard events.
@@ -83,11 +85,16 @@ static MODIFIERS: Spinlock<Modifiers> = Spinlock::new(Modifiers {
     alt: false,
     altgr: false,
     caps_lock: false,
+    num_lock: true,
 });
 
 // Serialized by MODIFIERS. Caps Lock is edge-triggered even when the
 // controller repeats its make code while the key is held.
 static CAPS_DOWN: AtomicBool = AtomicBool::new(false);
+static NUM_DOWN: AtomicBool = AtomicBool::new(false);
+/// Bytes left of the Pause key: E1 1D 45, then E1 9D C5. They look like Ctrl
+/// and Num Lock.
+static PAUSE_LEFT: AtomicU8 = AtomicU8::new(0);
 
 /// E0 prefix state — persists across IRQ calls.
 /// PS/2 sends 0xE0 as a separate byte on one IRQ, then the actual scancode next.
@@ -111,8 +118,80 @@ static REPEAT: Spinlock<RepeatState> = Spinlock::new(RepeatState {
     next_repeat: 0,
 });
 
+/// The character a key of the number pad enters. With Num Lock off or Shift
+/// held the digits are cursor keys.
+fn keypad_char(scancode: u8, is_e0: bool, mods: &Modifiers) -> Option<char> {
+    if is_e0 {
+        return (scancode == 0x35).then_some('/');
+    }
+    match scancode {
+        0x37 => return Some('*'),
+        0x4A => return Some('-'),
+        0x4E => return Some('+'),
+        _ => {}
+    }
+    if !mods.num_lock || mods.shift {
+        return None;
+    }
+    Some(match scancode {
+        0x47..=0x49 => (b'7' + scancode - 0x47) as char,
+        0x4B..=0x4D => (b'4' + scancode - 0x4B) as char,
+        0x4F..=0x51 => (b'1' + scancode - 0x4F) as char,
+        0x52 => '0',
+        0x53 => super::layout::decimal_separator(),
+        _ => return None,
+    })
+}
+
+/// The code of a key for programs. Digits of the number pad share theirs with
+/// the cursor keys and get their own above 0x200.
+pub fn program_code(event: &KeyEvent) -> u32 {
+    match event.key {
+        Key::VolumeUp => 0x130,
+        Key::VolumeDown => 0x12E,
+        Key::VolumeMute => 0x120,
+        Key::LeftSuper => 0x15B,
+        Key::RightSuper => 0x15C,
+        Key::Char(_) if matches!(event.scancode, 0x47..=0x49 | 0x4B..=0x4D | 0x4F..=0x53) => {
+            0x200 | u32::from(event.scancode)
+        }
+        _ => u32::from(event.scancode),
+    }
+}
+
+#[cfg(feature = "kunit")]
+pub(crate) fn test_keypad(ctx: &mut crate::kunit::TestContext) {
+    use super::layout::{get_layout, set_layout, LayoutId};
+    let on = Modifiers { num_lock: true, ..Default::default() };
+    let off = Modifiers::default();
+    let shift = Modifiers { shift: true, ..on };
+    let layout = get_layout();
+    set_layout(LayoutId::DeDe);
+    for (code, c) in [(0x47, '7'), (0x49, '9'), (0x4C, '5'), (0x4F, '1'), (0x51, '3'), (0x52, '0'), (0x53, ',')] {
+        ctx.expect_true(scancode_to_key(code, false, &on) == Key::Char(c), "digit");
+    }
+    set_layout(LayoutId::UsQwerty);
+    ctx.expect_true(scancode_to_key(0x53, false, &on) == Key::Char('.'), "decimal point");
+    set_layout(layout);
+    for mods in [&off, &shift] {
+        ctx.expect_true(scancode_to_key(0x47, false, mods) == Key::Home, "cursor key");
+        ctx.expect_true(scancode_to_key(0x53, false, mods) == Key::Delete, "delete");
+        ctx.expect_true(scancode_to_key(0x4E, false, mods) == Key::Char('+'), "plus stays");
+        ctx.expect_true(scancode_to_key(0x35, true, mods) == Key::Char('/'), "slash stays");
+    }
+    ctx.expect_true(scancode_to_key(0x47, true, &on) == Key::Home, "own key for Home");
+    ctx.expect_true(scancode_to_key(0x1C, true, &on) == Key::Enter, "Enter");
+    let event = |scancode, key| KeyEvent { scancode, key, pressed: true, modifiers: on };
+    ctx.expect_eq(program_code(&event(0x47, Key::Char('7'))), 0x247, "digit code");
+    ctx.expect_eq(program_code(&event(0x47, Key::Home)), 0x47, "Home code");
+    ctx.expect_eq(program_code(&event(0x4E, Key::Char('+'))), 0x4E, "plus code");
+}
+
 /// Translate a scancode to a Key, considering E0 prefix and modifiers.
 fn scancode_to_key(scancode: u8, is_e0: bool, mods: &Modifiers) -> Key {
+    if let Some(c) = keypad_char(scancode, is_e0, mods) {
+        return Key::Char(c);
+    }
     // E0-prefixed keys: navigation cluster, right modifiers
     if is_e0 {
         return match scancode {
@@ -125,6 +204,7 @@ fn scancode_to_key(scancode: u8, is_e0: bool, mods: &Modifiers) -> Key {
             0x49 => Key::PageUp,
             0x51 => Key::PageDown,
             0x53 => Key::Delete,
+            0x1C => Key::Enter,
             0x1D => Key::RightCtrl,
             0x38 => Key::RightAlt,
             0x30 => Key::VolumeUp,
@@ -188,6 +268,13 @@ fn scancode_to_key(scancode: u8, is_e0: bool, mods: &Modifiers) -> Key {
 /// For extended keys, the PS/2 controller sends 0xE0 first (on a separate IRQ),
 /// then the actual scancode. USB-HID also sends 0xE0 for Right Alt / Right Ctrl.
 pub fn handle_scancode(scancode: u8) {
+    if scancode == 0xE1 {
+        PAUSE_LEFT.store(2, Ordering::Relaxed);
+        return;
+    }
+    if PAUSE_LEFT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() {
+        return;
+    }
     // Check and consume E0 prefix
     let mut e0_lock = E0_PENDING.lock();
     if scancode == 0xE0 {
@@ -200,6 +287,11 @@ pub fn handle_scancode(scancode: u8) {
 
     let pressed = scancode & 0x80 == 0;
     let code = scancode & 0x7F;
+    if is_e0 && matches!(code, 0x2A | 0x36) {
+        // With its Num Lock light on, a keyboard wraps the cursor keys in
+        // these. They are no Shift.
+        return;
+    }
 
     // Update modifier state
     let mut mods = MODIFIERS.lock();
@@ -223,6 +315,16 @@ pub fn handle_scancode(scancode: u8) {
                     mods.caps_lock = !mods.caps_lock;
                     #[cfg(target_arch = "x86_64")]
                     super::legacy::caps_lock(mods.caps_lock);
+                }
+            }
+            0x45 => {
+                if NUM_DOWN.swap(pressed, Ordering::Relaxed) == pressed {
+                    return;
+                }
+                if pressed {
+                    mods.num_lock = !mods.num_lock;
+                    #[cfg(target_arch = "x86_64")]
+                    super::legacy::num_lock(mods.num_lock);
                 }
             }
             _ => {}

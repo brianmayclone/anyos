@@ -991,17 +991,7 @@ pub fn sys_input_poll(buf_ptr: u64, max_events: u32) -> u32 {
                     | ((key_evt.modifiers.alt as u32) << 2)
                     | ((key_evt.modifiers.caps_lock as u32) << 3)
                     | ((key_evt.modifiers.altgr as u32) << 4);
-
-                // Virtual scancodes for E0-prefixed multimedia keys
-                // (raw scancodes 0x30/0x2E/0x20 collide with letter keys)
-                let scancode_out = match key_evt.key {
-                    crate::drivers::input::keyboard::Key::VolumeUp => 0x130u32,
-                    crate::drivers::input::keyboard::Key::VolumeDown => 0x12E,
-                    crate::drivers::input::keyboard::Key::VolumeMute => 0x120,
-                    crate::drivers::input::keyboard::Key::LeftSuper => 0x15B,
-                    crate::drivers::input::keyboard::Key::RightSuper => 0x15C,
-                    _ => key_evt.scancode as u32,
-                };
+                let scancode_out = crate::drivers::input::keyboard::program_code(&key_evt);
                 events[count] = [event_type, scancode_out, char_val, mods, 0];
                 count += 1;
             }
@@ -1122,14 +1112,7 @@ pub fn sys_input_poll(buf_ptr: u64, max_events: u32) -> u32 {
                     | ((key_evt.modifiers.alt as u32) << 2)
                     | ((key_evt.modifiers.caps_lock as u32) << 3)
                     | ((key_evt.modifiers.altgr as u32) << 4);
-                let scancode_out = match key_evt.key {
-                    crate::drivers::input::keyboard::Key::VolumeUp => 0x130u32,
-                    crate::drivers::input::keyboard::Key::VolumeDown => 0x12E,
-                    crate::drivers::input::keyboard::Key::VolumeMute => 0x120,
-                    crate::drivers::input::keyboard::Key::LeftSuper => 0x15B,
-                    crate::drivers::input::keyboard::Key::RightSuper => 0x15C,
-                    _ => key_evt.scancode as u32,
-                };
+                let scancode_out = crate::drivers::input::keyboard::program_code(&key_evt);
                 events[count] = [event_type, scancode_out, char_val, mods, 0];
                 count += 1;
             }

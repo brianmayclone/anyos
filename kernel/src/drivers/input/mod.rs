@@ -30,6 +30,14 @@ pub(crate) mod legacy {
         }
     }
 
+    /// The light stays as the firmware left it until the key is used. On some
+    /// old notebooks it turns part of the letters into a number pad.
+    pub(super) fn num_lock(enabled: bool) {
+        if PORTS.load(Ordering::Acquire) & 1 != 0 {
+            LEDS.lock().request_num(enabled);
+        }
+    }
+
     static LAST_POLL: AtomicU32 = AtomicU32::new(0);
 
     // Installer diagnostics. Never retain key values or timings.

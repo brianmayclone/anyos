@@ -26,6 +26,8 @@ pub(super) struct State {
     recovery: Recovery,
     recovery_since: u32,
     led_sent: bool,
+    caps: bool,
+    num: bool,
 }
 
 impl State {
@@ -40,11 +42,23 @@ impl State {
             recovery: Recovery::Idle,
             recovery_since: 0,
             led_sent: false,
+            caps: false,
+            num: false,
         }
     }
 
     pub(super) fn request(&mut self, caps: bool) {
-        let mask = if caps { 4 } else { 0 };
+        self.caps = caps;
+        self.update();
+    }
+
+    pub(super) fn request_num(&mut self, num: bool) {
+        self.num = num;
+        self.update();
+    }
+
+    fn update(&mut self) {
+        let mask = (self.caps as u8) << 2 | (self.num as u8) << 1;
         // Finish a transaction already on the wire with its original payload.
         self.queued = (self.byte.is_none() || self.mask != mask).then_some(mask);
     }

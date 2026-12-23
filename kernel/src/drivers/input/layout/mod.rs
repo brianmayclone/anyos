@@ -108,6 +108,14 @@ fn layout_from_id(id: LayoutId) -> &'static KeyboardLayout {
     }
 }
 
+/// The sign on the Delete key of the number pad
+pub fn decimal_separator() -> char {
+    match get_layout() {
+        LayoutId::DeDe | LayoutId::PlPl => ',',
+        _ => '.',
+    }
+}
+
 /// Translate a physical keycode (PS/2 scancode, 0..127) to a character
 /// using the active layout and current modifier state.
 ///
