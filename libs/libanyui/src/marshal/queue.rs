@@ -60,6 +60,10 @@ impl<T: Copy, const N: usize> Queue<T, N> {
         })
     }
 
+    pub(super) fn len(&self) -> usize {
+        self.with_lock(|s| (s.head + N - s.tail) % N)
+    }
+
     pub(super) fn pop(&self) -> Option<T> {
         self.with_lock(|s| {
             if s.tail == s.head {

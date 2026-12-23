@@ -67,8 +67,11 @@ pub(super) fn wait(channel: u32, sub: u32, timeout_ms: u32) {
 
 /// Drain all pending marshal commands and apply them to UI state.
 /// Called at the start of each `run_once()` frame on the main thread.
+/// Commands queued by the callbacks run in the next frame, so work that
+/// splits itself up leaves room for input and drawing.
 pub fn drain(st: &mut crate::AnyuiState) {
-    while let Some(cmd) = QUEUE.pop() {
+    for _ in 0..QUEUE.len() {
+        let Some(cmd) = QUEUE.pop() else { break };
         match cmd.kind {
             UiCommandKind::SetText { buf, len } => {
                 let text = &buf[..len as usize];

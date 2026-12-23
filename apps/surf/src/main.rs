@@ -1806,7 +1806,8 @@ fn run_pending_start_navigation() {
 
 /// Start the network poll timer if not already running.
 ///
-/// Fires every 50 ms, drains completed fetch results from the worker thread.
+/// Results wake the UI thread themselves. This timer collects what arrived
+/// during scrolling and notices when nothing is left to wait for.
 /// Auto-stops after 60 consecutive empty polls (~3 seconds idle).
 /// Restarted by `ensure_net_poll_timer()` when new fetches are submitted.
 fn start_net_poll_timer() {
@@ -1836,6 +1837,7 @@ fn start_net_poll_timer() {
             ensure_anim_timer();
             return;
         }
+        net_worker::rearm_notification();
         let results = drain_results_from_mailboxes();
         if results.is_empty() {
             let st = state();
@@ -1931,6 +1933,11 @@ pub(crate) fn ensure_net_poll_timer() {
 }
 
 pub(crate) fn handle_net_worker_results_ready() {
+    if scroll_interaction_hot() {
+        // The poll timer delivers them once the page rests.
+        ensure_net_poll_timer();
+        return;
+    }
     let results = drain_results_from_mailboxes();
     if !results.is_empty() {
         process_fetched_results(results);

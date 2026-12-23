@@ -545,6 +545,12 @@ extern "C" fn result_ready_cb(_userdata: u64) {
     crate::handle_net_worker_results_ready();
 }
 
+/// Let the next result wake the UI thread again, even if a wake-up was lost
+/// in a full queue.
+pub(crate) fn rearm_notification() {
+    RESULT_NOTIFY_PENDING.store(false, Ordering::Release);
+}
+
 fn notify_result_ready() {
     if RESULT_NOTIFY_PENDING
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
@@ -1596,6 +1602,7 @@ fn enqueue_result(mut result: FetchResult) {
         }
     }
     release(&RESULT_LOCK);
+    notify_result_ready();
 }
 
 fn stamp_result_enqueued(result: &mut FetchResult) {
