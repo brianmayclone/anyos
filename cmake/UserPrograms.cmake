@@ -1788,6 +1788,22 @@ add_custom_command(
     "${_wifi_manifest}" ${_wifi_downloads} ${_wifi_sources}
   COMMENT "Staging verified network firmware and licenses"
 )
+# Driver modules built before, with their licence texts beside them. Nothing
+# loads them unless the start menu or modules.conf asks for it.
+set(ANYOS_DRIVER_MODULES "" CACHE STRING "Files from scripts/build_drm_module.py for the image, such as i915.mod")
+foreach(_module IN LISTS ANYOS_DRIVER_MODULES)
+  string(REGEX REPLACE "\\.mod$" ".licences.txt" _texts "${_module}")
+  foreach(_file IN ITEMS "${_module}" "${_texts}")
+    get_filename_component(_name "${_file}" NAME)
+    set(_target "${SYSROOT_DIR}/System/Drivers/modules/${_name}")
+    add_custom_command(
+      OUTPUT "${_target}"
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${SYSROOT_DIR}/System/Drivers/modules"
+      COMMAND ${CMAKE_COMMAND} -E copy "${_file}" "${_target}"
+      DEPENDS "${SYSROOT_DIR}/.stamp" "${_file}")
+    list(APPEND NETWORK_FIRMWARE "${_target}")
+  endforeach()
+endforeach()
 if(EXISTS "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/README")
   file(COPY "${CMAKE_SOURCE_DIR}/sysroot/System/Drivers/README"
        DESTINATION "${SYSROOT_DIR}/System/Drivers")

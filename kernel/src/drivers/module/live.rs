@@ -204,6 +204,17 @@ fn init(module: usize) {
     }
 }
 
+/// Until the module has started or failed. The start of the system waits here,
+/// before it runs threads itself, so other processors have to do the work.
+pub(super) fn wait_started(name: &str) {
+    let until = services::ak_time_ns() + 30_000_000_000;
+    while services::ak_time_ns() < until
+        && LOADED.lock().iter().any(|m| m.name == name && m.state() == State::Starting)
+    {
+        services::ak_spin_us(1000);
+    }
+}
+
 /// The drivers of anyOS choose their devices first, also those that take long.
 fn settle() {
     for _ in 0..600 {

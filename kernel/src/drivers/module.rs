@@ -46,7 +46,13 @@ pub fn start(params: &str) {
     if params.split_whitespace().any(|p| matches!(p, "nogui" | "setup")) {
         return;
     }
-    let names = shipped();
+    let mut names = shipped();
+    // The start menu asks for the full Intel driver, for this start only.
+    let chosen = params.split_whitespace().any(|p| p == "gpu=i915").then_some("i915");
+    if let Some(name) = chosen.filter(|name| !names.iter().any(|n| n == name)) {
+        names.push(name.into());
+    }
+    services::DISPLAY_WANTED.store(chosen.is_some(), Ordering::SeqCst);
     let own = own::any();
     if names.is_empty() && !own {
         return;
@@ -63,6 +69,13 @@ pub fn start(params: &str) {
         match read(name).and_then(|file| link(&file, false, |_| Ok(()))) {
             Err(why) => crate::serial_println!("Module {}: {}", name, why),
             Ok(image) => live::start(name, image, false),
+        }
+    }
+    if let Some(name) = chosen {
+        live::wait_started(name);
+        // From here on the desktop uses the picture there is.
+        if services::DISPLAY_WANTED.swap(false, Ordering::SeqCst) {
+            crate::serial_println!("Module {}: no picture for the desktop", name);
         }
     }
     if own {

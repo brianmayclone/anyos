@@ -291,6 +291,30 @@ Speicher (`shmem`), den der Selbsttest der Schicht abdeckt, und den von der
 Firmware reservierten Speicherbereich, den `drivers/gpu/intel/linux/stolen.c`
 aus dem Konfigurationsraum liest.
 
+#### Desktop auf dem Bild des Moduls
+
+Der Startmenüpunkt „Intel 3D driver test“ (`gpu=i915`) lädt das Modul für genau
+diesen Start und lässt den eingebauten 2D-Treiber aus. Der Kernel wartet bis zu 30 Sekunden
+auf das Modul. Dieses übergibt mit `ak_display` seinen Bildpuffer, bevorzugt den
+des eingebauten Displays, und der Desktop zeichnet mit dem Prozessor hinein
+([`gpu/picture.rs`](../kernel/src/drivers/gpu/picture.rs)). Weil der Treiber davon nichts
+erfährt, sind Bildkompression (FBC) und Selbstauffrischung (PSR) aus. Den Puffer
+gibt das Modul nie zurück. Fehlt das Modul oder lässt es sich nicht laden, startet
+der Desktop auf dem Bild der Firmware. Scheitert es später, kann der Bildschirm
+dunkel bleiben. Gespeichert wird nichts, der nächste Start ist wieder normal.
+
+Ins Abbild kommt das Modul mit den Lizenztexten daneben nur auf Wunsch:
+
+```bash
+scripts/build_drm_module.py --driver i915
+cmake -B build -DANYOS_DRIVER_MODULES="$PWD/build/amdgpu/i915.mod"
+python3 tests/drivers/intel_boot.py --build build --output build/intel \
+    --desktop SYSROOT --module build/amdgpu/i915.mod
+```
+
+Der Test wählt den Menüpunkt und prüft an der Nachbildung den Anmeldebildschirm auf dem
+eingebauten Display und auf einem Monitor. Auf echter Hardware ist das nicht gelaufen.
+
 #### Schlaf
 
 Ein Modul meldet mit `ak_power` zwei Funktionen für seine Karte an. Vor dem

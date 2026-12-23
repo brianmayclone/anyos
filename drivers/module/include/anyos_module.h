@@ -187,3 +187,16 @@ void ak_backlight(uint32_t (*get)(void), int (*set)(uint32_t percent));
  * the power was never gone. NULL for both takes it back. A resume
  * that is due still follows. */
 int ak_power(const struct ak_pci *, int (*suspend)(void *), void (*resume)(void *), void *context);
+
+/* Offers a picture for the desktop, which covers a screen already. picture is a
+ * write-combining mapping of all of it, 32 bits per pixel, and what is written
+ * there shows up without another call. The memory has to stay as long as the
+ * module. name is a constant of the module. 1 when the desktop takes it. That is
+ * so only once, and only if the start menu asked for this module's picture. */
+struct ak_display {
+	const char *name;
+	void *picture;
+	uint32_t width, height, pitch; /* pitch in bytes */
+	const struct ak_pci *card;
+};
+int ak_display(const struct ak_display *);

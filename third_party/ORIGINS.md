@@ -35,10 +35,12 @@ Nine files that are only available under the GPL are deleted after the
 download. `drivers/gpu/linux` and `drivers/gpu/amd/linux` replace what is
 needed of them. The script
 stops if a file under the GPL alone gets into the module, and lists files
-without a licence text in `build/amdgpu/without-licence.txt`. Most of these
-belong to FreeBSD and fall under its general BSD licence. For a few headers
-from Linux the origin still has to be settled before the module may be part of
-the image. AMD's firmware has its own licence and is not downloaded.
+without a licence text in `build/amdgpu/without-licence.txt`. For `i915` they
+belong to FreeBSD, under its general BSD licence, or are generated. The one
+exception, `include/drm/drm_device.h`, was split from `include/drm/drmP.h`, which
+carries the MIT text in Linux 4.12. The notices of all files are written to
+`i915.licences.txt` and have to accompany the module, also in an image. For
+`amdgpu` this check is still open. AMD's firmware has its own licence and is not downloaded.
 
 ## Fonts
 

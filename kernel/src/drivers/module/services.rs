@@ -19,7 +19,7 @@ use core::{
     alloc::Layout,
     ffi::{c_char, c_void, CStr},
     ptr::null_mut,
-    sync::atomic::{AtomicI64, AtomicU32, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicUsize, Ordering},
 };
 
 struct Export(&'static str, *const ());
@@ -40,6 +40,7 @@ exports! {
     ak_device_new ak_device_free ak_fd_new ak_fd_file ak_fd_close ak_area_page ak_area_revoke
     ak_interrupted ak_privileged ak_process ak_user_present
     ak_file ak_random ak_user_hold ak_user_release ak_user_same ak_from_user ak_to_user ak_memory ak_acpi ak_backlight ak_power ak_program_32bit
+    ak_display
 }
 
 pub fn lookup(name: &str) -> Option<u64> {
@@ -224,7 +225,7 @@ extern "C" fn ak_relax() {
     }
     core::hint::spin_loop();
 }
-extern "C" fn ak_spin_us(us: u32) {
+pub(super) extern "C" fn ak_spin_us(us: u32) {
     // The first unit has partly passed already.
     spin_until(pit::elapsed_100ns() + u64::from(us) * 10 + 1);
 }
@@ -759,4 +760,29 @@ extern "C" fn ak_backlight(get: Option<GetLevel>, set: Option<SetLevel>) {
     let present = level.is_some();
     *LEVEL.lock() = level;
     register(present.then_some(Driver { get: read, set: write }));
+}
+
+// ---- picture for the desktop ----
+
+#[repr(C)]
+struct Display {
+    name: *const c_char,
+    picture: *const u8,
+    width: u32,
+    height: u32,
+    pitch: u32,
+    card: *const Pci,
+}
+/// Set while the start of the system waits for a picture.
+pub(super) static DISPLAY_WANTED: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "C" fn ak_display(display: *const Display) -> i32 {
+    let d = &*display;
+    if !DISPLAY_WANTED.swap(false, Ordering::SeqCst) {
+        return 0;
+    }
+    let name = CStr::from_ptr(d.name).to_string_lossy().into_owned();
+    let card = ((*d.card).bus, (*d.card).slot, (*d.card).function);
+    let hold = Use::of(d.name as u64, Kind::Mapping);
+    crate::drivers::gpu::picture::show(name, d.picture as u64, (d.width, d.height), d.pitch, card, hold).into()
 }

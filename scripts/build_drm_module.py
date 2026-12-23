@@ -259,22 +259,29 @@ class Build:
                            capture_output=True, text=True, cwd=self.out)
         return o, r
 
-    def check_licences(self, objects):
-        """No file that went into the module may be under the GPL alone."""
+    def check_licences(self, name, objects):
+        """No file that went into the module may be under the GPL alone. The
+        texts of all others have to accompany the module."""
         used = set()
         for o in objects:
             used |= set(Path(f"{o}.d").read_text().replace("\\\n", " ").split(":", 1)[1].split())
-        unnamed = []
+        unnamed, texts = [], collections.defaultdict(list)
         for path in sorted(used):
             text = Path(path).read_text(errors="replace")
-            name = re.search(r"SPDX-License-Identifier:(.*)", text)
-            if name and "GPL" in name[1] and not re.search("MIT|BSD", name[1]):
-                sys.exit(f"{path} is under{name[1]}")
-            if not name and not re.search("Permission is hereby granted|Redistribution and use|Permission to use, copy|[Pp]ublic domain", text):
+            for notice in notices(text):
+                texts[notice].append(os.path.relpath(path, self.out if self.out in Path(path).parents else ROOT))
+            spdx = re.search(r"SPDX-License-Identifier:(.*)", text)
+            if spdx and "GPL" in spdx[1] and not re.search("MIT|BSD", spdx[1]):
+                sys.exit(f"{path} is under{spdx[1]}")
+            if not spdx and not re.search("Permission is hereby granted|Redistribution and use|Permission to use, copy|[Pp]ublic domain", text):
                 if re.search("GNU General Public|GPL", text):
                     sys.exit(f"{path} mentions the GPL and no other licence")
                 unnamed.append(os.path.relpath(path, self.out))
         (self.out / "without-licence.txt").write_text("\n".join(unnamed) + "\n")
+        with (self.out / f"{name}.licences.txt").open("w") as out:
+            out.write(f"{name}.mod contains code from the files below. {MIT}\n\n{REST}\n")
+            for notice, files in sorted(texts.items(), key=lambda t: t[1]):
+                out.write("\n" + "-" * 72 + "\n" + "\n".join(files) + "\n\n" + notice + "\n")
         print(f"{len(used)} source files, {len(unnamed)} without a licence text of their own")
 
     def link(self, name, objects):
@@ -287,6 +294,65 @@ class Build:
         if missing:
             sys.exit("Not defined: " + " ".join(missing))
         print(f"{module}: {module.stat().st_size >> 10} KiB")
+
+
+MIT = """Where a file only
+names the MIT licence, this text applies:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to use,
+copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions: The above copyright notice and this
+permission notice shall be included in all copies or substantial portions of the
+Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."""
+
+
+# For files without a text of their own.
+REST = """Files of FreeBSD without a text of their own fall under its general licence:
+
+Copyright (c) 1992-2025 The FreeBSD Project.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice, this
+   list of conditions and the following disclaimer in the documentation and/or
+   other materials provided with the distribution.
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS "AS IS" AND ANY EXPRESS
+OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT
+SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR
+BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+
+drm-kmod/include/drm/drm_device.h comes from include/drm/drmP.h of Linux 4.12,
+which is under the MIT licence with these copyrights:
+
+Copyright 1999 Precision Insight, Inc., Cedar Park, Texas.
+Copyright 2000 VA Linux Systems, Inc., Sunnyvale, California.
+Copyright (c) 2009-2010, Code Aurora Forum. All rights reserved."""
+
+
+def notices(text):
+    """Comments with a copyright or the terms of a licence, without their stars."""
+    lines = re.sub(r"(?m)^[ \t]*//", "//", text)
+    for comment in re.findall(r"/\*.*?\*/|(?://[^\n]*\n?)+", lines, re.S):
+        if re.search(r"Copyright|\(c\) \d{4}|SPDX-License|Permission is hereby|Permission to use|Redistribution and use", comment):
+            body = re.sub(r"(?m)^[ \t]*(?:/\*+[-!]?|\*+/|\*(?!/)|//)?[ \t]?", "", comment)
+            body = re.sub(r"\s*\*+/\s*$", "", body)
+            yield "\n".join(l.rstrip() for l in body.strip().splitlines())
 
 
 @functools.lru_cache(None)
@@ -321,8 +387,9 @@ def main():
     if failed:
         sys.exit(f"{failed} of {len(jobs)} files failed")
     print(f"{len(jobs)} files compiled")
-    build.check_licences(objects)
-    build.link(args.test.stem if args.test else args.driver, objects)
+    name = args.test.stem if args.test else args.driver
+    build.check_licences(name, objects)
+    build.link(name, objects)
 
 
 if __name__ == "__main__":

@@ -29,6 +29,8 @@ mod intel_aux;
 mod intel_port;
 pub mod nvidia_fb;
 pub mod output;
+#[cfg(all(target_arch = "x86_64", not(test)))]
+pub(crate) mod picture;
 mod svga_fifo;
 pub mod vbox_vga;
 pub mod virtio_gpu;

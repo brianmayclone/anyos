@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -88,7 +89,7 @@ def run(args, work, image, name, expect, model=(), stop=None):
                        "-drive", f"if=none,id=os,format=raw,cache=unsafe,file={image}", "-device", "ide-hd,drive=os,bus=ide.0",
                        "-device", '{"driver":"vfio-user-pci","addr":"2.0","socket":{"type":"unix","path":"%s"}}' % sock]
             monitor = work / "qmp"
-            up = {"menu": 0, "pointer": 1}.get(name)
+            up = {"menu": 0, "pointer": 1, "module": 2}.get(name.split("-")[0])
             if up is not None:
                 command += ["-qmp", f"unix:{monitor},server=on,wait=off"]
             attach = vm_preview.standalone_monitor(command)
@@ -106,7 +107,9 @@ def run(args, work, image, name, expect, model=(), stop=None):
                         result = "PASS"
                         break
                     time.sleep(.02)
-                if result == "PASS" and name == "pointer":
+                if result == "PASS" and name.startswith("module"):
+                    time.sleep(20)  # until the login screen stands
+                if result == "PASS" and name.startswith(("pointer", "module")):
                     move_mouse(monitor)
                 if stop:
                     vm.kill()
@@ -119,6 +122,10 @@ def run(args, work, image, name, expect, model=(), stop=None):
     print(f"{result:8} {name}, {time.monotonic() - start:.0f} s", flush=True)
     if result != "PASS":
         print("\n".join(log.read_text(errors="replace").splitlines()[-25:]))
+    if result == "PASS" and name in ("module", "module-monitor"):
+        seen = re.search(r"picture: .* (\d+) colours", (args.output / f"{name}-model.log").read_text())
+        print("        ", seen[0] if seen else "no picture")
+        return bool(seen) and int(seen[1]) > 1000  # the test pattern has a few hundred
     if result == "PASS" and name == "pointer":
         shown = [l for l in (args.output / "pointer-model.log").read_text().splitlines() if l.startswith("pointer:")]
         print("        ", *shown)
@@ -133,6 +140,8 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     p.add_argument("--desktop", type=Path, metavar="SYSROOT", help="compare the desktop with and without the card")
+    p.add_argument("--module", type=Path, help="i915.mod, tested as the start menu offers it, needs --desktop."
+                   " With an empty file the desktop has to start without it")
     p.add_argument("--limit", type=float, default=60, help="seconds for each start")
     p.add_argument("--only", help="regular expression for the names of the checks")
     args = p.parse_args()
@@ -158,9 +167,18 @@ def main():
                    ["--firmware"], None),
                   ("with", DRAWN + ran + "running", ["--firmware"], None),
                   ("without", "tiled or compressed" + ran, ["--firmware", "84000400"], None)]
+    if args.desktop and args.module:
+        shown = r"gpu=i915[\s\S]*Desktop on Intel graphics driver[\s\S]*Userspace started"
+        checks = [("module", shown, ["--panel"], None), ("module-monitor", shown, [], None)]
+        if args.module.stat().st_size == 0:
+            checks = [("module-broken", r"Module i915: [\s\S]*no picture for the desktop[\s\S]*Userspace started", [], None)]
     good = True
     with tempfile.TemporaryDirectory(prefix="anyos-intel-") as work:
         work = Path(work)
+        if args.desktop and args.module:
+            place = args.desktop / "System/Drivers/modules"
+            place.mkdir(parents=True, exist_ok=True)
+            shutil.copy(args.module, place / "i915.mod")
         if args.desktop:
             image = args.output / "disk.img"
             subprocess.run([args.build / "buildsystem/mkimage", "--uefi", "--bootloader", args.build / "bootx64.efi",

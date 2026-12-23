@@ -93,9 +93,14 @@ pub fn take_emulated_intel() {
 /// Update framebuffer parameters at runtime (e.g. GPU driver changed resolution
 /// or switched to a different backing buffer). Notifies registered hooks.
 pub fn update(addr: u64, pitch: u32, width: u32, height: u32, bpp: u8) {
+    update_of(None, addr, pitch, width, height, bpp)
+}
+
+/// The same for a picture that this PCI function shows.
+pub fn update_of(owner: Option<(u8, u8, u8)>, addr: u64, pitch: u32, width: u32, height: u32, bpp: u8) {
     unsafe {
         FB_INFO = Some(FramebufferInfo {
-            gop_owner: None,
+            gop_owner: owner,
             addr,
             pitch,
             width,
