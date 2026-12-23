@@ -251,6 +251,13 @@ pub(crate) fn reset(p: &PciDevice, wait: impl Fn(u32)) -> bool {
     }
     let command = read(4, 2);
     access(4, 2, Some((command | 0x400) & !7));
+    // Messages of the last driver, also where no reset follows
+    if let Some(at) = capability(p, 5) {
+        access(at + 2, 2, Some(read(at + 2, 2) & !1));
+    }
+    if let Some(at) = capability(p, 0x11) {
+        access(at + 2, 2, Some(read(at + 2, 2) & !0x8000));
+    }
     let kept: Vec<(u8, u32)> = [0x0c, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x30, 0x3c]
         .into_iter()
         .map(|o| (o, read(o, 4)))

@@ -116,7 +116,7 @@ static u32 request(void *adapter, u8 *r) {
 	n -= 16;
 	u32 answer = 16;
 	switch (oid & 0xffff) {
-	case 37: CHECK(stage == 2); answer = capabilities(b); break;
+	case 37: CHECK(stage == 2 && path); answer = capabilities(b); break;
 	case 85: CHECK(path && find(f, n, 0xd8, &k) && k % 3 == 0); break;
 	case 12:
 		CHECK(stage == 3 && find(f, n, 0x28, &k) && k == 6 && *find(f, n, 0x28, &k) == 1);

@@ -23,7 +23,9 @@ lock requirement. An EC timeout aborts further EC reads in that sample.
 Firmware requiring EC writes, vendor-specific transactions, a shared EC
 or SMBus batteries needs further hardware support.
 
-The worker samples every five seconds. Callers of
+The worker samples every five seconds, and every 15 seconds where a reading
+takes 50 ms or longer. The kernel log then names the duration and how many
+firmware interrupts (SMI) came during it. Callers of
 `anyos_std::sys::power_sources()` read a snapshot without running firmware
 or waiting for the controller. After 20 seconds without a fresh snapshot,
 the slot count is preserved and all measurements are marked unknown.
@@ -169,3 +171,16 @@ command `system_powerdown` for the power button and `sendkey a` to wake.
 together with [notebook.asl](notebook.asl) and pass each with `-acpitable`.
 The serial log must report `events on` with `controller=1` and `PS/2
 keyboard set up again after ACPI`. Typing in Terminal must still work.
+
+## Switching off
+
+Before the other CPUs stop, the power worker lets the firmware prepare (`_PTS`)
+and reads the sleep type from `\_S5`, wherever a table defines it. USB
+controllers are halted, because some Intel computers restart when one still
+runs. At the end uACPI clears the wake status, turns off all events except
+wake sources, and writes the sleep type. If the firmware did not prepare
+within four seconds, only the type from the DSDT is written. Without a known
+type nothing is written, since another value means a different kind of sleep.
+The power-off ports of emulators are used in virtual machines only.
+
+Tested in a virtual machine. No physical computer has confirmed it yet.

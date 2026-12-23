@@ -26,11 +26,18 @@ fn main() {
     }
     let mut pending = String::new();
     let mut account_buf = alloc::vec![0; 65540];
+    // Answers come fast while there is work. An idle service rests longer.
+    let mut idle = 0u32;
     loop {
-        libaccounts::serve(&mut account_buf, |uid, data| accounts(&key, uid, data));
+        if libaccounts::serve(&mut account_buf, |uid, data| accounts(&key, uid, data)) { idle = 0; }
         let mut buf = [0u8; 1024];
         let n = anyos_std::ipc::pipe_read(pipe, &mut buf);
-        if n == 0 || n == u32::MAX { anyos_std::process::sleep(2); continue; }
+        if n == 0 || n == u32::MAX {
+            idle = idle.saturating_add(1);
+            anyos_std::process::sleep(if idle < 250 { 2 } else { 20 });
+            continue;
+        }
+        idle = 0;
         if let Ok(s) = core::str::from_utf8(&buf[..n as usize]) { pending.push_str(s); }
         while let Some(pos) = pending.find('\n') {
             let line = pending[..pos].to_string(); pending.drain(..=pos);

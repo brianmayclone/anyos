@@ -100,8 +100,10 @@ fn step(what: &str, status: u32) -> Result<(), String> {
         status => Err(alloc::format!("{} failed with {:#x}", what, status)),
     }
 }
-/// The sequence of Windows: allocate, open, ask for capabilities, connect the
-/// packet path, configure, start, create the port of the station.
+/// The sequence of Windows: allocate, open, connect the packet path, ask for
+/// capabilities, start the packet path, configure, start, create the port of
+/// the station. Intel's drivers answer the question about capabilities from
+/// data that connecting the packet path creates.
 pub(super) unsafe fn start(
     h: &'static Host,
     handle: u64,
@@ -145,10 +147,11 @@ pub(super) unsafe fn start(
     }
     step("opening the adapter", h.state().wdi.opened.unwrap_or(0))?;
 
+    let page = connect_path(h)?;
     let answer = cx::command(h, GET_CAPABILITIES, true, &[])
         .map_err(|e| alloc::format!("driver names no capabilities ({:#x})", e))?;
     let config = capabilities(h, answer.get(16..).unwrap_or(&[]))?;
-    connect_path(h, &config)?;
+    start_path(h, page, &config)?;
 
     // Three ranges of signal quality for the display, no recovery by reset
     let bars = [0, 33, 1, 34, 66, 2, 67, 100, 3];
@@ -205,9 +208,12 @@ fn capabilities(h: &Host, fields: &[u8]) -> Result<[u8; 0x1c], String> {
     }
     Ok(out)
 }
-unsafe fn connect_path(h: &'static Host, config: &[u8; 0x1c]) -> Result<(), String> {
-    let page = Run::new(4096).ok_or("not enough memory")?;
-    let (api, handlers, more) = (page.ptr, page.ptr.add(0x200), page.ptr.add(0x400));
+/// The driver may keep the tables in the page.
+unsafe fn connect_path(h: &'static Host) -> Result<*mut u8, String> {
+    let run = Run::new(4096).ok_or("not enough memory")?;
+    let page = run.ptr;
+    core::mem::forget(run);
+    let (api, handlers, more) = (page, page.add(0x200), page.add(0x400));
     set(api, 0, 0x008c_02c2u32);
     for (i, f) in [
         dequeue as *const () as u64,
@@ -248,11 +254,14 @@ unsafe fn connect_path(h: &'static Host, config: &[u8; 0x1c]) -> Result<(), Stri
             s.handlers[i] = field(handlers, 4 + i * 8);
         }
     }
+    Ok(page)
+}
+unsafe fn start_path(h: &'static Host, page: *mut u8, config: &[u8; 0x1c]) -> Result<(), String> {
+    let s = &mut h.state().wdi;
+    let more = page.add(0x400);
     let settings = more.add(0x40);
     settings.copy_from_nonoverlapping(config.as_ptr(), config.len());
     let status = call!(s.handlers[START], s.path, settings, more.add(0x80)) as u32;
-    // The driver may keep the tables.
-    core::mem::forget(page);
     step("starting the packet path", status)
 }
 

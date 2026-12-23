@@ -9,7 +9,7 @@ use crate::{
     drivers::input::{keyboard, mouse},
     task::scheduler::{self, frost},
 };
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// Desktop only: the computer woke up. The value is its rest in seconds.
 const WOKE: u32 = 33;
@@ -49,8 +49,49 @@ pub(crate) fn wake() -> bool {
     true
 }
 
+extern "C" {
+    fn anyos_sleep_prepare(state: u32) -> u32;
+    fn anyos_sleep_enter(state: u32) -> u32;
+}
+/// Switching off: 1 the worker serves, 2 wanted, 3 prepared, 4 refused
+static OFF: AtomicU32 = AtomicU32::new(0);
+pub(super) fn serving() {
+    OFF.store(1, Ordering::Release);
+}
+/// The firmware prepares for switching off, for example its embedded
+/// controller. While other threads still run, because it may take a while.
+pub(crate) fn prepare_off() {
+    if OFF.compare_exchange(1, 2, Ordering::AcqRel, Ordering::Relaxed).is_err() {
+        return;
+    }
+    events::wake();
+    let start = pit::real_ms_since_boot();
+    while OFF.load(Ordering::Acquire) == 2 && pit::real_ms_since_boot().saturating_sub(start) < 4000 {
+        scheduler::sleep_until(pit::get_ticks().wrapping_add(pit::TICK_HZ / 100));
+    }
+    crate::serial_println!(
+        "kernel: firmware {} for power off",
+        if OFF.load(Ordering::Acquire) == 3 { "prepared" } else { "did not prepare" }
+    );
+}
+/// Clears what would wake the computer again and switches it off. Returns if
+/// that is not possible. Interrupts are off and no other CPU runs.
+pub(super) fn off() {
+    if OFF.load(Ordering::Acquire) == 3 {
+        unsafe { anyos_sleep_enter(5) };
+    }
+}
+
 /// On the power worker
 pub(super) fn work() {
+    if OFF.load(Ordering::Acquire) == 2 {
+        let done = unsafe { anyos_sleep_prepare(5) } != 0;
+        OFF.store(if done { 3 } else { 4 }, Ordering::Release);
+        // Nothing of the firmware runs after this.
+        loop {
+            scheduler::sleep_until(pit::get_ticks().wrapping_add(pit::TICK_HZ * 60));
+        }
+    }
     if !REQUESTED.swap(false, Ordering::AcqRel) {
         return;
     }

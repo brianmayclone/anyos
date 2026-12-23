@@ -38,6 +38,8 @@ uacpi_u32 anyos_sleep_supported(uacpi_u32 state)
 }
 uacpi_u32 anyos_sleep_prepare(uacpi_u32 state)
 {
+    /* A computer that is switched off comes back with its button only. */
+    if (state == 5) wake_ready = UACPI_TRUE;
     if (!wake_ready) {
         uacpi_namespace_for_each_child(uacpi_namespace_root(), wake_device, UACPI_NULL,
                                        UACPI_OBJECT_DEVICE_BIT, 64, UACPI_NULL);

@@ -1064,6 +1064,16 @@ pub fn sys_shutdown(mode: u32) -> u32 {
     crate::fs::vfs::sync_all();
     crate::serial_println!("kernel: filesystems synced");
 
+    // A USB controller that still runs restarts some computers right after
+    // they switched off. The firmware needs a running system to prepare.
+    #[cfg(target_arch = "x86_64")]
+    if !is_reboot {
+        crate::arch::x86::acpi_pm::sleep::prepare_off();
+        if !crate::drivers::usb::storage::mounted() {
+            crate::drivers::usb::xhci::power_off();
+        }
+    }
+
     // ── Phase 2: Halt all other CPUs ──
     // Do this BEFORE killing threads so no other CPU can schedule, cascade-kill,
     // or interfere with our shutdown sequence. After this we are single-threaded.

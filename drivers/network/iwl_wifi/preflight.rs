@@ -145,12 +145,14 @@ fn inspect(device: u16, mut config: impl FnMut(u8) -> u32, active: bool) -> Resu
         }
         seen |= 1u64 << (at / 4);
         let cap = config(at);
+        if active && cap == u32::MAX {
+            return Err("Intel WLAN does not answer");
+        }
         if active
-            && (cap == u32::MAX
-                || (cap as u8 == 5 && cap & (1 << 16) != 0)
+            && ((cap as u8 == 5 && cap & (1 << 16) != 0)
                 || (cap as u8 == 0x11 && cap & (1 << 31) != 0))
         {
-            return Err("Intel WLAN MSI/MSI-X active or unavailable");
+            return Err("Intel WLAN MSI/MSI-X active");
         }
         if cap as u8 == 1 {
             if at > 0xf8 || d0 {

@@ -300,7 +300,10 @@ Scan, connect, traffic and a second connection passed. It shows that both sides
 fit together as anyOS understands the interface, not that a real card works.
 It also checks the context that a timer object passes to its function: a wrong
 offset there stopped Intel's `NETwtw10.sys` on a physical AX201 (8086:02F0)
-shortly after it had started. The corrected version has not run on that card yet.
+shortly after it had started. With that corrected the driver ran on the card up
+to the question about its capabilities, which it answers from data that
+connecting the packet path creates. anyOS connects the path first since then,
+and the test driver checks it. This order has not run on that card yet.
 
 Microsoft publishes KMDF and
 [NetAdapterCx](https://github.com/microsoft/Network-Adapter-Class-Extension)

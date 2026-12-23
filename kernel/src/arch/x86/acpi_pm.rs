@@ -716,7 +716,8 @@ fn parse_s5_sleep_types(table: &[u8]) -> Option<(u16, u16)> {
 fn sleep_types_for_state(state: SleepState) -> Option<(u16, u16)> {
     match state {
         SleepState::S0 => None,
-        SleepState::S5 => (*S5_TYPES.lock()).or(Some((0b101, 0b101))),
+        // Another value would mean a different kind of sleep.
+        SleepState::S5 => *S5_TYPES.lock(),
     }
 }
 
@@ -837,7 +838,11 @@ pub fn shutdown() {
     crate::serial_verbose_println!("  ACPI PM: shutdown() initiated");
 
     if get_fadt().is_some() {
-        // Use ACPI S5 via the FADT
+        if let Some(fadt) = get_fadt() {
+            enable_acpi_mode(&fadt);
+        }
+        sleep::off();
+        // Without the interpreter: only the sleep type of the firmware
         request_sleep_state(SleepState::S5);
 
         // Allow a brief moment for the hardware to process the write before falling through
@@ -849,6 +854,14 @@ pub fn shutdown() {
         );
     }
 
+    // These ports belong to virtual machines. A computer may use them for
+    // something else.
+    if core::arch::x86_64::__cpuid(1).ecx >> 31 == 0 {
+        crate::serial_println!("kernel: the computer did not switch off");
+        loop {
+            crate::arch::hal::halt();
+        }
+    }
     // Fallback: QEMU ACPI shutdown port (also works on many virtio/KVM setups)
     crate::serial_verbose_println!("  ACPI PM: trying port 0x604 (QEMU)");
     unsafe {
@@ -1087,6 +1100,20 @@ fn sample(dynamic: bool) -> bool {
     stalled
 }
 
+/// System management interrupts since power-on, 0 where nothing counts them.
+fn firmware_interrupts() -> u32 {
+    let vendor = core::arch::x86_64::__cpuid(0).ebx;
+    let one = core::arch::x86_64::__cpuid(1);
+    // Family 6 since Nehalem, not in a virtual machine
+    let model = one.eax >> 4 & 15 | one.eax >> 12 & 0xf0;
+    if vendor != 0x756e_6547 || one.eax >> 8 & 15 != 6 || one.ecx >> 31 != 0 || model < 0x1a
+        || matches!(model, 0x1c | 0x26 | 0x27 | 0x35 | 0x36) // First Atoms
+    {
+        return 0;
+    }
+    unsafe { crate::arch::x86::power::rdmsr(0x34) as u32 }
+}
+
 /// The interpreter and EC are owned by this thread after boot discovery.
 /// No locks are held while reading hardware, running AML or sleeping.
 pub(crate) extern "C" fn power_worker() {
@@ -1101,9 +1128,29 @@ pub(crate) extern "C" fn power_worker() {
         return crate::task::scheduler::exit_current(0);
     }
     let mut pause = POLL_MS;
+    let mut reports = 8;
+    sleep::serving();
     loop {
         // Leave a controller that missed its deadline alone for longer.
-        pause = if sample(dynamic) { (pause * 2).min(60_000) } else { POLL_MS };
+        let (start, before) = (super::pit::real_ms_since_boot(), firmware_interrupts());
+        let stalled = sample(dynamic);
+        let took = super::pit::real_ms_since_boot().wrapping_sub(start);
+        // Leave a controller that missed its deadline alone for longer. The
+        // firmware may stop all processors during the readings, so slow ones
+        // come less often too, but before the last snapshot expires.
+        pause = match (stalled, took) {
+            (true, _) => (pause * 2).min(60_000),
+            (_, 50..) => 15_000,
+            _ => POLL_MS,
+        };
+        if took >= 50 && reports > 0 {
+            reports -= 1;
+            crate::serial_println!(
+                "[ACPI] battery reading took {} ms, {} firmware interrupts",
+                took,
+                firmware_interrupts().wrapping_sub(before)
+            );
+        }
         events::wait(pause);
         events::settled();
     }

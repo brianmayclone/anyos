@@ -455,17 +455,25 @@ pub(super) fn attach(p: &PciDevice, domain: &'static Domain) -> Option<&'static 
 /// What Windows asks a new adapter before anything else. The driver loads the
 /// firmware while the configuration is selected.
 pub(super) fn bring_up(h: &'static Host, e: &'static Engine) -> Result<(), String> {
-    let fail = |what: &str| alloc::format!("{what} failed");
     let run = |urb: u64, what: &str| -> Result<(), String> {
         let id = e.send(urb);
         let mut status = None;
-        context::wait(Some(60_000), || {
-            status = e.result(id);
-            status.is_some()
+        let mut poll = |ms| {
+            context::wait(Some(ms), || {
+                status = e.result(id);
+                status.is_some()
+            });
+            status
+        };
+        // The firmware takes a few seconds. A longer wait shows in the log.
+        let status = poll(10_000).or_else(|| {
+            crate::serial_println!("NT driver: {} takes long", what);
+            poll(50_000)
         });
         match status {
             Some(s) if (s as i32) >= 0 => Ok(()),
-            _ => Err(fail(what)),
+            Some(s) => Err(alloc::format!("{} failed with {:#x}", what, s)),
+            None => Err(alloc::format!("{} got no answer", what)),
         }
     };
     let urb = memory::allocate(0x1000);
@@ -512,6 +520,7 @@ pub(super) fn bring_up(h: &'static Host, e: &'static Engine) -> Result<(), Strin
         return Err("device stopped".into());
     }
     e.ready.store(true, Ordering::Release);
+    crate::serial_println!("NT driver: USB adapter ready");
     crate::drivers::bluetooth::usb_transport::restart(e.device.address);
     Ok(())
 }
