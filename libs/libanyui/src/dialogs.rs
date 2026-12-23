@@ -4,6 +4,7 @@
 //! calling window. Uses the same blocking mini event loop as MessageBox.
 
 mod browser;
+mod panel;
 pub(crate) mod layout;
 
 use crate::control::{ControlId, ControlKind, DockStyle};
@@ -42,6 +43,12 @@ static mut DIALOG_CURRENT_DIR_LEN: usize = 0;
 static mut BROWSER: Option<browser::Browser> = None;
 fn browser() -> Option<&'static mut browser::Browser> {
     unsafe { (*core::ptr::addr_of_mut!(BROWSER)).as_mut() }
+}
+
+/// Wishes of a program that opened the dialog with `file_panel`.
+static mut PANEL: Option<panel::Panel> = None;
+fn panel() -> Option<&'static mut panel::Panel> {
+    unsafe { (*core::ptr::addr_of_mut!(PANEL)).as_mut() }
 }
 
 /// Row below the toolbar that asks for the name of a new folder.
@@ -476,7 +483,10 @@ fn sync_confirm_button() {
     }
 
     let disabled = match unsafe { DIALOG_MODE } {
-        1 => selected_entry().is_none(),
+        1 => match panel() {
+            Some(p) => !p.folders() && selected_entry().is_none(),
+            None => selected_entry().is_none(),
+        },
         2 | 3 => {
             let st = state();
             let name_field_id = unsafe { DIALOG_NAME_FIELD_ID };
@@ -492,6 +502,7 @@ fn sync_confirm_button() {
 }
 
 fn refresh_dialog_state(update_name_from_selection: bool) {
+    forget_replace();
     if update_name_from_selection {
         sync_name_field_from_selection();
     }
@@ -508,7 +519,9 @@ fn list_directory(dir_path: &[u8], show_files: bool) -> Option<Vec<anyos_std::fs
     let mut entries: Vec<_> = anyos_std::fs::read_dir(path)
         .ok()?
         .filter(|entry| {
-            (show_files || entry.is_dir()) && !matches!(entry.name.as_str(), "" | "." | "..")
+            (show_files || entry.is_dir())
+                && !matches!(entry.name.as_str(), "" | "." | "..")
+                && panel().map_or(true, |p| p.shows(&entry.name, entry.is_dir()))
         })
         .collect();
     entries.sort_unstable_by(|a, b| {
@@ -585,16 +598,75 @@ fn open_parent() {
 
 /// Enter or double-click: open a folder, choose a file.
 fn activate() {
+    if let Some(p) = panel().filter(|_| browser().is_some_and(|b| b.chosen().len() > 1)) {
+        return choose(p);
+    }
     let Some(entry) = selected_entry() else { return };
     let mut full = [0u8; 257];
     let Some(len) = child_path(entry.name.as_bytes(), &mut full) else {
         return;
     };
-    if entry.is_dir() {
+    if entry.is_dir() && !panel().is_some_and(|p| p.is_package(&entry.name)) {
         open_path(&full[..len]);
+    } else if unsafe { DIALOG_MODE } == 2 {
+        dialog_confirm_clicked(0, 0, 2);
     } else {
         finish_dialog(&full[..len], false);
     }
+}
+
+/// Answer of a panel: all entries that are selected, or the folder itself.
+fn choose(p: &mut panel::Panel) {
+    let Some(b) = browser() else { return };
+    let chosen: Vec<_> = b.chosen().into_iter().filter_map(|i| b.entries.get(i)).collect();
+    if let [entry] = chosen[..] {
+        if !p.takes(entry) {
+            return activate();
+        }
+    }
+    let mut full = [0u8; 257];
+    let mut first = None;
+    let mut found = Vec::new();
+    for entry in chosen.iter().filter(|e| p.takes(e)) {
+        let Some(len) = child_path(entry.name.as_bytes(), &mut full) else { return };
+        found.push(String::from_utf8_lossy(&full[..len]).into_owned());
+        first.get_or_insert((full, len, entry.is_dir()));
+    }
+    p.found = found;
+    match first {
+        Some((path, len, folder)) => finish_dialog(&path[..len], folder),
+        None if p.folders() && chosen.is_empty() => {
+            finish_dialog(unsafe { &DIALOG_CURRENT_DIR[..DIALOG_CURRENT_DIR_LEN] }, true)
+        }
+        None => {}
+    }
+}
+
+/// The first press on "Save" says that the file exists, the second replaces it.
+fn may_replace(p: &mut panel::Panel, path: &[u8]) -> bool {
+    let Ok(path) = core::str::from_utf8(path) else { return false };
+    let mut stat = [0; 7];
+    if p.replace == path || anyos_std::fs::stat(path, &mut stat) != 0 {
+        return true;
+    }
+    if stat[0] == 1 {
+        status_error(tr("A folder has this name"));
+        return false;
+    }
+    p.replace = path.into();
+    status_error(tr("This file already exists"));
+    set_control_text(unsafe { DIALOG_CONFIRM_BTN_ID }, tr("Replace"), None);
+    crate::anyui_set_color(unsafe { DIALOG_CONFIRM_BTN_ID }, crate::theme::colors().destructive);
+    false
+}
+
+/// Another name or folder: "Save" is a harmless button again.
+fn forget_replace() {
+    let Some(p) = panel().filter(|p| !p.replace.is_empty()) else { return };
+    p.replace.clear();
+    let label = if p.action.is_empty() { tr("Save") } else { p.action.as_bytes() };
+    set_control_text(unsafe { DIALOG_CONFIRM_BTN_ID }, label, None);
+    crate::anyui_set_color(unsafe { DIALOG_CONFIRM_BTN_ID }, crate::theme::colors().accent);
 }
 
 fn show_new_folder(open: bool) {
@@ -658,6 +730,9 @@ fn finish_dialog(path: &[u8], folder: bool) {
 extern "C" fn dialog_confirm_clicked(_id: u32, _event_type: u32, mode: u64) {
     let mut full = [0u8; 257];
     if mode < 2 {
+        if let Some(p) = panel() {
+            return choose(p);
+        }
         match selected_entry() {
             Some(entry) if mode == 0 => {
                 if let Some(len) = child_path(entry.name.as_bytes(), &mut full) {
@@ -677,13 +752,21 @@ extern "C" fn dialog_confirm_clicked(_id: u32, _event_type: u32, mode: u64) {
     let Some(ctrl) = state().controls.iter().find(|c| c.id() == field) else {
         return;
     };
-    let name = ctrl.text();
+    let mut name = ctrl.text().to_vec();
     if name.is_empty() {
         return;
     }
-    let Some(len) = child_path(name, &mut full) else {
+    if let Some(p) = panel() {
+        name = p.complete(&String::from_utf8_lossy(&name)).into_bytes();
+    }
+    let Some(len) = child_path(&name, &mut full) else {
         return;
     };
+    if let Some(p) = panel() {
+        if !may_replace(p, &full[..len]) {
+            return;
+        }
+    }
     let create = mode == 3;
     if create && !browser::make_folder(&full[..=len]) {
         status_error(tr("Could not create folder"));
@@ -750,7 +833,12 @@ extern "C" fn new_folder_confirmed(_id: u32, _event_type: u32, _userdata: u64) {
 
 pub(super) extern "C" fn cell_clicked(_id: u32, _event_type: u32, index: u64) {
     if let Some(b) = browser() {
-        b.select(Some(index as usize));
+        let ctrl = state().last_modifiers & crate::control::MOD_CTRL != 0;
+        if ctrl && panel().is_some_and(|p| p.many()) {
+            b.toggle(index as usize);
+        } else {
+            b.select(Some(index as usize));
+        }
     }
     refresh_dialog_state(true);
 }
@@ -780,6 +868,13 @@ extern "C" fn dialog_key(_id: u32, _event_type: u32, _userdata: u64) {
     let icons = browser().is_some_and(|b| b.as_icons);
     match st.last_keycode {
         KEY_BACKSPACE => open_parent(),
+        // Without a selection, "Choose" means this folder.
+        KEY_ENTER if selected_entry().is_none() => {
+            let mode = unsafe { DIALOG_MODE };
+            if mode == 0 || panel().is_some_and(|p| p.folders()) {
+                dialog_confirm_clicked(0, 0, mode);
+            }
+        }
         KEY_ENTER if icons => activate(),
         key => {
             if browser().is_some_and(|b| b.step(key)) {
@@ -1002,7 +1097,12 @@ fn begin_in_folder(name: &[u8]) -> &[u8] {
     &name[at + 1..]
 }
 
-fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &[u8]) -> usize {
+fn run_file_dialog(
+    dialog_type: DialogType,
+    default_name: &[u8],
+    custom_title: &[u8],
+    owner: Option<ControlId>,
+) -> usize {
     use crate::{anyui_set_color, anyui_set_margin, anyui_set_padding};
     // A timer can request another picker while a nested UI loop is active.
     // Keep the first picker's result and controls intact.
@@ -1010,7 +1110,7 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &
         return 0;
     }
     let previous_focus = state().focused;
-    let owner = state().windows.last().copied();
+    let owner = owner.or_else(|| state().windows.last().copied());
     let create = matches!(dialog_type, DialogType::CreateFolder);
     let save = matches!(dialog_type, DialogType::SaveFile);
     let show_files = save || matches!(dialog_type, DialogType::OpenFile);
@@ -1022,6 +1122,10 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &
         DialogType::CreateFolder => (tr("New Folder"), tr("Create"), 3),
     };
     let title = if custom_title.is_empty() { title } else { custom_title };
+    let action = match panel() {
+        Some(p) if !p.action.is_empty() => p.action.as_bytes(),
+        _ => action,
+    };
     let area = work_area();
     let (max_w, max_h) = layout::available(area);
     let w = max_w.min(if create { 440 } else { 784 });
@@ -1146,7 +1250,8 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &
     } else {
         0
     };
-    let confirm = child(footer, ControlKind::Button, DockStyle::Right, 94, action);
+    let wide = core::str::from_utf8(action).map_or(0, |a| browser::measure(a, 14) + 32);
+    let confirm = child(footer, ControlKind::Button, DockStyle::Right, wide.clamp(94, 200), action);
     anyui_set_color(confirm, tc.accent);
     crate::anyui_on_click(confirm, dialog_confirm_clicked, mode);
     let cancel = child(footer, ControlKind::Button, DockStyle::Right, 86, tr("Cancel"));
@@ -1169,6 +1274,9 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &
         }
         let icons = dialog_schema().read_i64("config/view_mode") == Some(1);
         let view = browser::Browser::new(win, path, icons, compact);
+        if panel().is_some_and(|p| p.many()) {
+            crate::anyui_datagrid_set_selection_mode(view.list, 1);
+        }
         crate::anyui_on_change(view.list, dialog_list_changed, 0);
         // Enter and double-click
         crate::anyui_on_submit(view.list, dialog_list_activated, 0);
@@ -1208,7 +1316,7 @@ fn run_file_dialog(dialog_type: DialogType, default_name: &[u8], custom_title: &
 // ── Public API ───────────────────────────────────────────────────────
 
 pub fn open_folder(result_buf: *mut u8, buf_len: u32) -> u32 {
-    let len = run_file_dialog(DialogType::OpenFolder, &[], &[]);
+    let len = run_file_dialog(DialogType::OpenFolder, &[], &[], None);
     if len == 0 {
         return 0;
     }
@@ -1236,8 +1344,8 @@ pub fn file_with_title(
     title: &[u8],
 ) -> u32 {
     let len = match default_name {
-        Some(name) => run_file_dialog(DialogType::SaveFile, name, title),
-        None => run_file_dialog(DialogType::OpenFile, &[], title),
+        Some(name) => run_file_dialog(DialogType::SaveFile, name, title, None),
+        None => run_file_dialog(DialogType::OpenFile, &[], title, None),
     };
     if len == 0 {
         return 0;
@@ -1251,8 +1359,40 @@ pub fn file_with_title(
     copy_len as u32
 }
 
+/// The paths the user has chosen, separated by 0x1E. Empty after "Cancel".
+pub fn file_panel(owner: ControlId, wishes: &str) -> String {
+    let Some(p) = panel::Panel::parse(wishes).filter(|_| unsafe { DIALOG_CARD_ID } == 0) else {
+        return String::new();
+    };
+    let kind = match (p.saves(), p.files()) {
+        (true, _) => DialogType::SaveFile,
+        (_, true) => DialogType::OpenFile,
+        _ => DialogType::OpenFolder,
+    };
+    let begin = if p.folder.is_empty() { p.name.clone() } else { format!("{}/{}", p.folder.trim_end_matches('/'), p.name) };
+    let title = p.title.clone();
+    unsafe { PANEL = Some(p) };
+    let len = run_file_dialog(kind, begin.as_bytes(), title.as_bytes(), Some(owner).filter(|id| *id != 0));
+    let found = unsafe { (*core::ptr::addr_of_mut!(PANEL)).take() }.map(|p| p.found).unwrap_or_default();
+    match len {
+        0 => String::new(),
+        _ if !found.is_empty() => found.join("\x1E"),
+        _ => String::from_utf8_lossy(unsafe { &DIALOG_RESULT[..len] }).into_owned(),
+    }
+}
+
+/// Close the open file dialog without an answer.
+pub fn cancel() {
+    unsafe {
+        if DIALOG_CARD_ID != 0 {
+            DIALOG_RESULT_LEN = 0;
+            DIALOG_DISMISSED = true;
+        }
+    }
+}
+
 pub fn create_folder(result_buf: *mut u8, buf_len: u32) -> u32 {
-    let len = run_file_dialog(DialogType::CreateFolder, &[], &[]);
+    let len = run_file_dialog(DialogType::CreateFolder, &[], &[], None);
     if len == 0 {
         return 0;
     }

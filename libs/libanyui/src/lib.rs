@@ -4167,6 +4167,26 @@ pub extern "C" fn anyui_save_file(
     dialogs::save_file(result_buf, buf_len, name)
 }
 
+/// File dialog with the wishes of a program, see `dialogs/panel.rs`. Returns
+/// the length of the answer, which is cut off if the buffer is too small.
+#[no_mangle]
+pub extern "C" fn anyui_file_panel(owner: ControlId, wishes: *const u8, len: u32, result: *mut u8, size: u32) -> u32 {
+    if wishes.is_null() || result.is_null() || len > 65536 {
+        return 0;
+    }
+    let wishes = unsafe { core::slice::from_raw_parts(wishes, len as usize) };
+    let Ok(wishes) = core::str::from_utf8(wishes) else { return 0 };
+    let answer = dialogs::file_panel(owner, wishes);
+    let n = answer.len().min(size as usize);
+    unsafe { core::ptr::copy_nonoverlapping(answer.as_ptr(), result, n) };
+    answer.len() as u32
+}
+
+#[no_mangle]
+pub extern "C" fn anyui_file_panel_cancel() {
+    dialogs::cancel()
+}
+
 /// Null default_name requests Open. A non-null default, even empty, requests Save.
 #[no_mangle]
 pub extern "C" fn anyui_file_with_title(

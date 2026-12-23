@@ -28,6 +28,7 @@ pub(super) struct Browser {
     cells: Vec<ControlId>,
     /// Selected cell of the icon view. The list keeps its own selection.
     cell: Option<usize>,
+    more: Vec<usize>,
     pub as_icons: bool,
     images: Vec<(String, u32, Vec<u32>)>,
     types: MimeDb,
@@ -113,6 +114,7 @@ impl Browser {
             entries: Vec::new(),
             cells: Vec::new(),
             cell: None,
+            more: Vec::new(),
             as_icons,
             images: Vec::new(),
             types: MimeDb::load(),
@@ -130,14 +132,43 @@ impl Browser {
         index.filter(|&i| i < self.entries.len())
     }
 
+    /// All selected entries, if the program takes several.
+    pub fn chosen(&self) -> Vec<usize> {
+        if self.as_icons {
+            let mut all: Vec<_> = self.more.iter().copied().chain(self.cell).collect();
+            all.sort_unstable();
+            return all;
+        }
+        let Some(grid) = grid(self.list) else { return Vec::new() };
+        (0..self.entries.len()).filter(|&i| grid.is_row_selected(i)).collect()
+    }
+
+    /// Add a cell of the icon view to the selection, or take it away.
+    pub fn toggle(&mut self, index: usize) {
+        let Some(&id) = self.cells.get(index) else { return };
+        let old = self.more.len();
+        self.more.retain(|&i| i != index);
+        if self.cell == Some(index) {
+            self.cell = self.more.pop();
+            crate::anyui_set_color(id, 0);
+        } else if self.more.len() < old {
+            crate::anyui_set_color(id, 0);
+        } else {
+            self.more.extend(self.cell.replace(index));
+            crate::anyui_set_color(id, crate::theme::with_alpha(crate::theme::colors().accent, 60));
+        }
+    }
+
     pub fn select(&mut self, index: Option<usize>) {
         if !self.as_icons {
             let row = index.map_or(u32::MAX, |i| i as u32);
             crate::anyui_datagrid_set_selected_row(self.list, row);
             return;
         }
-        if let Some(&old) = self.cell.and_then(|i| self.cells.get(i)) {
-            crate::anyui_set_color(old, 0);
+        for i in self.more.drain(..).chain(self.cell) {
+            if let Some(&old) = self.cells.get(i) {
+                crate::anyui_set_color(old, 0);
+            }
         }
         self.cell = index.filter(|&i| i < self.cells.len());
         let Some(index) = self.cell else { return };
@@ -212,6 +243,7 @@ impl Browser {
             crate::anyui_remove(id);
         }
         self.cell = None;
+        self.more.clear();
         let base = folder.trim_end_matches('/');
         let icons: Vec<String> = self
             .entries

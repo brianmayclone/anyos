@@ -1,7 +1,61 @@
 use crate::lib;
 use alloc::string::String;
+use alloc::vec::Vec;
 
 pub struct FileDialog;
+
+/// Wishes for a file dialog. `owner` is a window of this program or 0.
+#[derive(Default)]
+pub struct FilePanel<'a> {
+    pub owner: u32,
+    pub files: bool,
+    pub folders: bool,
+    pub many: bool,
+    pub save: bool,
+    pub hidden: bool,
+    /// Applications count as one file.
+    pub packages: bool,
+    pub folder: &'a str,
+    pub name: &'a str,
+    pub title: &'a str,
+    /// Label of the button.
+    pub action: &'a str,
+    /// Extensions without the dot, separated by commas.
+    pub kinds: &'a str,
+}
+
+impl FilePanel<'_> {
+    /// Waits for the user. No paths after "Cancel".
+    pub fn run(&self) -> Vec<String> {
+        let Some(show) = lib().file_panel else {
+            // An older anyUI knows one file or one folder.
+            let path = match (self.save, self.files) {
+                (true, _) => FileDialog::file_with_title(self.title, Some(self.name)),
+                (_, true) => FileDialog::file_with_title(self.title, None),
+                _ => FileDialog::open_folder(),
+            };
+            return path.into_iter().collect();
+        };
+        let flags = [self.files, self.folders, self.many, self.save, self.hidden, self.packages];
+        let flags = flags.iter().enumerate().fold(0, |all, (bit, on)| all | (*on as u32) << bit);
+        let wishes = alloc::format!(
+            "{}\x1F{}\x1F{}\x1F{}\x1F{}\x1F{}",
+            flags, self.folder, self.name, self.title, self.action, self.kinds
+        );
+        let mut buf = alloc::vec![0; if self.many { 1 << 18 } else { 1024 }];
+        let n = show(self.owner, wishes.as_ptr(), wishes.len() as u32, buf.as_mut_ptr(), buf.len() as u32) as usize;
+        // Rather nothing than a part of what was chosen.
+        let text = buf.get(..n).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("");
+        text.split('\x1E').filter(|p| !p.is_empty()).map(String::from).collect()
+    }
+
+    /// Closes the dialog that is open, for example from a timer.
+    pub fn cancel() {
+        if let Some(cancel) = lib().file_panel_cancel {
+            cancel();
+        }
+    }
+}
 
 impl FileDialog {
     /// Show an Open Folder dialog. Returns `Some(path)` or `None` if cancelled.

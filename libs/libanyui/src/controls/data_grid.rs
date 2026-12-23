@@ -851,13 +851,7 @@ impl DataGrid {
                     self.base.state = data_row as u32;
                     true
                 } else if shift {
-                    let anchor = self.anchor_row.unwrap_or(data_row);
-                    let lo = anchor.min(data_row);
-                    let hi = anchor.max(data_row);
-                    self.clear_selection();
-                    for r in lo..=hi {
-                        self.set_row_selected(r, true);
-                    }
+                    self.select_up_to(data_row);
                     self.base.state = data_row as u32;
                     true
                 } else {
@@ -868,6 +862,18 @@ impl DataGrid {
                     changed_before
                 }
             }
+        }
+    }
+
+    /// Select all rows shown between the anchor and this one.
+    fn select_up_to(&mut self, data_row: usize) {
+        let end = self.visual_row(data_row).unwrap_or(0);
+        let anchor = self.anchor_row.filter(|&r| r < self.row_count).unwrap_or(data_row);
+        self.anchor_row = Some(anchor);
+        let start = self.visual_row(anchor).unwrap_or(end);
+        self.clear_selection();
+        for row in start.min(end)..=start.max(end) {
+            self.set_row_selected(self.data_row(row), true);
         }
     }
 
@@ -977,7 +983,13 @@ impl DataGrid {
 
     /// Find the visual row index of the currently selected data row.
     fn selected_visual_row(&self) -> Option<usize> {
-        let data_row = self.selected_row()?;
+        // Of several rows, the one that was used last.
+        let last = self.base.state as usize;
+        let row = if self.is_row_selected(last) { last } else { self.selected_row()? };
+        self.visual_row(row)
+    }
+
+    fn visual_row(&self, data_row: usize) -> Option<usize> {
         if self.sorted_rows.is_empty() {
             Some(data_row)
         } else {
@@ -986,10 +998,15 @@ impl DataGrid {
     }
 
     /// Select a visual row (handles sort mapping, clears old selection, scrolls into view).
-    fn select_visual_row(&mut self, vis_row: usize) {
+    fn select_visual_row(&mut self, vis_row: usize, modifiers: u32) {
         let data_row = self.data_row(vis_row);
-        self.clear_selection();
-        self.set_row_selected(data_row, true);
+        if self.selection_mode == SelectionMode::Multi && modifiers & crate::control::MOD_SHIFT != 0 {
+            self.select_up_to(data_row);
+        } else {
+            self.clear_selection();
+            self.set_row_selected(data_row, true);
+            self.anchor_row = Some(data_row);
+        }
         self.base.state = data_row as u32;
         self.scroll_to_row(vis_row);
         self.base.mark_dirty();
@@ -1997,7 +2014,7 @@ impl Control for DataGrid {
                     }
                     return EventResponse::SUBMIT;
                 }
-                EventResponse::CONSUMED
+                EventResponse::IGNORED
             }
             KEY_SPACE => {
                 if let Some(row) = self.selected_row() {
@@ -2022,7 +2039,7 @@ impl Control for DataGrid {
                 }
                 let vis = self.selected_visual_row().unwrap_or(0);
                 let new_vis = if vis > 0 { vis - 1 } else { 0 };
-                self.select_visual_row(new_vis);
+                self.select_visual_row(new_vis, _modifiers);
                 EventResponse::CHANGED
             }
             KEY_DOWN => {
@@ -2035,7 +2052,7 @@ impl Control for DataGrid {
                 } else {
                     self.row_count - 1
                 };
-                self.select_visual_row(new_vis);
+                self.select_visual_row(new_vis, _modifiers);
                 EventResponse::CHANGED
             }
             KEY_PAGE_UP | KEY_PAGE_DOWN => {
@@ -2049,21 +2066,29 @@ impl Control for DataGrid {
                     vis.saturating_sub(page)
                 } else {
                     (vis + page).min(self.row_count - 1)
-                });
+                }, _modifiers);
                 EventResponse::CHANGED
             }
             KEY_HOME => {
                 if self.row_count == 0 {
                     return EventResponse::CONSUMED;
                 }
-                self.select_visual_row(0);
+                self.select_visual_row(0, _modifiers);
                 EventResponse::CHANGED
             }
             KEY_END => {
                 if self.row_count == 0 {
                     return EventResponse::CONSUMED;
                 }
-                self.select_visual_row(self.row_count - 1);
+                self.select_visual_row(self.row_count - 1, _modifiers);
+                EventResponse::CHANGED
+            }
+            _ if self.selection_mode == SelectionMode::Multi
+                && _modifiers & MOD_CTRL != 0
+                && matches!(_char_code, 0x41 | 0x61) =>
+            {
+                (0..self.row_count).for_each(|row| self.set_row_selected(row, true));
+                self.base.mark_dirty();
                 EventResponse::CHANGED
             }
             _ => EventResponse::IGNORED,

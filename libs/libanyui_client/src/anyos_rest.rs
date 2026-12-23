@@ -403,6 +403,8 @@ struct AnyuiLib {
     // File dialogs
     open_folder_fn: extern "C" fn(*mut u8, u32) -> u32,
     open_file_fn: extern "C" fn(*mut u8, u32) -> u32,
+    file_panel: Option<extern "C" fn(u32, *const u8, u32, *mut u8, u32) -> u32>,
+    file_panel_cancel: Option<extern "C" fn()>,
     file_with_title_fn: Option<extern "C" fn(*mut u8, u32, *const u8, u32, *const u8, u32) -> u32>,
     save_file_fn: extern "C" fn(*mut u8, u32, *const u8, u32) -> u32,
     create_folder_fn: extern "C" fn(*mut u8, u32) -> u32,
@@ -817,6 +819,8 @@ pub fn init() -> bool {
             // File dialogs
             open_folder_fn: resolve(&handle, "anyui_open_folder"),
             open_file_fn: resolve(&handle, "anyui_open_file"),
+            file_panel: resolve_optional(&handle, "anyui_file_panel"),
+            file_panel_cancel: resolve_optional(&handle, "anyui_file_panel_cancel"),
             file_with_title_fn: resolve_optional(&handle, "anyui_file_with_title"),
             save_file_fn: resolve(&handle, "anyui_save_file"),
             create_folder_fn: resolve(&handle, "anyui_create_folder"),

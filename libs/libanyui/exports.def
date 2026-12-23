@@ -227,6 +227,8 @@ anyui_marshal_set_text
     anyui_open_file
     anyui_save_file
     anyui_file_with_title
+    anyui_file_panel
+    anyui_file_panel_cancel
     anyui_create_folder
     anyui_on_submit
     anyui_set_blur_behind

@@ -134,7 +134,7 @@ pub use window::{
     WIN_FLAG_NO_ACTIVATE, WIN_FLAG_NO_FOCUS_ON_CLICK, WIN_FLAG_DESKTOP, WIN_FLAG_SHADOW, WIN_FLAG_SKIP_TASKBAR,
 };
 
-pub use filedialog::FileDialog;
+pub use filedialog::{FileDialog, FilePanel};
 pub use menubar::{
     MenuBar, MenuBarBuilder, MenuBuilder, MenuItemEvent, MENU_FLAG_CHECKED, MENU_FLAG_DISABLED,
     MENU_FLAG_SEPARATOR,
