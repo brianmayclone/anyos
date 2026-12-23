@@ -520,7 +520,8 @@ def main():
         else:
             check(shown + dropped == (360 if args.loop else 180) and dropped <= 2, "video frame loss")
             if args.stall:
-                check(500 <= gap <= 2200, "expected one buffering pause")
+                # The page withholds the data for at least 300 ms.
+                check(300 <= gap <= 2200, "expected one buffering pause")
             else:
                 check(gap <= 100, "video stutter")
             check(frames == (576000 if args.loop else 288000), "audio frame count mismatch")
