@@ -111,6 +111,18 @@ fn classic_scripts_recheck_origin_headers_wire_length_and_expiry() {
     assert_eq!(text.as_ref(), "1");
     assert_eq!(raw.as_ref(), headers);
     assert!(c.get_classic(url, origin, NOW + 9, 10000).is_none());
+    for valid in [
+        headers.replace("Content-Length: 21", "Transfer-Encoding: chunked"),
+        headers.replace("no-transform", "s-maxage=5, stale-while-revalidate=60, must-revalidate"),
+        headers.replace("Vary: Accept-Encoding", "Vary: Origin, Accept-Encoding"),
+    ] {
+        assert!(entry(&valid, 21).is_some(), "{valid}");
+    }
+    let day = entry(&headers.replace("max-age=10", "max-age=31536000"), 21).unwrap();
+    let mut long = Cache::new();
+    long.put(day);
+    assert!(long.get_classic(url, origin, NOW + 3600, 3_601_000).is_some());
+    assert!(long.get_classic(url, origin, NOW + 86400, 86_401_000).is_none());
     let miss = c.epoch();
     c.invalidate(url);
     c.put_if_current(miss, entry(&headers, 21).unwrap());
@@ -123,6 +135,8 @@ fn classic_scripts_recheck_origin_headers_wire_length_and_expiry() {
         headers.replace("max-age=10", "private"),
         headers.replace("max-age=10, ", ""),
         headers.replace("gzip", "unknown"),
+        headers.replace("Content-Length: 21\r\n", ""),
+        format!("{headers}Transfer-Encoding: chunked\r\n"),
         format!("{headers}Set-Cookie: x=1\r\n"),
         format!("{headers}Content-Type: text/javascript\r\n"),
         format!("{headers}Access-Control-Allow-Origin: *\r\n"),

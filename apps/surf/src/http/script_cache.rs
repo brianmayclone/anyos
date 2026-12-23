@@ -9,6 +9,12 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_BODY: usize = 1024 * 1024;
 const MAX_KEY: usize = 4096;
 const MAX_SECS: u32 = 300;
+// A news page loads several hundred script files. They have to survive the
+// next page view, or every module of the graph costs a round trip again.
+const CLASSIC_ENTRIES: usize = 1024;
+const CLASSIC_BYTES: usize = 32 * 1024 * 1024;
+const CLASSIC_BODY: usize = 4 * 1024 * 1024;
+const CLASSIC_SECS: u32 = 24 * 60 * 60;
 
 pub(super) struct Entry {
     key: Box<str>,
@@ -64,8 +70,8 @@ impl Entry {
             || origin.len() > MAX_KEY
             || headers.len() > 32768
             || body.is_empty()
-            || body.len() > MAX_BODY
-            || wire_len > MAX_BODY
+            || body.len() > CLASSIC_BODY
+            || wire_len > CLASSIC_BODY
         {
             return None;
         }
@@ -184,12 +190,12 @@ impl Cache {
 
     pub(super) fn put(&mut self, entry: Entry) {
         self.remove_key(&entry.key);
-        let limit = if entry.classic.is_some() {
-            256
+        let (limit, bytes) = if entry.classic.is_some() {
+            (CLASSIC_ENTRIES, CLASSIC_BYTES)
         } else {
-            MAX_ENTRIES
+            (MAX_ENTRIES, MAX_BYTES)
         };
-        while self.entries.len() >= limit || self.bytes + entry.bytes() > MAX_BYTES {
+        while self.entries.len() >= limit || self.bytes + entry.bytes() > bytes {
             self.remove(0);
         }
         self.bytes += entry.bytes();
@@ -211,6 +217,7 @@ fn freshness(headers: &str, size: usize, now: u32, request_ms: u32, classic: boo
         return None;
     }
     let mut encoded = false;
+    let mut chunked = false;
     let mut length = None;
     let mut age = None;
     let mut max_age = None;
@@ -240,6 +247,15 @@ fn freshness(headers: &str, size: usize, now: u32, request_ms: u32, classic: boo
                 {
                     continue;
                 }
+                // About shared caches, or about stale responses. Those are
+                // never used here.
+                let directive = part.split('=').next()?.trim();
+                if classic && ["must-revalidate", "proxy-revalidate", "s-maxage",
+                    "stale-while-revalidate", "stale-if-error"]
+                    .iter().any(|known| directive.eq_ignore_ascii_case(known))
+                {
+                    continue;
+                }
                 let (directive, seconds) = part.split_once('=')?;
                 if !directive.trim().eq_ignore_ascii_case("max-age") || max_age.is_some() {
                     return None;
@@ -252,6 +268,8 @@ fn freshness(headers: &str, size: usize, now: u32, request_ms: u32, classic: boo
                 ["Accept", "Accept-Encoding", "Accept-Language", "User-Agent"]
                     .iter()
                     .any(|allowed| field.trim().eq_ignore_ascii_case(allowed))
+                    // Classic entries are kept per origin.
+                    || (classic && field.trim().eq_ignore_ascii_case("Origin"))
             }) {
                 return None;
             }
@@ -262,6 +280,12 @@ fn freshness(headers: &str, size: usize, now: u32, request_ms: u32, classic: boo
                 return None;
             }
             encoded = true;
+        } else if classic && name.eq_ignore_ascii_case("transfer-encoding") {
+            // The transport rejects a chunked body without its last chunk.
+            if chunked || !value.eq_ignore_ascii_case("chunked") {
+                return None;
+            }
+            chunked = true;
         } else if [
             "Set-Cookie",
             "Set-Cookie2",
@@ -297,7 +321,11 @@ fn freshness(headers: &str, size: usize, now: u32, request_ms: u32, classic: boo
             }
         }
     }
-    if length? as usize != size || (classic && max_age.is_none() && expires.is_none()) {
+    let complete = match length {
+        Some(length) => !chunked && length as usize == size,
+        None => chunked,
+    };
+    if !complete || (classic && max_age.is_none() && expires.is_none()) {
         return None;
     }
     let date = date?;
@@ -312,7 +340,7 @@ fn freshness(headers: &str, size: usize, now: u32, request_ms: u32, classic: boo
     };
     let corrected_age = age.unwrap_or(0).saturating_add(request_ms.div_ceil(1000));
     let ttl = lifetime.checked_sub(corrected_age.max(now.saturating_sub(date)))?;
-    (ttl > 0).then_some(ttl.min(MAX_SECS))
+    (ttl > 0).then_some(ttl.min(if classic { CLASSIC_SECS } else { MAX_SECS }))
 }
 
 // IMF-fixdate only. Unrecognized date formats bypass this cache.
