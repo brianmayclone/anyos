@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: MIT
-// PE32 private heaps. Keep allocation lists separate from the process heap:
+// Private heaps of PE32 and heaps for code of both widths. Keep allocation lists separate from the process heap:
 // the address exposed to the caller is past our header, never the address
 // used by the native allocator. Validate membership before reading a header.
+// Headers keep payloads aligned to 8 bytes in PE32 and 16 in PE32+.
+typedef uintptr_t word;
 typedef struct HeapBlock {
     struct HeapBlock *next;
-    u32 bytes;
+    word bytes;
 } HeapBlock;
 
 typedef struct PrivateHeap {
     struct PrivateHeap *next;
-    u32 flags, maximum, used;
+    u32 flags;
+    word maximum, used;
     HeapBlock *blocks[64];
     struct Region *regions;
 } PrivateHeap;
@@ -18,11 +21,11 @@ typedef struct PrivateHeap {
 // native allocator never hands out such memory. Each region is a row of
 // chunks up to its end, and neighbouring free chunks merge during a search.
 typedef struct Chunk {
-    u32 bytes, taken; // bytes include this header
+    word bytes, taken; // bytes include this header
 } Chunk;
 typedef struct Region {
     struct Region *next;
-    u32 bytes;
+    word bytes;
 } Region;
 enum { ENABLE_EXECUTE = 0x40000, REGION = 0x10000 };
 
@@ -34,15 +37,15 @@ static void lock_heaps(void) {
 }
 static void unlock_heaps(void) { __atomic_store_n(&heaps_busy, 0, __ATOMIC_RELEASE); }
 
-static PrivateHeap **find_heap(u32 handle) {
+static PrivateHeap **find_heap(word handle) {
     PrivateHeap **link = &heaps;
-    while (*link && U(*link) != handle)
+    while (*link && (word)*link != handle)
         link = &(*link)->next;
     return link;
 }
 
 static HeapBlock **bucket(PrivateHeap *h, const void *p) {
-    return &h->blocks[((U(p) >> 4) ^ (U(p) >> 12)) & 63];
+    return &h->blocks[(((word)p >> 4) ^ ((word)p >> 12)) & 63];
 }
 
 static HeapBlock **find_block(PrivateHeap *h, const void *p) {
@@ -52,14 +55,20 @@ static HeapBlock **find_block(PrivateHeap *h, const void *p) {
     return link;
 }
 
-void *__stdcall VirtualAlloc(void *, u32, u32, u32);
-int __stdcall VirtualFree(void *, u32, u32);
+#ifdef _M_IX86
+#define HEAP_IMPORT
+#else
+#define HEAP_IMPORT __declspec(dllimport)
+#endif
+HEAP_IMPORT void *__stdcall VirtualAlloc(void *, size_t, u32, u32);
+HEAP_IMPORT int __stdcall VirtualFree(void *, size_t, u32);
 
 // The heap list is locked during these calls.
-static HeapBlock *code_alloc(PrivateHeap *h, u32 payload) {
+static HeapBlock *code_alloc(PrivateHeap *h, word payload) {
     if (payload > 0x7fff0000)
         return NULL;
-    u32 need = (payload + sizeof(HeapBlock) + sizeof(Chunk) + 7) & ~7u;
+    enum { ALIGN = 2 * sizeof(word) - 1 };
+    word need = (payload + sizeof(HeapBlock) + sizeof(Chunk) + ALIGN) & ~(word)ALIGN;
     for (;;) {
         for (Region *r = h->regions; r; r = r->next) {
             u8 *end = (u8 *)r + r->bytes;
@@ -79,7 +88,7 @@ static HeapBlock *code_alloc(PrivateHeap *h, u32 payload) {
                 return (HeapBlock *)(c + 1);
             }
         }
-        u32 bytes = (need + sizeof(Region) + REGION - 1) & ~(REGION - 1u);
+        word bytes = (need + sizeof(Region) + REGION - 1) & ~(word)(REGION - 1);
         Region *r = VirtualAlloc(NULL, bytes, 0x3000, 0x40); // PAGE_EXECUTE_READWRITE
         if (!r)
             return NULL;
@@ -94,30 +103,34 @@ static void block_free(PrivateHeap *h, HeapBlock *b) {
     else
         free(b);
 }
-static HeapBlock *block_resize(PrivateHeap *h, HeapBlock *old, u32 n) {
+static HeapBlock *block_resize(PrivateHeap *h, HeapBlock *old, word n) {
     if (!(h->flags & ENABLE_EXECUTE))
         return realloc(old, n + sizeof *old);
     HeapBlock *b = code_alloc(h, n);
     if (!b)
         return NULL;
-    u32 kept = old ? old->bytes < n ? old->bytes : n : 0;
-    for (u32 i = 0; i < kept; ++i)
+    word kept = old ? old->bytes < n ? old->bytes : n : 0;
+    for (word i = 0; i < kept; ++i)
         ((u8 *)(b + 1))[i] = ((u8 *)(old + 1))[i];
-    for (u32 i = kept; i < n; ++i)
+    for (word i = kept; i < n; ++i)
         ((u8 *)(b + 1))[i] = 0;
     if (old)
         block_free(h, old);
     return b;
 }
 
-u32 WIN(HeapCreate, 12) HeapCreate(u32 flags, u32 initial, u32 maximum) {
+uintptr_t WIN(HeapCreate, 12) HeapCreate(u32 flags, size_t initial, size_t maximum) {
+#ifndef _M_IX86
+    // Data comes from the pools of the process heap.
+    if (!(flags & ENABLE_EXECUTE)) return GetProcessHeap();
+#endif
     // Backing storage is committed on demand. A fixed heap also has a
     // page-rounded upper bound on the total live payload.
     if (flags & ~(1u | ENABLE_EXECUTE)) {
         SetLastError(50); // No SEH allocation failures.
         return 0;
     }
-    if ((maximum && initial > maximum) || maximum > UINT32_MAX - 4095) {
+    if ((maximum && initial > maximum) || maximum > UINTPTR_MAX - 4095) {
         SetLastError(87);
         return 0;
     }
@@ -127,15 +140,18 @@ u32 WIN(HeapCreate, 12) HeapCreate(u32 flags, u32 initial, u32 maximum) {
         return 0;
     }
     h->flags = flags;
-    h->maximum = maximum ? (maximum + 4095) & ~4095u : UINT32_MAX;
+    h->maximum = maximum ? (maximum + 4095) & ~(word)4095 : UINTPTR_MAX;
     lock_heaps();
     h->next = heaps;
     heaps = h;
     unlock_heaps();
-    return U(h);
+    return (word)h;
 }
 
-int WIN(HeapDestroy, 4) HeapDestroy(u32 handle) {
+int WIN(HeapDestroy, 4) HeapDestroy(uintptr_t handle) {
+#ifndef _M_IX86
+    if (handle == GetProcessHeap()) return 1;
+#endif
     lock_heaps();
     PrivateHeap **link = find_heap(handle);
     PrivateHeap *h = *link;
@@ -165,7 +181,7 @@ int WIN(HeapDestroy, 4) HeapDestroy(u32 handle) {
 
 // Both allocation and reallocation use the native zero-filled allocator.
 // A failed resize must leave the old allocation and its accounting intact.
-static void *private_resize(u32 handle, void *p, u32 n, u32 flags) {
+static void *private_resize(word handle, void *p, word n, u32 flags) {
     lock_heaps();
     PrivateHeap *h = *find_heap(handle);
     HeapBlock **link = h && p ? find_block(h, p) : NULL;
@@ -182,8 +198,8 @@ static void *private_resize(u32 handle, void *p, u32 n, u32 flags) {
         unlock_heaps();
         return fits ? p : NULL;
     }
-    u32 other = h->used - (old ? old->bytes : 0);
-    if (n <= h->maximum - other && n <= UINT32_MAX - sizeof(HeapBlock)) {
+    word other = h->used - (old ? old->bytes : 0);
+    if (n <= h->maximum - other && n <= UINTPTR_MAX - sizeof(HeapBlock)) {
         HeapBlock *next = old ? old->next : NULL;
         HeapBlock *b = block_resize(h, old, n);
         if (b) {
@@ -203,7 +219,7 @@ static void *private_resize(u32 handle, void *p, u32 n, u32 flags) {
     return NULL;
 }
 
-static int private_free(u32 handle, void *p) {
+static int private_free(word handle, void *p) {
     lock_heaps();
     PrivateHeap *h = *find_heap(handle);
     HeapBlock **link = h ? find_block(h, p) : NULL;
@@ -221,11 +237,11 @@ static int private_free(u32 handle, void *p) {
     return 1;
 }
 
-u32 wxe_private_size(u32 handle, const void *p) {
+size_t wxe_private_size(uintptr_t handle, const void *p) {
     lock_heaps();
     PrivateHeap *h = *find_heap(handle);
     HeapBlock *b = h ? *find_block(h, p) : NULL;
-    u32 n = b ? b->bytes : 0;
+    word n = b ? b->bytes : 0;
     unlock_heaps();
     return n;
 }

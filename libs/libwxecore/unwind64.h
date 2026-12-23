@@ -249,7 +249,7 @@ static int unwind_image(U64 pc, Image *img) {
     return found;
 }
 
-static Function *lookup(const Image *img, U64 pc) {
+static Function *table_entry(const Image *img, U64 pc) {
     if (img->find) return img->find(pc, img->context);
     U64 rva = pc - (U64)img->base;
     U32 lo = 0, hi = img->count;
@@ -264,6 +264,12 @@ static Function *lookup(const Image *img, U64 pc) {
             return f;
     }
     return NULL;
+}
+// Linkers move cold parts of a function away from it. The entry of such a part
+// names the entry of the function itself (RUNTIME_FUNCTION_INDIRECT).
+static Function *lookup(const Image *img, U64 pc) {
+    Function *f = table_entry(img, pc);
+    return f && !img->dynamic && (f->unwind & 3) == 1 ? span(img, f->unwind - 1, sizeof *f) : f;
 }
 
 EXPORT Function *RtlLookupFunctionEntry(U64 pc, U64 *base, void *history) {
@@ -296,6 +302,7 @@ static int leaves(const Image *img, const Function *f, U64 target) {
     U64 rva = target - (U64)img->base;
     if (rva >= f->begin && rva < f->end) return 0;
     const Function *other = rva < img->size ? lookup(img, target) : NULL;
+    if (other == f) return 0;
     const Byte *head = other && !(other->unwind & 3) ? span(img, other->unwind, 4) : NULL;
     return !head || head[0] >> 3 != 4;
 }
@@ -305,7 +312,10 @@ static int leaves(const Image *img, const Function *f, U64 target) {
 // 0 when `pc` is not in an epilogue.
 static int epilogue(const Image *img, U64 pc, const Function *f, unsigned fp, unsigned flags, Context *ctx,
                     Stack stack, Nonvolatile *ptrs) {
-    const Byte *p = (const Byte *)pc, *end = img->base + f->end;
+    U64 rva = pc - (U64)img->base;
+    const Function *part = rva >= f->begin && rva < f->end ? f : table_entry(img, pc);
+    if (!part) return 0;
+    const Byte *p = (const Byte *)pc, *end = img->base + part->end;
     U64 sp = ctx->reg[4], reg[16];
     void *home[16] = {0};
     int moved = 0;
@@ -396,7 +406,8 @@ static int unwind_on(Stack stack, const Image *img, U64 pc, Function *f, Context
         if ((head[0] & 7) == 2 && n && (codes[1] & 15) == 6) {
             unsigned len = codes[0], last = codes[1] >> 4;
             U32 size = f->end - f->begin;
-            if (!len || len > size || last > 1 || (last && !depth && offset >= size - len))
+            int inside = !depth && offset < size;
+            if (!len || len > size || last > 1 || (last && inside && offset >= size - len))
                 return 0;
             unsigned found = last;
             start = 1;
@@ -406,7 +417,7 @@ static int unwind_on(Stack stack, const Image *img, U64 pc, Function *f, Context
                 if (!distance)
                     break;
                 if (distance < len || distance > size ||
-                    (!depth && offset >= size - distance && offset < size - distance + len))
+                    (inside && offset >= size - distance && offset < size - distance + len))
                     return 0;
                 found = 1;
             }
@@ -521,7 +532,7 @@ static Stack stack_at(U64 sp) {
         U32 state, protect, type, pad;
     } region;
     if (in_stack(own, sp, 8) || VirtualQuery((void *)sp, &region, sizeof region) != sizeof region ||
-        region.state != 0x1000 || (region.protect & 0x100) || !(region.protect & 0x44))
+        region.state != 0x1000 || (region.protect & 0x100) || !(region.protect & 0xcc))
         return own;
     return (Stack){region.base, region.base + region.size};
 }

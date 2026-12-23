@@ -451,6 +451,7 @@ fn build_graphics() {
         "accprop",
         "clr_runtime",
         "processors",
+        "winrt_iid",
         "xml_parser",
         "xmllite",
         "web_services",
@@ -485,7 +486,7 @@ fn build_graphics() {
         let file = match source {
             "rtti_throw" => "rtti_throw.cpp".to_owned(),
             "completion" | "stdio" | "timer" | "timer_queue" | "events" | "messages" | "token" | "sddl" | "nls" | "find" | "cabinet" | "setup_inf" | "calendar" | "version"
-            | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "netlist" | "urls" | "winrt" | "packages" | "format"
+            | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "netlist" | "urls" | "winrt" | "winrt_iid" | "packages" | "format"
             | "crypt" | "authenticode" | "wintrust" | "schannel" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl"
             | "xml_parser" | "xmllite" | "web_services" | "codepages" | "ntapi64" | "remote64" | "dnsquery" | "platform64" | "urlmon64" | "processor64" | "console64" | "directory64" | "nls_search64" | "async64" | "math_hyperbolic" | "mlang" | "webbrowser64" | "ole_embed64" | "credentials" | "protected_memory" | "xml_dom" | "automation" | "automation64" | "window_class" | "accprop" | "clr_runtime" | "processors" | "crt64" | "system64" | "ribbon64" | "taskdialog64" | "winspool64" | "popup_menu64" | "wbem" => {
@@ -501,7 +502,7 @@ fn build_graphics() {
                 // A failed reference cast unwinds through both the C++
                 // throw site and the C implementation of __RTDynamicCast.
                 "rtti_throw" => &["-fexceptions", "-fno-rtti", "-fno-sized-deallocation"][..],
-                "wintrust" | "schannel" | "authenticode" | "bcrypt" | "crypt" | "packages" | "credentials" | "protected_memory" => &[
+                "wintrust" | "schannel" | "authenticode" | "bcrypt" | "crypt" | "packages" | "credentials" | "protected_memory" | "winrt_iid" => &[
                     "-I../../third_party/bearssl/inc", "-idirafter", "../libc64/include",
                 ],
                 _ => &[],

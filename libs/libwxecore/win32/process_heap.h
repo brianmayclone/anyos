@@ -207,15 +207,24 @@ CRT void *PoolCalloc(size_t count, size_t size) {
     return size && count > SIZE_MAX / size ? NULL : PoolAlloc(count * size);
 }
 
+// Heaps for code (private_heap.h) are the only ones apart from the process heap.
+#ifndef PRIVATE_HEAPS
+#define is_private(heap) 0
+#define private_resize(heap, p, size, flags) NULL
+#define private_free(heap, p) 0
+#endif
 CRT void *PoolHeapAlloc(uintptr_t heap, u32 flags, size_t size) {
+    if (is_private(heap)) return private_resize(heap, NULL, size, flags);
     return PoolAlloc(size);
 }
 
 CRT void *PoolHeapRealloc(uintptr_t heap, u32 flags, void *p, size_t size) {
+    if (is_private(heap)) return private_resize(heap, p, size, flags);
     return PoolRealloc(p, size);
 }
 
 CRT int PoolHeapFree(uintptr_t heap, u32 flags, void *p) {
+    if (is_private(heap)) return private_free(heap, p);
     return PoolFree(p);
 }
 

@@ -228,7 +228,6 @@ int WIN(UrlIsW, 8) UrlIsW(const u16 *s, u32 kind) {
     }
 }
 
-#ifdef _M_IX86 // PE32+ has its own versions in shlwapi64.c.
 // Resolve "." and ".." in a hierarchical path of n units, in place.
 static u32 shu_simplify(u16 *p, u32 n) {
     u32 out = 0, i = 0;
@@ -312,6 +311,7 @@ static u32 shu_finish(u16 *url, u32 n, u16 *out, u32 *size, u32 flags) {
 }
 static int shu_dos(const u16 *s) { return shu_drive(s) || (s[0] == '\\' && s[1] == '\\'); }
 
+#ifdef _M_IX86 // PE32+ has its own version in shlwapi64.c.
 u32 WIN(UrlCanonicalizeW, 16) UrlCanonicalizeW(const u16 *url, u16 *out, u32 *size, u32 flags) {
     if (!url || !out || !size || !*size) return SHU_INVALID;
     while (*url && *url <= ' ') ++url;
@@ -334,6 +334,9 @@ u32 WIN(UrlCanonicalizeW, 16) UrlCanonicalizeW(const u16 *url, u16 *out, u32 *si
     free(tmp);
     return hr;
 }
+#else
+__declspec(dllexport) u32 UrlCanonicalizeW(const u16 *, u16 *, u32 *, u32);
+#endif
 
 // RFC 3986 reference resolution against an absolute base.
 u32 WIN(UrlCombineW, 20) UrlCombineW(const u16 *base, const u16 *relative, u16 *out, u32 *size, u32 flags) {
@@ -374,6 +377,7 @@ u32 WIN(UrlCombineW, 20) UrlCombineW(const u16 *base, const u16 *relative, u16 *
     return hr;
 }
 
+#ifdef _M_IX86
 u32 __stdcall SearchPathW(const u16 *, const u16 *, const u16 *, u32, u16 *, u16 **);
 u32 __stdcall GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
 int WIN(PathSearchAndQualifyW, 12) PathSearchAndQualifyW(const u16 *path, u16 *out, u32 cap) {

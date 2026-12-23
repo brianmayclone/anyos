@@ -37,7 +37,7 @@ void *MapViewOfFileEx(Handle, u32, u32, u32, uintptr_t, void *);
 OS int SetEvent(Handle);
 OS int ReleaseMutex(Handle);
 OS int ReleaseSemaphore(Handle, int, int *);
-OS int HeapDestroy(Handle);
+int HeapDestroy(Handle);
 u32 WaitForSingleObjectEx(Handle, u32, int);
 u32 WaitForMultipleObjectsEx(u32, const Handle *, int, u32, int);
 OS void GetSystemTimeAsFileTime(int64_t *);

@@ -733,12 +733,12 @@ int WIN(VirtualProtect, 16) VirtualProtect(void *address, u32 size, u32 protecti
         SetLastError(87);
         return 0;
     }
-    // WXE enforces protection changes on images and on private memory.
-    // Reject other mappings instead of reporting a simulated success.
+    // WXE enforces protection changes on images, views and private memory.
+    // Reject other memory instead of reporting a simulated success.
     u32 region[12];
     // VirtualQuery succeeds for MEM_FREE and MEM_RESERVE too.
     if (!wxe_call(0x228, U(address), U(region), sizeof region, 0) ||
-        region[8] != 0x1000 || (region[10] != 0x1000000 && region[10] != 0x20000)) {
+        region[8] != 0x1000 || (region[10] != 0x1000000 && region[10] != 0x20000 && region[10] != 0x40000)) {
         SetLastError(487);
         return 0;
     }
@@ -746,7 +746,7 @@ int WIN(VirtualProtect, 16) VirtualProtect(void *address, u32 size, u32 protecti
     u32 status = wxe_call8(11, 0, U(&base), U(&length), protection, U(previous), 0, 0, 0);
     if (!status)
         return 1;
-    SetLastError(status == 0xc0000022 ? 5 : status == 0xc000000d ? 87 :
+    SetLastError(status == 0xc0000022 ? 5 : status == 0xc000000d || status == 0xc0000045 || status == 0xc000004e ? 87 :
                  status == 0xc0000005 ? 998 : 487);
     return 0;
 }
@@ -1080,6 +1080,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "api-ms-win-security-systemfunctions-l1-1-0.dll") ||
          equals(name, "api-ms-win-core-winrt-l1-1-0.dll") ||
          equals(name, "api-ms-win-core-winrt-string-l1-1-0.dll") ||
+         equals(name, "api-ms-win-core-winrt-roparameterizediid-l1-1-0.dll") ||
          equals(name, "api-ms-win-appmodel-runtime-l1-1-0.dll") ||
          equals(name, "api-ms-win-appmodel-runtime-l1-1-1.dll") ||
          equals(name, "api-ms-win-appmodel-runtime-l1-1-2.dll") ||
