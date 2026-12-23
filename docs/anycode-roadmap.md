@@ -49,6 +49,7 @@ was not operated for this list.
 | Extensions | Web views | works | tested with Git Graph, VS Code Pets and an own extension, as tabs, beside the text and in the side bar. Pages have no access to the network. Markdown Preview Enhanced follows the text while typing; formulas are set wrongly and Mermaid diagrams fail, both wait for the web engine |
 | Extensions | Custom editors | works | tested with Hex Editor and an own extension: opening, changes, undo, saving, another name, restoring after a crash |
 | Extensions | Comparing texts | works | tested with an own extension that proposes a change and has it accepted. At most 5000 rows are shown |
+| Extensions | Settings | works | a form with search, checks and a way back to the default, tested with Markdown Preview Enhanced (90 settings). Only the settings of the user, those of a project are edited as a file |
 | Extensions | Assistants | partly | Claude Code and Codex install, start and open the page of their maker to sign in. Signing in and working with them are untested |
 | Terminal | Shells of anyOS and LXE | works | several at once, colours, history, copy and paste. Ctrl+C ends the running program, Ctrl+Z pauses it in Linux. Full-screen programs and the light theme are unchecked |
 | Tool setup | See which tools exist | works | |

@@ -1868,5 +1868,20 @@
   "Unable to save file": "Impossibile salvare il file",
   "Not enough memory to save this file": "Memoria insufficiente per salvare il file",
   "{} has changes that were not saved.": "{} contiene modifiche non salvate.",
-  "Restore": "Ripristina"
+  "Restore": "Ripristina",
+  "Edit as File": "Modifica come file",
+  "Opens the settings of all extensions as text": "Apre le impostazioni di tutte le estensioni come testo",
+  "No installed extension has settings.": "Nessuna estensione installata ha impostazioni.",
+  "One entry per line.": "Una voce per riga.",
+  "This project uses its own value.": "Questo progetto usa un valore proprio.",
+  "Set back to the default": "Ripristina il valore predefinito",
+  "Enter a number": "Inserisci un numero",
+  "Enter a whole number": "Inserisci un numero intero",
+  "At least {}": "Almeno {}",
+  "At most {}": "Al massimo {}",
+  "At least {} characters": "Almeno {} caratteri",
+  "At most {} characters": "Al massimo {} caratteri",
+  "The settings file has a mistake": "Il file contiene un errore",
+  "This is not possible here": "Qui non è possibile",
+  "Search settings...": "Cerca impostazioni..."
 }

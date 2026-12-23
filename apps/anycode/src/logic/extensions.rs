@@ -609,7 +609,12 @@ pub fn told(method: &str, params: &Value) {
         "anycode/note" => s.status.set_analysis_status(text(&params["text"])),
         "anycode/output" => output(params),
         "anycode/text" => commands::show_text(text(&params["text"])),
-        "anycode/settings" => open_settings(),
+        "anycode/settings" if params["file"].as_bool() == Some(true) => {
+            crate::ui::extension_settings::close();
+            open_settings();
+        }
+        "anycode/settings" => crate::ui::extension_settings::show(text(&params["words"])),
+        "anycode/settingsList" | "anycode/settingState" => crate::ui::extension_settings::told(method, params),
         "anycode/install" => {
             let id = String::from(text(&params["id"]));
             let valid = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
@@ -933,6 +938,7 @@ pub fn choose_theme() {
     }
 }
 
+/// Opens the file with the settings of the user.
 pub fn open_settings() {
     let file = format!("{}/settings.json", native_home());
     if !path::exists(&file) {

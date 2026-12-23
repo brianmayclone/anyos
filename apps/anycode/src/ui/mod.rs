@@ -10,6 +10,7 @@ pub mod designer_toolbox;
 pub mod editor_view;
 pub mod events;
 pub mod file_actions;
+pub mod extension_settings;
 pub mod extensions_panel;
 pub mod git_panel;
 pub mod inspector_panel;

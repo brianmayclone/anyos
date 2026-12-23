@@ -24,6 +24,63 @@ function read(file) {
   }
 }
 
+/** Where the settings stand in a text: their names, values and commas. */
+function members(text) {
+  const all = [];
+  let depth = 0;
+  let open;
+  let now;
+  let last;
+  for (const m of text.matchAll(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\/|[{}[\],:]|\s+|[^\s"{}[\],:/]+|\//g)) {
+    const [piece] = m;
+    if (/^(\s|\/[/*])/.test(piece)) continue;
+    const end = m.index + piece.length;
+    if ('{['.includes(piece)) depth++;
+    if (depth === 1 && !now && piece[0] === '"') now = { name: JSON.parse(piece), start: m.index };
+    else if (depth === 1 && now && piece === ':' && now.from === undefined) now.from = -1;
+    else if (depth === 1 && (piece === ',' || piece === '}')) {
+      if (now) all.push({ ...now, end: last, comma: piece === ',' ? m.index : undefined });
+      now = undefined;
+    } else if (now?.from === -1) now.from = m.index;
+    if (depth === 1 && piece === '{' && open === undefined) open = end;
+    if ('}]'.includes(piece)) depth--;
+    last = end;
+  }
+  return { open, all };
+}
+
+/** Changes one setting in the text of a file. Comments and the order stay. */
+function change(text, name, value) {
+  const wanted = parse(text);
+  if (!isObject(wanted)) throw new Error('no settings');
+  if (value === undefined) delete wanted[name];
+  else wanted[name] = value;
+  const { open, all } = members(text);
+  const at = all.findIndex((m) => m.name === name);
+  const written = value === undefined ? '' : JSON.stringify(value, null, 2).replace(/\n/g, '\n  ');
+  const line = `\n  ${JSON.stringify(name)}: ${written}`;
+  let next = text;
+  if (at >= 0 && value !== undefined) next = text.slice(0, all[at].from) + written + text.slice(all[at].end);
+  else if (at >= 0) {
+    const { start, end, comma } = all[at];
+    const before = text.slice(0, start).replace(/\n[ \t]*$/, '');
+    const above = comma === undefined ? all[at - 1]?.comma : undefined;
+    next = (above === undefined ? before : before.slice(0, above) + before.slice(above + 1)) + text.slice(comma === undefined ? end : comma + 1);
+  } else if (value !== undefined && all.length) {
+    const { end, comma } = all.at(-1);
+    next = comma === undefined ? `${text.slice(0, end)},${line}${text.slice(end)}` : text.slice(0, comma + 1) + line + text.slice(comma + 1);
+  } else if (value !== undefined && open !== undefined) {
+    const rest = text.slice(open);
+    next = text.slice(0, open) + line + (/^\s*\n/.test(rest) ? '' : '\n') + rest;
+  }
+  try {
+    if (JSON.stringify(parse(next)) === JSON.stringify(wanted)) return next;
+  } catch {
+    // Written anew below.
+  }
+  return JSON.stringify(wanted, null, 2) + '\n';
+}
+
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const UNSAFE = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -122,11 +179,23 @@ class Settings {
       async update(name, value, target) {
         const user = target === true || target === 1 || !settings.files.project;
         const file = user ? settings.files.user : settings.files.project;
-        const all = read(file);
-        if (value === undefined) delete all[full(name)];
-        else all[full(name)] = value;
-        await fs.promises.mkdir(path.dirname(file), { recursive: true });
-        await fs.promises.writeFile(file, JSON.stringify(all, null, 2) + '\n');
+        let text = '';
+        try {
+          text = fs.readFileSync(file, 'utf8');
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+        }
+        let next;
+        try {
+          next = change(text, full(name), value);
+        } catch (error) {
+          // Writing it anew would lose what the user has set.
+          throw new Error(`${file} has a mistake and was not changed: ${error.message}`);
+        }
+        if (next !== text) {
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, next);
+        }
         changed(settings.load());
       },
     };
@@ -165,4 +234,4 @@ const COMMON = {
   'git.path': null,
 };
 
-module.exports = { Settings, parse };
+module.exports = { Settings, change, parse };

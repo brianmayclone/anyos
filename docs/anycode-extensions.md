@@ -84,6 +84,12 @@ reach the extension as their topmost items. Coverage counts lines, taken from
 the statements that an extension reports; branches and functions are not shown.
 Continuous runs, tags and the settings of a run profile are missing.
 
+The settings of extensions are a form, see `ui/extension_settings.rs` and
+`options.js`. It is built from what the extensions declare; the host checks
+what is typed. Values that a form cannot show, such as objects, lead to
+`settings.json`. Changes keep the comments in that file, and a file with a
+mistake is never written.
+
 Pages (web views) are drawn by libwebview inside anyCode, as a tab or in the
 side bar. Each page has an address of its own, `https://page<n>.invalid/`, that
 no network can answer: `logic/page_files.rs` gives out files only from the

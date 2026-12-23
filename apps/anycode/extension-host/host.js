@@ -20,6 +20,7 @@ const { Backups } = require('./backups.js');
 const { Compare } = require('./compare.js');
 const { TextDocument, TextEditor, Languages, plain, readText } = require('./documents.js');
 const languages = require('./languages.js');
+const { Options } = require('./options.js');
 const { Settings, parse } = require('./settings.js');
 const { installed } = require('./catalog.js');
 const { Colors } = require('./colors.js');
@@ -68,6 +69,7 @@ class Host {
     this.editors = new Editors(this);
     this.backups = new Backups(this);
     this.settings = new Settings(path.join(home, 'settings.json'), null);
+    this.options = new Options(this);
     this.extensions = [];
     this.serve();
   }
@@ -369,6 +371,7 @@ class Host {
 
   settingsChanged(names) {
     if (!names.length) return;
+    this.options.changed(names);
     this.views.changed();
     if (names.some((n) => n.startsWith('workbench'))) {
       this.colors.choose();
@@ -602,6 +605,7 @@ class Host {
     this.tests.listen(on);
     this.webviews.listen(on);
     this.editors.listen(on);
+    this.options.listen(on);
     on('anycode/appearance', ({ dark }) => {
       this.dark = dark;
       this.colors.choose();
@@ -857,7 +861,8 @@ const BUILT_IN = {
     await host.applyEdit(all);
   },
   'workbench.action.files.save': (host) => host.editor?.document.save(),
-  'workbench.action.openSettings': (host) => host.connection.notify('anycode/settings', {}),
+  'workbench.action.openSettings': (host, words) =>
+    host.connection.notify('anycode/settings', { words: String((typeof words === 'object' ? words?.query : words) ?? '') }),
   // The user is asked before anything is installed.
   'workbench.extensions.installExtension': (host, id) => {
     if (typeof id === 'string') host.connection.notify('anycode/install', { id });

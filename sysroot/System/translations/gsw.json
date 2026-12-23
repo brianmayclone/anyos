@@ -1868,5 +1868,20 @@
   "Unable to save file": "D Datei het nöd chöne gspeicheret werde",
   "Not enough memory to save this file": "Nöd gnueg Speicher zum d Datei speichere",
   "{} has changes that were not saved.": "{} het Änderige, wo nöd gspeicheret sind.",
-  "Restore": "Wiederherstelle"
+  "Restore": "Wiederherstelle",
+  "Edit as File": "Als Datei bearbeite",
+  "Opens the settings of all extensions as text": "Macht d Iistellige vo allne Erwiterige als Text uf",
+  "No installed extension has settings.": "Kei installierti Erwiterig het Iistellige.",
+  "One entry per line.": "Ei Iitrag pro Zile.",
+  "This project uses its own value.": "Das Projekt bruucht en eigete Wert.",
+  "Set back to the default": "Uf de Standard zruggsetze",
+  "Enter a number": "Gib e Zahl ii",
+  "Enter a whole number": "Gib e ganzi Zahl ii",
+  "At least {}": "Mindeschtens {}",
+  "At most {}": "Höchschtens {}",
+  "At least {} characters": "Mindeschtens {} Zeiche",
+  "At most {} characters": "Höchschtens {} Zeiche",
+  "The settings file has a mistake": "D Datei het en Fähler",
+  "This is not possible here": "Das goht do nöd",
+  "Search settings...": "Iistellige sueche..."
 }

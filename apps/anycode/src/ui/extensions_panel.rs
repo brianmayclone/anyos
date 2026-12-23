@@ -130,7 +130,7 @@ impl ExtensionsPanel {
         });
         self.btn_file.on_click(|_| extensions::install_file());
         self.btn_theme.on_click(|_| extensions::choose_theme());
-        self.btn_settings.on_click(|_| extensions::open_settings());
+        self.btn_settings.on_click(|_| super::extension_settings::show(""));
         self.btn_trust.on_click(|_| extensions::trust());
     }
 
