@@ -142,6 +142,24 @@ coverage for the current scale and repaints the title strip on hover.
 language of the user profile again and rebuilds its own menus. Programs
 started afterwards use the new language; running ones keep theirs.
 
+### Window previews
+
+`CMD_WINDOW_PREVIEWS` (0x1047) gives the [Dock](dock.md) the titles and small
+pictures of application windows. The words after the opcode are the Dock's TID,
+the shared memory ID, the number of owners (1 to 64) and the largest picture as
+`width << 16 | height` in device pixels, up to 512 each.
+
+The [shared definition](../system/compositor/shared/src/window_previews.rs)
+contains the record layout. The Dock creates the region and writes one owner TID
+per record. The compositor fills in the records, then sets the first word to 1.
+The second word names the owner of the front window. An unknown owner returns an
+empty record, a window in video memory a title without a picture.
+
+The compositor answers only the process that owns the Dock window, since the
+pictures show the content of other programs. It takes all sizes from the command
+and none from the region. Scaling reads at most 16 samples per pixel, so the time
+does not depend on the window size.
+
 ### Window appearance
 
 The compositor draws a soft ambient shadow, a tighter contact shadow and a

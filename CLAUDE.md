@@ -123,6 +123,7 @@ Affected files:
 - `docs/libfont-api.md` -- Font rendering API (includes fontd architecture)
 - `docs/libini-api.md` -- INI/conf file parser API
 - `docs/libimage-api.md` -- Image decoding API
+- `docs/dock.md` -- Dock: grouping of instances, fan, settings, structure
 - `docs/icons.md` -- Icon design rules, SVG catalogue and generator
 - `docs/librender-api.md` -- 2D rendering API
 - `docs/libdb-api.md` -- Key-value database API

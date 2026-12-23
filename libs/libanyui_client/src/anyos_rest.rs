@@ -1252,7 +1252,8 @@ impl Control {
         self.on_event_raw(EVENT_CONTEXT_MENU, cb, userdata);
     }
 
-    /// Register a closure that runs just before this control's context menu opens.
+    /// Register a closure for a right click on this control. An attached menu is
+    /// already measured by then: change its items on mouse down instead.
     pub fn on_context_menu(&self, mut f: impl FnMut(u32) + 'static) {
         let (thunk, ud) = events::register(move |id, _| f(id));
         self.on_context_menu_raw(thunk, ud);
