@@ -3673,6 +3673,7 @@
   "Go to Line": "Gehe zu Zeile",
   "Line, 1 to {}": "Zeile, 1 bis {}",
   "Test Driver": "Treiber testen",
+  "Run Test Program": "Testprogramm ausführen",
   "Unloading the driver": "Treiber wird entladen",
   "Starting the test machine": "Testmaschine startet",
   "Compiler, debugger and the matching sources": "Compiler, Debugger und die passenden Quellen",

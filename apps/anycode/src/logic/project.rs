@@ -155,6 +155,8 @@ pub struct Project {
     pub make_targets: Vec<MakeTarget>,
     /// Name of the anyOS driver that the Makefile builds.
     pub driver: Option<String>,
+    /// The Makefile also builds a program that uses this driver.
+    pub driver_program: bool,
     /// The Makefile builds the anyOS kernel.
     pub kernel: bool,
     /// Name of the anyOS app that the Makefile builds with Cargo.
@@ -241,6 +243,7 @@ impl Project {
             is_workspace: false,
             make_targets: Vec::new(),
             driver: None,
+            driver_program: false,
             kernel: false,
             app: None,
             npm_scripts: Vec::new(),
@@ -621,6 +624,7 @@ impl Project {
         };
 
         self.driver = super::driver_project::driver_name(&content);
+        self.driver_program = self.driver.is_some() && super::driver_project::has_program(&content, &self.root);
         self.kernel = super::kernel_project::is_kernel(&content);
         let mut phony_targets: Vec<String> = Vec::new();
 

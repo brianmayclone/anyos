@@ -15,6 +15,11 @@ fn valid(name: &str) -> bool {
     (1..=64).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+/// Whether it also builds the program that uses the driver.
+pub fn has_program(makefile: &str, root: &str) -> bool {
+    makefile.contains("build/$(NAME)-test") && path::exists(&format!("{root}/test"))
+}
+
 /// Runs a driver in a small anyOS of its own, a virtual machine.
 pub const TESTER: &str = "/System/bin/avm";
 const TEST_SYSTEM: &str = "/System/share/avm/driver-test.img.gz";
@@ -44,11 +49,14 @@ pub fn module_name(project: &str) -> String {
 }
 
 /// File names below the project folder and their content.
-pub fn files(name: &str) -> [(&'static str, String); 4] {
+pub fn files(name: &str) -> [(&'static str, String); 6] {
     [
         ("Makefile", MAKEFILE.replace("@NAME@", name)),
         ("src/driver.c", String::from(SOURCE)),
         ("compile_flags.txt", format!("{}\n-DANYOS_MODULE=\"{name}\"\n", FLAGS.replace(' ', "\n"))),
+        ("test/test.c", String::from(PROGRAM)),
+        // The editor takes the nearest of these files.
+        ("test/compile_flags.txt", format!("-std=gnu11\n-Wall\n-Wextra\n-DDEVICE=\"/dev/{name}\"\n")),
         (".gitignore", String::from("/build/\n/sdk/\n")),
     ]
 }
@@ -75,12 +83,20 @@ CFLAGS := -std=gnu11 $(OPTIMIZE) -g -Wall -Wextra -ffreestanding -fno-pic -mno-r
 	-DANYOS_KERNEL='"$(KERNEL)"' -DANYOS_MODULE='"$(NAME)"'
 OBJECTS := $(patsubst src/%.c,build/%.o,$(wildcard src/*.c))
 
+.PHONY: all
+all: build/$(NAME).mod $(if $(wildcard test/*.c),build/$(NAME)-test)
+
 build/$(NAME).mod: $(OBJECTS)
 	ld -r -d $^ -o $@
 
 build/%.o: src/%.c Makefile sdk/commit
 	@mkdir -p build
 	gcc $(CFLAGS) -MMD -c $< -o $@
+
+# An ordinary Linux program that uses the driver. It runs without libraries.
+build/$(NAME)-test: $(wildcard test/*.c test/*.h) Makefile
+	@mkdir -p build
+	gcc -std=gnu11 -O1 -g -Wall -Wextra -static -DDEVICE='"/dev/$(NAME)"' $(filter %.c,$^) -o $@
 
 ifneq ($(KERNEL),$(shell cat sdk/commit 2>/dev/null))
 .PHONY: sdk/commit
@@ -116,7 +132,10 @@ const SOURCE: &str = r#"/* An anyOS driver. anyos_module.h describes everything 
  *
  * It drives the training device, a PCI card that exists in the virtual machine
  * for driver tests. For your own hardware, change VENDOR and DEVICE and replace
- * the registers with those from its documentation. */
+ * the registers with those from its documentation.
+ *
+ * Programs find it as a file below /dev with the driver's name. They write a
+ * number and read its factorial. test/test.c is such a program. */
 #include "anyos_module.h"
 
 enum { VENDOR = 0x1234, DEVICE = 0x11e8 };
@@ -142,8 +161,13 @@ static volatile uint32_t *registers;
 static struct ak_semaphore *done;
 static uint64_t page; /* physical address of memory that the device can use */
 static int irq;
+static struct ak_semaphore *turn; /* one program after the other uses the device */
+static uint32_t file;
 
 enum { SECOND = 1000000 }; /* in microseconds */
+enum { LARGEST = 12 }; /* its factorial still fits into 32 bits */
+/* Errors as Linux programs know them, returned as negative numbers. */
+enum { EIO = 5, ENOMEM = 12, EFAULT = 14, ENODEV = 19, EINVAL = 22 };
 
 static uint32_t get(unsigned offset) { return registers[offset / 4]; }
 static void set(unsigned offset, uint32_t value) { registers[offset / 4] = value; }
@@ -209,9 +233,89 @@ static int check_dma(void)
 	return 1;
 }
 
+/* What a program sees that has opened the file. */
+struct session {
+	char answer[16];
+	size_t length;
+};
+
+static int64_t session_open(void *context, int flags, void **session)
+{
+	(void)context, (void)flags;
+	*session = ak_alloc(sizeof(struct session));
+	return *session ? 0 : -ENOMEM;
+}
+
+static void session_close(void *context)
+{
+	ak_free(context);
+}
+
+/* The address belongs to the program, so only these functions may use it:
+ * ak_from_user and ak_to_user. They fail when the program has no memory there. */
+static int64_t session_write(void *context, uint64_t user, size_t bytes, int nonblock)
+{
+	struct session *session = context;
+	char text[8];
+	uint32_t number = 0, result;
+	size_t digits = 0;
+
+	(void)nonblock;
+	if (bytes == 0 || bytes > sizeof text)
+		return -EINVAL;
+	if (!ak_from_user(text, user, bytes))
+		return -EFAULT;
+	for (; digits < bytes && text[digits] >= '0' && text[digits] <= '9' && number <= LARGEST; digits++)
+		number = number * 10 + text[digits] - '0';
+	if (digits == 0 || number > LARGEST || (digits < bytes && text[digits] != '\n'))
+		return -EINVAL;
+
+	ak_down(turn, AK_FOREVER);
+	int computed = factorial(number, &result);
+	ak_up(turn);
+	if (!computed)
+		return -EIO;
+
+	char reversed[10];
+	digits = 0;
+	do
+		reversed[digits++] = '0' + result % 10;
+	while (result /= 10);
+	session->length = 0;
+	while (digits)
+		session->answer[session->length++] = reversed[--digits];
+	session->answer[session->length++] = '\n';
+	return bytes;
+}
+
+/* Every answer can be read once, after that the file is at its end. */
+static int64_t session_read(void *context, uint64_t user, size_t bytes, int nonblock)
+{
+	struct session *session = context;
+
+	(void)nonblock;
+	if (session->length == 0)
+		return 0;
+	if (bytes < session->length)
+		return -EINVAL;
+	if (!ak_to_user(user, session->answer, session->length))
+		return -EFAULT;
+	bytes = session->length;
+	session->length = 0;
+	return bytes;
+}
+
+static const struct ak_file_ops operations = {
+	.close = session_close,
+	.read = session_read,
+	.write = session_write,
+};
+
 /* Stops the device first, then gives everything back. */
 static void clean_up(void)
 {
+	if (file)
+		ak_device_free(file);
 	bus_master(0);
 	if (irq > 0)
 		ak_irq_close(&device, irq);
@@ -221,6 +325,8 @@ static void clean_up(void)
 		ak_pages_free(1, AK_PAGES_RUN, &page);
 	if (done)
 		ak_semaphore_free(done);
+	if (turn)
+		ak_semaphore_free(turn);
 }
 
 /* Runs in its own thread when the driver is loaded. Returns 0 on success. */
@@ -230,37 +336,46 @@ int anyos_module_init(void)
 
 	if (!find()) {
 		ak_log("The device was not found");
-		return -19;
+		return -ENODEV;
 	}
 	ak_pci_bars(&device);
 	registers = ak_map_range(device.bar[0].address, PAGE, AK_UNCACHED);
 	done = ak_semaphore_new(0);
-	if (!registers || !done || !ak_pages_alloc(1, AK_PAGES_RUN, &page)) {
+	turn = ak_semaphore_new(1);
+	if (!registers || !done || !turn || !ak_pages_alloc(1, AK_PAGES_RUN, &page)) {
 		ak_log("There is not enough memory");
 		clean_up();
-		return -12;
+		return -ENOMEM;
 	}
 	bus_master(1);
 	irq = ak_irq_open(&device, on_interrupt, 0);
 	if (irq <= 0) {
 		ak_log("The device has no interrupt");
 		clean_up();
-		return -5;
+		return -EIO;
 	}
 
 	/* A breakpoint here shows the device at work. */
 	if (!factorial(5, &result) || result != 120) {
 		ak_log("The device did not compute");
 		clean_up();
-		return -5;
+		return -EIO;
 	}
 	ak_log("The device computed 5! = 120");
 	if (!check_dma()) {
 		ak_log("The device did not transfer memory");
 		clean_up();
-		return -5;
+		return -EIO;
 	}
 	ak_log("The device transferred memory both ways");
+
+	/* From here on programs can use the driver. */
+	file = ak_device_new("/dev/" ANYOS_MODULE, 240, 0, 0666, NULL, session_open, NULL, &operations);
+	if (!file) {
+		ak_log("The file below /dev could not be created");
+		clean_up();
+		return -EIO;
+	}
 	return 0;
 }
 
@@ -273,13 +388,66 @@ int anyos_module_exit(void)
 }
 "#;
 
+const PROGRAM: &str = r#"/* Uses the driver like any other Linux program. The test has succeeded when
+ * main returns 0. "Run Test Program" starts both in a virtual machine. */
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+static int failures;
+
+/* A mistake appears in the list of problems and leads to this line. */
+#define CHECK(condition) \
+	do { \
+		if (!(condition)) { \
+			printf("%s:%d:1: error: %s is not true\n", __FILE__, __LINE__, #condition); \
+			failures++; \
+		} \
+	} while (0)
+
+/* Writes a number and compares the answer. */
+static void check(int file, const char *number, const char *expected)
+{
+	char answer[32] = "";
+
+	CHECK(write(file, number, strlen(number)) == (ssize_t)strlen(number));
+	CHECK(read(file, answer, sizeof answer - 1) > 0);
+	answer[strcspn(answer, "\n")] = 0;
+	printf("%s! = %s\n", number, answer);
+	CHECK(strcmp(answer, expected) == 0);
+	CHECK(read(file, answer, sizeof answer) == 0);
+}
+
+int main(void)
+{
+	int file = open(DEVICE, O_RDWR);
+	if (file < 0) {
+		perror(DEVICE);
+		return 1;
+	}
+	check(file, "0", "1");
+	check(file, "5", "120");
+	check(file, "12", "479001600");
+
+	/* The driver has to refuse what it cannot do. */
+	CHECK(write(file, "13", 2) == -1 && errno == EINVAL);
+	CHECK(write(file, "abc", 3) == -1 && errno == EINVAL);
+	void *volatile nowhere = (void *)8;
+	CHECK(write(file, nowhere, 2) == -1 && errno == EFAULT);
+	close(file);
+	return failures != 0;
+}
+"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn template_is_recognised() {
-        let [(_, makefile), _, (_, flags), _] = files("my-driver");
+        let [(_, makefile), _, (_, flags), ..] = files("my-driver");
         assert_eq!(driver_name(&makefile).as_deref(), Some("my-driver"));
         assert_eq!(driver_name("NAME := demo\nall:\n"), None);
         assert_eq!(driver_name(&makefile.replace("my-driver", "../x")), None);

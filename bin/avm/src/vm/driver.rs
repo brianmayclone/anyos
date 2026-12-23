@@ -63,10 +63,14 @@ impl DriverTest {
         ]
     }
 
-    pub fn files(path: &str, data: Vec<u8>) -> Vec<(&'static str, Vec<u8>)> {
+    /// The driver, and the program that uses it unless that is empty.
+    pub fn files(path: &str, data: Vec<u8>, program: Vec<u8>) -> Vec<(&'static str, Vec<u8>)> {
         let mut files = Self::reports();
         files.push(("opt/org.anyos/driver-name", name(path).unwrap_or_default().into()));
         files.push(("opt/org.anyos/driver", data));
+        if !program.is_empty() {
+            files.push(("opt/org.anyos/driver-program", program));
+        }
         files
     }
 

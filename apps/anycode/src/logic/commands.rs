@@ -106,7 +106,7 @@ pub fn create_driver_project_named(project_name: String, project_root: String) -
     let project_root = project_root.trim();
     let name = driver_project::module_name(&project_name);
     if !new_linux_project(project_name.trim(), project_root)
-        || !write_project(project_root, &["src"], &driver_project::files(&name))
+        || !write_project(project_root, &["src", "test"], &driver_project::files(&name))
     {
         return false;
     }
@@ -460,7 +460,7 @@ pub fn run() {
         repair_node_generated_files_on_open();
         // Starting an old version after a change would only be confusing.
         let build = s.task_mgr.selected_build().cloned();
-        if let Some(build) = build.filter(|_| matches!(task_clone.name.as_str(), subsystem::LOAD_DRIVER | subsystem::TEST_DRIVER | subsystem::RUN_APP | subsystem::RUN_KERNEL)) {
+        if let Some(build) = build.filter(|_| matches!(task_clone.name.as_str(), subsystem::LOAD_DRIVER | subsystem::TEST_DRIVER | subsystem::RUN_DRIVER_PROGRAM | subsystem::RUN_APP | subsystem::RUN_KERNEL)) {
             execute_task_direct(&build);
             s.run_after_build = s.build_process.is_some().then(|| with_arguments(task_clone));
             return;

@@ -66,15 +66,21 @@ fn remove_old() {
 
 /// `avm driver FILE.mod [SOCKET | -]`. The debugger connects to the socket.
 /// With `-` a program has started this, and no person reads hints. It gets a
-/// file for a recording of where the time goes, or an empty name.
-pub fn run(file: &str, socket: Option<&str>, recording: &str) -> Result<()> {
+/// file for a recording of where the time goes, or an empty name. With `test`,
+/// the Linux program `FILE-test` uses the driver and decides about the result.
+pub fn run(file: &str, socket: Option<&str>, recording: &str, test: bool) -> Result<()> {
     let name = file.rsplit('/').next().and_then(|n| n.strip_suffix(".mod")).ok_or("a driver file ends with .mod")?;
+    let program = if test { format!("{}-test", file.trim_end_matches(".mod")) } else { String::new() };
+    if test && fs::stat(&program, &mut [0; 7]) != 0 {
+        println!("{} does not exist", program);
+        return Err("the test program is missing");
+    }
     let disk = Disk::new()?;
     let mut debugger = match socket {
         None | Some("-") => None,
         Some(path) => Some(Debugger::new(path, true).ok_or("cannot wait for a debugger there")?),
     };
-    let options = MachineOptions { memory_mb: 256, cpus: 1, disk: &disk.file, driver: file, ..Default::default() };
+    let options = MachineOptions { memory_mb: 256, cpus: 1, disk: &disk.file, driver: file, program: &program, ..Default::default() };
     let mut inst = avm::vm::start_machine(options).map_err(|e| {
         println!("{}", e.message());
         "cannot start the test system"
@@ -94,8 +100,8 @@ pub fn run(file: &str, socket: Option<&str>, recording: &str) -> Result<()> {
         println!("Waiting for the debugger");
     }
     let everything = format!("{}.log", file.trim_end_matches(".mod"));
-    let mut log = DriverLog::new(name);
-    let result = drive(&mut inst, debugger.as_mut(), &mut log, &everything, socket.is_none(), record.as_mut());
+    let mut log = DriverLog::new(name, test);
+    let result = drive(&mut inst, debugger.as_mut(), &mut log, &everything, socket.is_none() && !test, record.as_mut());
     if let Some(debugger) = &mut debugger {
         debugger.ended();
     }

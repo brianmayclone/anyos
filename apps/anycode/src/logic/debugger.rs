@@ -153,7 +153,7 @@ pub enum Target<'a> {
     Native { program: &'a str, arguments: &'a str, stop_at_main: bool },
     Attach { id: u32, program: &'a str },
     /// In a virtual machine, which starts for this.
-    Driver { module: &'a str, stop_at_init: bool },
+    Driver { module: &'a str, stop_at_init: bool, with_program: bool },
     /// Also in a virtual machine, which starts it from `disk`.
     Kernel { program: &'a str, disk: &'a str, stop_at_main: bool },
 }
@@ -216,7 +216,10 @@ impl Debugger {
                 arguments.push_str(&format!("{program} {}", own.trim()));
             }
             Target::Attach { id, .. } => arguments.push_str(&format!("--attach {id}")),
-            Target::Driver { module, .. } => arguments = format!("driver {module} {socket}"),
+            Target::Driver { module, with_program, .. } => {
+                let option = if with_program { " --test" } else { "" };
+                arguments = format!("driver {module} {socket}{option}");
+            }
             Target::Kernel { disk, .. } => arguments = format!("kernel {disk} {socket}"),
         }
         if arguments.len() > MOST {

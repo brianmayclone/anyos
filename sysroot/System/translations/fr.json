@@ -1658,6 +1658,7 @@
   "Go to Line": "Aller à la ligne",
   "Line, 1 to {}": "Ligne, 1 à {}",
   "Test Driver": "Tester le pilote",
+  "Run Test Program": "Lancer le programme de test",
   "Unloading the driver": "Déchargement du pilote",
   "Starting the test machine": "Démarrage de la machine de test",
   "Compiler, debugger and the matching sources": "Compilateur, débogueur et sources correspondantes",

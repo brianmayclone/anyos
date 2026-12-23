@@ -131,6 +131,8 @@ pub struct MachineOptions<'a> {
     pub read_only: bool,
     /// Driver file that anyOS as the guest loads at its start.
     pub driver: &'a str,
+    /// Linux program that uses this driver, or empty.
+    pub program: &'a str,
     /// The disk holds an anyOS kernel under development, which reports its
     /// crashes to the debugger.
     pub kernel_test: bool,
@@ -417,7 +419,12 @@ fn start_with_plan(
         } else {
             let file = anyos_std::fs::read_to_vec(options.driver)
                 .map_err(|_| VmError::InvalidState("cannot read the driver"))?;
-            driver::DriverTest::files(options.driver, file)
+            let program = match options.program {
+                "" => Vec::new(),
+                path => anyos_std::fs::read_to_vec(path)
+                    .map_err(|_| VmError::InvalidState("cannot read the test program"))?,
+            };
+            driver::DriverTest::files(options.driver, file, program)
         };
         firmware::Firmware::new(cpus, memory_mb, video, extra)
     } else {

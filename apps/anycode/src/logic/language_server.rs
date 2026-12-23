@@ -125,12 +125,17 @@ fn options(kind: Kind, root: &str, allowed: bool) -> Value {
     let Some(directory) = workspace::relative(root, workspace::LINUX) else {
         return Value::Null;
     };
-    // The project's own flags are better than any guess.
-    let flags = anyos_std::fs::read_to_string(&path::join(root, "compile_flags.txt")).ok();
+    // The project's own flags are better than any guess. The nearest file
+    // counts, and its folder is where relative paths begin.
+    let own_flags = |native: &str, linux: &str| {
+        let text = anyos_std::fs::read_to_string(&path::join(native, "compile_flags.txt")).ok()?;
+        Some(alloc::rc::Rc::new((text, String::from(linux))))
+    };
     let mut sources = Vec::new();
     let mut includes = Vec::from([format!("-I{directory}")]);
-    let mut folders = Vec::from([(String::from(root), String::from(directory), 0)]);
-    while let Some((native, linux, depth)) = folders.pop() {
+    let mut folders = Vec::from([(String::from(root), String::from(directory), 0, None)]);
+    while let Some((native, linux, depth, above)) = folders.pop() {
+        let flags = own_flags(&native, &linux).or(above);
         let Ok(entries) = anyos_std::fs::read_dir(&native) else {
             continue;
         };
@@ -142,14 +147,14 @@ fn options(kind: Kind, root: &str, allowed: bool) -> Value {
             }
             if entry.is_dir() {
                 if depth < 8 {
-                    folders.push((path::join(&native, name), format!("{linux}/{name}"), depth + 1));
+                    folders.push((path::join(&native, name), format!("{linux}/{name}"), depth + 1, flags.clone()));
                 }
                 continue;
             }
             match name.rsplit_once('.').map(|n| n.1) {
                 Some("h" | "hpp" | "hh" | "hxx") => headers = true,
                 Some("c" | "cc" | "cpp" | "cxx") if sources.len() < MAX_SOURCES => {
-                    sources.push(format!("{linux}/{name}"))
+                    sources.push((format!("{linux}/{name}"), flags.clone()))
                 }
                 _ => {}
             }
@@ -159,13 +164,13 @@ fn options(kind: Kind, root: &str, allowed: bool) -> Value {
         }
     }
     let mut changes = Value::new_object();
-    for source in sources {
+    for (source, flags) in sources {
         let compiler = if source.ends_with(".c") { "cc" } else { "c++" };
         let mut command = Value::new_array();
         command.push(compiler.into());
         match &flags {
             Some(flags) => {
-                for flag in flags.lines().map(str::trim).filter(|f| !f.is_empty()) {
+                for flag in flags.0.lines().map(str::trim).filter(|f| !f.is_empty()) {
                     command.push(flag.into());
                 }
             }
@@ -179,7 +184,7 @@ fn options(kind: Kind, root: &str, allowed: bool) -> Value {
         changes.set(
             &source,
             lsp::object(&[
-                ("workingDirectory", directory.into()),
+                ("workingDirectory", flags.as_ref().map_or(directory, |f| f.1.as_str()).into()),
                 ("compilationCommand", command),
             ]),
         );

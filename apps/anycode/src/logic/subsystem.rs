@@ -12,6 +12,8 @@ use crate::util::path;
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 
 pub const TEST_DRIVER: &str = "Test Driver";
+/// The same with a program that uses the driver and tells whether it works.
+pub const RUN_DRIVER_PROGRAM: &str = "Run Test Program";
 pub const RUN_KERNEL: &str = "Start Kernel";
 pub const RUN_APP: &str = "Run App";
 pub const LOAD_DRIVER: &str = "Load driver";
@@ -197,10 +199,15 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             add(Clean, "Clean", "make", "clean");
             let name = project.driver.as_deref().unwrap_or_default();
             if driver_project::can_test() {
-                let args = format!("driver {} -", driver_project::module(root, name));
-                let mut task = Task::new(TEST_DRIVER, Run, driver_project::TESTER, &args, root);
-                task.display_label = format!("avm driver ./build/{name}.mod");
-                tasks.push(task);
+                for (label, option) in [(RUN_DRIVER_PROGRAM, " --test"), (TEST_DRIVER, "")] {
+                    if label == RUN_DRIVER_PROGRAM && !project.driver_program {
+                        continue;
+                    }
+                    let args = format!("driver {} -{option}", driver_project::module(root, name));
+                    let mut task = Task::new(label, Run, driver_project::TESTER, &args, root);
+                    task.display_label = format!("avm driver ./build/{name}.mod{option}");
+                    tasks.push(task);
+                }
             }
             // Only the host of a virtual machine can allow this. Everywhere
             // else the commands could do nothing but fail.

@@ -61,6 +61,9 @@ pub struct Diagnostic {
     pub source: String,
 }
 
+/// Source of problems that showed up while a program ran.
+pub const RUN: &str = "run";
+
 /// Aggregated diagnostics from a build run.
 pub struct DiagnosticSet {
     pub diagnostics: Vec<Diagnostic>,
@@ -86,9 +89,18 @@ impl DiagnosticSet {
             .retain(|d| d.source != source || d.file_path != file_path);
     }
 
-    /// A language server knows an open file better than an earlier build.
+    /// A language server knows an open file better than an earlier build. What
+    /// happened when the program ran is nothing that it could know.
     pub fn replace_file(&mut self, file_path: &str) {
-        self.diagnostics.retain(|d| d.file_path != file_path);
+        self.diagnostics.retain(|d| d.file_path != file_path || d.source == RUN);
+    }
+
+    /// Adds what a program has reported while it ran.
+    pub fn parse_run(&mut self, output: &str) {
+        let mut parsed = Self::new();
+        parsed.parse_output(output);
+        parsed.diagnostics.iter_mut().for_each(|d| d.source = String::from(RUN));
+        self.append_many(parsed.diagnostics);
     }
 
     /// Compilers name files relative to the project or as LXE sees them.
@@ -649,6 +661,15 @@ mod tests {
         assert_eq!(diag.message.as_str(), "Cannot convert: 'a'");
         assert_eq!(set.diagnostics[1].message.as_str(), "Specify a project.");
         assert!(!set.diagnostics[1].has_location());
+    }
+
+    #[test]
+    fn the_editor_keeps_what_happened_at_run_time() {
+        let mut set = DiagnosticSet::new();
+        set.parse_run("a.c:29:1: error: x is not true\n");
+        set.parse_output("a.c:3:1: error: y\n");
+        set.replace_file("a.c");
+        assert_eq!((set.diagnostics.len(), set.diagnostics[0].line), (1, 29));
     }
 
     #[test]

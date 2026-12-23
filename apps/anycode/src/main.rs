@@ -644,7 +644,11 @@ fn poll_build_output() {
             s.output.append(&msg);
 
             // Parse diagnostics
-            s.diagnostics.parse_output(&s.build_output_buffer);
+            if s.active_task_category == Some(tasks::TaskCategory::Run) {
+                s.diagnostics.parse_run(&s.build_output_buffer);
+            } else {
+                s.diagnostics.parse_output(&s.build_output_buffer);
+            }
             let tested = s.testing.has_results();
             if tested {
                 // The test view tells more than "1 target failed".

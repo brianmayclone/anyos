@@ -60,6 +60,24 @@ def compile_test(work, name):
     return module
 
 
+def compile_template(work):
+    """The driver and the test program of a new project in anyCode."""
+    text = (ROOT / "apps/anycode/src/logic/driver_project.rs").read_text()
+    source = subprocess.run([sys.executable, ROOT / "scripts/with_source.py"], check=True, capture_output=True,
+                            text=True).stdout.strip()
+    paths = {}
+    for name in ("SOURCE", "PROGRAM"):
+        paths[name] = work / f"{name.lower()}.c"
+        paths[name].write_text(re.search(f'const {name}: &str = r#"(.*?)"#;', text, re.S)[1])
+    subprocess.run(["clang", *FLAGS, "-I", ROOT / "drivers/module/include", '-DANYOS_MODULE="demo"',
+                    f'-DANYOS_KERNEL="{source}"', "-c", paths["SOURCE"], "-o", work / "demo.mod"], check=True)
+    subprocess.run(["gcc", "-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror", "-static", '-DDEVICE="/dev/demo"',
+                    paths["PROGRAM"], "-o", work / "demo-test"], check=True)
+    (work / "port").write_bytes(b"\xa0\x05")
+    return [("driver-name", "string=demo"), ("driver", f"file={work / 'demo.mod'}"),
+            ("driver-program", f"file={work / 'demo-test'}"), ("driver-port", f"file={work / 'port'}")]
+
+
 def build_image(work, build, modules, files, brightness=None, client=None, root=None, commands=(), sleep=None, bits=64,
                 live=None):
     sysroot = work / "sysroot"
@@ -124,9 +142,10 @@ def main():
     parser.add_argument("--build", type=Path, default=ROOT / "build")
     parser.add_argument("--ovmf", default="/usr/share/qemu/OVMF.fd")
     parser.add_argument("--module", type=Path, action="append", default=[])
-    parser.add_argument("--test", choices=[*TESTS, "live", "closed", "null"], default="services",
+    parser.add_argument("--test", choices=[*TESTS, "live", "closed", "null", "program"], default="services",
                         help="live loads and unloads at run time, closed tries that without the host's consent, "
-                             "null lets a driver of the host use a null pointer")
+                             "null lets a driver of the host use a null pointer, "
+                             "program runs the driver and the test program of a new project in anyCode")
     parser.add_argument("--file", action="append", default=[], metavar="SOURCE=TARGET")
     parser.add_argument("--device", action="append", default=[], help="Extra QEMU device")
     parser.add_argument("--acpi", type=Path, action="append", default=[], help="Extra ACPI table")
@@ -151,6 +170,10 @@ def main():
     null = not args.module and args.test == "null"
     if null:
         args.expect = r"writes to a null pointer[\s\S]*Page Fault addr=0x0*8 [\s\S]*A null pointer was used, 8 bytes"
+    program = not args.module and args.test == "program"
+    if program:
+        args.device += ["edu,dma_mask=0xffffffffffffffff"]
+        args.expect = r"5! = 120[\s\S]*Program: ended with code 0[\s\S]*Module demo: unloaded\s"
     if live:
         args.device += ["edu"] * 7
         args.client = ROOT / "tests/drivers/live_client.c"
@@ -168,7 +191,7 @@ def main():
     args.log.write_bytes(b"")
     with tempfile.TemporaryDirectory(prefix="anyos-module-") as work:
         work = Path(work)
-        modules = args.module or (compile_live(work) if live else [] if null else [compile_test(work, args.test)])
+        modules = args.module or (compile_live(work) if live else [] if null or program else [compile_test(work, args.test)])
         image = build_image(work, args.build, modules, args.file, args.brightness, args.client,
                             args.root, args.run, args.sleep, args.bits, live)
         command = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4",
@@ -182,6 +205,10 @@ def main():
             command += ["-object", f"memory-backend-memfd,id=ram,size={args.memory}M,share=on"]
         if live == "live":
             command += ["-fw_cfg", "name=opt/org.anyos/driver-development,string=1"]
+        if program:
+            command += ["-fw_cfg", "name=opt/org.anyos/driver-development,string=1"]
+            for name, value in compile_template(work):
+                command += ["-fw_cfg", f"name=opt/org.anyos/{name},{value}"]
         if null:
             driver, = compile_live(work, {"null": 8})
             command += ["-fw_cfg", "name=opt/org.anyos/driver-development,string=1",

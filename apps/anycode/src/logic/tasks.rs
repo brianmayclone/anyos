@@ -171,6 +171,8 @@ pub struct TaskManager {
     pub hint: Option<&'static str>,
     pub tasks: Vec<Task>,
     pub selected_run_task: usize,
+    /// Folder of the project that the tasks belong to.
+    root: String,
     pub selected_build_task: usize,
 }
 
@@ -180,13 +182,16 @@ impl TaskManager {
             tasks: Vec::new(),
             hint: None,
             selected_run_task: 0,
+            root: String::new(),
             selected_build_task: 0,
         }
     }
 
     /// Detect tasks from the project and populate the list.
     pub fn detect_from_project(&mut self, project: &Project, config: &Config) {
-        let chosen = self.tasks.get(self.selected_run_task).map(|task| task.name.clone());
+        // A choice belongs to its project.
+        let same = core::mem::replace(&mut self.root, project.root.clone()) == project.root;
+        let chosen = self.tasks.get(self.selected_run_task).filter(|_| same).map(|task| task.name.clone());
         self.tasks.clear();
         self.selected_run_task = 0;
         self.selected_build_task = 0;
@@ -820,6 +825,11 @@ impl TaskManager {
     }
 
     /// Get the currently selected run task.
+    /// Whether the driver under test runs together with its test program.
+    pub fn driver_program_chosen(&self) -> bool {
+        self.selected_run().is_some_and(|task| task.name == super::subsystem::RUN_DRIVER_PROGRAM)
+    }
+
     pub fn selected_run(&self) -> Option<&Task> {
         self.tasks
             .get(self.selected_run_task)

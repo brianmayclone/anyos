@@ -73,7 +73,8 @@ pub fn run(program: &str, arguments: &str) {
         _ => Kind::Linux,
     };
     let command = if kind == Kind::Driver {
-        Some(format!("driver {program} - {recording}"))
+        let option = if s.task_mgr.driver_program_chosen() { " --test" } else { "" };
+        Some(format!("driver {program} - {recording}{option}"))
     } else if kind == Kind::Kernel {
         Some(format!("kernel {} - {recording}", super::kernel_project::disk(&project.root)))
     } else if kind == Kind::Native {

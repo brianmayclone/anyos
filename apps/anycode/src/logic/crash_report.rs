@@ -92,7 +92,7 @@ fn poll() {
         end_column: 1,
         message,
         code: None,
-        source: String::from("avm"),
+        source: String::from(super::diagnostics::RUN),
     });
     s.diagnostics.resolve_paths(&report.root, path::exists);
     s.problems_panel.update(&s.diagnostics);

@@ -131,6 +131,12 @@ After a crash without a debugger, `avm driver` writes the call stack and the
 addresses of the driver's sections. anyCode finds the source lines
 (`logic/names.rs`, shared with recordings) and shows the crash under Problems.
 
+New driver projects bring `test/test.c`, a program that uses the driver's file
+below `/dev`. **Run Test Program** builds both and starts them in the test
+system. Failed checks appear under Problems with their line. Breakpoints in the
+driver stop while the program uses it. `module_boot.py --test program` runs the
+driver and program of the template on the real kernel.
+
 The anyCode part works in a QEMU guest: new project, sources, suggestions from
 `anyos_module.h`, build, load, load again after a change, unload. Testing and
 debugging start a small virtual machine with AVM (`avm driver`), so that the

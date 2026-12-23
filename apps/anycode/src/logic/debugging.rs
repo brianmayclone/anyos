@@ -364,7 +364,11 @@ fn run(program: &str, begin: Begin) {
     let target = if project.kernel {
         Target::Kernel { program, disk: &disk, stop_at_main }
     } else if project.driver.is_some() {
-        Target::Driver { module: program, stop_at_init: stop_at_main }
+        Target::Driver {
+            module: program,
+            stop_at_init: stop_at_main,
+            with_program: s.task_mgr.driver_program_chosen(),
+        }
     } else if project.app.is_some() {
         Target::Native { program, arguments: s.debug.arguments(program), stop_at_main }
     } else {

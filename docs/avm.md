@@ -132,6 +132,12 @@ the driver was started and unloaded without errors.
 After a crash it writes the call stack and the addresses of the driver's
 sections, which `addr2line -j SECTION` turns into source lines.
 
+With `--test`, a Linux program uses the driver, for example through its file
+below `/dev`. For `demo.mod` it is `demo-test`, a static program in the same
+folder. It starts when the driver runs. When it ends, the driver is unloaded
+and the test is over. The exit code is only 0 if that of the program is 0, too.
+This also works with a debugger or a recording.
+
 `avm driver FILE.mod SOCKET` waits for GDB at a socket of the Linux environment.
 GDB learns where the driver is before its first instruction runs. When kernel
 code fails, the machine stops at the faulty instruction. The names of the

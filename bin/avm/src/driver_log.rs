@@ -12,6 +12,8 @@ pub struct DriverLog {
     /// Where in the driver it failed. The kernel says so before the rest.
     place: String,
     panic: bool,
+    /// A Linux program uses the driver.
+    program: bool,
     /// The kernel has printed everything about its crash.
     pub crashed: bool,
     /// The driver did not start, or did not go away cleanly.
@@ -19,7 +21,7 @@ pub struct DriverLog {
 }
 
 impl DriverLog {
-    pub fn new(name: &str) -> Self {
+    pub fn new(name: &str, program: bool) -> Self {
         Self {
             everything: false,
             module: format!("[module {name}] "),
@@ -27,13 +29,14 @@ impl DriverLog {
             line: Vec::new(),
             place: String::new(),
             panic: false,
+            program,
             crashed: false,
             failed: false,
         }
     }
 
     pub fn kernel() -> Self {
-        Self { everything: true, ..Self::new("") }
+        Self { everything: true, ..Self::new("", false) }
     }
 
     /// Takes the next output of the system and returns the part to show.
@@ -90,6 +93,16 @@ impl DriverLog {
                 _ => format!("error: anyos_module_init returned {code}."),
             });
         }
+        if self.program {
+            if let Some(output) = text.strip_prefix("[program] ") {
+                return Some(output.into());
+            }
+            if let Some(what) = text.strip_prefix("Program: ") {
+                let good = what == "ended with code 0";
+                self.failed |= !good;
+                return Some(if good { "The test program succeeded.".into() } else { format!("error: The test program {what}.") });
+            }
+        }
         let detail = text.strip_prefix(self.detail.as_str())?;
         Some(match detail.strip_prefix("unloaded") {
             Some("") => "The driver was unloaded.".into(),
@@ -111,7 +124,7 @@ mod tests {
 
     #[test]
     fn only_the_driver_is_shown() {
-        let mut log = DriverLog::new("demo");
+        let mut log = DriverLog::new("demo", false);
         assert_eq!(log.feed(b"[1] booting\r\n[986] [module demo] Hel"), "");
         assert_eq!(log.feed(b"lo\r\n[987] [module other] no\n"), "Hello\n");
         assert_eq!(log.feed(b"[990] Module: started, result 0\n"), "The driver is running.\n");
@@ -119,6 +132,16 @@ mod tests {
         assert!(!log.failed);
         let text = log.feed(b"[991] Module demo: unloaded, not released: 2 memory blocks\n");
         assert_eq!(text, "warning: The driver was unloaded, not released: 2 memory blocks.\n");
+        assert!(log.failed);
+    }
+
+    #[test]
+    fn the_test_program_decides() {
+        let mut log = DriverLog::new("demo", true);
+        assert_eq!(log.feed(b"[9] [program] 5! = 120\n"), "5! = 120\n");
+        assert_eq!(log.feed(b"[9] Program: ended with code 0\n"), "The test program succeeded.\n");
+        assert!(!log.failed);
+        assert_eq!(log.feed(b"[9] Program: ended by signal 11\n"), "error: The test program ended by signal 11.\n");
         assert!(log.failed);
     }
 
@@ -134,11 +157,11 @@ mod tests {
 
     #[test]
     fn a_crash_is_shown_completely() {
-        let mut log = DriverLog::new("demo");
+        let mut log = DriverLog::new("demo", false);
         let text = log.feed(b"[5] === KERNEL PANIC ===\n[5] panicked\n[5]   RIP: 1\n[6] === END PANIC ===\n[7] x\n");
         assert_eq!(text, "error: The test system crashed.\npanicked\n  RIP: 1\n");
         assert!(log.crashed && log.failed);
-        let mut log = DriverLog::new("demo");
+        let mut log = DriverLog::new("demo", false);
         let text = log.feed(b"[4]   In the driver: demo + 0x27\n[5] EXCEPTION: Page Fault err=0x2\n[6]   RAX=1\n[7]   FATAL: halting\n");
         assert_eq!(text, "error: The test system crashed.\n  In the driver: demo + 0x27\nPage Fault err=0x2\n  RAX=1\n");
         assert!(log.crashed && log.failed);
