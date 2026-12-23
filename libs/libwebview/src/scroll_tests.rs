@@ -255,7 +255,7 @@ fn font_lists_resolve_case_quotes_and_style_without_losing_fallback_order() {
     view.set_html_no_js("<body>Hi</body>");
     assert_eq!(crate::lookup_web_font(" 'eXample' "), Some(17));
     assert_eq!(crate::lookup_web_font("unknown, Fallback, EXAMPLE"), Some(4));
-    assert_eq!(crate::lookup_web_font_variant("Unknown, \"EXAMPLE\"", true, true), Some(19));
+    assert_eq!(crate::lookup_web_font_variant("Unknown, \"EXAMPLE\"", 700, true), Some(19));
     assert_eq!(crate::lookup_web_font("'aHEM'"), Some(crate::SYNTHETIC_AHEM_FONT_ID));
 }
 

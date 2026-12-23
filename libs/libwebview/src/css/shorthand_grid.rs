@@ -1,140 +1,117 @@
-fn expand_grid_template_shorthand(value_str: &str) -> Vec<Declaration> {
-    let mut decls = Vec::new();
-    let s = value_str.trim();
-
-    if let Some(slash_pos) = find_grid_template_slash(s) {
-        let rows_str = s[..slash_pos].trim();
-        let cols_str = s[slash_pos + 1..].trim();
-
-        // If rows_str contains quoted strings, it's the interleaved areas+rows format:
-        // "area col1 col2" row-track-size ...
-        if rows_str.contains('\'') || rows_str.contains('"') {
-            let (area_rows, row_tracks) = parse_interleaved_areas_rows(rows_str);
-            if !area_rows.is_empty() {
-                // Join quoted area strings into one grid-template-areas value.
-                let mut areas_val = String::new();
-                for (i, r) in area_rows.iter().enumerate() {
-                    if i > 0 {
-                        areas_val.push(' ');
-                    }
-                    areas_val.push_str(r);
-                }
-                decls.push(Declaration {
-                    property: Property::GridTemplateAreas,
-                    value: CssValue::Keyword(areas_val),
-                    important: false,
-                });
-            }
-            if !row_tracks.is_empty() {
-                let tracks_val = row_tracks.join(" ");
-                decls.push(Declaration {
-                    property: Property::GridTemplateRows,
-                    value: CssValue::Keyword(tracks_val),
-                    important: false,
-                });
-            }
-        } else if !rows_str.is_empty() {
-            decls.push(Declaration {
-                property: Property::GridTemplateRows,
-                value: CssValue::Keyword(String::from(rows_str)),
-                important: false,
-            });
-        }
-        if !cols_str.is_empty() {
-            decls.push(Declaration {
-                property: Property::GridTemplateColumns,
-                value: CssValue::Keyword(String::from(cols_str)),
-                important: false,
-            });
-        }
+fn grid_declaration(property: Property, value: &str) -> Declaration {
+    let value = if value.eq_ignore_ascii_case("none") && !matches!(property, Property::GridTemplateAreas) {
+        CssValue::None
     } else {
-        // No slash — might be just rows or areas.
-        if s.contains('\'') || s.contains('"') {
-            return expand_grid_template_areas(s);
-        }
-        decls.push(Declaration {
-            property: Property::GridTemplateRows,
-            value: CssValue::Keyword(String::from(s)),
-            important: false,
-        });
+        CssValue::Keyword(String::from(value))
+    };
+    Declaration { property, value, important: false }
+}
+
+/// `grid-template` sets the rows, columns and areas, or resets them.
+fn expand_grid_template_shorthand(value_str: &str) -> Vec<Declaration> {
+    let s = value_str.trim();
+    let (rows, columns) = match find_grid_template_slash(s) {
+        Some(at) => (s[..at].trim(), s[at + 1..].trim()),
+        None if s.contains(['\'', '"']) => (s, "none"),
+        None => (s, if s.eq_ignore_ascii_case("none") { "none" } else { "" }),
+    };
+    let (areas, rows) = if rows.contains(['\'', '"']) {
+        let (areas, rows) = parse_interleaved_areas_rows(rows);
+        (areas.join(" "), rows.join(" "))
+    } else {
+        (String::from("none"), String::from(rows))
+    };
+    let mut decls = alloc::vec![
+        grid_declaration(Property::GridTemplateAreas, &areas),
+        grid_declaration(Property::GridTemplateRows, &rows),
+    ];
+    if !columns.is_empty() {
+        decls.push(grid_declaration(Property::GridTemplateColumns, columns));
     }
     decls
 }
 
-/// Parse the interleaved `grid-template` rows format:
-/// `"area col1 col2" track-size "area col1 col2" track-size ...`
-///
-/// Returns (Vec of quoted area row strings, Vec of row track size strings).
-/// Area rows without an explicit track size get "auto" inserted.
-fn parse_interleaved_areas_rows(s: &str) -> (Vec<String>, Vec<String>) {
-    let mut area_rows: Vec<String> = Vec::new();
-    let mut row_tracks: Vec<String> = Vec::new();
-    let bytes = s.as_bytes();
-    let mut i = 0;
-
-    while i < bytes.len() {
-        // Skip whitespace and newlines.
-        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
-            i += 1;
+/// `grid: <template>`, `rows / auto-flow columns` or `auto-flow rows / columns`
+fn expand_grid_shorthand(value_str: &str) -> Vec<Declaration> {
+    let s = value_str.trim();
+    let mut flow = "row";
+    let (mut auto_rows, mut auto_columns) = (String::from("auto"), String::from("auto"));
+    let mut decls = Vec::new();
+    let mut dense = "";
+    let sides = find_grid_template_slash(s).map(|at| (s[..at].trim(), s[at + 1..].trim()));
+    let mut automatic = |side: &str| {
+        let lower = side.to_ascii_lowercase();
+        lower.contains("auto-flow").then(|| {
+            if lower.split_ascii_whitespace().any(|word| word == "dense") {
+                dense = " dense";
+            }
+            let rest = side.split_ascii_whitespace()
+                .filter(|word| !word.eq_ignore_ascii_case("auto-flow") && !word.eq_ignore_ascii_case("dense"))
+                .collect::<Vec<_>>().join(" ");
+            if rest.is_empty() { String::from("auto") } else { rest }
+        })
+    };
+    let kinds = sides.map(|(rows, columns)| (automatic(rows), automatic(columns)));
+    match (sides, kinds) {
+        (Some((_, columns)), Some((Some(rows), _))) => {
+            auto_rows = rows;
+            decls.push(grid_declaration(Property::GridTemplateAreas, "none"));
+            decls.push(grid_declaration(Property::GridTemplateRows, "none"));
+            decls.push(grid_declaration(Property::GridTemplateColumns, columns));
         }
-        if i >= bytes.len() {
-            break;
+        (Some((rows, _)), Some((_, Some(columns)))) => {
+            flow = "column";
+            auto_columns = columns;
+            decls.push(grid_declaration(Property::GridTemplateAreas, "none"));
+            decls.push(grid_declaration(Property::GridTemplateRows, rows));
+            decls.push(grid_declaration(Property::GridTemplateColumns, "none"));
         }
-
-        if bytes[i] == b'\'' || bytes[i] == b'"' {
-            // Quoted area row: collect including the quotes.
-            let quote = bytes[i];
-            let start = i;
-            i += 1;
-            while i < bytes.len() && bytes[i] != quote {
-                i += 1;
-            }
-            if i < bytes.len() {
-                i += 1;
-            } // skip closing quote
-            area_rows.push(String::from(&s[start..i]));
-
-            // Look ahead: is the next non-whitespace token a track size (not a quote)?
-            let mut j = i;
-            while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\n' | b'\r') {
-                j += 1;
-            }
-            if j < bytes.len() && bytes[j] != b'\'' && bytes[j] != b'"' {
-                // Consume the track size token (respects parentheses).
-                let track_start = j;
-                let mut depth: u32 = 0;
-                while j < bytes.len() {
-                    match bytes[j] {
-                        b'(' => depth += 1,
-                        b')' => {
-                            if depth > 0 {
-                                depth -= 1;
-                            }
-                        }
-                        b' ' | b'\t' | b'\n' | b'\r' if depth == 0 => break,
-                        _ => {}
-                    }
-                    j += 1;
-                }
-                if track_start < j {
-                    row_tracks.push(String::from(&s[track_start..j]));
-                } else {
-                    row_tracks.push(String::from("auto"));
-                }
-                i = j;
-            } else {
-                // No explicit row track size — use auto.
-                row_tracks.push(String::from("auto"));
-            }
-        } else {
-            // Non-quoted token outside an area row — skip (e.g. line names [...]).
-            while i < bytes.len() && !matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r') {
-                i += 1;
-            }
-        }
+        _ => decls = expand_grid_template_shorthand(s),
     }
+    decls.push(grid_declaration(Property::GridAutoFlow, &alloc::format!("{flow}{dense}")));
+    decls.push(grid_declaration(Property::GridAutoRows, &auto_rows));
+    decls.push(grid_declaration(Property::GridAutoColumns, &auto_columns));
+    decls
+}
 
-    (area_rows, row_tracks)
+/// `[ <line-names>? <string> <track-size>? <line-names>? ]+` as the quoted
+/// rows and the matching track list.
+fn parse_interleaved_areas_rows(s: &str) -> (Vec<String>, Vec<String>) {
+    let mut areas = Vec::new();
+    let mut tracks = Vec::new();
+    let mut pending = false;
+    let mut rest = s.trim();
+    while let Some(first) = rest.chars().next() {
+        let mut depth = 0;
+        let end = rest.char_indices().skip(1).find_map(|(at, c)| match first {
+            '"' | '\'' => (c == first).then_some(at + 1),
+            '[' => (c == ']').then_some(at + 1),
+            _ => {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                (depth == 0 && (c.is_ascii_whitespace() || matches!(c, '[' | '"' | '\''))).then_some(at)
+            }
+        }).unwrap_or(rest.len());
+        let token = &rest[..end];
+        if matches!(first, '"' | '\'' | '[') {
+            if pending {
+                tracks.push(String::from("auto"));
+            }
+            pending = first != '[';
+            if pending { areas.push(String::from(token)) } else { tracks.push(String::from(token)) }
+        } else {
+            tracks.push(String::from(token));
+            pending = false;
+        }
+        rest = rest[end..].trim_start();
+    }
+    if pending {
+        tracks.push(String::from("auto"));
+    }
+    (areas, tracks)
 }
 
 /// Find the '/' in a grid-template value that separates rows from columns.
@@ -200,92 +177,51 @@ fn expand_font_shorthand(value_str: &str) -> Vec<Declaration> {
         }
         return decls;
     }
-    let parts: Vec<&str> = value_str.split_whitespace().collect();
-    if parts.is_empty() {
-        return decls;
-    }
-
-    let style_weight_keywords = [
-        "normal",
-        "italic",
-        "oblique", // font-style
-        "bold",
-        "bolder",
-        "lighter",    // font-weight
-        "small-caps", // font-variant
-        "100",
-        "200",
-        "300",
-        "400",
-        "500",
-        "600",
-        "700",
-        "800",
-        "900",
-    ];
-
-    let mut font_size_idx = None;
-    for (i, part) in parts.iter().enumerate() {
+    // `14px / 1.5 "A B", serif`: the size ends the leading keywords, a slash
+    // may stand alone, and the rest is the family list.
+    let mut longhand = |property: Property, text: &str| {
+        let value = parse_property_value_ast(&property, text);
+        decls.push(Declaration { property, value, important: false });
+    };
+    let (mut style, mut weight, mut variant) = ("normal", "normal", "normal");
+    let mut parts = split_top_level_whitespace(value).into_iter().peekable();
+    let size = loop {
+        let Some(part) = parts.next() else { return Vec::new() };
         let lower = part.to_ascii_lowercase();
-        // font-style / font-weight / font-variant keywords → skip
-        if style_weight_keywords.contains(&lower.as_str()) {
-            // Emit font-weight if bold
-            if lower == "bold" || lower == "bolder" {
-                decls.push(Declaration {
-                    property: Property::FontWeight,
-                    value: CssValue::Keyword(String::from("bold")),
-                    important: false,
-                });
-            } else if lower == "italic" || lower == "oblique" {
-                decls.push(Declaration {
-                    property: Property::FontStyle,
-                    value: CssValue::Keyword(lower),
-                    important: false,
-                });
-            }
-            continue;
+        match lower.as_str() {
+            "italic" | "oblique" => style = part,
+            "bold" | "bolder" | "lighter" => weight = part,
+            "small-caps" => variant = part,
+            "normal" | "condensed" | "expanded" | "semi-condensed" | "semi-expanded" | "extra-condensed"
+            | "extra-expanded" | "ultra-condensed" | "ultra-expanded" => {}
+            _ if lower.parse::<f32>().is_ok_and(|number| number >= 1.0) => weight = part,
+            _ if lower.ends_with("deg") => {}
+            _ => break part,
         }
-        // This must be the font-size (possibly with /line-height)
-        font_size_idx = Some(i);
-        break;
-    }
-
-    if let Some(si) = font_size_idx {
-        let size_part = parts[si];
-        // Handle size/line-height (e.g. "14px/1.5")
-        let (size_str, lh_str) = if let Some(slash) = size_part.find('/') {
-            (&size_part[..slash], Some(&size_part[slash + 1..]))
-        } else {
-            (size_part, None)
-        };
-
-        let size_val = parse_property_value_ast(&Property::FontSize, size_str);
-        decls.push(Declaration {
-            property: Property::FontSize,
-            value: size_val,
-            important: false,
-        });
-
-        if let Some(lh) = lh_str {
-            let lh_val = parse_property_value_ast(&Property::LineHeight, lh);
-            decls.push(Declaration {
-                property: Property::LineHeight,
-                value: lh_val,
-                important: false,
-            });
-        }
-
-        // Everything after the font-size is the font-family
-        if si + 1 < parts.len() {
-            let family = parts[si + 1..].join(" ");
-            decls.push(Declaration {
-                property: Property::FontFamily,
-                value: CssValue::Keyword(family),
-                important: false,
-            });
+    };
+    let slash = find_grid_template_slash(size);
+    let (size, mut line_height) = match slash {
+        Some(at) => (&size[..at], &size[at + 1..]),
+        None => (size, "normal"),
+    };
+    if slash.is_none() {
+        if let Some(next) = parts.next_if(|part| part.starts_with('/')) {
+            line_height = &next[1..];
         }
     }
-
+    if line_height.is_empty() {
+        line_height = parts.next().unwrap_or("normal");
+    }
+    let family = parts.collect::<Vec<_>>().join(" ");
+    if family.is_empty() {
+        return Vec::new();
+    }
+    longhand(Property::FontStyle, style);
+    longhand(Property::FontVariant, variant);
+    longhand(Property::FontWeight, weight);
+    longhand(Property::FontSize, size);
+    longhand(Property::LineHeight, line_height);
+    decls.push(Declaration { property: Property::FontFamily, value: CssValue::Keyword(family), important: false });
     decls
 }
 

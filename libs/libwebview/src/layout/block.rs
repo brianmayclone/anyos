@@ -12,7 +12,7 @@ use crate::style::{
 use crate::ImageCache;
 
 use super::flex::layout_flex;
-use super::grid::layout_grid;
+use super::grid::{layout_grid, GridSpace};
 use super::{
     apply_transform_translation, edges_from, font_size_px, image_dimensions, is_bold, is_italic,
     layout_children_ex_with_budget, link_href, list_marker_for,
@@ -340,7 +340,7 @@ fn build_block_fresh(
     bx.text_decoration = style.text_decoration;
     // Resolve web font ID from font-family.
     if let Some(ref family) = style.font_family {
-        if let Some(wf_id) = crate::lookup_web_font_variant(family, bx.bold, bx.italic) {
+        if let Some(wf_id) = crate::lookup_web_font_variant(family, style.font_weight.0, bx.italic) {
             bx.custom_font_id = wf_id;
         }
     }
@@ -1340,10 +1340,15 @@ fn build_block_fresh(
         }
         fh
     } else if matches!(style.display, Display::Grid | Display::InlineGrid) {
-        layout_grid(
-            dom, styles, pseudo, children, inner_w, &mut bx, images, viewport_w, None, None, None,
-            None,
-        )
+        let min_height = style.min_height_calc.and_then(resolve_height_calc).unwrap_or(style.min_height);
+        let min_height = if is_border_box { min_height - vertical_non_content } else { min_height };
+        let space = GridSpace {
+            width: inner_w,
+            height: definite_parent_content_h,
+            min_height: min_height.max(0),
+            ..GridSpace::default()
+        };
+        layout_grid(dom, styles, pseudo, children, space, &mut bx, images, viewport_w)
     } else {
         // Block containers: block-level pseudo-elements go into flow via layout_children_ex.
         // This ensures ::before and ::after are properly placed within the normal flow,
@@ -1546,7 +1551,7 @@ fn build_block_fresh(
     bx
 }
 
-fn append_out_of_flow_children(
+pub(super) fn append_out_of_flow_children(
     dom: &Dom,
     styles: &[ComputedStyle],
     pseudo: &PseudoStyles,
@@ -1822,7 +1827,7 @@ pub(super) fn build_pseudo_element_box(
     }
 
     let fs = if ps.font_size > 0 { ps.font_size } else { 16 };
-    let bold = matches!(ps.font_weight, FontWeight::Bold);
+    let bold = ps.font_weight.is_bold();
     let italic = matches!(ps.font_style, FontStyleVal::Italic);
 
     if is_block {
@@ -1941,7 +1946,7 @@ pub(super) fn build_pseudo_element_box(
             tb.custom_font_id = ps
                 .font_family
                 .as_ref()
-                .and_then(|family| crate::lookup_web_font_variant(family, bold, italic))
+                .and_then(|family| crate::lookup_web_font_variant(family, ps.font_weight.0, italic))
                 .unwrap_or(0);
             tb.bg_color = 0;
             tb.text_decoration = ps.text_decoration;
@@ -1995,7 +2000,7 @@ pub(super) fn build_pseudo_element_box(
         tb.custom_font_id = ps
             .font_family
             .as_ref()
-            .and_then(|family| crate::lookup_web_font_variant(family, bold, italic))
+            .and_then(|family| crate::lookup_web_font_variant(family, ps.font_weight.0, italic))
             .unwrap_or(0);
         tb.bg_color = ps.background_color;
         tb.text_decoration = ps.text_decoration;

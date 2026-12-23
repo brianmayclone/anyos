@@ -440,6 +440,7 @@ pub enum Property {
     GridAutoColumns,
     GridAutoRows,
     GridAutoFlow,
+    Grid,
     JustifyItems,
     GridColumn,
     GridColumnStart,

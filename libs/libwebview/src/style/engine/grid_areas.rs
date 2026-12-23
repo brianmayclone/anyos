@@ -477,7 +477,7 @@ mod layout_regression_tests {
             assert_eq!(input.font_size, 16);
             assert_eq!(input.line_height, 24);
             assert_eq!(input.font_family.as_deref(), Some("Arial"));
-            assert!(input.font_weight == FontWeight::Bold);
+            assert!(input.font_weight == FontWeight::BOLD);
             assert!(input.font_style == FontStyleVal::Italic);
             assert!(input.font_variant == FontVariantVal::SmallCaps);
         }

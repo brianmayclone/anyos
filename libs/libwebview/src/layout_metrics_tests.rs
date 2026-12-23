@@ -2537,3 +2537,89 @@ fn computed_control_visibility_matches_carousel_hover_across_worker_handoff() {
     assert_eq!(page.js_console().join(" "),
         "absolute 0 none visible absolute 1 auto visible static 0.5 auto hidden");
 }
+
+fn grid_view(container: &str, items: &str) -> WebView {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(&format!(
+        "<style>body{{margin:0}}section{{display:grid;width:400px;{container}}}div{{height:20px}}</style>\
+         <body><section id=\"grid\">{items}</section></body>"
+    ));
+    view
+}
+
+#[test]
+fn grid_lines_are_found_by_name_and_from_the_end() {
+    let view = grid_view(
+        "grid-template-columns:[full-start] 20px [main-start] minmax(0,300px) [main-end] 20px [full-end]",
+        r#"<div id="full" style="grid-column:full"></div><div id="main" style="grid-column:main"></div>
+        <div id="all" style="grid-column:1/-1"></div><div id="last" style="grid-column:-2"></div>
+        <div id="span" style="grid-column:main-start/span 2"></div>"#,
+    );
+    assert_eq!(rect(&view, "full"), (0, 0, 340, 20));
+    assert_eq!(rect(&view, "main"), (20, 20, 300, 20));
+    assert_eq!(rect(&view, "all"), (0, 40, 340, 20));
+    assert_eq!(rect(&view, "last"), (320, 60, 20, 20));
+    assert_eq!(rect(&view, "span"), (20, 80, 320, 20));
+}
+
+#[test]
+fn grid_repeats_mix_with_other_tracks() {
+    let items = r#"<div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div>"#;
+    let view = grid_view("grid-template-columns:40px repeat(2,1fr 2fr)", items);
+    assert_eq!(rect(&view, "b"), (40, 0, 60, 20));
+    assert_eq!(rect(&view, "c"), (100, 0, 120, 20));
+    let view = grid_view("grid-template-columns:repeat(auto-fill,minmax(90px,1fr))", items);
+    assert_eq!(rect(&view, "d"), (300, 0, 100, 20));
+    let view = grid_view("grid-template-columns:repeat(auto-fit,minmax(60px,1fr))", items);
+    assert_eq!(rect(&view, "d"), (300, 0, 100, 20));
+}
+
+#[test]
+fn grid_shorthand_sets_areas_and_flow() {
+    let view = grid_view(
+        "grid:'h h' 30px 'n c' auto / 100px 1fr",
+        r#"<div id="c" style="grid-area:c"></div><div id="n" style="grid-area:n"></div><div id="h" style="grid-area:h"></div>"#,
+    );
+    assert_eq!(rect(&view, "h"), (0, 0, 400, 20));
+    assert_eq!(rect(&view, "n"), (0, 30, 100, 20));
+    assert_eq!(rect(&view, "c"), (100, 30, 300, 20));
+    let view = grid_view("grid:20px 20px / auto-flow 50px", r#"<div></div><div></div><div id="c"></div>"#);
+    assert_eq!(rect(&view, "c"), (50, 0, 50, 20));
+}
+
+#[test]
+fn grid_items_follow_order_density_and_margins() {
+    let view = grid_view(
+        "grid-template-columns:repeat(3,100px);grid-auto-flow:dense",
+        r#"<div id="wide" style="grid-column:span 2"></div><div id="wider" style="grid-column:span 3"></div>
+        <div id="gap"></div><div id="first" style="order:-1;margin:5px;position:relative;left:7px"></div>"#,
+    );
+    assert_eq!(rect(&view, "first"), (12, 5, 90, 20));
+    assert_eq!(rect(&view, "wide"), (100, 0, 200, 20));
+    assert_eq!(rect(&view, "wider"), (0, 30, 300, 20));
+    assert_eq!(rect(&view, "gap"), (0, 50, 100, 20));
+}
+
+#[test]
+fn grid_rows_share_a_definite_height() {
+    let view = grid_view(
+        "height:120px;grid-template-rows:1fr 2fr;grid-template-columns:1fr 1fr",
+        r#"<div id="a" style="height:auto"></div><div id="b" style="align-self:end"></div>
+        <div id="c" style="height:50%"></div><div id="d" style="justify-self:center;width:40px"></div>"#,
+    );
+    assert_eq!(rect(&view, "a"), (0, 0, 200, 40));
+    assert_eq!(rect(&view, "b"), (200, 20, 200, 20));
+    assert_eq!(rect(&view, "c"), (0, 40, 200, 40));
+    assert_eq!(rect(&view, "d"), (280, 40, 40, 20));
+}
+
+#[test]
+fn intrinsic_grids_are_as_wide_as_their_tracks() {
+    let mut view = WebView::new_headless(640, 480);
+    view.set_html_no_js(
+        r#"<style>body{margin:0}section{display:inline-grid;grid-template-columns:auto auto;gap:10px}div{height:20px}</style>
+        <body><section id="grid"><div style="width:30px"></div><div style="width:50px"></div>
+        <div id="span" style="grid-column:span 2;width:110px"></div></section></body>"#,
+    );
+    assert_eq!(rect(&view, "grid").2, 110);
+}

@@ -1,75 +1,189 @@
 // Grid helpers
 // ---------------------------------------------------------------------------
 
-/// Decode a `CssValue` into a list of `GridTrackSize` (for `grid-template-*`).
-///
-/// Single-token values such as `CssValue::Length(100, Unit::Fr)` are wrapped in
-/// a one-element Vec; multi-token values arrive as `CssValue::Keyword`.
-fn decode_track_list(val: &CssValue) -> Vec<GridTrackSize> {
+/// Font sizes for the relative lengths in a track list.
+#[derive(Clone, Copy)]
+struct TrackUnits {
+    font_size: i32,
+    root_font_size: i32,
+}
+
+/// `grid-template-columns` and `-rows`; an outer None marks an invalid value.
+fn decode_track_list(val: &CssValue, units: TrackUnits) -> Option<Option<Arc<TrackList>>> {
+    let list = match val {
+        CssValue::None => return Some(None),
+        CssValue::Keyword(text) if text.trim().eq_ignore_ascii_case("none") => return Some(None),
+        CssValue::Keyword(text) => parse_track_list(text, units)?,
+        value => TrackList {
+            tracks: vec![single_track(breadth_of(value, units)?)],
+            lines: vec![Vec::new(); 2],
+            ..TrackList::default()
+        },
+    };
+    Some(Some(Arc::new(list)))
+}
+
+/// `grid-auto-columns` and `-rows`
+fn decode_auto_tracks(val: &CssValue, units: TrackUnits) -> Option<Vec<TrackSize>> {
     match val {
-        CssValue::Keyword(kw) => parse_track_list(kw),
-        CssValue::Auto => vec![GridTrackSize::Auto],
-        CssValue::Length(v, Unit::Fr) => vec![GridTrackSize::Fr(*v)],
-        CssValue::Length(v, Unit::Px) => vec![GridTrackSize::Px(v / 100)],
-        CssValue::Length(v, Unit::Percent) | CssValue::Percentage(v) => {
-            vec![GridTrackSize::Percent(*v)]
-        }
-        _ => Vec::new(),
+        CssValue::Keyword(text) => split_track_tokens(text).into_iter().map(|token| parse_track(token, units)).collect(),
+        value => Some(vec![single_track(breadth_of(value, units)?)]),
     }
 }
 
-/// Decode a `CssValue` into a single `GridTrackSize` (for `grid-auto-*`).
-fn decode_single_track(val: &CssValue) -> GridTrackSize {
-    match val {
-        CssValue::Keyword(kw) => parse_single_track(kw),
-        CssValue::Auto => GridTrackSize::Auto,
-        CssValue::Length(v, Unit::Fr) => GridTrackSize::Fr(*v),
-        CssValue::Length(v, Unit::Px) => GridTrackSize::Px(v / 100),
-        CssValue::Length(v, Unit::Percent) | CssValue::Percentage(v) => GridTrackSize::Percent(*v),
-        _ => GridTrackSize::Auto,
-    }
+fn single_track(breadth: TrackBreadth) -> TrackSize {
+    // `1fr` stands for `minmax(auto, 1fr)`.
+    let min = if matches!(breadth, TrackBreadth::Fr(_)) { TrackBreadth::Auto } else { breadth };
+    TrackSize { min, max: breadth, fit: None }
 }
 
-/// Parse a CSS track-list string such as `"100px 1fr auto"` or
-/// `"repeat(3, 1fr)"` into a `Vec<GridTrackSize>`.
-fn parse_track_list(s: &str) -> Vec<GridTrackSize> {
-    let mut tracks = Vec::new();
-    let s = s.trim();
-
-    // Handle repeat(count, size) — supports numeric counts and auto-fill/auto-fit.
-    if s.starts_with("repeat(") {
-        let inner = s.trim_start_matches("repeat(").trim_end_matches(')');
-        let mut parts = inner.splitn(2, ',');
-        let count_str = parts.next().unwrap_or("1").trim();
-        let size_str = parts.next().unwrap_or("auto").trim();
-
-        // Handle auto-fill / auto-fit keywords.
-        if count_str == "auto-fill" || count_str == "auto-fit" {
-            let min_px = parse_minmax_min(size_str);
-            let track = if count_str == "auto-fill" {
-                GridTrackSize::AutoFill { min_px }
-            } else {
-                GridTrackSize::AutoFit { min_px }
-            };
-            tracks.push(track);
-            return tracks;
+fn breadth_of(value: &CssValue, units: TrackUnits) -> Option<TrackBreadth> {
+    Some(match value {
+        CssValue::Auto => TrackBreadth::Auto,
+        CssValue::Length(v, Unit::Fr) => TrackBreadth::Fr((*v).max(0)),
+        CssValue::Length(pct, Unit::Percent) | CssValue::Percentage(pct) => TrackBreadth::Length { px: 0, pct: *pct },
+        CssValue::Calc(px, pct) => TrackBreadth::Length { px: *px, pct: *pct },
+        CssValue::Number(0) => TrackBreadth::Length { px: 0, pct: 0 },
+        CssValue::Length(..) => {
+            TrackBreadth::Length { px: resolve_fine_length(value, units.font_size, units.root_font_size)?, pct: 0 }
         }
-
-        // Numeric repeat count.
-        let count: usize = count_str.parse().unwrap_or(1).max(1);
-        let track = parse_single_track(size_str);
-        for _ in 0..count {
-            tracks.push(track.clone());
+        CssValue::ViewportMath(text) => {
+            let viewport = super::lengths::viewport();
+            let (font_size, root_font_size) = (units.font_size, units.root_font_size);
+            match crate::css::resolve_math(text, crate::css::MathBasis { viewport, font_size, root_font_size }) {
+                CssValue::ViewportMath(_) => return None,
+                value => return breadth_of(&value, units),
+            }
         }
-        return tracks;
-    }
+        _ => return None,
+    })
+}
 
-    // Space-separated list of track sizes (respecting parentheses).
-    let tokens = split_whitespace_respecting_parens(s);
-    for token in &tokens {
-        tracks.push(parse_single_track(token));
+fn parse_breadth(token: &str, units: TrackUnits) -> Option<TrackBreadth> {
+    let token = token.trim();
+    match token.to_ascii_lowercase().as_str() {
+        "auto" => return Some(TrackBreadth::Auto),
+        "min-content" | "-webkit-min-content" => return Some(TrackBreadth::MinContent),
+        "max-content" | "-webkit-max-content" => return Some(TrackBreadth::MaxContent),
+        lower => {
+            if let Some(factor) = lower.strip_suffix("fr").and_then(|number| number.trim().parse::<f32>().ok()) {
+                return (factor >= 0.0).then_some(TrackBreadth::Fr((factor * 100.0).min(1e7) as i32));
+            }
+        }
     }
-    tracks
+    breadth_of(&crate::css::parse_value(&Property::Width, token), units)
+}
+
+/// The arguments of a CSS function, or None if it is another one.
+fn function_arguments<'a>(token: &'a str, name: &str) -> Option<&'a str> {
+    let open = token.find('(')?;
+    token[..open].eq_ignore_ascii_case(name).then(|| token[open + 1..].strip_suffix(')'))?
+}
+
+fn split_top_comma(text: &str) -> Option<(&str, &str)> {
+    let mut depth = 0;
+    let at = text.char_indices().find(|&(_, c)| {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            _ => {}
+        }
+        c == ',' && depth == 0
+    })?.0;
+    Some((&text[..at], &text[at + 1..]))
+}
+
+fn parse_track(token: &str, units: TrackUnits) -> Option<TrackSize> {
+    if let Some(arguments) = function_arguments(token, "minmax") {
+        let (min, max) = split_top_comma(arguments)?;
+        let min = parse_breadth(min, units)?;
+        return (!matches!(min, TrackBreadth::Fr(_))).then_some(TrackSize { min, max: parse_breadth(max, units)?, fit: None });
+    }
+    if let Some(argument) = function_arguments(token, "fit-content") {
+        let fit = parse_breadth(argument, units).filter(|fit| matches!(fit, TrackBreadth::Length { .. }))?;
+        return Some(TrackSize { min: TrackBreadth::Auto, max: TrackBreadth::MaxContent, fit: Some(fit) });
+    }
+    parse_breadth(token, units).map(single_track)
+}
+
+/// Words, functions and `[line names]` of a track list.
+fn split_track_tokens(text: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut depth = 0;
+    let mut start = None;
+    for (at, c) in text.char_indices() {
+        if depth == 0 && (c.is_ascii_whitespace() || c == '[') {
+            if let Some(start) = start.take() {
+                tokens.push(&text[start..at]);
+            }
+        }
+        if !c.is_ascii_whitespace() && start.is_none() {
+            start = Some(at);
+        }
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => {
+                depth -= 1;
+                if depth == 0 && c == ']' {
+                    if let Some(start) = start.take() {
+                        tokens.push(&text[start..=at]);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(start) = start {
+        tokens.push(&text[start..]);
+    }
+    tokens
+}
+
+fn parse_track_list(text: &str, units: TrackUnits) -> Option<TrackList> {
+    let mut list = TrackList { lines: vec![Vec::new()], ..TrackList::default() };
+    for token in split_track_tokens(text) {
+        if let Some(names) = token.strip_prefix('[') {
+            let names = names.trim_end_matches(']').split_ascii_whitespace().map(String::from);
+            if list.subgrid && list.lines.len() == 1 && list.lines[0].is_empty() {
+                list.lines.clear();
+            }
+            if list.subgrid {
+                list.lines.push(names.collect());
+            } else if let Some(last) = list.lines.last_mut() {
+                last.extend(names);
+            }
+        } else if token.eq_ignore_ascii_case("subgrid") {
+            list.subgrid = true;
+        } else if let Some(arguments) = function_arguments(token, "repeat") {
+            let (count, tracks) = split_top_comma(arguments)?;
+            let inner = parse_track_list(tracks, units)?;
+            let count = count.trim();
+            let fit = count.eq_ignore_ascii_case("auto-fit");
+            if fit || count.eq_ignore_ascii_case("auto-fill") {
+                if list.subgrid {
+                    continue;
+                }
+                if list.repeat.is_some() || inner.repeat.is_some() || inner.tracks.is_empty() {
+                    return None;
+                }
+                let before = list.lines.last_mut().map(core::mem::take).unwrap_or_default();
+                list.repeat = Some(AutoRepeat { at: list.tracks.len(), before, tracks: inner.tracks, lines: inner.lines, fit });
+                continue;
+            }
+            let count: usize = count.parse().ok().filter(|&count| count > 0)?;
+            for _ in 0..count.min(10_000 / inner.tracks.len().max(1)) {
+                list.tracks.extend_from_slice(&inner.tracks);
+                if let (Some(last), Some(first)) = (list.lines.last_mut(), inner.lines.first()) {
+                    last.extend_from_slice(first);
+                }
+                list.lines.extend_from_slice(&inner.lines[1..]);
+            }
+        } else {
+            list.tracks.push(parse_track(token, units)?);
+            list.lines.push(Vec::new());
+        }
+    }
+    (list.subgrid || !list.tracks.is_empty() || list.repeat.is_some() || !list.lines[0].is_empty()).then_some(list)
 }
 
 /// Split a string on whitespace, but keep parenthesized groups together.
@@ -176,172 +290,40 @@ fn apply_padding_side(
     }
 }
 
-/// Extract the minimum pixel value from `minmax(300px, 1fr)` or similar.
-/// Falls back to 0 if the syntax is not recognized.
-fn parse_minmax_min(s: &str) -> i32 {
-    let s = s.trim();
-    if s.starts_with("minmax(") {
-        let inner = s.trim_start_matches("minmax(").trim_end_matches(')');
-        if let Some((min_str, _max_str)) = inner.split_once(',') {
-            let min_str = min_str.trim();
-            if let Some(px_val) = min_str.strip_suffix("px") {
-                return px_val.trim().parse::<f32>().unwrap_or(0.0) as i32;
-            }
-            if let Some(pct_val) = min_str.strip_suffix('%') {
-                // Store percentage as negative to distinguish from px.
-                return -(pct_val.trim().parse::<f32>().unwrap_or(0.0) as i32);
-            }
-        }
-    }
-    // Not minmax(), try as a plain track size.
-    match parse_single_track(s) {
-        GridTrackSize::Px(px) => px,
-        _ => 0,
-    }
-}
-
-/// Parse a single track size token (`"100px"`, `"1fr"`, `"50%"`, `"auto"`,
-/// `"minmax(200px, 1fr)"`).
-pub(crate) fn parse_single_track(token: &str) -> GridTrackSize {
-    let token = token.trim();
-    if token.eq_ignore_ascii_case("subgrid") {
-        return GridTrackSize::Subgrid;
-    }
-    if token == "auto" || token.is_empty() {
-        return GridTrackSize::Auto;
-    }
-    // Handle minmax(min, max).
-    if token.starts_with("minmax(") {
-        let inner = token.trim_start_matches("minmax(").trim_end_matches(')');
-        if let Some((min_str, max_str)) = inner.split_once(',') {
-            let min_str = min_str.trim();
-            let max_str = max_str.trim();
-            // Parse min component → pixel value (0 for min-content/auto).
-            let min_px = if min_str == "0" {
-                0
-            } else if min_str == "min-content" || min_str == "max-content" || min_str == "auto" {
-                0
-            } else if let Some(v) = min_str.strip_suffix("px") {
-                v.parse::<f32>().map(|f| f as i32).unwrap_or(0)
-            } else if let Some(v) = min_str.strip_suffix("rem") {
-                v.parse::<f32>().map(|f| (f * 16.0) as i32).unwrap_or(0)
-            } else {
-                0
-            };
-            // Parse max component.
-            if let Some(fr_v) = max_str.strip_suffix("fr") {
-                let fr = fr_v
-                    .parse::<f32>()
-                    .map(|f| (f * 100.0) as i32)
-                    .unwrap_or(100);
-                return GridTrackSize::Minmax {
-                    min_px,
-                    max_px: fr,
-                    max_is_fr: true,
-                };
-            }
-            // Non-fr max: treat as a track size with a minimum floor.
-            let max_track = parse_single_track(max_str);
-            return match max_track {
-                GridTrackSize::Px(px) => GridTrackSize::Minmax {
-                    min_px,
-                    max_px: px,
-                    max_is_fr: false,
-                },
-                GridTrackSize::Auto | GridTrackSize::MaxContent => GridTrackSize::Minmax {
-                    min_px,
-                    max_px: -1,
-                    max_is_fr: false,
-                },
-                other => other,
-            };
-        }
-        return GridTrackSize::Auto;
-    }
-    if let Some(fr_val) = token.strip_suffix("fr") {
-        if let Ok(v) = fr_val.parse::<f32>() {
-            return GridTrackSize::Fr((v * 100.0) as i32);
-        }
-    }
-    if let Some(pct_val) = token.strip_suffix('%') {
-        if let Ok(v) = pct_val.parse::<f32>() {
-            return GridTrackSize::Percent((v * 100.0) as i32);
-        }
-    }
-    if let Some(px_val) = token.strip_suffix("px") {
-        if let Ok(v) = px_val.parse::<f32>() {
-            return GridTrackSize::Px(v as i32);
-        }
-    }
-    if let Some(rem_val) = token.strip_suffix("rem") {
-        if let Ok(v) = rem_val.parse::<f32>() {
-            // 1rem = 16px (root font-size default).
-            return GridTrackSize::Px((v * 16.0) as i32);
-        }
-    }
-    if let Some(em_val) = token.strip_suffix("em") {
-        if let Ok(v) = em_val.parse::<f32>() {
-            // 1em ≈ 16px (approximation — grid tracks don't have font context).
-            return GridTrackSize::Px((v * 16.0) as i32);
-        }
-    }
-    // Handle fit-content(value): min(max-content, max(min-content, value))
-    // Approximated as Minmax { min_px: 0, max_px: value, max_is_fr: false }.
-    if token.starts_with("fit-content(") && token.ends_with(')') {
-        let inner = &token["fit-content(".len()..token.len() - 1];
-        let max_px = if let Some(v) = inner.trim().strip_suffix("px") {
-            v.parse::<f32>().unwrap_or(0.0) as i32
-        } else if let Some(v) = inner.trim().strip_suffix("rem") {
-            (v.parse::<f32>().unwrap_or(0.0) * 16.0) as i32
-        } else if let Some(v) = inner.trim().strip_suffix("em") {
-            (v.parse::<f32>().unwrap_or(0.0) * 16.0) as i32
-        } else {
-            0
-        };
-        return GridTrackSize::Minmax {
-            min_px: 0,
-            max_px,
-            max_is_fr: false,
-        };
-    }
-    // Handle min-content / max-content keywords.
-    if token == "min-content" {
-        return GridTrackSize::MinContent;
-    }
-    if token == "max-content" {
-        return GridTrackSize::MaxContent;
-    }
-    GridTrackSize::Auto
-}
-
-/// Parse a single `GridLine` from a string token (`"auto"`, `"2"`, `"span 3"`, `"areaName"`).
+/// `auto`, `2`, `-1`, `span 3`, `name`, `name 2` or `span name`
 fn parse_grid_line(s: &str) -> GridLine {
-    let s = s.trim();
-    if s.is_empty() || s == "auto" {
-        return GridLine::Auto;
-    }
-    if let Some(rest) = s.strip_prefix("span ") {
-        if let Ok(n) = rest.trim().parse::<i32>() {
-            return GridLine::Span(n.max(1));
+    let mut span = false;
+    let mut number = None;
+    let mut name = None;
+    for token in s.split_ascii_whitespace() {
+        if token.eq_ignore_ascii_case("span") {
+            span = true;
+        } else if let Ok(n) = token.parse::<i32>() {
+            number = Some(n);
+        } else if !token.eq_ignore_ascii_case("auto") {
+            name = Some(String::from(token));
         }
     }
-    if let Ok(n) = s.parse::<i32>() {
-        return GridLine::Index(n);
+    match (span, name, number) {
+        (true, Some(name), n) => GridLine::SpanNamed(name, n.unwrap_or(1).max(1)),
+        (true, None, n) => GridLine::Span(n.unwrap_or(1).max(1)),
+        (false, Some(name), None) => GridLine::Named(name),
+        (false, Some(name), Some(n)) => GridLine::NamedNth(name, n),
+        (false, None, Some(n)) => GridLine::Index(n),
+        (false, None, None) => GridLine::Auto,
     }
-    // Named grid area — store the name for resolution at layout time.
-    if s.chars()
-        .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
-    {
-        return GridLine::Named(String::from(s));
-    }
-    GridLine::Auto
+}
+
+/// An omitted line repeats a name, and is automatic otherwise.
+fn omitted_grid_line(other: &GridLine) -> GridLine {
+    if matches!(other, GridLine::Named(_)) { other.clone() } else { GridLine::Auto }
 }
 
 /// Parse `"start / end"` shorthand into a pair of `GridLine` values.
 fn parse_grid_line_pair(s: &str) -> (GridLine, GridLine) {
-    let mut it = s.splitn(2, '/');
-    let start = parse_grid_line(it.next().unwrap_or("auto"));
-    let end = parse_grid_line(it.next().unwrap_or("auto"));
+    let mut lines = s.splitn(2, '/').map(parse_grid_line);
+    let start = lines.next().unwrap_or(GridLine::Auto);
+    let end = lines.next().unwrap_or_else(|| omitted_grid_line(&start));
     (start, end)
 }
 

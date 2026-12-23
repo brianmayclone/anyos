@@ -61,6 +61,8 @@ pub fn parse_value(property: &Property, value_str: &str) -> CssValue {
             | Property::GridRowEnd
             | Property::GridArea
             | Property::GridTemplateAreas
+            | Property::GridTemplateColumns
+            | Property::GridTemplateRows
             | Property::FontFamily
             | Property::Content
             | Property::Background

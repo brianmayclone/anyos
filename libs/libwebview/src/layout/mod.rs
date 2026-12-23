@@ -14,6 +14,7 @@ pub mod block;
 pub mod flex;
 pub mod form;
 pub mod grid;
+mod tracks;
 pub mod inline;
 pub mod table;
 
@@ -822,7 +823,7 @@ pub(super) fn font_size_px(style: &ComputedStyle) -> i32 {
 }
 
 pub(super) fn is_bold(style: &ComputedStyle) -> bool {
-    matches!(style.font_weight, FontWeight::Bold)
+    style.font_weight.is_bold()
 }
 
 pub(super) fn is_italic(style: &ComputedStyle) -> bool {
@@ -1335,7 +1336,7 @@ pub(super) fn intrinsic_form_control_width(
     let custom_font_id = style
         .font_family
         .as_ref()
-        .and_then(|family| crate::lookup_web_font_variant(family, is_bold(style), is_italic(style)))
+        .and_then(|family| crate::lookup_web_font_variant(family, style.font_weight.0, is_italic(style)))
         .unwrap_or(0);
     let measured_label_width = |label: &str| {
         let (w, _) = measure_text(
@@ -1583,20 +1584,13 @@ pub fn layout_with_budget(
             (body_definite_h > 0).then_some(body_definite_h),
         )
     } else if matches!(style.display, Display::Grid | Display::InlineGrid) {
-        grid::layout_grid(
-            dom,
-            styles,
-            pseudo,
-            child_ids,
-            content_width,
-            &mut root,
-            images,
-            viewport_width,
-            None,
-            None,
-            None,
-            None,
-        )
+        let space = grid::GridSpace {
+            width: content_width,
+            height: (body_definite_h > 0).then_some(body_definite_h),
+            min_height: style.min_height,
+            ..grid::GridSpace::default()
+        };
+        grid::layout_grid(dom, styles, pseudo, child_ids, space, &mut root, images, viewport_width)
     } else {
         // Pass body's definite content height (or 0 if auto) so children
         // with `height: %` and `position: absolute; top:0; bottom:0` resolve correctly.
@@ -3457,11 +3451,10 @@ fn measure_min_content(
         return 0;
     }
 
-    // Explicit width → that IS the min-content width.
-    if let Some(w) = st.width {
-        if w > 0 {
-            return w;
-        }
+    // An explicit width is the min-content width.
+    if let Some(w) = st.width.filter(|&w| w > 0) {
+        let edges = st.padding_left + st.padding_right + st.border_left.width + st.border_right.width;
+        return if st.box_sizing == BoxSizing::BorderBox { w.max(edges) } else { w.saturating_add(edges) };
     }
     if st.width_min_content || st.width_max_content {
         return 0;
@@ -3486,16 +3479,17 @@ fn measure_min_content(
         }
         // Find the longest word (non-breaking run).
         let fs = st.font_size.max(1);
-        let bold = matches!(st.font_weight, crate::style::FontWeight::Bold);
+        let bold = st.font_weight.is_bold();
         let italic = matches!(st.font_style, crate::style::FontStyleVal::Italic);
         let mut max_w = 0i32;
         let custom_font_id = st
             .font_family
             .as_ref()
-            .and_then(|family| crate::lookup_web_font_variant(family, bold, italic))
+            .and_then(|family| crate::lookup_web_font_variant(family, st.font_weight.0, italic))
             .unwrap_or(0);
-        for word in text.split_whitespace() {
+        for word in text.split_ascii_whitespace() {
             let (w, _) = measure_text(word, fs, custom_font_id, bold, italic);
+            let w = w + st.letter_spacing * word.chars().count() as i32 / 100;
             if w > max_w {
                 max_w = w;
             }
@@ -3506,6 +3500,10 @@ fn measure_min_content(
     // Image.
     if dom.tag(node_id) == Some(crate::dom::Tag::Img) || dom.has_tag_name(node_id, "a-img") {
         return flex::measure_max_content(dom, styles, pseudo, node_id, images, viewport_w);
+    }
+
+    if matches!(st.display, Display::Grid | Display::InlineGrid) {
+        return grid::intrinsic_width(dom, styles, pseudo, node_id, images, viewport_w, true).saturating_add(pad_border);
     }
 
     // A single flex line has to accommodate its in-flow items together.
@@ -3652,12 +3650,12 @@ fn measure_abs_auto_width(
             if measured.trim().is_empty() {
                 return pad_border.max(1);
             }
-            let bold = matches!(style.font_weight, crate::style::FontWeight::Bold);
+            let bold = style.font_weight.is_bold();
             let italic = matches!(style.font_style, crate::style::FontStyleVal::Italic);
             let font_id = style
                 .font_family
                 .as_ref()
-                .and_then(|family| crate::lookup_web_font_variant(family, bold, italic))
+                .and_then(|family| crate::lookup_web_font_variant(family, style.font_weight.0, italic))
                 .unwrap_or(0);
             let tw = measure_collapsed_text_width(
                 measured,

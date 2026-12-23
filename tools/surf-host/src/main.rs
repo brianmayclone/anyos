@@ -428,6 +428,15 @@ fn register_system_fonts(wv: &mut libwebview::WebView) {
                 for &name in names {
                     wv.register_system_font(name, font_id);
                 }
+                for (style, weight, italic) in [("Bold", 700, false), ("Italic", 400, true), ("BoldItalic", 700, true)] {
+                    let face = path.replace("-Regular", &format!("-{style}"));
+                    let data = (face != path).then(|| std::fs::read(face).ok()).flatten();
+                    if let Some(font_id) = data.and_then(|data| libfont_client::load_data(&data)) {
+                        for &name in names {
+                            wv.register_system_font_with_style(name, weight, italic, font_id);
+                        }
+                    }
+                }
                 return true;
             }
         }
@@ -4059,8 +4068,8 @@ fn debug_dump_interesting_styles(wv: &libwebview::WebView, dom: &libwebview::dom
             style.padding_right,
             style.padding_bottom,
             style.padding_left,
-            style.grid_template_rows.len(),
-            style.grid_template_columns.len(),
+            style.grid_template_rows.as_ref().map_or(0, |list| list.tracks.len()),
+            style.grid_template_columns.as_ref().map_or(0, |list| list.tracks.len()),
             style.border_width,
             style.border_width,
             style.border_width,

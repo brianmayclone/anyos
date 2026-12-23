@@ -15,6 +15,8 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 const SYSTEM_FONT_REGULAR: u32 = 0;
+const SYSTEM_FONT_BOLD: u32 = 1;
+const SYSTEM_FONT_ITALIC: u32 = 3;
 const SYSTEM_FONT_MONO: u32 = 4;
 const LOCAL_RESOURCE_LOAD_DEPTH_LIMIT: usize = 8;
 
@@ -53,6 +55,8 @@ fn register_builtin_web_fonts(wv: &mut libwebview::WebView) {
         "charter",
     ] {
         wv.register_system_font(family, SYSTEM_FONT_REGULAR);
+        wv.register_system_font_with_style(family, 700, false, SYSTEM_FONT_BOLD);
+        wv.register_system_font_with_style(family, 400, true, SYSTEM_FONT_ITALIC);
     }
 
     for family in [

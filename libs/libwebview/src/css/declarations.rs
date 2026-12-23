@@ -322,6 +322,7 @@ pub fn parse_property(name: &str) -> Option<Property> {
         "grid-template-rows" => Some(Property::GridTemplateRows),
         "grid-template-areas" => Some(Property::GridTemplateAreas),
         "grid-template" => Some(Property::GridTemplate),
+        "grid" => Some(Property::Grid),
         "grid-auto-columns" => Some(Property::GridAutoColumns),
         "grid-auto-rows" => Some(Property::GridAutoRows),
         "grid-auto-flow" => Some(Property::GridAutoFlow),

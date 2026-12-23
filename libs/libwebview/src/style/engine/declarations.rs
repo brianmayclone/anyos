@@ -221,20 +221,18 @@ pub fn apply_declaration(
             }
         }
         Property::FontWeight => {
-            if let CssValue::Keyword(ref kw) = decl.value {
-                style.font_weight = match kw.as_str() {
-                    "bold" | "bolder" => FontWeight::Bold,
-                    "normal" | "lighter" => FontWeight::Normal,
+            let parent = parent_style.map_or(FontWeight::NORMAL, |parent| parent.font_weight);
+            style.font_weight = match &decl.value {
+                CssValue::Keyword(word) => match word.as_str() {
+                    "bold" => FontWeight::BOLD,
+                    "normal" => FontWeight::NORMAL,
+                    "bolder" => parent.relative(true),
+                    "lighter" => parent.relative(false),
                     _ => style.font_weight,
-                };
-            }
-            if let CssValue::Number(v) = decl.value {
-                style.font_weight = if v / 100 >= 700 {
-                    FontWeight::Bold
-                } else {
-                    FontWeight::Normal
-                };
-            }
+                },
+                CssValue::Number(v) => FontWeight((v / 100).clamp(1, 1000) as u16),
+                _ => style.font_weight,
+            };
         }
         Property::FontStyle => {
             if let CssValue::Keyword(ref kw) = decl.value {
@@ -2253,10 +2251,14 @@ pub fn apply_declaration(
         }
         // Grid container properties
         Property::GridTemplateColumns => {
-            style.grid_template_columns = decode_track_list(&decl.value);
+            if let Some(list) = decode_track_list(&decl.value, TrackUnits { font_size: style.font_size, root_font_size: root_fs }) {
+                style.grid_template_columns = list;
+            }
         }
         Property::GridTemplateRows => {
-            style.grid_template_rows = decode_track_list(&decl.value);
+            if let Some(list) = decode_track_list(&decl.value, TrackUnits { font_size: style.font_size, root_font_size: root_fs }) {
+                style.grid_template_rows = list;
+            }
         }
         Property::GridTemplateAreas => {
             if let CssValue::Keyword(ref kw) = decl.value {
@@ -2264,16 +2266,21 @@ pub fn apply_declaration(
             }
         }
         // GridTemplate shorthand is expanded before reaching here.
-        Property::GridTemplate => {}
+        Property::GridTemplate | Property::Grid => {}
         Property::GridAutoColumns => {
-            style.grid_auto_columns = decode_single_track(&decl.value);
+            if let Some(tracks) = decode_auto_tracks(&decl.value, TrackUnits { font_size: style.font_size, root_font_size: root_fs }) {
+                style.grid_auto_columns = tracks;
+            }
         }
         Property::GridAutoRows => {
-            style.grid_auto_rows = decode_single_track(&decl.value);
+            if let Some(tracks) = decode_auto_tracks(&decl.value, TrackUnits { font_size: style.font_size, root_font_size: root_fs }) {
+                style.grid_auto_rows = tracks;
+            }
         }
         Property::GridAutoFlow => {
             if let CssValue::Keyword(ref kw) = decl.value {
                 style.grid_auto_flow_column = kw.contains("column");
+                style.grid_auto_flow_dense = kw.contains("dense");
             }
         }
         Property::JustifyItems => {
@@ -2333,36 +2340,17 @@ pub fn apply_declaration(
             }
         }
         Property::GridArea => {
-            // CSS Grid §8.2: `grid-area: row-start / col-start / row-end / col-end`
-            // If fewer than 4 values:
-            //   1 value:  all four set to that value
-            //   2 values: row-end = row-start, col-end = col-start
-            //   3 values: col-end = col-start
-            if let CssValue::Keyword(ref kw) = decl.value {
-                let parts: Vec<&str> = kw.splitn(4, '/').collect();
-                let trimmed: Vec<&str> = parts.iter().map(|s| s.trim()).collect();
-                let n = trimmed.len();
-                let row_s = parse_grid_line(trimmed[0]);
-                let col_s = if n >= 2 {
-                    parse_grid_line(trimmed[1])
-                } else {
-                    row_s.clone()
-                };
-                let row_e = if n >= 3 {
-                    parse_grid_line(trimmed[2])
-                } else {
-                    row_s.clone()
-                };
-                let col_e = if n >= 4 {
-                    parse_grid_line(trimmed[3])
-                } else {
-                    col_s.clone()
-                };
-                style.grid_row_start = row_s;
-                style.grid_column_start = col_s;
-                style.grid_row_end = row_e;
-                style.grid_column_end = col_e;
-            }
+            // CSS Grid §8.4: row-start / column-start / row-end / column-end
+            let text = match &decl.value {
+                CssValue::Keyword(text) => text.clone(),
+                value => try_integer(value).map(|n| alloc::format!("{n}")).unwrap_or_default(),
+            };
+            let mut lines = text.splitn(4, '/').map(parse_grid_line);
+            let row_start = lines.next().unwrap_or(GridLine::Auto);
+            let column_start = lines.next().unwrap_or_else(|| omitted_grid_line(&row_start));
+            let row_end = lines.next().unwrap_or_else(|| omitted_grid_line(&row_start));
+            style.grid_column_end = lines.next().unwrap_or_else(|| omitted_grid_line(&column_start));
+            (style.grid_row_start, style.grid_column_start, style.grid_row_end) = (row_start, column_start, row_end);
         }
         // Inline SVG descendants are parsed separately at raster time.
         Property::SvgFill | Property::SvgStroke => {}

@@ -392,14 +392,14 @@ fn synthetic_condensed_font_for_family(_family: &str) -> Option<u32> {
 /// like `"Georgia, 'Times New Roman', serif"`.
 /// Tries each name in order; returns the first registered match.
 pub fn lookup_web_font(family: &str) -> Option<u32> {
-    lookup_web_font_variant(family, false, false)
+    lookup_web_font_variant(family, 400, false)
 }
 
 /// Look up a web font ID by CSS family list and coarse style.  Modern pages
 /// commonly register many @font-face rules for one family (Inter 300..900,
 /// Roboto 400/700, etc.).  Keeping only the first face makes bold text render
 /// with a light cut plus synthetic emboldening, which is visibly wrong.
-pub fn lookup_web_font_variant(family: &str, bold: bool, italic: bool) -> Option<u32> {
+pub fn lookup_web_font_variant(family: &str, weight: u16, italic: bool) -> Option<u32> {
     if font_family_contains_ahem(family) {
         return Some(SYNTHETIC_AHEM_FONT_ID);
     }
@@ -410,7 +410,7 @@ pub fn lookup_web_font_variant(family: &str, bold: bool, italic: bool) -> Option
         if map.page.is_empty() && map.system.is_empty() {
             return synthetic_condensed_font_for_family(family);
         }
-        let target_weight = if bold { 700 } else { 400 };
+        let target_weight = u32::from(weight);
         // Compare in place. Nested inline layout can ask for the same
         // family thousands of times without changing the tables.
         if let Some(id) = map.lookup(family, target_weight, italic) {
@@ -449,12 +449,18 @@ fn choose_web_font(
             continue;
         }
         let italic_penalty = if *entry_italic == italic { 0 } else { 10_000 };
-        let weight_delta = if *entry_weight > target_weight {
-            *entry_weight - target_weight
-        } else {
-            target_weight - *entry_weight
+        // https://www.w3.org/TR/css-fonts-4/#font-style-matching
+        let weight = *entry_weight;
+        let distance = weight.abs_diff(target_weight);
+        let wrong_side = match target_weight {
+            400..=500 if weight > target_weight && weight <= 500 => 0,
+            400..=500 if weight < target_weight => 1_000,
+            400..=500 if weight > target_weight => 2_000,
+            501.. if weight < target_weight => 1_000,
+            ..400 if weight > target_weight => 1_000,
+            _ => 0,
         };
-        let score = italic_penalty + weight_delta;
+        let score = italic_penalty + wrong_side + distance;
         if score == 0 {
             return Some(*font_id);
         }
@@ -466,6 +472,29 @@ fn choose_web_font(
         }
     }
     best.map(|(_, font_id)| font_id)
+}
+
+/// Styles that the chosen face lacks and the renderer has to imitate.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FontSynthesis {
+    pub bold: bool,
+    pub italic: bool,
+}
+
+/// https://www.w3.org/TR/css-fonts-4/#font-synthesis-intro
+pub(crate) fn font_synthesis(font_id: u32, bold: bool, italic: bool) -> FontSynthesis {
+    if !bold && !italic {
+        return FontSynthesis::default();
+    }
+    if font_id == 0 || is_synthetic_condensed_font_id(font_id) {
+        // The interface font has a bold and an italic face, but not both.
+        return FontSynthesis { bold: false, italic: bold && italic };
+    }
+    let (weight, slanted) = WEB_FONT_MAP.with_borrow(|fonts| {
+        let map = fonts.as_ref()?;
+        map.page.iter().chain(map.system.iter()).find(|entry| entry.3 == font_id).map(|entry| (entry.1, entry.2))
+    }).unwrap_or((400, false));
+    FontSynthesis { bold: bold && weight < 600, italic: italic && !slanted }
 }
 
 pub fn is_ahem_font_id(font_id: u32) -> bool {
@@ -925,12 +954,18 @@ impl WebView {
     /// Install a platform fallback for every document in this view. A page
     /// can override the family without suppressing its own @font-face load.
     pub fn register_system_font(&mut self, family: &str, font_id: u32) {
+        self.register_system_font_with_style(family, 400, false, font_id);
+    }
+
+    pub fn register_system_font_with_style(&mut self, family: &str, weight: u32, italic: bool, font_id: u32) {
         let fonts = Arc::make_mut(&mut self.system_fonts);
-        if let Some(entry) = fonts.iter_mut().find(|f| f.0.eq_ignore_ascii_case(family)) {
+        let known = fonts.iter_mut()
+            .find(|f| f.0.eq_ignore_ascii_case(family) && f.1 == weight && f.2 == italic);
+        if let Some(entry) = known {
             if entry.3 == font_id { return; }
             entry.3 = font_id;
         } else {
-            fonts.push((family.to_ascii_lowercase(), 400, false, font_id));
+            fonts.push((family.to_ascii_lowercase(), weight, italic, font_id));
         }
         bump_font_generation();
     }

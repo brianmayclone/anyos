@@ -17,6 +17,8 @@ use super::{BoxType, LayoutBox};
 
 struct FlexItem {
     node_id: NodeId,
+    /// The consecutive text nodes of an anonymous item.
+    text: Vec<NodeId>,
     grow: i32,
     shrink: i32,
     order: i32,
@@ -40,7 +42,7 @@ struct FlexLine {
     cross_size: i32, // resolved cross size of this line
 }
 
-fn push_flex_item_nodes(
+pub(super) fn push_flex_item_nodes(
     dom: &Dom,
     styles: &[ComputedStyle],
     node_id: NodeId,
@@ -110,11 +112,11 @@ fn resolve_align(container_align: AlignItems, child_style: &ComputedStyle) -> Al
 }
 
 /// Lay out text directly inside a flex container as its anonymous block item.
-fn anonymous_text(
+pub(super) fn anonymous_text(
     dom: &Dom,
     styles: &[ComputedStyle],
     pseudo: &PseudoStyles,
-    id: NodeId,
+    run: &[NodeId],
     width: i32,
     images: &ImageCache,
     parent: &ComputedStyle,
@@ -122,7 +124,7 @@ fn anonymous_text(
 ) -> LayoutBox {
     let mut bx = LayoutBox::new(None, BoxType::Anonymous);
     let lines = super::inline::layout_inline_content(
-        dom, styles, pseudo, &[id], width, 0, images, parent.text_align, parent.line_height, viewport_w,
+        dom, styles, pseudo, run, width, 0, images, parent.text_align, parent.line_height, viewport_w,
     );
     for mut line in lines {
         line.y = bx.height;
@@ -134,17 +136,17 @@ fn anonymous_text(
 }
 
 /// Width of a text that only breaks where it must.
-fn text_max_content(
+pub(super) fn text_max_content(
     dom: &Dom,
     styles: &[ComputedStyle],
     pseudo: &PseudoStyles,
-    id: NodeId,
+    run: &[NodeId],
     images: &ImageCache,
     viewport_w: i32,
 ) -> i32 {
-    let st = &styles[id];
+    let Some(st) = run.first().map(|&id| &styles[id]) else { return 0 };
     super::inline::layout_inline_content(
-        dom, styles, pseudo, &[id], 1_000_000, 0, images, crate::style::TextAlignVal::Left, st.line_height, viewport_w,
+        dom, styles, pseudo, run, 1_000_000, 0, images, crate::style::TextAlignVal::Left, st.line_height, viewport_w,
     )
     .iter()
     .flat_map(|line| &line.children)
@@ -339,15 +341,15 @@ pub(super) fn measure_max_content(
             return 0;
         }
         if matches!(st.white_space, WhiteSpace::Pre | WhiteSpace::PreWrap) {
-            return text_max_content(dom, styles, pseudo, node_id, images, viewport_w);
+            return text_max_content(dom, styles, pseudo, &[node_id], images, viewport_w);
         }
         let fs = st.font_size.max(1);
-        let bold = matches!(st.font_weight, crate::style::FontWeight::Bold);
+        let bold = st.font_weight.is_bold();
         let italic = matches!(st.font_style, crate::style::FontStyleVal::Italic);
         let custom_font_id = st
             .font_family
             .as_ref()
-            .and_then(|family| crate::lookup_web_font_variant(family, bold, italic))
+            .and_then(|family| crate::lookup_web_font_variant(family, st.font_weight.0, italic))
             .unwrap_or(0);
         let tw = super::measure_collapsed_text_width(
             measured,
@@ -416,6 +418,11 @@ pub(super) fn measure_max_content(
     }
 
     let children = &dom.get(node_id).children;
+    if matches!(st.display, Display::Grid | Display::InlineGrid) {
+        let width = super::grid::intrinsic_width(dom, styles, pseudo, node_id, images, viewport_w, false);
+        return clamp_intrinsic_outer_width(st, width.saturating_add(pad_border), pad_border, viewport_w);
+    }
+
     let is_flex = matches!(st.display, Display::Flex | Display::InlineFlex);
     let is_row = is_flex
         && matches!(
@@ -482,7 +489,7 @@ pub(super) fn measure_max_content(
                     let font = space
                         .font_family
                         .as_ref()
-                        .and_then(|family| crate::lookup_web_font_variant(family, bold, italic))
+                        .and_then(|family| crate::lookup_web_font_variant(family, space.font_weight.0, italic))
                         .unwrap_or(0);
                     total += super::measure_text(" ", space.font_size.max(1), font, bold, italic).0
                         + space.word_spacing;
@@ -679,15 +686,25 @@ pub fn layout_flex(
         push_flex_item_nodes(dom, styles, cid, &mut flex_item_nodes);
     }
 
+    let mut text_run_open = false;
     for cid in flex_item_nodes {
         let st = &styles[cid];
         // CSS Flexbox §4: text nodes containing only whitespace do NOT generate
         // anonymous flex items (they are treated as `display: none`).
+        if matches!(dom.get(cid).node_type, NodeType::Comment(_)) {
+            continue;
+        }
+        // Consecutive text shares one item, so the space between survives.
         if let NodeType::Text(ref s) = dom.get(cid).node_type {
+            if let Some(item) = items.last_mut().filter(|item| text_run_open && !item.text.is_empty()) {
+                item.text.push(cid);
+                continue;
+            }
             if s.chars().all(|c| c.is_whitespace()) {
                 continue;
             }
         }
+        text_run_open = matches!(dom.get(cid).node_type, NodeType::Text(_));
         // Skip <input type="hidden"> — generates no box.
         if dom.tag(cid) == Some(Tag::Input) {
             if dom.attr(cid, "type").unwrap_or("") == "hidden" {
@@ -712,6 +729,7 @@ pub fn layout_flex(
 
         items.push(FlexItem {
             node_id: cid,
+            text: if text_run_open { alloc::vec![cid] } else { Vec::new() },
             grow: st.flex_grow,
             shrink: st.flex_shrink,
             order: st.order,
@@ -735,13 +753,13 @@ pub fn layout_flex(
     //
     // Text nodes (anonymous flex items) are measured directly via text measurement.
     let parent_font_size = parent_style.font_size.max(1);
-    let parent_bold = matches!(parent_style.font_weight, crate::style::FontWeight::Bold);
+    let parent_bold = parent_style.font_weight.is_bold();
     let parent_italic = matches!(parent_style.font_style, crate::style::FontStyleVal::Italic);
     let parent_color = parent_style.color;
     let parent_custom_font_id = parent_style
         .font_family
         .as_ref()
-        .and_then(|family| crate::lookup_web_font_variant(family, parent_bold, parent_italic))
+        .and_then(|family| crate::lookup_web_font_variant(family, parent_style.font_weight.0, parent_italic))
         .unwrap_or(0);
 
     for item in &mut items {
@@ -758,10 +776,10 @@ pub fn layout_flex(
                 item.cross_base = 0;
                 continue;
             }
-            let max_content = text_max_content(dom, styles, pseudo, item.node_id, images, viewport_w);
+            let max_content = text_max_content(dom, styles, pseudo, &item.text, images, viewport_w);
             let stretched = !is_row && matches!(align, AlignItems::Stretch);
             let width = if stretched { available_width } else { max_content.min(available_width) }.max(1);
-            let text_box = anonymous_text(dom, styles, pseudo, item.node_id, width, images, parent_style, viewport_w);
+            let text_box = anonymous_text(dom, styles, pseudo, &item.text, width, images, parent_style, viewport_w);
             let measured_h = text_box.height;
             let tw = if stretched { width } else { max_content };
             if is_row {
@@ -1207,7 +1225,7 @@ pub fn layout_flex(
                     if is_row {
                         if existing.width != item_main {
                             existing = anonymous_text(
-                                dom, styles, pseudo, items[i].node_id, item_main.max(1), images, parent_style, viewport_w,
+                                dom, styles, pseudo, &items[i].text, item_main.max(1), images, parent_style, viewport_w,
                             );
                         }
                         existing.width = item_main.max(0);

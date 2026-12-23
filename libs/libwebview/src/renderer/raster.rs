@@ -113,38 +113,49 @@ fn draw_scaled_text_buf(
     font_id: u32,
     font_size: u16,
     scale_x_percent: i32,
-    synthetic_bold: bool,
+    synthesis: crate::FontSynthesis,
     text: &str,
 ) {
     let scale = scale_x_percent.clamp(10, 400);
     let (measured_w, measured_h) = libfont_client::measure(font_id, font_size, text);
-    let src_w = (measured_w as i32 + 4).max(1) as u32;
     let src_h = (measured_h.max(font_size as u32) + 4).max(1);
+    let baseline = libfont_client::ascent(font_id, font_size).unwrap_or(font_size as u32) as i32;
+    // Room for the glyph tops and descenders that lean out of the line.
+    let lean = |rows: i32| if synthesis.italic { (rows.max(0) + SLANT - 1) / SLANT } else { 0 };
+    let (lead, trail) = (lean(src_h as i32 - baseline), lean(baseline));
+    let x = x - lead;
+    let src_w = (measured_w as i32 + 4 + lead + trail).max(1) as u32;
     let mut tmp = vec![0u32; (src_w as usize).saturating_mul(src_h as usize)];
     libfont_client::draw_string_buf(
         tmp.as_mut_ptr(),
         src_w,
         src_h,
-        0,
+        lead,
         0,
         color,
         font_id,
         font_size,
         text,
     );
-    if synthetic_bold {
+    if synthesis.bold {
         for offset in 1..=synthetic_bold_passes(font_size) {
             libfont_client::draw_string_buf(
                 tmp.as_mut_ptr(),
                 src_w,
                 src_h,
-                offset,
+                lead + offset,
                 0,
                 color,
                 font_id,
                 font_size,
                 text,
             );
+        }
+    }
+
+    if synthesis.italic {
+        for (row, line) in tmp.chunks_exact_mut(src_w as usize).enumerate() {
+            slant_row(line, (baseline - row as i32) * 256 / SLANT);
         }
     }
 
@@ -166,6 +177,31 @@ fn draw_scaled_text_buf(
             let src = sampling::sample(&tmp, src_w, column, row);
             unsafe { blend_pixel(buf.add(start + i), src); }
         }
+    }
+}
+
+/// Rows per pixel of slant of an artificial italic face.
+const SLANT: i32 = 5;
+
+/// Move a row of pixels right by `shift` / 256 pixels.
+fn slant_row(row: &mut [u32], shift: i32) {
+    if row.iter().all(|&pixel| pixel == 0) {
+        return;
+    }
+    let source = row.to_vec();
+    let whole = shift.div_euclid(256);
+    let part = shift.rem_euclid(256) as u32;
+    let at = |x: i32| usize::try_from(x).ok().and_then(|x| source.get(x)).copied().unwrap_or(0);
+    for (x, pixel) in row.iter_mut().enumerate() {
+        let (near, far) = (at(x as i32 - whole), at(x as i32 - whole - 1));
+        let (near_a, far_a) = ((near >> 24) * (256 - part), (far >> 24) * part);
+        let alpha = near_a + far_a;
+        if alpha == 0 {
+            *pixel = 0;
+            continue;
+        }
+        let mix = |bits: u32| ((near >> bits & 255) * near_a + (far >> bits & 255) * far_a + alpha / 2) / alpha;
+        *pixel = (alpha + 128) >> 8 << 24 | mix(16) << 16 | mix(8) << 8 | mix(0);
     }
 }
 
@@ -330,7 +366,7 @@ fn rasterize_draw_cmd_basic(
             font_size,
             scale_x_percent,
             letter_spacing,
-            synthetic_bold,
+            synthesis,
             text,
         } => {
             #[cfg(feature = "host")]
@@ -356,7 +392,7 @@ fn rasterize_draw_cmd_basic(
                     draw_ahem_string_buf(
                         buf, stride, buf_h, x, draw_y, *color, *font_size, text,
                     );
-                } else if *scale_x_percent != 100 {
+                } else if *scale_x_percent != 100 || synthesis.italic {
                     draw_scaled_text_buf(
                         buf,
                         stride,
@@ -367,14 +403,14 @@ fn rasterize_draw_cmd_basic(
                         *font_id,
                         *font_size,
                         *scale_x_percent,
-                        *synthetic_bold,
+                        *synthesis,
                         text,
                     );
                 } else {
                     libfont_client::draw_string_buf(
                         buf, stride, buf_h, x, draw_y, *color, *font_id, *font_size, text,
                     );
-                    if *synthetic_bold {
+                    if synthesis.bold {
                         for offset in 1..=synthetic_bold_passes(*font_size) {
                             libfont_client::draw_string_buf(
                                 buf,

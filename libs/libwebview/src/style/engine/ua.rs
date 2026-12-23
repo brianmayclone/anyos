@@ -21,7 +21,7 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
         }
         Tag::Strong | Tag::B => {
             s.display = Display::Inline;
-            s.font_weight = FontWeight::Bold;
+            s.font_weight = FontWeight::BOLD;
             flags |= SET_FONT_WEIGHT;
         }
         Tag::U => {
@@ -84,7 +84,7 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
         }
         Tag::Th => {
             s.display = Display::TableCell;
-            s.font_weight = FontWeight::Bold;
+            s.font_weight = FontWeight::BOLD;
             flags |= SET_FONT_WEIGHT;
         }
         Tag::Head
@@ -183,7 +183,7 @@ fn ua_style_and_flags(tag: Tag) -> (ComputedStyle, u32) {
         }
         Tag::Legend => {
             s.display = Display::Inline;
-            s.font_weight = FontWeight::Bold;
+            s.font_weight = FontWeight::BOLD;
             flags |= SET_FONT_WEIGHT;
         }
         Tag::Optgroup => {}

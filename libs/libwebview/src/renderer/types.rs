@@ -174,7 +174,7 @@ pub(super) enum DrawKind {
         scale_x_percent: i32,
         /// Hundredths of a pixel after each character.
         letter_spacing: i32,
-        synthetic_bold: bool,
+        synthesis: crate::FontSynthesis,
         text: String,
     },
     /// Blit an image (looked up from ImageCache by src URL at rasterize time).

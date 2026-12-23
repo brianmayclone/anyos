@@ -17,6 +17,7 @@ fn is_expandable_shorthand(p: &Property) -> bool {
             | Property::TextDecoration
             | Property::Inset
             | Property::GridTemplate
+            | Property::Grid
             | Property::GridTemplateAreas
     )
 }
@@ -96,6 +97,7 @@ fn expand_shorthand(property: Property, value_str: &str) -> Vec<Declaration> {
             Property::Left,
         ),
         Property::GridTemplate => expand_grid_template_shorthand(value_str),
+        Property::Grid => expand_grid_shorthand(value_str),
         Property::GridTemplateAreas => expand_grid_template_areas(value_str),
         _ => {
             let value = parse_property_value_ast(&property, value_str);

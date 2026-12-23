@@ -63,7 +63,7 @@ impl DisplayList {
                 font_size,
                 scale_x_percent: 100,
                 letter_spacing: 0,
-                synthetic_bold: bx.bold && bx.custom_font_id != 0,
+                synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),
                 text: label_text,
             },
         );
@@ -148,7 +148,7 @@ impl DisplayList {
                     font_size,
                     scale_x_percent: 100,
                     letter_spacing: 0,
-                    synthetic_bold: bx.bold && bx.custom_font_id != 0,
+                    synthesis: crate::font_synthesis(bx.custom_font_id, bx.bold, bx.italic),
                     text: txt,
                 },
             );
@@ -301,7 +301,7 @@ impl DisplayList {
                         font_size,
                         scale_x_percent: 100,
                         letter_spacing: 0,
-                        synthetic_bold: false,
+                        synthesis: Default::default(),
                         text: String::from(text),
                     },
                 );
@@ -607,7 +607,7 @@ impl DisplayList {
                     font_size,
                     scale_x_percent: 100,
                     letter_spacing: 0,
-                    synthetic_bold: false,
+                    synthesis: Default::default(),
                     text: txt.clone(),
                 },
             );

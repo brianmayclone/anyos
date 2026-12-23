@@ -92,7 +92,7 @@ impl QueryStyle {
             Visibility::Collapse => "collapse",
         });
         word("pointerEvents", if self.pointer_events_none { "none" } else { "auto" });
-        word("fontWeight", if self.weight == FontWeight::Bold { "700" } else { "400" });
+        word("fontWeight", &alloc::format!("{}", self.weight.0));
         word("fontStyle", if self.slant == FontStyleVal::Italic { "italic" } else { "normal" });
         // The engine does not keep apart "start" and "left".
         match self.align {

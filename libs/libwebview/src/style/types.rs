@@ -1,4 +1,5 @@
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::dom::NodeId;
@@ -152,26 +153,46 @@ pub struct AnimationDef {
     pub fill_forwards: bool,
 }
 
-#[derive(Clone, PartialEq)]
-pub enum GridTrackSize {
-    Px(i32),
+/// One side of a `minmax()` track size.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum TrackBreadth {
+    /// Hundredths of a pixel plus hundredths of a percent.
+    Length { px: i32, pct: i32 },
+    /// Hundredths of the `fr` unit.
     Fr(i32),
-    Percent(i32),
     Auto,
     MinContent,
     MaxContent,
-    Minmax {
-        min_px: i32,
-        max_px: i32,
-        max_is_fr: bool,
-    },
-    AutoFill {
-        min_px: i32,
-    },
-    AutoFit {
-        min_px: i32,
-    },
-    Subgrid,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct TrackSize {
+    pub min: TrackBreadth,
+    pub max: TrackBreadth,
+    /// Argument of `fit-content()`.
+    pub fit: Option<TrackBreadth>,
+}
+
+/// `grid-template-columns` or `grid-template-rows`.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct TrackList {
+    pub tracks: Vec<TrackSize>,
+    /// Names of the lines around the tracks, one more than there are tracks.
+    pub lines: Vec<Vec<String>>,
+    pub repeat: Option<AutoRepeat>,
+    pub subgrid: bool,
+}
+
+/// `repeat(auto-fill | auto-fit, ...)`
+#[derive(Clone, PartialEq, Debug)]
+pub struct AutoRepeat {
+    /// Number of tracks in front.
+    pub at: usize,
+    /// Names of the line in front that precede the repetition.
+    pub before: Vec<String>,
+    pub tracks: Vec<TrackSize>,
+    pub lines: Vec<Vec<String>>,
+    pub fit: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -180,6 +201,9 @@ pub enum GridLine {
     Index(i32),
     Span(i32),
     Named(String),
+    /// The nth line with a name, counted from the end if negative.
+    NamedNth(String, i32),
+    SpanNamed(String, i32),
 }
 
 #[derive(Clone, PartialEq)]
@@ -371,10 +395,30 @@ pub enum TextTransform {
     Capitalize,
 }
 
+/// Weight from 1 to 1000.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FontWeight {
-    Normal,
-    Bold,
+pub struct FontWeight(pub u16);
+
+impl FontWeight {
+    pub const NORMAL: Self = Self(400);
+    pub const BOLD: Self = Self(700);
+
+    /// Whether a bold face stands in when there is no exact one.
+    pub fn is_bold(self) -> bool {
+        self.0 >= 600
+    }
+
+    /// `bolder` and `lighter`, https://www.w3.org/TR/css-fonts-4/#relative-weights
+    pub fn relative(self, bolder: bool) -> Self {
+        Self(match (self.0, bolder) {
+            (..350, true) => 400,
+            (350..550, true) => 700,
+            (weight, true) => weight.max(900),
+            (550..750, false) => 400,
+            (750.., false) => 700,
+            (weight, false) => weight.min(100),
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -689,12 +733,13 @@ pub struct ComputedStyle {
     pub align_content: AlignContent,
     pub align_content_is_normal: bool,
     pub order: i32,
-    pub grid_template_columns: Vec<GridTrackSize>,
-    pub grid_template_rows: Vec<GridTrackSize>,
+    pub grid_template_columns: Option<Arc<TrackList>>,
+    pub grid_template_rows: Option<Arc<TrackList>>,
     pub grid_template_areas: Vec<GridArea>,
-    pub grid_auto_columns: GridTrackSize,
-    pub grid_auto_rows: GridTrackSize,
+    pub grid_auto_columns: Vec<TrackSize>,
+    pub grid_auto_rows: Vec<TrackSize>,
     pub grid_auto_flow_column: bool,
+    pub grid_auto_flow_dense: bool,
     pub justify_items: AlignItems,
     pub justify_items_specified: bool,
     pub justify_items_inline: Option<InlineAxisAlignment>,
