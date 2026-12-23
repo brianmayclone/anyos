@@ -87,6 +87,7 @@ int main(int argc, char **argv) {
     check(caught >= 10 && caught <= 21, "periodic");
     check(getitimer(ITIMER_REAL, &t) == 0 && t.it_interval.tv_usec == 50000 && t.it_value.tv_usec > 0, "getitimer");
     arm(0, 50);
+    caught = 0; /* one may have come right before */
     rest(200);
     check(caught == 0, "cancel");
 
