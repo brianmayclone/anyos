@@ -26,8 +26,15 @@ use crate::xml::{Token, Attr, tokenize};
 ///
 /// Returns `None` if the data is not a valid SVG document.
 pub fn parse(data: &[u8]) -> Option<SvgDoc> {
+    parse_for(data, (300.0, 150.0))
+}
+
+/// Parse for a picture of the size `viewport`, which counts for documents
+/// without a size of their own.
+pub fn parse_for(data: &[u8], viewport: (f32, f32)) -> Option<SvgDoc> {
     let tokens = tokenize(data);
     let mut parser = Parser::new();
+    parser.viewport = viewport;
     parser.run(&tokens);
     parser.finish()
 }
@@ -43,6 +50,7 @@ struct Parser {
     width: f32,
     height: f32,
     view_box: Option<[f32; 4]>,
+    viewport: (f32, f32),
     // Inside <defs> block
     in_defs: usize,
     // Gradient being built
@@ -98,6 +106,7 @@ impl Parser {
             width: 0.0,
             height: 0.0,
             view_box: None,
+            viewport: (0.0, 0.0),
             in_defs: 0,
             pending_grad: None,
             css_rules: Vec::new(),
@@ -430,13 +439,7 @@ impl Parser {
     }
 
     fn parse_svg_root(&mut self, attrs: &[Attr]) {
-        let vb = attr_str(attrs, "viewbox").or_else(|| attr_str(attrs, "viewBox"));
-        if let Some(vb) = vb {
-            let fs = parse_floats(&vb);
-            if fs.len() >= 4 {
-                self.view_box = Some([fs[0], fs[1], fs[2], fs[3]]);
-            }
-        }
+        self.view_box = parse_view_box_attr(attrs);
         self.width  = parse_svg_length(attr_str(attrs, "width" ).as_deref(), self.view_box.map(|v| v[2]));
         self.height = parse_svg_length(attr_str(attrs, "height").as_deref(), self.view_box.map(|v| v[3]));
         // Fall back to viewBox dimensions
@@ -457,13 +460,34 @@ impl Parser {
         })
     }
 
+    /// A length of a shape; percentages refer to the nearest viewport.
+    fn length(&self, attrs: &[Attr], key: &str) -> Option<f32> {
+        let text = attr_str(attrs, key)?;
+        let Some(percent) = text.trim().strip_suffix('%') else {
+            return parse_length_px(&text);
+        };
+        let (w, h) = match self.view_box {
+            Some([_, _, w, h]) => (w, h),
+            None => (
+                if self.width > 0.0 { self.width } else { self.viewport.0 },
+                if self.height > 0.0 { self.height } else { self.viewport.1 },
+            ),
+        };
+        let whole = match key {
+            "x" | "x1" | "x2" | "cx" | "rx" | "width" => w,
+            "y" | "y1" | "y2" | "cy" | "ry" | "height" => h,
+            _ => libm_sqrt((w * w + h * h) / 2.0),
+        };
+        Some(percent.trim().parse::<f32>().ok()? * whole / 100.0)
+    }
+
     fn parse_rect(&self, attrs: &[Attr]) -> Option<Element> {
-        let w = attr_f32(attrs, "width").filter(|&v| v > 0.0)?;
-        let h = attr_f32(attrs, "height").filter(|&v| v > 0.0)?;
-        let x  = attr_f32(attrs, "x").unwrap_or(0.0);
-        let y  = attr_f32(attrs, "y").unwrap_or(0.0);
-        let rx = attr_f32(attrs, "rx").unwrap_or(0.0);
-        let ry = attr_f32(attrs, "ry").unwrap_or(rx);
+        let w = self.length(attrs, "width").filter(|&v| v > 0.0)?;
+        let h = self.length(attrs, "height").filter(|&v| v > 0.0)?;
+        let x  = self.length(attrs, "x").unwrap_or(0.0);
+        let y  = self.length(attrs, "y").unwrap_or(0.0);
+        let rx = self.length(attrs, "rx").unwrap_or(0.0);
+        let ry = self.length(attrs, "ry").unwrap_or(rx);
         Some(Element::Rect {
             x, y, w, h, rx, ry,
             style: self.resolve_style("rect", attrs),
@@ -472,10 +496,10 @@ impl Parser {
     }
 
     fn parse_circle(&self, attrs: &[Attr]) -> Option<Element> {
-        let r = attr_f32(attrs, "r").filter(|&v| v > 0.0)?;
+        let r = self.length(attrs, "r").filter(|&v| v > 0.0)?;
         Some(Element::Circle {
-            cx: attr_f32(attrs, "cx").unwrap_or(0.0),
-            cy: attr_f32(attrs, "cy").unwrap_or(0.0),
+            cx: self.length(attrs, "cx").unwrap_or(0.0),
+            cy: self.length(attrs, "cy").unwrap_or(0.0),
             r,
             style: self.resolve_style("circle", attrs),
             transform: parse_transform_attr(attrs),
@@ -483,11 +507,11 @@ impl Parser {
     }
 
     fn parse_ellipse(&self, attrs: &[Attr]) -> Option<Element> {
-        let rx = attr_f32(attrs, "rx").filter(|&v| v > 0.0)?;
-        let ry = attr_f32(attrs, "ry").filter(|&v| v > 0.0)?;
+        let rx = self.length(attrs, "rx").filter(|&v| v > 0.0)?;
+        let ry = self.length(attrs, "ry").filter(|&v| v > 0.0)?;
         Some(Element::Ellipse {
-            cx: attr_f32(attrs, "cx").unwrap_or(0.0),
-            cy: attr_f32(attrs, "cy").unwrap_or(0.0),
+            cx: self.length(attrs, "cx").unwrap_or(0.0),
+            cy: self.length(attrs, "cy").unwrap_or(0.0),
             rx, ry,
             style: self.resolve_style("ellipse", attrs),
             transform: parse_transform_attr(attrs),
@@ -496,10 +520,10 @@ impl Parser {
 
     fn parse_line(&self, attrs: &[Attr]) -> Option<Element> {
         Some(Element::Line {
-            x1: attr_f32(attrs, "x1").unwrap_or(0.0),
-            y1: attr_f32(attrs, "y1").unwrap_or(0.0),
-            x2: attr_f32(attrs, "x2").unwrap_or(0.0),
-            y2: attr_f32(attrs, "y2").unwrap_or(0.0),
+            x1: self.length(attrs, "x1").unwrap_or(0.0),
+            y1: self.length(attrs, "y1").unwrap_or(0.0),
+            x2: self.length(attrs, "x2").unwrap_or(0.0),
+            y2: self.length(attrs, "y2").unwrap_or(0.0),
             style: self.resolve_style("line", attrs),
             transform: parse_transform_attr(attrs),
         })
@@ -531,8 +555,8 @@ impl Parser {
             Some(Def::Symbol { elements, .. }) => elements.clone(),
             _ => return None,
         };
-        let x = attr_f32(attrs, "x").unwrap_or(0.0);
-        let y = attr_f32(attrs, "y").unwrap_or(0.0);
+        let x = self.length(attrs, "x").unwrap_or(0.0);
+        let y = self.length(attrs, "y").unwrap_or(0.0);
         let transform = parse_transform_attr(attrs).concat(&Transform([1.0, 0.0, 0.0, 1.0, x, y]));
         let style = self.resolve_style("use", attrs);
         if has_style_signal(attrs) {
@@ -574,11 +598,10 @@ impl Parser {
 
 fn parse_view_box_attr(attrs: &[Attr]) -> Option<[f32; 4]> {
     let vb = attr_str(attrs, "viewbox").or_else(|| attr_str(attrs, "viewBox"))?;
-    let fs = parse_floats(&vb);
-    if fs.len() >= 4 {
-        Some([fs[0], fs[1], fs[2], fs[3]])
-    } else {
-        None
+    // An invalid value counts as if the attribute was not there.
+    match number_list(&vb) {
+        (fs, true) if fs.len() == 4 && fs[2] >= 0.0 && fs[3] >= 0.0 => Some([fs[0], fs[1], fs[2], fs[3]]),
+        _ => None,
     }
 }
 

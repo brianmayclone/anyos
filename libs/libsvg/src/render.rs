@@ -39,10 +39,12 @@ pub fn render(
     let (vb_x, vb_y, vb_w, vb_h) = if let Some(vb) = doc.view_box {
         (vb[0], vb[1], vb[2], vb[3])
     } else {
-        (0.0, 0.0, doc.width.max(1.0), doc.height.max(1.0))
+        // Without a size of its own the document takes the picture's.
+        let or = |own: f32, out: u32| if own > 0.0 { own } else { out as f32 };
+        (0.0, 0.0, or(doc.width, out_w), or(doc.height, out_h))
     };
 
-    if vb_w < 1.0 || vb_h < 1.0 { return; }
+    if vb_w <= 0.0 || vb_h <= 0.0 { return; }
 
     // Compute uniform scale and offset (preserve aspect ratio)
     let scale_x = out_w as f32 / vb_w;
@@ -582,6 +584,27 @@ mod tests {
                 assert_eq!(*pixel >> 24, if r < 1. { 255 } else { 0 },
                     "unexpected coverage at {},{}", i % 600, i / 600);
             }
+        }
+    }
+
+    #[test]
+    fn broken_number_lists_end_and_percentages_use_the_viewport() {
+        let dot = |head: &str| {
+            let text = alloc::format!("<svg {head}><circle cx='50%' cy='50%' r='4'/></svg>");
+            let mut pixels = vec![0u32; 40 * 20];
+            let doc = parser::parse_for(text.as_bytes(), (40.0, 20.0)).unwrap();
+            render(&doc, &mut pixels, 40, 20, 0);
+            (pixels[10 * 40 + 20] >> 24, pixels[2 * 40 + 20] >> 24, pixels[0])
+        };
+        // An invalid view box is ignored.
+        assert_eq!(dot("viewBox='0 0 100% 100%'"), (255, 0, 0));
+        assert_eq!(dot("viewBox='0 0 40'"), (255, 0, 0));
+        assert_eq!(dot("viewBox='0 0 80 40'"), (255, 0, 0));
+        assert_eq!(dot("width='40' height='20'"), (255, 0, 0));
+        assert_eq!(types::parse_floats("1,2 3-4.5e1.5 x 7"), [1.0, 2.0, 3.0, -45.0, 0.5]);
+        for text in ["%", "+", "-,", ".", "e", "1e", "é", "1é2"] {
+            types::parse_floats(text);
+            crate::path::parse_path_d(text);
         }
     }
 

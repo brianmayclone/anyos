@@ -979,6 +979,14 @@ fn load_iframe_snapshots(
             ) {
                 continue;
             }
+            // A frame loads once it is part of the document.
+            let mut root = node_id;
+            while let Some(parent) = dom.nodes[root].parent {
+                root = parent;
+            }
+            if root != 0 {
+                continue;
+            }
             let Some(src) = dom.attr(node_id, "src") else {
                 continue;
             };
@@ -1045,8 +1053,8 @@ fn load_iframe_snapshots(
             cookies,
         ) {
             wv.add_image(&image_key, pixels, w, h);
-            if wv.attach_child_frame(node_id, src.trim(), &url, frame) {
-                eprintln!("[surf-host] attached live same-origin frame {node_id}");
+            if wv.complete_frame_navigation(node_id, src.trim(), &url, frame) {
+                eprintln!("[surf-host] attached live frame {node_id}");
             }
             changed = true;
         }
@@ -1123,6 +1131,7 @@ fn render_iframe_snapshot(
         frame.js_runtime().set_cookies(&cookie_hdr);
     }
     frame.set_html_dom_only(&html);
+    frame.enable_frame_messaging();
     let _embedding = EmbeddingPage::enter(&mut frame);
     load_resources(&mut frame, &base_url, image_backend, load_web_fonts);
     if js_enabled {

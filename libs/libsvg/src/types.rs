@@ -327,7 +327,13 @@ pub struct SvgDoc {
 // ── Utility: parse a whitespace/comma-separated list of floats ───────
 
 /// Parse a whitespace/comma-separated list of f32 values.
+/// Reads up to the first error, as SVG asks for lists of numbers.
 pub fn parse_floats(s: &str) -> Vec<f32> {
+    number_list(s).0
+}
+
+/// The numbers before the first error and whether the whole text was a list.
+pub fn number_list(s: &str) -> (Vec<f32>, bool) {
     let mut out = Vec::new();
     let mut pos = 0;
     let bytes = s.as_bytes();
@@ -369,13 +375,12 @@ pub fn parse_floats(s: &str) -> Vec<f32> {
                 pos += 1;
             }
         }
-        if pos > start {
-            if let Ok(f) = s[start..pos].parse::<f32>() {
-                out.push(f);
-            }
+        match s.get(start..pos).and_then(|number| number.parse::<f32>().ok()) {
+            Some(number) => out.push(number),
+            None => return (out, false),
         }
     }
-    out
+    (out, true)
 }
 
 // ── Minimal libm shims (no_std compatible) ───────────────────────────

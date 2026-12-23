@@ -121,7 +121,7 @@ pub extern "C" fn svg_render_to_size(
     let out_count = (out_w as usize) * (out_h as usize);
     let out = unsafe { core::slice::from_raw_parts_mut(out_pixels, out_count) };
 
-    match parser::parse(bytes) {
+    match parser::parse_for(bytes, (out_w as f32, out_h as f32)) {
         Some(doc) => {
             render::render(&doc, out, out_w, out_h, bg_color);
             ERR_OK
