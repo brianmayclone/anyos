@@ -42,7 +42,9 @@ final class Host {
     static void describe() {
         if (described) return;
         described = true;
-        android.app.Application app = android.app.ActivityThread.currentApplication();
+        describe(android.app.ActivityThread.currentApplication());
+    }
+    static void describe(android.content.Context app) {
         send(TITLE, String.valueOf(app.getApplicationInfo().loadLabel(app.getPackageManager())));
         try {
             final int edge = 128;

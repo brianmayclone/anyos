@@ -3,10 +3,12 @@
 anyos_std::entry!(main);
 #[path = "../../../system/compositor/shared/src/dock_icon.rs"]
 mod dock_icon;
+mod apps;
 mod installer;
 mod play;
 mod repo;
 mod session;
+mod signature;
 mod store;
 use anyos_std::{println, process};
 
@@ -125,7 +127,7 @@ fn main() {
     let args = anyos_std::args::parse(raw, b"");
     match &args.positional[..args.pos_count] {
         ["remove-local", id] => {
-            if let Err(message) = store::local::remove(id) {
+            if let Err(message) = store::run("remove", id) {
                 println!("axe: {}", message);
                 process::exit(1)
             }
@@ -255,10 +257,11 @@ fn main() {
 
 fn store_command(action: &str, id: &str) {
     if let Err(message) = store::run(action, id) {
-        if action == "open" && id == repo::TWO_FAS {
-            anyos_std::ui::window::show_notification("2FAS · AXE", message, 5000);
-        }
         println!("axe: {}", message);
+        // Started from the Dock or Applications there is no terminal to read.
+        if action == "open" && libanyui_client::init() {
+            libanyui_client::MessageBox::show(libanyui_client::MessageBoxType::Alert, &message, None);
+        }
         process::exit(1)
     }
 }

@@ -1,7 +1,7 @@
 //! Only supported launch profiles have Finder entries. Keep the executable
 //! and metadata independent of both catalog strings and APK contents.
 use super::{directory, info, read, Result, AEGIS, TWO_FAS};
-use anyos_std::{format, fs, process, String, Vec};
+use anyos_std::{format, fs, println, process, String, Vec};
 
 const LAUNCHER: &str = "/System/bin/axelaunch";
 const BUNDLE_FILES: [&str; 3] = ["Launch", "Info.conf", "Icon.ico"];
@@ -27,12 +27,15 @@ fn metadata(id: &str) -> Option<(&'static str, String)> {
 }
 
 fn icon(id: &str) -> Vec<u8> {
-    // One 128 px, 32 bit bottom-up icon with a one-bit transparency mask.
-    let pixels = if super::game::find(id).is_some() {
+    ico(&if super::game::find(id).is_some() {
         crate::play::game_icon()
     } else {
         crate::play::icon_pixels(true)
-    };
+    })
+}
+
+/// One 128 px, 32 bit bottom-up icon with a one-bit transparency mask.
+fn ico(pixels: &[u8]) -> Vec<u8> {
     let mut ico = anyos_std::vec![0, 0, 1, 0, 1, 0, 128, 128, 0, 0, 1, 0, 32, 0];
     for field in [
         40u32 + 65536 + 2048,
@@ -63,6 +66,82 @@ fn icon(id: &str) -> Vec<u8> {
         }
     }
     ico
+}
+
+fn folder(path: &str) -> bool {
+    info(path).is_some_and(|s| s[0] == 1 && s[2] & 1 == 0)
+}
+
+/// Package an application folder opens, if AXE created it.
+fn opens(path: &str) -> Option<String> {
+    if !folder(path) {
+        return None;
+    }
+    let text = String::from_utf8(read(&format!("{path}/Info.conf"), 1024).ok()?).ok()?;
+    let id = text.lines().find_map(|l| l.strip_prefix("axe_package="))?;
+    text.starts_with("id=org.anyos.axe.").then(|| id.into())
+}
+
+/// Delete an own shortcut, unless the user keeps other files in it.
+fn discard(path: &str) {
+    let plain = fs::read_dir(path).is_ok_and(|items| {
+        items.into_iter().all(|e| {
+            matches!(e.name.as_str(), "." | "..") || !e.is_dir() && !e.is_symlink && BUNDLE_FILES.contains(&e.name.as_str())
+        })
+    });
+    if plain {
+        clear(path);
+    }
+}
+
+/// Remove every shortcut to a package.
+pub(crate) fn drop_entry(store: &str, id: &str) {
+    let Some(dir) = applications(store).filter(|d| folder(d)) else { return };
+    let Ok(items) = fs::read_dir(&dir) else { return };
+    for item in items {
+        let path = format!("{dir}/{}", item.name);
+        if item.name.ends_with(".app") && opens(&path).as_deref() == Some(id) {
+            discard(&path);
+        }
+    }
+}
+
+/// Create the shortcut of an installed app under its own name and icon.
+pub(crate) fn add(store: &str, app: &crate::apps::Record, pixels: Option<&[u8]>) -> core::result::Result<(), String> {
+    const FAILED: &str = "The app is installed, but its entry in Applications could not be created.";
+    let dir = applications(store).ok_or(FAILED)?;
+    directory(&dir)?;
+    drop_entry(store, &app.id);
+    // The title is the app's own text: keep it a plain file name.
+    let name: String = app.title.chars().map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { ' ' } else { c }).collect();
+    let name = name.trim().trim_matches('.').trim();
+    let name = if name.is_empty() { app.id.as_str() } else { name };
+    let mut path = format!("{dir}/{name}.app");
+    if info(&path).is_some() {
+        path = format!("{dir}/{name} ({}).app", app.id);
+    }
+    let meta = format!(
+        "id=org.anyos.axe.{0}\nname={name}\nexec=Launch\nversion={1}\ncapabilities=filesystem,display,dll,event,thread,pipe,shm,process\naxe_package={0}\n",
+        app.id, app.version
+    );
+    let launcher = read(LAUNCHER, 512 * 1024)?;
+    let stage = format!("{dir}/.axe-{}", process::getpid());
+    if info(&path).is_some() || info(&stage).is_some() || fs::mkdir(&stage) != 0 {
+        return Err(FAILED.into());
+    }
+    let entry = format!("{stage}/Launch");
+    let icon = pixels.map_or_else(|| ico(&crate::play::icon_pixels(true)), ico);
+    if fs::write_bytes(&entry, &launcher).is_ok()
+        && fs::chmod(&entry, 0xF11) == 0
+        && fs::write_bytes(&format!("{stage}/Info.conf"), meta.as_bytes()).is_ok()
+        && fs::write_bytes(&format!("{stage}/Icon.ico"), &icon).is_ok()
+        && fs::rename(&stage, &path) == 0
+    {
+        println!("AXE_FINDER_PUBLISHED {}", app.id);
+        return Ok(());
+    }
+    clear(&stage);
+    Err(FAILED.into())
 }
 
 fn owned(path: &str, meta: &str) -> bool {
@@ -121,7 +200,7 @@ pub(super) fn publish(store: &str, id: &str) -> Result<()> {
     }
     let entry = format!("{stage}/Launch");
     let ready = fs::write_bytes(&entry, &launcher).is_ok()
-        && fs::chmod(&entry, 0o755) == 0
+        && fs::chmod(&entry, 0xF11) == 0
         && read(&entry, launcher.len()).is_ok_and(|bytes| bytes == launcher)
         && fs::write_bytes(&format!("{stage}/Info.conf"), meta.as_bytes()).is_ok()
         && fs::write_bytes(&format!("{stage}/Icon.ico"), &icon(id)).is_ok();

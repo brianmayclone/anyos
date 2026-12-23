@@ -4,9 +4,7 @@ extern crate alloc;
 #[path = "store_cache.rs"]
 mod cache;
 #[path = "store_desktop.rs"]
-mod desktop;
-#[path = "store_local.rs"]
-pub(crate) mod local;
+pub(crate) mod desktop;
 #[path = "store_profile.rs"]
 pub(crate) mod profile;
 use crate::repo::{self, original, Entry, Package, TWO_FAS};
@@ -201,6 +199,11 @@ fn runtime_ready(profile: &str) -> bool {
         core::str::from_utf8(&data).is_ok_and(|text| text.lines().any(|line| line == profile))
     }) && libaxe::probe("/System/axe/system/bin/axe-runtime") == Some(true)
 }
+/// Whether the general runtime handles a package. Saved 2FAS data of the
+/// first AXE versions stays with the profile that can read it.
+fn general(dir: &str, id: &str) -> bool {
+    crate::apps::ready() && (id != TWO_FAS || info(&format!("{dir}/AXEStore2.dat")).is_none())
+}
 fn launchable(p: &Package) -> bool {
     if let Some(g) = game::find(&p.id) {
         return g.accepts(p.size, &p.digest, &p.signer);
@@ -222,6 +225,7 @@ fn render(dir: &str, packages: &[Package]) -> Result<()> {
     println!("AXE-PROGRESS 92 Updating Android catalog");
     let mut tsv = String::new();
     let mut icons = String::new();
+    let apps = crate::apps::installed();
     for p in packages {
         if let Some(icon) = &p.icon {
             icons.push_str(icon);
@@ -231,9 +235,10 @@ fn render(dir: &str, packages: &[Package]) -> Result<()> {
         } else {
             &p.title
         };
-        let present = installed(dir, p);
-        let supported = launchable(p);
-        if present && supported {
+        let general = general(dir, &p.id);
+        let present = if general { apps.contains_key(&p.id) } else { installed(dir, p) };
+        let supported = general || launchable(p);
+        if present && supported && !general {
             if let Err(message) = desktop::publish(dir, &p.id) {
                 println!("axe: Finder entry unavailable for {} ({})", p.id, message);
             }
@@ -262,9 +267,40 @@ fn render(dir: &str, packages: &[Package]) -> Result<()> {
     );
     Ok(())
 }
-pub fn run(action: &str, id: &str) -> Result<()> {
+pub fn run(action: &str, id: &str) -> core::result::Result<(), String> {
     if !id.is_empty() && !repo::valid_id(id) {
-        return Err("Invalid Android package ID");
+        return Err("Invalid Android package ID".into());
+    }
+    let dir = libaxe::store_dir().ok_or("Account home unavailable")?;
+    if action == "open" && general(&dir, id) {
+        let old = path(&dir, id);
+        if crate::apps::find(id).is_none() && info(&old).is_some() {
+            // Installed by an earlier AXE version.
+            crate::apps::install(crate::apps::Checked::from_bytes(read(&old, repo::APK_LIMIT)?)?)?;
+            fs::unlink(&old);
+        }
+        return crate::apps::open(id);
+    }
+    transaction(action, id)
+}
+/// Every package of the stored catalog.
+fn catalog(entry: &Entry, index: &[u8]) -> Result<Vec<Package>> {
+    let mut packages = Vec::new();
+    repo::catalog(index, entry, |p| packages.push(p)).ok_or("Invalid F-Droid catalog")?;
+    // Reserve the identity even if a future repo carries a different 2FAS build.
+    packages.retain(|p| p.id != TWO_FAS);
+    packages.push(original());
+    Ok(packages)
+}
+fn transaction_list(dir: &str) -> Result<()> {
+    let (entry, index) = snapshot(dir, false)?;
+    let packages = catalog(&entry, &index)?;
+    drop(index);
+    render(dir, &packages)
+}
+fn transaction(action: &str, id: &str) -> core::result::Result<(), String> {
+    if !id.is_empty() && !repo::valid_id(id) {
+        return Err("Invalid Android package ID".into());
     }
     let dir = libaxe::store_dir().ok_or("Account home unavailable")?;
     if anyos_std::process::getuid() == 0 {
@@ -279,7 +315,7 @@ pub fn run(action: &str, id: &str) -> Result<()> {
         if let Some(g) = game::find(id).filter(|g| g.ready()) {
             g.prepare(&dir)?;
             drop(_guard);
-            return crate::play::store_game(g.profile);
+            return Ok(crate::play::store_game(g.profile)?);
         }
         if id == TWO_FAS && runtime_ready(crate::play::TWO_FAS) {
             println!("AXE: experimental encrypted local profile. Use synthetic accounts only.");
@@ -287,18 +323,26 @@ pub fn run(action: &str, id: &str) -> Result<()> {
             repo::verify_apk(read(&path(&dir, id), package.size)?, &package)?;
             let profile = profile::Profile::open(&dir)?;
             drop(_guard);
-            return crate::play::store_twofas(profile);
+            return Ok(crate::play::store_twofas(profile)?);
         }
         if id != AEGIS || !runtime_ready(crate::play::AEGIS) {
-            return Err("No verified AXE launch profile for this package");
+            return Err("No verified AXE launch profile for this package".into());
         }
         let bytes = read(&path(&dir, id), APP_SIZE)?;
         if bytes.len() != APP_SIZE {
-            return Err("Invalid installed APK length");
+            return Err("Invalid installed APK length".into());
         }
         repo::verify_identity(bytes, AEGIS, PIN, SIGNER)?;
         drop(_guard);
         crate::play::store_aegis();
+        return Ok(());
+    }
+    if action == "remove" && crate::apps::find(id).is_some() {
+        crate::apps::remove(id)?;
+        // The list of the App Store may not exist yet.
+        if transaction_list(&dir).is_err() {
+            println!("AXE: app list not updated");
+        }
         return Ok(());
     }
     let (entry, index) = snapshot(&dir, action == "catalog")?;
@@ -306,21 +350,28 @@ pub fn run(action: &str, id: &str) -> Result<()> {
         "AXE-PROGRESS {} Verifying Android catalog",
         if id.is_empty() { 82 } else { 5 }
     );
-    let mut packages = Vec::new();
-    repo::catalog(&index, &entry, |p| packages.push(p)).ok_or("Invalid F-Droid catalog")?;
+    let packages = catalog(&entry, &index)?;
     drop(index);
-    // Reserve the identity even if a future repo carries a different 2FAS build.
-    packages.retain(|p| p.id != TWO_FAS);
-    packages.push(original());
     if id.is_empty() {
         cache::prune(&dir, &packages, None);
-        return render(&dir, &packages);
+        return Ok(render(&dir, &packages)?);
     }
     let Some(p) = packages.iter().find(|p| p.id == id) else {
-        return Err("Package absent from signed index");
+        return Err("Package absent from signed index".into());
     };
     let file = path(&dir, id);
     match action {
+        "install" if general(&dir, id) => {
+            if crate::apps::find(id).is_none_or(|app| app.digest != p.digest) {
+                let url = if p.id == TWO_FAS { p.path.clone() } else { format!("{BASE}{}", p.path) };
+                let download = fetch(&url, &file, p.size)?;
+                println!("AXE-PROGRESS 82 Checking the publisher");
+                let verified = repo::verify_apk(read(&download.0, p.size)?, p)?;
+                drop(download);
+                println!("AXE-PROGRESS 87 Installing");
+                crate::apps::install(crate::apps::Checked::from_bytes(verified)?)?;
+            }
+        }
         "install" => {
             if !installed(&dir, p) {
                 if let Some(bytes) = cache::lookup(&dir, p) {
@@ -351,11 +402,11 @@ pub fn run(action: &str, id: &str) -> Result<()> {
                 drop(active);
             }
             if info(&file).is_some() && fs::unlink(&file) != 0 {
-                return Err("Removal failed");
+                return Err("Removal failed".into());
             }
             desktop::remove(&dir, id);
         }
-        _ => return Err("Unknown Android operation"),
+        _ => return Err("Unknown Android operation".into()),
     }
-    render(&dir, &packages)
+    Ok(render(&dir, &packages)?)
 }

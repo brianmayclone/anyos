@@ -4,8 +4,10 @@
 //! Supports RSA-2048 and RSA-4096 key sizes.
 
 use crate::crypto::bignum::BigUint;
+use crate::crypto::sha1;
 use crate::crypto::sha256;
 use crate::crypto::sha384;
+use crate::crypto::sha512;
 use alloc::vec::Vec;
 
 /// RSA public key (modulus n, exponent e).
@@ -173,22 +175,29 @@ fn mgf1(seed: &[u8], mask_len: usize, hash_alg: HashAlgorithm) -> Vec<u8> {
 /// Hash algorithms used with RSA signatures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HashAlgorithm {
+    /// Only for file signatures of old Android packages, never for TLS.
+    Sha1,
     Sha256,
     Sha384,
+    Sha512,
 }
 
 impl HashAlgorithm {
     pub fn digest_len(&self) -> usize {
         match self {
+            HashAlgorithm::Sha1 => 20,
             HashAlgorithm::Sha256 => 32,
             HashAlgorithm::Sha384 => 48,
+            HashAlgorithm::Sha512 => 64,
         }
     }
 
     pub fn hash(&self, data: &[u8]) -> Vec<u8> {
         match self {
+            HashAlgorithm::Sha1 => sha1::sha1(data).to_vec(),
             HashAlgorithm::Sha256 => sha256::sha256(data).to_vec(),
             HashAlgorithm::Sha384 => sha384::sha384(data).to_vec(),
+            HashAlgorithm::Sha512 => sha512::sha512(data).to_vec(),
         }
     }
 }
@@ -200,6 +209,11 @@ fn build_digest_info(hash: &[u8], alg: HashAlgorithm) -> Vec<u8> {
     //   digest OCTET STRING
     // }
     let (oid, hash_len) = match alg {
+        HashAlgorithm::Sha1 => (
+            // OID 1.3.14.3.2.26 (SHA-1)
+            &[0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00][..],
+            20usize,
+        ),
         HashAlgorithm::Sha256 => (
             // OID 2.16.840.1.101.3.4.2.1 (SHA-256)
             &[
@@ -215,6 +229,14 @@ fn build_digest_info(hash: &[u8], alg: HashAlgorithm) -> Vec<u8> {
                 0x00,
             ][..],
             48usize,
+        ),
+        HashAlgorithm::Sha512 => (
+            // OID 2.16.840.1.101.3.4.2.3 (SHA-512)
+            &[
+                0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03, 0x05,
+                0x00,
+            ][..],
+            64usize,
         ),
     };
 

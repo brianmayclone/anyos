@@ -2,6 +2,8 @@
 // mount, process and IPC namespace, the Android tree read-only, the app's
 // data as the only writable directory. Static, so it needs no libraries.
 //   enter TREE DATA APK SOCKET WIDTH HEIGHT DENSITY [NAME=VALUE...]
+// APK is a path, or "installed" or "staged" for the account's own copy of
+// the package named by DATA: anyOS passes at most 255 bytes of arguments.
 // SOCKET is the window's listening socket, or "-" to only report messages.
 #define _GNU_SOURCE
 #include <errno.h>
@@ -132,6 +134,12 @@ int main(int argc, char** argv) {
   if (!end || end == data || end - data >= (long)sizeof user) return 64;
   memcpy(user, data, end - data);
   user[end - data] = 0;
+  static char own[512];
+  const char* kind = !strcmp(apk, "installed") ? "apk" : !strcmp(apk, "staged") ? "new" : NULL;
+  if (kind) {
+    snprintf(own, sizeof own, "%s/.apps%s.%s", user, end, kind);
+    apk = own;
+  }
   // An administrator's app runs as somebody else, who has to pass through.
   // LXE lets nobody pass who may not also list the folder.
   private_directory(user, uid ? 0700 : 0755, uid, uid);
@@ -181,7 +189,7 @@ int main(int argc, char** argv) {
   if (mkdir("newroot", 0755) || mkdir("oldroot", 0755)) die("mkdir");
   if (mount("newroot", "newroot", NULL, MS_SILENT | MS_MGC_VAL | MS_BIND | MS_REC, NULL)) die("new root");
   if (syscall(SYS_pivot_root, "/tmp", "oldroot") || chdir("/")) die("pivot_root");
-  char path[512], from[512];
+  char path[600], from[600];
 #define AT(p) (snprintf(path, sizeof path, "/newroot%s", p), path)
 #define OLD(p) (snprintf(from, sizeof from, "/oldroot%s", p), from)
   static const char* const system[] = {"/system", "/apex", "/product", "/system_ext", "/vendor", "/linkerconfig"};

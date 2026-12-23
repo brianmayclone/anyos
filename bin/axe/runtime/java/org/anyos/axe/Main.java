@@ -32,6 +32,15 @@ public final class Main {
             Misc.install();
             Media.install();
             Keystore.install();
+            if (System.getenv("AXE_DESCRIBE") != null) {
+                // The installer asks for name and icon. No code of the app runs.
+                Host.connect();
+                android.os.Looper.prepareMainLooper();
+                android.content.Context system = ActivityThread.systemMain().getSystemContext();
+                Host.describe(system.createApplicationContext(Packages.info.applicationInfo,
+                        android.content.Context.CONTEXT_IGNORE_SECURITY));
+                Runtime.getRuntime().halt(0);
+            }
             Host.size(width, height);
             if (Host.connect()) Input.start();
             if (System.getenv("AXE_WATCH") != null) watch(Thread.currentThread());

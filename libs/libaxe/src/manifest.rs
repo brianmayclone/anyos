@@ -45,6 +45,33 @@ pub struct ManifestInfo {
     pub version: Option<String>,
     pub code: u64,
     pub split: bool,
+    /// Oldest Android version the app accepts, and the one it was made for.
+    pub min: u32,
+    pub target: u32,
+}
+
+/// Read the version limits of a uses-sdk element.
+fn versions(pool: &[u8], ext: &[u8], info: &mut ManifestInfo) -> Option<()> {
+    if string(pool, int(ext, 4)?).as_deref() != Some("uses-sdk") {
+        return Some(());
+    }
+    let (start, stride, count) = (word(ext, 8)?, word(ext, 10)?, word(ext, 12)?);
+    if start < 20 || stride < 20 || count > 256 {
+        return None;
+    }
+    for attr in ext.get(start..start + stride * count)?.chunks_exact(stride) {
+        // A name in place of a number means an unreleased version.
+        let value = match attr[15] {
+            16 | 17 => int(attr, 16)? as u32,
+            _ => 10000,
+        };
+        match string(pool, int(attr, 4)?)?.as_str() {
+            "minSdkVersion" => info.min = info.min.max(value),
+            "targetSdkVersion" => info.target = info.target.max(value),
+            _ => {}
+        }
+    }
+    Some(())
 }
 
 pub fn package(xml: &[u8]) -> Option<String> {
@@ -78,6 +105,9 @@ pub fn parse(xml: &[u8]) -> Option<ManifestInfo> {
             }
             0x102 => {
                 depth += 1;
+                if depth == 2 {
+                    versions(pool?, &c[h..], &mut info)?;
+                }
                 if depth != 1 {
                     continue;
                 }
@@ -153,6 +183,8 @@ pub fn parse(xml: &[u8]) -> Option<ManifestInfo> {
     }
     if depth == 0 {
         info.package = result?;
+        info.min = info.min.max(1);
+        info.target = info.target.max(info.min);
         info.code = (high.unwrap_or(0) as u64) << 32 | low.unwrap_or(0) as u64;
         Some(info)
     } else {

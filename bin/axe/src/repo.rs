@@ -12,7 +12,7 @@ use libtls::{
 };
 use libzip::zip::ZipReader;
 pub const INDEX_LIMIT: usize = 112 * 1024 * 1024;
-pub const APK_LIMIT: usize = 64 * 1024 * 1024;
+pub const APK_LIMIT: usize = 512 * 1024 * 1024;
 
 pub fn hex(bytes: &[u8]) -> String {
     const HEX: &[u8] = b"0123456789abcdef";
@@ -303,133 +303,6 @@ pub fn catalog(index: &[u8], entry: &Entry, mut emit: impl FnMut(Package)) -> Op
     }
 }
 
-fn u32le(v: &[u8]) -> Option<usize> {
-    Some(u32::from_le_bytes(v.get(..4)?.try_into().ok()?) as usize)
-}
-fn u64le(v: &[u8]) -> Option<usize> {
-    usize::try_from(u64::from_le_bytes(v.get(..8)?.try_into().ok()?)).ok()
-}
-fn field<'a>(input: &mut &'a [u8]) -> Option<&'a [u8]> {
-    let n = u32le(input)?;
-    let bytes = input.get(4..)?;
-    let result = bytes.get(..n)?;
-    *input = bytes.get(n..)?;
-    Some(result)
-}
-fn only(mut input: &[u8]) -> Option<&[u8]> {
-    let result = field(&mut input)?;
-    input.is_empty().then_some(result)
-}
-fn rsa_sha256(input: &[u8]) -> Option<&[u8]> {
-    let record = only(input)?;
-    if u32le(record)? != 0x0103 {
-        return None;
-    }
-    only(&record[4..])
-}
-
-// Read exactly the SubjectPublicKeyInfo of the leaf certificate.
-fn subject_key(cert: &[u8]) -> Option<&[u8]> {
-    use libtls::x509::asn1::{parse_tlv, TlvIterator, TAG_CONTEXT_0, TAG_SEQUENCE};
-    let seq = parse_tlv(cert)?;
-    if seq.total_len != cert.len() || seq.tag != TAG_SEQUENCE {
-        return None;
-    }
-    let tbs = parse_tlv(seq.value)?;
-    if tbs.tag != TAG_SEQUENCE {
-        return None;
-    }
-    let mut fields = TlvIterator::new(tbs.value);
-    if fields.next()?.tag == TAG_CONTEXT_0 {
-        fields.next()?;
-    }
-    // Skip signature algorithm, issuer, validity and subject.
-    let key = fields.nth(4)?;
-    (key.tag == TAG_SEQUENCE).then_some(key.value)
-}
-
-// Support the single RSA/SHA-256 signer layout used by the tested releases.
-// https://source.android.com/docs/security/features/apksigning/v2
-fn signed_by(apk: &[u8], signer: &str) -> Option<()> {
-    (verified_signer(apk)? == signer).then_some(())
-}
-
-pub(crate) fn verified_signer(apk: &[u8]) -> Option<String> {
-    use libtls::crypto::sha256::Sha256;
-    let eocd = apk.len().checked_sub(22)?;
-    let end = apk.get(eocd..)?;
-    if !end.starts_with(b"PK\x05\x06") || end[20..] != [0, 0] {
-        return None;
-    }
-    let cd = u32le(&end[16..])?;
-    if cd.checked_add(u32le(&end[12..])?)? != eocd {
-        return None;
-    }
-    let tail = cd.checked_sub(24)?;
-    if &apk[tail + 8..cd] != b"APK Sig Block 42" {
-        return None;
-    }
-    let size = u64le(&apk[tail..])?;
-    let start = cd.checked_sub(size)?.checked_sub(8)?;
-    if u64le(&apk[start..])? != size {
-        return None;
-    }
-    let mut pairs = apk.get(start + 8..tail)?;
-    let mut v2 = None;
-    while !pairs.is_empty() {
-        let n = u64le(pairs)?;
-        let bytes = pairs.get(8..)?;
-        let pair = bytes.get(..n)?;
-        if u32le(pair)? == 0x7109871a && v2.replace(&pair[4..]).is_some() {
-            return None;
-        }
-        pairs = bytes.get(n..)?;
-    }
-    let mut record = only(only(v2?)?)?;
-    let signed = field(&mut record)?;
-    let signature = rsa_sha256(field(&mut record)?)?;
-    let spki = only(record)?;
-    let mut inner = signed;
-    let expected = rsa_sha256(field(&mut inner)?)?;
-    let cert = only(field(&mut inner)?)?;
-    let _attributes = field(&mut inner)?;
-    let public = libtls::x509::asn1::parse_tlv(spki)?;
-    if (!inner.is_empty() && inner != [0; 4])
-        || spki.len() < 128
-        || public.total_len != spki.len()
-        || public.tag != libtls::x509::asn1::TAG_SEQUENCE
-        || public.value != subject_key(cert)?
-    {
-        return None;
-    }
-    let PublicKey::Rsa(key) = parse_certificate(cert)?.public_key else {
-        return None;
-    };
-    if key.n.bit_len() < 2048
-        || key.n.bit_len() > 4096
-        || !verify_pkcs1_v15(&key, signature, &sha256(signed), HashAlgorithm::Sha256)
-    {
-        return None;
-    }
-    let mut patched = end.to_vec();
-    patched[16..20].copy_from_slice(&(start as u32).to_le_bytes());
-    let mut digests = Vec::new();
-    for section in [&apk[..start], &apk[cd..eocd], &patched] {
-        for piece in section.chunks(1024 * 1024) {
-            let mut chunk = Sha256::new();
-            chunk.update(&[0xa5]);
-            chunk.update(&(piece.len() as u32).to_le_bytes());
-            chunk.update(piece);
-            digests.extend_from_slice(&chunk.finalize());
-        }
-    }
-    let mut root = Sha256::new();
-    root.update(&[0x5a]);
-    root.update(&((digests.len() / 32) as u32).to_le_bytes());
-    root.update(&digests);
-    (expected == root.finalize()).then(|| hex(&sha256(cert)))
-}
-
 pub fn verify_apk(bytes: Vec<u8>, p: &Package) -> Result<Vec<u8>, &'static str> {
     if bytes.len() != p.size {
         return Err("APK size mismatch");
@@ -445,11 +318,14 @@ pub fn verify_identity(
     if hex(&sha256(&bytes)) != digest {
         return Err("APK digest mismatch");
     }
-    signed_by(&bytes, signer).ok_or("Unsupported or invalid APK v2 signature")?;
     let zip = ZipReader::parse(bytes).ok_or("Invalid APK ZIP")?;
-    let xml = member(&zip, "AndroidManifest.xml", 1024 * 1024).ok_or("Invalid Android manifest")?;
-    if libaxe::manifest_package(&xml).as_deref() != Some(id) {
+    let xml = member(&zip, "AndroidManifest.xml", 4 << 20).ok_or("Invalid Android manifest")?;
+    let manifest = libaxe::manifest_info(&xml).ok_or("Invalid Android manifest")?;
+    if manifest.package != id {
         return Err("APK identity mismatch");
+    }
+    if crate::signature::publisher(&zip, manifest.target)? != signer {
+        return Err("The package comes from a different publisher");
     }
     Ok(zip.data)
 }
