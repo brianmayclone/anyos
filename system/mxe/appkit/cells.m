@@ -100,7 +100,11 @@ static char cell_key;
 @end
 @implementation NSSlider (NSCells)
 + (Class)cellClass { return [NSSliderCell class]; }
-- (id)initWithCoder:(NSCoder *)c { NSCell *k = [c decodeObjectForKey:@"NSCell"]; (void)k; if ((self = [super initWithCoder:c])) if (![self maxValue]) [self setMaxValue:100]; return self; }
+- (id)initWithCoder:(NSCoder *)c {
+  // The cell answers with its own numbers until it belongs to the slider.
+  NSSliderCell *k = [c decodeObjectForKey:@"NSCell"]; double a = 0, b = 0, v = 0; if ([k isKindOfClass:[NSSliderCell class]]) { a = [k minValue]; b = [k maxValue]; v = [k doubleValue]; }
+  if ((self = [super initWithCoder:c])) { [self setMaxValue:b > a ? b : 1]; [self setMinValue:a]; [self setDoubleValue:v]; } return self;
+}
 @end
 @implementation NSProgressIndicator (NSCells)
 - (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { uint32_t f = (uint32_t)[c decodeIntForKey:@"NSpiFlags"]; [self setMaxValue:[c containsValueForKey:@"NSMaxValue"] ? [c decodeDoubleForKey:@"NSMaxValue"] : 100]; [self setMinValue:[c decodeDoubleForKey:@"NSMinValue"]]; [self setIndeterminate:f >> 1 & 1]; [self setDisplayedWhenStopped:!(f >> 13 & 1)]; [self setStyle:f >> 12 & 1]; } return self; }

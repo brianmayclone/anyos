@@ -38,7 +38,10 @@ static CGFloat bar(NSWindowStyleMask m) { return m & NSWindowStyleMaskTitled ? B
 - (NSRect)frame { return _frame; } - (NSInteger)windowNumber { return _number; } - (NSScreen *)screen { return [NSScreen mainScreen]; } - (CGFloat)backingScaleFactor { return display.scale / 100.; }
 - (NSWindowStyleMask)styleMask { return _style; } - (void)setStyleMask:(NSWindowStyleMask)m { _style = m; }
 #define SIMPLE(type, get, set, field) - (type)get { return field; } - (void)set:(type)v { field = v; }
-SIMPLE(NSInteger, level, setLevel, _level) SIMPLE(NSSize, maxSize, setMaxSize, _most) SIMPLE(CGFloat, alphaValue, setAlphaValue, _alpha) SIMPLE(BOOL, hasShadow, setHasShadow, _shadow) SIMPLE(BOOL, documentEdited, setDocumentEdited, _edited) SIMPLE(BOOL, hidesOnDeactivate, setHidesOnDeactivate, _hides) SIMPLE(BOOL, opaque, setOpaque, _opaque) SIMPLE(NSView *, initialFirstResponder, setInitialFirstResponder, _initial)
+// The desktop shows windows with their full colours. One that has faded out completely is hidden.
+#define FADED (_alpha < .02)
+- (CGFloat)alphaValue { return _alpha; } - (void)setAlphaValue:(CGFloat)a { BOOL was = FADED; _alpha = fmax(0, fmin(1, a)); if (FADED != was && _exists && _visible) display_words(MESSAGE_VISIBLE, (uint32_t)_number, 1, was); }
+SIMPLE(NSInteger, level, setLevel, _level) SIMPLE(NSSize, maxSize, setMaxSize, _most) SIMPLE(BOOL, hasShadow, setHasShadow, _shadow) SIMPLE(BOOL, documentEdited, setDocumentEdited, _edited) SIMPLE(BOOL, hidesOnDeactivate, setHidesOnDeactivate, _hides) SIMPLE(BOOL, opaque, setOpaque, _opaque) SIMPLE(NSView *, initialFirstResponder, setInitialFirstResponder, _initial)
 - (BOOL)isOpaque { return _opaque; } - (BOOL)isDocumentEdited { return _edited; } - (BOOL)releasedWhenClosed { return _releases; } - (BOOL)isReleasedWhenClosed { return _releases; } - (void)setReleasedWhenClosed:(BOOL)y { _releases = y; }
 - (BOOL)acceptsMouseMovedEvents { return YES; } - (void)setAcceptsMouseMovedEvents:(BOOL)y { }
 - (NSSize)minSize { return _least; } - (void)setMinSize:(NSSize)s { _least = s; [self _limits]; }
@@ -66,7 +69,7 @@ static NSView *wanting_keys(NSView *v) {
   NSNotificationCenter *c = [NSNotificationCenter defaultCenter]; if (!on) { if (key_window != self) return; key_window = nil; [c postNotificationName:NSWindowDidResignKeyNotification object:self]; [c postNotificationName:NSWindowDidResignMainNotification object:self]; return; }
   if (key_window == self || ![self canBecomeKeyWindow]) return; [key_window _key:NO]; key_window = self; if (!_first || _first == self) { NSView *v = _initial ? _initial : _asked ? nil : wanting_keys(_content); if (v) [self makeFirstResponder:v]; } _asked = YES; [c postNotificationName:NSWindowDidBecomeKeyNotification object:self]; if ([self canBecomeMainWindow]) [c postNotificationName:NSWindowDidBecomeMainNotification object:self]; menu_changed();
 }
-- (void)orderFrontRegardless { [[self retain] autorelease]; NSMutableArray *a = open_windows(); [a removeObjectIdenticalTo:self]; [a insertObject:self atIndex:0]; BOOL had = _exists; [self _open]; if (had && !_visible) display_words(MESSAGE_VISIBLE, (uint32_t)_number, 1, 1); _visible = YES; [_content displayIfNeeded]; }
+- (void)orderFrontRegardless { [[self retain] autorelease]; NSMutableArray *a = open_windows(); [a removeObjectIdenticalTo:self]; [a insertObject:self atIndex:0]; BOOL had = _exists; [self _open]; if (FADED ? !had : had && !_visible) display_words(MESSAGE_VISIBLE, (uint32_t)_number, 1, !FADED); _visible = YES; [_content displayIfNeeded]; }
 - (void)orderFront:(id)s { [self orderFrontRegardless]; } - (void)orderBack:(id)s { [self orderFrontRegardless]; }
 - (void)orderWindow:(NSInteger)p relativeTo:(NSInteger)n { p ? [self orderFrontRegardless] : [self orderOut:nil]; }
 - (void)orderOut:(id)s { if (!_visible) return; _visible = NO; if (_exists) display_words(MESSAGE_VISIBLE, (uint32_t)_number, 1, 0); [self _passKey]; }

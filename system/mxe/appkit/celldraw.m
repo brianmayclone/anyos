@@ -58,6 +58,7 @@ static int look(NSCell *c) { return ([c isHighlighted] ? LOOK_PRESSED : 0) | ([c
 @end
 
 @implementation NSSliderCell { double _least, _most; BOOL _upright; }
+- (id)initWithCoder:(NSCoder *)c { if ((self = [super initWithCoder:c])) { _least = [c decodeDoubleForKey:@"NSMinValue"]; _most = [c containsValueForKey:@"NSMaxValue"] ? [c decodeDoubleForKey:@"NSMaxValue"] : 1; if ([c containsValueForKey:@"NSValue"]) [self setDoubleValue:[c decodeDoubleForKey:@"NSValue"]]; } return self; }
 - (id)init { if ((self = [super init])) _most = 1; return self; }
 - (NSSlider *)_slider { NSControl *o = [self _owner]; return [o isKindOfClass:[NSSlider class]] ? (NSSlider *)o : nil; }
 - (double)minValue { NSSlider *s = [self _slider]; return s ? [s minValue] : _least; } - (void)setMinValue:(double)v { _least = v; [[self _slider] setMinValue:v]; } - (double)maxValue { NSSlider *s = [self _slider]; return s ? [s maxValue] : _most; } - (void)setMaxValue:(double)v { _most = v; [[self _slider] setMaxValue:v]; }

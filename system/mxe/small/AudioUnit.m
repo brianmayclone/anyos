@@ -44,7 +44,7 @@ static OSStatus property(Unit *u, UInt32 p, UInt32 s, UInt32 e, void *out, UInt3
   _Alignas(8) UInt8 b[256]; UInt32 m = 4, *w = (UInt32 *)b; if (e > 1) return BAD_ELEMENT; bool can = false;
   switch (p) {
     case 8: { Format f = s == 1 && !e ? u->player.format : floats(RATE, 2, true); can = s == 1 && !e; memcpy(b, &f, m = sizeof f); break; } case 2: { Float64 r = s == 1 ? u->player.format.rate : RATE; memcpy(b, &r, m = 8); can = s == 1; break; }
-    case 11: *w = 1; break; case 12: { Float64 r = 0; memcpy(b, &r, m = 8); break; } case 13: ((SInt16 *)b)[0] = -1; ((SInt16 *)b)[1] = 2; break; case 14: *w = u->slice; can = true; break; case 22: *w = (UInt32)u->last; u->last = 0; break; case 23: memcpy(b, &u->input, m = sizeof u->input); can = true; break; case 51: *w = 1; can = true; break;
+    case 11: *w = 1; break; case 19: w[0] = u->player.format.channels == 1 ? 100 << 16 | 1 : 101 << 16 | 2; w[1] = w[2] = 0; m = 12; can = s == 1; break; case 12: { Float64 r = 0; memcpy(b, &r, m = 8); break; } case 13: ((SInt16 *)b)[0] = -1; ((SInt16 *)b)[1] = 2; break; case 14: *w = u->slice; can = true; break; case 22: *w = (UInt32)u->last; u->last = 0; break; case 23: memcpy(b, &u->input, m = sizeof u->input); can = true; break; case 51: *w = 1; can = true; break;
     case 2000: *w = 2; can = true; break; case 2001: *w = atomic_load(&u->player.running); break; case 2003: *w = e == 0; can = true; break; case 2006: *w = e == 0; break; case 2002: memcpy(b, u->map, m = u->mapped * 4); can = true; break;
     default: { if (p < 0x20000000) return INVALID; Get get = dlsym(RTLD_DEFAULT, "AudioObjectGetPropertyData"); Address a = device(p); m = sizeof b; if (s == 1) a.scope = 'inpt'; OSStatus r = get ? get(2, &a, 0, NULL, &m, b) : INVALID; if (r) return r; } }
   if (writable) *writable = can; if (out) { if (*n < m) return BAD_VALUE; memcpy(out, b, m); } *n = m; return 0;
@@ -56,6 +56,8 @@ OSStatus AudioUnitSetProperty(void *p, UInt32 i, UInt32 s, UInt32 e, const void 
     case 8: { Format f; if (!in || n < sizeof f) return BAD_VALUE; memcpy(&f, in, sizeof f); if (s != 1 || e) return e ? BAD_ELEMENT : 0; if (!usable(&f)) return BAD_FORMAT; if (busy) return READY; u->player.format = f; tell(u, 8); return 0; }
     case 2: { Float64 r; if (!in || n < 8) return BAD_VALUE; memcpy(&r, in, 8); if (s != 1) return 0; if (busy) return READY; Format f = u->player.format; f.rate = r; if (!usable(&f)) return BAD_VALUE; u->player.format = f; return 0; }
     case 14: if (!v) return BAD_VALUE; u->slice = v; return 0; case 23: if (n < sizeof u->input) return BAD_VALUE; if (in) memcpy(&u->input, in, sizeof u->input); else u->input = (Callback){0}; return 0;
+    // Mono or left and right; more channels are taken in the order in which they come.
+    case 19: return in && n < 12 ? BAD_VALUE : 0;
     case 26: case 51: case 2007: return 0; case 2000: return v == 2 || !v ? 0 : BAD_VALUE; case 2003: return e && v ? BAD_VALUE : 0; case 2002: u->mapped = n / 4 > MOST_CHANNELS ? MOST_CHANNELS : n / 4; if (in) memcpy(u->map, in, u->mapped * 4); return 0;
     default: { if (i < 0x20000000) return INVALID; Set set = dlsym(RTLD_DEFAULT, "AudioObjectSetPropertyData"); Address a = device(i); return set ? set(2, &a, 0, NULL, n, in) : INVALID; } }
 }

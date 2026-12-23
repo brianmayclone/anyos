@@ -17,13 +17,19 @@ impl Slider {
         }
     }
 
+    /// The thumb stays inside a low slider. What lies outside is not repainted.
+    fn thumb(&self) -> u32 {
+        THUMB.min(self.base.h).max(4)
+    }
+
     pub(crate) fn value_from_x(&self, local_x: i32) -> u32 {
         // The centre of the thumb travels from one end to the other.
-        let usable = self.base.w as i32 - THUMB as i32;
+        let thumb = self.thumb() as i32;
+        let usable = self.base.w as i32 - thumb;
         if usable <= 0 {
             return 0;
         }
-        let along = (local_x - THUMB as i32 / 2).clamp(0, usable);
+        let along = (local_x - thumb / 2).clamp(0, usable);
         ((along * 100 + usable / 2) / usable) as u32
     }
 }
@@ -52,7 +58,7 @@ impl Control for Slider {
         let track_r = track_h / 2;
         let track_y = y + (h as i32 - track_h as i32) / 2;
         // Round, and as white as the switches, so it stands out in both designs.
-        let thumb = crate::theme::scale(THUMB);
+        let thumb = crate::theme::scale(self.thumb());
         let (thumb_w, thumb_h, thumb_r) = (thumb, thumb, thumb / 2);
         let val = b.state.min(100);
         let usable = w.saturating_sub(thumb_w);
