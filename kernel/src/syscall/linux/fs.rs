@@ -181,14 +181,12 @@ fn open_tty(linux_flags: u64) -> u64 {
     } else {
         crate::fs::fd_table::FdKind::Tty
     };
-    let fd = match crate::task::scheduler::current_fd_alloc(kind) {
-        Some(fd) => fd,
-        None => return linux_err(EMFILE),
+    // Programs open their terminal with O_NONBLOCK to drop what was typed.
+    let flags = crate::fs::fd_table::FdFlags {
+        cloexec: linux_flags & 0o2000000 != 0,
+        nonblock: linux_flags & 0o4000 != 0,
     };
-    if (linux_flags & 0o2000000) != 0 {
-        crate::task::scheduler::current_fd_set_cloexec(fd, true);
-    }
-    return fd as u64;
+    crate::task::scheduler::current_fd_alloc_flags(kind, flags).map_or(linux_err(EMFILE), u64::from)
 }
 
 pub(super) fn linux_open_linux_path(path: &str, linux_flags: u64, mode: u64) -> u64 {
