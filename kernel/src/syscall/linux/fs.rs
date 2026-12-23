@@ -1965,23 +1965,14 @@ pub(super) fn linux_getdents64(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
     if file_type != crate::fs::file::FileType::Directory {
         return linux_err(ENOTTY);
     }
-    let path = match crate::fs::vfs::get_fd_path(global_id) {
-        Ok(path) => path,
-        Err(e) => return linux_fs_err(e),
-    };
-    let entries = match crate::fs::vfs::read_dir(&path) {
-        Ok(entries) => entries,
-        Err(e) => return linux_fs_err(e),
-    };
-
     let start = position as usize;
+    let (path, listing) = match directory_listing(global_id, start) {
+        Ok(found) => found,
+        Err(e) => return linux_fs_err(e),
+    };
     let mut written = 0usize;
     let mut next_index = start;
-    let root = current_linux_rootfs();
-    let cases = case_names::of(&root).is_some_and(|c| c.contains(&root, &path));
-    let pipes = fifo::children(&path);
-    let sockets = socket::unix::children(&path);
-    for (idx, (name, dtype, ino)) in directory_entries(&path, cases, &entries, &pipes, &sockets).enumerate().skip(start) {
+    for (idx, &(ref name, dtype, ino)) in listing.iter().enumerate().skip(start) {
         let reclen = align_up(19 + name.len() + 1, 8);
         if written + reclen > count as usize {
             break;
@@ -2039,23 +2030,14 @@ pub(super) fn linux_getdents(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
     if file_type != crate::fs::file::FileType::Directory {
         return linux_err(ENOTTY);
     }
-    let path = match crate::fs::vfs::get_fd_path(global_id) {
-        Ok(path) => path,
-        Err(e) => return linux_fs_err(e),
-    };
-    let entries = match crate::fs::vfs::read_dir(&path) {
-        Ok(entries) => entries,
-        Err(e) => return linux_fs_err(e),
-    };
-
     let start = position as usize;
+    let (path, listing) = match directory_listing(global_id, start) {
+        Ok(found) => found,
+        Err(e) => return linux_fs_err(e),
+    };
     let mut written = 0usize;
     let mut next_index = start;
-    let root = current_linux_rootfs();
-    let cases = case_names::of(&root).is_some_and(|c| c.contains(&root, &path));
-    let pipes = fifo::children(&path);
-    let sockets = socket::unix::children(&path);
-    for (idx, (name, dtype, ino)) in directory_entries(&path, cases, &entries, &pipes, &sockets).enumerate().skip(start) {
+    for (idx, &(ref name, dtype, ino)) in listing.iter().enumerate().skip(start) {
         let reclen = align_up(18 + name.len() + 2, 8);
         if written + reclen > count as usize {
             break;
@@ -2083,6 +2065,32 @@ pub(super) fn linux_getdents(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
     }
     let _ = crate::fs::vfs::lseek(global_id, next_index as i64, 0);
     written as u64
+}
+
+/// Path and entries of an open directory. Reading from the start takes a new
+/// list. Later calls go on in it, so removing files meanwhile, as `rm -r` in
+/// Node does, never makes a reader skip others.
+fn directory_listing(
+    global_id: u32, start: usize,
+) -> Result<(String, alloc::sync::Arc<crate::fs::file::Listing>), crate::fs::vfs::FsError> {
+    let path = crate::fs::vfs::get_fd_path(global_id)?;
+    if start != 0 {
+        if let Some(listing) = crate::fs::vfs::listing(global_id) {
+            return Ok((path, listing));
+        }
+    }
+    let entries = crate::fs::vfs::read_dir(&path)?;
+    let root = current_linux_rootfs();
+    let cases = case_names::of(&root).is_some_and(|c| c.contains(&root, &path));
+    let pipes = fifo::children(&path);
+    let sockets = socket::unix::children(&path);
+    let listing = alloc::sync::Arc::new(
+        directory_entries(&path, cases, &entries, &pipes, &sockets)
+            .map(|(name, kind, ino)| (String::from(name), kind, ino))
+            .collect::<crate::fs::file::Listing>(),
+    );
+    crate::fs::vfs::set_listing(global_id, listing.clone());
+    Ok((path, listing))
 }
 
 fn directory_entries<'a>(

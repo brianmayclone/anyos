@@ -59,6 +59,9 @@ impl FileFlags {
     };
 }
 
+/// Name, Linux type and, where it does not follow from the name, the inode.
+pub(crate) type Listing = Vec<(String, u8, Option<u64>)>;
+
 /// An open file description (global, shared via refcount across fork/dup).
 /// The `fd` field is the global slot index in the VFS open_files table.
 pub struct OpenFile {
@@ -96,6 +99,8 @@ pub struct OpenFile {
     pub lock_cookie: u64,
     /// OFD byte-range locks follow the open description through dup and fork.
     pub(crate) ofd_locks: Vec<crate::fs::vfs::ofd::Lock>,
+    /// The entries of an open directory since it was last read from the start.
+    pub(crate) listing: Option<alloc::sync::Arc<Listing>>,
     #[cfg(target_arch = "x86_64")]
     pub(crate) shm: Option<alloc::sync::Arc<crate::fs::vfs::shm::Anonymous>>,
     /// FAT chain seek cache: (byte_offset, cluster) — avoids re-walking

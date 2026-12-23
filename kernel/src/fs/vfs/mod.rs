@@ -1449,6 +1449,7 @@ fn insert_detached_open(result: DetachedOpenResult) -> Result<FileDescriptor, Fs
         advisory_lock: None,
         lock_cookie: 0,
         ofd_locks: Vec::new(),
+        listing: None,
         #[cfg(target_arch = "x86_64")]
         shm: None,
         tmpfs: None,
@@ -2782,6 +2783,7 @@ fn open_backing(
             advisory_lock: None,
             lock_cookie: 0,
             ofd_locks: Vec::new(),
+            listing: None,
             #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
@@ -2826,6 +2828,7 @@ fn open_backing(
                         advisory_lock: None,
                         lock_cookie: 0,
                         ofd_locks: Vec::new(),
+                        listing: None,
                         #[cfg(target_arch = "x86_64")]
                         shm: None,
                         tmpfs: None,
@@ -2871,6 +2874,7 @@ fn open_backing(
                         advisory_lock: None,
                         lock_cookie: 0,
                         ofd_locks: Vec::new(),
+                        listing: None,
                         #[cfg(target_arch = "x86_64")]
                         shm: None,
                         tmpfs: None,
@@ -2958,6 +2962,7 @@ fn open_backing(
                     advisory_lock: None,
                     lock_cookie: 0,
                     ofd_locks: Vec::new(),
+                    listing: None,
                     #[cfg(target_arch = "x86_64")]
                     shm: None,
                     tmpfs: None,
@@ -3030,6 +3035,7 @@ fn open_backing(
                     advisory_lock: None,
                     lock_cookie: 0,
                     ofd_locks: Vec::new(),
+                    listing: None,
                     #[cfg(target_arch = "x86_64")]
                     shm: None,
                     tmpfs: None,
@@ -3096,6 +3102,7 @@ fn open_backing(
                     advisory_lock: None,
                     lock_cookie: 0,
                     ofd_locks: Vec::new(),
+                    listing: None,
                     #[cfg(target_arch = "x86_64")]
                     shm: None,
                     tmpfs: None,
@@ -3183,6 +3190,7 @@ fn open_backing(
             advisory_lock: None,
             lock_cookie: 0,
             ofd_locks: Vec::new(),
+            listing: None,
             #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
@@ -3259,6 +3267,7 @@ fn open_backing(
             advisory_lock: None,
             lock_cookie: 0,
             ofd_locks: Vec::new(),
+            listing: None,
             #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
@@ -3304,6 +3313,7 @@ fn open_backing(
             advisory_lock: None,
             lock_cookie: 0,
             ofd_locks: Vec::new(),
+            listing: None,
             #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
@@ -3369,6 +3379,7 @@ fn open_backing(
             advisory_lock: None,
             lock_cookie: 0,
             ofd_locks: Vec::new(),
+            listing: None,
             #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
@@ -3428,6 +3439,7 @@ fn open_backing(
             advisory_lock: None,
             lock_cookie: 0,
             ofd_locks: Vec::new(),
+            listing: None,
             #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
@@ -3470,6 +3482,7 @@ fn open_backing(
             advisory_lock: None,
             lock_cookie: 0,
             ofd_locks: Vec::new(),
+            listing: None,
             #[cfg(target_arch = "x86_64")]
             shm: None,
             tmpfs: None,
@@ -6339,6 +6352,22 @@ pub(crate) fn mkdir_with_mode(path: &str, mode: Option<u16>) -> Result<(), FsErr
     Ok(())
 }
 
+/// The entries of an open directory as they were when it was last read from the
+/// start. Positions in them stay valid while files are created and removed.
+pub(crate) fn listing(slot_id: FileDescriptor) -> Option<Arc<crate::fs::file::Listing>> {
+    vfs_lock().as_ref()?.open_files.get(slot_id as usize)?.as_ref()?.listing.clone()
+}
+
+pub(crate) fn set_listing(slot_id: FileDescriptor, entries: Arc<crate::fs::file::Listing>) {
+    let old = {
+        let mut vfs = vfs_lock();
+        let Some(state) = vfs.as_mut() else { return };
+        let Some(file) = state.open_files.get_mut(slot_id as usize).and_then(Option::as_mut) else { return };
+        file.listing.replace(entries)
+    };
+    drop(old); // Not under the lock, it can hold thousands of names.
+}
+
 /// Seek within an open file. A clean seek needs only the metadata lock.
 /// A writer outside VFS may own the cursor, so serialize with it before
 /// flushing a buffered append. Never wait for a slot while holding VFS.
@@ -8725,6 +8754,7 @@ fn fuse_open_entry(
         advisory_lock: None,
         lock_cookie: 0,
         ofd_locks: Vec::new(),
+        listing: None,
         #[cfg(target_arch = "x86_64")]
         shm: None,
         tmpfs: None,

@@ -774,6 +774,7 @@ impl Volume {
             advisory_lock: None,
             lock_cookie: 0,
             ofd_locks: Vec::new(),
+            listing: None,
             tmpfs: Some(Arc::new(Handle {
                 node: Pin::new(node, self.readonly),
                 _writer: writer.filter(|_| flags.write),
