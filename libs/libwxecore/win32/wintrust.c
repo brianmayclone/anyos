@@ -335,6 +335,8 @@ int WIN(CertVerifyCertificateChainPolicy, 16)
     CertVerifyCertificateChainPolicy(uintptr_t policy, const Chain *chain, const Policy *params, PolicyResult *out) {
     // Both sizes are minimums. The class library of .NET Framework declares
     // the two indexes with 64 bits, which makes its result larger.
+    // Some callers read only the result. Without an answer it is a failure.
+    if (out && out->size >= sizeof *out && !out->extra) out->error = 0x800b010au;
     if (policy == 4 && out && out->size >= sizeof *out && !out->extra && chain && params &&
         params->size >= sizeof *params) return tls_policy(chain, params, out);
     if (!out || out->size < sizeof *out || out->extra || !chain ||

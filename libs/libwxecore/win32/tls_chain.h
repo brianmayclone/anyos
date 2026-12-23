@@ -352,24 +352,114 @@ static int chain_policy(TlsChain *v, u32 policy, u32 flags, PolicyResult *out) {
     return 1;
 }
 
+// RFC 6125: the DNS names and addresses of the leaf decide. Its common name
+// counts only where it has none of them. "*" stands for the whole first label.
+static int same_name(const u8 *p, u32 n, const char *host) {
+    u32 at = 0;
+    if (n > 2 && p[0] == '*' && p[1] == '.') {
+        while (host[at] && host[at] != '.') ++at;
+        if (!at || !host[at]) return 0;
+        ++p, --n;
+        // A wildcard directly below a top-level name covers nothing.
+        u32 dots = 0;
+        for (u32 i = 1; i < n; ++i) dots += p[i] == '.';
+        if (!dots) return 0;
+    }
+    for (u32 i = 0; i < n; ++i, ++at) {
+        u8 a = p[i], b = (u8)host[at];
+        if (a >= 'A' && a <= 'Z') a += 32;
+        if (b >= 'A' && b <= 'Z') b += 32;
+        if (!a || a != b) return 0;
+    }
+    return !host[at];
+}
+static int host_address(const char *host, u8 out[4]) {
+    for (u32 i = 0; i < 4; ++i) {
+        u32 value = 0, digits = 0;
+        for (; *host >= '0' && *host <= '9' && digits < 4; ++host, ++digits) value = value * 10 + (u32)(*host - '0');
+        if (!digits || digits > 3 || value > 255 || *host != (i == 3 ? 0 : '.')) return 0;
+        out[i] = (u8)value;
+        ++host;
+    }
+    return 1;
+}
+static int tls_names(TlsCert c, const char *host) {
+    static const u8 alternative[] = {85, 29, 17}, common[] = {85, 4, 3};
+    AuthCertificate cert;
+    if (!wxe_certificate_metadata((Bytes){c->encoded, c->size}, &cert)) return 0;
+    u8 address[4];
+    int numeric = host_address(host, address), named = 0;
+    Bytes fields = cert.extensions;
+    while (fields.n) {
+        Bytes item, id, text, list;
+        if (!der(&fields, 0x30, &item, NULL) || !oid(&item, &id)) return 0;
+        if (!equals_oid(id, alternative, sizeof alternative)) continue;
+        if ((item.n && *item.p == 1 && !der(&item, 1, NULL, NULL)) ||
+            !der(&item, 4, &text, NULL) || !der(&text, 0x30, &list, NULL) || text.n) return 0;
+        while (list.n) {
+            Bytes name;
+            unsigned tag = *list.p;
+            if (!der(&list, tag, &name, NULL)) return 0;
+            if (tag == 0x82) {
+                named = 1;
+                if (!numeric && same_name(name.p, (u32)name.n, host)) return 1;
+            } else if (tag == 0x87) {
+                named = 1;
+                if (numeric && name.n == 4 && !memcmp(name.p, address, 4)) return 1;
+            }
+        }
+    }
+    if (named || numeric) return 0;
+    Bytes subject = cert.subject, names;
+    if (!der(&subject, 0x30, &names, NULL)) return 0;
+    int found = 0;
+    while (names.n) {
+        Bytes set, pair, id, value;
+        if (!der(&names, 0x31, &set, NULL)) return 0;
+        while (set.n) {
+            if (!der(&set, 0x30, &pair, NULL) || !oid(&pair, &id) || !pair.n) return 0;
+            unsigned tag = *pair.p;
+            if (!der(&pair, tag, &value, NULL)) return 0;
+            if (equals_oid(id, common, sizeof common))
+                found = (tag == 12 || tag == 19 || tag == 22) && same_name(value.p, (u32)value.n, host);
+        }
+    }
+    return found;
+}
+
+// CERT_CHAIN_POLICY_SSL for a client that judges a server. The flags of the
+// policy and the checks of the SSL part let only the failure pass they name.
 static int tls_policy(const Chain *chain, const Policy *params, PolicyResult *out) {
     const TlsPolicy *ssl = params->extra;
-    if (params->flags || !ssl || ssl->size != sizeof *ssl || ssl->auth != 2 || ssl->checks ||
-        !ssl->name || !*ssl->name) return tls_error(50);
-    char host[255];
-    unsigned n = 0;
-    for (; ssl->name[n]; ++n) {
-        unsigned ch = ssl->name[n];
-        if (n >= sizeof host - 1 || !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
-            (ch >= '0' && ch <= '9') || ch == '-' || ch == '.')) return tls_error(87);
-        host[n] = ch;
+    u32 flags = params->flags;
+    if (flags & ~0xffffu || (ssl && (ssl->size < sizeof *ssl || ssl->auth != 2 || ssl->checks & ~0x3380u)))
+        return tls_error(50);
+    if (ssl) {
+        if (ssl->checks & 0x80) flags |= 0xf00;   // SECURITY_FLAG_IGNORE_REVOCATION
+        if (ssl->checks & 0x100) flags |= 0x10;   // _UNKNOWN_CA
+        if (ssl->checks & 0x200) flags |= 0x20;   // _WRONG_USAGE
+        if (ssl->checks & 0x1000) flags |= 0x40;  // _CERT_CN_INVALID
+        if (ssl->checks & 0x2000) flags |= 1;     // _CERT_DATE_INVALID
     }
+    char host[256];
+    unsigned n = 0;
+    int named = ssl && ssl->name && *ssl->name && !(flags & 0x40);
+    for (; named && ssl->name[n]; ++n) {
+        unsigned ch = ssl->name[n];
+        if (n >= sizeof host - 1) return tls_error(87);
+        // What cannot be in a certificate's DNS name matches none.
+        host[n] = ch > 32 && ch < 127 && ch != '*' ? (char)ch : 1;
+    }
+    if (n > 1 && host[n - 1] == '.') --n;
     host[n] = 0;
     TlsChain *v = tls_find(chain, 1);
     if (!v) return tls_error(6);
-    if (v->root_kind) { tls_drop(v); return tls_error(50); }
-    u32 result = v->validation ? v->validation : tls_check(v, host);
+    u32 status = v->root_kind ? 0x800b0109u : v->validation;
+    if ((status == (u32)AUTH_OFFLINE && (flags & 0xf00) == 0xf00) || (status == 0x800b0101u && flags & 1) ||
+        ((status == 0x800b0109u || status == 0x800b010au) && flags & 0x10) || (status == 0x800b0110u && flags & 0x20))
+        status = 0;
+    if (!status && named && !tls_names(v->certs[0], host)) status = 0x800b010fu; // CERT_E_CN_NO_MATCH
     tls_drop(v);
-    *out = (PolicyResult){out->size, result, result ? 0 : UINT32_MAX, result ? 0 : UINT32_MAX, NULL};
+    *out = (PolicyResult){out->size, status, status ? 0 : UINT32_MAX, status ? 0 : UINT32_MAX, NULL};
     return 1;
 }

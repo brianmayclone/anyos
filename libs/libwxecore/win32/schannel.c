@@ -22,22 +22,35 @@ typedef struct {
     Parameters *settings;
 } Credentials;
 _Static_assert(sizeof(Credentials) == 72 && offsetof(Credentials, flags) == 52, "SCH_CREDENTIALS");
+// The older SCHANNEL_CRED, version 4
+typedef struct {
+    U version, certs;
+    void *list, *store;
+    U mappers;
+    void *mapper;
+    U count;
+    const U *algorithms;
+    U protocols, weakest, strongest, lifetime, flags, format;
+} OldCredentials;
+_Static_assert(sizeof(OldCredentials) == 80 && offsetof(OldCredentials, flags) == 72, "SCHANNEL_CRED");
 enum {
     NO_MEMORY = 0x80090300, BAD_HANDLE = 0x80090301, UNSUPPORTED = 0x80090302,
     INTERNAL = 0x80090304, NO_PACKAGE = 0x80090305, BAD_TOKEN = 0x80090308,
     ALTERED = 0x8009030f, SEQUENCE = 0x80090310, CONTINUE = 0x90312,
     EXPIRED = 0x90317, INCOMPLETE = 0x80090318, SHORT_BUFFER = 0x80090321,
     PRINCIPAL = 0x80090322, UNTRUSTED = 0x80090325, ILLEGAL = 0x80090326,
-    CERT_EXPIRED = 0x80090328,
+    CERT_EXPIRED = 0x80090328, MISMATCH = 0x80090331,
     DATA = 1, TOKEN = 2, MISSING = 4, EXTRA = 5, TRAILER = 6, HEADER = 7,
-    ALLOCATE = 0x100, STREAM = 0x8000, CRED = 0x53434352, CONTEXT = 0x53435458,
+    ALLOCATE = 0x100, STREAM = 0x8000, MANUAL = 8, CRED = 0x53434352, CONTEXT = 0x53435458,
 };
 IMPORT U WxeRandomStrong(void *, U);
 IMPORT void GetSystemTimeAsFileTime(uint64_t *);
 extern void *malloc(size_t);
 extern void free(void *);
 extern U wxe_validate_tls(const Byte *const *, const U *, U, const char *, U);
-extern const void *CertCreateCertificateContext(U, const Byte *, U);
+extern uintptr_t CertOpenStore(uintptr_t, U, uintptr_t, U, const void *);
+extern int CertAddEncodedCertificateToStore(uintptr_t, U, const Byte *, U, U, const void **);
+extern int CertCloseStore(uintptr_t, U);
 static void wipe(void *p, size_t n) {
     volatile Byte *v = p;
     while (n--) *v++ = 0;
@@ -67,6 +80,9 @@ typedef struct {
     const br_x509_class **validator;
     Byte *der[16];
     U sizes[16], count, used, failed;
+    // The caller judges the certificates. Only the key of the first counts.
+    int manual;
+    br_x509_decoder_context leaf;
 } Peer;
 static void start_chain(const br_x509_class **x, const char *name) {
     Peer *p = (Peer *)x;
@@ -81,6 +97,7 @@ static void start_cert(const br_x509_class **x, U size) {
     }
     p->sizes[p->count++] = size;
     p->used = 0;
+    if (p->count == 1) br_x509_decoder_init(&p->leaf, NULL, NULL);
 }
 static void append_cert(const br_x509_class **x, const Byte *data, size_t n) {
     Peer *p = (Peer *)x;
@@ -90,6 +107,7 @@ static void append_cert(const br_x509_class **x, const Byte *data, size_t n) {
         return;
     }
     memcpy(p->der[p->count - 1] + p->used, data, n);
+    if (p->count == 1) br_x509_decoder_push(&p->leaf, data, n);
     p->used += n;
 }
 static void end_cert(const br_x509_class **x) {
@@ -100,10 +118,15 @@ static void end_cert(const br_x509_class **x) {
 static unsigned end_chain(const br_x509_class **x) {
     Peer *p = (Peer *)x;
     unsigned status = (*p->validator)->end_chain(p->validator);
-    return p->failed ? BR_ERR_X509_INVALID_VALUE : status;
+    if (p->failed || !p->count) return BR_ERR_X509_INVALID_VALUE;
+    return p->manual ? (unsigned)br_x509_decoder_last_error(&p->leaf) : status;
 }
 static const br_x509_pkey *key(const br_x509_class *const *x, unsigned *usage) {
     const Peer *p = (const Peer *)x;
+    if (p->manual) {
+        if (usage) *usage = BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN;
+        return br_x509_decoder_get_pkey((br_x509_decoder_context *)&p->leaf);
+    }
     return (*p->validator)->get_pkey(p->validator, usage);
 }
 static const br_x509_class capture = {
@@ -116,10 +139,12 @@ typedef struct {
     char host[256];
     const char *protocols[1];
     U flags, established, closing;
+    uintptr_t store; // What the server has sent, for the chain
 } Session;
 
 static void discard(Session *s) {
     for (U i = 0; i < s->peer.count; ++i) free(s->peer.der[i]);
+    if (s->store) CertCloseStore(s->store, 0);
     wipe(s, sizeof *s);
     free(s);
 }
@@ -175,13 +200,25 @@ static U release(Handle *h, U tag) {
 EXPORT U FreeCredentialsHandle(Handle *h) { return release(h, CRED); }
 EXPORT U DeleteSecurityContext(Handle *h) { return release(h, CONTEXT); }
 
-// SCH_CREDENTIALS, outbound only. Accept the automatic validation,
-// revocation, strong-crypto and no-default-credentials flags. Reject
-// manual validation, disabling hostname checks and client certificates.
+// Outbound only, without client certificates. Accept the flags for automatic
+// or manual validation, revocation, strong crypto and no default credentials.
+// The host name check can be left out only where the caller validates.
+static int known_flags(U flags) {
+    return !(flags & ~(flags & MANUAL ? 0x601fbcu : 0x601fb0u));
+}
+static U acquire_old(const OldCredentials *c, Handle *out, uint64_t *expiry) {
+    if (c->certs || c->store || c->mappers || c->format || !known_flags(c->flags)) return UNSUPPORTED;
+    // TLS 1.2 is the only version here. None named means the default.
+    if ((c->protocols && !(c->protocols & 0x800)) || c->count || (c->weakest != UINT32_MAX && c->weakest > 128))
+        return MISMATCH;
+    if (expiry) *expiry = INT64_MAX;
+    return publish(out, CRED, c->flags, NULL);
+}
 static U acquire(const void *name, U use, const Credentials *c, Handle *out, uint64_t *expiry, int wide) {
     if (!package(name, wide)) return NO_PACKAGE;
+    if (use == 2 && c && c->version == 4) return acquire_old((const OldCredentials *)c, out, expiry);
     if (use != 2 || !c || c->version != 5 || c->certs || c->format || c->store ||
-        c->mappers || c->count > 1 || (c->flags & ~0x401fb0u)) return UNSUPPORTED;
+        c->mappers || c->count > 1 || !known_flags(c->flags)) return UNSUPPORTED;
     if (c->count) {
         const Parameters *params = c->settings;
         if (!params || params->alpn_count || params->count || params->flags || (params->disabled & 0x800))
@@ -306,6 +343,7 @@ static U setup(Session *s, const void *target, int wide, Buffers *input) {
     br_ssl_engine_context *eng = &s->tls.client.eng;
     s->peer.vtable = &capture;
     s->peer.validator = &s->tls.validator.vtable;
+    s->peer.manual = !!(s->flags & MANUAL);
     br_ssl_engine_set_x509(eng, &s->peer.vtable);
     Buffer *alpn = find(input, 18);
     if (alpn) {
@@ -351,7 +389,7 @@ static U advance(Session *s, Buffers *input, Buffer *out, U req) {
     if (state & BR_SSL_CLOSED) return failure(eng);
     if (!(state & BR_SSL_SENDAPP)) return CONTINUE;
     Peer *p = &s->peer;
-    status = wxe_validate_tls((const Byte *const *)p->der, p->sizes, p->count, s->host, s->flags);
+    status = p->manual ? 0 : wxe_validate_tls((const Byte *const *)p->der, p->sizes, p->count, s->host, s->flags);
     if (status) return status;
     s->established = 1;
     return 0;
@@ -361,9 +399,11 @@ static U initialize(const Handle *cred, const Handle *old, const void *target, U
     Buffer *token = find(output, TOKEN);
     if (!token) token = find(output, 0);
     if (!token || (!old && !out)) return BAD_TOKEN;
-    // Only stream confidentiality, integrity, replay/sequence detection,
-    // supplied credentials and caller-requested token allocation.
-    if (!(req & STREAM) || (req & ~0x1819cu)) return UNSUPPORTED;
+    // Only confidentiality, integrity, replay/sequence detection, supplied
+    // credentials, extended errors, manual validation and token allocation.
+    // This package always works on a stream.
+    if (req & ~0x9c19cu) return UNSUPPORTED;
+    req |= STREAM;
     if (!token->type) token->type = TOKEN;
     if (req & ALLOCATE) *token = (Buffer){0, TOKEN, NULL};
     if (attrs) *attrs = req;
@@ -421,9 +461,22 @@ static U query(Session *s, U attr, void *out) {
         return 0;
     }
     case 0x53: {
-        const void *cert = CertCreateCertificateContext(1, s->peer.der[0], s->peer.sizes[0]);
-        if (!cert) return INTERNAL;
+        // The store with the other certificates lives as long as the session.
+        const void *cert = NULL;
+        if (!s->store) {
+            s->store = CertOpenStore(2, 0, 0, 0, NULL);
+            for (U i = 1; s->store && i < s->peer.count; ++i)
+                CertAddEncodedCertificateToStore(s->store, 1, s->peer.der[i], s->peer.sizes[i], 4, NULL);
+        }
+        if (!s->store || !CertAddEncodedCertificateToStore(s->store, 1, s->peer.der[0], s->peer.sizes[0], 2, &cert))
+            return INTERNAL;
         *(const void **)out = cert;
+        return 0;
+    }
+    case 0x5a: { // SecPkgContext_ConnectionInfo: TLS 1.2 client, ECDHE
+        U wide_key = !aes(eng);
+        U facts[] = {0x800, wide_key ? 0 : 0x660e, wide_key ? 256 : 128, 0x800c, 256, 0xae06, 256};
+        memcpy(out, facts, sizeof facts);
         return 0;
     }
     case 35: {
@@ -450,7 +503,10 @@ EXPORT U QueryContextAttributesW(const Handle *ctx, U attr, void *out) {
 }
 EXPORT U ApplyControlToken(const Handle *ctx, Buffers *msg) {
     Buffer *b = find(msg, TOKEN);
-    if (!b || !b->data || b->size != 4 || *(U *)b->data != 1) return UNSUPPORTED;
+    // SCHANNEL_SHUTDOWN, or SCHANNEL_ALERT with a type and a number. Either
+    // ends the connection here, always by the alert close_notify.
+    if (!b || !b->data || !((b->size == 4 && *(U *)b->data == 1) || (b->size == 12 && *(U *)b->data == 2)))
+        return UNSUPPORTED;
     Slot *p = take(ctx, CONTEXT);
     if (!p) return BAD_HANDLE;
     p->session->closing = 1;

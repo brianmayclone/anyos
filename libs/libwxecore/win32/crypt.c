@@ -68,13 +68,14 @@ static int error(u32 code) {
 // A message and a store can refer to the same immutable certificate set.
 // Handles are process-local IDs, never pointers supplied by the caller.
 typedef struct {
-    u32 refs, message, store, ready, provider;
+    u32 refs, message, store, ready, provider, copies;
     u32 count;
     Blob entries[32];
     SignedData parsed;
     u8 *bytes;
 } Object;
-static Object *objects[64];
+enum { OBJECTS = 512 }; // Programs often leave stores to a garbage collector.
+static Object *objects[OBJECTS];
 static u32 generation;
 static unsigned char busy;
 static void lock(void) {
@@ -93,20 +94,20 @@ static void drop(Object *obj) {
 
 static int publish(Object *obj, uintptr_t *store, uintptr_t *message, u32 provider) {
     lock();
-    for (u32 i = 0; i < 64; i++) {
+    for (u32 i = 0; i < OBJECTS; i++) {
         if (objects[i])
             continue;
-        u32 token = 0x30000000u | ((++generation & 0x1fffffu) << 7) | i;
+        u32 token = 0x30000000u | ((++generation & 0x3ffffu) << 10) | i;
         obj->message = message ? token : 0;
-        obj->store = store ? token | 64u : 0;
+        obj->store = store ? token | OBJECTS : 0;
         obj->refs = !!message + !!store;
         obj->ready = obj->bytes ? 1 : 0;
         obj->provider = provider;
-        obj->count = 0;
+        obj->count = obj->copies = 0;
         objects[i] = obj;
         unlock();
         if (store)
-            *store = token | 64u;
+            *store = token | OBJECTS;
         if (message)
             *message = token;
         return 1;
@@ -121,15 +122,19 @@ static Object *acquire(uintptr_t handle, int store, int close) {
     if (!handle)
         return NULL;
     lock();
-    Object *obj = objects[handle & 63];
+    Object *obj = objects[handle & (OBJECTS - 1)];
     if (obj && (store ? obj->store : obj->message) == handle) {
-        if (close) {
+        if (close && store && obj->copies) {
+            // The caller drops a reference of its own.
+            --obj->copies;
+            __atomic_fetch_add(&obj->refs, 1, __ATOMIC_RELAXED);
+        } else if (close) {
             if (store)
                 obj->store = 0;
             else
                 obj->message = 0;
             if (!obj->message && !obj->store)
-                objects[handle & 63] = NULL;
+                objects[handle & (OBJECTS - 1)] = NULL;
         } else {
             __atomic_fetch_add(&obj->refs, 1, __ATOMIC_RELAXED);
         }
@@ -145,6 +150,18 @@ int WIN(CryptMsgClose, 4) CryptMsgClose(uintptr_t handle) {
         return error(INVALID_HANDLE);
     drop(obj);
     return 1;
+}
+
+// A copy is the same handle, which has to be closed once more.
+uintptr_t WIN(CertDuplicateStore, 4) CertDuplicateStore(uintptr_t handle) {
+    Object *obj = acquire(handle, 1, 0);
+    if (!obj) return error(INVALID_HANDLE);
+    lock();
+    int open = obj->store == handle;
+    if (open) ++obj->copies;
+    unlock();
+    drop(obj);
+    return open ? handle : (uintptr_t)error(INVALID_HANDLE);
 }
 
 int WIN(CertCloseStore, 8) CertCloseStore(uintptr_t handle, u32 flags) {

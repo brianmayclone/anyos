@@ -112,6 +112,7 @@ static int socket_op(Socket h, unsigned op, uintptr_t a, uintptr_t b, uintptr_t 
         return socket_error(WSAEINVAL);
     }
     unsigned fd = s->fd;
+    int nonblocking = s->nonblock;
     if (op == 3) s->handle = 0;
     leave_endpoints();
     if (fd == UINT32_MAX)
@@ -128,6 +129,8 @@ static int socket_op(Socket h, unsigned op, uintptr_t a, uintptr_t b, uintptr_t 
     }
     unsigned rearm = op == 1 ? FD_ACCEPT : op == 17 ? FD_READ :
                      op == 20 && status < 0 && GetLastError() == 10035 ? FD_WRITE : 0;
+    // A blocking socket reports the end of its time limit.
+    if (status < 0 && (op == 17 || op == 20) && !nonblocking && GetLastError() == 10035) SetLastError(10060);
     if (rearm) {
         enter_endpoints();
         if (s->handle == h) s->watch.armed |= (s->watch.interest & rearm);
@@ -243,12 +246,25 @@ static unsigned socket_option(int level, int name, int write) {
     return 0;
 }
 
+// SO_RCVTIMEO and SO_SNDTIMEO: milliseconds here, a timeval natively.
+static int timeout_side(int level, int name) {
+    return level == 0xffff && (name == 0x1006 || name == 0x1005) ? name == 0x1005 : -1;
+}
+
 int API setsockopt(Socket h, int level, int name, const void *value, int len) {
     if (level == 0xffff && name == ~4) { // SO_EXCLUSIVEADDRUSE
         if (!value || len < 4) return socket_error(WSAEFAULT);
         int enabled;
         __builtin_memcpy(&enabled, value, 4);
         return socket_op(h, 26, 1, !!enabled, 0, 0);
+    }
+    int side = timeout_side(level, name);
+    if (side >= 0) {
+        if (!value || len < 4) return socket_error(WSAEFAULT);
+        int ms;
+        __builtin_memcpy(&ms, value, 4);
+        intptr_t time[2] = {(unsigned)ms / 1000, (unsigned)ms % 1000 * 1000};
+        return socket_op(h, 21, 1, 20 + side, (uintptr_t)time, sizeof time);
     }
     unsigned option = socket_option(level, name, 1);
     if (!option) return socket_error(10042);
@@ -262,6 +278,17 @@ int API getsockopt(Socket h, int level, int name, void *value, int *len) {
         int enabled = socket_op(h, 26, 0, 0, 0, 0);
         if (enabled < 0) return -1;
         __builtin_memcpy(value, &enabled, 4);
+        *len = 4;
+        return 0;
+    }
+    int side = timeout_side(level, name);
+    if (side >= 0) {
+        if (!value || !len || *len < 4) return socket_error(WSAEFAULT);
+        intptr_t time[2] = {0, 0};
+        int size = sizeof time;
+        if (socket_op(h, 7, 1, 20 + side, (uintptr_t)time, (uintptr_t)&size)) return -1;
+        int ms = (int)(time[0] * 1000 + time[1] / 1000);
+        __builtin_memcpy(value, &ms, 4);
         *len = 4;
         return 0;
     }

@@ -2759,9 +2759,9 @@ pub(crate) fn native_inet(op: u64, fd: u32, [a, b, c, d]: [u64; 4]) -> u64 {
         4 => linux_connect(fd, a, b),
         5 => linux_getpeername(fd, a, b),
         6 => linux_getsockname(fd, a, b),
-        // Restrict WXE to implemented options with four-byte values.
+        // Restrict WXE to implemented options, four-byte values and times.
         7 if matches!((a, b), (IPPROTO_TCP, TCP_NODELAY)
-            | (SOL_SOCKET, SO_KEEPALIVE | SO_ERROR | SO_SNDBUF | SO_RCVBUF)) =>
+            | (SOL_SOCKET, SO_KEEPALIVE | SO_ERROR | SO_SNDBUF | SO_RCVBUF | SO_RCVTIMEO | SO_SNDTIMEO)) =>
             linux_getsockopt(fd, a, b, c, d),
         7 if a == SOL_SOCKET && b == SO_REUSEADDR && tcp => linux_getsockopt(fd, a, b, c, d),
         21 if a == SOL_SOCKET && matches!(b, SO_REUSEADDR | SO_SNDBUF) =>
@@ -2785,7 +2785,8 @@ pub(crate) fn native_inet(op: u64, fd: u32, [a, b, c, d]: [u64; 4]) -> u64 {
             0
         }
         24 if tcp => set_tcp_keepalive(socket_id, a, b, c).unwrap_or_else(linux_err),
-        21 if matches!((a, b), (IPPROTO_TCP, TCP_NODELAY) | (SOL_SOCKET, SO_KEEPALIVE)) =>
+        21 if matches!((a, b), (IPPROTO_TCP, TCP_NODELAY)
+            | (SOL_SOCKET, SO_KEEPALIVE | SO_RCVTIMEO | SO_SNDTIMEO)) =>
             linux_setsockopt(fd, a, b, c, d),
         12 => {
             crate::task::scheduler::current_fd_set_nonblock(fd, a != 0);

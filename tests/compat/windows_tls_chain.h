@@ -42,6 +42,20 @@ static void check_server_chain(void) {
     ssl.host = L"unrelated.invalid";
     if (!CertVerifyCertificateChainPolicy(4, chain, &policy, &result) ||
         result.error != 0x800b010fU) ExitProcess(28);
+    // The class library of .NET Framework ignores everything but the name.
+    policy.flags = 0xfff & ~0x40;
+    if (!CertVerifyCertificateChainPolicy(4, chain, &policy, &result) ||
+        result.error != 0x800b010fU) ExitProcess(30);
+    policy.flags = 0x40;
+    if (!CertVerifyCertificateChainPolicy(4, chain, &policy, &result) || result.error) ExitProcess(31);
+    policy.flags = 0;
+    ssl.checks = 0x1000;
+    if (!CertVerifyCertificateChainPolicy(4, chain, &policy, &result) || result.error) ExitProcess(32);
+    // No answer must never read as success.
+    ssl.checks = 1;
+    result.error = 0;
+    if (CertVerifyCertificateChainPolicy(4, chain, &policy, &result) || !result.error) ExitProcess(33);
+    ssl.checks = 0;
     CertFreeCertificateChain(chain);
     if (CertVerifyCertificateChainPolicy(4, chain, &policy, &result)) ExitProcess(29);
 }
