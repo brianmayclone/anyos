@@ -23,7 +23,7 @@ pub fn show() {
     actions.set_color(tc.sidebar_bg);
     content.add(&actions);
     let entries = [
-        ("file-plus", tc.accent, "Text File", "Ctrl + N"),
+        ("file-plus", tc.accent, "Text File", "Ctrl+N"),
         ("apps", 0xFF38AD84, "Project", ""),
         ("layout", tc.accent, "UI Form", ".Designer"),
         ("sitemap", 0xFFB084DE, "Storyboard", ".Storyboard"),
@@ -33,7 +33,7 @@ pub fn show() {
     for (i, &(icon, color, name, hint)) in
         entries.iter().take(if project { 5 } else { 2 }).enumerate()
     {
-        let row = super::welcome_tab::action(icon, color, t(name), hint);
+        let row = super::welcome_tab::action(icon, color, t(name), &super::keys(hint));
         row.on_click_raw(activate, ((win_id as u64) << 32) | i as u64);
         actions.add(&row);
     }

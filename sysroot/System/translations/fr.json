@@ -2057,5 +2057,16 @@
   "Check": "Vérifier",
   "Clean": "Nettoyer",
   "Extensions": "Extensions",
-  "AI": "IA"
+  "AI": "IA",
+  "Text File": "Fichier texte",
+  "UI Form": "Formulaire",
+  "Connected Service": "Service connecté",
+  "Find in files": "Rechercher dans les fichiers",
+  "Searching...": "Recherche…",
+  "Only the first {} lines are shown": "Seules les {} premières lignes sont affichées",
+  "{} places use it": "{} emplacements l’utilisent",
+  "Replace in Files": "Remplacer dans les fichiers",
+  "Replace {} matches in {} files?": "Remplacer {} occurrences dans {} fichiers ?",
+  "Files that are not open change for good.": "Les fichiers non ouverts changent définitivement.",
+  "{} results in {} files": "{} résultats dans {} fichiers"
 }

@@ -1,98 +1,161 @@
+//! Finds text in the files of a project, a few files at a time.
+use super::text_find::Query;
 use crate::util::path;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// A single search result.
+/// So many lines are shown at most.
+pub const LIMIT: usize = 1000;
+/// Folders with files that tools have made.
+const SKIPPED: [&str; 5] = [".git", "target", "build", "node_modules", ".cache"];
+
+/// A line with at least one match.
 pub struct SearchResult {
     pub file_path: String,
+    /// From 1 on.
     pub line_number: u32,
+    /// Byte of the first match in the line.
+    pub column: u32,
     pub line_text: String,
 }
 
-/// Search for a query string in all files under root.
-/// Returns up to `max_results` matches.
-pub fn search_in_project(root: &str, query: &str, max_results: u32) -> Vec<SearchResult> {
-    let mut results = Vec::new();
-    if query.is_empty() {
-        return results;
-    }
-    search_dir(root, query, max_results, &mut results);
-    results
+pub struct Search {
+    query: Query,
+    folders: Vec<String>,
+    files: Vec<String>,
+    pub results: Vec<SearchResult>,
+    /// Matches in the shown lines.
+    pub matches: usize,
+    /// There was more than `LIMIT`.
+    pub full: bool,
 }
 
-fn search_dir(dir: &str, query: &str, max_results: u32, results: &mut Vec<SearchResult>) {
-    if results.len() >= max_results as usize {
-        return;
+impl Search {
+    pub fn new(root: &str, text: &str, flags: u32) -> Option<Self> {
+        Some(Self {
+            query: Query::new(text.as_bytes(), flags)?,
+            folders: Vec::from([String::from(root)]),
+            files: Vec::new(),
+            results: Vec::new(),
+            matches: 0,
+            full: false,
+        })
     }
 
-    let entries = match anyos_std::fs::read_dir(dir) {
-        Ok(rd) => rd,
-        Err(_) => return,
-    };
-
-    for entry in entries {
-        if entry.name == "." || entry.name == ".." {
-            continue;
+    /// Looks into the next folder or file. False when there is none left.
+    /// `list` gives folders (true) and files of a folder, `read` the text of a file.
+    pub fn step(&mut self, list: impl Fn(&str) -> Vec<(String, bool)>, read: impl Fn(&str) -> Option<String>) -> bool {
+        if self.full {
+            return false;
         }
-        if results.len() >= max_results as usize {
-            return;
-        }
-
-        let full_path = path::join(dir, &entry.name);
-
-        if entry.is_dir() {
-            search_dir(&full_path, query, max_results, results);
-        } else if entry.is_file() {
-            if entry.size > 512 * 1024 {
-                continue;
+        if let Some(file) = self.files.pop() {
+            if let Some(text) = read(&file) {
+                self.look_into(&file, &text);
             }
-            search_file(&full_path, query, max_results, results);
+            return true;
         }
-    }
-}
-
-fn search_file(file_path: &str, query: &str, max_results: u32, results: &mut Vec<SearchResult>) {
-    let data = match anyos_std::fs::read_to_vec(file_path) {
-        Ok(d) => d,
-        Err(_) => return,
-    };
-
-    // Skip binary files
-    let check_len = data.len().min(512);
-    if data[..check_len].contains(&0) {
-        return;
-    }
-
-    let text = match core::str::from_utf8(&data) {
-        Ok(s) => s,
-        Err(_) => return,
-    };
-
-    let query_lower = ascii_lowercase(query);
-    for (line_no, line) in text.split('\n').enumerate() {
-        if results.len() >= max_results as usize {
-            return;
+        let Some(folder) = self.folders.pop() else { return false };
+        let mut entries = list(&folder);
+        // The last one comes first.
+        entries.sort_by(|a, b| b.cmp(a));
+        for (name, is_folder) in entries {
+            let place = path::join(&folder, &name);
+            if !is_folder {
+                self.files.push(place);
+            } else if !SKIPPED.contains(&name.as_str()) {
+                self.folders.push(place);
+            }
         }
-        let line_lower = ascii_lowercase(line);
-        if line_lower.contains(&query_lower) {
-            let trimmed = if line.len() > 120 { &line[..120] } else { line };
-            results.push(SearchResult {
-                file_path: String::from(file_path),
-                line_number: line_no as u32 + 1,
-                line_text: String::from(trimmed),
+        true
+    }
+
+    fn look_into(&mut self, file: &str, text: &str) {
+        for (number, line) in text.split('\n').enumerate() {
+            let mut found = self.query.all(line.as_bytes());
+            let Some((column, _)) = found.next() else { continue };
+            if self.results.len() == LIMIT {
+                self.full = true;
+                return;
+            }
+            self.matches += 1 + found.count();
+            self.results.push(SearchResult {
+                file_path: String::from(file),
+                line_number: number as u32 + 1,
+                column: column as u32,
+                line_text: excerpt(line, column),
             });
         }
     }
+
+    /// Line, start and end of all matches in a text.
+    pub fn places(&self, text: &str) -> Vec<(u32, u32, u32)> {
+        let lines = text.split('\n').enumerate();
+        lines
+            .flat_map(|(n, line)| self.query.all(line.as_bytes()).map(move |m| (n as u32, m.0 as u32, m.1 as u32)))
+            .collect()
+    }
+
+    pub fn file_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.results.iter().map(|r| r.file_path.clone()).collect();
+        names.dedup();
+        names
+    }
 }
 
-fn ascii_lowercase(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if c >= 'A' && c <= 'Z' {
-            out.push((c as u8 + 32) as char);
-        } else {
-            out.push(c);
-        }
+/// The part of a line around a match, not longer than a row can show.
+fn excerpt(line: &str, column: usize) -> String {
+    let indent = line.len() - line.trim_start().len();
+    let ahead = &line[indent.min(column)..column];
+    let mut out = String::new();
+    let mut from = column - ahead.len();
+    if ahead.chars().count() > 24 {
+        // A few characters before the match, whole words if possible
+        from = column - ahead.chars().rev().take(16).map(char::len_utf8).sum::<usize>();
+        from += line[from..column].find(' ').map_or(0, |i| i + 1);
+        out.push('…');
     }
+    out.extend(line[from..].chars().take(160));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excerpts() {
+        assert_eq!(excerpt("    let a = 1;", 8), "let a = 1;");
+        let long = "ä".repeat(300);
+        let part = excerpt(&long, 400);
+        assert_eq!(part.chars().count(), 1 + 16 + 100);
+        assert_eq!(excerpt("add_executable(program src/main.c src/average.c)", 38), "…src/main.c src/average.c)");
+        assert_eq!(excerpt("  x", 1), " x");
+        assert_eq!(excerpt("", 0), "");
+    }
+
+    #[test]
+    fn folders() {
+        let list = |folder: &str| match folder {
+            "/p" => Vec::from([("src".into(), true), ("target".into(), true), ("b".into(), false), ("a".into(), false)]),
+            "/p/src" => Vec::from([("c".into(), false)]),
+            _ => panic!("{folder}"),
+        };
+        let mut search = Search::new("/p", "x", 0).unwrap();
+        while search.step(list, |_| Some("x".into())) {}
+        assert_eq!(search.file_names(), ["/p/a", "/p/b", "/p/src/c"]);
+    }
+
+    #[test]
+    fn lines_and_places() {
+        let mut search = Search::new("/", "über", 0).unwrap();
+        search.look_into("a", "Über über\n\nnichts\nx über");
+        let rows: Vec<_> = search.results.iter().map(|r| (r.line_number, r.column)).collect();
+        assert_eq!(rows, [(1, 0), (4, 2)]);
+        assert_eq!((search.matches, search.full), (3, false));
+        assert_eq!(search.places("Über über"), [(0, 0, 5), (0, 6, 11)]);
+        search.look_into("b", &"über\n".repeat(LIMIT));
+        assert_eq!((search.results.len(), search.full), (LIMIT, true));
+        assert_eq!(search.file_names(), ["a", "b"]);
+        assert!(Search::new("/", "", 0).is_none());
+    }
 }

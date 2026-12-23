@@ -122,8 +122,7 @@ pub fn wire_keyboard(win: &anyui::Window) {
 
         // Find in Files: Ctrl+Shift+F
         if e.ctrl() && e.shift() && key == b'F' as u32 {
-            commands::switch_sidebar_view(2);
-            app().search_panel.search_field.focus();
+            show_project_search();
             return;
         }
 
@@ -391,7 +390,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         11 => commands::editor_copy(),
         12 => commands::editor_paste(),
         13 => commands::editor_select_all(),
-        14 => commands::switch_sidebar_view(2),
+        14 => show_project_search(),
         16 => app().editor_view.find_bar.open(false),
         17 => app().editor_view.find_bar.open(true),
         15 => commands::show_new_ui_form_dialog(),
@@ -621,23 +620,42 @@ fn open_selected_sidebar_file() {
 // ── Search panel ───────────────────────────────────────────────
 
 pub fn wire_search_panel() {
-    app()
-        .search_panel
-        .btn_search
-        .on_click(|_| commands::search_in_project());
-    app()
-        .search_panel
-        .search_field
-        .on_submit(|_| commands::search_in_project());
+    use crate::logic::find_in_files;
+    let panel = &app().search_panel;
+    panel.btn_search.on_click(|_| find_in_files::start());
+    panel.search_field.on_submit(|_| find_in_files::start());
+    panel.btn_replace_all.on_click(|_| find_in_files::replace_all());
+    panel.btn_case.on_click(|_| toggle_search_option(anyui::FIND_CASE));
+    panel.btn_word.on_click(|_| toggle_search_option(anyui::FIND_WORD));
+    panel.results_tree.on_node_clicked(|_| open_search_result());
+    panel.results_tree.on_enter(|_| open_search_result());
+}
 
-    app().search_panel.results_tree.on_selection_changed(|e| {
-        let s = app();
-        if let Some((file_path, _line)) = s.search_panel.path_for_node(e.index) {
-            let owned = String::from(file_path);
-            commands::open_file(&owned);
-            commands::update_status();
-        }
-    });
+/// Opens the search with the selected text of the editor.
+fn show_project_search() {
+    commands::switch_sidebar_view(2);
+    let s = app();
+    let selected = s.editor_view.editor_widget(s.file_mgr.active).map_or(String::new(), |e| e.selected_text());
+    if !selected.is_empty() && !selected.contains('\n') {
+        s.search_panel.search_field.set_text(&selected);
+    }
+    s.search_panel.search_field.focus();
+    s.search_panel.search_field.select_all();
+}
+
+fn toggle_search_option(flag: u32) {
+    app().search_panel.toggle(flag);
+    if !app().search_panel.get_query().is_empty() {
+        crate::logic::find_in_files::start();
+    }
+}
+
+fn open_search_result() {
+    let s = app();
+    let node = s.search_panel.results_tree.selected();
+    if let Some((file, line, column)) = s.search_panel.place_of(node) {
+        assist::open_at(&file, crate::logic::lsp::Position { line, column });
+    }
 }
 
 // ── Run panel ──────────────────────────────────────────────────
@@ -1292,7 +1310,7 @@ fn execute_palette_command(cmd_id: u32) {
         119 => commands::next_problem(),
         120 => commands::switch_sidebar_view(0),
         121 => commands::switch_sidebar_view(1),
-        122 => commands::switch_sidebar_view(2),
+        122 => show_project_search(),
         123 => commands::switch_sidebar_view(3),
         124 => commands::switch_sidebar_view(4),
         125 => commands::switch_sidebar_view(6),

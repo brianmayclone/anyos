@@ -2057,5 +2057,16 @@
   "Check": "Controlla",
   "Clean": "Pulisci",
   "Extensions": "Estensioni",
-  "AI": "IA"
+  "AI": "IA",
+  "Text File": "File di testo",
+  "UI Form": "Modulo",
+  "Connected Service": "Servizio collegato",
+  "Find in files": "Cerca nei file",
+  "Searching...": "Ricerca…",
+  "Only the first {} lines are shown": "Vengono mostrate solo le prime {} righe",
+  "{} places use it": "{} punti lo usano",
+  "Replace in Files": "Sostituisci nei file",
+  "Replace {} matches in {} files?": "Sostituire {} risultati in {} file?",
+  "Files that are not open change for good.": "I file non aperti cambiano definitivamente.",
+  "{} results in {} files": "{} risultati in {} file"
 }

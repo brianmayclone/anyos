@@ -314,6 +314,7 @@ fn build_and_run(
             sidebar,
             git_panel,
             search_panel,
+            finder: Default::default(),
             run_panel,
             testing_panel,
             symbols_panel,

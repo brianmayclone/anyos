@@ -170,7 +170,7 @@ pub fn show() {
         if created {
             ui::Window::from_id(win_id).destroy();
         } else {
-            ui::Control::from_id(error_id).set_text(&app().status.analysis_status());
+            ui::Control::from_id(error_id).set_text(t(&app().status.analysis_status()));
         }
     };
     btn_create.on_click(move |_| create());

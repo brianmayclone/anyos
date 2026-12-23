@@ -52,6 +52,7 @@ fn open(initial: usize) {
         "Configure editor, toolchains, AI and workspace behaviour.",
     ));
     subtitle.set_position(22, 37);
+    subtitle.set_size(DLG_W - 44, 16);
     subtitle.set_font_size(11);
     subtitle.set_text_color(tc.text_secondary);
     header.add(&subtitle);
@@ -75,7 +76,7 @@ fn open(initial: usize) {
     btn_bar.add(&btn_cancel);
 
     let btn_reset = ui::Button::new(t("Reset"));
-    btn_reset.set_size(92, 32);
+    btn_reset.set_size(112, 32);
     btn_reset.set_position(16, 12);
     btn_reset.set_color(tc.control_bg);
     btn_bar.add(&btn_reset);

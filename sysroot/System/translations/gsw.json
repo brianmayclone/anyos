@@ -2057,5 +2057,16 @@
   "Check": "Prüefe",
   "Clean": "Ufrume",
   "Extensions": "Erwiiterige",
-  "AI": "KI"
+  "AI": "KI",
+  "Text File": "Textdatei",
+  "UI Form": "Formular",
+  "Connected Service": "Verbundene Dienscht",
+  "Find in files": "I Dateie sueche",
+  "Searching...": "Am Sueche …",
+  "Only the first {} lines are shown": "Nur di erschte {} Zile wärde zeigt",
+  "{} places use it": "{} Stelle bruuches",
+  "Replace in Files": "I Dateie ersetze",
+  "Replace {} matches in {} files?": "{} Träffer i {} Dateie ersetze?",
+  "Files that are not open change for good.": "Dateie, wo nid offe sy, ändere sech ändgültig.",
+  "{} results in {} files": "{} Träffer i {} Dateie"
 }

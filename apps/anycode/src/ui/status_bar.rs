@@ -86,7 +86,7 @@ impl StatusBar {
         self.branch.set_visible(w >= 900 || !editing);
         fit_text(
             &self.analysis,
-            &self.status_text.borrow(),
+            t(&self.status_text.borrow()),
             self.analysis.get_size().0,
         );
         if !editing {
@@ -181,7 +181,7 @@ impl StatusBar {
 
     pub fn set_analysis_status(&self, text: &str) {
         *self.status_text.borrow_mut() = String::from(text);
-        fit_text(&self.analysis, text, self.analysis.get_size().0);
+        fit_text(&self.analysis, t(text), self.analysis.get_size().0);
     }
 }
 

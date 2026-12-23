@@ -40,6 +40,10 @@ pub mod program_project;
 pub mod project;
 pub mod rust_backend;
 pub mod search;
+pub mod find_in_files;
+#[path = "../../../../libs/libanyui/src/controls/text_find.rs"]
+#[allow(dead_code)]
+pub mod text_find;
 pub mod solution;
 pub mod source_control;
 pub mod storyboard;

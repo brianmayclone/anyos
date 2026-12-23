@@ -681,7 +681,7 @@ pub fn changed(index: usize) {
 
 /// Open files change in their editor and can be undone there. Others are
 /// written directly. Every new text is computed before the first write.
-fn apply(files: &[FileEdit]) -> bool {
+pub fn apply(files: &[FileEdit]) -> bool {
     let s = app();
     // The list belongs to the text before.
     if !files.is_empty() {
@@ -781,10 +781,13 @@ fn show_references(list: &[lsp::Location]) {
         results.push(search::SearchResult {
             file_path: place.path.clone(),
             line_number: line + 1,
-            line_text: String::from(text),
+            column: place.range.start.column,
+            line_text: String::from(text.trim_start()),
         });
     }
-    s.search_panel.show_results(&results, "");
+    super::find_in_files::stop();
+    let status = tf("{} places use it", &[&results.len()]);
+    s.search_panel.show_results(&results, &status);
     commands::switch_sidebar_view(2);
 }
 

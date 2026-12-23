@@ -154,7 +154,7 @@ pub fn create_node_ui_project_named(project_name: String, project_root: String) 
     let project_root = project_root.trim();
     if !is_valid_project_name(project_name) {
         s.status
-            .set_analysis_status("Project name must be a type-like name");
+            .set_analysis_status("Begin the project name with a letter. Letters, digits and _ may follow.");
         return false;
     }
     if project_root.is_empty() || path::exists(project_root) {
@@ -235,7 +235,7 @@ pub fn create_node_ui_project_named(project_name: String, project_root: String) 
     let _ = solution.save();
     open_workspace(project_root, false);
     s.status
-        .set_analysis_status(&format!("Created Node UI App {}", project_name));
+        .set_analysis_status(&anyos_std::i18n::tf("Created Node UI App {}", &[&project_name]));
     true
 }
 
@@ -416,7 +416,7 @@ pub fn build() {
     }
     if !can_use_legacy_build_fallback(s) {
         s.status
-            .set_analysis_status("No build task: configure the project toolchain");
+            .set_analysis_status("This project has nothing to build");
         s.output.show_output();
         s.output
             .append_line("[Build] No valid build task was detected for this project.");
@@ -494,7 +494,7 @@ pub fn run() {
     if offer_missing_tools() {
         return;
     }
-    s.status.set_analysis_status("No run target selected");
+    s.status.set_analysis_status("Choose what to run first");
     if !s.task_mgr.tasks.is_empty() {
         return;
     }
@@ -557,7 +557,7 @@ pub fn test() {
     if let Some(&idx) = test_tasks.first() {
         execute_task(idx);
     } else {
-        s.status.set_analysis_status("No test task detected");
+        s.status.set_analysis_status("This project has no tests");
         s.output.show_output();
         s.output
             .append_line("[Test] No test task was detected for this project.");
@@ -586,7 +586,7 @@ pub fn check() {
     if let Some(&idx) = check_tasks.first() {
         execute_task(idx);
     } else {
-        s.status.set_analysis_status("No check task detected");
+        s.status.set_analysis_status("This project has no check");
         s.output.show_output();
         s.output
             .append_line("[Check] No check task was detected for this project.");
@@ -615,7 +615,7 @@ pub fn clean() {
     if let Some(&idx) = clean_tasks.first() {
         execute_task(idx);
     } else {
-        s.status.set_analysis_status("No clean task detected");
+        s.status.set_analysis_status("This project has nothing to clean");
         s.output.show_output();
         s.output
             .append_line("[Clean] No clean task was detected for this project.");
@@ -668,18 +668,6 @@ pub fn stop() {
     update_action_state();
 }
 
-pub fn search_in_project() {
-    let s = app();
-    let query = s.search_panel.get_query();
-    if query.is_empty() {
-        return;
-    }
-    if let Some(ref proj) = s.current_project {
-        let results = search::search_in_project(&proj.root, &query, 200);
-        s.search_panel.show_results(&results, &query);
-    }
-}
-
 pub fn about() {
     libanyui_client::MessageBox::show(
         libanyui_client::MessageBoxType::Info,
@@ -720,7 +708,7 @@ pub fn save_run_configuration(
         return;
     }
     let Some(ref mut proj) = s.current_project else {
-        s.status.set_analysis_status("No Cargo workspace open");
+        s.status.set_analysis_status("No Rust project open");
         return;
     };
     if proj.project_type != project::ProjectType::Cargo
@@ -770,7 +758,7 @@ pub fn save_run_configuration(
             s.sidebar.populate_project(proj, &s.task_mgr);
             refresh_run_config_selector();
             s.status
-                .set_analysis_status(&format!("Run configuration saved: {}", cfg.name));
+                .set_analysis_status(&anyos_std::i18n::tf("Run configuration saved: {}", &[&cfg.name]));
         }
         Err(err) => s.status.set_analysis_status(err),
     }
@@ -958,7 +946,7 @@ pub fn show_completion_list() {
     );
     if set.items.is_empty() {
         s.editor_view.hide_completions();
-        s.status.set_analysis_status("IntelliSense: no suggestions");
+        s.status.set_analysis_status("No suggestions");
         return;
     }
 
@@ -979,10 +967,7 @@ pub fn show_completion_list() {
         .collect();
     s.editor_view
         .show_completions(s.file_mgr.active, &rows, &detail);
-    s.status.set_analysis_status(&format!(
-        "IntelliSense: {} suggestions",
-        s.active_completions.len()
-    ));
+    s.status.set_analysis_status(&anyos_std::i18n::tf("{} suggestions", &[&(s.active_completions.len())]));
 }
 
 pub fn accept_completion(index: usize) {
@@ -1074,7 +1059,7 @@ pub fn go_to_definition_at_cursor() {
     let Some(symbol) = intellisense::best_symbol_for_word(&file_path, &word, &s.symbol_index)
     else {
         s.status
-            .set_analysis_status(&format!("No definition found for {}", word));
+            .set_analysis_status(&anyos_std::i18n::tf("No definition found for {}", &[&word]));
         return;
     };
 
@@ -1086,11 +1071,7 @@ pub fn go_to_definition_at_cursor() {
         editor.set_cursor(target_line, 0);
         editor.ensure_line_visible(target_line);
     }
-    app().status.set_analysis_status(&format!(
-        "Definition: {} in {}",
-        target_name,
-        path::basename(&target_path)
-    ));
+    app().status.set_analysis_status(&anyos_std::i18n::tf("Definition: {} in {}", &[&target_name, &(path::basename(&target_path))]));
 }
 
 pub fn peek_symbol_at_cursor() {
@@ -1283,7 +1264,7 @@ pub fn designer_pointer_down_at(file_path: &str, x: i32, y: i32) {
         s.editor_view
             .select_designer_control(file_path, &control_name);
         s.status
-            .set_analysis_status(&format!("Selected {}", control_name));
+            .set_analysis_status(&anyos_std::i18n::tf("Selected {}", &[&control_name]));
     } else {
         s.selected_designer_file = String::from(file_path);
         s.selected_designer_control.clear();
@@ -1292,7 +1273,7 @@ pub fn designer_pointer_down_at(file_path: &str, x: i32, y: i32) {
         s.designer_drag_mode = crate::ui::designer_surface::DESIGNER_DRAG_NONE;
         s.designer_drag_moved = false;
         s.inspector_panel.show_designer(&doc);
-        s.status.set_analysis_status("Selected form surface");
+        s.status.set_analysis_status("Form selected");
     }
 }
 
@@ -1381,7 +1362,7 @@ pub fn designer_drop_tool_at(file_path: &str, x: i32, y: i32, payload: &str) {
         .update_designer_document(file_path, doc.clone(), Some(&control_name));
     s.inspector_panel.show_designer_control(&doc, &control_name);
     s.status
-        .set_analysis_status(&format!("Added {}", control_name));
+        .set_analysis_status(&anyos_std::i18n::tf("Added {}", &[&control_name]));
 }
 
 pub fn select_storyboard_segue(file_path: &str, segue_id: &str) {
@@ -1400,7 +1381,7 @@ pub fn select_storyboard_segue(file_path: &str, segue_id: &str) {
     s.selected_storyboard_segue = String::from(segue_id);
     s.inspector_panel.show_storyboard_segue(&doc.name, segue);
     s.status
-        .set_analysis_status(&format!("Selected segue {}", segue_id));
+        .set_analysis_status(&anyos_std::i18n::tf("Selected segue {}", &[&segue_id]));
 }
 
 pub fn clear_storyboard_selection(file_path: &str) {
@@ -1462,7 +1443,7 @@ fn update_designer_drag(file_path: &str, x: i32, y: i32, persist: bool) {
     s.inspector_panel.show_designer_control(&doc, &control_name);
     if persist {
         s.status
-            .set_analysis_status(&format!("Updated layout for {}", control_name));
+            .set_analysis_status(&anyos_std::i18n::tf("Updated layout for {}", &[&control_name]));
     }
 }
 
@@ -1549,7 +1530,7 @@ pub fn designer_double_click_at(file_path: &str, x: i32, y: i32) {
         clear_designer_drag_state();
         s.designer_drag_moved = false;
         s.status
-            .set_analysis_status("Ignored double-click while moving designer control");
+            .set_analysis_status("");
         return;
     }
     let doc = match designer::load_designer(file_path) {
@@ -1626,7 +1607,7 @@ fn open_event(
     open_file(&events_path);
     jump_to_text_in_active_editor(&designer::handler_signature(file_path, handler));
     s.status
-        .set_analysis_status(&format!("Opened handler {}", handler));
+        .set_analysis_status(&anyos_std::i18n::tf("Opened handler {}", &[&handler]));
 }
 
 fn clear_designer_drag_state() {
@@ -1738,7 +1719,7 @@ pub fn apply_storyboard_property_from_grid() {
         s.inspector_panel.show_storyboard_segue(&doc.name, segue);
     }
     s.status
-        .set_analysis_status(&format!("Updated segue.{}", property_name));
+        .set_analysis_status(&anyos_std::i18n::tf("Updated segue.{}", &[&property_name]));
 }
 
 fn storyboard_segue_property_name(row: u32) -> &'static str {
@@ -1783,7 +1764,7 @@ pub fn apply_designer_event_from_grid() {
                 open_file(&events_path);
                 jump_to_text_in_active_editor(&designer::handler_signature(&file_path, &handler));
                 s.status
-                    .set_analysis_status(&format!("Opened handler {}", handler));
+                    .set_analysis_status(&anyos_std::i18n::tf("Opened handler {}", &[&handler]));
             }
             Err(err) => s.status.set_analysis_status(err),
         }
@@ -1850,7 +1831,7 @@ pub fn apply_designer_property_value(value: String) -> bool {
             .update_designer_document(&file_path, doc.clone(), None);
         s.inspector_panel.show_designer(&doc);
         s.status
-            .set_analysis_status(&format!("Updated form.{}", property_name));
+            .set_analysis_status(&anyos_std::i18n::tf("Updated form.{}", &[&property_name]));
         return true;
     }
     let property_name = doc.control_property_name_at(&control_name, property_index);
@@ -1892,7 +1873,7 @@ pub fn apply_designer_property_value(value: String) -> bool {
         .update_designer_document(&file_path, doc.clone(), Some(&control_name));
     s.inspector_panel.show_designer_control(&doc, &control_name);
     s.status
-        .set_analysis_status(&format!("Updated {}.{}", control_name, property_name));
+        .set_analysis_status(&anyos_std::i18n::tf("Updated {}.{}", &[&control_name, &property_name]));
     true
 }
 
@@ -1963,7 +1944,7 @@ pub fn delete_selected_designer_control() {
         .update_designer_document(&file_path, doc.clone(), None);
     s.inspector_panel.show_designer(&doc);
     s.status
-        .set_analysis_status(&format!("Deleted control {}", control_name));
+        .set_analysis_status(&anyos_std::i18n::tf("Deleted control {}", &[&control_name]));
 }
 
 pub fn designer_copy_selected_control() -> bool {
@@ -1989,7 +1970,7 @@ pub fn designer_copy_selected_control() -> bool {
     let name = control.name.clone();
     s.designer_clipboard = Some(control);
     s.status
-        .set_analysis_status(&format!("Copied control {}", name));
+        .set_analysis_status(&anyos_std::i18n::tf("Copied control {}", &[&name]));
     true
 }
 
@@ -2038,7 +2019,7 @@ pub fn designer_paste_control() -> bool {
         .update_designer_document(&file_path, doc.clone(), Some(&control_name));
     s.inspector_panel.show_designer_control(&doc, &control_name);
     s.status
-        .set_analysis_status(&format!("Pasted control {}", control_name));
+        .set_analysis_status(&anyos_std::i18n::tf("Pasted control {}", &[&control_name]));
     true
 }
 
@@ -2079,7 +2060,7 @@ pub fn delete_selected_storyboard_segue() -> bool {
     s.editor_view.refresh_storyboards();
     s.inspector_panel.show_file(&file_path);
     s.status
-        .set_analysis_status(&format!("Deleted segue {}", segue_id));
+        .set_analysis_status(&anyos_std::i18n::tf("Deleted segue {}", &[&segue_id]));
     true
 }
 
@@ -2143,7 +2124,7 @@ pub fn undo_designer_action() -> bool {
     if apply_designer_history_document(&entry.file_path, &entry.before, &entry.selected_before) {
         let s = app();
         s.designer_redo.push(entry);
-        s.status.set_analysis_status(&format!("Undid {}", label));
+        s.status.set_analysis_status(&anyos_std::i18n::tf("Undid {}", &[&label]));
         if s.designer_redo.len() > 100 {
             s.designer_redo.remove(0);
         }
@@ -2169,7 +2150,7 @@ pub fn redo_designer_action() -> bool {
     if apply_designer_history_document(&entry.file_path, &entry.after, &entry.selected_after) {
         let s = app();
         s.designer_undo.push(entry);
-        s.status.set_analysis_status(&format!("Redid {}", label));
+        s.status.set_analysis_status(&anyos_std::i18n::tf("Redid {}", &[&label]));
         if s.designer_undo.len() > 100 {
             s.designer_undo.remove(0);
         }
@@ -2300,7 +2281,7 @@ pub fn create_storyboard_named(storyboard_name: String, set_startup: bool) -> bo
     let storyboard_name = storyboard_name.trim();
     if !is_valid_storyboard_name(storyboard_name) {
         s.status
-            .set_analysis_status("Storyboard name must be file-safe");
+            .set_analysis_status("The name contains characters that a file name cannot have");
         return false;
     }
     let ui_dir = format!("{}/src/ui", root);
@@ -2327,7 +2308,7 @@ pub fn create_storyboard_named(storyboard_name: String, set_startup: bool) -> bo
     }
     open_file(&path);
     s.status
-        .set_analysis_status(&format!("Created Storyboard {}", storyboard_name));
+        .set_analysis_status(&anyos_std::i18n::tf("Created Storyboard {}", &[&storyboard_name]));
     true
 }
 
@@ -2410,7 +2391,7 @@ pub fn add_node_package(name: String, version: String, kind_index: u32) {
             refresh_project_metadata();
             app()
                 .status
-                .set_analysis_status(&format!("Updated npm package {}", name.trim()));
+                .set_analysis_status(&anyos_std::i18n::tf("Updated npm package {}", &[&(name.trim())]));
         }
         Err(err) => s.status.set_analysis_status(err),
     }
@@ -2427,7 +2408,7 @@ pub fn remove_node_package(name: String) {
             refresh_project_metadata();
             app()
                 .status
-                .set_analysis_status(&format!("Removed npm package {}", name.trim()));
+                .set_analysis_status(&anyos_std::i18n::tf("Removed npm package {}", &[&(name.trim())]));
         }
         Err(err) => s.status.set_analysis_status(err),
     }
@@ -2522,7 +2503,7 @@ fn spawn_node_package_task(args: &str, category: tasks::TaskCategory, label: &st
             }
         }
         s.status
-            .set_analysis_status("Check the LXE project path, nodejs and npm.");
+            .set_analysis_status("Node.js or npm is missing in the Linux environment.");
         return;
     }
     let cmd = if s.config.npm_path.is_empty() {
@@ -2541,7 +2522,7 @@ fn spawn_node_package_task(args: &str, category: tasks::TaskCategory, label: &st
         }
     } else {
         s.status
-            .set_analysis_status("npm was not found; configure Node toolchain first");
+            .set_analysis_status("npm was not found. Install the tools for Node.js first.");
     }
 }
 
@@ -2577,7 +2558,7 @@ pub fn add_connected_service(
                 s.sidebar.populate_project(proj, &s.task_mgr);
             }
             s.status
-                .set_analysis_status(&format!("Generated connected service {}", service.name));
+                .set_analysis_status(&anyos_std::i18n::tf("Generated connected service {}", &[&service.name]));
             s.output.append_line(&format!(
                 "[Connected Services] Generated {} in {}",
                 service.name, service.output_dir
@@ -2687,7 +2668,7 @@ pub fn add_crate_dependency(name: String, version: String, kind_index: u32) {
             refresh_project_metadata();
             app()
                 .status
-                .set_analysis_status(&format!("Added crate dependency {}", name.trim()));
+                .set_analysis_status(&anyos_std::i18n::tf("Added crate dependency {}", &[&(name.trim())]));
         }
         Err(err) => s.status.set_analysis_status(err),
     }
@@ -2705,7 +2686,7 @@ pub fn update_crate_dependency(name: String, version: String, kind_index: u32) {
             refresh_project_metadata();
             app()
                 .status
-                .set_analysis_status(&format!("Updated crate dependency {}", name.trim()));
+                .set_analysis_status(&anyos_std::i18n::tf("Updated crate dependency {}", &[&(name.trim())]));
         }
         Err(err) => s.status.set_analysis_status(err),
     }
@@ -2755,10 +2736,7 @@ pub fn create_ui_form_named(form_name: String) -> bool {
             let designer_path = designer::designer_file_path(&root, &form_name);
             let synced_storyboards = storyboard::sync_storyboards_for_project(&root);
             if synced_storyboards > 0 {
-                s.status.set_analysis_status(&format!(
-                    "Created Rust UI form and added it to {} storyboard(s)",
-                    synced_storyboards
-                ));
+                s.status.set_analysis_status(&anyos_std::i18n::tf("Created Rust UI form and added it to {} storyboard(s)", &[&synced_storyboards]));
             } else {
                 s.status
                     .set_analysis_status("Created Rust UI form and designer files");
@@ -3453,7 +3431,7 @@ fn start_external_live_check(editor_index: usize, expected_version: u32) -> bool
     s.live_check_process = build::BuildProcess::spawn(&cmd.command, &cmd.args);
     if s.live_check_process.is_some() {
         s.status
-            .set_analysis_status(&format!("Checking: {}", cmd.label));
+            .set_analysis_status(&anyos_std::i18n::tf("Checking: {}", &[&cmd.label]));
         true
     } else {
         s.status.set_analysis_status("Live check failed");
@@ -3474,7 +3452,7 @@ fn finish_external_live_check(output: &str) {
     };
     if is_stale {
         s.live_check.finish_running();
-        s.status.set_analysis_status("Stale check discarded");
+        s.status.set_analysis_status("");
         refresh_problem_views();
         return;
     }
@@ -3626,7 +3604,7 @@ fn execute(task: &tasks::Task, keep_output: bool) {
 
     if task.command.is_empty() {
         s.status
-            .set_analysis_status("Task has no command; configure the toolchain");
+            .set_analysis_status("The tool for this task is missing");
         s.output
             .append_line("[Task] Command is empty. Open Settings > Toolchains.");
         return;
@@ -3865,7 +3843,7 @@ pub fn set_build_configuration(config: project::BuildConfiguration) {
         let proj = match s.current_project.as_mut() {
             Some(proj) => proj,
             None => {
-                s.status.set_analysis_status("No workspace open");
+                s.status.set_analysis_status("No project open");
                 return;
             }
         };
@@ -3948,7 +3926,7 @@ pub fn rebuild_symbol_index() {
         match s.current_project.as_ref() {
             Some(proj) => proj.root.clone(),
             None => {
-                s.status.set_analysis_status("No workspace open");
+                s.status.set_analysis_status("No project open");
                 return;
             }
         }
@@ -3963,7 +3941,7 @@ pub fn rebuild_symbol_index() {
 
     let s = app();
     s.status
-        .set_analysis_status(&format!("Symbol index: {} symbols", count));
+        .set_analysis_status(&anyos_std::i18n::tf("{} symbols found", &[&count]));
     s.output
         .append_line(&format!("[IntelliSense] Indexed {} symbols", count));
 }
@@ -4015,7 +3993,7 @@ fn open_confirmed(folder: &str, should_restore_session: bool) {
     s.symbol_index.rebuild(&workspace_root);
     let indexed_symbols = s.symbol_index.count();
     s.status
-        .set_analysis_status(&format!("Symbol index: {} symbols", indexed_symbols));
+        .set_analysis_status(&anyos_std::i18n::tf("{} symbols found", &[&indexed_symbols]));
     s.config.last_project = entry.clone();
     s.config.push_recent_project(&entry);
     s.config.save_workspace();

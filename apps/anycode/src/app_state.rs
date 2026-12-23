@@ -77,6 +77,7 @@ pub struct AppState {
     pub sidebar: sidebar::Sidebar,
     pub git_panel: git_panel::GitPanel,
     pub search_panel: search_panel::SearchPanel,
+    pub finder: crate::logic::find_in_files::Finder,
     pub run_panel: run_panel::RunPanel,
     pub testing_panel: crate::ui::testing_panel::TestingPanel,
     pub symbols_panel: symbols_panel::SymbolsPanel,
