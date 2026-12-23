@@ -144,7 +144,10 @@ pub fn announced(a: &mut DockApp, event: [u32; 5]) {
 /// Give a new window to the program that was started for it. False if the
 /// window has another origin.
 pub fn adopt(a: &mut DockApp, owner: u32, records: &[u8]) -> bool {
-    let Some(look) = a.looks.iter().find(|l| identity::descends(records, owner, l.tid)) else {
+    let Some(look) = a.looks.iter().find(|l| {
+        identity::descends(records, owner, l.tid)
+            && starting::may_own(owner, l.tid, a.items.iter().flat_map(DockItem::owners))
+    }) else {
         return false;
     };
     let start = look.tid;

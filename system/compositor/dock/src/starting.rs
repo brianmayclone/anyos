@@ -85,6 +85,12 @@ pub fn slot(items: &[DockItem], path: &str) -> Option<usize> {
     })
 }
 
+/// Whether a window can belong to this start. A program with a window of its
+/// own, such as the Terminal, starts others that are programs of their own.
+pub fn may_own(owner: u32, start: u32, mut owners: impl Iterator<Item = u32>) -> bool {
+    owner == start || owners.all(|tid| tid != start)
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Subject<'a> {
     Bundle(&'a str),
@@ -120,6 +126,16 @@ pub fn subject<'a>(path: &'a str, args: &'a str) -> Option<Subject<'a>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn programs_started_by_a_program_with_a_window_are_their_own() {
+        // The Terminal is 10, its window belongs to it. 30 came from its shell.
+        assert!(may_own(10, 10, [10, 20].into_iter()));
+        assert!(!may_own(30, 10, [20, 10].into_iter()));
+        // A runtime has no window, its host 12 shows those of the program.
+        assert!(may_own(12, 11, [10, 20].into_iter()));
+        assert!(may_own(12, 11, core::iter::empty()));
+    }
 
     #[test]
     fn hops_continue_until_the_window_and_land_softly() {
