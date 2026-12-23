@@ -1245,7 +1245,7 @@ fn masked_timespec_wait(
         }
     };
     let limit = duration.map(|ns| ms_to_ticks(ns.div_ceil(1_000_000).min(u64::MAX as u128) as u64));
-    let start = crate::arch::hal::timer_current_ticks();
+    let start = linux_monotonic_ns();
     let result = masked_wait(mask, size, || wait(limit));
 
     // The libc wrappers supply a private copy. A read-only timeout is
@@ -1253,10 +1253,9 @@ fn masked_timespec_wait(
     if let Some(ns) =
         duration.filter(|&ns| ns != 0 && ((result as i64) >= 0 || result == linux_err(EINTR)))
     {
-        let elapsed = crate::arch::hal::timer_current_ticks().wrapping_sub(start);
-        let hz = crate::arch::hal::timer_frequency_hz().max(1) as u128;
+        let elapsed = linux_monotonic_ns() - start;
         let left = if result == 0 { 0 } else {
-            ns.saturating_sub(elapsed as u128 * 1_000_000_000 / hz)
+            ns.saturating_sub(elapsed)
         };
         let sec = (left / 1_000_000_000) as u64;
         let nsec = (left % 1_000_000_000) as u64;
@@ -1305,7 +1304,7 @@ fn select_wait(
     // Do not touch the user's sets on EINTR. CMake's SIGCHLD handler writes
     // to a self-pipe and retries pselect with exactly the same descriptors.
     // Publishing an empty set on the first poll loses the wakeup forever.
-    let start = crate::arch::hal::timer_current_ticks();
+    let start = wait_start();
     loop {
         crate::net::poll();
         let mut output = [[0u8; 128]; 3];
@@ -1335,7 +1334,7 @@ fn select_wait(
             }
         }
         if ready > 0 || limit.is_some_and(|ticks| {
-            crate::arch::hal::timer_current_ticks().wrapping_sub(start) >= ticks
+            waited_ticks(start) >= ticks
         }) {
             for (i, &ptr) in sets.iter().enumerate() {
                 if ptr != 0 && bytes > 0 &&
@@ -1406,7 +1405,7 @@ fn poll_with_deadline(fds_ptr: u64, nfds: u32, timeout_ticks: Option<u32>) -> u6
     for (i, entry) in entries.iter_mut().enumerate() {
         *entry = unsafe { (fds_ptr as *const PollFd).add(i).read_unaligned() };
     }
-    let start = crate::arch::hal::timer_current_ticks();
+    let start = wait_start();
     let result = loop {
         if !entries.is_empty() {
             crate::net::poll();
@@ -1424,7 +1423,7 @@ fn poll_with_deadline(fds_ptr: u64, nfds: u32, timeout_ticks: Option<u32>) -> u6
         }
         if ready != 0
             || timeout_ticks.is_some_and(|limit| {
-                crate::arch::hal::timer_current_ticks().wrapping_sub(start) >= limit
+                waited_ticks(start) >= limit
             })
         {
             break ready;
@@ -1571,6 +1570,16 @@ pub(super) fn select_timespec_ticks(timeout: u64) -> Result<Option<u32>, i32> {
         .saturating_mul(1000)
         .saturating_add((nsec as u64).saturating_add(999_999) / 1_000_000);
     Ok(Some(ms_to_ticks(ms)))
+}
+
+/// Start of a wait whose limit is counted in ticks: the next full tick, so
+/// that the wait never ends early.
+pub(super) fn wait_start() -> u32 {
+    crate::arch::hal::timer_tick_after_ns(0) as u32
+}
+
+pub(super) fn waited_ticks(start: u32) -> u32 {
+    (crate::arch::hal::timer_current_ticks().wrapping_sub(start) as i32).max(0) as u32
 }
 
 pub(super) fn ms_to_ticks(ms: u64) -> u32 {

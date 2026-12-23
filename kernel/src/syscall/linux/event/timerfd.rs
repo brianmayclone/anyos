@@ -27,7 +27,7 @@ struct State {
 
 fn now(wall: bool) -> u128 {
     if wall {
-        crate::time::wall_clock_unix_ms() as u128 * 1_000_000
+        crate::time::wall_clock_unix_ns() as u128
     } else {
         linux_monotonic_ns()
     }

@@ -3,9 +3,9 @@
 //! Strategie (x86_64):
 //! 1. Beim ersten Aufruf von `wall_clock_unix_secs()` wird einmalig die
 //!    CMOS-RTC (MC146818) gelesen und als `BOOT_UNIX_SECS` gespeichert.
-//!    Gleichzeitig wird der PIT/TSC-Millisekunden-Stand gespeichert.
+//!    Gleichzeitig wird der TSC-Stand in Nanosekunden gespeichert.
 //! 2. Alle weiteren Aufrufe rechnen die vergangene Zeit seit dem RTC-Sample
-//!    per `real_ms_since_boot()` aus — ohne erneuten CMOS-Poll.
+//!    per `pit::elapsed_ns()` aus — ohne erneuten CMOS-Poll.
 //!
 //! Alle Subsysteme (CoreFS, Logging, …) sollen diese API nutzen statt eigene
 //! RTC-Initialisierung zu duplizieren.
@@ -13,7 +13,7 @@
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static BOOT_UNIX_SECS: AtomicU64 = AtomicU64::new(0);
-static BOOT_OFFSET_MS: AtomicU64 = AtomicU64::new(0);
+static BOOT_OFFSET_NS: AtomicU64 = AtomicU64::new(0);
 static INITIALISED: AtomicBool = AtomicBool::new(false);
 
 /// Konvertiert (Jahr, Monat, Tag, Stunde, Minute, Sekunde) UTC in Unix-Sekunden.
@@ -56,27 +56,32 @@ pub(crate) fn unix_ms_at_boot_ms(ms: u64) -> u64 {
         let _ = wall_clock_unix_ms();
     }
     let base = BOOT_UNIX_SECS.load(Ordering::Relaxed) * 1000;
-    base.saturating_add(ms).saturating_sub(BOOT_OFFSET_MS.load(Ordering::Relaxed))
+    base.saturating_add(ms).saturating_sub(BOOT_OFFSET_NS.load(Ordering::Relaxed) / 1_000_000)
 }
 
 /// UTC in milliseconds, using the same RTC sample as wall_clock_unix_secs.
 pub fn wall_clock_unix_ms() -> u64 {
+    wall_clock_unix_ns() / 1_000_000
+}
+
+/// UTC in nanoseconds, on the same time base.
+pub fn wall_clock_unix_ns() -> u64 {
     #[cfg(target_arch = "x86_64")]
     {
-        let ms_now = crate::arch::x86::pit::real_ms_since_boot();
+        let now = crate::arch::x86::pit::elapsed_ns();
         if !INITIALISED.load(Ordering::Acquire) {
             let t = crate::drivers::rtc::read_time();
             let unix = ymd_hms_to_unix(t.year, t.month, t.day, t.hours, t.minutes, t.seconds);
             // Races sind harmlos: letzter Schreiber gewinnt, beide sehen die
             // gleiche RTC-Sekunde (±1).
             BOOT_UNIX_SECS.store(unix, Ordering::Relaxed);
-            BOOT_OFFSET_MS.store(ms_now, Ordering::Relaxed);
+            BOOT_OFFSET_NS.store(now, Ordering::Relaxed);
             INITIALISED.store(true, Ordering::Release);
-            return unix * 1000;
+            return unix * 1_000_000_000;
         }
         let base = BOOT_UNIX_SECS.load(Ordering::Relaxed);
-        let off = BOOT_OFFSET_MS.load(Ordering::Relaxed);
-        base * 1000 + ms_now.saturating_sub(off)
+        let off = BOOT_OFFSET_NS.load(Ordering::Relaxed);
+        base * 1_000_000_000 + now.saturating_sub(off)
     }
     #[cfg(not(target_arch = "x86_64"))]
     {

@@ -206,6 +206,25 @@ pub fn timer_current_ticks64() -> u64 {
     crate::arch::x86::pit::get_ticks64()
 }
 
+/// Nanoseconds since boot, as exact as the platform allows.
+#[inline]
+pub fn timer_elapsed_ns() -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    return crate::arch::x86::pit::elapsed_ns();
+    #[cfg(not(target_arch = "x86_64"))]
+    return (timer_current_ticks64() as u128 * 1_000_000_000 / timer_frequency_hz().max(1) as u128) as u64;
+}
+
+/// The first tick at which at least `ns` have passed from now.
+#[inline]
+pub fn timer_tick_after_ns(ns: u64) -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    return crate::arch::x86::pit::tick_after_ns(ns);
+    #[cfg(not(target_arch = "x86_64"))]
+    return timer_current_ticks64()
+        + (ns as u128 * timer_frequency_hz().max(1) as u128).div_ceil(1_000_000_000) as u64 + 1;
+}
+
 #[cfg(target_arch = "aarch64")]
 #[inline]
 pub fn timer_current_ticks64() -> u64 {

@@ -57,7 +57,7 @@ impl Clock {
     fn now(self, pid: u32) -> Option<u128> {
         let ticks = match self {
             Clock::Monotonic => return Some(linux_monotonic_ns()),
-            Clock::Wall => return Some(crate::time::wall_clock_unix_ms() as u128 * 1_000_000),
+            Clock::Wall => return Some(crate::time::wall_clock_unix_ns() as u128),
             Clock::Process { user } => scheduler::linux_task_cpu_ticks(pid, false, user)?,
             Clock::Thread { tid, user } => scheduler::linux_task_cpu_ticks(tid, true, user)?,
         };
@@ -206,11 +206,11 @@ extern "C" fn worker() {
                 }
                 None => false,
             });
-            let ticks = if next == u128::MAX { FAR } else {
-                ns_to_ticks(next, timer_frequency_hz().max(1) as u128).clamp(1, FAR as u128) as u32
+            let until = if next == u128::MAX { timer_current_ticks().wrapping_add(FAR) } else {
+                deadline_tick(next.max(1)) as u32
             };
             // Block before releasing the table, so no wake gets lost.
-            scheduler::prepare_to_block_until(timer_current_ticks().wrapping_add(ticks));
+            scheduler::prepare_to_block_until(until);
         }
         scheduler::schedule();
     }

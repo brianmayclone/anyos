@@ -430,7 +430,7 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
     if ptr == 0 || ptr.checked_add((limit * EVENT_SIZE) as u64).is_none() {
         return linux_err(EFAULT);
     }
-    let start = crate::arch::hal::timer_current_ticks();
+    let start = io::wait_start();
     let timeout = io::ms_to_ticks(ms.max(0) as u64);
     // Size the snapshot to this epoll instance, independently of RLIMIT_NOFILE.
     let watches = list.lock().len();
@@ -491,7 +491,7 @@ pub(super) fn wait(fd: u32, ptr: u64, max: i32, ms: i32) -> u64 {
             }
         }
         if count > 0
-            || (ms >= 0 && crate::arch::hal::timer_current_ticks().wrapping_sub(start) >= timeout)
+            || (ms >= 0 && io::waited_ticks(start) >= timeout)
         {
             return count as u64;
         }

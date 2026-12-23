@@ -1552,18 +1552,18 @@ pub(super) fn linux_sigprocmask(how: u64, set: u64, oldset: u64, width: usize) -
 
 pub(super) fn linux_gettimeofday(tv_ptr: u64, tz_ptr: u64) -> u64 {
     if tv_ptr != 0 {
-        let ms = crate::time::wall_clock_unix_ms();
+        let us = crate::time::wall_clock_unix_ns() / 1000;
         let time32 = compat32();
         if !handlers::helpers::is_user_range_writable(tv_ptr, if time32 { 8 } else { 16 }) {
             return linux_err(EFAULT);
         }
         unsafe {
             if time32 {
-                write_u32(tv_ptr, 0, (ms / 1000) as u32);
-                write_u32(tv_ptr, 4, ((ms % 1000) * 1000) as u32);
+                write_u32(tv_ptr, 0, (us / 1_000_000) as u32);
+                write_u32(tv_ptr, 4, (us % 1_000_000) as u32);
             } else {
-                write_u64(tv_ptr, 0, ms / 1000);
-                write_u64(tv_ptr, 8, (ms % 1000) * 1000);
+                write_u64(tv_ptr, 0, us / 1_000_000);
+                write_u64(tv_ptr, 8, us % 1_000_000);
             }
         }
     }
@@ -1609,8 +1609,8 @@ pub(super) fn linux_clock_gettime(clock_id: u64, ts_ptr: u64, time32: bool) -> u
     }
     let (sec, nsec) = match clock_id {
         CLOCK_REALTIME | CLOCK_REALTIME_COARSE => {
-            let ms = crate::time::wall_clock_unix_ms();
-            (ms / 1000, (ms % 1000) * 1_000_000)
+            let ns = crate::time::wall_clock_unix_ns();
+            (ns / 1_000_000_000, ns % 1_000_000_000)
         }
         CLOCK_MONOTONIC | CLOCK_MONOTONIC_RAW | CLOCK_MONOTONIC_COARSE | CLOCK_BOOTTIME => {
             linux_monotonic_time()
@@ -1619,6 +1619,12 @@ pub(super) fn linux_clock_gettime(clock_id: u64, ts_ptr: u64, time32: bool) -> u
             Some(ns) => ((ns / 1_000_000_000) as u64, (ns % 1_000_000_000) as u64),
             None => return linux_err(EINVAL),
         },
+    };
+    // The coarse clocks advance in the steps that clock_getres reports.
+    let nsec = if matches!(clock_id, CLOCK_REALTIME_COARSE | CLOCK_MONOTONIC_COARSE) {
+        nsec - nsec % 1_000_000
+    } else {
+        nsec
     };
     unsafe {
         if time32 {
@@ -1657,10 +1663,12 @@ pub(super) fn linux_clock_getres(clock_id: u64, ts_ptr: u64, time32: bool) -> u6
         if !handlers::helpers::is_user_range_writable(ts_ptr, if time32 { 8 } else { 16 }) {
             return linux_err(EFAULT);
         }
-        let nsec = if clock_id == CLOCK_REALTIME_COARSE || clock_id == CLOCK_MONOTONIC_COARSE {
-            1_000_000
-        } else {
-            1_000_000_000 / crate::arch::hal::timer_frequency_hz().max(1)
+        let nsec = match clock_id {
+            CLOCK_REALTIME_COARSE | CLOCK_MONOTONIC_COARSE => 1_000_000,
+            CLOCK_PROCESS_CPUTIME_ID | CLOCK_THREAD_CPUTIME_ID => {
+                1_000_000_000 / crate::arch::hal::timer_frequency_hz().max(1)
+            }
+            _ => 1,
         };
         unsafe {
             if time32 {
@@ -1702,31 +1710,24 @@ pub(super) fn linux_clock_nanosleep(
     };
 
     let hz = crate::arch::hal::timer_frequency_hz().max(1) as u128;
-    let now_ticks = crate::arch::hal::timer_current_ticks64();
-    let sleep_ticks = if absolute {
+    let duration_ns = if absolute {
         let target_ns = (sec as u128)
             .saturating_mul(1_000_000_000)
             .saturating_add(nsec as u128);
         let now_ns = if clock_id == 0 {
-            (crate::time::wall_clock_unix_ms() as u128).saturating_mul(1_000_000)
+            crate::time::wall_clock_unix_ns() as u128
         } else {
-            now_ticks as u128 * 1_000_000_000 / hz
+            linux_monotonic_ns()
         };
-        if target_ns <= now_ns {
-            0
-        } else {
-            ns_to_ticks(target_ns - now_ns, hz)
-        }
+        target_ns.saturating_sub(now_ns)
     } else {
-        let duration_ns = (sec as u128)
+        (sec as u128)
             .saturating_mul(1_000_000_000)
-            .saturating_add(nsec as u128);
-        ns_to_ticks(duration_ns, hz)
+            .saturating_add(nsec as u128)
     };
 
-    if sleep_ticks != 0 {
-        let capped_ticks = sleep_ticks.min(u32::MAX as u128 / 2) as u32;
-        let end = now_ticks + capped_ticks as u64;
+    if duration_ns != 0 {
+        let end = deadline_tick(duration_ns);
         if crate::task::scheduler::sleep_until_signal(end as u32) {
             let left = end.saturating_sub(crate::arch::hal::timer_current_ticks64());
             if left == 0 {
@@ -1750,6 +1751,14 @@ pub(super) fn linux_clock_nanosleep(
         }
     }
     0
+}
+
+/// The tick at which a wait of `ns` from now has passed in full. Capped, as
+/// the scheduler compares deadlines with a sign.
+pub(super) fn deadline_tick(ns: u128) -> u64 {
+    let hz = crate::arch::hal::timer_frequency_hz().max(1) as u128;
+    let longest = (i32::MAX / 2) as u128 * 1_000_000_000 / hz;
+    crate::arch::hal::timer_tick_after_ns(ns.min(longest) as u64)
 }
 
 pub(super) fn ns_to_ticks(ns: u128, hz: u128) -> u128 {
@@ -2218,11 +2227,9 @@ pub(super) fn futex_deadline(timeout_ptr: u64, absolute: bool, realtime: bool, t
     }
     let [sec, nsec] = read_timespec(timeout_ptr, time32)?;
 
-    let hz = crate::arch::hal::timer_frequency_hz().max(1) as u128;
     let ns = (sec as u128)
         .saturating_mul(1_000_000_000)
         .saturating_add(nsec as u128);
-    let now = crate::arch::hal::timer_current_ticks64();
     let remaining = if !absolute {
         ns
     } else {
@@ -2230,15 +2237,14 @@ pub(super) fn futex_deadline(timeout_ptr: u64, absolute: bool, realtime: bool, t
             // Match CLOCK_REALTIME in clock_gettime and clock_nanosleep.
             // Dropping the fractional second turns a short wait into a
             // delay of up to an extra 999 ms on every retry.
-            crate::time::wall_clock_unix_ms() as u128 * 1_000_000
+            crate::time::wall_clock_unix_ns() as u128
         } else {
-            now as u128 * 1_000_000_000 / hz
+            linux_monotonic_ns()
         };
         ns.saturating_sub(clock_ns)
     };
     if remaining == 0 { return Err(ETIMEDOUT); }
-    let ticks = ns_to_ticks(remaining, hz);
-    Ok(Some((now as u32).wrapping_add(ticks.min(i32::MAX as u128) as u32)))
+    Ok(Some(deadline_tick(remaining) as u32))
 }
 
 fn linux_futex_wait(uaddr: u64, expected: u64, timeout_ptr: u64, op: u64, mask: u32, time32: bool) -> u64 {
@@ -2459,8 +2465,7 @@ pub(super) fn linux_now_seconds() -> u64 {
 }
 
 pub(super) fn linux_monotonic_ns() -> u128 {
-    let hz = crate::arch::hal::timer_frequency_hz().max(1) as u128;
-    crate::arch::hal::timer_current_ticks64() as u128 * 1_000_000_000 / hz
+    crate::arch::hal::timer_elapsed_ns() as u128
 }
 
 fn linux_monotonic_time() -> (u64, u64) {

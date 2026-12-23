@@ -249,6 +249,31 @@ pub fn elapsed_100ns() -> u64 {
     LAST.fetch_max(ticks, Ordering::Relaxed).max(ticks)
 }
 
+/// Nanoseconds since boot, on the same time base as `get_ticks64`.
+pub fn elapsed_ns() -> u64 {
+    const HZ: u64 = 1_000_000_000;
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let hz = TSC_HZ.load(Ordering::Acquire);
+    if hz == 0 {
+        return get_ticks64() * (HZ / TICK_HZ as u64);
+    }
+    let delta = rdtsc().saturating_sub(TSC_BOOT.load(Ordering::Relaxed));
+    let ns = delta / hz * HZ + ((delta % hz) as u128 * HZ as u128 / hz as u128) as u64;
+    LAST.fetch_max(ns, Ordering::Relaxed).max(ns)
+}
+
+/// The first tick that begins `ns` from now or later. Counting whole ticks
+/// from the current one would end up to a tick too early.
+pub fn tick_after_ns(ns: u64) -> u64 {
+    let hz = TSC_HZ.load(Ordering::Acquire);
+    if hz == 0 {
+        return get_ticks64() + ns.div_ceil(1_000_000_000 / TICK_HZ as u64) + 1;
+    }
+    let delta = rdtsc().saturating_sub(TSC_BOOT.load(Ordering::Relaxed)) as u128;
+    let wait = (ns as u128 * hz as u128).div_ceil(1_000_000_000);
+    (delta + wait).div_ceil((hz / TICK_HZ as u64) as u128) as u64
+}
+
 /// Return the calibrated TSC frequency in Hz. Used by debug output
 /// to compute real elapsed time from TSC deltas.
 #[inline]

@@ -19,7 +19,7 @@ pub(super) enum Side {
 pub(super) fn wait(
     id: u32, entry: &LinuxSocketEntry, side: Side, nonblock: bool, mut ready: impl FnMut() -> bool,
 ) -> Result<(), i32> {
-    let start = timer_current_ticks();
+    let start = io::wait_start();
     let limit = entry.timeouts[side as usize];
     loop {
         crate::net::poll();
@@ -32,7 +32,7 @@ pub(super) fn wait(
         if !socket_entry(id).is_some_and(|now| now.stream_key == entry.stream_key) {
             return Err(EBADF);
         }
-        if limit != 0 && timer_current_ticks().wrapping_sub(start) >= io::ms_to_ticks(limit as u64) {
+        if limit != 0 && io::waited_ticks(start) >= io::ms_to_ticks(limit as u64) {
             return Err(EAGAIN);
         }
         // As on Linux, a call with a time limit is never restarted.

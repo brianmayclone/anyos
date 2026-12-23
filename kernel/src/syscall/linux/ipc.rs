@@ -290,7 +290,7 @@ pub(super) fn linux_semop(id: u64, ptr: u64, count: u64, timeout: u64) -> u64 {
         Ok(v) => v,
         Err(e) => return linux_err(e),
     };
-    let start = crate::arch::hal::timer_current_ticks();
+    let start = super::io::wait_start();
     let retry = (crate::arch::hal::timer_frequency_hz() / 10).max(1) as u32;
     loop {
         let interrupted = scheduler::current_signal_interrupts_io();
@@ -305,7 +305,7 @@ pub(super) fn linux_semop(id: u64, ptr: u64, count: u64, timeout: u64) -> u64 {
             }
             let now = crate::arch::hal::timer_current_ticks();
             let delay = limit.map_or(retry, |ticks| {
-                ticks.saturating_sub(now.wrapping_sub(start)).min(retry)
+                ticks.saturating_sub(super::io::waited_ticks(start)).min(retry)
             });
             if delay == 0 || interrupted {
                 set.unqueue(tid);

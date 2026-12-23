@@ -23,7 +23,7 @@ pub(super) fn timedwait(set: u64, info: u64, timeout: u64, len: u64, time32: boo
             .saturating_add((ns as u64).div_ceil(1_000_000));
         Some(ms_to_ticks(ms))
     };
-    let start = timer_current_ticks();
+    let start = io::wait_start();
     loop {
         if let Some((sig, meta)) = scheduler::current_signalfd_dequeue(mask) {
             if info != 0 {
@@ -48,7 +48,7 @@ pub(super) fn timedwait(set: u64, info: u64, timeout: u64, len: u64, time32: boo
             }
             return sig as u64;
         }
-        if limit.is_some_and(|ticks| timer_current_ticks().wrapping_sub(start) >= ticks) {
+        if limit.is_some_and(|ticks| io::waited_ticks(start) >= ticks) {
             return linux_err(EAGAIN);
         }
         if scheduler::current_signal_interrupts_io() {

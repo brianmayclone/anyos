@@ -165,12 +165,12 @@ fn update(dirfd: i32, path: u64, ptr: u64, flags: u64, layout: Layout, time32: b
         }
     }
 
-    let now = crate::time::wall_clock_unix_ms();
+    let now = crate::time::wall_clock_unix_ns();
     let mut fields = [None; 2];
     for (field, (sec, ns)) in fields.iter_mut().zip(values) {
         let (sec, ns) = match ns {
             OMIT => continue,
-            NOW => ((now / 1000) as i64, (now % 1000) as i64 * 1_000_000),
+            NOW => ((now / 1_000_000_000) as i64, (now % 1_000_000_000) as i64),
             _ => (sec, ns),
         };
         let Ok(seconds) = u32::try_from(sec) else {

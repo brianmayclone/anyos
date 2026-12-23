@@ -156,11 +156,11 @@ struct Data {
 }
 
 fn now() -> FileTimes {
-    let ms = crate::time::wall_clock_unix_ms();
+    let ns = crate::time::wall_clock_unix_ns();
     FileTimes {
-        atime: (ms / 1000) as u32,
-        mtime: (ms / 1000) as u32,
-        mtime_nsec: (ms % 1000) as u32 * 1_000_000,
+        atime: (ns / 1_000_000_000) as u32,
+        mtime: (ns / 1_000_000_000) as u32,
+        mtime_nsec: (ns % 1_000_000_000) as u32,
     }
 }
 
