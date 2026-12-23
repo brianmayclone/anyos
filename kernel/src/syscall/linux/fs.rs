@@ -1079,7 +1079,11 @@ fn linux_renameat_impl(
     {
         return linux_err(EEXIST);
     }
-    let ret = match crate::fs::vfs::rename(&old_path, &new_path) {
+    #[cfg(target_arch = "x86_64")]
+    let renamed = crate::fs::vfs::shm::rename(&old_path, &new_path);
+    #[cfg(not(target_arch = "x86_64"))]
+    let renamed = crate::fs::vfs::rename(&old_path, &new_path);
+    let ret = match renamed {
         Ok(()) => {
             change.commit();
             linux_resolve_cache_invalidate_path(&old_path);

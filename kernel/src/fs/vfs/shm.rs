@@ -263,10 +263,23 @@ impl Object {
 /// Record the exact descriptions *before* removing the name. A later
 /// recreation of the path must not attach to an older object's pages.
 pub(crate) fn unlink(path: &str) -> Result<(), FsError> {
+    retire(path, || delete(path))
+}
+
+/// Replacing a file takes its name away like an unlink. Programs that still
+/// have the old one open keep reading it: dpkg replaces libraries in use.
+pub(crate) fn rename(old: &str, new: &str) -> Result<(), FsError> {
+    if old.eq_ignore_ascii_case(new) {
+        return super::rename(old, new); // The same file.
+    }
+    retire(new, || super::rename(old, new))
+}
+
+fn retire(path: &str, remove: impl FnOnce() -> Result<(), FsError>) -> Result<(), FsError> {
     let route = tmpfs::route(path);
     if matches!(route, tmpfs::Route::Ram(..)) {
         // A tmpfs file description already pins its own node.
-        return delete(path);
+        return remove();
     }
     let backing = route.writable(path)?;
     let (source, cookies) = {
@@ -297,18 +310,18 @@ pub(crate) fn unlink(path: &str) -> Result<(), FsError> {
         }
         (source, cookies)
     };
-    let Some((id, size)) = source else { return delete(path); };
+    let Some((id, size)) = source else { return remove(); };
     let result = (|| {
         // Copying a large file would take long and need as much memory.
         if size > MAX_UNLINKED_COPY {
             match super::links::keep_open(backing) {
-                Ok(()) => return delete(path),
+                Ok(()) => return remove(),
                 Err(FsError::NotSupported) => {}
                 Err(e) => return Err(e),
             }
         }
         let object = Anonymous::new(Object::load(id, size)?, Label::Unlinked(String::from(path)), false);
-        delete(path)?;
+        remove()?;
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
         for f in state.open_files.iter_mut().flatten() {
