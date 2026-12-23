@@ -269,39 +269,22 @@ fn active_tab_is_selected_designer() -> bool {
 // ── Activity bar ───────────────────────────────────────────────
 
 pub fn wire_activity_bar() {
-    app()
-        .activity_bar
-        .btn_files
-        .on_click(|_| commands::switch_sidebar_view(0));
-    app()
-        .activity_bar
-        .btn_git
-        .on_click(|_| commands::switch_sidebar_view(1));
-    app()
-        .activity_bar
-        .btn_search
-        .on_click(|_| commands::switch_sidebar_view(2));
-    app()
-        .activity_bar
-        .btn_run
-        .on_click(|_| commands::switch_sidebar_view(3));
-    app().activity_bar.btn_outline.on_click(|_| {
-        commands::refresh_symbols();
-        commands::switch_sidebar_view(4);
-    });
-    app().activity_bar.btn_ai.on_click(|_| {
-        let s = app();
-        if !s.ai_client.config.is_configured() {
-            s.ai_panel.show_setup_needed();
-        }
-        s.ai_panel.set_provider(s.ai_client.config.provider);
-        commands::switch_sidebar_view(5);
-    });
-    app()
-        .activity_bar
-        .btn_extensions
-        .on_click(|_| commands::switch_sidebar_view(6));
-    app().activity_bar.btn_views.on_click(|_| commands::switch_sidebar_view(7));
+    for (view, button) in app().activity_bar.buttons.iter().enumerate() {
+        button.on_click(move |_| {
+            match view {
+                4 => commands::refresh_symbols(),
+                5 => {
+                    let s = app();
+                    if !s.ai_client.config.is_configured() {
+                        s.ai_panel.show_setup_needed();
+                    }
+                    s.ai_panel.set_provider(s.ai_client.config.provider);
+                }
+                _ => {}
+            }
+            commands::switch_sidebar_view(view as u32);
+        });
+    }
 }
 
 // ── Toolbar ────────────────────────────────────────────────────
@@ -656,7 +639,6 @@ pub fn wire_run_panel() {
                 }
             }
             s.run_panel.update(&s.task_mgr);
-            s.run_panel.update_tests(&s.test_explorer);
         }
     });
 
@@ -1123,6 +1105,7 @@ pub fn wire_editor_text_changed(editor_index: usize) {
             let first_edit = !file.modified;
             s.file_mgr.mark_modified(editor_index);
             debugging::text_changed(editor_index);
+            crate::logic::testing::edited(editor_index);
             if first_edit {
                 s.editor_view
                     .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
@@ -1272,6 +1255,10 @@ fn execute_palette_command(cmd_id: u32) {
         127 => app().output.show_output(),
         128 => app().output.show_problems(),
         129 => app().output.show_terminal(),
+        209 => commands::switch_sidebar_view(crate::logic::testing::VIEW),
+        210 => crate::logic::testing::run_failed(),
+        211 => crate::logic::testing::run_all(crate::logic::testing::How::Coverage),
+        212 => crate::logic::testing::forget_coverage(),
         208 => {
             app().output.reveal_terminal();
             super::terminals::ask_new();

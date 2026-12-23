@@ -51,6 +51,8 @@ problems, suggestions and edits of extensions stand beside the built-in ones.
 | `colors.js` | colour themes and grammars |
 | `debug.js` | debuggers of extensions |
 | `views.js` | side views, their menus and conditions |
+| `terminals.js` | terminals |
+| `tests.js` | test controllers, runs and coverage |
 | `settings.js` | settings and their defaults |
 | `catalog.js` | searches, installs and removes |
 
@@ -73,6 +75,12 @@ the folder and the variables, and passes text in both directions for terminals
 that an extension fills itself. Terminals marked as hidden appear when they are
 first shown. A debugger that asks for a terminal gets one of these.
 
+`tests.js` finds tests only once somebody opens the test view. It sends the whole
+list when something in it changes, and results in small batches. Chosen tests
+reach the extension as their topmost items. Coverage counts lines, taken from
+the statements that an extension reports; branches and functions are not shown.
+Continuous runs, tags and the settings of a run profile are missing.
+
 Grammars run in `vscode-textmate` and `vscode-oniguruma` (MIT licence). They are
 loaded with the first extension that needs them, checked against a fixed
 SHA-256 and kept in `~/.anycode/engine`. Files over 20000 lines keep the simple
@@ -80,9 +88,8 @@ colouring.
 
 ## Missing
 
-Italic and bold text of themes, icon themes, semantic colours,
-test controllers and web views. In terminals: links, shell integration and
-Ctrl+Z. In debuggers: function and data breakpoints, log points, and the choice at which errors to
+Italic and bold text of themes, icon themes, semantic colours
+and web views. In terminals: links and shell integration. In debuggers: function and data breakpoints, log points, and the choice at which errors to
 stop. In side views: tooltips, badges, drag and drop, pictures from SVG files. An extension that only offers these installs but
 shows nothing. Progress is recorded in
 [issue 2219](https://github.com/brianmayclone/anyos/issues/2219).

@@ -168,11 +168,23 @@ impl Target<'_> {
     }
 }
 
+/// The kernel takes 256 bytes. The name of the server comes on top.
+const MOST: usize = 240;
+
+/// Begins the names of our files in the home folder in Linux.
+fn private_name() -> String {
+    format!("/home/lxe-{}/.anycode-{}", process::getuid(), process::getpid())
+}
+
+fn script_file() -> String {
+    format!("{}{}.sh", workspace::LINUX, private_name())
+}
+
 impl Debugger {
     /// Second, the arguments to start the server with.
     pub fn start(target: Target, breakpoints: &[Breakpoint]) -> Option<(Self, String)> {
         // Only this user may enter the folder, so nobody else can connect.
-        let socket = format!("/home/lxe-{}/.anycode-{}", process::getuid(), process::getpid());
+        let socket = private_name();
         let native = match target {
             Target::Launch { program, .. } | Target::Native { program, .. } | Target::Attach { program, .. } | Target::Kernel { program, .. } => program,
             Target::Driver { module, .. } => module,
@@ -186,12 +198,18 @@ impl Debugger {
         match target {
             Target::Launch { arguments: own, folder, .. } => {
                 let folder = workspace::relative(folder, workspace::LINUX)?;
-                arguments.push_str(&format!(
-                    "--linux {name} /System/bin/lxe run --user /usr/bin/env -C {folder} {program}"
-                ));
-                if !own.trim().is_empty() {
-                    arguments.push(' ');
-                    arguments.push_str(own.trim());
+                let start = format!("--linux {name} /System/bin/lxe run --user");
+                let own = own.trim();
+                let direct = format!("{start} /usr/bin/env -C {folder} {program} {own}");
+                if arguments.len() + direct.len() <= MOST {
+                    arguments.push_str(direct.trim_end());
+                } else {
+                    // The folder is private, so nobody can change the script.
+                    let quoted = |word: &str| format!(" '{}'", word.replace('\'', "'\\''"));
+                    let words: String = own.split_whitespace().map(quoted).collect();
+                    let script = format!("cd{} && exec{}{words}\n", quoted(folder), quoted(program));
+                    anyos_std::fs::write_bytes(&script_file(), script.as_bytes()).ok()?;
+                    arguments.push_str(&format!("{start} /usr/bin/env sh {socket}.sh"));
                 }
             }
             Target::Native { program, arguments: own, .. } => {
@@ -201,8 +219,7 @@ impl Debugger {
             Target::Driver { module, .. } => arguments = format!("driver {module} {socket}"),
             Target::Kernel { disk, .. } => arguments = format!("kernel {disk} {socket}"),
         }
-        // The name of the server comes on top.
-        if arguments.len() > 240 {
+        if arguments.len() > MOST {
             return None;
         }
         // A project must not bring its own commands for GDB.
@@ -281,6 +298,7 @@ impl Debugger {
         self.send();
         if let Some(tool) = self.tool {
             tool.kill();
+            anyos_std::fs::unlink(&script_file());
         }
     }
 }

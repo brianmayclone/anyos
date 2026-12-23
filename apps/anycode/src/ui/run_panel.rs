@@ -8,7 +8,6 @@ use crate::logic::profile::short_name;
 use crate::logic::debugging::Debugging;
 use crate::logic::gdb::{Outcome, State, Variable};
 use crate::logic::tasks::{TaskCategory, TaskManager};
-use crate::logic::test_explorer::{TestExplorerState, TestStatus};
 use crate::util::path;
 
 const STYLE_BOLD: u32 = 1;
@@ -45,8 +44,6 @@ pub struct RunPanel {
     /// Which rows were open when the user last changed that.
     opened: Vec<bool>,
     collapsed: Vec<Section>,
-    pub test_status_label: ui::Label,
-    pub test_tree: ui::TreeView,
     task_indices: Vec<Option<usize>>, // maps tree node → task index
 }
 
@@ -217,38 +214,10 @@ impl RunPanel {
         breakpoints_view.add(&breakpoints);
         panel.add(&breakpoints_view);
 
-        let lower_split = ui::SplitView::new();
-        lower_split.set_dock(ui::DOCK_FILL);
-        lower_split.set_orientation(ui::ORIENTATION_VERTICAL);
-        lower_split.set_split_ratio(50);
-        lower_split.set_min_split(25);
-        lower_split.set_max_split(75);
-        panel.add(&lower_split);
-
-        let test_section = ui::View::new();
-        test_section.set_color(tc.sidebar_bg);
-        lower_split.add(&test_section);
-
-        let test_heading = section_label(t("TEST EXPLORER"));
-        test_section.add(&test_heading);
-
-        let test_status_label = ui::Label::new(t("No tests discovered"));
-        test_status_label.set_dock(ui::DOCK_TOP);
-        test_status_label.set_size(200, 20);
-        test_status_label.set_font_size(11);
-        test_status_label.set_text_color(tc.text_secondary);
-        test_status_label.set_margin(10, 0, 8, 2);
-        test_section.add(&test_status_label);
-
-        let test_tree = ui::TreeView::new(200, 220);
-        test_tree.set_dock(ui::DOCK_FILL);
-        test_tree.set_indent_width(16);
-        test_tree.set_row_height(19);
-        test_section.add(&test_tree);
-
         let task_section = ui::View::new();
+        task_section.set_dock(ui::DOCK_FILL);
         task_section.set_color(tc.sidebar_bg);
-        lower_split.add(&task_section);
+        panel.add(&task_section);
 
         let task_heading = section_label(t("TASKS"));
         task_section.add(&task_heading);
@@ -284,8 +253,6 @@ impl RunPanel {
             menus: None,
             opened: Vec::new(),
             collapsed: Vec::new(),
-            test_status_label,
-            test_tree,
             task_indices: Vec::new(),
         }
     }
@@ -601,65 +568,6 @@ impl RunPanel {
         (0..self.nodes.len() as u32).map(|i| self.debug_tree.is_expanded(i)).collect()
     }
 
-    pub fn update_tests(&self, tests: &TestExplorerState) {
-        let tc = ui::theme::colors();
-        self.test_tree.clear();
-
-        let total = tests.total_tests();
-        let failed = tests.failed_count();
-        let status_color = match tests.last_status {
-            TestStatus::Passed => tc.success,
-            TestStatus::Failed => tc.destructive,
-            TestStatus::NotRun => tc.text_secondary,
-        };
-        self.test_status_label.set_text(&anyos_std::i18n::tf("{} tests | {} | {} failed", &[&(total), &(tests.last_status.label()), &(failed)]));
-        self.test_status_label.set_text_color(status_color);
-
-        if tests.projects.is_empty() {
-            let node = self
-                .test_tree
-                .add_root(anyos_std::i18n::t("Open a Rust project to discover tests"));
-            self.test_tree.set_node_text_color(node, tc.text_secondary);
-            return;
-        }
-
-        for project in &tests.projects {
-            let root =
-                self.test_tree
-                    .add_root(&format!("{} ({})", project.name, project.cases.len()));
-            self.test_tree.set_node_style(root, STYLE_BOLD);
-            set_node_icon(&self.test_tree, root, "folder-code", tc.text_secondary);
-            self.test_tree.set_expanded(root, true);
-
-            if project.cases.is_empty() {
-                let node = self.test_tree.add_child(root, anyos_std::i18n::t("No tests discovered"));
-                self.test_tree.set_node_text_color(node, tc.text_secondary);
-                continue;
-            }
-
-            for case in &project.cases {
-                let node = self.test_tree.add_child(root, &case.display_name);
-                set_node_icon(&self.test_tree, node, "flask-2", tc.warning);
-                self.test_tree.set_node_text_color(node, tc.text_secondary);
-            }
-        }
-
-        if let Some(last) = tests.history.last() {
-            let history = self.test_tree.add_root(&anyos_std::i18n::tf("Last Run: exit {} | {} passed | {} failed", &[&(last.exit_code), &(last.passed), &(last.failed)]));
-            self.test_tree.set_node_style(history, STYLE_BOLD);
-            set_node_icon(&self.test_tree, history, "history", status_color);
-            for line in last.output_excerpt.split('\n') {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                let node = self.test_tree.add_child(history, trimmed);
-                self.test_tree.set_node_text_color(node, tc.text_secondary);
-            }
-            self.test_tree.set_expanded(history, failed > 0);
-        }
-    }
-
     /// Show a "no project" message.
     pub fn show_no_project(&mut self) {
         let tc = ui::theme::colors();
@@ -674,8 +582,6 @@ impl RunPanel {
             .set_text(t("Open a workspace or configure build tools."));
         self.toolchain_label
             .set_text(t("Toolchain: not configured"));
-        self.test_status_label.set_text(t("No tests discovered"));
-        self.test_tree.clear();
     }
 }
 

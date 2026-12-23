@@ -24,6 +24,7 @@ pub mod project_properties_dialog;
 pub mod rename_dialog;
 pub mod run_config_dialog;
 pub mod run_panel;
+pub mod testing_panel;
 pub mod search_panel;
 pub mod settings_dialog;
 pub mod sidebar;

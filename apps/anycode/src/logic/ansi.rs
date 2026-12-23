@@ -24,6 +24,8 @@ impl PlainOutput {
                 (_, 27) => *self = Escape,
                 (Escape, b'[') => *self = Control,
                 (Escape, b']') => *self = StringCommand,
+                // Such as the choice of a character set, "ESC ( B".
+                (Escape, 0x20..=0x2f) => {}
                 (Escape, 0x30..=0x7e) | (Control, 0x40..=0x7e) => *self = Text,
                 (Control, 0x20..=0x3f) => {}
                 _ => {
@@ -44,7 +46,7 @@ mod tests {
     #[test]
     fn pipe_boundaries_do_not_leak_formatting() {
         let bytes =
-            "Grüße\n\x1b[33m42\x1b[39m \x1b[1;31merror\x1b[0m\n\x1b]8;;url\x1b\\link\x1b]8;;\x07"
+            "Grüße\n\x1b[33m42\x1b[39m \x1b[1;31merror\x1b(B\x1b[m\n\x1b]8;;url\x1b\\link\x1b]8;;\x07"
                 .as_bytes();
         for split in 0..=bytes.len() {
             let mut parser = PlainOutput::default();

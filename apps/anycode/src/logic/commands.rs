@@ -472,6 +472,9 @@ pub fn test() {
         update_action_state();
         return;
     }
+    if super::testing::possible() {
+        return super::testing::run_all(super::testing::How::Run);
+    }
     let test_tasks: Vec<usize> = s
         .task_mgr
         .tasks
@@ -556,6 +559,7 @@ pub fn stop() {
         s.status.set_analysis_status(anyos_std::i18n::t("Unloading the driver"));
         return;
     }
+    let had_tests = super::testing::stop();
     let had_debug = s.debug.active();
     let attached = s.debug.session.as_ref().is_some_and(|d| d.attached);
     let had_build = s.build_process.is_some();
@@ -585,6 +589,8 @@ pub fn stop() {
         s.status.set_analysis_status(anyos_std::i18n::t("The program runs on without the debugger"));
     } else if had_debug {
         s.status.set_analysis_status(anyos_std::i18n::t("The program was ended"));
+    } else if had_tests {
+        s.status.set_analysis_status(anyos_std::i18n::t("The tests were stopped"));
     } else if !had_build && !had_live_check {
         s.status.set_analysis_status(anyos_std::i18n::t("Nothing is running"));
     }
@@ -688,10 +694,8 @@ pub fn save_run_configuration(
         Ok(()) => {
             proj.refresh();
             s.task_mgr.detect_from_project(proj, &s.config);
-            s.test_explorer.refresh_from_project(proj);
             s.task_mgr.select_run_by_name(&cfg.name);
             s.run_panel.update(&s.task_mgr);
-            s.run_panel.update_tests(&s.test_explorer);
             s.sidebar.populate_project(proj, &s.task_mgr);
             refresh_run_config_selector();
             s.status
@@ -2635,12 +2639,11 @@ pub fn refresh_project_metadata() {
     if let Some(ref mut project) = s.current_project {
         project.refresh();
         s.task_mgr.detect_from_project(project, &s.config);
-        s.test_explorer.refresh_from_project(project);
         s.run_panel.update(&s.task_mgr);
-        s.run_panel.update_tests(&s.test_explorer);
         s.sidebar.populate_project(project, &s.task_mgr);
         s.status.set_project_type(&project.display_context());
         refresh_run_config_selector();
+        super::testing::changed();
     }
 }
 
@@ -2910,6 +2913,7 @@ fn save_index(s: &mut AppState, index: usize) {
         s.file_mgr.mark_saved(index);
         if let Some(file) = s.file_mgr.files.get(index) {
             debugging::text_saved(&file.path);
+            super::testing::saved(&file.path);
         }
         super::assist::saved(index);
     } else {
@@ -3473,6 +3477,12 @@ pub fn execute_task_direct(task: &tasks::Task) {
     }
 }
 
+/// Runs a task that is part of something larger. False if it did not start.
+pub fn execute_step(task: &tasks::Task) -> bool {
+    execute(task, true);
+    app().build_process.is_some()
+}
+
 fn execute(task: &tasks::Task, keep_output: bool) {
     let s = app();
     s.run_after_build = None;
@@ -3594,10 +3604,10 @@ pub fn update_action_state() {
             || !s.extensions.debuggers.is_empty()
             || (s.task_mgr.tasks.is_empty() && can_use_legacy_build_fallback(s)));
     let has_tests = has_project
-        && s.task_mgr
+        && (super::testing::possible() || s.task_mgr
             .tasks
             .iter()
-            .any(|task| task.category == tasks::TaskCategory::Test);
+            .any(|task| task.category == tasks::TaskCategory::Test));
     let debugging = s.debug.active();
     let can_step = s.debug.stopped();
 
@@ -3738,9 +3748,7 @@ pub fn set_build_configuration(config: project::BuildConfiguration) {
 
     if let Some(ref proj) = s.current_project {
         s.task_mgr.detect_from_project(proj, &s.config);
-        s.test_explorer.refresh_from_project(proj);
         s.run_panel.update(&s.task_mgr);
-        s.run_panel.update_tests(&s.test_explorer);
         s.sidebar.populate_project(proj, &s.task_mgr);
         s.status.set_project_type(&project_context);
         refresh_run_config_selector();
@@ -3859,9 +3867,7 @@ fn open_confirmed(folder: &str, should_restore_session: bool) {
     let entry = proj.entry_path.clone();
 
     s.task_mgr.detect_from_project(&proj, &s.config);
-    s.test_explorer.refresh_from_project(&proj);
     s.run_panel.update(&s.task_mgr);
-    s.run_panel.update_tests(&s.test_explorer);
     s.sidebar.populate_project(&proj, &s.task_mgr);
     s.status.set_project_type(&project_context);
     libanyui_client::Window::from_id(s.window)
@@ -4003,6 +4009,7 @@ fn reset_workspace_views() {
     s.active_task_category = None;
     debugging::cancel();
     super::profiling::forget();
+    super::testing::forget();
 }
 
 pub fn refresh_symbols() {
@@ -4091,6 +4098,9 @@ pub fn switch_sidebar_view(index: u32) {
     s.activity_bar.set_active(index);
     if index == 6 {
         super::extensions::show();
+    }
+    if index == super::testing::VIEW {
+        super::testing::look();
     }
     if (before == 7) != (index == 7) {
         s.views_panel.look(index == 7);

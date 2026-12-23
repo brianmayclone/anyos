@@ -7,14 +7,7 @@ use ui::IconType;
 /// Uses PlainButton — no border, no fill, only hover highlight.
 pub struct ActivityBar {
     pub panel: ui::View,
-    pub btn_files: ui::PlainButton,
-    pub btn_git: ui::PlainButton,
-    pub btn_search: ui::PlainButton,
-    pub btn_run: ui::PlainButton,
-    pub btn_outline: ui::PlainButton,
-    pub btn_ai: ui::PlainButton,
-    pub btn_extensions: ui::PlainButton,
-    pub btn_views: ui::PlainButton,
+    pub buttons: [ui::PlainButton; BUTTON_COUNT],
     git_badge: ui::Badge,
     rows: [ui::View; BUTTON_COUNT],
     indicators: [ui::View; BUTTON_COUNT],
@@ -24,7 +17,9 @@ pub struct ActivityBar {
 const BAR_WIDTH: u32 = 52;
 const BTN_SIZE: u32 = 42;
 const ICON_SZ: u32 = 21;
-const BUTTON_COUNT: usize = 8;
+const BUTTON_COUNT: usize = 9;
+/// From top to bottom.
+const ORDER: [usize; BUTTON_COUNT] = [0, 1, 2, 3, 8, 4, 5, 6, 7];
 
 const ICON_NAMES: [&str; BUTTON_COUNT] = [
     "files",       // 0: Explorer
@@ -35,6 +30,7 @@ const ICON_NAMES: [&str; BUTTON_COUNT] = [
     "sparkles",    // 5: AI Assistant
     "puzzle",      // 6: Extensions
     "layout-list", // 7: Views of extensions
+    "flask-2",     // 8: Tests
 ];
 
 const TOOLTIP_KEYS: [&str; BUTTON_COUNT] = [
@@ -46,6 +42,7 @@ const TOOLTIP_KEYS: [&str; BUTTON_COUNT] = [
     "AI Assistant",
     "Extensions",
     "Views of Extensions",
+    "Tests",
 ];
 
 impl ActivityBar {
@@ -68,7 +65,7 @@ impl ActivityBar {
         let mut rows: [Option<ui::View>; BUTTON_COUNT] = Default::default();
         let mut indicators: [Option<ui::View>; BUTTON_COUNT] = Default::default();
 
-        for i in 0..BUTTON_COUNT {
+        for i in ORDER {
             let row = ui::View::new();
             row.set_dock(ui::DOCK_TOP);
             row.set_size(BAR_WIDTH, BTN_SIZE);
@@ -111,35 +108,10 @@ impl ActivityBar {
 
         Self {
             panel,
-            btn_files: buttons[0].take().unwrap(),
-            btn_git: buttons[1].take().unwrap(),
-            btn_search: buttons[2].take().unwrap(),
-            btn_run: buttons[3].take().unwrap(),
-            btn_outline: buttons[4].take().unwrap(),
-            btn_ai: buttons[5].take().unwrap(),
-            btn_extensions: buttons[6].take().unwrap(),
-            btn_views: buttons[7].take().unwrap(),
+            buttons: buttons.map(Option::unwrap),
             git_badge,
-            rows: [
-                rows[0].take().unwrap(),
-                rows[1].take().unwrap(),
-                rows[2].take().unwrap(),
-                rows[3].take().unwrap(),
-                rows[4].take().unwrap(),
-                rows[5].take().unwrap(),
-                rows[6].take().unwrap(),
-                rows[7].take().unwrap(),
-            ],
-            indicators: [
-                indicators[0].take().unwrap(),
-                indicators[1].take().unwrap(),
-                indicators[2].take().unwrap(),
-                indicators[3].take().unwrap(),
-                indicators[4].take().unwrap(),
-                indicators[5].take().unwrap(),
-                indicators[6].take().unwrap(),
-                indicators[7].take().unwrap(),
-            ],
+            rows: rows.map(Option::unwrap),
+            indicators: indicators.map(Option::unwrap),
             active_index: 0,
         }
     }
@@ -151,20 +123,10 @@ impl ActivityBar {
         }
         self.active_index = index;
         let tc = ui::theme::colors();
-        let btns: [&ui::PlainButton; BUTTON_COUNT] = [
-            &self.btn_files,
-            &self.btn_git,
-            &self.btn_search,
-            &self.btn_run,
-            &self.btn_outline,
-            &self.btn_ai,
-            &self.btn_extensions,
-            &self.btn_views,
-        ];
         for i in [previous, index as usize] {
             let active = i == index as usize;
             let color = if active { tc.text } else { tc.text_secondary };
-            btns[i].set_system_icon(ICON_NAMES[i], IconType::Outline, color, ICON_SZ);
+            self.buttons[i].set_system_icon(ICON_NAMES[i], IconType::Outline, color, ICON_SZ);
             self.indicators[i].set_color(if active { tc.accent } else { 0 });
             self.rows[i].set_color(if active { tc.sidebar_bg } else { tc.window_bg });
         }

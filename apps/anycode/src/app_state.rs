@@ -3,7 +3,7 @@ use libanyui_client as anyui;
 
 use crate::logic::{
     ai, build, config, debugging, designer, diagnostic_pipeline, diagnostics,
-    file_manager, git, project, solution, symbol_index, tasks, test_explorer,
+    file_manager, git, project, solution, symbol_index, tasks, testing,
 };
 use crate::ui::{
     activity_bar, ai_panel, command_palette, editor_view, extensions_panel, git_panel,
@@ -20,7 +20,7 @@ pub struct AppState {
 
     // Subsystems
     pub task_mgr: tasks::TaskManager,
-    pub test_explorer: test_explorer::TestExplorerState,
+    pub testing: testing::Testing,
     pub diagnostics: diagnostics::DiagnosticSet,
     pub symbol_index: symbol_index::SymbolIndex,
     pub assist: crate::logic::assist::Assist,
@@ -76,6 +76,7 @@ pub struct AppState {
     pub git_panel: git_panel::GitPanel,
     pub search_panel: search_panel::SearchPanel,
     pub run_panel: run_panel::RunPanel,
+    pub testing_panel: crate::ui::testing_panel::TestingPanel,
     pub symbols_panel: symbols_panel::SymbolsPanel,
     pub ai_panel: ai_panel::AiPanel,
     pub extensions_panel: extensions_panel::ExtensionsPanel,
@@ -89,7 +90,7 @@ pub struct AppState {
     pub editor_groups_split: anyui::SplitView,
     pub side_file_mgr: file_manager::FileManager,
     pub split_visible: bool,
-    pub panel_ids: [u32; 8],
+    pub panel_ids: [u32; 9],
 
     pub restoring_session: bool,
     pub toolbar: crate::ui::toolbar::AppToolbar,

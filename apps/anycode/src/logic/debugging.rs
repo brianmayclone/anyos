@@ -164,6 +164,22 @@ pub fn start(begin: Begin) {
         status(t("Performance can be recorded for Linux programs and anyOS apps"));
         return;
     }
+    if !ready() {
+        return;
+    }
+    if let Some(task) = s.task_mgr.selected_build().cloned() {
+        commands::execute_task_direct(&task);
+        if s.build_process.is_some() {
+            s.debug.after_build = Some(begin);
+        }
+    } else {
+        launch(begin);
+    }
+}
+
+/// Whether the debugger for this project is there. Offers it if not.
+pub fn ready() -> bool {
+    let Some(project) = app().current_project.as_ref() else { return false };
     if !debugger::available(project) {
         status(t("Install the debugger first"));
         workloads_dialog::offer(if project.driver.is_some() {
@@ -177,16 +193,14 @@ pub fn start(begin: Begin) {
         } else {
             workloads::C_TOOLS
         });
-        return;
+        return false;
     }
-    if let Some(task) = s.task_mgr.selected_build().cloned() {
-        commands::execute_task_direct(&task);
-        if s.build_process.is_some() {
-            s.debug.after_build = Some(begin);
-        }
-    } else {
-        launch(begin);
-    }
+    true
+}
+
+/// Debugs a program that runs tests.
+pub fn launch_test(program: &str, arguments: &str, folder: &str) {
+    begin_session(Target::Launch { program, arguments, folder, stop_at_main: false });
 }
 
 /// Goes on after the build that `start` began.
@@ -859,6 +873,7 @@ pub fn opened(index: usize) {
     text_saved(&file);
     s.debug.lines.push((file.clone(), count));
     editor.set_marks(&marks(&s.debug, &file));
+    super::testing::refresh_lines();
 }
 
 // ── Values ─────────────────────────────────────────────────────

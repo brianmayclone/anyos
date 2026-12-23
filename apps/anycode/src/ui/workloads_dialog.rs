@@ -7,12 +7,14 @@ use ui::Widget;
 use crate::logic::{
     assist,
     installer::{self, Outcome},
-    workloads::{self, Failure, Size, Step, ALL},
+    workloads::{self, Failure, Size, Step, ALL, SCENARIOS},
 };
 
 const WIDTH: u32 = 560;
-const ROW: u32 = 64;
+const ROW: u32 = 54;
 const FOOTER: u32 = 112;
+/// Room for one open group and the headers of the others.
+const LIST: u32 = 330;
 
 #[derive(PartialEq)]
 enum Phase {
@@ -23,12 +25,14 @@ enum Phase {
 }
 
 struct Row {
+    index: usize,
     check: ui::Checkbox,
     state: ui::Label,
 }
 
 struct Dialog {
     window: u32,
+    groups: Vec<ui::Expander>,
     rows: Vec<Row>,
     status: ui::Label,
     progress: ui::ProgressBar,
@@ -61,20 +65,27 @@ fn state() -> &'static mut State {
 
 /// Opens the dialog with one workload chosen.
 pub fn offer(index: usize) {
-    show();
+    open_with(index);
     if !ALL[index].installed() && !state().chosen.contains(&index) {
         choose(index, true);
     }
 }
 
+/// Opens the dialog with the tools for the open project in view.
 pub fn show() {
+    let project = crate::app().current_project.as_ref();
+    open_with(project.and_then(crate::logic::subsystem::workload_for).unwrap_or(workloads::C_TOOLS));
+}
+
+fn open_with(index: usize) {
     let s = state();
     if let Some(dialog) = &s.dialog {
         ui::Control::from_id(dialog.window).focus();
+        unfold(index, false);
         return;
     }
     let tc = ui::theme::colors();
-    let height = 58 + ALL.len() as u32 * ROW + FOOTER;
+    let height = 48 + LIST + FOOTER;
     let win = ui::Window::new(t("Install Tools"), -1, -1, WIDTH, height);
     win.set_modal(&crate::app().main_window());
     let id = win.id();
@@ -89,42 +100,25 @@ pub fn show() {
     intro.set_text_color(tc.text_secondary);
     content.add(&intro);
 
-    let mut rows = Vec::new();
-    for (index, workload) in ALL.iter().enumerate() {
-        let y = 50 + index as i32 * ROW as i32;
-        let check = ui::Checkbox::new("");
-        check.set_position(24, y + 20);
-        check.set_size(24, 24);
-        check.set_tooltip(t(workload.title));
-        content.add(&check);
-        if let Some(icon) =
-            ui::Icon::system(workload.icon, ui::IconType::Outline, tc.accent, 26)
-        {
-            let image = icon.into_image_view(26, 26);
-            image.set_position(60, y + 19);
-            content.add(&image);
+    let list = ui::ScrollView::new();
+    list.set_position(16, 48);
+    list.set_size(WIDTH - 32, LIST);
+    list.set_color(tc.editor_bg);
+    content.add(&list);
+    let mut rows: Vec<Row> = Vec::new();
+    let mut groups = Vec::new();
+    for scenario in SCENARIOS {
+        let group = ui::Expander::new(t(scenario.title));
+        group.set_dock(ui::DOCK_TOP);
+        // The header, the rows and the space around them.
+        group.set_size(WIDTH - 32, 32 + scenario.members.len() as u32 * ROW + 14);
+        group.set_margin(0, 0, 0, 8);
+        group.set_font_size(14);
+        list.add(&group);
+        for (line, index) in scenario.members.iter().copied().enumerate() {
+            rows.push(row(&group, index, line as i32 * ROW as i32 + 6));
         }
-        let title = ui::Label::new(t(workload.title));
-        title.set_position(102, y + 12);
-        title.set_size(300, 20);
-        title.set_font_size(15);
-        title.set_text_color(tc.text);
-        content.add(&title);
-        let detail = ui::Label::new(t(workload.detail));
-        detail.set_position(102, y + 34);
-        detail.set_size(330, 18);
-        detail.set_font_size(12);
-        detail.set_text_color(tc.text_secondary);
-        content.add(&detail);
-        let state = ui::Label::new("");
-        state.set_position(WIDTH as i32 - 134, y + 23);
-        state.set_size(110, 18);
-        state.set_font_size(12);
-        state.set_text_align(ui::TEXT_ALIGN_RIGHT);
-        state.set_text_color(tc.text_secondary);
-        content.add(&state);
-        check.on_checked_changed(move |e| choose(index, e.checked));
-        rows.push(Row { check, state });
+        groups.push(group);
     }
 
     let foot = height as i32 - FOOTER as i32;
@@ -166,16 +160,65 @@ pub fn show() {
         }
     });
 
-    s.dialog = Some(Dialog { window: id, rows, status, progress, cancel, install });
+    s.dialog = Some(Dialog { window: id, groups, rows, status, progress, cancel, install });
     if s.phase != Phase::Install {
         s.chosen.clear();
         s.size = None;
         s.changed = false;
     }
+    unfold(index, true);
     refresh("");
     if s.phase == Phase::Install {
         tick();
     }
+}
+
+/// Shows the group of a workload, and only that one if `alone` is set.
+fn unfold(index: usize, alone: bool) {
+    let Some(d) = &state().dialog else { return };
+    for (scenario, group) in SCENARIOS.iter().zip(&d.groups) {
+        let wanted = scenario.members.contains(&index);
+        if wanted || alone {
+            group.set_expanded(wanted);
+        }
+    }
+}
+
+/// One workload in its group.
+fn row(group: &ui::Expander, index: usize, y: i32) -> Row {
+    let tc = ui::theme::colors();
+    let workload = &ALL[index];
+    let check = ui::Checkbox::new("");
+    check.set_position(6, y + 11);
+    check.set_size(24, 24);
+    check.set_tooltip(t(workload.title));
+    group.add(&check);
+    if let Some(icon) = ui::Icon::system(workload.icon, ui::IconType::Outline, tc.accent, 26) {
+        let image = icon.into_image_view(26, 26);
+        image.set_position(42, y + 10);
+        group.add(&image);
+    }
+    let title = ui::Label::new(t(workload.title));
+    title.set_position(84, y + 3);
+    title.set_size(300, 20);
+    title.set_font_size(15);
+    title.set_text_color(tc.text);
+    group.add(&title);
+    let detail = ui::Label::new(t(workload.detail));
+    detail.set_position(84, y + 24);
+    detail.set_size(330, 18);
+    detail.set_font_size(12);
+    detail.set_text_color(tc.text_secondary);
+    group.add(&detail);
+    let state = ui::Label::new("");
+    state.set_position(WIDTH as i32 - 32 - 20 - 110 - 6, y + 14);
+    state.set_size(110, 18);
+    state.set_font_size(12);
+    state.set_text_align(ui::TEXT_ALIGN_RIGHT);
+    state.set_text_color(tc.text_secondary);
+    group.add(&state);
+    check.on_checked_changed(move |e| choose(index, e.checked));
+    Row { index, check, state }
 }
 
 fn closed() {
@@ -331,7 +374,21 @@ fn refresh(message: &str) {
         return;
     };
     let installing = s.phase == Phase::Install;
-    for (index, row) in d.rows.iter().enumerate() {
+    for (scenario, group) in SCENARIOS.iter().zip(&d.groups) {
+        let count = |test: &dyn Fn(usize) -> bool| scenario.members.iter().filter(|i| test(**i)).count();
+        let ready = count(&|i| ALL[i].installed());
+        // A closed group still tells what is chosen in it.
+        let state = match count(&|i| s.chosen.contains(&i)) {
+            0 if ready == scenario.members.len() => String::from(t("Installed")),
+            0 if ready == 0 => String::new(),
+            0 => tf("{} of {} installed", &[&ready, &scenario.members.len()]),
+            chosen => tf("{} chosen", &[&chosen]),
+        };
+        let title = t(scenario.title);
+        group.set_text(&if state.is_empty() { String::from(title) } else { format!("{title}   ·   {state}") });
+    }
+    for row in &d.rows {
+        let index = row.index;
         let installed = ALL[index].installed();
         row.state.set_text(if installed { t("Installed") } else { "" });
         row.check.set_state((installed || s.chosen.contains(&index)) as u32);

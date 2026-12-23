@@ -45,7 +45,8 @@ was not operated for this list.
 | Extensions | Debuggers | works | tested with Python Debugger and JavaScript Debugger. The program of a Python session runs in the terminal and takes input |
 | Extensions | Side views | works | tested with Code Spell Checker. No tooltips, no drag and drop |
 | Extensions | Terminals | works | tested with an own extension and Python Debugger |
-| Extensions | Tests, web views | missing | |
+| Extensions | Tests | works | tested with an own extension: list, runs, stopping, messages, coverage. Debugging through an extension and extensions of the catalogue are untested |
+| Extensions | Web views | missing | |
 | Terminal | Shells of anyOS and LXE | works | several at once, colours, history, copy and paste. Ctrl+C ends the running program. Ctrl+Z is missing in LXE. Full-screen programs and the light theme are unchecked |
 | Tool setup | See which tools exist | works | |
 | Tool setup | Install tools from anyCode | partly | building or debugging offers what is missing. C and C++ as well as Rust installed as administrator, a download cancelled. A full disk, no network and a standard account are untested. On exFAT `libc6-dev` cannot be unpacked, so C and linking need the prebuilt Linux |
@@ -61,8 +62,8 @@ was not operated for this list.
 | Debugger | Kernel in a test VM | works | breakpoints, steps, variables, watches and the call stack down to the first instruction. After a panic it shows the line that caused it. Breakpoints with conditions and Release builds are unchecked here. Tested on AMD-V |
 | Profiling | Processor time, memory, system calls | works | records one program from its start: functions with their own time and with calls, a timeline whose parts can be examined, count and duration of the system calls. Tested with C in LXE and a native app. Release builds of Cargo and CMake projects may show incomplete call chains. x86-64 only |
 | Profiling | Events of the kernel and of drivers, call tree | missing | |
-| Testing | Test list and run | unchecked | |
-| Testing | Coverage | missing | |
+| Testing | Test list and run | works | Rust tests with modules, documentation examples and CTest. One test, a folder, all or only the failed ones, also in the debugger. Workspaces with several members are untested |
+| Testing | Coverage | works | marks reached and missed lines in the editor, share of every file. Rust needs `lxe toolchain install coverage`, C and C++ use `gcov` |
 | Git | Status, commit, history | works | asks once for name and email address. Projects in LXE use the Git there. Single files can be compared, staged, unstaged and discarded. Pull and push work with a repository on the same disk; signing in to a server is unchecked. Open files that Git changes are loaded again unless they hold unsaved text |
 | Git | Merge conflicts | works | a pull opens the first conflict. A bar above the editor keeps mine, theirs or both, then marks the file as resolved. No three-way view |
 

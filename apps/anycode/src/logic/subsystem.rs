@@ -97,24 +97,7 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
         return Some("LXE needs a short project path without spaces.");
     }
     let release = project.active_configuration == BuildConfiguration::Release;
-    let task = |category, label: &str, program: &str, arguments: &str| {
-        let command = if program == "cargo" && own_rust() {
-            rust_command(root, RUST, &format!("cargo {arguments}"))
-        } else {
-            linux_command(root, program, arguments)
-        };
-        command.map(|args| {
-            let mut task = Task::new(
-                &format!("{label} · LXE"),
-                category,
-                "/System/bin/lxe",
-                &args,
-                root,
-            );
-            task.display_label = format!("LXE · {program} {arguments}");
-            task
-        })
-    };
+    let task = |category, label: &str, program: &str, arguments: &str| linux_task_named(root, category, label, program, arguments);
     if project.kernel {
         if !own_rust() || !["make", "git", "nasm", "clang", "gcc"].iter().all(|tool| linux(tool)) {
             return Some("The kernel tools are missing. Choose Build > Install Tools.");
@@ -330,13 +313,37 @@ fn built_programs(
     }
 }
 
+fn linux_task_named(root: &str, category: TaskCategory, label: &str, program: &str, arguments: &str) -> Option<Task> {
+    // Scripts find the same Cargo.
+    let command = if matches!(program, "cargo" | "sh") && own_rust() {
+        rust_command(root, RUST, &format!("{program} {arguments}"))
+    } else {
+        linux_command(root, program, arguments)
+    };
+    command.map(|args| {
+        let mut task = Task::new(&format!("{label} · LXE"), category, "/System/bin/lxe", &args, root);
+        task.display_label = format!("LXE · {program} {arguments}");
+        task
+    })
+}
+
+/// A command in the Linux folder of the project, or None if it is too long.
+pub fn linux_task(project: &Project, category: TaskCategory, program: &str, arguments: &str) -> Option<Task> {
+    linux_task_named(&project.root, category, program, program, arguments)
+}
+
 /// The workload without which this project cannot be built.
 pub fn missing_for(project: &Project) -> Option<usize> {
+    workload_for(project).filter(|index| !ALL[*index].installed())
+}
+
+/// The workload that builds projects like this one.
+pub fn workload_for(project: &Project) -> Option<usize> {
     if !managed(project) || project.dotnet.is_some() {
         return None;
     }
     let has = |name: &str| path::exists(&path::join(&project.root, name));
-    let index = match project.project_type {
+    Some(match project.project_type {
         _ if project.driver.is_some() => DRIVERS,
         _ if project.app.is_some() => APPS,
         _ if project.kernel => KERNEL,
@@ -345,8 +352,7 @@ pub fn missing_for(project: &Project) -> Option<usize> {
         ProjectType::CMake | ProjectType::Make => C_TOOLS,
         _ if has("main.c") || has("main.cpp") => C_TOOLS,
         _ => return None,
-    };
-    (!ALL[index].installed()).then_some(index)
+    })
 }
 
 pub fn libc_dev() -> bool {

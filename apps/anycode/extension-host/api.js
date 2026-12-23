@@ -510,41 +510,9 @@ function create(host, extension) {
   });
 
   const api = { ...t, version: VERSION, commands, window, workspace, languages, env, extensions, tasks, debug, l10n, authentication };
-  api.tests = complete(host, 'tests', { createTestController: (name, label) => testController(host, name, label) });
+  api.tests = complete(host, 'tests', { createTestController: (name, label) => host.tests.create(name, label) });
   for (const name of ['scm', 'comments', 'notebooks', 'chat', 'lm', 'interactive', 'ai']) api[name] = complete(host, name, {});
   return complete(host, 'vscode', api);
-}
-
-/** Tests are collected, but anyCode does not show them yet. */
-function testController(host, id, label) {
-  const collection = () => {
-    const items = new Map();
-    return {
-      get size() {
-        return items.size;
-      },
-      get: (key) => items.get(key),
-      add: (item) => void items.set(item.id, item),
-      delete: (key) => void items.delete(key),
-      replace(all) {
-        items.clear();
-        for (const item of all) items.set(item.id, item);
-      },
-      forEach: (call, self) => items.forEach((item) => call.call(self, item)),
-      [Symbol.iterator]: () => items[Symbol.iterator](),
-    };
-  };
-  const known = {
-    id,
-    label,
-    items: collection(),
-    createTestItem: (key, name, uri) => ({ id: key, label: name, uri, children: collection(), tags: [], busy: false, canResolveChildren: false }),
-    createRunProfile: (name, kind, runHandler) => ({ label: name, kind, runHandler, dispose() {} }),
-    dispose() {},
-  };
-  return new Proxy(known, {
-    get: (o, key) => (key in o || typeof key === 'symbol' || key === 'then' ? o[key] : absent(host, `tests.createTestController().${key}`)),
-  });
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

@@ -6,6 +6,7 @@ use crate::util::path;
 
 /// The kernel takes 256 bytes of arguments.
 const MAX_ARGS: usize = 250;
+pub const COVERAGE_TOOLS: &str = "/opt/rust-coverage";
 
 pub struct Workload {
     pub title: &'static str,
@@ -13,9 +14,8 @@ pub struct Workload {
     pub icon: &'static str,
     /// Debian package and a file which shows that it is installed.
     packages: &'static [(&'static str, &'static str)],
-    rust: bool,
-    /// The Node.js for extensions of anyCode.
-    node: bool,
+    /// What `lxe toolchain` installs.
+    toolchains: &'static [&'static str],
 }
 
 pub const ALL: &[Workload] = &[
@@ -32,8 +32,7 @@ pub const ALL: &[Workload] = &[
             ("gdb", "/usr/bin/gdb"),
             ("clangd", "/usr/bin/clangd"),
         ],
-        rust: false,
-        node: false,
+        toolchains: &[],
     },
     Workload {
         title: "Rust",
@@ -44,16 +43,14 @@ pub const ALL: &[Workload] = &[
             ("libc6-dev", "/usr/include/stdio.h"),
             ("gdb", "/usr/bin/gdb"),
         ],
-        rust: true,
-        node: false,
+        toolchains: &["rust"],
     },
     Workload {
         title: "Node.js",
         detail: "JavaScript runtime and package manager",
         icon: "hexagon",
         packages: &[("nodejs", "/usr/bin/node"), ("npm", "/usr/bin/npm")],
-        rust: false,
-        node: false,
+        toolchains: &[],
     },
     Workload {
         title: "anyOS Drivers",
@@ -68,8 +65,7 @@ pub const ALL: &[Workload] = &[
             ("git", "/usr/bin/git"),
             ("ca-certificates", "/etc/ssl/certs/ca-certificates.crt"),
         ],
-        rust: false,
-        node: false,
+        toolchains: &[],
     },
     Workload {
         title: "anyOS Apps",
@@ -82,8 +78,7 @@ pub const ALL: &[Workload] = &[
             ("git", "/usr/bin/git"),
             ("ca-certificates", "/etc/ssl/certs/ca-certificates.crt"),
         ],
-        rust: true,
-        node: false,
+        toolchains: &["rust"],
     },
     Workload {
         title: "anyOS Kernel",
@@ -99,17 +94,34 @@ pub const ALL: &[Workload] = &[
             ("git", "/usr/bin/git"),
             ("ca-certificates", "/etc/ssl/certs/ca-certificates.crt"),
         ],
-        rust: true,
-        node: false,
+        toolchains: &["rust"],
     },
     Workload {
         title: "Extensions",
         detail: "Runs extensions for languages, formatters and checks",
         icon: "puzzle",
         packages: &[],
-        rust: false,
-        node: true,
+        toolchains: &["node"],
     },
+    Workload {
+        title: "Rust Test Coverage",
+        detail: "Shows which lines the tests reach",
+        icon: "chart-bar",
+        packages: &[],
+        toolchains: &["rust", "coverage"],
+    },
+];
+
+/// Workloads that belong to one purpose, shown together.
+pub struct Scenario {
+    pub title: &'static str,
+    pub members: &'static [usize],
+}
+
+pub const SCENARIOS: &[Scenario] = &[
+    Scenario { title: "Linux Programs", members: &[C_TOOLS, RUST_TOOLS, NODE_TOOLS] },
+    Scenario { title: "anyOS Development", members: &[APPS, DRIVERS, KERNEL] },
+    Scenario { title: "Tests and Extensions", members: &[COVERAGE, EXTENSIONS] },
 ];
 
 pub const C_TOOLS: usize = 0;
@@ -123,22 +135,24 @@ pub const APPS: usize = 4;
 pub const KERNEL: usize = 5;
 /// Index of the environment for extensions.
 pub const EXTENSIONS: usize = 6;
+/// Index of the tools that measure what Rust tests reach.
+pub const COVERAGE: usize = 7;
 
 fn present(file: &str) -> bool {
     path::exists(&format!("{LINUX}{file}"))
 }
 
-fn rust_present() -> bool {
-    ["rustc", "cargo", "rust-analyzer"]
-        .iter()
-        .all(|tool| present(&format!("{RUST}/bin/{tool}")))
+fn toolchain(name: &str) -> bool {
+    match name {
+        "rust" => ["rustc", "cargo", "rust-analyzer"].iter().all(|tool| present(&format!("{RUST}/bin/{tool}"))),
+        "coverage" => ["llvm-cov", "llvm-profdata"].iter().all(|tool| present(&format!("{COVERAGE_TOOLS}/bin/{tool}"))),
+        _ => super::extensions::available(),
+    }
 }
 
 impl Workload {
     pub fn installed(&self) -> bool {
-        self.packages.iter().all(|(_, file)| present(file))
-            && (!self.rust || rust_present())
-            && (!self.node || super::extensions::available())
+        self.packages.iter().all(|(_, file)| present(file)) && self.toolchains.iter().all(|t| toolchain(t))
     }
 }
 
@@ -146,15 +160,14 @@ impl Workload {
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Needs {
     pub packages: Vec<&'static str>,
-    pub rust: bool,
-    pub node: bool,
+    pub toolchains: Vec<&'static str>,
 }
 
 pub fn needs(chosen: &[usize]) -> Needs {
-    collect(chosen, |file| present(file), rust_present(), super::extensions::available())
+    collect(chosen, present, toolchain)
 }
 
-fn collect(chosen: &[usize], present: impl Fn(&str) -> bool, rust: bool, node: bool) -> Needs {
+fn collect(chosen: &[usize], present: impl Fn(&str) -> bool, toolchain: impl Fn(&str) -> bool) -> Needs {
     let mut needs = Needs::default();
     for workload in chosen.iter().filter_map(|&i| ALL.get(i)) {
         for (package, file) in workload.packages {
@@ -162,15 +175,18 @@ fn collect(chosen: &[usize], present: impl Fn(&str) -> bool, rust: bool, node: b
                 needs.packages.push(package);
             }
         }
-        needs.rust |= workload.rust && !rust;
-        needs.node |= workload.node && !node;
+        for name in workload.toolchains {
+            if !toolchain(name) && !needs.toolchains.contains(name) {
+                needs.toolchains.push(name);
+            }
+        }
     }
     needs
 }
 
 impl Needs {
     pub fn is_empty(&self) -> bool {
-        self.packages.is_empty() && !self.rust && !self.node
+        self.packages.is_empty() && self.toolchains.is_empty()
     }
 
     pub fn commands(&self, verb: &str) -> Vec<String> {
@@ -182,12 +198,7 @@ impl Needs {
                 self.packages.join(" ")
             ));
         }
-        if self.rust {
-            out.push(format!("lxe --progress toolchain {verb} rust"));
-        }
-        if self.node {
-            out.push(format!("lxe --progress toolchain {verb} node"));
-        }
+        out.extend(self.toolchains.iter().map(|name| format!("lxe --progress toolchain {verb} {name}")));
         debug_assert!(out.iter().all(|c| c.len() <= MAX_ARGS));
         out
     }
@@ -270,18 +281,18 @@ mod tests {
 
     #[test]
     fn packages_are_listed_once_and_only_if_missing() {
-        let all = collect(&[0, 1], |file| file == "/usr/bin/make", false, false);
+        let all = collect(&[0, 1], |file| file == "/usr/bin/make", |_| false);
         assert_eq!(all.packages.iter().filter(|p| **p == "gcc").count(), 1);
         assert!(!all.packages.contains(&"make"));
-        assert!(all.rust);
-        assert!(collect(&[0, 1, 2], |_| true, true, true).is_empty());
-        assert!(collect(&[9], |_| false, false, false).is_empty());
+        assert_eq!(all.toolchains, ["rust"]);
+        assert!(collect(&[0, 1, 2], |_| true, |_| true).is_empty());
+        assert!(collect(&[9], |_| false, |_| false).is_empty());
     }
 
     #[test]
     fn every_choice_fits_into_one_command() {
         let all: Vec<usize> = (0..ALL.len()).collect();
-        for command in collect(&all, |_| false, false, false).commands("install") {
+        for command in collect(&all, |_| false, |_| false).commands("install") {
             assert!(command.len() <= MAX_ARGS, "{command}");
         }
     }
@@ -292,6 +303,14 @@ mod tests {
         assert_eq!(ALL[KERNEL].title, "anyOS Kernel");
         assert_eq!(ALL[APPS].title, "anyOS Apps");
         assert_eq!(ALL[EXTENSIONS].title, "Extensions");
+        assert_eq!(ALL[COVERAGE].title, "Rust Test Coverage");
+    }
+
+    #[test]
+    fn every_choice_has_one_scenario() {
+        let mut members: Vec<usize> = SCENARIOS.iter().flat_map(|s| s.members).copied().collect();
+        members.sort();
+        assert_eq!(members, (0..ALL.len()).collect::<Vec<_>>());
     }
 
     #[test]

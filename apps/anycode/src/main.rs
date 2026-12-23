@@ -147,6 +147,9 @@ fn build_and_run(
     let views_panel = ui::views_panel::ViewsPanel::new();
     sidebar_container.add(&views_panel.panel);
 
+    let testing_panel = ui::testing_panel::TestingPanel::new();
+    sidebar_container.add(&testing_panel.panel);
+
     let panel_ids = [
         sidebar.panel.id(),
         git_panel.panel.id(),
@@ -156,6 +159,7 @@ fn build_and_run(
         ai_panel.panel.id(),
         extensions_panel.panel.id(),
         views_panel.panel.id(),
+        testing_panel.panel.id(),
     ];
 
     // Show only explorer
@@ -163,6 +167,7 @@ fn build_and_run(
     git_panel.panel.set_visible(false);
     search_panel.panel.set_visible(false);
     run_panel.panel.set_visible(false);
+    testing_panel.panel.set_visible(false);
     symbols_panel.panel.set_visible(false);
     ai_panel.panel.set_visible(false);
     extensions_panel.panel.set_visible(false);
@@ -247,10 +252,8 @@ fn build_and_run(
     let build_rules = build::BuildRules::load(&config::bundle_path("build.conf"));
 
     let mut task_mgr = tasks::TaskManager::new();
-    let mut test_explorer = logic::test_explorer::TestExplorerState::new();
     if let Some(ref proj) = current_project {
         task_mgr.detect_from_project(proj, &config);
-        test_explorer.refresh_from_project(proj);
     }
 
     // ── Init global state ──
@@ -261,7 +264,7 @@ fn build_and_run(
             current_project,
             solution,
             task_mgr,
-            test_explorer,
+            testing: Default::default(),
             diagnostics: diagnostics::DiagnosticSet::new(),
             symbol_index: symbol_index::SymbolIndex::new(),
             assist: logic::assist::Assist::new(),
@@ -301,6 +304,7 @@ fn build_and_run(
             git_panel,
             search_panel,
             run_panel,
+            testing_panel,
             symbols_panel,
             ai_panel,
             extensions_panel,
@@ -495,6 +499,7 @@ fn build_and_run(
     events::wire_sidebar();
     events::wire_search_panel();
     events::wire_run_panel();
+    app().testing_panel.wire();
     events::wire_symbols_panel();
     events::wire_extensions_panel();
     app().views_panel.wire();
@@ -517,7 +522,6 @@ fn build_and_run(
 
         if s.current_project.is_some() {
             s.run_panel.update(&s.task_mgr);
-            s.run_panel.update_tests(&s.test_explorer);
             logic::commands::repair_node_generated_files_on_open();
             logic::commands::refresh_run_config_selector();
             if let Some(ref proj) = s.current_project {
@@ -604,6 +608,7 @@ fn poll_build_output() {
                 text = proc.launcher.filter(&text);
             }
             s.output.append(&text);
+            logic::testing::output(&text);
         }
         // Checking completion closes the pipe. A full buffer can mean more
         // output remains, so resume at the next tick before reaping the job.
@@ -623,24 +628,20 @@ fn poll_build_output() {
             let msg = format!("\n[Process exited with code {}]\n", exit_code);
             s.output.append(&msg);
 
-            if s.active_task_category == Some(tasks::TaskCategory::Test) {
-                s.test_explorer
-                    .record_run(exit_code, &s.build_output_buffer);
-                s.run_panel.update_tests(&s.test_explorer);
-                if s.test_explorer.failed_count() > 0 {
-                    s.status.set_analysis_status("Test failures detected");
-                }
-            }
-
             // Parse diagnostics
             s.diagnostics.parse_output(&s.build_output_buffer);
+            let tested = s.testing.has_results();
+            if tested {
+                // The test view tells more than "1 target failed".
+                s.diagnostics.diagnostics.retain(|d| d.has_location());
+            }
             if let Some(project) = s.current_project.as_ref() {
                 s.diagnostics.resolve_paths(&project.root, path::exists);
             }
             s.problems_panel.update(&s.diagnostics);
             logic::commands::refresh_editor_diagnostics();
 
-            if exit_code != 0 && s.diagnostics.error_count() > 0 {
+            if exit_code != 0 && !tested && s.diagnostics.error_count() > 0 {
                 s.output.show_problems();
             }
 
@@ -666,7 +667,9 @@ fn poll_build_output() {
                 logic::commands::refresh_project_metadata();
             }
             logic::commands::update_status();
-            logic::commands::build_finished(exit_code == 0);
+            if !logic::testing::step_ended(exit_code) {
+                logic::commands::build_finished(exit_code == 0);
+            }
         }
     } else {
         stop_build_timer();

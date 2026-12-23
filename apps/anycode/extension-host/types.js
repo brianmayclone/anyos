@@ -438,6 +438,15 @@ const record = (name, ...fields) =>
     },
   })[name];
 
+const TestCoverageCount = record('TestCoverageCount', 'covered', 'total');
+const BranchCoverage = record('BranchCoverage', 'executed', 'location', 'label');
+const DeclarationCoverage = record('DeclarationCoverage', 'name', 'executed', 'location');
+const StatementCoverage = class StatementCoverage {
+  constructor(executed, location, branches = []) {
+    Object.assign(this, { executed, location, branches });
+  }
+};
+
 const Location = class Location {
   constructor(uri, place) {
     this.uri = uri;
@@ -668,7 +677,33 @@ module.exports = {
   NotebookCellData: record('NotebookCellData', 'kind', 'value', 'languageId'),
   NotebookData: record('NotebookData', 'cells'),
   TestTag: record('TestTag', 'id'),
-  TestMessage: record('TestMessage', 'message'),
+  TestMessage: class TestMessage {
+    constructor(message) {
+      this.message = message;
+    }
+    static diff(message, expected, actual) {
+      return Object.assign(new TestMessage(message), { expectedOutput: expected, actualOutput: actual });
+    }
+  },
+  TestCoverageCount,
+  FileCoverage: class FileCoverage {
+    constructor(uri, statementCoverage, branchCoverage, declarationCoverage, includesTests = []) {
+      Object.assign(this, { uri, statementCoverage, branchCoverage, declarationCoverage, includesTests });
+    }
+    static fromDetails(uri, details) {
+      const count = (kind, parts) => {
+        const all = parts.filter((p) => p instanceof kind);
+        return new TestCoverageCount(all.filter((p) => p.executed).length, all.length);
+      };
+      const branches = details.flatMap((d) => d.branches ?? []);
+      const file = new FileCoverage(uri, count(StatementCoverage, details), count(BranchCoverage, branches), count(DeclarationCoverage, details));
+      file.detailedCoverage = details;
+      return file;
+    }
+  },
+  StatementCoverage,
+  BranchCoverage,
+  DeclarationCoverage,
   TestRunRequest: record('TestRunRequest', 'include', 'exclude', 'profile', 'continuous'),
   TelemetryTrustedValue: record('TelemetryTrustedValue', 'value'),
   DataTransferItem: record('DataTransferItem', 'value'),

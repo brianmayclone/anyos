@@ -24,21 +24,8 @@ const CATALOG: &str = "https://open-vsx.org/extension";
 /// How much output of one extension is kept.
 const LOG: usize = 64 * 1024;
 
-const HOST: &[(&str, &str)] = &[
-    ("api.js", include_str!("../../extension-host/api.js")),
-    ("catalog.js", include_str!("../../extension-host/catalog.js")),
-    ("colors.js", include_str!("../../extension-host/colors.js")),
-    ("debug.js", include_str!("../../extension-host/debug.js")),
-    ("documents.js", include_str!("../../extension-host/documents.js")),
-    ("glob.js", include_str!("../../extension-host/glob.js")),
-    ("host.js", include_str!("../../extension-host/host.js")),
-    ("languages.js", include_str!("../../extension-host/languages.js")),
-    ("protocol.js", include_str!("../../extension-host/protocol.js")),
-    ("settings.js", include_str!("../../extension-host/settings.js")),
-    ("terminals.js", include_str!("../../extension-host/terminals.js")),
-    ("types.js", include_str!("../../extension-host/types.js")),
-    ("views.js", include_str!("../../extension-host/views.js")),
-];
+/// Name and text of every file of the extension host.
+const HOST: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/extension_host.rs"));
 
 /// One extension of the catalogue or of the installed ones.
 #[derive(Clone, Default, PartialEq)]
@@ -502,6 +489,7 @@ pub fn ended() {
     s.views_panel.set_views(&Value::Null);
     s.activity_bar.offer_views(false);
     debugging::host_ended();
+    super::testing::host_ended();
     s.terminals.host_ended();
 }
 
@@ -563,6 +551,7 @@ pub fn told(method: &str, params: &Value) {
             }
         }
         "anycode/viewRows" => s.views_panel.set_rows(params),
+        method if method.starts_with("anycode/test") => super::testing::told(method, params),
         method if method.starts_with("anycode/terminal") => s.terminals.told(method, params),
         "anycode/viewFocus" => {
             s.views_panel.choose(text(&params["id"]));
