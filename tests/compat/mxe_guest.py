@@ -4,6 +4,7 @@
 The interface test comes from tests/mxe. Real programs are optional and
 supplied locally: --program NAME=FILE copies a Mach-O file into the guest.
 """
+import array
 from pathlib import Path
 import re
 import subprocess
@@ -40,6 +41,17 @@ mac() { name=$1; shift; timeout 25 bin/mxe-host --argv0 "$name" "/opt/mxe/$name"
 """
 
 
+def heard(path):
+    """The sound test plays 441 Hz, 1 kHz and 2 kHz, half a second each."""
+    data = path.read_bytes()[44:]
+    pcm = array.array("h", data[:len(data) & ~3])[::2]
+    tenths = [sum(a < 0 <= b for a, b in zip(part, part[1:])) * 10
+              for part in (pcm[i:i + 4800] for i in range(0, len(pcm) - 4800, 4800)) if max(part) > 8000]
+    counts = [sum(abs(hz - wanted) <= 10 for hz in tenths) for wanted in (441, 1000, 2000)]
+    check(all(count >= 3 for count in counts), f"wrong sound: {tenths}")
+    print("PASS sound recorded by the sound card", counts, flush=True)
+
+
 def main():
     cli = parser()
     cli.add_argument("--host", type=Path, required=True, help="mxe-host executable")
@@ -65,11 +77,11 @@ def main():
         files += [(path, f"{GUEST}/root/{name}") for path, name in libraries]
         # Linux programs do not see the fonts of anyOS.
         files += [(font, f"{GUEST}/fonts/{font.name}") for font in sorted((Path(__file__).resolve().parents[2] / "sysroot/System/fonts").glob("[ij]*.ttf"))]
-        files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("cxx", "libcxx-test.dylib", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image", "editor", "panel", "layout", "layers", "network", "remote", "curl", "signals", "share")]
+        files += [((args.tests / name).resolve(strict=True), f"{GUEST}/{name}") for name in ("cxx", "libcxx-test.dylib", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image", "editor", "panel", "layout", "layers", "network", "remote", "curl", "signals", "share", "sound")]
     if args.command:
         files += [(path, f"/System/mxe/root/{name}") for path, name in libraries]
         if libraries:
-            files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("cxx", "libcxx-test.dylib", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image", "editor", "panel", "layout", "layers", "network", "remote", "curl", "signals", "share")]
+            files += [((args.tests / name).resolve(strict=True), f"{NATIVE}/{name}") for name in ("cxx", "libcxx-test.dylib", "objc", "dispatch", "foundation", "graphics", "text", "appkit", "nib", "table", "image", "editor", "panel", "layout", "layers", "network", "remote", "curl", "signals", "share", "sound")]
             files.append((Path(__file__).resolve().parents[1] / "mxe/shell.sh", f"{NATIVE}/shell.sh"))
         files += [(args.host.resolve(strict=True), "/System/mxe/bin/mxe-host"),
                   (args.command.resolve(strict=True), "/System/bin/mxe")]
@@ -94,12 +106,13 @@ def main():
                    ("mac editor | grep -i -e checks -e fail", "editor: 31 checks, 0 failures"),
                    ("mac panel | grep -i -e checks -e fail", "panel: 13 checks, 0 failures"),
                    ("mac layout | grep -i -e checks -e fail", "layout: 62 checks, 0 failures"),
-                   ("mac layers | grep -i -e checks -e fail", "layers: 63 checks, 0 failures"),
+                   ("mac layers | grep -i -e checks -e fail", "layers: 64 checks, 0 failures"),
                    ("mac network | grep -i -e checks -e fail", "network: 20 checks, 0 failures"),
                    ("mac remote | grep -i -e checks -e fail", "remote: 30 checks, 0 failures"),
                    ("mac curl | grep -i -e checks -e fail", "12 checks, 0 failures"),
                    ("mac dispatch deadlock 2>&1 | grep -o 'dispatch_sync waits'", "dispatch_sync waits"),
                    ("mac share | grep -i -e checks -e fail", "share: 17 checks, 0 failures"),
+                   ("mac sound | grep -i -e checks -e fail", "sound: 53 checks, 0 failures"),
                    ("mac signals | grep -i -e checks -e fail", "signals: 7 checks, 0 failures")]
     checks += [item for name in programs for item in WORK[name]]
     # One script in the guest: typed commands are slow and lose quotes.
@@ -114,6 +127,7 @@ def main():
         subprocess.run(["objcopy", "-O", "binary", args.kernel, flat], check=True)
         inject_esp_kernel(base / DISK, disk, flat)
     failures = []
+    args.audio_capture = args.output / "sound.wav"
     with boot(args, disk, fresh=True) as guest:
         out = guest.command("lxe run /bin/sh /opt/mxe/run.sh", 240).decode(errors="replace")
         native = {}
@@ -127,13 +141,15 @@ def main():
                             f"mxe run {NATIVE}/access put {GUEST}/b",
                             "lxe run /bin/sh /opt/mxe/shared.sh has b",
                             f"mxe run {NATIVE}/abi-chained",
-                            *([f"mxe run {NATIVE}/cxx", f"mxe run {NATIVE}/objc", f"mxe run {NATIVE}/dispatch", f"mxe run {NATIVE}/foundation", f"mxe run {NATIVE}/graphics", f"mxe run {NATIVE}/text", f"mxe run {NATIVE}/appkit", f"mxe run {NATIVE}/nib", f"mxe run {NATIVE}/table", f"mxe run {NATIVE}/image", f"mxe run {NATIVE}/editor", f"mxe run {NATIVE}/panel", f"mxe run {NATIVE}/layout", f"mxe run {NATIVE}/layers", f"mxe run {NATIVE}/network", f"mxe run {NATIVE}/remote", f"mxe run {NATIVE}/curl", f"mxe run {NATIVE}/signals", f"mxe run {NATIVE}/share", f"mxe run /System/mxe/root/bin/sh {NATIVE}/shell.sh"] if libraries else [])):
+                            *([f"mxe run {NATIVE}/cxx", f"mxe run {NATIVE}/objc", f"mxe run {NATIVE}/dispatch", f"mxe run {NATIVE}/foundation", f"mxe run {NATIVE}/graphics", f"mxe run {NATIVE}/text", f"mxe run {NATIVE}/appkit", f"mxe run {NATIVE}/nib", f"mxe run {NATIVE}/table", f"mxe run {NATIVE}/image", f"mxe run {NATIVE}/editor", f"mxe run {NATIVE}/panel", f"mxe run {NATIVE}/layout", f"mxe run {NATIVE}/layers", f"mxe run {NATIVE}/network", f"mxe run {NATIVE}/remote", f"mxe run {NATIVE}/curl", f"mxe run {NATIVE}/signals", f"mxe run {NATIVE}/share", f"mxe run {NATIVE}/sound", f"mxe run /System/mxe/root/bin/sh {NATIVE}/shell.sh"] if libraries else [])):
                 start = guest.log.stat().st_size
                 try:
                     native[command] = guest.command(command, 40).decode(errors="replace")
                 except (RuntimeError, AssertionError, TimeoutError, SystemExit) as error:
                     native[command] = f"{guest.log.read_bytes()[start:].decode(errors='replace')}\n{error}"
     check("MXE-DONE" in out, f"the guest script did not finish, see {guest.log}")
+    if libraries:
+        heard(args.audio_capture)
     for n, (command, wanted) in enumerate(checks):
         text = out.partition(f"MXE-BEGIN {n}\n")[2].partition(f"MXE-END {n}\n")[0]
         # Kernel messages share the serial port and start with a time stamp.

@@ -15,6 +15,7 @@
 static int checks, failures;
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
 static volatile sig_atomic_t ticks, wrong, stop;
+static volatile int ready;
 static _Thread_local volatile long own;
 static pthread_key_t key;
 
@@ -66,6 +67,11 @@ static long compute(int rounds) {
 static void *thread(void *p) {
     own = (long)p;
     pthread_setspecific(key, p);
+    __atomic_add_fetch(&ready, 1, __ATOMIC_SEQ_CST);
+    sigset_t tick;
+    sigemptyset(&tick);
+    sigaddset(&tick, SIGALRM);
+    pthread_sigmask(SIG_UNBLOCK, &tick, NULL);
     return (void *)compute(30);
 }
 static void on_stop(int n) { (void)n; stop = 1; }
@@ -86,8 +92,15 @@ int main(void) {
     int alone = ticks;
     CHECK(alone >= 5);
 
+    /* The handler looks at values that a new thread has yet to set. */
     pthread_t t[4];
+    sigset_t tick, before;
+    sigemptyset(&tick);
+    sigaddset(&tick, SIGALRM);
+    pthread_sigmask(SIG_BLOCK, &tick, &before);
     for (long i = 0; i < 4; i++) pthread_create(&t[i], NULL, thread, (void *)(i + 2));
+    while (ready < 4) usleep(1000);
+    pthread_sigmask(SIG_SETMASK, &before, NULL);
     /* Some of the signals go to a certain thread. */
     for (int i = 0; i < 20; i++) { pthread_kill(t[i % 4], SIGALRM); struct timespec w = {0, 5000000}; nanosleep(&w, NULL); }
     long bad = 0;

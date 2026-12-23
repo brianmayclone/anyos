@@ -216,8 +216,11 @@ fn create(id: u32, data: &[u8]) -> Option<()> {
     // A program does not get windows that cover the desktop or the Dock.
     let allowed = ui::WIN_FLAG_BORDERLESS | ui::WIN_FLAG_NOT_RESIZABLE | ui::WIN_FLAG_ALWAYS_ON_TOP | ui::WIN_FLAG_NO_CLOSE
         | ui::WIN_FLAG_NO_MINIMIZE | ui::WIN_FLAG_NO_MAXIMIZE | ui::WIN_FLAG_SHADOW | ui::WIN_FLAG_NO_ACTIVATE
-        | ui::WIN_FLAG_NO_FOCUS_ON_CLICK | ui::WIN_FLAG_SKIP_TASKBAR;
+        | ui::WIN_FLAG_NO_FOCUS_ON_CLICK | ui::WIN_FLAG_SKIP_TASKBAR | ui::WIN_FLAG_ALPHA_HIT_TEST;
     let window = ui::Window::new_with_flags(&text(data.get(20..)?, 120), x, y, w, h, flags & allowed);
+    if flags & ui::WIN_FLAG_ALPHA_HIT_TEST != 0 {
+        window.set_color(0); // the desktop shows through where the program draws nothing
+    }
     window.on_key_down(move |e| key(id, 1, e));
     window.on_key_up(move |e| key(id, 0, e));
     window.on_focus(move |_| {
@@ -528,6 +531,16 @@ fn buffer(id: u32, data: &[u8]) -> Option<()> {
     p.canvas.set_pixel_size(w, h).then_some(())
 }
 
+/// Colours of a macOS program are multiplied by their alpha, those of a canvas are not.
+fn straight(pixel: u32) -> u32 {
+    let alpha = pixel >> 24;
+    if alpha == 255 || alpha == 0 {
+        return pixel;
+    }
+    let part = |shift: u32| (((pixel >> shift & 255) * 255 + alpha / 2) / alpha).min(255) << shift;
+    alpha << 24 | part(16) | part(8) | part(0)
+}
+
 fn frame(id: u32, data: &[u8]) -> Option<()> {
     let p = picture(id)?;
     let (buffer, w, h) = p.buffer.as_ref()?;
@@ -544,7 +557,7 @@ fn frame(id: u32, data: &[u8]) -> Option<()> {
         // SAFETY: both have w * h pixels, the rectangle lies inside.
         let line = unsafe { core::slice::from_raw_parts_mut(target.add(start), width as usize) };
         for (pixel, source) in line.iter_mut().zip(&buffer.words()[start..]) {
-            *pixel = source.load(Ordering::Relaxed);
+            *pixel = straight(source.load(Ordering::Relaxed));
         }
     }
     p.frame = p.frame.wrapping_add(1).max(1);

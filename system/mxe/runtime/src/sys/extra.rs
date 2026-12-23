@@ -197,3 +197,37 @@ pub extern "C" fn mulsc3(a: f32, b: f32, c: f32, d: f32) -> Pair32 {
 }
 /// Numbers are little-endian, text is ASCII.
 pub static NDR_RECORD: [u8; 8] = [0, 0, 0, 0, 1, 0, 0, 0];
+
+/// Sound output, 48 kHz with two channels of 16 bits. 0: the rate, 1: takes frames
+/// and returns how many, 2: frames still to be heard. Negative without an output.
+/// Outside of anyOS the file named by MXE_SOUND receives the sound at its real speed.
+pub unsafe extern "C" fn sound(what: c_int, frames: *const c_void, count: usize) -> c_int {
+    use std::{fs::File, io::Write, sync::Mutex, time::Instant};
+    const ANYOS_SOUND: c_long = 0x4159_5043;
+    let n = libc::syscall(ANYOS_SOUND, what as c_long, frames, count.min(4096));
+    if n >= 0 {
+        return n as c_int;
+    }
+    static FILE: Mutex<Option<(File, Instant, u64)>> = Mutex::new(None);
+    let mut file = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    if file.is_none() {
+        let Some(new) = std::env::var_os("MXE_SOUND").and_then(|p| File::create(p).ok()) else { return -1 };
+        *file = Some((new, Instant::now(), 0));
+    }
+    let Some((out, start, end)) = file.as_mut() else { return -1 };
+    let now = (start.elapsed().as_micros() * 48 / 1000) as u64;
+    let queued = end.saturating_sub(now);
+    match what {
+        0 => 48000,
+        1 => {
+            let n = count.min(4096usize.saturating_sub(queued as usize));
+            if n > 0 && out.write_all(std::slice::from_raw_parts(frames as *const u8, n * 4)).is_err() {
+                return -1;
+            }
+            *end = now.max(*end) + n as u64;
+            n as c_int
+        }
+        2 => queued as c_int,
+        _ => -1,
+    }
+}

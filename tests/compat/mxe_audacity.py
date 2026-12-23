@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Audacity 4 generates a tone, plays it and exports it. The sound card records what
+is heard. Takes the options of mxe_app.py; --app is "Audacity 4.app", which is not part
+of the repository."""
+import array
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+STEPS = r"""
+wait 28
+click 713 570
+wait 1.2
+click 713 570
+wait 1.2
+click 713 570
+wait 1.2
+click 713 570
+wait 1.2
+click 583 570
+wait 3
+key ctrl-n
+wait 6
+click 390 12
+wait 1
+click 440 44
+wait 2
+click 457 12
+wait 1
+click 463 184
+wait 4
+click 677 207
+wait 2
+shot popup
+click 500 510
+wait 1
+click 651 540
+wait 5
+key spc
+wait 4
+shot playing
+key spc
+wait 1
+key ctrl-shift-e
+wait 4
+click 618 541
+wait 4
+shot export
+click 789 614
+wait 6
+shot exported
+key ctrl-q
+wait 3
+shot quit
+click 420 423
+wait 5
+# The project from the first start has a window and a question of its own.
+shot second
+click 420 423
+wait 8
+shot after
+type "xxd -l 12 $HOME/Documents/Audacity4/Untitled.aiff"
+wait 2
+shot file
+expect "464f ?524d"
+"""
+
+
+def heard(path):
+    data = path.read_bytes()[44:]
+    pcm = array.array("h", data[:len(data) & ~3])[::2]
+    start = next((i for i, v in enumerate(pcm) if abs(v) > 500), None)
+    if start is None:
+        raise SystemExit("no sound")
+    part = pcm[start + 4800:start + 4800 + 96000]
+    crossings = sum(a < 0 <= b for a, b in zip(part, part[1:]))
+    jump = max(abs(a - b) for a, b in zip(part, part[1:]))
+    if len(part) < 96000 or abs(crossings / 2 - 440) > 2 or jump > max(part) * .07:
+        raise SystemExit(f"wrong sound: {len(part)} frames, {crossings / 2} Hz, largest step {jump} of {max(part)}")
+    print("PASS two seconds of 440 Hz without a gap", flush=True)
+
+
+with tempfile.TemporaryDirectory() as folder:
+    steps, sound = Path(folder) / "steps", Path(folder) / "sound.wav"
+    steps.write_text(STEPS)
+    status = subprocess.run([sys.executable, Path(__file__).parent / "mxe_app.py", *sys.argv[1:], "--audio-capture", sound,
+                             "--run", 'mxe run "/Applications/Audacity 4.app/Contents/MacOS/audacity" &', steps],
+                            env={**os.environ, "ANYOS_VM_PREVIEW_LABEL": "MXE/Audacity"}).returncode
+    if not status:
+        heard(sound)
+    raise SystemExit(status)

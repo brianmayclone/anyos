@@ -69,7 +69,7 @@ VALUE(NSEventModifierFlags, keyEquivalentModifierMask, setKeyEquivalentModifierM
 - (BOOL)performKeyEquivalent:(NSEvent *)e { if (_disabled || [self isHiddenOrHasHiddenAncestor] || ![_key length] || ![[e charactersIgnoringModifiers] isEqual:_key] || ([e modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagOption)) != _keyMask) return NO; [self performClick:nil]; return YES; }
 @end
 @implementation NSView (KeyEquivalents)
-- (BOOL)performKeyEquivalent:(NSEvent *)e { for (NSView *v in [self subviews]) if ([v performKeyEquivalent:e]) return YES; return NO; }
+- (BOOL)performKeyEquivalent:(NSEvent *)e { for (NSView *v in [NSArray arrayWithArray:[self subviews]]) if ([v performKeyEquivalent:e]) return YES; return NO; }
 @end
 @implementation NSSwitch { NSControlStateValue _state; }
 - (NSControlStateValue)state { return _state; } - (void)setState:(NSControlStateValue)s { _state = s; [self _show]; } - (int)_part { return KIND_TOGGLE; } - (void)_show { control_set(self, SET_STATE, _state != 0); } - (NSSize)intrinsicContentSize { return NSMakeSize(44, 24); } - (NSInteger)integerValue { return _state; }

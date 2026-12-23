@@ -18,6 +18,7 @@ fn required(nr: u64, a1: u64, a2: u64, a3: u64) -> Option<CapSet> {
         | 124 | 127 | 128 | 130 | 131 | 138 | 140 | 142..=147 | 158 | 160 | 162 | 186 | 201 | 202 | 204
         | 213 | 218 | 221 | 228..=233 | 270 | 271 | 273 | 281 | 283..=287 | 290..=292 | 302 | 318 => 0,
         60 | 61 | 247 => 0, // exit and waiting for own children
+        0x4159_5043 if a1 <= 2 => CAP_AUDIO, // output of sound
         157 if matches!(a1, 3 | 4 | 15 | 16) => 0, // prctl: dumpable, name
         200 | 234 => 0, // tkill and tgkill, limited to own threads below
         2 | 4 | 6 | 21 | 76 | 80..=94 | 137 | 191..=196 | 217 | 235 | 257 | 258 | 260..=269 | 280 | 439 => {

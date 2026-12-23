@@ -1,8 +1,8 @@
 # MXE: macOS programs on anyOS
 
 MXE runs unmodified macOS programs. It is in an early stage: command-line
-programs for Intel Macs work, and so do Transmission and MacVim as the first
-larger programs with windows. Most others do not start yet. The design and the
+programs for Intel Macs work, and so do Transmission, MacVim, KeePassXC and
+Audacity as the first larger programs with windows. Most others do not start yet. The design and the
 rules for contributions are in [architecture.md](architecture.md). Progress is
 tracked in issue #2224.
 
@@ -21,7 +21,10 @@ tracked in issue #2224.
 | CoreGraphics (paths, colours, gradients, patterns, images, shadows, layers, masks, glyphs of TrueType and OpenType fonts) in 8-bit bitmaps | the graphics test passes in the guest; no PDF, no ICC conversion, no variable fonts |
 | CoreText (installed fonts, stand-ins for the fonts of macOS, OpenType rules, both writing directions, line breaks, paragraphs and frames) | the text test passes in the guest; no vertical text, no variable fonts, no colour emoji |
 | ImageIO (PNG, JPEG, GIF, BMP, WebP, ICO, icns, read only) and asset catalogs (`Assets.car`, pictures only) | the image test passes in the guest; catalogs: no vector pictures, colours or dark variants |
-| AppKit (application, windows, interface files, bindings, tables and trees, also with the views of a program as cells, tabs, steppers, segments, views, events, menus, clipboard, images (also in buttons, segments and table cells), text views, scroll views, toolbars, context menus, layout rules, file dialogs, buttons, text fields, sliders, pop-up buttons, progress, boxes, messages, colours, paths, text) | a test program is used by mouse and keyboard in the guest; text views show one font and one colour; file dialogs show no views that a program adds; submenus of the menu bar are listed in their menu; no drag and drop; of interface files only the compact format (`NIBArchive`) |
+| AppKit (application, windows, interface files, bindings, tables and trees, also with the views of a program as cells, tabs, steppers, segments, views, events, menus, clipboard, images (also in buttons, segments and table cells), text views, scroll views, toolbars, context menus, layout rules, file dialogs, buttons, text fields, sliders, pop-up buttons, progress, boxes, messages, colours, paths, text) | a test program is used by mouse and keyboard in the guest; text views show one font and one colour; file dialogs show no views that a program adds; no drag and drop; of interface files only the compact format (`NIBArchive`) |
+| Sound output (CoreAudio device and I/O procedures, output units, queues, conversion of PCM) | the sound test passes in the guest, the sound card records the right tones; no recording, no compressed formats, no effect units |
+| Memory of a program | [mimalloc](../../third_party/mimalloc); as on macOS, a freed block is filled with zeros |
+| Metal and OpenGL | missing; Qt programs draw in software, without what they give to the graphics card directly |
 | Rest of Foundation (network) and other frameworks | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
 | Installation from `.dmg`, by double click or in a terminal | works, with a check of the signature |

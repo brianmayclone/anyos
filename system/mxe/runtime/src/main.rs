@@ -6,6 +6,7 @@
 #![no_main]
 #![allow(clashing_extern_declarations, clippy::missing_safety_doc)]
 
+mod heap;
 mod dyld;
 mod entry;
 mod sys;

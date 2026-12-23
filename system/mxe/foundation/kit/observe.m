@@ -22,6 +22,7 @@ NSKeyValueChangeKey const NSKeyValueChangeKindKey = @"kind", NSKeyValueChangeNew
 @implementation MXEWatch
 - (void)dealloc { objc_destroyWeak(&weak); [path release]; [links release]; [super dealloc]; }
 @end
+static void detach(MXEWatch *w);
 static pthread_mutex_t lock; static pthread_key_t open_changes; static char tag;
 static void drop(void *a) { [(id)a release]; }
 __attribute__((constructor)) static void begin(void) { pthread_mutexattr_t a; pthread_mutexattr_init(&a); pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE); pthread_mutex_init(&lock, &a); pthread_key_create(&open_changes, drop); }
@@ -29,7 +30,7 @@ __attribute__((constructor)) static void begin(void) { pthread_mutexattr_t a; pt
 #define UNLOCK pthread_mutex_unlock(&lock)
 @implementation MXELinks
 - (id)init { if ((self = [super init])) { links = [[NSMutableArray alloc] init]; watches = [[NSMutableArray alloc] init]; } return self; }
-- (void)dealloc { LOCK; for (MXELink *l in links) l->object = nil; for (MXEWatch *w in watches) { w->gone = YES; w->target = nil; } UNLOCK; [links release]; [watches release]; [super dealloc]; }
+- (void)dealloc { LOCK; for (MXELink *l in links) l->object = nil; for (MXEWatch *w in watches) { w->gone = YES; w->target = nil; detach(w); } UNLOCK; [links release]; [watches release]; [super dealloc]; }
 @end
 static BOOL used; // whether any object was ever observed
 static MXELinks *links_of(id o, BOOL make) {
@@ -107,7 +108,7 @@ static void attach(MXEWatch *w, id o, NSString *path, NSMutableSet *seen) {
   if (dot.length) { w->deep = YES; attach(w, [o valueForKey:k], [path substringFromIndex:dot.location + 1], seen); }
   for (NSString *p in [above keyPathsForValuesAffectingValueForKey:k]) attach(w, o, p, seen);
 }
-static void detach(MXEWatch *w) { for (MXELink *l in w->links) if (l->object) [links_of(l->object, NO)->links removeObjectIdenticalTo:l]; [w->links removeAllObjects]; }
+static void detach(MXEWatch *w) { for (MXELink *l in w->links) { MXELinks *all = l->object ? links_of(l->object, NO) : nil; if (all) [all->links removeObjectIdenticalTo:l]; } [w->links removeAllObjects]; }
 
 // ---- Changes
 
@@ -171,7 +172,7 @@ static void did(id o, NSString *k) {
   [w release];
 }
 - (void)_mxeRemove:(id)o path:(NSString *)p context:(void *)context any:(BOOL)any {
-  LOCK; NSMutableArray *all = used ? links_of(self, NO)->watches : nil; NSUInteger i = [all count]; BOOL found = NO;
+  LOCK; MXELinks *mine = used ? links_of(self, NO) : nil; NSMutableArray *all = mine ? mine->watches : nil; NSUInteger i = [all count]; BOOL found = NO;
   while (i--) { MXEWatch *w = [all objectAtIndex:i]; if (w->address == o && (any || w->context == context) && [w->path isEqualToString:p]) { w->gone = YES; detach(w); [all removeObjectAtIndex:i]; found = YES; break; } }
   UNLOCK; if (!found) _MXERaise(NSRangeException, @"Cannot remove an observer <%s %p> for the key path \"%@\" from <%@ %p> because it is not registered as an observer.", object_getClassName(o), o, p, [self class], self);
 }

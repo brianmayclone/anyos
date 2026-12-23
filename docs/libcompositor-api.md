@@ -428,6 +428,17 @@ pub const MENU_FLAG_SEPARATOR: u32 = 0x02; // Horizontal line separator
 pub const MENU_FLAG_CHECKED: u32 = 0x04;   // Checkmark indicator
 ```
 
+Three more parts of the flags are used by `mxe` for the menus of macOS programs:
+
+| Bits | Meaning |
+|---|---|
+| `0x08` | The item opens a submenu. Its items follow directly, one level deeper |
+| `0x10` | The item belongs to the menu that carries the name of the program |
+| 8 to 11 | Level of the item, 0 for the menu itself |
+
+A menu definition can have up to 64 KiB. A menu that is taller than the screen
+scrolls with the mouse wheel.
+
 ### `MenuBarBuilder`
 
 Fluent API for building menu definitions:

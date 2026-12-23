@@ -339,7 +339,7 @@ fn own(t: &mut Table) {
         "uuid_unparse_upper" => extra::uuid_unparse, "uuid_unparse_lower" => extra::uuid_unparse_lower, "uuid_parse" => extra::uuid_parse,
         "uuid_copy" => extra::uuid_copy, "uuid_clear" => extra::uuid_clear, "uuid_compare" => extra::uuid_compare, "uuid_is_null" => extra::uuid_is_null,
         "OSAtomicAnd32" => extra::atomic_and, "OSAtomicAnd32Barrier" => extra::atomic_and, "OSAtomicOr32" => extra::atomic_or, "OSAtomicOr32Barrier" => extra::atomic_or,
-        "OSMemoryBarrier" => extra::barrier, "srandomdev" => extra::srandomdev, "vm_map" => extra::vm_map, "fsctl" => misc::unsupported,
+        "OSMemoryBarrier" => extra::barrier, "srandomdev" => extra::srandomdev, "mxe_sound" => extra::sound, "vm_map" => extra::vm_map, "fsctl" => misc::unsupported,
         "wcstod_l" => extra::wcstod_l, "wcstol_l" => extra::wcstol_l, "wcstoul_l" => extra::wcstoul_l, "__mulsc3" => extra::mulsc3,
         "malloc_create_zone" => misc::malloc_default_zone, "malloc_set_zone_name" => share::nothing, "malloc_destroy_zone" => share::nothing,
         "task_threads" => share::no_remap, "task_suspend" => share::no_remap, "task_resume" => share::no_remap, "pid_for_task" => share::no_remap,
