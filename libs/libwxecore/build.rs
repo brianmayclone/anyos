@@ -172,6 +172,8 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/date_text.h");
     println!("cargo:rerun-if-changed=win32/menu_info64.h");
     println!("cargo:rerun-if-changed=win32/user_helpers64.h");
+    println!("cargo:rerun-if-changed=win32/shell_files.h");
+    println!("cargo:rerun-if-changed=win32/oem_text.h");
     println!("cargo:rerun-if-changed=win32/shlwapi_urls.h");
     println!("cargo:rerun-if-changed=gdi_extra.h");
     println!("cargo:rerun-if-changed=gdi_rop.h");

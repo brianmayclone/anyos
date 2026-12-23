@@ -695,6 +695,8 @@ int WIN(FlushInstructionCache, 12) FlushInstructionCache(u32 process, const void
     return 1;
 }
 
+int __stdcall IsBadReadPtr(const void *, u32);
+int __stdcall IsBadWritePtr(void *, u32);
 // The native memory service expects pointer-sized in/out arguments even
 // when the caller uses the i386 gate. The previous protection is a DWORD.
 int WIN(VirtualProtect, 16) VirtualProtect(void *address, u32 size, u32 protection, u32 *previous) {
@@ -718,6 +720,44 @@ int WIN(VirtualProtect, 16) VirtualProtect(void *address, u32 size, u32 protecti
     SetLastError(status == 0xc0000022 ? 5 : status == 0xc000000d ? 87 :
                  status == 0xc0000005 ? 998 : 487);
     return 0;
+}
+
+// Memory of other processes is not reachable from PE32 programs.
+static int own_process(u32 process) {
+    if (process == UINT32_MAX) return 1;
+    SetLastError(5);
+    return 0;
+}
+int WIN(VirtualProtectEx, 20) VirtualProtectEx(u32 process, void *address, u32 size, u32 protection, u32 *previous) {
+    return own_process(process) && VirtualProtect(address, size, protection, previous);
+}
+int WIN(ReadProcessMemory, 20) ReadProcessMemory(u32 process, const void *address, void *out, u32 size, u32 *done) {
+    if (done) *done = 0;
+    if (!own_process(process)) return 0;
+    if (IsBadReadPtr(address, size) || IsBadWritePtr(out, size)) {
+        SetLastError(299); // ERROR_PARTIAL_COPY
+        return 0;
+    }
+    __builtin_memmove(out, address, size);
+    if (done) *done = size;
+    return 1;
+}
+int WIN(WriteProcessMemory, 20) WriteProcessMemory(u32 process, void *address, const void *in, u32 size, u32 *done) {
+    if (done) *done = 0;
+    if (!own_process(process)) return 0;
+    if (IsBadReadPtr(in, size) || IsBadReadPtr(address, size)) {
+        SetLastError(998);
+        return 0;
+    }
+    // Windows lifts the protection of code pages for the copy.
+    u32 old = 0;
+    int locked = size && IsBadWritePtr(address, size);
+    if (locked && !VirtualProtect(address, size, 0x40, &old)) return 0;
+    __builtin_memmove(address, in, size);
+    if (locked) VirtualProtect(address, size, old, &old);
+    FlushInstructionCache(process, address, size);
+    if (done) *done = size;
+    return 1;
 }
 
 int WIN(IsBadReadPtr, 8) IsBadReadPtr(const void *p, u32 bytes) {

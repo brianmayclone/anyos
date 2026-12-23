@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 // OLE structured storage probes. The eight-byte signature is sufficient
 // for StgIsStorage*, but does not establish a usable compound document.
+#ifdef _M_IX86
+typedef struct Stream Stream;
+uint32_t __stdcall SHCreateStreamOnFileEx(const uint16_t *, uint32_t, uint32_t, int, Stream *, Stream **);
+#endif
 static unsigned compound_signature(const uint8_t *header, unsigned n) {
     static const uint8_t magic[] = {0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1};
     if (n != sizeof magic) return 1;
@@ -16,15 +20,15 @@ uint32_t WIN(StgIsStorageFile, 4) StgIsStorageFile(const uint16_t *path) {
     uint8_t header[8];
     unsigned n = 0;
     const void *const *methods = *(const void *const **)stream;
-    typedef unsigned (*Read)(Stream *, void *, unsigned, unsigned *);
+    typedef unsigned (__stdcall *Read)(Stream *, void *, unsigned, unsigned *);
     hr = ((Read)methods[3])(stream, header, sizeof header, &n);
-    ((unsigned (*)(Stream *))methods[2])(stream);
+    ((unsigned (__stdcall *)(Stream *))methods[2])(stream);
     return hr & 0x80000000u ? hr : compound_signature(header, n);
 }
 uint32_t WIN(StgIsStorageILockBytes, 4) StgIsStorageILockBytes(void *bytes) {
     if (!bytes) return INVALID_ARG;
     const void *const *methods = *(const void *const **)bytes;
-    typedef unsigned (*ReadAt)(void *, uint64_t, void *, unsigned, unsigned *);
+    typedef unsigned (__stdcall *ReadAt)(void *, uint64_t, void *, unsigned, unsigned *);
     uint8_t header[8];
     unsigned n = 0;
     unsigned hr = ((ReadAt)methods[3])(bytes, 0, header, sizeof header, &n);

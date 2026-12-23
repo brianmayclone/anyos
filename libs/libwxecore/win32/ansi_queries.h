@@ -22,6 +22,23 @@ QUERY_IMPORT int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char 
                                                const char *, int *);
 #undef QUERY_IMPORT
 
+#ifdef _M_IX86
+int __stdcall GetLocaleInfoA(u32, u32, char *, int);
+// The language of a version resource, or a neutral name for an unknown one.
+u32 WIN(VerLanguageNameA, 12) VerLanguageNameA(u32 language, char *out, u32 cap) {
+    static const char neutral[] = "Language Neutral";
+    char text[128];
+    int n = GetLocaleInfoA(language, 2, text, 128); // LOCALE_SLANGUAGE
+    const char *from = n > 1 ? text : neutral;
+    n = n > 1 ? n - 1 : (int)sizeof neutral - 1;
+    if (!out || !cap) return n;
+    u32 copied = (u32)n < cap ? (u32)n : cap - 1;
+    __builtin_memcpy(out, from, copied);
+    out[copied] = 0;
+    return n;
+}
+#endif
+
 int WIN(GetLocaleInfoA, 16) GetLocaleInfoA(u32 id, u32 type, char *out, int cap) {
     if (cap < 0 || (cap && !out)) {
         SetLastError(87);

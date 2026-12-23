@@ -959,7 +959,6 @@ SetEntriesInAclW(u32 count, const ExplicitAccess *entries, const WxeAcl *old, Wx
     return 0;
 }
 
-#ifndef _M_IX86
 // Privileges have their documented values. No WXE token holds one, so
 // enabling one succeeds with ERROR_NOT_ALL_ASSIGNED, as on Windows.
 int WIN(LookupPrivilegeValueW, 12) LookupPrivilegeValueW(const u16 *system, const u16 *name, u32 *luid) {
@@ -1002,6 +1001,14 @@ AdjustTokenPrivileges(uintptr_t handle, int disable_all, const u32 *next, u32 by
     }
     SetLastError(!disable_all && next[0] ? 1300 : 0);
     return 1;
+}
+#ifdef _M_IX86
+int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+int WIN(LookupPrivilegeValueA, 12) LookupPrivilegeValueA(const char *system, const char *name, u32 *luid) {
+    u16 wide[64], host[2] = {system && *system ? 'x' : 0};
+    if (!name) return error(87);
+    if (!MultiByteToWideChar(0, 0, name, -1, wide, 64)) return error(1313);
+    return LookupPrivilegeValueW(host, wide, luid);
 }
 #endif
 

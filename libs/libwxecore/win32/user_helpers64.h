@@ -54,19 +54,7 @@ int WIN(IsCharUpperW, 4) IsCharUpperW(u16 c) { return wide_type(c, 1); }
 int WIN(IsCharLowerW, 4) IsCharLowerW(u16 c) { return wide_type(c, 2); }
 int WIN(IsCharLowerA, 4) IsCharLowerA(char c) { return ansi_type(c, 2); }
 
-// The OEM code page is 437 or 850, the conversion passes through UTF-16.
-static int recode(u32 from, u32 to, const char *in, char *out, u32 n) {
-    if (!in || !out) return 0;
-    for (u32 i = 0; i < n; ++i) {
-        u16 wide;
-        char c = in[i];
-        if (MultiByteToWideChar(from, 0, &c, 1, &wide, 1) == 1) WideCharToMultiByte(to, 0, &wide, 1, &c, 1, NULL, NULL);
-        out[i] = c;
-    }
-    return 1;
-}
-int WIN(CharToOemBuffA, 12) CharToOemBuffA(const char *in, char *out, u32 n) { return recode(0, 1, in, out, n); }
-int WIN(OemToCharBuffA, 12) OemToCharBuffA(const char *in, char *out, u32 n) { return recode(1, 0, in, out, n); }
+#include "oem_text.h"
 
 int WIN(LoadStringA, 16) LoadStringA(uintptr_t module, u32 id, char *out, int cap) {
     const u16 *text = NULL;
@@ -176,24 +164,6 @@ int WIN(LockWindowUpdate, 4) LockWindowUpdate(uintptr_t h) {
         return 1;
     }
     return __atomic_compare_exchange_n(&update_lock, &none, h, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
-}
-int WIN(SubtractRect, 12) SubtractRect(UserRect *out, const UserRect *a, const UserRect *b) {
-    if (!out || !a || !b) return 0;
-    UserRect r = *a;
-    int l = b->left > a->left ? b->left : a->left, t = b->top > a->top ? b->top : a->top;
-    int e = b->right < a->right ? b->right : a->right, d = b->bottom < a->bottom ? b->bottom : a->bottom;
-    if (l < e && t < d) {
-        if (t == a->top && d == a->bottom) {
-            if (l == a->left) r.left = e;
-            else if (e == a->right) r.right = l;
-        } else if (l == a->left && e == a->right) {
-            if (t == a->top) r.top = d;
-            else if (d == a->bottom) r.bottom = t;
-        }
-    }
-    if (IsRectEmpty(&r)) r = (UserRect){0};
-    *out = r;
-    return !IsRectEmpty(&r);
 }
 
 // ---- Clipboard

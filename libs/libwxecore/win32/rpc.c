@@ -161,6 +161,17 @@ u32 WIN(UuidToStringW, 8) UuidToStringW(const uint8_t *uuid, u16 **out) {
     (*out)[36] = 0;
     return 0;
 }
+#ifdef _M_IX86
+u32 WIN(UuidToStringA, 8) UuidToStringA(const uint8_t *uuid, char **out) {
+    u16 *wide;
+    u32 error = out ? UuidToStringW(uuid, &wide) : INVALID;
+    if (error) return error;
+    if ((*out = wxe_rpc_alloc(37)))
+        for (u32 i = 0; i < 37; ++i) (*out)[i] = (char)wide[i];
+    wxe_rpc_free(wide);
+    return *out ? 0 : NOMEM;
+}
+#endif
 u32 WIN(RpcStringFreeW, 4) RpcStringFreeW(u16 **text) {
     if (!text)
         return INVALID;

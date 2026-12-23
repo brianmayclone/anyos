@@ -62,3 +62,23 @@ int WIN(UnionRect, 12) UnionRect(UserRect *dst, const UserRect *a, const UserRec
     return SetRect(dst, a->left < b->left ? a->left : b->left, a->top < b->top ? a->top : b->top,
                    a->right > b->right ? a->right : b->right, a->bottom > b->bottom ? a->bottom : b->bottom);
 }
+
+// Cut `b` out of `a` where a rectangle remains.
+int WIN(SubtractRect, 12) SubtractRect(UserRect *out, const UserRect *a, const UserRect *b) {
+    if (!out || !a || !b) return 0;
+    UserRect r = *a;
+    int l = b->left > a->left ? b->left : a->left, t = b->top > a->top ? b->top : a->top;
+    int e = b->right < a->right ? b->right : a->right, d = b->bottom < a->bottom ? b->bottom : a->bottom;
+    if (l < e && t < d) {
+        if (t == a->top && d == a->bottom) {
+            if (l == a->left) r.left = e;
+            else if (e == a->right) r.right = l;
+        } else if (l == a->left && e == a->right) {
+            if (t == a->top) r.top = d;
+            else if (d == a->bottom) r.bottom = t;
+        }
+    }
+    if (IsRectEmpty(&r)) r = (UserRect){0};
+    *out = r;
+    return !IsRectEmpty(&r);
+}

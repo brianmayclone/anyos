@@ -56,6 +56,7 @@ typedef struct {
     ScrollState scroll[3];
     Annotation *annotations;
     int imc_detached;
+    uintptr_t menu;
 } Owner;
 static u32 generation;
 static Owner owners[WINDOWS];
@@ -2320,4 +2321,13 @@ u32 WIN(GetGuiResources, 8) GetGuiResources(uintptr_t process, u32 flags) {
 #include "window_info64.h"
 #include "user_helpers64.h"
 #include "mdi64.h"
+#else
+int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+int __stdcall WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+#include "oem_text.h"
+// No WXE token holds SeShutdownPrivilege: programs cannot end the session.
+int WIN(ExitWindowsEx, 8) ExitWindowsEx(u32 flags, u32 reason) {
+    (void)flags; (void)reason;
+    return fail(1314);
+}
 #endif

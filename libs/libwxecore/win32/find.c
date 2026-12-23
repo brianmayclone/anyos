@@ -936,3 +936,7 @@ u32 WIN(K32GetMappedFileNameW, 16)
     free(path);
     return count;
 }
+
+#ifdef _M_IX86
+#include "shell_files.h"
+#endif

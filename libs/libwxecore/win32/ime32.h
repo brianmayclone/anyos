@@ -65,10 +65,23 @@ int WIN(ReleaseCapture, 0) ReleaseCapture(void) {
 u32 WIN(GetCaretBlinkTime, 0) GetCaretBlinkTime(void) { return 530; }
 // The guest has no sound scheme, which Windows also reports as success.
 int WIN(MessageBeep, 4) MessageBeep(u32 type) { return (void)type, 1; }
-// PE32 windows are created without a native menu bar.
+// A top-level window remembers its menu. WXE does not draw a menu bar yet.
+int IsMenu(uintptr_t);
+u32 GetParent(u32);
 u32 WIN(GetMenu, 4) GetMenu(u32 hwnd) {
     enter();
-    int found = find_window(hwnd) != NULL;
+    Owner *o = find_window(hwnd);
+    u32 menu = o ? o->menu : 0;
     leave();
-    return found ? 0 : fail(1400);
+    if (!o) return fail(1400);
+    return IsMenu(menu) ? menu : 0;
+}
+int WIN(SetMenu, 8) SetMenu(u32 hwnd, uintptr_t menu) {
+    if (menu && !IsMenu(menu)) return fail(1401);
+    int child = !!(GetWindowLongA(hwnd, -16) & 0x40000000);
+    enter();
+    Owner *o = find_window(hwnd);
+    if (o && !child) o->menu = menu;
+    leave();
+    return o ? child ? fail(1436) : 1 : fail(1400); // ERROR_CHILD_WINDOW_MENU
 }

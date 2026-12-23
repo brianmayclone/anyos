@@ -271,6 +271,9 @@ u32 WIN(GetDCEx, 12) GetDCEx(u32 window, u32 region, u32 flags) {
     return GetDC(window);
 }
 
+// The window host draws the frame, the client area is all a program can paint.
+u32 WIN(GetWindowDC, 4) GetWindowDC(u32 window) { return GetDC(window); }
+
 int __stdcall GetWindowRect(u32 window, void *rect);
 u32 WIN(MonitorFromWindow, 8) MonitorFromWindow(u32 window, u32 flags) {
     if (flags == 1 || flags == 2) return 1; // DEFAULTTOPRIMARY or DEFAULTTONEAREST
@@ -1399,6 +1402,13 @@ int WIN(GetStretchBltMode, 4) GetStretchBltMode(u32 dc) {
     return d ? d->stretch : 0;
 }
 
+// The screen uses direct colour and has no system palette.
+u32 WIN(GetSystemPaletteEntries, 16) GetSystemPaletteEntries(u32 dc, u32 start, u32 count, void *out) {
+    (void)start; (void)count; (void)out;
+    if (!context(dc)) SetLastError(6);
+    return 0;
+}
+
 int WIN(SetStretchBltMode, 8) SetStretchBltMode(u32 dc, int mode) {
     Context *d = context(dc);
     if (!d || mode < 1 || mode > 4) return 0;
@@ -1438,6 +1448,33 @@ int WIN(StretchBlt, 44) StretchBlt(u32 dst, int x, int y, int w, int h, u32 src,
     }
     if (snapshot) free(snapshot);
     return finish_blit(to_dc);
+}
+
+// Scale straight ARGB icon pixels. Planes select the mask, the image or both.
+int wxe_draw_icon(uintptr_t dc, int x, int y, int w, int h, uintptr_t brush, u32 planes,
+                  const u32 *pixels, u32 sw, u32 sh) {
+    if (!pixels || !sw || !sh || w <= 0 || h <= 0 || !limited(x) || !limited(y) || !limited(w) || !limited(h)) return 0;
+    Rect area = {x, y, x + w, y + h};
+    if (brush && !FillRect(dc, &area, brush)) return 0;
+    Context *d = context(dc);
+    if (!d || !device_point(d, &x, &y)) return 0;
+    int dw, dh;
+    u32 *to = wxe_dc_pixels(dc, &dw, &dh);
+    if (!to) return 0;
+    for (int j = max_i(0, -y); j < min_i(h, dh - y); ++j)
+        for (int i = max_i(0, -x); i < min_i(w, dw - x); ++i) {
+            u32 src = pixels[((u32)j * sh / (u32)h) * sw + (u32)i * sw / (u32)w];
+            u32 *out = to + (j + y) * dw + i + x, a = src >> 24, old = *out;
+            if (planes == 1) *out = a ? 0 : 0xffffff;
+            else if (planes == 2) *out = src;
+            else if (a) {
+                u32 mixed = (a + ((old >> 24) * (255 - a) + 127) / 255) << 24;
+                for (u32 shift = 0; shift < 24; shift += 8)
+                    mixed |= ((src >> shift & 255) * a + (old >> shift & 255) * (255 - a) + 127) / 255 << shift;
+                *out = mixed;
+            }
+        }
+    return finish_blit(d);
 }
 
 // Uncompressed 24 and 32-bit rows with point sampling. An unscaled frame that

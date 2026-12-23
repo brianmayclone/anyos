@@ -659,9 +659,10 @@ static int execute(ShellInfo *info, int wide) {
     info->process = 0;
     // Direct executable launches are synchronous up to process creation.
     // No implicit association, elevation, class activation or URL handler.
-    enum { KEEP_PROCESS = 0x40, NO_ASYNC = 0x100, EXPAND_ENV = 0x200, NO_UI = 0x400, UNICODE_INFO = 0x4000,
+    enum { KEEP_PROCESS = 0x40, CONNECT_DRIVE = 0x80, NO_ASYNC = 0x100, EXPAND_ENV = 0x200, NO_UI = 0x400, UNICODE_INFO = 0x4000,
            NO_CONSOLE = 0x8000, ASYNC_OK = 0x100000 };
-    if (info->mask & ~(KEEP_PROCESS | NO_ASYNC | NO_UI | UNICODE_INFO | NO_CONSOLE | ASYNC_OK |
+    // Shares are reached by their path and need no drive letter first.
+    if (info->mask & ~(KEEP_PROCESS | CONNECT_DRIVE | NO_ASYNC | NO_UI | UNICODE_INFO | NO_CONSOLE | ASYNC_OK |
                        (wide ? EXPAND_ENV : 0)))
         return shell_error(info, 50, 31);
     if (info->verb && unit(info->verb, 0, wide) && !shell_equal(info->verb, 0, wide, "open"))

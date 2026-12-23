@@ -418,7 +418,6 @@ uintptr_t WIN(ImageList_GetIcon, 12) ImageList_GetIcon(uintptr_t h, int index, u
     unlock();
     return i ? publish(i, 0) : 0;
 }
-#ifdef _M_X64
 int wxe_draw_icon(uintptr_t, int, int, int, int, uintptr_t, u32, const u32 *, u32, u32);
 int WIN(DrawIconEx, 36) DrawIconEx(uintptr_t dc, int x, int y, uintptr_t h, int w, int v,
                                  u32 step, uintptr_t brush, u32 flags) {
@@ -437,6 +436,7 @@ int WIN(DrawIconEx, 36) DrawIconEx(uintptr_t dc, int x, int y, uintptr_t h, int 
 int WIN(DrawIcon, 16) DrawIcon(uintptr_t dc, int x, int y, uintptr_t h) {
     return DrawIconEx(dc, x, y, h, 0, 0, 0, 0, 3 | 8);
 }
+#ifdef _M_X64
 int WIN(ImageList_Draw, 24) ImageList_Draw(uintptr_t list, int index, uintptr_t dc,
                                           int x, int y, u32 style) {
     uintptr_t h = ImageList_GetIcon(list, index, style);
