@@ -116,8 +116,15 @@ pub(crate) mod legacy {
                 observe(AUX_DISCARDED);
             } else {
                 if aux && ports & 2 != 0 {
-                    if super::vmmouse::is_active() && super::vmmouse::handle_irq() {
-                        crate::syscall::handlers::wake_compositor_if_blocked();
+                    let filler = super::vmmouse::is_active() && {
+                        let delivered = super::vmmouse::handle_irq();
+                        if delivered {
+                            crate::syscall::handlers::wake_compositor_if_blocked();
+                        }
+                        super::vmmouse::is_filler(delivered)
+                    };
+                    if filler {
+                        super::mouse::drop_partial_packet();
                     } else {
                         super::mouse::handle_byte(data);
                     }

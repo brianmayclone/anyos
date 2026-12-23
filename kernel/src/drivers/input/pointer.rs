@@ -311,9 +311,25 @@ pub(crate) fn ps2_wheel(id: u8, byte: u8) -> i32 {
     }
 }
 
+/// Whether a PS/2 byte belongs to the packets with which a hypervisor announces
+/// its own pointer data. They look like tiny movements without buttons, and a
+/// missed byte turns their first byte into eight notches of the wheel. A real
+/// PS/2 mouse is heard again one second after the last pointer data.
+#[allow(dead_code)]
+pub(crate) fn is_filler(last_data: Option<u32>, now: u32, ticks_per_second: u32) -> bool {
+    last_data.is_some_and(|last| now.wrapping_sub(last) < ticks_per_second)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn packets_that_announce_hypervisor_data_are_ignored() {
+        assert!(!is_filler(None, 5, 1000));
+        assert!(is_filler(Some(5), 5, 1000));
+        assert!(is_filler(Some(u32::MAX), 998, 1000));
+        assert!(!is_filler(Some(5), 1005, 1000));
+    }
     #[test]
     fn explorer_side_buttons_are_not_wheel_motion() {
         assert_eq!(ps2_wheel(4, 0x30), 0);

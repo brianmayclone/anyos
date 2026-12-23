@@ -183,6 +183,21 @@ pub fn is_active() -> bool {
     VMMOUSE_ACTIVE.load(Ordering::Acquire)
 }
 
+/// Whether the PS/2 byte of this interrupt only announced data of the
+/// backdoor. The hypervisor sends a whole PS/2 packet for each event. Several
+/// events can be read with the first byte, so the rest arrives without data.
+pub fn is_filler(delivered: bool) -> bool {
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    static SEEN: AtomicBool = AtomicBool::new(false);
+    let now = crate::arch::x86::pit::get_ticks();
+    if delivered {
+        LAST.store(now, Ordering::Relaxed);
+        SEEN.store(true, Ordering::Relaxed);
+    }
+    let last = SEEN.load(Ordering::Relaxed).then(|| LAST.load(Ordering::Relaxed));
+    super::pointer::is_filler(last, now, crate::arch::x86::pit::TICK_HZ)
+}
+
 /// Called from IRQ12 handler when vmmouse is active.
 /// Returns `true` if backdoor data was available and processed, `false` if the
 /// backdoor was empty (caller should fall through to normal PS/2 processing).

@@ -88,6 +88,12 @@ pub(crate) fn set_device_id(id: u8) {
     crate::serial_verbose_println!("[OK] PS/2 mouse initialized (ID {})", id);
 }
 
+/// The next byte starts a new packet.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn drop_partial_packet() {
+    MOUSE_STATE.lock().cycle = 0;
+}
+
 /// Called from IRQ12 handler
 pub fn handle_byte(byte: u8) {
     let mut state = MOUSE_STATE.lock();
