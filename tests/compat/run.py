@@ -275,6 +275,16 @@ class Guest:
         finished = self.done.replace(b"code=0 ", rb"code=(\d+) ")
         out = self.wait(finished, timeout)
         status = int(re.search(finished, out)[1])
+        # On a busy host the release of a key can come so late that the guest
+        # repeats it. Then another path than the wanted one is missing.
+        path = command.split()[2] if command.startswith("lxe run /") else None
+        missing = re.search(rb"lxe run: cannot read '([^']*)'", out)
+        if path and missing and not missing[1].endswith(b"/rootfs" + path.encode()):
+            print("typed again:", command, flush=True)
+            time.sleep(1)
+            self.enter(command)
+            out = self.wait(finished, timeout)
+            status = int(re.search(finished, out)[1])
         check(status == expected_status,
               f"{command} returned {status}, expected {expected_status}, see {self.log}")
         if status == 0:
