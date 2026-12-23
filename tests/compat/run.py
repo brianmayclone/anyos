@@ -44,7 +44,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
     subprocess.run([HERE / "build-pe-faults.sh", root / "System/bin"], check=True)
     drive = root / "System/var/wxe/drive_c"
     drive.mkdir(parents=True, exist_ok=True)
-    subprocess.run([HERE / "build-pe-coreclr.sh", drive / "coreclr.exe"], check=True)
+    subprocess.run(["bash", HERE / "build-pe-coreclr.sh", drive / "coreclr.exe"], check=True)
     if xml_probe:
         subprocess.run([HERE / "build-pe-xml.sh", root / "System/bin/xml.exe",
                         root / "System/bin/xml64.exe"], check=True)
