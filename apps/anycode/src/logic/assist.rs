@@ -522,7 +522,10 @@ pub fn typed() -> bool {
     let Some((line, column)) = line_before_caret() else {
         return true;
     };
-    if suggest::triggers(&line, column) {
+    let comment = super::language::language_for_filename(path::basename(&file)).id.line_comment();
+    if comment.is_some_and(|mark| line.get(..column).is_some_and(|head| suggest::in_comment(head, mark))) {
+        hide_offer();
+    } else if suggest::triggers(&line, column) {
         request(Request::Completion);
     } else {
         hide_offer();
@@ -659,6 +662,10 @@ pub fn changed(index: usize) {
 /// written directly. Every new text is computed before the first write.
 fn apply(files: &[FileEdit]) -> bool {
     let s = app();
+    // The list belongs to the text before.
+    if !files.is_empty() {
+        hide_offer();
+    }
     let mut texts = Vec::new();
     for file in files.iter().filter(|f| !f.edits.is_empty()) {
         let open = s.file_mgr.find_open(&file.path);

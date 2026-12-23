@@ -14,6 +14,7 @@ pub struct ActivityBar {
     pub btn_outline: ui::PlainButton,
     pub btn_ai: ui::PlainButton,
     pub btn_extensions: ui::PlainButton,
+    pub btn_views: ui::PlainButton,
     git_badge: ui::Badge,
     rows: [ui::View; BUTTON_COUNT],
     indicators: [ui::View; BUTTON_COUNT],
@@ -23,7 +24,7 @@ pub struct ActivityBar {
 const BAR_WIDTH: u32 = 52;
 const BTN_SIZE: u32 = 42;
 const ICON_SZ: u32 = 21;
-const BUTTON_COUNT: usize = 7;
+const BUTTON_COUNT: usize = 8;
 
 const ICON_NAMES: [&str; BUTTON_COUNT] = [
     "files",       // 0: Explorer
@@ -33,6 +34,7 @@ const ICON_NAMES: [&str; BUTTON_COUNT] = [
     "list-tree",   // 4: Outline
     "sparkles",    // 5: AI Assistant
     "puzzle",      // 6: Extensions
+    "layout-list", // 7: Views of extensions
 ];
 
 const TOOLTIP_KEYS: [&str; BUTTON_COUNT] = [
@@ -43,6 +45,7 @@ const TOOLTIP_KEYS: [&str; BUTTON_COUNT] = [
     "Outline",
     "AI Assistant",
     "Extensions",
+    "Views of Extensions",
 ];
 
 impl ActivityBar {
@@ -102,6 +105,10 @@ impl ActivityBar {
             row.add(&git_badge);
         }
 
+        if let Some(ref row) = rows[7] {
+            row.set_visible(false);
+        }
+
         Self {
             panel,
             btn_files: buttons[0].take().unwrap(),
@@ -111,6 +118,7 @@ impl ActivityBar {
             btn_outline: buttons[4].take().unwrap(),
             btn_ai: buttons[5].take().unwrap(),
             btn_extensions: buttons[6].take().unwrap(),
+            btn_views: buttons[7].take().unwrap(),
             git_badge,
             rows: [
                 rows[0].take().unwrap(),
@@ -120,6 +128,7 @@ impl ActivityBar {
                 rows[4].take().unwrap(),
                 rows[5].take().unwrap(),
                 rows[6].take().unwrap(),
+                rows[7].take().unwrap(),
             ],
             indicators: [
                 indicators[0].take().unwrap(),
@@ -129,6 +138,7 @@ impl ActivityBar {
                 indicators[4].take().unwrap(),
                 indicators[5].take().unwrap(),
                 indicators[6].take().unwrap(),
+                indicators[7].take().unwrap(),
             ],
             active_index: 0,
         }
@@ -149,6 +159,7 @@ impl ActivityBar {
             &self.btn_outline,
             &self.btn_ai,
             &self.btn_extensions,
+            &self.btn_views,
         ];
         for i in [previous, index as usize] {
             let active = i == index as usize;
@@ -157,6 +168,11 @@ impl ActivityBar {
             self.indicators[i].set_color(if active { tc.accent } else { 0 });
             self.rows[i].set_color(if active { tc.sidebar_bg } else { tc.window_bg });
         }
+    }
+
+    /// Only shown while an extension has a view.
+    pub fn offer_views(&self, any: bool) {
+        self.rows[7].set_visible(any);
     }
 
     pub fn shows_outline(&self) -> bool {

@@ -84,6 +84,24 @@ pub fn triggers(line: &str, column: usize) -> bool {
     head.ends_with('.') || head.ends_with("->") || head.ends_with("::")
 }
 
+/// Whether the end of a line is inside a comment that starts with `mark`.
+pub fn in_comment(head: &str, mark: &str) -> bool {
+    let mut quote = None;
+    let mut escaped = false;
+    for (at, c) in head.char_indices() {
+        match quote {
+            Some(_) if escaped => escaped = false,
+            Some(_) if c == '\\' => escaped = true,
+            Some(q) if q == c => quote = None,
+            Some(_) => {}
+            None if head[at..].starts_with(mark) => return true,
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None => {}
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +135,19 @@ mod tests {
             .collect();
         assert_eq!(names, ["len", "lens", "Length", "le_n", "my_len"]);
         assert_eq!(select("", [item("b"), item("a")].to_vec(), 9)[0].label, "b");
+    }
+
+    #[test]
+    fn comments() {
+        for (head, mark, inside) in [
+            ("x = 1  # a", "#", true),
+            ("x = '# a", "#", false),
+            ("x = 'it\\'s # a' # b", "#", true),
+            ("let u = \"http://a", "//", false),
+            ("a / b", "//", false),
+        ] {
+            assert_eq!(in_comment(head, mark), inside, "{head}");
+        }
     }
 
     #[test]

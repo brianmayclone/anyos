@@ -1787,5 +1787,9 @@
   "Expression or debugger command": "Espressione o comando del debugger",
   "Debug with Extension": "Debug con estensione",
   "Debug with Extension...": "Debug con estensione...",
-  "No extension can debug the open file": "Nessuna estensione può eseguire il debug del file aperto"
+  "No extension can debug the open file": "Nessuna estensione può eseguire il debug del file aperto",
+  "VIEWS": "VISTE",
+  "Views of Extensions": "Viste delle estensioni",
+  "Nothing to show": "Niente da mostrare",
+  "More": "Altro"
 }

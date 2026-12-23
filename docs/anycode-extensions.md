@@ -25,6 +25,9 @@ once. Then search, install and remove there. Extensions come from
   With several profiles anyCode asks once; **Debug with Extension** in the
   command palette asks again. C, C++, Rust, drivers and the kernel keep the
   built-in debugger.
+- Lists and trees of extensions are in the side bar under **Views of
+  Extensions**, which appears with the first one. Choose the view at the top.
+  Its commands are next to the title, those of a row in its context menu.
 - Administrators can forbid new extensions with `config/allow_user_plugins` in
   the system settings of `apps/anycode`.
 
@@ -47,6 +50,7 @@ problems, suggestions and edits of extensions stand beside the built-in ones.
 | `languages.js`, `documents.js` | providers and open texts |
 | `colors.js` | colour themes and grammars |
 | `debug.js` | debuggers of extensions |
+| `views.js` | side views, their menus and conditions |
 | `settings.js` | settings and their defaults |
 | `catalog.js` | searches, installs and removes |
 
@@ -60,6 +64,9 @@ the debug view shows. In anyCode, `logic/debug_engine.rs` is what the window
 needs from a debugger; GDB and the extensions are its two implementations. Each
 start has a number, so that a late message never reaches the next session.
 
+`views.js` keeps the entries of a view and sends all visible rows whenever
+something changes. It reads only what is open, and nothing while nobody looks.
+
 Grammars run in `vscode-textmate` and `vscode-oniguruma` (MIT licence). They are
 loaded with the first extension that needs them, checked against a fixed
 SHA-256 and kept in `~/.anycode/engine`. Files over 20000 lines keep the simple
@@ -67,9 +74,9 @@ colouring.
 
 ## Missing
 
-Italic and bold text of themes, icon themes, semantic colours, side views,
+Italic and bold text of themes, icon themes, semantic colours,
 terminals, test controllers and web views. In debuggers: input for the program,
 function and data breakpoints, log points, and the choice at which errors to
-stop. An extension that only offers these installs but
+stop. In side views: tooltips, badges, drag and drop, pictures from SVG files. An extension that only offers these installs but
 shows nothing. Progress is recorded in
 [issue 2219](https://github.com/brianmayclone/anyos/issues/2219).

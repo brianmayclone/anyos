@@ -144,6 +144,9 @@ fn build_and_run(
     let extensions_panel = extensions_panel::ExtensionsPanel::new();
     sidebar_container.add(&extensions_panel.panel);
 
+    let views_panel = ui::views_panel::ViewsPanel::new();
+    sidebar_container.add(&views_panel.panel);
+
     let panel_ids = [
         sidebar.panel.id(),
         git_panel.panel.id(),
@@ -152,6 +155,7 @@ fn build_and_run(
         symbols_panel.panel.id(),
         ai_panel.panel.id(),
         extensions_panel.panel.id(),
+        views_panel.panel.id(),
     ];
 
     // Show only explorer
@@ -162,6 +166,7 @@ fn build_and_run(
     symbols_panel.panel.set_visible(false);
     ai_panel.panel.set_visible(false);
     extensions_panel.panel.set_visible(false);
+    views_panel.panel.set_visible(false);
 
     main_split.add(&sidebar_container);
 
@@ -297,6 +302,7 @@ fn build_and_run(
             symbols_panel,
             ai_panel,
             extensions_panel,
+            views_panel,
             output,
             problems_panel,
             inspector_panel,
@@ -460,8 +466,10 @@ fn build_and_run(
     win.on_resize(|_| {
         let s = app();
         s.fit_workspace();
-        if s.sidebar_view == 6 {
-            s.extensions_panel.fit();
+        match s.sidebar_view {
+            6 => s.extensions_panel.fit(),
+            7 => s.views_panel.fit(),
+            _ => {}
         }
     });
     win.on_close_request(|_| logic::commands::quit());
@@ -470,8 +478,10 @@ fn build_and_run(
         .on_split_changed(|e| {
             let s = app();
             s.config.sidebar_width = e.value.clamp(18, 40);
-            if s.sidebar_view == 6 {
-                s.extensions_panel.fit();
+            match s.sidebar_view {
+                6 => s.extensions_panel.fit(),
+                7 => s.views_panel.fit(),
+                _ => {}
             }
         });
     app().workbench_split.on_split_changed(|e| {
@@ -485,6 +495,7 @@ fn build_and_run(
     events::wire_run_panel();
     events::wire_symbols_panel();
     events::wire_extensions_panel();
+    app().views_panel.wire();
     events::wire_problems_panel();
     events::wire_git_panel();
     events::wire_ai_panel();

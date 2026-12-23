@@ -78,6 +78,7 @@ pub struct AppState {
     pub symbols_panel: symbols_panel::SymbolsPanel,
     pub ai_panel: ai_panel::AiPanel,
     pub extensions_panel: extensions_panel::ExtensionsPanel,
+    pub views_panel: crate::ui::views_panel::ViewsPanel,
     pub output: output_panel::OutputPanel,
     pub problems_panel: problems_panel::ProblemsPanel,
     pub inspector_panel: inspector_panel::InspectorPanel,
@@ -87,7 +88,7 @@ pub struct AppState {
     pub editor_groups_split: anyui::SplitView,
     pub side_file_mgr: file_manager::FileManager,
     pub split_visible: bool,
-    pub panel_ids: [u32; 7],
+    pub panel_ids: [u32; 8],
 
     pub restoring_session: bool,
     pub toolbar: crate::ui::toolbar::AppToolbar,

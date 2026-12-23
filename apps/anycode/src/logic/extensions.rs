@@ -36,6 +36,7 @@ const HOST: &[(&str, &str)] = &[
     ("protocol.js", include_str!("../../extension-host/protocol.js")),
     ("settings.js", include_str!("../../extension-host/settings.js")),
     ("types.js", include_str!("../../extension-host/types.js")),
+    ("views.js", include_str!("../../extension-host/views.js")),
 ];
 
 /// One extension of the catalogue or of the installed ones.
@@ -497,6 +498,8 @@ pub fn ended() {
     s.status.clear_items();
     notice::remove(TRUST);
     s.extensions.debuggers.clear();
+    s.views_panel.set_views(&Value::Null);
+    s.activity_bar.offer_views(false);
     debugging::host_ended();
 }
 
@@ -550,6 +553,20 @@ pub fn told(method: &str, params: &Value) {
             text(&params["text"]),
             text(&params["tooltip"]),
         ),
+        "anycode/views" => {
+            let any = s.views_panel.set_views(params);
+            s.activity_bar.offer_views(any);
+            if !any && s.sidebar_view == 7 {
+                commands::switch_sidebar_view(6);
+            }
+        }
+        "anycode/viewRows" => s.views_panel.set_rows(params),
+        "anycode/viewFocus" => {
+            s.views_panel.choose(text(&params["id"]));
+            if s.sidebar_view != 7 {
+                commands::switch_sidebar_view(7);
+            }
+        }
         "anycode/debugChoices" => {
             let list = params["choices"].as_array().map_or(&[][..], |a| &a[..]);
             s.extensions.debuggers = list

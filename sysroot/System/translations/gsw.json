@@ -1787,5 +1787,9 @@
   "Expression or debugger command": "Usdruck oder Befähl für de Debugger",
   "Debug with Extension": "Mit Erwiterig debugge",
   "Debug with Extension...": "Mit Erwiterig debugge...",
-  "No extension can debug the open file": "Kei Erwiterig cha di offeni Datei debugge"
+  "No extension can debug the open file": "Kei Erwiterig cha di offeni Datei debugge",
+  "VIEWS": "ANSICHTE",
+  "Views of Extensions": "Ansichte vo de Erwiterige",
+  "Nothing to show": "Nüt zum Aazeige",
+  "More": "Meh"
 }

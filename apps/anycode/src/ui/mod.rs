@@ -34,6 +34,7 @@ pub mod symbols_panel;
 pub mod toolbar;
 pub mod toolchain;
 pub mod unsaved_dialog;
+pub mod views_panel;
 pub mod welcome_tab;
 pub mod workloads_dialog;
 pub mod debug_target_dialog;

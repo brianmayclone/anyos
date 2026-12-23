@@ -298,6 +298,7 @@ pub fn wire_activity_bar() {
         .activity_bar
         .btn_extensions
         .on_click(|_| commands::switch_sidebar_view(6));
+    app().activity_bar.btn_views.on_click(|_| commands::switch_sidebar_view(7));
 }
 
 // ── Toolbar ────────────────────────────────────────────────────

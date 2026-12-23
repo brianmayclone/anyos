@@ -22,6 +22,7 @@ const { Settings, parse } = require('./settings.js');
 const { installed } = require('./catalog.js');
 const { Colors } = require('./colors.js');
 const { Debug } = require('./debug.js');
+const { Views } = require('./views.js');
 
 const { Providers, readable, range, location, textEdit, workspaceEdit } = languages;
 
@@ -52,6 +53,7 @@ class Host {
     this.providers = new Providers(this);
     this.colors = new Colors(this);
     this.debug = new Debug(this);
+    this.views = new Views(this);
     this.settings = new Settings(path.join(home, 'settings.json'), null);
     this.extensions = [];
     this.serve();
@@ -94,6 +96,7 @@ class Host {
     this.tellCommands();
     this.colors.start();
     this.debug.tellChoices();
+    this.views.changed();
   }
 
   add(id, folder, raw) {
@@ -127,6 +130,7 @@ class Host {
     for (const language of contributes.languages ?? []) this.languages.add(language);
     for (const { language, path: file } of contributes.snippets ?? []) this.snippets(folder, language, file);
     extension.wakes = wakes(manifest);
+    this.views.add(extension);
   }
 
   snippets(folder, language, file) {
@@ -339,8 +343,14 @@ class Host {
     return this.settings.section(section, scope?.languageId ?? document?.languageId, (names) => this.settingsChanged(names));
   }
 
+  /** A path as seen from the project. */
+  relative(file) {
+    return this.root && file.startsWith(this.root + '/') ? file.slice(this.root.length + 1) : file === this.root ? '' : file;
+  }
+
   settingsChanged(names) {
     if (!names.length) return;
+    this.views.changed();
     if (names.some((n) => n.startsWith('workbench'))) this.colors.choose();
     this.events.settings.fire({
       affectsConfiguration: (section) =>
@@ -745,7 +755,7 @@ const provide = (kind, call) => async (host, uri, position) => {
   return all.flat();
 };
 const BUILT_IN = {
-  setContext: () => undefined,
+  setContext: (host, name, value) => host.views.set(name, value),
   'vscode.open': (host, uri, options) => {
     const target = typeof uri === 'string' ? t.Uri.parse(uri) : uri;
     if (target.scheme === 'file') return host.show(target, typeof options === 'object' ? options : undefined);

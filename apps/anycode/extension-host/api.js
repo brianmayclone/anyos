@@ -269,6 +269,11 @@ function create(host, extension) {
       const settings = typeof options === 'object' ? options : { name: options, shellPath: shell, shellArgs: args };
       return terminal(host, extension, settings);
     },
+    registerTreeDataProvider(name, provider) {
+      const view = host.views.register(extension, name, provider);
+      return new t.Disposable(() => view.detach());
+    },
+    createTreeView: (name, options) => host.views.register(extension, name, options.treeDataProvider).api(),
     registerWebviewViewProvider: () => new t.Disposable(),
     createWebviewPanel() {
       message(2)(`${extension.name} wants to show a page of its own. anyCode cannot do that yet.`);

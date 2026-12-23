@@ -4080,6 +4080,7 @@ fn severity_to_editor(severity: diagnostics::Severity) -> u32 {
 
 pub fn switch_sidebar_view(index: u32) {
     let s = app();
+    let before = s.sidebar_view;
     s.sidebar_view = index;
     if index == 1 {
         crate::trigger_git_refresh();
@@ -4090,5 +4091,8 @@ pub fn switch_sidebar_view(index: u32) {
     s.activity_bar.set_active(index);
     if index == 6 {
         super::extensions::show();
+    }
+    if (before == 7) != (index == 7) {
+        s.views_panel.look(index == 7);
     }
 }

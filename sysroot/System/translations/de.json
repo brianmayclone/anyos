@@ -3798,5 +3798,8 @@
   "Expression or debugger command": "Ausdruck oder Befehl für den Debugger",
   "Debug with Extension": "Mit Erweiterung debuggen",
   "Debug with Extension...": "Mit Erweiterung debuggen...",
-  "No extension can debug the open file": "Keine Erweiterung kann die offene Datei debuggen"
+  "No extension can debug the open file": "Keine Erweiterung kann die offene Datei debuggen",
+  "VIEWS": "ANSICHTEN",
+  "Views of Extensions": "Ansichten der Erweiterungen",
+  "Nothing to show": "Nichts anzuzeigen"
 }
