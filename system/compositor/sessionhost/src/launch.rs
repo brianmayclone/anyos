@@ -3,6 +3,8 @@ use anyos_std::ipc;
 use anyos_std::permissions;
 use anyos_std::process;
 
+use crate::program_start::{self, Published};
+
 const PERM_DIALOG_PATH: &str = "/System/permdialog";
 
 /// A start that waits for the user's answer in the permission dialog.
@@ -15,7 +17,7 @@ pub struct Asking {
 
 impl Asking {
     /// Start the program if the dialog ended with "Allow".
-    pub fn finish(self, exit_code: u32) -> u32 {
+    pub fn finish(self, exit_code: u32, announced: &mut Vec<Published>) -> u32 {
         anyos_std::println!("[sessionhost/launch] permdialog exit={}", exit_code);
         if exit_code != 0 {
             return u32::MAX; // User denied
@@ -23,7 +25,22 @@ impl Asking {
         // Retry — permissions should now be stored
         let tid = process::spawn_piped(&self.path, &self.args, 0);
         anyos_std::println!("[sessionhost/launch] retry spawn returned {}", tid);
+        announce(announced, tid, &self.path, &self.args);
         tid
+    }
+}
+
+/// The Dock shows the program from now on. It reads the message at once, but
+/// a few are kept in case it is busy.
+fn announce(announced: &mut Vec<Published>, tid: u32, path: &str, args: &str) {
+    if tid == permissions::PERM_NEEDED {
+        return;
+    }
+    if let Some(message) = program_start::publish(tid, path, args) {
+        if announced.len() == 16 {
+            announced.remove(0);
+        }
+        announced.push(message);
     }
 }
 
@@ -32,7 +49,9 @@ impl Asking {
 /// The SHM contains: "path\x1Fargs" (args optional).
 /// Returns the spawned TID, or u32::MAX on failure. If the user has to be
 /// asked first, the start is added to `asking` and there is no result yet.
-pub fn launch_app(shm_id: u32, requester: u32, asking: &mut Vec<Asking>) -> Option<u32> {
+pub fn launch_app(
+    shm_id: u32, requester: u32, asking: &mut Vec<Asking>, announced: &mut Vec<Published>,
+) -> Option<u32> {
     anyos_std::println!("[sessionhost/launch] start shm_id={}", shm_id);
     if shm_id == 0 {
         anyos_std::println!("[sessionhost/launch] invalid shm_id=0");
@@ -129,5 +148,6 @@ pub fn launch_app(shm_id: u32, requester: u32, asking: &mut Vec<Asking>) -> Opti
     }
 
     anyos_std::println!("[sessionhost/launch] done tid={}", tid);
+    announce(announced, tid, path, args);
     Some(tid)
 }

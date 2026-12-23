@@ -4,6 +4,8 @@
 
 anyos_std::entry!(main);
 
+#[path = "../../../system/compositor/shared/src/program_start.rs"]
+mod program_start;
 mod android;
 mod android_art;
 mod apkg;
@@ -83,7 +85,8 @@ struct AppState {
     android_checked: bool,
     android_cached: bool,
     hide_unsupported: bool,
-    opening: Vec<u32>,
+    /// Android apps that run, with the message for the Dock.
+    opening: Vec<(u32, Option<program_start::Published>)>,
     install: Option<process::Thread>,
     installing: String,
     active: Option<PackageKey>,
@@ -346,7 +349,8 @@ fn action(index: usize) {
                     None,
                 );
             } else {
-                state.opening.push(pid);
+                let message = program_start::publish(pid, "/System/bin/axe", &format!("axe open {}", app.id));
+                state.opening.push((pid, message));
             }
             return;
         }
@@ -588,7 +592,7 @@ fn poll() {
     let mut launch_failed = false;
     state
         .opening
-        .retain(|pid| match process::try_waitpid(*pid) {
+        .retain(|(pid, _)| match process::try_waitpid(*pid) {
             process::STILL_RUNNING => true,
             code => {
                 launch_failed |= code != 0;
@@ -834,7 +838,7 @@ fn main() {
                 None,
             );
         } else {
-            for pid in app().opening.drain(..) {
+            for (pid, _) in app().opening.drain(..) {
                 process::detach(pid);
             }
             app().fetch.clear();

@@ -9,6 +9,8 @@ anyos_std::entry!(main);
 
 mod crash;
 mod launch;
+#[path = "../../shared/src/program_start.rs"]
+mod program_start;
 
 /// IPC channel name — Dock/Finder send launch requests here.
 const CHANNEL_NAME: &str = "sessionhost";
@@ -45,6 +47,9 @@ fn main() {
     // Other programs must start while a permission dialog is open.
     let mut asking: Vec<launch::Asking> = Vec::new();
 
+    // What the Dock is told about the latest starts.
+    let mut announced: Vec<program_start::Published> = Vec::new();
+
     loop {
         let mut evt = [0u32; 5];
 
@@ -65,7 +70,7 @@ fn main() {
                     requester_sub,
                     shm_id
                 );
-                if let Some(tid) = launch::launch_app(shm_id, requester_sub, &mut asking) {
+                if let Some(tid) = launch::launch_app(shm_id, requester_sub, &mut asking, &mut announced) {
                     reply(chan, requester_sub, tid);
                 }
             }
@@ -82,7 +87,7 @@ fn main() {
                 process::detach(exited_tid);
                 let exit_code = evt[2];
                 if let Some(i) = asking.iter().position(|a| a.dialog == exited_tid) {
-                    answer(chan, asking.remove(i), exit_code);
+                    answer(chan, asking.remove(i), exit_code, &mut announced);
                 }
                 let abi = evt[3];
                 if exit_code > 128 && exit_code < 256 && abi == ABI_ANYOS {
@@ -99,16 +104,16 @@ fn main() {
                 code => Some((i, code)),
             }
         }) {
-            answer(chan, asking.remove(i), code);
+            answer(chan, asking.remove(i), code, &mut announced);
         }
 
         process::sleep(50);
     }
 }
 
-fn answer(chan: u32, asking: launch::Asking, exit_code: u32) {
+fn answer(chan: u32, asking: launch::Asking, exit_code: u32, announced: &mut Vec<program_start::Published>) {
     let requester = asking.requester;
-    reply(chan, requester, asking.finish(exit_code));
+    reply(chan, requester, asking.finish(exit_code, announced));
 }
 
 /// Send the result back to the requester.

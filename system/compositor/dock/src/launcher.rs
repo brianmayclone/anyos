@@ -436,7 +436,7 @@ fn listen(win: &anyui::Window, canvas: &anyui::Canvas, field: &anyui::TextField)
 fn start(a: &mut DockApp, path: String) {
     if let Some(item) = a.items.iter().find(|i| i.bin_path == path && i.tid != 0) {
         crate::fan::focus(a, item.tid);
-    } else {
+    } else if !a.items.iter().any(|i| i.bin_path == path && i.start.is_some()) {
         crate::launch_path(path);
     }
 }

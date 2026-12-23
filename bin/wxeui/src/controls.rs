@@ -212,7 +212,7 @@ impl Controls {
             labels_changed: false,
             pointer: Default::default(),
             progress: anyos_std::dock::Progress::Hidden,
-            icon: crate::artwork::fallback(),
+            icon: None,
         }
     }
 
@@ -535,12 +535,12 @@ impl Controls {
         }
         if op == WINDOW_ICON && target == self.parent {
             let bytes = cmd.read_bytes(&mut self.buf)?;
-            let next = if a == 0 && b == 0 && bytes.is_empty() {
-                crate::artwork::fallback()?
+            // Without an icon of its own the Dock shows that of the program.
+            self.icon = if a == 0 && b == 0 && bytes.is_empty() {
+                None
             } else {
-                crate::dock_icon::publish(a, b, bytes)?
+                Some(crate::dock_icon::publish(a, b, bytes)?)
             };
-            self.icon = Some(next);
             return Some(1);
         }
         if op == GET_FOCUS && target == self.parent {

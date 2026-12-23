@@ -3,7 +3,6 @@
 #![no_std]
 #![no_main]
 
-mod artwork;
 mod draw_text;
 #[path = "../../../system/compositor/shared/src/dock_icon.rs"]
 mod dock_icon;
@@ -49,7 +48,6 @@ fn main() {
         return;
     };
     if anyui::init() {
-        let _icon = artwork::fallback();
         if show_dialog(flags, caption, text, None) {
             anyui::run();
         }

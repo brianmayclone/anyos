@@ -18,6 +18,8 @@ mod config;
 mod dock_icon;
 #[path = "../../shared/src/window_previews.rs"]
 mod window_previews;
+#[path = "../../shared/src/program_start.rs"]
+mod program_start;
 mod events;
 mod fan;
 mod fan_layout;
@@ -27,6 +29,7 @@ mod identity;
 mod launcher;
 mod launcher_layout;
 mod motion;
+mod pe;
 mod programs;
 mod progress;
 mod raster;
@@ -34,6 +37,8 @@ mod raster;
 mod sampling;
 mod render;
 mod settings;
+mod starting;
+mod starts;
 mod theme;
 mod tracking;
 mod types;
@@ -124,7 +129,8 @@ struct DockApp {
     trigger_canvas: anyui::Canvas,
     items: Vec<DockItem>,
     hovered_idx: Option<usize>,
-    bounce_items: Vec<(usize, u32)>,
+    /// Programs that were started and still run.
+    looks: Vec<starting::Look>,
     /// Starts that may still wait for the permission dialog.
     launching: Vec<(String, process::PendingLaunch)>,
     screen_width: u32,
@@ -263,6 +269,7 @@ fn desired_slide_target() -> i32 {
         || a.launcher.is_some()
         || a.auto_hide_hot
         || a.trigger_hot
+        || starts::wants_attention(a)
         || hold_open
     {
         1000
@@ -333,8 +340,8 @@ fn resolve_app_path_for_process_name(name: &str) -> String {
         .unwrap_or_else(|| alloc::format!("/System/bin/{}", name))
 }
 
-fn window_owner(tid: u32) -> Option<(String, Option<identity::LinuxLaunch>)> {
-    events::window_owner(tid).or_else(|| {
+fn window_owner(tid: u32, records: &[u8]) -> Option<(String, Option<identity::LinuxLaunch>)> {
+    identity::owner(records, tid).or_else(|| {
         app().tid_names.get(&tid).map(|name| (name.clone(), None))
     })
 }
@@ -411,7 +418,7 @@ fn needs_fast_timer() -> bool {
     let a = app();
     a.drag_active
         || a.drag_mouse_down
-        || !a.bounce_items.is_empty()
+        || a.items.iter().any(|i| i.bounce.is_some())
         || !a.launching.is_empty()
         || a.fan_request.is_some()
         || a.fan.as_ref().is_some_and(fan::Fan::busy)
@@ -535,7 +542,7 @@ fn main() {
             trigger_canvas,
             items,
             hovered_idx: None,
-            bounce_items: Vec::new(),
+            looks: Vec::new(),
             launching: Vec::new(),
             screen_width,
             screen_height,
@@ -605,7 +612,6 @@ fn main() {
             window: &a.win,
             last_glass: &a.last_glass,
             hover_idx: a.hovered_idx,
-            bounce_items: &a.bounce_items,
             progress: &a.progress,
             now: anyos_std::sys::uptime(),
             drag: None,
@@ -778,8 +784,7 @@ fn tick() {
 
     // Magnification: check if mouse is in dock zone
     let animations = anyui::theme::animations_enabled();
-    if !animations && (!a.bounce_items.is_empty() || a.mag_progress != 0) {
-        a.bounce_items.clear();
+    if !animations && a.mag_progress != 0 {
         a.mag_progress = 0;
         a.mag_target = 0;
         a.needs_redraw = true;
@@ -893,16 +898,12 @@ fn tick() {
         if elapsed >= poll_interval {
             a.last_window_poll = now;
             anyui::request_window_list();
+            starts::review(a);
         }
     }
 
-    // Clean up finished bounces (>2 seconds)
     let a = app();
-    a.bounce_items.retain(|(_, start)| {
-        let elapsed_ms = now.wrapping_sub(*start) * 1000 / hz;
-        elapsed_ms < 2000
-    });
-    if !a.bounce_items.is_empty() || busy_visible(a) {
+    if starts::animate(a) || busy_visible(a) {
         a.needs_redraw = true;
     }
 
@@ -922,7 +923,6 @@ fn tick() {
             window: &a.win,
             last_glass: &a.last_glass,
             hover_idx: a.hovered_idx.filter(|_| a.fan.is_none() && a.launcher.is_none()),
-            bounce_items: &a.bounce_items,
             progress: &a.progress,
             now,
             drag,
@@ -954,7 +954,7 @@ fn update_context_menu() {
             if let Some(item) = a.items.get(idx) {
                 a.ctx_menu_idx = Some(idx);
                 if is_finder(item) {
-                    if item.running {
+                    if item.active() {
                         MENU_UNPINNABLE_RUNNING
                     } else {
                         MENU_FINDER_STOPPED
@@ -962,7 +962,7 @@ fn update_context_menu() {
                 } else if is_launcher(item) {
                     MENU_PINNED_STOPPED
                 } else if item.pinned {
-                    if item.running {
+                    if item.active() {
                         MENU_PINNED_RUNNING
                     } else {
                         MENU_PINNED_STOPPED
@@ -1091,10 +1091,13 @@ fn activate_dock_item(idx: usize) {
         item.tid = 0;
     }
 
-    launch(idx);
+    if a.items[idx].start.is_none() {
+        launch(idx);
+    }
 }
 
-/// Request the start; `poll_launches` picks up the answer.
+/// Request the start. The session host reports it to `starts` when the
+/// program runs, `poll_launches` only waits for the answer.
 fn launch(idx: usize) {
     if let Some(item) = app().items.get(idx) {
         launch_path(item.bin_path.clone());
@@ -1113,29 +1116,7 @@ fn launch_path(path: String) {
 }
 
 fn poll_launches(a: &mut DockApp) {
-    let mut i = 0;
-    while i < a.launching.len() {
-        let Some(tid) = a.launching[i].1.poll() else {
-            i += 1;
-            continue;
-        };
-        let (path, _) = a.launching.remove(i);
-        if tid == 0 || tid == u32::MAX {
-            continue;
-        }
-        // The items may have moved in the meantime.
-        if let Some(idx) = a.items.iter().position(|it| it.bin_path == path) {
-            // Its window may be here already, with another owner for Linux programs.
-            if a.items[idx].tid == 0 {
-                a.items[idx].tid = tid;
-                a.items[idx].running = true;
-            }
-            if anyui::theme::animations_enabled() {
-                a.bounce_items.push((idx, anyos_std::sys::uptime()));
-            }
-            a.needs_redraw = true;
-        }
-    }
+    a.launching.retain(|(_, pending)| pending.poll().is_none());
 }
 
 /// Handle context menu item click.
@@ -1217,7 +1198,7 @@ fn action_hide(idx: usize) {
 fn action_quit(idx: usize) {
     let a = app();
     if let Some(item) = a.items.get(idx) {
-        for tid in item.owners() {
+        for tid in item.owners().chain(item.start.map(|s| s.tid)) {
             process::kill(tid);
         }
     }
@@ -1293,13 +1274,19 @@ fn track_window(app_tid: u32, animate: bool) {
     if app_tid == 0 || app().items.iter().any(|it| it.owners().any(|t| t == app_tid)) {
         return;
     }
-    let Some((mut name, launch)) = window_owner(app_tid) else {
+    let records = events::processes().unwrap_or_default();
+    let Some((mut name, launch)) = window_owner(app_tid, &records) else {
         return;
     };
     if should_hide_from_dock(&name) {
         return;
     }
     let a = app();
+    if starts::adopt(a, app_tid, &records) {
+        apply_live_icon(a, app_tid);
+        regroup(a);
+        return;
+    }
     let target = if let Some(launch) = launch {
         // A Dock launch initially tracks the launcher. Transfer focus and
         // lifecycle to the compositor's actual window owner.
@@ -1349,7 +1336,11 @@ fn track_window(app_tid: u32, animate: bool) {
     if bin_path == "/System/bin/wxeui" {
         name = String::from("WXE");
     }
-    let icon_path = anyos_std::icons::app_icon_path(&bin_path);
+    let icon_path = if bin_path == "/System/bin/wxeui" {
+        String::from("/System/media/icons/program.ico")
+    } else {
+        anyos_std::icons::app_icon_path(&bin_path)
+    };
     let icon = load_ico_icon(&icon_path, icon_size);
     let icon_hires = if magnification {
         load_ico_icon(&icon_path, mag_size)
@@ -1366,11 +1357,11 @@ fn track_window(app_tid: u32, animate: bool) {
         tid: app_tid,
         others: Vec::new(),
         pinned: false,
+        ..DockItem::default()
     });
     apply_live_icon(a, app_tid);
-    if animate && anyui::theme::animations_enabled() {
-        let idx = a.items.len() - 1;
-        a.bounce_items.push((idx, anyos_std::sys::uptime()));
+    if let Some(item) = a.items.last_mut().filter(|_| animate) {
+        starts::greet(item);
     }
     regroup(a);
     a.needs_redraw = true;
@@ -1391,6 +1382,7 @@ fn regroup(a: &mut DockApp) {
                 tid,
                 others: Vec::new(),
                 pinned: false,
+                ..DockItem::default()
             };
             a.items.push(single);
             apply_live_icon(a, tid);
@@ -1423,11 +1415,6 @@ fn remove_item(a: &mut DockApp, index: usize) {
     let adjust = |i| tracking::after_removal(i, index);
     a.hovered_idx = a.hovered_idx.and_then(adjust);
     a.ctx_menu_idx = a.ctx_menu_idx.and_then(adjust);
-    a.bounce_items.retain_mut(|(i, _)| {
-        let Some(next) = adjust(*i) else { return false; };
-        *i = next;
-        true
-    });
     if a.kb_focus {
         if let Some(next) = adjust(a.kb_selected) {
             a.kb_selected = next;
@@ -1453,7 +1440,7 @@ fn retire_owner(a: &mut DockApp, tid: u32) {
     for index in (0..a.items.len()).rev() {
         if a.items[index].release(tid) {
             found = true;
-            if !a.items[index].running && !a.items[index].pinned {
+            if !a.items[index].active() && !a.items[index].pinned {
                 remove_item(a, index);
             }
         }
@@ -1481,6 +1468,9 @@ fn apply_live_icon(a: &mut DockApp, tid: u32) {
     };
     // A package-provided icon is stable across dialogs and splash windows.
     if anyos_std::icons::app_icon_path(&item.bin_path) != anyos_std::icons::DEFAULT_APP_ICON {
+        return;
+    }
+    if event[3].max(event[4]) <= item.own_edge {
         return;
     }
     let Some(pixels) = dock_icon::receive(event) else {
@@ -1528,6 +1518,7 @@ fn poll_dock_channel() {
             anyos_std::dock::SET_PROGRESS => {
                 a.needs_redraw |= a.progress.update(buf[1], buf[2], buf[3], buf[4]);
             }
+            program_start::STARTED => starts::announced(a, buf),
             dock_icon::SET_ICON if buf[1] != 0 => {
                 let tid = buf[1];
                 a.live_icons.retain(|e| e[1] != tid);
@@ -1579,6 +1570,7 @@ fn reload_dock_items() {
             tid: 0,
             others: Vec::new(),
             pinned: true,
+            ..DockItem::default()
         });
         a.needs_redraw = true;
     }
@@ -1603,7 +1595,6 @@ fn reload_settings() {
     launcher::dismiss(a);
     if place_launcher(&mut a.items, a.settings.launcher) {
         // Every other place has moved.
-        a.bounce_items.clear();
         (a.hovered_idx, a.ctx_menu_idx) = (None, None);
         (a.kb_focus, a.drag_mouse_down, a.drag_active) = (false, false, false);
         if let Some(item) = a.items.first_mut().filter(|i| is_launcher(i)) {
@@ -1647,7 +1638,6 @@ fn reload_settings() {
         a.win.resize(ww, wh);
         a.canvas.set_size(ww, wh);
         a.fb = Framebuffer::new(&a.canvas, ww, wh);
-        a.bounce_items.clear();
     }
 
     apply_window_position(a.slide_progress);
@@ -1694,7 +1684,6 @@ fn refresh_display_geometry() {
     a.win.move_to(x, y);
     a.win_x = x;
     a.win_y = y;
-    a.bounce_items.clear();
     a.hovered_idx = None;
     a.needs_redraw = true;
     announce_work_area(&a.settings);
@@ -1729,6 +1718,7 @@ fn process_system_events() {
                 let exited_tid = sys_buf[1];
                 handle_window_closed(exited_tid);
                 let a = app();
+                starts::ended(a, exited_tid);
                 a.tid_names.remove(&exited_tid);
                 a.live_icons.retain(|e| e[1] != exited_tid);
             }

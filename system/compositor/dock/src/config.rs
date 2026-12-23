@@ -67,6 +67,7 @@ fn parse_config(text: &str) -> Vec<DockItem> {
             tid: 0,
             others: Vec::new(),
             pinned: true,
+            ..DockItem::default()
         });
     }
     items
@@ -117,6 +118,7 @@ fn ensure_installer_on_live_cd(items: &mut Vec<DockItem>) {
         tid: 0,
         others: Vec::new(),
         pinned: true,
+        ..DockItem::default()
     });
 }
 
@@ -185,6 +187,7 @@ pub fn ensure_finder(items: &mut Vec<DockItem>) {
             tid: 0,
             others: Vec::new(),
             pinned: true,
+            ..DockItem::default()
         });
     }
 }
@@ -214,6 +217,7 @@ pub fn place_launcher(items: &mut Vec<DockItem>, show: bool) -> bool {
             tid: 0,
             others: Vec::new(),
             pinned: false,
+            ..DockItem::default()
         }));
     }
     true
@@ -230,7 +234,8 @@ pub fn is_finder(item: &DockItem) -> bool {
 }
 
 /// Decode an icon from raw file data at the given target pixel size.
-fn decode_icon_at_size(data: &[u8], target_size: u32) -> Option<Icon> {
+/// Works in every thread.
+pub fn icon_at(data: &[u8], target_size: u32) -> Option<Icon> {
     let info = match libimage_client::probe_ico_size(data, target_size) {
         Some(i) => i,
         None => match libimage_client::probe(data) {
@@ -275,6 +280,11 @@ pub fn scale_icon(pixels: &[u32], src_w: u32, src_h: u32, target: u32) -> Option
     Some(Icon { width, height, pixels: dst })
 }
 
+/// Decode the content of an ICO file at a logical size.
+pub fn icon_from(data: &[u8], size: u32) -> Option<Icon> {
+    icon_at(data, libanyui_client::dpi::scale_size(size, libanyui_client::theme::get_scale_factor()))
+}
+
 /// Load and decode an ICO icon at the given target size.
 pub fn load_ico_icon(path: &str, target_size: u32) -> Option<Icon> {
     let scale = libanyui_client::theme::get_scale_factor();
@@ -283,14 +293,17 @@ pub fn load_ico_icon(path: &str, target_size: u32) -> Option<Icon> {
 
 /// The same for a size in device pixels. Works in every thread.
 pub fn load_icon_at(path: &str, size: u32) -> Option<Icon> {
-    decode_icon_at_size(&fs::read_to_vec(path).ok()?, size)
+    icon_at(&fs::read_to_vec(path).ok()?, size)
 }
 
 /// Load icons for all dock items at base icon_size.
 pub fn load_icons(items: &mut [DockItem], icon_size: u32) {
     for item in items.iter_mut() {
         let icon_path = icons::app_icon_path(&item.bin_path);
-        item.icon = load_ico_icon(&icon_path, icon_size);
+        // Icons from a Windows program exist only in memory.
+        if item.icon.is_none() || icon_path != icons::DEFAULT_APP_ICON {
+            item.icon = load_ico_icon(&icon_path, icon_size);
+        }
     }
 }
 
@@ -298,6 +311,9 @@ pub fn load_icons(items: &mut [DockItem], icon_size: u32) {
 pub fn load_icons_hires(items: &mut [DockItem], mag_size: u32) {
     for item in items.iter_mut() {
         let icon_path = icons::app_icon_path(&item.bin_path);
-        item.icon_hires = load_ico_icon(&icon_path, mag_size);
+        // Icons from a Windows program exist only in memory.
+        if item.icon_hires.is_none() || icon_path != icons::DEFAULT_APP_ICON {
+            item.icon_hires = load_ico_icon(&icon_path, mag_size);
+        }
     }
 }

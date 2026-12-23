@@ -40,8 +40,8 @@ pub fn unpack_event_name(w2: u32, w3: u32, w4: u32) -> String {
 
 /// A browser can create hundreds of threads before mapping a window.
 /// sysinfo returns the total record count even when the buffer was too small.
-pub fn window_owner(tid: u32) -> Option<(String, Option<crate::identity::LinuxLaunch>)> {
-    use crate::identity::{owner, RECORD_SIZE};
+pub fn processes() -> Option<alloc::vec::Vec<u8>> {
+    use crate::identity::RECORD_SIZE;
     let mut records = alloc::vec![0; RECORD_SIZE * 64];
     for _ in 0..3 {
         let count = anyos_std::sys::sysinfo(1, &mut records);
@@ -50,7 +50,8 @@ pub fn window_owner(tid: u32) -> Option<(String, Option<crate::identity::LinuxLa
         }
         let bytes = (count as usize).min(4096) * RECORD_SIZE;
         if bytes <= records.len() {
-            return owner(&records[..bytes], tid);
+            records.truncate(bytes);
+            return Some(records);
         }
         records.resize((bytes + 64 * RECORD_SIZE).min(4096 * RECORD_SIZE), 0);
     }

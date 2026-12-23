@@ -82,6 +82,7 @@ mod tests {
             tid,
             others: Vec::new(),
             pinned: true,
+            ..DockItem::default()
         }
     }
 

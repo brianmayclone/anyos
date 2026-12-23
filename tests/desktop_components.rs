@@ -21,6 +21,12 @@ mod artwork;
 mod identity;
 #[path = "../system/compositor/dock/src/types.rs"]
 mod types;
+#[path = "../system/compositor/dock/src/starting.rs"]
+mod starting;
+#[path = "../system/compositor/dock/src/pe.rs"]
+mod pe;
+#[path = "../system/compositor/shared/src/program_start.rs"]
+mod program_start;
 #[path = "../system/compositor/dock/src/tracking.rs"]
 mod tracking;
 #[path = "../system/compositor/dock/src/grouping.rs"]
@@ -54,8 +60,24 @@ pub mod ipc {
     }
     pub fn shm_unmap(_: u32) -> u32 { 0 }
     pub fn shm_destroy(_: u32) -> u32 { 0 }
+    pub fn evt_chan_create(_: &str) -> u32 { 1 }
     pub fn evt_chan_emit(_: u32, event: &[u32; 5]) { SENT.lock().unwrap().push(*event) }
 }
+#[test]
+fn the_dock_learns_what_was_started() {
+    let lease = program_start::publish(42, "/System/bin/wxe", "\"/System/bin/wxe\" /ä b.exe").unwrap();
+    let mut sent = ipc::SENT.lock().unwrap();
+    let at = sent.iter().position(|e| e[0] == program_start::STARTED).unwrap();
+    let event = sent.remove(at);
+    drop(sent);
+    let got = program_start::receive(event).unwrap();
+    assert_eq!(got, (42, "/System/bin/wxe".into(), "\"/System/bin/wxe\" /ä b.exe".into()));
+    assert!(program_start::receive([event[0], 78, event[2], event[3], 42]).is_none());
+    assert!(program_start::receive([event[0], event[1], event[2], u32::MAX, 42]).is_none());
+    assert!(program_start::publish(u32::MAX, "/a", "").is_none());
+    drop(lease);
+}
+
 pub mod process {
     pub fn getpid() -> u32 { 77 }
 }
@@ -65,7 +87,12 @@ fn the_dock_receives_titles_and_pictures_in_the_order_it_asked() {
     use window_previews::{answer, Request};
     let request = Request::send(1, &[8, 5, 6], 40, 20).unwrap();
     assert!(request.poll().is_none());
-    let sent = ipc::SENT.lock().unwrap().pop().unwrap();
+    // Tests run side by side and share this list.
+    let sent = {
+        let mut all = ipc::SENT.lock().unwrap();
+        let at = all.iter().position(|e| e[0] != program_start::STARTED).unwrap();
+        all.remove(at)
+    };
     let pixels = vec![0xff102030; 400 * 100];
     // A region of another size or owner stays untouched.
     answer([sent[0], 78, sent[2], sent[3], sent[4]], 5, |_| panic!());

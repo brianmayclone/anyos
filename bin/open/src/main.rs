@@ -74,12 +74,9 @@ fn main() {
     match db.app_for_ext(ext) {
         Some(app_path) => {
             let args = alloc::format!("\"{}\" {}", app_path, path);
-            // App bundles are launched by sessionhost, including MIME associations.
-            let tid = if app_path.ends_with(".app") {
-                process::launch_app(app_path, &args)
-            } else {
-                process::spawn(app_path, &args)
-            };
+            // The session host shows the start in the Dock, also for Windows,
+            // Android and macOS programs.
+            let tid = process::launch_app(app_path, &args);
             if tid == u32::MAX {
                 anyos_std::println!("open: failed to launch {} for {}", app_path, path);
             }

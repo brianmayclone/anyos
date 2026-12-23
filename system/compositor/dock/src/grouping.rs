@@ -33,9 +33,11 @@ impl DockItem {
 }
 
 /// All Windows programs share the path of their host, and so do Linux
-/// programs without a bundle. Only the latter carry their own name.
+/// programs without a bundle. Only the latter carry their own name. A slot
+/// that waits for its first window keeps its place until then.
 fn same_program(a: &DockItem, b: &DockItem) -> bool {
     a.bin_path == b.bin_path
+        && a.start.is_none() && b.start.is_none()
         && a.bin_path != "/System/bin/wxeui"
         && (a.bin_path != "/System/bin/lxegui" || a.name == b.name)
 }
@@ -71,7 +73,7 @@ mod tests {
     fn item(name: &str, path: &str, tid: u32, pinned: bool) -> DockItem {
         DockItem {
             name: name.into(), bin_path: path.into(), icon: None, icon_hires: None,
-            running: tid != 0, tid, others: Vec::new(), pinned,
+            running: tid != 0, tid, others: Vec::new(), pinned, ..DockItem::default()
         }
     }
 

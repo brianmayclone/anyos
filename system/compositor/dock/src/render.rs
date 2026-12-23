@@ -20,7 +20,6 @@ pub struct RenderState<'a> {
     pub window: &'a libanyui_client::Window,
     pub last_glass: &'a core::cell::Cell<(i32, i32, u32, u32, u32)>,
     pub hover_idx: Option<usize>,
-    pub bounce_items: &'a [(usize, u32)],
     pub progress: &'a crate::progress::Tasks,
     pub now: u32,
     pub drag: Option<DragInfo>,
@@ -53,27 +52,6 @@ fn draw_progress(fb: &mut Framebuffer, rs: &RenderState, item: &DockItem, x: i32
     if fill > 0 {
         fb.fill_rounded_rect(x + 1 + offset as i32, y + 1, fill, height - 2, (height / 2 - 1) as i32, color);
     }
-}
-
-/// Compute bounce Y-offset for an icon being launched.
-///
-/// 3 bounces over 2000ms with decreasing amplitude (16, 10, 5 pixels).
-fn bounce_offset(elapsed_ms: u32) -> i32 {
-    if elapsed_ms >= 2000 {
-        return 0;
-    }
-    let bounce_dur = 667u32;
-    let bounce_idx = (elapsed_ms / bounce_dur).min(2);
-    let t_in_bounce = elapsed_ms - bounce_idx * bounce_dur;
-    let peak: i32 = match bounce_idx {
-        0 => 16,
-        1 => 10,
-        _ => 5,
-    };
-    let t = t_in_bounce as i64;
-    let d = bounce_dur as i64;
-    let sine_approx = (4 * t * (d - t) * 1000 / (d * d)) as i32;
-    peak * sine_approx / 1000
 }
 
 /// Compute magnified sizes for all icons using a bell-curve distance falloff.
@@ -277,7 +255,6 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
     glass(rs, dock_x, dock_y, total_w, pill_h, border_radius);
     fb.panel(dock_x, dock_y, total_w, pill_h, border_radius, &dock_panel());
 
-    let hz = anyos_std::sys::tick_hz().max(1);
 
     // Baseline: bottom of icons aligned to pill bottom - 8px
     let icon_baseline_y = dock_y + pill_h as i32 - 8;
@@ -314,7 +291,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
             }
 
             let base_icon_y = icon_baseline_y - icon_size as i32;
-            let bounce_y = get_bounce_offset(i, rs.bounce_items, rs.now, hz);
+            let bounce_y = item.lift();
             let icon_y = base_icon_y - bounce_y;
 
             if let Some(ref icon) = item.icon {
@@ -324,7 +301,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
             }
 
             draw_progress(fb, rs, item, ix, icon_y, icon_size);
-            if item.running {
+            if item.active() {
                 let dot_x = ix + icon_size as i32 / 2;
                 let dot_y = icon_baseline_y + 4;
                 draw_running(fb, item, dot_x, dot_y);
@@ -357,7 +334,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
 
             // Icon grows UPWARD: bottom edge pinned to baseline
             let icon_y_base = icon_baseline_y - draw_size as i32;
-            let bounce_y = get_bounce_offset(i, rs.bounce_items, rs.now, hz);
+            let bounce_y = item.lift();
             let icon_y = icon_y_base - bounce_y;
 
             // Icon is centered within its draw_size slot
@@ -373,7 +350,7 @@ fn render_horizontal(fb: &mut Framebuffer, items: &[DockItem], screen_width: u32
             draw_progress(fb, rs, item, icon_x, icon_y, draw_size);
 
             // Running indicator dot (at fixed baseline)
-            if item.running {
+            if item.active() {
                 let dot_x = ix + draw_size as i32 / 2;
                 let dot_y = icon_baseline_y + 4;
                 draw_running(fb, item, dot_x, dot_y);
@@ -458,7 +435,6 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
     glass(rs, dock_x, dock_y, pill_w, total_h, border_radius);
     fb.panel(dock_x, dock_y, pill_w, total_h, border_radius, &dock_panel());
 
-    let hz = anyos_std::sys::tick_hz().max(1);
 
     // Baseline for icons: for left dock icons grow rightward, for right they grow leftward
     // Icon center X is fixed at pill center
@@ -478,7 +454,7 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
         };
         let icon_y = iy;
 
-        let bounce_x = get_bounce_offset(i, rs.bounce_items, rs.now, hz);
+        let bounce_x = item.lift();
         let icon_x_final = if is_left { icon_x + bounce_x } else { icon_x - bounce_x };
 
         draw_selection(fb, rs, i, icon_x_final, icon_y, draw_size);
@@ -491,7 +467,7 @@ fn render_vertical(fb: &mut Framebuffer, items: &[DockItem], _screen_w: u32, scr
         draw_progress(fb, rs, item, icon_x_final, icon_y, draw_size);
 
         // Running indicator dot
-        if item.running {
+        if item.active() {
             let dot_y = iy + draw_size as i32 / 2;
             if is_left {
                 let dot_x = dock_x + pill_w as i32 - 4;
@@ -639,13 +615,3 @@ pub fn drag_drop_index(mouse_x: i32, mouse_y: i32, screen_w: u32, screen_h: u32,
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
-
-fn get_bounce_offset(i: usize, bounce_items: &[(usize, u32)], now: u32, hz: u32) -> i32 {
-    bounce_items.iter()
-        .find(|(idx, _)| *idx == i)
-        .map(|(_, start)| {
-            let elapsed_ms = now.wrapping_sub(*start) * 1000 / hz;
-            bounce_offset(elapsed_ms)
-        })
-        .unwrap_or(0)
-}

@@ -74,6 +74,30 @@ pub fn owner(records: &[u8], tid: u32) -> Option<(String, Option<LinuxLaunch>)> 
     Some((name.into(), Some(launch)))
 }
 
+/// Whether the parent of a window host is this program. Names are cut off.
+pub fn hosted_by(records: &[u8], host: u32, file: &str) -> bool {
+    let find = |tid| records.chunks_exact(RECORD_SIZE).map(Process).find(|p| p.tid() == tid);
+    let Some(name) = find(host).and_then(|p| find(p.parent())).map(|p| p.name()) else { return false };
+    !name.is_empty() && file.get(..name.len()).is_some_and(|f| f.eq_ignore_ascii_case(name))
+        && (name.len() == file.len() || name.len() >= 20)
+}
+
+/// Whether a window owner was started by this program, directly or through
+/// the processes of its runtime.
+pub fn descends(records: &[u8], tid: u32, ancestor: u32) -> bool {
+    let mut at = tid;
+    for _ in 0..16 {
+        if at == ancestor {
+            return at != 0;
+        }
+        let Some(next) = records.chunks_exact(RECORD_SIZE).map(Process).find(|p| p.tid() == at) else {
+            return false;
+        };
+        at = next.parent();
+    }
+    false
+}
+
 impl LinuxLaunch {
     /// Only match published LXE applications. A script's interpreter or
     /// the desktop entry's name may differ from the Finder bundle name.
@@ -127,6 +151,20 @@ mod tests {
         buf[8..8 + name.len()].copy_from_slice(name.as_bytes());
         buf[60..64].copy_from_slice(&parent.to_le_bytes());
         buf
+    }
+
+    #[test]
+    fn windows_belong_to_the_start_at_the_top_of_their_chain() {
+        let data = [
+            record(10, 2, "Launch"), record(11, 10, "lxe"), record(12, 11, "lxegui"),
+            record(20, 2, "wxe"), record(30, 31, "loop"), record(31, 30, "loop"),
+        ].concat();
+        assert!(descends(&data, 12, 10) && descends(&data, 20, 20));
+        assert!(!descends(&data, 12, 20) && !descends(&data, 20, 10));
+        let data = [data, [record(21, 20, "WINWORD.EXE"), record(22, 21, "wxeui")].concat()].concat();
+        assert!(hosted_by(&data, 22, "winword.exe"));
+        assert!(!hosted_by(&data, 22, "winword.exe.exe") && !hosted_by(&data, 21, "winword.exe"));
+        assert!(!descends(&data, 30, 10) && !descends(&data, 99, 10) && !descends(&data, 0, 0));
     }
 
     #[test]
