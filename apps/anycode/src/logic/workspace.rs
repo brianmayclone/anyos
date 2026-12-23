@@ -167,13 +167,14 @@ pub fn linux_command(root: &str, program: &str, args: &str) -> Option<String> {
 }
 
 /// Cargo from the toolchain in `folder`, which is not in the search path.
-pub fn cargo_command(root: &str, folder: &str, args: &str) -> Option<String> {
+/// `command` with the Rust toolchain in `folder`.
+pub fn rust_command(root: &str, folder: &str, command: &str) -> Option<String> {
     let dir = relative(root, LINUX)?;
     if dir.contains(' ') {
         return None;
     }
     limited(format!(
-        "run --user /usr/bin/env -C {dir} PATH={folder}/bin:/usr/bin:/bin cargo {args}"
+        "run --user /usr/bin/env -C {dir} PATH={folder}/bin:/usr/bin:/bin {command}"
     ))
 }
 
@@ -364,10 +365,10 @@ Project("{abc}") = "Bin", "bin\bin.vcxproj", "{id}""#;
             "run --user /usr/bin/env -C /home/src /usr/bin/cargo build"
         );
         assert_eq!(
-            cargo_command(&format!("{LINUX}/home/src"), "/opt/rust", "build").unwrap(),
+            rust_command(&format!("{LINUX}/home/src"), "/opt/rust", "cargo build").unwrap(),
             "run --user /usr/bin/env -C /home/src PATH=/opt/rust/bin:/usr/bin:/bin cargo build"
         );
-        assert!(cargo_command(&format!("{LINUX}/a b"), "/opt/rust", "build").is_none());
+        assert!(rust_command(&format!("{LINUX}/a b"), "/opt/rust", "build").is_none());
     }
     #[test]
     fn windows_paths() {

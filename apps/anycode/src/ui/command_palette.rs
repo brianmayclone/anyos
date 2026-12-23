@@ -156,6 +156,7 @@ impl CommandPalette {
             (172, "Find All References", "Code", "Shift+F12"),
             (173, "Rename...", "Code", "F2"),
             (174, "Format Document", "Code", ""),
+            (189, "Design Form from This File", "Code", ""),
             (175, "Restart Language Server", "Code", ""),
             (176, "Install Tools...", "Build", ""),
             (141, "Configuration: Debug", "Build", ""),

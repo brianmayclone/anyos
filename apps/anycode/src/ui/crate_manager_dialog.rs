@@ -14,6 +14,7 @@ pub fn show() {
     let tc = ui::theme::colors();
 
     let win = ui::Window::new(t("Manage Crates"), -1, -1, DLG_W, DLG_H);
+    win.set_modal(&crate::app().main_window());
     let win_id = win.id();
 
     let header = ui::View::new();
@@ -155,7 +156,7 @@ fn build_browse_page(page: &ui::View, win_id: u32) {
     let btn_add = ui::Button::new(anyos_std::i18n::t("Add to Project"));
     btn_add.set_position(416, 96);
     btn_add.set_size(130, 28);
-    btn_add.set_color(tc.success);
+    btn_add.set_color(tc.accent);
     page.add(&btn_add);
 
     let results = ui::TreeView::new(712, 220);
@@ -244,7 +245,7 @@ fn build_updates_page(page: &ui::View, deps: &[crates::CrateDependency]) {
     let btn_update = ui::Button::new(anyos_std::i18n::t("Update"));
     btn_update.set_position(568, 342);
     btn_update.set_size(92, 28);
-    btn_update.set_color(tc.success);
+    btn_update.set_color(tc.accent);
     page.add(&btn_update);
 
     let status = ui::Label::new(&crates::update_check_message(deps.len()));

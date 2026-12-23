@@ -29,13 +29,16 @@ fn rank(word: &str, candidate: &str) -> Option<u32> {
     Some(3 + skipped)
 }
 
-/// The best `limit` suggestions. Equal matches keep the order of the server.
+/// The best `limit` suggestions. Equal matches keep the order of the server,
+/// and where it has none the shorter name comes first.
 pub fn select(word: &str, list: Vec<Completion>, limit: usize) -> Vec<Completion> {
     let mut ranked: Vec<(u32, Completion)> = list
         .into_iter()
         .filter_map(|c| Some((rank(word, &c.filter)?, c)))
         .collect();
-    ranked.sort_by_key(|r| r.0);
+    ranked.sort_by(|(ra, a), (rb, b)| {
+        (ra, &a.sort, a.filter.len()).cmp(&(rb, &b.sort, b.filter.len()))
+    });
     ranked.truncate(limit);
     ranked.into_iter().map(|r| r.1).collect()
 }
@@ -97,6 +100,12 @@ mod tests {
             range: None,
             extra: Vec::new(),
         }
+    }
+
+    #[test]
+    fn shorter_names_come_first() {
+        let list = ["set_text_align", "set_text"].map(item);
+        assert_eq!(select("set_te", list.to_vec(), 5)[0].label, "set_text");
     }
 
     #[test]

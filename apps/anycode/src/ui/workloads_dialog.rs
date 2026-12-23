@@ -76,6 +76,7 @@ pub fn show() {
     let tc = ui::theme::colors();
     let height = 58 + ALL.len() as u32 * ROW + FOOTER;
     let win = ui::Window::new(t("Install Tools"), -1, -1, WIDTH, height);
+    win.set_modal(&crate::app().main_window());
     let id = win.id();
     let content = ui::View::new();
     content.set_dock(ui::DOCK_FILL);

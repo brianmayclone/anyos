@@ -2,6 +2,7 @@ use alloc::format;
 use alloc::string::String;
 use libanyui_client as anyui;
 
+use crate::ui::file_actions;
 use crate::app;
 use crate::logic::lsp::Request;
 use crate::logic::{ai, assist, commands, debugging, git, tasks};
@@ -110,6 +111,15 @@ pub fn wire_keyboard(win: &anyui::Window) {
         // AI Assistant: Ctrl+Shift+A
         if e.ctrl() && e.shift() && key == b'A' as u32 {
             commands::switch_sidebar_view(5);
+            return;
+        }
+
+        if s.sidebar.focused && matches!(e.keycode, anyui::KEY_F2 | anyui::KEY_DELETE) {
+            if e.keycode == anyui::KEY_F2 {
+                file_actions::rename();
+            } else {
+                file_actions::delete();
+            }
             return;
         }
 
@@ -440,10 +450,9 @@ pub fn wire_sidebar() {
 
     app().sidebar.tree.on_drop(|_| {
         let s = app();
-        if s.sidebar.move_drag_payload_to_hovered_dir().is_some() {
-            if let Some(ref proj) = s.current_project {
-                s.sidebar.populate_project(proj, &s.task_mgr);
-            }
+        if let Some((old, new)) = s.sidebar.move_drag_payload_to_hovered_dir() {
+            commands::path_renamed(&old, &new);
+            commands::refresh_explorer();
             commands::update_status();
         }
     });
@@ -479,6 +488,8 @@ pub fn wire_sidebar() {
                 let owned = String::from(p);
                 commands::open_file(&owned);
                 commands::update_status();
+                // The next key belongs to the list. Enter goes on to the text.
+                s.sidebar.tree.focus();
             }
         }
     });
@@ -508,17 +519,17 @@ pub fn wire_sidebar() {
         match s.sidebar.context_kind {
             SidebarContextKind::File => match e.index {
                 0 => open_selected_sidebar_file(),
-                2 => app().sidebar.start_rename(),
-                3 => delete_selected_sidebar_path(),
+                2 => file_actions::rename(),
+                3 => file_actions::delete(),
                 _ => {}
             },
             SidebarContextKind::Directory => match e.index {
-                0 => create_sidebar_file("untitled.txt"),
+                0 => file_actions::new_file(),
                 1 => commands::show_new_ui_form_dialog(),
                 2 => commands::show_new_storyboard_dialog(),
-                3 => create_sidebar_folder("new_folder"),
-                5 => app().sidebar.start_rename(),
-                6 => delete_selected_sidebar_path(),
+                3 => file_actions::new_folder(),
+                5 => file_actions::rename(),
+                6 => file_actions::delete(),
                 _ => {}
             },
             SidebarContextKind::Project => match e.index {
@@ -531,7 +542,7 @@ pub fn wire_sidebar() {
             },
             SidebarContextKind::Crates => match e.index {
                 0 => commands::manage_crates(),
-                1 => refresh_sidebar_project(),
+                1 => commands::refresh_explorer(),
                 _ => {}
             },
             SidebarContextKind::ConnectedServices => match e.index {
@@ -557,7 +568,7 @@ pub fn wire_sidebar() {
             },
             SidebarContextKind::Virtual => match e.index {
                 0 => commands::show_project_properties(),
-                1 => refresh_sidebar_project(),
+                1 => commands::refresh_explorer(),
                 _ => {}
             },
             SidebarContextKind::Empty => match e.index {
@@ -568,17 +579,16 @@ pub fn wire_sidebar() {
         }
     });
 
-    app().sidebar.tree.on_enter(|_| {
-        app().sidebar.start_rename();
-    });
+    app()
+        .sidebar
+        .tree
+        .on_enter(|_| open_selected_sidebar_file());
+    app().sidebar.tree.on_focus_raw(explorer_focus, 1);
+    app().sidebar.tree.on_blur_raw(explorer_focus, 0);
+}
 
-    app().sidebar.rename_field.on_submit(|_| {
-        let s = app();
-        s.sidebar.finish_rename();
-        if let Some(ref proj) = s.current_project {
-            s.sidebar.populate_project(proj, &s.task_mgr);
-        }
-    });
+extern "C" fn explorer_focus(_: u32, _: u32, focused: u64) {
+    app().sidebar.focused = focused != 0;
 }
 
 fn open_selected_sidebar_file() {
@@ -591,46 +601,6 @@ fn open_selected_sidebar_file() {
         let owned = String::from(p);
         commands::open_file(&owned);
         commands::update_status();
-    }
-}
-
-fn create_sidebar_file(name: &str) {
-    let s = app();
-    let Some(dir) = s.sidebar.selected_dir() else {
-        return;
-    };
-    let new_path = path::join(&dir, name);
-    let _ = anyos_std::fs::write_bytes(&new_path, b"");
-    refresh_sidebar_project();
-}
-
-fn create_sidebar_folder(name: &str) {
-    let s = app();
-    let Some(dir) = s.sidebar.selected_dir() else {
-        return;
-    };
-    let new_path = path::join(&dir, name);
-    let _ = anyos_std::fs::mkdir(&new_path);
-    refresh_sidebar_project();
-}
-
-fn delete_selected_sidebar_path() {
-    let s = app();
-    let sel = s.sidebar.tree.selected();
-    if sel == u32::MAX {
-        return;
-    }
-    if let Some(p) = s.sidebar.path_for_node(sel) {
-        let owned = String::from(p);
-        anyos_std::fs::unlink(&owned);
-        refresh_sidebar_project();
-    }
-}
-
-fn refresh_sidebar_project() {
-    let s = app();
-    if let Some(ref proj) = s.current_project {
-        s.sidebar.populate_project(proj, &s.task_mgr);
     }
 }
 
@@ -1279,6 +1249,7 @@ fn execute_palette_command(cmd_id: u32) {
         172 => find_references(),
         173 => assist::request_rename(),
         174 => format_document(),
+        189 => crate::logic::commands::design_current_file(),
         175 => assist::restart(),
         141 => commands::set_build_configuration(crate::logic::project::BuildConfiguration::Debug),
         142 => {

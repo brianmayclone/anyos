@@ -121,9 +121,23 @@ impl DiagnosticSet {
         self.deduplicate();
     }
 
+    /// The build and the language server report the same problem, one of them
+    /// often with more details. That one stays.
     pub fn deduplicate(&mut self) {
         let mut unique: Vec<Diagnostic> = Vec::new();
         for diag in &self.diagnostics {
+            let same = unique.iter_mut().find(|d| {
+                d.has_location()
+                    && (&d.file_path, d.line, d.column) == (&diag.file_path, diag.line, diag.column)
+                    && d.severity == diag.severity
+                    && (d.message.starts_with(&diag.message) || diag.message.starts_with(&d.message))
+            });
+            if let Some(known) = same {
+                if diag.message.len() > known.message.len() {
+                    *known = diag.clone();
+                }
+                continue;
+            }
             if !unique.iter().any(|existing| existing.same_identity(diag)) {
                 unique.push(diag.clone());
             }

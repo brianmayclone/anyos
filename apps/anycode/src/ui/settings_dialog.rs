@@ -28,6 +28,7 @@ fn open(initial: usize) {
     let t = anyos_std::i18n::t;
 
     let win = ui::Window::new(t("Settings"), -1, -1, DLG_W, DLG_H);
+    win.set_modal(&crate::app().main_window());
     let win_id = win.id();
     win.on_key_down(move |e| {
         if e.keycode == ui::KEY_ESCAPE {

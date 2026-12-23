@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use crate::app;
 use crate::app_state::DesignerHistoryEntry;
 use crate::logic::{
-    ai, assist, build, crates, debugging, designer, diagnostics, driver_project, file_manager, git, intellisense,
+    ai, app_project, assist, build, crates, debugging, designer, diagnostics, driver_project, file_manager, git, intellisense,
     language, language_service, live_analysis, lsp, suggest, node_packages, node_project, project, search,
     storyboard, subsystem, symbols, tasks,
 };
@@ -26,49 +26,67 @@ pub fn show_new_project_dialog() {
     crate::ui::new_project_dialog::show();
 }
 
+/// Whether a project that is built in LXE can be made there. Says why not.
+fn new_linux_project(name: &str, root: &str) -> bool {
+    let problem = if !is_valid_project_name(name) {
+        Some("Start the name with a letter and use only letters, digits, spaces and hyphens.")
+    } else if root.is_empty() || path::exists(root) {
+        Some("Choose a new empty project folder")
+    } else if !path::is_directory(path::parent(root)) {
+        Some("Project parent folder does not exist")
+    } else if super::workspace::linux_command(root, "make", "").is_none() {
+        Some("Choose a folder without spaces in the Linux environment.")
+    } else {
+        None
+    };
+    if let Some(problem) = problem {
+        app().status.set_analysis_status(anyos_std::i18n::t(problem));
+    }
+    problem.is_none()
+}
+
+fn write_project(root: &str, folders: &[&str], files: &[(&str, String)]) -> bool {
+    let created = mkdir_ok(root)
+        && folders.iter().all(|folder| mkdir_ok(&format!("{root}/{folder}")))
+        && files.iter().all(|(file, text)| {
+            anyos_std::fs::write_bytes(&format!("{root}/{file}"), text.as_bytes()).is_ok()
+        });
+    if !created {
+        app().status.set_analysis_status(anyos_std::i18n::t("Could not create project folders"));
+    }
+    created
+}
+
+/// False if the user is asked about unsaved changes in the old project first.
+fn open_new_project(root: &str, file: &str) -> bool {
+    open_workspace(root, false);
+    let opened = app().current_project.as_ref().is_some_and(|p| p.root == root);
+    if opened {
+        open_file(&format!("{root}/{file}"));
+        update_status();
+    }
+    opened
+}
+
+/// Builds a new project, or offers the tools that are missing for it.
+fn first_build(workload: usize) {
+    if app().task_mgr.hint.is_some() {
+        crate::ui::workloads_dialog::offer(workload);
+    } else {
+        build();
+    }
+}
+
+/// An anyOS app in Rust. Its first build loads the matching libraries.
 pub fn create_rust_ui_project_named(project_name: String, project_root: String) -> bool {
     let s = app();
     let project_name = project_name.trim();
     let project_root = project_root.trim();
-    if !is_valid_project_name(project_name) {
-        s.status
-            .set_analysis_status("Project name must be a Rust type-like name");
+    if !new_linux_project(project_name, project_root) {
         return false;
     }
-    if project_root.is_empty() || path::exists(project_root) {
-        s.status
-            .set_analysis_status("Choose a new empty project folder");
-        return false;
-    }
-    let parent = path::parent(project_root);
-    if parent.is_empty() || !path::is_directory(parent) {
-        s.status
-            .set_analysis_status("Project parent folder does not exist");
-        return false;
-    }
-
-    let crate_name = to_crate_name(project_name);
-    if !mkdir_ok(project_root)
-        || !mkdir_ok(&format!("{}/src", project_root))
-        || !mkdir_ok(&format!("{}/src/ui", project_root))
-    {
-        s.status
-            .set_analysis_status("Could not create project folders");
-        return false;
-    }
-
-    let (stdlib_path, dynlink_path, anyui_path) = template_dependency_paths(project_root);
-    let cargo_toml = format!(
-        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nanyos_std = {{ path = \"{}\" }}\ndynlink = {{ path = \"{}\" }}\nlibanyui_client = {{ path = \"{}\" }}\n\n[profile.dev]\npanic = \"abort\"\nopt-level = 2\n\n[profile.release]\npanic = \"abort\"\n\n[package.metadata.anycode.run]\nname = \"Debug\"\ntarget = \"{}\"\nkind = \"bin\"\nprofile = \"debug\"\nargs = \"\"\nworking_dir = \".\"\n",
-        crate_name, stdlib_path, dynlink_path, anyui_path, crate_name
-    );
-    if anyos_std::fs::write_bytes(
-        &format!("{}/Cargo.toml", project_root),
-        cargo_toml.as_bytes(),
-    )
-    .is_err()
-    {
-        s.status.set_analysis_status("Could not write Cargo.toml");
+    let files = app_project::files(&app_project::bundle_name(project_name), &to_crate_name(project_name));
+    if !write_project(project_root, &[".cargo", "src", "src/ui"], &files) {
         return false;
     }
 
@@ -76,77 +94,23 @@ pub fn create_rust_ui_project_named(project_name: String, project_root: String) 
         s.status.set_analysis_status(err);
         return false;
     }
-    let storyboard_path = format!("{}/src/ui/Main.Storyboard", project_root);
-    let designer_path = designer::designer_file_path(project_root, "MainForm");
-    let storyboard_doc = storyboard::StoryboardDocument {
-        name: String::from("Main"),
-        scenes: vec![storyboard::StoryboardScene {
-            form_name: String::from("MainForm"),
-            designer_path,
-            x: 48,
-            y: 48,
-        }],
-        segues: Vec::new(),
-    };
-    if let Err(err) = storyboard::save_storyboard(&storyboard_path, &storyboard_doc) {
-        s.status.set_analysis_status(err);
-        return false;
+    if open_new_project(project_root, "src/main.rs") {
+        first_build(super::workloads::APPS);
     }
-    if let Err(err) = storyboard::ensure_startup_main(project_root, &storyboard_path) {
-        s.status.set_analysis_status(err);
-        return false;
-    }
-
-    let project = project::Project::open(project_root);
-    let mut solution = crate::logic::solution::SolutionMetadata::load(&project);
-    solution.startup_storyboard = storyboard_path;
-    let _ = solution.save();
-    open_workspace(project_root, false);
-    s.status
-        .set_analysis_status(&format!("Created Rust UI App {}", project_name));
     true
 }
 
 /// An anyOS driver in C. Its first build loads the matching sources.
 pub fn create_driver_project_named(project_name: String, project_root: String) -> bool {
-    let s = app();
     let project_root = project_root.trim();
-    let problem = if !is_valid_project_name(project_name.trim()) {
-        Some("Start the name with a letter and use only letters, digits, spaces and hyphens.")
-    } else if project_root.is_empty() || path::exists(project_root) {
-        Some("Choose a new empty project folder")
-    } else if !path::is_directory(path::parent(project_root)) {
-        Some("Project parent folder does not exist")
-    } else if super::workspace::linux_command(project_root, "make", "").is_none() {
-        Some("Choose a folder without spaces in the Linux environment.")
-    } else {
-        None
-    };
-    if let Some(problem) = problem {
-        s.status.set_analysis_status(anyos_std::i18n::t(problem));
-        return false;
-    }
     let name = driver_project::module_name(&project_name);
-    let created = mkdir_ok(project_root)
-        && mkdir_ok(&format!("{project_root}/src"))
-        && driver_project::files(&name).iter().all(|(file, text)| {
-            anyos_std::fs::write_bytes(&format!("{project_root}/{file}"), text.as_bytes()).is_ok()
-        });
-    if !created {
-        s.status
-            .set_analysis_status(anyos_std::i18n::t("Could not create project folders"));
+    if !new_linux_project(project_name.trim(), project_root)
+        || !write_project(project_root, &["src"], &driver_project::files(&name))
+    {
         return false;
     }
-    open_workspace(project_root, false);
-    // Unsaved changes in the old project are asked about first.
-    if s.current_project.as_ref().is_none_or(|p| p.root != project_root) {
-        return true;
-    }
-    open_file(&format!("{project_root}/src/driver.c"));
-    if s.task_mgr.hint.is_some() {
-        crate::ui::workloads_dialog::offer(super::workloads::DRIVERS);
-    } else {
-        build();
+    if open_new_project(project_root, "src/driver.c") {
+        first_build(super::workloads::DRIVERS);
     }
     true
 }
@@ -418,11 +382,11 @@ pub fn run() {
     }
     if let Some(task_clone) = s.task_mgr.selected_run().cloned() {
         repair_node_generated_files_on_open();
-        // Loading an old driver after a change would only be confusing.
+        // Starting an old version after a change would only be confusing.
         let build = s.task_mgr.selected_build().cloned();
-        if let Some(build) = build.filter(|_| matches!(task_clone.name.as_str(), subsystem::LOAD_DRIVER | subsystem::TEST_DRIVER)) {
+        if let Some(build) = build.filter(|_| matches!(task_clone.name.as_str(), subsystem::LOAD_DRIVER | subsystem::TEST_DRIVER | subsystem::RUN_APP)) {
             execute_task_direct(&build);
-            s.run_after_build = s.build_process.is_some().then_some(task_clone);
+            s.run_after_build = s.build_process.is_some().then(|| with_arguments(task_clone));
             return;
         }
         execute_task_direct(&with_arguments(task_clone));
@@ -1112,17 +1076,17 @@ fn active_editor_context() -> Option<(String, String, u32, u32)> {
 //  File operations
 // ════════════════════════════════════════════════════════════════
 
+/// Makes a form that can be designed from the controls in the current file.
+pub fn design_current_file() {
+    let file = app().file_mgr.active_file().map(|f| f.path.clone());
+    match file.and_then(|f| designer::try_create_designer_from_rust_ui(&f)) {
+        Some(form) => open_file(&form),
+        None => app().status.set_analysis_status(anyos_std::i18n::t("This file has no new form to design")),
+    }
+}
+
 pub fn open_file(file_path: &str) {
     clear_designer_drag_state();
-
-    if let Some(designer_path) = designer::try_create_designer_from_rust_ui(file_path) {
-        let s = app();
-        s.welcome.hide();
-        s.status
-            .set_analysis_status("Created Designer metadata from Rust UI");
-        open_file(&designer_path);
-        return;
-    }
 
     let s = app();
     // Hide welcome tab when opening a file
@@ -1493,19 +1457,65 @@ pub fn designer_double_click_at(file_path: &str, x: i32, y: i32) {
         Some(control) => control,
         None => return,
     };
-    match designer::ensure_event_handler(file_path, control) {
-        Ok(events_path) => {
-            s.selected_designer_file = String::from(file_path);
-            s.selected_designer_control = control_name.clone();
-            s.inspector_panel.show_designer_control(&doc, &control_name);
-            clear_designer_drag_state();
-            open_file(&events_path);
-            jump_to_text_in_active_editor(&format!("pub fn {}()", control.event_name()));
-            s.status
-                .set_analysis_status(&format!("Opened handler {}", control.event_name()));
-        }
-        Err(err) => s.status.set_analysis_status(err),
+    let Some(event) = designer::main_event(control) else {
+        s.status.set_analysis_status(anyos_std::i18n::t("This control has no events"));
+        return;
+    };
+    let handler = control.property_value(event);
+    s.selected_designer_file = String::from(file_path);
+    s.selected_designer_control = control_name.clone();
+    clear_designer_drag_state();
+    open_event(file_path, doc, &control_name, event, &handler);
+}
+
+/// Connects the control's event to its function and opens the function.
+fn open_event(
+    file_path: &str,
+    mut doc: designer::DesignerDocument,
+    control_name: &str,
+    event: &str,
+    handler: &str,
+) {
+    let s = app();
+    let Some(control) = doc.controls.iter().find(|c| c.name == control_name) else {
+        s.status.set_analysis_status("Designer control not found");
+        return;
+    };
+    if !designer::supports_event(control, event) {
+        s.status
+            .set_analysis_status(anyos_std::i18n::t("This control does not have this event"));
+        return;
     }
+    let events_path = match designer::ensure_named_event_handler(file_path, handler) {
+        Ok(path) => path,
+        Err(err) => {
+            s.status.set_analysis_status(err);
+            return;
+        }
+    };
+    let before = doc.clone();
+    if let Err(err) = doc
+        .update_control_property(control_name, event, handler)
+        .and_then(|_| designer::save_designer(file_path, &doc))
+    {
+        s.status.set_analysis_status(err);
+        return;
+    }
+    record_designer_history(
+        "Edit Control Property",
+        file_path,
+        before,
+        doc.clone(),
+        control_name,
+        control_name,
+    );
+    s.editor_view
+        .update_designer_document(file_path, doc.clone(), Some(control_name));
+    s.inspector_panel.show_designer_control(&doc, control_name);
+    open_file(&events_path);
+    jump_to_text_in_active_editor(&designer::handler_signature(file_path, handler));
+    s.status
+        .set_analysis_status(&format!("Opened handler {}", handler));
 }
 
 fn clear_designer_drag_state() {
@@ -1660,7 +1670,7 @@ pub fn apply_designer_event_from_grid() {
         match designer::ensure_named_event_handler(&file_path, &handler) {
             Ok(events_path) => {
                 open_file(&events_path);
-                jump_to_text_in_active_editor(&format!("pub fn {}()", handler));
+                jump_to_text_in_active_editor(&designer::handler_signature(&file_path, &handler));
                 s.status
                     .set_analysis_status(&format!("Opened handler {}", handler));
             }
@@ -1686,15 +1696,7 @@ pub fn apply_designer_event_from_grid() {
     if handler.is_empty() {
         handler = control.property_value(event_property);
     }
-    match designer::ensure_named_event_handler(&file_path, &handler) {
-        Ok(events_path) => {
-            open_file(&events_path);
-            jump_to_text_in_active_editor(&format!("pub fn {}()", handler));
-            s.status
-                .set_analysis_status(&format!("Opened handler {}", handler));
-        }
-        Err(err) => s.status.set_analysis_status(err),
-    }
+    open_event(&file_path, doc.clone(), &control_name, event_property, &handler);
 }
 
 pub fn apply_designer_property_value(value: String) -> bool {
@@ -1750,15 +1752,13 @@ pub fn apply_designer_property_value(value: String) -> bool {
             s.status.set_analysis_status("Designer control not found");
             return false;
         };
-        match designer::ensure_control_event_handler(&file_path, control, &property_name) {
-            Ok((events_path, handler)) => {
-                open_file(&events_path);
-                jump_to_text_in_active_editor(&format!("pub fn {}()", handler));
-                s.status
-                    .set_analysis_status(&format!("Opened handler {}", handler));
-            }
-            Err(err) => s.status.set_analysis_status(err),
-        }
+        // An empty field stands for the usual name.
+        let handler = if value.is_empty() {
+            control.property_value(&property_name)
+        } else {
+            value
+        };
+        open_event(&file_path, doc.clone(), &control_name, &property_name, &handler);
         return true;
     }
     if let Err(err) = doc.update_control_property(&control_name, &property_name, &value) {
@@ -2121,7 +2121,17 @@ pub fn show_new_ui_form_dialog() {
         }
     };
     let default_name = designer::next_form_name(&root, "MainForm");
-    crate::ui::new_form_dialog::show(&default_name);
+    crate::ui::input_dialog::show(
+        crate::ui::input_dialog::Text {
+            title: anyos_std::i18n::t("New UI Form"),
+            label: anyos_std::i18n::t("Form name"),
+            value: &default_name,
+            accept: anyos_std::i18n::t("Create"),
+        },
+        |name| {
+            create_ui_form_named(String::from(name));
+        },
+    );
 }
 
 pub fn show_new_storyboard_dialog() {
@@ -2134,7 +2144,17 @@ pub fn show_new_storyboard_dialog() {
         }
     };
     let default_name = next_storyboard_name(&root, "Main");
-    crate::ui::new_storyboard_dialog::show(&default_name);
+    crate::ui::input_dialog::show(
+        crate::ui::input_dialog::Text {
+            title: anyos_std::i18n::t("New Storyboard"),
+            label: anyos_std::i18n::t("Storyboard name"),
+            value: &default_name,
+            accept: anyos_std::i18n::t("Create"),
+        },
+        |name| {
+            create_storyboard_named(String::from(name), false);
+        },
+    );
 }
 
 pub fn create_storyboard() {
@@ -2699,6 +2719,59 @@ fn close_confirmed(index: usize) {
     }
     update_status();
     persist_session();
+}
+
+/// Reads the project folder again.
+pub fn refresh_explorer() {
+    let s = app();
+    if let Some(ref proj) = s.current_project {
+        s.sidebar.populate_project(proj, &s.task_mgr);
+    }
+}
+
+/// The path below `new` for a path that was `old` or below it.
+fn moved_path(path: &str, old: &str, new: &str) -> Option<String> {
+    let rest = path.strip_prefix(old)?;
+    (rest.is_empty() || rest.starts_with('/')).then(|| format!("{new}{rest}"))
+}
+
+/// Open files and breakpoints follow a file or folder to its new name.
+pub fn path_renamed(old: &str, new: &str) {
+    let s = app();
+    for index in (0..s.file_mgr.count()).rev() {
+        let Some(target) = moved_path(&s.file_mgr.files[index].path, old, new) else {
+            continue;
+        };
+        // Forms and pictures remember where they came from.
+        if s.editor_view.is_text_editor(index) {
+            s.file_mgr.files[index].path = target;
+        } else {
+            close_confirmed(index);
+        }
+    }
+    for b in &mut s.debug.breakpoints {
+        if let Some(target) = moved_path(&b.file_path, old, new) {
+            b.file_path = target;
+        }
+    }
+    s.editor_view
+        .update_tab_labels(&s.file_mgr.tab_labels(), s.file_mgr.active);
+    update_status();
+    persist_session();
+}
+
+/// Closes files that were deleted. Unsaved text stays open.
+pub fn path_deleted(target: &str) {
+    let s = app();
+    for index in (0..s.file_mgr.count()).rev() {
+        let file = &s.file_mgr.files[index];
+        if !file.modified && moved_path(&file.path, target, "").is_some() {
+            close_confirmed(index);
+        }
+    }
+    s.debug
+        .breakpoints
+        .retain(|b| moved_path(&b.file_path, target, "").is_none());
 }
 
 pub fn close_side_tab(index: usize) {
@@ -3276,11 +3349,11 @@ pub fn execute_task(task_idx: usize) {
 
 /// Goes on with what waited for the build.
 pub fn build_finished(mut good: bool) {
-    // The first build of a driver brings the anyOS sources. The language
+    // The first build of an app or driver brings the anyOS sources. The language
     // server has to look for them again.
-    if app().driver_sources_wanted {
-        app().driver_sources_wanted = !driver_sources_present();
-        if !app().driver_sources_wanted {
+    if app().sources_wanted {
+        app().sources_wanted = !sources_present();
+        if !app().sources_wanted {
             refresh_project_metadata();
             super::assist::restart();
         }
@@ -3300,9 +3373,9 @@ pub fn build_finished(mut good: bool) {
     debugging::build_finished(good);
 }
 
-fn driver_sources_present() -> bool {
+fn sources_present() -> bool {
     app().current_project.as_ref().is_none_or(|p| {
-        p.driver.is_none() || crate::util::path::exists(&crate::util::path::join(&p.root, "sdk/commit"))
+        !p.needs_sources() || crate::util::path::exists(&crate::util::path::join(&p.root, "sdk/commit"))
     })
 }
 
@@ -3323,7 +3396,7 @@ fn execute(task: &tasks::Task, keep_output: bool) {
         return;
     }
     super::assist::allow_project_code();
-    s.driver_sources_wanted = !driver_sources_present();
+    s.sources_wanted = !sources_present();
     if !keep_output {
         s.output.clear();
     }
@@ -3552,51 +3625,8 @@ fn is_valid_storyboard_name(name: &str) -> bool {
     true
 }
 
-fn template_dependency_paths(project_root: &str) -> (String, String, String) {
-    if let Some(root) = find_anyos_source_root(project_root) {
-        return (
-            format!("{}/libs/stdlib", root),
-            format!("{}/libs/dynlink", root),
-            format!("{}/libs/libanyui_client", root),
-        );
-    }
-    (
-        String::from("../../libs/stdlib"),
-        String::from("../../libs/dynlink"),
-        String::from("../../libs/libanyui_client"),
-    )
-}
-
 fn mkdir_ok(path: &str) -> bool {
     anyos_std::fs::mkdir(path) != u32::MAX || crate::util::path::is_directory(path)
-}
-
-fn find_anyos_source_root(project_root: &str) -> Option<String> {
-    let s = app();
-    if let Some(project) = s.current_project.as_ref() {
-        if let Some(root) = find_anyos_source_root_from(&project.root) {
-            return Some(root);
-        }
-    }
-    find_anyos_source_root_from(project_root)
-        .or_else(|| find_anyos_source_root_from("/Libraries/sources/anyos"))
-}
-
-fn find_anyos_source_root_from(start: &str) -> Option<String> {
-    let mut dir = String::from(start);
-    for _ in 0..10 {
-        if path::exists(&format!("{}/libs/libanyui_client/Cargo.toml", dir))
-            && path::exists(&format!("{}/libs/stdlib/Cargo.toml", dir))
-        {
-            return Some(dir);
-        }
-        let parent = path::parent(&dir);
-        if parent == dir || parent.is_empty() {
-            break;
-        }
-        dir = String::from(parent);
-    }
-    None
 }
 
 pub fn show_recent_projects() {

@@ -268,7 +268,7 @@ fn build_and_run(
             build_process: None,
             run_after_build: None,
             next_step: None,
-            driver_sources_wanted: false,
+            sources_wanted: false,
             active_task_category: None,
             build_rules,
             build_timer_id: 0,

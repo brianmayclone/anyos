@@ -65,6 +65,19 @@ pub const ALL: &[Workload] = &[
         ],
         rust: false,
     },
+    Workload {
+        title: "anyOS Apps",
+        detail: "Rust, debugger, code assistance and Git for the matching libraries",
+        icon: "app-window",
+        // Programs for anyOS are linked by Rust alone.
+        packages: &[
+            ("make", "/usr/bin/make"),
+            ("gdb", "/usr/bin/gdb"),
+            ("git", "/usr/bin/git"),
+            ("ca-certificates", "/etc/ssl/certs/ca-certificates.crt"),
+        ],
+        rust: true,
+    },
 ];
 
 pub const C_TOOLS: usize = 0;
@@ -72,6 +85,8 @@ pub const RUST_TOOLS: usize = 1;
 pub const NODE_TOOLS: usize = 2;
 /// Index of the tools for anyOS drivers.
 pub const DRIVERS: usize = 3;
+/// Index of the tools for anyOS apps.
+pub const APPS: usize = 4;
 
 fn present(file: &str) -> bool {
     path::exists(&format!("{LINUX}{file}"))
@@ -229,8 +244,9 @@ mod tests {
     }
 
     #[test]
-    fn drivers_have_their_tools() {
+    fn drivers_and_apps_have_their_tools() {
         assert_eq!(ALL[DRIVERS].title, "anyOS Drivers");
+        assert_eq!(ALL[APPS].title, "anyOS Apps");
     }
 
     #[test]

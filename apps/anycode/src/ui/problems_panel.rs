@@ -278,9 +278,17 @@ impl ProblemsPanel {
 }
 
 fn message(diag: &Diagnostic) -> String {
+    // Every problem has one line in the list.
+    let lines: Vec<&str> = diag
+        .message
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let text = lines.join(": ");
     match &diag.code {
-        Some(code) => format!("{} ({})", diag.message, code),
-        None => diag.message.clone(),
+        Some(code) => format!("{} ({})", text, code),
+        None => text,
     }
 }
 

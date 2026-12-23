@@ -143,6 +143,8 @@ pub fn start(stop_at_main: bool) {
         status(t("Install the debugger first"));
         workloads_dialog::offer(if project.driver.is_some() {
             workloads::DRIVERS
+        } else if project.app.is_some() {
+            workloads::APPS
         } else if project.project_type == super::project::ProjectType::Cargo {
             workloads::RUST_TOOLS
         } else {
@@ -227,6 +229,8 @@ fn run(program: &str, stop_at_main: bool) {
     let Some(project) = s.current_project.as_ref() else { return };
     let target = if project.driver.is_some() {
         Target::Driver { module: program, stop_at_init: stop_at_main }
+    } else if project.app.is_some() {
+        Target::Native { program, arguments: s.debug.arguments(program), stop_at_main }
     } else {
         Target::Launch {
             program,
@@ -411,6 +415,8 @@ fn poll() {
                 s.debug.reason = String::from(t(&reason));
                 s.debug.arrived = true;
                 status(&s.debug.reason);
+                // The program's window may cover the code.
+                libanyui_client::focus_by_tid(anyos_std::process::getpid());
                 show = true;
             }
             Event::Running => {

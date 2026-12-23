@@ -60,6 +60,7 @@ impl AiSettingsDialog {
         let t = anyos_std::i18n::t;
 
         let win = ui::Window::new(t("AI Assistant Settings"), -1, -1, DLG_W, DLG_H);
+        win.set_modal(&crate::app().main_window());
 
         // ── Header with accent stripe ──
         let header = ui::View::new();

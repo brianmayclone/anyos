@@ -13,6 +13,7 @@ const DLG_H: u32 = 308;
 
 // Position in the list of templates
 const APP: u32 = 0;
+const NODE: u32 = 1;
 const DRIVER: u32 = 2;
 
 pub fn show() {
@@ -22,6 +23,7 @@ pub fn show() {
     let default_path = default_project_path(&default_name, APP);
 
     let win = ui::Window::new(t("New Project"), -1, -1, DLG_W, DLG_H);
+    win.set_modal(&crate::app().main_window());
     let win_id = win.id();
 
     let header = ui::View::new();
@@ -38,7 +40,7 @@ pub fn show() {
     header.add(&title);
 
     let subtitle = ui::Label::new(t(
-        "Start with a main form, a storyboard and an entry point.",
+        "Start with a window and a form that you can design.",
     ));
     subtitle.set_position(22, 39);
     subtitle.set_size(500, 18);
@@ -85,7 +87,7 @@ pub fn show() {
     lbl_template.set_text_color(tc.text);
     content.add(&lbl_template);
 
-    let template_combo = ui::DropDown::new(t("Rust UI App|Node.js UI App|anyOS Driver"));
+    let template_combo = ui::DropDown::new(t("anyOS App|Node.js UI App|anyOS Driver"));
     template_combo.set_position(150, 112);
     template_combo.set_size(360, 30);
     content.add(&template_combo);
@@ -152,7 +154,7 @@ pub fn show() {
         use crate::logic::commands;
         let created = match ui::Control::from_id(template_id).get_state() {
             DRIVER => commands::create_driver_project_named(name, location),
-            1 => commands::create_node_ui_project_named(name, location),
+            NODE => commands::create_node_ui_project_named(name, location),
             _ => commands::create_rust_ui_project_named(name, location),
         };
         if created {
@@ -177,7 +179,7 @@ pub fn show() {
 fn describe(template: u32) -> (&'static str, &'static str) {
     match template {
         DRIVER => ("Driver Project", "Start with a driver in C that can be loaded and unloaded."),
-        _ => ("App Project", "Start with a main form, a storyboard and an entry point."),
+        _ => ("App Project", "Start with a window and a form that you can design."),
     }
 }
 
@@ -203,15 +205,15 @@ fn default_project_path(name: &str, template: u32) -> String {
         .current_project
         .as_ref()
         .map(|project| String::from(crate::util::path::parent(&project.root)))
-        .filter(|path| !path.is_empty() && (template != DRIVER || path.starts_with(LINUX)))
+        .filter(|path| !path.is_empty() && (template == NODE || path.starts_with(LINUX)))
         .unwrap_or_else(|| match template {
-            DRIVER => linux_home(),
-            _ => String::from("/Users/Shared"),
+            NODE => String::from("/Users/Shared"),
+            _ => linux_home(),
         });
     format!("{}/{}", base, name)
 }
 
-/// Drivers are built in the Linux environment. Each user has a folder there
+/// Apps and drivers are built in the Linux environment. Each user has a folder there
 /// after the first start of a Linux program.
 fn linux_home() -> String {
     let own = format!("{LINUX}/home/lxe-{}", anyos_std::process::getuid());

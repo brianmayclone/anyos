@@ -2,7 +2,7 @@
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::process;
 
-use super::driver_project;
+use super::{app_project, driver_project};
 use super::gdb::{Breakpoint, Event, Gdb};
 use super::language_server::RUST;
 use super::linux_tool::LinuxTool;
@@ -45,6 +45,10 @@ pub fn programs(project: &Project) -> Vec<String> {
     if let Some(name) = &project.driver {
         let module = driver_project::module(root, name);
         return if path::exists(&module) { alloc::vec![module] } else { Vec::new() };
+    }
+    if let Some(name) = &project.app {
+        let program = app_project::program(root, name);
+        return if path::exists(&program) { alloc::vec![program] } else { Vec::new() };
     }
     let folders: &[(&str, u32)] = match project.project_type {
         ProjectType::Cargo if project.active_configuration == BuildConfiguration::Release => &[("target/release", 0)],
@@ -134,6 +138,8 @@ pub fn running(project: &Project) -> Vec<(u32, String)> {
 /// How the program is reached.
 pub enum Target<'a> {
     Launch { program: &'a str, arguments: &'a str, folder: &'a str, stop_at_main: bool },
+    /// A program of anyOS itself.
+    Native { program: &'a str, arguments: &'a str, stop_at_main: bool },
     Attach { id: u32, program: &'a str },
     /// In a virtual machine, which starts for this.
     Driver { module: &'a str, stop_at_init: bool },
@@ -155,7 +161,7 @@ impl Debugger {
         // Only this user may enter the folder, so nobody else can connect.
         let socket = format!("/home/lxe-{}/.anycode-{}", process::getuid(), process::getpid());
         let native = match target {
-            Target::Launch { program, .. } | Target::Attach { program, .. } => program,
+            Target::Launch { program, .. } | Target::Native { program, .. } | Target::Attach { program, .. } => program,
             Target::Driver { module, .. } => module,
         };
         let program = workspace::relative(native, workspace::LINUX)?;
@@ -175,6 +181,9 @@ impl Debugger {
                     arguments.push_str(own.trim());
                 }
             }
+            Target::Native { program, arguments: own, .. } => {
+                arguments.push_str(&format!("{program} {}", own.trim()));
+            }
             Target::Attach { id, .. } => arguments.push_str(&format!("--attach {id}")),
             Target::Driver { module, .. } => arguments = format!("driver {module} {socket}"),
         }
@@ -190,7 +199,7 @@ impl Debugger {
         };
         match target {
             Target::Driver { stop_at_init: true, .. } => gdb = gdb.stop_at_main(),
-            Target::Launch { stop_at_main: true, .. } => gdb = gdb.stop_at_main(),
+            Target::Launch { stop_at_main: true, .. } | Target::Native { stop_at_main: true, .. } => gdb = gdb.stop_at_main(),
             Target::Attach { .. } => gdb = gdb.attached(),
             _ => {}
         }

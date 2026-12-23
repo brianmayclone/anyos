@@ -719,7 +719,9 @@ impl DesignerDocument {
 
     pub fn designer_rs(&self) -> String {
         let struct_name = format!("{}Ui", self.form_name);
-        let mut out = String::from("use libanyui_client as ui;\n\n");
+        let mut out = String::from(
+            "// Made by the form designer, which overwrites changes.\n#![allow(dead_code)]\nuse libanyui_client as ui;\n\n#[derive(Clone, Copy)]\n",
+        );
         out.push_str(&format!("pub struct {} {{\n", struct_name));
         out.push_str("    pub root: ui::View,\n");
         for control in &self.controls {
@@ -808,6 +810,8 @@ impl DesignerDocument {
             out.push_str(&format!("            {},\n", control.name));
         }
         out.push_str("        }\n    }\n}\n");
+        // Event handlers do not need to know the name of the form.
+        out.push_str(&format!("\npub type FormUi = {};\n", struct_name));
         out
     }
 
@@ -874,8 +878,11 @@ impl DesignerDocument {
     pub fn codebehind_rs(&self) -> String {
         let struct_name = &self.form_name;
         let ui_struct = format!("{}Ui", self.form_name);
-        let mut out = String::from("mod designer;\nmod events;\n\n");
-        out.push_str(&format!("use self::designer::{};\n\n", ui_struct));
+        let mut out = String::from("// Made by the form designer, which overwrites changes. Your code goes to events.rs.\n");
+        if self.controls.iter().any(|c| !event_handler_bindings(c).is_empty()) {
+            out.push_str("use super::events;\n");
+        }
+        out.push_str(&format!("use super::designer::{};\n\n", ui_struct));
         out.push_str(&format!("pub struct {} {{\n", struct_name));
         out.push_str(&format!("    pub ui: {},\n", ui_struct));
         out.push_str("}\n\n");
@@ -886,7 +893,7 @@ impl DesignerDocument {
             for (event_name, handler) in event_handler_bindings(control) {
                 if let Some(method) = event_hook_method(control.kind.as_str(), &event_name) {
                     out.push_str(&format!(
-                        "        ui.{}.{}(|_| events::{}());\n",
+                        "        ui.{}.{}(move |_| events::{}(&ui));\n",
                         control.name, method, handler
                     ));
                 }
@@ -923,13 +930,10 @@ impl DesignerDocument {
     }
 
     pub fn events_rs(&self) -> String {
-        let mut out = String::new();
+        let mut out = String::from("// What happens when somebody uses the form.\n");
         for control in &self.controls {
             for (_event_name, handler) in event_handler_bindings(control) {
-                out.push_str(&format!(
-                    "pub fn {}() {{\n    // TODO: handle event\n}}\n\n",
-                    handler
-                ));
+                out.push_str(&event_handler_rs(&handler));
             }
         }
         out
@@ -965,7 +969,7 @@ impl DesignerDocument {
     }
 
     pub fn module_rs(&self) -> String {
-        format!("mod view;\n\npub use view::{};\n", self.form_name)
+        format!("mod designer;\n#[allow(unused_variables)]\nmod events;\nmod view;\n\npub use view::{};\n", self.form_name)
     }
 
     pub fn module_js(&self) -> String {
@@ -1091,7 +1095,7 @@ impl DesignerDocument {
             }
             "onclick" | "ondoubleclick" | "onchanged" | "onsubmit" => {
                 if !is_valid_control_name(value) {
-                    return Err("Event handler must be a valid Rust function name");
+                    return Err("Event handler must be a valid function name");
                 }
                 control.set_custom_property(property_name, value);
             }
@@ -1575,27 +1579,37 @@ pub fn form_exists(project_root: &str, form_name: &str) -> bool {
 }
 
 pub fn events_file_for_designer(designer_file_path: &str) -> String {
+    let extension = match infer_target(designer_file_path) {
+        UiCodeTarget::Rust => "rs",
+        UiCodeTarget::Node => "js",
+    };
     match designer_file_path.rfind('/') {
-        Some(pos) => format!("{}/events.rs", &designer_file_path[..pos]),
-        None => String::from("events.rs"),
+        Some(pos) => format!("{}/events.{extension}", &designer_file_path[..pos]),
+        None => format!("events.{extension}"),
     }
 }
 
-pub fn ensure_event_handler(
-    designer_file_path: &str,
-    control: &DesignerControl,
-) -> Result<String, &'static str> {
-    ensure_named_event_handler(designer_file_path, &control.event_name())
+/// The text that begins the event handler in its file.
+pub fn handler_signature(designer_file_path: &str, handler: &str) -> String {
+    match infer_target(designer_file_path) {
+        UiCodeTarget::Rust => format!("pub fn {handler}("),
+        UiCodeTarget::Node => format!("function {handler}("),
+    }
 }
 
-pub fn ensure_control_event_handler(
-    designer_file_path: &str,
-    control: &DesignerControl,
-    event_property: &str,
-) -> Result<(String, String), &'static str> {
-    let handler = control.property_value(event_property);
-    let events_path = ensure_named_event_handler(designer_file_path, &handler)?;
-    Ok((events_path, handler))
+/// The event that matters most for a control, for a double click on it.
+pub fn main_event(control: &DesignerControl) -> Option<&'static str> {
+    let kind = control.kind.as_str();
+    if is_button(kind) {
+        return Some("OnClick");
+    }
+    ["OnChanged", "OnClick", "OnSubmit", "OnDoubleClick"]
+        .into_iter()
+        .find(|event| supports_event(control, event))
+}
+
+pub fn supports_event(control: &DesignerControl, event: &str) -> bool {
+    event_hook_method(control.kind.as_str(), event).is_some()
 }
 
 pub fn ensure_named_event_handler(
@@ -1603,19 +1617,20 @@ pub fn ensure_named_event_handler(
     handler: &str,
 ) -> Result<String, &'static str> {
     if !is_valid_control_name(handler) {
-        return Err("Event handler must be a valid Rust function name");
+        return Err("Event handler must be a valid function name");
     }
     let events_path = events_file_for_designer(designer_file_path);
-    let signature = format!("pub fn {}()", handler);
     let mut data = anyos_std::fs::read_to_string(&events_path).unwrap_or_default();
-    if !data.contains(&signature) {
+    if !data.contains(&handler_signature(designer_file_path, handler)) {
         if !data.ends_with('\n') {
             data.push('\n');
         }
-        data.push_str(&format!(
-            "\npub fn {}() {{\n    // TODO: handle event\n}}\n",
-            handler
-        ));
+        data.push_str(&match infer_target(designer_file_path) {
+            UiCodeTarget::Rust => event_handler_rs(handler),
+            UiCodeTarget::Node => format!(
+                "\nfunction {handler}() {{\n  \n}}\n\nmodule.exports.{handler} = {handler};\n"
+            ),
+        });
         anyos_std::fs::write_bytes(&events_path, data.as_bytes())
             .map_err(|_| "Could not update event handler")?;
     }
@@ -1627,17 +1642,14 @@ fn ensure_event_stubs(events_path: &str, doc: &DesignerDocument) -> Result<(), &
     let mut changed = false;
     for control in &doc.controls {
         for (_event_name, handler) in event_handler_bindings(control) {
-            let signature = format!("pub fn {}()", handler);
+            let signature = format!("pub fn {}(", handler);
             if data.contains(&signature) {
                 continue;
             }
             if !data.ends_with('\n') {
                 data.push('\n');
             }
-            data.push_str(&format!(
-                "\npub fn {}() {{\n    // TODO: handle event\n}}\n",
-                handler
-            ));
+            data.push_str(&event_handler_rs(&handler));
             changed = true;
         }
     }
@@ -1682,13 +1694,26 @@ fn ensure_event_stubs_js(events_path: &str, doc: &DesignerDocument) -> Result<()
     Ok(())
 }
 
+fn is_button(kind: &str) -> bool {
+    matches!(
+        kind,
+        "Button" | "IconButton" | "ImageButton" | "LinkLabel" | "PlainButton"
+    )
+}
+
+/// Through `ui` the handler reaches every control of the form.
+fn event_handler_rs(handler: &str) -> String {
+    format!("\npub fn {handler}(ui: &super::designer::FormUi) {{\n    \n}}\n")
+}
+
 fn event_handler_bindings(control: &DesignerControl) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let has_explicit_on_click = control
         .properties
         .iter()
         .any(|property| same_property(&property.name, "OnClick") && !property.value.is_empty());
-    if !has_explicit_on_click && event_hook_method(control.kind.as_str(), "OnClick").is_some() {
+    // Other controls can be clicked, too, but few forms want that.
+    if !has_explicit_on_click && is_button(control.kind.as_str()) {
         out.push((String::from("OnClick"), control.property_value("OnClick")));
     }
     for property in &control.properties {
@@ -2182,8 +2207,8 @@ fn control_constructor(control: &DesignerControl) -> String {
             rust_control_type(&control.kind)
         ),
         DesignerControlKind::DataGrid => format!(
-            "        let {} = ui::DataGrid::new(\"Name|Value\");\n",
-            control.name
+            "        let {0} = ui::DataGrid::new({1}, {2});\n        {0}.set_columns(&[ui::ColumnDef::new(\"Name\"), ui::ColumnDef::new(\"Value\")]);\n",
+            control.name, control.width, control.height
         ),
         DesignerControlKind::DropDown
         | DesignerControlKind::ListBox
@@ -2762,6 +2787,10 @@ fn normalized_property(value: &str) -> &'static str {
         "PageHeight" | "page_height" | "pageheight" => "page_height",
         "BackgroundColor" | "background_color" | "backgroundcolor" => "background_color",
         "BorderColor" | "border_color" | "bordercolor" => "border_color",
+        "OnClick" | "on_click" | "onclick" => "onclick",
+        "OnDoubleClick" | "on_double_click" | "ondoubleclick" => "ondoubleclick",
+        "OnChanged" | "on_changed" | "onchanged" => "onchanged",
+        "OnSubmit" | "on_submit" | "onsubmit" => "onsubmit",
         _ => "custom",
     }
 }

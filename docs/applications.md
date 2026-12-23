@@ -100,6 +100,27 @@ corresponding LXE packages installed.
 | `Makefile` | Make, `g++` and `libc6-dev` | Compile and link a C++ program, then run its `run` target |
 | `package.json` | `nodejs` | Launch `index.js` with Node.js |
 
+#### Create an app for anyOS
+
+Choose **New Project** and **anyOS App**. The project is written to the Linux
+home folder because LXE builds it. anyCode offers to install Rust, Make, GDB
+and Git if they are missing.
+
+| File | Content |
+|---|---|
+| `src/main.rs` | opens the window |
+| `src/ui/main_form/MainForm.Designer` | the form. Double-click a control to write what it does |
+| `src/ui/main_form/events.rs` | your code for the controls. `ui` gives access to all of them |
+| `Info.conf` | name, version and capabilities of the app |
+| `Makefile` | builds `build/NAME.app`. The first build loads the anyOS libraries into `sdk` |
+
+The libraries come from the published anyOS sources and match the running
+system. The first build therefore needs a network connection.
+
+**Run** starts the app with the capabilities of anyCode. Those listed in
+`Info.conf` apply when the app is opened as a bundle. Open it once from Files
+to find out whether one is missing.
+
 #### Choose a .NET target
 
 When a Windows workspace has multiple projects, open **Choose .NET target**

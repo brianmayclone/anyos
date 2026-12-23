@@ -1,16 +1,18 @@
 //! Toolchain probes are read-only and use the same locations as launch.
 use super::{
+    app_project,
     driver_project,
     language_server::RUST,
     project::{BuildConfiguration, Project, ProjectType, TargetKind},
     tasks::{Task, TaskCategory},
-    workloads::{ALL, C_TOOLS, DRIVERS, NODE_TOOLS, RUST_TOOLS},
+    workloads::{ALL, APPS, C_TOOLS, DRIVERS, NODE_TOOLS, RUST_TOOLS},
     workspace::*,
 };
 use crate::util::path;
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 
 pub const TEST_DRIVER: &str = "Test Driver";
+pub const RUN_APP: &str = "Run App";
 pub const LOAD_DRIVER: &str = "Load driver";
 const UNLOAD_DRIVER: &str = "Unload driver";
 const MAX_PROGRAMS: usize = 16;
@@ -96,7 +98,7 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
     let release = project.active_configuration == BuildConfiguration::Release;
     let task = |category, label: &str, program: &str, arguments: &str| {
         let command = if program == "cargo" && own_rust() {
-            cargo_command(root, RUST, arguments)
+            rust_command(root, RUST, &format!("cargo {arguments}"))
         } else {
             linux_command(root, program, arguments)
         };
@@ -112,6 +114,29 @@ pub fn detect(project: &Project, tasks: &mut Vec<Task>) -> Option<&'static str> 
             task
         })
     };
+    if let Some(name) = &project.app {
+        if !own_rust() || !["make", "git"].iter().all(|tool| linux(tool)) {
+            return Some("The app tools are missing. Choose Build > Install Tools.");
+        }
+        let version = anyos_std::sys::kernel_source().map_or(Default::default(), |s| s.id);
+        let profile = if release { "release" } else { "debug" };
+        for (category, label, arguments) in [
+            (Build, "Build", format!("ANYOS={version} PROFILE={profile}")),
+            (Clean, "Clean", String::from("clean")),
+        ] {
+            let Some(args) = rust_command(root, RUST, &format!("make {arguments}")) else { continue };
+            let mut task = Task::new(label, category, "/System/bin/lxe", &args, root);
+            task.display_label = format!("LXE · make {arguments}");
+            tasks.push(task);
+        }
+        // Started like this, its output arrives here.
+        let program = app_project::program(root, name);
+        let mut run = Task::new(RUN_APP, Run, &program, "", &app_project::bundle(root, name));
+        run.display_label = format!("./build/{name}.app");
+        run.program = Some(program);
+        tasks.push(run);
+        return None;
+    }
     let mut add = |category, label: &str, program: &str, arguments: &str| {
         tasks.extend(task(category, label, program, arguments));
     };
@@ -292,6 +317,7 @@ pub fn missing_for(project: &Project) -> Option<usize> {
     let has = |name: &str| path::exists(&path::join(&project.root, name));
     let index = match project.project_type {
         _ if project.driver.is_some() => DRIVERS,
+        _ if project.app.is_some() => APPS,
         ProjectType::Cargo => RUST_TOOLS,
         ProjectType::NodeJS => NODE_TOOLS,
         ProjectType::CMake | ProjectType::Make => C_TOOLS,

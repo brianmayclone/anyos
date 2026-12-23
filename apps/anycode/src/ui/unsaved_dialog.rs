@@ -30,6 +30,7 @@ pub fn before(only: Option<usize>, done: impl Fn() + Clone + 'static) {
     }
     let tc = ui::theme::colors();
     let win = ui::Window::new(t("Unsaved Changes"), -1, -1, 428, 148);
+    win.set_modal(&crate::app().main_window());
     let id = win.id();
     let panel = ui::View::new();
     panel.set_dock(ui::DOCK_FILL);

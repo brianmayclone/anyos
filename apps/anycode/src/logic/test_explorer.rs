@@ -134,7 +134,9 @@ fn scan_tests_dir(root: &str, dir: &str, depth: u32, tests: &mut Vec<TestCase>) 
         }
         let full = path::join(dir, &entry.name);
         if entry.is_dir() {
-            if is_ignored_dir(&entry.name) {
+            // Downloaded anyOS sources have tests of their own.
+            let sources = entry.name == "sdk" && path::exists(&path::join(&full, "commit"));
+            if sources || is_ignored_dir(&entry.name) {
                 continue;
             }
             scan_tests_dir(root, &full, depth.saturating_add(1), tests);

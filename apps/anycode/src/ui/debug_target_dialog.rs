@@ -14,6 +14,7 @@ pub fn show(
 ) {
     let tc = ui::theme::colors();
     let win = ui::Window::new(t("Program and Arguments"), -1, -1, 460, 236);
+    win.set_modal(&crate::app().main_window());
     let id = win.id();
     let content = ui::View::new();
     content.set_dock(ui::DOCK_FILL);

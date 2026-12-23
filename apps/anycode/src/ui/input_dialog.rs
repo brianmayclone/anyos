@@ -14,6 +14,7 @@ pub struct Text<'a> {
 pub fn show(text: Text, accept: impl Fn(&str) + 'static) {
     let tc = ui::theme::colors();
     let win = ui::Window::new(text.title, -1, -1, 380, 154);
+    win.set_modal(&crate::app().main_window());
     let id = win.id();
     let content = ui::View::new();
     content.set_dock(ui::DOCK_FILL);

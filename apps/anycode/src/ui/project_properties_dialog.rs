@@ -17,6 +17,7 @@ pub fn show() {
     };
 
     let win = ui::Window::new(t("Project Properties"), -1, -1, DLG_W, DLG_H);
+    win.set_modal(&crate::app().main_window());
     let win_id = win.id();
 
     let header = ui::View::new();

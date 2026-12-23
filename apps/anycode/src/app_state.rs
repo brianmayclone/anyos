@@ -38,7 +38,7 @@ pub struct AppState {
     /// The task whose `before` runs now.
     pub next_step: Option<tasks::Task>,
     /// A driver project runs its first build, which loads the anyOS sources.
-    pub driver_sources_wanted: bool,
+    pub sources_wanted: bool,
     pub active_task_category: Option<tasks::TaskCategory>,
     pub build_rules: build::BuildRules,
     pub build_timer_id: u32,
@@ -119,6 +119,11 @@ pub struct DesignerHistoryEntry {
 }
 
 impl AppState {
+    /// Dialogs belong to this window and stay in front of it.
+    pub fn main_window(&self) -> anyui::Window {
+        anyui::Window::from_id(self.window)
+    }
+
     pub fn fit_workspace(&self) {
         let (w, h) = anyui::Control::from_id(self.window).get_size();
         let editing = self.file_mgr.count() > 0;

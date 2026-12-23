@@ -8,6 +8,7 @@ pub fn show() {
     let tc = ui::theme::colors();
     let project = crate::app().current_project.is_some();
     let win = ui::Window::new(t("New Item"), -1, -1, 396, if project { 316 } else { 178 });
+    win.set_modal(&crate::app().main_window());
     let win_id = win.id();
     let content = ui::View::new();
     content.set_dock(ui::DOCK_FILL);

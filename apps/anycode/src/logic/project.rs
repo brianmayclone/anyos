@@ -155,6 +155,8 @@ pub struct Project {
     pub make_targets: Vec<MakeTarget>,
     /// Name of the anyOS driver that the Makefile builds.
     pub driver: Option<String>,
+    /// Name of the anyOS app that the Makefile builds with Cargo.
+    pub app: Option<String>,
 
     // Node.js-specific
     pub npm_scripts: Vec<NpmScript>,
@@ -237,6 +239,7 @@ impl Project {
             is_workspace: false,
             make_targets: Vec::new(),
             driver: None,
+            app: None,
             npm_scripts: Vec::new(),
             build_type: match project_type {
                 ProjectType::Make | ProjectType::CMake => BuildType::Make,
@@ -245,6 +248,11 @@ impl Project {
         };
         proj.scan_metadata();
         proj
+    }
+
+    /// Whether the first build has to load anyOS sources.
+    pub fn needs_sources(&self) -> bool {
+        self.driver.is_some() || self.app.is_some()
     }
 
     pub fn display_context(&self) -> String {
@@ -307,7 +315,11 @@ impl Project {
     /// Scan and populate project-type-specific metadata.
     fn scan_metadata(&mut self) {
         match self.project_type {
-            ProjectType::Cargo => self.scan_cargo(),
+            ProjectType::Cargo => {
+                self.scan_cargo();
+                let makefile = anyos_std::fs::read_to_string(&format!("{}/Makefile", self.root));
+                self.app = makefile.ok().and_then(|m| super::app_project::app_name(&m));
+            }
             ProjectType::RustFolder => self.scan_rust_folder(),
             ProjectType::Make => self.scan_makefile(),
             ProjectType::CMake => self.scan_cmake(),

@@ -79,9 +79,8 @@ pub struct Sidebar {
     pub explorer_panel: ui::View,
     pub search: ui::SearchField,
     pub tree: ui::TreeView,
+    pub focused: bool,
     pub context_menu: ui::ContextMenu,
-    pub rename_field: ui::TextField,
-    pub rename_node: u32,
     pub paths: Vec<String>,
     pub virtual_nodes: Vec<bool>,
     pub context_kind: SidebarContextKind,
@@ -154,23 +153,13 @@ impl Sidebar {
         tree.set_context_menu(&context_menu);
         explorer_panel.add(&context_menu);
 
-        // Inline rename field (hidden by default, DOCK_TOP overlay)
-        let rename_field = ui::TextField::new();
-        rename_field.set_size(200, 22);
-        rename_field.set_font_size(12);
-        rename_field.set_color(tc.control_bg);
-        rename_field.set_text_color(tc.text);
-        rename_field.set_visible(false);
-        explorer_panel.add(&rename_field);
-
         Self {
             panel,
             explorer_panel,
             search,
             tree,
+            focused: false,
             context_menu,
-            rename_field,
-            rename_node: u32::MAX,
             paths: Vec::new(),
             virtual_nodes: Vec::new(),
             context_kind: SidebarContextKind::Empty,
@@ -568,59 +557,13 @@ impl Sidebar {
         }
     }
 
-    /// Start inline rename for the currently selected node.
-    pub fn start_rename(&mut self) {
-        let sel = self.tree.selected();
-        if sel == u32::MAX {
-            return;
-        }
-        let name = match self.path_for_node(sel) {
-            Some(p) if !self.is_virtual_node(sel) => String::from(path::basename(p)),
-            None => return,
-            _ => return,
-        };
-        self.rename_node = sel;
-        self.rename_field.set_text(&name);
-        self.rename_field.set_visible(true);
-        self.rename_field.focus();
-    }
-
-    /// Complete inline rename — called when the rename field is submitted.
-    /// Returns the new full path if rename succeeded, or None.
-    pub fn finish_rename(&mut self) -> Option<(String, String)> {
-        let node = self.rename_node;
-        self.rename_node = u32::MAX;
-        self.rename_field.set_visible(false);
-
-        if node == u32::MAX {
+    /// The selected file or folder. The project itself is not included.
+    pub fn selected_path(&self) -> Option<String> {
+        let node = self.tree.selected();
+        if node == u32::MAX || node == 0 || self.is_virtual_node(node) {
             return None;
         }
-
-        let mut buf = [0u8; 256];
-        let len = self.rename_field.get_text(&mut buf);
-        if len == 0 {
-            return None;
-        }
-        let new_name = match core::str::from_utf8(&buf[..len as usize]) {
-            Ok(s) => s.trim(),
-            Err(_) => return None,
-        };
-        if new_name.is_empty() {
-            return None;
-        }
-
-        let old_path = match self.path_for_node(node) {
-            Some(p) => String::from(p),
-            None => return None,
-        };
-        let dir = path::parent(&old_path);
-        let new_path = path::join(dir, new_name);
-
-        if anyos_std::fs::rename(&old_path, &new_path) == 0 {
-            Some((old_path, new_path))
-        } else {
-            None
-        }
+        self.path_for_node(node).map(String::from)
     }
 
     /// Filter the tree to show only files matching the filter string.
@@ -686,12 +629,6 @@ impl Sidebar {
                 }
             }
         }
-    }
-
-    /// Cancel inline rename.
-    pub fn cancel_rename(&mut self) {
-        self.rename_node = u32::MAX;
-        self.rename_field.set_visible(false);
     }
 
     /// Set a folder icon on a tree node.

@@ -94,13 +94,13 @@ sdk/commit:
 	@echo "Loading the sources of anyOS $(KERNEL)"
 	@mkdir -p sdk && cd sdk && export GIT_TERMINAL_PROMPT=0 && \
 	{ test -d .git || git init -q .; } && \
-	git config remote.origin.url $(SOURCES) && \
+	exec 2>.git/anycode.log && git config remote.origin.url $(SOURCES) && \
 	git config remote.origin.promisor true && \
 	git config remote.origin.partialclonefilter blob:none && \
 	git fetch -q --depth 1 --filter=blob:none origin $(KERNEL) && \
 	git sparse-checkout set --no-cone /drivers/module/ /VERSION && \
 	git -c advice.detachedHead=false checkout -q --force $(KERNEL) || { \
-	echo "error: The sources of this anyOS could not be loaded."; \
+	cat .git/anycode.log; echo "error: The sources of this anyOS could not be loaded."; \
 	echo "Check the network. Versions that were not published have none."; exit 1; }
 	@echo $(KERNEL) > $@
 

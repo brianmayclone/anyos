@@ -610,14 +610,14 @@ fn write_rust_navigation_handler(
     segue: &StoryboardSegue,
 ) -> Result<(), &'static str> {
     let events_path = designer::events_file_for_designer(designer_path);
-    let signature = format!("pub fn {}()", segue.handler);
+    let signature = format!("pub fn {}(", segue.handler);
     let mut data = anyos_std::fs::read_to_string(&events_path).unwrap_or_default();
     if !data.contains(&signature) {
         if !data.ends_with('\n') {
             data.push('\n');
         }
         data.push_str(&format!(
-            "\npub fn {}() {{\n    if storyboard_can_navigate(\"{}\") {{\n        storyboard_navigate(\"{}\");\n    }}\n}}\n",
+            "\npub fn {}(ui: &super::designer::FormUi) {{\n    if storyboard_can_navigate(\"{}\") {{\n        storyboard_navigate(\"{}\");\n    }}\n}}\n",
             segue.handler,
             escape(&segue.id),
             escape(&segue.to_form)
@@ -853,7 +853,7 @@ fn startup_main_rs(
     height: u32,
 ) -> String {
     format!(
-        "#![no_std]\n#![no_main]\n\nuse libanyui_client as ui;\nuse ui::Widget;\n\n#[path = \"ui/{}/mod.rs\"]\nmod {};\n\nconst STARTUP_STORYBOARD: &str = \"{}\";\n\nanyos_std::entry!(main);\n\nfn main() {{\n    if !ui::init() {{\n        anyos_std::println!(\"Failed to load libanyui.so\");\n        return;\n    }}\n\n    let form = {}::{}::new();\n    form.root().set_dock(ui::DOCK_FILL);\n\n    let win = ui::Window::new(\"{}\", -1, -1, {}, {});\n    win.add(form.root());\n\n    let _ = STARTUP_STORYBOARD;\n    ui::run();\n}}\n",
+        "#![no_std]\n#![no_main]\n\nuse libanyui_client as ui;\n\n#[path = \"ui/{}/mod.rs\"]\nmod {};\n\nconst STARTUP_STORYBOARD: &str = \"{}\";\n\nanyos_std::entry!(main);\n\nfn main() {{\n    if !ui::init() {{\n        anyos_std::println!(\"Failed to load libanyui.so\");\n        return;\n    }}\n\n    let form = {}::{}::new();\n    form.root().set_dock(ui::DOCK_FILL);\n\n    let win = ui::Window::new(\"{}\", -1, -1, {}, {});\n    win.add(form.root());\n    win.on_close(|_| ui::quit());\n\n    let _ = STARTUP_STORYBOARD;\n    ui::run();\n}}\n",
         escape_rs(module_name),
         module_name,
         escape_rs(storyboard_path),
