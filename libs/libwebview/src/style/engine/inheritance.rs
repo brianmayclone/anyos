@@ -95,7 +95,7 @@ fn inherit_unset_in_dom_order(
     styles: &mut [ComputedStyle],
     set_flags: &[u32],
 ) {
-    for id in tree_order(dom, slots, styles.len()) {
+    for id in tree_order(dom, slots, styles.len()).0 {
         // Nodes in a slot inherit from the slot.
         let Some(parent_id) = slots.parent(dom, id).filter(|&parent| parent < styles.len() && parent != id) else {
             continue;

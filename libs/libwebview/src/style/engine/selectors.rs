@@ -58,6 +58,8 @@ struct SelectorContext<'a> {
     /// Rules without a required key by index and tree: those for its own
     /// elements, and those for its host and slots.
     general: core::cell::RefCell<Vec<(usize, BTreeMap<Option<NodeId>, [Vec<usize>; 2]>)>>,
+    /// The ancestors of the last element, each with the names from there up.
+    above: core::cell::RefCell<Vec<(NodeId, Names)>>,
 }
 
 /// Stands for the style sheet of the browser, which applies in every tree.
@@ -121,6 +123,7 @@ impl<'a> SelectorContext<'a> {
             scope: core::cell::Cell::new(RuleScope::Document),
             chains,
             general: Default::default(),
+            above: Default::default(),
         }
     }
 
@@ -143,28 +146,36 @@ impl<'a> SelectorContext<'a> {
 
     /// The selectors that may match `node`. Style sheets that cannot reach it
     /// are left out: every component of a page brings its own, often with the
-    /// same names.
-    fn candidates(&self, dom: &Dom, node: NodeId, index: &RuleIndex, rules: &[RuleScope], found: &mut Vec<usize>) {
+    /// same names. Without `named` only those that ask for no name.
+    fn candidates(&self, dom: &Dom, node: NodeId, index: &RuleIndex, rules: &[RuleScope], named: bool, found: &mut Vec<usize>) {
         found.clear();
         let NodeType::Element { tag, attrs } = &dom.nodes[node].node_type else { return };
         let home = self.scopes.get(node).copied().flatten();
         // The trees of a host and of the slots around the node: `:host`, `::slotted()`.
         let mut others = Vec::new();
         if !self.scopes.is_empty() {
-            others.extend(dom.nodes[node].children.iter().copied().filter(|&child| dom.is_shadow_root(child)));
+            others.extend(self.slots.root(node));
             let mut slotted = self.slots.slot(node);
             while let Some(slot) = slotted {
                 others.extend(self.scopes.get(slot).copied().flatten());
                 slotted = self.slots.slot(slot);
             }
         }
-        index.keyed_candidates(*tag, attrs, found);
+        if named {
+            index.keyed_candidates(*tag, attrs, found);
+        }
         found.retain(|&key| match rules[index.selectors[key].rule] {
             RuleScope::UserAgent => true,
             RuleScope::Document => home.is_none(),
             RuleScope::Shadow(root) => home == Some(root) || others.contains(&root),
             RuleScope::Inactive => false,
         });
+        if found.iter().any(|&key| index.selectors[key].needs.above[0] != 0) {
+            let mut above = self.above.borrow_mut();
+            let none = Names([0; 64]);
+            let names = Self::names_above(&mut above, dom, node).unwrap_or(&none);
+            found.retain(|&key| names.may_have(&index.selectors[key].needs.above));
+        }
         if index.wildcard.is_empty() && index.outside.is_empty() {
             return;
         }
@@ -199,6 +210,34 @@ impl<'a> SelectorContext<'a> {
                 found.extend_from_slice(keys);
             }
         }
+    }
+
+    /// The names of the ancestors of `node`. Elements come in tree order, so
+    /// most ancestors are those of the element before.
+    fn names_above<'n>(known: &'n mut Vec<(NodeId, Names)>, dom: &Dom, node: NodeId) -> Option<&'n Names> {
+        let mut missing = Vec::new();
+        let mut next = dom.nodes[node].parent;
+        while let Some(id) = next.filter(|&id| id < dom.nodes.len()) {
+            if let Some(at) = known.iter().rposition(|(other, _)| *other == id) {
+                known.truncate(at + 1);
+                break;
+            }
+            missing.push(id);
+            next = dom.nodes[id].parent;
+        }
+        if next.is_none() {
+            known.clear();
+        }
+        let mut keys = Vec::new();
+        for id in missing.into_iter().rev() {
+            let mut names = known.last().map_or(Names([0; 64]), |(_, names)| names.clone());
+            if let NodeType::Element { tag, attrs } = &dom.nodes[id].node_type {
+                element_keys(*tag, attrs, &mut keys);
+                keys.iter().for_each(|&key| names.insert(key));
+            }
+            known.push((id, names));
+        }
+        known.last().map(|(_, names)| names)
     }
 
     /// The slot of the current shadow tree that takes in `node`.
@@ -988,7 +1027,8 @@ fn is_unfocused_skip_link(
 
 #[derive(Clone)]
 struct ActiveContainer {
-    node_id: NodeId,
+    /// In the tree. All that follows deeper is inside.
+    depth: u32,
     names: Vec<String>,
     inline_size: i32,
     block_size: i32,

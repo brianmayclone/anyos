@@ -71,13 +71,9 @@ impl Slots {
         self.slots.get(&slot).map_or(&[], Vec::as_slice)
     }
 
-    /// Whether `node` is `ancestor` or below it.
-    pub fn contains(&self, dom: &Dom, ancestor: NodeId, node: NodeId) -> bool {
-        let mut above = Some(node);
-        while let Some(id) = above.filter(|&id| id != ancestor) {
-            above = self.parent(dom, id);
-        }
-        above.is_some()
+    /// The shadow tree of a host.
+    pub fn root(&self, host: NodeId) -> Option<NodeId> {
+        self.roots.get(&host).copied()
     }
 
     /// What a slot takes in, which its own node does not tell.

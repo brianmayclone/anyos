@@ -163,7 +163,7 @@ fn resolve_styles_prepared_impl(
     // rather than the arena: em, var() and container queries need the parent.
     // Nodes in a slot inherit from the slot, so they follow it.
     let slots = crate::layout::flat::Slots::new(dom);
-    let order = tree_order(dom, &slots, resolved_count);
+    let (order, depths) = tree_order(dom, &slots, resolved_count);
     // The font-size declaration on the root uses the initial font size.
     // Descendants resolve rem against the cascaded size of that element.
     let root = dom.find_html();
@@ -244,7 +244,7 @@ fn resolve_styles_prepared_impl(
 
         let node = &dom.nodes[id];
         while let Some(container) = active_containers.last() {
-            if slots.contains(dom, container.node_id, id) {
+            if depths[id] > container.depth {
                 break;
             }
             active_containers.pop();
@@ -262,7 +262,7 @@ fn resolve_styles_prepared_impl(
                 if Some(id) == root {
                     root_font_size = styles[id].font_size;
                 }
-                push_container(&mut active_containers, id, &styles[id], viewport_width, viewport_height);
+                push_container(&mut active_containers, depths[id], &styles[id], viewport_width, viewport_height);
                 continue;
             }
         }
@@ -680,7 +680,7 @@ fn resolve_styles_prepared_impl(
         if Some(id) == root {
             root_font_size = style.font_size;
         }
-        push_container(&mut active_containers, id, &style, viewport_width, viewport_height);
+        push_container(&mut active_containers, depths[id], &style, viewport_width, viewport_height);
         if let Some(plan) = plan.as_mut() {
             let same_style =
                 id < known && styles[id] == style && set_flags_by_node[id] == set_flags;
@@ -733,7 +733,7 @@ fn resolve_styles_prepared_impl(
     let mut pseudo_active_containers: Vec<ActiveContainer> = Vec::new();
     for &id in &order {
         while let Some(container) = pseudo_active_containers.last() {
-            if slots.contains(dom, container.node_id, id) {
+            if depths[id] > container.depth {
                 break;
             }
             pseudo_active_containers.pop();
@@ -756,10 +756,10 @@ fn resolve_styles_prepared_impl(
         }
         let Some(pseudo_index) = pseudo_index else { break };
         if plan.as_ref().is_some_and(|plan| !plan.restyle[id]) {
-            push_container(&mut pseudo_active_containers, id, &styles[id], viewport_width, viewport_height);
+            push_container(&mut pseudo_active_containers, depths[id], &styles[id], viewport_width, viewport_height);
             continue;
         }
-        selector_context.candidates(dom, id, pseudo_index, &rule_scopes, &mut candidates);
+        selector_context.candidates(dom, id, pseudo_index, &rule_scopes, true, &mut candidates);
         // Reset stylesheets often style every ::before and ::after. Only a
         // matching content declaration can generate a box in this renderer.
         if candidates.iter().any(|&key| pseudo_index.selectors[key].sets_content) {
@@ -816,7 +816,7 @@ fn resolve_styles_prepared_impl(
                 );
             }
         }
-        push_container(&mut pseudo_active_containers, id, &styles[id], viewport_width, viewport_height);
+        push_container(&mut pseudo_active_containers, depths[id], &styles[id], viewport_width, viewport_height);
     }
 
     if let (Some(plan), Some(old)) = (plan, reuse) {
@@ -842,8 +842,10 @@ fn resolve_styles_prepared_impl(
 }
 
 /// All nodes below `count`, parents first. Detached trees follow the document.
-fn tree_order(dom: &Dom, slots: &crate::layout::flat::Slots, count: usize) -> Vec<NodeId> {
+/// All nodes, each before those inside it, and the depth of every node.
+fn tree_order(dom: &Dom, slots: &crate::layout::flat::Slots, count: usize) -> (Vec<NodeId>, Vec<u32>) {
     let mut order = Vec::with_capacity(count);
+    let mut depths = vec![0; dom.nodes.len()];
     let mut seen = vec![false; dom.nodes.len()];
     let mut stack = Vec::new();
     // The second round covers nodes missing from their parent's child list.
@@ -852,27 +854,28 @@ fn tree_order(dom: &Dom, slots: &crate::layout::flat::Slots, count: usize) -> Ve
             if seen[root] || dom.nodes[root].parent.is_some() != attached {
                 continue;
             }
-            stack.push(root);
-            while let Some(id) = stack.pop() {
+            stack.push((root, 0));
+            while let Some((id, depth)) = stack.pop() {
                 if core::mem::replace(&mut seen[id], true) {
                     continue;
                 }
                 if id < count {
                     order.push(id);
                 }
-                stack.extend(slots.nodes(id).iter().rev());
+                depths[id] = depth;
+                stack.extend(slots.nodes(id).iter().rev().map(|&node| (node, depth + 1)));
                 stack.extend(dom.nodes[id].children.iter().rev().copied().filter(|&child| {
                     dom.nodes.get(child).is_some() && slots.parent(dom, child) == Some(id)
-                }));
+                }).map(|child| (child, depth + 1)));
             }
         }
     }
-    order
+    (order, depths)
 }
 
 fn push_container(
     active: &mut Vec<ActiveContainer>,
-    id: NodeId,
+    depth: u32,
     style: &ComputedStyle,
     viewport_width: i32,
     viewport_height: i32,
@@ -882,7 +885,7 @@ fn push_container(
             .last()
             .map_or((viewport_width, viewport_height), |outer| (outer.inline_size, outer.block_size));
         active.push(ActiveContainer {
-            node_id: id,
+            depth,
             names: style.container_names.clone(),
             inline_size: estimated_content_inline_size(style, inline),
             block_size: estimated_content_block_size(style, block),
@@ -921,7 +924,7 @@ fn apply_author_rules(
         NodeType::Element { tag, attrs } => (tag, attrs),
         _ => return (0, true),
     };
-    selector_state.candidates(dom, node_id, rule_index, rule_scopes, candidates);
+    selector_state.candidates(dom, node_id, rule_index, rule_scopes, true, candidates);
     // The reference pass has no `shared`. It also proves the index itself.
     #[cfg(feature = "host")]
     if shared.is_none() && node_id % 16 == 0 {

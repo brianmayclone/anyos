@@ -26,6 +26,87 @@ struct IndexedSelector {
     specificity: Specificity,
     sets_content: bool,
     phases: u8,
+    /// What the element and those around it must have, see `Needs`.
+    needs: Needs,
+}
+
+/// Names without which a selector cannot match. Most candidates fail here,
+/// without a look at the selector itself.
+#[derive(Clone, Copy, Default)]
+struct Needs {
+    /// One bit for each name of the element.
+    own: u64,
+    /// Places of names of its ancestors in `Names`, 0 for none.
+    above: [u16; 4],
+}
+
+/// The names of all ancestors of an element, as a Bloom filter.
+#[derive(Clone)]
+struct Names([u64; 64]);
+
+impl Names {
+    fn place(key: u64) -> u16 {
+        (key as u16 & 0xfff).max(1)
+    }
+
+    fn insert(&mut self, key: u64) {
+        let place = Self::place(key) as usize;
+        self.0[place / 64] |= 1 << (place % 64);
+    }
+
+    fn may_have(&self, places: &[u16; 4]) -> bool {
+        places.iter().all(|&place| place == 0 || self.0[place as usize / 64] >> (place % 64) & 1 != 0)
+    }
+}
+
+fn own_bit(key: u64) -> u64 {
+    1 << (key >> 12 & 63)
+}
+
+/// Tag, ID and classes of a compound, named as in `element_keys`.
+fn compound_keys(part: &SimpleSelector) -> impl Iterator<Item = u64> + '_ {
+    part.id.iter().map(|id| mix_text(BY_ID, id))
+        .chain(part.classes.iter().map(|class| mix_text(BY_CLASS, class)))
+        .chain(part.tag.map(|tag| mix(BY_TAG, tag as u64)))
+}
+
+impl Needs {
+    fn of(selector: &Selector) -> Self {
+        // `:host` and `::slotted()` leave the tree of the element.
+        fn leaves_tree(part: &SimpleSelector) -> bool {
+            part.pseudo_classes.iter().any(|class| matches!(class,
+                PseudoClass::Host | PseudoClass::HostMatches(_) | PseudoClass::Slotted(_)))
+        }
+        let mut needs = Self::default();
+        let mut rest = selector;
+        let mut subject = true;
+        let mut ancestor = true;
+        let mut used = 0;
+        loop {
+            let (part, left) = match rest {
+                Selector::Universal => return needs,
+                Selector::Simple(part) => (part, None),
+                Selector::Descendant(left, part) | Selector::Child(left, part) => (part, Some((left, true))),
+                Selector::AdjacentSibling(left, part) | Selector::GeneralSibling(left, part) => (part, Some((left, false))),
+            };
+            if leaves_tree(part) {
+                return if subject { Self::default() } else { needs };
+            }
+            if subject {
+                needs.own = compound_keys(part).fold(0, |bits, key| bits | own_bit(key));
+            } else if ancestor {
+                for key in compound_keys(part) {
+                    if used < needs.above.len() {
+                        needs.above[used] = Names::place(key);
+                        used += 1;
+                    }
+                }
+            }
+            let Some((left, above)) = left else { return needs };
+            // Ancestors of a sibling are ancestors of the element as well.
+            (rest, ancestor, subject) = (left, above, false);
+        }
+    }
 }
 
 /// Whether the result can change without a change to the element, its
@@ -879,6 +960,7 @@ impl RuleIndex {
                 specificity: selector.specificity(),
                 sets_content,
                 phases,
+                needs: Needs::of(selector),
             });
             // The parts next to `::slotted()` belong to the slot.
             let slotted = |leaf: &&SimpleSelector| {
@@ -923,14 +1005,16 @@ impl RuleIndex {
         if self.keyed.is_empty() {
             return;
         }
+        let mut keys = Vec::with_capacity(16);
+        element_keys(tag, attrs, &mut keys);
+        let own = keys.iter().fold(0, |bits, &key| bits | own_bit(key));
         let append = |hash: u64| {
             let group = (hash >> (64 - GROUP_BITS)) as usize;
             let entries = &self.keyed[self.starts[group] as usize..self.starts[group + 1] as usize];
             let first = entries.partition_point(|entry| entry.0 < hash);
-            buf.extend(entries[first..].iter().take_while(|entry| entry.0 == hash).map(|entry| entry.1 as usize));
+            buf.extend(entries[first..].iter().take_while(|entry| entry.0 == hash).map(|entry| entry.1 as usize)
+                .filter(|&key| self.selectors[key].needs.own & !own == 0));
         };
-        let mut keys = Vec::with_capacity(16);
-        element_keys(tag, attrs, &mut keys);
         keys.into_iter().for_each(append);
     }
 

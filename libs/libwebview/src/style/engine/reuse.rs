@@ -244,12 +244,13 @@ fn distant_matches(
     index: &RuleIndex,
     scopes: &[RuleScope],
     context: &SelectorContext,
+    named: bool,
     candidates: &mut Vec<usize>,
 ) -> u64 {
     let NodeType::Element { tag, attrs } = &dom.nodes[id].node_type else {
         return 0;
     };
-    context.candidates(dom, id, index, scopes, candidates);
+    context.candidates(dom, id, index, scopes, named, candidates);
     let mut hash = 0;
     for &key in candidates.iter() {
         let item = index.selectors[key];
@@ -393,7 +394,7 @@ impl<'a> SheetDelta<'a> {
         }
         for index in &self.removed {
             if !index.selectors.is_empty() {
-                context.candidates(dom, id, index, &self.removed_scopes, candidates);
+                context.candidates(dom, id, index, &self.removed_scopes, true, candidates);
                 if !candidates.is_empty() {
                     return true;
                 }
@@ -403,7 +404,7 @@ impl<'a> SheetDelta<'a> {
             if index.selectors.is_empty() {
                 continue;
             }
-            context.candidates(dom, id, index, &self.added_scopes, candidates);
+            context.candidates(dom, id, index, &self.added_scopes, true, candidates);
             if candidates.iter().any(|&key| {
                 let item = index.selectors[key];
                 let selector = &self.added_rules[item.rule].0.selectors[item.branch];
@@ -528,13 +529,13 @@ impl StyleReuse {
                 if !asked {
                     prints[id].distant = old.map_or(0, |old| old.distant);
                 } else if !near[id] || general {
-                    prints[id].distant = distant_matches(dom, id, prepared, distant, scopes, context, &mut candidates);
+                    prints[id].distant = distant_matches(dom, id, prepared, distant, scopes, context, !near[id], &mut candidates);
                 }
             }
         }
         if !forms.selectors.is_empty() {
             for id in 0..count {
-                prints[id].forms = distant_matches(dom, id, prepared, forms, scopes, context, &mut candidates);
+                prints[id].forms = distant_matches(dom, id, prepared, forms, scopes, context, true, &mut candidates);
             }
         }
         let mut plan = ReusePlan {
@@ -622,7 +623,7 @@ impl StyleReuse {
         if !asked {
             // Other changes may have altered the answers for these.
             for id in (0..count).filter(|&id| plan.restyle[id] && (general || !plan.near[id])) {
-                plan.prints[id].distant = distant_matches(dom, id, prepared, distant, scopes, context, &mut candidates);
+                plan.prints[id].distant = distant_matches(dom, id, prepared, distant, scopes, context, !plan.near[id], &mut candidates);
             }
         }
         for (id, tokens) in new_tokens {
