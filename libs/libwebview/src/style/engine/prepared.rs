@@ -55,6 +55,30 @@ fn is_distant(selector: &Selector) -> bool {
     }
 }
 
+/// Whether the state of a form decides, which more than attributes tell.
+fn asks_forms(selector: &Selector) -> bool {
+    fn simple(part: &SimpleSelector) -> bool {
+        part.pseudo_classes.iter().any(|class| match class {
+            PseudoClass::Has(list) => list.iter().flatten().any(|(_, step)| simple(step)),
+            PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list)
+                | PseudoClass::HostMatches(list) | PseudoClass::Slotted(list) => list.iter().any(asks_forms),
+            other => is_form_state(other),
+        })
+    }
+    match selector {
+        Selector::Universal => false,
+        Selector::Simple(part) => simple(part),
+        Selector::Descendant(left, part)
+        | Selector::Child(left, part)
+        | Selector::AdjacentSibling(left, part)
+        | Selector::GeneralSibling(left, part) => simple(part) || asks_forms(left),
+    }
+}
+
+fn is_form_state(class: &PseudoClass) -> bool {
+    matches!(class, PseudoClass::Valid | PseudoClass::Invalid | PseudoClass::Default | PseudoClass::Indeterminate)
+}
+
 /// Which elements a change elsewhere can concern, named by the key their
 /// selectors require. The key 0 stands for any element.
 #[derive(Clone, Default)]
@@ -64,6 +88,8 @@ struct Invalidation {
     tokens: Vec<(u64, u64)>,
     /// Elements whose selectors count or follow siblings.
     structure: Vec<u64>,
+    /// What an element needs to take part in the answer of a `:has()`.
+    within: Vec<u64>,
 }
 
 impl Invalidation {
@@ -109,8 +135,11 @@ impl Invalidation {
                 | PseudoClass::OnlyOfType | PseudoClass::FirstOfType | PseudoClass::LastOfType | PseudoClass::Empty => {
                     self.structure.push(leaf);
                 }
-                // `:has()` and form states are looked up in every pass. All
-                // others follow from attributes that concern the whole subtree.
+                PseudoClass::Has(list) => {
+                    list.iter().flatten().for_each(|(_, step)| step_names(step, &mut self.within));
+                }
+                // Form states are looked up in every pass. All others follow
+                // from attributes that concern the whole subtree.
                 _ => {}
             }
         }
@@ -121,12 +150,73 @@ impl Invalidation {
         self.tokens.dedup();
         self.structure.sort_unstable();
         self.structure.dedup();
+        self.within.sort_unstable();
+        self.within.dedup();
     }
 
     /// The keys of the elements that a token of another one concerns.
     fn concerned(&self, token: u64) -> impl Iterator<Item = u64> + '_ {
         let first = self.tokens.partition_point(|entry| entry.0 < token);
         self.tokens[first..].iter().take_while(move |entry| entry.0 == token).map(|entry| entry.1)
+    }
+}
+
+/// Stands for elements that are new or have another place among the others.
+const ANY_PLACE: u64 = 1;
+
+/// What must happen to an element before it can answer one step of a `:has()`
+/// differently: the names of which it has one, or 0 for anything at all.
+fn step_names(step: &SimpleSelector, names: &mut Vec<u64>) {
+    /// Other elements decide as well, or states that no name tells.
+    fn open(part: &SimpleSelector) -> bool {
+        part.pseudo_classes.iter().any(|class| match class {
+            PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => {
+                list.iter().any(|inner| !matches!(inner, Selector::Simple(part) if !open(part)))
+            }
+            PseudoClass::HostMatches(_) | PseudoClass::Host | PseudoClass::Slotted(_) | PseudoClass::Has(_) => true,
+            _ => false,
+        })
+    }
+    /// Names of which every matching element has one.
+    fn required(part: &SimpleSelector) -> Option<Vec<u64>> {
+        part.id.as_ref().map(|id| mix_text(BY_ID, id))
+            .or_else(|| part.classes.first().map(|class| mix_text(BY_CLASS, class)))
+            .or_else(|| part.attrs.first().map(|attr| mix_folded(BY_ATTRIBUTE, &attr.name)))
+            .or_else(|| part.tag.map(|tag| mix(BY_TAG, tag as u64)))
+            .map(|name| vec![name])
+            .or_else(|| part.pseudo_classes.iter().find_map(|class| match class {
+                PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter()
+                    .map(|inner| if let Selector::Simple(part) = inner { required(part) } else { None })
+                    .collect::<Option<Vec<_>>>()
+                    .map(|names| names.concat()),
+                _ => None,
+            }))
+    }
+    /// Every name that takes part, false if that is not all.
+    fn mentioned(part: &SimpleSelector, names: &mut Vec<u64>) -> bool {
+        names.extend(part.id.iter().map(|id| mix_text(BY_ID, id)));
+        names.extend(part.classes.iter().map(|class| mix_text(BY_CLASS, class)));
+        names.extend(part.attrs.iter().map(|attr| mix_folded(BY_ATTRIBUTE, &attr.name)));
+        part.pseudo_classes.iter().all(|class| match class {
+            PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => list.iter()
+                .all(|inner| matches!(inner, Selector::Simple(part) if mentioned(part, names))),
+            // A pass with other states starts over.
+            PseudoClass::Hover | PseudoClass::Active | PseudoClass::Focus | PseudoClass::FocusVisible
+            | PseudoClass::FocusWithin | PseudoClass::FirstChild | PseudoClass::LastChild | PseudoClass::Nth(_)
+            | PseudoClass::OnlyChild | PseudoClass::OnlyOfType | PseudoClass::FirstOfType | PseudoClass::LastOfType
+            | PseudoClass::Empty | PseudoClass::Root => true,
+            _ => false,
+        })
+    }
+    if open(step) {
+        names.push(0);
+    } else if let Some(required) = required(step) {
+        names.extend(required);
+    } else {
+        names.push(ANY_PLACE);
+        if !mentioned(step, names) {
+            names.push(0);
+        }
     }
 }
 
@@ -379,6 +469,8 @@ pub struct PreparedStylesheets {
     rule_index: RuleIndex,
     pseudo_index: Option<alloc::boxed::Box<RuleIndex>>,
     distant_index: RuleIndex,
+    /// Selectors that ask for the state of a form.
+    forms_index: RuleIndex,
     /// The rules that paint an inline SVG, and those that hide parts of it.
     paint_index: RuleIndex,
     hide_index: RuleIndex,
@@ -395,6 +487,7 @@ struct SheetParts {
     main: RuleIndex,
     pseudo: RuleIndex,
     distant: RuleIndex,
+    forms: RuleIndex,
     paint: RuleIndex,
     hide: RuleIndex,
     /// Some rule generates content.
@@ -435,6 +528,7 @@ impl SheetParts {
             main: RuleIndex::default(),
             pseudo: RuleIndex::default(),
             distant: RuleIndex::default(),
+            forms: RuleIndex::default(),
             paint: RuleIndex::default(),
             hide: RuleIndex::default(),
             generates: false,
@@ -450,7 +544,8 @@ impl SheetParts {
             let plain = |selector: &Selector| selector.pseudo_element().is_none();
             parts.main.add(at, rule, plain);
             parts.pseudo.add(at, rule, |selector| !plain(selector));
-            parts.distant.add(at, rule, is_distant);
+            parts.distant.add(at, rule, |selector| is_distant(selector) && !asks_forms(selector));
+            parts.forms.add(at, rule, asks_forms);
             parts.generates |= !rule.selectors.iter().all(plain)
                 && rule.declarations.iter().any(|d| matches!(d.property, Property::Content));
             // A page draws hundreds of icons, and few of its rules have
@@ -543,6 +638,7 @@ impl PreparedStylesheets {
             rule_index: RuleIndex::default(),
             pseudo_index: None,
             distant_index: RuleIndex::default(),
+            forms_index: RuleIndex::default(),
             paint_index: RuleIndex::default(),
             hide_index: RuleIndex::default(),
             layer_count: global_layer_order.len(),
@@ -572,6 +668,7 @@ impl PreparedStylesheets {
             prepared.rule_index.append(&parts.main, start);
             pseudo_index.append(&parts.pseudo, start);
             prepared.distant_index.append(&parts.distant, start);
+            prepared.forms_index.append(&parts.forms, start);
             prepared.paint_index.append(&parts.paint, start);
             prepared.hide_index.append(&parts.hide, start);
             prepared.rule_references.extend_from_slice(&parts.references);
@@ -592,10 +689,11 @@ impl PreparedStylesheets {
                 prepared.attr_features.extend(&parts.attr_features);
                 prepared.invalidation.tokens.extend_from_slice(&parts.invalidation.tokens);
                 prepared.invalidation.structure.extend_from_slice(&parts.invalidation.structure);
+                prepared.invalidation.within.extend_from_slice(&parts.invalidation.within);
                 cache.0.insert(key, parts);
             }
         }
-        for index in [&mut prepared.rule_index, &mut prepared.distant_index, &mut prepared.paint_index, &mut prepared.hide_index] {
+        for index in [&mut prepared.rule_index, &mut prepared.distant_index, &mut prepared.forms_index, &mut prepared.paint_index, &mut prepared.hide_index] {
             index.finish();
         }
         prepared.invalidation.finish();

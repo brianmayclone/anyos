@@ -50,14 +50,17 @@ struct Fingerprint {
     inline: u64,
     /// Which selectors matched because of nodes elsewhere in the tree.
     distant: u64,
+    /// The same for the state of forms.
+    forms: u64,
 }
 
 /// Classes, ID and attributes of a node, each with a hash of its value.
 type Tokens = Vec<(u64, u64)>;
 
 fn tokens(dom: &Dom, id: NodeId) -> Tokens {
-    let NodeType::Element { attrs, .. } = &dom.nodes[id].node_type else { return Tokens::new() };
-    let mut found = Tokens::with_capacity(attrs.len());
+    let NodeType::Element { tag, attrs } = &dom.nodes[id].node_type else { return Tokens::new() };
+    let mut found = Tokens::with_capacity(attrs.len() + 1);
+    found.push((mix(BY_TAG, *tag as u64), 0));
     for attr in attrs {
         if attr.name.eq_ignore_ascii_case("id") {
             found.push((mix_text(BY_ID, &attr.value), 0));
@@ -187,7 +190,7 @@ fn fingerprint(dom: &Dom, id: NodeId, features: &AttrRecalcFeatures) -> Fingerpr
             _ => {}
         }
     }
-    Fingerprint { own, wide, place: empty as u64, inline, distant: 0 }
+    Fingerprint { own, wide, place: empty as u64, inline, distant: 0, forms: 0 }
 }
 
 /// Add what sibling selectors can see of each child's position. Everything
@@ -229,15 +232,20 @@ fn place_children(dom: &Dom, parent: NodeId, features: &AttrRecalcFeatures, prin
     }
 }
 
+fn has_form_state(tag: Tag) -> bool {
+    matches!(tag, Tag::Form | Tag::Fieldset | Tag::Input | Tag::Select | Tag::Textarea | Tag::Button
+        | Tag::Option | Tag::Progress | Tag::Unknown)
+}
+
 fn distant_matches(
     dom: &Dom,
     id: NodeId,
     prepared: &PreparedStylesheets,
+    index: &RuleIndex,
     scopes: &[RuleScope],
     context: &SelectorContext,
     candidates: &mut Vec<usize>,
 ) -> u64 {
-    let index = &prepared.distant_index;
     let NodeType::Element { tag, attrs } = &dom.nodes[id].node_type else {
         return 0;
     };
@@ -246,6 +254,10 @@ fn distant_matches(
     for &key in candidates.iter() {
         let item = index.selectors[key];
         let selector = &prepared.rules[item.rule].0.selectors[item.branch];
+        // Of all elements, `:invalid` alone still concerns only a few.
+        if leaf_simple(selector).is_some_and(|leaf| leaf.pseudo_classes.iter().any(is_form_state)) && !has_form_state(*tag) {
+            continue;
+        }
         if context.matches_scoped(selector, dom, id, scopes[item.rule], true) {
             // Shared rules keep their address while either sheet list lives.
             hash = mix(hash, selector as *const Selector as u64);
@@ -474,20 +486,55 @@ impl StyleReuse {
             }
         }
         let mut near = vec![true; count];
-        let distant = &prepared.distant_index;
+        let (distant, forms) = (&prepared.distant_index, &prepared.forms_index);
+        let general = !distant.wildcard.is_empty() || !distant.outside.is_empty();
+        let mut asked = true;
         if !distant.selectors.is_empty() {
             let same_sheets = self.prepared.as_deref().is_some_and(|old| core::ptr::eq(old, prepared))
                 && self.near.len() == self.prints.len();
-            let general = !distant.wildcard.is_empty() || !distant.outside.is_empty();
+            // The answer of a `:has()` only changes with an element that has
+            // one of the names it asks for, or that had one before.
+            let within = &prepared.invalidation.within;
+            let named = |tokens: &Tokens| tokens.iter().any(|token| within.binary_search(&token.0).is_ok());
+            let concerns = |id: NodeId| {
+                named(&old_tokens[id]) || new_tokens.get(&id).is_some_and(named)
+            };
+            let any_place = within.binary_search(&ANY_PLACE).is_ok();
+            asked = !same_sheets || self.state != *state || self.scopes != scopes || within.first() == Some(&0)
+                || (0..count).any(|id| {
+                    let Some(old) = self.prints.get(id) else { return any_place || concerns(id) };
+                    let new = &prints[id];
+                    if any_place && (old.wide, old.place) != (new.wide, new.place) {
+                        return true;
+                    }
+                    if old.wide == new.wide {
+                        return (old.own != new.own || old.place != new.place) && concerns(id);
+                    }
+                    // Moved, along with all that is inside.
+                    let mut open = vec![id];
+                    while let Some(id) = open.pop() {
+                        if concerns(id) {
+                            return true;
+                        }
+                        open.extend(dom.nodes[id].children.iter().copied().filter(|&child| child < count));
+                    }
+                    false
+                });
             for id in 0..count {
-                let known = same_sheets && self.near.get(id) == Some(&true) && self.prints[id].own == prints[id].own;
-                if known && !general {
-                    continue;
-                }
+                let old = self.prints.get(id);
+                let known = same_sheets && self.near[..].get(id) == Some(&true)
+                    && old.is_some_and(|old| old.own == prints[id].own);
                 near[id] = known || !distant.concerns(dom, id, &mut candidates);
-                if !near[id] || general {
-                    prints[id].distant = distant_matches(dom, id, prepared, scopes, context, &mut candidates);
+                if !asked {
+                    prints[id].distant = old.map_or(0, |old| old.distant);
+                } else if !near[id] || general {
+                    prints[id].distant = distant_matches(dom, id, prepared, distant, scopes, context, &mut candidates);
                 }
+            }
+        }
+        if !forms.selectors.is_empty() {
+            for id in 0..count {
+                prints[id].forms = distant_matches(dom, id, prepared, forms, scopes, context, &mut candidates);
             }
         }
         let mut plan = ReusePlan {
@@ -572,6 +619,12 @@ impl StyleReuse {
                 }
             }
         }
+        if !asked {
+            // Other changes may have altered the answers for these.
+            for id in (0..count).filter(|&id| plan.restyle[id] && (general || !plan.near[id])) {
+                plan.prints[id].distant = distant_matches(dom, id, prepared, distant, scopes, context, &mut candidates);
+            }
+        }
         for (id, tokens) in new_tokens {
             old_tokens[id] = tokens;
         }
@@ -642,7 +695,8 @@ mod reuse_tests {
         ".a:not(.b) > li { margin-top: 1px } :is(.b, #r) .c:not([data-on]) { margin-top: 2px } ul:where(.c .a) * { left: 4px } \
          :not(.a .b) > .c { bottom: 3px } #r li { text-indent: 5px } #r ~ * > * { text-indent: 6px }",
         "li:empty + .b { bottom: 1px } ul:first-child .a { bottom: 2px } .c:nth-child(2) ~ li ul { bottom: 4px } \
-         [data-on=n] ~ [data-on] li { top: 5px } ul:not(:has(.a)) .b { top: 6px } [class=a] > :last-child::before { content: 'z' }",
+         [data-on=n] ~ [data-on] li { top: 5px } ul:not(:has(.a)) .b { top: 6px } li:has(> :not(:empty)) { z-index: 3 } ul:has(+ :where(.b, [data-on])) { z-index: 4 } \
+         ul:has(:not(.a)) > .c { z-index: 5 } [class=a] > :last-child::before { content: 'z' }",
     ];
 
     /// Every pass below is compared with a full cascade inside
