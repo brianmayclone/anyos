@@ -20,6 +20,7 @@ pub mod proc;
 pub mod pthread;
 pub mod share;
 pub mod signal;
+pub mod stream;
 pub mod sync;
 pub mod sysctl;
 pub mod time;

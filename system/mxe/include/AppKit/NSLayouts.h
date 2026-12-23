@@ -113,6 +113,23 @@ typedef NS_ENUM(NSInteger, NSScrollerStyle) { NSScrollerStyleLegacy, NSScrollerS
 @property BOOL hasVerticalScroller, hasHorizontalScroller, autohidesScrollers, drawsBackground;
 @property NSUInteger borderType;
 @end
+@interface NSController : NSObject <NSCoding>
+- (BOOL)commitEditing; - (void)discardEditing; @property (readonly, getter=isEditing) BOOL editing;
+@end
+@interface NSObjectController : NSController
+- (instancetype)initWithContent:(nullable id)content;
+@property (nullable, strong) id content; @property (readonly, strong) id selection; @property (readonly, copy) NSArray *selectedObjects;
+@property (nullable, assign) Class objectClass; @property (getter=isEditable) BOOL editable; @property (readonly) BOOL canAdd, canRemove; @property BOOL automaticallyPreparesContent;
+- (id)newObject; - (void)prepareContent; - (void)addObject:(id)object; - (void)removeObject:(id)object; - (IBAction)add:(nullable id)sender; - (IBAction)remove:(nullable id)sender;
+@end
+@interface NSArrayController : NSObjectController
+@property (readonly, strong) id arrangedObjects; @property (copy) NSArray<NSSortDescriptor *> *sortDescriptors; @property (nullable, strong) NSPredicate *filterPredicate;
+@property (copy, readonly) NSIndexSet *selectionIndexes; @property (readonly) NSUInteger selectionIndex; @property BOOL avoidsEmptySelection, selectsInsertedObjects, preservesSelection, clearsFilterPredicateOnInsertion;
+@property (readonly) BOOL canSelectNext, canSelectPrevious;
+- (void)rearrangeObjects; - (NSArray *)arrangeObjects:(NSArray *)objects; - (BOOL)setSelectionIndexes:(NSIndexSet *)indexes; - (BOOL)setSelectionIndex:(NSUInteger)index; - (BOOL)setSelectedObjects:(NSArray *)objects;
+- (IBAction)selectNext:(nullable id)sender; - (IBAction)selectPrevious:(nullable id)sender; - (IBAction)insert:(nullable id)sender;
+- (void)addObjects:(NSArray *)objects; - (void)removeObjects:(NSArray *)objects; - (void)insertObject:(id)object atArrangedObjectIndex:(NSUInteger)index; - (void)removeObjectAtArrangedObjectIndex:(NSUInteger)index; - (void)removeObjectsAtArrangedObjectIndexes:(NSIndexSet *)indexes;
+@end
 @interface NSUserDefaultsController : NSObject <NSCoding>
 @property (class, readonly, strong) NSUserDefaultsController *sharedUserDefaultsController;
 @property (readonly, strong) NSUserDefaults *defaults;

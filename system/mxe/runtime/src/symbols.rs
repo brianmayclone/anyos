@@ -127,7 +127,9 @@ fn own(t: &mut Table) {
         "CCHmac" => digest::hmac,
         "getifaddrs" => net::getifaddrs, "freeifaddrs" => net::freeifaddrs, "getmntinfo" => fs::getmntinfo,
         "removexattr" => extra::removexattr, "lchmod" => fs::lchmod, "quotactl" => misc::unsupported,
-        "__swbuf" => misc::swbuf, "__darwin_check_fd_set_overflow" => misc::fd_set_fits,
+        "__swbuf" => stream::swbuf, "__srget" => stream::srget, "fopen" => stream::fopen, "fdopen" => stream::fdopen, "freopen" => stream::freopen,
+        "popen" => stream::popen, "pclose" => stream::pclose, "tmpfile" => stream::tmpfile, "fclose" => stream::fclose, "setvbuf" => stream::setvbuf,
+        "setbuf" => stream::setbuf, "setbuffer" => stream::setbuffer, "setlinebuf" => stream::setlinebuf, "__darwin_check_fd_set_overflow" => misc::fd_set_fits,
         "getxattr" => extra::getxattr, "listxattr" => extra::listxattr,
 
         "mxe_catalog_picture" => catalog::mxe_catalog_picture,

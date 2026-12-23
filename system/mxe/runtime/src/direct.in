@@ -7,10 +7,10 @@ direct! {
     ceill chmod chown chroot clearerr clock copysign copysignf copysignl cos cosf cosh coshf cosl
     crypt ctime ctime_r daemon difftime dirname div dprintf drand48 dup dup2 duplocale ecvt
     endgrent endpwent erand48 erf erfc erff err errx exp exp10 exp2 exp2f expf expl expm1 expm1f
-    fabs fabsf fabsl fchdir fchmod fchown fclose fcvt fdatasync fdim fdopen feof ferror fflush ffs
+    fabs fabsf fabsl fchdir fchmod fchown fcvt fdatasync fdim feof ferror fflush ffs
     ffsl ffsll fgetc fgetpos fgets fgetwc fileno flock flockfile floor floorf floorl fma fmaf fmax
-    fmaxf fmaxl fmin fminf fminl fmod fmodf fmodl fopen fork fprintf fputc fputs fputwc fputws
-    fread freelocale freopen frexp frexpf frexpl fscanf fseek fseeko fsetpos fsync ftell ftello
+    fmaxf fmaxl fmin fminf fminl fmod fmodf fmodl fork fprintf fputc fputs fputwc fputws
+    fread freelocale frexp frexpf frexpl fscanf fseek fseeko fsetpos fsync ftell ftello
     ftok ftruncate ftrylockfile funlockfile fwide fwrite gcvt getc getc_unlocked getchar getcwd
     getdelim getdtablesize getegid getentropy getenv geteuid getgid getgrent getgrgid getgrgid_r
     getgrnam getgrnam_r getgroups gethostbyname gethostname getline getlogin getlogin_r getopt
@@ -29,26 +29,26 @@ direct! {
     mbsnrtowcs mbsrtowcs mbstowcs mbtowc memccpy memchr memmem mkdir mkdtemp mkfifo mkostemp
     mkstemp mkstemps mktemp mktime mlock modf modff modfl  mrand48 munlock munmap nan nanf
     nanosleep nearbyint nearbyintf nextafter nextafterf nexttoward nftw nice nrand48 open_memstream
-    openpty pause pclose pipe poll popen posix_memalign posix_openpt pow powf powl pread printf
+    openpty pause pipe poll posix_memalign posix_openpt pow powf powl pread printf
     ptsname putc putc_unlocked putchar putenv puts putwc putwchar pwrite qsort quick_exit rand
     rand_r random readlink readv regcomp regerror regexec regfree remainder remainderf remove
     remque remquo rename rewind rint rintf rintl rmdir round roundf roundl scalb scalbln scalbn
     scalbnf scandir scanf sched_get_priority_max sched_get_priority_min sched_yield seed48
-    sem_close sem_open sem_post sem_trywait sem_unlink sem_wait setbuf setegid setenv seteuid
-    setgid setgrent setgroups setpgid setpriority setpwent setregid setreuid setsid setuid setvbuf
+    sem_close sem_open sem_post sem_trywait sem_unlink sem_wait setegid setenv seteuid
+    setgid setgrent setgroups setpgid setpriority setpwent setregid setreuid setsid setuid
     shutdown significand sin sinf sinh sinhf sinl sleep snprintf sprintf sqrt sqrtf sqrtl srand
     srand48 srandom sscanf stpcpy stpncpy strcasecmp strcasestr strcat strchr strcmp strcoll
     strcoll_l strcpy strcspn strdup strftime strftime_l strlcat strlcpy strncasecmp strncat strncmp
     strncpy strndup strnlen strpbrk strptime strrchr strsep strspn strstr strtod strtod_l strtof
     strtof_l strtoimax strtok strtok_r strtol strtold strtold_l strtoll strtoul strtoull strtoumax
     strxfrm strxfrm_l swab symlink sync system tan tanf tanh tanhf tanl tcdrain tcflush tcgetpgrp
-    tcsetpgrp tdelete tempnam tfind tgamma time timegm tmpfile tmpnam tolower tolower_l toupper
+    tcsetpgrp tdelete tempnam tfind tgamma time timegm tmpnam tolower tolower_l toupper
     toupper_l towlower towlower_l towupper towupper_l trunc truncate truncf truncl tsearch ttyname
     ttyname_r twalk tzset umask ungetc ungetwc unlink unlockpt unsetenv uselocale usleep vasprintf
     vdprintf verr vfprintf vfscanf vprintf vscanf vsnprintf vsprintf vsscanf vswprintf vwarn vwarnx verrx vsyslog warn
     warnx wcrtomb wcscat wcschr wcscmp wcscoll wcscoll_l wcscpy wcscspn wcsftime wcslen wcsncat
     wcsncmp wcsncpy wcsnlen wcsnrtombs wcspbrk wcsrchr wcsrtombs wcsspn wcsstr wcstod wcstof wcstok
-    wcstol wcstold wcstoll wcstombs wcstoul wcstoull wcswidth wcsxfrm wcsxfrm_l wctob wctomb 
+    wcstol wcstold wcstoll wcstombs wcstoul wcstoull wcswidth wcsxfrm wcsxfrm_l wctob wctomb
     wcwidth wmemchr wmemcmp wmemcpy wmemmove wmemset writev y0 y1 yn
     getprotobynumber lldiv
 }

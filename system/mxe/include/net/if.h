@@ -13,5 +13,7 @@ struct ifconf { int ifc_len; union { char *ifcu_buf; struct ifreq *ifcu_req; } i
 #define IFF_RUNNING 0x40
 #include <sys/cdefs.h>
 __BEGIN_DECLS
+struct if_nameindex { unsigned int if_index; char *if_name; };
+struct if_nameindex *if_nameindex(void); void if_freenameindex(struct if_nameindex *);
 unsigned int if_nametoindex(const char *name); char *if_indextoname(unsigned int i, char *name);
 __END_DECLS

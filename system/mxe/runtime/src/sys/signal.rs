@@ -209,6 +209,17 @@ unsafe fn run_translated(signal: c_int, handler: usize, info: *mut u8, mask: u32
     crate::arm64::call(handler, &[signal as usize, info as usize, u as usize]);
 }
 
+/// With MXE_DEBUG, a program that has no handler of its own tells where it failed.
+pub fn report_faults() {
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = fault as *const () as usize;
+        action.sa_flags = libc::SA_SIGINFO | libc::SA_NODEFER;
+        for signal in [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc::SIGFPE] {
+            libc::sigaction(signal, &action, std::ptr::null_mut());
+        }
+    }
+}
 unsafe extern "C" fn fault(linux: c_int, info: *mut libc::siginfo_t) {
     eprintln!("mxe: the program was stopped by signal {linux} at address {:#x}", (*info).si_addr() as usize);
     crate::arm64::report();

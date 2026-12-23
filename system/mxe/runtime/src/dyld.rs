@@ -339,6 +339,11 @@ impl Dyld {
                 None => None,
             },
         };
+        let system = |n: usize| self.images[index].image.dylibs.get(n).is_some_and(|l| l.path.starts_with("/usr/lib/libSystem") || l.path.starts_with("/usr/lib/system/"));
+        let found = match bind.ordinal {
+            Ordinal::Library(n) if found.is_none() && system(n) => self.more(bind.name),
+            _ => found,
+        };
         match found {
             Some(address) => address.wrapping_add(bind.addend as usize),
             None => {
@@ -378,6 +383,14 @@ impl Dyld {
         let path = symbols::part_of_system(name)?;
         let index = self.images.iter().position(|l| l.path.to_bytes().ends_with(path.as_bytes()))?;
         self.export(index, name, 0)
+    }
+
+    /// The part of libSystem that is a library of its own because few need it.
+    fn more(&mut self, name: &str) -> Option<usize> {
+        match self.library("/usr/lib/system/libsystem_more.dylib", "") {
+            Ok(Provider::Image(i)) => self.export(i, name, 0).or_else(|| self.export(i, name.split_once('$')?.0, 0)),
+            _ => None,
+        }
     }
 
     /// Finds a name exported by an image or by a library it re-exports.

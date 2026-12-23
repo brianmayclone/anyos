@@ -11,4 +11,5 @@ struct statfs { __uint32_t f_bsize; __int32_t f_iosize; __uint64_t f_blocks, f_b
 #define MNT_NOWAIT 2
 __BEGIN_DECLS
 int statfs(const char *, struct statfs *) __asm("_statfs$INODE64"); int fstatfs(int, struct statfs *) __asm("_fstatfs$INODE64");
+int getfsstat(struct statfs *, int, int) __DARWIN_INODE64(getfsstat); int getmntinfo(struct statfs **, int) __DARWIN_INODE64(getmntinfo);
 __END_DECLS

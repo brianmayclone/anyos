@@ -1,0 +1,308 @@
+// The rest of libSystem that needs nothing from the host: written in terms of
+// other functions of it. Loaded when a program asks for one of these names.
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <fnmatch.h>
+#include <fts.h>
+#include <glob.h>
+#include <ifaddrs.h>
+#include <mach/machine.h>
+#include <mach-o/arch.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <pwd.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+// ---- atomics, which newer headers have as macros only
+#define ATOMIC(T, N, S) \
+  T OSAtomicAdd##N##S(T n, volatile T *p) { return __atomic_add_fetch(p, n, __ATOMIC_SEQ_CST); } \
+  T OSAtomicIncrement##N##S(volatile T *p) { return __atomic_add_fetch(p, 1, __ATOMIC_SEQ_CST); } \
+  T OSAtomicDecrement##N##S(volatile T *p) { return __atomic_sub_fetch(p, 1, __ATOMIC_SEQ_CST); }
+#define SWAP(T, N, S) \
+  bool OSAtomicCompareAndSwap##N##S(T a, T b, T volatile *p) { return __atomic_compare_exchange_n(p, &a, b, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); }
+ATOMIC(int32_t, 32, ) ATOMIC(int32_t, 32, Barrier) ATOMIC(int64_t, 64, ) ATOMIC(int64_t, 64, Barrier)
+SWAP(int32_t, 32, ) SWAP(int32_t, 32, Barrier) SWAP(int64_t, 64, ) SWAP(int64_t, 64, Barrier)
+SWAP(int, Int, ) SWAP(int, Int, Barrier) SWAP(long, Long, ) SWAP(long, Long, Barrier) SWAP(void *, Ptr, ) SWAP(void *, Ptr, Barrier)
+#define BITS(N, OP, S, R, ...) int32_t N##S(uint32_t m, volatile uint32_t *p) { return (int32_t)R(p, m, __ATOMIC_SEQ_CST); }
+BITS(OSAtomicAnd32Orig, &, , __atomic_fetch_and) BITS(OSAtomicAnd32Orig, &, Barrier, __atomic_fetch_and)
+BITS(OSAtomicOr32Orig, |, , __atomic_fetch_or) BITS(OSAtomicOr32Orig, |, Barrier, __atomic_fetch_or)
+BITS(OSAtomicXor32, ^, , __atomic_xor_fetch) BITS(OSAtomicXor32, ^, Barrier, __atomic_xor_fetch)
+BITS(OSAtomicXor32Orig, ^, , __atomic_fetch_xor) BITS(OSAtomicXor32Orig, ^, Barrier, __atomic_fetch_xor)
+// Bit 0 is the highest one of the first byte.
+static bool bit(uint32_t n, volatile void *p, int to) {
+  volatile uint8_t *at = (volatile uint8_t *)p + n / 8; uint8_t mask = 0x80 >> n % 8;
+  return (to ? __atomic_fetch_or(at, mask, __ATOMIC_SEQ_CST) : __atomic_fetch_and(at, (uint8_t)~mask, __ATOMIC_SEQ_CST)) & mask;
+}
+bool OSAtomicTestAndSet(uint32_t n, volatile void *p) { return bit(n, p, 1); }
+bool OSAtomicTestAndSetBarrier(uint32_t n, volatile void *p) { return bit(n, p, 1); }
+bool OSAtomicTestAndClear(uint32_t n, volatile void *p) { return bit(n, p, 0); }
+bool OSAtomicTestAndClearBarrier(uint32_t n, volatile void *p) { return bit(n, p, 0); }
+
+// ---- programs
+extern char ***_NSGetEnviron(void);
+#define ARGUMENTS(first, after) \
+  va_list l; va_start(l, first); size_t n = 1; while (va_arg(l, char *)) n++; va_end(l); \
+  char *v[n + 1]; v[0] = (char *)first; va_start(l, first); for (size_t i = 1; i <= n; i++) v[i] = va_arg(l, char *); after; va_end(l);
+int execl(const char *path, const char *first, ...) { ARGUMENTS(first, ) return execv(path, v); }
+int execlp(const char *file, const char *first, ...) { ARGUMENTS(first, ) return execvp(file, v); }
+int execle(const char *path, const char *first, ...) { ARGUMENTS(first, char **e = va_arg(l, char **)) return execve(path, v, e); }
+
+// ---- walking through folders. The working directory never changes.
+struct _fts { int options; int (*order)(const FTSENT **, const FTSENT **); FTSENT *now, *roots; bool ended; };
+// What nobody outside sees of an entry stands before it.
+struct item { FTSENT *children; FTSENT e; };
+#define ITEM(x) ((struct item *)((char *)(x) - offsetof(struct item, e)))
+static FTSENT *entry(FTS *f, FTSENT *parent, const char *name, size_t start) {
+  size_t len = strlen(name), before = parent ? strlen(parent->fts_path) : 0; bool slash = before && parent->fts_path[before - 1] != '/';
+  struct item *i = calloc(1, sizeof *i + len + 1); struct stat *s = calloc(1, sizeof *s); char *path = malloc(before + slash + len + 1);
+  if (!i || !s || !path) { free(i); free(s); free(path); return NULL; }
+  FTSENT *e = &i->e;
+  if (before) memcpy(path, parent->fts_path, before);
+  if (slash) path[before] = '/';
+  strcpy(path + before + slash, name); strcpy(e->fts_name, name + start);
+  e->fts_path = e->fts_accpath = path; e->fts_pathlen = (unsigned short)(before + slash + len); e->fts_namelen = (unsigned short)(len - start);
+  e->fts_statp = s; e->fts_parent = parent; e->fts_level = parent ? parent->fts_level + 1 : FTS_ROOTLEVEL; e->fts_symfd = -1; e->fts_instr = FTS_NOINSTR;
+  return e;
+}
+static void drop(FTSENT *e) { if (e) { free(e->fts_path); free(e->fts_statp); free(ITEM(e)); } }
+static void look(FTS *f, FTSENT *e, bool follow) {
+  struct stat *s = e->fts_statp; e->fts_errno = 0; e->fts_cycle = NULL;
+  if (follow || f->options & FTS_LOGICAL || (e->fts_level == 0 && f->options & FTS_COMFOLLOW)) {
+    if (stat(e->fts_path, s)) { int why = errno; if (!lstat(e->fts_path, s)) { e->fts_info = FTS_SLNONE; return; } e->fts_errno = why; e->fts_info = FTS_NS; memset(s, 0, sizeof *s); return; }
+  } else if (lstat(e->fts_path, s)) { e->fts_errno = errno; e->fts_info = FTS_NS; memset(s, 0, sizeof *s); return; }
+  e->fts_ino = s->st_ino; e->fts_dev = s->st_dev; e->fts_nlink = s->st_nlink;
+  if (S_ISDIR(s->st_mode)) {
+    bool dot = !strcmp(e->fts_name, ".") || !strcmp(e->fts_name, ".."); e->fts_info = dot && e->fts_level > 0 ? FTS_DOT : FTS_D;
+    if (e->fts_info == FTS_D) for (FTSENT *p = e->fts_parent; p; p = p->fts_parent) if (p->fts_ino == e->fts_ino && p->fts_dev == e->fts_dev) { e->fts_cycle = p; e->fts_info = FTS_DC; }
+  } else e->fts_info = S_ISLNK(s->st_mode) ? FTS_SL : S_ISREG(s->st_mode) ? FTS_F : FTS_DEFAULT;
+}
+static FTSENT *sorted(FTS *f, FTSENT *list, size_t n) {
+  if (!f->order || n < 2) return list;
+  FTSENT **a = malloc(n * sizeof *a); if (!a) return list;
+  size_t i = 0; for (FTSENT *e = list; e; e = e->fts_link) a[i++] = e;
+  qsort(a, n, sizeof *a, (int (*)(const void *, const void *))f->order);
+  for (i = 0; i < n; i++) a[i]->fts_link = i + 1 < n ? a[i + 1] : NULL;
+  list = a[0]; free(a); return list;
+}
+// NULL with errno 0 for an empty folder.
+static FTSENT *inside(FTS *f, FTSENT *e) {
+  DIR *d = opendir(e->fts_path); if (!d) return NULL;
+  FTSENT *first = NULL, **last = &first; size_t n = 0; struct dirent *x;
+  while ((x = readdir(d))) {
+    if (!(f->options & FTS_SEEDOT) && (!strcmp(x->d_name, ".") || !strcmp(x->d_name, ".."))) continue;
+    FTSENT *c = entry(f, e, x->d_name, 0); if (!c) break;
+    look(f, c, false); *last = c; last = &c->fts_link; n++;
+  }
+  closedir(d); errno = 0; return sorted(f, first, n);
+}
+static void drop_all(FTSENT *e) { while (e) { FTSENT *next = e->fts_link; drop(e); e = next; } }
+FTS *fts_open(char *const *paths, int options, int (*order)(const FTSENT **, const FTSENT **)) {
+  if (options & ~FTS_OPTIONMASK || !(options & (FTS_LOGICAL | FTS_PHYSICAL))) { errno = EINVAL; return NULL; }
+  FTS *f = calloc(1, sizeof *f); if (!f) return NULL;
+  f->options = options; f->order = order; FTSENT **last = &f->roots; size_t n = 0;
+  for (; *paths; paths++) {
+    if (!**paths) { drop_all(f->roots); free(f); errno = ENOENT; return NULL; }
+    const char *name = strrchr(*paths, '/'); FTSENT *e = entry(f, NULL, *paths, name && name[1] ? (size_t)(name + 1 - *paths) : 0);
+    if (!e) { drop_all(f->roots); free(f); return NULL; }
+    look(f, e, false); if (e->fts_info == FTS_DOT) e->fts_info = FTS_D;
+    *last = e; last = &e->fts_link; n++;
+  }
+  f->roots = sorted(f, f->roots, n); return f;
+}
+FTSENT *fts_read(FTS *f) {
+  if (f->ended) { errno = 0; return NULL; }
+  FTSENT *e = f->now;
+  if (!e) { e = f->roots; f->roots = NULL; if (!e) { f->ended = true; errno = 0; return NULL; } return f->now = e; }
+  int how = e->fts_instr; e->fts_instr = FTS_NOINSTR;
+  if (how == FTS_AGAIN) { look(f, e, false); return e; }
+  if (how == FTS_FOLLOW && (e->fts_info == FTS_SL || e->fts_info == FTS_SLNONE)) { look(f, e, true); return e; }
+  if (e->fts_info == FTS_D) {
+    FTSENT *children = ITEM(e)->children; ITEM(e)->children = NULL;
+    FTSENT *top = e; while (top->fts_parent) top = top->fts_parent;
+    if (how == FTS_SKIP || (f->options & FTS_XDEV && e->fts_dev != top->fts_dev)) { drop_all(children); e->fts_info = FTS_DP; return e; }
+    errno = 0; if (!children) children = inside(f, e);
+    if (children) return f->now = children;
+    if (errno) { e->fts_errno = errno; e->fts_info = FTS_DNR; return e; }
+    e->fts_info = FTS_DP; return e;
+  }
+  FTSENT *next = e->fts_link, *parent = e->fts_parent; drop(e);
+  if (next) return f->now = next;
+  if (parent) { parent->fts_info = FTS_DP; return f->now = parent; }
+  f->now = NULL; f->ended = true; errno = 0; return NULL;
+}
+int fts_set(FTS *f, FTSENT *e, int how) { (void)f; if (how < 0 || how > FTS_SKIP) { errno = EINVAL; return 1; } e->fts_instr = (unsigned short)(how ? how : FTS_NOINSTR); return 0; }
+FTSENT *fts_children(FTS *f, int how) {
+  if (how && how != FTS_NAMEONLY) { errno = EINVAL; return NULL; }
+  errno = 0; if (f->ended) return NULL;
+  if (!f->now) return f->roots;
+  if (f->now->fts_info != FTS_D) return NULL;
+  if (!ITEM(f->now)->children) ITEM(f->now)->children = inside(f, f->now);
+  return ITEM(f->now)->children;
+}
+int fts_close(FTS *f) {
+  drop_all(f->roots);
+  for (FTSENT *e = f->now; e;) { FTSENT *parent = e->fts_parent; drop_all(ITEM(e)->children); drop_all(e); e = parent; }
+  free(f); return 0;
+}
+
+// ---- file names by pattern
+struct names { char **v; size_t n, room; bool full; };
+static void add(struct names *l, const char *s) {
+  if (l->n == l->room) { size_t room = l->room ? l->room * 2 : 16; char **v = realloc(l->v, room * sizeof *v); if (!v) { l->full = true; return; } l->v = v; l->room = room; }
+  if (!(l->v[l->n] = strdup(s))) l->full = true; else l->n++;
+}
+static void forget(struct names *l) { for (size_t i = 0; i < l->n; i++) free(l->v[i]); free(l->v); }
+static bool magic(const char *s, const char *end) { for (; s < end; s++) if (*s == '*' || *s == '?' || *s == '[') return true; return false; }
+static void plain(char *s, int flags) { if (flags & GLOB_NOESCAPE) return; char *o = s; for (; *s; s++) { if (*s == '\\' && s[1]) s++; *o++ = *s; } *o = 0; }
+static int names_of(struct names *l, const char *before, const char *rest, int flags, int (*wrong)(const char *, int)) {
+  size_t have = strlen(before); const char *slashes = rest; while (*rest == '/') rest++;
+  char path[4096]; size_t gap = (size_t)(rest - slashes); if (have + gap + 1 > sizeof path) return 0;
+  memcpy(path, before, have); memcpy(path + have, slashes, gap); have += gap; path[have] = 0;
+  if (!*rest) { struct stat s; if (!lstat(path, &s)) add(l, path); return 0; }
+  const char *end = strchr(rest, '/'); if (!end) end = rest + strlen(rest);
+  char part[1024]; if ((size_t)(end - rest) >= sizeof part) return 0;
+  memcpy(part, rest, (size_t)(end - rest)); part[end - rest] = 0;
+  if (!magic(rest, end)) {
+    plain(part, flags); if (have + strlen(part) >= sizeof path) return 0;
+    strcpy(path + have, part); struct stat s; if (*end) return names_of(l, path, end, flags, wrong); if (!lstat(path, &s)) add(l, path); return 0;
+  }
+  DIR *d = opendir(have ? path : ".");
+  if (!d) return (wrong && wrong(have ? path : ".", errno)) || flags & GLOB_ERR ? GLOB_ABORTED : 0;
+  int r = 0; struct dirent *x;
+  while (!r && (x = readdir(d))) {
+    if (fnmatch(part, x->d_name, FNM_PERIOD | (flags & GLOB_NOESCAPE ? FNM_NOESCAPE : 0)) || have + strlen(x->d_name) >= sizeof path) continue;
+    strcpy(path + have, x->d_name); struct stat s;
+    if (!*end) add(l, path); else if (!stat(path, &s) && S_ISDIR(s.st_mode)) r = names_of(l, path, end, flags, wrong);
+  }
+  closedir(d); return r;
+}
+static int by_name(const void *a, const void *b) { return strcoll(*(char *const *)a, *(char *const *)b); }
+// One pattern for each choice in braces.
+static void choices(struct names *l, const char *p, int flags) {
+  const char *open = NULL, *close = NULL; int deep = 0;
+  if (flags & GLOB_BRACE && strcmp(p, "{}")) for (const char *s = p; *s && !close; s++) {
+    if (*s == '\\' && s[1] && !(flags & GLOB_NOESCAPE)) s++;
+    else if (*s == '{') { if (!deep++) open = s; } else if (*s == '}' && deep && !--deep) close = s;
+  }
+  if (!close) { add(l, p); return; }
+  const char *from = open + 1; deep = 0;
+  for (const char *s = from; s <= close; s++) {
+    if (*s == '{') deep++; else if (*s == '}' && s < close) deep--;
+    else if ((*s == ',' && !deep) || s == close) { char *one; if (asprintf(&one, "%.*s%.*s%s", (int)(open - p), p, (int)(s - from), from, close + 1) < 0) return; choices(l, one, flags); free(one); from = s + 1; }
+  }
+}
+int glob(const char *pattern, int flags, int (*wrong)(const char *, int), glob_t *g) {
+  if (!(flags & GLOB_APPEND)) { g->gl_pathc = 0; g->gl_pathv = NULL; if (!(flags & GLOB_DOOFFS)) g->gl_offs = 0; }
+  g->gl_flags = flags & ~GLOB_MAGCHAR; g->gl_errfunc = wrong; g->gl_matchc = 0;
+  struct names patterns = {0}, all = {0}; choices(&patterns, pattern, flags); int r = 0;
+  for (size_t i = 0; !r && i < patterns.n; i++) {
+    char *p = patterns.v[i], *home = NULL, *own = NULL; size_t first = all.n;
+    if (flags & GLOB_TILDE && *p == '~') {
+      char *end = strchr(p, '/'); size_t len = end ? (size_t)(end - p) : strlen(p); struct passwd *u = NULL;
+      if (len == 1) { home = getenv("HOME"); if (!home && (u = getpwuid(getuid()))) home = u->pw_dir; }
+      else { char *name = strndup(p + 1, len - 1); if (name && (u = getpwnam(name))) home = u->pw_dir; free(name); }
+      if (home && asprintf(&own, "%s%s", home, p + len) > 0) p = own;
+    }
+    bool is = magic(p, p + strlen(p)); if (is) g->gl_flags |= GLOB_MAGCHAR;
+    r = names_of(&all, "", p, flags, wrong); g->gl_matchc += (int)(all.n - first);
+    if (!r && all.n == first && (flags & GLOB_NOCHECK || (flags & GLOB_NOMAGIC && !is))) { char *s = strdup(p); if (s) { plain(s, flags); add(&all, s); free(s); } }
+    else if (!(flags & GLOB_NOSORT)) qsort(all.v + first, all.n - first, sizeof *all.v, by_name);
+    free(own);
+  }
+  if (flags & GLOB_MARK) for (size_t i = 0; i < all.n; i++) {
+    struct stat s; size_t len = strlen(all.v[i]); char *longer;
+    if (len && all.v[i][len - 1] != '/' && !stat(all.v[i], &s) && S_ISDIR(s.st_mode) && (longer = realloc(all.v[i], len + 2))) { strcpy(longer + len, "/"); all.v[i] = longer; }
+  }
+  bool full = all.full || patterns.full; forget(&patterns);
+  char **v = full ? NULL : realloc(g->gl_pathv, (g->gl_offs + g->gl_pathc + all.n + 1) * sizeof *v);
+  if (!v) { forget(&all); return GLOB_NOSPACE; }
+  if (!g->gl_pathv) memset(v, 0, g->gl_offs * sizeof *v);
+  if (all.n) memcpy(v + g->gl_offs + g->gl_pathc, all.v, all.n * sizeof *v);
+  g->gl_pathv = v; g->gl_pathc += all.n; v[g->gl_offs + g->gl_pathc] = NULL; size_t found = all.n; free(all.v);
+  return r ? r : found ? 0 : GLOB_NOMATCH;
+}
+void globfree(glob_t *g) { if (g->gl_pathv) for (size_t i = 0; i < g->gl_pathc; i++) free(g->gl_pathv[g->gl_offs + i]); free(g->gl_pathv); g->gl_pathv = NULL; g->gl_pathc = 0; }
+
+// ---- volumes, network, processors
+int getfsstat(struct statfs *out, int size, int flags) {
+  struct statfs *all; int n = getmntinfo(&all, flags); if (!out) return n;
+  int room = size / (int)sizeof *all; if (n > room) n = room;
+  if (n > 0) memcpy(out, all, (size_t)n * sizeof *all);
+  return n;
+}
+struct if_nameindex *if_nameindex(void) {
+  struct ifaddrs *all, *a; if (getifaddrs(&all)) return NULL;
+  size_t n = 0; for (a = all; a; a = a->ifa_next) n++;
+  struct if_nameindex *list = calloc(n + 1, sizeof *list); n = 0;
+  for (a = all; a && list; a = a->ifa_next) {
+    bool known = false; for (size_t i = 0; i < n; i++) known |= !strcmp(list[i].if_name, a->ifa_name);
+    if (!known && (list[n].if_name = strdup(a->ifa_name))) { list[n].if_index = if_nametoindex(a->ifa_name); n++; }
+  }
+  freeifaddrs(all); return list;
+}
+void if_freenameindex(struct if_nameindex *list) { if (!list) return; for (struct if_nameindex *i = list; i->if_name; i++) free(i->if_name); free(list); }
+const struct in6_addr in6addr_loopback = {{{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}}};
+void sethostent(int stay) { (void)stay; }
+void endhostent(void) { }
+static const NXArchInfo processors[] = {
+  {"x86_64", CPU_TYPE_X86_64, CPU_SUBTYPE_X86_64_ALL, 1, "Intel x86-64"}, {"x86_64h", CPU_TYPE_X86_64, CPU_SUBTYPE_X86_64_H, 1, "Intel x86-64h Haswell"},
+  {"arm64", CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, 1, "ARM64"}, {"arm64e", CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64E, 1, "ARM64E"},
+  {"i386", CPU_TYPE_I386, 3, 1, "Intel 80x86"}, {"ppc", CPU_TYPE_POWERPC, 0, 2, "PowerPC"}, {"ppc64", CPU_TYPE_POWERPC64, 0, 2, "PowerPC 64-bit"}};
+#define PROCESSORS (sizeof processors / sizeof *processors)
+const NXArchInfo *NXGetArchInfoFromName(const char *name) { for (size_t i = 0; i < PROCESSORS; i++) if (!strcmp(processors[i].name, name)) return processors + i; return NULL; }
+const NXArchInfo *NXGetArchInfoFromCpuType(cpu_type_t type, cpu_subtype_t sub) {
+  sub &= (cpu_subtype_t)~CPU_SUBTYPE_MASK; const NXArchInfo *any = NULL;
+  for (size_t i = 0; i < PROCESSORS; i++) if (processors[i].cputype == type) { if (processors[i].cpusubtype == sub) return processors + i; if (!any) any = processors + i; }
+  return any;
+}
+int pthread_condattr_setpshared(pthread_condattr_t *a, int shared) { (void)a; return shared == 1 || shared == 2 ? 0 : EINVAL; }
+int __isfinited(double x) { return __builtin_isfinite(x); }
+int __isfinitef(float x) { return __builtin_isfinite(x); }
+extern char **backtrace_symbols(void *const *, int);
+void backtrace_symbols_fd(void *const *calls, int n, int fd) { char **s = backtrace_symbols(calls, n); for (int i = 0; s && i < n; i++) dprintf(fd, "%s\n", s[i]); free(s); }
+
+// ---- codes with a key, from the digests of the host
+struct digest { int (*start)(void *), (*update)(void *, const void *, uint32_t), (*finish)(unsigned char *, void *); uint32_t block, size; };
+#define DIGEST(N) extern int CC_##N##_Init(void *), CC_##N##_Update(void *, const void *, uint32_t), CC_##N##_Final(unsigned char *, void *);
+DIGEST(SHA1) DIGEST(MD5) DIGEST(SHA256) DIGEST(SHA384) DIGEST(SHA512) DIGEST(SHA224)
+#define D(N, B, S) {CC_##N##_Init, CC_##N##_Update, CC_##N##_Final, B, S}
+static const struct digest digests[] = {D(SHA1, 64, 20), D(MD5, 64, 16), D(SHA256, 64, 32), D(SHA384, 128, 48), D(SHA512, 128, 64), D(SHA224, 64, 28)};
+// CCHmacContext has 384 bytes.
+struct hmac { uint64_t inner[26]; uint8_t outer[128]; const struct digest *how; };
+_Static_assert(sizeof(struct hmac) <= 384, "CCHmacContext");
+static void all_of(const struct digest *d, void *c, const uint8_t *p, size_t n) { while (n) { uint32_t part = n > 1u << 30 ? 1u << 30 : (uint32_t)n; d->update(c, p, part); p += part; n -= part; } }
+void CCHmacInit(struct hmac *h, uint32_t kind, const void *key, size_t len) {
+  memset(h, 0, sizeof *h); if (kind >= sizeof digests / sizeof *digests) return;
+  const struct digest *d = h->how = digests + kind;
+  if (len > d->block) { d->start(h->inner); all_of(d, h->inner, key, len); d->finish(h->outer, h->inner); } else if (len) memcpy(h->outer, key, len);
+  uint8_t inner[128]; for (uint32_t i = 0; i < d->block; i++) { inner[i] = h->outer[i] ^ 0x36; h->outer[i] ^= 0x5c; }
+  d->start(h->inner); d->update(h->inner, inner, d->block);
+}
+void CCHmacUpdate(struct hmac *h, const void *p, size_t n) { if (h->how) all_of(h->how, h->inner, p, n); }
+void CCHmacFinal(struct hmac *h, void *out) {
+  const struct digest *d = h->how; if (!d) return;
+  uint8_t first[64]; d->finish(first, h->inner); d->start(h->inner); d->update(h->inner, h->outer, d->block); d->update(h->inner, first, d->size); d->finish(out, h->inner);
+}
+int CCKeyDerivationPBKDF(uint32_t algorithm, const char *password, size_t len, const uint8_t *salt, size_t salt_len, uint32_t kind, uint32_t rounds, uint8_t *out, size_t want) {
+  static const uint8_t to[] = {0, 0, 5, 2, 3, 4}; // SHA1, SHA224, SHA256, SHA384, SHA512
+  if (algorithm != 2 || kind < 1 || kind > 5 || !rounds || !out || !want || (!password && len) || (!salt && salt_len)) return -4300;
+  struct hmac keyed, h; CCHmacInit(&keyed, to[kind], password, len); size_t size = keyed.how->size;
+  for (uint32_t n = 1; want; n++) {
+    uint8_t u[64], t[64], number[4] = {n >> 24, n >> 16, n >> 8, n};
+    h = keyed; CCHmacUpdate(&h, salt, salt_len); CCHmacUpdate(&h, number, 4); CCHmacFinal(&h, u); memcpy(t, u, size);
+    for (uint32_t r = 1; r < rounds; r++) { h = keyed; CCHmacUpdate(&h, u, size); CCHmacFinal(&h, u); for (size_t i = 0; i < size; i++) t[i] ^= u[i]; }
+    size_t part = want < size ? want : size; memcpy(out, t, part); out += part; want -= part;
+  }
+  return 0;
+}

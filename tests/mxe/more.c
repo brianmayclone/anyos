@@ -1,0 +1,107 @@
+/* The rarer functions of libSystem, and streams that a program reads and
+ * writes with the `getc` and `putc` it brings along. */
+#include <errno.h>
+#include <fts.h>
+#include <glob.h>
+#include <mach-o/arch.h>
+#include <net/if.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static int checks, failures;
+#define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
+
+/* The beginning of FILE as programs know it. */
+struct stream { unsigned char *p; int r, w; short flags, file; unsigned char *base; int size, lbfsize; };
+extern int __srget(FILE *), __swbuf(int, FILE *);
+static int own_getc(FILE *f) { struct stream *s = (struct stream *)f; return --s->r < 0 ? __srget(f) : *s->p++; }
+static int own_putc(int c, FILE *f) { struct stream *s = (struct stream *)f; return --s->w >= 0 || (s->w >= s->lbfsize && (char)c != '\n') ? (*s->p++ = (unsigned char)c) : __swbuf(c, f); }
+
+static char folder[] = "/tmp/mxe-more-XXXXXX";
+static void put(const char *name, const char *text) {
+  char path[256]; snprintf(path, sizeof path, "%s/%s", folder, name); FILE *f = fopen(path, "w"); if (!f) { CHECK(f); return; }
+  for (; *text; text++) if (own_putc(*text, f) != *text) { CHECK(!"putc"); break; }
+  CHECK(!fclose(f));
+}
+static void streams(void) {
+  /* Many at once, so the buffers lie at many places. */
+  FILE *open[40]; char path[256]; int bad = 0;
+  for (int i = 0; i < 40; i++) {
+    snprintf(path, sizeof path, "%s/s%d", folder, i); FILE *f = fopen(path, "w"); if (!f) { bad++; open[i] = NULL; continue; }
+    for (int n = 0; n < 20000; n++) if (own_putc(n * 7 + i & 255, f) != (n * 7 + i & 255)) bad++;
+    fclose(f); open[i] = fopen(path, "r"); if (!open[i]) bad++;
+  }
+  for (int n = 0; n < 20000; n++) for (int i = 0; i < 40; i++) if (open[i] && own_getc(open[i]) != (n * 7 + i & 255)) bad++;
+  for (int i = 0; i < 40; i++) if (open[i]) { if (own_getc(open[i]) != EOF || !feof(open[i])) bad++; rewind(open[i]); if (getc(open[i]) != i) bad++; fclose(open[i]); snprintf(path, sizeof path, "%s/s%d", folder, i); unlink(path); }
+  CHECK(bad == 0);
+  FILE *p = popen("echo one; echo two", "r"); char text[32] = ""; int n = 0, c; while (p && (c = own_getc(p)) != EOF && n < 31) text[n++] = (char)c;
+  CHECK(!strcmp(text, "one\ntwo\n")); CHECK(p && pclose(p) == 0);
+  char mine[64]; put("b", "0123456789"); snprintf(path, sizeof path, "%s/b", folder); FILE *f = fopen(path, "r");
+  CHECK(!setvbuf(f, mine, _IOFBF, sizeof mine) && own_getc(f) == '0'); setvbuf(f, NULL, _IONBF, 0); CHECK(own_getc(f) == '1' && fgets(text, 4, f) && !strcmp(text, "234")); fclose(f); unlink(path);
+}
+
+static int reversed(const FTSENT **a, const FTSENT **b) { return strcmp((*b)->fts_name, (*a)->fts_name); }
+static void walk(void) {
+  char path[256]; snprintf(path, sizeof path, "%s/d", folder); mkdir(path, 0755); snprintf(path, sizeof path, "%s/d/e", folder); mkdir(path, 0755); snprintf(path, sizeof path, "%s/skip", folder); mkdir(path, 0755);
+  put("a", "a"); put("d/f", "ff"); put("d/e/g", "ggg"); put("skip/x", "x"); snprintf(path, sizeof path, "%s/l", folder); symlink("d", path);
+  char *roots[] = {folder, NULL}, seen[256] = ""; FTS *t = fts_open(roots, FTS_PHYSICAL | FTS_NOCHDIR, reversed); CHECK(t); if (!t) return;
+  long bytes = 0; FTSENT *e; int children = 0;
+  while ((e = fts_read(t))) {
+    char one[32]; snprintf(one, sizeof one, "%s%d%d ", e->fts_level ? e->fts_name : "/", e->fts_info, e->fts_level); strlcat(seen, one, sizeof seen);
+    if (e->fts_info == FTS_F) bytes += e->fts_statp->st_size;
+    if (!strcmp(e->fts_name, "skip")) fts_set(t, e, FTS_SKIP);
+    if (!strcmp(e->fts_name, "d") && e->fts_info == FTS_D) for (FTSENT *c = fts_children(t, 0); c; c = c->fts_link) children++;
+    CHECK(access(e->fts_accpath, F_OK) == 0 && e->fts_pathlen == strlen(e->fts_path));
+  }
+  CHECK(errno == 0); CHECK(!fts_close(t)); CHECK(children == 2); CHECK(bytes == 6);
+  if (strcmp(seen, "/10 skip11 skip61 l121 d11 f82 e12 g83 e62 d61 a81 /60 ")) { CHECK(!"order"); puts(seen); }
+  t = fts_open(roots, FTS_LOGICAL, NULL); int files = 0; e = fts_read(t); while ((e = fts_read(t))) files += e->fts_info == FTS_F; CHECK(files == 6); fts_close(t);
+  char *none[] = {"/tmp/mxe-not-there", NULL}; t = fts_open(none, FTS_PHYSICAL, NULL); e = fts_read(t); CHECK(e && e->fts_info == FTS_NS && e->fts_errno == ENOENT); CHECK(!fts_read(t)); fts_close(t);
+  t = fts_open(roots, FTS_PHYSICAL, NULL); fts_read(t); fts_read(t); fts_read(t); CHECK(!fts_close(t)); errno = 0; CHECK(!fts_open(roots, 0, NULL) && errno == EINVAL);
+}
+static void patterns(void) {
+  glob_t g; char p[256]; size_t n = strlen(folder) + 1;
+  snprintf(p, sizeof p, "%s/*", folder); CHECK(glob(p, 0, NULL, &g) == 0 && g.gl_pathc == 4 && g.gl_flags & GLOB_MAGCHAR && !strcmp(g.gl_pathv[0] + n, "a") && !strcmp(g.gl_pathv[3] + n, "skip") && !g.gl_pathv[4]);
+  snprintf(p, sizeof p, "%s/*/[ef]", folder); CHECK(glob(p, GLOB_APPEND | GLOB_MARK, NULL, &g) == 0 && g.gl_pathc == 8 && g.gl_matchc == 4 && !strcmp(g.gl_pathv[4] + n, "d/e/")); globfree(&g);
+  snprintf(p, sizeof p, "%s/{a,{l,zz}/f}", folder); CHECK(glob(p, GLOB_BRACE, NULL, &g) == 0 && g.gl_pathc == 2 && !strcmp(g.gl_pathv[1] + n, "l/f")); globfree(&g);
+  CHECK(glob("/nowhere/*", 0, NULL, &g) == GLOB_NOMATCH && g.gl_pathc == 0); globfree(&g);
+  CHECK(glob("/nowhere/*", GLOB_NOCHECK, NULL, &g) == 0 && !strcmp(g.gl_pathv[0], "/nowhere/*")); globfree(&g);
+  g.gl_offs = 2; CHECK(glob("~", GLOB_TILDE | GLOB_DOOFFS, NULL, &g) == 0 && !g.gl_pathv[0] && !g.gl_pathv[1] && !strcmp(g.gl_pathv[2], getenv("HOME"))); globfree(&g);
+}
+
+extern int32_t OSAtomicAdd32Barrier(int32_t, volatile int32_t *); extern int64_t OSAtomicIncrement64(volatile int64_t *); extern bool OSAtomicCompareAndSwapPtr(void *, void *, void *volatile *), OSAtomicTestAndSet(uint32_t, volatile void *), OSAtomicTestAndClearBarrier(uint32_t, volatile void *);
+extern void CCHmacInit(void *, uint32_t, const void *, size_t), CCHmacUpdate(void *, const void *, size_t), CCHmacFinal(void *, void *), CCHmac(uint32_t, const void *, size_t, const void *, size_t, void *);
+extern int CCKeyDerivationPBKDF(uint32_t, const char *, size_t, const uint8_t *, size_t, uint32_t, unsigned, uint8_t *, size_t);
+static void others(void) {
+  volatile int32_t a = 5; CHECK(OSAtomicAdd32Barrier(-7, &a) == -2 && a == -2); volatile int64_t b = 1ll << 40; CHECK(OSAtomicIncrement64(&b) == (1ll << 40) + 1);
+  void *volatile q = NULL; CHECK(OSAtomicCompareAndSwapPtr(NULL, (void *)&q, &q) && !OSAtomicCompareAndSwapPtr(NULL, NULL, &q) && q == (void *)&q);
+  uint8_t bits[2] = {0, 0}; CHECK(!OSAtomicTestAndSet(9, bits) && bits[1] == 0x40 && OSAtomicTestAndSet(9, bits) && OSAtomicTestAndClearBarrier(9, bits) && !bits[1]);
+  /* RFC 4231, cases 2 and 6, and RFC 6070. */
+  uint32_t h[96]; uint8_t out[64], whole[64]; CCHmacInit(h, 2, "Jefe", 4); CCHmacUpdate(h, "what do ya want ", 16); CCHmacUpdate(h, "for nothing?", 12); CCHmacFinal(h, out);
+  CHECK(!memcmp(out, "\x5b\xdc\xc1\x46\xbf\x60\x75\x4e\x6a\x04\x24\x26\x08\x95\x75\xc7", 16));
+  uint8_t key[131]; memset(key, 0xaa, sizeof key); const char *text = "Test Using Larger Than Block-Size Key - Hash Key First"; CCHmacInit(h, 4, key, sizeof key); CCHmacUpdate(h, text, 54); CCHmacFinal(h, out); CCHmac(4, key, sizeof key, text, 54, whole);
+  CHECK(!memcmp(out, "\x80\xb2\x42\x63\xc7\xc1\xa3\xeb", 8) && !memcmp(out, whole, 64));
+  CHECK(!CCKeyDerivationPBKDF(2, "passwordPASSWORDpassword", 24, (const uint8_t *)"saltSALTsaltSALTsaltSALTsaltSALTsalt", 36, 1, 4096, out, 25));
+  CHECK(!memcmp(out, "\x3d\x2e\xec\x4f\xe4\x1c\x84\x9b\x80\xc8\xd8\x36\x62\xc0\xe4\x4a\x8b\x29\x1a\x96\x4c\xf2\xf0\x70\x38", 25));
+  struct statfs *all, one; int n = getmntinfo(&all, MNT_NOWAIT); CHECK(n > 0 && getfsstat(NULL, 0, MNT_NOWAIT) == n && getfsstat(&one, sizeof one, MNT_NOWAIT) == 1 && !strcmp(one.f_mntonname, all->f_mntonname));
+  struct if_nameindex *names = if_nameindex(); int lo = 0; for (int i = 0; names && names[i].if_name; i++) lo += !strcmp(names[i].if_name, "lo") || !strcmp(names[i].if_name, "lo0"); CHECK(lo == 1); if_freenameindex(names);
+  const NXArchInfo *x = NXGetArchInfoFromName("arm64"); CHECK(x && x->cputype == CPU_TYPE_ARM64 && NXGetArchInfoFromCpuType(CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64E) != x && !NXGetArchInfoFromName("z80"));
+  int st = -1; pid_t c = fork(); if (!c) { execl("/bin/sh", "sh", "-c", "exit $1", "x", "7", (char *)NULL); _exit(1); } waitpid(c, &st, 0); CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 7);
+}
+
+int main(void) {
+  CHECK(mkdtemp(folder)); streams(); walk(); patterns(); others();
+  char command[64]; snprintf(command, sizeof command, "%s", folder); char *roots[] = {command, NULL}; FTS *t = fts_open(roots, FTS_PHYSICAL, NULL); FTSENT *e;
+  while ((e = fts_read(t))) if (e->fts_info != FTS_D) remove(e->fts_path);
+  fts_close(t); CHECK(access(folder, F_OK));
+  for (const char *s = "more: written by putc\n"; *s; s++) own_putc(*s, stdout);
+  printf("more: %d checks, %d failures\n", checks, failures);
+  return failures != 0;
+}
