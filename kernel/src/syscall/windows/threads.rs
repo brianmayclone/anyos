@@ -569,11 +569,18 @@ fn count(tid: u32, on: bool) -> u64 {
     }
 }
 
-/// Mode 0 suspends a thread, 1 a process and 2 resumes a process.
+/// Mode 0 suspends a thread, 1 a process and 2 resumes a process. 3 and 4
+/// suspend and resume the first thread of a process.
 pub(super) fn suspend(handle: u64, mode: u64) -> u64 {
     if mode == 0 {
         return match resolve(handle, SUSPEND_RESUME) {
             Ok((tid, _)) => count(tid, true),
+            Err(code) => fail(code, u32::MAX as u64),
+        };
+    }
+    if mode > 2 {
+        return match handles::first_thread(handle, 0x0800) {
+            Ok(tid) => count(tid, mode == 3),
             Err(code) => fail(code, u32::MAX as u64),
         };
     }

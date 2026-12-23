@@ -66,6 +66,7 @@ u32 WIN(DiscardVirtualMemory, 8) DiscardVirtualMemory(void *address, size_t size
 }
 #endif
 
+#ifdef _M_IX86
 // Only the current-process pseudo handle can reach this data allocator.
 // Preserve the native reservation, ownership and page protection checks.
 typedef void *DataPage;
@@ -81,6 +82,7 @@ DataPage WIN(VirtualAllocEx, 20) VirtualAllocEx(uintptr_t process, void *address
     }
     return VirtualAlloc(address, size, type, protection);
 }
+#endif
 
 typedef struct {
     uint64_t installed, managed, free, used, load;

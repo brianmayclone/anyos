@@ -1707,6 +1707,7 @@ pub const PTE_COW: u64 = 1 << 10;
 const PTE_FILE_COW: u64 = 1 << 55;
 pub(crate) mod file_cow;
 pub(crate) mod debug_access;
+pub(crate) mod foreign;
 /// A genuinely read-only user mapping (for example ELF text). Share and
 /// account it like writable data but never grant it write access on a fault.
 const PTE_COW_READONLY: u64 = 1 << 11;
@@ -2265,8 +2266,22 @@ pub(crate) fn restrict_shared_user_pages(addr: u64, end: u64, prot: u64) -> bool
     prot & 2 == 0 && apply_user_protection(addr, end, prot, true)
 }
 
-fn apply_user_protection(mut addr: u64, end: u64, prot: u64, restrict_shared: bool) -> bool {
-    if addr & 4095 != 0 || addr >= end || end > 1 << 47 { return false; }
+fn apply_user_protection(addr: u64, end: u64, prot: u64, restrict_shared: bool) -> bool {
+    let (changed, allowed) = change_user_protection(addr, end, prot, restrict_shared);
+    if changed {
+        if pcid_enabled() {
+            crate::arch::x86::smp::tlb_shootdown_pcid(current_pcid());
+        } else {
+            crate::arch::x86::smp::tlb_shootdown_full();
+        }
+    }
+    allowed
+}
+
+/// Edit the entries only. Returns whether any changed, for the TLB shootdown
+/// by the caller, and whether all of them could be changed.
+fn change_user_protection(mut addr: u64, end: u64, prot: u64, restrict_shared: bool) -> (bool, bool) {
+    if addr & 4095 != 0 || addr >= end || end > 1 << 47 { return (false, false); }
     let nx = page_nx_flag();
     let mut changed = false;
     let mut allowed = true;
@@ -2323,14 +2338,7 @@ fn apply_user_protection(mut addr: u64, end: u64, prot: u64, restrict_shared: bo
         }
         unlock_page_table_mutation(saved);
     }
-    if changed {
-        if pcid_enabled() {
-            crate::arch::x86::smp::tlb_shootdown_pcid(current_pcid());
-        } else {
-            crate::arch::x86::smp::tlb_shootdown_full();
-        }
-    }
-    allowed
+    (changed, allowed)
 }
 
 /// Rewrite the leaf PTE for `virt` in the current address space and
@@ -3130,6 +3138,33 @@ pub fn handle_heap_demand_page(vaddr: u64) -> bool {
     demand_zero_page(page, PAGE_WRITABLE).is_some()
 }
 
+/// Install the page for a live address with the access its owner allows.
+fn demand_mmap_page(
+    pd: PhysAddr,
+    addr: u64,
+    install: impl FnOnce(VirtAddr, u64, Option<PhysAddr>) -> Option<bool>,
+) -> Option<bool> {
+    let page = VirtAddr::new(addr & !(FRAME_SIZE as u64 - 1));
+    super::vma::with_live_mmap(pd, addr, |protection, shared| {
+        // Untracked native mappings retain their previous permissions.
+        // Never turn a Linux PROT_NONE reservation into a writable page.
+        let prot = protection.unwrap_or(7);
+        if prot & 7 == 0 {
+            return None;
+        }
+        let mut flags = PAGE_USER;
+        if prot & 2 != 0 { flags |= PAGE_WRITABLE; }
+        if prot & 4 == 0 { flags |= page_nx_flag(); }
+        install(page, flags, shared)
+    })
+}
+
+/// The same for another process. `Some(true)` if this added a page to it.
+/// A page that is swapped out stays there, only its owner can bring it back.
+pub(crate) fn demand_foreign_page(pd: PhysAddr, addr: u64) -> Option<bool> {
+    demand_mmap_page(pd, addr, |page, flags, shared| foreign::demand(pd, page, flags, shared))
+}
+
 /// Resolve a fault in a live userspace mmap VMA. Complete swap I/O before
 /// taking any page-table lock and never overwrite an existing mapping.
 pub fn handle_user_mmap_demand_page(vaddr: u64) -> bool {
@@ -3143,18 +3178,7 @@ pub fn handle_user_mmap_demand_page(vaddr: u64) -> bool {
     if let Some(restored) = super::pager::restore(pd, page.as_u64()) {
         return restored;
     }
-    let result = super::vma::with_live_mmap(pd, vaddr, |protection, shared| {
-        // Untracked native mappings retain their previous permissions.
-        // Never turn a Linux PROT_NONE reservation into a writable page.
-        let prot = protection.unwrap_or(7);
-        if prot & 7 == 0 {
-            return None;
-        }
-        let mut flags = PAGE_USER;
-        if prot & 2 != 0 { flags |= PAGE_WRITABLE; }
-        if prot & 4 == 0 { flags |= page_nx_flag(); }
-        demand_page(page, flags, shared)
-    });
+    let result = demand_mmap_page(pd, vaddr, |page, flags, shared| demand_page(page, flags, shared));
     if result == Some(true) {
         crate::task::scheduler::adjust_current_user_pages(1);
     }

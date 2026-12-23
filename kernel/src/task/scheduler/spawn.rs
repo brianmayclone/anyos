@@ -168,6 +168,20 @@ impl super::Scheduler {
     }
 }
 
+/// Let the first thread of a complete process run, or leave it for
+/// ResumeThread.
+pub(crate) fn start_windows_process(tid: u32, suspended: bool) {
+    if suspended {
+        let mut guard = SCHEDULER.lock();
+        let thread = guard.as_mut().and_then(|s| s.find_idx(tid).map(|i| &mut s.threads[i]));
+        if let Some(t) = thread.filter(|t| t.state == ThreadState::Blocked && !t.retirement_requested()) {
+            t.worker_start = WorkerStart::Suspended;
+            return;
+        }
+    }
+    super::wake_thread(tid);
+}
+
 fn finish_worker(tid: u32, abort: bool) {
     let kick = SCHEDULER.lock().as_mut().and_then(|sched| sched.finish_worker(tid, abort));
     if let Some(cpu) = kick {

@@ -265,6 +265,17 @@ pub fn adjust_thread_user_pages(tid: u32, delta: i32) {
     }
 }
 
+/// Count pages that another process added to or took from this address space.
+pub(crate) fn adjust_space_user_pages(pd: crate::memory::address::PhysAddr, delta: i32) {
+    let mut guard = SCHEDULER.lock();
+    let thread = guard.as_mut().and_then(|s| {
+        s.threads.iter_mut().find(|t| t.page_directory == Some(pd) && t.state != ThreadState::Terminated)
+    });
+    if let Some(thread) = thread {
+        thread.user_pages = thread.user_pages.saturating_add_signed(delta);
+    }
+}
+
 pub fn adjust_current_user_pages(delta: i32) {
     let mut guard = SCHEDULER.lock();
     let cpu_id = get_cpu_id();

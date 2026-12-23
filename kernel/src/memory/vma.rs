@@ -410,6 +410,13 @@ pub fn destroy_process(pd: PhysAddr) {
     }
 }
 
+/// Keep the address space alive while `f` works on its page tables.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn with_space<R>(pd: PhysAddr, f: impl FnOnce() -> R) -> Option<R> {
+    let reg = VMA_REGISTRY.lock();
+    reg.iter().any(|p| p.pd == pd).then(f)
+}
+
 /// Keep swap metadata in the same lifetime and critical section as VMAs.
 /// The callback can inspect metadata only, never issue I/O.
 #[cfg(target_arch = "x86_64")]

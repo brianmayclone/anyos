@@ -462,9 +462,23 @@ pub(super) fn process_space(handle: u64, required: u32) -> Result<u64, u32> {
     if access & required != required {
         return Err(5);
     }
+    // The table entry of an ended process stays until its cleanup.
+    if status.load(Ordering::Acquire) & (EXITED | EXIT_KNOWN) != 0 {
+        return Err(5);
+    }
     // The status object identifies the process, even if its number is reused.
     let table = WXE_PROCESSES.lock();
     table.iter().find(|p| Arc::ptr_eq(&p.handles.status, &status)).map(|p| p.pd).ok_or(5)
+}
+
+/// Its number is the one of the process.
+#[cfg(target_arch = "x86_64")]
+pub(super) fn first_thread(handle: u64, required: u32) -> Result<u32, u32> {
+    let Some(Object::Process { access, pid, status }) = lookup(handle) else { return Err(6) };
+    if access & required != required || status.load(Ordering::Acquire) & (EXITED | EXIT_KNOWN) != 0 {
+        return Err(5);
+    }
+    Ok(pid)
 }
 
 pub(super) fn process_query(handle: u64, mode: u64, out: u64) -> u64 {

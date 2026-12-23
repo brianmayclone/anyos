@@ -561,5 +561,24 @@ use a count per thread in the scheduler (`kernel/src/task/scheduler/frost.rs`). 
 suspended thread stops at its next return to user mode. A system call in progress
 finishes first, because it may hold a kernel lock. Exiting threads run on, so a
 suspended process can be terminated. `CREATE_SUSPENDED` counts once. PE32 has no
-`SuspendThread` yet, and `CreateProcess` does not accept `CREATE_SUSPENDED`.
-Test: `tests/compat/windows_suspend.c`.
+`SuspendThread` yet. Test: `tests/compat/windows_suspend.c`.
+
+`CreateProcessW` accepts `CREATE_SUSPENDED` in PE32+ programs. The process is
+complete, but its first thread waits for `ResumeThread`.
+
+## Memory of another process
+
+`ReadProcessMemory`, `WriteProcessMemory`, `VirtualAllocEx`, `VirtualFreeEx`,
+`VirtualProtectEx` and `VirtualQueryEx` (PE32+) work on every process whose handle
+carries the right (`PROCESS_VM_READ`, `PROCESS_VM_WRITE`, `PROCESS_VM_OPERATION`,
+`PROCESS_QUERY_LIMITED_INFORMATION`). They fail once the process has ended.
+
+- Private memory behaves as if its owner had touched it: committed pages read as
+  zeros, reserved ones end the copy with `ERROR_PARTIAL_COPY`.
+- `WriteProcessMemory` writes program code, but no read-only data. A page that
+  processes share until the first write gets a copy of its own.
+- Not implemented: pages that are swapped out, and `NtAllocateVirtualMemory`,
+  `NtProtectVirtualMemory` and `NtFreeVirtualMemory` for another process.
+
+The kernel part is `kernel/src/memory/virtual_mem/foreign.rs`.
+Test: `tests/compat/windows_remote_memory.c`.

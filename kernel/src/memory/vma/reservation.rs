@@ -107,6 +107,28 @@ fn access(protection: u32) -> u8 {
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+fn protect_pages(pd: PhysAddr, start: u64, end: u64, prot: u64) -> bool {
+    use crate::memory::virtual_mem::{foreign, protect_user_pages};
+    if foreign::is_foreign(pd) {
+        foreign::protect(pd, start, end, prot)
+    } else {
+        protect_user_pages(start, end, prot)
+    }
+}
+
+/// Unmap a range that is closed for faults.
+fn discard_pages(pd: PhysAddr, start: u64, end: u64) {
+    #[cfg(target_arch = "x86_64")]
+    if crate::memory::virtual_mem::foreign::is_foreign(pd) {
+        let freed = super::with_space(pd, || crate::memory::virtual_mem::foreign::discard(pd, start, end));
+        crate::task::scheduler::adjust_space_user_pages(pd, -freed.unwrap_or(0));
+        return;
+    }
+    let freed = crate::syscall::handlers::discard_process_pages(start, end);
+    crate::task::scheduler::adjust_current_user_pages(-freed);
+}
+
 impl Region {
     fn protection(&self, addr: u64) -> (u32, u64) {
         let i = self.changes.partition_point(|&(base, _)| base <= addr);
@@ -114,7 +136,7 @@ impl Region {
         (current, self.changes.get(i).map_or(self.end, |entry| entry.0))
     }
 
-    fn set_protection(&mut self, start: u64, end: u64, value: u32) -> bool {
+    fn set_protection(&mut self, pd: PhysAddr, start: u64, end: u64, value: u32) -> bool {
         let (old, limit) = self.protection(start);
         if old == value && limit >= end {
             return true;
@@ -126,7 +148,7 @@ impl Region {
         // cannot install a page with stale permissions in the meantime.
         #[cfg(target_arch = "x86_64")]
         if self.committed.next(start).is_some_and(|(lo, _)| lo < end)
-            && !crate::memory::virtual_mem::protect_user_pages(start, end, access(value) as u64)
+            && !protect_pages(pd, start, end, access(value) as u64)
         {
             return false;
         }
@@ -238,8 +260,16 @@ fn reserve_region(
         // Never replace an existing mapping. The VMA insertion below
         // also rejects a reservation with no physical pages yet.
         #[cfg(target_arch = "x86_64")]
-        if crate::memory::virtual_mem::first_occupied_user_page(base, end) != end {
-            return None;
+        {
+            use crate::memory::virtual_mem::{first_occupied_user_page, foreign};
+            let occupied = if foreign::is_foreign(pd) {
+                foreign::first_occupied(pd, base, end)
+            } else {
+                first_occupied_user_page(base, end)
+            };
+            if occupied != end {
+                return None;
+            }
         }
         base
     } else {
@@ -324,7 +354,7 @@ pub(crate) fn commit(pd: PhysAddr, start: u64, end: u64, protection: u32) -> boo
     // repeated commit changes the protection of resident pages. Script
     // engines switch their code pages this way.
     let repeated = overlap(&r.committed, start, end);
-    if r.committed.0.try_reserve(2).is_err() || !r.set_protection(start, end, protection) {
+    if r.committed.0.try_reserve(2).is_err() || !r.set_protection(pd, start, end, protection) {
         return false;
     }
     // A repeat or overlapping commit preserves already resident frames.
@@ -352,7 +382,7 @@ pub(crate) fn protect(pd: PhysAddr, start: u64, end: u64, protection: u32) -> Op
         return None;
     }
     let old = r.protection(start).0;
-    r.set_protection(start, end, protection).then_some(old)
+    r.set_protection(pd, start, end, protection).then_some(old)
 }
 
 pub(crate) fn query(pd: PhysAddr, page: u64) -> Option<(u64, u64, u32, u32, bool)> {
@@ -431,8 +461,7 @@ fn discard(pd: PhysAddr, base: u64, size: u64, reset: bool) -> Option<(u64, u64)
         r.discarding.push((start, end));
         end
     };
-    let freed = crate::syscall::handlers::discard_process_pages(start, end);
-    crate::task::scheduler::adjust_current_user_pages(-freed);
+    discard_pages(pd, start, end);
     let mut reg = VMA_REGISTRY.lock();
     let proc = reg.iter_mut().find(|p| p.pd == pd)?;
     let r = proc.reservations.iter_mut().find(|r| r.base <= start && start < r.end)?;
@@ -468,12 +497,10 @@ fn release_inner(pd: PhysAddr, base: u64, shared: bool) -> bool {
     // Faults and recommits are blocked until the last frame is unmapped.
     // Avoid walking the uncommitted part of large sparse reservations.
     if shared {
-        let freed = crate::syscall::handlers::discard_process_pages(base, end);
-        crate::task::scheduler::adjust_current_user_pages(-freed);
+        discard_pages(pd, base, end);
     }
     for (lo, hi) in ranges.0 {
-        let freed = crate::syscall::handlers::discard_process_pages(lo, hi);
-        crate::task::scheduler::adjust_current_user_pages(-freed);
+        discard_pages(pd, lo, hi);
     }
     super::free_region64(pd, base, end - base);
     true

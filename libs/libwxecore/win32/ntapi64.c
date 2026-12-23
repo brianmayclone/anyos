@@ -148,12 +148,12 @@ NTAPI u32 NtOpenThreadToken(Handle thread, u32 access, uint8_t self, Handle *out
 
 // ---- Suspension
 OS u32 WxeSuspend(Handle, u32);
-OS u32 ResumeThread(Handle);
+u32 ResumeThread(Handle);
+u32 SuspendThread(Handle);
 uintptr_t wxe_child_process(uintptr_t, u32, int);
 OS int CloseHandle(Handle);
-NTAPI u32 SuspendThread(Handle thread) { return WxeSuspend(thread, 0); }
 NTAPI u32 NtSuspendThread(Handle thread, u32 *previous) {
-    u32 count = WxeSuspend(thread, 0);
+    u32 count = SuspendThread(thread);
     if (count == UINT32_MAX) return GetLastError() == 156 ? 0xc000004au : last_status();
     if (previous) *previous = count;
     return 0;
@@ -178,11 +178,11 @@ NTAPI u32 NtResumeProcess(Handle process) { return process_suspension(process, 2
 NTAPI u32 NtQueryVirtualMemory(Handle process, const void *at, u32 class, void *out, uintptr_t size, uintptr_t *used) {
     enum { MEMORY_BASIC, BASIC_BYTES = 48 };
     if (class != MEMORY_BASIC) return NT_BAD_CLASS;
-    if (process != (Handle)-1) return NT_UNSUPPORTED;
     if (size < BASIC_BYTES) return NT_SIZE_MISMATCH;
     if (!out) return NT_FAULT;
-    uintptr_t n = VirtualQuery(at, out, size);
-    if (!n) return NT_BAD_ARG;
+    uintptr_t VirtualQueryEx(Handle, const void *, void *, uintptr_t);
+    uintptr_t n = VirtualQueryEx(process, at, out, size);
+    if (!n) return last_status();
     if (used) *used = n;
     return 0;
 }

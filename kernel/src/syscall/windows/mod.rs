@@ -33,6 +33,8 @@ mod sections;
 #[cfg(target_arch = "x86_64")]
 mod threads;
 #[cfg(target_arch = "x86_64")]
+mod remote;
+#[cfg(target_arch = "x86_64")]
 mod toolhelp;
 #[cfg(target_arch = "x86_64")]
 pub(crate) use threads::{register_module, register_plugin, register_plugin32, ThreadModule, NORMAL_PRIORITY};
@@ -1120,6 +1122,8 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         threads::SUSPEND => return threads::suspend(a1, a2),
         #[cfg(target_arch = "x86_64")]
+        remote::MEMORY => return remote::memory(a1, a2 as u32, a3),
+        #[cfg(target_arch = "x86_64")]
         faults::SERVICE => return faults::service(a1, a2, regs.rsp),
         #[cfg(target_arch = "x86_64")]
         threads::EXIT_CODE => return threads::exit_code(a1, a2),
@@ -1131,7 +1135,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         threads::GET_PRIORITY | threads::SET_PRIORITY => {
             return threads::priority(nr, a1, a2 as i32)
         }
-        WXE_PRIV_VIRTUAL_QUERY => return query_image_memory(a1, a2, a3),
+        WXE_PRIV_VIRTUAL_QUERY => return current_process_pd().map_or(0, |pd| query_image_memory(pd, a1, a2, a3)),
         #[cfg(target_arch = "x86_64")]
         0x02fc | 0x02fd => return bad_pointer(a1, a2, nr == 0x02fd) as u64,
         WXE_PRIV_GET_MODULE_FILENAME_W | WXE_PRIV_GET_MODULE_FILENAME_A => {
@@ -1560,8 +1564,7 @@ fn nt_free_virtual_memory(
 
 /// VirtualQuery for mapped PE images. The loader owns allocation boundaries.
 /// Derive current protection from the user mapping, never from a caller's PE.
-fn image_region(address: u64) -> Option<(u64, u64)> {
-    let pd = current_process_pd()?;
+fn image_region(pd: u64, address: u64) -> Option<(u64, u64)> {
     let table = WXE_PROCESSES.lock();
     let process = table.iter().find(|p| p.pd == pd)?;
     for module in &process.modules {
@@ -1601,7 +1604,11 @@ fn bad_pointer(address: u64, bytes: u64, write: bool) -> bool {
 
 fn image_protection(page: u64) -> u32 {
     use crate::memory::{address::VirtAddr, virtual_mem};
-    let pte = virtual_mem::read_pte(VirtAddr::new(page));
+    entry_protection(virtual_mem::read_pte(VirtAddr::new(page)))
+}
+
+fn entry_protection(pte: u64) -> u32 {
+    use crate::memory::virtual_mem;
     if pte & 5 != 5 {
         return 0;
     } // present user page
@@ -1616,29 +1623,33 @@ fn image_protection(page: u64) -> u32 {
 // A page-table hole alone is insufficient: reserved pages and image
 // padding have owners even before any physical pages are populated.
 #[cfg(target_arch = "x86_64")]
-fn query_free_memory(page: u64, out: u64, len: u64) -> u64 {
-    let limit = if crate::task::scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386 {
-        (1u64 << 32) - 65536
-    } else {
-        (1u64 << 47) - 65536
+fn query_free_memory(proc_pd: u64, page: u64, out: u64, len: u64) -> u64 {
+    use crate::memory::virtual_mem::{first_occupied_user_page, foreign};
+    let pd = crate::memory::address::PhysAddr::new(proc_pd);
+    let limit = {
+        let table = WXE_PROCESSES.lock();
+        let Some(process) = table.iter().find(|p| p.pd == proc_pd) else { return 0 };
+        (if process.pe32_imports.is_some() { 1u64 << 32 } else { 1 << 47 }) - 65536
     };
     if len < 48 || page >= limit {
         return 0;
     }
-    let Some(pd) = crate::task::scheduler::current_thread_page_directory() else { return 0 };
     let below_2g = crate::memory::vma::low_window(pd).1 == crate::memory::user_vmap::PE32_LIMIT;
     let limit = if below_2g { crate::memory::user_vmap::PE32_LIMIT } else { limit };
     if page >= limit {
         return 0;
     }
     let Some(end) = crate::memory::vma::gap_end(pd, page, limit) else { return 0 };
-    let Some(proc_pd) = current_process_pd() else { return 0 };
     let end = {
         let table = WXE_PROCESSES.lock();
         let Some(proc) = table.iter().find(|p| p.pd == proc_pd) else { return 0 };
         proc.modules.iter().map(|m| m.base).filter(|&b| b > page).min().unwrap_or(end).min(end)
     };
-    let end = crate::memory::virtual_mem::first_occupied_user_page(page, end);
+    let end = if foreign::is_foreign(pd) {
+        crate::memory::vma::with_space(pd, || foreign::first_occupied(pd, page, end)).unwrap_or(0)
+    } else {
+        first_occupied_user_page(page, end)
+    };
     if end <= page {
         return 0;
     }
@@ -1649,22 +1660,21 @@ fn query_free_memory(page: u64, out: u64, len: u64) -> u64 {
     if crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, 48) { 48 } else { 0 }
 }
 
-fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
+fn query_image_memory(pd: u64, address: u64, out: u64, len: u64) -> u64 {
     const MEM_PRIVATE: u32 = 0x20000;
     let page = address & !(PAGE_SIZE - 1);
-    let region = crate::task::scheduler::current_thread_page_directory()
-        .and_then(|pd| crate::memory::vma::reservation::query(pd, page))
+    let space = crate::memory::address::PhysAddr::new(pd);
+    let region = crate::memory::vma::reservation::query(space, page)
         .map(|(start, end, initial, prot, mapped)| {
             (start, end, initial, prot, if mapped { 0x40000 } else { MEM_PRIVATE })
         });
     #[cfg(target_arch = "x86_64")]
-    let region = region.or_else(|| sections::query_fixed(page));
+    let region = region.or_else(|| sections::query_fixed(pd, page));
     // The PE loader maps the user stack eagerly, outside the private
     // reservation allocator. Use kernel-owned limits, never the writable
     // TEB fields. Exclude the guard and each worker's TLS/TEB storage.
     #[cfg(target_arch = "x86_64")]
     let region = region.or_else(|| {
-        let pd = current_process_pd()?;
         let processes = WXE_PROCESSES.lock();
         let process = processes.iter().find(|p| p.pd == pd)?;
         if let Some((start, end)) = process.pool.bounds(page) {
@@ -1697,9 +1707,9 @@ fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
         info[40..44].copy_from_slice(&kind.to_le_bytes());
         return if crate::syscall::handlers::helpers::copy_to_user_bytes(out, &info, 48) { 48 } else { 0 };
     }
-    let Some((allocation, end)) = image_region(address) else {
+    let Some((allocation, end)) = image_region(pd, address) else {
         #[cfg(target_arch = "x86_64")]
-        return query_free_memory(page, out, len);
+        return query_free_memory(pd, page, out, len);
         #[cfg(not(target_arch = "x86_64"))]
         return 0;
     };
@@ -1707,6 +1717,15 @@ fn query_image_memory(address: u64, out: u64, len: u64) -> u64 {
         return 0;
     }
     let base = address & !(PAGE_SIZE - 1);
+    #[cfg(target_arch = "x86_64")]
+    let image_protection = |page| {
+        use crate::memory::{virtual_mem::foreign, vma};
+        if foreign::is_foreign(space) {
+            vma::with_space(space, || entry_protection(foreign::entry(space, page))).unwrap_or(0)
+        } else {
+            image_protection(page)
+        }
+    };
     let prot = image_protection(base);
     if prot == 0 {
         return 0;
@@ -1751,7 +1770,7 @@ fn nt_protect_virtual_memory(
     // PE images have private frames. Allow a caller to change write access
     // within a single image, preserving the execute bit of every page.
     #[cfg(target_arch = "x86_64")]
-    if let Some((_, limit)) = image_region(addr) {
+    if let Some((_, limit)) = current_process_pd().and_then(|pd| image_region(pd, addr)) {
         let start = addr & !(PAGE_SIZE - 1);
         if size == 0 || size > limit - addr {
             return STATUS_INVALID_PARAMETER;
@@ -2855,7 +2874,8 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
     // Bit 5 requires a child without user shadow stacks. This is a
     // precondition, never a request to change a CPU or loader setting.
     // Bit 6 adds a handle with all rights in the upper half of the result.
-    if mode & !127 != 0 {
+    // Bit 7 leaves the first thread suspended.
+    if mode & !255 != 0 {
         return 0;
     }
     if mode & 32 != 0 {
@@ -2972,7 +2992,7 @@ fn spawn_child(image: u64, tail: u64, mode: u32, options: u64, service: bool) ->
             Some((files, filtered.then_some(&selected[split..])))
         };
         loader::load_windows_child(&path, name, &args, stdio, inherited, directory.as_deref(), environment, mode & 8 != 0,
-            (mode & 64 != 0).then_some(&mut handle))
+            (mode & 64 != 0).then_some(&mut handle), mode & 128 != 0)
     };
     #[cfg(not(target_arch = "x86_64"))]
     let result = loader::load_and_run_windows_with_args_stdio(&path, name, &args, stdio);

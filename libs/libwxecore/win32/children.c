@@ -82,9 +82,9 @@ DISPATCH_IMPORT uintptr_t OpenProcess(u32, int, u32);
 static int is_child(uintptr_t h) { return (h & ~DISPATCH_ID_MASK) == DISPATCH_CHILD; }
 // CreateProcess handles belong to this module. The kernel needs one of its
 // own to reach the process. It stays valid after the end of the child.
-uintptr_t wxe_child_process(uintptr_t h, u32 access, int inherit) {
+static uintptr_t child_handle(uintptr_t h, u32 access, int inherit, unsigned thread) {
     enter();
-    Child *child = h & 1 ? NULL : lookup(h);
+    Child *child = (h & 1) != thread ? NULL : lookup(h);
     uintptr_t process = 0;
     if (child && !(child->own && WxeNativeDuplicate(UINTPTR_MAX, child->own, UINTPTR_MAX, &process,
                                                     access, inherit, 0)))
@@ -94,6 +94,9 @@ uintptr_t wxe_child_process(uintptr_t h, u32 access, int inherit) {
     if (!process) SetLastError(error);
     return process;
 }
+uintptr_t wxe_child_process(uintptr_t h, u32 access, int inherit) { return child_handle(h, access, inherit, 0); }
+// The same for the handle of its first thread.
+uintptr_t wxe_child_owner(uintptr_t thread, u32 access) { return child_handle(thread, access, 0, 1); }
 __declspec(dllexport) int WxeDispatchDuplicate(uintptr_t src, uintptr_t object, uintptr_t dst,
                                               uintptr_t *out, u32 access, int inherit, u32 flags) {
     enum { DUP_HANDLE = 0x40, ALL_ACCESS = 0x1fffff, CLOSE_SOURCE = 1, SAME_ACCESS = 2 };
@@ -396,7 +399,7 @@ UpdateProcThreadAttribute(StartupAttributes *list, u32 flags, uintptr_t key, con
 #endif
 
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
-                  const void *environment, Result *out, int wide, int above,
+                  const void *environment, Result *out, int wide, u32 flags,
                   const StartupAttributes *attributes);
 // Attributes that ask for nothing beyond the default: no access list and a
 // handle that is not inherited. As in Windows the length does not matter.
@@ -420,7 +423,8 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
     u32 allowed = 0x08000000u | normal | above | unicode_environment;
     const StartupAttributes *attributes = NULL;
 #ifdef _WIN64
-    allowed |= 0x80000; // EXTENDED_STARTUPINFO_PRESENT
+    const u32 suspended = 4;
+    allowed |= 0x80000 | suspended; // EXTENDED_STARTUPINFO_PRESENT
     if (flags & 0x80000) {
         if (startup->size != sizeof(Startup) + sizeof(void *)) {
             SetLastError(87);
@@ -487,11 +491,12 @@ static int spawn(const void *app, const void *line, void *pa, void *ta, int inhe
             streams[i] = (u32)value;
         }
     }
-    return launch(app, tail, cwd, inherit ? streams : NULL, env, out, wide, !!(flags & above), attributes);
+    return launch(app, tail, cwd, inherit ? streams : NULL, env, out, wide, flags, attributes);
 }
 static int launch(const void *app, const void *tail, const void *cwd, const u32 *streams,
-                  const void *environment, Result *out, int wide, int above,
+                  const void *environment, Result *out, int wide, u32 flags,
                   const StartupAttributes *attributes) {
+    int above = !!(flags & 0x8000);
 #ifdef _WIN64
     poll_jobs(0);
 #endif
@@ -523,6 +528,7 @@ static int launch(const void *app, const void *tail, const void *cwd, const u32 
     if (attributes && attributes->require_no_shadow_stack)
         mode |= 32;
 #ifdef _WIN64
+    if (flags & 4) mode |= 128;
     mode |= 64; // the result also carries a kernel handle
 #endif
     uint64_t spawned = WxeSpawnChild(app, tail, mode, (mode & 22) ? (const void *)options : streams);

@@ -172,7 +172,7 @@ pub fn load_and_run_with_args_stdio(
     }
 
     #[cfg(target_arch = "x86_64")]
-    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, false, None)
+    load_and_run_with_args_x86_64(path, name, args, stdio, None, None, None, false, None, false)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -187,6 +187,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     above_normal: bool,
     // Receives a handle of the calling process to the new one.
     handle: Option<&mut u64>,
+    suspended: bool,
 ) -> Result<u32, &'static str> {
     if let Ok((uid, gid, mode)) = crate::fs::vfs::get_permissions(path) {
         if !crate::fs::permissions::check_permission(
@@ -386,7 +387,7 @@ pub(crate) fn load_and_run_with_args_x86_64(
     if let Some((files, _)) = inherited {
         files.install(tid);
     }
-    crate::task::scheduler::wake_thread(tid);
+    crate::task::scheduler::start_windows_process(tid, suspended);
     Ok(tid)
 }
 
