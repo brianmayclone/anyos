@@ -45,7 +45,7 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         StyleSheet StyleSheetList CSSRule CSSRuleList CSSStyleRule CSSMediaRule CSSKeyframesRule CSSKeyframeRule \
         CSSSupportsRule CSSFontFaceRule CSSImportRule CSSGroupingRule CSSConditionRule CSSLayerBlockRule \
         CSSContainerRule CSSPropertyRule HTMLDocument XMLDocument HTMLFormControlsCollection HTMLOptionsCollection \
-        RadioNodeList FontFace FontFaceSet CanvasRenderingContext2D CanvasGradient CanvasPattern ImageData \
+        RadioNodeList FontFace FontFaceSet CanvasRenderingContext2D CanvasGradient CanvasPattern \
         PerformanceMark PerformanceMeasure PerformanceTiming PerformancePaintTiming VisualViewport Iterator \
         AbstractRange StaticRange DOMStringList DOMRectList TextMetrics MediaList Clipboard Permissions \
         PermissionStatus NetworkInformation StorageManager IdleDeadline SVGAnimatedString"),
@@ -80,6 +80,7 @@ const MODULES: &[(&str, &[(&str, &str)])] = &[
         ("", "__slotChange"), ("HTMLSlotElement.prototype", "assignedNodes assignedElements name"), ("Element.prototype", "assignedSlot"),
         ("HTMLElement.prototype", "isContentEditable contentEditable"),
     ]),
+    (include_str!("canvas.js"), &[("", "Path2D ImageData"), ("HTMLCanvasElement.prototype", "toBlob")]),
     (include_str!("crypto.js"), &[("", "SubtleCrypto CryptoKey"), ("crypto", "subtle")]),
 ];
 

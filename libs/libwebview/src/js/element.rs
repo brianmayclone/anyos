@@ -909,11 +909,7 @@ fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
         );
         obj.set(
             String::from("toDataURL"),
-            native_fn("toDataURL", |_, _| JsValue::String(String::from("data:,").into())),
-        );
-        obj.set(
-            String::from("toBlob"),
-            native_fn("toBlob", |_, _| JsValue::Undefined),
+            native_fn("toDataURL", super::canvas::to_data_url),
         );
     }
 
@@ -5834,34 +5830,26 @@ fn make_canvas_2d_context(canvas: JsValue) -> JsValue {
 
     super::canvas::install(&ctx);
     ctx.set_property("measureText".into(),native_fn("measureText",ctx_measure_text));
-    ctx.set_property("arcTo".into(),native_fn("arcTo",ctx_noop));
-    for name in ["isPointInPath","isPointInStroke"] {
-        ctx.set_property(name.into(),native_fn(name, |_,_|JsValue::Bool(false)));
-    }
 
     // Gradients & Patterns
     ctx.set_property(
         String::from("createLinearGradient"),
-        native_fn("createLinearGradient", ctx_create_gradient),
+        native_fn("createLinearGradient", super::canvas::create_gradient),
     );
     ctx.set_property(
         String::from("createRadialGradient"),
-        native_fn("createRadialGradient", ctx_create_gradient),
+        native_fn("createRadialGradient", super::canvas::create_gradient),
     );
     ctx.set_property(
         String::from("createConicGradient"),
-        native_fn("createConicGradient", ctx_create_gradient),
+        native_fn("createConicGradient", super::canvas::create_gradient),
     );
     ctx.set_property(
         String::from("createPattern"),
-        native_fn("createPattern", ctx_create_gradient),
+        native_fn("createPattern", super::canvas::create_pattern),
     );
 
     ctx
-}
-
-fn ctx_noop(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    JsValue::Undefined
 }
 
 fn ctx_measure_text(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
@@ -5887,15 +5875,6 @@ fn ctx_measure_text(_vm: &mut Vm, args: &[JsValue]) -> JsValue {
     metrics.set_property(String::from("emHeightAscent"), JsValue::Number(height*0.8));
     metrics.set_property(String::from("emHeightDescent"), JsValue::Number(height*0.2));
     metrics
-}
-
-fn ctx_create_gradient(_vm: &mut Vm, _args: &[JsValue]) -> JsValue {
-    let grad = JsValue::new_object();
-    grad.set_property(
-        String::from("addColorStop"),
-        native_fn("addColorStop", ctx_noop),
-    );
-    grad
 }
 
 #[cfg(all(test, feature = "host"))]

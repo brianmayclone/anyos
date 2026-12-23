@@ -72,12 +72,6 @@
   shape('DOMRectList', function (v) { return 'length' in v; });
   shape('MediaList', function (v) { return 'mediaText' in v; });
   define('StaticRange', class StaticRange { constructor(init) { Object.assign(this, init); } get collapsed() { return this.startContainer === this.endContainer && this.startOffset === this.endOffset; } });
-  if (typeof w.ImageData !== 'function') define('ImageData', class ImageData {
-    constructor(data, width, height) {
-      if (typeof data === 'number') { height = width; width = data; data = new Uint8ClampedArray(width * height * 4); }
-      this.data = data; this.width = width; this.height = height === undefined ? data.length / 4 / width : height; this.colorSpace = 'srgb';
-    }
-  });
 
   // Prototype of every built-in iterator (ECMAScript 27.1.4).
   var proto = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));

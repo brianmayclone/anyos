@@ -7,7 +7,7 @@ use crate::{
     renderer::raster_utils::{cos_approx, sin_approx},
     WebView,
 };
-use alloc::{string::String, vec::Vec};
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use libjs::{
     vm::{
         native_fn,
@@ -15,7 +15,7 @@ use libjs::{
     },
     JsValue, Vm,
 };
-use raster::{Raster, State, IDENTITY};
+use raster::{fade, Blend, Paint, Path, Pen, Raster, Shape, State, IDENTITY};
 
 const MAX_PIXELS: usize = 16 * 1024 * 1024;
 const MAX_SIDE: usize = 8192;
@@ -31,6 +31,7 @@ const STYLE_FIELDS: &[&str] = &[
     "lineWidth",
     "lineCap",
     "lineJoin",
+    "miterLimit",
     "font",
     "textAlign",
     "textBaseline",
@@ -50,6 +51,9 @@ pub(super) fn install(ctx: &JsValue) {
         "ellipse",
         "bezierCurveTo",
         "quadraticCurveTo",
+        "arcTo",
+        "isPointInPath",
+        "isPointInStroke",
         "rect",
         "roundRect",
         "clip",
@@ -104,22 +108,202 @@ pub(super) fn install(ctx: &JsValue) {
 fn arg(args: &[JsValue], i: usize) -> f32 {
     args.get(i).map_or(0., |v| v.to_number() as f32)
 }
-fn color(ctx: &JsValue, stroke: bool) -> u32 {
+type Store = BTreeMap<i64, Surface>;
+
+fn paint_of(ctx: &JsValue, stroke: bool, store: &Store) -> Paint {
     let style = ctx.get_property(if stroke { "strokeStyle" } else { "fillStyle" });
-    let base = crate::css::try_parse_color_pub(&style.to_js_string()).unwrap_or(0xff000000);
-    let alpha = ctx.get_property("globalAlpha").to_number().clamp(0., 1.);
-    let a = ((base >> 24) as f64 * alpha + 0.5) as u32;
-    base & 0xffffff | (a << 24)
+    let alpha = ctx.get_property("globalAlpha").to_number().clamp(0., 1.) as f32;
+    let source = style.get_property("\0gradient");
+    let number = |i: usize| source.get_property(&alloc::format!("{i}")).to_number() as f32;
+    if let JsValue::Array(stops) = style.get_property("\0stops") {
+        let shape = match source.get_property("length").to_number() as usize {
+            4 => Shape::Linear(core::array::from_fn(number)),
+            6 => Shape::Radial(core::array::from_fn(number)),
+            _ => Shape::Conic(core::array::from_fn(number)),
+        };
+        let mut stops: Vec<(f32, u32)> = stops.borrow().to_dense_vec().chunks_exact(2)
+            .map(|stop| (stop[0].to_number() as f32, stop[1].to_number() as u32)).collect();
+        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+        return Paint::Gradient { shape, colors: ramp(&stops, alpha) };
+    }
+    let image = style.get_property("\0pattern");
+    if image.is_object() {
+        let repeat = style.get_property("\0repeat").to_js_string();
+        if let Some(surface) = store.get(&element::extract_node_id_pub(&image)) {
+            return Paint::Pattern {
+                pixels: surface.raster.pixels.clone(),
+                width: surface.raster.width,
+                height: surface.raster.height,
+                repeat: (matches!(repeat.as_str(), "repeat" | "repeat-x"), matches!(repeat.as_str(), "repeat" | "repeat-y")),
+                alpha,
+            };
+        }
+        return Paint::Solid(0);
+    }
+    Paint::Solid(fade(crate::css::try_parse_color_pub(&style.to_js_string()).unwrap_or(0xff000000), alpha))
+}
+
+/// The colours of a gradient at 256 positions.
+fn ramp(stops: &[(f32, u32)], alpha: f32) -> Vec<u32> {
+    let (Some(first), Some(last)) = (stops.first(), stops.last()) else { return alloc::vec![0] };
+    (0..256).map(|i| {
+        let t = i as f32 / 255.;
+        let next = stops.iter().position(|stop| stop.0 > t);
+        let color = match next {
+            None => last.1,
+            Some(0) => first.1,
+            Some(n) => {
+                let (from, to) = (stops[n - 1], stops[n]);
+                let share = (t - from.0) / (to.0 - from.0);
+                let channel = |shift: u32| {
+                    let part = |color: u32| ((color >> shift) & 255) as f32;
+                    ((part(from.1) + (part(to.1) - part(from.1)) * share + 0.5) as u32) << shift
+                };
+                channel(24) | channel(16) | channel(8) | channel(0)
+            }
+        };
+        fade(color, alpha)
+    }).collect()
+}
+
+fn dom_error(vm: &mut Vm, name: &str, message: &str) -> JsValue {
+    let error = super::window::exception::make(vm, message, name);
+    vm.throw_native(error);
+    JsValue::Undefined
+}
+
+/// Gradients keep their geometry and stops for the moment of painting.
+pub(super) fn create_gradient(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    if args.iter().any(|value| !value.to_number().is_finite()) {
+        let error = vm.make_type_error("The provided double value is non-finite.");
+        vm.throw_native(error);
+        return JsValue::Undefined;
+    }
+    let gradient = JsValue::new_object();
+    let numbers = args.iter().map(|value| JsValue::Number(value.to_number())).collect();
+    gradient.set_hidden_property("\0gradient".into(), JsValue::new_array(numbers));
+    gradient.set_hidden_property("\0stops".into(), JsValue::new_array(Vec::new()));
+    gradient.set_hidden_property("addColorStop".into(), native_fn("addColorStop", |vm, args| {
+        let offset = args.first().map_or(f64::NAN, JsValue::to_number);
+        if !(0. ..=1.).contains(&offset) {
+            return dom_error(vm, "IndexSizeError", "The offset is not between 0 and 1.");
+        }
+        let name = args.get(1).map(JsValue::to_js_string).unwrap_or_default();
+        let Some(color) = crate::css::try_parse_color_pub(&name) else {
+            return dom_error(vm, "SyntaxError", "The colour could not be parsed.");
+        };
+        if let JsValue::Array(stops) = vm.current_this.get_property("\0stops") {
+            let mut all = stops.borrow().to_dense_vec();
+            all.extend([JsValue::Number(offset), JsValue::Number(color as f64)]);
+            vm.current_this.set_hidden_property("\0stops".into(), JsValue::new_array(all));
+        }
+        JsValue::Undefined
+    }));
+    gradient
+}
+
+pub(super) fn create_pattern(vm: &mut Vm, args: &[JsValue]) -> JsValue {
+    let repeat = match args.get(1) {
+        None | Some(JsValue::Null) => String::from("repeat"),
+        Some(value) => value.to_js_string(),
+    };
+    let repeat = if repeat.is_empty() { String::from("repeat") } else { repeat };
+    if !matches!(repeat.as_str(), "repeat" | "repeat-x" | "repeat-y" | "no-repeat") {
+        return dom_error(vm, "SyntaxError", "The repetition type is unknown.");
+    }
+    let pattern = JsValue::new_object();
+    pattern.set_hidden_property("\0pattern".into(), args.first().cloned().unwrap_or(JsValue::Null));
+    pattern.set_hidden_property("\0repeat".into(), JsValue::String(repeat.into()));
+    pattern
+}
+
+/// Add one path command. Returns false for any other operation.
+fn trace(r: &mut Raster, op: &str, args: &[JsValue]) -> bool {
+    let n = |i| arg(args, i);
+    let needed = match op {
+        "closePath" => 0,
+        "moveTo" | "lineTo" => 2,
+        "quadraticCurveTo" | "rect" | "roundRect" => 4,
+        "arc" | "arcTo" => 5,
+        "bezierCurveTo" => 6,
+        "ellipse" => 7,
+        "addPath" => 1,
+        _ => return false,
+    };
+    if op == "addPath" {
+        let state = r.state.clone();
+        if args.len() > 6 {
+            r.state.compose([n(1), n(2), n(3), n(4), n(5), n(6)]);
+        }
+        replay(r, &args[0]);
+        r.state = state;
+        return true;
+    }
+    if args.len() < needed || (0..needed).any(|i| !n(i).is_finite()) {
+        return true;
+    }
+    match op {
+        "closePath" => r.close(),
+        "moveTo" | "lineTo" => r.point(r.state.map(n(0), n(1)), op == "moveTo"),
+        "bezierCurveTo" => {
+            r.curve(r.state.map(n(0), n(1)), Some(r.state.map(n(2), n(3))), r.state.map(n(4), n(5)));
+        }
+        "quadraticCurveTo" => r.curve(r.state.map(n(0), n(1)), None, r.state.map(n(2), n(3))),
+        "arcTo" => r.arc_to((n(0), n(1)), (n(2), n(3)), n(4)),
+        "arc" => r.arc((n(0), n(1)), n(2), n(2), 0., n(3), n(4), args.get(5).is_some_and(JsValue::to_boolean)),
+        "ellipse" => {
+            r.arc((n(0), n(1)), n(2), n(3), n(4), n(5), n(6), args.get(7).is_some_and(JsValue::to_boolean));
+        }
+        "rect" => r.add_rectangle(n(0), n(1), n(2), n(3)),
+        _ => {
+            let radius = |value: &JsValue| {
+                let value = if value.is_object() { value.get_property("x") } else { value.clone() };
+                (value.to_number() as f32).max(0.)
+            };
+            let list: Vec<f32> = match args.get(4) {
+                Some(JsValue::Array(list)) => list.borrow().to_dense_vec().iter().map(radius).collect(),
+                Some(JsValue::Undefined) | None => Vec::new(),
+                Some(value) => alloc::vec![radius(value)],
+            };
+            let radii = match list[..] {
+                [] => [0.; 4],
+                [a] => [a; 4],
+                [a, b] => [a, b, a, b],
+                [a, b, c] => [a, b, c, b],
+                [a, b, c, d, ..] => [a, b, c, d],
+            };
+            if radii.iter().all(|r| r.is_finite()) {
+                r.round_rectangle(n(0), n(1), n(2), n(3), radii);
+            }
+        }
+    }
+    true
+}
+
+/// Run the commands a Path2D recorded.
+fn replay(r: &mut Raster, commands: &JsValue) {
+    let JsValue::Array(commands) = commands else { return };
+    let commands = commands.borrow().to_dense_vec();
+    for command in &commands {
+        if let JsValue::Array(command) = command {
+            let command = command.borrow().to_dense_vec();
+            if let Some((op, args)) = command.split_first() {
+                trace(r, &op.to_js_string(), args);
+            }
+        }
+    }
 }
 
 fn font(ctx: &JsValue) -> (u32, u16) {
     let value = ctx.get_property("font").to_js_string();
     let size = value
         .split_whitespace()
-        .find_map(|s| s.strip_suffix("px").and_then(|s| s.parse::<f32>().ok()))
+        .find_map(|s| s.split('/').next()?.strip_suffix("px").and_then(|s| s.parse::<f32>().ok()))
         .unwrap_or(10.)
         .clamp(1., 512.) as u16;
-    (if value.contains("mono") { 4 } else { 0 }, size)
+    let bold = value.split_whitespace().any(|s| s == "bold" || s.parse::<u16>().is_ok_and(|weight| weight >= 600));
+    let family = if value.contains("mono") { 4 } else { 0 };
+    (crate::layout::resolve_font_id(family, bold, value.contains("italic")), size)
 }
 
 pub(super) fn measure_text(ctx: &JsValue, text: &str) -> (f64, f64) {
@@ -128,7 +312,7 @@ pub(super) fn measure_text(ctx: &JsValue, text: &str) -> (f64, f64) {
     (w as f64, h as f64)
 }
 
-fn text(r: &mut Raster, ctx: &JsValue, args: &[JsValue], stroke: bool) {
+fn text(r: &mut Raster, ctx: &JsValue, args: &[JsValue], paint: &Paint) {
     let Some(value) = args.first() else { return };
     let label = value.to_js_string();
     let (family, size) = font(ctx);
@@ -154,16 +338,23 @@ fn text(r: &mut Raster, ctx: &JsValue, args: &[JsValue], stroke: bool) {
         - match ctx.get_property("textBaseline").to_js_string().as_str() {
             "top" | "hanging" => 0.,
             "middle" => h as f32 / 2.,
-            _ => h as f32,
+            "bottom" | "ideographic" => h as f32,
+            _ => libfont_client::ascent(family, size).map_or(h as f32 * 0.8, |ascent| ascent as f32),
         };
     if !x.is_finite() || !y.is_finite() {
         return;
     }
-    let ink = color(ctx, stroke);
+    // Glyphs take a single colour; gradients contribute their middle.
+    let ink = match paint {
+        Paint::Solid(color) => *color,
+        Paint::Gradient { colors, .. } => colors[colors.len() / 2],
+        Paint::Pattern { .. } => return,
+    };
     let (left, top) = r.state.map(x, y);
     let [x0, y0, x1, y1] = r.state.clip;
     if r.state.transform[..4] == IDENTITY[..4]
         && width == w as f32
+        && r.plain()
         && left >= x0 as f32
         && top >= y0 as f32
         && left + width <= x1 as f32
@@ -330,58 +521,63 @@ fn draw(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             },
         );
     }
+    let stroking = matches!(op.as_str(), "stroke" | "strokeRect" | "strokeText");
+    let paint = matches!(op.as_str(), "fill" | "fillRect" | "fillText") || stroking;
+    let paint = if paint { paint_of(&ctx, stroking, &store) } else { Paint::Solid(0) };
     let s = store.get_mut(&id).unwrap();
     let r = &mut s.raster;
     let n = |i| arg(args, i);
-    let stroke = || ctx.get_property("lineWidth").to_number() as f32;
+    r.blend = Blend::parse(&ctx.get_property("globalCompositeOperation").to_js_string());
+    if trace(r, &op, args) {
+        return JsValue::Undefined;
+    }
+    let (cap, join) = (ctx.get_property("lineCap").to_js_string(), ctx.get_property("lineJoin").to_js_string());
+    let pen = || Pen {
+        width: ctx.get_property("lineWidth").to_number() as f32,
+        cap: &cap,
+        join: &join,
+        miter: ctx.get_property("miterLimit").to_number() as f32,
+        dashes: match ctx.get_property("__lineDash") {
+            JsValue::Array(list) => list.borrow().to_dense_vec().iter().map(|d| d.to_number() as f32).collect(),
+            _ => Vec::new(),
+        },
+        offset: ctx.get_property("lineDashOffset").to_number() as f32,
+    };
+    // A leading Path2D replaces the current path.
+    let commands = args.first().map_or(JsValue::Undefined, |path| path.get_property("\0path"));
+    let (path, args): (Path, &[JsValue]) = if !matches!(op.as_str(), "fill" | "stroke" | "clip" | "isPointInPath" | "isPointInStroke") {
+        (Path::default(), args)
+    } else if matches!(commands, JsValue::Array(_)) {
+        let current = core::mem::take(&mut r.path);
+        replay(r, &commands);
+        (core::mem::replace(&mut r.path, current), &args[1..])
+    } else {
+        (r.path.clone(), args)
+    };
+    let even_odd = |i: usize| matches!(args.get(i), Some(JsValue::String(rule)) if *rule == "evenodd");
     match op.as_str() {
         "beginPath" => r.begin(),
-        "closePath" => r.close(),
-        "moveTo" | "lineTo" => r.point(r.state.map(n(0), n(1)), op == "moveTo"),
-        "bezierCurveTo" => r.curve(
-            r.state.map(n(0), n(1)),
-            Some(r.state.map(n(2), n(3))),
-            r.state.map(n(4), n(5)),
-        ),
-        "quadraticCurveTo" => r.curve(r.state.map(n(0), n(1)), None, r.state.map(n(2), n(3))),
-        "arc" => r.arc(
-            (n(0), n(1)),
-            n(2),
-            n(2),
-            0.,
-            n(3),
-            n(4),
-            args.get(5).is_some_and(JsValue::to_boolean),
-        ),
-        "ellipse" => r.arc(
-            (n(0), n(1)),
-            n(2),
-            n(3),
-            n(4),
-            n(5),
-            n(6),
-            args.get(7).is_some_and(JsValue::to_boolean),
-        ),
-        "rect" | "roundRect" => {
-            for (i, p) in r.rectangle(n(0), n(1), n(2), n(3)).into_iter().enumerate() {
-                r.point(p, i == 0);
-            }
+        "clip" => r.clip(&path, even_odd(0)),
+        "fill" => r.fill(&path, &paint, even_odd(0)),
+        "stroke" => r.stroke(&path, &paint, &pen()),
+        "isPointInPath" => return JsValue::Bool(path.contains(arg(args, 0), arg(args, 1), even_odd(2))),
+        "isPointInStroke" => {
+            return JsValue::Bool(r.outline(&path, &pen()).contains(arg(args, 0), arg(args, 1), false));
         }
-        "clip" => r.clip(),
-        "fill" => r.paint(color(&ctx, false), None),
-        "stroke" => r.paint(color(&ctx, true), Some(stroke())),
         "clearRect" | "fillRect" | "strokeRect" => {
-            let rect = r.rectangle(n(0), n(1), n(2), n(3));
-            if op == "strokeRect" {
-                r.stroke(&rect, color(&ctx, true), stroke());
-            } else {
-                r.fill(&rect, color(&ctx, false), op == "clearRect");
+            if [n(0), n(1), n(2), n(3)].iter().all(|v| v.is_finite()) {
+                let area = r.rectangle(n(0), n(1), n(2), n(3));
+                match op.as_str() {
+                    "clearRect" => r.clear(&area),
+                    "fillRect" => r.fill(&area, &paint, false),
+                    _ => r.stroke(&area, &paint, &pen()),
+                }
             }
         }
         "save" => {
             if s.saved.len() < 256 {
                 s.saved.push((
-                    r.state,
+                    r.state.clone(),
                     STYLE_FIELDS
                         .iter()
                         .map(|name| ctx.get_property(name))
@@ -407,8 +603,10 @@ fn draw(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             if op == "setTransform" {
                 r.state.transform = IDENTITY;
             }
-            if args.len() == 6 {
+            if args.len() >= 6 {
                 r.state.compose([n(0), n(1), n(2), n(3), n(4), n(5)]);
+            } else if let Some(matrix) = args.first().filter(|m| m.is_object()) {
+                r.state.compose(["a", "b", "c", "d", "e", "f"].map(|key| matrix.get_property(key).to_number() as f32));
             }
         }
         "getTransform" => {
@@ -419,7 +617,7 @@ fn draw(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             return result;
         }
         "resetTransform" => r.state.transform = IDENTITY,
-        "fillText" | "strokeText" => text(r, &ctx, args, op == "strokeText"),
+        "fillText" | "strokeText" => text(r, &ctx, args, &paint),
         "getImageData" | "createImageData" => return readback(vm, r, args, op == "getImageData"),
         "putImageData" => writeback(r, args),
         "drawImage" => {
@@ -437,6 +635,70 @@ fn draw(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         _ => {}
     }
     JsValue::Undefined
+}
+
+/// `canvas.toDataURL()`, always as PNG, which the standard allows for any
+/// type a browser does not write.
+pub(super) fn to_data_url(vm: &mut Vm, _: &[JsValue]) -> JsValue {
+    let canvas = vm.current_this.clone();
+    let size = |name| canvas.get_property(name).to_number().clamp(0., MAX_SIDE as f64) as usize;
+    let (w, h) = (size("width"), size("height"));
+    if w == 0 || h == 0 || w * h > MAX_PIXELS {
+        return JsValue::String("data:,".into());
+    }
+    let id = element::extract_node_id_pub(&canvas);
+    let store = get_bridge(vm).map(|bridge| bridge.canvases.clone());
+    let store = store.as_ref().map(|store| store.borrow());
+    let raster = store.as_ref().and_then(|store| store.get(&id)).map(|s| &s.raster);
+    let raster = raster.filter(|r| r.width == w && r.height == h);
+    let mut rows = Vec::with_capacity((w * 4 + 1) * h);
+    for y in 0..h {
+        rows.push(0);
+        for x in 0..w {
+            let [a, r, g, b] = raster.map_or(0, |r| r.pixels[y * w + x]).to_be_bytes();
+            rows.extend([r, g, b, a]);
+        }
+    }
+    let url = alloc::format!("data:image/png;base64,{}", super::websocket::base64_encode(&png(w as u32, h as u32, &rows)));
+    JsValue::String(url.into())
+}
+
+/// A PNG file with uncompressed image data.
+fn png(w: u32, h: u32, rows: &[u8]) -> Vec<u8> {
+    let table: [u32; 256] = core::array::from_fn(|i| {
+        (0..8).fold(i as u32, |c, _| if c & 1 == 1 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 })
+    });
+    let mut out = alloc::vec![0x89, b'P', b'N', b'G', 13, 10, 26, 10];
+    let mut chunk = |name: &[u8; 4], data: &[u8]| {
+        out.extend((data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend(name);
+        out.extend(data);
+        let sum = out[start..].iter().fold(!0u32, |c, b| table[((c ^ *b as u32) & 255) as usize] ^ (c >> 8));
+        out.extend((!sum).to_be_bytes());
+    };
+    let mut header = [0u8; 13];
+    header[..4].copy_from_slice(&w.to_be_bytes());
+    header[4..8].copy_from_slice(&h.to_be_bytes());
+    header[8..10].copy_from_slice(&[8, 6]);
+    chunk(b"IHDR", &header);
+    let mut data = alloc::vec![0x78, 1];
+    let mut blocks = rows.chunks(65535).peekable();
+    while let Some(block) = blocks.next() {
+        data.push(blocks.peek().is_none() as u8);
+        data.extend((block.len() as u16).to_le_bytes());
+        data.extend((!(block.len() as u16)).to_le_bytes());
+        data.extend(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for byte in rows {
+        a = (a + *byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    data.extend((b << 16 | a).to_be_bytes());
+    chunk(b"IDAT", &data);
+    chunk(b"IEND", &[]);
+    out
 }
 
 impl WebView {
@@ -537,7 +799,7 @@ mod tests {
             window.valid=p.data[0]===255 && p.data[3]===255 && ctx===c.getContext('2d');
             ctx.putImageData(p,1,1);
             ctx.beginPath();ctx.arc(15,15,3,0,Math.PI*2);ctx.fillStyle='#00ff00';ctx.fill();
-            ctx.strokeStyle='#0000ff';ctx.beginPath();ctx.moveTo(1,18);ctx.lineTo(9,18);ctx.stroke();
+            ctx.strokeStyle='#0000ff';ctx.beginPath();ctx.moveTo(1,18.5);ctx.lineTo(9,18.5);ctx.stroke();
             ctx.drawImage(c,5,5,3,3,10,0,3,3);
         "#)]);
         let id = selector::find_first(page.dom().unwrap(), "canvas").unwrap();
@@ -560,6 +822,35 @@ mod tests {
         assert_eq!(pixels[15 * 20 + 15], 0xff00ff00);
         assert_eq!(pixels[18 * 20 + 5], 0xff0000ff);
         assert_eq!(pixels[11], 0xffff0000);
+    }
+
+    #[test]
+    fn paths_gradients_strokes_and_operators_paint_what_they_describe() {
+        let mut page = WebView::new(128, 96);
+        page.set_html_no_js("<body></body>");
+        page.execute_js(&[String::from(r#"
+            const c=document.createElement('canvas');c.width=40;c.height=40;document.body.appendChild(c);
+            const x=c.getContext('2d'), at=(a,b)=>[...x.getImageData(a,b,1,1).data].join();
+            const out=[];
+            const ring=new Path2D('M0 0h12v12h-12zM3 3v6h6v-6z');
+            x.fill(ring);out.push(at(1,1),at(5,5));x.clearRect(0,0,40,40);
+            x.fill(new Path2D('M0 0h12v12h-12zM3 3h6v6h-6z'),'evenodd');out.push(at(5,5));x.clearRect(0,0,40,40);
+            const g=x.createLinearGradient(0,0,40,0);g.addColorStop(0,'#000');g.addColorStop(1,'#fff');
+            x.fillStyle=g;x.fillRect(0,0,40,4);out.push(x.getImageData(20,1,1,1).data[0]>120);
+            try{g.addColorStop(2,'red')}catch(e){out.push(e.name)}
+            x.fillStyle='#f00';x.fillRect(0,10.5,4,2);out.push(at(1,10),at(1,11));
+            x.globalCompositeOperation='destination-out';x.fillRect(1,11,1,1);out.push(at(1,11),at(2,11));
+            x.globalCompositeOperation='source-over';x.lineWidth=4;x.strokeStyle='#00f';x.strokeRect(20,20,10,10);
+            out.push(at(18,18),at(25,25),at(21,25));
+            x.save();x.beginPath();x.arc(10,30,5,0,7);x.clip();x.fillRect(0,20,20,20);x.restore();
+            out.push(at(10,30),at(5,25));
+            const p=new Path2D;p.addPath(ring,{e:20,f:5});
+            out.push(x.isPointInPath(p,21,6),x.isPointInPath(p,25,10),c.toDataURL().startsWith('data:image/png;base64,iVBOR'));
+            window.result=out.join(' ');
+        "#)]);
+        let result = page.js_runtime.engine.vm().get_global("window").get_property("result").to_js_string();
+        assert_eq!(result, "0,0,0,255 0,0,0,0 0,0,0,0 true IndexSizeError 255,0,0,128 255,0,0,255 0,0,0,0 255,0,0,255 \
+            0,0,255,255 0,0,0,0 0,0,255,255 255,0,0,255 0,0,0,0 true false true");
     }
 
     #[test]
