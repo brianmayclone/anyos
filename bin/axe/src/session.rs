@@ -507,5 +507,7 @@ pub fn run(package: &str, title: &str, apk: &str) -> Result<(), String> {
     if asked.is_some() || status == 0 {
         return Ok(());
     }
-    Err(if a.failure.is_empty() { format!("The app ended unexpectedly ({status}).") } else { a.failure.clone() })
+    // The message takes the place of the app.
+    a.window.destroy();
+    Err(if a.failure.is_empty() { "The app ended unexpectedly.".into() } else { a.failure.clone() })
 }

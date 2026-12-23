@@ -672,22 +672,12 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
         return;
     }
     if let Some(app) = &pkg.android {
-        let twofas = app.runnable && app.id == "com.twofasapp";
-        let temporary_vault = app.runnable && app.id == "com.beemdevelopment.aegis";
-        let game = app.runnable && matches!(app.id.as_str(),
-            "com.unciv.app" | "de.sesu8642.feudaltactics" | "com.shatteredpixel.shatteredpixeldungeon");
-        let message = if game {
-            t("Experimental. Offline, no sound. Closing the app clears all game data.")
-        } else if twofas {
-            t("Experimental. Test accounts only. Closing normally saves an encrypted local profile.")
-        } else if temporary_vault {
-            t("Test only. The vault is cleared when you close the app. Do not add real accounts.")
-        } else if app.runnable {
-            t("Android support is experimental. AXE verifies the package before installation.")
+        let message = if app.runnable {
+            t("Experimental, without sound for now. Your data stays on this computer until you remove the app.")
         } else {
             t("AXE cannot run this app yet.")
         };
-        line(message, 310, 14, if temporary_vault || twofas || game { tc.warning } else { tc.text_secondary });
+        line(message, 310, 14, tc.text_secondary);
         if state.catalog_job.is_some() {
             line(t("Updating package index..."), 398, 14, tc.text_secondary);
             return;
@@ -702,6 +692,10 @@ pub fn detail(state: &AppState, index: usize, w: u32) {
         if pkg.present {
             pill(view, x + 140, 398, 130, t("Remove"), tc.control_hover, tc.destructive,
                 move |_| crate::install_package(index, true));
+            if app.runnable && app.update {
+                pill(view, x + 288, 398, 130, t("Update"), tc.control_hover, link(),
+                    move |_| crate::install_package(index, false));
+            }
         }
     } else if let Some(entry) = &pkg.linux {
         let note=match entry.id.as_str(){

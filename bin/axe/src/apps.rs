@@ -141,7 +141,7 @@ fn publish(path: &str, bytes: &[u8], mode: u16) -> Result<()> {
     if info(&part).is_some() && fs::unlink(&part) != 0 {
         return Err("The app could not be saved.".into());
     }
-    if fs::write_bytes(&part, bytes).is_err() || fs::chmod(&part, mode) != 0 || fs::rename(&part, path) != 0 {
+    if fs::write_bytes(&part, bytes).is_err() || fs::chmod(&part, mode) != 0 || !settled(|| fs::rename(&part, path) == 0) {
         fs::unlink(&part);
         return Err("The app could not be saved. Check the free space.".into());
     }
@@ -172,7 +172,7 @@ impl Prepared {
 impl Drop for Prepared {
     fn drop(&mut self) {
         if !self.done {
-            fs::unlink(&self.staged);
+            settled(|| fs::unlink(&self.staged) == 0);
         }
     }
 }
@@ -224,6 +224,18 @@ pub fn prepare(app: Checked) -> Result<Prepared> {
     Ok(prepared)
 }
 
+/// Change a package file. The last threads of an app that has just ended
+/// can hold its files for a moment longer.
+fn settled(change: impl Fn() -> bool) -> bool {
+    for _ in 0..150 {
+        if change() {
+            return true;
+        }
+        process::sleep(20);
+    }
+    false
+}
+
 /// Put a prepared package in place and add its entry in Applications.
 pub fn finish(mut app: Prepared) -> Result<()> {
     let store = libaxe::store_dir().ok_or("Your home folder is not available.")?;
@@ -233,7 +245,8 @@ pub fn finish(mut app: Prepared) -> Result<()> {
     folder(&store, PRIVATE)?;
     folder(&format!("{store}/apps"), PRIVATE)?;
     let record = &app.record;
-    if fs::rename(&app.staged, &native(&package_file(&record.id))) != 0 {
+    let package = native(&package_file(&record.id));
+    if !settled(|| fs::rename(&app.staged, &package) == 0) {
         return Err("The app could not be saved. Close it and try again.".into());
     }
     app.done = true;
@@ -287,7 +300,8 @@ fn delete(path: &str, depth: usize) -> bool {
 /// Remove an app together with everything it has stored.
 pub fn remove(id: &str) -> Result<()> {
     let record = find(id).ok_or("This app is not installed.")?;
-    if fs::unlink(&native(&package_file(id))) != 0 {
+    let package = native(&package_file(id));
+    if !settled(|| fs::unlink(&package) == 0) {
         return Err("The app could not be removed. Close it and try again.".into());
     }
     fs::unlink(&record_file(id)?);

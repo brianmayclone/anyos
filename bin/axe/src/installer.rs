@@ -89,6 +89,28 @@ fn failure(v: &ui::View, reason: &str) {
     button(v, "Close", 0, true, |_| ui::quit());
 }
 
+/// Say why an app did not start or has ended. A message box would need a
+/// window of this program, and at this point there may be none.
+pub fn stopped(id: &str, reason: &str) {
+    if !ui::init() {
+        return;
+    }
+    let title = apps::find(id).map_or_else(|| String::from("Android App"), |app| app.title);
+    let win = ui::Window::new_with_flags(&title, -1, -1, WIDTH, HEIGHT, ui::WIN_FLAG_NOT_RESIZABLE);
+    let _dock = crate::dock_icon::publish(128, 128, &crate::play::icon_pixels(true));
+    let v = ui::View::new();
+    v.set_dock(ui::DOCK_FILL);
+    let c = ui::theme::colors();
+    v.set_color(c.window_bg);
+    win.add(&v);
+    page(&v, Art::Symbol("alert-triangle", c.warning), &title, "This app is not running.");
+    paragraph(&v, reason, 124, c.text);
+    button(&v, "Close", 0, true, |_| ui::quit());
+    win.on_close(|_| ui::quit());
+    anyos_std::println!("AXE_STOPPED {}", id);
+    ui::run();
+}
+
 fn megabytes(size: usize) -> String {
     let tenths = size / 104858;
     format!("{}.{} MB", tenths / 10, tenths % 10)

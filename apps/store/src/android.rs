@@ -5,6 +5,8 @@ use alloc::{collections::BTreeSet, string::String, vec::Vec};
 pub struct Android {
     pub id: String,
     pub runnable: bool,
+    /// Installed, and the catalog has a newer version.
+    pub update: bool,
     /// Key of the catalog, see `libaxe::SOURCES`.
     pub source: &'static str,
 }
@@ -52,7 +54,10 @@ pub fn parse(input: &str) -> Option<Vec<(Android, &str, &str, &str, bool)>> {
             "1" => Some(true),
             _ => None,
         };
-        let present = flag(parts.next()?)?;
+        let (present, update) = match parts.next()? {
+            "2" => (true, true),
+            other => (flag(other)?, false),
+        };
         let runnable = flag(parts.next()?)?;
         let source = source(parts.next()?)?;
         if parts.next().is_some()
@@ -73,6 +78,7 @@ pub fn parse(input: &str) -> Option<Vec<(Android, &str, &str, &str, bool)>> {
             Android {
                 id: id.into(),
                 runnable,
+                update,
                 source,
             },
             name,
@@ -98,6 +104,11 @@ fn catalog_is_data_only() {
     for id in ["--help", "../a.b", "a..b", "com.foo bar", "org.a;cmd", "a."] {
         assert!(parse(&line.replace("org.example.App2", id)).is_none());
     }
+    assert!(!rows[0].0.update);
+    let newer = line.replace("\t1\t0\t", "\t2\t0\t");
+    let newer = parse(&newer).unwrap();
+    assert!(newer[0].4 && newer[0].0.update);
+    assert!(parse(&line.replace("\t1\t0\t", "\t3\t0\t")).is_none());
     assert!(parse(&line.replace("1\t0", "1\t2")).is_none());
     assert!(parse(&line.replace("Köln", "extra\tfield")).is_none());
 }

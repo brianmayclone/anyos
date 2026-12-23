@@ -337,7 +337,7 @@ fn action(index: usize) {
         return;
     }
     if let Some(app) = &pkg.android {
-        if app.runnable && pkg.present {
+        if app.runnable && pkg.present && !(app.update && state.detail.is_none()) {
             let pid = process::spawn("/System/bin/axe", &format!("axe open {}", app.id));
             if matches!(pid, 0 | u32::MAX) {
                 anyui::MessageBox::show(
@@ -429,7 +429,8 @@ fn install_package(index: usize, remove: bool) {
     state.installing = pkg.name.clone();
     state.removing = remove;
     let job = if let Some(android) = &pkg.android {
-        if pkg.present != remove || (!remove && !android.runnable) {
+        let allowed = if remove { pkg.present } else { android.runnable && (!pkg.present || android.update) };
+        if !allowed {
             return;
         }
         lxe::Job::Android {

@@ -241,6 +241,8 @@ fn render(dir: &str, packages: &[Package]) -> Result<()> {
         let general = general(dir, &p.id);
         let present = if general { apps.contains_key(&p.id) } else { installed(dir, p) };
         let supported = general || launchable(p);
+        // The same publisher offers a newer version.
+        let update = general && apps.get(&p.id).is_some_and(|app| p.code > app.code && p.signer == app.signer);
         if present && supported && !general {
             if let Err(message) = desktop::publish(dir, &p.id) {
                 println!("axe: Finder entry unavailable for {} ({})", p.id, message);
@@ -253,7 +255,7 @@ fn render(dir: &str, packages: &[Package]) -> Result<()> {
             name,
             p.version,
             p.summary,
-            present as u8,
+            if present && update { 2 } else { present as u8 },
             supported as u8,
             p.source
         );

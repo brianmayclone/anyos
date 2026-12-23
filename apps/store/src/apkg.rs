@@ -157,7 +157,9 @@ pub fn load_installed() -> Vec<InstalledEntry> {
 pub fn get_status(pkg: &PackageInfo, installed: &[InstalledEntry]) -> PkgStatus {
     if pkg.android.is_some() || pkg.linux.is_some() || pkg.bundle.is_some() && !installed.iter().any(|i| i.name == pkg.name)
     {
-        return if pkg.present {
+        return if pkg.present && pkg.android.as_ref().is_some_and(|app| app.update) {
+            PkgStatus::Updatable
+        } else if pkg.present {
             PkgStatus::Installed
         } else {
             PkgStatus::Available

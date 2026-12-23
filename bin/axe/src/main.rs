@@ -148,7 +148,7 @@ fn main() {
         ["window", name] => {
             if let Err(message) = session::run(name, name, &anyos_std::format!("/opt/axe/apps/{name}.apk")) {
                 println!("AXE_FAILED {}", message);
-                libanyui_client::MessageBox::show(libanyui_client::MessageBoxType::Alert, &message, None);
+                installer::stopped(name, &message);
                 process::exit(1)
             }
         }
@@ -259,8 +259,8 @@ fn store_command(action: &str, id: &str) {
     if let Err(message) = store::run(action, id) {
         println!("axe: {}", message);
         // Started from the Dock or Applications there is no terminal to read.
-        if action == "open" && libanyui_client::init() {
-            libanyui_client::MessageBox::show(libanyui_client::MessageBoxType::Alert, &message, None);
+        if action == "open" {
+            installer::stopped(id, &message);
         }
         process::exit(1)
     }
