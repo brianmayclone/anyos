@@ -261,6 +261,43 @@ fn open_anonymous_readonly(exe: crate::fs::vfs::shm::Executable, flags: u64) -> 
     }
 }
 
+/// Open the file behind a descriptor once more. None for what is not a file.
+#[cfg(target_arch = "x86_64")]
+fn reopen_file(global_id: u32, linux_flags: u64) -> Option<u64> {
+    use crate::fs::{fd_table::{FdFlags, FdKind}, file::FileFlags, vfs};
+    let access = linux_flags & 3;
+    let flags = FileFlags {
+        read: access != 1,
+        write: access != 0,
+        append: linux_flags & 0o2000 != 0,
+        create: false,
+        truncate: linux_flags & 0o1000 != 0 && access != 0,
+        sync: linux_flags & 0o10000 != 0,
+    };
+    if linux_flags & 0o200000 != 0 {
+        return None;
+    }
+    let new = match vfs::ofd::reopen(global_id, flags)? {
+        Ok(new) => new,
+        Err(crate::fs::vfs::FsError::PermissionDenied) => {
+            // More than the descriptor allows: only by name, as for any
+            // other program, and only inside of the own root.
+            let path = vfs::get_fd_path(global_id).ok().filter(|p| linux_path_under_rootfs(&current_linux_rootfs(), p));
+            let Some(path) = path else { return Some(linux_err(EACCES)) };
+            return Some(linux_open_linux_path(&linux_strip_rootfs(&path), linux_flags & !0o100, 0));
+        }
+        Err(error) => return Some(linux_fs_err(error)),
+    };
+    let bits = FdFlags { cloexec: linux_flags & 0o2000000 != 0, nonblock: linux_flags & 0o4000 != 0 };
+    Some(match crate::task::scheduler::current_fd_alloc_flags(FdKind::File { global_id: new }, bits) {
+        Some(fd) => fd as u64,
+        None => {
+            vfs::decref(new);
+            linux_err(EMFILE)
+        }
+    })
+}
+
 #[cfg(target_arch = "x86_64")]
 fn stat_anonymous_exe(exe: crate::fs::vfs::shm::Executable, ptr: u64, extended: bool) -> u64 {
     let size = exe.file.data.lock().object.size;
@@ -347,25 +384,24 @@ pub(super) fn linux_open_proc_fd_entry(
         _ => return Some(linux_err(ENOENT)),
     };
 
+    // A new description, also for Chromium, which opens shared memory for
+    // reading before it passes it to a renderer. A dup would keep the write
+    // access and share the position.
+    #[cfg(target_arch = "x86_64")]
+    if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
+        if linux_flags & opath::O_PATH == 0 {
+            if let Some(result) = reopen_file(global_id, linux_flags) {
+                return Some(result);
+            }
+        }
+    }
+
     // Shell redirections use O_CREAT and O_TRUNC even for an existing
     // output pipe or terminal. Neither flag changes these endpoints.
     use crate::fs::fd_table::FdKind;
     let output = matches!(entry.kind, FdKind::PipeWrite { .. } | FdKind::PipeReadWrite { .. } | FdKind::PtySlave { .. } | FdKind::Tty);
     if flags & (4 | 8) != 0 && !(output && linux_flags & 3 == 1) {
         return Some(linux_err(EACCES));
-    }
-    // Chromium reopens shared memory read-only before passing it to a
-    // renderer. A dup would retain write access and share the file offset.
-    #[cfg(target_arch = "x86_64")]
-    if let FdKind::File { global_id } = entry.kind {
-        if linux_flags & (opath::O_PATH | 3) == 0 {
-            if let Some(file) = crate::fs::vfs::shm::Executable::readable_from_fd(global_id) {
-                return Some(match file {
-                    Ok(file) => open_anonymous_readonly(file, linux_flags),
-                    Err(errno) => linux_fs_err(errno),
-                });
-            }
-        }
     }
     // A data open through an O_PATH handle needs a real, independent
     // description. Duplicating the handle breaks both read and readdir.

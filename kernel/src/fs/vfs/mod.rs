@@ -3794,8 +3794,7 @@ pub fn decref(slot_id: u32) {
 
 fn prepare_detached_read(slot_id: FileDescriptor, len: usize) -> Result<DetachedReadPrep, FsError> {
 
-    let writer = slot_writer(slot_id)?;
-    let mut vfs = lock_after_append(slot_id, &writer)?;
+    let (_writer, mut vfs) = ofd::lock_settled(slot_id)?;
     let (fs_id, path, position, size, inode, backend, seek_hint, readahead_state) = {
         if len == 0 {
             return Ok(DetachedReadPrep::Eof);
@@ -5165,17 +5164,19 @@ fn read_disk_at(slot_id: FileDescriptor, offset: u64, buf: &mut [u8]) -> Result<
 /// and unflushed append buffers of ALL open handles on the same path; the
 /// whole adjustment runs under the VFS lock, making it atomic with respect
 /// to every other write going through this VFS.
-fn seek_append_handle_to_eof(slot_id: FileDescriptor) -> Result<(), FsError> {
+/// Returns a peer whose buffer has to be written first, see `write_back`.
+fn seek_append_handle_to_eof(slot_id: FileDescriptor) -> Result<Option<FileDescriptor>, FsError> {
     let mut vfs = vfs_lock();
     let Some(state) = vfs.as_mut() else {
-        return Ok(());
+        return Ok(None);
     };
+    let peer = ofd::unwritten_peer(state, slot_id);
     let (path, fs_id, own_size) = {
         let Some(Some(file)) = state.open_files.get(slot_id as usize) else {
-            return Ok(());
+            return Ok(None);
         };
         if !file.flags.append {
-            return Ok(());
+            return Ok(peer);
         }
         (file.path.clone(), file.fs_id, file.size)
     };
@@ -5194,7 +5195,7 @@ fn seek_append_handle_to_eof(slot_id: FileDescriptor) -> Result<(), FsError> {
             file.readahead.reset(eof);
         }
     }
-    Ok(())
+    Ok(peer)
 }
 
 /// Persist an existing mapped range without seeking the open file.
@@ -5222,9 +5223,19 @@ pub(crate) fn write_back(slot_id: FileDescriptor, buf: &[u8]) -> Result<usize, F
     if let Some(file) = tmpfs::get(slot_id) { return file.write(buf); }
     #[cfg(target_arch = "x86_64")]
     if let Some(result) = shm::io(slot_id, None, buf.as_ptr() as *mut u8, buf.len(), true) { return result; }
-    let writer = slot_writer(slot_id)?;
+    let mut writer = slot_writer(slot_id)?;
     protected::descriptor(slot_id)?;
-    seek_append_handle_to_eof(slot_id)?;
+    // Data that a peer still holds in its buffer was written before this.
+    // Never wait for a peer while holding the own writer.
+    for _ in 0..8 {
+        let Some(peer) = seek_append_handle_to_eof(slot_id)? else { break };
+        drop(writer);
+        let flushed = flush_exfat_append_buffer(peer);
+        writer = slot_writer(slot_id)?;
+        if flushed.is_err() {
+            break;
+        }
+    }
     match prepare_exfat_append_buffer_write(slot_id, buf, &writer)? {
         ExFatAppendBufferWrite::Buffered(buffered) => return Ok(buffered),
         ExFatAppendBufferWrite::NeedsFlush => {
@@ -6413,13 +6424,12 @@ pub fn lseek(slot_id: FileDescriptor, offset: i64, whence: u32) -> Result<u64, F
             drop(vfs);
             return handle.seek(offset, whence);
         }
-        if !gate.held.load(Ordering::Acquire) && file.append_buffer.is_empty() {
+        if whence != 2 && !gate.held.load(Ordering::Acquire) && file.append_buffer.is_empty() {
             return seek_locked(file, offset, whence);
         }
     }
 
-    let writer = gate.lock();
-    let mut vfs = lock_after_append(slot_id, &writer)?;
+    let (writer, mut vfs) = ofd::lock_settled(slot_id)?;
     let state = vfs.as_mut().ok_or(FsError::IoError)?;
     let file = state.open_files.get_mut(slot).and_then(Option::as_mut).ok_or(FsError::BadFd)?;
     if let Some(handle) = file.tmpfs.clone() {
@@ -6734,7 +6744,12 @@ pub(crate) fn fstat_with_dos(slot_id: FileDescriptor) -> Result<(FileType, u64, 
         let (ty, size, pos, times, mode) = file.metadata();
         return Ok((ty, size, pos, times, mode, 0));
     }
-    let vfs = vfs_lock();
+    let mut vfs = vfs_lock();
+    if let Some(peer) = vfs.as_ref().and_then(|state| ofd::unwritten_peer(state, slot_id)) {
+        drop(vfs);
+        let _ = flush_exfat_append_buffer(peer);
+        vfs = vfs_lock();
+    }
     let state = vfs.as_ref().ok_or(FsError::IoError)?;
 
     let file = state

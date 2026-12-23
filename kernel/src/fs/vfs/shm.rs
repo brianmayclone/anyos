@@ -453,15 +453,6 @@ impl Executable {
         Ok(Self { file, mode: tmpfs::encode_mode(0o400, false) })
     }
 
-    pub(crate) fn readable_from_fd(id: u32) -> Option<Result<Self, FsError>> {
-        if LIVE.load(Ordering::Acquire) == 0 { return None; }
-        let vfs = vfs_lock();
-        let f = vfs.as_ref()?.open_files.get(id as usize)?.as_ref()?;
-        let file = f.shm.clone()?;
-        if !f.flags.read { return Some(Err(FsError::PermissionDenied)); }
-        Some(Ok(Self { file, mode: f.mode }))
-    }
-
     pub fn from_fd(id: u32) -> Option<Self> {
         let (file, _) = get(id)?;
         let mode = super::fstat_with_metadata(id).ok()?.4;
@@ -471,6 +462,18 @@ impl Executable {
     pub fn reopen(&self) -> Result<u32, FsError> {
         description(self.file.clone(), FileFlags::READ_ONLY, self.mode)
     }
+}
+
+/// Another description of the same memory.
+pub(super) fn reopen(file: Arc<Anonymous>, flags: FileFlags, mode: u16) -> Result<u32, FsError> {
+    let new = description(file, flags, mode)?;
+    if flags.truncate {
+        if let Err(error) = super::ftruncate_to(new, 0) {
+            super::decref(new);
+            return Err(error);
+        }
+    }
+    Ok(new)
 }
 
 fn description(file: Arc<Anonymous>, flags: FileFlags, mode: u16) -> Result<u32, FsError> {

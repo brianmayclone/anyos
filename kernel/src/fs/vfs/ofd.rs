@@ -172,6 +172,88 @@ fn same_file(file: &OpenFile, other: &OpenFile) -> bool {
         || matches!(file.fs_id, 3 | 6) && file.path.eq_ignore_ascii_case(&other.path)
 }
 
+/// Another description of the same file with appended data that is still only
+/// in its buffer. The data, and the size of the file, count for everyone.
+pub(super) fn unwritten_peer(state: &VfsState, slot: FileDescriptor) -> Option<FileDescriptor> {
+    let file = state.open_files.get(slot as usize)?.as_ref()?;
+    if !matches!(file.fs_id, 3 | 6) {
+        return None;
+    }
+    state.pending_exfat.candidates().find(|&other| {
+        other != slot as usize
+            && state.open_files[other].as_ref()
+                .is_some_and(|peer| !peer.append_buffer.is_empty() && same_file(file, peer))
+    }).map(|other| other as FileDescriptor)
+}
+
+/// Lock a description with nothing left in the buffers of its file. Never
+/// wait for a peer while holding the own writer: it may wait for this one.
+pub(super) fn lock_settled(slot: FileDescriptor) -> Result<(super::SlotWriter, super::VfsLockGuard), FsError> {
+    let mut attempts = 0;
+    loop {
+        let writer = super::slot_writer(slot)?;
+        let vfs = super::lock_after_append(slot, &writer)?;
+        // A peer that keeps appending must not hold up this one for ever.
+        let peer = vfs.as_ref().filter(|_| attempts < 8).and_then(|state| unwritten_peer(state, slot));
+        let Some(peer) = peer else { return Ok((writer, vfs)) };
+        drop(vfs);
+        drop(writer);
+        attempts += 1;
+        if super::flush_exfat_append_buffer(peer).is_err() {
+            // The peer keeps its data and reports the error to its owner.
+            attempts = 8;
+        }
+    }
+}
+
+/// A second, independent description of an open regular file. It never
+/// allows more than the first one. None if the file has no name any more and
+/// no content in memory, or is not a regular file.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn reopen(slot: FileDescriptor, flags: FileFlags) -> Option<Result<FileDescriptor, FsError>> {
+    let (path, memory, mode) = {
+        let vfs = vfs_lock();
+        let file = vfs.as_ref()?.open_files.get(slot as usize)?.as_ref()?;
+        if file.file_type != crate::fs::file::FileType::Regular {
+            return None;
+        }
+        if flags.read && !file.flags.read || (flags.write || flags.truncate) && !file.flags.write {
+            return Some(Err(FsError::PermissionDenied));
+        }
+        if file.shm.is_none() && (file.path_retired || !(matches!(file.fs_id, 3 | 6) || file.tmpfs.is_some())) {
+            return None;
+        }
+        (file.path.clone(), file.shm.clone(), file.mode)
+    };
+    if let Some(memory) = memory {
+        return Some(super::shm::reopen(memory, flags, mode));
+    }
+    // Truncate only after it is certain that this is the same file.
+    let new = match super::open(&path, FileFlags { create: false, truncate: false, ..flags }) {
+        Ok(new) => new,
+        Err(error) => return Some(Err(error)),
+    };
+    let same = {
+        let vfs = vfs_lock();
+        vfs.as_ref().is_some_and(|state| {
+            let get = |id: FileDescriptor| state.open_files.get(id as usize).and_then(Option::as_ref);
+            matches!((get(slot), get(new)), (Some(a), Some(b)) if same_file(a, b))
+        })
+    };
+    if !same {
+        // Deleted or replaced in the meantime.
+        super::decref(new);
+        return None;
+    }
+    if flags.truncate {
+        if let Err(error) = super::ftruncate_to(new, 0) {
+            super::decref(new);
+            return Some(Err(error));
+        }
+    }
+    Some(Ok(new))
+}
+
 static OWNERS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
 
 pub(crate) fn new_owner() -> u64 {

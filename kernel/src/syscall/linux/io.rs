@@ -572,6 +572,9 @@ pub(super) fn linux_write(fd: u32, buf_ptr: u64, len: u64) -> u64 {
     let len = len.min(TRANSFER_LIMIT);
     let ret = anyos_u32_ret(handlers::sys_write(fd, buf_ptr, len as u32));
     if let crate::fs::fd_table::FdKind::File { global_id } = entry.kind {
+        if ret == linux_err(EACCES) {
+            return linux_err(write_errno(global_id, crate::fs::vfs::FsError::PermissionDenied));
+        }
         inotify::modified(global_id, ret);
         trace::trace_file_io("file-write", fd, global_id, len, ret, buf_ptr);
     }
@@ -902,6 +905,16 @@ fn linux_read_fd_kernel(fd: u32, buf: &mut [u8], offset: Option<u64>) -> Result<
     }
 }
 
+/// Linux reports a descriptor that is not open for writing as a bad one, while
+/// the VFS denies the access, as Windows programs expect it.
+fn write_errno(global_id: u32, error: crate::fs::vfs::FsError) -> i32 {
+    use crate::fs::vfs::{get_fd_flags, FsError};
+    if matches!(error, FsError::PermissionDenied) && get_fd_flags(global_id).is_ok_and(|flags| !flags.write) {
+        return EBADF;
+    }
+    fs_errno(error)
+}
+
 fn linux_write_fd_kernel(fd: u32, buf: &[u8], offset: Option<u64>) -> Result<usize, i32> {
     let global_id = linux_file_global_id(fd)?;
     if let Some(offset) = offset {
@@ -916,11 +929,11 @@ fn linux_write_fd_kernel(fd: u32, buf: &[u8], offset: Option<u64>) -> Result<usi
         // directory walk) just to restore it after the positional write.
         let old_pos = crate::fs::vfs::lseek(global_id, 0, 1).map_err(fs_errno)?;
         crate::fs::vfs::lseek(global_id, offset as i64, 0).map_err(fs_errno)?;
-        let result = crate::fs::vfs::write(global_id, buf).map_err(fs_errno);
+        let result = crate::fs::vfs::write(global_id, buf).map_err(|e| write_errno(global_id, e));
         let _ = crate::fs::vfs::lseek(global_id, old_pos as i64, 0);
         result
     } else {
-        crate::fs::vfs::write(global_id, buf).map_err(fs_errno)
+        crate::fs::vfs::write(global_id, buf).map_err(|e| write_errno(global_id, e))
     }
 }
 
@@ -968,7 +981,7 @@ fn linux_write_fd_at(fd: u32, buf_ptr: u64, len: usize, offset: u64) -> Result<u
             }
             crate::fs::vfs::write(global_id, &buf)
         };
-        match write().map_err(fs_errno) {
+        match write().map_err(|e| write_errno(global_id, e)) {
             Ok(0) => {
                 result = Ok(total);
                 break;
@@ -1160,7 +1173,7 @@ fn linux_writev_flush_pending(
         return Ok(true);
     }
     let requested = pending.len();
-    match crate::fs::vfs::write(global_id, pending.as_slice()).map_err(fs_errno) {
+    match crate::fs::vfs::write(global_id, pending.as_slice()).map_err(|e| write_errno(global_id, e)) {
         Ok(n) => {
             *total += n as u64;
             pending.clear();
