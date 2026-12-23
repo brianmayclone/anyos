@@ -315,7 +315,9 @@ ob der Desktop noch wartet. Hängen nur die Rechenwerke, zeigt i915 das Bild tro
 das Display nicht, schaltet i915 es ab, und der Bildschirm bleibt dunkel. Gespeichert wird nichts, der nächste Start ist wieder normal.
 
 Für AMD gibt es denselben Weg mit `gpu=amdgpu`, ohne Eintrag im Startmenü. Er ist nur
-übersetzt und ohne Karte gestartet. AMDs Anzeigewerk kann ein stehendes Bild aus einem eigenen
+übersetzt sowie ohne Karte und mit einer toten Karte gestartet. `tests/drivers/dead_cards.sh`
+lädt die Module von AMD und NVIDIA mit Karten, deren Register nur Einsen oder Nullen liefern.
+Beide geben nach wenigen Sekunden auf und nennen den Grund im Protokoll. AMDs Anzeigewerk kann ein stehendes Bild aus einem eigenen
 Zwischenspeicher zeigen. Das Modul lässt deshalb die Bildwechsel-Unterbrechung laufen,
 solange der Desktop darauf zeichnet.
 

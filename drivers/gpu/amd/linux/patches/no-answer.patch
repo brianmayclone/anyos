@@ -1,0 +1,16 @@
+--- a/drivers/gpu/drm/amd/amdgpu/amdgpu_device.c
++++ b/drivers/gpu/drm/amd/amdgpu/amdgpu_device.c
+@@ -4342,6 +4342,13 @@
+ 	if (!adev->reset_domain)
+ 		return -ENOMEM;
+ 
++	/* A card that has dropped off the bus reads as ones everywhere. It would
++	 * pass for a virtual one, whose host is then waited for in vain. */
++	if (readl(adev->rmmio) == 0xffffffff && readl(adev->rmmio + 0xde3 * 4) == 0xffffffff) {
++		dev_err(adev->dev, "the card does not answer\n");
++		return -ENODEV;
++	}
++
+ 	/* detect hw virtualization here */
+ 	amdgpu_detect_virtualization(adev);
+ 
