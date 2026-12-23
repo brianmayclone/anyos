@@ -207,7 +207,7 @@ impl WebPage {
         view.set_submit_callback(on_form, number as u64);
         view.scroll_view().set_dock(ui::DOCK_FILL);
         view.scroll_view().set_visible(false);
-        view.scroll_view().on_scroll(|_| crate::logic::webviews::hurry());
+        view.scroll_view().on_scroll(move |_| crate::logic::webviews::scrolled(number));
         holder.add(view.scroll_view());
         for family in PLAIN {
             view.register_system_font(family, 0);
@@ -821,6 +821,14 @@ impl WebPage {
         }
         let quickest = if visible { 16 } else { 250 };
         self.view.next_js_task_delay_ms().map_or(u32::MAX, |d| (d.min(60_000) as u32).max(quickest))
+    }
+
+    pub fn scrolled(&mut self) {
+        if !self.busy && self.view.follows_scrolling() {
+            let scroll = self.view.scroll_view().get_state() as i32;
+            self.scroll = scroll;
+            self.paint |= self.view.render_scroll_frame_at(scroll);
+        }
     }
 
     fn draw(&mut self) {

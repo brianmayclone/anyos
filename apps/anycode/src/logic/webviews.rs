@@ -601,6 +601,14 @@ extern "C" fn tick(_: u32, _: u32, _: u64) {
     turn();
 }
 
+/// A page was scrolled. Its fixed parts would jump until the next turn.
+pub fn scrolled(number: u32) {
+    if let Some(page) = by_number(number) {
+        page.scrolled();
+    }
+    hurry();
+}
+
 /// Something is due now.
 pub fn hurry() {
     if !state().all.is_empty() {
