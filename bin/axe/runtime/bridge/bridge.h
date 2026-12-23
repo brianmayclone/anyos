@@ -47,6 +47,7 @@ u64 call_guest(u64 function, const u64* args, int count);
 void* callable(u64 function, const char* shorty = nullptr, bool critical = false);
 void run_thread_exit(Thread& t);
 void deliver_signal(Thread& t, int signal, void* info);
+void report_fault(void* address);
 bool enter_guest_fault(int signal, void* info, void* context);
 
 // A native function that needs more than converted registers.
@@ -73,6 +74,8 @@ extern const u64 guest_return;  // where guest functions return to
 
 int each_library(int (*callback)(struct dl_phdr_info*, size_t, void*), void* data);
 bool find_address(u64 address, void* dl_info);
+
+void show_place(u64 address);
 
 [[noreturn, gnu::format(printf, 1, 2)]] void die(const char* format, ...);
 [[gnu::format(printf, 1, 2)]] void note(const char* format, ...);

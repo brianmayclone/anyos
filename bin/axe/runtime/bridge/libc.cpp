@@ -444,7 +444,17 @@ long system_call(long number, const u64* a) {
 int round_mode(Thread& t) { return t.x(A64_FPCR) >> 22 & 3; }
 void set_flags(Thread& t, int clear, int set) { t.x(A64_FPSR, (t.x(A64_FPSR) & ~u64(clear)) | set); }
 
+void at_thread_exit(Thread& t) {
+  t.at_exit.push_back({t.x(0), t.x(1)});
+  t.x(0, 0);
+}
+
 const std::unordered_map<std::string_view, Special> table = {
+  {"abort", [](Thread& t) {
+    note("abort called by:");
+    show_place(t.x(30));
+    abort();
+  }},
   {"svc", [](Thread& t) {
     const u64 a[] = {t.x(0), t.x(1), t.x(2), t.x(3), t.x(4), t.x(5)};
     const long r = system_call(t.x(8), a);
@@ -468,10 +478,7 @@ const std::unordered_map<std::string_view, Special> table = {
   {"qsort", with_callbacks<3>}, {"bsearch", with_callbacks<4>}, {"lfind", with_callbacks<4>}, {"lsearch", with_callbacks<4>},
   {"tsearch", with_callbacks<2>}, {"tfind", with_callbacks<2>}, {"tdelete", with_callbacks<2>}, {"twalk", with_callbacks<1>}, {"tdestroy", with_callbacks<1>},
   {"scandir", with_callbacks<2, 3>}, {"scandir64", with_callbacks<2, 3>}, {"atexit", with_callbacks<0>}, {"at_quick_exit", with_callbacks<0>},
-  {"__cxa_atexit", with_callbacks<0>}, {"__cxa_thread_atexit_impl", [](Thread& t) {
-    t.at_exit.push_back({t.x(0), t.x(1)});
-    t.x(0, 0);
-  }}, {"pthread_atfork", with_callbacks<0, 1, 2>},
+  {"__cxa_atexit", with_callbacks<0>}, {"__cxa_thread_atexit_impl", at_thread_exit}, {"__cxa_thread_atexit", at_thread_exit}, {"pthread_atfork", with_callbacks<0, 1, 2>},
   {"__register_atfork", with_callbacks<0, 1, 2>}, {"pthread_once", with_callbacks<1>}, {"pthread_key_create", with_callbacks<1>},
   {"tss_create", with_callbacks<1>}, {"call_once", with_callbacks<1>}, {"__pthread_cleanup_push", with_callbacks<1>},
   {"AMediaCodec_setOnFrameRendered", with_callbacks<1>}, {"glDebugMessageCallback", with_callbacks<0>}, {"glDebugMessageCallbackKHR", with_callbacks<0>},
@@ -578,15 +585,29 @@ const std::unordered_map<std::string_view, Special> table = {
 
 const char* (*method_shorty)(JNIEnv*, jmethodID);
 
+template <class T>
+void small_result(Thread& t) {
+  call_native(t, p<void>(t.called));
+  t.x(0, static_cast<u32>(static_cast<T>(t.x(0))));
+}
+
 // Lists of a Java method: its description tells the types.
 template <int At, auto Member>
 void call_java(Thread& t) {
   auto* env = p<JNIEnv>(t.x(0));
   std::string kinds;
-  for (const char* s = method_shorty(env, p<_jmethodID>(t.x(At - 1))) + 1; *s; s++) kinds += *s == 'F' || *s == 'D' ? 'f' : 'i';
+  const char* shorty = method_shorty(env, p<_jmethodID>(t.x(At - 1)));
+  const char result = *shorty;
+  for (const char* s = shorty + 1; *s; s++) kinds += *s == 'F' || *s == 'D' ? 'f' : 'i';
   Arguments a(*p<GuestList>(t.x(At)), kinds);
   t.x(At, n(&a.list));
   call_native(t, reinterpret_cast<void*>(env->functions->*Member));
+  switch (result) {
+    case 'Z': return t.x(0, static_cast<jboolean>(t.x(0)));
+    case 'B': return t.x(0, static_cast<u32>(static_cast<jbyte>(t.x(0))));
+    case 'C': return t.x(0, static_cast<jchar>(t.x(0)));
+    case 'S': return t.x(0, static_cast<u32>(static_cast<jshort>(t.x(0))));
+  }
 }
 
 template <int At, auto Member>
@@ -639,6 +660,12 @@ void add_jni(void* env, const char* (*shorty)(void*, void*)) {
 #define TYPE(T) ONE(Call##T##Method, 3) ONE(CallStatic##T##Method, 3) ONE(CallNonvirtual##T##Method, 4)
   TYPE(Object) TYPE(Boolean) TYPE(Byte) TYPE(Char) TYPE(Short) TYPE(Int) TYPE(Long) TYPE(Float) TYPE(Double) TYPE(Void)
   ONE(NewObject, 3)
+  // Compilers for ARM64 may rely on the unused bits of a small result.
+#define SMALL(Name, Type) add_special(reinterpret_cast<void*>(f->Name), small_result<Type>);
+  SMALL(ExceptionCheck, jboolean) SMALL(IsSameObject, jboolean) SMALL(IsInstanceOf, jboolean) SMALL(IsAssignableFrom, jboolean)
+#define FIELD(Name, Type) SMALL(Get##Name##Field, Type) SMALL(GetStatic##Name##Field, Type) \
+  SMALL(Call##Name##MethodA, Type) SMALL(CallStatic##Name##MethodA, Type) SMALL(CallNonvirtual##Name##MethodA, Type)
+  FIELD(Boolean, jboolean) FIELD(Byte, jbyte) FIELD(Char, jchar) FIELD(Short, jshort)
   add_special(reinterpret_cast<void*>(f->RegisterNatives), register_natives);
 }
 

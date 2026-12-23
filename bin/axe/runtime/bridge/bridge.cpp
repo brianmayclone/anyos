@@ -8,7 +8,7 @@
 
 namespace {
 
-struct Values { const char* abi; const char** abis; int count; };
+struct Values { const char *arch, *abi, *second_abi; const char** abis; int count; };
 struct Runtime {
   const char* (*method_shorty)(JNIEnv*, jmethodID);
   uint32_t (*method_count)(JNIEnv*, jclass);
@@ -16,7 +16,8 @@ struct Runtime {
 };
 struct Namespace { std::string name; };
 
-const Values values{"arm64-v8a", nullptr, 0};
+// ART asks before the framework is ready. Main describes the device to the app.
+const Values values{};
 
 bool handles(const std::string& path) { return path.find("/arm64") != std::string::npos; }
 
@@ -53,7 +54,11 @@ bool supported(const char* path) { return path && handles(path); }
 const Values* environment(const char*) { return &values; }
 bool compatible(uint32_t version) { return version <= 6; }
 
-bool on_fault(int signal, siginfo_t* info, void* context) { return enter_guest_fault(signal, info, context); }
+bool on_fault(int signal, siginfo_t* info, void* context) {
+  if (enter_guest_fault(signal, info, context)) return true;
+  report_fault(info->si_addr);
+  return false;
+}
 using Handler = bool (*)(int, siginfo_t*, void*);
 Handler signal_handler(int signal) { return signal == SIGSEGV ? on_fault : nullptr; }
 

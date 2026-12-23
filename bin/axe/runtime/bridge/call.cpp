@@ -338,6 +338,14 @@ bool enter_guest_fault(int signal, void*, void* context) {
   return true;
 }
 
+// The exact place is not known, only where the current function returns to.
+void report_fault(void* address) {
+  if (!current || !current->running) return;
+  note("translated code cannot access %p, near:", address);
+  show_place(a64_get(current->cpu, A64_PC));
+  show_place(current->x(30));
+}
+
 void add_special(void* address, Special special) {
   std::unique_lock guard(special_lock);
   specials[reinterpret_cast<u64>(address)] = special;

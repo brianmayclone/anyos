@@ -26,6 +26,7 @@ public final class Main {
             Services.install();
             Display.install();
             Packages.install(new File(args[0]));
+            if ("arm64-v8a".equals(Packages.info.applicationInfo.primaryCpuAbi)) describeArm64();
             Settings.install();
             Activities.install();
             Windows.install();
@@ -51,6 +52,20 @@ public final class Main {
             Host.send(Host.FAILED, String.valueOf(t));
             Runtime.getRuntime().halt(70);
         }
+    }
+
+    /** An app with translated libraries sees a device made for them. */
+    private static void describeArm64() throws ReflectiveOperationException {
+        String[] abis = {"arm64-v8a"};
+        Object[][] values = {{"SUPPORTED_ABIS", abis}, {"SUPPORTED_64_BIT_ABIS", abis}, {"CPU_ABI", abis[0]}, {"CPU_ABI2", ""}};
+        for (Object[] v : values) {
+            java.lang.reflect.Field f = android.os.Build.class.getDeclaredField((String) v[0]);
+            f.setAccessible(true);
+            f.set(null, v[1]);
+        }
+        java.lang.reflect.Method m = System.class.getDeclaredMethod("setUnchangeableSystemProperty", String.class, String.class);
+        m.setAccessible(true);
+        m.invoke(null, "os.arch", "aarch64");
     }
 
     /** Report a main thread that stops handling messages. */

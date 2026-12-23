@@ -626,16 +626,18 @@ void note(const char* format, ...) {
   va_end(args);
 }
 
+void show_place(u64 address) {
+  Dl_info i;
+  if (find_address(address, &i)) note("  %s+%#llx %s", i.dli_fname, (long long)(address - reinterpret_cast<u64>(i.dli_fbase)), i.dli_sname ? i.dli_sname : "");
+}
+
 void die(const char* format, ...) {
   va_list args;
   va_start(args, format);
   char text[512];
   vsnprintf(text, sizeof text, format, args);
   __android_log_print(ANDROID_LOG_FATAL, "axebridge", "%s", text);
-  for (const u64 a : {self().x(A64_PC), self().x(30)}) {
-    Dl_info i;
-    if (find_address(a, &i)) __android_log_print(ANDROID_LOG_FATAL, "axebridge", "  %#llx %s+%#llx %s", (long long)a, i.dli_fname,
-                                               (long long)(a - reinterpret_cast<u64>(i.dli_fbase)), i.dli_sname ? i.dli_sname : "");
-  }
+  show_place(self().x(A64_PC));
+  show_place(self().x(30));
   abort();
 }
