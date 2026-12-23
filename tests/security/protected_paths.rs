@@ -9,6 +9,7 @@ mod syscall {
         pub mod authorization {
             pub const LINUX_RUNTIME: u32 = 1;
             pub const WINDOWS_RUNTIME: u32 = 2;
+            pub const OWN_DRIVERS: u32 = 7;
             pub fn allowed(_: u32) -> bool {
                 false
             }
@@ -38,6 +39,16 @@ mod vfs {
     }
     pub struct File {
         pub path: String,
+    }
+    impl File {
+        pub fn name(&self) -> &str {
+            &self.path
+        }
+    }
+    pub mod confined {
+        pub fn change(_: &str) -> Result<(), super::FsError> {
+            Ok(())
+        }
     }
     pub struct State {
         pub open_files: Vec<Option<File>>,

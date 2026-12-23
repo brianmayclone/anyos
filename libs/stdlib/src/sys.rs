@@ -1223,6 +1223,41 @@ pub fn driver_module_status(name: &str) -> Option<[alloc::string::String; 2]> {
     Some([state.into(), detail.into()])
 }
 
+fn own_driver(command: u64, name: &str, file: &[u8], text: &mut [u8]) -> i32 {
+    let mut request = [0u8; 40];
+    request[..4].copy_from_slice(&(name.len() as u32).to_le_bytes());
+    request[4..8].copy_from_slice(&(file.len() as u32).to_le_bytes());
+    request[8..12].copy_from_slice(&(text.len() as u32).to_le_bytes());
+    request[16..24].copy_from_slice(&(name.as_ptr() as u64).to_le_bytes());
+    request[24..32].copy_from_slice(&(file.as_ptr() as u64).to_le_bytes());
+    request[32..].copy_from_slice(&(text.as_mut_ptr() as u64).to_le_bytes());
+    syscall3(SYS_DEVIOCTL, 9, command, request.as_ptr() as u64) as i32
+}
+/// Install a driver that was built for this very kernel. It starts with the
+/// next start of the system. Requires CAP_DEVICE and `Action::OwnDrivers`.
+pub fn install_own_driver(name: &str, file: &[u8]) -> Result<(), (i32, alloc::string::String)> {
+    let mut text = [0u8; 512];
+    match own_driver(0x0717, name, file, &mut text) {
+        0 => Ok(()),
+        code => {
+            let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+            Err((code, alloc::string::String::from_utf8_lossy(&text[..end]).into_owned()))
+        }
+    }
+}
+/// Remove an installed one. If it runs, it stays until the next start.
+pub fn remove_own_driver(name: &str) -> i32 {
+    own_driver(0x0718, name, &[], &mut [])
+}
+/// A line for each: name, state and reason, separated by tabs. The state is a
+/// state of `driver_module_status`, or waiting, skipped or blocked.
+pub fn own_drivers() -> Result<alloc::string::String, i32> {
+    let mut text = alloc::vec![0u8; 16 * 1024];
+    let n = own_driver(0x0719, "", &[], &mut text);
+    let text = text.get(..usize::try_from(n).map_err(|_| n)?).unwrap_or(&[]);
+    Ok(alloc::string::String::from_utf8_lossy(text).into_owned())
+}
+
 /// Start the Windows driver package that was installed for a PCI function.
 /// Requires UID 0 and CAP_DEVICE. Zero: started. -95: the device keeps its
 /// driver until the next start. -19: no package or device.

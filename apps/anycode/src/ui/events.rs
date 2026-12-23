@@ -416,6 +416,7 @@ pub fn wire_menu(menu: &anyui::MenuBar) {
         64 => assist::request_rename(),
         65 => format_document(),
         66 => crate::ui::workloads_dialog::show(),
+        67 => crate::ui::drivers_dialog::show(),
         70 => debugging::start(debugging::Begin::Debug),
         71 => debugging::pause(),
         72 => debugging::restart(),
@@ -1277,6 +1278,7 @@ fn execute_palette_command(cmd_id: u32) {
         160 => commands::open_settings(),
         161 => commands::ai_settings(),
         176 => crate::ui::workloads_dialog::show(),
+        177 => crate::ui::drivers_dialog::show(),
         199 => commands::about(),
         _ => {}
     }

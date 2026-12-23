@@ -166,6 +166,7 @@ impl CommandPalette {
             (189, "Design Form from This File", "Code", ""),
             (175, "Restart Language Server", "Code", ""),
             (176, "Install Tools...", "Build", ""),
+            (177, "Drivers on This Computer...", "Build", ""),
             (141, "Configuration: Debug", "Build", ""),
             (142, "Configuration: Release", "Build", ""),
             (144, "Debug: Start Debugging", "Debug", "F5"),

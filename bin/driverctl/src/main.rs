@@ -1,24 +1,40 @@
-//! Loads and unloads drivers under development and shows what they print.
+//! Installs drivers that were built on this computer, and loads and unloads
+//! them in a virtual machine for driver development.
 #![no_std]
 #![no_main]
 
-use anyos_std::{format, fs, println, process, sys, String, Vec};
+use anyos_std::{authorization::Action, format, fs, println, process, sys, String, Vec};
 
 anyos_std::entry!(main);
 
 const STORE: &str = "/System/Drivers/modules";
-const USAGE: &str = "driverctl - Load and unload a driver under development
+const USAGE: &str = "driverctl - Install and load drivers under development
 
-Usage: driverctl load FILE.mod   Load it, or replace the loaded one
+Usage: driverctl install FILE.mod   Use it from the next start of this computer
+       driverctl remove NAME        No longer start it
+       driverctl list               Show the installed drivers
+
+If the computer crashes with a new driver, the next start leaves it out.
+Text mode in the start menu starts without installed drivers.
+
+Only in a virtual machine for driver development:
+
+       driverctl load FILE.mod      Load it now, or replace the loaded one
        driverctl unload NAME
-       driverctl status NAME
-
-This works only in a virtual machine for driver development.";
+       driverctl status NAME";
 
 fn main() {
     let mut buf = [0u8; 256];
-    let args: Vec<&str> = process::args(&mut buf).split_ascii_whitespace().collect();
+    let line = process::args(&mut buf).trim();
+    let args: Vec<&str> = line.split_ascii_whitespace().collect();
+    // The path of a project may have blanks.
+    let file = line.split_once(' ').map_or("", |(_, rest)| rest.trim().trim_matches('"'));
     let done = match args[..] {
+        ["install", _, ..] => install(file),
+        ["remove", name] => remove(name),
+        ["list"] => list(),
+        // The same for programs.
+        ["states"] => sys::own_drivers().map(|list| anyos_std::print!("{}", list)).is_ok(),
         ["load", file] => load(file),
         ["unload", name] => unload(name),
         ["status", name] => {
@@ -42,7 +58,7 @@ fn status(name: &str) -> [String; 2] {
 }
 fn fail(what: &str, code: i32) -> bool {
     let why = match code {
-        -2 => "It is not loaded, or its file is missing.",
+        -2 => "It is not there.",
         -13 | -1 => "Administrator rights are needed.",
         -16 => "Programs still use it, or it cannot be removed. Restarting the virtual machine helps.",
         -17 => "A driver with this name is loaded.",
@@ -54,16 +70,79 @@ fn fail(what: &str, code: i32) -> bool {
     false
 }
 
-fn load(file: &str) -> bool {
+/// Name and content of a driver file.
+fn open(file: &str) -> Option<(&str, Vec<u8>)> {
     let base = file.rsplit('/').next().unwrap_or(file);
     let Some(name) = base.strip_suffix(".mod") else {
         println!("error: A driver file ends with .mod.");
-        return false;
+        return None;
     };
     let Ok(data) = fs::read_to_vec(file) else {
         println!("error: {} cannot be read. Build the driver first.", file);
-        return false;
+        return None;
     };
+    Some((name, data))
+}
+
+fn install(file: &str) -> bool {
+    let Some((name, data)) = open(file) else { return false };
+    let Some(_approval) = approval() else { return false };
+    if let Err((code, why)) = sys::install_own_driver(name, &data) {
+        if why.is_empty() {
+            return fail("The driver was not installed.", code);
+        }
+        println!("error: The driver was not installed. {}.", why);
+        return false;
+    }
+    println!("{} is installed. It starts with the next start of this computer.", name);
+    if sys::own_drivers().is_ok_and(|list| list.lines().any(|l| l.split('\t').next() == Some(name) && l.ends_with("\tawake"))) {
+        println!("It has no support for sleep, so this computer cannot sleep while it runs.");
+    }
+    true
+}
+
+/// Asks for the password of an administrator if this user is none.
+fn approval() -> Option<anyos_std::authorization::Approval> {
+    match Action::OwnDrivers.request() {
+        Ok(approval) => Some(approval),
+        Err(_) => {
+            println!("error: Nothing was changed. An administrator has to allow it.");
+            None
+        }
+    }
+}
+
+fn remove(name: &str) -> bool {
+    let Some(_approval) = approval() else { return false };
+    match sys::remove_own_driver(name) {
+        0 => {
+            println!("{} is removed. If it runs, it stops with the next start of this computer.", name);
+            true
+        }
+        code => fail("The driver was not removed.", code),
+    }
+}
+
+fn list() -> bool {
+    let list = match sys::own_drivers() {
+        Ok(list) => list,
+        Err(code) => return fail("The drivers cannot be listed.", code),
+    };
+    if list.is_empty() {
+        println!("No drivers are installed.");
+    }
+    for line in list.lines() {
+        let mut parts = line.split('\t');
+        let (name, state, why) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        let state = if state == "waiting" { "starts with the next start" } else { state };
+        let sleep = if parts.next() == Some("awake") { ", this computer cannot sleep while it runs" } else { "" };
+        println!("{}: {}{}{}", name, state, after(why), sleep);
+    }
+    true
+}
+
+fn load(file: &str) -> bool {
+    let Some((name, data)) = open(file) else { return false };
     let loaded = matches!(status(name)[0].as_str(), "running" | "failed");
     if loaded && !unload(name) {
         return false;

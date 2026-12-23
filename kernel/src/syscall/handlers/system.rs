@@ -1054,6 +1054,9 @@ pub fn sys_shutdown(mode: u32) -> u32 {
         action
     );
 
+    #[cfg(target_arch = "x86_64")]
+    crate::drivers::module::own::leaving();
+
     // ── Phase 1: First filesystem sync ──
     // Sync while processes are still alive so their pending writes are flushed.
     crate::serial_println!("kernel: syncing filesystems...");

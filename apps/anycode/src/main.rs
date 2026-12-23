@@ -438,6 +438,7 @@ fn build_and_run(
         .item(38, t("Project Properties..."), 0)
         .separator()
         .item(66, t("Install Tools..."), 0)
+        .item(67, t("Drivers on This Computer..."), 0)
         .end_menu()
         .menu(t("Debug"))
         .item_with_keys(70, t("Start or Continue"), &crate::ui::keys("F5"), 0)

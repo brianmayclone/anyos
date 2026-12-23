@@ -12,6 +12,8 @@ pub enum Action {
     LinuxRepair = 4,
     LinuxRemoval = 5,
     WindowsRepair = 6,
+    /// Install and remove drivers that were built on this computer.
+    OwnDrivers = 7,
 }
 
 const WAIT: u32 = 1;
@@ -80,6 +82,7 @@ impl Prompt {
             4 => Action::LinuxRepair,
             5 => Action::LinuxRemoval,
             6 => Action::WindowsRepair,
+            7 => Action::OwnDrivers,
             _ => return None,
         };
         Some(Self {

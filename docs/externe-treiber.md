@@ -51,6 +51,42 @@ Speicher und Netzwerke sowie Grafikkarten benötigen weiterhin ihren
 eigenen Initialisierungsablauf. Ein Live-Wechsel dieser Geräteklassen
 setzt eine koordinierte Übergabe ihrer Ressourcen voraus.
 
+### Selbst entwickelte Treiber
+
+Treiber aus anyCode oder von der Befehlszeile (`anyos_module.h`) laufen
+zuerst im Testsystem (`avm driver`). Danach lassen sie sich auf dem eigenen
+Computer installieren, in anyCode mit „Erstellen > Treiber auf diesem
+Computer …“ oder im Terminal:
+
+```
+driverctl install build/meintreiber.mod
+driverctl list
+driverctl remove meintreiber
+```
+
+Das Installieren und Entfernen erlaubt ein Administrator mit seinem Passwort.
+Der Treiber startet ab dem nächsten Systemstart, nach allen Treibern von anyOS.
+
+- Er läuft nur auf dem Stand von anyOS, für den er erstellt wurde. Bei lokal
+  geänderten Kernelquellen zählt auch deren Prüfsumme. Nach einem Update muss
+  er neu erstellt und installiert werden.
+- Er sieht keine Geräte, die anyOS bereits benutzt, keine Grafikkarten und
+  keine Brücken. Namen vorhandener Treiber werden abgelehnt.
+- Ein neuer Treiber startet auf Probe. Die Probe endet 60 Sekunden nach der
+  Anmeldung, ohne Anmeldung nach 10 Minuten, oder mit einem ordentlichen
+  Ausschalten. Stürzt der Computer vorher ab oder geht der Strom weg, startet
+  er beim nächsten Mal ohne die Treiber auf Probe. Sie bleiben gesperrt, bis
+  sie erneut installiert werden.
+- Meldet er beim Start einen Fehler, wird er ebenfalls gesperrt. `driverctl
+  list` und anyCode nennen den Grund.
+- Im Textmodus des Startmenüs und bei der Installation von anyOS wird kein
+  selbst entwickelter Treiber geladen.
+- Ohne `ak_power` verhindert er, dass der Computer schläft. Die Liste zeigt das.
+
+Die Dateien liegen in `/System/Drivers/dev`, nur der Kernel schreibt dort.
+Der Ablauf steht in `drivers/module/trial.rs` und
+`kernel/src/drivers/module/own.rs`, geprüft von `tests/drivers/own_boot.py`.
+
 ### Paketfreigabe für ein Systemabbild
 
 Nur vorab geprüfte Pakete dürfen über den Gerätemanager installiert werden.

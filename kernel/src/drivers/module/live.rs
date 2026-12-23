@@ -11,11 +11,11 @@ use crate::{
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 
-const EIO: i32 = -5;
+pub(super) const EIO: i32 = -5;
 pub(super) const ENOENT: i32 = -2;
 pub(super) const EBUSY: i32 = -16;
 const EEXIST: i32 = -17;
-const EINVAL: i32 = -22;
+pub(super) const EINVAL: i32 = -22;
 const ENOSYS: i32 = -38;
 pub(super) const EOPNOTSUPP: i32 = -95;
 
@@ -69,6 +69,8 @@ struct Loaded {
     uses: [AtomicU32; KINDS.len()],
     detail: Spinlock<String>,
     before: Before,
+    /// Installed by the owner of the computer.
+    own: bool,
 }
 impl Loaded {
     fn state(&self) -> State {
@@ -162,7 +164,7 @@ pub(super) fn valid(name: &str) -> bool {
 }
 
 /// Enter the linked image into the list and run its init in a thread.
-pub(super) fn start(name: &str, image: Image) {
+pub(super) fn start(name: &str, image: Image, own: bool) {
     let before = Before { masters: masters(), touched: services::power::all_touched(), held: services::held(), changes: CHANGES.fetch_add(1, SeqCst) + 1 };
     let module: &'static Loaded = Box::leak(Box::new(Loaded {
         name: name.into(),
@@ -172,6 +174,7 @@ pub(super) fn start(name: &str, image: Image) {
         uses: [const { AtomicU32::new(0) }; KINDS.len()],
         detail: Spinlock::new(String::new()),
         before,
+        own,
     }));
     PAST.lock().retain(|p| p.0 != name);
     LOADED.lock().push(module);
@@ -185,12 +188,44 @@ fn init(module: usize) {
     // SAFETY: entries are never freed.
     let module = unsafe { &*(module as *const Loaded) };
     let init: extern "C" fn() -> i32 = unsafe { core::mem::transmute(module.image.init) };
+    let tid = scheduler::current_tid();
+    if module.own {
+        CAREFUL.lock().push(tid);
+        let hidden = pci::devices().iter().filter(|d| occupied(d)).count();
+        crate::serial_println!("Module {}: cannot see {} devices that anyOS uses", module.name, hidden);
+    }
     let result = init();
+    CAREFUL.lock().retain(|&t| t != tid);
     crate::serial_println!("Module: started, result {}", result);
     match result {
         0 => module.set(State::Running, String::new()),
         code => module.set(State::Failed, format!("anyos_module_init returned {code}")),
     }
+}
+
+/// Threads in which own drivers look for their devices.
+static CAREFUL: Spinlock<Vec<u32>> = Spinlock::new(Vec::new());
+
+/// Whether to hide the device from the running thread. An own driver must not
+/// take over the disk or the screen by mistake.
+pub(super) fn hidden(device: &pci::PciDevice) -> bool {
+    let tid = scheduler::current_tid();
+    let careful = CAREFUL.lock().contains(&tid);
+    careful && occupied(device)
+}
+/// It has a driver, or it is a display or a bridge.
+fn occupied(device: &pci::PciDevice) -> bool {
+    let at = |d: &pci::PciDevice| (d.bus, d.device, d.function);
+    matches!(device.class_code, 3 | 6) || crate::drivers::hal::bound_pci_devices().iter().any(|d| at(d) == at(device))
+}
+
+/// Start a driver of the owner, which was checked before.
+pub(super) fn start_own(name: &str, file: &[u8]) {
+    link_and_start(name, file, true);
+}
+/// State and details, also where loading is closed.
+pub(super) fn outcome(name: &str) -> Option<(&'static str, String)> {
+    find(name).map(|m| (STATES[m.state() as usize].1, m.detail.lock().clone()))
 }
 
 // ---- driver development ----
@@ -209,7 +244,7 @@ pub(super) fn prepare() -> bool {
 pub(super) fn start_host_driver() {
     let Some((name, file)) = host::driver() else { return };
     if valid(&name) {
-        link_and_start(&name, &file);
+        link_and_start(&name, &file, false);
     } else {
         crate::serial_println!("Module {}: has an invalid name", name);
     }
@@ -261,7 +296,7 @@ pub fn load(name: &str) -> i32 {
 fn load_new(name: &str) -> i32 {
     // Read once, so that the bytes that were checked are the ones that run.
     match super::read(name) {
-        Ok(file) => link_and_start(name, &file),
+        Ok(file) => link_and_start(name, &file, false),
         Err(_) => reject(name, ENOENT, "file not found"),
     }
 }
@@ -270,7 +305,7 @@ fn reject(name: &str, code: i32, why: &str) -> i32 {
     past(name, "rejected", why);
     code
 }
-fn link_and_start(name: &str, file: &[u8]) -> i32 {
+fn link_and_start(name: &str, file: &[u8], own: bool) -> i32 {
     let source = crate::boot::SOURCE;
     let check = |image: &Image| match image.kernel.as_str() {
         _ if source.is_empty() => Err("the sources of this kernel are unknown".into()),
@@ -280,7 +315,7 @@ fn link_and_start(name: &str, file: &[u8]) -> i32 {
     };
     match super::link(file, check) {
         Ok(image) => {
-            start(name, image);
+            start(name, image, own);
             0
         }
         Err(why) => reject(name, EINVAL, &why),

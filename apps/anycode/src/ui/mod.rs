@@ -40,6 +40,7 @@ pub mod unsaved_dialog;
 pub mod views_panel;
 pub mod web_page;
 pub mod welcome_tab;
+pub mod drivers_dialog;
 pub mod workloads_dialog;
 pub mod debug_target_dialog;
 pub mod author_dialog;

@@ -29,6 +29,8 @@ const DENIED: u32 = 3;
 const BUSY: u32 = 4;
 pub(crate) const LINUX_RUNTIME: u32 = 1;
 pub(crate) const WINDOWS_RUNTIME: u32 = 2;
+/// Drivers that the owner of the computer built.
+pub(crate) const OWN_DRIVERS: u32 = 7;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Owner {
@@ -99,6 +101,7 @@ fn scope(action: u32) -> u32 {
     match action {
         1 | 3 | 4 | 5 => LINUX_RUNTIME,
         2 | 6 => WINDOWS_RUNTIME,
+        7 => OWN_DRIVERS,
         _ => 0,
     }
 }

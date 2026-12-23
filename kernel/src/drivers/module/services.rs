@@ -184,7 +184,7 @@ extern "C" fn ak_unmap(p: *mut u8, bytes: u64) {
 
 // ---- time and threads ----
 
-extern "C" fn ak_time_ns() -> u64 {
+pub(super) extern "C" fn ak_time_ns() -> u64 {
     pit::elapsed_100ns() * 100
 }
 extern "C" fn ak_calendar_us() -> u64 {
@@ -387,7 +387,7 @@ impl Pci {
 
 unsafe extern "C" fn ak_pci_at(index: u32, out: *mut Pci) -> i32 {
     let devices = pci::devices();
-    let Some(d) = devices.get(index as usize) else { return 0 };
+    let Some(d) = devices.iter().filter(|d| !super::live::hidden(d)).nth(index as usize) else { return 0 };
     let mut p = Pci {
         bus: d.bus,
         slot: d.device,

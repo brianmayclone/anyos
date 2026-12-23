@@ -1,11 +1,11 @@
 //! Additional gates for machine-wide runtime maintenance. Existing DAC checks
 //! remain in force. Classify the backing path after private mount translation.
 use super::{vfs_lock, FileDescriptor, FsError};
-use crate::syscall::handlers::authorization::{self, LINUX_RUNTIME, WINDOWS_RUNTIME};
+use crate::syscall::handlers::authorization::{self, LINUX_RUNTIME, OWN_DRIVERS, WINDOWS_RUNTIME};
 
 const SYSTEM_PARENT: u32 = u32::MAX;
 
-const IMAGES: [(&str, u32); 9] = [
+const IMAGES: [(&str, u32); 10] = [
     ("/Applications/Management/LXE Manager.app/LXE Manager", 1),
     ("/Applications/App Store.app/App Store", 2),
     ("/Applications/Terminal.app/Terminal", 3),
@@ -15,6 +15,7 @@ const IMAGES: [(&str, u32); 9] = [
     ("/System/Accounts.app/Accounts", 10),
     ("/System/bin/keyringd", 11),
     ("/System/bin/spoold", 12),
+    ("/System/bin/driverctl", 13),
 ];
 
 /// Do not identify arbitrary bundles by their editable title, basename or ID.
@@ -73,6 +74,10 @@ fn classify(path: &str) -> Option<u32> {
     // administrators. Only shared data of users is open.
     if ["shared", "user_mimetypes.json"].iter().any(|d| d.eq_ignore_ascii_case(var)) {
         return None;
+    }
+    // Only the kernel writes there, for somebody who may install drivers.
+    if var.eq_ignore_ascii_case("Drivers") && parts.next().is_some_and(|d| d.eq_ignore_ascii_case("dev")) {
+        return Some(OWN_DRIVERS);
     }
     if !var.eq_ignore_ascii_case("var") {
         return Some(SYSTEM_PARENT);
@@ -290,6 +295,12 @@ mod tests {
             "/System/etc/svc/logd", "/System/users/passwd", "/boot/kernel.bin", "/Libraries/libfont.so",
             "/System/shared/../lib/x",
         ] {
+            assert_eq!(scope(p), Some(SYSTEM_PARENT), "{p}");
+        }
+        for p in ["/System/Drivers/dev", "/system/drivers/DEV/list"] {
+            assert_eq!(scope(p), Some(OWN_DRIVERS), "{p}");
+        }
+        for p in ["/System/Drivers", "/System/Drivers/devices/a", "/System/Drivers/modules/dev"] {
             assert_eq!(scope(p), Some(SYSTEM_PARENT), "{p}");
         }
         for p in ["/System/shared/vmmanager/layout.conf", "/System/user_mimetypes.json", "/Users/a/System/x", "/tmp/x", "/Systems"] {

@@ -250,6 +250,13 @@ impl Dialog {
                 ),
                 tr("Repair", "Reparieren"),
             ),
+            Action::OwnDrivers => (
+                tr(
+                    "Change the drivers this computer starts.",
+                    "Treiber ändern, die der Computer startet.",
+                ),
+                tr("Authorize", "Erlauben"),
+            ),
         };
         let app = match self.prompt.system_image {
             1 => "LXE Manager",
@@ -257,6 +264,7 @@ impl Dialog {
             3 => "Terminal",
             4 => "LXE",
             5 => "WXE",
+            13 => tr("Own Drivers", "Eigene Treiber"),
             _ => tr("Unknown application", "Unbekanntes Programm"),
         };
         p.fill(0);

@@ -3,13 +3,15 @@
 //! Modules run with full kernel rights. `/System/etc/modules.conf` names one
 //! module per line, each stored as `/System/Drivers/modules/NAME.mod`. Without
 //! that file nothing is loaded, and the text mode boot entry ignores it. For
-//! driver development `live` can also do that later and unload them again.
+//! driver development `live` can also do that later and unload them again, and
+//! `own` starts the drivers that the owner of the computer installed.
 //! The C side of the interface is `drivers/module/include/anyos_module.h`.
 #[path = "../../../drivers/module/image.rs"]
 mod image;
 pub(crate) mod device;
 pub(crate) mod host;
 pub(crate) mod live;
+pub(crate) mod own;
 mod services;
 pub(crate) use services::power;
 mod window;
@@ -40,27 +42,55 @@ pub fn start(params: &str) {
     if prepared {
         live::start_host_driver();
     }
-    if params.split_whitespace().any(|p| p == "nogui") {
+    if params.split_whitespace().any(|p| matches!(p, "nogui" | "setup")) {
         return;
     }
-    let Ok(list) = crate::fs::vfs::read_file_to_vec("/System/etc/modules.conf") else { return };
-    let list = String::from_utf8_lossy(&list);
-    let mut names = list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
-    let Some(first) = names.next() else { return };
+    let names = shipped();
+    let own = own::any();
+    if names.is_empty() && !own {
+        return;
+    }
     if !prepared && !window::prepare() {
         crate::serial_println!("Module: no address space for mappings");
         return;
     }
-    for name in core::iter::once(first).chain(names) {
+    for name in &names {
         if !live::valid(name) {
             crate::serial_println!("Module: invalid name in modules.conf");
             continue;
         }
         match read(name).and_then(|file| link(&file, |_| Ok(()))) {
             Err(why) => crate::serial_println!("Module {}: {}", name, why),
-            Ok(image) => live::start(name, image),
+            Ok(image) => live::start(name, image, false),
         }
     }
+    if own {
+        own::start(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    }
+}
+
+/// The names in modules.conf.
+fn shipped() -> Vec<String> {
+    let Ok(list) = crate::fs::vfs::read_file_to_vec("/System/etc/modules.conf") else { return Vec::new() };
+    let list = String::from_utf8_lossy(&list);
+    list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect()
+}
+
+/// Links a copy that never runs, to see whether the driver fits. Returns the
+/// kernel it was built for.
+fn kernel_of(file: &[u8]) -> Result<String, String> {
+    /// Any address that reaches the kernel like the real one.
+    const BASE: u64 = 0xffff_ffff_b000_0000;
+    let module = Module::parse(file)?;
+    let bytes = module.layout.pages() * PAGE;
+    let mut copy: Vec<u8> = Vec::new();
+    copy.try_reserve_exact(bytes).map_err(|_| "out of memory")?;
+    copy.resize(bytes, 0);
+    module.link(&mut copy, BASE, &services::lookup)?;
+    module.export("anyos_module_init", BASE).ok_or("no anyos_module_init")?;
+    let Some(at) = module.export("anyos_module_kernel", BASE) else { return Ok(String::new()) };
+    let text = copy.get((at - BASE) as usize..).unwrap_or(&[]).split(|&b| b == 0).next();
+    Ok(String::from_utf8_lossy(text.unwrap_or(&[])).into_owned())
 }
 
 fn read(name: &str) -> Result<Vec<u8>, String> {

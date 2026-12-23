@@ -139,6 +139,33 @@ pub fn sys_devioctl(dtype: u32, cmd: u32, arg: u64) -> u32 {
                     }
                 }
             }
+            // Own drivers: install one from memory, remove it, list all. The
+            // reply is text. A negative result comes with a reason.
+            0x0717..=0x0719 => {
+                use crate::{drivers::module::own, syscall::handlers::authorization};
+                if cmd != 0x0719 && !authorization::allowed(authorization::OWN_DRIVERS) { return (-13i32) as u32; }
+                let Some(req) = copy_user_bytes(arg, 40, 40) else { return (-14i32) as u32; };
+                let word = |at: usize| u32::from_le_bytes(req[at..at + 4].try_into().unwrap()) as usize;
+                let pointer = |at: usize| u64::from_le_bytes(req[at..at + 8].try_into().unwrap());
+                let reply = |text: &str| {
+                    let n = text.len().min(word(8));
+                    n == 0 || copy_to_user_bytes(pointer(32), &text.as_bytes()[..n], n)
+                };
+                if cmd == 0x0719 {
+                    let text = own::list();
+                    return if reply(&text) { text.len().min(word(8)) as u32 } else { (-14i32) as u32 };
+                }
+                let Some(name) = copy_user_bytes(pointer(16), word(0), 64) else { return (-22i32) as u32; };
+                let Ok(name) = core::str::from_utf8(&name) else { return (-22i32) as u32; };
+                if cmd == 0x0718 {
+                    return own::remove(name) as u32;
+                }
+                let Some(file) = copy_user_bytes(pointer(24), word(4), 16 << 20) else { return (-14i32) as u32; };
+                match own::install(name, &file) {
+                    Ok(()) => 0,
+                    Err((code, why)) => { reply(&why); code as u32 }
+                }
+            }
             0x0713 if arg == 0 => crate::drivers::nt::revision(),
             0x0700 if arg == 0 => bt::usb_transport::status().0 as u32,
             0x0701 if arg == 0 => if bt::start_discovery() { 0 } else { (-16i32) as u32 },

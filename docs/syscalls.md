@@ -448,6 +448,20 @@ A module that leaves threads, interrupts, devices, DMA or callbacks behind
 stays in memory as `defective`. Memory and semaphores that were not released
 are named after unloading, if no other module was loaded meanwhile.
 
+**Own drivers** start with the system. These requests work on every computer.
+The 40-byte buffer holds the lengths of name, file and reply room (u32 each),
+4 unused bytes, and the addresses of name, file and reply (u64 each).
+
+| Command | Result |
+| --- | --- |
+| `0x0717` | Installs a driver for the next start. 0, or an error with a sentence in the reply |
+| `0x0718` | Removes a driver. A running one stays until the next start |
+| `0x0719` | Length of the list: name, state, reason and `awake` if it prevents sleep, separated by tabs. For everybody |
+
+The first two need root or the approval `Action::OwnDrivers` of an
+administrator. `/System/bin/driverctl install FILE.mod`, `remove NAME` and
+`list` use them. See [own drivers](externe-treiber.md).
+
 ### Bluetooth on x86-64
 
 `devioctl(9, cmd, arg)` requires `CAP_DEVICE`. The read-only status command

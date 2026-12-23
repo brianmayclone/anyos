@@ -43,6 +43,8 @@ pub fn sys_authenticate(username_ptr: u64, password_ptr: u64) -> u32 {
         Some((uid, gid)) => {
             let tid = crate::task::scheduler::current_tid();
             crate::task::scheduler::set_process_identity(tid, uid, gid);
+            #[cfg(target_arch = "x86_64")]
+            crate::drivers::module::own::signed_in();
             crate::serial_verbose_println!(
                 "  AUTH: T{} authenticated as {}(uid={}, gid={})",
                 tid,
