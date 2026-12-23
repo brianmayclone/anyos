@@ -121,6 +121,7 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         // Only fixed-width tty structures. The framebuffer ABI, in
         // particular, embeds unsigned long fields in fb_fix_screeninfo.
         // Drivers know the 32-bit layout of their own requests.
+        48 => return linux_old_signal(a, b),
         54 if module_dev::is_open(a as u32) => LINUX_SYS_IOCTL,
         54 if matches!(
             b,
@@ -226,6 +227,11 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         255 => LINUX_SYS_EPOLL_CTL,
         256 => LINUX_SYS_EPOLL_WAIT,
         258 => LINUX_SYS_SET_TID_ADDRESS,
+        259 => LINUX_SYS_TIMER_CREATE,
+        260 => return itimer::settime(a as i32, b as u32, c, d, true),
+        261 => return itimer::gettime(a as i32, b, true),
+        262 => LINUX_SYS_TIMER_GETOVERRUN,
+        263 => LINUX_SYS_TIMER_DELETE,
         265 => return linux_clock_gettime(a, b, true),
         266 => return linux_clock_getres(a, b, true),
         267 => return linux_clock_nanosleep(a, b, c, d, true),
@@ -319,6 +325,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         403 => LINUX_SYS_CLOCK_GETTIME,
         406 => LINUX_SYS_CLOCK_GETRES,
         407 => LINUX_SYS_CLOCK_NANOSLEEP,
+        408 => LINUX_SYS_TIMER_GETTIME,
+        409 => LINUX_SYS_TIMER_SETTIME,
         410 => LINUX_SYS_TIMERFD_GETTIME,
         411 => LINUX_SYS_TIMERFD_SETTIME,
         413 => LINUX_SYS_PSELECT6,

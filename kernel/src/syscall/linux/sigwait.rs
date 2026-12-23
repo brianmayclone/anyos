@@ -35,6 +35,10 @@ pub(super) fn timedwait(set: u64, info: u64, timeout: u64, len: u64, time32: boo
                 record[8..12].copy_from_slice(&meta.code.to_ne_bytes());
                 record[base..base + 4].copy_from_slice(&meta.pid.to_ne_bytes());
                 record[base + 4..base + 8].copy_from_slice(&meta.uid.to_ne_bytes());
+                if meta.code == crate::ipc::signal::SI_TIMER {
+                    let len = if compat32() { 4 } else { 8 };
+                    record[base + 8..base + 8 + len].copy_from_slice(&meta.value.to_ne_bytes()[..len]);
+                }
                 if sig == crate::ipc::signal::SIGCHLD && meta.code > 0 {
                     record[base + 8..base + 12].copy_from_slice(&(meta.status & 255).to_ne_bytes());
                 }

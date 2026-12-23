@@ -1,7 +1,7 @@
 //! Signal helpers, parent/child TID management, thread existence checks.
 
 use super::{get_cpu_id, schedule, SCHEDULER};
-use crate::ipc::signal::SignalInfo;
+use crate::ipc::signal::{SignalInfo, SI_TIMER};
 use crate::task::thread::{Thread, ThreadState, WorkerStart};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -36,7 +36,7 @@ fn remember_empty(tid: u32, state: &crate::ipc::signal::SignalState) {
 }
 
 pub(super) fn queue_signal(thread: &mut Thread, sig: u32, mut info: SignalInfo) {
-    if thread.abi.is_linux() {
+    if thread.abi.is_linux() && info.code != SI_TIMER {
         if info.pid != 0 && thread.linux_identity.is_init(info.pid) {
             info.pid = 1;
         }
@@ -162,6 +162,7 @@ impl super::Scheduler {
                         pid: child.tid,
                         uid: child.linux_real_uid as u32,
                         status,
+                        value: 0,
                     };
                     queue_signal(&mut self.threads[target], SIGCHLD, info);
                     if self.threads[target].state == ThreadState::Blocked {
@@ -188,6 +189,7 @@ impl super::Scheduler {
                 pid: if visible { tid } else { 0 },
                 uid,
                 status: 0,
+                value: 0,
             });
             let child_tid = child.tid;
             if child.state == ThreadState::Stopped && matches!(sig, SIGKILL | SIGCONT) {
@@ -228,6 +230,30 @@ pub fn send_signal_to_thread(tid: u32, sig: u32) -> bool {
 
 pub(crate) fn send_signal_to_thread_with_info(tid: u32, sig: u32, info: SignalInfo) -> bool {
     SCHEDULER.lock().as_mut().is_some_and(|sched| sched.deliver_thread_signal(tid, sig, info))
+}
+
+pub(crate) enum TimerSignal {
+    /// The thread ended.
+    Gone,
+    Queued,
+    /// The same signal is already queued, with this record.
+    Pending(SignalInfo),
+}
+
+/// Queue the signal of a Linux timer unless the same signal is still queued.
+pub(crate) fn offer_timer_signal(tid: u32, sig: u32, info: SignalInfo) -> TimerSignal {
+    let mut guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_mut() else { return TimerSignal::Gone };
+    let Some(idx) = sched.find_idx(tid) else { return TimerSignal::Gone };
+    let thread = &sched.threads[idx];
+    if thread.state == ThreadState::Terminated || thread.retirement_requested() {
+        return TimerSignal::Gone;
+    }
+    if let Some(queued) = thread.signals.process_pending(sig) {
+        return TimerSignal::Pending(queued);
+    }
+    sched.deliver_thread_signal(tid, sig, info);
+    TimerSignal::Queued
 }
 
 impl super::Scheduler {
@@ -326,7 +352,7 @@ impl super::Scheduler {
 
         // A sender outside the receiver's PID namespace has no visible PID.
         // Translate before it can exit or be reaped.
-        if let Some(ns) = &sched.threads[idx].linux_identity.pids {
+        if let Some(ns) = sched.threads[idx].linux_identity.pids.as_ref().filter(|_| info.code != SI_TIMER) {
             if !sched.find_idx(info.pid).is_some_and(|sender| {
                 ns.contains(sched.threads[sender].linux_identity.pids.as_deref())
             }) {
@@ -352,6 +378,7 @@ pub fn send_sigchld_to_thread(tid: u32, child_pid: u32, status: u32) -> bool {
                     pid: child_pid,
                     uid: 0,
                     status,
+                    value: 0,
                 },
             );
             return true;

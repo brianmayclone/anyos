@@ -172,7 +172,8 @@ fn install(
             put(&mut buf, INFO + 8, info.code as u64);
             put(&mut buf, INFO + 12, info.pid as u64);
             put(&mut buf, INFO + 16, info.uid as u64);
-            put(&mut buf, INFO + 20, info.status as u64);
+            let timer = info.code == crate::ipc::signal::SI_TIMER;
+            put(&mut buf, INFO + 20, if timer { info.value } else { info.status as u64 });
         }
         put(&mut buf, UC + 8, alt);
         put(

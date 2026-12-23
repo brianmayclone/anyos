@@ -301,7 +301,7 @@ impl super::Scheduler {
             return false;
         }
         super::signals::queue_signal(target, crate::ipc::signal::SIGCHLD,
-            crate::ipc::signal::SignalInfo { code: 2, pid: tid, uid, status: sig }); // CLD_KILLED
+            crate::ipc::signal::SignalInfo { code: 2, pid: tid, uid, status: sig, value: 0 }); // CLD_KILLED
         self.threads[idx].exit_code = Some(super::linux_signal_exit(sig));
         true
     }
@@ -675,9 +675,11 @@ pub fn exit_current(mut code: u32) {
             killed_children = Default::default();
         } else if let Some(leader) = leader {
             let ticks = exiting.cpu_ticks as u64;
+            let user = exiting.user_ticks();
             for child in &mut sched.threads {
                 if child.tid == leader {
                     child.linux_retired_ticks = child.linux_retired_ticks.saturating_add(ticks);
+                    child.linux_retired_user = child.linux_retired_user.saturating_add(user);
                 }
                 if child.parent_tid == current_tid {
                     child.parent_tid = leader;
@@ -721,6 +723,7 @@ pub fn exit_current(mut code: u32) {
                         pid: current_tid,
                         uid: child_uid,
                         status: code,
+                        value: 0,
                     },
                 );
             }

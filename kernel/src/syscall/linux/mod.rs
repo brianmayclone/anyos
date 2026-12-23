@@ -21,6 +21,7 @@ mod io;
 pub(crate) mod i386;
 mod ipc;
 mod itimer;
+pub(crate) use itimer::exec as drop_exec_timers;
 #[cfg(feature = "kunit")]
 pub(crate) use itimer::timer_periods;
 #[cfg(target_arch = "x86_64")]
@@ -203,6 +204,11 @@ const LINUX_SYS_GETITIMER: u64 = 36;
 const LINUX_SYS_ALARM: u64 = 37;
 const LINUX_SYS_SETITIMER: u64 = 38;
 const LINUX_SYS_GETPID: u64 = 39;
+const LINUX_SYS_TIMER_CREATE: u64 = 222;
+const LINUX_SYS_TIMER_SETTIME: u64 = 223;
+const LINUX_SYS_TIMER_GETTIME: u64 = 224;
+const LINUX_SYS_TIMER_GETOVERRUN: u64 = 225;
+const LINUX_SYS_TIMER_DELETE: u64 = 226;
 const LINUX_SYS_SENDFILE: u64 = 40;
 const LINUX_SYS_SOCKET: u64 = 41;
 const LINUX_SYS_CONNECT: u64 = 42;
@@ -622,6 +628,11 @@ fn dispatch_checked(regs: &mut SyscallRegs) -> u64 {
         LINUX_SYS_ALARM => itimer::alarm(a1 as u32),
         LINUX_SYS_GETITIMER => itimer::get(a1 as u32, a2),
         LINUX_SYS_SETITIMER => itimer::set(a1 as u32, a2, a3),
+        LINUX_SYS_TIMER_CREATE => itimer::create(a1 as i32, a2, a3),
+        LINUX_SYS_TIMER_SETTIME => itimer::settime(a1 as i32, a2 as u32, a3, a4, false),
+        LINUX_SYS_TIMER_GETTIME => itimer::gettime(a1 as i32, a2, false),
+        LINUX_SYS_TIMER_GETOVERRUN => itimer::getoverrun(a1 as i32),
+        LINUX_SYS_TIMER_DELETE => itimer::delete(a1 as i32),
         LINUX_SYS_ARCH_PRCTL => linux_arch_prctl(a1, a2),
         LINUX_SYS_GETPID => crate::task::scheduler::linux_pid_visible(crate::task::scheduler::linux_process_id()) as u64,
         LINUX_SYS_SENDFILE => linux_sendfile(a1 as u32, a2 as u32, a3, a4),
@@ -925,6 +936,11 @@ pub(crate) fn syscall_name(num: u32) -> &'static str {
         LINUX_SYS_GETITIMER => "getitimer",
         LINUX_SYS_ALARM => "alarm",
         LINUX_SYS_SETITIMER => "setitimer",
+        LINUX_SYS_TIMER_CREATE => "timer_create",
+        LINUX_SYS_TIMER_SETTIME => "timer_settime",
+        LINUX_SYS_TIMER_GETTIME => "timer_gettime",
+        LINUX_SYS_TIMER_GETOVERRUN => "timer_getoverrun",
+        LINUX_SYS_TIMER_DELETE => "timer_delete",
         LINUX_SYS_GETPID => "getpid",
         LINUX_SYS_SOCKET => "socket",
         LINUX_SYS_CONNECT => "connect",

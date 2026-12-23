@@ -299,6 +299,8 @@ pub struct Thread {
     pub kernel_ticks: u32,
     /// CPU time of normally exited Linux pthreads, accumulated by the leader.
     pub linux_retired_ticks: u64,
+    /// The part of `linux_retired_ticks` spent in user mode.
+    pub linux_retired_user: u64,
     /// Reaped PE32+ workers' kernel and user samples, held by their leader.
     #[cfg(target_arch = "x86_64")]
     pub windows_retired_ticks: (u64, u64),
@@ -435,6 +437,14 @@ const KERNEL_STACK_SIZE: usize = 2 * 1024 * 1024; // 2 MiB per thread
 pub const STACK_CANARY: u64 = 0xDEAD_BEEF_CAFE_BABE;
 
 impl Thread {
+    /// CPU samples taken in user mode.
+    pub(crate) fn user_ticks(&self) -> u64 {
+        #[cfg(target_arch = "x86_64")]
+        return self.cpu_ticks.wrapping_sub(self.kernel_ticks) as u64;
+        #[cfg(not(target_arch = "x86_64"))]
+        return self.cpu_ticks as u64;
+    }
+
     #[inline]
     pub(crate) fn retirement_requested(&self) -> bool {
         self.linux_retire_requested || self.windows_exit_requested
@@ -588,6 +598,7 @@ impl Thread {
             #[cfg(target_arch = "x86_64")]
             kernel_ticks: 0,
             linux_retired_ticks: 0,
+            linux_retired_user: 0,
             #[cfg(target_arch = "x86_64")]
             windows_retired_ticks: (0, 0),
             fpu_state: FxState::new_default(),

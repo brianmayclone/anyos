@@ -981,6 +981,7 @@ fn signal_process(tid: u32, sig: u64, code: i32) -> u64 {
         pid: crate::task::scheduler::linux_process_id(),
         uid: crate::task::scheduler::current_thread_linux_ids(true).0 as u32,
         status: 0,
+        value: 0,
     };
     if handlers::sys_kill_with_info(tid, sig as u32, info) == u32::MAX {
         linux_err(ESRCH)
@@ -1392,6 +1393,17 @@ pub(super) fn linux_rt_sigaction(sig: u64, act: u64, oldact: u64, sigsetsize: u6
 
 /// The first i386 call has a one-word mask and another field order:
 /// handler, mask, flags, restorer.
+/// i386 `signal`: the handler runs once and does not block its own signal.
+pub(super) fn linux_old_signal(sig: u64, handler: u64) -> u64 {
+    use crate::{ipc::signal::{SIGKILL, SIGSTOP}, task::scheduler};
+    if !(1..=31).contains(&sig) || sig == SIGKILL as u64 || sig == SIGSTOP as u64 {
+        return linux_err(EINVAL);
+    }
+    let old = scheduler::current_signal_action(sig as u32).0;
+    scheduler::current_signal_set_action(sig as u32, handler, 0xc000_0000, 0, 0);
+    old
+}
+
 pub(super) fn linux_old_sigaction(sig: u64, act: u64, oldact: u64) -> u64 {
     use crate::{ipc::signal::{SIGKILL, SIGSTOP}, task::scheduler};
     if !(1..=31).contains(&sig) || sig == SIGKILL as u64 || sig == SIGSTOP as u64 {
@@ -1541,16 +1553,13 @@ pub(super) fn linux_clock_gettime(clock_id: u64, ts_ptr: u64, time32: bool) -> u
             let ms = crate::time::wall_clock_unix_ms();
             (ms / 1000, (ms % 1000) * 1_000_000)
         }
-        // CLOCK_PROCESS_CPUTIME_ID / CLOCK_THREAD_CPUTIME_ID
-        2 | 3 => {
-            let ticks = crate::task::scheduler::linux_cpu_ticks(clock_id == 3);
-            let hz = crate::arch::hal::timer_frequency_hz().max(1);
-            (ticks / hz, (ticks % hz) * 1_000_000_000 / hz)
-        }
         CLOCK_MONOTONIC | CLOCK_MONOTONIC_RAW | CLOCK_MONOTONIC_COARSE | CLOCK_BOOTTIME => {
             linux_monotonic_time()
         }
-        _ => return linux_err(EINVAL),
+        _ => match itimer::cpu_time(clock_id as i32) {
+            Some(ns) => ((ns / 1_000_000_000) as u64, (ns % 1_000_000_000) as u64),
+            None => return linux_err(EINVAL),
+        },
     };
     unsafe {
         if time32 {

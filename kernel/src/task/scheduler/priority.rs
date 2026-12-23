@@ -654,16 +654,17 @@ pub(crate) fn linux_owns_fds(tid: u32) -> bool {
 
 /// CLOCK_THREAD_CPUTIME_ID and CLOCK_PROCESS_CPUTIME_ID use scheduler
 /// accounting. Sleeping or waiting for I/O must not advance these clocks.
-pub(crate) fn linux_cpu_ticks(thread_only: bool) -> u64 {
+/// `user` leaves out the time in the kernel.
+pub(crate) fn linux_task_cpu_ticks(tid: u32, thread_only: bool, user: bool) -> Option<u64> {
     let guard = SCHEDULER.lock();
-    let Some(sched) = guard.as_ref() else { return 0 };
-    let Some(me) = sched.current_idx(get_cpu_id()) else { return 0 };
-    let thread = &sched.threads[me];
+    let sched = guard.as_ref()?;
+    let own = |t: &crate::task::thread::Thread| if user { t.user_ticks() } else { t.cpu_ticks as u64 };
+    let thread = &sched.threads[sched.find_idx(tid)?];
     if thread_only || thread.page_directory.is_none() {
-        return thread.cpu_ticks as u64;
+        return Some(own(thread));
     }
-    sched.threads.iter()
+    Some(sched.threads.iter()
         .filter(|t| t.page_directory == thread.page_directory)
-        .map(|t| t.cpu_ticks as u64 + t.linux_retired_ticks)
-        .sum()
+        .map(|t| own(t) + if user { t.linux_retired_user } else { t.linux_retired_ticks })
+        .sum())
 }

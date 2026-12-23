@@ -52,7 +52,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
                     "-lXdmcp", "-o", opt / "x11"], check=True)
     for app in ("events", "swap", "cow", "sched", "readcache", "exitgroup", "ptwalk",
                 "linux_exec_shared", "linux_crash_wait", "linux_foreground", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
-                "linux_wait_signal", "linux_itimer"):
+                "linux_wait_signal", "linux_itimer", "linux_posix_timer"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
     subprocess.run(["cc", "-m32", "-static", "-O2", "-nostdlib", "-ffreestanding", "-fno-pie", "-no-pie",
                     "-fno-stack-protector", HERE / "linux_wait_signal32.c", "-o", opt / "linux_wait_signal32"], check=True)
@@ -568,6 +568,8 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 # timers does not depend on the program that started it.
                 check(b"linux_itimer: PASS" in guest.command("lxe run /opt/linux_itimer"),
                       "alarm and interval timers")
+                check(b"linux_posix_timer: PASS" in guest.command("lxe run /opt/linux_posix_timer"),
+                      "timer_create and CPU time timers")
                 check(b"exited with status 32" in guest.command("lxe run /opt/linux_wait_signal32", expected_status=32),
                       "signals during waitpid on i386")
                 errors = guest_diagnostics(data)

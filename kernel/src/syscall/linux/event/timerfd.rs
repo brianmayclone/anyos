@@ -131,7 +131,7 @@ fn get(fd: u32) -> Result<Arc<Object>, i32> {
     lookup(id).ok_or(EBADF)
 }
 
-fn fields(ptr: u64, short: bool) -> Result<[u128; 2], i32> {
+pub(in crate::syscall::linux) fn fields(ptr: u64, short: bool) -> Result<[u128; 2], i32> {
     let mut result = [0; 2];
     let step = if short { 8 } else { 16 };
     for (i, total) in result.iter_mut().enumerate() {
@@ -142,14 +142,14 @@ fn fields(ptr: u64, short: bool) -> Result<[u128; 2], i32> {
     Ok(result)
 }
 
-fn output_valid(ptr: u64, short: bool) -> bool {
+pub(in crate::syscall::linux) fn output_valid(ptr: u64, short: bool) -> bool {
     let len = if short { 16 } else { 32 };
     ptr != 0
         && (!compat32() || ptr <= (1u64 << 32) - len)
         && handlers::helpers::is_user_range_writable(ptr, len)
 }
 
-fn store(ptr: u64, short: bool, values: [u128; 2]) -> u64 {
+pub(in crate::syscall::linux) fn store(ptr: u64, short: bool, values: [u128; 2]) -> u64 {
     let mut out = [0u8; 32];
     let width = if short { 4 } else { 8 };
     for (i, n) in values.iter().enumerate() {

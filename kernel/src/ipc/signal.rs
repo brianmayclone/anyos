@@ -44,7 +44,13 @@ pub struct SignalInfo {
     pub pid: u32,
     pub uid: u32,
     pub status: u32,
+    /// Linux sigval. Only SI_TIMER uses it: `pid` then holds the timer ID and
+    /// `uid` the number of overruns, as in the union of siginfo_t.
+    pub value: u64,
 }
+
+/// Linux si_code of a signal sent by a timer_create timer.
+pub const SI_TIMER: i32 = -2;
 
 impl SignalInfo {
     pub const fn empty() -> Self {
@@ -53,6 +59,7 @@ impl SignalInfo {
             pid: 0,
             uid: 0,
             status: 0,
+            value: 0,
         }
     }
 }
@@ -123,6 +130,12 @@ impl SignalState {
 
     pub fn pending(&self) -> u32 {
         self.pending | self.private_pending
+    }
+
+    /// The queued record of a signal sent to the process, if there is one.
+    pub fn process_pending(&self, sig: u32) -> Option<SignalInfo> {
+        let slot = (sig % 32) as usize;
+        (self.pending & (1 << slot) != 0).then(|| self.infos[slot])
     }
 
     pub fn clear_pending(&mut self, mask: u32) {

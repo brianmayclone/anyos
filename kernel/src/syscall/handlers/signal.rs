@@ -171,7 +171,11 @@ unsafe fn write_siginfo(base: u64, sig: u32, info: crate::ipc::signal::SignalInf
     *((base + 8) as *mut i32) = info.code;
     *((base + 16) as *mut u32) = info.pid;
     *((base + 20) as *mut u32) = info.uid;
-    *((base + 24) as *mut u32) = info.status;
+    if info.code == crate::ipc::signal::SI_TIMER {
+        *((base + 24) as *mut u64) = info.value;
+    } else {
+        *((base + 24) as *mut u32) = info.status;
+    }
 }
 
 unsafe fn write_ucontext_greg(ucontext: u64, index: u64, value: u64) {

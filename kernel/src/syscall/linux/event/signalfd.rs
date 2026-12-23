@@ -59,8 +59,15 @@ impl SignalFd {
             let mut record = [0u8; RECORD];
             record[0..4].copy_from_slice(&sig.to_le_bytes());
             record[8..12].copy_from_slice(&info.code.to_le_bytes());
-            record[12..16].copy_from_slice(&info.pid.to_le_bytes());
-            record[16..20].copy_from_slice(&info.uid.to_le_bytes());
+            if info.code == crate::ipc::signal::SI_TIMER {
+                record[24..28].copy_from_slice(&info.pid.to_le_bytes()); // timer ID
+                record[32..36].copy_from_slice(&info.uid.to_le_bytes()); // overruns
+                record[44..48].copy_from_slice(&(info.value as u32).to_le_bytes());
+                record[48..56].copy_from_slice(&info.value.to_le_bytes());
+            } else {
+                record[12..16].copy_from_slice(&info.pid.to_le_bytes());
+                record[16..20].copy_from_slice(&info.uid.to_le_bytes());
+            }
             if sig == crate::ipc::signal::SIGCHLD && info.code > 0 {
                 record[40..44].copy_from_slice(&(info.status & 0xff).to_le_bytes());
             }
