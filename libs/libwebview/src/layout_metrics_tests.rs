@@ -2755,6 +2755,31 @@ fn a_float_that_clears_others_leaves_the_text_and_captions_can_go_below() {
 }
 
 #[test]
+fn blocks_keep_their_width_beside_floats_and_only_their_lines_get_shorter() {
+    let mut view = WebView::new_headless(400, 600);
+    view.set_html_no_js(r#"<!doctype html><style>body{margin:0;font:10px/20px sans-serif}p{margin:10px 0}i{display:inline-block;width:90px;height:10px}
+        .f{float:right;width:100px;height:50px}.c{width:300px;margin-bottom:5px;overflow:hidden}</style>
+        <div class=c><div class=f></div><section><p id=a><i id=b></i> <i id=c></i> <i id=d></i> <i></i> <i id=e></i> <i id=g></i> <i id=h></i></p></section></div>
+        <div class=c><div class=f></div><p id=k><i id=l style="width:250px"></i></p></div>
+        <div class=c><div class=f></div><div id=m><div class=f id=n></div></div><p id=o style="clear:right">x</p></div>
+        <div class=c><div class=f></div><div id=p style="overflow:hidden">x</div><div id=q style="overflow:hidden;width:250px">x</div></div>"#);
+    let at = |id: &str| rect(&view, id);
+    let (a, b) = (at("a"), at("b"));
+    assert_eq!(a.2, 300);
+    assert_eq!((at("d").0, at("d").1 - b.1), (0, 20));
+    // The third line starts below the float and has room for three again.
+    assert_eq!((at("e").0, at("e").1 - b.1, at("g").1, at("h").1), (0, 40, at("e").1, at("e").1));
+    // A word that does not fit beside the float goes below it.
+    assert_eq!(at("k").2, 300);
+    assert!(at("l").1 >= at("k").1 - 10 + 50);
+    // Floats from outside and inside stand side by side, and both are cleared.
+    assert_eq!((at("m").3, at("n").0, at("n").1), (0, 100, at("m").1));
+    assert_eq!(at("o").1, at("n").1 + 50);
+    // A formatting context of its own stands beside the float or below it.
+    assert_eq!((at("p").2, at("q").2, at("q").1 - at("p").1), (200, 250, 50));
+}
+
+#[test]
 fn a_border_on_one_side_moves_the_content_on_that_side_only() {
     let mut view = WebView::new_headless(400, 300);
     view.set_html_no_js(r#"<!doctype html><style>body{margin:0}</style>

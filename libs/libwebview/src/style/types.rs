@@ -1016,6 +1016,8 @@ pub struct PseudoStyles {
     pub after: Vec<Option<alloc::sync::Arc<ComputedStyle>>>,
     /// Layout consults this next to the styles. Empty outside of a pass.
     pub(crate) reuse: crate::layout::ReuseSlot,
+    /// Floats on their way to the blocks beside them.
+    pub(crate) around: crate::layout::Around,
     /// Where the children of a box differ from those in the document.
     pub(crate) flat: crate::layout::flat::FlatTree,
 }
@@ -1029,6 +1031,7 @@ impl PseudoStyles {
     pub fn empty(count: usize) -> Self {
         Self {
             reuse: Default::default(),
+            around: Default::default(),
             flat: Default::default(),
             before: alloc::vec![None; count],
             after: alloc::vec![None; count],

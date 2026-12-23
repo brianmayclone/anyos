@@ -570,6 +570,7 @@ pub fn layout_inline_content(
         0,
         None,
         None,
+        None,
     )
 }
 
@@ -589,6 +590,7 @@ pub fn layout_inline_content_with_pseudo(
     parent_height: i32,
     before_ps: Option<&ComputedStyle>,
     after_ps: Option<&ComputedStyle>,
+    beside: Option<super::LineSpace>,
 ) -> Vec<LayoutBox> {
     // Determine text_indent from the parent style of the first child.
     let text_indent = if let Some(&first_cid) = child_ids.first() {
@@ -636,18 +638,27 @@ pub fn layout_inline_content_with_pseudo(
 
     // 2. Break fragments into lines.
     let mut lines: Vec<LayoutBox> = Vec::new();
-    let mut line = LayoutBox::new(None, BoxType::LineBox);
-    line.x = start_x;
-    line.width = available_width;
     let strut = Strut::new(
         child_ids.first().and_then(|&id| dom.get(id).parent).and_then(|id| styles.get(id)).or(before_ps).or(after_ps),
         line_height,
     );
+    let least_h = (strut.above + strut.below).max(1);
+    let next_y = |lines: &[LayoutBox]| lines.iter().map(|line| line.y + line.height).sum::<i32>();
+    let new_line = |lines: &[LayoutBox]| {
+        let mut line = LayoutBox::new(None, BoxType::LineBox);
+        (line.x, line.width) = (start_x, available_width);
+        if let Some(beside) = &beside {
+            let (x, width) = beside.at(next_y(lines), least_h);
+            (line.x, line.width) = (start_x + x, width);
+        }
+        line
+    };
+    let mut line = new_line(&lines);
     let mut advances: Vec<i32> = Vec::new();
     // Apply text-indent to the first line
     let mut line_x = text_indent;
     let mut line_h: i32 = 0;
-    let first_line_width = available_width - line_x;
+    let first_line_width = line.width - line_x;
 
     // Most labels fit on a single line. Avoid geometric growth and repeated
     // relocation of large LayoutBox values for those short runs.
@@ -671,11 +682,6 @@ pub fn layout_inline_content_with_pseudo(
         let fw = frag.width;
         let fh = frag.height;
         let is_collapsible_space = matches!(frag.layout_box.text.as_deref(), Some(" "));
-        let _cur_avail = if lines.is_empty() {
-            first_line_width
-        } else {
-            available_width
-        };
 
         // CSS 2.1 §9.2.1.1: a block nested in an inline splits the run
         // even if its specified width fits beside the preceding content.
@@ -686,9 +692,7 @@ pub fn layout_inline_content_with_pseudo(
             origins.push(core::mem::take(&mut origin));
             starts.clear();
             lines.push(line);
-            line = LayoutBox::new(None, BoxType::LineBox);
-            line.x = start_x;
-            line.width = available_width;
+            line = new_line(&lines);
             line_x = 0;
             line_h = 0;
         }
@@ -703,6 +707,7 @@ pub fn layout_inline_content_with_pseudo(
             wrapper.children.push(frag.layout_box);
             lines.push(wrapper);
             origins.push(Vec::new());
+            line = new_line(&lines);
             line_x = 0;
             continue;
         }
@@ -720,7 +725,7 @@ pub fn layout_inline_content_with_pseudo(
         // Check if we need to wrap. The line ends at the last opportunity
         // before the overflow; without one it stays as long as it is.
         if line_x > 0
-            && line_x + fw > available_width + INLINE_WRAP_EPSILON_PX
+            && line_x + fw > line.width + INLINE_WRAP_EPSILON_PX
             && !line.children.is_empty()
             // A forced break ends the line it stands on, however long.
             && !(frag.breaks_after && fw == 0)
@@ -746,9 +751,7 @@ pub fn layout_inline_content_with_pseudo(
                 finish_line(&mut line, &mut advances, line_h, &strut, styles);
                 lines.push(line);
                 origins.push(core::mem::replace(&mut origin, moved_origin));
-                line = LayoutBox::new(None, BoxType::LineBox);
-                line.x = start_x;
-                line.width = available_width;
+                line = new_line(&lines);
                 line_h = height(&moved, &moved_advances);
                 // No text-indent on subsequent lines
                 let shift = moved_starts.first().copied().unwrap_or(line_x);
@@ -768,6 +771,19 @@ pub fn layout_inline_content_with_pseudo(
         // CSS whitespace collapsing discards that leading space.
         if is_collapsible_space && line.children.is_empty() {
             continue;
+        }
+
+        // A line whose first word does not fit moves below the float.
+        if let Some(beside) = beside.as_ref().filter(|_| line_x + fw > line.width + INLINE_WRAP_EPSILON_PX) {
+            let whole = line.children.is_empty()
+                || !can_break[frag_index] && !(1..origin.len()).any(|at| can_break[origin[at]]);
+            if whole {
+                let from = next_y(&lines);
+                let y = beside.below(from + line.y, least_h, line_x + fw - INLINE_WRAP_EPSILON_PX);
+                let (x, width) = beside.at(y, least_h);
+                line.y = y - from;
+                (line.x, line.width) = (start_x + x, width);
+            }
         }
 
         let mut child = frag.layout_box;
@@ -808,9 +824,7 @@ pub fn layout_inline_content_with_pseudo(
             lines.push(line);
             origins.push(core::mem::take(&mut origin));
             starts.clear();
-            line = LayoutBox::new(None, BoxType::LineBox);
-            line.x = start_x;
-            line.width = available_width;
+            line = new_line(&lines);
             line_x = 0;
             line_h = 0;
         }
@@ -841,9 +855,10 @@ pub fn layout_inline_content_with_pseudo(
     if ellipsis {
         for line in lines.iter_mut().filter(|line| matches!(line.box_type, BoxType::LineBox)) {
             if line.children.iter().any(|child| !child.is_out_of_flow
-                && child.x + child.width > available_width + INLINE_WRAP_EPSILON_PX)
+                && child.x + child.width > line.width + INLINE_WRAP_EPSILON_PX)
             {
-                ellipsize_line(line, available_width, &mut text_measure_cache);
+                let width = line.width;
+                ellipsize_line(line, width, &mut text_measure_cache);
             }
         }
     }
@@ -859,7 +874,8 @@ pub fn layout_inline_content_with_pseudo(
         if lines.len() > limit && lines.iter().all(|l| matches!(l.box_type, BoxType::LineBox)) {
             lines.truncate(limit);
             if let Some(last) = lines.last_mut() {
-                ellipsize_line(last, available_width, &mut text_measure_cache);
+                let width = last.width;
+                ellipsize_line(last, width, &mut text_measure_cache);
             }
         }
     }
@@ -873,7 +889,7 @@ pub fn layout_inline_content_with_pseudo(
             }
             // Calculate used width of content in this line.
             let used = ln.children.last().map(|c| c.x + c.width + c.margin.right).unwrap_or(0);
-            let free = available_width - used;
+            let free = ln.width - used;
             if free > 0 {
                 match text_align {
                     TextAlignVal::Justify => {

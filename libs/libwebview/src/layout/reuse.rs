@@ -24,6 +24,8 @@ pub(super) struct Input {
     pub forced_outer_height: Option<i32>,
     pub ordinal: Option<u32>,
     pub cell_borders: Option<[crate::style::BorderSide; 4]>,
+    /// Floats beside the box that shorten its lines.
+    pub floats: Box<[super::PlacedFloat]>,
 }
 
 /// Smaller subtrees are built faster than they are compared and stored.

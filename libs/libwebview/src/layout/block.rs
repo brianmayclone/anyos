@@ -276,17 +276,22 @@ pub(super) fn build_block_internal(
     ordinal: Option<u32>,
     cell_borders: Option<[BorderSide; 4]>,
 ) -> LayoutBox {
+    let floats = pseudo.around.arrive();
     let fresh = || {
-        build_block_fresh(
+        pseudo.around.enter(node_id, &floats);
+        let made = build_block_fresh(
             dom, styles, pseudo, node_id, available_width, images, viewport_w, parent_height,
             abs_y, layout_budget_bottom, forced_outer_width, forced_outer_height, ordinal, cell_borders,
-        )
+        );
+        pseudo.around.leave(&floats);
+        made
     };
     if layout_budget_bottom.is_some() || !pseudo.reuse.accepts(node_id) {
         return fresh();
     }
     let input = super::reuse::Input {
         available_width, viewport_w, parent_height, forced_outer_width, forced_outer_height, ordinal, cell_borders,
+        floats: floats.clone(),
     };
     if let Some(known) = pseudo.reuse.find(node_id, &input) {
         #[cfg(feature = "host")]
