@@ -23,7 +23,7 @@ pub(super) fn init_storage_and_userspace(
     let raw_iso = params.split_ascii_whitespace().any(|token| token == "iso_disk");
     let optical_iso = params.split_ascii_whitespace().any(|token| token == "iso_cd");
     let optical = drivers::storage::atapi::is_present() && drivers::storage::atapi::capacity_lba() > 0
-        || drivers::storage::ahci::atapi_is_present()
+        || drivers::storage::ahci::optical::present()
         || drivers::usb::storage::first_cdrom_disk_id().is_some();
     let setup = raw_iso || optical_iso || (SETUP_MODE.load(Ordering::Relaxed) && optical);
     crate::drivers::rsod::stage(&"Root device");
@@ -507,7 +507,7 @@ fn find_raw_installer(esp: Option<u64>) -> drivers::storage::blockdev::BlockDevi
 fn maybe_mount_cdrom_root() {
     let ide_cd =
         drivers::storage::atapi::is_present() && drivers::storage::atapi::capacity_lba() > 0;
-    let ahci_cd = drivers::storage::ahci::atapi_is_present();
+    let ahci_cd = drivers::storage::ahci::optical::present();
     serial_println!("  CD-ROM: IDE={} AHCI={}", ide_cd, ahci_cd);
 
     let usb_cd = drivers::usb::storage::first_cdrom_disk_id().is_some();

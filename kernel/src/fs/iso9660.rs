@@ -399,8 +399,8 @@ fn read_cd_blocks(lba: u32, count: u32, buf: &mut [u8]) -> bool {
         return crate::drivers::storage::read_via_override(disk_id, lba, count, buf);
     }
     // Try AHCI ATAPI CD-ROM (e.g. CoreVM, modern QEMU)
-    if crate::drivers::storage::ahci::atapi_is_present() {
-        return crate::drivers::storage::ahci::read_cd_sectors(lba, count, buf);
+    if crate::drivers::storage::ahci::optical::present() {
+        return crate::drivers::storage::ahci::optical::read(lba, count, buf);
     }
     // Fall back to IDE ATAPI CD-ROM
     crate::drivers::storage::atapi::read_sectors(lba, count, buf)

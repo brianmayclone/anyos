@@ -65,3 +65,25 @@ pub(super) fn can_submit(cmd: u32, issued: u32, active: u32) -> bool {
 pub(super) fn complete(tfd: u32, transferred: u32, requested: u32) -> bool {
     tfd & 0x21 == 0 && transferred == requested
 }
+
+/// What to do after an optical drive has refused a command
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Sense {
+    /// It only wanted to report something, such as a new disc.
+    Again,
+    /// It is reading in a disc.
+    Wait,
+    Fail,
+}
+
+/// Judge the answer to REQUEST SENSE.
+pub(super) fn judge(sense: &[u8; 18]) -> Sense {
+    if !matches!(sense[0] & 0x7f, 0x70 | 0x71) {
+        return Sense::Fail;
+    }
+    match (sense[2] & 15, sense[12], sense[13]) {
+        (0 | 6, ..) => Sense::Again,
+        (2, 4, 1) => Sense::Wait,
+        _ => Sense::Fail,
+    }
+}

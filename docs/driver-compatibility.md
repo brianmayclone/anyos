@@ -2313,7 +2313,7 @@ Read-only one-bit 3.3 V SDHC and SDXC. Host tests cover single-block transfers, 
 <a id="driver-storage-ahci"></a>
 ### SATA AHCI
 
-AHCI controller and SATA disk I/O. Requires a usable AHCI register mapping. Known Intel controllers also in RAID mode, where each disk appears on its own; that mode is untested. Suspend to RAM: repeated cycles in a VM. Files written during the cycles were read back and compared.
+AHCI controller and SATA disk I/O. Requires a usable AHCI register mapping. Optical drives on any controller, also without a disk next to them, for reading only. One drive at a time. Known Intel controllers also in RAID mode, where each disk appears on its own; that mode is untested. Suspend to RAM: repeated cycles in a VM. Files written during the cycles were read back and compared.
 
 - **Class codes** `01:06:01`
 - **License** MIT

@@ -43,8 +43,7 @@ impl Controller {
 pub(crate) fn stop() -> bool {
     let all = controllers();
     unsafe {
-        let Some(first) = AHCI.as_ref() else { return true };
-        all[0].base = first.mmio_base;
+        all[0].base = AHCI.as_ref().map_or(0, |first| first.mmio_base);
         for i in 0..SECONDARY_AHCI_COUNT {
             all[1 + i].base = AHCI_SECONDARY_MMIO_VIRT + i as u64 * (AHCI_MMIO_PAGES as u64 * 4096);
         }

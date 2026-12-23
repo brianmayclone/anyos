@@ -117,3 +117,20 @@ fn short_identify_cannot_publish_the_previous_disks_capacity() {
     assert_eq!(media::capacity(&bounce), Some(123456));
     assert!(!media::complete(0x50, 128, 512));
 }
+
+#[test]
+fn optical_drives_may_report_a_disc_but_not_miss_one() {
+    use media::{judge, Sense};
+    let sense = |key, code, detail| {
+        let mut s = [0; 18];
+        (s[0], s[2], s[12], s[13]) = (0x70, key, code, detail);
+        judge(&s)
+    };
+    assert_eq!(sense(6, 0x28, 0), Sense::Again); // disc changed
+    assert_eq!(sense(6, 0x29, 0), Sense::Again); // switched on
+    assert_eq!(sense(2, 4, 1), Sense::Wait); // becoming ready
+    assert_eq!(sense(2, 0x3a, 0), Sense::Fail); // no disc
+    assert_eq!(sense(2, 4, 2), Sense::Fail); // needs a start command
+    assert_eq!(sense(3, 0x11, 0), Sense::Fail); // scratched
+    assert_eq!(judge(&[0; 18]), Sense::Fail);
+}

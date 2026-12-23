@@ -12,6 +12,7 @@ use core::sync::atomic::{compiler_fence, fence, AtomicBool, AtomicU32, AtomicU8,
 
 pub(crate) mod hotplug;
 mod media;
+pub(crate) mod optical;
 mod polled_slot;
 mod serial_gate;
 use polled_slot::PolledSlot;
@@ -233,13 +234,6 @@ struct AhciController {
     // Additional ATA disks (ports beyond the primary)
     extra_disks: [Option<PortDma>; MAX_EXTRA_DISKS],
     extra_disk_count: usize,
-    // ATAPI CD-ROM support (separate port with own DMA structures)
-    atapi_port: Option<u32>,
-    atapi_clb_phys: u64,
-    atapi_fb_phys: u64,
-    atapi_ctba_phys: u64,
-    atapi_bounce_phys: u64,
-    atapi_bounce_virt: u64,
 }
 
 static mut AHCI: Option<AhciController> = None;
@@ -783,14 +777,6 @@ fn ahci_irq_handler(_irq: u8) {
         let hba_is = mmio_read32(ahci.mmio_base, REG_IS);
         if hba_is == 0 {
             return;
-        }
-
-        // Clear ATAPI port interrupt (polled, just ack it)
-        if let Some(ap) = ahci.atapi_port {
-            if hba_is & (1 << ap) != 0 {
-                let pis = port_read(ahci.mmio_base, ap, PORT_IS);
-                port_write(ahci.mmio_base, ap, PORT_IS, pis);
-            }
         }
 
         // Clear extra disk port interrupts (polled I/O, just ack)
@@ -1724,11 +1710,6 @@ pub fn init_and_register(pci: &PciDevice) {
             dma_64bit as u8
         );
 
-        // Debug marker: write 0xAA to port 0 IE to confirm AHCI init runs.
-        // Visible in CoreVM heartbeat as "ie=0xaa". Changed to 0xBB after
-        // ATAPI detection, 0xCC after ATAPI DMA setup.
-        port_write(mmio_base, 0, PORT_IE, 0xAA);
-
         // Find ports with connected devices (ATA disks and ATAPI CD-ROM)
         let mut found_port: Option<u32> = None;
         let mut extra_ata_ports: [Option<u32>; MAX_EXTRA_DISKS] = [None; MAX_EXTRA_DISKS];
@@ -1758,13 +1739,6 @@ pub fn init_and_register(pci: &PciDevice) {
                 det,
                 desc
             );
-            // Debug via I/O port 0x504 (visible in CoreVM log as "unhandled write")
-            // Value encodes: high nibble = event, low nibble = port
-            // 0xA0+port = port found, 0xB0+port = ATAPI detected
-            unsafe {
-                core::arch::asm!("out dx, al", in("dx") 0x504u16, in("al") (0xA0u8 + port as u8));
-            }
-
             if sig == SATA_SIG_ATA {
                 if found_port.is_none() {
                     found_port = Some(port);
@@ -1775,23 +1749,15 @@ pub fn init_and_register(pci: &PciDevice) {
                 }
             } else if sig == SATA_SIG_ATAPI && found_atapi.is_none() {
                 found_atapi = Some(port);
-                port_write(mmio_base, 0, PORT_IE, 0xBB); // marker: ATAPI found
             }
-        }
-
-        // Marker: encode scan results in IE (visible in heartbeat)
-        // 0xAA = init ran but nothing found beyond that
-        // 0xBB = ATAPI found
-        // If still 0xAA here, no ATAPI was found
-        if found_atapi.is_none() {
-            // Encode PI value in IE so we can see what ports are implemented
-            port_write(mmio_base, 0, PORT_IE, 0xAA00 | (pi & 0xFF));
         }
 
         let active_port = match found_port {
             Some(p) => p,
             None => {
-                crate::serial_verbose_println!("  AHCI: No SATA disk found");
+                // The primary slot stays free for a controller with a disk.
+                // This one may still have an optical drive.
+                init_secondary_controller(pci);
                 return;
             }
         };
@@ -1883,51 +1849,8 @@ pub fn init_and_register(pci: &PciDevice) {
         // Get PCI interrupt line for IRQ-driven I/O
         let mut irq = pci.interrupt_line;
 
-        // ── ATAPI port setup (if CD-ROM detected) ──
-        let mut atapi_clb_phys = 0u64;
-        let mut atapi_fb_phys = 0u64;
-        let mut atapi_ctba_phys = 0u64;
-        let mut atapi_bounce_phys = 0u64;
-
-        found_atapi = found_atapi.filter(|&port| stop_port(mmio_base, port));
-        if let Some(atapi_port) = found_atapi {
-            // Each AHCI port needs its own CLB, FB, and CT
-            if let Some(dma) = allocate_port_dma() {
-                (atapi_clb_phys, atapi_fb_phys, atapi_ctba_phys, atapi_bounce_phys) = dma;
-
-                dma_zero(atapi_clb_phys, 4096);
-                dma_zero(atapi_fb_phys, 4096);
-                dma_zero(atapi_ctba_phys, 4096);
-                dma_zero(atapi_bounce_phys, BOUNCE_BUF_SIZE);
-
-                // Pre-configure CmdHeader[0] for ATAPI port
-                let cmd_header = dma_ptr::<CmdHeader>(atapi_clb_phys);
-                (*cmd_header).ctba = atapi_ctba_phys as u32;
-                (*cmd_header).ctbau = (atapi_ctba_phys >> 32) as u32;
-
-                // Configure ATAPI port DMA addresses
-                port_write(mmio_base, atapi_port, PORT_CLB, atapi_clb_phys as u32);
-                port_write(
-                    mmio_base,
-                    atapi_port,
-                    PORT_CLBU,
-                    (atapi_clb_phys >> 32) as u32,
-                );
-                port_write(mmio_base, atapi_port, PORT_FB, atapi_fb_phys as u32);
-                port_write(
-                    mmio_base,
-                    atapi_port,
-                    PORT_FBU,
-                    (atapi_fb_phys >> 32) as u32,
-                );
-                port_write(mmio_base, atapi_port, PORT_SERR, 0xFFFF_FFFF);
-                port_write(mmio_base, atapi_port, PORT_IS, 0xFFFF_FFFF);
-                start_port(mmio_base, atapi_port);
-
-                crate::serial_println!("  AHCI: ATAPI port {} initialized (DMA OK)", atapi_port);
-            } else {
-                crate::serial_verbose_println!("  AHCI: Failed to allocate ATAPI DMA frames");
-            }
+        if let Some(port) = found_atapi {
+            optical::attach(pci, mmio_base, port);
         }
 
         // Store controller state
@@ -1952,20 +1875,6 @@ pub fn init_and_register(pci: &PciDevice) {
             seek_penalty: None,
             extra_disks: [None, None, None, None, None, None, None],
             extra_disk_count: 0,
-            atapi_port: if atapi_clb_phys != 0 {
-                found_atapi
-            } else {
-                None
-            },
-            atapi_clb_phys,
-            atapi_fb_phys,
-            atapi_ctba_phys,
-            atapi_bounce_phys,
-            atapi_bounce_virt: if atapi_bounce_phys != 0 {
-                dma_ptr::<u8>(atapi_bounce_phys) as u64
-            } else {
-                0
-            },
         });
 
         // Issue IDENTIFY DEVICE (polled — scheduler not yet running)
@@ -2260,6 +2169,9 @@ pub(crate) fn release_secondary(pci: &PciDevice) -> bool {
     let at = (pci.bus, pci.device, pci.function);
     let all = unsafe { &mut *core::ptr::addr_of_mut!(SECONDARY_AHCI) };
     let mut found = false;
+    if optical::belongs_to(at) {
+        return false;
+    }
     for entry in all.iter_mut() {
         let Some(disk) = entry.as_ref().filter(|d| d.at == at) else { continue };
         blockdev::mark_removable(disk.disk_id);
@@ -2308,6 +2220,13 @@ fn init_secondary_controller(pci: &PciDevice) {
         let ghc = mmio_read32(mmio_base, REG_GHC);
         mmio_write32(mmio_base, REG_GHC, (ghc | GHC_AE) & !GHC_IE);
         let pi = mmio_read32(mmio_base, REG_PI);
+        for port in (0..32u32).filter(|port| pi & (1 << port) != 0) {
+            if media::present(port_read(mmio_base, port, PORT_SSTS))
+                && port_read(mmio_base, port, PORT_SIG) == SATA_SIG_ATAPI
+            {
+                optical::attach(pci, mmio_base, port);
+            }
+        }
         for port in 0..32u32 {
             if pi & (1 << port) == 0
                 || !media::present(port_read(mmio_base, port, PORT_SSTS))
@@ -2635,13 +2554,6 @@ fn extra_disk_write(disk_id: u8, lba: u32, count: u32, buf: &[u8]) -> bool {
     true
 }
 
-// ── ATAPI CD-ROM Support ──────────────────────────
-
-/// Check if an AHCI ATAPI CD-ROM device is available.
-pub fn atapi_is_present() -> bool {
-    unsafe { AHCI.as_ref().map_or(false, |a| a.atapi_port.is_some()) }
-}
-
 /// Return the total number of 512-byte sectors on the SATA disk (0 if not initialized).
 pub fn disk_total_sectors() -> u64 {
     unsafe { AHCI.as_ref().map_or(0, |a| a.total_sectors) }
@@ -2662,156 +2574,6 @@ pub(super) fn seek_penalty() -> Option<bool> {
 /// Return the model string of the primary SATA disk.
 pub fn disk_model() -> [u8; 40] {
     unsafe { AHCI.as_ref().map_or([0u8; 40], |a| a.model) }
-}
-
-/// Read `count` 2048-byte CD blocks starting at `lba` into `buf` via AHCI ATAPI.
-/// Uses SCSI READ(10) command encapsulated in an ATA PACKET command.
-pub fn read_cd_sectors(lba: u32, count: u32, buf: &mut [u8]) -> bool {
-    let ahci = match unsafe { AHCI.as_ref() } {
-        Some(a) => a,
-        None => return false,
-    };
-    let atapi_port = match ahci.atapi_port {
-        Some(p) => p,
-        None => return false,
-    };
-
-    let mut offset = 0usize;
-    let mut remaining = count;
-    let mut cur_lba = lba;
-
-    // Max 256 CD sectors per batch (512 KiB, fits in bounce buffer)
-    const MAX_CD_BATCH: u32 = BOUNCE_BUF_SIZE as u32 / 2048;
-
-    while remaining > 0 {
-        let batch = remaining.min(MAX_CD_BATCH);
-        let byte_count = batch as usize * 2048;
-
-        let ok = unsafe { issue_atapi_read(ahci, atapi_port, cur_lba, batch, byte_count as u32) };
-
-        if !ok {
-            return false;
-        }
-
-        unsafe {
-            core::ptr::copy_nonoverlapping(
-                ahci.atapi_bounce_virt as *const u8,
-                buf.as_mut_ptr().add(offset),
-                byte_count,
-            );
-        }
-
-        offset += byte_count;
-        cur_lba += batch;
-        remaining -= batch;
-    }
-
-    true
-}
-
-/// Issue an ATAPI READ(10) command via AHCI PACKET to the ATAPI port.
-unsafe fn issue_atapi_read(
-    ahci: &AhciController,
-    port: u32,
-    lba: u32,
-    count: u32,
-    byte_count: u32,
-) -> bool {
-    // Set up command header (slot 0) on the ATAPI port's CLB
-    let cmd_header = dma_ptr::<CmdHeader>(ahci.atapi_clb_phys);
-    let cfl: u16 = 5; // 5 DWORDs for Register H2D FIS
-    let a_bit: u16 = 1 << 5; // ATAPI flag
-    (*cmd_header).flags = cfl | a_bit;
-    (*cmd_header).prdtl = 1;
-    (*cmd_header).prdbc = 0;
-
-    // Set up command table on the ATAPI port
-    let cmd_table = dma_ptr::<CmdTable>(ahci.atapi_ctba_phys);
-
-    // Zero CFIS + ACMD
-    core::ptr::write_bytes((*cmd_table).cfis.as_mut_ptr(), 0, 64);
-    core::ptr::write_bytes((*cmd_table).acmd.as_mut_ptr(), 0, 16);
-
-    // Fill Register H2D FIS for ATA PACKET command
-    let fis = (*cmd_table).cfis.as_mut_ptr() as *mut FisRegH2D;
-    (*fis).fis_type = FIS_TYPE_REG_H2D;
-    (*fis).flags = 0x80; // C bit = command
-    (*fis).command = ATA_CMD_PACKET;
-    (*fis).features_lo = 1; // DMA transfer
-    (*fis).device = 0;
-    // Byte count limit in LBA1:LBA0 (for PIO, but set anyway)
-    (*fis).lba0 = (byte_count & 0xFF) as u8;
-    (*fis).lba1 = ((byte_count >> 8) & 0xFF) as u8;
-
-    // Fill SCSI READ(10) CDB in ACMD (0x28 — widely supported by emulators)
-    let acmd = (*cmd_table).acmd.as_mut_ptr();
-    *acmd.add(0) = 0x28; // READ(10) opcode
-    *acmd.add(1) = 0x00;
-    *acmd.add(2) = ((lba >> 24) & 0xFF) as u8; // LBA MSB
-    *acmd.add(3) = ((lba >> 16) & 0xFF) as u8;
-    *acmd.add(4) = ((lba >> 8) & 0xFF) as u8;
-    *acmd.add(5) = (lba & 0xFF) as u8; // LBA LSB
-    *acmd.add(6) = 0x00; // Reserved
-    *acmd.add(7) = ((count >> 8) & 0xFF) as u8; // Transfer length MSB
-    *acmd.add(8) = (count & 0xFF) as u8; // Transfer length LSB
-    *acmd.add(9) = 0x00; // Control
-
-    // Fill PRDT[0]: data goes into the ATAPI port's own bounce buffer.
-    (*cmd_table).prdt[0].dba = ahci.atapi_bounce_phys as u32;
-    (*cmd_table).prdt[0].dbau = (ahci.atapi_bounce_phys >> 32) as u32;
-    (*cmd_table).prdt[0]._reserved = 0;
-    (*cmd_table).prdt[0].dbc = (byte_count - 1) | (1 << 31); // IOC + byte count
-
-    // Clear port interrupt status
-    port_write(ahci.mmio_base, port, PORT_IS, 0xFFFF_FFFF);
-
-    // Issue command (slot 0)
-    port_write(ahci.mmio_base, port, PORT_CI, 1);
-
-    // Spin-wait for completion with timeout.
-    // ATAPI is slower than ATA, but still bounded to ~5 seconds.
-    let hz = crate::arch::hal::timer_frequency_hz() as u32;
-    if hz > 0 {
-        let timeout_ticks = (AHCI_TIMEOUT_MS as u32 * hz / 1000).max(1);
-        let start = crate::arch::hal::timer_current_ticks();
-        loop {
-            let ci = port_read(ahci.mmio_base, port, PORT_CI);
-            if ci & 1 == 0 {
-                let tfd = port_read(ahci.mmio_base, port, PORT_TFD);
-                if tfd & 0x01 != 0 {
-                    crate::serial_verbose_println!("AHCI ATAPI: command error, TFD={:#x}", tfd);
-                    return false;
-                }
-                return true;
-            }
-            let now = crate::arch::hal::timer_current_ticks();
-            if now.wrapping_sub(start) >= timeout_ticks {
-                crate::serial_println!(
-                    "AHCI ATAPI: command timeout (lba={}, count={})",
-                    lba,
-                    count
-                );
-                return false;
-            }
-            core::hint::spin_loop();
-        }
-    } else {
-        // Early boot fallback
-        for _ in 0..500_000 {
-            let ci = port_read(ahci.mmio_base, port, PORT_CI);
-            if ci & 1 == 0 {
-                let tfd = port_read(ahci.mmio_base, port, PORT_TFD);
-                if tfd & 0x01 != 0 {
-                    crate::serial_verbose_println!("AHCI ATAPI: command error, TFD={:#x}", tfd);
-                    return false;
-                }
-                return true;
-            }
-            core::hint::spin_loop();
-        }
-        crate::serial_verbose_println!("AHCI ATAPI: command timeout");
-        false
-    }
 }
 
 /// Probe: initialize AHCI and return a HAL driver.
