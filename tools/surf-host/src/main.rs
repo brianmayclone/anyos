@@ -2161,6 +2161,7 @@ fn main() {
             let mut unpainted = 0u64;
             let mut next_probe = 0u64;
             let mut media_clock = live::Clock::default();
+            let mut sheets = live::Sheets::new(PAGE_LINKS.with_borrow(|known| known.clone()));
             loop {
                 let elapsed = if realtime { start.elapsed().as_millis() as u64 } else { waited };
                 if let Some(selector) = &args.wait_for {
@@ -2184,6 +2185,7 @@ fn main() {
                 } else { 50 };
                 if live::enabled() {
                     media_clock.tick(&mut wv, step);
+                    sheets.poll(&mut wv, &current_url);
                 }
                 if run_screenshot_timers && wv.has_pending_js_work() {
                     wv.run_timers_with_budget(step, HOST_SCREENSHOT_TIMER_CALLBACK_BUDGET);
@@ -4277,6 +4279,22 @@ fn load_wanted_fonts(wv: &mut libwebview::WebView, base_url: &str) {
 
 /// Load all external resources by walking the parsed DOM tree.
 /// This mirrors the logic in apps/surf/src/resources.rs.
+thread_local! {
+    /// Links whose style sheets were loaded with a page.
+    static PAGE_LINKS: std::cell::RefCell<std::collections::HashSet<(usize, String)>> = Default::default();
+}
+
+/// The connected `link rel=stylesheet` elements and their `href` text.
+fn stylesheet_links(dom: &Dom) -> Vec<(usize, String)> {
+    let wanted = |i: &usize| {
+        matches!(&dom.nodes[*i].node_type, NodeType::Element { tag: Tag::Link, .. })
+            && dom.nodes[*i].parent.is_some()
+            && dom.attr(*i, "rel").unwrap_or("").split_ascii_whitespace().any(|w| w.eq_ignore_ascii_case("stylesheet"))
+    };
+    let href = |i: usize| dom.attr(i, "href").filter(|href| !href.is_empty()).map(|href| (i, href.to_string()));
+    (0..dom.nodes.len()).filter(wanted).filter_map(href).collect()
+}
+
 fn load_resources(
     wv: &mut libwebview::WebView,
     base_url: &str,
@@ -4284,27 +4302,9 @@ fn load_resources(
     load_web_fonts: bool,
 ) {
     // 1. Stylesheets: <link rel="stylesheet" href="...">
-    let css_links = {
-        let dom = match wv.dom() {
-            Some(d) => d,
-            None => return,
-        };
-        let mut links = Vec::new();
-        for (i, node) in dom.nodes.iter().enumerate() {
-            if let NodeType::Element { tag: Tag::Link, .. } = &node.node_type {
-                let rel = dom.attr(i, "rel").unwrap_or("");
-                if !rel.split_ascii_whitespace().any(|word| word.eq_ignore_ascii_case("stylesheet")) {
-                    continue;
-                }
-                if let Some(href) = dom.attr(i, "href") {
-                    if !href.is_empty() {
-                        links.push((resolve_url(base_url, href), i));
-                    }
-                }
-            }
-        }
-        links
-    };
+    let links = wv.dom().map(stylesheet_links).unwrap_or_default();
+    PAGE_LINKS.with_borrow_mut(|known| known.extend(links.iter().cloned()));
+    let css_links: Vec<_> = links.iter().map(|(link, href)| (resolve_url(base_url, href), *link)).collect();
 
     for (css_url, link) in &css_links {
         eprintln!("[surf-host] fetching CSS: {}", css_url);

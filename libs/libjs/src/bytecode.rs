@@ -322,7 +322,7 @@ pub enum Op {
     /// own enumerable properties except for `n` excluded keys (also on stack).
     /// Stack before: [..., source_obj, key1, ..., keyN]
     /// Stack after:  [..., rest_object]
-    ObjectRest(u8),
+    ObjectRest(u16),
 
     /// Create a RegExp object from pattern (const index) and flags (const index).
     /// Stack before: [...]

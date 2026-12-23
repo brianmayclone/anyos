@@ -369,3 +369,19 @@ fn objects_behind_a_proxy_without_traps_behave_like_themselves() {
 fn only_closed_objects_are_sealed_or_frozen() {
     check("[Object.isFrozen({}),Object.isSealed({}),Object.isFrozen(Object.freeze({get a(){return 1}})),Object.isFrozen(1)].join()", "false,false,true,true");
 }
+
+#[test]
+fn object_rest_copies_like_object_spread() {
+    let source = "const y=Symbol('y'),t={as:'button',id:null,x:1},log=[];\
+        const p=new Proxy(t,{get(o,k){log.push('get '+k);return o[k]}});\
+        const r=[];{let {...s}=p;r.push(s)}{let {id,...s}=p;r.push(s)}{let v,s;const k='as';({[k]:v,...s}=p);r.push(v,s)}\
+        {let {[y]:v,...s}={[y]:4,b:1};r.push(v,s)}{let v;({['a'+1]:v=5}={});r.push(v)}\
+        {let {...s}={[y]:7};r.push(s[y])}\
+        try{let {...s}=null}catch(e){r.push(e.name)}try{let {...s}={get a(){throw 1}}}catch(e){r.push(e)}\
+        JSON.stringify(r)";
+    assert_eq!(
+        libjs::JsEngine::new().eval(source).to_js_string(),
+        "[{\"as\":\"button\",\"id\":null,\"x\":1},{\"as\":\"button\",\"x\":1},\"button\",{\"id\":null,\"x\":1},\
+         4,{\"b\":1},5,7,\"TypeError\",1]"
+    );
+}

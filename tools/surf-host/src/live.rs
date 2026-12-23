@@ -5,8 +5,9 @@
 //! never cookie, header or parameter values.
 use super::{parse_host_url, script_request, HostCookieJar};
 use libwebview::js::{FirstPartyCookies, ScriptRequest, ScriptResponse, XhrJob};
+use std::collections::HashSet;
 use std::io::Write;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 static LOG: OnceLock<Option<Mutex<std::fs::File>>> = OnceLock::new();
@@ -184,4 +185,61 @@ impl Clock {
             });
         }
     }
+}
+
+/// Style sheets of `link` elements that scripts insert. The page waits for
+/// their events, so they load beside it as in Surf.
+pub(crate) struct Sheets {
+    known: HashSet<(usize, String)>,
+    done: mpsc::Receiver<Sheet>,
+    send: mpsc::Sender<Sheet>,
+}
+
+/// Link node, its `href` text, and its sheets with their place, or None.
+type Sheet = (usize, String, Option<Vec<(Vec<usize>, String)>>);
+
+impl Sheets {
+    /// `known` are the links that were loaded with the page.
+    pub(crate) fn new(known: HashSet<(usize, String)>) -> Self {
+        let (send, done) = mpsc::channel();
+        Self { known, done, send }
+    }
+
+    pub(crate) fn poll(&mut self, wv: &mut libwebview::WebView, base: &str) {
+        for (link, href) in wv.dom().map(super::stylesheet_links).unwrap_or_default() {
+            if !self.known.insert((link, href.clone())) {
+                continue;
+            }
+            let (send, address) = (self.send.clone(), super::resolve_url(base, &href));
+            std::thread::spawn(move || {
+                let _ = send.send((link, href, load_sheet(&address, vec![link])));
+            });
+        }
+        let mut changed = false;
+        while let Ok((link, href, sheets)) = self.done.try_recv() {
+            let loaded = sheets.is_some();
+            for (order, text) in sheets.into_iter().flatten() {
+                let mut sheet = libwebview::css::parse_stylesheet(&text);
+                sheet.source_order = order;
+                wv.add_parsed_stylesheet(sheet);
+                changed = true;
+            }
+            wv.queue_stylesheet_event(link, &href, loaded);
+        }
+        if changed {
+            wv.relayout();
+        }
+    }
+}
+
+fn load_sheet(address: &str, order: Vec<usize>) -> Option<Vec<(Vec<usize>, String)>> {
+    let text = String::from_utf8(super::fetch_resource(address)?).ok()?;
+    let text = super::resolve_css_resource_urls(&text, address);
+    let imports = if order.len() < 5 { libwebview::css::parse_stylesheet(&text).imports } else { Vec::new() };
+    let place = |at| order.iter().copied().chain([at]).collect::<Vec<_>>();
+    let mut sheets = vec![(place(usize::MAX), text)];
+    for (at, import) in imports.iter().enumerate() {
+        sheets.extend(load_sheet(&super::resolve_url(address, import), place(at)).unwrap_or_default());
+    }
+    Some(sheets)
 }

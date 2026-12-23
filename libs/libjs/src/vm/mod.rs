@@ -3714,8 +3714,11 @@ impl Vm {
                     let key = match &val {
                         JsValue::Object(_) | JsValue::Array(_) | JsValue::Function(_) => {
                             let prim = self.to_primitive_for_op(val, "string");
-                            if self.pending_exception.is_some() {
-                                return JsValue::Undefined;
+                            if let Some(error) = self.pending_exception.take() {
+                                if !self.handle_exception(error) {
+                                    return JsValue::Undefined;
+                                }
+                                continue;
                             }
                             JsValue::String(prim.to_js_string().into())
                         }
@@ -4048,18 +4051,9 @@ impl Vm {
                     // Getters must be invoked (ES2023 §7.3.25 CopyDataProperties).
                     let src = self.stack.pop().unwrap_or(JsValue::Undefined);
                     let tgt = self.stack.last().cloned().unwrap_or(JsValue::Undefined);
-                    if let JsValue::Object(tgt_rc) = &tgt {
-                        let mut copied = Ok(());
-                        for key in self.spread_keys(&src) {
-                            if self.pending_exception.is_some() { break; }
-                            let value = self.get_property_invoking_getter(&src, &key);
-                            if let Some(error) = self.pending_exception.take() {
-                                copied = Err(error);
-                                break;
-                            }
-                            tgt_rc.borrow_mut().set(key.into(), value);
-                        }
-                        if let Some(error) = self.pending_exception.take().or(copied.err()) {
+                    if let JsValue::Object(target) = &tgt {
+                        self.copy_data_properties(target, &src, &[]);
+                        if let Some(error) = self.pending_exception.take() {
                             if !self.handle_exception(error) {
                                 return JsValue::Undefined;
                             }
@@ -4319,74 +4313,21 @@ impl Vm {
                 }
 
                 Op::ObjectRest(count) => {
-                    // Pop `count` excluded key strings, then pop source object.
-                    // Push new object with all enumerable own properties except excluded ones.
-                    let count = count as usize;
-                    let mut excluded: Vec<String> = (0..count)
-                        .map(|_| {
-                            self.stack
-                                .pop()
-                                .unwrap_or(JsValue::Undefined)
-                                .to_js_string()
-                        })
-                        .collect();
-                    excluded.reverse();
-                    let src = self.stack.pop().unwrap_or(JsValue::Undefined);
-                    let result = JsValue::new_object();
-                    match &src {
-                        JsValue::Object(src_rc) => {
-                            let keys = src_rc.borrow().keys();
-                            for key in keys {
-                                if !excluded.contains(&key) {
-                                    let val = self.get_property_invoking_getter(&src, &key);
-                                    if let Some(exc) = self.last_exception.take() {
-                                        self.pending_exception = Some(exc);
-                                    }
-                                    if self.pending_exception.is_some() {
-                                        return JsValue::Undefined;
-                                    }
-                                    result.set_property(key.into(), val);
-                                }
-                            }
-                        }
-                        JsValue::String(s) => {
-                            // Spread string characters as indexed properties
-                            for (i, ch) in crate::units::unit_vec(s).into_iter().enumerate() {
-                                let key = format!("{}", i);
-                                if !excluded.contains(&key) {
-                                    let mut cs = String::new();
-                                    cs.push(ch);
-                                    result.set_property(key, JsValue::String(cs.into()));
-                                }
-                            }
-                        }
-                        JsValue::Array(arr) => {
-                            let a = arr.borrow();
-                            let mut keys: Vec<String> =
-                                a.elements.keys().map(|i| format!("{}", i)).collect();
-                            for (key, prop) in a.properties.iter() {
-                                if prop.enumerable && !keys.contains(key) {
-                                    keys.push(key.clone().into());
-                                }
-                            }
-                            drop(a);
-                            for key in keys {
-                                if excluded.contains(&key) {
-                                    continue;
-                                }
-                                let val = self.get_property_invoking_getter(&src, &key);
-                                if let Some(exc) = self.last_exception.take() {
-                                    self.pending_exception = Some(exc);
-                                }
-                                if self.pending_exception.is_some() {
-                                    return JsValue::Undefined;
-                                }
-                                result.set_property(key, val);
-                            }
-                        }
-                        _ => {}
+                    // Stack: [..., source, key 1 ... key n] -> [..., object with the other properties]
+                    let taken = self.stack.split_off(self.stack.len() - count as usize);
+                    let taken: Vec<JsStr> = taken.iter().map(JsValue::to_js_string).map(JsStr::from).collect();
+                    let source = self.stack.pop().unwrap_or(JsValue::Undefined);
+                    let rest = JsValue::new_object();
+                    if let JsValue::Object(rest) = &rest {
+                        self.copy_data_properties(rest, &source, &taken);
                     }
-                    result.push_to(&mut self.stack);
+                    if let Some(error) = self.pending_exception.take() {
+                        if !self.handle_exception(error) {
+                            return JsValue::Undefined;
+                        }
+                        continue;
+                    }
+                    rest.push_to(&mut self.stack);
                 }
 
                 Op::CloneLocal(slot) | Op::ResetLocal(slot) => {
@@ -5283,12 +5224,37 @@ impl Vm {
         true
     }
 
-    /// Own enumerable keys, symbols last, as CopyDataProperties visits them.
-    fn spread_keys(&mut self, source: &JsValue) -> alloc::vec::Vec<JsStr> {
+    /// CopyDataProperties (ECMAScript 7.3.25). An error is left pending.
+    fn copy_data_properties(&mut self, target: &Rc<RefCell<JsObject>>, source: &JsValue, excluded: &[JsStr]) {
         if is_symbol_value(source) {
-            return Vec::new();
+            return;
         }
-        native_object::enumerable_own(self, source, true)
+        // A proxy is asked about one key at a time.
+        let proxy = native_proxy::is_proxy(source);
+        let keys = if proxy {
+            native_proxy::proxy_own_keys(self, source).unwrap_or_default()
+        } else {
+            native_object::enumerable_own(self, source, true)
+        };
+        for key in keys.into_iter().filter(|key| !excluded.contains(key)) {
+            if self.pending_exception.is_some() {
+                return;
+            }
+            if proxy {
+                let descriptor = native_proxy::proxy_descriptor(self, source, &key);
+                if self.pending_exception.is_some() {
+                    return;
+                }
+                if !descriptor.get_property("enumerable").to_boolean() {
+                    continue;
+                }
+            }
+            let value = self.get_property_invoking_getter(source, &key);
+            if self.pending_exception.is_some() {
+                return;
+            }
+            target.borrow_mut().set(key.into(), value);
+        }
     }
 
     /// Implements the `?O.[[OwnPropertyKeys]]()` operation, dispatching to

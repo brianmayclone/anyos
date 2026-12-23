@@ -47,6 +47,22 @@ enum NameLookup {
     Global,
 }
 
+/// A key an object pattern has read, which its rest element leaves out.
+enum TakenKey {
+    Name(String),
+    /// The local that holds the value of a computed key.
+    Slot(u16),
+}
+
+impl TakenKey {
+    fn slot(&self) -> Option<u16> {
+        match self {
+            Self::Name(_) => None,
+            Self::Slot(slot) => Some(*slot),
+        }
+    }
+}
+
 /// Descriptor for a variable captured from an enclosing function scope.
 struct UpvalueDesc {
     name: String,
@@ -1887,68 +1903,141 @@ impl Compiler {
         self.emit(Op::Pop); // pop the iterator
     }
 
-    fn compile_pattern_property_read(&mut self, prop: &ObjPatProp) {
+    /// Stack: [source] -> [value]. A computed key goes to `slot` as well when
+    /// a rest element has to leave it out later.
+    fn compile_pattern_property_read(&mut self, prop: &ObjPatProp, slot: Option<u16>) {
         if let Some(key_expr) = &prop.computed {
-            self.compile_expr(key_expr);
+            self.compile_computed_property_read(key_expr, slot);
+        } else {
+            self.compile_public_property_read(&prop.key);
+        }
+    }
+
+    fn compile_computed_property_read(&mut self, key: &Expr, slot: Option<u16>) {
+        self.compile_expr(key);
+        if let Some(slot) = slot {
+            self.emit(Op::ToPropertyKey);
+            self.emit(Op::StoreLocal(slot));
+        }
+        self.emit(Op::GetProp);
+    }
+
+    fn compile_public_property_read(&mut self, name: &str) {
+        let key = self.add_const(Constant::String(name.into()));
+        // The named opcode reserves #names for class-private access.
+        // Destructuring always reads a public key.
+        if name.starts_with('#') {
+            self.emit(Op::LoadConst(key));
             self.emit(Op::GetProp);
         } else {
-            let key = self.add_const(Constant::String(prop.key.clone().into()));
-            // The named opcode reserves #names for class-private access.
-            // Destructuring always reads a public key.
-            if prop.key.starts_with('#') {
-                self.emit(Op::LoadConst(key));
-                self.emit(Op::GetProp);
-            } else {
-                self.emit(Op::GetPropNamed(key));
+            self.emit(Op::GetPropNamed(key));
+        }
+    }
+
+    /// Stack: [source] -> [source, object with everything but `taken`].
+    fn compile_object_rest(&mut self, taken: &[TakenKey]) {
+        self.emit(Op::Dup);
+        for key in taken {
+            match key {
+                TakenKey::Name(name) => {
+                    let key = self.add_const(Constant::String(name.as_str().into()));
+                    self.emit(Op::LoadConst(key));
+                }
+                TakenKey::Slot(slot) => {
+                    self.emit(Op::LoadLocal(*slot));
+                }
             }
+        }
+        self.emit(Op::ObjectRest(taken.len() as u16));
+    }
+
+    /// The keys an object pattern reads, if a rest element follows them.
+    fn pattern_taken_keys(&mut self, props: &[ObjPatProp]) -> Vec<TakenKey> {
+        if !props.iter().any(|prop| matches!(prop.value, Pattern::Rest(_))) {
+            return Vec::new();
+        }
+        props
+            .iter()
+            .filter(|prop| !matches!(prop.value, Pattern::Rest(_)))
+            .map(|prop| match prop.computed {
+                Some(_) => TakenKey::Slot(self.scope_mut().add_local(String::from("__dstr_key__"))),
+                None => TakenKey::Name(prop.key.clone()),
+            })
+            .collect()
+    }
+
+    /// Assign to the targets of an object pattern: `({a, [b]: c = 1, ...d} = source)`.
+    /// The source stays on the stack.
+    fn compile_object_assign_pattern(&mut self, props: &[ObjProp]) {
+        self.emit(Op::Dup);
+        self.emit(Op::RequireObjectCoercible);
+        self.emit(Op::Pop);
+        let is_rest = |prop: &ObjProp| matches!(&prop.key, PropKey::Ident(k) | PropKey::String(k) if k == "...");
+        let rest = props.iter().find(|prop| is_rest(prop));
+        let mut taken = Vec::new();
+        for prop in props.iter().filter(|prop| !is_rest(prop)) {
+            self.emit(Op::Dup);
+            match &prop.key {
+                PropKey::Computed(key) => {
+                    let slot = rest.map(|_| self.scope_mut().add_local(String::from("__dstr_key__")));
+                    self.compile_computed_property_read(key, slot);
+                    taken.extend(slot.map(TakenKey::Slot));
+                }
+                PropKey::Ident(name) | PropKey::String(name) => {
+                    self.compile_public_property_read(name);
+                    taken.push(TakenKey::Name(name.clone()));
+                }
+                PropKey::Number(number) => {
+                    let name = crate::JsValue::Number(*number).to_js_string();
+                    self.compile_public_property_read(&name);
+                    taken.push(TakenKey::Name(name));
+                }
+            }
+            let Expr::Assign { op: AssignOp::Assign, left, right: default } = &prop.value else {
+                self.compile_assign_target(&prop.value);
+                continue;
+            };
+            self.emit(Op::Dup);
+            self.emit(Op::LoadUndefined);
+            self.emit(Op::StrictEq);
+            let skip = self.emit(Op::JumpIfFalse(0));
+            self.emit(Op::Pop);
+            if let Some(name) = Self::assign_target_inferred_name(left) {
+                self.compile_expr_with_name(default, &name);
+            } else {
+                self.compile_expr(default);
+            }
+            self.patch_jump(skip);
+            self.compile_assign_target(left);
+        }
+        if let Some(rest) = rest {
+            self.compile_object_rest(&taken);
+            self.compile_assign_target(&rest.value);
         }
     }
 
     fn compile_object_destructure(&mut self, props: &[ObjPatProp]) {
-        // ES2023 §13.3.3.5: RequireObjectCoercible — throw TypeError for null/undefined
+        // RequireObjectCoercible: null and undefined have no properties.
         self.emit(Op::Dup);
         self.emit(Op::RequireObjectCoercible);
         self.emit(Op::Pop);
-        // Collect the non-rest keys (for building the exclusion list for the rest element).
-        let mut excluded_keys: Vec<String> = Vec::new();
-        let mut has_rest = false;
-        for prop in props {
-            if matches!(&prop.value, Pattern::Rest(_)) {
-                has_rest = true;
-            } else if prop.computed.is_none() {
-                excluded_keys.push(prop.key.clone());
-            }
-        }
-
-        // Emit normal property extractions first.
-        for prop in props {
-            if matches!(&prop.value, Pattern::Rest(_)) {
-                continue;
-            }
+        let taken = self.pattern_taken_keys(props);
+        let read = props.iter().filter(|prop| !matches!(prop.value, Pattern::Rest(_)));
+        for (index, prop) in read.enumerate() {
+            let slot = taken.get(index).and_then(TakenKey::slot);
             self.emit(Op::Dup);
-            self.compile_pattern_property_read(prop);
+            self.compile_pattern_property_read(prop, slot);
             self.compile_pattern_binding(&prop.value);
         }
-
-        // Emit rest object creation if present.
-        if has_rest {
-            for prop in props {
-                if let Pattern::Rest(inner) = &prop.value {
-                    // Stack: [..., src_obj] — Dup it, push excluded keys, emit ObjectRest.
-                    self.emit(Op::Dup);
-                    for key in &excluded_keys {
-                        let ki = self.add_const(Constant::String(key.clone().into()));
-                        self.emit(Op::LoadConst(ki));
-                    }
-                    let n = excluded_keys.len() as u8;
-                    self.emit(Op::ObjectRest(n));
-                    self.compile_pattern_binding(inner);
-                    break;
-                }
-            }
+        let rest = props.iter().find_map(|prop| match &prop.value {
+            Pattern::Rest(inner) => Some(inner),
+            _ => None,
+        });
+        if let Some(inner) = rest {
+            self.compile_object_rest(&taken);
+            self.compile_pattern_binding(inner);
         }
-
-        self.emit(Op::Pop); // pop the source object
+        self.emit(Op::Pop);
     }
 
     fn compile_pattern_binding(&mut self, pat: &Pattern) {
@@ -2085,41 +2174,26 @@ impl Compiler {
     }
 
     fn compile_object_destructure_into_existing(&mut self, props: &[ObjPatProp]) {
-        let mut excluded_keys: Vec<String> = Vec::new();
-        let mut has_rest = false;
-        for prop in props {
-            if matches!(&prop.value, Pattern::Rest(_)) {
-                has_rest = true;
-            } else if prop.computed.is_none() {
-                excluded_keys.push(prop.key.clone());
-            }
-        }
-
-        for prop in props {
-            if matches!(&prop.value, Pattern::Rest(_)) {
-                continue;
-            }
+        // RequireObjectCoercible: null and undefined have no properties.
+        self.emit(Op::Dup);
+        self.emit(Op::RequireObjectCoercible);
+        self.emit(Op::Pop);
+        let taken = self.pattern_taken_keys(props);
+        let read = props.iter().filter(|prop| !matches!(prop.value, Pattern::Rest(_)));
+        for (index, prop) in read.enumerate() {
+            let slot = taken.get(index).and_then(TakenKey::slot);
             self.emit(Op::Dup);
-            self.compile_pattern_property_read(prop);
+            self.compile_pattern_property_read(prop, slot);
             self.compile_pattern_binding_existing(&prop.value);
         }
-
-        if has_rest {
-            for prop in props {
-                if let Pattern::Rest(inner) = &prop.value {
-                    self.emit(Op::Dup);
-                    for key in &excluded_keys {
-                        let ki = self.add_const(Constant::String(key.clone().into()));
-                        self.emit(Op::LoadConst(ki));
-                    }
-                    let n = excluded_keys.len() as u8;
-                    self.emit(Op::ObjectRest(n));
-                    self.compile_pattern_binding_existing(&inner);
-                    break;
-                }
-            }
+        let rest = props.iter().find_map(|prop| match &prop.value {
+            Pattern::Rest(inner) => Some(inner),
+            _ => None,
+        });
+        if let Some(inner) = rest {
+            self.compile_object_rest(&taken);
+            self.compile_pattern_binding_existing(inner);
         }
-
         self.emit(Op::Pop);
     }
 
@@ -4714,84 +4788,9 @@ impl Compiler {
                                     // Stack: [..., rhs_value] — original RHS is the result
             }
             Expr::Object(props) if *op == AssignOp::Assign => {
-                // Object destructuring assignment: {a, b, ...rest} = expr
-                // ES2023 §13.15.5.3: RequireObjectCoercible — throw TypeError for null/undefined
                 self.compile_expr(right);
                 self.emit(Op::Dup); // keep RHS value as result
-                                    // Emit RequireObjectCoercible check
-                self.emit(Op::Dup);
-                self.emit(Op::RequireObjectCoercible);
-                self.emit(Op::Pop);
-
-                // Collect excluded keys for rest element
-                let mut excluded_keys: Vec<String> = Vec::new();
-                let mut has_rest = false;
-                let mut rest_target: Option<&Expr> = None;
-                for prop in props {
-                    let key_name = match &prop.key {
-                        PropKey::Ident(k) | PropKey::String(k) => k.clone(),
-                        PropKey::Number(n) => format!("{}", n),
-                        PropKey::Computed(_) => continue,
-                    };
-                    if key_name == "..." {
-                        has_rest = true;
-                        rest_target = Some(&prop.value);
-                    } else {
-                        excluded_keys.push(key_name);
-                    }
-                }
-
-                // Emit normal property extractions
-                for prop in props {
-                    let key_name = match &prop.key {
-                        PropKey::Ident(k) | PropKey::String(k) => k.clone(),
-                        PropKey::Number(n) => format!("{}", n),
-                        PropKey::Computed(_) => continue,
-                    };
-                    if key_name == "..." {
-                        continue;
-                    }
-                    self.emit(Op::Dup);
-                    let ci = self.add_const(Constant::String(key_name.into()));
-                    self.emit(Op::GetPropNamed(ci));
-                    // Check if value has a default (prop.value is Assign expr)
-                    if let Expr::Assign {
-                        op: AssignOp::Assign,
-                        left,
-                        right: default,
-                    } = &prop.value
-                    {
-                        self.emit(Op::Dup);
-                        self.emit(Op::LoadUndefined);
-                        self.emit(Op::StrictEq);
-                        let skip = self.emit(Op::JumpIfFalse(0));
-                        self.emit(Op::Pop);
-                        if let Some(name) = Self::assign_target_inferred_name(left) {
-                            self.compile_expr_with_name(default, &name);
-                        } else {
-                            self.compile_expr(default);
-                        }
-                        self.patch_jump(skip);
-                        self.compile_assign_target(left);
-                    } else {
-                        self.compile_assign_target(&prop.value);
-                    }
-                }
-
-                // Emit rest element if present
-                if has_rest {
-                    if let Some(target) = rest_target {
-                        self.emit(Op::Dup);
-                        for key in &excluded_keys {
-                            let ki = self.add_const(Constant::String(key.clone().into()));
-                            self.emit(Op::LoadConst(ki));
-                        }
-                        let n = excluded_keys.len() as u8;
-                        self.emit(Op::ObjectRest(n));
-                        self.compile_assign_target(target);
-                    }
-                }
-
+                self.compile_object_assign_pattern(props);
                 self.emit(Op::Pop); // pop dup'd object, leave RHS as result
             }
             _ => {
@@ -4928,71 +4927,7 @@ impl Compiler {
                 self.emit(Op::Pop); // pop iterator
             }
             Expr::Object(props) => {
-                // Nested object destructuring
-                // Collect excluded keys for rest
-                let mut excluded_keys: Vec<String> = Vec::new();
-                let mut has_rest = false;
-                let mut rest_idx = 0;
-                for (i, prop) in props.iter().enumerate() {
-                    let key_name = match &prop.key {
-                        PropKey::Ident(k) | PropKey::String(k) => k.clone(),
-                        PropKey::Number(n) => format!("{}", n),
-                        PropKey::Computed(_) => continue,
-                    };
-                    if key_name == "..." {
-                        has_rest = true;
-                        rest_idx = i;
-                    } else {
-                        excluded_keys.push(key_name);
-                    }
-                }
-
-                for prop in props {
-                    let key_name = match &prop.key {
-                        PropKey::Ident(k) | PropKey::String(k) => k.clone(),
-                        PropKey::Number(n) => format!("{}", n),
-                        PropKey::Computed(_) => continue,
-                    };
-                    if key_name == "..." {
-                        continue;
-                    }
-                    self.emit(Op::Dup);
-                    let ci = self.add_const(Constant::String(key_name.into()));
-                    self.emit(Op::GetPropNamed(ci));
-                    if let Expr::Assign {
-                        op: AssignOp::Assign,
-                        left,
-                        right: default,
-                    } = &prop.value
-                    {
-                        self.emit(Op::Dup);
-                        self.emit(Op::LoadUndefined);
-                        self.emit(Op::StrictEq);
-                        let skip = self.emit(Op::JumpIfFalse(0));
-                        self.emit(Op::Pop);
-                        if let Some(name) = Self::assign_target_inferred_name(left) {
-                            self.compile_expr_with_name(default, &name);
-                        } else {
-                            self.compile_expr(default);
-                        }
-                        self.patch_jump(skip);
-                        self.compile_assign_target(left);
-                    } else {
-                        self.compile_assign_target(&prop.value);
-                    }
-                }
-                if has_rest {
-                    if let Some(prop) = props.get(rest_idx) {
-                        self.emit(Op::Dup);
-                        for key in &excluded_keys {
-                            let ki = self.add_const(Constant::String(key.clone().into()));
-                            self.emit(Op::LoadConst(ki));
-                        }
-                        let n = excluded_keys.len() as u8;
-                        self.emit(Op::ObjectRest(n));
-                        self.compile_assign_target(&prop.value);
-                    }
-                }
+                self.compile_object_assign_pattern(props);
                 self.emit(Op::Pop);
             }
             _ => {
