@@ -72,6 +72,9 @@ int main(void) {
     check(owned("system", 0, 0), "root keeps its file");
     check(!chown("link", 1003, 1003) && owned("other", 1003, 1003) && owned("link", 1000, 1000), "chown follows a link");
     check(!chown("dir/other", 1003, -1) && owned("real/other", 1003, 1002), "root gives a file away");
+    // Linux keeps all 32 bits, a file system with 16-bit owners shows nobody.
+    check(!chown("real/other", 1001330000, 1001330000)
+          && (owned("real/other", 1001330000, 1001330000) || owned("real/other", 65534, 65534)), "a number above 16 bits");
     puts(failed ? "linux_chown: FAIL" : "linux_chown: PASS");
     return failed;
 }

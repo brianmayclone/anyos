@@ -1766,13 +1766,20 @@ pub(super) fn linux_fchownat(dirfd: i32, path_ptr: u64, uid: u32, gid: u32, flag
 /// Only CAP_CHOWN gives files away. An owner can choose one of their groups.
 /// `None`: the file already has these IDs.
 fn new_owner(st: &crate::fs::vfs::StatResult, uid: u32, gid: u32) -> Result<Option<(u16, u16)>, i32> {
-    use crate::task::{linux_identity::CAP_CHOWN, scheduler};
+    use crate::task::{linux_identity::{CAP_CHOWN, OVERFLOW}, scheduler};
     let (caller, group) = (scheduler::current_thread_uid(), scheduler::current_thread_gid());
+    // Owners are stored with 16 bits. As on such file systems under Linux, a
+    // number above that becomes "nobody", so archives with one can be unpacked.
+    let remapped = scheduler::current_linux_identity().scope.is_some();
     // A user namespace shows the caller under other numbers.
     let wanted = |id: u32, old: u16, shown: u32, own: u16| match id {
         u32::MAX => Ok(old),
         id if id == shown => Ok(own),
-        id => u16::try_from(id).map_err(|_| EINVAL),
+        id => match u16::try_from(id) {
+            Ok(id) => Ok(id),
+            Err(_) if remapped => Err(EINVAL),
+            Err(_) => Ok(OVERFLOW),
+        },
     };
     let owner = visible_owner(st.uid) as u16;
     let new = (
