@@ -91,7 +91,7 @@ struct Handle {
 };
 struct Buffer { std::vector<u32> handles; std::vector<u64> nodes; u64 ordered = 0; };
 struct Call { Thread *thread; u32 process; };
-struct Link { int fd = -1; pid_t pid = 0; bool dead = false; std::mutex sending; };
+struct Link { int fd = -1; pid_t pid = 0; bool isolated = false; bool dead = false; std::mutex sending; };
 
 std::mutex lock;
 std::condition_variable idle;
@@ -248,8 +248,38 @@ void send_all(std::vector<Message> &out) {
   }
 }
 
+// Another process may only name what it was given: objects are addresses here.
+Node *given(u64 object, u32 process) {
+  auto n = nodes.find(object);
+  return n != nodes.end() && n->second.held.count(process) ? &n->second : nullptr;
+}
+
+// Nothing in a message is trusted, its sender may be isolated.
+bool sound(const Message &m) {
+  const char *data = m.payload.data();
+  u64 end = 0, files = 0;
+  for (u32 i = 0; i < m.head.objects; i++) {
+    u64 at;
+    u32 owner;
+    memcpy(&at, data + m.head.size + i * 8, 8);
+    memcpy(&owner, data + m.head.size + m.head.objects * 8 + i * 4, 4);
+    if (at < end || at % 4 || at > m.head.size || m.head.size - at < sizeof(flat_binder_object)) return false;
+    end = at + sizeof(flat_binder_object);
+    flat_binder_object o;
+    memcpy(&o, data + at, sizeof o);
+    switch (o.hdr.type) {
+      case BINDER_TYPE_FD: files++; break;
+      case BINDER_TYPE_BINDER: if (o.binder && owner == self && !given(o.binder, m.head.from)) return false; break;
+      case BINDER_TYPE_WEAK_BINDER: case BINDER_TYPE_WEAK_HANDLE: break;
+      default: return false;
+    }
+  }
+  return files == m.files.size();
+}
+
 // A parcel arrives: give its objects the names they have here.
 bool unpack(Message &m, Work &w, Buffer &b, u32 command) {
+  if (!sound(m)) { WARN("process %u sent a broken parcel", m.head.from); return false; }
   const u32 size = m.head.size, objects = m.head.objects;
   const size_t aligned = (size + 7) & ~7u;
   char *memory = (char *)malloc(aligned + objects * 8 + 8);
@@ -260,16 +290,16 @@ bool unpack(Message &m, Work &w, Buffer &b, u32 command) {
   memcpy(owners.data(), m.payload.data() + size + objects * 8, objects * 4);
   size_t used = 0;
   for (u32 i = 0; i < objects; i++) {
-    if (offsets[i] > size || size - offsets[i] < sizeof(flat_binder_object)) { free(memory); return false; }
     flat_binder_object o;
     memcpy(&o, memory + offsets[i], sizeof o);
     if (o.hdr.type == BINDER_TYPE_FD) {
-      if (used >= m.files.size()) { free(memory); return false; }
       o.binder = 0;
       o.handle = m.files[used++];
-    } else if (o.hdr.type == BINDER_TYPE_BINDER && o.binder) {
+    } else if (o.hdr.type != BINDER_TYPE_BINDER || !o.binder) {
+      o.binder = o.cookie = 0;
+    } else {
       if (owners[i] == self) {
-        nodes[o.binder].cookie = o.cookie;
+        o.cookie = nodes[o.binder].cookie;
         nodes[o.binder].held[self]++;
         b.nodes.push_back(o.binder);
       } else {
@@ -328,6 +358,12 @@ void lost(u32 process) {  // with the lock
   for (u64 object : held) unhold(object, process, 1L << 40);
 }
 
+// Only the process that was called can answer.
+bool expected(const Message &m) {
+  auto c = calls.find(m.head.call);
+  return c != calls.end() && c->second.process == m.head.from;
+}
+
 void arrive(Message &m) {
   Message answer;
   answer.head.kind = LOST;
@@ -339,8 +375,11 @@ void arrive(Message &m) {
     switch (m.head.kind) {
       case CALL: {
         const bool wants = !(m.head.flags & TF_ONE_WAY);
-        if (!m.head.object) { m.head.object = root_object; m.head.cookie = root_cookie; }
+        const bool root = !m.head.object;
+        if (root) m.head.object = root_object;
         auto n = nodes.find(m.head.object);
+        if (n != nodes.end() && !root && !given(m.head.object, m.head.from)) n = nodes.end();
+        if (n != nodes.end()) m.head.cookie = n->second.cookie;
         Work w;
         Buffer b;
         if (n == nodes.end() || !unpack(m, w, b, BR_TRANSACTION)) { refused = wants; break; }
@@ -375,6 +414,7 @@ void arrive(Message &m) {
       case REPLY: {
         Work w;
         Buffer b;
+        if (!expected(m)) break;
         if (!unpack(m, w, b, BR_REPLY)) { finish(m.head.call, word(BR_FAILED_REPLY)); break; }
         binder_transaction_data t;
         memcpy(&t, w.bytes.data() + 4, sizeof t);
@@ -382,22 +422,31 @@ void arrive(Message &m) {
         finish(m.head.call, std::move(w));
         break;
       }
-      case LOST: finish(m.head.call, word(BR_DEAD_REPLY)); break;
-      case KEEP: if (auto n = nodes.find(m.head.object); n != nodes.end()) n->second.held[m.head.code]++; break;
-      case RELEASE: unhold(m.head.object, m.head.from, m.head.call); break;
-      case GONE: lost(m.head.code); break;
+      case LOST: if (expected(m)) finish(m.head.call, word(BR_DEAD_REPLY)); break;
+      case KEEP: if (Node *n = given(m.head.object, m.head.from)) n->held[m.head.code]++; break;
+      case RELEASE: if (long(m.head.call) > 0) unhold(m.head.object, m.head.from, m.head.call); break;
+      case GONE: if (m.head.from == FIRST) lost(m.head.code); break;
     }
   }
   m.close_files();
   if (refused) { std::vector<Message> out; out.push_back(std::move(answer)); send_all(out); }
 }
 
+// As in Android: isolated processes have the numbers from 99000.
+int isolated_user(u32 process) { return 99000 + process % 1000; }
+
 void serve(u32 process, Link *l) {
   pthread_setname_np(pthread_self(), "axe-binder");
   for (;;) {
     Message m;
     if (!fetch(l->fd, m)) { m.close_files(); break; }
-    if (self == FIRST) m.head.from = process;
+    if (self == FIRST) {
+      // Who sent it is not up to the sender.
+      m.head.from = process;
+      m.head.pid = l->pid;
+      if (l->isolated) m.head.uid = isolated_user(process);
+      if (m.head.kind == GONE) { m.close_files(); continue; }
+    }
     if (m.head.to == self) { arrive(m); continue; }
     Link *next = nullptr;
     if (self == FIRST) { Lock g(lock); next = link_to(m.head.to); }
@@ -689,8 +738,9 @@ int open_binder(const char *path) {
   return fd;
 }
 
-void attach(u32 process, int fd, pid_t pid) {
+void attach(u32 process, int fd, pid_t pid, bool isolated = false) {
   auto *l = new Link;
+  l->isolated = isolated;
   l->fd = fd;
   l->pid = pid;
   { Lock g(lock); links[process] = l; }
@@ -763,8 +813,9 @@ int axe_binder_parent() {
   attach(FIRST, f, 0);
   return 1;
 }
-// Start this program again as another process of the app.
-int axe_binder_spawn(const char *name) {
+// Start this program again as another process of the app. Returns its number.
+const char *axe_isolate(int keep);
+int axe_binder_spawn(const char *name, bool isolated) {
   enum { THERE = 200 };
   int pair[2];
   if (self != FIRST || command.empty() || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair)) return -1;
@@ -787,14 +838,20 @@ int axe_binder_spawn(const char *name) {
     sigset_t none;
     sigemptyset(&none);
     sigprocmask(SIG_SETMASK, &none, nullptr);
-    if (dup2(pair[1], THERE) == THERE) execve(args[0], args.data(), env.data());
+    if (dup2(pair[1], THERE) != THERE) syscall(__NR_exit_group, 127);
+    if (const char *problem = isolated ? axe_isolate(THERE) : nullptr) {
+      // Rather no process than one with the rights of the app.
+      dprintf(2, "AXE_ISOLATION_FAILED %s: %s\n", problem, strerror(errno));
+      if (!getenv("AXE_WEAK_ISOLATION")) syscall(__NR_exit_group, 126);
+    }
+    execve(args[0], args.data(), env.data());
     syscall(__NR_exit_group, 127);
   }
   const int e = pid < 0 ? errno : 0;
   close(pair[1]);
   if (e) { WARN("%s does not start: %s", name, strerror(e)); close(pair[0]); return -1; }
-  attach(number, pair[0], pid);
-  return pid;
+  attach(number, pair[0], pid, isolated);
+  return number;
 }
 
 // An app restarts itself by asking for its first activity and ending. It

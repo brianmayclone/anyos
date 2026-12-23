@@ -719,7 +719,7 @@ void axe_images(JNIEnv *e);  // images.cpp
 // binder.cpp
 void axe_binder_root(uint64_t object, uint64_t cookie);
 int axe_binder_parent();
-int axe_binder_spawn(const char *name);
+int axe_binder_spawn(const char *name, bool isolated);
 void axe_restart(bool wanted, int width, int height);
 namespace {
 template <class F> F find(const char *library, const char *name) {
@@ -771,11 +771,11 @@ void host_network(JNIEnv *, jclass, jint server) {
   for (unsigned net : {0u, 100u}) if (set) set(net, servers, server ? 1 : 0, "", nullptr);
 }
 void host_restart(JNIEnv *, jclass, jboolean wanted, jint w, jint h) { axe_restart(wanted, w, h); }
-jint host_spawn(JNIEnv *e, jclass, jstring name) {
+jint host_spawn(JNIEnv *e, jclass, jstring name, jboolean isolated) {
   const char *n = e->GetStringUTFChars(name, nullptr);
-  const int pid = axe_binder_spawn(n);
+  const int number = axe_binder_spawn(n, isolated);
   e->ReleaseStringUTFChars(name, n);
-  return pid;
+  return number;
 }
 }  // namespace
 // The reader calls this for each frame of a window surface.
@@ -814,7 +814,7 @@ extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, voi
       {"setRoot", "(J)V", (void *)host_root},
       {"offer", "(Landroid/os/IBinder;)V", (void *)host_offer},
       {"parent", "()Landroid/os/IBinder;", (void *)host_parent},
-      {"spawn", "(Ljava/lang/String;)I", (void *)host_spawn},
+      {"spawn", "(Ljava/lang/String;Z)I", (void *)host_spawn},
       {"network", "(I)V", (void *)host_network},
       {"restart", "(ZII)V", (void *)host_restart}});
   return e->ExceptionCheck() ? -1 : JNI_VERSION_1_6;

@@ -225,6 +225,16 @@ final class Packages {
         return query(pkg.receivers, c -> c.info, (r, c) -> r.activityInfo = c, i, type);
     }
     static List<ResolveInfo> services(Intent i, String type) {
+        ComponentName n = i.getComponent();
+        if (n != null && WEBVIEW.equals(n.getPackageName())) {
+            ArrayList<ResolveInfo> out = new ArrayList<>();
+            for (ServiceInfo s : engineServices()) if (s.name.equals(n.getClassName())) {
+                ResolveInfo r = new ResolveInfo();
+                r.serviceInfo = s;
+                out.add(r);
+            }
+            return out;
+        }
         return query(pkg.services, c -> c.info, (r, c) -> r.serviceInfo = c, i, type);
     }
     static List<ResolveInfo> providers(Intent i, String type) {
@@ -285,13 +295,49 @@ final class Packages {
             a.processName = a.packageName;
             for (PackageParser.Service s : p.services) { s.info.applicationInfo = a; s.info.metaData = s.metaData; }
             webview = PackageParser.generatePackageInfo(p, new int[0], PackageManager.GET_META_DATA
-                    | PackageManager.GET_SERVICES, 0, 0, new java.util.HashSet<>(),
+                    | PackageManager.GET_SERVICES | PackageManager.MATCH_DIRECT_BOOT_AWARE
+                    | PackageManager.MATCH_DIRECT_BOOT_UNAWARE, 0, 0, new java.util.HashSet<>(),
                     android.content.pm.pkg.FrameworkPackageUserState.DEFAULT);
             webview.applicationInfo = a;
         } catch (PackageParser.PackageParserException e) {
             android.util.Log.w("AXE", "webview", e);
         }
         return webview;
+    }
+
+    private static List<ServiceInfo> engine;
+
+    /** Services of the browser engine that run on behalf of the app, under its name. */
+    static synchronized List<ServiceInfo> engineServices() {
+        if (engine != null) return engine;
+        engine = new ArrayList<>();
+        PackageInfo p = webview();
+        if (p == null || p.services == null) return engine;
+        ApplicationInfo a = new ApplicationInfo(p.applicationInfo);
+        a.packageName = app.packageName;
+        a.uid = app.uid;
+        for (ServiceInfo from : p.services) {
+            if ((from.flags & ServiceInfo.FLAG_EXTERNAL_SERVICE) == 0) continue;
+            ServiceInfo s = new ServiceInfo(from);
+            s.applicationInfo = a;
+            s.packageName = app.packageName;
+            engine.add(s);
+        }
+        return engine;
+    }
+
+    static List<ServiceInfo> allServices() {
+        ArrayList<ServiceInfo> out = new ArrayList<>();
+        for (PackageParser.Service s : pkg.services) out.add(s.info);
+        if (webview != null) out.addAll(engineServices());
+        return out;
+    }
+
+    /** What runs in this process: the app, or the browser engine for it. */
+    static ApplicationInfo code() {
+        if (Processes.first() || !Processes.name().startsWith(WEBVIEW + ":")) return app;
+        List<ServiceInfo> all = engineServices();
+        return all.isEmpty() ? app : all.get(0).applicationInfo;
     }
 
     static final class Manager {
@@ -385,6 +431,10 @@ final class Packages {
             return null;
         }
         ServiceInfo getServiceInfo(ComponentName n, long flags, int user) {
+            if (WEBVIEW.equals(n.getPackageName())) {
+                List<ResolveInfo> found = services(new Intent().setComponent(n), null);
+                return found.isEmpty() ? null : found.get(0).serviceInfo;
+            }
             if (mine(n.getPackageName())) for (PackageParser.Service s : pkg.services)
                 if (s.info.name.equals(n.getClassName())) return s.info;
             return null;

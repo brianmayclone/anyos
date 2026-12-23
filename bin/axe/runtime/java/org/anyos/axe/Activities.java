@@ -72,7 +72,7 @@ final class Activities {
             if (Packages.enabled(p.info) && p.info.processName.equals(Processes.name())) providers.add(p.info);
         providers.sort((a, b) -> Integer.compare(b.initOrder, a.initOrder));
         long now = SystemClock.elapsedRealtime();
-        thread.bindApplication(Processes.name(), Packages.app, null, null,
+        thread.bindApplication(Processes.name(), Packages.code(), null, null,
                 ProviderInfoList.fromList(providers), null, null, null, null, null, 0, false, false,
                 false, false, Display.configuration(), CompatibilityInfo.DEFAULT_COMPATIBILITY_INFO,
                 new HashMap<String, IBinder>(), new Bundle(), Build.SERIAL, null, null, Compat.disabled(Packages.app.targetSdkVersion), null,

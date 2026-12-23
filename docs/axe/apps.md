@@ -28,10 +28,8 @@ app was not tried there. 31 apps were.
 
 ## Known limits
 
-- Apps can use several processes. Processes that an app declares as isolated
-  run with the same rights as the app itself. Of the packages here, Firefox and
-  DuckDuckGo declare some. The processes in which Firefox loaded pages are not
-  among them, so they have the rights of the app on a phone as well.
+- Firefox loads pages in processes that its package does not declare as isolated.
+  They have the rights of the app, on a phone as well.
 - Firefox needs about 3 GB of memory for one page.
 - Google Play services are unavailable. Encrypted packages and separate data
   files (OBB) are not supported.

@@ -229,8 +229,9 @@ int main(int argc, char** argv) {
   prctl(PR_SET_PDEATHSIG, SIGKILL);
   if (uid) {
     put("/proc/self/setgroups", "deny");
-    put("/proc/self/gid_map", "%u %u 1\n", gid, gid);
-    put("/proc/self/uid_map", "%u %u 1\n", uid, uid);
+    // The number of an account may mean something else in Android, 1000 is the system.
+    put("/proc/self/gid_map", "%u %u 1\n", APP, gid);
+    put("/proc/self/uid_map", "%u %u 1\n", APP, uid);
   }
   if (mount(NULL, "/", NULL, MS_SLAVE | MS_REC | MS_SILENT, NULL)) die("private mounts");
 

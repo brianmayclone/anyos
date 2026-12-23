@@ -260,6 +260,8 @@ final class Misc {
     }
 
     static final class WebViews {
+        /** Pages run in an isolated process. */
+        boolean isMultiProcessEnabled() { return true; }
         android.webkit.WebViewProviderResponse waitForAndGetProvider() {
             android.content.pm.PackageInfo p = Packages.webview();
             return new android.webkit.WebViewProviderResponse(p, p == null

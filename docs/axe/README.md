@@ -28,7 +28,7 @@ a Google account or an Android virtual machine.
 | Sound | Apps and games play sound through the anyOS mixer. Recording is not available. |
 | Video | Apps show video that Android's software decoders play. |
 | Network | Apps use the network connection of anyOS and are told when it changes. |
-| Several processes | Apps can start services in processes of their own, as Firefox does. Isolated processes have no separate rights yet. |
+| Several processes | Apps can start services in processes of their own, as Firefox does. Processes that an app declares as isolated, and the web pages that apps embed (WebView), see neither the app's data nor its other processes and have no network. |
 | Restart | An app that restarts itself continues in the same window. |
 | [Modern apps and games](apps.md) | Which current releases start, and what was tried with them. |
 | Other Android apps | The Store can list and install verified packages. Opening an app requires a supported launch profile. Google Play services are unavailable. |

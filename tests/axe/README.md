@@ -516,3 +516,11 @@ measures both directions of a call.
 `bridge/program.cpp` is an ARM64 program. `axe-arm64 PROGRAM PROGRAM PROGRAM`, with
 `libaxe.so` preloaded, starts it, and it starts itself through `execve`, `execv`, `execvp`,
 `posix_spawn` and `posix_spawnp`. It ends with `all ok`.
+
+## Isolated processes
+
+`isolate.cpp` builds the view of an app, starts an isolated process in it and tries to
+get out: files, other processes, signals, memory, descriptors, mounts and network. Build it
+with `g++ -std=c++20 -O2 -static tests/axe/isolate.cpp` and start it as a normal user, in
+anyOS with `lxe run`. It ends with `all ok`. Systems that forbid user namespaces, such as
+Ubuntu by default, cannot run it.

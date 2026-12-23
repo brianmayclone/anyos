@@ -20,10 +20,12 @@ import java.util.Map;
  */
 final class Processes {
     static final int ATTACH = 1, START = 2, STOP = 3, BIND = 4, UNBIND = 5, PROVIDER = 6, ACTIVITY = 7, NETWORK = 8;
+    private static final int ISOLATED = 99000;
     private static final String TOKEN = "org.anyos.axe.Processes";
 
     private static final class Other {
         IBinder control;
+        int number;
         final ArrayList<Parcel> waiting = new ArrayList<>();
         final ArrayList<Integer> codes = new ArrayList<>();
     }
@@ -37,7 +39,15 @@ final class Processes {
     static String name() { return own != null ? own : Packages.app.processName; }
 
     static String of(ServiceInfo s, String instance) {
+        if (isolated(s)) return s.processName + ":" + s.name + ":" + (instance == null ? "0" : instance);
         return instance == null ? s.processName : s.processName + ":" + instance;
+    }
+
+    private static boolean isolated(ServiceInfo s) { return (s.flags & ServiceInfo.FLAG_ISOLATED_PROCESS) != 0; }
+    private static boolean isolated(String process) {
+        for (ServiceInfo s : Packages.allServices())
+            if (isolated(s) && process.startsWith(s.processName + ":" + s.name + ":")) return true;
+        return false;
     }
 
     static void install() {
@@ -76,10 +86,12 @@ final class Processes {
         synchronized (others) {
             o = others.get(process);
             if (o == null) {
-                int pid = Host.spawn(process);
-                Log.i("AXE", "AXE_PROCESS " + process + " " + pid);
-                if (pid < 0) { p.recycle(); return false; }
+                boolean isolated = isolated(process);
+                int number = Host.spawn(process, isolated);
+                Log.i("AXE", "AXE_PROCESS " + process + " " + number + (isolated ? " isolated" : ""));
+                if (number < 0) { p.recycle(); return false; }
                 others.put(process, o = new Other());
+                o.number = number;
             }
             if (o.control == null) {
                 o.waiting.add(p);
@@ -172,6 +184,13 @@ final class Processes {
             if (code < ATTACH || code > NETWORK) return super.onTransact(code, p, reply, flags);
             p.enforceInterface(TOKEN);
             String process = p.readString();
+            int user = getCallingUid();
+            // An isolated process can report that it is ready, nothing else.
+            if (first() && user >= ISOLATED) synchronized (others) {
+                Other o = others.get(process);
+                if (code != ATTACH || o == null || o.control != null || ISOLATED + o.number % 1000 != user)
+                    throw new SecurityException("not for isolated processes");
+            }
             if (code == ATTACH) {
                 IBinder control = p.readStrongBinder();
                 control.linkToDeath(() -> ended(process), 0);
