@@ -190,6 +190,11 @@ fn remote_ndis(dev: &UsbDevice, iface: u8) -> Option<rndis::Transport> {
     })
 }
 
+/// The adapter has a driver for its vendor's own mode.
+pub(super) fn known_adapter(vendor: u16, product: u16, iface: &UsbInterface) -> bool {
+    vendor::Chip::known(vendor, product, iface).is_some()
+}
+
 pub(super) fn vendor_matches(dev: &UsbDevice, iface: &UsbInterface) -> bool {
     vendor::Chip::detect(dev, iface).is_some()
 }

@@ -28,12 +28,11 @@ impl Chip {
         {
             return None;
         }
-        match (
-            dev.vendor_id,
-            dev.product_id,
-            iface.subclass,
-            iface.protocol,
-        ) {
+        Self::known(dev.vendor_id, dev.product_id, iface)
+    }
+
+    pub(super) fn known(vendor: u16, product: u16, iface: &UsbInterface) -> Option<Self> {
+        match (vendor, product, iface.subclass, iface.protocol) {
             (0x0b95, 0x7720, _, _) => Some(Self::Ax88772),
             (0x0b95, 0x1790, 255, 0) => Some(Self::Ax88179),
             (0x0424, 0x9500 | 0x9e00 | 0xec00, _, _) => Some(Self::Lan95xx),

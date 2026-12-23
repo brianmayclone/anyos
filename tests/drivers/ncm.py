@@ -73,7 +73,15 @@ def dhcp_frame(frame, seq=None):
     return header + ndp + bytes(2) + filler + ethernet
 
 
-def emulate(listener, controller, rndis):
+def vendor_first(config):
+    """A second mode that only a vendor driver understands, listed first."""
+    vendor = bytes([9, 2, 32, 0, 1, 1, 0, 128, 50, 9, 4, 0, 0, 2, 255, 255, 0, 0,
+                    7, 5, 129, 2, 0, 2, 0, 7, 5, 2, 2, 0, 2, 0])
+    return {0x100: DEVICE[:-1] + bytes([2]), 0x200: vendor,
+            0x201: config[:5] + bytes([2]) + config[6:]}
+
+
+def emulate(listener, controller, rndis, dock=False):
     full = controller == 'pci-ohci'
     mps = 64 if full else 512
     config = rndis_peer.configuration(mps) if rndis else configuration(mps)
@@ -81,6 +89,8 @@ def emulate(listener, controller, rndis):
     params = pack('<HHI4HI4H', 28, 3, 16384, 4, 0, 4, 0, 8192, 8, 0, 8, 16)
     descriptors = {0x100: DEVICE, 0x200: config,
                    0x301: bytes([26, 3]) + MAC.hex().encode('utf-16le')}
+    if dock:
+        descriptors |= vendor_first(config)
     with listener.accept()[0] as sock, sock.makefile('rb') as f:
         sock.settimeout(45)
 
@@ -102,6 +112,7 @@ def emulate(listener, controller, rndis):
 
         send(0, pack('<64sI', b'anyOS NCM fixture', 0x72))
         header_size = 12
+        configured = 0
         requests, incoming, replies = [], [], []
         outgoing = bytearray()
         count = 0
@@ -114,6 +125,8 @@ def emulate(listener, controller, rndis):
                 endpoints()
                 send(1, bytes([1 if full else 2]) + DEVICE[4:7] + DEVICE[8:14])
             elif kind == 6:
+                # The firmware always picks the first one before anyOS starts.
+                configured = data[0]
                 endpoints()
                 requests.clear()
                 send(8, bytes([0]) + data, ident)
@@ -176,6 +189,7 @@ def emulate(listener, controller, rndis):
         expected = [2, 4, 4, 5] if rndis else [128, 132, 138, 134, 67]
         check(requests == expected, f'unexpected requests {requests}')
         check(count >= 2, 'missing DHCP exchange')
+        check(configured == (2 if dock else 1), f'configuration {configured}')
 
 
 def run(args, monitor, asix=None):
@@ -229,6 +243,7 @@ def run(args, monitor, asix=None):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--rndis', action='store_true')
+    parser.add_argument('--dock', action='store_true', help="offer the vendor's own mode first")
     parser.add_argument('--disk', type=Path, required=True)
     parser.add_argument('--log', type=Path, required=True)
     parser.add_argument('--firmware', default='/usr/share/qemu/OVMF.fd')
@@ -240,7 +255,7 @@ if __name__ == '__main__':
         listener.listen(1)
         listener.settimeout(10)
         with ThreadPoolExecutor(max_workers=1) as pool:
-            fixture = pool.submit(emulate, listener, args.controller, args.rndis)
+            fixture = pool.submit(emulate, listener, args.controller, args.rndis, args.dock)
             try:
                 run(args, Path(tmp) / 'monitor')
             finally:

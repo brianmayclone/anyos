@@ -851,7 +851,11 @@ impl XhciController {
         // Some USB network functions put RNDIS first and CDC Ethernet in a
         // second configuration. Never turn a network function into a UART.
         // Leave composites with other usable functions on the default.
-        if interfaces.iter().any(|i| {
+        // The adapters of most docks (Realtek RTL8153 and RTL8156) start with
+        // a mode only their vendor's driver understands and offer CDC second.
+        let vendor_only = interfaces.iter().all(|i| i.class == 255)
+            && !interfaces.iter().any(|i| super::cdc_ecm::known_adapter(desc.id_vendor, desc.id_product, i));
+        if vendor_only || interfaces.iter().any(|i| {
             matches!(
                 (i.class, i.subclass, i.protocol),
                 (2, 2, 255) | (0xe0, 1, 3)
