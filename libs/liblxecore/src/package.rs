@@ -1893,6 +1893,7 @@ pub(crate) fn install_deb(
             println!("lxe pkg: failed to stream large data package '{}'", path);
             return false;
         };
+        configure(&data, rootfs);
         return finish_package(config, rootfs, info, progress, files, &manifest);
     }
     let Some(reader) = data_tar_reader(&data, path, rootfs.len()) else {
@@ -2015,7 +2016,20 @@ pub(crate) fn install_deb(
         return false;
     }
 
+    configure(&data, rootfs);
     finish_package(config, rootfs, info, progress, files, &manifest)
+}
+
+/// What LXE takes from the postinst of a package, which it does not run.
+fn configure(deb: &[u8], rootfs: &str) {
+    let tar = ar_entry(deb, "control.tar.xz").and_then(libzip_client::unxz)
+        .or_else(|| ar_entry(deb, "control.tar.gz").map(|data| data.to_vec()));
+    let Some(control) = tar.and_then(|tar| crate::deb_tar::parse(tar, 0)) else { return };
+    let script = control.entries.iter().position(|e| e.name.trim_start_matches("./") == "postinst")
+        .and_then(|i| control.entry_data(i));
+    if let Some(script) = script.and_then(|data| core::str::from_utf8(data).ok()) {
+        crate::alternatives::configure(rootfs, script);
+    }
 }
 
 fn finish_package(
