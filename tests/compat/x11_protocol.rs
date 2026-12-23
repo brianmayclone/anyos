@@ -3006,3 +3006,37 @@ fn drawing_requests_name_their_graphics_contexts() {
     }
     assert_eq!(protocol::contexts(&[72, 0, 1, 0]), [0, 0]);
 }
+
+#[test]
+fn fills_follow_the_stipple_that_java_draws_its_text_with() {
+    let mut tree = Drawables::default();
+    tree.create(&window(4, 1, 4, 2)).unwrap();
+    let mut pix = req(53, 1, 16);
+    put32(&mut pix, 4, 9);
+    put32(&mut pix, 8, 4);
+    put16(&mut pix, 12, 2);
+    put16(&mut pix, 14, 1);
+    tree.create(&pix).unwrap();
+    tree.get_mut(9).unwrap().pixels.copy_from_slice(&[1, 0]);
+    let mut gc = GraphicsContext::for_depth(24);
+    let words = |list: &[u32]| list.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>();
+    // Foreground, background, fill style, stipple and x origin.
+    gc.change(4 | 8 | 1 << 8 | 1 << 11 | 1 << 12, &words(&[7, 5, 2, 9, 1])).unwrap();
+    let all = [0, 0, 0, 0, 4, 0, 1, 0];
+    let line = |tree: &Drawables| tree.get(4).unwrap().pixels[..4].iter().map(|p| p & 0xffffff).collect::<Vec<_>>();
+    tree.get_mut(4).unwrap().pixels.fill(0);
+    tree.load_pattern(&gc);
+    gc.fill(tree.get_mut(4).unwrap(), &all);
+    assert_eq!(line(&tree), [0, 7, 0, 7]);
+    // The next glyph arrives in the same pixmap.
+    tree.get_mut(9).unwrap().pixels.copy_from_slice(&[0, 1]);
+    gc.change(1 << 8, &words(&[3])).unwrap();
+    tree.load_pattern(&gc);
+    gc.fill(tree.get_mut(4).unwrap(), &all);
+    assert_eq!(line(&tree), [7, 5, 7, 5]);
+    // Without a usable pixmap and with FillSolid everything is filled.
+    gc.change(1 << 8, &words(&[0])).unwrap();
+    tree.load_pattern(&gc);
+    gc.fill(tree.get_mut(4).unwrap(), &all);
+    assert_eq!(line(&tree), [7, 7, 7, 7]);
+}

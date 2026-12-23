@@ -3,6 +3,7 @@
 //! destroy the pixels in its parent.
 use super::protocol::{coord, fonts, id, word, DEFAULT_COLORMAP};
 use alloc::{collections::BTreeMap, rc::Rc, vec, vec::Vec};
+use core::cell::RefCell;
 #[path = "angle.rs"]
 mod angle;
 
@@ -57,6 +58,19 @@ pub(super) struct GraphicsContext {
     chord: bool,
     origin: (i32, i32),
     clips: Option<Vec<Rect>>,
+    /// FillSolid, FillTiled, FillStippled or FillOpaqueStippled.
+    fill_style: u8,
+    tile: u32,
+    stipple: u32,
+    pattern_origin: (i32, i32),
+    /// The pixmap as it was when the current request started.
+    pattern: RefCell<Option<Pattern>>,
+}
+
+struct Pattern {
+    pixels: Vec<u32>,
+    w: i32,
+    h: i32,
 }
 
 impl Default for GraphicsContext {
@@ -83,6 +97,11 @@ impl GraphicsContext {
             chord: false,
             origin: (0, 0),
             clips: None,
+            fill_style: 0,
+            tile: 0,
+            stipple: 0,
+            pattern_origin: (0, 0),
+            pattern: RefCell::new(None),
         }
     }
 
@@ -111,6 +130,22 @@ impl GraphicsContext {
         }
         if let Some(exposures) = value(mask, values, 1 << 16)? {
             self.exposures = exposures != 0;
+        }
+        if let Some(style) = value(mask, values, 1 << 8)? {
+            if style > 3 { return Err("invalid fill style"); }
+            self.fill_style = style as u8;
+        }
+        if let Some(tile) = value(mask, values, 1 << 10)? {
+            self.tile = tile;
+        }
+        if let Some(stipple) = value(mask, values, 1 << 11)? {
+            self.stipple = stipple;
+        }
+        if let Some(x) = value(mask, values, 1 << 12)? {
+            self.pattern_origin.0 = x as i16 as i32;
+        }
+        if let Some(y) = value(mask, values, 1 << 13)? {
+            self.pattern_origin.1 = y as i16 as i32;
         }
         if let Some(x) = value(mask, values, 1 << 17)? {
             self.origin.0 = x as i16 as i32;
@@ -145,6 +180,21 @@ impl GraphicsContext {
         }
         if mask & (1 << 16) != 0 {
             self.exposures = other.exposures;
+        }
+        if mask & (1 << 8) != 0 {
+            self.fill_style = other.fill_style;
+        }
+        if mask & (1 << 10) != 0 {
+            self.tile = other.tile;
+        }
+        if mask & (1 << 11) != 0 {
+            self.stipple = other.stipple;
+        }
+        if mask & (1 << 12) != 0 {
+            self.pattern_origin.0 = other.pattern_origin.0;
+        }
+        if mask & (1 << 13) != 0 {
+            self.pattern_origin.1 = other.pattern_origin.1;
         }
         if mask & (1 << 17) != 0 {
             self.origin.0 = other.origin.0;
@@ -270,7 +320,25 @@ impl GraphicsContext {
 
     fn fill_area(&self, dest: &mut Surface, area: Rect) {
         let Some(area) = area.intersect(Rect::new(0, 0, dest.w, dest.h)) else { return };
+        let pattern = self.pattern.borrow();
         self.clipped(area, |r| {
+            if let Some(pattern) = &*pattern {
+                for y in r.y..r.bottom {
+                    let line = (y - self.pattern_origin.1).rem_euclid(pattern.h) * pattern.w;
+                    for x in r.x..r.right {
+                        let ink = pattern.pixels[(line + (x - self.pattern_origin.0).rem_euclid(pattern.w)) as usize];
+                        let color = match self.fill_style {
+                            1 => ink,
+                            _ if ink & 1 != 0 => self.color,
+                            3 => self.background,
+                            _ => continue,
+                        };
+                        let dst = &mut dest.pixels[y as usize * dest.w as usize + x as usize];
+                        *dst = self.pixel(color, *dst);
+                    }
+                }
+                return;
+            }
             if self.plain_copy() {
                 dest.rect(r.x, r.y, (r.right - r.x) as u16, (r.bottom - r.y) as u16, self.color);
                 return;
@@ -657,6 +725,20 @@ impl Drawables {
         let mut gc = GraphicsContext::for_depth(depth);
         gc.change(id(b, 12), &b[16..]).map_err(|_| error(seq, 16, 55, 0))?;
         Ok(gc)
+    }
+
+    /// Take the tile or stipple of a context for the request that follows.
+    /// Clients draw glyph after glyph through one pixmap (Java does).
+    pub fn load_pattern(&self, gc: &GraphicsContext) {
+        let xid = match gc.fill_style {
+            0 => 0,
+            1 => gc.tile,
+            _ => gc.stipple,
+        };
+        let source = self.surfaces.get(&xid).filter(|s| {
+            xid != 0 && s.parent == 0 && if gc.fill_style == 1 { s.depth != 1 } else { s.depth == 1 }
+        });
+        *gc.pattern.borrow_mut() = source.map(|s| Pattern { pixels: s.pixels.clone(), w: s.w as i32, h: s.h as i32 });
     }
 
     pub fn window_depth(&self, b: &[u8]) -> Option<u8> {

@@ -2166,6 +2166,7 @@ impl Display {
                     .map_or(&self.gc, |other| &other.gc)
                     .get(&id(b, 8))
                     .ok_or("missing graphics context")?;
+                requester.map_or(&self.tree, |other| &other.tree).load_pattern(gc);
                 let dest = self.tree.get_mut(id(b, 4))?;
                 if b[0] == 66 && (b.len() - 12) % 8 == 0 {
                     for seg in b[12..].chunks_exact(8) {
@@ -2197,6 +2198,7 @@ impl Display {
             }
             70 if b.len() >= 12 => {
                 let gc = requester.map_or(&self.gc, |other| &other.gc).get(&id(b, 8)).ok_or("missing graphics context")?;
+                requester.map_or(&self.tree, |other| &other.tree).load_pattern(gc);
                 let s = self.tree.get_mut(id(b, 4))?;
                 for rect in b[12..].chunks_exact(8) {
                     gc.fill(s, rect);
