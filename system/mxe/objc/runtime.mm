@@ -134,9 +134,14 @@ static void add_properties(State *s, PropertyList *list) {
   if (list) for (uint32_t i = 0; i < list->count; i++) s->properties.push_back(&list->first[i]);
 }
 
+// A class and its metaclass refer to each other. Other threads see them when both are filled in,
+// at the end of the outermost call.
+static int realizing;
+static State *filled;
 State *realize(ClassObject *c) {
   Guard g(lock);
   if (State *s = c->state) return s;
+  struct Depth { Depth() { realizing++; } ~Depth() { if (--realizing) return; while (State *s = filled) { filled = s->next; s->complete.store(true, std::memory_order_release); } } } depth;
   auto data = c->image_data();
   State *parent = c->superclass ? realize(c->superclass) : nullptr;
   auto s = new State;
@@ -165,6 +170,7 @@ State *realize(ClassObject *c) {
   if (parent && !s->meta && s->size < parent->size) s->start = s->size = parent->size;
   if (!c->cache.load()) c->cache = &empty_cache;
   c->state.store(s, std::memory_order_release);
+  s->next = filled; filled = s;
   if (!s->meta) realize(class_of(c))->instance_class = c;
   each_method(data->methods, [&](SEL n, const char *t, IMP i) { add_method(s, n, t, i); });
   static const SEL construct = selector(".cxx_construct"), destruct = selector(".cxx_destruct");

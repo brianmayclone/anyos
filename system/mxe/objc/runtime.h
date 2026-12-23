@@ -48,6 +48,8 @@ struct State {
   std::vector<struct ClassObject *> subclasses;
   const uint8_t *layout, *weak_layout; std::string name;
   enum { NEW, RUNNING, DONE }; std::atomic<int> initialized{NEW}; pthread_t initializer;
+  std::atomic<bool> complete{false};  // Before, only the thread that holds the lock may use it.
+  State *next = nullptr;  // among those that are not complete
 };
 struct ClassObject {
   std::atomic<uintptr_t> isa; ClassObject *superclass; std::atomic<Cache *> cache; std::atomic<State *> state; uintptr_t data;
@@ -76,7 +78,7 @@ extern constinit Lock lock;  // protects classes, selectors and protocols
 State *realize(ClassObject *);
 inline State *state(ClassObject *c) {
   State *s = c->state.load(std::memory_order_acquire);
-  return __builtin_expect(s != nullptr, 1) ? s : realize(c);
+  return __builtin_expect(s && s->complete.load(std::memory_order_acquire), 1) ? s : realize(c);
 }
 void initialize(ClassObject *);
 void start_blocks();
