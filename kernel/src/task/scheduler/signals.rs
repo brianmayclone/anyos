@@ -413,7 +413,8 @@ pub fn send_signal_to_pty(pty_id: u32, sig: u32) -> u32 {
         for thread in sched
             .threads
             .iter_mut()
-            .filter(|thread| thread.pty_id == pty_id)
+            // Workers know the terminal, but their program gets the signal once.
+            .filter(|thread| thread.pty_id == pty_id && (thread.abi.is_linux() || !thread.pd_shared))
         {
             queue_signal(thread, sig, SignalInfo::empty());
             sent = sent.saturating_add(1);

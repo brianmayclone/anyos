@@ -321,6 +321,11 @@ pub(crate) fn prepare_thread_in_current_process(
         // blocked without an address space. Join it under the same lock.
         let parent = sched.current_idx(get_cpu_id());
         let mask = parent.and_then(|i| sched.worker_parent_mask(i, pd));
+        // Output of a worker goes where the output of its program goes.
+        let (stdout_pipe, stdin_pipe, pty_id) = parent.map_or((0, 0, 0), |i| {
+            let t = &sched.threads[i];
+            (t.stdout_pipe, t.stdin_pipe, t.pty_id)
+        });
         #[cfg(target_arch = "x86_64")]
         let generation = parent.map_or(0, |i| sched.threads[i].windows_generation);
         if let (Some(mask), Some(thread)) = (mask, sched.thread_by_tid_mut(tid).filter(|t| {
@@ -343,6 +348,9 @@ pub(crate) fn prepare_thread_in_current_process(
             thread.brk = brk;
             thread.abi = parent_abi;
             thread.pd_shared = true;
+            thread.stdout_pipe = stdout_pipe;
+            thread.stdin_pipe = stdin_pipe;
+            thread.pty_id = pty_id;
             thread.cwd = parent_cwd;
             thread.capabilities = parent_caps;
             thread.app_id = parent_app_id;
