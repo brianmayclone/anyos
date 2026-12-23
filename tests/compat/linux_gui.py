@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise real Debian Xlib binaries on a disposable anyOS desktop."""
+import os
 import argparse
 import json
 from contextlib import contextmanager
@@ -14,6 +15,8 @@ import time
 
 from run import Guest, check, stage_image
 from vm_process import vm_process
+
+MEMORY = int(os.environ.get("GUEST_MEMORY", 6144))  # MiB
 
 HERE = Path(__file__).resolve().parent
 RED = bytes.fromhex("e11525")
@@ -132,7 +135,7 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
             graphics = ["-display", f"egl-headless,rendernode={node}", "-vga", "none",
                         "-device", "virtio-vga-gl,xres=1024,yres=768"
                         + (",blob=on,hostmem=4G,venus=on" if getattr(args, "venus", False) else ""),
-                        "-object", f"memory-backend-file,id=ram,size=6144M,mem-path={ram},share=on",
+                        "-object", f"memory-backend-file,id=ram,size={MEMORY}M,mem-path={ram},share=on",
                         "-machine", "memory-backend=ram"]
         disk = Path(disk).resolve(strict=True)
         with disk.open("rb") as stream:
@@ -141,7 +144,7 @@ def boot(args, disk, install=False, *, qmp=None, online=False, rdp_port=None,
         check_baseline(disk, disk_format)
         if install or scratch_partition is not None:
             check(disk.stat().st_mode & 0o222, "persistent tests require a writable overlay")
-        cmd = [args.qemu, "-enable-kvm", "-cpu", "host", "-smp", str(cpus), "-m", "6144",
+        cmd = [args.qemu, "-enable-kvm", "-cpu", "host", "-smp", str(cpus), "-m", str(MEMORY),
                *graphics, "-no-reboot",
                "-drive", f"if=pflash,readonly=on,format=raw,file={args.ovmf}",
                "-drive", f"if=none,id=os,format={disk_format},file={disk}",

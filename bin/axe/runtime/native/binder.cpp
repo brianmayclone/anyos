@@ -813,10 +813,20 @@ int axe_binder_parent() {
   attach(FIRST, f, 0);
   return 1;
 }
+namespace {
+// The command line for a window of this size.
+std::vector<std::string> sized(int width, int height) {
+  const std::string size[] = {"width=" + std::to_string(width), "height=" + std::to_string(height)};
+  std::vector<std::string> out = command;
+  for (auto &a : out) for (auto &s : size) if (!a.compare(0, s.find('=') + 1, s, 0, s.find('=') + 1)) a = s;
+  return out;
+}
+}  // namespace
 // Start this program again as another process of the app. Returns its number.
 const char *axe_isolate(int keep);
-int axe_binder_spawn(const char *name, bool isolated) {
-  enum { THERE = 200 };
+// It reaches the desktop over the stream `screen`, or not at all with -1.
+int axe_binder_spawn(const char *name, bool isolated, int screen, int width, int height) {
+  enum { THERE = 200, SCREEN = 201 };
   int pair[2];
   if (self != FIRST || command.empty() || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair)) return -1;
   int size = 1 << 20;
@@ -826,10 +836,14 @@ int axe_binder_spawn(const char *name, bool isolated) {
   std::vector<std::string> values = {std::string("AXE_PROCESS=") + name, "AXE_BINDER_FD=" + std::to_string(THERE),
                                      "AXE_BINDER_SELF=" + std::to_string(number)};
   std::vector<char *> env, args;
+  std::vector<std::string> wired;
   for (char **e = environ; *e; e++)
     if (strncmp(*e, "AXE_IN_FD=", 10) && strncmp(*e, "AXE_OUT_FD=", 11)) env.push_back(*e);
   for (auto &v : values) env.push_back(v.data());
-  for (auto &a : command) args.push_back(a.data());
+  if (screen >= 0) for (const char *n : {"AXE_IN_FD=", "AXE_OUT_FD="}) wired.push_back(n + std::to_string(SCREEN));
+  for (auto &v : wired) env.push_back(v.data());
+  std::vector<std::string> now = sized(width, height);
+  for (auto &a : now) args.push_back(a.data());
   env.push_back(nullptr);
   args.push_back(nullptr);
   // Not posix_spawn: it asks for the action of SIGKILL, which LXE refuses.
@@ -838,7 +852,7 @@ int axe_binder_spawn(const char *name, bool isolated) {
     sigset_t none;
     sigemptyset(&none);
     sigprocmask(SIG_SETMASK, &none, nullptr);
-    if (dup2(pair[1], THERE) != THERE) syscall(__NR_exit_group, 127);
+    if (dup2(pair[1], THERE) != THERE || (screen >= 0 && dup2(screen, SCREEN) != SCREEN)) syscall(__NR_exit_group, 127);
     if (const char *problem = isolated ? axe_isolate(THERE) : nullptr) {
       // Rather no process than one with the rights of the app.
       dprintf(2, "AXE_ISOLATION_FAILED %s: %s\n", problem, strerror(errno));
@@ -857,6 +871,7 @@ int axe_binder_spawn(const char *name, bool isolated) {
 // An app restarts itself by asking for its first activity and ending. It
 // becomes a new program then and keeps its window.
 bool axe_hold_output();
+bool axe_ask_restart();
 namespace {
 std::atomic<bool> again;
 std::atomic<int> again_width, again_height;
@@ -867,12 +882,9 @@ void restart() {
   const char *in = getenv("AXE_IN_FD"), *out = getenv("AXE_OUT_FD");
   const int keep[] = {in ? atoi(in) : -1, out ? atoi(out) : -1};
   for (int f = 3, n = sysconf(_SC_OPEN_MAX); f < n; f++) if (f != keep[0] && f != keep[1]) fcntl(f, F_SETFD, FD_CLOEXEC);
-  const std::string size[] = {"width=" + std::to_string(again_width), "height=" + std::to_string(again_height)};
+  std::vector<std::string> now = sized(again_width, again_height);
   std::vector<char *> args;
-  for (auto &a : command) {
-    for (auto &s : size) if (!a.compare(0, s.find('=') + 1, s, 0, s.find('=') + 1)) a = s;
-    args.push_back(a.data());
-  }
+  for (auto &a : now) args.push_back(a.data());
   args.push_back(nullptr);
   sigset_t none;
   sigemptyset(&none);
@@ -901,5 +913,7 @@ EXPORT void _exit(int status) {
 }
 EXPORT int kill(pid_t pid, int signal) {
   if (pid == getpid() && pid == main_process && (signal == SIGKILL || signal == SIGTERM || signal == SIGQUIT)) restart();
+  // An activity of another process ends the app to start it again.
+  if (self != FIRST && pid == getppid() && signal == SIGKILL && axe_ask_restart()) return 0;
   return syscall(__NR_kill, pid, signal);
 }

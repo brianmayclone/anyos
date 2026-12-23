@@ -30,12 +30,16 @@ final class Activities {
         boolean finishing;
         Bundle saved;
         ActivityOptions options;
-        int orientation;
+        int orientation, launches;
+        long launched;
+        /** The process it runs in, null for the first one. */
+        final String process;
         final IBinder assist = new Binder(), shareable = new Binder();
         Record(ActivityInfo info, Intent intent) {
             this.info = info;
             this.intent = intent;
             orientation = info.screenOrientation;
+            process = info.processName.equals(Packages.app.processName) ? null : info.processName;
             token = new Token(this);
         }
     }
@@ -54,7 +58,7 @@ final class Activities {
     static void install() {
         Services.add("android.app.IActivityManager", new ActivityManagerService());
         Services.add("android.app.IActivityTaskManager", new TaskService());
-        Services.add("android.app.IActivityClientController", new Client());
+        Services.add("android.app.IActivityClientController", Processes.first() ? new Client() : new Remote());
         controller = Services.local(IActivityClientController.class);
     }
 
@@ -84,9 +88,11 @@ final class Activities {
             ClientTransaction t = ClientTransaction.obtain(thread, r.token);
             for (ClientTransactionItem i : items) t.addCallback(i);
             if (state != null) t.setLifecycleStateRequest(state);
-            thread.scheduleTransaction(t);
+            IApplicationThread to = r.process == null ? thread : Processes.existing(r.process);
+            if (to != null) to.scheduleTransaction(t);
         } catch (RemoteException e) {
-            throw e.rethrowAsRuntimeException();
+            if (r.process == null) throw e.rethrowAsRuntimeException();
+            Log.i("AXE", "process of " + r.info.name + " ended");
         }
     }
 
@@ -96,14 +102,17 @@ final class Activities {
 
     private static void launch(Record r) {
         // An activity of another process that ends the app is there to restart it.
-        Host.restart(!r.info.processName.equals(Packages.app.processName), Main.width, Main.height);
+        Host.restart(r.process != null, Main.width, Main.height);
+        long now = SystemClock.uptimeMillis();
+        r.launches = now - r.launched < 60000 ? r.launches + 1 : 1;
+        r.launched = now;
         r.state = State.RESUMED;
         ArrayList<ResultInfo> results = r.results;
         r.results = null;
         run(r, ResumeActivityItem.obtain(true, false), LaunchActivityItem.obtain(r.intent, System.identityHashCode(r),
                 r.info, Display.configuration(), new android.content.res.Configuration(), 0, Packages.app.packageName, null,
                 ActivityManager.PROCESS_STATE_TOP, r.saved, null, results, null, r.options, true, null,
-                r.assist, controller, r.shareable, false, null));
+                r.assist, r.process == null ? controller : null, r.shareable, false, null));
     }
 
     /** Bring the top record to the foreground and stop the ones it covers. */
@@ -127,6 +136,9 @@ final class Activities {
             return;
         }
         shape(top.orientation, top);
+        // It continues when the process is there.
+        if (top.process != null && Processes.thread(top.process) == null) return;
+        Host.front(top.process == null ? 0 : Processes.number(top.process));
         if (top.state == State.LAUNCHING) launch(top);
         else if (top.state != State.RESUMED || top.results != null) {
             ClientTransactionItem[] items = top.results == null ? new ClientTransactionItem[0]
@@ -150,6 +162,68 @@ final class Activities {
             }
         }
     };
+
+    /** Another process is ready for its activities. */
+    static void attached() {
+        Record top = top();
+        if (top != null && top.process != null && top.state == State.LAUNCHING) settle();
+    }
+
+    private static void giveUp(Record r) {
+        r.finishing = true;
+        r.state = State.DESTROYED;
+        Record to = find(r.resultTo);
+        if (to == null || r.request < 0) return;
+        if (to.results == null) to.results = new ArrayList<>();
+        to.results.add(new ResultInfo(r.resultWho, r.request, Activity.RESULT_CANCELED, null));
+    }
+
+    /** A process ended. Its activities start again, as on a device, unless they keep failing. */
+    static void lost(String process) {
+        synchronized (Activities.class) {
+            boolean any = false;
+            for (Record r : new ArrayList<>(stack)) {
+                if (!process.equals(r.process)) continue;
+                any = true;
+                if (r.finishing) stack.remove(r);
+                else if (r.launches < 3) r.state = State.LAUNCHING;
+                else giveUp(r);
+            }
+            if (!any) return;
+        }
+        settle();
+    }
+
+    /** Requests of activities in other processes. */
+    static Bundle client(String process, String what, IBinder token, Bundle b) {
+        Bundle out = new Bundle();
+        Client c = new Client();
+        if (what.equals("crash")) {
+            synchronized (Activities.class) {
+                Record top = top();
+                if (top != null && process.equals(top.process)) giveUp(top);
+                if (top() == null) Host.send(Host.FAILED, b.getString("text"));
+            }
+            return out;
+        }
+        Record r = find(token);
+        if (r == null || !process.equals(r.process)) return out;
+        switch (what) {
+            case "resumed": c.activityResumed(token, false); break;
+            case "stopped": r.saved = b.getBundle("state"); break;
+            case "finish": c.finishActivity(token, b.getInt("code"), b.getParcelable("data", Intent.class), b.getInt("task")); break;
+            case "affinity": c.finishActivityAffinity(token); break;
+            case "orientation": c.setRequestedOrientation(token, b.getInt("value")); break;
+            case "state":
+                out.putInt("orientation", r.orientation);
+                out.putBoolean("top", r == top());
+                out.putBoolean("visible", !r.finishing);
+                out.putBoolean("last", c.last());
+                out.putParcelable("caller", c.getCallingActivity(token));
+                break;
+        }
+        return out;
+    }
 
     static boolean transparent(ActivityInfo info) {
         android.content.res.TypedArray a = null;
@@ -249,7 +323,7 @@ final class Activities {
 
     static int start(Intent intent, String type, IBinder resultTo, String who, int request, Bundle options) {
         intent = new Intent(intent);
-        if (!Processes.first()) return Processes.activity(intent, type);
+        if (!Processes.first()) return Processes.activity(intent, type, resultTo, who, request);
         List<ResolveInfo> found = Packages.activities(intent, type);
         Record source = find(resultTo);
         if ("android.content.pm.action.REQUEST_PERMISSIONS".equals(intent.getAction())) {
@@ -382,11 +456,58 @@ final class Activities {
         }
         boolean convertToTranslucent(IBinder t, Bundle b) { return true; }
         void onBackPressed(IBinder t, IRequestFinishCallback c) throws RemoteException {
-            Record r = find(t);
+            // The last activity of a desktop window stays open.
+            if (!last()) c.requestFinish();
+        }
+        boolean last() {
             int live = 0;
             synchronized (Activities.class) { for (Record o : stack) if (!o.finishing) live++; }
-            // The last activity of a desktop window stays open.
-            if (live > 1) c.requestFinish();
+            return live <= 1;
+        }
+    }
+
+    /** The same for a further process: the first one keeps the activities. */
+    static final class Remote {
+        private static Bundle state(IBinder t) { return Processes.client("state", t, null); }
+        void activityIdle(IBinder t, android.content.res.Configuration c, boolean stop) { Log.i("AXE", "AXE_IDLE"); }
+        void activityResumed(IBinder t, boolean split) { Processes.client("resumed", t, null); }
+        void activityStopped(IBinder t, Bundle state, PersistableBundle p, CharSequence d) {
+            Bundle b = new Bundle();
+            b.putBundle("state", state);
+            Processes.client("stopped", t, b);
+        }
+        boolean finishActivity(IBinder t, int code, Intent data, int task) {
+            Bundle b = new Bundle();
+            b.putInt("code", code);
+            b.putParcelable("data", data);
+            b.putInt("task", task);
+            Processes.client("finish", t, b);
+            return true;
+        }
+        boolean finishActivityAffinity(IBinder t) { Processes.client("affinity", t, null); return true; }
+        boolean moveActivityTaskToBack(IBinder t, boolean nonRoot) { return true; }
+        boolean navigateUpTo(IBinder t, Intent dest, String type, int code, Intent data) { return finishActivity(t, code, data, 0); }
+        boolean shouldUpRecreateTask(IBinder t, String affinity) { return false; }
+        boolean isTopOfTask(IBinder t) { return state(t).getBoolean("top"); }
+        boolean willActivityBeVisible(IBinder t) { return state(t).getBoolean("visible"); }
+        int getTaskForActivity(IBinder t, boolean root) { return TASK; }
+        int getDisplayId(IBinder t) { return 0; }
+        ComponentName getCallingActivity(IBinder t) { return state(t).getParcelable("caller", ComponentName.class); }
+        String getCallingPackage(IBinder t) { return getCallingActivity(t) == null ? null : Packages.app.packageName; }
+        int getLaunchedFromUid(IBinder t) { return Packages.app.uid; }
+        String getLaunchedFromPackage(IBinder t) { return Packages.app.packageName; }
+        void setRequestedOrientation(IBinder t, int o) {
+            Bundle b = new Bundle();
+            b.putInt("value", o);
+            Processes.client("orientation", t, b);
+        }
+        int getRequestedOrientation(IBinder t) { return state(t).getInt("orientation", -1); }
+        void setTaskDescription(IBinder t, ActivityManager.TaskDescription d) {
+            if (d != null && d.getLabel() != null) Host.send(Host.TITLE, d.getLabel());
+        }
+        boolean convertToTranslucent(IBinder t, Bundle b) { return true; }
+        void onBackPressed(IBinder t, IRequestFinishCallback c) throws RemoteException {
+            if (!state(t).getBoolean("last")) c.requestFinish();
         }
     }
 
@@ -497,7 +618,12 @@ final class Activities {
         void handleApplicationCrash(IBinder app, ApplicationErrorReport.ParcelableCrashInfo c) {
             Log.e("AXE", "AXE_CRASH " + c.exceptionClassName + ": " + c.exceptionMessage + " at "
                     + c.throwClassName + "." + c.throwMethodName);
-            Host.send(Host.FAILED, c.exceptionClassName + ": " + c.exceptionMessage);
+            String text = c.exceptionClassName + ": " + c.exceptionMessage;
+            if (!Processes.first()) {
+                Bundle b = new Bundle();
+                b.putString("text", text);
+                Processes.client("crash", null, b);
+            } else Host.send(Host.FAILED, text);
             quit(71);
         }
         int checkPermission(String p, int pid, int uid) {
@@ -535,7 +661,8 @@ final class Activities {
         void setServiceForeground(ComponentName n, IBinder t, int id, Notification note, int flags, int type) {}
         ContentProviderHolder getContentProvider(IApplicationThread c, String pkg, String name, int user, boolean stable) {
             if ("settings".equals(name)) return Settings.holder();
-            if (Documents.AUTHORITY.equals(name)) return Documents.holder();
+            if (Documents.AUTHORITY.equals(name))
+                return Processes.first() ? Documents.holder() : Processes.provider(Documents.holder().info);
             ProviderInfo p = Packages.authority(name);
             if (p == null) return External.provider(name);
             if (!p.processName.equals(Processes.name()) && !p.multiprocess) return Processes.provider(p);
@@ -584,10 +711,9 @@ final class Activities {
             i.importance = ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
         }
         void getMemoryInfo(ActivityManager.MemoryInfo m) {
-            Runtime r = Runtime.getRuntime();
-            m.totalMem = Math.max(r.maxMemory() * 4, 2L << 30);
+            m.totalMem = android.os.Process.getTotalMemory();
             m.advertisedMem = m.totalMem;
-            m.availMem = m.totalMem / 2;
+            m.availMem = android.os.Process.getFreeMemory();
             m.threshold = m.totalMem / 16;
         }
         List<ActivityManager.RunningServiceInfo> getServices(int n, int flags) { return new ArrayList<>(); }

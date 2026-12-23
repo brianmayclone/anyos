@@ -326,6 +326,12 @@ final class Packages {
         return engine;
     }
 
+    /** The app has activities for this process. */
+    static boolean shows(String process) {
+        for (PackageParser.Activity a : pkg.activities) if (a.info.processName.equals(process)) return true;
+        return false;
+    }
+
     static List<ServiceInfo> allServices() {
         ArrayList<ServiceInfo> out = new ArrayList<>();
         for (PackageParser.Service s : pkg.services) out.add(s.info);

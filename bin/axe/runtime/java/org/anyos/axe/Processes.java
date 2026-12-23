@@ -19,12 +19,13 @@ import java.util.Map;
  * hands them to the right one.
  */
 final class Processes {
-    static final int ATTACH = 1, START = 2, STOP = 3, BIND = 4, UNBIND = 5, PROVIDER = 6, ACTIVITY = 7, NETWORK = 8;
+    static final int ATTACH = 1, START = 2, STOP = 3, BIND = 4, UNBIND = 5, PROVIDER = 6, ACTIVITY = 7, NETWORK = 8, CLIENT = 9;
     private static final int ISOLATED = 99000;
     private static final String TOKEN = "org.anyos.axe.Processes";
 
     private static final class Other {
         IBinder control;
+        android.app.IApplicationThread thread;
         int number;
         final ArrayList<Parcel> waiting = new ArrayList<>();
         final ArrayList<Integer> codes = new ArrayList<>();
@@ -60,6 +61,7 @@ final class Processes {
         if (first()) return;
         Parcel p = parcel(own);
         p.writeStrongBinder(new Requests());
+        p.writeStrongBinder(Activities.thread.asBinder());
         send(parent, ATTACH, p);
     }
 
@@ -79,20 +81,46 @@ final class Processes {
         }
     }
 
+    /** With the lock held: the process, which is started if needed. */
+    private static Other running(String process) {
+        Other o = others.get(process);
+        if (o != null) return o;
+        boolean isolated = isolated(process);
+        int number = Host.spawn(process, isolated, !isolated && Packages.shows(process));
+        Log.i("AXE", "AXE_PROCESS " + process + " " + number + (isolated ? " isolated" : ""));
+        if (number < 0) return null;
+        others.put(process, o = new Other());
+        o.number = number;
+        return o;
+    }
+
+    /** Where activities of this process run. Null while it starts. */
+    static android.app.IApplicationThread thread(String process) {
+        synchronized (others) {
+            Other o = running(process);
+            return o == null ? null : o.thread;
+        }
+    }
+    static android.app.IApplicationThread existing(String process) {
+        synchronized (others) {
+            Other o = others.get(process);
+            return o == null ? null : o.thread;
+        }
+    }
+    static int number(String process) {
+        synchronized (others) {
+            Other o = others.get(process);
+            return o == null ? 0 : o.number;
+        }
+    }
+
     /** Hand a request to a process, which is started if needed. */
     private static boolean pass(String process, int code, Parcel p) {
         if (!first()) { send(parent, code, p); return true; }
         Other o;
         synchronized (others) {
-            o = others.get(process);
-            if (o == null) {
-                boolean isolated = isolated(process);
-                int number = Host.spawn(process, isolated);
-                Log.i("AXE", "AXE_PROCESS " + process + " " + number + (isolated ? " isolated" : ""));
-                if (number < 0) { p.recycle(); return false; }
-                others.put(process, o = new Other());
-                o.number = number;
-            }
+            o = running(process);
+            if (o == null) { p.recycle(); return false; }
             if (o.control == null) {
                 o.waiting.add(p);
                 o.codes.add(code);
@@ -137,13 +165,41 @@ final class Processes {
         return true;
     }
 
-    /** Activities belong to the first process, which has the window. */
-    static int activity(Intent i, String type) {
-        Parcel p = parcel(name());
-        p.writeTypedObject(i, 0);
-        p.writeString(type);
-        send(parent, ACTIVITY, p);
-        return ActivityManager.START_SUCCESS;
+    /** The first process keeps the activities of all, and has the window. */
+    static int activity(Intent i, String type, IBinder resultTo, String who, int request) {
+        Parcel p = parcel(name()), r = Parcel.obtain();
+        try {
+            p.writeTypedObject(i, 0);
+            p.writeString(type);
+            p.writeStrongBinder(resultTo);
+            p.writeString(who);
+            p.writeInt(request);
+            parent.transact(ACTIVITY, p, r, 0);
+            return r.readInt();
+        } catch (RemoteException e) {
+            return ActivityManager.START_CANCELED;
+        } finally {
+            p.recycle();
+            r.recycle();
+        }
+    }
+
+    /** Tell the first process about an activity, or ask about one. */
+    static Bundle client(String what, IBinder activity, Bundle more) {
+        Parcel p = parcel(name()), r = Parcel.obtain();
+        try {
+            p.writeString(what);
+            p.writeStrongBinder(activity);
+            p.writeBundle(more);
+            parent.transact(CLIENT, p, r, 0);
+            Bundle b = r.readBundle(Processes.class.getClassLoader());
+            return b == null ? new Bundle() : b;
+        } catch (RemoteException e) {
+            return new Bundle();
+        } finally {
+            p.recycle();
+            r.recycle();
+        }
     }
 
     static ContentProviderHolder provider(ProviderInfo info) {
@@ -177,11 +233,12 @@ final class Processes {
         Log.i("AXE", "AXE_PROCESS_LOST " + process);
         synchronized (others) { others.remove(process); }
         synchronized (connections) { connections.values().removeIf(process::equals); }
+        if (Activities.main != null) Activities.main.post(() -> Activities.lost(process));
     }
 
     private static final class Requests extends Binder {
         @Override protected boolean onTransact(int code, Parcel p, Parcel reply, int flags) throws RemoteException {
-            if (code < ATTACH || code > NETWORK) return super.onTransact(code, p, reply, flags);
+            if (code < ATTACH || code > CLIENT) return super.onTransact(code, p, reply, flags);
             p.enforceInterface(TOKEN);
             String process = p.readString();
             int user = getCallingUid();
@@ -193,6 +250,7 @@ final class Processes {
             }
             if (code == ATTACH) {
                 IBinder control = p.readStrongBinder();
+                android.app.IApplicationThread thread = android.app.IApplicationThread.Stub.asInterface(p.readStrongBinder());
                 control.linkToDeath(() -> ended(process), 0);
                 synchronized (others) {
                     Other o = others.get(process);
@@ -201,7 +259,9 @@ final class Processes {
                     o.waiting.clear();
                     o.codes.clear();
                     o.control = control;
+                    if (user < ISOLATED) o.thread = thread;
                 }
+                Activities.main.post(Activities::attached);
                 return true;
             }
             if (code == NETWORK) {
@@ -215,9 +275,21 @@ final class Processes {
                 reply.writeStrongBinder(c == null ? null : c.asBinder());
                 return true;
             }
+            if (code == CLIENT) {
+                String what = p.readString();
+                IBinder activity = p.readStrongBinder();
+                reply.writeBundle(Activities.client(process, what, activity, p.readBundle(Processes.class.getClassLoader())));
+                return true;
+            }
             Intent i = p.readTypedObject(Intent.CREATOR);
             if (i != null) i.prepareToEnterProcess(true, android.content.AttributionSource.myAttributionSource());
-            if (code == ACTIVITY) { Activities.start(i, p.readString(), null, null, -1, null); return true; }
+            if (code == ACTIVITY) {
+                String type = p.readString();
+                IBinder to = p.readStrongBinder();
+                String who = p.readString();
+                reply.writeInt(Activities.start(i, type, to, who, p.readInt(), null));
+                return true;
+            }
             IBinder client = p.readStrongBinder();
             long bind = p.readLong();
             boolean here = process.equals(name());

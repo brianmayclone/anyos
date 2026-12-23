@@ -5,8 +5,10 @@
 #include <android/log.h>
 #include <android/native_window_jni.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <jni.h>
 #include <media/NdkImageReader.h>
+#include <signal.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -19,6 +21,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -32,6 +35,9 @@ JavaVM *vm;
 std::mutex mutex;  // Guards the tree and every buffer reference.
 std::condition_variable changed;
 bool dirty, acknowledged = true;
+bool drawn;     // The last picture has something from the app.
+bool whole;     // Send everything, the desktop has the picture of another process.
+int front;      // The process whose activity is on top, 0 for this one.
 int out_fd = -1, in_fd = -1;
 
 struct Rect { int l = 0, t = 0, r = -1, b = -1; bool valid() const { return r > l && b > t; } };
@@ -180,6 +186,7 @@ void paint(const Target &t, Layer *l, Place p) {
   size_t i = 0;
   for (; i < order.size() && order[i]->z < 0; i++) one(order[i]);
   if (p.alpha > 0) draw(t, l, p.m, p.clip, p.alpha);
+  if (l->buffer) drawn = true;
   for (; i < order.size(); i++) one(order[i]);
 }
 
@@ -194,18 +201,18 @@ bool transfer(int fd, void *p, size_t n, bool in) {
   }
   return true;
 }
-// Read an event and the descriptor that may come with it.
-bool receive(axe_event *v, int *file) {
+// Read a record and the descriptor that may come with it.
+bool receive(int from, void *v, size_t size, int *file) {
   *file = -1;
-  for (size_t n = 0; n < sizeof *v;) {
-    iovec io = {(char *)v + n, sizeof *v - n};
+  for (size_t n = 0; n < size;) {
+    iovec io = {(char *)v + n, size - n};
     alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))] = {};
     msghdr m = {};
     m.msg_iov = &io;
     m.msg_iovlen = 1;
     m.msg_control = control;
     m.msg_controllen = sizeof control;
-    ssize_t r = recvmsg(in_fd, &m, MSG_CMSG_CLOEXEC);
+    ssize_t r = recvmsg(from, &m, MSG_CMSG_CLOEXEC);
     if (r < 0 && errno == EINTR) continue;
     if (r <= 0) return false;
     for (cmsghdr *c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) {
@@ -217,12 +224,31 @@ bool receive(axe_event *v, int *file) {
   }
   return true;
 }
+bool send_with(int to, const void *data, size_t size, int file) {
+  iovec io = {(void *)data, size};
+  alignas(cmsghdr) char control[CMSG_SPACE(sizeof file)] = {};
+  msghdr m = {};
+  m.msg_iov = &io;
+  m.msg_iovlen = 1;
+  if (file >= 0) {
+    m.msg_control = control;
+    m.msg_controllen = sizeof control;
+    cmsghdr *c = CMSG_FIRSTHDR(&m);
+    c->cmsg_level = SOL_SOCKET;
+    c->cmsg_type = SCM_RIGHTS;
+    c->cmsg_len = CMSG_LEN(sizeof file);
+    memcpy(CMSG_DATA(c), &file, sizeof file);
+  }
+  return sendmsg(to, &m, MSG_NOSIGNAL) == (ssize_t)size;
+}
 std::mutex out_mutex;
 // No message may be cut off in the middle when the program is replaced.
 bool hold_output() {
   for (int i = 0; i < 100; i++, usleep(5000)) if (out_mutex.try_lock()) return true;
   return false;
 }
+// Asked with out_mutex held: no picture of this process may follow one of another.
+bool in_front() { std::lock_guard<std::mutex> g(mutex); return !front; }
 // Both sides see the same pixels. The app only writes after AXE_FRAME_DONE.
 uint32_t *share(int w, int h) {
   size_t bytes = (size_t)w * h * 4;
@@ -231,20 +257,8 @@ uint32_t *share(int w, int h) {
   void *p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   if (p == MAP_FAILED) { close(fd); return nullptr; }
   uint32_t body[] = {AXE_BUFFER, 8, (uint32_t)w, (uint32_t)h};
-  iovec io = {body, sizeof body};
-  alignas(cmsghdr) char control[CMSG_SPACE(sizeof fd)] = {};
-  msghdr m = {};
-  m.msg_iov = &io;
-  m.msg_iovlen = 1;
-  m.msg_control = control;
-  m.msg_controllen = sizeof control;
-  cmsghdr *c = CMSG_FIRSTHDR(&m);
-  c->cmsg_level = SOL_SOCKET;
-  c->cmsg_type = SCM_RIGHTS;
-  c->cmsg_len = CMSG_LEN(sizeof fd);
-  memcpy(CMSG_DATA(c), &fd, sizeof fd);
   std::lock_guard<std::mutex> g(out_mutex);
-  bool sent = sendmsg(out_fd, &m, MSG_NOSIGNAL) == sizeof body;
+  bool sent = in_front() && send_with(out_fd, body, sizeof body, fd);
   close(fd);
   if (sent) return (uint32_t *)p;
   munmap(p, bytes);
@@ -252,6 +266,7 @@ uint32_t *share(int w, int h) {
 }
 int width = 420, height = 800;
 
+void again() { std::lock_guard<std::mutex> g(mutex); whole = dirty = true; }
 void present() {
   std::vector<uint32_t> frame, last;
   uint32_t *shared = nullptr;
@@ -259,9 +274,10 @@ void present() {
   timespec previous = {};
   for (;;) {
     int w, h;
+    bool all;
     {
       std::unique_lock<std::mutex> g(mutex);
-      changed.wait(g, [] { return dirty && acknowledged; });
+      changed.wait(g, [] { return dirty && acknowledged && !front; });
       w = width;
       h = height;
       timespec now;
@@ -274,12 +290,15 @@ void present() {
         g.lock();
       }
       clock_gettime(CLOCK_MONOTONIC, &previous);
-      dirty = false;
+      dirty = drawn = false;
       frame.assign((size_t)w * h, 0xff000000u);
       if (root) paint({frame.data(), w, h}, root, {{}, {0, 0, w, h}, 1});
+      // The picture before stays until this process has one.
+      if (whole && !drawn) continue;
+      all = std::exchange(whole, false);
     }
     int top = 0, bottom = h, left = 0, right = w;
-    if (w == lw && h == lh) {
+    if (w == lw && h == lh && !all) {
       size_t row = (size_t)w * 4;
       while (top < bottom && !memcmp(&frame[(size_t)top * w], &last[(size_t)top * w], row)) top++;
       while (bottom > top && !memcmp(&frame[(size_t)(bottom - 1) * w], &last[(size_t)(bottom - 1) * w], row)) bottom--;
@@ -297,28 +316,79 @@ void present() {
     }
     axe_frame f = {(uint32_t)w, (uint32_t)h, (uint32_t)left, (uint32_t)top, (uint32_t)(right - left), (uint32_t)(bottom - top)};
     axe_message m = {AXE_FRAME, sizeof f};
-    if (w != lw || h != lh) {
+    if (w != lw || h != lh || all) {
       if (shared) munmap(shared, (size_t)lw * lh * 4);
       shared = share(w, h);
-      if (!shared) { LOG("AXE_BUFFER_FAILED %d", errno); return; }
+      lw = w;
+      lh = h;
+      if (!shared) {
+        if (!in_front()) { lw = lh = 0; again(); continue; }
+        LOG("AXE_BUFFER_FAILED %d", errno);
+        return;
+      }
     }
     for (int y = top; y < bottom; y++) {
       const uint32_t *s = &frame[(size_t)y * w];
       uint32_t *d = shared + (size_t)y * w;
       for (int x = left; x < right; x++) d[x] = (s[x] & 0xff00ff00u) | (s[x] >> 16 & 0xff) | (s[x] & 0xff) << 16;
     }
-    {
-      std::lock_guard<std::mutex> g(mutex);
-      acknowledged = false;
-    }
+    struct { axe_message m; axe_frame f; } message = {m, f};
+    { std::lock_guard<std::mutex> g(mutex); acknowledged = false; }
     std::lock_guard<std::mutex> g(out_mutex);
-    if (!transfer(out_fd, &m, sizeof m, false) || !transfer(out_fd, &f, sizeof f, false)) return;
+    if (!in_front()) { again(); continue; }  // Another process took over.
+    if (!transfer(out_fd, &message, sizeof message, false)) return;
     last.swap(frame);
-    lw = w;
-    lh = h;
   }
 }
 void invalidate() { dirty = true; changed.notify_all(); }
+
+// Further processes of the app with activities. Each has a stream like the one
+// to the desktop, and this process passes on what belongs to the one in front.
+std::map<int, int> screens;  // Process to descriptor.
+// Rather lose an event than wait for a process that hangs. With mutex held.
+bool tell_front(const axe_event &v) {
+  auto s = screens.find(front);
+  if (!front || s == screens.end()) return false;
+  send(s->second, &v, sizeof v, MSG_NOSIGNAL | MSG_DONTWAIT);
+  return true;
+}
+void relay(int process, int fd) {
+  for (;;) {
+    axe_message m;
+    int file;
+    if (!receive(fd, &m, sizeof m, &file)) break;
+    std::vector<char> all(sizeof m + (m.length <= 1 << 20 ? m.length : 0));
+    memcpy(all.data(), &m, sizeof m);
+    if (m.length > 1 << 20 || !transfer(fd, all.data() + sizeof m, m.length, true)) {
+      if (file >= 0) close(file);
+      break;
+    }
+    if (m.type == AXE_RESTART) kill(getpid(), SIGKILL);
+    bool picture = m.type == AXE_FRAME || m.type == AXE_BUFFER;
+    {
+      std::lock_guard<std::mutex> out(out_mutex);
+      bool shown;
+      { std::lock_guard<std::mutex> g(mutex); shown = front == process; }
+      if (!picture || shown) {
+        if (file >= 0) send_with(out_fd, all.data(), all.size(), file);
+        else transfer(out_fd, all.data(), all.size(), false);
+      }
+    }
+    if (file >= 0) close(file);
+  }
+  std::lock_guard<std::mutex> g(mutex);
+  screens.erase(process);
+  close(fd);
+}
+// True if the event is only for the process in front.
+bool pass_on(const axe_event &v) {
+  std::lock_guard<std::mutex> g(mutex);
+  switch (v.type) {
+    case AXE_FRAME_DONE: case AXE_POINTER: case AXE_KEY: case AXE_SCROLL: case AXE_BACK: case AXE_TEXT: return tell_front(v);
+    case AXE_RESIZE: tell_front(v);
+  }
+  return false;
+}
 
 struct Transaction {
   std::vector<std::function<void()>> steps;
@@ -697,6 +767,10 @@ jboolean host_connect(JNIEnv *, jclass) {
   if (!in || !out) return false;
   in_fd = atoi(in);
   out_fd = atoi(out);
+  if (getenv("AXE_PROCESS")) {
+    fcntl(in_fd, F_SETFD, FD_CLOEXEC);
+    whole = true;
+  }
   std::thread(present).detach();
   return true;
 }
@@ -710,10 +784,12 @@ jlongArray host_next(JNIEnv *e, jclass) {
   axe_event v;
   int file;
   for (;;) {
-    if (!receive(&v, &file)) return nullptr;
+    if (!receive(in_fd, &v, sizeof v, &file)) return nullptr;
     if (v.type != AXE_FILE && file >= 0) close(file);
-    if (v.type != AXE_FRAME_DONE) break;
+    if (pass_on(v)) continue;
+    if (v.type != AXE_FRAME_DONE && v.type != AXE_SHOW) break;
     std::lock_guard<std::mutex> g(mutex);
+    if (v.type == AXE_SHOW) whole = dirty = true;
     acknowledged = true;
     changed.notify_all();
   }
@@ -732,20 +808,28 @@ jlongArray host_next(JNIEnv *e, jclass) {
 void host_send(JNIEnv *e, jclass, jint type, jbyteArray data) {
   if (out_fd < 0) return;
   axe_message m = {(uint32_t)type, (uint32_t)e->GetArrayLength(data)};
-  std::vector<jbyte> b(m.length);
-  e->GetByteArrayRegion(data, 0, m.length, b.data());
+  std::vector<jbyte> b(sizeof m + m.length);
+  memcpy(b.data(), &m, sizeof m);
+  e->GetByteArrayRegion(data, 0, m.length, b.data() + sizeof m);
   std::lock_guard<std::mutex> g(out_mutex);
-  if (transfer(out_fd, &m, sizeof m, false)) transfer(out_fd, b.data(), m.length, false);
+  transfer(out_fd, b.data(), b.size(), false);
 }
 }  // namespace
 
+// A further process asks the first to start the app again.
+bool axe_ask_restart() {
+  if (out_fd < 0) return false;
+  const axe_message m = {AXE_RESTART, 0};
+  std::lock_guard<std::mutex> g(out_mutex);
+  return transfer(out_fd, (void *)&m, sizeof m, false);
+}
 JavaVM *axe_vm() { return vm; }
 bool axe_hold_output() { return hold_output(); }
 void axe_images(JNIEnv *e);  // images.cpp
 // binder.cpp
 void axe_binder_root(uint64_t object, uint64_t cookie);
 int axe_binder_parent();
-int axe_binder_spawn(const char *name, bool isolated);
+int axe_binder_spawn(const char *name, bool isolated, int screen, int width, int height);
 void axe_restart(bool wanted, int width, int height);
 namespace {
 template <class F> F find(const char *library, const char *name) {
@@ -796,11 +880,29 @@ void host_network(JNIEnv *, jclass, jint server) {
   // Without a network an app names 0, with one that of Network_.
   for (unsigned net : {0u, 100u}) if (set) set(net, servers, server ? 1 : 0, "", nullptr);
 }
+// Show the windows of another process, or of this one with 0.
+void host_front(JNIEnv *, jclass, jint process) {
+  std::lock_guard<std::mutex> g(mutex);
+  if (front == process) return;
+  front = process;
+  tell_front({AXE_RESIZE, width, height, 0, 0, {}});
+  tell_front({AXE_SHOW, 0, 0, 0, 0, {}});
+  if (!process) { whole = acknowledged = true; invalidate(); }
+}
 void host_restart(JNIEnv *, jclass, jboolean wanted, jint w, jint h) { axe_restart(wanted, w, h); }
-jint host_spawn(JNIEnv *e, jclass, jstring name, jboolean isolated) {
+jint host_spawn(JNIEnv *e, jclass, jstring name, jboolean isolated, jboolean window) {
+  int pair[2] = {-1, -1}, w, h;
+  if (window && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair)) return -1;
+  { std::lock_guard<std::mutex> g(mutex); w = width; h = height; }
   const char *n = e->GetStringUTFChars(name, nullptr);
-  const int number = axe_binder_spawn(n, isolated);
+  const int number = axe_binder_spawn(n, isolated, pair[1], w, h);
   e->ReleaseStringUTFChars(name, n);
+  if (window) {
+    close(pair[1]);
+    if (number < 0) { close(pair[0]); return number; }
+    { std::lock_guard<std::mutex> g(mutex); screens[number] = pair[0]; }
+    std::thread(relay, number, pair[0]).detach();
+  }
   return number;
 }
 }  // namespace
@@ -840,7 +942,8 @@ extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, voi
       {"setRoot", "(J)V", (void *)host_root},
       {"offer", "(Landroid/os/IBinder;)V", (void *)host_offer},
       {"parent", "()Landroid/os/IBinder;", (void *)host_parent},
-      {"spawn", "(Ljava/lang/String;Z)I", (void *)host_spawn},
+      {"spawn", "(Ljava/lang/String;ZZ)I", (void *)host_spawn},
+      {"front", "(I)V", (void *)host_front},
       {"network", "(I)V", (void *)host_network},
       {"restart", "(ZII)V", (void *)host_restart}});
   return e->ExceptionCheck() ? -1 : JNI_VERSION_1_6;

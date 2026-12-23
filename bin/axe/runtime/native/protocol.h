@@ -11,6 +11,7 @@ enum {
   AXE_BUFFER = 11,  // width, height; comes with a descriptor of BGRA memory.
   AXE_PICK = 12,    // axe_pick, then extensions separated by commas, 0x1f and a name.
   AXE_OPENS = 13,   // for the installer: extensions the app can show, or an asterisk.
+  AXE_RESTART = 14, // only from a further process of the app to the first: start again.
 };
 struct axe_frame { uint32_t surface_width, surface_height, x, y, width, height; };
 
@@ -33,4 +34,5 @@ enum {
   // The value after the request says whether the app may change the file.
   AXE_FILE = 11,
   AXE_FRAME_DONE = 100,
+  AXE_SHOW = 101,   // only from the first process of the app to another: draw everything again.
 };

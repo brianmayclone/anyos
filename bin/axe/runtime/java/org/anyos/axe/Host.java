@@ -35,7 +35,10 @@ final class Host {
     static native void offer(android.os.IBinder object);
     /** What the first process of the app offers. Null in that one. */
     static native android.os.IBinder parent();
-    static native int spawn(String process, boolean isolated);
+    /** Start another process of the app, with a stream for its windows if wanted. */
+    static native int spawn(String process, boolean isolated, boolean window);
+    /** Show the windows of this process, 0 for the first one. */
+    static native void front(int process);
     /** Use this name server, 0 for none. */
     static native void network(int server);
     /** If the app ends now, it wants to start again: it has asked for an activity that is not there yet. */
