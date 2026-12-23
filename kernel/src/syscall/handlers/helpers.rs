@@ -74,11 +74,17 @@ fn is_user_page_accessible(addr: u64) -> bool {
     if !is_valid_user_ptr(addr, 1) {
         return false;
     }
-    if crate::memory::virtual_mem::virt_to_phys(VirtAddr(addr)).is_some() {
-        return true;
-    }
-    crate::memory::virtual_mem::handle_user_mmap_demand_page(addr)
-        && crate::memory::virtual_mem::virt_to_phys(VirtAddr(addr)).is_some()
+    readable_now(addr) || crate::memory::virtual_mem::handle_user_mmap_demand_page(addr) && readable_now(addr)
+}
+
+/// Memory without access for the program is present as well: pages it has
+/// locked with PROT_NONE, and pages of the kernel in the lowest 64 MiB.
+#[inline]
+fn readable_now(addr: u64) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return crate::memory::virtual_mem::user_page_present(addr, false);
+    #[cfg(not(target_arch = "x86_64"))]
+    crate::memory::virtual_mem::virt_to_phys(VirtAddr(addr)).is_some()
 }
 
 /// Check that a user-space range is valid and currently mapped in the active
