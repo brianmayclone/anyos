@@ -247,12 +247,20 @@ and looks up the current command on every launch.
 
 For ordinary Debian archives LXE expands GNU tar long names and link
 targets before extraction. It never publishes the GNU metadata records
-as files. On exFAT and FAT16, if two regular files in one package differ
-only in ASCII letter case, LXE reports both names before writing that
-package. For example, XPaint needs two different headers named
-`Xpaint.h` and `xpaint.h`. Retrying the same package on the same
-case-insensitive root cannot resolve that conflict. The separate streaming
-path for large data-only archives has a narrower set of supported types.
+as files.
+
+exFAT and FAT16 fold letter case, Linux does not. When two regular files
+of a package differ only in ASCII letter case, such as `Xpaint.h` and
+`xpaint.h`, LXE keeps both on the shared volume. The first in byte order
+keeps its name, the other is stored with a suffix: `xpaint.h.~00~`. Linux
+programs see both under their real names. anyOS and Windows programs see the
+stored name. `/var/lib/lxe/case-names` in the Linux root lists the
+directories that contain such names. The prebuilt image treats directories
+the same way, for example `Sys` and `sys` of Perl.
+
+Files that a Linux program creates itself are not separated: writing
+`readme` still opens an existing `README`. The separate streaming path for
+large data-only archives does not separate names either.
 
 To check the long icon links in Bookworm, run
 
@@ -678,13 +686,8 @@ htop
 The prebuilt offline LXE image also includes GCC, Make, C headers and
 startup objects. Desktop setup leaves existing development tools in place.
 
-On a **case-sensitive** LXE root filesystem, install the C toolchain
-separately with `lxe apt install -y gcc libc6-dev make`. On exFAT or FAT16,
-the Debian `linux-libc-dev` headers include distinct files such as
-`xt_CONNMARK.h` and `xt_connmark.h`. LXE refuses to unpack these files
-over each other. Desktop applications can still use the standard runtime.
-After a previous setup failed on this conflict, retry setup from the Store
-or run `lxe setup`.
+Otherwise install the C toolchain with
+`lxe apt install -y gcc libc6-dev make`.
 
 The seed is configurable through:
 

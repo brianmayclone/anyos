@@ -169,7 +169,7 @@ impl State {
             if let Some(w) = self.watches.get(parent) {
                 if w.directory && w.mask & event != 0 {
                     let (wd, once) = (w.wd, w.mask & ONE_SHOT != 0);
-                    self.push(wd, event, cookie, name);
+                    self.push(wd, event, cookie, case_names::shown(name));
                     if once {
                         self.remove(wd);
                     }

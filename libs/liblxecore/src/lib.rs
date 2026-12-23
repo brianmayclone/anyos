@@ -38,6 +38,8 @@ pub mod runtime;
 
 #[cfg(not(feature = "host"))]
 mod elf;
+#[cfg_attr(feature = "host", allow(dead_code))]
+mod case_names;
 #[cfg(not(feature = "host"))]
 mod package;
 #[cfg(not(feature = "host"))]

@@ -60,18 +60,20 @@ pub(crate) fn mount_for<'a>(list: &'a str, path: &str) -> Option<&'a str> {
         .max_by_key(|m| m.len())
 }
 
-/// Only refuse distinct regular files when the target volume folds their
-/// names. Keep the original archive index so each path is stored just once.
-pub(crate) fn case_conflict(
+/// The regular files to store under a different name, because the target volume
+/// folds their names into the one of another file of the package. Which one
+/// keeps its name does not depend on the order of the archive.
+pub(crate) fn case_variants(
     mounts: &str,
     root: &str,
     entries: u32,
     regular_path: impl Fn(u32) -> Option<String>,
-) -> Option<(String, String)> {
-    let mut names = alloc::collections::BTreeMap::new();
+) -> alloc::collections::BTreeSet<u32> {
+    let mut keepers = alloc::collections::BTreeMap::new();
+    let mut variants = alloc::collections::BTreeSet::new();
     for index in 0..entries {
         let Some(name) = regular_path(index) else { continue };
-        let Some(first) = names.insert(name.to_ascii_lowercase(), index) else { continue };
+        let Some(first) = keepers.insert(name.to_ascii_lowercase(), index) else { continue };
         let Some(previous) = regular_path(first) else { continue };
         if name == previous {
             continue;
@@ -83,10 +85,15 @@ pub(crate) fn case_conflict(
                 fields.next() == Some(mount) && matches!(fields.next(), Some("exfat" | "fat16"))
             })
         {
-            return Some((previous, name));
+            if previous < name {
+                keepers.insert(name.to_ascii_lowercase(), first);
+                variants.insert(index);
+            } else {
+                variants.insert(first);
+            }
         }
     }
-    None
+    variants
 }
 
 #[cfg(test)]
@@ -112,17 +119,20 @@ mod tests {
         assert_eq!(huge.known, usize::MAX);
     }
     #[test]
-    fn collisions_follow_the_target_mount() {
+    fn variants_follow_the_target_mount() {
         let mounts = "/\texfat\t0\n/root/usr\tcorefs\t1\n/root/usr/lib\tfat16\t2\n";
         let check = |root, files: &[&str]| {
-            case_conflict(mounts, root, files.len() as u32, |i| Some(files[i as usize].into()))
+            case_variants(mounts, root, files.len() as u32, |i| Some(files[i as usize].into()))
+                .into_iter().collect::<alloc::vec::Vec<_>>()
         };
         let files = ["Xpaint.h", "other", "xpaint.h"];
-        assert_eq!(check("/root", &files), Some(("Xpaint.h".into(), "xpaint.h".into())));
-        assert!(check("/root/usr", &files).is_none());
-        assert!(check("/root", &["usr/lib/a", "usr/lib/A"]).is_some());
-        assert!(check("/root", &["file", "file", "dir/File"]).is_none());
-        assert!(check("/root", &["USR/lib/a", "usr/lib/A"]).is_none());
+        assert_eq!(check("/root", &files), [2]);
+        assert_eq!(check("/root", &["xpaint.h", "other", "Xpaint.h"]), [0]);
+        assert_eq!(check("/root", &["ab", "AB", "Ab"]), [0, 2]);
+        assert!(check("/root/usr", &files).is_empty());
+        assert_eq!(check("/root", &["usr/lib/a", "usr/lib/A"]), [0]);
+        assert!(check("/root", &["file", "file", "dir/File"]).is_empty());
+        assert!(check("/root", &["USR/lib/a", "usr/lib/A"]).is_empty());
     }
     #[test]
     fn cache_and_rootfs_use_their_own_mounts() {

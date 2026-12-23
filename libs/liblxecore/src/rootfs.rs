@@ -518,7 +518,7 @@ fn ensure_rootfs_line(rootfs: &str, linux_path: &str, key: &str, line: &str, mod
     }
 }
 
-fn read_text_file(path: &str) -> Option<String> {
+pub(crate) fn read_text_file(path: &str) -> Option<String> {
     let mut file = fs::File::open(path).ok()?;
     let mut data = Vec::new();
     let mut buf = [0u8; 512];

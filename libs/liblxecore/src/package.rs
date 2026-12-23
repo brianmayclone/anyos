@@ -1908,24 +1908,19 @@ pub(crate) fn install_deb(
     let package_name = info
         .map(|i| i.package.as_str())
         .unwrap_or(deb_basename(path));
-    // Preflight before publishing even the first file. Links are handled
-    // separately below, including Debian's common case-only symlink aliases.
-    if let Some((first, second)) = mount_list().and_then(|mounts| {
-        crate::model::case_conflict(&mounts, rootfs, reader.entry_count() as u32, |i| {
+    // Links are handled separately below, including Debian's common
+    // case-only symlink aliases.
+    let variants = mount_list().map(|mounts| {
+        crate::model::case_variants(&mounts, rootfs, reader.entry_count() as u32, |i| {
             let entry = &reader.entries[i as usize];
             if entry.is_dir || !matches!(entry.typeflag, 0 | b'0' | b'7') {
                 return None;
             }
             sanitize_tar_path(&entry.name)
         })
-    }) {
-        progress.finish();
-        anyos_std::println!(
-            "[ERROR]\tlxe pkg: case conflict in {}: '{}' and '{}' need a case-sensitive filesystem",
-            package_name, first, second
-        );
-        return false;
-    }
+    }).unwrap_or_default();
+    let mut names = crate::case_names::CaseNames::load(rootfs);
+    let on_disk = |rel: &str| path_exists_no_follow(&alloc::format!("{rootfs}/{rel}"));
     let package_version = info.map(|i| i.version.as_str()).unwrap_or("");
     progress.package_start(package_name, package_version, reader.entry_count() as u32);
 
@@ -1938,7 +1933,13 @@ pub(crate) fn install_deb(
         let Some(rel) = sanitize_tar_path(&entry.name) else {
             continue;
         };
-        let dest = alloc::format!("{}/{}", rootfs, rel);
+        let stored = names.place(&rel, variants.contains(&i), on_disk);
+        if !names.save(rootfs) {
+            progress.finish();
+            println!("lxe pkg: cannot record the name of {}", rel);
+            return false;
+        }
+        let dest = alloc::format!("{}/{}", rootfs, stored);
         let typeflag = entry.typeflag;
         if entry.is_dir || typeflag == b'5' {
             ensure_dir_recursive(&dest);
@@ -2134,9 +2135,15 @@ fn materialize_hardlink_target(
     dest: &str,
     target: &str,
 ) -> bool {
-    let Some(src) = resolve_package_link_target(rootfs, dest, target, false) else {
+    let Some(mut src) = resolve_package_link_target(rootfs, dest, target, false) else {
         return false;
     };
+    if let Some(rel) = src.strip_prefix(rootfs).map(|rel| rel.trim_start_matches('/')) {
+        let rel = crate::case_names::CaseNames::load(rootfs).place(rel, false, |rel| {
+            path_exists_no_follow(&alloc::format!("{rootfs}/{rel}"))
+        });
+        src = alloc::format!("{rootfs}/{rel}");
+    }
     if !path_under_rootfs(rootfs, &src) {
         return false;
     }
@@ -2657,6 +2664,7 @@ fn installed_manifest_valid(rootfs: &str, pkg: &str, data: &[u8]) -> bool {
         println!("lxe apt: installed marker for '{}' is not valid UTF-8", pkg);
         return false;
     };
+    let mut names = crate::case_names::CaseNames::load(rootfs);
     let mut paths = 0u32;
     for line in text.lines() {
         let Some(rel) = line.strip_prefix("Path: ") else {
@@ -2670,7 +2678,8 @@ fn installed_manifest_valid(rootfs: &str, pkg: &str, data: &[u8]) -> bool {
             return false;
         }
         paths += 1;
-        if !installed_payload_path_exists(rootfs, rel) {
+        let stored = names.place(rel, false, |rel| installed_payload_path_exists(rootfs, rel));
+        if !installed_payload_path_exists(rootfs, &stored) {
             println!(
                 "lxe apt: installed marker for '{}' references missing payload '{}'",
                 pkg, rel

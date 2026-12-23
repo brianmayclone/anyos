@@ -994,10 +994,18 @@ pub(super) fn linux_rename(old_ptr: u64, new_ptr: u64) -> u64 {
 /// a directory-entry operation. Never follow the final entry itself.
 fn namespace_entry(path: String) -> Result<String, i32> {
     if mounts::current().is_some() {
-        linux_resolve_translated_path(&path, false, true)
-    } else {
-        Ok(path)
+        return linux_resolve_translated_path(&path, false, true);
     }
+    let root = current_linux_rootfs();
+    let Some(cases) = case_names::of(&root) else { return Ok(path) };
+    let Some((parent, name)) = path.rsplit_once('/') else { return Ok(path) };
+    if !linux_path_under_rootfs(&root, parent) {
+        return Ok(path);
+    }
+    let mut entry = linux_resolve_translated_path(parent, true, false)?;
+    entry.push('/');
+    cases.push(&root, &mut entry, name);
+    Ok(entry)
 }
 
 pub(super) fn linux_renameat(old_dirfd: i32, old_ptr: u64, new_dirfd: i32, new_ptr: u64) -> u64 {
@@ -1969,9 +1977,11 @@ pub(super) fn linux_getdents64(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
     let start = position as usize;
     let mut written = 0usize;
     let mut next_index = start;
+    let root = current_linux_rootfs();
+    let cases = case_names::of(&root).is_some_and(|c| c.contains(&root, &path));
     let pipes = fifo::children(&path);
     let sockets = socket::unix::children(&path);
-    for (idx, (name, dtype, ino)) in directory_entries(&entries, &pipes, &sockets).enumerate().skip(start) {
+    for (idx, (name, dtype, ino)) in directory_entries(&path, cases, &entries, &pipes, &sockets).enumerate().skip(start) {
         let reclen = align_up(19 + name.len() + 1, 8);
         if written + reclen > count as usize {
             break;
@@ -2041,9 +2051,11 @@ pub(super) fn linux_getdents(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
     let start = position as usize;
     let mut written = 0usize;
     let mut next_index = start;
+    let root = current_linux_rootfs();
+    let cases = case_names::of(&root).is_some_and(|c| c.contains(&root, &path));
     let pipes = fifo::children(&path);
     let sockets = socket::unix::children(&path);
-    for (idx, (name, dtype, ino)) in directory_entries(&entries, &pipes, &sockets).enumerate().skip(start) {
+    for (idx, (name, dtype, ino)) in directory_entries(&path, cases, &entries, &pipes, &sockets).enumerate().skip(start) {
         let reclen = align_up(18 + name.len() + 2, 8);
         if written + reclen > count as usize {
             break;
@@ -2074,6 +2086,8 @@ pub(super) fn linux_getdents(fd: u32, dirent_ptr: u64, count: u64) -> u64 {
 }
 
 fn directory_entries<'a>(
+    path: &'a str,
+    cases: bool,
     entries: &'a [crate::fs::file::DirEntry],
     pipes: &'a [(String, u32)],
     sockets: &'a [(String, u32)],
@@ -2083,7 +2097,11 @@ fn directory_entries<'a>(
     [(".", 4, None), ("..", 4, None)].into_iter() // DT_DIR
         .chain(entries.iter()
             .filter(|e| !matches!(e.name.as_str(), "." | ".."))
-            .map(|e| (e.name.as_str(), linux_dir_type(e), None)))
+            .map(move |e| {
+                let name = if cases { case_names::shown(&e.name) } else { &e.name };
+                let ino = (name != e.name).then(|| linux_dirent_inode(path, &e.name));
+                (name, linux_dir_type(e), ino)
+            }))
         .chain(pipes.iter().map(|(name, ino)| (name.as_str(), 1, Some(*ino as u64)))) // DT_FIFO
         .chain(sockets.iter().map(|(name, ino)| (name.as_str(), 12, Some(*ino as u64)))) // DT_SOCK
 }

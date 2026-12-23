@@ -612,6 +612,11 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                           "file locks between processes: " + app)
                 check(b"linux_job_control: PASS" in guest.command("lxe run /opt/linux_job_control"),
                       "stopping and continuing processes")
+                # The base has directories and headers that differ only in letter case.
+                names = guest.command("lxe run /usr/bin/perl -e 'use Sys::Hostname; use Pod::Usage; "
+                                      "print -s q(/usr/lib/x86_64-linux-gnu/perl/5.36.0/sys/ioctl.ph) ? "
+                                      "qq(case names ) : (), qq(PASS\\n)'")
+                check(b"case names PASS" in names, "directories that differ in letter case")
                 check(b"linux_exit_threads: PASS" in guest.command("lxe run /opt/linux_exit_threads"),
                       "wait after the end of a program with threads")
                 check(b"linux_chown: PASS" in guest.command("lxe run /opt/linux_chown"),

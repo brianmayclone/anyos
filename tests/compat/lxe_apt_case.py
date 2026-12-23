@@ -1,4 +1,4 @@
-"""Reject regular-file case collisions before extracting a cached LXE package."""
+"""Install a cached LXE package with files that differ only in letter case."""
 import hashlib
 from pathlib import Path
 import re
@@ -6,6 +6,7 @@ import subprocess
 
 from common_base import ROOT, overlay
 from linux_gui import boot, parser
+from overlay_files import inject_esp_kernel
 
 
 def main():
@@ -40,22 +41,25 @@ def main():
                                f"Filename: pool/{name}.deb\nSize: 100\nInstalled-Size: 1\n\n"
                                for name in required.split(",")))
     disk = out / "test.qcow2"
-    marker = out / "marker"
-    marker.write_text("preserved\n")
-    existing = f"{root}/{target}/Xpaint.h"
-    overlay(base, disk, [(binary, "/System/bin/lxe"), (marker, existing),
-                         (index, cache + "/debian-bookworm-amd64-Packages"),
-                         (archive, cache + "/caseprobe_1_caseprobe.deb")])
+    probe = out / "linux_case_names"
+    subprocess.run(["cc", "-static", "-O2", Path(__file__).with_name("linux_case_names.c"),
+                    "-o", probe], check=True)
+    files = [(binary, "/System/bin/lxe"), (probe, root + "/opt/linux_case_names"),
+             (index, cache + "/debian-bookworm-amd64-Packages"),
+             (archive, cache + "/caseprobe_1_caseprobe.deb")]
+    if args.kernel:
+        files.append((args.kernel.resolve(strict=True), "/System/kernel.bin"))
+    overlay(base, disk, files)
+    if args.kernel:
+        inject_esp_kernel((base / "anyos-uefi.img").resolve(), disk, args.kernel.resolve())
     with boot(args, disk, fresh=True, online=False) as guest:
-        for _ in range(2):
-            result = guest.command("lxe apt install -y caseprobe", expected_status=1)
-            assert b"case conflict" in result and b"Xpaint.h" in result and b"xpaint.h" in result, result[-800:]
-            assert b"Setting up caseprobe" not in result
-            assert b"preserved" in guest.command("/System/bin/cat " + existing)
-            missing = guest.command("/System/bin/cat " + root + "/opt/early "
-                                    "/System/var/lxe/db/bookworm/installed/_System_var_lxe_rootfs/caseprobe")
-            assert missing.count(b"No such file or directory") == 2, missing[-800:]
-        print("PASS case conflict preserved payload and package state on retry")
+        install = "lxe apt install -y caseprobe"
+        for _ in range(2):  # again over the files of the first time
+            guest.command(install)
+            install = f"lxe pkg install {cache}/caseprobe_1_caseprobe.deb"
+            assert b"PASS" in guest.command(f"lxe run /opt/linux_case_names /{target}")
+        assert b"/include" in guest.command(f"/System/bin/cat {root}/var/lib/lxe/case-names")
+        print("PASS files that differ in letter case")
 
 
 if __name__ == "__main__":

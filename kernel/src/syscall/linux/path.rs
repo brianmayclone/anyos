@@ -134,7 +134,7 @@ pub(super) fn linux_strip_rootfs(path: &str) -> String {
     if path == rootfs {
         String::from("/")
     } else if path.starts_with(&rootfs) && path.as_bytes().get(rootfs.len()) == Some(&b'/') {
-        String::from(&path[rootfs.len()..])
+        case_names::shown_path(String::from(&path[rootfs.len()..]))
     } else {
         String::from(path)
     }
@@ -190,6 +190,7 @@ pub(super) fn linux_resolve_translated_path(
 /// cached paths for affected roots, including misses for parent directories
 /// and aliases reached via symlinks. Native exFAT paths can differ in case.
 pub(crate) fn invalidate_native_paths(paths: &[&str]) {
+    paths.iter().for_each(|path| case_names::changed(path));
     let unaffected = |root: &str| {
         !paths.iter().any(|path| {
             path.get(..root.len()).is_some_and(|s| s.eq_ignore_ascii_case(root))
@@ -205,13 +206,16 @@ pub(super) fn linux_resolve_cache_invalidate_path(path: &str) {
     if rootfs.is_empty() {
         return invalidate_native_paths(&[path]); // it may lie in the Linux root
     }
+    case_names::changed(path);
     let normalized = crate::fs::path::normalize(path);
+    let shown = case_names::shown_path(normalized.clone());
     let mut cache = LXE_RESOLVE_CACHE.lock();
     cache.retain(|entry| {
         if entry.rootfs != rootfs {
             return true;
         }
         !linux_cache_path_affected(&entry.path, &normalized)
+            && !linux_cache_path_affected(&entry.path, &shown)
     });
     drop(cache);
 
@@ -221,6 +225,7 @@ pub(super) fn linux_resolve_cache_invalidate_path(path: &str) {
             return true;
         }
         !linux_cache_path_affected(&entry.path, &normalized)
+            && !linux_cache_path_affected(&entry.path, &shown)
     });
 }
 
@@ -313,12 +318,16 @@ fn linux_resolve_translated_path_inner(
         return Ok(candidate);
     }
 
+    let cases = case_names::of(rootfs);
     for (idx, component) in components.iter().enumerate() {
         let is_last = idx == components.len() - 1;
         if !candidate.ends_with('/') {
             candidate.push('/');
         }
-        candidate.push_str(component);
+        match &cases {
+            Some(cases) => cases.push(rootfs, &mut candidate, component),
+            None => candidate.push_str(component),
+        }
         if cacheable && linux_negative_path_cache_contains(generation, rootfs, &candidate) {
             if is_last && allow_missing_final {
                 return Ok(candidate);

@@ -218,6 +218,32 @@ def stage_package(deb, name, item, root, database):
     return meta.replace("\n", "\nStatus: install ok installed\n", 1).rstrip() + "\n\n"
 
 
+def stored_name(name):
+    """See kernel/src/syscall/linux/case_names.rs."""
+    bits = "".join("01"[c.isupper()] for c in name if c.isascii() and c.isalpha())
+    bits += "0" * (-len(bits) % 4)
+    return name + ".~" + "".join(f"{int(bits[i:i + 4], 2):x}" for i in range(0, len(bits), 4)) + "~"
+
+
+def separate_case(root):
+    """The target volume folds case. Of names that differ in nothing else all
+    but the first get a stored name, which the kernel hides from Linux."""
+    directories = []
+    for path, dirs, files in os.walk(root):
+        kept = {}
+        for name in sorted(dirs + files):
+            if kept.setdefault(name.lower(), name) == name:
+                continue
+            os.rename(os.path.join(path, name), os.path.join(path, stored_name(name)))
+            if name in dirs:
+                dirs[dirs.index(name)] = stored_name(name)
+            rel = os.path.relpath(path, root)
+            if rel not in directories:
+                directories.append(rel)
+    if directories:
+        write(root / "var/lib/lxe/case-names", "".join(f"{rel}\n" for rel in directories))
+
+
 def stage(args, lock):
     output = args.output.resolve()
     require(args.command == "installer" or not output.exists(), "use a new output directory")
@@ -283,6 +309,7 @@ def stage(args, lock):
                 archive.chmod(0o644)
                 verify(archive, item)
         write(db / "base.sha256", digest(args.lock) + "\n")
+        separate_case(root)
         if args.command == "installer":
             # ISO9660 folds case and loses symlinks. Emit a bounded USTAR
             # subset in dependency order, with all symlinks last.
