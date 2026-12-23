@@ -1,6 +1,8 @@
 //! Named and unnamed anonymous and file-backed sections. Capture the file once,
 //! independently of the caller's seek position. Each view retains its own
 //! references to those frames, even after both handles have been closed.
+//! An image is checked at once, but only its first view reads the contents:
+//! programs also create sections of very large libraries just to own them.
 use super::*;
 use crate::{
     fs::vfs,
@@ -79,9 +81,37 @@ impl Section {
 
 enum Backing {
     Fixed(vfs::shm::Object),
+    Image(Image),
     Reserved(u64, Arc<vma::reservation::SharedPages>),
 }
 
+struct Image {
+    file: Writer,
+    file_size: u64,
+    size: u64,
+    pages: crate::sync::spinlock::Spinlock<Option<Arc<vfs::shm::Object>>>,
+}
+
+impl Image {
+    fn new(file: Writer, file_size: u64) -> Result<Self, u32> {
+        let size = crate::task::loader::windows_inspection_image_size(file.0, file_size)?;
+        Ok(Self { file, file_size, size, pages: crate::sync::spinlock::Spinlock::new(None) })
+    }
+
+    fn load(&self) -> Result<Arc<vfs::shm::Object>, u32> {
+        if let Some(pages) = self.pages.lock().as_ref() {
+            return Ok(pages.clone());
+        }
+        // Read without the lock. If two callers do so, the first one wins.
+        let pages = Arc::new(crate::task::loader::windows_inspection_image(self.file.0, self.file_size)?);
+        if pages.size != self.size {
+            return Err(193);
+        }
+        Ok(self.pages.lock().get_or_insert(pages).clone())
+    }
+}
+
+/// Keeps a file open.
 struct Writer(u32);
 
 impl Drop for Writer {
@@ -193,7 +223,7 @@ fn create(regs: &SyscallRegs, wide: bool) -> Result<u64, u32> {
         }
     } else {
         let (data, writer) = file_section(regs.r10, limit, writable, image)?;
-        (Backing::Fixed(data), writer)
+        (data, writer)
     };
     let attributes = if image {
         flags & !2
@@ -245,6 +275,7 @@ pub(super) fn query_basic(regs: &SyscallRegs) -> u32 {
     }
     let size = match &section.data {
         Backing::Fixed(data) => data.size,
+        Backing::Image(image) => image.size,
         Backing::Reserved(limit, _) => *limit,
     };
     info[8..12].copy_from_slice(&section.attributes.to_le_bytes());
@@ -262,7 +293,7 @@ fn file_section(
     limit: u64,
     writable: bool,
     image: bool,
-) -> Result<(vfs::shm::Object, Option<Writer>), u32> {
+) -> Result<(Backing, Option<Writer>), u32> {
     let fd = map_fd_handle(handle).ok_or(6u32)?;
     let id = files::regular_file(fd).ok_or(6u32)?;
     if !vfs::try_incref(id) {
@@ -293,12 +324,9 @@ fn file_section(
         return Err(1006);
     }
     if image {
-        // Keep the existing file pin and read permission check. MapViewOfFile
-        // maps these immutable frames with the regular read-only NX flags.
-        return Ok((
-            crate::task::loader::windows_inspection_image(id, len)?,
-            None,
-        ));
+        // MapViewOfFile maps the immutable frames of the image with the
+        // regular read-only NX flags.
+        return Ok((Backing::Image(Image::new(pin, len)?), None));
     }
     let size = if limit == 0 { len } else { limit };
     let data = if writable {
@@ -306,7 +334,7 @@ fn file_section(
     } else {
         vfs::shm::Object::load_read_only(id, size)
     }.map_err(|_| 8u32)?;
-    Ok((data, writable.then_some(pin)))
+    Ok((Backing::Fixed(data), writable.then_some(pin)))
 }
 
 fn unmap(base: u64, size: u64) -> bool {
@@ -335,7 +363,7 @@ pub(super) fn query_fixed(pd: u64, page: u64) -> Option<(u64, u64, u32, u32, u32
     let processes = WXE_PROCESSES.lock();
     let views = &processes.iter().find(|p| p.pd == pd)?.views;
     let v = views.iter().find(|v| {
-        page >= v.base && page - v.base < v.size && matches!(v.section.data, Backing::Fixed(_))
+        page >= v.base && page - v.base < v.size && !matches!(v.section.data, Backing::Reserved(..))
     })?;
     let protection = v.mode.protection();
     // SEC_IMAGE_NO_EXECUTE also contains SEC_IMAGE. VirtualQuery
@@ -361,6 +389,7 @@ pub(super) fn map(regs: &SyscallRegs, wanted: u64) -> Option<u64> {
     let offset = pair(regs.r8, regs.r9);
     let capacity = match &section.data {
         Backing::Fixed(data) => data.size,
+        Backing::Image(image) => image.size,
         Backing::Reserved(limit, _) => *limit,
     };
     let remain = capacity.checked_sub(offset)?;
@@ -399,6 +428,13 @@ pub(super) fn map(regs: &SyscallRegs, wanted: u64) -> Option<u64> {
     let narrow = scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386;
     let base = match &section.data {
         Backing::Fixed(data) => map_fixed(pd, size, data, offset, mode, narrow, wanted),
+        Backing::Image(image) => match image.load() {
+            Ok(pages) => map_fixed(pd, size, &pages, offset, mode, narrow, wanted),
+            Err(error) => {
+                write_user_u32(last_error_address(), error);
+                return None;
+            }
+        },
         Backing::Reserved(_, pages) => vma::reservation::map_shared(
             pd, wanted, size, pages.clone(), offset, mode == ViewMode::SharedWrite, narrow,
         ),
@@ -496,7 +532,7 @@ fn map_fixed(
 impl View {
     fn unmap(&self) -> bool {
         match &self.section.data {
-            Backing::Fixed(_) => unmap(self.base, self.size),
+            Backing::Fixed(_) | Backing::Image(_) => unmap(self.base, self.size),
             Backing::Reserved(..) => scheduler::current_thread_page_directory()
                 .is_some_and(|pd| vma::reservation::unmap_shared(pd, self.base)),
         }

@@ -22,6 +22,7 @@ I int GlobalMemoryStatusEx(void *);
 I u32 NtQueryInformationProcess(P, u32, void *, u32, u32 *);
 I P CreateFileW(const W *, u32, u32, void *, u32, u32, P);
 I int DeleteFileW(const W *);
+__declspec(dllimport) P CreateNamedPipeW(const W *, u32, u32, u32, u32, u32, u32, const void *);
 I P CreateEventW(void *, int, int, const W *);
 I P OpenEventW(u32, int, const W *);
 I int SetEvent(P);
@@ -164,9 +165,18 @@ static void lowered(void) {
     CHECK(event && CloseHandle(event));
     CHECK(!OpenEventW(2, 0, name) && GetLastError() == 5);
     CHECK(OpenProcessToken((P)-1, 0x88, &token) && level(token) == 0x1000 && !IsTokenRestricted(token));
+    // What it creates has its own level: it can open that again.
+    static const W pipe[] = L"\\\\.\\pipe\\wxe-low-level", low_event[] = L"wxe-low-level-event";
+    P server = CreateNamedPipeW(pipe, 0x40080003, 0, 1, 4096, 4096, 5000, 0);
+    CHECK(server != ~0ull);
+    P client = CreateFileW(pipe, 0x12019b, 0, 0, 3, 0x40100000, 0);
+    CHECK(client != ~0ull && CloseHandle(client) && CloseHandle(server));
+    P made = CreateEventW(0, 1, 0, low_event), again = OpenEventW(2, 0, low_event);
+    CHECK(made && again && CloseHandle(again));
     // It can lower itself further, but not go back.
     CHECK(SetTokenInformation(token, 25, &(Entry){&untrusted, 0x20}, sizeof(Entry)) && level(token) == 0);
     CHECK(!SetTokenInformation(token, 25, &(Entry){&low, 0x20}, sizeof(Entry)));
+    CHECK(!OpenEventW(2, 0, low_event) && GetLastError() == 5 && CloseHandle(made));
     ExitProcess(43);
 }
 

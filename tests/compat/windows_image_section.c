@@ -80,6 +80,14 @@ void mainCRTStartup(void) {
     write_image(h);
     if (CreateFileMappingW(h,0,0x1000002,0,0,0) || GetLastError() != 193)
         ExitProcess(6);
+    // The section of a very large image takes no memory until it is mapped.
+    image[0x19c/4] = 512, image[0x190/4] = 0x17fff000, image[0xd0/4] = 0x18000000;
+    write_image(h);
+    H large[8];
+    for (int i = 0; i < 8; ++i)
+        if (!(large[i] = CreateFileMappingW(h,0,0x1000002,0,0,0))) ExitProcess(14);
+    for (int i = 0; i < 8; ++i)
+        if (!CloseHandle(large[i])) ExitProcess(15);
     if (!CloseHandle(h) || !DeleteFileW(name)) ExitProcess(7);
     if (view[0] != 0x5a4d || view[128] || view[1024] != 0x1234abcd ||
         view[1151] != 0x87654321 || view[1152] || view[2047] || !UnmapViewOfFile(view))

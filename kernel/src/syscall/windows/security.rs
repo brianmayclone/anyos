@@ -249,6 +249,17 @@ impl MandatoryLabel {
         };
         Self { level: MEDIUM, restricted }
     }
+
+    /// Of a new object whose descriptor names no label. What a process below
+    /// medium creates has its own level, so that it can use the object again.
+    fn created(kind: Kind) -> Self {
+        let (uid, _, limits) = crate::task::scheduler::current_thread_credentials();
+        Self::absent(kind).lowered(limits.level(uid))
+    }
+
+    fn lowered(self, level: u32) -> Self {
+        Self { level: self.level.min(level), ..self }
+    }
 }
 
 fn label(sd: u64, offset: u32, kind: Kind) -> Result<MandatoryLabel, u32> {
@@ -331,7 +342,7 @@ impl Policy {
     /// name. Never retain a user address or trust the size across copies.
     pub(super) fn capture(sd: u64, kind: Kind) -> Result<Self, u32> {
         if sd == 0 {
-            return Ok(Self::standard(MandatoryLabel::absent(kind)));
+            return Ok(Self::standard(MandatoryLabel::created(kind)));
         }
         let header = copy_user_bytes(sd, 20, 20).ok_or(INVALID_DESCRIPTOR)?;
         let control = u16::from_le_bytes([header[2], header[3]]);
@@ -355,12 +366,12 @@ impl Policy {
             raw[..slot].copy_from_slice(&bytes[4 * slot..]);
             let acl = u64::from_le_bytes(raw);
             if acl == 0 {
-                return Ok(Self::standard(MandatoryLabel::absent(kind)));
+                return Ok(Self::standard(MandatoryLabel::created(kind)));
             }
             if control & 4 == 0 || acl % 4 != 0 {
                 return Err(INVALID_DESCRIPTOR);
             }
-            return Self::capture_acl(acl, kind, MandatoryLabel::absent(kind));
+            return Self::capture_acl(acl, kind, MandatoryLabel::created(kind));
         }
         if control & 0x8000 == 0 {
             return Err(INVALID_DESCRIPTOR);
@@ -396,7 +407,7 @@ impl Policy {
             }
             label(sd, sacl, kind)?
         } else {
-            MandatoryLabel::absent(kind)
+            MandatoryLabel::created(kind)
         };
         let offset = u32::from_le_bytes(header[16..20].try_into().unwrap());
         if offset == 0 {

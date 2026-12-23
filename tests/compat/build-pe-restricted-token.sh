@@ -12,7 +12,7 @@ library() {
 }
 library kernel32 ExitProcess GetCommandLineW CloseHandle DuplicateHandle GetModuleFileNameW CreateProcessW WaitForSingleObject \
     GetExitCodeProcess ResumeThread GetLastError OpenProcess GetCurrentProcessId CreateFileW DeleteFileW \
-    CreateEventW OpenEventW SetEvent CreateThread GlobalMemoryStatusEx
+    CreateEventW OpenEventW SetEvent CreateThread GlobalMemoryStatusEx CreateNamedPipeW
 library ntdll NtQueryInformationProcess
 library advapi32 OpenThreadToken AdjustTokenPrivileges InitializeAcl IsValidAcl AddMandatoryAce BuildTrusteeWithSidW OpenProcessToken DuplicateTokenEx CreateRestrictedToken GetTokenInformation SetTokenInformation \
     IsTokenRestricted SetThreadToken RevertToSelf CheckTokenMembership CreateProcessAsUserW

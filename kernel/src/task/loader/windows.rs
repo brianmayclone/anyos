@@ -2203,53 +2203,83 @@ fn inspect_pe_headers(
     })
 }
 
-/// Make a file-inspection image only. No imports, relocation, TLS, code
-/// execution or loader registration occur for these read-only mappings.
+/// The checked headers of a file for inspection as an image.
 #[cfg(target_arch = "x86_64")]
-pub(crate) fn inspection_image(id: u32, file_len: u64) -> Result<crate::fs::vfs::shm::Object, u32> {
-    use crate::fs::vfs;
-    const BAD_IMAGE: u32 = 193;
-    fn read_exact(id: u32, mut offset: u64, mut data: &mut [u8]) -> Result<(), u32> {
-        while !data.is_empty() {
-            let n = vfs::read_at(id, offset, data).map_err(|_| 30u32)?;
-            if n == 0 {
-                return Err(BAD_IMAGE);
-            }
-            offset += n as u64;
-            data = &mut data[n..];
+struct InspectedImage {
+    prefix: Vec<u8>,
+    headers: usize,
+    size: u64,
+    sections: Vec<PeSection>,
+}
+
+#[cfg(target_arch = "x86_64")]
+fn read_image_file(id: u32, mut offset: u64, mut data: &mut [u8]) -> Result<(), u32> {
+    while !data.is_empty() {
+        let n = crate::fs::vfs::read_at(id, offset, data).map_err(|_| 30u32)?;
+        if n == 0 {
+            return Err(193);
         }
-        Ok(())
+        offset += n as u64;
+        data = &mut data[n..];
     }
+    Ok(())
+}
+
+#[cfg(target_arch = "x86_64")]
+fn inspect_image(id: u32, file_len: u64) -> Result<InspectedImage, u32> {
+    const BAD_IMAGE: u32 = 193;
     let prefix_size = file_len.min(128 << 10) as usize;
     let mut prefix = Vec::new();
     prefix.try_reserve_exact(prefix_size).map_err(|_| 8u32)?;
     prefix.resize(prefix_size, 0);
-    read_exact(id, 0, &mut prefix)?;
+    read_image_file(id, 0, &mut prefix)?;
     let pe = inspect_pe_headers(&prefix, file_len, true, true).map_err(|_| BAD_IMAGE)?;
     let headers = pe.size_of_headers as usize;
-    if pe.section_count == 0 || headers < pe.sections_offset + pe.section_count as usize * 40
-        || headers > prefix.len() || pe.size_of_image as u64 > vfs::shm::MAX_SHM_BYTES
-    {
+    let count = pe.section_count as usize;
+    if count == 0 || headers < pe.sections_offset + count * 40 || headers > prefix.len() {
         return Err(BAD_IMAGE);
     }
-    let mut data = vfs::shm::Object::zeroed(pe.size_of_image as u64).map_err(|_| 8u32)?;
-    data.initialize_at(0, &prefix[..headers]).map_err(|_| 8u32)?;
     let mut end = headers as u64;
-    let mut scratch = Vec::new();
-    scratch.try_reserve_exact(64 << 10).map_err(|_| 8u32)?;
-    scratch.resize(64 << 10, 0);
-    for index in 0..pe.section_count as usize {
+    let mut sections = Vec::new();
+    sections.try_reserve_exact(count).map_err(|_| 8u32)?;
+    for index in 0..count {
         let section = parse_section(&prefix, pe.sections_offset + index * 40).map_err(|_| BAD_IMAGE)?;
         let dest = section.virtual_address as u64;
         if dest < end || (section.raw_size > 0 && section.raw_ptr < pe.size_of_headers) {
             return Err(BAD_IMAGE);
         }
         end = dest + section.virtual_size.max(section.raw_size) as u64;
+        sections.push(section);
+    }
+    Ok(InspectedImage { prefix, headers, size: pe.size_of_image as u64, sections })
+}
+
+/// Check the headers of a file and return the size of its image.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn inspection_image_size(id: u32, file_len: u64) -> Result<u64, u32> {
+    inspect_image(id, file_len).map(|image| image.size)
+}
+
+/// Make a file-inspection image only. No imports, relocation, TLS, code
+/// execution or loader registration occur for these read-only mappings.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn inspection_image(id: u32, file_len: u64) -> Result<crate::fs::vfs::shm::Object, u32> {
+    use crate::fs::vfs;
+    let image = inspect_image(id, file_len)?;
+    if image.size > vfs::shm::MAX_SHM_BYTES {
+        return Err(8);
+    }
+    let mut data = vfs::shm::Object::zeroed(image.size).map_err(|_| 8u32)?;
+    data.initialize_at(0, &image.prefix[..image.headers]).map_err(|_| 8u32)?;
+    let mut scratch = Vec::new();
+    scratch.try_reserve_exact(64 << 10).map_err(|_| 8u32)?;
+    scratch.resize(64 << 10, 0);
+    for section in &image.sections {
         let mut copied = 0;
         while copied < section.raw_size as usize {
             let n = scratch.len().min(section.raw_size as usize - copied);
-            read_exact(id, section.raw_ptr as u64 + copied as u64, &mut scratch[..n])?;
-            data.initialize_at(dest + copied as u64, &scratch[..n]).map_err(|_| 8u32)?;
+            read_image_file(id, section.raw_ptr as u64 + copied as u64, &mut scratch[..n])?;
+            data.initialize_at(section.virtual_address as u64 + copied as u64, &scratch[..n]).map_err(|_| 8u32)?;
             copied += n;
         }
     }
