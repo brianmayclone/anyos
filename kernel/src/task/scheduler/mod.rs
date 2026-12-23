@@ -2652,7 +2652,7 @@ pub fn schedule_tick() -> bool {
 }
 
 /// A remote wakeup requests a scheduling decision, not a CPU time sample.
-/// Like a timer IRQ it must never wait for the scheduler lock.
+/// Only an idle CPU waits for the scheduler lock, and only briefly.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn schedule_from_ipi() {
     let cpu = crate::arch::hal::cpu_id();

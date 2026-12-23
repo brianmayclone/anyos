@@ -924,8 +924,11 @@ pub fn resched_cpu(cpu_id: usize) {
     if cpu_id >= count {
         return;
     }
-    let my_cpu = current_cpu_id() as usize;
-    if cpu_id == my_cpu {
+    // A device interrupt that ends an idle wait returns straight to `hlt`.
+    // Without an interrupt of its own the CPU would start the thread it just
+    // woke only at the next timer tick, up to 1 ms later. A running thread is
+    // left alone, it reaches a scheduling point by itself.
+    if cpu_id == current_cpu_id() as usize && crate::task::scheduler::cpu_has_active_thread(cpu_id) {
         return;
     }
     let lapic_id = CPU_TO_LAPIC[cpu_id].load(Ordering::Relaxed);
