@@ -1573,6 +1573,13 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsVa
             return el_replace_children(vm, &[fragment]);
         }
     }
+    if name == "outerHTML" {
+        // The parsed nodes take the place of the element right away.
+        let parent = live_parent(vm, &vm.current_this.clone());
+        let context = crate::dom::Tag::from_str(&read_tag_name(vm, extract_node_id(&parent)).to_ascii_lowercase());
+        let fragment = components::parse_within(vm, &value.to_js_string(), context);
+        return insert_siblings(vm, &[fragment], false, true);
+    }
     if let Some(bridge) = get_bridge(vm) {
         match name.as_str() {
             "textContent" | "innerText" | "nodeValue" | "data" | "text" => {
@@ -1583,12 +1590,6 @@ pub(super) fn reflected_set(vm: &mut Vm, args: &[JsValue], name: String) -> JsVa
             }
             "innerHTML" => {
                 bridge.mutations.push(DomMutation::SetInnerHTML {
-                    node_id: nid,
-                    html: value.to_js_string(),
-                });
-            }
-            "outerHTML" => {
-                bridge.mutations.push(DomMutation::SetOuterHTML {
                     node_id: nid,
                     html: value.to_js_string(),
                 });

@@ -501,6 +501,14 @@ pub(in crate::js) fn upgrade(vm: &mut Vm, node: &JsValue, tag: &str) {
     }
 }
 
+fn is_defined(vm: &mut Vm, id: i64) -> bool {
+    let tag = super::read_tag_name(vm, id);
+    tag.contains('-') && matches!(
+        vm.get_global("customElements").get_property("__entries").get_property(&tag.to_ascii_lowercase()),
+        JsValue::Function(_)
+    )
+}
+
 /// Without definitions there is no element to upgrade or notify.
 fn any_defined(vm: &mut Vm) -> bool {
     matches!(vm.get_global("customElements").get_property("__entries"),
@@ -558,7 +566,12 @@ fn react(vm: &mut Vm, id: i64, leave: bool, enter: bool) {
         }
         let node = get_bridge(vm).and_then(|b| b.element_wrappers.get(&id).cloned());
         pending.extend(read_all_child_ids(vm, id).into_iter().rev());
-        let Some(node) = node else { continue };
+        // Parsed descendants have no script object yet, but still come to life.
+        let node = match node {
+            Some(node) => node,
+            None if enter && is_defined(vm, id) => make_element(vm, id),
+            None => continue,
+        };
         let shadow = extract_node_id(&node.get_property("shadowRoot"));
         if shadow != -9999 {
             pending.push(shadow);
@@ -1431,6 +1444,34 @@ mod tests {
             run('closed',true);
         "#)]);
         assert_eq!(js.engine.vm().get_global("events").to_js_string(), "ih.i.ih.");
+    }
+
+    #[test]
+    fn nested_components_of_parsed_markup_come_to_life() {
+        let dom = html::parse("<body><main></main></body>");
+        let mut js = JsRuntime::new();
+        js.execute_script_sources(&dom, "https://a.test/", &[String::from(r#"
+            class A extends HTMLElement {
+                constructor() { super(); this.up = 1; }
+                connectedCallback() { this.on = (this.on || 0) + 1; }
+            }
+            customElements.define('x-a', A);
+            const markup = '<x-a></x-a><p><x-a><x-a></x-a></x-a></p>';
+            const main = document.querySelector('main');
+            const ways = [
+                d => { d.innerHTML = markup; },
+                d => d.insertAdjacentHTML('beforeend', markup),
+                d => { const e = document.createElement('i'); d.append(e); e.outerHTML = markup; },
+                d => { const e = document.createElement('div'); e.innerHTML = markup; d.append(e); },
+            ];
+            var seen = ways.map(way => {
+                const d = document.createElement('div');
+                main.append(d);
+                way(d);
+                return [...d.querySelectorAll('x-a')].map(e => '' + e.up + e.on).join();
+            }).join(' ') + ' ' + main.querySelectorAll('i').length;
+        "#)]);
+        assert_eq!(js.engine.vm().get_global("seen").to_js_string(), "11,11,11 11,11,11 11,11,11 11,11,11 0");
     }
 
     #[test]
