@@ -518,7 +518,7 @@ Portable Network Graphics.
 | 8-bit grayscale, with or without alpha | Yes |
 | Filter types 0-4 (None, Sub, Up, Average, Paeth) | Yes |
 | DEFLATE decompression | Yes (fixed + dynamic Huffman) |
-| Interlaced (Adam7) | No |
+| Interlaced (Adam7) | Yes |
 | 16-bit channels | No |
 | Palette (indexed color) | 1, 2, 4 and 8 bits, including palette transparency |
 
@@ -636,7 +636,7 @@ Each frame is an independent baseline JPEG that can be decoded in any order.
 | `probe()` returns `None` | File is not BMP/PNG/JPEG/GIF/ICO/WebP or too short | Check file format, ensure >= 8 bytes |
 | `video_probe()` returns `None` | File is not MJV or too short | Check file format, ensure >= 32 bytes |
 | `InvalidData` | Corrupt header, truncated file | Verify file integrity |
-| `Unsupported` | Interlaced PNG, 16-bit PNG, RLE BMP | Convert to supported format |
+| `Unsupported` | 16-bit PNG, RLE BMP | Convert to supported format |
 | `BufferTooSmall` | `pixels.len() < width * height` | Allocate `width * height` u32s |
 | `ScratchTooSmall` | `scratch.len() < scratch_needed` | Use `scratch_needed` from `probe()` |
 
