@@ -1422,6 +1422,11 @@ fn insert_detached_open(result: DetachedOpenResult) -> Result<FileDescriptor, Fs
         }
     }
 
+    // Before the slot can be missing: the file is truncated in any case.
+    if result.flags.truncate && result.flags.write && matches!(result.fs_id, 3 | 6) {
+        publish_exfat_resize(state, &result.path, result.inode, result.size, result.times);
+    }
+
     let slot_id = state.alloc_slot().ok_or(FsError::TooManyOpenFiles)?;
     let position = if result.flags.append { result.size } else { 0 };
     let file = OpenFile {
@@ -4507,6 +4512,23 @@ fn publish_exfat_extent(state: &mut VfsState, slot: usize, old_inode: u32) {
     }
 }
 
+/// Every open description of a resized file follows it. One that kept the old
+/// extent would read and write clusters that may belong to another file by now.
+fn publish_exfat_resize(state: &mut VfsState, path: &str, inode: u32, size: u64, times: FileTimes) {
+    for file in state.open_files.iter_mut().flatten() {
+        if matches!(file.fs_id, 3 | 6) && !file.path_retired && file.path == path
+            && !file.entry_dirty && file.append_buffer.is_empty()
+        {
+            file.inode = inode;
+            file.size = size;
+            file.times = times;
+            file.readahead.reset(file.position);
+            file.seek_cache_offset = 0;
+            file.seek_cache_cluster = 0;
+        }
+    }
+}
+
 fn finish_detached_exfat_write(
     slot_id: FileDescriptor,
     plan: &DetachedWrite,
@@ -6996,18 +7018,7 @@ fn resize_backing(path: &str, new_size: u64) -> Result<(), FsError> {
         // keeping each file offset unchanged, including beyond a new EOF.
         let mut vfs = vfs_lock();
         let state = vfs.as_mut().ok_or(FsError::IoError)?;
-        for file in state.open_files.iter_mut().flatten() {
-            if matches!(file.fs_id, 3 | 6) && !file.path_retired && file.path == path
-                && !file.entry_dirty && file.append_buffer.is_empty()
-            {
-                file.inode = inode;
-                file.size = new_size;
-                file.times = times;
-                file.readahead.reset(file.position);
-                file.seek_cache_offset = 0;
-                file.seek_cache_cluster = 0;
-            }
-        }
+        publish_exfat_resize(state, path, inode, new_size, times);
         return Ok(());
     }
 
