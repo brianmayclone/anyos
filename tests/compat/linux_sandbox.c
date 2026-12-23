@@ -118,6 +118,15 @@ static int inside(void) {
     CHECK(mkdir("/newroot/dev/pts", 0755) == 0);
     CHECK(mount("devpts", "/newroot/dev/pts", "devpts", MS_NOSUID | MS_NOEXEC, "newinstance,ptmxmode=0666,mode=620") == 0);
     CHECK(symlink("pts/ptmx", "/newroot/dev/ptmx") == 0);
+    static const char *system[] = {"block", "bus", "class", "dev", "devices"};
+    CHECK(mkdir("/newroot/sys", 0755) == 0);
+    for (int i = 0; i < 5; i++) {
+        char from[64];
+        snprintf(from, sizeof from, "/oldroot/sys/%s", system[i]);
+        snprintf(name, sizeof name, "/newroot/sys/%s", system[i]);
+        CHECK(mkdir(name, 0755) == 0);
+        bind_to(from, name, MS_RDONLY | MS_NODEV);
+    }
     CHECK(mkdir("/newroot/tmp", 0755) == 0);
     CHECK(mount("tmpfs", "/newroot/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0755") == 0);
     CHECK(mount("oldroot", "oldroot", NULL, MS_SILENT | MS_REC | MS_PRIVATE, NULL) == 0);
@@ -131,6 +140,7 @@ static int inside(void) {
     /* What a program finds, and what it does not. */
     CHECK(stat("/usr/bin", &st) == 0 && stat("/bin/", &st) == 0);
     CHECK(stat("/oldroot/usr", &st) == -1 && stat("/etc", &st) == -1 && stat("/newroot", &st) == -1);
+    CHECK(stat("/sys/devices/system/cpu", &st) == 0 && stat("/sys/fs", &st) == -1);
     CHECK(open("/usr/linux_sandbox", O_CREAT | O_WRONLY, 0644) == -1);
     CHECK(readlink("/proc/self", name, sizeof name) == 1 && name[0] == '1');
     int fd = open("/dev/null", O_RDWR);

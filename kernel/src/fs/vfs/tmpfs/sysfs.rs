@@ -28,6 +28,12 @@ pub(crate) fn volume() -> Result<Arc<Volume>, FsError> {
     {
         let mut tree = volume.tree.lock();
         for path in [
+            // Always present on Linux, also without any device. Sandboxes bind
+            // them by name.
+            "/block",
+            "/bus",
+            "/class",
+            "/dev",
             "/fs",
             "/fs/cgroup",
             "/devices",
