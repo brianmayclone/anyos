@@ -574,7 +574,7 @@ pub(super) fn intrinsic_width(
     least: bool,
 ) -> i32 {
     let cx = Context { dom, styles, pseudo, images, viewport_w };
-    let mut items = collect_items(&cx, container, &dom.get(container).children);
+    let mut items = collect_items(&cx, container, pseudo.children(dom, container));
     let placement = arrange(&styles[container], &GridSpace::default(), None, &mut items);
     let space = if least { Space::MinContent } else { Space::MaxContent };
     total(&size_columns(&cx, &placement.columns, space, false, &mut items), placement.columns.gap)
@@ -752,7 +752,7 @@ fn depends_on_height(cx: &Context, source: &Source) -> bool {
             || !style.align_content_is_normal
     };
     flexible(&cx.styles[id])
-        || cx.dom.get(id).children.iter().any(|&child| {
+        || cx.pseudo.children(cx.dom, id).iter().any(|&child| {
             let style = &cx.styles[child];
             style.display != Display::None
                 && (style.height_pct.is_some() || style.height_calc.is_some()
@@ -841,7 +841,7 @@ fn lay_out_subgrid(
     let rows = inset(
         rows.filter(|_| by_row), bx.padding.top + bx.border_top_width, bx.padding.bottom + bx.border_bottom_width,
     );
-    let children = &cx.dom.get(id).children;
+    let children = cx.pseudo.children(cx.dom, id);
     let out_of_flow: Vec<LayoutBox> = bx.children.iter().filter(|child| child.is_out_of_flow).cloned().collect();
     bx.children.clear();
     let height = layout_grid(

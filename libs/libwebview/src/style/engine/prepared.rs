@@ -41,7 +41,8 @@ fn is_distant(selector: &Selector) -> bool {
             | PseudoClass::Invalid
             | PseudoClass::Default
             | PseudoClass::Indeterminate => true,
-            PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => {
+            PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list)
+                | PseudoClass::HostMatches(list) | PseudoClass::Slotted(list) => {
                 list.iter().any(is_distant)
             }
             _ => false,
@@ -134,7 +135,8 @@ impl AttrRecalcFeatures {
         // attributes / classes / ids of the subject element.
         for pc in &s.pseudo_classes {
             match pc {
-                PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list) => {
+                PseudoClass::Not(list) | PseudoClass::Is(list) | PseudoClass::Where(list)
+                | PseudoClass::HostMatches(list) | PseudoClass::Slotted(list) => {
                     for inner in list {
                         self.collect_selector(inner);
                     }
@@ -448,7 +450,11 @@ impl RuleIndex {
                     sets_content,
                     phases,
                 });
-                if let Some(leaf) = leaf_simple(selector) {
+                // The parts next to `::slotted()` belong to the slot.
+                let slotted = |leaf: &&SimpleSelector| {
+                    leaf.pseudo_classes.iter().any(|class| matches!(class, PseudoClass::Slotted(_)))
+                };
+                if let Some(leaf) = leaf_simple(selector).filter(|leaf| !slotted(leaf)) {
                     // Class and ID values are case-sensitive. Only HTML
                     // attribute names use the folded-key lookup.
                     if let Some(id) = &leaf.id {

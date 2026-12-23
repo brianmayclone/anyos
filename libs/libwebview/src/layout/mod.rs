@@ -11,6 +11,7 @@
 
 pub(crate) mod counters;
 pub mod block;
+pub(crate) mod flat;
 pub mod flex;
 pub mod form;
 pub mod grid;
@@ -934,6 +935,11 @@ fn li_index(dom: &Dom, node_id: NodeId) -> u32 {
     idx
 }
 
+/// The parser keeps the markup of inline graphics as text.
+fn is_svg(dom: &Dom, id: NodeId) -> bool {
+    dom.tag(id) == Some(Tag::Svg)
+}
+
 fn list_start(dom: &Dom, parent: NodeId) -> u32 {
     dom.attr(parent, "start")
         .and_then(|s| s.parse::<i32>().ok())
@@ -1452,8 +1458,8 @@ pub fn layout_with_budget(
         crate::debug_heap_pos()
     );
 
+    pseudo.flat = flat::FlatTree::new(dom, styles, pseudo);
     counters::resolve(dom, styles, pseudo);
-
     pseudo.check_generated_boxes(dom);
 
     let body_id = dom.find_body().unwrap_or(0);
@@ -1562,7 +1568,7 @@ pub fn layout_with_budget(
         0
     };
 
-    let child_ids = &dom.get(body_id).children;
+    let child_ids = pseudo.children(dom, body_id);
     crate::debug_surf!(
         "[layout] body has {} direct children, content_width={}",
         child_ids.len(),
@@ -2428,29 +2434,23 @@ pub(super) fn layout_children_ex_with_budget(
             continue;
         }
 
-        // display: contents — skip the element box, promote children.
-        // Exception: SVG elements must NOT promote their children, because the
-        // HTML parser stores SVG inner markup as a raw Text node.  Promoting
-        // that text would render it as visible characters on the page.
-        if style.display == Display::Contents && dom.tag(cid) != Some(Tag::Svg) {
-            let grandchildren = &dom.get(cid).children;
-            let h = layout_children(
-                dom,
-                styles,
-                pseudo,
-                grandchildren,
-                flow_width,
-                parent,
-                cid,
-                images,
-                viewport_w,
-                viewport_h,
-                parent_height,
-                abs_y + cursor_y,
-                layout_budget_bottom,
+        // Only elements with generated content are left here, see `flat`.
+        if style.display == Display::Contents && !is_svg(dom, cid) {
+            let mut inner = LayoutBox::new(None, BoxType::Block);
+            inner.width = flow_width;
+            inner.x = bw + parent.padding.left;
+            inner.y = cursor_y;
+            let generated = |made: &Vec<Option<_>>| made.get(cid).and_then(|made: &Option<alloc::sync::Arc<ComputedStyle>>| {
+                block::build_pseudo_element_box(made.as_deref()?, flow_width, images, viewport_w)
+            });
+            inner.height = layout_children_ex_with_budget(
+                dom, styles, pseudo, pseudo.children(dom, cid), flow_width, &mut inner, cid, images,
+                viewport_w, parent_height, 0,
+                generated(&pseudo.before), generated(&pseudo.after), abs_y + cursor_y, layout_budget_bottom,
             );
-            cursor_y += h;
-            can_collapse_top &= h == 0;
+            cursor_y += inner.height;
+            can_collapse_top &= inner.height == 0;
+            parent.children.push(inner);
             i += 1;
             continue;
         }
@@ -2637,7 +2637,7 @@ pub(super) fn layout_children_ex_with_budget(
                 let (collapsed, _) = adjoining_margins(prev_margin_bottom, 0, child_margin_top, 0);
                 let child_y = cursor_y + collapsed - prev_margin_bottom;
                 let ordinal = if dom.tag(cid) == Some(Tag::Li)
-                    && core::ptr::eq(child_ids, dom.get(_parent_node).children.as_slice())
+                    && core::ptr::eq(child_ids, pseudo.children(dom, _parent_node))
                 {
                     if list_cursor == 0 {
                         list_ordinal = list_start(dom, _parent_node);
@@ -3566,7 +3566,7 @@ fn min_content_width(
         && st.flex_wrap == crate::style::FlexWrap::Nowrap;
     let mut width = 0i32;
     let mut first = true;
-    for &cid in &dom.nodes[node_id].children {
+    for &cid in pseudo.children(dom, node_id) {
         let child = &styles[cid];
         if child.display == Display::None
             || matches!(child.position, Position::Absolute | Position::Fixed)
@@ -3731,7 +3731,7 @@ fn measure_abs_auto_width(
         return width.min(max_width).max(1);
     }
 
-    let children = &dom.get(node_id).children;
+    let children = pseudo.children(dom, node_id);
     let is_row_flex = matches!(style.display, Display::Flex | Display::InlineFlex)
         && matches!(
             style.flex_direction,

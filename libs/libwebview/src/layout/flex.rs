@@ -343,12 +343,13 @@ fn clamp_intrinsic_outer_width(
 fn has_percent_sized_table_descendant(
     dom: &Dom,
     styles: &[ComputedStyle],
+    pseudo: &PseudoStyles,
     node_id: NodeId,
     is_row: bool,
 ) -> bool {
     // Check this node's children (we don't check the node itself — the caller
     // already verified the flex item has auto main-axis size).
-    for &cid in &dom.get(node_id).children {
+    for &cid in pseudo.children(dom, node_id) {
         let cst = &styles[cid];
         let has_pct = if is_row {
             cst.width_pct.is_some()
@@ -359,7 +360,7 @@ fn has_percent_sized_table_descendant(
             return true;
         }
         // Recurse into descendants.
-        if has_percent_sized_table_descendant(dom, styles, cid, is_row) {
+        if has_percent_sized_table_descendant(dom, styles, pseudo, cid, is_row) {
             return true;
         }
     }
@@ -553,7 +554,7 @@ fn max_content_width(
         return clamp_intrinsic_outer_width(st, content_w + pad_border, pad_border, viewport_w);
     }
 
-    let children = &dom.get(node_id).children;
+    let children = pseudo.children(dom, node_id);
     if matches!(st.display, Display::Grid | Display::InlineGrid) {
         let width = super::grid::intrinsic_width(dom, styles, pseudo, node_id, images, viewport_w, false);
         return clamp_intrinsic_outer_width(st, width.saturating_add(pad_border), pad_border, viewport_w);
@@ -860,7 +861,7 @@ pub fn layout_flex(
                 st.height.is_none() && st.height_pct.is_none() && st.height_calc.is_none()
             })
             && st.flex_grow == 0
-            && has_percent_sized_table_descendant(dom, styles, cid, is_row);
+            && has_percent_sized_table_descendant(dom, styles, pseudo, cid, is_row);
 
         items.push(FlexItem {
             node_id: cid,
@@ -1189,7 +1190,7 @@ pub fn layout_flex(
                         || (matches!(st.display, Display::Flex | Display::InlineFlex)
                             && matches!(st.flex_direction, FlexDirection::Row | FlexDirection::RowReverse)
                             && matches!(st.align_items, AlignItems::Center | AlignItems::FlexEnd))
-                        || dom.get(items[i].node_id).children.iter().any(|&child| {
+                        || pseudo.children(dom, items[i].node_id).iter().any(|&child| {
                             styles[child].height_pct.is_some() || styles[child].height_calc.is_some()
                         }))
             });

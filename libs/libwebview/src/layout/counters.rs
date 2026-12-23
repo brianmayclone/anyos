@@ -83,7 +83,7 @@ fn walk<'a>(
         apply(style, depth, state);
     }
     generated(dom, pseudo.before.get(id), (id, false), depth, state, results);
-    for &child in &dom.get(id).children {
+    for &child in pseudo.children(dom, id) {
         walk(dom, styles, pseudo, child, depth + 1, state, results);
     }
     generated(dom, pseudo.after.get(id), (id, true), depth, state, results);

@@ -2679,3 +2679,29 @@ fn a_border_on_one_side_moves_the_content_on_that_side_only() {
     assert_eq!((rect(&view, "a").3, rect(&view, "b").0, rect(&view, "b").1, rect(&view, "b").2), (16, 0, 6, 100));
     assert_eq!((rect(&view, "d").0, rect(&view, "d").1 - rect(&view, "c").1, rect(&view, "d").2), (8, 0, 392));
 }
+
+#[test]
+fn slots_and_contents_show_the_flat_tree() {
+    let mut view = WebView::new_headless(400, 400);
+    view.set_html(r#"<!doctype html><style>body{margin:0}.c{display:contents}i{display:block;height:10px}</style>
+        <div style="height:5px"></div><section class=c><section class=c><i id=a></i></section><i id=b></i></section><i id=c></i>
+        <x-box id=host open><i slot=top id=d><b id=k style="display:block;width:var(--gap)"></b></i><i id=e></i><i slot=none id=f></i><i slot=drop id=g></i></x-box><i id=h></i>
+        <script>host.attachShadow({mode:'open'}).innerHTML='<style>:host(:not([open])){display:none}:host([open]){display:block;padding-top:3px}'
+            +'::slotted(#d){min-height:20px}div ::slotted(i){width:50px}[name=drop]::slotted(i){height:99px}</style>'
+            +'<slot></slot><div style="color:#123456;--gap:7px"><slot name=top></slot></div><slot name=drop hidden></slot>'</script>"#);
+    assert_eq!((rect(&view, "a").1, rect(&view, "b").1, rect(&view, "c").1), (5, 15, 25));
+    // The order of the slots counts, not that of the document.
+    assert_eq!((rect(&view, "e").1, rect(&view, "d")), (38, (0, 48, 50, 20)));
+    assert_eq!(rect(&view, "h").1, 68);
+    let node = |id| (0..view.dom().unwrap().nodes.len()).find(|&n| view.dom().unwrap().attr(n, "id") == Some(id)).unwrap();
+    assert!(view.node_bounds(node("f")).is_none() && view.node_bounds(node("g")).is_none());
+    // Slotted nodes inherit from the slot.
+    assert_eq!(rect(&view, "k").2, 7);
+    assert_eq!(view.resolved_styles_cache[node("k")].color, 0xFF123456);
+    view.eval_js_for_devtools("d.style.height='30px'");
+    view.relayout();
+    assert_eq!((rect(&view, "d").3, rect(&view, "h").1), (30, 78));
+    view.eval_js_for_devtools("host.removeAttribute('open')");
+    view.relayout();
+    assert_eq!(rect(&view, "h").1, 35);
+}

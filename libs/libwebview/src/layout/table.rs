@@ -107,7 +107,7 @@ impl<'a> Context<'a> {
             match &self.dom.get(id).node_type {
                 NodeType::Comment(_) => continue,
                 NodeType::Element { .. } if style.display == Display::Contents => {
-                    self.in_flow(&self.dom.get(id).children, out);
+                    self.in_flow(self.pseudo.children(self.dom, id), out);
                     continue;
                 }
                 _ => {}
@@ -181,7 +181,7 @@ impl<'a> Context<'a> {
             if part(&self.styles[id]) == TablePart::Row {
                 self.add_loose(grid, group, &mut loose, from);
                 let mut children = Vec::new();
-                self.in_flow(&self.dom.get(id).children, &mut children);
+                self.in_flow(self.pseudo.children(self.dom, id), &mut children);
                 self.add_row(grid, Some(id), group, &children, from);
             } else {
                 loose.push(id);
@@ -213,7 +213,7 @@ impl<'a> Context<'a> {
                 TablePart::Column => self.add_columns(&mut grid, id),
                 TablePart::ColumnGroup => {
                     let mut columns = Vec::new();
-                    self.in_flow(&self.dom.get(id).children, &mut columns);
+                    self.in_flow(self.pseudo.children(self.dom, id), &mut columns);
                     columns.retain(|&column| part(&self.styles[column]) == TablePart::Column);
                     if columns.is_empty() {
                         self.add_columns(&mut grid, id);
@@ -243,7 +243,7 @@ impl<'a> Context<'a> {
         for (group, loose) in bodies {
             let mut rows = loose;
             if let Some(id) = group {
-                self.in_flow(&self.dom.get(id).children, &mut rows);
+                self.in_flow(self.pseudo.children(self.dom, id), &mut rows);
             }
             self.add_group(&mut grid, group, &rows);
         }
@@ -609,7 +609,7 @@ pub(super) fn intrinsic_width(
 ) -> i32 {
     let context = Context { dom, styles, pseudo, images, viewport_w, node };
     let style = &styles[node];
-    let grid = context.grid(&dom.get(node).children, style.border_collapse, false);
+    let grid = context.grid(pseudo.children(dom, node), style.border_collapse, false);
     let frame = Frame::new(style, 0, false);
     let fixed = style.table_layout_fixed && style.width.is_some();
     let columns = context.columns(&grid, frame.spacing.0, fixed);
@@ -635,7 +635,7 @@ pub(super) fn layout_table(
     viewport_w: i32,
 ) -> LayoutBox {
     let context = Context { dom, styles, pseudo, images, viewport_w, node };
-    context.layout(&dom.get(node).children, space, false)
+    context.layout(pseudo.children(dom, node), space, false)
 }
 
 /// Lay out rows or cells without a table around them.
@@ -796,7 +796,7 @@ impl Context<'_> {
             let last = cell.row + cell.rowspan - 1;
             let height = (tops[last] + heights[last] - tops[cell.row]).max(0);
             let made = &mut boxes[index];
-            let relative = cell.node.is_some_and(|id| dom.get(id).children.iter()
+            let relative = cell.node.is_some_and(|id| pseudo.children(dom, id).iter()
                 .any(|&child| styles[child].height_pct.is_some() || styles[child].height_calc.is_some()));
             if relative && height != made.height {
                 // Percentages refer to the final height of the cell.

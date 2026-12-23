@@ -245,6 +245,10 @@ pub enum PseudoClass {
     Not(Vec<Selector>),
     Is(Vec<Selector>),
     Where(Vec<Selector>),
+    /// `:host(…)`: the host, if it matches in its own tree.
+    HostMatches(Vec<Selector>),
+    /// `::slotted(…)`. The rest of the compound describes the slot.
+    Slotted(Vec<Selector>),
     Has(Vec<RelativeSelector>),
     Empty,
     Checked,
@@ -565,6 +569,11 @@ impl SimpleSelector {
                         (a + x, b + y, c + z)
                     })
                 }).max().unwrap_or_default(),
+                PseudoClass::HostMatches(list) | PseudoClass::Slotted(list) => {
+                    let (a, b, c) = list.iter().map(Selector::specificity).max().unwrap_or_default();
+                    let host = matches!(pseudo, PseudoClass::HostMatches(_)) as u32;
+                    (a, b + host, c + 1 - host)
+                }
                 _ => (0, 1, 0),
             };
             result.0 += weight.0;

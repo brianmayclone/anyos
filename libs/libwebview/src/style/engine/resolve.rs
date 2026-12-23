@@ -160,7 +160,9 @@ fn resolve_styles_prepared_impl(
 
     // Scripts often create children before their parents. Go through the tree
     // rather than the arena: em, var() and container queries need the parent.
-    let order = tree_order(dom, resolved_count);
+    // Nodes in a slot inherit from the slot, so they follow it.
+    let slots = crate::layout::flat::Slots::new(dom);
+    let order = tree_order(dom, &slots, resolved_count);
     // The font-size declaration on the root uses the initial font size.
     // Descendants resolve rem against the cascaded size of that element.
     let root = dom.find_html();
@@ -236,12 +238,12 @@ fn resolve_styles_prepared_impl(
 
         let node = &dom.nodes[id];
         while let Some(container) = active_containers.last() {
-            if is_ancestor_or_self(dom, container.node_id, id) {
+            if slots.contains(dom, container.node_id, id) {
                 break;
             }
             active_containers.pop();
         }
-        let parent = node.parent.filter(|&parent| parent < resolved_count);
+        let parent = slots.parent(dom, id).filter(|&parent| parent < resolved_count);
         if let (Some(plan), Some(old)) = (plan.as_mut(), reuse.as_ref()) {
             plan.subtree[id] = parent.is_some_and(|parent| plan.subtree[parent])
                 // Every rem length refers to the root element.
@@ -356,6 +358,11 @@ fn resolve_styles_prepared_impl(
             style.list_style = [ListStyle::Disc, ListStyle::Circle, ListStyle::Square][depth as usize];
         }
 
+        // Slots and shadow trees have no box of their own.
+        if tag_is_slot(dom, id) || dom.is_shadow_root(id) {
+            style.display = Display::Contents;
+        }
+
         // UA override: [hidden] → display:none (per HTML spec).
         if let NodeType::Element { attrs, .. } = &node.node_type {
             if attrs
@@ -466,6 +473,16 @@ fn resolve_styles_prepared_impl(
         // var() references are resolved by walking the parent chain.
         if matches!(node.node_type, NodeType::Element { .. }) {
             let mut own_props = Vec::new();
+            // Variables of the shadow tree are not among the ancestors.
+            let mut around = slots.slot(id);
+            while let Some(above) = around.filter(|&above| above < resolved_count && !dom.is_shadow_root(above)) {
+                for (name, value) in custom_props[above].iter() {
+                    if !own_props.iter().any(|(known, _): &(String, String)| known == name) {
+                        store_custom_prop(&mut own_props, name, value);
+                    }
+                }
+                around = slots.parent(dom, above);
+            }
             let (node_cp, ancestors_cp) = (&mut own_props, &custom_props[..]);
 
             // Utility names are only hints while author CSS is missing. Once
@@ -676,7 +693,7 @@ fn resolve_styles_prepared_impl(
     let mut pseudo_active_containers: Vec<ActiveContainer> = Vec::new();
     for &id in &order {
         while let Some(container) = pseudo_active_containers.last() {
-            if is_ancestor_or_self(dom, container.node_id, id) {
+            if slots.contains(dom, container.node_id, id) {
                 break;
             }
             pseudo_active_containers.pop();
@@ -773,7 +790,7 @@ fn resolve_styles_prepared_impl(
 }
 
 /// All nodes below `count`, parents first. Detached trees follow the document.
-fn tree_order(dom: &Dom, count: usize) -> Vec<NodeId> {
+fn tree_order(dom: &Dom, slots: &crate::layout::flat::Slots, count: usize) -> Vec<NodeId> {
     let mut order = Vec::with_capacity(count);
     let mut seen = vec![false; dom.nodes.len()];
     let mut stack = Vec::new();
@@ -791,8 +808,9 @@ fn tree_order(dom: &Dom, count: usize) -> Vec<NodeId> {
                 if id < count {
                     order.push(id);
                 }
+                stack.extend(slots.nodes(id).iter().rev());
                 stack.extend(dom.nodes[id].children.iter().rev().copied().filter(|&child| {
-                    dom.nodes.get(child).is_some_and(|node| node.parent == Some(id))
+                    dom.nodes.get(child).is_some() && slots.parent(dom, child) == Some(id)
                 }));
             }
         }
@@ -975,6 +993,10 @@ struct SharedRule {
     after: ComputedStyle,
     custom: Vec<(String, String)>,
     set_flags: u32,
+}
+
+fn tag_is_slot(dom: &Dom, id: NodeId) -> bool {
+    dom.tag(id) == Some(Tag::Unknown) && dom.raw_tag_name(id) == Some("slot")
 }
 
 /// Presentational hints of table elements,

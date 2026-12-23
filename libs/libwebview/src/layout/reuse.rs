@@ -116,6 +116,10 @@ impl LayoutReuse {
                 prints[id] = mix(prints[id], size.copied().unwrap_or(0));
             }
         }
+        let slots = super::flat::Slots::new(dom);
+        for (slot, nodes) in slots.assigned() {
+            prints[slot] = nodes.iter().fold(mix(prints[slot], 5), |print, &node| mix(print, node as u64));
+        }
         // Descendants show the target of a link around them.
         for id in 0..count {
             if dom.tag(id) == Some(Tag::A) {
@@ -131,11 +135,14 @@ impl LayoutReuse {
         // Parents before children.
         let mut order: Vec<NodeId> = (0..count).filter(|&id| dom.nodes[id].parent.is_none()).collect();
         let mut at = 0;
+        // Assigned nodes belong below their slot, whose boxes contain them.
+        let assigned: BTreeMap<NodeId, &[NodeId]> = slots.assigned().collect();
         while at < order.len() {
             let id = order[at];
             at += 1;
             order.extend(dom.nodes[id].children.iter().copied()
-                .filter(|&child| child < count && dom.nodes[child].parent == Some(id)));
+                .filter(|&child| child < count && slots.parent(dom, child) == Some(id)));
+            order.extend(assigned.get(&id).copied().unwrap_or_default());
         }
         let mut own: Vec<bool> =
             (0..count).map(|id| self.prints.get(id) == Some(&prints[id])).collect();
@@ -147,7 +154,7 @@ impl LayoutReuse {
         let same = own.clone();
         let mut nodes = alloc::vec![1u32; count];
         for &id in order.iter().rev() {
-            if let Some(parent) = dom.nodes[id].parent {
+            if let Some(parent) = slots.parent(dom, id) {
                 nodes[parent] = nodes[parent].saturating_add(nodes[id]);
                 own[parent] &= own[id];
             }
@@ -158,7 +165,7 @@ impl LayoutReuse {
         self.accepts.resize(count, false);
         for &id in &order {
             self.accepts[id] = nodes[id] >= MIN_NODES;
-            if !own[id] || dom.nodes[id].parent.is_some_and(|parent| !same[parent]) {
+            if !own[id] || slots.parent(dom, id).is_some_and(|parent| !same[parent]) {
                 self.boxes[id] = Vec::new();
                 self.widths[id] = [None; 2];
             }
@@ -248,7 +255,7 @@ impl PseudoStyles {
                 while let Some(id) = changed.filter(|&id| id < dom.nodes.len()) {
                     reuse.boxes[id] = Vec::new();
                     reuse.widths[id] = [None; 2];
-                    changed = dom.nodes[id].parent;
+                    changed = self.flat.slots.parent(dom, id);
                 }
             }
             old.clone_from(new);

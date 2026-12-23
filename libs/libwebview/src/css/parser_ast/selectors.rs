@@ -254,6 +254,11 @@ fn parse_simple_selector_ast(input: &str) -> Option<CssSimpleSelectorAst> {
                 i += 2;
                 let name = read_ident_at(input, &mut i);
                 let lower = name.to_ascii_lowercase();
+                if lower == "slotted" && bytes.get(i) == Some(&b'(') {
+                    pseudo_classes.push(parse_pseudo_selector_list_arg(input, &mut i)
+                        .map_or(CssPseudoClassAst::Unsupported, CssPseudoClassAst::Slotted));
+                    continue;
+                }
                 pseudo_element = Some(match lower.as_str() {
                     "before" => CssPseudoElementAst::Before,
                     "after" => CssPseudoElementAst::After,
@@ -391,6 +396,11 @@ fn parse_pseudo_class_ast_from_name(
         "enabled" => Some(CssPseudoClassAst::Enabled),
         "root" => Some(CssPseudoClassAst::Root),
         "host" if input.as_bytes().get(*i) != Some(&b'(') => Some(CssPseudoClassAst::Host),
+        "host" => Some(
+            parse_pseudo_selector_list_arg(input, i)
+                .map(CssPseudoClassAst::HostMatches)
+                .unwrap_or(CssPseudoClassAst::Unsupported),
+        ),
         "focus-visible" => Some(CssPseudoClassAst::FocusVisible),
         "focus-within" => Some(CssPseudoClassAst::FocusWithin),
         "placeholder-shown" => Some(CssPseudoClassAst::PlaceholderShown),

@@ -1301,7 +1301,7 @@ fn build_block_fresh(
     // Lay out children — dispatch to flex, grid, or block flow.
     // Inject ::before / ::after block-level pseudo-element boxes.
     // Inline pseudo-elements are injected into the inline run by layout_children / layout_inline_content.
-    let children = &dom.get(node_id).children;
+    let children = pseudo.children(dom, node_id);
 
     // Determine which pseudo-elements exist and whether they are block-level.
     let uses_inline_run = |ps: &ComputedStyle| {
@@ -1586,7 +1586,7 @@ pub(super) fn append_out_of_flow_children(
     images: &ImageCache,
     viewport_w: i32,
 ) {
-    let child_ids = &dom.get(node_id).children;
+    let child_ids = pseudo.children(dom, node_id);
     let parent_style = &styles[node_id];
     for &abs_id in child_ids {
         let abs_style = &styles[abs_id];

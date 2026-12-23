@@ -98,6 +98,8 @@ enum CssPseudoClassAst {
     Not(Vec<CssSelectorAst>),
     Is(Vec<CssSelectorAst>),
     Where(Vec<CssSelectorAst>),
+    HostMatches(Vec<CssSelectorAst>),
+    Slotted(Vec<CssSelectorAst>),
     Has(Vec<(Combinator, CssSelectorAst)>),
     Empty,
     Checked,

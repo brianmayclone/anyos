@@ -884,12 +884,20 @@ pub struct PseudoStyles {
     pub after: Vec<Option<alloc::sync::Arc<ComputedStyle>>>,
     /// Layout consults this next to the styles. Empty outside of a pass.
     pub(crate) reuse: crate::layout::ReuseSlot,
+    /// Where the children of a box differ from those in the document.
+    pub(crate) flat: crate::layout::flat::FlatTree,
 }
 
 impl PseudoStyles {
+    /// The children of a node as layout sees them.
+    pub(crate) fn children<'a>(&'a self, dom: &'a crate::dom::Dom, id: usize) -> &'a [usize] {
+        self.flat.children(dom, id)
+    }
+
     pub fn empty(count: usize) -> Self {
         Self {
             reuse: Default::default(),
+            flat: Default::default(),
             before: alloc::vec![None; count],
             after: alloc::vec![None; count],
         }

@@ -273,6 +273,8 @@ fn lower_pseudo_class_ast(ast: &CssPseudoClassAst) -> Option<PseudoClass> {
         CssPseudoClassAst::Enabled => PseudoClass::Enabled,
         CssPseudoClassAst::Root => PseudoClass::Root,
         CssPseudoClassAst::Host => PseudoClass::Host,
+        CssPseudoClassAst::HostMatches(list) => PseudoClass::HostMatches(lower_selector_list_ast(list)),
+        CssPseudoClassAst::Slotted(list) => PseudoClass::Slotted(lower_selector_list_ast(list)),
         CssPseudoClassAst::FocusVisible => PseudoClass::FocusVisible,
         CssPseudoClassAst::FocusWithin => PseudoClass::FocusWithin,
         CssPseudoClassAst::PlaceholderShown => PseudoClass::PlaceholderShown,

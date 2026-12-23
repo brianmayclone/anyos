@@ -5334,8 +5334,6 @@ impl WebView {
                     | Display::Grid
                     | Display::InlineGrid
                     | Display::ListItem
-                    | Display::TableRow
-                    | Display::TableCell
             )
     }
 
@@ -5411,7 +5409,8 @@ impl WebView {
         styles: &[style::ComputedStyle],
         parent_node: usize,
     ) -> bool {
-        if parent_node >= styles.len() {
+        // Boxes inside a shadow tree do not follow the order of the document.
+        if parent_node >= styles.len() || (0..dom.nodes.len()).any(|id| dom.is_shadow_root(id)) {
             return false;
         }
         let parent_style = &styles[parent_node];

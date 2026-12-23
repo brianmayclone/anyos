@@ -2156,7 +2156,7 @@ fn collect_inline_fragments(
                 push_generated_fragment(ps, available_width, images, viewport_w, text_measure_cache, out);
             }
 
-            let children = node.children.as_slice();
+            let children = pseudo.children(dom, node_id);
             let child_bg = if style.background_color != 0 {
                 style.background_color
             } else {

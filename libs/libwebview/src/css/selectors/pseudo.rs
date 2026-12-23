@@ -20,6 +20,11 @@ fn parse_pseudo_class_from_name(lower: &str, p: &mut Parser) -> Option<PseudoCla
         "enabled" => Some(PseudoClass::Enabled),
         "root" => Some(PseudoClass::Root),
         "host" if p.peek() != b'(' => Some(PseudoClass::Host),
+        "host" => {
+            let input = core::str::from_utf8(p.input).ok()?;
+            Some(parse_pseudo_selector_list_arg(input, &mut p.pos)
+                .map_or(PseudoClass::Unsupported, |list| PseudoClass::HostMatches(lower_selector_list_ast(&list))))
+        }
         "only-child" => Some(PseudoClass::OnlyChild),
         "only-of-type" => Some(PseudoClass::OnlyOfType),
         "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type" => {

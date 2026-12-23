@@ -53,6 +53,7 @@ struct SelectorContext<'a> {
     positions: Vec<ElementPosition>,
     scopes: Vec<Option<NodeId>>,
     scope: core::cell::Cell<RuleScope>,
+    slots: crate::layout::flat::Slots,
     chains: Vec<core::cell::Cell<(usize, NodeId, bool)>>,
 }
 
@@ -109,6 +110,7 @@ impl<'a> SelectorContext<'a> {
         Self {
             state,
             positions,
+            slots: if scopes.is_empty() { Default::default() } else { crate::layout::flat::Slots::new(dom) },
             scopes,
             scope: core::cell::Cell::new(RuleScope::Document),
             chains,
@@ -130,6 +132,36 @@ impl<'a> SelectorContext<'a> {
         } else {
             None
         }
+    }
+
+    /// The slot of the current shadow tree that takes in `node`.
+    fn slot(&self, mut node: NodeId) -> Option<NodeId> {
+        // A slot may itself be assigned to one further in.
+        while let Some(slot) = self.slots.slot(node) {
+            if self.allows(slot) && matches!(self.scope.get(), RuleScope::Shadow(_)) {
+                return Some(slot);
+            }
+            node = slot;
+        }
+        None
+    }
+
+    /// The element the parts left of a compound relate to.
+    fn subject(&self, leaf: &SimpleSelector, dom: &Dom, node: NodeId) -> NodeId {
+        if leaf.pseudo_classes.iter().any(|class| matches!(class, PseudoClass::Slotted(_))) {
+            self.slot(node).unwrap_or(node)
+        } else {
+            node
+        }
+    }
+
+    /// Match in the tree that `node` is part of.
+    fn matches_at_home(&self, list: &[Selector], dom: &Dom, node: NodeId) -> bool {
+        let home = self.scopes.get(node).copied().flatten().map_or(RuleScope::Document, RuleScope::Shadow);
+        let rule = self.scope.replace(home);
+        let matched = list.iter().any(|selector| selector_matches(selector, dom, node, self));
+        self.scope.set(rule);
+        matched
     }
 
     fn allows(&self, node: NodeId) -> bool {
@@ -247,12 +279,14 @@ fn selector_matches_base(
             if !simple_matches(leaf, dom, node_id, selector_state) {
                 return false;
             }
+            let node_id = selector_state.subject(leaf, dom, node_id);
             selector_state.any_predecessor(dom, node_id, ancestor_sel, true)
         }
         Selector::Child(parent_sel, leaf) => {
             if !simple_matches(leaf, dom, node_id, selector_state) {
                 return false;
             }
+            let node_id = selector_state.subject(leaf, dom, node_id);
             if let Some(pid) = selector_state.parent(dom, node_id) {
                 if pid >= dom.nodes.len() {
                     return false;
@@ -266,6 +300,7 @@ fn selector_matches_base(
             if !simple_matches(leaf, dom, node_id, selector_state) {
                 return false;
             }
+            let node_id = selector_state.subject(leaf, dom, node_id);
             // Find preceding sibling element
             if let Some(sib) = selector_state.previous(dom, node_id) {
                 selector_matches_base(prev_sel, dom, sib, selector_state)
@@ -277,6 +312,7 @@ fn selector_matches_base(
             if !simple_matches(leaf, dom, node_id, selector_state) {
                 return false;
             }
+            let node_id = selector_state.subject(leaf, dom, node_id);
             selector_state.any_predecessor(dom, node_id, prev_sel, false)
         }
     }
@@ -305,7 +341,18 @@ fn simple_matches(
     if node_id >= dom.nodes.len() {
         return false;
     }
-    let host = sel.pseudo_classes.iter().any(|pc| matches!(pc, PseudoClass::Host));
+    let slotted = sel.pseudo_classes.iter().find_map(|pc| match pc {
+        PseudoClass::Slotted(list) => Some(list),
+        _ => None,
+    });
+    let node_id = match slotted {
+        Some(list) => match selector_state.slot(node_id) {
+            Some(slot) if selector_state.matches_at_home(list, dom, node_id) => slot,
+            _ => return false,
+        },
+        None => node_id,
+    };
+    let host = sel.pseudo_classes.iter().any(|pc| matches!(pc, PseudoClass::Host | PseudoClass::HostMatches(_)));
     if host {
         if selector_state.host(dom) != Some(node_id) {
             return false;
@@ -449,6 +496,11 @@ fn pseudo_class_matches(
 ) -> bool {
     match pc {
         PseudoClass::Host => selector_state.host(dom) == Some(node_id),
+        PseudoClass::HostMatches(list) => {
+            selector_state.host(dom) == Some(node_id) && selector_state.matches_at_home(list, dom, node_id)
+        }
+        // `simple_matches` already went on to the slot.
+        PseudoClass::Slotted(_) => true,
         PseudoClass::Root => {
             // Root is the <html> element (no parent or parent is document root)
             dom.nodes[node_id].parent.is_none() || dom.nodes[node_id].parent == Some(0)
