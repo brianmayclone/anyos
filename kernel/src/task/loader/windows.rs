@@ -1323,11 +1323,7 @@ pub(crate) fn load_plugin(
     let pd = crate::task::scheduler::current_thread_page_directory().ok_or("wxe: no process")?;
     let (uid, gid, mode) =
         crate::fs::vfs::get_permissions(path).map_err(|_| "wxe: plugin missing")?;
-    // An API set contract is only a name for a system library. Windows
-    // resolves it without a file, so a restricted token does not matter.
-    let contract = path.rsplit('/').next()
-        .is_some_and(|name| api_set::host(name).is_some() && path == wxe_system32_path(name));
-    if !contract && !crate::fs::permissions::check_permission(uid, gid, mode, crate::fs::permissions::PERM_READ)
+    if !crate::fs::permissions::check_permission(uid, gid, mode, crate::fs::permissions::PERM_READ)
     {
         return Err("wxe: plugin permission denied");
     }
@@ -1389,12 +1385,21 @@ fn protect_pe_image(
     Ok(())
 }
 
-/// The library behind an API set contract that has no file in System32.
+/// The library behind an API set contract that has no file in System32, or
+/// one that the caller may not read. Windows resolves a contract without any
+/// file, so a restricted token does not matter.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn contract_host(name: &str) -> Option<&'static str> {
+    use crate::fs::{permissions, vfs};
     let host = api_set::host(name)?;
-    matches!(crate::fs::vfs::stat(&wxe_system32_path(name)), Err(crate::fs::vfs::FsError::NotFound))
-        .then_some(host)
+    let path = wxe_system32_path(name);
+    let hidden = match vfs::stat(&path) {
+        Err(vfs::FsError::NotFound) => true,
+        Err(_) => false,
+        Ok(_) => vfs::get_permissions(&path)
+            .is_ok_and(|(uid, gid, mode)| !permissions::check_permission(uid, gid, mode, permissions::PERM_READ)),
+    };
+    hidden.then_some(host)
 }
 
 /// The library behind any contract. A contract file only forwards the names

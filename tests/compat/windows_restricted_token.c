@@ -10,6 +10,8 @@ typedef unsigned u32;
 I void ExitProcess(u32);
 I W *GetCommandLineW(void);
 I int CloseHandle(P);
+I P LoadLibraryExW(const W *, P, u32);
+I P GetProcAddress(P, const char *);
 I u32 GetModuleFileNameW(void *, W *, u32);
 I int CreateProcessW(const W *, W *, void *, void *, int, u32, void *, const W *, void *, void *);
 I u32 WaitForSingleObject(P, u32);
@@ -149,6 +151,12 @@ static void locked(P event, u32 parent) {
     CHECK(!SetTokenInformation(token, 25, &(Entry){&medium, 0x20}, sizeof(Entry)) && GetLastError() == 1314);
     CHECK(CheckTokenMembership(0, &everyone, &member) && !member);
     CHECK(knows_itself(event));
+    // An API set contract names a system library, not a file to be read.
+    P contract = LoadLibraryExW(L"api-ms-win-core-realtime-l1-1-1.dll", 0, 0x800);
+    P now = 0, clock = contract ? GetProcAddress(contract, "QueryInterruptTimePrecise") : 0;
+    CHECK(clock);
+    ((void (*)(P *))clock)(&now);
+    CHECK(now);
     CHECK(GetExitCodeProcess((P)-1, &code));
     CHECK(SetEvent(event));
     ExitProcess(42);

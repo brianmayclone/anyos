@@ -4,8 +4,9 @@
 //! containing window: same position, clipped to its area, directly above it.
 
 use super::theme::scale_i32;
-use super::window::{title_bar_height, WIN_FLAG_ALWAYS_ON_TOP};
+use super::window::{title_bar_height, EVENT_FOCUS_GAINED, EVENT_FOCUS_LOST, WIN_FLAG_ALWAYS_ON_TOP};
 use super::Desktop;
+use alloc::{vec, vec::Vec};
 use crate::compositor::Rect;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -26,7 +27,53 @@ fn pixels(value: i32, scale: u32) -> i32 {
     scale_i32(logical.div_euclid(i64::from(scale.max(100))) as i32)
 }
 
+/// Longest chain of windows inside each other, as in the kernel.
+const NESTING: usize = 8;
+
 impl Desktop {
+    /// A window and those that contain it, from the inside out.
+    pub(super) fn containers(&self, id: u32) -> Vec<u32> {
+        let mut chain = vec![id];
+        while let Some(parent) = self.windows.iter().find(|w| Some(&w.id) == chain.last())
+            .and_then(|w| w.embedded).map(|e| e.parent)
+            .filter(|p| *p != 0 && chain.len() < NESTING && !chain.contains(p))
+        {
+            chain.push(parent);
+        }
+        chain
+    }
+
+    /// The window the user sees as the program's own.
+    pub(super) fn outermost(&self, id: u32) -> u32 {
+        *self.containers(id).last().unwrap_or(&id)
+    }
+
+    pub(super) fn owner_of(&self, id: u32) -> u32 {
+        self.windows.iter().find(|w| w.id == id).map_or(0, |w| w.owner_tid)
+    }
+
+    /// Take the focus from a window. Those that also contain the next one
+    /// stay active: only the keys move inside of them.
+    pub(super) fn blur(&mut self, old: u32, next: Option<u32>) {
+        let keep = next.map_or(Vec::new(), |id| self.containers(id));
+        for id in self.containers(old) {
+            let Some(win) = self.windows.iter_mut().find(|w| w.id == id && w.focused && !keep.contains(&id)) else { continue };
+            win.focused = false;
+            self.render_titlebar(id);
+            self.push_event(id, [EVENT_FOCUS_LOST, 0, 0, 0, 0]);
+        }
+    }
+
+    /// The windows around a window that gets the focus become active with it.
+    pub(super) fn activate_containers(&mut self, id: u32) {
+        for outer in self.containers(id).into_iter().skip(1) {
+            let Some(win) = self.windows.iter_mut().find(|w| w.id == outer && !w.focused) else { continue };
+            win.focused = true;
+            self.render_titlebar(outer);
+            self.push_event(outer, [EVENT_FOCUS_GAINED, 0, 0, 0, 0]);
+        }
+    }
+
     pub(super) fn set_embedded(&mut self, tid: u32, inside: bool) {
         let mut owned = self.windows.iter().enumerate().filter(|(_, w)| w.owner_tid == tid && tid != 0);
         let Some((idx, _)) = owned.next() else { return };
@@ -83,6 +130,13 @@ impl Desktop {
             self.raise_with_dialogs(above);
             self.raise_with_dialogs(front);
             self.ensure_top_layers();
+            // The focus may have come first. Windows it no longer reaches lose it.
+            if let Some(focused) = self.focused_window.filter(|f| self.containers(*f).contains(&id)) {
+                if let Some(left) = old.map(|e| e.parent) {
+                    self.blur(left, Some(focused));
+                }
+                self.activate_containers(focused);
+            }
         }
     }
 

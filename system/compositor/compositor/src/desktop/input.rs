@@ -1063,12 +1063,7 @@ impl Desktop {
             } else {
                 // Clicked on empty desktop — defocus window
                 if let Some(old_id) = self.focused_window {
-                    if let Some(idx) = self.windows.iter().position(|w| w.id == old_id) {
-                        self.windows[idx].focused = false;
-                        let win_id = self.windows[idx].id;
-                        self.render_titlebar(win_id);
-                        self.push_event(win_id, [EVENT_FOCUS_LOST, 0, 0, 0, 0]);
-                    }
+                    self.blur(old_id, None);
                     self.focused_window = None;
                     self.set_popup_parent(None);
                     self.app_cursor = None;

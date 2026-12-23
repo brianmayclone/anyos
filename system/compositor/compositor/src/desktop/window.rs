@@ -925,6 +925,13 @@ impl Desktop {
         // Cancel any drag rooted at this window before tearing it down.
         self.drag_cancel_for_window(id);
         if let Some(idx) = self.windows.iter().position(|w| w.id == id) {
+            // A window inside this one cannot keep the focus. One that ends
+            // itself returns it to the window that contains it.
+            let focused = self.focused_window.filter(|f| self.containers(*f).contains(&id));
+            if let Some(inner) = focused.filter(|f| *f != id) {
+                self.blur(inner, Some(id));
+            }
+            let around = self.windows[idx].embedded.map(|e| e.parent);
             // Clear modal_owner on any windows that reference the destroyed window.
             for w in &mut self.windows {
                 if w.modal_owner == id {
@@ -948,14 +955,15 @@ impl Desktop {
             if self.popup_parent == Some(id) {
                 self.popup_parent = None;
             }
-            if self.focused_window == Some(id) {
+            if focused.is_some() {
                 self.focused_window = None;
                 self.app_cursor = None;
                 if matches!(self.current_cursor, super::cursors::CursorShape::Hidden | super::cursors::CursorShape::Transparent) {
                     self.set_cursor_shape(super::cursors::CursorShape::Arrow);
                 }
                 self.compositor.set_focused_layer(None);
-                if let Some(next_id) = self.next_in_focus(id).or(self.windows.last().map(|w| w.id)) {
+                let around = around.filter(|p| self.windows.iter().any(|w| w.id == *p));
+                if let Some(next_id) = around.or_else(|| self.next_in_focus(id)).or(self.windows.last().map(|w| w.id)) {
                     self.focus_window(next_id);
                 } else {
                     if self.menu_bar.on_focus_change(None, false) {
@@ -1081,7 +1089,7 @@ impl Desktop {
         if !popup.is_borderless() || popup.owner_tid == 0 || popup.modal_owner != 0 {
             return None;
         }
-        let parent = self.popup_parent.or(self.focused_window)?;
+        let parent = self.popup_parent.or(self.focused_window.map(|f| self.outermost(f)))?;
         self.windows
             .iter()
             .any(|w| w.id == parent && !w.is_borderless() && w.owner_tid == popup.owner_tid)
@@ -1133,6 +1141,7 @@ impl Desktop {
 
     fn mark_window_focused(&mut self, idx: usize) {
         let id = self.windows[idx].id;
+        self.activate_containers(id);
         self.windows[idx].focused = true;
         if self.focused_window != Some(id) {
             self.focused_window = Some(id);
@@ -1150,10 +1159,11 @@ impl Desktop {
         let mut target_id = id;
         for _ in 0..16 {
             // prevent infinite loops
+            let family = self.containers(target_id);
             if let Some(modal_child_id) = self
                 .windows
                 .iter()
-                .find(|w| w.modal_owner == target_id)
+                .find(|w| w.modal_owner != 0 && family.contains(&w.modal_owner))
                 .map(|w| w.id)
             {
                 target_id = modal_child_id;
@@ -1165,17 +1175,13 @@ impl Desktop {
         if !self.focus_allowed(target_id) {
             return;
         }
-        self.leave_fullscreen_on_switch(target_id);
-        let parent = self.popup_parent_for(target_id);
+        let shown = self.outermost(target_id);
+        self.leave_fullscreen_on_switch(shown);
+        let parent = self.popup_parent_for(shown);
         self.set_popup_parent(parent);
         if let Some(old_id) = self.focused_window {
             if old_id != target_id {
-                if let Some(idx) = self.windows.iter().position(|w| w.id == old_id) {
-                    self.windows[idx].focused = false;
-                    let win_id = self.windows[idx].id;
-                    self.render_titlebar(win_id);
-                    self.push_event(win_id, [EVENT_FOCUS_LOST, 0, 0, 0, 0]);
-                }
+                self.blur(old_id, Some(target_id));
                 // Drop the previous app's cursor override on focus change.
                 self.app_cursor = None;
                 if matches!(self.current_cursor, super::cursors::CursorShape::Hidden | super::cursors::CursorShape::Transparent) {
@@ -1202,10 +1208,10 @@ impl Desktop {
                 self.render_window(target_id);
             }
 
-            self.update_menu_window(target_id);
+            self.update_menu_window(shown);
 
             // Broadcast focus change for Shell
-            self.emit_focus_changed(owner_tid, target_id);
+            self.emit_focus_changed(self.owner_of(shown), shown);
         }
     }
 
@@ -1214,17 +1220,13 @@ impl Desktop {
         if !self.focus_allowed(id) {
             return;
         }
-        self.leave_fullscreen_on_switch(id);
-        let parent = self.popup_parent_for(id);
+        let shown = self.outermost(id);
+        self.leave_fullscreen_on_switch(shown);
+        let parent = self.popup_parent_for(shown);
         self.set_popup_parent(parent);
         if let Some(old_id) = self.focused_window {
             if old_id != id {
-                if let Some(idx) = self.windows.iter().position(|w| w.id == old_id) {
-                    self.windows[idx].focused = false;
-                    let win_id = self.windows[idx].id;
-                    self.render_titlebar(win_id);
-                    self.push_event(win_id, [EVENT_FOCUS_LOST, 0, 0, 0, 0]);
-                }
+                self.blur(old_id, Some(id));
                 self.app_cursor = None;
                 if matches!(self.current_cursor, super::cursors::CursorShape::Hidden | super::cursors::CursorShape::Transparent) {
                     self.set_cursor_shape(super::cursors::CursorShape::Arrow);
@@ -1244,9 +1246,9 @@ impl Desktop {
             self.ensure_top_layers();
             self.compositor.mark_layer_dirty(layer_id);
 
-            self.update_menu_window(id);
+            self.update_menu_window(shown);
 
-            self.emit_focus_changed(owner_tid, id);
+            self.emit_focus_changed(self.owner_of(shown), shown);
         }
     }
 

@@ -1,7 +1,7 @@
 //! Screen lock. The sign-in program asks for the password of the session's
 //! user. Until it reports success, only its window is drawn and only its
 //! window receives input. If it ends in any other way, it starts again.
-use super::window::{EVENT_FOCUS_LOST, EVENT_FULLSCREEN_EXIT, EVENT_KEY_DOWN, EVENT_KEY_UP};
+use super::window::{EVENT_FULLSCREEN_EXIT, EVENT_KEY_DOWN, EVENT_KEY_UP};
 use super::Desktop;
 use crate::keys::encode_scancode;
 use anyos_std::{power, process, println, sys};
@@ -121,11 +121,7 @@ impl Desktop {
     fn drop_focus(&mut self) {
         self.set_popup_parent(None);
         let Some(id) = self.focused_window.take() else { return };
-        if let Some(window) = self.windows.iter_mut().find(|w| w.id == id) {
-            window.focused = false;
-            self.render_titlebar(id);
-            self.push_event(id, [EVENT_FOCUS_LOST, 0, 0, 0, 0]);
-        }
+        self.blur(id, None);
         self.app_cursor = None;
         self.set_cursor_shape(super::cursors::CursorShape::Arrow);
         self.compositor.set_focused_layer(None);

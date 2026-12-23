@@ -268,6 +268,9 @@ pub(crate) fn reserve(
     reserve_region(pd, preferred, size, initial, commit, None, narrow, top_down)
 }
 
+/// End of the addresses a 64-bit program can ask for by name.
+const NAMED_LIMIT: u64 = 0x0000_7FFE_0000_0000;
+
 fn reserve_region(
     pd: PhysAddr,
     preferred: Option<u64>,
@@ -288,10 +291,13 @@ fn reserve_region(
     }
     let base = if let Some(base) = preferred {
         let end = base.checked_add(size)?;
+        // A 64-bit program may name any address of the user half. Script
+        // engines pick random ones for ranges of many gigabytes. The end
+        // holds the process block and the stack.
         let (low, high) = if narrow {
             proc.low
         } else {
-            (MMAP64_BASE, MMAP64_LIMIT)
+            (MMAP64_BASE, NAMED_LIMIT)
         };
         if base < low || base & 0xffff != 0 || end > high {
             return None;

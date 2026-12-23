@@ -301,5 +301,20 @@ void mainCRTStartup(void) {
         ExitProcess(51);
     for (U i = 0; i < 65; ++i)
         if (!HeapFree(heap, 0, blocks[i])) ExitProcess(52);
+    // Script engines name addresses anywhere in the user half, also for
+    // ranges larger than the memory of the computer.
+    static const H far[] = {0x3a5000000000, 0x4baf41960000, 0x7ce800000000};
+    for (U i = 0; i < 3; ++i) {
+        unsigned char *cage = VirtualAlloc((void *)far[i], (H)32 << 30, 0x2000, 1);
+        if (cage != (void *)far[i]) ExitProcess(53);
+        unsigned char *last = cage + ((H)32 << 30) - 4096;
+        if (VirtualAlloc(last, 4096, 0x1000, 4) != last) ExitProcess(54);
+        last[4095] = 9;
+        if (!VirtualQuery(last, &info, sizeof info) || info.allocation != cage || info.state != 0x1000)
+            ExitProcess(55);
+        if (VirtualAlloc(cage + 65536, 65536, 0x2000, 1)) ExitProcess(56);
+        if (!VirtualFree(cage, 0, 0x8000)) ExitProcess(57);
+    }
+    if (VirtualAlloc((void *)0x800000000000, 65536, 0x2000, 1)) ExitProcess(58);
     ExitProcess(0);
 }
