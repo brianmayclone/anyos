@@ -3146,6 +3146,7 @@ fn main() {
     split.set_dock(ui::DOCK_FILL);
     split.set_orientation(ui::ORIENTATION_HORIZONTAL);
     split.set_split_ratio(23);
+    split.set_first_size(190);
     split.set_min_split(10);
     split.set_max_split(40);
     win.add(&split);

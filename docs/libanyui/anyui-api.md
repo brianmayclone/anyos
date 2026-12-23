@@ -1046,6 +1046,7 @@ Resizable split pane.
 SplitView::new() -> Self
 fn set_orientation(&self, orientation: u32)     // VERTICAL or HORIZONTAL
 fn set_split_ratio(&self, ratio: u32)           // 0-100
+fn set_first_size(&self, size: u32)             // Fixed size of the first pane, for sidebars
 fn set_min_split(&self, min_ratio: u32)
 fn set_max_split(&self, max_ratio: u32)
 fn set_resizable(&self, resizable: bool)        // Enable/disable drag-to-resize splitter

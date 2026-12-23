@@ -55,12 +55,25 @@ impl Control for Label {
         let pad_top = crate::theme::scale_i32(b.padding.top);
 
         // Handle multiline text (split on '\n')
-        let text = &self.text_base.text;
+        let mut text = &self.text_base.text;
         let text_x = x + pad_left;
         let text_w = w as i32 - pad_left - pad_right;
         let content = surface.with_clip(text_x, y, text_w.max(0) as u32, h);
         // Use the same vertical alignment for captions and right-aligned form labels.
         let line_count = text.iter().filter(|&&c| c == b'\n').count() + 1;
+        // A single line that does not fit ends with an ellipsis, not within a
+        // letter. Two pixels are left for the rounding of measured sizes, and
+        // very small labels hold symbols.
+        let shortened;
+        if line_count == 1 && text_w >= fs as i32 * 2 {
+            let measure = |s: &str| crate::draw::measure_text_ex(s.as_bytes(), fid, fs).0;
+            if let Ok(line) = core::str::from_utf8(text) {
+                if measure(line) > text_w as u32 + 2 {
+                    shortened = crate::dialogs::layout::shorten(line, text_w as u32, measure).into_bytes();
+                    text = &shortened;
+                }
+            }
+        }
         let line_h = fs as i32 + crate::theme::scale_i32(2);
         // For centered single-line: measure once and reuse for both vcenter and hcenter
         let single_line_measure = if line_count == 1 && (align == 1 || align == 2) {

@@ -31,6 +31,8 @@ pub mod groupbox;
 fn mark_needs_layout() {}
 #[path = "../libs/libanyui/src/controls/date_time_picker.rs"]
 mod date_time_picker;
+#[path = "../libs/libanyui/src/controls/split_view.rs"]
+mod split_view;
 #[path = "../libs/libanyui/src/controls/list_box.rs"]
 mod list_box;
 #[path = "../libs/libanyui/src/controls/timeline/mod.rs"]
@@ -683,4 +685,32 @@ mod timeline_tests {
         t.handle_mouse_up(700, 40, 1);
         assert_eq!(t.hovered(), NONE);
     }
+}
+
+#[test]
+fn a_sidebar_keeps_its_size_when_the_window_changes() {
+    use crate::control::Control;
+    let mut split = split_view::SplitView::new(crate::control::ControlBase::new(1, 0, 0, 0, 800, 400));
+    split.base.children = vec![2, 3];
+    split.max_ratio = 40;
+    let widths = |split: &split_view::SplitView| {
+        let panes = split.layout_children(&[]).unwrap();
+        (panes[0].w.unwrap(), panes[1].x, panes[1].w.unwrap())
+    };
+    split.split_ratio = 23;
+    assert_eq!(widths(&split), (184, 185, 615));
+    split.first_size = 190;
+    assert_eq!(widths(&split), (190, 191, 609));
+    split.base.w = 1600;
+    assert_eq!(widths(&split), (190, 191, 1409));
+    // A narrow window limits the sidebar.
+    split.base.w = 400;
+    assert_eq!(widths(&split), (160, 161, 239));
+    // Dragging changes the fixed size, not only the ratio.
+    split.base.w = 1000;
+    split.handle_mouse_down(190, 50, 1);
+    split.handle_mouse_move(260, 50);
+    split.handle_mouse_up(260, 50, 1);
+    split.base.w = 1500;
+    assert_eq!(widths(&split), (260, 261, 1239));
 }

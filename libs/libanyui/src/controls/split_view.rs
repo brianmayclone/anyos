@@ -7,6 +7,9 @@ pub struct SplitView {
     pub(crate) divider_pos: i32,
     /// Split ratio in percent (0-100). Default 30 (30% first pane, 70% second pane).
     pub(crate) split_ratio: u32,
+    /// Fixed extent of the first pane in logical pixels, for sidebars. The
+    /// second pane takes up every change of the size. Zero: use the ratio.
+    pub(crate) first_size: u32,
     /// Minimum split ratio in percent. Default 10.
     pub(crate) min_ratio: u32,
     /// Maximum split ratio in percent. Default 90.
@@ -25,6 +28,7 @@ impl SplitView {
             base,
             divider_pos: default_pos,
             split_ratio: default_ratio,
+            first_size: 0,
             min_ratio: 10,
             max_ratio: 90,
             orientation: Orientation::Horizontal,
@@ -48,9 +52,19 @@ impl SplitView {
         (self.total_extent() as u64 * self.max_ratio as u64 / 100) as i32
     }
 
-    /// Recalculate divider_pos from split_ratio when size changes.
+    /// Where the divider is now. The size may have changed since the last use.
+    fn divider(&self) -> i32 {
+        let total = self.total_extent();
+        if self.first_size > 0 {
+            (self.first_size.min(total) as i32).min(self.max_pos())
+        } else {
+            (total as u64 * self.split_ratio as u64 / 100) as i32
+        }
+    }
+
+    /// Recalculate divider_pos when the size changes.
     pub fn sync_divider(&mut self) {
-        self.divider_pos = (self.total_extent() as u64 * self.split_ratio as u64 / 100) as i32;
+        self.divider_pos = self.divider();
     }
 }
 
@@ -70,26 +84,27 @@ impl Control for SplitView {
         let p = crate::draw::scale_bounds(ax, ay, b.x, b.y, b.w, b.h);
         let (x, y, w, h) = (p.x, p.y, p.w, p.h);
         let tc = crate::theme::colors();
-        // Compute scaled divider position from the split ratio applied to physical extent.
+        // Exactly the gap that the layout leaves between the panes.
+        let div = self.divider();
         match self.orientation {
             Orientation::Horizontal => {
-                let div = (w as u64 * self.split_ratio as u64 / 100) as i32;
-                crate::draw::fill_rect(surface, x + div, y, 1, h, tc.separator);
+                let line = crate::draw::scale_bounds(ax, ay, b.x + div, b.y, 1, b.h);
+                crate::draw::fill_rect(surface, line.x, y, line.w, h, tc.separator);
                 if self.resizable {
                     // Grip dots so the divider is recognisable as draggable.
                     let cy = y + h as i32 / 2;
                     for k in -1..=1 {
-                        crate::draw::fill_rect(surface, x + div - 1, cy + k * 6, 3, 3, tc.text_disabled);
+                        crate::draw::fill_rect(surface, line.x - 1, cy + k * 6, 3, 3, tc.text_disabled);
                     }
                 }
             }
             Orientation::Vertical => {
-                let div = (h as u64 * self.split_ratio as u64 / 100) as i32;
-                crate::draw::fill_rect(surface, x, y + div, w, 1, tc.separator);
+                let line = crate::draw::scale_bounds(ax, ay, b.x, b.y + div, b.w, 1);
+                crate::draw::fill_rect(surface, x, line.y, w, line.h, tc.separator);
                 if self.resizable {
                     let cx = x + w as i32 / 2;
                     for k in -1..=1 {
-                        crate::draw::fill_rect(surface, cx + k * 6, y + div - 1, 3, 3, tc.text_disabled);
+                        crate::draw::fill_rect(surface, cx + k * 6, line.y - 1, 3, 3, tc.text_disabled);
                     }
                 }
             }
@@ -104,9 +119,7 @@ impl Control for SplitView {
         if !self.resizable {
             return false;
         }
-        // Compute divider position from ratio (divider_pos may be stale after layout)
-        let total = self.total_extent();
-        let div = (total as u64 * self.split_ratio as u64 / 100) as i32;
+        let div = self.divider();
         let pos = match self.orientation {
             Orientation::Horizontal => lx,
             Orientation::Vertical => ly,
@@ -132,9 +145,7 @@ impl Control for SplitView {
         }
 
         let mut layouts = Vec::new();
-        // Recompute divider from ratio + current extent (handles resize)
-        let total = self.total_extent();
-        let div = (total as u64 * self.split_ratio as u64 / 100) as i32;
+        let div = self.divider();
 
         match self.orientation {
             Orientation::Horizontal => {
@@ -198,9 +209,7 @@ impl Control for SplitView {
         if !self.resizable {
             return EventResponse::IGNORED;
         }
-        // Compute divider position from ratio (divider_pos may be stale)
-        let total = self.total_extent();
-        let div = (total as u64 * self.split_ratio as u64 / 100) as i32;
+        let div = self.divider();
         let pos = match self.orientation {
             Orientation::Horizontal => lx,
             Orientation::Vertical => ly,
@@ -224,6 +233,9 @@ impl Control for SplitView {
             let max = self.max_pos();
             self.divider_pos = pos.max(min).min(max);
             let total = self.total_extent();
+            if self.first_size > 0 {
+                self.first_size = self.divider_pos.max(1) as u32;
+            }
             if total > 0 {
                 self.split_ratio = (self.divider_pos as u32 * 100) / total;
             }

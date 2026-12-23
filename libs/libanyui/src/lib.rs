@@ -1259,12 +1259,29 @@ pub extern "C" fn anyui_set_split_ratio(id: ControlId, ratio: u32) {
     if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
         if let Some(sv) = as_split_view(ctrl) {
             let r = ratio.min(100);
-            if sv.split_ratio != r {
+            if sv.split_ratio != r || sv.first_size != 0 {
                 sv.split_ratio = r;
+                sv.first_size = 0;
                 sv.sync_divider();
                 sv.base.state = r;
                 sv.base.mark_dirty();
                 // The panes change size: children must be laid out again.
+                mark_needs_layout();
+            }
+        }
+    }
+}
+
+/// Give the first pane a fixed extent in logical pixels. Zero returns to the ratio.
+#[no_mangle]
+pub extern "C" fn anyui_splitview_set_first_size(id: ControlId, size: u32) {
+    let st = state();
+    if let Some(ctrl) = st.controls.iter_mut().find(|c| c.id() == id) {
+        if let Some(sv) = as_split_view(ctrl) {
+            if sv.first_size != size {
+                sv.first_size = size;
+                sv.sync_divider();
+                sv.base.mark_dirty();
                 mark_needs_layout();
             }
         }

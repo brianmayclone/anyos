@@ -521,6 +521,7 @@ fn main() {
     let main_split = ui::SplitView::new();
     main_split.set_dock(ui::DOCK_FILL);
     main_split.set_split_ratio(22);
+    main_split.set_first_size(200);
     main_split.set_min_split(15);
     main_split.set_max_split(40);
     win.add(&main_split);

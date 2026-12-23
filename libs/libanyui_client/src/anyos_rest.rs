@@ -439,6 +439,7 @@ struct AnyuiLib {
     pub(crate) get_scale_factor: extern "C" fn() -> u32,
     // Window title
     begin_transition: Option<extern "C" fn(u32, u32, u32) -> u32>,
+    splitview_set_first_size: Option<extern "C" fn(u32, u32)>,
     set_window_clip: Option<extern "C" fn(u32, u32, i32, i32, i32, i32) -> u32>,
     set_title_actions: Option<extern "C" fn(u32, *const TitleAction, u32) -> u32>,
     set_title: extern "C" fn(u32, *const u8, u32),
@@ -859,6 +860,7 @@ pub fn init() -> bool {
             get_scale_factor: resolve(&handle, "anyui_get_scale_factor"),
             // Window title
             begin_transition: resolve_optional(&handle, "anyui_begin_transition"),
+            splitview_set_first_size: resolve_optional(&handle, "anyui_splitview_set_first_size"),
             set_window_clip: resolve_optional(&handle, "anyui_set_window_clip"),
             set_title_actions: resolve_optional(&handle, "anyui_set_title_actions"),
             set_title: resolve(&handle, "anyui_set_title"),

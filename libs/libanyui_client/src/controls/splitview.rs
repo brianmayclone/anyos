@@ -21,6 +21,14 @@ impl SplitView {
         (lib().set_split_ratio)(self.container.ctrl.id, ratio);
     }
 
+    /// Fixed extent of the first pane in logical pixels, for sidebars. The user
+    /// can still drag it, and `set_max_split` still limits it.
+    pub fn set_first_size(&self, size: u32) {
+        if let Some(set) = lib().splitview_set_first_size {
+            set(self.container.ctrl.id, size);
+        }
+    }
+
     pub fn set_min_split(&self, min_ratio: u32) {
         (lib().set_min_split)(self.container.ctrl.id, min_ratio);
     }
