@@ -6,6 +6,7 @@ access and about 5 GiB free. Uses the stock 1024x768 guest and DE keymap.
 Logs and screenshots stay in a unique folder under build, never in sysroot.
 """
 import argparse
+import os
 from pathlib import Path
 import re
 import secrets
@@ -27,6 +28,10 @@ def stage_image(output, builder, *args):
         work = Path(tmp)
         disk = work / "guest.img"
         builder(work / "sysroot", disk, *args)
+        # Otherwise the first flush of the guest waits for the whole new image
+        # and runs into the timeout of its disk driver on a busy host.
+        with disk.open("rb") as image:
+            os.fsync(image.fileno())
         # A concurrent installer must not replace another caller's disk.
         final.hardlink_to(disk)
     return final
