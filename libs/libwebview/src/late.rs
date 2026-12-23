@@ -347,4 +347,19 @@ mod tests {
         assert_eq!(page.get_title().as_deref(), Some("+late.css,-img,-missing.css"));
         assert!(!page.js_runtime().has_pending_js_work());
     }
+
+    #[test]
+    fn arrivals_during_a_script_reach_the_page() {
+        let mut page = open("<head><link rel=stylesheet href=a.css></head><p>x</p>", false);
+        page.execute_js(&[String::from("document.querySelector('link').onload = () => log.push('sheet');")]);
+        let state = page.take_js_execution_state().unwrap();
+        let link = (0..state.dom.nodes.len()).find(|&id| state.dom.tag(id) == Some(Tag::Link)).unwrap();
+        page.js_runtime().register_module_source("./part.js", "export const part = 7;");
+        page.queue_stylesheet_event(link, "a.css", true);
+        page.finish_js_execution_state(state);
+        page.execute_js(&[String::from("import { part } from './part.js'; log.push(part);")]);
+        settle(&mut page);
+        page.execute_js(&[String::from("document.title = log.join()")]);
+        assert_eq!(page.get_title().as_deref(), Some("7,sheet"));
+    }
 }

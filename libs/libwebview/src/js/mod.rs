@@ -1734,7 +1734,16 @@ pub struct ActiveTransition {
     pub to_decl: Declaration,
 }
 
+#[derive(Default)]
+struct Arrivals {
+    /// Name and text of each module.
+    modules: Vec<(String, String)>,
+    /// Link, address and success of each style sheet.
+    sheets: Vec<(usize, String, bool)>,
+}
+
 pub struct JsRuntime {
+    stand_in: Option<Arrivals>,
     // Worker handoff installs a temporary empty runtime. Do not initialize
     // hundreds of builtins each time the UI pumps a timer callback.
     engine: core::cell::LazyCell<JsEngine>,
@@ -2146,6 +2155,7 @@ impl JsRuntime {
             image_sizes: images::Sizes::default(),
             http_get: None,
             late: Default::default(),
+            stand_in: None,
             pending_http_requests: Vec::new(),
             pending_navigation_requests: Vec::new(),
             timers: Vec::new(),
@@ -2202,6 +2212,10 @@ impl JsRuntime {
     /// Deliver stylesheet completion on the document's event loop. A link
     /// created by a script may have changed again before this task runs.
     pub(crate) fn queue_stylesheet_event(&mut self, node: usize, href: &str, loaded: bool) {
+        if let Some(arrivals) = &mut self.stand_in {
+            arrivals.sheets.push((node, String::from(href), loaded));
+            return;
+        }
         let Some(link) = self.element_wrappers.get(&(node as i64)).cloned() else { return };
         fn deliver(vm: &mut Vm, args: &[JsValue]) -> JsValue {
             let [JsValue::String(href), JsValue::String(event)] = args else { return JsValue::Undefined };
@@ -2276,7 +2290,29 @@ impl JsRuntime {
         modules::map_specifier(vm.import_map.as_deref()?, specifier)
     }
 
+    /// The runtime that remains in the view while a worker has the real one.
+    pub(crate) fn stand_in() -> Self {
+        let mut runtime = Self::new();
+        runtime.stand_in = Some(Default::default());
+        runtime
+    }
+
+    /// Hand over what the network delivered during a script.
+    pub(crate) fn take_arrivals(&mut self, stand_in: &mut Self) {
+        let Some(arrivals) = stand_in.stand_in.take() else { return };
+        for (specifier, source) in arrivals.modules {
+            self.register_module_source(&specifier, &source);
+        }
+        for (node, href, loaded) in arrivals.sheets {
+            self.queue_stylesheet_event(node, &href, loaded);
+        }
+    }
+
     pub fn register_module_source(&mut self, specifier: &str, source: &str) {
+        if let Some(arrivals) = &mut self.stand_in {
+            arrivals.modules.push((String::from(specifier), String::from(source)));
+            return;
+        }
         self.engine.register_module_source(specifier, source);
     }
 

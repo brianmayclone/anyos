@@ -1804,7 +1804,7 @@ impl WebView {
             self.ensure_image_usage_cache();
         }
         let dom = self.dom_val.take()?;
-        let runtime = core::mem::replace(&mut self.js_runtime, js::JsRuntime::new());
+        let runtime = core::mem::replace(&mut self.js_runtime, js::JsRuntime::stand_in());
         // The layout belongs to the UI even during a worker handoff. Keep
         // read-only O(1) bounds for viewport prioritisation and image damage.
         self.js_runtime.geometry = runtime.geometry.clone();
@@ -1821,6 +1821,7 @@ impl WebView {
         for (id, (top, left)) in core::mem::take(&mut self.js_runtime.scroll_events) {
             state.runtime.record_scroll(id, top, left);
         }
+        state.runtime.take_arrivals(&mut self.js_runtime);
         self.js_runtime = state.runtime;
         self.js_runtime.page_scrolled(self.last_render_scroll_y);
         let mut changed = false;
