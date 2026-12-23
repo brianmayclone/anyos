@@ -77,6 +77,7 @@ mod hit_test;
 mod fragment;
 pub mod html;
 pub mod inline_svg;
+pub mod svg_document;
 pub mod js;
 pub mod layout;
 mod renderer;
@@ -1314,11 +1315,15 @@ impl WebView {
 
     /// The raster dimensions of a viewBox-only SVG are a decode choice.
     /// Resolve its natural object size separately at each paint destination.
-    pub fn add_ratio_only_svg(&mut self, src: &str, pixels: Vec<u32>, w: u32, h: u32) {
-        if let Some(mut entry) = ImageEntry::prepare(String::from(src), pixels, w, h) {
-            entry.ratio_only = true;
-            self.store_decoded_image(src, entry);
-        }
+    /// Tells whether the layout changes.
+    pub fn add_ratio_only_svg(&mut self, src: &str, pixels: Vec<u32>, w: u32, h: u32) -> bool {
+        let Some(mut entry) = ImageEntry::prepare(String::from(src), pixels, w, h) else { return false };
+        entry.ratio_only = true;
+        self.store_decoded_image(src, entry)
+    }
+
+    pub fn is_ratio_only(&self, src: &str) -> bool {
+        self.images.peek(src).is_some_and(|entry| entry.ratio_only)
     }
 
     /// Notify script listeners once the host has attempted to decode an image.

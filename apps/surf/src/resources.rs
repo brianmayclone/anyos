@@ -95,9 +95,11 @@ fn materialize_decoded_image_alias(
     else {
         return None;
     };
-    let needs_layout = tab
-        .webview
-        .add_image_and_get_layout_effect(src, pixels, width, height);
+    let needs_layout = if tab.webview.is_ratio_only(&source_src) {
+        tab.webview.add_ratio_only_svg(src, pixels, width, height)
+    } else {
+        tab.webview.add_image_and_get_layout_effect(src, pixels, width, height)
+    };
     Some(needs_layout)
 }
 
@@ -2094,18 +2096,11 @@ pub(crate) fn decode_svg(data: &[u8], src: &str, tab_idx: usize) {
 ///
 /// Used by the batch result processor which does a single relayout at the end.
 pub(crate) fn decode_svg_no_relayout(data: &[u8], src: &str, tab_idx: usize) {
-    if let Some((pixels, w, h)) = decode_svg_at_size(data, src, tab_idx, None) {
+    // A viewBox sets an aspect ratio. Its coordinate system need
+    // not be the same size as the CSS box the SVG is painted in.
+    let (data, ratio_only) = libwebview::svg_document::natural_document(data);
+    if let Some((pixels, w, h)) = decode_svg_at_size(&data, src, tab_idx, None) {
         if let Some(tab) = crate::state().tabs.get_mut(tab_idx) {
-            // A viewBox sets an aspect ratio. Its coordinate system need
-            // not be the same size as the CSS box the SVG is painted in.
-            let ratio_only = core::str::from_utf8(data).ok()
-                .and_then(|s| s.split_once("<svg")?.1.split_once('>'))
-                .is_some_and(|(tag, _)| {
-                    extract_attr_value(tag, "viewBox").and_then(parse_viewbox_size).is_some()
-                        && extract_attr_value(tag, "width").is_none()
-                        && extract_attr_value(tag, "height").is_none()
-                        && extract_attr_value(tag, "preserveAspectRatio") != Some("none")
-                });
             if ratio_only {
                 tab.webview.add_ratio_only_svg(src, pixels, w, h);
             } else {
@@ -2356,6 +2351,8 @@ pub(crate) struct DecodedRasterImage {
     pub height: u32,
     pub format: u32,
     pub suspicious_black_ppm: Option<u32>,
+    /// The size is a choice of the decoder, only the ratio counts.
+    pub ratio_only: bool,
 }
 
 const MAX_DECODE_DIM: u32 = 2048;
@@ -2458,10 +2455,13 @@ pub(crate) fn decode_raster_to_image(
         height: final_h,
         format: info.format,
         suspicious_black_ppm,
+        ratio_only: false,
     })
 }
 
 pub(crate) fn decode_svg_to_image(data: &[u8]) -> Result<DecodedRasterImage, ()> {
+    let (data, ratio_only) = libwebview::svg_document::natural_document(data);
+    let data = &*data;
     let intrinsic = svg_intrinsic_raster_size(data);
     let probed = if intrinsic.is_none() {
         libsvg_client::probe(data)
@@ -2517,5 +2517,6 @@ pub(crate) fn decode_svg_to_image(data: &[u8]) -> Result<DecodedRasterImage, ()>
         height: rh,
         format: libimage_client::FMT_UNKNOWN,
         suspicious_black_ppm,
+        ratio_only,
     })
 }

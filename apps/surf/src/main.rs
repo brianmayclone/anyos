@@ -3123,12 +3123,12 @@ fn handle_image_done(
             } else {
                 pixels.clone()
             };
-            needs_layout |= st.tabs[tab_index].webview.add_image_and_get_layout_effect(
-                &image_src,
-                pixels_for_src,
-                width,
-                height,
-            );
+            let webview = &mut st.tabs[tab_index].webview;
+            needs_layout |= if decoded_raster.ratio_only {
+                webview.add_ratio_only_svg(&image_src, pixels_for_src, width, height)
+            } else {
+                webview.add_image_and_get_layout_effect(&image_src, pixels_for_src, width, height)
+            };
             st.tabs[tab_index].webview.image_finished(&image_src);
         }
         if alias_count > 0 {

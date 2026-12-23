@@ -1154,7 +1154,7 @@ fn render_iframe_snapshot(
     images.extend(pending.poll());
     images.sort_by(|a, b| b.node_id.cmp(&a.node_id));
     for image in images {
-        frame.add_image(&image.src_attr, image.pixels, image.width, image.height);
+        image.add_to(&mut frame);
         frame.image_finished(&image.src_attr);
     }
     frame.relayout();
@@ -1362,7 +1362,7 @@ impl BrowserHostApp {
             let results = self.pending.poll();
             if !results.is_empty() {
                 for r in results {
-                    self.wv.add_image(&r.src_attr, r.pixels, r.width, r.height);
+                    r.add_to(&mut self.wv);
                     self.wv.image_finished(&r.src_attr);
                 }
                 self.wv.relayout();
@@ -2060,7 +2060,7 @@ fn main() {
                     priority_y, r.width, r.height, r.src_attr
                 );
             }
-            wv.add_image(&r.src_attr, r.pixels, r.width, r.height);
+            r.add_to(&mut wv);
             wv.image_finished(&r.src_attr);
             added_images += 1;
         }
@@ -2144,7 +2144,7 @@ fn main() {
                     &mut cookies,
                 );
                 for r in pending.drain() {
-                    wv.add_image(&r.src_attr, r.pixels, r.width, r.height);
+                    r.add_to(&mut wv);
                     wv.image_finished(&r.src_attr);
                 }
                 wv.relayout();
@@ -2215,7 +2215,7 @@ fn main() {
                             &mut cookies,
                         );
                         for r in pending.drain() {
-                            wv.add_image(&r.src_attr, r.pixels, r.width, r.height);
+                            r.add_to(&mut wv);
                             wv.image_finished(&r.src_attr);
                         }
                         wv.relayout();
@@ -2647,7 +2647,7 @@ fn main() {
             let results = pending.poll();
             if !results.is_empty() {
                 for r in results {
-                    wv.add_image(&r.src_attr, r.pixels, r.width, r.height);
+                    r.add_to(&mut wv);
                     wv.image_finished(&r.src_attr);
                 }
                 wv.relayout();
@@ -4510,7 +4510,7 @@ fn refresh_graphics(
     for image in start_image_loading(wv, base_url, image_backend).drain() {
         let y = wv.node_bounds(image.node_id).map_or(image.priority_y, |bounds| bounds.1);
         if y <= bottom || y == i32::MAX {
-            wv.add_image(&image.src_attr, image.pixels, image.width, image.height);
+            image.add_to(wv);
             wv.image_finished(&image.src_attr);
             changed = true;
         }
@@ -4602,6 +4602,18 @@ struct ImageLoadResult {
     height: u32,
     node_id: usize,
     priority_y: i32,
+    ratio_only: bool,
+}
+
+impl ImageLoadResult {
+    fn add_to(&self, view: &mut libwebview::WebView) {
+        let pixels = self.pixels.clone();
+        if self.ratio_only {
+            view.add_ratio_only_svg(&self.src_attr, pixels, self.width, self.height);
+        } else {
+            view.add_image(&self.src_attr, pixels, self.width, self.height);
+        }
+    }
 }
 
 struct PendingImages {
@@ -4743,6 +4755,12 @@ fn start_image_loading(
                 break;
             };
             if let Some(img_data) = fetch_resource(&img_url) {
+                let (img_data, ratio_only) = if is_svg(&img_data) {
+                    let (data, ratio_only) = libwebview::svg_document::natural_document(&img_data);
+                    (data.into_owned(), ratio_only)
+                } else {
+                    (img_data.to_vec(), false)
+                };
                 if let Some((pixels, w, h)) = decode_image_scaled(&img_data, tw, th, image_backend)
                 {
                     eprintln!("[surf-host]   image ready {}x{}: {}", w, h, src_attr);
@@ -4753,6 +4771,7 @@ fn start_image_loading(
                         height: h,
                         node_id,
                         priority_y,
+                        ratio_only,
                     }).is_err() {
                         break;
                     }

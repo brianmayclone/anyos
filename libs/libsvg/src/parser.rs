@@ -641,14 +641,26 @@ impl Parser {
 
     fn parse_use(&self, attrs: &[Attr]) -> Option<Element> {
         let href = attr_href(attrs)?;
-        let mut elements = match self.defs.get(&href) {
-            Some(Def::Group(elements)) => elements.clone(),
-            Some(Def::Symbol { elements, .. }) => elements.clone(),
+        let (mut elements, view_box) = match self.defs.get(&href) {
+            Some(Def::Group(elements)) => (elements.clone(), None),
+            Some(Def::Symbol { elements, view_box }) => (elements.clone(), *view_box),
             _ => return None,
         };
         let x = self.length(attrs, "x").unwrap_or(0.0);
         let y = self.length(attrs, "y").unwrap_or(0.0);
-        let transform = parse_transform_attr(attrs).concat(&Transform([1.0, 0.0, 0.0, 1.0, x, y]));
+        let mut transform = parse_transform_attr(attrs).concat(&Transform([1.0, 0.0, 0.0, 1.0, x, y]));
+        // A symbol is a viewport of the size of its use (SVG 2, 5.6).
+        if let Some([bx, by, bw, bh]) = view_box.filter(|v| v[2] > 0.0 && v[3] > 0.0) {
+            let (whole_w, whole_h) = self.viewport_size();
+            let w = self.length(attrs, "width").filter(|&v| v >= 0.0).unwrap_or(whole_w);
+            let h = self.length(attrs, "height").filter(|&v| v >= 0.0).unwrap_or(whole_h);
+            let scale = (w / bw).min(h / bh);
+            transform = transform.concat(&Transform([
+                scale, 0.0, 0.0, scale,
+                (w - bw * scale) * 0.5 - bx * scale,
+                (h - bh * scale) * 0.5 - by * scale,
+            ]));
+        }
         let style = self.resolve_style("use", attrs);
         if has_style_signal(attrs) {
             apply_style_to_elements(&mut elements, &style);
