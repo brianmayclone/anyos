@@ -855,6 +855,33 @@ static int shell_error(ShellInfo *info, u32 error, u32 legacy) {
     SetLastError(error);
     return 0;
 }
+#ifdef _M_IX86
+#define WxeOpenPage(url) wxe_call(0x320, (u32)(url), 0, 0, 0)
+#else
+DISPATCH_IMPORT u32 WxeOpenPage(const char *);
+#endif
+// A web address goes to the browser of the desktop. Not an address: -1.
+static int open_page(const void *file, unsigned n, int wide) {
+    char url[240];
+    unsigned colon = 0;
+    while (colon < 5 && colon < n && unit(file, colon, wide) != ':') colon++;
+    if (n < colon + 4 || unit(file, colon, wide) != ':' || unit(file, colon + 1, wide) != '/' ||
+        unit(file, colon + 2, wide) != '/')
+        return -1;
+    for (unsigned i = 0; i < colon; i++) {
+        if (i > 4 || (unit(file, i, wide) | 32) != (u32)"https"[i]) return -1;
+        url[i] = "https"[i];
+    }
+    if (colon < 4) return -1;
+    if (n >= sizeof url) return 0;
+    for (unsigned i = colon; i < n; i++) {
+        unsigned c = unit(file, i, wide);
+        if (c <= 32 || c >= 127 || c == '"') return 0;
+        url[i] = (char)c;
+    }
+    url[n] = 0;
+    return WxeOpenPage(url) != 0;
+}
 static int execute(ShellInfo *info, int wide) {
     if (!info || info->size != sizeof *info) {
         SetLastError(87);
@@ -862,7 +889,7 @@ static int execute(ShellInfo *info, int wide) {
     }
     info->process = 0;
     // Direct executable launches are synchronous up to process creation.
-    // No implicit association, class activation or URL handler.
+    // No implicit association or class activation. Web pages open in the browser.
     enum { KEEP_PROCESS = 0x40, CONNECT_DRIVE = 0x80, NO_ASYNC = 0x100, EXPAND_ENV = 0x200, NO_UI = 0x400, UNICODE_INFO = 0x4000,
            NO_CONSOLE = 0x8000, ASYNC_OK = 0x100000 };
     // Shares are reached by their path and need no drive letter first.
@@ -913,7 +940,12 @@ static int execute(ShellInfo *info, int wide) {
         else name.narrow[n] = 0;
         file = &name;
     }
-    if (n < 4 || !shell_equal(file, n - 4, wide, ".exe"))
+    int page = open_page(file, n, wide);
+    if (page > 0) {
+        info->instance = 33;
+        return 1;
+    }
+    if (!page || n < 4 || !shell_equal(file, n - 4, wide, ".exe"))
         return shell_error(info, 1155, 31);
     Result child;
     if (!launch(file, info->parameters, dir && unit(dir, 0, wide) ? dir : NULL,

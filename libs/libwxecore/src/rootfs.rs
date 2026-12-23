@@ -2439,6 +2439,7 @@ kernel32.dll!WxeNamedPipe=win32:pipe:named
 kernel32.dll!WxeLicenseStart=win32:license:start
 kernel32.dll!WxeMsiStart=win32:msi:start
 kernel32.dll!WxeHttpStart=win32:http:start
+kernel32.dll!WxeOpenPage=win32:page:open
 kernel32.dll!WxeNetworkInfo=win32:net:info
 rasapi32.dll!RasEnumConnectionsW=forward:wxegdi.dll!RasEnumConnectionsW
 rasapi32.dll!RasConnectionNotificationW=forward:wxegdi.dll!RasConnectionNotificationW

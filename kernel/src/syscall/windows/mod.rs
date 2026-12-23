@@ -535,6 +535,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         0x030b => return if crate::fs::vfs::stat(WXE_DRIVE_C_ROOT).is_ok() { 1 << 2 } else { 0 },
         0x0309 => return crate::task::scheduler::yield_to_ready() as u64,
         0x02ad => return net::start_http(a1 as u32, a2 as u32),
+        0x0320 => return net::open_page(a1),
         0x0301 => return scheduled_task_command(a1),
         #[cfg(target_arch = "x86_64")]
         0x0304 | 0x0305 => {

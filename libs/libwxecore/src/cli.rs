@@ -37,6 +37,10 @@ pub fn run_cli(raw: &str) {
         crate::http::run();
         return;
     }
+    if let Some(url) = raw.strip_prefix("--open-page ") {
+        process::launch_app("/Applications/Surf.app", &alloc::format!("Surf {url}"));
+        return;
+    }
     if matches!(raw, "--prepare-system" | "--prepare-install") {
         // Never consult user-controlled arguments or prompt during boot.
         // This path cannot launch a PE or download optional components.

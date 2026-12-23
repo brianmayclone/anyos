@@ -62,7 +62,7 @@ Tier 0 console programs need a small but coherent DLL surface:
 | `vcruntime140.dll` | Minimal MSVC runtime support, mostly forwarding/stubbing at first |
 | `api-ms-win-core-*.dll` | Api-set forwarder DLLs resolving to `kernelbase.dll`/`ntdll.dll` |
 | `advapi32.dll` | Minimal stubs for identity/registry probes used by CRTs |
-| `shell32.dll` | Minimal stubs for command-line parsing helpers if imported |
+| `shell32.dll` | Minimal stubs for command-line parsing helpers if imported. `ShellExecute(Ex)` starts `.exe` files and opens [web pages](#web-pages) |
 | `user32.dll` / `gdi32.dll` | Explicit GUI stubs that return unsupported for Tier 0 |
 | `win32u.dll` | User/GDI kernel-call boundary for the later anyOS compositor bridge |
 | `comctl32.dll` / `comdlg32.dll` | Common-control/dialog imports, explicit stubs until GUI tier |
@@ -212,6 +212,16 @@ Limits: every code point gives one glyph. Ligatures, kerning, OpenType features
 and the joining of complex scripts are missing, as is
 `AnalyzeVerticalGlyphOrientation`. `build-pe-dwrite-text.sh` builds the guest
 test.
+
+## Web pages
+
+`ShellExecute` and `ShellExecuteEx` show `http://` and `https://` addresses in
+the browser of the desktop, for PE32 and PE32+ programs. A small native helper
+asks the session host to start it, so the program needs no right of its own and
+may end at once. Addresses with spaces, quotes or characters outside ASCII and
+those longer than 235 characters are refused with `ERROR_NO_ASSOCIATION`, like
+all other schemes and documents. The
+[page test](../../tests/compat/windows_open_page.c) covers both.
 
 ## Processes and handles
 

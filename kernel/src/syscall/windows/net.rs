@@ -22,6 +22,28 @@ pub(super) fn start_http(input: u32, output: u32) -> u64 {
         .unwrap_or(0) as u64
 }
 
+/// Show a web page in the browser of the desktop. The native helper asks the
+/// session host for it, so the program gains no right of its own. A command
+/// line holds 255 bytes; a longer address is refused instead of cut.
+pub(super) fn open_page(url: u64) -> u64 {
+    if !syscall::syscall_capability_allowed(syscall::SYS_SPAWN) {
+        return 0;
+    }
+    let Some(url) = super::read_user_cstr_owned(url, 236) else { return 0 };
+    if !["https://", "http://"].iter().any(|s| url.len() > s.len() && url.starts_with(s))
+        || !url.bytes().all(|b| b.is_ascii_graphic() && b != b'"')
+    {
+        return 0;
+    }
+    let args = alloc::format!("wxe --open-page {url}");
+    let Ok(helper) = crate::task::loader::load_and_run_with_args("/System/bin/wxe", "wxe", &args) else {
+        return 0;
+    };
+    // Programs often end right after this call. The helper has to survive them.
+    crate::task::scheduler::detach_child(crate::task::scheduler::current_tid(), helper);
+    helper as u64
+}
+
 pub(super) fn lookup(name: u64, family: u64, result: u64) -> u64 {
     let service = match family {
         2 => syscall::SYS_NET_DNS,

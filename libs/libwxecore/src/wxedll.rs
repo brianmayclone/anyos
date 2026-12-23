@@ -385,6 +385,7 @@ fn export_kind(dll_name: &str, name: &str, route: &str) -> ExportKind {
         "win32:debug:output-w" => priv_syscall_stub(0x02b3),
         "win32:license:start" => priv_syscall_stub(0x0302),
         "win32:msi:start" => priv_syscall_stub(0x0303),
+        "win32:page:open" => priv_syscall_stub(0x0320),
         "win32:http:start" => priv_syscall_stub(0x02ad),
         "win32:pipe:create" => priv_syscall_stub(0x02a3),
         "win32:object:info" => priv_syscall_stub(0x0311),
