@@ -1,0 +1,169 @@
+#include "a64.h"
+
+#include <cstdlib>
+#include <new>
+
+#include <dynarmic/interface/A64/a64.h>
+#include <dynarmic/interface/A64/config.h>
+#include <dynarmic/interface/exclusive_monitor.h>
+
+using namespace Dynarmic;
+
+namespace {
+
+// Memory is always accessed directly. These are never reached.
+struct Direct : A64::UserCallbacks {
+    std::uint8_t MemoryRead8(A64::VAddr) override { std::abort(); }
+    std::uint16_t MemoryRead16(A64::VAddr) override { std::abort(); }
+    std::uint32_t MemoryRead32(A64::VAddr) override { std::abort(); }
+    std::uint64_t MemoryRead64(A64::VAddr) override { std::abort(); }
+    A64::Vector MemoryRead128(A64::VAddr) override { std::abort(); }
+    void MemoryWrite8(A64::VAddr, std::uint8_t) override { std::abort(); }
+    void MemoryWrite16(A64::VAddr, std::uint16_t) override { std::abort(); }
+    void MemoryWrite32(A64::VAddr, std::uint32_t) override { std::abort(); }
+    void MemoryWrite64(A64::VAddr, std::uint64_t) override { std::abort(); }
+    void MemoryWrite128(A64::VAddr, A64::Vector) override { std::abort(); }
+    void AddTicks(std::uint64_t) override {}
+    std::uint64_t GetTicksRemaining() override { return 1; }
+};
+
+// The A64 backend wants one, but exclusive accesses do not use it.
+ExclusiveMonitor monitor{1};
+
+constexpr std::uint32_t counter_frequency = 1'000'000'000;
+
+}  // namespace
+
+struct a64_cpu final : Direct {
+    a64_config config{};
+    std::uint64_t tpidr = 0, tpidrro = 0, fault = 0;
+    int reason = A64_STOPPED;
+    std::optional<A64::Jit> jit;
+
+    void halt(int why, std::uint64_t pc) {
+        reason = why;
+        fault = pc;
+        jit->HaltExecution(HaltReason::UserDefined2);
+    }
+
+    std::optional<std::uint32_t> MemoryReadCode(A64::VAddr address) override {
+        std::uint32_t word;
+        if (!config.fetch) {
+            return *reinterpret_cast<const std::uint32_t*>(address);
+        }
+        return config.fetch(config.user, address, &word) ? std::optional{word} : std::nullopt;
+    }
+    void CallSVC(std::uint32_t immediate) override { config.svc(config.user, this, immediate); }
+    void InterpreterFallback(A64::VAddr pc, size_t) override { halt(A64_UNDEFINED, pc); }
+    void ExceptionRaised(A64::VAddr pc, A64::Exception exception) override {
+        halt(exception == A64::Exception::NoExecuteFault ? A64_NO_CODE : exception == A64::Exception::Breakpoint ? A64_BREAKPOINT : A64_UNDEFINED, pc);
+    }
+    void InstructionCacheOperationRaised(A64::InstructionCacheOperation op, A64::VAddr address) override {
+        const bool line = op == A64::InstructionCacheOperation::InvalidateByVAToPoU;
+        const std::uint64_t start = line ? address & ~std::uint64_t{63} : 0;
+        const size_t length = line ? 64 : SIZE_MAX;
+        if (config.code_changed) {
+            config.code_changed(config.user, this, start, length);
+        } else {
+            a64_discard(this, start, length);
+        }
+    }
+    std::uint64_t GetCNTPCT() override {
+        timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        return std::uint64_t(now.tv_sec) * counter_frequency + now.tv_nsec;
+    }
+};
+
+a64_cpu* a64_create(const a64_config* config) try {
+    if (!config || config->size != sizeof(a64_config) || !config->svc) {
+        return nullptr;
+    }
+    auto* cpu = new a64_cpu;
+    cpu->config = *config;
+    A64::UserConfig c{};
+    c.callbacks = cpu;
+    c.global_monitor = &monitor;
+    c.tpidr_el0 = &cpu->tpidr;
+    c.tpidrro_el0 = &cpu->tpidrro;
+    c.cntfrq_el0 = counter_frequency;
+    c.fastmem_pointer = 0;
+    c.fastmem_address_space_bits = 64;
+    c.fastmem_exclusive_access = true;
+    // A bad address is a fault of the guest, not a reason for a slower access.
+    c.recompile_on_fastmem_failure = false;
+    c.recompile_on_exclusive_fastmem_failure = false;
+    c.define_unpredictable_behaviour = true;
+    c.enable_cycle_counting = false;
+    c.wall_clock_cntpct = true;
+    c.code_cache_size = config->cache_size ? config->cache_size : 64 << 20;
+    try {
+        cpu->jit.emplace(c);
+    } catch (...) {
+        delete cpu;
+        return nullptr;
+    }
+    return cpu;
+} catch (...) {
+    return nullptr;
+}
+
+void a64_destroy(a64_cpu* cpu) { delete cpu; }
+
+int a64_run(a64_cpu* cpu) {
+    for (;;) {
+        const HaltReason why = cpu->jit->Run();
+        if (Has(why, HaltReason::UserDefined2)) {
+            cpu->jit->SetPC(cpu->fault);
+            return cpu->reason;
+        }
+        if (Has(why, HaltReason::UserDefined1)) {
+            return A64_STOPPED;
+        }
+    }
+}
+
+void a64_stop(a64_cpu* cpu) { cpu->jit->HaltExecution(HaltReason::UserDefined1); }
+
+uint64_t a64_get(const a64_cpu* cpu, int reg) {
+    switch (reg) {
+    case A64_SP: return cpu->jit->GetSP();
+    case A64_PC: return cpu->jit->GetPC();
+    case A64_NZCV: return cpu->jit->GetPstate() & 0xf0000000;
+    case A64_FPCR: return cpu->jit->GetFpcr();
+    case A64_FPSR: return cpu->jit->GetFpsr();
+    case A64_TPIDR: return cpu->tpidr;
+    case A64_TPIDRRO: return cpu->tpidrro;
+    default: return reg >= 0 && reg < 31 ? cpu->jit->GetRegister(reg) : 0;
+    }
+}
+
+void a64_set(a64_cpu* cpu, int reg, uint64_t value) {
+    switch (reg) {
+    case A64_SP: cpu->jit->SetSP(value); break;
+    case A64_PC: cpu->jit->SetPC(value); break;
+    case A64_NZCV: cpu->jit->SetPstate(value & 0xf0000000); break;
+    case A64_FPCR: cpu->jit->SetFpcr(value); break;
+    case A64_FPSR: cpu->jit->SetFpsr(value); break;
+    case A64_TPIDR: cpu->tpidr = value; break;
+    case A64_TPIDRRO: cpu->tpidrro = value; break;
+    default:
+        if (reg >= 0 && reg < 31) {
+            cpu->jit->SetRegister(reg, value);
+        }
+    }
+}
+
+void a64_get_vector(const a64_cpu* cpu, int reg, uint64_t value[2]) {
+    const auto v = cpu->jit->GetVector(reg & 31);
+    value[0] = v[0];
+    value[1] = v[1];
+}
+
+void a64_set_vector(a64_cpu* cpu, int reg, const uint64_t value[2]) { cpu->jit->SetVector(reg & 31, {value[0], value[1]}); }
+
+void a64_discard(a64_cpu* cpu, uint64_t address, size_t length) {
+    if (length) {
+        cpu->jit->InvalidateCacheRange(address, length);
+    }
+}

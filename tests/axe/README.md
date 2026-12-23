@@ -498,7 +498,7 @@ within one process and last until that description closes.
 
 ## ARM64 translators
 
-`arm64/compare.py` builds one benchmark for x86-64 and ARM64, compares the
-times and stops at a wrong result. `arm64/dynarmic_run.cpp` is a minimal
-program that runs a static ARM64 file with dynarmic. Set `EXCL=1` to let it
-access memory directly for exclusive instructions.
+`scripts/build_a64.py OUT` builds the library. `arm64/check.sh` tests it,
+with QEMU as the reference; its first lines name the arguments. `SEED` and
+`COUNT` choose other and more random instructions. `arm64/compare.py` runs one
+benchmark on x86-64 and ARM64, compares the times and stops at a wrong result.
