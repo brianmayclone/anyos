@@ -37,7 +37,7 @@ was not operated for this list.
 | Projects | Choose the program to run and its arguments | works | the same for running and debugging, kept for the next start |
 | Projects | New anyOS app from a template | works | a window with a form. Run builds the app and starts it, a click on a control of the form leads to its code. Node.js apps are unchecked. There is no command yet that installs the app |
 | Projects | Create, rename and delete files in the explorer | works | open files follow a new name. Deleted files are not kept anywhere |
-| Projects | New driver | works | Run builds the driver, starts it in a small virtual machine and shows its output. Stop unloads it and reports what is left. Loading into the running system is offered only where the host of a virtual machine allows it |
+| Projects | New driver | works | Run builds the driver, starts it in a small virtual machine and shows its output. The template drives a PCI training device there: registers, interrupt and memory transfers. Stop unloads it and reports what is left. Loading into the running system is offered only where the host of a virtual machine allows it |
 | Projects | New anyOS kernel | works | the first build loads the sources of the running kernel, about 3 minutes in a virtual machine. Run starts the own kernel in a small virtual machine and shows its output. There is no command that installs it |
 | Extensions | Find, install and remove | works | from Open VSX or a `.vsix` file. The file dialog is unchecked. See [extensions](anycode-extensions.md) |
 | Extensions | Languages, formatters, checks, commands, messages, settings, snippets | works | seven extensions tested on a host, Prettier, Pyrefly and Code Spell Checker in anyCode |

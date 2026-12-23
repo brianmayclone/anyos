@@ -135,6 +135,9 @@ fn drive(
             fs::write(1, text.as_bytes());
             output.clear();
         }
+        for note in inst.training_notes() {
+            println!("Test device: {}", note);
+        }
         if let Some(event) = event {
             println!("The test system stopped: {}", event.summary);
             return Err("unsupported device or CPU state");

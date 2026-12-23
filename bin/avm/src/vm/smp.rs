@@ -90,6 +90,26 @@ pub(super) fn route_device(
     delivered
 }
 
+/// An interrupt message that a device wrote to `address`.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn message(vm: &mut VmInstance, address: u32, data: u32) {
+    let (target, vector) = ((address >> 12) & 255, data as u8);
+    if address >> 20 != 0xfee || vector < 16 {
+        return;
+    }
+    for (id, cpu) in vm.processors.iter_mut().enumerate() {
+        let id = id as u32;
+        if cpu.waiting_for_sipi || (target != id && target != 255) {
+            continue;
+        }
+        if id == vm.vcpu_id {
+            vm.apic.lapic.raise(vector);
+        } else {
+            cpu.lapic.raise(vector);
+        }
+    }
+}
+
 #[cfg(not(target_os = "linux"))]
 pub(super) fn send(vm: &mut VmInstance, icr: u32) -> Result<(), VmError> {
     let mode = (icr >> 8) & 7;

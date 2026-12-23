@@ -25,6 +25,7 @@ mod registers;
 mod runtime_io;
 mod serial;
 mod smp;
+mod training;
 #[cfg(test)]
 mod tests;
 mod uhci;
@@ -82,6 +83,7 @@ pub struct VmInstance {
     pub backend: String,
     direct_console: Vec<u8>,
     driver_test: driver::DriverTest,
+    training: training::Training,
     pub guest_memory_addr: usize,
     pub guest_memory_size: usize,
     allocation_size: usize,
@@ -151,6 +153,11 @@ impl VmInstance {
     pub fn reset_requested(&self) -> bool {
         self.platform_io.reset
     }
+    /// Mistakes in the use of the training device since the last call.
+    pub fn training_notes(&mut self) -> Vec<String> {
+        self.training.news()
+    }
+
     /// Ask anyOS as the guest to unload the driver and to switch off.
     pub fn finish_driver(&mut self) {
         self.driver_test.finish = true;
@@ -345,6 +352,9 @@ fn start_with_plan(
         pci.add_adapter();
         usb.push(uhci::Controller::peripherals(options.nics[1], false)?);
     }
+    if !options.driver.is_empty() {
+        pci.add_training();
+    }
     let ide = if !disk.is_empty() || !iso.is_empty() {
         let open = if options.read_only {
             IdeController::open_read_only(disk)
@@ -408,6 +418,7 @@ fn start_with_plan(
         processors,
         firmware,
         driver_test: driver::DriverTest::new(options.kernel_test || !options.driver.is_empty()),
+        training: training::Training::default(),
     })
 }
 
@@ -567,6 +578,9 @@ fn handle_emulated_exit(
         return Ok(true);
     }
     if handle_apic_mmio_exit(instance, vcpu, exit)? {
+        return Ok(true);
+    }
+    if handle_training_exit(instance, vcpu, exit)? {
         return Ok(true);
     }
     if handle_msr_exit(instance, vcpu, exit)? {
@@ -919,6 +933,52 @@ fn handle_apic_mmio_exit(
 }
 
 #[cfg(not(target_os = "linux"))]
+fn handle_training_exit(
+    instance: &mut VmInstance,
+    vcpu: &libavm::AvmVcpu,
+    exit: &VmExitInfo,
+) -> Result<bool, VmError> {
+    let Some(slot) = instance.pci.training() else { return Ok(false) };
+    if exit.reason != exit_reason::EPT_VIOLATION
+        || exit.guest_phys_addr.wrapping_sub(slot.base) >= training::BYTES
+    {
+        return Ok(false);
+    }
+    handle_mmio_exit(instance, vcpu, exit, |instance, access| {
+        let offset = access.guest_phys_addr - slot.base;
+        if access.is_read != 0 {
+            return Ok(Some(instance.training.read(offset, access.access_size)));
+        }
+        let now = anyos_std::sys::uptime_ms();
+        instance.training.write(offset, access.access_size, access.io_data, now);
+        Ok(None)
+    })?;
+    Ok(true)
+}
+
+/// Lets the training device work and passes on its interrupt.
+#[cfg(not(target_os = "linux"))]
+fn run_training(instance: &mut VmInstance, now: u32) {
+    let Some(slot) = instance.pci.training() else { return };
+    let ram = if slot.dma && instance.guest_memory_addr != 0 {
+        // The serial vCPU loop owns the stopped guest at this point.
+        unsafe {
+            core::slice::from_raw_parts_mut(
+                instance.guest_memory_addr as *mut u8,
+                instance.guest_memory_size,
+            )
+        }
+    } else {
+        &mut []
+    };
+    if instance.training.tick(now, ram) {
+        if let Some((address, data)) = slot.msi {
+            smp::message(instance, address, data);
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
 fn inject_pending_device_irqs(
     instance: &mut VmInstance,
     vcpu: &libavm::AvmVcpu,
@@ -926,6 +986,7 @@ fn inject_pending_device_irqs(
     // Latch routed edges before considering the running CPU's IF and
     // priority. Linux may assign the two IDE channels to different CPUs.
     let now = anyos_std::sys::uptime_ms();
+    run_training(instance, now);
     let [timer, ps2, rtc] = instance.platform_io.pending_irqs(now);
     let mut usb = [None; 3];
     for (i, controller) in instance.usb.iter_mut().enumerate() {

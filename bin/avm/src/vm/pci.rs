@@ -38,6 +38,16 @@ struct PciBar {
     probe: bool,
 }
 
+const TRAINING_SLOT: u8 = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TrainingSlot {
+    pub base: u64,
+    pub dma: bool,
+    /// Address and data of its interrupt message.
+    pub msi: Option<(u32, u32)>,
+}
+
 impl Default for PciBus {
     fn default() -> Self {
         let mut bus = Self {
@@ -67,6 +77,23 @@ impl PciBus {
 
     pub(super) fn add_adapter(&mut self) {
         self.devices.push(PciDevice::piix_usb(2));
+    }
+
+    pub(super) fn add_training(&mut self) {
+        self.devices.push(PciDevice::training());
+    }
+
+    /// Where the training device answers now and what it may do.
+    pub(super) fn training(&self) -> Option<TrainingSlot> {
+        let dev = self.find_device(0, TRAINING_SLOT, 0)?;
+        let bar = &dev.bars[0];
+        let msi = (dev.config[0x42] & 1 != 0)
+            .then(|| (read_u32(&dev.config, 0x44), read_u32(&dev.config, 0x4c)));
+        (dev.config[4] & 2 != 0 && bar.value != 0 && !bar.probe).then_some(TrainingSlot {
+            base: bar.value.into(),
+            dma: dev.config[4] & 4 != 0,
+            msi,
+        })
     }
 
     pub(super) fn usb(&self, index: usize) -> Option<(u16, bool, Option<u8>)> {
@@ -264,6 +291,25 @@ impl PciDevice {
             size_mask: 0xff00_0000,
             probe: false,
         };
+        dev
+    }
+
+    /// The device of `training.rs`: 1 MiB of registers and one MSI vector.
+    fn training() -> Self {
+        let mut dev = Self::new(0, TRAINING_SLOT, 0);
+        dev.write_ro16(0, 0x1234);
+        dev.write_ro16(2, 0x11e8);
+        dev.write_rw16(4, 0, 0x406);
+        dev.write_ro16(6, 0x10);
+        dev.write_ro8(8, 0x10);
+        dev.write_ro8(0x0b, 0xff);
+        dev.write_rw32(0x10, 0, 0xfff0_0000);
+        dev.bars[0] = PciBar { offset: 0x10, value: 0, size_mask: 0xfff0_0000, probe: false };
+        dev.write_ro8(0x34, 0x40);
+        dev.write_rw32(0x40, 0x0080_0005, 0x0001_0000);
+        dev.write_rw32(0x44, 0, !3);
+        dev.write_rw32(0x48, 0, !0);
+        dev.write_rw32(0x4c, 0, 0xffff);
         dev
     }
 
@@ -492,5 +538,27 @@ mod tests {
 
         outl(&mut bus, PCI_CONFIG_DATA_START, 0xfe00_0000);
         assert_eq!(inl(&mut bus, PCI_CONFIG_DATA_START), 0xfe00_0000);
+    }
+
+    #[test]
+    fn the_training_device_answers_once_it_is_set_up() {
+        let mut bus = PciBus::default();
+        assert_eq!(bus.training(), None);
+        bus.add_training();
+        let mut write = |reg: u32, value| {
+            outl(&mut bus, PCI_CONFIG_ADDRESS, 0x8000_3000 | reg);
+            outl(&mut bus, PCI_CONFIG_DATA_START, value);
+            bus.training()
+        };
+        assert_eq!(write(0x10, 0xfe00_0000), None);
+        let slot = super::TrainingSlot { base: 0xfe00_0000, dma: false, msi: None };
+        assert_eq!(write(4, 2), Some(slot));
+        assert_eq!(write(0x10, u32::MAX), None);
+        write(0x10, 0xfe00_0000);
+        write(0x44, 0xfee0_1000);
+        write(0x4c, 0x55);
+        let ready = super::TrainingSlot { dma: true, msi: Some((0xfee0_1000, 0x55)), ..slot };
+        write(0x40, 0x0081_0005);
+        assert_eq!(write(4, 6), Some(ready));
     }
 }

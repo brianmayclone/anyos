@@ -111,27 +111,162 @@ clean:
 -include $(OBJECTS:.o=.d)
 "#;
 
-const SOURCE: &str = r#"/* An anyOS driver. anyos_module.h describes everything it can use. */
+const SOURCE: &str = r#"/* An anyOS driver. anyos_module.h describes everything it can use.
+ *
+ * It drives the training device, a PCI card that exists in the virtual machine
+ * for driver tests. For your own hardware, change VENDOR and DEVICE and replace
+ * the registers with those from its documentation. */
 #include "anyos_module.h"
+
+enum { VENDOR = 0x1234, DEVICE = 0x11e8 };
+
+/* Registers, as offsets in bytes. */
+enum {
+	IDENTIFICATION = 0x00,
+	FACTORIAL = 0x08, /* write a number, read its factorial */
+	STATUS = 0x20,
+	INTERRUPTS = 0x24,
+	ACKNOWLEDGE = 0x64,
+	DMA_SOURCE = 0x80,
+	DMA_DESTINATION = 0x88,
+	DMA_BYTES = 0x90,
+	DMA_COMMAND = 0x98,
+};
+enum { STATUS_INTERRUPT = 0x80 };
+enum { DMA_START = 1, DMA_TO_MEMORY = 2, DMA_INTERRUPT = 4 };
+enum { DEVICE_BUFFER = 0x40000, PAGE = 4096 };
+
+static struct ak_pci device;
+static volatile uint32_t *registers;
+static struct ak_semaphore *done;
+static uint64_t page; /* physical address of memory that the device can use */
+static int irq;
+
+enum { SECOND = 1000000 }; /* in microseconds */
+
+static uint32_t get(unsigned offset) { return registers[offset / 4]; }
+static void set(unsigned offset, uint32_t value) { registers[offset / 4] = value; }
+
+/* Runs when the device has finished something. Keep it short, never wait here. */
+static void on_interrupt(void *context)
+{
+	(void)context;
+	set(ACKNOWLEDGE, get(INTERRUPTS));
+	ak_up(done);
+}
+
+static int find(void)
+{
+	for (unsigned i = 0; ak_pci_at(i, &device); i++)
+		if (device.vendor == VENDOR && device.device == DEVICE)
+			return 1;
+	return 0;
+}
+
+/* Only with bus mastering can the device access memory and send interrupts. */
+static void bus_master(int on)
+{
+	uint32_t command;
+	ak_pci_read(&device, 4, 2, &command);
+	ak_pci_write(&device, 4, 2, on ? command | 6 : command & ~4u);
+}
+
+/* Lets the device compute and waits for its interrupt. */
+static int factorial(uint32_t number, uint32_t *result)
+{
+	set(STATUS, STATUS_INTERRUPT);
+	set(FACTORIAL, number);
+	if (!ak_down(done, SECOND))
+		return 0;
+	*result = get(FACTORIAL);
+	return 1;
+}
+
+/* The device copies between its own buffer and our page. */
+static int transfer(uint64_t source, uint64_t destination, uint32_t command)
+{
+	set(DMA_SOURCE, source);
+	set(DMA_SOURCE + 4, source >> 32);
+	set(DMA_DESTINATION, destination);
+	set(DMA_DESTINATION + 4, destination >> 32);
+	set(DMA_BYTES, PAGE / 2);
+	set(DMA_COMMAND, DMA_START | DMA_INTERRUPT | command);
+	return ak_down(done, SECOND);
+}
+
+/* Writes a pattern to the device and reads it back into the other half. */
+static int check_dma(void)
+{
+	volatile uint8_t *memory = ak_ram(page);
+	for (unsigned i = 0; i < PAGE / 2; i++)
+		memory[i] = i * 7;
+	if (!transfer(page, DEVICE_BUFFER, 0) || !transfer(DEVICE_BUFFER, page + PAGE / 2, DMA_TO_MEMORY))
+		return 0;
+	for (unsigned i = 0; i < PAGE / 2; i++)
+		if (memory[PAGE / 2 + i] != memory[i])
+			return 0;
+	return 1;
+}
+
+/* Stops the device first, then gives everything back. */
+static void clean_up(void)
+{
+	bus_master(0);
+	if (irq > 0)
+		ak_irq_close(&device, irq);
+	if (registers)
+		ak_unmap((void *)registers, PAGE);
+	if (page)
+		ak_pages_free(1, AK_PAGES_RUN, &page);
+	if (done)
+		ak_semaphore_free(done);
+}
 
 /* Runs in its own thread when the driver is loaded. Returns 0 on success. */
 int anyos_module_init(void)
 {
-	struct ak_pci device;
-	unsigned count = 0;
+	uint32_t result = 0;
 
-	/* Look for your hardware here, by device.vendor and device.device. */
-	while (ak_pci_at(count, &device))
-		count++;
+	if (!find()) {
+		ak_log("The device was not found");
+		return -19;
+	}
+	ak_pci_bars(&device);
+	registers = ak_map_range(device.bar[0].address, PAGE, AK_UNCACHED);
+	done = ak_semaphore_new(0);
+	if (!registers || !done || !ak_pages_alloc(1, AK_PAGES_RUN, &page)) {
+		ak_log("There is not enough memory");
+		clean_up();
+		return -12;
+	}
+	bus_master(1);
+	irq = ak_irq_open(&device, on_interrupt, 0);
+	if (irq <= 0) {
+		ak_log("The device has no interrupt");
+		clean_up();
+		return -5;
+	}
 
-	ak_log(count ? "Hello, I can see PCI devices" : "Hello, there are no PCI devices");
+	/* A breakpoint here shows the device at work. */
+	if (!factorial(5, &result) || result != 120) {
+		ak_log("The device did not compute");
+		clean_up();
+		return -5;
+	}
+	ak_log("The device computed 5! = 120");
+	if (!check_dma()) {
+		ak_log("The device did not transfer memory");
+		clean_up();
+		return -5;
+	}
+	ak_log("The device transferred memory both ways");
 	return 0;
 }
 
-/* Runs when the driver is unloaded. Stop the hardware, close interrupts, end
- * threads and release all memory before returning 0. */
+/* Runs when the driver is unloaded. */
 int anyos_module_exit(void)
 {
+	clean_up();
 	ak_log("Goodbye");
 	return 0;
 }

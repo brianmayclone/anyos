@@ -134,6 +134,14 @@ GDB learns where the driver is before its first instruction runs. When kernel
 code fails, the machine stops at the faulty instruction. The names of the
 kernel's functions are in `kernel.sym`, next to the driver.
 
+The machine contains a training device to learn and test with, PCI card
+`1234:11e8`. It has the registers of QEMU's `edu` device, so the same driver
+also runs there: it computes factorials, raises interrupts and copies memory.
+`bin/avm/src/vm/training.rs` lists the registers. Differences to QEMU: it only
+sends interrupt messages (MSI), and it explains mistakes in the terminal, such
+as a transfer without bus mastering or to an address that is no memory. Other
+hardware of the computer is not passed to the machine.
+
 ### Testing a kernel
 
 `avm kernel DISK.img` starts a disk with an anyOS kernel in a machine with one
