@@ -113,6 +113,11 @@ struct HidDevice {
     int_max_packet: u16, // max packet size for interrupt endpoint
     data_toggle: u8,     // DATA0/DATA1 toggle for interrupt transfers
     keyboard: held::Keyboard,
+    /// Lights as last sent, bit 0 Num Lock, bit 1 Caps Lock. None: not sent
+    /// yet. Only the boot protocol states the format in advance.
+    lights: Option<u8>,
+    interface: u8,
+    control_max: u16,
     /// Volume keys, beside whatever else the interface reports
     consumer: Option<consumer::Report>,
 }
@@ -248,6 +253,9 @@ pub fn probe(dev: &UsbDevice, iface: &UsbInterface) -> bool {
         int_max_packet: int_ep.max_packet_size,
         data_toggle: 0,
         keyboard: held::Keyboard::default(),
+        lights: None,
+        interface: iface.number,
+        control_max: dev.max_packet_size,
         consumer: volume,
     };
 
@@ -333,9 +341,40 @@ static POLL_DEBUG: Spinlock<[PollDebug; 4]> = Spinlock::new([
     },
 ]);
 
+/// Bring the lights of the keyboards in line, one keyboard per call.
+fn update_lights() {
+    let state = crate::drivers::input::keyboard::modifiers();
+    let lights = state.num_lock as u8 | (state.caps_lock as u8) << 1;
+    let mut devices = HID_DEVICES.lock();
+    let Some(d) = devices.iter_mut().find(|d| {
+        matches!(d.hid_type, HidType::Keyboard)
+            && matches!(d.controller, ControllerType::Xhci | ControllerType::Ohci)
+            && d.lights != Some(lights)
+    }) else {
+        return;
+    };
+    // Also when it fails: a keyboard that refuses is not asked again until
+    // the next change.
+    d.lights = Some(lights);
+    let (address, controller, speed, max) = (d.address, d.controller, d.speed, d.control_max);
+    let setup = SetupPacket {
+        bm_request_type: 0x21,
+        b_request: 9,    // SET_REPORT
+        w_value: 0x0200, // output report without a number
+        w_index: d.interface as u16,
+        w_length: 1,
+    };
+    drop(devices);
+    let _ = match controller {
+        ControllerType::Xhci => super::xhci::class_control_out(address, &setup, &[lights]),
+        _ => super::ohci::class_control_out(address, speed, max, &setup, &[lights]),
+    };
+}
+
 /// Poll all registered HID devices via interrupt IN transfers.
 /// Called from the USB poll thread at ~10ms intervals.
 pub fn poll_all() {
+    update_lights();
     let mut devs = HID_DEVICES.lock();
     for idx in 0..devs.len() {
         let dev = &mut devs[idx];
