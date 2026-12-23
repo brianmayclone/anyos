@@ -185,11 +185,11 @@ uacpi_status uacpi_kernel_wait_for_work_completion(void) { return UACPI_STATUS_O
 uacpi_u8 anyos_pad_bus_supported(uacpi_u8 slot, uacpi_u8 function)
 { return slot == 21 && function == 0; }
 
-uacpi_bool anyos_pad_gpio_regions(const uacpi_u64 regions[4][2])
+uacpi_bool anyos_pad_gpio_regions(const uacpi_u64 regions[GPIO_WINDOWS][2])
 {
     const uacpi_u64 expected[][2] = {
         {0xFD6E0000, 0x10000}, {0xFD6D0000, 0x10000},
-        {0xFD6B0000, 0x10000}, {cnl ? 0 : 0xFD6A0000, cnl ? 0 : 0x10000},
+        {0xFD6B0000, 0x10000}, {cnl ? 0 : 0xFD6A0000, cnl ? 0 : 0x10000}, {0, 0},
     };
     assert(!gpio_registered);
     assert(!memcmp(regions, expected, sizeof expected));
@@ -214,6 +214,18 @@ static void verify_enabled(int mode, uint8_t address, uint16_t descriptor_value,
     assert(info.regions[0][0] == 0xFD6E0000 && info.regions[3][1] == (cnl ? 0 : 0x10000));
     assert(powered == 0x81);
     assert(gpio_registered);
+}
+
+static void verify_polled(uint8_t address, uint16_t descriptor_value)
+{
+    struct pad_info info = {0};
+    uacpi_bool found = 0;
+    tables(1, 1);
+    assert(anyos_firmware_discover(&info, &found, NULL) == UACPI_STATUS_OK && found);
+    assert(info.poll && !info.gpio && !info.pin && !info.gsi && !info.regions[0][0]);
+    assert(info.slot == 21 && info.function == 0 && info.hz == 400000);
+    assert(info.address == address && info.descriptor == descriptor_value);
+    assert(powered & 0x80); // the touchpad itself is on
 }
 
 static uacpi_bool amd_host;
@@ -333,14 +345,10 @@ int main(int argc, char **argv)
     dsdt[hid + 7] = '7';
     verify_enabled(1, 0x2c, 0x1234, "INTC1057");
     verify_enabled(0, 0x2d, 0x4321, "INTC1057");
-    // INTC1056 uses the Alder Lake-S five-window layout and different
-    // register offsets. It cannot use the four-window fixture.
+    // Nobody has checked the pins of INTC1056 here. The touchpad is offered
+    // without its interrupt, and the pin controller is not powered or used.
     dsdt[hid + 7] = '6';
-    tables(1, 1);
-    struct pad_info wrong_layout = {0};
-    detected = 1;
-    assert(anyos_firmware_discover(&wrong_layout, &detected, NULL) == UACPI_STATUS_OK && !detected);
-    assert(!gpio_registered && !powered);
+    verify_polled(0x2c, 0x1234);
     dsdt[hid + 7] = '5';
     // Exercise both controllers through the same dynamic HID-over-I2C SSDT.
     size_t i;
@@ -353,6 +361,7 @@ int main(int argc, char **argv)
     tables(1, 1);
     detected = 1;
     struct pad_info invalid = {0};
+    // Unexpected windows are not opened, so the touchpad's _INI fails.
     assert(anyos_firmware_discover(&invalid, &detected, NULL) == UACPI_STATUS_OK && !detected);
     assert(!gpio_registered && !powered);
     cnl = 0;

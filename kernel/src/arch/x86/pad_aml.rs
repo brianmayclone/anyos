@@ -4,6 +4,8 @@ use crate::drivers::input::i2c_hid::gpio;
 #[derive(Clone)]
 pub(crate) enum Interrupt {
     Direct(u32),
+    /// No interrupt that this kernel can use
+    Poll,
     Gpio(gpio::Target),
 }
 
@@ -22,7 +24,7 @@ pub(crate) struct Device {
 #[repr(C)]
 #[derive(Default)]
 struct PadInfo {
-    regions: [[u64; 2]; 4],
+    regions: [[u64; 2]; 5],
     hz: u32,
     gsi: u32,
     descriptor: u16,
@@ -36,6 +38,7 @@ struct PadInfo {
     amd_base: u32,
     arbitrated: u8,
     active_high: u8,
+    poll: u8,
 }
 
 extern "C" {
@@ -118,10 +121,12 @@ fn scan(pad: bool) -> Result<Option<Device>, u32> {
     if found == 0 {
         return Ok(None);
     }
-    let interrupt = if info.gpio != 0 {
+    let interrupt = if info.poll != 0 {
+        Interrupt::Poll
+    } else if info.gpio != 0 {
         Interrupt::Gpio(gpio::Target {
             controller: info.controller,
-            regions: info.regions.map(|[base, length]| (base, length)),
+            regions: core::array::from_fn(|i| (info.regions[i][0], info.regions[i][1])),
             gsi: info.gsi,
             pin: info.pin,
             shared_parent: info.shared_parent != 0,

@@ -4,14 +4,43 @@
 /// Only I2C functions. Adjacent LPSS IDs can be SPI or UART.
 pub fn intel_i2c(vendor: u16, device: u16) -> bool {
     vendor == 0x8086
-        && matches!(device,
-        0x02c5..=0x02c6 | 0x02e8..=0x02eb // Comet Lake LP
-        | 0x9d60..=0x9d65
-        | 0xa0c5..=0xa0c6 | 0xa0d8..=0xa0d9 | 0xa0e8..=0xa0eb
-        | 0x43ad..=0x43ae | 0x43d8 | 0x43e8..=0x43eb
-        | 0x51c5..=0x51c6 | 0x51d8..=0x51d9 | 0x51e8..=0x51eb
-        | 0x7a4c..=0x7a4f | 0x7a7c..=0x7a7d | 0x7acc..=0x7acf | 0x7afc..=0x7afd)
+        && clock(device).is_some()
 }
+
+/// Input clock in MHz and hold time of the data line in nanoseconds. Numbers
+/// and values as in FreeBSD ig4_pci.c and ig4_iic.c.
+fn clock(device: u16) -> Option<(u32, u32)> {
+    Some(match device {
+        0x9d60..=0x9d65 | 0xa160..=0xa161 => (120, 230), // Skylake, Kaby Lake
+        0x9dc5..=0x9dc6 | 0x9de8..=0x9deb | 0xa368..=0xa36b // Cannon and Coffee Lake
+        | 0x02c5..=0x02c6 | 0x02e8..=0x02eb | 0x06e8..=0x06eb | 0xa3e0..=0xa3e3 => (216, 230), // Comet Lake
+        0x34c5..=0x34c6 | 0x34e8..=0x34eb // Ice Lake
+        | 0x4dc5..=0x4dc6 | 0x4de8..=0x4deb // Jasper Lake
+        | 0xa0c5..=0xa0c6 | 0xa0d8..=0xa0d9 | 0xa0e8..=0xa0eb // Tiger Lake
+        | 0x43ad..=0x43ae | 0x43d8 | 0x43e8..=0x43eb
+        | 0x51c5..=0x51c6 | 0x51d8..=0x51d9 | 0x51e8..=0x51eb // Alder and Raptor Lake
+        | 0x54c5..=0x54c6 | 0x54e8..=0x54eb
+        | 0x7a4c..=0x7a4f | 0x7a7c..=0x7a7d | 0x7acc..=0x7acf | 0x7afc..=0x7afd
+        | 0x7e50..=0x7e51 | 0x7e78..=0x7e7b // Meteor Lake
+        | 0x7750..=0x7751 | 0x7778..=0x777b // Arrow Lake
+        | 0xa850..=0xa851 | 0xa878..=0xa87b => (133, 42), // Lunar Lake
+        _ => return None,
+    })
+}
+
+/// Counts for the high and low phase at 100 and 400 kHz and for the data hold
+/// time. The core adds 3 and 1 cycles. The high phase gets its minimum plus
+/// the fall time of the data line, the low phase the rest of the period.
+fn timing((mhz, hold): (u32, u32)) -> [u32; TIMING.len()] {
+    let cycles = |ns: u32| (mhz * ns).div_ceil(1000);
+    let phase = |period: u32, high: u32| {
+        let high = cycles(high) - 3;
+        (high, cycles(period) - high - 4)
+    };
+    let (slow, fast) = (phase(10_000, 4_300), phase(2_500, 771));
+    [slow.0, slow.1, fast.0, fast.1, cycles(hold)]
+}
+const TIMING: [u32; 5] = [0x14, 0x18, FS_HIGH, FS_LOW, 0x7c];
 
 const CON: u32 = 0;
 const TAR: u32 = 0x04;
@@ -42,24 +71,15 @@ const FS_HIGH: u32 = 0x1c;
 const FS_LOW: u32 = 0x20;
 const DMA_CONTROL: u32 = 0x88;
 
-// 8086:51e8 uses bxt_i2c_info (133 MHz, 171 ns SDA fall and 208 ns
-// SCL fall) in Linux intel-lpss-pci.c. The DW timing formulas require
-// HCNT+3 and LCNT+1 cycles for the respective intervals. Round high
-// up from the 0.6 us minimum plus fall time. Lengthen low beyond the
-// 1.3 us minimum plus fall time to allow at least 333 cycles per bit
-// (400 kHz maximum at 133 MHz), even without additional core delays.
-const LOQ_FAST_HIGH: u32 = 100;
-const LOQ_FAST_LOW: u32 = 229;
-
 pub(super) struct LpssState {
     original_reset: u32,
     // Saved after releasing reset; None until the core responds.
-    timing: Option<(u32, u32)>,
+    timing: Option<[u32; TIMING.len()]>,
 }
 
 impl LpssState {
     pub(super) fn restore(&self, r: &mut impl Registers) {
-        if let Some((high, low)) = self.timing {
+        if let Some(old) = self.timing {
             // Avoid modifying timing on a controller that is still busy
             // after an aborted transfer. Reset below stops our own core.
             if r.read(TYPE) == 0x44570140
@@ -67,8 +87,9 @@ impl LpssState {
                 && r.read(ENABLE_STATUS) & 1 == 0
                 && r.read(STATUS) & 0x6d == 4
             {
-                r.write(FS_HIGH, high);
-                r.write(FS_LOW, low);
+                for (reg, value) in TIMING.iter().zip(old) {
+                    r.write(*reg, value);
+                }
             }
         }
         r.write(LPSS_RESET, self.original_reset);
@@ -78,7 +99,8 @@ impl LpssState {
 
 /// Scoped recovery for the restored, exclusively owned Intel 51e8 BAR.
 /// The PCI caller must validate identity, resource and power/decoding.
-pub(super) fn start_lpss(r: &mut impl Registers) -> Result<LpssState, &'static str> {
+pub(super) fn start_lpss(r: &mut impl Registers, device: u16) -> Result<LpssState, &'static str> {
+    let counts = timing(clock(device).ok_or("unknown controller clock")?);
     let caps = r.read(LPSS_CAPS);
     let original_reset = r.read(LPSS_RESET);
     if caps == u32::MAX || caps & 0xf0 != 0 || original_reset != 0 {
@@ -108,10 +130,11 @@ pub(super) fn start_lpss(r: &mut impl Registers) -> Result<LpssState, &'static s
         state.restore(r);
         return Err("LPSS core not idle");
     }
-    state.timing = Some((r.read(FS_HIGH), r.read(FS_LOW)));
-    r.write(FS_HIGH, LOQ_FAST_HIGH);
-    r.write(FS_LOW, LOQ_FAST_LOW);
-    if r.read(FS_HIGH) != LOQ_FAST_HIGH || r.read(FS_LOW) != LOQ_FAST_LOW {
+    state.timing = Some(TIMING.map(|reg| r.read(reg)));
+    for (reg, value) in TIMING.iter().zip(counts) {
+        r.write(*reg, value);
+    }
+    if TIMING.map(|reg| r.read(reg)) != counts {
         state.restore(r);
         return Err("LPSS SCL timing readback failed");
     }
@@ -407,8 +430,7 @@ mod lpss_tests {
     #[derive(Default)]
     struct Fake {
         reset: u32,
-        high: u32,
-        low: u32,
+        counts: [u32; TIMING.len()],
         writes: Vec<(u32, u32)>,
         missing: bool,
         busy: bool,
@@ -428,18 +450,19 @@ mod lpss_tests {
                         6
                     }
                 }
-                FS_HIGH => self.high,
-                FS_LOW => self.low,
-                _ => 0,
+                _ => TIMING.iter().position(|t| *t == reg).map_or(0, |i| self.counts[i]),
             }
         }
         fn write(&mut self, reg: u32, value: u32) {
             self.writes.push((reg, value));
             match reg {
                 LPSS_RESET => self.reset = value,
-                FS_HIGH => self.high = value,
-                FS_LOW if !self.reject_timing => self.low = value,
-                _ => {}
+                FS_LOW if self.reject_timing => {}
+                _ => {
+                    if let Some(i) = TIMING.iter().position(|t| *t == reg) {
+                        self.counts[i] = value;
+                    }
+                }
             }
         }
         fn millis(&self) -> u64 {
@@ -447,29 +470,40 @@ mod lpss_tests {
         }
     }
 
+    const OLD: [u32; TIMING.len()] = [30, 50, 6, 8, 1];
+
+    #[test]
+    fn bus_never_runs_faster_than_allowed() {
+        for (device, mhz) in [(0x9d60, 120), (0x9de8, 216), (0xa368, 216), (0x02e8, 216), (0x51e8, 133), (0x7e78, 133)] {
+            assert_eq!(clock(device).unwrap().0, mhz);
+            let t = timing(clock(device).unwrap());
+            for (high, low, khz, min_high, min_low) in [(t[0], t[1], 100, 4000, 4700), (t[2], t[3], 400, 600, 1300)] {
+                assert!(high >= 6 && low >= 8);
+                assert!((high + 3 + low + 1) * khz >= mhz * 1000);
+                assert!((high + 3) * 1000 >= mhz * min_high);
+                assert!((low + 1) * 1000 >= mhz * min_low);
+            }
+        }
+        assert_eq!(clock(0x1234), None);
+    }
+
     #[test]
     fn reset_release_programs_and_restores_timing_without_dma() {
         let mut f = Fake {
-            high: 6,
-            low: 8,
+            counts: OLD,
             ..Default::default()
         };
-        let state = start_lpss(&mut f).unwrap();
+        let state = start_lpss(&mut f, 0x51e8).unwrap();
         assert_eq!(f.reset, 3);
-        assert_eq!((f.high, f.low), (100, 229));
+        let new = timing((133, 42));
+        assert_eq!(f.counts, new);
         state.restore(&mut f);
-        assert_eq!((f.reset, f.high, f.low), (0, 6, 8));
-        assert_eq!(
-            f.writes,
-            [
-                (LPSS_RESET, 3),
-                (FS_HIGH, 100),
-                (FS_LOW, 229),
-                (FS_HIGH, 6),
-                (FS_LOW, 8),
-                (LPSS_RESET, 0)
-            ]
-        );
+        assert_eq!((f.reset, f.counts), (0, OLD));
+        let mut expected = vec![(LPSS_RESET, 3)];
+        expected.extend(TIMING.into_iter().zip(new));
+        expected.extend(TIMING.into_iter().zip(OLD));
+        expected.push((LPSS_RESET, 0));
+        assert_eq!(f.writes, expected);
     }
 
     #[test]
@@ -484,7 +518,7 @@ mod lpss_tests {
                 ..Default::default()
             },
         ] {
-            assert!(start_lpss(&mut f).is_err());
+            assert!(start_lpss(&mut f, 0x51e8).is_err());
             assert_eq!(f.writes, [(LPSS_RESET, 3), (LPSS_RESET, 0)]);
         }
     }
@@ -493,12 +527,11 @@ mod lpss_tests {
     fn timing_write_failure_restores_reset_and_existing_counts() {
         let mut f = Fake {
             reject_timing: true,
-            high: 30,
-            low: 50,
+            counts: OLD,
             ..Default::default()
         };
-        assert!(start_lpss(&mut f).is_err());
-        assert_eq!((f.reset, f.high, f.low), (0, 30, 50));
+        assert!(start_lpss(&mut f, 0x51e8).is_err());
+        assert_eq!((f.reset, f.counts), (0, OLD));
     }
 
     #[test]
@@ -517,7 +550,7 @@ mod lpss_tests {
                 ..Default::default()
             },
         ] {
-            assert!(start_lpss(&mut f).is_err());
+            assert!(start_lpss(&mut f, 0x51e8).is_err());
             assert!(f.writes.is_empty());
         }
     }

@@ -7,10 +7,11 @@
 #include <uacpi/resources.h>
 
 extern uacpi_u8 anyos_pad_bus_supported(uacpi_u8 slot, uacpi_u8 function);
-extern uacpi_bool anyos_pad_gpio_regions(const uacpi_u64 regions[4][2]);
+#define GPIO_WINDOWS 5
+extern uacpi_bool anyos_pad_gpio_regions(const uacpi_u64 regions[GPIO_WINDOWS][2]);
 
 struct pad_info {
-    uacpi_u64 regions[4][2];
+    uacpi_u64 regions[GPIO_WINDOWS][2];
     uacpi_u32 hz, gsi;
     uacpi_u16 descriptor, pin;
     uacpi_u8 slot, function, address, gpio;
@@ -18,6 +19,7 @@ struct pad_info {
     uacpi_u8 shared_parent;
     uacpi_u32 amd_base;
     uacpi_u8 arbitrated, active_high;
+    uacpi_u8 poll; /* no usable interrupt, ask the touchpad at intervals */
 };
 
 static uacpi_bool usable(uacpi_namespace_node *node)
@@ -111,6 +113,29 @@ static uacpi_bool irq_valid(uacpi_resource_extended_irq *irq, uacpi_bool shared)
 // establish either the pad layout or the number of community windows.
 static const char cnl_lp_id[] = "INT34BB";
 static const char *gpio_ids[] = {"INTC1055", "INT34C5", "INTC1057", cnl_lp_id, UACPI_NULL};
+/* Pin layouts nobody here has checked: Sunrise Point, Cannon Lake-H, Ice Lake,
+   Jasper Lake, Tiger Lake-H, Alder Lake-S and Raptor Lake-S. Firmware methods
+   may use their registers, but the driver leaves the pins alone and polls. */
+static const char *other_gpio_ids[] = {"INT344B", "INT345D", "INT3450", "INT3455", "INT34C8",
+                                       "INT34C6", "INTC1056", "INTC1085", UACPI_NULL};
+
+static uacpi_bool other_gpio_windows(uacpi_namespace_node *node, struct pad_info *out)
+{
+    uacpi_resources *rs;
+    unsigned count = 0;
+    if (uacpi_get_current_resources(node, &rs) != UACPI_STATUS_OK) return UACPI_FALSE;
+    for (uacpi_resource *r = rs->entries; r->type != UACPI_RESOURCE_TYPE_END_TAG; r = UACPI_NEXT_RESOURCE(r)) {
+        if (r->type != UACPI_RESOURCE_TYPE_FIXED_MEMORY32) continue;
+        if (count == GPIO_WINDOWS) {
+            count = 0;
+            break;
+        }
+        out->regions[count][0] = r->fixed_memory32.address;
+        out->regions[count++][1] = r->fixed_memory32.length;
+    }
+    uacpi_free_resources(rs);
+    return count != 0;
+}
 
 static uacpi_bool read_gpio_info(uacpi_namespace_node *node, struct pad_info *out)
 {
@@ -178,7 +203,9 @@ static void prepare_gpio(struct initialization *state, uacpi_namespace_node *bri
         uacpi_status st;
         if (!scopes[i]) continue;
         while ((st = uacpi_namespace_node_next_typed(scopes[i], &iter, UACPI_OBJECT_DEVICE_BIT)) == UACPI_STATUS_OK) {
-            if (!uacpi_device_matches_pnp_id(iter, gpio_ids) || !usable(iter)) continue;
+            if (!uacpi_device_matches_pnp_id(iter, gpio_ids) &&
+                !uacpi_device_matches_pnp_id(iter, other_gpio_ids)) continue;
+            if (!usable(iter)) continue;
             if (found) return;
             found = iter;
         }
@@ -186,7 +213,9 @@ static void prepare_gpio(struct initialization *state, uacpi_namespace_node *bri
     }
     if (!found) return;
     struct pad_info info = {0};
-    if (!read_gpio_info(found, &info) || !anyos_pad_gpio_regions(info.regions)) return;
+    if (!(uacpi_device_matches_pnp_id(found, gpio_ids) ? read_gpio_info(found, &info)
+                                                       : other_gpio_windows(found, &info)) ||
+        !anyos_pad_gpio_regions(info.regions)) return;
     state->gpio = found;
     state->gpio_resources = info;
 }
@@ -199,7 +228,7 @@ static uacpi_bool gpio_info(struct initialization *state, uacpi_namespace_node *
     if (node != state->gpio || !initialize_device(state, node) ||
         !read_gpio_info(node, out))
         return UACPI_FALSE;
-    for (unsigned i = 0; i < 4; ++i)
+    for (unsigned i = 0; i < GPIO_WINDOWS; ++i)
         if (out->regions[i][0] != state->gpio_resources.regions[i][0] ||
             out->regions[i][1] != state->gpio_resources.regions[i][1])
             return UACPI_FALSE;
@@ -234,24 +263,45 @@ static uacpi_bool resources(struct initialization *state, uacpi_namespace_node *
             out->address = (uacpi_u8)c->slave_address;
             out->hz = c->connection_speed;
         } else if (r->type == UACPI_RESOURCE_TYPE_EXTENDED_IRQ) {
-            if (irq || !irq_valid(&r->extended_irq, UACPI_FALSE)) goto done;
-            out->gsi = r->extended_irq.irqs[0];
+            if (irq) goto done;
+            if (irq_valid(&r->extended_irq, UACPI_FALSE)) out->gsi = r->extended_irq.irqs[0];
+            else out->poll = 1;
             irq = UACPI_TRUE;
         } else if (r->type == UACPI_RESOURCE_TYPE_GPIO_CONNECTION) {
             uacpi_resource_gpio_connection *g = &r->gpio_connection;
-            uacpi_namespace_node *controller;
+            uacpi_namespace_node *controller = UACPI_NULL;
+            if (!out->amd_base) {
+                struct pad_info target = *out;
+                if (irq || g->type != UACPI_GPIO_CONNECTION_INTERRUPT) goto done;
+                irq = UACPI_TRUE;
+                if (g->source.string &&
+                    uacpi_namespace_node_resolve_from_aml_namepath(node, g->source.string, &controller) != UACPI_STATUS_OK)
+                    controller = UACPI_NULL;
+                *gpio_out = controller;
+                if (controller && g->direction == UACPI_CONSUMER &&
+                    g->intr.triggering == UACPI_TRIGGERING_LEVEL &&
+                    g->intr.polarity == UACPI_POLARITY_ACTIVE_LOW && g->intr.sharing == UACPI_EXCLUSIVE &&
+                    g->pin_table_length == 1 && !g->vendor_data_length && gpio_info(state, controller, &target)) {
+                    *out = target;
+                    out->pin = g->pin_table[0];
+                    out->gpio = 1;
+                } else {
+                    out->poll = 1;
+                }
+                continue;
+            }
             if (irq || g->type != UACPI_GPIO_CONNECTION_INTERRUPT ||
                 g->direction != UACPI_CONSUMER || g->intr.triggering != UACPI_TRIGGERING_LEVEL ||
                 (g->intr.polarity != UACPI_POLARITY_ACTIVE_LOW &&
-                 !(out->amd_base && g->intr.polarity == UACPI_POLARITY_ACTIVE_HIGH)) ||
+                 g->intr.polarity != UACPI_POLARITY_ACTIVE_HIGH) ||
                 g->intr.sharing != UACPI_EXCLUSIVE ||
                 g->pin_table_length != 1 || !g->source.string || g->vendor_data_length ||
                 uacpi_namespace_node_resolve_from_aml_namepath(node, g->source.string, &controller) != UACPI_STATUS_OK ||
-                !(out->amd_base ? amd_gpio_info(controller, out) : gpio_info(state, controller, out)))
+                !amd_gpio_info(controller, out))
                 goto done;
             out->active_high = g->intr.polarity == UACPI_POLARITY_ACTIVE_HIGH;
             out->pin = g->pin_table[0];
-            if (out->amd_base) {
+            {
                 uacpi_u64 length = out->regions[0][1];
                 if (out->pin == 63 || out->pin >= 190 || (out->pin + 1u) * 4 > length ||
                     !initialize_device(state, controller) || !amd_gpio_info(controller, out) ||
@@ -454,7 +504,7 @@ uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
         goto done;
     }
     if (!scan.pad) goto done;
-    if (scan.gpio) {
+    if (scan.gpio && !out->poll) {
         phase = "I2C-HID: AML GPIO _DEP failed";
         st = dependencies(scan.gpio, UACPI_NULL, UACPI_NULL);
         if (st != UACPI_STATUS_OK) goto done;
@@ -465,7 +515,7 @@ uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
     phase = "I2C-HID: AML touchpad _DEP failed";
     st = dependencies(scan.pad, scan.gpio, scan.bus);
     if (st != UACPI_STATUS_OK) goto done;
-    if (scan.gpio) {
+    if (scan.gpio && !out->poll) {
         phase = "I2C-HID: AML GPIO power failed";
         st = power(scan.gpio);
         if (st != UACPI_STATUS_OK) goto done;
@@ -491,14 +541,14 @@ uacpi_status anyos_firmware_discover(struct pad_info *out, uacpi_bool *found,
             !resources(&scan.initialized, scan.pad, &current, &bus, &gpio) ||
             bus != scan.bus || gpio != scan.gpio || current.pin != out->pin ||
             current.active_high != out->active_high ||
-            current.gpio != out->gpio || current.slot != out->slot ||
+            current.gpio != out->gpio || current.poll != out->poll || current.slot != out->slot ||
             current.function != out->function || current.shared_parent != out->shared_parent ||
             current.address != out->address ||
             current.hz != out->hz || current.gsi != out->gsi) {
             st = UACPI_STATUS_AML_INVALID_RESOURCE;
             goto done;
         }
-        for (unsigned i = 0; i < 4; ++i) {
+        for (unsigned i = 0; i < GPIO_WINDOWS; ++i) {
             if (current.regions[i][0] != out->regions[i][0] ||
                 current.regions[i][1] != out->regions[i][1]) {
                 st = UACPI_STATUS_AML_INVALID_RESOURCE;

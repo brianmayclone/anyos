@@ -272,7 +272,7 @@ fn assign(cfg: PciConfig, id: u32) -> Option<Controller> {
             }
         };
         let mut controller = Controller(mapping, Some(lease), None);
-        match wake_core(&mut controller) {
+        match wake_core(&mut controller, id) {
             Ok(()) => {
                 crate::serial_verbose_println!("I2C-HID: assigned address {:#x}", address);
                 return Some(controller);
@@ -286,10 +286,10 @@ fn assign(cfg: PciConfig, id: u32) -> Option<Controller> {
 }
 
 /// Release a core that is still in reset, and see whether it answers.
-fn wake_core(controller: &mut Controller) -> Result<(), &'static str> {
+fn wake_core(controller: &mut Controller, id: u32) -> Result<(), &'static str> {
     use designware::Registers;
     if controller.read(0x204) == 0 {
-        controller.2 = Some(designware::start_lpss(controller)?);
+        controller.2 = Some(designware::start_lpss(controller, (id >> 16) as u16)?);
     }
     if controller.read(0xfc) == 0x4457_0140 { Ok(()) } else { Err("wrong device type") }
 }
@@ -376,11 +376,13 @@ enum InputLine {
     Direct(u32),
     Amd(amd_platform::Pin),
     Gpio(gpio::ClaimedLine),
+    Poll(event::Interval),
 }
 
 impl InputLine {
     fn claim(interrupt: &pad_aml::Interrupt) -> Option<Self> {
         match interrupt {
+            pad_aml::Interrupt::Poll => Some(Self::Poll(event::Interval::new())),
             // Still reserved from an earlier attempt
             pad_aml::Interrupt::Direct(gsi) if GSI.load(Ordering::Acquire) == *gsi => {
                 Some(Self::Direct(*gsi))
@@ -411,6 +413,7 @@ impl InputLine {
             }
             Self::Amd(pin) => pin.armed = true,
             Self::Gpio(line) => line.arm(),
+            Self::Poll(_) => {}
         }
     }
     fn take(&mut self) -> Option<bool> {
@@ -418,6 +421,15 @@ impl InputLine {
             Self::Direct(_) => Some(LINE.take()),
             Self::Amd(pin) => pin.take(),
             Self::Gpio(line) => line.take(),
+            Self::Poll(interval) => Some(interval.due(pit::real_ms_since_boot())),
+        }
+    }
+    /// Take the answer to a read. While polling, most of them are empty.
+    /// None if the touchpad has been silent for too long.
+    fn polled(&mut self, input: Option<&[u8]>) -> Option<bool> {
+        match self {
+            Self::Poll(interval) => interval.answer(pit::real_ms_since_boot(), input),
+            _ => input.map(|_| true),
         }
     }
     fn mask(&mut self) {
@@ -425,6 +437,7 @@ impl InputLine {
             Self::Direct(gsi) => ioapic::mask(*gsi),
             Self::Amd(pin) => pin.armed = false,
             Self::Gpio(line) => line.mask(),
+            Self::Poll(_) => {}
         }
     }
 }
@@ -456,6 +469,9 @@ fn run(t: pad_aml::Device) -> Option<()> {
     match &t.interrupt {
         pad_aml::Interrupt::Direct(gsi) => {
             crate::serial_verbose_println!("I2C-HID: interrupt GSI {}", gsi);
+        }
+        pad_aml::Interrupt::Poll => {
+            crate::serial_verbose_println!("I2C-HID: interrupt pin not supported, polling");
         }
         pad_aml::Interrupt::Gpio(target) if t.amd_base.is_some() => {
             crate::serial_verbose_println!(
@@ -549,7 +565,10 @@ fn run(t: pad_aml::Device) -> Option<()> {
         return None;
     }
     crate::serial_verbose_println!("I2C-HID: claiming input line");
-    let mut line = InputLine::claim(&t.interrupt)?;
+    let mut line = InputLine::claim(&t.interrupt).unwrap_or_else(|| {
+        crate::serial_println!("I2C-HID: the interrupt cannot be used, polling the touchpad");
+        InputLine::Poll(event::Interval::new())
+    });
     let result = run_device(&mut line, &hid, &mut transfer, pci_device.as_ref());
     line.mask();
     if ONLINE.swap(false, Ordering::AcqRel) {
@@ -578,13 +597,26 @@ fn run_device(
     transfer(&[lo, hi, 0, 8], &mut [])?; // SET_POWER
     sleep(20);
     transfer(&[lo, hi, 0, 1], &mut [])?; // RESET
+    if matches!(line, InputLine::Poll(_)) {
+        sleep(100);
+    }
     line.arm();
     let mut input = alloc::vec![0u8;input_len];
     let mut reset = false;
     for _ in 0..250 {
         if line.take()? {
             // An interrupt-driven input read has no register-write prefix.
-            transfer(&[], &mut input)?;
+            let answer = transfer(&[], &mut input);
+            if matches!(line, InputLine::Poll(_)) {
+                // Without the line only the first answer tells that it is up.
+                line.polled(answer.map(|_| &input[..]))?;
+                if answer.is_some() {
+                    reset = true;
+                    break;
+                }
+                continue;
+            }
+            answer?;
             if event::input(&input)? == event::Input::Reset {
                 reset = true;
                 break;
@@ -639,8 +671,14 @@ fn run_device(
             burst = 0;
         }
         burst += 1;
-        if transfer(&[], &mut input).is_none() {
-            break;
+        let answer = transfer(&[], &mut input);
+        match line.polled(answer.map(|_| &input[..])) {
+            Some(true) => {}
+            Some(false) => {
+                burst = 0;
+                continue;
+            }
+            None => break,
         }
         match event::input(&input) {
             Some(event::Input::Report(data)) => {

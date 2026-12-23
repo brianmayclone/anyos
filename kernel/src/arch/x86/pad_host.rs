@@ -95,7 +95,7 @@ pub(crate) fn init(info: &BootInfo) {
         .extend_from_slice(unsafe { info.memory_map() });
 }
 
-type GpioWindows = [[u64; 2]; 4];
+type GpioWindows = [[u64; 2]; 5];
 static GPIO_WINDOWS: Spinlock<Option<GpioWindows>> = Spinlock::new(None);
 
 // PCI BARs and motherboard MMIO may occupy holes in the E820 map. Explicit
@@ -116,9 +116,9 @@ unsafe extern "C" fn anyos_pad_gpio_regions(regions: *const GpioWindows) -> bool
     }
     let ranges = regions.read_unaligned();
     for (idx, &[base, length]) in ranges.iter().enumerate() {
-        // INT34BB has three windows. Its unused fourth slot stays empty
-        // and can never contain a nonempty SystemMemory mapping.
-        if idx == 3 && base == 0 && length == 0 {
+        // The controllers have three to five windows. An unused slot stays
+        // empty and can never contain a nonempty SystemMemory mapping.
+        if idx > 0 && base == 0 && length == 0 {
             continue;
         }
         let Some(end) = base.checked_add(length) else {
