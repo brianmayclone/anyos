@@ -1285,7 +1285,8 @@ pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
     if disk_id == 0 && matches!(unsafe { BACKEND }, StorageBackend::Ata) {
         return ata::flush();
     }
-    if !matches!(unsafe { BACKEND }, StorageBackend::Ahci) {
+    let nvme = matches!(unsafe { BACKEND }, StorageBackend::Nvme);
+    if !nvme && !matches!(unsafe { BACKEND }, StorageBackend::Ahci) || nvme && disk_id != 0 {
         return true;
     }
     let generation = disk_write_generation(disk_id);
@@ -1294,11 +1295,11 @@ pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
         return true;
     }
 
-    let use_legacy_lock = disk_id != 0 && io_lock_required(disk_id, IO_OP_FLUSH);
+    let use_legacy_lock = nvme || disk_id != 0 && io_lock_required(disk_id, IO_OP_FLUSH);
     if use_legacy_lock {
         io_lock_acquire(IoLockOp::new(IO_OP_FLUSH, disk_id, 0, 0));
     }
-    let ok = ahci::flush_disk(disk_id);
+    let ok = if nvme { nvme::flush() } else { ahci::flush_disk(disk_id) };
     if use_legacy_lock {
         io_lock_release();
     }
@@ -1308,7 +1309,7 @@ pub(crate) fn flush_disk_checked(disk_id: u8) -> bool {
         }
     } else {
         // A temporary timeout must not disable all future cache barriers.
-        crate::serial_println!("[storage] AHCI flush failed on disk={}, pending retry", disk_id);
+        crate::serial_println!("[storage] flush failed on disk={}, pending retry", disk_id);
     }
     ok
 }

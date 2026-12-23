@@ -118,15 +118,18 @@ fn append_log_file(line: &str) {
     }
 }
 
-fn close_log_file() {
+/// False if the drive could not store the files. The request covers all data
+/// written to it so far, not only the log.
+fn close_log_file() -> bool {
     let fd = unsafe { LOG_FD };
-    if fd != u32::MAX {
-        let _ = fs::fsync(fd as i32);
-        fs::close(fd);
-        unsafe {
-            LOG_FD = u32::MAX;
-        }
+    if fd == u32::MAX {
+        return true;
     }
+    let stored = fs::fsync(fd as i32);
+    unsafe {
+        LOG_FD = u32::MAX;
+    }
+    fs::close(fd) == 0 && stored
 }
 
 // ── Main worker entry point ────────────────────────────────────────────────
@@ -405,7 +408,10 @@ pub fn install_worker() {
                     sys::uptime_ms().wrapping_sub(INSTALL_START_MS.load(Ordering::Relaxed));
                 let secs = elapsed / 1000;
                 log("Unmounting target filesystem");
-                close_log_file();
+                if !close_log_file() {
+                    fail("The drive could not store all files.");
+                    return;
+                }
                 fs::sync();
                 if fs::umount("/mnt/target") != 0 {
                     fail("Could not unmount the destination.");
@@ -790,10 +796,9 @@ fn copy_file(src: &str, dst: &str, meter: &mut CopyMeter) -> Result<u64, ()> {
         }
     }
 
-    let synced = fs::fsync(dst_fd as i32);
+    // The drive stores everything at once at the end, see `close_log_file`.
     fs::close(src_fd);
-    fs::close(dst_fd);
-    if synced {
+    if fs::close(dst_fd) == 0 {
         Ok(total)
     } else {
         Err(())

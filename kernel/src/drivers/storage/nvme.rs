@@ -142,21 +142,40 @@ struct NvmeController {
     sector_size: u32,
     /// Maximum number of 512-byte sectors per I/O command.
     max_transfer_sectors: u32,
+    /// The drive keeps written data in memory that needs power.
+    volatile_cache: bool,
+    /// The drive was silent and started again. Its commands are lost.
+    restarted: bool,
+    /// The request runs for the second time. The drive gets no third try.
+    retrying: bool,
 }
 
 impl NvmeController {
+    /// Wait until the controller runs or stands, as long as it asks for.
+    unsafe fn ready(&self, want: bool) -> bool {
+        let now = || crate::arch::x86::pit::elapsed_100ns() / 10_000;
+        let limit = ((mmio_read64(self.mmio_base, REG_CAP) >> 24 & 0xFF) * 500).max(1000);
+        let start = now();
+        loop {
+            if (mmio_read32(self.mmio_base, REG_CSTS) & CSTS_RDY != 0) == want {
+                return true;
+            }
+            if now().wrapping_sub(start) >= limit {
+                return false;
+            }
+            core::hint::spin_loop();
+        }
+    }
     /// Reset the controller and give it empty queues.
     unsafe fn start(&mut self) -> bool {
         let base = self.mmio_base;
         let cc = mmio_read32(base, REG_CC);
         if cc & CC_EN != 0 {
             mmio_write32(base, REG_CC, cc & !CC_EN);
-            for _ in 0..1_000_000 {
-                if mmio_read32(base, REG_CSTS) & CSTS_RDY == 0 {
-                    break;
-                }
-                core::hint::spin_loop();
-            }
+        }
+        // Until then the drive may use the memory of the queues.
+        if !self.ready(false) {
+            return false;
         }
         for phys in [self.asq_phys, self.acq_phys, self.iosq_phys, self.iocq_phys] {
             core::ptr::write_bytes(phys as *mut u8, 0, 4096);
@@ -172,13 +191,7 @@ impl NvmeController {
         mmio_write64(base, REG_ACQ, self.acq_phys);
         let cc_val = CC_EN | CC_CSS_NVM | CC_MPS_4K | CC_AMS_RR | CC_IOSQES | CC_IOCQES;
         mmio_write32(base, REG_CC, cc_val);
-        for _ in 0..10_000_000 {
-            if mmio_read32(base, REG_CSTS) & CSTS_RDY != 0 {
-                return true;
-            }
-            core::hint::spin_loop();
-        }
-        false
+        self.ready(true)
     }
     unsafe fn create_queues(&mut self) -> bool {
         // The completion queue comes first. The other one names it.
@@ -209,11 +222,7 @@ pub(crate) fn stop() -> bool {
     }
     let Some(ctrl) = (unsafe { (*(&raw mut CTRL)).as_mut() }) else { return true };
     unsafe {
-        let mut flush = NvmeCommand::zeroed();
-        flush.command_id = ctrl.next_cmd_id;
-        ctrl.next_cmd_id = ctrl.next_cmd_id.wrapping_add(1);
-        flush.nsid = 1;
-        if io_submit(ctrl, &flush).is_none() {
+        if !flush_once(ctrl) {
             return false;
         }
         let cc = mmio_read32(ctrl.mmio_base, REG_CC);
@@ -436,11 +445,20 @@ unsafe fn io_wait_completion(ctrl: &mut NvmeController) -> Option<NvmeCompletion
         }
     }
     // The drive could still write to memory that its command names. Stop it
-    // before the caller uses that memory again.
+    // before the caller uses that memory again. After a fresh start it gets
+    // the request once more.
     AVAILABLE.store(false, Ordering::Release);
+    let secs = IO_TIMEOUT_MS / 1000;
+    if !ctrl.retrying && ctrl.start() && ctrl.create_queues() {
+        crate::serial_println!("NVMe: no answer for {} s, drive restarted", secs);
+        ctrl.restarted = true;
+        AVAILABLE.store(true, Ordering::Release);
+        return None;
+    }
     let config = mmio_read32(ctrl.mmio_base, REG_CC);
-    mmio_write32(ctrl.mmio_base, REG_CC, config & !1);
-    crate::serial_println!("NVMe: no answer for {} s, drive stopped", IO_TIMEOUT_MS / 1000);
+    mmio_write32(ctrl.mmio_base, REG_CC, config & !CC_EN);
+    ctrl.ready(false);
+    crate::serial_println!("NVMe: no answer for {} s, drive stopped", secs);
     None
 }
 
@@ -785,8 +803,55 @@ unsafe fn queued_direct_transfer(
 
 // ── Public API ──────────────────────────────────────
 
+/// Run a request, and once more if the drive had to be started again.
+fn with_retry(mut run: impl FnMut() -> bool) -> bool {
+    let mark = |retrying| {
+        if let Some(ctrl) = unsafe { (*(&raw mut CTRL)).as_mut() } {
+            ctrl.retrying = retrying;
+            return core::mem::take(&mut ctrl.restarted);
+        }
+        false
+    };
+    mark(false);
+    if run() {
+        return true;
+    }
+    if !mark(true) {
+        mark(false);
+        return false;
+    }
+    let ok = run();
+    mark(false);
+    ok
+}
+
+unsafe fn flush_once(ctrl: &mut NvmeController) -> bool {
+    let mut cmd = NvmeCommand::zeroed(); // opcode 0 is Flush
+    cmd.command_id = ctrl.next_cmd_id;
+    ctrl.next_cmd_id = ctrl.next_cmd_id.wrapping_add(1);
+    cmd.nsid = 1;
+    io_submit(ctrl, &cmd).is_some()
+}
+
+/// Move written data from the memory of the drive to its flash. The caller
+/// holds the I/O lock.
+pub(crate) fn flush() -> bool {
+    if !AVAILABLE.load(Ordering::Acquire) {
+        return false;
+    }
+    let Some(ctrl) = (unsafe { (*(&raw mut CTRL)).as_mut() }) else { return false };
+    if !ctrl.volatile_cache {
+        return true;
+    }
+    with_retry(|| unsafe { flush_once(ctrl) })
+}
+
 /// Read sectors from NVMe namespace 1.
 pub fn read_sectors(lba: u32, count: u32, buf: &mut [u8]) -> bool {
+    with_retry(|| read_once(lba, count, buf))
+}
+
+fn read_once(lba: u32, count: u32, buf: &mut [u8]) -> bool {
     if !AVAILABLE.load(Ordering::Relaxed) {
         return false;
     }
@@ -880,6 +945,10 @@ pub fn read_sectors(lba: u32, count: u32, buf: &mut [u8]) -> bool {
 
 /// Write sectors to NVMe namespace 1.
 pub fn write_sectors(lba: u32, count: u32, buf: &[u8]) -> bool {
+    with_retry(|| write_once(lba, count, buf))
+}
+
+fn write_once(lba: u32, count: u32, buf: &[u8]) -> bool {
     if !AVAILABLE.load(Ordering::Relaxed) {
         return false;
     }
@@ -1147,6 +1216,9 @@ pub fn init_and_register(pci: &PciDevice) {
         model: [0; 40],
         sector_size: 512,
         max_transfer_sectors: MAX_COMMAND_SECTORS,
+        volatile_cache: true,
+        restarted: false,
+        retrying: false,
     };
 
     if !unsafe { ctrl.start() } {
@@ -1197,6 +1269,8 @@ pub fn init_and_register(pci: &PciDevice) {
     };
     crate::serial_verbose_println!("  NVMe: Controller: {}", model);
     let mdts = unsafe { core::ptr::read_volatile((identify_phys + 77) as *const u8) };
+    ctrl.volatile_cache =
+        unsafe { core::ptr::read_volatile((identify_phys + 525) as *const u8) } & 1 != 0;
     let mpsmin = ((cap >> 48) & 0xf) as u8;
     ctrl.max_transfer_sectors = max_transfer_sectors(mdts, mpsmin);
     crate::serial_verbose_println!(
