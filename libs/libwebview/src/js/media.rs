@@ -110,6 +110,21 @@ pub(super) struct Queue {
 }
 
 impl Queue {
+    /// Elements that a script created get their final ID when they join the
+    /// document. From then on calls on them arrive with that one.
+    pub(super) fn nodes_committed(&mut self, ids: &BTreeMap<i64, usize>) {
+        let committed = |id: i64| ids.get(&id).map_or(id, |&real| real as i64);
+        for (id, _) in &mut self.requests {
+            *id = committed(*id);
+        }
+        for id in self.resets.iter_mut().chain(&mut self.volume_events) {
+            *id = committed(*id);
+        }
+        self.seeks = core::mem::take(&mut self.seeks).into_iter().map(|(id, seek)| (committed(id), seek)).collect();
+        self.pending = core::mem::take(&mut self.pending).into_iter().map(|(id, list)| (committed(id), list)).collect();
+        self.store.borrow_mut().nodes_committed(committed);
+    }
+
     pub(super) fn reset(&mut self) {
         self.last_activation = None;
         self.exception_proto = None;

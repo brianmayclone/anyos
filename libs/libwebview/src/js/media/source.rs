@@ -21,6 +21,14 @@ pub(super) struct Store {
     sources: Vec<Source>,
 }
 
+impl Store {
+    pub(super) fn nodes_committed(&mut self, committed: impl Fn(i64) -> i64) {
+        for source in &mut self.sources {
+            source.node = source.node.map(&committed);
+        }
+    }
+}
+
 struct Source {
     opening: Option<opening::Pending>,
     metadata_pending: bool,
@@ -686,20 +694,21 @@ fn cancel_append(vm: &mut Vm, track: &mut Track) {
 /// cannot be used. Deliver the error after sourceended and before sourceclose.
 fn early_error(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     use libjs::{value::Property, vm::native_promise};
-    let [object, JsValue::Number(node)] = args else { return JsValue::Undefined };
-    let id = *node as i64;
+    let [object] = args else { return JsValue::Undefined };
     let Some(store) = store(vm) else { return JsValue::Undefined };
-    {
+    let id = {
         let mut store = store.borrow_mut();
-        let Some(source) = store.sources.iter_mut().find(|source| {
-            source.object.strict_eq(object) && source.node == Some(id) && source.ended
-        }) else {
+        let Some((source, id)) = store.sources.iter_mut()
+            .find(|source| source.object.strict_eq(object) && source.ended)
+            .and_then(|source| source.node.map(|id| (source, id)))
+        else {
             // The application already detached the failed source.
             return JsValue::Undefined;
         };
         close(vm, source);
         store.sources.retain(|s| !s.revoked || s.node.is_some());
-    }
+        id
+    };
     let Some(bridge) = get_bridge(vm) else { return JsValue::Undefined };
     let mut media = bridge.media.borrow_mut();
     media.requests.retain(|(node, _)| *node != id);
@@ -758,11 +767,8 @@ fn end(vm: &mut Vm, args: &[JsValue]) -> JsValue {
     notify(vm, &source.object, "sourceended");
     if reason.is_some() && !source.tracks.iter().any(|t| t.initialized) {
         source.waiting = false;
-        if let Some(node) = source.node {
-            vm.enqueue_microtask(
-                native_fn("mediaError", early_error),
-                vec![source.object.clone(), JsValue::Number(node as f64)],
-            );
+        if source.node.is_some() {
+            vm.enqueue_microtask(native_fn("mediaError", early_error), vec![source.object.clone()]);
         }
     } else {
         source.wake(vm);
@@ -978,6 +984,32 @@ fn media_source_early_failures_do_not_wake_the_decoder() {
         assert!(output.contains("TypeError,open,InvalidStateError,ended,sourceended,error,sourceclose closed 4 true 0 3 true 0 NotSupportedError"), "{output}");
         assert!(page.take_video_commands().is_empty());
     }
+}
+
+/// Players create their element, attach the source and only later reach it
+/// again, when it has its final node ID.
+#[cfg(all(test, feature = "host"))]
+#[test]
+fn media_source_follows_an_element_created_by_script() {
+    let mut page = WebView::new(300, 200);
+    page.set_html_no_js("<p></p>");
+    page.enable_video_playback(true);
+    page.execute_js(&[String::from(r#"
+        const seq=[], v=document.createElement("video"), w=document.createElement("video");
+        const s=new MediaSource(), t=new MediaSource();
+        s.onsourceopen=()=>{ s.addSourceBuffer('video/webm; codecs="vp9"'); s.endOfStream("network"); };
+        v.onerror=()=>seq.push("error",v.error.code,v.networkState,v.readyState);
+        v.src=URL.createObjectURL(s);
+        w.src=URL.createObjectURL(t);
+        t.onsourceclose=()=>seq.push("closed");
+    "#)]);
+    page.run_timers_with_budget(5, 8);
+    page.eval_js_for_devtools("w.src='other.webm'; console.log(t.readyState)");
+    page.run_timers_with_budget(5, 8);
+    page.eval_js_for_devtools("console.log(seq.join(','))");
+    let output = page.js_console().join(" ");
+    assert!(output.contains("< closed") || output.contains("closed "), "{output}");
+    assert!(output.contains("error,4,3,0,closed"), "{output}");
 }
 
 #[cfg(all(test, feature = "host"))]

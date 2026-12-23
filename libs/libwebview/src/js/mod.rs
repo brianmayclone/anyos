@@ -3736,6 +3736,9 @@ impl JsRuntime {
                 }
             }
         }
+        if !id_map.is_empty() {
+            self.media.borrow_mut().nodes_committed(&id_map);
+        }
         for (&virtual_id, &real_id) in &id_map {
             if let Some(JsValue::Object(element)) = self.element_wrappers.remove(&virtual_id) {
                 {
