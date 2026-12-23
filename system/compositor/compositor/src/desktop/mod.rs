@@ -90,6 +90,7 @@ pub struct Desktop {
     // Desktop layers
     pub(crate) bg_layer_id: u32,
     pub(crate) menubar_layer_id: u32,
+    menubar_shadow_id: u32,
 
     // Windows
     pub(crate) windows: Vec<WindowInfo>,
@@ -221,6 +222,10 @@ pub struct Desktop {
 
     /// Cached clean wallpaper pixels (without icons), to avoid reloading from disk.
     pub(crate) wallpaper_pixel_cache: Vec<u32>,
+    /// Uptime of the last change of the display scale, 0 for none
+    pub(crate) scale_changed_at: u32,
+    /// Window whose title bar was clicked last
+    pub(crate) last_title: u32,
     /// Double-click detection: timestamp of last click (uptime_ms).
     pub(crate) last_click_time: u32,
     /// Double-click detection: x position of last click.
@@ -277,15 +282,22 @@ impl Desktop {
         let bg_id = compositor.add_layer(0, 0, width, height, true);
 
         // Menubar layer (always on top, above all windows)
-        let mb_id = compositor.add_layer(0, 0, width, menubar_height() + 1, false);
-        if let Some(layer) = compositor.get_layer_mut(mb_id) {
+        // Its shadow falls on the wallpaper only. On a window at the upper edge
+        // it would darken the title bar, so it is a layer below all windows.
+        let reach = crate::compositor::shadow_spread();
+        let mb_shadow = compositor.add_layer(
+            -reach, 0, width + 2 * reach as u32, menubar_height() + 1, false,
+        );
+        if let Some(layer) = compositor.get_layer_mut(mb_shadow) {
             layer.has_shadow = true;
         }
+        let mb_id = compositor.add_layer(0, 0, width, menubar_height() + 1, false);
 
         let mut desktop = Desktop {
             compositor,
             bg_layer_id: bg_id,
             menubar_layer_id: mb_id,
+            menubar_shadow_id: mb_shadow,
             windows: Vec::with_capacity(16),
             focused_window: None,
             next_window_id: 1,
@@ -350,6 +362,8 @@ impl Desktop {
             logo_w: 0,
             logo_h: 0,
             wallpaper_pixel_cache: Vec::new(),
+            last_title: 0,
+            scale_changed_at: 0,
             last_click_time: 0,
             last_click_x: 0,
             last_click_y: 0,
@@ -845,8 +859,22 @@ impl Desktop {
     pub(crate) fn apply_menubar_layer_visibility(&mut self) {
         let visible = self.menubar_effective_visible();
         self.publish_work_area();
-        self.compositor
-            .set_layer_visible(self.menubar_layer_id, visible);
+        for layer in [self.menubar_shadow_id, self.menubar_layer_id] {
+            self.compositor.set_layer_visible(layer, visible);
+        }
+    }
+
+    /// The shadow is wider than the screen, so it does not fade out towards
+    /// the edges. Its layer has no pixels of its own.
+    fn size_menubar(&mut self, width: u32) {
+        let height = menubar_height() + 1;
+        let reach = crate::compositor::shadow_spread();
+        self.compositor.resize_layer(self.menubar_layer_id, width, height);
+        self.compositor.move_layer(self.menubar_shadow_id, -reach, 0);
+        self.compositor.resize_layer(self.menubar_shadow_id, width + 2 * reach as u32, height);
+        if let Some(pixels) = self.compositor.layer_pixels(self.menubar_shadow_id) {
+            pixels.fill(0);
+        }
     }
 
     /// Update the clock display. Returns `true` if the minute changed and
@@ -919,8 +947,7 @@ impl Desktop {
         self.mouse_y = self.mouse_y.min(new_h as i32 - 1);
 
         self.compositor.resize_layer(self.bg_layer_id, new_w, new_h);
-        self.compositor
-            .resize_layer(self.menubar_layer_id, new_w, menubar_height() + 1);
+        self.size_menubar(new_w);
 
         self.draw_gradient_background();
         self.wallpaper_pending = true;
@@ -936,13 +963,13 @@ impl Desktop {
     /// height) and all window layers (title bar height changes), then forces
     /// a full redraw.
     pub fn handle_scale_change(&mut self) {
+        self.scale_changed_at = anyos_std::sys::uptime_ms().max(1);
         self.menu_bar.close_dropdown_with_compositor(&mut self.compositor);
         self.rescale_menu_logos();
         self.publish_work_area();
         // Resize menubar layer to new scaled height.
         let sw = self.screen_width;
-        self.compositor
-            .resize_layer(self.menubar_layer_id, sw, menubar_height() + 1);
+        self.size_menubar(sw);
 
         self.menu_bar.recompute_status_positions(sw);
 

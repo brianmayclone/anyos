@@ -965,6 +965,24 @@ impl Desktop {
                         }
                     }
                     HitTest::TitleBar => {
+                        let now = anyos_std::sys::uptime_ms();
+                        let near = crate::desktop::theme::scale_i32(4);
+                        let twice = self.last_title == win_id
+                            && now.wrapping_sub(self.last_click_time) < 400
+                            && (mx - self.last_click_x).abs() <= near
+                            && (my - self.last_click_y).abs() <= near;
+                        // A third click starts over.
+                        self.last_title = if twice { 0 } else { win_id };
+                        self.last_click_time = now;
+                        self.last_click_x = mx;
+                        self.last_click_y = my;
+                        if twice && self.windows.iter().any(|w| {
+                            w.id == win_id && w.is_resizable()
+                                && w.flags & (WIN_FLAG_NO_MAXIMIZE | WIN_FLAG_NO_MOVE) == 0
+                        }) {
+                            self.toggle_maximize(win_id);
+                            return;
+                        }
                         if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
                             if self.windows[idx].flags & WIN_FLAG_NO_MOVE != 0 {
                                 // Not movable

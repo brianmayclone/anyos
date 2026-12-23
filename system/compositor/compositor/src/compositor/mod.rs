@@ -24,6 +24,7 @@ pub mod vram_alloc;
 
 pub use blend::alpha_blend;
 pub use layer::Layer;
+pub(crate) use layer::shadow_spread;
 pub use rect::Rect;
 pub(crate) use rect::changed_pixels;
 

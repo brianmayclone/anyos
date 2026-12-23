@@ -556,6 +556,12 @@ impl WindowInfo {
         alpha >= if outside { 0x80 } else { 1 }
     }
 
+    /// A maximized window reaches the edges of the screen. Round corners would
+    /// show spots of the wallpaper there.
+    fn corner_radius(&self) -> u32 {
+        if self.maximized { 0 } else { corners::radius() }
+    }
+
     /// Full window width (same as content for borderless).
     pub fn full_width(&self) -> u32 {
         self.content_width
@@ -942,8 +948,7 @@ impl Desktop {
                     self.set_cursor_shape(super::cursors::CursorShape::Arrow);
                 }
                 self.compositor.set_focused_layer(None);
-                if let Some(last) = self.windows.last() {
-                    let next_id = last.id;
+                if let Some(next_id) = self.next_in_focus(id).or(self.windows.last().map(|w| w.id)) {
                     self.focus_window(next_id);
                 } else {
                     if self.menu_bar.on_focus_change(None) {
@@ -1248,7 +1253,11 @@ impl Desktop {
         let win = &mut self.windows[idx];
         if win.maximized != maximized {
             win.maximized = maximized;
-            let id = win.id;
+            let (id, layer, framed) = (win.id, win.layer_id, !win.is_borderless());
+            if let Some(layer) = self.compositor.get_layer_mut(layer) {
+                layer.rounded_frame = framed && !maximized;
+                layer.shadow_cache = None;
+            }
             self.push_event(id, [EVENT_WINDOW_MAXIMIZED, maximized as u32, 0, 0, 0]);
         }
     }
@@ -1266,6 +1275,7 @@ impl Desktop {
         let cw = self.windows[win_idx].content_width;
         let borderless = self.windows[win_idx].is_borderless();
         let full_h = self.windows[win_idx].full_height();
+        let radius = self.windows[win_idx].corner_radius();
 
         // Borderless IPC windows: no chrome — restore SHM content directly.
         if borderless && self.windows[win_idx].owner_tid != 0 {
@@ -1283,7 +1293,7 @@ impl Desktop {
                     *p = 0x00000000;
                 }
             } else {
-                paint_window_body(pixels, stride, full_h);
+                paint_window_body(pixels, stride, full_h, radius);
             }
         }
         if !borderless {
@@ -1308,6 +1318,7 @@ impl Desktop {
         let cw = self.windows[win_idx].content_width;
         let focused = self.windows[win_idx].focused;
         let full_h = self.windows[win_idx].full_height();
+        let radius = self.windows[win_idx].corner_radius();
         let shortcut_slot = self.windows[win_idx].shortcut_slot;
         let other_outputs: alloc::vec::Vec<u8> = self.other_outputs_for_window(window_id);
         let left_bound = self.windows[win_idx].caption_start();
@@ -1332,7 +1343,7 @@ impl Desktop {
                     color_titlebar_unfocused_bottom(),
                 )
             };
-            paint_title_gradient(pixels, stride, tb_h, tb_top, tb_bot);
+            paint_title_gradient(pixels, stride, tb_h, tb_top, tb_bot, radius);
 
             let border_y = tb_h - 1;
             for x in 0..cw {
@@ -1679,6 +1690,8 @@ impl Desktop {
                 self.set_maximized(idx, true);
 
                 self.fit_maximized(idx);
+                // The corners change even if the size stays.
+                self.render_window(win_id);
             }
         }
     }
@@ -1738,18 +1751,36 @@ impl Desktop {
     /// to a smaller desktop. Never move a hidden app or another monitor's
     /// window onto the primary.
     pub(super) fn fit_after_shrink(&mut self, old_screen: Rect) {
-        let area = self.work_area();
         for idx in 0..self.windows.len() {
             let win = &self.windows[idx];
-            if win.is_borderless() || win.maximized || win.minimized_at.is_some()
-                || !old_screen.contains(win.x + (win.content_width / 2) as i32, win.y)
-            {
-                continue;
+            if !win.maximized && win.minimized_at.is_none() {
+                self.keep_on_screen(idx, old_screen);
             }
-            let placed = super::work_area::place(
-                area, (win.x, win.y), win.content_width, win.full_height(), win.is_resizable(),
-            );
-            self.fit_window_to_area(idx, placed);
+        }
+    }
+
+    fn keep_on_screen(&mut self, idx: usize, screen: Rect) {
+        let win = &self.windows[idx];
+        if win.is_borderless() || !screen.contains(win.x + (win.content_width / 2) as i32, win.y) {
+            return;
+        }
+        let placed = super::work_area::place(
+            self.work_area(), (win.x, win.y), win.content_width, win.full_height(), win.is_resizable(),
+        );
+        self.fit_window_to_area(idx, placed);
+    }
+
+    /// Clients answer a new display scale with a new surface size. Without
+    /// this a window would grow beyond the screen.
+    pub(super) fn fit_after_scale(&mut self, idx: usize) {
+        let elapsed = anyos_std::sys::uptime_ms().wrapping_sub(self.scale_changed_at);
+        if self.scale_changed_at == 0 || elapsed > 3000 || self.windows[idx].fullscreen {
+            return;
+        }
+        if self.windows[idx].maximized {
+            self.fit_maximized(idx);
+        } else {
+            self.keep_on_screen(idx, Rect::new(0, 0, self.screen_width, self.screen_height));
         }
     }
 
@@ -1921,6 +1952,16 @@ impl Desktop {
         }
     }
 
+    /// The topmost visible program window besides `id`. The Dock, panels and
+    /// the desktop itself lie above or below and do not take over the focus.
+    fn next_in_focus(&self, id: u32) -> Option<u32> {
+        let shell = WIN_FLAG_DESKTOP | WIN_FLAG_NO_ACTIVATE;
+        self.windows.iter().rev()
+            .find(|w| w.id != id && w.minimized_at.is_none() && w.flags & shell == 0
+                && (!w.is_borderless() || (w.listed_in_dock() && !w.is_always_on_top())))
+            .map(|w| w.id)
+    }
+
     /// Minimize a window (move off-screen and save bounds for restore).
     pub(crate) fn minimize_window(&mut self, win_id: u32) {
         if let Some(idx) = self.windows.iter().position(|w| w.id == win_id) {
@@ -1930,13 +1971,7 @@ impl Desktop {
                 return;
             }
             // Focus next visible window
-            if let Some(next_id) = self
-                .windows
-                .iter()
-                .rev()
-                .find(|w| w.id != win_id && w.x >= 0)
-                .map(|w| w.id)
-            {
+            if let Some(next_id) = self.next_in_focus(win_id) {
                 self.focus_window(next_id);
             }
         }
@@ -2383,7 +2418,7 @@ impl Desktop {
         let content_y = if borderless { 0 } else { title_bar_height() };
         // A borderless window with a shadow is a card. Its shadow is round.
         let rounded = borderless && self.windows[win_idx].flags & WIN_FLAG_SHADOW != 0;
-        let radius = if borderless && !rounded { 0 } else { corners::radius() };
+        let radius = if borderless && !rounded { 0 } else { self.windows[win_idx].corner_radius() };
         let scale_content = self.windows[win_idx].flags & WIN_FLAG_SCALE_CONTENT != 0;
 
         let shm_w = self.windows[win_idx].shm_width;
@@ -3122,7 +3157,7 @@ impl Desktop {
 
 /// A newly allocated or resized surface can be visible before the client
 /// supplies its first frame. Use the same silhouette for its placeholder.
-fn paint_window_body(pixels: &mut [u32], width: u32, height: u32) {
+fn paint_window_body(pixels: &mut [u32], width: u32, height: u32, radius: u32) {
     if width == 0 { return; }
     pixels.fill(color_window_bg());
     let border = color_window_border();
@@ -3133,7 +3168,7 @@ fn paint_window_body(pixels: &mut [u32], width: u32, height: u32) {
     if let Some(row) = pixels.chunks_exact_mut(width as usize).next_back() {
         row.fill(border);
     }
-    corners::bottom(pixels, width, height, corners::radius(), Rect::new(0, 0, width, height));
+    corners::bottom(pixels, width, height, radius, Rect::new(0, 0, width, height));
 }
 
 // Pixel-centred, antialiased strokes in units of 1/100 of a pixel.
@@ -3183,7 +3218,7 @@ pub fn pre_render_chrome_ex(
     focused: bool,
     flags: u32,
 ) {
-    paint_window_body(pixels, stride, full_h);
+    paint_window_body(pixels, stride, full_h, corners::radius());
     let tb_h = title_bar_height();
     let (tb_top, tb_bot) = if focused {
         (
@@ -3196,7 +3231,7 @@ pub fn pre_render_chrome_ex(
             color_titlebar_unfocused_bottom(),
         )
     };
-    paint_title_gradient(pixels, stride, tb_h, tb_top, tb_bot);
+    paint_title_gradient(pixels, stride, tb_h, tb_top, tb_bot, corners::radius());
 
     let border_y = tb_h - 1;
     for x in 0..stride {

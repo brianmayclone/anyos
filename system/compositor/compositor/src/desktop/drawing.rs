@@ -257,9 +257,10 @@ pub(crate) fn paint_title_gradient(
     height: u32,
     top_color: u32,
     bottom_color: u32,
+    radius: u32,
 ) {
     if stride == 0 { return; }
-    let r = crate::compositor::corners::radius().min(height);
+    let r = radius.min(height);
     let denom = height.saturating_sub(1).max(1);
     for (y, row) in pixels.chunks_exact_mut(stride as usize).take(height as usize).enumerate() {
         let color = lerp_color(top_color, bottom_color, y as u32, denom);
