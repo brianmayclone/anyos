@@ -111,10 +111,7 @@ fn resource(
     // Accept only the exact base of a mapped image in this process.
     let (base, limit) = if base & 3 == 1 && base <= u32::MAX as u64 {
         let start = base & !1;
-        let (mapped, end, protection, _, kind) = sections::query_fixed(super::current_process_pd()?, start)?;
-        if mapped != start || protection != 2 || kind != 0x0100_0000 {
-            return None;
-        }
+        let end = sections::image_view(super::current_process_pd()?, start)?;
         (start, end.checked_sub(start)?)
     } else {
         (base, u64::MAX)

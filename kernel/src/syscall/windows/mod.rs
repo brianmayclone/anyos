@@ -1644,12 +1644,17 @@ fn entry_protection(pte: u64) -> u32 {
     if pte & 5 != 5 {
         return 0;
     } // present user page
-    match (pte & virtual_mem::page_nx_flag() == 0, pte & 2 != 0) {
-        (false, false) => 0x02, // PAGE_READONLY
-        (false, true) => 0x04,  // PAGE_READWRITE
-        (true, false) => 0x20,  // PAGE_EXECUTE_READ
-        (true, true) => 0x40,   // PAGE_EXECUTE_READWRITE
-    }
+    // Programs put the reported protection back after a change. A page that
+    // the next write copies must not look read-only to them.
+    let kind = if virtual_mem::foreign::copies_on_write(pte) {
+        0x08 // PAGE_WRITECOPY
+    } else if pte & 2 != 0 {
+        0x04 // PAGE_READWRITE
+    } else {
+        0x02 // PAGE_READONLY
+    };
+    // The PAGE_EXECUTE_ variants follow in the same order.
+    if pte & virtual_mem::page_nx_flag() == 0 { kind << 4 } else { kind }
 }
 
 // A page-table hole alone is insufficient: reserved pages and image
@@ -1831,7 +1836,21 @@ fn nt_protect_virtual_memory(
         let Some(pd) = crate::task::scheduler::current_thread_page_directory() else {
             return STATUS_INVALID_HANDLE;
         };
-        if let Some((_, _, _, _, false)) = reservation::query(pd, start) {
+        #[cfg(target_arch = "x86_64")]
+        let view = sections::protect(pd.as_u64(), addr, size, new_protect as u32);
+        #[cfg(not(target_arch = "x86_64"))]
+        let view = None::<Result<u32, u32>>;
+        if let Some(changed) = view {
+            match changed {
+                Ok(old) if write_user_u32(old_protect_ptr, old) => {}
+                Ok(_) => return STATUS_ACCESS_VIOLATION,
+                Err(status) => {
+                    // The PE32+ stub of VirtualProtect only returns FALSE.
+                    write_user_u32(last_error_address(), if status == STATUS_ACCESS_DENIED { 5 } else { 87 });
+                    return status;
+                }
+            }
+        } else if let Some((_, _, _, _, false)) = reservation::query(pd, start) {
             if size == 0 || !matches!(new_protect, 1 | 2 | 4 | 0x10 | 0x20 | 0x40) {
                 return STATUS_INVALID_PARAMETER;
             }

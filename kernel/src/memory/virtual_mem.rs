@@ -2353,6 +2353,21 @@ pub(crate) fn protect_user_pages(addr: u64, end: u64, prot: u64) -> bool {
     apply_user_protection(addr, end, prot, false)
 }
 
+/// Let read-only pages of a shared object be copied on write. Each entry keeps
+/// its reference to the frame, which the fault handler drops with the copy.
+pub(crate) fn privatize_shared_pages(addr: u64, end: u64) {
+    const READONLY: u64 = PAGE_PRESENT | PTE_SHARED | PTE_SHARED_READONLY;
+    for page in (addr..end).step_by(4096) {
+        let saved = lock_page_table_mutation();
+        let old = read_pte(VirtAddr::new(page));
+        if old & (READONLY | PAGE_HUGE | PTE_BORROWED) == READONLY {
+            let none = if old & PAGE_USER == 0 { PTE_COW_READONLY } else { 0 };
+            write_leaf_pte(VirtAddr::new(page), old & !(PTE_SHARED | PTE_SHARED_READONLY) | PTE_COW | none);
+        }
+        unlock_page_table_mutation(saved);
+    }
+}
+
 /// Freeze the write permission of a shared mapping opened read-only.
 /// The PTE restriction is inherited across fork and checked by mprotect.
 pub(crate) fn restrict_shared_user_pages(addr: u64, end: u64, prot: u64) -> bool {

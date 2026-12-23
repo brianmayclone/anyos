@@ -305,9 +305,10 @@ impl Drop for Reservation {
 pub(super) fn duplicable(fd: u32) -> bool {
     // A file inherited from the parent has no sharing record in this process.
     // Its description is shared all the same, so a copy is as good as a pipe's.
-    use crate::fs::fd_table::FdKind::{File, PipeRead, PipeWrite};
+    use crate::fs::fd_table::FdKind::{File, PipeRead, PipeWrite, PtySlave, Tty};
     io(fd).is_some() || crate::task::scheduler::current_fd_get(fd)
-        .is_some_and(|entry| matches!(entry.kind, File { .. } | PipeRead { .. } | PipeWrite { .. }))
+        .is_some_and(|entry| matches!(entry.kind, File { .. } | PipeRead { .. } | PipeWrite { .. }
+            | PtySlave { .. } | Tty))
 }
 
 pub(super) fn duplicate_file(fd: u32, inherit: bool, desired: Option<u32>) -> Result<u32, u32> {
@@ -336,7 +337,7 @@ pub(super) fn duplicate_file(fd: u32, inherit: bool, desired: Option<u32>) -> Re
     };
 
     let Some(state) = io(fd) else {
-        // Pipes and inherited files have no share mode, position or range locks here.
+        // Pipes, terminals and inherited files have no share mode, position or range locks here.
         return current_fd_duplicate(fd, DupTarget::AtLeast(3), !inherit).map_err(|_| 4u32);
     };
     let _guard = state.position.lock();

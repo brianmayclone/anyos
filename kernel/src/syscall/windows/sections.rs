@@ -130,6 +130,8 @@ pub(super) struct View {
     section: Arc<Section>,
     mode: ViewMode,
     busy: bool,
+    // VirtualProtect was used. Pages may differ in their protection.
+    changed: bool,
 }
 
 fn publish(object: handles::Object, inherit: bool, error: u32) -> Result<u64, u32> {
@@ -357,19 +359,83 @@ fn with_views<T>(f: impl FnOnce(&mut Vec<View>) -> T) -> Option<T> {
     Some(f(&mut processes.iter_mut().find(|p| p.pd == pd)?.views))
 }
 
-/// Fixed mappings have one protection for their entire lifetime. Reserved
-/// views instead expose their per-range commit state through reservation::query.
-pub(super) fn query_fixed(pd: u64, page: u64) -> Option<(u64, u64, u32, u32, u32)> {
+/// The protection of one page of a fixed view.
+fn page_protection(pte: u64) -> u32 {
+    match super::entry_protection(pte) {
+        0 => 1, // PAGE_NOACCESS
+        known => known,
+    }
+}
+
+/// The view of a section with fixed pages: base, end, first protection, type.
+fn fixed(pd: u64, page: u64) -> Option<(u64, u64, u32, u32, bool)> {
     let processes = WXE_PROCESSES.lock();
     let views = &processes.iter().find(|p| p.pd == pd)?.views;
     let v = views.iter().find(|v| {
         page >= v.base && page - v.base < v.size && !matches!(v.section.data, Backing::Reserved(..))
     })?;
-    let protection = v.mode.protection();
     // SEC_IMAGE_NO_EXECUTE also contains SEC_IMAGE. VirtualQuery
     // reports both as MEM_IMAGE, independent of page protections.
     let kind = if v.section.attributes & SEC_IMAGE != 0 { SEC_IMAGE } else { 0x40000 };
-    Some((v.base, v.base + v.size, protection, protection, kind))
+    Some((v.base, v.base + v.size, v.mode.protection(), kind, v.changed))
+}
+
+/// The exact range of an image view that begins at `base`.
+pub(super) fn image_view(pd: u64, base: u64) -> Option<u64> {
+    fixed(pd, base).filter(|v| v.0 == base && v.3 == SEC_IMAGE).map(|v| v.1)
+}
+
+/// Base, end of the run of equal pages, first and current protection, type.
+/// Reserved views expose their per-range commit state through reservation::query.
+pub(super) fn query_fixed(pd: u64, page: u64) -> Option<(u64, u64, u32, u32, u32)> {
+    let (base, end, initial, kind, changed) = fixed(pd, page)?;
+    if !changed {
+        return Some((base, end, initial, initial, kind));
+    }
+    let space = crate::memory::address::PhysAddr::new(pd);
+    let protection = |page| page_protection(if virtual_mem::foreign::is_foreign(space) {
+        vma::with_space(space, || virtual_mem::foreign::entry(space, page)).unwrap_or(0)
+    } else {
+        virtual_mem::read_pte(VirtAddr::new(page))
+    });
+    let first = protection(page);
+    let run = (page + PAGE_SIZE..end).step_by(PAGE_SIZE as usize).find(|&p| protection(p) != first);
+    Some((base, run.unwrap_or(end), initial, first, kind))
+}
+
+/// VirtualProtect within one view. `None` when the address is in no such view.
+/// Writes to an image never reach its file, a page is copied before the first.
+/// A view of data gains no right that its section or the call that mapped it
+/// did not give.
+pub(super) fn protect(pd: u64, addr: u64, size: u64, wanted: u32) -> Option<Result<u32, u32>> {
+    const INVALID_PROTECTION: u32 = 0xc000_0045;
+    const SECTION_PROTECTION: u32 = 0xc000_004e;
+    let start = addr & !(PAGE_SIZE - 1);
+    let (_, limit, initial, kind, _) = fixed(pd, start)?;
+    if size == 0 || size > limit - addr {
+        return Some(Err(super::STATUS_INVALID_PARAMETER));
+    }
+    let end = align_up(addr + size, PAGE_SIZE);
+    let access = match wanted {
+        1 => 0,
+        _ => match super::image_access(wanted) {
+            Some(access) => access,
+            None => return Some(Err(INVALID_PROTECTION)),
+        },
+    };
+    let image = kind == SEC_IMAGE;
+    if !image && (access & 4 != 0 || (access & 2 != 0 && wanted != initial)) {
+        return Some(Err(SECTION_PROTECTION));
+    }
+    let old = page_protection(virtual_mem::read_pte(VirtAddr::new(start)));
+    let known = with_views(|views| {
+        views.iter_mut().find(|v| start >= v.base && start - v.base < v.size).map(|v| v.changed = true)
+    });
+    known.flatten()?;
+    if image && access & 2 != 0 {
+        virtual_mem::privatize_shared_pages(start, end);
+    }
+    Some(if virtual_mem::protect_user_pages(start, end, access) { Ok(old) } else { Err(super::STATUS_ACCESS_DENIED) })
 }
 
 pub(super) fn overlaps(base: u64, size: u64) -> bool {
@@ -450,6 +516,7 @@ pub(super) fn map(regs: &SyscallRegs, wanted: u64) -> Option<u64> {
         offset,
         bytes,
         busy: false,
+        changed: false,
         section,
         mode,
     };
