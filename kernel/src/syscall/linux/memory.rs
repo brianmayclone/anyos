@@ -327,14 +327,18 @@ fn map_linux_region(addr: u64, len: u64, prot: u64, flags: u64, fd: u32, offset:
     }
 
     if !anonymous {
+        // A mapping that ends inside a page still shows the file up to the
+        // end of that page. Shared mappings pass whole pages on and write
+        // them back, so a rest left at zero would damage the file.
+        let whole = len.next_multiple_of(4096);
         #[cfg(target_arch = "x86_64")]
         let loaded = match (source, &pages) {
             (Some(file), _) => file.load(mapped, len, offset, prot),
-            (None, Some(pages)) => fill_shared(pages, fd, mapped, len, offset),
-            (None, None) => linux_fill_mapping_from_fd(fd, mapped, len, offset),
+            (None, Some(pages)) => fill_shared(pages, fd, mapped, whole, offset),
+            (None, None) => linux_fill_mapping_from_fd(fd, mapped, whole, offset),
         };
         #[cfg(not(target_arch = "x86_64"))]
-        let loaded = linux_fill_mapping_from_fd(fd, mapped, len, offset);
+        let loaded = linux_fill_mapping_from_fd(fd, mapped, whole, offset);
         if let Err(errno) = loaded {
             let _ = linux_munmap(mapped, len);
             crate::serial_verbose_println!(

@@ -104,6 +104,24 @@ int main(int argc, char **argv) {
     fd = open(f, O_RDONLY);
     T("new file untouched", read(fd, text, sizeof text) == 3 && !strcmp(text, "new"));
     unlink(f);
+    // A mapping that ends inside a page. Later ones and read() need all of it.
+    char rest[4096];
+    munmap((void *)fresh(&fd), 12288);
+    q = map(fd, 100, PROT_READ, 0);
+    p = map(fd, 8192, PROT_READ | PROT_WRITE, 0);
+    T("page behind a short mapping", q[99] == 'a' && p[100] == 'a' && p[4095] == 'a');
+    T("read behind a short mapping", pread(fd, rest, 4096, 0) == 4096 && rest[100] == 'a' && rest[4095] == 'a');
+    munmap((void *)p, 8192), munmap((void *)q, 100);
+    p = map(fd, 100, PROT_READ | PROT_WRITE, 0);
+    p[1] = 's';
+    T("msync of a short mapping", msync((void *)p, 100, MS_SYNC) == 0);
+    munmap((void *)p, 100);
+    T("file behind a short mapping", pread(fd, rest, 4096, 0) == 4096 && rest[1] == 's' && rest[100] == 'a' && rest[4095] == 'a');
+    T("shorten", ftruncate(fd, 5000) == 0);
+    p = map(fd, 904, PROT_READ, 4096);
+    T("zero behind the end of the file", p[903] == 'a' && p[904] == 0 && p[4095] == 0);
+    munmap((void *)p, 904);
+    close(fd), unlink(f);
     puts(bad ? "linux-shared-files: FAIL" : "linux-shared-files: PASS");
     return bad;
 }
