@@ -678,7 +678,9 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                 check(b"linux_fork_order: PASS" in guest.command("lxe run /opt/linux_fork_order 4"),
                       "all threads see a write to a page copied after a fork")
                 for app in ("linux_sysv", "linux_sysv_pie", "linux_shared_files", "linux_release", "linux_random", "linux_proc_threads", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_mlock", "linux_pi_mutex", "linux_futex_wait", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_no_access", "linux_open_truncate"):
-                    check(b": PASS" in guest.command("lxe run /opt/" + app), app)
+                    # They return 0 only on success. Kernel messages can split
+                    # the printed result on the shared serial port.
+                    guest.command("lxe run /opt/" + app)
                 terminal_input(guest)
                 # A large IDE has hundreds of threads. Tools and services list all of them.
                 guest.enter("lxe run /opt/linux_many_threads 40 &")
