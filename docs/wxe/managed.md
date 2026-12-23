@@ -59,3 +59,22 @@ seen on screen yet. Windows Forms does not start because GDI+ fonts are missing.
 function tables from callbacks, unwinding from prologues and epilogues, leaving
 an exception for good, directory queries by handle, maximum access rights,
 redirected children, sort keys and hashes.
+
+## .NET Framework 4.8
+
+The unmodified offline setup of .NET Framework 4.8 installs in a guest. It
+expects Windows 10 version 1809 and needs an existing licence for Windows:
+
+```sh
+wxe run --compat-build 17763 C:/ndp48.exe /q /norestart
+```
+
+Its Windows package goes through the built-in `dism.exe`, which copies the
+files, registers the assemblies and writes the registry entries. WXE supplies
+what Windows itself brings along: `mscoree.dll` for both widths and the
+registration of its classes. A program for .NET Framework then starts in the
+installed runtime. Without one, the Mono host above is used.
+
+The 64-bit C# compiler starts and reports errors in the source. It does not
+write a program yet, because it cannot start `cvtres.exe`. Programs, 32-bit
+processes, WPF and Windows Forms have not been checked with this runtime.

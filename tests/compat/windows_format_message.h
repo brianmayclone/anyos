@@ -28,6 +28,9 @@ static int test_format_message(uintptr_t loaded) {
         line[9] != '\n' || line[10] || FormatMessageW(0x400, L"%2", 0, 0, line, 48, &va) != 2 ||
         line[0] != 'o' || line[1] != 'k' || line[2])
         return 0;
+    if (FormatMessageW(0x2400, L"%2!ls! %1!8.8x!", 0, 0, line, 48, args) != 11 ||
+        line[1] != 'k' || line[3] != '0' || line[9] != '2' || line[10] != 'a' || line[11])
+        return 0;
     char *ansi = 0, small[8];
     uintptr_t values[] = {(uintptr_t)"\xc3\xa4", 10};
     small[5] = '!';
