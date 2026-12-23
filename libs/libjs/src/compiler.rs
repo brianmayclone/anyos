@@ -3275,6 +3275,14 @@ impl Compiler {
         // physical slots once the class body has been evaluated.
         // A nested class must release its hidden super binding before
         // compiling the rest of the surrounding method.
+        // A class declaration and a named class expression both have an
+        // inner name binding. The constructor and static initializers must
+        // capture that same binding before the outer declaration is assigned.
+        // It is not yet usable in the heritage and in computed names.
+        let class_name_slot = name.filter(|_| bind_class_name).map(|n| {
+            self.begin_scope();
+            self.scope_mut().add_local_with_flags(n.clone(), false, true)
+        });
         self.begin_scope();
         let mut class_bindings = Vec::new();
         // Step 0: If there's a super class, evaluate it and stash it in a local named
@@ -3324,14 +3332,6 @@ impl Compiler {
                 instance_inits.push(Self::field_initializer(&member.key, key, value));
             }
         }
-
-        // A class declaration and a named class expression both have an
-        // inner name binding. The constructor and static initializers must
-        // capture that same binding before the outer declaration is assigned.
-        let class_name_slot = name.filter(|_| bind_class_name).map(|n| {
-            self.begin_scope();
-            self.scope_mut().add_local_with_flags(n.clone(), false, true)
-        });
 
         // Step 3: compile the constructor (or a default one), with instance field
         // initializers prepended to the body.
@@ -3536,6 +3536,7 @@ impl Compiler {
                             let ki = self.add_const(Constant::String(kn.clone().into()));
                             self.emit(Op::DefineGetter(ki));
                         }
+                        self.emit(Op::Pop);
                     }
                     ClassMemberKind::Setter { param, body } => {
                         self.emit(Op::Dup);
@@ -3558,6 +3559,7 @@ impl Compiler {
                             let ki = self.add_const(Constant::String(kn.clone().into()));
                             self.emit(Op::DefineSetter(ki));
                         }
+                        self.emit(Op::Pop);
                     }
                     _ => {}
                 }
@@ -3645,16 +3647,16 @@ impl Compiler {
             }
         }
         // Stack: [..., Constructor]
+        for slot in class_bindings {
+            self.emit(Op::ResetLocal(slot));
+        }
+        self.end_scope();
         if let Some(slot) = class_name_slot {
             // A later declaration may reuse this local slot. Preserve the
             // captured binding for methods on this specific constructor.
             self.emit(Op::CloneLocal(slot));
             self.end_scope();
         }
-        for slot in class_bindings {
-            self.emit(Op::ResetLocal(slot));
-        }
-        self.end_scope();
         self.static_super = enclosing_static;
     }
 

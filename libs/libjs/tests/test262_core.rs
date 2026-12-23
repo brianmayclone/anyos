@@ -603,6 +603,21 @@ fn destructured_state_survives_for_in_shadowing_and_logical_assignment() {
 // ═══════════════════════════════════════════════════════════
 
 #[test]
+fn static_accessors_leave_nothing_behind_and_class_names_stay_inside() {
+    let result = eval_str(r#"
+        const m = {}, n = 7;
+        (function (e) {
+            e.exports = class e { static get A() { return n; } static set A(v) {} static get ['B']() { return typeof e; } k() { return e.A; } };
+        })(m);
+        const late = () => { class e {} return (() => class e extends e {})(); };
+        let error = 'none';
+        try { late(); } catch (x) { error = 'thrown'; }
+        [typeof m.exports, m.exports.A, m.exports.B, new m.exports().k(), error].join(' ')
+    "#);
+    assert_eq!(result, "function 7 function 7 thrown");
+}
+
+#[test]
 fn class_basic() {
     assert_eq!(
         eval_str(
