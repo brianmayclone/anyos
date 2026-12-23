@@ -171,6 +171,10 @@ void run(Thread& t, u64 pc) {
     } else if (why == A64_BREAKPOINT || why == A64_UNDEFINED) {
       u32 word;
       memcpy(&word, reinterpret_cast<void*>(pc), 4);
+      if (why == A64_UNDEFINED && processor_register(t, word)) {
+        t.x(A64_PC, pc + 4);
+        continue;
+      }
       die("%s at %#llx (%08x)", why == A64_BREAKPOINT ? "breakpoint" : "unknown instruction", (long long)pc, word);
     }
   }

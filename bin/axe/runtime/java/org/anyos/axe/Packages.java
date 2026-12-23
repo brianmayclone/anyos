@@ -64,6 +64,12 @@ final class Packages {
             new File(dir, "files").mkdirs();
         }
         new File("/data/media/0").mkdirs();
+        // Many programs know their folder by its older name.
+        try {
+            if (!new File("/data/data").exists()) android.system.Os.symlink("user/0", "/data/data");
+        } catch (android.system.ErrnoException e) {
+            android.util.Log.w("AXE", e);
+        }
         libraries(code, apk);
         sharedLibraries();
         for (PackageParser.Activity a : pkg.activities) fix(a.info, a.metaData);

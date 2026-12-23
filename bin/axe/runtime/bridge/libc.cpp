@@ -288,6 +288,44 @@ int set_action(int s, const struct sigaction* wanted, struct sigaction* old) {
   return 0;
 }
 
+int signal_stack(u64 wanted, u64 old) {
+  Thread& t = self();
+  const stack_t before{p<void>(t.signal_stack), t.signal_stack ? 0 : SS_DISABLE, t.signal_stack_size};
+  if (wanted) {
+    const stack_t next = *p<stack_t>(wanted);
+    if (next.ss_flags & SS_DISABLE) {
+      t.signal_stack = t.signal_stack_size = 0;
+    } else {
+      if (next.ss_size < 2048) return errno = ENOMEM, -1;
+      t.signal_stack = n(next.ss_sp);
+      t.signal_stack_size = next.ss_size;
+    }
+  }
+  if (old) *p<stack_t>(old) = before;
+  return 0;
+}
+
+// The same as the function, in the layout of the kernel.
+struct KernelAction {
+  u64 handler, flags, restorer, mask;
+};
+int set_kernel_action(int s, u64 wanted, u64 old) {
+  struct sigaction next{}, before{};
+  if (wanted) {
+    const auto& k = *p<KernelAction>(wanted);
+    next.sa_handler = p<void(int)>(k.handler);
+    next.sa_flags = k.flags & ~u64{0x04000000};  // SA_RESTORER
+    memcpy(&next.sa_mask, &k.mask, sizeof next.sa_mask < 8 ? sizeof next.sa_mask : 8);
+  }
+  if (set_action(s, wanted ? &next : nullptr, &before)) return -1;
+  if (old) {
+    KernelAction k{n(p<void>(reinterpret_cast<u64>(before.sa_handler))), static_cast<u64>(static_cast<u32>(before.sa_flags)), 0, 0};
+    memcpy(&k.mask, &before.sa_mask, sizeof before.sa_mask < 8 ? sizeof before.sa_mask : 8);
+    *p<KernelAction>(old) = k;
+  }
+  return 0;
+}
+
 struct GuestContext {
   u64 flags, link;
   stack_t stack;
@@ -423,6 +461,8 @@ long system_call(long number, const u64* a) {
       if (r == 0) convert(s, a[number == 79 ? 2 : 1]);
       return r;
     }
+    case 132: return signal_stack(a[0], a[1]);
+    case 134: return set_kernel_action(a[0], a[1], a[2]);
     case 160: {
       const int r = uname(p<utsname>(a[0]));
       if (r == 0) strcpy(p<utsname>(a[0])->machine, "aarch64");
@@ -516,15 +556,13 @@ const std::unordered_map<std::string_view, Special> table = {
     wanted.sa_flags = SA_RESTART;
     t.x(0, set_action(t.x(0), &wanted, &old) ? ~u64{0} : n(p<void>(reinterpret_cast<u64>(old.sa_handler))));
   }},
-  // Guest handlers run on the guest's stack.
-  {"sigaltstack", [](Thread& t) {
-    if (t.x(1)) *p<stack_t>(t.x(1)) = {nullptr, SS_DISABLE, 0};
-    t.x(0, 0);
-  }},
+  {"sigaltstack", [](Thread& t) { t.x(0, signal_stack(t.x(0), t.x(1))); }},
 
   {"setjmp", set_jump}, {"_setjmp", set_jump}, {"sigsetjmp", set_jump},
   {"longjmp", long_jump}, {"_longjmp", long_jump}, {"siglongjmp", long_jump},
 
+  // The child of vfork would work with the registers of its parent, which are memory here.
+  {"vfork", [](Thread& t) { t.x(0, fork()); }},
   {"pthread_create", create_thread}, {"pthread_getattr_np", thread_attributes},
 
   {"dlopen", open_library}, {"android_dlopen_ext", open_library_extended},
@@ -675,7 +713,8 @@ void deliver_signal(Thread& t, int s, void* info) {
   if (action.sa_handler == SIG_DFL || action.sa_handler == SIG_IGN) return;
   if (action.sa_flags & SA_RESETHAND) handlers[s].sa_handler = SIG_DFL;
   const u64 sp = t.x(A64_SP);
-  auto* c = p<GuestContext>((sp - sizeof(GuestContext) - 256) & ~u64{15});
+  const bool other = action.sa_flags & SA_ONSTACK && t.signal_stack && sp - t.signal_stack >= t.signal_stack_size;
+  auto* c = p<GuestContext>(((other ? t.signal_stack + t.signal_stack_size : sp) - sizeof(GuestContext) - 256) & ~u64{15});
   memset(c, 0, sizeof *c);
   for (int i = 0; i < 31; i++) c->x[i] = t.x(i);
   c->sp = sp;
@@ -702,4 +741,29 @@ void deliver_signal(Thread& t, int s, void* info) {
   t.x(A64_FPSR, c->fpsr);
   t.x(A64_FPCR, c->fpcr);
   for (int i = 0; i < 32; i++) a64_set_vector(t.cpu, i, c->v[i]);
+}
+
+bool processor_register(Thread& t, u32 instruction) {
+  // DIT, the promise of equal time for all data, is not kept: it reads as off.
+  if ((instruction & 0xffffffe0) == 0xd53b42a0) {
+    if (const int target = instruction & 31; target != 31) t.x(target, 0);
+    return true;
+  }
+  if ((instruction & 0xffffffe0) == 0xd51b42a0 || (instruction & 0xfffff0ff) == 0xd503405f) return true;
+  if ((instruction & 0xffffffe0) == 0xd53be040) {  // CNTVCT_EL0, the same as CNTPCT_EL0
+    timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (const int target = instruction & 31; target != 31) t.x(target, u64(now.tv_sec) * 1000000000 + now.tv_nsec);
+    return true;
+  }
+  if ((instruction & 0xfffff000) != 0xd5380000) return false;  // mrs, of the group with the features
+  u64 value = 0;
+  switch (instruction >> 5 & 127) {
+    case 0: value = 0x411fd0b0; break;              // MIDR_EL1, as in /proc/cpuinfo
+    case 5: value = 0x80000000; break;              // MPIDR_EL1
+    case 6 << 3: value = 0x211120; break;           // ID_AA64ISAR0_EL1, the same as kFeatures
+    case 6 << 3 | 1: value = 0x100000; break;       // ID_AA64ISAR1_EL1
+  }
+  if (const int target = instruction & 31; target != 31) t.x(target, value);
+  return true;
 }

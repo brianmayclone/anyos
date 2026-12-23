@@ -171,6 +171,9 @@ fn receive_buffer(data: &[u8]) -> Option<()> {
         return None;
     }
     a.buffer = Some((LxeBuffer::memory(fd, w as usize * h as usize * 4).ok()?, w, h));
+    if a.closing {
+        return Some(()); // No window any more.
+    }
     if !a.canvas.set_pixel_size(w, h) {
         return None;
     }
@@ -184,6 +187,9 @@ fn receive_frame(data: &[u8]) -> Option<()> {
     let [x, y, width, height] = [word(data, 2)?, word(data, 3)?, word(data, 4)?, word(data, 5)?];
     if x.checked_add(width)? > *w || y.checked_add(height)? > *h {
         return None;
+    }
+    if a.closing {
+        return Some(());
     }
     let (target, stride) = (a.canvas.get_buffer(), a.canvas.get_stride() as usize);
     if target.is_null() || stride != *w as usize || a.canvas.get_height() != *h {
@@ -270,6 +276,9 @@ fn shape(wide: bool, (_, _, w, h): (u32, u32, u32, u32)) -> (u32, u32) {
 /// The app asks for the other orientation. The middle of the window stays.
 fn reshape(wide: bool) {
     let a = app();
+    if a.closing {
+        return;
+    }
     let (w, h) = a.window.get_size();
     if wide == (w > h) {
         return;
@@ -514,6 +523,9 @@ pub fn run(package: &str, title: &str, apk: &str) -> Result<(), String> {
             send(event::CLOSE, 0, 0, 0, 0);
             flush();
             asked = Some(now);
+            // Gone at once for the user, whatever the app still has to save.
+            a.closing = true;
+            a.window.destroy();
             if a.stream.is_none() {
                 break;
             }

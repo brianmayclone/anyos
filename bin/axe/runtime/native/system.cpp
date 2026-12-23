@@ -1,3 +1,4 @@
+#include <sched.h>
 // Replacements for Android platform services that need a device: system
 // properties, the Binder driver and graphics memory. Loaded ahead of the
 // system libraries, whose calls resolve here first.
@@ -543,10 +544,14 @@ void keep_log() {
 // their first lookup. No other process will ever publish one, so every other
 // lookup ends at once.
 #include <dlfcn.h>
+#include <jni.h>
+#include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <map>
+extern "C" void ref_release(const void *base, const void *owner) __asm__("_ZNK7android7RefBase9decStrongEPKv");
 extern "C" void ref_acquire(const void *base, const void *owner) __asm__("_ZNK7android7RefBase9incStrongEPKv");
 extern "C" void binder_init(void *) __asm__("_ZN7android7BBinderC1Ev");
 static void hold(void *object) {  // RefBase is a virtual base; its offset precedes the virtual methods.
@@ -677,7 +682,14 @@ void **hardware_get(void **out, const std::string &type, const std::string &name
           __android_log_print(ANDROID_LOG_ERROR, "AXE", "audio driver: %s", dlerror());
       }
       auto make = (void *(*)(const char *))symbol("/vendor/lib64/hw/android.hardware.audio@7.1-impl.ranchu.so", "HIDL_FETCH_IDevicesFactory");
-      return make ? make("default") : nullptr;
+      // The driver names its other half relative to the root, but apps change
+      // their folder. A thread can have a folder of its own.
+      void *made = nullptr;
+      if (make) std::thread([&] {
+        if (unshare(CLONE_FS) || chdir("/")) __android_log_print(ANDROID_LOG_ERROR, "AXE", "audio driver: %s", strerror(errno));
+        made = make("default");
+      }).join();
+      return made;
     }();
     if ((*out = factory)) hold(factory);
     return out;
@@ -838,3 +850,54 @@ V void watch_right_with(void *, int, const void *, int, const void *) __asm__("_
 void watch_right_with(void *, int, const void *, int, const void *) {}
 V void unwatch_right(void *, const void *) __asm__("_ZN7android13AppOpsManager16stopWatchingModeERKNS_2spINS_15IAppOpsCallbackEEE");
 void unwatch_right(void *, const void *) {}
+
+// --- Events of the media player ---------------------------------------------
+// The player calls back from its own thread while the app may hold the lock of
+// the player object and wait for an answer. Between two processes a callback
+// never waits, and neither may it here: one thread passes them on in order.
+extern JavaVM *axe_vm();
+struct PlayerEvent { void *player; int message, ext1, ext2; void *parcel; };
+V void player_notify(void *, int, int, int, const void *) __asm__("_ZN7android11MediaPlayer6notifyEiiiPKNS_6ParcelE");
+void player_notify(void *player, int message, int ext1, int ext2, const void *parcel) {
+  static auto parcel_new = (void (*)(void *))symbol("libbinder.so", "_ZN7android6ParcelC1Ev");
+  static auto parcel_end = (void (*)(void *))symbol("libbinder.so", "_ZN7android6ParcelD1Ev");
+  static auto parcel_size = (size_t (*)(const void *))symbol("libbinder.so", "_ZNK7android6Parcel8dataSizeEv");
+  static auto parcel_copy = (int (*)(void *, const void *, size_t, size_t))symbol("libbinder.so", "_ZN7android6Parcel10appendFromEPKS0_mm");
+  static auto parcel_seek = (void (*)(const void *, size_t))symbol("libbinder.so", "_ZNK7android6Parcel15setDataPositionEm");
+  static auto deliver = (decltype(&player_notify))symbol("libmedia.so", "_ZN7android11MediaPlayer6notifyEiiiPKNS_6ParcelE");
+  static auto &lock = *new std::mutex;
+  static auto &wake = *new std::condition_variable;
+  static auto &events = *new std::deque<PlayerEvent>;
+  if (!deliver) return;
+  PlayerEvent event{player, message, ext1, ext2, nullptr};
+  if (parcel && parcel_new && parcel_end && parcel_size && parcel_copy && parcel_seek) {
+    parcel_new(event.parcel = calloc(1, 512));
+    parcel_copy(event.parcel, parcel, 0, parcel_size(parcel));
+    parcel_seek(event.parcel, 0);
+  }
+  hold(player);
+  std::lock_guard g(lock);
+  static bool started = [] {
+    std::thread([] {
+      pthread_setname_np(pthread_self(), "axe-player");
+      JNIEnv *env;
+      axe_vm()->AttachCurrentThreadAsDaemon(&env, nullptr);  // The app's listeners are Java objects.
+      for (;;) {
+        PlayerEvent e;
+        {
+          std::unique_lock u(lock);
+          wake.wait(u, [] { return !events.empty(); });
+          e = events.front();
+          events.pop_front();
+        }
+        deliver(e.player, e.message, e.ext1, e.ext2, e.parcel);
+        if (e.parcel) parcel_end(e.parcel), free(e.parcel);
+        ref_release((char *)e.player + (*(intptr_t **)e.player)[-3], e.player);
+      }
+    }).detach();
+    return true;
+  }();
+  (void)started;
+  events.push_back(event);
+  wake.notify_one();
+}

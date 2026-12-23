@@ -26,6 +26,7 @@ struct Thread {
   u64 called = 0;          // the native function a Special stands for
   bool running = false;    // inside translated code
   uint64_t pending = 0;    // signals to hand over between two blocks
+  u64 signal_stack = 0, signal_stack_size = 0;  // where handlers run that ask for it
 
   // The first are general registers, A64_SP and A64_PC.
   u64* registers = nullptr;
@@ -59,6 +60,8 @@ u64 call_guest(u64 function, const u64* args, int count);
 // environment and class.
 void* callable(u64 function, const char* shorty = nullptr, bool critical = false);
 void run_thread_exit(Thread& t);
+// Reads a register that describes the processor. Linux answers for programs.
+bool processor_register(Thread& t, u32 instruction);
 void deliver_signal(Thread& t, int signal, void* info);
 void report_fault(void* address);
 bool enter_guest_fault(int signal, void* info, void* context);

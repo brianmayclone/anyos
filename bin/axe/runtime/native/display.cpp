@@ -584,6 +584,7 @@ void host_send(JNIEnv *e, jclass, jint type, jbyteArray data) {
 }
 }  // namespace
 
+JavaVM *axe_vm() { return vm; }
 void keep_log();
 extern "C" __attribute__((visibility("default"))) jint JNI_OnLoad(JavaVM *v, void *) {
   keep_log();
