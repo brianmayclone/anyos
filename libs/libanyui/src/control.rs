@@ -331,6 +331,7 @@ pub enum ControlKind {
     LinkLabel = 49,
     AntiAliasFilterContainer = 50,
     RichTextEditor = 51,
+    Timeline = 52,
 }
 
 impl ControlKind {
@@ -388,6 +389,7 @@ impl ControlKind {
             49 => Self::LinkLabel,
             50 => Self::AntiAliasFilterContainer,
             51 => Self::RichTextEditor,
+            52 => Self::Timeline,
             _ => Self::View,
         }
     }
@@ -421,6 +423,7 @@ impl ControlKind {
             Self::LinkLabel => (200, 22),
             Self::AntiAliasFilterContainer => (0, 0),
             Self::RichTextEditor => (400, 200),
+            Self::Timeline => (400, 160),
             Self::Toolbar => (0, 36),
             Self::NavigationBar => (0, 44),
             Self::TabBar => (0, 32),

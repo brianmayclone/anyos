@@ -121,11 +121,11 @@ impl Recorder {
         self.events.push('\n');
     }
 
-    fn sample(&mut self, now: u32, stack: &[u64]) {
+    fn sample(&mut self, now: u32, cpu: u32, stack: &[u64]) {
         let ticks = now.wrapping_sub(self.last).min(LONGEST);
         self.last = now;
         self.samples.extend_from_slice(&self.time(now).to_le_bytes());
-        for number in [1, ticks, IN_KERNEL, stack.len() as u32] {
+        for number in [cpu, ticks, IN_KERNEL, stack.len() as u32] {
             self.samples.extend_from_slice(&number.to_le_bytes());
         }
         stack.iter().for_each(|a| self.samples.extend_from_slice(&a.to_le_bytes()));
@@ -235,9 +235,9 @@ pub(super) fn interrupted(vm: &mut VmInstance, now: u32) {
     if !recorder.due(now) {
         return;
     }
-    let stack = position(vm);
+    let (stack, cpu) = (position(vm), vm.vcpu_id);
     if let Some(recorder) = vm.recorder.as_mut().filter(|_| !stack.is_empty()) {
-        recorder.sample(now, &stack);
+        recorder.sample(now, cpu, &stack);
     }
 }
 
@@ -266,7 +266,7 @@ fn a_recording_has_drivers_and_samples() {
     recorder.event(102, "read", &[16, 32], "0x8 = 5");
     recorder.event(103, "text", &[], "a\nb");
     recorder.idle(105);
-    recorder.sample(107, &[5, 6]);
+    recorder.sample(107, 1, &[5, 6]);
     let data = recorder.take();
     let mut expected = Vec::new();
     block(&mut expected, 6, b"demo 1000,2000");

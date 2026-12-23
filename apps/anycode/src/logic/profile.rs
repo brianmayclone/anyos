@@ -76,6 +76,19 @@ pub struct Call {
     pub ticks: u64,
 }
 
+/// One system call, or several equal ones with hardly anything in between.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Span {
+    /// Microseconds since the start.
+    pub start: u64,
+    pub end: u64,
+    pub thread: u32,
+    pub call: u32,
+    pub count: u32,
+    /// It has not returned.
+    pub open: bool,
+}
+
 /// A mapped part of a program file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Module {
@@ -130,6 +143,11 @@ pub struct Profile {
     /// Addresses from the inside to the outside.
     stacks: Vec<Vec<u64>>,
     pub calls: Vec<Call>,
+    pub spans: Vec<Span>,
+    /// Names of the threads.
+    pub names: BTreeMap<u32, String>,
+    /// Programs of anyOS itself have their own calls.
+    call_names: BTreeMap<u32, String>,
     pub modules: Vec<Module>,
     /// Milliseconds since the start and KiB.
     pub memory: Vec<(u32, u32)>,
@@ -162,6 +180,16 @@ pub struct Function {
     pub total: u64,
 }
 
+impl Sample {
+    pub fn in_program(&self) -> bool {
+        self.call == IN_PROGRAM
+    }
+
+    pub fn of_driver(&self) -> bool {
+        self.driver
+    }
+}
+
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
@@ -187,6 +215,7 @@ impl Profile {
         let mut profile = Self::default();
         let mut known = BTreeMap::new();
         let mut names = BTreeMap::new();
+        let mut open = Vec::new();
         while let (Some(kind), Some(size)) = (file.u32(), file.u32()) {
             let Some(block) = file.bytes(size as usize) else { break };
             let mut block = Reader(block);
@@ -214,19 +243,40 @@ impl Profile {
                 }
                 6 => profile.drivers.extend(driver(&String::from_utf8_lossy(block.0))),
                 7 => String::from_utf8_lossy(block.0).lines().filter_map(event).for_each(|e| profile.add(e)),
+                8 => while let Some(span) = span(&mut block) { profile.spans.push(span) },
+                9 => open = core::iter::from_fn(|| span(&mut block)).collect(),
+                10 => {
+                    for line in String::from_utf8_lossy(block.0).lines() {
+                        if let Some((number, name)) = line.split_once(' ') {
+                            profile.names.insert(number.parse().unwrap_or(0), String::from(name));
+                        }
+                    }
+                }
                 _ => {}
             }
         }
         for call in &mut profile.calls {
-            call.name = match names.get(&call.number) {
-                Some(name) => name.clone(),
-                None if names.is_empty() => linux_call(call.number),
-                None => format!("{}", call.number),
-            };
+            call.name = call_name(&names, call.number);
             call.ticks = profile.samples.iter().filter(|s| s.call == call.number).map(|s| s.ticks as u64).sum();
         }
         profile.calls.sort_by(|a, b| b.time.cmp(&a.time));
+        profile.call_names = names;
+        // Some have returned after the last look. An ended thread does not.
+        open.retain(|o| {
+            !matches!(profile.call_name(o.call).as_str(), "exit" | "exit_group")
+                && !profile.spans.iter().any(|s| (s.thread, s.start) == (o.thread, o.start) || s.thread == o.thread && s.start <= o.start && o.start < s.end)
+        });
+        profile.spans.append(&mut open);
         Some(profile)
+    }
+
+    pub fn call_name(&self, number: u32) -> String {
+        call_name(&self.call_names, number)
+    }
+
+    /// Where the processor was.
+    pub fn innermost<'a>(&self, sample: &Sample, places: &'a Places) -> Option<&'a Place> {
+        self.places(sample, places).next()
     }
 
     fn sample(&mut self, block: &mut Reader, known: &mut BTreeMap<Vec<u64>, u32>) -> Option<()> {
@@ -288,6 +338,7 @@ impl Profile {
     /// Microseconds from the first to the last known moment.
     pub fn length(&self) -> u64 {
         let samples = self.samples.last().map_or(0, |s| s.time);
+        let samples = samples.max(self.spans.iter().map(|s| s.end).max().unwrap_or(0));
         let samples = samples.max(self.events.last().map_or(0, |e| e.time));
         samples.max(self.memory.last().map_or(0, |m| m.0 as u64 * 1000)).max(1)
     }
@@ -477,6 +528,20 @@ fn call(block: &mut Reader) -> Option<Call> {
     })
 }
 
+fn span(block: &mut Reader) -> Option<Span> {
+    let (start, end) = (block.u64()?, block.u64()?);
+    let (thread, call, count) = (block.u32()?, block.u32()?, block.u32()?);
+    Some(Span { start, end: end.max(start), thread, call, count, open: block.u32()? != 0 })
+}
+
+fn call_name(names: &BTreeMap<u32, String>, number: u32) -> String {
+    match names.get(&number) {
+        Some(name) => name.clone(),
+        None if names.is_empty() => linux_call(number),
+        None => format!("{number}"),
+    }
+}
+
 fn linux_call(number: u32) -> String {
     match LINUX_CALLS.split_whitespace().nth(number as usize) {
         Some(name) => String::from(name),
@@ -615,14 +680,24 @@ pub fn places(answer: &str) -> Places {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
-    fn block(kind: u32, data: &[u8]) -> Vec<u8> {
+    pub fn head() -> Vec<u8> {
+        HEAD.to_vec()
+    }
+
+    pub fn span(start: u64, end: u64, thread: u32, call: u32, count: u32, open: u32) -> Vec<u8> {
+        let mut out = [start.to_le_bytes(), end.to_le_bytes()].concat();
+        [thread, call, count, open].iter().for_each(|n| out.extend(n.to_le_bytes()));
+        out
+    }
+
+    pub fn block(kind: u32, data: &[u8]) -> Vec<u8> {
         [&kind.to_le_bytes()[..], &(data.len() as u32).to_le_bytes(), data].concat()
     }
 
-    fn sample(time: u64, thread: u32, ticks: u32, call: u32, stack: &[u64]) -> Vec<u8> {
+    pub fn sample(time: u64, thread: u32, ticks: u32, call: u32, stack: &[u64]) -> Vec<u8> {
         let mut out = time.to_le_bytes().to_vec();
         for n in [thread, ticks, call, stack.len() as u32] {
             out.extend(n.to_le_bytes());

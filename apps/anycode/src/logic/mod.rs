@@ -35,6 +35,7 @@ pub mod crash_report;
 pub mod names;
 pub mod profile;
 pub mod profiling;
+pub mod trace_rows;
 pub mod project;
 pub mod rust_backend;
 pub mod search;

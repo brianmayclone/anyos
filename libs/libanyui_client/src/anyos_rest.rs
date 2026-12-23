@@ -55,6 +55,7 @@ pub const KIND_COMBO_BOX: u32 = 48;
 pub const KIND_LINK_LABEL: u32 = 49;
 pub const KIND_ANTI_ALIAS_FILTER_CONTAINER: u32 = 50;
 pub const KIND_RICH_TEXT_EDITOR: u32 = 51;
+pub const KIND_TIMELINE: u32 = 52;
 
 // ── DockStyle constants ─────────────────────────────────────────────
 
@@ -342,6 +343,10 @@ struct AnyuiLib {
     textarea_keep_selection: Option<extern "C" fn(u32, u32)>,
     iconbutton_set_centered: Option<extern "C" fn(u32, u32)>,
     segmented_set_icon: Option<extern "C" fn(u32, u32, *const u32, u32, u32, u32)>,
+    timeline_set_data: Option<extern "C" fn(u32, *const TimelineItem, u32, *const u8, u32, *const u8, u32, u64)>,
+    timeline_set_head: Option<extern "C" fn(u32, u32)>,
+    timeline_show: Option<extern "C" fn(u32, u64, u64)>,
+    timeline_get: Option<extern "C" fn(u32, *mut u64, *mut u64) -> u32>,
     datagrid_take_toggled: Option<extern "C" fn(u32) -> u32>,
     datagrid_set_row_selected: Option<extern "C" fn(u32, u32, u32)>,
     datagrid_set_indent_column: extern "C" fn(u32, u32),
@@ -738,6 +743,10 @@ pub fn init() -> bool {
             textarea_keep_selection: resolve_optional(&handle, "anyui_textarea_keep_selection"),
             iconbutton_set_centered: resolve_optional(&handle, "anyui_iconbutton_set_centered"),
             segmented_set_icon: resolve_optional(&handle, "anyui_segmented_set_icon"),
+            timeline_set_data: resolve_optional(&handle, "anyui_timeline_set_data"),
+            timeline_set_head: resolve_optional(&handle, "anyui_timeline_set_head"),
+            timeline_show: resolve_optional(&handle, "anyui_timeline_show"),
+            timeline_get: resolve_optional(&handle, "anyui_timeline_get"),
             datagrid_take_toggled: resolve_optional(&handle, "anyui_datagrid_take_toggled"),
             datagrid_set_row_selected: resolve_optional(&handle, "anyui_datagrid_set_row_selected"),
             datagrid_set_indent_column: resolve(&handle, "anyui_datagrid_set_indent_column"),

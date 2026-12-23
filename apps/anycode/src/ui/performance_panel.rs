@@ -6,6 +6,7 @@ use libanyui_client as ui;
 use ui::{ColumnDef, IconType, Widget};
 
 use crate::logic::profile::{short_name, EventKind, Function, Node, Places, Profile};
+use crate::logic::trace_rows::{duration, Kind, Row, Rows};
 use crate::util::path;
 
 /// The chart has a fixed number of columns and is stretched to its place.
@@ -34,7 +35,17 @@ pub struct PerformancePanel {
     pub views: ui::SegmentedControl,
     pub again: ui::PlainButton,
     pub everything: ui::PlainButton,
-    pub timeline: ui::Canvas,
+    pub chart: ui::Canvas,
+    pub timeline: ui::Timeline,
+    /// What the pointer or a click means.
+    detail: ui::Label,
+    trace: ui::View,
+    rows_shown: RefCell<Rows>,
+    /// The recording is on the time axis.
+    drawn: Cell<bool>,
+    /// The other views show a different part.
+    stale: Cell<bool>,
+    length: Cell<u64>,
     pub functions: ui::DataGrid,
     pub tree: ui::DataGrid,
     nodes: RefCell<Vec<Node>>,
@@ -50,9 +61,10 @@ pub struct PerformancePanel {
     /// Shows only what the driver has caused.
     pub only: ui::PlainButton,
     only_driver: Cell<bool>,
+    driver_seen: Cell<bool>,
     third: Cell<Third>,
-    /// Chosen part of the chart, in thousandths.
-    marked: Cell<Option<(u32, u32)>>,
+    /// Chosen part, in microseconds.
+    marked: Cell<Option<(u64, u64)>>,
     from: Cell<u32>,
 }
 
@@ -103,7 +115,7 @@ impl PerformancePanel {
         let again = icon("player-record", t("Record Again"));
         let views = ui::SegmentedControl::new(&labels(Third::Calls));
         views.set_dock(ui::DOCK_LEFT);
-        views.set_size(330, 26);
+        views.set_size(430, 26);
         views.set_margin(14, 5, 10, 5);
         header.add(&views);
         let everything = icon("zoom-reset", t("Show the Whole Recording"));
@@ -118,12 +130,28 @@ impl PerformancePanel {
         summary.set_text_color(tc.text);
         result.add(&summary);
 
-        let timeline = ui::Canvas::new(600, HEIGHT);
-        timeline.set_dock(ui::DOCK_TOP);
-        timeline.set_margin(14, 0, 14, 6);
-        timeline.set_pixel_size(WIDTH, HEIGHT);
-        timeline.set_tooltip(t("Used processors and memory. Drag to look at a part."));
-        result.add(&timeline);
+        let chart = ui::Canvas::new(600, HEIGHT);
+        chart.set_dock(ui::DOCK_TOP);
+        chart.set_margin(14, 0, 14, 6);
+        chart.set_pixel_size(WIDTH, HEIGHT);
+        chart.set_tooltip(t("Used processors and memory. Drag to look at a part."));
+        result.add(&chart);
+
+        let trace = ui::View::new();
+        trace.set_dock(ui::DOCK_FILL);
+        trace.set_color(tc.editor_bg);
+        trace.set_visible(false);
+        result.add(&trace);
+        let detail = ui::Label::new("");
+        detail.set_dock(ui::DOCK_BOTTOM);
+        detail.set_size(600, 22);
+        detail.set_margin(14, 2, 14, 2);
+        detail.set_text_color(tc.text_secondary);
+        trace.add(&detail);
+        let timeline = ui::Timeline::new();
+        timeline.set_dock(ui::DOCK_FILL);
+        timeline.set_head_width(150);
+        trace.add(&timeline);
 
         let grid = |columns: &[ColumnDef]| {
             let grid = ui::DataGrid::new(600, 200);
@@ -180,7 +208,14 @@ impl PerformancePanel {
             views,
             again,
             everything,
+            chart,
             timeline,
+            detail,
+            trace,
+            rows_shown: RefCell::default(),
+            drawn: Cell::new(false),
+            stale: Cell::new(false),
+            length: Cell::new(1),
             functions,
             tree,
             nodes: RefCell::default(),
@@ -192,6 +227,7 @@ impl PerformancePanel {
             places: RefCell::default(),
             only,
             only_driver: Cell::new(false),
+            driver_seen: Cell::new(false),
             third: Cell::new(Third::Calls),
             marked: Cell::new(None),
             from: Cell::new(0),
@@ -215,13 +251,118 @@ impl PerformancePanel {
     pub fn select(&self, view: u32) {
         self.functions.set_visible(view == 0);
         self.tree.set_visible(view == 1);
+        let trace = view == self.trace_view();
         self.calls.set_visible(view == 2 && self.third.get() == Third::Calls);
         self.events.set_visible(view == 2 && self.third.get() == Third::Events);
+        self.trace.set_visible(trace);
+        // The time axis has its own names, and shows the load itself.
+        self.chart.set_visible(!trace);
+        self.only.set_visible(self.driver_seen.get() && !trace);
+    }
+
+    /// Number of the view with the time axis, always the last.
+    fn trace_view(&self) -> u32 {
+        if self.third.get() == Third::None { 2 } else { 3 }
+    }
+
+    /// True if the part has changed on the time axis since the last `show`.
+    pub fn is_stale(&self) -> bool {
+        self.stale.get()
+    }
+
+    /// The time axis shows another part. The other views follow later.
+    pub fn moved(&self, (from, to): (u64, u64)) {
+        let all = from == 0 && to >= self.length.get();
+        self.marked.set((!all).then_some((from, to)));
+        self.everything.set_visible(!all);
+        self.stale.set(true);
+        self.explain();
+    }
+
+    /// Describes what is under the pointer, else what was chosen.
+    pub fn explain(&self) {
+        let shown = self.rows_shown.borrow();
+        let bar = self.timeline.hovered().or_else(|| self.timeline.selected()).and_then(|i| shown.bars.get(i));
+        let Some(bar) = bar else {
+            let (from, to) = self.timeline.shown();
+            return self.detail.set_text(&tf("Shows {}. Ctrl and the wheel zoom, dragging shows a part, a double click everything.", &[&duration(to.saturating_sub(from))]));
+        };
+        let mut text = String::from(match bar.kind {
+            Kind::Program => t("Program"),
+            Kind::System => t("System"),
+            Kind::Driver => t("Driver"),
+            Kind::Call => t("System Call"),
+            Kind::Several => t("Many short calls"),
+            Kind::Open => t("Did not return"),
+            Kind::Event(kind) => event_name(kind),
+        });
+        let mut add = |part: &str| {
+            text.push_str("  ·  ");
+            text.push_str(part);
+        };
+        if let Some(name) = bar.name.and_then(|n| shown.names.get(n)) {
+            add(name);
+        }
+        add(&tf("at {}", &[&duration(bar.start)]));
+        if bar.end > bar.start {
+            add(&duration(bar.end - bar.start));
+        }
+        if bar.count > 1 {
+            add(&tf("{} times", &[&bar.count]));
+        }
+        self.detail.set_text(&text);
+    }
+
+    fn show_trace(&self, profile: &Profile, places: &Places, machine: bool) {
+        let tc = ui::theme::colors();
+        let shown = Rows::new(profile, places);
+        let color = |kind| match kind {
+            Kind::Program | Kind::Driver => tc.accent,
+            Kind::System => tc.warning,
+            Kind::Call | Kind::Several => tc.control_hover,
+            Kind::Open | Kind::Event(EventKind::Mistake) => tc.destructive,
+            Kind::Event(EventKind::Interrupt) => tc.success,
+            Kind::Event(_) => tc.text_secondary,
+        };
+        // Without a driver there is nothing to tell apart.
+        let plain = machine && !self.driver_seen.get();
+        let items: Vec<_> = shown.bars.iter().map(|b| ui::TimelineItem {
+            start: b.start,
+            end: b.end,
+            row: b.row as u32,
+            color: if plain && b.kind == Kind::System { tc.accent } else { color(b.kind) },
+            height: 100,
+            name: b.name.map_or(ui::Timeline::NONE, |n| n as u32),
+        }).collect();
+        let rows: Vec<String> = shown.rows.iter().map(|row| match row {
+            Row::Thread(cpu) if machine => tf("Processor {}", &[cpu]),
+            Row::Thread(id) => match profile.names.get(id) {
+                Some(name) if !name.is_empty() => format!("{name}  {id}"),
+                _ => tf("Thread {}", &[id]),
+            },
+            Row::Calls(_) => format!("    {}", t("System Calls")),
+            Row::Registers => String::from(t("Registers")),
+            Row::Interrupts => String::from(t("Interrupts")),
+            Row::Messages => String::from(t("Messages")),
+            Row::Mistakes => String::from(t("Mistakes")),
+        }).collect();
+        // Rows and names are lines.
+        let clean = |list: &[String]| list.iter().map(|n| n.replace('\n', " ")).collect::<Vec<_>>();
+        let (rows, names) = (clean(&rows), clean(&shown.names));
+        self.timeline.set_data(
+            &items,
+            &rows.iter().map(String::as_str).collect::<Vec<_>>(),
+            &names.iter().map(String::as_str).collect::<Vec<_>>(),
+            profile.length(),
+        );
+        *self.rows_shown.borrow_mut() = shown;
     }
 
     /// `ran` tells whether the driver was seen at all. Then it comes first.
     pub fn offer_driver(&self, ran: bool) {
+        self.driver_seen.set(ran);
         self.only.set_visible(ran);
+        self.drawn.set(false);
         self.set_only_driver(ran);
     }
 
@@ -236,7 +377,7 @@ impl PerformancePanel {
     }
 
     fn position(&self, x: i32) -> u32 {
-        let width = self.timeline.get_size().0.max(1);
+        let width = self.chart.get_size().0.max(1);
         (x.max(0) as u32 * 1000 / width).min(1000)
     }
 
@@ -247,7 +388,8 @@ impl PerformancePanel {
     pub fn mark_to(&self, x: i32) {
         let (a, b) = (self.from.get(), self.position(x));
         // A mere click shows everything again.
-        self.marked.set((a.abs_diff(b) > 5).then_some((a.min(b), a.max(b))));
+        let time = |thousandth: u32| self.length.get() * thousandth as u64 / 1000;
+        self.marked.set((a.abs_diff(b) > 5).then_some((time(a.min(b)), time(a.max(b)))));
     }
 
     pub fn unmark(&self) {
@@ -257,13 +399,15 @@ impl PerformancePanel {
     /// The chosen part of a recording of this length.
     pub fn part(&self, length: u64) -> (u64, u64) {
         match self.marked.get() {
-            Some((from, to)) => (length * from as u64 / 1000, length * to as u64 / 1000),
+            Some((from, to)) => (from.min(length), to.min(length)),
             None => (0, u64::MAX),
         }
     }
 
-    pub fn show(&self, profile: &Profile, functions: &[Function], tree: Vec<Node>, places: &Places, part: (u64, u64)) {
+    pub fn show(&self, profile: &Profile, functions: &[Function], tree: Vec<Node>, places: &Places, part: (u64, u64), machine: bool) {
         let tc = ui::theme::colors();
+        self.length.set(profile.length());
+        self.stale.set(false);
         self.empty.set_visible(false);
         self.result.set_visible(true);
         self.everything.set_visible(self.marked.get().is_some());
@@ -276,12 +420,15 @@ impl PerformancePanel {
         };
         if self.third.replace(third) != third {
             self.views.set_text(&labels(third));
-            self.views.set_size(if third == Third::None { 220 } else { 330 }, 26);
-            if third == Third::None && self.views.get_state() == 2 {
-                self.views.set_state(0);
-            }
-            self.select(self.views.get_state());
+            self.views.set_size(if third == Third::None { 320 } else { 430 }, 26);
+            self.views.set_state(0);
         }
+        if !self.drawn.replace(true) {
+            self.show_trace(profile, places, machine);
+        }
+        self.timeline.show(part.0, part.1.min(profile.length()));
+        self.select(self.views.get_state());
+        self.explain();
         let system = profile.system_ticks(part);
         let mut summary = if third == Third::None {
             tf("Duration {}  ·  Processor {}", &[&time(length), &time(ticks * 1000)])
@@ -403,12 +550,12 @@ impl PerformancePanel {
                 (Some(inner), None) => short_name(&inner.function),
                 _ => String::new(),
             };
-            let (name, color) = match event.kind {
-                EventKind::Read => (t("Register read"), tc.text),
-                EventKind::Write => (t("Register written"), tc.text),
-                EventKind::Interrupt => (t("Interrupt"), tc.accent),
-                EventKind::Message => (t("Message"), tc.text_secondary),
-                EventKind::Mistake => (t("Mistake"), tc.warning),
+            let name = event_name(event.kind);
+            let color = match event.kind {
+                EventKind::Read | EventKind::Write => tc.text,
+                EventKind::Interrupt => tc.accent,
+                EventKind::Message => tc.text_secondary,
+                EventKind::Mistake => tc.warning,
             };
             let details = match event.kind {
                 EventKind::Interrupt if event.text == "off" => t("Lost, because the driver has not switched interrupts on"),
@@ -435,9 +582,9 @@ impl PerformancePanel {
     /// Bars for used processors, a line for the memory.
     fn draw(&self, profile: &Profile) {
         let tc = ui::theme::colors();
-        let canvas = &self.timeline;
+        let canvas = &self.chart;
         canvas.clear(tc.sidebar_bg);
-        let column = |thousandth: u32| (thousandth * WIDTH / 1000) as i32;
+        let column = |time: u64| (time * WIDTH as u64 / profile.length()) as i32;
         if let Some((from, to)) = self.marked.get() {
             canvas.fill_rect(column(from), 0, (column(to) - column(from)).max(1) as u32, HEIGHT, tc.selection);
         }
@@ -462,11 +609,23 @@ impl PerformancePanel {
 }
 
 fn labels(third: Third) -> String {
-    let first = format!("{}|{}", t("Functions"), t("Call Tree"));
+    let mut names = alloc::vec![t("Functions"), t("Call Tree")];
     match third {
-        Third::None => first,
-        Third::Calls => format!("{first}|{}", t("System Calls")),
-        Third::Events => format!("{first}|{}", t("Events")),
+        Third::None => {}
+        Third::Calls => names.push(t("System Calls")),
+        Third::Events => names.push(t("Events")),
+    }
+    names.push(t("Timeline"));
+    names.join("|")
+}
+
+fn event_name(kind: EventKind) -> &'static str {
+    match kind {
+        EventKind::Read => t("Register read"),
+        EventKind::Write => t("Register written"),
+        EventKind::Interrupt => t("Interrupt"),
+        EventKind::Message => t("Message"),
+        EventKind::Mistake => t("Mistake"),
     }
 }
 

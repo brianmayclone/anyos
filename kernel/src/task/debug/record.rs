@@ -46,21 +46,51 @@ struct Total {
     longest: u64,
 }
 
+/// One system call, or several equal ones with hardly anything in between.
+/// Shared with `anyos_std::debug::CallSpan`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Span {
+    /// Since the start, in microseconds.
+    start: u64,
+    end: u64,
+    tid: u32,
+    call: u32,
+    count: u32,
+    /// Not zero while the call has not returned.
+    open: u32,
+}
+
+const MAX_SPANS: usize = BUFFER / core::mem::size_of::<Span>();
+/// Microseconds between calls that are kept as one.
+const CLOSE: u64 = 20;
+/// Of these, short calls may use so many one by one. After that they are
+/// kept together, or they would take the room of the long ones.
+const CROWDED: usize = MAX_SPANS / 4;
+const SHORT: u64 = 50;
+/// Several short calls of different kinds.
+const SEVERAL: u32 = u32::MAX;
+
 struct Meter {
     tid: u32,
     system: u64,
     program: u64,
     /// The call in progress and its start.
     call: Option<(u32, u64)>,
+    /// Its latest span, while nobody has taken that.
+    span: Option<usize>,
 }
 
 pub(super) struct Recording {
     start: u64,
     samples: Vec<u8>,
     calls: Vec<Total>,
+    spans: Vec<Span>,
     meters: Vec<Meter>,
     lost: u32,
     files: String,
+    /// Threads that have ended, with their last name.
+    ended: Vec<(u32, [u8; 32])>,
 }
 
 static RECORDINGS: AtomicUsize = AtomicUsize::new(0);
@@ -84,20 +114,24 @@ impl Recording {
     fn new() -> Option<Self> {
         let mut samples = Vec::new();
         samples.try_reserve_exact(BUFFER).ok()?;
+        let mut spans = Vec::new();
+        spans.try_reserve_exact(MAX_SPANS).ok()?;
         RECORDINGS.fetch_add(1, Ordering::Release);
         Some(Self {
             start: now(),
             samples,
             calls: Vec::with_capacity(MAX_CALLS),
+            spans,
             meters: Vec::new(),
             lost: 0,
             files: String::new(),
+            ended: Vec::new(),
         })
     }
 
     fn meter(&mut self, tid: u32, times: (u64, u64)) -> &mut Meter {
         let i = self.meters.iter().position(|m| m.tid == tid).unwrap_or_else(|| {
-            self.meters.push(Meter { tid, system: times.0, program: times.1, call: None });
+            self.meters.push(Meter { tid, system: times.0, program: times.1, call: None, span: None });
             self.meters.len() - 1
         });
         &mut self.meters[i]
@@ -117,6 +151,31 @@ impl Recording {
         for address in stack {
             self.samples.extend_from_slice(&address.to_le_bytes());
         }
+    }
+
+    /// The call that `tid` began at `since` has returned. Without room, only
+    /// the totals know about it.
+    fn span(&mut self, tid: u32, call: u32, since: u64, end: u64) {
+        let Some(meter) = self.meters.iter_mut().find(|m| m.tid == tid) else { return };
+        let start = since.saturating_sub(self.start);
+        let end = end.saturating_sub(self.start).max(start);
+        let crowded = self.spans.len() >= CROWDED && end - start < SHORT;
+        if let Some(last) = meter.span.and_then(|i| self.spans.get_mut(i)) {
+            let small = last.call == SEVERAL || last.end - last.start < SHORT;
+            let joins = last.call == call || crowded && small;
+            if joins && start.saturating_sub(last.end) <= CLOSE {
+                if last.call != call {
+                    last.call = SEVERAL;
+                }
+                last.end = end;
+                last.count = last.count.saturating_add(1);
+                return;
+            }
+        }
+        meter.span = (self.spans.len() < MAX_SPANS).then(|| {
+            self.spans.push(Span { start, end, tid, call, count: 1, open: 0 });
+            self.spans.len() - 1
+        });
     }
 
     fn count(&mut self, call: u32, time: u64) {
@@ -179,7 +238,9 @@ fn charge(regs: &Regs, enters: Option<u32>, leaving: bool) {
         record.add(tid, system, call.map_or(SYSTEM, |c| c.0), &stack[..depth]);
     }
     if let Some((number, since)) = call {
-        record.count(number, now().saturating_sub(since));
+        let end = now();
+        record.count(number, end.saturating_sub(since));
+        record.span(tid, number, since, end);
     }
 }
 
@@ -197,10 +258,20 @@ pub(super) fn returns(regs: impl FnOnce() -> Regs, after_call: bool) {
     }
 }
 
-/// The memory of the process is about to go, and with it the names.
+/// The current thread ends, and with the last one the memory of the process.
+/// Nobody can ask for the names afterwards.
 pub(super) fn ends(space: PhysAddr) {
-    if active() {
-        remember_files(space);
+    const MOST: usize = 4096;
+    if !active() {
+        return;
+    }
+    remember_files(space);
+    let thread = (scheduler::current_tid(), scheduler::current_name());
+    let mut state = STATE.lock();
+    if let Some(record) = state.of_space(space).and_then(|s| s.record.as_mut()) {
+        if record.ended.len() < MOST {
+            record.ended.push(thread);
+        }
     }
 }
 
@@ -299,6 +370,30 @@ pub fn samples(tid: u32, max: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Takes the system calls out, one `Span` after the other, up to `max` bytes.
+/// With `open`, those that have not returned yet. They stay.
+pub fn spans(tid: u32, max: usize, open: bool) -> Option<Vec<u8>> {
+    let most = max / core::mem::size_of::<Span>();
+    let mut out: Vec<Span> = Vec::with_capacity(most.min(MAX_SPANS));
+    session(tid, |s| {
+        let record = s.record.as_mut()?;
+        if open {
+            let end = now() - record.start;
+            let calls = record.meters.iter().filter_map(|m| m.call.map(|(call, since)| Span {
+                start: since.saturating_sub(record.start), end, tid: m.tid, call, count: 1, open: 1,
+            }));
+            out.extend(calls.take(out.capacity()));
+        } else {
+            let n = record.spans.len().min(out.capacity());
+            out.extend(record.spans.drain(..n));
+            record.meters.iter_mut().for_each(|m| m.span = None);
+        }
+        Some(())
+    })??;
+    // SAFETY: `Span` has no padding.
+    Some(unsafe { core::slice::from_raw_parts(out.as_ptr().cast::<u8>(), core::mem::size_of_val(&out[..])) }.to_vec())
+}
+
 /// Milliseconds that did not fit, then the totals of all system calls.
 pub fn totals(tid: u32) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(8 + MAX_CALLS * core::mem::size_of::<Total>());
@@ -318,6 +413,15 @@ pub fn totals(tid: u32) -> Option<Vec<u8>> {
 pub fn names(tid: u32) -> Option<String> {
     let calls = session(tid, |s| s.record.as_ref().map(|r| r.calls.iter().map(|c| c.call).collect::<Vec<_>>()))??;
     Some(calls.iter().map(|&c| format!("{c} {}\n", crate::syscall::table::syscall_name(c))).collect())
+}
+
+/// Number and name of the threads that have ended, one line each.
+pub fn ended(tid: u32) -> Option<String> {
+    let list = session(tid, |s| s.record.as_ref().map(|r| r.ended.clone()))??;
+    Some(list.iter().map(|(tid, name)| {
+        let end = name.iter().position(|b| *b < b' ').unwrap_or(name.len());
+        format!("{tid} {}\n", String::from_utf8_lossy(&name[..end]))
+    }).collect())
 }
 
 /// The mapped program files of a Linux process, one line each: first and last

@@ -38,6 +38,8 @@ pub struct CommandPalette {
     commands: Vec<PaletteCommand>,
     files: Vec<PaletteFile>,
     projects: Vec<String>,
+    /// So many of them were used recently, the next one was typed.
+    recent: usize,
     filtered: Vec<usize>,
     mode: PaletteMode,
     pub visible: bool,
@@ -117,6 +119,7 @@ impl CommandPalette {
             commands: Vec::new(),
             files: Vec::new(),
             projects: Vec::new(),
+            recent: 0,
             filtered: Vec::new(),
             mode: PaletteMode::Commands,
             visible: false,
@@ -293,6 +296,7 @@ impl CommandPalette {
         for project in projects {
             self.projects.push(project.clone());
         }
+        self.recent = self.projects.len();
         self.input_field.focus();
         self.update_list("");
     }
@@ -354,6 +358,15 @@ impl CommandPalette {
                 }
             }
             PaletteMode::Projects => {
+                // A typed folder or project can be opened, too.
+                self.projects.truncate(self.recent);
+                let typed = match filter.trim().trim_end_matches('/') {
+                    "" => "/",
+                    typed => typed,
+                };
+                if filter.starts_with('/') && crate::logic::project::valid_entry(typed) && !self.projects.iter().any(|p| p == typed) {
+                    self.projects.push(String::from(typed));
+                }
                 for (i, project) in self.projects.iter().enumerate() {
                     if !filter.is_empty() {
                         let path_lower = ascii_lower(project);

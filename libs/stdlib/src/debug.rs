@@ -197,6 +197,25 @@ pub struct CallTotal {
     pub longest: u64,
 }
 
+/// Different short calls, kept as one because there were too many.
+pub const SEVERAL_CALLS: u32 = u32::MAX;
+
+/// One system call, or several equal ones with hardly anything in between, see
+/// `record_calls`.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct CallSpan {
+    /// Since the start of the recording, in microseconds.
+    pub start: u64,
+    pub end: u64,
+    pub tid: u32,
+    /// Or `SEVERAL_CALLS`.
+    pub call: u32,
+    pub count: u32,
+    /// Not zero while the call has not returned.
+    pub open: u32,
+}
+
 fn record(tid: u32, what: u64, buf: &mut [u8]) -> Option<usize> {
     let n = syscall4(SYS_DEBUG_RECORD, tid as u64, what, buf.as_mut_ptr() as u64, buf.len() as u64);
     (n != u32::MAX).then_some(n as usize)
@@ -225,10 +244,21 @@ pub fn record_files(tid: u32, buf: &mut [u8]) -> Option<usize> {
     record(tid, 4, buf)
 }
 
+/// Takes whole `CallSpan`s out of the recording. The kernel keeps up to 1 MiB
+/// of them. With `open`, those that have not returned yet. They stay.
+pub fn record_calls(tid: u32, open: bool, buf: &mut [u8]) -> Option<usize> {
+    record(tid, 6 + open as u64, buf)
+}
+
 /// Number and name of every system call so far, one line each. Only useful for
 /// programs of anyOS itself.
 pub fn record_names(tid: u32, buf: &mut [u8]) -> Option<usize> {
     record(tid, 5, buf)
+}
+
+/// Number and last name of the threads that have ended, one line each.
+pub fn record_ended(tid: u32, buf: &mut [u8]) -> Option<usize> {
+    record(tid, 8, buf)
 }
 
 /// Remove all breakpoints and let the process run on its own.

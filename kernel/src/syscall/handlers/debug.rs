@@ -79,6 +79,8 @@ pub fn sys_debug(call: u32, tid: u32, a: u64, b: u64, c: u64) -> u32 {
                 3 => record::totals(tid),
                 4 => record::files(tid).map(String::into_bytes),
                 5 => record::names(tid).map(String::into_bytes),
+                6 | 7 => record::spans(tid, (c as usize).min(MOST), a == 7),
+                8 => record::ended(tid).map(String::into_bytes),
                 _ => None,
             };
             let Some(mut data) = data else { return u32::MAX };

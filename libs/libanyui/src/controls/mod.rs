@@ -38,6 +38,7 @@ pub mod radio_group;
 pub mod scroll_view;
 pub mod searchfield;
 pub mod segmented;
+pub mod timeline;
 pub mod sidebar;
 pub mod slider;
 pub mod spinner;
@@ -174,6 +175,7 @@ pub fn create_control(
         ControlKind::SearchField => Box::new(searchfield::SearchField::new(
             TextControlBase::new(base).with_text(text),
         )),
+        ControlKind::Timeline => Box::new(timeline::Timeline::new(base)),
         ControlKind::RichTextEditor => Box::new(rich_text_editor::RichTextEditor::new(
             TextControlBase::new(base).with_text(text),
         )),

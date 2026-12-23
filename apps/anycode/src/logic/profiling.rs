@@ -278,7 +278,8 @@ pub fn show() {
     let only_driver = s.performance_panel.only_driver();
     profiling.functions = profile.functions(part, &profiling.places, only_driver);
     let tree = profile.tree(part, &profiling.places, only_driver);
-    s.performance_panel.show(profile, &profiling.functions, tree, &profiling.places, part);
+    let machine = matches!(profiling.kind, Kind::Driver | Kind::Kernel);
+    s.performance_panel.show(profile, &profiling.functions, tree, &profiling.places, part, machine);
 }
 
 /// Goes to the most expensive line of a function.

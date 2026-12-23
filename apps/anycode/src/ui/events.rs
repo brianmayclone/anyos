@@ -1306,7 +1306,17 @@ fn wire_performance_panel() {
     let panel = &app().performance_panel;
     panel.start.on_click(|_| debugging::start(debugging::Begin::Record));
     panel.again.on_click(|_| debugging::start(debugging::Begin::Record));
-    panel.views.on_active_changed(|e| app().performance_panel.select(e.index));
+    panel.views.on_active_changed(|e| {
+        let panel = &app().performance_panel;
+        // Another part may have been chosen on the time axis.
+        if panel.is_stale() {
+            profiling::show();
+        }
+        panel.select(e.index);
+    });
+    panel.timeline.on_shown_changed(|part| app().performance_panel.moved(part));
+    panel.timeline.on_pointed(|| app().performance_panel.explain());
+    panel.timeline.on_selected(|| app().performance_panel.explain());
     panel.functions.on_submit(|e| profiling::open(e.index as usize));
     panel.tree.on_selection_changed(|_| app().performance_panel.toggle());
     panel.tree.on_submit(|e| {
@@ -1319,8 +1329,8 @@ fn wire_performance_panel() {
             profiling::go_to(&file, line);
         }
     });
-    panel.timeline.on_mouse_down(|x, _, _| app().performance_panel.mark_from(x));
-    panel.timeline.on_mouse_up(|x, _, _| {
+    panel.chart.on_mouse_down(|x, _, _| app().performance_panel.mark_from(x));
+    panel.chart.on_mouse_up(|x, _, _| {
         app().performance_panel.mark_to(x);
         profiling::show();
     });

@@ -602,6 +602,34 @@ fn connect_panels(&self, panels: &[&impl Widget])  // Auto-switch panel visibili
 fn on_active_changed(&self, f: impl FnMut(&SelectionChangedEvent) + 'static)
 ```
 
+### Timeline
+
+Rows of bars along a common time axis: what threads, processors or devices did
+and when. The wheel with Ctrl zooms, with Shift it moves. Dragging a part shows
+it alone, dragging the axis moves, a double click shows everything again. The
+arrow keys move, `+` and `-` zoom. Equal bars that share a pixel are drawn once,
+so 100 000 items are no problem.
+
+```rust
+Timeline::new() -> Self
+fn set_data(&self, items: &[TimelineItem], rows: &[&str], names: &[&str], length: u64)
+fn set_head_width(&self, width: u32)        // Names of the rows
+fn show(&self, from: u64, to: u64)          // Microseconds, as everywhere here
+fn shown(&self) -> (u64, u64)
+fn hovered(&self) -> Option<usize>          // Index into `items`
+fn selected(&self) -> Option<usize>         // Clicked last
+fn on_pointed(&self, f: impl FnMut() + 'static)
+fn on_selected(&self, f: impl FnMut() + 'static)
+fn on_shown_changed(&self, f: impl FnMut((u64, u64)) + 'static)
+
+struct TimelineItem {
+    start: u64, end: u64, row: u32,
+    color: u32,   // ARGB, 0 for the accent colour
+    height: u32,  // Per cent of the row
+    name: u32,    // Index into `names`, or Timeline::NONE
+}
+```
+
 ### Divider
 
 Visual separator line.
@@ -1896,6 +1924,7 @@ End-to-end latency: **4-9ms** (vs 18-53ms with fixed timer).
 | 41 | RadioGroup | Container | Radio button group |
 | 42 | DropDown | Leaf | Drop-down selection list |
 | 43 | AutoCompleteTextField | Leaf | Text input with autocomplete |
+| 52 | Timeline | Leaf | Bars in rows along a time axis |
 
 ---
 
@@ -1912,6 +1941,7 @@ End-to-end latency: **4-9ms** (vs 18-53ms with fixed timer).
 | Slider | `on_value_changed` |
 | Stepper | `on_value_changed` |
 | SegmentedControl | `on_active_changed` |
+| Timeline | `on_shown_changed`, `on_pointed`, `on_selected` |
 | IconButton | `on_click` |
 | Tag | `on_click` |
 | Canvas | `on_click`, `on_mouse_down`, `on_mouse_up`, `on_mouse_move`, `on_draw` |

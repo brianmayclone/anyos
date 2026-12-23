@@ -33,6 +33,8 @@ fn mark_needs_layout() {}
 mod date_time_picker;
 #[path = "../libs/libanyui/src/controls/list_box.rs"]
 mod list_box;
+#[path = "../libs/libanyui/src/controls/timeline/mod.rs"]
+mod timeline;
 #[path = "../libs/libanyui/src/controls/checkbox.rs"]
 mod checkbox;
 #[path = "../libs/libanyui/src/controls/chrome.rs"]
@@ -617,5 +619,68 @@ fn built_in_palettes_match_the_theme_files() {
             seen += 1;
         }
         assert!(seen > 30);
+    }
+}
+
+#[cfg(test)]
+mod timeline_tests {
+    use super::control::{Control, ControlBase};
+    use super::timeline::{Item, Timeline, NONE};
+
+    fn item(row: u32, start: u64, end: u64) -> Item {
+        Item { start, end, row, color: 0, height: 100, name: NONE }
+    }
+
+    fn timeline(items: &[Item]) -> Timeline {
+        let mut t = Timeline::new(ControlBase::new(1, 0, 0, 0, 1100, 70));
+        t.set_head(100);
+        t.set_data(items, b"a\nb\nc\nd", b"", 1000);
+        t
+    }
+
+    #[test]
+    fn finds_what_is_under_the_pointer() {
+        // Not sorted, one inside another, and one in a row that does not exist.
+        let mut t = timeline(&[item(1, 500, 600), item(0, 0, 900), item(0, 100, 101), item(9, 0, 1)]);
+        t.handle_mouse_move(100 + 101, 30);
+        assert_eq!(t.hovered(), 2);
+        t.handle_mouse_move(100 + 800, 30);
+        assert_eq!(t.hovered(), 1);
+        t.handle_mouse_move(100 + 950, 30);
+        assert_eq!(t.hovered(), NONE);
+        t.handle_mouse_move(100 + 550, 50);
+        assert_eq!(t.hovered(), 0);
+        for (x, y) in [(50, 50), (650, 5), (650, 5000), (-5, -5)] {
+            t.handle_mouse_move(x, y);
+            assert_eq!(t.hovered(), NONE);
+        }
+    }
+
+    #[test]
+    fn dragging_shows_a_part() {
+        let mut t = timeline(&[item(0, 0, 900)]);
+        t.handle_mouse_down(300, 40, 1);
+        t.handle_mouse_move(200, 40);
+        assert!(t.handle_mouse_up(200, 40, 1).fire_change);
+        assert_eq!(t.view, (1000, 100, 200));
+        // A click chooses, two of them show everything again.
+        assert!(!t.handle_double_click(300, 40, 1).fire_change);
+        t.handle_mouse_down(300, 40, 1);
+        assert!(!t.handle_mouse_up(301, 40, 1).fire_change);
+        assert_eq!(t.base().state, 0);
+        assert!(t.handle_double_click(300, 40, 1).fire_change);
+        assert_eq!(t.view, (1000, 0, 1000));
+    }
+
+    #[test]
+    fn empty_and_tiny() {
+        let mut t = timeline(&[]);
+        t.set_data(&[], b"", b"", 0);
+        t.base_mut().w = 0;
+        t.base_mut().h = 0;
+        t.handle_mouse_move(500, 40);
+        t.handle_mouse_down(500, 40, 1);
+        t.handle_mouse_up(700, 40, 1);
+        assert_eq!(t.hovered(), NONE);
     }
 }

@@ -304,3 +304,7 @@ anyui_marshal_set_text
     anyui_set_window_clip
     anyui_begin_transition
     anyui_set_title_actions
+    anyui_timeline_set_data
+    anyui_timeline_set_head
+    anyui_timeline_show
+    anyui_timeline_get

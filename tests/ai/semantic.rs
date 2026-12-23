@@ -22,6 +22,7 @@ struct Modal {
     overlay_id: u32,
 }
 pub(super) struct AnyuiState {
+    pub last_modifiers: u32,
     quit_requested: bool,
     windows: Vec<u32>,
     comp_windows: Vec<Window>,
@@ -40,6 +41,7 @@ fn button(id: u32, parent: u32, name: &str) -> Box<dyn Control> {
 }
 fn fixture() -> AnyuiState {
     AnyuiState {
+        last_modifiers: 0,
         quit_requested: false,
         windows: vec![1, 2],
         comp_windows: vec![Window { window_id: 81 }, Window { window_id: 82 }],

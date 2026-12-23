@@ -3948,5 +3948,13 @@
   "Its file was changed or is missing": "Seine Datei wurde geändert oder fehlt",
   "Install it again": "Installiere ihn neu",
   "Show Output": "Ausgabe anzeigen",
-  "This driver has not printed anything since the computer started.": "Dieser Treiber hat seit dem Start des Computers nichts ausgegeben."
+  "This driver has not printed anything since the computer started.": "Dieser Treiber hat seit dem Start des Computers nichts ausgegeben.",
+  "Interrupts": "Interrupts",
+  "Mistakes": "Fehler im Umgang",
+  "Did not return": "Kam nicht zurück",
+  "at {}": "bei {}",
+  "{} times": "{}-mal",
+  "Thread {}": "Thread {}",
+  "Shows {}. Ctrl and the wheel zoom, dragging shows a part, a double click everything.": "Zeigt {}. Strg und Mausrad vergrößern, Ziehen zeigt einen Abschnitt, ein Doppelklick alles.",
+  "Many short calls": "Viele kurze Aufrufe"
 }

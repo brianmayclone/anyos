@@ -9,10 +9,13 @@
 //! 3. mapped program files, the last block counts
 //! 4. time in milliseconds and memory in KiB, both with 32 bits
 //! 5. number and name of each system call, for programs of anyOS itself
+//! 8. system calls one by one, `anyos_std::debug::CallSpan`
+//! 9. calls that had not returned, the last block counts
+//! 10. number and name of each thread, one line each, the last one counts
 #![no_std]
 #![no_main]
 
-use anyos_std::{debug, fs, println, process, sys, vec, Vec};
+use anyos_std::{debug, fs, println, process, sys, vec, String, Vec};
 
 anyos_std::entry!(main);
 
@@ -22,6 +25,9 @@ const TOTALS: u32 = 2;
 const FILES: u32 = 3;
 const MEMORY: u32 = 4;
 const NAMES: u32 = 5;
+const CALLS: u32 = 8;
+const OPEN_CALLS: u32 = 9;
+const THREADS: u32 = 10;
 
 /// Milliseconds between two looks at the recording.
 const ROUND: u32 = 50;
@@ -45,6 +51,9 @@ struct Recording {
     start: u32,
     buffer: Vec<u8>,
     files: Vec<u8>,
+    threads: Vec<(u32, String)>,
+    /// The calls that had not returned at the last look.
+    open: Vec<u8>,
 }
 
 impl Recording {
@@ -54,19 +63,55 @@ impl Recording {
         [&head, data].iter().all(|part| write(self.fd, part))
     }
 
+    fn name(&mut self, tid: u32, name: &str) {
+        match self.threads.iter_mut().find(|(known, _)| *known == tid) {
+            Some((_, known)) => *known = String::from(name),
+            None => self.threads.push((tid, String::from(name))),
+        }
+    }
+
     /// False if the file cannot grow any more.
-    fn round(&mut self, all: bool) -> bool {
+    fn round(&mut self, all: bool, ended: bool) -> bool {
         let mut buffer = core::mem::take(&mut self.buffer);
         let mut good = true;
         if let Some(n @ 1..) = debug::record_samples(self.leader, &mut buffer) {
             good &= self.block(SAMPLES, &buffer[..n]);
+        }
+        if let Some(n @ 1..) = debug::record_calls(self.leader, false, &mut buffer) {
+            good &= self.block(CALLS, &buffer[..n]);
         }
         let mut info = debug::ThreadInfoEx::default();
         if debug::thread_info_ex(self.leader, &mut info) && info.user_pages != 0 {
             let memory = [sys::uptime_ms().wrapping_sub(self.start), info.user_pages.saturating_mul(4)];
             good &= self.block(MEMORY, &memory.map(u32::to_le_bytes).concat());
         }
+        // Threads may be short-lived and get their name after their start.
+        if !ended {
+            for (tid, _) in debug::threads(self.leader) {
+                let mut info = debug::ThreadInfoEx::default();
+                if debug::thread_info_ex(tid, &mut info) {
+                    let name = info.name.split(|b| *b < b' ').next().unwrap_or(&[]);
+                    self.name(tid, &String::from_utf8_lossy(name));
+                }
+            }
+            if let Some(n) = debug::record_calls(self.leader, true, &mut buffer) {
+                self.open = buffer[..n].to_vec();
+            }
+        }
+        // The threads of an ended program are gone, those before it are known.
         if all {
+            let open = core::mem::take(&mut self.open);
+            good &= self.block(OPEN_CALLS, &open);
+            self.open = open;
+            if let Some(n) = debug::record_ended(self.leader, &mut buffer) {
+                for line in String::from_utf8_lossy(&buffer[..n]).lines() {
+                    if let Some((Ok(tid), name)) = line.split_once(' ').map(|(tid, name)| (tid.parse(), name)) {
+                        self.name(tid, name);
+                    }
+                }
+            }
+            let threads: String = self.threads.iter().map(|(tid, name)| anyos_std::format!("{tid} {name}\n")).collect();
+            good &= self.block(THREADS, threads.as_bytes());
             if let Some(n) = debug::record_totals(self.leader, &mut buffer) {
                 good &= self.block(TOTALS, &buffer[..n]);
             }
@@ -121,7 +166,7 @@ fn main() {
         fail("There is not enough memory for a recording.");
     }
     let start = sys::uptime_ms();
-    let mut recording = Recording { fd, size: 0, leader, native: linux.is_none(), start, buffer: vec![0; 1024 * 1024], files: Vec::new() };
+    let mut recording = Recording { fd, size: 0, leader, native: linux.is_none(), start, buffer: vec![0; 1024 * 1024], files: Vec::new(), threads: Vec::new(), open: Vec::new() };
     let mut round = 0;
     loop {
         let mut event = debug::DebugEvent::default();
@@ -133,7 +178,7 @@ fn main() {
         }
         round += 1;
         // The first files are known soon, for short programs.
-        let good = recording.round(ended || round == 1 || round % SELDOM == 0);
+        let good = recording.round(ended || round == 1 || round % SELDOM == 0, ended);
         if ended {
             break;
         }

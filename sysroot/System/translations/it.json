@@ -1943,5 +1943,16 @@
   "Its file was changed or is missing": "Il suo file è stato modificato o manca",
   "Install it again": "Installalo di nuovo",
   "Show Output": "Mostra output",
-  "This driver has not printed anything since the computer started.": "Questo driver non ha mostrato nulla dall’avvio del computer."
+  "This driver has not printed anything since the computer started.": "Questo driver non ha mostrato nulla dall’avvio del computer.",
+  "Timeline": "Cronologia",
+  "Registers": "Registri",
+  "Interrupts": "Interrupt",
+  "Messages": "Messaggi",
+  "Mistakes": "Errori d’uso",
+  "Did not return": "Non è tornata",
+  "at {}": "a {}",
+  "{} times": "{} volte",
+  "Thread {}": "Thread {}",
+  "Shows {}. Ctrl and the wheel zoom, dragging shows a part, a double click everything.": "Mostra {}. Ctrl e la rotella ingrandiscono, trascinando si mostra una parte, un doppio clic mostra tutto.",
+  "Many short calls": "Molte chiamate brevi"
 }

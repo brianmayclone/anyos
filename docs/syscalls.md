@@ -754,7 +754,7 @@ file; without arguments both explain their use.
 | 317 | `debug_get_fpu` | tid, buf_ptr | 0 or error | x87 and SSE registers, 512 bytes as FXSAVE stores them |
 | 318 | `debug_await` | op, name_ptr, name_len, linux | 0, thread or error | Op 0: catch the next program of this name that a descendant starts, before its first instruction. Op 1: the caught thread |
 | 319 | `debug_set_fpu` | tid, buf_ptr | 0 or error | Counterpart of 317, for a stopped thread |
-| 333 | `debug_record` | tid, what, buf_ptr, buf_size | 0, bytes or error | Record what the process spends its time on. 0: stop, 1: start, 2: take samples, 3: totals of the system calls, 4: mapped files of a Linux process, 5: names of the system calls. A sample is one millisecond of processor time with its calls. Without a recording nothing is measured. x86-64 only |
+| 333 | `debug_record` | tid, what, buf_ptr, buf_size | 0, bytes or error | Record what the process spends its time on. 0: stop, 1: start, 2: take samples, 3: totals of the system calls, 4: mapped files of a Linux process, 5: names of the system calls, 6: take the system calls one by one, 7: those that have not returned yet, 8: number and name of the threads that have ended. A sample is one millisecond of processor time with its calls. Without a recording nothing is measured. x86-64 only |
 
 ## GPU 3D Acceleration (SVGA3D / virgl)
 
