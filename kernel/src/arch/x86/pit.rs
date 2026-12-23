@@ -117,6 +117,15 @@ pub fn calibrate_tsc() {
         return;
     }
 
+    adopt(tsc_hz_value);
+    crate::serial_verbose_println!(
+        "TSC calibrated: {} MHz (PIT ch2 polled)",
+        tsc_hz_value / 1_000_000,
+    );
+}
+
+/// Take over a measured rate. The ticks go on where they are.
+fn adopt(tsc_hz_value: u64) {
     let tsc_now = rdtsc();
     let current_ticks = TICK_COUNT.load(Ordering::Relaxed);
     let tsc_boot_value = tsc_now - (current_ticks as u64 * tsc_hz_value / TICK_HZ as u64);
@@ -125,11 +134,43 @@ pub fn calibrate_tsc() {
     // Release store: all prior writes (TSC_BOOT) must be visible before
     // other CPUs read TSC_HZ != 0 and use TSC-based get_ticks().
     TSC_HZ.store(tsc_hz_value, Ordering::Release);
+}
 
-    crate::serial_verbose_println!(
-        "TSC calibrated: {} MHz (PIT ch2 polled)",
-        tsc_hz_value / 1_000_000,
-    );
+/// Last resort without the old timer and without a stated rate, as on AMD
+/// processors: measure against the ACPI timer, whose port the firmware names.
+pub fn calibrate_with_acpi(port: u16) {
+    const RATE: u64 = 3_579_545;
+    const SPAN: u32 = 1 << 18; // about 73 ms
+    const MASK: u32 = 0xff_ffff; // some count only this far
+    // Some chipsets show a value in the middle of its change.
+    let read = || unsafe {
+        let mut last = crate::arch::x86::port::inl(port) & MASK;
+        for _ in 0..8 {
+            let next = crate::arch::x86::port::inl(port) & MASK;
+            if next.wrapping_sub(last) & MASK < 64 {
+                return next;
+            }
+            last = next;
+        }
+        last
+    };
+    let (first, start) = (read(), rdtsc());
+    let hz = loop {
+        let (passed, cycles) = (read().wrapping_sub(first) & MASK, rdtsc() - start);
+        if passed >= SPAN {
+            break cycles * RATE / u64::from(passed);
+        }
+        if cycles > 5_000_000_000 {
+            break 0;
+        }
+        core::hint::spin_loop();
+    };
+    if hz < 100_000_000 {
+        crate::serial_println!("[WARN] No usable clock: the ACPI timer does not run either");
+        return;
+    }
+    adopt(hz);
+    crate::serial_println!("TSC: {} MHz measured with the ACPI timer", hz / 1_000_000);
 }
 
 fn processor_tsc_hz() -> Option<u64> {

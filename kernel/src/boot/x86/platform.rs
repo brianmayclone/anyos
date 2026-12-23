@@ -63,6 +63,16 @@ pub(super) fn init_platform(boot_info: &BootInfo) -> Option<arch::x86::acpi::Acp
     let acpi_info = arch::x86::acpi::init(rsdp_addr);
     arch::x86::smbios::init();
 
+    if arch::x86::pit::tsc_hz() == 0 {
+        // Without a clock no delay ends and nothing is ever scheduled.
+        arch::x86::acpi_pm::init(rsdp_addr);
+        let port = arch::x86::acpi_pm::get_fadt().and_then(|f| u16::try_from(f.pm_tmr_blk).ok());
+        if let Some(port) = port.filter(|&p| p != 0) {
+            arch::x86::pit::calibrate_with_acpi(port);
+            arch::x86::power::init();
+        }
+    }
+
     if let Some(ref info) = acpi_info {
         arch::x86::apic::init_bsp(info.lapic_address);
         // IOAPIC routing needs the physical ID of the BSP.
