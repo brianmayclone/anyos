@@ -224,11 +224,17 @@ class Guest:
             self.open_terminal()
 
     def open_terminal(self):
-        self.key("alt-r")
         # Runner scans the installed applications before creating its input
         # field. On a busy guest that takes seconds. Wait for the first frame
         # and tolerate interleaved kernel output on the shared serial port.
-        self.wait(rb"first_present tid=[\s\S]{0,256}?\bsize=580x64\b")
+        # The desktop misses the key while it sets up its very first session.
+        field = rb"first_present tid=[\s\S]{0,256}?\bsize=580x64\b"
+        self.key("alt-r")
+        try:
+            self.wait(field, 15)
+        except TimeoutError:
+            self.key("alt-r")
+            self.wait(field)
         time.sleep(.2)
         # The field can appear before it has the keyboard. Type again then.
         for attempt in range(3):
