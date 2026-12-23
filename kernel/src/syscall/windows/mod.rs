@@ -42,6 +42,7 @@ mod activation;
 mod rpc;
 mod named_pipe;
 mod security;
+mod secrets;
 #[cfg(target_arch = "x86_64")]
 mod services;
 mod sharing;
@@ -534,6 +535,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             return u32::MAX as u64;
         }
         0x02a5 => return super::handlers::sys_kbd_get_layout() as u64,
+        secrets::KEY => return secrets::key(a1, a2 as u32).err().unwrap_or(0) as u64,
         #[cfg(target_arch = "x86_64")]
         0x0314 => return crate::arch::x86::smbios::copy_raw(a1, a2 as u32) as u64,
         #[cfg(target_arch = "x86_64")]

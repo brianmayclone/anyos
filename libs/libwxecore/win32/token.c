@@ -77,7 +77,7 @@ static int error(u32 code) {
     return 0;
 }
 
-// WXE has no Windows Credential Manager store. A valid local session has
+// PE32+ has a credential store in credentials.c, PE32 has none. A session has
 // no entries. Do not query another OS, anyOS keyrings or user files.
 static int empty_credentials(const void *filter, u32 flags, u32 *count, void ***entries) {
     if (!count || !entries)
@@ -91,10 +91,23 @@ static int empty_credentials(const void *filter, u32 flags, u32 *count, void ***
         return error(1312); // ERROR_NO_SUCH_LOGON_SESSION
     return error(1168); // ERROR_NOT_FOUND
 }
+#ifdef _M_IX86
 int WIN(CredEnumerateW, 16) CredEnumerateW(const u16 *filter, u32 flags, u32 *count, void ***entries) {
     return empty_credentials(filter, flags, count, entries);
 }
+#endif
 int WIN(CredEnumerateA, 16) CredEnumerateA(const char *filter, u32 flags, u32 *count, void ***entries) {
+#ifndef _M_IX86
+    // Say that there are entries this form cannot return.
+    void CredFree(void *);
+    int CredEnumerateW(const u16 *, u32, u32 *, void ***);
+    if (count && entries && !(flags && filter) && CredEnumerateW(NULL, flags, count, entries)) {
+        CredFree(*entries);
+        *count = 0;
+        *entries = NULL;
+        return error(50);
+    }
+#endif
     return empty_credentials(filter, flags, count, entries);
 }
 

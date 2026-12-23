@@ -17,6 +17,7 @@ mod syntax {
 const DIR: &str = "/System/users/directory";
 const PASS: &str = "/System/users/passwd";
 const BACKUP: &str = "/System/users/directory/passwd.previous";
+const SECRET: &str = "/System/users/directory/wxe.secret";
 const OFF: &str = "!directory-off$";
 static BUSY: AtomicBool = AtomicBool::new(false);
 pub(super) struct Guard;
@@ -430,4 +431,26 @@ pub fn sync_rights(request: &str) -> Option<u32> {
     }
     let _ = vfs::delete(BACKUP);
     Some(changes.len() as u32)
+}
+
+/// The system secret behind the per-user keys of the Windows layer. Only root
+/// can read the file, and an unprotected one is never used.
+pub fn secret() -> Option<[u8; 32]> {
+    if !protected(DIR, FileType::Directory) || !protected(SECRET, FileType::Regular) {
+        return None;
+    }
+    vfs::read_file_to_vec(SECRET).ok()?.try_into().ok()
+}
+/// Create the secret while only the kernel runs, so that the new file never
+/// belongs to another user.
+pub(super) fn ensure_secret() {
+    if prepare().is_none() || !missing(SECRET) {
+        return;
+    }
+    let mut value = [0u8; 32];
+    if crate::crypto::random::fill_from_rng(&mut value) != value.len()
+        || publish(SECRET, &value, 0xF00).is_none()
+    {
+        crate::serial_println!("  users: no system secret, protected Windows data is unavailable");
+    }
 }

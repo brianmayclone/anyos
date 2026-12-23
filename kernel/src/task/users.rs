@@ -5,6 +5,7 @@
 
 mod profile_digest;
 mod provision;
+pub use provision::secret as system_secret;
 pub use provision::{configure, disable, disabled_profile, domain, sync_rights};
 use crate::sync::spinlock::Spinlock;
 use alloc::string::String;
@@ -124,6 +125,7 @@ fn copy_str_to_buf(src: &str, dst: &mut [u8]) {
 /// Should be called after VFS is available.
 pub fn init() {
     provision::protect_database();
+    provision::ensure_secret();
     crate::serial_verbose_println!("  Initializing user database...");
 
     // Parse passwd file
