@@ -479,6 +479,9 @@ pub(crate) fn resolve_from_index(
             "shared-mime-info",
             "librsvg2-common",
             "libglib2.0-bin",
+            // Settings of the desktop that programs read without naming
+            // this package, for example GNOME Text Editor.
+            "gsettings-desktop-schemas",
         ]);
     }
     if gtk2 {
