@@ -35,6 +35,11 @@ impl CellAlign {
     }
 }
 
+/// Half the way to white, with the same transparency.
+fn lighter(pixel: u32) -> u32 {
+    pixel & 0xFF00_0000 | 0x0080_8080 + ((pixel >> 1) & 0x007F_7F7F)
+}
+
 /// Per-cell icon (ARGB pixel data).
 pub struct CellIcon {
     pub pixels: Vec<u32>,
@@ -1206,13 +1211,22 @@ impl Control for DataGrid {
                             let ih = icon.height as i32;
                             let ix = col_x + lead_pad(disp_col) + row_indent;
                             let iy = row_y + (rh_s - ih) / 2;
+                            // A blue folder would vanish on the blue of a
+                            // selected row, so icons are lighter there.
+                            let light: Vec<u32>;
+                            let pixels = if selected && !plain && !summary {
+                                light = icon.pixels.iter().map(|&p| lighter(p)).collect();
+                                &light
+                            } else {
+                                &icon.pixels
+                            };
                             crate::draw::blit_argb(
                                 &cell_clip,
                                 ix,
                                 iy,
                                 icon.width as u32,
                                 icon.height as u32,
-                                &icon.pixels,
+                                pixels,
                             );
                             icon_offset = row_indent + iw + icon_gap;
                         }
