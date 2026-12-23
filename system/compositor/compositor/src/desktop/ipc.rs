@@ -14,6 +14,23 @@ use super::{AppIpcTarget, Desktop};
 // ── Desktop IPC Methods ────────────────────────────────────────────────────
 
 impl Desktop {
+    fn set_window_title(&mut self, window_id: u32, title: String) {
+        let Some(win) = self.windows.iter_mut().find(|w| w.id == window_id) else { return };
+        let old = core::mem::replace(&mut win.title, title.clone());
+        self.render_titlebar(window_id);
+        if self.menu_bar.rename_app(window_id, &old, &title) {
+            self.redraw_menu_of(window_id);
+        }
+    }
+
+    fn redraw_menu_of(&mut self, window_id: u32) {
+        if self.focused_window == Some(window_id) {
+            self.draw_menubar();
+            self.compositor
+                .add_damage(Rect::new(0, 0, self.screen_width, menubar_height() + 1));
+        }
+    }
+
     fn owns_window(&self, owner_tid: u32, window_id: u32) -> bool {
         owner_tid != 0
             && self
@@ -230,8 +247,8 @@ impl Desktop {
                 if win.pending_title.len() == len {
                     if let Ok(title) = core::str::from_utf8(&win.pending_title) {
                         if win.title != title {
-                            win.title = String::from(title);
-                            self.render_titlebar(window_id);
+                            let title = String::from(title);
+                            self.set_window_title(window_id, title);
                         }
                     }
                 }
@@ -248,8 +265,7 @@ impl Desktop {
                         if self.windows[idx].title == title {
                             return None;
                         }
-                        self.windows[idx].title = String::from(title);
-                        self.render_titlebar(window_id);
+                        self.set_window_title(window_id, String::from(title));
                     }
                 }
                 None
@@ -297,15 +313,7 @@ impl Desktop {
                         .unwrap_or("App");
                     let app_name_owned = String::from(app_name);
                     self.menu_bar.set_menu(window_id, def, &app_name_owned);
-                    if self.focused_window == Some(window_id) {
-                        self.draw_menubar();
-                        self.compositor.add_damage(Rect::new(
-                            0,
-                            0,
-                            self.screen_width,
-                            menubar_height() + 1,
-                        ));
-                    }
+                    self.redraw_menu_of(window_id);
                 }
                 anyos_std::ipc::shm_unmap(shm_id);
                 let owner_tid = self

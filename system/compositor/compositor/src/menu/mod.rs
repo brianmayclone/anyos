@@ -143,6 +143,25 @@ impl MenuBar {
         }
     }
 
+    /// The first menu follows the title of its window. False if the program
+    /// has named that menu itself.
+    pub fn rename_app(&mut self, window_id: u32, old: &str, new: &str) -> bool {
+        let Some(menu) = self
+            .window_menus
+            .iter_mut()
+            .find(|(id, _)| *id == window_id)
+            .and_then(|(_, def)| def.menus.first_mut())
+            .filter(|menu| menu.title == old)
+        else {
+            return false;
+        };
+        menu.title = String::from(new);
+        if self.active_window_id == Some(window_id) {
+            self.recompute_title_layout();
+        }
+        true
+    }
+
     /// Remove all menus associated with a window.
     pub fn remove_menu(&mut self, window_id: u32) {
         self.window_menus.retain(|(id, _)| *id != window_id);
