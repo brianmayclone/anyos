@@ -193,6 +193,7 @@ fn build_graphics() {
     println!("cargo:rerun-if-changed=win32/focus64.h");
     println!("cargo:rerun-if-changed=win32/extract_icon.h");
     println!("cargo:rerun-if-changed=win32/system_cursors.h");
+    println!("cargo:rerun-if-changed=win32/resource_cursor.h");
     println!("cargo:rerun-if-changed=win32/window_info64.h");
     println!("cargo:rerun-if-changed=win32/power_notify.h");
     println!("cargo:rerun-if-changed=win32/power_caps.h");

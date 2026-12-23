@@ -32,7 +32,8 @@ typedef struct {
     uintptr_t handle, group;
     Icon *image;
 } Slot;
-static Slot slots[128];
+enum { SLOTS = 1024 };
+static Slot slots[SLOTS];
 static u32 sequence;
 static u8 busy;
 static void lock(void) {
@@ -46,7 +47,7 @@ static void release(Icon *i) {
         free(i);
 }
 static Icon *acquire(uintptr_t h) {
-    Slot *s = &slots[h & 127];
+    Slot *s = &slots[h & (SLOTS - 1)];
     lock();
     Icon *i = h && s->handle == h ? s->image : NULL;
     if (i)
@@ -60,7 +61,7 @@ static Icon *acquire(uintptr_t h) {
 // The mapped group address identifies both the module and its resource.
 // Only metadata changes under the lock. Allocations and GDI+ run outside.
 static uintptr_t shared(uintptr_t group, u32 w, u32 h) {
-    for (unsigned j = 0; j < 128; j++) {
+    for (unsigned j = 0; j < SLOTS; j++) {
         Slot *s = slots + j;
         if (s->image && s->group == group && s->image->width == w && s->image->height == h)
             return s->handle;
@@ -70,10 +71,10 @@ static uintptr_t shared(uintptr_t group, u32 w, u32 h) {
 static uintptr_t publish(Icon *i, uintptr_t group) {
     lock();
     uintptr_t h = group ? shared(group, i->width, i->height) : 0;
-    for (unsigned j = 0; !h && j < 128; j++) {
+    for (unsigned j = 0; !h && j < SLOTS; j++) {
         if (slots[j].handle)
             continue;
-        h = 0x59000000 | ((++sequence & 0x1ffff) << 7) | j;
+        h = 0x59000000 | ((++sequence & 0x3fff) << 10) | j;
         slots[j] = (Slot){h, group, i};
         i = NULL;
     }
@@ -180,7 +181,7 @@ uintptr_t WIN(CopyIcon, 4) CopyIcon(uintptr_t h) {
     return i ? publish(i, 0) : 0;
 }
 int WIN(DestroyIcon, 4) DestroyIcon(uintptr_t h) {
-    Slot *s = &slots[h & 127];
+    Slot *s = &slots[h & (SLOTS - 1)];
     lock();
     if (!h || s->handle != h) {
         unlock();
@@ -198,7 +199,30 @@ int WIN(DestroyIcon, 4) DestroyIcon(uintptr_t h) {
 
 #ifdef _M_X64
 // Copy color icon/cursor images. Resizing also scales the cursor hotspot.
+static uintptr_t copy_bitmap(uintptr_t h, int w, int v, u32 flags) {
+    int width, height, pitch;
+    const u32 *pixels = w < 0 || v < 0 || flags & ~8u ? NULL : wxe_bitmap_pixels(h, &width, &height, &pitch);
+    if (!w && pixels) w = width;
+    if (!v && pixels) v = height;
+    if (!pixels || !w || !v || w > 16384 || v > 16384) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 *copy = malloc((size_t)w * v * 4);
+    if (!copy) {
+        SetLastError(8);
+        return 0;
+    }
+    for (int y = 0; y < v; ++y)
+        for (int x = 0; x < w; ++x)
+            copy[(size_t)y * w + x] = pixels[(size_t)((int64_t)y * height / v) * pitch + (int64_t)x * width / w];
+    uintptr_t result = CreateBitmap(w, v, 1, 32, copy);
+    free(copy);
+    if (result && (flags & 8)) DeleteObject(h);
+    return result;
+}
 uintptr_t WIN(CopyImage, 20) CopyImage(uintptr_t h, u32 kind, int w, int v, u32 flags) {
+    if (!kind) return copy_bitmap(h, w, v, flags);
     if ((kind != 1 && kind != 2) || flags & ~0x4cu || w < 0 || v < 0) {
         SetLastError(87);
         return 0;
@@ -645,6 +669,7 @@ static uintptr_t load(uintptr_t module, const u16 *key, u32 w, u32 h, u32 flags)
     Icon *i = decode((const u8 *)data->address, data->length, w, h, sw, sh, 0, 0);
     return i ? publish(i, (flags & 0x8000) ? group->address : 0) : 0;
 }
+#include "resource_cursor.h"
 #ifndef _M_IX86
 __declspec(dllexport)
 #endif
@@ -719,6 +744,7 @@ static u32 load_file_icon(const u16 *name, int w, int h, u32 flags) {
 }
 #endif
 #include "extract_icon.h"
+uintptr_t WIN(LoadCursorW, 8) LoadCursorW(uintptr_t, const u16 *);
 uintptr_t WIN(LoadImageW, 24) LoadImageW(uintptr_t module, const u16 *name, u32 kind, int w, int h, u32 flags) {
 #ifdef _M_IX86
     if (kind == 1 && (flags & 0x10))
@@ -742,6 +768,8 @@ uintptr_t WIN(LoadImageW, 24) LoadImageW(uintptr_t module, const u16 *name, u32 
         return bitmap;
     }
 #endif
+    if (kind == 2 && !(flags & ~0x8040u) && w >= 0 && h >= 0)
+        return module ? load_cursor(module, name, w, h, flags) : LoadCursorW(0, name);
     if (kind != 1) {
         SetLastError(50);
         return 0;
@@ -892,11 +920,12 @@ uintptr_t WIN(LoadCursorW, 8) LoadCursorW(uintptr_t module, const u16 *key) {
         return ARROW;
     uintptr_t system = module || (uintptr_t)key >> 16 ? 0 : system_cursor((uintptr_t)key);
     if (system) return system;
+    if (module) return load_cursor(module, key, 0, 0, 0x8040);
     SetLastError(1814);
     return 0;
 }
 uintptr_t WIN(LoadCursorA, 8) LoadCursorA(uintptr_t module, const char *key) {
-    return LoadCursorW(module, (const u16 *)key);
+    return LoadImageA(module, key, 2, 0, 0, 0x8040);
 }
 uintptr_t WIN(GetCursor, 0) GetCursor(void) { return __atomic_load_n(&cursor, __ATOMIC_RELAXED); }
 // The WXE desktop has one pointer per process. Visibility requires both
@@ -1055,7 +1084,7 @@ void wxe_toolbar_icon(uintptr_t h, int index, u32 *pixels, int width, int height
 u32 wxe_icon_count(void) {
     u32 count = 0;
     lock();
-    for (unsigned i = 0; i < 128; ++i) count += slots[i].handle != 0;
+    for (unsigned i = 0; i < SLOTS; ++i) count += slots[i].handle != 0;
     unlock();
     cursor_lock();
     for (unsigned i = 0; i < 64; ++i) count += cursor_copies[i] != 0;
