@@ -141,6 +141,7 @@ typedef struct {
 } Graphics;
 enum { RGB32 = 0x22009, ARGB32 = 0x26200a, MAX_SIDE = 8192 };
 
+#include "bmp.h"
 int WIN(GdipLoadImageFromStream, 8) GdipLoadImageFromStream(void *stream, Bitmap **out) {
     if (!out)
         return INVALID;
@@ -152,7 +153,8 @@ int WIN(GdipLoadImageFromStream, 8) GdipLoadImageFromStream(void *stream, Bitmap
     int status = wxe_read_image(stream, &bytes, &size);
     if (status)
         return status;
-    status = wxe_png(bytes, size, MAX_SIDE, &width, &height, &pixels);
+    int bmp = size >= 2 && bytes[0] == 'B' && bytes[1] == 'M';
+    status = (bmp ? bmp_decode : wxe_png)(bytes, size, MAX_SIDE, &width, &height, &pixels);
     free(bytes);
     if (status)
         return status;
@@ -161,7 +163,7 @@ int WIN(GdipLoadImageFromStream, 8) GdipLoadImageFromStream(void *stream, Bitmap
         free(pixels);
         return NO_MEMORY;
     }
-    *b = (Bitmap){width, height, width, pixels, 1, 0, 0, NULL};
+    *b = (Bitmap){width, height, width, pixels, 1, 0, bmp, NULL};
     *out = b;
     return OK;
 }
@@ -359,12 +361,12 @@ int WIN(GdipCreateFromHDC, 8) GdipCreateFromHDC(uintptr_t dc, Graphics **out) {
     (*out)->dc = dc;
     return OK;
 }
+uintptr_t __stdcall CreateDIBSection(uintptr_t, const void *, unsigned, void **, uintptr_t, unsigned);
+int __stdcall DeleteObject(uintptr_t);
 #ifndef _M_IX86
 uintptr_t CreateCompatibleDC(uintptr_t);
-uintptr_t CreateDIBSection(uintptr_t, const void *, unsigned, void **, uintptr_t, unsigned);
 uintptr_t SelectObject(uintptr_t, uintptr_t);
 int DeleteDC(uintptr_t);
-int DeleteObject(uintptr_t);
 int SaveDC(uintptr_t);
 int RestoreDC(uintptr_t, int);
 
@@ -551,7 +553,6 @@ typedef struct {
     u32 low, high;
 } Adjustment;
 typedef struct { Adjustment category[5]; } ImageAttributes;
-#ifndef _M_IX86
 int WIN(GdipCreateHBITMAPFromBitmap, 12)
     GdipCreateHBITMAPFromBitmap(const Bitmap *b, uintptr_t *out, u32 background) {
     if (!out) return INVALID;
@@ -575,6 +576,7 @@ int WIN(GdipCreateHBITMAPFromBitmap, 12)
     *out = handle;
     return OK;
 }
+#ifndef _M_IX86
 
 int WIN(GdipCreateImageAttributes, 4) GdipCreateImageAttributes(ImageAttributes **out) {
     if (!out) return INVALID;
@@ -848,9 +850,8 @@ int WIN(GdipSaveImageToStream, 16)
         return status;
     return wxe_save_png(stream, image->pixels, image->width, image->height, image->pitch, image->rgb);
 }
-#ifndef _M_IX86
 typedef struct Stream Stream;
-u32 SHCreateStreamOnFileEx(const u16 *, u32, u32, int, Stream *, Stream **);
+u32 __stdcall SHCreateStreamOnFileEx(const u16 *, u32, u32, int, Stream *, Stream **);
 int wxe_finish_image_file(Stream *, int);
 int WIN(GdipSaveImageToFile, 16)
     GdipSaveImageToFile(const Bitmap *image, const u16 *name, const u8 *clsid, const u32 *parameters) {
@@ -884,4 +885,3 @@ int WIN(GdipLoadImageFromFile, 8) GdipLoadImageFromFile(const u16 *name, Bitmap 
 int WIN(GdipCreateBitmapFromFile, 8) GdipCreateBitmapFromFile(const u16 *name, Bitmap **out) {
     return GdipLoadImageFromFile(name, out);
 }
-#endif

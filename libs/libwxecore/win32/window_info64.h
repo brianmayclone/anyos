@@ -167,10 +167,6 @@ intptr_t WIN(SetMessageExtraInfo, 4) SetMessageExtraInfo(intptr_t value) {
     return old;
 }
 
-int WIN(WaitMessage, 0) WaitMessage(void) {
-    return MsgWaitForMultipleObjectsEx(0, NULL, UINT32_MAX, 0x4ff, 0) != UINT32_MAX; // QS_ALLINPUT
-}
-
 // Session end is not vetoed by applications on anyOS. Keep the reason for
 // the documented create, query and destroy sequence.
 int WIN(ShutdownBlockReasonCreate, 8) ShutdownBlockReasonCreate(uintptr_t h, const u16 *reason) {

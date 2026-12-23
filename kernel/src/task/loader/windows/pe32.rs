@@ -157,6 +157,8 @@ fn system(dll: &str) -> bool {
             | "msi.dll"
             | "gdi32.dll"
             | "gdiplus.dll"
+            | "msimg32.dll"
+            | "comdlg32.dll"
             | "comctl32.dll"
             | "version.dll"
             | "winmm.dll"
@@ -358,6 +360,7 @@ fn link(
                     80 => exports.get("MsiGetTargetPathW"),
                     87 => exports.get("MsiInstallProductA"),
                     88 => exports.get("MsiInstallProductW"),
+                    90 => exports.get("MsiLocateComponentW"),
                     91 => exports.get("MsiOpenDatabaseA"),
                     92 => exports.get("MsiOpenDatabaseW"),
                     93 => exports.get("MsiOpenPackageA"),
@@ -365,6 +368,7 @@ fn link(
                     95 => exports.get("MsiOpenProductA"),
                     96 => exports.get("MsiOpenProductW"),
                     103 => exports.get("MsiProcessMessage"),
+                    111 => exports.get("MsiQueryFeatureStateW"),
                     112 => exports.get("MsiQueryProductStateA"),
                     113 => exports.get("MsiQueryProductStateW"),
                     114 => exports.get("MsiRecordDataSize"),
@@ -400,7 +404,9 @@ fn link(
                     166 => exports.get("MsiViewGetColumnInfo"),
                     167 => exports.get("MsiRecordClearData"),
                     168 => exports.get("MsiEnableLogA"),
+                    169 => exports.get("MsiEnableLogW"),
                     170 => exports.get("MsiFormatRecordA"),
+                    171 => exports.get("MsiFormatRecordW"),
                     172 => exports.get("MsiGetComponentPathA"),
                     173 => exports.get("MsiGetComponentPathW"),
                     179 => exports.get("MsiGetPatchInfoW"),
@@ -410,6 +416,7 @@ fn link(
                     203 => exports.get("MsiProvideQualifiedComponentExW"),
                     205 => exports.get("MsiEnumRelatedProductsW"),
                     206 => exports.get("MsiSetFeatureAttributesA"),
+                    238 => exports.get("MsiSetExternalUIRecord"),
                     _ => None,
                 }
                 .copied()

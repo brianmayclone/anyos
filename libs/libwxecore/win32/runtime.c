@@ -912,6 +912,7 @@ static const char *msi_export(u32 ordinal) {
     case 80: return "MsiGetTargetPathW";
     case 87: return "MsiInstallProductA";
     case 88: return "MsiInstallProductW";
+    case 90: return "MsiLocateComponentW";
     case 91: return "MsiOpenDatabaseA";
     case 92: return "MsiOpenDatabaseW";
     case 93: return "MsiOpenPackageA";
@@ -919,6 +920,7 @@ static const char *msi_export(u32 ordinal) {
     case 95: return "MsiOpenProductA";
     case 96: return "MsiOpenProductW";
     case 103: return "MsiProcessMessage";
+    case 111: return "MsiQueryFeatureStateW";
     case 112: return "MsiQueryProductStateA";
     case 113: return "MsiQueryProductStateW";
     case 114: return "MsiRecordDataSize";
@@ -954,7 +956,9 @@ static const char *msi_export(u32 ordinal) {
     case 166: return "MsiViewGetColumnInfo";
     case 167: return "MsiRecordClearData";
     case 168: return "MsiEnableLogA";
+    case 169: return "MsiEnableLogW";
     case 170: return "MsiFormatRecordA";
+    case 171: return "MsiFormatRecordW";
     case 172: return "MsiGetComponentPathA";
     case 173: return "MsiGetComponentPathW";
     case 179: return "MsiGetPatchInfoW";
@@ -964,6 +968,7 @@ static const char *msi_export(u32 ordinal) {
     case 203: return "MsiProvideQualifiedComponentExW";
     case 205: return "MsiEnumRelatedProductsW";
     case 206: return "MsiSetFeatureAttributesA";
+    case 238: return "MsiSetExternalUIRecord";
     default: return NULL;
     }
 }
@@ -1085,6 +1090,7 @@ static u32 lookup(const void *raw, int wide, u32 search, int prefer_system) {
          equals(name, "imm32.dll") || equals(name, "version.dll") || equals(name, "comctl32.dll") ||
          equals(name, "winmm.dll") || equals(name, "winspool.drv") || equals(name, "d3d9.dll") || equals(name, "dwrite.dll") || equals(name, "dwmapi.dll") || equals(name, "uxtheme.dll") || equals(name, "windowscodecs.dll") || equals(name, "rasapi32.dll") || equals(name, "uiautomationcore.dll") || equals(name, "ddraw.dll") || equals(name, "dsound.dll") || equals(name, "dinput8.dll") || equals(name, "dxgi.dll") || equals(name, "cfgmgr32.dll") || equals(name, "avifil32.dll") || equals(name, "dpnhpast.dll") ||
          equals(name, "atlthunk.dll") || equals(name, "riched20.dll") || equals(name, "gdiplus.dll") ||
+         equals(name, "msimg32.dll") || equals(name, "comdlg32.dll") ||
          equals(name, "shlwapi.dll") || equals(name, "shcore.dll") ||
          equals(name, "api-ms-win-shcore-scaling-l1-1-1.dll") ||
          equals(name, "gdi32.dll") || equals(name, "user32.dll") || equals(name, "shell32.dll") || equals(name, "shfolder.dll") ||
@@ -1671,6 +1677,16 @@ static u32 system_dir(void *out, u32 cap, int wide, int windows) {
 }
 u32 WIN(GetSystemDirectoryW, 8) GetSystemDirectoryW(u16 *out, u32 cap) { return system_dir(out, cap, 1, 0); }
 u32 WIN(GetSystemDirectoryA, 8) GetSystemDirectoryA(char *out, u32 cap) { return system_dir(out, cap, 0, 0); }
+u32 WIN(GetSystemWow64DirectoryW, 8) GetSystemWow64DirectoryW(u16 *out, u32 cap) { return system_dir(out, cap, 1, 0); }
+u32 WIN(GetSystemWow64DirectoryA, 8) GetSystemWow64DirectoryA(char *out, u32 cap) { return system_dir(out, cap, 0, 0); }
+// No file here is encrypted, so an existing one is already in plain text.
+int WIN(DecryptFileW, 8) DecryptFileW(const u16 *name, u32 reserved) {
+    if (reserved) {
+        SetLastError(87);
+        return 0;
+    }
+    return GetFileAttributesW(name) != UINT32_MAX;
+}
 
 u32 WIN(GetWindowsDirectoryW, 8) GetWindowsDirectoryW(u16 *out, u32 cap) { return system_dir(out, cap, 1, 1); }
 u32 WIN(GetWindowsDirectoryA, 8) GetWindowsDirectoryA(char *out, u32 cap) { return system_dir(out, cap, 0, 1); }

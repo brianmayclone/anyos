@@ -1254,10 +1254,29 @@ typedef struct {
 _Static_assert(sizeof(WxeDescriptor) == (sizeof(void *) == 4 ? 20 : 40) && sizeof(WxeAcl) == 8,
                "Windows security layout");
 
+static u32 descriptor_length(const WxeDescriptor *);
+// An absolute view of a descriptor. The parts stay in the original.
+static int descriptor_view(const WxeDescriptor *d, WxeDescriptor *view) {
+    if (!descriptor_length(d)) return 0;
+    *view = (WxeDescriptor){.revision = 1, .control = d->control & 0x7fff};
+    if (d->control & 0x8000) {
+        const u32 *at = (const u32 *)d + 1;
+        u8 *base = (u8 *)d;
+        view->owner = at[0] ? base + at[0] : NULL;
+        view->group = at[1] ? base + at[1] : NULL;
+        view->sacl = at[2] ? (WxeAcl *)(base + at[2]) : NULL;
+        view->dacl = at[3] ? (WxeAcl *)(base + at[3]) : NULL;
+    } else {
+        view->owner = d->owner, view->group = d->group;
+        view->sacl = d->sacl, view->dacl = d->dacl;
+    }
+    if (!(d->control & 16)) view->sacl = NULL;
+    if (!(d->control & 4)) view->dacl = NULL;
+    return 1;
+}
+
 #ifdef _M_IX86
-// Translate only inheritable allow entries with an exact native mapping.
-// Root represents Administrators and LocalSystem. A grant to Users is
-// redundant only when Everyone already has the same access.
+// Root represents Administrators and LocalSystem.
 static int root_owner(const u8 *owner) {
     u32 tmp[4];
     sid(tmp, 22, 1, 0); // WXE token for UID 0
@@ -1269,36 +1288,79 @@ static int root_owner(const u8 *owner) {
     return EqualSid(owner, (const u8 *)tmp);
 }
 
-u32 wxe_directory_mode(const WxeDescriptor *d, u32 *mode) {
-    if (!d || d->revision != 1 || d->group || d->sacl ||
-        (d->control != 4 && d->control != 12) || !d->dacl)
-        return 50;
-    if (d->owner && !root_owner(d->owner)) return 50;
-    WxeAcl *acl = d->dacl;
+// Translate a list of allow entries with an exact native mapping: full
+// control for Administrators and LocalSystem, optionally reading for
+// everyone. A grant to Users is redundant only when Everyone has the same
+// access. Native children take over the mode, so in a directory each grant
+// must also apply to them, in one entry or in two.
+static u32 list_mode(WxeAcl *acl, int directory, u32 *mode) {
+    enum { ADMINS, SYSTEM, EVERYONE, USERS, SELF = 1, CHILDREN = 2 };
+    if (!acl) return 50;
     if (!acl_position(acl, acl->count)) return 1336;
-    unsigned admins = 0, system = 0, everyone = 0, users = 0;
+    u32 granted[4] = {0};
     const u8 *ace = (const u8 *)(acl + 1);
-    for (u32 i = 0; i < acl->count; ++i) {
-        u32 length = ace[2] | ((u32)ace[3] << 8);
-        if (ace[0] != 0 || ace[1] != 3 || (length != 20 && length != 24))
-            return 50;
+    for (u32 i = 0; i < acl->count; ++i, ace += ace_bytes(ace)) {
         const u32 *words = (const u32 *)ace;
-        if (length == 24 && words[2] == 0x201 && words[3] == 0x05000000 && words[4] == 32) {
-            if (words[5] == 544 && words[1] == 0x001f01ff) admins = 1;
-            else if (words[5] == 545 && words[1] == 0xa0000000) users = 1;
-            else return 50;
-        } else if (length == 20 && words[2] == 0x101 && words[3] == 0x05000000 &&
-                   words[4] == 18 && words[1] == 0x001f01ff) {
-            system = 1;
-        } else if (length == 20 && words[2] == 0x101 && words[3] == 0x01000000 &&
-                   !words[4] && words[1] == 0xa0000000) {
-            everyone = 1;
-        } else return 50;
-        ace += length;
+        u32 length = ace_bytes(ace), who;
+        if (ace[0] || (length != 20 && length != 24)) return 50;
+        if (length == 24 && words[2] == 0x201 && words[3] == 0x05000000 && words[4] == 32 &&
+            (words[5] == 544 || words[5] == 545))
+            who = words[5] == 544 ? ADMINS : USERS;
+        else if (length == 20 && words[2] == 0x101 && words[3] == 0x05000000 && words[4] == 18) who = SYSTEM;
+        else if (length == 20 && words[2] == 0x101 && words[3] == 0x01000000 && !words[4]) who = EVERYONE;
+        else return 50;
+        // The generic and the file specific form of the same rights.
+        int full = words[1] == 0x10000000 || words[1] == 0x001f01ff;
+        int read = words[1] == 0xa0000000 || words[1] == 0x001200a9;
+        if (who <= SYSTEM ? !full : !read) return 50;
+        if (!ace[1]) granted[who] |= SELF;
+        else if (ace[1] == 3) granted[who] |= SELF | CHILDREN;
+        else if (ace[1] == 11) granted[who] |= CHILDREN; // inherit only
+        else return 50;
     }
-    if (!admins || !system || (users && !everyone)) return 50;
-    *mode = everyone ? 0xf11 : 0xf00;
+    u32 all = directory ? SELF | CHILDREN : SELF;
+    for (u32 i = 0; i < 4; ++i) {
+        granted[i] &= all;
+        if (granted[i] != all && (granted[i] || i <= SYSTEM)) return 50;
+    }
+    if (granted[USERS] && !granted[EVERYONE]) return 50;
+    *mode = granted[EVERYONE] ? 0xf11 : 0xf00;
     return 0;
+}
+u32 wxe_directory_mode(const WxeDescriptor *d, u32 *mode) {
+    WxeDescriptor sd;
+    if (!descriptor_view(d, &sd)) return 1338;
+    // Present, defaulted, inheritance hints and protected
+    if (sd.group || sd.sacl || (sd.control & ~0x150cu) || !(sd.control & 4)) return 50;
+    if (sd.owner && !root_owner(sd.owner)) return 50;
+    return list_mode(sd.dacl, 1, mode);
+}
+
+// Files and directories only, and only lists the native mode can express.
+DISPATCH_IMPORT u32 __stdcall GetFileAttributesW(const u16 *);
+DISPATCH_IMPORT u32 __stdcall GetLastError(void);
+// Trustees given by SID look the same in both character sets.
+u32 WIN(SetEntriesInAclA, 16)
+SetEntriesInAclA(u32 count, const ExplicitAccess *entries, const WxeAcl *old, WxeAcl **result) {
+    return SetEntriesInAclW(count, entries, old, result);
+}
+u32 WIN(SetNamedSecurityInfoW, 28) SetNamedSecurityInfoW(const u16 *name, u32 type, u32 info, const void *owner, const void *group, void *dacl,
+                          const void *sacl) {
+    enum { FILE_OBJECT = 1, OWNER = 1, DACL = 4, UNPROTECTED = 0x20000000, PROTECTED = 0x80000000 };
+    (void)group, (void)sacl;
+    if (!name) return 87;
+    if (type != FILE_OBJECT || !(info & DACL) || (info & ~(OWNER | DACL | UNPROTECTED | PROTECTED))) return 50;
+    if (info & OWNER) {
+        if (!owner) return 87;
+        if (!root_owner(owner)) return 50;
+    }
+    u32 attributes = GetFileAttributesW(name), mode = 0, status;
+    if (attributes == UINT32_MAX) return GetLastError();
+    // An empty list that is open to inheritance takes the parent's rights.
+    WxeAcl *acl = dacl;
+    if (!((info & UNPROTECTED) && acl && !acl->count) && (status = list_mode(acl, !!(attributes & 16), &mode)))
+        return status;
+    return wxe_call(0x2d8, U(name), mode, 1, 0) ? 0 : GetLastError();
 }
 #endif
 
@@ -1391,27 +1453,6 @@ static int current_user_name(const u16 *name) {
         if (c >= 'a' && c <= 'z') c -= 32;
         if (c != key[i]) return 0;
     }
-    return 1;
-}
-
-static u32 descriptor_length(const WxeDescriptor *);
-// An absolute view of a descriptor. The parts stay in the original.
-static int descriptor_view(const WxeDescriptor *d, WxeDescriptor *view) {
-    if (!descriptor_length(d)) return 0;
-    *view = (WxeDescriptor){.revision = 1, .control = d->control & 0x7fff};
-    if (d->control & 0x8000) {
-        const u32 *at = (const u32 *)d + 1;
-        u8 *base = (u8 *)d;
-        view->owner = at[0] ? base + at[0] : NULL;
-        view->group = at[1] ? base + at[1] : NULL;
-        view->sacl = at[2] ? (WxeAcl *)(base + at[2]) : NULL;
-        view->dacl = at[3] ? (WxeAcl *)(base + at[3]) : NULL;
-    } else {
-        view->owner = d->owner, view->group = d->group;
-        view->sacl = d->sacl, view->dacl = d->dacl;
-    }
-    if (!(d->control & 16)) view->sacl = NULL;
-    if (!(d->control & 4)) view->dacl = NULL;
     return 1;
 }
 

@@ -151,6 +151,7 @@ static int compare_test(Dom *d, W *key) {
     U total = 0;
     if (!finds(d, L"//p:None|/p:Root/p:E[@Long='Root\\VFS'] | //p:E[@Long='Root\\VFS']", L"2") ||
         !finds(d, L"p:Root/p:E[not(@Long)]|p:Root/p:E", L"1") || !finds(d, L"//p:A|//p:B", NULL) ||
+        !finds(d, L" /p:Root/p:E[@Long='Root'] ", L"1") ||
         lookup(d, 36, L"//p:E|/p:Root/p:E[not(@Long)]|//p:E/@Long", &match) ||
         SLOT(match, 8, U *)(match, &total) || total != 5 || SLOT(match, 7, U, Dom **)(match, 4, &third) ||
         !string_is(third, 26, L"3") || release(third)) return 505;

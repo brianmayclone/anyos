@@ -1214,16 +1214,47 @@ pub(super) fn hard_link(to: u64, from: u64, reserved: u64) -> Result<u64, u32> {
     Ok(1)
 }
 
-pub(super) fn restricted_directory(ptr: u64, mode: u64) -> Result<u64, u32> {
+/// Create a directory with one of the two modes that stand for a Windows
+/// access list, or give it to an `existing` file or directory. Mode zero
+/// restores what the parent directory passes on.
+pub(super) fn restricted_directory(ptr: u64, mode: u64, existing: bool) -> Result<u64, u32> {
     if !super::super::syscall_capability_allowed(super::super::SYS_MKDIR)
         || !crate::task::scheduler::current_thread_is_root()
     {
         return Err(5);
     }
-    if !matches!(mode, 0xf00 | 0xf11) {
+    if !(matches!(mode, 0xf00 | 0xf11) || existing && mode == 0) {
         return Err(87);
     }
+    if existing {
+        return protect_existing(ptr, mode as u16);
+    }
     mkdir_mode(ptr, Some(mode as u16))
+}
+
+fn protect_existing(ptr: u64, mode: u16) -> Result<u64, u32> {
+    use crate::fs::vfs::{self, FsError};
+    let code = |error| match error {
+        FsError::NotFound | FsError::NotADirectory => 2u32,
+        _ => 5,
+    };
+    if !super::super::syscall_capability_allowed(super::super::SYS_CHMOD) {
+        return Err(5);
+    }
+    let name = read_wxe_string(ptr, true).ok_or(87u32)?;
+    let path = dos_path_to_native(&name).ok_or(123u32)?;
+    checked_parent(&path, true, true).map_err(code)?;
+    // Links could lead out of the mapped drive, other owners keep their files.
+    let st = vfs::lstat(&path).map_err(code)?;
+    if st.is_symlink || st.uid != 0 {
+        return Err(5);
+    }
+    let mode = if mode != 0 { mode } else {
+        let (parent, _) = path.rsplit_once('/').ok_or(5u32)?;
+        vfs::stat(parent).map_err(code)?.mode
+    };
+    vfs::set_mode(&path, mode).map_err(code)?;
+    Ok(1)
 }
 
 pub(super) fn create_directory(ptr: u64) -> Result<u64, u32> {

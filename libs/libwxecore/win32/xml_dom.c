@@ -1591,7 +1591,7 @@ static u32 query_branch(Object *o, const u16 **cursor, Branch *b, u32 *used, int
             return INVALID;
         const u16 *after = s;
         path_spaces(&after);
-        if (!*s || (!tag_name && *after == '|')) {
+        if (!*s || (!tag_name && (!*after || *after == '|'))) {
             *cursor = *s ? after : s;
             return 0;
         }
@@ -1608,6 +1608,8 @@ static u32 query_steps(Object *o, const u16 *path, Object **out, int single, int
         return context_selection(o, *path == '/', single, out);
     q->bindings = (o->owner ? o->owner : o)->namespaces;
     const u16 *s = path;
+    if (!tag_name)
+        path_spaces(&s); // Spaces may surround any token.
     u32 branches = 0, used = 0, root = o->index;
     do {
         if (branches == sizeof(q->branches) / sizeof(*q->branches))

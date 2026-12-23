@@ -303,9 +303,11 @@ impl Drop for Reservation {
 /// Duplicate only a registered local file, retaining both the native open
 /// description and WXE's I/O serialization. Never acquire a new share grant.
 pub(super) fn duplicable(fd: u32) -> bool {
-    use crate::fs::fd_table::FdKind::{PipeRead, PipeWrite};
+    // A file inherited from the parent has no sharing record in this process.
+    // Its description is shared all the same, so a copy is as good as a pipe's.
+    use crate::fs::fd_table::FdKind::{File, PipeRead, PipeWrite};
     io(fd).is_some() || crate::task::scheduler::current_fd_get(fd)
-        .is_some_and(|entry| matches!(entry.kind, PipeRead { .. } | PipeWrite { .. }))
+        .is_some_and(|entry| matches!(entry.kind, File { .. } | PipeRead { .. } | PipeWrite { .. }))
 }
 
 pub(super) fn duplicate_file(fd: u32, inherit: bool, desired: Option<u32>) -> Result<u32, u32> {
@@ -334,7 +336,7 @@ pub(super) fn duplicate_file(fd: u32, inherit: bool, desired: Option<u32>) -> Re
     };
 
     let Some(state) = io(fd) else {
-        // An anonymous pipe has no share mode, position or range locks.
+        // Pipes and inherited files have no share mode, position or range locks here.
         return current_fd_duplicate(fd, DupTarget::AtLeast(3), !inherit).map_err(|_| 4u32);
     };
     let _guard = state.position.lock();

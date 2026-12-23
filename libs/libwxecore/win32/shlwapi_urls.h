@@ -27,6 +27,14 @@ int WIN(PathIsURLW, 4) PathIsURLW(const u16 *s) {
     return shu_protocol(s) != 0;
 }
 
+// Accept the request although no completion list appears yet. It only assists
+// typing, and setup programs give up when enabling it fails.
+int __stdcall IsWindow(uintptr_t);
+u32 WIN(SHAutoComplete, 8) SHAutoComplete(uintptr_t edit, u32 flags) {
+    (void)flags;
+    return IsWindow(edit) ? 0 : 0x80070057u;
+}
+
 const u16 *WIN(UrlGetLocationW, 4) UrlGetLocationW(const u16 *s) {
     u32 scheme = shu_protocol(s);
     if (!scheme || shu_file(s)) return NULL;

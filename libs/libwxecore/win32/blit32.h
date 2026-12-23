@@ -266,3 +266,48 @@ CreateDIBitmap(u32 dc, const u8 *header, u32 init, const u8 *bits, const u8 *inf
     if (dc && !context(dc)) return 0;
     return wxe_create_dibitmap(header, init, bits, info, usage);
 }
+
+// msimg32. The last argument is a BLENDFUNCTION passed by value: operation,
+// flags, constant alpha and AC_SRC_ALPHA for premultiplied source pixels.
+int WIN(AlphaBlend, 44) AlphaBlend(u32 dst, int x, int y, int w, int h, u32 src, int sx, int sy,
+                                   int sw, int sh, u32 function) {
+    if ((function & 0xfe00ffffu) || w <= 0 || h <= 0 || sw <= 0 || sh <= 0 || !limited(x) || !limited(y) ||
+        !limited(w) || !limited(h) || !limited(sx) || !limited(sy) || !limited(sw) || !limited(sh)) {
+        SetLastError(87);
+        return 0;
+    }
+    Context *d = context(dst), *s = context(src);
+    if (!d || !s || !device_point(d, &x, &y) || !device_point(s, &sx, &sy)) return 0;
+    int dw, dh, iw, ih;
+    u32 *to = wxe_dc_pixels(dst, &dw, &dh);
+    const u32 *from = wxe_dc_pixels(src, &iw, &ih);
+    if (!to || !from) return 0;
+    // The source rectangle must lie inside its bitmap.
+    if (sx < 0 || sy < 0 || sw > iw - sx || sh > ih - sy) {
+        SetLastError(87);
+        return 0;
+    }
+    u32 *snapshot = NULL;
+    if (from == to) {
+        snapshot = malloc(iw * ih * 4);
+        if (!snapshot) return 0;
+        __builtin_memcpy(snapshot, from, iw * ih * 4);
+        from = snapshot;
+    }
+    u32 alpha = function >> 16 & 255, premultiplied = function >> 24, opaque = d->local_pixels ? 0 : 0xff000000;
+    for (int j = max_i(0, -y); j < min_i(h, dh - y); ++j) {
+        const u32 *line = from + (sy + (int)((u32)j * sh / h)) * iw + sx;
+        u32 *out = to + (j + y) * dw + x;
+        for (int i = max_i(0, -x); i < min_i(w, dw - x); ++i) {
+            u32 pixel = line[(u32)i * sw / w], old = out[i], mixed = 0;
+            u32 rest = 255 - (premultiplied ? ((pixel >> 24) * alpha + 127) / 255 : alpha);
+            for (u32 shift = 0; shift < 32; shift += 8) {
+                u32 c = ((pixel >> shift & 255) * alpha + (old >> shift & 255) * rest + 127) / 255;
+                mixed |= (c > 255 ? 255 : c) << shift;
+            }
+            out[i] = mixed | opaque;
+        }
+    }
+    if (snapshot) free(snapshot);
+    return finish_blit(d);
+}

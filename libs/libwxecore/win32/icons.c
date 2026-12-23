@@ -339,11 +339,20 @@ int WIN(ImageList_GetImageCount, 4) ImageList_GetImageCount(uintptr_t h) {
 }
 // A bitmap strip contributes one image per complete cell. Build the
 // chain off-list so an allocation failure cannot leave a partial strip.
-int WIN(ImageList_AddMasked, 12) ImageList_AddMasked(uintptr_t h, uintptr_t bitmap, u32 mask) {
-    int w, v, width, height, pitch;
+// Transparent pixels come from a key colour, a mask bitmap or, when there
+// is neither, from the bitmap's own alpha channel if it carries one.
+static int add_strip(uintptr_t h, uintptr_t bitmap, int keyed, u32 mask, uintptr_t mask_bitmap) {
+    int w, v, width, height, pitch, mask_width = 0, mask_height = 0, mask_pitch = 0;
     if (!ImageList_GetIconSize(h, &w, &v)) return -1;
     const u32 *pixels = wxe_bitmap_pixels(bitmap, &width, &height, &pitch);
     if (!pixels || height < v || width < w || width % w || width / w > IMAGE_LIMIT) return -1;
+    const u32 *hidden = mask_bitmap ? wxe_bitmap_pixels(mask_bitmap, &mask_width, &mask_height, &mask_pitch) : NULL;
+    if (mask_bitmap && (!hidden || mask_width < width || mask_height < v)) return -1;
+    // DDBs hold 0 or 255 throughout. Only varied alpha means transparency.
+    int alpha = 0, first_alpha = pixels[0] >> 24;
+    for (int y = 0; !keyed && !hidden && !alpha && y < v; ++y)
+        for (int x = 0; x < width; ++x)
+            alpha |= (int)(pixels[y * pitch + x] >> 24) != first_alpha;
     u32 key = mask == 0xff000000u ? pixels[0] & 0xffffffu :
         ((mask & 255) << 16) | (mask & 0xff00) | ((mask >> 16) & 255);
     ListEntry *first = NULL, **tail = &first;
@@ -360,8 +369,9 @@ int WIN(ImageList_AddMasked, 12) ImageList_AddMasked(uintptr_t h, uintptr_t bitm
         *i = (Icon){w, v, 1, {0}};
         for (int y = 0; y < v; y++) {
             for (int x = 0; x < w; x++) {
-                u32 rgb = pixels[y * pitch + k * w + x] & 0xffffffu;
-                i->pixels[y * w + x] = rgb == key ? 0 : rgb | 0xff000000u;
+                u32 raw = pixels[y * pitch + k * w + x], rgb = raw & 0xffffffu;
+                int clear = hidden ? (hidden[y * mask_pitch + k * w + x] & 0xffffffu) != 0 : keyed && rgb == key;
+                i->pixels[y * w + x] = clear ? 0 : alpha ? raw : rgb | 0xff000000u;
             }
         }
         *entry = (ListEntry){i, NULL};
@@ -379,6 +389,12 @@ int WIN(ImageList_AddMasked, 12) ImageList_AddMasked(uintptr_t h, uintptr_t bitm
     unlock();
     if (start < 0) free_entries(first);
     return start;
+}
+int WIN(ImageList_AddMasked, 12) ImageList_AddMasked(uintptr_t h, uintptr_t bitmap, u32 mask) {
+    return add_strip(h, bitmap, 1, mask, 0);
+}
+int WIN(ImageList_Add, 12) ImageList_Add(uintptr_t h, uintptr_t bitmap, uintptr_t mask) {
+    return add_strip(h, bitmap, 0, 0, mask);
 }
 
 int WIN(ImageList_ReplaceIcon, 12) ImageList_ReplaceIcon(uintptr_t h, int index, uintptr_t icon) {

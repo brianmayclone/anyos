@@ -327,7 +327,13 @@ static unsigned transact(unsigned action, const Byte *data, unsigned size, Unit 
         }
         ++length;
     }
-    return worker_request(action, data, size, local, properties, length, 0, 0, file, location);
+    int logged = action == 1 || action == 2;
+    if (logged)
+        log_operation(action == 2, location, NULL);
+    unsigned status = worker_request(action, data, size, local, properties, length, 0, 0, file, location);
+    if (logged)
+        log_operation(action == 2, location, &status);
+    return status;
 }
 
 // A read-only AppSearch request has no file transaction and is not
@@ -456,7 +462,6 @@ unsigned API MsiSetInternalUI(unsigned level, uintptr_t *owner) {
     return previous;
 }
 
-#ifdef _M_X64
 int API MsiLocateComponentW(const Unit *component, Unit *out, unsigned *size) {
     if (!guid(component) || (out && !size))
         return STATE_INVALID;
@@ -466,8 +471,6 @@ int API MsiLocateComponentW(const Unit *component, Unit *out, unsigned *size) {
         return status == UNKNOWN_COMPONENT ? STATE_UNKNOWN : STATE_BAD_CONFIG;
     return MsiGetComponentPathW(product, component, out, size);
 }
-
-#endif
 
 static unsigned local_package(const Unit *product, Unit *path) {
     Byte code[38];
@@ -619,6 +622,7 @@ done:
     FindClose(search);
     return missing;
 }
+#endif
 
 int API MsiQueryFeatureStateW(const Unit *product, const Unit *feature) {
     if (!guid(product) || !feature || !*feature)
@@ -627,10 +631,13 @@ int API MsiQueryFeatureStateW(const Unit *product, const Unit *feature) {
     for (unsigned i = 0; i < 38; ++i)
         code[i] = (Byte)product[i];
     unsigned status;
+#ifdef _M_X64
     if (missing_local_package(product))
         status = UNKNOWN_PRODUCT;
     else
+#endif
         status = transact(4, code, sizeof(code), NULL, feature, 0, NULL);
+#ifdef _M_X64
     if (status == UNKNOWN_PRODUCT) {
         struct Index index;
         if (!load(&index)) {
@@ -639,6 +646,7 @@ int API MsiQueryFeatureStateW(const Unit *product, const Unit *feature) {
             return state;
         }
     }
+#endif
     return status == 0 ? STATE_LOCAL : status == 1 ? 1 /* INSTALLSTATE_ADVERTISED */ :
            status == 1611 ? STATE_ABSENT : STATE_UNKNOWN;
 }
@@ -655,8 +663,6 @@ int API MsiUseFeatureExW(const Unit *product, const Unit *feature, unsigned mode
 int API MsiUseFeatureW(const Unit *product, const Unit *feature) {
     return MsiQueryFeatureStateW(product, feature);
 }
-
-#endif
 
 unsigned API MsiGetProductInfoW(const Unit *product, const Unit *property, Unit *out,
                                 unsigned *size) {

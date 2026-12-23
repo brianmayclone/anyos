@@ -817,7 +817,7 @@ pub(super) fn duplicate(regs: &SyscallRegs, src: u64, obj: u64, dst: u64, out: u
         }
         _ => match lookup(obj) {
             Some(object) => object,
-            None => return 0,
+            None => return fail(6),
         },
     };
     if flags & 1 != 0 {

@@ -50,6 +50,7 @@ static u32 WxeWindowClassAtom(u32 h, int kind) { return wxe_call(0x14f, h, kind,
 static u16 WxeLookupClassW(const u16 *key, Handle instance) {
     return wxe_call(0x15d, U(key), instance, 0, 0);
 }
+#include "builtin_class.h"
 #include "class_fields.h"
 extern u32 __stdcall LoadBitmapW(u32, const u16 *);
 extern u32 wxe_image_message(u32, u32, u32, int, int);
@@ -131,28 +132,29 @@ static int rich_edit_class(u32 cls, int wide) {
     return 0;
 }
 
-// Do not retain pointers into the application or its temporary template.
-static const u16 *builtin_name(u32 cls, int wide) {
-    static const u16 *const names[] = {
-        L"Button", L"Edit", L"Static", L"ListBox", L"ScrollBar", L"ComboBox",
-        L"RichEdit20A", L"RichEdit20W", L"RICHEDIT50W"
-    };
-    if (cls <= 65535) return cls >= 0x80 && cls <= 0x85 ? names[cls - 0x80] : NULL;
-    for (unsigned i = 0; i < sizeof names / sizeof names[0]; ++i) {
-        for (unsigned j = 0; ; ++j) {
-            unsigned c = wide ? ((const u16 *)cls)[j] : ((const u8 *)cls)[j];
-            unsigned expected = names[i][j];
-            if (c >= 'A' && c <= 'Z') c += 32;
-            if (expected >= 'A' && expected <= 'Z') expected += 32;
-            if (c != expected) break;
-            if (!c) return names[i];
-        }
-    }
-    return NULL;
-}
-
+int __stdcall DestroyWindow(u32);
 static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x, u32 y, u32 cx, u32 cy,
                          u32 parent, u32 menu, u32 instance, u32 arg) {
+    // A class derived from a control creates that control under its own name.
+    const u16 *own_name = NULL;
+    u16 key[256];
+    int text = cls >= 65536 && copy_name(key, cls, wide);
+    u32 derived = builtin_index(cls, wide) < 0 ? WxeLookupClassW(text ? key : PTR(cls), instance) - 0xc000u : UINT32_MAX;
+    DialogProc hook = NULL;
+    u32 class_name = cls;
+    if (derived < 128) {
+        lock();
+        int base = wxe_base_class(classes[derived].wc.proc);
+        if (base < 0 && classes[derived].control && (style & 0x40000000)) {
+            base = classes[derived].control - 1;
+            hook = PTR(classes[derived].wc.proc);
+        }
+        unlock();
+        if (base >= 0) {
+            own_name = classes[derived].name;
+            cls = U(wide ? (const void *)builtin_classes[base].name : builtin_classes[base].ansi);
+        }
+    }
     u32 h =
         wxe_call12(wide ? 0x112 : 0x111, ex, cls, title, style, x, y, cx, cy, parent, menu, instance, arg);
     if (!h)
@@ -161,7 +163,7 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
     DialogProc proc = PTR(wxe_call(0x11c, h, U(native), 0, 0));
     u32 index = proc ? wxe_call(0x14f, h, 1, 0, 0) - 0xc000 : UINT32_MAX;
     WindowInfo binding = {U(proc), instance, parent, style & 0x40000000 ? menu : 0, style, ex, 0, 0, 0, 0, NULL};
-    if (!proc) binding.builtin_name = builtin_name(cls, wide);
+    if (!proc) binding.builtin_name = own_name ? own_name : builtin_name(cls, wide);
     binding.button = !proc && is_button(cls, wide);
     binding.rich_edit = !proc && rich_edit_class(cls, wide);
     u32 icon = 0;
@@ -171,6 +173,12 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
         proc = PTR(binding.proc);
         binding.extra_size = classes[index].wc.window_extra;
         icon = classes[index].wc.icon ? classes[index].wc.icon : classes[index].wc.small_icon;
+        unlock();
+    }
+    if (hook) {
+        lock();
+        binding.proc = U(hook);
+        binding.extra_size = classes[derived].wc.window_extra;
         unlock();
     }
     if (!bind_window(h, binding)) {
@@ -183,10 +191,18 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
         if (!(style & 0x10000000))
             wxe_call(0x117, h, 0, 0, 0);
         // SS_TYPEMASK has five bits, BS_TYPEMASK has four.
-        int owner_static = (style & 31) == 13 && binding.builtin_name == builtin_name(0x82, 1);
+        int owner_static = (style & 31) == 13 && builtin_index(cls, wide) == 2;
         if (owner_static || ((style & 15) == 11 && binding.button)) {
             wxe_owner_draw(h, owner_static ? 5 : 4); // ODT_STATIC / ODT_BUTTON
             wxe_call(0x13a, parent, 0, 0, 0);
+        }
+        if (hook) {
+            u32 info[12] = {arg, instance, menu, parent, cy, cx, y, x, style, title, class_name, ex};
+            if (!hook(h, 0x81, 0, U(info)) || hook(h, 1, 0, U(info)) == -1) {
+                DestroyWindow(h);
+                return 0;
+            }
+            return window_proc(h) ? h : 0;
         }
         return h; // native child control
     }
@@ -196,6 +212,17 @@ static u32 create_window(int wide, u32 ex, u32 cls, u32 title, u32 style, u32 x,
                     (u32)native[4], (u32)(native[4] >> 32), (u32)native[5], (u32)(native[5] >> 32),
                     (u32)native[6], (u32)native[7],         (u32)native[8], (u32)native[9]};
     int accepted = proc(h, 0x81, 0, U(info));
+    if (derived < 128 && (style & 0x40000000)) {
+        lock();
+        int control = classes[derived].control;
+        unlock();
+        if (control) {
+            // The first window of the class told us what it is. Replace it.
+            wxe_call(0x119, h, 0, 0, 0);
+            unbind_window(h);
+            return create_window(wide, ex, cls, title, style, x, y, cx, cy, parent, menu, instance, arg);
+        }
+    }
     // WM_NCCREATE may install the instance procedure or destroy the window.
     proc = window_proc(h);
     if (!proc)
@@ -220,7 +247,6 @@ u32 WIN(CreateWindowExA, 48) CreateWindowExA(u32 ex, u32 cls, u32 title, u32 sty
                                              u32 cy, u32 parent, u32 menu, u32 instance, u32 arg) {
     return create_window(0, ex, cls, title, style, x, y, cx, cy, parent, menu, instance, arg);
 }
-int __stdcall DestroyWindow(u32);
 int WIN(DefWindowProcW, 16) DefWindowProcW(u32 h, u32 msg, u32 w, u32 l) {
     if (msg == 0x0c) return SetWindowTextW(h, PTR(l));
     if (msg == 0x0d) return (int)w > 0 ? (int)wxe_call(0x122, h, l, w, 0) : 0;

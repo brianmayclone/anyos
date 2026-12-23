@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Run once in a fresh WXE profile as native root. Inspect the results with
-// anyOS stat: acl601, its child and file must be 0xF11, private601 0xF00.
+// anyOS stat: acl601, its child and file must be 0xF11, private601,
+// sddl601, sddl601/copy and later601 0xF00, open601 and sddl601/open 0xF11.
 #include <stdint.h>
 typedef uint32_t U;
 #define API __declspec(dllimport) __stdcall
@@ -14,6 +15,11 @@ API int CloseHandle(U);
 API int InitializeSecurityDescriptor(void *, U);
 API int SetSecurityDescriptorDacl(void *, int, void *, int);
 API int SetSecurityDescriptorOwner(void *, void *, int);
+API int ConvertStringSecurityDescriptorToSecurityDescriptorW(const uint16_t *, U, void **, U *);
+API U SetNamedSecurityInfoW(const uint16_t *, U, U, const void *, const void *, void *, const void *);
+API U GetSystemWow64DirectoryW(uint16_t *, U);
+API int DecryptFileW(const uint16_t *, U);
+API int CopyFileExW(const uint16_t *, const uint16_t *, void *, void *, int *, U);
 
 API int CreateDirectoryA(const char *, const U *);
 API int SetCurrentDirectoryA(const char *);
@@ -64,6 +70,37 @@ void mainCRTStartup(void) {
     acl[1] = 2; // Drop the Everyone grant and use LocalSystem as owner.
     if (!SetSecurityDescriptorOwner(sd, acl + 10, 0) || !CreateDirectoryW(L"private601", attrs))
         ExitProcess(6);
+
+    // Setup programs spell the private list with separate inherited entries.
+    void *text;
+    U list[] = {12, 0, 0};
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:PAI(A;;FA;;;BA)(A;OICIIO;GA;;;BA)(A;;FA;;;SY)(A;OICIIO;GA;;;SY)", 1, &text, 0)) ExitProcess(11);
+    list[1] = (U)text;
+    if (!CreateDirectoryW(L"sddl601", list)) ExitProcess(12);
+    // Without the inherited part children would be open: not representable.
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;FA;;;BA)(A;;FA;;;SY)", 1, &text, 0))
+        ExitProcess(13);
+    list[1] = (U)text;
+    if (CreateDirectoryW(L"bad601", list) || GetLastError() != 50) ExitProcess(14);
+    if (!CopyFileExW(L"acl601\\child\\file", L"sddl601\\copy", 0, 0, 0, 1) ||
+        CopyFileExW(L"acl601\\child\\file", L"sddl601\\copy", 0, 0, 0, 1) || GetLastError() != 80 ||
+        !CopyFileExW(L"acl601\\child\\file", L"sddl601\\open", 0, 0, 0, 0)) ExitProcess(15);
+    // Change existing objects: the list above has two grants, acl[1] adds Everyone.
+    if (!CreateDirectoryW(L"later601", 0) || !CreateDirectoryW(L"open601", 0) ||
+        SetNamedSecurityInfoW(L"later601", 1, 0x80000005, acl + 4, 0, acl, 0)) ExitProcess(16);
+    acl[1] = 3;
+    if (SetNamedSecurityInfoW(L"open601", 1, 4, 0, 0, acl, 0) ||
+        SetNamedSecurityInfoW(L"sddl601\\open", 1, 0x80000004, 0, 0, acl, 0)) ExitProcess(17);
+    U empty[] = {0x00080002, 0};
+    if (SetNamedSecurityInfoW(L"acl601\\child\\file", 1, 0x20000004, 0, 0, empty, 0) ||
+        SetNamedSecurityInfoW(L"open601", 1, 4, 0, 0, empty, 0) != 50 ||
+        SetNamedSecurityInfoW(L"open601", 1, 5, acl + 15, 0, acl, 0) != 50 ||
+        SetNamedSecurityInfoW(L"none601", 1, 4, 0, 0, acl, 0) != 2 ||
+        SetNamedSecurityInfoW(L"MACHINE\\SOFTWARE", 4, 4, 0, 0, acl, 0) != 50) ExitProcess(18);
+    uint16_t dir[64];
+    if (GetSystemWow64DirectoryW(0, 0) != 20 || GetSystemWow64DirectoryW(dir, 64) != 19 || dir[11] != 'S' ||
+        !DecryptFileW(L"sddl601\\copy", 0) || DecryptFileW(L"none601", 0)) ExitProcess(19);
     InitCommonControls();
     ExitProcess(0);
 }

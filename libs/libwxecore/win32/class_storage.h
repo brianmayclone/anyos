@@ -13,6 +13,7 @@ typedef struct {
     Extended wc;
     unsigned char *extra;
     int unicode;
+    int control; // number + 1 of the control whose procedure this class calls
     u16 name[256], menu[256];
 } Class;
 static Class classes[COUNT];

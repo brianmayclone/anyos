@@ -191,6 +191,18 @@ static int query_class(Handle instance, const void *key, void *out, int wide, in
         }
         key = name;
     }
+#ifdef _M_IX86
+    int base = builtin_index((Handle)key, 1);
+    if (base >= 0) {
+        // The arrow cursor, no icon, no background: controls paint themselves.
+        Extended info = {.size = sizeof info, .style = builtin_classes[base].style,
+                         .proc = U(wide ? builtin_classes[base].proc : builtin_classes[base].proc_a),
+                         .instance = instance, .cursor = LoadCursorW(0, (const u16 *)32512),
+                         .name = wide ? (Handle)builtin_classes[base].name : (Handle)builtin_classes[base].ansi};
+        __builtin_memcpy(out, extended ? &info.size : &info.style, extended ? sizeof info : 40);
+        return 1;
+    }
+#endif
     lock();
     u32 index = WxeLookupClassW(key, instance) - FIRST_ATOM;
     if (index >= COUNT || !classes[index].wc.proc ||

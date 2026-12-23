@@ -570,7 +570,6 @@ int WIN(CopyFileW, 12) CopyFileW(const u16 *from, const u16 *to, int exclusive) 
     return copy_with_options(from, to, exclusive, (CopyOptions){0});
 }
 
-#ifndef _M_IX86
 int WIN(CopyFileExW, 24) CopyFileExW(const u16 *from, const u16 *to, CopyProgress callback,
                                     void *context, const volatile int *cancel, u32 flags) {
     if (flags & ~1u) {
@@ -579,8 +578,6 @@ int WIN(CopyFileExW, 24) CopyFileExW(const u16 *from, const u16 *to, CopyProgres
     }
     return copy_with_options(from, to, flags & 1, (CopyOptions){callback, context, cancel});
 }
-
-#endif
 
 DISPATCH_IMPORT u32 __stdcall GetFileAttributesA(const char *);
 // WXE's virtual drive does not maintain a second namespace of 8.3 aliases.

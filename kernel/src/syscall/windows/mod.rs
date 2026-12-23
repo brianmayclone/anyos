@@ -992,7 +992,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
             write_user_u32(last_error_address(), error);
             0
         }),
-        0x02d8 => return files::restricted_directory(a1, a2).unwrap_or_else(|error| {
+        0x02d8 => return files::restricted_directory(a1, a2, a3 != 0).unwrap_or_else(|error| {
             write_user_u32(last_error_address(), error);
             0
         }),

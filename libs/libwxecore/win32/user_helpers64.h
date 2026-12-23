@@ -134,7 +134,6 @@ u16 WIN(SetWindowWord, 12) SetWindowWord(uintptr_t h, int index, u16 value) {
     SetWindowLongW(h, index, (old & 0xffff0000u) | value);
     return (u16)old;
 }
-int WIN(CloseWindow, 4) CloseWindow(uintptr_t h) { return IsWindow(h) ? (ShowWindow(h, 6), 1) : fail(1400); }
 int WIN(OpenIcon, 4) OpenIcon(uintptr_t h) { return IsWindow(h) ? (ShowWindow(h, 9), 1) : fail(1400); }
 // The compositor animates windows itself, so only the final state applies.
 int WIN(AnimateWindow, 12) AnimateWindow(uintptr_t h, u32 time, u32 flags) {

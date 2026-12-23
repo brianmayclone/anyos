@@ -5,9 +5,11 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS GetLastError@0 ExitProcess@4 CreateDirectoryW@8 \
     CreateDirectoryA@8 SetCurrentDirectoryA@4 RemoveDirectoryA@4 DeleteFileA@4 GetDiskFreeSpaceExA@16 \
-    GetFileAttributesW@4 CreateFileW@28 CloseHandle@4 >"$work/kernel32.def"
+    GetFileAttributesW@4 CreateFileW@28 CloseHandle@4 \
+    GetSystemWow64DirectoryW@8 CopyFileExW@24 >"$work/kernel32.def"
 printf '%s\n' 'LIBRARY advapi32.dll' EXPORTS InitializeSecurityDescriptor@8 \
-    SetSecurityDescriptorDacl@16 SetSecurityDescriptorOwner@12 >"$work/advapi32.def"
+    SetSecurityDescriptorDacl@16 SetSecurityDescriptorOwner@12 \
+    ConvertStringSecurityDescriptorToSecurityDescriptorW@16 SetNamedSecurityInfoW@28 DecryptFileW@8 >"$work/advapi32.def"
 printf '%s\n' 'LIBRARY comctl32.dll' EXPORTS 'InitCommonControls@0 @17 NONAME' >"$work/comctl32.def"
 for dll in kernel32 advapi32 comctl32; do
     llvm-dlltool -m i386 -k -d "$work/$dll.def" -l "$work/$dll.lib"

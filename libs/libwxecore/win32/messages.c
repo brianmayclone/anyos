@@ -536,6 +536,7 @@ u32 wxe_window_proc(u32 h) {
 }
 extern int __stdcall wxe_control_w(u32, u32, u32, u32);
 extern int __stdcall wxe_control_a(u32, u32, u32, u32);
+extern int wxe_base_class(u32);
 static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
     enter();
     Owner *owner = find_window(h);
@@ -604,7 +605,7 @@ static u32 window_long(u32 h, int index, int write, u32 value, int wide) {
     if (index == GWL_WNDPROC) {
         if (!old)
             old = wide ? U(wxe_control_w) : U(wxe_control_a);
-        if (value == U(wxe_control_w) || value == U(wxe_control_a))
+        if (value == U(wxe_control_w) || value == U(wxe_control_a) || wxe_base_class(value) >= 0)
             value = 0;
     }
     if (write)
@@ -2403,6 +2404,31 @@ u32 WIN(MsgWaitForMultipleObjects, 20)
     MsgWaitForMultipleObjects(u32 n, const uintptr_t *handles, int all, u32 ms, u32 mask) {
     return MsgWaitForMultipleObjectsEx(n, handles, ms, mask, !!all);
 }
+int WIN(WaitMessage, 0) WaitMessage(void) {
+    return MsgWaitForMultipleObjectsEx(0, NULL, UINT32_MAX, 0x4ff, 0) != UINT32_MAX; // QS_ALLINPUT
+}
+int __stdcall ShowWindow(uintptr_t, int);
+int WIN(CloseWindow, 4) CloseWindow(uintptr_t h) { return IsWindow(h) ? (ShowWindow(h, 6), 1) : fail(1400); }
+#ifdef _M_IX86
+#include "open_file32.h"
+int WIN(GetUpdateRect, 12) GetUpdateRect(u32 h, int *rect, int erase) {
+    (void)erase; // The background is cleared with the next paint anyway.
+    enum { PARTS = 128 }; // Below one stack page. More parts mean the whole client area.
+    int parts[PARTS][4], box[4] = {0};
+    int count = (int)wxe_call(0x16e, h, U(parts), PARTS, 0) - 1;
+    if (count < 0) return 0;
+    if (count > PARTS) {
+        if (!GetClientRect(h, box)) return 0;
+    } else if (count) {
+        __builtin_memcpy(box, parts[0], sizeof box);
+        for (int i = 1; i < count; ++i)
+            for (int k = 0; k < 4; ++k)
+                if (k < 2 ? parts[i][k] < box[k] : parts[i][k] > box[k]) box[k] = parts[i][k];
+    }
+    if (rect) __builtin_memcpy(rect, box, sizeof box);
+    return count > 0;
+}
+#endif
 
 #ifdef _M_X64
 u32 wxe_menu_count(void);
