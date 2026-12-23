@@ -43,18 +43,17 @@ pub(super) fn read(entry: &[u8]) -> FileTimes {
 }
 
 pub(super) fn apply(entry: &mut [u8], change: TimeUpdate) -> bool {
-    if change.atime.is_some_and(|s| s < MIN_SECONDS)
-        || change
-            .mtime
-            .is_some_and(|(s, ns)| s < MIN_SECONDS || ns >= 1_000_000_000)
-    {
+    if change.mtime.is_some_and(|(_, ns)| ns >= 1_000_000_000) {
         return false;
     }
-    if let Some(seconds) = change.atime {
+    // Archives contain files from 1970. Like on Linux, they get the earliest
+    // time that the volume can hold.
+    if let Some(seconds) = change.atime.map(|s| s.max(MIN_SECONDS)) {
         encode(&mut entry[16..20], seconds);
         entry[24] = 0x80;
     }
-    if let Some((seconds, nanos)) = change.mtime {
+    let earliest = |(s, ns)| if s < MIN_SECONDS { (MIN_SECONDS, 0) } else { (s, ns) };
+    if let Some((seconds, nanos)) = change.mtime.map(earliest) {
         encode(&mut entry[12..16], seconds);
         entry[21] = ((seconds & 1) * 100 + nanos / 10_000_000) as u8;
         entry[23] = 0x80;

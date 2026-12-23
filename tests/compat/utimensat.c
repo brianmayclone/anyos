@@ -129,8 +129,6 @@ static int probe(void) {
     CHECK(extended(FILE_PATH, 2208988801u));
     advanced[2] = 4294967296LL;
     CHECK(RUN(TIME64,CWD,FILE_PATH,advanced,0) == -75);
-    advanced[2] = 0;
-    CHECK(RUN(TIME64,CWD,FILE_PATH,advanced,0) == -22);
     CHECK(extended(FILE_PATH, 2208988801u));
 #ifndef __i386__
     CHECK(RUN(READ,notify,metadata,sizeof(metadata),0) == -11);
@@ -146,6 +144,11 @@ static int probe(void) {
     CHECK(RUN(UTIMENS,CWD,FILE_PATH,now,0) == 0);
     CHECK(RUN(STAT,FILE_PATH,metadata,0,0) == 0 && metadata[ACCESS_OFF/4] > ATIME
           && metadata[MODIFY_OFF/4] == MTIME);
+    CHECK(RUN(UTIMENS,CWD,FILE_PATH,times,0) == 0);
+    /* Archives have files from 1970. exFAT begins in 1980. */
+    long early[] = {0, 0, 1, 500000000};
+    CHECK(RUN(UTIMENS,CWD,FILE_PATH,early,0) == 0);
+    CHECK(RUN(STAT,FILE_PATH,metadata,0,0) == 0 && matches(315532800, 315532800, 0));
     CHECK(RUN(UTIMENS,CWD,FILE_PATH,times,0) == 0);
     long old = RUN(OPEN,REUSED,2|64|512,0644,0);
     CHECK(old >= 0);
