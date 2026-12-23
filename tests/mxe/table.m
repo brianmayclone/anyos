@@ -102,6 +102,20 @@ static void cards(void) {
   d.count = 3; [t reloadData]; [w.contentView layoutSubtreeIfNeeded]; CHECK(t.numberOfRows == 3 && s.documentVisibleRect.origin.y == 0 && [t viewAtColumn:0 row:2 makeIfNecessary:NO] != nil && t.subviews.count == 3); [w close];
 }
 
+// A controller for an array, and a table that only knows it.
+static void bound(void) {
+  NSMutableArray *a = [NSMutableArray array]; for (NSArray *x in @[@[@"Mia", @7], @[@"Abel", @9], @[@"Zoe", @3]]) [a addObject:[@{@"name": x[0], @"age": x[1]} mutableCopy]];
+  NSArrayController *c = [NSArrayController new]; c.content = a; CHECK([[c.arrangedObjects valueForKey:@"name"] isEqual:(@[@"Mia", @"Abel", @"Zoe"])] && c.selectionIndex == 0 && [[c.selection valueForKey:@"name"] isEqual:@"Mia"]);
+  NSTableView *t = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)]; NSTableColumn *n = [[NSTableColumn alloc] initWithIdentifier:@"n"], *y = [[NSTableColumn alloc] initWithIdentifier:@"y"]; [t addTableColumn:n]; [t addTableColumn:y];
+  [n bind:NSValueBinding toObject:c withKeyPath:@"arrangedObjects.name" options:nil]; [y bind:NSValueBinding toObject:c withKeyPath:@"arrangedObjects.age" options:nil]; [t bind:@"selectionIndexes" toObject:c withKeyPath:@"selectionIndexes" options:nil];
+  CHECK(t.numberOfRows == 3 && t.selectedRow == 0); c.sortDescriptors = @[[NSSortDescriptor sortDescriptorWithKey:@"age" ascending:YES]]; CHECK([[c.arrangedObjects valueForKey:@"name"] isEqual:(@[@"Zoe", @"Mia", @"Abel"])] && c.selectionIndex == 1 && t.selectedRow == 1);
+  [t selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO]; CHECK(c.selectionIndex == 2 && [[c.selectedObjects.firstObject valueForKey:@"name"] isEqual:@"Abel"] && !c.canSelectNext); [c selectPrevious:nil]; CHECK(t.selectedRow == 1);
+  [c addObject:[@{@"name": @"Kim", @"age": @8} mutableCopy]]; CHECK(t.numberOfRows == 4 && t.selectedRow == 2 && [[c.selection valueForKey:@"age"] intValue] == 8);
+  c.filterPredicate = [NSPredicate predicateWithFormat:@"age > 7"]; CHECK(t.numberOfRows == 2 && [[c.selection valueForKey:@"name"] isEqual:@"Kim"]); c.filterPredicate = nil; [c remove:nil]; CHECK(t.numberOfRows == 3 && [c.content count] == 3);
+  c.content = nil; CHECK(t.numberOfRows == 0 && c.selectionIndex == NSNotFound); [c add:nil]; CHECK([c.arrangedObjects count] == 1 && [c.arrangedObjects[0] isKindOfClass:[NSMutableDictionary class]]);
+  [n unbind:NSValueBinding]; [y unbind:NSValueBinding]; [t unbind:@"selectionIndexes"];
+}
+
 @interface Demo : NSObject <NSApplicationDelegate>
 @property (strong) NSWindow *window; @property (strong) People *people; @property (strong) Files *files; @property (strong) Cards *cards;
 @end
@@ -116,5 +130,5 @@ static void cards(void) {
 
 int main(int argc, char **argv) { @autoreleasepool {
   static Demo *d; [NSApplication sharedApplication]; if (argc > 1) { d = [Demo new]; NSApp.delegate = d; [NSApp run]; return 0; }
-  tables(); trees(); cards(); printf("%d checks, %d failures\n", checks, failures); return failures != 0;
+  tables(); trees(); cards(); bound(); printf("%d checks, %d failures\n", checks, failures); return failures != 0;
 } }

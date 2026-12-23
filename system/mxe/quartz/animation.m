@@ -60,5 +60,7 @@ CFTimeInterval CACurrentMediaTime(void) { mach_timebase_info_data_t t; mach_time
 @interface CATransaction : NSObject
 @end
 @implementation CATransaction
+static NSRecursiveLock *all(void) { static NSRecursiveLock *l; static dispatch_once_t o; dispatch_once(&o, ^{ l = [[NSRecursiveLock alloc] init]; }); return l; }
++ (void)lock { [all() lock]; } + (void)unlock { [all() unlock]; }
 + (void)begin { } + (void)commit { } + (void)flush { } + (void)setDisableActions:(BOOL)y { } + (void)setAnimationDuration:(CFTimeInterval)t { } + (void)setCompletionBlock:(void (^)(void))b { if (b) dispatch_async(dispatch_get_main_queue(), b); }
 @end

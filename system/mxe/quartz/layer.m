@@ -1,6 +1,7 @@
 // Layers: pictures, colours and shapes in a tree. AppKit draws them into the
 // canvas of the view that has them.
 #import "layer.h"
+#include <os/lock.h>
 #include <IOSurface/IOSurface.h>
 #include <math.h>
 #include <objc/runtime.h>
@@ -41,7 +42,7 @@ bool CATransform3DIsAffine(CATransform3D t) { return t.m13 == 0 && t.m14 == 0 &&
 - (void)dealloc { for (CALayer *l in _layers) l->_super = nil; [_layers release]; [_mask release]; objc_storeWeak(&_delegate, nil); [_contents release]; CGColorRelease(_back); CGColorRelease(_edge); CGColorRelease(_dark); [_extra release]; [_moves release]; [_gravity release]; [minificationFilter release]; [magnificationFilter release]; [name release]; [filters release]; [backgroundFilters release]; [compositingFilter release]; [layoutManager release]; [actions release]; [style release]; [super dealloc]; }
 - (id)valueForUndefinedKey:(NSString *)k { return [_extra objectForKey:k]; } - (void)setValue:(id)v forUndefinedKey:(NSString *)k { if (!_extra) _extra = [[NSMutableDictionary alloc] init]; if (v) [_extra setObject:v forKey:k]; else [_extra removeObjectForKey:k]; }
 - (void)_setHost:(id)h { _host = h; }
-- (void)_changed { CALayer *l = self; while (l->_super) l = l->_super; [l->_host _layerChanged]; }
+- (void)_changed { if (![NSThread isMainThread]) { [self performSelectorOnMainThread:@selector(_changed) withObject:nil waitUntilDone:NO]; return; } CALayer *l = self; while (l->_super) l = l->_super; [l->_host _layerChanged]; }
 #define FIELD(type, get, set, ivar, same) - (type)get { return ivar; } - (void)set:(type)v { if (same) return; ivar = v; [self _changed]; }
 FIELD(CGPoint, position, setPosition, _position, CGPointEqualToPoint(v, _position)) FIELD(CGPoint, anchorPoint, setAnchorPoint, _anchor, CGPointEqualToPoint(v, _anchor)) FIELD(CATransform3D, transform, setTransform, _transform, CATransform3DEqualToTransform(v, _transform)) FIELD(CATransform3D, sublayerTransform, setSublayerTransform, _below, CATransform3DEqualToTransform(v, _below)) FIELD(CGFloat, zPosition, setZPosition, _z, v == _z)
 FIELD(CGFloat, contentsScale, setContentsScale, _scale, v == _scale) FIELD(CGFloat, cornerRadius, setCornerRadius, _radius, v == _radius) FIELD(CGFloat, borderWidth, setBorderWidth, _line, v == _line) FIELD(CGFloat, shadowRadius, setShadowRadius, _blur, v == _blur) FIELD(float, opacity, setOpacity, _opacity, v == _opacity) FIELD(float, shadowOpacity, setShadowOpacity, _shade, v == _shade)
@@ -57,7 +58,10 @@ COLOR(backgroundColor, setBackgroundColor, _back) COLOR(borderColor, setBorderCo
 static void stretch(CGFloat *at, CGFloat *size, CGFloat old, CGFloat now, unsigned m) { int n = !!(m & 1) + !!(m & 2) + !!(m & 4); if (!n) return; CGFloat d = (now - old) / n; if (m & 1) *at += d; if (m & 2) *size += d; }
 - (void)resizeWithOldSuperlayerSize:(CGSize)s { unsigned m = self.autoresizingMask; if (!m || !_super) return; CGRect r = [self frame]; stretch(&r.origin.x, &r.size.width, s.width, _super->_bounds.size.width, m & 7); stretch(&r.origin.y, &r.size.height, s.height, _super->_bounds.size.height, m >> 3); [self setFrame:r]; }
 - (CGAffineTransform)affineTransform { return CATransform3DGetAffineTransform(_transform); } - (void)setAffineTransform:(CGAffineTransform)t { [self setTransform:CATransform3DMakeAffineTransform(t)]; }
-- (id)contents { return _contents; } - (void)setContents:(id)c { if (c != _contents) { [c retain]; [_contents release]; _contents = c; } _drawn = NO; [self _changed]; } // the same memory may show something new
+// Any thread may give a layer new contents while the main thread draws the old ones.
+static os_unfair_lock content_lock = OS_UNFAIR_LOCK_INIT;
+- (id)contents { os_unfair_lock_lock(&content_lock); id c = [_contents retain]; os_unfair_lock_unlock(&content_lock); return [c autorelease]; } - (void)_take:(id)c { os_unfair_lock_lock(&content_lock); id old = _contents; _contents = c; os_unfair_lock_unlock(&content_lock); [old release]; }
+- (void)setContents:(id)c { [self _take:[c retain]]; _drawn = NO; [self _changed]; } // the same memory may show something new
 - (id)delegate { return objc_loadWeak(&_delegate); } - (void)setDelegate:(id)d { objc_storeWeak(&_delegate, d); }
 - (BOOL)contentsAreFlipped { BOOL f = NO; for (CALayer *l = self; l; l = l->_super) f ^= l->_flipped; return f; } - (BOOL)wantsExtendedDynamicRangeContent { return NO; } - (void)setWantsExtendedDynamicRangeContent:(BOOL)y { }
 
@@ -88,11 +92,14 @@ static CGAffineTransform between(CALayer *a, CALayer *b) { return a == b ? CGAff
 - (void)setNeedsLayout { _unplaced = YES; [self _changed]; } - (BOOL)needsLayout { return _unplaced; } - (void)layoutIfNeeded { if (_unplaced) { _unplaced = NO; [self layoutSublayers]; } for (CALayer *l in [self sublayers]) [l layoutIfNeeded]; }
 - (void)layoutSublayers { id d = [self delegate]; if ([d respondsToSelector:@selector(layoutSublayersOfLayer:)]) [d layoutSublayersOfLayer:self]; }
 - (void)drawInContext:(CGContextRef)c { id d = [self delegate]; if ([d respondsToSelector:@selector(drawLayer:inContext:)]) [d drawLayer:self inContext:c]; }
+// What layers around this one leave of it.
+- (CGRect)visibleRect { CGRect r = _bounds; for (CALayer *l = [self superlayer]; l; l = [l superlayer]) if ([l masksToBounds] || ![l superlayer]) r = CGRectIntersection(r, [self convertRect:[l bounds] fromLayer:l]); return CGRectIsNull(r) ? CGRectZero : r; }
+- (void)_displayed { _dirty = NO; }
 - (void)display {
   _dirty = NO; id d = [self delegate]; if ([d respondsToSelector:@selector(displayLayer:)]) { [d displayLayer:self]; return; }
   if (![d respondsToSelector:@selector(drawLayer:inContext:)] && [self methodForSelector:@selector(drawInContext:)] == [CALayer instanceMethodForSelector:@selector(drawInContext:)]) return; if ([d respondsToSelector:@selector(layerWillDraw:)]) [d layerWillDraw:self];
   size_t w = (size_t)ceil(fmin(16384, _bounds.size.width * _scale)), h = (size_t)ceil(fmin(16384, _bounds.size.height * _scale)); if (!w || !h) return; CGColorSpaceRef s = CGColorSpaceCreateDeviceRGB(); CGContextRef c = CGBitmapContextCreate(NULL, w, h, 8, w * 4, s, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little); CGColorSpaceRelease(s); if (!c) return;
-  if ([self contentsAreFlipped]) { CGContextTranslateCTM(c, 0, h); CGContextScaleCTM(c, 1, -1); } CGContextScaleCTM(c, _scale, _scale); CGContextTranslateCTM(c, -_bounds.origin.x, -_bounds.origin.y); [self drawInContext:c]; CGImageRef i = CGBitmapContextCreateImage(c); CGContextRelease(c); [_contents release]; _contents = (id)i; _drawn = YES;
+  if ([self contentsAreFlipped]) { CGContextTranslateCTM(c, 0, h); CGContextScaleCTM(c, 1, -1); } CGContextScaleCTM(c, _scale, _scale); CGContextTranslateCTM(c, -_bounds.origin.x, -_bounds.origin.y); [self drawInContext:c]; CGImageRef i = CGBitmapContextCreateImage(c); CGContextRelease(c); [self _take:(id)i]; _drawn = YES;
 }
 - (void)_prepare { [self layoutIfNeeded]; [self _display]; } - (void)_display { [self displayIfNeeded]; for (CALayer *l in [self sublayers]) if (!l->_hidden) [l _display]; }
 
@@ -115,7 +122,7 @@ static CGImageRef picture(id c, CGFloat scale) CF_RETURNS_RETAINED {
 - (void)_drawBack:(CGContextRef)c { if (!_back) return; CGPathRef p = [self _outline]; CGContextSetFillColorWithColor(c, _back); CGContextAddPath(c, p); CGContextFillPath(c); CGPathRelease(p); }
 - (void)_drawFront:(CGContextRef)c down:(BOOL)down {
   CGContextSaveGState(c); if (_clips) { CGPathRef p = [self _outline]; CGContextAddPath(c, p); CGContextClip(c); CGPathRelease(p); }
-  CGImageRef i = picture(_contents, _scale); if (i) {
+  CGImageRef i = picture([self contents], _scale); if (i) {
     if (!CGRectEqualToRect(_part, CGRectMake(0, 0, 1, 1))) { CGFloat w = CGImageGetWidth(i), h = CGImageGetHeight(i); CGImageRef cut = CGImageCreateWithImageInRect(i, CGRectMake(_part.origin.x * w, _part.origin.y * h, _part.size.width * w, _part.size.height * h)); CGImageRelease(i); i = cut; }
     if (i) { CGRect r = [self _place:CGSizeMake(CGImageGetWidth(i) / _scale, CGImageGetHeight(i) / _scale) down:down]; CGContextSaveGState(c); if (down) { CGContextTranslateCTM(c, 0, 2 * r.origin.y + r.size.height); CGContextScaleCTM(c, 1, -1); } CGContextDrawImage(c, r, i); CGContextRestoreGState(c); CGImageRelease(i); }
   }
@@ -136,7 +143,7 @@ static CGImageRef picture(id c, CGFloat scale) CF_RETURNS_RETAINED {
     if (l->_line > 0 || l->_radius > 0 || l->_opacity < 1 || l->_mask || [l _shows] || !CATransform3DIsIdentity(l->_transform) || !CATransform3DIsIdentity(l->_below)) return NO; if (l->_contents) { one = l; for (CALayer *s in l->_layers) if (!s->_hidden && ![s _empty]) return NO; break; }
     CALayer *next = nil; for (CALayer *s in l->_layers) if (!s->_hidden && ![s _empty]) { if (next) return NO; next = s; } if (!next || next->_flipped) return NO; CGRect f = [next frame]; if (!CGSizeEqualToSize(f.size, l->_bounds.size)) return NO; at.x = f.origin.x - l->_bounds.origin.x; at.y = f.origin.y - l->_bounds.origin.y; if (at.x != 0 || at.y != 0) return NO; l = next;
   }
-  if (!surface(one->_contents) || !CGRectEqualToRect(one->_part, CGRectMake(0, 0, 1, 1))) return NO; IOSurfaceRef s = (IOSurfaceRef)one->_contents; uint32_t f = IOSurfaceGetPixelFormat(s); if (f == 'RGBA' || IOSurfaceGetBytesPerElement(s) != 4 || IOSurfaceGetWidth(s) != w || IOSurfaceGetHeight(s) != h) return NO;
+  id shown = [one contents]; if (!surface(shown) || !CGRectEqualToRect(one->_part, CGRectMake(0, 0, 1, 1))) return NO; IOSurfaceRef s = (IOSurfaceRef)shown; uint32_t f = IOSurfaceGetPixelFormat(s); if (f == 'RGBA' || IOSurfaceGetBytesPerElement(s) != 4 || IOSurfaceGetWidth(s) != w || IOSurfaceGetHeight(s) != h) return NO;
   if (![one->_gravity isEqual:kCAGravityResize] && !(one->_scale * one->_bounds.size.width == w && one->_scale * one->_bounds.size.height == h)) return NO; const uint8_t *from = IOSurfaceGetBaseAddress(s); size_t row = IOSurfaceGetBytesPerRow(s); for (size_t y = 0; y < h; y++) memcpy(pixels + y * w, from + y * row, w * 4);
   if (!has_alpha(f)) for (size_t i = 0; i < w * h; i++) pixels[i] |= 0xff000000; else if (_back) return NO; return YES;
 }

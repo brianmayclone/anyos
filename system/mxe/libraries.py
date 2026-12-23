@@ -85,7 +85,7 @@ UMBRELLAS = {
     "ApplicationServices": ["CoreGraphics", "CoreText", "ImageIO", "HIServices", "ColorSync"],
     "Quartz": ["QuickLookUI", "QuartzCore", "AppKit"],
 }
-QUARTZ = {"IOSurface": ["surface"], "QuartzCore": ["animation", "layer"]}
+QUARTZ = {"IOSurface": ["surface"], "QuartzCore": ["animation", "layer", "gl"]}
 TOOLS = {"clang": "MXE_CLANG", "ld64.lld": "MXE_LINKER", "llvm-nm": "MXE_NM"}
 
 
@@ -261,6 +261,8 @@ class Builder:
         if ARCH == "arm64":
             jump = self.objects("jump", [HERE / "system/jump-arm64.S"], [])
             self.link("/usr/lib/system/libmxe_jump.dylib", jump, self.libsystem(jump))
+        more = self.objects("more", [HERE / "system/more.c"], [*self.system, "-fno-builtin"])
+        self.link("/usr/lib/system/libsystem_more.dylib", more, self.libsystem(more))
         system = self.libsystem(unwind + abi + cxx + icu + blocks + objc + dispatch + foundation + kit + graphics + imageio + text + appkit + opengl
                                 + zlib + ssl + curl + terminal + [o for group in (small, quartz) for part in group.values() for o in part])
         self.link("/usr/lib/system/libunwind.dylib", unwind, system)
@@ -284,7 +286,7 @@ class Builder:
         lower = [graphics, kit, core, "-syslibroot", self.root, objc, dispatch, icu, cxx, system]
         surface = self.link(f"{FRAMEWORKS}/IOSurface.framework/IOSurface", quartz["IOSurface"], "-ObjC", *lower)
         opengl = self.link(f"{FRAMEWORKS}/OpenGL.framework/OpenGL", opengl, "-syslibroot", self.root, system)
-        layers = self.link(f"{FRAMEWORKS}/QuartzCore.framework/QuartzCore", quartz["QuartzCore"], "-ObjC", surface, *lower)
+        layers = self.link(f"{FRAMEWORKS}/QuartzCore.framework/QuartzCore", quartz["QuartzCore"], "-ObjC", surface, opengl, *lower)
         text = self.link(f"{FRAMEWORKS}/CoreText.framework/CoreText", text, "-ObjC", graphics, kit, core,
                   "-syslibroot", self.root, objc, dispatch, icu, cxx, system)
         appkit = self.link(f"{FRAMEWORKS}/AppKit.framework/AppKit", appkit, "-ObjC", "-reexport_library", text, opengl, layers, surface, imageio, graphics, kit, core,
@@ -359,6 +361,9 @@ class Builder:
         sound = [self.root / f"{FRAMEWORKS}/{n}.framework/{n}".lstrip("/") for n in ("CoreAudio", "AudioToolbox")]
         parts = self.objects("test", [source / "sound.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
         run("ld64.lld", *common, *parts, *sound, core, objc, self.libsystem(parts, [cxx, abi, objc, core, *sound]), "-o", out / "sound")
+        video = self.root / f"{FRAMEWORKS}/CoreVideo.framework/CoreVideo".lstrip("/")
+        parts = self.objects("test", [source / "video.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings", "-Wno-multichar"])
+        run("ld64.lld", *common, *parts, video, core, objc, self.libsystem(parts, [cxx, abi, objc, core, video]), "-o", out / "video")
         for name in ("network", "remote"):
             parts = self.objects("test", [source / f"{name}.m"], [*self.system, "-DDEPLOYMENT_RUNTIME_SWIFT=0", "-I", self.work / "frameworks", *arc, "-fconstant-cfstrings"])
             run("ld64.lld", *common, *parts, core, objc, self.libsystem(parts, [cxx, abi, objc, core]), "-o", out / name)
@@ -366,7 +371,7 @@ class Builder:
         net = [self.root / "usr/lib/libcurl.4.dylib", self.root / "usr/lib/libz.1.dylib"]
         parts = self.objects("test", [source / "curl.c"], ["-I", party / "curl/include", "-I", party / "zlib", *self.system])
         run("ld64.lld", *common, *parts, *net, self.libsystem(parts, net), "-o", out / "curl")
-        for name in ("signals", "share", "fork"):
+        for name in ("signals", "share", "fork", "more"):
             parts = self.objects("test", [source / f"{name}.c"], self.system)
             run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / name)
 

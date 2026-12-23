@@ -14,29 +14,44 @@ NAMED(NSValueBinding, "value") NAMED(NSEnabledBinding, "enabled") NAMED(NSHidden
 - (id)initWithCoder:(NSCoder *)c { [self release]; return [[NSUserDefaultsController sharedUserDefaultsController] retain]; } - (void)encodeWithCoder:(NSCoder *)c { } - (NSUserDefaults *)defaults { return [NSUserDefaults standardUserDefaults]; } - (id)values { return _values; } - (void)save:(id)s { } - (BOOL)appliesImmediately { return YES; } - (void)setAppliesImmediately:(BOOL)y { }
 @end
 
-@interface MXEBinding : NSObject { @public id _owner, _object; NSString *_name, *_path; NSDictionary *_options; id _transformer; BOOL _busy; }
+@interface MXEBinding : NSObject { @public id _owner, _object; NSString *_name, *_path; NSString *_watched; NSDictionary *_options; id _transformer; BOOL _busy; }
 @end
 @implementation MXEBinding
-- (void)dealloc { [_object removeObserver:self forKeyPath:_path]; [_object release]; [_name release]; [_path release]; [_options release]; [_transformer release]; [super dealloc]; }
+// Of a column: the rows, and what to ask each of them.
+- (NSArray *)rows { NSRange d = [_path rangeOfString:@"."]; id a = [_object valueForKeyPath:d.location == NSNotFound ? _path : [_path substringToIndex:d.location]]; return [a isKindOfClass:[NSArray class]] ? a : nil; }
+- (NSString *)watched { NSRange d = [_owner isKindOfClass:[NSTableColumn class]] ? [_path rangeOfString:@"."] : NSMakeRange(NSNotFound, 0); return d.location == NSNotFound ? _path : [_path substringToIndex:d.location]; }
+- (id)valueOfRow:(NSInteger)r { NSArray *a = [self rows]; if (r < 0 || r >= (NSInteger)[a count]) return nil; id o = [a objectAtIndex:(NSUInteger)r]; NSRange d = [_path rangeOfString:@"."]; if (d.location != NSNotFound) o = [o valueForKeyPath:[_path substringFromIndex:d.location + 1]]; return _transformer ? [_transformer transformedValue:o] : o; }
+- (void)setValue:(id)v ofRow:(NSInteger)r { NSArray *a = [self rows]; NSRange d = [_path rangeOfString:@"."]; if (r < 0 || r >= (NSInteger)[a count] || d.location == NSNotFound) return; if (_transformer) { if (![[_transformer class] allowsReverseTransformation]) return; v = [_transformer reverseTransformedValue:v]; } [[a objectAtIndex:(NSUInteger)r] setValue:v forKeyPath:[_path substringFromIndex:d.location + 1]]; }
+// The owner may be gone by now.
+- (void)dealloc { [_object removeObserver:self forKeyPath:_watched]; [_watched release]; [_object release]; [_name release]; [_path release]; [_options release]; [_transformer release]; [super dealloc]; }
 - (void)show {
-  if (_busy) return; _busy = YES; @try { id v = [_object valueForKeyPath:_path]; if (_transformer) v = [_transformer transformedValue:v];
+  if ([_owner isKindOfClass:[NSTableColumn class]]) { [[_owner tableView] reloadData]; return; }
+  if ([_owner isKindOfClass:[NSTableView class]] && [_name isEqual:@"content"]) { [_owner reloadData]; return; }
+  if (_busy) return; _busy = YES; @try { if ([_owner isKindOfClass:[NSTableView class]] && [_name isEqual:@"selectionIndexes"]) { NSIndexSet *s = [_object valueForKeyPath:_path]; if (s && ![s isEqual:[_owner selectedRowIndexes]]) [_owner selectRowIndexes:s byExtendingSelection:NO]; return; } id v = [_object valueForKeyPath:_path]; if (_transformer) v = [_transformer transformedValue:v];
     if ([_name isEqual:NSValueBinding]) { if ([_owner isKindOfClass:[NSButton class]] && ![_owner isKindOfClass:[NSPopUpButton class]]) [_owner setState:[v integerValue]]; else [_owner setObjectValue:v]; }
     else if ([_owner isKindOfClass:[NSPopUpButton class]] && [_name hasPrefix:@"content"]) [_owner _offer:v as:_name]; else if ([_owner isKindOfClass:[NSPopUpButton class]] && [_name isEqual:@"selectedValue"]) [_owner selectItemWithTitle:[v description]]; else if ([_owner isKindOfClass:[NSPopUpButton class]] && [_name isEqual:@"selectedObject"]) [(NSPopUpButton *)_owner selectItemAtIndex:v ? [(NSPopUpButton *)_owner indexOfItemWithRepresentedObject:v] : -1];
     else if ([_name isEqual:NSSelectedTagBinding] && [_owner respondsToSelector:@selector(selectItemWithTag:)]) [_owner selectItemWithTag:[v integerValue]]; else if ([_name isEqual:NSSelectedIndexBinding] && [_owner respondsToSelector:@selector(selectItemAtIndex:)]) [_owner selectItemAtIndex:[v integerValue]]; else if ([_name hasPrefix:NSEnabledBinding] || [_name isEqual:NSHiddenBinding]) [_owner setValue:[NSNumber numberWithBool:[v boolValue]] forKey:[_name hasPrefix:NSEnabledBinding] ? @"enabled" : @"hidden"]; else [_owner setValue:v forKey:_name];
   } @catch (NSException *x) { if (getenv("MXE_DEBUG")) NSLog(@"binding %@: %@", _name, x); } @finally { _busy = NO; }
 }
-- (void)store { if (_busy) return; id v; if ([_name isEqual:NSValueBinding]) { v = [_owner objectValue]; if ([_owner isKindOfClass:[NSTextField class]] && [[_object valueForKeyPath:_path] isKindOfClass:[NSNumber class]]) v = [NSNumber numberWithDouble:[_owner doubleValue]]; } else if ([_name isEqual:@"selectedValue"]) v = [(NSPopUpButton *)_owner titleOfSelectedItem]; else if ([_name isEqual:@"selectedObject"]) v = [[(NSPopUpButton *)_owner selectedItem] representedObject]; else if ([_name isEqual:NSSelectedTagBinding]) v = [NSNumber numberWithInteger:[(NSPopUpButton *)_owner selectedTag]]; else if ([_name isEqual:NSSelectedIndexBinding]) v = [NSNumber numberWithInteger:[(NSPopUpButton *)_owner indexOfSelectedItem]]; else return; if (_transformer) { if (![[_transformer class] allowsReverseTransformation]) return; v = [_transformer reverseTransformedValue:v]; } _busy = YES; @try { [_object setValue:v forKeyPath:_path]; } @finally { _busy = NO; } }
+- (void)store { if (_busy || [_owner isKindOfClass:[NSTableView class]] != [_name isEqual:@"selectionIndexes"]) return; id v; if ([_name isEqual:NSValueBinding]) { v = [_owner objectValue]; if ([_owner isKindOfClass:[NSTextField class]] && [[_object valueForKeyPath:_path] isKindOfClass:[NSNumber class]]) v = [NSNumber numberWithDouble:[_owner doubleValue]]; } else if ([_name isEqual:@"selectionIndexes"]) v = [_owner selectedRowIndexes]; else if ([_name isEqual:@"selectedValue"]) v = [(NSPopUpButton *)_owner titleOfSelectedItem]; else if ([_name isEqual:@"selectedObject"]) v = [[(NSPopUpButton *)_owner selectedItem] representedObject]; else if ([_name isEqual:NSSelectedTagBinding]) v = [NSNumber numberWithInteger:[(NSPopUpButton *)_owner selectedTag]]; else if ([_name isEqual:NSSelectedIndexBinding]) v = [NSNumber numberWithInteger:[(NSPopUpButton *)_owner indexOfSelectedItem]]; else return; if (_transformer) { if (![[_transformer class] allowsReverseTransformation]) return; v = [_transformer reverseTransformedValue:v]; } _busy = YES; @try { [_object setValue:v forKeyPath:_path]; } @finally { _busy = NO; } }
 - (void)observeValueForKeyPath:(NSString *)k ofObject:(id)o change:(NSDictionary *)c context:(void *)x { [self show]; }
 @end
 static char bindings_key;
 @implementation NSObject (NSKeyValueBindingCreation)
 - (void)bind:(NSString *)b toObject:(id)o withKeyPath:(NSString *)k options:(NSDictionary *)d {
   if (!o || !k) return; [self unbind:b]; NSMutableDictionary *all = objc_getAssociatedObject(self, &bindings_key); if (!all) { all = [NSMutableDictionary dictionary]; objc_setAssociatedObject(self, &bindings_key, all, OBJC_ASSOCIATION_RETAIN); } MXEBinding *n = [[[MXEBinding alloc] init] autorelease]; n->_owner = self; n->_object = [o retain]; n->_name = [b copy]; n->_path = [k copy]; n->_options = [d copy];
-  NSString *t = [d objectForKey:NSValueTransformerNameBindingOption]; Class c = NSClassFromString(@"NSValueTransformer"); if (t && [c respondsToSelector:@selector(valueTransformerForName:)]) n->_transformer = [[c performSelector:@selector(valueTransformerForName:) withObject:t] retain]; [o addObserver:n forKeyPath:k options:0 context:NULL]; [all setObject:n forKey:b]; [n show];
+  NSString *t = [d objectForKey:NSValueTransformerNameBindingOption]; Class c = NSClassFromString(@"NSValueTransformer"); if (t && [c respondsToSelector:@selector(valueTransformerForName:)]) n->_transformer = [[c performSelector:@selector(valueTransformerForName:) withObject:t] retain]; n->_watched = [[n watched] copy]; [o addObserver:n forKeyPath:n->_watched options:0 context:NULL]; [all setObject:n forKey:b]; [n show];
 }
 - (void)unbind:(NSString *)b { [(NSMutableDictionary *)objc_getAssociatedObject(self, &bindings_key) removeObjectForKey:b]; }
 - (NSDictionary *)infoForBinding:(NSString *)b { MXEBinding *n = [(NSDictionary *)objc_getAssociatedObject(self, &bindings_key) objectForKey:b]; return n ? [NSDictionary dictionaryWithObjectsAndKeys:n->_object, @"NSObservedObject", n->_path, @"NSObservedKeyPath", n->_options, @"NSOptions", nil] : nil; }
 @end
+// What a table shows without a source.
+static MXEBinding *binding_of(id o, NSString *name) { return [(NSDictionary *)objc_getAssociatedObject(o, &bindings_key) objectForKey:name]; }
+MXEBinding *table_binding(NSTableView *t) { MXEBinding *b = binding_of(t, @"content"); if (b) return b; for (NSTableColumn *c in [t tableColumns]) if ((b = binding_of(c, NSValueBinding))) return b; return nil; }
+NSInteger bound_rows(NSTableView *t) { return (NSInteger)[[table_binding(t) rows] count]; }
+BOOL is_bound(NSTableColumn *c) { return binding_of(c, NSValueBinding) != nil; }
+id bound_value(NSTableView *t, NSTableColumn *c, NSInteger r) { MXEBinding *b = binding_of(c, NSValueBinding); if (b) return [b valueOfRow:r]; NSArray *a = [binding_of(t, @"content") rows]; return r >= 0 && r < (NSInteger)[a count] ? [a objectAtIndex:(NSUInteger)r] : nil; }
+void store_bound(NSTableColumn *c, NSInteger r, id v) { [binding_of(c, NSValueBinding) setValue:v ofRow:r]; }
 @implementation NSControl (MXEBindings)
 - (void)_store { for (MXEBinding *b in [(NSDictionary *)objc_getAssociatedObject(self, &bindings_key) allValues]) [b store]; }
 @end

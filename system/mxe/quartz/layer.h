@@ -3,6 +3,7 @@
 #import <QuartzCore/QuartzCore.h>
 @interface CALayer ()
 - (void)_setHost:(id)h; // gets `_layerChanged`, not retained
+- (void)_displayed; // the contents are new
 - (void)_prepare; // layout and contents of the whole tree
 - (BOOL)_empty; // draws nothing
 - (void)_drawBack:(CGContextRef)c; // the parts of a layer in its own coordinates
