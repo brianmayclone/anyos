@@ -108,7 +108,7 @@ APPS = [
 ]
 # These show a splash screen first. Wait for another window after it.
 SPLASH = {"GIMP", "Krita", "Audacity", "Kdenlive", "LibreOffice Writer", "LibreOffice Calc",
-          "LibreOffice Impress", "LibreOffice Draw", "Scribus", "FreeCAD", "QGIS", "digiKam"}
+          "LibreOffice Impress", "LibreOffice Draw", "Scribus", "FreeCAD", "QGIS"}
 # Crashes that the same Debian package also shows on Linux. The plug-in helper of
 # Audacity 3.2.4 faults while it ends; the editor itself must not crash.
 UPSTREAM_CRASHES = {"Audacity": 1}
