@@ -633,8 +633,18 @@ pub(super) fn attach_shadow(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         .first()
         .map(|opts| opts.get_property("mode").to_js_string())
         .unwrap_or_default();
-    if !matches!(mode.as_str(), "open" | "closed") || host.get_property("__hasShadow").to_boolean()
-    {
+    if !matches!(mode.as_str(), "open" | "closed") {
+        return JsValue::Null;
+    }
+    let declared = host.get_property("__declaredShadow");
+    if declared.is_object() && declared.get_property("mode").to_js_string() == mode {
+        // The first call takes over the tree from the markup, without its content.
+        host.set_hidden_property("__declaredShadow".into(), JsValue::Undefined);
+        let replace = declared.get_property("replaceChildren");
+        vm.call_value(&replace, &[], declared.clone());
+        return declared;
+    }
+    if host.get_property("__hasShadow").to_boolean() {
         return JsValue::Null;
     }
     let parent_id = this_node_id(vm);
@@ -658,6 +668,23 @@ pub(super) fn attach_shadow(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         parent_id,
         child_id: id,
     });
+    wrap_shadow(vm, &host, id, &mode)
+}
+
+/// Give the wrapper of a host the shadow tree its markup came with.
+pub(super) fn adopt_declared_shadow(vm: &mut Vm, host: &JsValue, node_id: i64) {
+    let found = get_bridge(vm).and_then(|bridge| {
+        let dom = bridge.dom();
+        let node = dom.nodes.get(usize::try_from(node_id).ok()?)?;
+        node.children.iter().find_map(|&child| Some((child as i64, String::from(dom.attr(child, SHADOW)?))))
+    });
+    if let Some((id, mode)) = found {
+        let shadow = wrap_shadow(vm, host, id, &mode);
+        host.set_hidden_property("__declaredShadow".into(), shadow);
+    }
+}
+
+fn wrap_shadow(vm: &mut Vm, host: &JsValue, id: i64, mode: &str) -> JsValue {
     let shadow = make_element(vm, id);
     shadow.set_hidden_property("__shadowHost".into(), host.clone());
     if let JsValue::Object(obj) = &shadow {
@@ -686,7 +713,7 @@ pub(super) fn attach_shadow(vm: &mut Vm, args: &[JsValue]) -> JsValue {
         native_fn("getElementById", document::frag_get_element_by_id),
     );
     shadow.set_property("host".into(), host.clone());
-    shadow.set_property("mode".into(), JsValue::String(mode.clone().into()));
+    shadow.set_property("mode".into(), JsValue::String(mode.into()));
     shadow.set_property("nodeType".into(), JsValue::Number(11.0));
     if let JsValue::Object(root) = &shadow {
         root.borrow_mut().properties.insert("adoptedStyleSheets".into(), document::stylesheets::adopted_sheets_property());

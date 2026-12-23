@@ -12,6 +12,7 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::gradient::Gradient;
 use super::initial::default_style;
 use super::lengths::{parse_transform_translate_component, resolve_fine_length, resolve_length, resolve_line_width, set_viewport_size};
 use super::types::*;

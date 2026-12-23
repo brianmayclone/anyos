@@ -76,9 +76,12 @@ struct Column {
     constrained: bool,
 }
 
-/// The role of a node inside a table. Floats and positioned boxes have none.
+/// The role of a node inside a table. Rows and cells that float or are
+/// positioned become blocks, tables stay tables (CSS 2, section 9.7).
 pub(super) fn part(style: &ComputedStyle) -> TablePart {
-    if style.float != FloatVal::None || matches!(style.position, Position::Absolute | Position::Fixed) {
+    if style.table_part == TablePart::Table {
+        TablePart::Table
+    } else if style.float != FloatVal::None || matches!(style.position, Position::Absolute | Position::Fixed) {
         TablePart::None
     } else {
         style.table_part

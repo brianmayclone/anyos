@@ -1,10 +1,10 @@
-fn powf_approx(x: f64, p: f64) -> f64 {
+pub(crate) fn powf_approx(x: f64, p: f64) -> f64 {
     if x <= 0.0 { return 0.0; }
     if x >= 1.0 && p >= 0.0 { return 1.0_f64.min(exp_approx(p * ln_approx(x))); }
     exp_approx(p * ln_approx(x))
 }
 
-fn ln_approx(x: f64) -> f64 {
+pub(crate) fn ln_approx(x: f64) -> f64 {
     if x <= 0.0 { return -1e30; }
     let mut val = x;
     let mut exp = 0i32;
@@ -324,7 +324,7 @@ fn lab_to_srgb(l: f64, a: f64, b: f64) -> (u32, u32, u32) {
     (gamma(rl), gamma(gl), gamma(bl))
 }
 
-fn oklab_to_srgb(l: f64, a: f64, b: f64) -> (u32, u32, u32) {
+pub(crate) fn oklab_to_srgb(l: f64, a: f64, b: f64) -> (u32, u32, u32) {
     let l_ = l + 0.3963377774 * a + 0.2158037573 * b;
     let m_ = l - 0.1055613458 * a - 0.0638541728 * b;
     let s_ = l - 0.0894841775 * a - 1.2914855480 * b;

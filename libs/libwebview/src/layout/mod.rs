@@ -2533,7 +2533,10 @@ pub(super) fn layout_children_ex_with_budget(
                 let has_definite_float_width = style.width.is_some()
                     || style.width_pct.is_some()
                     || style.width_calc.is_some();
-                let mut placed = if has_definite_float_width {
+                let mut placed = if table::part(style) == crate::style::TablePart::Table {
+                    // A table finds its own width, at least that of its content.
+                    build_block(dom, styles, pseudo, cid, flow_width, images, viewport_w, parent_height)
+                } else if has_definite_float_width {
                     build_block_with_forced_outer_width(
                         dom,
                         styles,

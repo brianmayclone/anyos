@@ -11,6 +11,7 @@ pub mod media;
 mod classlist;
 mod document;
 mod node_iterator;
+mod tree_walker;
 mod element;
 mod computed;
 mod forced;
@@ -5087,7 +5088,8 @@ fn read_child_ids(vm: &mut Vm, node_id: i64) -> Vec<i64> {
                     .get(nid)
                     .children
                     .iter()
-                    .filter(|&&cid| matches!(&dom.nodes[cid].node_type, NodeType::Element { .. }))
+                    .filter(|&&cid| matches!(&dom.nodes[cid].node_type, NodeType::Element { .. })
+                        && !dom.is_shadow_root(cid))
                     .map(|&cid| cid as i64)
                     .collect();
             }
@@ -5108,6 +5110,7 @@ fn read_all_child_node_ids(vm: &mut Vm, node_id: i64) -> Vec<i64> {
                     .get(nid)
                     .children
                     .iter()
+                    .filter(|&&cid| !dom.is_shadow_root(cid))
                     .map(|&cid| cid as i64)
                     .collect();
             }

@@ -585,23 +585,7 @@ impl BorderSide {
 pub enum BackgroundImageVal {
     None,
     Url(String),
-    LinearGradient {
-        angle_deg: i32,
-        stops: Vec<GradientStop>,
-    },
-    RadialGradient {
-        center_x: i32,
-        center_y: i32,
-        /// Explicit ellipse radii in hundredths of the corresponding percentage.
-        radii_pct: Option<[i32; 2]>,
-        stops: Vec<GradientStop>,
-    },
-    ConicGradient {
-        from_deg: i32,
-        center_x: i32,
-        center_y: i32,
-        stops: Vec<GradientStop>,
-    },
+    Gradient(alloc::sync::Arc<super::Gradient>),
 }
 
 impl BackgroundImageVal {
@@ -611,14 +595,6 @@ impl BackgroundImageVal {
             _ => None,
         }
     }
-}
-
-#[derive(Clone, PartialEq)]
-pub struct GradientStop {
-    /// Linear gradient lengths can only be resolved once the paint box is known.
-    pub pixels: Option<f32>,
-    pub color: u32,
-    pub position: i32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

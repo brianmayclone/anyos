@@ -140,7 +140,7 @@ fn automatic_image_size_distinguishes_svg_coordinates_from_pixel_dimensions() {
 // ---------------------------------------------------------------------------
 
 /// Interpolate a color along a gradient at position `t` (0..10000).
-pub(super) fn interpolate_gradient_color(stops: &[crate::style::GradientStop], t: i32) -> u32 {
+pub(crate) fn interpolate_gradient_color(stops: &[crate::style::GradientStop], t: i32) -> u32 {
     if stops.is_empty() {
         return 0xFF000000;
     }
@@ -148,34 +148,33 @@ pub(super) fn interpolate_gradient_color(stops: &[crate::style::GradientStop], t
         return stops[0].color;
     }
 
-    // Find the two stops that bracket `t`.
-    let t_clamped = t.max(0).min(10000);
-    let mut prev = &stops[0];
-    if t_clamped < prev.position {
-        return prev.color;
+    // Where colors change at once, the later one begins.
+    let t = t.clamp(0, 10000);
+    let next = stops.partition_point(|stop| stop.position <= t);
+    if next == 0 || next == stops.len() {
+        return stops[next.saturating_sub(1)].color;
     }
-    for stop in &stops[1..] {
-        // Where colors change at once, the later one begins.
-        if stop.position > t_clamped {
-            // Interpolate between prev and stop.
-            let range = stop.position - prev.position;
-            if range <= 0 {
-                return stop.color;
-            }
-            let frac = (((t_clamped as i64 - prev.position as i64) * 255 / range as i64)
-                .clamp(0, 255)) as u32;
-            return lerp_color(prev.color, stop.color, frac);
-        }
-        prev = stop;
-    }
-    stops.last().map(|s| s.color).unwrap_or(0xFF000000)
+    let (before, after) = (&stops[next - 1], &stops[next]);
+    let range = (after.position - before.position) as i64;
+    let share = ((t - before.position) as i64 * 255 / range).clamp(0, 255) as u32;
+    lerp_color(before.color, after.color, share)
 }
 
 /// Linear interpolation between two ARGB colors. `frac` is 0..255.
 fn lerp_color(c0: u32, c1: u32, frac: u32) -> u32 {
     let frac = frac.min(255);
     let inv = 255 - frac;
-    let a = (((c0 >> 24) & 0xFF) * inv + ((c1 >> 24) & 0xFF) * frac) / 255;
+    let (a0, a1) = (c0 >> 24, c1 >> 24);
+    let a = (a0 * inv + a1 * frac) / 255;
+    if a0 != a1 {
+        // Colors are weighted by their opacity (CSS Images 3, section 3.4.2).
+        let total = a0 * inv + a1 * frac;
+        if total == 0 {
+            return 0;
+        }
+        let part = |shift: u32| (((c0 >> shift) & 0xFF) * a0 * inv + ((c1 >> shift) & 0xFF) * a1 * frac) / total;
+        return (a << 24) | (part(16) << 16) | (part(8) << 8) | part(0);
+    }
     let r = (((c0 >> 16) & 0xFF) * inv + ((c1 >> 16) & 0xFF) * frac) / 255;
     let g = (((c0 >> 8) & 0xFF) * inv + ((c1 >> 8) & 0xFF) * frac) / 255;
     let b = ((c0 & 0xFF) * inv + (c1 & 0xFF) * frac) / 255;

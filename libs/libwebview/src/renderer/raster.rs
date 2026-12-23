@@ -7,7 +7,7 @@ use super::raster_utils::{
     interpolate_gradient_color, lighten_color, resolve_object_position_offset, sin_approx,
 };
 use super::{DrawCmd, DrawKind, ImageCache, MaskLayer, RoundedClip};
-use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal};
+use crate::style::{BackgroundImageVal, BackgroundRepeatVal, BackgroundSizeVal, PlacedGradient, PlacedShape};
 
 mod spans;
 
@@ -327,39 +327,19 @@ fn rasterize_draw_cmd_basic(
                 *vertical,
             );
         }
-        DrawKind::LinearGradient { angle_deg, stops } => {
-            fill_linear_gradient_buf(
-                buf, stride, buf_h, [draw_x, draw_y, cmd.src_w, cmd.src_h], clip, *angle_deg, stops,
-            );
-        }
-        DrawKind::RadialGradient {
-            center_x,
-            center_y,
-            radii_pct,
-            stops,
-        } => {
-            fill_radial_gradient_buf(
-                buf,
-                stride,
-                buf_h,
-                [draw_x, draw_y, cmd.src_w, cmd.src_h],
-                clip,
-                *center_x,
-                *center_y,
-                *radii_pct,
-                stops,
-            );
-        }
-        DrawKind::ConicGradient {
-            from_deg,
-            center_x,
-            center_y,
-            stops,
-        } => {
-            fill_conic_gradient_buf(
-                buf, stride, buf_h, clip.0, clip.1, clip.2, clip.3, *from_deg, *center_x,
-                *center_y, stops,
-            );
+        DrawKind::Gradient(gradient) => {
+            let area = [draw_x, draw_y, cmd.src_w, cmd.src_h];
+            let stops = &gradient.stops[..];
+            match gradient.shape {
+                _ if stops.len() < 2 => if let Some(stop) = stops.first() {
+                    fill_rect_buf(buf, stride, buf_h, clip.0, clip.1, clip.2, clip.3, stop.color);
+                },
+                PlacedShape::Linear { angle } => fill_linear_gradient_buf(buf, stride, buf_h, area, clip, angle, stops),
+                PlacedShape::Radial { center, radii } =>
+                    fill_radial_gradient_buf(buf, stride, buf_h, area, clip, center, radii, stops),
+                PlacedShape::Conic { from, center } =>
+                    fill_conic_gradient_buf(buf, stride, buf_h, area, clip, from, center, stops),
+            }
         }
         DrawKind::Text {
             color,
@@ -840,6 +820,7 @@ fn inside_corner(px: i32, py: i32, cx: i32, cy: i32, r: i32) -> bool {
 /// One image layer with everything that is the same for all of its pixels.
 struct LayerSampler<'a> {
     layer: &'a MaskLayer,
+    gradient: Option<PlacedGradient>,
     entry: Option<&'a super::ImageEntry>,
     /// First tile, and where the artwork lies within each tile.
     tile: (i32, i32, i32, i32),
@@ -854,7 +835,7 @@ impl<'a> LayerSampler<'a> {
             }),
             _ => None,
         };
-        let mut sampler = Self { layer, entry, tile: (0, 0, 0, 0), art: (0, 0, 0, 0) };
+        let mut sampler = Self { layer, gradient: None, entry, tile: (0, 0, 0, 0), art: (0, 0, 0, 0) };
         match (&layer.image, entry) {
             (BackgroundImageVal::None, _) | (BackgroundImageVal::Url(_), None) => return sampler,
             _ => {}
@@ -867,6 +848,9 @@ impl<'a> LayerSampler<'a> {
         sampler.tile = resolve_mask_image_rect(&sized, entry.map(|entry| (entry.width, entry.height)));
         let (_, _, w, h) = sampler.tile;
         sampler.art = (0, 0, w, h);
+        if let BackgroundImageVal::Gradient(gradient) = &layer.image {
+            sampler.gradient = Some(gradient.place(w, h, layer.current));
+        }
         // The viewport of a vector takes the size, its artwork keeps the ratio.
         if let (BackgroundImageVal::Url(src), Some(entry)) = (&layer.image, entry) {
             if src.starts_with("data:image/svg+xml") || src.split(['?', '#']).next().is_some_and(|path| path.ends_with(".svg")) {
@@ -904,16 +888,18 @@ impl<'a> LayerSampler<'a> {
                 };
                 sampling::sample(&entry.pixels, entry.width, span(tiled_x, entry.width, aw), span(tiled_y, entry.height, ah))
             }
-            BackgroundImageVal::LinearGradient { angle_deg, stops } =>
-                interpolate_gradient_color(stops, gradient_position(angle_deg, tiled_x, tiled_y, w, h)),
-            BackgroundImageVal::RadialGradient { center_x, center_y, radii_pct, stops } =>
-                interpolate_gradient_color(
-                    stops, radial_gradient_position(*center_x, *center_y, *radii_pct, tiled_x, tiled_y, w, h),
-                ),
-            BackgroundImageVal::ConicGradient { from_deg, center_x, center_y, stops } => {
-                let cx = ((w as i64 * *center_x as i64) / 10000) as i32;
-                let cy = ((h as i64 * *center_y as i64) / 10000) as i32;
-                interpolate_gradient_color(stops, conic_gradient_position(*from_deg, tiled_x - cx, tiled_y - cy))
+            BackgroundImageVal::Gradient(_) => {
+                let Some(gradient) = &self.gradient else { return 0 };
+                let at = match gradient.shape {
+                    PlacedShape::Linear { angle } => gradient_position(angle, tiled_x, tiled_y, w, h),
+                    PlacedShape::Radial { center, radii } => ellipse_position(
+                        ellipse_component_sq((tiled_x - center[0]) as i64, radii[0] as i64),
+                        ellipse_component_sq((tiled_y - center[1]) as i64, radii[1] as i64),
+                    ),
+                    PlacedShape::Conic { from, center } =>
+                        conic_gradient_position(from, tiled_x - center[0], tiled_y - center[1]),
+                };
+                interpolate_gradient_color(&gradient.stops, at)
             }
         }
     }
@@ -941,18 +927,6 @@ fn paint_layer(
                 unsafe { blend_pixel(buf.add(y as usize * stride as usize + x as usize), color) };
             }
         }
-    }
-}
-
-/// Pixel positions of gradient stops need the size of the tile.
-pub(super) fn resolve_layer_stops(layer: &mut MaskLayer) {
-    if !matches!(layer.image, BackgroundImageVal::LinearGradient { .. }) {
-        return;
-    }
-    let (_, _, w, h) = resolve_mask_image_rect(layer, None);
-    if let BackgroundImageVal::LinearGradient { angle_deg, stops } = &mut layer.image {
-        let length = gradient_axis(*angle_deg, w, h).2;
-        crate::style::GradientStop::resolve_lengths(stops, length);
     }
 }
 
@@ -1041,24 +1015,30 @@ fn wrap_repeat(pos: i32, len: i32) -> i32 {
     out
 }
 
-pub(super) fn gradient_axis(angle: i32, w: i32, h: i32) -> (f32, f32, f32) {
+pub(crate) fn gradient_axis(angle: f32, w: i32, h: i32) -> (f32, f32, f32) {
     // CSS angles run clockwise from the upward vertical. Project the entire
     // image rectangle onto that direction, not a normalized square tile.
-    let (dx, dy) = match angle.rem_euclid(360) {
-        0 => (0.0, -1.0),
-        90 => (1.0, 0.0),
-        180 => (0.0, 1.0),
-        270 => (-1.0, 0.0),
-        a => {
-            let radians = (a as f32 - 90.0).to_radians();
+    let (dx, dy) = match quarter_turn(angle) {
+        Some(0) => (0.0, -1.0),
+        Some(90) => (1.0, 0.0),
+        Some(180) => (0.0, 1.0),
+        Some(_) => (-1.0, 0.0),
+        None => {
+            let radians = (angle % 360.0 - 90.0).to_radians();
             (cos_approx(radians), sin_approx(radians))
         }
     };
     (dx, dy, (dx.abs() * w as f32 + dy.abs() * h as f32).max(1.0))
 }
 
-fn gradient_position(angle_deg: &i32, x: i32, y: i32, w: i32, h: i32) -> i32 {
-    let (dx, dy, length) = gradient_axis(*angle_deg, w, h);
+/// 0, 90, 180 or 270 degrees.
+fn quarter_turn(angle: f32) -> Option<i32> {
+    let whole = angle as i32;
+    (whole as f32 == angle && whole % 90 == 0).then(|| whole.rem_euclid(360))
+}
+
+fn gradient_position(angle: f32, x: i32, y: i32, w: i32, h: i32) -> i32 {
+    let (dx, dy, length) = gradient_axis(angle, w, h);
     let dot = (x as f32 + 0.5 - w as f32 * 0.5) * dx
         + (y as f32 + 0.5 - h as f32 * 0.5) * dy;
     ((0.5 + dot / length) * 10000.0) as i32
@@ -1257,7 +1237,7 @@ fn fill_linear_gradient_buf(
     buf_h: u32,
     [x, y, w, h]: [i32; 4],
     (cx, cy, cw, ch): (i32, i32, i32, i32),
-    angle: i32,
+    angle: f32,
     stops: &[crate::style::GradientStop],
 ) {
     if buf.is_null() || w <= 0 || h <= 0 || stops.len() < 2 {
@@ -1276,10 +1256,9 @@ fn fill_linear_gradient_buf(
     if x0 >= x1 || y0 >= y1 {
         return;
     }
-    let angle = angle.rem_euclid(360);
     let opaque = stops.iter().all(|s| s.color >> 24 == 255);
     let width = (x1 - x0) as usize;
-    if angle % 90 == 0 {
+    if let Some(angle) = quarter_turn(angle) {
         // Preserve the established integer rounding at sharp stops.
         let sample = |pos: i32, len: i32| {
             let t = ((pos as i64 * 10000 + len as i64 / 2) / len as i64) as i32;
@@ -1379,8 +1358,9 @@ fn fill_linear_gradient_buf(
     );
 }
 
+/// Measured from the middle of the pixel `delta` pixels after the center.
 fn ellipse_component_sq(delta: i64, radius: i64) -> i64 {
-    let normalized = delta.abs().min(radius) * 10000 / radius;
+    let normalized = (2 * delta + 1).abs().min(2 * radius) * 5000 / radius;
     normalized * normalized
 }
 
@@ -1394,9 +1374,8 @@ fn fill_radial_gradient_buf(
     buf_h: u32,
     [x, y, w, h]: [i32; 4],
     (clip_x, clip_y, clip_w, clip_h): (i32, i32, i32, i32),
-    center_x: i32,
-    center_y: i32,
-    radii_pct: Option<[i32; 2]>,
+    center: [i32; 2],
+    radii: [i32; 2],
     stops: &[crate::style::GradientStop],
 ) {
     if w <= 0 || h <= 0 || buf.is_null() || stops.len() < 2 {
@@ -1418,11 +1397,9 @@ fn fill_radial_gradient_buf(
         return;
     }
 
-    let cx = x + ((w as i64 * center_x as i64) / 10000) as i32;
-    let cy = y + ((h as i64 * center_y as i64) / 10000) as i32;
-    if let Some([rx, ry]) = radii_pct {
-        let rx = (w as i64 * rx as i64 / 10000).max(1);
-        let ry = (h as i64 * ry as i64 / 10000).max(1);
+    let (cx, cy) = (x.saturating_add(center[0]), y.saturating_add(center[1]));
+    if radii[0] != radii[1] {
+        let (rx, ry) = (radii[0] as i64, radii[1] as i64);
         // The ramp covers every possible fixed-point position, including
         // hard stops. Only build it when many pixels will reuse each entry.
         let large = (x1 - x0) as i64 * (y1 - y0) as i64 >= 65536;
@@ -1451,26 +1428,17 @@ fn fill_radial_gradient_buf(
         }
         return;
     }
-    let corners = [
-        ((x - cx) as i64, (y - cy) as i64),
-        ((x + w - cx) as i64, (y - cy) as i64),
-        ((x - cx) as i64, (y + h - cy) as i64),
-        ((x + w - cx) as i64, (y + h - cy) as i64),
-    ];
-    let mut radius_sq = 1i64;
-    for (dx, dy) in corners {
-        radius_sq = radius_sq.max(dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)));
-    }
-    let radius = isqrt_i64(radius_sq).max(1);
+    let radius = radii[0] as i64;
 
     let cpu = |dest: *mut u32, pitch: u32| unsafe {
         for py in y0..y1 {
-            let dy = (py - cy) as i64;
+            let dy = 2 * (py - cy) as i64 + 1;
             let row = dest.add((py-y0) as usize * pitch as usize);
             for px in x0..x1 {
-                let dx = (px - cx) as i64;
-                let dist = isqrt_i64(dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)));
-                let t = ((dist.saturating_mul(10000)) / radius).min(10000) as i32;
+                let dx = 2 * (px - cx) as i64 + 1;
+                // In 512ths of a pixel, so that small circles stay round.
+                let dist = isqrt_i64((dx * dx + dy * dy).saturating_mul(1 << 16));
+                let t = (dist.saturating_mul(10000) / (radius << 9)).min(10000) as i32;
                 let color = interpolate_gradient_color(stops, t);
                 blend_pixel(row.add((px-x0) as usize), color);
             }
@@ -1492,38 +1460,24 @@ fn fill_conic_gradient_buf(
     buf: *mut u32,
     stride: u32,
     buf_h: u32,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    from_deg: i32,
-    center_x: i32,
-    center_y: i32,
+    [x, y, w, h]: [i32; 4],
+    (clip_x, clip_y, clip_w, clip_h): (i32, i32, i32, i32),
+    from: f32,
+    center: [i32; 2],
     stops: &[crate::style::GradientStop],
 ) {
-    if w <= 0 || h <= 0 || buf.is_null() || stops.len() < 2 {
+    if w <= 0 || h <= 0 || buf.is_null() {
         return;
     }
-    let s = stride as i32;
-    let bh = buf_h as i32;
-    let x0 = x.max(0);
-    let y0 = y.max(0);
-    let x1 = (x + w).min(s);
-    let y1 = (y + h).min(bh);
-    if x0 >= x1 || y0 >= y1 {
-        return;
-    }
-
-    let cx = x + ((w as i64 * center_x as i64) / 10000) as i32;
-    let cy = y + ((h as i64 * center_y as i64) / 10000) as i32;
-    unsafe {
-        for py in y0..y1 {
-            let row = buf.add(py as usize * stride as usize);
-            for px in x0..x1 {
-                let t = conic_gradient_position(from_deg, px - cx, py - cy);
-                let color = interpolate_gradient_color(stops, t);
-                blend_pixel(row.add(px as usize), color);
-            }
+    let x0 = x.max(clip_x).max(0);
+    let y0 = y.max(clip_y).max(0);
+    let x1 = x.saturating_add(w).min(clip_x.saturating_add(clip_w)).min(stride as i32);
+    let y1 = y.saturating_add(h).min(clip_y.saturating_add(clip_h)).min(buf_h as i32);
+    let (cx, cy) = (x + center[0], y + center[1]);
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let color = interpolate_gradient_color(stops, conic_gradient_position(from, px - cx, py - cy));
+            unsafe { blend_pixel(buf.add(py as usize * stride as usize + px as usize), color) };
         }
     }
 }
@@ -1551,82 +1505,12 @@ fn isqrt_i64(n: i64) -> i64 {
     x
 }
 
-fn conic_gradient_position(from_deg: i32, rel_x: i32, rel_y: i32) -> i32 {
-    // CSS conic gradients start at the top and rotate clockwise.  Avoid libm
-    // atan2 here so the renderer stays portable in the freestanding anyOS
-    // build; this piecewise approximation is smooth enough for UI glows.
-    let mut deg = atan2_deg_approx(rel_x, -rel_y) - from_deg;
-    deg %= 360;
-    if deg < 0 {
-        deg += 360;
-    }
-    ((deg as i64 * 10000) / 360) as i32
-}
-
-fn atan2_deg_approx(y: i32, x: i32) -> i32 {
-    if x == 0 && y == 0 {
-        return 0;
-    }
-    let ax = x.abs();
-    let ay = y.abs();
-    let base = if ax >= ay {
-        if ax == 0 {
-            0
-        } else {
-            (ay * 45) / ax
-        }
-    } else if ay == 0 {
-        90
-    } else {
-        90 - (ax * 45) / ay
-    };
-
-    match (x >= 0, y >= 0) {
-        (true, true) => base,
-        (false, true) => 180 - base,
-        (false, false) => 180 + base,
-        (true, false) => 360 - base,
-    }
-}
-
-fn radial_gradient_position(
-    center_x: i32,
-    center_y: i32,
-    radii_pct: Option<[i32; 2]>,
-    rel_x: i32,
-    rel_y: i32,
-    w: i32,
-    h: i32,
-) -> i32 {
-    let cx = ((w as i64 * center_x as i64) / 10000) as i32;
-    let cy = ((h as i64 * center_y as i64) / 10000) as i32;
-    if let Some([rx, ry]) = radii_pct {
-        return ellipse_position(
-            ellipse_component_sq(
-                rel_x as i64 - cx as i64,
-                (w as i64 * rx as i64 / 10000).max(1),
-            ),
-            ellipse_component_sq(
-                rel_y as i64 - cy as i64,
-                (h as i64 * ry as i64 / 10000).max(1),
-            ),
-        );
-    }
-    let corners = [
-        (-cx as i64, -cy as i64),
-        ((w - cx) as i64, -cy as i64),
-        (-cx as i64, (h - cy) as i64),
-        ((w - cx) as i64, (h - cy) as i64),
-    ];
-    let mut radius_sq = 1i64;
-    for (dx, dy) in corners {
-        radius_sq = radius_sq.max(dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)));
-    }
-    let radius = isqrt_i64(radius_sq).max(1);
-    let dx = (rel_x - cx) as i64;
-    let dy = (rel_y - cy) as i64;
-    let dist = isqrt_i64(dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)));
-    ((dist.saturating_mul(10000)) / radius).min(10000) as i32
+fn conic_gradient_position(from: f32, rel_x: i32, rel_y: i32) -> i32 {
+    // Conic gradients start at the top and turn clockwise.
+    let turned = crate::style::atan2_degrees(rel_x as f32 + 0.5, -(rel_y as f32 + 0.5)) - from;
+    let share = turned / 360.0;
+    let whole = share as i32 - i32::from(share < 0.0);
+    ((share - whole as f32) * 10000.0) as i32
 }
 
 unsafe fn blend_pixel(ptr: *mut u32, color: u32) {

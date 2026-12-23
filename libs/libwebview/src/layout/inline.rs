@@ -1199,7 +1199,7 @@ fn is_text_clip_linear_gradient(bx: &LayoutBox) -> bool {
         && matches!(bx.background_clip, crate::style::BackgroundClipVal::Text)
         && matches!(
             bx.background_image,
-            crate::style::BackgroundImageVal::LinearGradient { .. }
+            crate::style::BackgroundImageVal::Gradient(_)
         )
 }
 

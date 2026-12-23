@@ -2113,6 +2113,10 @@ pub fn apply_declaration(
                 root_fs,
             );
         }
+        // Shorthands arrive as their longhands.
+        Property::BorderInline | Property::BorderBlock | Property::BorderInlineWidth
+        | Property::BorderBlockWidth | Property::BorderInlineStyle | Property::BorderBlockStyle
+        | Property::BorderInlineColor | Property::BorderBlockColor => {}
         Property::InsetInline => {
             apply_inset_side(
                 &decl.value,

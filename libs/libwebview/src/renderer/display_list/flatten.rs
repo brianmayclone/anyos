@@ -88,12 +88,8 @@ impl DisplayList {
             return None;
         }
         match &bx.background_image {
-            BackgroundImageVal::LinearGradient { stops, .. } if !stops.is_empty() => {
-                let color = if stops.len() == 1 {
-                    stops[0].color
-                } else {
-                    interpolate_gradient_color(stops, 5000)
-                };
+            BackgroundImageVal::Gradient(gradient) => {
+                let color = gradient.sample(5000, bx.color);
                 Some(if (color >> 24) == 0 {
                     color | 0xFF00_0000
                 } else {
@@ -113,12 +109,8 @@ impl DisplayList {
             return None;
         }
         match &bx.background_image {
-            BackgroundImageVal::LinearGradient { stops, .. } if !stops.is_empty() => {
-                let color = if stops.len() == 1 {
-                    stops[0].color
-                } else {
-                    interpolate_gradient_color(stops, t.clamp(0, 10000))
-                };
+            BackgroundImageVal::Gradient(gradient) => {
+                let color = gradient.sample(t.clamp(0, 10000), bx.color);
                 Some(if (color >> 24) == 0 {
                     color | 0xFF00_0000
                 } else {
@@ -446,6 +438,7 @@ impl DisplayList {
                     clip_rect,
                     origin_rect,
                     image: bx.mask_image.clone(),
+                    current: bx.color,
                     size: bx.mask_size,
                     repeat: bx.mask_repeat,
                     position_x: bx.mask_position_x,
@@ -455,7 +448,6 @@ impl DisplayList {
                     offset: bx.mask_offset,
                     scale: [1000; 2],
                 };
-                crate::renderer::raster::resolve_layer_stops(&mut mask);
                 self.mask_stack.push(mask);
                 pushed_mask = true;
             }
@@ -870,7 +862,7 @@ impl DisplayList {
                 if matches!(bx.background_clip, BackgroundClipVal::Text)
                     && matches!(
                         bx.background_image,
-                        BackgroundImageVal::LinearGradient { .. }
+                        BackgroundImageVal::Gradient(_)
                     )
                     && draw_w > 1
                 {

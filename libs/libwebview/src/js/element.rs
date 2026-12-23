@@ -753,6 +753,12 @@ pub fn make_element(vm: &mut Vm, node_id: i64) -> JsValue {
     if let Some(existing) = get_bridge(vm).and_then(|b| b.element_wrappers.get(&node_id).cloned()) {
         return existing;
     }
+    let element = new_wrapper(vm, node_id);
+    components::adopt_declared_shadow(vm, &element, node_id);
+    element
+}
+
+fn new_wrapper(vm: &mut Vm, node_id: i64) -> JsValue {
     // Read properties from DOM or virtual node store.
     let tag_name = read_tag_name(vm, node_id);
     let is_template = tag_name.eq_ignore_ascii_case("template");

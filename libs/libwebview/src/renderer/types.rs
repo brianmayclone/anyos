@@ -106,6 +106,8 @@ pub(super) struct MaskLayer {
     pub(super) clip_rect: (i32, i32, i32, i32),
     pub(super) origin_rect: (i32, i32, i32, i32),
     pub(super) image: BackgroundImageVal,
+    /// What `currentcolor` means in a gradient.
+    pub(super) current: u32,
     pub(super) size: BackgroundSizeVal,
     pub(super) repeat: BackgroundRepeatVal,
     pub(super) position_x: i32,
@@ -157,23 +159,7 @@ pub(super) enum DrawKind {
         gap_len: i32,
         vertical: bool,
     },
-    LinearGradient {
-        angle_deg: i32,
-        stops: Vec<crate::style::GradientStop>,
-    },
-    RadialGradient {
-        center_x: i32,
-        center_y: i32,
-        /// Explicit ellipse radii in hundredths of the corresponding percentage.
-        radii_pct: Option<[i32; 2]>,
-        stops: Vec<crate::style::GradientStop>,
-    },
-    ConicGradient {
-        from_deg: i32,
-        center_x: i32,
-        center_y: i32,
-        stops: Vec<crate::style::GradientStop>,
-    },
+    Gradient(crate::style::PlacedGradient),
     /// Draw a text string.
     Text {
         color: u32,

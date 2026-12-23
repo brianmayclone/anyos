@@ -7939,6 +7939,42 @@ mod tests {
     }
 
     #[test]
+    fn declared_shadow_trees_render_and_are_taken_over_by_scripts() {
+        let mut view = WebView::new_headless(300, 200);
+        view.set_html_no_js("<x-a id=a><template shadowrootmode=open><style>b{display:block;width:90px}</style>\
+            <b><!--m--><slot></slot></b></template>text</x-a><template id=t shadowrootmode=no><i></i></template>");
+        let width = |view: &WebView| {
+            let dom = view.dom().unwrap();
+            let bold = (0..dom.nodes.len()).find(|&id| dom.tag(id) == Some(dom::Tag::B)).unwrap();
+            find_layout_box_by_node(view.layout_root_ref().unwrap(), bold).map(|bx| (bx.width, bx.height > 10))
+        };
+        assert_eq!(width(&view), Some((90, true)));
+        view.execute_js(&[String::from("
+            const a = document.getElementById('a'), root = a.shadowRoot;
+            console.log(root.mode, root.host === a, root.querySelectorAll('b').length, a.childNodes.length,
+                root.querySelector('b').firstChild.nodeType, document.querySelectorAll('b, template').length);
+            const same = a.attachShadow({mode: 'open'});
+            console.log(same === root, root.childNodes.length);
+        ")]);
+        assert_eq!(view.js_console(), ["open true 1 1 8 1", "true 0"]);
+    }
+
+    #[test]
+    fn logical_sizes_and_edges_follow_the_physical_ones() {
+        let mut view = WebView::new_headless(600, 200);
+        view.set_html_no_js("<style>body{margin:0}#a{inline-size:10px;min-inline-size:50%;padding-inline:8px 16px;\
+            margin-block:3px 5px;border-inline-end:4px solid red;border-block-width:1px 2px;border-block-style:solid}\
+            #f{float:right;width:40px}#f td{padding:0}#f i{display:block;width:100px}</style>\
+            <div id=a></div><table id=f cellspacing=0><tr><td><i></i></table>");
+        let dom = view.dom().unwrap();
+        let find = |id| find_layout_box_by_node(view.layout_root_ref().unwrap(), find_node_by_id(dom, id)).unwrap();
+        let a = find("a");
+        assert_eq!((a.width, a.height, a.y), (300 + 24 + 4, 3, 0));
+        // A table is never narrower than its content.
+        assert_eq!((find("f").x, find("f").width), (500, 100));
+    }
+
+    #[test]
     fn generated_content_is_a_flex_item() {
         let mut view = WebView::new_headless(300, 100);
         view.set_html_no_js(

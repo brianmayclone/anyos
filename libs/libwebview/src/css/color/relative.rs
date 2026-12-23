@@ -106,7 +106,7 @@ fn rectangular([l, c, h]: [f64; 3]) -> [f64; 3] {
     [l, c * cos_f64(h), c * sin_f64(h)]
 }
 
-fn srgb_to_oklab(rgb: [f64; 3]) -> [f64; 3] {
+pub(crate) fn srgb_to_oklab(rgb: [f64; 3]) -> [f64; 3] {
     let [r, g, b] = rgb.map(srgb_to_linear);
     let l = cube_root(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
     let m = cube_root(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);

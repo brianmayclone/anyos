@@ -967,6 +967,34 @@ fn strip_initial_pre_newline(dom: &Dom, parent: NodeId, text: String) -> String 
     text
 }
 
+/// `<template shadowrootmode>` becomes the shadow tree of its parent
+/// (HTML, "start tag whose tag name is template").
+fn attach_declared_shadows(dom: &mut Dom) {
+    for id in 0..dom.nodes.len() {
+        let mode = match dom.attr(id, "shadowrootmode") {
+            Some(mode) if mode.eq_ignore_ascii_case("open") => "open",
+            Some(mode) if mode.eq_ignore_ascii_case("closed") => "closed",
+            _ => continue,
+        };
+        if dom.tag(id) != Some(Tag::Template) {
+            continue;
+        }
+        let Some(host) = dom.get(id).parent else { continue };
+        let taken = dom.get(host).children.iter().any(|&child| dom.is_shadow_root(child));
+        let mut around = Some(host);
+        while let Some(above) = around.filter(|&above| dom.tag(above) != Some(Tag::Template)) {
+            around = dom.get(above).parent;
+        }
+        if taken || around.is_some() {
+            continue;
+        }
+        dom.nodes[id].node_type = NodeType::Element {
+            tag: Tag::Div,
+            attrs: alloc::vec![Attr { name: String::from("\0shadow"), value: String::from(mode) }],
+        };
+    }
+}
+
 pub fn parse(html: &str) -> Dom {
     let tokens = tokenize(html);
     crate::debug_surf!("[html] tree build start: {} tokens", tokens.len());
@@ -1340,6 +1368,7 @@ pub fn parse(html: &str) -> Dom {
         );
     }
 
+    attach_declared_shadows(&mut dom);
     dom
 }
 

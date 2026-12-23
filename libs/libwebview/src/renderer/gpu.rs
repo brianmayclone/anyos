@@ -154,12 +154,10 @@ impl Painter {
         // Also verify premultiplied composition over opaque black.
         let stops = [
             GradientStop {
-                pixels: None,
                 position: 0,
                 color: 0xff0000ff,
             },
             GradientStop {
-                pixels: None,
                 position: 10000,
                 color: 0xffff0000,
             },
@@ -218,8 +216,8 @@ impl Painter {
                     [
                         x,
                         y,
-                        u * w as f32 - center[0] as f32 - 0.5,
-                        v * h as f32 - center[1] as f32 - 0.5,
+                        u * w as f32 - center[0] as f32,
+                        v * h as f32 - center[1] as f32,
                     ]
                 });
                 (&self.ramp[..], [RAMP_SIZE as u32, 1], MODE_RADIAL, quad)

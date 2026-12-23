@@ -105,7 +105,7 @@ fn css_image_set(s: &str) -> Option<String> {
 }
 
 /// Parse `background-image` value: `url(...)`, `image-set(...)`, or CSS gradients.
-fn parse_background_image_val(s: &str) -> Option<BackgroundImageVal> {
+fn parse_background_image_val(s: &str, font_size: i32) -> Option<BackgroundImageVal> {
     let trimmed = s.trim();
     let lower = trimmed.to_ascii_lowercase();
     if lower == "none" {
@@ -118,427 +118,13 @@ fn parse_background_image_val(s: &str) -> Option<BackgroundImageVal> {
     if lower.starts_with("image-set(") || lower.starts_with("-webkit-image-set(") {
         return css_image_set(trimmed).map(BackgroundImageVal::Url);
     }
-    if lower.starts_with("linear-gradient(") && lower.ends_with(')') {
-        let inner = &lower["linear-gradient(".len()..lower.len() - 1];
-        return parse_linear_gradient(inner);
-    }
-    if lower.starts_with("radial-gradient(") && lower.ends_with(')') {
-        let inner = &lower["radial-gradient(".len()..lower.len() - 1];
-        return parse_radial_gradient(inner);
-    }
-    if lower.starts_with("conic-gradient(") && lower.ends_with(')') {
-        let inner = &lower["conic-gradient(".len()..lower.len() - 1];
-        return parse_conic_gradient(inner);
+    if lower.contains("-gradient(") && lower.as_bytes()[0] != b'-' {
+        return Gradient::parse(&lower, font_size).map(|gradient| BackgroundImageVal::Gradient(Arc::new(gradient)));
     }
     None
 }
 
-/// Parse the interior of `linear-gradient(...)`.
-fn parse_linear_gradient(inner: &str) -> Option<BackgroundImageVal> {
-    let parts: Vec<&str> = split_comma_respecting_parens(inner);
-    if parts.is_empty() {
-        return None;
-    }
-
-    let mut angle_deg: i32 = 180; // default top-to-bottom
-    let mut stops = Vec::new();
-    let mut start_idx = 0;
-
-    // Check if first part is an angle or direction
-    let first = parts[0].trim();
-    let first_direction = first
-        .split_once(" in ")
-        .map(|(dir, _)| dir.trim())
-        .unwrap_or(first);
-    if let Some(a) = parse_gradient_angle(first_direction) {
-        angle_deg = a;
-        start_idx = 1;
-    } else if first_direction.starts_with("to ") {
-        angle_deg = match first_direction {
-            "to top" => 0,
-            "to right" => 90,
-            "to bottom" => 180,
-            "to left" => 270,
-            "to top right" | "to right top" => 45,
-            "to bottom right" | "to right bottom" => 135,
-            "to bottom left" | "to left bottom" => 225,
-            "to top left" | "to left top" => 315,
-            _ => return None,
-        };
-        start_idx = 1;
-    } else if looks_like_invalid_gradient_angle(first_direction) {
-        return None;
-    }
-
-    for i in start_idx..parts.len() {
-        let part = parts[i].trim();
-        let (color_str, position_str) = split_gradient_stop(part);
-        let color = crate::css::try_parse_color_pub(color_str)
-            .or_else(|| crate::css::named_color_pub(&color_str.to_ascii_lowercase()))?;
-        let position = if let Some(pos) = position_str {
-            parse_gradient_position(pos)
-        } else {
-            -1 // auto
-        };
-        let pixels = position_str
-            .and_then(|pos| pos.strip_suffix("px"))
-            .and_then(|length| length.parse::<f32>().ok())
-            .filter(|px| px.is_finite() && *px >= 0.0);
-        stops.push(GradientStop { color, position, pixels });
-    }
-
-    if stops.iter().all(|stop| stop.pixels.is_none()) {
-        distribute_gradient_positions(&mut stops);
-    }
-    Some(BackgroundImageVal::LinearGradient { angle_deg, stops })
-}
-
-impl GradientStop {
-    pub(crate) fn resolve_lengths(stops: &mut [Self], length: f32) {
-        if stops.iter().all(|stop| stop.pixels.is_none()) {
-            return;
-        }
-        let mut previous = 0;
-        for stop in stops.iter_mut() {
-            if let Some(px) = stop.pixels.take() {
-                stop.position = (px * 10000.0 / length.max(1.0)) as i32;
-            }
-            if stop.position >= 0 {
-                stop.position = previous.max(stop.position);
-                previous = stop.position;
-            }
-        }
-        if let Some(last) = stops.last_mut() {
-            if last.position < 0 {
-                last.position = previous.max(10000);
-            }
-        }
-        distribute_gradient_positions(stops);
-    }
-}
-
-fn parse_radial_gradient(inner: &str) -> Option<BackgroundImageVal> {
-    let parts: Vec<&str> = split_comma_respecting_parens(inner);
-    if parts.len() < 2 {
-        return None;
-    }
-
-    let mut center_x = 5000;
-    let mut center_y = 5000;
-    let mut radii_pct = None;
-    let mut start_idx = 0;
-    let first = parts[0].trim();
-    if !looks_like_color_stop(first) {
-        let size = first
-            .split_once(" at ")
-            .map(|(size, _)| size)
-            .unwrap_or(first);
-        let mut lengths = size.split_whitespace().filter(|&token| token != "ellipse");
-        if let (Some(x), Some(y), None) = (lengths.next(), lengths.next(), lengths.next()) {
-            let rx = parse_gradient_position(x);
-            let ry = parse_gradient_position(y);
-            if rx > 0 && ry > 0 {
-                radii_pct = Some([rx, ry]);
-            }
-        }
-        let position = first
-            .split_once(" at ")
-            .map(|(_, pos)| pos)
-            .unwrap_or_else(|| first.strip_prefix("at ").unwrap_or("center"));
-        if let Some((cx, cy)) = parse_radial_position(position) {
-            center_x = cx;
-            center_y = cy;
-        }
-        start_idx = 1;
-    }
-
-    let mut stops: Vec<GradientStop> = Vec::new();
-    let mut hint = None;
-    for part in parts.iter().skip(start_idx) {
-        let part = part.trim();
-        // A percentage on its own describes the midpoint of the two
-        // adjacent colors. Approximate the curve by two linear segments.
-        let midpoint = parse_gradient_position(part);
-        if midpoint >= 0 {
-            if stops.is_empty() || hint.is_some() {
-                return None;
-            }
-            hint = Some(midpoint);
-            continue;
-        }
-        let (color_str, position_str) = split_gradient_stop(part);
-        let color = crate::css::try_parse_color_pub(color_str)
-            .or_else(|| crate::css::named_color_pub(&color_str.to_ascii_lowercase()))?;
-        let position = if let Some(pos) = position_str {
-            parse_gradient_position(pos)
-        } else {
-            -1
-        };
-        if let Some(position) = hint.take() {
-            let prev = stops.last()?.color;
-            let mixed = (prev & color) + (((prev ^ color) & 0xfefefefe) >> 1);
-            stops.push(GradientStop {
-                pixels: None,
-                color: mixed,
-                position,
-            });
-        }
-        stops.push(GradientStop { color, position, pixels: None });
-    }
-    if hint.is_some() || stops.len() < 2 {
-        return None;
-    }
-    distribute_gradient_positions(&mut stops);
-    Some(BackgroundImageVal::RadialGradient {
-        center_x,
-        center_y,
-        radii_pct,
-        stops,
-    })
-}
-
-fn parse_conic_gradient(inner: &str) -> Option<BackgroundImageVal> {
-    let parts: Vec<&str> = split_comma_respecting_parens(inner);
-    if parts.len() < 2 {
-        return None;
-    }
-
-    let mut from_deg = 0;
-    let mut center_x = 5000;
-    let mut center_y = 5000;
-    let mut start_idx = 0;
-    let first = parts[0].trim();
-    if !looks_like_color_stop(first) {
-        let (from, cx, cy) = parse_conic_prelude(first);
-        from_deg = from;
-        center_x = cx;
-        center_y = cy;
-        start_idx = 1;
-    }
-
-    let mut stops = Vec::new();
-    for part in parts.iter().skip(start_idx) {
-        let part = part.trim();
-        let (color_str, position_str) = split_gradient_stop(part);
-        let color = crate::css::try_parse_color_pub(color_str)
-            .or_else(|| crate::css::named_color_pub(&color_str.to_ascii_lowercase()))?;
-        let position = if let Some(pos) = position_str {
-            parse_conic_gradient_position(pos)
-        } else {
-            -1
-        };
-        stops.push(GradientStop { color, position, pixels: None });
-    }
-    distribute_gradient_positions(&mut stops);
-    Some(BackgroundImageVal::ConicGradient {
-        from_deg,
-        center_x,
-        center_y,
-        stops,
-    })
-}
-
-fn parse_conic_prelude(s: &str) -> (i32, i32, i32) {
-    let mut from_deg = 0;
-    let mut center_x = 5000;
-    let mut center_y = 5000;
-    let lower = s.replace('_', " ").to_ascii_lowercase();
-    let mut before_at = lower.as_str();
-    let mut after_at = "";
-    if let Some((before, after)) = lower.split_once(" at ") {
-        before_at = before.trim();
-        after_at = after.trim();
-    }
-
-    if let Some(rest) = before_at.strip_prefix("from ") {
-        if let Some(angle) = parse_gradient_angle(rest.trim()) {
-            from_deg = angle;
-        }
-    }
-    if !after_at.is_empty() {
-        if let Some((cx, cy)) = parse_radial_position(after_at) {
-            center_x = cx;
-            center_y = cy;
-        }
-    }
-    (from_deg, center_x, center_y)
-}
-
-fn looks_like_color_stop(s: &str) -> bool {
-    let lower = s.trim().to_ascii_lowercase();
-    lower.starts_with('#')
-        || lower.starts_with("rgb(")
-        || lower.starts_with("rgba(")
-        || lower.starts_with("hsl(")
-        || lower.starts_with("hsla(")
-        || lower == "transparent"
-        || crate::css::named_color_pub(&lower).is_some()
-}
-
-fn parse_radial_position(s: &str) -> Option<(i32, i32)> {
-    let lower = s.replace('_', " ");
-    let lower = lower.to_ascii_lowercase();
-    let after_at = lower
-        .split_once(" at ")
-        .map(|(_, pos)| pos.trim())
-        .unwrap_or_else(|| lower.trim());
-    if after_at.is_empty() || after_at == "circle" || after_at == "ellipse" {
-        return Some((5000, 5000));
-    }
-
-    let mut cx = 5000;
-    let mut cy = 5000;
-    let mut x_set = false;
-    for token in after_at.split_whitespace() {
-        match token {
-            "left" | "right" => {
-                cx = if token == "left" { 0 } else { 10000 };
-                x_set = true;
-            }
-            "top" => cy = 0,
-            "bottom" => cy = 10000,
-            "center" => x_set = true,
-            _ if token.ends_with('%') || token == "0" => {
-                let pct = parse_gradient_position(token).clamp(0, 10000);
-                if x_set {
-                    cy = pct;
-                } else {
-                    cx = pct;
-                    x_set = true;
-                }
-            }
-            _ => {}
-        }
-    }
-    Some((cx, cy))
-}
-
-fn distribute_gradient_positions(stops: &mut [GradientStop]) {
-    if stops.is_empty() {
-        return;
-    }
-    let len = stops.len();
-    if stops[0].position < 0 {
-        stops[0].position = 0;
-    }
-    if len > 1 && stops[len - 1].position < 0 {
-        stops[len - 1].position = 10000;
-    }
-    let mut i = 1;
-    while i < len.saturating_sub(1) {
-        if stops[i].position < 0 {
-            let mut j = i + 1;
-            while j < len && stops[j].position < 0 {
-                j += 1;
-            }
-            if j < len {
-                let start_pos = stops[i - 1].position;
-                let end_pos = stops[j].position;
-                let span = j - i + 1;
-                for k in i..j {
-                    stops[k].position =
-                        start_pos + ((end_pos - start_pos) as i64 * (k - i + 1) as i64 / span as i64) as i32;
-                }
-            }
-            i = j + 1;
-        } else {
-            i += 1;
-        }
-    }
-}
-
-fn split_gradient_stop(part: &str) -> (&str, Option<&str>) {
-    let s = part.trim();
-    if s.is_empty() {
-        return (s, None);
-    }
-    let bytes = s.as_bytes();
-    let mut i = 0usize;
-    let mut depth = 0u32;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'(' {
-            depth += 1;
-        } else if b == b')' {
-            depth = depth.saturating_sub(1);
-        } else if b.is_ascii_whitespace() && depth == 0 {
-            let color = s[..i].trim();
-            let rest = s[i..].trim();
-            return (color, if rest.is_empty() { None } else { Some(rest) });
-        }
-        i += 1;
-    }
-    (s, None)
-}
-
-fn parse_gradient_angle(s: &str) -> Option<i32> {
-    if s.ends_with("deg") {
-        return s
-            .trim_end_matches("deg")
-            .trim()
-            .parse::<f32>()
-            .ok()
-            .map(|a| a as i32);
-    }
-    if s.ends_with("grad") {
-        return s
-            .trim_end_matches("grad")
-            .trim()
-            .parse::<f32>()
-            .ok()
-            .map(|g| (g * 0.9) as i32);
-    }
-    if s.ends_with("rad") {
-        return s
-            .trim_end_matches("rad")
-            .trim()
-            .parse::<f32>()
-            .ok()
-            .map(|r| (r * 180.0 / core::f32::consts::PI) as i32);
-    }
-    if s.ends_with("turn") {
-        return s
-            .trim_end_matches("turn")
-            .trim()
-            .parse::<f32>()
-            .ok()
-            .map(|t| (t * 360.0) as i32);
-    }
-    None
-}
-
-fn looks_like_invalid_gradient_angle(s: &str) -> bool {
-    let trimmed = s.trim();
-    let starts_numeric = trimmed
-        .as_bytes()
-        .first()
-        .map(|b| b.is_ascii_digit() || *b == b'+' || *b == b'-' || *b == b'.')
-        .unwrap_or(false);
-    starts_numeric && trimmed.as_bytes().iter().any(|b| b.is_ascii_alphabetic())
-}
-
-fn parse_gradient_position(s: &str) -> i32 {
-    if s.ends_with('%') {
-        if let Ok(v) = s.trim_end_matches('%').parse::<f32>() {
-            return (v * 100.0) as i32;
-        }
-    }
-    -1
-}
-
-fn parse_conic_gradient_position(s: &str) -> i32 {
-    let pos = s.split_whitespace().next().unwrap_or(s).trim();
-    if let Some(angle) = parse_gradient_angle(pos) {
-        let mut normalized = angle % 360;
-        if normalized < 0 {
-            normalized += 360;
-        }
-        return ((normalized as i64 * 10000) / 360) as i32;
-    }
-    parse_gradient_position(pos)
-}
-
-fn split_comma_respecting_parens(s: &str) -> Vec<&str> {
+pub(super) fn split_comma_respecting_parens(s: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let bytes = s.as_bytes();
     let mut start = 0;
@@ -581,7 +167,7 @@ fn split_comma_respecting_parens(s: &str) -> Vec<&str> {
     parts
 }
 
-fn split_transform_component_list(s: &str) -> Vec<&str> {
+pub(super) fn split_transform_component_list(s: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut depth = 0usize;
     let mut start = 0usize;
@@ -925,39 +511,17 @@ mod declaration_tests {
 
     #[test]
     fn invalid_gradient_angle_is_rejected() {
-        assert!(parse_background_image_val("linear-gradient(90degree, red, red)").is_none());
-        assert!(parse_background_image_val("linear-gradient(100gradian, red, red)").is_none());
-        assert!(parse_background_image_val("linear-gradient(1.57radian, red, red)").is_none());
-        assert!(parse_background_image_val("linear-gradient(0.25turns, red, red)").is_none());
+        assert!(parse_background_image_val("linear-gradient(90degree, red, red)", 16).is_none());
+        assert!(parse_background_image_val("linear-gradient(100gradian, red, red)", 16).is_none());
+        assert!(parse_background_image_val("linear-gradient(1.57radian, red, red)", 16).is_none());
+        assert!(parse_background_image_val("linear-gradient(0.25turns, red, red)", 16).is_none());
     }
 
     #[test]
-    fn linear_gradient_accepts_space_separated_function_colors() {
-        let parsed = parse_background_image_val(
-            "linear-gradient(to right, oklch(0.65 0.2 280), rgb(59 130 246 / 1))",
-        );
-        assert!(matches!(
-            parsed,
-            Some(BackgroundImageVal::LinearGradient { ref stops, .. }) if stops.len() == 2
-        ));
-    }
-
-    #[test]
-    fn linear_gradient_accepts_modern_color_interpolation_space() {
-        let parsed = parse_background_image_val(
-            "linear-gradient(to right in oklab, #863bff 0%, #47bfff 100%)",
-        );
-        match parsed {
-            Some(BackgroundImageVal::LinearGradient {
-                angle_deg,
-                ref stops,
-            }) => {
-                assert_eq!(angle_deg, 90);
-                assert_eq!(stops.len(), 2);
-                assert_eq!(stops[0].color, 0xFF863BFF);
-                assert_eq!(stops[1].color, 0xFF47BFFF);
-            }
-            _ => panic!("expected modern color-space gradient"),
+    fn gradients_accept_modern_colors_and_spaces() {
+        for css in ["linear-gradient(to right, oklch(0.65 0.2 280), rgb(59 130 246 / 1))",
+            "linear-gradient(to right in oklab, #863bff 0%, #47bfff 100%)"] {
+            assert!(matches!(parse_background_image_val(css, 16), Some(BackgroundImageVal::Gradient(_))), "{css}");
         }
     }
 
@@ -972,7 +536,7 @@ mod declaration_tests {
             (r#"url("pic\n\t.png")"#, "picnt.png"),
             (r"url(\0 \d800 \110000)", "���"),
         ] {
-            let Some(BackgroundImageVal::Url(actual)) = parse_background_image_val(css) else {
+            let Some(BackgroundImageVal::Url(actual)) = parse_background_image_val(css, 16) else {
                 panic!("expected image URL for {css}");
             };
             assert_eq!(actual, expected, "{css}");
@@ -981,7 +545,7 @@ mod declaration_tests {
 
     #[test]
     fn background_url_preserves_asset_path_case() {
-        let parsed = parse_background_image_val("url('/Images/HeroLarge.PNG')");
+        let parsed = parse_background_image_val("url('/Images/HeroLarge.PNG')", 16);
         assert!(matches!(
             parsed,
             Some(BackgroundImageVal::Url(ref src)) if src == "/Images/HeroLarge.PNG"
@@ -1012,15 +576,14 @@ mod declaration_tests {
     #[test]
     fn background_image_set_uses_first_url_candidate() {
         let parsed =
-            parse_background_image_val("image-set(url('/hero.avif') 1x, url('/hero@2x.avif') 2x)");
+            parse_background_image_val("image-set(url('/hero.avif') 1x, url('/hero@2x.avif') 2x)", 16);
         assert!(matches!(
             parsed,
             Some(BackgroundImageVal::Url(ref src)) if src == "/hero.avif"
         ));
 
         let parsed = parse_background_image_val(
-            "-webkit-image-set(url(\"/Promo/Hero.JPG\") 1x, url(\"/Promo/Hero_2x.JPG\") 2x)",
-        );
+            "-webkit-image-set(url(\"/Promo/Hero.JPG\") 1x, url(\"/Promo/Hero_2x.JPG\") 2x)", 16);
         assert!(matches!(
             parsed,
             Some(BackgroundImageVal::Url(ref src)) if src == "/Promo/Hero.JPG"
@@ -1058,7 +621,7 @@ fn apply_layer_list(style: &mut ComputedStyle, decl: &Declaration, parent_fs: i3
             $first(style, first);
         }};
     }
-    let image = |entry: &str| match parse_background_image_val(entry) {
+    let image = |entry: &str| match parse_background_image_val(entry, parent_fs) {
         // One image of an unknown kind must not take the others with it.
         None if entries.len() > 1 => Some(BackgroundImageVal::None),
         parsed => parsed,

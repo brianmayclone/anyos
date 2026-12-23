@@ -33,6 +33,7 @@ pub use cache::{
     ImageCache, ImageEntry, PROGRESSIVE_BAND_VIEWPORTS_AFTER, PROGRESSIVE_BAND_VIEWPORTS_BEFORE,
 };
 pub use raster::parse_color_value;
+pub(crate) use raster::gradient_axis;
 pub use types::{FormControl, HitKind};
 
 /// Public selection endpoints (document coordinates).
@@ -46,8 +47,9 @@ pub struct TextSelectionPoints {
 
 use raster::{parse_date_value, parse_time_value, rasterize_draw_cmd, rasterize_masked_cmd};
 use raster_utils::{
-    alpha_blend, darken_color, interpolate_gradient_color, lighten_color, resolve_axis_origin,
+    alpha_blend, darken_color, lighten_color, resolve_axis_origin,
 };
+pub(crate) use raster_utils::interpolate_gradient_color;
 use tile::{
     TileCache, TileCanvas, BUFFER_ZONE, IDLE_PRERENDER_CANVAS_VIEWPORTS_AFTER,
     IDLE_PRERENDER_CANVAS_VIEWPORTS_BEFORE, IDLE_PRERENDER_VIEWPORTS_AFTER,

@@ -368,6 +368,7 @@ impl DisplayList {
                 clip_rect,
                 origin_rect: scaled(self.box_area_rect(abs_x, abs_y, bx, layer.origin)),
                 image: layer.image.clone(),
+                current: bx.color,
                 size: layer.size,
                 repeat: layer.repeat,
                 position_x: layer.x.value,
@@ -377,69 +378,15 @@ impl DisplayList {
                 offset: [layer.x.offset, layer.y.offset],
                 scale: [bx.transform_sx, bx.transform_sy],
             };
-            crate::renderer::raster::resolve_layer_stops(&mut kind);
             if clip_rect.2 > 0 && clip_rect.3 > 0 {
                 self.push(clip_rect.0, clip_rect.1, clip_rect.2, clip_rect.3, DrawKind::Layer(alloc::boxed::Box::new(kind)));
             }
             return;
         }
         match &layer.image {
-            BackgroundImageVal::LinearGradient { angle_deg, stops } => {
-                if stops.len() < 2 {
-                    return;
-                }
+            BackgroundImageVal::Gradient(gradient) => {
                 // Preserve both axes and the full gradient origin across tiles.
-                let mut stops = stops.clone();
-                let length = crate::renderer::raster::gradient_axis(*angle_deg, bg_w, bg_h).2;
-                crate::style::GradientStop::resolve_lengths(&mut stops, length);
-                self.push(bg_x, bg_y, bg_w, bg_h, DrawKind::LinearGradient {
-                    angle_deg: *angle_deg,
-                    stops,
-                });
-            }
-            BackgroundImageVal::RadialGradient {
-                center_x,
-                center_y,
-                radii_pct,
-                stops,
-            } => {
-                if stops.len() < 2 {
-                    return;
-                }
-                self.push(
-                    bg_x,
-                    bg_y,
-                    bg_w,
-                    bg_h,
-                    DrawKind::RadialGradient {
-                        center_x: *center_x,
-                        center_y: *center_y,
-                        radii_pct: *radii_pct,
-                        stops: stops.clone(),
-                    },
-                );
-            }
-            BackgroundImageVal::ConicGradient {
-                from_deg,
-                center_x,
-                center_y,
-                stops,
-            } => {
-                if stops.len() < 2 {
-                    return;
-                }
-                self.push(
-                    bg_x,
-                    bg_y,
-                    bg_w,
-                    bg_h,
-                    DrawKind::ConicGradient {
-                        from_deg: *from_deg,
-                        center_x: *center_x,
-                        center_y: *center_y,
-                        stops: stops.clone(),
-                    },
-                );
+                self.push(bg_x, bg_y, bg_w, bg_h, DrawKind::Gradient(gradient.place(bg_w, bg_h, bx.color)));
             }
             BackgroundImageVal::Url(ref src) => {
                 if !src.is_empty() {

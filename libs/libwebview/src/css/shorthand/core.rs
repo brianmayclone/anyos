@@ -20,10 +20,38 @@ fn is_expandable_shorthand(p: &Property) -> bool {
             | Property::Mask
             | Property::TextDecoration
             | Property::Inset
+            | Property::BorderInline
+            | Property::BorderBlock
+            | Property::MarginInline
+            | Property::MarginBlock
+            | Property::PaddingInline
+            | Property::PaddingBlock
+            | Property::InsetInline
+            | Property::InsetBlock
+            | Property::BorderInlineWidth
+            | Property::BorderBlockWidth
+            | Property::BorderInlineStyle
+            | Property::BorderBlockStyle
+            | Property::BorderInlineColor
+            | Property::BorderBlockColor
             | Property::GridTemplate
             | Property::Grid
             | Property::GridTemplateAreas
     )
+}
+
+/// One value for both sides, or one for the start and one for the end.
+fn expand_pair_shorthand(value_str: &str, start: Property, end: Property) -> Vec<Declaration> {
+    let parts = split_top_level_whitespace(value_str);
+    let (first, last) = match parts.as_slice() {
+        [both] => (both, both),
+        [first, last] => (first, last),
+        _ => return Vec::new(),
+    };
+    [(start, first), (end, last)].into_iter().map(|(property, text)| {
+        let value = parse_property_value_ast(&property, text);
+        Declaration { property, value, important: false }
+    }).collect()
 }
 
 fn expand_shorthand(property: Property, value_str: &str) -> Vec<Declaration> {
@@ -94,6 +122,22 @@ fn expand_shorthand(property: Property, value_str: &str) -> Vec<Declaration> {
         Property::BorderRadius => expand_border_radius_shorthand(value_str),
         Property::Outline => expand_outline_shorthand(value_str),
         Property::TextDecoration => expand_text_decoration_shorthand(value_str),
+        Property::BorderInline => [Property::BorderLeft, Property::BorderRight]
+            .into_iter().flat_map(|side| expand_shorthand(side, value_str)).collect(),
+        Property::BorderBlock => [Property::BorderTop, Property::BorderBottom]
+            .into_iter().flat_map(|side| expand_shorthand(side, value_str)).collect(),
+        Property::MarginInline => expand_pair_shorthand(value_str, Property::MarginLeft, Property::MarginRight),
+        Property::MarginBlock => expand_pair_shorthand(value_str, Property::MarginTop, Property::MarginBottom),
+        Property::PaddingInline => expand_pair_shorthand(value_str, Property::PaddingLeft, Property::PaddingRight),
+        Property::PaddingBlock => expand_pair_shorthand(value_str, Property::PaddingTop, Property::PaddingBottom),
+        Property::InsetInline => expand_pair_shorthand(value_str, Property::Left, Property::Right),
+        Property::InsetBlock => expand_pair_shorthand(value_str, Property::Top, Property::Bottom),
+        Property::BorderInlineWidth => expand_pair_shorthand(value_str, Property::BorderLeftWidth, Property::BorderRightWidth),
+        Property::BorderBlockWidth => expand_pair_shorthand(value_str, Property::BorderTopWidth, Property::BorderBottomWidth),
+        Property::BorderInlineStyle => expand_pair_shorthand(value_str, Property::BorderLeftStyle, Property::BorderRightStyle),
+        Property::BorderBlockStyle => expand_pair_shorthand(value_str, Property::BorderTopStyle, Property::BorderBottomStyle),
+        Property::BorderInlineColor => expand_pair_shorthand(value_str, Property::BorderLeftColor, Property::BorderRightColor),
+        Property::BorderBlockColor => expand_pair_shorthand(value_str, Property::BorderTopColor, Property::BorderBottomColor),
         Property::Inset => expand_box_shorthand(
             value_str,
             Property::Top,

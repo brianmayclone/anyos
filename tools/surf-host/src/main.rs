@@ -3870,9 +3870,7 @@ fn debug_dump_interesting_styles(wv: &libwebview::WebView, dom: &libwebview::dom
         match value {
             libwebview::style::BackgroundImageVal::None => "none",
             libwebview::style::BackgroundImageVal::Url(_) => "url",
-            libwebview::style::BackgroundImageVal::LinearGradient { .. } => "linear-gradient",
-            libwebview::style::BackgroundImageVal::RadialGradient { .. } => "radial-gradient",
-            libwebview::style::BackgroundImageVal::ConicGradient { .. } => "conic-gradient",
+            libwebview::style::BackgroundImageVal::Gradient(_) => "gradient",
         }
     }
     fn has_ancestor_with_class(dom: &libwebview::dom::Dom, node_id: usize, needle: &str) -> bool {
@@ -4161,9 +4159,7 @@ fn debug_dump_named_styles(wv: &libwebview::WebView, dom: &libwebview::dom::Dom)
         let bg_image = match &style.background_image {
             libwebview::style::BackgroundImageVal::None => "none",
             libwebview::style::BackgroundImageVal::Url(_) => "url",
-            libwebview::style::BackgroundImageVal::LinearGradient { .. } => "linear-gradient",
-            libwebview::style::BackgroundImageVal::RadialGradient { .. } => "radial-gradient",
-            libwebview::style::BackgroundImageVal::ConicGradient { .. } => "conic-gradient",
+            libwebview::style::BackgroundImageVal::Gradient(_) => "gradient",
         };
         eprintln!(
             "[surf-host] named-style node={} id={} bounds={:?} top={:?}/{:?} left={:?}/{:?} right={:?}/{:?} bottom={:?}/{:?} padding=({}, {}, {}, {}) margin=({}, {}, {}, {}) bg_pos=({}, {}) bg_image={}",
