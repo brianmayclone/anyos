@@ -437,7 +437,9 @@ done:
 }
 
 static u32 xs_validate(Object *, XmlTree *);
-static u32 reload(Object *o, const u16 *s, int file, Bool *ok) {
+// A source is a string of XML, the path of a file or bytes in memory.
+enum { FROM_TEXT, FROM_FILE, FROM_BYTES };
+static u32 reload(Object *o, const void *s, u32 size, int kind, Bool *ok) {
     if (!ok)
         return POINTER;
     *ok = 0;
@@ -446,14 +448,16 @@ static u32 reload(Object *o, const u16 *s, int file, Bool *ok) {
     o->tree = NULL;
     *o->error = (XmlError){0};
     o->ready = 4;
-    if (file)
+    if (kind == FROM_FILE)
         o->tree = read_local(o, s);
+    else if (kind == FROM_BYTES)
+        o->tree = xml_parse_file(s, size, o->preserve, o->error);
     else if (SysStringByteLen(s) & 1)
         *o->error = (XmlError){.code = INVALID, .reason = L"Odd XML string byte length"};
     else
         o->tree = xml_parse(s, SysStringLen(s), o->preserve, o->error);
     if (!o->tree) {
-        if (file && local_path(s)) {
+        if (kind == FROM_FILE && local_path(s)) {
             u32 n = GetFullPathNameW(s, XML_ERROR_PATH_LIMIT, o->error->path, NULL);
             if (!n || n >= XML_ERROR_PATH_LIMIT)
                 o->error->path[0] = 0;
@@ -473,12 +477,59 @@ static u32 reload(Object *o, const u16 *s, int file, Bool *ok) {
     *ok = -1;
     return 0;
 }
-static u32 __stdcall load_xml(Object *o, const u16 *s, Bool *ok) { return reload(o, s, 0, ok); }
+static u32 __stdcall load_xml(Object *o, const u16 *s, Bool *ok) { return reload(o, s, 0, FROM_TEXT, ok); }
+
+// IStream and ISequentialStream begin alike.
+typedef struct ByteStream {
+    const struct {
+        u32(__stdcall *query)(struct ByteStream *, const void *, void **);
+        u32(__stdcall *retain)(struct ByteStream *);
+        u32(__stdcall *release)(struct ByteStream *);
+        u32(__stdcall *read)(struct ByteStream *, void *, u32, u32 *);
+    } *vt;
+} ByteStream;
+static u32 load_stream(Object *o, ByteStream *source, Bool *ok) {
+    static const u32 sequential[] = {0x0c733a30, 0x11ce2a1c, 0xaa00e5ad, 0x3d774400};
+    static const u32 stream[] = {0x0000000c, 0, 0xc0, 0x46000000};
+    ByteStream *in = NULL;
+    if (!source || ((source->vt->query(source, sequential, (void **)&in) || !in) &&
+                    (source->vt->query(source, stream, (void **)&in) || !in)))
+        return INVALID;
+    u8 *bytes = NULL;
+    u32 size = 0, room = 0, hr = 0;
+    for (;;) {
+        if (size == room) {
+            room = room ? room * 2 : 65536;
+            u8 *more = size < XML_BYTE_LIMIT ? malloc(room) : NULL;
+            if (!more) {
+                hr = OOM;
+                break;
+            }
+            for (u32 i = 0; i < size; ++i) more[i] = bytes[i];
+            free(bytes);
+            bytes = more;
+        }
+        u32 got = 0;
+        hr = in->vt->read(in, bytes + size, room - size, &got);
+        if (hr >> 31 || !got || got > room - size) break;
+        size += got;
+    }
+    in->vt->release(in);
+    if (!(hr >> 31)) hr = size <= XML_BYTE_LIMIT ? reload(o, bytes, size, FROM_BYTES, ok) : (u32)INVALID;
+    free(bytes);
+    return hr;
+}
 static u32 __stdcall load(Object *o, Variant source, Bool *ok) {
     if (!ok)
         return POINTER;
     *ok = 0;
-    return source.type == VT_BSTR ? reload(o, source.string, 1, ok) : (u32)INVALID;
+    enum { BY_REFERENCE = 0x4000, VARIANT = 12, BYTES = VT_ARRAY | 17 };
+    if (source.type == (BY_REFERENCE | VARIANT) && source.object) source = *(const Variant *)source.object;
+    if (source.type == VT_BSTR) return reload(o, source.string, 0, FROM_FILE, ok);
+    if (source.type == VT_UNKNOWN || source.type == VT_DISPATCH) return load_stream(o, source.object, ok);
+    const SafeArray *a = source.type == BYTES ? source.object : NULL;
+    if (!a || a->dims != 1 || a->width != 1 || !a->data || a->bounds[0].count > XML_BYTE_LIMIT) return INVALID;
+    return reload(o, a->data, a->bounds[0].count, FROM_BYTES, ok);
 }
 
 static u32 return_text(u16 **out, const u16 *s) {
@@ -1067,8 +1118,14 @@ typedef struct {
     Predicate *test;
     int literal;
 } Step;
+// One path of a union: its steps, where it starts and whether it began with //.
+typedef struct {
+    u32 first, count, root;
+    int deep;
+} Branch;
 typedef struct {
     Step steps[32];
+    Branch branches[16];
     Predicate *pool;
     const u16 *bindings;
     u32 used;
@@ -1503,49 +1560,65 @@ static u32 context_selection(Object *o, int absolute, int single, Object **out) 
     return 0;
 }
 
+// Read one location path. It ends at a union operator or with the text.
+static u32 query_branch(Object *o, const u16 **cursor, Branch *b, u32 *used, int tag_name, Query *q) {
+    const u16 *s = *cursor;
+    *b = (Branch){*used, 0, o->index, tag_name};
+    if (!tag_name && s[0] == '.' && s[1] == '/')
+        ++s;
+    if (!tag_name && *s == '/') {
+        if (s == *cursor)
+            b->root = 0;
+        if (*++s == '/') {
+            b->deep = 1;
+            ++s;
+        }
+    }
+    for (;;) {
+        if (*used == 32)
+            return INVALID;
+        Step *step = &q->steps[(*used)++];
+        ++b->count;
+        *step = (Step){0};
+        if (!path_step(&s, step, q))
+            return q->oom ? OOM : INVALID;
+        // MSXML 3 defaults to XSLPattern. Its unprefixed names match
+        // literal node names even underneath a default XML namespace.
+        step->literal = tag_name || document(o)->xsl_pattern;
+        if (!step->literal && !expand_name(&step->name, &step->uri, q->bindings))
+            return INVALID;
+        if (tag_name && (step->kind != XML_ELEMENT || step->test))
+            return INVALID;
+        const u16 *after = s;
+        path_spaces(&after);
+        if (!*s || (!tag_name && *after == '|')) {
+            *cursor = *s ? after : s;
+            return 0;
+        }
+        if (tag_name || *s++ != '/' || step->kind != XML_ELEMENT)
+            return INVALID;
+    }
+}
 static u32 query_steps(Object *o, const u16 *path, Object **out, int single, int tag_name, Query *q) {
-    Step *steps = q->steps;
     DOM_ACCESS(o);
     u32 units = SysStringLen(path);
     if (!units || units > 4096 || (SysStringByteLen(path) & 1))
         return INVALID;
     if (!tag_name && units == 1 && (*path == '/' || *path == '.'))
         return context_selection(o, *path == '/', single, out);
-    const u16 *s = path;
-    int deep = tag_name;
-    u32 root = o->index;
-    if (!tag_name && s[0] == '.' && s[1] == '/')
-        ++s;
-    if (!tag_name && *s == '/') {
-        if (s == path)
-            root = 0;
-        if (*++s == '/') {
-            deep = 1;
-            ++s;
-        }
-    }
     q->bindings = (o->owner ? o->owner : o)->namespaces;
-
-    u32 count = 0;
-    for (;;) {
-        if (count == 32)
+    const u16 *s = path;
+    u32 branches = 0, used = 0, root = o->index;
+    do {
+        if (branches == sizeof(q->branches) / sizeof(*q->branches))
             return INVALID;
-        steps[count] = (Step){0};
-        if (!path_step(&s, &steps[count++], q))
-            return q->oom ? OOM : INVALID;
-        Step *step = &steps[count-1];
-        // MSXML 3 defaults to XSLPattern. Its unprefixed names match
-        // literal node names even underneath a default XML namespace.
-        step->literal = tag_name || document(o)->xsl_pattern;
-        if (!step->literal && !expand_name(&step->name, &step->uri, q->bindings))
-            return INVALID;
-        if (tag_name && (steps[0].kind != XML_ELEMENT || steps[0].test))
-            return INVALID;
-        if (!*s)
-            break;
-        if (tag_name || *s++ != '/' || steps[count-1].kind != XML_ELEMENT)
-            return INVALID;
-    }
+        Branch *b = &q->branches[branches++];
+        u32 hr = query_branch(o, &s, b, &used, tag_name, q);
+        if (hr)
+            return hr;
+        if (b->root < root)
+            root = b->root;
+    } while (path_token(&s, '|'));
     if (s != path + units)
         return INVALID;
     const XmlNode *nodes = o->tree ? o->tree->nodes : NULL;
@@ -1553,8 +1626,14 @@ static u32 query_steps(Object *o, const u16 *path, Object **out, int single, int
     Object *list = NULL;
     if (!single && !(list = make(o, LIST, root, end - root)))
         return OOM;
+    // A single walk returns the union in document order, each node once.
     for (u32 i = root + 1; i < end; ++i) {
-        if (!matches(nodes, i, root, deep, steps, count))
+        int found = 0;
+        for (u32 k = 0; k < branches && !found; ++k) {
+            const Branch *b = &q->branches[k];
+            found = i < nodes[b->root].end && matches(nodes, i, b->root, b->deep, q->steps + b->first, b->count);
+        }
+        if (!found)
             continue;
         if (single)
             return node(o, i, out);

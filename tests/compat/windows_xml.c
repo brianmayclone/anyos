@@ -64,6 +64,7 @@ IMPORT int __stdcall GetExitCodeThread(uintptr_t, U *);
 IMPORT int __stdcall DeleteFileW(const W *);
 IMPORT U __stdcall GetErrorInfo(U, void **);
 IMPORT __declspec(noreturn) void __stdcall ExitProcess(U);
+IMPORT U __stdcall CreateStreamOnHGlobal(void *, int, Dom **);
 
 #define SLOT(o, i, ...) ((U(__stdcall *)(Dom *, ##__VA_ARGS__))((o)->vt[(i)]))
 static U release(Dom *o) { return SLOT(o, 2)(o); }
@@ -145,7 +146,18 @@ static int compare_test(Dom *d, W *key) {
         !finds(d, L"//p:E[ms:string-compare(substring(@Long,6),'VFS')=0]", L"2") ||
         !finds(d, L"//p:E[ms:string-compare(substring(@Long,0,3),'Ro')=0]", L"1"))
         return 503;
-    Dom *match = NULL;
+    // A union lists every node once, in document order, relative or absolute.
+    Dom *match = NULL, *third = NULL;
+    U total = 0;
+    if (!finds(d, L"//p:None|/p:Root/p:E[@Long='Root\\VFS'] | //p:E[@Long='Root\\VFS']", L"2") ||
+        !finds(d, L"p:Root/p:E[not(@Long)]|p:Root/p:E", L"1") || !finds(d, L"//p:A|//p:B", NULL) ||
+        lookup(d, 36, L"//p:E|/p:Root/p:E[not(@Long)]|//p:E/@Long", &match) ||
+        SLOT(match, 8, U *)(match, &total) || total != 5 || SLOT(match, 7, U, Dom **)(match, 4, &third) ||
+        !string_is(third, 26, L"3") || release(third)) return 505;
+    release(match);
+    match = NULL;
+    if (lookup(d, 37, L"//p:E|", &match) != 0x80070057 || match || lookup(d, 37, L"|//p:E", &match) != 0x80070057 || match)
+        return 506;
     if (lookup(d, 37, L"//p:E[ms:string-compare(@Long)=0]", &match) != 0x80070057 || match ||
         lookup(d, 37, L"//p:E[string-compare(@Long,'a')=0]", &match) != 0x80070057 || match ||
         lookup(d, 37, L"//p:E[ms:string-compare(@Long,'a')]", &match) != 0x80070057 || match)
@@ -158,6 +170,28 @@ static int load_is(Dom *o, const W *path, int success) {
     U hr = SLOT(o, 58, Value, Bool *)(o, source, &ok);
     VariantClear(&source);
     return hr == (U)!success && ok == (success ? -1 : 0);
+}
+// Bytes in a SAFEARRAY, directly and by reference, and an IStream.
+static int memory_test(Dom *o) {
+    static const char xml[] = "<?xml version=\"1.0\" encoding=\"utf-8\"?><m>v\xc3\xa4</m>";
+    struct { W dims, flags; U width, locks; const void *data; U count; int lower; } array =
+        {1, 0, 1, 0, xml, sizeof xml - 1, 0};
+    Value bytes = {.type = 0x2011}, reference = {.type = 0x400c}, stream = {.type = 13};
+    bytes.record.record = &array;
+    reference.record.record = &bytes;
+    Bool ok = 0;
+    if (SLOT(o, 58, Value, Bool *)(o, bytes, &ok) || ok != -1 || !string_is(o, 26, L"v\u00e4")) return 0;
+    if (SLOT(o, 58, Value, Bool *)(o, reference, &ok) || ok != -1) return 0;
+    array.dims = 2;
+    if (SLOT(o, 58, Value, Bool *)(o, bytes, &ok) != 0x80070057 || ok) return 0;
+    array.dims = 1, array.count = 0;
+    if (!SLOT(o, 58, Value, Bool *)(o, bytes, &ok) || ok) return 0;
+    U n;
+    if (CreateStreamOnHGlobal(NULL, 1, &stream.object) ||
+        SLOT(stream.object, 4, const void *, U, U *)(stream.object, xml, sizeof xml - 1, &n) ||
+        SLOT(stream.object, 5, int64_t, U, void *)(stream.object, 0, 0, NULL)) return 0;
+    int good = !SLOT(o, 58, Value, Bool *)(o, stream, &ok) && ok == -1 && string_is(o, 26, L"v\u00e4");
+    return good && !SLOT(stream.object, 2)(stream.object);
 }
 static int file_test(Dom *o, const void *data, U n, const W *expected) {
     W dir[260], path[260];
@@ -710,6 +744,7 @@ static int exercise(Dom *o) {
     if (!load_is(o, L"https://invalid.invalid/data.xml", 0) || !load_is(o, L"\\\\host\\data.xml", 0) ||
         !load_is(o, L"file:///local", 0))
         return 22;
+    if (!memory_test(o)) return 120;
     W *embedded = SysAllocStringLen(L"<a/>\0x", 6);
     Bool ok;
     if (!embedded || SysStringLen(embedded) != 6 || SysStringByteLen(embedded) != 12 ||
@@ -1690,7 +1725,6 @@ static int task_allocator(void) {
 #ifdef _WIN64
 IMPORT uintptr_t LoadLibraryA(const char *);
 IMPORT void *GetProcAddress(uintptr_t, const char *);
-IMPORT U CreateStreamOnHGlobal(void *, int, Dom **);
 
 static int xmllite(void) {
     uintptr_t dll = LoadLibraryA("xmllite.dll");

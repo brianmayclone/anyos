@@ -716,8 +716,9 @@ of [the MSXML document interface](https://learn.microsoft.com/en-us/previous-ver
   processing instructions. Asynchronous loading and external resolution
   requests cannot be enabled.
 - The DOM supports element, text, attribute and collection access, plus
-  simple paths, leading descendant searches, wildcards, attribute tests
-  and `text()`. Attribute predicates can compare the result of
+  simple paths, leading descendant searches, wildcards, attribute tests,
+  `text()` and up to 16 paths joined with `|`. `load` takes a local path,
+  a byte array or an `IStream`. Attribute predicates can compare the result of
   `translate(@name, 'ABC', 'abc')` with a literal. Unsupported XPath
   syntax fails. Parse errors clear the current document while retained
   nodes keep their original data.
