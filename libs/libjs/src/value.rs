@@ -550,53 +550,85 @@ fn div_by_u32(mag: &mut Vec<u32>, divisor: u32) -> u32 {
     rem as u32
 }
 
+/// Quotient rounded towards zero, and the remainder with the sign of `a`.
 fn div_rem(a: &JsBigInt, b: &JsBigInt) -> (JsBigInt, JsBigInt) {
-    // Simple long division via repeated subtraction (for now).
-    if a.is_zero() {
-        return (JsBigInt::zero(), JsBigInt::zero());
-    }
-    if cmp_mag(&a.digits, &b.digits) == core::cmp::Ordering::Less {
-        return (JsBigInt::zero(), a.clone());
-    }
-    // Use digit-by-digit division.
-    let mut remainder = JsBigInt::zero();
-    let mut quotient_digits = vec![0u32; a.digits.len()];
-    let abs_b = JsBigInt {
-        negative: false,
-        digits: b.digits.clone(),
+    let trim = |digits: &[u32]| {
+        let len = digits.iter().rposition(|&digit| digit != 0).map_or(0, |index| index + 1);
+        digits[..len].to_vec()
     };
-    for i in (0..a.digits.len()).rev() {
-        // Shift remainder left by one digit and add a.digits[i].
-        remainder.digits.insert(0, a.digits[i]);
-        while remainder.digits.last() == Some(&0) {
-            remainder.digits.pop();
-        }
-        // Find how many times b fits into remainder.
-        let mut count = 0u32;
-        while cmp_mag(&remainder.digits, &abs_b.digits) != core::cmp::Ordering::Less {
-            remainder = remainder.sub(&abs_b);
-            count += 1;
-            if count > u32::MAX - 1 {
+    let (dividend, divisor) = (trim(&a.digits), trim(&b.digits));
+    let (quotient, remainder) = if divisor.is_empty() || cmp_mag(&dividend, &divisor).is_lt() {
+        (Vec::new(), dividend)
+    } else if let [divisor] = divisor[..] {
+        let mut quotient = dividend;
+        let remainder = div_by_u32(&mut quotient, divisor);
+        (quotient, vec![remainder])
+    } else {
+        long_division(&dividend, &divisor)
+    };
+    let signed = |digits: Vec<u32>, negative: bool| {
+        let digits = trim(&digits);
+        JsBigInt { negative: negative && !digits.is_empty(), digits }
+    };
+    (signed(quotient, a.negative != b.negative), signed(remainder, a.negative))
+}
+
+/// Knuth, The Art of Computer Programming, volume 2, 4.3.1, algorithm D.
+/// Needs a divisor of at least two words that is not above the dividend.
+fn long_division(dividend: &[u32], divisor: &[u32]) -> (Vec<u32>, Vec<u32>) {
+    let shift = divisor[divisor.len() - 1].leading_zeros();
+    let shifted = |digits: &[u32]| {
+        let mut carry = 0u64;
+        let mut words: Vec<u32> = digits.iter().map(|&digit| {
+            carry |= (digit as u64) << shift;
+            let word = carry as u32;
+            carry >>= 32;
+            word
+        }).collect();
+        words.push(carry as u32);
+        words
+    };
+    let mut rest = shifted(dividend);
+    let mut by = shifted(divisor);
+    by.pop();
+    let count = by.len();
+    let (high, next) = (by[count - 1] as u64, by[count - 2] as u64);
+    let mut quotient = vec![0u32; rest.len() - count];
+    for at in (0..quotient.len()).rev() {
+        let top = (rest[at + count] as u64) << 32 | rest[at + count - 1] as u64;
+        // The estimate is at most two too large, one after this correction.
+        let (mut guess, mut left) = (top / high, top % high);
+        while guess >> 32 != 0 || guess * next > (left << 32 | rest[at + count - 2] as u64) {
+            guess -= 1;
+            left += high;
+            if left >> 32 != 0 {
                 break;
             }
         }
-        quotient_digits[i] = count;
+        let (mut carry, mut borrow) = (0u64, false);
+        for index in 0..=count {
+            carry += guess * by.get(index).copied().unwrap_or(0) as u64;
+            let (word, first) = rest[at + index].overflowing_sub(carry as u32);
+            let (word, second) = word.overflowing_sub(borrow as u32);
+            rest[at + index] = word;
+            borrow = first || second;
+            carry >>= 32;
+        }
+        if borrow {
+            guess -= 1;
+            let mut carry = 0u64;
+            for index in 0..=count {
+                carry += rest[at + index] as u64 + by.get(index).copied().unwrap_or(0) as u64;
+                rest[at + index] = carry as u32;
+                carry >>= 32;
+            }
+        }
+        quotient[at] = guess as u32;
     }
-    while quotient_digits.last() == Some(&0) {
-        quotient_digits.pop();
-    }
-    let q_neg = a.negative != b.negative && !quotient_digits.is_empty();
-    let r_neg = a.negative && !remainder.is_zero();
-    (
-        JsBigInt {
-            negative: q_neg,
-            digits: quotient_digits,
-        },
-        JsBigInt {
-            negative: r_neg,
-            digits: remainder.digits,
-        },
-    )
+    let remainder = (0..count).map(|index| {
+        ((rest[index] as u64 | (rest[index + 1] as u64) << 32) >> shift) as u32
+    }).collect();
+    (quotient, remainder)
 }
 
 fn digit_char(d: u32) -> char {
@@ -2065,4 +2097,51 @@ fn bigint_to_string_native(vm: &mut crate::vm::Vm, args: &[JsValue]) -> JsValue 
 
 fn bigint_value_of_native(vm: &mut crate::vm::Vm, _args: &[JsValue]) -> JsValue {
     vm.current_this.clone()
+}
+
+#[cfg(test)]
+mod big_int_tests {
+    use super::*;
+
+    #[test]
+    fn division_matches_128_bit_arithmetic() {
+        let big = |value: i128| JsBigInt::from_str(&alloc::format!("{value}")).unwrap();
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut random = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            // Words of all zeros and all ones reach the rare corrections.
+            match state >> 61 {
+                0 => 0,
+                1 => u64::MAX,
+                2 => 0xffff_ffff,
+                3 => 0xffff_ffff_0000_0000,
+                4 => 0x8000_0000_0000_0000,
+                _ => state.rotate_left(23),
+            }
+        };
+        for round in 0..200_000u32 {
+            let wide = |high: u64, low: u64| ((high as u128) << 64 | low as u128) as i128;
+            let a = wide(random(), random()) >> (round % 90);
+            let b = wide(random(), random()) >> (round / 90 % 120);
+            if b == 0 || (a == i128::MIN && b == -1) {
+                continue;
+            }
+            assert_eq!(big(a).div(&big(b)).to_string_radix(10), alloc::format!("{}", a / b), "{a} / {b}");
+            assert_eq!(big(a).rem(&big(b)).to_string_radix(10), alloc::format!("{}", a % b), "{a} % {b}");
+        }
+    }
+
+    #[test]
+    fn long_division_restores_the_dividend() {
+        let base = JsBigInt::from_str("987654321098765432109876543210987654321").unwrap();
+        let a = base.pow(&JsBigInt::from_i64(40)).unwrap();
+        for exponent in 1..40 {
+            let b = base.pow(&JsBigInt::from_i64(exponent)).unwrap().add(&JsBigInt::from_i64(7));
+            let (quotient, remainder) = (a.div(&b), a.rem(&b));
+            assert!(remainder.cmp_val(&b).is_lt());
+            assert!(quotient.mul(&b).add(&remainder).cmp_val(&a).is_eq());
+        }
+    }
 }

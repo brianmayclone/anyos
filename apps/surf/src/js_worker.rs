@@ -8,6 +8,7 @@
 
 use alloc::collections::VecDeque;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use anyos_std::ipc;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -67,11 +68,15 @@ static RESULT_NOTIFY_PENDING: AtomicBool = AtomicBool::new(false);
 static WAKE_CHANNEL: AtomicU32 = AtomicU32::new(0);
 static WAITING_SUB: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_WORKERS: AtomicU32 = AtomicU32::new(0);
-static BUSY_WORKERS: AtomicU32 = AtomicU32::new(0);
+/// Identifies the worker that serves the queue. A worker replaced while it was
+/// stuck in the script of an abandoned page finds another number and exits.
+static WORKER_EPOCH: AtomicU32 = AtomicU32::new(0);
 const JS_WORKER_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 static mut REQUEST_QUEUE: Option<VecDeque<JsWorkerRequest>> = None;
 static mut RESULT_QUEUE: Option<Vec<JsWorkerResult>> = None;
+/// Cancellation flag of the running job, guarded by `REQUEST_LOCK`.
+static mut RUNNING: Option<Arc<AtomicBool>> = None;
 
 fn acquire(lock: &AtomicBool) {
     while lock
@@ -153,13 +158,13 @@ pub(crate) fn drain_results() -> Vec<JsWorkerResult> {
 }
 
 pub(crate) fn has_pending_activity() -> bool {
-    if BUSY_WORKERS.load(Ordering::Relaxed) > 0 {
-        return true;
-    }
     acquire(&REQUEST_LOCK);
+    // Work of an abandoned page never holds up the page that follows it.
+    let running = unsafe { (*(&raw const RUNNING)).as_ref() }
+        .is_some_and(|cancelled| !cancelled.load(Ordering::Relaxed));
     let request_pending = unsafe { REQUEST_QUEUE.as_ref().is_some_and(|q| !q.is_empty()) };
     release(&REQUEST_LOCK);
-    if request_pending {
+    if running || request_pending {
         return true;
     }
     acquire(&RESULT_LOCK);
@@ -168,7 +173,33 @@ pub(crate) fn has_pending_activity() -> bool {
     result_pending
 }
 
+/// A long native operation does not look at the cancellation flag. Leave a
+/// worker caught in one to itself so that the next page gets a new one.
+fn release_abandoned_worker() {
+    acquire(&REQUEST_LOCK);
+    let running = unsafe { &mut *(&raw mut RUNNING) };
+    if running.as_ref().is_some_and(|cancelled| cancelled.load(Ordering::Relaxed)) {
+        *running = None;
+        WORKER_EPOCH.fetch_add(1, Ordering::SeqCst);
+        ACTIVE_WORKERS.store(0, Ordering::SeqCst);
+        crate::surf_log!("[surf] replacing the JS worker of an abandoned page");
+    }
+    release(&REQUEST_LOCK);
+}
+
+/// Whether this worker still serves the queue after its job.
+fn finish_job(epoch: u32) -> bool {
+    acquire(&REQUEST_LOCK);
+    let current = WORKER_EPOCH.load(Ordering::SeqCst) == epoch;
+    if current {
+        unsafe { RUNNING = None };
+    }
+    release(&REQUEST_LOCK);
+    current
+}
+
 fn ensure_worker() -> bool {
+    release_abandoned_worker();
     if ACTIVE_WORKERS
         .compare_exchange(0, 1, Ordering::SeqCst, Ordering::Relaxed)
         .is_err()
@@ -213,8 +244,9 @@ fn take_request(sub: u32) -> Option<JsWorkerRequest> {
     };
     // Publish before unlocking to close the gap between checking the
     // queue and waiting. A pre-wait notification stays in the inbox.
-    if req.is_none() {
-        WAITING_SUB.store(sub, Ordering::Release);
+    match &req {
+        Some(req) => unsafe { RUNNING = Some(req.cancelled.clone()) },
+        None => WAITING_SUB.store(sub, Ordering::Release),
     }
     release(&REQUEST_LOCK);
     req
@@ -266,6 +298,7 @@ pub(crate) fn run_event_source_job(
 }
 
 fn worker_entry() {
+    let epoch = WORKER_EPOCH.load(Ordering::SeqCst);
     let channel = WAKE_CHANNEL.load(Ordering::Acquire);
     let sub = ipc::evt_chan_subscribe(channel, 0);
     let mut last_active = anyos_std::sys::uptime_ms();
@@ -287,10 +320,13 @@ fn worker_entry() {
             continue;
         };
         if req.cancelled.load(Ordering::Relaxed) {
+            let current = finish_job(epoch);
             notify_result_ready();
-            continue;
+            if current {
+                continue;
+            }
+            break;
         }
-        BUSY_WORKERS.fetch_add(1, Ordering::SeqCst);
         req.state.set_cancellation(Some(req.cancelled.clone()));
         let start_ms = anyos_std::sys::uptime_ms();
         let kind = match req.job {
@@ -328,12 +364,15 @@ fn worker_entry() {
         };
         let script_end = anyos_std::sys::uptime_ms();
         if req.cancelled.load(Ordering::Relaxed) {
-            BUSY_WORKERS.fetch_sub(1, Ordering::SeqCst);
+            let current = finish_job(epoch);
             notify_result_ready();
             if option_env!("SURF_TRACE_WORKERS").is_some() {
                 crate::surf_log!("[surf] cancelled stale JS generation {}", req.generation);
             }
-            continue;
+            if current {
+                continue;
+            }
+            break;
         }
         req.state.set_cancellation(None);
         // Keep headless frame layout, SVG rasterization and pixel inspection
@@ -349,7 +388,7 @@ fn worker_entry() {
                 last_active.wrapping_sub(script_end)
             );
         }
-        BUSY_WORKERS.fetch_sub(1, Ordering::SeqCst);
+        let current = finish_job(epoch);
         push_result(JsWorkerResult {
             tab_index: req.tab_index,
             kind,
@@ -357,6 +396,9 @@ fn worker_entry() {
             exec_ms,
             generation: req.generation,
         });
+        if !current {
+            break;
+        }
     }
     if sub != 0 {
         ipc::evt_chan_unsubscribe(channel, sub);
