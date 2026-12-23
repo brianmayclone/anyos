@@ -54,6 +54,31 @@ static void file(const char* path) {
   close(fd);
 }
 
+// Android counts the processors in these files. Without them every app
+// believes that there is one.
+static void processors(const char* root) {
+  cpu_set_t set;
+  int count = sched_getaffinity(0, sizeof set, &set) ? 1 : CPU_COUNT(&set);
+  static const char* const folders[] = {"/sys", "/sys/devices", "/sys/devices/system", "/sys/devices/system/cpu"};
+  char path[128];
+  for (unsigned i = 0; i < sizeof folders / sizeof *folders; i++) {
+    snprintf(path, sizeof path, "%s%s", root, folders[i]);
+    if (mkdir(path, 0755)) die(path);
+  }
+  static const char* const lists[] = {"online", "possible", "present"};
+  for (unsigned i = 0; i < sizeof lists / sizeof *lists; i++) {
+    snprintf(path, sizeof path, "%s/sys/devices/system/cpu/%s", root, lists[i]);
+    file(path);
+    if (count > 1) put(path, "0-%d\n", count - 1);
+    else put(path, "0\n");
+    if (chmod(path, 0444)) die(path);
+  }
+  for (int i = 0; i < count; i++) {
+    snprintf(path, sizeof path, "%s/sys/devices/system/cpu/cpu%d", root, i);
+    if (mkdir(path, 0755)) die(path);
+  }
+}
+
 static uint32_t word(const unsigned char* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 
 // Whether the native code of an APK is only made for ARM64. The runtime
@@ -236,6 +261,7 @@ int main(int argc, char** argv) {
     file(AT(devices[i]));
     attach(OLD(devices[i]), path, 0);
   }
+  processors("/newroot");
   // Crash reports go to Android's log socket. Collect them on stderr.
   if (mkdir(AT("/dev/socket"), 0755)) die(path);
   if (umount2("/oldroot", MNT_DETACH)) die("detach the old root");

@@ -775,6 +775,23 @@ index 0000000..e78f470
 +#endif
 +
 +#endif /* __VK_ANDROID_NATIVE_BUFFER_H__ */
+diff --git a/src/Device/Blitter.cpp b/src/Device/Blitter.cpp
+index c4316e5..6c8a55c 100644
+--- a/src/Device/Blitter.cpp
++++ b/src/Device/Blitter.cpp
+@@ -2093,6 +2093,12 @@ bool Blitter::fastResolve(const vk::Image *src, vk::Image *dst, VkImageResolve2K
+ 		return false;
+ 	}
+ 
++	// Engines also resolve images with one sample, which is a copy.
++	if(src->getSampleCount() != 4)
++	{
++		return false;
++	}
++
+ 	if(region.extent != src->getExtent() ||
+ 	   region.extent != dst->getExtent() ||
+ 	   region.extent.depth != 1)
 diff --git a/src/Vulkan/CMakeLists.txt b/src/Vulkan/CMakeLists.txt
 index bd05b0f..e7fc061 100644
 --- a/src/Vulkan/CMakeLists.txt
