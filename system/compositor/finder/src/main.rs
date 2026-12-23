@@ -500,26 +500,17 @@ fn unique_dest_path(dir: &str, name: &str) -> String {
 // ============================================================================
 
 fn get_trash_dir() -> String {
-    let uid = anyos_std::process::getuid();
-    let mut name_buf = [0u8; 64];
-    let nlen = anyos_std::process::getusername(uid, &mut name_buf);
-    let trash = if nlen != u32::MAX && nlen > 0 {
-        if let Ok(username) = core::str::from_utf8(&name_buf[..nlen as usize]) {
-            anyos_std::format!("/Users/{}/.Trash", username)
-        } else {
-            String::from("/tmp/.Trash")
-        }
-    } else {
-        let mut home_buf = [0u8; 256];
-        let len = anyos_std::env::get("HOME", &mut home_buf);
-        if len != u32::MAX && len > 0 {
-            if let Ok(h) = core::str::from_utf8(&home_buf[..len as usize]) {
-                anyos_std::format!("{}/.Trash", h)
-            } else {
-                String::from("/tmp/.Trash")
+    let mut buf = [0u8; 256];
+    let len = anyos_std::env::get("HOME", &mut buf);
+    let home = buf.get(..len as usize).and_then(|home| core::str::from_utf8(home).ok());
+    let trash = match home.filter(|home| home.starts_with('/')) {
+        Some(home) => anyos_std::format!("{}/.Trash", home.trim_end_matches('/')),
+        None => {
+            let len = anyos_std::process::getusername(anyos_std::process::getuid(), &mut buf);
+            match buf.get(..len as usize).and_then(|name| core::str::from_utf8(name).ok()) {
+                Some(name) if !name.is_empty() => anyos_std::format!("/Users/{}/.Trash", name),
+                _ => String::from("/tmp/.Trash"),
             }
-        } else {
-            String::from("/tmp/.Trash")
         }
     };
     // Ensure directory exists
@@ -1492,6 +1483,10 @@ fn confirm_delete() {
     if paths.is_empty() {
         return;
     }
+    if transfers::in_directory(&paths[0], &get_trash_dir()) {
+        confirm_permanent_delete(paths, i18n::t("This cannot be undone."));
+        return;
+    }
 
     let msg = if names.len() == 1 {
         i18n::tf("Move \"{}\" to Trash?", &[&(names[0])])
@@ -1499,67 +1494,47 @@ fn confirm_delete() {
         i18n::tf("Move {} items to Trash?", &[&(names.len())])
     };
 
-    let tc = ui::theme::colors();
-    let win = ui::Window::new_with_flags(
-        i18n::t("Delete"),
-        -1,
-        -1,
-        380,
-        140,
-        ui::WIN_FLAG_NOT_RESIZABLE
-            | ui::WIN_FLAG_NO_MINIMIZE
-            | ui::WIN_FLAG_NO_MAXIMIZE
-            | ui::WIN_FLAG_ALWAYS_ON_TOP,
-    );
-    win.set_color(tc.window_bg);
-
-    let size = ui::dpi::scale_size(24, ui::theme::get_scale_factor());
-    if let Some(icon) = ui::Icon::load_scaled(icons::WARNING_ICON, size) {
-        let icon = icon.into_image_view(24, 24);
-        icon.set_position(20, 20);
-        win.add(&icon);
-    }
-
-    let msg_label = ui::Label::new(&msg);
-    msg_label.set_position(52, 22);
-    msg_label.set_size(310, 40);
-    msg_label.set_font_size(13);
-    msg_label.set_text_color(tc.text);
-    win.add(&msg_label);
-
-    let trash_btn = ui::Button::new(i18n::t("Move to Trash"));
-    trash_btn.set_position(140, 90);
-    trash_btn.set_size(120, 30);
-    trash_btn.set_color(tc.destructive);
-    trash_btn.on_click(move |_| {
-        for p in &paths {
-            move_to_trash_single(p);
-        }
-        win.destroy();
+    ui::MessageBox::confirm(&msg, "", i18n::t("Move to Trash"), move || {
+        let total = paths.len();
+        // The trash is on the system volume. Files elsewhere stay for now.
+        let left: Vec<String> = paths.into_iter().filter(|p| !move_to_trash_single(p)).collect();
         refresh_current();
-        let s = app();
-        if names.len() == 1 {
-            s.sb_sel_label.set_text(i18n::t("Moved to Trash"));
-        } else {
-            let msg = i18n::tf("{} items moved to Trash", &[&(names.len())]);
-            s.sb_sel_label.set_text(&msg);
+        let moved = total - left.len();
+        if moved == 1 {
+            app().sb_sel_label.set_text(i18n::t("Moved to Trash"));
+        } else if moved > 1 {
+            let msg = i18n::tf("{} items moved to Trash", &[&moved]);
+            app().sb_sel_label.set_text(&msg);
+        }
+        if !left.is_empty() {
+            confirm_permanent_delete(left, i18n::t("Moving to the Trash is not possible here."));
         }
     });
-    win.add(&trash_btn);
+}
 
-    let cancel_btn = ui::Button::new(i18n::t("Cancel"));
-    cancel_btn.set_position(270, 90);
-    cancel_btn.set_size(90, 30);
-    cancel_btn.on_click(move |_| {
-        win.destroy();
-    });
-    win.add(&cancel_btn);
-
-    win.on_key_down(move |ke| {
-        if ke.keycode == ui::KEY_ESCAPE {
-            win.destroy();
-        }
-    });
+/// For files that are in the trash already, or on another volume such as a
+/// USB stick, which cannot go there.
+fn confirm_permanent_delete(paths: Vec<String>, detail: &str) {
+    let question = if paths.len() == 1 {
+        let name = paths[0].rsplit('/').next().unwrap_or("");
+        i18n::tf("Delete \"{}\" permanently?", &[&name])
+    } else {
+        i18n::tf("Delete {} items permanently?", &[&paths.len()])
+    };
+    ui::MessageBox::confirm(
+        &question,
+        detail,
+        i18n::t("Delete"),
+        move || {
+            let failed = paths.iter().filter(|p| !fs::remove_tree(p)).count();
+            refresh_current();
+            app().sb_sel_label.set_text(if failed == 0 {
+                i18n::t("Deleted")
+            } else {
+                i18n::t("Not everything could be deleted")
+            });
+        },
+    );
 }
 
 fn start_rename(idx: usize) {
@@ -3487,6 +3462,8 @@ fn main() {
         .item(21, i18n::t("Forward"), 0)
         .item(22, i18n::t("Up"), 0)
         .separator()
+        .item(24, i18n::t("Trash"), 0)
+        .separator()
         .item(23, i18n::t("Refresh"), 0)
         .end_menu()
         .menu(i18n::t("View"))
@@ -3514,6 +3491,7 @@ fn main() {
         21 => navigate_forward(),
         22 => navigate_up(),
         23 => refresh_current(),
+        24 => navigate(&get_trash_dir()),
         30 => set_view_mode(VIEW_LIST),
         31 => set_view_mode(VIEW_ICONS),
         32 => set_view_mode(VIEW_COMPACT),
