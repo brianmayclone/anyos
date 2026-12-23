@@ -371,7 +371,7 @@ fn enter_handler(frame: &mut crate::arch::x86::idt::InterruptFrame, regs: &super
 pub(crate) fn deliver_linux_interrupted(frame: &mut crate::arch::x86::idt::InterruptFrame) {
     use crate::task::{abi::AbiPersonality, scheduler};
     let narrow = match (scheduler::current_thread_abi(), frame.cs) {
-        (AbiPersonality::LinuxX86_64, 0x2b) => false,
+        (AbiPersonality::LinuxX86_64 | AbiPersonality::MacX86_64, 0x2b) => false,
         (AbiPersonality::LinuxI386, 0x1b) => true,
         _ => return,
     };

@@ -14,6 +14,7 @@ tracked in issue #2224.
 | GitHub CLI (x86-64) | starts, network access needs CoreFoundation and Security |
 | C++ library, exceptions (libc++, libc++abi, libunwind) | the C++ test passes in the guest, no larger program uses them yet |
 | Objective-C runtime, ARC, blocks | the Objective-C test passes in the guest, every function that six larger applications import is there |
+| Signals while a program computes | registers, AVX state, FS, GS and the 128 bytes below the stack pointer survive in the guest |
 | libdispatch, `os_log` | the libdispatch test passes in the guest; sources for files, memory pressure and Mach ports never fire |
 | Frameworks (Foundation, AppKit and others), windows | missing |
 | Disk images (`.dmg`) | library reads UDIF with zlib, bzip2, LZFSE, LZMA and ADC, HFS+ and APFS |
@@ -124,7 +125,7 @@ python3 tests/compat/mxe_guest.py --host MXE_HOST --tests OUTPUT \
 
 `MXE` is the flat binary of `bin/mxe`. Without `--command` the test uses only
 the Linux environment. `--root ROOT` adds the C++,
-Objective-C and libdispatch tests.
+Objective-C, libdispatch and signal tests.
 
 `DMG_SAMPLES=FOLDER` makes the disk image test read local images as well: it
 checks their checksums and damages their metadata for 20 seconds each.

@@ -1,0 +1,114 @@
+/* Signals that arrive while a macOS program computes and calls nothing.
+ * Registers, flags, vector registers, the 128 bytes below the stack pointer
+ * and the thread's own data must survive. */
+#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/time.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+static int checks, failures;
+#define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
+static volatile sig_atomic_t ticks, wrong, stop;
+static _Thread_local volatile long own;
+static pthread_key_t key;
+
+static unsigned long gs_self(void) { unsigned long v; __asm__("mov %%gs:0, %0" : "=r"(v)); return v; }
+static int has_avx(void) {
+    unsigned a = 1, b, c = 0, d;
+    __asm__("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    return (c >> 27 & 3) == 3;
+}
+static int avx;
+
+static void on_tick(int n) {
+    ticks++;
+    /* Uses what the interrupted code uses. */
+    if (own == 0 || pthread_getspecific(key) != (void *)own) wrong++;
+    char text[64];
+    snprintf(text, sizeof text, "%d %.3f", n, 1.5 * ticks);
+    if (avx) __asm__ volatile("vzeroall" ::: "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15");
+    errno = 99;
+}
+
+/* Returns the number of rounds that went wrong. */
+static long compute(int rounds) {
+    long bad = 0;
+    for (int r = 0; r < rounds; r++) {
+        unsigned long a = 0x1122334455667788, n = 20000000, sum = 0, diff = 0;
+        double x = 1.5, y = 0;
+        unsigned long upper[4] = {a, a + 1, a + 2, a + 3}, after[4] = {a, a + 1, a + 2, a + 3};
+        unsigned long self = gs_self();
+        if (avx) __asm__ volatile("vmovdqu %0, %%ymm9" : : "m"(upper) : "xmm9");
+        __asm__ volatile(
+            "movq %[x], %%xmm7; pxor %%xmm15, %%xmm15; mov %[a], %%rcx; mov %[a], %%r11; mov %[a], %%rax\n"
+            "mov %[a], -8(%%rsp); mov %[a], -128(%%rsp); stc\n"
+            /* The carry flag stays set through the whole loop. */
+            "1: addsd %%xmm7, %%xmm15; lea 1(%[sum]), %[sum]; dec %[n]; jnz 1b\n"
+            "sbb %[d], %[d]; not %[d]\n"
+            "xor %[a], %%rcx; xor %[a], %%r11; xor %[a], %%rax; or %%rcx, %[d]; or %%r11, %[d]; or %%rax, %[d]\n"
+            "mov -8(%%rsp), %%rax; xor %[a], %%rax; or %%rax, %[d]; mov -128(%%rsp), %%rax; xor %[a], %%rax; or %%rax, %[d]\n"
+            "movq %%xmm15, %[y]\n"
+            : [n] "+r"(n), [sum] "+r"(sum), [d] "+r"(diff), [y] "=r"(y)
+            : [a] "r"(a), [x] "r"(x) : "rax", "rcx", "r11", "xmm7", "xmm15", "cc", "memory");
+        if (avx) __asm__ volatile("vmovdqu %%ymm9, %0; vzeroupper" : "=m"(after));
+        bad += diff != 0 || sum != 20000000 || y != 30000000.0 || memcmp(upper, after, sizeof upper) || self != gs_self() ||
+               pthread_getspecific(key) != (void *)own;
+    }
+    return bad;
+}
+
+static void *thread(void *p) {
+    own = (long)p;
+    pthread_setspecific(key, p);
+    return (void *)compute(30);
+}
+static void on_stop(int n) { (void)n; stop = 1; }
+
+int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    avx = has_avx();
+    pthread_key_create(&key, NULL);
+    own = 1;
+    pthread_setspecific(key, (void *)1);
+    struct sigaction a = {0};
+    a.sa_handler = on_tick;
+    a.sa_flags = SA_RESTART;
+    sigaction(SIGALRM, &a, NULL);
+    struct itimerval every = {{0, 20000}, {0, 20000}}, off = {{0, 0}, {0, 0}};
+    setitimer(ITIMER_REAL, &every, NULL);
+    CHECK(compute(40) == 0);
+    int alone = ticks;
+    CHECK(alone >= 5);
+
+    pthread_t t[4];
+    for (long i = 0; i < 4; i++) pthread_create(&t[i], NULL, thread, (void *)(i + 2));
+    /* Some of the signals go to a certain thread. */
+    for (int i = 0; i < 20; i++) { pthread_kill(t[i % 4], SIGALRM); struct timespec w = {0, 5000000}; nanosleep(&w, NULL); }
+    long bad = 0;
+    for (int i = 0; i < 4; i++) { void *r; pthread_join(t[i], &r); bad += (long)r; }
+    CHECK(bad == 0);
+    CHECK(ticks > alone);
+    setitimer(ITIMER_REAL, &off, NULL);
+    CHECK(wrong == 0);
+
+    /* A loop that only a signal can end. */
+    signal(SIGALRM, on_stop);
+    alarm(1);
+    while (!stop) __asm__ volatile("pause");
+    CHECK(stop);
+
+    /* The default action ends a program that computes. */
+    pid_t p = fork();
+    if (!p) { signal(SIGALRM, SIG_DFL); alarm(1); for (;;) __asm__ volatile("pause"); }
+    int st = 0;
+    CHECK(waitpid(p, &st, 0) == p && WIFSIGNALED(st) && WTERMSIG(st) == SIGALRM);
+    printf("signals: %d ticks, avx %d\n", (int)ticks, avx);
+    printf("signals: %d checks, %d failures\n", checks, failures);
+    return failures != 0;
+}

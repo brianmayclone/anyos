@@ -176,6 +176,8 @@ class Builder:
         parts = self.objects("test", [source / "dispatch.mm"], [*flags, *arc])
         system = self.libsystem(parts, [cxx, abi, objc])
         run("ld64.lld", *common, *parts, objc, cxx, system, "-o", out / "dispatch")
+        parts = self.objects("test", [source / "signals.c"], self.system)
+        run("ld64.lld", *common, *parts, self.libsystem(parts, []), "-o", out / "signals")
 
 
 if __name__ == "__main__":
