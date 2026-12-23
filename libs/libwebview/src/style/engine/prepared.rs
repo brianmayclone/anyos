@@ -273,6 +273,27 @@ fn step_names(step: &SimpleSelector, names: &mut Vec<u64>) {
                 _ => None,
             }))
     }
+    /// Attributes and elements that decide about a state, also those of other
+    /// elements. False if there is more to it.
+    fn state_names(class: &PseudoClass, names: &mut Vec<u64>) -> bool {
+        let attributes: &[&str] = match class {
+            PseudoClass::Checked => {
+                names.extend([Tag::Option, Tag::Optgroup, Tag::Select].map(|tag| mix(BY_TAG, tag as u64)));
+                &["checked"]
+            }
+            PseudoClass::Disabled | PseudoClass::Enabled => &["disabled"],
+            PseudoClass::Required | PseudoClass::Optional => &["required"],
+            PseudoClass::ReadOnly | PseudoClass::ReadWrite => &["readonly", "disabled", "contenteditable", "type"],
+            PseudoClass::PlaceholderShown => &["placeholder"],
+            PseudoClass::Defined => &[crate::dom::DEFINED],
+            // Selectors with these belong to the `forms_index`.
+            other if is_form_state(other) => &[],
+            PseudoClass::Unsupported => &[],
+            _ => return false,
+        };
+        names.extend(attributes.iter().map(|name| mix_folded(BY_ATTRIBUTE, name)));
+        true
+    }
     /// Every name that takes part, false if that is not all.
     fn mentioned(part: &SimpleSelector, names: &mut Vec<u64>) -> bool {
         names.extend(part.id.iter().map(|id| mix_text(BY_ID, id)));
@@ -286,7 +307,7 @@ fn step_names(step: &SimpleSelector, names: &mut Vec<u64>) {
             | PseudoClass::FocusWithin | PseudoClass::FirstChild | PseudoClass::LastChild | PseudoClass::Nth(_)
             | PseudoClass::OnlyChild | PseudoClass::OnlyOfType | PseudoClass::FirstOfType | PseudoClass::LastOfType
             | PseudoClass::Empty | PseudoClass::Root => true,
-            _ => false,
+            other => state_names(other, names),
         })
     }
     if open(step) {

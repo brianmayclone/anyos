@@ -830,6 +830,7 @@ fn resolve_styles_prepared_impl(
         old.replaced = plan.usable.then_some(replaced);
         old.prints = plan.prints;
         old.near = plan.near;
+        old.formless = plan.formless;
         old.tokens = plan.tokens;
         old.flags = set_flags_by_node;
         old.custom = custom_props;

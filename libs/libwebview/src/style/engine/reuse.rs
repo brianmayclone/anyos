@@ -21,6 +21,8 @@ pub struct StyleReuse {
     tokens: Vec<Tokens>,
     /// Nodes without anything the `distant_index` asks for.
     near: Vec<bool>,
+    /// The same for the `forms_index`.
+    formless: Vec<bool>,
     styles: alloc::sync::Arc<Vec<ComputedStyle>>,
     flags: Vec<u32>,
     custom: Vec<Variables>,
@@ -115,6 +117,7 @@ struct ReusePlan {
     prints: Vec<Fingerprint>,
     tokens: Vec<Tokens>,
     near: Vec<bool>,
+    formless: Vec<bool>,
 }
 
 fn mix(hash: u64, value: u64) -> u64 {
@@ -490,9 +493,9 @@ impl StyleReuse {
         let (distant, forms) = (&prepared.distant_index, &prepared.forms_index);
         let general = !distant.wildcard.is_empty() || !distant.outside.is_empty();
         let mut asked = true;
+        let same_sheets = self.prepared.as_deref().is_some_and(|old| core::ptr::eq(old, prepared))
+            && self.near.len() == self.prints.len();
         if !distant.selectors.is_empty() {
-            let same_sheets = self.prepared.as_deref().is_some_and(|old| core::ptr::eq(old, prepared))
-                && self.near.len() == self.prints.len();
             // The answer of a `:has()` only changes with an element that has
             // one of the names it asks for, or that had one before.
             let within = &prepared.invalidation.within;
@@ -533,9 +536,15 @@ impl StyleReuse {
                 }
             }
         }
+        let mut formless = vec![true; count];
         if !forms.selectors.is_empty() {
+            let general = !forms.wildcard.is_empty() || !forms.outside.is_empty();
             for id in 0..count {
-                prints[id].forms = distant_matches(dom, id, prepared, forms, scopes, context, true, &mut candidates);
+                let known = same_sheets && self.formless.get(id) == Some(&true) && self.prints[id].own == prints[id].own;
+                formless[id] = known || !forms.concerns(dom, id, &mut candidates);
+                if general || !formless[id] {
+                    prints[id].forms = distant_matches(dom, id, prepared, forms, scopes, context, !formless[id], &mut candidates);
+                }
             }
         }
         let mut plan = ReusePlan {
@@ -547,6 +556,7 @@ impl StyleReuse {
             prints,
             tokens: Vec::new(),
             near,
+            formless,
         };
         let known = self.styles.len();
         let usable = self.viewport == viewport
@@ -679,7 +689,7 @@ mod reuse_tests {
     use super::*;
     use alloc::sync::Arc;
 
-    const SHEETS: [&str; 10] = [
+    const SHEETS: [&str; 14] = [
         ".a { color: red } .b .c { width: 7px } li:last-child { height: 3px } \
          li:nth-last-child(2) { height: 4px } .a ~ .b { margin-left: 5px } \
          .c + li { padding-left: 2px } ul:empty { height: 9px } \
@@ -698,7 +708,11 @@ mod reuse_tests {
         "li:empty + .b { bottom: 1px } ul:first-child .a { bottom: 2px } .c:nth-child(2) ~ li ul { bottom: 4px } \
          [data-on=n] ~ [data-on] li { top: 5px } ul:not(:has(.a)) .b { top: 6px } li:has(> :not(:empty)) { z-index: 3 } ul:has(+ :where(.b, [data-on])) { z-index: 4 } \
          ul:has(:not(.a)) > .c { z-index: 5 } [class=a] > :last-child::before { content: 'z' }",
-    ];
+        ".a:has(:where(:checked, .b)) { width: 11px } :has(> :not(:disabled, .c)) { height: 12px }",
+    "li:has(button:disabled) { width: 13px } ul:has(:required) .b { height: 14px } :has(:placeholder-shown) { width: 15px }",
+    ".b:has(+ :where(:read-only)) { width: 16px } :has(option:checked) { height: 17px } .c:has(:not(:enabled)) { width: 18px }",
+    "ul:has(:invalid) { width: 19px } .a:valid { height: 20px } :indeterminate { width: 21px } input.b:invalid { width: 22px }",
+];
 
     /// Every pass below is compared with a full cascade inside
     /// `resolve_styles_reusing`, for all nodes and pseudo-elements.
@@ -729,7 +743,7 @@ mod reuse_tests {
             let element = dom.tag(id).is_some();
             let class = ["a", "b", "c", "a b", "b c", ""][random(6)];
             let mut inline = Vec::new();
-            match random(10) {
+            match random(11) {
                 // The place of a removed node is used again.
                 8 if id > 3 && element && dom.nodes[id].children.is_empty() && random(4) == 0 => {
                     dom.nodes[id].node_type = NodeType::Text(String::from("t"));
@@ -737,10 +751,19 @@ mod reuse_tests {
                 0 | 1 if element => dom.set_attr(id, "class", class),
                 9 if element => dom.set_attr(id, "id", ["r", ""][random(2)]),
                 2 if element => dom.set_attr(id, "style", ["", "--x: red", "width: 3em", "--x: 5px; width: var(--y)", "--w: var(--x)", "--y: 8px"][random(6)]),
+                10 if element => {
+                    let name = ["checked", "disabled", "required", "placeholder", "readonly", "selected", "type"][random(7)];
+                    if random(2) == 0 {
+                        dom.set_attr(id, name, if name == "type" { ["checkbox", "text"][random(2)] } else { "" });
+                    } else {
+                        dom.remove_attr(id, name);
+                    }
+                }
                 3 if element => dom.set_attr(id, "data-on", ["y", "n"][random(2)]),
                 4 | 5 if element && dom.nodes.len() < 160 => {
                     let child = dom.nodes.len();
-                    let tag = [Tag::Li, Tag::Ul][random(2)];
+                    let tag = [Tag::Li, Tag::Ul, Tag::Li, Tag::Ul, Tag::Input, Tag::Fieldset, Tag::Button, Tag::Select,
+                        Tag::Option][random(9)];
                     let attrs = vec![crate::dom::Attr { name: "class".into(), value: class.into() }];
                     dom.nodes.push(crate::dom::DomNode {
                         node_type: NodeType::Element { tag, attrs },
@@ -780,6 +803,44 @@ mod reuse_tests {
                 &dom, &prepared, 800, 600, &mut inline, &SelectorState::default(), &mut reuse,
             );
             reuse.keep(&Arc::new(styles));
+        }
+    }
+
+    /// Each change is compared with a full cascade, and must have an effect.
+    #[test]
+    fn states_inside_has_follow_their_attributes() {
+        let cases = [
+            ("<fieldset><p><button>x</button></p></fieldset>", "p:has(button:disabled)", Tag::Fieldset, "disabled"),
+            ("<fieldset><p><button>x</button></p></fieldset>", "p:has(> :where(:disabled))", Tag::Fieldset, "disabled"),
+            ("<p><input type=checkbox></p>", "p:has(:checked)", Tag::Input, "checked"),
+            ("<p><select><option disabled>a<option>b</select></p>", "p:has(option:checked:last-child)", Tag::Option, "selected"),
+            ("<p><input></p>", "p:has(:not(:optional))", Tag::Input, "required"),
+            ("<p><input></p>", "p:has(> input:is(:read-only))", Tag::Input, "readonly"),
+            ("<p><input></p>", "p:has(:placeholder-shown)", Tag::Input, "placeholder"),
+            ("<p><input></p>", "p:has(:invalid)", Tag::Input, "required"),
+            ("<p><input></p>", "input:invalid", Tag::Input, "required"),
+        ];
+        for (markup, selector, tag, attribute) in cases {
+            let mut dom = crate::html::parse(&alloc::format!("<body>{markup}"));
+            let find = |dom: &Dom, tag| (0..dom.nodes.len()).find(|&id| dom.tag(id) == Some(tag)).unwrap();
+            let subject = find(&dom, if selector.starts_with('p') { Tag::P } else { Tag::Input });
+            let node = find(&dom, tag);
+            let sheet = crate::css::parse_stylesheet(&alloc::format!("{selector} {{ width: 77px }}"));
+            let prepared = Arc::new(PreparedStylesheets::prepare_with(&mut SheetCache::default(), &[&sheet], 800, 600));
+            let (mut inline, mut reuse) = (Vec::new(), StyleReuse::default());
+            let mut width = |dom: &Dom| {
+                let (styles, _) = resolve_styles_reusing(
+                    dom, &prepared, 800, 600, &mut inline, &SelectorState::default(), &mut reuse,
+                );
+                let width = styles[subject].width;
+                reuse.keep(&Arc::new(styles));
+                width
+            };
+            let before = width(&dom);
+            dom.set_attr(node, attribute, "");
+            assert_ne!(width(&dom), before, "{selector}");
+            dom.remove_attr(node, attribute);
+            assert_eq!(width(&dom), before, "{selector}");
         }
     }
 
