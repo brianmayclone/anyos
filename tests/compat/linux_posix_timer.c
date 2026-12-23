@@ -202,7 +202,11 @@ int main(int argc, char **argv) {
     struct itimerval cpu = {.it_value.tv_usec = 200000};
     caught = 0;
     check(setitimer(ITIMER_PROF, &cpu, 0) == 0, "ITIMER_PROF");
+    long all = now_ms(CLOCK_PROCESS_CPUTIME_ID), own = now_ms(CLOCK_THREAD_CPUTIME_ID);
     rest(600);
+    if (caught) /* Seen once in many runs. Show which thread was charged. */
+        printf("linux_posix_timer: process %ld ms, this thread %ld ms\n",
+               now_ms(CLOCK_PROCESS_CPUTIME_ID) - all, now_ms(CLOCK_THREAD_CPUTIME_ID) - own);
     check(caught == 0, "no CPU time in a sleep");
     long used = burn();
     check(used >= 100 && used < 600, "ITIMER_PROF time");
