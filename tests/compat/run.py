@@ -66,7 +66,7 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
                 "linux_exec_shared", "linux_crash_wait", "linux_foreground", "linux_terminal_keys", "linux_kill_fs", "linux_kill_group", "linux_wait_group",
                 "linux_wait_signal", "linux_itimer", "linux_posix_timer", "linux_rt_signal", "linux_epoll_edge",
                 "linux_blocking_socket", "linux_dual_stack", "linux_hard_link",
-                "linux_sysv", "linux_shared_files", "linux_release", "linux_random", "linux_proc_threads", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_terminal_keys", "linux_mlock", "linux_pi_mutex", "linux_futex_wait", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_open_truncate",
+                "linux_sysv", "linux_shared_files", "linux_release", "linux_random", "linux_proc_threads", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_terminal_input", "linux_mlock", "linux_pi_mutex", "linux_futex_wait", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_open_truncate",
                 "linux_socket_names", "linux_many_sockets", "linux_fork_threads", "linux_fork_order",
                 "linux_chown", "linux_record_lock", "linux_job_control", "linux_exit_threads", "linux_many_threads"):
         subprocess.run(["cc", "-static", "-O2", "-pthread", HERE / (app + ".c"), "-o", opt / app], check=True)
@@ -99,14 +99,14 @@ def _build_disk(root, disk, build, pressure, self_host, xml_probe=False):
                        stdout=log, check=True)
 
 
-def terminal_keys(guest):
+def terminal_input(guest):
     """Size of the window, whole lines, single keys and Ctrl+D."""
     def step(name):
         text = guest.wait(b"KEYS " + name.encode() + b"\r?\n", 30)
         time.sleep(.5)
         return text
 
-    guest.enter("lxe run /opt/linux_terminal_keys")
+    guest.enter("lxe run /opt/linux_terminal_input")
     size = re.search(rb"KEYS size (\d+) (\d+)", step("line"))
     check(size and size.groups() != (b"80", b"25"), "a program knows the size of the Terminal")
     guest.enter("ab")
@@ -116,7 +116,7 @@ def terminal_keys(guest):
     step("done")
     # Nobody reads this until the program has ended.
     guest.enter("ls /tmp")
-    guest.wait(b"linux_terminal_keys: PASS", 20)
+    guest.wait(b"linux_terminal_input: PASS", 20)
     guest.wait(guest.done, 20)
     guest.wait(guest.done, 20)  # of ls
     time.sleep(.65)
@@ -671,7 +671,7 @@ def boot(args, disk, reboot, *, swap_error_lba=None, built_image=False):
                       "all threads see a write to a page copied after a fork")
                 for app in ("linux_sysv", "linux_sysv_pie", "linux_shared_files", "linux_release", "linux_random", "linux_proc_threads", "linux_clock", "linux_rusage", "linux_pipe_size", "linux_replace_open", "linux_mlock", "linux_pi_mutex", "linux_futex_wait", "linux_readdir_remove", "linux_memfd_private", "linux_userns_root", "linux_sandbox", "linux_open_truncate"):
                     check(b": PASS" in guest.command("lxe run /opt/" + app), app)
-                terminal_keys(guest)
+                terminal_input(guest)
                 # A large IDE has hundreds of threads. Tools and services list all of them.
                 guest.enter("lxe run /opt/linux_many_threads 40 &")
                 guest.wait(b"linux_many_threads: running")
