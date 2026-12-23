@@ -109,11 +109,13 @@ that another product has already put there stops the installation. A package
 that would replace another installed version ends with error 1638.
 
 The setup program of the [Crysis demo](https://github.com/brianmayclone/anyos/issues/2222)
-installs this way in a virtual machine and can be removed again. Not
-supported:
+installs this way in a virtual machine and can be removed again. With the
+full interface, `msiexec.exe` also runs the actions that a package puts between
+its dialogs. The Crysis setup uses them to start the packages of the Visual C++
+2005 runtime and DirectX. Not supported:
 
-- the dialogs of a package and the actions that belong to them, such as
-  starting the package of a Visual C++ runtime
+- the dialogs of a package. Every choice keeps its default
+- Windows Firewall entries. The Crysis setup says so and asks whether to go on
 - actions of the package while it is removed
 - cancelling, repair, patches and administrative installation
 - LZX or split cabinets outside the package
@@ -189,7 +191,15 @@ between single-threaded apartments use a separate metadata format.
 The receiving thread gets a proxy. The original thread must keep pumping
 messages to handle calls and release the object. This path supports
 one-shot transfers of interfaces described by the executable's embedded
-type library. It does not implement a general COM marshaler.
+type library or that of a DLL it has loaded, in SLTG or MSFT format. It does not
+implement a general COM marshaler.
+
+Script engines often call objects by name. `LoadTypeLib` reads the library
+inside a program or a DLL it has loaded, and its type information resolves
+names and calls the methods of such an object. Between processes,
+`GetIDsOfNames` and `Invoke` transfer numbers, strings and references to them.
+Interface pointers and arrays are refused.
+`tests/compat/build-pe-late.sh` builds a probe for both widths.
 
 Build the two-thread regression with
 `tests/compat/build-pe-sta_proxy.sh build/sta.exe` and run the resulting

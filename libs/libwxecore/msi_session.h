@@ -7,9 +7,13 @@ struct Override {
     Unit text[];
 };
 IMPORT int FreeLibrary(uintptr_t);
+IMPORT int DeleteFileW(const Unit *);
+// Libraries such as InstallShield's read data from their own file. It stays
+// in place, open without write or delete sharing, while the module is loaded.
 struct ActionModule {
     struct ActionModule *next;
-    uintptr_t module;
+    uintptr_t module, file;
+    Unit path[64];
     unsigned refs;
     Unit source[128];
 };
@@ -64,6 +68,8 @@ static void free_overrides(struct Override *head) {
 static void release_module(struct ActionModule *module) {
     if (!__atomic_sub_fetch(&module->refs, 1, __ATOMIC_ACQ_REL)) {
         FreeLibrary(module->module);
+        CloseHandle(module->file);
+        DeleteFileW(module->path);
         discard(module);
     }
 }

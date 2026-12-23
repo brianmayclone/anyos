@@ -344,9 +344,7 @@ static unsigned session_search(unsigned session) {
     return result;
 }
 
-unsigned API MsiInstallProductW(const Unit *file, const Unit *properties) {
-    if (!file || !*file)
-        return INVALID;
+static unsigned install_product(const Unit *file, const Unit *properties) {
     uintptr_t f = CreateFileW(file, 0x80000000u, 1, NULL, 3, 0, 0);
     if (f == UINTPTR_MAX)
         return 1619;
@@ -376,6 +374,9 @@ unsigned API MsiInstallProductW(const Unit *file, const Unit *properties) {
     CloseHandle(f);
     return status;
 }
+
+unsigned API MsiSetInternalUI(unsigned, uintptr_t *);
+#include "msi_interactive.h"
 
 // CP_ACP may be multibyte. Bound the byte scan separately from the UTF-16
 // limits and never install with a truncated path or property list.

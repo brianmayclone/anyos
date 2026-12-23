@@ -12,7 +12,6 @@ static unsigned dispatch_action(unsigned, const Unit *, unsigned);
 IMPORT unsigned WxeRandomStrong(void *, unsigned);
 #endif
 IMPORT int FlushFileBuffers(uintptr_t);
-IMPORT int DeleteFileW(const Unit *);
 
 enum { ACTION_FAILED = 1603, BAD_PLATFORM = 1633 };
 typedef unsigned(API *ActionProc)(unsigned);
@@ -147,13 +146,19 @@ static unsigned load_action(struct ActionModule *out, const Byte *image, unsigne
     if (file == UINTPTR_MAX)
         return ACTION_FAILED;
     uintptr_t module = LoadLibraryW(path);
+    // The writer would keep the library from opening its file for reading.
     CloseHandle(file);
-    if (!DeleteFileW(path) || !module) {
+    file = module ? CreateFileW(path, 0x80000000u, 1, NULL, 3, 0, 0) : UINTPTR_MAX;
+    if (file == UINTPTR_MAX) {
         if (module)
             FreeLibrary(module);
+        DeleteFileW(path);
         return ACTION_FAILED;
     }
     out->module = module;
+    out->file = file;
+    for (unsigned i = 0; i <= n; ++i)
+        out->path[i] = i < n ? path[i] : 0;
     return 0;
 }
 

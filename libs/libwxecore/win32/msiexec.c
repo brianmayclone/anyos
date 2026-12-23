@@ -22,6 +22,7 @@ API H CALL CreateFileW(const W *, U, U, void *, U, U, H) NAME(CreateFileW);
 API int CALL WriteFile(H, const void *, U, U *, void *) NAME(WriteFile);
 API int CALL WideCharToMultiByte(U, U, const W *, int, char *, int, const char *, int *) NAME(WideCharToMultiByte);
 API U CALL MsiInstallProductW(const W *, const W *) NAME(MsiInstallProductW);
+API U CALL MsiSetInternalUI(U, H *) NAME(MsiSetInternalUI);
 API U CALL MsiConfigureProductExW(const W *, int, int, const W *) NAME(MsiConfigureProductExW);
 API U CALL MsiOpenPackageW(const W *, U *) NAME(MsiOpenPackageW);
 API U CALL MsiGetPropertyW(U, const W *, W *, U *) NAME(MsiGetPropertyW);
@@ -54,7 +55,7 @@ enum { NONE, INSTALL, REMOVE };
 static const W title[] = L"Windows Installer";
 static W package[1024], properties[8193], product[256], code[64], logfile[1024];
 static U length, status, step;
-static int action, quiet, failed;
+static int action, quiet, reduced, failed;
 static H back, track, bar;
 
 static W lower(W c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
@@ -125,12 +126,14 @@ static U parse(const W *at) {
         if (arg[0] != '/' && arg[0] != '-') return BAD_COMMAND;
         const W *option = arg + 1;
         if (is(option, L"quiet")) quiet = 1;
-        else if (is(option, L"passive") || is(option, L"norestart") ||
+        else if (is(option, L"passive")) reduced = 1;
+        else if (is(option, L"norestart") ||
                  is(option, L"promptrestart")) continue;
         else if (lower(*option) == 'q') {
             W kind = lower(option[1]);
             if (kind && kind != 'n' && kind != 'b' && kind != 'r' && kind != 'f') return BAD_COMMAND;
             quiet = !kind || kind == 'n';
+            reduced = kind == 'b' || kind == 'r';
         } else if (is(option, L"package") || is(option, L"uninstall")) {
             if (action || !value(&at, L"", package, 1024)) return BAD_COMMAND;
             action = lower(*option) == 'p' ? INSTALL : REMOVE;
@@ -157,6 +160,8 @@ static void read_package(void) {
     MsiCloseHandle(session);
 }
 static U perform(void) {
+    // The full interface includes the package's own actions between dialogs.
+    if (action == INSTALL && !quiet && !reduced) MsiSetInternalUI(5, 0);
     if (action == INSTALL) return MsiInstallProductW(package, length ? properties : 0);
     return MsiConfigureProductExW(*package == '{' ? package : code, 0, 2, length ? properties : 0);
 }
@@ -240,7 +245,7 @@ static const W *explain(void) {
     case 1620: return L"This installation package is damaged or needs Windows Installer features that are not supported yet.";
     case BAD_COMMAND: return L"The command line is not valid.\n\nmsiexec /i package.msi [/qn] [/l*v log] [PROPERTY=value]\nmsiexec /x package.msi or {ProductCode} [/qn]";
     case NOT_IMPLEMENTED: return L"This Windows Installer option is not supported.";
-    default: return L"The installation could not be completed. All changes were taken back.";
+    default: return L"The installation could not be completed.";
     }
 }
 
