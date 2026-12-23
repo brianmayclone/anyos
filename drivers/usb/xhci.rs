@@ -1168,14 +1168,26 @@ fn bulk_for_slot(
     ctrl.transfer(idx, dci, &td[..count], len)
 }
 
-/// Send from physical memory without holding the controller meanwhile: a radio
-/// that writes its firmware accepts packets slowly, and the lock keeps
-/// interrupts of this processor off. `pause` runs between the looks.
-/// `len` must not cross 64 KiB.
-pub(crate) fn send(addr: u8, ep: u8, phys: u64, len: usize, mut pause: impl FnMut(u32)) -> ResultHC<usize> {
-    if ep & 0x80 != 0 || len == 0 || (phys & 0xffff) as usize + len > 65536 {
-        return Err("invalid output");
+/// Transfer between physical memory and a bulk endpoint without holding the
+/// controller meanwhile. A radio that writes its firmware and a slow drive
+/// need seconds, and the lock keeps interrupts of this processor off.
+/// After `limit` milliseconds without an end the device is given up.
+pub(crate) fn patient_transfer(addr: u8, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC<usize> {
+    let mut done = 0;
+    while done < len {
+        // One request must not cross 64 KiB.
+        let at = phys + done as u64;
+        let part = (len - done).min(65536 - (at & 0xffff) as usize);
+        let got = patient_part(addr, ep, at, part, limit)?;
+        done += got;
+        if got < part {
+            break;
+        }
     }
+    Ok(done)
+}
+
+fn patient_part(addr: u8, ep: u8, phys: u64, len: usize, limit: u64) -> ResultHC<usize> {
     let dci = endpoint_dci(ep)?;
     let attachment = {
         let mut guard = XHCI_CTRL.lock();
@@ -1186,22 +1198,27 @@ pub(crate) fn send(addr: u8, ep: u8, phys: u64, len: usize, mut pause: impl FnMu
         let idx = ctrl.slot(addr)?;
         let slot = &mut ctrl.slots[idx];
         let (id, attachment) = (slot.id, slot.attachment);
-        let ring = slot.endpoints[dci].as_mut().ok_or("missing output endpoint")?;
-        if ring.rx_page.is_some() || ring.playback.is_some() || ring.stream_contexts.is_some()
+        let ring = slot.endpoints[dci].as_mut().ok_or("missing bulk endpoint")?;
+        if ring.rx_page.is_some() || ring.playback.is_some() || ring.capture.is_some()
             || !matches!(ring.receive, Receive::Idle)
         {
-            return Err("output endpoint unavailable");
+            return Err("bulk endpoint unavailable");
         }
+        let stream = u32::from(ring.stream_contexts.is_some());
         let trb = ring.submit(&[Trb {
             param: phys,
             status: len as u32,
-            ctrl: TRB_NORMAL << 10 | TRB_IOC,
+            ctrl: TRB_NORMAL << 10 | TRB_IOC | if ep & 0x80 != 0 { TRB_ISP } else { 0 },
         }]);
         ring.receive = Receive::Waiting { trb, bytes: len };
-        ctrl.doorbell(id, dci as u32);
+        ctrl.doorbell(id, dci as u32 | stream << 16);
         attachment
     };
-    let start = get_ticks();
+    let now = || crate::arch::x86::pit::elapsed_100ns() / 10_000;
+    let start = now();
+    // During the start of the system and with interrupts off nobody can sleep.
+    let sleeps = crate::task::scheduler::current_tid() != 0 && crate::arch::hal::interrupts_enabled();
+    let limit = if sleeps { limit } else { limit.min(5000) };
     loop {
         {
             let mut guard = XHCI_CTRL.lock();
@@ -1215,25 +1232,40 @@ pub(crate) fn send(addr: u8, ep: u8, phys: u64, len: usize, mut pause: impl FnMu
             if ctrl.slots[idx].attachment != attachment {
                 return Err("xHCI: attachment changed");
             }
-            let ring = ctrl.slots[idx].endpoints[dci].as_mut().ok_or("missing output endpoint")?;
+            let id = ctrl.slots[idx].id;
+            let ring = ctrl.slots[idx].endpoints[dci].as_mut().ok_or("missing bulk endpoint")?;
             match ring.receive {
                 Receive::Ready(n) => {
                     ring.receive = Receive::Idle;
                     return Ok(n);
                 }
-                Receive::Failed => return Err("xHCI: output transfer failed"),
+                Receive::Failed => {
+                    // The endpoint stands still. Skip the request, so that the
+                    // next one runs once the device is ready again.
+                    ring.receive = Receive::Idle;
+                    let dequeue = ring.next_ptr() | ring.cycle as u64;
+                    if ring.stream_contexts.is_none() {
+                        ctrl.endpoint_command(TRB_RESET_ENDPOINT, id, dci, 0)?;
+                        ctrl.endpoint_command(TRB_SET_DEQUEUE, id, dci, dequeue)?;
+                    }
+                    return Err("xHCI: bulk transfer failed");
+                }
                 _ => {}
             }
-            // The controller may still read the memory. Take the device away.
-            if get_ticks().wrapping_sub(start) >= SEND_TICKS || ctrl.halted {
+            // The controller may still use the memory. Take the device away.
+            if now().saturating_sub(start) >= limit || ctrl.halted {
+                crate::serial_println!("  xHCI: no answer from slot {} for {} ms, given up", id, limit);
                 ctrl.disable(idx);
                 return Err("xHCI: completion timeout");
             }
         }
-        pause(get_ticks().wrapping_sub(start));
+        if sleeps && now().saturating_sub(start) >= 2 {
+            crate::task::scheduler::sleep_until(get_ticks().wrapping_add(1));
+        } else {
+            (0..100).for_each(|_| core::hint::spin_loop());
+        }
     }
 }
-const SEND_TICKS: u32 = 5000;
 
 /// Submit one packet on an exclusively owned bulk OUT endpoint.
 /// Use the same per-endpoint DMA and completion tracking as poll_in.

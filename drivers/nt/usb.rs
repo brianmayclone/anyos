@@ -405,15 +405,10 @@ unsafe fn output(e: &Engine, op: &Op, page: Option<&Run>) -> Result<usize, &'sta
             // Full pieces end with a full packet, so the device sees one transfer.
             let mut sent = 0;
             loop {
-                let len = (op.len - sent).min(PIECE - (page.physical() & 0xffff) as usize);
+                let len = (op.len - sent).min(PIECE);
                 page.ptr.copy_from_nonoverlapping((op.data as *const u8).add(sent), len);
-                let done = xhci::send(e.device.address, ep, page.physical(), len, |ticks| {
-                    if ticks < 2 {
-                        (0..200).for_each(|_| core::hint::spin_loop());
-                    } else {
-                        context::pause(1);
-                    }
-                })?;
+                let done =
+                    xhci::patient_transfer(e.device.address, ep, page.physical(), len, 5000)?;
                 sent += done;
                 if done < len || sent == op.len {
                     return Ok(sent);

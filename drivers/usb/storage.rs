@@ -14,7 +14,7 @@ use crate::memory::{address::PhysAddr, physical, physmap};
 fn dma_ptr(phys: u64) -> *mut u8 {
     physmap::phys_to_virt_or_identity(PhysAddr::new(phys))
 }
-use crate::sync::spinlock::Spinlock;
+use crate::sync::{mutex::Mutex, spinlock::Spinlock};
 use alloc::vec::Vec;
 
 /// USB mass storage Command Block Wrapper (31 bytes).
@@ -114,7 +114,23 @@ impl UsbStorageDevice {
 }
 
 /// Global registry of USB storage devices.
-static USB_STORAGE_DEVICES: Spinlock<Vec<UsbStorageDevice>> = Spinlock::new(Vec::new());
+// A thread that waits for a slow drive sleeps. Interrupts stay on.
+static USB_STORAGE_DEVICES: Mutex<Vec<UsbStorageDevice>> = Mutex::new(Vec::new());
+
+/// A drive may need long for one request, for example when its flash is full
+/// or a disk starts up. Other systems wait just as long.
+const TRANSFER_LIMIT_MS: u64 = 30_000;
+
+#[allow(clippy::too_many_arguments)]
+fn bulk(
+    addr: u8, controller: ControllerType, speed: UsbSpeed, endpoint: u8, max_packet: u16,
+    toggle: &mut u8, phys: u64, len: usize,
+) -> Result<usize, &'static str> {
+    if controller == ControllerType::Xhci && len <= 65536 {
+        return super::xhci::patient_transfer(addr, endpoint, phys, len, TRANSFER_LIMIT_MS);
+    }
+    super::bulk_transfer(addr, controller, speed, endpoint, max_packet, toggle, phys, len)
+}
 
 /// Keep USB identifiers separate from the primary disk, AHCI controllers
 /// and SD. Rotate across slots so an unplugged volume is not immediately
@@ -172,7 +188,7 @@ fn alloc_cdrom_index() -> u64 {
 
 fn uas_reply(dev: &UsbStorageDevice, endpoint: u8) -> Result<uas::Reply, &'static str> {
     let phys = dev.cbw_csw_phys + 64;
-    let n = super::bulk_transfer(
+    let n = bulk(
         dev.usb_addr,
         dev.controller,
         dev.speed,
@@ -206,7 +222,7 @@ fn send_command(dev: &mut UsbStorageDevice, cbw: &Cbw) -> Result<(), &'static st
                 command.len(),
             );
         }
-        let sent = super::bulk_transfer(
+        let sent = bulk(
             dev.usb_addr,
             dev.controller,
             dev.speed,
@@ -244,7 +260,7 @@ fn send_command(dev: &mut UsbStorageDevice, cbw: &Cbw) -> Result<(), &'static st
             31,
         );
     }
-    let sent = super::bulk_transfer(
+    let sent = bulk(
         dev.usb_addr,
         dev.controller,
         dev.speed,
@@ -278,7 +294,7 @@ fn finish_command(dev: &mut UsbStorageDevice, expected_tag: u32) -> Result<u32, 
     }
     // CSW at cbw_csw_phys + 64 (avoid overlap with CBW)
     let csw_phys = dev.cbw_csw_phys + 64;
-    let read = super::bulk_transfer(
+    let read = bulk(
         dev.usb_addr,
         dev.controller,
         dev.speed,
@@ -352,7 +368,7 @@ fn scsi_inquiry(dev: &mut UsbStorageDevice) -> Result<[u8; 36], &'static str> {
     };
     send_command(dev, &cbw)?;
     // Data phase: read 36 bytes into bounce buffer
-    let received = super::bulk_transfer(
+    let received = bulk(
         dev.usb_addr,
         dev.controller,
         dev.speed,
@@ -403,7 +419,7 @@ fn scsi_read_capacity(dev: &mut UsbStorageDevice) -> Result<(u32, u32), &'static
         ],
     };
     send_command(dev, &cbw)?;
-    let received = super::bulk_transfer(
+    let received = bulk(
         dev.usb_addr,
         dev.controller,
         dev.speed,
@@ -469,7 +485,7 @@ fn scsi_read_10(dev: &mut UsbStorageDevice, lba: u32, count: u16) -> Result<(), 
             ControllerType::Ehci => 64 * packet,
             _ => packet,
         });
-        let got = super::bulk_transfer(
+        let got = bulk(
             dev.usb_addr,
             dev.controller,
             dev.speed,
@@ -524,7 +540,7 @@ fn scsi_write_10(dev: &mut UsbStorageDevice, lba: u32, count: u16) -> Result<(),
             ControllerType::Ehci => 64 * packet,
             _ => packet,
         });
-        let wrote = super::bulk_transfer(
+        let wrote = bulk(
             dev.usb_addr,
             dev.controller,
             dev.speed,
@@ -575,7 +591,7 @@ fn scsi_request_sense(dev: &mut UsbStorageDevice) -> Result<[u8; 18], &'static s
         ],
     };
     send_command(dev, &cbw)?;
-    let received = super::bulk_transfer(
+    let received = bulk(
         dev.usb_addr,
         dev.controller,
         dev.speed,
