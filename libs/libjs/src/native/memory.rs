@@ -6,6 +6,7 @@ use alloc::rc::Rc;
 use core::cell::Cell;
 
 const BLOCK: usize = 256 * 1024;
+const PAGE: usize = 4096;
 /// Keep pages that load ever new scripts from growing without limit.
 const LIMIT: usize = 48 * 1024 * 1024;
 
@@ -49,6 +50,11 @@ pub(super) struct Block {
     start: *mut u8,
     size: usize,
     used: Cell<usize>,
+    /// Everything before this can run, everything behind it can be written.
+    /// Always the beginning of a page.
+    executable: Cell<usize>,
+    /// The system refused to make a part executable.
+    refused: Cell<bool>,
 }
 
 impl Drop for Block {
@@ -57,10 +63,30 @@ impl Drop for Block {
     }
 }
 
+impl Block {
+    /// Make the code written so far executable.
+    fn publish(&self) -> bool {
+        let first = self.executable.get();
+        let end = (self.used.get() + PAGE - 1) & !(PAGE - 1);
+        if first == end {
+            return true;
+        }
+        // SAFETY: both offsets lie within the block.
+        if !system::protect(unsafe { self.start.add(first) }, end - first, true) {
+            self.refused.set(true);
+            return false;
+        }
+        self.used.set(end);
+        self.executable.set(end);
+        true
+    }
+}
+
 /// Code of one function. The block lives as long as any of its functions.
 pub(super) struct Code {
     pub start: *const u8,
-    _block: Rc<Block>,
+    offset: usize,
+    block: Rc<Block>,
 }
 
 /// The block that still has room, one per engine.
@@ -68,15 +94,18 @@ pub(super) struct Code {
 pub struct Arena {
     block: Option<Rc<Block>>,
     total: usize,
+    /// Runs of functions whose code waits in the block.
+    missed: u32,
 }
 
 impl Arena {
-    /// No machine code of this engine may be active during the call.
+    /// Store code. It can run once `request` says so.
     pub(super) fn add(&mut self, code: &[u8]) -> Option<Code> {
         let need = code.len().checked_add(15)? & !15;
         let fits = |block: &Rc<Block>| block.size - block.used.get() >= need;
         if !self.block.as_ref().is_some_and(fits) {
-            let size = need.max(BLOCK).checked_add(4095)? & !4095;
+            self.publish();
+            let size = need.max(BLOCK).checked_add(PAGE - 1)? & !(PAGE - 1);
             if self.total + size > LIMIT {
                 return None;
             }
@@ -86,29 +115,82 @@ impl Arena {
                 return None;
             }
             self.total += size;
-            self.block = Some(Rc::new(Block { start, size, used: Cell::new(0) }));
+            self.block = Some(Rc::new(Block {
+                start,
+                size,
+                used: Cell::new(0),
+                executable: Cell::new(0),
+                refused: Cell::new(false),
+            }));
         }
         let block = self.block.clone()?;
-        if !system::protect(block.start, block.size, false) {
-            self.total = LIMIT;
-            return None;
-        }
-        let at = block.used.get();
-        // SAFETY: `need` bytes are free behind `at` and the block is writable.
+        let offset = block.used.get();
+        // SAFETY: `need` bytes are free behind `offset`. They are writable
+        // because `publish` moves `used` to the page behind the last code.
         let start = unsafe {
-            let target = block.start.add(at);
+            let target = block.start.add(offset);
             core::ptr::copy_nonoverlapping(code.as_ptr(), target, code.len());
             target as *const u8
         };
-        if !system::protect(block.start, block.size, true) {
-            // Existing functions of this block could not run any more. This
-            // system lacks the call, which the very first function finds out.
-            assert!(at == 0, "machine code became unusable");
+        block.used.set(offset + need);
+        Some(Code { start, offset, block })
+    }
+
+    /// Whether the code can run. Each time it can not, it becomes more urgent.
+    /// None means never.
+    pub(super) fn request(&mut self, code: &Code, patience: u32) -> Option<bool> {
+        if code.offset >= code.block.executable.get() && !code.block.refused.get() {
+            self.missed += 1;
+            if self.missed <= patience {
+                return Some(false);
+            }
+            self.publish();
+        }
+        let ready = code.offset < code.block.executable.get();
+        ready.then_some(true)
+    }
+
+    fn publish(&mut self) {
+        self.missed = 0;
+        if self.block.as_ref().is_some_and(|block| !block.publish()) {
+            // This system lacks the call.
             self.block = None;
             self.total = LIMIT;
-            return None;
         }
-        block.used.set(at + need);
-        Some(Code { start, _block: block })
+    }
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_waits_and_becomes_executable_together() {
+        // mov eax, n; ret
+        let code = |n: u8| [0xb8, n, 0, 0, 0, 0xc3];
+        let run = |code: &Code| {
+            // SAFETY: the bytes are a complete function.
+            let f: extern "sysv64" fn() -> u32 = unsafe { core::mem::transmute(code.start) };
+            f()
+        };
+        let mut arena = Arena::default();
+        let first = arena.add(&code(1)).unwrap();
+        let second = arena.add(&code(2)).unwrap();
+        assert_eq!(arena.request(&first, 2), Some(false));
+        assert_eq!(arena.request(&second, 2), Some(false));
+        assert_eq!(arena.request(&first, 2), Some(true));
+        assert_eq!(arena.request(&second, 2), Some(true));
+        // Later code starts on a page of its own, the earlier keeps working.
+        let third = arena.add(&code(3)).unwrap();
+        assert_eq!(third.offset % PAGE, 0);
+        assert_eq!((run(&first), run(&second)), (1, 2));
+        assert_eq!(arena.request(&third, 0), Some(true));
+        assert_eq!(run(&third), 3);
+        // A full block is made executable before the next one starts.
+        let fourth = arena.add(&code(4)).unwrap();
+        let large = arena.add(&[0xcc; BLOCK]).unwrap();
+        assert_eq!(arena.request(&fourth, 9), Some(true));
+        assert_eq!(arena.request(&large, 9), Some(false));
+        assert_eq!(run(&fourth), 4);
     }
 }

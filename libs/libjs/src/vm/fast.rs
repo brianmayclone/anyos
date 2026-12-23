@@ -200,7 +200,7 @@ impl Vm {
         #[cfg(target_arch = "x86_64")]
         let machine_code = {
             if chunk.native.warm_up(self.native_after) {
-                crate::native::prepare(chunk, &mut self.native_code);
+                crate::native::prepare(chunk, &mut self.native_code, self.native_after);
             }
             chunk.native.ready().filter(|_| frame.with_scopes.is_empty())
         };
@@ -411,11 +411,13 @@ impl Vm {
                     left -= 1;
                     #[cfg(target_arch = "x86_64")]
                     if offset < 0 && machine_code.is_none() && chunk.native.warm_up(self.native_after) {
-                        // Start over at the loop, now with machine code.
-                        crate::native::prepare(chunk, &mut self.native_code);
-                        frame.ip = pc;
-                        self.steps += (budget - left) as u64;
-                        return true;
+                        crate::native::prepare(chunk, &mut self.native_code, self.native_after);
+                        if chunk.native.ready().is_some() {
+                            // Start over at the loop, now with machine code.
+                            frame.ip = pc;
+                            self.steps += (budget - left) as u64;
+                            return true;
+                        }
                     }
                 }
                 Op::JumpIfTrue(offset) => {

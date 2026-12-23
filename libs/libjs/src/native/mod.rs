@@ -23,13 +23,27 @@ use alloc::vec::Vec;
 use core::cell::{Cell, OnceCell, RefCell};
 pub use memory::Arena;
 
-/// Runs of a function, or of one of its loops, before it is translated.
-pub(crate) const WARM: u32 = 40;
+/// Runs of a function, or of one of its loops, before it is translated. A
+/// run also begins behind each call the function makes, so pages reach this
+/// quickly. Translating thousands of functions costs more than it saves.
+pub(crate) const WARM: u32 = 160;
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum State {
+    #[default]
+    Cold,
+    /// Translated. The code waits for others to be made executable with it.
+    Waiting,
+    Ready,
+    /// Stays interpreted.
+    Never,
+}
 
 /// Kept with the bytecode of a function.
 #[derive(Default)]
 pub struct Slot {
     heat: Cell<u32>,
+    state: Cell<State>,
     code: OnceCell<Option<Box<Native>>>,
 }
 
@@ -48,15 +62,18 @@ impl core::fmt::Debug for Slot {
 impl Slot {
     #[inline(always)]
     pub(crate) fn ready(&self) -> Option<&Native> {
+        if self.state.get() != State::Ready {
+            return None;
+        }
         self.code.get()?.as_deref()
     }
 
-    /// Count one run. True if it is time to translate.
+    /// Count one run. True if `prepare` has something to do.
     #[inline(always)]
     pub(crate) fn warm_up(&self, enough: u32) -> bool {
         let heat = self.heat.get();
         self.heat.set(heat.saturating_add(1));
-        heat >= enough && self.code.get().is_none()
+        heat >= enough && matches!(self.state.get(), State::Cold | State::Waiting)
     }
 }
 
@@ -80,12 +97,26 @@ pub(crate) fn count_exit(op: Option<&crate::bytecode::Op>) {
     }
 }
 
-/// Translate now. Without a result the function stays interpreted.
+/// Runs that waiting functions may spend in the interpreter in all before
+/// their code is made executable. That call costs as much as a few hundred
+/// short runs, because every processor has to take notice.
+const PATIENCE: u32 = 256;
+
+/// Translate the function, or see whether its code can be used by now.
 #[cold]
-pub(crate) fn prepare(chunk: &Chunk, arena: &mut Arena) {
-    chunk.native.code.get_or_init(|| {
+pub(crate) fn prepare(chunk: &Chunk, arena: &mut Arena, enough: u32) {
+    let slot = &chunk.native;
+    let code = slot.code.get_or_init(|| {
         let layout = Layout::probe()?;
         compile::compile(chunk, &layout, arena).map(Box::new)
+    });
+    slot.state.set(match code {
+        None => State::Never,
+        Some(native) => match arena.request(&native.code, enough.saturating_mul(6).min(PATIENCE)) {
+            Some(true) => State::Ready,
+            Some(false) => State::Waiting,
+            None => State::Never,
+        },
     });
 }
 
