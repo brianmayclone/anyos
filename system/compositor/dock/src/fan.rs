@@ -15,7 +15,7 @@ use crate::window_previews::{Preview, Request};
 use crate::{motion, DockApp};
 
 const OPEN_MS: u32 = 220;
-const CLOSE_MS: u32 = 120;
+const CLOSE_MS: u32 = 160;
 /// Without an answer the cards show the program icon instead.
 const ANSWER_MS: u32 = 300;
 /// A closing menu hands the focus back to the Dock and would fold new cards.
@@ -251,13 +251,18 @@ pub fn tick(now: u32, hz: u32) {
     if let Some(p) = &a.fan_request {
         let answer = p.request.as_ref().and_then(Request::poll);
         if ms(p.since) >= p.delay && (answer.is_some() || p.request.is_none() || ms(p.since) > ANSWER_MS) {
+            // The cards start their own clock, which is ahead of this tick's.
             if let Some(p) = a.fan_request.take() { show(a, p, answer.unwrap_or_default()); }
+            return;
         }
     }
     let Some(fan) = &mut a.fan else { return };
-    if let Some(tid) = fan.chosen {
-        dismiss(a);
+    if let Some(tid) = fan.chosen.take() {
+        // The window comes forward while the cards fold back beneath the pointer.
+        fan.give_back = false;
+        fan.fold();
         focus(a, tid);
+        crate::ensure_fast_timer();
         return;
     }
     if fan.progress != fan.target {

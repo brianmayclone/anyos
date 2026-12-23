@@ -21,6 +21,10 @@ hidden or minimized.
 | Escape, or a second click on the icon | Close the cards and return to the previous window |
 | Click elsewhere | Close the cards |
 
+The cards unfold from the icon and fold back when you close them or choose a
+window. They appear at once if **Settings → Display → Animations** turns
+animations off.
+
 Up to eight cards rise from the icon as a fan. More instances, a low screen or a
 Dock at the left or right edge use a grid.
 
