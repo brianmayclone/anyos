@@ -64,13 +64,8 @@ pub fn gzip_compress(data: &[u8]) -> Vec<u8> {
 
 // ── Decompress ──────────────────────────────────────────────────────────────
 
-/// Decompress gzip data (RFC 1952). Returns None on error.
-pub fn gzip_decompress(data: &[u8]) -> Option<Vec<u8>> {
-    gzip_decompress_with_limit(data, usize::MAX).ok()
-}
-
-/// Decompress gzip data and fail once output would exceed `max_output`.
-pub fn gzip_decompress_with_limit(data: &[u8], max_output: usize) -> Result<Vec<u8>, u32> {
+/// Checks the header and returns its length.
+fn header_len(data: &[u8]) -> Result<usize, u32> {
     if data.len() < 18 {
         return Err(GZIP_ERR_TOO_SHORT); // minimum: 10 header + 0 data + 8 trailer
     }
@@ -137,6 +132,17 @@ pub fn gzip_decompress_with_limit(data: &[u8], max_output: usize) -> Result<Vec<
     if pos >= data.len() {
         return Err(GZIP_ERR_BAD_HEADER);
     }
+    Ok(pos)
+}
+
+/// Decompress gzip data (RFC 1952). Returns None on error.
+pub fn gzip_decompress(data: &[u8]) -> Option<Vec<u8>> {
+    gzip_decompress_with_limit(data, usize::MAX).ok()
+}
+
+/// Decompress gzip data and fail once output would exceed `max_output`.
+pub fn gzip_decompress_with_limit(data: &[u8], max_output: usize) -> Result<Vec<u8>, u32> {
+    let pos = header_len(data)?;
 
     // Trailer is the last 8 bytes
     if data.len() < pos + 8 {
@@ -182,6 +188,56 @@ pub fn gzip_decompress_with_limit(data: &[u8], max_output: usize) -> Result<Vec<
     Ok(decompressed)
 }
 
+/// Reads gzip data piece by piece, for archives that are too large to unpack
+/// in memory. The interface is the one of `xz::XzReader`. The last read
+/// checks the CRC and the size.
+pub struct GzipReader<'a> {
+    stream: inflate::InflateStream<'a>,
+    piece: core::ops::Range<usize>,
+    crc: u32,
+    size: u32,
+    finished: bool,
+}
+
+impl<'a> GzipReader<'a> {
+    pub fn new(data: &'a [u8]) -> Option<Self> {
+        let body = &data[header_len(data).ok()?..];
+        Some(Self { stream: inflate::InflateStream::new(body), piece: 0..0, crc: 0, size: 0, finished: false })
+    }
+
+    /// Returns at most `len` bytes, an empty slice at EOF or None on error.
+    pub fn take(&mut self, len: usize) -> Option<&[u8]> {
+        if self.piece.is_empty() && !self.finished {
+            self.piece = self.stream.next_piece()?;
+            let new = &self.stream.output()[self.piece.clone()];
+            self.crc = crc32::crc32_update(self.crc, new);
+            self.size = self.size.wrapping_add(new.len() as u32);
+            if new.is_empty() {
+                let trailer: [u8; 8] = self.stream.rest().try_into().ok()?;
+                if trailer[..4] != self.crc.to_le_bytes() || trailer[4..] != self.size.to_le_bytes() {
+                    return None;
+                }
+                self.finished = true;
+            }
+        }
+        let start = self.piece.start;
+        self.piece.start += len.min(self.piece.len());
+        Some(&self.stream.output()[start..self.piece.start])
+    }
+
+    pub fn read_exact(&mut self, mut buf: &mut [u8]) -> Option<()> {
+        while !buf.is_empty() {
+            let chunk = self.take(buf.len())?;
+            if chunk.is_empty() {
+                return None;
+            }
+            buf[..chunk.len()].copy_from_slice(chunk);
+            buf = &mut buf[chunk.len()..];
+        }
+        Some(())
+    }
+}
+
 /// Check if data starts with gzip magic bytes.
 pub fn is_gzip(data: &[u8]) -> bool {
     data.len() >= 2 && data[0] == GZIP_MAGIC[0] && data[1] == GZIP_MAGIC[1]
@@ -189,7 +245,7 @@ pub fn is_gzip(data: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{gzip_compress, gzip_decompress, gzip_decompress_with_limit, GZIP_ERR_TOO_LARGE};
+    use super::{GzipReader, gzip_compress, gzip_decompress, gzip_decompress_with_limit, GZIP_ERR_TOO_LARGE};
 
     #[test]
     fn decompress_respects_output_limit() {
@@ -221,5 +277,49 @@ mod tests {
         compressed[trailer + 4..trailer + 8].copy_from_slice(&0u32.to_le_bytes());
 
         assert_eq!(gzip_decompress(&compressed), None);
+    }
+
+    fn read(data: &[u8], step: usize) -> Option<alloc::vec::Vec<u8>> {
+        let (mut reader, mut all) = (GzipReader::new(data)?, alloc::vec::Vec::new());
+        loop {
+            let part = reader.take(step)?;
+            if part.is_empty() {
+                return Some(all);
+            }
+            all.extend_from_slice(part);
+        }
+    }
+
+    #[test]
+    fn reader_returns_the_same_as_decompress() {
+        let mut seed = 1u32;
+        let mut text = alloc::vec::Vec::new();
+        while text.len() < 700_000 {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            let from = text.len().saturating_sub((seed >> 8) as usize % 32768);
+            let end = text.len().min(from + (seed >> 24) as usize);
+            text.extend_from_within(from..end);
+            text.extend_from_slice(&seed.to_le_bytes());
+        }
+        let packed = gzip_compress(&text);
+        for step in [1000, usize::MAX] {
+            assert!(read(&packed, step).as_deref() == Some(&text[..]));
+        }
+        assert_eq!(read(&gzip_compress(b""), 9).as_deref(), Some(&b""[..]));
+
+        let mut stored = alloc::vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3, 1, 3, 0, 0xfc, 0xff];
+        stored.extend_from_slice(b"abc");
+        stored.extend_from_slice(&crate::crc32::crc32(b"abc").to_le_bytes());
+        stored.extend_from_slice(&3u32.to_le_bytes());
+        assert_eq!(read(&stored, 2).as_deref(), Some(&b"abc"[..]));
+
+        assert!(read(&packed[..packed.len() / 2], 1000).is_none());
+        let mut bad = packed.clone();
+        let crc = bad.len() - 8;
+        bad[crc] ^= 1;
+        assert!(read(&bad, 1000).is_none());
+        bad[crc] ^= 1;
+        bad.push(0);
+        assert!(read(&bad, 1000).is_none());
     }
 }

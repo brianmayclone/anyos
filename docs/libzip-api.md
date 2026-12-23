@@ -151,6 +151,10 @@ The output is a valid PKZIP archive with local file headers, central directory, 
 
 ## GZIP Functions
 
+Crates that link `libzip` with the `embedded` feature can also read large gzip
+data piece by piece with `gzip::GzipReader`. It keeps 160 KiB in memory and
+checks the CRC-32 and the size at the end.
+
 Free functions for file-level gzip compression and decompression. These operate on filesystem paths -- the library reads and writes files internally.
 
 ### `gzip_compress_file(in_path: &str, out_path: &str) -> bool`

@@ -260,66 +260,7 @@ pub fn inflate_with_output_capacity(
             }
             2 => {
                 // Dynamic Huffman
-                let hlit = reader.read_bits(5)? as usize + 257;
-                let hdist = reader.read_bits(5)? as usize + 1;
-                let hclen = reader.read_bits(4)? as usize + 4;
-
-                // Read code length code lengths
-                let mut cl_lengths = [0u8; 19];
-                for i in 0..hclen {
-                    cl_lengths[CL_ORDER[i]] = reader.read_bits(3)? as u8;
-                }
-
-                let cl_table = HuffmanTable::build(&cl_lengths, 19);
-
-                // Read literal/length + distance code lengths
-                let total = hlit + hdist;
-                let mut lengths = vec![0u8; total];
-                let mut i = 0;
-                while i < total {
-                    let sym = cl_table.decode(&mut reader)?;
-                    match sym {
-                        0..=15 => {
-                            lengths[i] = sym as u8;
-                            i += 1;
-                        }
-                        16 => {
-                            // Repeat previous 3..6 times
-                            let repeat = reader.read_bits(2)? as usize + 3;
-                            let prev = if i > 0 { lengths[i - 1] } else { 0 };
-                            for _ in 0..repeat {
-                                if i < total {
-                                    lengths[i] = prev;
-                                    i += 1;
-                                }
-                            }
-                        }
-                        17 => {
-                            // Repeat 0 for 3..10 times
-                            let repeat = reader.read_bits(3)? as usize + 3;
-                            for _ in 0..repeat {
-                                if i < total {
-                                    lengths[i] = 0;
-                                    i += 1;
-                                }
-                            }
-                        }
-                        18 => {
-                            // Repeat 0 for 11..138 times
-                            let repeat = reader.read_bits(7)? as usize + 11;
-                            for _ in 0..repeat {
-                                if i < total {
-                                    lengths[i] = 0;
-                                    i += 1;
-                                }
-                            }
-                        }
-                        _ => return None,
-                    }
-                }
-
-                let lit_table = HuffmanTable::build(&lengths[..hlit], hlit);
-                let dist_table = HuffmanTable::build(&lengths[hlit..], hdist);
+                let (lit_table, dist_table) = read_dynamic_tables(&mut reader)?;
                 decode_block(
                     &mut reader,
                     &lit_table,
@@ -339,6 +280,71 @@ pub fn inflate_with_output_capacity(
     Some(output)
 }
 
+/// Code tables in front of a block with dynamic Huffman codes.
+fn read_dynamic_tables(reader: &mut BitReader) -> Option<(HuffmanTable, HuffmanTable)> {
+    let hlit = reader.read_bits(5)? as usize + 257;
+    let hdist = reader.read_bits(5)? as usize + 1;
+    let hclen = reader.read_bits(4)? as usize + 4;
+
+    // Read code length code lengths
+    let mut cl_lengths = [0u8; 19];
+    for i in 0..hclen {
+        cl_lengths[CL_ORDER[i]] = reader.read_bits(3)? as u8;
+    }
+
+    let cl_table = HuffmanTable::build(&cl_lengths, 19);
+
+    // Read literal/length + distance code lengths
+    let total = hlit + hdist;
+    let mut lengths = vec![0u8; total];
+    let mut i = 0;
+    while i < total {
+        let sym = cl_table.decode(reader)?;
+        match sym {
+            0..=15 => {
+                lengths[i] = sym as u8;
+                i += 1;
+            }
+            16 => {
+                // Repeat previous 3..6 times
+                let repeat = reader.read_bits(2)? as usize + 3;
+                let prev = if i > 0 { lengths[i - 1] } else { 0 };
+                for _ in 0..repeat {
+                    if i < total {
+                        lengths[i] = prev;
+                        i += 1;
+                    }
+                }
+            }
+            17 => {
+                // Repeat 0 for 3..10 times
+                let repeat = reader.read_bits(3)? as usize + 3;
+                for _ in 0..repeat {
+                    if i < total {
+                        lengths[i] = 0;
+                        i += 1;
+                    }
+                }
+            }
+            18 => {
+                // Repeat 0 for 11..138 times
+                let repeat = reader.read_bits(7)? as usize + 11;
+                for _ in 0..repeat {
+                    if i < total {
+                        lengths[i] = 0;
+                        i += 1;
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+
+    let literals = HuffmanTable::build(&lengths[..hlit], hlit);
+    let distances = HuffmanTable::build(&lengths[hlit..], hdist);
+    Some((literals, distances))
+}
+
 fn decode_block(
     reader: &mut BitReader,
     lit_table: &HuffmanTable,
@@ -346,12 +352,24 @@ fn decode_block(
     output: &mut Vec<u8>,
     max_output: usize,
 ) -> Option<()> {
-    loop {
+    decode_codes(reader, lit_table, dist_table, output, max_output, usize::MAX).map(|_| ())
+}
+
+/// Decodes until the block ends (true) or `output` has `stop` bytes (false).
+fn decode_codes(
+    reader: &mut BitReader,
+    lit_table: &HuffmanTable,
+    dist_table: &HuffmanTable,
+    output: &mut Vec<u8>,
+    max_output: usize,
+    stop: usize,
+) -> Option<bool> {
+    while output.len() < stop {
         let sym = lit_table.decode(reader)? as usize;
 
         if sym == 256 {
             // End of block
-            return Some(());
+            return Some(true);
         }
 
         if sym < 256 {
@@ -389,5 +407,94 @@ fn decode_block(
                 output.push(b);
             }
         }
+    }
+    Some(false)
+}
+
+// ─── Piecewise Inflate ──────────────────────────────────────────────────────
+
+/// A distance reaches back at most this far.
+const WINDOW: usize = 32 * 1024;
+const PIECE: usize = 128 * 1024;
+
+enum Block {
+    Between,
+    Stored(usize),
+    Codes(HuffmanTable, HuffmanTable),
+}
+
+/// Decompresses a DEFLATE stream piece by piece. Keeps the window and one
+/// piece in memory, whatever the size of the content.
+pub(crate) struct InflateStream<'a> {
+    reader: BitReader<'a>,
+    block: Block,
+    last: bool,
+    out: Vec<u8>,
+}
+
+impl<'a> InflateStream<'a> {
+    pub fn new(data: &'a [u8]) -> Self {
+        Self { reader: BitReader::new(data), block: Block::Between, last: false, out: Vec::new() }
+    }
+
+    /// The next piece, empty at the end, None on error.
+    pub fn next_piece(&mut self) -> Option<core::ops::Range<usize>> {
+        let old = self.out.len().saturating_sub(WINDOW);
+        self.out.drain(..old);
+        let start = self.out.len();
+        let stop = start + PIECE;
+        while self.out.len() < stop {
+            let done = match &mut self.block {
+                Block::Between if self.last => break,
+                Block::Between => {
+                    self.last = self.reader.read_bits(1)? != 0;
+                    self.block = match self.reader.read_bits(2)? {
+                        0 => {
+                            self.reader.align_to_byte();
+                            let mut word = || {
+                                let low = self.reader.read_byte_aligned()?;
+                                Some(u16::from_le_bytes([low, self.reader.read_byte_aligned()?]))
+                            };
+                            let (len, check) = (word()?, word()?);
+                            if len != !check {
+                                return None;
+                            }
+                            Block::Stored(len as usize)
+                        }
+                        1 => Block::Codes(build_fixed_literal_table(), build_fixed_distance_table()),
+                        2 => {
+                            let (literals, distances) = read_dynamic_tables(&mut self.reader)?;
+                            Block::Codes(literals, distances)
+                        }
+                        _ => return None,
+                    };
+                    false
+                }
+                Block::Stored(left) => {
+                    let len = (*left).min(stop - self.out.len());
+                    let pos = self.reader.pos;
+                    self.out.extend_from_slice(self.reader.data.get(pos..pos.checked_add(len)?)?);
+                    self.reader.pos += len;
+                    *left -= len;
+                    *left == 0
+                }
+                Block::Codes(literals, distances) => {
+                    decode_codes(&mut self.reader, literals, distances, &mut self.out, usize::MAX, stop)?
+                }
+            };
+            if done {
+                self.block = Block::Between;
+            }
+        }
+        Some(start..self.out.len())
+    }
+
+    pub fn output(&self) -> &[u8] {
+        &self.out
+    }
+
+    /// What follows the compressed data.
+    pub fn rest(&self) -> &'a [u8] {
+        &self.reader.data[self.reader.pos..]
     }
 }
