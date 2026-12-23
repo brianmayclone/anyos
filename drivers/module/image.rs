@@ -281,6 +281,11 @@ impl<'a> Module<'a> {
         Ok(())
     }
 
+    /// Where the loaded sections lie in the image, in the order of the file.
+    pub fn places(&self) -> impl Iterator<Item = usize> + '_ {
+        self.sections.iter().filter(|s| s.loaded()).map(|s| s.place)
+    }
+
     /// Address of a global function or object defined by the module.
     pub fn export(&self, name: &str, base: u64) -> Option<u64> {
         self.symbols

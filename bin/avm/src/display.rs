@@ -92,6 +92,9 @@ impl Drop for Display {
     }
 }
 
+/// Ctrl+C, or a request of the manager.
+pub const END: u8 = 3;
+
 /// Input can arrive in fragments. A prefix consumes every byte of its
 /// packet, including embedded Ctrl-C bytes, before normal parsing resumes.
 #[derive(Default)]
@@ -104,7 +107,7 @@ impl Input {
         for b in bytes.iter().copied() {
             if self.len == 0 {
                 match b {
-                    3 => return false,
+                    END => return false,
                     0xff | 0xfe | 0xfd | 0xfc => {}
                     _ => {
                         inst.console_input(&[b]);

@@ -64,6 +64,7 @@ disk2=/VMs/Data.avmdisk
 | `display_shm` | Optional video buffer allocated by the graphical front end. |
 | `debug` | Where GDB connects: a network port, or the path of a socket in the Linux environment. |
 | `debug_wait` | `yes` keeps the machine stopped until GDB is there. |
+| `driver` | A driver module that an anyOS guest starts with the system, see below. |
 
 The virtual PC has SeaBIOS, a VGA option ROM, a PIIX IDE controller, two
 ATA disks, an ATAPI DVD, ACPI power control, PS/2 input and a serial port.
@@ -118,6 +119,20 @@ gdb anyos_kernel.elf -ex "target remote 192.168.1.20:7000"
   breakpoints.
 - Everyone who can reach the port controls the machine. Use a port only in
   trusted networks.
+
+### Testing a driver
+
+`avm driver FILE.mod` starts a small anyOS with the kernel of this system and
+the driver in it. This computer never loads the driver. The output of the
+driver appears in the terminal, and Enter unloads it. The test then reports
+what the driver did not release. After a crash it prints the registers. The
+complete kernel log is next to the driver, in `FILE.log`. The exit code is 0 if
+the driver was started and unloaded without errors.
+
+`avm driver FILE.mod SOCKET` waits for GDB at a socket of the Linux environment.
+GDB learns where the driver is before its first instruction runs. When kernel
+code fails, the machine stops at the faulty instruction. The names of the
+kernel's functions are in `kernel.sym`, next to the driver.
 
 Tested on AMD-V with an anyOS guest and two processors: breakpoints with and
 without conditions, steps across emulated devices, and early boot. The VT-x

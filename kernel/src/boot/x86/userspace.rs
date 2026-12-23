@@ -235,6 +235,8 @@ fn start_textmode_console(spawn_core_services: bool) {
     serial_println!("[OK] NOGUI mode: skipping compositor/init");
     match task::loader::load_and_run("/System/bin/textmode_console", "textmode_console") {
         Ok(tid) => serial_println!("[OK] textmode_console spawned (TID={})", tid),
+        // The small system that tests a driver consists of the kernel only.
+        Err(_) if drivers::module::live::enabled() => serial_println!("Driver test system is ready"),
         Err(err) => panic!("Cannot start the text console: {}", err),
     }
 }

@@ -1,0 +1,120 @@
+//! What a driver developer wants to see of the kernel log of a test system.
+use alloc::{format, string::String, vec::Vec};
+
+const LINE: usize = 4096;
+
+pub struct DriverLog {
+    module: String,
+    detail: String,
+    line: Vec<u8>,
+    panic: bool,
+    /// The kernel has printed everything about its crash.
+    pub crashed: bool,
+    /// The driver did not start, or did not go away cleanly.
+    pub failed: bool,
+}
+
+impl DriverLog {
+    pub fn new(name: &str) -> Self {
+        Self {
+            module: format!("[module {name}] "),
+            detail: format!("Module {name}: "),
+            line: Vec::new(),
+            panic: false,
+            crashed: false,
+            failed: false,
+        }
+    }
+
+    /// Takes the next output of the system and returns the part to show.
+    pub fn feed(&mut self, bytes: &[u8]) -> String {
+        let mut out = String::new();
+        for &b in bytes {
+            if b != b'\n' {
+                if self.line.len() < LINE {
+                    self.line.push(b);
+                }
+                continue;
+            }
+            let line = core::mem::take(&mut self.line);
+            let line = String::from_utf8_lossy(&line);
+            if let Some(text) = self.shown(line.trim_end_matches('\r')) {
+                out.push_str(&text);
+                out.push('\n');
+            }
+        }
+        out
+    }
+
+    fn shown(&mut self, line: &str) -> Option<String> {
+        // "[milliseconds] text"
+        let text = match line.strip_prefix('[').and_then(|l| l.split_once("] ")) {
+            Some((time, rest)) if time.trim().bytes().all(|b| b.is_ascii_digit()) => rest,
+            _ => line,
+        };
+        // A panic and a fault of the processor look different.
+        let fault = text.strip_prefix("EXCEPTION: ");
+        if !self.panic && (fault.is_some() || text.starts_with("=== KERNEL PANIC")) {
+            self.panic = true;
+            self.failed = true;
+            let first = "error: The test system crashed.";
+            return Some(fault.map_or(first.into(), |fault| format!("{first}\n{fault}")));
+        }
+        if self.panic {
+            self.crashed |= text.starts_with("=== END PANIC") || text.starts_with("  FATAL:");
+            return (!self.crashed).then(|| text.into());
+        }
+        if let Some(own) = text.strip_prefix(self.module.as_str()) {
+            return Some(own.into());
+        }
+        if let Some(code) = text.strip_prefix("Module: started, result ") {
+            self.failed |= code != "0";
+            return Some(match code {
+                "0" => "The driver is running.".into(),
+                _ => format!("error: anyos_module_init returned {code}."),
+            });
+        }
+        let detail = text.strip_prefix(self.detail.as_str())?;
+        Some(match detail.strip_prefix("unloaded") {
+            Some("") => "The driver was unloaded.".into(),
+            Some(rest) => {
+                self.failed = true;
+                format!("warning: The driver was unloaded{rest}.")
+            }
+            None => {
+                self.failed = true;
+                format!("error: The driver {detail}.").replace("driver file not found", "file was not found")
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_driver_is_shown() {
+        let mut log = DriverLog::new("demo");
+        assert_eq!(log.feed(b"[1] booting\r\n[986] [module demo] Hel"), "");
+        assert_eq!(log.feed(b"lo\r\n[987] [module other] no\n"), "Hello\n");
+        assert_eq!(log.feed(b"[990] Module: started, result 0\n"), "The driver is running.\n");
+        assert_eq!(log.feed(b"[991] Module demo: unloaded\n"), "The driver was unloaded.\n");
+        assert!(!log.failed);
+        let text = log.feed(b"[991] Module demo: unloaded, not released: 2 memory blocks\n");
+        assert_eq!(text, "warning: The driver was unloaded, not released: 2 memory blocks.\n");
+        assert!(log.failed);
+    }
+
+    #[test]
+    fn a_crash_is_shown_completely() {
+        let mut log = DriverLog::new("demo");
+        let text = log.feed(b"[5] === KERNEL PANIC ===\n[5] panicked\n[5]   RIP: 1\n[6] === END PANIC ===\n[7] x\n");
+        assert_eq!(text, "error: The test system crashed.\npanicked\n  RIP: 1\n");
+        assert!(log.crashed && log.failed);
+        let mut log = DriverLog::new("demo");
+        let text = log.feed(b"[5] EXCEPTION: Page Fault err=0x2\n[6]   RAX=1\n[7]   FATAL: halting\n");
+        assert_eq!(text, "error: The test system crashed.\nPage Fault err=0x2\n  RAX=1\n");
+        assert!(log.crashed && log.failed);
+    }
+}

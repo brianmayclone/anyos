@@ -1,7 +1,7 @@
 //! Which modules are loaded, what still points into them, and loading and
 //! unloading while the system runs. The latter is for driver development: it
 //! exists only in a virtual machine whose host asked for it.
-use super::{services, window};
+use super::{host, services, window};
 use crate::{
     drivers::pci,
     memory::address::PhysAddr,
@@ -12,12 +12,12 @@ use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 
 const EIO: i32 = -5;
-const ENOENT: i32 = -2;
-const EBUSY: i32 = -16;
+pub(super) const ENOENT: i32 = -2;
+pub(super) const EBUSY: i32 = -16;
 const EEXIST: i32 = -17;
 const EINVAL: i32 = -22;
 const ENOSYS: i32 = -38;
-const EOPNOTSUPP: i32 = -95;
+pub(super) const EOPNOTSUPP: i32 = -95;
 
 /// Ways in which the kernel can still call a module.
 #[derive(Clone, Copy)]
@@ -56,6 +56,8 @@ pub(super) struct Image {
     pub init: u64,
     pub exit: Option<u64>,
     pub kernel: String,
+    /// Addresses of the loaded sections, in the order of the file.
+    pub sections: Vec<u64>,
 }
 struct Loaded {
     name: String,
@@ -173,6 +175,7 @@ pub(super) fn start(name: &str, image: Image) {
     }));
     PAST.lock().retain(|p| p.0 != name);
     LOADED.lock().push(module);
+    host::loaded(name, &module.image.sections);
     if !services::thread(init, module) {
         crate::serial_println!("Module: no thread");
         module.set(State::Failed, "no thread".into());
@@ -194,7 +197,7 @@ fn init(module: usize) {
 
 /// Runs before the first process exists.
 pub(super) fn prepare() -> bool {
-    let on = host_asked() && window::prepare();
+    let on = host::allows_development() && window::prepare();
     if on {
         crate::serial_println!("Module: driver development is on, drivers can be loaded at any time");
         ENABLED.store(true, SeqCst);
@@ -202,35 +205,27 @@ pub(super) fn prepare() -> bool {
     on
 }
 
-/// The host of a virtual machine passes the file `opt/org.anyos/driver-development`
-/// with "1". Software in the guest cannot do that, and there is no such host on
-/// real hardware.
-fn host_asked() -> bool {
-    use crate::arch::x86::port::{inb, outw};
-    const NAME: &[u8] = b"opt/org.anyos/driver-development";
-    const DIRECTORY: u16 = 0x19;
-    if core::arch::x86_64::__cpuid(1).ecx >> 31 == 0 {
-        return false;
+/// Start the driver that the host passed along with the machine.
+pub(super) fn start_host_driver() {
+    let Some((name, file)) = host::driver() else { return };
+    if valid(&name) {
+        link_and_start(&name, &file);
+    } else {
+        crate::serial_println!("Module {}: has an invalid name", name);
     }
-    fn read<const N: usize>() -> [u8; N] {
-        core::array::from_fn(|_| unsafe { inb(0x511) })
-    }
-    let select = |item| unsafe { outw(0x510, item) };
-    select(0);
-    if &read::<4>() != b"QEMU" {
-        return false;
-    }
-    select(DIRECTORY);
-    let files = u32::from_be_bytes(read());
-    for _ in 0..files.min(4096) {
-        let entry: [u8; 64] = read();
-        let name = entry[8..].split(|&b| b == 0).next().unwrap_or(&[]);
-        if name == NAME && entry[..4] != [0; 4] {
-            select(u16::from_be_bytes([entry[4], entry[5]]));
-            return read::<1>() == *b"1";
-        }
-    }
-    false
+    host::follow(name);
+}
+
+/// It starts or runs, or it is being unloaded.
+pub(super) fn alive(name: &str) -> bool {
+    find(name).is_some_and(|m| m.state() != State::Failed)
+}
+pub(super) fn stopping(name: &str) -> bool {
+    find(name).is_some_and(|m| m.state() == State::Stopping)
+}
+
+pub fn enabled() -> bool {
+    ENABLED.load(SeqCst)
 }
 
 fn find(name: &str) -> Option<&'static Loaded> {
@@ -264,26 +259,31 @@ pub fn load(name: &str) -> i32 {
     result
 }
 fn load_new(name: &str) -> i32 {
-    let reject = |code, why: &str| {
-        crate::serial_println!("Module {}: {}", name, why);
-        past(name, "rejected", why);
-        code
-    };
     // Read once, so that the bytes that were checked are the ones that run.
-    let Ok(file) = super::read(name) else { return reject(ENOENT, "file not found") };
+    match super::read(name) {
+        Ok(file) => link_and_start(name, &file),
+        Err(_) => reject(name, ENOENT, "file not found"),
+    }
+}
+fn reject(name: &str, code: i32, why: &str) -> i32 {
+    crate::serial_println!("Module {}: {}", name, why);
+    past(name, "rejected", why);
+    code
+}
+fn link_and_start(name: &str, file: &[u8]) -> i32 {
     let source = crate::boot::SOURCE;
     let check = |image: &Image| match image.kernel.as_str() {
         _ if source.is_empty() => Err("the sources of this kernel are unknown".into()),
         "" => Err("the driver does not name the kernel it was built for".into()),
-        kernel if kernel != source => Err(format!("built for kernel {kernel}, this is {source}")),
+        kernel if kernel != source => Err(format!("was built for kernel {kernel}, this is {source}")),
         _ => Ok(()),
     };
-    match super::link(&file, check) {
+    match super::link(file, check) {
         Ok(image) => {
             start(name, image);
             0
         }
-        Err(why) => reject(EINVAL, &why),
+        Err(why) => reject(name, EINVAL, &why),
     }
 }
 
@@ -355,6 +355,7 @@ fn remove(module: &'static Loaded) {
     }
     LOADED.lock().retain(|m| !core::ptr::eq(*m, module));
     super::unmap(module.image.base, &module.image.frames);
+    host::unloaded(&module.name);
     CHANGES.fetch_add(1, SeqCst);
     let detail = if leaks.is_empty() { leaks } else { format!("not released: {leaks}") };
     crate::serial_println!("Module {}: unloaded{}{}", module.name, if detail.is_empty() { "" } else { ", " }, detail);

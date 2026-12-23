@@ -8,6 +8,7 @@
 #[path = "../../../drivers/module/image.rs"]
 mod image;
 pub(crate) mod device;
+pub(crate) mod host;
 pub(crate) mod live;
 mod services;
 pub(crate) use services::power;
@@ -36,6 +37,9 @@ pub fn contains(rip: u64) -> bool {
 /// Runs before the first process exists, see `window::prepare`.
 pub fn start(params: &str) {
     let prepared = live::prepare();
+    if prepared {
+        live::start_host_driver();
+    }
     if params.split_whitespace().any(|p| p == "nogui") {
         return;
     }
@@ -109,6 +113,7 @@ fn link(file: &[u8], check: impl FnOnce(&Image) -> Result<(), String>) -> Result
             init: module.export("anyos_module_init", base).ok_or("no anyos_module_init")?,
             exit: module.export("anyos_module_exit", base),
             kernel: module.export("anyos_module_kernel", base).map_or(String::new(), text),
+            sections: module.places().map(|at| base + at as u64).collect(),
         };
         check(&image).map(|()| image)
     });

@@ -5,7 +5,7 @@
 //! One whose address is not mapped yet waits for it, which makes it possible
 //! to choose places in a kernel before the machine has loaded it.
 
-use super::{smp, VmError, VmExitInfo, VmInstance};
+use super::{driver::{Event, Library}, smp, VmError, VmExitInfo, VmInstance};
 use alloc::{format, string::String, vec::Vec};
 use anyos_std::{debug::DebugRegs, process};
 use libavm::{AvmVcpu, AVM_DEBUG_ENABLE, AVM_DEBUG_PAGING, AVM_DEBUG_STEP};
@@ -17,6 +17,8 @@ use libgdbremote::{
 
 const SIGINT: u32 = 2;
 const SIGTRAP: u32 = 5;
+const SIGABRT: u32 = 6;
+const SIGSEGV: u32 = 11;
 const INT3: u8 = 0xcc;
 const DB: u64 = 1;
 const RFLAGS_TF: u64 = 1 << 8;
@@ -77,14 +79,51 @@ impl Debugger {
         vm.processors.iter().try_for_each(|cpu| guest_debug(&cpu.vcpu(), self.flags()))
     }
 
+    /// Tell GDB that the machine is switched off.
+    pub fn ended(&mut self) {
+        if let Some(session) = self.session.as_mut().filter(|_| !self.stopped) {
+            session.link.send("W00");
+        }
+    }
+
+    pub fn connected(&self) -> bool {
+        self.session.is_some()
+    }
+
     fn flags(&self) -> u32 {
         AVM_DEBUG_ENABLE | if self.waiting { AVM_DEBUG_PAGING } else { 0 }
     }
 
-    /// After every exit. Memory for a breakpoint may have appeared.
-    pub(super) fn exited(&mut self, vm: &mut VmInstance) {
+    /// After every exit. Memory for a breakpoint may have appeared. True if the
+    /// machine stops, because GDB has to learn of a driver before it runs.
+    pub(super) fn exited(&mut self, vm: &mut VmInstance) -> bool {
+        if let Some(event) = vm.driver_test.event.take().filter(|_| self.session.is_some()) {
+            match event {
+                Event::Libraries => {
+                    self.show_libraries(vm);
+                    self.stop(vm, SIGTRAP, "library:;", true);
+                }
+                Event::Fault(regs) => {
+                    // The handler does not go on. If the machine continues, the
+                    // same instruction fails again.
+                    if let Some(vcpu) = vm.processors.get(vm_cpu(vm)).map(|cpu| cpu.vcpu()) {
+                        set_general(&vcpu, &regs);
+                    }
+                    self.stop(vm, SIGSEGV, "", true);
+                }
+                Event::Panic => self.stop(vm, SIGABRT, "", true),
+            }
+            return true;
+        }
         if self.waiting && !self.stopped {
             self.place_breakpoints(vm);
+        }
+        false
+    }
+
+    fn show_libraries(&mut self, vm: &VmInstance) {
+        if let Some(session) = &mut self.session {
+            session.libraries = Some(libraries(&vm.driver_test.libraries));
         }
     }
 
@@ -108,6 +147,9 @@ impl Debugger {
             };
             // GDB expects to find its target stopped.
             self.session = Some(Session::new(link, Registers::machine(), 1));
+            if vm.driver_test.active() {
+                self.show_libraries(vm);
+            }
             self.stop(vm, SIGINT, "", false);
         }
         // Requests come in quick succession, so nap only after a while.
@@ -299,6 +341,30 @@ impl Debugger {
             }
         }
     }
+}
+
+fn set_general(vcpu: &AvmVcpu, r: &[u64; 18]) {
+    let Ok(mut s) = vcpu.sregs() else { return };
+    let regs = libavm::AvmRegs {
+        rax: r[0], rbx: r[1], rcx: r[2], rdx: r[3], rsi: r[4], rdi: r[5], rbp: r[6], rsp: r[7],
+        r8: r[8], r9: r[9], r10: r[10], r11: r[11], r12: r[12], r13: r[13], r14: r[14], r15: r[15],
+    };
+    (s.rsp, s.rip, s.rflags) = (r[7], r[16], r[17]);
+    let _ = vcpu.set_regs(&regs).and_then(|_| vcpu.set_sregs(&s));
+}
+
+/// The document that `qXfer:libraries` answers with.
+fn libraries(list: &[Library]) -> String {
+    let mut out = String::from("<library-list>");
+    for library in list {
+        out.push_str(&format!("<library name=\"{}.mod\">", library.name));
+        for at in &library.sections {
+            out.push_str(&format!("<section address=\"{:#x}\"/>", at));
+        }
+        out.push_str("</library>");
+    }
+    out.push_str("</library-list>");
+    out
 }
 
 fn vm_cpu(vm: &VmInstance) -> usize {

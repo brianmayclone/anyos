@@ -3,6 +3,7 @@
 extern crate alloc;
 
 mod boot;
+pub mod driver_log;
 mod errors;
 pub mod vm;
 pub use errors::VmError;

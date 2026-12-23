@@ -7,6 +7,7 @@ mod apic;
 mod assessment;
 #[cfg(not(target_os = "linux"))]
 mod debug;
+mod driver;
 mod bootstrap;
 mod exit_reason;
 mod firmware;
@@ -80,6 +81,7 @@ pub struct VmInstance {
     pub vcpu_handle: u64,
     pub backend: String,
     direct_console: Vec<u8>,
+    driver_test: driver::DriverTest,
     pub guest_memory_addr: usize,
     pub guest_memory_size: usize,
     allocation_size: usize,
@@ -123,6 +125,8 @@ pub struct MachineOptions<'a> {
     pub iso: &'a str,
     pub boot_iso: bool,
     pub read_only: bool,
+    /// Driver file that anyOS as the guest loads at its start.
+    pub driver: &'a str,
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -143,6 +147,10 @@ pub fn start_machine(options: MachineOptions<'_>) -> Result<VmInstance, VmError>
 impl VmInstance {
     pub fn reset_requested(&self) -> bool {
         self.platform_io.reset
+    }
+    /// Ask anyOS as the guest to unload the driver and to switch off.
+    pub fn finish_driver(&mut self) {
+        self.driver_test.finish = true;
     }
     pub fn powered_off(&self) -> bool {
         self.platform_io.powered_off
@@ -348,7 +356,14 @@ fn start_with_plan(
     let firmware = if boot_plan.mode == "firmware-seabios" {
         let video = anyos_std::fs::read_to_vec("/System/firmware/avm/vgabios-stdvga.bin")
             .unwrap_or_default();
-        firmware::Firmware::new(cpus, memory_mb, video)
+        let extra = if options.driver.is_empty() {
+            Vec::new()
+        } else {
+            let file = anyos_std::fs::read_to_vec(options.driver)
+                .map_err(|_| VmError::InvalidState("cannot read the driver"))?;
+            driver::DriverTest::files(options.driver, file)
+        };
+        firmware::Firmware::new(cpus, memory_mb, video, extra)
     } else {
         firmware::Firmware::default()
     };
@@ -387,6 +402,7 @@ fn start_with_plan(
         },
         processors,
         firmware,
+        driver_test: driver::DriverTest::new(!options.driver.is_empty()),
     })
 }
 
@@ -444,8 +460,8 @@ pub fn poll_runtime(
             continue;
         }
         let done = handle_emulated_exit(instance, &vcpu, &exit)?;
-        if let Some(d) = debugger.as_mut() {
-            d.exited(instance);
+        if debugger.as_mut().is_some_and(|d| d.exited(instance)) {
+            return Ok(None);
         }
         // Instructions that AVM carries out itself raise no debug event.
         if stepping && debugger.as_mut().is_some_and(|d| d.moved(instance)) {
@@ -531,6 +547,15 @@ fn handle_emulated_exit(
         return Ok(true);
     }
     if handle_platform_io_exit(instance, vcpu, exit)? {
+        return Ok(true);
+    }
+    if exit.reason == exit_reason::IO_INSTRUCTION && instance.driver_test.owns(exit.io_port) {
+        if exit.is_read != 0 {
+            write_io_read_value(vcpu, exit.access_size, instance.driver_test.read())?;
+        } else {
+            instance.driver_test.write(exit.io_data as u8);
+        }
+        advance_guest_rip(vcpu, exit.instruction_len)?;
         return Ok(true);
     }
     if vga::handle_vga_exit(instance, vcpu, exit)? {

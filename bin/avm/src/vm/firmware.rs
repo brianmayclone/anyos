@@ -11,7 +11,8 @@ pub(super) struct Firmware {
 }
 
 impl Firmware {
-    pub(super) fn new(cpus: u32, memory_mb: u32, video: Vec<u8>) -> Self {
+    /// `extra` are further files with their names.
+    pub(super) fn new(cpus: u32, memory_mb: u32, video: Vec<u8>, extra: Vec<(&str, Vec<u8>)>) -> Self {
         let mut fw = Self::default();
         for (key, value) in [
             (0, b"QEMU".to_vec()),
@@ -27,7 +28,10 @@ impl Firmware {
         for (name, data) in [
             ("etc/show-boot-menu", 0u32.to_le_bytes().to_vec()),
             ("pci1234,1111.rom", video),
-        ] {
+        ]
+        .into_iter()
+        .chain(extra)
+        {
             if data.is_empty() {
                 continue;
             }
@@ -131,7 +135,7 @@ impl Firmware {
 
 #[test]
 fn files_have_big_endian_records() {
-    let mut fw = Firmware::new(4, 512, alloc::vec![1, 2, 3]);
+    let mut fw = Firmware::new(4, 512, alloc::vec![1, 2, 3], Vec::new());
     fw.selector = 0x19;
     let d: Vec<u8> = (0..132).map(|_| fw.next_byte()).collect();
     assert_eq!(&d[..4], &2u32.to_be_bytes());

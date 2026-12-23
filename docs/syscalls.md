@@ -428,6 +428,14 @@ host passes the fw_cfg file `opt/org.anyos/driver-development` with `1`
 points to 24 bytes: u32 length of the name, u32 size of the text buffer, u64
 name, u64 text buffer.
 
+The host can also pass a module in `opt/org.anyos/driver` and its name in
+`opt/org.anyos/driver-name`. It starts with the system. With an I/O port in
+`opt/org.anyos/driver-port` (two bytes, little endian) the kernel writes lines
+to this port: `load NAME ADDRESS,…` with the sections in the order of the file
+before the module runs, `unload NAME`, `fault` with the registers, and `panic`.
+A 1 read from the port unloads the module and switches the machine off. This
+also happens when the module does not start. `avm driver` uses all of this.
+
 | Command | Result |
 | --- | --- |
 | `0x0714` | Loads. 0 started, -2 no file, -17 loaded already, -22 rejected, also when it was built for another kernel |

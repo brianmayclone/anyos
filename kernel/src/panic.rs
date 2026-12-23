@@ -16,6 +16,9 @@ fn last_syscall_diag(cpu: usize) -> (u32, &'static str, &'static str) {
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
+    #[cfg(all(target_arch = "x86_64", not(test)))]
+    crate::drivers::module::host::panicked();
+
     // Enter panic mode: halt other CPUs, switch to blocking serial,
     // force-release serial lock to prevent deadlock.
     crate::drivers::serial::enter_panic_mode();

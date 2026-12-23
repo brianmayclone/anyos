@@ -37,6 +37,52 @@ add_custom_command(
 set(BOOT_CFG ${CMAKE_SOURCE_DIR}/sysroot/boot/boot.cfg)
 set(BOOT_LOGO ${CMAKE_SOURCE_DIR}/kernel/src/graphics/boot_logo.bin)
 
+# A small anyOS with this kernel, in which AVM runs drivers under development
+if(NOT ANYOS_ARCH STREQUAL "arm64")
+  set(DRIVER_TEST_SYSTEM "${SYSROOT_DIR}/System/share/avm/driver-test.img.gz")
+  set(_test "${CMAKE_BINARY_DIR}/driver-test")
+  file(MAKE_DIRECTORY "${_test}/root/System/etc" "${_test}/root/System/bin" "${SYSROOT_DIR}/System/share/avm")
+  file(WRITE "${_test}/boot.cfg" "timeout=0\ndefault=0\n\n[anyOS]\nkernel=0\nparams=nogui\n")
+  add_custom_command(
+    OUTPUT "${DRIVER_TEST_SYSTEM}"
+    COMMAND ${MKIMAGE_EXECUTABLE}
+      --stage1 ${CMAKE_BINARY_DIR}/stage1.bin
+      --stage2 ${CMAKE_BINARY_DIR}/stage2.bin
+      --kernel ${KERNEL_ELF}
+      --output ${_test}/driver-test.img
+      --image-size 24
+      --sysroot ${_test}/root
+      --fs-start 128
+      --boot-cfg ${_test}/boot.cfg
+      --boot-logo ${BOOT_LOGO}
+      --boot-font ${BOOT_FONT_BIN}
+    COMMAND gzip -9nc ${_test}/driver-test.img > "${DRIVER_TEST_SYSTEM}.part"
+    COMMAND ${CMAKE_COMMAND} -E rename "${DRIVER_TEST_SYSTEM}.part" "${DRIVER_TEST_SYSTEM}"
+    DEPENDS ${CMAKE_BINARY_DIR}/stage1.bin ${CMAKE_BINARY_DIR}/stage2.bin ${KERNEL_ELF}
+      ${MKIMAGE_EXECUTABLE} ${BOOT_LOGO} ${BOOT_FONT_BIN}
+    COMMENT "Creating the test system for drivers"
+    VERBATIM
+  )
+  # Names of the kernel's functions, for the debugger
+  find_program(OBJCOPY_EXECUTABLE NAMES objcopy llvm-objcopy x86_64-elf-objcopy)
+  if(OBJCOPY_EXECUTABLE)
+    set(_symbols "${SYSROOT_DIR}/System/share/avm/kernel.sym.gz")
+    add_custom_command(
+      OUTPUT "${_symbols}"
+      COMMAND ${OBJCOPY_EXECUTABLE} --only-keep-debug ${KERNEL_ELF} ${_test}/kernel.sym
+      COMMAND gzip -9nc ${_test}/kernel.sym > "${_symbols}.part"
+      COMMAND ${CMAKE_COMMAND} -E rename "${_symbols}.part" "${_symbols}"
+      DEPENDS ${KERNEL_ELF}
+      COMMENT "Collecting the kernel's symbols"
+      VERBATIM
+    )
+    list(APPEND DRIVER_TEST_SYSTEM "${_symbols}")
+  endif()
+  add_custom_target(driver_test_system DEPENDS ${DRIVER_TEST_SYSTEM})
+  add_dependencies(programs driver_test_system)
+  list(APPEND PROVISION_DEPS ${DRIVER_TEST_SYSTEM})
+endif()
+
 # CoreFS system-image generation is intentionally disabled for now.
 set(COREFS_POST_CMD "")
 set(COREFS_POST_DEPS "")

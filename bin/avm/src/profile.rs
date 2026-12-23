@@ -23,6 +23,8 @@ pub struct Profile<'a> {
     pub debug: &'a str,
     /// Do not start before the debugger is there.
     pub debug_wait: bool,
+    /// Driver file that anyOS as the guest loads at its start.
+    pub driver: &'a str,
 }
 
 impl<'a> Profile<'a> {
@@ -42,6 +44,7 @@ impl<'a> Profile<'a> {
             nics: [1, 0],
             debug: "",
             debug_wait: false,
+            driver: "",
         };
         let mut seen = 0u32;
         for line in raw
@@ -129,6 +132,13 @@ impl<'a> Profile<'a> {
                     };
                     8192
                 }
+                "driver" => {
+                    if !value.ends_with(".mod") {
+                        return Err("driver must be a .mod file");
+                    }
+                    profile.driver = value;
+                    16384
+                }
                 _ => return Err("unknown profile key"),
             };
             if seen & bit != 0 {
@@ -190,6 +200,8 @@ mod tests {
         assert!(Profile::parse("disk=/a\ndebug=/tmp/vm").is_ok());
         assert!(Profile::parse("disk=/a\ndebug=0").is_err());
         assert!(Profile::parse("disk=/a\ndebug=here").is_err());
+        assert_eq!(Profile::parse("disk=/a\ndriver=/b/c.mod").unwrap().driver, "/b/c.mod");
+        assert!(Profile::parse("disk=/a\ndriver=/b/c.o").is_err());
     }
     #[test]
     fn invalid_boot_inputs() {

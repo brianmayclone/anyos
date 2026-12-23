@@ -1,0 +1,169 @@
+//! What the host of a virtual machine asks for, in files of QEMU's fw_cfg
+//! below `opt/org.anyos/`:
+//!
+//! - `driver-development` with "1" allows to load and unload drivers.
+//! - `driver` and `driver-name` are one driver to start with the system.
+//! - `driver-port` is an I/O port, as two bytes. The kernel writes a line to it
+//!   for every loaded or unloaded driver, so that a debugger finds the code,
+//!   and for a crash. A byte read from it is a request of the host, 0 is none.
+//!
+//! Software in the guest cannot do any of that, and there is no such host on
+//! real hardware, where these ports may belong to another device.
+use super::{live, services};
+use crate::arch::x86::{
+    idt::InterruptFrame,
+    port::{inb, outb, outw},
+};
+use alloc::{format, string::String, vec::Vec};
+use core::sync::atomic::{AtomicU16, Ordering::Relaxed};
+
+const SELECT: u16 = 0x510;
+const DATA: u16 = 0x511;
+const DIRECTORY: u16 = 0x19;
+const LARGEST: usize = 64 << 20;
+/// Request to unload the driver and switch off.
+const FINISH: u8 = 1;
+
+static PORT: AtomicU16 = AtomicU16::new(0);
+
+fn select(item: u16) {
+    unsafe { outw(SELECT, item) }
+}
+fn read(data: &mut [u8]) {
+    // SAFETY: writes exactly the bytes of the slice.
+    unsafe {
+        core::arch::asm!("rep insb", in("dx") DATA, inout("rdi") data.as_mut_ptr() => _,
+            inout("rcx") data.len() => _, options(nostack, preserves_flags))
+    }
+}
+fn array<const N: usize>() -> [u8; N] {
+    let mut data = [0; N];
+    read(&mut data);
+    data
+}
+
+fn file(name: &str) -> Option<Vec<u8>> {
+    if core::arch::x86_64::__cpuid(1).ecx >> 31 == 0 {
+        return None;
+    }
+    select(0);
+    if &array::<4>() != b"QEMU" {
+        return None;
+    }
+    select(DIRECTORY);
+    let files = u32::from_be_bytes(array());
+    for _ in 0..files.min(4096) {
+        let entry: [u8; 64] = array();
+        let found = entry[8..].split(|&b| b == 0).next().unwrap_or(&[]);
+        if found.strip_prefix(b"opt/org.anyos/") != Some(name.as_bytes()) {
+            continue;
+        }
+        let size = u32::from_be_bytes([entry[0], entry[1], entry[2], entry[3]]) as usize;
+        let mut data = Vec::new();
+        if size > LARGEST || data.try_reserve_exact(size).is_err() {
+            return None;
+        }
+        data.resize(size, 0);
+        select(u16::from_be_bytes([entry[4], entry[5]]));
+        read(&mut data);
+        return Some(data);
+    }
+    None
+}
+
+pub(super) fn allows_development() -> bool {
+    file("driver-development").is_some_and(|data| data == b"1")
+}
+
+/// The driver to start with the system, and its name.
+pub(super) fn driver() -> Option<(String, Vec<u8>)> {
+    if let Some(port) = file("driver-port").and_then(|p| p.try_into().ok()) {
+        PORT.store(u16::from_le_bytes(port), Relaxed);
+    }
+    let name = String::from_utf8(file("driver-name")?).ok()?;
+    Some((name, file("driver")?))
+}
+
+fn tell(line: &str) {
+    let port = PORT.load(Relaxed);
+    if port != 0 {
+        line.bytes().chain([b'\n']).for_each(|b| unsafe { outb(port, b) });
+    }
+}
+/// The code is in place and does not run yet. A debugger can stop the machine
+/// here to set breakpoints.
+pub(super) fn loaded(name: &str, sections: &[u64]) {
+    let places: Vec<String> = sections.iter().map(|at| format!("{at:x}")).collect();
+    tell(&format!("load {name} {}", places.join(",")));
+}
+pub(super) fn unloaded(name: &str) {
+    tell(&format!("unload {name}"));
+}
+
+/// Kernel code has failed. A debugger puts the processor back to the place of
+/// the fault and stops there. Without one this returns.
+pub fn fault(f: &InterruptFrame) {
+    // No memory is allocated here, it could be what is broken.
+    let port = PORT.load(Relaxed);
+    if port == 0 || f.cs & 3 != 0 {
+        return;
+    }
+    let put = |b: u8| unsafe { outb(port, b) };
+    b"fault ".iter().for_each(|&b| put(b));
+    for value in [
+        f.rax, f.rbx, f.rcx, f.rdx, f.rsi, f.rdi, f.rbp, f.rsp, f.r8, f.r9, f.r10, f.r11, f.r12, f.r13, f.r14,
+        f.r15, f.rip, f.rflags,
+    ] {
+        for shift in (0..16).rev() {
+            put(b"0123456789abcdef"[(value >> (shift * 4)) as usize & 15]);
+        }
+        put(b',');
+    }
+    put(b'\n');
+}
+/// The same for a panic, which a debugger shows where it happens.
+pub fn panicked() {
+    let port = PORT.load(Relaxed);
+    if port != 0 {
+        b"panic now\n".iter().for_each(|&b| unsafe { outb(port, b) });
+    }
+}
+
+/// Wait until the host ends the test or the driver did not start. Files are written and the result of the
+/// driver's exit is known before the machine is switched off.
+pub(super) fn follow(name: String) {
+    if PORT.load(Relaxed) != 0 {
+        let name: &'static String = alloc::boxed::Box::leak(alloc::boxed::Box::new(name));
+        services::thread(wait, name);
+    }
+}
+fn wait(name: usize) {
+    // SAFETY: `follow` passes a string that is never freed.
+    let name = unsafe { &*(name as *const String) };
+    while live::alive(name) && unsafe { inb(PORT.load(Relaxed)) } != FINISH {
+        services::ak_sleep_us(50_000);
+    }
+    let code = live::unload(name);
+    match code {
+        0 => {}
+        // It was rejected, and the log has told why.
+        live::ENOENT => {}
+        live::EOPNOTSUPP => {
+            crate::serial_println!("Module {}: has no anyos_module_exit and cannot be unloaded", name)
+        }
+        live::EBUSY => crate::serial_println!("Module {}: is still busy and cannot be unloaded", name),
+        _ => crate::serial_println!("Module {}: cannot be unloaded, error {}", name, code),
+    }
+    // Unloading gives up by itself when something remains. An exit that never
+    // returns must not keep the machine.
+    for _ in 0..500 {
+        if code != 0 || !live::stopping(name) {
+            break;
+        }
+        services::ak_sleep_us(10_000);
+    }
+    if live::stopping(name) {
+        crate::serial_println!("Module {}: anyos_module_exit does not return", name);
+    }
+    crate::syscall::handlers::sys_shutdown(0);
+}

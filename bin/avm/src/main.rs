@@ -6,6 +6,7 @@ use libavm::*;
 anyos_std::entry!(main);
 
 mod display;
+mod driver_test;
 mod profile;
 mod transfer;
 use avm::vm::MachineOptions;
@@ -52,7 +53,7 @@ impl Drop for Machine {
     }
 }
 
-fn probe() -> Result<AvmBackendInfo> {
+fn probe(quiet: bool) -> Result<AvmBackendInfo> {
     let avm = Avm::new();
     avm.require_api_version()
         .map_err(|_| "AVM unavailable or incompatible")?;
@@ -68,10 +69,12 @@ fn probe() -> Result<AvmBackendInfo> {
         2 => "AMD-V",
         _ => "unavailable",
     };
-    println!(
-        "AVM API {}  {}  max_vcpus={}",
-        info.api_version, backend, info.max_vcpus
-    );
+    if !quiet {
+        println!(
+            "AVM API {}  {}  max_vcpus={}",
+            info.api_version, backend, info.max_vcpus
+        );
+    }
     Ok(info)
 }
 
@@ -199,6 +202,7 @@ fn boot(input: &str) -> Result<()> {
         iso: profile.iso,
         boot_iso: profile.boot_iso,
         read_only: false,
+        driver: profile.driver,
     };
     let debugger = if profile.debug.is_empty() {
         None
@@ -307,7 +311,7 @@ fn run() -> Result<()> {
     let mut args = [0; 1024];
     let input = process::args(&mut args);
     let cmd = input.split_whitespace().next().unwrap_or("");
-    let info = probe()?;
+    let info = probe(cmd == "driver")?;
     if cmd == "info" {
         return Ok(());
     }
@@ -318,13 +322,24 @@ fn run() -> Result<()> {
         "test"=>self_test(),
         "linux"=>linux(input),
         "boot"=>boot(input),
-        _=>Err("usage: avm info | test | boot --config PATH | linux --kernel FILE [--memory MiB] [--initrd FILE] [--disk FILE] [--append OPTIONS]"),
+        "driver"=>{
+            let tokens = anyos_std::args::tokenize(input);
+            match &tokens[1..] {
+                [file] => driver_test::run(file, None),
+                [file, socket] => driver_test::run(file, Some(socket)),
+                _ => Err("usage: avm driver FILE.mod [SOCKET | -]"),
+            }
+        }
+        _=>Err("usage: avm info | test | boot --config PATH | driver FILE.mod | linux --kernel FILE [--memory MiB] [--initrd FILE] [--disk FILE] [--append OPTIONS]"),
     }
 }
 
 fn main() {
     if let Err(message) = run() {
-        println!("AVM ERROR {}", message);
+        // `driver` speaks to developers, the others also to test scripts.
+        let mut args = [0; 1024];
+        let driver = process::args(&mut args).starts_with("driver");
+        println!("{} {}", if driver { "error:" } else { "AVM ERROR" }, message);
         process::exit(1);
     }
 }

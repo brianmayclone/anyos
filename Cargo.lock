@@ -359,6 +359,7 @@ dependencies = [
  "anyos_std",
  "libavm",
  "libgdbremote",
+ "libzip_client",
 ]
 
 [[package]]

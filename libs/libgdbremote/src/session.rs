@@ -86,11 +86,13 @@ pub struct Session {
     /// Answer to `?`.
     pub reason: String,
     pub auxv: Vec<u8>,
+    /// XML list of code that was loaded later, if the target has any.
+    pub libraries: Option<String>,
 }
 
 impl Session {
     pub fn new(link: Link, registers: Registers, current: u32) -> Self {
-        Self { link, registers, current, general: current, reason: String::new(), auxv: Vec::new() }
+        Self { link, registers, current, general: current, reason: String::new(), auxv: Vec::new(), libraries: None }
     }
 
     /// Remember why `thread` has stopped. `why` is a stop reason of the
@@ -217,9 +219,10 @@ impl Session {
     fn query(&mut self, q: &str, target: &dyn Target) {
         let answer = if q.starts_with("Supported") {
             let auxv = if self.auxv.is_empty() { "" } else { "qXfer:auxv:read+;" };
+            let libraries = if self.libraries.is_some() { "qXfer:libraries:read+;" } else { "" };
             format!(
-                "PacketSize={:x};QStartNoAckMode+;qXfer:features:read+;{}swbreak+;vContSupported+",
-                PACKET, auxv
+                "PacketSize={:x};QStartNoAckMode+;qXfer:features:read+;{}{}swbreak+;vContSupported+",
+                PACKET, auxv, libraries
             )
         } else if q == "C" {
             format!("QC{:x}", self.current)
@@ -237,6 +240,8 @@ impl Session {
         } else if let Some(range) = q.strip_prefix("Xfer:features:read:target.xml:") {
             // Contains none of the characters that need an escape.
             slice(self.registers.description.as_bytes(), range)
+        } else if let (Some(list), Some(range)) = (&self.libraries, q.strip_prefix("Xfer:libraries:read::")) {
+            slice(list.as_bytes(), range)
         } else if let Some(range) = q.strip_prefix("Xfer:auxv:read::") {
             return self.send_auxv(range);
         } else if q.starts_with("Symbol") {

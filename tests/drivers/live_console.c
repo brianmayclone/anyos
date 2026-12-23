@@ -110,7 +110,7 @@ void _start(void)
 	check(module(LOAD, "../live") == -22 && module(LOAD, "") < 0, "names", "");
 	check(module(LOAD, "missing") == -2 && module(UNLOAD, "missing") == -2, "missing", "");
 	check(module(LOAD, "other-kernel") == -22, "other-kernel", "");
-	until("other-kernel", "rejected\nbuilt for kernel 0123");
+	until("other-kernel", "rejected\nwas built for kernel 0123");
 	check(module(LOAD, "unnamed") == -22, "unnamed", "");
 	until("unnamed", "rejected\nthe driver does not name");
 
