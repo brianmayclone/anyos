@@ -587,7 +587,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         #[cfg(target_arch = "x86_64")]
         0x0311 => return handles::object_info(a1, a2),
-        0x0315 => return assembly_file(a1, a2, a3 as u32) as u64,
+        ASSEMBLY_FILE => return assembly_file(a1, a2, a3 as u32) as u64,
         0x0312 => return activation::dispatch(a1 as u32, a2, a3 as u32) as u64,
         #[cfg(target_arch = "x86_64")]
         0x0310 => {
@@ -2171,6 +2171,8 @@ fn load_plugin(name: &str, callback: u64, search_parent: bool, records: u64, bar
     }
     None
 }
+
+const ASSEMBLY_FILE: u32 = 0x031e;
 
 /// DOS path of a DLL the process's side-by-side manifests bind, in UTF-16.
 /// Returns its length without the terminator, 0 if the name is not bound.

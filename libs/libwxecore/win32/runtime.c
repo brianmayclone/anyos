@@ -1152,7 +1152,7 @@ static u32 map_sibling(const void *raw, int wide, int datafile) {
         if (name[i] == '/' || name[i] == '\\' || name[i] == ':') break;
         // A side-by-side manifest binds the name before any directory.
         if (!name[i]) {
-            if (i && wxe_call(0x315, U(name), U(path), cap, 0))
+            if (i && wxe_call(0x31e, U(name), U(path), cap, 0))
                 return datafile ? wxe_open_datafile(path, 1) : map_plugin(path, 1);
             break;
         }

@@ -313,7 +313,7 @@ _Static_assert(sizeof(KeyedData) == (sizeof(Handle) == 8 ? 112 : 64), "ACTCTX_SE
 #ifdef _M_IX86
 extern u32 wxe_call(u32, u32, u32, u32, u32);
 static u32 WxeBoundFile(const u16 *name, u16 *out, u32 capacity) {
-    return wxe_call(0x315, (u32)name, (u32)out, capacity, 0);
+    return wxe_call(0x31e, (u32)name, (u32)out, capacity, 0);
 }
 #else
 DISPATCH_IMPORT u32 WxeBoundFile(const u16 *, u16 *, u32);

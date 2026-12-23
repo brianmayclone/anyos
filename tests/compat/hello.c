@@ -526,7 +526,9 @@ void mainCRTStartup(void) {
   static DWORD devmode[56];
   devmode[55] = 123456;
   devmode[17] = 72;
-  if (!display_mode || !metric || display_mode(0, 0, devmode))
+  // A size that no DEVMODEW has: only the display prefix is written.
+  if (!display_mode || !metric || !display_mode(0, 0, devmode) ||
+      (devmode[17] & 0xffff) != 188 || devmode[47] || devmode[55] != 123456)
     ExitProcess(607);
   devmode[17] = 220;
   if (!display_mode(0, 0xffffffff, devmode) || devmode[17] != 220 || devmode[42] != 32 ||
@@ -554,7 +556,8 @@ void mainCRTStartup(void) {
   static DWORD devmode_a[40];
   devmode_a[9] = 123;
   devmode_a[39] = 13579;
-  if (!display_mode_a || display_mode_a(0, 0, devmode_a))
+  if (!display_mode_a || !display_mode_a(0, 0, devmode_a) ||
+      (devmode_a[9] & 0xffff) != 124 || devmode_a[31] || devmode_a[39] != 13579)
     ExitProcess(632);
   devmode_a[9] = 156;
   if (!display_mode_a(0, 0xffffffff, devmode_a) || devmode_a[9] != 156 ||

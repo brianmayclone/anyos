@@ -1882,7 +1882,8 @@ static int token_test(void) {
         buf[2] != 0x101 || buf[3] != 0x10000000 || (buf[4] != 0x2000 && buf[4] != 0x3000) ||
         !GetTokenInformation((u32)-6, 29, buf, 4, &n) || n != 4 || buf[0])
         return 0;
-    if (OpenProcessToken(~0u, 0x28, &h) || GetLastError() != 5 || !OpenProcessToken(~0u, 8, &h) ||
+    if (!OpenProcessToken(~0u, 0x28, &h) || !CloseHandle(h) || OpenProcessToken(~0u, 0x208, &h) ||
+        GetLastError() != 5 || !OpenProcessToken(~0u, 8, &h) ||
         GetTokenInformation(h, 1, 0, 0, &n) || GetLastError() != 122 || n != 24 ||
         !GetTokenInformation(h, 1, buf, n, &n) || buf[0] != (u32)(buf + 2))
         return 0;
