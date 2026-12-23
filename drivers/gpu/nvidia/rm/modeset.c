@@ -262,5 +262,6 @@ int modeset_init(void)
 			nvKmsKapiProbe(&info);
 		}
 	say("nvidia-modeset: display core ready");
+	picture_show();
 	return 1;
 }

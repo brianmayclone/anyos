@@ -51,6 +51,7 @@ pub fn start(params: &str) {
     let chosen = params.split_whitespace().find_map(|p| match p {
         "gpu=i915" => Some("i915"),
         "gpu=amdgpu" => Some("amdgpu"),
+        "gpu=nvidia-open" => Some("nvidia"),
         _ => None,
     });
     if let Some(name) = chosen.filter(|name| !names.iter().any(|n| n == name)) {

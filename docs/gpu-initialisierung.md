@@ -214,8 +214,16 @@ python3 tests/drivers/module_boot.py --module build/nvidia/nvidia.mod \
 
 Der zweite Befehl prüft die Kerneldienste, der dritte Sperren, Warteschlangen
 und Zeitgeber der Verbindungsschicht. Der letzte startet beide Kerne in einer
-VM ohne NVIDIA-Karte. Auf einer echten Karte ist das Modul noch nicht
-gelaufen. Es liegt nicht im Abbild. Der Kernel lädt nur Module, die
+VM ohne NVIDIA-Karte.
+
+Nach dem Start setzt [`picture.c`](../drivers/gpu/nvidia/rm/picture.c) auf einem
+Bildschirm den bevorzugten Modus, zuerst auf dem eingebauten. Mit
+`gpu=nvidia-open` zeigt er den Desktop, sonst ein Testbild. Lehnt der
+Anzeigekern den Modus bei der Probe ab, bleibt das Bild der Firmware stehen.
+`tests/graphics/nvidia_picture.sh` prüft diese Schritte gegen einen
+nachgebildeten Anzeigekern. Auf einer echten Karte ist das Modul noch nicht
+gelaufen, der Bildschirm kann dabei dunkel bleiben. Einen Eintrag im
+Startmenü gibt es deshalb nicht. Es liegt nicht im Abbild. Der Kernel lädt nur Module, die
 `/System/etc/modules.conf` nennt. Der Starteintrag „Textmode“ übergeht sie.
 
 #### AMD-Treiber als Modul

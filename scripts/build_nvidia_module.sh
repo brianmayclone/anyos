@@ -56,7 +56,7 @@ for path in nvidia/arch/nvalloc/unix/include common/sdk/nvidia/inc common/shared
   flags+=(-isystem "$source/src/$path")
 done
 objects=()
-for name in port os gpu modeset; do
+for name in port os gpu modeset picture; do
   clang "${flags[@]}" -c "$glue/$name.c" -o "$out/$name.o"
   objects+=("$out/$name.o")
 done

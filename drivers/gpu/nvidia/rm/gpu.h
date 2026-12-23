@@ -27,3 +27,4 @@ extern struct gpu *gpus;
 
 struct ak_pci *pci_find(unsigned bus, unsigned slot, unsigned function);
 int map_kind(NvU32 cache);
+void picture_show(void); /* picture.c */

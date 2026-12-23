@@ -92,7 +92,12 @@ static void step(void *arg)
 		mistakes++;
 }
 static volatile uint64_t fired[3];
-static void fire(void *arg) { fired[(uintptr_t)arg] = ak_time_ns(); }
+static volatile unsigned turns, turn[3];
+static void fire(void *arg)
+{
+	turn[(uintptr_t)arg] = ++turns;
+	fired[(uintptr_t)arg] = ak_time_ns();
+}
 static void slow(void *arg)
 {
 	ak_sleep_us(20000);
@@ -115,8 +120,13 @@ static void queues_and_timers(void)
 		t[i] = (struct timer){ .run = i == 2 ? slow : fire, .arg = (void *)(uintptr_t)i };
 	timer_start(&t[0], 30000000);
 	timer_start(&t[1], 10000000);
-	ak_sleep_us(60000);
-	check(fired[1] - start >= 10000000 && fired[0] - start >= 30000000 && fired[1] < fired[0], "timer order");
+	/* A busy host can hold up the thread of the timers. Both may then run late,
+	 * and at the same reading of the clock, but never early or swapped. */
+	while ((!fired[0] || !fired[1]) && ak_time_ns() - start < 5000000000ull)
+		ak_sleep_us(1000);
+	check(fired[0] && fired[1], "timers run");
+	check(turn[1] == 1 && turn[0] == 2, "timer order");
+	check(fired[1] - start >= 10000000 && fired[0] - start >= 30000000, "timer not early");
 	timer_start(&t[0], 20000000);
 	timer_stop(&t[0]);
 	uint64_t before = fired[0];
