@@ -49,4 +49,6 @@ XmlTree *xml_splice(XmlTree *tree, u32 parent_index, u32 at, const XmlTree *from
                     u32 first, int exclusive, u32 *hr);
 XmlTree *xml_clone_subtree(const XmlTree *tree, u32 index, int deep);
 XmlTree *xml_parse(const u16 *s, u32 units, int preserve, XmlError *error);
+// The encoding in the declaration is not checked against the text.
+XmlTree *xml_parse_converted(const u16 *s, u32 units, int preserve, XmlError *error);
 XmlTree *xml_parse_file(const u8 *bytes, u32 n, int preserve, XmlError *error);

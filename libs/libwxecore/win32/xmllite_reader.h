@@ -97,6 +97,7 @@ static u32 reader_release(Reader *r) {
     u32 refs = __atomic_sub_fetch(&r->refs, 1, __ATOMIC_ACQ_REL);
     if (!refs) {
         set_input(r, NULL);
+        if (r->props[0]) ((Stream *)r->props[0])->ops->release((Stream *)r->props[0]);
         free(r);
     }
     return refs;
@@ -113,15 +114,64 @@ static u32 reader_get(Reader *r, u32 key, uintptr_t *out) {
     if (!out) return POINTER;
     if (key >= 8) return BAD_ARG;
     *out = r->props[key];
+    if (!key && *out) ((Stream *)*out)->ops->add((Stream *)*out);
     return 0;
 }
 static u32 reader_set(Reader *r, u32 key, uintptr_t value) {
     if (key >= 8 || key == 5) return BAD_ARG;
     if (key == 1 && value != 0 && value != 2) return UNSUPPORTED;
     if (key == 7 && value != r->props[key]) return UNSUPPORTED;
-    if (key < 5 && key != 1 && value) return UNSUPPORTED;
+    if (key < 5 && key > 1 && value) return UNSUPPORTED;
+    if (!key) {
+        // IMultiLanguage2 converts encodings other than UTF-8 and UTF-16.
+        Stream *old = (Stream *)r->props[0], *next = (Stream *)value;
+        if (next) next->ops->add(next);
+        if (old) old->ops->release(old);
+    }
     r->props[key] = value;
     return 0;
+}
+// The name in an XML declaration that one byte per character can hold.
+static u32 declared_name(const u8 *s, u32 n, u16 *out, u32 room) {
+    static const char start[] = "<?xml", key[] = "encoding";
+    u32 j = 0, k = 0, size = 0;
+    while (j < 5) if (j >= n || s[j] != (u8)start[j]) return 0; else ++j;
+    for (; j < n && s[j] != '>'; ++j) {
+        for (k = 0; key[k] && j + k < n && s[j + k] == (u8)key[k]; ++k) {}
+        if (!key[k]) break;
+    }
+    if (j >= n || key[k]) return 0;
+    for (j += k; j < n && (s[j] <= ' ' || s[j] == '='); ++j) {}
+    if (j >= n || (s[j] != '"' && s[j] != '\'')) return 0;
+    for (u8 quote = s[j++]; j < n && s[j] != quote; ++j) {
+        if (size + 1 >= room) return 0;
+        out[size++] = s[j];
+    }
+    out[size] = 0;
+    return size;
+}
+// Returns 1 if the input needs no conversion.
+static u32 convert_input(Reader *r, const u8 *s, u32 n) {
+    typedef u32 (*GetCharset)(void *, const u16 *, void *);
+    typedef u32 (*Widen)(void *, u32 *, u32, const u8 *, u32 *, u16 *, u32 *);
+    struct { u32 page, internet; u16 name[50]; } set;
+    struct { void *const *table; } *language = (void *)r->props[0];
+    u16 name[50];
+    u32 mode = 0, used = n, units = 0;
+    if (!language || !declared_name(s, n, name, 50) || code_page(name)) return 1;
+    if (((GetCharset)language->table[7])(language, name, &set)) return BAD_ENCODING;
+    Widen widen = (Widen)language->table[10];
+    if (widen(language, &mode, set.internet, s, &used, NULL, &units)) return BAD_ENCODING;
+    u16 *text = malloc(((size_t)units + 1) * 2);
+    if (!text) return NOMEM;
+    used = n;
+    u32 hr = widen(language, &mode, set.internet, s, &used, text, &units);
+    if (!hr) {
+        r->tree = xml_parse_converted(text, units, 1, &r->diagnostic);
+        hr = r->tree ? 0 : r->diagnostic.code;
+    } else hr = BAD_ENCODING;
+    free(text);
+    return hr;
 }
 static u32 load_tree(Reader *r) {
     extern void *realloc(void *, size_t);
@@ -150,6 +200,7 @@ static u32 load_tree(Reader *r) {
                 status = BAD_ENCODING;
                 break;
             }
+            if (!bom && !prepend && (status = convert_input(r, bytes + 2, n)) != 1) break;
             bytes[0] = 255;
             bytes[1] = 254;
             r->tree = xml_parse_file(bytes + (prepend ? 0 : 2), n + (prepend ? 2 : 0), 1, &r->diagnostic);

@@ -863,3 +863,24 @@ Optimized Win64 executables can read vector slot zero directly. WXE now
 reserves it for the executable when needed and still runs DLL initialization
 first. The fixture checks the initial thread, a worker and a dynamic plugin.
 It exited with 60 before the fix and the expected 43 afterwards.
+
+## Sign-in services
+
+Word reads its service configuration and calls SOAP services before it shows
+the sign-in window. These parts are available for PE32+:
+
+- `webservices.dll`: heaps, errors, the XML reader and writer, values by
+  description, and SOAP 1.1 and 1.2 over HTTP with service proxies and faults.
+  Only text encoding, buffered messages and TLS transport security exist;
+  custom proxies, client certificates and listeners do not. Calls with an
+  asynchronous context complete before they return.
+- `CryptProtectData` and the credential store. All anyOS users share the
+  Windows drive, so the kernel derives a key per effective user from
+  `/System/users/directory/wxe.secret`, which only root can read. Deleting this
+  file makes every protected value unreadable. Session credentials end with
+  the boot.
+- `mlang.dll`: names, conversion and detection for Unicode and 34 single-byte
+  code pages. XmlLite reads documents in these pages when the program sets the
+  MultiLanguage property. Double-byte pages are missing (#2214).
+
+`tests/compat/winhttp_server.py` is the peer for `windows_soap.c`.

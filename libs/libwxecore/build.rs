@@ -201,6 +201,13 @@ fn build_graphics() {
         .status()
         .expect("generating shared Unicode properties");
     assert!(nls.success(), "WXE Unicode property generator failed");
+    println!("cargo:rerun-if-changed=win32/codepages.py");
+    let pages = Command::new("python3")
+        .arg("win32/codepages.py")
+        .arg(dir.join("codepages.inc"))
+        .status()
+        .expect("generating code pages");
+    assert!(pages.success(), "WXE code page generator failed");
     let glyphs = std::fs::read(font).expect("reading the anyOS bitmap font");
     assert_eq!(glyphs.len(), 95 * 16);
     let bytes = glyphs
@@ -406,6 +413,7 @@ fn build_graphics() {
         "xml_parser",
         "xmllite",
         "web_services",
+        "mlang",
         "credentials",
         "xml_dom",
         "automation64",
@@ -424,7 +432,7 @@ fn build_graphics() {
             | "resource" | "actctx" | "icons" | "png" | "gdiplus" | "pipes" | "children" | "http" | "stream" | "adapter" | "netlist" | "urls" | "winrt" | "packages" | "format"
             | "crypt" | "authenticode" | "wintrust" | "schannel" | "rstrtmgr" | "msdelta" | "bcrypt"
             | "math" | "strtod" | "random" | "hls" | "menu" | "licensing" | "memory_status" | "heap_size" | "rpc" | "ndr" | "nt_string" | "nt_avl"
-            | "xml_parser" | "xmllite" | "web_services" | "credentials" | "xml_dom" | "automation" | "automation64" | "window_class" | "accprop" => {
+            | "xml_parser" | "xmllite" | "web_services" | "mlang" | "credentials" | "xml_dom" | "automation" | "automation64" | "window_class" | "accprop" => {
                 format!("win32/{source}.c")
             }
             _ => format!("{source}.c"),

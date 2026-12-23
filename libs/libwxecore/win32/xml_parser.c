@@ -8,7 +8,7 @@ extern void *realloc(void *, size_t);
 extern void free(void *);
 int __stdcall MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
 
-enum { STRING, UTF8, UTF16LE, UTF16BE, NO_MEMORY = 0x8007000e, BAD_XML = 0x80004005 };
+enum { STRING, UTF8, UTF16LE, UTF16BE, CONVERTED, NO_MEMORY = 0x8007000e, BAD_XML = 0x80004005 };
 typedef struct {
     XmlTree *tree;
     const u16 *p;
@@ -549,12 +549,28 @@ static int declaration_value(Parser *s, const char *key, const char *val, int fo
     return 1;
 }
 
+// The caller has converted the text from the encoding that is named here.
+static int any_encoding(Parser *s) {
+    Parser match = *s;
+    if (!take(&match, "encoding")) return 0;
+    skip_space(&match);
+    if (!take(&match, "=")) return 0;
+    skip_space(&match);
+    u16 quote = *match.p;
+    if (quote != '\'' && quote != '"') return 0;
+    while (*++match.p != quote)
+        if (*match.p <= ' ' || *match.p > '~' || *match.p == '<' || *match.p == '?') return 0;
+    s->p = match.p + 1;
+    return 1;
+}
+
 static int declaration(Parser *s) {
     if (!declaration_value(s, "version", "1.0", 0))
         return 0;
     if (skip_space(s)) {
         if (*s->p == 'e') {
-            if (!((s->encoding == STRING || s->encoding == UTF8) &&
+            if (!(s->encoding == CONVERTED && any_encoding(s)) &&
+                !((s->encoding == STRING || s->encoding == UTF8) &&
                   declaration_value(s, "encoding", "utf-8", 1)) &&
                 !(s->encoding != UTF8 && declaration_value(s, "encoding", "utf-16", 1)) &&
                 // Windows "unicode" denotes little-endian UTF-16. Never
@@ -709,7 +725,7 @@ static XmlTree *read_tree(u16 *source, u32 length, int encoding, int preserve, X
     return tree;
 }
 
-XmlTree *xml_parse(const u16 *s, u32 units, int preserve, XmlError *error) {
+static XmlTree *parse_text(const u16 *s, u32 units, int encoding, int preserve, XmlError *error) {
     if (!s || units > XML_BYTE_LIMIT / 2) {
         *error = (XmlError){.code = BAD_XML, .reason = L"Missing or oversized XML string"};
         return NULL;
@@ -721,7 +737,15 @@ XmlTree *xml_parse(const u16 *s, u32 units, int preserve, XmlError *error) {
     }
     for (u32 i = 0; i < units; ++i)
         copy[i] = s[i];
-    return read_tree(copy, units, STRING, preserve, error);
+    return read_tree(copy, units, encoding, preserve, error);
+}
+
+XmlTree *xml_parse(const u16 *s, u32 units, int preserve, XmlError *error) {
+    return parse_text(s, units, STRING, preserve, error);
+}
+
+XmlTree *xml_parse_converted(const u16 *s, u32 units, int preserve, XmlError *error) {
+    return parse_text(s, units, CONVERTED, preserve, error);
 }
 
 XmlTree *xml_parse_file(const u8 *bytes, u32 n, int preserve, XmlError *error) {

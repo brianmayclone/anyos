@@ -614,6 +614,10 @@ u32 wxe_graph_factory(const void *iid, void **out);
 #endif
 int wxe_netlist_class(const void *id);
 uint32_t wxe_netlist_factory(const void *iid, void **out);
+#ifdef _WIN64
+int wxe_mlang_class(const void *id);
+uint32_t wxe_mlang_factory(const void *iid, void **out);
+#endif
 uint32_t WIN(CoGetClassObject, 20)
 CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid, void **out) {
     if (!out)
@@ -693,6 +697,8 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return file_dialog_factory(iid, out, 1);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &wic_class))
         return wxe_wic_factory(iid->bytes, out);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_mlang_class(id))
+        return wxe_mlang_factory(iid, out);
 #endif
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &options_class))
         return options_make(options_factory, iid, out);

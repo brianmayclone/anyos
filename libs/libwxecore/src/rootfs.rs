@@ -84,6 +84,7 @@ winhttp.dll
 iphlpapi.dll
 urlmon.dll
 xmllite.dll
+mlang.dll
 webservices.dll
 wininet.dll
 api-ms-win-core-file-l1-1-0.dll
@@ -1702,6 +1703,17 @@ iphlpapi.dll!ConvertInterfaceLuidToGuid=forward:wxegdi.dll!ConvertInterfaceLuidT
 iphlpapi.dll!ConvertInterfaceIndexToLuid=forward:wxegdi.dll!ConvertInterfaceIndexToLuid
 iphlpapi.dll!ConvertInterfaceLuidToIndex=forward:wxegdi.dll!ConvertInterfaceLuidToIndex
 iphlpapi.dll!GetIfEntry2=forward:wxegdi.dll!GetIfEntry2
+mlang.dll!ConvertINetString=forward:wxegdi.dll!ConvertINetString
+mlang.dll!ConvertINetStringInIStream=forward:wxegdi.dll!ConvertINetStringInIStream
+mlang.dll!ConvertINetMultiByteToUnicode=forward:wxegdi.dll!ConvertINetMultiByteToUnicode
+mlang.dll!ConvertINetUnicodeToMultiByte=forward:wxegdi.dll!ConvertINetUnicodeToMultiByte
+mlang.dll!IsConvertINetStringAvailable=forward:wxegdi.dll!IsConvertINetStringAvailable
+mlang.dll!LcidToRfc1766A=forward:wxegdi.dll!LcidToRfc1766A
+mlang.dll!LcidToRfc1766W=forward:wxegdi.dll!LcidToRfc1766W
+mlang.dll!Rfc1766ToLcidA=forward:wxegdi.dll!Rfc1766ToLcidA
+mlang.dll!Rfc1766ToLcidW=forward:wxegdi.dll!Rfc1766ToLcidW
+mlang.dll!DllGetClassObject=forward:wxegdi.dll!MLangGetClassObject
+mlang.dll!DllCanUnloadNow=forward:wxegdi.dll!MLangCanUnloadNow
 xmllite.dll!CreateXmlReader=forward:wxegdi.dll!CreateXmlReader
 xmllite.dll!CreateXmlReaderInputWithEncodingName=forward:wxegdi.dll!CreateXmlReaderInputWithEncodingName
 xmllite.dll!CreateXmlReaderInputWithEncodingCodePage=forward:wxegdi.dll!CreateXmlReaderInputWithEncodingCodePage
@@ -4050,6 +4062,7 @@ const BASE_DLLS: &[&str] = &[
     "rasapi32.dll",
     "urlmon.dll",
     "xmllite.dll",
+    "mlang.dll",
     "webservices.dll",
     "wininet.dll",
     "oleacc.dll",
