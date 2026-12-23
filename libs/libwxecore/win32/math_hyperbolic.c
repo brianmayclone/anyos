@@ -131,3 +131,67 @@ CRT float fmaf(float x, float y, float z) {
     }
     return (float)((double)x * y + z); // the product is exact
 }
+
+CRT double log1p(double x) {
+    if (x == -1) *_errno() = 34;
+    if (x < -1) return domain(x);
+    return magnitude(x) < 1e-300 || x != x ? x : log_one_plus(x);
+}
+CRT float log1pf(float x) { return (float)log1p(x); }
+CRT double expm1(double x) { return exp_minus_one(x); }
+CRT float expm1f(float x) { return (float)exp_minus_one(x); }
+
+CRT double hypot(double x, double y) {
+    x = magnitude(x);
+    y = magnitude(y);
+    if (x == INFINITE || y == INFINITE) return INFINITE;
+    if (x < y) {
+        double t = x;
+        x = y;
+        y = t;
+    }
+    if (!(y > 0)) return x + y;
+    // Powers of two keep the squares in range and add no rounding error.
+    double scale = x > 1e150 ? 0x1p-600 : y < 1e-150 ? 0x1p600 : 1;
+    x *= scale;
+    y *= scale;
+    double r = root(x * x + y * y) / scale;
+    if (r == INFINITE) *_errno() = 34;
+    return r;
+}
+CRT float _hypotf(float x, float y) { return (float)hypot(x, y); }
+
+// exp(-x * x) with the rounding error of the square taken back.
+static double gauss(double x) {
+    union { double d; uint64_t bits; } high = {x};
+    high.bits &= ~0xffffffffull;
+    return exp(-high.d * high.d) * exp(-(x - high.d) * (x + high.d));
+}
+static double error_series(double x) {
+    double term = x, sum = x;
+    for (int n = 1; n < 80 && term > sum * 1e-17; ++n) sum += term *= 2 * x * x / (2 * n + 1);
+    return 1.1283791670955126 * gauss(x) * sum; // 2 / sqrt(pi)
+}
+// Laplace's continued fraction, good from 1 on.
+static double error_fraction(double x) {
+    if (x > 27.3) return 0;
+    double f = x;
+    for (int n = 200; n; --n) f = x + n / 2.0 / f;
+    return 0.5641895835477563 * gauss(x) / f; // 1 / sqrt(pi)
+}
+CRT double erf(double x) {
+    double a = magnitude(x);
+    if (x != x || !a) return x;
+    return sign(a < 1e-150 ? a * 1.1283791670955126 : a < 1 ? error_series(a) : 1 - error_fraction(a), x);
+}
+CRT double erfc(double x) {
+    if (x != x) return x;
+    if (x >= 1) return error_fraction(x);
+    return 1 - erf(x);
+}
+double nearbyint(double);
+double round(double);
+long lrint(double);
+CRT double rint(double x) { return nearbyint(x); }
+CRT long lrintf(float x) { return lrint(x); }
+CRT int64_t llroundf(float x) { return (int64_t)round(x); }

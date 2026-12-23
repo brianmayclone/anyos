@@ -156,6 +156,9 @@ static uint32_t sequence;
 // apartment-local class.
 static const Guid dom_document = {{0x90, 0xbf, 0x33, 0x29, 0x36, 0x7b, 0xd2, 0x11,
                                    0xb2, 0x0e, 0, 0xc0, 0x4f, 0x98, 0x3e, 0x60}};
+// Version-independent class of MSXML 3, behind the ProgID Msxml2.DOMDocument.
+static const Guid dom_document26 = {{0x11, 0x0f, 0xd9, 0xf6, 0x73, 0x9c, 0xd3, 0x11,
+                                     0xb3, 0x2e, 0, 0xc0, 0x4f, 0x99, 0x0b, 0xb4}};
 static const Guid dom_document30 = {{0x32, 0x8f, 0x07, 0xf5, 0x51, 0xc5, 0xd3, 0x11,
                                      0x89, 0xb9, 0x00, 0x00, 0xf8, 0x1f, 0xe2, 0x21}};
 static const Guid dom_document60 = {{0x05, 0x6a, 0xd9, 0x88, 0x92, 0xf1, 0xd4, 0x11,
@@ -653,6 +656,10 @@ u32 wxe_graph_factory(const void *iid, void **out);
 #endif
 int wxe_netlist_class(const void *id);
 uint32_t wxe_netlist_factory(const void *iid, void **out);
+int wxe_wbem_class(const void *id);
+int wxe_ribbon_class(const void *id);
+uint32_t wxe_ribbon_factory(const void *iid, void **out);
+uint32_t wxe_wbem_factory(const void *iid, void **out);
 #ifdef _WIN64
 int wxe_mlang_class(const void *id);
 uint32_t wxe_mlang_factory(const void *iid, void **out);
@@ -744,10 +751,10 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
     }
 #endif
     if (!match && hr == (uint32_t)CLASS_NOT_REG &&
-        (equal_id(id, &dom_document) || equal_id(id, &dom_document30) ||
+        (equal_id(id, &dom_document) || equal_id(id, &dom_document26) || equal_id(id, &dom_document30) ||
          equal_id(id, &dom_document60) || equal_id(id, &free_document60)))
         return wxe_xml_factory(iid->bytes, out, equal_id(id, &free_document60),
-                               equal_id(id, &dom_document30));
+                               equal_id(id, &dom_document26) || equal_id(id, &dom_document30));
 #ifdef _M_IX86
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &dx_class))
         return dx_make(DX_FACTORY, iid, out);
@@ -767,6 +774,10 @@ CoGetClassObject(const Guid *id, uint32_t context, void *server, const Guid *iid
         return wxe_mlang_factory(iid, out);
     if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_browser_class(id))
         return wxe_browser_factory(iid, out);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_wbem_class(id))
+        return wxe_wbem_factory(iid, out);
+    if (!match && hr == (uint32_t)CLASS_NOT_REG && wxe_ribbon_class(id))
+        return wxe_ribbon_factory(iid, out);
 #endif
     if (!match && hr == (uint32_t)CLASS_NOT_REG && equal_id(id, &wic_class))
         return wxe_wic_factory(iid->bytes, out);
@@ -988,6 +999,8 @@ static const struct {
     const Guid *id;
 } builtin_progids[] = {
     {L"Microsoft.XMLDOM", &dom_document},
+    {L"MSXML.DOMDocument", &dom_document},
+    {L"Msxml2.DOMDocument", &dom_document26},
     {L"Msxml2.DOMDocument.3.0", &dom_document30},
     {L"Msxml2.DOMDocument.6.0", &dom_document60},
     {L"Msxml2.FreeThreadedDOMDocument.6.0", &free_document60},

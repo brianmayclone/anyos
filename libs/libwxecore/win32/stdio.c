@@ -329,3 +329,6 @@ CRT int fprintf(Stream *s, const char *fmt, ...) {
     return n;
 }
 #endif
+#ifndef _M_IX86
+#include "stdio_more64.h"
+#endif

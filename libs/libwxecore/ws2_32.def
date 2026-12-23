@@ -43,6 +43,10 @@ EXPORTS
     shutdown @22
     socket @23
     __WSAFDIsSet @151
+    WSARecv
+    WSARecvFrom
+    WSASend
+    WSASendTo
     WSASocketA
     WSASocketW
     WSAIoctl

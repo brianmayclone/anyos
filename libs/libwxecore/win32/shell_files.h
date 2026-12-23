@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SHELL32 file operations: copy, move, rename and delete of files and trees.
-int __stdcall MessageBoxW(u32, const u16 *, const u16 *, u32);
+int __stdcall MessageBoxW(uintptr_t, const u16 *, const u16 *, u32);
 int __stdcall DeleteFileW(const u16 *);
 int __stdcall RemoveDirectoryW(const u16 *);
 int __stdcall MoveFileExW(const u16 *, const u16 *, u32);
@@ -11,17 +11,24 @@ enum { FOF_MULTIDEST = 1, FOF_COLLISION = 8, FOF_NOCONFIRM = 0x10, FOF_FILESONLY
 enum { FILE_READONLY = 1, FILE_DIRECTORY = 0x10, FILE_REPARSE = 0x400 };
 enum { SHELL_PATH = 2048, SHELL_DEPTH = 96, SHELL_CANCELLED = 1223 };
 
+#ifdef _M_IX86
 #pragma pack(push, 1)
+#endif
 typedef struct {
-    u32 owner, action;
+    uintptr_t owner;
+    u32 action;
     const void *from, *to;
     u16 flags;
     int aborted;
-    u32 mappings;
+    uintptr_t mappings;
     const void *title;
 } ShellOperation;
+#ifdef _M_IX86
 #pragma pack(pop)
 _Static_assert(sizeof(ShellOperation) == 30, "SHFILEOPSTRUCT is packed on i386");
+#else
+_Static_assert(sizeof(ShellOperation) == 56, "SHFILEOPSTRUCT");
+#endif
 
 typedef struct {
     ShellOperation *op;
@@ -73,9 +80,9 @@ static u32 shell_remove(ShellJob *job, u32 depth) {
             // Restart the search: removing entries moves its cursor.
             u32 data[148], at = shell_join(job->from, u"*");
             if (!at) return 206;
-            u32 h = FindFirstFileW(job->from, data);
+            uintptr_t h = FindFirstFileW(job->from, data);
             job->from[at] = 0;
-            if (h == UINT32_MAX) {
+            if (h == UINTPTR_MAX) {
                 u32 e = GetLastError();
                 if (e == 2 || e == 18) break;
                 return e ? e : 5;
@@ -111,9 +118,9 @@ static u32 shell_copy(ShellJob *job, u32 depth) {
     }
     u32 data[148], e = 0, from = shell_join(job->from, u"*"), to = shell_length(job->to);
     if (!from) return 206;
-    u32 h = FindFirstFileW(job->from, data);
+    uintptr_t h = FindFirstFileW(job->from, data);
     job->from[from] = 0;
-    if (h == UINT32_MAX) return 0;
+    if (h == UINTPTR_MAX) return 0;
     do {
         const u16 *name = (const u16 *)data + 22;
         if (shell_dots(name) || ((data[0] & FILE_DIRECTORY) && (job->op->flags & FOF_NORECURSE))) continue;
@@ -197,15 +204,16 @@ static u32 shell_run(ShellJob *job, const u16 *from, const u16 *to) {
             // Collect one match at a time. Those left in place are skipped.
             u32 data[148], skip = 0;
             for (;;) {
-                u32 h = FindFirstFileW(p, data), seen = 0;
+                uintptr_t h = FindFirstFileW(p, data);
+                u32 seen = 0;
                 const u16 *name = (const u16 *)data + 22;
-                int found = h != UINT32_MAX;
+                int found = h != UINTPTR_MAX;
                 while (found) {
                     if (!shell_dots(name) && !((data[0] & FILE_DIRECTORY) && (job->op->flags & FOF_FILESONLY)) &&
                         seen++ == skip) break;
                     found = FindNextFileW(h, data);
                 }
-                if (h != UINT32_MAX) FindClose(h);
+                if (h != UINTPTR_MAX) FindClose(h);
                 if (!found) break;
                 if (dir + shell_length(name) >= SHELL_PATH) return 206;
                 for (u32 i = 0; i < dir; ++i) job->from[i] = p[i];
@@ -254,6 +262,7 @@ int WIN(SHFileOperationA, 4) SHFileOperationA(ShellOperation *op) {
     return e;
 }
 
+#ifdef _M_IX86
 int __stdcall SHCreateDirectoryExW(uintptr_t, const u16 *, const void *);
 int WIN(SHCreateDirectoryExA, 12) SHCreateDirectoryExA(u32 owner, const char *path, const u32 *attrs) {
     u16 wide[SHELL_PATH];
@@ -264,3 +273,4 @@ int WIN(SHCreateDirectoryExA, 12) SHCreateDirectoryExA(u32 owner, const char *pa
 void WIN(SHChangeNotify, 16) SHChangeNotify(int event, u32 flags, const void *first, const void *second) {
     (void)event; (void)flags; (void)first; (void)second;
 }
+#endif

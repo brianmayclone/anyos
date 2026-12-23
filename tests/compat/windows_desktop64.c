@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: MIT
+// PE32+ services of desktop programs: task dialogs, WMI queries and C
+// runtime functions. Runs without input; the exit code names the failed check.
+#include <stddef.h>
+#include <stdint.h>
+typedef uint16_t W;
+typedef uint32_t U;
+typedef uintptr_t H;
+#define IMPORT __declspec(dllimport)
+IMPORT __declspec(noreturn) void ExitProcess(U);
+IMPORT U GetTickCount(void);
+IMPORT U CoInitializeEx(void *, U);
+IMPORT U CoCreateInstance(const void *, void *, U, const void *, void **);
+IMPORT U CoSetProxyBlanket(void *, U, U, W *, U, U, void *, U);
+IMPORT W *SysAllocString(const W *);
+IMPORT void SysFreeString(W *);
+IMPORT H SendMessageW(H, U, H, H);
+IMPORT int PostMessageW(H, U, H, H);
+IMPORT int IsWindow(H);
+IMPORT U TaskDialogIndirect(const void *, int *, int *, int *);
+IMPORT char *strpbrk(const char *, const char *);
+IMPORT char *strtok(char *, const char *);
+IMPORT W *wcspbrk(const W *, const W *);
+IMPORT int strcmp(const char *, const char *);
+IMPORT char *_itoa(int, char *, int);
+IMPORT size_t mbstowcs(W *, const char *, size_t);
+IMPORT double hypot(double, double), expm1(double), log1p(double), erf(double), rint(double);
+IMPORT int fopen_s(void **, const char *, const char *);
+IMPORT size_t fwrite(const void *, size_t, size_t, void *);
+IMPORT int fflush(void *), fclose(void *), _fileno(void *), remove(const char *);
+IMPORT long _filelength(int);
+IMPORT int _chsize_s(int, long long);
+int _fltused = 1;
+#define CALL(o, n, ...) ((U(*)(void *, ##__VA_ARGS__))(*(void ***)(o))[n])
+
+static int near(double a, double b) { double d = a - b; return d < 1e-12 && d > -1e-12; }
+static U runtime(void) {
+    char text[] = "one, two;three", number[36];
+    W wide[8];
+    if (*strpbrk(text, ";,") != ',' || strpbrk(text, "!")) return 10;
+    if (*wcspbrk(L"key=value", L"=:") != '=') return 11;
+    if (strcmp(strtok(text, ", ;"), "one") || strcmp(strtok(NULL, ", ;"), "two") ||
+        strcmp(strtok(NULL, ", ;"), "three") || strtok(NULL, ", ;")) return 12;
+    if (strcmp(_itoa(-42, number, 10), "-42") || strcmp(_itoa(255, number, 16), "ff")) return 13;
+    if (mbstowcs(wide, "abc", 8) != 3 || wide[2] != 'c' || wide[3]) return 14;
+    if (!near(hypot(3, 4), 5) || !near(expm1(1), 1.718281828459045) || !near(log1p(1), 0.6931471805599453) ||
+        !near(erf(1), 0.8427007929497149) || rint(2.5) != 2) return 15;
+    void *f = NULL;
+    static const char name[] = "C:\\Windows\\Temp\\wxe-desktop64.tmp";
+    if (fopen_s(&f, name, "wb") || !f) return 16;
+    int bad = fwrite("0123456789", 1, 10, f) != 10 || fflush(f) || _filelength(_fileno(f)) != 10 ||
+              _chsize_s(_fileno(f), 4) || _filelength(_fileno(f)) != 4;
+    if (fclose(f) || remove(name) || bad) return 17;
+    return 0;
+}
+
+typedef struct { U a; W b, c; uint8_t d[8]; } Guid;
+static const Guid locator_class = {0x4590f811, 0x1d3a, 0x11d0, {0x89, 0x1f, 0, 0xaa, 0, 0x4b, 0x2e, 0x24}};
+static const Guid locator_id = {0xdc12a687, 0x737f, 0x11cf, {0x88, 0x4d, 0, 0xaa, 0, 0x4b, 0x2e, 0x24}};
+typedef struct { W type, pad[3]; union { W *text; int number; }; void *more; } Variant;
+static U connect(void *locator, const W *name, void **out) {
+    W *s = SysAllocString(name);
+    U hr = CALL(locator, 3, W *, W *, W *, W *, int, W *, void *, void **)(locator, s, NULL, NULL, NULL, 0, NULL, NULL, out);
+    SysFreeString(s);
+    return hr;
+}
+static U query(void *services, const W *text, void **out) {
+    W *language = SysAllocString(L"WQL"), *s = SysAllocString(text);
+    U hr = CALL(services, 20, W *, W *, int, void *, void **)(services, language, s, 0x30, NULL, out);
+    SysFreeString(language);
+    SysFreeString(s);
+    return hr;
+}
+static U management(void) {
+    void *locator = NULL, *services = NULL, *drivers = NULL, *rows = NULL, *row = NULL;
+    U got = 0;
+    if (CoInitializeEx(NULL, 0)) return 20;
+    if (CoCreateInstance(&locator_class, NULL, 1, &locator_id, &locator) || !locator) return 21;
+    if (connect(locator, L"ROOT\\CIMV2", &services) || !services) return 22;
+    if (CoSetProxyBlanket(services, 10, 0, NULL, 3, 3, NULL, 0)) return 23;
+    if (query(services, L"SELECT Name FROM Win32_Processor", &rows) || !rows) return 24;
+    if (CALL(rows, 4, int, U, void **, U *)(rows, -1, 1, &row, &got) || got != 1 || !row) return 25;
+    Variant v = {0};
+    if (CALL(row, 4, const W *, int, Variant *, int *, int *)(row, L"Name", 0, &v, NULL, NULL) || v.type != 8 || !v.text ||
+        !*v.text) return 26;
+    SysFreeString(v.text);
+    CALL(row, 2)(row);
+    row = NULL;
+    if (CALL(rows, 4, int, U, void **, U *)(rows, -1, 1, &row, &got) != 1 || got) return 27; // WBEM_S_FALSE at the end
+    CALL(rows, 2)(rows);
+    // The namespace of the drivers exists, but has no classes here.
+    if (connect(locator, L"ROOT\\WMI", &drivers) || !drivers) return 28;
+    rows = NULL;
+    if (!query(drivers, L"SELECT * FROM Win32_Processor", &rows)) {
+        got = 1;
+        if (rows && !CALL(rows, 4, int, U, void **, U *)(rows, -1, 1, &row, &got)) return 29;
+        if (rows) CALL(rows, 2)(rows);
+    }
+    void *none = NULL;
+    if (connect(locator, L"ROOT\\NoSuchNamespace", &none) != 0x8004100eu || none) return 30;
+    CALL(drivers, 2)(drivers);
+    CALL(services, 2)(services);
+    CALL(locator, 2)(locator);
+    return 0;
+}
+
+#pragma pack(push, 1)
+typedef struct { int id; const W *text; } Choice;
+typedef struct {
+    U size; H parent, instance; U flags, common; const W *title, *icon, *heading, *content; U buttons; const Choice *button;
+    int first; U radios; const Choice *radio; int first_radio; const W *check, *expanded, *more, *less, *footer_icon, *footer;
+    U (*callback)(H, U, H, H, H); H data; U width;
+} Config;
+#pragma pack(pop)
+static U seen, vetoed;
+static H window;
+static U notify(H h, U what, H w, H l, H data) {
+    (void)l;
+    if (data != 0x1234) seen |= 0x80000000u;
+    if (what < 31) seen |= 1u << what;
+    if (!what) { // created: choose, tick and press like a user
+        window = h;
+        PostMessageW(h, 0x400 + 110, 31, 0);
+        PostMessageW(h, 0x400 + 113, 1, 0);
+        PostMessageW(h, 0x400 + 102, 21, 0);
+        PostMessageW(h, 0x400 + 102, 22, 0);
+    }
+    if (what == 2 && w == 21) return vetoed = 1; // S_FALSE keeps the dialog open
+    return 0;
+}
+static U dialog(void) {
+    static const Choice buttons[] = {{21, L"Stay"}, {22, L"Go"}}, radios[] = {{30, L"First"}, {31, L"Second"}};
+    Config c = {.size = sizeof c, .title = L"WXE task dialog", .heading = L"Heading", .icon = (const W *)0xfffd,
+                .content = L"Text with <a href=\"x\">a link</a>.", .buttons = 2, .button = buttons, .radios = 2, .radio = radios,
+                .check = L"Remember", .footer = L"Footer", .callback = notify, .data = 0x1234};
+    int pressed = 0, radio = 0, checked = 0;
+    U size = c.size;
+    c.size = 1;
+    if (TaskDialogIndirect(&c, &pressed, &radio, &checked) != 0x80070057u) return 40;
+    c.size = size;
+    if (TaskDialogIndirect(&c, &pressed, &radio, &checked)) return 41;
+    if (pressed != 22 || !vetoed) return 42;
+    if (radio != 31) return 43;
+    if (checked != 1) return 44;
+    // created, clicked, destroyed, radio, constructed, check box
+    if ((seen & 0x800001e5u) != 0x1e5u) return 45;
+    return IsWindow(window) ? 46 : 0;
+}
+void mainCRTStartup(void) {
+    U bad = runtime();
+    if (!bad) bad = management();
+    if (!bad) bad = dialog();
+    ExitProcess(bad);
+}

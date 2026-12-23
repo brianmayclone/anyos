@@ -656,7 +656,6 @@ int API __WSAFDIsSet(Socket h, const SocketSet *set) {
     return 0;
 }
 
-#ifdef _M_IX86
 // Scatter forms on sockets that complete at once. No overlapped requests.
 typedef struct {
     unsigned length;
@@ -703,4 +702,3 @@ int API WSARecvFrom(Socket h, WsaBuffer *b, unsigned n, unsigned *done, unsigned
     if (n > 1) return socket_error(10045);
     return gather(h, b, n, done, flags, addr, len, overlap, 0);
 }
-#endif
