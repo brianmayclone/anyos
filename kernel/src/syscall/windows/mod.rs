@@ -1123,7 +1123,7 @@ pub fn dispatch(regs: &mut SyscallRegs) -> u64 {
         #[cfg(target_arch = "x86_64")]
         threads::RESUME => return threads::resume(a1),
         #[cfg(target_arch = "x86_64")]
-        threads::SUSPEND => return threads::suspend(a1, a2),
+        threads::SUSPEND => return threads::suspend(a1, a2, a3),
         #[cfg(target_arch = "x86_64")]
         remote::MEMORY => return remote::memory(a1, a2 as u32, a3),
         restrict::RESTRICT => return restrict::dispatch(a1 as u32, a2, a3),

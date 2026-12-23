@@ -501,11 +501,10 @@ pub(super) fn open(access: u32, inherit: bool, tid: u32) -> u64 {
     let Some(access) = security::Kind::Thread.access(access) else {
         return fail(87, 0);
     };
-    // Reading the context of a thread is not supported on WXE handles. Do
-    // not grant the right and then route requests to an unresolved import.
-    // THREAD_SET_CONTEXT is what QueueUserAPC asks for.
-    const GET_CONTEXT: u32 = 0x0008;
-    if access & GET_CONTEXT != 0 {
+    // 32-bit programs cannot read the context of a thread. Do not grant the
+    // right and then refuse the request. THREAD_SET_CONTEXT is what
+    // QueueUserAPC asks for.
+    if access & GET_CONTEXT != 0 && !native {
         return fail(50, 0);
     }
     let Some(pd) = current_process_pd() else { return fail(6, 0) };
@@ -570,9 +569,62 @@ fn count(tid: u32, on: bool) -> u64 {
     }
 }
 
+const GET_CONTEXT: u32 = 0x0008;
+const SET_CONTEXT: u32 = 0x0010;
+/// The registers, a word that tells whether the thread is inside a system call
+/// or which registers to replace (1 control, 2 general), and optionally the
+/// x87 and SSE state in FXSAVE layout.
+const CONTEXT_REGS: usize = core::mem::size_of::<crate::task::debug::Regs>();
+const CONTEXT_BYTES: usize = CONTEXT_REGS + 8 + 512;
+
+fn context(handle: u64, set: bool, buffer: u64) -> u64 {
+    use crate::task::{debug::Regs, scheduler::Halt};
+    if scheduler::current_thread_abi() == crate::task::abi::AbiPersonality::WindowsI386 {
+        return fail(50, 0);
+    }
+    let tid = match resolve(handle, if set { SET_CONTEXT } else { GET_CONTEXT }) {
+        Ok((tid, _)) => tid,
+        Err(code) => return fail(code, 0),
+    };
+    let Some(mut bytes) = helpers::copy_user_bytes(buffer, CONTEXT_BYTES, CONTEXT_BYTES) else { return fail(998, 0) };
+    // SAFETY: Regs consists of integers only.
+    let new = set.then(|| unsafe { (bytes.as_ptr() as *const Regs).read_unaligned() });
+    let parts = bytes[CONTEXT_REGS];
+    let with_fpu = bytes[CONTEXT_REGS + 4] != 0;
+    // SuspendThread does not wait. A thread inside a call that does not
+    // block may need a moment until it stands still.
+    let start = crate::arch::hal::timer_current_ticks();
+    let (regs, call) = loop {
+        match scheduler::halted_registers(tid, new.as_ref().map(|new| (new, parts & 1 != 0, parts & 2 != 0))) {
+            Halt::At(regs, call) => break (regs, call),
+            Halt::Moving if crate::arch::hal::timer_current_ticks().wrapping_sub(start) < 2000 => {
+                scheduler::sleep_until(crate::arch::hal::timer_current_ticks().wrapping_add(1));
+                scheduler::stop_retired_user_thread();
+            }
+            _ => return fail(31, 0), // ERROR_GEN_FAILURE
+        }
+    };
+    let own = tid == scheduler::current_tid();
+    let state: &mut [u8; 512] = (&mut bytes[CONTEXT_REGS + 8..]).try_into().unwrap();
+    if set {
+        return if !with_fpu || !own && scheduler::set_saved_fpu(tid, state) { 1 } else { fail(50, 0) };
+    }
+    if with_fpu && (own || !scheduler::saved_fpu(tid, state)) {
+        return fail(50, 0);
+    }
+    // SAFETY: as above, and the buffer has room for it.
+    unsafe { (bytes.as_mut_ptr() as *mut Regs).write_unaligned(regs) };
+    bytes[CONTEXT_REGS] = u8::from(call);
+    if helpers::copy_to_user_bytes(buffer, &bytes, CONTEXT_BYTES) { 1 } else { fail(998, 0) }
+}
+
 /// Mode 0 suspends a thread, 1 a process and 2 resumes a process. 3 and 4
-/// suspend and resume the first thread of a process.
-pub(super) fn suspend(handle: u64, mode: u64) -> u64 {
+/// suspend and resume the first thread of a process. 5 and 6 read and
+/// replace the registers of a thread.
+pub(super) fn suspend(handle: u64, mode: u64, buffer: u64) -> u64 {
+    if matches!(mode, 5 | 6) {
+        return context(handle, mode == 6, buffer);
+    }
     if mode == 0 {
         return match resolve(handle, SUSPEND_RESUME) {
             Ok((tid, _)) => count(tid, true),

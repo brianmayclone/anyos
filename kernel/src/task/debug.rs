@@ -81,7 +81,7 @@ pub struct Regs {
     pub gs_base: u64,
 }
 
-trait UserFrame {
+pub(crate) trait UserFrame {
     /// Take over everything but the segments, which stay as they are.
     fn load(&mut self, regs: &Regs);
 }
@@ -829,7 +829,7 @@ pub fn set_registers(tid: u32, new: &Regs) -> bool {
 }
 
 /// Apply what a debugger may change. Nothing here can leave user mode.
-fn edit(regs: &mut Regs, new: &Regs) -> bool {
+pub(super) fn edit(regs: &mut Regs, new: &Regs) -> bool {
     let compat = regs.cs == 0x1b;
     let end = if compat { 1 << 32 } else { USER_END };
     if new.rip >= end || new.rsp >= end {

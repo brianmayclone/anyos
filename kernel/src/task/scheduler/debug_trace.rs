@@ -92,13 +92,20 @@ pub(crate) fn with_space<R>(space: PhysAddr, f: impl FnOnce(u64) -> R) -> Option
 /// lie at the top of its kernel stack, in the frame of the way it came in.
 #[cfg(target_arch = "x86_64")]
 pub(crate) fn waiting_registers(tid: u32) -> Option<crate::task::debug::Regs> {
-    use crate::{arch::x86::idt::InterruptFrame, syscall::SyscallRegs, task::debug::Regs};
     let guard = SCHEDULER.lock();
     let sched = guard.as_ref()?;
     let thread = &sched.threads[sched.find_idx(tid)?];
     if !thread.is_user || !matches!(thread.state.get(), ThreadState::Blocked | ThreadState::Stopped) {
         return None;
     }
+    entry_registers(thread).map(|(regs, _)| regs)
+}
+
+/// The registers in the entry frame of a thread, and whether it came in by
+/// SYSCALL. Only for threads that do not run in user mode.
+#[cfg(target_arch = "x86_64")]
+fn entry_registers(thread: &crate::task::thread::Thread) -> Option<(crate::task::debug::Regs, bool)> {
+    use crate::{arch::x86::idt::InterruptFrame, syscall::SyscallRegs, task::debug::Regs};
     let top = thread.kernel_stack_top();
     // SAFETY: the stack stays allocated while its thread is in the list. Both
     // frames end at its top and any content is a valid number.
@@ -113,7 +120,60 @@ pub(crate) fn waiting_registers(tid: u32) -> Option<crate::task::debug::Regs> {
     let trap = 1 << 8;
     let fast = call.cs == 0x2b && (call.r11 ^ call.rflags) & !trap == 0 && call.rcx == call.r10;
     let regs = if fast { Regs::from(&call) } else { Regs::from(&interrupt) };
-    (regs.cs & 3 == 3 && regs.rip < 1 << 47 && regs.rsp < 1 << 47).then_some(regs)
+    (regs.cs & 3 == 3 && regs.rip < 1 << 47 && regs.rsp < 1 << 47).then_some((regs, fast))
+}
+
+/// What a request for the registers of a thread finds.
+pub(crate) enum Halt {
+    /// Still on its way to a point where it stands still
+    Moving,
+    /// Runs and was not told to stop, or is gone
+    Refused,
+    /// Its registers, and whether it is inside a system call
+    At(crate::task::debug::Regs, bool),
+}
+
+/// Read the registers of a suspended or waiting thread, or of the caller
+/// itself. With `new` they are replaced, the general registers or those of
+/// control (RIP, RSP and flags) only if asked for; one inside a system call still gets
+/// the result of the call in RAX.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn halted_registers(tid: u32, new: Option<(&crate::task::debug::Regs, bool, bool)>) -> Halt {
+    use crate::{arch::x86::idt::InterruptFrame, syscall::SyscallRegs, task::debug::{edit, UserFrame}};
+    let own = tid == super::current_tid();
+    let guard = SCHEDULER.lock();
+    let Some(sched) = guard.as_ref() else { return Halt::Refused };
+    let Some(i) = sched.find_idx(tid) else { return Halt::Refused };
+    let thread = &sched.threads[i];
+    if !thread.is_user || thread.state == ThreadState::Terminated {
+        return Halt::Refused;
+    }
+    let waits = matches!(thread.state.get(), ThreadState::Blocked | ThreadState::Stopped);
+    // A processor may not have left the stack of the thread yet.
+    let stands = waits || thread.state == ThreadState::Ready && super::frost::held(thread);
+    if !own && (!stands || (0..sched.num_cpus()).any(|cpu| sched.current_idx(cpu) == Some(i))) {
+        return if super::frost::suspended(thread) { Halt::Moving } else { Halt::Refused };
+    }
+    let Some((mut regs, fast)) = entry_registers(thread) else { return Halt::Refused };
+    if let Some((new, control, general)) = new {
+        let mut merged = if general { *new } else { regs };
+        let from = if control { new } else { &regs };
+        (merged.rip, merged.rsp, merged.rflags) = (from.rip, from.rsp, from.rflags);
+        if !edit(&mut regs, &merged) {
+            return Halt::Refused;
+        }
+        let top = thread.kernel_stack_top();
+        // SAFETY: the frame that was just read. Its thread stands still while
+        // the lock is held, or it is the caller, which uses it only later.
+        unsafe {
+            if fast {
+                (*((top - core::mem::size_of::<SyscallRegs>() as u64) as *mut SyscallRegs)).load(&regs);
+            } else {
+                (*((top - core::mem::size_of::<InterruptFrame>() as u64) as *mut InterruptFrame)).load(&regs);
+            }
+        }
+    }
+    Halt::At(regs, fast)
 }
 
 /// Address space of a live thread.

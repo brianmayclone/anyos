@@ -147,7 +147,7 @@ NTAPI u32 NtOpenThreadToken(Handle thread, u32 access, uint8_t self, Handle *out
 }
 
 // ---- Suspension
-OS u32 WxeSuspend(Handle, u32);
+OS u32 WxeSuspend(Handle, u32, void *);
 u32 ResumeThread(Handle);
 u32 SuspendThread(Handle);
 uintptr_t wxe_child_process(uintptr_t, u32, int);
@@ -167,7 +167,7 @@ NTAPI u32 NtResumeThread(Handle thread, u32 *previous) {
 static u32 process_suspension(Handle process, u32 mode) {
     // Handles from CreateProcess stand for a record of this process.
     Handle own = wxe_child_process(process, 0x0800, 0);
-    u32 status = WxeSuspend(own ? own : process, mode) ? 0 : last_status();
+    u32 status = WxeSuspend(own ? own : process, mode, NULL) ? 0 : last_status();
     if (own) CloseHandle(own);
     return status;
 }
