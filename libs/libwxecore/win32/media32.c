@@ -16,28 +16,58 @@ extern int __stdcall PulseEvent(u32);
 
 enum { TIMERS = 16, PERIODIC = 1, EVENT_SET = 0x10, EVENT_PULSE = 0x20, KILL_SYNCHRONOUS = 0x100 };
 typedef void (__stdcall *TimerRoutine)(u32, u32, u32, u32, u32);
+typedef struct Worker Worker;
 typedef struct {
-    u32 id, stop, thread, tid, delay, flags, user, target, users;
+    u32 id, delay, flags, user, target, users, stopped, done;
+    Worker *worker;
 } Timer;
+// A worker outlives its timer for a while. Sound libraries set a new one-shot
+// timer from each callback, which would otherwise create a thread every time.
+struct Worker {
+    u32 signal, tid;
+    Timer *job;
+    Worker *next;
+};
+enum { IDLE_MS = 5000 };
 static Timer *timers[TIMERS];
+static Worker *idle;
 static u32 lock, serial;
 static void enter(void) {
     while (__atomic_exchange_n(&lock, 1, __ATOMIC_ACQUIRE)) Sleep(0);
 }
 static void leave(void) { __atomic_store_n(&lock, 0, __ATOMIC_RELEASE); }
-// The caller holds the lock. The slot keeps one reference, the thread another.
+// The caller holds the lock. The slot keeps one reference, the worker another.
 static void drop(Timer *t) {
-    if (--t->users) return;
-    CloseHandle(t->stop);
-    HeapFree(GetProcessHeap(), 0, t);
+    if (!--t->users) HeapFree(GetProcessHeap(), 0, t);
 }
-static u32 __stdcall run(void *arg) {
-    Timer *t = arg;
-    t->tid = GetCurrentThreadId();
+// Wait for work. Returns NULL once the worker left the idle list for good.
+static Timer *next_job(Worker *w) {
+    for (;;) {
+        enter();
+        Timer *t = w->job;
+        leave();
+        if (t) return t;
+        if (WaitForSingleObject(w->signal, IDLE_MS) != 258) continue;
+        enter();
+        if (!w->job) {
+            for (Worker **at = &idle; *at; at = &(*at)->next)
+                if (*at == w) {
+                    *at = w->next;
+                    break;
+                }
+            leave();
+            return NULL;
+        }
+        leave();
+    }
+}
+static void serve(Worker *w, Timer *t) {
     u32 due = GetTickCount() + t->delay;
     for (;;) {
         int left = (int)(due - GetTickCount());
-        if (WaitForSingleObject(t->stop, left > 0 ? (u32)left : 0) != 258) break;
+        u32 result = WaitForSingleObject(w->signal, left > 0 ? (u32)left : 0);
+        if (__atomic_load_n(&t->stopped, __ATOMIC_ACQUIRE)) break;
+        if (result != 258) continue; // the signal that announced this timer
         if (t->flags & EVENT_SET) SetEvent(t->target);
         else if (t->flags & EVENT_PULSE) PulseEvent(t->target);
         else ((TimerRoutine)PTR(t->target))(t->id, 0, t->user, 0, 0);
@@ -46,15 +76,50 @@ static u32 __stdcall run(void *arg) {
         // Skip ticks that are already over instead of catching up in a burst.
         if ((int)(GetTickCount() - due) > (int)t->delay) due = GetTickCount();
     }
-    enter();
-    for (u32 i = 0; i < TIMERS; ++i)
-        if (timers[i] == t) {
-            timers[i] = NULL;
-            CloseHandle(t->thread);
-            drop(t);
-        }
-    drop(t);
-    leave();
+}
+static u32 __stdcall run(void *arg) {
+    Worker *w = arg;
+    w->tid = GetCurrentThreadId();
+    for (Timer *t; (t = next_job(w));) {
+        serve(w, t);
+        enter();
+        for (u32 i = 0; i < TIMERS; ++i)
+            if (timers[i] == t) {
+                timers[i] = NULL;
+                drop(t);
+            }
+        w->job = NULL;
+        w->next = idle;
+        idle = w;
+        __atomic_store_n(&t->done, 1, __ATOMIC_RELEASE);
+        drop(t);
+        leave();
+    }
+    CloseHandle(w->signal);
+    HeapFree(GetProcessHeap(), 0, w);
+    return 0;
+}
+// The caller holds the lock.
+static int assign(Timer *t) {
+    Worker *w = idle;
+    if (w) {
+        idle = w->next;
+        t->worker = w;
+        w->job = t;
+        SetEvent(w->signal);
+        return 1;
+    }
+    if (!(w = HeapAlloc(GetProcessHeap(), 8, sizeof *w))) return 0;
+    t->worker = w;
+    w->job = t;
+    w->signal = CreateEventW(NULL, 0, 0, NULL);
+    u32 thread = w->signal ? CreateThread(NULL, 0, run, w, 0, NULL) : 0;
+    if (thread) {
+        CloseHandle(thread);
+        return 1;
+    }
+    if (w->signal) CloseHandle(w->signal);
+    HeapFree(GetProcessHeap(), 0, w);
     return 0;
 }
 u32 WIN(timeSetEvent, 20) timeSetEvent(u32 delay, u32 resolution, u32 target, u32 user, u32 flags) {
@@ -64,23 +129,19 @@ u32 WIN(timeSetEvent, 20) timeSetEvent(u32 delay, u32 resolution, u32 target, u3
     Timer *t = HeapAlloc(GetProcessHeap(), 8, sizeof *t);
     if (!t) return 0;
     *t = (Timer){.delay = delay, .flags = flags, .user = user, .target = target, .users = 2};
-    t->stop = CreateEventW(NULL, 1, 0, NULL);
     enter();
     u32 id = 0;
-    for (u32 i = 0; t->stop && i < TIMERS; ++i)
+    for (u32 i = 0; i < TIMERS; ++i)
         if (!timers[i]) {
             serial = (serial + 1) & 0xffff;
             t->id = id = (serial + 1) * TIMERS + i;
-            // The thread needs the lock before it can retire the slot.
-            if ((t->thread = CreateThread(NULL, 0, run, t, 0, NULL))) timers[i] = t;
+            // The worker needs the lock before it can retire the slot.
+            if (assign(t)) timers[i] = t;
             else id = 0;
             break;
         }
     leave();
-    if (!id) {
-        if (t->stop) CloseHandle(t->stop);
-        HeapFree(GetProcessHeap(), 0, t);
-    }
+    if (!id) HeapFree(GetProcessHeap(), 0, t);
     return id;
 }
 u32 WIN(timeKillEvent, 4) timeKillEvent(u32 id) {
@@ -90,14 +151,19 @@ u32 WIN(timeKillEvent, 4) timeKillEvent(u32 id) {
         leave();
         return 97; // TIMERR_NOCANDO
     }
+    // A timer in its slot still owns its worker.
     timers[id % TIMERS] = NULL;
-    SetEvent(t->stop);
-    u32 thread = t->thread;
-    int wait = (t->flags & KILL_SYNCHRONOUS) && t->tid != GetCurrentThreadId();
-    drop(t);
+    __atomic_store_n(&t->stopped, 1, __ATOMIC_RELEASE);
+    SetEvent(t->worker->signal);
+    int wait = (t->flags & KILL_SYNCHRONOUS) && t->worker->tid != GetCurrentThreadId();
+    if (!wait) drop(t);
     leave();
-    if (wait) WaitForSingleObject(thread, UINT32_MAX);
-    CloseHandle(thread);
+    if (wait) {
+        while (!__atomic_load_n(&t->done, __ATOMIC_ACQUIRE)) Sleep(1);
+        enter();
+        drop(t);
+        leave();
+    }
     return 0;
 }
 

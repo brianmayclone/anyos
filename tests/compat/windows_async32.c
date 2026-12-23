@@ -28,6 +28,7 @@ U API CreateToolhelp32Snapshot(U, U);
 int API Process32First(U, void *);
 int API Process32Next(U, void *);
 U API GetCurrentProcessId(void);
+U API GetCurrentThreadId(void);
 U API timeSetEvent(U, U, U, U, U);
 U API timeKillEvent(U);
 int API EnumDisplaySettingsA(const char *, U, void *);
@@ -49,6 +50,14 @@ static void __stdcall io_done(U error, U bytes, void *ov) {
     last_ov = ov;
 }
 static void __stdcall apc(U data) { order = order * 10 + data; }
+static volatile U links, threads, seen[40];
+static void __stdcall chain(U id, U msg, U user, U a, U b) {
+    (void)id; (void)msg; (void)a; (void)b;
+    U self = GetCurrentThreadId(), known = 0;
+    for (U i = 0; i < threads; ++i) known |= seen[i] == self;
+    if (!known) seen[threads++] = self;
+    if (++links < 40) timeSetEvent(1, 0, (U)chain, user, 0);
+}
 static void __stdcall tick(U id, U msg, U user, U a, U b) {
     (void)id; (void)msg; (void)a; (void)b;
     ticks += user;
@@ -113,6 +122,11 @@ static void waits(void) {
     SleepEx(40, 0);
     check(ticks == after, 32);
     check(timeSetEvent(5, 0, a, 0, 0x10) && !WaitForSingleObject(a, 2000), 33);
+    // Each one-shot timer sets the next from its callback, as sound libraries
+    // do. The timers alternate between few threads instead of creating new ones.
+    check(timeSetEvent(1, 0, (U)chain, 1, 0) != 0, 34);
+    for (U i = 0; i < 400 && links < 40; ++i) SleepEx(5, 0);
+    check(links == 40 && threads <= 3, 35);
 }
 static void lookups(void) {
     static struct { U size, usage, pid; U rest[6]; char name[260]; } p = {.size = 296};
