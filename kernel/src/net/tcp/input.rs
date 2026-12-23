@@ -83,17 +83,10 @@ pub fn handle_tcp(stack: &NetworkNamespace, pkt: &crate::net::ipv4::Ipv4Packet<'
             None => {
                 // No exact match — check for a listening socket on this port
                 if seg.flags & SYN != 0 && seg.flags & ACK == 0 {
-                    let listener_idx = table.iter().position(|slot| {
-                        if let Some(tcb) = slot {
-                            tcb.state == TcpState::Listen
-                                && tcb.local_port == seg.dst_port
-                                && tcb.listen_addr.is_none_or(|ip| {
-                                    ip == crate::net::types::IpAddr::V4(seg.dst_ip)
-                                })
-                        } else {
-                            false
-                        }
-                    });
+                    let listener_idx = {
+                        let local = crate::net::types::IpAddr::V4(seg.dst_ip);
+                        table.iter().position(|slot| slot.as_ref().is_some_and(|tcb| tcb.listens_on(local, seg.dst_port)))
+                    };
 
                     if let Some(lid) = listener_idx {
                         // Count pending connections for this listener
@@ -635,17 +628,10 @@ pub fn handle_tcp_v6(stack: &NetworkNamespace, pkt: &crate::net::ipv6::Ipv6Packe
             None => {
                 // Check for a listener (listeners work for both IPv4 and IPv6)
                 if seg.flags & SYN != 0 && seg.flags & ACK == 0 {
-                    let listener_idx = table.iter().position(|slot| {
-                        if let Some(tcb) = slot {
-                            tcb.state == TcpState::Listen
-                                && tcb.local_port == seg.dst_port
-                                && tcb
-                                    .listen_addr
-                                    .is_none_or(|ip| ip == crate::net::types::IpAddr::V6(dst_ip6))
-                        } else {
-                            false
-                        }
-                    });
+                    let listener_idx = {
+                        let local = crate::net::types::IpAddr::V6(dst_ip6);
+                        table.iter().position(|slot| slot.as_ref().is_some_and(|tcb| tcb.listens_on(local, seg.dst_port)))
+                    };
 
                     if let Some(lid) = listener_idx {
                         let cfg = stack.config();

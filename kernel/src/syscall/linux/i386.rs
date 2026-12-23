@@ -302,8 +302,8 @@ fn dispatch32(frame: &InterruptFrame) -> u64 {
         365 if b == 0 && c == 11 => LINUX_SYS_GETSOCKOPT, // IP_RECVERR (int)
         366 if b == 0 && c == 11 => LINUX_SYS_SETSOCKOPT,
         // TCP integer options share the same representation on both ABIs.
-        365 if b == 6 => LINUX_SYS_GETSOCKOPT,
-        366 if b == 6 => LINUX_SYS_SETSOCKOPT,
+        365 if b == 6 || (b == 41 && c == 26) => LINUX_SYS_GETSOCKOPT, // IPV6_V6ONLY
+        366 if b == 6 || (b == 41 && c == 26) => LINUX_SYS_SETSOCKOPT,
         365 if b == 1 && matches!(c, 4 | 7 | 8 | 9 | 16 | 17 | 20 | 21 | 66 | 67) => LINUX_SYS_GETSOCKOPT,
         366 if b == 1 && matches!(c, 9 | 16 | 20 | 21 | 66 | 67) => LINUX_SYS_SETSOCKOPT,
         365 | 366 => return linux_err(92), // ENOPROTOOPT

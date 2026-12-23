@@ -209,6 +209,8 @@ pub(crate) struct Tcb {
     pub owner_tid: u32,
     /// Optional bind address for listeners. Native wildcard sockets accept both families.
     pub listen_addr: Option<crate::net::types::IpAddr>,
+    /// Whether a listener takes IPv4 and IPv6 connections.
+    pub listen_families: [bool; 2],
 
     // ── Blocking I/O ──
     pub waiting_tid: u32,
@@ -254,6 +256,7 @@ impl Tcb {
             accept_epoch: [0; 2],
             owner_tid: 0,
             listen_addr: None,
+            listen_families: [true; 2],
             waiting_tid: 0,
         }
     }
@@ -270,6 +273,14 @@ impl Tcb {
         tcb.local_ip6 = local_ip6;
         tcb.remote_ip6 = remote_ip6;
         tcb
+    }
+
+    /// Whether this listener takes a connection to a local address.
+    pub(super) fn listens_on(&self, address: crate::net::types::IpAddr, port: u16) -> bool {
+        self.state == TcpState::Listen
+            && self.local_port == port
+            && self.listen_families[matches!(address, crate::net::types::IpAddr::V6(_)) as usize]
+            && self.listen_addr.is_none_or(|ip| ip == address)
     }
 
     /// Keep readiness and accept in sync. A peer may send data and a FIN

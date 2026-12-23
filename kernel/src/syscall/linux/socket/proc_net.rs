@@ -78,6 +78,11 @@ fn row(socket: LinuxSocketEntry) -> Option<Row> {
     } else {
         (IpAddr::V4(t.local_ip), IpAddr::V4(t.remote_ip))
     };
+    let shown = |ip| match ip {
+        IpAddr::V4(ip) if socket.kind == LinuxSocketKind::Inet6Stream => IpAddr::V6(ipv4_mapped_v6(ip)),
+        ip => ip,
+    };
+    let (local, remote) = (shown(local), shown(remote));
     Some(Row {
         local: Address(local, t.local_port),
         remote: Address(remote, t.remote_port),

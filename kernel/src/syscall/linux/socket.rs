@@ -1,6 +1,7 @@
 use super::*;
 pub(super) mod unix;
 mod blocking;
+mod dual_stack;
 mod message;
 mod ipv4_errors;
 pub(super) mod proc_net;
@@ -150,6 +151,7 @@ struct LinuxSocketEntry {
     network: u32,
     passcred: bool,
     exclusive_address: bool,
+    v6only: bool,
     stream_key: u64,
     tcp_options: stream::Options,
     errors: ipv4_errors::Queue,
@@ -169,6 +171,7 @@ impl LinuxSocketEntry {
         network: 0,
         passcred: false,
         exclusive_address: false,
+        v6only: false,
         stream_key: 0,
         tcp_options: stream::Options::DEFAULT,
         errors: ipv4_errors::Queue::EMPTY,
@@ -274,62 +277,19 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
-            match entry.state {
-                LinuxSocketState::TcpConnected { .. } => return linux_err(EISCONN),
-                LinuxSocketState::TcpConnecting { .. } => return blocking::connect_again(socket_id, &entry, fd_nonblock(fd)),
-                LinuxSocketState::TcpConnectFailed { errno } => {
-                    let _ = socket_set_state(socket_id, LinuxSocketState::New);
-                    return linux_err(errno);
-                }
-                _ => {}
-            }
-
-            if fd_nonblock(fd) {
-                let tcp_id = crate::net::tcp::connect::connect_start_for_stream(
-                    remote_ip, remote_port, entry.stream_key,
-                );
-                if tcp_id == u32::MAX {
-                    return linux_err(ECONNREFUSED);
-                }
-                if !socket_set_state(
-                    socket_id,
-                    LinuxSocketState::TcpConnecting {
-                        tcp_id,
-                        remote_ip: remote_ip.0,
-                        remote_port,
-                    },
-                ) {
-                    crate::net::tcp::close(tcp_id);
-                    return linux_err(EBADF);
-                }
-                return linux_err(EINPROGRESS);
-            } else {
-                let timeout_ticks = 10 * crate::arch::hal::timer_frequency_hz() as u32;
-                let tcp_id = crate::net::tcp::connect(remote_ip, remote_port, timeout_ticks);
-                if tcp_id == u32::MAX {
-                    return linux_err(ECONNREFUSED);
-                }
-                if !socket_set_state(
-                    socket_id,
-                    LinuxSocketState::TcpConnected {
-                        tcp_id,
-                        remote_ip: remote_ip.0,
-                        remote_port,
-                    },
-                ) {
-                    crate::net::tcp::close(tcp_id);
-                    return linux_err(EBADF);
-                }
-                0
-            }
+            connect_v4(fd, socket_id, &entry, remote_ip, remote_port)
         }
         LinuxSocketKind::Inet6Stream => {
             let (remote_ip, remote_port) = match read_sockaddr_in6(addr_ptr, addr_len) {
                 Ok(addr) => addr,
                 Err(errno) => return linux_err(errno),
             };
+            if let Some(ip) = dual_stack::embedded(remote_ip) {
+                if entry.v6only { return linux_err(ENETUNREACH); }
+                return connect_v4(fd, socket_id, &entry, ip, remote_port);
+            }
             match entry.state {
-                LinuxSocketState::TcpConnectedV6 { .. } => return linux_err(EISCONN),
+                LinuxSocketState::TcpConnected { .. } | LinuxSocketState::TcpConnectedV6 { .. } => return linux_err(EISCONN),
                 LinuxSocketState::TcpConnectingV6 { .. } => return blocking::connect_again(socket_id, &entry, fd_nonblock(fd)),
                 LinuxSocketState::TcpConnectFailed { errno } => {
                     let _ = socket_set_state(socket_id, LinuxSocketState::New);
@@ -412,6 +372,58 @@ pub(super) fn linux_connect(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
     }
 }
 
+/// Also for an IPv6 socket that connects to an IPv4 address.
+fn connect_v4(fd: u32, socket_id: u32, entry: &LinuxSocketEntry, remote_ip: Ipv4Addr, remote_port: u16) -> u64 {
+    match entry.state {
+        LinuxSocketState::TcpConnected { .. } => return linux_err(EISCONN),
+        LinuxSocketState::TcpConnecting { .. } => return blocking::connect_again(socket_id, entry, fd_nonblock(fd)),
+        LinuxSocketState::TcpConnectFailed { errno } => {
+            let _ = socket_set_state(socket_id, LinuxSocketState::New);
+            return linux_err(errno);
+        }
+        _ => {}
+    }
+
+    if fd_nonblock(fd) {
+        let tcp_id = crate::net::tcp::connect::connect_start_for_stream(
+            remote_ip, remote_port, entry.stream_key,
+        );
+        if tcp_id == u32::MAX {
+            return linux_err(ECONNREFUSED);
+        }
+        if !socket_set_state(
+            socket_id,
+            LinuxSocketState::TcpConnecting {
+                tcp_id,
+                remote_ip: remote_ip.0,
+                remote_port,
+            },
+        ) {
+            crate::net::tcp::close(tcp_id);
+            return linux_err(EBADF);
+        }
+        return linux_err(EINPROGRESS);
+    } else {
+        let timeout_ticks = 10 * crate::arch::hal::timer_frequency_hz() as u32;
+        let tcp_id = crate::net::tcp::connect(remote_ip, remote_port, timeout_ticks);
+        if tcp_id == u32::MAX {
+            return linux_err(ECONNREFUSED);
+        }
+        if !socket_set_state(
+            socket_id,
+            LinuxSocketState::TcpConnected {
+                tcp_id,
+                remote_ip: remote_ip.0,
+                remote_port,
+            },
+        ) {
+            crate::net::tcp::close(tcp_id);
+            return linux_err(EBADF);
+        }
+        0
+    }
+}
+
 // bind(port=0) allocates immediately: programs pass getsockname() to
 // child processes before accepting the first local connection.
 fn bind_tcp(socket_id: u32, address: IpAddr, requested: u16) -> u64 {
@@ -439,6 +451,7 @@ fn bind_tcp(socket_id: u32, address: IpAddr, requested: u16) -> u64 {
         // ephemeral allocation or relax a socket that did not opt in.
         let current = &table[index];
         if table.iter().any(|s| s.in_use && s.network == current.network && match s.state {
+            _ if !dual_stack::overlap((address, current.v6only), s) => false,
             LinuxSocketState::TcpBound { local_port, .. } => local_port == port &&
                 !(requested != 0 && current.tcp_options.reuse_address &&
                   s.tcp_options.reuse_address && s.owner_uid == current.owner_uid),
@@ -493,6 +506,13 @@ pub(super) fn linux_bind(fd: u32, addr_ptr: u64, addr_len: u64) -> u64 {
             };
             if !may_bind_port(port) {
                 return linux_err(EACCES);
+            }
+            if let Some(ip) = dual_stack::embedded(ip) {
+                if entry.v6only { return linux_err(EINVAL); }
+                if entry.network != 0 && ip.0[0] != 127 && ip != Ipv4Addr::ZERO {
+                    return linux_err(99); // EADDRNOTAVAIL
+                }
+                return bind_tcp(socket_id, IpAddr::V4(ip), port);
             }
             if entry.network != 0 && !ip.is_unspecified() && ip != Ipv6Addr::LOOPBACK {
                 return linux_err(99); // EADDRNOTAVAIL
@@ -593,6 +613,7 @@ pub(super) fn linux_listen(fd: u32, backlog: u64) -> u64 {
         local_port,
         backlog.min(16) as u16,
         (!address.is_unspecified()).then_some(address),
+        dual_stack::families(address, entry.v6only),
     );
     if listener_id == u32::MAX {
         return linux_err(EAGAIN);
@@ -659,48 +680,41 @@ pub(super) fn linux_accept4(fd: u32, addr_ptr: u64, addrlen_ptr: u64, flags: u64
     };
     let v6 = entry.kind == LinuxSocketKind::Inet6Stream;
     let nonblock = fd_nonblock(fd);
-    // Another thread may accept the connection first. Then wait for the next.
-    macro_rules! accept {
-        ($accept:path) => {
-            loop {
-                if let Err(errno) = blocking::wait(socket_id, &entry, Side::Receive, nonblock, || {
-                    crate::net::tcp::connect::listener_readiness(listener_id, v6).is_none_or(|(ready, _)| ready)
-                }) {
-                    return linux_err(errno);
-                }
-                let connection = $accept(listener_id, 0);
-                if connection.0 != u32::MAX {
-                    break connection;
-                }
-                if crate::net::tcp::connect::listener_readiness(listener_id, v6).is_none() {
-                    return linux_err(EINVAL);
-                }
+    use crate::net::tcp::{self, connect::listener_readiness};
+    // An IPv6 listener also takes IPv4 connections, with addresses in IPv6 form.
+    let families: &[bool] = if v6 { &[false, true] } else { &[false] };
+    let live = || listener_readiness(listener_id, v6).is_some();
+    let ready = || families.iter().any(|&v6| listener_readiness(listener_id, v6).is_some_and(|(ready, _)| ready));
+    let (id, tcp_id, address) = loop {
+        if let Err(errno) = blocking::wait(socket_id, &entry, Side::Receive, nonblock, || ready() || !live()) {
+            return linux_err(errno);
+        }
+        let (tcp_id, ip, port) = tcp::accept(listener_id, 0);
+        if tcp_id != u32::MAX {
+            let id = socket_alloc_connected_tcp(tcp_id, ip, port, entry.tcp_options, entry.kind);
+            break (id, tcp_id, if v6 {
+                sockaddr_in6(ipv4_mapped_v6(ip), port).to_vec()
+            } else {
+                sockaddr_in(ip, port).to_vec()
+            });
+        }
+        if v6 {
+            let (tcp_id, ip, port) = tcp::accept_v6(listener_id, 0);
+            if tcp_id != u32::MAX {
+                let id = socket_alloc_connected_tcp_v6(tcp_id, ip, port, entry.tcp_options);
+                break (id, tcp_id, sockaddr_in6(ip, port).to_vec());
             }
-        };
-    }
-    if v6 {
-        let (tcp_id, remote_ip, remote_port) = accept!(crate::net::tcp::accept_v6);
-        let accepted_id = match socket_alloc_connected_tcp_v6(tcp_id, remote_ip, remote_port, entry.tcp_options) {
-            Some(id) => id,
-            None => {
-                crate::net::tcp::close(tcp_id);
-                return linux_err(ENOMEM);
-            }
-        };
-        let addr = sockaddr_in6(remote_ip, remote_port);
-        return publish_accepted(accepted_id, flags, addr_ptr, addrlen_ptr, &addr);
-    }
-
-    let (tcp_id, remote_ip, remote_port) = accept!(crate::net::tcp::accept);
-    let accepted_id = match socket_alloc_connected_tcp(tcp_id, remote_ip, remote_port, entry.tcp_options) {
-        Some(id) => id,
-        None => {
-            crate::net::tcp::close(tcp_id);
-            return linux_err(ENOMEM);
+        }
+        // Another thread may accept the connection first. Then wait for the next.
+        if !live() {
+            return linux_err(EINVAL);
         }
     };
-    let addr = sockaddr_in(remote_ip, remote_port);
-    publish_accepted(accepted_id, flags, addr_ptr, addrlen_ptr, &addr)
+    let Some(id) = id else {
+        tcp::close(tcp_id);
+        return linux_err(ENOMEM);
+    };
+    publish_accepted(id, flags, addr_ptr, addrlen_ptr, &address)
 }
 
 fn udp4_destination(id: u32, name: u64, namelen: u64) -> Result<(Ipv4Addr, u16), i32> {
@@ -821,7 +835,12 @@ pub(super) fn linux_sendto(
                 Some(data) => data,
                 None => return linux_err(EFAULT),
             };
-            if crate::net::udp::send_v6(remote_ip, local_port, remote_port, &data) {
+            let sent = match dual_stack::embedded(remote_ip) {
+                Some(ip) if !udp_has_route(ip) => return linux_err(ENETUNREACH),
+                Some(ip) => crate::net::udp::send(ip, local_port, remote_port, &data),
+                None => crate::net::udp::send_v6(remote_ip, local_port, remote_port, &data),
+            };
+            if sent {
                 crate::task::scheduler::record_net_tx(data.len() as u64);
                 data.len() as u64
             } else {
@@ -1122,6 +1141,9 @@ pub(super) fn linux_getsockname(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64
     };
     if let Some((address, port)) = local {
         return match address {
+            IpAddr::V4(ip) if entry.kind == LinuxSocketKind::Inet6Stream => {
+                write_sockaddr_in6(addr_ptr, addrlen_ptr, ipv4_mapped_v6(ip), port)
+            }
             IpAddr::V4(ip) => write_sockaddr_in(addr_ptr, addrlen_ptr, ip, port),
             IpAddr::V6(ip) => write_sockaddr_in6(addr_ptr, addrlen_ptr, ip, port),
         };
@@ -1157,9 +1179,15 @@ pub(super) fn linux_getpeername(fd: u32, addr_ptr: u64, addrlen_ptr: u64) -> u64
         Ok(false) => return linux_err(ENOTCONN),
         Err(errno) => return linux_err(errno),
     }
-    match socket_entry(socket_id).map(|entry| entry.state) {
+    let entry = socket_entry(socket_id);
+    match entry.map(|entry| entry.state) {
         Some(state @ LinuxSocketState::UnixPair { .. }) => {
             unix::socket_name(state, true, addr_ptr, addrlen_ptr)
+        }
+        Some(LinuxSocketState::TcpConnected { remote_ip, remote_port, .. })
+            if entry.is_some_and(|entry| entry.kind == LinuxSocketKind::Inet6Stream) =>
+        {
+            write_sockaddr_in6(addr_ptr, addrlen_ptr, ipv4_mapped_v6(Ipv4Addr(remote_ip)), remote_port)
         }
         Some(LinuxSocketState::TcpConnected {
             remote_ip,
@@ -1428,6 +1456,9 @@ pub(super) fn linux_setsockopt(
     if level == 0 && optname == ipv4_errors::IP_RECVERR {
         return ipv4_errors::configure(id, optval, optlen).unwrap_or_else(linux_err);
     }
+    if level == dual_stack::IPPROTO_IPV6 && optname == dual_stack::IPV6_V6ONLY {
+        return dual_stack::configure(id, optval, optlen).unwrap_or_else(linux_err);
+    }
     if level == SOL_SOCKET && optname == SO_PASSCRED {
         if optlen < 4 { return linux_err(EINVAL); }
         let Some(data) = handlers::helpers::copy_user_bytes(optval, 4, 4) else { return linux_err(EFAULT) };
@@ -1501,6 +1532,11 @@ pub(super) fn linux_getsockopt(fd: u32, level: u64, optname: u64, optval: u64, o
             (SOL_SOCKET, SO_REUSEADDR) => socket.tcp_options.reuse_address as u32,
             _ => return linux_err(ENOPROTOOPT),
         }
+    } else if level == dual_stack::IPPROTO_IPV6 && optname == dual_stack::IPV6_V6ONLY {
+        if !dual_stack::is_v6(socket.kind) {
+            return linux_err(ENOPROTOOPT);
+        }
+        socket.v6only as u32
     } else if level == 0 && optname == ipv4_errors::IP_RECVERR {
         if socket.kind != LinuxSocketKind::InetDatagram {
             return linux_err(92); // ENOPROTOOPT
@@ -1832,7 +1868,12 @@ pub(super) fn socket_readiness(socket_id: u32, events: i16) -> (i16, u64, u32) {
         }
         LinuxSocketState::TcpListener { listener_id, .. } => {
             let v6 = entry.kind == LinuxSocketKind::Inet6Stream;
-            return match crate::net::tcp::connect::listener_readiness(listener_id, v6) {
+            let state = |v6| crate::net::tcp::connect::listener_readiness(listener_id, v6);
+            let both = state(v6).and_then(|(ready, epoch)| {
+                if !v6 { return Some((ready, epoch)); }
+                state(false).map(|(more, count)| (ready || more, epoch.wrapping_add(count)))
+            });
+            return match both {
                 Some((pending, epoch)) => (if pending { events & POLLIN } else { 0 }, epoch as u64, 0),
                 None => (POLLERR | POLLHUP, 0, 0),
             };
@@ -1901,6 +1942,7 @@ fn socket_alloc_with_options(kind: LinuxSocketKind, protocol: u16, tcp_options: 
                 network,
                 passcred: false,
                 exclusive_address: false,
+        v6only: false,
                 stream_key: NEXT_STREAM_KEY.fetch_add(1, Ordering::Relaxed),
                 tcp_options,
                 errors: ipv4_errors::Queue::EMPTY,
@@ -1941,8 +1983,9 @@ fn socket_alloc_connected_tcp(
     remote_ip: Ipv4Addr,
     remote_port: u16,
     options: stream::Options,
+    kind: LinuxSocketKind,
 ) -> Option<u32> {
-    let socket_id = socket_alloc_with_options(LinuxSocketKind::InetStream, IPPROTO_TCP as u16, options)?;
+    let socket_id = socket_alloc_with_options(kind, IPPROTO_TCP as u16, options)?;
     if socket_set_state(
         socket_id,
         LinuxSocketState::TcpConnected {

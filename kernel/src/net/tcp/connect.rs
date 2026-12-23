@@ -340,7 +340,7 @@ pub fn connect_v6(remote_ip: Ipv6Addr, remote_port: u16, timeout_ticks: u32) -> 
 
 /// Passive open: listen on a local port. Returns listener socket ID or u32::MAX.
 pub fn listen(port: u16, backlog: u16) -> u32 {
-    listen_on(port, backlog, None)
+    listen_on(port, backlog, None, [true; 2])
 }
 
 /// Choose a port from the same sequence as outgoing connections and skip
@@ -358,6 +358,7 @@ pub(crate) fn listen_on(
     port: u16,
     _backlog: u16,
     address: Option<crate::net::types::IpAddr>,
+    families: [bool; 2],
 ) -> u32 {
     let stack = &*namespace::current();
     let cfg = stack.config();
@@ -371,7 +372,9 @@ pub(crate) fn listen_on(
     // Check if port is already in use
     for (i, slot) in table.iter().enumerate() {
         if let Some(tcb) = slot {
-            if tcb.local_port == port && tcb.state == TcpState::Listen {
+            let shared = (0..2).any(|i| families[i] && tcb.listen_families[i])
+                && (address.is_none() || tcb.listen_addr.is_none() || address == tcb.listen_addr);
+            if tcb.local_port == port && tcb.state == TcpState::Listen && shared {
                 crate::serial_verbose_println!(
                     "TCP: port {} already listening (slot {} owner_tid={})",
                     port,
@@ -390,6 +393,7 @@ pub(crate) fn listen_on(
             let mut tcb = Tcb::new(cfg.ip, port, Ipv4Addr([0, 0, 0, 0]), 0);
             tcb.state = TcpState::Listen;
             tcb.listen_addr = address;
+            tcb.listen_families = families;
             tcb.owner_tid = tid;
             *slot = Some(tcb);
             found = Some(i);
