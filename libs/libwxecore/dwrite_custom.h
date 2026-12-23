@@ -18,9 +18,13 @@ typedef struct {
 static void dw_drop(Object *o) { DW_CALL(o, 2)(o); }
 static void dw_add(Object *o) { DW_CALL(o, 1)(o); }
 #include "dwrite_reference.h"
+#include "dwrite_local.h"
+static void dw_colors_close(Object *);
 static void dw_cleanup(Object *o) {
+    dw_colors_close(o);
     if (o->methods == dw_custom_methods) dw_drop(((DwReference *)o)->loader);
     if (o->methods == dw_face_methods) dw_face_close((DwSfnt *)o);
+    if (o->methods == dw_local_methods) UnmapViewOfFile(((DwLocalStream *)o)->data);
     if (o->methods == dw_reference_methods) dw_drop(((DwFaceReference *)o)->file);
     if (o->methods != dw_factory) return;
     DwRegistry *r = (DwRegistry *)o;

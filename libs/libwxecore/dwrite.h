@@ -248,25 +248,18 @@ static Hr dw_monitor_params(Object *factory, Handle monitor, DwParams **out) {
 #include "dwrite_services.h"
 #include "dwrite_inline.h"
 #include "dwrite_raster.h"
+#include "dwrite_color_runs.h"
 #define DW_U dw_unsupported
-// IDWriteFactory2::TranslateColorGlyphRun: the installed face has no color layers.
-static Hr dw_no_colors(Object *factory, float x, float y, const void *run, const void *description,
-                       unsigned measuring, const Matrix *world, unsigned palette, void **layers) {
-    (void)factory; (void)x; (void)y; (void)description; (void)measuring; (void)world; (void)palette;
-    if (!layers) return POINTER;
-    *layers = NULL;
-    return run ? 0x8898500c : BAD_ARG; // DWRITE_E_NOCOLOR
-}
 static const void *const dw_factory[] = {
     dw_query, retain, release, dw_system_fonts, dw_collection, dw_add_collection, dw_remove_collection,
-    DW_U, dw_reference, dw_font_face,
+    dw_file_by_path, dw_reference, dw_font_face,
     dw_default_params, dw_monitor_params, dw_custom_params, dw_add_file, dw_remove_file,
     dw_create_format, DW_U, dw_get_interop, dw_create_layout, dw_gdi_layout, dw_ellipsis, dw_create_analyzer, dw_create_numbers, dw_glyph_analysis,
     // Factory1, Factory2 and Factory3 append methods to the base ABI. Overloads
     // are in reverse order: the font face reference by file comes before the path.
     dw_eudc_fonts, dw_custom_params1,
-    dw_system_fallback, dw_fallback_builder, dw_no_colors, dw_custom_params2, dw_glyph_analysis2,
-    dw_glyph_analysis2, dw_custom_params3, dw_factory_reference, DW_U, dw_get_set, DW_U, dw_from_set, dw_system_fonts1, DW_U
+    dw_system_fallback, dw_fallback_builder, dw_translate, dw_custom_params2, dw_glyph_analysis2,
+    dw_glyph_analysis2, dw_custom_params3, dw_factory_reference, dw_reference_by_path, dw_get_set, DW_U, dw_from_set, dw_system_fonts1, DW_U
 };
 #undef DW_U
 __declspec(dllexport) Hr DWriteCreateFactory(unsigned mode, const Guid *iid, void **out) {

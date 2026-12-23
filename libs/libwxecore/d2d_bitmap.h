@@ -5,6 +5,11 @@
 typedef struct { Format format; Point dpi; } BitmapDesc;
 Hr WxeCreateSoftwareSurface(const SurfaceDesc *, void **);
 
+// Pixels are BGRA in memory. A bitmap that was created as RGBA reports that
+// format, its data changes the order when it is copied.
+static void swap_channels(Pixel *p, unsigned n) {
+    for (; n; --n, ++p) *p = (*p & 0xff00ff00) | (*p >> 16 & 255) | (*p & 255) << 16;
+}
 // A bitmap created from memory owns a copy, independent of subsequent
 // caller writes. Only the visible bytes are copied from each padded row.
 static Hr bitmap_from_memory(Target *t, Size size, const uint8_t *data, unsigned pitch,
@@ -18,6 +23,8 @@ static Hr bitmap_from_memory(Target *t, Size size, const uint8_t *data, unsigned
     Properties p = {.format = desc->format, .dpi = desc->dpi};
     if (!p.format.dxgi) p.format.dxgi = t->format.dxgi;
     if (!p.format.alpha) p.format.alpha = t->format.alpha;
+    int swapped = p.format.dxgi == RGBA8;
+    if (swapped) p.format.dxgi = BGRA8;
     Hr hr = check_properties(&p, 0, 0);
     if (hr) return hr;
     SurfaceDesc info = {size.w, size.h, BGRA8, 1, 0};
@@ -29,9 +36,11 @@ static Hr bitmap_from_memory(Target *t, Size size, const uint8_t *data, unsigned
         MappedRect dst;
         hr = SURFACE_FN(surface, 9, MappedRect *, unsigned)(surface, &dst, MAP_WRITE);
         if (!hr) {
-            for (unsigned y = 0; y < size.h; ++y)
-                __builtin_memcpy((uint8_t *)dst.bits + (size_t)dst.pitch * y,
-                                 data + (size_t)pitch * y, size.w * 4);
+            for (unsigned y = 0; y < size.h; ++y) {
+                void *row = (uint8_t *)dst.bits + (size_t)dst.pitch * y;
+                __builtin_memcpy(row, data + (size_t)pitch * y, size.w * 4);
+                if (swapped) swap_channels(row, size.w);
+            }
             hr = SURFACE_FN(surface, 10)(surface);
         }
     }
@@ -39,6 +48,7 @@ static Hr bitmap_from_memory(Target *t, Size size, const uint8_t *data, unsigned
     SURFACE_FN(surface, 2)(surface);
     if (hr) return hr;
     Target *image = *out;
+    if (swapped) image->format.dxgi = RGBA8;
     image->base.methods = bitmap_methods;
     image->device = t->device;
     retain(&image->device->base);
@@ -53,13 +63,13 @@ static Hr bitmap_from_wic(Target *t, WicObject *source, const BitmapDesc *props,
     GFX_COUNT(GS_D2D_WIC);
     if (!source) return BAD_ARG;
     Size size;
-    unsigned alpha;
-    Hr hr = wic_description(source, &size, &alpha);
+    Format format;
+    Hr hr = wic_description(source, &size, &format);
     if (hr) return hr;
     BitmapDesc desc = props ? *props : (BitmapDesc){0};
-    if (desc.format.alpha && desc.format.alpha != alpha) return BAD_FORMAT;
-    desc.format.alpha = alpha;
-    desc.format.dxgi = desc.format.dxgi ? desc.format.dxgi : BGRA8;
+    if ((desc.format.alpha && desc.format.alpha != format.alpha) ||
+        (desc.format.dxgi && desc.format.dxgi != format.dxgi)) return BAD_FORMAT;
+    desc.format = format;
     Target *image;
     hr = bitmap_from_memory(t, size, NULL, 0, &desc, &image);
     if (hr) return hr;
@@ -69,6 +79,8 @@ static Hr bitmap_from_wic(Target *t, WicObject *source, const BitmapDesc *props,
     if (!hr) {
         hr = WIC_CALL(source, 7, const void *, unsigned, unsigned, void *)(
             source, NULL, dst.pitch, dst.pitch * size.h, dst.bits);
+        for (unsigned y = 0; !hr && format.dxgi == RGBA8 && y < size.h; ++y)
+            swap_channels((Pixel *)((uint8_t *)dst.bits + (size_t)dst.pitch * y), size.w);
         Hr unmap = SURFACE_FN(surface, 10)(surface);
         if (!hr) hr = unmap;
     }
@@ -100,9 +112,11 @@ static Hr bitmap_upload(Target *image, const Rect *dest, const uint8_t *data, un
         end_mapping(image);
         return BAD_FORMAT;
     }
-    for (int y = r.t; y < r.b; ++y)
-        __builtin_memcpy((uint8_t *)map.bits + (size_t)y * map.pitch + r.l * sizeof(Pixel),
-                         data + (size_t)(y - r.t) * pitch, width);
+    for (int y = r.t; y < r.b; ++y) {
+        Pixel *row = (Pixel *)((uint8_t *)map.bits + (size_t)y * map.pitch) + r.l;
+        __builtin_memcpy(row, data + (size_t)(y - r.t) * pitch, width);
+        if (image->format.dxgi == RGBA8) swap_channels(row, r.r - r.l);
+    }
     hr = end_mapping(image);
     if (!hr) GFX_COUNT(GS_D2D_UPLOAD);
     return hr;

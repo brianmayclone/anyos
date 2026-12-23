@@ -884,3 +884,16 @@ the sign-in window. These parts are available for PE32+:
   MultiLanguage property. Double-byte pages are missing (#2214).
 
 `tests/compat/winhttp_server.py` is the peer for `windows_soap.c`.
+
+## Symbols and pictures of the start page
+
+Office opens its symbol fonts by path. `dwrite_local.h` maps such a file for
+the lifetime of its stream; the reference holds the write time and refuses a
+file that has changed. `dwrite_color.h` reads layered glyphs from `COLR`
+version 0 and `CPAL`, a program draws the layers returned by
+`TranslateColorGlyphRun`. Fonts with CFF outlines are not supported.
+
+Previews go through WIC: `wic_transform.h` has the scaler, the format
+converter and the clipper for 24 and 32 bit formats in BGR and RGB order.
+Each reads only the source rows that a `CopyPixels` call needs. The flip
+rotator and formats with a palette are missing.

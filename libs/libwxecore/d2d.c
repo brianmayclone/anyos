@@ -51,7 +51,7 @@ enum {
     NO_MEMORY = 0x8007000e, WRONG_STATE = 0x88990001, UNBOUND = 0x88990002,
     UNSUPPORTED = 0x88990003, NO_HARDWARE = 0x8899000b, LOST = 0x8899000c,
     BAD_NUMBER = 0x88990011, WRONG_DOMAIN = 0x88990015, UNBALANCED = 0x88990016,
-    BAD_FORMAT = 0x88982f80, MAX_EDGE = 8192, MAX_CLIPS = 32, BGRA8 = 87,
+    BAD_FORMAT = 0x88982f80, MAX_EDGE = 8192, MAX_CLIPS = 32, RGBA8 = 28, BGRA8 = 87,
     PREMULTIPLIED = 1, IGNORE_ALPHA = 3
 };
 typedef struct { uint32_t a; uint16_t b, c; uint8_t d[8]; } Guid;
@@ -444,7 +444,7 @@ static Hr surface_target(Factory *f, Surface *s, const Properties *p, unsigned o
 Hr D3D11CreateDevice(void *, unsigned, uintptr_t, unsigned, const unsigned *, unsigned,
                      unsigned, void **, unsigned *, void **);
 static Hr bind_context_image(Factory *, Surface *, Target *, Target **);
-static Hr wic_description(WicObject *bitmap, Size *dimensions, unsigned *mode) {
+static Hr wic_description(WicObject *bitmap, Size *dimensions, Format *out) {
     Size size = {0};
     Guid format = {0};
     Hr hr = WIC_CALL(bitmap, 3, unsigned *, unsigned *)(bitmap, &size.w, &size.h);
@@ -454,10 +454,14 @@ static Hr wic_description(WicObject *bitmap, Size *dimensions, unsigned *mode) {
     if (hr) return hr;
     static const Guid pbgra = {0x6fddc324,0x4e03,0x4bfe,{0xb1,0x85,0x3d,0x77,0x76,0x8d,0xc9,16}};
     static const Guid bgr = {0x6fddc324,0x4e03,0x4bfe,{0xb1,0x85,0x3d,0x77,0x76,0x8d,0xc9,14}};
-    unsigned alpha = same(&format, &pbgra) ? PREMULTIPLIED : same(&format, &bgr) ? IGNORE_ALPHA : 0;
-    if (!alpha) return BAD_FORMAT;
+    static const Guid prgba = {0x3cc4a650,0xa527,0x4d37,{0xa9,0x16,0x31,0x42,0xc7,0xeb,0xed,0xba}};
+    static const Guid rgb = {0xd98c6b95,0x3efe,0x47d6,{0xbb,0x25,0xeb,0x17,0x48,0xab,0x0c,0xf1}};
+    int swapped = same(&format, &prgba) || same(&format, &rgb);
+    if (same(&format, &pbgra) || same(&format, &prgba)) out->alpha = PREMULTIPLIED;
+    else if (same(&format, &bgr) || same(&format, &rgb)) out->alpha = IGNORE_ALPHA;
+    else return BAD_FORMAT;
+    out->dxgi = swapped ? RGBA8 : BGRA8;
     *dimensions = size;
-    *mode = alpha;
     return 0;
 }
 static Hr create_wic(Factory *f, WicObject *bitmap, const Properties *p, Target **out) {
@@ -468,16 +472,17 @@ static Hr create_wic(Factory *f, WicObject *bitmap, const Properties *p, Target 
     if (hr) return hr;
     if (p->usage) return UNSUPPORTED;
     Size size;
-    unsigned alpha;
-    hr = wic_description(bitmap, &size, &alpha);
+    Format format;
+    hr = wic_description(bitmap, &size, &format);
     if (hr) return hr;
-    if (p->format.alpha && p->format.alpha != alpha) return BAD_FORMAT;
+    // A target draws into the memory of the bitmap itself.
+    if (format.dxgi != BGRA8 || (p->format.alpha && p->format.alpha != format.alpha)) return BAD_FORMAT;
     Target *t = create(f, wic_methods, sizeof *t);
     if (!t) return NO_MEMORY;
     WIC_CALL(bitmap, 1)(bitmap);
     t->wic = bitmap;
     t->size = size;
-    t->format = (Format){BGRA8, alpha};
+    t->format = format;
     t->clip[0] = (Rect){0, 0, (int)size.w, (int)size.h};
     t->matrix = identity;
     t->dpi = p->dpi.x ? p->dpi : (Point){96, 96};

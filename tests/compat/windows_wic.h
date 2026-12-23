@@ -93,6 +93,53 @@ static int test_wic_hbitmap(D2Object *f) {
     }
     return 1;
 }
+// The transforms read their source on demand, so a later change shows up.
+static int test_wic_transform(D2Object *f) {
+    static const unsigned bgra[] = {0x6fddc324,0x4bfe4e03,0x773d85b1,0x0fc98d76};
+    static const unsigned rgba[] = {0xf5c7ad2d,0x43dd6a8d,0x99a2a8a7,0xe91a2635};
+    static const unsigned prgba[] = {0x3cc4a650,0x4d37a527,0x423116a9,0xbaedebc7};
+    static const unsigned odd[] = {0x3cc4a650,0x4d37a527,0x423116a9,0};
+    static const unsigned pixels[] = {0xff000000,0xff0000ff,0xff00ff00,0xffffffff,
+                                      0x80ff4000,0xff102030,0xff000000,0xff000000};
+    unsigned out[8], w, h, format[4];
+    D2Object *b, *c, *s, *k;
+    double x = 7, y = 7;
+    if (D2_FN(f,20,unsigned,unsigned,unsigned,const void *,unsigned,unsigned,const void *,D2Object **)(
+            f,4,2,bgra,16,32,pixels,&b) ||
+        D2_FN(b,10,unsigned,double,double)(b,0,0) || D2_FN(b,5,unsigned,double *,double *)(b,&x,&y) || x || y ||
+        D2_FN(b,10,unsigned,double,double)(b,-1,0) != 0x80070057) return 0;
+#define READ(o, r, stride, size) D2_FN(o,7,unsigned,const int *,unsigned,unsigned,void *)(o,r,stride,size,out)
+#define CONVERT(o, from, to) D2_FN(o,8,unsigned,D2Object *,const void *,unsigned,void *,double,unsigned)(o,from,to,0,NULL,0.,0)
+    int can = 0, row[] = {0,1,2,1};
+    if (D2_FN(f,10,unsigned,D2Object **)(f,&c) || READ(c,NULL,16,32) != 0x88982f0c ||
+        CONVERT(c,b,odd) != 0x88982f80 || CONVERT(c,b,prgba) || CONVERT(c,b,rgba) != 0x88982f04 ||
+        D2_FN(c,9,unsigned,const void *,const void *,int *)(c,bgra,rgba,&can) || !can ||
+        D2_FN(c,4,unsigned,void *)(c,format) || format[0] != prgba[0] || format[3] != prgba[3] ||
+        READ(c,row,8,7) != 0x88982f8c || READ(c,row,8,8) || out[0] != 0x80002080 || out[1] != 0xff302010) return 0;
+    int clip[] = {1,0,2,2}, bad[] = {3,0,2,2}, second[] = {1,1,1,1};
+    if (D2_FN(f,12,unsigned,D2Object **)(f,&k) || !D2_FN(k,8,unsigned,D2Object *,const int *)(k,b,bad) ||
+        D2_FN(k,8,unsigned,D2Object *,const int *)(k,b,clip) ||
+        D2_FN(k,3,unsigned,unsigned *,unsigned *)(k,&w,&h) || w != 2 || h != 2 || READ(k,NULL,8,16) ||
+        out[0] != pixels[1] || out[1] != pixels[2] || out[2] != pixels[5] || READ(k,second,4,4) ||
+        out[0] != pixels[6] || D2_DROP(k)) return 0;
+#define SCALE(o, w, h, mode) D2_FN(o,8,unsigned,D2Object *,unsigned,unsigned,unsigned)(o,b,w,h,mode)
+    // Every mode keeps the size, the averages and flat areas.
+    for (unsigned mode = 0; mode < 5; ++mode) {
+        if (D2_FN(f,11,unsigned,D2Object **)(f,&s) || !SCALE(s,0,1,mode) || SCALE(s,4,2,mode) ||
+            READ(s,NULL,16,32)) return 0;
+        for (unsigned i = 0; i < 8; ++i) if (out[i] != pixels[i]) return 0;
+        if (D2_DROP(s)) return 0;
+    }
+    int top[] = {0,0,2,1}, inner[] = {1,0,3,1}, left[] = {0,0,4,1};
+    if (D2_FN(f,11,unsigned,D2Object **)(f,&s) || !SCALE(s,2,2,5) || SCALE(s,2,2,3) || READ(s,top,8,8) ||
+        out[0] != 0xff000080 || out[1] != 0xff80ff80 || D2_DROP(s)) return 0;
+    if (D2_FN(f,11,unsigned,D2Object **)(f,&s) || SCALE(s,8,2,0) || READ(s,inner,12,12) ||
+        out[0] != pixels[0] || out[1] != pixels[1] || out[2] != pixels[1] || D2_DROP(s)) return 0;
+    if (D2_FN(f,11,unsigned,D2Object **)(f,&s) || SCALE(s,8,2,1) || READ(s,left,16,16) ||
+        out[0] != 0xff000000 || out[1] != 0xff000040 || out[2] != 0xff0000bf || out[3] != 0xff0040bf ||
+        D2_DROP(s)) return 0;
+    return !D2_DROP(c) && !D2_DROP(b);
+}
 static int test_wic(void) {
     static const unsigned bgra[] = {0x6fddc324,0x4bfe4e03,0x773d85b1,0x0fc98d76};
     static const unsigned pbgra[] = {0x6fddc324,0x4bfe4e03,0x773d85b1,0x10c98d76};
@@ -102,7 +149,8 @@ static int test_wic(void) {
     unsigned (*make)(unsigned,D2Object **) = GetProcAddress(dll,"WICCreateImagingFactory_Proxy");
     unsigned (*convert)(const void *,D2Object *,D2Object **) = GetProcAddress(dll,"WICConvertBitmapSource");
     D2Object *f, *b, *q, *copy, *lock;
-    if (!dll || !make || !convert || make(0x236,&f) || !f || !test_png_stream(f) || !test_wic_hbitmap(f)) return 0;
+    if (!dll || !make || !convert || make(0x236,&f) || !f || !test_png_stream(f) || !test_wic_hbitmap(f) ||
+        !test_wic_transform(f)) return 0;
     unsigned (*memory)(D2Object *,unsigned,unsigned,const void *,unsigned,unsigned,const void *,D2Object **) =
         D2_FN(f,20,unsigned,unsigned,unsigned,const void *,unsigned,unsigned,const void *,D2Object **);
     if (!memory(f,2,2,bgra,12,19,pixels,&b) || b || memory(f,2,2,bgra,12,20,pixels,&b) ||
@@ -220,6 +268,34 @@ static int test_wic_target(D2Object *factory) {
     if (D2_END(peer,NULL,NULL) || D2_DROP(peer) || D2_DROP(image) || read(bitmap,NULL,12,24,pixels) ||
         pixels[0] != 0xff112233 || pixels[1] != source[1] || pixels[2] != 0x80800000 ||
         pixels[3] != source[3] || pixels[4] != source[4]) return 0;
+    // RGBA data from memory, from WIC and from an update has the same colors.
+    static const unsigned prgba[] = {0x3cc4a650,0x4d37a527,0x423116a9,0xbaedebc7};
+    const unsigned swapped[] = {0xff332211,0xff665544,0,0xff563412,0xffefcdab,0};
+    unsigned layout[2], saved[6], *line;
+    D2Object *from_wic, *rgba;
+    for (unsigned i = 0; i < 6; ++i) saved[i] = pixels[i];
+    desc.format = 28;
+    if (make(0x236,&wic) || D2_FN(wic,20,unsigned,unsigned,unsigned,const void *,unsigned,unsigned,const void *,D2Object **)(
+            wic,2,2,prgba,12,24,swapped,&rgba) || create(t,size,swapped,12,&desc,&image) ||
+        D2_FN(t,5,unsigned,D2Object *,void *,D2Object **)(t,rgba,NULL,&from_wic) ||
+        !target(factory,rgba,&props,&peer) || peer || D2_DROP(rgba) || D2_DROP(wic)) return 0;
+    D2_FN(from_wic,6,void *,unsigned *)(from_wic,layout);
+    if (layout[0] != 28 || layout[1] != 1) return 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        const unsigned corner[] = {0,0,1,1}, next = 0x80102030;
+        if (i == 2 && D2_FN(image,10,unsigned,const void *,const void *,unsigned)(image,corner,&next,4)) return 0;
+        D2_BEGIN(t);
+        D2_FN(t,47,void,const float *)(t,NULL);
+        D2_FN(t,26,void,D2Object *,void *,float,unsigned,void *)(t,i == 1 ? from_wic : image,NULL,1.f,0,NULL);
+        if (D2_END(t,NULL,NULL) || read(bitmap,NULL,12,24,pixels) ||
+            pixels[0] != (i == 2 ? 0x80302010 : 0xff112233) || pixels[1] != 0xff445566 ||
+            pixels[3] != 0xff123456 || pixels[4] != 0xffabcdef) return 0;
+    }
+    if (D2_DROP(image) || D2_DROP(from_wic) ||
+        D2_FN(bitmap,8,unsigned,const int *,unsigned,D2Object **)(bitmap,NULL,2,&lock) ||
+        D2_FN(lock,5,unsigned,unsigned *,unsigned **)(lock,layout,&line)) return 0;
+    for (unsigned i = 0; i < 6; ++i) line[i] = saved[i];
+    D2_DROP(lock);
     // Import both classic and device-context snapshots. Clearing the WIC
     // target afterwards must leave each independently owned image intact.
     D2Object *old, *modern, *memory;

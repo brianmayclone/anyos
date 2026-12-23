@@ -214,6 +214,7 @@ static Hr dw_gdi_glyphs(Object *o, float em, float dpi, const Matrix *m, int nat
 }
 #include "dwrite_file.h"
 #include "dwrite_outline.h"
+#include "dwrite_color.h"
 #include "dwrite_face3.h"
 static Object dw_face = {dw_face_methods, 1, NULL};
 static Hr dw_create_face(Object *o, void **out) {

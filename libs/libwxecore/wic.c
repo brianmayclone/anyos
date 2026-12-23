@@ -49,12 +49,25 @@ static int wic_id(const Guid *id, unsigned type) {
     const Guid iid = {type,0xa8f2,0x4877,{0xba,0x0a,0xfd,0x2b,0x66,0x45,0xfb,0x94}};
     return same(id, &iid);
 }
-static unsigned pixel_size(const Guid *id) {
-    Guid expected = {0x6fddc324,0x4e03,0x4bfe,{0xb1,0x85,0x3d,0x77,0x76,0x8d,0xc9,id->d[7]}};
-    if (!same(&expected, id)) return 0;
+// Eight bits per channel, in BGR or RGB order. Alpha is absent (0),
+// straight (1) or premultiplied (2).
+typedef struct { uint8_t size, alpha, rgb; } Layout;
+static Layout layout(const Guid *id) {
+    static const Guid base = {0x6fddc324,0x4e03,0x4bfe,{0xb1,0x85,0x3d,0x77,0x76,0x8d,0xc9,0}};
+    static const Guid rgbx = {0xd98c6b95,0x3efe,0x47d6,{0xbb,0x25,0xeb,0x17,0x48,0xab,0x0c,0xf1}};
+    static const Guid rgba = {0xf5c7ad2d,0x6a8d,0x43dd,{0xa7,0xa8,0xa2,0x99,0x35,0x26,0x1a,0xe9}};
+    static const Guid prgba = {0x3cc4a650,0xa527,0x4d37,{0xa9,0x16,0x31,0x42,0xc7,0xeb,0xed,0xba}};
+    if (same(id, &rgbx)) return (Layout){4, 0, 1};
+    if (same(id, &rgba)) return (Layout){4, 1, 1};
+    if (same(id, &prgba)) return (Layout){4, 2, 1};
+    Guid family = *id;
+    family.d[7] = 0;
     unsigned type = id->d[7];
-    return type == 12 ? 3 : type >= 14 && type <= 16 ? 4 : 0;
+    if (!same(&family, &base) || type < 12 || type > 16) return (Layout){0};
+    if (type < 14) return (Layout){3, 0, type == 13};
+    return (Layout){4, (uint8_t)(type - 14), 0};
 }
+static unsigned pixel_size(const Guid *id) { return layout(id).size; }
 static void *create(const void *const *methods, size_t bytes) {
     Object *o = HeapAlloc(GetProcessHeap(), 8, bytes);
     if (o) { o->v = methods; o->refs = 1; }
@@ -65,9 +78,11 @@ static void unlock(Bitmap *b, unsigned writing) {
     if (writing) __atomic_store_n(&b->locks, 0, __ATOMIC_RELEASE);
     else __atomic_sub_fetch(&b->locks, 1, __ATOMIC_RELEASE);
 }
+static void stage_close(Object *);
 static unsigned release(Object *o) {
     unsigned n = __atomic_sub_fetch(&o->refs, 1, __ATOMIC_ACQ_REL);
     if (n) return n;
+    stage_close(o);
     if (o->v == decoder_methods)
         release(&((Decoder *)o)->frame->base);
     if (o->v == lock_methods) {
@@ -78,6 +93,7 @@ static unsigned release(Object *o) {
     HeapFree(GetProcessHeap(), 0, o);
     return 0;
 }
+static int stage_id(Object *, const Guid *);
 static Hr query(Object *o, const Guid *id, void **out) {
     if (!out) return POINTER;
     *out = NULL;
@@ -86,7 +102,7 @@ static Hr query(Object *o, const Guid *id, void **out) {
         !(o->v == bitmap_methods && (wic_id(id, 0x120) || wic_id(id, 0x121))) &&
         !(o->v == decoder_methods && same(id, &decoder_id)) &&
         !(o->v == frame_methods && (wic_id(id, 0x120) || same(id, &frame_id))) &&
-        !(o->v == lock_methods && wic_id(id, 0x123))) return NO_INTERFACE;
+        !(o->v == lock_methods && wic_id(id, 0x123)) && !stage_id(o, id)) return NO_INTERFACE;
     retain(o);
     *out = o;
     return 0;
@@ -112,7 +128,8 @@ static Hr dpi(Bitmap *b, double *x, double *y) {
     return 0;
 }
 static Hr set_dpi(Bitmap *b, double x, double y) {
-    if (!(x > 0 && y > 0 && __builtin_isfinite(x) && __builtin_isfinite(y))) return INVALID;
+    // Zero is valid, programs use it for an image without a resolution.
+    if (!(x >= 0 && y >= 0 && __builtin_isfinite(x) && __builtin_isfinite(y))) return INVALID;
     b->dpi_x = x; b->dpi_y = y;
     return 0;
 }
@@ -210,6 +227,18 @@ static Hr from_memory(Object *f, unsigned w, unsigned h, const Guid *id, unsigne
     if (!hr) rows((*out)->pixels,(*out)->stride,buf,stride,(unsigned)row,h);
     return hr;
 }
+static void convert_row(Layout from, Layout to, const uint8_t *p, uint8_t *q, unsigned n) {
+    for (; n; --n, p += from.size, q += to.size) {
+        unsigned a = from.alpha ? p[3] : 255;
+        for (unsigned i = 0; i < 3; ++i) {
+            unsigned v = p[from.rgb == to.rgb ? i : 2-i];
+            if (from.alpha == 2 && to.alpha != 2) v = a ? (255*v+a/2)/a : 0;
+            if (from.alpha != 2 && to.alpha == 2) v = (v*a+127)/255;
+            q[i] = v > 255 ? 255 : (uint8_t)v;
+        }
+        if (to.size == 4) q[3] = to.alpha ? (uint8_t)a : 255;
+    }
+}
 #define CALL(o,i,...) ((Hr (*)(Object *, __VA_ARGS__))(o)->v[i])
 static Hr convert(Object *source, const Guid *dest, unsigned cache, Bitmap **out) {
     if (!out) return POINTER;
@@ -231,23 +260,14 @@ static Hr convert(Object *source, const Guid *dest, unsigned cache, Bitmap **out
     if (!CALL(source,5,double *,double *)(source,&xdpi,&ydpi))
         set_dpi(b,xdpi,ydpi);
     unsigned pitch = w*bpp;
+    Layout from = layout(&src), to = layout(dest);
     uint8_t *row = HeapAlloc(GetProcessHeap(),0,pitch);
     if (!row) { release(&b->base); return MEMORY; }
     for (unsigned y = 0; y < h; ++y) {
         Rect rect = {0,(int)y,(int)w,1};
         hr = CALL(source,7,Rect *,unsigned,unsigned,uint8_t *)(source,&rect,pitch,pitch,row);
         if (hr) break;
-        for (unsigned x = 0; x < w; ++x) {
-            uint8_t *p = row+x*bpp, *q = b->pixels + y*b->stride + x*b->bpp;
-            unsigned a = src.d[7] >= 15 ? p[3] : 255;
-            for (unsigned i = 0; i < 3; ++i) {
-                unsigned v = p[i];
-                if (src.d[7] == 16 && dest->d[7] != 16) v = a ? (255*v+a/2)/a : 0;
-                if (src.d[7] != 16 && dest->d[7] == 16) v = (v*a+127)/255;
-                q[i] = v > 255 ? 255 : (uint8_t)v;
-            }
-            if (b->bpp == 4) q[3] = dest->d[7] == 14 ? 255 : (uint8_t)a;
-        }
+        convert_row(from, to, row, b->pixels + y*b->stride, w);
     }
     HeapFree(GetProcessHeap(),0,row);
     if (hr) release(&b->base);
@@ -261,6 +281,7 @@ static Hr from_source(Object *f, Object *source, unsigned cache, Bitmap **out) {
 static const void *const bitmap_methods[] = {
     query, retain, release, size, format, dpi, palette, copy, lock_bitmap, unsupported, set_dpi
 };
+#include "wic_transform.h"
 static const void *const lock_methods[] = {
     query, retain, release, lock_size, lock_stride, lock_data, lock_format
 };
@@ -355,9 +376,6 @@ static Hr from_hbitmap(Object *factory, uintptr_t handle, uintptr_t palette_hand
 #define UNSUPPORTED_WIC(method, counter) \
     static Hr method(void) { GFX_COUNT(counter); return unsupported(); }
 UNSUPPORTED_WIC(no_palette, GS_WIC_PALETTE)
-UNSUPPORTED_WIC(no_converter, GS_WIC_CONVERTER)
-UNSUPPORTED_WIC(no_scaler, GS_WIC_SCALER)
-UNSUPPORTED_WIC(no_clipper, GS_WIC_CLIPPER)
 UNSUPPORTED_WIC(no_color, GS_WIC_COLOR)
 UNSUPPORTED_WIC(no_hicon, GS_WIC_HICON)
 #undef UNSUPPORTED_WIC
@@ -368,8 +386,8 @@ UNSUPPORTED_WIC(no_hicon, GS_WIC_HICON)
 #define U unsupported
 static const void *const factory_methods[] = {
     query, retain, release,
-    U, decoder_from_stream, U, U, U, U, MISSING(no_palette), MISSING(no_converter),
-    MISSING(no_scaler), MISSING(no_clipper), U, stream_create,
+    U, decoder_from_stream, U, U, U, U, MISSING(no_palette), converter,
+    scaler, clipper, U, stream_create,
     MISSING(no_color), MISSING(no_color),
     bitmap, from_source, U, from_memory, from_hbitmap, MISSING(no_hicon), U, U, U, U, U
 };

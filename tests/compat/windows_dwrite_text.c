@@ -269,6 +269,7 @@ static unsigned test_file_face(D2Object *f, D2Object *installed) {
         D2_FN(f, 14, unsigned, D2Object *)(f, &loader.base) || loader.refs != 1) return 54;
     return HeapFree(GetProcessHeap(), 0, copy) ? 0 : 55;
 }
+#include "windows_dwrite_color.h"
 void mainCRTStartup(void) {
     static const unsigned factory[] = {0xb859ee5a,0x4b5bd838,0xdc1ae8a2,0x48db937d};
     static const unsigned analyzer1[] = {0x80dad800,0x4e83e21f,0xccbfce96,0x7cdb00e5};
@@ -286,5 +287,6 @@ void mainCRTStartup(void) {
     unsigned status = test_analysis(a);
     if (!status) status = test_glyphs(a, face);
     if (!status) status = test_file_face(f, face);
+    if (!status) status = test_color_font(f, face);
     ExitProcess(status);
 }

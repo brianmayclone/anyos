@@ -127,10 +127,6 @@ static Hr dw_recommended2(Object *o, float em, float dpi_x, float dpi_y, const M
     *fit = 1; // glyphs are not hinted
     return dw_render_mode(dw_pixels(em, dpi_y, m), measuring, params, mode);
 }
-static Hr dw_palette(Object *o, unsigned palette, unsigned first, unsigned n, void *out) {
-    (void)o; (void)palette; (void)first; (void)n; (void)out;
-    return 0x8898500c; // DWRITE_E_NOCOLOR
-}
 static Hr dw_face_reference(Object *o, Object **out) {
     DwSfnt *f = dw_sfnt(o);
     return dw_new_reference(f ? f->file : &dw_file, dw_face_number(o), dw_face_simulations(o), out);
@@ -198,7 +194,7 @@ static const void *const dw_face_methods[] = {
     dw_metrics1, dw_gdi_metrics1, dw_caret, dw_unicode_ranges, dw_monospaced, dw_advances1, dw_gdi_advances,
     dw_kerning, dw_has_kerning, dw_recommended1, dw_vertical_variants, dw_zero,
     // IDWriteFontFace2
-    dw_zero, dw_zero, dw_zero, dw_palette, dw_recommended2,
+    dw_is_color, dw_palette_count, dw_palette_size, dw_palette, dw_recommended2,
     // IDWriteFontFace3
     dw_face_reference, dw_panose, dw_face_weight, dw_face_stretch, dw_face_style, dw_face_family,
     dw_face_names, dw_face_info, dw_has_char, dw_recommended2, dw_has_char, dw_local_glyph,

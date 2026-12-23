@@ -101,6 +101,10 @@ fn main() {
     println!("cargo:rerun-if-changed=dwrite_file.h");
     println!("cargo:rerun-if-changed=dwrite_outline.h");
     println!("cargo:rerun-if-changed=dwrite_custom.h");
+    println!("cargo:rerun-if-changed=dwrite_color.h");
+    println!("cargo:rerun-if-changed=dwrite_color_runs.h");
+    println!("cargo:rerun-if-changed=dwrite_local.h");
+    println!("cargo:rerun-if-changed=wic_transform.h");
     println!("cargo:rerun-if-changed=uniscribe.h");
     println!("cargo:rerun-if-changed=../libfont/src/ttf.rs");
     println!("cargo:rerun-if-changed=../libfont/src/cff.rs");
