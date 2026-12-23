@@ -1723,10 +1723,12 @@ impl Desktop {
 
         // Focus the dock via keyboard:
         // - Tab when no app window is focused (empty desktop or dock already focused)
-        // - Ctrl+D always (even with an app focused)
+        // - Ctrl+D likewise, programs use it themselves
+        // - Super+D always
         if down {
-            let focus_dock = if key_code == KEY_TAB && !alt {
-                // Tab: only if no normal app window is focused
+            // 0x20 is the key D.
+            let focus_dock = if (key_code == KEY_TAB || ctrl && key_code == 0x20) && !alt {
+                // Only if no normal app window is focused
                 match self.focused_window {
                     None => true,
                     Some(fid) => self
@@ -1736,11 +1738,8 @@ impl Desktop {
                         .map(|w| w.is_borderless() && w.is_always_on_top())
                         .unwrap_or(true),
                 }
-            } else if ctrl && !alt && key_code == 0x20 {
-                // Ctrl+D (scancode 0x20 = 'D' on QWERTY)
-                true
             } else {
-                false
+                self.super_held && !alt && !ctrl && key_code == 0x20
             };
             if focus_dock {
                 if let Some(dock_id) = self.find_dock_window() {
