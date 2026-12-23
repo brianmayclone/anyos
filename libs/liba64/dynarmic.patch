@@ -1246,10 +1246,19 @@ index 7fc8bea..2657248 100644
      IR::U16 ReadMemory16(const IR::U64& vaddr, IR::AccType acc_type);
      IR::U32 ReadMemory32(const IR::U64& vaddr, IR::AccType acc_type);
 diff --git a/src/dynarmic/frontend/A64/decoder/a64.inc b/src/dynarmic/frontend/A64/decoder/a64.inc
-index 23f8b71..b4ab75c 100644
+index 23f8b71..9a71504 100644
 --- a/src/dynarmic/frontend/A64/decoder/a64.inc
 +++ b/src/dynarmic/frontend/A64/decoder/a64.inc
-@@ -182,10 +182,10 @@ INST(STLLR,                  "STLLRB, STLLRH, STLLR",                     "zz001
+@@ -63,7 +63,7 @@ INST(SEVL,                   "SEVL",                                      "11010
+ //INST(DGH,                    "DGH",                                       "11010101000000110010000011011111") // v8.6
+ //INST(WFET,                   "WFET",                                      "110101010000001100010000000ddddd") // v8.7
+ //INST(WFIT,                   "WFIT",                                      "110101010000001100010000001ddddd") // v8.7
+-//INST(XPAC_1,                 "XPACD, XPACI, XPACLRI",                     "110110101100000101000D11111ddddd")
++INST(XPAC_1,                 "XPACD, XPACI, XPACLRI",                     "110110101100000101000D11111ddddd")
+ //INST(XPAC_2,                 "XPACD, XPACI, XPACLRI",                     "11010101000000110010000011111111")
+ //INST(PACIA_1,                "PACIA, PACIA1716, PACIASP, PACIAZ, PACIZA", "110110101100000100Z000nnnnnddddd")
+ //INST(PACIA_2,                "PACIA, PACIA1716, PACIASP, PACIAZ, PACIZA", "1101010100000011001000-100-11111")
+@@ -182,10 +182,13 @@ INST(STLLR,                  "STLLRB, STLLRH, STLLR",                     "zz001
  INST(STLR,                   "STLRB, STLRH, STLR",                        "zz00100010011111111111nnnnnttttt")
  INST(LDLAR,                  "LDLARB, LDLARH, LDLAR",                     "zz00100011011111011111nnnnnttttt")
  INST(LDAR,                   "LDARB, LDARH, LDAR",                        "zz00100011011111111111nnnnnttttt")
@@ -1261,10 +1270,13 @@ index 23f8b71..b4ab75c 100644
 +INST(CASB,                   "CASB, CASAB, CASALB, CASLB",                "000010001L1sssssp11111nnnnnttttt") // ARMv8.1
 +INST(CASH,                   "CASH, CASAH, CASALH, CASLH",                "010010001L1sssssp11111nnnnnttttt") // ARMv8.1
 +INST(CAS,                    "CAS, CASA, CASAL, CASL",                    "1z0010001L1sssssp11111nnnnnttttt") // ARMv8.1
++
++// Loads and stores - Load-acquire/Store-release register (unscaled immediate)
++INST(STLURx_LDAPURx,         "STLURx/LDAPURx",                            "zz011001oo0iiiiiiiii00nnnnnttttt") // ARMv8.4
  
  // Loads and stores - Load register (literal)
  INST(LDR_lit_gen,            "LDR (literal)",                             "0z011000iiiiiiiiiiiiiiiiiiittttt")
-@@ -239,36 +239,36 @@ INST(LDTR,                   "LDTR",                                      "zz111
+@@ -239,36 +242,36 @@ INST(LDTR,                   "LDTR",                                      "zz111
  INST(LDTRSW,                 "LDTRSW",                                    "10111000100iiiiiiiii10nnnnnttttt")
  
  // Loads and stores - Atomic memory options
@@ -1331,6 +1343,20 @@ index 23f8b71..b4ab75c 100644
  //INST(LD64B,                  "LD64B",                                     "1111100000111111110100nnnnnttttt") // v8.7
  //INST(ST64B,                  "ST64B",                                     "1111100000111111100100nnnnnttttt") // v8.7
  //INST(ST64BV,                 "ST64BV",                                    "11111000001sssss101100nnnnnttttt") // v8.7
+diff --git a/src/dynarmic/frontend/A64/translate/impl/data_processing_register.cpp b/src/dynarmic/frontend/A64/translate/impl/data_processing_register.cpp
+index 3484a1e..f68d43a 100644
+--- a/src/dynarmic/frontend/A64/translate/impl/data_processing_register.cpp
++++ b/src/dynarmic/frontend/A64/translate/impl/data_processing_register.cpp
+@@ -136,4 +136,9 @@ bool TranslatorVisitor::SDIV(bool sf, Reg Rm, Reg Rn, Reg Rd) {
+     return true;
+ }
+ 
++bool TranslatorVisitor::XPAC_1(bool /*D*/, Reg /*Rd*/) {
++    // Nothing signs pointers here, so there is nothing to remove.
++    return true;
++}
++
+ }  // namespace Dynarmic::A64
 diff --git a/src/dynarmic/frontend/A64/translate/impl/impl.cpp b/src/dynarmic/frontend/A64/translate/impl/impl.cpp
 index d0fd938..5c09ecf 100644
 --- a/src/dynarmic/frontend/A64/translate/impl/impl.cpp
@@ -1348,10 +1374,18 @@ index d0fd938..5c09ecf 100644
  
  bool TranslatorVisitor::UnpredictableInstruction() {
 diff --git a/src/dynarmic/frontend/A64/translate/impl/impl.h b/src/dynarmic/frontend/A64/translate/impl/impl.h
-index 86bc534..14657ae 100644
+index 86bc534..fad6b3c 100644
 --- a/src/dynarmic/frontend/A64/translate/impl/impl.h
 +++ b/src/dynarmic/frontend/A64/translate/impl/impl.h
-@@ -313,16 +313,16 @@ struct TranslatorVisitor final {
+@@ -245,6 +245,7 @@ struct TranslatorVisitor final {
+     bool STLLR(Imm<2> size, Reg Rn, Reg Rt);
+     bool STLR(Imm<2> size, Reg Rn, Reg Rt);
+     bool LDLAR(Imm<2> size, Reg Rn, Reg Rt);
++    bool STLURx_LDAPURx(Imm<2> size, Imm<2> opc, Imm<9> imm9, Reg Rn, Reg Rt);
+     bool LDAR(Imm<2> size, Reg Rn, Reg Rt);
+     bool CASP(bool sz, bool L, Reg Rs, bool o0, Reg Rn, Reg Rt);
+     bool CASB(bool L, Reg Rs, bool o0, Reg Rn, Reg Rt);
+@@ -313,16 +314,16 @@ struct TranslatorVisitor final {
      bool LDUMINH(bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
      bool SWPH(bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
      bool LDAPRH(Reg Rn, Reg Rt);
@@ -1569,6 +1603,41 @@ index 0000000..2ad9a08
 +}
 +
 +}  // namespace Dynarmic::A64
+diff --git a/src/dynarmic/frontend/A64/translate/impl/load_store_exclusive.cpp b/src/dynarmic/frontend/A64/translate/impl/load_store_exclusive.cpp
+index 0e67e11..9d21f69 100644
+--- a/src/dynarmic/frontend/A64/translate/impl/load_store_exclusive.cpp
++++ b/src/dynarmic/frontend/A64/translate/impl/load_store_exclusive.cpp
+@@ -206,4 +206,30 @@ bool TranslatorVisitor::LDAR(Imm<2> sz, Reg Rn, Reg Rt) {
+     return OrderedSharedDecodeAndOperation(*this, size, L, o0, Rn, Rt);
+ }
+ 
++bool TranslatorVisitor::STLURx_LDAPURx(Imm<2> size, Imm<2> opc, Imm<9> imm9, Reg Rn, Reg Rt) {
++    const bool sign_extend = opc.Bit<1>();
++    if (sign_extend && (size == 0b11 || (size == 0b10 && opc.Bit<0>()))) {
++        return UnallocatedEncoding();
++    }
++
++    const size_t datasize = 8 << size.ZeroExtend<size_t>();
++    const IR::U64 base = Rn == Reg::SP ? IR::U64(SP(64)) : IR::U64(X(64, Rn));
++    const IR::U64 address = ir.Add(base, ir.Imm64(imm9.SignExtend<u64>()));
++
++    if (opc == 0b00) {
++        Mem(address, datasize / 8, IR::AccType::ORDERED, X(datasize, Rt));
++        return true;
++    }
++
++    const IR::UAnyU128 data = Mem(address, datasize / 8, IR::AccType::LIMITEDORDERED);
++    if (sign_extend) {
++        const size_t regsize = opc.Bit<0>() ? 32 : 64;
++        X(regsize, Rt, SignExtend(data, regsize));
++    } else {
++        const size_t regsize = datasize == 64 ? 64 : 32;
++        X(regsize, Rt, ZeroExtend(data, regsize));
++    }
++    return true;
++}
++
+ }  // namespace Dynarmic::A64
 diff --git a/src/dynarmic/frontend/A64/translate/impl/system.cpp b/src/dynarmic/frontend/A64/translate/impl/system.cpp
 index 9c35a8f..cebd153 100644
 --- a/src/dynarmic/frontend/A64/translate/impl/system.cpp
